@@ -1,0 +1,37 @@
+{
+  "name": "zephyr-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "main": "dist/main/index.cjs",
+  "description": "Zephyr (幽篁) Electron desktop shell communicating with ZephyrDaemon over zephyr.core.v1 gRPC",
+  "scripts": {
+    "proto:gen": "proto-loader-gen-types --longs=String --enums=String --defaults --oneofs --grpcLib=@grpc/grpc-js --outDir=src/shared/gen --includeDirs=proto -- zephyr/core/v1/common.proto zephyr/core/v1/node.proto zephyr/core/v1/notice.proto zephyr/core/v1/session.proto zephyr/core/v1/background.proto zephyr/core/v1/workspace.proto zephyr/core/v1/config.proto",
+    "typecheck": "tsc --noEmit",
+    "build:electron": "node scripts/build-electron.mjs",
+    "build:renderer": "vite build",
+    "build": "pnpm run build:electron && pnpm run build:renderer",
+    "dev:renderer": "vite",
+    "start": "pnpm run build && electron .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@grpc/grpc-js": "^1.13.4",
+    "@grpc/proto-loader": "^0.7.15",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "lucide-react": "^1.84.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "electron": "^45.5.0",
+    "esbuild": "^0.28.2",
+    "typescript": "^5.8.3",
+    "vite": "^8.4.0",
+    "vitest": "^5.1.2"
+  }
+}

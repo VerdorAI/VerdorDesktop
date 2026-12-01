@@ -1,0 +1,5 @@
+allowBuilds:
+  protobufjs: false
+  electron: true
+  esbuild: true
+

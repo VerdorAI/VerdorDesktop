@@ -1,0 +1,29 @@
+// Original file: proto/zephyr/core/v1/common.proto
+
+export const HarnessKind = {
+  HARNESS_KIND_UNSPECIFIED: 'HARNESS_KIND_UNSPECIFIED',
+  HARNESS_KIND_BAMBOO: 'HARNESS_KIND_BAMBOO',
+  HARNESS_KIND_ACP: 'HARNESS_KIND_ACP',
+  HARNESS_KIND_ANTIGRAVITY: 'HARNESS_KIND_ANTIGRAVITY',
+  HARNESS_KIND_PI: 'HARNESS_KIND_PI',
+  HARNESS_KIND_CLAUDE_CODE: 'HARNESS_KIND_CLAUDE_CODE',
+  HARNESS_KIND_CODEX: 'HARNESS_KIND_CODEX',
+} as const;
+
+export type HarnessKind =
+  | 'HARNESS_KIND_UNSPECIFIED'
+  | 0
+  | 'HARNESS_KIND_BAMBOO'
+  | 1
+  | 'HARNESS_KIND_ACP'
+  | 2
+  | 'HARNESS_KIND_ANTIGRAVITY'
+  | 3
+  | 'HARNESS_KIND_PI'
+  | 4
+  | 'HARNESS_KIND_CLAUDE_CODE'
+  | 5
+  | 'HARNESS_KIND_CODEX'
+  | 6
+
+export type HarnessKind__Output = typeof HarnessKind[keyof typeof HarnessKind]

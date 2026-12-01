@@ -1,0 +1,59 @@
+import type * as grpc from '@grpc/grpc-js';
+import type { EnumTypeDefinition, MessageTypeDefinition } from '@grpc/proto-loader';
+
+import type { ConfigServiceClient as _zephyr_core_v1_ConfigServiceClient, ConfigServiceDefinition as _zephyr_core_v1_ConfigServiceDefinition } from './zephyr/core/v1/ConfigService';
+
+type SubtypeConstructor<Constructor extends new (...args: any) => any, Subtype> = {
+  new(...args: ConstructorParameters<Constructor>): Subtype;
+};
+
+export interface ProtoGrpcType {
+  zephyr: {
+    core: {
+      v1: {
+        ApiKeyAuthInput: MessageTypeDefinition
+        ApprovalDecisionKind: EnumTypeDefinition
+        CommandAckStatus: EnumTypeDefinition
+        ConfigService: SubtypeConstructor<typeof grpc.Client, _zephyr_core_v1_ConfigServiceClient> & { service: _zephyr_core_v1_ConfigServiceDefinition }
+        DeleteProviderAuthRequest: MessageTypeDefinition
+        DeleteProviderAuthResponse: MessageTypeDefinition
+        DiagnosticCheck: MessageTypeDefinition
+        GetConfigSummaryRequest: MessageTypeDefinition
+        GetConfigSummaryResponse: MessageTypeDefinition
+        GetDiagnosticsRequest: MessageTypeDefinition
+        GetDiagnosticsResponse: MessageTypeDefinition
+        GetIdentityRequest: MessageTypeDefinition
+        GetIdentityResponse: MessageTypeDefinition
+        HarnessCapabilities: MessageTypeDefinition
+        HarnessConfigSummary: MessageTypeDefinition
+        HarnessInfo: MessageTypeDefinition
+        HarnessKind: EnumTypeDefinition
+        InstructionSnapshotMeta: MessageTypeDefinition
+        InstructionSource: EnumTypeDefinition
+        ListMcpServersRequest: MessageTypeDefinition
+        ListMcpServersResponse: MessageTypeDefinition
+        McpServerSummary: MessageTypeDefinition
+        ModelCostConfig: MessageTypeDefinition
+        ModelDefinition: MessageTypeDefinition
+        ModelProviderSummary: MessageTypeDefinition
+        OAuthAuthInput: MessageTypeDefinition
+        SetProviderAuthRequest: MessageTypeDefinition
+        SetProviderAuthResponse: MessageTypeDefinition
+        TaskScope: EnumTypeDefinition
+        TaskStatus: EnumTypeDefinition
+        TestProviderConnectionRequest: MessageTypeDefinition
+        TestProviderConnectionResponse: MessageTypeDefinition
+        TurnStatus: EnumTypeDefinition
+        UpdateHarnessConfigRequest: MessageTypeDefinition
+        UpdateHarnessConfigResponse: MessageTypeDefinition
+        UpdateSettingsRequest: MessageTypeDefinition
+        UpdateSettingsResponse: MessageTypeDefinition
+        UpsertModelProviderRequest: MessageTypeDefinition
+        UpsertModelProviderResponse: MessageTypeDefinition
+        UsageMetrics: MessageTypeDefinition
+        WorktreeMode: EnumTypeDefinition
+      }
+    }
+  }
+}
+
