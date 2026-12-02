@@ -26,6 +26,7 @@ describe('Wave 4 E2E · Part A: Real Electron Production Bundle + Isolated $HOME
   const distMainEntry = path.join(desktopRoot, 'dist/main/index.cjs');
   const daemonBin =
     findZephyrDaemonBinary([
+      path.resolve(desktopRoot, '../VerdorDaemon/bin/zephyr'),
       path.resolve(desktopRoot, '../ZephyrDaemon/bin/zephyr'),
     ]) ?? '';
 
@@ -43,7 +44,9 @@ describe('Wave 4 E2E · Part A: Real Electron Production Bundle + Isolated $HOME
 
   beforeAll(async () => {
     if (!daemonBin) {
-      throw new Error('ZephyrDaemon binary not found at ../ZephyrDaemon/bin/zephyr');
+      throw new Error(
+        'VerdorDaemon/ZephyrDaemon binary not found at ../VerdorDaemon/bin/zephyr or ../ZephyrDaemon/bin/zephyr',
+      );
     }
     if (!fs.existsSync(distMainEntry)) {
       throw new Error(`dist/main/index.cjs not found; run pnpm run build first`);

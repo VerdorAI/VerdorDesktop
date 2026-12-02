@@ -76,6 +76,7 @@ async function waitFor<T>(
 describe('ZephyrDesktop v1 real ZephyrDaemon 3-mode integration', () => {
   const daemonBin =
     findZephyrDaemonBinary([
+      path.resolve(__dirname, '../../../VerdorDaemon/bin/zephyr'),
       path.resolve(__dirname, '../../../ZephyrDaemon/bin/zephyr'),
     ]) ?? '';
 
@@ -92,7 +93,7 @@ describe('ZephyrDesktop v1 real ZephyrDaemon 3-mode integration', () => {
   beforeAll(async () => {
     if (!daemonBin) {
       throw new Error(
-        'ZephyrDaemon binary not found at ../ZephyrDaemon/bin/zephyr or PATH',
+        'VerdorDaemon/ZephyrDaemon binary not found at ../VerdorDaemon/bin/zephyr, ../ZephyrDaemon/bin/zephyr, or PATH',
       );
     }
 

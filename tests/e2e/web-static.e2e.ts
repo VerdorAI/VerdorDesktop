@@ -274,7 +274,7 @@ describe('Wave 4 E2E · Pure Static Web Dual-Mode Deployment (dist/renderer/)', 
     await browser.page.evalJs(`window.dispatchEvent(new Event('focus'));`);
     await sleep(60);
 
-    // 3. Switch theme to Light (#faf9f5) and Dark (#21211f)
+    // 3. Switch theme to Light (#faf9f5) and Dark (#1f1f1d)
     await browser.page.evalJs(`
       const lightBtn = Array.from(document.querySelectorAll('button')).find((b) =>
         (b.textContent || '').trim() === '日和浅色',
@@ -326,8 +326,8 @@ describe('Wave 4 E2E · Pure Static Web Dual-Mode Deployment (dist/renderer/)', 
     `);
     expect(darkCheck.dataTheme).toBe('dark');
     expect(darkCheck.hasDarkClass).toBe(true);
-    expect(darkCheck.bgVar).toBe('#21211f');
-    expect(darkCheck.bodyBg).toBe('rgb(33, 33, 31)');
+    expect(darkCheck.bgVar).toBe('#1f1f1d');
+    expect(darkCheck.bodyBg).toBe('rgb(31, 31, 29)');
 
     // 4. Switch motionMode -> reduced -> off and verify computed CSS convergence
     await browser.page.evalJs(`

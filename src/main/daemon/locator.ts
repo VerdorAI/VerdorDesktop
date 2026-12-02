@@ -62,15 +62,19 @@ function isExecutableFile(candidate: string): boolean {
 
 /**
  * Locates the local `zephyr` daemon binary:
- * 1. `ZEPHYR_DAEMON_BIN` env var
+ * 1. `VERDOR_DAEMON_BIN` / `ZEPHYR_DAEMON_BIN` env var
  * 2. Caller-provided extraCandidates
- * 3. Sibling `../ZephyrDaemon/bin/zephyr` (relative to project root, bundle dir, or cwd)
+ * 3. Sibling `../VerdorDaemon/bin/zephyr` or `../ZephyrDaemon/bin/zephyr`
+ *    (relative to project root, bundle dir, or cwd)
  * 4. `PATH` lookup
  */
 export function findZephyrDaemonBinary(extraCandidates: string[] = []): string | null {
   const binName = process.platform === 'win32' ? 'zephyr.exe' : 'zephyr';
   const candidates: string[] = [];
 
+  if (process.env.VERDOR_DAEMON_BIN?.trim()) {
+    candidates.push(path.resolve(process.env.VERDOR_DAEMON_BIN.trim()));
+  }
   if (process.env.ZEPHYR_DAEMON_BIN?.trim()) {
     candidates.push(path.resolve(process.env.ZEPHYR_DAEMON_BIN.trim()));
   }
@@ -89,6 +93,8 @@ export function findZephyrDaemonBinary(extraCandidates: string[] = []): string |
     path.resolve(__dirname, '../../../..'),
   ];
   for (const base of baseDirs) {
+    candidates.push(path.resolve(base, '../VerdorDaemon/bin', binName));
+    candidates.push(path.resolve(base, 'VerdorDaemon/bin', binName));
     candidates.push(path.resolve(base, '../ZephyrDaemon/bin', binName));
     candidates.push(path.resolve(base, 'ZephyrDaemon/bin', binName));
   }
