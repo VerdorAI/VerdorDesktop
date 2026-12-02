@@ -2,6 +2,7 @@ import React, { useEffect } from 'react';
 import { getZephyrClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { usePetStore } from '@/stores/pet.store';
+import { usePluginStore } from '@/stores/plugin.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useTerminalStore } from '@/stores/terminal.store';
 import { useUiStore } from '@/stores/ui.store';
@@ -56,6 +57,9 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
         if (state.status === 'connected') {
           void useSessionStore.getState().refreshSessions();
           void useTerminalStore.getState().refreshTasks();
+          void usePluginStore
+            .getState()
+            .refreshPlugins(useWorkspaceStore.getState().workspaceRoot);
         }
         usePetStore.getState().syncPetMoodFromAppState();
       });
@@ -66,10 +70,14 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
       if (state.status === 'connected') {
         void useSessionStore.getState().refreshSessions();
         void useTerminalStore.getState().refreshTasks();
+        void usePluginStore
+          .getState()
+          .refreshPlugins(useWorkspaceStore.getState().workspaceRoot);
       } else if (state.status === 'disconnected') {
         useSessionStore.getState().reset();
         useWorkspaceStore.getState().reset();
         useTerminalStore.getState().reset();
+        usePluginStore.getState().reset();
       }
       usePetStore.getState().syncPetMoodFromAppState();
     });
@@ -89,6 +97,7 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
 
     const unsubNotice = client.onNotice((frame) => {
       useSessionStore.getState().handleNotice(frame);
+      usePluginStore.getState().handleNotice(frame);
       if (frame.payload === 'backgroundTask') {
         void useTerminalStore.getState().refreshTasks();
       }

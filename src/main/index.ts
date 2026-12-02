@@ -5,6 +5,12 @@ import { TrayManager } from './app/tray';
 import { WindowManager } from './app/window-manager';
 import { ConnectionManager } from './connection-manager';
 import { registerZephyrIpc } from './ipc';
+import {
+  registerPluginProtocolHandler,
+  registerPluginProtocolScheme,
+} from './protocol/plugin-protocol';
+
+registerPluginProtocolScheme();
 
 let windowManager: WindowManager | null = null;
 
@@ -22,6 +28,7 @@ if (hasSingleInstanceLock) {
   void app.whenReady().then(() => {
     const connectionManager = new ConnectionManager();
     const unregisterIpc = registerZephyrIpc(connectionManager);
+    const unregisterPluginProtocol = registerPluginProtocolHandler(connectionManager);
 
     windowManager = new WindowManager({
       store: connectionManager.getStore(),
@@ -41,7 +48,10 @@ if (hasSingleInstanceLock) {
       connectionManager,
       windowManager,
       trayManager,
-      unregisterIpc,
+      unregisterIpc: () => {
+        unregisterPluginProtocol();
+        unregisterIpc();
+      },
     });
 
     windowManager.createMainWindow();

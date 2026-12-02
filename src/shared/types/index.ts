@@ -4,3 +4,4 @@ export * from './workspace';
 export * from './background';
 export * from './preferences';
 export * from './link-card';
+export * from './plugin';

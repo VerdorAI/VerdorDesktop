@@ -8,19 +8,30 @@ import type {
   GetDiagnosticsResponse__Output,
   GetGitStatusResponse__Output,
   GetIdentityResponse__Output,
+  GetPluginViewInput,
+  GetPluginViewResult,
   GetSessionSnapshotResponse__Output,
   HandshakeResponse__Output,
   HarnessInfo__Output,
+  InvokePluginActionInput,
+  InvokePluginActionResult,
+  ListPluginsInput,
+  ListPluginsResult,
   MentionCandidate__Output,
   NoticeFrame__Output,
+  PluginBoardStatusItemDto,
+  PluginInfoDto,
   PreviewLinkInput,
   PreviewLinkResult,
+  ReadPluginAssetInput,
+  ReadPluginAssetResult,
   SendSessionCommandInput,
   SendSessionCommandResponse__Output,
   SerializedBackgroundFrame,
   SessionServerFrame__Output,
   SessionSnapshotRefreshEvent,
   SessionSummary__Output,
+  SetPluginTrustInput,
   SkillInfo__Output,
   SlashCommandInfo__Output,
   TaskScope,
@@ -320,6 +331,36 @@ export class ZephyrRpcFacade extends EventEmitter {
   // PluginService
   public previewLink(req: PreviewLinkInput, nodeId?: string): Promise<PreviewLinkResult> {
     return this.pluginService.previewLink(req, nodeId);
+  }
+
+  public listPlugins(req?: ListPluginsInput, nodeId?: string): Promise<ListPluginsResult> {
+    return this.pluginService.listPlugins(req, nodeId);
+  }
+
+  public setPluginTrust(req: SetPluginTrustInput, nodeId?: string): Promise<PluginInfoDto> {
+    return this.pluginService.setPluginTrust(req, nodeId);
+  }
+
+  public readPluginAsset(req: ReadPluginAssetInput, nodeId?: string): Promise<ReadPluginAssetResult> {
+    return this.pluginService.readPluginAsset(req, nodeId);
+  }
+
+  public getPluginView(req: GetPluginViewInput, nodeId?: string): Promise<GetPluginViewResult> {
+    return this.pluginService.getPluginView(req, nodeId);
+  }
+
+  public invokePluginAction(
+    req: InvokePluginActionInput,
+    nodeId?: string,
+  ): Promise<InvokePluginActionResult> {
+    return this.pluginService.invokePluginAction(req, nodeId);
+  }
+
+  public listPluginBoardStatus(
+    workspaceRoot?: string,
+    nodeId?: string,
+  ): Promise<PluginBoardStatusItemDto[]> {
+    return this.pluginService.listPluginBoardStatus(workspaceRoot, nodeId);
   }
 }
 

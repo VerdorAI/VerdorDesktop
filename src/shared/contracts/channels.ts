@@ -47,8 +47,14 @@ export const IPC_INVOKE = {
   configGetIdentity: 'zephyr:config:get-identity',
   configGetDiagnostics: 'zephyr:config:get-diagnostics',
 
-  // PluginService (link preview & future plugin abilities)
+  // PluginService (link preview & open plugin abilities)
   pluginPreviewLink: 'zephyr:plugin:preview-link',
+  pluginListPlugins: 'zephyr:plugin:list-plugins',
+  pluginSetTrust: 'zephyr:plugin:set-trust',
+  pluginReadAsset: 'zephyr:plugin:read-asset',
+  pluginGetView: 'zephyr:plugin:get-view',
+  pluginInvokeAction: 'zephyr:plugin:invoke-action',
+  pluginListBoardStatus: 'zephyr:plugin:list-board-status',
 } as const;
 
 export const IPC_EVENTS = {

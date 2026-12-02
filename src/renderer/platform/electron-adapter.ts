@@ -11,13 +11,23 @@ import type {
   GetDiagnosticsResponse__Output,
   GetGitStatusResponse__Output,
   GetIdentityResponse__Output,
+  GetPluginViewInput,
+  GetPluginViewResult,
   GetSessionSnapshotResponse__Output,
   HarnessInfo__Output,
+  InvokePluginActionInput,
+  InvokePluginActionResult,
+  ListPluginsInput,
+  ListPluginsResult,
   LocalDaemonProbeResult,
   MentionCandidate__Output,
   NoticeFrame__Output,
+  PluginBoardStatusItemDto,
+  PluginInfoDto,
   PreviewLinkInput,
   PreviewLinkResult,
+  ReadPluginAssetInput,
+  ReadPluginAssetResult,
   RemoteNodeProfile,
   SendSessionCommandInput,
   SendSessionCommandResponse__Output,
@@ -25,6 +35,7 @@ import type {
   SessionServerFrame__Output,
   SessionSnapshotRefreshEvent,
   SessionSummary__Output,
+  SetPluginTrustInput,
   SkillInfo__Output,
   SlashCommandInfo__Output,
   TaskScope,
@@ -224,6 +235,48 @@ export class ElectronIpcAdapter implements ZephyrClient {
       });
     }
     return this.bridge.previewLink(req);
+  }
+
+  listPlugins(req?: ListPluginsInput): Promise<ListPluginsResult> {
+    if (typeof this.bridge.listPlugins !== 'function') {
+      return Promise.resolve({ plugins: [], pluginsEnabled: false, unimplemented: true });
+    }
+    return this.bridge.listPlugins(req);
+  }
+
+  setPluginTrust(req: SetPluginTrustInput): Promise<PluginInfoDto> {
+    if (typeof this.bridge.setPluginTrust !== 'function') {
+      return Promise.reject(new Error('PluginService.SetPluginTrust is unavailable'));
+    }
+    return this.bridge.setPluginTrust(req);
+  }
+
+  readPluginAsset(req: ReadPluginAssetInput): Promise<ReadPluginAssetResult> {
+    if (typeof this.bridge.readPluginAsset !== 'function') {
+      return Promise.reject(new Error('PluginService.ReadPluginAsset is unavailable'));
+    }
+    return this.bridge.readPluginAsset(req);
+  }
+
+  getPluginView(req: GetPluginViewInput): Promise<GetPluginViewResult> {
+    if (typeof this.bridge.getPluginView !== 'function') {
+      return Promise.reject(new Error('PluginService.GetPluginView is unavailable'));
+    }
+    return this.bridge.getPluginView(req);
+  }
+
+  invokePluginAction(req: InvokePluginActionInput): Promise<InvokePluginActionResult> {
+    if (typeof this.bridge.invokePluginAction !== 'function') {
+      return Promise.reject(new Error('PluginService.InvokePluginAction is unavailable'));
+    }
+    return this.bridge.invokePluginAction(req);
+  }
+
+  listPluginBoardStatus(workspaceRoot?: string): Promise<PluginBoardStatusItemDto[]> {
+    if (typeof this.bridge.listPluginBoardStatus !== 'function') {
+      return Promise.resolve([]);
+    }
+    return this.bridge.listPluginBoardStatus(workspaceRoot);
   }
 
   onConnectionState(cb: (state: ConnectionState) => void): () => void {

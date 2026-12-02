@@ -10,13 +10,23 @@ import type {
   GetDiagnosticsResponse__Output,
   GetGitStatusResponse__Output,
   GetIdentityResponse__Output,
+  GetPluginViewInput,
+  GetPluginViewResult,
   GetSessionSnapshotResponse__Output,
   HarnessInfo__Output,
+  InvokePluginActionInput,
+  InvokePluginActionResult,
+  ListPluginsInput,
+  ListPluginsResult,
   LocalDaemonProbeResult,
   MentionCandidate__Output,
   NoticeFrame__Output,
+  PluginBoardStatusItemDto,
+  PluginInfoDto,
   PreviewLinkInput,
   PreviewLinkResult,
+  ReadPluginAssetInput,
+  ReadPluginAssetResult,
   RemoteNodeProfile,
   SendSessionCommandInput,
   SendSessionCommandResponse__Output,
@@ -24,6 +34,7 @@ import type {
   SessionServerFrame__Output,
   SessionSnapshotRefreshEvent,
   SessionSummary__Output,
+  SetPluginTrustInput,
   SkillInfo__Output,
   SlashCommandInfo__Output,
   TaskScope,
@@ -32,6 +43,12 @@ import type {
 
 export interface PluginPreviewBridge {
   previewLink(req: PreviewLinkInput): Promise<PreviewLinkResult>;
+  listPlugins?(req?: ListPluginsInput): Promise<ListPluginsResult>;
+  setPluginTrust?(req: SetPluginTrustInput): Promise<PluginInfoDto>;
+  readPluginAsset?(req: ReadPluginAssetInput): Promise<ReadPluginAssetResult>;
+  getPluginView?(req: GetPluginViewInput): Promise<GetPluginViewResult>;
+  invokePluginAction?(req: InvokePluginActionInput): Promise<InvokePluginActionResult>;
+  listPluginBoardStatus?(workspaceRoot?: string): Promise<PluginBoardStatusItemDto[]>;
 }
 
 export interface ZephyrDesktopApi extends Partial<PluginPreviewBridge> {

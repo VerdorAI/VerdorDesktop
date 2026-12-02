@@ -3,6 +3,10 @@ import { createConnectTransport } from '@connectrpc/connect-web';
 import type { ZephyrClient } from '@shared/contracts/desktop-api';
 import {
   LINK_CARD_LIMITS,
+  normalizePluginInfo,
+  normalizePluginTone,
+  normalizePluginViewDocument,
+  normalizePluginViewPatch,
   normalizePreviewLinkResponse,
   type BackgroundTaskSummary__Output,
   type ConnectHttpsRemoteConfig,
@@ -16,16 +20,26 @@ import {
   type GetDiagnosticsResponse__Output,
   type GetGitStatusResponse__Output,
   type GetIdentityResponse__Output,
+  type GetPluginViewInput,
+  type GetPluginViewResult,
   type GetSessionSnapshotResponse__Output,
   type HandshakeResponse__Output,
   type HarnessInfo__Output,
   type HubZkRelayRemoteConfig,
+  type InvokePluginActionInput,
+  type InvokePluginActionResult,
+  type ListPluginsInput,
+  type ListPluginsResult,
   type LocalDaemonProbeResult,
   type MentionCandidate__Output,
   type NoticeFrame__Output,
+  type PluginBoardStatusItemDto,
+  type PluginInfoDto,
   type PreviewLinkInput,
   type PreviewLinkResponse__Output,
   type PreviewLinkResult,
+  type ReadPluginAssetInput,
+  type ReadPluginAssetResult,
   type RemoteNodeProfile,
   type SendSessionCommandInput,
   type SendSessionCommandResponse__Output,
@@ -33,6 +47,7 @@ import {
   type SessionServerFrame__Output,
   type SessionSnapshotRefreshEvent,
   type SessionSummary__Output,
+  type SetPluginTrustInput,
   type SkillInfo__Output,
   type SlashCommandInfo__Output,
   type TaskScope,
@@ -941,6 +956,148 @@ export class WebConnectAdapter implements ZephyrClient {
         card: null,
         failureReason: message,
       };
+    }
+  }
+
+  async listPlugins(req: ListPluginsInput = {}): Promise<ListPluginsResult> {
+    if (!this.connectBaseUrl) {
+      return { plugins: [], pluginsEnabled: false };
+    }
+    try {
+      const raw = await this.invokeConnectUnary<
+        { workspaceRoot: string; includeDisabled: boolean },
+        { plugins?: unknown[]; pluginsEnabled?: boolean }
+      >('zephyr.core.v1.PluginService', 'ListPlugins', {
+        workspaceRoot: req.workspaceRoot?.trim() ?? '',
+        includeDisabled: req.includeDisabled ?? true,
+      });
+      return {
+        plugins: (raw.plugins ?? []).map((p) => normalizePluginInfo(p)),
+        pluginsEnabled: Boolean(raw.pluginsEnabled),
+      };
+    } catch {
+      return { plugins: [], pluginsEnabled: false, unimplemented: true };
+    }
+  }
+
+  async setPluginTrust(req: SetPluginTrustInput): Promise<PluginInfoDto> {
+    const raw = await this.invokeConnectUnary<
+      Record<string, unknown>,
+      { plugin?: unknown }
+    >('zephyr.core.v1.PluginService', 'SetPluginTrust', {
+      pluginId: req.pluginId,
+      workspaceRoot: req.workspaceRoot?.trim() ?? '',
+      manifestHash: req.manifestHash ?? '',
+      trusted: req.trusted,
+      enabled: req.enabled,
+      grantedPermissions: req.grantedPermissions ? [...req.grantedPermissions] : [],
+    });
+    return normalizePluginInfo(raw.plugin);
+  }
+
+  async readPluginAsset(req: ReadPluginAssetInput): Promise<ReadPluginAssetResult> {
+    const raw = await this.invokeConnectUnary<
+      Record<string, unknown>,
+      { notModified?: boolean; contentType?: string; etag?: string; content?: string }
+    >('zephyr.core.v1.PluginService', 'ReadPluginAsset', {
+      pluginId: req.pluginId,
+      workspaceRoot: req.workspaceRoot?.trim() ?? '',
+      assetPath: req.assetPath,
+      ifNoneMatch: req.ifNoneMatch ?? '',
+    });
+    const decoded =
+      typeof raw.content === 'string' && raw.content.length > 0 && typeof atob === 'function'
+        ? Uint8Array.from(atob(raw.content), (c) => c.charCodeAt(0))
+        : new Uint8Array(0);
+    return {
+      notModified: Boolean(raw.notModified),
+      contentType: raw.contentType ?? 'application/octet-stream',
+      etag: raw.etag ?? '',
+      content: decoded,
+    };
+  }
+
+  async getPluginView(req: GetPluginViewInput): Promise<GetPluginViewResult> {
+    const raw = await this.invokeConnectUnary<
+      Record<string, unknown>,
+      { notModified?: boolean; layoutUnchanged?: boolean; document?: unknown; patches?: unknown[] }
+    >('zephyr.core.v1.PluginService', 'GetPluginView', {
+      pluginId: req.pluginId,
+      workspaceRoot: req.workspaceRoot?.trim() ?? '',
+      sessionId: req.sessionId?.trim() ?? '',
+      viewId: req.viewId ?? 'main',
+      knownLayoutHash: req.knownLayoutHash ?? '',
+      knownDataRev: String(req.knownDataRev ?? 0),
+      slot: req.slot ?? 'compact',
+      cursor: req.cursor ?? '',
+      pageSize: req.pageSize ?? 30,
+    });
+    return {
+      notModified: Boolean(raw.notModified),
+      layoutUnchanged: Boolean(raw.layoutUnchanged),
+      document: normalizePluginViewDocument(raw.document),
+      patches: (raw.patches ?? []).map((p) => normalizePluginViewPatch(p)),
+    };
+  }
+
+  async invokePluginAction(req: InvokePluginActionInput): Promise<InvokePluginActionResult> {
+    const raw = await this.invokeConnectUnary<
+      Record<string, unknown>,
+      {
+        ok?: boolean;
+        resultJson?: string;
+        errorMessage?: string;
+        patches?: unknown[];
+        updatedDocument?: unknown;
+        composeQuote?: string;
+        openSheet?: boolean;
+        closeSheet?: boolean;
+        focusItemId?: string;
+      }
+    >('zephyr.core.v1.PluginService', 'InvokePluginAction', {
+      pluginId: req.pluginId,
+      workspaceRoot: req.workspaceRoot?.trim() ?? '',
+      sessionId: req.sessionId?.trim() ?? '',
+      viewId: req.viewId ?? 'main',
+      actionId: req.actionId,
+      payloadJson: req.payloadJson ?? '{}',
+      stateJson: req.stateJson ?? '{}',
+      cursor: req.cursor ?? '',
+      pageSize: req.pageSize ?? 30,
+    });
+    return {
+      ok: Boolean(raw.ok),
+      resultJson: raw.resultJson ?? '',
+      errorMessage: raw.errorMessage ?? '',
+      patches: (raw.patches ?? []).map((p) => normalizePluginViewPatch(p)),
+      updatedDocument: normalizePluginViewDocument(raw.updatedDocument),
+      composeQuote: raw.composeQuote ?? '',
+      openSheet: Boolean(raw.openSheet),
+      closeSheet: Boolean(raw.closeSheet),
+      focusItemId: raw.focusItemId ?? '',
+    };
+  }
+
+  async listPluginBoardStatus(workspaceRoot = ''): Promise<PluginBoardStatusItemDto[]> {
+    if (!this.connectBaseUrl) return [];
+    try {
+      const raw = await this.invokeConnectUnary<
+        { workspaceRoot: string },
+        { items?: Array<Record<string, unknown>> }
+      >('zephyr.core.v1.PluginService', 'ListPluginBoardStatus', {
+        workspaceRoot: workspaceRoot.trim(),
+      });
+      return (raw.items ?? []).map((item) => ({
+        pluginId: typeof item.pluginId === 'string' ? item.pluginId : '',
+        id: typeof item.id === 'string' ? item.id : '',
+        label: typeof item.label === 'string' ? item.label : '',
+        value: typeof item.value === 'string' ? item.value : '',
+        tone: normalizePluginTone(item.tone),
+        detail: typeof item.detail === 'string' ? item.detail : '',
+        actionId: typeof item.actionId === 'string' ? item.actionId : '',
+      }));
+    } catch {
+      return [];
     }
   }
 

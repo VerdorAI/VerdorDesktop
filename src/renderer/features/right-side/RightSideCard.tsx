@@ -1,7 +1,9 @@
 import * as React from 'react';
 import { ArrowLeft, Check, ChevronsRight, Lock, Plus, Rows2, X } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { PluginPaneContent } from '@/features/plugins/PluginPaneContent';
 import { cn } from '@/lib/utils';
+import { usePluginStore } from '@/stores/plugin.store';
 import {
   FLOATING_EDGE_GAP,
   PLUGIN_SHEET_WIDTH_RATIO_DEFAULT,
@@ -64,6 +66,9 @@ const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
 }) => {
   const collapsePaneSheet = useUiStore((s) => s.collapsePaneSheet);
   const requestPluginSheetOpen = useUiStore((s) => s.requestPluginSheetOpen);
+  const hasLivePlugin = usePluginStore((s) =>
+    s.plugins.some((p) => p.pluginId === slot.pluginId),
+  );
 
   const allowSheet = slot.sheet.enabled && slot.sheet.policy !== 'locked-compact';
   const showSheet = allowSheet && pane.sheetOpen;
@@ -117,20 +122,28 @@ const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
             data-plugin-view-slot="sheet"
             className="min-h-0 flex-1 overflow-y-auto p-4 text-[12.5px]"
           >
-            <div className="space-y-3 rounded-xl border border-border bg-card p-4">
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-mono text-[12px] font-medium text-foreground">
-                  {pane.selectedItemPath || `${slot.pluginId} 详情视图`}
-                </span>
-                <span className="rounded bg-primary/12 px-1.5 py-0.5 font-mono text-[10.5px] text-primary">
-                  {slot.sheet.policy} · {ratioPct}%
-                </span>
+            {hasLivePlugin ? (
+              <PluginPaneContent
+                pluginId={slot.pluginId}
+                slot="sheet"
+                viewId={pane.selectedItemPath || 'main'}
+              />
+            ) : (
+              <div className="space-y-3 rounded-xl border border-border bg-card p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-[12px] font-medium text-foreground">
+                    {pane.selectedItemPath || `${slot.pluginId} 详情视图`}
+                  </span>
+                  <span className="rounded bg-primary/12 px-1.5 py-0.5 font-mono text-[10.5px] text-primary">
+                    {slot.sheet.policy} · {ratioPct}%
+                  </span>
+                </div>
+                <p className="text-[12px] leading-relaxed text-muted-foreground">
+                  {slot.description ||
+                    '此区域为插件 ui.right_side@v1 左侧 Sheet 详情宿位，支持声明式 SDUI 与沙箱 iframe 挂载。'}
+                </p>
               </div>
-              <p className="text-[12px] leading-relaxed text-muted-foreground">
-                {slot.description ||
-                  '此区域为插件 ui.right_side@v1 左侧 Sheet 详情宿位，支持声明式 SDUI 与沙箱 iframe 挂载。'}
-              </p>
-            </div>
+            )}
           </div>
         </div>
       ) : null}
@@ -160,9 +173,13 @@ const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
             data-plugin-view-slot="compact"
             className="space-y-2.5 rounded-xl border border-dashed border-border bg-background/50 p-3.5 text-[12px]"
           >
-            <p className="leading-relaxed text-foreground/90">
-              {slot.description || `已挂载插件扩展槽位（${slot.tabId}）。`}
-            </p>
+            {hasLivePlugin ? (
+              <PluginPaneContent pluginId={slot.pluginId} slot="compact" />
+            ) : (
+              <p className="leading-relaxed text-foreground/90">
+                {slot.description || `已挂载插件扩展槽位（${slot.tabId}）。`}
+              </p>
+            )}
             {allowSheet ? (
               <div className="flex flex-wrap items-center gap-1.5 pt-1">
                 <button

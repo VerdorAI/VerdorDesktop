@@ -6,6 +6,9 @@ import type { ApprovalPendingNotice as _zephyr_core_v1_ApprovalPendingNotice, Ap
 import type { ApprovalResolvedNotice as _zephyr_core_v1_ApprovalResolvedNotice, ApprovalResolvedNotice__Output as _zephyr_core_v1_ApprovalResolvedNotice__Output } from '../../../zephyr/core/v1/ApprovalResolvedNotice';
 import type { BackgroundTaskNotice as _zephyr_core_v1_BackgroundTaskNotice, BackgroundTaskNotice__Output as _zephyr_core_v1_BackgroundTaskNotice__Output } from '../../../zephyr/core/v1/BackgroundTaskNotice';
 import type { DaemonStatusNotice as _zephyr_core_v1_DaemonStatusNotice, DaemonStatusNotice__Output as _zephyr_core_v1_DaemonStatusNotice__Output } from '../../../zephyr/core/v1/DaemonStatusNotice';
+import type { PluginStateChangedNotice as _zephyr_core_v1_PluginStateChangedNotice, PluginStateChangedNotice__Output as _zephyr_core_v1_PluginStateChangedNotice__Output } from '../../../zephyr/core/v1/PluginStateChangedNotice';
+import type { PluginUiEffectNotice as _zephyr_core_v1_PluginUiEffectNotice, PluginUiEffectNotice__Output as _zephyr_core_v1_PluginUiEffectNotice__Output } from '../../../zephyr/core/v1/PluginUiEffectNotice';
+import type { PluginViewPatchedNotice as _zephyr_core_v1_PluginViewPatchedNotice, PluginViewPatchedNotice__Output as _zephyr_core_v1_PluginViewPatchedNotice__Output } from '../../../zephyr/core/v1/PluginViewPatchedNotice';
 import type { Long } from '@grpc/proto-loader';
 
 export interface NoticeFrame {
@@ -17,7 +20,10 @@ export interface NoticeFrame {
   'approvalResolved'?: (_zephyr_core_v1_ApprovalResolvedNotice | null);
   'backgroundTask'?: (_zephyr_core_v1_BackgroundTaskNotice | null);
   'daemonStatus'?: (_zephyr_core_v1_DaemonStatusNotice | null);
-  'payload'?: "heartbeat"|"sessionChanged"|"approvalPending"|"approvalResolved"|"backgroundTask"|"daemonStatus";
+  'pluginStateChanged'?: (_zephyr_core_v1_PluginStateChangedNotice | null);
+  'pluginUiEffect'?: (_zephyr_core_v1_PluginUiEffectNotice | null);
+  'pluginViewPatched'?: (_zephyr_core_v1_PluginViewPatchedNotice | null);
+  'payload'?: "heartbeat"|"sessionChanged"|"approvalPending"|"approvalResolved"|"backgroundTask"|"daemonStatus"|"pluginStateChanged"|"pluginUiEffect"|"pluginViewPatched";
 }
 
 export interface NoticeFrame__Output {
@@ -29,5 +35,8 @@ export interface NoticeFrame__Output {
   'approvalResolved'?: (_zephyr_core_v1_ApprovalResolvedNotice__Output | null);
   'backgroundTask'?: (_zephyr_core_v1_BackgroundTaskNotice__Output | null);
   'daemonStatus'?: (_zephyr_core_v1_DaemonStatusNotice__Output | null);
-  'payload'?: "heartbeat"|"sessionChanged"|"approvalPending"|"approvalResolved"|"backgroundTask"|"daemonStatus";
+  'pluginStateChanged'?: (_zephyr_core_v1_PluginStateChangedNotice__Output | null);
+  'pluginUiEffect'?: (_zephyr_core_v1_PluginUiEffectNotice__Output | null);
+  'pluginViewPatched'?: (_zephyr_core_v1_PluginViewPatchedNotice__Output | null);
+  'payload'?: "heartbeat"|"sessionChanged"|"approvalPending"|"approvalResolved"|"backgroundTask"|"daemonStatus"|"pluginStateChanged"|"pluginUiEffect"|"pluginViewPatched";
 }
