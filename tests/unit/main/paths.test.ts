@@ -1,0 +1,131 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+  assertSocketPathWithinLimit,
+  computeHostHash,
+  isSocketPathWithinLimit,
+  MAX_SOCKET_PATH_BYTES,
+  resolveZephyrPaths,
+} from '../../../src/main/daemon/paths';
+import { createShortSidecarSocketDir } from '../../../src/main/daemon/sidecar';
+import { DesktopStore } from '../../../src/main/storage/desktop-store';
+
+describe('main/daemon/paths & storage/desktop-store', () => {
+  const tempDirs: string[] = [];
+
+  afterEach(() => {
+    for (const dir of tempDirs.splice(0)) {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('computes deterministic 16-char lowercase hex SHA-256 host_hash matching ZephyrDaemon', () => {
+    const machineId = 'zephyr-test-machine-001';
+    const expected = crypto.createHash('sha256').update(machineId, 'utf8').digest('hex').slice(0, 16);
+
+    expect(computeHostHash(machineId)).toBe(expected);
+    expect(computeHostHash(`  ${machineId}  `)).toBe(expected);
+    expect(computeHostHash(machineId)).toMatch(/^[0-9a-f]{16}$/);
+  });
+
+  it('resolves ~/.zephyr/daemon and ~/.zephyr/desktop paths consistently without touching disk', () => {
+    const fakeHome = path.join(os.tmpdir(), 'zephyr-paths-nonexistent-home');
+    const paths = resolveZephyrPaths({
+      homeDir: fakeHome,
+      machineId: 'machine-alpha',
+    });
+
+    const expectedHash = computeHostHash('machine-alpha');
+    expect(paths.hostHash).toBe(expectedHash);
+    expect(paths.homeDir).toBe(path.resolve(fakeHome));
+    expect(paths.zephyrRootDir).toBe(path.join(path.resolve(fakeHome), '.zephyr'));
+    expect(paths.daemonDir).toBe(path.join(paths.zephyrRootDir, 'daemon'));
+    expect(paths.hostDir).toBe(path.join(paths.daemonDir, 'hosts', expectedHash));
+    expect(paths.endpointFile).toBe(path.join(paths.hostDir, 'endpoint.json'));
+    expect(paths.lockFile).toBe(path.join(paths.hostDir, 'daemon.lock'));
+    expect(paths.defaultSocketPath).toBe(path.join(paths.daemonDir, `d-${expectedHash}.sock`));
+    expect(paths.desktopDir).toBe(path.join(paths.zephyrRootDir, 'desktop'));
+    expect(paths.desktopPreferencesFile).toBe(path.join(paths.desktopDir, 'preferences.json'));
+    expect(paths.desktopProfilesFile).toBe(path.join(paths.desktopDir, 'profiles.json'));
+    expect(paths.desktopWindowStateFile).toBe(path.join(paths.desktopDir, 'window-state.json'));
+    expect(fs.existsSync(fakeHome)).toBe(false);
+  });
+
+  it('enforces Unix Domain Socket path limit strictly under 100 UTF-8 bytes', () => {
+    expect(MAX_SOCKET_PATH_BYTES).toBe(100);
+
+    const exact99 = `/${'a'.repeat(98)}`;
+    const exact100 = `/${'a'.repeat(99)}`;
+    expect(Buffer.byteLength(exact99, 'utf8')).toBe(99);
+    expect(Buffer.byteLength(exact100, 'utf8')).toBe(100);
+
+    expect(isSocketPathWithinLimit(exact99)).toBe(true);
+    expect(isSocketPathWithinLimit(exact100)).toBe(false);
+    expect(isSocketPathWithinLimit('')).toBe(false);
+    expect(() => assertSocketPathWithinLimit(exact99)).not.toThrow();
+    expect(() => assertSocketPathWithinLimit(exact100)).toThrow(/100-byte limit/i);
+
+    // Reserve suffix for daemon atomic takeover `<socket>.tmp.<pid>`
+    const base90 = `/${'b'.repeat(89)}`;
+    expect(isSocketPathWithinLimit(base90)).toBe(true);
+    expect(isSocketPathWithinLimit(base90, '.tmp.9999999')).toBe(false);
+    expect(() => assertSocketPathWithinLimit(base90, '.tmp.9999999')).toThrow(/100-byte limit/i);
+
+    // Multi-byte UTF-8 characters (3 bytes per CJK char) must be measured in UTF-8 bytes, not length
+    const cjkPath = `/${'幽'.repeat(34)}`; // 35 chars, 1 + 102 = 103 UTF-8 bytes
+    expect(cjkPath.length).toBeLessThan(100);
+    expect(Buffer.byteLength(cjkPath, 'utf8')).toBe(103);
+    expect(isSocketPathWithinLimit(cjkPath)).toBe(false);
+  });
+
+  it('allocates a short sidecar socket directory strictly under 100 bytes including takeover suffix', () => {
+    const allocated = createShortSidecarSocketDir();
+    tempDirs.push(allocated.dir);
+
+    expect(fs.existsSync(allocated.dir)).toBe(true);
+    expect(isSocketPathWithinLimit(allocated.socketPath, '.tmp.9999999')).toBe(true);
+  });
+
+  it('DesktopStore persists new optional UI preferences while stripping secret keys', () => {
+    const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'zeph-store-'));
+    tempDirs.push(tmpHome);
+
+    const paths = resolveZephyrPaths({ homeDir: tmpHome, machineId: 'store-test' });
+    const store = new DesktopStore(paths);
+
+    const initial = store.loadPreferences();
+    expect(initial.clientId).toMatch(/^desktop-/);
+    expect(initial.sidebarWidth).toBe(280);
+    expect(initial.terminalHeight).toBe(240);
+    expect(initial.terminalOpen).toBe(false);
+
+    const updated = store.updatePreferences({
+      theme: 'light',
+      motionMode: 'reduced',
+      inspectorWidth: 420,
+      inspectorOpen: true,
+      sidebarOpen: false,
+      petPlacement: 'docked',
+      // Attempt injecting forbidden secret keys via unsafe cast
+      ...({ apiKey: 'sk-forbidden', oauthToken: 'oauth-forbidden' } as Record<string, unknown>),
+    });
+
+    expect(updated.theme).toBe('light');
+    expect(updated.motionMode).toBe('reduced');
+    expect(updated.inspectorWidth).toBe(420);
+    expect(updated.inspectorOpen).toBe(true);
+    expect(updated.sidebarOpen).toBe(false);
+    expect(updated.petPlacement).toBe('docked');
+    expect(updated.clientId).toBe(initial.clientId);
+
+    const reloaded = store.loadPreferences();
+    expect(reloaded).toEqual(updated);
+
+    const rawFile = fs.readFileSync(paths.desktopPreferencesFile, 'utf8');
+    expect(rawFile).not.toContain('sk-forbidden');
+    expect(rawFile).not.toContain('oauth-forbidden');
+  });
+});

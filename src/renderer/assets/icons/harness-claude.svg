@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none">
+  <defs>
+    <linearGradient id="harness-claude-grad" x1="2" y1="2" x2="22" y2="22" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#e08a5e" />
+      <stop offset="100%" stop-color="#c4663b" />
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="20" height="20" rx="6" fill="url(#harness-claude-grad)" />
+  <path
+    d="M12 5.5V18.5M5.5 12H18.5M7.4 7.4L16.6 16.6M16.6 7.4L7.4 16.6"
+    stroke="#fdf8f3"
+    stroke-width="1.75"
+    stroke-linecap="round"
+  />
+  <circle cx="12" cy="12" r="2.2" fill="#f7decb" />
+</svg>

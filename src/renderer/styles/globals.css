@@ -1,0 +1,558 @@
+@import "tailwindcss";
+@import "./themes/biyori-bamboo-light.css";
+@import "./themes/ink-bamboo-dark.css";
+
+@custom-variant dark (&:where(.dark, .dark *, [data-theme="dark"], [data-theme="dark"] *));
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-border: var(--sidebar-border);
+
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-amber: var(--zephyr-amber);
+
+  --color-diff-add-bg: var(--diff-add-bg);
+  --color-diff-add-fg: var(--diff-add-fg);
+  --color-diff-del-bg: var(--diff-del-bg);
+  --color-diff-del-fg: var(--diff-del-fg);
+
+  --font-sans: "Inter", "Noto Sans SC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-serif: "Instrument Serif", "Noto Serif SC", Georgia, "Songti SC", serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --radius-2xl: calc(var(--radius) + 8px);
+}
+
+:root {
+  --motion-instant: 80ms;
+  --motion-fast: 150ms;
+  --motion-panel: 220ms;
+  --motion-pet-step: 120ms;
+  --motion-ms: 180ms;
+
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ease-panel: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-flip: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+html[data-motion="reduced"] {
+  --motion-instant: 40ms;
+  --motion-fast: 80ms;
+  --motion-panel: 120ms;
+  --motion-ms: 80ms;
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+  }
+
+  html,
+  body {
+    overflow: hidden;
+    background-color: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  :where(button, [role="button"], a, input, textarea, select, [tabindex]):focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+}
+
+/* 性能护栏：重绘域隔离 + 等宽数字 + 克制滚动条 */
+.contain-panel {
+  contain: layout style;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--input);
+}
+
+/* 仅合成层与色彩过渡（严禁对几何尺寸做帧级重排过渡） */
+.tx-panel {
+  transition:
+    transform var(--motion-panel) var(--ease-panel),
+    opacity var(--motion-panel) var(--ease-standard);
+}
+
+.tx-fast {
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard),
+    opacity var(--motion-fast) var(--ease-standard),
+    transform var(--motion-fast) var(--ease-standard);
+}
+
+@keyframes zephyr-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.spin-slow {
+  animation: zephyr-spin 1.15s linear infinite;
+}
+
+/* 弹窗与抽屉合成层动效（严格仅 transform + opacity） */
+@keyframes zephyr-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes zephyr-fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes zephyr-zoom-in {
+  from {
+    opacity: 0;
+    transform: scale(0.97) translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes zephyr-zoom-out {
+  from {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.97) translateY(4px);
+  }
+}
+
+@keyframes zephyr-slide-in-right {
+  from {
+    opacity: 0;
+    transform: translateX(100%);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes zephyr-slide-out-right {
+  from {
+    opacity: 1;
+    transform: translateX(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateX(100%);
+  }
+}
+
+@keyframes zephyr-slide-in-left {
+  from {
+    opacity: 0;
+    transform: translateX(-100%);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes zephyr-slide-out-left {
+  from {
+    opacity: 1;
+    transform: translateX(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateX(-100%);
+  }
+}
+
+@keyframes zephyr-slide-in-bottom {
+  from {
+    opacity: 0;
+    transform: translateY(100%);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes zephyr-slide-out-bottom {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(100%);
+  }
+}
+
+.zephyr-overlay[data-state="open"] {
+  animation: zephyr-fade-in var(--motion-fast) var(--ease-standard) forwards;
+}
+
+.zephyr-overlay[data-state="closed"] {
+  animation: zephyr-fade-out var(--motion-fast) var(--ease-standard) forwards;
+}
+
+.zephyr-dialog-content[data-state="open"] {
+  animation: zephyr-zoom-in var(--motion-panel) var(--ease-panel) forwards;
+}
+
+.zephyr-dialog-content[data-state="closed"] {
+  animation: zephyr-zoom-out var(--motion-fast) var(--ease-standard) forwards;
+}
+
+.zephyr-popover-content[data-state="open"] {
+  animation: zephyr-zoom-in var(--motion-fast) var(--ease-standard) forwards;
+}
+
+.zephyr-popover-content[data-state="closed"] {
+  animation: zephyr-zoom-out var(--motion-instant) var(--ease-standard) forwards;
+}
+
+.zephyr-drawer-right[data-state="open"] {
+  animation: zephyr-slide-in-right var(--motion-panel) var(--ease-panel) forwards;
+}
+
+.zephyr-drawer-right[data-state="closed"] {
+  animation: zephyr-slide-out-right var(--motion-fast) var(--ease-standard) forwards;
+}
+
+.zephyr-drawer-left[data-state="open"] {
+  animation: zephyr-slide-in-left var(--motion-panel) var(--ease-panel) forwards;
+}
+
+.zephyr-drawer-left[data-state="closed"] {
+  animation: zephyr-slide-out-left var(--motion-fast) var(--ease-standard) forwards;
+}
+
+.zephyr-drawer-bottom[data-state="open"] {
+  animation: zephyr-slide-in-bottom var(--motion-panel) var(--ease-panel) forwards;
+}
+
+.zephyr-drawer-bottom[data-state="closed"] {
+  animation: zephyr-slide-out-bottom var(--motion-fast) var(--ease-standard) forwards;
+}
+
+/* DiffFlipCounter：静止态 100% 锐利且无常驻 will-change；仅在数值跳变瞬间触发方向性模糊翻页 */
+.flip-slot {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  height: 1.35em;
+  min-width: 2.6ch;
+  overflow: hidden;
+  vertical-align: middle;
+}
+
+.flip-num {
+  display: inline-block;
+  line-height: 1.35em;
+}
+
+@keyframes flip-up-out {
+  0% {
+    transform: translateY(0);
+    opacity: 1;
+    filter: none;
+  }
+  100% {
+    transform: translateY(-75%);
+    opacity: 0;
+    filter: blur(2.5px);
+  }
+}
+
+@keyframes flip-up-in {
+  0% {
+    transform: translateY(75%);
+    opacity: 0;
+    filter: blur(2.5px);
+  }
+  100% {
+    transform: translateY(0);
+    opacity: 1;
+    filter: none;
+  }
+}
+
+@keyframes flip-down-out {
+  0% {
+    transform: translateY(0);
+    opacity: 1;
+    filter: none;
+  }
+  100% {
+    transform: translateY(75%);
+    opacity: 0;
+    filter: blur(2.5px);
+  }
+}
+
+@keyframes flip-down-in {
+  0% {
+    transform: translateY(-75%);
+    opacity: 0;
+    filter: blur(2.5px);
+  }
+  100% {
+    transform: translateY(0);
+    opacity: 1;
+    filter: none;
+  }
+}
+
+@keyframes flip-up-out-reduced {
+  0% {
+    transform: translateY(0);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(-45%);
+    opacity: 0;
+  }
+}
+
+@keyframes flip-up-in-reduced {
+  0% {
+    transform: translateY(45%);
+    opacity: 0;
+  }
+  100% {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+@keyframes flip-down-out-reduced {
+  0% {
+    transform: translateY(0);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(45%);
+    opacity: 0;
+  }
+}
+
+@keyframes flip-down-in-reduced {
+  0% {
+    transform: translateY(-45%);
+    opacity: 0;
+  }
+  100% {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+.anim-up-out {
+  position: absolute;
+  right: 0;
+  will-change: transform, opacity, filter;
+  animation: flip-up-out 240ms var(--ease-flip) forwards;
+}
+
+.anim-up-in {
+  will-change: transform, opacity, filter;
+  animation: flip-up-in 240ms var(--ease-flip) forwards;
+}
+
+.anim-down-out {
+  position: absolute;
+  right: 0;
+  will-change: transform, opacity, filter;
+  animation: flip-down-out 240ms var(--ease-flip) forwards;
+}
+
+.anim-down-in {
+  will-change: transform, opacity, filter;
+  animation: flip-down-in 240ms var(--ease-flip) forwards;
+}
+
+html[data-motion="reduced"] .anim-up-out {
+  will-change: transform, opacity;
+  animation: flip-up-out-reduced 140ms var(--ease-standard) forwards;
+}
+
+html[data-motion="reduced"] .anim-up-in {
+  will-change: transform, opacity;
+  animation: flip-up-in-reduced 140ms var(--ease-standard) forwards;
+}
+
+html[data-motion="reduced"] .anim-down-out {
+  will-change: transform, opacity;
+  animation: flip-down-out-reduced 140ms var(--ease-standard) forwards;
+}
+
+html[data-motion="reduced"] .anim-down-in {
+  will-change: transform, opacity;
+  animation: flip-down-in-reduced 140ms var(--ease-standard) forwards;
+}
+
+/* Timeline 渐进式高斯模糊入场（半径 <=4px、结束态 filter:none、animationend 回收合成层） */
+@keyframes tl-blur-enter {
+  0% {
+    opacity: 0;
+    transform: translateY(6px);
+    filter: blur(4px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+    filter: none;
+  }
+}
+
+@keyframes tl-fade-enter {
+  0% {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.tl-entering {
+  opacity: 0;
+  will-change: transform, opacity, filter;
+  animation: tl-blur-enter 260ms var(--ease-flip) var(--tl-delay, 0ms) forwards;
+}
+
+html[data-motion="reduced"] .tl-entering {
+  will-change: transform, opacity;
+  animation: tl-fade-enter 140ms var(--ease-standard) var(--tl-delay, 0ms) forwards;
+}
+
+/* 动效关闭与离屏窗口节能规则 */
+html[data-motion="off"] *,
+html[data-motion="off"] *::before,
+html[data-motion="off"] *::after {
+  transition-duration: 0.01ms !important;
+  animation-duration: 0.01ms !important;
+}
+
+html[data-motion="off"] .spin-slow,
+html[data-motion="off"] .tl-entering {
+  animation: none !important;
+  will-change: auto !important;
+}
+
+html[data-motion="off"] .tl-entering {
+  opacity: 1 !important;
+  filter: none !important;
+}
+
+html[data-window-visible="false"] *,
+html[data-window-visible="false"] *::before,
+html[data-window-visible="false"] *::after {
+  animation-play-state: paused !important;
+  transition-duration: 0.01ms !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html:not([data-motion="full"]) .tl-entering {
+    will-change: transform, opacity;
+    animation: tl-fade-enter 140ms var(--ease-standard) var(--tl-delay, 0ms) forwards;
+  }
+
+  html:not([data-motion="full"]) .anim-up-out {
+    will-change: transform, opacity;
+    animation: flip-up-out-reduced 140ms var(--ease-standard) forwards;
+  }
+
+  html:not([data-motion="full"]) .anim-up-in {
+    will-change: transform, opacity;
+    animation: flip-up-in-reduced 140ms var(--ease-standard) forwards;
+  }
+
+  html:not([data-motion="full"]) .anim-down-out {
+    will-change: transform, opacity;
+    animation: flip-down-out-reduced 140ms var(--ease-standard) forwards;
+  }
+
+  html:not([data-motion="full"]) .anim-down-in {
+    will-change: transform, opacity;
+    animation: flip-down-in-reduced 140ms var(--ease-standard) forwards;
+  }
+}

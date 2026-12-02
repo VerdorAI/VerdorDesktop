@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none">
+  <defs>
+    <linearGradient id="harness-codex-grad" x1="2" y1="2" x2="22" y2="22" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4e7a9e" />
+      <stop offset="100%" stop-color="#2e4f6e" />
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="20" height="20" rx="6" fill="url(#harness-codex-grad)" />
+  <path
+    d="M8 9.2L11.2 12L8 14.8"
+    stroke="#f5f8fb"
+    stroke-width="1.8"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <path
+    d="M12.5 15H16.5"
+    stroke="#9dd1f0"
+    stroke-width="1.8"
+    stroke-linecap="round"
+  />
+</svg>

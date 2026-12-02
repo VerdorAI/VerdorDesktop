@@ -1,0 +1,244 @@
+import * as React from 'react';
+import { Check, CheckCircle2, Copy, RefreshCw, XCircle } from 'lucide-react';
+import type {
+  GetDiagnosticsResponse__Output,
+  GetIdentityResponse__Output,
+} from '@shared/types/index';
+import { AsyncActionButton, EmptyState, KeyValueTable, type KeyValueRow } from '@/components/common';
+import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
+import { getPlatformCapabilities, getZephyrClient } from '@/platform/runtime';
+import { useConnectionStore } from '@/stores/connection.store';
+import { useUiStore } from '@/stores/ui.store';
+
+export interface DiagnosticsViewProps {
+  className?: string;
+}
+
+/**
+ * Node epoch, version, paths, diagnostic checks, and one-click JSON export view.
+ */
+export const DiagnosticsView: React.FC<DiagnosticsViewProps> = ({ className }) => {
+  const connection = useConnectionStore((s) => s.connection);
+  const simulatedRuntime = useUiStore((s) => s.simulatedRuntime);
+  const theme = useUiStore((s) => s.theme);
+  const motionMode = useUiStore((s) => s.motionMode);
+
+  const [diagnostics, setDiagnostics] = React.useState<GetDiagnosticsResponse__Output | null>(null);
+  const [identity, setIdentity] = React.useState<GetIdentityResponse__Output | null>(null);
+  const [loading, setLoading] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+  const [copied, setCopied] = React.useState(false);
+
+  const capabilities = React.useMemo(
+    () => getPlatformCapabilities(simulatedRuntime ?? undefined),
+    [simulatedRuntime],
+  );
+
+  const loadDiagnostics = React.useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const client = getZephyrClient();
+      const [diag, ident] = await Promise.all([
+        client.getDiagnostics(),
+        client.getIdentity().catch(() => null),
+      ]);
+      setDiagnostics(diag);
+      setIdentity(ident);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  React.useEffect(() => {
+    void loadDiagnostics();
+  }, [loadDiagnostics]);
+
+  const diagnosticBundle = React.useMemo(
+    () => ({
+      exportedAt: new Date().toISOString(),
+      runtime: capabilities.runtime,
+      simulatedRuntime,
+      uiPreferences: { theme, motionMode },
+      connection: {
+        status: connection.status,
+        mode: connection.mode,
+        transportLabel: connection.transportLabel,
+        endpointAddress: connection.endpointAddress,
+        clientId: connection.clientId,
+        handshake: connection.handshake,
+      },
+      identity,
+      diagnostics,
+    }),
+    [capabilities.runtime, connection, diagnostics, identity, motionMode, simulatedRuntime, theme],
+  );
+
+  const handleCopyJson = async () => {
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(diagnosticBundle, null, 2));
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // Ignore clipboard failures in restricted contexts
+    }
+  };
+
+  const rows = React.useMemo<KeyValueRow[]>(() => {
+    const hs = connection.handshake;
+    return [
+      {
+        key: 'daemon-id',
+        label: 'Daemon ID',
+        value: identity?.daemonId || hs?.daemonId || '—',
+        copyValue: identity?.daemonId || hs?.daemonId || undefined,
+      },
+      {
+        key: 'daemon-epoch',
+        label: 'Daemon Epoch',
+        value: hs?.daemonEpoch || '—',
+        copyValue: hs?.daemonEpoch || undefined,
+      },
+      {
+        key: 'daemon-version',
+        label: '内核版本 / 协议',
+        value: hs
+          ? `${hs.daemonVersion || 'dev'} · protocol v${hs.protocolVersion}`
+          : '未握手',
+      },
+      {
+        key: 'runtime-env',
+        label: '前端运行态',
+        value: simulatedRuntime
+          ? `${capabilities.runtime}（模拟态）`
+          : capabilities.runtime,
+      },
+      {
+        key: 'daemon-dir',
+        label: 'Daemon 数据与日志目录',
+        value: diagnostics?.daemonDir || '—',
+        copyValue: diagnostics?.daemonDir || undefined,
+      },
+      {
+        key: 'socket-path',
+        label: '监听 Socket 路径',
+        value: diagnostics?.socketPath || connection.endpointAddress || '—',
+        copyValue: diagnostics?.socketPath || connection.endpointAddress || undefined,
+      },
+      {
+        key: 'db-path',
+        label: '数据库路径',
+        value: diagnostics?.databasePath
+          ? `${diagnostics.databasePath} (${diagnostics.databaseOk ? '正常' : '异常'})`
+          : '—',
+        copyValue: diagnostics?.databasePath || undefined,
+      },
+      {
+        key: 'cert-sha',
+        label: 'Direct TLS 证书指纹',
+        value: identity?.directCertSha256 || '未启用',
+        copyValue: identity?.directCertSha256 || undefined,
+      },
+    ];
+  }, [capabilities.runtime, connection, diagnostics, identity, simulatedRuntime]);
+
+  return (
+    <div className={cn('space-y-4', className)}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 className="text-[14px] font-medium text-foreground">节点状态与诊断报告</h3>
+          <p className="text-[12.5px] text-muted-foreground">
+            包含节点 Epoch、版本、数据路径与健康巡检，不含任何模型明文凭据。
+          </p>
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          <Button variant="outline" size="sm" onClick={() => void handleCopyJson()}>
+            {copied ? (
+              <Check className="size-3.5 text-primary" strokeWidth={1.9} />
+            ) : (
+              <Copy className="size-3.5" strokeWidth={1.75} />
+            )}
+            {copied ? '已复制 JSON' : '复制诊断 JSON'}
+          </Button>
+          <AsyncActionButton
+            variant="outline"
+            size="sm"
+            loading={loading}
+            loadingText="巡检中…"
+            onClick={loadDiagnostics}
+          >
+            <RefreshCw className="size-3.5" strokeWidth={1.75} />
+            刷新
+          </AsyncActionButton>
+        </div>
+      </div>
+
+      {error ? (
+        <div className="rounded-xl border border-destructive/35 bg-destructive/8 px-3.5 py-2.5 text-[12.5px] text-destructive">
+          获取诊断信息失败：{error}
+        </div>
+      ) : null}
+
+      <KeyValueTable items={rows} />
+
+      {diagnostics && diagnostics.checks.length > 0 ? (
+        <div className="space-y-2">
+          <div className="text-[12.5px] font-medium text-muted-foreground">
+            健康检查项（<span className="font-mono tabular">{diagnostics.checks.length}</span>）
+          </div>
+          <div className="divide-y divide-border rounded-xl border border-border bg-card">
+            {diagnostics.checks.map((check) => {
+              const ok =
+                check.status.toLowerCase() === 'ok' ||
+                check.status.toLowerCase() === 'pass' ||
+                check.status.toLowerCase() === 'healthy';
+              return (
+                <div
+                  key={check.name}
+                  className="flex items-start justify-between gap-3 px-4 py-2.5 text-[12.5px]"
+                >
+                  <div className="flex min-w-0 items-start gap-2">
+                    {ok ? (
+                      <CheckCircle2
+                        className="mt-0.5 size-3.5 shrink-0 text-primary"
+                        strokeWidth={1.85}
+                      />
+                    ) : (
+                      <XCircle
+                        className="mt-0.5 size-3.5 shrink-0 text-amber"
+                        strokeWidth={1.85}
+                      />
+                    )}
+                    <div className="min-w-0">
+                      <div className="font-medium text-foreground">{check.name}</div>
+                      {check.message ? (
+                        <div className="mt-0.5 text-[12px] text-muted-foreground">
+                          {check.message}
+                        </div>
+                      ) : null}
+                    </div>
+                  </div>
+                  <span className="shrink-0 font-mono text-[11.5px] text-muted-foreground">
+                    {check.status}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      ) : !loading && !diagnostics ? (
+        <EmptyState
+          compact
+          bordered
+          title="未获取到节点巡检结果"
+          description="连接至 ZephyrDaemon 后即可运行完整诊断巡检。"
+        />
+      ) : null}
+    </div>
+  );
+};
+DiagnosticsView.displayName = 'DiagnosticsView';

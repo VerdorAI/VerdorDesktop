@@ -1,0 +1,46 @@
+/* 日和竹影 (Biyori Bamboo Light · Claude Desktop 暖米宣纸 × 幽篁沉竹青) */
+:root,
+html[data-theme="light"] {
+  color-scheme: light;
+
+  --background: #faf9f5;
+  --foreground: #1f1e1b;
+
+  --sidebar: #f3f2ec;
+  --sidebar-foreground: #3d3c37;
+  --sidebar-accent: #e8e6de;
+  --sidebar-border: #e7e5dd;
+
+  --card: #ffffff;
+  --card-foreground: #1f1e1b;
+
+  --popover: #ffffff;
+  --popover-foreground: #1f1e1b;
+
+  --primary: #2d6a4f;
+  --primary-foreground: #faf9f5;
+
+  --secondary: #efeee8;
+  --secondary-foreground: #1f1e1b;
+
+  --muted: #f0efe9;
+  --muted-foreground: #6e6c65;
+
+  --accent: #e9e7df;
+  --accent-foreground: #1f1e1b;
+
+  --destructive: #c54b4b;
+  --destructive-foreground: #faf9f5;
+
+  --border: #e5e3db;
+  --input: #dcdad1;
+  --ring: #2d6a4f;
+  --radius: 0.75rem;
+
+  --zephyr-amber: #b7791f;
+
+  --diff-add-bg: rgba(45, 106, 79, 0.08);
+  --diff-add-fg: #1f513b;
+  --diff-del-bg: rgba(197, 75, 75, 0.08);
+  --diff-del-fg: #9f3333;
+}

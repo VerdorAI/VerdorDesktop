@@ -1,0 +1,46 @@
+/* 墨竹夜露 (Ink Bamboo Dark · Claude Desktop 暖炭黑 × 柔和幽篁竹翠) */
+.dark,
+html[data-theme="dark"] {
+  color-scheme: dark;
+
+  --background: #21211f;
+  --foreground: #ecebe6;
+
+  --sidebar: #1a1a18;
+  --sidebar-foreground: #cfcec8;
+  --sidebar-accent: #292926;
+  --sidebar-border: #2c2c29;
+
+  --card: #2a2a27;
+  --card-foreground: #ecebe6;
+
+  --popover: #2e2e2b;
+  --popover-foreground: #ecebe6;
+
+  --primary: #4da67e;
+  --primary-foreground: #121c17;
+
+  --secondary: #2e2e2a;
+  --secondary-foreground: #ecebe6;
+
+  --muted: #2c2c29;
+  --muted-foreground: #9a9890;
+
+  --accent: #32322e;
+  --accent-foreground: #ecebe6;
+
+  --destructive: #d86666;
+  --destructive-foreground: #fff5f5;
+
+  --border: #353531;
+  --input: #3e3e39;
+  --ring: #4da67e;
+  --radius: 0.75rem;
+
+  --zephyr-amber: #d9a043;
+
+  --diff-add-bg: rgba(77, 166, 126, 0.12);
+  --diff-add-fg: #8dd2b1;
+  --diff-del-bg: rgba(216, 102, 102, 0.12);
+  --diff-del-fg: #eda0a0;
+}

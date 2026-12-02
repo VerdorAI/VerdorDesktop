@@ -1,8 +1,5 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 
 import type {
   ConnectionConfig,
@@ -15,15 +12,11 @@ import type {
   PersistentConnectionConfig,
   RemoteConnectionConfig,
 } from '../shared/types';
-import {
-  DesktopStore,
-  findZephyrDaemonBinary,
-  MAX_SOCKET_PATH_BYTES,
-  readEndpointRecord,
-  resolveZephyrPaths,
-  type ResolvedZephyrPaths,
-} from './discovery';
-import { ZephyrGrpcBridge } from './grpc-bridge';
+import { findZephyrDaemonBinary, readEndpointRecord } from './daemon/locator';
+import { resolveZephyrPaths, type ResolvedZephyrPaths } from './daemon/paths';
+import { EphemeralSidecar } from './daemon/sidecar';
+import { ZephyrRpcFacade } from './rpc';
+import { DesktopStore } from './storage/desktop-store';
 
 export interface ConnectionManagerOptions {
   homeDir?: string;
@@ -31,51 +24,32 @@ export interface ConnectionManagerOptions {
   daemonBinaryPath?: string;
   protoRootDir?: string;
   clientId?: string;
+  coalesceWindowMs?: number;
+  coalesceMaxBytes?: number;
 }
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function createShortSidecarSocketDir(): { dir: string; socketPath: string } {
-  const candidates = [os.tmpdir(), '/tmp'];
-  for (const base of candidates) {
-    try {
-      const dir = fs.mkdtempSync(path.join(base, 'zeph-'));
-      if (process.platform !== 'win32') {
-        fs.chmodSync(dir, 0o700);
-      }
-      const socketPath = path.join(dir, 's.sock');
-      // Leave margin for ZephyrDaemon's `<socket>.tmp.<pid>` takeover path (< 100 bytes)
-      if (Buffer.byteLength(`${socketPath}.tmp.9999999`, 'utf8') < MAX_SOCKET_PATH_BYTES) {
-        return { dir, socketPath };
-      }
-      fs.rmSync(dir, { recursive: true, force: true });
-    } catch {
-      // try next candidate
-    }
-  }
-  throw new Error('Unable to allocate a temporary Unix socket path under 100 bytes');
-}
-
 /**
- * Orchestrates the three official ZephyrDesktop connection modes:
+ * Thin orchestration layer composing `daemon/`, `storage/`, `transport/`, and `rpc/`
+ * to support the official ZephyrDesktop operating modes:
  * 1. `persistent`: Discover & handshake local persistent Daemon (optional detached auto-start)
  * 2. `ephemeral`: Spawn isolated `zephyr daemon --ephemeral --socket <tmp.sock>` sidecar
  *                 without touching daemon.lock or endpoint.json; teardown on disconnect/quit
- * 3. `remote`: Connect directly to remote Daemon via Direct TLS TCP (pinned certSha256 + Bearer)
- *              or managed SSH UDS tunnel without spawning any local daemon
+ * 3. `remote`: Direct TLS TCP (pinned certSha256 + Bearer), managed SSH UDS tunnel,
+ *              or reserved Hub E2EE relay (`HUB_E2EE_NOT_IMPLEMENTED`).
  */
 export class ConnectionManager extends EventEmitter {
   private readonly paths: ResolvedZephyrPaths;
   private readonly store: DesktopStore;
-  private readonly bridge: ZephyrGrpcBridge;
+  private readonly rpc: ZephyrRpcFacade;
+  private readonly sidecar: EphemeralSidecar;
   private readonly explicitDaemonBinary?: string;
+  private readonly protoRootDir?: string;
 
   private state: ConnectionState;
-  private ephemeralProc: ChildProcess | null = null;
-  private ephemeralTmpDir: string | null = null;
-  private ephemeralPid: number | null = null;
 
   constructor(options: ConnectionManagerOptions = {}) {
     super();
@@ -84,12 +58,16 @@ export class ConnectionManager extends EventEmitter {
       machineId: options.machineId,
     });
     this.store = new DesktopStore(this.paths);
+    this.sidecar = new EphemeralSidecar();
     this.explicitDaemonBinary = options.daemonBinaryPath;
+    this.protoRootDir = options.protoRootDir;
 
     const clientId = options.clientId || this.store.loadPreferences().clientId;
-    this.bridge = new ZephyrGrpcBridge({
+    this.rpc = new ZephyrRpcFacade({
       clientId,
       protoRootDir: options.protoRootDir,
+      coalesceWindowMs: options.coalesceWindowMs,
+      coalesceMaxBytes: options.coalesceMaxBytes,
     });
 
     this.state = {
@@ -104,18 +82,18 @@ export class ConnectionManager extends EventEmitter {
       connectedAtUnixMs: null,
     };
 
-    // Re-emit bridge streaming events for IPC / consumers
-    this.bridge.on('notice', (frame) => this.emit('notice', frame));
-    this.bridge.on('sessionFrame', (frame) => this.emit('sessionFrame', frame));
-    this.bridge.on('sessionSnapshotRefresh', (payload) =>
+    // Re-emit RPC stream hub events for IPC / consumers
+    this.rpc.on('notice', (frame) => this.emit('notice', frame));
+    this.rpc.on('sessionFrame', (frame) => this.emit('sessionFrame', frame));
+    this.rpc.on('sessionSnapshotRefresh', (payload) =>
       this.emit('sessionSnapshotRefresh', payload),
     );
-    this.bridge.on('backgroundFrame', (frame) => this.emit('backgroundFrame', frame));
-    this.bridge.on('streamError', (info) => this.emit('streamError', info));
+    this.rpc.on('backgroundFrame', (frame) => this.emit('backgroundFrame', frame));
+    this.rpc.on('streamError', (info) => this.emit('streamError', info));
   }
 
-  public getBridge(): ZephyrGrpcBridge {
-    return this.bridge;
+  public getBridge(): ZephyrRpcFacade {
+    return this.rpc;
   }
 
   public getStore(): DesktopStore {
@@ -134,7 +112,7 @@ export class ConnectionManager extends EventEmitter {
   }
 
   public getEphemeralSidecarPid(): number | null {
-    return this.ephemeralPid;
+    return this.sidecar.getPid();
   }
 
   private updateState(patch: Partial<ConnectionState>): ConnectionState {
@@ -186,11 +164,12 @@ export class ConnectionManager extends EventEmitter {
     base.endpointFound = true;
     base.endpoint = endpoint;
 
-    const probeBridge = new ZephyrGrpcBridge({
+    const probeRpc = new ZephyrRpcFacade({
       clientId: `${this.state.clientId}-probe`,
+      protoRootDir: this.protoRootDir,
     });
     try {
-      const hs = await probeBridge.connect({
+      const hs = await probeRpc.connect({
         kind: 'uds',
         socketPath: endpoint.address,
       });
@@ -206,7 +185,7 @@ export class ConnectionManager extends EventEmitter {
         error: (err as Error).message,
       };
     } finally {
-      await probeBridge.disconnect();
+      await probeRpc.disconnect();
     }
   }
 
@@ -237,18 +216,20 @@ export class ConnectionManager extends EventEmitter {
         transportLabel =
           config.remote.transport === 'direct_tcp'
             ? '纯远控 (Direct TLS + Pin)'
-            : '纯远控 (SSH UDS Tunnel)';
+            : config.remote.transport === 'ssh_tunnel'
+              ? '纯远控 (SSH UDS Tunnel)'
+              : '纯远控 (Hub E2EE)';
       }
 
       let harnesses: HarnessInfo__Output[] = [];
       try {
-        harnesses = await this.bridge.listHarnesses(false);
+        harnesses = await this.rpc.listHarnesses(false);
       } catch {
         harnesses = [];
       }
 
       // Open daemon-wide notice stream
-      this.bridge.startWatchNotices(0);
+      this.rpc.startWatchNotices(0);
 
       // Persist lastMode UI preference (non-secret)
       try {
@@ -261,15 +242,15 @@ export class ConnectionManager extends EventEmitter {
         status: 'connected',
         mode: config.mode,
         transportLabel,
-        endpointAddress: this.bridge.currentEndpoint,
+        endpointAddress: this.rpc.currentEndpoint,
         handshake,
         harnesses,
         error: null,
         connectedAtUnixMs: Date.now(),
       });
     } catch (err) {
-      await this.bridge.disconnect();
-      await this.stopEphemeralSidecar();
+      await this.rpc.disconnect();
+      await this.sidecar.stop();
       return this.updateState({
         status: 'error',
         mode: config.mode,
@@ -284,8 +265,8 @@ export class ConnectionManager extends EventEmitter {
   }
 
   public async disconnect(): Promise<ConnectionState> {
-    await this.bridge.disconnect();
-    await this.stopEphemeralSidecar();
+    await this.rpc.disconnect();
+    await this.sidecar.stop();
     return this.updateState({
       status: 'disconnected',
       mode: null,
@@ -303,7 +284,7 @@ export class ConnectionManager extends EventEmitter {
   }
 
   public async refreshHarnesses(forceProbe = true): Promise<HarnessInfo__Output[]> {
-    const harnesses = await this.bridge.listHarnesses(forceProbe);
+    const harnesses = await this.rpc.listHarnesses(forceProbe);
     this.updateState({ harnesses });
     return harnesses;
   }
@@ -316,7 +297,7 @@ export class ConnectionManager extends EventEmitter {
     config: PersistentConnectionConfig,
   ): Promise<HandshakeResponse__Output> {
     if (config.socketPathOverride?.trim()) {
-      return this.bridge.connect({
+      return this.rpc.connect({
         kind: 'uds',
         socketPath: config.socketPathOverride.trim(),
       });
@@ -326,12 +307,14 @@ export class ConnectionManager extends EventEmitter {
     const existing = readEndpointRecord(this.paths.endpointFile);
     if (existing && existing.address) {
       try {
-        const hs = await this.bridge.connect({
+        const hs = await this.rpc.connect({
           kind: 'uds',
           socketPath: existing.address,
         });
         if (hs.ephemeral) {
-          throw new Error('Discovered endpoint reports ephemeral=true; expected persistent daemon');
+          throw new Error(
+            'Discovered endpoint reports ephemeral=true; expected persistent daemon',
+          );
         }
         return hs;
       } catch (err) {
@@ -372,11 +355,10 @@ export class ConnectionManager extends EventEmitter {
       try {
         const ep = readEndpointRecord(this.paths.endpointFile);
         if (ep && ep.address) {
-          const hs = await this.bridge.connect({
+          return await this.rpc.connect({
             kind: 'uds',
             socketPath: ep.address,
           });
-          return hs;
         }
       } catch (err) {
         lastError = (err as Error).message;
@@ -400,169 +382,53 @@ export class ConnectionManager extends EventEmitter {
       );
     }
 
-    let socketPath: string;
-    let tmpDir: string | null = null;
-    if (config.socketPathOverride?.trim()) {
-      socketPath = path.resolve(config.socketPathOverride.trim());
-    } else {
-      const allocated = createShortSidecarSocketDir();
-      tmpDir = allocated.dir;
-      socketPath = allocated.socketPath;
-    }
-
-    if (Buffer.byteLength(socketPath, 'utf8') >= MAX_SOCKET_PATH_BYTES) {
-      if (tmpDir) {
-        fs.rmSync(tmpDir, { recursive: true, force: true });
-      }
-      throw new Error(`临时边车 Socket 路径超长 (>= ${MAX_SOCKET_PATH_BYTES} 字节): ${socketPath}`);
-    }
-
-    // Keep stdin open as a pipe so ZephyrDaemon's watchEphemeralParent() tears down automatically
-    // when Electron closes stdin or exits!
-    const child = spawn(
-      bin,
-      ['daemon', '--ephemeral', '--socket', socketPath, '--home', this.paths.homeDir],
+    return this.sidecar.start(
       {
-        stdio: ['pipe', 'ignore', 'pipe'],
-        env: {
-          ...process.env,
-          HOME: this.paths.homeDir,
-        },
+        binaryPath: bin,
+        homeDir: this.paths.homeDir,
+        socketPathOverride: config.socketPathOverride,
+      },
+      async (socketPath) => {
+        const hs = await this.rpc.connect({
+          kind: 'uds',
+          socketPath,
+        });
+        if (!hs.ephemeral) {
+          throw new Error('临时边车握手校验失败: 期望 handshake.ephemeral === true');
+        }
+        return hs;
       },
     );
-
-    this.ephemeralProc = child;
-    this.ephemeralTmpDir = tmpDir;
-    this.ephemeralPid = child.pid ?? null;
-
-    let stderrTail = '';
-    child.stderr?.on('data', (chunk: Buffer) => {
-      stderrTail += chunk.toString('utf8');
-      if (stderrTail.length > 2048) {
-        stderrTail = stderrTail.slice(-2048);
-      }
-    });
-
-    let earlyExitErr: Error | null = null;
-    child.once('error', (err) => {
-      earlyExitErr = new Error(`临时边车启动失败: ${err.message}`);
-    });
-    child.once('exit', (code, signal) => {
-      if (this.ephemeralProc === child) {
-        this.ephemeralProc = null;
-        this.ephemeralPid = null;
-      }
-      earlyExitErr = new Error(
-        `临时边车提前退出 (code=${code ?? 'null'}, signal=${signal ?? 'null'}): ${stderrTail.trim()}`,
-      );
-    });
-
-    const deadline = Date.now() + 10_000;
-    let lastError = '等待临时边车就绪超时';
-    while (Date.now() < deadline) {
-      if (earlyExitErr) {
-        throw earlyExitErr;
-      }
-      if (fs.existsSync(socketPath)) {
-        try {
-          const hs = await this.bridge.connect({
-            kind: 'uds',
-            socketPath,
-          });
-          if (!hs.ephemeral) {
-            throw new Error('临时边车握手校验失败: 期望 handshake.ephemeral === true');
-          }
-          return hs;
-        } catch (err) {
-          lastError = (err as Error).message;
-        }
-      }
-      await sleep(80);
-    }
-
-    throw new Error(`连接临时边车超时: ${lastError} ${stderrTail.trim()}`.trim());
-  }
-
-  private async stopEphemeralSidecar(): Promise<void> {
-    const proc = this.ephemeralProc;
-    this.ephemeralProc = null;
-
-    if (proc && proc.exitCode === null && !proc.killed) {
-      await new Promise<void>((resolve) => {
-        let resolved = false;
-        const done = () => {
-          if (resolved) return;
-          resolved = true;
-          clearTimeout(termTimer);
-          clearTimeout(killTimer);
-          resolve();
-        };
-
-        proc.once('exit', done);
-
-        // Step 1: Close stdin pipe -> triggers ZephyrDaemon's watchEphemeralParent() graceful shutdown
-        try {
-          proc.stdin?.end();
-          proc.stdin?.destroy();
-        } catch {
-          // ignore
-        }
-
-        // Step 2: Fallback SIGTERM after 2.5s if stdin EOF didn't finish teardown
-        const termTimer = setTimeout(() => {
-          if (proc.exitCode === null) {
-            try {
-              proc.kill('SIGTERM');
-            } catch {
-              // ignore
-            }
-          }
-        }, 2_500);
-
-        // Step 3: Last-resort SIGKILL after 5s
-        const killTimer = setTimeout(() => {
-          if (proc.exitCode === null) {
-            try {
-              proc.kill('SIGKILL');
-            } catch {
-              // ignore
-            }
-          }
-          done();
-        }, 5_000);
-      });
-    }
-
-    this.ephemeralPid = null;
-
-    const tmpDir = this.ephemeralTmpDir;
-    this.ephemeralTmpDir = null;
-    if (tmpDir) {
-      try {
-        fs.rmSync(tmpDir, { recursive: true, force: true });
-      } catch {
-        // ignore
-      }
-    }
   }
 
   // ---------------------------------------------------------------------------
-  // Mode 3: Pure Remote (Direct TLS TCP w/ certSha256 pin OR SSH UDS tunnel)
+  // Mode 3: Pure Remote (Direct TLS TCP / SSH UDS tunnel / Hub E2EE)
   // ---------------------------------------------------------------------------
 
   private async connectRemote(
     config: RemoteConnectionConfig,
   ): Promise<HandshakeResponse__Output> {
     if (config.remote.transport === 'direct_tcp') {
-      return this.bridge.connect({
+      return this.rpc.connect({
         kind: 'direct_tcp',
         config: config.remote,
       });
     }
-    return this.bridge.connect({
-      kind: 'ssh_tunnel',
-      config: config.remote,
-    });
+    if (config.remote.transport === 'ssh_tunnel') {
+      return this.rpc.connect({
+        kind: 'ssh_tunnel',
+        config: config.remote,
+      });
+    }
+    if (config.remote.transport === 'hub_zk_relay') {
+      return this.rpc.connect({
+        kind: 'hub_zk_relay',
+        config: config.remote,
+      });
+    }
+    throw new Error(
+      `Transport ${config.remote.transport} is not implemented in desktop main process yet`,
+    );
   }
 
   public static getModeDisplayName(mode: ConnectionMode): string {
