@@ -5,6 +5,7 @@ import { registerBackgroundIpc } from './background.ipc';
 import { registerConfigIpc } from './config.ipc';
 import { registerConnectionIpc } from './connection.ipc';
 import { registerHubIpc } from './hub.ipc';
+import { registerPluginIpc } from './plugin.ipc';
 import { registerSessionIpc } from './session.ipc';
 import { registerWorkspaceIpc } from './workspace.ipc';
 
@@ -46,6 +47,7 @@ export function registerZephyrIpc(manager: ConnectionManager): () => void {
     ...registerWorkspaceIpc(manager),
     ...registerConfigIpc(manager),
     ...registerHubIpc(manager),
+    ...registerPluginIpc(manager),
   ];
 
   let disposed = false;

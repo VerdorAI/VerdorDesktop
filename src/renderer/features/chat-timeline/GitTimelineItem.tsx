@@ -63,11 +63,11 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
         <div className="flex w-5 shrink-0 flex-col items-center">
           <div className="mt-[3px] flex size-5 items-center justify-center" aria-hidden="true">
             {item.isError ? (
-              <AlertCircle className="size-3.5 text-destructive" strokeWidth={1.85} />
+              <AlertCircle className="size-3.5 text-destructive" strokeWidth={1.75} />
             ) : isRunning ? (
-              <Loader2 className="size-3.5 spin-slow text-primary" strokeWidth={2} />
+              <Loader2 className="size-3.5 spin-slow text-primary" strokeWidth={1.75} />
             ) : (
-              <GitCommitHorizontal className="size-3.5 text-primary" strokeWidth={1.8} />
+              <GitCommitHorizontal className="size-3.5 text-primary" strokeWidth={1.75} />
             )}
           </div>
           {showConnector ? <div className="my-1 w-px flex-1 bg-border" /> : null}
@@ -106,7 +106,7 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
                   'size-3.5 shrink-0 text-muted-foreground transition-transform duration-150',
                   expanded && 'rotate-180',
                 )}
-                strokeWidth={1.8}
+                strokeWidth={1.75}
               />
             ) : null}
           </button>
@@ -171,11 +171,11 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
         <div className="flex w-5 shrink-0 flex-col items-center">
           <div className="mt-[3px] flex size-5 items-center justify-center" aria-hidden="true">
             {item.isError ? (
-              <AlertCircle className="size-3.5 text-destructive" strokeWidth={1.85} />
+              <AlertCircle className="size-3.5 text-destructive" strokeWidth={1.75} />
             ) : isRunning ? (
-              <Loader2 className="size-3.5 spin-slow text-primary" strokeWidth={2} />
+              <Loader2 className="size-3.5 spin-slow text-primary" strokeWidth={1.75} />
             ) : (
-              <ArrowUp className="size-3.5 text-primary" strokeWidth={1.85} />
+              <ArrowUp className="size-3.5 text-primary" strokeWidth={1.75} />
             )}
           </div>
           {showConnector ? <div className="my-1 w-px flex-1 bg-border" /> : null}
@@ -214,7 +214,7 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
                   'size-3.5 shrink-0 text-muted-foreground transition-transform duration-150',
                   expanded && 'rotate-180',
                 )}
-                strokeWidth={1.8}
+                strokeWidth={1.75}
               />
             ) : null}
           </button>
@@ -263,7 +263,7 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
       <div className="flex w-5 shrink-0 flex-col items-center">
         <div className="mt-[3px] flex size-5 items-center justify-center" aria-hidden="true">
           {isRunning ? (
-            <Loader2 className="size-3.5 spin-slow text-primary" strokeWidth={2} />
+            <Loader2 className="size-3.5 spin-slow text-primary" strokeWidth={1.75} />
           ) : (
             <ArrowLeftRight className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
           )}

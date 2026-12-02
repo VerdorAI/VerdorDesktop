@@ -164,3 +164,60 @@ export function registerKeybindings(
     target.removeEventListener('keydown', onKeyDown);
   };
 }
+
+/**
+ * Single layer in the global Escape dismissal stack (design/0007 §2).
+ * Layers are evaluated in priority order; only the topmost active layer is dismissed per Escape press.
+ */
+export interface EscapeLayer {
+  readonly id: string;
+  readonly isActive: () => boolean;
+  readonly dismiss: () => void;
+}
+
+/**
+ * Dismisses at most one active layer from an ordered Escape priority stack.
+ * Returns the dismissed layer `id`, or `null` when no layer was active.
+ */
+export function dismissTopmostEscapeLayer(layers: readonly EscapeLayer[]): string | null {
+  for (const layer of layers) {
+    if (layer.isActive()) {
+      layer.dismiss();
+      return layer.id;
+    }
+  }
+  return null;
+}
+
+/**
+ * Formats a keybinding combo string (e.g. `mod+\\`, `mod+.`, `mod+k`) into a concise
+ * platform-aware tooltip label (`⌘\\` on macOS, `Ctrl+\\` on Windows/Linux).
+ */
+export function formatKeybindingHint(combo: string, mac = isMacPlatform()): string {
+  const parsed = parseKeyCombo(combo);
+  if (!parsed.key) return '';
+
+  const tokens: string[] = [];
+  if (parsed.ctrl || (parsed.mod && !mac)) {
+    tokens.push(mac ? '⌃' : 'Ctrl');
+  }
+  if (parsed.alt) {
+    tokens.push(mac ? '⌥' : 'Alt');
+  }
+  if (parsed.shift) {
+    tokens.push(mac ? '⇧' : 'Shift');
+  }
+  if (parsed.meta || (parsed.mod && mac)) {
+    tokens.push('⌘');
+  }
+
+  const keyLabel =
+    parsed.key === 'escape'
+      ? 'Esc'
+      : parsed.key.length === 1
+        ? parsed.key.toUpperCase()
+        : parsed.key;
+  tokens.push(keyLabel);
+
+  return mac ? tokens.join('') : tokens.join('+');
+}

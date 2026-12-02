@@ -7,8 +7,19 @@ import type {
   WorktreeInfo__Output,
 } from '@shared/types/index';
 import { getZephyrClient } from '@/platform/runtime';
+import { useUiStore } from './ui.store';
 
 export type InspectorTab = 'diff' | 'worktrees' | 'checkpoints';
+
+export interface ComposerQuote {
+  readonly id: string;
+  readonly filePath: string;
+  readonly startLine?: number;
+  readonly endLine?: number;
+  readonly snippet?: string;
+  readonly label: string;
+  readonly kind: 'code' | 'file';
+}
 
 export interface WorkspaceStoreState {
   workspaceRoot: string;
@@ -19,6 +30,7 @@ export interface WorkspaceStoreState {
   slashCommands: SlashCommandInfo__Output[];
   inspectorTab: InspectorTab;
   selectedFilePath: string | null;
+  composerQuotes: ComposerQuote[];
   loadingGit: boolean;
   lastError: string | null;
 
@@ -33,6 +45,11 @@ export interface WorkspaceStoreState {
   loadSlashCommands: (sessionId: string) => Promise<SlashCommandInfo__Output[]>;
   setInspectorTab: (tab: InspectorTab) => void;
   selectFile: (filePath: string | null) => void;
+  enqueueComposerQuote: (quote: Omit<ComposerQuote, 'id'>) => string;
+  removeComposerQuote: (id: string) => void;
+  clearComposerQuotes: () => void;
+  openRightSideForDiff: (filePath?: string | null, paneIdx?: 0 | 1) => void;
+  openRightSideForFile: (filePath?: string | null, paneIdx?: 0 | 1) => void;
   reset: () => void;
 }
 
@@ -45,6 +62,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => ({
   slashCommands: [],
   inspectorTab: 'diff',
   selectedFilePath: null,
+  composerQuotes: [],
   loadingGit: false,
   lastError: null,
 
@@ -136,6 +154,54 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => ({
     }));
   },
 
+  enqueueComposerQuote: (quote) => {
+    const id = `quote-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    set((prev) => {
+      const exists = prev.composerQuotes.some(
+        (item) =>
+          item.filePath === quote.filePath &&
+          item.startLine === quote.startLine &&
+          item.endLine === quote.endLine &&
+          item.kind === quote.kind,
+      );
+      if (exists) return prev;
+      return {
+        composerQuotes: [...prev.composerQuotes, { ...quote, id }],
+      };
+    });
+    return id;
+  },
+
+  removeComposerQuote: (id) => {
+    set((prev) => ({
+      composerQuotes: prev.composerQuotes.filter((item) => item.id !== id),
+    }));
+  },
+
+  clearComposerQuotes: () => {
+    set({ composerQuotes: [] });
+  },
+
+  openRightSideForDiff: (filePath, paneIdx = 0) => {
+    const ui = useUiStore.getState();
+    ui.openModuleInPane(paneIdx, 'git');
+    if (filePath) {
+      set({ selectedFilePath: filePath, inspectorTab: 'diff' });
+      ui.selectItemForSheet(paneIdx, filePath);
+    } else {
+      set({ inspectorTab: 'diff' });
+    }
+  },
+
+  openRightSideForFile: (filePath, paneIdx = 0) => {
+    const ui = useUiStore.getState();
+    ui.openModuleInPane(paneIdx, 'files');
+    if (filePath) {
+      set({ selectedFilePath: filePath });
+      ui.selectItemForSheet(paneIdx, filePath);
+    }
+  },
+
   reset: () => {
     set({
       workspaceRoot: '',
@@ -146,6 +212,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => ({
       slashCommands: [],
       inspectorTab: 'diff',
       selectedFilePath: null,
+      composerQuotes: [],
       loadingGit: false,
       lastError: null,
     });

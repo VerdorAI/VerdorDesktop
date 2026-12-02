@@ -2,7 +2,9 @@ import * as React from 'react';
 import {
   AlertCircle,
   ChevronDown,
+  FileDiff,
   FileText,
+  FolderOpen,
   Lightbulb,
   Loader2,
   Pencil,
@@ -20,6 +22,7 @@ import {
 import { formatDurationMs, truncatePath } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/ui.store';
+import { useWorkspaceStore } from '@/stores/workspace.store';
 import { DiffFlipCounter } from './DiffFlipCounter';
 
 export const TIMELINE_MAX_DELAY_MS = 385;
@@ -108,10 +111,10 @@ function renderVerbIcon(
   isError: boolean,
 ): React.ReactNode {
   if (isError) {
-    return <AlertCircle className="size-3.5 text-destructive" strokeWidth={1.85} />;
+    return <AlertCircle className="size-3.5 text-destructive" strokeWidth={1.75} />;
   }
   if (isRunning) {
-    return <Loader2 className="size-3.5 spin-slow text-primary" strokeWidth={2} />;
+    return <Loader2 className="size-3.5 spin-slow text-primary" strokeWidth={1.75} />;
   }
   switch (verb) {
     case 'thinking':
@@ -121,9 +124,9 @@ function renderVerbIcon(
     case 'search':
       return <Search className="size-3.5 text-muted-foreground" strokeWidth={1.75} />;
     case 'edit':
-      return <Pencil className="size-3.5 text-primary" strokeWidth={1.8} />;
+      return <Pencil className="size-3.5 text-primary" strokeWidth={1.75} />;
     case 'exec':
-      return <Terminal className="size-3.5 text-primary" strokeWidth={1.8} />;
+      return <Terminal className="size-3.5 text-primary" strokeWidth={1.75} />;
     default:
       return <Wrench className="size-3.5 text-muted-foreground" strokeWidth={1.75} />;
   }
@@ -207,7 +210,7 @@ export const TimelineStep = React.memo(function TimelineStep({
                   'size-3.5 opacity-70 transition-transform duration-150',
                   expanded && 'rotate-180',
                 )}
-                strokeWidth={1.8}
+                strokeWidth={1.75}
               />
             ) : null}
           </button>
@@ -304,7 +307,7 @@ export const TimelineStep = React.memo(function TimelineStep({
                   'size-3.5 shrink-0 text-muted-foreground/80 transition-transform duration-150',
                   expanded && 'rotate-180',
                 )}
-                strokeWidth={1.8}
+                strokeWidth={1.75}
               />
             ) : null}
           </button>
@@ -316,6 +319,33 @@ export const TimelineStep = React.memo(function TimelineStep({
               filePath={filePath}
               onOpenDiff={onOpenDiff}
             />
+          ) : filePath && (verb === 'edit' || verb === 'read') ? (
+            <button
+              type="button"
+              data-open-diff={verb === 'edit' ? 'true' : undefined}
+              data-open-file={verb === 'read' ? 'true' : undefined}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (verb === 'edit') {
+                  if (onOpenDiff) {
+                    onOpenDiff(filePath);
+                  } else {
+                    useWorkspaceStore.getState().openRightSideForDiff(filePath, 0);
+                  }
+                } else {
+                  useWorkspaceStore.getState().openRightSideForFile(filePath, 0);
+                }
+              }}
+              title={verb === 'edit' ? `在右侧查看 ${filePath} 变更` : `在右侧预览 ${filePath}`}
+              aria-label={verb === 'edit' ? `在右侧查看 ${filePath} 变更` : `在右侧预览 ${filePath}`}
+              className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity tx-fast cursor-pointer group-hover:opacity-100 hover:bg-accent hover:text-foreground focus-visible:opacity-100"
+            >
+              {verb === 'edit' ? (
+                <FileDiff className="size-3.5" strokeWidth={1.75} />
+              ) : (
+                <FolderOpen className="size-3.5" strokeWidth={1.75} />
+              )}
+            </button>
           ) : null}
         </div>
 

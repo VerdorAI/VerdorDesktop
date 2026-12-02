@@ -39,20 +39,20 @@ const PET_MOOD_STYLES: Record<PetMoodKind, PetMoodStyle> = {
     cheekOpacity: 0.32,
   },
   thinking: {
-    signalColor: '#52b788',
+    signalColor: '#4a9976',
     outlineColor: 'var(--primary)',
     mouthPath: 'M12.4 18.5H15.6',
     cheekOpacity: 0.14,
   },
   running: {
-    signalColor: '#4da67e',
+    signalColor: '#4a9976',
     outlineColor: 'var(--primary)',
     mouthPath: 'M11.4 17.8Q14 20.3 16.6 17.8',
     cheekOpacity: 0.36,
   },
   approval_needed: {
-    signalColor: 'var(--zephyr-amber)',
-    outlineColor: 'var(--zephyr-amber)',
+    signalColor: 'var(--verdor-amber)',
+    outlineColor: 'var(--verdor-amber)',
     mouthPath: 'M11.9 19Q14 17.6 16.1 19',
     cheekOpacity: 0.25,
   },
@@ -83,8 +83,8 @@ export const PetMoodIcon = React.forwardRef<SVGSVGElement, PetMoodIconProps>(
       <IconBase ref={ref} size={size} viewBox="0 0 28 28" {...props}>
         <defs>
           <linearGradient id={leafGradId} x1="13" y1="3" x2="21" y2="8" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stopColor="#52b788" />
-            <stop offset="100%" stopColor="#2d6a4f" />
+            <stop offset="0%" stopColor="#4a9976" />
+            <stop offset="100%" stopColor="#1e4d3b" />
           </linearGradient>
         </defs>
 

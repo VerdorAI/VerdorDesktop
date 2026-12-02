@@ -140,7 +140,7 @@ export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopo
         <div className="flex items-center justify-between px-2.5 py-1 text-[11.5px] font-medium text-muted-foreground">
           <span>引用文件 {query ? `· "${query}"` : ''}</span>
           {loading ? (
-            <Loader2 className="size-3 spin-slow text-muted-foreground" strokeWidth={2} />
+            <Loader2 className="size-3 spin-slow text-muted-foreground" strokeWidth={1.75} />
           ) : (
             <span className="font-mono text-[11px] tabular">{candidates.length}</span>
           )}

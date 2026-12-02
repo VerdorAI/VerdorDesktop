@@ -103,7 +103,7 @@ export const WorktreesTab: React.FC<WorktreesTabProps> = ({ className }) => {
           role="status"
           className="flex items-start gap-2 rounded-xl border border-border bg-muted/55 px-3 py-2.5 text-[12px] leading-relaxed text-muted-foreground"
         >
-          <AlertCircle className="mt-0.5 size-3.5 shrink-0 text-amber" strokeWidth={1.8} />
+          <AlertCircle className="mt-0.5 size-3.5 shrink-0 text-amber" strokeWidth={1.75} />
           <span>{worktreeEval.reason}</span>
         </div>
       ) : null}
@@ -151,7 +151,7 @@ export const WorktreesTab: React.FC<WorktreesTabProps> = ({ className }) => {
                         'size-3.5 shrink-0',
                         isCurrentSessionWt ? 'text-primary' : 'text-muted-foreground',
                       )}
-                      strokeWidth={1.8}
+                      strokeWidth={1.75}
                     />
                     <span className="truncate font-mono text-[13px] font-medium text-foreground">
                       {wt.branch || extractProjectName(wt.path)}

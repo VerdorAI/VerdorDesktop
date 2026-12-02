@@ -122,7 +122,7 @@ export const CheckpointsTab: React.FC<CheckpointsTabProps> = ({ className }) => 
           role="status"
           className="flex items-start gap-2 rounded-xl border border-border bg-muted/55 px-3 py-2.5 text-[12.5px] leading-relaxed text-muted-foreground"
         >
-          <AlertCircle className="mt-0.5 size-4 shrink-0 text-amber" strokeWidth={1.8} />
+          <AlertCircle className="mt-0.5 size-4 shrink-0 text-amber" strokeWidth={1.75} />
           <span>
             {undoEval.reason || '当前 Harness 不支持会话级 /undo 检查点回滚，相关操作已置灰。'}
           </span>

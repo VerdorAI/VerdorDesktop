@@ -16,6 +16,8 @@ import type {
   LocalDaemonProbeResult,
   MentionCandidate__Output,
   NoticeFrame__Output,
+  PreviewLinkInput,
+  PreviewLinkResult,
   RemoteNodeProfile,
   SendSessionCommandInput,
   SendSessionCommandResponse__Output,
@@ -209,6 +211,19 @@ export class ElectronIpcAdapter implements ZephyrClient {
 
   getDiagnostics(): Promise<GetDiagnosticsResponse__Output> {
     return this.bridge.getDiagnostics();
+  }
+
+  previewLink(req: PreviewLinkInput): Promise<PreviewLinkResult> {
+    if (typeof this.bridge.previewLink !== 'function') {
+      return Promise.resolve({
+        ok: false,
+        source: 'unspecified',
+        card: null,
+        unimplemented: true,
+        failureReason: 'UNIMPLEMENTED',
+      });
+    }
+    return this.bridge.previewLink(req);
   }
 
   onConnectionState(cb: (state: ConnectionState) => void): () => void {

@@ -183,7 +183,7 @@ function SingleApprovalItem({
           onClick={() => handleAction('APPROVAL_DECISION_KIND_ALLOW')}
           className="h-8 px-3.5 text-[13px]"
         >
-          <Check className="size-3.5" strokeWidth={2} />
+          <Check className="size-3.5" strokeWidth={1.75} />
           <span>允许执行</span>
           {isPrimaryShortcutTarget ? (
             <ShortcutBadge
@@ -201,7 +201,7 @@ function SingleApprovalItem({
           onClick={() => handleAction('APPROVAL_DECISION_KIND_DENY')}
           className="h-8 px-3.5 text-[13px]"
         >
-          <X className="size-3.5" strokeWidth={2} />
+          <X className="size-3.5" strokeWidth={1.75} />
           <span>拒绝</span>
           {isPrimaryShortcutTarget ? <ShortcutBadge keys="Esc" className="ml-0.5" /> : null}
         </AsyncActionButton>
@@ -229,7 +229,7 @@ function SingleApprovalItem({
       >
         <div className="flex items-center gap-2 text-[13.5px]">
           <span className="flex size-5 shrink-0 items-center justify-center text-amber" aria-hidden="true">
-            <ShieldAlert className="size-3.5" strokeWidth={1.9} />
+            <ShieldAlert className="size-3.5" strokeWidth={1.75} />
           </span>
           <span className="shrink-0 font-medium text-foreground">等待审批</span>
           <span className="min-w-0 truncate font-mono text-[12.5px] text-muted-foreground">
@@ -253,7 +253,7 @@ function SingleApprovalItem({
           className="mt-[3px] flex size-5 items-center justify-center text-amber"
           aria-hidden="true"
         >
-          <AlertCircle className="size-3.5" strokeWidth={1.9} />
+          <AlertCircle className="size-3.5" strokeWidth={1.75} />
         </div>
         {showConnector ? <div className="my-1 w-px flex-1 bg-border" /> : null}
       </div>

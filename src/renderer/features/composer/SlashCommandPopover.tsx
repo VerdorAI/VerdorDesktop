@@ -257,7 +257,7 @@ export const SlashCommandPopover = React.forwardRef<
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="flex min-w-0 items-center gap-1.5 font-mono text-[12.5px] font-medium">
-                    <Slash className="size-3 shrink-0 text-muted-foreground" strokeWidth={2} />
+                    <Slash className="size-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />
                     <span className="truncate">{cmd.name}</span>
                   </span>
                   <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
@@ -269,7 +269,7 @@ export const SlashCommandPopover = React.forwardRef<
                 </div>
                 {!cmd.available && cmd.unavailableReason ? (
                   <div className="mt-0.5 flex items-center gap-1 text-[11px] text-amber">
-                    <AlertTriangle className="size-3 shrink-0" strokeWidth={1.8} />
+                    <AlertTriangle className="size-3 shrink-0" strokeWidth={1.75} />
                     <span className="truncate">{cmd.unavailableReason}</span>
                   </div>
                 ) : null}

@@ -99,7 +99,7 @@ export function KeyValueTable({
                   className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
                 >
                   {isCopied ? (
-                    <Check className="size-3.5 text-primary" strokeWidth={1.9} />
+                    <Check className="size-3.5 text-primary" strokeWidth={1.75} />
                   ) : (
                     <Copy className="size-3.5" strokeWidth={1.75} />
                   )}

@@ -20,8 +20,9 @@ export interface InspectorPanelProps {
 }
 
 /**
- * Right independent rounded Artifact / Inspector panel (`变更 Diff` / `Worktree` / `检查点`).
- * Strictly aligned with `0006-desktop-workbench-v1.html` L842-857 & `design/0006 §2`.
+ * Standalone workspace inspector panel (`变更 Diff` / `Worktree` / `检查点`).
+ * Retained for `/nodes/$nodeId/workspace` standalone route compatibility while the
+ * primary workbench uses the v2 floating `RightSideStack` (`@/features/right-side`).
  */
 export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   showCloseButton = true,
@@ -35,7 +36,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   const worktrees = useWorkspaceStore((s) => s.worktrees);
   const workspaceRoot = useWorkspaceStore((s) => s.workspaceRoot);
   const loadWorkspaceGit = useWorkspaceStore((s) => s.loadWorkspaceGit);
-  const setInspectorOpen = useUiStore((s) => s.setInspectorOpen);
+  const setRightOpen = useUiStore((s) => s.setRightOpen);
 
   const session = useSessionStore((s) => s.view.session);
   const targetRoot = session?.effectiveCwd || session?.workspaceRoot || workspaceRoot;
@@ -89,12 +90,12 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
           {showCloseButton ? (
             <button
               type="button"
-              onClick={onClose ?? (() => setInspectorOpen(false))}
+              onClick={onClose ?? (() => setRightOpen(false))}
               className="flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
               aria-label="关闭检查器面板"
               title="关闭面板"
             >
-              <X className="size-4" strokeWidth={1.8} />
+              <X className="size-4" strokeWidth={1.75} />
             </button>
           ) : null}
         </div>

@@ -117,7 +117,7 @@ export const SearchFilterInput = React.forwardRef<HTMLInputElement, SearchFilter
             title="清空"
             className="flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
           >
-            <X className="size-3.5" strokeWidth={1.8} />
+            <X className="size-3.5" strokeWidth={1.75} />
           </button>
         ) : shortcutHint ? (
           <ShortcutBadge keys={shortcutHint} className="shrink-0 opacity-80" />

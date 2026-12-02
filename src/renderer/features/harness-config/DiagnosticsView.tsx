@@ -158,7 +158,7 @@ export const DiagnosticsView: React.FC<DiagnosticsViewProps> = ({ className }) =
         <div className="flex items-center gap-1.5">
           <Button variant="outline" size="sm" onClick={() => void handleCopyJson()}>
             {copied ? (
-              <Check className="size-3.5 text-primary" strokeWidth={1.9} />
+              <Check className="size-3.5 text-primary" strokeWidth={1.75} />
             ) : (
               <Copy className="size-3.5" strokeWidth={1.75} />
             )}
@@ -205,12 +205,12 @@ export const DiagnosticsView: React.FC<DiagnosticsViewProps> = ({ className }) =
                     {ok ? (
                       <CheckCircle2
                         className="mt-0.5 size-3.5 shrink-0 text-primary"
-                        strokeWidth={1.85}
+                        strokeWidth={1.75}
                       />
                     ) : (
                       <XCircle
                         className="mt-0.5 size-3.5 shrink-0 text-amber"
-                        strokeWidth={1.85}
+                        strokeWidth={1.75}
                       />
                     )}
                     <div className="min-w-0">

@@ -95,7 +95,7 @@ const ReasoningTrigger = React.forwardRef<HTMLButtonElement, ReasoningTriggerPro
         >
           {!hideIcon ? (
             isStreaming ? (
-              <Loader2 className="size-3.5 shrink-0 text-primary spin-slow" strokeWidth={1.85} />
+              <Loader2 className="size-3.5 shrink-0 text-primary spin-slow" strokeWidth={1.75} />
             ) : (
               <Lightbulb className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
             )
@@ -115,7 +115,7 @@ const ReasoningTrigger = React.forwardRef<HTMLButtonElement, ReasoningTriggerPro
               'size-3.5 shrink-0 opacity-70 tx-fast',
               open && 'rotate-180',
             )}
-            strokeWidth={1.8}
+            strokeWidth={1.75}
           />
         </button>
       </CollapsibleTrigger>

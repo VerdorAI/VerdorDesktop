@@ -84,7 +84,7 @@ export function CodeBlock({
         >
           {copied ? (
             <>
-              <Check className="size-3.5 text-primary" strokeWidth={1.9} />
+              <Check className="size-3.5 text-primary" strokeWidth={1.75} />
               <span className="text-primary">已复制</span>
             </>
           ) : (
@@ -130,12 +130,12 @@ export function CodeBlock({
           >
             {expanded ? (
               <>
-                <ChevronUp className="size-3.5" strokeWidth={1.8} />
+                <ChevronUp className="size-3.5" strokeWidth={1.75} />
                 <span>收起长代码块</span>
               </>
             ) : (
               <>
-                <ChevronDown className="size-3.5" strokeWidth={1.8} />
+                <ChevronDown className="size-3.5" strokeWidth={1.75} />
                 <span className="tabular">
                   展开剩余 {hiddenLineCount} 行（共 {lines.length} 行）
                 </span>

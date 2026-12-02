@@ -8,6 +8,11 @@ import {
   Terminal,
   Zap,
 } from 'lucide-react';
+import {
+  Streamdown,
+  defaultRehypePlugins,
+  type Components as StreamdownComponents,
+} from 'streamdown';
 import type {
   HarnessCapabilities__Output,
   PendingApproval__Output,
@@ -19,8 +24,8 @@ import type {
   TimelineItem,
   TimelineTurn,
 } from '@/entities/timeline/index';
+import { SmartThreadLink } from '@/features/link-preview';
 import { cn } from '@/lib/utils';
-import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { ActivityTimeline, type ActivityTimelineNode } from './ActivityTimeline';
 
@@ -109,125 +114,179 @@ function groupTurnSegments(items: readonly TimelineItem[]): TurnSegment[] {
   return segments;
 }
 
-type MarkdownBlock =
-  | { readonly type: 'code'; readonly language: string; readonly code: string }
-  | { readonly type: 'heading'; readonly level: number; readonly text: string }
-  | { readonly type: 'quote'; readonly text: string }
-  | { readonly type: 'list'; readonly ordered: boolean; readonly items: string[] }
-  | { readonly type: 'hr' }
-  | { readonly type: 'paragraph'; readonly text: string };
-
-function parseMarkdownBlocks(raw: string): MarkdownBlock[] {
-  const normalized = raw.replace(/\r\n/g, '\n');
-  const lines = normalized.split('\n');
-  const blocks: MarkdownBlock[] = [];
-  let i = 0;
-
-  while (i < lines.length) {
-    const line = lines[i] ?? '';
-
-    // Fenced code block (supports unclosed fences while streaming)
-    const fenceMatch = line.match(/^```([A-Za-z0-9_+.-]*)\s*$/);
-    if (fenceMatch) {
-      const language = fenceMatch[1] || '';
-      const codeLines: string[] = [];
-      i += 1;
-      while (i < lines.length && !/^```\s*$/.test(lines[i] ?? '')) {
-        codeLines.push(lines[i] ?? '');
-        i += 1;
-      }
-      if (i < lines.length && /^```\s*$/.test(lines[i] ?? '')) {
-        i += 1;
-      }
-      blocks.push({ type: 'code', language, code: codeLines.join('\n') });
-      continue;
-    }
-
-    if (!line.trim()) {
-      i += 1;
-      continue;
-    }
-
-    if (/^(\*\s*\*\s*\*|-\s*-\s*-|_\s*_\s*_)\s*$/.test(line.trim())) {
-      blocks.push({ type: 'hr' });
-      i += 1;
-      continue;
-    }
-
-    const headingMatch = line.match(/^(#{1,4})\s+(.+)$/);
-    if (headingMatch) {
-      blocks.push({
-        type: 'heading',
-        level: headingMatch[1].length,
-        text: headingMatch[2].trim(),
-      });
-      i += 1;
-      continue;
-    }
-
-    if (/^>\s?/.test(line)) {
-      const quoteLines: string[] = [];
-      while (i < lines.length && /^>\s?/.test(lines[i] ?? '')) {
-        quoteLines.push((lines[i] ?? '').replace(/^>\s?/, ''));
-        i += 1;
-      }
-      blocks.push({ type: 'quote', text: quoteLines.join('\n') });
-      continue;
-    }
-
-    const unorderedMatch = line.match(/^\s*[-*•]\s+(.+)$/);
-    if (unorderedMatch) {
-      const items: string[] = [];
-      while (i < lines.length) {
-        const m = (lines[i] ?? '').match(/^\s*[-*•]\s+(.+)$/);
-        if (!m) break;
-        items.push(m[1]);
-        i += 1;
-      }
-      blocks.push({ type: 'list', ordered: false, items });
-      continue;
-    }
-
-    const orderedMatch = line.match(/^\s*\d+\.\s+(.+)$/);
-    if (orderedMatch) {
-      const items: string[] = [];
-      while (i < lines.length) {
-        const m = (lines[i] ?? '').match(/^\s*\d+\.\s+(.+)$/);
-        if (!m) break;
-        items.push(m[1]);
-        i += 1;
-      }
-      blocks.push({ type: 'list', ordered: true, items });
-      continue;
-    }
-
-    const paraLines: string[] = [];
-    while (i < lines.length) {
-      const cur = lines[i] ?? '';
-      if (
-        !cur.trim() ||
-        /^```/.test(cur) ||
-        /^#{1,4}\s+/.test(cur) ||
-        /^>\s?/.test(cur) ||
-        /^\s*[-*•]\s+/.test(cur) ||
-        /^\s*\d+\.\s+/.test(cur)
-      ) {
-        break;
-      }
-      paraLines.push(cur);
-      i += 1;
-    }
-    if (paraLines.length > 0) {
-      blocks.push({ type: 'paragraph', text: paraLines.join('\n') });
-    }
+function buildStreamdownRehypePlugins() {
+  const plugins: NonNullable<React.ComponentProps<typeof Streamdown>['rehypePlugins']> = [];
+  if (defaultRehypePlugins.raw) {
+    plugins.push(defaultRehypePlugins.raw);
   }
-
-  return blocks;
+  const sanitizeEntry = defaultRehypePlugins.sanitize;
+  if (Array.isArray(sanitizeEntry) && sanitizeEntry.length >= 2) {
+    const [sanitizeFn, rawOpts] = sanitizeEntry;
+    const opts = (rawOpts ?? {}) as {
+      protocols?: { href?: string[]; [key: string]: unknown };
+      [key: string]: unknown;
+    };
+    const existingHrefProtocols = Array.isArray(opts.protocols?.href)
+      ? opts.protocols.href
+      : ['http', 'https', 'mailto'];
+    const mergedHrefProtocols = Array.from(
+      new Set([...existingHrefProtocols, 'file', 'verdor', 'zephyr', 'streamdown']),
+    );
+    plugins.push([
+      sanitizeFn,
+      {
+        ...opts,
+        protocols: {
+          ...opts.protocols,
+          href: mergedHrefProtocols,
+        },
+      },
+    ]);
+  } else if (sanitizeEntry) {
+    plugins.push(sanitizeEntry);
+  }
+  if (defaultRehypePlugins.undoubleClobberPrefix) {
+    plugins.push(defaultRehypePlugins.undoubleClobberPrefix);
+  }
+  return plugins;
 }
+
+const STREAMDOWN_REHYPE_PLUGINS = buildStreamdownRehypePlugins();
+
+function extractCodeText(children: React.ReactNode): string {
+  if (typeof children === 'string' || typeof children === 'number') {
+    return String(children);
+  }
+  if (Array.isArray(children)) {
+    return children.map(extractCodeText).join('');
+  }
+  if (React.isValidElement<{ children?: React.ReactNode }>(children)) {
+    return extractCodeText(children.props.children);
+  }
+  return '';
+}
+
+const STREAMDOWN_COMPONENTS: StreamdownComponents = {
+  a: SmartThreadLink,
+  pre: ({ children }) => {
+    const childArray = React.Children.toArray(children);
+    const first = childArray[0];
+    if (
+      React.isValidElement<{ className?: string; children?: React.ReactNode }>(first) &&
+      (first.type === 'code' || typeof first.props.className === 'string')
+    ) {
+      const langMatch = (first.props.className ?? '').match(/language-([A-Za-z0-9_+.-]+)/);
+      const language = langMatch?.[1] || undefined;
+      const code = extractCodeText(first.props.children).replace(/\n$/, '');
+      return <CodeBlock code={code} language={language} collapseThreshold={80} />;
+    }
+    return (
+      <pre className="overflow-x-auto rounded-xl border border-border bg-card p-3 font-mono text-[12px] leading-[1.65] text-foreground">
+        {children}
+      </pre>
+    );
+  },
+  code: ({ className, children, node: _node, ...rest }) => {
+    const isBlockCode = typeof className === 'string' && /language-/.test(className);
+    if (isBlockCode) {
+      return (
+        <code className={className} {...rest}>
+          {children}
+        </code>
+      );
+    }
+    return (
+      <code
+        className={cn(
+          'rounded bg-muted px-1.5 py-0.5 font-mono text-[13px] text-foreground',
+          className,
+        )}
+        {...rest}
+      >
+        {children}
+      </code>
+    );
+  },
+  h1: ({ children, className }) => (
+    <h2
+      className={cn(
+        'pt-1 text-[19px] font-medium tracking-[-0.01em] text-foreground',
+        className,
+      )}
+    >
+      {children}
+    </h2>
+  ),
+  h2: ({ children, className }) => (
+    <h3
+      className={cn(
+        'pt-1 text-[17px] font-medium tracking-[-0.01em] text-foreground',
+        className,
+      )}
+    >
+      {children}
+    </h3>
+  ),
+  h3: ({ children, className }) => (
+    <h4 className={cn('pt-0.5 text-[15.5px] font-medium text-foreground', className)}>
+      {children}
+    </h4>
+  ),
+  h4: ({ children, className }) => (
+    <h5 className={cn('pt-0.5 text-[15px] font-medium text-foreground', className)}>
+      {children}
+    </h5>
+  ),
+  p: ({ children, className }) => (
+    <p className={cn('break-words', className)}>{children}</p>
+  ),
+  blockquote: ({ children, className }) => (
+    <blockquote
+      className={cn(
+        'border-l-2 border-border pl-3.5 text-[14.5px] text-muted-foreground',
+        className,
+      )}
+    >
+      {children}
+    </blockquote>
+  ),
+  ul: ({ children, className }) => (
+    <ul className={cn('list-disc space-y-1.5 pl-5', className)}>{children}</ul>
+  ),
+  ol: ({ children, className }) => (
+    <ol className={cn('list-decimal space-y-1.5 pl-5', className)}>{children}</ol>
+  ),
+  hr: ({ className }) => <hr className={cn('my-2 border-border', className)} />,
+  strong: ({ children, className }) => (
+    <strong className={cn('font-medium text-foreground', className)}>{children}</strong>
+  ),
+  table: ({ children, className }) => (
+    <div className="overflow-x-auto rounded-lg border border-border">
+      <table className={cn('w-full border-collapse text-[13.5px]', className)}>
+        {children}
+      </table>
+    </div>
+  ),
+  th: ({ children, className }) => (
+    <th
+      className={cn(
+        'border-b border-border bg-muted/50 px-3 py-1.5 text-left font-medium text-foreground',
+        className,
+      )}
+    >
+      {children}
+    </th>
+  ),
+  td: ({ children, className }) => (
+    <td className={cn('border-b border-border/60 px-3 py-1.5 text-foreground/90', className)}>
+      {children}
+    </td>
+  ),
+};
 
 function renderInlineMarkdown(text: string, codeBgClass = 'bg-muted'): React.ReactNode[] {
   const nodes: React.ReactNode[] = [];
-  const tokenRegex = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|\*[^*\n]+\*)/g;
+  const tokenRegex = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\[([^\]\n]+)\]\(([^\s)]+)\)|\*[^*\n]+\*)/g;
   let lastIndex = 0;
   let keyIdx = 0;
   let match: RegExpExecArray | null = tokenRegex.exec(text);
@@ -257,15 +316,9 @@ function renderInlineMarkdown(text: string, codeBgClass = 'bg-muted'): React.Rea
       );
     } else if (token.startsWith('[') && match[2] && match[3]) {
       nodes.push(
-        <a
-          key={`a-${keyIdx++}`}
-          href={match[3]}
-          target="_blank"
-          rel="noreferrer noopener"
-          className="text-primary underline decoration-primary/40 underline-offset-4 hover:decoration-primary"
-        >
+        <SmartThreadLink key={`a-${keyIdx++}`} href={match[3]}>
           {match[2]}
-        </a>,
+        </SmartThreadLink>,
       );
     } else if (token.startsWith('*') && token.endsWith('*')) {
       nodes.push(
@@ -288,76 +341,31 @@ function renderInlineMarkdown(text: string, codeBgClass = 'bg-muted'): React.Rea
   return nodes;
 }
 
-const AssistantProse = React.memo(function AssistantProse({ text }: { text: string }) {
-  const blocks = React.useMemo(() => parseMarkdownBlocks(text), [text]);
-
-  if (blocks.length === 0) return null;
+const AssistantProse = React.memo(function AssistantProse({
+  text,
+  isStreaming = false,
+}: {
+  text: string;
+  isStreaming?: boolean;
+}) {
+  if (!text.trim()) return null;
 
   return (
     <div
       data-slot="assistant-prose"
-      className="space-y-3 text-[15px] leading-[1.7] text-foreground"
+      className="text-[15px] leading-[1.7] text-foreground"
     >
-      {blocks.map((block, idx) => {
-        switch (block.type) {
-          case 'code':
-            return (
-              <CodeBlock
-                key={`code-${idx}`}
-                code={block.code}
-                language={block.language || undefined}
-                collapseThreshold={80}
-              />
-            );
-          case 'heading': {
-            const cls =
-              block.level === 1
-                ? 'pt-1 text-[19px] font-medium tracking-[-0.01em] text-foreground'
-                : block.level === 2
-                  ? 'pt-1 text-[17px] font-medium tracking-[-0.01em] text-foreground'
-                  : 'pt-0.5 text-[15.5px] font-medium text-foreground';
-            return (
-              <div key={`h-${idx}`} role="heading" aria-level={block.level + 1} className={cls}>
-                {renderInlineMarkdown(block.text)}
-              </div>
-            );
-          }
-          case 'quote':
-            return (
-              <blockquote
-                key={`q-${idx}`}
-                className="border-l-2 border-border pl-3.5 text-[14.5px] text-muted-foreground whitespace-pre-wrap"
-              >
-                {renderInlineMarkdown(block.text)}
-              </blockquote>
-            );
-          case 'list':
-            if (block.ordered) {
-              return (
-                <ol key={`ol-${idx}`} className="list-decimal space-y-1.5 pl-5">
-                  {block.items.map((itemText, liIdx) => (
-                    <li key={liIdx}>{renderInlineMarkdown(itemText)}</li>
-                  ))}
-                </ol>
-              );
-            }
-            return (
-              <ul key={`ul-${idx}`} className="list-disc space-y-1.5 pl-5">
-                {block.items.map((itemText, liIdx) => (
-                  <li key={liIdx}>{renderInlineMarkdown(itemText)}</li>
-                ))}
-              </ul>
-            );
-          case 'hr':
-            return <hr key={`hr-${idx}`} className="my-2 border-border" />;
-          case 'paragraph':
-            return (
-              <p key={`p-${idx}`} className="whitespace-pre-wrap break-words">
-                {renderInlineMarkdown(block.text)}
-              </p>
-            );
-        }
-      })}
+      <Streamdown
+        mode={isStreaming ? 'streaming' : 'static'}
+        parseIncompleteMarkdown={isStreaming}
+        isAnimating={isStreaming}
+        controls={false}
+        rehypePlugins={STREAMDOWN_REHYPE_PLUGINS}
+        components={STREAMDOWN_COMPONENTS}
+        className="space-y-3 whitespace-normal [&>*:first-child]:mt-0 [&>*:last-child]:mb-0"
+      >
+        {text}
+      </Streamdown>
     </div>
   );
 });
@@ -419,8 +427,7 @@ export const MessageTurn = React.memo(function MessageTurn({
       onOpenCheckpoints();
       return;
     }
-    useWorkspaceStore.getState().setInspectorTab('checkpoints');
-    useUiStore.getState().setInspectorOpen(true);
+    useWorkspaceStore.getState().openRightSideForDiff(null, 0);
   }, [checkpointEval.supported, onOpenCheckpoints]);
 
   const hasPendingApprovals = Boolean(pendingApprovals && pendingApprovals.length > 0);
@@ -459,12 +466,12 @@ export const MessageTurn = React.memo(function MessageTurn({
                 <div className="mb-1 flex items-center gap-1 text-[11.5px] font-medium text-primary">
                   {isSteer ? (
                     <>
-                      <Zap className="size-3" strokeWidth={2} />
+                      <Zap className="size-3" strokeWidth={1.75} />
                       <span>Steer 插队</span>
                     </>
                   ) : (
                     <>
-                      <CornerDownRight className="size-3" strokeWidth={2} />
+                      <CornerDownRight className="size-3" strokeWidth={1.75} />
                       <span>FollowUp 追问</span>
                     </>
                   )}
@@ -476,7 +483,13 @@ export const MessageTurn = React.memo(function MessageTurn({
         }
 
         if (seg.kind === 'assistant') {
-          return <AssistantProse key={seg.item.id} text={seg.item.text} />;
+          return (
+            <AssistantProse
+              key={seg.item.id}
+              text={seg.item.text}
+              isStreaming={isActiveTurn && idx === segments.length - 1}
+            />
+          );
         }
 
         if (seg.kind === 'activity') {
@@ -502,7 +515,7 @@ export const MessageTurn = React.memo(function MessageTurn({
               className="space-y-1.5 rounded-xl border border-border/80 bg-muted/45 px-3.5 py-2.5 text-[13px]"
             >
               <div className="flex items-center gap-1.5 font-mono text-[12px] font-medium text-foreground">
-                <Terminal className="size-3.5 text-muted-foreground" strokeWidth={1.8} />
+                <Terminal className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
                 <span>/{seg.item.command || 'command'}</span>
                 {seg.item.isError ? (
                   <span className="text-destructive">执行失败</span>
@@ -533,7 +546,7 @@ export const MessageTurn = React.memo(function MessageTurn({
             )}
           >
             {seg.item.isError ? (
-              <AlertCircle className="size-3.5 shrink-0" strokeWidth={1.85} />
+              <AlertCircle className="size-3.5 shrink-0" strokeWidth={1.75} />
             ) : null}
             <span>{seg.item.text}</span>
           </div>
@@ -566,7 +579,7 @@ export const MessageTurn = React.memo(function MessageTurn({
           >
             {copied ? (
               <>
-                <Check className="size-3.5 text-primary" strokeWidth={2} />
+                <Check className="size-3.5 text-primary" strokeWidth={1.75} />
                 <span className="text-primary">已复制</span>
               </>
             ) : (

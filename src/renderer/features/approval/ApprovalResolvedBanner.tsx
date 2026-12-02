@@ -106,12 +106,12 @@ export const ApprovalResolvedBanner = React.memo(function ApprovalResolvedBanner
 
   const iconNode = verdict.allowed ? (
     verdict.isRemote ? (
-      <ShieldCheck className="size-3.5 text-primary" strokeWidth={1.9} />
+      <ShieldCheck className="size-3.5 text-primary" strokeWidth={1.75} />
     ) : (
-      <Check className="size-3.5 text-primary" strokeWidth={2} />
+      <Check className="size-3.5 text-primary" strokeWidth={1.75} />
     )
   ) : (
-    <X className="size-3.5 text-destructive" strokeWidth={2} />
+    <X className="size-3.5 text-destructive" strokeWidth={1.75} />
   );
 
   const detailText =

@@ -102,7 +102,7 @@ const ToolTrigger = React.forwardRef<HTMLButtonElement, ToolTriggerProps>(
         >
           <span className="flex min-w-0 flex-1 items-center gap-2">
             {status === 'running' && !icon ? (
-              <Loader2 className="size-3.5 shrink-0 text-primary spin-slow" strokeWidth={1.85} />
+              <Loader2 className="size-3.5 shrink-0 text-primary spin-slow" strokeWidth={1.75} />
             ) : icon ? (
               <span className="inline-flex shrink-0 items-center justify-center">{icon}</span>
             ) : null}
@@ -127,7 +127,7 @@ const ToolTrigger = React.forwardRef<HTMLButtonElement, ToolTriggerProps>(
                   'size-3.5 shrink-0 text-muted-foreground tx-fast',
                   open && 'rotate-180',
                 )}
-                strokeWidth={1.8}
+                strokeWidth={1.75}
               />
             ) : null}
           </span>

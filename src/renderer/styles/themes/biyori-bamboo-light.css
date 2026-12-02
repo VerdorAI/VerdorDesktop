@@ -1,46 +1,47 @@
-/* 日和竹影 (Biyori Bamboo Light · Claude Desktop 暖米宣纸 × 幽篁沉竹青) */
+/* 日和竹影 · 纸墨轩 (Xuan Paper & Ink Green Light · 宣纸 × 古砚墨绿) */
 :root,
 html[data-theme="light"] {
   color-scheme: light;
 
   --background: #faf9f5;
-  --foreground: #1f1e1b;
+  --foreground: #1e1d1a;
 
-  --sidebar: #f3f2ec;
-  --sidebar-foreground: #3d3c37;
-  --sidebar-accent: #e8e6de;
-  --sidebar-border: #e7e5dd;
+  --sidebar: #f3f1eb;
+  --sidebar-foreground: #3c3a35;
+  --sidebar-accent: #e7e4dc;
+  --sidebar-border: #e4e1d8;
 
   --card: #ffffff;
-  --card-foreground: #1f1e1b;
+  --card-foreground: #1e1d1a;
 
   --popover: #ffffff;
-  --popover-foreground: #1f1e1b;
+  --popover-foreground: #1e1d1a;
 
-  --primary: #2d6a4f;
+  --primary: #1e4d3b;
   --primary-foreground: #faf9f5;
 
-  --secondary: #efeee8;
-  --secondary-foreground: #1f1e1b;
+  --secondary: #eceae2;
+  --secondary-foreground: #1e1d1a;
 
-  --muted: #f0efe9;
-  --muted-foreground: #6e6c65;
+  --muted: #eceae2;
+  --muted-foreground: #6b6962;
 
-  --accent: #e9e7df;
-  --accent-foreground: #1f1e1b;
+  --accent: #e5e2d9;
+  --accent-foreground: #1e1d1a;
 
-  --destructive: #c54b4b;
+  --destructive: #b84444;
   --destructive-foreground: #faf9f5;
 
-  --border: #e5e3db;
-  --input: #dcdad1;
-  --ring: #2d6a4f;
+  --border: #e4e1d8;
+  --input: #dad7cd;
+  --ring: #1e4d3b;
   --radius: 0.75rem;
 
-  --zephyr-amber: #b7791f;
+  --verdor-amber: #a96e1a;
+  --zephyr-amber: var(--verdor-amber);
 
-  --diff-add-bg: rgba(45, 106, 79, 0.08);
-  --diff-add-fg: #1f513b;
-  --diff-del-bg: rgba(197, 75, 75, 0.08);
+  --diff-add-bg: rgba(30, 77, 59, 0.08);
+  --diff-add-fg: #1e4d3b;
+  --diff-del-bg: rgba(184, 68, 68, 0.08);
   --diff-del-fg: #9f3333;
 }

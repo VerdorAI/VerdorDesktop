@@ -84,8 +84,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
   const sendCommand = useSessionStore((s) => s.sendCommand);
 
   const simulatedRuntime = useUiStore((s) => s.simulatedRuntime);
-  const setInspectorOpen = useUiStore((s) => s.setInspectorOpen);
-  const setInspectorTab = useWorkspaceStore((s) => s.setInspectorTab);
+  const openModuleInPane = useUiStore((s) => s.openModuleInPane);
   const setWorkspaceRoot = useWorkspaceStore((s) => s.setWorkspaceRoot);
 
   const capabilities = React.useMemo(
@@ -296,7 +295,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                   >
                     <HarnessBrandIcon kind={String(selectedHarness)} size={15} />
                     <span className="max-w-[140px] truncate">{activeHarnessName}</span>
-                    <ChevronDown className="size-3.5 opacity-70" strokeWidth={1.8} />
+                    <ChevronDown className="size-3.5 opacity-70" strokeWidth={1.75} />
                   </button>
                 </PopoverTrigger>
                 <PopoverContent align="end" className="w-64 p-1.5">
@@ -339,7 +338,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                             </span>
                           </span>
                           {isSelected ? (
-                            <Check className="size-3.5 shrink-0 text-primary" strokeWidth={2} />
+                            <Check className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
                           ) : null}
                         </button>
                       );
@@ -357,9 +356,9 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                 className="flex size-8 items-center justify-center rounded-xl bg-primary text-primary-foreground tx-fast cursor-pointer hover:opacity-90 active:scale-95 disabled:pointer-events-none disabled:opacity-45"
               >
                 {submitting ? (
-                  <Loader2 className="size-4 spin-slow" strokeWidth={2} />
+                  <Loader2 className="size-4 spin-slow" strokeWidth={1.75} />
                 ) : (
-                  <ArrowUp className="size-4" strokeWidth={2.1} />
+                  <ArrowUp className="size-4" strokeWidth={1.75} />
                 )}
               </button>
             </div>
@@ -403,13 +402,13 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
 
           <button
             type="button"
+            data-open-diff="true"
             onClick={() => {
-              setInspectorTab('worktrees');
-              setInspectorOpen(true);
+              openModuleInPane(0, 'git');
             }}
             className="rounded-full border border-border bg-card px-3.5 py-1.5 text-[13px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
           >
-            查看当前 Worktree 状态
+            打开右侧 Git 变更面板
           </button>
         </div>
       </div>

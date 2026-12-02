@@ -1,51 +1,48 @@
 import * as React from 'react';
-import { Outlet, useLocation } from '@tanstack/react-router';
+import { Outlet, useLocation, useNavigate } from '@tanstack/react-router';
+import { CommandPalette } from '@/components/common/CommandPalette';
+import { ToastViewport } from '@/components/common/ToastViewport';
 import { Drawer, DrawerContent, DrawerTitle } from '@/components/ui/drawer';
-import { SidebarPanel } from '@/features/sidebar';
-import { InspectorPanel } from '@/features/workspace-inspector';
+import { RightSideStack } from '@/features/right-side';
+import { SidebarHoverPeek, SidebarPanel } from '@/features/sidebar';
+import { dismissTopmostEscapeLayer, registerKeybindings } from '@/lib/keybindings';
 import { cn } from '@/lib/utils';
-import { useUiStore } from '@/stores/ui.store';
+import { useConnectionStore } from '@/stores/connection.store';
+import { useSessionStore } from '@/stores/session.store';
+import { MOBILE_BREAKPOINT_PX, computeCorridorInsets, useUiStore } from '@/stores/ui.store';
 import { StatusBar } from './StatusBar';
 import { TitleBar } from './TitleBar';
 
 export interface WorkbenchShellProps {
   /** Optional children override; defaults to TanStack Router `<Outlet />`. */
   children?: React.ReactNode;
-  /** Optional low-noise bottom status bar (default false to match the v1 minimal two-pane prototype). */
+  /** Optional low-noise bottom status bar (default false to keep the canvas quiet). */
   showStatusBar?: boolean;
   className?: string;
 }
 
-function useMediaQueryMatch(query: string, fallback: boolean): boolean {
-  const [matches, setMatches] = React.useState<boolean>(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
-      return fallback;
-    }
-    return window.matchMedia(query).matches;
-  });
+const DEFAULT_VIEWPORT_WIDTH = 1440;
+const NARROW_VIEWPORT_BREAKPOINT = 1024;
 
-  React.useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
-      return;
-    }
-    const mql = window.matchMedia(query);
-    const update = () => setMatches(mql.matches);
-    update();
-    mql.addEventListener?.('change', update);
-    return () => {
-      mql.removeEventListener?.('change', update);
-    };
-  }, [query]);
+function readViewportWidth(): number {
+  if (typeof window === 'undefined') return DEFAULT_VIEWPORT_WIDTH;
+  const width = window.innerWidth;
+  return Number.isFinite(width) && width > 0 ? width : DEFAULT_VIEWPORT_WIDTH;
+}
 
-  return matches;
+function extractNodeIdFromPath(pathname: string): string | null {
+  const match = /^\/nodes\/([^/]+)/.exec(pathname);
+  return match ? decodeURIComponent(match[1]) : null;
 }
 
 /**
- * Primary Zephyr Workbench layout shell (`ZephyrRouteViews.WorkbenchLayout`):
- * - Wide (`>= 1280px`): Sidebar (260px, collapsible) + Main Stage + Right independent rounded Inspector (`p-2.5 pl-0 rounded-2xl border bg-card`)
- * - Medium (`1024px–1279px`): Sidebar + Main Stage side-by-side; Right Inspector switches to overlay `Drawer` (transform + opacity)
- * - Narrow (`< 1024px`): Both Sidebar and Right Inspector use overlay `Drawer`s; macOS traffic-light spacer auto-reclaimed
- * - Never embeds legacy `TerminalPanel`; zero width/height frame animations; `.contain-panel` on all 3 primary regions.
+ * Primary Zephyr Workbench v2 Dual Full-Height Floating Layout Shell (`design/0007` & `design/0008`):
+ * - Underlying full-width `Left Side` canvas (`100vw × 100vh`) whose horizontal safe corridor
+ *   tracks base widths of floating `Sidebar` & `Right Side` via `computeCorridorInsets`.
+ * - Desktop (`>= 1024px`): floating full-height `SidebarPanel` when open, or `SidebarHoverPeek` when collapsed.
+ * - Narrow (`< 1024px`): slide-in left `Drawer` for Sidebar; corridor insets collapse to `0`.
+ * - Right Side: full-height floating `RightSideStack` (with split & Sheet overlay independent of corridor insets).
+ * - Global overlays: `CommandPalette` (`⌘K`, `Z-40`), `ToastViewport` (`Z-50`), keybindings & single-layer `Escape` stack.
  */
 export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   children,
@@ -53,46 +50,218 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   className,
 }) => {
   const location = useLocation();
+  const navigate = useNavigate();
+
   const sidebarOpen = useUiStore((s) => s.sidebarOpen);
+  const sidebarWidth = useUiStore((s) => s.sidebarWidth);
   const setSidebarOpen = useUiStore((s) => s.setSidebarOpen);
-  const inspectorOpen = useUiStore((s) => s.inspectorOpen);
-  const setInspectorOpen = useUiStore((s) => s.setInspectorOpen);
+  const rightOpen = useUiStore((s) => s.rightOpen);
+  const rightBaseWidth = useUiStore((s) => s.rightBaseWidth);
 
-  const isWideDesktop = useMediaQueryMatch('(min-width: 1280px)', true);
-  const isNarrowViewport = useMediaQueryMatch('(max-width: 1023px)', false);
-
+  const [viewportWidth, setViewportWidth] = React.useState<number>(readViewportWidth);
   const [mobileSidebarOpen, setMobileSidebarOpen] = React.useState(false);
 
-  // Close mobile sidebar drawer automatically when expanding back to desktop width
+  React.useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleResize = () => {
+      setViewportWidth(readViewportWidth());
+    };
+    handleResize();
+    window.addEventListener('resize', handleResize);
+    return () => {
+      window.removeEventListener('resize', handleResize);
+    };
+  }, []);
+
+  const isNarrowViewport = viewportWidth < NARROW_VIEWPORT_BREAKPOINT;
+  const isMobileViewport = viewportWidth < MOBILE_BREAKPOINT_PX;
+  const mobileAutoCollapsedRef = React.useRef(false);
+
+  // First entry into mobile Web viewport (< 768px): default-collapse both side panels
+  // so Left Side gets full conversation width, without overriding subsequent manual toggles.
+  React.useEffect(() => {
+    if (isMobileViewport && !mobileAutoCollapsedRef.current) {
+      mobileAutoCollapsedRef.current = true;
+      const ui = useUiStore.getState();
+      if (ui.sidebarOpen) {
+        ui.setSidebarOpen(false);
+      }
+      if (ui.rightOpen) {
+        ui.setRightOpen(false);
+      }
+      setMobileSidebarOpen(false);
+    } else if (!isMobileViewport) {
+      mobileAutoCollapsedRef.current = false;
+    }
+  }, [isMobileViewport]);
+
+  // Close mobile sidebar drawer automatically when expanding back to desktop width.
   React.useEffect(() => {
     if (!isNarrowViewport && mobileSidebarOpen) {
       setMobileSidebarOpen(false);
     }
   }, [isNarrowViewport, mobileSidebarOpen]);
 
-  // Suppress redundant right split inspector when viewing the full `/workspace` route
-  const isFullWorkspaceRoute = location.pathname.endsWith('/workspace');
-  const showInspector = inspectorOpen && !isFullWorkspaceRoute;
+  const isNarrowRef = React.useRef(isNarrowViewport);
+  isNarrowRef.current = isNarrowViewport;
+  const pathnameRef = React.useRef(location.pathname);
+  pathnameRef.current = location.pathname;
 
-  const handleOpenSidebar = () => {
+  // Global workbench shortcuts + single-layer Escape dismissal stack (design/0007 §2).
+  React.useEffect(() => {
+    return registerKeybindings([
+      {
+        id: 'workbench.commandPalette',
+        combo: 'mod+k',
+        description: '打开 / 关闭全局命令面板',
+        allowInInput: true,
+        handler: () => {
+          useUiStore.getState().toggleCommandPalette();
+        },
+      },
+      {
+        id: 'workbench.toggleRightSide',
+        combo: 'mod+.',
+        description: '展开 / 收起右侧面板',
+        allowInInput: true,
+        handler: () => {
+          useUiStore.getState().toggleRight();
+        },
+      },
+      {
+        id: 'workbench.toggleSidebar',
+        combo: 'mod+\\',
+        description: '展开 / 收起左侧边栏',
+        allowInInput: true,
+        handler: () => {
+          if (isNarrowRef.current) {
+            setMobileSidebarOpen((prev) => !prev);
+          } else {
+            useUiStore.getState().toggleSidebar();
+          }
+        },
+      },
+      {
+        id: 'workbench.newSession',
+        combo: 'mod+n',
+        description: '新建对话',
+        allowInInput: false,
+        handler: () => {
+          useSessionStore.getState().openNewSessionDraft();
+          const nodeId =
+            useConnectionStore.getState().activeNodeId ??
+            extractNodeIdFromPath(pathnameRef.current);
+          if (nodeId) {
+            void navigate({
+              to: '/nodes/$nodeId',
+              params: { nodeId },
+            });
+          } else {
+            void navigate({ to: '/connect' });
+          }
+        },
+      },
+      {
+        id: 'workbench.escapeStack',
+        combo: 'escape',
+        description: '逐层关闭当前最顶层浮层',
+        allowInInput: true,
+        preventDefault: false,
+        handler: (event) => {
+          const ui = useUiStore.getState();
+          const dismissed = dismissTopmostEscapeLayer([
+            {
+              id: 'command-palette',
+              isActive: () => ui.commandPaletteOpen,
+              dismiss: () => ui.setCommandPaletteOpen(false),
+            },
+            {
+              id: 'right-side-sheet',
+              isActive: () => ui.panes[0].sheetOpen || ui.panes[1].sheetOpen,
+              dismiss: () => ui.collapseAllSheets(),
+            },
+            {
+              id: 'sidebar-hover-peek',
+              isActive: () => ui.sidebarPeekOpen,
+              dismiss: () => ui.setSidebarPeekOpen(false),
+            },
+            {
+              id: 'sidebar-search-query',
+              isActive: () => ui.sidebarQuery.trim().length > 0,
+              dismiss: () => ui.setSidebarQuery(''),
+            },
+          ]);
+          if (dismissed) {
+            event.preventDefault();
+          }
+        },
+      },
+    ]);
+  }, [navigate]);
+
+  const isFullWorkspaceRoute = location.pathname.endsWith('/workspace');
+  const isSettingsRoute = location.pathname.endsWith('/settings');
+  const isConnectRoute = location.pathname === '/connect';
+  const rightSideRouteVisible = !isFullWorkspaceRoute && !isSettingsRoute && !isConnectRoute;
+  const showRightSide = rightOpen && rightSideRouteVisible;
+
+  const insets = React.useMemo(
+    () =>
+      computeCorridorInsets({
+        sidebarOpen,
+        sidebarWidth,
+        rightOpen: showRightSide,
+        rightBaseWidth,
+        viewportWidth,
+      }),
+    [sidebarOpen, sidebarWidth, showRightSide, rightBaseWidth, viewportWidth],
+  );
+
+  const handleOpenSidebar = React.useCallback(() => {
     if (isNarrowViewport) {
       setMobileSidebarOpen(true);
     } else {
       setSidebarOpen(true);
     }
-  };
+  }, [isNarrowViewport, setSidebarOpen]);
 
   return (
     <div
       data-slot="workbench-shell"
+      data-mobile-viewport={isMobileViewport ? 'true' : 'false'}
       className={cn(
-        'flex h-screen w-screen overflow-hidden bg-background text-foreground',
+        'relative h-screen w-screen overflow-hidden bg-background text-foreground',
         className,
       )}
     >
-      {/* 1. Left Navigation Sidebar: docked on >= 1024px, Drawer on < 1024px */}
+      {/* 1. Underlying Full-Width Left Side Canvas (corridor tracks base widths only) */}
+      <main
+        data-slot="left-side"
+        className="contain-panel flex h-full w-full flex-col overflow-hidden tx-width"
+        style={{
+          paddingLeft: insets.left,
+          paddingRight: insets.right,
+        }}
+      >
+        <TitleBar
+          isNarrowViewport={isNarrowViewport}
+          onOpenSidebar={handleOpenSidebar}
+        />
+
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          {children ?? <Outlet />}
+        </div>
+
+        {showStatusBar ? <StatusBar /> : null}
+      </main>
+
+      {/* 2. Left Full-Height Floating Sidebar (Desktop floating / Hover Peek; Narrow Drawer) */}
       {!isNarrowViewport && sidebarOpen ? (
-        <SidebarPanel onCollapse={() => setSidebarOpen(false)} />
+        <SidebarPanel floating onCollapse={() => setSidebarOpen(false)} />
+      ) : null}
+
+      {!isNarrowViewport && !sidebarOpen ? (
+        <SidebarHoverPeek enabled onPinSidebar={() => setSidebarOpen(true)} />
       ) : null}
 
       {isNarrowViewport ? (
@@ -108,43 +277,17 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
         </Drawer>
       ) : null}
 
-      {/* 2. Main Stage + On-Demand Right Artifact/Inspector Split */}
-      <div className="flex min-w-0 flex-1 overflow-hidden">
-        <main className="contain-panel flex min-w-0 flex-1 flex-col overflow-hidden">
-          <TitleBar
-            isNarrowViewport={isNarrowViewport}
-            onOpenSidebar={handleOpenSidebar}
-          />
+      {/* 3. Right Full-Height Floating Right Side Stack */}
+      <RightSideStack
+        visible={rightSideRouteVisible}
+        viewportWidth={viewportWidth}
+        isNarrowViewport={isNarrowViewport}
+        isMobileViewport={isMobileViewport}
+      />
 
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            {children ?? <Outlet />}
-          </div>
-
-          {showStatusBar ? <StatusBar /> : null}
-        </main>
-
-        {/* 3. Right Independent Rounded Inspector (>= 1280px side-by-side, < 1280px Drawer) */}
-        {showInspector && isWideDesktop ? (
-          <aside className="contain-panel w-[460px] shrink-0 p-2.5 pl-0">
-            <InspectorPanel
-              surface="card"
-              onClose={() => setInspectorOpen(false)}
-            />
-          </aside>
-        ) : null}
-
-        {!isWideDesktop ? (
-          <Drawer open={showInspector} onOpenChange={setInspectorOpen}>
-            <DrawerContent side="right" showCloseButton={false} className="p-0">
-              <DrawerTitle className="sr-only">工作区检查器</DrawerTitle>
-              <InspectorPanel
-                surface="flush"
-                onClose={() => setInspectorOpen(false)}
-              />
-            </DrawerContent>
-          </Drawer>
-        ) : null}
-      </div>
+      {/* 4. Global Overlays: Command Palette (Z-40) & Toast Queue (Z-50) */}
+      <CommandPalette />
+      <ToastViewport />
     </div>
   );
 };

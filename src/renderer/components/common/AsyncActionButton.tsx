@@ -63,7 +63,7 @@ export const AsyncActionButton = React.forwardRef<HTMLButtonElement, AsyncAction
         {...props}
       >
         {isBusy && !hideSpinner ? (
-          <Loader2 className="size-3.5 shrink-0 spin-slow" strokeWidth={2} />
+          <Loader2 className="size-3.5 shrink-0 spin-slow" strokeWidth={1.75} />
         ) : null}
         {isBusy && loadingText !== undefined ? loadingText : children}
       </Button>

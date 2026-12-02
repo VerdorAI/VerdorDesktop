@@ -118,7 +118,7 @@ export const HarnessMatrixView: React.FC<HarnessMatrixViewProps> = ({
                       >
                         {cell.supported ? (
                           <span className="inline-flex items-center gap-1 text-primary">
-                            <Check className="size-3.5" strokeWidth={2} />
+                            <Check className="size-3.5" strokeWidth={1.75} />
                             <span className="text-[12px]">支持</span>
                           </span>
                         ) : cell.badge === 'unavailable' ? (

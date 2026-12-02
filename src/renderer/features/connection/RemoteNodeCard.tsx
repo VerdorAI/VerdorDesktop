@@ -320,7 +320,7 @@ export const RemoteNodeCard: React.FC<RemoteNodeCardProps> = ({
               }
             }}
           >
-            <Plus className="size-3.5" strokeWidth={1.9} />
+            <Plus className="size-3.5" strokeWidth={1.75} />
             {formOpen ? '收起表单' : '新建远端配置'}
           </Button>
         </div>
@@ -496,7 +496,7 @@ export const RemoteNodeCard: React.FC<RemoteNodeCardProps> = ({
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="space-y-1 sm:col-span-2">
                   <label className="flex items-center gap-1.5 text-[12px] font-medium text-muted-foreground">
-                    <Lock className="size-3 text-primary" strokeWidth={1.8} />
+                    <Lock className="size-3 text-primary" strokeWidth={1.75} />
                     服务端叶子证书 SHA-256 指纹（必填钉扎校验）
                   </label>
                   <input

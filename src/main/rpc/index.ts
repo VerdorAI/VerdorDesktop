@@ -13,6 +13,8 @@ import type {
   HarnessInfo__Output,
   MentionCandidate__Output,
   NoticeFrame__Output,
+  PreviewLinkInput,
+  PreviewLinkResult,
   SendSessionCommandInput,
   SendSessionCommandResponse__Output,
   SerializedBackgroundFrame,
@@ -34,6 +36,7 @@ import { BackgroundRpcService } from './services/background.service';
 import { ConfigRpcService } from './services/config.service';
 import { HubRpcService } from './services/hub.service';
 import { NodeRpcService } from './services/node.service';
+import { PluginRpcService } from './services/plugin.service';
 import { SessionRpcService } from './services/session.service';
 import { WorkspaceRpcService } from './services/workspace.service';
 import { RpcStreamHub } from './stream-hub';
@@ -66,6 +69,7 @@ export class ZephyrRpcFacade extends EventEmitter {
   public readonly workspaceService: WorkspaceRpcService;
   public readonly configService: ConfigRpcService;
   public readonly hubService: HubRpcService;
+  public readonly pluginService: PluginRpcService;
 
   private connected = false;
   private endpointAddress = '';
@@ -78,6 +82,7 @@ export class ZephyrRpcFacade extends EventEmitter {
     this.workspaceService = new WorkspaceRpcService(this.pool);
     this.configService = new ConfigRpcService(this.pool);
     this.hubService = new HubRpcService();
+    this.pluginService = new PluginRpcService(this.pool);
 
     // Wire StreamHub with snapshot fetcher for automatic StreamGapEvent recovery
     this.streams = new RpcStreamHub({
@@ -311,6 +316,11 @@ export class ZephyrRpcFacade extends EventEmitter {
   public getDiagnostics(nodeId?: string): Promise<GetDiagnosticsResponse__Output> {
     return this.configService.getDiagnostics(nodeId);
   }
+
+  // PluginService
+  public previewLink(req: PreviewLinkInput, nodeId?: string): Promise<PreviewLinkResult> {
+    return this.pluginService.previewLink(req, nodeId);
+  }
 }
 
 export * from './client-pool';
@@ -321,3 +331,4 @@ export * from './services/background.service';
 export * from './services/workspace.service';
 export * from './services/config.service';
 export * from './services/hub.service';
+export * from './services/plugin.service';

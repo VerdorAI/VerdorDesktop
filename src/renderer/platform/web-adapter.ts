@@ -1,37 +1,42 @@
 import type { Interceptor, Transport } from '@connectrpc/connect';
 import { createConnectTransport } from '@connectrpc/connect-web';
 import type { ZephyrClient } from '@shared/contracts/desktop-api';
-import type {
-  BackgroundTaskSummary__Output,
-  ConnectHttpsRemoteConfig,
-  ConnectionConfig,
-  ConnectionState,
-  ControlBackgroundResponse__Output,
-  CreateSessionInput,
-  DeleteSessionResponse__Output,
-  DesktopPreferences,
-  GetConfigSummaryResponse__Output,
-  GetDiagnosticsResponse__Output,
-  GetGitStatusResponse__Output,
-  GetIdentityResponse__Output,
-  GetSessionSnapshotResponse__Output,
-  HandshakeResponse__Output,
-  HarnessInfo__Output,
-  HubZkRelayRemoteConfig,
-  LocalDaemonProbeResult,
-  MentionCandidate__Output,
-  NoticeFrame__Output,
-  RemoteNodeProfile,
-  SendSessionCommandInput,
-  SendSessionCommandResponse__Output,
-  SerializedBackgroundFrame,
-  SessionServerFrame__Output,
-  SessionSnapshotRefreshEvent,
-  SessionSummary__Output,
-  SkillInfo__Output,
-  SlashCommandInfo__Output,
-  TaskScope,
-  WorktreeInfo__Output,
+import {
+  LINK_CARD_LIMITS,
+  normalizePreviewLinkResponse,
+  type BackgroundTaskSummary__Output,
+  type ConnectHttpsRemoteConfig,
+  type ConnectionConfig,
+  type ConnectionState,
+  type ControlBackgroundResponse__Output,
+  type CreateSessionInput,
+  type DeleteSessionResponse__Output,
+  type DesktopPreferences,
+  type GetConfigSummaryResponse__Output,
+  type GetDiagnosticsResponse__Output,
+  type GetGitStatusResponse__Output,
+  type GetIdentityResponse__Output,
+  type GetSessionSnapshotResponse__Output,
+  type HandshakeResponse__Output,
+  type HarnessInfo__Output,
+  type HubZkRelayRemoteConfig,
+  type LocalDaemonProbeResult,
+  type MentionCandidate__Output,
+  type NoticeFrame__Output,
+  type PreviewLinkInput,
+  type PreviewLinkResponse__Output,
+  type PreviewLinkResult,
+  type RemoteNodeProfile,
+  type SendSessionCommandInput,
+  type SendSessionCommandResponse__Output,
+  type SerializedBackgroundFrame,
+  type SessionServerFrame__Output,
+  type SessionSnapshotRefreshEvent,
+  type SessionSummary__Output,
+  type SkillInfo__Output,
+  type SlashCommandInfo__Output,
+  type TaskScope,
+  type WorktreeInfo__Output,
 } from '@shared/types/index';
 import { createRendererStreamBatcher, type RendererStreamBatcher } from '@/entities/timeline/batcher';
 import { UnsupportedInWebRuntimeError } from './capabilities';
@@ -80,14 +85,20 @@ function createDefaultPreferences(): DesktopPreferences {
   return {
     lastMode: 'remote',
     lastWorkspaceRoot: '',
-    sidebarWidth: 260,
+    sidebarWidth: 264,
     terminalHeight: 240,
     terminalOpen: false,
     clientId: generateClientId(),
     theme: 'dark',
     motionMode: 'system',
-    inspectorWidth: 460,
+    inspectorWidth: 340,
     inspectorOpen: false,
+    rightOpen: false,
+    rightBaseWidth: 340,
+    rightSplit: false,
+    splitRatio: 0.52,
+    pinnedSessionIds: [],
+    localSessionAliases: {},
     sidebarOpen: true,
     petPlacement: 'docked',
   };
@@ -152,6 +163,7 @@ export class WebConnectAdapter implements ZephyrClient {
 
   private readonly sessionStreams = new Map<string, AbortController>();
   private readonly backgroundStreams = new Map<string, AbortController>();
+  private readonly unimplementedPreviewHosts = new Set<string>();
   private readonly frameBatcher: RendererStreamBatcher;
 
   constructor(options: WebAdapterOptions = {}) {
@@ -855,6 +867,81 @@ export class WebConnectAdapter implements ZephyrClient {
 
   async getDiagnostics(): Promise<GetDiagnosticsResponse__Output> {
     return this.invokeConnectUnary('zephyr.core.v1.ConfigService', 'GetDiagnostics', {});
+  }
+
+  // ---------------------------------------------------------------------------
+  // PluginService
+  // ---------------------------------------------------------------------------
+
+  async previewLink(req: PreviewLinkInput): Promise<PreviewLinkResult> {
+    const trimmedUrl = (req.url ?? '').trim();
+    if (!trimmedUrl) {
+      return {
+        ok: false,
+        source: 'unspecified',
+        card: null,
+        failureReason: 'Empty preview URL',
+      };
+    }
+
+    if (trimmedUrl.length > LINK_CARD_LIMITS.urlMaxLen) {
+      return {
+        ok: false,
+        source: 'unspecified',
+        card: null,
+        failureReason: `URL exceeds max length (${LINK_CARD_LIMITS.urlMaxLen})`,
+      };
+    }
+
+    const hostKey = this.connectBaseUrl;
+    if (!hostKey) {
+      return {
+        ok: false,
+        source: 'unspecified',
+        card: null,
+        failureReason: 'Not connected to remote Connect daemon',
+      };
+    }
+
+    if (this.unimplementedPreviewHosts.has(hostKey)) {
+      return {
+        ok: false,
+        source: 'unspecified',
+        card: null,
+        unimplemented: true,
+        failureReason: 'UNIMPLEMENTED',
+      };
+    }
+
+    try {
+      const raw = await this.invokeConnectUnary<
+        { url: string; workspaceId: string; locale: string },
+        Partial<PreviewLinkResponse__Output>
+      >('zephyr.core.v1.PluginService', 'PreviewLink', {
+        url: trimmedUrl,
+        workspaceId: req.workspaceId?.trim() ?? '',
+        locale: req.locale?.trim() ?? '',
+      });
+      return normalizePreviewLinkResponse(raw);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (/\bHTTP\s*(404|501)\b/i.test(message) || /unimplemented/i.test(message)) {
+        this.unimplementedPreviewHosts.add(hostKey);
+        return {
+          ok: false,
+          source: 'unspecified',
+          card: null,
+          unimplemented: true,
+          failureReason: 'UNIMPLEMENTED',
+        };
+      }
+      return {
+        ok: false,
+        source: 'unspecified',
+        card: null,
+        failureReason: message,
+      };
+    }
   }
 
   // ---------------------------------------------------------------------------

@@ -15,6 +15,8 @@ import type {
   LocalDaemonProbeResult,
   MentionCandidate__Output,
   NoticeFrame__Output,
+  PreviewLinkInput,
+  PreviewLinkResult,
   RemoteNodeProfile,
   SendSessionCommandInput,
   SendSessionCommandResponse__Output,
@@ -28,7 +30,11 @@ import type {
   WorktreeInfo__Output,
 } from '../types/index';
 
-export interface ZephyrDesktopApi {
+export interface PluginPreviewBridge {
+  previewLink(req: PreviewLinkInput): Promise<PreviewLinkResult>;
+}
+
+export interface ZephyrDesktopApi extends Partial<PluginPreviewBridge> {
   // Connection & Discovery
   getConnectionState(): Promise<ConnectionState>;
   probeLocalDaemon(): Promise<LocalDaemonProbeResult>;

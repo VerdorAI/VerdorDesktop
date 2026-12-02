@@ -170,7 +170,7 @@ export function ChatTimeline({
       className="mx-auto mb-3 flex w-full max-w-[740px] items-center justify-between gap-2 rounded-xl border border-amber/30 bg-card px-3.5 py-2 text-[12.5px] text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.03)]"
     >
       <div className="flex min-w-0 items-center gap-2">
-        <RefreshCw className="size-3.5 shrink-0 text-amber" strokeWidth={1.85} />
+        <RefreshCw className="size-3.5 shrink-0 text-amber" strokeWidth={1.75} />
         <span className="truncate">{streamGapNotice.message}</span>
       </div>
       <button
@@ -179,7 +179,7 @@ export function ChatTimeline({
         aria-label="关闭同步提示"
         className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
       >
-        <X className="size-3.5" strokeWidth={1.85} />
+        <X className="size-3.5" strokeWidth={1.75} />
       </button>
     </div>
   ) : null;
@@ -190,7 +190,7 @@ export function ChatTimeline({
       data-slot="timeline-error-notice"
       className="mx-auto mb-3 flex w-full max-w-[740px] items-center gap-2 rounded-xl border border-destructive/30 bg-card px-3.5 py-2 text-[12.5px] text-destructive"
     >
-      <AlertTriangle className="size-3.5 shrink-0" strokeWidth={1.85} />
+      <AlertTriangle className="size-3.5 shrink-0" strokeWidth={1.75} />
       <span className="min-w-0 break-words">{lastError}</span>
     </div>
   ) : null;
@@ -212,7 +212,7 @@ export function ChatTimeline({
       {loadingSnapshot ? (
         <div className="flex flex-1 items-center justify-center px-6">
           <div className="flex items-center gap-2.5 text-[13.5px] text-muted-foreground">
-            <Loader2 className="size-4 spin-slow text-primary" strokeWidth={2} />
+            <Loader2 className="size-4 spin-slow text-primary" strokeWidth={1.75} />
             <span>正在从节点同步会话快照…</span>
           </div>
         </div>
@@ -288,7 +288,7 @@ export function ChatTimeline({
             atBottom ? 'pointer-events-none' : 'pointer-events-auto cursor-pointer',
           )}
         >
-          <ArrowDown className="size-3.5 text-muted-foreground" strokeWidth={1.9} />
+          <ArrowDown className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
           <span>回到底部</span>
         </button>
       </div>

@@ -6,8 +6,10 @@ import {
   Check,
   ChevronDown,
   CornerDownRight,
+  FileCode2,
   Slash,
   Square,
+  X,
   Zap,
 } from 'lucide-react';
 import type {
@@ -173,6 +175,9 @@ export function ComposerBar({
   const storeWorkspaceRoot = useWorkspaceStore((s) => s.workspaceRoot);
   const slashCommands = useWorkspaceStore((s) => s.slashCommands);
   const loadSlashCommands = useWorkspaceStore((s) => s.loadSlashCommands);
+  const composerQuotes = useWorkspaceStore((s) => s.composerQuotes);
+  const removeComposerQuote = useWorkspaceStore((s) => s.removeComposerQuote);
+  const clearComposerQuotes = useWorkspaceStore((s) => s.clearComposerQuotes);
 
   const pushToast = useUiStore((s) => s.pushToast);
 
@@ -400,13 +405,36 @@ export function ComposerBar({
 
     closePopovers();
 
+    const activeQuotes = composerQuotes;
+    const quotePrefix =
+      activeQuotes.length > 0
+        ? `${activeQuotes
+            .map((q) => {
+              const loc =
+                q.startLine !== undefined
+                  ? `${q.filePath}:L${q.startLine}${q.endLine && q.endLine !== q.startLine ? `-${q.endLine}` : ''}`
+                  : q.filePath;
+              return q.snippet ? `> [${loc}]\n\`\`\`\n${q.snippet}\n\`\`\`` : `@${loc}`;
+            })
+            .join('\n')}\n\n`
+        : '';
+    const finalPrompt = `${quotePrefix}${trimmed}`;
+    const mergeMentions = (base: string[]): string[] => {
+      const merged = new Set(base);
+      for (const q of activeQuotes) {
+        if (q.filePath) merged.add(q.filePath);
+      }
+      return Array.from(merged);
+    };
+
     // 1. Draft / Welcome mode (no active session yet)
     if (!effectiveSessionId) {
-      const mentions = extractMentionsFromPrompt(trimmed);
+      const mentions = mergeMentions(extractMentionsFromPrompt(trimmed));
       if (onSubmitDraft) {
         setValue('');
+        clearComposerQuotes();
         await onSubmitDraft({
-          prompt: trimmed,
+          prompt: finalPrompt,
           mentions,
           harnessKind: effectiveHarnessKind,
         });
@@ -420,6 +448,7 @@ export function ComposerBar({
 
       try {
         setValue('');
+        clearComposerQuotes();
         const created = await createSession({
           workspaceRoot: effectiveWorkspaceRoot,
           harnessKind: effectiveHarnessKind,
@@ -427,7 +456,7 @@ export function ComposerBar({
         });
         await sendCommand({
           sessionId: created.sessionId,
-          submitTurn: { prompt: trimmed, mentions },
+          submitTurn: { prompt: finalPrompt, mentions },
         });
       } catch (err) {
         setValue(trimmed);
@@ -513,13 +542,14 @@ export function ComposerBar({
     }
 
     // 4. Standard idle turn submission
-    const mentions = extractMentionsFromPrompt(trimmed);
+    const mentions = mergeMentions(extractMentionsFromPrompt(trimmed));
     try {
       setValue('');
+      clearComposerQuotes();
       await sendCommand({
         sessionId: effectiveSessionId,
         submitTurn: {
-          prompt: trimmed,
+          prompt: finalPrompt,
           mentions,
         },
       });
@@ -529,6 +559,8 @@ export function ComposerBar({
     }
   }, [
     value,
+    composerQuotes,
+    clearComposerQuotes,
     sendingCommand,
     closePopovers,
     effectiveSessionId,
@@ -589,7 +621,10 @@ export function ComposerBar({
   return (
     <div
       data-slot="composer-bar"
-      className={cn('shrink-0 px-6 pb-5 pt-1', className)}
+      className={cn(
+        'composer-fade-mask relative z-[var(--z-local-float)] shrink-0 px-6 pb-5 pt-2',
+        className,
+      )}
     >
       <div className="relative mx-auto w-full max-w-[740px]">
         <MentionPopover
@@ -622,7 +657,39 @@ export function ComposerBar({
           isLoading={sendingCommand}
           disabled={isDisconnected}
           onSubmit={() => void handleSubmit()}
+          className="shadow-[var(--shadow-float-composer)]"
         >
+          {composerQuotes.length > 0 ? (
+            <div
+              data-slot="composer-quote-bar"
+              className="flex flex-wrap items-center gap-1.5 border-b border-border/70 px-3 pt-2.5 pb-2"
+            >
+              {composerQuotes.map((quote) => (
+                <span
+                  key={quote.id}
+                  data-slot="composer-quote-chip"
+                  title={quote.filePath}
+                  className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-border bg-secondary/75 px-2 py-0.5 font-mono text-[11.5px] text-foreground"
+                >
+                  {quote.kind === 'code' ? (
+                    <FileCode2 className="size-3 shrink-0 text-primary" strokeWidth={1.75} />
+                  ) : (
+                    <AtSign className="size-3 shrink-0 text-primary" strokeWidth={1.75} />
+                  )}
+                  <span className="max-w-[220px] truncate">{quote.label}</span>
+                  <button
+                    type="button"
+                    onClick={() => removeComposerQuote(quote.id)}
+                    aria-label={`移除引用 ${quote.label}`}
+                    title="移除引用"
+                    className="flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                  >
+                    <X className="size-3" strokeWidth={1.75} />
+                  </button>
+                </span>
+              ))}
+            </div>
+          ) : null}
           <PromptInputTextarea
             ref={textareaRef}
             autoFocus={autoFocus}
@@ -661,7 +728,7 @@ export function ComposerBar({
                     mentionOpen && 'bg-accent text-foreground',
                   )}
                 >
-                  <AtSign className="size-4" strokeWidth={1.8} />
+                  <AtSign className="size-4" strokeWidth={1.75} />
                 </button>
               </PromptInputAction>
 
@@ -676,7 +743,7 @@ export function ComposerBar({
                     slashOpen && 'bg-accent text-foreground',
                   )}
                 >
-                  <Slash className="size-3.5" strokeWidth={2} />
+                  <Slash className="size-3.5" strokeWidth={1.75} />
                 </button>
               </PromptInputAction>
 
@@ -703,12 +770,12 @@ export function ComposerBar({
                   >
                     {runningMode === 'steer' ? (
                       <>
-                        <Zap className="size-3 text-primary" strokeWidth={1.9} />
+                        <Zap className="size-3 text-primary" strokeWidth={1.75} />
                         <span>Steer 插队</span>
                       </>
                     ) : (
                       <>
-                        <CornerDownRight className="size-3 text-primary" strokeWidth={1.9} />
+                        <CornerDownRight className="size-3 text-primary" strokeWidth={1.75} />
                         <span>FollowUp 排队</span>
                       </>
                     )}
@@ -742,7 +809,7 @@ export function ComposerBar({
                         aria-label="存在能力降级提示"
                       />
                     ) : null}
-                    <ChevronDown className="size-3.5 opacity-75" strokeWidth={1.8} />
+                    <ChevronDown className="size-3.5 opacity-75" strokeWidth={1.75} />
                   </button>
                 </PopoverTrigger>
 
@@ -786,7 +853,7 @@ export function ComposerBar({
                             <span className="flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground">
                               {!h.available ? '不可用' : h.version || ''}
                               {isSelected ? (
-                                <Check className="size-3.5 text-primary" strokeWidth={2} />
+                                <Check className="size-3.5 text-primary" strokeWidth={1.75} />
                               ) : null}
                             </span>
                           </button>
@@ -798,7 +865,7 @@ export function ComposerBar({
                   {capabilitySummary.degradedNotices.length > 0 ? (
                     <div className="mt-2 border-t border-border/80 pt-2">
                       <div className="mb-1 flex items-center gap-1.5 px-1 text-[11.5px] font-medium text-amber">
-                        <AlertTriangle className="size-3.5 shrink-0" strokeWidth={1.8} />
+                        <AlertTriangle className="size-3.5 shrink-0" strokeWidth={1.75} />
                         <span>能力降级说明</span>
                       </div>
                       <ul className="space-y-1 px-1 text-[11.5px] leading-relaxed text-muted-foreground">
@@ -825,7 +892,7 @@ export function ComposerBar({
                     data-slot="composer-interrupt-btn"
                     className="flex size-8 items-center justify-center rounded-xl border border-border bg-secondary text-foreground tx-fast cursor-pointer hover:bg-destructive/15 hover:text-destructive disabled:opacity-50"
                   >
-                    <Square className="size-3.5 fill-current" strokeWidth={1.8} />
+                    <Square className="size-3.5 fill-current" strokeWidth={1.75} />
                   </button>
                 </PromptInputAction>
               ) : null}
@@ -847,7 +914,7 @@ export function ComposerBar({
                   data-slot="composer-send-btn"
                   className="flex size-8 items-center justify-center rounded-xl bg-primary text-primary-foreground tx-fast cursor-pointer hover:opacity-90 active:scale-95 disabled:pointer-events-none disabled:opacity-40"
                 >
-                  <ArrowUp className="size-4" strokeWidth={2.1} />
+                  <ArrowUp className="size-4" strokeWidth={1.75} />
                 </button>
               </PromptInputAction>
             </div>

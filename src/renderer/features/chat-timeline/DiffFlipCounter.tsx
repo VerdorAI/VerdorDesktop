@@ -137,10 +137,7 @@ export const DiffFlipCounter = React.memo(function DiffFlipCounter({
         onOpenDiff(filePath);
         return;
       }
-      const ws = useWorkspaceStore.getState();
-      ws.selectFile(filePath ?? null);
-      ws.setInspectorTab('diff');
-      useUiStore.getState().setInspectorOpen(true);
+      useWorkspaceStore.getState().openRightSideForDiff(filePath ?? null, 0);
     },
     [filePath, onOpenDiff],
   );
@@ -149,6 +146,7 @@ export const DiffFlipCounter = React.memo(function DiffFlipCounter({
     <button
       type="button"
       data-slot="diff-flip-counter"
+      data-open-diff="true"
       onClick={handleClick}
       title={filePath ? `点击查看 ${filePath} 完整 Diff` : '点击打开右侧完整 Diff'}
       aria-label={`新增 ${safeAdded} 行，删除 ${safeRemoved} 行，点击查看差异`}

@@ -1,4 +1,5 @@
 import * as grpc from '@grpc/grpc-js';
+import type { PluginServiceClient } from '../../shared/gen/zephyr/core/v1/PluginService';
 import {
   ZEPHYR_METADATA_KEYS,
   type BackgroundServiceClient,
@@ -39,6 +40,7 @@ export interface NodeRpcConnection {
   readonly background: BackgroundServiceClient;
   readonly workspace: WorkspaceServiceClient;
   readonly config: ConfigServiceClient;
+  readonly plugin: PluginServiceClient;
   buildMetadata(): grpc.Metadata;
   buildCallOptions(timeoutMs?: number): grpc.CallOptions;
   close(): Promise<void>;
@@ -119,6 +121,10 @@ export class GrpcClientPool {
     return conn;
   }
 
+  public getPluginClient(nodeId = this.activeNodeId): PluginServiceClient {
+    return this.require('PluginService', nodeId).plugin;
+  }
+
   private runSerialized<T>(nodeId: string, task: () => Promise<T>): Promise<T> {
     const prev = this.pendingOps.get(nodeId) ?? Promise.resolve();
     const next = prev.then(task, task);
@@ -155,6 +161,7 @@ export class GrpcClientPool {
         const background = new v1.BackgroundService(dialTarget, credentials, channelOptions);
         const workspace = new v1.WorkspaceService(dialTarget, credentials, channelOptions);
         const config = new v1.ConfigService(dialTarget, credentials, channelOptions);
+        const plugin = new v1.PluginService(dialTarget, credentials, channelOptions);
 
         let closed = false;
         const connection: NodeRpcConnection = {
@@ -166,6 +173,7 @@ export class GrpcClientPool {
           background,
           workspace,
           config,
+          plugin,
           buildMetadata: () => {
             const md = new grpc.Metadata();
             md.set(ZEPHYR_METADATA_KEYS.clientKind, 'desktop');
@@ -180,7 +188,7 @@ export class GrpcClientPool {
               return;
             }
             closed = true;
-            for (const client of [node, notice, session, background, workspace, config]) {
+            for (const client of [node, notice, session, background, workspace, config, plugin]) {
               try {
                 client.close();
               } catch {

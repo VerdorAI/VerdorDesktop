@@ -3,8 +3,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type {
   DesktopPreferences,
+  PersistedRightPaneState,
   RemoteNodeProfile,
   RemoteTransportKind,
+  RightSideModuleId,
 } from '../../shared/types';
 import type { ResolvedZephyrPaths } from '../daemon/paths';
 
@@ -38,6 +40,51 @@ const VALID_REMOTE_TRANSPORTS = new Set<RemoteTransportKind>([
   'connect_https',
   'hub_zk_relay',
 ]);
+const VALID_RIGHT_MODULES = new Set<RightSideModuleId>([
+  'git',
+  'files',
+  'board',
+  'terminal',
+  'browser',
+]);
+
+function sanitizeRightPane(
+  pane: Partial<PersistedRightPaneState> | undefined,
+  fallback: PersistedRightPaneState,
+): PersistedRightPaneState {
+  if (!pane || typeof pane !== 'object') {
+    return {
+      openTabs: [...fallback.openTabs],
+      activeTab: fallback.activeTab,
+      ...(fallback.fsViewMode ? { fsViewMode: fallback.fsViewMode } : {}),
+    };
+  }
+
+  const openTabs: RightSideModuleId[] = [];
+  if (Array.isArray(pane.openTabs)) {
+    for (const tab of pane.openTabs) {
+      if (VALID_RIGHT_MODULES.has(tab as RightSideModuleId) && !openTabs.includes(tab)) {
+        openTabs.push(tab);
+      }
+    }
+  }
+
+  const activeTab: RightSideModuleId | null =
+    pane.activeTab === null
+      ? null
+      : pane.activeTab && openTabs.includes(pane.activeTab)
+        ? pane.activeTab
+        : (openTabs[0] ?? null);
+
+  const result: PersistedRightPaneState = {
+    openTabs,
+    activeTab,
+  };
+  if (pane.fsViewMode === 'content' || pane.fsViewMode === 'diff') {
+    result.fsViewMode = pane.fsViewMode;
+  }
+  return result;
+}
 
 function ensurePrivateDir(dirPath: string): void {
   if (!fs.existsSync(dirPath)) {
@@ -120,6 +167,68 @@ function sanitizePreferences(
   }
   if (input.petPlacement !== undefined && VALID_PET_PLACEMENTS.has(input.petPlacement)) {
     sanitized.petPlacement = input.petPlacement;
+  }
+
+  // v2 Floating Workbench preferences (strictly whitelisted, non-secret)
+  if (typeof input.rightOpen === 'boolean') {
+    sanitized.rightOpen = input.rightOpen;
+  }
+  if (
+    typeof input.rightBaseWidth === 'number' &&
+    Number.isFinite(input.rightBaseWidth) &&
+    input.rightBaseWidth >= 240 &&
+    input.rightBaseWidth <= 960
+  ) {
+    sanitized.rightBaseWidth = Math.max(340, Math.round(input.rightBaseWidth));
+  }
+  if (typeof input.rightSplit === 'boolean') {
+    sanitized.rightSplit = input.rightSplit;
+  }
+  if (typeof input.splitRatio === 'number' && Number.isFinite(input.splitRatio)) {
+    sanitized.splitRatio = Math.max(0.28, Math.min(0.72, Math.round(input.splitRatio * 1000) / 1000));
+  }
+  if (Array.isArray(input.rightPanes) && input.rightPanes.length === 2) {
+    const defaultPane0: PersistedRightPaneState = {
+      openTabs: ['git', 'files'],
+      activeTab: 'git',
+    };
+    const defaultPane1: PersistedRightPaneState = {
+      openTabs: ['files'],
+      activeTab: 'files',
+    };
+    sanitized.rightPanes = [
+      sanitizeRightPane(input.rightPanes[0], defaultPane0),
+      sanitizeRightPane(input.rightPanes[1], defaultPane1),
+    ];
+  }
+  if (Array.isArray(input.pinnedSessionIds)) {
+    const uniquePins: string[] = [];
+    for (const id of input.pinnedSessionIds) {
+      if (typeof id === 'string') {
+        const trimmed = id.trim();
+        if (trimmed.length > 0 && !uniquePins.includes(trimmed)) {
+          uniquePins.push(trimmed);
+        }
+      }
+    }
+    sanitized.pinnedSessionIds = uniquePins;
+  }
+  if (
+    input.localSessionAliases &&
+    typeof input.localSessionAliases === 'object' &&
+    !Array.isArray(input.localSessionAliases)
+  ) {
+    const aliases: Record<string, string> = {};
+    for (const [key, value] of Object.entries(input.localSessionAliases)) {
+      const k = key.trim();
+      if (k.length > 0 && typeof value === 'string') {
+        const v = value.trim().slice(0, 160);
+        if (v.length > 0) {
+          aliases[k] = v;
+        }
+      }
+    }
+    sanitized.localSessionAliases = aliases;
   }
 
   return sanitized;

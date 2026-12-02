@@ -5,7 +5,7 @@
   "main": "dist/main/index.cjs",
   "description": "Zephyr (幽篁) Electron desktop shell communicating with ZephyrDaemon over zephyr.core.v1 gRPC",
   "scripts": {
-    "proto:gen": "proto-loader-gen-types --longs=String --enums=String --defaults --oneofs --grpcLib=@grpc/grpc-js --outDir=src/shared/gen --includeDirs=proto -- zephyr/core/v1/common.proto zephyr/core/v1/node.proto zephyr/core/v1/notice.proto zephyr/core/v1/session.proto zephyr/core/v1/background.proto zephyr/core/v1/workspace.proto zephyr/core/v1/config.proto",
+    "proto:gen": "proto-loader-gen-types --longs=String --enums=String --defaults --oneofs --grpcLib=@grpc/grpc-js --outDir=src/shared/gen --includeDirs=proto -- zephyr/core/v1/common.proto zephyr/core/v1/node.proto zephyr/core/v1/notice.proto zephyr/core/v1/session.proto zephyr/core/v1/background.proto zephyr/core/v1/workspace.proto zephyr/core/v1/config.proto zephyr/core/v1/plugin.proto",
     "typecheck": "tsc --noEmit",
     "build:electron": "node scripts/build-electron.mjs",
     "build:renderer": "vite build",
@@ -15,6 +15,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@base-ui/react": "^1.9.0",
     "@connectrpc/connect": "^2.3.0",
     "@connectrpc/connect-web": "^2.3.0",
     "@grpc/grpc-js": "^1.13.4",
@@ -38,6 +39,7 @@
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-resizable-panels": "^4.27.0",
+    "streamdown": "^2.8.1",
     "tailwind-merge": "^3.7.1",
     "zustand": "^5.1.0"
   },

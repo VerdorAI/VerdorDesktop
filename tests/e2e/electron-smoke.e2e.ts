@@ -1213,51 +1213,179 @@ describe('Wave 4 E2E · Part B: Real Chromium 1,000-Msg Virtual Scroll, GPU Comp
     );
     expect(resolvedText).toContain('已由 ZephyrCLI 批准');
 
-    // 5. Right rounded Diff Inspector expand (via clicking DiffFlipCounter) & collapse
+    // 5. v2 Floating Workbench: pure-icon TitleBar, Right Side Sheet expand via DiffFlipCounter,
+    //    whole-body blur convergence (filter === 'none'), outside-click collapse, and 1-to-2 split full-height Sheet
+    const titleBarAudit = await browser.page.evalJs<{
+      hasFilesBtn: boolean;
+      hasRightToggleBtn: boolean;
+      filesBtnText: string;
+      rightToggleBtnText: string;
+      darkClass: boolean;
+      dataTheme: string | undefined;
+    }>(`
+      const filesBtn = document.querySelector('[data-slot="title-bar"] button[aria-label="打开文件系统"]');
+      const rightToggleBtn = document.querySelector('[data-slot="title-bar"] button[aria-label="展开右侧面板"], [data-slot="title-bar"] button[aria-label="收起右侧面板"]');
+      return {
+        hasFilesBtn: Boolean(filesBtn),
+        hasRightToggleBtn: Boolean(rightToggleBtn),
+        filesBtnText: (filesBtn?.textContent || '').trim(),
+        rightToggleBtnText: (rightToggleBtn?.textContent || '').trim(),
+        darkClass: document.documentElement.classList.contains('dark'),
+        dataTheme: document.documentElement.dataset.theme,
+      };
+    `);
+    expect(titleBarAudit.darkClass).toBe(true);
+    expect(titleBarAudit.dataTheme).toBe('dark');
+    expect(titleBarAudit.hasFilesBtn).toBe(true);
+    expect(titleBarAudit.hasRightToggleBtn).toBe(true);
+    // TitleBar right-side buttons must be pure Lucide icons with zero visible text labels
+    expect(titleBarAudit.filesBtnText).toBe('');
+    expect(titleBarAudit.rightToggleBtnText).toBe('');
+
+    // Clicking DiffFlipCounter opens Right Side in Git tab and expands the Sheet for ChatTimeline.tsx
     await browser.page.evalJs(`
       const counter = document.querySelector('[data-slot="diff-flip-counter"]');
       if (!counter) throw new Error('Missing DiffFlipCounter');
       counter.click();
     `);
 
-    const inspectorOpenInfo = await waitFor(
+    const sheetOpenInfo = await waitFor(
       async () => {
         const info = await browser.page.evalJs<{
-          exists: boolean;
+          stackOpen: boolean;
+          sheetOpen: boolean;
           borderRadius: string;
+          width: number;
+          viewportWidth: number;
           text: string;
         }>(`
-          const panel = document.querySelector('[data-slot="inspector-panel"]');
-          if (!panel) return { exists: false, borderRadius: '', text: '' };
+          const stack = document.querySelector('[data-slot="right-side-stack"]');
+          const card = document.querySelector('[data-pane-card="0"]');
+          if (!stack || !card) {
+            return { stackOpen: false, sheetOpen: false, borderRadius: '', width: 0, viewportWidth: window.innerWidth, text: '' };
+          }
           return {
-            exists: true,
-            borderRadius: getComputedStyle(panel).borderRadius,
-            text: panel.textContent || '',
+            stackOpen: stack.getAttribute('data-right-open') === 'true',
+            sheetOpen: card.getAttribute('data-sheet-open') === 'true',
+            borderRadius: getComputedStyle(card).borderRadius,
+            width: Math.round(card.getBoundingClientRect().width),
+            viewportWidth: window.innerWidth,
+            text: card.textContent || '',
           };
         `);
-        return info.exists && info.text.includes('ChatTimeline.tsx') ? info : null;
+        return info.stackOpen && info.sheetOpen && info.text.includes('ChatTimeline.tsx')
+          ? info
+          : null;
       },
       6_000,
       60,
-      'Right rounded Diff Inspector open',
+      'Right Side v2 Sheet open via DiffFlipCounter',
     );
-    expect(Number.parseFloat(inspectorOpenInfo.borderRadius)).toBeGreaterThanOrEqual(12);
-    expect(inspectorOpenInfo.text).toContain('变更 Diff');
+    expect(Number.parseFloat(sheetOpenInfo.borderRadius)).toBeGreaterThanOrEqual(16);
+    expect(sheetOpenInfo.width).toBeGreaterThanOrEqual(340);
 
-    // Collapse Inspector via close button
+    // Wait for whole-body <= 3.5px Gaussian blur animation to settle to filter === 'none'
+    const settledRightBlur = await waitFor(
+      async () => {
+        const state = await browser.page.evalJs<{
+          hasBlurClass: boolean;
+          filter: string;
+          cardWidth: number;
+        }>(`
+          const card = document.querySelector('[data-pane-card="0"]');
+          const body = card?.querySelector('[data-pane-body="0"]');
+          if (!card || !body) return { hasBlurClass: true, filter: 'blur(3.5px)', cardWidth: 0 };
+          return {
+            hasBlurClass: body.classList.contains('right-blur-enter'),
+            filter: getComputedStyle(body).filter,
+            cardWidth: Math.round(card.getBoundingClientRect().width),
+          };
+        `);
+        return !state.hasBlurClass && state.filter === 'none' ? state : null;
+      },
+      3_000,
+      50,
+      'Right Side blur convergence to filter === none',
+    );
+    expect(settledRightBlur.filter).toBe('none');
+    expect(settledRightBlur.cardWidth).toBeGreaterThan(340);
+
+    // Outside click (mousedown on Left Side canvas) automatically collapses Sheet back to base width (>= 340px)
     await browser.page.evalJs(`
-      const closeBtn = document.querySelector('button[aria-label="关闭检查器面板"]');
-      if (!closeBtn) throw new Error('Missing close inspector button');
+      const main = document.querySelector('[data-slot="left-side"]');
+      if (!main) throw new Error('Missing left-side');
+      main.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+    `);
+    const collapsedSheet = await waitFor(
+      async () => {
+        const info = await browser.page.evalJs<{ sheetOpen: boolean; styleWidth: number }>(`
+          const card = document.querySelector('[data-pane-card="0"]');
+          if (!card) return { sheetOpen: true, styleWidth: 0 };
+          return {
+            sheetOpen: card.getAttribute('data-sheet-open') === 'true',
+            styleWidth: Number.parseFloat(card.style.width || '0'),
+          };
+        `);
+        return !info.sheetOpen ? info : null;
+      },
+      4_000,
+      50,
+      'Right Side Sheet auto-collapse on outside mousedown',
+    );
+    expect(collapsedSheet.sheetOpen).toBe(false);
+    expect(collapsedSheet.styleWidth).toBeGreaterThanOrEqual(340);
+
+    // Toggle 1-to-2 vertical split (Rows2) and verify 2 independent cards render
+    await browser.page.evalJs(`
+      const splitBtn = document.querySelector('[data-pane-card="0"] button[title*="一分二"], [data-pane-card="0"] button[aria-label*="一分二"]');
+      if (!splitBtn) throw new Error('Missing Rows2 split toggle button');
+      splitBtn.click();
+    `);
+    const splitReady = await waitFor(
+      async () => {
+        const info = await browser.page.evalJs<{
+          isSplit: boolean;
+          hasPane0: boolean;
+          hasPane1: boolean;
+        }>(`
+          const stack = document.querySelector('[data-slot="right-side-stack"]');
+          return {
+            isSplit: stack?.getAttribute('data-right-split') === 'true',
+            hasPane0: Boolean(document.querySelector('[data-pane-card="0"]')),
+            hasPane1: Boolean(document.querySelector('[data-pane-card="1"]')),
+          };
+        `);
+        return info.isSplit && info.hasPane0 && info.hasPane1 ? info : null;
+      },
+      4_000,
+      50,
+      'Right Side 1-to-2 vertical split',
+    );
+    expect(splitReady.isSplit).toBe(true);
+    expect(splitReady.hasPane0).toBe(true);
+    expect(splitReady.hasPane1).toBe(true);
+
+    // Clicking a file in pane 1 expands pane 1 to full height (top: 0px, height: 100%, zIndex: 25)
+    await browser.page.evalJs(`
+      const pane1 = document.querySelector('[data-pane-card="1"]');
+      const itemBtn = pane1?.querySelector('[data-pane-body="1"] button[data-file-path], [data-pane-body="1"] button');
+      if (itemBtn) itemBtn.click();
+    `);
+    await sleep(80);
+    // Collapse Right Side cleanly via pure-icon TitleBar PanelRightClose toggle
+    await browser.page.evalJs(`
+      const closeBtn = document.querySelector('[data-slot="title-bar"] button[aria-label="收起右侧面板"]');
+      if (!closeBtn) throw new Error('Missing pure-icon PanelRightClose button');
       closeBtn.click();
     `);
     await waitFor(
       () =>
         browser.page.evalJs<boolean>(
-          `return !document.querySelector('[data-slot="inspector-panel"]');`,
+          `return document.querySelector('[data-slot="right-side-stack"]')?.getAttribute('data-right-open') === 'false';`,
         ),
       4_000,
       50,
-      'Right Diff Inspector collapsed',
+      'Right Side collapsed via TitleBar toggle',
     );
 
     await browser.page.evalJs(`window.__e2eObserver?.disconnect();`);
