@@ -1,0 +1,23 @@
+// Original file: proto/verdor/core/v1/common.proto
+
+export const InstructionSource = {
+  INSTRUCTION_SOURCE_UNSPECIFIED: 'INSTRUCTION_SOURCE_UNSPECIFIED',
+  INSTRUCTION_SOURCE_VERDOR: 'INSTRUCTION_SOURCE_VERDOR',
+  INSTRUCTION_SOURCE_CLAUDE: 'INSTRUCTION_SOURCE_CLAUDE',
+  INSTRUCTION_SOURCE_AGENTS: 'INSTRUCTION_SOURCE_AGENTS',
+  INSTRUCTION_SOURCE_NONE: 'INSTRUCTION_SOURCE_NONE',
+} as const;
+
+export type InstructionSource =
+  | 'INSTRUCTION_SOURCE_UNSPECIFIED'
+  | 0
+  | 'INSTRUCTION_SOURCE_VERDOR'
+  | 1
+  | 'INSTRUCTION_SOURCE_CLAUDE'
+  | 2
+  | 'INSTRUCTION_SOURCE_AGENTS'
+  | 3
+  | 'INSTRUCTION_SOURCE_NONE'
+  | 4
+
+export type InstructionSource__Output = typeof InstructionSource[keyof typeof InstructionSource]

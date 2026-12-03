@@ -1,14 +1,14 @@
 import type * as grpc from '@grpc/grpc-js';
 import type { MessageTypeDefinition } from '@grpc/proto-loader';
 
-import type { WorkspaceServiceClient as _zephyr_core_v1_WorkspaceServiceClient, WorkspaceServiceDefinition as _zephyr_core_v1_WorkspaceServiceDefinition } from './zephyr/core/v1/WorkspaceService';
+import type { WorkspaceServiceClient as _verdor_core_v1_WorkspaceServiceClient, WorkspaceServiceDefinition as _verdor_core_v1_WorkspaceServiceDefinition } from './verdor/core/v1/WorkspaceService';
 
 type SubtypeConstructor<Constructor extends new (...args: any) => any, Subtype> = {
   new(...args: ConstructorParameters<Constructor>): Subtype;
 };
 
 export interface ProtoGrpcType {
-  zephyr: {
+  verdor: {
     core: {
       v1: {
         CompleteMentionRequest: MessageTypeDefinition
@@ -29,7 +29,7 @@ export interface ProtoGrpcType {
         RemoveWorktreeResponse: MessageTypeDefinition
         SkillInfo: MessageTypeDefinition
         SlashCommandInfo: MessageTypeDefinition
-        WorkspaceService: SubtypeConstructor<typeof grpc.Client, _zephyr_core_v1_WorkspaceServiceClient> & { service: _zephyr_core_v1_WorkspaceServiceDefinition }
+        WorkspaceService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_WorkspaceServiceClient> & { service: _verdor_core_v1_WorkspaceServiceDefinition }
         WorktreeInfo: MessageTypeDefinition
       }
     }

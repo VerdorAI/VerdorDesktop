@@ -6,7 +6,7 @@ import type {
 import { formatGrpcError, type GrpcClientPool } from '../client-pool';
 
 /**
- * `[Main]` 严格脱敏的 `zephyr.core.v1.ConfigService` 主进程只读 RPC 包装器。
+ * `[Main]` 严格脱敏的 `verdor.core.v1.ConfigService` 主进程只读 RPC 包装器。
  *
  * @remarks
  * 仅提供脱敏配置摘要、节点身份信息与守护进程诊断数据查询，绝不读取或透传明文密钥及模型 API Key。

@@ -9,10 +9,10 @@
  * ## 核心能力分组
  *
  * - **图标容器基座**：{@link IconBase}、{@link IconBaseProps}；
- * - **幽篁品牌徽标**：{@link ZephyrBrandIcon}、{@link ZephyrBrandIconProps}；
+ * - **幽篁品牌徽标**：{@link VerdorBrandIcon}、{@link VerdorBrandIconProps}；
  * - **文件类型多色图标**：{@link FileTypeColorIcon}、{@link resolveFileTypeKind} 及十种语言快捷图标；
  * - **Agent Harness 品牌图标**：{@link HarnessBrandIcon}、{@link getHarnessBrandIcon} 与各 Harness 独立徽标；
- * - **幽篁灵（Zephyr Pet）状态图标**：{@link PetMoodIcon}、{@link PET_MOOD_LABELS}。
+ * - **幽篁灵（Verdor Pet）状态图标**：{@link PetMoodIcon}、{@link PET_MOOD_LABELS}。
  *
  * ## 可访问性与使用约定
  *
@@ -38,7 +38,7 @@
  */
 
 export * from './IconBase';
-export * from './ZephyrBrandIcon';
+export * from './VerdorBrandIcon';
 export * from './FileTypeColorIcons';
 export * from './HarnessBrandIcons';
 export * from './PetMoodIcons';

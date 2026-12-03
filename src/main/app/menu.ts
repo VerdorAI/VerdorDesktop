@@ -34,7 +34,7 @@ export function setupApplicationMenu(options: ApplicationMenuOptions): void {
 
   if (isMac) {
     template.push({
-      label: app.name || '幽篁 · Zephyr',
+      label: app.name || '幽篁 · Verdor',
       submenu: [
         { role: 'about' },
         { type: 'separator' },

@@ -3,7 +3,7 @@
  */
 
 import React, { useEffect } from 'react';
-import { getZephyrClient } from '@/platform/runtime';
+import { getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { usePetStore } from '@/stores/pet.store';
 import { usePluginStore } from '@/stores/plugin.store';
@@ -32,7 +32,7 @@ export interface ProvidersProps {
  * 在首次挂载的 `useEffect` 中按四阶段完成全链路初始化（兼容 React 19 `StrictMode` 双次挂载与清理重放）：
  * 1. **偏好与初始状态水合**：依次拉取桌面偏好（主题、动效、侧栏/右侧双分栏宽度、最近工作区、终端与桌宠停靠偏好）、
  *    已保存远程节点档案以及宿主连接状态；当初始处于 `'connected'` 时自动拉取会话列表、后台任务与插件清单。
- * 2. **底层推送流桥接**：订阅 {@link getZephyrClient} 的 5 条单向事件流（`onConnectionState`、
+ * 2. **底层推送流桥接**：订阅 {@link getVerdorClient} 的 5 条单向事件流（`onConnectionState`、
  *    `onSessionFrame`、`onSessionSnapshotRefresh`、`onBackgroundFrame`、`onNotice`），统一抹平 Electron IPC
  *    与纯 Web Connect-Web 的差异；当连接迁至 `'disconnected'` 时级联调用会话/工作区/终端/插件 Store 的 `reset()`。
  * 3. **零轮询桌宠心情同步**：订阅 {@link useConnectionStore} 与 {@link useSessionStore} 的变更回调，
@@ -44,7 +44,7 @@ export interface ProvidersProps {
  */
 export const Providers: React.FC<ProvidersProps> = ({ children }) => {
   useEffect(() => {
-    const client = getZephyrClient();
+    const client = getVerdorClient();
 
     // 1. 水合本地偏好、节点档案列表与初始连接状态。
     void useUiStore
@@ -86,7 +86,7 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
         usePetStore.getState().syncPetMoodFromAppState();
       });
 
-    // 2. 桥接 ZephyrClient 下行推送流（同时兼容 Electron IPC 与纯 Web Connect 模式）。
+    // 2. 桥接 VerdorClient 下行推送流（同时兼容 Electron IPC 与纯 Web Connect 模式）。
     const unsubConnection = client.onConnectionState((state) => {
       useConnectionStore.getState().applyConnectionState(state);
       if (state.status === 'connected') {

@@ -1,7 +1,7 @@
 import * as grpc from '@grpc/grpc-js';
-import type { PluginServiceClient } from '../../shared/gen/zephyr/core/v1/PluginService';
+import type { PluginServiceClient } from '../../shared/gen/verdor/core/v1/PluginService';
 import {
-  ZEPHYR_METADATA_KEYS,
+  VERDOR_METADATA_KEYS,
   type BackgroundServiceClient,
   type ConfigServiceClient,
   type NodeServiceClient,
@@ -15,7 +15,7 @@ import { dialHubE2eeTransport } from '../transport/hub-e2ee';
 import { dialSshTunnelTransport } from '../transport/ssh-tunnel';
 import type { DialedTransport, TransportTarget } from '../transport/types';
 import { dialUdsTransport } from '../transport/uds';
-import { loadZephyrCorePackage, type ZephyrCoreGrpcPackage } from './proto-loader';
+import { loadVerdorCorePackage, type VerdorCoreGrpcPackage } from './proto-loader';
 
 // ==============================
 // 导出常量、错误处理与连接契约
@@ -51,7 +51,7 @@ export function formatGrpcError(err: grpc.ServiceError | Error): Error {
 }
 
 /**
- * `[Main]` 单个节点上已建立的完整 `zephyr.core.v1` gRPC 通道与服务 Stub 集合。
+ * `[Main]` 单个节点上已建立的完整 `verdor.core.v1` gRPC 通道与服务 Stub 集合。
  */
 export interface NodeRpcConnection {
   /** 节点连接唯一标识，默认由 {@link DEFAULT_NODE_ID} 指定。 */
@@ -82,7 +82,7 @@ export interface NodeRpcConnection {
   readonly plugin: PluginServiceClient;
 
   /**
-   * 构造带有 `x-zephyr-client-kind` 与 `x-zephyr-client-id` 标识的请求元数据。
+   * 构造带有 `x-verdor-client-kind` 与 `x-verdor-client-id` 标识的请求元数据。
    *
    * @returns 新的 `grpc.Metadata` 实例
    */
@@ -118,7 +118,7 @@ export interface GrpcClientPoolOptions {
   clientVersion?: string;
 
   /**
-   * 包含 `zephyr/core/v1/*.proto` 的目录路径；未传时由 `resolveProtoRootDir` 自动探测。
+   * 包含 `verdor/core/v1/*.proto` 的目录路径；未传时由 `resolveProtoRootDir` 自动探测。
    */
   protoRootDir?: string;
 }
@@ -149,29 +149,29 @@ async function dialTransport(target: TransportTarget): Promise<DialedTransport> 
  * `[Main]` 按 `nodeId` 索引的多节点 gRPC 通道与 Client Stub 连接池。
  *
  * @remarks
- * 负责加载 `zephyr.core.v1` 协议定义、维护活跃节点标识（默认 {@link DEFAULT_NODE_ID}），
+ * 负责加载 `verdor.core.v1` 协议定义、维护活跃节点标识（默认 {@link DEFAULT_NODE_ID}），
  * 并通过内部节点级操作队列保证同 `nodeId` 的 `connect` 与 `disconnect` 严格串行执行，
  * 防止并发切连或退连导致传输句柄泄漏。
  */
 export class GrpcClientPool {
   private readonly clientId: string;
   private readonly clientVersion: string;
-  private readonly pkg: ZephyrCoreGrpcPackage;
+  private readonly pkg: VerdorCoreGrpcPackage;
   private readonly connections = new Map<string, NodeRpcConnection>();
   private readonly pendingOps = new Map<string, Promise<unknown>>();
   private activeNodeId: string = DEFAULT_NODE_ID;
 
   /**
-   * 创建 gRPC 连接池并同步加载 `zephyr.core.v1` 协议包定义。
+   * 创建 gRPC 连接池并同步加载 `verdor.core.v1` 协议包定义。
    *
    * @param options - 客户端标识与可选的 Proto 根目录配置
-   * @throws Error 当无法定位或加载 `zephyr/core/v1/*.proto` 目录时同步抛出
+   * @throws Error 当无法定位或加载 `verdor/core/v1/*.proto` 目录时同步抛出
    */
   constructor(options: GrpcClientPoolOptions) {
     this.clientId = options.clientId;
     this.clientVersion = options.clientVersion ?? '0.1.0';
     const protoRoot = resolveProtoRootDir(options.protoRootDir);
-    this.pkg = loadZephyrCorePackage(protoRoot);
+    this.pkg = loadVerdorCorePackage(protoRoot);
   }
 
   /** 获取当前客户端标识（`clientId`）。 */
@@ -234,7 +234,7 @@ export class GrpcClientPool {
   public require(serviceName: string, nodeId = this.activeNodeId): NodeRpcConnection {
     const conn = this.connections.get(nodeId);
     if (!conn) {
-      throw new Error(`Not connected to ZephyrDaemon (${serviceName} unavailable, node=${nodeId})`);
+      throw new Error(`Not connected to VerdorDaemon (${serviceName} unavailable, node=${nodeId})`);
     }
     return conn;
   }
@@ -251,7 +251,7 @@ export class GrpcClientPool {
   }
 
   /**
-   * 拨号目标传输并在 `nodeId` 下注册全套 `zephyr.core.v1` 服务 Stub。
+   * 拨号目标传输并在 `nodeId` 下注册全套 `verdor.core.v1` 服务 Stub。
    *
    * @remarks
    * 同一 `nodeId` 的连接操作会按队列串行执行，并在拨号前先关闭既有旧连接；
@@ -271,7 +271,7 @@ export class GrpcClientPool {
 
       const dialed = await dialTransport(target);
       try {
-        const v1 = this.pkg.zephyr.core.v1;
+        const v1 = this.pkg.verdor.core.v1;
         const { dialTarget, credentials, channelOptions } = dialed;
 
         const node = new v1.NodeService(dialTarget, credentials, channelOptions);
@@ -295,8 +295,8 @@ export class GrpcClientPool {
           plugin,
           buildMetadata: () => {
             const md = new grpc.Metadata();
-            md.set(ZEPHYR_METADATA_KEYS.clientKind, 'desktop');
-            md.set(ZEPHYR_METADATA_KEYS.clientId, this.clientId);
+            md.set(VERDOR_METADATA_KEYS.clientKind, 'desktop');
+            md.set(VERDOR_METADATA_KEYS.clientId, this.clientId);
             return md;
           },
           buildCallOptions: (timeoutMs = DEFAULT_RPC_TIMEOUT_MS) => ({

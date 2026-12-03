@@ -62,7 +62,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
     const { error, componentStack } = this.state;
     const runtime = detectRuntime();
     const lines = [
-      '=== ZephyrDesktop Renderer Diagnostic Report ===',
+      '=== VerdorDesktop Renderer Diagnostic Report ===',
       `Timestamp: ${new Date().toISOString()}`,
       `Runtime: ${runtime}`,
       `URL: ${typeof window !== 'undefined' ? window.location.href : 'N/A'}`,

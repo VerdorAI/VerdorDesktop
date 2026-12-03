@@ -3,7 +3,7 @@
  *
  * @remarks
  * 本模块仅作为 `platform/web` 子系统的内部插件服务辅助层（`@internal`），
- * 负责在纯浏览器环境中调用 `zephyr.core.v1.PluginService` 的 7 个方法，
+ * 负责在纯浏览器环境中调用 `verdor.core.v1.PluginService` 的 7 个方法，
  * 对未升级服务端的旧版守护进程执行 `HTTP 404/501` `unimplemented` 主机级缓存与优雅降级。
  */
 
@@ -97,7 +97,7 @@ export async function previewLinkViaConnect(
     const raw = await invokeConnectUnary<
       { url: string; workspaceId: string; locale: string },
       Partial<PreviewLinkResponse__Output>
-    >(endpoint, 'zephyr.core.v1.PluginService', 'PreviewLink', {
+    >(endpoint, 'verdor.core.v1.PluginService', 'PreviewLink', {
       url: trimmedUrl,
       workspaceId: req.workspaceId?.trim() ?? '',
       locale: req.locale?.trim() ?? '',
@@ -143,7 +143,7 @@ export async function listPluginsViaConnect(
     const raw = await invokeConnectUnary<
       { workspaceRoot: string; includeDisabled: boolean },
       { plugins?: unknown[]; pluginsEnabled?: boolean }
-    >(endpoint, 'zephyr.core.v1.PluginService', 'ListPlugins', {
+    >(endpoint, 'verdor.core.v1.PluginService', 'ListPlugins', {
       workspaceRoot: req.workspaceRoot?.trim() ?? '',
       includeDisabled: req.includeDisabled ?? true,
     });
@@ -170,7 +170,7 @@ export async function setPluginTrustViaConnect(
 ): Promise<PluginInfoDto> {
   const raw = await invokeConnectUnary<Record<string, unknown>, { plugin?: unknown }>(
     endpoint,
-    'zephyr.core.v1.PluginService',
+    'verdor.core.v1.PluginService',
     'SetPluginTrust',
     {
       pluginId: req.pluginId,
@@ -199,7 +199,7 @@ export async function readPluginAssetViaConnect(
   const raw = await invokeConnectUnary<
     Record<string, unknown>,
     { notModified?: boolean; contentType?: string; etag?: string; content?: string }
-  >(endpoint, 'zephyr.core.v1.PluginService', 'ReadPluginAsset', {
+  >(endpoint, 'verdor.core.v1.PluginService', 'ReadPluginAsset', {
     pluginId: req.pluginId,
     workspaceRoot: req.workspaceRoot?.trim() ?? '',
     assetPath: req.assetPath,
@@ -232,7 +232,7 @@ export async function getPluginViewViaConnect(
   const raw = await invokeConnectUnary<
     Record<string, unknown>,
     { notModified?: boolean; layoutUnchanged?: boolean; document?: unknown; patches?: unknown[] }
-  >(endpoint, 'zephyr.core.v1.PluginService', 'GetPluginView', {
+  >(endpoint, 'verdor.core.v1.PluginService', 'GetPluginView', {
     pluginId: req.pluginId,
     workspaceRoot: req.workspaceRoot?.trim() ?? '',
     sessionId: req.sessionId?.trim() ?? '',
@@ -276,7 +276,7 @@ export async function invokePluginActionViaConnect(
       closeSheet?: boolean;
       focusItemId?: string;
     }
-  >(endpoint, 'zephyr.core.v1.PluginService', 'InvokePluginAction', {
+  >(endpoint, 'verdor.core.v1.PluginService', 'InvokePluginAction', {
     pluginId: req.pluginId,
     workspaceRoot: req.workspaceRoot?.trim() ?? '',
     sessionId: req.sessionId?.trim() ?? '',
@@ -318,7 +318,7 @@ export async function listPluginBoardStatusViaConnect(
     const raw = await invokeConnectUnary<
       { workspaceRoot: string },
       { items?: Array<Record<string, unknown>> }
-    >(endpoint, 'zephyr.core.v1.PluginService', 'ListPluginBoardStatus', {
+    >(endpoint, 'verdor.core.v1.PluginService', 'ListPluginBoardStatus', {
       workspaceRoot: workspaceRoot.trim(),
     });
     return (raw.items ?? []).map((item) => ({

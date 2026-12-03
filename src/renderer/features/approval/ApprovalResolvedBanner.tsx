@@ -79,13 +79,13 @@ export function formatClientLabel(clientId: string, localClientId?: string): {
   }
   const lower = trimmed.toLowerCase();
   if (lower.includes('cli')) {
-    return { label: 'ZephyrCLI', isLocal: false };
+    return { label: 'VerdorCLI', isLocal: false };
   }
   if (lower.includes('mobile') || lower.includes('ios') || lower.includes('android') || lower.includes('ohos')) {
-    return { label: 'ZephyrMobile', isLocal: false };
+    return { label: 'VerdorMobile', isLocal: false };
   }
   if (lower.includes('web')) {
-    return { label: 'ZephyrWeb', isLocal: false };
+    return { label: 'VerdorWeb', isLocal: false };
   }
   if (lower.includes('desktop')) {
     return { label: '其他桌面端', isLocal: false };

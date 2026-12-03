@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { findZephyrDaemonBinary } from '../../src/main/daemon/locator';
+import { findVerdorDaemonBinary } from '../../src/main/daemon/locator';
 import {
   launchElectronWithCdp,
   sleep,
@@ -32,19 +32,18 @@ import {
 // Part A：真实 Electron 生产构建包与隔离守护进程连通冒烟
 // ==============================
 
-describe('Wave 4 E2E · Part A: Real Electron Production Bundle + Isolated $HOME ZephyrDaemon', () => {
+describe('Wave 4 E2E · Part A: Real Electron Production Bundle + Isolated $HOME VerdorDaemon', () => {
   const desktopRoot = path.resolve(__dirname, '../..');
   const distMainEntry = path.join(desktopRoot, 'dist/main/index.cjs');
   const daemonBin =
-    findZephyrDaemonBinary([
-      path.resolve(desktopRoot, '../VerdorDaemon/bin/zephyr'),
-      path.resolve(desktopRoot, '../ZephyrDaemon/bin/zephyr'),
+    findVerdorDaemonBinary([
+      path.resolve(desktopRoot, '../VerdorDaemon/bin/verdor'),
     ]) ?? '';
 
   let isolatedHome = '';
   let electronUserDataDir = '';
   let directPort = 0;
-  const directBearerToken = 'zephyr-e2e-direct-token-20261202';
+  const directBearerToken = 'verdor-e2e-direct-token-20261202';
 
   let persistentProc: ChildProcess | null = null;
   let persistentDaemonPid = 0;
@@ -56,7 +55,7 @@ describe('Wave 4 E2E · Part A: Real Electron Production Bundle + Isolated $HOME
   beforeAll(async () => {
     if (!daemonBin) {
       throw new Error(
-        'VerdorDaemon/ZephyrDaemon binary not found at ../VerdorDaemon/bin/zephyr or ../ZephyrDaemon/bin/zephyr',
+        'VerdorDaemon binary not found at ../VerdorDaemon/bin/verdor',
       );
     }
     if (!fs.existsSync(distMainEntry)) {
@@ -78,7 +77,7 @@ describe('Wave 4 E2E · Part A: Real Electron Production Bundle + Isolated $HOME
       userDataDir: electronUserDataDir,
       env: {
         HOME: isolatedHome,
-        ZEPHYR_DAEMON_BIN: daemonBin,
+        VERDOR_DAEMON_BIN: daemonBin,
       },
       urlMatcher: (target) => target.url.includes('dist/renderer/index.html'),
     });
@@ -106,12 +105,12 @@ describe('Wave 4 E2E · Part A: Real Electron Production Bundle + Isolated $HOME
     }
   });
 
-  it('enforces Electron security sandbox (window.zephyr exposed, require/process/module strictly undefined) and loads file:// bundle cleanly', async () => {
+  it('enforces Electron security sandbox (window.verdor exposed, require/process/module strictly undefined) and loads file:// bundle cleanly', async () => {
     const sec = await electronApp.page.evalJs<{
       href: string;
-      zephyrType: string;
-      zephyrHasConnect: boolean;
-      zephyrHasProbe: boolean;
+      verdorType: string;
+      verdorHasConnect: boolean;
+      verdorHasProbe: boolean;
       requireType: string;
       processType: string;
       moduleType: string;
@@ -119,9 +118,9 @@ describe('Wave 4 E2E · Part A: Real Electron Production Bundle + Isolated $HOME
     }>(`
       return {
         href: window.location.href,
-        zephyrType: typeof window.zephyr,
-        zephyrHasConnect: typeof window.zephyr?.connect === 'function',
-        zephyrHasProbe: typeof window.zephyr?.probeLocalDaemon === 'function',
+        verdorType: typeof window.verdor,
+        verdorHasConnect: typeof window.verdor?.connect === 'function',
+        verdorHasProbe: typeof window.verdor?.probeLocalDaemon === 'function',
         requireType: typeof window.require,
         processType: typeof window.process,
         moduleType: typeof window.module,
@@ -130,9 +129,9 @@ describe('Wave 4 E2E · Part A: Real Electron Production Bundle + Isolated $HOME
     `);
 
     expect(sec.href).toMatch(/^file:\/\//);
-    expect(sec.zephyrType).toBe('object');
-    expect(sec.zephyrHasConnect).toBe(true);
-    expect(sec.zephyrHasProbe).toBe(true);
+    expect(sec.verdorType).toBe('object');
+    expect(sec.verdorHasConnect).toBe(true);
+    expect(sec.verdorHasProbe).toBe(true);
     expect(sec.requireType).toBe('undefined');
     expect(sec.processType).toBe('undefined');
     expect(sec.moduleType).toBe('undefined');
@@ -180,8 +179,8 @@ describe('Wave 4 E2E · Part A: Real Electron Production Bundle + Isolated $HOME
       hash: string;
       hasPetWidget: boolean;
     }>(`
-      const state = await window.zephyr.getConnectionState();
-      const identity = await window.zephyr.getIdentity();
+      const state = await window.verdor.getConnectionState();
+      const identity = await window.verdor.getIdentity();
       return {
         mode: state.mode,
         status: state.status,
@@ -259,7 +258,7 @@ describe('Wave 4 E2E · Part A: Real Electron Production Bundle + Isolated $HOME
           ephemeral: boolean;
           daemonEpoch: string;
         }>(`
-          const st = await window.zephyr.getConnectionState();
+          const st = await window.verdor.getConnectionState();
           return {
             status: st.status,
             mode: st.mode,
@@ -277,7 +276,7 @@ describe('Wave 4 E2E · Part A: Real Electron Production Bundle + Isolated $HOME
     expect(ephState.daemonEpoch).not.toBe(persistentDaemonEpoch);
 
     // 优雅断开临时边车并回到连接配置页
-    await electronApp.page.evalJs(`await window.zephyr.disconnect();`);
+    await electronApp.page.evalJs(`await window.verdor.disconnect();`);
     await electronApp.page.evalJs(`window.location.hash = '#/connect';`);
     await waitFor(
       () =>
@@ -361,7 +360,7 @@ describe('Wave 4 E2E · Part A: Real Electron Production Bundle + Isolated $HOME
       }>(`
         return {
           hash: window.location.hash,
-          state: await window.zephyr.getConnectionState(),
+          state: await window.verdor.getConnectionState(),
           bodyText: (document.body.innerText || '').slice(0, 1000),
         };
       `);
@@ -374,7 +373,7 @@ describe('Wave 4 E2E · Part A: Real Electron Production Bundle + Isolated $HOME
       mode: string | null;
       daemonEpoch: string;
     }>(`
-      const st = await window.zephyr.getConnectionState();
+      const st = await window.verdor.getConnectionState();
       return {
         status: st.status,
         mode: st.mode,
@@ -396,7 +395,7 @@ describe('Wave 4 E2E · Part B: Real Chromium 1,000-Msg Virtual Scroll, GPU Comp
   const desktopRoot = path.resolve(__dirname, '../..');
   const distRendererDir = path.join(desktopRoot, 'dist/renderer');
   const pureWebShellEntry = path.resolve(__dirname, 'helpers/pure-web-shell.cjs');
-  const workspaceRoot = '/workspace/ZephyrDesktop';
+  const workspaceRoot = '/workspace/VerdorDesktop';
 
   const bigSessionId = 'sess-1000-virtual';
   const liveSessionId = 'sess-live-timeline';
@@ -710,8 +709,8 @@ describe('Wave 4 E2E · Part B: Real Chromium 1,000-Msg Virtual Scroll, GPU Comp
     expect(gitCheck.pushText).toContain('2 个提交至');
     expect(gitCheck.pushText).toContain('8c20b1f');
     expect(gitCheck.switchText).toContain('已切换仓库');
-    expect(gitCheck.switchText).toContain('ZephyrDesktop');
-    expect(gitCheck.switchText).toContain('ZephyrDocument');
+    expect(gitCheck.switchText).toContain('VerdorDesktop');
+    expect(gitCheck.switchText).toContain('VerdorDocument');
 
     await sleep(500);
     const gitGpuClean = await browser.page.evalJs<boolean>(`
@@ -755,7 +754,7 @@ describe('Wave 4 E2E · Part B: Real Chromium 1,000-Msg Virtual Scroll, GPU Comp
       'pending ApprovalDock panel',
     );
 
-    // 模拟远端 ZephyrCLI 率先完成授权决策
+    // 模拟远端 VerdorCLI 率先完成授权决策
     connectServer.pushSessionFrame(liveSessionId, {
       sessionId: liveSessionId,
       seq: '23',
@@ -783,13 +782,13 @@ describe('Wave 4 E2E · Part B: Real Chromium 1,000-Msg Virtual Scroll, GPU Comp
             nodeText: node?.textContent || '',
           };
         `);
-        return !res.hasPanel && res.nodeText.includes('已由 ZephyrCLI 批准') ? res.nodeText : null;
+        return !res.hasPanel && res.nodeText.includes('已由 VerdorCLI 批准') ? res.nodeText : null;
       },
       3_000,
       40,
       'First-Decision-Wins approval in-place convergence',
     );
-    expect(resolvedText).toContain('已由 ZephyrCLI 批准');
+    expect(resolvedText).toContain('已由 VerdorCLI 批准');
 
     // 阶段 5：v2 悬浮工作台纯图标顶栏、Sheet 展开与模糊收敛、点击外部收起与 1-to-2 垂直分栏
     const titleBarAudit = await browser.page.evalJs<{

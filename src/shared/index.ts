@@ -1,5 +1,5 @@
 /**
- * `[Shared]` ZephyrDesktop 跨进程共享契约、领域模型、归一化工具与协议常量的唯一公共总入口。
+ * `[Shared]` VerdorDesktop 跨进程共享契约、领域模型、归一化工具与协议常量的唯一公共总入口。
  *
  * @remarks
  * 本目录运行于 `[Shared]` 共享层，严格保持纯 TypeScript 类型与无宿主副作用的纯函数/纯常量，
@@ -9,9 +9,9 @@
  *
  * ## 核心能力分组
  *
- * - 跨进程契约与通道（`./contracts/index`）：{@link IPC_INVOKE}、{@link IPC_EVENTS}、{@link ZephyrDesktopApi}、{@link PluginPreviewBridge}、{@link ZephyrClient}；
+ * - 跨进程契约与通道（`./contracts/index`）：{@link IPC_INVOKE}、{@link IPC_EVENTS}、{@link VerdorDesktopApi}、{@link PluginPreviewBridge}、{@link VerdorClient}；
  * - 全领域 DTO 与归一化工具（`./types/index`）：{@link ConnectionConfig}、{@link ConnectionState}、{@link CreateSessionInput}、{@link DesktopPreferences}、{@link LinkCardData}、{@link PluginInfoDto}、{@link normalizeProtoLinkCard}、{@link normalizePluginInfo}；
- * - 协议加载常量与核心服务类型（`./proto-loader`）：{@link ZEPHYR_PROTOCOL_VERSION}、{@link ZEPHYR_METADATA_KEYS}、{@link PROTO_LOADER_OPTIONS}、{@link SessionServiceClient}。
+ * - 协议加载常量与核心服务类型（`./proto-loader`）：{@link VERDOR_PROTOCOL_VERSION}、{@link VERDOR_METADATA_KEYS}、{@link PROTO_LOADER_OPTIONS}、{@link SessionServiceClient}。
  *
  * ## 兼容性边界
  *
@@ -27,9 +27,9 @@ export * from './types/index';
 
 export {
   PROTO_LOADER_OPTIONS,
-  ZEPHYR_CORE_PROTO_FILES,
-  ZEPHYR_METADATA_KEYS,
-  ZEPHYR_PROTOCOL_VERSION,
+  VERDOR_CORE_PROTO_FILES,
+  VERDOR_METADATA_KEYS,
+  VERDOR_PROTOCOL_VERSION,
 } from './proto-loader';
 
 export type {

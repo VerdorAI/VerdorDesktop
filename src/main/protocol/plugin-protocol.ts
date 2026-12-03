@@ -83,7 +83,7 @@ export function parseVerdorPluginUrl(rawUrl: string): {
  * @remarks
  * 安全与缓存契约：
  * - Electron 主进程**绝不直接从本地磁盘读取插件文件**，全部请求经 `manager.getBridge().readPluginAsset`
- *   转发至已连接的 ZephyrDaemon 执行信任校验与沙盒读取；
+ *   转发至已连接的 VerdorDaemon 执行信任校验与沙盒读取；
  * - 响应强制注入 `X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer` 与严格沙盒 CSP
  *   （禁用 `connect-src`、`object-src` 与 `base-uri`）；
  * - 支持通过请求头 `if-none-match` 透传 `ETag` 协商并返回 `304`，附带 ETag 时启用长期 `immutable` 缓存；

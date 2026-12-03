@@ -1,0 +1,26 @@
+// Original file: proto/verdor/core/v1/plugin.proto
+
+export const LinkCardTone = {
+  LINK_CARD_TONE_UNSPECIFIED: 'LINK_CARD_TONE_UNSPECIFIED',
+  LINK_CARD_TONE_DEFAULT: 'LINK_CARD_TONE_DEFAULT',
+  LINK_CARD_TONE_PRIMARY: 'LINK_CARD_TONE_PRIMARY',
+  LINK_CARD_TONE_MUTED: 'LINK_CARD_TONE_MUTED',
+  LINK_CARD_TONE_DESTRUCTIVE: 'LINK_CARD_TONE_DESTRUCTIVE',
+  LINK_CARD_TONE_AMBER: 'LINK_CARD_TONE_AMBER',
+} as const;
+
+export type LinkCardTone =
+  | 'LINK_CARD_TONE_UNSPECIFIED'
+  | 0
+  | 'LINK_CARD_TONE_DEFAULT'
+  | 1
+  | 'LINK_CARD_TONE_PRIMARY'
+  | 2
+  | 'LINK_CARD_TONE_MUTED'
+  | 3
+  | 'LINK_CARD_TONE_DESTRUCTIVE'
+  | 4
+  | 'LINK_CARD_TONE_AMBER'
+  | 5
+
+export type LinkCardTone__Output = typeof LinkCardTone[keyof typeof LinkCardTone]

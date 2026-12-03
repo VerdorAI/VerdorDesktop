@@ -13,28 +13,28 @@ import path from 'node:path';
  *
  * @remarks
  * 操作系统内核对 `sun_path` 长度限制严格（Linux 为 108 字节，macOS 为 104 字节，含结尾空字符）。
- * 为确保原子接管后缀（`.tmp.<pid>`）拼接后仍不会越界，Zephyr 体系强制规定任何 UDS 路径
+ * 为确保原子接管后缀（`.tmp.<pid>`）拼接后仍不会越界，Verdor 体系强制规定任何 UDS 路径
  * 必须严格小于 `100` UTF-8 字节。
  */
 export const MAX_SOCKET_PATH_BYTES = 100;
 
 /**
- * `[Main]` 解析后的 `~/.zephyr/daemon` 与 `~/.zephyr/desktop` 目录及核心文件路径集合。
+ * `[Main]` 解析后的 `~/.verdor/daemon` 与 `~/.verdor/desktop` 目录及核心文件路径集合。
  */
-export interface ResolvedZephyrPaths {
+export interface ResolvedVerdorPaths {
   /** 解析后的用户主目录绝对路径。 */
   homeDir: string;
 
-  /** `~/.zephyr` 根配置目录路径。 */
-  zephyrRootDir: string;
+  /** `~/.verdor` 根配置目录路径。 */
+  verdorRootDir: string;
 
-  /** `~/.zephyr/daemon` 守护进程运行目录路径。 */
+  /** `~/.verdor/daemon` 守护进程运行目录路径。 */
   daemonDir: string;
 
-  /** 与 ZephyrDaemon 对齐的 16 位小写十六进制主机哈希标识。 */
+  /** 与 VerdorDaemon 对齐的 16 位小写十六进制主机哈希标识。 */
   hostHash: string;
 
-  /** 当前主机专属运行目录（`~/.zephyr/daemon/hosts/<hostHash>`）。 */
+  /** 当前主机专属运行目录（`~/.verdor/daemon/hosts/<hostHash>`）。 */
   hostDir: string;
 
   /** 常驻守护进程端点发现文件（`endpoint.json`）路径。 */
@@ -46,7 +46,7 @@ export interface ResolvedZephyrPaths {
   /** 当前主机默认监听的本地 UDS 套接字路径（`d-<hostHash>.sock`）。 */
   defaultSocketPath: string;
 
-  /** `~/.zephyr/desktop` 桌面端非密持久化目录路径。 */
+  /** `~/.verdor/desktop` 桌面端非密持久化目录路径。 */
   desktopDir: string;
 
   /** 桌面端 UI 偏好设置文件（`preferences.json`）路径。 */
@@ -112,7 +112,7 @@ export function detectMachineId(hostnameOverride?: string): string {
 }
 
 /**
- * `[Main]` 计算 16 位小写十六进制 SHA-256 主机哈希（与 ZephyrDaemon 的 `ComputeHostHash` 对齐）。
+ * `[Main]` 计算 16 位小写十六进制 SHA-256 主机哈希（与 VerdorDaemon 的 `ComputeHostHash` 对齐）。
  *
  * @param machineId - 可选机器标识字符串；未传时调用 {@link detectMachineId} 自动探测，计算前会裁剪首尾空白
  * @returns 16 个字符的小写十六进制哈希摘要
@@ -157,7 +157,7 @@ export function assertSocketPathWithinLimit(socketPath: string, reserveSuffix = 
 }
 
 /**
- * `[Main]` 纯内存计算并返回 `~/.zephyr/daemon` 与 `~/.zephyr/desktop` 相关完整路径集合。
+ * `[Main]` 纯内存计算并返回 `~/.verdor/daemon` 与 `~/.verdor/desktop` 相关完整路径集合。
  *
  * @remarks
  * 本函数仅执行路径拼接与哈希计算，**绝不会触碰或创建磁盘目录/文件**。
@@ -165,22 +165,22 @@ export function assertSocketPathWithinLimit(socketPath: string, reserveSuffix = 
  * @param options - 可选路径计算参数
  * @param options.homeDir - 覆盖主目录路径；缺省或空白时回退为 `os.homedir()`
  * @param options.machineId - 覆盖机器标识；缺省时由 {@link computeHostHash} 自动探测
- * @returns 完整解析后的路径映射对象 {@link ResolvedZephyrPaths}
+ * @returns 完整解析后的路径映射对象 {@link ResolvedVerdorPaths}
  */
-export function resolveZephyrPaths(options?: {
+export function resolveVerdorPaths(options?: {
   homeDir?: string;
   machineId?: string;
-}): ResolvedZephyrPaths {
+}): ResolvedVerdorPaths {
   const homeDir = path.resolve(options?.homeDir?.trim() || os.homedir());
   const hostHash = computeHostHash(options?.machineId);
-  const zephyrRootDir = path.join(homeDir, '.zephyr');
-  const daemonDir = path.join(zephyrRootDir, 'daemon');
+  const verdorRootDir = path.join(homeDir, '.verdor');
+  const daemonDir = path.join(verdorRootDir, 'daemon');
   const hostDir = path.join(daemonDir, 'hosts', hostHash);
-  const desktopDir = path.join(zephyrRootDir, 'desktop');
+  const desktopDir = path.join(verdorRootDir, 'desktop');
 
   return {
     homeDir,
-    zephyrRootDir,
+    verdorRootDir,
     daemonDir,
     hostHash,
     hostDir,

@@ -6,7 +6,7 @@ import * as React from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { ArrowUp, FolderOpen, Loader2 } from 'lucide-react';
 import type { HarnessInfo__Output, HarnessKind } from '@shared/types/index';
-import { ZephyrBrandIcon } from '@/components/icons';
+import { VerdorBrandIcon } from '@/components/icons';
 import {
   PromptInput,
   PromptInputActions,
@@ -14,7 +14,7 @@ import {
 } from '@/components/ui/prompt-input';
 import { extractProjectName } from '@/lib/format';
 import { cn } from '@/lib/utils';
-import { getPlatformCapabilities, getZephyrClient } from '@/platform/runtime';
+import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
@@ -41,7 +41,7 @@ export interface WelcomeStageProps {
 }
 
 /**
- * `[Renderer]` 居中新对话欢迎空态视图（作为路由槽位 `ZephyrRouteViews.SessionEmptyView` 挂载）。
+ * `[Renderer]` 居中新对话欢迎空态视图（作为路由槽位 `VerdorRouteViews.SessionEmptyView` 挂载）。
  *
  * @remarks
  * - **核心布局**：在主画布垂直居中展示品牌标识、基于时段生成的衬线体问候语、圆角
@@ -105,7 +105,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
     setError(null);
     if (capabilities.canSelectLocalDir) {
       try {
-        const picked = await getZephyrClient().selectDirectory();
+        const picked = await getVerdorClient().selectDirectory();
         if (picked) {
           openNewSessionDraft(picked);
           setWorkspaceRoot(picked);
@@ -136,7 +136,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
     if (!workspace) {
       if (capabilities.canSelectLocalDir) {
         try {
-          const picked = await getZephyrClient().selectDirectory();
+          const picked = await getVerdorClient().selectDirectory();
           if (picked) {
             workspace = picked;
             openNewSessionDraft(picked);
@@ -226,7 +226,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
       )}
     >
       <div className="flex w-full max-w-[680px] flex-col items-center">
-        <ZephyrBrandIcon size={38} className="mb-4" />
+        <VerdorBrandIcon size={38} className="mb-4" />
 
         <h1 className="font-serif text-[32px] font-medium tracking-[-0.01em] text-foreground">
           {resolveTimeGreeting(greetingName)}

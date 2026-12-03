@@ -89,7 +89,7 @@ export const HarnessMatrixView: React.FC<HarnessMatrixViewProps> = ({
           compact
           bordered
           title="尚未获取到 Harness 列表"
-          description="请确认已连接到 ZephyrDaemon 节点，或点击右上角「重新探测」刷新能力位图。"
+          description="请确认已连接到 VerdorDaemon 节点，或点击右上角「重新探测」刷新能力位图。"
         />
       ) : (
         <>

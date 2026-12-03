@@ -3,7 +3,7 @@
  *
  * @remarks
  * 本目录运行于 Electron `preload` 受限上下文隔离层（Context Isolation），仅汇总向渲染进程
- * `window.zephyr` 暴露的语义化方法集合。所有命名空间均严格受限于共享白名单通道
+ * `window.verdor` 暴露的语义化方法集合。所有命名空间均严格受限于共享白名单通道
  * （`IPC_INVOKE` 与 `IPC_EVENTS`），严禁暴露裸 `ipcRenderer`、任意通道转发器或
  * `IpcRendererEvent` 原生对象。
  *

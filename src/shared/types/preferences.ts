@@ -7,9 +7,9 @@
  * 主进程 `DesktopStore` 在写入磁盘前会对字段做白名单过滤与边界钳位。
  */
 
-import type { GetConfigSummaryResponse__Output } from '../gen/zephyr/core/v1/GetConfigSummaryResponse';
-import type { GetDiagnosticsResponse__Output } from '../gen/zephyr/core/v1/GetDiagnosticsResponse';
-import type { GetIdentityResponse__Output } from '../gen/zephyr/core/v1/GetIdentityResponse';
+import type { GetConfigSummaryResponse__Output } from '../gen/verdor/core/v1/GetConfigSummaryResponse';
+import type { GetDiagnosticsResponse__Output } from '../gen/verdor/core/v1/GetDiagnosticsResponse';
+import type { GetIdentityResponse__Output } from '../gen/verdor/core/v1/GetIdentityResponse';
 import type { ConnectionMode, RemoteTransportKind } from './connection';
 
 // ==============================
@@ -49,7 +49,7 @@ export interface PersistedRightPaneState {
 }
 
 /**
- * 保存在 `~/.zephyr/desktop/profiles.json`（纯 Web 模式下为 `localStorage`）的远程节点地址档案。
+ * 保存在 `~/.verdor/desktop/profiles.json`（纯 Web 模式下为 `localStorage`）的远程节点地址档案。
  *
  * @remarks
  * 依据 `design/0002` 约定，本结构仅存放网络地址、SSH 参数与叶证书指纹等非敏感连接元数据，
@@ -82,7 +82,7 @@ export interface RemoteNodeProfile {
 }
 
 /**
- * 保存在 `~/.zephyr/desktop/preferences.json`（纯 Web 模式下为 `localStorage`）的非敏感桌面 UI 偏好设置。
+ * 保存在 `~/.verdor/desktop/preferences.json`（纯 Web 模式下为 `localStorage`）的非敏感桌面 UI 偏好设置。
  *
  * @remarks
  * 主进程 `DesktopStore` 会保留既有稳定 `clientId` 并在写入前按白名单清洗与钳位所有尺寸参数。

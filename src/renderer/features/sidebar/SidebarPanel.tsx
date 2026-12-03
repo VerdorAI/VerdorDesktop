@@ -10,7 +10,7 @@ import {
   Settings,
   Sun,
 } from 'lucide-react';
-import { ZephyrBrandIcon } from '@/components/icons';
+import { VerdorBrandIcon } from '@/components/icons';
 import { cn } from '@/lib/utils';
 import { PetWidget } from '@/features/pet';
 import { getPlatformCapabilities } from '@/platform/runtime';
@@ -153,7 +153,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
     const remoteCount = Math.max(
       profiles.filter((p) => capabilities.supportedTransports.includes(p.transport)).length,
       nodes.filter((n) => n.mode === 'remote').length,
-      1, // ZephyrHub 端到端加密中继槽位始终计入
+      1, // VerdorHub 端到端加密中继槽位始终计入
     );
     return localCount + remoteCount;
   }, [capabilities, nodes, profiles]);
@@ -281,7 +281,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
             className="flex items-center gap-2 rounded-md px-1 py-1 text-left tx-fast cursor-pointer hover:bg-sidebar-accent"
             title="回到幽篁首页"
           >
-            <ZephyrBrandIcon size={20} />
+            <VerdorBrandIcon size={20} />
             <span className="text-[14px] font-medium tracking-[-0.01em] text-foreground">
               幽篁
             </span>

@@ -1,14 +1,14 @@
 import type * as grpc from '@grpc/grpc-js';
 import type { EnumTypeDefinition, MessageTypeDefinition } from '@grpc/proto-loader';
 
-import type { NodeServiceClient as _zephyr_core_v1_NodeServiceClient, NodeServiceDefinition as _zephyr_core_v1_NodeServiceDefinition } from './zephyr/core/v1/NodeService';
+import type { NodeServiceClient as _verdor_core_v1_NodeServiceClient, NodeServiceDefinition as _verdor_core_v1_NodeServiceDefinition } from './verdor/core/v1/NodeService';
 
 type SubtypeConstructor<Constructor extends new (...args: any) => any, Subtype> = {
   new(...args: ConstructorParameters<Constructor>): Subtype;
 };
 
 export interface ProtoGrpcType {
-  zephyr: {
+  verdor: {
     core: {
       v1: {
         ApprovalDecisionKind: EnumTypeDefinition
@@ -22,7 +22,7 @@ export interface ProtoGrpcType {
         InstructionSource: EnumTypeDefinition
         ListHarnessesRequest: MessageTypeDefinition
         ListHarnessesResponse: MessageTypeDefinition
-        NodeService: SubtypeConstructor<typeof grpc.Client, _zephyr_core_v1_NodeServiceClient> & { service: _zephyr_core_v1_NodeServiceDefinition }
+        NodeService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_NodeServiceClient> & { service: _verdor_core_v1_NodeServiceDefinition }
         TaskScope: EnumTypeDefinition
         TaskStatus: EnumTypeDefinition
         TurnStatus: EnumTypeDefinition

@@ -20,7 +20,7 @@ export const TRANSPORT_LABEL: Record<RemoteTransportKind, string> = {
   connect_https: 'Connect HTTPS', // 标准 HTTPS / Connect-Web 协议，浏览器与桌面端通用
   direct_tcp: 'Direct TLS',       // 强制 SHA-256 证书指纹钉扎的直连 TLS 通道
   ssh_tunnel: 'SSH 隧道',         // 基于本机 SSH 进程转发远端 Unix Socket（仅桌面端）
-  hub_zk_relay: 'Hub E2EE',       // 经由 ZephyrHub 盲转发的 Noise NK 端到端加密中继
+  hub_zk_relay: 'Hub E2EE',       // 经由 VerdorHub 盲转发的 Noise NK 端到端加密中继
 };
 
 /**

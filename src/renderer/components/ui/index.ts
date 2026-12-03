@@ -9,7 +9,7 @@
  *
  * - **禁止耦合业务 Store**：本目录所有组件仅接受 Props 与回调驱动，不得引入 `@/stores/*` 或 IPC 调用；
  * - **保留 shadcn/ui CLI 升级能力**：保持各文件的标准 `data-slot` 标记、`forwardRef` / `ref` 签名与
- *   CSS 变量令牌类名（`bg-card`、`border-border`、`zephyr-*` 动效类等），以便后续与 `components.json` 同步演化。
+ *   CSS 变量令牌类名（`bg-card`、`border-border`、`verdor-*` 动效类等），以便后续与 `components.json` 同步演化。
  *
  * ## 核心能力分组
  *

@@ -30,7 +30,7 @@ import type {
  * 插件链接预览、插件治理与 SDUI 视图能力桥接接口。
  *
  * @remarks
- * 在 `ZephyrDesktopApi` 中以 `Partial<PluginPreviewBridge>` 混入，以便对尚未升级
+ * 在 `VerdorDesktopApi` 中以 `Partial<PluginPreviewBridge>` 混入，以便对尚未升级
  * `PluginService` 的旧版 Preload 桥接或旧版远端守护进程保持向后兼容：
  * - 当桥接方法缺失或远端返回 gRPC `UNIMPLEMENTED` 时，渲染适配器对只读探查方法
  *   （{@link PluginPreviewBridge.previewLink}、{@link PluginPreviewBridge.listPlugins}、

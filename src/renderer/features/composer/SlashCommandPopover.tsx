@@ -225,7 +225,7 @@ export const SlashCommandPopover = React.forwardRef<
       aria-label="Slash 斜杠命令"
       data-slot="slash-command-popover"
       className={cn(
-        'zephyr-popover-content absolute bottom-[calc(100%+8px)] left-0 z-30 w-84 max-w-[min(23rem,calc(100vw-2rem))] overflow-hidden rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-lg',
+        'verdor-popover-content absolute bottom-[calc(100%+8px)] left-0 z-30 w-84 max-w-[min(23rem,calc(100vw-2rem))] overflow-hidden rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-lg',
         className,
       )}
     >

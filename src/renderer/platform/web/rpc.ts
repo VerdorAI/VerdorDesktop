@@ -85,7 +85,7 @@ export function createAuthTransport(
  * @typeParam TReq - 请求体对象类型
  * @typeParam TRes - 期望响应 JSON 类型
  * @param endpoint - 当前活跃 Connect 端点与认证配置
- * @param service - 完整 Protobuf 服务名（如 `'zephyr.core.v1.SessionService'`）
+ * @param service - 完整 Protobuf 服务名（如 `'verdor.core.v1.SessionService'`）
  * @param method - RPC 方法名（如 `'CreateSession'`）
  * @param payload - 请求载荷对象
  * @returns 解析后的 JSON 响应对象

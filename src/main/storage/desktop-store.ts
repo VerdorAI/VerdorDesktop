@@ -5,7 +5,7 @@ import type {
   RemoteNodeProfile,
   RemoteTransportKind,
 } from '../../shared/types';
-import type { ResolvedZephyrPaths } from '../daemon/paths';
+import type { ResolvedVerdorPaths } from '../daemon/paths';
 import {
   ensurePrivateDir,
   sanitizePreferences,
@@ -38,7 +38,7 @@ export interface WindowBoundsState {
 }
 
 /**
- * `[Main]` 在 `~/.zephyr/desktop/`（权限 `0700`）下持久化严格非密桌面端状态的存储管理器。
+ * `[Main]` 在 `~/.verdor/desktop/`（权限 `0700`）下持久化严格非密桌面端状态的存储管理器。
  *
  * @remarks
  * 本存储层仅维护三类非密数据：`preferences.json`（UI 布局、主题、工作区路径与稳定 `clientId`）、
@@ -48,23 +48,23 @@ export interface WindowBoundsState {
  * 模型 API Key、OAuth 凭据或 Direct TLS Bearer Token**；即使外部传入包含上述字段的脏对象也会被剥离。
  */
 export class DesktopStore {
-  private readonly paths: ResolvedZephyrPaths;
+  private readonly paths: ResolvedVerdorPaths;
 
   /**
    * 构造桌面端持久化存储实例。
    *
-   * @param paths - 已解析的 Zephyr 路径映射（不会在构造阶段创建磁盘目录）
+   * @param paths - 已解析的 Verdor 路径映射（不会在构造阶段创建磁盘目录）
    */
-  constructor(paths: ResolvedZephyrPaths) {
+  constructor(paths: ResolvedVerdorPaths) {
     this.paths = paths;
   }
 
   /**
    * 获取当前存储绑定的只读路径配置对象。
    *
-   * @returns 构造时注入的 {@link ResolvedZephyrPaths}
+   * @returns 构造时注入的 {@link ResolvedVerdorPaths}
    */
-  public getPaths(): ResolvedZephyrPaths {
+  public getPaths(): ResolvedVerdorPaths {
     return this.paths;
   }
 
@@ -116,7 +116,7 @@ export class DesktopStore {
     const defaults = this.createDefaultPreferences();
     // 严格仅保留白名单内的非密 UI 偏好字段
     const sanitized = sanitizePreferences(prefs, defaults);
-    ensurePrivateDir(this.paths.zephyrRootDir);
+    ensurePrivateDir(this.paths.verdorRootDir);
     ensurePrivateDir(this.paths.desktopDir);
     writeJsonAtomically(this.paths.desktopPreferencesFile, sanitized);
     return sanitized;
@@ -197,7 +197,7 @@ export class DesktopStore {
 
     const next = existing.filter((item) => item.id !== sanitized.id);
     next.unshift(sanitized);
-    ensurePrivateDir(this.paths.zephyrRootDir);
+    ensurePrivateDir(this.paths.verdorRootDir);
     ensurePrivateDir(this.paths.desktopDir);
     writeJsonAtomically(this.paths.desktopProfilesFile, next);
     return next;
@@ -211,7 +211,7 @@ export class DesktopStore {
    */
   public deleteProfile(id: string): RemoteNodeProfile[] {
     const next = this.listProfiles().filter((item) => item.id !== id);
-    ensurePrivateDir(this.paths.zephyrRootDir);
+    ensurePrivateDir(this.paths.verdorRootDir);
     ensurePrivateDir(this.paths.desktopDir);
     writeJsonAtomically(this.paths.desktopProfilesFile, next);
     return next;
@@ -264,7 +264,7 @@ export class DesktopStore {
       y: typeof bounds.y === 'number' && Number.isFinite(bounds.y) ? Math.round(bounds.y) : undefined,
       isMaximized: Boolean(bounds.isMaximized),
     };
-    ensurePrivateDir(this.paths.zephyrRootDir);
+    ensurePrivateDir(this.paths.verdorRootDir);
     ensurePrivateDir(this.paths.desktopDir);
     writeJsonAtomically(this.paths.desktopWindowStateFile, sanitized);
   }

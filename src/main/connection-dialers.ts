@@ -8,9 +8,9 @@ import type {
   RemoteConnectionConfig,
 } from '../shared/types';
 import { readEndpointRecord } from './daemon/locator';
-import type { ResolvedZephyrPaths } from './daemon/paths';
+import type { ResolvedVerdorPaths } from './daemon/paths';
 import type { EphemeralSidecar } from './daemon/sidecar';
-import type { ZephyrRpcFacade } from './rpc';
+import type { VerdorRpcFacade } from './rpc';
 
 // ==============================
 // 导出连接模式拨号辅助契约与实现
@@ -23,20 +23,20 @@ import type { ZephyrRpcFacade } from './rpc';
  */
 export interface ConnectionDialContext {
   /** 主进程 gRPC 门面客户端，用于执行实际传输拨号与协议握手。 */
-  readonly rpc: ZephyrRpcFacade;
+  readonly rpc: VerdorRpcFacade;
 
-  /** 当前解析后的本地 `~/.zephyr` 路径集合。 */
-  readonly paths: ResolvedZephyrPaths;
+  /** 当前解析后的本地 `~/.verdor` 路径集合。 */
+  readonly paths: ResolvedVerdorPaths;
 
   /** 受管临时边车控制器（用于模式 2 隔离启动与停止）。 */
   readonly sidecar: EphemeralSidecar;
 
-  /** 解析本地 `zephyr` 可执行文件路径的回调；未找到时返回 `null`。 */
+  /** 解析本地 `verdor` 可执行文件路径的回调；未找到时返回 `null`。 */
   readonly resolveDaemonBinary: () => string | null;
 }
 
 /**
- * `[Main]` 按模式 1（`persistent`）连接本机常驻 ZephyrDaemon。
+ * `[Main]` 按模式 1（`persistent`）连接本机常驻 VerdorDaemon。
  *
  * @remarks
  * 执行顺序如下：
@@ -85,7 +85,7 @@ export async function dialPersistentDaemon(
     }
   } else if (!config.autoStart) {
     throw new Error(
-      `未检测到运行中的本机常驻 Daemon (${ctx.paths.endpointFile} 不存在)。请先启动 zephyr daemon 或勾选自动拉起。`,
+      `未检测到运行中的本机常驻 Daemon (${ctx.paths.endpointFile} 不存在)。请先启动 verdor daemon 或勾选自动拉起。`,
     );
   }
 
@@ -93,7 +93,7 @@ export async function dialPersistentDaemon(
   const bin = ctx.resolveDaemonBinary();
   if (!bin) {
     throw new Error(
-      '未找到 zephyr 可执行文件。请设置 ZEPHYR_DAEMON_BIN 或将 zephyr 加入 PATH。',
+      '未找到 verdor 可执行文件。请设置 VERDOR_DAEMON_BIN 或将 verdor 加入 PATH。',
     );
   }
 
@@ -146,7 +146,7 @@ export async function dialEphemeralSidecar(
   const bin = ctx.resolveDaemonBinary();
   if (!bin) {
     throw new Error(
-      '未找到 zephyr 可执行文件，无法启动临时边车模式。请设置 ZEPHYR_DAEMON_BIN 或将 zephyr 加入 PATH。',
+      '未找到 verdor 可执行文件，无法启动临时边车模式。请设置 VERDOR_DAEMON_BIN 或将 verdor 加入 PATH。',
     );
   }
 

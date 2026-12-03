@@ -7,7 +7,7 @@
  *
  * ## 核心能力分组
  *
- * - **统一注册与广播入口**：{@link registerZephyrIpc}、{@link broadcastToWindows}；
+ * - **统一注册与广播入口**：{@link registerVerdorIpc}、{@link broadcastToWindows}；
  * - **分域处理器注册器**：
  *   - {@link registerConnectionIpc}：节点连接、本机探测、非密配置/档案及目录选择框；
  *   - {@link registerSessionIpc}：会话创建、列表、快照、删除、流式订阅与指令下发；
@@ -15,12 +15,12 @@
  *   - {@link registerWorkspaceIpc}：`@` 引用补全、Git 状态、Worktree、Skills 与斜杠命令；
  *   - {@link registerConfigIpc}：严格脱敏后的配置摘要、身份指纹与诊断信息；
  *   - {@link registerPluginIpc}：链接预览、插件列表/授权、资产读取与 SDUI 视图动作；
- *   - {@link registerHubIpc}：预留的 `zephyr.hub.v1` 账号与节点目录占位通道。
+ *   - {@link registerHubIpc}：预留的 `verdor.hub.v1` 账号与节点目录占位通道。
  *
  * ## 安全、校验与错误透传边界
  *
  * 1. **Preload 最小授权桥接**：渲染进程仅通过 `contextBridge` 暴露的白名单接口
- *    `window.zephyr` 访问对应通道，严禁向渲染进程暴露裸 `ipcRenderer`；
+ *    `window.verdor` 访问对应通道，严禁向渲染进程暴露裸 `ipcRenderer`；
  * 2. **来源与载荷守卫**：本层处理来自受管沙盒窗口（`contextIsolation: true`、`sandbox: true`）
  *    的调用；敏感存储（如偏好、档案）由存储层白名单过滤，插件资产及配置读取由远端 Daemon
  *    与脱敏接口兜底校验；
@@ -30,7 +30,7 @@
  *
  * ## 生命周期与幂等清理
  *
- * 应在 `app.whenReady()` 之后调用 {@link registerZephyrIpc} 一次，并在退出清理阶段调用返回的
+ * 应在 `app.whenReady()` 之后调用 {@link registerVerdorIpc} 一次，并在退出清理阶段调用返回的
  * 幂等卸载函数移除全部通道与事件监听，防止热重载或重复初始化触发 `Attempted to register a second handler`。
  *
  * @packageDocumentation
@@ -79,7 +79,7 @@ export function broadcastToWindows(channel: string, payload: unknown): void {
  * @param manager - 主进程 {@link ConnectionManager} 单例
  * @returns 幂等的 IPC 与事件监听注销函数
  */
-export function registerZephyrIpc(manager: ConnectionManager): () => void {
+export function registerVerdorIpc(manager: ConnectionManager): () => void {
   const onStateChanged = (state: unknown) => broadcastToWindows(IPC_EVENTS.connectionState, state);
   const onNotice = (frame: unknown) => broadcastToWindows(IPC_EVENTS.noticeFrame, frame);
   const onSessionFrame = (frame: unknown) => broadcastToWindows(IPC_EVENTS.sessionFrame, frame);

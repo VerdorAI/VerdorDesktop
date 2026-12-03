@@ -8,7 +8,7 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import { ErrorBoundary } from '@/app/ErrorBoundary';
 import { Providers } from '@/app/Providers';
 import { WorkbenchShell, WelcomeStage } from '@/app/layout';
-import { createZephyrRouter } from '@/app/routes';
+import { createVerdorRouter } from '@/app/routes';
 import { SessionChatPage } from '@/features/chat-timeline';
 import { ConnectionPage } from '@/features/connection';
 import { WorkspacePage } from '@/features/workspace-inspector';
@@ -78,7 +78,7 @@ const LazyPetOverlayView = createLazyRouteView(() =>
   import('@/features/pet/PetOverlayPage').then((mod) => ({ default: mod.PetOverlayPage })),
 );
 
-const appRouter = createZephyrRouter({
+const appRouter = createVerdorRouter({
   ConnectView: ConnectionPage,
   WorkbenchLayout: WorkbenchShell,
   SessionEmptyView: WelcomeStage,

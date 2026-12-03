@@ -1,5 +1,5 @@
 /**
- * `[Renderer]` 幽篁灵（Zephyr Pet）零功耗事件驱动伴随组件与独立浮窗 Feature 入口。
+ * `[Renderer]` 幽篁灵（Verdor Pet）零功耗事件驱动伴随组件与独立浮窗 Feature 入口。
  *
  * @remarks
  * 本模块仅运行于渲染进程（`[Renderer]`），负责在主工作台侧栏/底栏静默停靠展示幽篁灵状态，

@@ -46,4 +46,4 @@ await Promise.all([
   }),
 ]);
 
-console.log('[zephyr-desktop] Built main and preload bundles -> dist/');
+console.log('[verdor-desktop] Built main and preload bundles -> dist/');

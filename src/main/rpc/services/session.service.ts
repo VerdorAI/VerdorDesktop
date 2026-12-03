@@ -12,7 +12,7 @@ import { formatGrpcError, type GrpcClientPool } from '../client-pool';
 import type { RpcStreamHub } from '../stream-hub';
 
 /**
- * `[Main]` `zephyr.core.v1.SessionService` 主进程 RPC 包装器。
+ * `[Main]` `verdor.core.v1.SessionService` 主进程 RPC 包装器。
  *
  * @remarks
  * 封装会话创建、查询、快照拉取、删除及交互命令下发。若构造时传入了 {@link RpcStreamHub}，

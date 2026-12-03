@@ -28,7 +28,7 @@ export interface AppLifecycleDependencies {
  * `[Main]` 在 `app.whenReady()` 之前申请操作系统级单实例锁。
  *
  * @remarks
- * 当系统中已有另一个 ZephyrDesktop 实例运行时，立即调用 `app.quit()` 并返回 `false`；
+ * 当系统中已有另一个 VerdorDesktop 实例运行时，立即调用 `app.quit()` 并返回 `false`；
  * 获取锁成功后会监听 `second-instance` 事件，在用户重复启动应用时唤起或重建主窗口。
  *
  * @param getWindowManager - 延迟解析 {@link WindowManager} 的读取函数（因在 `whenReady` 后才初始化）

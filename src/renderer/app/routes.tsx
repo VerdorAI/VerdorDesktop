@@ -122,7 +122,7 @@ export function validateSettingsSearch(search: Record<string, unknown>): Setting
  * `InspectorPanel`、`SettingsPage`、`PetOverlayPage`）以依赖反转方式接入集中式 Hash 路由树，
  * 同时让单元测试能基于占位槽位直接验证守卫行为而不强依赖全部 UI 渲染。
  */
-export interface ZephyrRouteViews {
+export interface VerdorRouteViews {
   /** 根布局容器，需包含 `<Outlet />`。 */
   RootLayout: React.ComponentType;
   /** `/connect` 节点连接向导视图。 */
@@ -144,7 +144,7 @@ export interface ZephyrRouteViews {
 /**
  * 默认路由视图槽位映射（主要供无 UI 路由守卫测试使用）。
  */
-export const DEFAULT_ROUTE_VIEWS: ZephyrRouteViews = {
+export const DEFAULT_ROUTE_VIEWS: VerdorRouteViews = {
   RootLayout: DefaultRootLayout,
   ConnectView: createPlaceholderSlot('connect'),
   WorkbenchLayout: DefaultWorkbenchLayout,
@@ -156,9 +156,9 @@ export const DEFAULT_ROUTE_VIEWS: ZephyrRouteViews = {
 };
 
 /**
- * {@link createZephyrRouter} 的可选路由器构造配置。
+ * {@link createVerdorRouter} 的可选路由器构造配置。
  */
-export interface CreateZephyrRouterOptions {
+export interface CreateVerdorRouterOptions {
   /** 自定义历史记录实例；测试环境通常传入 `createMemoryHistory`，未提供时浏览器使用 HashHistory。 */
   history?: RouterHistory;
 }
@@ -181,11 +181,11 @@ export interface CreateZephyrRouterOptions {
  * @param options - 路由器构造选项（如自定义历史实现）
  * @returns 已注册完整路由树的 TanStack Router 实例
  */
-export function createZephyrRouter(
-  customViews?: Partial<ZephyrRouteViews>,
-  options?: CreateZephyrRouterOptions,
+export function createVerdorRouter(
+  customViews?: Partial<VerdorRouteViews>,
+  options?: CreateVerdorRouterOptions,
 ) {
-  const views: ZephyrRouteViews = {
+  const views: VerdorRouteViews = {
     ...DEFAULT_ROUTE_VIEWS,
     ...customViews,
   };
@@ -380,14 +380,14 @@ export function createZephyrRouter(
 }
 
 /** 幽篁桌面端集中式路由器实例类型。 */
-export type ZephyrRouter = ReturnType<typeof createZephyrRouter>;
+export type VerdorRouter = ReturnType<typeof createVerdorRouter>;
 
 /** 默认占位视图构建的全局路由器实例，供类型注册及无 UI 测试参考。 */
-export const router: ZephyrRouter = createZephyrRouter();
+export const router: VerdorRouter = createVerdorRouter();
 
 declare module '@tanstack/react-router' {
   interface Register {
-    router: ZephyrRouter;
+    router: VerdorRouter;
   }
 }
 
@@ -408,7 +408,7 @@ function DefaultRootLayout(): React.ReactElement {
 // 默认工作台壳层占位：附带标准插槽标识用于测试断言。
 function DefaultWorkbenchLayout(): React.ReactElement {
   return (
-    <div data-zephyr-slot="workbench-shell">
+    <div data-verdor-slot="workbench-shell">
       <Outlet />
     </div>
   );
@@ -416,7 +416,7 @@ function DefaultWorkbenchLayout(): React.ReactElement {
 
 // 为默认视图表构造带命名调试标识的空占位槽位组件。
 function createPlaceholderSlot(slotName: string): React.FC {
-  const PlaceholderSlot: React.FC = () => <div data-zephyr-slot={slotName} />;
+  const PlaceholderSlot: React.FC = () => <div data-verdor-slot={slotName} />;
   PlaceholderSlot.displayName = `Slot(${slotName})`;
   return PlaceholderSlot;
 }

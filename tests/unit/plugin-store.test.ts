@@ -96,9 +96,9 @@ describe('usePluginStore Notice & NOT_MODIFIED cache lifecycle', () => {
         patches: [],
       });
 
-    // 注入模拟的 window.zephyr 桥接对象以驱动 Electron 运行态加载路径，并在 finally 中恢复
+    // 注入模拟的 window.verdor 桥接对象以驱动 Electron 运行态加载路径，并在 finally 中恢复
     (globalThis as { window?: unknown }).window = {
-      zephyr: {
+      verdor: {
         listPlugins: vi.fn().mockResolvedValue({
           plugins: [samplePlugin],
           pluginsEnabled: true,

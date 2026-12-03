@@ -1,13 +1,13 @@
 /**
- * `[Renderer]` 双运行时（Electron / 纯 Web）探测与全局 `ZephyrClient` 单例管理模块。
+ * `[Renderer]` 双运行时（Electron / 纯 Web）探测与全局 `VerdorClient` 单例管理模块。
  *
  * @remarks
- * 本模块运行于 `[Renderer]` 渲染进程，自动根据 `window.zephyr` Preload 注入是否存在及可选的
+ * 本模块运行于 `[Renderer]` 渲染进程，自动根据 `window.verdor` Preload 注入是否存在及可选的
  * 模拟运行时覆写，惰性实例化并缓存 {@link ElectronIpcAdapter} 或 {@link WebConnectAdapter}。
- * 在纯浏览器与无 DOM 测试环境中绝不抛出 `window.zephyr is undefined` 异常。
+ * 在纯浏览器与无 DOM 测试环境中绝不抛出 `window.verdor is undefined` 异常。
  */
 
-import type { ZephyrClient, ZephyrDesktopApi } from '@shared/contracts/desktop-api';
+import type { VerdorClient, VerdorDesktopApi } from '@shared/contracts/desktop-api';
 import {
   createPlatformCapabilities,
   type PlatformCapabilities,
@@ -21,13 +21,13 @@ import { createWebAdapter, type WebConnectAdapter } from './web-adapter';
 // ==============================
 
 let simulatedRuntimeOverride: RuntimeKind | null = null;
-let cachedClient: ZephyrClient | null = null;
+let cachedClient: VerdorClient | null = null;
 let cachedClientRuntime: RuntimeKind | null = null;
 
-function getAmbientElectronBridge(): ZephyrDesktopApi | undefined {
-  const g = globalThis as { window?: { zephyr?: ZephyrDesktopApi } };
+function getAmbientElectronBridge(): VerdorDesktopApi | undefined {
+  const g = globalThis as { window?: { verdor?: VerdorDesktopApi } };
   if (typeof g.window === 'undefined') return undefined;
-  return g.window.zephyr;
+  return g.window.verdor;
 }
 
 // ==============================
@@ -39,7 +39,7 @@ function getAmbientElectronBridge(): ZephyrDesktopApi | undefined {
  *
  * @remarks
  * 若先前通过 {@link setSimulatedRuntimeOverride} 设置了非空模拟覆写值，则优先返回该覆写值；
- * 否则检测全局 `window.zephyr` Preload 桥接对象是否存在。
+ * 否则检测全局 `window.verdor` Preload 桥接对象是否存在。
  *
  * @returns 当前生效的运行时标识（`'electron'` 或 `'web'`）
  */
@@ -83,24 +83,24 @@ export function getPlatformCapabilities(runtime?: RuntimeKind): PlatformCapabili
 }
 
 /**
- * 获取当前运行时对应的单例 {@link ZephyrClient} 实例。
+ * 获取当前运行时对应的单例 {@link VerdorClient} 实例。
  *
  * @remarks
  * 当模拟运行时切换或首次调用时按需创建适配器并缓存；即使处于纯 Web 模式或
- * `simulatedRuntimeOverride === 'electron'` 但缺少真实 `window.zephyr` 桥接，
- * 也会安全回退至 `WebConnectAdapter`，绝不抛出 `window.zephyr is undefined`。
+ * `simulatedRuntimeOverride === 'electron'` 但缺少真实 `window.verdor` 桥接，
+ * 也会安全回退至 `WebConnectAdapter`，绝不抛出 `window.verdor is undefined`。
  *
- * @returns 当前运行时活跃的 {@link ZephyrClient} 单例
+ * @returns 当前运行时活跃的 {@link VerdorClient} 单例
  *
  * @example
  * ```ts
- * import { getZephyrClient } from '@/platform';
+ * import { getVerdorClient } from '@/platform';
  *
- * const client = getZephyrClient();
+ * const client = getVerdorClient();
  * const state = await client.getConnectionState();
  * ```
  */
-export function getZephyrClient(): ZephyrClient {
+export function getVerdorClient(): VerdorClient {
   const runtime = detectRuntime();
   if (cachedClient && cachedClientRuntime === runtime) {
     return cachedClient;
@@ -123,12 +123,12 @@ export function getZephyrClient(): ZephyrClient {
 // ==============================
 
 /**
- * 在单元测试中强制替换全局缓存的 {@link ZephyrClient} 单例。
+ * 在单元测试中强制替换全局缓存的 {@link VerdorClient} 单例。
  *
  * @internal
  * @param client - Mock 客户端实例；传入 `null` 清空当前缓存
  */
-export function setZephyrClientForTests(client: ZephyrClient | null): void {
+export function setVerdorClientForTests(client: VerdorClient | null): void {
   cachedClient = client;
   cachedClientRuntime = client ? detectRuntime() : null;
 }
@@ -138,7 +138,7 @@ export function setZephyrClientForTests(client: ZephyrClient | null): void {
  *
  * @internal
  */
-export function resetZephyrClientForTests(): void {
+export function resetVerdorClientForTests(): void {
   cachedClient = null;
   cachedClientRuntime = null;
   simulatedRuntimeOverride = null;

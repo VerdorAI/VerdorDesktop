@@ -2,7 +2,7 @@
  * `[Main]` 管理桌面端非密偏好、远端节点档案与窗口几何状态的本地持久化存储入口。
  *
  * @remarks
- * 本模块运行于 Electron `main` 主进程，所有状态均原子落盘于 `~/.zephyr/desktop/`
+ * 本模块运行于 Electron `main` 主进程，所有状态均原子落盘于 `~/.verdor/desktop/`
  * （POSIX 平台严格收紧为 `0700` 目录与 `0600` 文件权限），不得在 `preload` 或 `renderer` 引入。
  *
  * ## 核心能力分组

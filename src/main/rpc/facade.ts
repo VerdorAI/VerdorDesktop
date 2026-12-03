@@ -59,9 +59,9 @@ import { RpcStreamHub } from './stream-hub';
 // ==============================
 
 /**
- * `[Main]` {@link ZephyrRpcFacade} 初始化选项，扩展 {@link GrpcClientPoolOptions} 并透传流合并参数。
+ * `[Main]` {@link VerdorRpcFacade} 初始化选项，扩展 {@link GrpcClientPoolOptions} 并透传流合并参数。
  */
-export interface ZephyrRpcFacadeOptions extends GrpcClientPoolOptions {
+export interface VerdorRpcFacadeOptions extends GrpcClientPoolOptions {
   /**
    * 透传给会话流微批合并器的刷新窗口时长（毫秒，推荐 16–32ms）。
    * @defaultValue 24
@@ -76,9 +76,9 @@ export interface ZephyrRpcFacadeOptions extends GrpcClientPoolOptions {
 }
 
 /**
- * `[Main]` {@link ZephyrRpcFacade} 转发的流推送与错误事件映射表。
+ * `[Main]` {@link VerdorRpcFacade} 转发的流推送与错误事件映射表。
  */
-export interface ZephyrRpcEvents {
+export interface VerdorRpcEvents {
   /** 守护进程全局通知帧到达。 */
   notice: (frame: NoticeFrame__Output) => void;
 
@@ -103,12 +103,12 @@ export interface ZephyrRpcEvents {
  * `[Main]` 统一组合 {@link GrpcClientPool}、{@link RpcStreamHub} 与 7 个领域服务的桌面主进程 RPC 门面。
  *
  * @remarks
- * - 继承 `EventEmitter` 并透传 {@link ZephyrRpcEvents} 定义的全部推送与错误事件；
+ * - 继承 `EventEmitter` 并透传 {@link VerdorRpcEvents} 定义的全部推送与错误事件；
  * - {@link connect} 在拨号前先执行 {@link disconnect}，确保切换节点或连接模式时仅保留单一活跃会话通道，
  *   并在握手失败时自动回滚断开连接与底层传输资源；
  * - 应用退出或断开连接时务必调用 {@link disconnect} 停止全部流并销毁底层 gRPC 连接。
  */
-export class ZephyrRpcFacade extends EventEmitter {
+export class VerdorRpcFacade extends EventEmitter {
   /** 底层多节点 gRPC 通道与 Stub 连接池。 */
   public readonly pool: GrpcClientPool;
 
@@ -144,9 +144,9 @@ export class ZephyrRpcFacade extends EventEmitter {
    * 构造统一 RPC 门面并装配连接池、7 个领域服务与 {@link RpcStreamHub} 事件桥接。
    *
    * @param options - 客户端标识、Proto 路径与流合并参数配置
-   * @throws Error 当无法定位或加载 `zephyr/core/v1/*.proto` 时同步抛出
+   * @throws Error 当无法定位或加载 `verdor/core/v1/*.proto` 时同步抛出
    */
-  constructor(options: ZephyrRpcFacadeOptions) {
+  constructor(options: VerdorRpcFacadeOptions) {
     super();
     this.pool = new GrpcClientPool(options);
     this.nodeService = new NodeRpcService(this.pool);

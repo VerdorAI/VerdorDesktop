@@ -1,4 +1,4 @@
-import { ZEPHYR_PROTOCOL_VERSION } from '../../../shared/proto-types';
+import { VERDOR_PROTOCOL_VERSION } from '../../../shared/proto-types';
 import type { HandshakeResponse__Output, HarnessInfo__Output } from '../../../shared/types';
 import {
   formatGrpcError,
@@ -7,7 +7,7 @@ import {
 } from '../client-pool';
 
 /**
- * `[Main]` `zephyr.core.v1.NodeService` 主进程 RPC 包装器。
+ * `[Main]` `verdor.core.v1.NodeService` 主进程 RPC 包装器。
  *
  * @remarks
  * 负责连接建立后的协议版本握手与目标节点可用 AI Harness 探测，所有方法均通过
@@ -26,7 +26,7 @@ export class NodeRpcService {
    * 向指定节点发起协议握手并上报桌面端版本信息。
    *
    * @remarks
-   * 固定携带 `clientKind: 'desktop'` 与 {@link ZEPHYR_PROTOCOL_VERSION}，并强制采用较短的
+   * 固定携带 `clientKind: 'desktop'` 与 {@link VERDOR_PROTOCOL_VERSION}，并强制采用较短的
    * {@link HANDSHAKE_TIMEOUT_MS}（5000ms）截止时间，便于快速识别不可达守护进程。
    *
    * @param nodeId - 目标节点标识，省略时使用连接池当前活跃节点
@@ -41,7 +41,7 @@ export class NodeRpcService {
           clientKind: 'desktop',
           clientId: this.pool.getClientId(),
           clientVersion: this.pool.getClientVersion(),
-          protocolVersion: ZEPHYR_PROTOCOL_VERSION,
+          protocolVersion: VERDOR_PROTOCOL_VERSION,
         },
         conn.buildMetadata(),
         conn.buildCallOptions(HANDSHAKE_TIMEOUT_MS),
@@ -51,7 +51,7 @@ export class NodeRpcService {
             return;
           }
           if (!res) {
-            reject(new Error('Empty HandshakeResponse from ZephyrDaemon'));
+            reject(new Error('Empty HandshakeResponse from VerdorDaemon'));
             return;
           }
           resolve(res);

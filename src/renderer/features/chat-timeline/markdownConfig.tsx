@@ -17,7 +17,7 @@ import { cn } from '@/lib/utils';
  *
  * @remarks
  * 在保留默认 `raw` 与 `undoubleClobberPrefix` 插件的基础上，显式扩展 `sanitize` 插件允许的
- * `href` 协议白名单（补充 `file`、`verdor`、`zephyr`、`streamdown`），使桌面端本地文件引用与
+ * `href` 协议白名单（补充 `file`、`verdor`、`streamdown`），使桌面端本地文件引用与
  * 幽篁自定义实体链接能够完整透传至 {@link SmartThreadLink} 进行悬停预览与路由跳转。
  *
  * @internal
@@ -243,7 +243,7 @@ function buildStreamdownRehypePlugins() {
       ? opts.protocols.href
       : ['http', 'https', 'mailto'];
     const mergedHrefProtocols = Array.from(
-      new Set([...existingHrefProtocols, 'file', 'verdor', 'zephyr', 'streamdown']),
+      new Set([...existingHrefProtocols, 'file', 'verdor', 'streamdown']),
     );
     plugins.push([
       sanitizeFn,

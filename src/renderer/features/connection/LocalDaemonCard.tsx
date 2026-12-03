@@ -28,7 +28,7 @@ export interface LocalDaemonCardProps {
  * 受 `capabilities` 严格门控：
  * - 当 `canProbeLocalDaemon` 与 `canSpawnSidecar` 均为 `false`（如纯静态 Web 环境）时直接返回 `null`；
  * - 若支持 `canProbeLocalDaemon` 且尚无探活结果，组件挂载后会自动发起一次静默 UDS 探测；
- * - 「临时试用边车」会通过主进程以 `zephyr daemon --ephemeral` 启动随用随清的独立进程，
+ * - 「临时试用边车」会通过主进程以 `verdor daemon --ephemeral` 启动随用随清的独立进程，
  *   退出时自动回收且不会抢占本机常驻 Daemon 单实例锁。
  */
 export const LocalDaemonCard: React.FC<LocalDaemonCardProps> = ({
@@ -106,7 +106,7 @@ export const LocalDaemonCard: React.FC<LocalDaemonCardProps> = ({
     probeResult?.endpoint?.address ||
     (isPersistentConnected ? connection.endpointAddress : '') ||
     probeResult?.endpointFile ||
-    '~/.zephyr/daemon/d-*.sock';
+    '~/.verdor/daemon/d-*.sock';
 
   return (
     <div className={cn('space-y-2.5', className)}>
@@ -208,7 +208,7 @@ export const LocalDaemonCard: React.FC<LocalDaemonCardProps> = ({
                 </span>
               </div>
               <div className="font-mono text-[12px] text-muted-foreground">
-                zephyr daemon --ephemeral · 退出即回收，不抢占常驻锁
+                verdor daemon --ephemeral · 退出即回收，不抢占常驻锁
               </div>
             </div>
 

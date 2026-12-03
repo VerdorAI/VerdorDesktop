@@ -6,13 +6,13 @@
  * 不引入 Node、Electron 或 DOM 运行时依赖。
  */
 
-import type { BackgroundHeartbeatEvent__Output } from '../gen/zephyr/core/v1/BackgroundHeartbeatEvent';
-import type { BackgroundTaskSummary__Output } from '../gen/zephyr/core/v1/BackgroundTaskSummary';
-import type { ControlBackgroundResponse__Output } from '../gen/zephyr/core/v1/ControlBackgroundResponse';
-import type { PtyResizedEvent__Output } from '../gen/zephyr/core/v1/PtyResizedEvent';
-import type { TaskScope } from '../gen/zephyr/core/v1/TaskScope';
-import type { TaskStateChangedEvent__Output } from '../gen/zephyr/core/v1/TaskStateChangedEvent';
-import type { ViewportOwnerChangedEvent__Output } from '../gen/zephyr/core/v1/ViewportOwnerChangedEvent';
+import type { BackgroundHeartbeatEvent__Output } from '../gen/verdor/core/v1/BackgroundHeartbeatEvent';
+import type { BackgroundTaskSummary__Output } from '../gen/verdor/core/v1/BackgroundTaskSummary';
+import type { ControlBackgroundResponse__Output } from '../gen/verdor/core/v1/ControlBackgroundResponse';
+import type { PtyResizedEvent__Output } from '../gen/verdor/core/v1/PtyResizedEvent';
+import type { TaskScope } from '../gen/verdor/core/v1/TaskScope';
+import type { TaskStateChangedEvent__Output } from '../gen/verdor/core/v1/TaskStateChangedEvent';
+import type { ViewportOwnerChangedEvent__Output } from '../gen/verdor/core/v1/ViewportOwnerChangedEvent';
 
 // ==============================
 // Proto 线缆类型重导出

@@ -57,7 +57,7 @@ const TooltipContent = React.forwardRef<
       data-slot="tooltip-content"
       sideOffset={sideOffset}
       className={cn(
-        'zephyr-popover-content z-50 overflow-hidden rounded-lg border border-border bg-popover px-2.5 py-1 text-[12px] text-popover-foreground shadow-md',
+        'verdor-popover-content z-50 overflow-hidden rounded-lg border border-border bg-popover px-2.5 py-1 text-[12px] text-popover-foreground shadow-md',
         className,
       )}
       {...props}

@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import * as grpc from '@grpc/grpc-js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { normalizePreviewLinkResponse, type LinkCardData } from '@shared/types/index';
-import type { ZephyrDesktopApi } from '@shared/contracts/desktop-api';
+import type { VerdorDesktopApi } from '@shared/contracts/desktop-api';
 import { PluginRpcService } from '../../../src/main/rpc/services/plugin.service';
 import type { GrpcClientPool, NodeRpcConnection } from '../../../src/main/rpc/client-pool';
 import { MessageTurn } from '@/features/chat-timeline/MessageTurn';
@@ -175,7 +175,7 @@ describe('HoverCard / LinkCard (design/0015) rendering & full-stack previewLink'
 
     it('handles ElectronIpcAdapter & WebConnectAdapter previewLink with UNIMPLEMENTED caching', async () => {
       // 1. 桥接对象缺失 previewLink 时应平稳回退为 unimplemented
-      const minimalBridge = {} as unknown as ZephyrDesktopApi;
+      const minimalBridge = {} as unknown as VerdorDesktopApi;
       const electronFallback = createElectronAdapter(minimalBridge);
       const fallbackRes = await electronFallback.previewLink?.({ url: 'https://verdor.dev' });
       expect(fallbackRes?.unimplemented).toBe(true);
@@ -188,7 +188,7 @@ describe('HoverCard / LinkCard (design/0015) rendering & full-stack previewLink'
       }));
       const electronAdapter = createElectronAdapter({
         previewLink: mockPreview,
-      } as unknown as ZephyrDesktopApi);
+      } as unknown as VerdorDesktopApi);
       const okRes = await electronAdapter.previewLink?.({ url: 'https://github.com/a/b/pull/142' });
       expect(okRes?.ok).toBe(true);
       expect(okRes?.card?.title).toBe('PR #142');
@@ -209,7 +209,7 @@ describe('HoverCard / LinkCard (design/0015) rendering & full-stack previewLink'
             headers: { 'Content-Type': 'application/json' },
           });
         }
-        if (url.endsWith('zephyr.core.v1.PluginService/PreviewLink')) {
+        if (url.endsWith('verdor.core.v1.PluginService/PreviewLink')) {
           previewCalls += 1;
           return new Response('unimplemented', { status: 501 });
         }

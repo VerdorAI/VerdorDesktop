@@ -16,8 +16,8 @@ import {
 function makeMockCert(raw: Buffer): tls.PeerCertificate {
   return {
     raw,
-    subject: { CN: 'zephyr-daemon' },
-    issuer: { CN: 'zephyr-daemon' },
+    subject: { CN: 'verdor-daemon' },
+    issuer: { CN: 'verdor-daemon' },
     valid_from: 'Jan  1 00:00:00 2026 GMT',
     valid_to: 'Jan  1 00:00:00 2027 GMT',
     fingerprint: '',
@@ -45,7 +45,7 @@ describe('main/transport/direct-tls certificate SHA-256 pinning', () => {
   });
 
   it('accepts a peer certificate whose DER SHA-256 matches the pinned fingerprint', () => {
-    const mockDer = Buffer.from('mock-zephyr-leaf-certificate-der-payload', 'utf8');
+    const mockDer = Buffer.from('mock-verdor-leaf-certificate-der-payload', 'utf8');
     const expectedHex = crypto.createHash('sha256').update(mockDer).digest('hex');
     const colonFormatted = expectedHex
       .toUpperCase()
@@ -58,7 +58,7 @@ describe('main/transport/direct-tls certificate SHA-256 pinning', () => {
   });
 
   it('rejects mismatched fingerprints, missing DER bytes, and malformed expected hashes', () => {
-    const mockDer = Buffer.from('mock-zephyr-leaf-certificate-der-payload', 'utf8');
+    const mockDer = Buffer.from('mock-verdor-leaf-certificate-der-payload', 'utf8');
     const actualHex = crypto.createHash('sha256').update(mockDer).digest('hex');
     // 翻转末位十六进制字符以模拟单比特篡改或证书不匹配
     const wrongHex = `${actualHex.slice(0, 63)}${actualHex.endsWith('0') ? '1' : '0'}`;
@@ -79,8 +79,8 @@ describe('main/transport/direct-tls certificate SHA-256 pinning', () => {
 
   it('parses IPv4, hostname, and IPv6 host:port addresses strictly', () => {
     expect(parseHostPort('100.64.0.2:7443')).toEqual({ host: '100.64.0.2', port: 7443 });
-    expect(parseHostPort('daemon.zephyr.local:443')).toEqual({
-      host: 'daemon.zephyr.local',
+    expect(parseHostPort('daemon.verdor.local:443')).toEqual({
+      host: 'daemon.verdor.local',
       port: 443,
     });
     expect(parseHostPort('[::1]:7443')).toEqual({ host: '::1', port: 7443 });

@@ -6,7 +6,7 @@ import { IconBase, type IconBaseProps } from './IconBase';
 // ==============================
 
 /**
- * `[Renderer]` 幽篁灵（Zephyr Pet）的六种静态情绪状态标识。
+ * `[Renderer]` 幽篁灵（Verdor Pet）的六种静态情绪状态标识。
  */
 export type PetMoodKind =
   | 'idle'
@@ -100,7 +100,7 @@ const PET_MOOD_STYLES: Record<PetMoodKind, PetMoodStyle> = {
 // ==============================
 
 /**
- * `[Renderer]` 幽篁灵（Zephyr Pet）六态多色分层 SVG 情绪图标。
+ * `[Renderer]` 幽篁灵（Verdor Pet）六态多色分层 SVG 情绪图标。
  *
  * @remarks
  * 采用静态 0fps 高清晰矢量分层绘制（对应桌面工作台规范），结合主题 CSS 变量

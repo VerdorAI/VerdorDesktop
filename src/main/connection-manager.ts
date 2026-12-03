@@ -3,9 +3,9 @@
  *
  * @remarks
  * 本模块运行于 Electron `main` 主进程，编排 `daemon/`、`storage/`、`transport/` 与 `rpc/`
- * 四层子系统，支撑 ZephyrDesktop 三种官方连接模式：
- * 1. **`persistent`**：发现并握手本地常驻 ZephyrDaemon（支持可选 `detached` 自动拉起，桌面退出不连带终止）；
- * 2. **`ephemeral`**：启动隔离的 `zephyr daemon --ephemeral --socket <tmp.sock>` 临时边车，
+ * 四层子系统，支撑 VerdorDesktop 三种官方连接模式：
+ * 1. **`persistent`**：发现并握手本地常驻 VerdorDaemon（支持可选 `detached` 自动拉起，桌面退出不连带终止）；
+ * 2. **`ephemeral`**：启动隔离的 `verdor daemon --ephemeral --socket <tmp.sock>` 临时边车，
  *    不触碰 `daemon.lock` 与 `endpoint.json`，并在断开或退出时自动回收进程与临时目录；
  * 3. **`remote`**：支持 Direct TLS 1.3 + SHA-256 指纹钉扎 TCP、受管 SSH UDS 转发隧道，以及
  *    预留的 Hub E2EE 中继（抛出 `HUB_E2EE_NOT_IMPLEMENTED`）。
@@ -40,10 +40,10 @@ import {
   getConnectionModeDisplayName,
   type ConnectionDialContext,
 } from './connection-dialers';
-import { findZephyrDaemonBinary, readEndpointRecord } from './daemon/locator';
-import { resolveZephyrPaths, type ResolvedZephyrPaths } from './daemon/paths';
+import { findVerdorDaemonBinary, readEndpointRecord } from './daemon/locator';
+import { resolveVerdorPaths, type ResolvedVerdorPaths } from './daemon/paths';
 import { EphemeralSidecar } from './daemon/sidecar';
-import { ZephyrRpcFacade } from './rpc';
+import { VerdorRpcFacade } from './rpc';
 import { DesktopStore } from './storage/desktop-store';
 
 // ==============================
@@ -55,7 +55,7 @@ import { DesktopStore } from './storage/desktop-store';
  */
 export interface ConnectionManagerOptions {
   /**
-   * 覆盖用户主目录（用于定位 `~/.zephyr` 隔离目录，常用于集成测试）。
+   * 覆盖用户主目录（用于定位 `~/.verdor` 隔离目录，常用于集成测试）。
    *
    * @defaultValue `os.homedir()`
    */
@@ -69,12 +69,12 @@ export interface ConnectionManagerOptions {
   machineId?: string;
 
   /**
-   * 显式指定本地 `zephyr` 可执行文件路径（将作为最高优先级候选插入自动发现流程）。
+   * 显式指定本地 `verdor` 可执行文件路径（将作为最高优先级候选插入自动发现流程）。
    */
   daemonBinaryPath?: string;
 
   /**
-   * 显式指定包含 `zephyr/core/v1/*.proto` 的 Proto 根目录。
+   * 显式指定包含 `verdor/core/v1/*.proto` 的 Proto 根目录。
    *
    * @defaultValue 由 `resolveProtoRootDir` 按内置相对路径与 `process.resourcesPath` 自动探测
    */
@@ -101,18 +101,18 @@ export interface ConnectionManagerOptions {
 }
 
 /**
- * `[Main]` 统一管理 ZephyrDesktop 主进程连接状态机、本地探测、三模式切换与流事件转发。
+ * `[Main]` 统一管理 VerdorDesktop 主进程连接状态机、本地探测、三模式切换与流事件转发。
  *
  * @remarks
  * 继承自 Node `EventEmitter`，对外派发以下事件供 `ipc/` 与系统托盘订阅：
  * - `'stateChanged'`：每次连接状态变更时派发深拷贝后的 {@link ConnectionState}；
  * - `'notice'`、`'sessionFrame'`、`'sessionSnapshotRefresh'`、`'backgroundFrame'`、`'streamError'`：
- *   直接透传底层 {@link ZephyrRpcFacade} 的流式帧与错误通知。
+ *   直接透传底层 {@link VerdorRpcFacade} 的流式帧与错误通知。
  */
 export class ConnectionManager extends EventEmitter {
-  private readonly paths: ResolvedZephyrPaths;
+  private readonly paths: ResolvedVerdorPaths;
   private readonly store: DesktopStore;
-  private readonly rpc: ZephyrRpcFacade;
+  private readonly rpc: VerdorRpcFacade;
   private readonly sidecar: EphemeralSidecar;
   private readonly explicitDaemonBinary?: string;
   private readonly protoRootDir?: string;
@@ -126,7 +126,7 @@ export class ConnectionManager extends EventEmitter {
    */
   constructor(options: ConnectionManagerOptions = {}) {
     super();
-    this.paths = resolveZephyrPaths({
+    this.paths = resolveVerdorPaths({
       homeDir: options.homeDir,
       machineId: options.machineId,
     });
@@ -136,7 +136,7 @@ export class ConnectionManager extends EventEmitter {
     this.protoRootDir = options.protoRootDir;
 
     const clientId = options.clientId || this.store.loadPreferences().clientId;
-    this.rpc = new ZephyrRpcFacade({
+    this.rpc = new VerdorRpcFacade({
       clientId,
       protoRootDir: options.protoRootDir,
       coalesceWindowMs: options.coalesceWindowMs,
@@ -168,9 +168,9 @@ export class ConnectionManager extends EventEmitter {
   /**
    * 获取底层 RPC 门面实例。
    *
-   * @returns 当前管理周期内唯一复用的 {@link ZephyrRpcFacade}
+   * @returns 当前管理周期内唯一复用的 {@link VerdorRpcFacade}
    */
-  public getBridge(): ZephyrRpcFacade {
+  public getBridge(): VerdorRpcFacade {
     return this.rpc;
   }
 
@@ -184,11 +184,11 @@ export class ConnectionManager extends EventEmitter {
   }
 
   /**
-   * 获取当前实例解析后的 `~/.zephyr` 目录及文件绝对路径集合。
+   * 获取当前实例解析后的 `~/.verdor` 目录及文件绝对路径集合。
    *
-   * @returns 只读的 {@link ResolvedZephyrPaths}
+   * @returns 只读的 {@link ResolvedVerdorPaths}
    */
-  public getPaths(): ResolvedZephyrPaths {
+  public getPaths(): ResolvedVerdorPaths {
     return this.paths;
   }
 
@@ -233,18 +233,18 @@ export class ConnectionManager extends EventEmitter {
   }
 
   /**
-   * 按构造选项与系统环境定位本地 `zephyr` 守护进程可执行文件。
+   * 按构造选项与系统环境定位本地 `verdor` 守护进程可执行文件。
    *
    * @returns 找到时返回可执行文件绝对路径，未找到时返回 `null`
    */
   public resolveDaemonBinary(): string | null {
-    return findZephyrDaemonBinary(
+    return findVerdorDaemonBinary(
       this.explicitDaemonBinary ? [this.explicitDaemonBinary] : [],
     );
   }
 
   /**
-   * 探测本地常驻 ZephyrDaemon 是否已通过 `endpoint.json` 发布端点且能够完成 gRPC 握手。
+   * 探测本地常驻 VerdorDaemon 是否已通过 `endpoint.json` 发布端点且能够完成 gRPC 握手。
    *
    * @remarks
    * 本方法绝不改变主连接的既有状态，也不会向外抛出异常：
@@ -284,7 +284,7 @@ export class ConnectionManager extends EventEmitter {
     base.endpointFound = true;
     base.endpoint = endpoint;
 
-    const probeRpc = new ZephyrRpcFacade({
+    const probeRpc = new VerdorRpcFacade({
       clientId: `${this.state.clientId}-probe`,
       protoRootDir: this.protoRootDir,
     });

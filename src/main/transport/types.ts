@@ -18,7 +18,7 @@ import type {
  * - `'uds'`：本地 Unix Domain Socket 或 Windows 命名管道；
  * - `'direct_tcp'`：远程 Direct TLS 1.3 TCP 直连（强制证书指纹钉扎）；
  * - `'ssh_tunnel'`：受管 SSH 本地 UDS 转发隧道；
- * - `'hub_zk_relay'`：预留的 ZephyrHub 零知识中继 E2EE 通道。
+ * - `'hub_zk_relay'`：预留的 VerdorHub 零知识中继 E2EE 通道。
  */
 export type TransportTarget =
   | {
@@ -40,7 +40,7 @@ export type TransportTarget =
       config: SshTunnelRemoteConfig;
     }
   | {
-      /** 预留的 ZephyrHub 零知识中继传输标识。 */
+      /** 预留的 VerdorHub 零知识中继传输标识。 */
       kind: 'hub_zk_relay';
       /** Hub 中继连接配置。 */
       config: HubZkRelayRemoteConfig;

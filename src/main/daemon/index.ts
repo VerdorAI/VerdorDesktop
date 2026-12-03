@@ -1,5 +1,5 @@
 /**
- * `[Main]` 提供本地 ZephyrDaemon 路径解析、端点/二进制发现及临时边车子进程生命周期管理。
+ * `[Main]` 提供本地 VerdorDaemon 路径解析、端点/二进制发现及临时边车子进程生命周期管理。
  *
  * @remarks
  * 本模块运行于 Electron `main` 主进程，依赖 `node:fs`、`node:os`、`node:crypto` 与
@@ -7,10 +7,10 @@
  *
  * ## 核心能力分组
  *
- * - **路径与 UDS 安全长度校验**：{@link MAX_SOCKET_PATH_BYTES}、{@link ResolvedZephyrPaths}、
+ * - **路径与 UDS 安全长度校验**：{@link MAX_SOCKET_PATH_BYTES}、{@link ResolvedVerdorPaths}、
  *   {@link detectMachineId}、{@link computeHostHash}、{@link isSocketPathWithinLimit}、
- *   {@link assertSocketPathWithinLimit}、{@link resolveZephyrPaths}；
- * - **端点记录与资产发现**：{@link readEndpointRecord}、{@link findZephyrDaemonBinary}、
+ *   {@link assertSocketPathWithinLimit}、{@link resolveVerdorPaths}；
+ * - **端点记录与资产发现**：{@link readEndpointRecord}、{@link findVerdorDaemonBinary}、
  *   {@link resolveProtoRootDir}；
  * - **隔离临时边车管理**：{@link createShortSidecarSocketDir}、{@link EphemeralSidecar}、
  *   {@link EphemeralSidecarStartOptions}。
@@ -32,11 +32,11 @@ export {
   detectMachineId,
   isSocketPathWithinLimit,
   MAX_SOCKET_PATH_BYTES,
-  resolveZephyrPaths,
-  type ResolvedZephyrPaths,
+  resolveVerdorPaths,
+  type ResolvedVerdorPaths,
 } from './paths';
 export {
-  findZephyrDaemonBinary,
+  findVerdorDaemonBinary,
   readEndpointRecord,
   resolveProtoRootDir,
 } from './locator';

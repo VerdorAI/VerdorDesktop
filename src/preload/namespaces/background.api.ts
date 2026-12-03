@@ -10,7 +10,7 @@
 
 import { ipcRenderer } from 'electron';
 import { IPC_EVENTS, IPC_INVOKE } from '../../shared/contracts/channels';
-import type { ZephyrDesktopApi } from '../../shared/contracts/desktop-api';
+import type { VerdorDesktopApi } from '../../shared/contracts/desktop-api';
 import type { SerializedBackgroundFrame, TaskScope } from '../../shared/types';
 import { subscribeIpcEvent } from './connection.api';
 
@@ -22,7 +22,7 @@ import { subscribeIpcEvent } from './connection.api';
  * `[Preload]` 后台任务列表、PTY 终端创建/读写/缩放及输出流订阅接口子集。
  */
 export type BackgroundPreloadApi = Pick<
-  ZephyrDesktopApi,
+  VerdorDesktopApi,
   | 'createUserTerminal'
   | 'listBackgroundTasks'
   | 'watchBackground'
@@ -35,7 +35,7 @@ export type BackgroundPreloadApi = Pick<
 >;
 
 /**
- * `[Preload]` 挂载到 `window.zephyr` 的后台任务与交互式 PTY 终端桥接实现。
+ * `[Preload]` 挂载到 `window.verdor` 的后台任务与交互式 PTY 终端桥接实现。
  *
  * @remarks
  * `onBackgroundFrame` 返回的清理函数为幂等函数；停止接收特定任务输出流时，请同时配合调用

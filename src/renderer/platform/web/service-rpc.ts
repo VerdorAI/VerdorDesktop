@@ -41,7 +41,7 @@ export async function listHarnessesViaConnect(
   const res = await invokeConnectUnary<
     { forceProbe: boolean },
     { harnesses?: HarnessInfo__Output[] }
-  >(endpoint, 'zephyr.core.v1.NodeService', 'ListHarnesses', { forceProbe });
+  >(endpoint, 'verdor.core.v1.NodeService', 'ListHarnesses', { forceProbe });
   return res.harnesses ?? [];
 }
 
@@ -52,7 +52,7 @@ export async function createSessionViaConnect(
 ): Promise<SessionSummary__Output> {
   const res = await invokeConnectUnary<CreateSessionInput, { session: SessionSummary__Output }>(
     endpoint,
-    'zephyr.core.v1.SessionService',
+    'verdor.core.v1.SessionService',
     'CreateSession',
     req,
   );
@@ -67,7 +67,7 @@ export async function listSessionsViaConnect(
   const res = await invokeConnectUnary<
     { workspaceRoot: string },
     { sessions?: SessionSummary__Output[] }
-  >(endpoint, 'zephyr.core.v1.SessionService', 'ListSessions', { workspaceRoot });
+  >(endpoint, 'verdor.core.v1.SessionService', 'ListSessions', { workspaceRoot });
   return res.sessions ?? [];
 }
 
@@ -80,7 +80,7 @@ export async function getSessionSnapshotViaConnect(
   return invokeConnectUnary<
     { sessionId: string; recentEventLimit: number },
     GetSessionSnapshotResponse__Output
-  >(endpoint, 'zephyr.core.v1.SessionService', 'GetSessionSnapshot', {
+  >(endpoint, 'verdor.core.v1.SessionService', 'GetSessionSnapshot', {
     sessionId,
     recentEventLimit,
   });
@@ -91,7 +91,7 @@ export async function deleteSessionViaConnect(
   endpoint: ConnectEndpointConfig,
   req: { sessionId: string; cleanupWorktree?: boolean; forceDirtyWorktree?: boolean },
 ): Promise<DeleteSessionResponse__Output> {
-  return invokeConnectUnary(endpoint, 'zephyr.core.v1.SessionService', 'DeleteSession', req);
+  return invokeConnectUnary(endpoint, 'verdor.core.v1.SessionService', 'DeleteSession', req);
 }
 
 /** 向远端会话发送控制或对话指令。 @internal */
@@ -101,7 +101,7 @@ export async function sendSessionCommandViaConnect(
 ): Promise<SendSessionCommandResponse__Output> {
   return invokeConnectUnary(
     endpoint,
-    'zephyr.core.v1.SessionService',
+    'verdor.core.v1.SessionService',
     'SendSessionCommand',
     req,
   );
@@ -118,7 +118,7 @@ export async function createUserTerminalViaConnect(
 ): Promise<BackgroundTaskSummary__Output> {
   const res = await invokeConnectUnary<typeof req, { task: BackgroundTaskSummary__Output }>(
     endpoint,
-    'zephyr.core.v1.BackgroundService',
+    'verdor.core.v1.BackgroundService',
     'CreateUserTerminal',
     req,
   );
@@ -133,7 +133,7 @@ export async function listBackgroundTasksViaConnect(
   const res = await invokeConnectUnary<
     Record<string, unknown>,
     { tasks?: BackgroundTaskSummary__Output[] }
-  >(endpoint, 'zephyr.core.v1.BackgroundService', 'ListBackgroundTasks', req ?? {});
+  >(endpoint, 'verdor.core.v1.BackgroundService', 'ListBackgroundTasks', req ?? {});
   return res.tasks ?? [];
 }
 
@@ -144,7 +144,7 @@ export async function writePtyInputViaConnect(
   data: string | Uint8Array,
 ): Promise<ControlBackgroundResponse__Output> {
   const encoded = typeof data === 'string' ? data : new TextDecoder().decode(data);
-  return invokeConnectUnary(endpoint, 'zephyr.core.v1.BackgroundService', 'ControlBackground', {
+  return invokeConnectUnary(endpoint, 'verdor.core.v1.BackgroundService', 'ControlBackground', {
     taskId,
     writeInput: { data: encoded },
   });
@@ -157,7 +157,7 @@ export async function resizePtyViaConnect(
   cols: number,
   rows: number,
 ): Promise<ControlBackgroundResponse__Output> {
-  return invokeConnectUnary(endpoint, 'zephyr.core.v1.BackgroundService', 'ControlBackground', {
+  return invokeConnectUnary(endpoint, 'verdor.core.v1.BackgroundService', 'ControlBackground', {
     taskId,
     resize: { cols, rows },
   });
@@ -170,7 +170,7 @@ export async function claimViewportViaConnect(
   cols: number,
   rows: number,
 ): Promise<ControlBackgroundResponse__Output> {
-  return invokeConnectUnary(endpoint, 'zephyr.core.v1.BackgroundService', 'ControlBackground', {
+  return invokeConnectUnary(endpoint, 'verdor.core.v1.BackgroundService', 'ControlBackground', {
     taskId,
     claimViewport: { cols, rows },
   });
@@ -182,7 +182,7 @@ export async function killBackgroundTaskViaConnect(
   taskId: string,
   force = false,
 ): Promise<ControlBackgroundResponse__Output> {
-  return invokeConnectUnary(endpoint, 'zephyr.core.v1.BackgroundService', 'ControlBackground', {
+  return invokeConnectUnary(endpoint, 'verdor.core.v1.BackgroundService', 'ControlBackground', {
     taskId,
     kill: { force },
   });
@@ -202,7 +202,7 @@ export async function completeMentionViaConnect(
   const res = await invokeConnectUnary<
     { workspaceRoot: string; query: string; limit: number },
     { candidates?: MentionCandidate__Output[] }
-  >(endpoint, 'zephyr.core.v1.WorkspaceService', 'CompleteMention', {
+  >(endpoint, 'verdor.core.v1.WorkspaceService', 'CompleteMention', {
     workspaceRoot,
     query,
     limit,
@@ -215,7 +215,7 @@ export async function getGitStatusViaConnect(
   endpoint: ConnectEndpointConfig,
   workspaceRoot: string,
 ): Promise<GetGitStatusResponse__Output> {
-  return invokeConnectUnary(endpoint, 'zephyr.core.v1.WorkspaceService', 'GetGitStatus', {
+  return invokeConnectUnary(endpoint, 'verdor.core.v1.WorkspaceService', 'GetGitStatus', {
     workspaceRoot,
   });
 }
@@ -228,7 +228,7 @@ export async function listWorktreesViaConnect(
   const res = await invokeConnectUnary<
     { workspaceRoot: string },
     { worktrees?: WorktreeInfo__Output[] }
-  >(endpoint, 'zephyr.core.v1.WorkspaceService', 'ListWorktrees', { workspaceRoot });
+  >(endpoint, 'verdor.core.v1.WorkspaceService', 'ListWorktrees', { workspaceRoot });
   return res.worktrees ?? [];
 }
 
@@ -240,7 +240,7 @@ export async function listSkillsViaConnect(
   const res = await invokeConnectUnary<
     { workspaceRoot: string },
     { skills?: SkillInfo__Output[] }
-  >(endpoint, 'zephyr.core.v1.WorkspaceService', 'ListSkills', { workspaceRoot });
+  >(endpoint, 'verdor.core.v1.WorkspaceService', 'ListSkills', { workspaceRoot });
   return res.skills ?? [];
 }
 
@@ -252,7 +252,7 @@ export async function listCommandsViaConnect(
   const res = await invokeConnectUnary<
     { sessionId: string },
     { commands?: SlashCommandInfo__Output[] }
-  >(endpoint, 'zephyr.core.v1.WorkspaceService', 'ListCommands', { sessionId });
+  >(endpoint, 'verdor.core.v1.WorkspaceService', 'ListCommands', { sessionId });
   return res.commands ?? [];
 }
 
@@ -260,19 +260,19 @@ export async function listCommandsViaConnect(
 export async function getConfigSummaryViaConnect(
   endpoint: ConnectEndpointConfig,
 ): Promise<GetConfigSummaryResponse__Output> {
-  return invokeConnectUnary(endpoint, 'zephyr.core.v1.ConfigService', 'GetConfigSummary', {});
+  return invokeConnectUnary(endpoint, 'verdor.core.v1.ConfigService', 'GetConfigSummary', {});
 }
 
 /** 获取远端节点身份与公钥指纹摘要。 @internal */
 export async function getIdentityViaConnect(
   endpoint: ConnectEndpointConfig,
 ): Promise<GetIdentityResponse__Output> {
-  return invokeConnectUnary(endpoint, 'zephyr.core.v1.ConfigService', 'GetIdentity', {});
+  return invokeConnectUnary(endpoint, 'verdor.core.v1.ConfigService', 'GetIdentity', {});
 }
 
 /** 获取远端节点诊断自检结果。 @internal */
 export async function getDiagnosticsViaConnect(
   endpoint: ConnectEndpointConfig,
 ): Promise<GetDiagnosticsResponse__Output> {
-  return invokeConnectUnary(endpoint, 'zephyr.core.v1.ConfigService', 'GetDiagnostics', {});
+  return invokeConnectUnary(endpoint, 'verdor.core.v1.ConfigService', 'GetDiagnostics', {});
 }

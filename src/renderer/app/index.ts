@@ -10,10 +10,10 @@
  * - 应用根组件与错误保护：
  *   - {@link App}：完整渲染进程根组件，内部固定按 `ErrorBoundary → TooltipProvider → Providers → RouterProvider` 装配；
  *   - {@link ErrorBoundary}（{@link ErrorBoundaryProps}）：捕获子树未处理异常，提供脱敏诊断报告复制与重置恢复能力；
- *   - {@link Providers}（{@link ProvidersProps}）：挂载偏好水合、`getZephyrClient()` 五条下行事件流桥接、
+ *   - {@link Providers}（{@link ProvidersProps}）：挂载偏好水合、`getVerdorClient()` 五条下行事件流桥接、
  *     零轮询桌宠心情联动以及离屏（`blur`/`focus`/`visibilitychange`）与系统媒体查询监听，卸载时幂等清理全部订阅。
  * - 集中式 Hash 路由树（`./routes`）：
- *   - {@link createZephyrRouter}、{@link router}、{@link DEFAULT_ROUTE_VIEWS}（{@link ZephyrRouteViews}）：
+ *   - {@link createVerdorRouter}、{@link router}、{@link DEFAULT_ROUTE_VIEWS}（{@link VerdorRouteViews}）：
  *     装配 `/`、`/connect`、`/nodes/$nodeId`（含 `/`、`sessions/$sessionId`、`workspace`、`settings`）与
  *     `/overlay/pet` 7 条设计路由及能力/断连守卫；
  *   - Search 参数校验器：{@link validateConnectSearch}、{@link validateNodeLayoutSearch}、
@@ -31,7 +31,7 @@ export { ErrorBoundary, type ErrorBoundaryProps } from './ErrorBoundary';
 export { Providers, type ProvidersProps } from './Providers';
 export {
   DEFAULT_ROUTE_VIEWS,
-  createZephyrRouter,
+  createVerdorRouter,
   router,
   validateConnectSearch,
   validateNodeLayoutSearch,
@@ -39,15 +39,15 @@ export {
   validateWorkspaceSearch,
   type ConnectRouteMode,
   type ConnectSearch,
-  type CreateZephyrRouterOptions,
+  type CreateVerdorRouterOptions,
   type NodeDrawerKind,
   type NodeLayoutSearch,
   type SettingsRouteSection,
   type SettingsSearch,
   type WorkspaceRouteTab,
   type WorkspaceSearch,
-  type ZephyrRouteViews,
-  type ZephyrRouter,
+  type VerdorRouteViews,
+  type VerdorRouter,
 } from './routes';
 export {
   StatusBar,

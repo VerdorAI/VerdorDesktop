@@ -7,7 +7,7 @@ import type {
 import { AsyncActionButton, EmptyState, KeyValueTable, type KeyValueRow } from '@/components/common';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
-import { getPlatformCapabilities, getZephyrClient } from '@/platform/runtime';
+import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useUiStore } from '@/stores/ui.store';
 
@@ -27,7 +27,7 @@ export interface DiagnosticsViewProps {
  * `[Renderer]` 节点运行状态、内核 Epoch、路径配置、健康巡检项与诊断包导出视图。
  *
  * @remarks
- * - 组件挂载后自动并发请求 `getZephyrClient().getDiagnostics()` 与 `getIdentity()`；
+ * - 组件挂载后自动并发请求 `getVerdorClient().getDiagnostics()` 与 `getIdentity()`；
  *   其中 `getIdentity()` 采用 `.catch(() => null)` 容错降级，保证即便对端节点未暴露身份接口
  *   也不影响核心健康检查结果呈现；
  * - 导出的诊断 JSON 仅收录运行态标识、连接握手摘要、UI 偏好与路径巡检信息，绝不包含任何
@@ -54,7 +54,7 @@ export const DiagnosticsView: React.FC<DiagnosticsViewProps> = ({ className }) =
     setLoading(true);
     setError(null);
     try {
-      const client = getZephyrClient();
+      const client = getVerdorClient();
       const [diag, ident] = await Promise.all([
         client.getDiagnostics(),
         client.getIdentity().catch(() => null),
@@ -250,7 +250,7 @@ export const DiagnosticsView: React.FC<DiagnosticsViewProps> = ({ className }) =
           compact
           bordered
           title="未获取到节点巡检结果"
-          description="连接至 ZephyrDaemon 后即可运行完整诊断巡检。"
+          description="连接至 VerdorDaemon 后即可运行完整诊断巡检。"
         />
       ) : null}
     </div>

@@ -16,7 +16,7 @@
  * - **受管 SSH 隧道**：{@link ManagedSshTunnel} 与 {@link dialSshTunnelTransport} 管理
  *   `ssh -N -L` 本地 UDS 转发与子进程退出回收；
  * - **远端中继占位**：{@link dialHubE2eeTransport}、{@link HubE2eeNotImplementedError} 与
- *   {@link HUB_E2EE_NOT_IMPLEMENTED} 预留后续 ZephyrHub 零知识 E2EE 中继边界。
+ *   {@link HUB_E2EE_NOT_IMPLEMENTED} 预留后续 VerdorHub 零知识 E2EE 中继边界。
  *
  * ## 资源与安全边界
  *

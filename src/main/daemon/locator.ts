@@ -60,27 +60,24 @@ export function readEndpointRecord(endpointFile: string): EndpointRecord | null 
 }
 
 /**
- * `[Main]` 按固定优先级定位本地 `zephyr` 守护进程可执行文件。
+ * `[Main]` 按固定优先级定位本地 `verdor` 守护进程可执行文件。
  *
  * @remarks
  * 查找优先级依次为：
- * 1. 环境变量 `VERDOR_DAEMON_BIN` 与 `ZEPHYR_DAEMON_BIN`；
+ * 1. 环境变量 `VERDOR_DAEMON_BIN`；
  * 2. 调用方显式传入的 `extraCandidates`；
- * 3. 基于当前工作目录与源码/打包目录相对定位的同级仓库 `VerdorDaemon/bin` 或 `ZephyrDaemon/bin`；
- * 4. 系统 `PATH` 环境变量目录（在 `win32` 下自动匹配 `zephyr.exe`，其余平台校验 `X_OK` 执行权限）。
+ * 3. 基于当前工作目录与源码/打包目录相对定位的同级仓库 `VerdorDaemon/bin`；
+ * 4. 系统 `PATH` 环境变量目录（在 `win32` 下自动匹配 `verdor.exe`，其余平台校验 `X_OK` 执行权限）。
  *
  * @param extraCandidates - 可选额外候选可执行文件路径列表，默认空数组
  * @returns 首个校验为可执行常规文件的绝对路径；全部未命中时返回 `null`
  */
-export function findZephyrDaemonBinary(extraCandidates: string[] = []): string | null {
-  const binName = process.platform === 'win32' ? 'zephyr.exe' : 'zephyr';
+export function findVerdorDaemonBinary(extraCandidates: string[] = []): string | null {
+  const binName = process.platform === 'win32' ? 'verdor.exe' : 'verdor';
   const candidates: string[] = [];
 
   if (process.env.VERDOR_DAEMON_BIN?.trim()) {
     candidates.push(path.resolve(process.env.VERDOR_DAEMON_BIN.trim()));
-  }
-  if (process.env.ZEPHYR_DAEMON_BIN?.trim()) {
-    candidates.push(path.resolve(process.env.ZEPHYR_DAEMON_BIN.trim()));
   }
 
   for (const extra of extraCandidates) {
@@ -99,8 +96,6 @@ export function findZephyrDaemonBinary(extraCandidates: string[] = []): string |
   for (const base of baseDirs) {
     candidates.push(path.resolve(base, '../VerdorDaemon/bin', binName));
     candidates.push(path.resolve(base, 'VerdorDaemon/bin', binName));
-    candidates.push(path.resolve(base, '../ZephyrDaemon/bin', binName));
-    candidates.push(path.resolve(base, 'ZephyrDaemon/bin', binName));
   }
 
   // 遍历系统 PATH 环境变量中的可执行目录
@@ -125,15 +120,15 @@ export function findZephyrDaemonBinary(extraCandidates: string[] = []): string |
 }
 
 /**
- * `[Main]` 解析包含 `zephyr/core/v1/*.proto` 定义的 `proto/` 根目录。
+ * `[Main]` 解析包含 `verdor/core/v1/*.proto` 定义的 `proto/` 根目录。
  *
  * @remarks
  * 依次检查显式入参目录、各级向上相对路径、`process.cwd()/proto` 以及打包应用资源目录
- * `process.resourcesPath/proto`，并以 `zephyr/core/v1/node.proto` 是否存在作为命中判据。
+ * `process.resourcesPath/proto`，并以 `verdor/core/v1/node.proto` 是否存在作为命中判据。
  *
  * @param explicitDir - 可选显式指定的 `proto/` 根目录
- * @returns 首个包含有效 `zephyr/core/v1/node.proto` 的目录绝对路径
- * @throws `Error` 当全部候选路径均未找到 `zephyr/core/v1/node.proto` 时抛出
+ * @returns 首个包含有效 `verdor/core/v1/node.proto` 的目录绝对路径
+ * @throws `Error` 当全部候选路径均未找到 `verdor/core/v1/node.proto` 时抛出
  */
 export function resolveProtoRootDir(explicitDir?: string): string {
   const candidates: string[] = [];
@@ -156,12 +151,12 @@ export function resolveProtoRootDir(explicitDir?: string): string {
       continue;
     }
     seen.add(candidate);
-    if (fs.existsSync(path.join(candidate, 'zephyr/core/v1/node.proto'))) {
+    if (fs.existsSync(path.join(candidate, 'verdor/core/v1/node.proto'))) {
       return candidate;
     }
   }
   throw new Error(
-    `Unable to locate zephyr.core.v1 proto directory (checked: ${candidates.join(', ')})`,
+    `Unable to locate verdor.core.v1 proto directory (checked: ${candidates.join(', ')})`,
   );
 }
 

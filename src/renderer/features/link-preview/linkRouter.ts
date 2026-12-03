@@ -178,7 +178,6 @@ const KNOWN_NON_FILE_SCHEMES = new Set([
   'sftp',
   'ssh',
   'verdor',
-  'zephyr',
   'streamdown',
 ]);
 
@@ -317,7 +316,7 @@ export function parseLocalFileHref(href: string): FileLinkTarget | null {
  *
  * @remarks
  * 支持识别以下两类内置目标：
- * - 内部协议实体：`verdor://session/{id}`、`verdor://artifact/{id}`、`zephyr://session/{id}`、`zephyr://artifact/{id}`；
+ * - 内部协议实体：`verdor://session/{id}`、`verdor://artifact/{id}`；
  * - GitHub 仓库 PR / Issue：`https://github.com/{owner}/{repo}/pull/{num}` 或 `/issues/{num}`（拒绝携带 userinfo 或非默认端口的 URL）。
  *
  * @param href - 原始链接字符串
@@ -327,8 +326,8 @@ export function matchBuiltinEntityHref(href: string): BuiltinLinkTarget | null {
   const trimmed = href.trim();
   if (!trimmed) return null;
 
-  // 1. 匹配内部 verdor:// 或 zephyr:// 会话与制品协议链接
-  const internalMatch = trimmed.match(/^(?:verdor|zephyr):\/\/(session|artifact)\/([^/?#]+)/i);
+  // 1. 匹配内部 verdor:// 会话与制品协议链接
+  const internalMatch = trimmed.match(/^verdor:\/\/(session|artifact)\/([^/?#]+)/i);
   if (internalMatch) {
     const entityKind = internalMatch[1].toLowerCase() as 'session' | 'artifact';
     const entityId = safeDecodeUriComponent(internalMatch[2]);
@@ -441,7 +440,7 @@ export function classifyLinkTarget(
     };
   }
 
-  // 路由 3：内置 GitHub PR/Issue 或应用内部 Verdor/Zephyr 会话与制品链接
+  // 路由 3：内置 GitHub PR/Issue 或应用内部 Verdor 会话与制品链接
   const builtinMatch = matchBuiltinEntityHref(trimmed);
   if (builtinMatch) {
     return {

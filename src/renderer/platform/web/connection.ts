@@ -37,7 +37,7 @@ export interface EstablishWebConnectionContext {
   readonly clientId: string;
   /** 可选自定义 `fetch` 实现。 */
   readonly fetchImpl?: typeof globalThis.fetch;
-  /** 可选 ZephyrHub 零知识中继连接扩展钩子。 */
+  /** 可选 VerdorHub 零知识中继连接扩展钩子。 */
   readonly hubZkRelayConnector?: (
     config: HubZkRelayRemoteConfig,
   ) => Promise<HandshakeResponse__Output>;
@@ -106,14 +106,14 @@ export async function establishWebConnection(
       ...ctx.getConnectionState(),
       status: 'connecting',
       mode: 'remote',
-      transportLabel: 'ZephyrHub ZK Relay',
+      transportLabel: 'VerdorHub ZK Relay',
       endpointAddress: `${remote.hubUrl}#${remote.nodeId}`,
       error: null,
     });
 
     if (!ctx.hubZkRelayConnector) {
       const message =
-        'ZephyrHub 零知识中继（WSS + Noise NK + yamux）尚未启用，请待 Hub 中继服务就绪或改用 Connect HTTPS 直连';
+        'VerdorHub 零知识中继（WSS + Noise NK + yamux）尚未启用，请待 Hub 中继服务就绪或改用 Connect HTTPS 直连';
       ctx.emitConnectionState({
         ...ctx.getConnectionState(),
         status: 'error',
@@ -127,7 +127,7 @@ export async function establishWebConnection(
       const connected: ConnectionState = {
         status: 'connected',
         mode: 'remote',
-        transportLabel: 'ZephyrHub ZK Relay',
+        transportLabel: 'VerdorHub ZK Relay',
         endpointAddress: `${remote.hubUrl}#${remote.nodeId}`,
         clientId: ctx.clientId,
         handshake,
@@ -180,9 +180,9 @@ export async function establishWebConnection(
     const handshake = await invokeConnectUnary<
       { clientId: string; clientName: string; protocolVersion: number },
       HandshakeResponse__Output
-    >(endpoint, 'zephyr.core.v1.NodeService', 'Handshake', {
+    >(endpoint, 'verdor.core.v1.NodeService', 'Handshake', {
       clientId: ctx.clientId,
-      clientName: 'ZephyrWeb',
+      clientName: 'VerdorWeb',
       protocolVersion: 1,
     });
 
@@ -191,7 +191,7 @@ export async function establishWebConnection(
       const res = await invokeConnectUnary<
         { forceProbe: boolean },
         { harnesses?: HarnessInfo__Output[] }
-      >(endpoint, 'zephyr.core.v1.NodeService', 'ListHarnesses', { forceProbe: false });
+      >(endpoint, 'verdor.core.v1.NodeService', 'ListHarnesses', { forceProbe: false });
       harnesses = res.harnesses ?? [];
     } catch {
       harnesses = [];

@@ -9,12 +9,12 @@
  * ## 核心导出分组
  *
  * - IPC 通道映射：{@link IPC_INVOKE}（请求-响应）、{@link IPC_EVENTS}（主进程单向广播）；
- * - 桌面总桥接与客户端契约：{@link ZephyrDesktopApi}、{@link PluginPreviewBridge}、{@link ZephyrClient}；
+ * - 桌面总桥接与客户端契约：{@link VerdorDesktopApi}、{@link PluginPreviewBridge}、{@link VerdorClient}；
  * - 分域抽象接口：{@link ConnectionDesktopApi}、{@link SessionDesktopApi}、{@link BackgroundDesktopApi}、{@link WorkspaceDesktopApi}、{@link ConfigDesktopApi}、{@link DesktopEventSubscriptions}。
  *
  * ## 安全与边界约定
  *
- * - Preload 层仅允许依据 {@link ZephyrDesktopApi} 白名单暴露方法，严禁透传裸 `ipcRenderer`；
+ * - Preload 层仅允许依据 {@link VerdorDesktopApi} 白名单暴露方法，严禁透传裸 `ipcRenderer`；
  * - 渲染层订阅方法均返回幂等清理函数 `() => void`，需在组件卸载或 `useEffect` 清理阶段释放。
  *
  * @packageDocumentation
@@ -29,6 +29,6 @@ export type {
   PluginPreviewBridge,
   SessionDesktopApi,
   WorkspaceDesktopApi,
-  ZephyrClient,
-  ZephyrDesktopApi,
+  VerdorClient,
+  VerdorDesktopApi,
 } from './desktop-api';

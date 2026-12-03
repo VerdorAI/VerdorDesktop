@@ -3,7 +3,7 @@
  */
 
 import type { StateCreator } from 'zustand';
-import { getZephyrClient } from '@/platform/runtime';
+import { getVerdorClient } from '@/platform/runtime';
 import {
   RIGHT_BASE_WIDTH_MAX,
   RIGHT_MIN_WIDTH,
@@ -75,7 +75,7 @@ export const createRightPanesSlice: StateCreator<
             { ...prev.panes[1], sheetOpen: false },
           ],
     }));
-    void getZephyrClient()
+    void getVerdorClient()
       .updatePreferences({ rightOpen, inspectorOpen: rightOpen })
       .catch(() => {});
   },
@@ -87,7 +87,7 @@ export const createRightPanesSlice: StateCreator<
   setRightBaseWidth: (width) => {
     const rightBaseWidth = clamp(width, RIGHT_MIN_WIDTH, RIGHT_BASE_WIDTH_MAX);
     set({ rightBaseWidth, inspectorWidth: rightBaseWidth });
-    void getZephyrClient()
+    void getVerdorClient()
       .updatePreferences({ rightBaseWidth, inspectorWidth: rightBaseWidth })
       .catch(() => {});
   },
@@ -100,7 +100,7 @@ export const createRightPanesSlice: StateCreator<
         { ...prev.panes[1], sheetOpen: false },
       ],
     }));
-    void getZephyrClient()
+    void getVerdorClient()
       .updatePreferences({ rightSplit })
       .catch(() => {});
   },
@@ -112,7 +112,7 @@ export const createRightPanesSlice: StateCreator<
   setSplitRatio: (ratio) => {
     const splitRatio = clampRatio(ratio, SPLIT_RATIO_MIN, SPLIT_RATIO_MAX);
     set({ splitRatio });
-    void getZephyrClient()
+    void getVerdorClient()
       .updatePreferences({ splitRatio })
       .catch(() => {});
   },
@@ -140,7 +140,7 @@ export const createRightPanesSlice: StateCreator<
       inspectorOpen: true,
       panes: nextPanes,
     });
-    void getZephyrClient()
+    void getVerdorClient()
       .updatePreferences({
         rightOpen: true,
         inspectorOpen: true,
@@ -178,7 +178,7 @@ export const createRightPanesSlice: StateCreator<
       paneIdx === 0 ? [nextPane, prev.panes[1]] : [prev.panes[0], nextPane];
 
     set({ panes: nextPanes });
-    void getZephyrClient()
+    void getVerdorClient()
       .updatePreferences({ rightPanes: toPersistedRightPanes(nextPanes) })
       .catch(() => {});
   },
@@ -410,7 +410,7 @@ export const createRightPanesSlice: StateCreator<
     const nextPanes: [RightPaneState, RightPaneState] =
       paneIdx === 0 ? [nextPane, prev.panes[1]] : [prev.panes[0], nextPane];
     set({ panes: nextPanes });
-    void getZephyrClient()
+    void getVerdorClient()
       .updatePreferences({ rightPanes: toPersistedRightPanes(nextPanes) })
       .catch(() => {});
   },

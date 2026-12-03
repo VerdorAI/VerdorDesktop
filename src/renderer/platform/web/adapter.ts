@@ -1,5 +1,5 @@
 /**
- * `[Renderer]` 纯浏览器静态 Web 运行时的 `ZephyrClient` 适配器实现模块。
+ * `[Renderer]` 纯浏览器静态 Web 运行时的 `VerdorClient` 适配器实现模块。
  *
  * @remarks
  * 本模块提供 {@link WebConnectAdapter}、{@link WebAdapterOptions} 与工厂函数 {@link createWebAdapter}，
@@ -8,7 +8,7 @@
  */
 
 import type { Transport } from '@connectrpc/connect';
-import type { ZephyrClient } from '@shared/contracts/desktop-api';
+import type { VerdorClient } from '@shared/contracts/desktop-api';
 import type {
   BackgroundTaskSummary__Output,
   ConnectionConfig,
@@ -87,7 +87,7 @@ export interface WebAdapterOptions {
 }
 
 /**
- * `[Renderer]` 脱离 `window.zephyr` 独立运行于纯静态浏览器环境的 {@link ZephyrClient} 实现。
+ * `[Renderer]` 脱离 `window.verdor` 独立运行于纯静态浏览器环境的 {@link VerdorClient} 实现。
  *
  * @remarks
  * - **桌面独占能力诚实拒绝**：`probeLocalDaemon`、`selectDirectory` 与
@@ -98,7 +98,7 @@ export interface WebAdapterOptions {
  *   审批与回合结束帧则零延迟同步直通；
  * - **资源释放**：组件或宿主会话销毁时应调用 {@link WebConnectAdapter.dispose} 中止流并释放定时器。
  */
-export class WebConnectAdapter implements ZephyrClient {
+export class WebConnectAdapter implements VerdorClient {
   private readonly fetchImpl?: typeof globalThis.fetch;
   private readonly hubZkRelayConnector?: WebAdapterOptions['hubZkRelayConnector'];
   private readonly streamHub: WebStreamHub;
@@ -159,7 +159,7 @@ export class WebConnectAdapter implements ZephyrClient {
   async probeLocalDaemon(): Promise<LocalDaemonProbeResult> {
     throw new UnsupportedInWebRuntimeError(
       'probeLocalDaemon',
-      '纯浏览器环境无法探测本机 Unix Domain Socket 或读取 ~/.zephyr/endpoint.json',
+      '纯浏览器环境无法探测本机 Unix Domain Socket 或读取 ~/.verdor/endpoint.json',
     );
   }
 

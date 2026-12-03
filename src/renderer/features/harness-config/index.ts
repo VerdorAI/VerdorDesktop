@@ -5,7 +5,7 @@
  * 本模块运行于浏览器/渲染进程，承载应用的集中设置面板及引擎/节点可观测性视图。
  * 依赖 `useUiStore`（主题、动效档位、模拟运行态）、`usePetStore`（幽篁灵停靠/浮窗切换）、
  * `useConnectionStore`（读取当前节点探测到的 Harness 列表与连接握手信息）以及统一运行时能力
- * 入口 `getZephyrClient` / `getPlatformCapabilities`。
+ * 入口 `getVerdorClient` / `getPlatformCapabilities`。
  *
  * ## 核心导出分组
  *
@@ -18,7 +18,7 @@
  * ## 安全红线与平台边界
  *
  * - {@link ModelSummaryView} 与 {@link DiagnosticsView} 严格遵守客户端只读脱敏原则，不提供任何
- *   明文 API Key 输入、展示或本地存储，模型凭据统一由宿主机 `zephyr config` 管理；
+ *   明文 API Key 输入、展示或本地存储，模型凭据统一由宿主机 `verdor config` 管理；
  * - {@link SettingsPage} 在纯静态 Web 环境下自动禁用桌面端专属的「独立浮窗」选项并依赖
  *   TanStack Router 上下文提供路由导航与 URL 查询参数同步。
  *

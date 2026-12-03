@@ -1,5 +1,5 @@
 /**
- * `[Shared]` ZephyrDesktop 全领域共享数据类型、DTO 与协议归一化入口。
+ * `[Shared]` VerdorDesktop 全领域共享数据类型、DTO 与协议归一化入口。
  *
  * @remarks
  * 本目录运行于 `[Shared]` 共享层，仅允许重导出纯 TypeScript 类型与纯数据归一化函数，

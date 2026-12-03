@@ -7,7 +7,7 @@ import { formatGrpcError, type GrpcClientPool } from '../client-pool';
 import type { RpcStreamHub } from '../stream-hub';
 
 /**
- * `[Main]` `zephyr.core.v1.BackgroundService` 主进程 RPC 包装器。
+ * `[Main]` `verdor.core.v1.BackgroundService` 主进程 RPC 包装器。
  *
  * @remarks
  * 负责创建交互式用户终端、查询后台任务列表以及向运行中的 PTY 进程发送输入、尺寸变更、

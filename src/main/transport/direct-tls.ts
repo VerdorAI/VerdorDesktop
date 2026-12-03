@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import net from 'node:net';
 import tls from 'node:tls';
 import * as grpc from '@grpc/grpc-js';
-import { ZEPHYR_METADATA_KEYS } from '../../shared/proto-types';
+import { VERDOR_METADATA_KEYS } from '../../shared/proto-types';
 import type { DirectTcpRemoteConfig } from '../../shared/types';
 import {
   createBaseChannelOptions,
@@ -249,7 +249,7 @@ export async function dialDirectTlsTransport(
   const callCreds = grpc.credentials.createFromMetadataGenerator((_params, callback) => {
     const md = new grpc.Metadata();
     if (trimmedToken) {
-      md.set(ZEPHYR_METADATA_KEYS.authorization, `Bearer ${trimmedToken}`);
+      md.set(VERDOR_METADATA_KEYS.authorization, `Bearer ${trimmedToken}`);
     }
     callback(null, md);
   });

@@ -54,7 +54,7 @@ const DrawerOverlay = React.forwardRef<
   <DialogPrimitive.Overlay
     ref={ref}
     data-slot="drawer-overlay"
-    className={cn('zephyr-overlay fixed inset-0 z-50 bg-black/35', className)}
+    className={cn('verdor-overlay fixed inset-0 z-50 bg-black/35', className)}
     {...props}
   />
 ));
@@ -92,11 +92,11 @@ export interface DrawerContentProps
 // 三个停靠方向对应的悬浮边距、尺寸限制与滑入动效类名。
 const sidePositionClass: Record<DrawerSide, string> = {
   right:
-    'zephyr-drawer-right inset-y-2.5 right-2.5 h-[calc(100%-20px)] w-[min(460px,calc(100vw-20px))] rounded-2xl border border-border',  // 右侧详情抽屉
+    'verdor-drawer-right inset-y-2.5 right-2.5 h-[calc(100%-20px)] w-[min(460px,calc(100vw-20px))] rounded-2xl border border-border',  // 右侧详情抽屉
   left:
-    'zephyr-drawer-left inset-y-2.5 left-2.5 h-[calc(100%-20px)] w-[min(280px,calc(100vw-20px))] rounded-2xl border border-border',    // 左侧导航抽屉
+    'verdor-drawer-left inset-y-2.5 left-2.5 h-[calc(100%-20px)] w-[min(280px,calc(100vw-20px))] rounded-2xl border border-border',    // 左侧导航抽屉
   bottom:
-    'zephyr-drawer-bottom inset-x-2.5 bottom-2.5 max-h-[82vh] w-[calc(100%-20px)] rounded-2xl border border-border',                   // 底部自适应抽屉
+    'verdor-drawer-bottom inset-x-2.5 bottom-2.5 max-h-[82vh] w-[calc(100%-20px)] rounded-2xl border border-border',                   // 底部自适应抽屉
 };
 
 // ==============================

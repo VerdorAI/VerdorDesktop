@@ -4,12 +4,12 @@
  * @remarks
  * 本模块运行于 `[Renderer]` 渲染进程，自动探测当前宿主环境（Electron 桌面窗口或纯浏览器
  * 静态 Web SPA）并分发至对应的 {@link ElectronIpcAdapter} 或 {@link WebConnectAdapter} 实现。
- * 上层 Store、Hook 与业务 Feature 严禁直接访问 `window.zephyr` 原始全局对象，必须统一通过
- * 本入口暴露的 {@link getZephyrClient} 与 {@link getPlatformCapabilities} 获取宿主能力。
+ * 上层 Store、Hook 与业务 Feature 严禁直接访问 `window.verdor` 原始全局对象，必须统一通过
+ * 本入口暴露的 {@link getVerdorClient} 与 {@link getPlatformCapabilities} 获取宿主能力。
  *
  * ## 核心导出分组
  *
- * - **运行时探测与客户端单例**：{@link detectRuntime}、{@link getZephyrClient}、
+ * - **运行时探测与客户端单例**：{@link detectRuntime}、{@link getVerdorClient}、
  *   {@link getPlatformCapabilities}、{@link setSimulatedRuntimeOverride}、
  *   {@link getSimulatedRuntimeOverride}；
  * - **能力矩阵与 Web 诚实拒绝错误**：{@link createPlatformCapabilities}、{@link supportsTransport}、
@@ -18,7 +18,7 @@
  *   {@link SupportedTransport}、{@link PlatformErrorCode}；
  * - **适配器实现与工厂**：{@link ElectronIpcAdapter}、{@link createElectronAdapter}、
  *   {@link WebConnectAdapter}、{@link createWebAdapter}、{@link WebAdapterOptions}；
- * - **测试隔离辅助**：{@link setZephyrClientForTests}、{@link resetZephyrClientForTests}。
+ * - **测试隔离辅助**：{@link setVerdorClientForTests}、{@link resetVerdorClientForTests}。
  *
  * ## Web 降级语义与资源清理契约
  *
@@ -31,11 +31,11 @@
  *
  * @example
  * ```ts
- * import { detectRuntime, getPlatformCapabilities, getZephyrClient } from '@/platform';
+ * import { detectRuntime, getPlatformCapabilities, getVerdorClient } from '@/platform';
  *
  * const runtime = detectRuntime();
  * const caps = getPlatformCapabilities(runtime);
- * const client = getZephyrClient();
+ * const client = getVerdorClient();
  * const unsub = client.onConnectionState((state) => {
  *   console.info(runtime, caps.canFloatPetWindow, state.status);
  * });
@@ -62,8 +62,8 @@ export {
   detectRuntime,
   getPlatformCapabilities,
   getSimulatedRuntimeOverride,
-  getZephyrClient,
-  resetZephyrClientForTests,
+  getVerdorClient,
+  resetVerdorClientForTests,
   setSimulatedRuntimeOverride,
-  setZephyrClientForTests,
+  setVerdorClientForTests,
 } from './runtime';

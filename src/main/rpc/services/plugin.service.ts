@@ -48,7 +48,7 @@ function buildUnimplementedResult(): PreviewLinkResult {
 // ==============================
 
 /**
- * `[Main]` `zephyr.core.v1.PluginService` 主进程 RPC 包装器。
+ * `[Main]` `verdor.core.v1.PluginService` 主进程 RPC 包装器。
  *
  * @remarks
  * - **兼容降级缓存**：针对 {@link previewLink} 按 `${nodeId}::${endpointAddress}` 缓存 gRPC
@@ -128,7 +128,7 @@ export class PluginRpcService {
         ok: false,
         source: 'unspecified',
         card: null,
-        failureReason: 'Not connected to ZephyrDaemon',
+        failureReason: 'Not connected to VerdorDaemon',
       });
     }
 
@@ -220,7 +220,7 @@ export class PluginRpcService {
   public setPluginTrust(req: SetPluginTrustInput, nodeId?: string): Promise<PluginInfoDto> {
     const conn = this.pool.get(nodeId);
     if (!conn) {
-      return Promise.reject(new Error('Not connected to ZephyrDaemon'));
+      return Promise.reject(new Error('Not connected to VerdorDaemon'));
     }
     return new Promise((resolve, reject) => {
       conn.plugin.setPluginTrust(
@@ -256,7 +256,7 @@ export class PluginRpcService {
   public readPluginAsset(req: ReadPluginAssetInput, nodeId?: string): Promise<ReadPluginAssetResult> {
     const conn = this.pool.get(nodeId);
     if (!conn) {
-      return Promise.reject(new Error('Not connected to ZephyrDaemon'));
+      return Promise.reject(new Error('Not connected to VerdorDaemon'));
     }
     return new Promise((resolve, reject) => {
       conn.plugin.readPluginAsset(
@@ -302,7 +302,7 @@ export class PluginRpcService {
   public getPluginView(req: GetPluginViewInput, nodeId?: string): Promise<GetPluginViewResult> {
     const conn = this.pool.get(nodeId);
     if (!conn) {
-      return Promise.reject(new Error('Not connected to ZephyrDaemon'));
+      return Promise.reject(new Error('Not connected to VerdorDaemon'));
     }
     return new Promise((resolve, reject) => {
       conn.plugin.getPluginView(
@@ -349,7 +349,7 @@ export class PluginRpcService {
   ): Promise<InvokePluginActionResult> {
     const conn = this.pool.get(nodeId);
     if (!conn) {
-      return Promise.reject(new Error('Not connected to ZephyrDaemon'));
+      return Promise.reject(new Error('Not connected to VerdorDaemon'));
     }
     return new Promise((resolve, reject) => {
       conn.plugin.invokePluginAction(

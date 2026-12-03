@@ -1,20 +1,20 @@
 import type * as grpc from '@grpc/grpc-js';
 import type { EnumTypeDefinition, MessageTypeDefinition } from '@grpc/proto-loader';
 
-import type { ConfigServiceClient as _zephyr_core_v1_ConfigServiceClient, ConfigServiceDefinition as _zephyr_core_v1_ConfigServiceDefinition } from './zephyr/core/v1/ConfigService';
+import type { ConfigServiceClient as _verdor_core_v1_ConfigServiceClient, ConfigServiceDefinition as _verdor_core_v1_ConfigServiceDefinition } from './verdor/core/v1/ConfigService';
 
 type SubtypeConstructor<Constructor extends new (...args: any) => any, Subtype> = {
   new(...args: ConstructorParameters<Constructor>): Subtype;
 };
 
 export interface ProtoGrpcType {
-  zephyr: {
+  verdor: {
     core: {
       v1: {
         ApiKeyAuthInput: MessageTypeDefinition
         ApprovalDecisionKind: EnumTypeDefinition
         CommandAckStatus: EnumTypeDefinition
-        ConfigService: SubtypeConstructor<typeof grpc.Client, _zephyr_core_v1_ConfigServiceClient> & { service: _zephyr_core_v1_ConfigServiceDefinition }
+        ConfigService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_ConfigServiceClient> & { service: _verdor_core_v1_ConfigServiceDefinition }
         DeleteProviderAuthRequest: MessageTypeDefinition
         DeleteProviderAuthResponse: MessageTypeDefinition
         DiagnosticCheck: MessageTypeDefinition

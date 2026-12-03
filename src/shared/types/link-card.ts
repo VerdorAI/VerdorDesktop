@@ -2,18 +2,18 @@
  * `[Shared]` 统一链接预览卡片（`design/0015`）领域模型、限制常量与协议归一化工具。
  *
  * @remarks
- * 本模块运行于 `[Shared]` 共享层，负责将 `zephyr.core.v1.PluginService` 返回的 Proto
+ * 本模块运行于 `[Shared]` 共享层，负责将 `verdor.core.v1.PluginService` 返回的 Proto
  * 消息收敛为渲染端严格裁剪、防恶意图片 URI 的纯数据 DTO。
  */
 
-import type { LinkCard__Output } from '../gen/zephyr/core/v1/LinkCard';
-import type { LinkCardBadge__Output } from '../gen/zephyr/core/v1/LinkCardBadge';
-import type { LinkCardField__Output } from '../gen/zephyr/core/v1/LinkCardField';
-import type { LinkCardTemplate__Output } from '../gen/zephyr/core/v1/LinkCardTemplate';
-import type { LinkCardTone__Output } from '../gen/zephyr/core/v1/LinkCardTone';
-import type { PreviewLinkRequest } from '../gen/zephyr/core/v1/PreviewLinkRequest';
-import type { PreviewLinkResponse__Output } from '../gen/zephyr/core/v1/PreviewLinkResponse';
-import type { PreviewLinkSource__Output } from '../gen/zephyr/core/v1/PreviewLinkSource';
+import type { LinkCard__Output } from '../gen/verdor/core/v1/LinkCard';
+import type { LinkCardBadge__Output } from '../gen/verdor/core/v1/LinkCardBadge';
+import type { LinkCardField__Output } from '../gen/verdor/core/v1/LinkCardField';
+import type { LinkCardTemplate__Output } from '../gen/verdor/core/v1/LinkCardTemplate';
+import type { LinkCardTone__Output } from '../gen/verdor/core/v1/LinkCardTone';
+import type { PreviewLinkRequest } from '../gen/verdor/core/v1/PreviewLinkRequest';
+import type { PreviewLinkResponse__Output } from '../gen/verdor/core/v1/PreviewLinkResponse';
+import type { PreviewLinkSource__Output } from '../gen/verdor/core/v1/PreviewLinkSource';
 
 // ==============================
 // Proto 链接卡片类型重导出

@@ -13,14 +13,14 @@ import { useConnectionStore } from '@/stores/connection.store';
  * {@link HubAccountCard} 组件的输入属性。
  */
 export interface HubAccountCardProps {
-  /** 通过 ZephyrHub 端到端加密隧道建立连接并握手成功后的回调，参数为活跃节点 ID。 */
+  /** 通过 VerdorHub 端到端加密隧道建立连接并握手成功后的回调，参数为活跃节点 ID。 */
   onConnected?: (nodeId: string) => void;
   /** 附加到最外层卡片容器的样式类名。 */
   className?: string;
 }
 
 /**
- * `[Renderer]` ZephyrHub 零知识中继（Noise NK + yamux E2EE）节点接入卡片。
+ * `[Renderer]` VerdorHub 零知识中继（Noise NK + yamux E2EE）节点接入卡片。
  *
  * @remarks
  * 本接入方式在 Electron 桌面端与纯静态 Web 运行态下均可用。中继服务端仅承担节点目录与
@@ -32,7 +32,7 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({ onConnected, cla
   const connect = useConnectionStore((s) => s.connect);
 
   const [expanded, setExpanded] = React.useState(false);
-  const [hubUrl, setHubUrl] = React.useState('wss://hub.zephyr.local');
+  const [hubUrl, setHubUrl] = React.useState('wss://hub.verdor.local');
   const [nodeId, setNodeId] = React.useState('');
   const [relayToken, setRelayToken] = React.useState('');
   const [daemonStaticPubKey, setDaemonStaticPubKey] = React.useState('');
@@ -48,7 +48,7 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({ onConnected, cla
     const trimmedHub = hubUrl.trim();
     const trimmedNode = nodeId.trim();
     if (!trimmedHub) {
-      setError('请填写 ZephyrHub WSS 地址');
+      setError('请填写 VerdorHub WSS 地址');
       return;
     }
     if (!trimmedNode) {
@@ -92,7 +92,7 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({ onConnected, cla
           <div className="flex items-center gap-2">
             <StatusIndicator status={isHubConnected ? 'connected' : 'idle'} />
             <span className="text-[14px] font-medium text-foreground">
-              ZephyrHub 零知识中继（E2EE）
+              VerdorHub 零知识中继（E2EE）
             </span>
           </div>
           <div className="font-mono text-[12px] text-muted-foreground">

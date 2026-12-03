@@ -226,7 +226,7 @@ export function RemoteNodeForms({
               type="text"
               value={values.remoteSocketPath}
               onChange={(e) => onFieldChange('remoteSocketPath', e.target.value)}
-              placeholder="/home/dev/.zephyr/daemon/d-8f41c.sock"
+              placeholder="/home/dev/.verdor/daemon/d-8f41c.sock"
               className={cn(REMOTE_INPUT_CLASS, 'font-mono text-[12px]')}
             />
           </div>

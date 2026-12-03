@@ -3,7 +3,7 @@ import { RefreshCw, ShieldCheck } from 'lucide-react';
 import type { GetConfigSummaryResponse__Output } from '@shared/types/index';
 import { AsyncActionButton, EmptyState, KeyValueTable, type KeyValueRow } from '@/components/common';
 import { cn } from '@/lib/utils';
-import { getZephyrClient } from '@/platform/runtime';
+import { getVerdorClient } from '@/platform/runtime';
 
 // ==============================
 // 导出属性契约与脱敏模型摘要视图
@@ -24,7 +24,7 @@ export interface ModelSummaryViewProps {
  * ## 安全红线契约
  *
  * 本视图严格禁止在桌面端或纯静态 Web 端提供任何明文 API Key 输入框、明文展示或本地持久化存储；
- * 所有凭据均由宿主机侧 `zephyr config` 与远端 Daemon 本地保管，前端仅呈现脱敏后的 `authConfigured`
+ * 所有凭据均由宿主机侧 `verdor config` 与远端 Daemon 本地保管，前端仅呈现脱敏后的 `authConfigured`
  * 布尔状态与 `authType` 类别提示。挂载后自动发起摘要拉取，拉取异常时在顶部呈现错误横幅而不崩溃。
  */
 export const ModelSummaryView: React.FC<ModelSummaryViewProps> = ({ className }) => {
@@ -36,7 +36,7 @@ export const ModelSummaryView: React.FC<ModelSummaryViewProps> = ({ className })
     setLoading(true);
     setError(null);
     try {
-      const data = await getZephyrClient().getConfigSummary();
+      const data = await getVerdorClient().getConfigSummary();
       setSummary(data);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -76,7 +76,7 @@ export const ModelSummaryView: React.FC<ModelSummaryViewProps> = ({ className })
       },
       {
         key: 'hub-relay',
-        label: 'ZephyrHub 中继',
+        label: 'VerdorHub 中继',
         value: summary.hubEndpoint
           ? `${summary.hubEndpoint}（凭据${summary.hubAuthConfigured ? '已配置' : '未配置'}）`
           : '未绑定',
@@ -96,7 +96,7 @@ export const ModelSummaryView: React.FC<ModelSummaryViewProps> = ({ className })
         <div>
           <h3 className="text-[14px] font-medium text-foreground">脱敏模型与 Provider 摘要</h3>
           <p className="text-[12.5px] text-muted-foreground">
-            模型密钥仅由远端 ZephyrDaemon 本地保管，客户端仅做只读脱敏展示。
+            模型密钥仅由远端 VerdorDaemon 本地保管，客户端仅做只读脱敏展示。
           </p>
         </div>
         <AsyncActionButton
@@ -115,7 +115,7 @@ export const ModelSummaryView: React.FC<ModelSummaryViewProps> = ({ className })
         <ShieldCheck className="mt-0.5 size-4 shrink-0 text-primary" strokeWidth={1.75} />
         <span>
           安全红线：桌面端与纯静态 Web 端不提供明文 API Key 输入与落盘存储，请在宿主机通过{' '}
-          <span className="font-mono text-foreground">zephyr config</span> 管理模型凭据。
+          <span className="font-mono text-foreground">verdor config</span> 管理模型凭据。
         </span>
       </div>
 
@@ -197,7 +197,7 @@ export const ModelSummaryView: React.FC<ModelSummaryViewProps> = ({ className })
           compact
           bordered
           title="暂未加载配置摘要"
-          description="连接至 ZephyrDaemon 后可查看脱敏后的模型目录与端点配置。"
+          description="连接至 VerdorDaemon 后可查看脱敏后的模型目录与端点配置。"
         />
       ) : null}
     </div>

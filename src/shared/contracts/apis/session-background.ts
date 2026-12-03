@@ -24,7 +24,7 @@ import type { DesktopEventSubscriptions } from './workspace-config';
 // ==============================
 
 /**
- * 对应 `zephyr.core.v1.SessionService` 的会话创建、快照拉取、流控制与指令发送接口。
+ * 对应 `verdor.core.v1.SessionService` 的会话创建、快照拉取、流控制与指令发送接口。
  */
 export interface SessionDesktopApi {
   /**
@@ -117,7 +117,7 @@ export interface SessionDesktopApi {
 // ==============================
 
 /**
- * 对应 `zephyr.core.v1.BackgroundService` 的后台任务查询与 PTY 终端控制接口。
+ * 对应 `verdor.core.v1.BackgroundService` 的后台任务查询与 PTY 终端控制接口。
  */
 export interface BackgroundDesktopApi {
   /**

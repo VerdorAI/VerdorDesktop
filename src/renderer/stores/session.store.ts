@@ -14,7 +14,7 @@ import {
   hydrateSessionSnapshot,
   type SessionViewState,
 } from '@/entities/timeline/index';
-import { getZephyrClient } from '@/platform/runtime';
+import { getVerdorClient } from '@/platform/runtime';
 import {
   flushSessionBatcher,
   getOrCreateSessionBatcher,
@@ -65,7 +65,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   refreshSessions: async (workspaceRoot = '') => {
     set({ loadingSessions: true });
     try {
-      const list = await getZephyrClient().listSessions(workspaceRoot);
+      const list = await getVerdorClient().listSessions(workspaceRoot);
       set({ sessions: list, loadingSessions: false });
       return list;
     } catch {
@@ -75,7 +75,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   },
 
   selectSession: async (sessionId) => {
-    const client = getZephyrClient();
+    const client = getVerdorClient();
     const prevId = get().activeSessionId;
 
     // 切换会话前先冲刷上一会话仍在批处理窗口内排队的流式帧。
@@ -127,7 +127,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     const prevId = get().activeSessionId;
     get().flushPendingFrames();
     if (prevId) {
-      void getZephyrClient().unwatchSession(prevId).catch(() => {});
+      void getVerdorClient().unwatchSession(prevId).catch(() => {});
     }
     const empty = createEmptySessionViewState();
     set((prev) => ({
@@ -141,7 +141,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   },
 
   createSession: async (input) => {
-    const client = getZephyrClient();
+    const client = getVerdorClient();
     const created = await client.createSession(input);
     void client.updatePreferences({ lastWorkspaceRoot: input.workspaceRoot }).catch(() => {});
     set({ draftWorkspaceRoot: input.workspaceRoot });
@@ -151,7 +151,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   },
 
   deleteSession: async (req) => {
-    const client = getZephyrClient();
+    const client = getVerdorClient();
     await client.deleteSession(req);
     const remaining = await get().refreshSessions();
     set((prev) => {
@@ -178,7 +178,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   sendCommand: async (req) => {
     set({ sendingCommand: true });
     try {
-      const response = await getZephyrClient().sendSessionCommand(req);
+      const response = await getVerdorClient().sendSessionCommand(req);
       set({ sendingCommand: false });
       return response;
     } catch (err) {

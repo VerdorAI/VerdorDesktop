@@ -38,7 +38,6 @@ html[data-theme="light"] {
   --radius: 0.75rem;
 
   --verdor-amber: #a96e1a;
-  --zephyr-amber: var(--verdor-amber);
 
   --diff-add-bg: rgba(30, 77, 59, 0.08);
   --diff-add-fg: #1e4d3b;

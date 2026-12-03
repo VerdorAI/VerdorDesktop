@@ -1,5 +1,5 @@
 /**
- * `[Renderer]` 幽篁（Zephyr）桌面端渲染层基础组件架构总入口。
+ * `[Renderer]` 幽篁（Verdor）桌面端渲染层基础组件架构总入口。
  *
  * @remarks
  * 本入口统筹暴露渲染进程（`renderer`）的三层组件体系，各层严格遵循单向依赖与职责边界，
@@ -17,7 +17,7 @@
  *    {@link DiffViewer}、{@link VirtualList}、{@link SearchFilterInput}）及全局工作台级浮层
  *    （{@link CommandPalette}、{@link ToastViewport}）。
  * 3. **多色矢量图标层（`@/components/icons`）**：
- *    基于 {@link IconBase} 封装品牌徽标（{@link ZephyrBrandIcon}）、语言文件图标（{@link FileTypeColorIcon}）、
+ *    基于 {@link IconBase} 封装品牌徽标（{@link VerdorBrandIcon}）、语言文件图标（{@link FileTypeColorIcon}）、
  *    Harness 品牌图标（{@link HarnessBrandIcon}）与幽篁灵六态图标（{@link PetMoodIcon}）。
  *    **保留内部固定多色与渐变定义，禁止应用单色 `currentColor` 覆盖**；单色 UI 线性图标继续使用 `lucide-react`。
  *

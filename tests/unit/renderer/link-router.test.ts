@@ -92,7 +92,7 @@ describe('HoverCard / LinkCard (design/0015) router, anchor & LRU cache', () => 
       expect(routed.kind).toBe('plugin');
     });
 
-    it('routes built-in GitHub PR/Issue and verdor/zephyr session/artifact links', () => {
+    it('routes built-in GitHub PR/Issue and verdor session/artifact links', () => {
       const pr = classifyLinkTarget('https://github.com/verdor-dev/desktop/pull/142/files');
       expect(pr.kind).toBe('builtin');
       if (pr.kind === 'builtin') {
@@ -117,7 +117,7 @@ describe('HoverCard / LinkCard (design/0015) router, anchor & LRU cache', () => 
         });
       }
 
-      const artifact = classifyLinkTarget('zephyr://artifact/art-99');
+      const artifact = classifyLinkTarget('verdor://artifact/art-99');
       expect(artifact.kind).toBe('builtin');
       if (artifact.kind === 'builtin') {
         expect(artifact.builtin.kind).toBe('artifact');

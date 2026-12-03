@@ -27,7 +27,7 @@ import type {
 // ==============================
 
 /**
- * 对应 `zephyr.core.v1.WorkspaceService` 的工作区检索、Git 与命令列表接口。
+ * 对应 `verdor.core.v1.WorkspaceService` 的工作区检索、Git 与命令列表接口。
  */
 export interface WorkspaceDesktopApi {
   /**
@@ -87,7 +87,7 @@ export interface WorkspaceDesktopApi {
 // ==============================
 
 /**
- * 对应 `zephyr.core.v1.ConfigService` 的脱敏配置、节点身份与诊断检查接口。
+ * 对应 `verdor.core.v1.ConfigService` 的脱敏配置、节点身份与诊断检查接口。
  */
 export interface ConfigDesktopApi {
   /**

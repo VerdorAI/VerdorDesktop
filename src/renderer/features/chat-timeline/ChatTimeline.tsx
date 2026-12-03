@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { AlertTriangle, ArrowDown, Loader2, RefreshCw, X } from 'lucide-react';
 import { VirtualList, type VirtualListHandle } from '@/components/common/VirtualList';
-import { ZephyrBrandIcon } from '@/components/icons/index';
+import { VerdorBrandIcon } from '@/components/icons/index';
 import type { TimelineTurn } from '@/entities/timeline/index';
 import { cn } from '@/lib/utils';
 import { useSessionStore } from '@/stores/session.store';
@@ -330,7 +330,7 @@ const EmptySessionPlaceholder = React.memo(function EmptySessionPlaceholder() {
 
   return (
     <div className="flex flex-col items-center justify-center py-16 text-center">
-      <ZephyrBrandIcon size={34} className="mb-3" />
+      <VerdorBrandIcon size={34} className="mb-3" />
       <h2 className="font-serif text-[24px] font-medium tracking-[-0.01em] text-foreground">
         {sessionTitle || '新会话已就绪'}
       </h2>

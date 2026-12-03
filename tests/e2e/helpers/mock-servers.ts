@@ -144,7 +144,7 @@ export interface MockConnectServerOptions {
   /** 模拟守护进程唯一标识。 @defaultValue `'daemon-e2e-web-01'` */
   daemonId?: string;
 
-  /** 默认工作区根路径。 @defaultValue `'/workspace/ZephyrDesktop'` */
+  /** 默认工作区根路径。 @defaultValue `'/workspace/VerdorDesktop'` */
   workspaceRoot?: string;
 
   /** 预置的会话摘要列表。 */
@@ -194,7 +194,7 @@ export async function startMockConnectServer(
 ): Promise<MockConnectServer> {
   const daemonId = options.daemonId ?? 'daemon-e2e-web-01';
   const nodeHostname = options.nodeHostname ?? 'E2E-Connect-Node';
-  const workspaceRoot = options.workspaceRoot ?? '/workspace/ZephyrDesktop';
+  const workspaceRoot = options.workspaceRoot ?? '/workspace/VerdorDesktop';
   const sessions = options.sessions ?? [];
   const snapshots = options.snapshots ?? {};
   const watchStreams = new Map<string, Set<http.ServerResponse>>();
@@ -226,7 +226,7 @@ export async function startMockConnectServer(
 
       const urlPath = (req.url || '').split('?')[0];
 
-      if (urlPath === '/zephyr.core.v1.SessionService/WatchSession') {
+      if (urlPath === '/verdor.core.v1.SessionService/WatchSession') {
         const sessionId = String(body.sessionId ?? '');
         res.writeHead(200, {
           'Content-Type': 'application/x-ndjson; charset=utf-8',
@@ -266,7 +266,7 @@ export async function startMockConnectServer(
       };
 
       switch (urlPath) {
-        case '/zephyr.core.v1.NodeService/Handshake':
+        case '/verdor.core.v1.NodeService/Handshake':
           sendJson({
             daemonId,
             daemonEpoch: 'epoch-e2e-001',
@@ -277,7 +277,7 @@ export async function startMockConnectServer(
           });
           return;
 
-        case '/zephyr.core.v1.NodeService/ListHarnesses':
+        case '/verdor.core.v1.NodeService/ListHarnesses':
           sendJson({
             harnesses: [
               {
@@ -312,11 +312,11 @@ export async function startMockConnectServer(
           });
           return;
 
-        case '/zephyr.core.v1.SessionService/ListSessions':
+        case '/verdor.core.v1.SessionService/ListSessions':
           sendJson({ sessions });
           return;
 
-        case '/zephyr.core.v1.SessionService/GetSessionSnapshot': {
+        case '/verdor.core.v1.SessionService/GetSessionSnapshot': {
           const sid = String(body.sessionId ?? '');
           sendJson(
             snapshots[sid] ?? {
@@ -337,17 +337,17 @@ export async function startMockConnectServer(
           return;
         }
 
-        case '/zephyr.core.v1.SessionService/SendSessionCommand': {
+        case '/verdor.core.v1.SessionService/SendSessionCommand': {
           const custom = options.onSendCommand?.(body);
           sendJson(custom ?? { accepted: true, ok: true });
           return;
         }
 
-        case '/zephyr.core.v1.BackgroundService/ListBackgroundTasks':
+        case '/verdor.core.v1.BackgroundService/ListBackgroundTasks':
           sendJson({ tasks: [] });
           return;
 
-        case '/zephyr.core.v1.WorkspaceService/GetGitStatus':
+        case '/verdor.core.v1.WorkspaceService/GetGitStatus':
           sendJson(
             options.gitStatus ?? {
               isGitRepo: true,
@@ -374,7 +374,7 @@ export async function startMockConnectServer(
           );
           return;
 
-        case '/zephyr.core.v1.WorkspaceService/ListWorktrees':
+        case '/verdor.core.v1.WorkspaceService/ListWorktrees':
           sendJson({
             worktrees: options.worktrees ?? [
               {
@@ -388,26 +388,26 @@ export async function startMockConnectServer(
           });
           return;
 
-        case '/zephyr.core.v1.WorkspaceService/ListSkills':
+        case '/verdor.core.v1.WorkspaceService/ListSkills':
           sendJson({ skills: [] });
           return;
 
-        case '/zephyr.core.v1.WorkspaceService/ListSlashCommands':
+        case '/verdor.core.v1.WorkspaceService/ListSlashCommands':
           sendJson({ commands: [] });
           return;
 
-        case '/zephyr.core.v1.ConfigService/GetConfigSummary':
+        case '/verdor.core.v1.ConfigService/GetConfigSummary':
           sendJson({
             providers: [{ id: 'anthropic', displayName: 'Anthropic', configured: true }],
             defaultModel: 'claude-sonnet-4',
           });
           return;
 
-        case '/zephyr.core.v1.ConfigService/GetDiagnostics':
+        case '/verdor.core.v1.ConfigService/GetDiagnostics':
           sendJson({
             daemonId,
             daemonEpoch: 'epoch-e2e-001',
-            logPath: '/tmp/zephyr-daemon.log',
+            logPath: '/tmp/verdor-daemon.log',
             uptimeSeconds: '42',
           });
           return;

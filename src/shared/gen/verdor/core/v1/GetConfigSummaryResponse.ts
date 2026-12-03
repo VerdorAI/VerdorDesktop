@@ -1,0 +1,37 @@
+// Original file: proto/verdor/core/v1/config.proto
+
+import type { ModelProviderSummary as _verdor_core_v1_ModelProviderSummary, ModelProviderSummary__Output as _verdor_core_v1_ModelProviderSummary__Output } from '../../../verdor/core/v1/ModelProviderSummary';
+import type { HarnessConfigSummary as _verdor_core_v1_HarnessConfigSummary, HarnessConfigSummary__Output as _verdor_core_v1_HarnessConfigSummary__Output } from '../../../verdor/core/v1/HarnessConfigSummary';
+import type { InstructionSnapshotMeta as _verdor_core_v1_InstructionSnapshotMeta, InstructionSnapshotMeta__Output as _verdor_core_v1_InstructionSnapshotMeta__Output } from '../../../verdor/core/v1/InstructionSnapshotMeta';
+
+export interface GetConfigSummaryResponse {
+  'defaultProvider'?: (string);
+  'defaultModel'?: (string);
+  'defaultThinkingLevel'?: (string);
+  'directListenAddr'?: (string);
+  'directEnabled'?: (boolean);
+  'directCertSha256'?: (string);
+  'directAuthConfigured'?: (boolean);
+  'hubEndpoint'?: (string);
+  'hubAuthConfigured'?: (boolean);
+  'socketPath'?: (string);
+  'providers'?: (_verdor_core_v1_ModelProviderSummary)[];
+  'harnesses'?: (_verdor_core_v1_HarnessConfigSummary)[];
+  'globalInstruction'?: (_verdor_core_v1_InstructionSnapshotMeta | null);
+}
+
+export interface GetConfigSummaryResponse__Output {
+  'defaultProvider': (string);
+  'defaultModel': (string);
+  'defaultThinkingLevel': (string);
+  'directListenAddr': (string);
+  'directEnabled': (boolean);
+  'directCertSha256': (string);
+  'directAuthConfigured': (boolean);
+  'hubEndpoint': (string);
+  'hubAuthConfigured': (boolean);
+  'socketPath': (string);
+  'providers': (_verdor_core_v1_ModelProviderSummary__Output)[];
+  'harnesses': (_verdor_core_v1_HarnessConfigSummary__Output)[];
+  'globalInstruction': (_verdor_core_v1_InstructionSnapshotMeta__Output | null);
+}

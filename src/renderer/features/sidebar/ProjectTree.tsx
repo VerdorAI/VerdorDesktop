@@ -3,7 +3,7 @@ import { useNavigate } from '@tanstack/react-router';
 import { Ellipsis, Pin, Plus } from 'lucide-react';
 import type { SessionSummary__Output } from '@shared/types/index';
 import { cn } from '@/lib/utils';
-import { getPlatformCapabilities, getZephyrClient } from '@/platform/runtime';
+import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { groupSessionsByProject, useSessionStore } from '@/stores/session.store';
 import {
@@ -200,7 +200,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
   const handleAddProject = React.useCallback(async () => {
     if (capabilities.canSelectLocalDir) {
       try {
-        const picked = await getZephyrClient().selectDirectory();
+        const picked = await getVerdorClient().selectDirectory();
         if (picked) {
           handleOpenNewInProject(picked);
         }

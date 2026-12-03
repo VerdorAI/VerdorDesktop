@@ -7,7 +7,7 @@ type SubtypeConstructor<Constructor extends new (...args: any) => any, Subtype> 
 };
 
 export interface ProtoGrpcType {
-  zephyr: {
+  verdor: {
     core: {
       v1: {
         ApprovalDecisionKind: EnumTypeDefinition

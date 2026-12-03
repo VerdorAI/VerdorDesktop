@@ -8,7 +8,7 @@ import type {
 import { formatGrpcError, type GrpcClientPool } from '../client-pool';
 
 /**
- * `[Main]` `zephyr.core.v1.WorkspaceService` 主进程 RPC 包装器。
+ * `[Main]` `verdor.core.v1.WorkspaceService` 主进程 RPC 包装器。
  *
  * @remarks
  * 提供工作区 `@` 引用补全、Git 仓库状态、Worktree 列表、可用 Skills 与会话斜杠命令查询。

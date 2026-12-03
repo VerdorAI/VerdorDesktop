@@ -8,7 +8,7 @@ import {
   computeHostHash,
   isSocketPathWithinLimit,
   MAX_SOCKET_PATH_BYTES,
-  resolveZephyrPaths,
+  resolveVerdorPaths,
 } from '../../../src/main/daemon/paths';
 import { createShortSidecarSocketDir } from '../../../src/main/daemon/sidecar';
 import { DesktopStore } from '../../../src/main/storage/desktop-store';
@@ -22,8 +22,8 @@ describe('main/daemon/paths & storage/desktop-store', () => {
     }
   });
 
-  it('computes deterministic 16-char lowercase hex SHA-256 host_hash matching ZephyrDaemon', () => {
-    const machineId = 'zephyr-test-machine-001';
+  it('computes deterministic 16-char lowercase hex SHA-256 host_hash matching VerdorDaemon', () => {
+    const machineId = 'verdor-test-machine-001';
     const expected = crypto.createHash('sha256').update(machineId, 'utf8').digest('hex').slice(0, 16);
 
     expect(computeHostHash(machineId)).toBe(expected);
@@ -31,9 +31,9 @@ describe('main/daemon/paths & storage/desktop-store', () => {
     expect(computeHostHash(machineId)).toMatch(/^[0-9a-f]{16}$/);
   });
 
-  it('resolves ~/.zephyr/daemon and ~/.zephyr/desktop paths consistently without touching disk', () => {
-    const fakeHome = path.join(os.tmpdir(), 'zephyr-paths-nonexistent-home');
-    const paths = resolveZephyrPaths({
+  it('resolves ~/.verdor/daemon and ~/.verdor/desktop paths consistently without touching disk', () => {
+    const fakeHome = path.join(os.tmpdir(), 'verdor-paths-nonexistent-home');
+    const paths = resolveVerdorPaths({
       homeDir: fakeHome,
       machineId: 'machine-alpha',
     });
@@ -41,13 +41,13 @@ describe('main/daemon/paths & storage/desktop-store', () => {
     const expectedHash = computeHostHash('machine-alpha');
     expect(paths.hostHash).toBe(expectedHash);
     expect(paths.homeDir).toBe(path.resolve(fakeHome));
-    expect(paths.zephyrRootDir).toBe(path.join(path.resolve(fakeHome), '.zephyr'));
-    expect(paths.daemonDir).toBe(path.join(paths.zephyrRootDir, 'daemon'));
+    expect(paths.verdorRootDir).toBe(path.join(path.resolve(fakeHome), '.verdor'));
+    expect(paths.daemonDir).toBe(path.join(paths.verdorRootDir, 'daemon'));
     expect(paths.hostDir).toBe(path.join(paths.daemonDir, 'hosts', expectedHash));
     expect(paths.endpointFile).toBe(path.join(paths.hostDir, 'endpoint.json'));
     expect(paths.lockFile).toBe(path.join(paths.hostDir, 'daemon.lock'));
     expect(paths.defaultSocketPath).toBe(path.join(paths.daemonDir, `d-${expectedHash}.sock`));
-    expect(paths.desktopDir).toBe(path.join(paths.zephyrRootDir, 'desktop'));
+    expect(paths.desktopDir).toBe(path.join(paths.verdorRootDir, 'desktop'));
     expect(paths.desktopPreferencesFile).toBe(path.join(paths.desktopDir, 'preferences.json'));
     expect(paths.desktopProfilesFile).toBe(path.join(paths.desktopDir, 'profiles.json'));
     expect(paths.desktopWindowStateFile).toBe(path.join(paths.desktopDir, 'window-state.json'));
@@ -90,10 +90,10 @@ describe('main/daemon/paths & storage/desktop-store', () => {
   });
 
   it('DesktopStore persists new optional UI preferences while stripping secret keys', () => {
-    const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'zeph-store-'));
+    const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'verdor-store-'));
     tempDirs.push(tmpHome);
 
-    const paths = resolveZephyrPaths({ homeDir: tmpHome, machineId: 'store-test' });
+    const paths = resolveVerdorPaths({ homeDir: tmpHome, machineId: 'store-test' });
     const store = new DesktopStore(paths);
 
     const initial = store.loadPreferences();

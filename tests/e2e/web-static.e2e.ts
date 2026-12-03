@@ -30,7 +30,7 @@ describe('Wave 4 E2E · Pure Static Web Dual-Mode Deployment (dist/renderer/)', 
     connectServer = await startMockConnectServer({
       daemonId: 'web-static-node-01',
       nodeHostname: 'WebStatic-Connect-Node',
-      workspaceRoot: '/workspace/ZephyrDesktop',
+      workspaceRoot: '/workspace/VerdorDesktop',
     });
 
     userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'zd-e2e-web-'));
@@ -79,9 +79,9 @@ describe('Wave 4 E2E · Pure Static Web Dual-Mode Deployment (dist/renderer/)', 
     expect(staticServer.requests.some((r) => r.url.startsWith('/assets/'))).toBe(true);
   });
 
-  it('boots cleanly with window.zephyr === undefined, 0 uncaught errors, honest Web banner, and hidden local/sidecar cards', async () => {
+  it('boots cleanly with window.verdor === undefined, 0 uncaught errors, honest Web banner, and hidden local/sidecar cards', async () => {
     const snapshot = await browser.page.evalJs<{
-      zephyrType: string;
+      verdorType: string;
       requireType: string;
       processType: string;
       hash: string;
@@ -95,18 +95,18 @@ describe('Wave 4 E2E · Pure Static Web Dual-Mode Deployment (dist/renderer/)', 
         .map((el) => el.textContent || '')
         .join('\\n');
       return {
-        zephyrType: typeof window.zephyr,
+        verdorType: typeof window.verdor,
         requireType: typeof window.require,
         processType: typeof window.process,
         hash: window.location.hash,
         bodyText: text,
         hasWebBanner: statusBanner.includes('纯静态 Web 运行态') && statusBanner.includes('PlatformCapabilities'),
         hasLocalUdsCard: text.includes('本机常驻') || text.includes('local_uds'),
-        hasEphemeralCard: text.includes('临时试用边车（Ephemeral）') || text.includes('zephyr daemon --ephemeral'),
+        hasEphemeralCard: text.includes('临时试用边车（Ephemeral）') || text.includes('verdor daemon --ephemeral'),
       };
     `);
 
-    expect(snapshot.zephyrType).toBe('undefined');
+    expect(snapshot.verdorType).toBe('undefined');
     expect(snapshot.requireType).toBe('undefined');
     expect(snapshot.processType).toBe('undefined');
     expect(snapshot.hash).toBe('#/connect');
@@ -114,14 +114,14 @@ describe('Wave 4 E2E · Pure Static Web Dual-Mode Deployment (dist/renderer/)', 
     expect(snapshot.hasLocalUdsCard).toBe(false);
     expect(snapshot.hasEphemeralCard).toBe(false);
 
-    // 确认零未捕获异常且控制台无 window.zephyr 相关报错
+    // 确认零未捕获异常且控制台无 window.verdor 相关报错
     expect(browser.page.exceptions).toEqual([]);
-    const zephyrUndefinedErrors = browser.page.consoleEntries.filter(
+    const verdorUndefinedErrors = browser.page.consoleEntries.filter(
       (e) =>
         e.type === 'error' &&
-        /zephyr.*undefined|cannot read properties of undefined/i.test(e.text),
+        /verdor.*undefined|cannot read properties of undefined/i.test(e.text),
     );
-    expect(zephyrUndefinedErrors).toEqual([]);
+    expect(verdorUndefinedErrors).toEqual([]);
   });
 
   it('enforces Web route guards (#/connect?mode=local -> remote, #/overlay/pet -> /connect) and has zero horizontal overflow at 1024x680', async () => {

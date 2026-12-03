@@ -1,6 +1,6 @@
 import * as React from 'react';
 import type { PreviewLinkInput, PreviewLinkResult } from '@shared/types/index';
-import { getZephyrClient } from '@/platform/runtime';
+import { getVerdorClient } from '@/platform/runtime';
 import { stripUrlFragment, type LinkRouteKind } from './linkRouter';
 
 // ==============================
@@ -25,7 +25,7 @@ export interface LinkPreviewEntry {
   readonly updatedAt: number;
 }
 
-/** 链接预览数据拉取器函数签名（默认调用当前运行时 `getZephyrClient().previewLink`）。 */
+/** 链接预览数据拉取器函数签名（默认调用当前运行时 `getVerdorClient().previewLink`）。 */
 export type PreviewLinkFetcher = (req: PreviewLinkInput) => Promise<PreviewLinkResult>;
 
 /**
@@ -292,7 +292,7 @@ export class LinkPreviewCache {
     const invoke: PreviewLinkFetcher =
       params.fetcher ??
       ((req) => {
-        const client = getZephyrClient();
+        const client = getVerdorClient();
         if (typeof client.previewLink !== 'function') {
           return Promise.resolve(createUnimplementedResult());
         }

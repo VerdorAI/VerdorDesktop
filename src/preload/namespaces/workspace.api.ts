@@ -9,7 +9,7 @@
 
 import { ipcRenderer } from 'electron';
 import { IPC_INVOKE } from '../../shared/contracts/channels';
-import type { ZephyrDesktopApi } from '../../shared/contracts/desktop-api';
+import type { VerdorDesktopApi } from '../../shared/contracts/desktop-api';
 
 // ==============================
 // 工作区命名空间类型与 Preload 桥接实现
@@ -19,12 +19,12 @@ import type { ZephyrDesktopApi } from '../../shared/contracts/desktop-api';
  * `[Preload]` 工作区检索、Git/Worktree 状态与技能/命令查询接口子集。
  */
 export type WorkspacePreloadApi = Pick<
-  ZephyrDesktopApi,
+  VerdorDesktopApi,
   'completeMention' | 'getGitStatus' | 'listWorktrees' | 'listSkills' | 'listCommands'
 >;
 
 /**
- * `[Preload]` 挂载到 `window.zephyr` 的工作区服务桥接实现（纯 `invoke` 请求-响应）。
+ * `[Preload]` 挂载到 `window.verdor` 的工作区服务桥接实现（纯 `invoke` 请求-响应）。
  */
 export const workspaceApi: WorkspacePreloadApi = {
   completeMention: (workspaceRoot: string, query: string, limit?: number) =>

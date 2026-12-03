@@ -337,13 +337,13 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
           <form onSubmit={handleConfirmRename} className="space-y-4">
             <div className="space-y-1.5">
               <label
-                htmlFor="zephyr-session-rename-input"
+                htmlFor="verdor-session-rename-input"
                 className="text-[12.5px] font-medium text-foreground"
               >
                 对话名称
               </label>
               <input
-                id="zephyr-session-rename-input"
+                id="verdor-session-rename-input"
                 type="text"
                 value={renameDraft}
                 onChange={(event) => setRenameDraft(event.target.value)}

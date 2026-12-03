@@ -254,7 +254,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
     expect(state.pendingApprovals).toHaveLength(1);
     expect(state.pendingApprovals[0].approvalId).toBe('apr-100');
 
-    // 模拟远端 ZephyrCLI 客户端率先完成审批裁决
+    // 模拟远端 VerdorCLI 客户端率先完成审批裁决
     state = applySessionFrame(
       state,
       makeFrame({
@@ -264,7 +264,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
           approvalId: 'apr-100',
           toolCallId: 'tc-exec',
           decision: 'APPROVAL_DECISION_KIND_ALLOW',
-          resolvedByClientId: 'ZephyrCLI-01',
+          resolvedByClientId: 'VerdorCLI-01',
           updatedInputJson: '',
           reason: 'CLI 率先允许',
         },
@@ -276,7 +276,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
     expect(banners).toHaveLength(1);
     expect(banners[0]).toMatchObject({
       approvalId: 'apr-100',
-      resolvedByClientId: 'ZephyrCLI-01',
+      resolvedByClientId: 'VerdorCLI-01',
     });
 
     // 迟到的重复决议帧或重放请求帧必须严格幂等，遵循 First-Decision-Wins
@@ -289,7 +289,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
           approvalId: 'apr-100',
           toolCallId: 'tc-exec',
           decision: 'APPROVAL_DECISION_KIND_DENY',
-          resolvedByClientId: 'ZephyrDesktop-02',
+          resolvedByClientId: 'VerdorDesktop-02',
           updatedInputJson: '',
           reason: 'late duplicate',
         },

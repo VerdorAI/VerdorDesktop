@@ -214,7 +214,7 @@ export class WebStreamHub {
       }
 
       const response = await fetcher(
-        `${endpoint.baseUrl}/zephyr.core.v1.SessionService/WatchSession`,
+        `${endpoint.baseUrl}/verdor.core.v1.SessionService/WatchSession`,
         {
           method: 'POST',
           headers,

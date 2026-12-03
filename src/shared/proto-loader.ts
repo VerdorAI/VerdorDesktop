@@ -1,15 +1,15 @@
 /**
- * `[Shared]` `zephyr.core.v1` gRPC 协议常量、加载选项与核心线缆类型导出入口。
+ * `[Shared]` `verdor.core.v1` gRPC 协议常量、加载选项与核心线缆类型导出入口。
  *
  * @remarks
  * 本模块运行于 `[Shared]` 共享层，刻意将协议加载参数（{@link PROTO_LOADER_OPTIONS}）与
- * 元数据键（{@link ZEPHYR_METADATA_KEYS}）保持为纯字面量常量，禁止直接引入 `@grpc/*`
+ * 元数据键（{@link VERDOR_METADATA_KEYS}）保持为纯字面量常量，禁止直接引入 `@grpc/*`
  * 或 `node:path` 运行时模块，以确保 `preload` 与 `renderer` 也能安全进行 `import type`
  * 或读取协议版本号；主进程动态加载 `.proto` 的运行时封装位于 `src/main/rpc/proto-loader.ts`。
  *
  * ## 核心导出分组
  *
- * - 协议常量：{@link ZEPHYR_PROTOCOL_VERSION}、{@link ZEPHYR_METADATA_KEYS}、{@link ZEPHYR_CORE_PROTO_FILES}、{@link PROTO_LOADER_OPTIONS}；
+ * - 协议常量：{@link VERDOR_PROTOCOL_VERSION}、{@link VERDOR_METADATA_KEYS}、{@link VERDOR_CORE_PROTO_FILES}、{@link PROTO_LOADER_OPTIONS}；
  * - gRPC 服务客户端接口：{@link NodeServiceClient}、{@link NoticeServiceClient}、{@link SessionServiceClient}、{@link BackgroundServiceClient}、{@link WorkspaceServiceClient}、{@link ConfigServiceClient}；
  * - 核心线缆协议枚举与消息类型：{@link HandshakeRequest}、{@link SessionServerFrame__Output}、{@link BackgroundServerFrame__Output} 等。
  *
@@ -21,37 +21,37 @@
 // ==============================
 
 /**
- * 当前桌面客户端与 ZephyrDaemon 握手协商的 `zephyr.core.v1` 协议主版本号。
+ * 当前桌面客户端与 VerdorDaemon 握手协商的 `verdor.core.v1` 协议主版本号。
  */
-export const ZEPHYR_PROTOCOL_VERSION = 1;
+export const VERDOR_PROTOCOL_VERSION = 1;
 
 /**
  * gRPC 请求 Metadata 中携带鉴权与客户端身份标识的标准键名映射表。
  */
-export const ZEPHYR_METADATA_KEYS = {
+export const VERDOR_METADATA_KEYS = {
   /** Bearer 鉴权令牌请求头键名。 */
   authorization: 'authorization',
   /** 客户端类型标识请求头键名（主进程固定发送 `'desktop'`）。 */
-  clientKind: 'x-zephyr-client-kind',
+  clientKind: 'x-verdor-client-kind',
   /** 客户端持久化唯一标识请求头键名（对应 `DesktopPreferences.clientId`）。 */
-  clientId: 'x-zephyr-client-id',
+  clientId: 'x-verdor-client-id',
 } as const;
 
 /**
- * `zephyr.core.v1` 核心 Proto 定义文件相对路径清单。
+ * `verdor.core.v1` 核心 Proto 定义文件相对路径清单。
  *
  * @remarks
- * 本常量列出冻结的基础 7 个核心 `.proto` 文件；`zephyr/core/v1/plugin.proto` 由主进程
- * `loadZephyrCorePackage` 在运行时按需附加，以维持旧版节点兼容性。
+ * 本常量列出冻结的基础 7 个核心 `.proto` 文件；`verdor/core/v1/plugin.proto` 由主进程
+ * `loadVerdorCorePackage` 在运行时按需附加，以维持旧版节点兼容性。
  */
-export const ZEPHYR_CORE_PROTO_FILES = [
-  'zephyr/core/v1/common.proto',
-  'zephyr/core/v1/node.proto',
-  'zephyr/core/v1/notice.proto',
-  'zephyr/core/v1/session.proto',
-  'zephyr/core/v1/background.proto',
-  'zephyr/core/v1/workspace.proto',
-  'zephyr/core/v1/config.proto',
+export const VERDOR_CORE_PROTO_FILES = [
+  'verdor/core/v1/common.proto',
+  'verdor/core/v1/node.proto',
+  'verdor/core/v1/notice.proto',
+  'verdor/core/v1/session.proto',
+  'verdor/core/v1/background.proto',
+  'verdor/core/v1/workspace.proto',
+  'verdor/core/v1/config.proto',
 ] as const;
 
 /**
@@ -78,43 +78,43 @@ export const PROTO_LOADER_OPTIONS = {
 // 核心 gRPC Service 客户端类型重导出
 // ==============================
 
-export type { NodeServiceClient } from './gen/zephyr/core/v1/NodeService';
-export type { NoticeServiceClient } from './gen/zephyr/core/v1/NoticeService';
-export type { SessionServiceClient } from './gen/zephyr/core/v1/SessionService';
-export type { BackgroundServiceClient } from './gen/zephyr/core/v1/BackgroundService';
-export type { WorkspaceServiceClient } from './gen/zephyr/core/v1/WorkspaceService';
-export type { ConfigServiceClient } from './gen/zephyr/core/v1/ConfigService';
+export type { NodeServiceClient } from './gen/verdor/core/v1/NodeService';
+export type { NoticeServiceClient } from './gen/verdor/core/v1/NoticeService';
+export type { SessionServiceClient } from './gen/verdor/core/v1/SessionService';
+export type { BackgroundServiceClient } from './gen/verdor/core/v1/BackgroundService';
+export type { WorkspaceServiceClient } from './gen/verdor/core/v1/WorkspaceService';
+export type { ConfigServiceClient } from './gen/verdor/core/v1/ConfigService';
 
 // ==============================
 // 核心领域线缆协议类型重导出
 // ==============================
 
-export type { HarnessKind } from './gen/zephyr/core/v1/HarnessKind';
-export type { HarnessCapabilities, HarnessCapabilities__Output } from './gen/zephyr/core/v1/HarnessCapabilities';
-export type { HarnessInfo, HarnessInfo__Output } from './gen/zephyr/core/v1/HarnessInfo';
-export type { WorktreeMode } from './gen/zephyr/core/v1/WorktreeMode';
-export type { ApprovalDecisionKind } from './gen/zephyr/core/v1/ApprovalDecisionKind';
-export type { CommandAckStatus } from './gen/zephyr/core/v1/CommandAckStatus';
-export type { TurnStatus } from './gen/zephyr/core/v1/TurnStatus';
-export type { TaskScope } from './gen/zephyr/core/v1/TaskScope';
-export type { TaskStatus } from './gen/zephyr/core/v1/TaskStatus';
-export type { InstructionSource } from './gen/zephyr/core/v1/InstructionSource';
-export type { InstructionSnapshotMeta, InstructionSnapshotMeta__Output } from './gen/zephyr/core/v1/InstructionSnapshotMeta';
-export type { UsageMetrics, UsageMetrics__Output } from './gen/zephyr/core/v1/UsageMetrics';
+export type { HarnessKind } from './gen/verdor/core/v1/HarnessKind';
+export type { HarnessCapabilities, HarnessCapabilities__Output } from './gen/verdor/core/v1/HarnessCapabilities';
+export type { HarnessInfo, HarnessInfo__Output } from './gen/verdor/core/v1/HarnessInfo';
+export type { WorktreeMode } from './gen/verdor/core/v1/WorktreeMode';
+export type { ApprovalDecisionKind } from './gen/verdor/core/v1/ApprovalDecisionKind';
+export type { CommandAckStatus } from './gen/verdor/core/v1/CommandAckStatus';
+export type { TurnStatus } from './gen/verdor/core/v1/TurnStatus';
+export type { TaskScope } from './gen/verdor/core/v1/TaskScope';
+export type { TaskStatus } from './gen/verdor/core/v1/TaskStatus';
+export type { InstructionSource } from './gen/verdor/core/v1/InstructionSource';
+export type { InstructionSnapshotMeta, InstructionSnapshotMeta__Output } from './gen/verdor/core/v1/InstructionSnapshotMeta';
+export type { UsageMetrics, UsageMetrics__Output } from './gen/verdor/core/v1/UsageMetrics';
 
-export type { HandshakeRequest, HandshakeRequest__Output } from './gen/zephyr/core/v1/HandshakeRequest';
-export type { HandshakeResponse, HandshakeResponse__Output } from './gen/zephyr/core/v1/HandshakeResponse';
-export type { NoticeFrame, NoticeFrame__Output } from './gen/zephyr/core/v1/NoticeFrame';
-export type { SessionSummary, SessionSummary__Output } from './gen/zephyr/core/v1/SessionSummary';
-export type { StoredMessage, StoredMessage__Output } from './gen/zephyr/core/v1/StoredMessage';
-export type { ContentBlock, ContentBlock__Output } from './gen/zephyr/core/v1/ContentBlock';
-export type { PendingApproval, PendingApproval__Output } from './gen/zephyr/core/v1/PendingApproval';
-export type { SessionServerFrame, SessionServerFrame__Output } from './gen/zephyr/core/v1/SessionServerFrame';
-export type { SendSessionCommandRequest, SendSessionCommandRequest__Output } from './gen/zephyr/core/v1/SendSessionCommandRequest';
-export type { SendSessionCommandResponse, SendSessionCommandResponse__Output } from './gen/zephyr/core/v1/SendSessionCommandResponse';
-export type { BackgroundTaskSummary, BackgroundTaskSummary__Output } from './gen/zephyr/core/v1/BackgroundTaskSummary';
-export type { BackgroundServerFrame, BackgroundServerFrame__Output } from './gen/zephyr/core/v1/BackgroundServerFrame';
-export type { ControlBackgroundRequest, ControlBackgroundRequest__Output } from './gen/zephyr/core/v1/ControlBackgroundRequest';
-export type { GetConfigSummaryResponse, GetConfigSummaryResponse__Output } from './gen/zephyr/core/v1/GetConfigSummaryResponse';
-export type { GetIdentityResponse, GetIdentityResponse__Output } from './gen/zephyr/core/v1/GetIdentityResponse';
-export type { GetDiagnosticsResponse, GetDiagnosticsResponse__Output } from './gen/zephyr/core/v1/GetDiagnosticsResponse';
+export type { HandshakeRequest, HandshakeRequest__Output } from './gen/verdor/core/v1/HandshakeRequest';
+export type { HandshakeResponse, HandshakeResponse__Output } from './gen/verdor/core/v1/HandshakeResponse';
+export type { NoticeFrame, NoticeFrame__Output } from './gen/verdor/core/v1/NoticeFrame';
+export type { SessionSummary, SessionSummary__Output } from './gen/verdor/core/v1/SessionSummary';
+export type { StoredMessage, StoredMessage__Output } from './gen/verdor/core/v1/StoredMessage';
+export type { ContentBlock, ContentBlock__Output } from './gen/verdor/core/v1/ContentBlock';
+export type { PendingApproval, PendingApproval__Output } from './gen/verdor/core/v1/PendingApproval';
+export type { SessionServerFrame, SessionServerFrame__Output } from './gen/verdor/core/v1/SessionServerFrame';
+export type { SendSessionCommandRequest, SendSessionCommandRequest__Output } from './gen/verdor/core/v1/SendSessionCommandRequest';
+export type { SendSessionCommandResponse, SendSessionCommandResponse__Output } from './gen/verdor/core/v1/SendSessionCommandResponse';
+export type { BackgroundTaskSummary, BackgroundTaskSummary__Output } from './gen/verdor/core/v1/BackgroundTaskSummary';
+export type { BackgroundServerFrame, BackgroundServerFrame__Output } from './gen/verdor/core/v1/BackgroundServerFrame';
+export type { ControlBackgroundRequest, ControlBackgroundRequest__Output } from './gen/verdor/core/v1/ControlBackgroundRequest';
+export type { GetConfigSummaryResponse, GetConfigSummaryResponse__Output } from './gen/verdor/core/v1/GetConfigSummaryResponse';
+export type { GetIdentityResponse, GetIdentityResponse__Output } from './gen/verdor/core/v1/GetIdentityResponse';
+export type { GetDiagnosticsResponse, GetDiagnosticsResponse__Output } from './gen/verdor/core/v1/GetDiagnosticsResponse';

@@ -1,5 +1,5 @@
 /**
- * `[Renderer]` 幽篁桌宠（Zephyr Pet）六态心情状态机与展示位置状态管理模块。
+ * `[Renderer]` 幽篁桌宠（Verdor Pet）六态心情状态机与展示位置状态管理模块。
  *
  * @remarks
  * 本模块遵循零轮询（Zero-Polling）事件驱动架构，通过跨 Store 订阅与关键节点回调触发
@@ -7,7 +7,7 @@
  */
 
 import { create } from 'zustand';
-import { getPlatformCapabilities, getZephyrClient } from '@/platform/runtime';
+import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from './connection.store';
 import { useSessionStore } from './session.store';
 
@@ -187,7 +187,7 @@ export const usePetStore = create<PetStoreState>((set, get) => ({
     const placement: PetPlacement =
       requested === 'overlay' && !caps.canFloatPetWindow ? 'docked' : requested;
     set({ placement });
-    void getZephyrClient()
+    void getVerdorClient()
       .updatePreferences({ petPlacement: placement })
       .catch(() => {});
   },

@@ -1,0 +1,20 @@
+// Original file: proto/verdor/core/v1/common.proto
+
+export const ApprovalDecisionKind = {
+  APPROVAL_DECISION_KIND_UNSPECIFIED: 'APPROVAL_DECISION_KIND_UNSPECIFIED',
+  APPROVAL_DECISION_KIND_ALLOW: 'APPROVAL_DECISION_KIND_ALLOW',
+  APPROVAL_DECISION_KIND_ALLOW_ALWAYS: 'APPROVAL_DECISION_KIND_ALLOW_ALWAYS',
+  APPROVAL_DECISION_KIND_DENY: 'APPROVAL_DECISION_KIND_DENY',
+} as const;
+
+export type ApprovalDecisionKind =
+  | 'APPROVAL_DECISION_KIND_UNSPECIFIED'
+  | 0
+  | 'APPROVAL_DECISION_KIND_ALLOW'
+  | 1
+  | 'APPROVAL_DECISION_KIND_ALLOW_ALWAYS'
+  | 2
+  | 'APPROVAL_DECISION_KIND_DENY'
+  | 3
+
+export type ApprovalDecisionKind__Output = typeof ApprovalDecisionKind[keyof typeof ApprovalDecisionKind]

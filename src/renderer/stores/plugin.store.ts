@@ -14,7 +14,7 @@ import {
   sharedPluginViewCache,
   type CachedPluginViewEntry,
 } from '@/features/plugins/sdui/viewCache';
-import { getZephyrClient } from '@/platform/runtime';
+import { getVerdorClient } from '@/platform/runtime';
 import { useUiStore, type PluginTabId } from './ui.store';
 import { dispatchPluginNoticeFrame, syncRightSideSlots } from './plugin/helpers';
 import type { PluginStoreState } from './plugin/types';
@@ -47,7 +47,7 @@ export const usePluginStore = create<PluginStoreState>((set, get) => ({
   pendingComposeQuote: null,
 
   refreshPlugins: async (workspaceRoot = '') => {
-    const client = getZephyrClient();
+    const client = getVerdorClient();
     if (typeof client.listPlugins !== 'function') {
       return;
     }
@@ -67,7 +67,7 @@ export const usePluginStore = create<PluginStoreState>((set, get) => ({
   },
 
   refreshBoardStatus: async (workspaceRoot = '') => {
-    const client = getZephyrClient();
+    const client = getVerdorClient();
     if (typeof client.listPluginBoardStatus !== 'function') {
       return;
     }
@@ -80,7 +80,7 @@ export const usePluginStore = create<PluginStoreState>((set, get) => ({
   },
 
   setPluginTrust: async (params) => {
-    const client = getZephyrClient();
+    const client = getVerdorClient();
     if (typeof client.setPluginTrust !== 'function') {
       return null;
     }
@@ -99,7 +99,7 @@ export const usePluginStore = create<PluginStoreState>((set, get) => ({
     pageSize = 30,
     force = false,
   }) => {
-    const client = getZephyrClient();
+    const client = getVerdorClient();
     if (typeof client.getPluginView !== 'function') {
       return null;
     }
@@ -204,7 +204,7 @@ export const usePluginStore = create<PluginStoreState>((set, get) => ({
     cursor = '',
     pageSize = 30,
   }) => {
-    const client = getZephyrClient();
+    const client = getVerdorClient();
     if (typeof client.invokePluginAction !== 'function') {
       return null;
     }

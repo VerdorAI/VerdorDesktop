@@ -160,7 +160,7 @@ export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopo
         aria-label="引用工作区文件"
         data-slot="mention-popover"
         className={cn(
-          'zephyr-popover-content absolute bottom-[calc(100%+8px)] left-0 z-30 w-80 max-w-[min(22rem,calc(100vw-2rem))] overflow-hidden rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-lg',
+          'verdor-popover-content absolute bottom-[calc(100%+8px)] left-0 z-30 w-80 max-w-[min(22rem,calc(100vw-2rem))] overflow-hidden rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-lg',
           className,
         )}
       >

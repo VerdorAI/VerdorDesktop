@@ -1,0 +1,29 @@
+// Original file: proto/verdor/core/v1/session.proto
+
+import type { HarnessKind as _verdor_core_v1_HarnessKind, HarnessKind__Output as _verdor_core_v1_HarnessKind__Output } from '../../../verdor/core/v1/HarnessKind';
+import type { HarnessCapabilities as _verdor_core_v1_HarnessCapabilities, HarnessCapabilities__Output as _verdor_core_v1_HarnessCapabilities__Output } from '../../../verdor/core/v1/HarnessCapabilities';
+import type { TurnStatus as _verdor_core_v1_TurnStatus, TurnStatus__Output as _verdor_core_v1_TurnStatus__Output } from '../../../verdor/core/v1/TurnStatus';
+import type { PendingApproval as _verdor_core_v1_PendingApproval, PendingApproval__Output as _verdor_core_v1_PendingApproval__Output } from '../../../verdor/core/v1/PendingApproval';
+import type { Long } from '@grpc/proto-loader';
+
+export interface WatchAttachedEvent {
+  'daemonEpoch'?: (string);
+  'latestSeq'?: (number | string | Long);
+  'replayFromSeq'?: (number | string | Long);
+  'harnessKind'?: (_verdor_core_v1_HarnessKind);
+  'harnessCapabilities'?: (_verdor_core_v1_HarnessCapabilities | null);
+  'activeTurnId'?: (string);
+  'turnStatus'?: (_verdor_core_v1_TurnStatus);
+  'pendingApprovals'?: (_verdor_core_v1_PendingApproval)[];
+}
+
+export interface WatchAttachedEvent__Output {
+  'daemonEpoch': (string);
+  'latestSeq': (string);
+  'replayFromSeq': (string);
+  'harnessKind': (_verdor_core_v1_HarnessKind__Output);
+  'harnessCapabilities': (_verdor_core_v1_HarnessCapabilities__Output | null);
+  'activeTurnId': (string);
+  'turnStatus': (_verdor_core_v1_TurnStatus__Output);
+  'pendingApprovals': (_verdor_core_v1_PendingApproval__Output)[];
+}

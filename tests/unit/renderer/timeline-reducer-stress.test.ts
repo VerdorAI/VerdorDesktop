@@ -28,7 +28,7 @@ describe('entities/timeline activity verb, specialized Git events & diffStats', 
       'bash',
       JSON.stringify({ command: 'git commit -m "feat: add DiffFlipCounter"' }),
       '[feat/ui-v2 a1b2c3d] feat: add DiffFlipCounter\n 3 files changed, 42 insertions(+), 7 deletions(-)',
-      { repo: 'ZephyrDesktop', branch: 'feat/ui-v2' },
+      { repo: 'VerdorDesktop', branch: 'feat/ui-v2' },
     );
 
     expect(meta.verb).toBe('git_commit');
@@ -50,7 +50,7 @@ describe('entities/timeline activity verb, specialized Git events & diffStats', 
       'bash',
       JSON.stringify({ command: 'git push origin main' }),
       [
-        'To github.com:zephyr/ZephyrDesktop.git',
+        'To github.com:verdor/VerdorDesktop.git',
         '   1111111..3333333  main -> main',
         '2222222 feat: dual runtime adapter (4 files)',
         '3333333 test: add 500fps stress test (2 files)',
@@ -76,7 +76,7 @@ describe('entities/timeline activity verb, specialized Git events & diffStats', 
       ...createEmptySessionViewState(),
       session: makeSessionSummary({ latestSeq: '1' }),
       latestSeq: '1',
-      currentRepoContext: { repo: 'ZephyrDesktop', branch: 'main' },
+      currentRepoContext: { repo: 'VerdorDesktop', branch: 'main' },
     };
 
     state = applySessionFrame(
@@ -88,9 +88,9 @@ describe('entities/timeline activity verb, specialized Git events & diffStats', 
           toolCallId: 'tc-switch',
           toolName: 'git_switch_repo',
           inputJson: JSON.stringify({
-            toRepo: 'ZephyrDocument',
+            toRepo: 'VerdorDocument',
             toBranch: 'docs/v2',
-            worktreePath: '/Users/dev/ZephyrDocument',
+            worktreePath: '/Users/dev/VerdorDocument',
           }),
         },
       }),
@@ -101,17 +101,17 @@ describe('entities/timeline activity verb, specialized Git events & diffStats', 
     expect(tool.gitEvent).toEqual({
       kind: 'git_switch_repo',
       switchRepo: {
-        fromRepo: 'ZephyrDesktop',
+        fromRepo: 'VerdorDesktop',
         fromBranch: 'main',
-        toRepo: 'ZephyrDocument',
+        toRepo: 'VerdorDocument',
         toBranch: 'docs/v2',
-        worktreePath: '/Users/dev/ZephyrDocument',
+        worktreePath: '/Users/dev/VerdorDocument',
       },
     });
     expect(state.currentRepoContext).toEqual({
-      repo: 'ZephyrDocument',
+      repo: 'VerdorDocument',
       branch: 'docs/v2',
-      worktreePath: '/Users/dev/ZephyrDocument',
+      worktreePath: '/Users/dev/VerdorDocument',
     });
   });
 
@@ -305,17 +305,17 @@ describe('500fps textDelta micro-batch stress test (<= 65 flushes/s, 0 lost char
       [
         makeSessionSummary({
           sessionId: 's1',
-          workspaceRoot: '/work/ZephyrDesktop',
+          workspaceRoot: '/work/VerdorDesktop',
           updatedUnixMs: '100',
         }),
         makeSessionSummary({
           sessionId: 's2',
-          workspaceRoot: '/work/ZephyrDesktop',
+          workspaceRoot: '/work/VerdorDesktop',
           updatedUnixMs: '300',
         }),
         makeSessionSummary({
           sessionId: 's3',
-          workspaceRoot: '/work/ZephyrDaemon',
+          workspaceRoot: '/work/VerdorDaemon',
           updatedUnixMs: '200',
         }),
       ],
@@ -323,10 +323,10 @@ describe('500fps textDelta micro-batch stress test (<= 65 flushes/s, 0 lost char
     );
 
     expect(groups).toHaveLength(2);
-    expect(groups[0].projectName).toBe('ZephyrDesktop');
+    expect(groups[0].projectName).toBe('VerdorDesktop');
     expect(groups[0].sessionCount).toBe(2);
     expect(groups[0].pendingApprovalCount).toBe(1);
     expect(groups[0].sessions[0].sessionId).toBe('s2');
-    expect(groups[1].projectName).toBe('ZephyrDaemon');
+    expect(groups[1].projectName).toBe('VerdorDaemon');
   });
 });

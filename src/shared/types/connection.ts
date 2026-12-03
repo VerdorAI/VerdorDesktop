@@ -7,11 +7,11 @@
  * 远程 Bearer 令牌仅保留在内存会话中。
  */
 
-import type { HandshakeResponse__Output } from '../gen/zephyr/core/v1/HandshakeResponse';
-import type { HarnessCapabilities__Output } from '../gen/zephyr/core/v1/HarnessCapabilities';
-import type { HarnessInfo__Output } from '../gen/zephyr/core/v1/HarnessInfo';
-import type { HarnessKind } from '../gen/zephyr/core/v1/HarnessKind';
-import type { NoticeFrame__Output } from '../gen/zephyr/core/v1/NoticeFrame';
+import type { HandshakeResponse__Output } from '../gen/verdor/core/v1/HandshakeResponse';
+import type { HarnessCapabilities__Output } from '../gen/verdor/core/v1/HarnessCapabilities';
+import type { HarnessInfo__Output } from '../gen/verdor/core/v1/HarnessInfo';
+import type { HarnessKind } from '../gen/verdor/core/v1/HarnessKind';
+import type { NoticeFrame__Output } from '../gen/verdor/core/v1/NoticeFrame';
 
 // ==============================
 // Proto 线缆类型重导出
@@ -30,7 +30,7 @@ export type {
 // ==============================
 
 /**
- * ZephyrDesktop 官方支持的三种守护进程运行连接模式（对应 `spec/0002` 与 `design/0003`）。
+ * VerdorDesktop 官方支持的三种守护进程运行连接模式（对应 `spec/0002` 与 `design/0003`）。
  *
  * @remarks
  * - `'persistent'`：连接本机常驻守护进程（按需分离式自启）；
@@ -46,7 +46,7 @@ export type ConnectionMode = 'persistent' | 'ephemeral' | 'remote';
  * - `'direct_tcp'`：直连 mTLS/钉扎叶证书指纹的 gRPC TCP 通道（仅 Electron 原生）；
  * - `'ssh_tunnel'`：通过本地 SSH 端口/UDS 转发连接远端 Socket（仅 Electron 原生）；
  * - `'connect_https'`：基于 Connect-Web HTTPS 的跨平台直连（Electron 与纯 Web 均支持）；
- * - `'hub_zk_relay'`：经 ZephyrHub WSS + Noise NK + yamux 零知识端到端中继通道。
+ * - `'hub_zk_relay'`：经 VerdorHub WSS + Noise NK + yamux 零知识端到端中继通道。
  */
 export type RemoteTransportKind =
   | 'direct_tcp'
@@ -60,7 +60,7 @@ export type RemoteTransportKind =
 export interface PersistentConnectionConfig {
   /** 固定判别字面量，标识常驻连接模式。 */
   mode: 'persistent';
-  /** 未发现活跃常驻守护进程时，是否自动以分离后台进程方式拉起 `zephyr daemon`。 */
+  /** 未发现活跃常驻守护进程时，是否自动以分离后台进程方式拉起 `verdor daemon`。 */
   autoStart?: boolean;
   /** 可选显式 Unix Domain Socket 覆盖路径（主要用于测试或自定义 `socket_path`）。 */
   socketPathOverride?: string;
@@ -100,7 +100,7 @@ export interface SshTunnelRemoteConfig {
   transport: 'ssh_tunnel';
   /** SSH 目标主机标识，例如 `dev@my-server` 或 `~/.ssh/config` 主机别名。 */
   sshTarget: string;
-  /** 目标主机上的远端 Unix Socket 路径，例如 `/home/dev/.zephyr/daemon/d-<hash>.sock`。 */
+  /** 目标主机上的远端 Unix Socket 路径，例如 `/home/dev/.verdor/daemon/d-<hash>.sock`。 */
   remoteSocketPath: string;
   /** 可选 SSH 服务端口（默认遵循 SSH 客户端配置 `22`）。 */
   sshPort?: number;
@@ -121,12 +121,12 @@ export interface ConnectHttpsRemoteConfig {
 }
 
 /**
- * 基于 ZephyrHub 零知识端到端中继的连接配置。
+ * 基于 VerdorHub 零知识端到端中继的连接配置。
  */
 export interface HubZkRelayRemoteConfig {
   /** 固定判别字面量，标识 Hub 零知识中继传输协议。 */
   transport: 'hub_zk_relay';
-  /** ZephyrHub WebSocket 服务端点 URL，例如 `wss://hub.example.com`。 */
+  /** VerdorHub WebSocket 服务端点 URL，例如 `wss://hub.example.com`。 */
   hubUrl: string;
   /** Hub 节点目录中注册的目标守护进程节点 ID。 */
   nodeId: string;
@@ -203,7 +203,7 @@ export interface ConnectionState {
 }
 
 /**
- * 本机守护进程写入 `~/.zephyr/daemon/hosts/<hosthash>/endpoint.json` 的端点元数据记录。
+ * 本机守护进程写入 `~/.verdor/daemon/hosts/<hosthash>/endpoint.json` 的端点元数据记录。
  *
  * @remarks
  * 主进程探活器在读取该文件时使用 `lstatSync` 校验并拒绝跟随符号链接，防止局部提权劫持。
@@ -237,7 +237,7 @@ export interface LocalDaemonProbeResult {
   endpointFound: boolean;
   /** 成功解析出的端点元数据对象；缺失或校验失败时为 `null`。 */
   endpoint: EndpointRecord | null;
-  /** 查找到的可执行 `zephyr` 二进制路径；未找到时为 `null`。 */
+  /** 查找到的可执行 `verdor` 二进制路径；未找到时为 `null`。 */
   daemonBinaryPath: string | null;
   /** 对端点完成快速 gRPC 握手测试是否存活可用。 */
   alive: boolean;

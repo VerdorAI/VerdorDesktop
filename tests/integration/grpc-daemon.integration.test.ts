@@ -5,10 +5,10 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { ConnectionManager } from '../../src/main/connection-manager';
 import {
-  findZephyrDaemonBinary,
+  findVerdorDaemonBinary,
   readEndpointRecord,
 } from '../../src/main/daemon/locator';
-import { resolveZephyrPaths } from '../../src/main/daemon/paths';
+import { resolveVerdorPaths } from '../../src/main/daemon/paths';
 import {
   applySessionFrame,
   createEmptySessionViewState,
@@ -25,17 +25,16 @@ import {
   waitFor,
 } from './helpers/daemon-test-utils';
 
-describe('ZephyrDesktop v1 real ZephyrDaemon 3-mode integration', () => {
+describe('VerdorDesktop v1 real VerdorDaemon 3-mode integration', () => {
   const daemonBin =
-    findZephyrDaemonBinary([
-      path.resolve(__dirname, '../../../VerdorDaemon/bin/zephyr'),
-      path.resolve(__dirname, '../../../ZephyrDaemon/bin/zephyr'),
+    findVerdorDaemonBinary([
+      path.resolve(__dirname, '../../../VerdorDaemon/bin/verdor'),
     ]) ?? '';
 
   let isolatedHome = '';
   let workspaceDir = '';
   let directPort = 0;
-  const directBearerToken = 'zephyr-test-direct-secret-token-987654321';
+  const directBearerToken = 'verdor-test-direct-secret-token-987654321';
 
   let persistentProc: ChildProcess | null = null;
   let persistentDaemonEpoch = '';
@@ -45,28 +44,28 @@ describe('ZephyrDesktop v1 real ZephyrDaemon 3-mode integration', () => {
   beforeAll(async () => {
     if (!daemonBin) {
       throw new Error(
-        'VerdorDaemon/ZephyrDaemon binary not found at ../VerdorDaemon/bin/zephyr, ../ZephyrDaemon/bin/zephyr, or PATH',
+        'VerdorDaemon binary not found at ../VerdorDaemon/bin/verdor or PATH',
       );
     }
 
-    // 必须基于 /tmp 短路径创建隔离 HOME，确保 <home>/.zephyr/daemon/d-<hosthash>.sock.tmp.<pid> 严格低于 100 字节上限
+    // 必须基于 /tmp 短路径创建隔离 HOME，确保 <home>/.verdor/daemon/d-<hosthash>.sock.tmp.<pid> 严格低于 100 字节上限
     isolatedHome = fs.mkdtempSync('/tmp/zd-it-');
     fs.chmodSync(isolatedHome, 0o700);
 
     workspaceDir = path.join(isolatedHome, 'ws');
     fs.mkdirSync(workspaceDir, { recursive: true });
-    fs.writeFileSync(path.join(workspaceDir, 'README.md'), '# Zephyr Integration Test\n');
+    fs.writeFileSync(path.join(workspaceDir, 'README.md'), '# Verdor Integration Test\n');
 
     directPort = await getFreeTcpPort();
 
     // 在隔离 HOME 下写入 0600 权限的 Direct TLS 配置以供 Mode 3 验证
-    const paths = resolveZephyrPaths({ homeDir: isolatedHome });
+    const paths = resolveVerdorPaths({ homeDir: isolatedHome });
     fs.mkdirSync(paths.daemonDir, { recursive: true, mode: 0o700 });
-    fs.chmodSync(paths.zephyrRootDir, 0o700);
+    fs.chmodSync(paths.verdorRootDir, 0o700);
     fs.chmodSync(paths.daemonDir, 0o700);
     seedDirectTlsConfig(paths.daemonDir, directPort, directBearerToken);
 
-    // 在隔离 HOME 下拉起真实常驻 ZephyrDaemon
+    // 在隔离 HOME 下拉起真实常驻 VerdorDaemon
     let daemonStderr = '';
     persistentProc = spawn(
       daemonBin,
@@ -178,7 +177,7 @@ describe('ZephyrDesktop v1 real ZephyrDaemon 3-mode integration', () => {
       const claimRes = await bridge.claimViewport(term.taskId, 96, 28);
       expect(claimRes.ok).toBe(true);
 
-      const marker = `ZEPHYR_DESKTOP_PTY_${Date.now()}`;
+      const marker = `VERDOR_DESKTOP_PTY_${Date.now()}`;
       await bridge.writePtyInput(term.taskId, `echo ${marker}\n`);
 
       await waitFor(() => (ptyText.includes(marker) ? true : null), 8_000);
@@ -306,7 +305,7 @@ describe('ZephyrDesktop v1 real ZephyrDaemon 3-mode integration', () => {
     }
   });
 
-  it('~/.zephyr/desktop/ hygiene: stores only UI preferences & non-secret profiles, zero model configs or secrets', () => {
+  it('~/.verdor/desktop/ hygiene: stores only UI preferences & non-secret profiles, zero model configs or secrets', () => {
     const manager = new ConnectionManager({
       homeDir: isolatedHome,
       daemonBinaryPath: daemonBin,

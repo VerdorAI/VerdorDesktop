@@ -16,7 +16,7 @@ import {
  * `[Main]` 启动隔离临时边车（`--ephemeral`）的入参配置。
  */
 export interface EphemeralSidecarStartOptions {
-  /** 本地 `zephyr` 可执行文件绝对路径。 */
+  /** 本地 `verdor` 可执行文件绝对路径。 */
   binaryPath: string;
 
   /** 传递给子进程 `--home` 及 `HOME` 环境变量的工作主目录路径。 */
@@ -40,7 +40,7 @@ export interface EphemeralSidecarStartOptions {
  * `[Main]` 在 `os.tmpdir()` 或 `/tmp` 下分配一个私有（`0700`）短路径临时套接字目录。
  *
  * @remarks
- * 校验时会额外预留 ZephyrDaemon 原子接管后缀（`.tmp.9999999`）的长度空间，保证
+ * 校验时会额外预留 VerdorDaemon 原子接管后缀（`.tmp.9999999`）的长度空间，保证
  * `<tmpDir>/s.sock.tmp.<pid>` 严格小于 {@link MAX_SOCKET_PATH_BYTES}（100 UTF-8 字节）。
  * 在 macOS 上 `os.tmpdir()`（`/var/folders/...`）往往过长，因此失败时自动回退 `/tmp`。
  *
@@ -51,7 +51,7 @@ export function createShortSidecarSocketDir(): { dir: string; socketPath: string
   const candidates = [os.tmpdir(), '/tmp'];
   for (const base of candidates) {
     try {
-      const dir = fs.mkdtempSync(path.join(base, 'zeph-'));
+      const dir = fs.mkdtempSync(path.join(base, 'verdor-'));
       // 非 Windows 平台收紧为 0700 私有权限，防止其他本机用户访问边车套接字
       if (process.platform !== 'win32') {
         fs.chmodSync(dir, 0o700);
@@ -71,12 +71,12 @@ export function createShortSidecarSocketDir(): { dir: string; socketPath: string
 }
 
 /**
- * `[Main]` 管理隔离运行的 `zephyr daemon --ephemeral --socket <tmp.sock>` 临时边车子进程。
+ * `[Main]` 管理隔离运行的 `verdor daemon --ephemeral --socket <tmp.sock>` 临时边车子进程。
  *
  * @remarks
  * 该模式不触碰 `daemon.lock` 与 `endpoint.json`，不会与已运行的常驻守护进程产生锁竞争。
  * 子进程启动时以 `stdio: ['pipe', 'ignore', 'pipe']` 保持 `stdin` 管道打开：当桌面端调用
- * {@link EphemeralSidecar.stop} 主动关闭 `stdin` 或主进程异常退出时，ZephyrDaemon 内部的
+ * {@link EphemeralSidecar.stop} 主动关闭 `stdin` 或主进程异常退出时，VerdorDaemon 内部的
  * `watchEphemeralParent()` 会感知 EOF 并自动优雅退出。
  */
 export class EphemeralSidecar {
@@ -222,7 +222,7 @@ export class EphemeralSidecar {
    *
    * @remarks
    * 三阶段逐级退出策略：
-   * 1. 关闭 `stdin` 管道触发 ZephyrDaemon `watchEphemeralParent()` 优雅关机；
+   * 1. 关闭 `stdin` 管道触发 VerdorDaemon `watchEphemeralParent()` 优雅关机；
    * 2. 若 2.5 秒后仍未退出，发送 `SIGTERM`；
    * 3. 若 5 秒后仍未退出，发送 `SIGKILL` 强制回收后完成清理。
    * 随后删除自动分配的私有临时目录（或显式覆写的套接字文件）。
@@ -244,7 +244,7 @@ export class EphemeralSidecar {
 
         proc.once('exit', done);
 
-        // 阶段 1：关闭 stdin 管道 -> 触发 ZephyrDaemon 的 watchEphemeralParent() 优雅退出
+        // 阶段 1：关闭 stdin 管道 -> 触发 VerdorDaemon 的 watchEphemeralParent() 优雅退出
         try {
           proc.stdin?.end();
           proc.stdin?.destroy();

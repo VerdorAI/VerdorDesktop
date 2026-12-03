@@ -2,7 +2,7 @@
  * `[Renderer]` 守护进程节点连接、本机探活、远程节点配置档案与 Harness 能力矩阵状态库。
  *
  * @remarks
- * 本模块运行于浏览器/渲染进程，通过 {@link getZephyrClient} 统一适配器屏蔽 Electron IPC
+ * 本模块运行于浏览器/渲染进程，通过 {@link getVerdorClient} 统一适配器屏蔽 Electron IPC
  * 与纯 Web Connect-Web 之间的差异。所有操作均维护多节点列表 `nodes` 与当前活跃节点
  * `activeNodeId`，可供 React 组件通过选择器订阅，或在事件回调、路由守卫中通过
  * `useConnectionStore.getState()` 读取与更新。
@@ -17,7 +17,7 @@ import type {
   LocalDaemonProbeResult,
   RemoteNodeProfile,
 } from '@shared/types/index';
-import { getZephyrClient } from '@/platform/runtime';
+import { getVerdorClient } from '@/platform/runtime';
 
 // ==============================
 // 导出类型与初始常量
@@ -182,7 +182,7 @@ export const useConnectionStore = create<ConnectionStoreState>((set, get) => ({
 
   hydrateConnectionState: async () => {
     try {
-      const state = await getZephyrClient().getConnectionState();
+      const state = await getVerdorClient().getConnectionState();
       get().applyConnectionState(state);
       return state;
     } catch (err) {
@@ -223,7 +223,7 @@ export const useConnectionStore = create<ConnectionStoreState>((set, get) => ({
   probeLocalDaemon: async () => {
     set({ probingLocal: true, lastError: null });
     try {
-      const result = await getZephyrClient().probeLocalDaemon();
+      const result = await getVerdorClient().probeLocalDaemon();
       set({ probeResult: result, probingLocal: false });
       return result;
     } catch (err) {
@@ -236,7 +236,7 @@ export const useConnectionStore = create<ConnectionStoreState>((set, get) => ({
   connect: async (config) => {
     set({ connecting: true, lastError: null });
     try {
-      const next = await getZephyrClient().connect(config);
+      const next = await getVerdorClient().connect(config);
       get().applyConnectionState(next, config);
       return next;
     } catch (err) {
@@ -255,7 +255,7 @@ export const useConnectionStore = create<ConnectionStoreState>((set, get) => ({
   },
 
   disconnect: async () => {
-    const next = await getZephyrClient().disconnect();
+    const next = await getVerdorClient().disconnect();
     get().applyConnectionState(next);
     return next;
   },
@@ -265,19 +265,19 @@ export const useConnectionStore = create<ConnectionStoreState>((set, get) => ({
   },
 
   loadProfiles: async () => {
-    const profiles = await getZephyrClient().listProfiles();
+    const profiles = await getVerdorClient().listProfiles();
     set({ profiles });
     return profiles;
   },
 
   saveProfile: async (profile) => {
-    const profiles = await getZephyrClient().saveProfile(profile);
+    const profiles = await getVerdorClient().saveProfile(profile);
     set({ profiles });
     return profiles;
   },
 
   deleteProfile: async (id) => {
-    const profiles = await getZephyrClient().deleteProfile(id);
+    const profiles = await getVerdorClient().deleteProfile(id);
     set({ profiles });
     return profiles;
   },
@@ -285,7 +285,7 @@ export const useConnectionStore = create<ConnectionStoreState>((set, get) => ({
   refreshHarnesses: async (forceProbe = true) => {
     set({ harnessesProbing: true });
     try {
-      const harnesses = await getZephyrClient().listHarnesses(forceProbe);
+      const harnesses = await getVerdorClient().listHarnesses(forceProbe);
       set((prev) => ({
         harnessesProbing: false,
         connection: {

@@ -3,7 +3,7 @@
  */
 
 import type { StateCreator } from 'zustand';
-import { getZephyrClient, setSimulatedRuntimeOverride } from '@/platform/runtime';
+import { getVerdorClient, setSimulatedRuntimeOverride } from '@/platform/runtime';
 import {
   RIGHT_BASE_WIDTH_DEFAULT,
   RIGHT_BASE_WIDTH_MAX,
@@ -72,7 +72,7 @@ export const createPreferencesSidebarSlice: StateCreator<
 > = (set, get) => ({
   hydrateFromPreferences: async () => {
     try {
-      const prefs = await getZephyrClient().getPreferences();
+      const prefs = await getVerdorClient().getPreferences();
       const theme: ThemeMode = prefs.theme ?? get().theme;
       const motionMode: MotionMode = prefs.motionMode ?? get().motionMode;
       const resolvedTheme = resolveTheme(theme);
@@ -147,7 +147,7 @@ export const createPreferencesSidebarSlice: StateCreator<
       resolvedMotionMode: get().resolvedMotionMode,
       isWindowVisible: get().isWindowVisible,
     });
-    void getZephyrClient()
+    void getVerdorClient()
       .updatePreferences({ theme })
       .catch(() => {});
   },
@@ -160,14 +160,14 @@ export const createPreferencesSidebarSlice: StateCreator<
       resolvedMotionMode,
       isWindowVisible: get().isWindowVisible,
     });
-    void getZephyrClient()
+    void getVerdorClient()
       .updatePreferences({ motionMode })
       .catch(() => {});
   },
 
   setWebLinkPreviewEnabled: (webLinkPreviewEnabled) => {
     set({ webLinkPreviewEnabled });
-    void getZephyrClient()
+    void getVerdorClient()
       .updatePreferences({ webLinkPreviewEnabled })
       .catch(() => {});
   },
@@ -177,7 +177,7 @@ export const createPreferencesSidebarSlice: StateCreator<
       sidebarOpen,
       sidebarPeekOpen: sidebarOpen ? false : prev.sidebarPeekOpen,
     }));
-    void getZephyrClient()
+    void getVerdorClient()
       .updatePreferences({ sidebarOpen })
       .catch(() => {});
   },
@@ -189,7 +189,7 @@ export const createPreferencesSidebarSlice: StateCreator<
   setSidebarWidth: (width) => {
     const sidebarWidth = clamp(width, SIDEBAR_WIDTH_MIN, SIDEBAR_WIDTH_MAX);
     set({ sidebarWidth });
-    void getZephyrClient()
+    void getVerdorClient()
       .updatePreferences({ sidebarWidth })
       .catch(() => {});
   },
@@ -210,7 +210,7 @@ export const createPreferencesSidebarSlice: StateCreator<
       ? current.filter((item) => item !== id)
       : [id, ...current];
     set({ pinnedSessionIds });
-    void getZephyrClient()
+    void getVerdorClient()
       .updatePreferences({ pinnedSessionIds })
       .catch(() => {});
   },
@@ -226,7 +226,7 @@ export const createPreferencesSidebarSlice: StateCreator<
       delete nextAliases[id];
     }
     set({ localSessionAliases: nextAliases });
-    void getZephyrClient()
+    void getVerdorClient()
       .updatePreferences({ localSessionAliases: nextAliases })
       .catch(() => {});
   },

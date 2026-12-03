@@ -20,7 +20,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { readEndpointRecord } from '../../../src/main/daemon/locator';
-import { resolveZephyrPaths } from '../../../src/main/daemon/paths';
+import { resolveVerdorPaths } from '../../../src/main/daemon/paths';
 import { getFreePort, waitFor, type CdpPageClient } from './cdp-electron';
 
 // ==============================
@@ -28,7 +28,7 @@ import { getFreePort, waitFor, type CdpPageClient } from './cdp-electron';
 // ==============================
 
 /**
- * 在隔离 `$HOME` 下运行的常驻 `ZephyrDaemon` 测试实例描述。
+ * 在隔离 `$HOME` 下运行的常驻 `VerdorDaemon` 测试实例描述。
  */
 export interface IsolatedPersistentDaemon {
   /** 隔离的临时 HOME 目录路径（位于 `/tmp` 下以保证 UDS 路径长度低于 100 字节）。 */
@@ -48,9 +48,9 @@ export interface IsolatedPersistentDaemon {
 }
 
 /**
- * 在 `/tmp` 短路径隔离环境下初始化 Direct TLS 配置并启动常驻 `ZephyrDaemon`。
+ * 在 `/tmp` 短路径隔离环境下初始化 Direct TLS 配置并启动常驻 `VerdorDaemon`。
  *
- * @param daemonBin - `zephyr` 可执行文件绝对路径
+ * @param daemonBin - `verdor` 可执行文件绝对路径
  * @param bearerToken - 写入 `auth.json` 的 Direct TLS Bearer 认证令牌
  * @returns 已完成就绪探测并读取到 `endpoint.json` 的 {@link IsolatedPersistentDaemon}
  * @throws 当子进程提前退出或 12 秒内未生成 `endpoint.json` 时抛出异常
@@ -59,14 +59,14 @@ export async function startIsolatedPersistentDaemon(
   daemonBin: string,
   bearerToken: string,
 ): Promise<IsolatedPersistentDaemon> {
-  // 使用 /tmp 短路径确保 <home>/.zephyr/daemon/d-<hosthash>.sock.tmp.<pid> 低于 100 字节上限
+  // 使用 /tmp 短路径确保 <home>/.verdor/daemon/d-<hosthash>.sock.tmp.<pid> 低于 100 字节上限
   const isolatedHome = fs.mkdtempSync('/tmp/zd-e2e-');
   fs.chmodSync(isolatedHome, 0o700);
 
   const directPort = await getFreePort();
-  const paths = resolveZephyrPaths({ homeDir: isolatedHome });
+  const paths = resolveVerdorPaths({ homeDir: isolatedHome });
   fs.mkdirSync(paths.daemonDir, { recursive: true, mode: 0o700 });
-  fs.chmodSync(paths.zephyrRootDir, 0o700);
+  fs.chmodSync(paths.verdorRootDir, 0o700);
   fs.chmodSync(paths.daemonDir, 0o700);
 
   const settingsFile = path.join(paths.daemonDir, 'settings.json');
@@ -102,14 +102,14 @@ export async function startIsolatedPersistentDaemon(
     () => {
       if (proc.exitCode !== null) {
         throw new Error(
-          `Persistent ZephyrDaemon exited early (code=${proc.exitCode}): ${daemonStderr}`,
+          `Persistent VerdorDaemon exited early (code=${proc.exitCode}): ${daemonStderr}`,
         );
       }
       return readEndpointRecord(paths.endpointFile);
     },
     12_000,
     80,
-    'isolated ZephyrDaemon endpoint.json',
+    'isolated VerdorDaemon endpoint.json',
   );
 
   return {

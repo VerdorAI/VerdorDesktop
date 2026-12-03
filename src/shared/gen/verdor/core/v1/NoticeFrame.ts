@@ -1,0 +1,42 @@
+// Original file: proto/verdor/core/v1/notice.proto
+
+import type { NoticeHeartbeat as _verdor_core_v1_NoticeHeartbeat, NoticeHeartbeat__Output as _verdor_core_v1_NoticeHeartbeat__Output } from '../../../verdor/core/v1/NoticeHeartbeat';
+import type { SessionChangedNotice as _verdor_core_v1_SessionChangedNotice, SessionChangedNotice__Output as _verdor_core_v1_SessionChangedNotice__Output } from '../../../verdor/core/v1/SessionChangedNotice';
+import type { ApprovalPendingNotice as _verdor_core_v1_ApprovalPendingNotice, ApprovalPendingNotice__Output as _verdor_core_v1_ApprovalPendingNotice__Output } from '../../../verdor/core/v1/ApprovalPendingNotice';
+import type { ApprovalResolvedNotice as _verdor_core_v1_ApprovalResolvedNotice, ApprovalResolvedNotice__Output as _verdor_core_v1_ApprovalResolvedNotice__Output } from '../../../verdor/core/v1/ApprovalResolvedNotice';
+import type { BackgroundTaskNotice as _verdor_core_v1_BackgroundTaskNotice, BackgroundTaskNotice__Output as _verdor_core_v1_BackgroundTaskNotice__Output } from '../../../verdor/core/v1/BackgroundTaskNotice';
+import type { DaemonStatusNotice as _verdor_core_v1_DaemonStatusNotice, DaemonStatusNotice__Output as _verdor_core_v1_DaemonStatusNotice__Output } from '../../../verdor/core/v1/DaemonStatusNotice';
+import type { PluginStateChangedNotice as _verdor_core_v1_PluginStateChangedNotice, PluginStateChangedNotice__Output as _verdor_core_v1_PluginStateChangedNotice__Output } from '../../../verdor/core/v1/PluginStateChangedNotice';
+import type { PluginUiEffectNotice as _verdor_core_v1_PluginUiEffectNotice, PluginUiEffectNotice__Output as _verdor_core_v1_PluginUiEffectNotice__Output } from '../../../verdor/core/v1/PluginUiEffectNotice';
+import type { PluginViewPatchedNotice as _verdor_core_v1_PluginViewPatchedNotice, PluginViewPatchedNotice__Output as _verdor_core_v1_PluginViewPatchedNotice__Output } from '../../../verdor/core/v1/PluginViewPatchedNotice';
+import type { Long } from '@grpc/proto-loader';
+
+export interface NoticeFrame {
+  'noticeId'?: (number | string | Long);
+  'timestampUnixMs'?: (number | string | Long);
+  'heartbeat'?: (_verdor_core_v1_NoticeHeartbeat | null);
+  'sessionChanged'?: (_verdor_core_v1_SessionChangedNotice | null);
+  'approvalPending'?: (_verdor_core_v1_ApprovalPendingNotice | null);
+  'approvalResolved'?: (_verdor_core_v1_ApprovalResolvedNotice | null);
+  'backgroundTask'?: (_verdor_core_v1_BackgroundTaskNotice | null);
+  'daemonStatus'?: (_verdor_core_v1_DaemonStatusNotice | null);
+  'pluginStateChanged'?: (_verdor_core_v1_PluginStateChangedNotice | null);
+  'pluginUiEffect'?: (_verdor_core_v1_PluginUiEffectNotice | null);
+  'pluginViewPatched'?: (_verdor_core_v1_PluginViewPatchedNotice | null);
+  'payload'?: "heartbeat"|"sessionChanged"|"approvalPending"|"approvalResolved"|"backgroundTask"|"daemonStatus"|"pluginStateChanged"|"pluginUiEffect"|"pluginViewPatched";
+}
+
+export interface NoticeFrame__Output {
+  'noticeId': (string);
+  'timestampUnixMs': (string);
+  'heartbeat'?: (_verdor_core_v1_NoticeHeartbeat__Output | null);
+  'sessionChanged'?: (_verdor_core_v1_SessionChangedNotice__Output | null);
+  'approvalPending'?: (_verdor_core_v1_ApprovalPendingNotice__Output | null);
+  'approvalResolved'?: (_verdor_core_v1_ApprovalResolvedNotice__Output | null);
+  'backgroundTask'?: (_verdor_core_v1_BackgroundTaskNotice__Output | null);
+  'daemonStatus'?: (_verdor_core_v1_DaemonStatusNotice__Output | null);
+  'pluginStateChanged'?: (_verdor_core_v1_PluginStateChangedNotice__Output | null);
+  'pluginUiEffect'?: (_verdor_core_v1_PluginUiEffectNotice__Output | null);
+  'pluginViewPatched'?: (_verdor_core_v1_PluginViewPatchedNotice__Output | null);
+  'payload'?: "heartbeat"|"sessionChanged"|"approvalPending"|"approvalResolved"|"backgroundTask"|"daemonStatus"|"pluginStateChanged"|"pluginUiEffect"|"pluginViewPatched";
+}

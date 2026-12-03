@@ -2,7 +2,7 @@ import * as React from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { ArrowLeft, Info, Unplug } from 'lucide-react';
 import { AsyncActionButton, StatusIndicator } from '@/components/common';
-import { ZephyrBrandIcon } from '@/components/icons';
+import { VerdorBrandIcon } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities } from '@/platform/runtime';
@@ -30,7 +30,7 @@ export interface ConnectionPageProps {
  * `[Renderer]` `/connect` 节点连接向导与「节点与接入方式」管理视图。
  *
  * @remarks
- * 组合本机常驻/边车探测（{@link LocalDaemonCard}）、ZephyrHub 零知识中继（{@link HubAccountCard}）
+ * 组合本机常驻/边车探测（{@link LocalDaemonCard}）、VerdorHub 零知识中继（{@link HubAccountCard}）
  * 与远端直连卡片（{@link RemoteNodeCard}），并遵循以下运行时与状态边界：
  * - 页面挂载后自动调用 `useConnectionStore.loadProfiles()` 恢复已保存的远端节点档案，加载异常时
  *   静默降级不阻断向导页展示；
@@ -93,7 +93,7 @@ export const ConnectionPage: React.FC<ConnectionPageProps> = ({ onConnected, cla
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-1">
             <div className="flex items-center gap-2.5">
-              <ZephyrBrandIcon size={24} />
+              <VerdorBrandIcon size={24} />
               <h1 className="text-[20px] font-medium tracking-[-0.015em] text-foreground">
                 节点与接入方式
               </h1>

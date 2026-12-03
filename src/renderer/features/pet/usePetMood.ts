@@ -9,7 +9,7 @@ import { useUiStore } from '@/stores/ui.store';
 // ==============================
 
 /**
- * 幽篁灵（Zephyr Pet）六态情绪预览的固定轮询顺序。
+ * 幽篁灵（Verdor Pet）六态情绪预览的固定轮询顺序。
  *
  * @remarks
  * 数组经 `Object.freeze` 冻结，供 {@link usePetMood} 的预览切换逻辑与独立浮窗状态按钮共同复用。
@@ -52,7 +52,7 @@ export interface UsePetMoodResult {
 // ==============================
 
 /**
- * `[Renderer]` 订阅幽篁灵（Zephyr Pet）情绪、停靠位及浮窗能力的事件驱动 Hook。
+ * `[Renderer]` 订阅幽篁灵（Verdor Pet）情绪、停靠位及浮窗能力的事件驱动 Hook。
  *
  * @remarks
  * 本 Hook 严格遵循零功耗 0fps 架构（`design/0006 §4 & §5.3`）：内部不启动任何轮询定时器或

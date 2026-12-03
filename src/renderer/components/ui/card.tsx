@@ -14,7 +14,7 @@ import { cn } from '@/lib/utils';
  * <Card>
  *   <CardHeader>
  *     <CardTitle>本地守护进程</CardTitle>
- *     <CardDescription>管理本机 ZephyrDaemon 连接与运行状态</CardDescription>
+ *     <CardDescription>管理本机 VerdorDaemon 连接与运行状态</CardDescription>
  *   </CardHeader>
  *   <CardContent>运行正常</CardContent>
  *   <CardFooter>

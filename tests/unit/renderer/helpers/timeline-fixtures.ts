@@ -30,8 +30,8 @@ export function makeSessionSummary(
   return {
     sessionId: 'sess-1',
     title: '重构渲染底层',
-    workspaceRoot: '/Users/dev/ZephyrDesktop',
-    effectiveCwd: '/Users/dev/ZephyrDesktop',
+    workspaceRoot: '/Users/dev/VerdorDesktop',
+    effectiveCwd: '/Users/dev/VerdorDesktop',
     worktreePath: '',
     worktreeBranch: 'main',
     harnessKind: 'HARNESS_KIND_BAMBOO',

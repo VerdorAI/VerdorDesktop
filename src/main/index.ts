@@ -1,5 +1,5 @@
 /**
- * `[Main]` ZephyrDesktop Electron 主进程应用启动入口与核心服务装配管线。
+ * `[Main]` VerdorDesktop Electron 主进程应用启动入口与核心服务装配管线。
  *
  * @remarks
  * 本模块运行于 Electron `main` 主进程（构建产物 `dist/main/index.cjs`），负责编排从协议注册、
@@ -13,7 +13,7 @@
  * 3. 调用 {@link acquireSingleInstanceLock} 抢占系统级单实例锁（失败时立即退出）；
  * 4. 在 `app.whenReady()` 回调内依次装配：
  *    - {@link ConnectionManager}（管理本地/远端 gRPC 通道与临时边车）；
- *    - {@link registerZephyrIpc}（挂载全部领域 `ipcMain.handle` 与向渲染层广播的事件总线）；
+ *    - {@link registerVerdorIpc}（挂载全部领域 `ipcMain.handle` 与向渲染层广播的事件总线）；
  *    - {@link registerPluginProtocolHandler}（挂载代理 `verdor-plugin://` 资产读取处理器）；
  *    - {@link WindowManager}、{@link TrayManager} 与 {@link setupApplicationMenu}；
  *    - {@link registerAppLifecycle} 挂载跨平台窗口激活与 `before-quit` 优雅退出链；
@@ -38,7 +38,7 @@ import {
   WindowManager,
 } from './app';
 import { ConnectionManager } from './connection-manager';
-import { registerZephyrIpc } from './ipc';
+import { registerVerdorIpc } from './ipc';
 import {
   registerPluginProtocolHandler,
   registerPluginProtocolScheme,
@@ -55,11 +55,11 @@ registerPluginProtocolScheme();
 let windowManager: WindowManager | null = null;
 
 process.on('uncaughtException', (err) => {
-  console.error('[zephyr-desktop] Uncaught exception in main process:', err);
+  console.error('[verdor-desktop] Uncaught exception in main process:', err);
 });
 
 process.on('unhandledRejection', (reason) => {
-  console.error('[zephyr-desktop] Unhandled promise rejection in main process:', reason);
+  console.error('[verdor-desktop] Unhandled promise rejection in main process:', reason);
 });
 
 const hasSingleInstanceLock = acquireSingleInstanceLock(() => windowManager);
@@ -67,7 +67,7 @@ const hasSingleInstanceLock = acquireSingleInstanceLock(() => windowManager);
 if (hasSingleInstanceLock) {
   void app.whenReady().then(() => {
     const connectionManager = new ConnectionManager();
-    const unregisterIpc = registerZephyrIpc(connectionManager);
+    const unregisterIpc = registerVerdorIpc(connectionManager);
     const unregisterPluginProtocol = registerPluginProtocolHandler(connectionManager);
 
     windowManager = new WindowManager({

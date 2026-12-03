@@ -11,7 +11,7 @@
 
 import { ipcRenderer, type IpcRendererEvent } from 'electron';
 import { IPC_EVENTS, IPC_INVOKE } from '../../shared/contracts/channels';
-import type { ZephyrDesktopApi } from '../../shared/contracts/desktop-api';
+import type { VerdorDesktopApi } from '../../shared/contracts/desktop-api';
 import type {
   ConnectionConfig,
   ConnectionState,
@@ -55,7 +55,7 @@ export function subscribeIpcEvent<T>(channel: string, cb: (payload: T) => void):
  * `[Preload]` 连接管理、本地非敏感偏好/节点档案与全局通知能力接口子集。
  */
 export type ConnectionPreloadApi = Pick<
-  ZephyrDesktopApi,
+  VerdorDesktopApi,
   | 'getConnectionState'
   | 'probeLocalDaemon'
   | 'connect'
@@ -72,7 +72,7 @@ export type ConnectionPreloadApi = Pick<
 >;
 
 /**
- * `[Preload]` 挂载到 `window.zephyr` 的连接管理、配置存储与全局通知桥接实现。
+ * `[Preload]` 挂载到 `window.verdor` 的连接管理、配置存储与全局通知桥接实现。
  *
  * @remarks
  * - `invoke` 方向通道：经 {@link IPC_INVOKE} 转发至主进程 `connection.ipc.ts` 处理器；

@@ -14,7 +14,7 @@ import type {
   TaskScope,
 } from '@shared/types/index';
 import { extractProjectName } from '@/lib/format';
-import { getZephyrClient } from '@/platform/runtime';
+import { getVerdorClient } from '@/platform/runtime';
 
 // ==============================
 // 导出 Store 契约与实例
@@ -122,7 +122,7 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
 
   refreshTasks: async (req) => {
     try {
-      const tasks = await getZephyrClient().listBackgroundTasks(
+      const tasks = await getVerdorClient().listBackgroundTasks(
         req ?? { scope: 'TASK_SCOPE_WORKSPACE' },
       );
       set((prev) => {
@@ -160,7 +160,7 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
 
   setDrawerOpen: (drawerOpen) => {
     set({ drawerOpen });
-    void getZephyrClient()
+    void getVerdorClient()
       .updatePreferences({ terminalOpen: drawerOpen })
       .catch(() => {});
   },
@@ -168,13 +168,13 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
   setDrawerHeight: (height) => {
     const clamped = Math.max(MIN_DRAWER_HEIGHT, Math.min(MAX_DRAWER_HEIGHT, Math.round(height)));
     set({ drawerHeight: clamped });
-    void getZephyrClient()
+    void getVerdorClient()
       .updatePreferences({ terminalHeight: clamped })
       .catch(() => {});
   },
 
   createUserTerminal: async (req) => {
-    const client = getZephyrClient();
+    const client = getVerdorClient();
     const task = await client.createUserTerminal({
       ...req,
       title: req.title ?? `Shell · ${extractProjectName(req.workspaceRoot)}`,
@@ -187,14 +187,14 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
     return task;
   },
 
-  writeInput: (taskId, data) => getZephyrClient().writePtyInput(taskId, data),
+  writeInput: (taskId, data) => getVerdorClient().writePtyInput(taskId, data),
 
-  resizeTask: (taskId, cols, rows) => getZephyrClient().resizePty(taskId, cols, rows),
+  resizeTask: (taskId, cols, rows) => getVerdorClient().resizePty(taskId, cols, rows),
 
-  claimViewport: (taskId, cols, rows) => getZephyrClient().claimViewport(taskId, cols, rows),
+  claimViewport: (taskId, cols, rows) => getVerdorClient().claimViewport(taskId, cols, rows),
 
   killTask: async (taskId, force = false) => {
-    const res = await getZephyrClient().killBackgroundTask(taskId, force);
+    const res = await getVerdorClient().killBackgroundTask(taskId, force);
     await get().refreshTasks();
     return res;
   },

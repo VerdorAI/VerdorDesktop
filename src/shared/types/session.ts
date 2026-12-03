@@ -6,17 +6,17 @@
  * 不依赖 Node、Electron 或 DOM 运行时。
  */
 
-import type { ApprovalDecisionKind } from '../gen/zephyr/core/v1/ApprovalDecisionKind';
-import type { DeleteSessionResponse__Output } from '../gen/zephyr/core/v1/DeleteSessionResponse';
-import type { GetSessionSnapshotResponse__Output } from '../gen/zephyr/core/v1/GetSessionSnapshotResponse';
-import type { HarnessKind } from '../gen/zephyr/core/v1/HarnessKind';
-import type { PendingApproval__Output } from '../gen/zephyr/core/v1/PendingApproval';
-import type { SendSessionCommandRequest } from '../gen/zephyr/core/v1/SendSessionCommandRequest';
-import type { SendSessionCommandResponse__Output } from '../gen/zephyr/core/v1/SendSessionCommandResponse';
-import type { SessionServerFrame__Output } from '../gen/zephyr/core/v1/SessionServerFrame';
-import type { SessionSummary__Output } from '../gen/zephyr/core/v1/SessionSummary';
-import type { StoredMessage__Output } from '../gen/zephyr/core/v1/StoredMessage';
-import type { WorktreeMode } from '../gen/zephyr/core/v1/WorktreeMode';
+import type { ApprovalDecisionKind } from '../gen/verdor/core/v1/ApprovalDecisionKind';
+import type { DeleteSessionResponse__Output } from '../gen/verdor/core/v1/DeleteSessionResponse';
+import type { GetSessionSnapshotResponse__Output } from '../gen/verdor/core/v1/GetSessionSnapshotResponse';
+import type { HarnessKind } from '../gen/verdor/core/v1/HarnessKind';
+import type { PendingApproval__Output } from '../gen/verdor/core/v1/PendingApproval';
+import type { SendSessionCommandRequest } from '../gen/verdor/core/v1/SendSessionCommandRequest';
+import type { SendSessionCommandResponse__Output } from '../gen/verdor/core/v1/SendSessionCommandResponse';
+import type { SessionServerFrame__Output } from '../gen/verdor/core/v1/SessionServerFrame';
+import type { SessionSummary__Output } from '../gen/verdor/core/v1/SessionSummary';
+import type { StoredMessage__Output } from '../gen/verdor/core/v1/StoredMessage';
+import type { WorktreeMode } from '../gen/verdor/core/v1/WorktreeMode';
 
 // ==============================
 // Proto 会话领域类型重导出

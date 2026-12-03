@@ -77,7 +77,7 @@ export interface KeyValueTableProps {
  *   dense
  *   items={[
  *     { key: 'endpoint', label: 'gRPC 地址', value: '127.0.0.1:50051', copyValue: '127.0.0.1:50051' },
- *     { key: 'protocol', label: '协议版本', value: 'zephyr.core.v1' },
+ *     { key: 'protocol', label: '协议版本', value: 'verdor.core.v1' },
  *   ]}
  * />
  * ```

@@ -10,7 +10,7 @@ import type { ConnectionManager } from '../connection-manager';
  * `[Main]` 注册严格脱敏后的 `ConfigService` IPC 处理器。
  *
  * @remarks
- * 安全边界：仅透传由 ZephyrDaemon 脱敏后的配置摘要（`getConfigSummary`）、节点身份与 TLS
+ * 安全边界：仅透传由 VerdorDaemon 脱敏后的配置摘要（`getConfigSummary`）、节点身份与 TLS
  * 证书指纹（`getIdentity`）及诊断信息（`getDiagnostics`），**绝不向渲染进程返回任何明文模型密钥、
  * OAuth 凭据或 Bearer Token**。
  *

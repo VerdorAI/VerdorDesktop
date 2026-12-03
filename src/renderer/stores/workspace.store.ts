@@ -14,7 +14,7 @@ import type {
   SlashCommandInfo__Output,
   WorktreeInfo__Output,
 } from '@shared/types/index';
-import { getZephyrClient } from '@/platform/runtime';
+import { getVerdorClient } from '@/platform/runtime';
 import { useUiStore } from './ui.store';
 
 // ==============================
@@ -163,7 +163,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => ({
 
     set({ workspaceRoot: targetRoot, loadingGit: true, lastError: null });
     try {
-      const client = getZephyrClient();
+      const client = getVerdorClient();
       const [gitStatus, worktrees] = await Promise.all([
         client.getGitStatus(targetRoot),
         client.listWorktrees(targetRoot),
@@ -188,7 +188,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => ({
     const cached = get().mentionsCache[cacheKey];
     if (cached) return cached;
 
-    const candidates = await getZephyrClient().completeMention(workspaceRoot, query, limit);
+    const candidates = await getVerdorClient().completeMention(workspaceRoot, query, limit);
     set((prev) => ({
       mentionsCache: {
         ...prev.mentionsCache,
@@ -205,7 +205,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => ({
       return [];
     }
     try {
-      const skills = await getZephyrClient().listSkills(targetRoot);
+      const skills = await getVerdorClient().listSkills(targetRoot);
       set({ skills });
       return skills;
     } catch {
@@ -219,7 +219,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => ({
       return [];
     }
     try {
-      const slashCommands = await getZephyrClient().listCommands(sessionId);
+      const slashCommands = await getVerdorClient().listCommands(sessionId);
       set({ slashCommands });
       return slashCommands;
     } catch {

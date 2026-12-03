@@ -2,12 +2,12 @@
  * `[Renderer]` Electron IPC 客户端适配器模块。
  *
  * @remarks
- * 将 Preload 通过 `contextBridge.exposeInMainWorld('zephyr', ...)` 暴露的白名单桥接对象
- * {@link ZephyrDesktopApi} 包装为标准 {@link ZephyrClient} 实现，确保上层 Store 与 Feature
+ * 将 Preload 通过 `contextBridge.exposeInMainWorld('verdor', ...)` 暴露的白名单桥接对象
+ * {@link VerdorDesktopApi} 包装为标准 {@link VerdorClient} 实现，确保上层 Store 与 Feature
  * 始终与 Electron 全局变量解耦，并对可选的插件能力方法提供向后兼容降级。
  */
 
-import type { ZephyrClient, ZephyrDesktopApi } from '@shared/contracts/desktop-api';
+import type { VerdorClient, VerdorDesktopApi } from '@shared/contracts/desktop-api';
 import type {
   BackgroundTaskSummary__Output,
   ConnectionConfig,
@@ -56,24 +56,24 @@ import type {
 // ==============================
 
 /**
- * `[Renderer]` 封装 Electron Preload `window.zephyr` 桥接对象的 {@link ZephyrClient} 实现。
+ * `[Renderer]` 封装 Electron Preload `window.verdor` 桥接对象的 {@link VerdorClient} 实现。
  *
  * @remarks
- * - **进程隔离边界**：本适配器运行在沙盒渲染进程，仅通过白名单 {@link ZephyrDesktopApi}
+ * - **进程隔离边界**：本适配器运行在沙盒渲染进程，仅通过白名单 {@link VerdorDesktopApi}
  *   方法经由 IPC 与主进程通信，不直接接触 `ipcRenderer` 或 Node 模块；
  * - **旧版 Preload 兼容**：针对可选插件桥接方法，只读探查方法缺失时静默降级返回空结果或
  *   `unimplemented: true`，交互或信任变更方法缺失时显式 reject `Error`；
  * - **事件订阅清理**：所有 `on*` 方法均透传返回幂等的注销回调函数，调用方应在组件卸载时执行。
  */
-export class ElectronIpcAdapter implements ZephyrClient {
-  private readonly bridge: ZephyrDesktopApi;
+export class ElectronIpcAdapter implements VerdorClient {
+  private readonly bridge: VerdorDesktopApi;
 
   /**
    * 构造 Electron IPC 适配器实例。
    *
-   * @param bridge - Preload 注入的白名单桌面 API 对象（通常来自 `window.zephyr`）
+   * @param bridge - Preload 注入的白名单桌面 API 对象（通常来自 `window.verdor`）
    */
-  constructor(bridge: ZephyrDesktopApi) {
+  constructor(bridge: VerdorDesktopApi) {
     this.bridge = bridge;
   }
 
@@ -385,11 +385,11 @@ export class ElectronIpcAdapter implements ZephyrClient {
 }
 
 /**
- * 基于 Electron Preload 桥接对象创建 {@link ZephyrClient} 实例。
+ * 基于 Electron Preload 桥接对象创建 {@link VerdorClient} 实例。
  *
- * @param bridge - Preload 注入的 {@link ZephyrDesktopApi} 对象
+ * @param bridge - Preload 注入的 {@link VerdorDesktopApi} 对象
  * @returns 封装后的 {@link ElectronIpcAdapter} 客户端实例
  */
-export function createElectronAdapter(bridge: ZephyrDesktopApi): ZephyrClient {
+export function createElectronAdapter(bridge: VerdorDesktopApi): VerdorClient {
   return new ElectronIpcAdapter(bridge);
 }

@@ -1,9 +1,9 @@
 /**
- * 提供 ZephyrDaemon 集成测试共用的端口分配、进程探测、轮询等待与隔离配置工具。
+ * 提供 VerdorDaemon 集成测试共用的端口分配、进程探测、轮询等待与隔离配置工具。
  *
  * @remarks
  * 本模块运行于 Node 测试进程（Vitest `integration` 层），用于在不污染宿主
- * `~/.zephyr` 的前提下生成隔离配置并管理真实的 `zephyr` 守护进程生命周期。
+ * `~/.verdor` 的前提下生成隔离配置并管理真实的 `verdor` 守护进程生命周期。
  * 命名不以 `.test.ts` 结尾，不会被 Vitest 收集为测试文件。
  *
  * ## 核心导出
@@ -116,9 +116,9 @@ export async function waitFor<T>(
  * 在隔离守护进程目录中写入启用 Direct TLS 的 `settings.json` 与 `auth.json`。
  *
  * @remarks
- * 严格设置两个配置文件权限为 `0o600`，以满足 `ZephyrDaemon` 对密钥文件权限的安全校验。
+ * 严格设置两个配置文件权限为 `0o600`，以满足 `VerdorDaemon` 对密钥文件权限的安全校验。
  *
- * @param daemonDir - 隔离环境下的 `.zephyr/daemon` 目录绝对路径
+ * @param daemonDir - 隔离环境下的 `.verdor/daemon` 目录绝对路径
  * @param directPort - Direct TLS 监听的回环 TCP 端口
  * @param bearerToken - 预设的 Bearer 认证令牌
  */

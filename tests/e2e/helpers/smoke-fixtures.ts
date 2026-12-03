@@ -295,7 +295,7 @@ export function buildLiveGitTimelineFrames(
         toolCallId: 'tc-git-push',
         toolName: 'bash',
         output: [
-          'To github.com:zephyr/ZephyrDesktop.git',
+          'To github.com:verdor/VerdorDesktop.git',
           '   7d11a0e..9f4c2a1  main -> main',
           '8c20b1f refactor(main): isolate transport pool (4 files)',
           '9f4c2a1 feat(desktop): split grpc transport (3 files)',
@@ -314,8 +314,8 @@ export function buildLiveGitTimelineFrames(
         toolCallId: 'tc-git-switch',
         toolName: 'git_switch_repo',
         inputJson: JSON.stringify({
-          fromRepo: 'ZephyrDesktop',
-          toRepo: 'ZephyrDocument',
+          fromRepo: 'VerdorDesktop',
+          toRepo: 'VerdorDocument',
           toBranch: 'main',
         }),
       },

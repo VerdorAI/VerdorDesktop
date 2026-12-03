@@ -57,7 +57,7 @@ const DialogClose = DialogPrimitive.Close;
 // ==============================
 
 /**
- * `[Renderer]` {@link Dialog} 半透明全屏遮罩层，自动附带 `zephyr-overlay` 动效类名。
+ * `[Renderer]` {@link Dialog} 半透明全屏遮罩层，自动附带 `verdor-overlay` 动效类名。
  */
 const DialogOverlay = React.forwardRef<
   React.ComponentRef<typeof DialogPrimitive.Overlay>,
@@ -67,7 +67,7 @@ const DialogOverlay = React.forwardRef<
     ref={ref}
     data-slot="dialog-overlay"
     className={cn(
-      'zephyr-overlay fixed inset-0 z-50 bg-black/40',
+      'verdor-overlay fixed inset-0 z-50 bg-black/40',
       className,
     )}
     {...props}
@@ -108,7 +108,7 @@ const DialogContent = React.forwardRef<
         ref={ref}
         data-slot="dialog-content"
         className={cn(
-          'zephyr-dialog-content pointer-events-auto relative grid w-full max-w-lg gap-4 rounded-2xl border border-border bg-card p-5 text-card-foreground shadow-lg focus:outline-none',
+          'verdor-dialog-content pointer-events-auto relative grid w-full max-w-lg gap-4 rounded-2xl border border-border bg-card p-5 text-card-foreground shadow-lg focus:outline-none',
           className,
         )}
         {...props}

@@ -4,7 +4,7 @@
  * 在真实 Chromium（Electron 无 preload 运行态）中启动纯静态 Web 浏览外壳。
  *
  * 关键隔离约束：
- * - 故意省略 `preload` 配置，确保渲染进程中 `window.zephyr === undefined`；
+ * - 故意省略 `preload` 配置，确保渲染进程中 `window.verdor === undefined`；
  * - 强制开启 `contextIsolation: true`、`nodeIntegration: false` 与 `sandbox: true`。
  *
  * 本脚本专供 `tests/e2e/` 端到端测试加载 `dist/renderer/` 构建产物并通过 CDP 巡检页面状态。

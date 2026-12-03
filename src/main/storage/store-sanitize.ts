@@ -52,7 +52,7 @@ export function writeJsonAtomically(filePath: string, payload: unknown): void {
   ensurePrivateDir(dir);
   const tmpPath = path.join(
     dir,
-    `.zephyr-tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`,
+    `.verdor-tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`,
   );
   const serialized = `${JSON.stringify(payload, null, 2)}\n`;
   fs.writeFileSync(tmpPath, serialized, { encoding: 'utf8', mode: 0o600 });

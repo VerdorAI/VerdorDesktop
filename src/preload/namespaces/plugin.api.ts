@@ -30,7 +30,7 @@ import type {
 export type PluginPreloadApi = PluginPreviewBridge;
 
 /**
- * `[Preload]` 挂载到 `window.zephyr` 的插件链接预览与开放插件能力桥接实现（纯 `invoke` 请求-响应）。
+ * `[Preload]` 挂载到 `window.verdor` 的插件链接预览与开放插件能力桥接实现（纯 `invoke` 请求-响应）。
  */
 export const pluginApi: PluginPreloadApi = {
   previewLink: (req: PreviewLinkInput) =>

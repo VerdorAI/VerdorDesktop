@@ -9,7 +9,7 @@
 
 import { ipcRenderer } from 'electron';
 import { IPC_INVOKE } from '../../shared/contracts/channels';
-import type { ZephyrDesktopApi } from '../../shared/contracts/desktop-api';
+import type { VerdorDesktopApi } from '../../shared/contracts/desktop-api';
 
 // ==============================
 // 配置与诊断命名空间类型与实现
@@ -19,12 +19,12 @@ import type { ZephyrDesktopApi } from '../../shared/contracts/desktop-api';
  * `[Preload]` 脱敏配置摘要、节点指纹身份与健康诊断接口子集。
  */
 export type ConfigPreloadApi = Pick<
-  ZephyrDesktopApi,
+  VerdorDesktopApi,
   'getConfigSummary' | 'getIdentity' | 'getDiagnostics'
 >;
 
 /**
- * `[Preload]` 挂载到 `window.zephyr` 的脱敏配置与诊断桥接实现（纯 `invoke` 请求-响应）。
+ * `[Preload]` 挂载到 `window.verdor` 的脱敏配置与诊断桥接实现（纯 `invoke` 请求-响应）。
  */
 export const configApi: ConfigPreloadApi = {
   getConfigSummary: () => ipcRenderer.invoke(IPC_INVOKE.configGetSummary),

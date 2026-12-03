@@ -21,7 +21,7 @@
  * ## 沙箱与安全边界
  *
  * - `ui.iframe@v1` 通过 `<iframe sandbox="allow-scripts">` 与 `verdor-plugin://` 协议严格隔离插件脚本，
- *   禁止访问 `window.zephyr` 预加载接口；每次 `postMessage` 均验证 `event.source` 与 `event.origin`；
+ *   禁止访问 `window.verdor` 预加载接口；每次 `postMessage` 均验证 `event.source` 与 `event.origin`；
  * - `ui.sdui@v1` 禁止任何动态 JS 求值，仅通过白名单表达式解析器与语义化样式令牌渲染视图，
  *   并在内存 + IndexedDB 双层缓存间增量同步状态；
  * - 工作区 `.verdor/plugins/` 下未经显式批准的插件一律由 {@link PluginTrustCard} 阻断运行。

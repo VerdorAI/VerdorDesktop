@@ -16,7 +16,7 @@ import type { RemoteTransportKind } from '@shared/types/connection';
  * 渲染器当前所处的宿主运行时环境标识。
  *
  * @remarks
- * - `'electron'`：运行于 Electron 桌面窗口且已注入 `window.zephyr` Preload 桥接；
+ * - `'electron'`：运行于 Electron 桌面窗口且已注入 `window.verdor` Preload 桥接；
  * - `'web'`：独立静态 Web SPA 或单元测试中无 Preload 桥接的纯浏览器模式。
  */
 export type RuntimeKind = 'electron' | 'web';

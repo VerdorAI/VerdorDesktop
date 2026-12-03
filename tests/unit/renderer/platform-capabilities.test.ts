@@ -5,18 +5,18 @@ import {
   createWebAdapter,
   detectRuntime,
   getPlatformCapabilities,
-  getZephyrClient,
+  getVerdorClient,
   isUnsupportedInWebRuntimeError,
-  resetZephyrClientForTests,
+  resetVerdorClientForTests,
   setSimulatedRuntimeOverride,
   supportsTransport,
   UNSUPPORTED_IN_WEB_RUNTIME,
 } from '@/platform/index';
-import { createZephyrRouter } from '@/app/routes';
+import { createVerdorRouter } from '@/app/routes';
 import { useConnectionStore } from '@/stores/connection.store';
 
 afterEach(() => {
-  resetZephyrClientForTests();
+  resetVerdorClientForTests();
   useConnectionStore.getState().reset();
 });
 
@@ -54,7 +54,7 @@ describe('platform/capabilities Electron vs Web matrix', () => {
     expect(supportsTransport(caps, 'hub_zk_relay')).toBe(true);
   });
 
-  it('detects web runtime safely without window.zephyr and allows simulated runtime override', () => {
+  it('detects web runtime safely without window.verdor and allows simulated runtime override', () => {
     expect(detectRuntime()).toBe('web');
     expect(getPlatformCapabilities().runtime).toBe('web');
 
@@ -65,8 +65,8 @@ describe('platform/capabilities Electron vs Web matrix', () => {
 });
 
 describe('platform/web-adapter honest rejections & Connect HTTPS support', () => {
-  it('never throws window.zephyr is undefined on initial state, preferences and profile queries', async () => {
-    const client = getZephyrClient();
+  it('never throws window.verdor is undefined on initial state, preferences and profile queries', async () => {
+    const client = getVerdorClient();
     const state = await client.getConnectionState();
     expect(state.status).toBe('disconnected');
 
@@ -135,7 +135,7 @@ describe('platform/web-adapter honest rejections & Connect HTTPS support', () =>
       const headers = (init?.headers ?? {}) as Record<string, string>;
       expect(headers.Authorization).toBe('Bearer tok-123');
 
-      if (url.endsWith('/zephyr.core.v1.NodeService/Handshake')) {
+      if (url.endsWith('/verdor.core.v1.NodeService/Handshake')) {
         return new Response(
           JSON.stringify({
             daemonId: 'daemon-web-1',
@@ -147,7 +147,7 @@ describe('platform/web-adapter honest rejections & Connect HTTPS support', () =>
           { status: 200, headers: { 'Content-Type': 'application/json' } },
         );
       }
-      if (url.endsWith('/zephyr.core.v1.NodeService/ListHarnesses')) {
+      if (url.endsWith('/verdor.core.v1.NodeService/ListHarnesses')) {
         return new Response(JSON.stringify({ harnesses: [] }), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
@@ -180,7 +180,7 @@ describe('platform/web-adapter honest rejections & Connect HTTPS support', () =>
 describe('app/routes capability & connection guards', () => {
   it('redirects /connect?mode=local to mode=remote in pure Web runtime', async () => {
     const history = createMemoryHistory({ initialEntries: ['/connect?mode=local'] });
-    const router = createZephyrRouter(undefined, { history });
+    const router = createVerdorRouter(undefined, { history });
     await router.load();
 
     expect(router.state.location.pathname).toBe('/connect');
@@ -189,7 +189,7 @@ describe('app/routes capability & connection guards', () => {
 
   it('redirects /overlay/pet back to /connect when canFloatPetWindow is false in Web runtime', async () => {
     const history = createMemoryHistory({ initialEntries: ['/overlay/pet'] });
-    const router = createZephyrRouter(undefined, { history });
+    const router = createVerdorRouter(undefined, { history });
     await router.load();
 
     expect(router.state.location.pathname).toBe('/connect');
@@ -197,7 +197,7 @@ describe('app/routes capability & connection guards', () => {
 
   it('redirects disconnected /nodes/$nodeId to /connect and allows connected node', async () => {
     const historyDisconnected = createMemoryHistory({ initialEntries: ['/nodes/node-1'] });
-    const router1 = createZephyrRouter(undefined, { history: historyDisconnected });
+    const router1 = createVerdorRouter(undefined, { history: historyDisconnected });
     await router1.load();
     expect(router1.state.location.pathname).toBe('/connect');
 
@@ -222,7 +222,7 @@ describe('app/routes capability & connection guards', () => {
     });
 
     const historyRoot = createMemoryHistory({ initialEntries: ['/'] });
-    const router2 = createZephyrRouter(undefined, { history: historyRoot });
+    const router2 = createVerdorRouter(undefined, { history: historyRoot });
     await router2.load();
     expect(router2.state.location.pathname).toBe('/nodes/node-1');
   });

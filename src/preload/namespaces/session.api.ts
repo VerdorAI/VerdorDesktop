@@ -11,7 +11,7 @@
 
 import { ipcRenderer } from 'electron';
 import { IPC_EVENTS, IPC_INVOKE } from '../../shared/contracts/channels';
-import type { ZephyrDesktopApi } from '../../shared/contracts/desktop-api';
+import type { VerdorDesktopApi } from '../../shared/contracts/desktop-api';
 import type {
   CreateSessionInput,
   SendSessionCommandInput,
@@ -28,7 +28,7 @@ import { subscribeIpcEvent } from './connection.api';
  * `[Preload]` 会话创建、快照读取、指令投递与流式订阅接口子集。
  */
 export type SessionPreloadApi = Pick<
-  ZephyrDesktopApi,
+  VerdorDesktopApi,
   | 'createSession'
   | 'listSessions'
   | 'getSessionSnapshot'
@@ -41,7 +41,7 @@ export type SessionPreloadApi = Pick<
 >;
 
 /**
- * `[Preload]` 挂载到 `window.zephyr` 的会话管理与流式事件桥接实现。
+ * `[Preload]` 挂载到 `window.verdor` 的会话管理与流式事件桥接实现。
  *
  * @remarks
  * `onSessionFrame` 与 `onSessionSnapshotRefresh` 返回的取消订阅函数均具备幂等性，

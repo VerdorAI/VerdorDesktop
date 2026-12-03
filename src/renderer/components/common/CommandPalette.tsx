@@ -204,7 +204,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay
           data-slot="command-palette-overlay"
-          className="zephyr-overlay fixed inset-0 z-[var(--z-modal)] bg-black/25 dark:bg-black/45"
+          className="verdor-overlay fixed inset-0 z-[var(--z-modal)] bg-black/25 dark:bg-black/45"
         />
         <div
           data-slot="command-palette-positioner"
@@ -220,7 +220,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
             }}
             style={{ boxShadow: 'var(--shadow-float-panel)' }}
             className={cn(
-              'zephyr-dialog-content pointer-events-auto w-full max-w-[560px] overflow-hidden rounded-2xl border border-border bg-popover text-popover-foreground focus:outline-none',
+              'verdor-dialog-content pointer-events-auto w-full max-w-[560px] overflow-hidden rounded-2xl border border-border bg-popover text-popover-foreground focus:outline-none',
               className,
             )}
           >
@@ -322,7 +322,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
 
               <div className="flex items-center justify-between border-t border-border px-3 py-1.5 text-[11px] text-muted-foreground">
                 <span>↑↓ 选择 · ↵ 执行 · Esc 关闭</span>
-                <span className="font-mono">Zephyr Command</span>
+                <span className="font-mono">Verdor Command</span>
               </div>
             </Command>
           </DialogPrimitive.Content>

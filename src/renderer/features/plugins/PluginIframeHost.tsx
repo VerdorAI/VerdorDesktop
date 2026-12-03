@@ -163,7 +163,7 @@ export function resolvePluginIframeTarget(
  * @remarks
  * 安全隔离与跨边界契约：
  * - **隔离沙箱**：仅授予 `allow-scripts`，不授予 `allow-same-origin`，彻底隔离插件脚本与宿主的
- *   `window.zephyr` 预加载桥接、IndexedDB 及宿主 DOM；
+ *   `window.verdor` 预加载桥接、IndexedDB 及宿主 DOM；
  * - **严格帧源校验**：在全局 `window.message` 监听中同时校验
  *   `event.source === iframe.contentWindow` 与 `event.origin === expectedOrigin`，且通道必须匹配
  *   {@link PLUGIN_IFRAME_CHANNEL}；

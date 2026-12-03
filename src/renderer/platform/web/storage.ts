@@ -14,8 +14,8 @@ import type { DesktopPreferences, RemoteNodeProfile } from '@shared/types/index'
 // 私有存储键与浏览器存储访问辅助
 // ==============================
 
-const STORAGE_PROFILES_KEY = 'zephyr.web.profiles.v1';
-const STORAGE_PREFERENCES_KEY = 'zephyr.web.preferences.v1';
+const STORAGE_PROFILES_KEY = 'verdor.web.profiles.v1';
+const STORAGE_PREFERENCES_KEY = 'verdor.web.preferences.v1';
 
 // 浏览器局部存储最小接口抽象，便于兼容无 DOM 环境与受限沙盒。
 interface StorageLike {

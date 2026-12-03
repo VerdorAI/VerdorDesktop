@@ -68,13 +68,13 @@ export const AddWorkspaceDialog: React.FC<AddWorkspaceDialogProps> = ({
       <form onSubmit={onSubmit} className="space-y-4">
         <div className="space-y-1.5">
           <label
-            htmlFor="zephyr-manual-workspace-root"
+            htmlFor="verdor-manual-workspace-root"
             className="text-[12.5px] font-medium text-foreground"
           >
             工作区路径
           </label>
           <input
-            id="zephyr-manual-workspace-root"
+            id="verdor-manual-workspace-root"
             type="text"
             value={manualPath}
             onChange={(event) => onManualPathChange(event.target.value)}

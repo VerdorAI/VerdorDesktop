@@ -29,7 +29,7 @@ export interface WindowManagerOptions {
 
   /**
    * 开发模式下渲染层 Vite Dev Server 地址；为空或空白时自动回退至环境变量
-   * `ZEPHYR_RENDERER_URL`，若仍为空则加载本地 `rendererIndexPath`。
+   * `VERDOR_RENDERER_URL`，若仍为空则加载本地 `rendererIndexPath`。
    */
   devRendererUrl?: string;
 }
@@ -67,7 +67,7 @@ export interface PetOverlayOptions {
  * 安全与平台行为契约：
  * - **严格沙盒隔离**：全部受管窗口均通过 `createStrictWebPreferences` 强制锁定
  *   `contextIsolation: true`、`nodeIntegration: false` 与 `sandbox: true`，渲染进程仅允许通过
- *   Preload 白名单 `window.zephyr` 与主进程通信；
+ *   Preload 白名单 `window.verdor` 与主进程通信；
  * - **macOS（`darwin`）标题栏适配**：`darwin` 下启用 `titleBarStyle: 'hiddenInset'` 并将红绿灯按钮
  *   定位在 `{ x: 14, y: 14 }`，使渲染层顶部导航栏能够与原生红绿灯共存并留出安全拖拽区；
  *   Windows / Linux 则使用 `'default'` 系统边框标题栏；
@@ -95,7 +95,7 @@ export class WindowManager {
     this.preloadPath = options.preloadPath ?? path.join(__dirname, '../preload/index.cjs');
     this.rendererIndexPath =
       options.rendererIndexPath ?? path.join(__dirname, '../renderer/index.html');
-    const url = (options.devRendererUrl ?? process.env.ZEPHYR_RENDERER_URL ?? '').trim();
+    const url = (options.devRendererUrl ?? process.env.VERDOR_RENDERER_URL ?? '').trim();
     this.devRendererUrl = url.length > 0 ? url : null;
   }
 
@@ -211,7 +211,7 @@ export class WindowManager {
       y: usePosition ? saved.y : undefined,
       minWidth: MIN_MAIN_WIDTH,
       minHeight: MIN_MAIN_HEIGHT,
-      title: '幽篁 · Zephyr',
+      title: '幽篁 · Verdor',
       backgroundColor: '#21211f',
       // macOS 使用 hiddenInset 保留顶部拖拽栏并为左上角红绿灯留白；Windows/Linux 使用标准标题栏
       titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',

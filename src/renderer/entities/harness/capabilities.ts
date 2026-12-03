@@ -76,7 +76,7 @@ const FEATURE_META: Readonly<
   },
   coreModelCatalog: {
     label: '核心模型目录',
-    description: '复用 ZephyrDaemon 统一模型配置与脱敏目录',
+    description: '复用 VerdorDaemon 统一模型配置与脱敏目录',
   },
   slashCommands: {
     label: 'Slash 斜杠命令',
@@ -166,7 +166,7 @@ function isHarnessAvailable(harness?: HarnessInfo__Output | null): boolean {
  *   `'unavailable'`，并优先附加节点的 `unavailableReason`；
  * - 当 `harnessOrCaps` 为 `null` 或 `undefined` 时，回退为外部 Harness 的保守默认能力位图
  *   （仅默认开启流式输出，其余高级能力均按未声明降级处理）；
- * - `worktreeIsolation` 由 ZephyrDaemon 托管创建，但外部 Harness 若既不支持断线恢复
+ * - `worktreeIsolation` 由 VerdorDaemon 托管创建，但外部 Harness 若既不支持断线恢复
  *   也不支持检查点回滚，则降级提示为共享工作目录运行。
  *
  * @param harnessOrCaps - 完整 Harness 描述对象、纯能力位图或空值
@@ -228,7 +228,7 @@ export function evaluateHarnessFeature(
           };
 
     case 'worktreeIsolation': {
-      // Worktree 本身由 ZephyrDaemon 创建托管；仅当外部 Harness 既不支持原生会话恢复
+      // Worktree 本身由 VerdorDaemon 创建托管；仅当外部 Harness 既不支持原生会话恢复
       // 也不支持核心检查点回滚时，降级提示为共享工作目录运行。
       if (kind === 'HARNESS_KIND_BAMBOO' || !kind) {
         return { feature, label: meta.label, supported: true, badge: 'supported', reason: null };
@@ -319,7 +319,7 @@ export function evaluateHarnessFeature(
             label: meta.label,
             supported: false,
             badge: 'degraded',
-            reason: `${displayName} 使用自有模型配置，不受 ZephyrDaemon 核心模型目录切换影响`,
+            reason: `${displayName} 使用自有模型配置，不受 VerdorDaemon 核心模型目录切换影响`,
           };
 
     case 'slashCommands': {

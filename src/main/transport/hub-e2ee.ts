@@ -6,12 +6,12 @@ import type { DialedTransport } from './types';
 // ==============================
 
 /**
- * `[Main]` 标识 ZephyrHub Noise NK + yamux 零知识中继尚未实现的稳定错误码。
+ * `[Main]` 标识 VerdorHub Noise NK + yamux 零知识中继尚未实现的稳定错误码。
  */
 export const HUB_E2EE_NOT_IMPLEMENTED = 'HUB_E2EE_NOT_IMPLEMENTED' as const;
 
 /**
- * `[Main]` 预留的 ZephyrHub E2EE 传输拨号配置参数。
+ * `[Main]` 预留的 VerdorHub E2EE 传输拨号配置参数。
  */
 export interface HubE2eeDialOptions {
   /** 目标 Hub 中继节点连接配置。 */
@@ -26,13 +26,13 @@ export interface HubE2eeDialOptions {
 }
 
 /**
- * `[Main]` 预留的 ZephyrHub E2EE 隧道运行期句柄契约。
+ * `[Main]` 预留的 VerdorHub E2EE 隧道运行期句柄契约。
  */
 export interface HubE2eeTransportHandle {
   /** 目标远端节点标识。 */
   readonly nodeId: string;
 
-  /** 所属 ZephyrHub WSS 服务地址。 */
+  /** 所属 VerdorHub WSS 服务地址。 */
   readonly hubUrl: string;
 
   /** 本地桥接暴露给 gRPC 客户端拨号的 UDS 路径。 */
@@ -43,7 +43,7 @@ export interface HubE2eeTransportHandle {
 }
 
 /**
- * `[Main]` 表示在当前版本尝试拨号未实现的 ZephyrHub Noise NK + yamux E2EE 隧道时抛出的显式错误。
+ * `[Main]` 表示在当前版本尝试拨号未实现的 VerdorHub Noise NK + yamux E2EE 隧道时抛出的显式错误。
  *
  * @remarks
  * 错误消息前置 `[HUB_E2EE_NOT_IMPLEMENTED]` 标记，便于经过 Electron `ipcMain.handle`
@@ -61,15 +61,15 @@ export class HubE2eeNotImplementedError extends Error {
   constructor(nodeId?: string) {
     super(
       nodeId
-        ? `[${HUB_E2EE_NOT_IMPLEMENTED}] ZephyrHub Noise NK + yamux E2EE tunnel is reserved for a future milestone (nodeId=${nodeId})`
-        : `[${HUB_E2EE_NOT_IMPLEMENTED}] ZephyrHub Noise NK + yamux E2EE tunnel is not implemented yet`,
+        ? `[${HUB_E2EE_NOT_IMPLEMENTED}] VerdorHub Noise NK + yamux E2EE tunnel is reserved for a future milestone (nodeId=${nodeId})`
+        : `[${HUB_E2EE_NOT_IMPLEMENTED}] VerdorHub Noise NK + yamux E2EE tunnel is not implemented yet`,
     );
     this.name = 'HubE2eeNotImplementedError';
   }
 }
 
 /**
- * `[Main]` 预留的 Tier-5 ZephyrHub 零知识 WSS + Noise NK + yamux 中继传输拨号入口。
+ * `[Main]` 预留的 Tier-5 VerdorHub 零知识 WSS + Noise NK + yamux 中继传输拨号入口。
  *
  * @remarks
  * 当前阶段尚未接入真实 Hub 中继协议，调用后会立即 reject {@link HubE2eeNotImplementedError}。

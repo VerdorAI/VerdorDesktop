@@ -205,7 +205,7 @@ html[data-motion="reduced"] .tx-sheet {
 }
 
 /* Right Side 整体瞬态高斯模糊过渡（半径 <= 3.5px，末帧必归 filter: none，animationend 清理类） */
-@keyframes zephyr-right-blur-in {
+@keyframes verdor-right-blur-in {
   0% {
     opacity: 0.88;
     transform: translateY(3px);
@@ -218,7 +218,7 @@ html[data-motion="reduced"] .tx-sheet {
   }
 }
 
-@keyframes zephyr-right-reduced-fade {
+@keyframes verdor-right-reduced-fade {
   0% {
     opacity: 0;
     transform: translateY(2px);
@@ -244,7 +244,7 @@ html[data-motion="reduced"] .tx-sheet {
 
 .right-blur-enter {
   will-change: transform, opacity, filter;
-  animation: zephyr-right-blur-in 240ms var(--ease-standard) forwards;
+  animation: verdor-right-blur-in 240ms var(--ease-standard) forwards;
 }
 
 .sheet-detail-enter {
@@ -304,7 +304,7 @@ html[data-motion="reduced"] .right-blur-enter,
 html[data-motion="reduced"] .sheet-detail-enter,
 html[data-motion="reduced"] .sheet-body-blur-enter {
   will-change: transform, opacity;
-  animation: zephyr-right-reduced-fade 120ms var(--ease-standard) forwards;
+  animation: verdor-right-reduced-fade 120ms var(--ease-standard) forwards;
 }
 
 html[data-motion="reduced"] .sheet-header-blur-enter {
@@ -343,7 +343,7 @@ body.resizing-row .tx-sheet {
   box-shadow: var(--shadow-popover);
 }
 
-@keyframes zephyr-pulse {
+@keyframes verdor-pulse {
   0%,
   100% {
     opacity: 1;
@@ -356,7 +356,7 @@ body.resizing-row .tx-sheet {
 }
 
 .dot-running {
-  animation: zephyr-pulse 1.9s ease-in-out infinite;
+  animation: verdor-pulse 1.9s ease-in-out infinite;
 }
 
 .bg-amber-soft {
@@ -376,18 +376,18 @@ body.resizing-row .tx-sheet {
     transform var(--motion-fast) var(--ease-standard);
 }
 
-@keyframes zephyr-spin {
+@keyframes verdor-spin {
   to {
     transform: rotate(360deg);
   }
 }
 
 .spin-slow {
-  animation: zephyr-spin 1.15s linear infinite;
+  animation: verdor-spin 1.15s linear infinite;
 }
 
 /* 弹窗与抽屉合成层动效（严格仅 transform + opacity） */
-@keyframes zephyr-fade-in {
+@keyframes verdor-fade-in {
   from {
     opacity: 0;
   }
@@ -396,7 +396,7 @@ body.resizing-row .tx-sheet {
   }
 }
 
-@keyframes zephyr-fade-out {
+@keyframes verdor-fade-out {
   from {
     opacity: 1;
   }
@@ -405,7 +405,7 @@ body.resizing-row .tx-sheet {
   }
 }
 
-@keyframes zephyr-zoom-in {
+@keyframes verdor-zoom-in {
   from {
     opacity: 0;
     transform: scale(0.97) translateY(4px);
@@ -416,7 +416,7 @@ body.resizing-row .tx-sheet {
   }
 }
 
-@keyframes zephyr-zoom-out {
+@keyframes verdor-zoom-out {
   from {
     opacity: 1;
     transform: scale(1) translateY(0);
@@ -427,7 +427,7 @@ body.resizing-row .tx-sheet {
   }
 }
 
-@keyframes zephyr-slide-in-right {
+@keyframes verdor-slide-in-right {
   from {
     opacity: 0;
     transform: translateX(100%);
@@ -438,7 +438,7 @@ body.resizing-row .tx-sheet {
   }
 }
 
-@keyframes zephyr-slide-out-right {
+@keyframes verdor-slide-out-right {
   from {
     opacity: 1;
     transform: translateX(0);
@@ -449,7 +449,7 @@ body.resizing-row .tx-sheet {
   }
 }
 
-@keyframes zephyr-slide-in-left {
+@keyframes verdor-slide-in-left {
   from {
     opacity: 0;
     transform: translateX(-100%);
@@ -460,7 +460,7 @@ body.resizing-row .tx-sheet {
   }
 }
 
-@keyframes zephyr-slide-out-left {
+@keyframes verdor-slide-out-left {
   from {
     opacity: 1;
     transform: translateX(0);
@@ -471,7 +471,7 @@ body.resizing-row .tx-sheet {
   }
 }
 
-@keyframes zephyr-slide-in-bottom {
+@keyframes verdor-slide-in-bottom {
   from {
     opacity: 0;
     transform: translateY(100%);
@@ -482,7 +482,7 @@ body.resizing-row .tx-sheet {
   }
 }
 
-@keyframes zephyr-slide-out-bottom {
+@keyframes verdor-slide-out-bottom {
   from {
     opacity: 1;
     transform: translateY(0);
@@ -493,52 +493,52 @@ body.resizing-row .tx-sheet {
   }
 }
 
-.zephyr-overlay[data-state="open"] {
-  animation: zephyr-fade-in var(--motion-fast) var(--ease-standard) forwards;
+.verdor-overlay[data-state="open"] {
+  animation: verdor-fade-in var(--motion-fast) var(--ease-standard) forwards;
 }
 
-.zephyr-overlay[data-state="closed"] {
-  animation: zephyr-fade-out var(--motion-fast) var(--ease-standard) forwards;
+.verdor-overlay[data-state="closed"] {
+  animation: verdor-fade-out var(--motion-fast) var(--ease-standard) forwards;
 }
 
-.zephyr-dialog-content[data-state="open"] {
-  animation: zephyr-zoom-in var(--motion-panel) var(--ease-panel) forwards;
+.verdor-dialog-content[data-state="open"] {
+  animation: verdor-zoom-in var(--motion-panel) var(--ease-panel) forwards;
 }
 
-.zephyr-dialog-content[data-state="closed"] {
-  animation: zephyr-zoom-out var(--motion-fast) var(--ease-standard) forwards;
+.verdor-dialog-content[data-state="closed"] {
+  animation: verdor-zoom-out var(--motion-fast) var(--ease-standard) forwards;
 }
 
-.zephyr-popover-content[data-state="open"] {
-  animation: zephyr-zoom-in var(--motion-fast) var(--ease-standard) forwards;
+.verdor-popover-content[data-state="open"] {
+  animation: verdor-zoom-in var(--motion-fast) var(--ease-standard) forwards;
 }
 
-.zephyr-popover-content[data-state="closed"] {
-  animation: zephyr-zoom-out var(--motion-instant) var(--ease-standard) forwards;
+.verdor-popover-content[data-state="closed"] {
+  animation: verdor-zoom-out var(--motion-instant) var(--ease-standard) forwards;
 }
 
-.zephyr-drawer-right[data-state="open"] {
-  animation: zephyr-slide-in-right var(--motion-panel) var(--ease-panel) forwards;
+.verdor-drawer-right[data-state="open"] {
+  animation: verdor-slide-in-right var(--motion-panel) var(--ease-panel) forwards;
 }
 
-.zephyr-drawer-right[data-state="closed"] {
-  animation: zephyr-slide-out-right var(--motion-fast) var(--ease-standard) forwards;
+.verdor-drawer-right[data-state="closed"] {
+  animation: verdor-slide-out-right var(--motion-fast) var(--ease-standard) forwards;
 }
 
-.zephyr-drawer-left[data-state="open"] {
-  animation: zephyr-slide-in-left var(--motion-panel) var(--ease-panel) forwards;
+.verdor-drawer-left[data-state="open"] {
+  animation: verdor-slide-in-left var(--motion-panel) var(--ease-panel) forwards;
 }
 
-.zephyr-drawer-left[data-state="closed"] {
-  animation: zephyr-slide-out-left var(--motion-fast) var(--ease-standard) forwards;
+.verdor-drawer-left[data-state="closed"] {
+  animation: verdor-slide-out-left var(--motion-fast) var(--ease-standard) forwards;
 }
 
-.zephyr-drawer-bottom[data-state="open"] {
-  animation: zephyr-slide-in-bottom var(--motion-panel) var(--ease-panel) forwards;
+.verdor-drawer-bottom[data-state="open"] {
+  animation: verdor-slide-in-bottom var(--motion-panel) var(--ease-panel) forwards;
 }
 
-.zephyr-drawer-bottom[data-state="closed"] {
-  animation: zephyr-slide-out-bottom var(--motion-fast) var(--ease-standard) forwards;
+.verdor-drawer-bottom[data-state="closed"] {
+  animation: verdor-slide-out-bottom var(--motion-fast) var(--ease-standard) forwards;
 }
 
 /* DiffFlipCounter：静止态 100% 锐利且无常驻 will-change；仅在数值跳变瞬间触发方向性模糊翻页 */
@@ -779,7 +779,7 @@ html[data-window-visible="false"] *::after {
   html:not([data-motion="full"]) .sheet-detail-enter,
   html:not([data-motion="full"]) .sheet-body-blur-enter {
     will-change: transform, opacity;
-    animation: zephyr-right-reduced-fade 120ms var(--ease-standard) forwards;
+    animation: verdor-right-reduced-fade 120ms var(--ease-standard) forwards;
   }
 
   html:not([data-motion="full"]) .sheet-header-blur-enter {

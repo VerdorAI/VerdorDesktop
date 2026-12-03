@@ -51,25 +51,25 @@ describe('Sidebar conversation pinning, filtering, indicator priority, and sourc
       makeSession({
         sessionId: 'd-new',
         title: 'Desktop 最新对话',
-        workspaceRoot: '/work/ZephyrDesktop',
+        workspaceRoot: '/work/VerdorDesktop',
         updatedUnixMs: '9000',
       }),
       makeSession({
         sessionId: 'd-old',
         title: 'Desktop 较旧对话',
-        workspaceRoot: '/work/ZephyrDesktop',
+        workspaceRoot: '/work/VerdorDesktop',
         updatedUnixMs: '2000',
       }),
       makeSession({
         sessionId: 'b-pinned',
         title: 'Daemon 置顶对话',
-        workspaceRoot: '/work/ZephyrDaemon',
+        workspaceRoot: '/work/VerdorDaemon',
         updatedUnixMs: '1000',
       }),
       makeSession({
         sessionId: 'b-other',
         title: 'Daemon 最新对话',
-        workspaceRoot: '/work/ZephyrDaemon',
+        workspaceRoot: '/work/VerdorDaemon',
         updatedUnixMs: '5000',
       }),
     ];
@@ -80,7 +80,7 @@ describe('Sidebar conversation pinning, filtering, indicator priority, and sourc
     });
 
     // 项目分组顺序始终由项目最近更新时间决定（禁止文件夹置顶）
-    expect(ordered.map((g) => g.projectName)).toEqual(['ZephyrDesktop', 'ZephyrDaemon']);
+    expect(ordered.map((g) => g.projectName)).toEqual(['VerdorDesktop', 'VerdorDaemon']);
     // 同一项目分组内，置顶对话排在最前且绝不跨项目越界
     expect(ordered[0].sessions.map((s) => s.sessionId)).toEqual(['d-old', 'd-new']);
     expect(ordered[1].sessions.map((s) => s.sessionId)).toEqual(['b-pinned', 'b-other']);
@@ -91,19 +91,19 @@ describe('Sidebar conversation pinning, filtering, indicator priority, and sourc
       makeSession({
         sessionId: 'sess-a',
         title: '悬浮壳层架构重构',
-        workspaceRoot: '/work/ZephyrDesktop',
+        workspaceRoot: '/work/VerdorDesktop',
         updatedUnixMs: '5000',
       }),
       makeSession({
         sessionId: 'sess-b',
         title: '空壳草稿',
-        workspaceRoot: '/work/ZephyrDesktop',
+        workspaceRoot: '/work/VerdorDesktop',
         updatedUnixMs: '4000',
       }),
       makeSession({
         sessionId: 'sess-c',
         title: 'SessionActor 帧合流',
-        workspaceRoot: '/work/ZephyrDaemon',
+        workspaceRoot: '/work/VerdorDaemon',
         updatedUnixMs: '3000',
       }),
     ];
@@ -115,11 +115,11 @@ describe('Sidebar conversation pinning, filtering, indicator priority, and sourc
 
     // 1. 命中项目名时保留该项目下全部分组会话
     const byProject = filterProjectGroups(groups, {
-      query: 'zephyrdaemon',
+      query: 'verdordaemon',
       localSessionAliases,
     });
     expect(byProject).toHaveLength(1);
-    expect(byProject[0].projectName).toBe('ZephyrDaemon');
+    expect(byProject[0].projectName).toBe('VerdorDaemon');
     expect(byProject[0].sessions.map((s) => s.sessionId)).toEqual(['sess-c']);
 
     // 2. 命中原始对话标题
@@ -136,7 +136,7 @@ describe('Sidebar conversation pinning, filtering, indicator priority, and sourc
       localSessionAliases,
     });
     expect(byAlias).toHaveLength(1);
-    expect(byAlias[0].projectName).toBe('ZephyrDesktop');
+    expect(byAlias[0].projectName).toBe('VerdorDesktop');
     expect(byAlias[0].sessions.map((s) => s.sessionId)).toEqual(['sess-b']);
 
     // 4. 展示标题优先级：本地别名 > 原始标题 > 兜底文案 '新对话'

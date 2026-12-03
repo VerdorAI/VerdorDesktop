@@ -1,5 +1,5 @@
 /**
- * `[Preload]` Electron 渲染窗口预加载入口脚本，通过 `contextBridge` 注入白名单 `window.zephyr`。
+ * `[Preload]` Electron 渲染窗口预加载入口脚本，通过 `contextBridge` 注入白名单 `window.verdor`。
  *
  * @remarks
  * 本文件运行于 Electron `preload` 受限沙盒层（`contextIsolation: true`），作为主进程与
@@ -7,8 +7,8 @@
  *
  * ## 安全边界与实现约束
  *
- * - **白名单暴露**：仅通过 `contextBridge.exposeInMainWorld('zephyr', ...)` 暴露符合
- *   {@link ZephyrDesktopApi} 契约的语义化方法，严禁将裸 `ipcRenderer`、`ipcRenderer.send`
+ * - **白名单暴露**：仅通过 `contextBridge.exposeInMainWorld('verdor', ...)` 暴露符合
+ *   {@link VerdorDesktopApi} 契约的语义化方法，严禁将裸 `ipcRenderer`、`ipcRenderer.send`
  *   或动态通道字符串转发函数挂入全局对象；
  * - **命名空间聚合**：按职责组合 {@link connectionApi}、{@link sessionApi}、{@link backgroundApi}、
  *   {@link workspaceApi}、{@link configApi}、{@link hubApi} 与 {@link pluginApi}；
@@ -21,7 +21,7 @@
  */
 
 import { contextBridge } from 'electron';
-import type { ZephyrDesktopApi } from '../shared/contracts/desktop-api';
+import type { VerdorDesktopApi } from '../shared/contracts/desktop-api';
 import {
   backgroundApi,
   configApi,
@@ -37,7 +37,7 @@ import {
 // ==============================
 
 // 汇总各领域白名单命名空间为单一桌面桥接契约实例。
-const zephyrApi: ZephyrDesktopApi = {
+const verdorApi: VerdorDesktopApi = {
   ...connectionApi,
   ...sessionApi,
   ...backgroundApi,
@@ -47,4 +47,4 @@ const zephyrApi: ZephyrDesktopApi = {
   ...pluginApi,
 };
 
-contextBridge.exposeInMainWorld('zephyr', zephyrApi);
+contextBridge.exposeInMainWorld('verdor', verdorApi);
