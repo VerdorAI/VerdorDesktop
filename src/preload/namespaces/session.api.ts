@@ -1,3 +1,14 @@
+/**
+ * `[Preload]` Agent 会话生命周期、指令发送与流式快照同步桥接命名空间。
+ *
+ * @remarks
+ * 本模块运行于 Electron `preload` 受限隔离层：
+ * - `invoke` 方向：通过白名单 {@link IPC_INVOKE} 通道调用主进程 `session.ipc.ts` 处理器；
+ * - `on` 方向：通过 {@link subscribeIpcEvent} 订阅 {@link IPC_EVENTS.sessionFrame} 与
+ *   {@link IPC_EVENTS.sessionSnapshotRefresh}，返回的 `Unsubscribe` (`() => void`) 清理函数
+ *   严格幂等，重复注销不会报错，调用方应在视图卸载时执行清理。
+ */
+
 import { ipcRenderer } from 'electron';
 import { IPC_EVENTS, IPC_INVOKE } from '../../shared/contracts/channels';
 import type { ZephyrDesktopApi } from '../../shared/contracts/desktop-api';
@@ -9,6 +20,13 @@ import type {
 } from '../../shared/types';
 import { subscribeIpcEvent } from './connection.api';
 
+// ==============================
+// 会话命名空间类型与 Preload 桥接实现
+// ==============================
+
+/**
+ * `[Preload]` 会话创建、快照读取、指令投递与流式订阅接口子集。
+ */
 export type SessionPreloadApi = Pick<
   ZephyrDesktopApi,
   | 'createSession'
@@ -22,6 +40,14 @@ export type SessionPreloadApi = Pick<
   | 'onSessionSnapshotRefresh'
 >;
 
+/**
+ * `[Preload]` 挂载到 `window.zephyr` 的会话管理与流式事件桥接实现。
+ *
+ * @remarks
+ * `onSessionFrame` 与 `onSessionSnapshotRefresh` 返回的取消订阅函数均具备幂等性，
+ * 并在清理后立即解除底层 `ipcRenderer` 监听；注意如需停止服务端 gRPC 流推送，仍需配合
+ * 调用 {@link SessionPreloadApi.unwatchSession}。
+ */
 export const sessionApi: SessionPreloadApi = {
   createSession: (req: CreateSessionInput) => ipcRenderer.invoke(IPC_INVOKE.sessionCreate, req),
   listSessions: (workspaceRoot?: string) =>

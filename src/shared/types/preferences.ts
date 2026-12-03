@@ -1,7 +1,20 @@
+/**
+ * `[Shared]` 桌面本地非敏感 UI 偏好、远程节点档案与脱敏配置响应类型。
+ *
+ * @remarks
+ * 严格遵循 `design/0002` 安全边界：所有本地持久化接口（{@link RemoteNodeProfile} 与
+ * {@link DesktopPreferences}）绝不保存任何模型配置、API Key、OAuth Token 或 Bearer Token；
+ * 主进程 `DesktopStore` 在写入磁盘前会对字段做白名单过滤与边界钳位。
+ */
+
 import type { GetConfigSummaryResponse__Output } from '../gen/zephyr/core/v1/GetConfigSummaryResponse';
 import type { GetDiagnosticsResponse__Output } from '../gen/zephyr/core/v1/GetDiagnosticsResponse';
 import type { GetIdentityResponse__Output } from '../gen/zephyr/core/v1/GetIdentityResponse';
 import type { ConnectionMode, RemoteTransportKind } from './connection';
+
+// ==============================
+// Proto 脱敏配置类型重导出
+// ==============================
 
 export type {
   GetConfigSummaryResponse__Output,
@@ -9,64 +22,116 @@ export type {
   GetIdentityResponse__Output,
 };
 
+// ==============================
+// 桌面本地 UI 偏好与远程节点档案
+// ==============================
+
+/**
+ * 工作台右侧多标签扩展面板（Right Side）支持的内置模块标识。
+ */
 export type RightSideModuleId = 'git' | 'files' | 'board' | 'terminal' | 'browser';
+
+/**
+ * 右侧文件预览面板支持的视图展示模式（富内容、源码、Git 差异、渲染预览）。
+ */
 export type RightSideFsViewMode = 'content' | 'source' | 'diff' | 'render';
 
+/**
+ * 持久化保存的右侧单个分栏标签页与文件视图状态。
+ */
 export interface PersistedRightPaneState {
+  /** 当前分栏内已打开的模块标签列表（持久化时会去重并校验白名单）。 */
   openTabs: RightSideModuleId[];
+  /** 当前处于激活状态的标签标识；无激活标签时为 `null`。 */
   activeTab: RightSideModuleId | null;
+  /** 文件面板当前的展示模式（持久化仅保留白名单有效值）。 */
   fsViewMode?: RightSideFsViewMode;
 }
 
 /**
- * Saved remote node connection profile stored under ~/.zephyr/desktop/profiles.json.
- * Note: Per design/0002, `~/.zephyr/desktop/` NEVER stores model configs, model API keys,
- * or OAuth tokens — only UI preferences and desktop remote node address profiles.
- * Bearer tokens for direct_tcp are held in-memory per session unless user explicitly enters them.
+ * 保存在 `~/.zephyr/desktop/profiles.json`（纯 Web 模式下为 `localStorage`）的远程节点地址档案。
+ *
+ * @remarks
+ * 依据 `design/0002` 约定，本结构仅存放网络地址、SSH 参数与叶证书指纹等非敏感连接元数据，
+ * 绝不保存模型配置、API Key、OAuth Token 或 `direct_tcp` 的 Bearer Token（仅会话期内存持有）。
+ * 主进程保存时会自动将 `certSha256` 规范化为去掉冒号的小写十六进制字符串。
  */
 export interface RemoteNodeProfile {
+  /** 档案唯一标识（新建时若为空由主进程生成 UUID）。 */
   id: string;
+  /** 面向用户展示的远程节点备注名称。 */
   name: string;
+  /** 该档案使用的远程传输协议类型。 */
   transport: RemoteTransportKind;
+  /** `direct_tcp` 模式下的远程 `host:port` 地址。 */
   address?: string;
+  /** `direct_tcp` 模式下钉扎的服务端叶证书 SHA-256 指纹。 */
   certSha256?: string;
+  /** `direct_tcp` 模式下可选覆盖的 TLS SNI 主机名。 */
   serverName?: string;
+  /** `ssh_tunnel` 模式下的 SSH 目标（`user@host` 或别名）。 */
   sshTarget?: string;
+  /** `ssh_tunnel` 模式下远端守护进程 Unix Socket 绝对路径。 */
   remoteSocketPath?: string;
+  /** `ssh_tunnel` 模式下可选 SSH 端口号（仅正整数有效）。 */
   sshPort?: number;
+  /** `ssh_tunnel` 模式下可选 SSH 私钥文件路径（`-i`）。 */
   identityFile?: string;
+  /** 档案最近一次保存或更新的 Unix 毫秒时间戳。 */
   updatedUnixMs: number;
 }
 
+/**
+ * 保存在 `~/.zephyr/desktop/preferences.json`（纯 Web 模式下为 `localStorage`）的非敏感桌面 UI 偏好设置。
+ *
+ * @remarks
+ * 主进程 `DesktopStore` 会保留既有稳定 `clientId` 并在写入前按白名单清洗与钳位所有尺寸参数。
+ */
 export interface DesktopPreferences {
+  /** 上次使用的守护进程连接模式；首次启动尚未连接时为 `null`。 */
   lastMode: ConnectionMode | null;
+  /** 上次打开的工作区根目录绝对路径。 */
   lastWorkspaceRoot: string;
+  /** 左侧边栏宽度（像素），写入时要求 `>= 200`。 */
   sidebarWidth: number;
+  /** 底部终端面板高度（像素），写入时要求 `>= 140`。 */
   terminalHeight: number;
+  /** 底部终端抽屉是否展开。 */
   terminalOpen: boolean;
+  /** 桌面客户端持久化生成的稳定唯一标识（用于断流恢复、视口锁与命令归因）。 */
   clientId: string;
+  /** 界面外观主题模式。 */
   theme?: 'dark' | 'light' | 'system';
+  /** 界面动效减弱与开关策略。 */
   motionMode?: 'system' | 'full' | 'reduced' | 'off';
-  /** @deprecated Legacy v1 field migrated into rightBaseWidth (>= 340). */
+  /**
+   * 旧版 v1 检查器面板宽度（像素，范围 `240`–`800`）。
+   * @deprecated 已迁移至 {@link DesktopPreferences.rightBaseWidth}（不小于 `340` 像素），新代码请勿继续写入。
+   */
   inspectorWidth?: number;
-  /** @deprecated Legacy v1 field migrated into rightOpen. */
+  /**
+   * 旧版 v1 检查器展开开关。
+   * @deprecated 已迁移至 {@link DesktopPreferences.rightOpen}，新代码请勿继续依赖。
+   */
   inspectorOpen?: boolean;
+  /** 左侧边栏是否处于展开状态。 */
   sidebarOpen?: boolean;
+  /** 桌面端看板伴侣（Pet）的停靠或浮窗显示位置。 */
   petPlacement?: 'docked' | 'overlay' | 'hidden';
-  /** v2 Right Side open flag (PanelRightClose / PanelRightOpen). */
+  /** v2 工作台右侧扩展面板（Right Side）展开状态开关。 */
   rightOpen?: boolean;
-  /** v2 Right Side base width (>= 340px). */
+  /** v2 工作台右侧面板基准宽度（像素），主进程会钳位至 `>= 340`（上限 `960`）。 */
   rightBaseWidth?: number;
-  /** v2 Right Side vertical 1-to-2 split toggle. */
+  /** v2 工作台右侧面板是否启用上下分栏（1 分 2 模式）。 */
   rightSplit?: boolean;
-  /** v2 Right Side split top/bottom ratio in [0.28, 0.72]. */
+  /** v2 右侧上下分栏顶部占比，主进程钳位至 `[0.28, 0.72]` 区间。 */
   splitRatio?: number;
-  /** v2 Right Side persisted pane tabs for pane 0 (top/primary) and pane 1 (bottom). */
+  /** v2 右侧上下两个分栏（索引 `0` 为主/上方，索引 `1` 为下方）的标签持久化状态。 */
   rightPanes?: [PersistedRightPaneState, PersistedRightPaneState];
-  /** v2 Sidebar pinned conversation IDs (folders/projects are strictly forbidden from pinning). */
+  /** v2 侧栏置顶会话 ID 列表（严格禁止置顶工作区目录/项目）。 */
   pinnedSessionIds?: string[];
-  /** v2 Local-only session title aliases fallback when Daemon lacks UpdateSessionMetadata RPC. */
+  /** v2 本地会话标题别名映射（当远端守护进程未实现标题修改 RPC 时的本地兜底，单值截断至 160 字符）。 */
   localSessionAliases?: Record<string, string>;
-  /** design/0015: Whether public Web URL OG link preview is enabled (default true). */
+  /** 是否允许对公网 HTTP/HTTPS 链接发起 OpenGraph 预览卡片抓取（`design/0015`，默认 `true`）。 */
   webLinkPreviewEnabled?: boolean;
 }

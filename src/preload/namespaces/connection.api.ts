@@ -1,3 +1,14 @@
+/**
+ * `[Preload]` 连接管理、本机守护进程探活、非敏感桌面配置与全局通知订阅桥接命名空间。
+ *
+ * @remarks
+ * 本模块运行于 Electron `preload` 受限隔离层：
+ * - 请求-响应方法均通过白名单 {@link IPC_INVOKE} 通道调用 `ipcRenderer.invoke`；
+ * - 推送订阅方法（{@link connectionApi.onConnectionState}、{@link connectionApi.onNotice}）
+ *   基于 {@link subscribeIpcEvent} 监听 {@link IPC_EVENTS} 通道，不透传裸 `IpcRendererEvent`，
+ *   并返回幂等清理函数 `() => void`。
+ */
+
 import { ipcRenderer, type IpcRendererEvent } from 'electron';
 import { IPC_EVENTS, IPC_INVOKE } from '../../shared/contracts/channels';
 import type { ZephyrDesktopApi } from '../../shared/contracts/desktop-api';
@@ -9,6 +20,23 @@ import type {
   RemoteNodeProfile,
 } from '../../shared/types';
 
+// ==============================
+// IPC 推送事件订阅包装辅助
+// ==============================
+
+/**
+ * `[Preload]` 订阅主进程通过 `webContents.send` 推送到渲染窗口的单向 IPC 事件。
+ *
+ * @remarks
+ * 内部监听器会剥离底层 Electron `_event: IpcRendererEvent` 引用，仅向渲染层回调透传
+ * 序列化载荷；严禁向渲染层暴露裸 `ipcRenderer`。返回的 `Unsubscribe` 函数通过
+ * `ipcRenderer.removeListener` 解绑原始包装监听器，支持重复调用且不会抛出异常。
+ *
+ * @typeParam T - 事件载荷数据类型
+ * @param channel - 允许订阅的白名单 {@link IPC_EVENTS} 通道名
+ * @param cb - 主进程推送新载荷时触发的渲染层回调函数
+ * @returns 幂等的取消订阅（`Unsubscribe`）清理函数；在 React `useEffect` 清理阶段务必调用以防监听泄漏
+ */
 export function subscribeIpcEvent<T>(channel: string, cb: (payload: T) => void): () => void {
   const listener = (_event: IpcRendererEvent, payload: T) => {
     cb(payload);
@@ -19,6 +47,13 @@ export function subscribeIpcEvent<T>(channel: string, cb: (payload: T) => void):
   };
 }
 
+// ==============================
+// 连接、配置档案与节点发现 Preload 桥接实现
+// ==============================
+
+/**
+ * `[Preload]` 连接管理、本地非敏感偏好/节点档案与全局通知能力接口子集。
+ */
 export type ConnectionPreloadApi = Pick<
   ZephyrDesktopApi,
   | 'getConnectionState'
@@ -36,6 +71,14 @@ export type ConnectionPreloadApi = Pick<
   | 'onNotice'
 >;
 
+/**
+ * `[Preload]` 挂载到 `window.zephyr` 的连接管理、配置存储与全局通知桥接实现。
+ *
+ * @remarks
+ * - `invoke` 方向通道：经 {@link IPC_INVOKE} 转发至主进程 `connection.ipc.ts` 处理器；
+ * - `on` 方向通道：经 {@link IPC_EVENTS.connectionState} 与 {@link IPC_EVENTS.noticeFrame}
+ *   接收主进程广播并返回幂等注销回调。
+ */
 export const connectionApi: ConnectionPreloadApi = {
   getConnectionState: () => ipcRenderer.invoke(IPC_INVOKE.connectionGetState),
   probeLocalDaemon: () => ipcRenderer.invoke(IPC_INVOKE.connectionProbeLocal),

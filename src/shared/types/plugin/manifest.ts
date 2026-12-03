@@ -1,0 +1,218 @@
+/**
+ * `[Shared]` 插件发现、运行时类型、信任治理与沙盒静态资源传输 DTO 定义。
+ *
+ * @remarks
+ * 本模块仅包含纯 TypeScript 类型与接口定义，不引入任何 Node、Electron 或 DOM 运行时。
+ */
+
+// ==============================
+// 插件运行态、来源与视觉语义枚举类型
+// ==============================
+
+/**
+ * 插件宿主运行时协议类型。
+ */
+export type PluginRuntimeKindDto = 'grpc' | 'wasm' | 'mcp' | 'unspecified';
+
+/**
+ * 插件配置发现来源作用域。
+ */
+export type PluginSourceKindDto = 'global' | 'workspace' | 'builtin' | 'unspecified';
+
+/**
+ * 插件在守护进程中的运行生命周期状态。
+ */
+export type PluginLifecycleStateDto =
+  | 'ready'
+  | 'stopped'
+  | 'untrusted'
+  | 'disabled'
+  | 'error'
+  | 'unspecified';
+
+/**
+ * 插件 SDUI 节点与看板状态条目允许使用的语义色调令牌。
+ */
+export type PluginSemanticTone = 'default' | 'primary' | 'muted' | 'destructive' | 'amber';
+
+/**
+ * 插件 SDUI 容器节点允许使用的背景层级表面令牌。
+ */
+export type PluginSemanticSurface = 'base' | 'card' | 'elevated';
+
+// ==============================
+// 插件清单元信息与扩展点描述 DTO
+// ==============================
+
+/**
+ * 插件向工作台右侧扩展面板（Right Side）注册的视图与弹出 Sheet 元信息。
+ */
+export interface PluginRightSideInfoDto {
+  /** 是否在工作台右侧面板注册独立标签入口。 */
+  readonly register: boolean;
+  /** 右侧面板标签页展示标题。 */
+  readonly title: string;
+  /** 标签图标名称标识。 */
+  readonly icon: string;
+  /** 插件右侧界面渲染模式：声明式 SDUI 节点树（`'declarative'`）或隔离 HTML iframe（`'html'`）。 */
+  readonly uiMode: 'declarative' | 'html';
+  /** `html` 模式下的相对入口资源路径（归一化默认 `'./ui/index.html'`）。 */
+  readonly entry: string;
+  /** 是否允许展开为更宽的浮层 Sheet 视图。 */
+  readonly sheetEnabled: boolean;
+  /** Sheet 自动展开策略：`locked-compact`、`sheet-on-select` 或 `sheet-on-open`。 */
+  readonly sheetPolicy: 'locked-compact' | 'sheet-on-select' | 'sheet-on-open';
+  /** 展开为 Sheet 时相对主内容区的默认宽度比例（归一化默认 `0.75`）。 */
+  readonly defaultWidthRatio: number;
+  /** 移动端降级展示提示文本。 */
+  readonly mobileFallback: string;
+  /** TUI 客户端降级展示模式或文本。 */
+  readonly tuiFallback: string;
+}
+
+/**
+ * 插件对外提供的可调用工具（Tool）描述信息。
+ */
+export interface PluginToolInfoDto {
+  /** 工具短名称。 */
+  readonly name: string;
+  /** 全局限定工具名（含插件命名空间前缀）。 */
+  readonly qualifiedName: string;
+  /** 面向模型与用户展示的工具用途描述。 */
+  readonly description: string;
+  /** 调用该工具前是否必须触发人工审批拦截。 */
+  readonly requiresApproval: boolean;
+  /** 工具输入参数 JSON Schema 序列化字符串。 */
+  readonly inputSchemaJson: string;
+}
+
+/**
+ * 插件声明的 URL 匹配规则描述信息（用于前端纯数据链接路由）。
+ */
+export interface PluginLinkRuleInfoDto {
+  /** 规则在插件内的唯一标识。 */
+  readonly id: string;
+  /** 支持参数提取的 URL 模板模式数组。 */
+  readonly patterns: readonly string[];
+  /** 命中该规则时使用的图标标识。 */
+  readonly icon: string;
+}
+
+/**
+ * 已发现插件的完整元信息、生命周期状态与信任权限快照。
+ */
+export interface PluginInfoDto {
+  /** 插件全局唯一 ID。 */
+  readonly pluginId: string;
+  /** 面向 UI 展示的插件名称。 */
+  readonly displayName: string;
+  /** 插件版本号字符串（归一化默认 `'0.1.0'`）。 */
+  readonly version: string;
+  /** 插件功能说明摘要。 */
+  readonly description: string;
+  /** 插件发现来源（全局、工作区或内置）。 */
+  readonly source: PluginSourceKindDto;
+  /** 若为工作区级插件，记录所属工作区根目录路径。 */
+  readonly workspaceRoot: string;
+  /** 插件运行时驱动类型。 */
+  readonly runtimeKind: PluginRuntimeKindDto;
+  /** 插件当前生命周期状态。 */
+  readonly state: PluginLifecycleStateDto;
+  /** 用户是否已信任当前版本的清单指纹。 */
+  readonly trusted: boolean;
+  /** 插件当前是否处于启用状态。 */
+  readonly enabled: boolean;
+  /** 插件清单内容的 SHA-256 哈希指纹（用于工作区插件防篡改校验）。 */
+  readonly manifestHash: string;
+  /** 最近一次启动或运行时错误摘要。 */
+  readonly lastError: string;
+  /** 插件声明提供的能力契约标识列表（如 `'board.status@v1'`）。 */
+  readonly abilitiesProvides: readonly string[];
+  /** 插件声明依赖的宿主或其它插件能力标识列表。 */
+  readonly abilitiesUses: readonly string[];
+  /** 插件清单请求的全部权限声明列表。 */
+  readonly permissions: readonly string[];
+  /** 用户当前已实际授予该插件的权限子集。 */
+  readonly grantedPermissions: readonly string[];
+  /** 可选右侧扩展面板注册信息。 */
+  readonly rightSide?: PluginRightSideInfoDto;
+  /** 插件暴露给 Agent 使用的工具列表。 */
+  readonly tools: readonly PluginToolInfoDto[];
+  /** 插件注册的链接预览匹配规则列表。 */
+  readonly links: readonly PluginLinkRuleInfoDto[];
+}
+
+// ==============================
+// 插件查询、信任授权与静态资源读写载荷
+// ==============================
+
+/**
+ * 查询插件列表的过滤参数。
+ */
+export interface ListPluginsInput {
+  /** 可选工作区根目录，用于包含工作区本地插件发现。 */
+  readonly workspaceRoot?: string;
+  /** 是否包含已禁用插件；主进程默认 `true`。 */
+  readonly includeDisabled?: boolean;
+}
+
+/**
+ * 插件列表查询响应载荷。
+ */
+export interface ListPluginsResult {
+  /** 归一化后的插件信息 DTO 数组。 */
+  readonly plugins: readonly PluginInfoDto[];
+  /** 守护进程节点是否启用插件子系统。 */
+  readonly pluginsEnabled: boolean;
+  /** 远端守护进程尚未实现 `PluginService.ListPlugins` 时为 `true`。 */
+  readonly unimplemented?: boolean;
+}
+
+/**
+ * 更新插件信任状态、启用开关与授予权限的请求参数。
+ */
+export interface SetPluginTrustInput {
+  /** 目标插件 ID。 */
+  readonly pluginId: string;
+  /** 工作区插件对应的工作区根目录；全局插件可省略。 */
+  readonly workspaceRoot?: string;
+  /** 预期钉扎校验的清单哈希指纹（防清单被后台篡改）。 */
+  readonly manifestHash?: string;
+  /** 是否标记为受信任插件。 */
+  readonly trusted: boolean;
+  /** 是否同时启用该插件。 */
+  readonly enabled: boolean;
+  /** 本次授予的权限标识集合。 */
+  readonly grantedPermissions?: readonly string[];
+}
+
+/**
+ * 从插件沙盒 `ui/` 目录读取静态资源的请求参数。
+ *
+ * @remarks
+ * 主进程/守护进程侧会通过 `os.Root` 限制路径穿越并限定单文件不超过 5 MiB。
+ */
+export interface ReadPluginAssetInput {
+  /** 目标插件 ID。 */
+  readonly pluginId: string;
+  /** 可选所属工作区根目录。 */
+  readonly workspaceRoot?: string;
+  /** 相对于插件 `ui/` 目录的静态资源路径。 */
+  readonly assetPath: string;
+  /** 可选条件缓存协商头（通常为上一次响应的 `etag` / `manifestHash`）。 */
+  readonly ifNoneMatch?: string;
+}
+
+/**
+ * 插件静态资源读取响应载荷。
+ */
+export interface ReadPluginAssetResult {
+  /** 若匹配 `ifNoneMatch` 且资源未修改则为 `true`（此时 `content` 可为空）。 */
+  readonly notModified: boolean;
+  /** 资源 MIME 内容类型（主进程缺失时回退为 `'application/octet-stream'`）。 */
+  readonly contentType: string;
+  /** 服务端返回的资源协商缓存标记。 */
+  readonly etag: string;
+  /** 静态资源二进制字节内容。 */
+  readonly content: Uint8Array;
+}

@@ -1,9 +1,26 @@
+/**
+ * `[Preload]` 后台任务与交互式 PTY 终端控制桥接命名空间。
+ *
+ * @remarks
+ * 本模块运行于 Electron `preload` 受限隔离层：
+ * - `invoke` 方向：通过白名单 {@link IPC_INVOKE} 通道调用主进程 `background.ipc.ts` 处理器；
+ * - `on` 方向：通过 {@link subscribeIpcEvent} 监听 {@link IPC_EVENTS.backgroundFrame} 推送，
+ *   返回的 `Unsubscribe` (`() => void`) 清理函数保证幂等性，支持安全多次调用。
+ */
+
 import { ipcRenderer } from 'electron';
 import { IPC_EVENTS, IPC_INVOKE } from '../../shared/contracts/channels';
 import type { ZephyrDesktopApi } from '../../shared/contracts/desktop-api';
 import type { SerializedBackgroundFrame, TaskScope } from '../../shared/types';
 import { subscribeIpcEvent } from './connection.api';
 
+// ==============================
+// 后台任务与 PTY 命名空间类型与实现
+// ==============================
+
+/**
+ * `[Preload]` 后台任务列表、PTY 终端创建/读写/缩放及输出流订阅接口子集。
+ */
 export type BackgroundPreloadApi = Pick<
   ZephyrDesktopApi,
   | 'createUserTerminal'
@@ -17,6 +34,13 @@ export type BackgroundPreloadApi = Pick<
   | 'onBackgroundFrame'
 >;
 
+/**
+ * `[Preload]` 挂载到 `window.zephyr` 的后台任务与交互式 PTY 终端桥接实现。
+ *
+ * @remarks
+ * `onBackgroundFrame` 返回的清理函数为幂等函数；停止接收特定任务输出流时，请同时配合调用
+ * {@link BackgroundPreloadApi.unwatchBackground} 释放主进程侧的 gRPC 服务端流句柄。
+ */
 export const backgroundApi: BackgroundPreloadApi = {
   createUserTerminal: (req) => ipcRenderer.invoke(IPC_INVOKE.backgroundCreateTerminal, req),
   listBackgroundTasks: (req?: {

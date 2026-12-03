@@ -1,0 +1,121 @@
+/**
+ * `[Shared]` 插件链接预览、插件治理、沙盒资源读取与 SDUI 视图桥接契约。
+ *
+ * @remarks
+ * 本模块仅包含 TypeScript 接口定义，运行于 `[Shared]` 共享层。
+ */
+
+import type { IPC_INVOKE } from '../channels';
+import type {
+  GetPluginViewInput,
+  GetPluginViewResult,
+  InvokePluginActionInput,
+  InvokePluginActionResult,
+  ListPluginsInput,
+  ListPluginsResult,
+  PluginBoardStatusItemDto,
+  PluginInfoDto,
+  PreviewLinkInput,
+  PreviewLinkResult,
+  ReadPluginAssetInput,
+  ReadPluginAssetResult,
+  SetPluginTrustInput,
+} from '../../types/index';
+
+// ==============================
+// 插件桥接能力接口定义
+// ==============================
+
+/**
+ * 插件链接预览、插件治理与 SDUI 视图能力桥接接口。
+ *
+ * @remarks
+ * 在 `ZephyrDesktopApi` 中以 `Partial<PluginPreviewBridge>` 混入，以便对尚未升级
+ * `PluginService` 的旧版 Preload 桥接或旧版远端守护进程保持向后兼容：
+ * - 当桥接方法缺失或远端返回 gRPC `UNIMPLEMENTED` 时，渲染适配器对只读探查方法
+ *   （{@link PluginPreviewBridge.previewLink}、{@link PluginPreviewBridge.listPlugins}、
+ *   {@link PluginPreviewBridge.listPluginBoardStatus}）优雅降级，
+ *   对写入或交互动作方法直接拒绝并返回明确错误。
+ */
+export interface PluginPreviewBridge {
+  /**
+   * 通过已启用插件、内置实体提供器或 SSRF 防护后的网页抓取解析 URL 预览卡片。
+   *
+   * @remarks
+   * 对应通道 {@link IPC_INVOKE.pluginPreviewLink}。空 URL 或超出长度限制时返回
+   * `ok: false` 的结构化结果而不抛出异常。
+   *
+   * @param req - 链接预览请求参数（目标 URL、可选工作区与语言区域）
+   * @returns 归一化后的预览结果与卡片载荷
+   */
+  previewLink(req: PreviewLinkInput): Promise<PreviewLinkResult>;
+
+  /**
+   * 列出当前节点或指定工作区发现的插件及运行态、权限与信任信息。
+   *
+   * @remarks
+   * 对应通道 {@link IPC_INVOKE.pluginListPlugins}；未连接或服务端未实现时可返回空列表与降级标记。
+   *
+   * @param req - 可选过滤参数（`workspaceRoot` 与是否包含禁用插件 `includeDisabled`）
+   * @returns 插件列表与全局插件开关状态
+   */
+  listPlugins?(req?: ListPluginsInput): Promise<ListPluginsResult>;
+
+  /**
+   * 更新插件的用户信任状态、启用开关及已授予权限集合。
+   *
+   * @remarks
+   * 对应通道 {@link IPC_INVOKE.pluginSetTrust}；工作区插件会校验 `manifestHash` 钉扎一致性。
+   *
+   * @param req - 信任授权变更参数
+   * @returns 更新后的插件详情 DTO
+   */
+  setPluginTrust?(req: SetPluginTrustInput): Promise<PluginInfoDto>;
+
+  /**
+   * 从受信任插件的 `ui/` 沙盒目录安全读取静态资源。
+   *
+   * @remarks
+   * 对应通道 {@link IPC_INVOKE.pluginReadAsset}；支持基于 `ifNoneMatch` 的 ETag 协商与
+   * 主进程目录穿越拦截（单文件上限 5 MiB）。
+   *
+   * @param req - 静态资源读取参数
+   * @returns 资源字节内容、MIME 类型及缓存协商标识
+   */
+  readPluginAsset?(req: ReadPluginAssetInput): Promise<ReadPluginAssetResult>;
+
+  /**
+   * 获取插件声明式 SDUI 视图文档或基于 `(knownLayoutHash, knownDataRev)` 的增量补丁。
+   *
+   * @remarks
+   * 对应通道 {@link IPC_INVOKE.pluginGetView}；未传 `viewId` 时主进程默认取 `'main'`，
+   * 未传 `slot` 默认 `'compact'`，未传 `pageSize` 默认 `30`。
+   *
+   * @param req - 视图拉取与缓存协商请求
+   * @returns 视图未变更标记、完整文档或增量补丁集合
+   */
+  getPluginView?(req: GetPluginViewInput): Promise<GetPluginViewResult>;
+
+  /**
+   * 执行插件 SDUI 视图中的显式交互动作或触发游标分页加载。
+   *
+   * @remarks
+   * 对应通道 {@link IPC_INVOKE.pluginInvokeAction}；可携带本地视图状态并接收面板开关、
+   * 引用回复文本等 UI 副作用指令。
+   *
+   * @param req - 插件动作调用参数
+   * @returns 动作执行结果、增量补丁及 UI 控制指令
+   */
+  invokePluginAction?(req: InvokePluginActionInput): Promise<InvokePluginActionResult>;
+
+  /**
+   * 聚合当前工作区中所有已启用 `board.status@v1` 插件上报的状态条目。
+   *
+   * @remarks
+   * 对应通道 {@link IPC_INVOKE.pluginListBoardStatus}；未连接或异常时返回空数组以保证看板可用性。
+   *
+   * @param workspaceRoot - 可选工作区根目录；省略时默认空字符串
+   * @returns 扁平化的插件看板状态条目列表
+   */
+  listPluginBoardStatus?(workspaceRoot?: string): Promise<PluginBoardStatusItemDto[]>;
+}

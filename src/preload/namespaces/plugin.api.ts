@@ -1,3 +1,13 @@
+/**
+ * `[Preload]` 链接预览卡片解析、插件信任治理、沙盒资源读取与 SDUI 视图桥接命名空间。
+ *
+ * @remarks
+ * 本模块运行于 Electron `preload` 受限隔离层，所有方法均为 `invoke` 方向请求-响应调用，
+ * 通过白名单 {@link IPC_INVOKE} 通道由主进程 `plugin.ipc.ts` 委托 `PluginRpcService` 处理。
+ * 插件生命周期及 UI 副作用推送通知复用 `connectionApi.onNotice` 的全局通知帧通道，
+ * 本命名空间不单独注册事件监听，无需额外订阅清理句柄。
+ */
+
 import { ipcRenderer } from 'electron';
 import { IPC_INVOKE } from '../../shared/contracts/channels';
 import type { PluginPreviewBridge } from '../../shared/contracts/desktop-api';
@@ -10,8 +20,18 @@ import type {
   SetPluginTrustInput,
 } from '../../shared/types';
 
+// ==============================
+// 插件命名空间类型与 Preload 桥接实现
+// ==============================
+
+/**
+ * `[Preload]` 插件能力桥接接口类型别名（等同于 {@link PluginPreviewBridge}）。
+ */
 export type PluginPreloadApi = PluginPreviewBridge;
 
+/**
+ * `[Preload]` 挂载到 `window.zephyr` 的插件链接预览与开放插件能力桥接实现（纯 `invoke` 请求-响应）。
+ */
 export const pluginApi: PluginPreloadApi = {
   previewLink: (req: PreviewLinkInput) =>
     ipcRenderer.invoke(IPC_INVOKE.pluginPreviewLink, req),

@@ -1,11 +1,49 @@
+/**
+ * `[Shared]` `zephyr.core.v1` gRPC 协议常量、加载选项与核心线缆类型导出入口。
+ *
+ * @remarks
+ * 本模块运行于 `[Shared]` 共享层，刻意将协议加载参数（{@link PROTO_LOADER_OPTIONS}）与
+ * 元数据键（{@link ZEPHYR_METADATA_KEYS}）保持为纯字面量常量，禁止直接引入 `@grpc/*`
+ * 或 `node:path` 运行时模块，以确保 `preload` 与 `renderer` 也能安全进行 `import type`
+ * 或读取协议版本号；主进程动态加载 `.proto` 的运行时封装位于 `src/main/rpc/proto-loader.ts`。
+ *
+ * ## 核心导出分组
+ *
+ * - 协议常量：{@link ZEPHYR_PROTOCOL_VERSION}、{@link ZEPHYR_METADATA_KEYS}、{@link ZEPHYR_CORE_PROTO_FILES}、{@link PROTO_LOADER_OPTIONS}；
+ * - gRPC 服务客户端接口：{@link NodeServiceClient}、{@link NoticeServiceClient}、{@link SessionServiceClient}、{@link BackgroundServiceClient}、{@link WorkspaceServiceClient}、{@link ConfigServiceClient}；
+ * - 核心线缆协议枚举与消息类型：{@link HandshakeRequest}、{@link SessionServerFrame__Output}、{@link BackgroundServerFrame__Output} 等。
+ *
+ * @packageDocumentation
+ */
+
+// ==============================
+// 协议版本与运行时加载常量
+// ==============================
+
+/**
+ * 当前桌面客户端与 ZephyrDaemon 握手协商的 `zephyr.core.v1` 协议主版本号。
+ */
 export const ZEPHYR_PROTOCOL_VERSION = 1;
 
+/**
+ * gRPC 请求 Metadata 中携带鉴权与客户端身份标识的标准键名映射表。
+ */
 export const ZEPHYR_METADATA_KEYS = {
+  /** Bearer 鉴权令牌请求头键名。 */
   authorization: 'authorization',
+  /** 客户端类型标识请求头键名（主进程固定发送 `'desktop'`）。 */
   clientKind: 'x-zephyr-client-kind',
+  /** 客户端持久化唯一标识请求头键名（对应 `DesktopPreferences.clientId`）。 */
   clientId: 'x-zephyr-client-id',
 } as const;
 
+/**
+ * `zephyr.core.v1` 核心 Proto 定义文件相对路径清单。
+ *
+ * @remarks
+ * 本常量列出冻结的基础 7 个核心 `.proto` 文件；`zephyr/core/v1/plugin.proto` 由主进程
+ * `loadZephyrCorePackage` 在运行时按需附加，以维持旧版节点兼容性。
+ */
 export const ZEPHYR_CORE_PROTO_FILES = [
   'zephyr/core/v1/common.proto',
   'zephyr/core/v1/node.proto',
@@ -17,18 +55,29 @@ export const ZEPHYR_CORE_PROTO_FILES = [
 ] as const;
 
 /**
- * Runtime loader options matching `pnpm run proto:gen` flags exactly.
- * Kept as a plain object literal so `src/shared/` stays free of `@grpc/*` runtime imports.
+ * 与 `pnpm run proto:gen`（`proto-loader-gen-types`）严格对齐的 `@grpc/proto-loader` 运行时参数。
+ *
+ * @remarks
+ * 以纯对象字面量导出，确保 `src/shared/` 不产生任何 `@grpc/*` 运行时依赖；
+ * 修改任意加载标志时必须同步调整 `package.json` 中的 `proto:gen` 脚本并重新生成 `src/shared/gen/`。
  */
 export const PROTO_LOADER_OPTIONS = {
+  /** 转换为小驼峰字段命名（`false` 表示启用 camelCase 转换，与生成类型一致）。 */
   keepCase: false,
+  /** 将 64 位整数（`int64` / `uint64`）序列化为十进制字符串，避免 JS `Number` 精度丢失。 */
   longs: String,
+  /** 将枚举值解析为 Proto 枚举字符串名称而非裸数字。 */
   enums: String,
+  /** 自动填充 Proto3 缺失标量字段的默认值。 */
   defaults: true,
+  /** 为 `oneof` 联合字段生成同名判别属性（如 `frame.event`）。 */
   oneofs: true,
 } as const;
 
-// Re-export primary gRPC Service Clients
+// ==============================
+// 核心 gRPC Service 客户端类型重导出
+// ==============================
+
 export type { NodeServiceClient } from './gen/zephyr/core/v1/NodeService';
 export type { NoticeServiceClient } from './gen/zephyr/core/v1/NoticeService';
 export type { SessionServiceClient } from './gen/zephyr/core/v1/SessionService';
@@ -36,7 +85,10 @@ export type { BackgroundServiceClient } from './gen/zephyr/core/v1/BackgroundSer
 export type { WorkspaceServiceClient } from './gen/zephyr/core/v1/WorkspaceService';
 export type { ConfigServiceClient } from './gen/zephyr/core/v1/ConfigService';
 
-// Re-export core domain wire types
+// ==============================
+// 核心领域线缆协议类型重导出
+// ==============================
+
 export type { HarnessKind } from './gen/zephyr/core/v1/HarnessKind';
 export type { HarnessCapabilities, HarnessCapabilities__Output } from './gen/zephyr/core/v1/HarnessCapabilities';
 export type { HarnessInfo, HarnessInfo__Output } from './gen/zephyr/core/v1/HarnessInfo';

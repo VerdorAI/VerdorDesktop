@@ -1,0 +1,131 @@
+/**
+ * `[Shared]` 连接管理、本地非敏感偏好/节点档案与 Harness 探测桌面接口契约。
+ *
+ * @remarks
+ * 本模块仅包含 TypeScript 接口定义，运行于 `[Shared]` 共享层。
+ */
+
+import type { IPC_INVOKE } from '../channels';
+import type {
+  ConnectionConfig,
+  ConnectionState,
+  DesktopPreferences,
+  HarnessInfo__Output,
+  LocalDaemonProbeResult,
+  RemoteNodeProfile,
+} from '../../types/index';
+
+// ==============================
+// 连接管理、本地偏好与节点发现接口
+// ==============================
+
+/**
+ * 守护进程连接控制、桌面本地非敏感配置存储与 Harness 发现接口。
+ */
+export interface ConnectionDesktopApi {
+  /**
+   * 获取当前守护进程连接状态快照。
+   *
+   * @remarks 对应通道 {@link IPC_INVOKE.connectionGetState}。
+   * @returns 当前连接状态、模式与已探测的 Harness 列表副本
+   */
+  getConnectionState(): Promise<ConnectionState>;
+
+  /**
+   * 探测本机持久化守护进程端点文件并尝试握手验活。
+   *
+   * @remarks
+   * 对应通道 {@link IPC_INVOKE.connectionProbeLocal}；仅 Electron 原生桌面端支持，
+   * 纯 Web 运行时会抛出 `UnsupportedInWebRuntimeError`。
+   *
+   * @returns 本机端点文件解析结果、二进制路径与握手存活状态
+   */
+  probeLocalDaemon(): Promise<LocalDaemonProbeResult>;
+
+  /**
+   * 依据连接配置建立与目标守护进程的连接并完成协议握手。
+   *
+   * @remarks
+   * 对应通道 {@link IPC_INVOKE.connectionConnect}；建立新连接前会先清理既有连接与临时边车。
+   *
+   * @param config - 持久化、临时边车或远程节点连接配置
+   * @returns 更新后的最新连接状态
+   */
+  connect(config: ConnectionConfig): Promise<ConnectionState>;
+
+  /**
+   * 断开当前守护进程连接并销毁活跃流订阅与临时边车进程。
+   *
+   * @remarks 对应通道 {@link IPC_INVOKE.connectionDisconnect}。
+   * @returns 重置为 `disconnected` 后的连接状态快照
+   */
+  disconnect(): Promise<ConnectionState>;
+
+  /**
+   * 列出已保存的远程节点地址档案（严格不含凭证与令牌）。
+   *
+   * @remarks 对应通道 {@link IPC_INVOKE.profilesList}。
+   * @returns 按最近更新顺序排列的远程节点档案列表
+   */
+  listProfiles(): Promise<RemoteNodeProfile[]>;
+
+  /**
+   * 新增或更新一条远程节点地址档案（主进程自动生成或刷新 `updatedUnixMs`）。
+   *
+   * @remarks
+   * 对应通道 {@link IPC_INVOKE.profilesSave}；保存前会白名单清洗字段，
+   * 严禁写入 Bearer Token、OAuth Token 或模型密钥。
+   *
+   * @param profile - 不含服务端时间戳的远程节点档案
+   * @returns 持久化后的最新完整档案列表
+   */
+  saveProfile(profile: Omit<RemoteNodeProfile, 'updatedUnixMs'>): Promise<RemoteNodeProfile[]>;
+
+  /**
+   * 根据档案 ID 删除一条远程节点地址档案。
+   *
+   * @remarks 对应通道 {@link IPC_INVOKE.profilesDelete}。
+   * @param id - 目标档案唯一 ID
+   * @returns 删除后剩余的远程节点档案列表
+   */
+  deleteProfile(id: string): Promise<RemoteNodeProfile[]>;
+
+  /**
+   * 读取桌面本地非敏感 UI 偏好设置。
+   *
+   * @remarks 对应通道 {@link IPC_INVOKE.preferencesGet}；缺失字段按平台默认值补齐。
+   * @returns 规范化后的桌面 UI 偏好对象
+   */
+  getPreferences(): Promise<DesktopPreferences>;
+
+  /**
+   * 按局部补丁更新桌面本地 UI 偏好并原子化写回存储。
+   *
+   * @remarks
+   * 对应通道 {@link IPC_INVOKE.preferencesUpdate}；内部保留既有稳定 `clientId` 且对各数值执行安全钳位。
+   *
+   * @param patch - 需要修改的偏好字段子集
+   * @returns 合并并校验后的完整偏好对象
+   */
+  updatePreferences(patch: Partial<DesktopPreferences>): Promise<DesktopPreferences>;
+
+  /**
+   * 打开系统原生目录选择对话框以选定工作区根目录。
+   *
+   * @remarks
+   * 对应通道 {@link IPC_INVOKE.dialogSelectDirectory}；纯 Web 运行时不可用，
+   * 用户取消选择时返回 `null`。
+   *
+   * @returns 选定的绝对目录路径；取消时返回 `null`
+   */
+  selectDirectory(): Promise<string | null>;
+
+  /**
+   * 列出当前连接的守护进程节点可用 Agent Harness 列表。
+   *
+   * @remarks 对应通道 {@link IPC_INVOKE.nodeListHarnesses}。
+   * @param forceProbe - 是否强制守护进程重新探测本机 CLI/环境（默认 `false`）
+   * @returns Harness 详情与能力矩阵列表
+   */
+  listHarnesses(forceProbe?: boolean): Promise<HarnessInfo__Output[]>;
+}

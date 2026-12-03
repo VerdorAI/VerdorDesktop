@@ -1,0 +1,227 @@
+/**
+ * `[Shared]` Agent 会话生命周期与后台任务/交互式 PTY 终端控制接口契约。
+ *
+ * @remarks
+ * 本模块仅包含 TypeScript 接口定义，运行于 `[Shared]` 共享层。
+ */
+
+import type { IPC_INVOKE } from '../channels';
+import type {
+  BackgroundTaskSummary__Output,
+  ControlBackgroundResponse__Output,
+  CreateSessionInput,
+  DeleteSessionResponse__Output,
+  GetSessionSnapshotResponse__Output,
+  SendSessionCommandInput,
+  SendSessionCommandResponse__Output,
+  SessionSummary__Output,
+  TaskScope,
+} from '../../types/index';
+import type { DesktopEventSubscriptions } from './workspace-config';
+
+// ==============================
+// 会话生命周期与指令投递接口契约
+// ==============================
+
+/**
+ * 对应 `zephyr.core.v1.SessionService` 的会话创建、快照拉取、流控制与指令发送接口。
+ */
+export interface SessionDesktopApi {
+  /**
+   * 在指定工作区创建新的 Agent 会话。
+   *
+   * @remarks 对应通道 {@link IPC_INVOKE.sessionCreate}。
+   * @param req - 创建会话参数（工作区、Harness 类型、可选 Worktree 与模型配置）
+   * @returns 新建会话的摘要信息
+   */
+  createSession(req: CreateSessionInput): Promise<SessionSummary__Output>;
+
+  /**
+   * 列出当前节点下的会话摘要列表。
+   *
+   * @remarks 对应通道 {@link IPC_INVOKE.sessionList}；未传 `workspaceRoot` 时返回全部工作区会话。
+   * @param workspaceRoot - 可选工作区绝对路径过滤条件
+   * @returns 会话摘要数组
+   */
+  listSessions(workspaceRoot?: string): Promise<SessionSummary__Output[]>;
+
+  /**
+   * 拉取指定会话的完整消息历史、待审批记录及近期流式事件快照。
+   *
+   * @remarks 对应通道 {@link IPC_INVOKE.sessionGetSnapshot}。
+   * @param sessionId - 目标会话 ID
+   * @param recentEventLimit - 附带返回的最近事件帧条数上限，主进程默认 `200`
+   * @returns 会话快照响应对象
+   */
+  getSessionSnapshot(
+    sessionId: string,
+    recentEventLimit?: number,
+  ): Promise<GetSessionSnapshotResponse__Output>;
+
+  /**
+   * 删除指定会话并按需清理关联 Git Worktree 与后台任务。
+   *
+   * @remarks 对应通道 {@link IPC_INVOKE.sessionDelete}；主进程在执行前会自动取消该会话的事件流监听。
+   * @param req - 删除请求参数
+   * @param req.sessionId - 目标会话 ID
+   * @param req.cleanupWorktree - 是否同步移除会话独占的 Git Worktree（默认 `false`）
+   * @param req.forceDirtyWorktree - 当 Worktree 存在未提交变更时是否强制删除（默认 `false`）
+   * @returns 删除结果、Worktree 清理标记及已终止的后台任务数
+   */
+  deleteSession(req: {
+    /** 目标会话 ID。 */
+    sessionId: string;
+    /** 是否同时删除关联的 Git Worktree。 */
+    cleanupWorktree?: boolean;
+    /** 存在未提交脏文件时是否强制移除 Worktree。 */
+    forceDirtyWorktree?: boolean;
+  }): Promise<DeleteSessionResponse__Output>;
+
+  /**
+   * 启动或重置指定会话的服务端流式事件订阅。
+   *
+   * @remarks
+   * 对应通道 {@link IPC_INVOKE.sessionWatch}；增量事件通过
+   * {@link DesktopEventSubscriptions.onSessionFrame} 推送，若服务端返回 `streamGap` 缺口帧，
+   * 主进程将自动拉取快照并通过 {@link DesktopEventSubscriptions.onSessionSnapshotRefresh} 通知。
+   *
+   * @param sessionId - 目标会话 ID
+   * @param afterSeq - 起始续传序号（不含），默认 `0` 表示从当前最新位置或可回放起点开始
+   * @returns 订阅建立确认标记
+   */
+  watchSession(sessionId: string, afterSeq?: string | number): Promise<{ watching: boolean }>;
+
+  /**
+   * 停止指定会话的服务端流式事件订阅并释放本地微批缓存。
+   *
+   * @remarks 对应通道 {@link IPC_INVOKE.sessionUnwatch}。
+   * @param sessionId - 目标会话 ID
+   */
+  unwatchSession(sessionId: string): Promise<void>;
+
+  /**
+   * 向指定会话发送一条控制或对话指令（如提交轮次、插话、审批决策、斜杠命令等）。
+   *
+   * @remarks
+   * 对应通道 {@link IPC_INVOKE.sessionSendCommand}；若省略 `clientCmdId`，主进程会自动生成 UUID
+   * 以保障命令幂等去重。
+   *
+   * @param req - 会话指令请求载荷
+   * @returns 守护进程受理确认状态及关联轮次序号
+   */
+  sendSessionCommand(req: SendSessionCommandInput): Promise<SendSessionCommandResponse__Output>;
+}
+
+// ==============================
+// 后台任务与交互式 PTY 终端控制接口契约
+// ==============================
+
+/**
+ * 对应 `zephyr.core.v1.BackgroundService` 的后台任务查询与 PTY 终端控制接口。
+ */
+export interface BackgroundDesktopApi {
+  /**
+   * 在工作区作用域内启动一个新的用户交互式 PTY 终端任务。
+   *
+   * @remarks 对应通道 {@link IPC_INVOKE.backgroundCreateTerminal}。
+   * @param req - 终端创建参数（工作区路径、终端尺寸、可选 Shell 与标题）
+   * @returns 新建后台终端任务摘要
+   */
+  createUserTerminal(req: {
+    /** 终端启动工作目录绝对路径。 */
+    workspaceRoot: string;
+    /** 指定启动的 Shell 可执行文件路径；省略时使用守护进程默认 Shell。 */
+    shell?: string;
+    /** 初始终端列数。 */
+    cols: number;
+    /** 初始终端行数。 */
+    rows: number;
+    /** 可选终端标签显示标题。 */
+    title?: string;
+  }): Promise<BackgroundTaskSummary__Output>;
+
+  /**
+   * 列出符合过滤条件的受管后台任务与交互式终端。
+   *
+   * @remarks 对应通道 {@link IPC_INVOKE.backgroundList}；省略 `req` 时返回全部任务。
+   * @param req - 可选过滤条件（所属会话、工作区或任务作用域）
+   * @returns 后台任务摘要列表
+   */
+  listBackgroundTasks(req?: {
+    /** 按所属会话 ID 过滤。 */
+    sessionId?: string;
+    /** 按所属工作区根目录过滤。 */
+    workspaceRoot?: string;
+    /** 按任务作用域过滤（会话级或工作区级）。 */
+    scope?: TaskScope;
+  }): Promise<BackgroundTaskSummary__Output[]>;
+
+  /**
+   * 订阅指定后台任务或 PTY 终端的增量输出与状态流。
+   *
+   * @remarks
+   * 对应通道 {@link IPC_INVOKE.backgroundWatch}；事件经
+   * {@link DesktopEventSubscriptions.onBackgroundFrame} 分发。
+   *
+   * @param taskId - 目标后台任务 ID
+   * @param afterOffset - 起始字节偏移量（不含），默认 `0`
+   * @returns 订阅建立确认标记
+   */
+  watchBackground(taskId: string, afterOffset?: string | number): Promise<{ watching: boolean }>;
+
+  /**
+   * 取消订阅指定后台任务或 PTY 终端的输出流。
+   *
+   * @remarks 对应通道 {@link IPC_INVOKE.backgroundUnwatch}。
+   * @param taskId - 目标后台任务 ID
+   */
+  unwatchBackground(taskId: string): Promise<void>;
+
+  /**
+   * 向运行中的交互式 PTY 终端写入标准输入数据。
+   *
+   * @remarks 对应通道 {@link IPC_INVOKE.backgroundWriteInput}；字符串按 UTF-8 编码传输。
+   * @param taskId - 目标后台任务 ID
+   * @param data - 待写入的文本或二进制字节数组
+   * @returns 控制操作结果及最新任务摘要
+   */
+  writePtyInput(taskId: string, data: string | Uint8Array): Promise<ControlBackgroundResponse__Output>;
+
+  /**
+   * 调整指定 PTY 终端的行列尺寸。
+   *
+   * @remarks 对应通道 {@link IPC_INVOKE.backgroundResize}。
+   * @param taskId - 目标后台任务 ID
+   * @param cols - 目标列数
+   * @param rows - 目标行数
+   * @returns 控制操作结果及最新任务摘要
+   */
+  resizePty(taskId: string, cols: number, rows: number): Promise<ControlBackgroundResponse__Output>;
+
+  /**
+   * 声明当前桌面客户端接管目标 PTY 终端视口所有权并同步终端尺寸。
+   *
+   * @remarks 对应通道 {@link IPC_INVOKE.backgroundClaimViewport}；用于多端协同查看同一终端时防尺寸抖动。
+   * @param taskId - 目标后台任务 ID
+   * @param cols - 当前视口列数
+   * @param rows - 当前视口行数
+   * @returns 控制操作结果及最新任务摘要
+   */
+  claimViewport(
+    taskId: string,
+    cols: number,
+    rows: number,
+  ): Promise<ControlBackgroundResponse__Output>;
+
+  /**
+   * 终止指定的后台任务或交互式 PTY 终端进程。
+   *
+   * @remarks
+   * 对应通道 {@link IPC_INVOKE.backgroundKill}；主进程调用前会先停止对该任务的流监听。
+   *
+   * @param taskId - 目标后台任务 ID
+   * @param force - 是否强制杀死进程（如 `SIGKILL`），默认 `false`
+   * @returns 控制操作结果及最新任务摘要
+   */
+  killBackgroundTask(taskId: string, force?: boolean): Promise<ControlBackgroundResponse__Output>;
+}

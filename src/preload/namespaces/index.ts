@@ -1,0 +1,39 @@
+/**
+ * `[Preload]` Electron 预加载白名单 API 命名空间聚合入口。
+ *
+ * @remarks
+ * 本目录运行于 Electron `preload` 受限上下文隔离层（Context Isolation），仅汇总向渲染进程
+ * `window.zephyr` 暴露的语义化方法集合。所有命名空间均严格受限于共享白名单通道
+ * （`IPC_INVOKE` 与 `IPC_EVENTS`），严禁暴露裸 `ipcRenderer`、任意通道转发器或
+ * `IpcRendererEvent` 原生对象。
+ *
+ * ## 核心能力分组
+ *
+ * - 连接与通知（`./connection.api`）：{@link connectionApi}、{@link subscribeIpcEvent}（`invoke` + `on`，返回幂等注销函数）；
+ * - 会话与流同步（`./session.api`）：{@link sessionApi}（`invoke` + `on`，返回幂等注销函数）；
+ * - 后台任务与 PTY（`./background.api`）：{@link backgroundApi}（`invoke` + `on`，返回幂等注销函数）；
+ * - 工作区查询（`./workspace.api`）：{@link workspaceApi}（纯 `invoke` 请求-响应）；
+ * - 脱敏配置与诊断（`./config.api`）：{@link configApi}（纯 `invoke` 请求-响应）；
+ * - 链接预览与插件系统（`./plugin.api`）：{@link pluginApi}（纯 `invoke` 请求-响应）；
+ * - 预留 Hub 占位（`./hub.api`）：{@link hubApi}（Phase 1 空实现）。
+ *
+ * ## 订阅与资源清理契约
+ *
+ * 凡通过 {@link subscribeIpcEvent} 建立的推送监听（连接状态、通知帧、会话帧、快照刷新、后台帧）
+ * 均返回一个可重复调用的幂等 `Unsubscribe` (`() => void`) 回调函数；上层渲染进程必须在组件卸载或
+ * `useEffect` 清理阶段调用该句柄，避免热重载或视图切换导致监听泄漏。
+ *
+ * @packageDocumentation
+ */
+
+export { backgroundApi, type BackgroundPreloadApi } from './background.api';
+export { configApi, type ConfigPreloadApi } from './config.api';
+export {
+  connectionApi,
+  subscribeIpcEvent,
+  type ConnectionPreloadApi,
+} from './connection.api';
+export { hubApi, type HubPreloadApi } from './hub.api';
+export { pluginApi, type PluginPreloadApi } from './plugin.api';
+export { sessionApi, type SessionPreloadApi } from './session.api';
+export { workspaceApi, type WorkspacePreloadApi } from './workspace.api';

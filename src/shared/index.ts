@@ -1,0 +1,72 @@
+/**
+ * `[Shared]` ZephyrDesktop 跨进程共享契约、领域模型、归一化工具与协议常量的唯一公共总入口。
+ *
+ * @remarks
+ * 本目录运行于 `[Shared]` 共享层，严格保持纯 TypeScript 类型与无宿主副作用的纯函数/纯常量，
+ * 严禁引入 Node 原生模块（`node:fs` / `node:child_process`）、Electron 运行时（`ipcMain` /
+ * `ipcRenderer` / `BrowserWindow`）、DOM 全局对象或 `@grpc/*` 运行时实现，以确保 `main`、
+ * `preload` 与 `renderer` 均可安全引用并消除跨进程耦合。
+ *
+ * ## 核心能力分组
+ *
+ * - 跨进程契约与通道（`./contracts/index`）：{@link IPC_INVOKE}、{@link IPC_EVENTS}、{@link ZephyrDesktopApi}、{@link PluginPreviewBridge}、{@link ZephyrClient}；
+ * - 全领域 DTO 与归一化工具（`./types/index`）：{@link ConnectionConfig}、{@link ConnectionState}、{@link CreateSessionInput}、{@link DesktopPreferences}、{@link LinkCardData}、{@link PluginInfoDto}、{@link normalizeProtoLinkCard}、{@link normalizePluginInfo}；
+ * - 协议加载常量与核心服务类型（`./proto-loader`）：{@link ZEPHYR_PROTOCOL_VERSION}、{@link ZEPHYR_METADATA_KEYS}、{@link PROTO_LOADER_OPTIONS}、{@link SessionServiceClient}。
+ *
+ * ## 兼容性边界
+ *
+ * 既有的遗留兼容入口 `src/shared/ipc-channels.ts`、`src/shared/proto-types.ts` 与
+ * `src/shared/types.ts` 保留原位重导出并已标注 `@deprecated`；严禁上层业务直接穿透引用
+ * `src/shared/gen/` 下由 `proto:gen` 自动生成的内部文件。
+ *
+ * @packageDocumentation
+ */
+
+export * from './contracts/index';
+export * from './types/index';
+
+export {
+  PROTO_LOADER_OPTIONS,
+  ZEPHYR_CORE_PROTO_FILES,
+  ZEPHYR_METADATA_KEYS,
+  ZEPHYR_PROTOCOL_VERSION,
+} from './proto-loader';
+
+export type {
+  BackgroundServerFrame,
+  BackgroundServerFrame__Output,
+  BackgroundServiceClient,
+  BackgroundTaskSummary,
+  CommandAckStatus,
+  ConfigServiceClient,
+  ContentBlock,
+  ContentBlock__Output,
+  ControlBackgroundRequest,
+  ControlBackgroundRequest__Output,
+  GetConfigSummaryResponse,
+  GetDiagnosticsResponse,
+  GetIdentityResponse,
+  HandshakeRequest,
+  HandshakeRequest__Output,
+  HandshakeResponse,
+  HarnessCapabilities,
+  HarnessInfo,
+  InstructionSnapshotMeta,
+  InstructionSnapshotMeta__Output,
+  InstructionSource,
+  NodeServiceClient,
+  NoticeFrame,
+  NoticeServiceClient,
+  PendingApproval,
+  SendSessionCommandRequest__Output,
+  SendSessionCommandResponse,
+  SessionServerFrame,
+  SessionServiceClient,
+  SessionSummary,
+  StoredMessage,
+  TaskStatus,
+  TurnStatus,
+  UsageMetrics,
+  UsageMetrics__Output,
+  WorkspaceServiceClient,
+} from './proto-loader';
