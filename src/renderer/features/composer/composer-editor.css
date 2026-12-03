@@ -51,25 +51,25 @@ html[data-motion="off"] .composer-baseui-popup {
     color 140ms ease;
 }
 
-/* 本地文件 / Diff Label：青瓷蓝灰调 */
+/* 本地文件 / Diff Label：青金石藏蓝副色 */
 .label-file {
   font-family: var(--font-mono);
   font-size: 12px;
-  background-color: rgba(14, 165, 233, 0.1);
-  border-color: rgba(14, 165, 233, 0.26);
-  color: #0369a1;
+  background-color: color-mix(in srgb, var(--verdor-lapis, #1d3c6e) 10%, transparent);
+  border-color: color-mix(in srgb, var(--verdor-lapis, #1d3c6e) 28%, transparent);
+  color: var(--verdor-lapis, #1d3c6e);
 }
 
 .dark .label-file,
 html[data-theme="dark"] .label-file {
-  background-color: rgba(56, 189, 248, 0.11);
-  border-color: rgba(56, 189, 248, 0.26);
-  color: #7dd3fc;
+  background-color: color-mix(in srgb, var(--verdor-lapis, #5b84c4) 13%, transparent);
+  border-color: color-mix(in srgb, var(--verdor-lapis, #5b84c4) 30%, transparent);
+  color: var(--verdor-lapis, #5b84c4);
 }
 
 .label-file:hover {
-  background-color: rgba(14, 165, 233, 0.18);
-  border-color: rgba(14, 165, 233, 0.48);
+  background-color: color-mix(in srgb, var(--verdor-lapis) 18%, transparent);
+  border-color: color-mix(in srgb, var(--verdor-lapis) 48%, transparent);
 }
 
 /* 本地图片 Label：柔和鸢尾紫调 */
@@ -116,41 +116,41 @@ html[data-theme="dark"] .label-image {
   border-color: color-mix(in srgb, var(--primary) 45%, transparent);
 }
 
-/* 插件扩展实体 Label（翠绿 / 靛蓝） */
+/* 插件扩展实体 Label（纸墨轩墨绿 / 青金石藏蓝） */
 .label-plugin {
-  background-color: rgba(16, 185, 129, 0.1);
-  border-color: rgba(16, 185, 129, 0.28);
-  color: #047857;
+  background-color: color-mix(in srgb, var(--primary) 10%, transparent);
+  border-color: color-mix(in srgb, var(--primary) 28%, transparent);
+  color: var(--primary);
 }
 
 .dark .label-plugin,
 html[data-theme="dark"] .label-plugin {
-  background-color: rgba(52, 211, 153, 0.11);
-  border-color: rgba(52, 211, 153, 0.28);
-  color: #6ee7b7;
+  background-color: color-mix(in srgb, var(--primary) 13%, transparent);
+  border-color: color-mix(in srgb, var(--primary) 30%, transparent);
+  color: var(--primary);
 }
 
 .label-plugin:hover {
-  background-color: rgba(16, 185, 129, 0.18);
-  border-color: rgba(16, 185, 129, 0.48);
+  background-color: color-mix(in srgb, var(--primary) 18%, transparent);
+  border-color: color-mix(in srgb, var(--primary) 48%, transparent);
 }
 
 .label-plugin-indigo {
-  background-color: rgba(99, 102, 241, 0.1);
-  border-color: rgba(99, 102, 241, 0.28);
-  color: #4338ca;
+  background-color: color-mix(in srgb, var(--verdor-lapis) 10%, transparent);
+  border-color: color-mix(in srgb, var(--verdor-lapis) 28%, transparent);
+  color: var(--verdor-lapis);
 }
 
 .dark .label-plugin-indigo,
 html[data-theme="dark"] .label-plugin-indigo {
-  background-color: rgba(129, 140, 248, 0.12);
-  border-color: rgba(129, 140, 248, 0.28);
-  color: #a5b4fc;
+  background-color: color-mix(in srgb, var(--verdor-lapis) 13%, transparent);
+  border-color: color-mix(in srgb, var(--verdor-lapis) 30%, transparent);
+  color: var(--verdor-lapis);
 }
 
 .label-plugin-indigo:hover {
-  background-color: rgba(99, 102, 241, 0.18);
-  border-color: rgba(99, 102, 241, 0.48);
+  background-color: color-mix(in srgb, var(--verdor-lapis) 18%, transparent);
+  border-color: color-mix(in srgb, var(--verdor-lapis) 48%, transparent);
 }
 
 /* 光标处行内混排富文本编辑器 */

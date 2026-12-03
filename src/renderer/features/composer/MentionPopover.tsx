@@ -267,7 +267,7 @@ export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopo
       >
         <div className="flex items-center justify-between px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
           <span className="flex min-w-0 items-center gap-1.5 truncate text-foreground">
-            <AtSign className="size-3.5 shrink-0 text-sky-500" strokeWidth={1.85} />
+            <AtSign className="size-3.5 shrink-0 text-lapis" strokeWidth={1.85} />
             <span className="truncate">
               Daemon 内置引用 {mountAlias ? `[${mountAlias}]` : ''}
               {query ? ` · "${query}"` : ' · 插入光标位置'}

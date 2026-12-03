@@ -219,7 +219,7 @@ export const FloatingPlanListContent = React.memo(function FloatingPlanListConte
     <div data-slot="floating-plan-list-content" className="space-y-3">
       <div className="flex items-center justify-between gap-2 border-b border-border/70 pb-2">
         <div className="flex items-center gap-2 font-medium text-foreground">
-          <ListChecks className="size-4 text-primary" strokeWidth={1.8} />
+          <ListChecks className="size-4 text-lapis" strokeWidth={1.8} />
           <span>执行计划</span>
           <span className="font-mono text-[11px] text-muted-foreground tabular">
             {doneCount}/{totalCount}

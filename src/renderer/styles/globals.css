@@ -39,6 +39,9 @@
   --color-input: var(--input);
   --color-ring: var(--ring);
   --color-amber: var(--verdor-amber);
+  --color-lapis: var(--verdor-lapis);
+  --color-lapis-foreground: var(--verdor-lapis-foreground);
+  --color-review: var(--review);
 
   --color-diff-add-bg: var(--diff-add-bg);
   --color-diff-add-fg: var(--diff-add-fg);
@@ -366,6 +369,14 @@ body.resizing-row .tx-sheet {
 
 .border-amber-soft {
   border-color: color-mix(in srgb, var(--verdor-amber) 38%, transparent);
+}
+
+.bg-lapis-soft {
+  background-color: color-mix(in srgb, var(--verdor-lapis) 12%, var(--card));
+}
+
+.border-lapis-soft {
+  border-color: color-mix(in srgb, var(--verdor-lapis) 38%, transparent);
 }
 
 .tx-fast {
@@ -822,7 +833,7 @@ html[data-window-visible="false"] *::after {
   --pele-bg: transparent;
   --pele-fg: var(--foreground);
   --pele-fg-on-light: #1e1d1a;
-  --pele-fg-on-dark: #ecebe6;
+  --pele-fg-on-dark: #ecece9;
   --pele-muted: var(--muted-foreground);
   --pele-line: var(--muted-foreground);
   --pele-surface: var(--card);

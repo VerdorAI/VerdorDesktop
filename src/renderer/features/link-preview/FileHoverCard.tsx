@@ -101,7 +101,7 @@ function buildHighlightUnsafeCss(
   highlightStart?: number,
   highlightEnd?: number,
 ): string {
-  const surface = themeType === 'dark' ? '#1f1f1d' : '#faf9f5';
+  const surface = themeType === 'dark' ? '#141518' : '#faf9f5';
   const baseCss = `
     :host {
       --diffs-font-size: 11.5px;
@@ -113,8 +113,8 @@ function buildHighlightUnsafeCss(
     return baseCss;
   }
   const end = Math.max(highlightStart, highlightEnd ?? highlightStart);
-  const bg = themeType === 'dark' ? 'rgba(74, 153, 118, 0.16)' : 'rgba(30, 77, 59, 0.10)';
-  const border = themeType === 'dark' ? '#4a9976' : '#1e4d3b';
+  const bg = themeType === 'dark' ? 'rgba(91, 132, 196, 0.16)' : 'rgba(29, 60, 110, 0.10)';
+  const border = themeType === 'dark' ? '#5b84c4' : '#1d3c6e';
   const selectors: string[] = [];
   const capEnd = Math.min(end, highlightStart + 40);
   for (let ln = highlightStart; ln <= capEnd; ln++) {
@@ -454,7 +454,7 @@ export function FileHoverCard({
           {hasPatch ? (
             <FileDiff className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
           ) : (
-            <FileCode2 className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
+            <FileCode2 className="size-3.5 shrink-0 text-lapis" strokeWidth={1.75} />
           )}
           <span
             className="truncate font-mono text-[12px] font-medium text-foreground"
@@ -486,7 +486,9 @@ export function FileHoverCard({
                 className={cn(
                   'inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium tx-fast cursor-pointer',
                   effectiveWrap
-                    ? 'bg-primary/14 text-primary'
+                    ? hasPatch
+                      ? 'bg-primary/14 text-primary'
+                      : 'bg-lapis/14 text-lapis'
                     : 'text-muted-foreground hover:bg-accent hover:text-foreground',
                 )}
                 title={

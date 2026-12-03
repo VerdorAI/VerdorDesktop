@@ -254,7 +254,7 @@ export function ComposerToolbar({
                       className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left tx-fast cursor-pointer hover:bg-accent"
                     >
                       <span className="flex min-w-0 items-center gap-2.5">
-                        <AtSign className="size-4 shrink-0 text-sky-500" strokeWidth={1.75} />
+                        <AtSign className="size-4 shrink-0 text-lapis" strokeWidth={1.75} />
                         <span className="min-w-0">
                           <span className="block font-medium text-foreground">
                             引用文件 / 其他对话
@@ -283,7 +283,7 @@ export function ComposerToolbar({
                       className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left tx-fast cursor-pointer hover:bg-accent"
                     >
                       <span className="flex min-w-0 items-center gap-2.5">
-                        <Hash className="size-4 shrink-0 text-emerald-500" strokeWidth={1.75} />
+                        <Hash className="size-4 shrink-0 text-primary" strokeWidth={1.75} />
                         <span className="min-w-0">
                           <span className="block font-medium text-foreground">插件实体扩展</span>
                           <span className="block truncate text-[11px] text-muted-foreground">

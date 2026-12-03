@@ -642,7 +642,7 @@ function renderVerbIcon(
     case 'thinking':
       return <Lightbulb className="size-3.5 text-muted-foreground" strokeWidth={1.75} />;
     case 'read':
-      return <FileText className="size-3.5 text-muted-foreground" strokeWidth={1.75} />;
+      return <FileText className="size-3.5 text-lapis" strokeWidth={1.75} />;
     case 'search':
       return <Search className="size-3.5 text-muted-foreground" strokeWidth={1.75} />;
     case 'edit':

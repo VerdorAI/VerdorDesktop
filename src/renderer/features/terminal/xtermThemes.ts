@@ -4,20 +4,20 @@ import type { ITheme } from '@xterm/xterm';
 /** 幽篁终端的双主题 ANSI 色板与搜索装饰。 */
 export const VERDOR_XTERM_THEMES = {
   dark: {
-    background: '#1C1C1A', foreground: '#ECEBE6', cursor: '#4A9976', cursorAccent: '#1C1C1A',
+    background: '#141518', foreground: '#ECECE9', cursor: '#4A9976', cursorAccent: '#141518',
     selectionBackground: '#4A99763D',
-    black: '#282825', red: '#D46262', green: '#4A9976', yellow: '#D49B3E',
-    blue: '#6CA0DC', magenta: '#B48EAD', cyan: '#56B6C2', white: '#ECEBE6',
-    brightBlack: '#83817A', brightRed: '#F18D8D', brightGreen: '#78BC9C', brightYellow: '#EFBA62',
-    brightBlue: '#9AC2F1', brightMagenta: '#DEB1D5', brightCyan: '#83D4DF', brightWhite: '#FFFFFF',
+    black: '#1B1D21', red: '#D46262', green: '#4A9976', yellow: '#D49B3E',
+    blue: '#5B84C4', magenta: '#B48EAD', cyan: '#56B6C2', white: '#ECECE9',
+    brightBlack: '#7D818A', brightRed: '#F18D8D', brightGreen: '#78BC9C', brightYellow: '#EFBA62',
+    brightBlue: '#84A8DE', brightMagenta: '#DEB1D5', brightCyan: '#83D4DF', brightWhite: '#FFFFFF',
   },
   light: {
     background: '#FAF9F5', foreground: '#1E1D1A', cursor: '#1E4D3B', cursorAccent: '#FAF9F5',
     selectionBackground: '#1E4D3B29',
     black: '#1E1D1A', red: '#B84444', green: '#1E4D3B', yellow: '#8C5A15',
-    blue: '#3A6EA5', magenta: '#8E5A82', cyan: '#2B7A78', white: '#77736A',
+    blue: '#1D3C6E', magenta: '#8E5A82', cyan: '#2B7A78', white: '#77736A',
     brightBlack: '#605E55', brightRed: '#A43232', brightGreen: '#2D6D53', brightYellow: '#8E6116',
-    brightBlue: '#285983', brightMagenta: '#78406B', brightCyan: '#246967', brightWhite: '#4D4B44',
+    brightBlue: '#2A508C', brightMagenta: '#78406B', brightCyan: '#246967', brightWhite: '#4D4B44',
   },
 } satisfies Record<'dark' | 'light', ITheme>;
 

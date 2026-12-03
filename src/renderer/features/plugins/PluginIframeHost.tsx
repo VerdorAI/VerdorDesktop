@@ -82,6 +82,9 @@ const INJECTED_CSS_TOKENS = [
   '--ring',
   '--radius',
   '--verdor-amber',
+  '--verdor-lapis',
+  '--verdor-lapis-foreground',
+  '--review',
   '--verdor-ease',
   '--verdor-duration',
 ] as const;

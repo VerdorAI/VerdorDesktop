@@ -1,4 +1,4 @@
-/* 日和竹影 · 纸墨轩 (Xuan Paper & Ink Green Light · 宣纸 × 古砚墨绿) */
+/* 日和竹影 · 纸墨轩 (Xuan Paper & Ink Green Light · 宣纸 × 古砚墨绿 × 青金石藏蓝) */
 :root,
 html[data-theme="light"] {
   color-scheme: light;
@@ -38,8 +38,10 @@ html[data-theme="light"] {
   --radius: 0.75rem;
 
   --verdor-amber: #a96e1a;
-  --review: #6d4fc2;
-  --review-soft: rgba(109, 79, 194, 0.12);
+  --verdor-lapis: #1d3c6e;
+  --verdor-lapis-foreground: #faf9f5;
+  --review: var(--verdor-lapis);
+  --review-soft: rgba(29, 60, 110, 0.11);
 
   --diff-add-bg: rgba(30, 77, 59, 0.08);
   --diff-add-fg: #1e4d3b;

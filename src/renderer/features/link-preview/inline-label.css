@@ -40,24 +40,24 @@ a:hover > .verdor-inline-label {
   gap: 4px;
 }
 
-/* 1. 本地文件 / Diff：青瓷蓝灰 + 等宽字体 */
+/* 1. 本地文件 / Diff：青金石藏蓝副色 + 等宽字体 */
 .verdor-inline-label--file {
-  --label-fg: #2b5d6e;
-  --label-bg: rgba(43, 93, 110, 0.09);
-  --label-bg-hover: rgba(43, 93, 110, 0.16);
-  --label-border: rgba(43, 93, 110, 0.24);
-  --label-border-hover: rgba(43, 93, 110, 0.44);
+  --label-fg: var(--verdor-lapis, #1d3c6e);
+  --label-bg: color-mix(in srgb, var(--verdor-lapis, #1d3c6e) 10%, transparent);
+  --label-bg-hover: color-mix(in srgb, var(--verdor-lapis, #1d3c6e) 18%, transparent);
+  --label-border: color-mix(in srgb, var(--verdor-lapis, #1d3c6e) 28%, transparent);
+  --label-border-hover: color-mix(in srgb, var(--verdor-lapis, #1d3c6e) 48%, transparent);
   font-family: var(--font-mono, 'JetBrains Mono', ui-monospace, monospace);
   font-size: 12px;
 }
 
 .dark .verdor-inline-label--file,
 html[data-theme="dark"] .verdor-inline-label--file {
-  --label-fg: #7eb8cc;
-  --label-bg: rgba(126, 184, 204, 0.12);
-  --label-bg-hover: rgba(126, 184, 204, 0.20);
-  --label-border: rgba(126, 184, 204, 0.28);
-  --label-border-hover: rgba(126, 184, 204, 0.48);
+  --label-fg: var(--verdor-lapis, #5b84c4);
+  --label-bg: color-mix(in srgb, var(--verdor-lapis, #5b84c4) 13%, transparent);
+  --label-bg-hover: color-mix(in srgb, var(--verdor-lapis, #5b84c4) 21%, transparent);
+  --label-border: color-mix(in srgb, var(--verdor-lapis, #5b84c4) 30%, transparent);
+  --label-border-hover: color-mix(in srgb, var(--verdor-lapis, #5b84c4) 50%, transparent);
 }
 
 /* 2. 本地图片：柔和鸢尾紫 + 等宽字体 */
@@ -98,40 +98,40 @@ html[data-theme="dark"] .verdor-inline-label--image {
   --label-border-hover: color-mix(in srgb, var(--primary, #1e4d3b) 48%, transparent);
 }
 
-/* 5. 插件实体（翠绿扩展色） */
+/* 5. 插件实体（纸墨轩墨绿主色） */
 .verdor-inline-label--plugin {
-  --label-fg: #1d6f55;
-  --label-bg: rgba(29, 111, 85, 0.10);
-  --label-bg-hover: rgba(29, 111, 85, 0.17);
-  --label-border: rgba(29, 111, 85, 0.28);
-  --label-border-hover: rgba(29, 111, 85, 0.48);
+  --label-fg: var(--primary, #1e4d3b);
+  --label-bg: color-mix(in srgb, var(--primary, #1e4d3b) 10%, transparent);
+  --label-bg-hover: color-mix(in srgb, var(--primary, #1e4d3b) 17%, transparent);
+  --label-border: color-mix(in srgb, var(--primary, #1e4d3b) 28%, transparent);
+  --label-border-hover: color-mix(in srgb, var(--primary, #1e4d3b) 48%, transparent);
 }
 
 .dark .verdor-inline-label--plugin,
 html[data-theme="dark"] .verdor-inline-label--plugin {
-  --label-fg: #5cc99e;
-  --label-bg: rgba(92, 201, 158, 0.13);
-  --label-bg-hover: rgba(92, 201, 158, 0.21);
-  --label-border: rgba(92, 201, 158, 0.30);
-  --label-border-hover: rgba(92, 201, 158, 0.50);
+  --label-fg: var(--primary, #4a9976);
+  --label-bg: color-mix(in srgb, var(--primary, #4a9976) 13%, transparent);
+  --label-bg-hover: color-mix(in srgb, var(--primary, #4a9976) 21%, transparent);
+  --label-border: color-mix(in srgb, var(--primary, #4a9976) 30%, transparent);
+  --label-border-hover: color-mix(in srgb, var(--primary, #4a9976) 50%, transparent);
 }
 
-/* 6. 插件实体（靛蓝扩展色） */
+/* 6. 插件实体（青金石藏蓝扩展色） */
 .verdor-inline-label--plugin-indigo {
-  --label-fg: #3f4fa8;
-  --label-bg: rgba(63, 79, 168, 0.10);
-  --label-bg-hover: rgba(63, 79, 168, 0.17);
-  --label-border: rgba(63, 79, 168, 0.28);
-  --label-border-hover: rgba(63, 79, 168, 0.48);
+  --label-fg: var(--verdor-lapis, #1d3c6e);
+  --label-bg: color-mix(in srgb, var(--verdor-lapis, #1d3c6e) 10%, transparent);
+  --label-bg-hover: color-mix(in srgb, var(--verdor-lapis, #1d3c6e) 17%, transparent);
+  --label-border: color-mix(in srgb, var(--verdor-lapis, #1d3c6e) 28%, transparent);
+  --label-border-hover: color-mix(in srgb, var(--verdor-lapis, #1d3c6e) 48%, transparent);
 }
 
 .dark .verdor-inline-label--plugin-indigo,
 html[data-theme="dark"] .verdor-inline-label--plugin-indigo {
-  --label-fg: #8c9df7;
-  --label-bg: rgba(140, 157, 247, 0.14);
-  --label-bg-hover: rgba(140, 157, 247, 0.22);
-  --label-border: rgba(140, 157, 247, 0.30);
-  --label-border-hover: rgba(140, 157, 247, 0.52);
+  --label-fg: var(--verdor-lapis, #5b84c4);
+  --label-bg: color-mix(in srgb, var(--verdor-lapis, #5b84c4) 13%, transparent);
+  --label-bg-hover: color-mix(in srgb, var(--verdor-lapis, #5b84c4) 21%, transparent);
+  --label-border: color-mix(in srgb, var(--verdor-lapis, #5b84c4) 30%, transparent);
+  --label-border-hover: color-mix(in srgb, var(--verdor-lapis, #5b84c4) 50%, transparent);
 }
 
 .verdor-inline-label__leading {

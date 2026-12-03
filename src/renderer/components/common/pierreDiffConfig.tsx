@@ -15,8 +15,8 @@ const loadPierre = async () => {
     },
   });
   const palettes = {
-    dark: { fg: '#d8e7dc', bg: '#131c19', comment: '#91ad9e', keyword: '#c4a5e3', string: '#a5cb94', number: '#dfb579', function: '#8dc9bf' },
-    light: { fg: '#293b33', bg: '#f7f9f5', comment: '#5c7468', keyword: '#77469a', string: '#456937', number: '#955823', function: '#266963' },
+    dark: { fg: '#ecece9', bg: '#141518', comment: '#8b95a3', keyword: '#96b3e0', string: '#8fc9a8', number: '#dfb579', function: '#78bc9c' },
+    light: { fg: '#1e1d1a', bg: '#faf9f5', comment: '#6b6962', keyword: '#1d3c6e', string: '#1e4d3b', number: '#955823', function: '#266963' },
   } as const;
   for (const type of ['dark', 'light'] as const) {
     const p = palettes[type];
@@ -54,7 +54,7 @@ export function usePierreOptions(showLineNumbers: boolean, unsafeCSS = ''): Base
     disableFileHeader: true, disableLineNumbers: !showLineNumbers,
     unsafeCSS: `
       :host { --diffs-font-size: 12px; --diffs-line-height: 20px; }
-      [data-selected-line] { box-shadow: inset 3px 0 var(--review, #947bd8); }
+      [data-selected-line] { box-shadow: inset 3px 0 var(--review, #5b84c4); }
       ${unsafeCSS}
     `,
   }), [themeType, showLineNumbers, unsafeCSS]);

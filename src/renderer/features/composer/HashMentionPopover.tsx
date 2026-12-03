@@ -143,7 +143,7 @@ export const HashMentionPopover = React.forwardRef<
     >
       <div className="flex items-center justify-between px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
         <span className="flex items-center gap-1.5 text-foreground">
-          <Hash className="size-3.5 text-emerald-500" strokeWidth={1.85} />
+          <Hash className="size-3.5 text-primary" strokeWidth={1.85} />
           <span>插件开放扩展 · 插入光标位置</span>
         </span>
         {loading ? (
@@ -183,7 +183,7 @@ export const HashMentionPopover = React.forwardRef<
                 )}
               >
                 <span className="flex min-w-0 items-center gap-2">
-                  <span className="shrink-0 text-emerald-500">
+                  <span className="shrink-0 text-primary">
                     {renderPluginIcon(item.leadingIcon)}
                   </span>
                   <span className="min-w-0">

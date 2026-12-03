@@ -108,28 +108,28 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
     return (
       <div
         role="alert"
-        className="flex min-h-screen w-full items-center justify-center bg-[var(--background,#21211f)] p-6 text-[var(--foreground,#ecebe6)]"
+        className="flex min-h-screen w-full items-center justify-center bg-[var(--background,#141518)] p-6 text-[var(--foreground,#ecece9)]"
       >
-        <div className="w-full max-w-lg rounded-xl border border-[var(--border,#353531)] bg-[var(--card,#2a2a27)] p-6 shadow-sm">
+        <div className="w-full max-w-lg rounded-xl border border-[var(--border,#2a2d34)] bg-[var(--card,#1b1d21)] p-6 shadow-sm">
           <div className="mb-2 text-base font-medium">界面渲染发生意外中断</div>
-          <p className="mb-4 text-sm text-[var(--muted-foreground,#9a9890)]">
+          <p className="mb-4 text-sm text-[var(--muted-foreground,#93969e)]">
             幽篁工作台捕获到未处理的渲染异常。您可以尝试恢复当前视图，或复制脱敏诊断摘要以供排查。
           </p>
-          <pre className="mb-4 max-h-40 overflow-auto rounded-lg border border-[var(--border,#353531)] bg-[var(--background,#21211f)] p-3 font-mono text-xs text-[var(--destructive,#d86666)]">
+          <pre className="mb-4 max-h-40 overflow-auto rounded-lg border border-[var(--border,#2a2d34)] bg-[var(--background,#141518)] p-3 font-mono text-xs text-[var(--destructive,#d46262)]">
             {error.message || 'Unknown rendering error'}
           </pre>
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={this.handleReset}
-              className="rounded-lg bg-[var(--primary,#4da67e)] px-3.5 py-2 text-xs font-medium text-[var(--primary-foreground,#131e18)]"
+              className="rounded-lg bg-[var(--primary,#4a9976)] px-3.5 py-2 text-xs font-medium text-[var(--primary-foreground,#0c1712)]"
             >
               重新加载视图
             </button>
             <button
               type="button"
               onClick={() => void this.handleCopyDiagnostics()}
-              className="rounded-lg border border-[var(--border,#353531)] px-3.5 py-2 text-xs font-medium text-[var(--foreground,#ecebe6)]"
+              className="rounded-lg border border-[var(--border,#2a2d34)] px-3.5 py-2 text-xs font-medium text-[var(--foreground,#ecece9)]"
             >
               {copied ? '已复制诊断信息' : '复制诊断信息'}
             </button>

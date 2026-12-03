@@ -37,7 +37,7 @@ app.whenReady().then(() => {
     width,
     height,
     show: true,
-    backgroundColor: '#21211f',
+    backgroundColor: '#141518',
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
