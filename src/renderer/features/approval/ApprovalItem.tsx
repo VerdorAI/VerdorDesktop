@@ -5,16 +5,22 @@ import {
   FolderMinus,
   FolderPlus,
   GitBranch,
+  Layers,
   ShieldAlert,
   X,
 } from 'lucide-react';
-import type { ApprovalDecisionKind, PendingApproval__Output } from '@shared/types/index';
+import {
+  isSubSessionSummary,
+  type ApprovalDecisionKind,
+  type PendingApproval__Output,
+} from '@shared/types/index';
 import { AsyncActionButton } from '@/components/common/AsyncActionButton';
 import { ShortcutBadge } from '@/components/common/ShortcutBadge';
 import type { ApprovalResolvedBannerItem } from '@/entities/timeline/index';
 import { cn } from '@/lib/utils';
 import { resolveSessionMounts, useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
+import { useUiStore } from '@/stores/ui.store';
 import { ApprovalResolvedBanner } from './ApprovalResolvedBanner';
 import { extractApprovalPreview, parseProjectMountApproval } from './approvalPreview';
 
@@ -85,7 +91,10 @@ export function ApprovalItem({
   );
   const registeredRepos = useProjectStore((s) => s.registeredRepos);
   const projectsById = useProjectStore((s) => s.projectsById);
+  const sessions = useSessionStore((s) => s.sessions);
   const currentSession = useSessionStore((s) => s.view.session);
+  const subSessionsByParentId = useSessionStore((s) => s.subSessionsByParentId);
+  const localSessionAliases = useUiStore((s) => s.localSessionAliases);
   const currentMounts = React.useMemo(
     () => resolveSessionMounts(currentSession, projectsById),
     [currentSession, projectsById],
@@ -95,10 +104,97 @@ export function ApprovalItem({
     [approval, currentMounts, registeredRepos],
   );
   const preview = React.useMemo(() => extractApprovalPreview(approval), [approval]);
+
+  const originSessionId = (approval.originSessionId || '').trim();
+  const expandsParentScope = Boolean(approval.expandsParentScope);
+  const syncProjectIds = React.useMemo(
+    () => (Array.isArray(approval.syncProjectIds) ? approval.syncProjectIds.filter(Boolean) : []),
+    [approval.syncProjectIds],
+  );
+  const isSubSessionApproval = expandsParentScope || Boolean(originSessionId);
+
+  const originSubSession = React.useMemo(() => {
+    if (!originSessionId) return null;
+    if (currentSession?.sessionId === originSessionId) return currentSession;
+    const directChildren = currentSession?.sessionId
+      ? subSessionsByParentId[currentSession.sessionId] ?? []
+      : [];
+    const direct = directChildren.find((child) => child.sessionId === originSessionId);
+    if (direct) return direct;
+    for (const children of Object.values(subSessionsByParentId)) {
+      const matched = children.find((child) => child.sessionId === originSessionId);
+      if (matched) return matched;
+    }
+    return null;
+  }, [currentSession, originSessionId, subSessionsByParentId]);
+
+  const originSessionLabel = React.useMemo(() => {
+    if (!originSessionId) return '';
+    const alias = localSessionAliases[originSessionId]?.trim();
+    if (alias) return alias;
+    const title = originSubSession?.title?.trim();
+    if (title) return title;
+    return originSessionId.slice(0, 8);
+  }, [localSessionAliases, originSessionId, originSubSession?.title]);
+
+  const parentSession = React.useMemo(() => {
+    const resolvedParentId = (
+      originSubSession?.parentSessionId ||
+      (currentSession && isSubSessionSummary(currentSession)
+        ? currentSession.parentSessionId
+        : '')
+    ).trim();
+    if (resolvedParentId) {
+      if (currentSession?.sessionId === resolvedParentId) return currentSession;
+      return sessions.find((s) => s.sessionId === resolvedParentId) ?? null;
+    }
+    if (currentSession && !isSubSessionSummary(currentSession)) {
+      return currentSession;
+    }
+    return null;
+  }, [currentSession, originSubSession?.parentSessionId, sessions]);
+
+  const syncScopeLabels = React.useMemo(() => {
+    if (syncProjectIds.length === 0) return [];
+    const parentProjectId = parentSession?.projectId?.trim() || '';
+    const subProjectId = (
+      originSubSession?.projectId ||
+      (currentSession && isSubSessionSummary(currentSession) ? currentSession.projectId : '')
+    ).trim();
+    const hasMatchedSub = Boolean(subProjectId && syncProjectIds.includes(subProjectId));
+    return syncProjectIds.map((pid) => {
+      const shortId = pid.slice(0, 8);
+      if (subProjectId && pid === subProjectId) {
+        return `子会话 (${shortId})`;
+      }
+      if (parentProjectId && pid === parentProjectId) {
+        return `父会话 (${shortId})`;
+      }
+      if (expandsParentScope && !parentProjectId && hasMatchedSub && syncProjectIds.length === 2) {
+        return `父会话 (${shortId})`;
+      }
+      const projectTitle = projectsById[pid]?.displayName?.trim();
+      return projectTitle ? `${projectTitle} (${shortId})` : shortId;
+    });
+  }, [
+    currentSession,
+    expandsParentScope,
+    originSubSession?.projectId,
+    parentSession?.projectId,
+    projectsById,
+    syncProjectIds,
+  ]);
+
   const prettyInputToDisplay = mountApproval
     ? mountApproval.sanitizedPrettyInput
     : preview.prettyInput;
-  const headerTitle = mountApproval ? mountApproval.actionTitle : '等待审批';
+  const headerTitle = expandsParentScope
+    ? mountApproval
+      ? '子会话申请越界挂载'
+      : '子会话越界权限申请'
+    : mountApproval
+      ? mountApproval.actionTitle
+      : '等待审批';
   const headerTarget = mountApproval ? mountApproval.repoDisplayName : preview.commandOrTarget;
 
   const handleAction = React.useCallback(
@@ -144,13 +240,67 @@ export function ApprovalItem({
   const actionPanel = (
     <div
       data-slot="approval-panel"
-      data-approval-kind={mountApproval ? 'project_mount' : 'tool'}
+      data-approval-kind={
+        expandsParentScope
+          ? 'subsession_scope_expansion'
+          : mountApproval
+            ? 'project_mount'
+            : 'tool'
+      }
+      data-expands-parent-scope={expandsParentScope ? 'true' : 'false'}
       className={cn(
-        'mt-2.5 rounded-xl border border-border bg-card p-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.03)]',
+        'mt-2.5 rounded-xl border bg-card p-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.03)]',
+        expandsParentScope ? 'border-amber/55' : 'border-border',
         'transition-[opacity,transform] duration-150 ease-[cubic-bezier(0.2,0,0,1)]',
         isCollapsing ? 'pointer-events-none scale-[0.985] opacity-0' : 'scale-100 opacity-100',
       )}
     >
+      {isSubSessionApproval ? (
+        <div
+          data-slot="approval-subsession-banner"
+          className={cn(
+            'mb-2.5 rounded-lg border px-2.5 py-2 text-[12px] leading-relaxed',
+            expandsParentScope
+              ? 'border-amber/40 bg-amber/10 text-foreground'
+              : 'border-border/80 bg-muted/45 text-muted-foreground',
+          )}
+        >
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span
+              data-slot="approval-subsession-badge"
+              className={cn(
+                'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium',
+                expandsParentScope
+                  ? 'bg-amber/20 text-amber'
+                  : 'bg-background/80 text-foreground',
+              )}
+            >
+              <GitBranch className="size-3 shrink-0" strokeWidth={1.75} />
+              <span>来自子会话：{originSessionLabel || '子会话'}</span>
+            </span>
+            {expandsParentScope ? (
+              <span className="inline-flex items-center gap-1 rounded-full bg-amber/15 px-2 py-0.5 text-[11px] font-medium text-amber">
+                <Layers className="size-3 shrink-0" strokeWidth={1.75} />
+                <span>父子联动扩权</span>
+              </span>
+            ) : null}
+          </div>
+          {expandsParentScope ? (
+            <div data-slot="approval-parent-sync-notice" className="mt-1.5 space-y-1">
+              <p className="font-medium text-foreground">
+                批准后将同时为父会话与子会话开启此仓库挂载
+                {mountApproval?.repoDisplayName ? `（${mountApproval.repoDisplayName}）` : ''}
+              </p>
+              {syncScopeLabels.length > 0 ? (
+                <p className="font-mono text-[11px] text-muted-foreground">
+                  同步作用域：{syncScopeLabels.join(' + ')}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0 flex-1 space-y-1.5">
           {mountApproval ? (
@@ -222,7 +372,13 @@ export function ApprovalItem({
           className="h-8 px-3.5 text-[13px]"
         >
           <Check className="size-3.5" strokeWidth={1.75} />
-          <span>{mountApproval ? '允许挂载变更' : '允许执行'}</span>
+          <span>
+            {expandsParentScope
+              ? '允许（父子同开）'
+              : mountApproval
+                ? '允许挂载变更'
+                : '允许执行'}
+          </span>
           {isPrimaryShortcutTarget ? (
             <ShortcutBadge
               keys="Mod+Enter"

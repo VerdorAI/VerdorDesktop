@@ -49,6 +49,10 @@ export function makeSessionSummary(
     projectId: '',
     projectHash: '',
     mountedRepos: [],
+    parentSessionId: '',
+    subsessionDepth: 0,
+    subsessionState: '',
+    spawnPurpose: '',
     ...overrides,
   };
 }

@@ -3,13 +3,14 @@
  */
 
 import * as React from 'react';
-import { useLocation } from '@tanstack/react-router';
-import { FolderOpen, PanelLeftOpen, PanelRightClose, PanelRightOpen } from 'lucide-react';
+import { useLocation, useNavigate } from '@tanstack/react-router';
+import { ArrowLeft, FolderOpen, PanelLeftOpen, PanelRightClose, PanelRightOpen } from 'lucide-react';
 import { SessionSkillsPopover } from '@/components/layout/SessionSkillsPopover';
 import { ProjectMountCapsule } from '@/features/project-library';
 import { extractProjectName } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities } from '@/platform/runtime';
+import { useConnectionStore } from '@/stores/connection.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
@@ -58,6 +59,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   className,
 }) => {
   const location = useLocation();
+  const navigate = useNavigate();
   const sidebarOpen = useUiStore((s) => s.sidebarOpen);
   const toggleSidebar = useUiStore((s) => s.toggleSidebar);
   const rightOpen = useUiStore((s) => s.rightOpen);
@@ -65,7 +67,9 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   const localSessionAliases = useUiStore((s) => s.localSessionAliases);
   const simulatedRuntime = useUiStore((s) => s.simulatedRuntime);
 
+  const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const session = useSessionStore((s) => s.view.session);
+  const sessions = useSessionStore((s) => s.sessions);
   const draftWorkspaceRoot = useSessionStore((s) => s.draftWorkspaceRoot);
 
   const capabilities = React.useMemo(
@@ -84,6 +88,18 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   const isConnectRoute = pathname === '/connect';
   const isSessionRoute = pathname.includes('/sessions/');
 
+  const parentSessionId = (session?.parentSessionId || '').trim();
+  const isSubSession = Boolean(parentSessionId);
+
+  const parentSessionLabel = React.useMemo(() => {
+    if (!parentSessionId) return '';
+    const alias = localSessionAliases[parentSessionId]?.trim();
+    if (alias) return alias;
+    const parent = sessions.find((s) => s.sessionId === parentSessionId);
+    const title = parent?.title?.trim();
+    return title || '父会话';
+  }, [localSessionAliases, parentSessionId, sessions]);
+
   const projectLabel = React.useMemo(() => {
     const root = session?.workspaceRoot || draftWorkspaceRoot;
     return root ? extractProjectName(root) : '幽篁工作区';
@@ -93,6 +109,17 @@ export const TitleBar: React.FC<TitleBarProps> = ({
     const alias = session?.sessionId ? localSessionAliases[session.sessionId]?.trim() : '';
     return alias || session?.title?.trim() || '当前对话';
   }, [localSessionAliases, session?.sessionId, session?.title]);
+
+  const handleReturnToParent = React.useCallback(() => {
+    if (!parentSessionId) return;
+    if (activeNodeId) {
+      void navigate({
+        to: '/nodes/$nodeId/sessions/$sessionId',
+        params: { nodeId: activeNodeId, sessionId: parentSessionId },
+      });
+    }
+    void useSessionStore.getState().selectSession(parentSessionId);
+  }, [activeNodeId, navigate, parentSessionId]);
 
   const handleOpenFiles = React.useCallback(() => {
     useWorkspaceStore.getState().openRightSideForFile(null, 0);
@@ -142,6 +169,25 @@ export const TitleBar: React.FC<TitleBarProps> = ({
             <span className="truncate text-[14px] font-medium text-foreground">节点与连接</span>
           ) : isSessionRoute ? (
             <>
+              {isSubSession ? (
+                <button
+                  type="button"
+                  data-slot="return-parent-session-btn"
+                  data-parent-session-id={parentSessionId}
+                  onClick={handleReturnToParent}
+                  title={`返回父会话：${parentSessionLabel}`}
+                  aria-label={`返回父会话：${parentSessionLabel}`}
+                  className="inline-flex h-7 max-w-[210px] shrink-0 items-center gap-1 rounded-full border border-border bg-card/85 px-2.5 text-[12px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
+                >
+                  <ArrowLeft className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+                  <span className="shrink-0">返回父会话</span>
+                  {parentSessionLabel && parentSessionLabel !== '父会话' ? (
+                    <span className="truncate font-normal text-muted-foreground">
+                      · {parentSessionLabel}
+                    </span>
+                  ) : null}
+                </button>
+              ) : null}
               <span className="truncate text-[14px] font-medium text-foreground">
                 {sessionLabel}
               </span>

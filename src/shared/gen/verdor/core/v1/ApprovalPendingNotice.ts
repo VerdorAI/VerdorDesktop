@@ -7,6 +7,9 @@ export interface ApprovalPendingNotice {
   'toolCallId'?: (string);
   'toolName'?: (string);
   'summary'?: (string);
+  'originSessionId'?: (string);
+  'parentSessionId'?: (string);
+  'expandsParentScope'?: (boolean);
 }
 
 export interface ApprovalPendingNotice__Output {
@@ -15,4 +18,7 @@ export interface ApprovalPendingNotice__Output {
   'toolCallId': (string);
   'toolName': (string);
   'summary': (string);
+  'originSessionId': (string);
+  'parentSessionId': (string);
+  'expandsParentScope': (boolean);
 }

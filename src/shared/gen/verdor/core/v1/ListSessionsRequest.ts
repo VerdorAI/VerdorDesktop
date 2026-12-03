@@ -6,6 +6,8 @@ export interface ListSessionsRequest {
   'limit'?: (number);
   'offset'?: (number);
   'projectId'?: (string);
+  'parentSessionId'?: (string);
+  'includeSubsessions'?: (boolean);
 }
 
 export interface ListSessionsRequest__Output {
@@ -13,4 +15,6 @@ export interface ListSessionsRequest__Output {
   'limit': (number);
   'offset': (number);
   'projectId': (string);
+  'parentSessionId': (string);
+  'includeSubsessions': (boolean);
 }

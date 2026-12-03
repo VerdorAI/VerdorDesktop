@@ -12,6 +12,9 @@ export interface PendingApproval {
   'reason'?: (string);
   'supportsRewrite'?: (boolean);
   'createdUnixMs'?: (number | string | Long);
+  'originSessionId'?: (string);
+  'syncProjectIds'?: (string)[];
+  'expandsParentScope'?: (boolean);
 }
 
 export interface PendingApproval__Output {
@@ -24,4 +27,7 @@ export interface PendingApproval__Output {
   'reason': (string);
   'supportsRewrite': (boolean);
   'createdUnixMs': (string);
+  'originSessionId': (string);
+  'syncProjectIds': (string)[];
+  'expandsParentScope': (boolean);
 }

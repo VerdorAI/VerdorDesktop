@@ -156,6 +156,9 @@ describe('Virtual Project Workspace UI components & route guards', () => {
       }),
       supportsRewrite: false,
       createdUnixMs: '1000',
+      originSessionId: '',
+      syncProjectIds: [],
+      expandsParentScope: false,
     };
 
     const meta = parseProjectMountApproval(attachApproval, sampleRepos, sampleMounts);
@@ -302,6 +305,10 @@ describe('Virtual Project Workspace UI components & route guards', () => {
           projectId: 'proj-multi',
           projectHash: 'a1b2c3d4e5f60708',
           mountedRepos: sampleMounts,
+          parentSessionId: '',
+          subsessionDepth: 0,
+          subsessionState: '',
+          spawnPurpose: '',
         },
       },
     });

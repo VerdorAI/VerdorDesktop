@@ -14,6 +14,8 @@ export interface CreateSessionRequest {
   'harnessOptions'?: ({[key: string]: string});
   'projectId'?: (string);
   'repoIds'?: (string)[];
+  'parentSessionId'?: (string);
+  'spawnPurpose'?: (string);
 }
 
 export interface CreateSessionRequest__Output {
@@ -27,4 +29,6 @@ export interface CreateSessionRequest__Output {
   'harnessOptions': ({[key: string]: string});
   'projectId': (string);
   'repoIds': (string)[];
+  'parentSessionId': (string);
+  'spawnPurpose': (string);
 }

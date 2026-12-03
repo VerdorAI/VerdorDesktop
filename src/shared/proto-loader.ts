@@ -113,6 +113,14 @@ export type { UsageMetrics, UsageMetrics__Output } from './gen/verdor/core/v1/Us
 export type { HandshakeRequest, HandshakeRequest__Output } from './gen/verdor/core/v1/HandshakeRequest';
 export type { HandshakeResponse, HandshakeResponse__Output } from './gen/verdor/core/v1/HandshakeResponse';
 export type { NoticeFrame, NoticeFrame__Output } from './gen/verdor/core/v1/NoticeFrame';
+export type {
+  ApprovalPendingNotice,
+  ApprovalPendingNotice__Output,
+} from './gen/verdor/core/v1/ApprovalPendingNotice';
+export type {
+  SubSessionChangedNotice,
+  SubSessionChangedNotice__Output,
+} from './gen/verdor/core/v1/SubSessionChangedNotice';
 export type { SessionSummary, SessionSummary__Output } from './gen/verdor/core/v1/SessionSummary';
 export type { StoredMessage, StoredMessage__Output } from './gen/verdor/core/v1/StoredMessage';
 export type { ContentBlock, ContentBlock__Output } from './gen/verdor/core/v1/ContentBlock';

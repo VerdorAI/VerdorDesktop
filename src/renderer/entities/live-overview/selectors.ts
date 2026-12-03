@@ -32,8 +32,10 @@ export interface LiveSubAgentItem {
   readonly id: string;
   readonly sessionId?: string;
   readonly role: string;
-  readonly status: 'running' | 'approval' | 'done' | 'failed';
+  readonly status: 'running' | 'approval' | 'done' | 'cancelled' | 'failed';
   readonly hint: string;
+  readonly spawnPurpose?: string;
+  readonly isSubSession?: boolean;
   readonly elapsedLabel: string;
 }
 
@@ -93,6 +95,8 @@ export interface LiveOverviewInput {
   readonly nodeLabel?: string;
   readonly gitStatus?: GetGitStatusResponse__Output | null;
   readonly sessions?: readonly LinkedSession[];
+  /** 当前活跃父会话派生的真实 `SubSession` 列表（优先于平铺 `sessions` 推导）。 */
+  readonly subSessions?: readonly SessionSummary__Output[];
   readonly tasks?: readonly BackgroundTaskSummary__Output[];
   readonly pendingApprovalBySession?: Readonly<Record<string, number>>;
   readonly boardStatusItems?: readonly LiveBoardStatusItem[];
@@ -181,21 +185,66 @@ export function selectLiveOverviewSnapshot(input: LiveOverviewInput): LiveOvervi
   const workspaceRoleLabel = session?.worktreePath ? '工作树' : '主工作区';
   const activeSessionId = session?.sessionId;
   const approvals = new Set(view.pendingApprovals.map((approval) => approval.toolCallId));
+  const approvalOriginSessionIds = new Set(
+    view.pendingApprovals
+      .map((approval) => (approval.originSessionId || '').trim())
+      .filter(Boolean),
+  );
   const subAgents = new Map<string, LiveSubAgentItem>();
   const watchers = new Map((input.watchers ?? []).map((watcher) => [watcher.id, watcher]));
   const deliverables = new Map<string, LiveDeliverableItem>();
 
+  const candidateSubSessions = new Map<string, LinkedSession>();
+  for (const child of input.subSessions ?? []) {
+    if (!child.sessionId) continue;
+    if (activeSessionId && child.parentSessionId && child.parentSessionId !== activeSessionId) {
+      continue;
+    }
+    candidateSubSessions.set(child.sessionId, child);
+  }
   for (const child of input.sessions ?? []) {
     if (!activeSessionId || child.parentSessionId !== activeSessionId) continue;
-    const running = child.turnStatus === 'TURN_STATUS_RUNNING';
+    if (!candidateSubSessions.has(child.sessionId)) {
+      candidateSubSessions.set(child.sessionId, child);
+    }
+  }
+
+  for (const child of candidateSubSessions.values()) {
+    const rawSubState = (child.subsessionState || '').trim().toLowerCase();
+    const hasPendingApproval =
+      Boolean(input.pendingApprovalBySession?.[child.sessionId]) ||
+      rawSubState === 'waiting_approval' ||
+      approvalOriginSessionIds.has(child.sessionId);
+
+    let status: LiveSubAgentItem['status'];
+    if (hasPendingApproval) {
+      status = 'approval';
+    } else if (rawSubState === 'cancelled' || child.turnStatus === 'TURN_STATUS_ABORTED') {
+      status = 'cancelled';
+    } else if (rawSubState === 'failed' || child.turnStatus === 'TURN_STATUS_FAILED') {
+      status = 'failed';
+    } else if (rawSubState === 'completed') {
+      status = 'done';
+    } else if (rawSubState === 'running' || child.turnStatus === 'TURN_STATUS_RUNNING') {
+      status = 'running';
+    } else {
+      status = 'done';
+    }
+
+    const isLive = status === 'running' || status === 'approval';
+    const createdMs = Number(child.createdUnixMs) || 0;
+    const updatedMs = Number(child.updatedUnixMs) || createdMs;
+    const spawnPurpose = (child.spawnPurpose || '').trim();
+
     subAgents.set(child.sessionId, {
       id: child.sessionId,
       sessionId: child.sessionId,
-      role: child.title || '子会话',
-      status: input.pendingApprovalBySession?.[child.sessionId] ? 'approval'
-        : running ? 'running' : child.turnStatus === 'TURN_STATUS_FAILED' ? 'failed' : 'done',
-      hint: child.modelId,
-      elapsedLabel: durationLabel((running ? now : Number(child.updatedUnixMs)) - Number(child.createdUnixMs)),
+      role: child.title?.trim() || '子会话',
+      status,
+      hint: spawnPurpose || child.modelId || '',
+      ...(spawnPurpose ? { spawnPurpose } : {}),
+      isSubSession: true,
+      elapsedLabel: createdMs > 0 ? durationLabel((isLive ? now : updatedMs) - createdMs) : '',
     });
   }
 
@@ -203,24 +252,52 @@ export function selectLiveOverviewSnapshot(input: LiveOverviewInput): LiveOvervi
     if (item.kind !== 'tool_call') continue;
     const name = item.toolName.toLowerCase();
     const hint = item.activity.target;
-    if (/(?:^|\.|__)(?:spawn_agent|subagent|sub_agent|sub_session|create_subsession|create_sub_session|agent|task)$/.test(name)) {
+    if (/(?:^|\.|__)(?:spawn_subsession|spawn_agent|subagent|sub_agent|sub_session|create_subsession|create_sub_session|agent|task)$/.test(name)) {
       const result = toolArgs(item.output);
-      const childId = [result.sessionId, result.session_id, result.agentId, result.agent_id]
-        .find((id): id is string => typeof id === 'string' && id.length > 0);
+      const nestedSub =
+        result.subsession && typeof result.subsession === 'object'
+          ? (result.subsession as Record<string, unknown>)
+          : result.session && typeof result.session === 'object'
+            ? (result.session as Record<string, unknown>)
+            : null;
+      const rawChildId = [
+        result.subSessionId,
+        result.subsession_id,
+        result.sub_session_id,
+        result.sessionId,
+        result.session_id,
+        result.agentId,
+        result.agent_id,
+        nestedSub?.subSessionId,
+        nestedSub?.subsession_id,
+        nestedSub?.sessionId,
+        nestedSub?.session_id,
+      ].find((id): id is string => typeof id === 'string' && id.trim().length > 0);
+      const childId = rawChildId?.trim();
       const key = childId ?? item.id;
       const linked = subAgents.get(key);
       const args = toolArgs(item.inputJson);
-      const role = typeof args.role === 'string' ? args.role : args.agent_type;
-      if (!linked || approvals.has(item.toolCallId)) subAgents.set(key, {
-        id: key,
-        sessionId: linked?.sessionId,
-        role: linked?.role || (typeof role === 'string' && role ? role : item.toolName),
-        status: approvals.has(item.toolCallId) ? 'approval'
-          : item.isError ? 'failed'
-          : item.status === 'running' || (childId && /(?:^|\.|__)spawn_agent$/.test(name)) ? 'running' : 'done',
-        hint,
-        elapsedLabel: durationLabel(item.durationMs ?? now - item.timestampUnixMs),
-      });
+      const role = typeof args.role === 'string'
+        ? args.role
+        : typeof args.title === 'string'
+          ? args.title
+          : args.agent_type;
+      if (linked?.isSubSession) {
+        if (approvals.has(item.toolCallId) && linked.status !== 'approval') {
+          subAgents.set(key, { ...linked, status: 'approval' });
+        }
+      } else if (!linked || approvals.has(item.toolCallId)) {
+        subAgents.set(key, {
+          id: key,
+          sessionId: linked?.sessionId,
+          role: linked?.role || (typeof role === 'string' && role ? role : item.toolName),
+          status: approvals.has(item.toolCallId) ? 'approval'
+            : item.isError ? 'failed'
+            : item.status === 'running' || (childId && /(?:^|\.|__)(?:spawn_agent|spawn_subsession)$/.test(name)) ? 'running' : 'done',
+          hint,
+          elapsedLabel: durationLabel(item.durationMs ?? now - item.timestampUnixMs),
+        });
+      }
     }
     if (item.status === 'completed' && !item.isError && /(?:^|\.|__)wait_agent$/.test(name)) {
       const { status } = toolArgs(item.output);

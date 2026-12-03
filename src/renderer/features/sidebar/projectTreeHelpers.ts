@@ -1,7 +1,10 @@
-import type {
-  ProjectSummary__Output,
-  RegisteredRepo__Output,
-  SessionSummary__Output,
+import {
+  isSubSessionActive,
+  isSubSessionSummary,
+  type PendingApproval__Output,
+  type ProjectSummary__Output,
+  type RegisteredRepo__Output,
+  type SessionSummary__Output,
 } from '@shared/types/index';
 import { extractProjectName } from '@/lib/format';
 import { resolveSessionMounts } from '@/stores/project.store';
@@ -34,6 +37,10 @@ export interface SidebarStatusSessionItem {
   readonly isPinned: boolean;
   /** 克制的已挂载项目微标（0 挂载为 `null`）。 */
   readonly mountBadge: { readonly label: string; readonly title: string } | null;
+  /** 当前父会话下活跃子会话（`running` / `waiting_approval`）数量（0 表示不显示微标）。 */
+  readonly activeSubSessionCount: number;
+  /** 是否因任一子会话存在待审批事件而驱动父会话进入 `等待查阅`。 */
+  readonly hasSubSessionWaitingApproval: boolean;
 }
 
 /**
@@ -72,6 +79,10 @@ export interface BuildSidebarStatusSectionsOptions {
   readonly query?: string;
   /** 当前选中的项目库筛选条目；`null` 或省略表示不过滤。 */
   readonly filterRepo?: RegisteredRepo__Output | null;
+  /** 按父会话 ID 索引的单层派生子会话映射表，用于渲染活跃微标与聚合待审批态。 */
+  readonly subSessionsByParentId?: Readonly<Record<string, readonly SessionSummary__Output[]>>;
+  /** 当前活跃会话快照中的待审批列表，用于兜底感知父会话内携带 `originSessionId` 的子会话审批。 */
+  readonly activeSessionPendingApprovals?: readonly PendingApproval__Output[];
 }
 
 /**
@@ -296,6 +307,8 @@ export function buildSidebarStatusSections(
     projectsById = {},
     query = '',
     filterRepo = null,
+    subSessionsByParentId = {},
+    activeSessionPendingApprovals = [],
   } = options;
 
   const normalizedQuery = query.trim().toLowerCase();
@@ -306,6 +319,11 @@ export function buildSidebarStatusSections(
   };
 
   for (const session of sessions) {
+    // 安静侧栏红线：SubSession 绝不在左侧 Sidebar 主列表平铺干扰极简秩序。
+    if (isSubSessionSummary(session)) {
+      continue;
+    }
+
     if (!matchesRepoFilter(session, filterRepo, projectsById)) {
       continue;
     }
@@ -326,13 +344,33 @@ export function buildSidebarStatusSections(
       if (!matched) continue;
     }
 
+    const children = subSessionsByParentId[session.sessionId] ?? [];
+    const activeSubSessionCount = children.filter((child) => isSubSessionActive(child)).length;
+    const subWaitingApprovalCount = children.filter(
+      (child) =>
+        (child.subsessionState || '').trim().toLowerCase() === 'waiting_approval' ||
+        (pendingApprovalBySession[child.sessionId] ?? 0) > 0,
+    ).length;
+    const snapshotSubApprovalCount =
+      session.sessionId === activeSessionId
+        ? activeSessionPendingApprovals.filter((approval) => Boolean(approval.originSessionId))
+            .length
+        : 0;
+    const hasSubSessionWaitingApproval =
+      subWaitingApprovalCount > 0 || snapshotSubApprovalCount > 0;
+    const effectivePendingApprovalCount = Math.max(
+      pendingApprovalBySession[session.sessionId] ?? 0,
+      subWaitingApprovalCount,
+      snapshotSubApprovalCount,
+    );
+
     const isStreaming =
       session.turnStatus === 'TURN_STATUS_RUNNING' ||
       (session.sessionId === activeSessionId && isActiveTurnRunning);
     const indicator = deriveSidebarSessionIndicator({
       sessionId: session.sessionId,
       activeSessionId,
-      pendingApprovalCount: pendingApprovalBySession[session.sessionId] ?? 0,
+      pendingApprovalCount: effectivePendingApprovalCount,
       isStreaming,
       latestSeq: parseLatestSeq(session),
       lastReadSeq: sessionReadSeq[session.sessionId] ?? 0,
@@ -346,6 +384,8 @@ export function buildSidebarStatusSections(
       group,
       isPinned: pinnedSessionIds.includes(session.sessionId),
       mountBadge,
+      activeSubSessionCount,
+      hasSubSessionWaitingApproval,
     });
   }
 

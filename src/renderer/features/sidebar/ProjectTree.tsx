@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { useNavigate } from '@tanstack/react-router';
-import { Ellipsis, FolderGit2, Pin } from 'lucide-react';
+import { Ellipsis, FolderGit2, GitBranch, Pin } from 'lucide-react';
 import type { SessionSummary__Output } from '@shared/types/index';
 import { cn } from '@/lib/utils';
 import { useConnectionStore } from '@/stores/connection.store';
@@ -114,6 +114,8 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
   const activeTurn = useSessionStore((s) => s.activeTurn);
   const pendingApprovalBySession = useSessionStore((s) => s.pendingApprovalBySession);
+  const subSessionsByParentId = useSessionStore((s) => s.subSessionsByParentId);
+  const activeSessionPendingApprovals = useSessionStore((s) => s.view.pendingApprovals);
 
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const registeredRepos = useProjectStore((s) => s.registeredRepos);
@@ -150,9 +152,12 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
         projectsById,
         query: sidebarQuery,
         filterRepo: selectedFilterRepo,
+        subSessionsByParentId,
+        activeSessionPendingApprovals,
       }),
     [
       activeSessionId,
+      activeSessionPendingApprovals,
       activeTurn?.status,
       localSessionAliases,
       pendingApprovalBySession,
@@ -162,6 +167,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
       sessionReadSeq,
       sessions,
       sidebarQuery,
+      subSessionsByParentId,
     ],
   );
 
@@ -282,7 +288,14 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
 
               <div className="space-y-0.5">
                 {section.items.map((item) => {
-                  const { session, displayTitle, indicator, isPinned, mountBadge } = item;
+                  const {
+                    session,
+                    displayTitle,
+                    indicator,
+                    isPinned,
+                    mountBadge,
+                    activeSubSessionCount,
+                  } = item;
                   const isActive = session.sessionId === activeSessionId;
 
                   return (
@@ -297,6 +310,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                         data-sid={session.sessionId}
                         data-status-group={section.id}
                         data-pinned={isPinned ? 'true' : 'false'}
+                        data-active-subsessions={activeSubSessionCount}
                         title={
                           mountBadge ? `${displayTitle}\n${mountBadge.title}` : displayTitle
                         }
@@ -321,6 +335,18 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                         </div>
 
                         <span className="flex shrink-0 items-center gap-1.5 group-hover/s:hidden">
+                          {activeSubSessionCount > 0 ? (
+                            <span
+                              data-slot="session-subsession-badge"
+                              data-active-subsessions={activeSubSessionCount}
+                              className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-muted/75 px-1.5 py-0.5 font-mono text-[10px] leading-none text-muted-foreground tabular"
+                              title={`${activeSubSessionCount} 个活跃子会话`}
+                              aria-label={`${activeSubSessionCount} 个活跃子会话`}
+                            >
+                              <GitBranch className="size-2.5 shrink-0 opacity-80" strokeWidth={1.75} />
+                              <span>{activeSubSessionCount}</span>
+                            </span>
+                          ) : null}
                           {renderIndicatorDot(indicator)}
                           {isPinned ? (
                             <span

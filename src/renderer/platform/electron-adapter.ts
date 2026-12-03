@@ -44,6 +44,7 @@ import {
   ListDirectoryResponse__Output,
   ListPluginsInput,
   ListPluginsResult,
+  ListSessionsInput,
   ListSkillsInput,
   LocalDaemonProbeResult,
   MentionCandidate__Output,
@@ -174,9 +175,12 @@ export class ElectronIpcAdapter implements VerdorClient {
     return this.bridge.createSession(req);
   }
 
-  /** 列出当前节点或指定工作区/虚拟项目下的会话摘要。 */
-  listSessions(workspaceRoot?: string, projectId?: string): Promise<SessionSummary__Output[]> {
-    return this.bridge.listSessions(workspaceRoot, projectId);
+  /** 列出当前节点或指定工作区/虚拟项目/父会话下的会话摘要。 */
+  listSessions(
+    workspaceRootOrInput?: string | ListSessionsInput,
+    projectId?: string,
+  ): Promise<SessionSummary__Output[]> {
+    return this.bridge.listSessions(workspaceRootOrInput, projectId);
   }
 
   /** 拉取指定会话的消息历史、待审批列表与近期流式事件快照。 */

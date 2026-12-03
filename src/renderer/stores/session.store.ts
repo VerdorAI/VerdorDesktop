@@ -9,9 +9,17 @@
 
 import { create } from 'zustand';
 import {
+  isSubSessionSummary,
+  normalizePendingApproval,
+  normalizeSessionSummary,
+  type PendingApproval__Output,
+  type SessionSummary__Output,
+} from '@shared/types/index';
+import {
   applySessionFrames,
   createEmptySessionViewState,
   hydrateSessionSnapshot,
+  mergePendingApprovals,
   type SessionViewState,
 } from '@/entities/timeline/index';
 import { getVerdorClient } from '@/platform/runtime';
@@ -39,15 +47,182 @@ export type {
 export { groupSessionsByProject, resetSessionBatcherForTests };
 
 // ==============================
+// 内部代次守卫与父子谱系辅助
+// ==============================
+
+let selectSessionGen = 0;
+let refreshSessionsGen = 0;
+const subSessionLoadGenByParent = new Map<string, number>();
+const resolvedApprovalNoticeIds = new Set<string>();
+
+function addApprovalIdToMap(
+  prevIds: Readonly<Record<string, string[]>>,
+  targets: readonly string[],
+  approvalId: string,
+): Record<string, string[]> {
+  if (!approvalId || targets.length === 0) return { ...prevIds };
+  let changed = false;
+  const nextIds: Record<string, string[]> = { ...prevIds };
+  for (const targetId of targets) {
+    if (!targetId) continue;
+    const existing = nextIds[targetId] ?? [];
+    if (!existing.includes(approvalId)) {
+      nextIds[targetId] = [...existing, approvalId];
+      changed = true;
+    }
+  }
+  return changed ? nextIds : (prevIds as Record<string, string[]>);
+}
+
+function removeApprovalIdFromMap(
+  prevIds: Readonly<Record<string, string[]>>,
+  approvalId: string,
+): { nextIds: Record<string, string[]>; changed: boolean } {
+  if (!approvalId) {
+    return { nextIds: prevIds as Record<string, string[]>, changed: false };
+  }
+  let changed = false;
+  const nextIds: Record<string, string[]> = { ...prevIds };
+  for (const [sid, list] of Object.entries(prevIds)) {
+    if (!list.includes(approvalId)) continue;
+    nextIds[sid] = list.filter((id) => id !== approvalId);
+    changed = true;
+  }
+  return { nextIds: changed ? nextIds : (prevIds as Record<string, string[]>), changed };
+}
+
+function syncSessionApprovalsInMap(
+  prevIds: Readonly<Record<string, string[]>>,
+  sessionId: string,
+  approvals: readonly PendingApproval__Output[],
+  parentSessionId = '',
+): Record<string, string[]> {
+  const nextIds: Record<string, string[]> = { ...prevIds };
+  const currentApprovalIds = Array.from(
+    new Set(approvals.map((a) => a.approvalId?.trim()).filter((id): id is string => Boolean(id))),
+  );
+  const previousForSession = prevIds[sessionId] ?? [];
+  const removedFromSession = previousForSession.filter((id) => !currentApprovalIds.includes(id));
+
+  nextIds[sessionId] = currentApprovalIds;
+
+  // 若某个审批来自子会话，将其 ID 同步记入子会话集合，确保子会话行与父会话同步。
+  for (const approval of approvals) {
+    const id = approval.approvalId?.trim();
+    const originId = approval.originSessionId?.trim();
+    if (!id || !originId || originId === sessionId) continue;
+    const childList = nextIds[originId] ?? [];
+    if (!childList.includes(id)) {
+      nextIds[originId] = [...childList, id];
+    }
+  }
+
+  // 若父会话中某审批已收敛移除，同步从曾经关联的子会话集合中剔除该 ID。
+  for (const removedId of removedFromSession) {
+    for (const [sid, list] of Object.entries(nextIds)) {
+      if (sid === sessionId || !list.includes(removedId)) continue;
+      nextIds[sid] = list.filter((id) => id !== removedId);
+    }
+  }
+
+  // 若当前水合的是子会话，将其未决审批 ID 合并进父会话集合（保留父会话其他未决项）。
+  const normalizedParentId = parentSessionId.trim();
+  if (normalizedParentId && normalizedParentId !== sessionId) {
+    const prevParentList = nextIds[normalizedParentId] ?? [];
+    const mergedParent = prevParentList.filter((id) => !removedFromSession.includes(id));
+    for (const id of currentApprovalIds) {
+      if (!mergedParent.includes(id)) {
+        mergedParent.push(id);
+      }
+    }
+    nextIds[normalizedParentId] = mergedParent;
+  }
+
+  return nextIds;
+}
+
+function derivePendingCounts(
+  idsMap: Readonly<Record<string, string[]>>,
+  prevCounts: Readonly<Record<string, number>>,
+): Record<string, number> {
+  const nextCounts: Record<string, number> = { ...prevCounts };
+  for (const [sid, list] of Object.entries(idsMap)) {
+    nextCounts[sid] = list.length;
+  }
+  return nextCounts;
+}
+
+function hasResolvedApprovalInView(view: SessionViewState, approvalId: string): boolean {
+  if (!approvalId) return false;
+  if (
+    view.activeTurn?.items.some(
+      (item) => item.kind === 'approval_resolved' && item.approvalId === approvalId,
+    )
+  ) {
+    return true;
+  }
+  for (let i = view.committedTurns.length - 1; i >= 0; i--) {
+    if (
+      view.committedTurns[i].items.some(
+        (item) => item.kind === 'approval_resolved' && item.approvalId === approvalId,
+      )
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function parseSummaryTimestamp(session: Pick<SessionSummary__Output, 'updatedUnixMs' | 'createdUnixMs'>): number {
+  return Number.parseInt(session.updatedUnixMs || session.createdUnixMs || '0', 10) || 0;
+}
+
+function sortSubSessionsDesc(list: readonly SessionSummary__Output[]): SessionSummary__Output[] {
+  return [...list].sort((a, b) => parseSummaryTimestamp(b) - parseSummaryTimestamp(a));
+}
+
+function findParentSessionIdForSub(
+  subSessionId: string,
+  state: Pick<SessionStoreState, 'subSessionsByParentId' | 'view'>,
+): string {
+  if (!subSessionId) return '';
+  if (state.view.session?.sessionId === subSessionId && state.view.session.parentSessionId) {
+    return state.view.session.parentSessionId;
+  }
+  for (const [parentId, children] of Object.entries(state.subSessionsByParentId)) {
+    if (children.some((child) => child.sessionId === subSessionId)) {
+      return parentId;
+    }
+  }
+  return '';
+}
+
+function findSessionSummaryInStore(
+  sessionId: string,
+  state: Pick<SessionStoreState, 'sessions' | 'subSessionsByParentId' | 'view'>,
+): SessionSummary__Output | null {
+  if (!sessionId) return null;
+  if (state.view.session?.sessionId === sessionId) return state.view.session;
+  const topLevel = state.sessions.find((s) => s.sessionId === sessionId);
+  if (topLevel) return topLevel;
+  for (const children of Object.values(state.subSessionsByParentId)) {
+    const child = children.find((s) => s.sessionId === sessionId);
+    if (child) return child;
+  }
+  return null;
+}
+
+// ==============================
 // 导出 Store 实例
 // ==============================
 
 /**
- * 管理会话列表、时间线流式状态与审批队列的 Zustand Store。
+ * 管理会话列表、子会话谱系、时间线流式状态与父子联动审批队列的 Zustand Store。
  *
  * @remarks
  * 在切换会话、退出到新建草稿或应用服务端快照补偿前，内部都会先行冲刷批处理器中的残余帧并
- * `unwatchSession` 旧会话，防止旧会话异步分片污染新会话时间线。
+ * `unwatchSession` 旧会话，并通过单调请求代次防脏写守卫（`incidents/0008`）防止旧会话或旧子会话
+ * 异步响应污染当前视图状态。
  */
 export const useSessionStore = create<SessionStoreState>((set, get) => ({
   sessions: [],
@@ -61,22 +236,226 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   sendingCommand: false,
   streamGapNotice: null,
   pendingApprovalBySession: {},
+  pendingApprovalIdsBySession: {},
+  subSessionsByParentId: {},
+  loadingSubSessionsByParentId: {},
 
   refreshSessions: async (workspaceRoot = '', projectId = '') => {
+    const gen = ++refreshSessionsGen;
+    const loadGenSnapshot = new Map(subSessionLoadGenByParent);
     set({ loadingSessions: true });
     try {
-      const list = await getVerdorClient().listSessions(workspaceRoot, projectId || undefined);
-      set({ sessions: list, loadingSessions: false });
-      return list;
+      const client = getVerdorClient();
+      const baseQuery = {
+        workspaceRoot,
+        ...(projectId ? { projectId } : {}),
+      };
+      const [topList, allWithSubs] = await Promise.all([
+        client.listSessions({
+          ...baseQuery,
+          includeSubsessions: false,
+        }),
+        client
+          .listSessions({
+            ...baseQuery,
+            includeSubsessions: true,
+          })
+          .catch(() => null),
+      ]);
+      // 防御性过滤：确保主列表严守安静侧栏约定，绝不平铺 SubSession。
+      const topLevel = (topList ?? [])
+        .map((item) => normalizeSessionSummary(item))
+        .filter((item) => !isSubSessionSummary(item));
+
+      if (refreshSessionsGen !== gen) {
+        return get().sessions;
+      }
+
+      if (allWithSubs !== null) {
+        const grouped: Record<string, SessionSummary__Output[]> = {};
+        for (const raw of allWithSubs ?? []) {
+          const item = normalizeSessionSummary(raw);
+          if (!isSubSessionSummary(item)) continue;
+          const parentId = item.parentSessionId.trim();
+          if (!parentId) continue;
+          if (!grouped[parentId]) {
+            grouped[parentId] = [];
+          }
+          grouped[parentId].push(item);
+        }
+
+        const isUnfiltered = !workspaceRoot && !projectId;
+        set((prev) => {
+          const nextSubMap: Record<string, SessionSummary__Output[]> = {
+            ...prev.subSessionsByParentId,
+          };
+          const parentIdsToSync = new Set<string>(Object.keys(grouped));
+          if (isUnfiltered) {
+            for (const top of topLevel) {
+              parentIdsToSync.add(top.sessionId);
+            }
+          }
+          for (const parentId of parentIdsToSync) {
+            // 若刷新期间有更晚的 loadSubSessions(parentId) 发出，跳过该父会话避免旧回包覆盖。
+            if (
+              (subSessionLoadGenByParent.get(parentId) ?? 0) !==
+              (loadGenSnapshot.get(parentId) ?? 0)
+            ) {
+              continue;
+            }
+            const children = grouped[parentId];
+            if (children && children.length > 0) {
+              nextSubMap[parentId] = sortSubSessionsDesc(children);
+            } else if (isUnfiltered && parentId in nextSubMap) {
+              nextSubMap[parentId] = [];
+            }
+          }
+          return {
+            sessions: topLevel,
+            subSessionsByParentId: nextSubMap,
+            loadingSessions: false,
+          };
+        });
+      } else {
+        set({ sessions: topLevel, loadingSessions: false });
+      }
+      return topLevel;
     } catch {
       set({ loadingSessions: false });
       return get().sessions;
     }
   },
 
+  loadSubSessions: async (parentSessionId) => {
+    const normalizedParentId = parentSessionId.trim();
+    if (!normalizedParentId) return [];
+    const gen = (subSessionLoadGenByParent.get(normalizedParentId) ?? 0) + 1;
+    subSessionLoadGenByParent.set(normalizedParentId, gen);
+
+    set((prev) => ({
+      loadingSubSessionsByParentId: {
+        ...prev.loadingSubSessionsByParentId,
+        [normalizedParentId]: true,
+      },
+    }));
+
+    try {
+      const list = await getVerdorClient().listSessions({
+        parentSessionId: normalizedParentId,
+        includeSubsessions: true,
+      });
+      if (subSessionLoadGenByParent.get(normalizedParentId) !== gen) {
+        return get().subSessionsByParentId[normalizedParentId] ?? [];
+      }
+      const normalized = sortSubSessionsDesc(
+        (list ?? [])
+          .map((item) => normalizeSessionSummary(item))
+          .filter(
+            (item) =>
+              item.parentSessionId === normalizedParentId ||
+              (isSubSessionSummary(item) && !item.parentSessionId),
+          ),
+      );
+      set((prev) => {
+        const nextLoading = { ...prev.loadingSubSessionsByParentId };
+        delete nextLoading[normalizedParentId];
+        return {
+          subSessionsByParentId: {
+            ...prev.subSessionsByParentId,
+            [normalizedParentId]: normalized,
+          },
+          loadingSubSessionsByParentId: nextLoading,
+        };
+      });
+      return normalized;
+    } catch {
+      if (subSessionLoadGenByParent.get(normalizedParentId) === gen) {
+        set((prev) => {
+          const nextLoading = { ...prev.loadingSubSessionsByParentId };
+          delete nextLoading[normalizedParentId];
+          return { loadingSubSessionsByParentId: nextLoading };
+        });
+      }
+      return get().subSessionsByParentId[normalizedParentId] ?? [];
+    }
+  },
+
+  upsertSubSession: (rawSubSession) => {
+    const subSession = normalizeSessionSummary(rawSubSession);
+    const parentId = subSession.parentSessionId.trim();
+    if (!parentId || !subSession.sessionId) return;
+    set((prev) => {
+      const existing = prev.subSessionsByParentId[parentId] ?? [];
+      const idx = existing.findIndex((s) => s.sessionId === subSession.sessionId);
+      const nextList =
+        idx >= 0
+          ? existing.map((s, i) => (i === idx ? subSession : s))
+          : [subSession, ...existing];
+      return {
+        subSessionsByParentId: {
+          ...prev.subSessionsByParentId,
+          [parentId]: sortSubSessionsDesc(nextList),
+        },
+      };
+    });
+  },
+
+  removeSubSession: (parentSessionId, subSessionId) => {
+    if (!subSessionId) return;
+    set((prev) => {
+      const nextMap = { ...prev.subSessionsByParentId };
+      let changed = false;
+      const targetParents = parentSessionId
+        ? [parentSessionId]
+        : Object.keys(prev.subSessionsByParentId);
+      for (const pid of targetParents) {
+        const list = nextMap[pid];
+        if (!list) continue;
+        const filtered = list.filter((item) => item.sessionId !== subSessionId);
+        if (filtered.length !== list.length) {
+          nextMap[pid] = filtered;
+          changed = true;
+        }
+      }
+      if (!changed) return prev;
+      return { subSessionsByParentId: nextMap };
+    });
+  },
+
+  cancelSubSession: async (subSessionId, reason = 'user_cancel_subsession') => {
+    const response = await get().sendCommand({
+      sessionId: subSessionId,
+      interrupt: { reason },
+    });
+    const parentId = findParentSessionIdForSub(subSessionId, get());
+    if (parentId) {
+      set((prev) => {
+        const list = prev.subSessionsByParentId[parentId];
+        if (!list) return prev;
+        return {
+          subSessionsByParentId: {
+            ...prev.subSessionsByParentId,
+            [parentId]: list.map((item) =>
+              item.sessionId === subSessionId
+                ? {
+                    ...item,
+                    subsessionState: 'cancelled',
+                    turnStatus: 'TURN_STATUS_ABORTED',
+                  }
+                : item,
+            ),
+          },
+        };
+      });
+      void get().loadSubSessions(parentId);
+    }
+    return response;
+  },
+
   selectSession: async (sessionId) => {
     const client = getVerdorClient();
     const prevId = get().activeSessionId;
+    const gen = ++selectSessionGen;
 
     // 切换会话前先冲刷上一会话仍在批处理窗口内排队的流式帧。
     get().flushPendingFrames();
@@ -94,37 +473,62 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     try {
       const snapshot = await client.getSessionSnapshot(sessionId, 200);
       const hydrated = hydrateSessionSnapshot(snapshot);
-      set((prev) => ({
-        view: hydrated,
-        committedTurns: hydrated.committedTurns,
-        activeTurn: hydrated.activeTurn,
-        loadingSnapshot: false,
-        pendingApprovalBySession: {
-          ...prev.pendingApprovalBySession,
-          [sessionId]: hydrated.pendingApprovals.length,
-        },
-      }));
+      // 代次与目标会话双向守卫（incidents/0008）：防止慢回包覆盖新切换的会话。
+      if (selectSessionGen !== gen || get().activeSessionId !== sessionId) {
+        return hydrated;
+      }
+
+      set((prev) => {
+        const parentId = hydrated.session?.parentSessionId?.trim() ?? '';
+        const nextIdsMap = syncSessionApprovalsInMap(
+          prev.pendingApprovalIdsBySession,
+          sessionId,
+          hydrated.pendingApprovals,
+          parentId,
+        );
+        const nextPending = derivePendingCounts(nextIdsMap, prev.pendingApprovalBySession);
+        return {
+          view: hydrated,
+          committedTurns: hydrated.committedTurns,
+          activeTurn: hydrated.activeTurn,
+          loadingSnapshot: false,
+          pendingApprovalIdsBySession: nextIdsMap,
+          pendingApprovalBySession: nextPending,
+        };
+      });
+
+      if (hydrated.session) {
+        if (isSubSessionSummary(hydrated.session)) {
+          get().upsertSubSession(hydrated.session);
+        } else {
+          void get().loadSubSessions(sessionId);
+        }
+      }
+
       await client.watchSession(sessionId, hydrated.latestSeq || '0');
       return hydrated;
     } catch (err) {
-      const existingSummary = get().sessions.find((s) => s.sessionId === sessionId) ?? null;
+      const existingSummary = findSessionSummaryInStore(sessionId, get());
       const fallbackView: SessionViewState = {
         ...createEmptySessionViewState(),
         session: existingSummary,
         lastError: err instanceof Error ? err.message : String(err),
       };
-      set({
-        view: fallbackView,
-        committedTurns: fallbackView.committedTurns,
-        activeTurn: fallbackView.activeTurn,
-        loadingSnapshot: false,
-      });
+      if (selectSessionGen === gen && get().activeSessionId === sessionId) {
+        set({
+          view: fallbackView,
+          committedTurns: fallbackView.committedTurns,
+          activeTurn: fallbackView.activeTurn,
+          loadingSnapshot: false,
+        });
+      }
       return fallbackView;
     }
   },
 
   openNewSessionDraft: (workspaceRoot) => {
     const prevId = get().activeSessionId;
+    selectSessionGen += 1;
     get().flushPendingFrames();
     if (prevId) {
       void getVerdorClient().unwatchSession(prevId).catch(() => {});
@@ -142,29 +546,56 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
 
   createSession: async (input) => {
     const client = getVerdorClient();
-    const created = await client.createSession(input);
+    const created = normalizeSessionSummary(await client.createSession(input));
     const resolvedRoot = (input.workspaceRoot ?? created.workspaceRoot ?? '').trim();
     if (resolvedRoot) {
       void client.updatePreferences({ lastWorkspaceRoot: resolvedRoot }).catch(() => {});
     }
     set({ draftWorkspaceRoot: resolvedRoot });
-    await get().refreshSessions();
+    if (isSubSessionSummary(created)) {
+      get().upsertSubSession(created);
+    } else {
+      await get().refreshSessions();
+    }
     await get().selectSession(created.sessionId);
     return created;
   },
 
   deleteSession: async (req) => {
     const client = getVerdorClient();
+    const deletedParentId = findParentSessionIdForSub(req.sessionId, get());
     await client.deleteSession(req);
     const remaining = await get().refreshSessions();
     set((prev) => {
       const nextPending = { ...prev.pendingApprovalBySession };
       delete nextPending[req.sessionId];
-      return { pendingApprovalBySession: nextPending };
+      const nextIdsMap = { ...prev.pendingApprovalIdsBySession };
+      const removedChildIds = nextIdsMap[req.sessionId] ?? [];
+      delete nextIdsMap[req.sessionId];
+      if (deletedParentId && removedChildIds.length > 0 && nextIdsMap[deletedParentId]) {
+        nextIdsMap[deletedParentId] = nextIdsMap[deletedParentId].filter(
+          (id) => !removedChildIds.includes(id),
+        );
+        nextPending[deletedParentId] = nextIdsMap[deletedParentId].length;
+      }
+      const nextSubMap = { ...prev.subSessionsByParentId };
+      delete nextSubMap[req.sessionId];
+      if (deletedParentId && nextSubMap[deletedParentId]) {
+        nextSubMap[deletedParentId] = nextSubMap[deletedParentId].filter(
+          (item) => item.sessionId !== req.sessionId,
+        );
+      }
+      return {
+        pendingApprovalBySession: nextPending,
+        pendingApprovalIdsBySession: nextIdsMap,
+        subSessionsByParentId: nextSubMap,
+      };
     });
 
     if (get().activeSessionId === req.sessionId) {
-      if (remaining.length > 0) {
+      if (deletedParentId) {
+        await get().selectSession(deletedParentId);
+      } else if (remaining.length > 0) {
         await get().selectSession(remaining[0].sessionId);
       } else {
         const empty = createEmptySessionViewState();
@@ -228,20 +659,20 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       const nextView = applySessionFrames(prev.view, relevant);
       if (nextView === prev.view) return prev;
 
-      const prevPendingCount = prev.pendingApprovalBySession[activeId] ?? 0;
-      const nextPendingCount = nextView.pendingApprovals.length;
-      const nextPendingMap =
-        prevPendingCount === nextPendingCount
-          ? prev.pendingApprovalBySession
-          : {
-              ...prev.pendingApprovalBySession,
-              [activeId]: nextPendingCount,
-            };
+      const parentId = nextView.session?.parentSessionId?.trim() ?? '';
+      const nextIdsMap = syncSessionApprovalsInMap(
+        prev.pendingApprovalIdsBySession,
+        activeId,
+        nextView.pendingApprovals,
+        parentId,
+      );
+      const nextPendingMap = derivePendingCounts(nextIdsMap, prev.pendingApprovalBySession);
 
       return {
         view: nextView,
         committedTurns: nextView.committedTurns,
         activeTurn: nextView.activeTurn,
+        pendingApprovalIdsBySession: nextIdsMap,
         pendingApprovalBySession: nextPendingMap,
       };
     });
@@ -259,21 +690,28 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       payload.reason === 'stream_gap'
         ? '连接曾发生丢帧，已从快照同步最新状态'
         : '连接已恢复，已从快照同步最新状态';
-    set((prev) => ({
-      view: hydrated,
-      committedTurns: hydrated.committedTurns,
-      activeTurn: hydrated.activeTurn,
-      streamGapNotice: {
-        sessionId: payload.sessionId,
-        reason: payload.reason,
-        message,
-        timestampUnixMs: Date.now(),
-      },
-      pendingApprovalBySession: {
-        ...prev.pendingApprovalBySession,
-        [payload.sessionId]: hydrated.pendingApprovals.length,
-      },
-    }));
+    set((prev) => {
+      const parentId = hydrated.session?.parentSessionId?.trim() ?? '';
+      const nextIdsMap = syncSessionApprovalsInMap(
+        prev.pendingApprovalIdsBySession,
+        payload.sessionId,
+        hydrated.pendingApprovals,
+        parentId,
+      );
+      return {
+        view: hydrated,
+        committedTurns: hydrated.committedTurns,
+        activeTurn: hydrated.activeTurn,
+        streamGapNotice: {
+          sessionId: payload.sessionId,
+          reason: payload.reason,
+          message,
+          timestampUnixMs: Date.now(),
+        },
+        pendingApprovalIdsBySession: nextIdsMap,
+        pendingApprovalBySession: derivePendingCounts(nextIdsMap, prev.pendingApprovalBySession),
+      };
+    });
   },
 
   dismissStreamGapNotice: () => {
@@ -283,30 +721,279 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   handleNotice: (frame) => {
     if (frame.payload === 'sessionChanged') {
       void get().refreshSessions();
+    } else if (frame.payload === 'subSessionChanged' && frame.subSessionChanged) {
+      const { sessionId, parentSessionId, action, subsessionState, title } =
+        frame.subSessionChanged;
+      const normalizedParentId = (
+        parentSessionId || findParentSessionIdForSub(sessionId, get())
+      ).trim();
+
+      if (action === 'deleted') {
+        get().removeSubSession(normalizedParentId, sessionId);
+        set((prev) => {
+          const hasCount = sessionId in prev.pendingApprovalBySession;
+          const hasIds = sessionId in prev.pendingApprovalIdsBySession;
+          if (!hasCount && !hasIds) return prev;
+          const nextPending = { ...prev.pendingApprovalBySession };
+          delete nextPending[sessionId];
+          const nextIdsMap = { ...prev.pendingApprovalIdsBySession };
+          const removedChildIds = nextIdsMap[sessionId] ?? [];
+          delete nextIdsMap[sessionId];
+          if (normalizedParentId && removedChildIds.length > 0 && nextIdsMap[normalizedParentId]) {
+            nextIdsMap[normalizedParentId] = nextIdsMap[normalizedParentId].filter(
+              (id) => !removedChildIds.includes(id),
+            );
+            nextPending[normalizedParentId] = nextIdsMap[normalizedParentId].length;
+          }
+          return {
+            pendingApprovalBySession: nextPending,
+            pendingApprovalIdsBySession: nextIdsMap,
+          };
+        });
+        if (get().activeSessionId === sessionId && normalizedParentId) {
+          void get().selectSession(normalizedParentId);
+        }
+        return;
+      }
+
+      // 乐观更新本地已缓存的子会话状态与标题
+      if (normalizedParentId && sessionId) {
+        set((prev) => {
+          const existing = prev.subSessionsByParentId[normalizedParentId];
+          if (!existing) return prev;
+          const idx = existing.findIndex((item) => item.sessionId === sessionId);
+          if (idx < 0) return prev;
+          const current = existing[idx];
+          const updated: SessionSummary__Output = {
+            ...current,
+            ...(title ? { title } : {}),
+            ...(subsessionState ? { subsessionState } : {}),
+            ...(subsessionState === 'running'
+              ? { turnStatus: 'TURN_STATUS_RUNNING' }
+              : subsessionState === 'cancelled'
+                ? { turnStatus: 'TURN_STATUS_ABORTED' }
+                : subsessionState === 'failed'
+                  ? { turnStatus: 'TURN_STATUS_FAILED' }
+                  : subsessionState === 'completed'
+                    ? { turnStatus: 'TURN_STATUS_COMPLETED' }
+                    : {}),
+          };
+          const nextList = existing.map((item, i) => (i === idx ? updated : item));
+          return {
+            subSessionsByParentId: {
+              ...prev.subSessionsByParentId,
+              [normalizedParentId]: nextList,
+            },
+          };
+        });
+
+        const state = get();
+        const shouldReloadParentSubs =
+          state.activeSessionId === normalizedParentId ||
+          state.activeSessionId === sessionId ||
+          normalizedParentId in state.subSessionsByParentId ||
+          state.sessions.some((s) => s.sessionId === normalizedParentId);
+        if (shouldReloadParentSubs) {
+          void get().loadSubSessions(normalizedParentId);
+        }
+      }
     } else if (frame.payload === 'approvalPending' && frame.approvalPending) {
-      const sid = frame.approvalPending.sessionId;
-      if (sid) {
-        set((prev) => ({
-          pendingApprovalBySession: {
-            ...prev.pendingApprovalBySession,
-            [sid]: (prev.pendingApprovalBySession[sid] ?? 0) + 1,
-          },
-        }));
+      const {
+        sessionId,
+        approvalId,
+        toolCallId,
+        toolName,
+        summary,
+        originSessionId,
+        parentSessionId,
+        expandsParentScope,
+      } = frame.approvalPending;
+      const state = get();
+      const resolvedParentId = (
+        parentSessionId ||
+        findParentSessionIdForSub(originSessionId || sessionId, state)
+      ).trim();
+
+      const candidateTargets = Array.from(
+        new Set([sessionId, originSessionId, resolvedParentId].filter(Boolean)),
+      );
+      if (candidateTargets.length === 0) return;
+
+      const normalizedApprovalId = (approvalId || '').trim();
+      if (normalizedApprovalId) {
+        set((prev) => {
+          const nextIdsMap = addApprovalIdToMap(
+            prev.pendingApprovalIdsBySession,
+            candidateTargets,
+            normalizedApprovalId,
+          );
+          if (nextIdsMap === prev.pendingApprovalIdsBySession) {
+            return prev;
+          }
+          return {
+            pendingApprovalIdsBySession: nextIdsMap,
+            pendingApprovalBySession: derivePendingCounts(
+              nextIdsMap,
+              prev.pendingApprovalBySession,
+            ),
+          };
+        });
+      } else {
+        set((prev) => {
+          const nextPending = { ...prev.pendingApprovalBySession };
+          for (const targetId of candidateTargets) {
+            nextPending[targetId] = (nextPending[targetId] ?? 0) + 1;
+          }
+          return { pendingApprovalBySession: nextPending };
+        });
+      }
+
+      // 若用户当前停留在父会话主视图且审批源自子会话：
+      // 1) 刷新子会话列表以展示标题与 waiting_approval 状态；
+      // 2) 若当前 timeline 尚未包含该 approvalId，立即合并进父 pendingApprovals 并异步拉取父快照补齐完整字段。
+      const isSubApprovalForActiveParent =
+        Boolean(resolvedParentId) &&
+        resolvedParentId === state.activeSessionId &&
+        (Boolean(originSessionId) || sessionId !== resolvedParentId);
+      if (isSubApprovalForActiveParent) {
+        if (originSessionId) {
+          void get().loadSubSessions(resolvedParentId);
+        }
+        const alreadyInTimeline =
+          normalizedApprovalId !== '' &&
+          state.view.pendingApprovals.some((item) => item.approvalId === normalizedApprovalId);
+        if (
+          normalizedApprovalId &&
+          !alreadyInTimeline &&
+          !hasResolvedApprovalInView(state.view, normalizedApprovalId)
+        ) {
+          const provisionalApproval = normalizePendingApproval({
+            approvalId: normalizedApprovalId,
+            sessionId: resolvedParentId,
+            turnId: state.view.activeTurnId || '',
+            toolCallId: toolCallId || '',
+            toolName: toolName || '',
+            inputJson: '',
+            reason: summary || '',
+            supportsRewrite: false,
+            createdUnixMs: frame.timestampUnixMs || String(Date.now()),
+            originSessionId: (originSessionId || sessionId || '').trim(),
+            syncProjectIds: [],
+            expandsParentScope: Boolean(expandsParentScope),
+          });
+          set((prev) => {
+            if (prev.activeSessionId !== resolvedParentId) return prev;
+            const merged = mergePendingApprovals(
+              prev.view.pendingApprovals,
+              [provisionalApproval],
+              prev.view,
+            );
+            if (merged.length === prev.view.pendingApprovals.length) return prev;
+            const nextIdsMap = syncSessionApprovalsInMap(
+              prev.pendingApprovalIdsBySession,
+              resolvedParentId,
+              merged,
+              prev.view.session?.parentSessionId ?? '',
+            );
+            return {
+              view: { ...prev.view, pendingApprovals: merged },
+              pendingApprovalIdsBySession: nextIdsMap,
+              pendingApprovalBySession: derivePendingCounts(
+                nextIdsMap,
+                prev.pendingApprovalBySession,
+              ),
+            };
+          });
+
+          const snapshotGen = selectSessionGen;
+          void getVerdorClient()
+            .getSessionSnapshot(resolvedParentId, 200)
+            .then((snapshot) => {
+              if (selectSessionGen !== snapshotGen || get().activeSessionId !== resolvedParentId) {
+                return;
+              }
+              const incoming = (snapshot.pendingApprovals ?? [])
+                .map((item) => normalizePendingApproval(item))
+                .filter((item) => !resolvedApprovalNoticeIds.has(item.approvalId));
+              if (incoming.length === 0) return;
+              set((prev) => {
+                if (prev.activeSessionId !== resolvedParentId) return prev;
+                const merged = mergePendingApprovals(
+                  prev.view.pendingApprovals,
+                  incoming,
+                  prev.view,
+                );
+                const nextIdsMap = syncSessionApprovalsInMap(
+                  prev.pendingApprovalIdsBySession,
+                  resolvedParentId,
+                  merged,
+                  prev.view.session?.parentSessionId ?? '',
+                );
+                return {
+                  view: { ...prev.view, pendingApprovals: merged },
+                  pendingApprovalIdsBySession: nextIdsMap,
+                  pendingApprovalBySession: derivePendingCounts(
+                    nextIdsMap,
+                    prev.pendingApprovalBySession,
+                  ),
+                };
+              });
+            })
+            .catch(() => {});
+        }
       }
     } else if (frame.payload === 'approvalResolved' && frame.approvalResolved) {
-      const sid = frame.approvalResolved.sessionId;
-      if (sid) {
-        set((prev) => ({
-          pendingApprovalBySession: {
-            ...prev.pendingApprovalBySession,
-            [sid]: Math.max(0, (prev.pendingApprovalBySession[sid] ?? 1) - 1),
-          },
-        }));
+      const { sessionId, approvalId } = frame.approvalResolved;
+      const normalizedApprovalId = (approvalId || '').trim();
+      if (normalizedApprovalId) {
+        resolvedApprovalNoticeIds.add(normalizedApprovalId);
+        set((prev) => {
+          const { nextIds, changed } = removeApprovalIdFromMap(
+            prev.pendingApprovalIdsBySession,
+            normalizedApprovalId,
+          );
+          const hasInView = prev.view.pendingApprovals.some(
+            (item) => item.approvalId === normalizedApprovalId,
+          );
+          if (!changed && !hasInView) return prev;
+          const nextPending = changed
+            ? derivePendingCounts(nextIds, prev.pendingApprovalBySession)
+            : prev.pendingApprovalBySession;
+          const nextView = hasInView
+            ? {
+                ...prev.view,
+                pendingApprovals: prev.view.pendingApprovals.filter(
+                  (item) => item.approvalId !== normalizedApprovalId,
+                ),
+              }
+            : prev.view;
+          return {
+            pendingApprovalIdsBySession: nextIds,
+            pendingApprovalBySession: nextPending,
+            view: nextView,
+          };
+        });
+      } else {
+        const resolvedParentId = findParentSessionIdForSub(sessionId, get());
+        const targetsToDecrement = Array.from(new Set([sessionId, resolvedParentId].filter(Boolean)));
+        if (targetsToDecrement.length > 0) {
+          set((prev) => {
+            const nextPending = { ...prev.pendingApprovalBySession };
+            for (const targetId of targetsToDecrement) {
+              nextPending[targetId] = Math.max(0, (nextPending[targetId] ?? 1) - 1);
+            }
+            return { pendingApprovalBySession: nextPending };
+          });
+        }
       }
     }
   },
 
   reset: () => {
+    selectSessionGen += 1;
+    refreshSessionsGen += 1;
+    subSessionLoadGenByParent.clear();
+    resolvedApprovalNoticeIds.clear();
     resetSessionBatcherForTests();
     const empty = createEmptySessionViewState();
     set({
@@ -320,6 +1007,9 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       sendingCommand: false,
       streamGapNotice: null,
       pendingApprovalBySession: {},
+      pendingApprovalIdsBySession: {},
+      subSessionsByParentId: {},
+      loadingSubSessionsByParentId: {},
     });
   },
 }));

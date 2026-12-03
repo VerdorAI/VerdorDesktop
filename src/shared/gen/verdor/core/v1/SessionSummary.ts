@@ -29,6 +29,10 @@ export interface SessionSummary {
   'projectId'?: (string);
   'projectHash'?: (string);
   'mountedRepos'?: (_verdor_core_v1_ProjectMount)[];
+  'parentSessionId'?: (string);
+  'subsessionDepth'?: (number);
+  'subsessionState'?: (string);
+  'spawnPurpose'?: (string);
 }
 
 export interface SessionSummary__Output {
@@ -53,4 +57,8 @@ export interface SessionSummary__Output {
   'projectId': (string);
   'projectHash': (string);
   'mountedRepos': (_verdor_core_v1_ProjectMount__Output)[];
+  'parentSessionId': (string);
+  'subsessionDepth': (number);
+  'subsessionState': (string);
+  'spawnPurpose': (string);
 }

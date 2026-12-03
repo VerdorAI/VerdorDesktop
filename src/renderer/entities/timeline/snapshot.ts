@@ -7,7 +7,10 @@
  * 当前活跃回合 `activeTurn`。
  */
 
-import type { GetSessionSnapshotResponse__Output } from '@shared/types/index';
+import {
+  normalizePendingApproval,
+  type GetSessionSnapshotResponse__Output,
+} from '@shared/types/index';
 import { classifyActivityStep } from './classifier';
 import { applySessionFrame, compareSeq, flattenTurns, parseTimestamp } from './reducer';
 import type {
@@ -232,7 +235,9 @@ export function hydrateSessionSnapshot(
     committedTurns,
     activeTurn,
     items: flattenTurns(committedTurns, activeTurn),
-    pendingApprovals: [...(snapshot.pendingApprovals ?? [])],
+    pendingApprovals: (snapshot.pendingApprovals ?? []).map((item) =>
+      normalizePendingApproval(item),
+    ),
     activeTurnId: sessionActiveTurnId,
     turnStatus,
     capabilities: snapshot.session?.harnessCapabilities ?? null,

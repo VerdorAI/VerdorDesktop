@@ -9,7 +9,9 @@
 
 import {
   normalizeHarnessIsolationMode,
+  normalizePendingApproval,
   normalizeProtoHarnessIsolationMode,
+  normalizeSessionSummary,
   normalizeSkillInfo,
   normalizeSkillList,
   toProtoHarnessIsolationMode,
@@ -42,8 +44,11 @@ import {
   type ListDirectoryResponse__Output,
   type ListProjectsInput,
   type ListProjectsResult,
+  type ListSessionsInput,
   type ListSkillsInput,
   type MentionCandidate__Output,
+  type PendingApproval,
+  type PendingApproval__Output,
   type ProjectMount__Output,
   type ProjectSummary__Output,
   type ReadWorkspaceFileInput,
@@ -53,6 +58,7 @@ import {
   type RemoveWorktreeInput,
   type SendSessionCommandInput,
   type SendSessionCommandResponse__Output,
+  type SessionSummary,
   type SessionSummary__Output,
   type SkillInfo,
   type SkillInfo__Output,
@@ -200,6 +206,43 @@ export function normalizeConnectConfigSummary(
   };
 }
 
+/**
+ * 归一化单条 Connect-Web `PendingApproval`，补齐被 Proto3 JSON 省略的 `syncProjectIds ?? []`、
+ * `originSessionId` 与 `expandsParentScope`（严守 `incidents/0004` 红线）。
+ */
+export function normalizeConnectPendingApproval(
+  raw: Partial<PendingApproval> | Partial<PendingApproval__Output> | null | undefined,
+): PendingApproval__Output {
+  return normalizePendingApproval(raw);
+}
+
+/**
+ * 归一化单条 Connect-Web `SessionSummary`，补齐 `mountedRepos ?? []` 与单层 `SubSession` 谱系字段。
+ */
+export function normalizeConnectSessionSummary(
+  raw: Partial<SessionSummary> | Partial<SessionSummary__Output> | null | undefined,
+): SessionSummary__Output {
+  return normalizeSessionSummary(raw);
+}
+
+/**
+ * 归一化 Connect-Web `GetSessionSnapshotResponse`，补齐全部 `repeated` 字段与 `PendingApproval`。
+ */
+export function normalizeConnectSessionSnapshot(
+  raw: Partial<GetSessionSnapshotResponse__Output> | null | undefined,
+): GetSessionSnapshotResponse__Output {
+  const res = raw ?? {};
+  return {
+    session: res.session ? normalizeConnectSessionSummary(res.session) : null,
+    messages: Array.isArray(res.messages) ? res.messages : [],
+    recentEvents: Array.isArray(res.recentEvents) ? res.recentEvents : [],
+    pendingApprovals: Array.isArray(res.pendingApprovals)
+      ? res.pendingApprovals.map((item) => normalizeConnectPendingApproval(item))
+      : [],
+    latestSeq: String(res.latestSeq ?? '0'),
+  };
+}
+
 // ==============================
 // NodeService 与 SessionService 一元 RPC（@internal）
 // ==============================
@@ -218,49 +261,83 @@ export async function listHarnessesViaConnect(
     : [];
 }
 
-/** 在远端工作区创建新会话。 @internal */
+/** 在远端工作区创建新会话（支持 `parentSessionId` 与 `spawnPurpose`）。 @internal */
 export async function createSessionViaConnect(
   endpoint: ConnectEndpointConfig,
   req: CreateSessionInput,
 ): Promise<SessionSummary__Output> {
-  const res = await invokeConnectUnary<CreateSessionInput, { session: SessionSummary__Output }>(
-    endpoint,
-    'verdor.core.v1.SessionService',
-    'CreateSession',
-    req,
-  );
-  return res.session;
+  const payload: Record<string, unknown> = {
+    ...req,
+    ...(req.parentSessionId ? { parentSessionId: req.parentSessionId } : {}),
+    ...(req.spawnPurpose ? { spawnPurpose: req.spawnPurpose } : {}),
+  };
+  const res = await invokeConnectUnary<
+    Record<string, unknown>,
+    { session?: Partial<SessionSummary__Output> }
+  >(endpoint, 'verdor.core.v1.SessionService', 'CreateSession', payload);
+  if (!res.session) {
+    throw new Error('CreateSession 返回空会话摘要');
+  }
+  return normalizeConnectSessionSummary(res.session);
 }
 
-/** 列出远端节点的会话摘要列表。 @internal */
+/** 列出远端节点的会话摘要列表（默认 `includeSubsessions: false` 保持安静侧栏）。 @internal */
 export async function listSessionsViaConnect(
   endpoint: ConnectEndpointConfig,
-  workspaceRoot = '',
+  workspaceRootOrInput: string | ListSessionsInput = '',
   projectId = '',
 ): Promise<SessionSummary__Output[]> {
+  const resolved =
+    typeof workspaceRootOrInput === 'string'
+      ? {
+          workspaceRoot: workspaceRootOrInput,
+          projectId,
+          parentSessionId: '',
+          includeSubsessions: false,
+          limit: undefined,
+          offset: undefined,
+        }
+      : {
+          workspaceRoot: workspaceRootOrInput.workspaceRoot ?? '',
+          projectId: workspaceRootOrInput.projectId ?? projectId ?? '',
+          parentSessionId: workspaceRootOrInput.parentSessionId ?? '',
+          includeSubsessions: Boolean(workspaceRootOrInput.includeSubsessions),
+          limit: workspaceRootOrInput.limit,
+          offset: workspaceRootOrInput.offset,
+        };
+
+  const body: Record<string, unknown> = {
+    workspaceRoot: resolved.workspaceRoot,
+    includeSubsessions: resolved.includeSubsessions,
+    ...(resolved.projectId ? { projectId: resolved.projectId } : {}),
+    ...(resolved.parentSessionId ? { parentSessionId: resolved.parentSessionId } : {}),
+    ...(resolved.limit !== undefined ? { limit: resolved.limit } : {}),
+    ...(resolved.offset !== undefined ? { offset: resolved.offset } : {}),
+  };
+
   const res = await invokeConnectUnary<
-    { workspaceRoot: string; projectId?: string },
-    { sessions?: SessionSummary__Output[] }
-  >(endpoint, 'verdor.core.v1.SessionService', 'ListSessions', {
-    workspaceRoot,
-    ...(projectId ? { projectId } : {}),
-  });
-  return res.sessions ?? [];
+    Record<string, unknown>,
+    { sessions?: Partial<SessionSummary__Output>[] }
+  >(endpoint, 'verdor.core.v1.SessionService', 'ListSessions', body);
+  return Array.isArray(res.sessions)
+    ? res.sessions.map((item) => normalizeConnectSessionSummary(item))
+    : [];
 }
 
-/** 拉取指定会话的消息历史与近期流事件快照。 @internal */
+/** 拉取指定会话的消息历史与近期流事件快照，并对全部 `repeated` 与 `PendingApproval` 归一化。 @internal */
 export async function getSessionSnapshotViaConnect(
   endpoint: ConnectEndpointConfig,
   sessionId: string,
   recentEventLimit = 200,
 ): Promise<GetSessionSnapshotResponse__Output> {
-  return invokeConnectUnary<
+  const res = await invokeConnectUnary<
     { sessionId: string; recentEventLimit: number },
-    GetSessionSnapshotResponse__Output
+    Partial<GetSessionSnapshotResponse__Output>
   >(endpoint, 'verdor.core.v1.SessionService', 'GetSessionSnapshot', {
     sessionId,
     recentEventLimit,
   });
+  return normalizeConnectSessionSnapshot(res);
 }
 
 /** 删除指定会话及可选 Worktree 清理。 @internal */

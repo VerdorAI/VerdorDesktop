@@ -86,6 +86,7 @@ export {
   applySessionFrames,
   compareSeq,
   flattenTurns,
+  mergePendingApprovals,
   parseTimestamp,
 } from './reducer';
 export { hydrateSessionSnapshot } from './snapshot';

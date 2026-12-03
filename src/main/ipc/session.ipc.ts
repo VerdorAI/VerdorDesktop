@@ -1,6 +1,10 @@
 import { ipcMain } from 'electron';
 import { IPC_INVOKE } from '../../shared/contracts/channels';
-import type { CreateSessionInput, SendSessionCommandInput } from '../../shared/types';
+import type {
+  CreateSessionInput,
+  ListSessionsInput,
+  SendSessionCommandInput,
+} from '../../shared/types';
 import type { ConnectionManager } from '../connection-manager';
 
 // ==============================
@@ -25,8 +29,10 @@ export function registerSessionIpc(manager: ConnectionManager): string[] {
   ipcMain.handle(IPC_INVOKE.sessionCreate, (_evt, req: CreateSessionInput) =>
     bridge.createSession(req),
   );
-  ipcMain.handle(IPC_INVOKE.sessionList, (_evt, workspaceRoot?: string, projectId?: string) =>
-    bridge.listSessions(workspaceRoot ?? '', undefined, projectId ?? ''),
+  ipcMain.handle(
+    IPC_INVOKE.sessionList,
+    (_evt, workspaceRootOrInput?: string | ListSessionsInput, projectId?: string) =>
+      bridge.listSessions(workspaceRootOrInput ?? '', undefined, projectId ?? ''),
   );
   ipcMain.handle(
     IPC_INVOKE.sessionGetSnapshot,

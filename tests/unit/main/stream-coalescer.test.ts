@@ -146,6 +146,9 @@ describe('main/rpc/stream-hub SessionStreamCoalescer', () => {
           reason: 'needs approval',
           supportsRewrite: false,
           createdUnixMs: String(Date.now()),
+          originSessionId: '',
+          syncProjectIds: [],
+          expandsParentScope: false,
         },
       },
     };

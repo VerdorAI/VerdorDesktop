@@ -9,14 +9,14 @@
 
 import type { SessionServerFrame__Output } from '@shared/types/index';
 import { compareSeq, flattenTurns, parseTimestamp } from './reducer-helpers';
-import { dispatchSessionFrameEvent } from './reducer-turns';
+import { dispatchSessionFrameEvent, mergePendingApprovals } from './reducer-turns';
 import type { SessionViewState } from './types';
 
 // ==============================
 // 兼容重导出基础序号与回合工具
 // ==============================
 
-export { compareSeq, flattenTurns, parseTimestamp };
+export { compareSeq, flattenTurns, mergePendingApprovals, parseTimestamp };
 
 // ==============================
 // 公开单帧与微批会话帧归约入口
@@ -54,11 +54,20 @@ export function applySessionFrame(
   }
 
   const seq = frame.seq || '0';
+  const isForwardedSubSessionApproval =
+    (frame.event === 'approvalRequested' &&
+      Boolean(frame.approvalRequested?.approval?.originSessionId?.trim())) ||
+    (frame.event === 'approvalResolved' &&
+      Boolean(frame.approvalResolved?.approvalId) &&
+      prev.pendingApprovals.some(
+        (item) => item.approvalId === frame.approvalResolved?.approvalId,
+      ));
   if (!allowReplay && seq !== '0' && compareSeq(seq, prev.latestSeq) <= 0) {
     if (
       frame.event !== 'watchAttached' &&
       frame.event !== 'heartbeat' &&
-      frame.event !== 'streamGap'
+      frame.event !== 'streamGap' &&
+      !isForwardedSubSessionApproval
     ) {
       return prev;
     }

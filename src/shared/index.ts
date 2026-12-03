@@ -33,6 +33,8 @@ export {
 } from './proto-loader';
 
 export type {
+  ApprovalPendingNotice,
+  ApprovalPendingNotice__Output,
   BackgroundServerFrame,
   BackgroundServerFrame__Output,
   BackgroundServiceClient,
@@ -70,6 +72,8 @@ export type {
   SessionServiceClient,
   SessionSummary,
   StoredMessage,
+  SubSessionChangedNotice,
+  SubSessionChangedNotice__Output,
   TaskStatus,
   TurnStatus,
   UsageMetrics,

@@ -344,10 +344,29 @@ function syncProjectSummaryToSessionStore(project: ProjectSummary__Output): void
           }
         : prev.view;
 
-    if (!changed && nextView === prev.view) return prev;
+    let subChanged = false;
+    const nextSubMap: Record<string, SessionSummary__Output[]> = {};
+    for (const [parentId, children] of Object.entries(prev.subSessionsByParentId)) {
+      let groupChanged = false;
+      const updatedChildren = children.map((child) => {
+        if (child.projectId !== project.projectId) return child;
+        groupChanged = true;
+        subChanged = true;
+        return {
+          ...child,
+          mountedRepos: activeMounts,
+          workspaceRoot: primaryPath,
+          effectiveCwd: project.projectionDir || child.effectiveCwd,
+        };
+      });
+      nextSubMap[parentId] = groupChanged ? updatedChildren : children;
+    }
+
+    if (!changed && !subChanged && nextView === prev.view) return prev;
     return {
       sessions: nextSessions,
       view: nextView,
+      ...(subChanged ? { subSessionsByParentId: nextSubMap } : {}),
     };
   });
 }
@@ -839,6 +858,31 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
     handleNotice: (frame) => {
       if (frame.payload === 'projectTopologyChanged' && frame.projectTopologyChanged) {
         void get().applyTopologyNotice(frame.projectTopologyChanged);
+      } else if (
+        frame.payload === 'subSessionChanged' &&
+        frame.subSessionChanged?.action === 'scope_expanded'
+      ) {
+        // 父子联动扩权后同步刷新父会话与子会话对应的虚拟项目挂载，确保双方顶栏胶囊即时生效。
+        const { sessionId, parentSessionId } = frame.subSessionChanged;
+        const sessionState = useSessionStore.getState();
+        const projectIds = new Set<string>();
+        const collectProjectId = (sid: string) => {
+          if (!sid) return;
+          if (sessionState.view.session?.sessionId === sid && sessionState.view.session.projectId) {
+            projectIds.add(sessionState.view.session.projectId);
+          }
+          const top = sessionState.sessions.find((s) => s.sessionId === sid);
+          if (top?.projectId) projectIds.add(top.projectId);
+          for (const children of Object.values(sessionState.subSessionsByParentId)) {
+            const matched = children.find((c) => c.sessionId === sid);
+            if (matched?.projectId) projectIds.add(matched.projectId);
+          }
+        };
+        collectProjectId(parentSessionId);
+        collectProjectId(sessionId);
+        for (const pid of projectIds) {
+          void get().loadProject(pid);
+        }
       }
     },
 

@@ -7,15 +7,17 @@
  */
 
 import type { ApprovalDecisionKind } from '../gen/verdor/core/v1/ApprovalDecisionKind';
+import type { ApprovalPendingNotice, ApprovalPendingNotice__Output } from '../gen/verdor/core/v1/ApprovalPendingNotice';
 import type { DeleteSessionResponse__Output } from '../gen/verdor/core/v1/DeleteSessionResponse';
 import type { GetSessionSnapshotResponse__Output } from '../gen/verdor/core/v1/GetSessionSnapshotResponse';
 import type { HarnessKind } from '../gen/verdor/core/v1/HarnessKind';
-import type { PendingApproval__Output } from '../gen/verdor/core/v1/PendingApproval';
+import type { PendingApproval, PendingApproval__Output } from '../gen/verdor/core/v1/PendingApproval';
 import type { SendSessionCommandRequest } from '../gen/verdor/core/v1/SendSessionCommandRequest';
 import type { SendSessionCommandResponse__Output } from '../gen/verdor/core/v1/SendSessionCommandResponse';
 import type { SessionServerFrame__Output } from '../gen/verdor/core/v1/SessionServerFrame';
-import type { SessionSummary__Output } from '../gen/verdor/core/v1/SessionSummary';
+import type { SessionSummary, SessionSummary__Output } from '../gen/verdor/core/v1/SessionSummary';
 import type { StoredMessage__Output } from '../gen/verdor/core/v1/StoredMessage';
+import type { SubSessionChangedNotice, SubSessionChangedNotice__Output } from '../gen/verdor/core/v1/SubSessionChangedNotice';
 import type { WorktreeMode } from '../gen/verdor/core/v1/WorktreeMode';
 
 // ==============================
@@ -24,14 +26,20 @@ import type { WorktreeMode } from '../gen/verdor/core/v1/WorktreeMode';
 
 export type {
   ApprovalDecisionKind,
+  ApprovalPendingNotice,
+  ApprovalPendingNotice__Output,
   DeleteSessionResponse__Output,
   GetSessionSnapshotResponse__Output,
+  PendingApproval,
   PendingApproval__Output,
   SendSessionCommandRequest,
   SendSessionCommandResponse__Output,
   SessionServerFrame__Output,
+  SessionSummary,
   SessionSummary__Output,
   StoredMessage__Output,
+  SubSessionChangedNotice,
+  SubSessionChangedNotice__Output,
 };
 
 // ==============================
@@ -60,6 +68,28 @@ export interface CreateSessionInput {
   projectId?: string;
   /** 可选初始挂载的已登记项目库 ID 列表（`projectId` 与 `repoIds` 均为空时开启 0 挂载直聊）。 */
   repoIds?: string[];
+  /** 可选发起派生的父会话 ID（非空时创建严格单层 `SubSession`）。 */
+  parentSessionId?: string;
+  /** 可选派发该子会话时声明的任务目的摘要。 */
+  spawnPurpose?: string;
+}
+
+/**
+ * 分页列举会话摘要的查询过滤条件。
+ */
+export interface ListSessionsInput {
+  /** 可选工作区根路径过滤。 */
+  workspaceRoot?: string;
+  /** 可选虚拟项目 ID 过滤。 */
+  projectId?: string;
+  /** 非空时仅返回指定父会话派生的子会话。 */
+  parentSessionId?: string;
+  /** 是否在结果中包含子会话（默认 `false` 仅返回顶层会话）。 */
+  includeSubsessions?: boolean;
+  /** 分页返回条数上限。 */
+  limit?: number;
+  /** 分页偏移量。 */
+  offset?: number;
 }
 
 /**
@@ -138,4 +168,106 @@ export interface SessionSnapshotRefreshEvent {
   snapshot: GetSessionSnapshotResponse__Output;
   /** 触发快照刷新的原因：`'stream_gap'`（流序号缺口回放失败）或 `'reconnect'`（重连恢复）。 */
   reason: 'stream_gap' | 'reconnect';
+}
+
+// ==============================
+// 会话与审批协议归一化辅助（incidents/0004 防回归）
+// ==============================
+
+/**
+ * 归一化单条 `PendingApproval`（同时兼容 gRPC-JS 与 Connect-Web Proto3 JSON 省略默认字段）。
+ *
+ * @remarks
+ * 严格补齐 `originSessionId`、`syncProjectIds ?? []` 与 `expandsParentScope: Boolean(...)`，
+ * 防止纯静态 Web 端消费空数组字段时出现 `undefined` 崩溃。
+ */
+export function normalizePendingApproval(
+  raw: Partial<PendingApproval> | Partial<PendingApproval__Output> | null | undefined,
+): PendingApproval__Output {
+  const rec = (raw ?? {}) as Record<string, unknown>;
+  const rawSyncIds = rec.syncProjectIds ?? rec.sync_project_ids;
+  return {
+    approvalId: String(rec.approvalId ?? rec.approval_id ?? ''),
+    sessionId: String(rec.sessionId ?? rec.session_id ?? ''),
+    turnId: String(rec.turnId ?? rec.turn_id ?? ''),
+    toolCallId: String(rec.toolCallId ?? rec.tool_call_id ?? ''),
+    toolName: String(rec.toolName ?? rec.tool_name ?? ''),
+    inputJson: String(rec.inputJson ?? rec.input_json ?? ''),
+    reason: String(rec.reason ?? ''),
+    supportsRewrite: Boolean(rec.supportsRewrite ?? rec.supports_rewrite),
+    createdUnixMs: String(rec.createdUnixMs ?? rec.created_unix_ms ?? '0'),
+    originSessionId: String(rec.originSessionId ?? rec.origin_session_id ?? ''),
+    syncProjectIds: Array.isArray(rawSyncIds)
+      ? rawSyncIds.filter((id): id is string => typeof id === 'string' && id.length > 0)
+      : [],
+    expandsParentScope: Boolean(rec.expandsParentScope ?? rec.expands_parent_scope),
+  };
+}
+
+/**
+ * 归一化单条 `SessionSummary`（补齐 `mountedRepos ?? []` 及单层 `SubSession` 谱系扩展字段）。
+ */
+export function normalizeSessionSummary(
+  raw: Partial<SessionSummary> | Partial<SessionSummary__Output> | null | undefined,
+): SessionSummary__Output {
+  const rec = (raw ?? {}) as Record<string, unknown>;
+  const rawMounts = rec.mountedRepos ?? rec.mounted_repos;
+  const rawDepth = rec.subsessionDepth ?? rec.subsession_depth ?? 0;
+  const parsedDepth = typeof rawDepth === 'number' ? rawDepth : Number(rawDepth) || 0;
+  const parentSessionId = String(rec.parentSessionId ?? rec.parent_session_id ?? '');
+
+  return {
+    sessionId: String(rec.sessionId ?? rec.session_id ?? ''),
+    title: String(rec.title ?? ''),
+    workspaceRoot: String(rec.workspaceRoot ?? rec.workspace_root ?? ''),
+    effectiveCwd: String(rec.effectiveCwd ?? rec.effective_cwd ?? ''),
+    worktreePath: String(rec.worktreePath ?? rec.worktree_path ?? ''),
+    worktreeBranch: String(rec.worktreeBranch ?? rec.worktree_branch ?? ''),
+    harnessKind: (rec.harnessKind ?? rec.harness_kind ?? 'HARNESS_KIND_UNSPECIFIED') as SessionSummary__Output['harnessKind'],
+    harnessCapabilities: (rec.harnessCapabilities ?? rec.harness_capabilities ?? null) as SessionSummary__Output['harnessCapabilities'],
+    externalSessionId: String(rec.externalSessionId ?? rec.external_session_id ?? ''),
+    instructionMeta: (rec.instructionMeta ?? rec.instruction_meta ?? null) as SessionSummary__Output['instructionMeta'],
+    latestSeq: String(rec.latestSeq ?? rec.latest_seq ?? '0'),
+    activeTurnId: String(rec.activeTurnId ?? rec.active_turn_id ?? ''),
+    turnStatus: (rec.turnStatus ?? rec.turn_status ?? 'TURN_STATUS_UNSPECIFIED') as SessionSummary__Output['turnStatus'],
+    createdUnixMs: String(rec.createdUnixMs ?? rec.created_unix_ms ?? '0'),
+    updatedUnixMs: String(rec.updatedUnixMs ?? rec.updated_unix_ms ?? '0'),
+    modelProvider: String(rec.modelProvider ?? rec.model_provider ?? ''),
+    modelId: String(rec.modelId ?? rec.model_id ?? ''),
+    undoCount: typeof rec.undoCount === 'number' ? rec.undoCount : Number(rec.undo_count ?? 0) || 0,
+    projectId: String(rec.projectId ?? rec.project_id ?? ''),
+    projectHash: String(rec.projectHash ?? rec.project_hash ?? ''),
+    mountedRepos: Array.isArray(rawMounts) ? (rawMounts as SessionSummary__Output['mountedRepos']) : [],
+    parentSessionId,
+    subsessionDepth: parsedDepth > 0 ? parsedDepth : parentSessionId ? 1 : 0,
+    subsessionState: String(rec.subsessionState ?? rec.subsession_state ?? ''),
+    spawnPurpose: String(rec.spawnPurpose ?? rec.spawn_purpose ?? ''),
+  };
+}
+
+/**
+ * 判断一条会话摘要是否为派生子会话（`parentSessionId` 非空或 `subsessionDepth > 0`）。
+ */
+export function isSubSessionSummary(
+  session: Pick<SessionSummary__Output, 'parentSessionId' | 'subsessionDepth'> | null | undefined,
+): boolean {
+  if (!session) return false;
+  return Boolean(session.parentSessionId?.trim()) || (session.subsessionDepth ?? 0) > 0;
+}
+
+/**
+ * 判断一条 `SubSession` 是否处于活跃态（`running` 或 `waiting_approval`，或回退流式运行态）。
+ */
+export function isSubSessionActive(
+  session: Pick<SessionSummary__Output, 'subsessionState' | 'turnStatus'> | null | undefined,
+): boolean {
+  if (!session) return false;
+  const state = (session.subsessionState || '').trim().toLowerCase();
+  if (state === 'running' || state === 'waiting_approval') {
+    return true;
+  }
+  if (state === 'completed' || state === 'failed' || state === 'cancelled') {
+    return false;
+  }
+  return session.turnStatus === 'TURN_STATUS_RUNNING';
 }

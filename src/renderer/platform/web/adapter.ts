@@ -41,6 +41,7 @@ import type {
   ListDirectoryResponse__Output,
   ListPluginsInput,
   ListPluginsResult,
+  ListSessionsInput,
   ListSkillsInput,
   LocalDaemonProbeResult,
   MentionCandidate__Output,
@@ -313,9 +314,16 @@ export class WebConnectAdapter implements VerdorClient {
     return serviceRpc.createSessionViaConnect(this.getEndpointConfig(), req);
   }
 
-  /** 列出远端节点的会话摘要列表。 */
-  listSessions(workspaceRoot = '', projectId = ''): Promise<SessionSummary__Output[]> {
-    return serviceRpc.listSessionsViaConnect(this.getEndpointConfig(), workspaceRoot, projectId);
+  /** 列出远端节点的会话摘要列表（默认 `includeSubsessions: false`）。 */
+  listSessions(
+    workspaceRootOrInput: string | ListSessionsInput = '',
+    projectId = '',
+  ): Promise<SessionSummary__Output[]> {
+    return serviceRpc.listSessionsViaConnect(
+      this.getEndpointConfig(),
+      workspaceRootOrInput,
+      projectId,
+    );
   }
 
   /** 拉取指定会话的完整消息历史与近期流事件快照。 */

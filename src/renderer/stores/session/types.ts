@@ -82,13 +82,38 @@ export interface SessionStoreState {
   sendingCommand: boolean;
   /** 断流或重连快照同步通知横幅状态；无提示或已关闭时为 `null`。 */
   streamGapNotice: StreamGapNotice | null;
-  /** 各会话 ID 对应的待处理权限审批计数映射表。 */
+  /** 各会话 ID 对应的待处理权限审批计数映射表（与 `pendingApprovalIdsBySession` 保持严格一致）。 */
   pendingApprovalBySession: Record<string, number>;
+  /** 按会话 ID 追踪未决审批 `approvalId` 集合（用于双路通知幂等去重，防止重复扣减）。 */
+  pendingApprovalIdsBySession: Record<string, string[]>;
+  /** 按顶层父会话 ID 索引的单层派生 `SubSession` 列表映射表（保持侧栏安静收纳）。 */
+  subSessionsByParentId: Record<string, SessionSummary__Output[]>;
+  /** 按父会话 ID 索引的子会话列表加载态映射表。 */
+  loadingSubSessionsByParentId: Record<string, boolean>;
 
   /**
-   * 刷新会话列表（可按工作区根目录或虚拟项目 ID 过滤）；请求失败时保留当前 `sessions` 不抛出异常。
+   * 刷新顶层会话列表（默认 `includeSubsessions: false`，防御性过滤子会话）；请求失败时保留当前 `sessions` 不抛出异常。
    */
   refreshSessions: (workspaceRoot?: string, projectId?: string) => Promise<SessionSummary__Output[]>;
+  /**
+   * 按指定父会话 ID 拉取其派生的全部 `SubSession`（带代次防脏写守卫，避免切会话乱序覆盖）。
+   */
+  loadSubSessions: (parentSessionId: string) => Promise<SessionSummary__Output[]>;
+  /**
+   * 将单条子会话摘要写入或原地更新至 `subSessionsByParentId[parentSessionId]`。
+   */
+  upsertSubSession: (subSession: SessionSummary__Output) => void;
+  /**
+   * 从 `subSessionsByParentId` 移除已删除的子会话记录。
+   */
+  removeSubSession: (parentSessionId: string, subSessionId: string) => void;
+  /**
+   * 中止（打断）指定子会话的当前执行并乐观同步本地子会话状态。
+   */
+  cancelSubSession: (
+    subSessionId: string,
+    reason?: string,
+  ) => Promise<SendSessionCommandResponse__Output>;
   /**
    * 切换激活会话：先冲刷旧会话缓冲帧并取消旧会话监听，再拉取快照、恢复状态并挂载新会话流监听。
    *

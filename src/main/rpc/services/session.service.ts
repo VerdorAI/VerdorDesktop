@@ -1,12 +1,15 @@
 import crypto from 'node:crypto';
 import type { SendSessionCommandRequest } from '../../../shared/proto-types';
-import type {
-  CreateSessionInput,
-  DeleteSessionResponse__Output,
-  GetSessionSnapshotResponse__Output,
-  SendSessionCommandInput,
-  SendSessionCommandResponse__Output,
-  SessionSummary__Output,
+import {
+  normalizePendingApproval,
+  normalizeSessionSummary,
+  type CreateSessionInput,
+  type DeleteSessionResponse__Output,
+  type GetSessionSnapshotResponse__Output,
+  type ListSessionsInput,
+  type SendSessionCommandInput,
+  type SendSessionCommandResponse__Output,
+  type SessionSummary__Output,
 } from '../../../shared/types';
 import { formatGrpcError, type GrpcClientPool } from '../client-pool';
 import type { RpcStreamHub } from '../stream-hub';
@@ -55,6 +58,8 @@ export class SessionRpcService {
           modelId: req.modelId ?? '',
           projectId: req.projectId ?? '',
           repoIds: req.repoIds ? [...req.repoIds] : [],
+          parentSessionId: req.parentSessionId ?? '',
+          spawnPurpose: req.spawnPurpose ?? '',
         },
         conn.buildMetadata(),
         conn.buildCallOptions(),
@@ -67,32 +72,52 @@ export class SessionRpcService {
             reject(new Error('CreateSession returned empty session'));
             return;
           }
-          resolve(res.session);
+          resolve(normalizeSessionSummary(res.session));
         },
       );
     });
   }
 
   /**
-   * 列举指定工作区（或全部工作区）下的会话摘要列表。
+   * 列举指定工作区、虚拟项目或父会话下的会话摘要列表。
    *
    * @remarks
-   * 当前单次请求固定以 `limit: 200`、`offset: 0` 拉取会话列表。
+   * 默认 `includeSubsessions: false` 以保持左侧边栏不平铺 `SubSession`；
+   * 兼容旧位置参数 `(workspaceRoot, nodeId, projectId)` 与对象参数 {@link ListSessionsInput}。
    *
-   * @param workspaceRoot - 按工作区根路径过滤；传入空字符串 `''` 时返回全部会话
+   * @param workspaceRootOrInput - 工作区路径过滤或结构化查询条件
    * @param nodeId - 目标节点标识，省略时使用连接池当前活跃节点
+   * @param projectId - 旧位置参数形式传入的虚拟项目 ID
    * @returns 会话摘要数组；缺省时回退为空数组 `[]`
    * @throws Error 未连接节点同步抛错；gRPC 失败时异步拒绝
    */
   public listSessions(
-    workspaceRoot = '',
+    workspaceRootOrInput: string | ListSessionsInput = '',
     nodeId?: string,
     projectId = '',
   ): Promise<SessionSummary__Output[]> {
     const conn = this.pool.require('SessionService', nodeId);
+    const req =
+      typeof workspaceRootOrInput === 'string'
+        ? {
+            workspaceRoot: workspaceRootOrInput,
+            projectId,
+            parentSessionId: '',
+            includeSubsessions: false,
+            limit: 200,
+            offset: 0,
+          }
+        : {
+            workspaceRoot: workspaceRootOrInput.workspaceRoot ?? '',
+            projectId: workspaceRootOrInput.projectId ?? projectId ?? '',
+            parentSessionId: workspaceRootOrInput.parentSessionId ?? '',
+            includeSubsessions: Boolean(workspaceRootOrInput.includeSubsessions),
+            limit: workspaceRootOrInput.limit ?? 200,
+            offset: workspaceRootOrInput.offset ?? 0,
+          };
     return new Promise((resolve, reject) => {
       conn.session.listSessions(
-        { workspaceRoot, projectId, limit: 200, offset: 0 },
+        req,
         conn.buildMetadata(),
         conn.buildCallOptions(),
         (err, res) => {
@@ -100,7 +125,7 @@ export class SessionRpcService {
             reject(formatGrpcError(err));
             return;
           }
-          resolve(res?.sessions ?? []);
+          resolve((res?.sessions ?? []).map((item) => normalizeSessionSummary(item)));
         },
       );
     });
@@ -138,7 +163,15 @@ export class SessionRpcService {
             reject(new Error(`Empty snapshot for session ${sessionId}`));
             return;
           }
-          resolve(res);
+          resolve({
+            ...res,
+            session: res.session ? normalizeSessionSummary(res.session) : null,
+            messages: res.messages ?? [],
+            recentEvents: res.recentEvents ?? [],
+            pendingApprovals: (res.pendingApprovals ?? []).map((item) =>
+              normalizePendingApproval(item),
+            ),
+          });
         },
       );
     });

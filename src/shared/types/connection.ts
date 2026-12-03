@@ -7,23 +7,35 @@
  * 远程 Bearer 令牌仅保留在内存会话中。
  */
 
+import type { ApprovalPendingNotice__Output } from '../gen/verdor/core/v1/ApprovalPendingNotice';
 import type { HandshakeResponse__Output } from '../gen/verdor/core/v1/HandshakeResponse';
 import type { HarnessCapabilities__Output } from '../gen/verdor/core/v1/HarnessCapabilities';
 import type { HarnessInfo__Output } from '../gen/verdor/core/v1/HarnessInfo';
 import type { HarnessKind } from '../gen/verdor/core/v1/HarnessKind';
 import type { NoticeFrame__Output } from '../gen/verdor/core/v1/NoticeFrame';
+import type { SubSessionChangedNotice__Output } from '../gen/verdor/core/v1/SubSessionChangedNotice';
 
 // ==============================
 // Proto 线缆类型重导出
 // ==============================
 
 export type {
+  ApprovalPendingNotice__Output,
   HandshakeResponse__Output,
   HarnessCapabilities__Output,
   HarnessInfo__Output,
   HarnessKind,
   NoticeFrame__Output,
+  SubSessionChangedNotice__Output,
 };
+
+/**
+ * 桌面端轻量通知联合事件模型（供 Wave 2 消费 `subSessionChanged` 与联动审批通知）。
+ */
+export type NoticeEvent =
+  | { kind: 'approvalPending'; payload: ApprovalPendingNotice__Output }
+  | { kind: 'subSessionChanged'; payload: SubSessionChangedNotice__Output }
+  | { kind: 'noticeFrame'; payload: NoticeFrame__Output };
 
 // ==============================
 // 连接模式与远程传输配置模型

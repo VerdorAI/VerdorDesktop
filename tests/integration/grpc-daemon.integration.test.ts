@@ -357,6 +357,9 @@ describe('VerdorDesktop v1 real VerdorDaemon 3-mode integration', () => {
           reason: 'shell execution',
           supportsRewrite: false,
           createdUnixMs: String(Date.now()),
+          originSessionId: '',
+          syncProjectIds: [],
+          expandsParentScope: false,
         },
       },
     });

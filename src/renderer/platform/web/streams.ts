@@ -9,12 +9,13 @@
  * - 基于 `fetch` 可读流的 `WatchSession` NDJSON 增量帧消费循环。
  */
 
-import type {
-  ConnectionState,
-  NoticeFrame__Output,
-  SerializedBackgroundFrame,
-  SessionServerFrame__Output,
-  SessionSnapshotRefreshEvent,
+import {
+  normalizePendingApproval,
+  type ConnectionState,
+  type NoticeFrame__Output,
+  type SerializedBackgroundFrame,
+  type SessionServerFrame__Output,
+  type SessionSnapshotRefreshEvent,
 } from '@shared/types/index';
 import {
   createRendererStreamBatcher,
@@ -102,9 +103,9 @@ export class WebStreamHub {
     }
   }
 
-  /** 将原始会话帧压入内置微批合并器；非增量关键帧将立即直通刷新。 */
+  /** 将原始会话帧归一化后压入内置微批合并器；非增量关键帧将立即直通刷新。 */
   ingestSessionFrame(frame: SessionServerFrame__Output): void {
-    this.frameBatcher.push(frame);
+    this.frameBatcher.push(normalizeSessionServerFrame(frame));
   }
 
   /** 立即冲刷尚未派发的待合并会话增量帧。 */
@@ -366,7 +367,7 @@ export class WebStreamHub {
 }
 
 // ==============================
-// 内部通知帧归一化辅助
+// 内部与导出通知/会话帧归一化辅助
 // ==============================
 
 const NOTICE_PAYLOAD_MAPPINGS: ReadonlyArray<
@@ -383,10 +384,48 @@ const NOTICE_PAYLOAD_MAPPINGS: ReadonlyArray<
   ['pluginViewPatched', 'plugin_view_patched'],
   ['workspaceFsChanged', 'workspace_fs_changed'],
   ['projectTopologyChanged', 'project_topology_changed'],
+  ['subSessionChanged', 'sub_session_changed'],
 ];
 
-// 兼容 Connect-Web JSON 返回的 camelCase / snake_case 通知帧并补齐 oneof 判别字段 `payload`。
-function normalizeNoticeFrame(raw: NoticeFrame__Output | Record<string, unknown>): NoticeFrame__Output {
+/**
+ * 归一化 Connect-Web `SessionServerFrame` 中的 `PendingApproval`（补齐 `syncProjectIds ?? []` 等字段）。
+ */
+export function normalizeSessionServerFrame(
+  raw: SessionServerFrame__Output,
+): SessionServerFrame__Output {
+  if (raw.event === 'approvalRequested' && raw.approvalRequested?.approval) {
+    return {
+      ...raw,
+      approvalRequested: {
+        ...raw.approvalRequested,
+        approval: normalizePendingApproval(raw.approvalRequested.approval),
+      },
+    };
+  }
+  if (raw.event === 'watchAttached' && raw.watchAttached) {
+    return {
+      ...raw,
+      watchAttached: {
+        ...raw.watchAttached,
+        pendingApprovals: Array.isArray(raw.watchAttached.pendingApprovals)
+          ? raw.watchAttached.pendingApprovals.map((item) => normalizePendingApproval(item))
+          : [],
+      },
+    };
+  }
+  return raw;
+}
+
+/**
+ * 兼容 Connect-Web JSON 返回的 camelCase / snake_case 通知帧并补齐 oneof 判别字段 `payload`。
+ *
+ * @remarks
+ * 显式归一化 `subSessionChanged`（`sub_session_changed`）、`approvalPending`（含 `originSessionId`、
+ * `parentSessionId`、`expandsParentScope`）、`approvalResolved` 与 `projectTopologyChanged`。
+ */
+export function normalizeNoticeFrame(
+  raw: NoticeFrame__Output | Record<string, unknown>,
+): NoticeFrame__Output {
   const rec = raw as Record<string, unknown>;
   const normalized: Record<string, unknown> = {
     ...rec,
@@ -410,6 +449,35 @@ function normalizeNoticeFrame(raw: NoticeFrame__Output | Record<string, unknown>
             topo.activeWorktreeBranch ?? topo.active_worktree_branch ?? '',
           ),
           layoutMode: String(topo.layoutMode ?? topo.layout_mode ?? ''),
+        };
+      } else if (camelKey === 'subSessionChanged') {
+        const sub = val as Record<string, unknown>;
+        normalized.subSessionChanged = {
+          sessionId: String(sub.sessionId ?? sub.session_id ?? ''),
+          parentSessionId: String(sub.parentSessionId ?? sub.parent_session_id ?? ''),
+          action: String(sub.action ?? ''),
+          subsessionState: String(sub.subsessionState ?? sub.subsession_state ?? ''),
+          title: String(sub.title ?? ''),
+        };
+      } else if (camelKey === 'approvalPending') {
+        const ap = val as Record<string, unknown>;
+        normalized.approvalPending = {
+          sessionId: String(ap.sessionId ?? ap.session_id ?? ''),
+          approvalId: String(ap.approvalId ?? ap.approval_id ?? ''),
+          toolCallId: String(ap.toolCallId ?? ap.tool_call_id ?? ''),
+          toolName: String(ap.toolName ?? ap.tool_name ?? ''),
+          summary: String(ap.summary ?? ''),
+          originSessionId: String(ap.originSessionId ?? ap.origin_session_id ?? ''),
+          parentSessionId: String(ap.parentSessionId ?? ap.parent_session_id ?? ''),
+          expandsParentScope: Boolean(ap.expandsParentScope ?? ap.expands_parent_scope),
+        };
+      } else if (camelKey === 'approvalResolved') {
+        const ar = val as Record<string, unknown>;
+        normalized.approvalResolved = {
+          sessionId: String(ar.sessionId ?? ar.session_id ?? ''),
+          approvalId: String(ar.approvalId ?? ar.approval_id ?? ''),
+          decision: ar.decision ?? 'APPROVAL_DECISION_KIND_UNSPECIFIED',
+          resolvedByClientId: String(ar.resolvedByClientId ?? ar.resolved_by_client_id ?? ''),
         };
       } else {
         normalized[camelKey] = val;

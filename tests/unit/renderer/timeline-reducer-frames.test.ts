@@ -241,6 +241,9 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
       reason: '执行删除命令需审批',
       supportsRewrite: true,
       createdUnixMs: '1700000020000',
+      originSessionId: '',
+      syncProjectIds: [],
+      expandsParentScope: false,
     };
 
     state = applySessionFrame(

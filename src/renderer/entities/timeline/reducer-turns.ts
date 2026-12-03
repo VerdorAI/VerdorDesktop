@@ -6,7 +6,11 @@
  * 工具调用生命周期（委托 `reducer-tools`）、First-Decision-Wins 审批与用量统计等事件帧。
  */
 
-import type { SessionServerFrame__Output } from '@shared/types/index';
+import {
+  normalizePendingApproval,
+  type PendingApproval__Output,
+  type SessionServerFrame__Output,
+} from '@shared/types/index';
 import {
   buildUsage,
   compareSeq,
@@ -58,6 +62,9 @@ export function dispatchSessionFrameEvent(
     case 'watchAttached': {
       const ev = frame.watchAttached;
       if (!ev) return prev;
+      const incomingApprovals = (ev.pendingApprovals ?? []).map((item) =>
+        normalizePendingApproval(item),
+      );
       return {
         ...prev,
         latestSeq:
@@ -65,7 +72,7 @@ export function dispatchSessionFrameEvent(
         activeTurnId: ev.activeTurnId || prev.activeTurnId,
         turnStatus: ev.turnStatus || prev.turnStatus,
         capabilities: ev.harnessCapabilities ?? prev.capabilities,
-        pendingApprovals: [...(ev.pendingApprovals ?? [])],
+        pendingApprovals: mergePendingApprovals(prev.pendingApprovals, incomingApprovals, prev),
       };
     }
 
@@ -195,20 +202,16 @@ export function dispatchSessionFrameEvent(
       return applyToolCallCompleted(prev, frame, nextLatestSeq, ts, turnId);
 
     case 'approvalRequested': {
-      const approval = frame.approvalRequested?.approval;
-      if (!approval) return prev;
+      const rawApproval = frame.approvalRequested?.approval;
+      if (!rawApproval) return prev;
+      const approval = normalizePendingApproval(rawApproval);
       if (hasResolvedApproval(prev, approval.approvalId)) {
         return { ...prev, latestSeq: nextLatestSeq };
       }
-      const exists = prev.pendingApprovals.some(
-        (item) => item.approvalId === approval.approvalId,
-      );
       return {
         ...prev,
         latestSeq: nextLatestSeq,
-        pendingApprovals: exists
-          ? prev.pendingApprovals
-          : [...prev.pendingApprovals, approval],
+        pendingApprovals: mergePendingApprovals(prev.pendingApprovals, [approval], prev),
       };
     }
 
@@ -327,6 +330,52 @@ export function dispatchSessionFrameEvent(
 // ==============================
 // 私有单条目与流式文本增量合并辅助
 // ==============================
+
+/**
+ * 按 `approvalId` 幂等合并既有与新到达的待审批列表，过滤已收敛审批并保留完整元数据。
+ *
+ * @internal
+ */
+export function mergePendingApprovals(
+  existing: readonly PendingApproval__Output[],
+  incoming: readonly PendingApproval__Output[],
+  state: Pick<SessionViewState, 'activeTurn' | 'committedTurns'>,
+): PendingApproval__Output[] {
+  const merged = new Map<string, PendingApproval__Output>();
+  const put = (item: PendingApproval__Output) => {
+    const id = item.approvalId?.trim();
+    if (!id || hasResolvedApproval(state as SessionViewState, id)) {
+      return;
+    }
+    const prev = merged.get(id);
+    if (!prev) {
+      merged.set(id, item);
+      return;
+    }
+    merged.set(id, {
+      ...prev,
+      ...item,
+      turnId: item.turnId || prev.turnId,
+      toolCallId: item.toolCallId || prev.toolCallId,
+      toolName: item.toolName || prev.toolName,
+      inputJson: item.inputJson || prev.inputJson,
+      reason: item.reason || prev.reason,
+      createdUnixMs: item.createdUnixMs || prev.createdUnixMs,
+      originSessionId: item.originSessionId || prev.originSessionId,
+      syncProjectIds:
+        item.syncProjectIds.length > 0 ? item.syncProjectIds : prev.syncProjectIds,
+      expandsParentScope: item.expandsParentScope || prev.expandsParentScope,
+    });
+  };
+
+  for (const item of existing) {
+    put(item);
+  }
+  for (const item of incoming) {
+    put(item);
+  }
+  return Array.from(merged.values());
+}
 
 function appendActiveTurnItem(
   prev: SessionViewState,

@@ -12,6 +12,7 @@ import type {
   CreateSessionInput,
   DeleteSessionResponse__Output,
   GetSessionSnapshotResponse__Output,
+  ListSessionsInput,
   SendSessionCommandInput,
   SendSessionCommandResponse__Output,
   SessionSummary__Output,
@@ -39,12 +40,17 @@ export interface SessionDesktopApi {
   /**
    * 列出当前节点下的会话摘要列表。
    *
-   * @remarks 对应通道 {@link IPC_INVOKE.sessionList}；未传 `workspaceRoot` 与 `projectId` 时返回全部会话。
-   * @param workspaceRoot - 可选工作区绝对路径过滤条件
-   * @param projectId - 可选虚拟项目 ID 过滤条件
+   * @remarks
+   * 对应通道 {@link IPC_INVOKE.sessionList}；默认 `includeSubsessions: false` 仅返回顶层会话（保持安静侧栏）。
+   * 兼容旧位置参数 `(workspaceRoot, projectId)` 与对象参数 {@link ListSessionsInput}。
+   * @param workspaceRootOrInput - 工作区路径字符串或结构化查询条件
+   * @param projectId - 旧版位置参数形式传入的虚拟项目 ID
    * @returns 会话摘要数组
    */
-  listSessions(workspaceRoot?: string, projectId?: string): Promise<SessionSummary__Output[]>;
+  listSessions(
+    workspaceRootOrInput?: string | ListSessionsInput,
+    projectId?: string,
+  ): Promise<SessionSummary__Output[]>;
 
   /**
    * 拉取指定会话的完整消息历史、待审批记录及近期流式事件快照。

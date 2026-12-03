@@ -25,6 +25,7 @@ import type {
   ListPluginsResult,
   ListProjectsInput,
   ListProjectsResult,
+  ListSessionsInput,
   ListSkillsInput,
   MentionCandidate__Output,
   NoticeFrame__Output,
@@ -304,13 +305,13 @@ export class VerdorRpcFacade extends EventEmitter {
     return this.sessionService.createSession(req, nodeId);
   }
 
-  /** 列举指定工作区或虚拟项目（默认 `''` 即全部）的会话列表，详见 {@link SessionRpcService.listSessions}。 */
+  /** 列举指定工作区、虚拟项目或父会话（默认 `includeSubsessions: false`）的会话列表，详见 {@link SessionRpcService.listSessions}。 */
   public listSessions(
-    workspaceRoot = '',
+    workspaceRootOrInput: string | ListSessionsInput = '',
     nodeId?: string,
     projectId = '',
   ): Promise<SessionSummary__Output[]> {
-    return this.sessionService.listSessions(workspaceRoot, nodeId, projectId);
+    return this.sessionService.listSessions(workspaceRootOrInput, nodeId, projectId);
   }
 
   /** 获取会话完整快照（`recentEventLimit` 默认 `200`），详见 {@link SessionRpcService.getSessionSnapshot}。 */

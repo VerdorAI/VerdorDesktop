@@ -39,6 +39,10 @@ function makeSession(
     projectId: overrides.projectId ?? '',
     projectHash: overrides.projectHash ?? '',
     mountedRepos: overrides.mountedRepos ?? [],
+    parentSessionId: overrides.parentSessionId ?? '',
+    subsessionDepth: overrides.subsessionDepth ?? 0,
+    subsessionState: overrides.subsessionState ?? '',
+    spawnPurpose: overrides.spawnPurpose ?? '',
   };
 }
 
