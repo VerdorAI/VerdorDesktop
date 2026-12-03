@@ -1,0 +1,331 @@
+import * as React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { RouterContextProvider, createMemoryHistory } from '@tanstack/react-router';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+// Node 环境下无 DOM 订阅触发重渲染，代理 zustand.create 令 SSR 期间直接读取最新 store.getState()
+vi.mock('zustand', async () => {
+  const actual = await vi.importActual<typeof import('zustand')>('zustand');
+  const createLive: typeof actual.create = ((initializer?: unknown) => {
+    if (typeof initializer !== 'function') {
+      return (innerInitializer: unknown) => createLive(innerInitializer as never);
+    }
+    const store = actual.create(initializer as never);
+    const useLiveStore = (selector?: (state: unknown) => unknown) => {
+      const state = store.getState();
+      return selector ? selector(state) : state;
+    };
+    return Object.assign(useLiveStore, store);
+  }) as typeof actual.create;
+  return {
+    ...actual,
+    create: createLive,
+  };
+});
+
+import type {
+  PendingApproval__Output,
+  ProjectMount__Output,
+  RegisteredRepo__Output,
+} from '@shared/types/index';
+import { createVerdorRouter, validateSettingsSearch } from '@/app/routes';
+import { ApprovalItem } from '@/features/approval/ApprovalItem';
+import { parseProjectMountApproval } from '@/features/approval/approvalPreview';
+import {
+  ProjectLibrarySettings,
+  ProjectMountCapsule,
+  isActiveTurnWriteLockError,
+  parseRepoTagsInput,
+} from '@/features/project-library';
+import {
+  MountRepoSwitcher,
+  UnmountedWorkspaceEmptyState,
+} from '@/features/right-side/MountRepoSwitcher';
+import { setSimulatedRuntimeOverride } from '@/platform/runtime';
+import { useConnectionStore } from '@/stores/connection.store';
+import { useProjectStore } from '@/stores/project.store';
+import { useSessionStore } from '@/stores/session.store';
+import { useUiStore } from '@/stores/ui.store';
+
+const sampleRepos: RegisteredRepo__Output[] = [
+  {
+    repoId: 'repo-daemon',
+    displayName: 'VerdorDaemon',
+    originRootPath: '/Users/demo/Projects/VerdorDaemon',
+    description: 'Go 守护内核与虚拟项目引擎',
+    tags: ['go', 'kernel'],
+    createdUnixMs: '1000',
+    updatedUnixMs: '2000',
+  },
+  {
+    repoId: 'repo-desktop',
+    displayName: 'VerdorDesktop',
+    originRootPath: '/Users/demo/Projects/VerdorDesktop',
+    description: 'Electron + Web 桌面客户端',
+    tags: ['react', 'electron'],
+    createdUnixMs: '1000',
+    updatedUnixMs: '2000',
+  },
+];
+
+const sampleMounts: ProjectMount__Output[] = [
+  {
+    mountId: 'm-1',
+    repoId: 'repo-daemon',
+    mountAlias: 'VerdorDaemon',
+    originRootPath: '/Users/demo/Projects/VerdorDaemon',
+    activeTargetPath: '/Users/demo/Projects/VerdorDaemon-wt-feat',
+    activeWorktreeBranch: 'feat/virtual-ws',
+    status: 'active',
+    isWorktree: true,
+    sortOrder: 0,
+  },
+  {
+    mountId: 'm-2',
+    repoId: 'repo-desktop',
+    mountAlias: 'VerdorDesktop',
+    originRootPath: '/Users/demo/Projects/VerdorDesktop',
+    activeTargetPath: '/Users/demo/Projects/VerdorDesktop',
+    activeWorktreeBranch: 'main',
+    status: 'active',
+    isWorktree: false,
+    sortOrder: 1,
+  },
+];
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  setSimulatedRuntimeOverride(null);
+  useProjectStore.getState().reset();
+  useSessionStore.getState().reset();
+  useUiStore.getState().reset();
+  useConnectionStore.setState({ activeNodeId: 'local-default' });
+});
+
+describe('Virtual Project Workspace UI components & route guards', () => {
+  it('validateSettingsSearch 放行 projects / harnesses / models / diagnostics 并过滤非法值', () => {
+    expect(validateSettingsSearch({ section: 'projects' })).toEqual({ section: 'projects' });
+    expect(validateSettingsSearch({ section: 'harnesses' })).toEqual({ section: 'harnesses' });
+    expect(validateSettingsSearch({ section: 'models' })).toEqual({ section: 'models' });
+    expect(validateSettingsSearch({ section: 'diagnostics' })).toEqual({ section: 'diagnostics' });
+    expect(validateSettingsSearch({ section: 'unknown' })).toEqual({});
+  });
+
+  it('ProjectLibrarySettings 在纯静态 Web 诚实隐藏原生选目录并渲染已登记清单与旧 Daemon 降级态', () => {
+    expect(parseRepoTagsInput('go, kernel，grpc\n go ')).toEqual(['go', 'kernel', 'grpc']);
+
+    useConnectionStore.setState({ activeNodeId: 'web-node' });
+    useProjectStore.setState({ registeredRepos: sampleRepos });
+    useUiStore.setState({ simulatedRuntime: 'web' });
+    setSimulatedRuntimeOverride('web');
+
+    const webHtml = renderToStaticMarkup(React.createElement(ProjectLibrarySettings));
+    expect(webHtml).toContain('VerdorDaemon');
+    expect(webHtml).toContain('/Users/demo/Projects/VerdorDaemon');
+    expect(webHtml).toContain('纯静态 Web 运行态');
+    expect(webHtml).not.toContain('选择目录');
+
+    // Electron 运行态显示原生「选择目录」按钮
+    useUiStore.setState({ simulatedRuntime: 'electron' });
+    setSimulatedRuntimeOverride('electron');
+    const electronHtml = renderToStaticMarkup(React.createElement(ProjectLibrarySettings));
+    expect(electronHtml).toContain('选择目录');
+
+    // 旧版 Daemon 降级提示
+    useProjectStore.setState({ unsupportedByNode: { 'web-node': true } });
+    const legacyHtml = renderToStaticMarkup(React.createElement(ProjectLibrarySettings));
+    expect(legacyHtml).toContain('project-library-unsupported');
+    expect(legacyHtml).toContain('ProjectService');
+  });
+
+  it('ApprovalItem 语义化渲染 request_project_mount 审批卡，展示原始路径且绝不泄露 p/<hash> 与禁止始终允许', () => {
+    useProjectStore.setState({ registeredRepos: sampleRepos });
+
+    const attachApproval: PendingApproval__Output = {
+      approvalId: 'appr-1',
+      sessionId: 'sess-1',
+      turnId: 'turn-1',
+      toolCallId: 'tc-1',
+      toolName: 'request_project_mount',
+      reason: '需要查看桌面端 proto 定义',
+      inputJson: JSON.stringify({
+        action: 'attach',
+        repo_id: 'repo-desktop',
+        projection_hint: '/Users/demo/.verdor/daemon/p/a1b2c3d4e5f60708/VerdorDesktop',
+        reason: '联动检查 VerdorDesktop 契约文件',
+      }),
+      supportsRewrite: false,
+      createdUnixMs: '1000',
+    };
+
+    const meta = parseProjectMountApproval(attachApproval, sampleRepos, sampleMounts);
+    expect(meta?.actionTitle).toBe('AI 申请挂载项目');
+    expect(meta?.repoDisplayName).toBe('VerdorDesktop');
+    expect(meta?.originRootPath).toBe('/Users/demo/Projects/VerdorDesktop');
+    expect(meta?.sanitizedPrettyInput).not.toContain('/p/a1b2c3d4e5f60708');
+
+    const html = renderToStaticMarkup(
+      React.createElement(ApprovalItem, {
+        approval: attachApproval,
+        variant: 'dock',
+        showConnector: false,
+        isPrimaryShortcutTarget: true,
+        onDecide: vi.fn(async () => {}),
+      }),
+    );
+    expect(html).toContain('AI 申请挂载项目');
+    expect(html).toContain('VerdorDesktop');
+    expect(html).toContain('/Users/demo/Projects/VerdorDesktop');
+    expect(html).toContain('联动检查 VerdorDesktop 契约文件');
+    expect(html).not.toContain('a1b2c3d4e5f60708');
+    // 强制 requiresApproval = true，禁止出现「本会话始终允许」
+    expect(html).not.toContain('本会话始终允许');
+
+    // 验证 switch_worktree 与 detach 语义标题
+    const switchMeta = parseProjectMountApproval(
+      {
+        ...attachApproval,
+        approvalId: 'appr-2',
+        inputJson: JSON.stringify({
+          action: 'switch_worktree',
+          mount_id: 'm-1',
+          create_branch: 'feat/new-branch',
+          reason: '切入隔离分支修改',
+        }),
+      },
+      sampleRepos,
+      sampleMounts,
+    );
+    expect(switchMeta?.actionTitle).toBe('AI 申请切换 Worktree');
+    expect(switchMeta?.worktreeDetail).toContain('feat/new-branch');
+
+    const detachMeta = parseProjectMountApproval(
+      {
+        ...attachApproval,
+        approvalId: 'appr-3',
+        inputJson: JSON.stringify({
+          action: 'detach',
+          mount_id: 'm-2',
+          reason: '任务已完成，移出挂载',
+        }),
+      },
+      sampleRepos,
+      sampleMounts,
+    );
+    expect(detachMeta?.actionTitle).toBe('AI 申请移出挂载');
+    expect(detachMeta?.originRootPath).toBe('/Users/demo/Projects/VerdorDesktop');
+  });
+
+  it('MountRepoSwitcher 在 >=2 挂载时渲染切换器，<2 挂载时自动隐藏，0 挂载态展示空态引导', () => {
+    // 单仓隐藏切换器
+    const singleHtml = renderToStaticMarkup(
+      React.createElement(MountRepoSwitcher, {
+        mounts: [sampleMounts[0]],
+        activeMountId: 'm-1',
+        onSelectMount: vi.fn(),
+      }),
+    );
+    expect(singleHtml).toBe('');
+
+    // 多仓渲染切换器与分支徽标
+    const multiHtml = renderToStaticMarkup(
+      React.createElement(MountRepoSwitcher, {
+        mounts: sampleMounts,
+        activeMountId: 'm-1',
+        onSelectMount: vi.fn(),
+      }),
+    );
+    expect(multiHtml).toContain('mount-repo-switcher');
+    expect(multiHtml).toContain('VerdorDaemon');
+    expect(multiHtml).toContain('feat/virtual-ws');
+    expect(multiHtml).toContain('VerdorDesktop');
+
+    // 0 挂载空态引导
+    const emptyHtml = renderToStaticMarkup(
+      React.createElement(UnmountedWorkspaceEmptyState, {
+        moduleLabel: 'Git 变更与 Worktree',
+      }),
+    );
+    expect(emptyHtml).toContain('当前对话未挂载项目');
+    expect(emptyHtml).toContain('挂载项目');
+    expect(emptyHtml).toContain('前往项目库');
+
+    // 活跃 Turn 写锁冲突判定
+    expect(isActiveTurnWriteLockError(new Error('[gRPC FAILED_PRECONDITION] active turn writing'))).toBe(true);
+    expect(isActiveTurnWriteLockError(new Error('network error'))).toBe(false);
+  });
+
+  it('ProjectMountCapsule 正确渲染 0 挂载、多挂载分支计数与 missing 悬空告警态', async () => {
+    const router = createVerdorRouter(undefined, {
+      history: createMemoryHistory({ initialEntries: ['/connect'] }),
+    });
+    await router.load();
+    const renderCapsule = (mode: 'session' | 'draft') =>
+      renderToStaticMarkup(
+        React.createElement(RouterContextProvider, {
+          router,
+          children: React.createElement(ProjectMountCapsule, { mode }),
+        }),
+      );
+
+    // 1. 草稿 0 挂载态显示「挂载项目」
+    useProjectStore.setState({ registeredRepos: sampleRepos, draftRepoIds: [] });
+    const emptyDraftHtml = renderCapsule('draft');
+    expect(emptyDraftHtml).toContain('挂载项目');
+    expect(emptyDraftHtml).toContain('project-mount-capsule');
+
+    // 2. 会话多挂载态展示主仓、Worktree 分支与 +1 后缀
+    const baseView = useSessionStore.getState().view;
+    useSessionStore.setState({
+      activeSessionId: 's-multi',
+      view: {
+        ...baseView,
+        session: {
+          sessionId: 's-multi',
+          title: '跨仓协作',
+          workspaceRoot: '/Users/demo/Projects/VerdorDaemon',
+          effectiveCwd: '/Users/demo/.verdor/daemon/p/a1b2c3d4e5f60708',
+          worktreePath: '',
+          worktreeBranch: '',
+          harnessKind: 'HARNESS_KIND_BAMBOO',
+          harnessCapabilities: null,
+          externalSessionId: '',
+          instructionMeta: null,
+          latestSeq: '1',
+          activeTurnId: '',
+          turnStatus: 'TURN_STATUS_COMPLETED',
+          createdUnixMs: '1000',
+          updatedUnixMs: '1000',
+          modelProvider: '',
+          modelId: '',
+          undoCount: 0,
+          projectId: 'proj-multi',
+          projectHash: 'a1b2c3d4e5f60708',
+          mountedRepos: sampleMounts,
+        },
+      },
+    });
+    const multiHtml = renderCapsule('session');
+    expect(multiHtml).toContain('VerdorDaemon');
+    expect(multiHtml).toContain('feat/virtual-ws');
+    expect(multiHtml).toContain('+1');
+
+    // 3. 悬空挂载态呈现琥珀告警样式
+    useProjectStore.setState({
+      projectsById: {
+        'proj-multi': {
+          projectId: 'proj-multi',
+          projectHash: 'a1b2c3d4e5f60708',
+          displayName: '多仓',
+          layoutMode: 'multi',
+          projectionDir: '/Users/demo/.verdor/daemon/p/a1b2c3d4e5f60708',
+          mounts: [{ ...sampleMounts[0], status: 'missing' }],
+          createdUnixMs: '1000',
+          updatedUnixMs: '1000',
+        },
+      },
+    });
+    const missingHtml = renderCapsule('session');
+    expect(missingHtml).toContain('text-amber');
+  });
+});

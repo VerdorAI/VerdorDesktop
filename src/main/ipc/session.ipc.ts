@@ -25,8 +25,8 @@ export function registerSessionIpc(manager: ConnectionManager): string[] {
   ipcMain.handle(IPC_INVOKE.sessionCreate, (_evt, req: CreateSessionInput) =>
     bridge.createSession(req),
   );
-  ipcMain.handle(IPC_INVOKE.sessionList, (_evt, workspaceRoot?: string) =>
-    bridge.listSessions(workspaceRoot ?? ''),
+  ipcMain.handle(IPC_INVOKE.sessionList, (_evt, workspaceRoot?: string, projectId?: string) =>
+    bridge.listSessions(workspaceRoot ?? '', undefined, projectId ?? ''),
   );
   ipcMain.handle(
     IPC_INVOKE.sessionGetSnapshot,

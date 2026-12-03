@@ -12,6 +12,8 @@ export interface CreateSessionRequest {
   'modelProvider'?: (string);
   'modelId'?: (string);
   'harnessOptions'?: ({[key: string]: string});
+  'projectId'?: (string);
+  'repoIds'?: (string)[];
 }
 
 export interface CreateSessionRequest__Output {
@@ -23,4 +25,6 @@ export interface CreateSessionRequest__Output {
   'modelProvider': (string);
   'modelId': (string);
   'harnessOptions': ({[key: string]: string});
+  'projectId': (string);
+  'repoIds': (string)[];
 }

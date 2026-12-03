@@ -5,6 +5,7 @@
 import * as React from 'react';
 import { useLocation } from '@tanstack/react-router';
 import { FolderOpen, PanelLeftOpen, PanelRightClose, PanelRightOpen } from 'lucide-react';
+import { ProjectMountCapsule } from '@/features/project-library';
 import { extractProjectName } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities } from '@/platform/runtime';
@@ -116,7 +117,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
       )}
     >
       <div
-        className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden"
+        className="flex min-w-0 flex-1 items-center gap-2 overflow-visible"
         style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
       >
         {showExpandButton ? (
@@ -131,7 +132,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
           </button>
         ) : null}
 
-        <div className="flex min-w-0 items-center gap-1.5 overflow-hidden">
+        <div className="flex min-w-0 items-center gap-2 overflow-visible">
           {isSettingsRoute ? (
             <span className="truncate text-[14px] font-medium text-foreground">偏好设置</span>
           ) : isWorkspaceRoute ? (
@@ -140,23 +141,21 @@ export const TitleBar: React.FC<TitleBarProps> = ({
             <span className="truncate text-[14px] font-medium text-foreground">节点与连接</span>
           ) : isSessionRoute ? (
             <>
-              <span className="shrink-0 font-mono text-[12.5px] text-muted-foreground">
-                {projectLabel}
-              </span>
-              <span className="shrink-0 text-muted-foreground/50">/</span>
               <span className="truncate text-[14px] font-medium text-foreground">
                 {sessionLabel}
               </span>
+              {session?.projectId ? (
+                <ProjectMountCapsule mode="session" />
+              ) : (
+                <span className="shrink-0 font-mono text-[12px] text-muted-foreground">
+                  {projectLabel}
+                </span>
+              )}
             </>
           ) : (
             <>
-              <span className="shrink-0 font-mono text-[12.5px] text-muted-foreground">
-                {projectLabel}
-              </span>
-              <span className="shrink-0 text-muted-foreground/50">/</span>
-              <span className="truncate text-[14px] font-medium text-muted-foreground">
-                新对话
-              </span>
+              <span className="truncate text-[14px] font-medium text-foreground">新对话</span>
+              <ProjectMountCapsule mode="draft" />
             </>
           )}
         </div>

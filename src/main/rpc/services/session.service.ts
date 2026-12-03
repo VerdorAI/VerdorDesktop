@@ -46,13 +46,15 @@ export class SessionRpcService {
     return new Promise((resolve, reject) => {
       conn.session.createSession(
         {
-          workspaceRoot: req.workspaceRoot,
+          workspaceRoot: req.workspaceRoot ?? '',
           harnessKind: req.harnessKind,
           title: req.title ?? '',
           worktreeMode: req.worktreeMode ?? 'WORKTREE_MODE_NONE',
           worktreeBranch: req.worktreeBranch ?? '',
           modelProvider: req.modelProvider ?? '',
           modelId: req.modelId ?? '',
+          projectId: req.projectId ?? '',
+          repoIds: req.repoIds ? [...req.repoIds] : [],
         },
         conn.buildMetadata(),
         conn.buildCallOptions(),
@@ -82,11 +84,15 @@ export class SessionRpcService {
    * @returns 会话摘要数组；缺省时回退为空数组 `[]`
    * @throws Error 未连接节点同步抛错；gRPC 失败时异步拒绝
    */
-  public listSessions(workspaceRoot = '', nodeId?: string): Promise<SessionSummary__Output[]> {
+  public listSessions(
+    workspaceRoot = '',
+    nodeId?: string,
+    projectId = '',
+  ): Promise<SessionSummary__Output[]> {
     const conn = this.pool.require('SessionService', nodeId);
     return new Promise((resolve, reject) => {
       conn.session.listSessions(
-        { workspaceRoot, limit: 200, offset: 0 },
+        { workspaceRoot, projectId, limit: 200, offset: 0 },
         conn.buildMetadata(),
         conn.buildCallOptions(),
         (err, res) => {

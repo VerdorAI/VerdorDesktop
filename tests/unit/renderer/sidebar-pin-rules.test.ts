@@ -3,7 +3,11 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { SessionSummary__Output } from '@shared/types/index';
 import {
+  buildSidebarStatusSections,
+  deriveSidebarStatusGroup,
   filterProjectGroups,
+  formatSessionMountBadge,
+  matchesRepoFilter,
   resolveSessionDisplayTitle,
   sortSessionsWithPins,
 } from '@/features/sidebar';
@@ -32,6 +36,9 @@ function makeSession(
     modelProvider: overrides.modelProvider ?? '',
     modelId: overrides.modelId ?? '',
     undoCount: overrides.undoCount ?? 0,
+    projectId: overrides.projectId ?? '',
+    projectHash: overrides.projectHash ?? '',
+    mountedRepos: overrides.mountedRepos ?? [],
   };
 }
 
@@ -229,5 +236,130 @@ describe('Sidebar conversation pinning, filtering, indicator priority, and sourc
     const pinSlotIndex = source.indexOf('data-slot="session-pin-indicator"');
     expect(dotIndex).toBeGreaterThan(-1);
     expect(pinSlotIndex).toBeGreaterThan(dotIndex);
+  });
+
+  it('groups sessions into three status views (等待查阅 / 进行中 / 等待中), hides empty groups, preserves idle Pin order, and filters by registered repo', () => {
+    const mountDaemon = {
+      mountId: 'm1',
+      repoId: 'repo-daemon',
+      mountAlias: 'VerdorDaemon',
+      originRootPath: '/work/VerdorDaemon',
+      activeTargetPath: '/work/VerdorDaemon',
+      activeWorktreeBranch: 'main',
+      status: 'active',
+      isWorktree: false,
+      sortOrder: 0,
+    };
+    const mountDesktop = {
+      mountId: 'm2',
+      repoId: 'repo-desktop',
+      mountAlias: 'VerdorDesktop',
+      originRootPath: '/work/VerdorDesktop',
+      activeTargetPath: '/work/VerdorDesktop',
+      activeWorktreeBranch: 'main',
+      status: 'active',
+      isWorktree: false,
+      sortOrder: 1,
+    };
+
+    const sApproval = makeSession({
+      sessionId: 's-approval',
+      title: '申请挂载审批',
+      projectId: 'p1',
+      mountedRepos: [],
+      updatedUnixMs: '1000',
+    });
+    const sUnread = makeSession({
+      sessionId: 's-unread',
+      title: '已完成未读',
+      projectId: 'p2',
+      mountedRepos: [mountDaemon],
+      latestSeq: '12',
+      updatedUnixMs: '2000',
+    });
+    const sRunning = makeSession({
+      sessionId: 's-running',
+      title: '流式执行中',
+      projectId: 'p3',
+      mountedRepos: [mountDaemon, mountDesktop],
+      turnStatus: 'TURN_STATUS_RUNNING',
+      updatedUnixMs: '3000',
+    });
+    const sIdleOldPinned = makeSession({
+      sessionId: 's-idle-pin',
+      title: '置顶常规对话',
+      projectId: 'p4',
+      mountedRepos: [mountDesktop],
+      latestSeq: '5',
+      updatedUnixMs: '500',
+    });
+    const sIdleNew = makeSession({
+      sessionId: 's-idle-new',
+      title: '最新常规对话',
+      projectId: 'p5',
+      mountedRepos: [],
+      latestSeq: '5',
+      updatedUnixMs: '9000',
+    });
+
+    expect(deriveSidebarStatusGroup('approval_needed')).toBe('needs_review');
+    expect(deriveSidebarStatusGroup('unread')).toBe('needs_review');
+    expect(deriveSidebarStatusGroup('running')).toBe('running');
+    expect(deriveSidebarStatusGroup('idle')).toBe('idle');
+
+    // 微标规则：0 不显、1 显名、N 显 <主仓> +(N-1)
+    expect(formatSessionMountBadge(sApproval)).toBeNull();
+    expect(formatSessionMountBadge(sUnread)?.label).toBe('VerdorDaemon');
+    expect(formatSessionMountBadge(sRunning)?.label).toBe('VerdorDaemon +1');
+
+    const sections = buildSidebarStatusSections({
+      sessions: [sUnread, sIdleNew, sRunning, sIdleOldPinned, sApproval],
+      activeSessionId: 's-idle-new',
+      pendingApprovalBySession: { 's-approval': 1 },
+      sessionReadSeq: { 's-unread': 3, 's-idle-pin': 5, 's-idle-new': 5 },
+      pinnedSessionIds: ['s-idle-pin'],
+    });
+
+    expect(sections.map((sec) => sec.id)).toEqual(['needs_review', 'running', 'idle']);
+    expect(sections[0].label).toBe('等待查阅');
+    expect(sections[0].items.map((i) => i.session.sessionId)).toEqual(['s-approval', 's-unread']);
+    expect(sections[1].label).toBe('进行中');
+    expect(sections[1].items.map((i) => i.session.sessionId)).toEqual(['s-running']);
+    expect(sections[2].label).toBe('等待中');
+    // 等待中内：置顶对话排在顶部
+    expect(sections[2].items.map((i) => i.session.sessionId)).toEqual(['s-idle-pin', 's-idle-new']);
+
+    // 空态分组自动隐藏（无待审批与运行中时仅保留 idle）
+    const idleOnly = buildSidebarStatusSections({
+      sessions: [sIdleNew, sIdleOldPinned],
+      activeSessionId: 's-idle-new',
+      sessionReadSeq: { 's-idle-pin': 5, 's-idle-new': 5 },
+    });
+    expect(idleOnly.map((sec) => sec.id)).toEqual(['idle']);
+
+    // 项目筛选芯片过滤
+    const filterRepo = {
+      repoId: 'repo-desktop',
+      displayName: 'VerdorDesktop',
+      originRootPath: '/work/VerdorDesktop',
+      description: '',
+      tags: [],
+      createdUnixMs: '1000',
+      updatedUnixMs: '1000',
+    };
+    expect(matchesRepoFilter(sRunning, filterRepo)).toBe(true);
+    expect(matchesRepoFilter(sIdleOldPinned, filterRepo)).toBe(true);
+    expect(matchesRepoFilter(sUnread, filterRepo)).toBe(false);
+
+    const filteredSections = buildSidebarStatusSections({
+      sessions: [sUnread, sIdleNew, sRunning, sIdleOldPinned, sApproval],
+      activeSessionId: null,
+      sessionReadSeq: { 's-idle-pin': 5 },
+      filterRepo,
+    });
+    expect(filteredSections.flatMap((s) => s.items.map((i) => i.session.sessionId))).toEqual([
+      's-running',
+      's-idle-pin',
+    ]);
   });
 });

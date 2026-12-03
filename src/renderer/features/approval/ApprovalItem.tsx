@@ -1,12 +1,22 @@
 import * as React from 'react';
-import { AlertCircle, Check, ShieldAlert, X } from 'lucide-react';
+import {
+  AlertCircle,
+  Check,
+  FolderMinus,
+  FolderPlus,
+  GitBranch,
+  ShieldAlert,
+  X,
+} from 'lucide-react';
 import type { ApprovalDecisionKind, PendingApproval__Output } from '@shared/types/index';
 import { AsyncActionButton } from '@/components/common/AsyncActionButton';
 import { ShortcutBadge } from '@/components/common/ShortcutBadge';
 import type { ApprovalResolvedBannerItem } from '@/entities/timeline/index';
 import { cn } from '@/lib/utils';
+import { resolveSessionMounts, useProjectStore } from '@/stores/project.store';
+import { useSessionStore } from '@/stores/session.store';
 import { ApprovalResolvedBanner } from './ApprovalResolvedBanner';
-import { extractApprovalPreview } from './approvalPreview';
+import { extractApprovalPreview, parseProjectMountApproval } from './approvalPreview';
 
 // ==============================
 // 内部状态类型与子组件契约
@@ -73,7 +83,23 @@ export function ApprovalItem({
   const [submittingDecision, setSubmittingDecision] = React.useState<ApprovalDecisionKind | null>(
     null,
   );
+  const registeredRepos = useProjectStore((s) => s.registeredRepos);
+  const projectsById = useProjectStore((s) => s.projectsById);
+  const currentSession = useSessionStore((s) => s.view.session);
+  const currentMounts = React.useMemo(
+    () => resolveSessionMounts(currentSession, projectsById),
+    [currentSession, projectsById],
+  );
+  const mountApproval = React.useMemo(
+    () => parseProjectMountApproval(approval, registeredRepos, currentMounts),
+    [approval, currentMounts, registeredRepos],
+  );
   const preview = React.useMemo(() => extractApprovalPreview(approval), [approval]);
+  const prettyInputToDisplay = mountApproval
+    ? mountApproval.sanitizedPrettyInput
+    : preview.prettyInput;
+  const headerTitle = mountApproval ? mountApproval.actionTitle : '等待审批';
+  const headerTarget = mountApproval ? mountApproval.repoDisplayName : preview.commandOrTarget;
 
   const handleAction = React.useCallback(
     async (decision: ApprovalDecisionKind) => {
@@ -106,7 +132,7 @@ export function ApprovalItem({
     return (
       <ApprovalResolvedBanner
         item={resolvedItem}
-        targetLabel={preview.commandOrTarget}
+        targetLabel={headerTarget}
         variant={variant === 'timeline' ? 'timeline' : 'banner'}
         showConnector={showConnector}
       />
@@ -118,6 +144,7 @@ export function ApprovalItem({
   const actionPanel = (
     <div
       data-slot="approval-panel"
+      data-approval-kind={mountApproval ? 'project_mount' : 'tool'}
       className={cn(
         'mt-2.5 rounded-xl border border-border bg-card p-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.03)]',
         'transition-[opacity,transform] duration-150 ease-[cubic-bezier(0.2,0,0,1)]',
@@ -125,10 +152,44 @@ export function ApprovalItem({
       )}
     >
       <div className="flex items-start justify-between gap-2">
-        <p className="text-[13px] leading-relaxed text-muted-foreground">
-          {approval.reason || `允许工具 ${approval.toolName} 执行此操作？（跨端 First-Decision-Wins 仲裁）`}
-        </p>
-        {preview.prettyInput ? (
+        <div className="min-w-0 flex-1 space-y-1.5">
+          {mountApproval ? (
+            <>
+              <div className="flex flex-wrap items-center gap-1.5 text-[13px] font-medium text-foreground">
+                {mountApproval.action === 'switch_worktree' ? (
+                  <GitBranch className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
+                ) : mountApproval.action === 'detach' ? (
+                  <FolderMinus className="size-3.5 shrink-0 text-amber" strokeWidth={1.75} />
+                ) : (
+                  <FolderPlus className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
+                )}
+                <span>{mountApproval.repoDisplayName}</span>
+                {mountApproval.worktreeDetail ? (
+                  <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] font-normal text-muted-foreground">
+                    {mountApproval.worktreeDetail}
+                  </span>
+                ) : null}
+              </div>
+              {mountApproval.originRootPath ? (
+                <div
+                  data-slot="approval-origin-path"
+                  className="truncate font-mono text-[12px] text-muted-foreground"
+                  title={mountApproval.originRootPath}
+                >
+                  {mountApproval.originRootPath}
+                </div>
+              ) : null}
+              <p className="text-[13px] leading-relaxed text-muted-foreground">
+                {mountApproval.reason || 'AI 申请调整当前对话的项目挂载配置，确认后将在虚拟项目空间生效。'}
+              </p>
+            </>
+          ) : (
+            <p className="text-[13px] leading-relaxed text-muted-foreground">
+              {approval.reason || `允许工具 ${approval.toolName} 执行此操作？（跨端 First-Decision-Wins 仲裁）`}
+            </p>
+          )}
+        </div>
+        {prettyInputToDisplay ? (
           <button
             type="button"
             onClick={() => setShowRawInput((prev) => !prev)}
@@ -139,9 +200,9 @@ export function ApprovalItem({
         ) : null}
       </div>
 
-      {showRawInput && preview.prettyInput ? (
+      {showRawInput && prettyInputToDisplay ? (
         <pre className="mt-2 max-h-40 overflow-auto rounded-lg bg-muted/60 px-3 py-2 font-mono text-[11.5px] leading-[1.55] text-foreground">
-          {preview.prettyInput}
+          {prettyInputToDisplay}
         </pre>
       ) : null}
 
@@ -161,7 +222,7 @@ export function ApprovalItem({
           className="h-8 px-3.5 text-[13px]"
         >
           <Check className="size-3.5" strokeWidth={1.75} />
-          <span>允许执行</span>
+          <span>{mountApproval ? '允许挂载变更' : '允许执行'}</span>
           {isPrimaryShortcutTarget ? (
             <ShortcutBadge
               keys="Mod+Enter"
@@ -183,16 +244,18 @@ export function ApprovalItem({
           {isPrimaryShortcutTarget ? <ShortcutBadge keys="Esc" className="ml-0.5" /> : null}
         </AsyncActionButton>
 
-        <AsyncActionButton
-          size="sm"
-          variant="ghost"
-          loading={submittingDecision === 'APPROVAL_DECISION_KIND_ALLOW_ALWAYS'}
-          disabled={Boolean(submittingDecision) || isCollapsing}
-          onClick={() => handleAction('APPROVAL_DECISION_KIND_ALLOW_ALWAYS')}
-          className="ml-auto h-8 px-2.5 text-[12.5px] text-muted-foreground"
-        >
-          本会话始终允许
-        </AsyncActionButton>
+        {!mountApproval ? (
+          <AsyncActionButton
+            size="sm"
+            variant="ghost"
+            loading={submittingDecision === 'APPROVAL_DECISION_KIND_ALLOW_ALWAYS'}
+            disabled={Boolean(submittingDecision) || isCollapsing}
+            onClick={() => handleAction('APPROVAL_DECISION_KIND_ALLOW_ALWAYS')}
+            className="ml-auto h-8 px-2.5 text-[12.5px] text-muted-foreground"
+          >
+            本会话始终允许
+          </AsyncActionButton>
+        ) : null}
       </div>
     </div>
   );
@@ -208,9 +271,9 @@ export function ApprovalItem({
           <span className="flex size-5 shrink-0 items-center justify-center text-amber" aria-hidden="true">
             <ShieldAlert className="size-3.5" strokeWidth={1.75} />
           </span>
-          <span className="shrink-0 font-medium text-foreground">等待审批</span>
+          <span className="shrink-0 font-medium text-foreground">{headerTitle}</span>
           <span className="min-w-0 truncate font-mono text-[12.5px] text-muted-foreground">
-            {preview.commandOrTarget}
+            {headerTarget}
           </span>
         </div>
         {actionPanel}
@@ -236,9 +299,9 @@ export function ApprovalItem({
       </div>
       <div className={cn('min-w-0 flex-1', showConnector ? 'pb-3.5' : 'pb-0.5')}>
         <div className="flex items-center gap-2 text-[13.5px]">
-          <span className="shrink-0 font-medium text-foreground">等待审批</span>
+          <span className="shrink-0 font-medium text-foreground">{headerTitle}</span>
           <span className="min-w-0 truncate font-mono text-[12.5px] text-muted-foreground">
-            {preview.commandOrTarget}
+            {headerTarget}
           </span>
         </div>
         {actionPanel}

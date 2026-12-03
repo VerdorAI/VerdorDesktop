@@ -47,6 +47,7 @@ import { registerConfigIpc } from './config.ipc';
 import { registerConnectionIpc } from './connection.ipc';
 import { registerHubIpc } from './hub.ipc';
 import { registerPluginIpc } from './plugin.ipc';
+import { registerProjectIpc } from './project.ipc';
 import { registerSessionIpc } from './session.ipc';
 import { registerWorkspaceIpc } from './workspace.ipc';
 
@@ -112,6 +113,7 @@ export function registerVerdorIpc(
     ...registerConfigIpc(manager),
     ...registerHubIpc(manager),
     ...registerPluginIpc(manager),
+    ...registerProjectIpc(manager),
   ];
 
   let disposed = false;

@@ -15,6 +15,7 @@ import { cn } from '@/lib/utils';
 import { PetWidget } from '@/features/pet';
 import { getPlatformCapabilities } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
+import { useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
 import {
   FLOATING_EDGE_GAP,
@@ -114,9 +115,11 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
   const nodes = useConnectionStore((s) => s.nodes);
   const profiles = useConnectionStore((s) => s.profiles);
 
-  const draftWorkspaceRoot = useSessionStore((s) => s.draftWorkspaceRoot);
-  const activeWorkspaceRoot = useSessionStore((s) => s.view.session?.workspaceRoot);
   const openNewSessionDraft = useSessionStore((s) => s.openNewSessionDraft);
+  const registeredRepos = useProjectStore((s) => s.registeredRepos);
+  const selectedFilterRepoId = useProjectStore((s) => s.selectedFilterRepoId);
+  const setSelectedFilterRepoId = useProjectStore((s) => s.setSelectedFilterRepoId);
+  const setDraftRepoIds = useProjectStore((s) => s.setDraftRepoIds);
 
   const [treeOverlayLocked, setTreeOverlayLocked] = React.useState(false);
   const [nodeSwitcherLocked, setNodeSwitcherLocked] = React.useState(false);
@@ -168,8 +171,8 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
   }, [connection.handshake?.ephemeral, connection.status]);
 
   const handleOpenNewChat = React.useCallback(() => {
-    const targetRoot = activeWorkspaceRoot || draftWorkspaceRoot || '';
-    openNewSessionDraft(targetRoot);
+    openNewSessionDraft('');
+    setDraftRepoIds([]);
     if (activeNodeId) {
       void navigate({
         to: '/nodes/$nodeId',
@@ -179,14 +182,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
       void navigate({ to: '/connect' });
     }
     onNavigateDone?.();
-  }, [
-    activeNodeId,
-    activeWorkspaceRoot,
-    draftWorkspaceRoot,
-    navigate,
-    onNavigateDone,
-    openNewSessionDraft,
-  ]);
+  }, [activeNodeId, navigate, onNavigateDone, openNewSessionDraft, setDraftRepoIds]);
 
   const handleOpenNodes = React.useCallback(() => {
     void navigate({ to: '/connect' });
@@ -316,8 +312,8 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
         </div>
       </div>
 
-      {/* 2. 固定搜索框（strict shrink-0） */}
-      <div data-slot="sidebar-search" className="shrink-0 px-2.5 pb-2">
+      {/* 2. 固定搜索框与项目库轻量筛选芯片（strict shrink-0） */}
+      <div data-slot="sidebar-search" className="shrink-0 space-y-1.5 px-2.5 pb-2">
         <div className="relative flex items-center">
           <Search
             className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground"
@@ -333,8 +329,8 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
                 setSidebarQuery('');
               }
             }}
-            placeholder="搜索项目或对话…"
-            aria-label="搜索项目或对话"
+            placeholder="搜索对话或已挂载项目…"
+            aria-label="搜索对话或已挂载项目"
             className="h-8 w-full rounded-lg border border-sidebar-border bg-background pl-8 pr-12 text-[12.5px] text-foreground placeholder:text-muted-foreground tx-fast focus:border-primary focus-visible:outline-none"
           />
           <button
@@ -347,6 +343,50 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
             ⌘K
           </button>
         </div>
+
+        {registeredRepos.length > 0 ? (
+          <div
+            data-slot="sidebar-repo-filter"
+            role="group"
+            aria-label="按已登记项目库筛选"
+            className="flex items-center gap-1 overflow-x-auto no-scrollbar py-0.5"
+          >
+            <button
+              type="button"
+              aria-pressed={selectedFilterRepoId === null}
+              onClick={() => setSelectedFilterRepoId(null)}
+              className={cn(
+                'shrink-0 rounded-full px-2 py-0.5 text-[11px] tx-fast cursor-pointer',
+                selectedFilterRepoId === null
+                  ? 'bg-primary/15 font-medium text-primary'
+                  : 'bg-background/70 text-muted-foreground hover:bg-sidebar-accent hover:text-foreground',
+              )}
+            >
+              全部
+            </button>
+            {registeredRepos.map((repo) => {
+              const active = selectedFilterRepoId === repo.repoId;
+              return (
+                <button
+                  key={repo.repoId}
+                  type="button"
+                  data-filter-repo-id={repo.repoId}
+                  aria-pressed={active}
+                  title={repo.originRootPath}
+                  onClick={() => setSelectedFilterRepoId(active ? null : repo.repoId)}
+                  className={cn(
+                    'max-w-[120px] shrink-0 truncate rounded-full px-2 py-0.5 font-mono text-[11px] tx-fast cursor-pointer',
+                    active
+                      ? 'bg-primary/15 font-medium text-primary'
+                      : 'bg-background/70 text-muted-foreground hover:bg-sidebar-accent hover:text-foreground',
+                  )}
+                >
+                  {repo.displayName}
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
       </div>
 
       {/* 3. 固定主功能快捷带（strict shrink-0，仅保留「新对话」与「节点与连接」） */}

@@ -8,13 +8,18 @@
  */
 
 import type {
+  AttachProjectMountInput,
+  AttachProjectMountResult,
   BackgroundTaskSummary__Output,
   CommitWorkspaceChangesInput,
   CommitWorkspaceChangesResponse__Output,
   ControlBackgroundResponse__Output,
+  CreateProjectInput,
   CreateSessionInput,
   CreateWorktreeInput,
+  DeleteProjectInput,
   DeleteSessionResponse__Output,
+  DetachProjectMountInput,
   DiscardWorkspaceFilesInput,
   DiscardWorkspaceFilesResponse__Output,
   GetConfigSummaryResponse__Output,
@@ -27,9 +32,15 @@ import type {
   HarnessInfo__Output,
   ListDirectoryInput,
   ListDirectoryResponse__Output,
+  ListProjectsInput,
+  ListProjectsResult,
   MentionCandidate__Output,
+  ProjectMount__Output,
+  ProjectSummary__Output,
   ReadWorkspaceFileInput,
   ReadWorkspaceFileResult,
+  RegisteredRepo__Output,
+  RegisterRepoInput,
   RemoveWorktreeInput,
   SendSessionCommandInput,
   SendSessionCommandResponse__Output,
@@ -38,7 +49,12 @@ import type {
   SlashCommandInfo__Output,
   StageWorkspaceFilesInput,
   StageWorkspaceFilesResponse__Output,
+  SwitchMountWorktreeInput,
+  SwitchMountWorktreeResult,
   TaskScope,
+  TranslatedPathEntry__Output,
+  TranslateProjectPathsInput,
+  UpdateRegisteredRepoInput,
   WatchWorkspaceDirsInput,
   WatchWorkspaceDirsResponse__Output,
   WorktreeInfo__Output,
@@ -79,11 +95,15 @@ export async function createSessionViaConnect(
 export async function listSessionsViaConnect(
   endpoint: ConnectEndpointConfig,
   workspaceRoot = '',
+  projectId = '',
 ): Promise<SessionSummary__Output[]> {
   const res = await invokeConnectUnary<
-    { workspaceRoot: string },
+    { workspaceRoot: string; projectId?: string },
     { sessions?: SessionSummary__Output[] }
-  >(endpoint, 'verdor.core.v1.SessionService', 'ListSessions', { workspaceRoot });
+  >(endpoint, 'verdor.core.v1.SessionService', 'ListSessions', {
+    workspaceRoot,
+    ...(projectId ? { projectId } : {}),
+  });
   return res.sessions ?? [];
 }
 
@@ -447,4 +467,186 @@ export async function getDiagnosticsViaConnect(
   endpoint: ConnectEndpointConfig,
 ): Promise<GetDiagnosticsResponse__Output> {
   return invokeConnectUnary(endpoint, 'verdor.core.v1.ConfigService', 'GetDiagnostics', {});
+}
+
+// ==============================
+// ProjectService 一元 RPC（@internal）
+// ==============================
+
+/** 向远端节点项目库登记合法本地仓库目录。 @internal */
+export async function registerRepoViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: RegisterRepoInput,
+): Promise<RegisteredRepo__Output> {
+  const res = await invokeConnectUnary<RegisterRepoInput, { repo?: RegisteredRepo__Output }>(
+    endpoint,
+    'verdor.core.v1.ProjectService',
+    'RegisterRepo',
+    req,
+  );
+  if (!res.repo) throw new Error('RegisterRepo 返回空仓库信息');
+  return res.repo;
+}
+
+/** 列举远端节点已登记项目库条目。 @internal */
+export async function listRegisteredReposViaConnect(
+  endpoint: ConnectEndpointConfig,
+  query = '',
+): Promise<RegisteredRepo__Output[]> {
+  const res = await invokeConnectUnary<
+    { query: string },
+    { repos?: RegisteredRepo__Output[] }
+  >(endpoint, 'verdor.core.v1.ProjectService', 'ListRegisteredRepos', { query });
+  return res.repos ?? [];
+}
+
+/** 更新远端节点已登记项目库元信息或重定位物理目录。 @internal */
+export async function updateRegisteredRepoViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: UpdateRegisteredRepoInput,
+): Promise<RegisteredRepo__Output> {
+  const res = await invokeConnectUnary<
+    UpdateRegisteredRepoInput,
+    { repo?: RegisteredRepo__Output }
+  >(endpoint, 'verdor.core.v1.ProjectService', 'UpdateRegisteredRepo', req);
+  if (!res.repo) throw new Error('UpdateRegisteredRepo 返回空仓库信息');
+  return res.repo;
+}
+
+/** 从远端节点项目库移除登记条目。 @internal */
+export async function unregisterRepoViaConnect(
+  endpoint: ConnectEndpointConfig,
+  repoId: string,
+): Promise<boolean> {
+  const res = await invokeConnectUnary<{ repoId: string }, { removed?: boolean }>(
+    endpoint,
+    'verdor.core.v1.ProjectService',
+    'UnregisterRepo',
+    { repoId },
+  );
+  return Boolean(res.removed);
+}
+
+/** 在远端节点创建虚拟项目空间（支持 0 挂载）。 @internal */
+export async function createProjectViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: CreateProjectInput = {},
+): Promise<ProjectSummary__Output> {
+  const res = await invokeConnectUnary<CreateProjectInput, { project?: ProjectSummary__Output }>(
+    endpoint,
+    'verdor.core.v1.ProjectService',
+    'CreateProject',
+    req,
+  );
+  if (!res.project) throw new Error('CreateProject 返回空项目信息');
+  return normalizeConnectProjectSummary(res.project);
+}
+
+/** 分页列举远端节点虚拟项目摘要列表。 @internal */
+export async function listProjectsViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: ListProjectsInput = {},
+): Promise<ListProjectsResult> {
+  const res = await invokeConnectUnary<
+    ListProjectsInput,
+    { projects?: ProjectSummary__Output[]; total?: number }
+  >(endpoint, 'verdor.core.v1.ProjectService', 'ListProjects', req);
+  return {
+    projects: (res.projects ?? []).map(normalizeConnectProjectSummary),
+    total: res.total ?? 0,
+  };
+}
+
+/** 获取远端节点指定虚拟项目的完整元数据与挂载列表。 @internal */
+export async function getProjectViaConnect(
+  endpoint: ConnectEndpointConfig,
+  projectId: string,
+): Promise<ProjectSummary__Output> {
+  const res = await invokeConnectUnary<{ projectId: string }, { project?: ProjectSummary__Output }>(
+    endpoint,
+    'verdor.core.v1.ProjectService',
+    'GetProject',
+    { projectId },
+  );
+  if (!res.project) throw new Error(`GetProject 返回空项目信息 (${projectId})`);
+  return normalizeConnectProjectSummary(res.project);
+}
+
+/** 归档或删除远端节点指定虚拟项目。 @internal */
+export async function deleteProjectViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: DeleteProjectInput,
+): Promise<boolean> {
+  const res = await invokeConnectUnary<DeleteProjectInput, { deleted?: boolean }>(
+    endpoint,
+    'verdor.core.v1.ProjectService',
+    'DeleteProject',
+    req,
+  );
+  return Boolean(res.deleted);
+}
+
+/** 归一化 Connect-Web ProtoJSON 响应中的 ProjectSummary，补齐可能被省略的空 mounts 数组。 */
+function normalizeConnectProjectSummary(project: ProjectSummary__Output): ProjectSummary__Output {
+  return {
+    ...project,
+    mounts: Array.isArray(project.mounts) ? project.mounts : [],
+  };
+}
+
+/** 向远端节点虚拟项目动态挂载项目库仓库。 @internal */
+export async function attachProjectMountViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: AttachProjectMountInput,
+): Promise<AttachProjectMountResult> {
+  const res = await invokeConnectUnary<
+    AttachProjectMountInput,
+    { project?: ProjectSummary__Output; mount?: ProjectMount__Output }
+  >(endpoint, 'verdor.core.v1.ProjectService', 'AttachProjectMount', req);
+  if (!res.project) throw new Error('AttachProjectMount 返回空项目信息');
+  return {
+    project: normalizeConnectProjectSummary(res.project),
+    mount: res.mount,
+  };
+}
+
+/** 从远端节点虚拟项目安全卸载指定挂载点。 @internal */
+export async function detachProjectMountViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: DetachProjectMountInput,
+): Promise<ProjectSummary__Output> {
+  const res = await invokeConnectUnary<
+    DetachProjectMountInput,
+    { project?: ProjectSummary__Output }
+  >(endpoint, 'verdor.core.v1.ProjectService', 'DetachProjectMount', req);
+  if (!res.project) throw new Error('DetachProjectMount 返回空项目信息');
+  return normalizeConnectProjectSummary(res.project);
+}
+
+/** 原子热切远端节点挂载仓库的 Git Worktree 或回切主仓。 @internal */
+export async function switchMountWorktreeViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: SwitchMountWorktreeInput,
+): Promise<SwitchMountWorktreeResult> {
+  const res = await invokeConnectUnary<
+    SwitchMountWorktreeInput,
+    { project?: ProjectSummary__Output; mount?: ProjectMount__Output }
+  >(endpoint, 'verdor.core.v1.ProjectService', 'SwitchMountWorktree', req);
+  if (!res.project) throw new Error('SwitchMountWorktree 返回空项目信息');
+  return {
+    project: normalizeConnectProjectSummary(res.project),
+    mount: res.mount,
+  };
+}
+
+/** 批量执行远端节点虚拟路径与真实物理路径的双向转义。 @internal */
+export async function translateProjectPathsViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: TranslateProjectPathsInput,
+): Promise<TranslatedPathEntry__Output[]> {
+  const res = await invokeConnectUnary<
+    TranslateProjectPathsInput,
+    { entries?: TranslatedPathEntry__Output[] }
+  >(endpoint, 'verdor.core.v1.ProjectService', 'TranslateProjectPaths', req);
+  return res.entries ?? [];
 }

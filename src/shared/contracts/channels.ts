@@ -145,6 +145,31 @@ export const IPC_INVOKE = {
   pluginInvokeAction: 'verdor:plugin:invoke-action',
   /** PluginService：聚合所有提供 `board.status@v1` 能力的插件看板状态项。 */
   pluginListBoardStatus: 'verdor:plugin:list-board-status',
+
+  /** ProjectService：向「设置 → 项目库」登记合法本地仓库目录。 */
+  projectRegisterRepo: 'verdor:project:register-repo',
+  /** ProjectService：列举已登记项目库条目。 */
+  projectListRegisteredRepos: 'verdor:project:list-registered-repos',
+  /** ProjectService：更新项目库元信息或重定位物理目录。 */
+  projectUpdateRegisteredRepo: 'verdor:project:update-registered-repo',
+  /** ProjectService：从项目库移除登记条目。 */
+  projectUnregisterRepo: 'verdor:project:unregister-repo',
+  /** ProjectService：创建虚拟项目空间（支持 0 挂载）。 */
+  projectCreate: 'verdor:project:create',
+  /** ProjectService：分页列举虚拟项目摘要。 */
+  projectList: 'verdor:project:list',
+  /** ProjectService：获取虚拟项目详情与挂载列表。 */
+  projectGet: 'verdor:project:get',
+  /** ProjectService：归档或删除虚拟项目。 */
+  projectDelete: 'verdor:project:delete',
+  /** ProjectService：向虚拟项目动态挂载项目库仓库。 */
+  projectAttachMount: 'verdor:project:attach-mount',
+  /** ProjectService：从虚拟项目卸载指定挂载点。 */
+  projectDetachMount: 'verdor:project:detach-mount',
+  /** ProjectService：原子热切挂载仓库的 Git Worktree。 */
+  projectSwitchWorktree: 'verdor:project:switch-worktree',
+  /** ProjectService：批量执行虚拟/真实路径双向转义。 */
+  projectTranslatePaths: 'verdor:project:translate-paths',
 } as const;
 
 // ==============================

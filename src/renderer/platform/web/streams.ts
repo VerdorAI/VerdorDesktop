@@ -45,6 +45,7 @@ export class WebStreamHub {
 
   private readonly sessionStreams = new Map<string, AbortController>();
   private readonly backgroundStreams = new Map<string, AbortController>();
+  private noticeStream: AbortController | null = null;
   private readonly frameBatcher: RendererStreamBatcher;
 
   /**
@@ -69,6 +70,35 @@ export class WebStreamHub {
   emitConnectionState(next: ConnectionState): void {
     for (const listener of this.connectionListeners) {
       listener(next);
+    }
+  }
+
+  /** 将守护进程通知帧归一化后分发给全部通知监听器（兼容 camelCase 与 snake_case 载荷）。 */
+  ingestNoticeFrame(raw: NoticeFrame__Output | Record<string, unknown>): void {
+    const normalized = normalizeNoticeFrame(raw);
+    for (const listener of this.noticeListeners) {
+      listener(normalized);
+    }
+  }
+
+  /** 启动或重启全局通知流订阅（`NoticeService/WatchNotices`）。 */
+  startWatchNotices(endpoint: ConnectEndpointConfig, afterNoticeId: string | number = 0): void {
+    this.stopWatchNotices();
+    if (!endpoint.baseUrl) return;
+    const controller = new AbortController();
+    this.noticeStream = controller;
+    void this.consumeNoticeStream(String(afterNoticeId), endpoint, controller.signal).finally(() => {
+      if (this.noticeStream === controller) {
+        this.noticeStream = null;
+      }
+    });
+  }
+
+  /** 幂等停止当前全局通知流订阅。 */
+  stopWatchNotices(): void {
+    if (this.noticeStream) {
+      this.noticeStream.abort();
+      this.noticeStream = null;
     }
   }
 
@@ -152,11 +182,19 @@ export class WebStreamHub {
     };
   }
 
+  /** 当前是否存在已注册的全局通知流监听器。 */
+  hasNoticeListeners(): boolean {
+    return this.noticeListeners.size > 0;
+  }
+
   /** 注册守护进程通知帧监听器并返回幂等注销函数。 */
   onNotice(cb: (frame: NoticeFrame__Output) => void): () => void {
     this.noticeListeners.add(cb);
     return () => {
       this.noticeListeners.delete(cb);
+      if (this.noticeListeners.size === 0) {
+        this.stopWatchNotices();
+      }
     };
   }
 
@@ -186,6 +224,7 @@ export class WebStreamHub {
 
   /** 断开连接时中止全部活动流并冲刷微批队列中剩余帧。 */
   abortAllStreamsAndFlush(): void {
+    this.stopWatchNotices();
     for (const ctrl of this.sessionStreams.values()) {
       ctrl.abort();
     }
@@ -199,6 +238,7 @@ export class WebStreamHub {
 
   /** 销毁批处理器并中止所有后台与会话流订阅（重复调用幂等）。 */
   dispose(): void {
+    this.stopWatchNotices();
     this.frameBatcher.dispose();
     for (const ctrl of this.sessionStreams.values()) {
       ctrl.abort();
@@ -208,6 +248,62 @@ export class WebStreamHub {
     }
     this.sessionStreams.clear();
     this.backgroundStreams.clear();
+  }
+
+  private async consumeNoticeStream(
+    afterNoticeId: string,
+    endpoint: ConnectEndpointConfig,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const fetcher = endpoint.fetchImpl ?? globalThis.fetch;
+    if (!endpoint.baseUrl || typeof fetcher !== 'function') return;
+
+    try {
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        'Connect-Protocol-Version': '1',
+      };
+      if (endpoint.bearerToken) {
+        headers.Authorization = `Bearer ${endpoint.bearerToken}`;
+      }
+
+      const response = await fetcher(
+        `${endpoint.baseUrl}/verdor.core.v1.NoticeService/WatchNotices`,
+        {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ afterNoticeId }),
+          signal,
+        },
+      );
+
+      if (!response.ok || !response.body) return;
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+
+      while (!signal.aborted) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+
+        const lines = buffer.split('\n');
+        buffer = lines.pop() ?? '';
+        for (const rawLine of lines) {
+          const trimmed = rawLine.trim();
+          if (!trimmed) continue;
+          try {
+            const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+            this.ingestNoticeFrame(parsed);
+          } catch {
+            // 跳过半包或 Connect 结尾封装帧
+          }
+        }
+      }
+    } catch {
+      // 主动中止或断流时安全退出
+    }
   }
 
   private async consumeSessionStream(
@@ -267,4 +363,65 @@ export class WebStreamHub {
       // 主动中止或瞬时断流由上层连接/快照重拉生命周期接管处理
     }
   }
+}
+
+// ==============================
+// 内部通知帧归一化辅助
+// ==============================
+
+const NOTICE_PAYLOAD_MAPPINGS: ReadonlyArray<
+  readonly [NonNullable<NoticeFrame__Output['payload']>, string]
+> = [
+  ['heartbeat', 'heartbeat'],
+  ['sessionChanged', 'session_changed'],
+  ['approvalPending', 'approval_pending'],
+  ['approvalResolved', 'approval_resolved'],
+  ['backgroundTask', 'background_task'],
+  ['daemonStatus', 'daemon_status'],
+  ['pluginStateChanged', 'plugin_state_changed'],
+  ['pluginUiEffect', 'plugin_ui_effect'],
+  ['pluginViewPatched', 'plugin_view_patched'],
+  ['workspaceFsChanged', 'workspace_fs_changed'],
+  ['projectTopologyChanged', 'project_topology_changed'],
+];
+
+// 兼容 Connect-Web JSON 返回的 camelCase / snake_case 通知帧并补齐 oneof 判别字段 `payload`。
+function normalizeNoticeFrame(raw: NoticeFrame__Output | Record<string, unknown>): NoticeFrame__Output {
+  const rec = raw as Record<string, unknown>;
+  const normalized: Record<string, unknown> = {
+    ...rec,
+    noticeId: String(rec.noticeId ?? rec.notice_id ?? '0'),
+    timestampUnixMs: String(rec.timestampUnixMs ?? rec.timestamp_unix_ms ?? '0'),
+  };
+
+  let detectedPayload = typeof rec.payload === 'string' ? rec.payload : undefined;
+  for (const [camelKey, snakeKey] of NOTICE_PAYLOAD_MAPPINGS) {
+    const val = rec[camelKey] ?? rec[snakeKey];
+    if (val && typeof val === 'object') {
+      if (camelKey === 'projectTopologyChanged') {
+        const topo = val as Record<string, unknown>;
+        normalized.projectTopologyChanged = {
+          projectId: String(topo.projectId ?? topo.project_id ?? ''),
+          action: String(topo.action ?? ''),
+          mountId: String(topo.mountId ?? topo.mount_id ?? ''),
+          mountAlias: String(topo.mountAlias ?? topo.mount_alias ?? ''),
+          activeTargetPath: String(topo.activeTargetPath ?? topo.active_target_path ?? ''),
+          activeWorktreeBranch: String(
+            topo.activeWorktreeBranch ?? topo.active_worktree_branch ?? '',
+          ),
+          layoutMode: String(topo.layoutMode ?? topo.layout_mode ?? ''),
+        };
+      } else {
+        normalized[camelKey] = val;
+      }
+      if (!detectedPayload) {
+        detectedPayload = camelKey;
+      }
+    }
+  }
+
+  if (detectedPayload) {
+    normalized.payload = detectedPayload;
+  }
+  return normalized as unknown as NoticeFrame__Output;
 }

@@ -8,6 +8,7 @@ import { useBrowserStore } from '@/stores/browser.store';
 import { useConnectionStore } from '@/stores/connection.store';
 import { usePetStore } from '@/stores/pet.store';
 import { usePluginStore } from '@/stores/plugin.store';
+import { useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useTerminalStore } from '@/stores/terminal.store';
 import { useUiStore } from '@/stores/ui.store';
@@ -78,6 +79,7 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
       .hydrateConnectionState()
       .then((state) => {
         if (state.status === 'connected') {
+          void useProjectStore.getState().loadRegisteredRepos();
           void useSessionStore.getState().refreshSessions();
           void useTerminalStore.getState().refreshTasks();
           void usePluginStore
@@ -97,6 +99,7 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
         if (!workspace.workspaceRoot && draftWorkspaceRoot) {
           workspace.setWorkspaceRoot(draftWorkspaceRoot);
         }
+        void useProjectStore.getState().loadRegisteredRepos();
         void useSessionStore.getState().refreshSessions();
         void useTerminalStore.getState().refreshTasks();
         void usePluginStore
@@ -104,6 +107,7 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
           .refreshPlugins(useWorkspaceStore.getState().workspaceRoot);
       } else if (state.status === 'disconnected' && previousStatus !== 'disconnected') {
         useSessionStore.getState().reset();
+        useProjectStore.getState().reset();
         useWorkspaceStore.getState().reset();
         useTerminalStore.getState().reset();
         usePluginStore.getState().reset();
@@ -127,6 +131,7 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
 
     const unsubNotice = client.onNotice((frame) => {
       useSessionStore.getState().handleNotice(frame);
+      useProjectStore.getState().handleNotice(frame);
       usePluginStore.getState().handleNotice(frame);
       if (frame.payload === 'backgroundTask') {
         void useTerminalStore.getState().refreshTasks();
@@ -137,12 +142,22 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
       usePetStore.getState().syncPetMoodFromAppState();
     });
 
-    // 3. 事件驱动（零轮询定时器）同步 6 态桌宠心情状态机。
+    // 3. 事件驱动（零轮询定时器）同步 6 态桌宠心情状态机与活跃会话虚拟项目聚焦。
     const unsubPetFromConn = useConnectionStore.subscribe(() => {
       usePetStore.getState().syncPetMoodFromAppState();
     });
-    const unsubPetFromSession = useSessionStore.subscribe(() => {
+    let lastSyncedSessionKey = '';
+    const unsubPetFromSession = useSessionStore.subscribe((state) => {
       usePetStore.getState().syncPetMoodFromAppState();
+      const session = state.view.session;
+      const key = session ? `${session.sessionId}::${session.projectId || ''}::${session.workspaceRoot || ''}` : '';
+      if (key !== lastSyncedSessionKey) {
+        lastSyncedSessionKey = key;
+        if (session?.projectId && !useProjectStore.getState().projectsById[session.projectId]) {
+          void useProjectStore.getState().loadProject(session.projectId);
+        }
+        useProjectStore.getState().syncActiveSessionFocus();
+      }
     });
 
     // 4. 注册离屏降频节能（visibilitychange + blur/focus）与系统媒体查询变更监听。

@@ -58,6 +58,7 @@ export type {
   NoticeFrame,
   NoticeServiceClient,
   PendingApproval,
+  ProjectServiceClient,
   SendSessionCommandRequest__Output,
   SendSessionCommandResponse,
   SessionServerFrame,

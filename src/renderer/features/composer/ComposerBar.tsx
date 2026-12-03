@@ -8,6 +8,12 @@ import { PromptInput, PromptInputTextarea } from '@/components/ui/prompt-input';
 import { evaluateHarnessCapabilities } from '@/entities/harness/capabilities';
 import { cn } from '@/lib/utils';
 import { useConnectionStore } from '@/stores/connection.store';
+import {
+  resolveActiveMountForSession,
+  resolveSessionFocusWorkspaceRoot,
+  resolveSessionMounts,
+  useProjectStore,
+} from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { ComposerAttachments } from './ComposerAttachments';
@@ -117,14 +123,24 @@ export function ComposerBar({
   const composerQuotes = useWorkspaceStore((s) => s.composerQuotes);
   const removeComposerQuote = useWorkspaceStore((s) => s.removeComposerQuote);
 
+  const projectsById = useProjectStore((s) => s.projectsById);
+  const activeMountIdBySession = useProjectStore((s) => s.activeMountIdBySession);
+
   const effectiveSessionId = propSessionId !== undefined ? propSessionId : storeActiveSessionId;
+  const sessionMounts = React.useMemo(
+    () => resolveSessionMounts(sessionSummary, projectsById),
+    [projectsById, sessionSummary],
+  );
+  const activeSessionMount = React.useMemo(
+    () => resolveActiveMountForSession(sessionSummary, projectsById, activeMountIdBySession),
+    [activeMountIdBySession, projectsById, sessionSummary],
+  );
+  const sessionFocusRoot = sessionSummary
+    ? resolveSessionFocusWorkspaceRoot(sessionSummary, projectsById, activeMountIdBySession)
+    : '';
   const effectiveWorkspaceRoot =
     propWorkspaceRoot ||
-    sessionSummary?.effectiveCwd ||
-    sessionSummary?.workspaceRoot ||
-    storeWorkspaceRoot ||
-    draftWorkspaceRoot ||
-    '';
+    (sessionSummary ? sessionFocusRoot : storeWorkspaceRoot || draftWorkspaceRoot || '');
 
   const isTurnRunning =
     Boolean(effectiveSessionId) &&
@@ -226,7 +242,14 @@ export function ComposerBar({
 
   const handleSelectMention = React.useCallback(
     (candidate: MentionCandidate__Output) => {
-      const insertToken = `@${candidate.path} `;
+      const normalizedPath = candidate.path.replace(/\\/g, '/').replace(/^\/+/, '');
+      const mentionPath =
+        sessionMounts.length >= 2 &&
+        activeSessionMount?.mountAlias &&
+        !normalizedPath.startsWith(`${activeSessionMount.mountAlias}/`)
+          ? `${activeSessionMount.mountAlias}/${normalizedPath}`
+          : candidate.path;
+      const insertToken = `@${mentionPath} `;
       let nextValue: string;
       let nextCaret: number;
 
@@ -249,7 +272,15 @@ export function ComposerBar({
       closePopovers();
       focusAndPlaceCaret(nextCaret);
     },
-    [value, caretPos, detectedTrigger, closePopovers, focusAndPlaceCaret],
+    [
+      activeSessionMount?.mountAlias,
+      caretPos,
+      closePopovers,
+      detectedTrigger,
+      focusAndPlaceCaret,
+      sessionMounts.length,
+      value,
+    ],
   );
 
   const handleSelectSlash = React.useCallback(
@@ -356,6 +387,7 @@ export function ComposerBar({
           ref={mentionPopoverRef}
           open={mentionOpen}
           workspaceRoot={effectiveWorkspaceRoot}
+          mountAlias={sessionMounts.length >= 2 ? activeSessionMount?.mountAlias : undefined}
           query={mentionQuery}
           onSelect={handleSelectMention}
           onClose={closePopovers}

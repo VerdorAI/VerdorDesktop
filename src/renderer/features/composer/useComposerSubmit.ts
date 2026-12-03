@@ -1,6 +1,7 @@
 import * as React from 'react';
 import type { HarnessKind } from '@shared/types/index';
 import type { HarnessCapabilitySummary } from '@/entities/harness/capabilities';
+import { useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
@@ -187,15 +188,19 @@ export function useComposerSubmit({
         return;
       }
 
-      if (!effectiveWorkspaceRoot) {
-        pushToast('请先选择一个项目工作区，再开始新对话', 'warning');
+      const projectState = useProjectStore.getState();
+      const legacyDaemonMode = projectState.isNodeUnsupported();
+
+      if (legacyDaemonMode && !effectiveWorkspaceRoot) {
+        pushToast('当前守护进程需先选择一个项目工作区，再开始新对话', 'warning');
         return;
       }
 
       try {
         setValue('');
         const created = await createSession({
-          workspaceRoot: effectiveWorkspaceRoot,
+          workspaceRoot: legacyDaemonMode ? effectiveWorkspaceRoot : '',
+          ...(legacyDaemonMode ? {} : { repoIds: [...projectState.draftRepoIds] }),
           harnessKind: effectiveHarnessKind,
           title: trimmed.slice(0, 48),
         });
@@ -203,6 +208,9 @@ export function useComposerSubmit({
           sessionId: created.sessionId,
           submitTurn: { prompt: finalPrompt, mentions },
         });
+        if (!legacyDaemonMode) {
+          projectState.setDraftRepoIds([]);
+        }
         removeSentQuotes();
       } catch (err) {
         setValue(trimmed);

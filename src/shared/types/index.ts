@@ -12,6 +12,7 @@
  * - 连接与探活（`./connection`）：{@link ConnectionConfig}、{@link ConnectionState}、{@link LocalDaemonProbeResult}；
  * - 会话与指令（`./session`）：{@link CreateSessionInput}、{@link SendSessionCommandInput}、{@link SessionSnapshotRefreshEvent}；
  * - 工作区与 Git（`./workspace`）：{@link GetGitStatusResponse__Output}、{@link WorktreeInfo__Output}、{@link MentionCandidate__Output}；
+ * - 虚拟项目与项目库（`./project`）：{@link RegisteredRepo__Output}、{@link ProjectSummary__Output}、{@link ProjectMount__Output}；
  * - 后台任务与 PTY（`./background`）：{@link SerializedBackgroundFrame}、{@link BackgroundTaskSummary__Output}；
  * - 本地偏好与脱敏配置（`./preferences`）：{@link DesktopPreferences}、{@link RemoteNodeProfile}、{@link GetConfigSummaryResponse__Output}；
  * - 链接预览卡片（`./link-card`）：{@link LinkCardData}、{@link LINK_CARD_LIMITS}、{@link normalizePreviewLinkResponse}；
@@ -28,3 +29,4 @@ export * from './preferences';
 export * from './link-card';
 export * from './plugin';
 export * from './browser';
+export * from './project';

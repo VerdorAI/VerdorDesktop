@@ -29,6 +29,7 @@ import {
   connectionApi,
   hubApi,
   pluginApi,
+  projectApi,
   sessionApi,
   workspaceApi,
 } from './namespaces/index';
@@ -43,6 +44,7 @@ const verdorApi: VerdorDesktopApi = {
   ...sessionApi,
   ...backgroundApi,
   browser: browserApi,
+  project: projectApi,
   ...workspaceApi,
   ...configApi,
   ...hubApi,

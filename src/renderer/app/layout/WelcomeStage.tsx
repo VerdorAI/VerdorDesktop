@@ -14,10 +14,12 @@ import {
 } from '@/components/ui/prompt-input';
 import { ComposerAttachments } from '@/features/composer/ComposerAttachments';
 import { buildPromptWithQuotes, extractMentionsFromPrompt } from '@/features/composer/composerTriggers';
+import { ProjectMountCapsule } from '@/features/project-library';
 import { extractProjectName } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
+import { useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
@@ -60,12 +62,21 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
   const navigate = useNavigate();
 
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
+  const endpointAddress = useConnectionStore((s) => s.connection.endpointAddress);
   const harnesses = useConnectionStore((s) => s.connection.harnesses);
   const sessions = useSessionStore((s) => s.sessions);
   const draftWorkspaceRoot = useSessionStore((s) => s.draftWorkspaceRoot);
   const openNewSessionDraft = useSessionStore((s) => s.openNewSessionDraft);
   const createSession = useSessionStore((s) => s.createSession);
   const sendCommand = useSessionStore((s) => s.sendCommand);
+
+  const draftRepoIds = useProjectStore((s) => s.draftRepoIds);
+  const registeredRepos = useProjectStore((s) => s.registeredRepos);
+  const unsupportedByNode = useProjectStore((s) => s.unsupportedByNode);
+  const setDraftRepoIds = useProjectStore((s) => s.setDraftRepoIds);
+
+  const nodeKey = activeNodeId || endpointAddress || 'default';
+  const legacyDaemonMode = Boolean(unsupportedByNode[nodeKey]);
 
   const simulatedRuntime = useUiStore((s) => s.simulatedRuntime);
   const openModuleInPane = useUiStore((s) => s.openModuleInPane);
@@ -136,8 +147,8 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
     const text = prompt.trim();
     if (!text || submitting) return;
 
-    let workspace = effectiveWorkspaceRoot.trim();
-    if (!workspace) {
+    let workspace = legacyDaemonMode ? effectiveWorkspaceRoot.trim() : '';
+    if (legacyDaemonMode && !workspace) {
       if (capabilities.canSelectLocalDir) {
         try {
           const picked = await getVerdorClient().selectDirectory();
@@ -151,7 +162,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
         }
       }
       if (!workspace) {
-        setError('请先指定项目工作区目录，再开启新对话。');
+        setError('当前连接的旧版守护进程需先指定项目工作区目录，再开启新对话。');
         setManualPath('');
         setPathDialogOpen(true);
         return;
@@ -163,7 +174,8 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
     try {
       const title = text.length > 36 ? `${text.slice(0, 36)}…` : text;
       const created = await createSession({
-        workspaceRoot: workspace,
+        workspaceRoot: legacyDaemonMode ? workspace : '',
+        ...(legacyDaemonMode ? {} : { repoIds: [...draftRepoIds] }),
         harnessKind: selectedHarness,
         title,
       });
@@ -174,6 +186,9 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
         submitTurn: { prompt: finalPrompt, mentions: mergeMentions(extractMentionsFromPrompt(text)) },
       });
       composerQuotes.forEach(({ id }) => removeComposerQuote(id));
+      if (!legacyDaemonMode) {
+        setDraftRepoIds([]);
+      }
 
       setPrompt('');
 
@@ -193,14 +208,17 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
     activeNodeId,
     capabilities.canSelectLocalDir,
     composerQuotes,
-    removeComposerQuote,
     createSession,
+    draftRepoIds,
     effectiveWorkspaceRoot,
+    legacyDaemonMode,
     navigate,
     openNewSessionDraft,
     prompt,
+    removeComposerQuote,
     selectedHarness,
     sendCommand,
+    setDraftRepoIds,
     setWorkspaceRoot,
     submitting,
   ]);
@@ -256,24 +274,37 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
           <PromptInputTextarea
             rows={3}
             placeholder={
-              effectiveWorkspaceRoot
-                ? `你想在 ${projectName} 中处理哪项任务？`
-                : '选择项目工作区，输入任务开启新对话…'
+              legacyDaemonMode
+                ? effectiveWorkspaceRoot
+                  ? `你想在 ${projectName} 中处理哪项任务？`
+                  : '选择项目工作区，输入任务开启新对话…'
+                : draftRepoIds.length > 0
+                  ? `已选 ${draftRepoIds.length} 个项目，直接输入任务开启新对话…`
+                  : registeredRepos.length > 0
+                    ? '直接提问开启对话，或随时挂载项目库中的仓库…'
+                    : '直接提问开启新对话，亦可稍后在顶栏挂载项目…'
             }
             className="text-[15px]"
           />
 
           <PromptInputActions>
             <div className="flex min-w-0 items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => void handleChooseWorkspace()}
-                title={effectiveWorkspaceRoot || '选择项目工作区目录'}
-                className="inline-flex max-w-[220px] items-center gap-1.5 rounded-md bg-muted px-2 py-1 font-mono text-[12px] text-foreground tx-fast cursor-pointer hover:bg-accent"
-              >
-                <FolderOpen className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-                <span className="truncate">{projectName}</span>
-              </button>
+              {legacyDaemonMode ? (
+                <button
+                  type="button"
+                  onClick={() => void handleChooseWorkspace()}
+                  title={effectiveWorkspaceRoot || '选择项目工作区目录'}
+                  className="inline-flex max-w-[220px] items-center gap-1.5 rounded-md bg-muted px-2 py-1 font-mono text-[12px] text-foreground tx-fast cursor-pointer hover:bg-accent"
+                >
+                  <FolderOpen
+                    className="size-3.5 shrink-0 text-muted-foreground"
+                    strokeWidth={1.75}
+                  />
+                  <span className="truncate">{projectName}</span>
+                </button>
+              ) : (
+                <ProjectMountCapsule mode="draft" />
+              )}
             </div>
 
             <div className="flex shrink-0 items-center gap-2">

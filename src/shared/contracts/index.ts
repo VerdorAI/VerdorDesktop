@@ -9,7 +9,7 @@
  * ## 核心导出分组
  *
  * - IPC 通道映射：{@link IPC_INVOKE}（请求-响应）、{@link IPC_EVENTS}（主进程单向广播）；
- * - 桌面总桥接与客户端契约：{@link VerdorDesktopApi}、{@link PluginPreviewBridge}、{@link VerdorClient}；
+ * - 桌面总桥接与客户端契约：{@link VerdorDesktopApi}、{@link PluginPreviewBridge}、{@link DesktopProjectBridge}、{@link VerdorClient}；
  * - 分域抽象接口：{@link ConnectionDesktopApi}、{@link SessionDesktopApi}、{@link BackgroundDesktopApi}、{@link WorkspaceDesktopApi}、{@link ConfigDesktopApi}、{@link DesktopEventSubscriptions}。
  *
  * ## 安全与边界约定
@@ -26,6 +26,7 @@ export type {
   ConfigDesktopApi,
   ConnectionDesktopApi,
   DesktopEventSubscriptions,
+  DesktopProjectBridge,
   PluginPreviewBridge,
   SessionDesktopApi,
   WorkspaceDesktopApi,

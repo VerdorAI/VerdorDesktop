@@ -12,6 +12,7 @@ import { SidebarHoverPeek, SidebarPanel } from '@/features/sidebar';
 import { dismissTopmostEscapeLayer, registerKeybindings } from '@/lib/keybindings';
 import { cn } from '@/lib/utils';
 import { useConnectionStore } from '@/stores/connection.store';
+import { useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
 import { MOBILE_BREAKPOINT_PX, computeCorridorInsets, useUiStore } from '@/stores/ui.store';
 import { StatusBar } from './StatusBar';
@@ -157,7 +158,8 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
         description: '新建对话',
         allowInInput: false,
         handler: () => {
-          useSessionStore.getState().openNewSessionDraft();
+          useSessionStore.getState().openNewSessionDraft('');
+          useProjectStore.getState().setDraftRepoIds([]);
           const nodeId =
             useConnectionStore.getState().activeNodeId ??
             extractNodeIdFromPath(pathnameRef.current);

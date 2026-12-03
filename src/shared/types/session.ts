@@ -42,8 +42,8 @@ export type {
  * 创建新 Agent 会话的请求参数。
  */
 export interface CreateSessionInput {
-  /** 会话绑定的工作区根目录绝对路径。 */
-  workspaceRoot: string;
+  /** 会话绑定的工作区根目录绝对路径（0 挂载或使用 `projectId`/`repoIds` 时可省略或为空）。 */
+  workspaceRoot?: string;
   /** 目标底层 Agent Harness 引擎类型。 */
   harnessKind: HarnessKind;
   /** 可选自定义会话初始标题；省略时由服务端或首轮输入推导。 */
@@ -56,6 +56,10 @@ export interface CreateSessionInput {
   modelProvider?: string;
   /** 可选会话默认模型 ID（覆盖守护进程全局默认值）。 */
   modelId?: string;
+  /** 可选复用的虚拟项目 ID。 */
+  projectId?: string;
+  /** 可选初始挂载的已登记项目库 ID 列表（`projectId` 与 `repoIds` 均为空时开启 0 挂载直聊）。 */
+  repoIds?: string[];
 }
 
 /**

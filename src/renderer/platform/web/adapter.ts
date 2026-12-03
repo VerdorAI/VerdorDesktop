@@ -8,7 +8,7 @@
  */
 
 import type { Transport } from '@connectrpc/connect';
-import type { VerdorClient } from '@shared/contracts/desktop-api';
+import type { DesktopProjectBridge, VerdorClient } from '@shared/contracts/desktop-api';
 import type {
   BackgroundTaskSummary__Output,
   CommitWorkspaceChangesInput,
@@ -120,6 +120,9 @@ export class WebConnectAdapter implements VerdorClient {
   private readonly streamHub: WebStreamHub;
   private readonly unimplementedPreviewHosts = new Set<string>();
 
+  /** 虚拟项目空间与项目库 Connect-Web 桥接（实现全部 12 个 RPC 能力）。 */
+  readonly project: DesktopProjectBridge;
+
   private connectionState: ConnectionState;
   private connectTransport: Transport | null = null;
   private connectBaseUrl: string | null = null;
@@ -149,6 +152,32 @@ export class WebConnectAdapter implements VerdorClient {
       error: null,
       connectedAtUnixMs: null,
     };
+    this.project = {
+      registerRepo: (req) => serviceRpc.registerRepoViaConnect(this.getEndpointConfig(), req),
+      listRegisteredRepos: (query) =>
+        serviceRpc.listRegisteredReposViaConnect(this.getEndpointConfig(), query),
+      updateRegisteredRepo: (req) =>
+        serviceRpc.updateRegisteredRepoViaConnect(this.getEndpointConfig(), req),
+      unregisterRepo: (repoId) =>
+        serviceRpc.unregisterRepoViaConnect(this.getEndpointConfig(), repoId),
+      createProject: (req) => serviceRpc.createProjectViaConnect(this.getEndpointConfig(), req),
+      listProjects: (req) => serviceRpc.listProjectsViaConnect(this.getEndpointConfig(), req),
+      getProject: (projectId) => serviceRpc.getProjectViaConnect(this.getEndpointConfig(), projectId),
+      deleteProject: (req) => serviceRpc.deleteProjectViaConnect(this.getEndpointConfig(), req),
+      attachProjectMount: (req) =>
+        serviceRpc.attachProjectMountViaConnect(this.getEndpointConfig(), req),
+      detachProjectMount: (req) =>
+        serviceRpc.detachProjectMountViaConnect(this.getEndpointConfig(), req),
+      switchMountWorktree: (req) =>
+        serviceRpc.switchMountWorktreeViaConnect(this.getEndpointConfig(), req),
+      translateProjectPaths: (req) =>
+        serviceRpc.translateProjectPathsViaConnect(this.getEndpointConfig(), req),
+    };
+  }
+
+  /** 将一条通知帧喂入内置通知分发器（便于测试或手动桥接）。 */
+  ingestNoticeFrame(frame: NoticeFrame__Output | Record<string, unknown>): void {
+    this.streamHub.ingestNoticeFrame(frame);
   }
 
   /** 获取当前活跃的 Connect-Web {@link Transport} 实例，供诊断或测试校验。 */
@@ -181,7 +210,7 @@ export class WebConnectAdapter implements VerdorClient {
 
   /** 建立与远程 Connect HTTPS 或 Hub ZK Relay 守护进程节点的连接并完成握手。 */
   async connect(config: ConnectionConfig): Promise<ConnectionState> {
-    return establishWebConnection(config, {
+    const state = await establishWebConnection(config, {
       clientId: this.memoryPreferences.clientId,
       fetchImpl: this.fetchImpl,
       hubZkRelayConnector: this.hubZkRelayConnector,
@@ -198,6 +227,14 @@ export class WebConnectAdapter implements VerdorClient {
         this.bearerToken = null;
       },
     });
+    if (
+      state.status === 'connected' &&
+      this.connectBaseUrl &&
+      this.streamHub.hasNoticeListeners()
+    ) {
+      this.streamHub.startWatchNotices(this.getEndpointConfig(), 0);
+    }
+    return state;
   }
 
   /** 断开当前远端节点连接、中止活动流并清空内存态 Bearer 令牌。 */
@@ -272,8 +309,8 @@ export class WebConnectAdapter implements VerdorClient {
   }
 
   /** 列出远端节点的会话摘要列表。 */
-  listSessions(workspaceRoot = ''): Promise<SessionSummary__Output[]> {
-    return serviceRpc.listSessionsViaConnect(this.getEndpointConfig(), workspaceRoot);
+  listSessions(workspaceRoot = '', projectId = ''): Promise<SessionSummary__Output[]> {
+    return serviceRpc.listSessionsViaConnect(this.getEndpointConfig(), workspaceRoot, projectId);
   }
 
   /** 拉取指定会话的完整消息历史与近期流事件快照。 */
@@ -470,9 +507,14 @@ export class WebConnectAdapter implements VerdorClient {
     return this.streamHub.onConnectionState(cb);
   }
 
-  /** 订阅节点级轻量通知帧，返回幂等注销函数。 */
+  /** 订阅节点级轻量通知帧，返回幂等注销函数；已连接时自动启动 `WatchNotices` 流。 */
   onNotice(cb: (frame: NoticeFrame__Output) => void): () => void {
-    return this.streamHub.onNotice(cb);
+    const hadListeners = this.streamHub.hasNoticeListeners();
+    const unsub = this.streamHub.onNotice(cb);
+    if (!hadListeners && this.connectionState.status === 'connected' && this.connectBaseUrl) {
+      this.streamHub.startWatchNotices(this.getEndpointConfig(), 0);
+    }
+    return unsub;
   }
 
   /** 订阅经微批合并后的会话流式事件帧，返回幂等注销函数。 */

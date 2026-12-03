@@ -11,6 +11,7 @@ import type { ProtoGrpcType as ConfigProtoGrpcType } from '../../shared/gen/conf
 import type { ProtoGrpcType as NodeProtoGrpcType } from '../../shared/gen/node';
 import type { ProtoGrpcType as NoticeProtoGrpcType } from '../../shared/gen/notice';
 import type { ProtoGrpcType as PluginProtoGrpcType } from '../../shared/gen/plugin';
+import type { ProtoGrpcType as ProjectProtoGrpcType } from '../../shared/gen/project';
 import type { ProtoGrpcType as SessionProtoGrpcType } from '../../shared/gen/session';
 import type { ProtoGrpcType as WorkspaceProtoGrpcType } from '../../shared/gen/workspace';
 
@@ -22,7 +23,7 @@ import type { ProtoGrpcType as WorkspaceProtoGrpcType } from '../../shared/gen/w
  * `[Main]` 动态加载后的 `verdor.core.v1` 全量 gRPC 包定义类型。
  *
  * @remarks
- * 将 7 个核心领域 Proto 定义生成的服务构造器合并到同一命名空间下，供 {@link ./client-pool#GrpcClientPool | GrpcClientPool}
+ * 将核心领域 Proto 定义生成的服务构造器合并到同一命名空间下，供 {@link ./client-pool#GrpcClientPool | GrpcClientPool}
  * 在拨号完成后统一实例化各服务 Client Stub。
  */
 export interface VerdorCoreGrpcPackage {
@@ -37,7 +38,8 @@ export interface VerdorCoreGrpcPackage {
         BackgroundProtoGrpcType['verdor']['core']['v1'] &
         WorkspaceProtoGrpcType['verdor']['core']['v1'] &
         ConfigProtoGrpcType['verdor']['core']['v1'] &
-        PluginProtoGrpcType['verdor']['core']['v1'];
+        PluginProtoGrpcType['verdor']['core']['v1'] &
+        ProjectProtoGrpcType['verdor']['core']['v1'];
     };
   };
 }

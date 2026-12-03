@@ -39,11 +39,12 @@ export interface SessionDesktopApi {
   /**
    * 列出当前节点下的会话摘要列表。
    *
-   * @remarks 对应通道 {@link IPC_INVOKE.sessionList}；未传 `workspaceRoot` 时返回全部工作区会话。
+   * @remarks 对应通道 {@link IPC_INVOKE.sessionList}；未传 `workspaceRoot` 与 `projectId` 时返回全部会话。
    * @param workspaceRoot - 可选工作区绝对路径过滤条件
+   * @param projectId - 可选虚拟项目 ID 过滤条件
    * @returns 会话摘要数组
    */
-  listSessions(workspaceRoot?: string): Promise<SessionSummary__Output[]>;
+  listSessions(workspaceRoot?: string, projectId?: string): Promise<SessionSummary__Output[]>;
 
   /**
    * 拉取指定会话的完整消息历史、待审批记录及近期流式事件快照。

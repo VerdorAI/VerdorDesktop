@@ -10,7 +10,7 @@
  * ## 核心导出分组
  *
  * - 协议常量：{@link VERDOR_PROTOCOL_VERSION}、{@link VERDOR_METADATA_KEYS}、{@link VERDOR_CORE_PROTO_FILES}、{@link PROTO_LOADER_OPTIONS}；
- * - gRPC 服务客户端接口：{@link NodeServiceClient}、{@link NoticeServiceClient}、{@link SessionServiceClient}、{@link BackgroundServiceClient}、{@link WorkspaceServiceClient}、{@link ConfigServiceClient}；
+ * - gRPC 服务客户端接口：{@link NodeServiceClient}、{@link NoticeServiceClient}、{@link SessionServiceClient}、{@link BackgroundServiceClient}、{@link WorkspaceServiceClient}、{@link ConfigServiceClient}、{@link ProjectServiceClient}；
  * - 核心线缆协议枚举与消息类型：{@link HandshakeRequest}、{@link SessionServerFrame__Output}、{@link BackgroundServerFrame__Output} 等。
  *
  * @packageDocumentation
@@ -41,7 +41,7 @@ export const VERDOR_METADATA_KEYS = {
  * `verdor.core.v1` 核心 Proto 定义文件相对路径清单。
  *
  * @remarks
- * 本常量列出冻结的基础 7 个核心 `.proto` 文件；`verdor/core/v1/plugin.proto` 由主进程
+ * 本常量列出冻结的基础 8 个核心 `.proto` 文件；`verdor/core/v1/plugin.proto` 由主进程
  * `loadVerdorCorePackage` 在运行时按需附加，以维持旧版节点兼容性。
  */
 export const VERDOR_CORE_PROTO_FILES = [
@@ -52,6 +52,7 @@ export const VERDOR_CORE_PROTO_FILES = [
   'verdor/core/v1/background.proto',
   'verdor/core/v1/workspace.proto',
   'verdor/core/v1/config.proto',
+  'verdor/core/v1/project.proto',
 ] as const;
 
 /**
@@ -84,6 +85,7 @@ export type { SessionServiceClient } from './gen/verdor/core/v1/SessionService';
 export type { BackgroundServiceClient } from './gen/verdor/core/v1/BackgroundService';
 export type { WorkspaceServiceClient } from './gen/verdor/core/v1/WorkspaceService';
 export type { ConfigServiceClient } from './gen/verdor/core/v1/ConfigService';
+export type { ProjectServiceClient } from './gen/verdor/core/v1/ProjectService';
 
 // ==============================
 // 核心领域线缆协议类型重导出

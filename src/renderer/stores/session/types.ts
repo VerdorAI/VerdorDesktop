@@ -86,9 +86,9 @@ export interface SessionStoreState {
   pendingApprovalBySession: Record<string, number>;
 
   /**
-   * 刷新会话列表（可按工作区根目录过滤）；请求失败时保留当前 `sessions` 不抛出异常。
+   * 刷新会话列表（可按工作区根目录或虚拟项目 ID 过滤）；请求失败时保留当前 `sessions` 不抛出异常。
    */
-  refreshSessions: (workspaceRoot?: string) => Promise<SessionSummary__Output[]>;
+  refreshSessions: (workspaceRoot?: string, projectId?: string) => Promise<SessionSummary__Output[]>;
   /**
    * 切换激活会话：先冲刷旧会话缓冲帧并取消旧会话监听，再拉取快照、恢复状态并挂载新会话流监听。
    *

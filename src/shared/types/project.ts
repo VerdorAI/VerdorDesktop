@@ -1,0 +1,205 @@
+/**
+ * `[Shared]` 虚拟项目空间（`p/<hash>` 投影）、已登记项目库（`registered_repos`）与路径转义领域类型。
+ *
+ * @remarks
+ * 本模块运行于 `[Shared]` 共享层，仅包含纯 TypeScript 类型定义与 Proto 线缆类型重导出，
+ * 严禁引入 Node、Electron、DOM 或 `@grpc/*` 运行时依赖。
+ */
+
+import type { PathTranslateDirection, PathTranslateDirection__Output } from '../gen/verdor/core/v1/PathTranslateDirection';
+import type { ProjectMount, ProjectMount__Output } from '../gen/verdor/core/v1/ProjectMount';
+import type { ProjectSummary, ProjectSummary__Output } from '../gen/verdor/core/v1/ProjectSummary';
+import type {
+  ProjectTopologyChangedNotice,
+  ProjectTopologyChangedNotice__Output,
+} from '../gen/verdor/core/v1/ProjectTopologyChangedNotice';
+import type { RegisteredRepo, RegisteredRepo__Output } from '../gen/verdor/core/v1/RegisteredRepo';
+import type { TranslatedPathEntry, TranslatedPathEntry__Output } from '../gen/verdor/core/v1/TranslatedPathEntry';
+
+// ==============================
+// Proto 虚拟项目领域类型重导出
+// ==============================
+
+export type {
+  PathTranslateDirection,
+  PathTranslateDirection__Output,
+  ProjectMount,
+  ProjectMount__Output,
+  ProjectSummary,
+  ProjectSummary__Output,
+  ProjectTopologyChangedNotice,
+  ProjectTopologyChangedNotice__Output,
+  RegisteredRepo,
+  RegisteredRepo__Output,
+  TranslatedPathEntry,
+  TranslatedPathEntry__Output,
+};
+
+// ==============================
+// 虚拟项目状态字面量与请求/响应载荷
+// ==============================
+
+/** 虚拟项目挂载布局模式：`empty`（0 挂载）、`single`（单仓）或 `multi`（多仓）。 */
+export type ProjectLayoutMode = 'empty' | 'single' | 'multi';
+
+/** 虚拟项目挂载点健康状态：`active`（正常）、`missing`（目标缺失）或 `detached`（已卸载）。 */
+export type ProjectMountStatus = 'active' | 'missing' | 'detached';
+
+/** 虚拟项目拓扑变更通知动作类型。 */
+export type ProjectTopologyAction = 'attach' | 'detach' | 'switch_worktree' | 'missing' | 'deleted';
+
+/**
+ * 向「设置 → 项目库」登记合法本地仓库目录的请求参数。
+ */
+export interface RegisterRepoInput {
+  /** 待登记的本地物理目录绝对路径。 */
+  originRootPath: string;
+  /** 可选显示名称；省略时默认取路径末段目录名。 */
+  displayName?: string;
+  /** 可选仓库说明（供 AI 感知项目库职责）。 */
+  description?: string;
+  /** 可选语义标签数组。 */
+  tags?: string[];
+}
+
+/**
+ * 更新已登记项目库条目或重定位物理目录的请求参数。
+ */
+export interface UpdateRegisteredRepoInput {
+  /** 目标已登记项目库 ID。 */
+  repoId: string;
+  /** 可选更新后的显示名称。 */
+  displayName?: string;
+  /** 可选重定位后的物理目录绝对路径。 */
+  originRootPath?: string;
+  /** 可选更新后的描述文本。 */
+  description?: string;
+  /** 更新后的标签列表（需同时置 `updateTags: true` 才会覆盖或清空）。 */
+  tags?: string[];
+  /** 显式区分未传标签与主动清空标签数组。 */
+  updateTags?: boolean;
+}
+
+/**
+ * 创建虚拟项目空间（`p/<hash>/`）的请求参数。
+ */
+export interface CreateProjectInput {
+  /** 可选虚拟项目显示名称。 */
+  displayName?: string;
+  /** 初始挂载的已登记项目库 ID 列表；为空时创建 0 挂载纯对话空沙盒。 */
+  initialRepoIds?: string[];
+}
+
+/**
+ * 分页查询虚拟项目列表的请求参数。
+ */
+export interface ListProjectsInput {
+  /** 是否包含已归档虚拟项目（默认 `false`）。 */
+  includeArchived?: boolean;
+  /** 单页返回条数上限。 */
+  limit?: number;
+  /** 分页偏移量。 */
+  offset?: number;
+}
+
+/**
+ * 分页查询虚拟项目列表的响应载荷。
+ */
+export interface ListProjectsResult {
+  /** 当前页虚拟项目摘要列表。 */
+  projects: ProjectSummary__Output[];
+  /** 匹配过滤条件的总虚拟项目数。 */
+  total: number;
+}
+
+/**
+ * 归档或删除虚拟项目的请求参数。
+ */
+export interface DeleteProjectInput {
+  /** 目标虚拟项目 ID。 */
+  projectId: string;
+  /** 为 `true` 时仅归档而不移除虚拟项目目录（绝不删除用户原仓库）。 */
+  archiveOnly?: boolean;
+}
+
+/**
+ * 向虚拟项目动态挂载已登记项目库仓库的请求参数。
+ */
+export interface AttachProjectMountInput {
+  /** 目标虚拟项目 ID。 */
+  projectId: string;
+  /** 来源项目库 ID（必须已登记于 `registered_repos`）。 */
+  repoId: string;
+  /** 可选子软链/Junction 挂载别名（最多 32 字符；省略时自动规范化并消重）。 */
+  mountAlias?: string;
+  /** 可选直接挂载指定 Git Worktree 路径。 */
+  worktreePath?: string;
+  /** 可选 Worktree 分支名称。 */
+  worktreeBranch?: string;
+}
+
+/**
+ * 动态挂载仓库成功后的响应载荷。
+ */
+export interface AttachProjectMountResult {
+  /** 更新后的虚拟项目摘要。 */
+  project: ProjectSummary__Output;
+  /** 新建的挂载点详情。 */
+  mount?: ProjectMount__Output;
+}
+
+/**
+ * 从虚拟项目安全摘除指定挂载点的请求参数。
+ */
+export interface DetachProjectMountInput {
+  /** 目标虚拟项目 ID。 */
+  projectId: string;
+  /** 待卸载的挂载点 ID。 */
+  mountId: string;
+  /** 为 `true` 时覆盖活跃 Turn 写锁检查。 */
+  force?: boolean;
+}
+
+/**
+ * 原子热切已挂载仓库 Git Worktree 或回切主仓的请求参数。
+ */
+export interface SwitchMountWorktreeInput {
+  /** 目标虚拟项目 ID。 */
+  projectId: string;
+  /** 目标挂载点 ID。 */
+  mountId: string;
+  /** 切往既有 Worktree 的物理路径（与 `resetToOrigin` / `createBranch` 配合使用）。 */
+  targetWorktreePath?: string;
+  /** 非空时基于 `baseRef` 新建 Worktree 后立即原子切换。 */
+  createBranch?: string;
+  /** 新建 Worktree 时使用的基线引用（如 `HEAD` 或分支名）。 */
+  baseRef?: string;
+  /** 为 `true` 时回切至主仓 `originRootPath`。 */
+  resetToOrigin?: boolean;
+  /** 为 `true` 时覆盖活跃 Turn 写锁检查。 */
+  force?: boolean;
+}
+
+/**
+ * 原子热切 Worktree 成功后的响应载荷。
+ */
+export interface SwitchMountWorktreeResult {
+  /** 更新后的虚拟项目摘要。 */
+  project: ProjectSummary__Output;
+  /** 更新后的挂载点详情。 */
+  mount?: ProjectMount__Output;
+}
+
+/**
+ * 批量执行虚拟路径与真实物理路径双向转义的请求参数。
+ */
+export interface TranslateProjectPathsInput {
+  /** 目标虚拟项目 ID。 */
+  projectId: string;
+  /** 转义方向（虚拟→真实 或 真实→虚拟）。 */
+  direction: PathTranslateDirection;
+  /** 待转义的路径字符串数组。 */
+  paths: string[];
+  /** 历史时间戳（Unix 毫秒字符串或数值）；`0` 或省略表示按当前挂载态转义。 */
+  atUnixMs?: number | string;
+}

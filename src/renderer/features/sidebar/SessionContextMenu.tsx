@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { createPortal } from 'react-dom';
-import { GitBranch, Pencil, Pin, Trash2 } from 'lucide-react';
+import { useNavigate } from '@tanstack/react-router';
+import { FolderPlus, GitBranch, Pencil, Pin, Trash2 } from 'lucide-react';
 import type { SessionSummary__Output } from '@shared/types/index';
 import { Button } from '@/components/ui/button';
 import {
@@ -11,6 +12,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { useConnectionStore } from '@/stores/connection.store';
+import { useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
@@ -58,7 +61,7 @@ export interface SessionContextMenuProps {
 // ==============================
 
 const MENU_WIDTH = 196;     // 上下文菜单固定宽度（像素）
-const MENU_HEIGHT = 172;    // 估算菜单高度（像素），用于视口防溢出钳制
+const MENU_HEIGHT = 210;    // 估算菜单高度（像素），用于视口防溢出钳制
 const VIEWPORT_PADDING = 8; // 距视口四边的安全留白（像素）
 
 // 将菜单弹出坐标限制在当前视口可见范围内
@@ -106,6 +109,7 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
   onOverlayLockChange,
   onNavigateDone,
 }) => {
+  const navigate = useNavigate();
   const menuRef = React.useRef<HTMLDivElement | null>(null);
 
   const pinnedSessionIds = useUiStore((s) => s.pinnedSessionIds);
@@ -176,6 +180,32 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
     togglePinSession(activeSession.sessionId);
     pushToast(wasPinned ? '已取消置顶对话' : '已置顶对话');
     onClose();
+  };
+
+  const handleManageProjectMounts = () => {
+    if (!activeSession) return;
+    const nodeId = useConnectionStore.getState().activeNodeId;
+    if (activeSession.projectId) {
+      if (useSessionStore.getState().activeSessionId !== activeSession.sessionId) {
+        if (nodeId) {
+          void navigate({
+            to: '/nodes/$nodeId/sessions/$sessionId',
+            params: { nodeId, sessionId: activeSession.sessionId },
+          });
+        } else {
+          void useSessionStore.getState().selectSession(activeSession.sessionId);
+        }
+      }
+      useProjectStore.getState().requestOpenMountPopover();
+    } else if (nodeId) {
+      void navigate({
+        to: '/nodes/$nodeId/settings',
+        params: { nodeId },
+        search: { section: 'projects' },
+      });
+    }
+    onClose();
+    onNavigateDone?.();
   };
 
   const handleOpenRename = () => {
@@ -278,6 +308,16 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
             strokeWidth={1.75}
           />
           <span>{isActivePinned ? '取消置顶' : '置顶对话'}</span>
+        </button>
+
+        <button
+          type="button"
+          role="menuitem"
+          onClick={handleManageProjectMounts}
+          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left tx-fast cursor-pointer hover:bg-accent"
+        >
+          <FolderPlus className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
+          <span>管理挂载项目…</span>
         </button>
 
         <button

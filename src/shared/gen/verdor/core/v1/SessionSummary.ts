@@ -4,6 +4,7 @@ import type { HarnessKind as _verdor_core_v1_HarnessKind, HarnessKind__Output as
 import type { HarnessCapabilities as _verdor_core_v1_HarnessCapabilities, HarnessCapabilities__Output as _verdor_core_v1_HarnessCapabilities__Output } from '../../../verdor/core/v1/HarnessCapabilities';
 import type { InstructionSnapshotMeta as _verdor_core_v1_InstructionSnapshotMeta, InstructionSnapshotMeta__Output as _verdor_core_v1_InstructionSnapshotMeta__Output } from '../../../verdor/core/v1/InstructionSnapshotMeta';
 import type { TurnStatus as _verdor_core_v1_TurnStatus, TurnStatus__Output as _verdor_core_v1_TurnStatus__Output } from '../../../verdor/core/v1/TurnStatus';
+import type { ProjectMount as _verdor_core_v1_ProjectMount, ProjectMount__Output as _verdor_core_v1_ProjectMount__Output } from '../../../verdor/core/v1/ProjectMount';
 import type { Long } from '@grpc/proto-loader';
 
 export interface SessionSummary {
@@ -25,6 +26,9 @@ export interface SessionSummary {
   'modelProvider'?: (string);
   'modelId'?: (string);
   'undoCount'?: (number);
+  'projectId'?: (string);
+  'projectHash'?: (string);
+  'mountedRepos'?: (_verdor_core_v1_ProjectMount)[];
 }
 
 export interface SessionSummary__Output {
@@ -46,4 +50,7 @@ export interface SessionSummary__Output {
   'modelProvider': (string);
   'modelId': (string);
   'undoCount': (number);
+  'projectId': (string);
+  'projectHash': (string);
+  'mountedRepos': (_verdor_core_v1_ProjectMount__Output)[];
 }

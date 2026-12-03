@@ -1,9 +1,14 @@
 import { EventEmitter } from 'node:events';
 import type {
+  AttachProjectMountInput,
+  AttachProjectMountResult,
   BackgroundTaskSummary__Output,
   ControlBackgroundResponse__Output,
+  CreateProjectInput,
   CreateSessionInput,
+  DeleteProjectInput,
   DeleteSessionResponse__Output,
+  DetachProjectMountInput,
   GetConfigSummaryResponse__Output,
   GetDiagnosticsResponse__Output,
   GetGitStatusResponse__Output,
@@ -17,14 +22,19 @@ import type {
   InvokePluginActionResult,
   ListPluginsInput,
   ListPluginsResult,
+  ListProjectsInput,
+  ListProjectsResult,
   MentionCandidate__Output,
   NoticeFrame__Output,
   PluginBoardStatusItemDto,
   PluginInfoDto,
   PreviewLinkInput,
   PreviewLinkResult,
+  ProjectSummary__Output,
   ReadPluginAssetInput,
   ReadPluginAssetResult,
+  RegisteredRepo__Output,
+  RegisterRepoInput,
   SendSessionCommandInput,
   SendSessionCommandResponse__Output,
   SerializedBackgroundFrame,
@@ -34,7 +44,12 @@ import type {
   SetPluginTrustInput,
   SkillInfo__Output,
   SlashCommandInfo__Output,
+  SwitchMountWorktreeInput,
+  SwitchMountWorktreeResult,
   TaskScope,
+  TranslatedPathEntry__Output,
+  TranslateProjectPathsInput,
+  UpdateRegisteredRepoInput,
   WorktreeInfo__Output,
   CommitWorkspaceChangesInput,
   CommitWorkspaceChangesResponse__Output,
@@ -65,6 +80,7 @@ import {
   HubRpcService,
   NodeRpcService,
   PluginRpcService,
+  ProjectRpcService,
   SessionRpcService,
   WorkspaceRpcService,
 } from './services';
@@ -152,12 +168,15 @@ export class VerdorRpcFacade extends EventEmitter {
   /** `PluginService` 领域服务实例。 */
   public readonly pluginService: PluginRpcService;
 
+  /** `ProjectService` 领域服务实例。 */
+  public readonly projectService: ProjectRpcService;
+
   private connected = false;
   private endpointAddress = '';
   private transportLabel = '';
 
   /**
-   * 构造统一 RPC 门面并装配连接池、7 个领域服务与 {@link RpcStreamHub} 事件桥接。
+   * 构造统一 RPC 门面并装配连接池、领域服务与 {@link RpcStreamHub} 事件桥接。
    *
    * @param options - 客户端标识、Proto 路径与流合并参数配置
    * @throws Error 当无法定位或加载 `verdor/core/v1/*.proto` 时同步抛出
@@ -170,6 +189,7 @@ export class VerdorRpcFacade extends EventEmitter {
     this.configService = new ConfigRpcService(this.pool);
     this.hubService = new HubRpcService();
     this.pluginService = new PluginRpcService(this.pool);
+    this.projectService = new ProjectRpcService(this.pool);
 
     // 注入快照拉取函数，供 StreamHub 在遇到 StreamGapEvent 时自动执行断点快照恢复。
     this.streams = new RpcStreamHub({
@@ -279,9 +299,13 @@ export class VerdorRpcFacade extends EventEmitter {
     return this.sessionService.createSession(req, nodeId);
   }
 
-  /** 列举指定工作区（默认 `''` 即全部）的会话列表，详见 {@link SessionRpcService.listSessions}。 */
-  public listSessions(workspaceRoot = '', nodeId?: string): Promise<SessionSummary__Output[]> {
-    return this.sessionService.listSessions(workspaceRoot, nodeId);
+  /** 列举指定工作区或虚拟项目（默认 `''` 即全部）的会话列表，详见 {@link SessionRpcService.listSessions}。 */
+  public listSessions(
+    workspaceRoot = '',
+    nodeId?: string,
+    projectId = '',
+  ): Promise<SessionSummary__Output[]> {
+    return this.sessionService.listSessions(workspaceRoot, nodeId, projectId);
   }
 
   /** 获取会话完整快照（`recentEventLimit` 默认 `200`），详见 {@link SessionRpcService.getSessionSnapshot}。 */
@@ -526,5 +550,80 @@ export class VerdorRpcFacade extends EventEmitter {
     nodeId?: string,
   ): Promise<PluginBoardStatusItemDto[]> {
     return this.pluginService.listPluginBoardStatus(workspaceRoot, nodeId);
+  }
+
+  /** 向项目库登记本机目录，详见 {@link ProjectRpcService.registerRepo}。 */
+  public registerRepo(req: RegisterRepoInput, nodeId?: string): Promise<RegisteredRepo__Output> {
+    return this.projectService.registerRepo(req, nodeId);
+  }
+
+  /** 列举已登记项目库条目，详见 {@link ProjectRpcService.listRegisteredRepos}。 */
+  public listRegisteredRepos(query?: string, nodeId?: string): Promise<RegisteredRepo__Output[]> {
+    return this.projectService.listRegisteredRepos(query, nodeId);
+  }
+
+  /** 更新已登记项目库元信息或重定位路径，详见 {@link ProjectRpcService.updateRegisteredRepo}。 */
+  public updateRegisteredRepo(
+    req: UpdateRegisteredRepoInput,
+    nodeId?: string,
+  ): Promise<RegisteredRepo__Output> {
+    return this.projectService.updateRegisteredRepo(req, nodeId);
+  }
+
+  /** 从项目库移除登记条目，详见 {@link ProjectRpcService.unregisterRepo}。 */
+  public unregisterRepo(repoId: string, nodeId?: string): Promise<boolean> {
+    return this.projectService.unregisterRepo(repoId, nodeId);
+  }
+
+  /** 创建虚拟项目空间，详见 {@link ProjectRpcService.createProject}。 */
+  public createProject(req?: CreateProjectInput, nodeId?: string): Promise<ProjectSummary__Output> {
+    return this.projectService.createProject(req, nodeId);
+  }
+
+  /** 分页列举虚拟项目列表，详见 {@link ProjectRpcService.listProjects}。 */
+  public listProjects(req?: ListProjectsInput, nodeId?: string): Promise<ListProjectsResult> {
+    return this.projectService.listProjects(req, nodeId);
+  }
+
+  /** 获取虚拟项目详情，详见 {@link ProjectRpcService.getProject}。 */
+  public getProject(projectId: string, nodeId?: string): Promise<ProjectSummary__Output> {
+    return this.projectService.getProject(projectId, nodeId);
+  }
+
+  /** 归档或删除虚拟项目，详见 {@link ProjectRpcService.deleteProject}。 */
+  public deleteProject(req: DeleteProjectInput, nodeId?: string): Promise<boolean> {
+    return this.projectService.deleteProject(req, nodeId);
+  }
+
+  /** 向虚拟项目动态挂载仓库，详见 {@link ProjectRpcService.attachProjectMount}。 */
+  public attachProjectMount(
+    req: AttachProjectMountInput,
+    nodeId?: string,
+  ): Promise<AttachProjectMountResult> {
+    return this.projectService.attachProjectMount(req, nodeId);
+  }
+
+  /** 从虚拟项目卸载指定挂载点，详见 {@link ProjectRpcService.detachProjectMount}。 */
+  public detachProjectMount(
+    req: DetachProjectMountInput,
+    nodeId?: string,
+  ): Promise<ProjectSummary__Output> {
+    return this.projectService.detachProjectMount(req, nodeId);
+  }
+
+  /** 原子热切已挂载仓库的 Worktree，详见 {@link ProjectRpcService.switchMountWorktree}。 */
+  public switchMountWorktree(
+    req: SwitchMountWorktreeInput,
+    nodeId?: string,
+  ): Promise<SwitchMountWorktreeResult> {
+    return this.projectService.switchMountWorktree(req, nodeId);
+  }
+
+  /** 批量执行虚拟路径与真实物理路径双向转义，详见 {@link ProjectRpcService.translateProjectPaths}。 */
+  public translateProjectPaths(
+    req: TranslateProjectPathsInput,
+    nodeId?: string,
+  ): Promise<TranslatedPathEntry__Output[]> {
+    return this.projectService.translateProjectPaths(req, nodeId);
   }
 }

@@ -6,6 +6,7 @@ import {
   type ConfigServiceClient,
   type NodeServiceClient,
   type NoticeServiceClient,
+  type ProjectServiceClient,
   type SessionServiceClient,
   type WorkspaceServiceClient,
 } from '../../shared/proto-types';
@@ -80,6 +81,9 @@ export interface NodeRpcConnection {
 
   /** `PluginService` gRPC 客户端 Stub。 */
   readonly plugin: PluginServiceClient;
+
+  /** `ProjectService` gRPC 客户端 Stub。 */
+  readonly project: ProjectServiceClient;
 
   /**
    * 构造带有 `x-verdor-client-kind` 与 `x-verdor-client-id` 标识的请求元数据。
@@ -281,6 +285,7 @@ export class GrpcClientPool {
         const workspace = new v1.WorkspaceService(dialTarget, credentials, channelOptions);
         const config = new v1.ConfigService(dialTarget, credentials, channelOptions);
         const plugin = new v1.PluginService(dialTarget, credentials, channelOptions);
+        const project = new v1.ProjectService(dialTarget, credentials, channelOptions);
 
         let closed = false;
         const connection: NodeRpcConnection = {
@@ -293,6 +298,7 @@ export class GrpcClientPool {
           workspace,
           config,
           plugin,
+          project,
           buildMetadata: () => {
             const md = new grpc.Metadata();
             md.set(VERDOR_METADATA_KEYS.clientKind, 'desktop');
@@ -307,7 +313,16 @@ export class GrpcClientPool {
               return;
             }
             closed = true;
-            for (const client of [node, notice, session, background, workspace, config, plugin]) {
+            for (const client of [
+              node,
+              notice,
+              session,
+              background,
+              workspace,
+              config,
+              plugin,
+              project,
+            ]) {
               try {
                 client.close();
               } catch {

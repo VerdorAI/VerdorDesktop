@@ -58,6 +58,7 @@ export interface ProtoGrpcType {
         PreviewLinkRequest: MessageTypeDefinition
         PreviewLinkResponse: MessageTypeDefinition
         PreviewLinkSource: EnumTypeDefinition
+        ProjectTopologyChangedNotice: MessageTypeDefinition
         ReadPluginAssetRequest: MessageTypeDefinition
         ReadPluginAssetResponse: MessageTypeDefinition
         RenderPluginTuiRequest: MessageTypeDefinition

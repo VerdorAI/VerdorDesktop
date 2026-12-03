@@ -35,5 +35,6 @@ export {
 } from './hub.service';
 export { NodeRpcService } from './node.service';
 export { PluginRpcService } from './plugin.service';
+export { ProjectRpcService } from './project.service';
 export { SessionRpcService } from './session.service';
 export { WorkspaceRpcService } from './workspace.service';

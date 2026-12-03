@@ -62,10 +62,10 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   streamGapNotice: null,
   pendingApprovalBySession: {},
 
-  refreshSessions: async (workspaceRoot = '') => {
+  refreshSessions: async (workspaceRoot = '', projectId = '') => {
     set({ loadingSessions: true });
     try {
-      const list = await getVerdorClient().listSessions(workspaceRoot);
+      const list = await getVerdorClient().listSessions(workspaceRoot, projectId || undefined);
       set({ sessions: list, loadingSessions: false });
       return list;
     } catch {
@@ -143,8 +143,11 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   createSession: async (input) => {
     const client = getVerdorClient();
     const created = await client.createSession(input);
-    void client.updatePreferences({ lastWorkspaceRoot: input.workspaceRoot }).catch(() => {});
-    set({ draftWorkspaceRoot: input.workspaceRoot });
+    const resolvedRoot = (input.workspaceRoot ?? created.workspaceRoot ?? '').trim();
+    if (resolvedRoot) {
+      void client.updatePreferences({ lastWorkspaceRoot: resolvedRoot }).catch(() => {});
+    }
+    set({ draftWorkspaceRoot: resolvedRoot });
     await get().refreshSessions();
     await get().selectSession(created.sessionId);
     return created;

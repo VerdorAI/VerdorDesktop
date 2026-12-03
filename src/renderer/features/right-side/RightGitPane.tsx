@@ -1,15 +1,22 @@
 import * as React from 'react';
-import { GitBranch, Minus, Plus, RefreshCw, RotateCcw } from 'lucide-react';
+import { GitBranch, Minus, Plus, RefreshCw, RotateCcw, X } from 'lucide-react';
 import { DiffFlipCounter } from '@/features/chat-timeline/DiffFlipCounter';
 import { CheckpointsTab } from '@/features/workspace-inspector/CheckpointsTab';
 import { splitGitChanges } from '@/stores/workspace/helpers';
 import { cn } from '@/lib/utils';
+import {
+  resolveActiveMountForSession,
+  resolveSessionFocusWorkspaceRoot,
+  resolveSessionMounts,
+  useProjectStore,
+} from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore, type RightPaneState } from '@/stores/ui.store';
 import {
   fileDiffKey, useWorkspaceStore, workspaceRelativePath,
   type GitDiffFilter, type GitSubView, type PendingReviewComment,
 } from '@/stores/workspace.store';
+import { MountRepoSwitcher, UnmountedWorkspaceEmptyState } from './MountRepoSwitcher';
 import { GitChangeRow, GitChangesEmptyState } from './git/GitChangeRow';
 import { GitDiffSheet } from './git/GitDiffSheet';
 import { gitFileId, gitGroup, gitGroups, isGitConflict, orderedGitFiles } from './git/gitChanges';
@@ -38,7 +45,20 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({ paneIdx, pane, class
   const diffCache = useWorkspaceStore((state) => state.fileDiffCache);
   const session = useSessionStore((state) => state.view.session);
   const timeline = useSessionStore((state) => state.view.items);
-  const home = session?.effectiveCwd || session?.workspaceRoot || workspaceRoot;
+  const projectsById = useProjectStore((state) => state.projectsById);
+  const activeMountIdBySession = useProjectStore((state) => state.activeMountIdBySession);
+  const setActiveMountForSession = useProjectStore((state) => state.setActiveMountForSession);
+  const mounts = React.useMemo(
+    () => resolveSessionMounts(session, projectsById),
+    [projectsById, session],
+  );
+  const activeMount = React.useMemo(
+    () => resolveActiveMountForSession(session, projectsById, activeMountIdBySession),
+    [activeMountIdBySession, projectsById, session],
+  );
+  const home = session
+    ? resolveSessionFocusWorkspaceRoot(session, projectsById, activeMountIdBySession)
+    : workspaceRoot;
   const root = gitTarget || home;
   const gitStatus = useWorkspaceStore((state) => state.gitStatusByRoot[root] ??
     (state.gitStatusRoot === root || !state.gitStatusRoot ? state.gitStatus : null));
@@ -206,17 +226,33 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({ paneIdx, pane, class
         onClose={() => ui().collapsePaneSheet(paneIdx)} onStage={(file) => stage([file.path], file.staged)} pendingReview={review} />}
       <div data-slot="right-git-list" className={cn('flex min-w-0 flex-col overflow-hidden',
         sheetOpen ? 'w-[280px] shrink-0 border-l border-border' : 'flex-1')}>
+        <MountRepoSwitcher
+          mounts={mounts}
+          activeMountId={activeMount?.mountId ?? null}
+          onSelectMount={(mountId) => {
+            if (!session?.sessionId) return;
+            ui().collapsePaneSheet(paneIdx);
+            ws().setGitTargetRoot(null);
+            setActiveMountForSession(session.sessionId, mountId);
+          }}
+        />
         <div className="flex h-9 shrink-0 items-center gap-1.5 px-2 text-xs">
-          <GitBranch className="size-3.5 shrink-0 text-primary" />
+          <GitBranch className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
           <span className="min-w-0 flex-1 truncate font-mono" title={root}>
-            {gitStatus?.branch || (gitStatus?.isGitRepo === false ? '非 Git 仓库' : loading ? '正在读取分支…' : '未加载分支')}
+            {!root
+              ? '未挂载项目'
+              : gitStatus?.branch || (gitStatus?.isGitRepo === false ? '非 Git 仓库' : loading ? '正在读取分支…' : '未加载分支')}
           </span>
           {gitStatus && (gitStatus.ahead > 0 || gitStatus.behind > 0) && <span className="shrink-0 font-mono tabular text-muted-foreground">
             ↑{gitStatus.ahead} ↓{gitStatus.behind}
           </span>}
           <button type="button" className={action} disabled={!root || loading} aria-label="刷新 Git 状态" title="刷新 Git 状态"
-            onClick={() => { ws().invalidateDirectories(root, [], true); }}><RefreshCw className="size-3.5" /></button>
+            onClick={() => { ws().invalidateDirectories(root, [], true); }}><RefreshCw className="size-3.5" strokeWidth={1.75} /></button>
         </div>
+        {!root ? (
+          <UnmountedWorkspaceEmptyState moduleLabel="Git 变更与 Worktree" />
+        ) : (
+          <>
         {gitTarget && <div className="flex items-center gap-1 px-2 pb-1 text-xs text-muted-foreground">
           <span className="flex-1 truncate" title={gitTarget}>Worktree · {getFileBasename(gitTarget)}</span>
           <button type="button" className={action} onClick={() => { ui().collapsePaneSheet(paneIdx); ws().setGitTargetRoot(null); }}>返回主仓</button>
@@ -249,7 +285,9 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({ paneIdx, pane, class
             {feedback && <div role="status" className="flex items-center gap-2 px-2 py-1 text-xs text-primary">
               <span className="mr-auto">{feedback.text}</span>
               {feedback.undo && <button className={action} type="button" disabled={busy} onClick={feedback.undo}>Undo</button>}
-              <button type="button" className={action} aria-label="关闭提示" onClick={() => setFeedback(null)}>×</button>
+              <button type="button" className={action} aria-label="关闭提示" onClick={() => setFeedback(null)}>
+                <X className="size-3" strokeWidth={1.75} />
+              </button>
             </div>}
             <div className="min-h-0 flex-1 overflow-auto" aria-label="Git 变更文件列表">
               {!visible.length && <GitChangesEmptyState status={
@@ -325,6 +363,8 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({ paneIdx, pane, class
               </div>
             </>}
           </form>
+        )}
+          </>
         )}
       </div>
       {drag.ghost}

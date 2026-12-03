@@ -1,8 +1,9 @@
 import * as React from 'react';
 import { useLocation, useNavigate } from '@tanstack/react-router';
-import { ExternalLink } from 'lucide-react';
+import { ExternalLink, FolderGit2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { ProjectLibrarySettings } from '@/features/project-library';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities } from '@/platform/runtime';
 import { usePetStore, type PetPlacement } from '@/stores/pet.store';
@@ -16,7 +17,7 @@ import { ModelSummaryView } from './ModelSummaryView';
 // ==============================
 
 /** 系统详情区域支持的子页签标识。 */
-export type SettingsTabKey = 'harnesses' | 'models' | 'diagnostics';
+export type SettingsTabKey = 'projects' | 'harnesses' | 'models' | 'diagnostics';
 
 /**
  * {@link SettingsPage} 组件的输入属性。
@@ -62,13 +63,14 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialSection, clas
   const routeSection = React.useMemo<SettingsTabKey>(() => {
     const search = (location.search ?? {}) as { section?: string };
     if (
+      search.section === 'projects' ||
       search.section === 'harnesses' ||
       search.section === 'models' ||
       search.section === 'diagnostics'
     ) {
       return search.section;
     }
-    return initialSection ?? 'harnesses';
+    return initialSection ?? 'projects';
   }, [initialSection, location.search]);
 
   const [activeTab, setActiveTab] = React.useState<SettingsTabKey>(routeSection);
@@ -244,7 +246,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialSection, clas
           </div>
         </section>
 
-        {/* 系统详情标签页：Harness 能力矩阵 / 脱敏模型摘要 / 节点与诊断 */}
+        {/* 系统详情标签页：项目库 / Harness 能力矩阵 / 脱敏模型摘要 / 节点与诊断 */}
         <section aria-label="引擎与节点配置">
           <Tabs
             value={activeTab}
@@ -252,11 +254,18 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialSection, clas
             className="space-y-4"
           >
             <TabsList>
+              <TabsTrigger value="projects" className="gap-1.5">
+                <FolderGit2 className="size-3.5" strokeWidth={1.75} />
+                <span>项目库</span>
+              </TabsTrigger>
               <TabsTrigger value="harnesses">Harness 能力矩阵</TabsTrigger>
               <TabsTrigger value="models">脱敏模型摘要</TabsTrigger>
               <TabsTrigger value="diagnostics">节点与诊断</TabsTrigger>
             </TabsList>
 
+            <TabsContent value="projects">
+              <ProjectLibrarySettings />
+            </TabsContent>
             <TabsContent value="harnesses">
               <HarnessMatrixView />
             </TabsContent>

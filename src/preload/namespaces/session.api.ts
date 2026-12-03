@@ -50,8 +50,8 @@ export type SessionPreloadApi = Pick<
  */
 export const sessionApi: SessionPreloadApi = {
   createSession: (req: CreateSessionInput) => ipcRenderer.invoke(IPC_INVOKE.sessionCreate, req),
-  listSessions: (workspaceRoot?: string) =>
-    ipcRenderer.invoke(IPC_INVOKE.sessionList, workspaceRoot),
+  listSessions: (workspaceRoot?: string, projectId?: string) =>
+    ipcRenderer.invoke(IPC_INVOKE.sessionList, workspaceRoot, projectId),
   getSessionSnapshot: (sessionId: string, recentEventLimit?: number) =>
     ipcRenderer.invoke(IPC_INVOKE.sessionGetSnapshot, sessionId, recentEventLimit),
   deleteSession: (req) => ipcRenderer.invoke(IPC_INVOKE.sessionDelete, req),

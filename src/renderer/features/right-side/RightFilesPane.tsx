@@ -5,12 +5,19 @@ import { SearchFilterInput } from '@/components/common/SearchFilterInput';
 import { FileTypeColorIcon } from '@/components/icons';
 import { FileTree } from '@/components/ui/file-tree';
 import { useSessionStore } from '@/stores/session.store';
+import {
+  resolveActiveMountForSession,
+  resolveSessionFocusWorkspaceRoot,
+  resolveSessionMounts,
+  useProjectStore,
+} from '@/stores/project.store';
 import { useUiStore, type RightPaneState } from '@/stores/ui.store';
 import { useWorkspaceStore, workspaceRelativePath } from '@/stores/workspace.store';
 import { splitGitChanges } from '@/stores/workspace/helpers';
 import { cn } from '@/lib/utils';
 import { FilePreviewSheet } from './files/FilePreviewSheet';
 import { getFilePreviewKind } from './files/filePreview';
+import { MountRepoSwitcher, UnmountedWorkspaceEmptyState } from './MountRepoSwitcher';
 import { getFileBasename } from './rightPaneUtils';
 
 export interface RightFilesPaneProps {
@@ -23,8 +30,22 @@ const EMPTY_DIRS: string[] = [];
 const action = 'rounded p-1 text-muted-foreground hover:bg-accent hover:text-primary';
 
 export const RightFilesPane: React.FC<RightFilesPaneProps> = ({ paneIdx, pane, className }) => {
-  const sessionRoot = useSessionStore((state) => state.view.session?.effectiveCwd || state.view.session?.workspaceRoot);
-  const root = useWorkspaceStore((state) => sessionRoot || state.workspaceRoot);
+  const session = useSessionStore((state) => state.view.session);
+  const projectsById = useProjectStore((state) => state.projectsById);
+  const activeMountIdBySession = useProjectStore((state) => state.activeMountIdBySession);
+  const setActiveMountForSession = useProjectStore((state) => state.setActiveMountForSession);
+  const storeWorkspaceRoot = useWorkspaceStore((state) => state.workspaceRoot);
+  const mounts = React.useMemo(
+    () => resolveSessionMounts(session, projectsById),
+    [projectsById, session],
+  );
+  const activeMount = React.useMemo(
+    () => resolveActiveMountForSession(session, projectsById, activeMountIdBySession),
+    [activeMountIdBySession, projectsById, session],
+  );
+  const root = session
+    ? resolveSessionFocusWorkspaceRoot(session, projectsById, activeMountIdBySession)
+    : storeWorkspaceRoot;
   const directoryCache = useWorkspaceStore((state) => state.directoryCache);
   const expanded = useWorkspaceStore((state) => state.expandedDirs[root] ?? EMPTY_DIRS);
   const unsupported = useWorkspaceStore((state) => state.supportsFsRpc === false);
@@ -138,18 +159,33 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({ paneIdx, pane, c
       )}
       <div data-slot="right-files-list" className={cn('flex min-w-0 flex-col overflow-hidden',
         pane.sheetOpen ? 'w-[280px] shrink-0 border-l border-border' : 'flex-1')}>
+        <MountRepoSwitcher
+          mounts={mounts}
+          activeMountId={activeMount?.mountId ?? null}
+          onSelectMount={(mountId) => {
+            if (!session?.sessionId) return;
+            ui().collapsePaneSheet(paneIdx);
+            setActiveMountForSession(session.sessionId, mountId);
+          }}
+        />
         <div className="flex h-9 shrink-0 items-center justify-between gap-2 px-2 text-xs">
-          <span className="truncate font-mono" title={root}>{getFileBasename(root) || '未绑定工作区'}</span>
+          <span className="truncate font-mono" title={root}>
+            {activeMount?.mountAlias || getFileBasename(root) || '未挂载项目'}
+          </span>
           <button type="button" className={action} title="折叠全部" aria-label="折叠全部" disabled={!root || !expanded.length}
-            onClick={() => { setRevealed(null); ws().setExpandedDirs(root, []); }}><ChevronsDownUp className="size-4" /></button>
+            onClick={() => { setRevealed(null); ws().setExpandedDirs(root, []); }}><ChevronsDownUp className="size-4" strokeWidth={1.75} /></button>
         </div>
+        {!root ? (
+          <UnmountedWorkspaceEmptyState moduleLabel="工作区文件树与源码预览" />
+        ) : (
+          <>
         <div className="px-2 pb-2">
           <SearchFilterInput aria-label="搜索工作区文件" placeholder="搜索文件…" value={pane.fsFilter} debounceMs={160}
             onChange={(value) => { ui().setPaneFsFilter(paneIdx, value); if (!value.trim()) setQuery(''); }}
             onDebouncedChange={(value) => setQuery(value.trim())} disabled={!root} />
         </div>
         {unsupported && <p className="px-3 pb-2 text-xs text-muted-foreground">当前 Daemon 仅支持路径补全。升级后可展开目录并预览文件。</p>}
-        {!root ? <p className="p-3 text-xs text-muted-foreground">请选择工作区</p> : flat ? (
+        {flat ? (
           <div className="min-h-0 flex-1 overflow-auto">
             {searchError ? <p role="alert" className="p-3 text-xs text-destructive">{searchError}</p>
               : searching || search && query !== pane.fsFilter.trim() ? <p className="p-3 text-xs">正在搜索…</p>
@@ -171,6 +207,8 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({ paneIdx, pane, c
             <FileTree key={root} directories={directories} expanded={expanded} selectedPath={selected} revealPath={revealed}
               onExpandedChange={(paths) => ws().setExpandedDirs(root, paths)}
               onOpen={(entry) => open(entry.path)} renderActions={renderQuote} />
+          </>
+        )}
           </>
         )}
       </div>

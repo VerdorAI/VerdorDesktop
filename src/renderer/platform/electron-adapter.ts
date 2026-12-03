@@ -9,6 +9,7 @@
 
 import type {
   DesktopBrowserBridge,
+  DesktopProjectBridge,
   VerdorClient,
   VerdorDesktopApi,
 } from '@shared/contracts/desktop-api';
@@ -102,6 +103,11 @@ export class ElectronIpcAdapter implements VerdorClient {
     return this.bridge.browser;
   }
 
+  /** 虚拟项目空间与项目库桥接（透传 `window.verdor.project`）。 */
+  get project(): DesktopProjectBridge | undefined {
+    return this.bridge.project;
+  }
+
   /** 获取当前守护进程连接状态快照。 */
   getConnectionState(): Promise<ConnectionState> {
     return this.bridge.getConnectionState();
@@ -162,9 +168,9 @@ export class ElectronIpcAdapter implements VerdorClient {
     return this.bridge.createSession(req);
   }
 
-  /** 列出当前节点或指定工作区下的会话摘要。 */
-  listSessions(workspaceRoot?: string): Promise<SessionSummary__Output[]> {
-    return this.bridge.listSessions(workspaceRoot);
+  /** 列出当前节点或指定工作区/虚拟项目下的会话摘要。 */
+  listSessions(workspaceRoot?: string, projectId?: string): Promise<SessionSummary__Output[]> {
+    return this.bridge.listSessions(workspaceRoot, projectId);
   }
 
   /** 拉取指定会话的消息历史、待审批列表与近期流式事件快照。 */

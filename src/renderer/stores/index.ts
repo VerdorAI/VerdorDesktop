@@ -46,4 +46,5 @@ export * from './terminal.store';
 export * from './ui.store';
 export * from './pet.store';
 export * from './plugin.store';
+export * from './project.store';
 export * from './browser.store';

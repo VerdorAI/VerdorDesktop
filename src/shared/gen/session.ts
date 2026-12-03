@@ -1,6 +1,7 @@
 import type * as grpc from '@grpc/grpc-js';
 import type { EnumTypeDefinition, MessageTypeDefinition } from '@grpc/proto-loader';
 
+import type { ProjectServiceClient as _verdor_core_v1_ProjectServiceClient, ProjectServiceDefinition as _verdor_core_v1_ProjectServiceDefinition } from './verdor/core/v1/ProjectService';
 import type { SessionServiceClient as _verdor_core_v1_SessionServiceClient, SessionServiceDefinition as _verdor_core_v1_SessionServiceDefinition } from './verdor/core/v1/SessionService';
 
 type SubtypeConstructor<Constructor extends new (...args: any) => any, Subtype> = {
@@ -14,14 +15,24 @@ export interface ProtoGrpcType {
         ApprovalDecisionKind: EnumTypeDefinition
         ApprovalRequestedEvent: MessageTypeDefinition
         ApprovalResolvedEvent: MessageTypeDefinition
+        AttachProjectMountRequest: MessageTypeDefinition
+        AttachProjectMountResponse: MessageTypeDefinition
         CommandAckStatus: EnumTypeDefinition
         ContentBlock: MessageTypeDefinition
+        CreateProjectRequest: MessageTypeDefinition
+        CreateProjectResponse: MessageTypeDefinition
         CreateSessionRequest: MessageTypeDefinition
         CreateSessionResponse: MessageTypeDefinition
+        DeleteProjectRequest: MessageTypeDefinition
+        DeleteProjectResponse: MessageTypeDefinition
         DeleteSessionRequest: MessageTypeDefinition
         DeleteSessionResponse: MessageTypeDefinition
+        DetachProjectMountRequest: MessageTypeDefinition
+        DetachProjectMountResponse: MessageTypeDefinition
         FollowUpCommand: MessageTypeDefinition
         FollowUpCommittedEvent: MessageTypeDefinition
+        GetProjectRequest: MessageTypeDefinition
+        GetProjectResponse: MessageTypeDefinition
         GetSessionSnapshotRequest: MessageTypeDefinition
         GetSessionSnapshotResponse: MessageTypeDefinition
         HarnessCapabilities: MessageTypeDefinition
@@ -30,10 +41,21 @@ export interface ProtoGrpcType {
         InstructionSnapshotMeta: MessageTypeDefinition
         InstructionSource: EnumTypeDefinition
         InterruptCommand: MessageTypeDefinition
+        ListProjectsRequest: MessageTypeDefinition
+        ListProjectsResponse: MessageTypeDefinition
+        ListRegisteredReposRequest: MessageTypeDefinition
+        ListRegisteredReposResponse: MessageTypeDefinition
         ListSessionsRequest: MessageTypeDefinition
         ListSessionsResponse: MessageTypeDefinition
         MessageRole: EnumTypeDefinition
+        PathTranslateDirection: EnumTypeDefinition
         PendingApproval: MessageTypeDefinition
+        ProjectMount: MessageTypeDefinition
+        ProjectService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_ProjectServiceClient> & { service: _verdor_core_v1_ProjectServiceDefinition }
+        ProjectSummary: MessageTypeDefinition
+        RegisterRepoRequest: MessageTypeDefinition
+        RegisterRepoResponse: MessageTypeDefinition
+        RegisteredRepo: MessageTypeDefinition
         ResolveApprovalCommand: MessageTypeDefinition
         SendSessionCommandRequest: MessageTypeDefinition
         SendSessionCommandResponse: MessageTypeDefinition
@@ -48,6 +70,8 @@ export interface ProtoGrpcType {
         StoredMessage: MessageTypeDefinition
         StreamGapEvent: MessageTypeDefinition
         SubmitTurnCommand: MessageTypeDefinition
+        SwitchMountWorktreeRequest: MessageTypeDefinition
+        SwitchMountWorktreeResponse: MessageTypeDefinition
         SystemNoticeEvent: MessageTypeDefinition
         TaskScope: EnumTypeDefinition
         TaskStatus: EnumTypeDefinition
@@ -60,9 +84,16 @@ export interface ProtoGrpcType {
         ToolCallStartedEvent: MessageTypeDefinition
         ToolResultContentBlock: MessageTypeDefinition
         ToolUseContentBlock: MessageTypeDefinition
+        TranslateProjectPathsRequest: MessageTypeDefinition
+        TranslateProjectPathsResponse: MessageTypeDefinition
+        TranslatedPathEntry: MessageTypeDefinition
         TurnAbortedEvent: MessageTypeDefinition
         TurnSettledEvent: MessageTypeDefinition
         TurnStatus: EnumTypeDefinition
+        UnregisterRepoRequest: MessageTypeDefinition
+        UnregisterRepoResponse: MessageTypeDefinition
+        UpdateRegisteredRepoRequest: MessageTypeDefinition
+        UpdateRegisteredRepoResponse: MessageTypeDefinition
         UsageMetrics: MessageTypeDefinition
         UsageUpdatedEvent: MessageTypeDefinition
         UserTurnCommittedEvent: MessageTypeDefinition

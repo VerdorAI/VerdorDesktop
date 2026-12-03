@@ -22,6 +22,8 @@ import {
 import { useTerminalTasks } from '@/features/terminal/useTerminalTasks';
 import { formatDurationMs, truncatePath } from '@/lib/format';
 import { cn } from '@/lib/utils';
+import { formatProjectPathDisplay, useProjectStore } from '@/stores/project.store';
+import { useSessionStore } from '@/stores/session.store';
 import { useTerminalStore } from '@/stores/terminal.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
@@ -157,6 +159,8 @@ export const TimelineStep = React.memo(function TimelineStep({
 }: TimelineStepProps) {
   const [expanded, setExpanded] = React.useState(false);
   const motion = useTimelineEnterMotion(enterDelayMs);
+  const currentSession = useSessionStore((s) => s.view.session);
+  const projectsById = useProjectStore((s) => s.projectsById);
 
   if (step.kind === 'thinking') {
     const { item, isActive } = step;
@@ -222,10 +226,14 @@ export const TimelineStep = React.memo(function TimelineStep({
   const isRunning = tool.status === 'running';
   const verb = tool.activity.verb;
   const verbText = isRunning ? tool.activity.verbLabel.active : tool.activity.verbLabel.done;
-  const targetText =
+  const formattedTarget =
     verb === 'read' || verb === 'edit'
-      ? truncatePath(tool.activity.target, 64)
-      : tool.activity.target;
+      ? formatProjectPathDisplay(tool.activity.target, currentSession, projectsById)
+      : null;
+  const targetText = formattedTarget
+    ? truncatePath(formattedTarget.displayPath, 64)
+    : tool.activity.target;
+  const targetTitle = formattedTarget ? formattedTarget.fullPath : tool.activity.target;
 
   const durationText = !isRunning ? formatDurationMs(tool.durationMs) : '';
   const diffStats = tool.diffStats ?? tool.activity.diffStats;
@@ -280,7 +288,7 @@ export const TimelineStep = React.memo(function TimelineStep({
             </span>
             {targetText ? (
               <span
-                title={tool.activity.target}
+                title={targetTitle}
                 className="truncate font-mono text-[12.5px] text-muted-foreground"
               >
                 {targetText}

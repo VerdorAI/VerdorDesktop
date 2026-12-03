@@ -10,6 +10,7 @@ import type { PluginStateChangedNotice as _verdor_core_v1_PluginStateChangedNoti
 import type { PluginUiEffectNotice as _verdor_core_v1_PluginUiEffectNotice, PluginUiEffectNotice__Output as _verdor_core_v1_PluginUiEffectNotice__Output } from '../../../verdor/core/v1/PluginUiEffectNotice';
 import type { PluginViewPatchedNotice as _verdor_core_v1_PluginViewPatchedNotice, PluginViewPatchedNotice__Output as _verdor_core_v1_PluginViewPatchedNotice__Output } from '../../../verdor/core/v1/PluginViewPatchedNotice';
 import type { WorkspaceFsChangedNotice as _verdor_core_v1_WorkspaceFsChangedNotice, WorkspaceFsChangedNotice__Output as _verdor_core_v1_WorkspaceFsChangedNotice__Output } from '../../../verdor/core/v1/WorkspaceFsChangedNotice';
+import type { ProjectTopologyChangedNotice as _verdor_core_v1_ProjectTopologyChangedNotice, ProjectTopologyChangedNotice__Output as _verdor_core_v1_ProjectTopologyChangedNotice__Output } from '../../../verdor/core/v1/ProjectTopologyChangedNotice';
 import type { Long } from '@grpc/proto-loader';
 
 export interface NoticeFrame {
@@ -25,7 +26,8 @@ export interface NoticeFrame {
   'pluginUiEffect'?: (_verdor_core_v1_PluginUiEffectNotice | null);
   'pluginViewPatched'?: (_verdor_core_v1_PluginViewPatchedNotice | null);
   'workspaceFsChanged'?: (_verdor_core_v1_WorkspaceFsChangedNotice | null);
-  'payload'?: "heartbeat"|"sessionChanged"|"approvalPending"|"approvalResolved"|"backgroundTask"|"daemonStatus"|"pluginStateChanged"|"pluginUiEffect"|"pluginViewPatched"|"workspaceFsChanged";
+  'projectTopologyChanged'?: (_verdor_core_v1_ProjectTopologyChangedNotice | null);
+  'payload'?: "heartbeat"|"sessionChanged"|"approvalPending"|"approvalResolved"|"backgroundTask"|"daemonStatus"|"pluginStateChanged"|"pluginUiEffect"|"pluginViewPatched"|"workspaceFsChanged"|"projectTopologyChanged";
 }
 
 export interface NoticeFrame__Output {
@@ -41,5 +43,6 @@ export interface NoticeFrame__Output {
   'pluginUiEffect'?: (_verdor_core_v1_PluginUiEffectNotice__Output | null);
   'pluginViewPatched'?: (_verdor_core_v1_PluginViewPatchedNotice__Output | null);
   'workspaceFsChanged'?: (_verdor_core_v1_WorkspaceFsChangedNotice__Output | null);
-  'payload'?: "heartbeat"|"sessionChanged"|"approvalPending"|"approvalResolved"|"backgroundTask"|"daemonStatus"|"pluginStateChanged"|"pluginUiEffect"|"pluginViewPatched"|"workspaceFsChanged";
+  'projectTopologyChanged'?: (_verdor_core_v1_ProjectTopologyChangedNotice__Output | null);
+  'payload'?: "heartbeat"|"sessionChanged"|"approvalPending"|"approvalResolved"|"backgroundTask"|"daemonStatus"|"pluginStateChanged"|"pluginUiEffect"|"pluginViewPatched"|"workspaceFsChanged"|"projectTopologyChanged";
 }

@@ -1,13 +1,81 @@
-import type { SessionSummary__Output } from '@shared/types/index';
+import type {
+  ProjectSummary__Output,
+  RegisteredRepo__Output,
+  SessionSummary__Output,
+} from '@shared/types/index';
+import { extractProjectName } from '@/lib/format';
+import { resolveSessionMounts } from '@/stores/project.store';
 import type { ProjectSessionGroup } from '@/stores/session.store';
-import type { SidebarSessionIndicator } from '@/stores/ui.store';
+import {
+  deriveSidebarSessionIndicator,
+  type SidebarSessionIndicator,
+} from '@/stores/ui.store';
 
 // ==============================
-// 导出公共配置接口
+// 导出公共配置接口与三状态视图契约
 // ==============================
+
+/** 左侧边栏三状态视图分区标识：`needs_review`（等待查阅）、`running`（进行中）、`idle`（等待中）。 */
+export type SidebarStatusGroup = 'needs_review' | 'running' | 'idle';
 
 /**
- * {@link filterProjectGroups} 的过滤与置顶排序配置选项。
+ * 侧边栏三状态分区中单条会话的派生渲染条目。
+ */
+export interface SidebarStatusSessionItem {
+  /** 原始会话摘要对象。 */
+  readonly session: SessionSummary__Output;
+  /** 经「本地别名 ＞ 原始标题 ＞ 新对话」解析的展示标题。 */
+  readonly displayTitle: string;
+  /** 互斥优先级状态指示器。 */
+  readonly indicator: SidebarSessionIndicator;
+  /** 归属的状态分组。 */
+  readonly group: SidebarStatusGroup;
+  /** 是否为已置顶对话。 */
+  readonly isPinned: boolean;
+  /** 克制的已挂载项目微标（0 挂载为 `null`）。 */
+  readonly mountBadge: { readonly label: string; readonly title: string } | null;
+}
+
+/**
+ * 侧边栏单个状态分区的聚合结构。
+ */
+export interface SidebarStatusSection {
+  /** 分区标识。 */
+  readonly id: SidebarStatusGroup;
+  /** 分区中文标题（等待查阅 / 进行中 / 等待中）。 */
+  readonly label: string;
+  /** 分区内已排序的会话渲染条目列表。 */
+  readonly items: readonly SidebarStatusSessionItem[];
+}
+
+/**
+ * {@link buildSidebarStatusSections} 的输入参数。
+ */
+export interface BuildSidebarStatusSectionsOptions {
+  /** 全量会话摘要列表。 */
+  readonly sessions: readonly SessionSummary__Output[];
+  /** 当前活跃会话 ID。 */
+  readonly activeSessionId: string | null;
+  /** 当前活跃会话是否正在流式运行。 */
+  readonly isActiveTurnRunning?: boolean;
+  /** 各会话待审批数量映射表。 */
+  readonly pendingApprovalBySession?: Readonly<Record<string, number>>;
+  /** 各会话已读序列号映射表。 */
+  readonly sessionReadSeq?: Readonly<Record<string, number>>;
+  /** 已置顶对话 ID 列表。 */
+  readonly pinnedSessionIds?: readonly string[];
+  /** 本机对话别名映射表。 */
+  readonly localSessionAliases?: Readonly<Record<string, string>>;
+  /** 虚拟项目详情缓存表。 */
+  readonly projectsById?: Readonly<Record<string, ProjectSummary__Output>>;
+  /** 搜索过滤词。 */
+  readonly query?: string;
+  /** 当前选中的项目库筛选条目；`null` 或省略表示不过滤。 */
+  readonly filterRepo?: RegisteredRepo__Output | null;
+}
+
+/**
+ * {@link filterProjectGroups} 的过滤与置顶排序配置选项（向后兼容保留）。
  */
 export interface FilterProjectGroupsOptions {
   /** 搜索关键字，按项目名称、工作区根路径、原始标题与本地别名模糊匹配（忽略大小写）。 */
@@ -27,7 +95,7 @@ export interface FilterProjectGroupsOptions {
 // 侧边栏非空闲对话状态圆点的视觉与可访问性描述符
 interface SessionIndicatorVisualMeta {
   readonly className: string; // Tailwind 尺寸与状态色阶类名
-  readonly label: string;     // 悬停 title 与 aria-label 文本
+  readonly label: string; // 悬停 title 与 aria-label 文本
 }
 
 /**
@@ -39,17 +107,23 @@ export const SESSION_INDICATOR_META: Readonly<
   Record<Exclude<SidebarSessionIndicator, 'idle'>, SessionIndicatorVisualMeta>
 > = {
   approval_needed: {
-    className: 'size-1.5 shrink-0 rounded-full bg-amber',            // 琥珀色提示存在待审批项
-    label: '有待决审批',                                             // 待决审批提示文案
+    className: 'size-1.5 shrink-0 rounded-full bg-amber', // 琥珀色提示存在待审批项
+    label: '有待决审批', // 待决审批提示文案
   },
   running: {
     className: 'size-1.5 shrink-0 rounded-full bg-primary dot-running', // 主色脉冲指示运行中
-    label: '运行中',                                                 // 运行中提示文案
+    label: '运行中', // 运行中提示文案
   },
   unread: {
-    className: 'size-1.5 shrink-0 rounded-full bg-foreground/45',    // 中性半透明圆点提示未读更新
-    label: '未读更新',                                               // 未读更新提示文案
+    className: 'size-1.5 shrink-0 rounded-full bg-foreground/45', // 中性半透明圆点提示未读更新
+    label: '未读更新', // 未读更新提示文案
   },
+};
+
+const STATUS_SECTION_LABELS: Readonly<Record<SidebarStatusGroup, string>> = {
+  needs_review: '等待查阅',
+  running: '进行中',
+  idle: '等待中',
 };
 
 // ==============================
@@ -57,11 +131,22 @@ export const SESSION_INDICATOR_META: Readonly<
 // ==============================
 
 /**
+ * 将单条会话的互斥指示器映射为三状态视图分组。
+ */
+export function deriveSidebarStatusGroup(indicator: SidebarSessionIndicator): SidebarStatusGroup {
+  if (indicator === 'approval_needed' || indicator === 'unread') {
+    return 'needs_review';
+  }
+  if (indicator === 'running') {
+    return 'running';
+  }
+  return 'idle';
+}
+
+/**
  * 解析会话摘要中的更新或创建时间戳字符串为毫秒数值。
  *
  * @internal
- * @param session - 包含 `updatedUnixMs` 与 `createdUnixMs` 的会话摘要片段
- * @returns 解析失败或为空时回退返回 `0`
  */
 export function parseSessionTimestamp(
   session: Pick<SessionSummary__Output, 'updatedUnixMs' | 'createdUnixMs'>,
@@ -73,8 +158,6 @@ export function parseSessionTimestamp(
  * 解析会话摘要中的 `latestSeq` 字符串序号为整数。
  *
  * @internal
- * @param session - 包含 `latestSeq` 的会话摘要片段
- * @returns 非法或空串时回退返回 `0`
  */
 export function parseLatestSeq(session: Pick<SessionSummary__Output, 'latestSeq'>): number {
   return Number.parseInt(session.latestSeq || '0', 10) || 0;
@@ -85,10 +168,6 @@ export function parseLatestSeq(session: Pick<SessionSummary__Output, 'latestSeq'
  *
  * @remarks
  * 解析优先级严格为：`localSessionAliases[sessionId]` 非空剪裁串 ＞ 会话原始 `title` ＞ 兜底文案 `'新对话'`。
- *
- * @param session - 会话摘要中的标识与原始标题字段
- * @param localSessionAliases - 可选的本机对话别名映射表
- * @returns 用于渲染的展示标题文本
  */
 export function resolveSessionDisplayTitle(
   session: Pick<SessionSummary__Output, 'sessionId' | 'title'>,
@@ -102,17 +181,72 @@ export function resolveSessionDisplayTitle(
 }
 
 /**
- * 对单个项目分组内的对话数组执行纯函数不可变排序（仅限对话维度置顶）。
- *
- * @remarks
- * 排序规则如下：
- * 1. 存在于 `pinnedSessionIds` 中的对话排在最前，并按其在 `pinnedSessionIds` 中首次出现的下标升序排列；
- * 2. 未置顶对话按 `updatedUnixMs || createdUnixMs` 时间戳倒序排列。
- *
- * @typeParam T - 携带 `sessionId` 及时间戳字段的会话条目类型
- * @param sessions - 原始会话数组（不会被原地修改）
- * @param pinnedSessionIds - 有序置顶会话 ID 列表
- * @returns 排好序的新会话数组
+ * 计算单条会话的克制已挂载项目微标（0 挂载不显示，1 挂载显仓库名，N 挂载显 `<主仓名> +(N-1)`）。
+ */
+export function formatSessionMountBadge(
+  session: SessionSummary__Output,
+  projectsById: Readonly<Record<string, ProjectSummary__Output>> = {},
+): { readonly label: string; readonly title: string } | null {
+  const mounts = resolveSessionMounts(session, projectsById);
+  if (mounts.length === 1) {
+    const primary = mounts[0];
+    return {
+      label: primary.mountAlias || extractProjectName(primary.originRootPath),
+      title: primary.activeTargetPath || primary.originRootPath,
+    };
+  }
+  if (mounts.length > 1) {
+    const primaryName = mounts[0].mountAlias || extractProjectName(mounts[0].originRootPath);
+    return {
+      label: `${primaryName} +${mounts.length - 1}`,
+      title: mounts
+        .map((m) => `${m.mountAlias}: ${m.activeTargetPath || m.originRootPath}`)
+        .join('\n'),
+    };
+  }
+  // 0 挂载的虚拟项目不显示微标；仅兼容存量未绑定 projectId 的旧单仓会话。
+  if (!session.projectId && session.workspaceRoot) {
+    return {
+      label: extractProjectName(session.workspaceRoot),
+      title: session.workspaceRoot,
+    };
+  }
+  return null;
+}
+
+/**
+ * 判断指定会话是否命中某个已登记项目库筛选芯片（按 `repoId` 或规范化路径匹配）。
+ */
+export function matchesRepoFilter(
+  session: SessionSummary__Output,
+  filterRepo: RegisteredRepo__Output | null | undefined,
+  projectsById: Readonly<Record<string, ProjectSummary__Output>> = {},
+): boolean {
+  if (!filterRepo) return true;
+  const normalize = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+  const targetPath = normalize(filterRepo.originRootPath);
+
+  const mounts = resolveSessionMounts(session, projectsById);
+  if (
+    mounts.some(
+      (mount) =>
+        (mount.repoId && mount.repoId === filterRepo.repoId) ||
+        (mount.originRootPath && normalize(mount.originRootPath) === targetPath) ||
+        (mount.activeTargetPath && normalize(mount.activeTargetPath) === targetPath),
+    )
+  ) {
+    return true;
+  }
+
+  if (session.workspaceRoot && normalize(session.workspaceRoot) === targetPath) {
+    return true;
+  }
+
+  return false;
+}
+
+/**
+ * 对会话数组执行纯函数不可变排序（仅限对话维度置顶）。
  */
 export function sortSessionsWithPins<
   T extends Pick<SessionSummary__Output, 'sessionId' | 'updatedUnixMs' | 'createdUnixMs'>,
@@ -141,17 +275,118 @@ export function sortSessionsWithPins<
 }
 
 /**
- * 对侧边栏项目分组执行纯函数过滤与组内对话置顶排序流水线。
+ * 按注意力优先级构建 Sidebar 三状态视图分区：`等待查阅` → `进行中` → `等待中`。
  *
  * @remarks
- * 架构红线：
- * - 严格保持传入 `groups` 的项目顺序，严禁任何项目目录置顶或跨项目提升；
- * - 每个项目内部通过 {@link sortSessionsWithPins} 对话列表重排；
- * - 若关键字命中项目名称或工作区路径，则保留该项目下全部对话；否则仅保留原始标题或本地别名匹配的对话，并同步更新 `sessionCount`。
- *
- * @param groups - 按项目近期活跃度排好序的原始分组列表
- * @param options - 可选的搜索关键字、置顶 ID 与本地别名映射
- * @returns 过滤与排序后的项目分组数组
+ * - `等待查阅`（`needs_review`）与 `进行中`（`running`）在空态时自动省略不返回；
+ * - `等待中`（`idle`）内支持仅对话置顶（按 `pinnedSessionIds` 顺序排于顶部），其余按更新时间倒序；
+ * - 关键字搜索同时匹配对话标题、本地别名、已挂载项目名与原始物理路径。
+ */
+export function buildSidebarStatusSections(
+  options: BuildSidebarStatusSectionsOptions,
+): SidebarStatusSection[] {
+  const {
+    sessions,
+    activeSessionId,
+    isActiveTurnRunning = false,
+    pendingApprovalBySession = {},
+    sessionReadSeq = {},
+    pinnedSessionIds = [],
+    localSessionAliases = {},
+    projectsById = {},
+    query = '',
+    filterRepo = null,
+  } = options;
+
+  const normalizedQuery = query.trim().toLowerCase();
+  const buckets: Record<SidebarStatusGroup, SidebarStatusSessionItem[]> = {
+    needs_review: [],
+    running: [],
+    idle: [],
+  };
+
+  for (const session of sessions) {
+    if (!matchesRepoFilter(session, filterRepo, projectsById)) {
+      continue;
+    }
+
+    const displayTitle = resolveSessionDisplayTitle(session, localSessionAliases);
+    const mountBadge = formatSessionMountBadge(session, projectsById);
+    const mounts = resolveSessionMounts(session, projectsById);
+
+    if (normalizedQuery) {
+      const haystacks = [
+        displayTitle,
+        session.title ?? '',
+        session.workspaceRoot ?? '',
+        mountBadge?.label ?? '',
+        ...mounts.flatMap((m) => [m.mountAlias, m.originRootPath, m.activeTargetPath]),
+      ];
+      const matched = haystacks.some((h) => h.toLowerCase().includes(normalizedQuery));
+      if (!matched) continue;
+    }
+
+    const isStreaming =
+      session.turnStatus === 'TURN_STATUS_RUNNING' ||
+      (session.sessionId === activeSessionId && isActiveTurnRunning);
+    const indicator = deriveSidebarSessionIndicator({
+      sessionId: session.sessionId,
+      activeSessionId,
+      pendingApprovalCount: pendingApprovalBySession[session.sessionId] ?? 0,
+      isStreaming,
+      latestSeq: parseLatestSeq(session),
+      lastReadSeq: sessionReadSeq[session.sessionId] ?? 0,
+    });
+    const group = deriveSidebarStatusGroup(indicator);
+
+    buckets[group].push({
+      session,
+      displayTitle,
+      indicator,
+      group,
+      isPinned: pinnedSessionIds.includes(session.sessionId),
+      mountBadge,
+    });
+  }
+
+  // 等待查阅：待审批优先于未读，再按更新时间倒序
+  buckets.needs_review.sort((a, b) => {
+    if (a.indicator !== b.indicator) {
+      return a.indicator === 'approval_needed' ? -1 : 1;
+    }
+    return parseSessionTimestamp(b.session) - parseSessionTimestamp(a.session);
+  });
+
+  // 进行中：按更新时间倒序
+  buckets.running.sort(
+    (a, b) => parseSessionTimestamp(b.session) - parseSessionTimestamp(a.session),
+  );
+
+  // 等待中：仅对话置顶优先于顶部，其余按更新时间倒序
+  const orderedIdleSessions = sortSessionsWithPins(
+    buckets.idle.map((item) => item.session),
+    pinnedSessionIds,
+  );
+  const idleMap = new Map(buckets.idle.map((item) => [item.session.sessionId, item]));
+  buckets.idle = orderedIdleSessions
+    .map((s) => idleMap.get(s.sessionId))
+    .filter((item): item is SidebarStatusSessionItem => Boolean(item));
+
+  const sections: SidebarStatusSection[] = [];
+  for (const id of ['needs_review', 'running', 'idle'] as const) {
+    if (buckets[id].length > 0) {
+      sections.push({
+        id,
+        label: STATUS_SECTION_LABELS[id],
+        items: buckets[id],
+      });
+    }
+  }
+  return sections;
+}
+
+/**
+ * 对侧边栏项目分组执行纯函数过滤与组内对话置顶排序流水线（向后兼容保留）。
  */
 export function filterProjectGroups(
   groups: readonly ProjectSessionGroup[],

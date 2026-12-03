@@ -30,8 +30,10 @@ export interface MentionPopoverHandle {
 export interface MentionPopoverProps {
   /** 受控打开状态；`false` 时组件直接返回 `null` 并重置高亮索引与错误消息。 */
   open: boolean;
-  /** 用于查询工作区文件的根目录绝对路径；为空串时提示未绑定工作区。 */
+  /** 用于查询工作区文件的根目录绝对路径；为空串时提示未挂载项目。 */
   workspaceRoot: string;
+  /** 多挂载态下当前聚焦仓库的挂载别名（用于展示 `[<mount_alias>]` 提示）。 */
+  mountAlias?: string;
   /** `@` 之后的当前过滤关键词文本。 */
   query: string;
   /** 用户通过鼠标或键盘确认选择某个文件/目录候选项时的回调。 */
@@ -60,7 +62,7 @@ export interface MentionPopoverProps {
  * - 无障碍语义采用 `role="listbox"` 与子项 `role="option"` + `aria-selected`。
  */
 export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopoverProps>(
-  function MentionPopover({ open, workspaceRoot, query, onSelect, onClose, className }, ref) {
+  function MentionPopover({ open, workspaceRoot, mountAlias, query, onSelect, onClose, className }, ref) {
     const completeMention = useWorkspaceStore((s) => s.completeMention);
     const [candidates, setCandidates] = React.useState<readonly MentionCandidate__Output[]>([]);
     const [loading, setLoading] = React.useState(false);
@@ -79,7 +81,7 @@ export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopo
       if (!workspaceRoot) {
         setCandidates([]);
         setLoading(false);
-        setErrorText('当前会话尚未绑定工作区根目录');
+        setErrorText('当前对话未挂载项目，请先在顶栏挂载项目库中的仓库');
         return;
       }
 
@@ -165,7 +167,9 @@ export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopo
         )}
       >
         <div className="flex items-center justify-between px-2.5 py-1 text-[11.5px] font-medium text-muted-foreground">
-          <span>引用文件 {query ? `· "${query}"` : ''}</span>
+          <span className="truncate">
+            引用文件 {mountAlias ? `[${mountAlias}]` : ''} {query ? `· "${query}"` : ''}
+          </span>
           {loading ? (
             <Loader2 className="size-3 spin-slow text-muted-foreground" strokeWidth={1.75} />
           ) : (

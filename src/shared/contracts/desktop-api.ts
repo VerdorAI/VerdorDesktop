@@ -11,6 +11,7 @@
 import type { DesktopBrowserBridge } from './apis/browser';
 import type { ConnectionDesktopApi } from './apis/connection';
 import type { PluginPreviewBridge } from './apis/plugin';
+import type { DesktopProjectBridge } from './apis/project.api';
 import type { BackgroundDesktopApi, SessionDesktopApi } from './apis/session-background';
 import type {
   ConfigDesktopApi,
@@ -29,6 +30,7 @@ export type {
   ConnectionDesktopApi,
   DesktopBrowserBridge,
   DesktopEventSubscriptions,
+  DesktopProjectBridge,
   PluginPreviewBridge,
   SessionDesktopApi,
   WorkspaceDesktopApi,
@@ -62,6 +64,8 @@ export interface VerdorDesktopApi
     DesktopEventSubscriptions {
   /** Electron 桌面原生内嵌浏览器桥接（纯静态 Web 运行时缺省）。 */
   readonly browser?: DesktopBrowserBridge;
+  /** 虚拟项目空间与项目库桥接（Wave 2 接入前或连接旧版守护进程时可缺省）。 */
+  readonly project?: DesktopProjectBridge;
 }
 
 /**

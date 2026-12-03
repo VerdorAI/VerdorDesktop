@@ -46,6 +46,9 @@ export function makeSessionSummary(
     modelProvider: 'anthropic',
     modelId: 'claude-sonnet-4',
     undoCount: 1,
+    projectId: '',
+    projectHash: '',
+    mountedRepos: [],
     ...overrides,
   };
 }

@@ -54,11 +54,19 @@ export {
 } from './SessionContextMenu';
 export {
   ProjectTree,
+  buildSidebarStatusSections,
+  deriveSidebarStatusGroup,
   filterProjectGroups,
+  formatSessionMountBadge,
+  matchesRepoFilter,
   resolveSessionDisplayTitle,
   sortSessionsWithPins,
+  type BuildSidebarStatusSectionsOptions,
   type FilterProjectGroupsOptions,
   type ProjectTreeProps,
+  type SidebarStatusGroup,
+  type SidebarStatusSection,
+  type SidebarStatusSessionItem,
 } from './ProjectTree';
 export { NodeSwitcher, type NodeSwitcherProps } from './NodeSwitcher';
 export { WorktreeList, type WorktreeListProps } from './WorktreeList';

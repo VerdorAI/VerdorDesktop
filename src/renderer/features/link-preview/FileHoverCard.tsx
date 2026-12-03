@@ -1,6 +1,8 @@
 import * as React from 'react';
 import { Check, Copy, FileCode2, PanelRightOpen } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { formatProjectPathDisplay, useProjectStore } from '@/stores/project.store';
+import { useSessionStore } from '@/stores/session.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import {
   defaultFileSnippetCache,
@@ -93,6 +95,8 @@ export function FileHoverCard({
 }: FileHoverCardProps) {
   const storeWorkspaceRoot = useWorkspaceStore((s) => s.workspaceRoot);
   const gitStatus = useWorkspaceStore((s) => s.gitStatus);
+  const currentSession = useSessionStore((s) => s.view.session);
+  const projectsById = useProjectStore((s) => s.projectsById);
   const resolvedRoot = workspaceRoot ?? storeWorkspaceRoot;
   const source = snippetSource ?? getFileSnippetSource();
 
@@ -103,7 +107,14 @@ export function FileHoverCard({
   const scrollContainerRef = React.useRef<HTMLDivElement | null>(null);
   const targetRowRef = React.useRef<HTMLTableRowElement | null>(null);
 
-  const fileRefText = formatFileReference(target);
+  const pathDisplay = React.useMemo(
+    () => formatProjectPathDisplay(target.filePath, currentSession, projectsById),
+    [currentSession, projectsById, target.filePath],
+  );
+  const fileRefText = formatFileReference({
+    ...target,
+    filePath: pathDisplay.fullPath || target.filePath,
+  });
 
   React.useEffect(() => {
     let cancelled = false;
@@ -199,7 +210,7 @@ export function FileHoverCard({
             className="truncate font-mono text-[12px] font-medium text-foreground"
             title={fileRefText}
           >
-            {target.filePath}
+            {pathDisplay.displayPath || target.filePath}
           </span>
           {target.startLine !== undefined ? (
             <span className="shrink-0 rounded bg-secondary px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground tabular">

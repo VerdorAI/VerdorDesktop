@@ -33,7 +33,7 @@ export type NodeDrawerKind = 'harnesses' | 'config';
 export type WorkspaceRouteTab = 'changes' | 'worktrees' | 'checkpoints';
 
 /** 设置路由的子分区标识。 */
-export type SettingsRouteSection = 'harnesses' | 'models' | 'diagnostics';
+export type SettingsRouteSection = 'projects' | 'harnesses' | 'models' | 'diagnostics';
 
 /** `/connect` 路由的 URL Search 参数结构。 */
 export interface ConnectSearch {
@@ -104,7 +104,12 @@ export function validateWorkspaceSearch(search: Record<string, unknown>): Worksp
  */
 export function validateSettingsSearch(search: Record<string, unknown>): SettingsSearch {
   const section = search.section;
-  if (section === 'harnesses' || section === 'models' || section === 'diagnostics') {
+  if (
+    section === 'projects' ||
+    section === 'harnesses' ||
+    section === 'models' ||
+    section === 'diagnostics'
+  ) {
     return { section };
   }
   return {};
