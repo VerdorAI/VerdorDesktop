@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 基于代码声明的集中式 TanStack Hash 路由树、参数校验与跨运行时连接守卫。
+ */
+
 import React from 'react';
 import {
   Outlet,
@@ -15,28 +19,51 @@ import { useSessionStore } from '@/stores/session.store';
 import { useTerminalStore } from '@/stores/terminal.store';
 import { useWorkspaceStore, type InspectorTab } from '@/stores/workspace.store';
 
+// ==============================
+// 导出路由参数类型与 Search 校验器
+// ==============================
+
+/** `/connect` 路由允许的连接引导页签模式。 */
 export type ConnectRouteMode = 'local' | 'remote' | 'hub';
+
+/** 节点布局路由通过 Search 参数打开的辅助抽屉类型。 */
 export type NodeDrawerKind = 'harnesses' | 'config';
+
+/** 全屏工作区检查器路由的子视图页签标识。 */
 export type WorkspaceRouteTab = 'changes' | 'worktrees' | 'checkpoints';
+
+/** 设置路由的子分区标识。 */
 export type SettingsRouteSection = 'harnesses' | 'models' | 'diagnostics';
 
+/** `/connect` 路由的 URL Search 参数结构。 */
 export interface ConnectSearch {
+  /** 指定连接引导向导默认定位的模式页签。 */
   mode?: ConnectRouteMode;
 }
 
+/** `/nodes/$nodeId` 布局路由的 URL Search 参数结构。 */
 export interface NodeLayoutSearch {
+  /** 是否在路由进入时强制同步底部/右侧终端抽屉开关态。 */
   terminal?: boolean;
+  /** 可选需要唤起的节点全局辅助抽屉类型。 */
   drawer?: NodeDrawerKind;
 }
 
+/** `/nodes/$nodeId/workspace` 路由的 URL Search 参数结构。 */
 export interface WorkspaceSearch {
+  /** 工作区检查器默认切换的页签视图。 */
   tab?: WorkspaceRouteTab;
 }
 
+/** `/nodes/$nodeId/settings` 路由的 URL Search 参数结构。 */
 export interface SettingsSearch {
+  /** 设置页默认定位的配置章节。 */
   section?: SettingsRouteSection;
 }
 
+/**
+ * 校验并清洗 `/connect` 路由的原始 URL Search 参数，非法取值将被静默剔除。
+ */
 export function validateConnectSearch(search: Record<string, unknown>): ConnectSearch {
   const mode = search.mode;
   if (mode === 'local' || mode === 'remote' || mode === 'hub') {
@@ -45,6 +72,9 @@ export function validateConnectSearch(search: Record<string, unknown>): ConnectS
   return {};
 }
 
+/**
+ * 校验并归一化 `/nodes/$nodeId` 布局路由的 URL Search 参数（兼容布尔值与 `'true'`/`'false'` 字符串）。
+ */
 export function validateNodeLayoutSearch(search: Record<string, unknown>): NodeLayoutSearch {
   const result: NodeLayoutSearch = {};
   if (typeof search.terminal === 'boolean') {
@@ -58,6 +88,9 @@ export function validateNodeLayoutSearch(search: Record<string, unknown>): NodeL
   return result;
 }
 
+/**
+ * 校验并清洗 `/nodes/$nodeId/workspace` 路由的原始 Search 参数。
+ */
 export function validateWorkspaceSearch(search: Record<string, unknown>): WorkspaceSearch {
   const tab = search.tab;
   if (tab === 'changes' || tab === 'worktrees' || tab === 'checkpoints') {
@@ -66,6 +99,9 @@ export function validateWorkspaceSearch(search: Record<string, unknown>): Worksp
   return {};
 }
 
+/**
+ * 校验并清洗 `/nodes/$nodeId/settings` 路由的原始 Search 参数。
+ */
 export function validateSettingsSearch(search: Record<string, unknown>): SettingsSearch {
   const section = search.section;
   if (section === 'harnesses' || section === 'models' || section === 'diagnostics') {
@@ -74,40 +110,40 @@ export function validateSettingsSearch(search: Record<string, unknown>): Setting
   return {};
 }
 
-function mapWorkspaceRouteTabToInspector(tab: WorkspaceRouteTab): InspectorTab {
-  return tab === 'changes' ? 'diff' : tab;
-}
+// ==============================
+// 导出视图注入契约与路由器工厂
+// ==============================
 
 /**
- * Injectable view table so Wave 2/3 feature components (`WorkbenchShell`, `ConnectionPage`,
- * `ChatTimeline`, `InspectorPanel`, `SettingsPage`, `PetOverlayPage`) can plug directly into
- * the centralized Hash route tree without rewriting routing guards.
+ * 可注入的路由槽位视图映射表。
+ *
+ * @remarks
+ * 允许业务壳层与功能页（如 `WorkbenchShell`、`ConnectionPage`、`SessionChatPage`、
+ * `InspectorPanel`、`SettingsPage`、`PetOverlayPage`）以依赖反转方式接入集中式 Hash 路由树，
+ * 同时让单元测试能基于占位槽位直接验证守卫行为而不强依赖全部 UI 渲染。
  */
 export interface ZephyrRouteViews {
+  /** 根布局容器，需包含 `<Outlet />`。 */
   RootLayout: React.ComponentType;
+  /** `/connect` 节点连接向导视图。 */
   ConnectView: React.ComponentType;
+  /** `/nodes/$nodeId` 主工作台布局壳层，需包含 `<Outlet />`。 */
   WorkbenchLayout: React.ComponentType;
+  /** `/nodes/$nodeId` 无选中会话时的居中欢迎空态视图。 */
   SessionEmptyView: React.ComponentType;
+  /** `/nodes/$nodeId/sessions/$sessionId` 对话时间线视图。 */
   SessionView: React.ComponentType;
+  /** `/nodes/$nodeId/workspace` 全屏工作区检查器视图。 */
   WorkspaceView: React.ComponentType;
+  /** `/nodes/$nodeId/settings` 设置、Harness 矩阵与脱敏诊断视图。 */
   SettingsView: React.ComponentType;
+  /** `/overlay/pet` 独立透明桌宠悬浮窗视图（仅 Electron 可访问）。 */
   PetOverlayView: React.ComponentType;
 }
 
-const DefaultRootLayout: React.FC = () => <Outlet />;
-
-const DefaultWorkbenchLayout: React.FC = () => (
-  <div data-zephyr-slot="workbench-shell">
-    <Outlet />
-  </div>
-);
-
-const createPlaceholderSlot = (slotName: string): React.FC => {
-  const PlaceholderSlot: React.FC = () => <div data-zephyr-slot={slotName} />;
-  PlaceholderSlot.displayName = `Slot(${slotName})`;
-  return PlaceholderSlot;
-};
-
+/**
+ * 默认路由视图槽位映射（主要供无 UI 路由守卫测试使用）。
+ */
 export const DEFAULT_ROUTE_VIEWS: ZephyrRouteViews = {
   RootLayout: DefaultRootLayout,
   ConnectView: createPlaceholderSlot('connect'),
@@ -119,13 +155,31 @@ export const DEFAULT_ROUTE_VIEWS: ZephyrRouteViews = {
   PetOverlayView: createPlaceholderSlot('pet-overlay'),
 };
 
+/**
+ * {@link createZephyrRouter} 的可选路由器构造配置。
+ */
 export interface CreateZephyrRouterOptions {
+  /** 自定义历史记录实例；测试环境通常传入 `createMemoryHistory`，未提供时浏览器使用 HashHistory。 */
   history?: RouterHistory;
 }
 
 /**
- * Builds the centralized Code-Based TanStack Router with `createHashHistory()`
- * and all 7 design/0005 §1 routes + capability & connection guards.
+ * 构建集中式 TanStack Router 实例，装配 `design/0005 §1` 全部 7 条路由与守卫契约。
+ *
+ * @remarks
+ * 路由拓扑与核心守卫包括：
+ * 1. `/`：根据连接状态自动重定向至 `/nodes/$nodeId` 或 `/connect`；
+ * 2. `/connect`：纯 Web 运行时下若请求 `?mode=local` 且无本机探测/边车能力，自动回退重定向至 `?mode=remote`；
+ * 3. `/nodes/$nodeId`：校验目标节点处于 `'connected'` 状态（未连接则回退 `/connect`），并同步 `terminal` Search 态；
+ * 4. `/nodes/$nodeId/`：渲染新建对话欢迎舞台空态；
+ * 5. `/nodes/$nodeId/sessions/$sessionId`：若目标会话非当前活跃会话，自动触发 `selectSession`；
+ * 6. `/nodes/$nodeId/workspace`：同步工作区检查器页签并异步拉取当前工作区 Git 与 Worktree 状态；
+ * 7. `/nodes/$nodeId/settings`：渲染设置与诊断页；
+ * 8. `/overlay/pet`：受 `canFloatPetWindow` 能力保护，纯 Web 运行时直接重定向回 `/`（进而落入 `/connect`）。
+ *
+ * @param customViews - 按需覆盖默认占位槽位的真实组件视图映射
+ * @param options - 路由器构造选项（如自定义历史实现）
+ * @returns 已注册完整路由树的 TanStack Router 实例
  */
 export function createZephyrRouter(
   customViews?: Partial<ZephyrRouteViews>,
@@ -143,7 +197,7 @@ export function createZephyrRouter(
     },
   });
 
-  // 1. `/` — Entry redirect: connected node -> `/nodes/$nodeId`, otherwise `/connect`
+  // 1. `/` — 入口重定向：已连接节点进入 `/nodes/$nodeId`，否则落回 `/connect`
   const indexRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: '/',
@@ -164,7 +218,7 @@ export function createZephyrRouter(
     component: () => null,
   });
 
-  // 2. `/connect` — Connection wizard with runtime capability fallback (Web `local` -> `remote`)
+  // 2. `/connect` — 节点连接向导（纯 Web 运行时将 local 能力探测重定向至 remote）
   const connectRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: '/connect',
@@ -185,7 +239,7 @@ export function createZephyrRouter(
     },
   });
 
-  // 3. `/nodes/$nodeId` — Persistent WorkbenchShell layout route (guards disconnected nodes)
+  // 3. `/nodes/$nodeId` — 持久工作台壳层布局路由（拦截未连接节点的非法访问）
   const nodeLayoutRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: '/nodes/$nodeId',
@@ -214,7 +268,7 @@ export function createZephyrRouter(
     },
   });
 
-  // Index child of `/nodes/$nodeId` — centered new-session welcome empty state
+  // `/nodes/$nodeId/` 默认子路由 — 居中新对话欢迎舞台空态
   const nodeIndexRoute = createRoute({
     getParentRoute: () => nodeLayoutRoute,
     path: '/',
@@ -224,7 +278,7 @@ export function createZephyrRouter(
     },
   });
 
-  // 4. `/nodes/$nodeId/sessions/$sessionId` — Active conversation timeline + composer + approval
+  // 4. `/nodes/$nodeId/sessions/$sessionId` — 活跃对话时间线、输入区与审批交互
   const sessionRoute = createRoute({
     getParentRoute: () => nodeLayoutRoute,
     path: '/sessions/$sessionId',
@@ -240,7 +294,7 @@ export function createZephyrRouter(
     },
   });
 
-  // 5. `/nodes/$nodeId/workspace` — Workspace inspector (changes / worktrees / checkpoints)
+  // 5. `/nodes/$nodeId/workspace` — 全屏工作区检查器（变更 / Worktree / 检查点）
   const workspaceRoute = createRoute({
     getParentRoute: () => nodeLayoutRoute,
     path: '/workspace',
@@ -263,7 +317,7 @@ export function createZephyrRouter(
     },
   });
 
-  // 6. `/nodes/$nodeId/settings` — Harnesses matrix, redacted model summary & diagnostics
+  // 6. `/nodes/$nodeId/settings` — 执行引擎矩阵、脱敏模型配置摘要与诊断视图
   const settingsRoute = createRoute({
     getParentRoute: () => nodeLayoutRoute,
     path: '/settings',
@@ -274,7 +328,7 @@ export function createZephyrRouter(
     },
   });
 
-  // 7. `/overlay/pet` — Standalone transparent pet window route (Electron-only)
+  // 7. `/overlay/pet` — 独立透明桌面桌宠悬浮窗路由（仅 Electron 环境可用）
   const petOverlayRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: '/overlay/pet',
@@ -325,12 +379,44 @@ export function createZephyrRouter(
   });
 }
 
+/** 幽篁桌面端集中式路由器实例类型。 */
 export type ZephyrRouter = ReturnType<typeof createZephyrRouter>;
 
+/** 默认占位视图构建的全局路由器实例，供类型注册及无 UI 测试参考。 */
 export const router: ZephyrRouter = createZephyrRouter();
 
 declare module '@tanstack/react-router' {
   interface Register {
     router: ZephyrRouter;
   }
+}
+
+// ==============================
+// 私有路由布局占位与映射辅助
+// ==============================
+
+// 将路由查询参数 tab 枚举映射到 WorkspaceStore 使用的检查器页签键值。
+function mapWorkspaceRouteTabToInspector(tab: WorkspaceRouteTab): InspectorTab {
+  return tab === 'changes' ? 'diff' : tab;
+}
+
+// 默认根容器占位：直接渲染子路由出口。
+function DefaultRootLayout(): React.ReactElement {
+  return <Outlet />;
+}
+
+// 默认工作台壳层占位：附带标准插槽标识用于测试断言。
+function DefaultWorkbenchLayout(): React.ReactElement {
+  return (
+    <div data-zephyr-slot="workbench-shell">
+      <Outlet />
+    </div>
+  );
+}
+
+// 为默认视图表构造带命名调试标识的空占位槽位组件。
+function createPlaceholderSlot(slotName: string): React.FC {
+  const PlaceholderSlot: React.FC = () => <div data-zephyr-slot={slotName} />;
+  PlaceholderSlot.displayName = `Slot(${slotName})`;
+  return PlaceholderSlot;
 }

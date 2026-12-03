@@ -1,0 +1,166 @@
+/**
+ * `[Renderer]` 桌面壳层布局几何尺寸常量、Sheet 比例边界与右侧内置模块元信息目录。
+ */
+
+import type { RightSideModuleId } from '@shared/types/index';
+import type { MotionMode, RightSideModuleMeta, ThemeMode } from './types';
+
+// ==============================
+// 导出侧边栏与右侧栏布局尺寸常量
+// ==============================
+
+/** 左侧浮动边栏默认宽度（像素）。 */
+export const SIDEBAR_WIDTH_DEFAULT = 264;
+
+/** 左侧浮动边栏允许拖拽收缩的最小宽度（像素）。 */
+export const SIDEBAR_WIDTH_MIN = 220;
+
+/** 左侧浮动边栏允许拖拽拉伸的最大宽度（像素）。 */
+export const SIDEBAR_WIDTH_MAX = 340;
+
+/** 右侧浮层卡片在基础模式及 Sheet 模式下均必须保证的最小宽度（像素）。 */
+export const RIGHT_MIN_WIDTH = 340;
+
+/** 右侧浮层基础模式默认宽度（像素）。 */
+export const RIGHT_BASE_WIDTH_DEFAULT = 340;
+
+/** 右侧浮层基础模式允许调整的最大宽度（像素）。 */
+export const RIGHT_BASE_WIDTH_MAX = 720;
+
+/** 浮动面板距离窗口视口四边以及面板间的统一视觉间隙（像素）。 */
+export const FLOATING_EDGE_GAP = 10;
+
+/** 触发移动端全屏抽屉自动收起策略的视口宽度阈值（像素）。 */
+export const MOBILE_BREAKPOINT_PX = 768;
+
+// ==============================
+// 导出自适应 Sheet 与分栏比例常量
+// ==============================
+
+/** 3/4 屏自适应 Sheet 在左侧保留的 1/4 视口安全留白比例（`design/0008`）。 */
+export const SHEET_LEFT_RESERVE_RATIO = 0.25;
+
+/** 自适应 Sheet 左侧保留安全区的下限像素值，防止窄屏下无法触发外部点击收起。 */
+export const SHEET_LEFT_RESERVE_MIN = 88;
+
+/** 自适应 Sheet 左侧保留安全区的上限像素值，防止超宽屏下过度留白。 */
+export const SHEET_LEFT_RESERVE_MAX = 560;
+
+/**
+ * 自适应 Sheet 左侧保留安全区上限的旧版别名。
+ *
+ * @deprecated 请直接改用 {@link SHEET_LEFT_RESERVE_MAX}（`560`）与 `computeSheetLeftReserve`。
+ */
+export const ADAPTIVE_RESERVE_MAX = SHEET_LEFT_RESERVE_MAX;
+
+/** 插件声明 Sheet 默认宽度占视口比例的安全下限（`spec/0005` 与 `design/0014 §4.1`）。 */
+export const PLUGIN_SHEET_WIDTH_RATIO_MIN = 0.45;
+
+/** 插件声明 Sheet 默认宽度占视口比例的安全上限（`spec/0005` 与 `design/0014 §4.1`）。 */
+export const PLUGIN_SHEET_WIDTH_RATIO_MAX = 0.8;
+
+/** 插件未声明 `defaultWidthRatio` 或值非法时采用的默认视口占比。 */
+export const PLUGIN_SHEET_WIDTH_RATIO_DEFAULT = 0.75;
+
+/** 右侧 1:2 上下分栏模式中上卡片默认的纵向占比。 */
+export const SPLIT_RATIO_DEFAULT = 0.52;
+
+/** 右侧 1:2 上下分栏允许拖拽调整的最小纵向占比。 */
+export const SPLIT_RATIO_MIN = 0.28;
+
+/** 右侧 1:2 上下分栏允许拖拽调整的最大纵向占比。 */
+export const SPLIT_RATIO_MAX = 0.72;
+
+// ==============================
+// 导出 v1 兼容尺寸别名
+// ==============================
+
+/** v1 检查器默认宽度兼容别名，映射至 {@link RIGHT_BASE_WIDTH_DEFAULT}。 */
+export const INSPECTOR_WIDTH_DEFAULT = RIGHT_BASE_WIDTH_DEFAULT;
+
+/** v1 检查器最小宽度兼容别名，映射至 {@link RIGHT_MIN_WIDTH}。 */
+export const INSPECTOR_WIDTH_MIN = RIGHT_MIN_WIDTH;
+
+/** v1 检查器最大宽度兼容别名，映射至 {@link RIGHT_BASE_WIDTH_MAX}。 */
+export const INSPECTOR_WIDTH_MAX = RIGHT_BASE_WIDTH_MAX;
+
+// ==============================
+// 导出内置右侧模块目录
+// ==============================
+
+/**
+ * 右侧浮层所有内置功能模块的有序注册表（用于启动台、加号菜单与 Tab 渲染）。
+ */
+export const RIGHT_SIDE_MODULES: readonly RightSideModuleMeta[] = [
+  {
+    id: 'git',
+    label: 'Git',
+    description: '变更文件列表与 Diff 审阅（支持弹出 Sheet）',
+    lucideIcon: 'git-branch',
+    policy: 'sheet-on-select',
+    postDesign: true,
+  },
+  {
+    id: 'files',
+    label: '文件系统',
+    description: '工作区目录与只读预览（支持弹出 Sheet）',
+    lucideIcon: 'folder-tree',
+    policy: 'sheet-on-select',
+    postDesign: true,
+  },
+  {
+    id: 'board',
+    label: '实况看板',
+    description: '运行态总览与跨模块联动（锁定紧凑）',
+    lucideIcon: 'activity',
+    policy: 'locked-compact',
+    postDesign: true,
+  },
+  {
+    id: 'terminal',
+    label: '终端',
+    description: '双类后台 PTY 与 Shell 终端（锁定紧凑）',
+    lucideIcon: 'square-terminal',
+    policy: 'locked-compact',
+    postDesign: true,
+  },
+  {
+    id: 'browser',
+    label: '浏览器',
+    description: '内嵌预览与调试浏览器（锁定紧凑）',
+    lucideIcon: 'globe',
+    policy: 'locked-compact',
+    postDesign: true,
+  },
+] as const;
+
+// ==============================
+// 内部模块索引映射
+// ==============================
+
+/**
+ * 以内置模块 ID 为键的 O(1) 查找字典，供同目录辅助模块使用。
+ *
+ * @internal
+ */
+export const MODULE_META_MAP: Record<RightSideModuleId, RightSideModuleMeta> = {
+  git: RIGHT_SIDE_MODULES[0],
+  files: RIGHT_SIDE_MODULES[1],
+  board: RIGHT_SIDE_MODULES[2],
+  terminal: RIGHT_SIDE_MODULES[3],
+  browser: RIGHT_SIDE_MODULES[4],
+};
+
+/**
+ * 渲染层首次启动及重置时采用的基础主题配置，仅供同目录 Store 初始化使用。
+ *
+ * @internal
+ */
+export const INITIAL_THEME_MODE: ThemeMode = 'dark';
+
+/**
+ * 渲染层首次启动及重置时采用的基础动效配置，仅供同目录 Store 初始化使用。
+ *
+ * @internal
+ */
+export const INITIAL_MOTION_MODE: MotionMode = 'system';

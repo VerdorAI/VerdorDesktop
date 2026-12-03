@@ -2,20 +2,86 @@ import * as React from 'react';
 import { Check, ChevronDown, ChevronUp, Copy } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
+// ==============================
+// 导出 Props 类型定义
+// ==============================
+
+/**
+ * `[Renderer]` {@link CodeBlock} 等宽代码块组件属性。
+ */
 export interface CodeBlockProps {
+  /** 要展示的完整源码文本（内部会自动规范化 `\r\n` 并剔除末尾多余空行）。 */
   code: string;
+
+  /** 可选语言标识（展示于顶部栏文件名右侧）。 */
   language?: string;
+
+  /** 可选文件名或相对路径标题。 */
   filename?: string;
+
+  /**
+   * 是否在左侧渲染不可选中的行号列。
+   *
+   * @defaultValue true
+   */
   showLineNumbers?: boolean;
-  /** Collapse automatically when line count exceeds this threshold (design/0006 §5.1: 80 lines). */
+
+  /**
+   * 触发长代码块自动折叠的行数阈值（超过该行数时默认折起并显示展开按钮）。
+   *
+   * @defaultValue 80
+   */
   collapseThreshold?: number;
-  /** Number of preview lines shown while collapsed (default 24). */
+
+  /**
+   * 折叠状态下默认预览展示的起始行数。
+   *
+   * @defaultValue 24
+   */
   collapsedPreviewLines?: number;
+
+  /**
+   * 超过折叠阈值时的初始展开状态（非受控初始值，仅在初次挂载时生效）。
+   *
+   * @defaultValue false
+   */
   defaultExpanded?: boolean;
+
+  /**
+   * 行号起始编号，常用于代码片段摘录对齐原始文件行号。
+   *
+   * @defaultValue 1
+   */
   startLine?: number;
+
+  /** 覆盖外层卡片容器的额外样式类名。 */
   className?: string;
 }
 
+// ==============================
+// 导出代码块组件
+// ==============================
+
+/**
+ * `[Renderer]` 带文件名顶栏、行号列、一键复制与长文本折叠功能的等宽代码块组件。
+ *
+ * @remarks
+ * - 当有效行数超过 `collapseThreshold`（默认 80 行）时自动截断为 `collapsedPreviewLines`（默认 24 行），
+ *   并在底部提供展开/收起切换按钮；
+ * - 复制功能调用 `navigator.clipboard.writeText`，在无权限或无头沙盒环境下失败时静默降级不抛异常。
+ *
+ * @defaultValue `showLineNumbers = true`、`collapseThreshold = 80`、`collapsedPreviewLines = 24`、`defaultExpanded = false`、`startLine = 1`
+ *
+ * @example
+ * ```tsx
+ * <CodeBlock
+ *   filename="src/main/index.ts"
+ *   language="ts"
+ *   code={sourceCode}
+ *   startLine={10}
+ * />
+ * ```
+ */
 export function CodeBlock({
   code,
   language,
@@ -50,7 +116,7 @@ export function CodeBlock({
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1800);
     } catch {
-      // Clipboard may be restricted in headless / insecure contexts.
+      // 在无头测试环境或非安全上下文中剪贴板 API 可能受限，静默降级忽略异常。
     }
   }, [code]);
 

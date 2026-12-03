@@ -25,22 +25,41 @@ import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { DiffFlipCounter } from './DiffFlipCounter';
 
+// ==============================
+// 导出常量、Hook 契约与步骤组件
+// ==============================
+
+/** 单个时间轴步骤允许调度入场交错动画的最大延迟上限（毫秒）。 */
 export const TIMELINE_MAX_DELAY_MS = 385;
 
+/**
+ * {@link useTimelineEnterMotion} Hook 的返回状态与动画句柄。
+ */
 export interface TimelineEnterMotionResult {
+  /** 是否仍处于入场动效激活窗口期。 */
   readonly entering: boolean;
+  /** 入场期间附带的 `.tl-entering` CSS 类名；动画结束后为 `undefined`。 */
   readonly className: string | undefined;
+  /** 携带 `--tl-delay` 自定义属性的内联样式对象；静止期为 `undefined`。 */
   readonly style: React.CSSProperties | undefined;
+  /** 必须绑定到动画根元素上的稳定 `onAnimationEnd` 回调，用于主动释放 GPU 合成层。 */
   readonly onAnimationEnd: (event: React.AnimationEvent<HTMLDivElement>) => void;
 }
 
 /**
- * Shared progressive Gaussian-blur entrance hook enforcing design/0006 §5.2 GPU rules:
- * 1. Only applies `.tl-entering` & `--tl-delay` when `enterDelayMs !== null` and motion is active.
- * 2. Immediately strips `.tl-entering`, inline `will-change`, and `--tl-delay` inside `onAnimationEnd`
- *    so the element settles at `filter: none` and releases its GPU compositor layer.
- * 3. `reduced` automatically uses non-blurred fade via `globals.css`; `off` or `!isWindowVisible`
- *    skips the animation class completely with zero compositor cost.
+ * `[Renderer]` 管理时间轴条目渐进模糊入场动效与 GPU 合成层释放的自定义 Hook。
+ *
+ * @remarks
+ * 依赖 `useUiStore` 的 `resolvedMotionMode` 与 `isWindowVisible`（无需额外 `Provider`）；
+ * 遵循 GPU 零常驻约束：
+ * 1. 仅当 `enterDelayMs !== null`、动效未关闭且窗口可见时，挂接 `.tl-entering` 与 `--tl-delay`；
+ * 2. 动画结束时通过稳定的 `onAnimationEnd`（`useCallback` 包装）立即移除 `.tl-entering`、
+ *    内联 `will-change` 与 `--tl-delay`，令元素回归无滤镜零合成层状态；
+ * 3. `reduced` 档位由全局样式自动退化为无模糊淡入；若窗口转入后台或动画被打断，兜底定时器会在
+ *    `clampedDelay + durationMs + 80` 毫秒后自动清除状态并在卸载时注销定时器。
+ *
+ * @param enterDelayMs - 入场交错延迟（毫秒），上限钳制为 {@link TIMELINE_MAX_DELAY_MS}；传入 `null` 时禁用动画
+ * @returns 包含动画类名、延迟样式与结束清理回调的对象，参见 {@link TimelineEnterMotionResult}
  */
 export function useTimelineEnterMotion(enterDelayMs: number | null): TimelineEnterMotionResult {
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
@@ -61,7 +80,7 @@ export function useTimelineEnterMotion(enterDelayMs: number | null): TimelineEnt
     }
   }, [resolvedMotionMode, isWindowVisible]);
 
-  // Safety fallback timer so an interrupted animation never leaves an element stuck invisible.
+  // 安全兜底定时器：防止切后台或样式被中断导致元素长期滞留在透明不可见状态。
   React.useEffect(() => {
     if (!entering) return;
     const durationMs = resolvedMotionMode === 'reduced' ? 160 : 280;
@@ -92,68 +111,40 @@ export function useTimelineEnterMotion(enterDelayMs: number | null): TimelineEnt
   };
 }
 
+/**
+ * {@link TimelineStep} 支持渲染的步骤负载辨析联合类型。
+ *
+ * @remarks
+ * 通过 `kind` 字段做穷尽分支判定：`'thinking'` 对应模型推理思考步骤并携带 `isActive` 标识，
+ * `'tool_call'` 对应普通文件读写、搜索或终端执行工具调用。
+ */
 export type TimelineStepItem =
   | { readonly kind: 'thinking'; readonly item: MessageTimelineItem; readonly isActive: boolean }
   | { readonly kind: 'tool_call'; readonly item: ToolCallTimelineItem };
 
+/**
+ * {@link TimelineStep} 组件的输入属性。
+ */
 export interface TimelineStepProps {
+  /** 待渲染的单步活动数据（思考或工具调用）。 */
   step: TimelineStepItem;
+  /** 是否在左侧图标下方继续绘制垂直 1px 时间轴连接线。 */
   showConnector: boolean;
-  /** `null` skips progressive entrance (e.g. hydrated history or virtualized scroll reuse). */
+  /** 渐进模糊入场交错延迟（毫秒）；传入 `null` 时跳过入场动画（如历史快照与虚拟滚动复用）。 */
   enterDelayMs: number | null;
+  /** 点击 Diff 计数或编辑步骤跳转图标时的自定义回调。 */
   onOpenDiff?: (filePath?: string) => void;
+  /** 附加到最外层 `role="listitem"` 节点的样式类名。 */
   className?: string;
 }
 
-function renderVerbIcon(
-  verb: ActivityVerbKind,
-  isRunning: boolean,
-  isError: boolean,
-): React.ReactNode {
-  if (isError) {
-    return <AlertCircle className="size-3.5 text-destructive" strokeWidth={1.75} />;
-  }
-  if (isRunning) {
-    return <Loader2 className="size-3.5 spin-slow text-primary" strokeWidth={1.75} />;
-  }
-  switch (verb) {
-    case 'thinking':
-      return <Lightbulb className="size-3.5 text-muted-foreground" strokeWidth={1.75} />;
-    case 'read':
-      return <FileText className="size-3.5 text-muted-foreground" strokeWidth={1.75} />;
-    case 'search':
-      return <Search className="size-3.5 text-muted-foreground" strokeWidth={1.75} />;
-    case 'edit':
-      return <Pencil className="size-3.5 text-primary" strokeWidth={1.75} />;
-    case 'exec':
-      return <Terminal className="size-3.5 text-primary" strokeWidth={1.75} />;
-    default:
-      return <Wrench className="size-3.5 text-muted-foreground" strokeWidth={1.75} />;
-  }
-}
-
-function formatInputPreview(inputJson: string): string {
-  const trimmed = (inputJson || '').trim();
-  if (!trimmed) return '';
-  try {
-    const parsed: unknown = JSON.parse(trimmed);
-    return JSON.stringify(parsed, null, 2);
-  } catch {
-    return trimmed;
-  }
-}
-
-function estimateThinkingDurationLabel(text: string): string {
-  const len = text.trim().length;
-  if (len === 0) return '';
-  const approxSec = Math.max(0.4, Math.min(28, len / 180));
-  return `${approxSec.toFixed(1)} 秒`;
-}
-
 /**
- * Unified single-line collapsible ActivityTimeline step (`design/0006 §3.2`):
- * `[14px lucide icon] + [paired verb] + [target path/command] + [meta or DiffFlipCounter]`
- * Connected by a left `1px bg-border` hairline — never wrapped in heavy tool cards.
+ * `[Renderer]` 统一的单行可折叠活动时间轴步骤组件。
+ *
+ * @remarks
+ * 采用 `[14px 图标] + [动词] + [目标路径/命令] + [耗时或 DiffFlipCounter]` 的单行排版，
+ * 左侧通过 `1px bg-border` 细线连接相邻节点，绝不使用厚重工具卡片包裹内容。展开详情时，
+ * 超过 12 行的工具输出交由 `CodeBlock` 渲染；编辑与读取类操作支持直接通过右侧入口在检查器中打开。
  */
 export const TimelineStep = React.memo(function TimelineStep({
   step,
@@ -382,3 +373,55 @@ export const TimelineStep = React.memo(function TimelineStep({
     </div>
   );
 });
+
+// ==============================
+// 私有图标选择与参数格式化辅助
+// ==============================
+
+// 根据步骤动词、执行状态与错误标志选取对应的 14px 状态图标。
+function renderVerbIcon(
+  verb: ActivityVerbKind,
+  isRunning: boolean,
+  isError: boolean,
+): React.ReactNode {
+  if (isError) {
+    return <AlertCircle className="size-3.5 text-destructive" strokeWidth={1.75} />;
+  }
+  if (isRunning) {
+    return <Loader2 className="size-3.5 spin-slow text-primary" strokeWidth={1.75} />;
+  }
+  switch (verb) {
+    case 'thinking':
+      return <Lightbulb className="size-3.5 text-muted-foreground" strokeWidth={1.75} />;
+    case 'read':
+      return <FileText className="size-3.5 text-muted-foreground" strokeWidth={1.75} />;
+    case 'search':
+      return <Search className="size-3.5 text-muted-foreground" strokeWidth={1.75} />;
+    case 'edit':
+      return <Pencil className="size-3.5 text-primary" strokeWidth={1.75} />;
+    case 'exec':
+      return <Terminal className="size-3.5 text-primary" strokeWidth={1.75} />;
+    default:
+      return <Wrench className="size-3.5 text-muted-foreground" strokeWidth={1.75} />;
+  }
+}
+
+// 尝试将工具 JSON 入参美化为缩进文本，非合法 JSON 时回退原始字符串。
+function formatInputPreview(inputJson: string): string {
+  const trimmed = (inputJson || '').trim();
+  if (!trimmed) return '';
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    return JSON.stringify(parsed, null, 2);
+  } catch {
+    return trimmed;
+  }
+}
+
+// 依据思考文本长度粗略估算展示时长标签（钳制在 0.4s～28.0s 之间）。
+function estimateThinkingDurationLabel(text: string): string {
+  const len = text.trim().length;
+  if (len === 0) return '';
+  const approxSec = Math.max(0.4, Math.min(28, len / 180));
+  return `${approxSec.toFixed(1)} 秒`;
+}

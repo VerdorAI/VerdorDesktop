@@ -1,0 +1,61 @@
+/**
+ * `[Renderer]` 幽篁桌面与 Web 渲染进程应用入口、全局运行时协调器与 Hash 路由器总出口。
+ *
+ * @remarks
+ * 本模块运行于 `[Renderer]` 渲染进程，负责将顶层错误边界、跨进程/跨适配器状态协调器、
+ * 集中式 TanStack Hash 路由树及工作台布局壳层装配为完整的单页应用。
+ *
+ * ## 核心模块与导出分组
+ *
+ * - 应用根组件与错误保护：
+ *   - {@link App}：完整渲染进程根组件，内部固定按 `ErrorBoundary → TooltipProvider → Providers → RouterProvider` 装配；
+ *   - {@link ErrorBoundary}（{@link ErrorBoundaryProps}）：捕获子树未处理异常，提供脱敏诊断报告复制与重置恢复能力；
+ *   - {@link Providers}（{@link ProvidersProps}）：挂载偏好水合、`getZephyrClient()` 五条下行事件流桥接、
+ *     零轮询桌宠心情联动以及离屏（`blur`/`focus`/`visibilitychange`）与系统媒体查询监听，卸载时幂等清理全部订阅。
+ * - 集中式 Hash 路由树（`./routes`）：
+ *   - {@link createZephyrRouter}、{@link router}、{@link DEFAULT_ROUTE_VIEWS}（{@link ZephyrRouteViews}）：
+ *     装配 `/`、`/connect`、`/nodes/$nodeId`（含 `/`、`sessions/$sessionId`、`workspace`、`settings`）与
+ *     `/overlay/pet` 7 条设计路由及能力/断连守卫；
+ *   - Search 参数校验器：{@link validateConnectSearch}、{@link validateNodeLayoutSearch}、
+ *     {@link validateWorkspaceSearch}、{@link validateSettingsSearch}。
+ * - 工作台壳层组件（`./layout`）：
+ *   - 重导出 {@link WorkbenchShell}、{@link TitleBar}、{@link WelcomeStage}、{@link StatusBar} 及其 Props；
+ *   - {@link WorkbenchShell} 通过右侧 `RightSideStack` 维持 `terminal` 与已注册插件的离线 Keep-Alive
+ *     槽位边界，确保页签切换与分栏折叠不销毁有状态终端和扩展实例。
+ *
+ * @packageDocumentation
+ */
+
+export { App } from './App';
+export { ErrorBoundary, type ErrorBoundaryProps } from './ErrorBoundary';
+export { Providers, type ProvidersProps } from './Providers';
+export {
+  DEFAULT_ROUTE_VIEWS,
+  createZephyrRouter,
+  router,
+  validateConnectSearch,
+  validateNodeLayoutSearch,
+  validateSettingsSearch,
+  validateWorkspaceSearch,
+  type ConnectRouteMode,
+  type ConnectSearch,
+  type CreateZephyrRouterOptions,
+  type NodeDrawerKind,
+  type NodeLayoutSearch,
+  type SettingsRouteSection,
+  type SettingsSearch,
+  type WorkspaceRouteTab,
+  type WorkspaceSearch,
+  type ZephyrRouteViews,
+  type ZephyrRouter,
+} from './routes';
+export {
+  StatusBar,
+  TitleBar,
+  WelcomeStage,
+  WorkbenchShell,
+  type StatusBarProps,
+  type TitleBarProps,
+  type WelcomeStageProps,
+  type WorkbenchShellProps,
+} from './layout';

@@ -1,386 +1,87 @@
 import * as React from 'react';
 import { Check, Copy, FileCode2, PanelRightOpen } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { useSessionStore } from '@/stores/session.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
+import {
+  defaultFileSnippetCache,
+  formatFileReference,
+  getFileSnippetSource,
+  pathsMatch,
+  sliceFilePreviewWindow,
+  type FileSnippetCache,
+  type FileSnippetResult,
+  type FileSnippetSource,
+} from './fileSnippetCache';
 import type { FileLinkTarget } from './linkRouter';
 
-export const FILE_PREVIEW_MAX_LINES = 400;
-export const FILE_PREVIEW_MAX_CHARS = 40_000;
-export const FILE_PREVIEW_MAX_LINE_CHARS = 2_000;
-export const FILE_PREVIEW_CONTEXT_BEFORE_LINES = 120;
+// ==============================
+// 重导出文件切片、缓存与数据源接口
+// ==============================
 
-export const FILE_PREVIEW_CACHE_TTL_MS = 15_000;
-export const FILE_PREVIEW_CACHE_MAX_ENTRIES = 64;
-export const FILE_PREVIEW_CACHE_MAX_BYTES = 1024 * 1024; // 1 MiB
+export {
+  FILE_PREVIEW_CACHE_MAX_BYTES,
+  FILE_PREVIEW_CACHE_MAX_ENTRIES,
+  FILE_PREVIEW_CACHE_TTL_MS,
+  FILE_PREVIEW_CONTEXT_BEFORE_LINES,
+  FILE_PREVIEW_MAX_CHARS,
+  FILE_PREVIEW_MAX_LINES,
+  FILE_PREVIEW_MAX_LINE_CHARS,
+  FileSnippetCache,
+  defaultFileSnippetCache,
+  defaultSessionFileSnippetSource,
+  formatFileReference,
+  getFileSnippetSource,
+  setFileSnippetSource,
+  sliceFilePreviewWindow,
+  type FilePreviewWindow,
+  type FileSnippetReadParams,
+  type FileSnippetResult,
+  type FileSnippetSource,
+  type SlicedFileLine,
+} from './fileSnippetCache';
 
-export interface SlicedFileLine {
-  readonly lineNumber: number;
-  readonly text: string;
-  readonly truncated: boolean;
-  readonly highlighted: boolean;
-}
-
-export interface FilePreviewWindow {
-  readonly lines: readonly SlicedFileLine[];
-  readonly startLine: number;
-  readonly endLine: number;
-  readonly totalLines: number;
-  readonly totalChars: number;
-  readonly truncatedByLines: boolean;
-  readonly truncatedByChars: boolean;
-  readonly targetLine?: number;
-  readonly highlightEndLine?: number;
-}
-
-/**
- * Slices raw file text into the design/0015 §3 preview window:
- * - Max 400 lines per window
- * - Max 40,000 total characters
- * - Individual lines truncated at 2,000 characters
- * - Preserves 120 lines of leading context before `targetLine`
- */
-export function sliceFilePreviewWindow(
-  content: string,
-  targetLine?: number,
-  endLine?: number,
-): FilePreviewWindow {
-  const normalized = content.replace(/\r\n/g, '\n');
-  const rawLines = normalized.split('\n');
-  if (rawLines.length > 1 && rawLines[rawLines.length - 1] === '') {
-    rawLines.pop();
-  }
-  const totalLines = rawLines.length;
-
-  const validTarget =
-    typeof targetLine === 'number' && Number.isFinite(targetLine) && targetLine >= 1
-      ? Math.min(Math.floor(targetLine), Math.max(1, totalLines))
-      : undefined;
-  const validEnd =
-    validTarget !== undefined &&
-    typeof endLine === 'number' &&
-    Number.isFinite(endLine) &&
-    endLine >= validTarget
-      ? Math.min(Math.floor(endLine), Math.max(1, totalLines))
-      : validTarget;
-
-  const startIndex =
-    validTarget !== undefined
-      ? Math.max(0, validTarget - 1 - FILE_PREVIEW_CONTEXT_BEFORE_LINES)
-      : 0;
-  const maxEndIndex = Math.min(totalLines, startIndex + FILE_PREVIEW_MAX_LINES);
-  const truncatedByLines = maxEndIndex < totalLines || startIndex > 0;
-
-  const lines: SlicedFileLine[] = [];
-  let totalChars = 0;
-  let truncatedByChars = false;
-
-  for (let idx = startIndex; idx < maxEndIndex; idx++) {
-    const rawLine = rawLines[idx] ?? '';
-    const lineTruncated = rawLine.length > FILE_PREVIEW_MAX_LINE_CHARS;
-    const text = lineTruncated
-      ? `${rawLine.slice(0, FILE_PREVIEW_MAX_LINE_CHARS - 1)}…`
-      : rawLine;
-
-    const lineCost = text.length + (lines.length > 0 ? 1 : 0);
-    if (totalChars + lineCost > FILE_PREVIEW_CACHE_MAX_BYTES) {
-      truncatedByChars = true;
-      break;
-    }
-
-    if (totalChars + lineCost > FILE_PREVIEW_MAX_CHARS) {
-      const remaining = FILE_PREVIEW_MAX_CHARS - totalChars - (lines.length > 0 ? 1 : 0);
-      if (lines.length === 0 && remaining > 1) {
-        const clipped = `${text.slice(0, remaining - 1)}…`;
-        const lineNumber = idx + 1;
-        lines.push({
-          lineNumber,
-          text: clipped,
-          truncated: true,
-          highlighted:
-            validTarget !== undefined &&
-            validEnd !== undefined &&
-            lineNumber >= validTarget &&
-            lineNumber <= validEnd,
-        });
-        totalChars += clipped.length;
-      }
-      truncatedByChars = true;
-      break;
-    }
-
-    const lineNumber = idx + 1;
-    lines.push({
-      lineNumber,
-      text,
-      truncated: lineTruncated,
-      highlighted:
-        validTarget !== undefined &&
-        validEnd !== undefined &&
-        lineNumber >= validTarget &&
-        lineNumber <= validEnd,
-    });
-    totalChars += lineCost;
-  }
-
-  const firstLineNumber = lines[0]?.lineNumber ?? startIndex + 1;
-  const lastLineNumber = lines[lines.length - 1]?.lineNumber ?? firstLineNumber;
-
-  return {
-    lines,
-    startLine: firstLineNumber,
-    endLine: lastLineNumber,
-    totalLines,
-    totalChars,
-    truncatedByLines,
-    truncatedByChars,
-    ...(validTarget !== undefined ? { targetLine: validTarget } : {}),
-    ...(validEnd !== undefined ? { highlightEndLine: validEnd } : {}),
-  };
-}
-
-export interface FileSnippetReadParams {
-  readonly workspaceRoot: string;
-  readonly filePath: string;
-  readonly startLine?: number;
-  readonly endLine?: number;
-}
-
-export interface FileSnippetResult {
-  readonly filePath: string;
-  readonly content: string;
-  readonly language?: string;
-  readonly sourceKind: 'workspace_rpc' | 'session_context' | 'custom';
-}
+// ==============================
+// 导出文件预览卡片组件属性
+// ==============================
 
 /**
- * Abstract file snippet provider.
- * Default implementation reads from active session timeline tool outputs/patches and any
- * registered custom reader callback; designed for zero-change cutover once `plan/0006`
- * lands `WorkspaceService.ReadWorkspaceFile`.
+ * {@link FileHoverCard} 本地工作区文件悬浮预览卡片的输入属性。
  */
-export interface FileSnippetSource {
-  readFileSnippet(params: FileSnippetReadParams): Promise<FileSnippetResult | null>;
-}
-
-interface CachedFileSnippetEntry {
-  readonly key: string;
-  readonly result: FileSnippetResult | null;
-  readonly bytes: number;
-  readonly expiresAt: number;
-}
-
-/**
- * 15s TTL / 64 entries / 1 MiB LRU cache for local file HoverCard snippets (design/0015 §3).
- */
-export class FileSnippetCache {
-  private readonly ttlMs: number;
-  private readonly maxEntries: number;
-  private readonly maxBytes: number;
-  private readonly map = new Map<string, CachedFileSnippetEntry>();
-  private totalBytes = 0;
-
-  constructor(
-    options: {
-      ttlMs?: number;
-      maxEntries?: number;
-      maxBytes?: number;
-    } = {},
-  ) {
-    this.ttlMs = options.ttlMs ?? FILE_PREVIEW_CACHE_TTL_MS;
-    this.maxEntries = options.maxEntries ?? FILE_PREVIEW_CACHE_MAX_ENTRIES;
-    this.maxBytes = options.maxBytes ?? FILE_PREVIEW_CACHE_MAX_BYTES;
-  }
-
-  public get size(): number {
-    return this.map.size;
-  }
-
-  public get byteSize(): number {
-    return this.totalBytes;
-  }
-
-  public get(key: string, now = Date.now()): FileSnippetResult | null | undefined {
-    const entry = this.map.get(key);
-    if (!entry) return undefined;
-    if (now >= entry.expiresAt) {
-      this.delete(key);
-      return undefined;
-    }
-    this.map.delete(key);
-    this.map.set(key, entry);
-    return entry.result;
-  }
-
-  public set(key: string, result: FileSnippetResult | null, now = Date.now()): void {
-    this.delete(key);
-    const bytes = result ? result.content.length * 2 : 64;
-    if (bytes > this.maxBytes) {
-      return;
-    }
-    const entry: CachedFileSnippetEntry = {
-      key,
-      result,
-      bytes,
-      expiresAt: now + this.ttlMs,
-    };
-    this.map.set(key, entry);
-    this.totalBytes += bytes;
-    this.evictIfNeeded(now);
-  }
-
-  public delete(key: string): void {
-    const existing = this.map.get(key);
-    if (!existing) return;
-    this.map.delete(key);
-    this.totalBytes = Math.max(0, this.totalBytes - existing.bytes);
-  }
-
-  public clear(): void {
-    this.map.clear();
-    this.totalBytes = 0;
-  }
-
-  private evictIfNeeded(now: number): void {
-    for (const [k, entry] of Array.from(this.map.entries())) {
-      if (now >= entry.expiresAt) {
-        this.delete(k);
-      }
-    }
-    while (this.map.size > this.maxEntries || this.totalBytes > this.maxBytes) {
-      const oldestKey = this.map.keys().next().value;
-      if (oldestKey === undefined) break;
-      this.delete(oldestKey);
-    }
-  }
-}
-
-export const defaultFileSnippetCache = new FileSnippetCache();
-
-function inferLanguageFromPath(filePath: string): string | undefined {
-  const ext = filePath.split('.').pop()?.toLowerCase();
-  if (!ext || ext === filePath.toLowerCase()) return undefined;
-  const map: Record<string, string> = {
-    ts: 'typescript',
-    tsx: 'tsx',
-    js: 'javascript',
-    jsx: 'jsx',
-    go: 'go',
-    rs: 'rust',
-    py: 'python',
-    md: 'markdown',
-    json: 'json',
-    css: 'css',
-    html: 'html',
-    yml: 'yaml',
-    yaml: 'yaml',
-    sh: 'bash',
-    proto: 'protobuf',
-  };
-  return map[ext] ?? ext;
-}
-
-function normalizePathForCompare(raw: string): string {
-  return raw.replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+/, '');
-}
-
-function pathsMatch(candidatePath: string, targetPath: string): boolean {
-  const a = normalizePathForCompare(candidatePath);
-  const b = normalizePathForCompare(targetPath);
-  if (!a || !b) return false;
-  return a === b || a.endsWith(`/${b}`) || b.endsWith(`/${a}`);
-}
-
-/**
- * Extracts best-effort file content from active session tool-call history (read/write/edit
- * outputs & patches) until `plan/0006` introduces `WorkspaceService.ReadWorkspaceFile`.
- */
-function readSnippetFromSessionContext(filePath: string): FileSnippetResult | null {
-  const { view } = useSessionStore.getState();
-  const items = view.items;
-
-  for (let i = items.length - 1; i >= 0; i--) {
-    const item = items[i];
-    if (item.kind !== 'tool_call') continue;
-
-    let inputPath = '';
-    let inputContent = '';
-    if (item.inputJson) {
-      try {
-        const parsed = JSON.parse(item.inputJson) as Record<string, unknown>;
-        const rawPath =
-          parsed.file_path ?? parsed.filePath ?? parsed.path ?? parsed.target_file ?? '';
-        if (typeof rawPath === 'string') {
-          inputPath = rawPath;
-        }
-        const rawContent = parsed.content ?? parsed.new_string ?? parsed.Replacement ?? '';
-        if (typeof rawContent === 'string') {
-          inputContent = rawContent;
-        }
-      } catch {
-        // Ignore malformed streaming JSON
-      }
-    }
-
-    const candidatePath = inputPath || item.activity?.target || '';
-    if (!candidatePath || !pathsMatch(candidatePath, filePath)) {
-      continue;
-    }
-
-    const body = item.output?.trim() ? item.output : inputContent;
-    if (body) {
-      return {
-        filePath,
-        content: body,
-        language: inferLanguageFromPath(filePath),
-        sourceKind: 'session_context',
-      };
-    }
-  }
-
-  return null;
-}
-
-/**
- * Default FileSnippetSource bridging session/workspace patch context and ready to swap
- * cleanly to `WorkspaceService.ReadWorkspaceFile` when `plan/0006` lands.
- */
-export const defaultSessionFileSnippetSource: FileSnippetSource = {
-  async readFileSnippet(params) {
-    return readSnippetFromSessionContext(params.filePath);
-  },
-};
-
-let activeFileSnippetSource: FileSnippetSource = defaultSessionFileSnippetSource;
-
-export function setFileSnippetSource(source: FileSnippetSource): void {
-  activeFileSnippetSource = source;
-}
-
-export function getFileSnippetSource(): FileSnippetSource {
-  return activeFileSnippetSource;
-}
-
-export function formatFileReference(target: FileLinkTarget): string {
-  if (target.startLine === undefined) return target.filePath;
-  if (target.endLine !== undefined && target.endLine !== target.startLine) {
-    return `${target.filePath}:${target.startLine}-${target.endLine}`;
-  }
-  return `${target.filePath}:${target.startLine}`;
-}
-
 export interface FileHoverCardProps {
+  /** 解析后的目标文件路径与可选行号范围。 */
   readonly target: FileLinkTarget;
+  /** 可选覆盖当前工作区根目录；省略时从 {@link useWorkspaceStore} 读取。 */
   readonly workspaceRoot?: string;
+  /** 可选自定义文件片段数据源；省略时使用 {@link getFileSnippetSource} 全局活跃源。 */
   readonly snippetSource?: FileSnippetSource;
+  /**
+   * 覆盖默认的 15s / 64 / 1MiB 片段缓存实例。
+   *
+   * @defaultValue {@link defaultFileSnippetCache}
+   */
   readonly cache?: FileSnippetCache;
+  /** 点击「在 Right Side 打开」时的回调；省略时自动调用 `useWorkspaceStore.getState().openRightSideForFile`。 */
   readonly onOpenInRightSide?: (filePath: string) => void;
+  /** 追加至卡片根容器的自定义 CSS 类名。 */
   readonly className?: string;
 }
 
+// ==============================
+// 导出本地文件悬浮预览组件
+// ==============================
+
 /**
- * Local workspace file snippet HoverCard (`w-[min(540px,42vw)] max-h-[min(400px,48vh)]`)
- * with line-range highlighting, auto-centered scroll on mount, and Right Side open action.
+ * `[Renderer]` 本地工作区代码文件片段悬浮预览卡片（`w-[min(540px,42vw)] max-h-[min(400px,48vh)]`）。
+ *
+ * @remarks
+ * - **行号高亮与居中定位**：当 `target.startLine` 存在时，保留前置 120 行上下文并在挂载或窗口变更后
+ *   自动滚动使目标行居中显示；
+ * - **工作区状态整合**：同步读取 {@link useWorkspaceStore} 中的 `gitStatus` 展示文件变更状态角标；
+ * - **并发取消防护**：异步拉取片段期间若目标路径或源参数变更，通过 cleanup 取消令牌抛弃过期响应；
+ * - **降级提示**：当会话缓存与自定义源均未命中正文时，展示引导用户点击「在 Right Side 打开」的友好提示。
+ *
+ * @param props - 卡片属性配置，详见 {@link FileHoverCardProps}
+ * @returns 带代码行号视图、复制路径与右侧栏跳转动作的文件悬浮卡片
  */
 export function FileHoverCard({
   target,
@@ -393,7 +94,7 @@ export function FileHoverCard({
   const storeWorkspaceRoot = useWorkspaceStore((s) => s.workspaceRoot);
   const gitStatus = useWorkspaceStore((s) => s.gitStatus);
   const resolvedRoot = workspaceRoot ?? storeWorkspaceRoot;
-  const source = snippetSource ?? activeFileSnippetSource;
+  const source = snippetSource ?? getFileSnippetSource();
 
   const [snippet, setSnippet] = React.useState<FileSnippetResult | null>(null);
   const [loading, setLoading] = React.useState(true);
@@ -444,7 +145,7 @@ export function FileHoverCard({
     return sliceFilePreviewWindow(snippet.content, target.startLine, target.endLine);
   }, [snippet, target.startLine, target.endLine]);
 
-  // Auto-center scroll on highlighted target line after mount / window update
+  // 挂载及窗口更新后，自动将高亮目标行滚动居中
   React.useEffect(() => {
     const container = scrollContainerRef.current;
     const row = targetRowRef.current;
@@ -479,7 +180,7 @@ export function FileHoverCard({
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1600);
     } catch {
-      // Clipboard may be unavailable in headless tests
+      // 无头浏览器或受限沙箱测试环境下忽略剪贴板权限拒绝
     }
   }, [fileRefText]);
 

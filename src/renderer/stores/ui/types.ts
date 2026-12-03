@@ -1,0 +1,363 @@
+/**
+ * `[Renderer]` 桌面壳层主题、动效、侧栏、右侧双分栏与全局遮挡状态类型定义。
+ */
+
+import type {
+  DesktopPreferences,
+  PersistedRightPaneState,
+  RightSideFsViewMode,
+  RightSideModuleId,
+} from '@shared/types/index';
+import type { RuntimeKind } from '@/platform/capabilities';
+
+// ==============================
+// 共享基础类型重导出
+// ==============================
+
+export type { RightSideModuleId, RightSideFsViewMode, PersistedRightPaneState };
+
+// ==============================
+// 导出主题、动效与标签标识类型
+// ==============================
+
+/** 用户可配置的主题偏好模式。 */
+export type ThemeMode = 'dark' | 'light' | 'system';
+
+/** 解析系统偏好后实际生效的主题取值。 */
+export type ResolvedTheme = 'dark' | 'light';
+
+/** 用户可配置的动效减弱偏好模式。 */
+export type MotionMode = 'system' | 'full' | 'reduced' | 'off';
+
+/** 解析窗口可见性与系统设置后实际应用的动效等级。 */
+export type ResolvedMotionMode = 'full' | 'reduced' | 'off';
+
+/** 右侧栏注册插件页签的标准化前缀标识符，固定形如 `plugin:<pluginId>`。 */
+export type PluginTabId = `plugin:${string}`;
+
+/** 右侧栏分栏支持打开的标签页标识（内置模块或已注册插件页签）。 */
+export type RightSideTabId = RightSideModuleId | PluginTabId;
+
+/** 插件或内置模块在右侧栏展开全高详情 Sheet 的交互策略。 */
+export type PluginSheetPolicy = 'locked-compact' | 'sheet-on-select' | 'sheet-on-open';
+
+/** 右侧内置模块 Sheet 策略的兼容别名，等价于 {@link PluginSheetPolicy}。 */
+export type RightModuleSheetPolicy = PluginSheetPolicy;
+
+/** 侧边栏单条对话行的互斥状态指示灯枚举，优先级由高到低依次为 `approval_needed > running > unread > idle`。 */
+export type SidebarSessionIndicator = 'approval_needed' | 'running' | 'unread' | 'idle';
+
+// ==============================
+// 导出通知、模块与插件槽位模型
+// ==============================
+
+/** 全局 Toast 轻提示条目数据结构。 */
+export interface UiToast {
+  /** 自动生成的本地唯一提示 ID。 */
+  readonly id: string;
+  /** 提示严重级别。 */
+  readonly level: 'info' | 'warning' | 'error';
+  /** 向用户展示的提示正文内容。 */
+  readonly message: string;
+  /** 创建该提示时的 Unix 毫秒时间戳。 */
+  readonly createdUnixMs: number;
+}
+
+/** 右侧栏内置功能模块的元数据描述。 */
+export interface RightSideModuleMeta {
+  /** 内置模块唯一标识。 */
+  readonly id: RightSideModuleId;
+  /** 标签栏与启动台展示的中文标题。 */
+  readonly label: string;
+  /** 启动台卡片中展示的简短能力说明。 */
+  readonly description: string;
+  /** 对应 Lucide 图标语义名称。 */
+  readonly lucideIcon:
+    | 'git-branch'
+    | 'folder-tree'
+    | 'activity'
+    | 'kanban'
+    | 'square-terminal'
+    | 'globe';
+  /** 该内置模块是否允许弹出全高 Sheet。 */
+  readonly policy: 'sheet-on-select' | 'locked-compact';
+  /** 是否属于 v2 后置设计阶段引入的模块能力。 */
+  readonly postDesign: boolean;
+}
+
+/**
+ * 插件通过 `ui.right_side@v1` 声明注册的 Sheet 扩展契约（对应 `spec/0005` 与 `design/0014 §4.1`）。
+ */
+export interface PluginRightSideSheetConfig {
+  /** 插件是否允许弹出右侧 Sheet 详情层。 */
+  readonly enabled: boolean;
+  /** 触发 Sheet 展开与折叠的策略。 */
+  readonly policy: PluginSheetPolicy;
+  /**
+   * 期望占视口宽度的默认比例，宿主会自动限幅至 `[0.45, 0.80]`（缺省为 `0.75`）。
+   */
+  readonly defaultWidthRatio?: number;
+}
+
+/**
+ * 归一化后存储在 {@link UiStoreState.rightSidePluginSlots} 中的右侧栏插件槽位配置。
+ */
+export interface RightSidePluginSlot {
+  /** 插件唯一标识（未带 `plugin:` 前缀）。 */
+  readonly pluginId: string;
+  /** 标准化后的页签标识 `plugin:<pluginId>`。 */
+  readonly tabId: PluginTabId;
+  /** 当为 `false` 时，插件严禁出现在右侧栏 Tab、加号菜单或启动台中。 */
+  readonly register: boolean;
+  /** 右侧栏页签与启动台展示标题。 */
+  readonly title: string;
+  /** 可选功能描述文案。 */
+  readonly description?: string;
+  /** 可选图标名称或资源标识。 */
+  readonly icon?: string;
+  /** 归一化后的 Sheet 展开配置。 */
+  readonly sheet: PluginRightSideSheetConfig;
+}
+
+/**
+ * 调用 `registerRightSidePluginSlot` 注册或更新插件槽位时传入的原始输入结构。
+ */
+export interface RightSidePluginSlotInput {
+  /** 插件唯一标识。 */
+  readonly pluginId: string;
+  /** 是否注册展示到右侧栏。 */
+  readonly register: boolean;
+  /** 页签展示标题（为空时回退为 `pluginId`）。 */
+  readonly title: string;
+  /** 可选插件说明文本。 */
+  readonly description?: string;
+  /** 可选图标标识。 */
+  readonly icon?: string;
+  /** 可选的局部 Sheet 配置，由宿主补齐默认策略与限幅比例。 */
+  readonly sheet?: Partial<PluginRightSideSheetConfig>;
+}
+
+// ==============================
+// 导出分栏、遮挡与 Store 契约
+// ==============================
+
+/**
+ * 右侧浮层单张卡片分栏的运行时状态（上/左主卡片为 `panes[0]`，分屏副卡片为 `panes[1]`）。
+ */
+export interface RightPaneState {
+  /** 当前分栏已打开的内置模块页签有序列表。 */
+  openTabs: RightSideModuleId[];
+  /** 当前激活的内置模块页签；处于 Launchpad 空台或激活插件页签时可为 `null`。 */
+  activeTab: RightSideModuleId | null;
+  /** 当前分栏已打开的已注册插件页签列表（`plugin:<plugin-id>`）。 */
+  openPluginTabs: PluginTabId[];
+  /** 当前激活的插件页签标识；与内置 `activeTab` 渲染互斥。 */
+  activePluginTabId: PluginTabId | null;
+  /** 是否已弹出全高自适应 Sheet 覆盖层。 */
+  sheetOpen: boolean;
+  /** 用户拖拽 Sheet 左缘后记录的自定义宽度；为 `null` 时按视口自适应占满默认宽（内置 3/4 屏或插件 `defaultWidthRatio`）。 */
+  customSheetWidth: number | null;
+  /** 当前选中用于在 Sheet 中审阅或预览的文件/条目路径。 */
+  selectedItemPath: string | null;
+  /** 文件与 Diff 视图当前展示模式（文件内容预览或 Diff 对比）。 */
+  fsViewMode: 'content' | 'diff';
+  /** 文件或变更列表的搜索过滤关键字。 */
+  fsFilter: string;
+}
+
+/**
+ * 用于纯函数推导全局浮层或兄弟分栏是否遮挡原生嵌入视图（如 `WebContentsView`）的只读快照。
+ */
+export interface OverlayOcclusionSnapshot {
+  /** 全局命令面板（`⌘K`）是否打开。 */
+  readonly commandPaletteOpen: boolean;
+  /** 当前打开的 Popover 浮层引用计数。 */
+  readonly popoverOpenCount: number;
+  /** 当前打开的模态对话框引用计数。 */
+  readonly modalOpenCount: number;
+  /** 是否正在拖拽右侧栏边框调整宽度或分栏比例。 */
+  readonly rightDragging: boolean;
+  /** 链接或文件悬浮预览卡片（HoverCard）是否打开。 */
+  readonly hoverCardOpen: boolean;
+  /** 右侧栏当前是否处于 1:2 上下分栏模式。 */
+  readonly rightSplit: boolean;
+  /** 右侧双分栏状态元组。 */
+  readonly panes: readonly [RightPaneState, RightPaneState];
+}
+
+/**
+ * 界面壳层与全局偏好状态库（`useUiStore`）的状态字段与操作契约。
+ */
+export interface UiStoreState {
+  /** 当前配置的主题模式。 */
+  theme: ThemeMode;
+  /** 经系统偏好解析后的当前有效主题。 */
+  resolvedTheme: ResolvedTheme;
+  /** 当前配置的动效模式。 */
+  motionMode: MotionMode;
+  /** 结合窗口可见性与系统偏好解析后的有效动效等级。 */
+  resolvedMotionMode: ResolvedMotionMode;
+
+  /** 左侧浮动导航栏是否处于固定展开态。 */
+  sidebarOpen: boolean;
+  /** 左侧边栏当前宽度（像素）。 */
+  sidebarWidth: number;
+  /** 左侧边栏收起状态下是否正通过鼠标悬停触发 Hover Peek 预览。 */
+  sidebarPeekOpen: boolean;
+  /** 左侧边栏搜索过滤关键词。 */
+  sidebarQuery: string;
+  /** 已置顶对话 ID 列表（严禁对项目/文件夹进行置顶）。 */
+  pinnedSessionIds: string[];
+  /** 本地会话别名映射表（当后端未实现元数据修改接口时作为本地回退）。 */
+  localSessionAliases: Record<string, string>;
+  /** 各会话最新已读序列号映射表，用于推导未读小圆点指示器。 */
+  sessionReadSeq: Record<string, number>;
+
+  /** v2 右侧浮层容器整体展开状态。 */
+  rightOpen: boolean;
+  /** 右侧基础模式宽度（像素，>= 340）。 */
+  rightBaseWidth: number;
+  /** 右侧栏是否启用上下 1:2 分栏模式。 */
+  rightSplit: boolean;
+  /** 上下分栏高度比例（限幅 `[0.28, 0.72]`）。 */
+  splitRatio: number;
+  /** 右侧双分栏状态数组 `[pane0, pane1]`。 */
+  panes: [RightPaneState, RightPaneState];
+
+  /** 已注册的 `ui.right_side@v1` 插件槽位字典，键为 `plugin:<plugin-id>`。 */
+  rightSidePluginSlots: Record<string, RightSidePluginSlot>;
+
+  /** 全局命令面板（`⌘K`）打开状态。 */
+  commandPaletteOpen: boolean;
+  /** 活跃 Popover 计数（用于原生嵌入式浏览器冻结遮挡判断）。 */
+  popoverOpenCount: number;
+  /** 活跃 Modal 对话框计数（用于原生嵌入式浏览器冻结遮挡判断）。 */
+  modalOpenCount: number;
+  /** 是否正在拖拽右侧浮层边缘。 */
+  rightDragging: boolean;
+  /** 悬浮预览卡片是否处于展示态。 */
+  hoverCardOpen: boolean;
+
+  /** 是否启用公网 Web URL OpenGraph 链接预览卡片（对应 `design/0015`）。 */
+  webLinkPreviewEnabled: boolean;
+
+  /** 与 `rightOpen` 同步维护的 v1 检查器开关兼容镜像。 */
+  inspectorOpen: boolean;
+  /** 与 `rightBaseWidth` 同步维护的 v1 检查器宽度兼容镜像。 */
+  inspectorWidth: number;
+
+  /** 当前桌面窗口是否处于聚焦且屏幕可见态（用于离屏动效节能降频）。 */
+  isWindowVisible: boolean;
+  /** 设置页或单元测试注入的模拟运行时覆盖值；正常情况为 `null`。 */
+  simulatedRuntime: RuntimeKind | null;
+  /** 当前展示中的 Toast 轻提示队列（最多保留最近 3 条）。 */
+  toasts: UiToast[];
+
+  /** 从宿主偏好存储水合主题、动效、侧栏与右侧双分栏布局配置，并同步 DOM 属性。 */
+  hydrateFromPreferences: () => Promise<DesktopPreferences | null>;
+  /** 切换主题模式，同步更新 `document.documentElement` 属性并异步持久化。 */
+  setTheme: (theme: ThemeMode) => void;
+  /** 切换动效模式，同步更新 `document.documentElement` 属性并异步持久化。 */
+  setMotionMode: (motionMode: MotionMode) => void;
+  /** 启用或禁用公网链接 OpenGraph 预览并异步持久化。 */
+  setWebLinkPreviewEnabled: (enabled: boolean) => void;
+
+  /** 展开或收起左侧固定边栏（展开时自动关闭 Hover Peek）并异步持久化。 */
+  setSidebarOpen: (open: boolean) => void;
+  /** 反转左侧固定边栏展开状态。 */
+  toggleSidebar: () => void;
+  /** 调整左侧边栏宽度（自动限幅至 `[220, 340]`）并异步持久化。 */
+  setSidebarWidth: (width: number) => void;
+  /** 控制侧边栏收起态下的 Hover Peek 预览浮层显隐。 */
+  setSidebarPeekOpen: (open: boolean) => void;
+  /** 更新左侧边栏对话搜索过滤关键字。 */
+  setSidebarQuery: (query: string) => void;
+  /** 切换指定对话的置顶状态并异步持久化（忽略空白 ID）。 */
+  togglePinSession: (sessionId: string) => void;
+  /** 设置或清除指定对话的本地自定义别名（最大 160 字符）并异步持久化。 */
+  setLocalSessionAlias: (sessionId: string, alias: string) => void;
+  /** 单调递增记录指定会话的已读序号，用于消除未读红点。 */
+  markSessionRead: (sessionId: string, seq: number) => void;
+
+  /** 展开或收起右侧浮层容器（收起时同步折叠所有分栏 Sheet）并异步持久化。 */
+  setRightOpen: (open: boolean) => void;
+  /** 反转右侧浮层容器展开状态。 */
+  toggleRight: () => void;
+  /** 调整右侧浮层基础宽度（自动限幅至 `[340, 720]`）并异步持久化。 */
+  setRightBaseWidth: (width: number) => void;
+  /** 切换右侧 1:2 上下分栏模式。 */
+  toggleRightSplit: () => void;
+  /** 显式开启或关闭右侧分栏模式（切换时自动折叠两侧 Sheet）并异步持久化。 */
+  setRightSplit: (split: boolean) => void;
+  /** 调整右侧分栏上下高度分割比例（限幅 `[0.28, 0.72]`）并异步持久化。 */
+  setSplitRatio: (ratio: number) => void;
+
+  /** 在指定分栏打开并激活内置模块页签，自动确保右侧栏可见并强制约束 Sheet 策略。 */
+  openModuleInPane: (paneIdx: 0 | 1, moduleId: RightSideModuleId) => void;
+  /** 关闭指定分栏中的某个内置模块页签，并按索引回退激活相邻内置或插件页签。 */
+  closeTabInPane: (paneIdx: 0 | 1, moduleId: RightSideModuleId) => void;
+  /** 在指定分栏打开已注册插件页签；若插件未注册或 `register=false` 返回 `false`。 */
+  openPluginInPane: (paneIdx: 0 | 1, pluginIdOrTabId: string) => boolean;
+  /** 关闭指定分栏中的某个插件页签，并按策略回退激活其余页签。 */
+  closePluginTabInPane: (paneIdx: 0 | 1, pluginIdOrTabId: string) => void;
+  /** 注册或更新插件右侧栏槽位；当 `register=false` 时自动从双分栏清理并卸载对应页签。 */
+  registerRightSidePluginSlot: (input: RightSidePluginSlotInput) => RightSidePluginSlot;
+  /** 注销指定插件槽位并从双分栏移除其已打开页签与 Sheet 状态。 */
+  unregisterRightSidePluginSlot: (pluginIdOrTabId: string) => void;
+  /** 请求为已注册插件打开全高 Sheet；若插件策略为 `locked-compact` 或未启用 Sheet 则被拒并返回 `false`。 */
+  requestPluginSheetOpen: (
+    paneIdx: 0 | 1,
+    pluginIdOrTabId: string,
+    itemPath?: string | null,
+  ) => boolean;
+
+  /** 在允许 Sheet 的当前页签中选中条目并展开全高 Sheet，同时自动折叠兄弟分栏 Sheet（互斥）。 */
+  selectItemForSheet: (paneIdx: 0 | 1, itemPath: string) => void;
+  /** 更新用户手动拖拽后的自定义 Sheet 宽度（`null` 表示恢复视口自适应），最小不低于 `340`。 */
+  setPaneSheetWidth: (paneIdx: 0 | 1, width: number | null) => void;
+  /** 折叠指定分栏当前展开的 Sheet。 */
+  collapsePaneSheet: (paneIdx: 0 | 1) => void;
+  /** 折叠右侧双分栏中全部展开的 Sheet。 */
+  collapseAllSheets: () => void;
+  /** 切换指定分栏文件系统视图模式（`'content'` / `'diff'`）并异步持久化。 */
+  setPaneFsViewMode: (paneIdx: 0 | 1, mode: 'content' | 'diff') => void;
+  /** 更新指定分栏的变更/文件过滤关键字。 */
+  setPaneFsFilter: (paneIdx: 0 | 1, filter: string) => void;
+
+  /** 设置全局命令面板开关状态。 */
+  setCommandPaletteOpen: (open: boolean) => void;
+  /** 反转全局命令面板开关状态。 */
+  toggleCommandPalette: () => void;
+  /** 按增量增减活跃 Popover 计数（下限钳位为 `0`）。 */
+  adjustPopoverOpenCount: (delta: number) => void;
+  /** 以布尔开关形式步进活跃 Popover 计数（`true` 加 1，`false` 减 1）。 */
+  setPopoverOpen: (open: boolean) => void;
+  /** 按增量增减活跃 Modal 对话框计数（下限钳位为 `0`）。 */
+  adjustModalOpenCount: (delta: number) => void;
+  /** 以布尔开关形式步进活跃 Modal 对话框计数。 */
+  setModalOpen: (open: boolean) => void;
+  /** 标记是否正在拖拽右侧浮层边缘，用于暂停原生 `WebContentsView` 更新防止撕裂。 */
+  setRightDragging: (dragging: boolean) => void;
+  /** 标记链接/文件悬浮预览卡片是否打开。 */
+  setHoverCardOpen: (open: boolean) => void;
+
+  /** v1 检查器开关兼容别名，直接代理至 {@link UiStoreState.setRightOpen}。 */
+  setInspectorOpen: (open: boolean) => void;
+  /** v1 检查器反转兼容别名，直接代理至 {@link UiStoreState.toggleRight}。 */
+  toggleInspector: () => void;
+  /** v1 检查器宽度设置兼容别名，直接代理至 {@link UiStoreState.setRightBaseWidth}。 */
+  setInspectorWidth: (width: number) => void;
+
+  /** 更新窗口可见/聚焦状态并同步刷新 `html[data-motion]` 节能标志。 */
+  setWindowVisible: (visible: boolean) => void;
+  /** 覆盖平台探测模拟运行时（仅供设置页预览与单元测试使用）。 */
+  setSimulatedRuntime: (runtime: RuntimeKind | null) => void;
+  /** 响应系统深色模式或减弱动效媒体查询变化，重新解析并同步文档属性。 */
+  syncSystemMediaQueries: () => void;
+  /** 推送一条 Toast 通知（保留最多最近 3 条），返回生成的通知 ID。 */
+  pushToast: (message: string, level?: UiToast['level']) => string;
+  /** 按 ID 关闭并移除指定 Toast 通知。 */
+  dismissToast: (id: string) => void;
+  /** 将全部 UI 布局、主题、插件槽位与浮层状态还原为默认值并同步 DOM 属性。 */
+  reset: () => void;
+}

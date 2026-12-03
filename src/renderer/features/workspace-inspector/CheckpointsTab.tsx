@@ -7,21 +7,46 @@ import { cn } from '@/lib/utils';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useSessionStore } from '@/stores/session.store';
 
+// ==============================
+// 导出组件 Props 接口
+// ==============================
+
+/**
+ * {@link CheckpointsTab} 组件属性。
+ */
 export interface CheckpointsTabProps {
+  /** 可选附加根容器类名。 */
   className?: string;
 }
 
+// ==============================
+// 私有内部运行态类型
+// ==============================
+
+// 根据已提交会话回合提炼的检查点时间线节点结构
 interface CheckpointEntry {
-  readonly id: string;
-  readonly index: number;
-  readonly label: string;
-  readonly summary: string;
-  readonly timestampUnixMs: number;
+  readonly id: string;              // 对应会话回合唯一 ID（turnId）
+  readonly index: number;           // 顺序递增的检查点编号
+  readonly label: string;           // 展示标签（如 #cp-01 · 文件或工具名）
+  readonly summary: string;         // 写入或执行工具调用数量摘要
+  readonly timestampUnixMs: number; // 回合完成或开始的 Unix 毫秒时间戳
 }
 
+// ==============================
+// 导出组件实现
+// ==============================
+
 /**
- * Session-level `/undo` and `/redo` checkpoint timeline.
- * Honestly disables actions and explains why when the active Harness does not support `checkpointUndo`.
+ * `[Renderer]` 工作区检查器中的会话级 `/undo` 与 `/redo` 检查点时间线标签页。
+ *
+ * @remarks
+ * 能力评估与降级契约：
+ * - 通过 `evaluateHarnessFeature(..., 'checkpointUndo')` 检查当前激活 Harness 是否支持会话级快照回滚；
+ * - 当当前引擎不支持 `checkpointUndo` 时，以诚实降级横幅说明原因并禁用 `/undo` 与 `/redo` 操作按钮；
+ * - 提交 `/undo` 或 `/redo` 斜杠命令后展示内核反馈状态（区分 `COMMAND_ACK_STATUS_REJECTED` 与提交成功），并在无写入型回合时展示空态引导。
+ *
+ * @param props - 组件属性 {@link CheckpointsTabProps}
+ * @returns 检查点时间线视图元素
  */
 export const CheckpointsTab: React.FC<CheckpointsTabProps> = ({ className }) => {
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
@@ -45,7 +70,7 @@ export const CheckpointsTab: React.FC<CheckpointsTabProps> = ({ className }) => 
     [activeHarness, sessionCaps],
   );
 
-  // Derive visible checkpoint milestones from committed turns that touched files or executed commands
+  // 从已提交回合中提取包含文件写入、命令执行或 Git 提交的工具步骤作为可见检查点里程碑
   const checkpoints = React.useMemo<CheckpointEntry[]>(() => {
     const entries: CheckpointEntry[] = [];
     let seq = 0;
@@ -116,7 +141,7 @@ export const CheckpointsTab: React.FC<CheckpointsTabProps> = ({ className }) => 
 
   return (
     <div className={cn('space-y-3.5', className)}>
-      {/* Honest degradation banner when Harness lacks checkpointUndo */}
+      {/* 当 Harness 缺少 checkpointUndo 能力时展示诚实降级说明条 */}
       {!undoEval.supported ? (
         <div
           role="status"
@@ -129,7 +154,7 @@ export const CheckpointsTab: React.FC<CheckpointsTabProps> = ({ className }) => 
         </div>
       ) : null}
 
-      {/* Quick /undo & /redo action bar */}
+      {/* 快捷 /undo 与 /redo 操作栏 */}
       <div className="flex items-center justify-between gap-2 rounded-xl border border-border bg-muted/40 px-3 py-2">
         <div className="text-[12.5px] text-muted-foreground">
           可回退点：<span className="font-mono font-medium text-foreground tabular">{undoCount}</span>

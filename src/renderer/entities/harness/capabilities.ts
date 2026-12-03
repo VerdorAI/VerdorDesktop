@@ -1,68 +1,44 @@
+/**
+ * `[Renderer]` Agent Harness 能力矩阵求值与诚实降级判断逻辑模块。
+ *
+ * @remarks
+ * 根据 `design/0006 §3.6` 诚实降级原则，对守护进程探测到的 {@link HarnessInfo__Output}
+ * 或原始能力位图 {@link HarnessCapabilities__Output} 执行无副作用的能力评估，
+ * 为 Composer、Worktree、Checkpoints 与设置抽屉提供一致的中文降级提示。
+ */
+
 import type {
   HarnessCapabilities__Output,
   HarnessInfo__Output,
   HarnessKind,
 } from '@shared/types/index';
+import type {
+  HarnessCapabilitySummary,
+  HarnessComparisonMatrix,
+  HarnessComparisonRow,
+  HarnessFeatureEvaluation,
+  HarnessFeatureKey,
+} from './types';
 
-export type HarnessFeatureKey =
-  | 'checkpointUndo'
-  | 'worktreeIsolation'
-  | 'steer'
-  | 'followUp'
-  | 'toolApproval'
-  | 'approvalRewrite'
-  | 'sessionResume'
-  | 'streaming'
-  | 'coreModelCatalog'
-  | 'slashCommands'
-  | 'multimodal';
+// ==============================
+// 公开领域类型重导出
+// ==============================
 
-export type FeatureSupportBadge = 'supported' | 'degraded' | 'unavailable';
+export type {
+  FeatureSupportBadge,
+  HarnessCapabilitySummary,
+  HarnessComparisonCell,
+  HarnessComparisonMatrix,
+  HarnessComparisonRow,
+  HarnessFeatureEvaluation,
+  HarnessFeatureKey,
+} from './types';
 
-export interface HarnessFeatureEvaluation {
-  readonly feature: HarnessFeatureKey;
-  readonly label: string;
-  readonly supported: boolean;
-  readonly badge: FeatureSupportBadge;
-  /** Honest user-facing degradation explanation when unsupported or degraded. */
-  readonly reason: string | null;
-}
+// ==============================
+// 内部能力元数据与默认值辅助
+// ==============================
 
-export interface HarnessCapabilitySummary {
-  readonly harnessId: string;
-  readonly harnessKind: HarnessKind | string;
-  readonly displayName: string;
-  readonly available: boolean;
-  readonly unavailableReason: string | null;
-  readonly features: Readonly<Record<HarnessFeatureKey, HarnessFeatureEvaluation>>;
-  readonly degradedNotices: readonly string[];
-}
-
-export interface HarnessComparisonRow {
-  readonly feature: HarnessFeatureKey;
-  readonly label: string;
-  readonly description: string;
-  readonly cells: ReadonlyArray<{
-    readonly harnessId: string;
-    readonly displayName: string;
-    readonly supported: boolean;
-    readonly badge: FeatureSupportBadge;
-    readonly reason: string | null;
-  }>;
-}
-
-export interface HarnessComparisonMatrix {
-  readonly harnesses: ReadonlyArray<{
-    readonly id: string;
-    readonly kind: HarnessKind | string;
-    readonly displayName: string;
-    readonly available: boolean;
-    readonly version: string;
-    readonly protocol: string;
-  }>;
-  readonly rows: readonly HarnessComparisonRow[];
-}
-
+// 全部 11 项 Harness 特性的中文展示标题与一句话语义描述映射表。
 const FEATURE_META: Readonly<
   Record<HarnessFeatureKey, { label: string; description: string }>
 > = Object.freeze({
@@ -112,6 +88,7 @@ const FEATURE_META: Readonly<
   },
 });
 
+// 对比矩阵与摘要汇总使用的固定特性遍历顺序。
 const ORDERED_FEATURES: readonly HarnessFeatureKey[] = Object.freeze([
   'checkpointUndo',
   'worktreeIsolation',
@@ -176,9 +153,33 @@ function isHarnessAvailable(harness?: HarnessInfo__Output | null): boolean {
   return harness ? harness.available : true;
 }
 
+// ==============================
+// 公开能力评估与对比矩阵构建函数
+// ==============================
+
 /**
- * Pure capability evaluator for a single feature on a Harness or raw capability bitmap.
- * Produces honest degradation messages per design/0006 §3.6.
+ * 评估单个 Harness 或原始能力位图对指定特性的支持状态。
+ *
+ * @remarks
+ * 依照 `design/0006 §3.6` 诚实降级规范处理三类边界：
+ * - 当传入 `HarnessInfo__Output` 且 `available === false` 时，所有特性统一标记为
+ *   `'unavailable'`，并优先附加节点的 `unavailableReason`；
+ * - 当 `harnessOrCaps` 为 `null` 或 `undefined` 时，回退为外部 Harness 的保守默认能力位图
+ *   （仅默认开启流式输出，其余高级能力均按未声明降级处理）；
+ * - `worktreeIsolation` 由 ZephyrDaemon 托管创建，但外部 Harness 若既不支持断线恢复
+ *   也不支持检查点回滚，则降级提示为共享工作目录运行。
+ *
+ * @param harnessOrCaps - 完整 Harness 描述对象、纯能力位图或空值
+ * @param feature - 待评估的 {@link HarnessFeatureKey} 特性键
+ * @returns 包含支持状态、徽章与中文降级提示的 {@link HarnessFeatureEvaluation}
+ *
+ * @example
+ * ```ts
+ * const evalResult = evaluateHarnessFeature(harness, 'checkpointUndo');
+ * if (!evalResult.supported) {
+ *   console.info(evalResult.reason);
+ * }
+ * ```
  */
 export function evaluateHarnessFeature(
   harnessOrCaps: HarnessInfo__Output | HarnessCapabilities__Output | null | undefined,
@@ -227,9 +228,8 @@ export function evaluateHarnessFeature(
           };
 
     case 'worktreeIsolation': {
-      // Worktree creation is managed by ZephyrDaemon, but requires the harness to be available;
-      // external harnesses without native resume or core integration still run in worktree cwd
-      // unless explicitly unavailable or ACP/unknown without session resume.
+      // Worktree 本身由 ZephyrDaemon 创建托管；仅当外部 Harness 既不支持原生会话恢复
+      // 也不支持核心检查点回滚时，降级提示为共享工作目录运行。
       if (kind === 'HARNESS_KIND_BAMBOO' || !kind) {
         return { feature, label: meta.label, supported: true, badge: 'supported', reason: null };
       }
@@ -360,7 +360,11 @@ export function evaluateHarnessFeature(
 }
 
 /**
- * Evaluates the full capability summary & honest degradation notices for a Harness.
+ * 计算单个 Harness 的完整能力摘要及去重后的诚实降级通知列表。
+ *
+ * @param harness - 目标 Harness 描述对象；传入 `null` 时按未指定基础能力评估
+ * @param capsOverride - 可选能力位图覆写（常用于测试或局部能力探测覆盖）
+ * @returns 包含全部 11 项特性评估映射与降级提示集合的 {@link HarnessCapabilitySummary}
  */
 export function evaluateHarnessCapabilities(
   harness: HarnessInfo__Output | null,
@@ -394,7 +398,10 @@ export function evaluateHarnessCapabilities(
 }
 
 /**
- * Builds a structured multi-harness comparison matrix for the Settings / HarnessMatrixDrawer view.
+ * 构建用于设置页与 `HarnessMatrixDrawer` 视图的多 Harness 能力横向对比矩阵。
+ *
+ * @param harnesses - 当前节点探测到的 Harness 列表；传入空数组时仍返回 11 行表结构
+ * @returns 列头信息与 11 行对比数据组成的 {@link HarnessComparisonMatrix}
  */
 export function buildHarnessComparisonMatrix(
   harnesses: readonly HarnessInfo__Output[],

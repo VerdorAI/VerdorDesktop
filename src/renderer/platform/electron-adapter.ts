@@ -1,3 +1,12 @@
+/**
+ * `[Renderer]` Electron IPC 客户端适配器模块。
+ *
+ * @remarks
+ * 将 Preload 通过 `contextBridge.exposeInMainWorld('zephyr', ...)` 暴露的白名单桥接对象
+ * {@link ZephyrDesktopApi} 包装为标准 {@link ZephyrClient} 实现，确保上层 Store 与 Feature
+ * 始终与 Electron 全局变量解耦，并对可选的插件能力方法提供向后兼容降级。
+ */
+
 import type { ZephyrClient, ZephyrDesktopApi } from '@shared/contracts/desktop-api';
 import type {
   BackgroundTaskSummary__Output,
@@ -42,69 +51,98 @@ import type {
   WorktreeInfo__Output,
 } from '@shared/types/index';
 
+// ==============================
+// Electron IPC 适配器类与工厂函数
+// ==============================
+
 /**
- * Electron IPC adapter wrapping the preload-injected `window.zephyr` bridge.
- * Keeps renderer stores and features decoupled from Electron globals.
+ * `[Renderer]` 封装 Electron Preload `window.zephyr` 桥接对象的 {@link ZephyrClient} 实现。
+ *
+ * @remarks
+ * - **进程隔离边界**：本适配器运行在沙盒渲染进程，仅通过白名单 {@link ZephyrDesktopApi}
+ *   方法经由 IPC 与主进程通信，不直接接触 `ipcRenderer` 或 Node 模块；
+ * - **旧版 Preload 兼容**：针对可选插件桥接方法，只读探查方法缺失时静默降级返回空结果或
+ *   `unimplemented: true`，交互或信任变更方法缺失时显式 reject `Error`；
+ * - **事件订阅清理**：所有 `on*` 方法均透传返回幂等的注销回调函数，调用方应在组件卸载时执行。
  */
 export class ElectronIpcAdapter implements ZephyrClient {
   private readonly bridge: ZephyrDesktopApi;
 
+  /**
+   * 构造 Electron IPC 适配器实例。
+   *
+   * @param bridge - Preload 注入的白名单桌面 API 对象（通常来自 `window.zephyr`）
+   */
   constructor(bridge: ZephyrDesktopApi) {
     this.bridge = bridge;
   }
 
+  /** 获取当前守护进程连接状态快照。 */
   getConnectionState(): Promise<ConnectionState> {
     return this.bridge.getConnectionState();
   }
 
+  /** 探测本机持久化守护进程端点文件并尝试握手验活。 */
   probeLocalDaemon(): Promise<LocalDaemonProbeResult> {
     return this.bridge.probeLocalDaemon();
   }
 
+  /** 依据给定连接配置与守护进程建立连接并执行协议握手。 */
   connect(config: ConnectionConfig): Promise<ConnectionState> {
     return this.bridge.connect(config);
   }
 
+  /** 断开当前守护进程连接并清理活动流与临时边车进程。 */
   disconnect(): Promise<ConnectionState> {
     return this.bridge.disconnect();
   }
 
+  /** 列出已持久化的非敏感远程节点地址档案列表。 */
   listProfiles(): Promise<RemoteNodeProfile[]> {
     return this.bridge.listProfiles();
   }
 
+  /** 保存或更新远程节点地址档案并刷新时间戳。 */
   saveProfile(profile: Omit<RemoteNodeProfile, 'updatedUnixMs'>): Promise<RemoteNodeProfile[]> {
     return this.bridge.saveProfile(profile);
   }
 
+  /** 按 ID 删除指定的远程节点地址档案。 */
   deleteProfile(id: string): Promise<RemoteNodeProfile[]> {
     return this.bridge.deleteProfile(id);
   }
 
+  /** 读取桌面本地 UI 偏好配置。 */
   getPreferences(): Promise<DesktopPreferences> {
     return this.bridge.getPreferences();
   }
 
+  /** 按局部补丁更新并持久化桌面本地 UI 偏好配置。 */
   updatePreferences(patch: Partial<DesktopPreferences>): Promise<DesktopPreferences> {
     return this.bridge.updatePreferences(patch);
   }
 
+  /** 打开系统原生目录选择对话框；用户取消时返回 `null`。 */
   selectDirectory(): Promise<string | null> {
     return this.bridge.selectDirectory();
   }
 
+  /** 列出当前节点可用的 Agent Harness；`forceProbe` 为 `true` 时强制重新探测。 */
   listHarnesses(forceProbe?: boolean): Promise<HarnessInfo__Output[]> {
     return this.bridge.listHarnesses(forceProbe);
   }
 
+  /** 在指定工作区创建新的 Agent 会话。 */
   createSession(req: CreateSessionInput): Promise<SessionSummary__Output> {
     return this.bridge.createSession(req);
   }
 
+  /** 列出当前节点或指定工作区下的会话摘要。 */
   listSessions(workspaceRoot?: string): Promise<SessionSummary__Output[]> {
     return this.bridge.listSessions(workspaceRoot);
   }
 
+  /** 拉取指定会话的消息历史、待审批列表与近期流式事件快照。 */
   getSessionSnapshot(
     sessionId: string,
     recentEventLimit?: number,
@@ -112,6 +150,7 @@ export class ElectronIpcAdapter implements ZephyrClient {
     return this.bridge.getSessionSnapshot(sessionId, recentEventLimit);
   }
 
+  /** 删除指定会话并按需清理关联 Git Worktree 与后台任务。 */
   deleteSession(req: {
     sessionId: string;
     cleanupWorktree?: boolean;
@@ -120,18 +159,22 @@ export class ElectronIpcAdapter implements ZephyrClient {
     return this.bridge.deleteSession(req);
   }
 
+  /** 启动指定会话的事件流订阅（从 `afterSeq` 之后续传）。 */
   watchSession(sessionId: string, afterSeq?: string | number): Promise<{ watching: boolean }> {
     return this.bridge.watchSession(sessionId, afterSeq);
   }
 
+  /** 停止指定会话的事件流订阅并释放主进程侧缓冲资源。 */
   unwatchSession(sessionId: string): Promise<void> {
     return this.bridge.unwatchSession(sessionId);
   }
 
+  /** 向指定会话发送对话、插话、审批决策或斜杠命令。 */
   sendSessionCommand(req: SendSessionCommandInput): Promise<SendSessionCommandResponse__Output> {
     return this.bridge.sendSessionCommand(req);
   }
 
+  /** 在指定工作区下创建交互式 PTY 用户终端任务。 */
   createUserTerminal(req: {
     workspaceRoot: string;
     shell?: string;
@@ -142,6 +185,7 @@ export class ElectronIpcAdapter implements ZephyrClient {
     return this.bridge.createUserTerminal(req);
   }
 
+  /** 列出受管的后台任务与交互式终端摘要。 */
   listBackgroundTasks(req?: {
     sessionId?: string;
     workspaceRoot?: string;
@@ -150,14 +194,17 @@ export class ElectronIpcAdapter implements ZephyrClient {
     return this.bridge.listBackgroundTasks(req);
   }
 
+  /** 订阅指定后台任务或 PTY 终端的输出字节流。 */
   watchBackground(taskId: string, afterOffset?: string | number): Promise<{ watching: boolean }> {
     return this.bridge.watchBackground(taskId, afterOffset);
   }
 
+  /** 取消订阅指定后台任务的输出流。 */
   unwatchBackground(taskId: string): Promise<void> {
     return this.bridge.unwatchBackground(taskId);
   }
 
+  /** 向交互式 PTY 终端写入标准输入文本或二进制字节流。 */
   writePtyInput(
     taskId: string,
     data: string | Uint8Array,
@@ -165,6 +212,7 @@ export class ElectronIpcAdapter implements ZephyrClient {
     return this.bridge.writePtyInput(taskId, data);
   }
 
+  /** 调整指定 PTY 终端的列数与行数。 */
   resizePty(
     taskId: string,
     cols: number,
@@ -173,6 +221,7 @@ export class ElectronIpcAdapter implements ZephyrClient {
     return this.bridge.resizePty(taskId, cols, rows);
   }
 
+  /** 声明当前客户端接管目标 PTY 视口所有权并同步尺寸。 */
   claimViewport(
     taskId: string,
     cols: number,
@@ -181,6 +230,7 @@ export class ElectronIpcAdapter implements ZephyrClient {
     return this.bridge.claimViewport(taskId, cols, rows);
   }
 
+  /** 终止指定的后台任务或 PTY 终端进程。 */
   killBackgroundTask(
     taskId: string,
     force?: boolean,
@@ -188,6 +238,7 @@ export class ElectronIpcAdapter implements ZephyrClient {
     return this.bridge.killBackgroundTask(taskId, force);
   }
 
+  /** 检索工作区文件或目录以补全 `@` 引用候选。 */
   completeMention(
     workspaceRoot: string,
     query: string,
@@ -196,34 +247,44 @@ export class ElectronIpcAdapter implements ZephyrClient {
     return this.bridge.completeMention(workspaceRoot, query, limit);
   }
 
+  /** 查询指定工作区目录的 Git 分支、差异文件与变更状态。 */
   getGitStatus(workspaceRoot: string): Promise<GetGitStatusResponse__Output> {
     return this.bridge.getGitStatus(workspaceRoot);
   }
 
+  /** 列出指定工作区关联的 Git Worktree 列表。 */
   listWorktrees(workspaceRoot: string): Promise<WorktreeInfo__Output[]> {
     return this.bridge.listWorktrees(workspaceRoot);
   }
 
+  /** 列出指定工作区可用 Agent 技能清单。 */
   listSkills(workspaceRoot: string): Promise<SkillInfo__Output[]> {
     return this.bridge.listSkills(workspaceRoot);
   }
 
+  /** 列出指定会话上下文内可用的斜杠命令清单。 */
   listCommands(sessionId: string): Promise<SlashCommandInfo__Output[]> {
     return this.bridge.listCommands(sessionId);
   }
 
+  /** 获取严格脱敏后的守护进程全局配置摘要。 */
   getConfigSummary(): Promise<GetConfigSummaryResponse__Output> {
     return this.bridge.getConfigSummary();
   }
 
+  /** 获取守护进程节点身份与证书/Noise 公钥指纹。 */
   getIdentity(): Promise<GetIdentityResponse__Output> {
     return this.bridge.getIdentity();
   }
 
+  /** 获取守护进程运行诊断与指令加载状态。 */
   getDiagnostics(): Promise<GetDiagnosticsResponse__Output> {
     return this.bridge.getDiagnostics();
   }
 
+  /**
+   * 解析目标 URL 的结构化预览卡片；旧版 Preload 缺少该方法时降级返回 `unimplemented: true`。
+   */
   previewLink(req: PreviewLinkInput): Promise<PreviewLinkResult> {
     if (typeof this.bridge.previewLink !== 'function') {
       return Promise.resolve({
@@ -237,6 +298,9 @@ export class ElectronIpcAdapter implements ZephyrClient {
     return this.bridge.previewLink(req);
   }
 
+  /**
+   * 列出当前工作区发现的插件列表；旧版 Preload 缺少该方法时降级返回空列表与 `unimplemented: true`。
+   */
   listPlugins(req?: ListPluginsInput): Promise<ListPluginsResult> {
     if (typeof this.bridge.listPlugins !== 'function') {
       return Promise.resolve({ plugins: [], pluginsEnabled: false, unimplemented: true });
@@ -244,6 +308,9 @@ export class ElectronIpcAdapter implements ZephyrClient {
     return this.bridge.listPlugins(req);
   }
 
+  /**
+   * 更新插件的信任、启用开关与权限授权；桥接方法缺失时拒绝 Promise。
+   */
   setPluginTrust(req: SetPluginTrustInput): Promise<PluginInfoDto> {
     if (typeof this.bridge.setPluginTrust !== 'function') {
       return Promise.reject(new Error('PluginService.SetPluginTrust is unavailable'));
@@ -251,6 +318,9 @@ export class ElectronIpcAdapter implements ZephyrClient {
     return this.bridge.setPluginTrust(req);
   }
 
+  /**
+   * 读取受信任插件沙盒内的静态资源；桥接方法缺失时拒绝 Promise。
+   */
   readPluginAsset(req: ReadPluginAssetInput): Promise<ReadPluginAssetResult> {
     if (typeof this.bridge.readPluginAsset !== 'function') {
       return Promise.reject(new Error('PluginService.ReadPluginAsset is unavailable'));
@@ -258,6 +328,9 @@ export class ElectronIpcAdapter implements ZephyrClient {
     return this.bridge.readPluginAsset(req);
   }
 
+  /**
+   * 拉取插件声明式 SDUI 视图文档或增量补丁；桥接方法缺失时拒绝 Promise。
+   */
   getPluginView(req: GetPluginViewInput): Promise<GetPluginViewResult> {
     if (typeof this.bridge.getPluginView !== 'function') {
       return Promise.reject(new Error('PluginService.GetPluginView is unavailable'));
@@ -265,6 +338,9 @@ export class ElectronIpcAdapter implements ZephyrClient {
     return this.bridge.getPluginView(req);
   }
 
+  /**
+   * 触发插件 SDUI 视图交互动作；桥接方法缺失时拒绝 Promise。
+   */
   invokePluginAction(req: InvokePluginActionInput): Promise<InvokePluginActionResult> {
     if (typeof this.bridge.invokePluginAction !== 'function') {
       return Promise.reject(new Error('PluginService.InvokePluginAction is unavailable'));
@@ -272,6 +348,9 @@ export class ElectronIpcAdapter implements ZephyrClient {
     return this.bridge.invokePluginAction(req);
   }
 
+  /**
+   * 聚合看板插件状态条目；旧版 Preload 缺少该方法时降级返回空数组。
+   */
   listPluginBoardStatus(workspaceRoot?: string): Promise<PluginBoardStatusItemDto[]> {
     if (typeof this.bridge.listPluginBoardStatus !== 'function') {
       return Promise.resolve([]);
@@ -279,27 +358,38 @@ export class ElectronIpcAdapter implements ZephyrClient {
     return this.bridge.listPluginBoardStatus(workspaceRoot);
   }
 
+  /** 订阅连接状态变更广播，返回幂等注销函数。 */
   onConnectionState(cb: (state: ConnectionState) => void): () => void {
     return this.bridge.onConnectionState(cb);
   }
 
+  /** 订阅守护进程通知帧广播，返回幂等注销函数。 */
   onNotice(cb: (frame: NoticeFrame__Output) => void): () => void {
     return this.bridge.onNotice(cb);
   }
 
+  /** 订阅会话流式事件帧推送，返回幂等注销函数。 */
   onSessionFrame(cb: (frame: SessionServerFrame__Output) => void): () => void {
     return this.bridge.onSessionFrame(cb);
   }
 
+  /** 订阅会话断流补齐后的快照刷新事件，返回幂等注销函数。 */
   onSessionSnapshotRefresh(cb: (payload: SessionSnapshotRefreshEvent) => void): () => void {
     return this.bridge.onSessionSnapshotRefresh(cb);
   }
 
+  /** 订阅后台任务与 PTY 输出帧推送，返回幂等注销函数。 */
   onBackgroundFrame(cb: (frame: SerializedBackgroundFrame) => void): () => void {
     return this.bridge.onBackgroundFrame(cb);
   }
 }
 
+/**
+ * 基于 Electron Preload 桥接对象创建 {@link ZephyrClient} 实例。
+ *
+ * @param bridge - Preload 注入的 {@link ZephyrDesktopApi} 对象
+ * @returns 封装后的 {@link ElectronIpcAdapter} 客户端实例
+ */
 export function createElectronAdapter(bridge: ZephyrDesktopApi): ZephyrClient {
   return new ElectronIpcAdapter(bridge);
 }

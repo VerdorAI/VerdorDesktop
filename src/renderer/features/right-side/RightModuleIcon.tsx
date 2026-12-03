@@ -21,14 +21,85 @@ import {
 } from 'lucide-react';
 import type { RightSideModuleId } from '@/stores/ui.store';
 
+// ==============================
+// 导出组件 Props 接口
+// ==============================
+
+/**
+ * {@link RightModuleIcon} 组件属性。
+ */
 export interface RightModuleIconProps {
+  /** 右侧内置协作模块唯一标识（`git` / `files` / `board` / `terminal` / `browser`）。 */
   moduleId: RightSideModuleId;
+
+  /**
+   * 附加到 SVG 图标上的类名。
+   *
+   * @defaultValue 'size-4'
+   */
   className?: string;
 }
 
 /**
- * Unified Lucide icon mapper (strokeWidth=1.75) for all 5 Right Side collaboration modules.
- * Syncs `board` («实况看板») to `Activity` per design/0008 & design/0011.
+ * {@link RightPluginIcon} 组件属性。
+ */
+export interface RightPluginIconProps {
+  /** 插件注册元信息中声明的 Lucide 图标名称（支持 PascalCase、kebab-case 或空白分隔写法）。 */
+  icon?: string;
+
+  /**
+   * 附加到 SVG 图标上的类名。
+   *
+   * @defaultValue 'size-4'
+   */
+  className?: string;
+}
+
+// ==============================
+// 私有图标注册表与辅助函数
+// ==============================
+
+// 规范化名称后的插件槽位可用 Lucide 图标白名单映射
+const PLUGIN_ICON_REGISTRY: Readonly<Record<string, LucideIcon>> = {
+  kanban: Kanban,                 // 看板视图图标
+  activity: Activity,             // 实时状态 / 活动流图标
+  database: Database,             // 数据库 / 数据索引图标
+  plug: Plug,                     // 插件连接器图标
+  layers: Layers,                 // 分层结构图标
+  box: Box,                       // 沙箱 / 模块容器图标
+  sparkles: Sparkles,             // AI / 智能增强图标
+  puzzle: Puzzle,                 // 通用扩展兜底图标
+  globe: Globe,                   // 网络 / 浏览器预览图标
+  gitbranch: GitBranch,           // Git 分支与变更图标
+  foldertree: FolderTree,         // 目录文件树图标
+  squareterminal: SquareTerminal, // 终端框图标
+  terminal: SquareTerminal,       // 终端别名图标
+  code: Code,                     // 代码片段图标
+  filecode: FileCode,             // 代码文件图标
+  cpu: Cpu,                       // 算力 / 进程监控图标
+  shield: Shield,                 // 安全与信任策略图标
+  wrench: Wrench,                 // 工具与诊断图标
+};
+
+// 将外部输入的图标名称去除连接符并转小写以统一匹配注册表
+function normalizeIconKey(iconName: string | undefined): string {
+  if (!iconName) return '';
+  return iconName.trim().toLowerCase().replace(/[-_\s]+/g, '');
+}
+
+// ==============================
+// 导出图标组件
+// ==============================
+
+/**
+ * `[Renderer]` 统一渲染右侧 5 个内置协作模块的 Lucide 线性图标（`strokeWidth=1.75`）。
+ *
+ * @remarks
+ * 图标携带 `aria-hidden="true"`，语义由外层按钮或标签文本承担；
+ * 其中 `board`（「实况看板」）统一映射为 `Activity` 图标。
+ *
+ * @param props - 组件属性 {@link RightModuleIconProps}
+ * @returns 对应模块的 Lucide SVG 图标节点
  */
 export const RightModuleIcon: React.FC<RightModuleIconProps> = ({
   moduleId,
@@ -49,40 +120,14 @@ export const RightModuleIcon: React.FC<RightModuleIconProps> = ({
 };
 RightModuleIcon.displayName = 'RightModuleIcon';
 
-const PLUGIN_ICON_REGISTRY: Readonly<Record<string, LucideIcon>> = {
-  kanban: Kanban,
-  activity: Activity,
-  database: Database,
-  plug: Plug,
-  layers: Layers,
-  box: Box,
-  sparkles: Sparkles,
-  puzzle: Puzzle,
-  globe: Globe,
-  gitbranch: GitBranch,
-  foldertree: FolderTree,
-  squareterminal: SquareTerminal,
-  terminal: SquareTerminal,
-  code: Code,
-  filecode: FileCode,
-  cpu: Cpu,
-  shield: Shield,
-  wrench: Wrench,
-};
-
-function normalizeIconKey(iconName: string | undefined): string {
-  if (!iconName) return '';
-  return iconName.trim().toLowerCase().replace(/[-_\s]+/g, '');
-}
-
-export interface RightPluginIconProps {
-  icon?: string;
-  className?: string;
-}
-
 /**
- * Lucide icon mapper (strokeWidth=1.75) for registered `ui.right_side@v1` plugin slots.
- * Supports PascalCase and kebab-case names, falling back cleanly to `Puzzle`.
+ * `[Renderer]` 为已注册的 `ui.right_side@v1` 插件槽位映射 Lucide 线性图标（`strokeWidth=1.75`）。
+ *
+ * @remarks
+ * 支持 PascalCase、snake_case 与 kebab-case 名称输入；未识别或缺失名称时安全回退至 `Puzzle` 图标。
+ *
+ * @param props - 组件属性 {@link RightPluginIconProps}
+ * @returns 匹配或兜底的 Lucide SVG 图标节点
  */
 export const RightPluginIcon: React.FC<RightPluginIconProps> = ({
   icon,

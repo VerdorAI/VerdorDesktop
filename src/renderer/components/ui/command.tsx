@@ -10,6 +10,35 @@ import {
   DialogTitle,
 } from './dialog';
 
+// ==============================
+// 命令面板根容器与弹窗封装
+// ==============================
+
+/**
+ * `[Renderer]` 命令面板复合根组件，封装 `cmdk` 实时模糊过滤与键盘上下导航。
+ *
+ * @remarks
+ * 内部通过 `cmdk` 维护过滤词、高亮条目、键盘上下选择（支持 `loop` 循环）及回车执行；
+ * 推荐配合 {@link CommandInput}、{@link CommandList}、{@link CommandEmpty}、
+ * {@link CommandGroup}、{@link CommandItem}、{@link CommandSeparator} 与 {@link CommandShortcut} 组装，
+ * 或直接使用内建模态容器的 {@link CommandDialog}。
+ *
+ * @example
+ * ```tsx
+ * <CommandDialog open={open} onOpenChange={setOpen}>
+ *   <CommandInput placeholder="输入命令或搜索..." />
+ *   <CommandList>
+ *     <CommandEmpty>无匹配结果</CommandEmpty>
+ *     <CommandGroup heading="常用操作">
+ *       <CommandItem onSelect={() => console.log('new')}>
+ *         新建会话
+ *         <CommandShortcut>⌘N</CommandShortcut>
+ *       </CommandItem>
+ *     </CommandGroup>
+ *   </CommandList>
+ * </CommandDialog>
+ * ```
+ */
 const Command = React.forwardRef<
   React.ComponentRef<typeof CommandPrimitive>,
   React.ComponentPropsWithoutRef<typeof CommandPrimitive>
@@ -26,13 +55,39 @@ const Command = React.forwardRef<
 ));
 Command.displayName = CommandPrimitive.displayName;
 
+/**
+ * `[Renderer]` {@link CommandDialog} 组件属性，继承 {@link Dialog} 根组件受控/非受控弹窗属性。
+ */
 export interface CommandDialogProps extends React.ComponentPropsWithoutRef<typeof Dialog> {
+  /**
+   * 仅供屏幕阅读器识别的弹窗无障碍标题（渲染于 `.sr-only` 区域）。
+   *
+   * @defaultValue '命令面板'
+   */
   title?: string;
+
+  /**
+   * 仅供屏幕阅读器识别的弹窗无障碍描述（渲染于 `.sr-only` 区域）。
+   *
+   * @defaultValue '搜索会话、文件或快捷命令'
+   */
   description?: string;
+
+  /** 覆盖外层 {@link DialogContent} 的额外样式类名。 */
   className?: string;
+
+  /** 传给内部 {@link Command} 容器的子组件（通常包含 {@link CommandInput} 与 {@link CommandList}）。 */
   children?: React.ReactNode;
 }
 
+/**
+ * `[Renderer]` 基于 {@link Dialog} 封装的模态命令面板快捷容器。
+ *
+ * @remarks
+ * 自动补齐 Radix Dialog 必需的隐藏标题与描述以符合无障碍标准，隐藏右上角关闭按钮并透传 `open`/`onOpenChange`。
+ *
+ * @defaultValue `title = '命令面板'`、`description = '搜索会话、文件或快捷命令'`
+ */
 const CommandDialog = ({
   title = '命令面板',
   description = '搜索会话、文件或快捷命令',
@@ -56,6 +111,16 @@ const CommandDialog = ({
   </Dialog>
 );
 
+// ==============================
+// 命令面板子组件集合
+// ==============================
+
+/**
+ * `[Renderer]` 命令面板顶部搜索输入框（附带放大镜图标与底部分隔线）。
+ *
+ * @remarks
+ * `ref` 透传至内部 `cmdk` `<input>` 元素；支持通过 `value`/`onValueChange` 受控过滤。
+ */
 const CommandInput = React.forwardRef<
   React.ComponentRef<typeof CommandPrimitive.Input>,
   React.ComponentPropsWithoutRef<typeof CommandPrimitive.Input>
@@ -78,6 +143,9 @@ const CommandInput = React.forwardRef<
 ));
 CommandInput.displayName = CommandPrimitive.Input.displayName;
 
+/**
+ * `[Renderer]` 命令结果可滚动列表容器，默认最大高度 `300px`。
+ */
 const CommandList = React.forwardRef<
   React.ComponentRef<typeof CommandPrimitive.List>,
   React.ComponentPropsWithoutRef<typeof CommandPrimitive.List>
@@ -91,6 +159,9 @@ const CommandList = React.forwardRef<
 ));
 CommandList.displayName = CommandPrimitive.List.displayName;
 
+/**
+ * `[Renderer]` 搜索关键字无任何匹配项时展示的空状态占位组件。
+ */
 const CommandEmpty = React.forwardRef<
   React.ComponentRef<typeof CommandPrimitive.Empty>,
   React.ComponentPropsWithoutRef<typeof CommandPrimitive.Empty>
@@ -104,6 +175,9 @@ const CommandEmpty = React.forwardRef<
 ));
 CommandEmpty.displayName = CommandPrimitive.Empty.displayName;
 
+/**
+ * `[Renderer]` 命令选项分组容器，可通过 `heading` 属性渲染小号组标题。
+ */
 const CommandGroup = React.forwardRef<
   React.ComponentRef<typeof CommandPrimitive.Group>,
   React.ComponentPropsWithoutRef<typeof CommandPrimitive.Group>
@@ -120,6 +194,9 @@ const CommandGroup = React.forwardRef<
 ));
 CommandGroup.displayName = CommandPrimitive.Group.displayName;
 
+/**
+ * `[Renderer]` 分组间的 1px 水平分隔线。
+ */
 const CommandSeparator = React.forwardRef<
   React.ComponentRef<typeof CommandPrimitive.Separator>,
   React.ComponentPropsWithoutRef<typeof CommandPrimitive.Separator>
@@ -133,6 +210,9 @@ const CommandSeparator = React.forwardRef<
 ));
 CommandSeparator.displayName = CommandPrimitive.Separator.displayName;
 
+/**
+ * `[Renderer]` 单条可执行命令选项行，支持键盘选中态（`data-selected="true"`）与禁用态样式。
+ */
 const CommandItem = React.forwardRef<
   React.ComponentRef<typeof CommandPrimitive.Item>,
   React.ComponentPropsWithoutRef<typeof CommandPrimitive.Item>
@@ -149,6 +229,9 @@ const CommandItem = React.forwardRef<
 ));
 CommandItem.displayName = CommandPrimitive.Item.displayName;
 
+/**
+ * `[Renderer]` {@link CommandItem} 右侧对齐的等宽快捷键提示标签。
+ */
 const CommandShortcut = ({ className, ...props }: React.HTMLAttributes<HTMLSpanElement>) => (
   <span
     data-slot="command-shortcut"

@@ -8,17 +8,44 @@ import { PluginTrustCard } from './PluginTrustCard';
 import { SduiRenderer, type SduiActionContext } from './sdui/SduiRenderer';
 import { buildPluginViewCacheKey } from './sdui/viewCache';
 
+// ==============================
+// 导出插件面板容器属性
+// ==============================
+
+/**
+ * {@link PluginPaneContent} 右侧栏插件内容容器的输入属性。
+ */
 export interface PluginPaneContentProps {
+  /** 待渲染插件的唯一标识。 */
   pluginId: string;
+  /** 面板挂载槽位（`'compact'` 紧凑侧栏或 `'sheet'` 展开抽屉）。 */
   slot: 'compact' | 'sheet';
+  /**
+   * 声明式插件视图标识，未指定时默认加载主视图。
+   *
+   * @defaultValue `'main'`
+   */
   viewId?: string;
 }
 
+// ==============================
+// 导出插件面板内容分发组件
+// ==============================
+
 /**
- * Renders live plugin content inside a Right Side `compact` or `sheet` slot:
- * - Untrusted workspace plugins render `PluginTrustCard` for hash-pinned approval.
- * - `uiMode: "html"` plugins mount `PluginIframeHost` (`<iframe sandbox="allow-scripts">`).
- * - `uiMode: "declarative"` plugins fetch & cache SDUI `ViewDocument` via `(layoutHash, dataRev)`.
+ * `[Renderer]` 在右侧栏 `compact` 或 `sheet` 槽位中按安全门控与 UI 模式分发渲染插件内容。
+ *
+ * @remarks
+ * 本组件依赖全局 {@link usePluginStore}、{@link useSessionStore} 与 {@link useWorkspaceStore}：
+ * 1. 清单尚未同步时展示占位等待提示；
+ * 2. 未受信任工作区插件强制渲染 {@link PluginTrustCard} 等待哈希信任审批，已禁用插件展示停用说明；
+ * 3. `uiMode === 'html'` 且具备 `ui.iframe@v1` 能力的插件挂载 {@link PluginIframeHost} 沙箱视图；
+ * 4. 具备 `ui.sdui@v1` 能力的声明式插件通过 `loadPluginView` 协商加载视图快照并交由 {@link SduiRenderer}
+ *    渲染，同时负责分发 `compose_quote`、`open_link`（仅允许 `http:` / `https:` 且附加 `noopener,noreferrer`）
+ *    与 `call_plugin_action` 交互动作。
+ *
+ * @param props - 面板容器配置属性，详见 {@link PluginPaneContentProps}
+ * @returns 根据插件状态与 UI 模式切换的面板内容元素
  */
 export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
   pluginId,
@@ -80,7 +107,7 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
             setPendingComposeQuote(parsed.text);
           }
         } catch {
-          // ignore
+          // 忽略格式异常的引用载荷
         }
         return;
       }
@@ -91,7 +118,7 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
             window.open(parsed.url, '_blank', 'noopener,noreferrer');
           }
         } catch {
-          // ignore
+          // 忽略格式异常的外链打开载荷
         }
         return;
       }

@@ -19,24 +19,47 @@ import type {
 } from '@shared/types/index';
 import { cn } from '@/lib/utils';
 
+// ==============================
+// 导出卡片属性与语义色板映射
+// ==============================
+
+/**
+ * {@link UniversalLinkCard} 五模板统一链接预览卡片组件属性。
+ */
 export interface UniversalLinkCardProps {
+  /** 经协议层归一化与裁剪的 {@link LinkCardData} 卡片数据。 */
   readonly card: LinkCardData;
+  /** 链接解析来源类别，用于在无领先徽章时选择顶部来源图标。 */
   readonly source?: PreviewLinkSourceKind;
+  /** 由插件解析产生卡片时在底栏右侧展示的插件标识。 */
   readonly pluginId?: string;
-  /** Read-only embedded mode (e.g. inside LinkContextMenu header). */
+  /**
+   * 是否启用只读惰性嵌入模式（例如嵌于右键菜单顶部预览头，禁用交互与文本选择）。
+   *
+   * @defaultValue `false`
+   */
   readonly inert?: boolean;
+  /** 追加至卡片根容器的自定义 CSS 类名。 */
   readonly className?: string;
 }
 
+/**
+ * 链接卡片徽章的语义配色 CSS 变量令牌组合。
+ */
 export interface LinkCardToneTokens {
+  /** 前景文字颜色（引用 CSS 变量）。 */
   readonly color: string;
+  /** 半透明或中性背景色。 */
   readonly backgroundColor: string;
+  /** 边框描边颜色。 */
   readonly borderColor: string;
 }
 
 /**
- * Strictly maps LinkCard semantic tones onto VerdorDesktop's Biyori / Ink Bamboo
- * CSS custom properties (`--primary`, `--verdor-amber`, `--destructive`, `--muted`).
+ * `[Renderer]` 将语义色调枚举映射为 Biyori / Ink Bamboo 双主题 CSS 自定义属性令牌。
+ *
+ * @param tone - 卡片徽章语义色调枚举
+ * @returns 包含前景、背景与边框 CSS 表达式的 {@link LinkCardToneTokens}
  */
 export function getLinkCardToneStyle(tone: LinkCardToneKind): LinkCardToneTokens {
   switch (tone) {
@@ -73,6 +96,10 @@ export function getLinkCardToneStyle(tone: LinkCardToneKind): LinkCardToneTokens
       };
   }
 }
+
+// ==============================
+// 私有图标选择与局部展示子组件
+// ==============================
 
 function renderSourceIcon(source?: PreviewLinkSourceKind, iconHint?: string): React.ReactNode {
   const cls = 'size-3.5 shrink-0 text-muted-foreground';
@@ -201,9 +228,18 @@ function TopMetaBar({
   );
 }
 
+// ==============================
+// 导出五模板统一链接预览卡片组件
+// ==============================
+
 /**
- * Unified 5-template `LinkCard` renderer (`summary` / `reference` / `media-row` /
- * `media-banner` / `grid`) adhering to design/0015 §2 and VerdorDesktop dual-theme tokens.
+ * `[Renderer]` 统一五模板 `LinkCard` 渲染器（对齐 `design/0015 §2` 与双主题设计令牌）。
+ *
+ * @remarks
+ * - **五模板适配**：支持 `summary`、`reference`、`media-row`、`media-banner` 与 `grid`；
+ *   当媒体模板缺失合法 `mediaDataUrl` 时自动降级为 `summary`；
+ * - **惰性只读与记忆化**：通过 `React.memo` 避免高频流式重绘开销，传入 `inert` 时注入原生 `inert`
+ *   属性并禁用指针与选中，便于安全嵌于右键上下文菜单顶部。
  */
 export const UniversalLinkCard = React.memo(function UniversalLinkCard({
   card,
@@ -388,7 +424,7 @@ export const UniversalLinkCard = React.memo(function UniversalLinkCard({
           <CardFooter card={card} pluginId={pluginId} />
         </div>
       ) : (
-        /* Default: `summary` template */
+        /* 默认回退分支：`summary` 摘要模板 */
         <div>
           <div className="space-y-1.5 p-3">
             <TopMetaBar label={card.label} end={card.end} source={source} />

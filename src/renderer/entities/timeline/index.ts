@@ -1,5 +1,91 @@
-export * from './types';
-export * from './classifier';
-export * from './batcher';
-export * from './reducer';
-export * from './snapshot';
+/**
+ * `[Renderer]` 会话时间线领域实体（活动分类、60fps 微批节流、状态归约与快照水合）统一入口。
+ *
+ * @remarks
+ * 本模块运行于 `[Renderer]` 渲染进程，除微批器默认定时器回退外无强制 DOM 依赖。
+ * 上层 Store（如 `session.store`）、适配器（`WebConnectAdapter`）与时间线渲染组件均应
+ * 从本入口导入模型与纯逻辑函数。
+ *
+ * ## 核心能力分组
+ *
+ * - **领域模型与空状态**：{@link ACTIVITY_VERB_LABELS}、{@link createEmptySessionViewState}、
+ *   {@link SessionViewState}、{@link TimelineTurn}、{@link TimelineTurnStatus}、
+ *   {@link TimelineItem}、{@link ToolCallTimelineItem}、{@link MessageTimelineItem}、
+ *   {@link ApprovalResolvedBannerItem}、{@link ActivityStepMeta}、{@link ActivityVerbKind}、
+ *   {@link ActivityVerbLabel}、{@link GitEventMetadata}、{@link GitCommitMetadata}、
+ *   {@link GitPushCommitEntry}、{@link GitPushMetadata}、{@link GitSwitchRepoMetadata}、
+ *   {@link DiffStats}、{@link RepoContext}、{@link SessionUsageSummary}；
+ * - **活动动词与 Diff 解析**：{@link classifyActivityStep}、{@link parseDiffStats}；
+ * - **60fps 微批帧节流器**：{@link createRendererStreamBatcher}、{@link RendererStreamBatcherOptions}、
+ *   {@link RendererStreamBatcher}；
+ * - **不可变状态归约与工具**：{@link applySessionFrame}、{@link applySessionFrames}、
+ *   {@link parseTimestamp}、{@link compareSeq}、{@link flattenTurns}；
+ * - **全量快照水合**：{@link hydrateSessionSnapshot}。
+ *
+ * ## 性能与资源清理契约
+ *
+ * - **微批与零延迟直通**：{@link createRendererStreamBatcher} 在 `[16, 32]ms` 时间窗或 `64KB`
+ *   缓冲区上限内自动拼接同 `(sessionId, turnId, itemId)` 的文本/思考增量帧；遇到审批请求、
+ *   审批结果、回合终止或工具边界等关键帧时立即冲刷队列并同步直通；
+ * - **定时器释放**：创建 `RendererStreamBatcher` 实例后，必须在 Store 重置、断连或组件卸载时
+ *   调用 `batcher.dispose()` 清理挂起定时器与缓存；
+ * - **引用不可变保证**：归约器在流式更新 `activeTurn` 期间严格保持 `committedTurns` 原数组引用
+ *   （`===`），确保历史回合列表不会被 `React.memo` 误重渲染。
+ *
+ * @example
+ * ```ts
+ * import {
+ *   hydrateSessionSnapshot,
+ *   createRendererStreamBatcher,
+ *   applySessionFrames,
+ * } from '@/entities/timeline';
+ *
+ * let view = hydrateSessionSnapshot(snapshot);
+ * const batcher = createRendererStreamBatcher({
+ *   windowMs: 20,
+ *   onFlush: (frames) => {
+ *     view = applySessionFrames(view, frames);
+ *   },
+ * });
+ * batcher.dispose();
+ * ```
+ *
+ * @packageDocumentation
+ */
+
+export {
+  ACTIVITY_VERB_LABELS,
+  createEmptySessionViewState,
+  type ActivityStepMeta,
+  type ActivityVerbKind,
+  type ActivityVerbLabel,
+  type ApprovalResolvedBannerItem,
+  type DiffStats,
+  type GitCommitMetadata,
+  type GitEventMetadata,
+  type GitPushCommitEntry,
+  type GitPushMetadata,
+  type GitSwitchRepoMetadata,
+  type MessageTimelineItem,
+  type RepoContext,
+  type SessionUsageSummary,
+  type SessionViewState,
+  type TimelineItem,
+  type TimelineTurn,
+  type TimelineTurnStatus,
+  type ToolCallTimelineItem,
+} from './types';
+export { classifyActivityStep, parseDiffStats } from './classifier';
+export {
+  createRendererStreamBatcher,
+  type RendererStreamBatcher,
+  type RendererStreamBatcherOptions,
+} from './batcher';
+export {
+  applySessionFrame,
+  applySessionFrames,
+  compareSeq,
+  flattenTurns,
+  parseTimestamp,
+} from './reducer';
+export { hydrateSessionSnapshot } from './snapshot';

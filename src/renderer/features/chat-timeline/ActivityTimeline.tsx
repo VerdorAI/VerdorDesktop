@@ -10,42 +10,66 @@ import { cn } from '@/lib/utils';
 import { GitTimelineItem } from './GitTimelineItem';
 import { TIMELINE_MAX_DELAY_MS, TimelineStep } from './TimelineStep';
 
+// ==============================
+// 导出类型、动画常量与时间轴组件
+// ==============================
+
+/** 思考阶段时间轴条目类型约束（`kind` 固定为 `'thinking'`）。 */
 export type ThinkingTimelineItem = MessageTimelineItem & { readonly kind: 'thinking' };
 
+/** 可归入 {@link ActivityTimeline} 垂直时间轴渲染的活动节点联合类型。 */
 export type ActivityTimelineNode =
   | ThinkingTimelineItem
   | ToolCallTimelineItem
   | ApprovalResolvedBannerItem;
 
+/** 单批允许并发调度渐进模糊入场动画的最多步骤数上限。 */
 export const MAX_ANIMATED_STEPS_PER_BATCH = 10;
+
+/** 同批连续入场节点之间的交错递增延迟步长（毫秒）。 */
 export const TIMELINE_STAGGER_STEP_MS = 55;
 
+/**
+ * {@link ActivityTimeline} 组件的输入属性。
+ */
 export interface ActivityTimelineProps {
+  /** 按执行顺序排列的活动时间轴节点数组（思考、工具调用、Git 事件、已裁决审批）。 */
   nodes: readonly ActivityTimelineNode[];
-  /** Pending approvals anchored at the tail of this activity timeline. */
+  /** 锚定在本活动时间轴末端的待审批权限请求列表。 */
   pendingApprovals?: readonly PendingApproval__Output[];
-  /** True while the owning Turn is actively streaming. */
+  /**
+   * 所属对话轮次是否仍处于实时流式运行中，用于控制末尾思考节点是否显示运行态。
+   *
+   * @defaultValue false
+   */
   isTurnActive?: boolean;
   /**
-   * True for snapshot-hydrated historical turns or virtualized scroll items.
-   * Strictly suppresses re-playing progressive blur entrance (`design/0006 §5.2`).
+   * 是否属于快照恢复的历史轮次或虚拟列表复用节点。
+   * 设为 `true` 时严格禁用渐进模糊入场动画，防止翻页回放闪烁。
+   *
+   * @defaultValue false
    */
   isHydrated?: boolean;
-  /**
-   * Shared per-session Set tracking step IDs that have already been presented/animated,
-   * preventing replay across virtual-list unmount/remount cycles.
-   */
+  /** 会话级共享已呈现步骤 ID 集合；传入后可跨越虚拟滚动卸载/重挂载阻止动画重播。 */
   animatedStepIds?: Set<string>;
+  /** 点击 Diff 计数或编辑步骤图标时触发的自定义跳转回调。 */
   onOpenDiff?: (filePath?: string) => void;
+  /** 附加到时间轴根容器的样式类名。 */
   className?: string;
 }
 
 /**
- * Unified card-less vertical ActivityTimeline (`design/0006 §3.2 & §5.2`):
- * - Connects thinking steps, tool calls, dedicated Git events, resolved approvals,
- *   and pending terminal approvals with a single `1px bg-border` hairline.
- * - Schedules progressive Gaussian-blur entrance capped at `<= 10` items per batch,
- *   staggered by `55ms` (max `385ms`), and never replays hydrated/scrolled history.
+ * `[Renderer]` 统一的无卡片垂直执行时间轴组件。
+ *
+ * @remarks
+ * 以单条 `1px bg-border` 垂直引线串联思考过程（{@link TimelineStep}）、普通工具调用、
+ * 语义化 Git 事件（{@link GitTimelineItem}）、已裁决审批（`ApprovalResolvedBanner`）与尾部
+ * 待审批面板（`ApprovalDock`），避免堆砌独立大卡片。
+ *
+ * 入场动画调度遵循性能约束：单批最多为 {@link MAX_ANIMATED_STEPS_PER_BATCH} 个新节点分配
+ * {@link TIMELINE_STAGGER_STEP_MS} 毫秒递增延迟（封顶 {@link TIMELINE_MAX_DELAY_MS} 毫秒），
+ * 并在 `useEffect` 完成首帧挂载后将 `delayMapRef` 置空、把节点 ID 记入 `seenSet`，保证历史快照
+ * 与后续重渲染永不重复触发模糊入场。
  */
 export const ActivityTimeline = React.memo(function ActivityTimeline({
   nodes,
@@ -59,8 +83,7 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
   const localAnimatedRef = React.useRef<Set<string>>(new Set());
   const seenSet = animatedStepIds ?? localAnimatedRef.current;
 
-  // Deterministic per-batch entrance delay assignment computed once per newly observed node ID.
-  // Hydrated history or previously seen IDs (virtual scroll reuse) always receive `null`.
+  // 为每个新观测节点计算一次性入场延迟；历史回放或已观测节点恒为 null。
   const delayMapRef = React.useRef<Map<string, number | null>>(new Map());
 
   const stepDelays = React.useMemo(() => {
@@ -69,7 +92,7 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
 
     for (const node of nodes) {
       if (seenSet.has(node.id)) {
-        // Already observed in an earlier render or virtual mount — never replay.
+        // 已在历史渲染或虚拟复用中出现过：沿用当前映射且永不重播动画。
         delays.set(node.id, delayMapRef.current.get(node.id) ?? null);
         continue;
       }
@@ -99,7 +122,7 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
     return delays;
   }, [nodes, isHydrated, seenSet]);
 
-  // Clear stored initial delays after mount so future re-renders of the same step never re-animate.
+  // 挂载完成后将节点初始延迟清为 null，确保后续因增量更新导致的重渲染不重放动画。
   React.useEffect(() => {
     for (const node of nodes) {
       delayMapRef.current.set(node.id, null);

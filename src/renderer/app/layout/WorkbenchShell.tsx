@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 幽篁工作台双全高浮层（Floating Shell v2）核心布局壳层组件。
+ */
+
 import * as React from 'react';
 import { Outlet, useLocation, useNavigate } from '@tanstack/react-router';
 import { CommandPalette } from '@/components/common/CommandPalette';
@@ -13,36 +17,42 @@ import { MOBILE_BREAKPOINT_PX, computeCorridorInsets, useUiStore } from '@/store
 import { StatusBar } from './StatusBar';
 import { TitleBar } from './TitleBar';
 
+// ==============================
+// 导出 Props 契约与工作台布局壳层
+// ==============================
+
+/**
+ * {@link WorkbenchShell} 的组件属性接口。
+ */
 export interface WorkbenchShellProps {
-  /** Optional children override; defaults to TanStack Router `<Outlet />`. */
+  /** 可选自定义主内容区子节点；缺省时渲染 TanStack Router `<Outlet />`。 */
   children?: React.ReactNode;
-  /** Optional low-noise bottom status bar (default false to keep the canvas quiet). */
+  /**
+   * 是否在底层画布底部渲染低噪 {@link StatusBar}。
+   *
+   * @defaultValue false
+   */
   showStatusBar?: boolean;
+  /** 可选追加至根布局壳层容器的自定义类名。 */
   className?: string;
 }
 
-const DEFAULT_VIEWPORT_WIDTH = 1440;
-const NARROW_VIEWPORT_BREAKPOINT = 1024;
-
-function readViewportWidth(): number {
-  if (typeof window === 'undefined') return DEFAULT_VIEWPORT_WIDTH;
-  const width = window.innerWidth;
-  return Number.isFinite(width) && width > 0 ? width : DEFAULT_VIEWPORT_WIDTH;
-}
-
-function extractNodeIdFromPath(pathname: string): string | null {
-  const match = /^\/nodes\/([^/]+)/.exec(pathname);
-  return match ? decodeURIComponent(match[1]) : null;
-}
-
 /**
- * Primary Zephyr Workbench v2 Dual Full-Height Floating Layout Shell (`design/0007` & `design/0008`):
- * - Underlying full-width `Left Side` canvas (`100vw × 100vh`) whose horizontal safe corridor
- *   tracks base widths of floating `Sidebar` & `Right Side` via `computeCorridorInsets`.
- * - Desktop (`>= 1024px`): floating full-height `SidebarPanel` when open, or `SidebarHoverPeek` when collapsed.
- * - Narrow (`< 1024px`): slide-in left `Drawer` for Sidebar; corridor insets collapse to `0`.
- * - Right Side: full-height floating `RightSideStack` (with split & Sheet overlay independent of corridor insets).
- * - Global overlays: `CommandPalette` (`⌘K`, `Z-40`), `ToastViewport` (`Z-50`), keybindings & single-layer `Escape` stack.
+ * `[Renderer]` 幽篁工作台 v2 双全高浮层布局壳层组件（对应 `design/0007` 与 `design/0008`）。
+ *
+ * @remarks
+ * - **安全走廊与几何约束**：底层 `Left Side` 画布恒占 `100vw × 100vh`，通过
+ *   {@link computeCorridorInsets} 仅依据左右浮动面板的基础宽度计算左右内边距，
+ *   不受右侧全高弹出 Sheet 或左侧 Hover Peek 影响，保证对话时间线横向稳定不跳动；
+ * - **多端响应式策略**：
+ *   - 桌面宽屏（`>= 1024px`）：左侧展示全高浮动 `SidebarPanel`，收起后自动挂载 `SidebarHoverPeek`；
+ *   - 窄屏（`< 1024px`）：左侧边栏降级为滑动 `Drawer`，且主画布安全走廊自动归零；
+ *   - 移动端（`< 768px`）：首次进入自动折叠两侧面板让出全屏聊天宽度，不覆写后续用户手动切换；
+ * - **右侧栏与 Keep-Alive 协调**：挂载 `RightSideStack`（在 `/workspace`、`/settings`、`/connect`
+ *   全屏路由下自动隐藏），其内部维持离线 Keep-Alive 宿主槽位并广播遮挡事件协调原生 `WebContentsView` 冻结；
+ * - **快捷键与单层 Escape 栈**：挂载后自动注册 `mod+k`（命令面板）、`mod+.`（右侧栏）、
+ *   `mod+\`（左侧栏）、`mod+n`（新建会话）以及按「命令面板 → 右侧 Sheet → 侧栏 Hover Peek → 侧栏搜索词」
+ *   递进退出的单层 `Escape` 栈，卸载时清理全部快捷键监听。
  */
 export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   children,
@@ -77,8 +87,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   const isMobileViewport = viewportWidth < MOBILE_BREAKPOINT_PX;
   const mobileAutoCollapsedRef = React.useRef(false);
 
-  // First entry into mobile Web viewport (< 768px): default-collapse both side panels
-  // so Left Side gets full conversation width, without overriding subsequent manual toggles.
+  // 首次进入移动端 Web 视口（< 768px）时默认折叠两侧边栏让出对话全宽，且不覆盖后续手动展开操作。
   React.useEffect(() => {
     if (isMobileViewport && !mobileAutoCollapsedRef.current) {
       mobileAutoCollapsedRef.current = true;
@@ -95,19 +104,20 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
     }
   }, [isMobileViewport]);
 
-  // Close mobile sidebar drawer automatically when expanding back to desktop width.
+  // 视口拉宽回桌面断点以上时自动关闭移动端 Drawer，避免浮层残留。
   React.useEffect(() => {
     if (!isNarrowViewport && mobileSidebarOpen) {
       setMobileSidebarOpen(false);
     }
   }, [isNarrowViewport, mobileSidebarOpen]);
 
+  // 使用 ref 承载瞬时窄屏标识与路径，确保全局快捷键注册 effect 仅随 navigate 绑定一次。
   const isNarrowRef = React.useRef(isNarrowViewport);
   isNarrowRef.current = isNarrowViewport;
   const pathnameRef = React.useRef(location.pathname);
   pathnameRef.current = location.pathname;
 
-  // Global workbench shortcuts + single-layer Escape dismissal stack (design/0007 §2).
+  // 注册工作台全局快捷键与单层 Escape 逐层退出栈（design/0007 §2）。
   React.useEffect(() => {
     return registerKeybindings([
       {
@@ -234,7 +244,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
         className,
       )}
     >
-      {/* 1. Underlying Full-Width Left Side Canvas (corridor tracks base widths only) */}
+      {/* 1. 底层全宽 Left Side 主画布（安全走廊仅随两侧基础宽度平移，避免流式重排抖动） */}
       <main
         data-slot="left-side"
         className="contain-panel flex h-full w-full flex-col overflow-hidden tx-width"
@@ -255,7 +265,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
         {showStatusBar ? <StatusBar /> : null}
       </main>
 
-      {/* 2. Left Full-Height Floating Sidebar (Desktop floating / Hover Peek; Narrow Drawer) */}
+      {/* 2. 左侧全高浮动导航栏（桌面端悬浮或 Hover Peek；窄屏切换滑出 Drawer） */}
       {!isNarrowViewport && sidebarOpen ? (
         <SidebarPanel floating onCollapse={() => setSidebarOpen(false)} />
       ) : null}
@@ -277,7 +287,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
         </Drawer>
       ) : null}
 
-      {/* 3. Right Full-Height Floating Right Side Stack */}
+      {/* 3. 右侧全高浮动双分栏与 Keep-Alive 容器 */}
       <RightSideStack
         visible={rightSideRouteVisible}
         viewportWidth={viewportWidth}
@@ -285,10 +295,30 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
         isMobileViewport={isMobileViewport}
       />
 
-      {/* 4. Global Overlays: Command Palette (Z-40) & Toast Queue (Z-50) */}
+      {/* 4. 全局最高层级浮层：命令面板（Z-40）与 Toast 队列（Z-50） */}
       <CommandPalette />
       <ToastViewport />
     </div>
   );
 };
 WorkbenchShell.displayName = 'WorkbenchShell';
+
+// ==============================
+// 私有视口读取与路径解析辅助
+// ==============================
+
+const DEFAULT_VIEWPORT_WIDTH = 1440;     // SSR 或无 window 环境回退视口宽度（像素）
+const NARROW_VIEWPORT_BREAKPOINT = 1024; // 左侧边栏切换 Drawer 模式的窄屏断点（像素）
+
+// 安全读取当前浏览器窗口内宽，无 DOM 环境回退为 1440。
+function readViewportWidth(): number {
+  if (typeof window === 'undefined') return DEFAULT_VIEWPORT_WIDTH;
+  const width = window.innerWidth;
+  return Number.isFinite(width) && width > 0 ? width : DEFAULT_VIEWPORT_WIDTH;
+}
+
+// 从 `/nodes/$nodeId/...` 路由路径中提取当前节点标识。
+function extractNodeIdFromPath(pathname: string): string | null {
+  const match = /^\/nodes\/([^/]+)/.exec(pathname);
+  return match ? decodeURIComponent(match[1]) : null;
+}

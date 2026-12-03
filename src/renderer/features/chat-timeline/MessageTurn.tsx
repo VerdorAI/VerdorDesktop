@@ -8,373 +8,70 @@ import {
   Terminal,
   Zap,
 } from 'lucide-react';
-import {
-  Streamdown,
-  defaultRehypePlugins,
-  type Components as StreamdownComponents,
-} from 'streamdown';
 import type {
   HarnessCapabilities__Output,
   PendingApproval__Output,
 } from '@shared/types/index';
-import { CodeBlock } from '@/components/common/CodeBlock';
 import { evaluateHarnessFeature } from '@/entities/harness/capabilities';
 import type {
   MessageTimelineItem,
   TimelineItem,
   TimelineTurn,
 } from '@/entities/timeline/index';
-import { SmartThreadLink } from '@/features/link-preview';
 import { cn } from '@/lib/utils';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { ActivityTimeline, type ActivityTimelineNode } from './ActivityTimeline';
+import { AssistantProse } from './AssistantProse';
+import { renderInlineMarkdown } from './markdownConfig';
 
+// ==============================
+// 导出属性契约与 Turn 渲染组件
+// ==============================
+
+/**
+ * {@link MessageTurn} 组件的输入属性。
+ */
 export interface MessageTurnProps {
+  /** 单轮对话时间轴快照，包含用户消息、思考、工具调用、助手正文与系统提示。 */
   turn: TimelineTurn;
-  /** True only for the live streaming tail turn. */
+  /**
+   * 标识当前轮次是否正在实时流式生成中。
+   * 仅在 `true` 时，末尾助手段落开启增量流式 Markdown 补全，且隐藏底部的复制/检查点操作栏。
+   *
+   * @defaultValue false
+   */
   isActiveTurn?: boolean;
-  /** True for snapshot-hydrated history turns or virtualized rows (suppresses blur replay). */
+  /**
+   * 标识是否源于历史快照回放或虚拟列表重挂载，用于抑制渐进模糊入场动画重复触发。
+   *
+   * @defaultValue false
+   */
   isHydrated?: boolean;
-  /** Shared per-session Set preventing ActivityTimeline entrance replay across remounts. */
+  /** 会话级共享已动画步骤 ID 集合，用于跨虚拟滚动卸载/重挂载去重动画。 */
   animatedStepIds?: Set<string>;
-  /** Pending approvals belonging to this turn (anchored at timeline tail). */
+  /** 归属于当前轮次、且需锚定在时间轴尾部的待审批请求列表。 */
   pendingApprovals?: readonly PendingApproval__Output[];
+  /** 当前会话所在节点/引擎的能力位图，用于门控「检查点」等特性按钮。 */
   capabilities?: HarnessCapabilities__Output | null;
+  /** 点击任意文件变更计数时触发的自定义回调；未传入时回退打开右侧检查器 Diff 视图。 */
   onOpenDiff?: (filePath?: string) => void;
+  /** 点击底部「检查点」操作按钮时触发的自定义回调；未传入时默认打开右侧工作区检查器。 */
   onOpenCheckpoints?: () => void;
+  /** 附加到 `<article>` 根节点的样式类名。 */
   className?: string;
 }
 
-type TurnSegment =
-  | { readonly kind: 'user'; readonly item: MessageTimelineItem }
-  | { readonly kind: 'steer'; readonly item: MessageTimelineItem }
-  | { readonly kind: 'follow_up'; readonly item: MessageTimelineItem }
-  | { readonly kind: 'assistant'; readonly item: MessageTimelineItem }
-  | { readonly kind: 'slash'; readonly item: MessageTimelineItem }
-  | { readonly kind: 'system'; readonly item: MessageTimelineItem }
-  | { readonly kind: 'activity'; readonly id: string; readonly nodes: ActivityTimelineNode[] };
-
-function isActivityItem(item: TimelineItem): item is ActivityTimelineNode {
-  return (
-    item.kind === 'thinking' ||
-    item.kind === 'tool_call' ||
-    item.kind === 'approval_resolved'
-  );
-}
-
-function groupTurnSegments(items: readonly TimelineItem[]): TurnSegment[] {
-  const segments: TurnSegment[] = [];
-  let currentActivity: ActivityTimelineNode[] | null = null;
-
-  const flushActivity = () => {
-    if (currentActivity && currentActivity.length > 0) {
-      segments.push({
-        kind: 'activity',
-        id: `act-${currentActivity[0].id}`,
-        nodes: currentActivity,
-      });
-      currentActivity = null;
-    }
-  };
-
-  for (const item of items) {
-    if (isActivityItem(item)) {
-      if (!currentActivity) {
-        currentActivity = [];
-      }
-      currentActivity.push(item);
-      continue;
-    }
-
-    flushActivity();
-
-    switch (item.kind) {
-      case 'user':
-        segments.push({ kind: 'user', item });
-        break;
-      case 'steer':
-        segments.push({ kind: 'steer', item });
-        break;
-      case 'follow_up':
-        segments.push({ kind: 'follow_up', item });
-        break;
-      case 'assistant':
-        segments.push({ kind: 'assistant', item });
-        break;
-      case 'slash':
-        segments.push({ kind: 'slash', item });
-        break;
-      case 'system':
-        segments.push({ kind: 'system', item });
-        break;
-    }
-  }
-
-  flushActivity();
-  return segments;
-}
-
-function buildStreamdownRehypePlugins() {
-  const plugins: NonNullable<React.ComponentProps<typeof Streamdown>['rehypePlugins']> = [];
-  if (defaultRehypePlugins.raw) {
-    plugins.push(defaultRehypePlugins.raw);
-  }
-  const sanitizeEntry = defaultRehypePlugins.sanitize;
-  if (Array.isArray(sanitizeEntry) && sanitizeEntry.length >= 2) {
-    const [sanitizeFn, rawOpts] = sanitizeEntry;
-    const opts = (rawOpts ?? {}) as {
-      protocols?: { href?: string[]; [key: string]: unknown };
-      [key: string]: unknown;
-    };
-    const existingHrefProtocols = Array.isArray(opts.protocols?.href)
-      ? opts.protocols.href
-      : ['http', 'https', 'mailto'];
-    const mergedHrefProtocols = Array.from(
-      new Set([...existingHrefProtocols, 'file', 'verdor', 'zephyr', 'streamdown']),
-    );
-    plugins.push([
-      sanitizeFn,
-      {
-        ...opts,
-        protocols: {
-          ...opts.protocols,
-          href: mergedHrefProtocols,
-        },
-      },
-    ]);
-  } else if (sanitizeEntry) {
-    plugins.push(sanitizeEntry);
-  }
-  if (defaultRehypePlugins.undoubleClobberPrefix) {
-    plugins.push(defaultRehypePlugins.undoubleClobberPrefix);
-  }
-  return plugins;
-}
-
-const STREAMDOWN_REHYPE_PLUGINS = buildStreamdownRehypePlugins();
-
-function extractCodeText(children: React.ReactNode): string {
-  if (typeof children === 'string' || typeof children === 'number') {
-    return String(children);
-  }
-  if (Array.isArray(children)) {
-    return children.map(extractCodeText).join('');
-  }
-  if (React.isValidElement<{ children?: React.ReactNode }>(children)) {
-    return extractCodeText(children.props.children);
-  }
-  return '';
-}
-
-const STREAMDOWN_COMPONENTS: StreamdownComponents = {
-  a: SmartThreadLink,
-  pre: ({ children }) => {
-    const childArray = React.Children.toArray(children);
-    const first = childArray[0];
-    if (
-      React.isValidElement<{ className?: string; children?: React.ReactNode }>(first) &&
-      (first.type === 'code' || typeof first.props.className === 'string')
-    ) {
-      const langMatch = (first.props.className ?? '').match(/language-([A-Za-z0-9_+.-]+)/);
-      const language = langMatch?.[1] || undefined;
-      const code = extractCodeText(first.props.children).replace(/\n$/, '');
-      return <CodeBlock code={code} language={language} collapseThreshold={80} />;
-    }
-    return (
-      <pre className="overflow-x-auto rounded-xl border border-border bg-card p-3 font-mono text-[12px] leading-[1.65] text-foreground">
-        {children}
-      </pre>
-    );
-  },
-  code: ({ className, children, node: _node, ...rest }) => {
-    const isBlockCode = typeof className === 'string' && /language-/.test(className);
-    if (isBlockCode) {
-      return (
-        <code className={className} {...rest}>
-          {children}
-        </code>
-      );
-    }
-    return (
-      <code
-        className={cn(
-          'rounded bg-muted px-1.5 py-0.5 font-mono text-[13px] text-foreground',
-          className,
-        )}
-        {...rest}
-      >
-        {children}
-      </code>
-    );
-  },
-  h1: ({ children, className }) => (
-    <h2
-      className={cn(
-        'pt-1 text-[19px] font-medium tracking-[-0.01em] text-foreground',
-        className,
-      )}
-    >
-      {children}
-    </h2>
-  ),
-  h2: ({ children, className }) => (
-    <h3
-      className={cn(
-        'pt-1 text-[17px] font-medium tracking-[-0.01em] text-foreground',
-        className,
-      )}
-    >
-      {children}
-    </h3>
-  ),
-  h3: ({ children, className }) => (
-    <h4 className={cn('pt-0.5 text-[15.5px] font-medium text-foreground', className)}>
-      {children}
-    </h4>
-  ),
-  h4: ({ children, className }) => (
-    <h5 className={cn('pt-0.5 text-[15px] font-medium text-foreground', className)}>
-      {children}
-    </h5>
-  ),
-  p: ({ children, className }) => (
-    <p className={cn('break-words', className)}>{children}</p>
-  ),
-  blockquote: ({ children, className }) => (
-    <blockquote
-      className={cn(
-        'border-l-2 border-border pl-3.5 text-[14.5px] text-muted-foreground',
-        className,
-      )}
-    >
-      {children}
-    </blockquote>
-  ),
-  ul: ({ children, className }) => (
-    <ul className={cn('list-disc space-y-1.5 pl-5', className)}>{children}</ul>
-  ),
-  ol: ({ children, className }) => (
-    <ol className={cn('list-decimal space-y-1.5 pl-5', className)}>{children}</ol>
-  ),
-  hr: ({ className }) => <hr className={cn('my-2 border-border', className)} />,
-  strong: ({ children, className }) => (
-    <strong className={cn('font-medium text-foreground', className)}>{children}</strong>
-  ),
-  table: ({ children, className }) => (
-    <div className="overflow-x-auto rounded-lg border border-border">
-      <table className={cn('w-full border-collapse text-[13.5px]', className)}>
-        {children}
-      </table>
-    </div>
-  ),
-  th: ({ children, className }) => (
-    <th
-      className={cn(
-        'border-b border-border bg-muted/50 px-3 py-1.5 text-left font-medium text-foreground',
-        className,
-      )}
-    >
-      {children}
-    </th>
-  ),
-  td: ({ children, className }) => (
-    <td className={cn('border-b border-border/60 px-3 py-1.5 text-foreground/90', className)}>
-      {children}
-    </td>
-  ),
-};
-
-function renderInlineMarkdown(text: string, codeBgClass = 'bg-muted'): React.ReactNode[] {
-  const nodes: React.ReactNode[] = [];
-  const tokenRegex = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\[([^\]\n]+)\]\(([^\s)]+)\)|\*[^*\n]+\*)/g;
-  let lastIndex = 0;
-  let keyIdx = 0;
-  let match: RegExpExecArray | null = tokenRegex.exec(text);
-
-  while (match) {
-    if (match.index > lastIndex) {
-      nodes.push(text.slice(lastIndex, match.index));
-    }
-    const token = match[0];
-    if (token.startsWith('`') && token.endsWith('`')) {
-      nodes.push(
-        <code
-          key={`ic-${keyIdx++}`}
-          className={cn(
-            'rounded px-1.5 py-0.5 font-mono text-[13px] text-foreground',
-            codeBgClass,
-          )}
-        >
-          {token.slice(1, -1)}
-        </code>,
-      );
-    } else if (token.startsWith('**') && token.endsWith('**')) {
-      nodes.push(
-        <strong key={`b-${keyIdx++}`} className="font-medium text-foreground">
-          {token.slice(2, -2)}
-        </strong>,
-      );
-    } else if (token.startsWith('[') && match[2] && match[3]) {
-      nodes.push(
-        <SmartThreadLink key={`a-${keyIdx++}`} href={match[3]}>
-          {match[2]}
-        </SmartThreadLink>,
-      );
-    } else if (token.startsWith('*') && token.endsWith('*')) {
-      nodes.push(
-        <em key={`em-${keyIdx++}`} className="italic">
-          {token.slice(1, -1)}
-        </em>,
-      );
-    } else {
-      nodes.push(token);
-    }
-
-    lastIndex = match.index + token.length;
-    match = tokenRegex.exec(text);
-  }
-
-  if (lastIndex < text.length) {
-    nodes.push(text.slice(lastIndex));
-  }
-
-  return nodes;
-}
-
-const AssistantProse = React.memo(function AssistantProse({
-  text,
-  isStreaming = false,
-}: {
-  text: string;
-  isStreaming?: boolean;
-}) {
-  if (!text.trim()) return null;
-
-  return (
-    <div
-      data-slot="assistant-prose"
-      className="text-[15px] leading-[1.7] text-foreground"
-    >
-      <Streamdown
-        mode={isStreaming ? 'streaming' : 'static'}
-        parseIncompleteMarkdown={isStreaming}
-        isAnimating={isStreaming}
-        controls={false}
-        rehypePlugins={STREAMDOWN_REHYPE_PLUGINS}
-        components={STREAMDOWN_COMPONENTS}
-        className="space-y-3 whitespace-normal [&>*:first-child]:mt-0 [&>*:last-child]:mb-0"
-      >
-        {text}
-      </Streamdown>
-    </div>
-  );
-});
-
 /**
- * Frozen immutable Turn renderer (`React.memo`).
- * - User prompts sit inside a warm subtle rounded block (`bg-secondary rounded-2xl`).
- * - Assistant prose is completely bubble-free directly on the canvas (`15px / 1.7`).
- * - Tool calls, thinking, Git events, and approvals render inside a unified card-less `ActivityTimeline`.
+ * `[Renderer]` 单轮对话时间轴渲染器（经 `React.memo` 冻结已提交轮次）。
+ *
+ * @remarks
+ * 遵循「无气泡画布」排版设计：
+ * - 用户提示词置于暖色圆角底块（`bg-secondary rounded-2xl`）并内联渲染轻量化 Markdown 链接；
+ * - 助手正文通过 {@link AssistantProse} 直接铺陈在画布上，无额外卡片边框；
+ * - 连续的思考（`thinking`）、工具调用（`tool_call`）与已裁决审批（`approval_resolved`）条目
+ *   自动归并为一个统一的 {@link ActivityTimeline} 垂直时间轴；
+ * - 轮次结束且存在助手文本时，展示底部轻量复制回复与受能力门控的检查点入口；若受限上下文中
+ *   `navigator.clipboard` 不可用，复制异常会被静默忽略以免阻塞 UI。
  */
 export const MessageTurn = React.memo(function MessageTurn({
   turn,
@@ -417,7 +114,7 @@ export const MessageTurn = React.memo(function MessageTurn({
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1800);
     } catch {
-      // Clipboard may be unavailable in restricted contexts.
+      // 在无权限或非安全上下文的嵌入宿主中，剪贴板 API 可能被拒，静默忽略。
     }
   }, [assistantPlainText]);
 
@@ -535,7 +232,7 @@ export const MessageTurn = React.memo(function MessageTurn({
           );
         }
 
-        // System notice
+        // 系统提示消息分支
         return (
           <div
             key={seg.item.id}
@@ -553,7 +250,7 @@ export const MessageTurn = React.memo(function MessageTurn({
         );
       })}
 
-      {/* If this turn has pending approvals without a preceding activity group, anchor them cleanly */}
+      {/* 当存在归属本轮次的待审批请求但前面尚无活动节点时，单独挂接一行尾部时间轴承载审批面板。 */}
       {hasPendingApprovals && lastActivityIdx === -1 ? (
         <ActivityTimeline
           nodes={[]}
@@ -607,3 +304,79 @@ export const MessageTurn = React.memo(function MessageTurn({
     </article>
   );
 });
+
+// ==============================
+// 私有时间轴分段归并辅助
+// ==============================
+
+// 按渲染形态分组后的单轮内部片段联合类型。
+type TurnSegment =
+  | { readonly kind: 'user'; readonly item: MessageTimelineItem } // 用户输入提示词气泡
+  | { readonly kind: 'steer'; readonly item: MessageTimelineItem } // 运行中插队纠偏指令
+  | { readonly kind: 'follow_up'; readonly item: MessageTimelineItem } // 运行中追问排队消息
+  | { readonly kind: 'assistant'; readonly item: MessageTimelineItem } // 助手 Markdown 正文段落
+  | { readonly kind: 'slash'; readonly item: MessageTimelineItem } // 斜杠命令执行输出块
+  | { readonly kind: 'system'; readonly item: MessageTimelineItem } // 会话系统/错误提示行
+  | { readonly kind: 'activity'; readonly id: string; readonly nodes: ActivityTimelineNode[] }; // 连续合并的活动时间轴组
+
+// 判断时间轴条目是否应归并至统一 ActivityTimeline 垂直轴中。
+function isActivityItem(item: TimelineItem): item is ActivityTimelineNode {
+  return (
+    item.kind === 'thinking' ||
+    item.kind === 'tool_call' ||
+    item.kind === 'approval_resolved'
+  );
+}
+
+// 将扁平的 Turn 条目列表按连续性聚合成渲染片段，保证相邻活动节点共享同一条纵向引线。
+function groupTurnSegments(items: readonly TimelineItem[]): TurnSegment[] {
+  const segments: TurnSegment[] = [];
+  let currentActivity: ActivityTimelineNode[] | null = null;
+
+  const flushActivity = () => {
+    if (currentActivity && currentActivity.length > 0) {
+      segments.push({
+        kind: 'activity',
+        id: `act-${currentActivity[0].id}`,
+        nodes: currentActivity,
+      });
+      currentActivity = null;
+    }
+  };
+
+  for (const item of items) {
+    if (isActivityItem(item)) {
+      if (!currentActivity) {
+        currentActivity = [];
+      }
+      currentActivity.push(item);
+      continue;
+    }
+
+    flushActivity();
+
+    switch (item.kind) {
+      case 'user':
+        segments.push({ kind: 'user', item });
+        break;
+      case 'steer':
+        segments.push({ kind: 'steer', item });
+        break;
+      case 'follow_up':
+        segments.push({ kind: 'follow_up', item });
+        break;
+      case 'assistant':
+        segments.push({ kind: 'assistant', item });
+        break;
+      case 'slash':
+        segments.push({ kind: 'slash', item });
+        break;
+      case 'system':
+        segments.push({ kind: 'system', item });
+        break;
+    }
+  }
+
+  flushActivity();
+  return segments;
+}

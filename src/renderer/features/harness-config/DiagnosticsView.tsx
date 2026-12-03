@@ -11,12 +11,27 @@ import { getPlatformCapabilities, getZephyrClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useUiStore } from '@/stores/ui.store';
 
+// ==============================
+// 导出属性契约与节点诊断视图
+// ==============================
+
+/**
+ * {@link DiagnosticsView} 组件的输入属性。
+ */
 export interface DiagnosticsViewProps {
+  /** 附加到最外层诊断容器的样式类名。 */
   className?: string;
 }
 
 /**
- * Node epoch, version, paths, diagnostic checks, and one-click JSON export view.
+ * `[Renderer]` 节点运行状态、内核 Epoch、路径配置、健康巡检项与诊断包导出视图。
+ *
+ * @remarks
+ * - 组件挂载后自动并发请求 `getZephyrClient().getDiagnostics()` 与 `getIdentity()`；
+ *   其中 `getIdentity()` 采用 `.catch(() => null)` 容错降级，保证即便对端节点未暴露身份接口
+ *   也不影响核心健康检查结果呈现；
+ * - 导出的诊断 JSON 仅收录运行态标识、连接握手摘要、UI 偏好与路径巡检信息，绝不包含任何
+ *   模型或鉴权明文密钥；在受限宿主的非安全上下文中剪贴板写入失败将被静默忽略。
  */
 export const DiagnosticsView: React.FC<DiagnosticsViewProps> = ({ className }) => {
   const connection = useConnectionStore((s) => s.connection);
@@ -83,7 +98,7 @@ export const DiagnosticsView: React.FC<DiagnosticsViewProps> = ({ className }) =
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1800);
     } catch {
-      // Ignore clipboard failures in restricted contexts
+      // 在无剪贴板权限或非安全上下文的环境中静默降级，不弹出打断式错误。
     }
   };
 

@@ -1,152 +1,95 @@
 import * as React from 'react';
-import {
-  AlertTriangle,
-  ArrowUp,
-  AtSign,
-  Check,
-  ChevronDown,
-  CornerDownRight,
-  FileCode2,
-  Slash,
-  Square,
-  X,
-  Zap,
-} from 'lucide-react';
 import type {
   HarnessInfo__Output,
   HarnessKind,
   MentionCandidate__Output,
 } from '@shared/types/index';
-import { HarnessBrandIcon, type HarnessIconKind } from '@/components/icons/index';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import {
-  PromptInput,
-  PromptInputAction,
-  PromptInputActions,
-  PromptInputTextarea,
-} from '@/components/ui/prompt-input';
+import { PromptInput, PromptInputTextarea } from '@/components/ui/prompt-input';
 import { evaluateHarnessCapabilities } from '@/entities/harness/capabilities';
 import { cn } from '@/lib/utils';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useSessionStore } from '@/stores/session.store';
-import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
+import { ComposerAttachments } from './ComposerAttachments';
+import { ComposerToolbar } from './ComposerToolbar';
+import { detectTrigger, type RunningSubmitMode } from './composerTriggers';
 import { MentionPopover, type MentionPopoverHandle } from './MentionPopover';
 import {
   SlashCommandPopover,
   type SlashCommandEntry,
   type SlashCommandPopoverHandle,
 } from './SlashCommandPopover';
+import { useComposerSubmit } from './useComposerSubmit';
 
-export type RunningSubmitMode = 'steer' | 'follow_up';
+// ==============================
+// 导出属性契约与主输入栏组件
+// ==============================
 
+export type { RunningSubmitMode };
+
+/**
+ * {@link ComposerBar} 组件的输入属性。
+ */
 export interface ComposerBarProps {
-  /** Override active sessionId; defaults to `useSessionStore((s) => s.activeSessionId)`. */
+  /**
+   * 显式指定目标会话 ID（受控覆盖）。
+   * 未传入（`undefined`）时默认读取 `useSessionStore` 的 `activeSessionId`；传入 `null` 表示处于草稿/欢迎页状态。
+   */
   sessionId?: string | null;
-  /** Override workspaceRoot for `@mention` completion. */
+  /**
+   * 显式覆盖 `@mention` 文件补全使用的工作区根目录路径。
+   * 未传入时按「当前会话 `effectiveCwd` → `workspaceRoot` → `useWorkspaceStore.workspaceRoot` → `draftWorkspaceRoot`」顺序回退。
+   */
   workspaceRoot?: string;
-  /** Selected harness kind when starting a brand-new draft session. */
+  /**
+   * 草稿模式下受控预选的 Harness 引擎类型；未传入时由组件内部默认选用 `'HARNESS_KIND_BAMBOO'`。
+   */
   selectedHarnessKind?: HarnessKind;
-  /** Called when the user switches harness (mainly in draft/welcome mode). */
+  /** 用户在草稿模式下从底部面板切换 Harness 引擎时触发的回调。 */
   onHarnessChange?: (kind: HarnessKind) => void;
   /**
-   * Optional custom submit handler (e.g. from Welcome empty state to create a new session
-   * and immediately send the first prompt).
+   * 自定义草稿提交处理器（例如欢迎空态页拦截首条消息以创建新会话并立即下发指令）。
+   * 传入本回调时将解除未连接状态对输入栏的强制禁用。
    */
   onSubmitDraft?: (payload: {
+    /** 已合并顶部附着引用的最终提示词文本。 */
     prompt: string;
+    /** 从提示词正文与附着引用中提取去重后的文件路径列表。 */
     mentions: string[];
+    /** 提交时当前生效的 Harness 引擎类型。 */
     harnessKind: HarnessKind;
   }) => Promise<void> | void;
+  /** 自定义空输入提示占位文本；未提供时依据运行状态与 `Steer`/`FollowUp` 支持情况动态生成。 */
   placeholder?: string;
+  /**
+   * 是否在挂载时自动聚焦内部 `<textarea>` 输入框。
+   *
+   * @defaultValue false
+   */
   autoFocus?: boolean;
+  /** 附加到最外层浮动输入容器的自定义样式类名。 */
   className?: string;
 }
 
-type ActiveTrigger =
-  | { kind: 'mention'; start: number; end: number; query: string }
-  | { kind: 'slash'; start: number; end: number; query: string }
-  | null;
-
-function detectTrigger(text: string, caret: number): ActiveTrigger {
-  const before = text.slice(0, caret);
-
-  // Leading slash command (must be at line start and no whitespace before caret).
-  const slashMatch = before.match(/^\/([^\s/]*)$/);
-  if (slashMatch) {
-    return {
-      kind: 'slash',
-      start: 0,
-      end: caret,
-      query: slashMatch[1] ?? '',
-    };
-  }
-
-  // `@mention` preceded by start-of-string or whitespace.
-  const mentionMatch = before.match(/(?:^|\s)@([^\s@]*)$/);
-  if (mentionMatch) {
-    const query = mentionMatch[1] ?? '';
-    const start = caret - query.length - 1;
-    return {
-      kind: 'mention',
-      start,
-      end: caret,
-      query,
-    };
-  }
-
-  return null;
-}
-
-function extractMentionsFromPrompt(text: string): string[] {
-  const found = new Set<string>();
-  const regex = /(?:^|\s)@([^\s@]+)/g;
-  let match: RegExpExecArray | null = regex.exec(text);
-  while (match) {
-    const candidate = match[1]?.trim();
-    if (candidate) {
-      found.add(candidate);
-    }
-    match = regex.exec(text);
-  }
-  return Array.from(found);
-}
-
-function toHarnessIconKind(kind: HarnessKind | string | undefined): HarnessIconKind {
-  if (typeof kind === 'string') return kind;
-  switch (kind) {
-    case 1:
-      return 'HARNESS_KIND_BAMBOO';
-    case 2:
-      return 'HARNESS_KIND_CLAUDE_CODE';
-    case 3:
-      return 'HARNESS_KIND_CODEX';
-    case 4:
-      return 'HARNESS_KIND_PI';
-    case 5:
-      return 'HARNESS_KIND_ACP';
-    case 6:
-      return 'HARNESS_KIND_ANTIGRAVITY';
-    default:
-      return 'HARNESS_KIND_UNSPECIFIED';
-  }
-}
-
-function parseSlashCommandInput(raw: string): { name: string; args: string[] } | null {
-  const trimmed = raw.trim();
-  if (!trimmed.startsWith('/')) return null;
-  const body = trimmed.slice(1).trim();
-  if (!body) return null;
-  const parts = body.split(/\s+/);
-  const name = parts[0] ?? '';
-  if (!name) return null;
-  return { name, args: parts.slice(1) };
-}
-
 /**
- * Rounded Claude-inspired PromptInput composer bar (`design/0006` & v1 prototype L680–720).
- * Supports `@mention` file completion, `/slash` command completion with honest capability
- * gating, live `Steer` / `FollowUp` mode switching, Harness indicator/selector, and Interrupt.
+ * `[Renderer]` 幽篁桌面端底置浮动 PromptInput 输入栏组件。
+ *
+ * @remarks
+ * 集成工作区文件 `@mention` 补全（{@link MentionPopover}）、受 Harness 能力矩阵门控的
+ * `/slash` 命令面板（{@link SlashCommandPopover}）、顶部引用芯片栏（{@link ComposerAttachments}）、
+ * 以及运行态 `Steer` / `FollowUp` 提交切换与中断控制（由 {@link useComposerSubmit} 编排）。
+ *
+ * ## 交互与键盘焦点契约
+ *
+ * - 内部通过 {@link PromptInput} 的受控 `value` / `onValueChange` 驱动文本更新，并结合光标位置
+ *   实时判定 `@` / `/` 触发上下文；
+ * - 按键优先交由打开状态的 {@link MentionPopover} 或 {@link SlashCommandPopover} 命令式 Ref
+ *   （`handleKeyDown`）消费 `ArrowUp` / `ArrowDown` / `Enter` / `Tab` / `Escape`，避免文本域
+ *   丢失焦点或误提交；当文本为空且轮次运行中按下 `Escape` 时直接触发中断请求；
+ * - 所有异步提交失败时会自动回滚已清空的草稿正文并通过全局 Toast 提示错误原因。
+ *
+ * @param props - 组件属性，参见 {@link ComposerBarProps}
+ * @returns 输入栏根容器节点
  */
 export function ComposerBar({
   sessionId: propSessionId,
@@ -162,12 +105,8 @@ export function ComposerBar({
   const draftWorkspaceRoot = useSessionStore((s) => s.draftWorkspaceRoot);
   const sessionSummary = useSessionStore((s) => s.view.session);
   const sessionCaps = useSessionStore((s) => s.view.capabilities);
-  const activeTurnId = useSessionStore((s) => s.view.activeTurnId);
   const turnStatus = useSessionStore((s) => s.view.turnStatus);
   const activeTurnStatus = useSessionStore((s) => s.activeTurn?.status ?? null);
-  const sendingCommand = useSessionStore((s) => s.sendingCommand);
-  const sendCommand = useSessionStore((s) => s.sendCommand);
-  const createSession = useSessionStore((s) => s.createSession);
 
   const harnesses = useConnectionStore((s) => s.connection.harnesses);
   const connectionStatus = useConnectionStore((s) => s.connection.status);
@@ -177,9 +116,6 @@ export function ComposerBar({
   const loadSlashCommands = useWorkspaceStore((s) => s.loadSlashCommands);
   const composerQuotes = useWorkspaceStore((s) => s.composerQuotes);
   const removeComposerQuote = useWorkspaceStore((s) => s.removeComposerQuote);
-  const clearComposerQuotes = useWorkspaceStore((s) => s.clearComposerQuotes);
-
-  const pushToast = useUiStore((s) => s.pushToast);
 
   const effectiveSessionId = propSessionId !== undefined ? propSessionId : storeActiveSessionId;
   const effectiveWorkspaceRoot =
@@ -198,12 +134,9 @@ export function ComposerBar({
   const [caretPos, setCaretPos] = React.useState(0);
   const [triggerDismissed, setTriggerDismissed] = React.useState(false);
   const [manualPopover, setManualPopover] = React.useState<'mention' | 'slash' | null>(null);
-  const [runningMode, setRunningMode] = React.useState<RunningSubmitMode>('steer');
-  const [harnessMenuOpen, setHarnessMenuOpen] = React.useState(false);
   const [localHarnessKind, setLocalHarnessKind] = React.useState<HarnessKind>(
     propSelectedHarnessKind ?? 'HARNESS_KIND_BAMBOO',
   );
-  const [interrupting, setInterrupting] = React.useState(false);
 
   const textareaRef = React.useRef<HTMLTextAreaElement | null>(null);
   const mentionPopoverRef = React.useRef<MentionPopoverHandle | null>(null);
@@ -215,7 +148,7 @@ export function ComposerBar({
     }
   }, [propSelectedHarnessKind]);
 
-  // Load slash commands when active session changes.
+  // 活跃会话切换时拉取当前会话/节点可用的斜杠命令清单。
   React.useEffect(() => {
     if (!effectiveSessionId) return;
     void loadSlashCommands(effectiveSessionId);
@@ -241,18 +174,6 @@ export function ComposerBar({
     [activeHarnessInfo, sessionCaps],
   );
 
-  const steerSupported = capabilitySummary.features.steer.supported;
-  const followUpSupported = capabilitySummary.features.followUp.supported;
-
-  // Automatically pick the available running mode if only one of Steer / FollowUp is supported.
-  React.useEffect(() => {
-    if (runningMode === 'steer' && !steerSupported && followUpSupported) {
-      setRunningMode('follow_up');
-    } else if (runningMode === 'follow_up' && !followUpSupported && steerSupported) {
-      setRunningMode('steer');
-    }
-  }, [runningMode, steerSupported, followUpSupported]);
-
   const detectedTrigger = React.useMemo(
     () => (triggerDismissed ? null : detectTrigger(value, caretPos)),
     [value, caretPos, triggerDismissed],
@@ -270,6 +191,28 @@ export function ComposerBar({
     setTriggerDismissed(true);
     setManualPopover(null);
   }, []);
+
+  const {
+    runningMode,
+    steerSupported,
+    followUpSupported,
+    canSendRunning,
+    interrupting,
+    sendingCommand,
+    handleToggleRunningMode,
+    handleInterrupt,
+    handleSubmit,
+  } = useComposerSubmit({
+    value,
+    setValue,
+    effectiveSessionId,
+    effectiveWorkspaceRoot,
+    effectiveHarnessKind,
+    isTurnRunning,
+    capabilitySummary,
+    closePopovers,
+    onSubmitDraft,
+  });
 
   const focusAndPlaceCaret = React.useCallback((nextPos: number) => {
     window.requestAnimationFrame(() => {
@@ -358,227 +301,6 @@ export function ComposerBar({
     [mentionOpen, slashOpen, value, closePopovers, focusAndPlaceCaret],
   );
 
-  const handleToggleRunningMode = React.useCallback(() => {
-    if (runningMode === 'steer') {
-      if (followUpSupported) {
-        setRunningMode('follow_up');
-      } else if (capabilitySummary.features.followUp.reason) {
-        pushToast(capabilitySummary.features.followUp.reason, 'warning');
-      }
-    } else {
-      if (steerSupported) {
-        setRunningMode('steer');
-      } else if (capabilitySummary.features.steer.reason) {
-        pushToast(capabilitySummary.features.steer.reason, 'warning');
-      }
-    }
-  }, [
-    runningMode,
-    followUpSupported,
-    steerSupported,
-    capabilitySummary.features.followUp.reason,
-    capabilitySummary.features.steer.reason,
-    pushToast,
-  ]);
-
-  const handleInterrupt = React.useCallback(async () => {
-    if (!effectiveSessionId || interrupting) return;
-    setInterrupting(true);
-    try {
-      await sendCommand({
-        sessionId: effectiveSessionId,
-        interrupt: {
-          ...(activeTurnId ? { turnId: activeTurnId } : {}),
-          reason: 'user_requested',
-        },
-      });
-    } catch (err) {
-      pushToast(err instanceof Error ? err.message : '中断轮次失败', 'error');
-    } finally {
-      setInterrupting(false);
-    }
-  }, [effectiveSessionId, activeTurnId, interrupting, sendCommand, pushToast]);
-
-  const handleSubmit = React.useCallback(async () => {
-    const trimmed = value.trim();
-    if (!trimmed || sendingCommand) return;
-
-    closePopovers();
-
-    const activeQuotes = composerQuotes;
-    const quotePrefix =
-      activeQuotes.length > 0
-        ? `${activeQuotes
-            .map((q) => {
-              const loc =
-                q.startLine !== undefined
-                  ? `${q.filePath}:L${q.startLine}${q.endLine && q.endLine !== q.startLine ? `-${q.endLine}` : ''}`
-                  : q.filePath;
-              return q.snippet ? `> [${loc}]\n\`\`\`\n${q.snippet}\n\`\`\`` : `@${loc}`;
-            })
-            .join('\n')}\n\n`
-        : '';
-    const finalPrompt = `${quotePrefix}${trimmed}`;
-    const mergeMentions = (base: string[]): string[] => {
-      const merged = new Set(base);
-      for (const q of activeQuotes) {
-        if (q.filePath) merged.add(q.filePath);
-      }
-      return Array.from(merged);
-    };
-
-    // 1. Draft / Welcome mode (no active session yet)
-    if (!effectiveSessionId) {
-      const mentions = mergeMentions(extractMentionsFromPrompt(trimmed));
-      if (onSubmitDraft) {
-        setValue('');
-        clearComposerQuotes();
-        await onSubmitDraft({
-          prompt: finalPrompt,
-          mentions,
-          harnessKind: effectiveHarnessKind,
-        });
-        return;
-      }
-
-      if (!effectiveWorkspaceRoot) {
-        pushToast('请先选择一个项目工作区，再开始新对话', 'warning');
-        return;
-      }
-
-      try {
-        setValue('');
-        clearComposerQuotes();
-        const created = await createSession({
-          workspaceRoot: effectiveWorkspaceRoot,
-          harnessKind: effectiveHarnessKind,
-          title: trimmed.slice(0, 48),
-        });
-        await sendCommand({
-          sessionId: created.sessionId,
-          submitTurn: { prompt: finalPrompt, mentions },
-        });
-      } catch (err) {
-        setValue(trimmed);
-        pushToast(err instanceof Error ? err.message : '创建会话失败', 'error');
-      }
-      return;
-    }
-
-    // 2. Slash command routing
-    const parsedSlash = parseSlashCommandInput(trimmed);
-    if (parsedSlash) {
-      if (
-        (parsedSlash.name === 'undo' || parsedSlash.name === 'redo') &&
-        !capabilitySummary.features.checkpointUndo.supported
-      ) {
-        pushToast(
-          capabilitySummary.features.checkpointUndo.reason ||
-            '当前 Harness 不支持检查点回滚',
-          'warning',
-        );
-        return;
-      }
-      try {
-        setValue('');
-        await sendCommand({
-          sessionId: effectiveSessionId,
-          slashCommand: {
-            name: parsedSlash.name,
-            args: parsedSlash.args,
-            rawInput: trimmed,
-          },
-        });
-      } catch (err) {
-        setValue(trimmed);
-        pushToast(err instanceof Error ? err.message : '执行斜杠命令失败', 'error');
-      }
-      return;
-    }
-
-    // 3. Running turn: Steer or FollowUp (capability-gated)
-    if (isTurnRunning) {
-      if (runningMode === 'steer') {
-        if (!steerSupported) {
-          pushToast(
-            capabilitySummary.features.steer.reason ||
-              '当前 Harness 不支持运行中 Steer 插队',
-            'warning',
-          );
-          return;
-        }
-        try {
-          setValue('');
-          await sendCommand({
-            sessionId: effectiveSessionId,
-            steer: { text: trimmed },
-          });
-        } catch (err) {
-          setValue(trimmed);
-          pushToast(err instanceof Error ? err.message : '发送 Steer 指令失败', 'error');
-        }
-        return;
-      }
-
-      if (!followUpSupported) {
-        pushToast(
-          capabilitySummary.features.followUp.reason ||
-            '当前 Harness 不支持 FollowUp 排队',
-          'warning',
-        );
-        return;
-      }
-      try {
-        setValue('');
-        await sendCommand({
-          sessionId: effectiveSessionId,
-          followUp: { text: trimmed },
-        });
-      } catch (err) {
-        setValue(trimmed);
-        pushToast(err instanceof Error ? err.message : '发送 FollowUp 消息失败', 'error');
-      }
-      return;
-    }
-
-    // 4. Standard idle turn submission
-    const mentions = mergeMentions(extractMentionsFromPrompt(trimmed));
-    try {
-      setValue('');
-      clearComposerQuotes();
-      await sendCommand({
-        sessionId: effectiveSessionId,
-        submitTurn: {
-          prompt: finalPrompt,
-          mentions,
-        },
-      });
-    } catch (err) {
-      setValue(trimmed);
-      pushToast(err instanceof Error ? err.message : '发送消息失败', 'error');
-    }
-  }, [
-    value,
-    composerQuotes,
-    clearComposerQuotes,
-    sendingCommand,
-    closePopovers,
-    effectiveSessionId,
-    effectiveWorkspaceRoot,
-    effectiveHarnessKind,
-    onSubmitDraft,
-    createSession,
-    sendCommand,
-    isTurnRunning,
-    runningMode,
-    steerSupported,
-    followUpSupported,
-    capabilitySummary.features.checkpointUndo,
-    capabilitySummary.features.steer,
-    capabilitySummary.features.followUp,
-    pushToast,
-  ]);
-
   const handleTextareaKeyDown = React.useCallback(
     (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
       if (mentionOpen && mentionPopoverRef.current?.handleKeyDown(event)) {
@@ -595,10 +317,13 @@ export function ComposerBar({
     [mentionOpen, slashOpen, isTurnRunning, value, handleInterrupt],
   );
 
-  const canSendRunning =
-    !isTurnRunning ||
-    (runningMode === 'steer' ? steerSupported : followUpSupported) ||
-    value.trim().startsWith('/');
+  const handleSelectHarness = React.useCallback(
+    (nextKind: HarnessKind) => {
+      setLocalHarnessKind(nextKind);
+      onHarnessChange?.(nextKind);
+    },
+    [onHarnessChange],
+  );
 
   const isDisconnected = connectionStatus !== 'connected' && !onSubmitDraft;
   const submitDisabled =
@@ -659,37 +384,8 @@ export function ComposerBar({
           onSubmit={() => void handleSubmit()}
           className="shadow-[var(--shadow-float-composer)]"
         >
-          {composerQuotes.length > 0 ? (
-            <div
-              data-slot="composer-quote-bar"
-              className="flex flex-wrap items-center gap-1.5 border-b border-border/70 px-3 pt-2.5 pb-2"
-            >
-              {composerQuotes.map((quote) => (
-                <span
-                  key={quote.id}
-                  data-slot="composer-quote-chip"
-                  title={quote.filePath}
-                  className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-border bg-secondary/75 px-2 py-0.5 font-mono text-[11.5px] text-foreground"
-                >
-                  {quote.kind === 'code' ? (
-                    <FileCode2 className="size-3 shrink-0 text-primary" strokeWidth={1.75} />
-                  ) : (
-                    <AtSign className="size-3 shrink-0 text-primary" strokeWidth={1.75} />
-                  )}
-                  <span className="max-w-[220px] truncate">{quote.label}</span>
-                  <button
-                    type="button"
-                    onClick={() => removeComposerQuote(quote.id)}
-                    aria-label={`移除引用 ${quote.label}`}
-                    title="移除引用"
-                    className="flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-                  >
-                    <X className="size-3" strokeWidth={1.75} />
-                  </button>
-                </span>
-              ))}
-            </div>
-          ) : null}
+          <ComposerAttachments quotes={composerQuotes} onRemoveQuote={removeComposerQuote} />
+
           <PromptInputTextarea
             ref={textareaRef}
             autoFocus={autoFocus}
@@ -714,211 +410,25 @@ export function ComposerBar({
             }}
           />
 
-          <PromptInputActions>
-            {/* Left controls: @mention, /slash, and running Steer/FollowUp toggle */}
-            <div className="flex min-w-0 items-center gap-1">
-              <PromptInputAction tooltip="引用工作区文件 (@)">
-                <button
-                  type="button"
-                  onClick={() => handleTriggerButton('mention')}
-                  disabled={isDisconnected}
-                  aria-label="引用文件"
-                  className={cn(
-                    'flex size-8 items-center justify-center rounded-lg text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-45',
-                    mentionOpen && 'bg-accent text-foreground',
-                  )}
-                >
-                  <AtSign className="size-4" strokeWidth={1.75} />
-                </button>
-              </PromptInputAction>
-
-              <PromptInputAction tooltip="Slash 命令 (/)">
-                <button
-                  type="button"
-                  onClick={() => handleTriggerButton('slash')}
-                  disabled={isDisconnected}
-                  aria-label="Slash 命令"
-                  className={cn(
-                    'flex size-8 items-center justify-center rounded-lg text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-45',
-                    slashOpen && 'bg-accent text-foreground',
-                  )}
-                >
-                  <Slash className="size-3.5" strokeWidth={1.75} />
-                </button>
-              </PromptInputAction>
-
-              {isTurnRunning ? (
-                <PromptInputAction
-                  tooltip={
-                    runningMode === 'steer'
-                      ? capabilitySummary.features.steer.reason ??
-                        '点击切换为 FollowUp 追问排队'
-                      : capabilitySummary.features.followUp.reason ??
-                        '点击切换为 Steer 实时插队'
-                  }
-                >
-                  <button
-                    type="button"
-                    onClick={handleToggleRunningMode}
-                    data-slot="composer-steer-toggle"
-                    className={cn(
-                      'ml-1 inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-[12px] tx-fast cursor-pointer',
-                      canSendRunning
-                        ? 'bg-secondary/80 text-foreground hover:bg-accent'
-                        : 'bg-muted/60 text-muted-foreground opacity-65',
-                    )}
-                  >
-                    {runningMode === 'steer' ? (
-                      <>
-                        <Zap className="size-3 text-primary" strokeWidth={1.75} />
-                        <span>Steer 插队</span>
-                      </>
-                    ) : (
-                      <>
-                        <CornerDownRight className="size-3 text-primary" strokeWidth={1.75} />
-                        <span>FollowUp 排队</span>
-                      </>
-                    )}
-                    {!canSendRunning ? (
-                      <span className="text-[11px] text-amber">不支持</span>
-                    ) : null}
-                  </button>
-                </PromptInputAction>
-              ) : null}
-            </div>
-
-            {/* Right controls: Harness badge/selector, Interrupt button, Primary Send button */}
-            <div className="flex shrink-0 items-center gap-2">
-              <Popover open={harnessMenuOpen} onOpenChange={setHarnessMenuOpen}>
-                <PopoverTrigger asChild>
-                  <button
-                    type="button"
-                    data-slot="composer-harness-trigger"
-                    className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[12.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-                    title={
-                      capabilitySummary.degradedNotices.length > 0
-                        ? `存在 ${capabilitySummary.degradedNotices.length} 项能力降级，点击查看`
-                        : capabilitySummary.displayName
-                    }
-                  >
-                    <HarnessBrandIcon kind={toHarnessIconKind(effectiveHarnessKind)} size={15} />
-                    <span className="max-w-[130px] truncate">{capabilitySummary.displayName}</span>
-                    {capabilitySummary.degradedNotices.length > 0 ? (
-                      <span
-                        className="size-1.5 rounded-full bg-amber"
-                        aria-label="存在能力降级提示"
-                      />
-                    ) : null}
-                    <ChevronDown className="size-3.5 opacity-75" strokeWidth={1.75} />
-                  </button>
-                </PopoverTrigger>
-
-                <PopoverContent align="end" side="top" className="w-76 p-2">
-                  <div className="px-2 py-1 text-[11.5px] font-medium text-muted-foreground">
-                    {canSwitchHarness ? '选择会话 Harness' : '当前会话 Harness 与能力边界'}
-                  </div>
-
-                  {harnesses.length > 0 ? (
-                    <div className="mt-1 space-y-0.5">
-                      {harnesses.map((h) => {
-                        const isSelected = h.kind === effectiveHarnessKind;
-                        const disabled = !canSwitchHarness || !h.available;
-                        return (
-                          <button
-                            key={h.id || String(h.kind)}
-                            type="button"
-                            disabled={disabled && !isSelected}
-                            onClick={() => {
-                              if (!canSwitchHarness || !h.available) return;
-                              const nextKind = h.kind as HarnessKind;
-                              setLocalHarnessKind(nextKind);
-                              onHarnessChange?.(nextKind);
-                              setHarnessMenuOpen(false);
-                            }}
-                            className={cn(
-                              'flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[12.5px] tx-fast',
-                              isSelected
-                                ? 'bg-accent text-foreground'
-                                : canSwitchHarness && h.available
-                                  ? 'cursor-pointer text-foreground hover:bg-accent/70'
-                                  : 'cursor-default opacity-55',
-                            )}
-                          >
-                            <span className="flex min-w-0 items-center gap-2">
-                              <HarnessBrandIcon kind={h.kind} size={16} />
-                              <span className="truncate font-medium">
-                                {h.displayName || h.id}
-                              </span>
-                            </span>
-                            <span className="flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground">
-                              {!h.available ? '不可用' : h.version || ''}
-                              {isSelected ? (
-                                <Check className="size-3.5 text-primary" strokeWidth={1.75} />
-                              ) : null}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  ) : null}
-
-                  {capabilitySummary.degradedNotices.length > 0 ? (
-                    <div className="mt-2 border-t border-border/80 pt-2">
-                      <div className="mb-1 flex items-center gap-1.5 px-1 text-[11.5px] font-medium text-amber">
-                        <AlertTriangle className="size-3.5 shrink-0" strokeWidth={1.75} />
-                        <span>能力降级说明</span>
-                      </div>
-                      <ul className="space-y-1 px-1 text-[11.5px] leading-relaxed text-muted-foreground">
-                        {capabilitySummary.degradedNotices.slice(0, 4).map((notice, i) => (
-                          <li key={i}>· {notice}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  ) : (
-                    <div className="mt-2 border-t border-border/80 px-1 pt-2 text-[11.5px] text-muted-foreground">
-                      已支持全套幽篁原生能力（检查点、Steer/FollowUp、跨端审批）。
-                    </div>
-                  )}
-                </PopoverContent>
-              </Popover>
-
-              {isTurnRunning ? (
-                <PromptInputAction tooltip="中断当前轮次 (Esc)">
-                  <button
-                    type="button"
-                    onClick={() => void handleInterrupt()}
-                    disabled={interrupting}
-                    aria-label="中断当前轮次"
-                    data-slot="composer-interrupt-btn"
-                    className="flex size-8 items-center justify-center rounded-xl border border-border bg-secondary text-foreground tx-fast cursor-pointer hover:bg-destructive/15 hover:text-destructive disabled:opacity-50"
-                  >
-                    <Square className="size-3.5 fill-current" strokeWidth={1.75} />
-                  </button>
-                </PromptInputAction>
-              ) : null}
-
-              <PromptInputAction
-                tooltip={
-                  isTurnRunning
-                    ? runningMode === 'steer'
-                      ? '发送 Steer 插队指令 (Enter)'
-                      : '加入 FollowUp 队列 (Enter)'
-                    : '发送消息 (Enter)'
-                }
-              >
-                <button
-                  type="button"
-                  onClick={() => void handleSubmit()}
-                  disabled={submitDisabled}
-                  aria-label="发送"
-                  data-slot="composer-send-btn"
-                  className="flex size-8 items-center justify-center rounded-xl bg-primary text-primary-foreground tx-fast cursor-pointer hover:opacity-90 active:scale-95 disabled:pointer-events-none disabled:opacity-40"
-                >
-                  <ArrowUp className="size-4" strokeWidth={1.75} />
-                </button>
-              </PromptInputAction>
-            </div>
-          </PromptInputActions>
+          <ComposerToolbar
+            isDisconnected={isDisconnected}
+            mentionOpen={mentionOpen}
+            slashOpen={slashOpen}
+            isTurnRunning={isTurnRunning}
+            runningMode={runningMode}
+            canSendRunning={canSendRunning}
+            capabilitySummary={capabilitySummary}
+            onTriggerButton={handleTriggerButton}
+            onToggleRunningMode={handleToggleRunningMode}
+            canSwitchHarness={canSwitchHarness}
+            harnesses={harnesses}
+            effectiveHarnessKind={effectiveHarnessKind}
+            onSelectHarness={handleSelectHarness}
+            interrupting={interrupting}
+            onInterrupt={() => void handleInterrupt()}
+            submitDisabled={submitDisabled}
+            onSubmit={() => void handleSubmit()}
+          />
         </PromptInput>
       </div>
     </div>

@@ -1,0 +1,317 @@
+/**
+ * `[Renderer]` 浮动壳层几何走廊计算、遮挡判定、会话状态指示与主题 DOM 同步辅助函数。
+ */
+
+import {
+  FLOATING_EDGE_GAP,
+  PLUGIN_SHEET_WIDTH_RATIO_DEFAULT,
+  PLUGIN_SHEET_WIDTH_RATIO_MAX,
+  PLUGIN_SHEET_WIDTH_RATIO_MIN,
+  RIGHT_MIN_WIDTH,
+  SHEET_LEFT_RESERVE_MAX,
+  SHEET_LEFT_RESERVE_MIN,
+  SHEET_LEFT_RESERVE_RATIO,
+  SIDEBAR_WIDTH_MAX,
+  SIDEBAR_WIDTH_MIN,
+  SPLIT_RATIO_DEFAULT,
+} from './constants';
+import type {
+  MotionMode,
+  OverlayOcclusionSnapshot,
+  ResolvedMotionMode,
+  ResolvedTheme,
+  SidebarSessionIndicator,
+  ThemeMode,
+} from './types';
+
+// ==============================
+// 导出布局几何计算辅助函数
+// ==============================
+
+/**
+ * 计算右侧 3/4 屏自适应 Sheet 展开时必须在视口左侧保留的 1/4 安全走廊宽度（`design/0008 §1`）。
+ *
+ * @remarks
+ * 计算公式为 `clamp(round(viewportWidth * 0.25), 88, 560)`，且从不额外叠加左侧 Sidebar 宽度，
+ * 以确保在各主流分辨率下都能提供约 75% 视口宽度的沉浸式审阅体验。
+ *
+ * @param viewportWidth - 当前视口总宽度（像素）
+ * @returns 限幅在 `[88, 560]` 之间的左侧安全保留宽度（像素）
+ */
+export function computeSheetLeftReserve(viewportWidth: number): number {
+  if (!Number.isFinite(viewportWidth) || viewportWidth <= 0) {
+    return SHEET_LEFT_RESERVE_MIN;
+  }
+  return clamp(
+    Math.round(viewportWidth * SHEET_LEFT_RESERVE_RATIO),
+    SHEET_LEFT_RESERVE_MIN,
+    SHEET_LEFT_RESERVE_MAX,
+  );
+}
+
+/**
+ * 计算右侧 Sheet 左侧保留安全宽度的旧版函数。
+ *
+ * @deprecated 请直接调用 {@link computeSheetLeftReserve}。
+ * @param viewportWidth - 当前视口总宽度（像素）
+ * @returns 限幅后的左侧保留宽度（像素）
+ */
+export function computeAdaptiveReserve(viewportWidth: number): number {
+  return computeSheetLeftReserve(viewportWidth);
+}
+
+/**
+ * 计算右侧浮层在 Sheet 展开模式下允许达到的动态最大像素宽度。
+ *
+ * @remarks
+ * 公式为 `max(RIGHT_MIN_WIDTH(340), vw - computeSheetLeftReserve(vw) - FLOATING_EDGE_GAP(10))`，
+ * 保证左侧至少留出 `88px` 的点击空白收起安全走廊，且完全独立于 Sidebar 是否展开。
+ *
+ * @param viewportWidth - 当前视口总宽度（像素）
+ * @param _sidebarOpen - 预留参数，不参与计算
+ * @param _sidebarWidth - 预留参数，不参与计算
+ * @returns 动态 Sheet 最大宽度（像素，恒不低于 `340`）
+ */
+export function computeSheetMaxWidth(
+  viewportWidth: number,
+  _sidebarOpen?: boolean,
+  _sidebarWidth?: number,
+): number {
+  if (!Number.isFinite(viewportWidth) || viewportWidth <= 0) {
+    return RIGHT_MIN_WIDTH;
+  }
+  const reserve = computeSheetLeftReserve(viewportWidth);
+  return Math.max(
+    RIGHT_MIN_WIDTH,
+    Math.round(viewportWidth - reserve - FLOATING_EDGE_GAP),
+  );
+}
+
+/**
+ * 根据插件声明的 `defaultWidthRatio`（先钳位到 `[0.45, 0.80]`）计算插件 Sheet 的默认像素宽度。
+ *
+ * @remarks
+ * 最终结果严格约束在 `[RIGHT_MIN_WIDTH(340), sheetMax]` 之间，保证不侵占左侧 `>= 88px` 外部点击收起区。
+ *
+ * @param viewportWidth - 当前视口总宽度（像素）
+ * @param defaultWidthRatio - 插件声明的理想视口宽比
+ * @returns 限幅后的插件 Sheet 默认像素宽度
+ */
+export function computePluginDefaultSheetWidth(
+  viewportWidth: number,
+  defaultWidthRatio?: number | null,
+): number {
+  const sheetMax = computeSheetMaxWidth(viewportWidth);
+  if (!Number.isFinite(viewportWidth) || viewportWidth <= 0) {
+    return RIGHT_MIN_WIDTH;
+  }
+  const clampedRatio = clampPluginSheetWidthRatioLocal(defaultWidthRatio);
+  const desired = Math.round(viewportWidth * clampedRatio);
+  return Math.max(RIGHT_MIN_WIDTH, Math.min(sheetMax, desired));
+}
+
+/**
+ * 计算底层 `Left Side` 主画布左右内边距（安全走廊），仅由两侧浮动面板的**基础宽度**决定。
+ *
+ * @remarks
+ * 右侧临时弹出的 Sheet 覆层或左侧 Hover Peek 预览不会挤压主画布走廊，避免产生对话流跳动；
+ * 当视口宽度小于 `1024px` 窄屏断点时，两侧面板以浮层覆盖形式存在，安全走廊自动归零 `{ left: 0, right: 0 }`。
+ *
+ * @param params - 包含两侧开关、基础宽度与可选视口宽度（默认 `1440`）的计算输入
+ * @returns 底层主画布的左右内边距像素值
+ */
+export function computeCorridorInsets(params: {
+  sidebarOpen: boolean;
+  sidebarWidth: number;
+  rightOpen: boolean;
+  rightBaseWidth: number;
+  viewportWidth?: number;
+}): { left: number; right: number } {
+  const vw = params.viewportWidth ?? 1440;
+  if (vw < 1024) {
+    return { left: 0, right: 0 };
+  }
+  const left = params.sidebarOpen
+    ? clamp(params.sidebarWidth, SIDEBAR_WIDTH_MIN, SIDEBAR_WIDTH_MAX) + FLOATING_EDGE_GAP
+    : 0;
+  const right = params.rightOpen
+    ? Math.max(RIGHT_MIN_WIDTH, Math.round(params.rightBaseWidth)) + FLOATING_EDGE_GAP
+    : 0;
+  return { left, right };
+}
+
+// ==============================
+// 导出状态指示器与遮挡判定选择器
+// ==============================
+
+/**
+ * 推导侧边栏单条对话行的唯一互斥状态小圆点优先级。
+ *
+ * @remarks
+ * 严格遵循 `approval_needed` > `running` > `unread` > `idle` 的排他优先级；
+ * 当前正在浏览的活跃会话不会展示 `'unread'` 状态点。
+ *
+ * @param params - 会话标识、待审批数、流式状态与已读序列快照
+ * @returns 推导出的唯一状态指示灯类别
+ */
+export function deriveSidebarSessionIndicator(params: {
+  sessionId: string;
+  activeSessionId: string | null;
+  pendingApprovalCount: number;
+  isStreaming: boolean;
+  latestSeq: number;
+  lastReadSeq: number;
+}): SidebarSessionIndicator {
+  if (params.pendingApprovalCount > 0) return 'approval_needed';
+  if (params.isStreaming) return 'running';
+  if (params.sessionId !== params.activeSessionId && params.latestSeq > params.lastReadSeq) {
+    return 'unread';
+  }
+  return 'idle';
+}
+
+/**
+ * 汇总判断当前是否存在任一全局悬浮层正在遮挡底层原生 Electron `WebContentsView`（`design/0013`）。
+ *
+ * @remarks
+ * 当命令面板、Popover、Modal、边缘拖拽或悬浮预览任一激活时返回 `true`，通知宿主通过 `capturePage()` 冻结原生视口。
+ *
+ * @param state - 遮挡信号只读快照
+ * @returns 若需要触发全局冻结遮挡则返回 `true`
+ */
+export function selectGlobalOverlayOccluded(state: OverlayOcclusionSnapshot): boolean {
+  return (
+    state.commandPaletteOpen ||
+    state.popoverOpenCount > 0 ||
+    state.modalOpenCount > 0 ||
+    state.rightDragging ||
+    state.hoverCardOpen
+  );
+}
+
+/**
+ * 判断右侧指定分栏内的原生嵌入式浏览器是否被全局浮层或兄弟分栏的 Z-25 全高 Sheet 遮挡。
+ *
+ * @param state - 遮挡信号只读快照
+ * @param paneIdx - 目标判断的分栏索引（`0` 或 `1`）
+ * @returns 若该分栏上的原生浏览表面被遮挡则返回 `true`
+ */
+export function selectPaneOccludedForBrowser(
+  state: OverlayOcclusionSnapshot,
+  paneIdx: 0 | 1,
+): boolean {
+  if (selectGlobalOverlayOccluded(state)) {
+    return true;
+  }
+  if (!state.rightSplit) {
+    return false;
+  }
+  const siblingIdx: 0 | 1 = paneIdx === 0 ? 1 : 0;
+  return Boolean(state.panes[siblingIdx]?.sheetOpen);
+}
+
+// ==============================
+// 导出主题与动效解析与 DOM 同步
+// ==============================
+
+/**
+ * 解析主题模式配置为实际应用的明暗主题（`'system'` 时回退查询系统媒体特性）。
+ *
+ * @param theme - 用户配置主题模式
+ * @returns 最终解析得到的 `'dark'` 或 `'light'`
+ */
+export function resolveTheme(theme: ThemeMode): ResolvedTheme {
+  if (theme === 'dark' || theme === 'light') return theme;
+  return querySystemPrefersDark() ? 'dark' : 'light';
+}
+
+/**
+ * 解析动效偏好配置为最终应用的动效等级（`'system'` 时读取 `prefers-reduced-motion`）。
+ *
+ * @param motionMode - 用户配置动效模式
+ * @returns 解析后的实际动效级别
+ */
+export function resolveMotionMode(motionMode: MotionMode): ResolvedMotionMode {
+  if (motionMode === 'full' || motionMode === 'reduced' || motionMode === 'off') {
+    return motionMode;
+  }
+  return querySystemPrefersReducedMotion() ? 'reduced' : 'full';
+}
+
+/**
+ * 将解析后的主题、动效等级与窗口离屏可见性同步写入 `document.documentElement` 属性。
+ *
+ * @remarks
+ * 当 `isWindowVisible` 为 `false` 时，强制将 `html[data-motion]` 设为 `'off'` 以暂停耗电 CSS 动画；
+ * 在无 DOM 的 Node / Vitest 环境中安全空操作。
+ *
+ * @param state - 包含有效主题、动效等级与窗口可见性的对象
+ */
+export function syncDocumentThemeAndMotion(state: {
+  resolvedTheme: ResolvedTheme;
+  resolvedMotionMode: ResolvedMotionMode;
+  isWindowVisible: boolean;
+}): void {
+  if (typeof document === 'undefined' || !document.documentElement) return;
+  const root = document.documentElement;
+  root.classList.toggle('dark', state.resolvedTheme === 'dark');
+  root.dataset.theme = state.resolvedTheme;
+  root.dataset.motion = state.isWindowVisible ? state.resolvedMotionMode : 'off';
+  root.dataset.windowVisible = state.isWindowVisible ? 'true' : 'false';
+}
+
+// ==============================
+// 内部数值限幅工具（仅供 UI Store 子模块使用）
+// ==============================
+
+/**
+ * 将数值四舍五入并限制在 `[min, max]` 闭区间内，非有限数值自动回退为 `min`。
+ *
+ * @internal
+ */
+export function clamp(value: number, min: number, max: number): number {
+  if (!Number.isFinite(value)) return min;
+  return Math.max(min, Math.min(max, Math.round(value)));
+}
+
+/**
+ * 将比例数值保留三位小数并限制在 `[min, max]` 闭区间内，非有限数值自动回退为默认值 `0.52`。
+ *
+ * @internal
+ */
+export function clampRatio(value: number, min: number, max: number): number {
+  if (!Number.isFinite(value)) return SPLIT_RATIO_DEFAULT;
+  return Math.max(min, Math.min(max, Math.round(value * 1000) / 1000));
+}
+
+// ==============================
+// 私有环境探测与限幅辅助
+// ==============================
+
+// 在几何模块内就地限幅插件宽比，避免与 pane-helpers 产生交叉依赖。
+function clampPluginSheetWidthRatioLocal(ratio: number | undefined | null): number {
+  if (typeof ratio !== 'number' || !Number.isFinite(ratio)) {
+    return PLUGIN_SHEET_WIDTH_RATIO_DEFAULT;
+  }
+  const clamped = Math.max(
+    PLUGIN_SHEET_WIDTH_RATIO_MIN,
+    Math.min(PLUGIN_SHEET_WIDTH_RATIO_MAX, ratio),
+  );
+  return Math.round(clamped * 1000) / 1000;
+}
+
+// 探测当前操作系统或浏览器是否处于暗色外观偏好（无窗口环境默认按暗色回退）。
+function querySystemPrefersDark(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return true;
+  }
+  return window.matchMedia('(prefers-color-scheme: dark)').matches;
+}
+
+// 探测当前操作系统或浏览器是否开启了减弱动态效果偏好。
+function querySystemPrefersReducedMotion(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return false;
+  }
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}

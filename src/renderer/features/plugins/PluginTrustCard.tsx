@@ -3,12 +3,34 @@ import { ShieldAlert, ShieldCheck } from 'lucide-react';
 import type { PluginInfoDto } from '@shared/types/index';
 import { usePluginStore } from '@/stores/plugin.store';
 
+// ==============================
+// 导出信任审批卡片属性
+// ==============================
+
+/**
+ * {@link PluginTrustCard} 工作区插件信任审批卡片的输入属性。
+ */
 export interface PluginTrustCardProps {
+  /** 待审批的工作区随仓插件元信息 DTO（含清单哈希、运行环境及申请权限列表）。 */
   plugin: PluginInfoDto;
 }
 
+// ==============================
+// 导出信任审批卡片组件
+// ==============================
+
 /**
- * Hash-pinned workspace plugin trust approval prompt (spec/0005 §6 & design/0014 §1).
+ * `[Renderer]` 工作区随仓插件哈希钉扎信任审批卡片（`spec/0005 §6` & `design/0014 §1`）。
+ *
+ * @remarks
+ * 当工作区 `.verdor/plugins/` 下存在未信任（`!trusted` 或 `state === 'untrusted'`）插件时，
+ * 渲染此阻断式审批卡片供用户核查 `manifestHash`（SHA-256 指纹）与声明权限。
+ * - 点击「信任并启用」或「保持锁定」会调用 {@link usePluginStore} 的 `setPluginTrust` 提交决策，
+ *   并在请求进行期间禁用按钮以防止重复提交；
+ * - 一旦插件源码变动导致后端重新计算的哈希不匹配，Daemon 将自动撤销信任并重新触发本审批门控。
+ *
+ * @param props - 审批卡片属性，详见 {@link PluginTrustCardProps}
+ * @returns 插件哈希信任审批提示卡片
  */
 export const PluginTrustCard: React.FC<PluginTrustCardProps> = ({ plugin }) => {
   const setPluginTrust = usePluginStore((s) => s.setPluginTrust);

@@ -1,5 +1,34 @@
-import { LINK_CARD_LIMITS, type PluginLinkPatternRule } from '@shared/types/index';
+import type { PluginLinkPatternRule } from '@shared/types/index';
+import {
+  compilePluginPattern,
+  isIncompleteStreamdownHref,
+  matchPluginLinkRules,
+  safeDecodeUriComponent,
+  stripUrlFragment,
+  type PluginLinkMatch,
+} from './linkPatterns';
+import { extractDisplayHost, isPreviewablePublicWebUrl } from './linkUrlSafety';
 
+// ==============================
+// 重导出模式匹配与安全校验能力
+// ==============================
+
+export {
+  compilePluginPattern,
+  isIncompleteStreamdownHref,
+  matchPluginLinkRules,
+  stripUrlFragment,
+  type PluginLinkMatch,
+} from './linkPatterns';
+export { extractDisplayHost, isPreviewablePublicWebUrl } from './linkUrlSafety';
+
+// ==============================
+// 导出五路分类路由类型与配置契约
+// ==============================
+
+/**
+ * 链接分类路由器产出的目标类别枚举（五路正式路由 + 流式未闭合前置拦截）。
+ */
 export type LinkRouteKind =
   | 'incomplete'
   | 'file'
@@ -8,94 +37,130 @@ export type LinkRouteKind =
   | 'web_og'
   | 'fallback_tooltip';
 
+/**
+ * 解析后的本地工作区文件链接目标（支持单行或起止行范围）。
+ */
 export interface FileLinkTarget {
+  /** 规范化后的本地文件路径（支持相对路径、`file://` 解码路径及 Windows 盘符路径）。 */
   readonly filePath: string;
+  /** 可选起始行号（1 基正整数）。 */
   readonly startLine?: number;
+  /** 可选结束行号（仅当大于等于 `startLine` 时保留）。 */
   readonly endLine?: number;
 }
 
-export interface PluginLinkMatch {
-  readonly pluginId: string;
-  readonly ruleId: string;
-  readonly pattern: string;
-  readonly params: Readonly<Record<string, string>>;
-  readonly icon?: string;
-}
-
+/**
+ * 内置高价值实体链接目标（GitHub PR/Issue 或应用内部协议对象）。
+ */
 export interface BuiltinLinkTarget {
+  /** 内置实体子分类。 */
   readonly kind: 'github_pr' | 'github_issue' | 'session' | 'artifact';
+  /** 标准化短引用标签（如 `owner/repo#142` 或 `session:sess-01`）。 */
   readonly refLabel: string;
+  /** GitHub 仓库所属组织或用户名称。 */
   readonly owner?: string;
+  /** GitHub 仓库名称。 */
   readonly repo?: string;
+  /** GitHub PR 或 Issue 编号（正整数）。 */
   readonly number?: number;
+  /** 内部 `session` 或 `artifact` 实体 ID。 */
   readonly entityId?: string;
 }
 
+/**
+ * {@link classifyLinkTarget} 返回的辨析联合类型路由结果（按 `kind` 做穷尽分支判断）。
+ *
+ * @remarks
+ * - `'incomplete'`：Streamdown 未闭合流式链接或空串，禁止发起任何 RPC 与弹层挂载；
+ * - `'file'`：工作区文件及行号范围引用，路由至文件片段悬浮预览卡片；
+ * - `'plugin'`：命中已启用插件声明规则，附带参数映射并触发卡片预取；
+ * - `'builtin'`：命中 GitHub PR/Issue 或内部会话/制品链接，触发内置解析预取；
+ * - `'web_og'`：通过 SSRF 预检且开启网页预览的公网链接，触发 Open Graph 卡片预取；
+ * - `'fallback_tooltip'`：内网/关闭网页预览/非支持协议降级为 500ms 纯文本 Tooltip（附带 `reason`）。
+ */
 export type ClassifiedLinkTarget =
   | {
+      /** 路由分支判别标识：流式未闭合链接拦截分支。 */
       readonly kind: 'incomplete';
+      /** 裁剪空白后的原始 `href` 与归一化键用字符串。 */
       readonly href: string;
+      /** 归一化键用 URL（空串或流式标记原文）。 */
       readonly normalizedUrl: string;
+      /** 展示用主机名（本分支固定为空串）。 */
       readonly displayHost: string;
     }
   | {
+      /** 路由分支判别标识：本地工作区文件引用分支。 */
       readonly kind: 'file';
+      /** 裁剪空白后的原始 `href` 字符串。 */
       readonly href: string;
+      /** 含行号范围的文件引用规范字符串。 */
       readonly normalizedUrl: string;
+      /** 展示用文件名或路径文本。 */
       readonly displayHost: string;
+      /** 解析后的结构化文件目标 {@link FileLinkTarget}。 */
       readonly file: FileLinkTarget;
     }
   | {
+      /** 路由分支判别标识：插件模式匹配分支。 */
       readonly kind: 'plugin';
+      /** 裁剪空白后的原始 `href` 字符串。 */
       readonly href: string;
+      /** 剥离 `#fragment` 后的归一化缓存键 URL。 */
       readonly normalizedUrl: string;
+      /** 提取自 URL 的展示主机名。 */
       readonly displayHost: string;
+      /** 插件匹配详情 {@link PluginLinkMatch}。 */
       readonly plugin: PluginLinkMatch;
     }
   | {
+      /** 路由分支判别标识：内置实体链接分支。 */
       readonly kind: 'builtin';
+      /** 裁剪空白后的原始 `href` 字符串。 */
       readonly href: string;
+      /** 剥离 `#fragment` 后的归一化缓存键 URL。 */
       readonly normalizedUrl: string;
+      /** 提取自 URL 的展示主机名或内部协议名。 */
       readonly displayHost: string;
+      /** 内置实体解析结果 {@link BuiltinLinkTarget}。 */
       readonly builtin: BuiltinLinkTarget;
     }
   | {
+      /** 路由分支判别标识：公网 Open Graph 网页预览分支。 */
       readonly kind: 'web_og';
+      /** 裁剪空白后的原始 `href` 字符串。 */
       readonly href: string;
+      /** 剥离 `#fragment` 后的归一化缓存键 URL。 */
       readonly normalizedUrl: string;
+      /** 提取自 URL 的公网域名（含必要端口号）。 */
       readonly displayHost: string;
     }
   | {
+      /** 路由分支判别标识：纯文本降级 Tooltip 分支。 */
       readonly kind: 'fallback_tooltip';
+      /** 裁剪空白后的原始 `href` 字符串。 */
       readonly href: string;
+      /** 剥离 `#fragment` 后的归一化字符串。 */
       readonly normalizedUrl: string;
+      /** 提取自 URL 的展示宿主名或原文。 */
       readonly displayHost: string;
+      /** 触发纯文本降级的具体原因分类。 */
       readonly reason: 'intranet_or_non_public' | 'web_preview_disabled' | 'unsupported_scheme';
     };
 
+/**
+ * {@link classifyLinkTarget} 路由分类器的可选上下文选项。
+ */
 export interface ClassifyLinkOptions {
+  /** 当前已激活插件注入的纯数据 URL 模式规则清单。 */
   readonly pluginLinkRules?: readonly PluginLinkPatternRule[];
+  /** 是否允许对公网 HTTP(S) 链接请求网页 Open Graph 卡片预取。 @defaultValue `true` */
   readonly webLinkPreviewEnabled?: boolean;
 }
 
-const STREAMDOWN_INCOMPLETE_PREFIX = 'streamdown:';
-const MAX_PLUGIN_PATTERN_LEN = 512;
-const MAX_PLUGIN_PATTERN_PARAMS = 12;
-
-const RESERVED_LOCAL_SUFFIXES = [
-  '.localhost',
-  '.local',
-  '.internal',
-  '.lan',
-  '.home.arpa',
-  '.intranet',
-  '.corp',
-  '.home',
-  '.localdomain',
-  '.invalid',
-  '.test',
-  '.example',
-] as const;
+// ==============================
+// 私有协议排除集合与整数解析辅助
+// ==============================
 
 const KNOWN_NON_FILE_SCHEMES = new Set([
   'http',
@@ -131,37 +196,6 @@ const KNOWN_EXTENSIONLESS_FILES = new Set([
   'brewfile',
 ]);
 
-/**
- * Returns true when Streamdown marks an unclosed streaming link or href is empty.
- * Rendering layer MUST skip all RPCs and PreviewCard mounting for these targets.
- */
-export function isIncompleteStreamdownHref(href: string | undefined | null): boolean {
-  if (!href) return true;
-  const trimmed = href.trim();
-  if (!trimmed) return true;
-  return (
-    trimmed === 'streamdown:incomplete-link' ||
-    trimmed.toLowerCase().startsWith(STREAMDOWN_INCOMPLETE_PREFIX)
-  );
-}
-
-/**
- * Strips `#fragment` from a URL while preserving query strings and path.
- */
-export function stripUrlFragment(rawUrl: string): string {
-  const trimmed = rawUrl.trim();
-  const hashIdx = trimmed.indexOf('#');
-  return hashIdx >= 0 ? trimmed.slice(0, hashIdx) : trimmed;
-}
-
-function safeDecodeUriComponent(value: string): string {
-  try {
-    return decodeURIComponent(value);
-  } catch {
-    return value;
-  }
-}
-
 function parsePositiveInt(raw: string | undefined): number | undefined {
   if (!raw) return undefined;
   const parsed = Number.parseInt(raw, 10);
@@ -169,12 +203,22 @@ function parsePositiveInt(raw: string | undefined): number | undefined {
   return parsed;
 }
 
+// ==============================
+// 导出本地文件解析、内置识别与主路由器
+// ==============================
+
 /**
- * Parses local workspace file references with optional line ranges:
- * - `src/a.ts:42`, `src/a.ts:42-60`, `src/a.ts:42:5`
- * - `./foo/bar.go#L12-L20`, `../pkg/main.rs#L10`
- * - `file:///Users/dev/project/src/a.ts#L12-L20`
- * - `/abs/path/file.tsx:10`
+ * `[Renderer]` 解析本地工作区文件引用及可选行列范围。
+ *
+ * @remarks
+ * 支持如下常见路径格式，同时排除网络协议、空锚点及纯域名（如 `example.com`）误判：
+ * - 冒号行号：`src/a.ts:42`、`src/a.ts:42-60`、`src/a.ts:42:5`
+ * - GitHub/IDE 锚点：`./foo/bar.go#L12-L20`、`../pkg/main.rs#L10`、`#L12C4-L20C8`
+ * - `file://` URI：`file:///Users/dev/project/src/a.ts#L12-L20`（自动执行 URI 组件安全解码）
+ * - 绝对路径或无扩展名常见工程文件：`/abs/path/file.tsx:10`、`README.md:12`、`Makefile:5`
+ *
+ * @param href - 原始链接字符串
+ * @returns 解析成功的 {@link FileLinkTarget}；不属于合法本地文件引用时返回 `null`
  */
 export function parseLocalFileHref(href: string): FileLinkTarget | null {
   const trimmed = href.trim();
@@ -189,14 +233,14 @@ export function parseLocalFileHref(href: string): FileLinkTarget | null {
     isFileUri = true;
     candidate = candidate.replace(/^file:\/\/(?:localhost)?/i, '');
   } else {
-    // Reject explicit URL schemes (http:, https:, verdor:, mailto:, javascript:, etc.)
+    // 排除显式非文件协议（如 http:、https:、verdor:、mailto:、javascript: 等）
     const schemeMatch = candidate.match(/^([a-zA-Z][a-zA-Z0-9+.-]*):/);
     if (schemeMatch) {
       const scheme = schemeMatch[1].toLowerCase();
       if (KNOWN_NON_FILE_SCHEMES.has(scheme)) {
         return null;
       }
-      // Allow Windows drive letters like `C:\...` or `C:/...`, or `filename.ext:42`
+      // 放行 Windows 盘符路径（如 `C:\...` / `C:/...`）或 `filename.ext:42` 形式
       const afterColon = candidate.slice(schemeMatch[0].length);
       const isWindowsDrive = scheme.length === 1 && /^[\\/]/.test(afterColon);
       const isFilenameWithLine =
@@ -211,7 +255,7 @@ export function parseLocalFileHref(href: string): FileLinkTarget | null {
   let startLine: number | undefined;
   let endLine: number | undefined;
 
-  // 1. Parse GitHub/IDE hash line suffix: `#L12` or `#L12-L20` or `#L12C4-L20C8`
+  // 1. 解析 GitHub/IDE 风格的 `#L12`、`#L12-L20` 或 `#L12C4-L20C8` 锚点后缀
   const hashIdx = candidate.indexOf('#');
   if (hashIdx >= 0) {
     const hashPart = candidate.slice(hashIdx + 1);
@@ -223,13 +267,13 @@ export function parseLocalFileHref(href: string): FileLinkTarget | null {
     }
   }
 
-  // Strip query string if present on file:// URI
+  // 剥离 `file://` URI 中可能附带的查询参数
   const queryIdx = candidate.indexOf('?');
   if (queryIdx >= 0) {
     candidate = candidate.slice(0, queryIdx);
   }
 
-  // 2. Parse colon line suffix: `:42`, `:42-60`, `:42:10`
+  // 2. 若无锚点行号，再解析冒号形式行号后缀 `:42`、`:42-60`、`:42:10`
   if (startLine === undefined) {
     const colonLineMatch = candidate.match(/:(\d+)(?:-(\d+)|:\d+)?$/);
     if (colonLineMatch) {
@@ -243,7 +287,7 @@ export function parseLocalFileHref(href: string): FileLinkTarget | null {
   const cleanPath = decodedPath.trim();
   if (!cleanPath) return null;
 
-  // Reject bare strings without path separator, extension, or known extensionless file name
+  // 非 file:// 协议下过滤既无路径分隔符、又无合法扩展名且非已知无后缀工程文件的裸词
   if (!isFileUri) {
     const hasSlash = cleanPath.includes('/') || cleanPath.includes('\\');
     const baseName = cleanPath.split(/[\\/]/).pop() ?? '';
@@ -252,7 +296,7 @@ export function parseLocalFileHref(href: string): FileLinkTarget | null {
     if (!hasSlash && !hasExtension && !isKnownFile) {
       return null;
     }
-    // Avoid mistaking bare domains like `example.com` without path or line for local files
+    // 防止将无路径和行号的裸域名（如 `example.com`）误判为本地文件
     if (!hasSlash && startLine === undefined && /\.(com|org|net|io|dev|app|ai|cn|co|gov|edu)$/i.test(baseName)) {
       return null;
     }
@@ -268,128 +312,22 @@ export function parseLocalFileHref(href: string): FileLinkTarget | null {
   };
 }
 
-interface CompiledPluginPattern {
-  readonly regex: RegExp;
-  readonly paramNames: readonly string[];
-}
-
-const compiledPatternCache = new Map<string, CompiledPluginPattern | null>();
-
-function escapeRegexLiteral(input: string): string {
-  return input.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
 /**
- * Compiles a declarative `{param}` URL template into a bounded non-backtracking RegExp.
- * Pure data compilation with zero plugin process invocation.
- */
-export function compilePluginPattern(pattern: string): CompiledPluginPattern | null {
-  const trimmed = pattern.trim();
-  if (!trimmed || trimmed.length > MAX_PLUGIN_PATTERN_LEN) {
-    return null;
-  }
-
-  const cached = compiledPatternCache.get(trimmed);
-  if (cached !== undefined) {
-    return cached;
-  }
-
-  const paramNames: string[] = [];
-  const tokenRegex = /\{([A-Za-z_][A-Za-z0-9_-]{0,31})\}|\*/g;
-  let source = '^';
-  let lastIndex = 0;
-  let match: RegExpExecArray | null = tokenRegex.exec(trimmed);
-
-  while (match) {
-    if (match.index > lastIndex) {
-      source += escapeRegexLiteral(trimmed.slice(lastIndex, match.index));
-    }
-    if (match[0] === '*') {
-      source += '[^?#]*';
-    } else if (match[1]) {
-      if (paramNames.length >= MAX_PLUGIN_PATTERN_PARAMS) {
-        compiledPatternCache.set(trimmed, null);
-        return null;
-      }
-      paramNames.push(match[1]);
-      source += '([^/?#]+)';
-    }
-    lastIndex = match.index + match[0].length;
-    match = tokenRegex.exec(trimmed);
-  }
-
-  if (lastIndex < trimmed.length) {
-    source += escapeRegexLiteral(trimmed.slice(lastIndex));
-  }
-
-  // Allow optional trailing slash, query string, or hash fragment on matched URLs
-  source += '(?:\\/)?(?:[?#].*)?$';
-
-  try {
-    const compiled: CompiledPluginPattern = {
-      regex: new RegExp(source, 'i'),
-      paramNames,
-    };
-    compiledPatternCache.set(trimmed, compiled);
-    return compiled;
-  } catch {
-    compiledPatternCache.set(trimmed, null);
-    return null;
-  }
-}
-
-/**
- * Matches a URL purely against declarative `PluginLinkPatternRule[]` manifests
- * without waking any plugin process.
- */
-export function matchPluginLinkRules(
-  href: string,
-  rules: readonly PluginLinkPatternRule[] | undefined,
-): PluginLinkMatch | null {
-  if (!rules || rules.length === 0) return null;
-  const trimmed = href.trim();
-  if (!trimmed || trimmed.length > LINK_CARD_LIMITS.urlMaxLen) return null;
-
-  for (const rule of rules) {
-    if (!rule.pluginId || !Array.isArray(rule.patterns)) continue;
-    for (const pattern of rule.patterns) {
-      const compiled = compilePluginPattern(pattern);
-      if (!compiled) continue;
-      const match = compiled.regex.exec(trimmed);
-      if (!match) continue;
-
-      const params: Record<string, string> = {};
-      for (let i = 0; i < compiled.paramNames.length; i++) {
-        const key = compiled.paramNames[i];
-        const value = match[i + 1];
-        if (key && value !== undefined) {
-          params[key] = safeDecodeUriComponent(value);
-        }
-      }
-      return {
-        pluginId: rule.pluginId,
-        ruleId: rule.ruleId,
-        pattern,
-        params,
-        ...(rule.icon ? { icon: rule.icon } : {}),
-      };
-    }
-  }
-
-  return null;
-}
-
-/**
- * Matches built-in high-value entity links:
- * - GitHub PR / Issue: `https://github.com/{owner}/{repo}/pull/{num}` or `/issues/{num}`
- * - Internal Verdor/Zephyr references: `verdor://session/{id}`, `verdor://artifact/{id}`,
- *   `zephyr://session/{id}`, `zephyr://artifact/{id}`
+ * `[Renderer]` 识别内置高价值实体链接。
+ *
+ * @remarks
+ * 支持识别以下两类内置目标：
+ * - 内部协议实体：`verdor://session/{id}`、`verdor://artifact/{id}`、`zephyr://session/{id}`、`zephyr://artifact/{id}`；
+ * - GitHub 仓库 PR / Issue：`https://github.com/{owner}/{repo}/pull/{num}` 或 `/issues/{num}`（拒绝携带 userinfo 或非默认端口的 URL）。
+ *
+ * @param href - 原始链接字符串
+ * @returns 识别成功的 {@link BuiltinLinkTarget}；未命中时返回 `null`
  */
 export function matchBuiltinEntityHref(href: string): BuiltinLinkTarget | null {
   const trimmed = href.trim();
   if (!trimmed) return null;
 
-  // 1. Internal verdor:// or zephyr:// session/artifact links
+  // 1. 匹配内部 verdor:// 或 zephyr:// 会话与制品协议链接
   const internalMatch = trimmed.match(/^(?:verdor|zephyr):\/\/(session|artifact)\/([^/?#]+)/i);
   if (internalMatch) {
     const entityKind = internalMatch[1].toLowerCase() as 'session' | 'artifact';
@@ -401,7 +339,7 @@ export function matchBuiltinEntityHref(href: string): BuiltinLinkTarget | null {
     };
   }
 
-  // 2. GitHub PR / Issue links
+  // 2. 匹配 GitHub PR / Issue 链接
   try {
     const parsed = new URL(trimmed);
     const protocol = parsed.protocol.toLowerCase();
@@ -441,114 +379,21 @@ export function matchBuiltinEntityHref(href: string): BuiltinLinkTarget | null {
   return null;
 }
 
-function isIpLiteralHostname(hostname: string): boolean {
-  const host = hostname.toLowerCase();
-  if (!host) return true;
-  // IPv6 bracketed or colon-containing literal
-  if (host.startsWith('[') || host.endsWith(']') || host.includes(':')) {
-    return true;
-  }
-  // Standard dotted IPv4 or partial/octal/hex numeric IPv4 (e.g. 127.0.0.1, 0x7f000001, 2130706433)
-  if (/^\d+$/.test(host) || /^0x[0-9a-f]+$/i.test(host)) {
-    return true;
-  }
-  const labels = host.split('.');
-  if (labels.length <= 4 && labels.every((part) => /^(?:\d+|0x[0-9a-f]+)$/i.test(part))) {
-    return true;
-  }
-  return false;
-}
-
 /**
- * Frontend SSRF fast pre-filter mirroring Daemon `isPreviewableWebUrl`:
- * - Only `http:` / `https:`
- * - Rejects `username` / `password` userinfo
- * - Rejects non-default ports (only empty, 80 for http, 443 for https)
- * - Rejects IPv4 / IPv6 literals
- * - Rejects `localhost`, `*.local`, `*.internal`, single-label hosts, and non-public TLDs
- */
-export function isPreviewablePublicWebUrl(rawUrl: string): boolean {
-  const trimmed = rawUrl.trim();
-  if (!trimmed || trimmed.length > LINK_CARD_LIMITS.urlMaxLen) {
-    return false;
-  }
-
-  let parsed: URL;
-  try {
-    parsed = new URL(trimmed);
-  } catch {
-    return false;
-  }
-
-  const protocol = parsed.protocol.toLowerCase();
-  if (protocol !== 'http:' && protocol !== 'https:') {
-    return false;
-  }
-
-  if (parsed.username || parsed.password) {
-    return false;
-  }
-
-  if (parsed.port !== '') {
-    const isDefaultPort =
-      (protocol === 'http:' && parsed.port === '80') ||
-      (protocol === 'https:' && parsed.port === '443');
-    if (!isDefaultPort) {
-      return false;
-    }
-  }
-
-  const hostname = parsed.hostname.toLowerCase().replace(/\.$/, '');
-  if (!hostname || hostname === 'localhost') {
-    return false;
-  }
-
-  if (isIpLiteralHostname(hostname)) {
-    return false;
-  }
-
-  for (const suffix of RESERVED_LOCAL_SUFFIXES) {
-    if (hostname.endsWith(suffix)) {
-      return false;
-    }
-  }
-
-  const labels = hostname.split('.');
-  if (labels.length < 2) {
-    return false;
-  }
-
-  const tld = labels[labels.length - 1];
-  const validTld = /^[a-z]{2,63}$/.test(tld) || /^xn--[a-z0-9-]{2,59}$/.test(tld);
-  if (!validTld) {
-    return false;
-  }
-
-  return labels.every(
-    (label) =>
-      label.length > 0 &&
-      label.length <= 63 &&
-      /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(label),
-  );
-}
-
-export function extractDisplayHost(href: string): string {
-  const trimmed = href.trim();
-  if (!trimmed) return '';
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.host) {
-      return parsed.host;
-    }
-    return parsed.protocol.replace(/:$/, '');
-  } catch {
-    return trimmed;
-  }
-}
-
-/**
- * Classifies a Markdown / thread link into the design/0015 five-way router
- * (plus the `incomplete` Streamdown zero-RPC guard).
+ * `[Renderer]` 按 `design/0015` 五路分类路由策略（叠加流式零 RPC 拦截）对链接进行精确分类。
+ *
+ * @remarks
+ * 优先级由高到低严格依次判定：
+ * 1. **流式拦截**（{@link isIncompleteStreamdownHref}）：返回 `incomplete`；
+ * 2. **本地文件**（{@link parseLocalFileHref}）：返回 `file`；
+ * 3. **插件模式规则**（{@link matchPluginLinkRules}）：纯数据匹配，返回 `plugin`；
+ * 4. **内置实体**（{@link matchBuiltinEntityHref}）：返回 `builtin`；
+ * 5. **公网网页 / 降级提示**：HTTP(S) 链接先经 {@link isPreviewablePublicWebUrl} 执行前端 SSRF 预过滤，
+ *    通过且 `webLinkPreviewEnabled !== false` 时返回 `web_og`，否则按原因分别降级为 `fallback_tooltip`。
+ *
+ * @param href - 待分类的链接地址（允许 `undefined` / `null`）
+ * @param options - 分类配置项，详见 {@link ClassifyLinkOptions}
+ * @returns 结构化路由决策对象 {@link ClassifiedLinkTarget}
  */
 export function classifyLinkTarget(
   href: string | undefined | null,
@@ -566,7 +411,7 @@ export function classifyLinkTarget(
 
   const trimmed = href!.trim();
 
-  // Route 1: Local workspace file or file:line reference
+  // 路由 1：本地工作区文件或 `file:line` 行范围引用
   const fileTarget = parseLocalFileHref(trimmed);
   if (fileTarget) {
     const normalizedFileRef =
@@ -584,7 +429,7 @@ export function classifyLinkTarget(
     };
   }
 
-  // Route 2: Declarative plugin URL pattern match (zero plugin wakeup)
+  // 路由 2：声明式插件 URL 模板匹配（零插件进程唤醒）
   const pluginMatch = matchPluginLinkRules(trimmed, options.pluginLinkRules);
   if (pluginMatch) {
     return {
@@ -596,7 +441,7 @@ export function classifyLinkTarget(
     };
   }
 
-  // Route 3: Built-in GitHub PR/Issue or internal Verdor/Zephyr Session/Artifact
+  // 路由 3：内置 GitHub PR/Issue 或应用内部 Verdor/Zephyr 会话与制品链接
   const builtinMatch = matchBuiltinEntityHref(trimmed);
   if (builtinMatch) {
     return {
@@ -608,7 +453,7 @@ export function classifyLinkTarget(
     };
   }
 
-  // Route 4: Public Web URL OG preview (when enabled & passes SSRF pre-filter)
+  // 路由 4：公网 HTTP(S) 网页 Open Graph 卡片预览（需通过 SSRF 预检且允许网页预览）
   const isHttp = /^https?:\/\//i.test(trimmed);
   if (isHttp) {
     const publicWeb = isPreviewablePublicWebUrl(trimmed);
@@ -638,7 +483,7 @@ export function classifyLinkTarget(
     };
   }
 
-  // Route 5: Fallback 500ms plain-text tooltip
+  // 路由 5：未知或不支持协议兜底降级为 500ms 纯文本提示
   return {
     kind: 'fallback_tooltip',
     href: trimmed,

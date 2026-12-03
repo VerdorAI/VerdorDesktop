@@ -10,11 +10,56 @@ import {
 } from 'react-resizable-panels';
 import { cn } from '@/lib/utils';
 
+// ==============================
+// 导出 Props 类型定义
+// ==============================
+
+/**
+ * `[Renderer]` {@link ResizablePanelGroup} 可拖拽分栏容器属性。
+ */
 export interface ResizablePanelGroupProps extends GroupProps {
-  /** Convenience alias for `orientation` matching shadcn/ui conventions. */
+  /**
+   * 兼容 shadcn/ui 历史写法的布局方向别名；当同时传入原生 `orientation` 时以 `orientation` 为准。
+   *
+   * @defaultValue 'horizontal'
+   */
   direction?: 'horizontal' | 'vertical';
 }
 
+/**
+ * `[Renderer]` {@link ResizableHandle} 分栏拖动手柄属性。
+ */
+export interface ResizableHandleProps extends SeparatorProps {
+  /**
+   * 是否在分隔条中央渲染带抓手图标（`GripVertical`）的胶囊可视化手柄。
+   *
+   * @defaultValue false
+   */
+  withHandle?: boolean;
+}
+
+// ==============================
+// 导出可调整分栏组件集合
+// ==============================
+
+/**
+ * `[Renderer]` 基于 `react-resizable-panels` 的可拖拽分栏容器。
+ *
+ * @remarks
+ * 父容器须具有明确尺寸（高度或宽度），否则内部弹性子面板可能无法正确计算百分比比例；
+ * 推荐与 {@link ResizablePanel} 和 {@link ResizableHandle} 组合装配，并支持键盘方向键调整分隔条尺寸。
+ *
+ * @defaultValue `orientation = 'horizontal'`
+ *
+ * @example
+ * ```tsx
+ * <ResizablePanelGroup direction="horizontal" className="h-full">
+ *   <ResizablePanel defaultSize="35%" minSize="20%">左侧面板</ResizablePanel>
+ *   <ResizableHandle withHandle />
+ *   <ResizablePanel defaultSize="65%">右侧主区域</ResizablePanel>
+ * </ResizablePanelGroup>
+ * ```
+ */
 const ResizablePanelGroup = ({
   className,
   direction,
@@ -29,14 +74,21 @@ const ResizablePanelGroup = ({
   />
 );
 
+/**
+ * `[Renderer]` {@link ResizablePanelGroup} 内的单个可调整大小面板单元。
+ */
 const ResizablePanel = (props: PanelProps) => (
   <Panel data-slot="resizable-panel" {...props} />
 );
 
-export interface ResizableHandleProps extends SeparatorProps {
-  withHandle?: boolean;
-}
-
+/**
+ * `[Renderer]` {@link ResizablePanelGroup} 内用于拖拽与键盘微调面板比例的分隔句柄。
+ *
+ * @remarks
+ * 内置隐藏的宽点击热区（`after:w-2`）并在交互激活态（`data-[separator="active"]`）高亮主色调。
+ *
+ * @defaultValue `withHandle = false`
+ */
 const ResizableHandle = ({ withHandle, className, ...props }: ResizableHandleProps) => (
   <Separator
     data-slot="resizable-handle"

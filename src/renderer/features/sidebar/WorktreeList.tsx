@@ -4,16 +4,41 @@ import { extractProjectName } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 
+// ==============================
+// 导出组件 Props 接口
+// ==============================
+
+/**
+ * {@link WorktreeList} 组件属性。
+ */
 export interface WorktreeListProps {
-  /** Called when the user selects a worktree item (typically opens Inspector Worktree tab). */
+  /** 用户点击某个 Worktree 条目时的回调，传入该工作树路径（常用于打开检查器 Worktree 标签）。 */
   onSelectWorktree?: (worktreePath: string) => void;
-  /** Maximum items to show inline before truncating (default 4). */
+
+  /**
+   * 列表内联展示的最大条目数，超出部分以汇总文案提示。
+   *
+   * @defaultValue 4
+   */
   maxItems?: number;
+
+  /** 可选附加根容器类名。 */
   className?: string;
 }
 
+// ==============================
+// 导出组件实现
+// ==============================
+
 /**
- * Compact sidebar worktree preview list synced with `workspace.store`.
+ * `[Renderer]` 与 `workspaceStore` 同步的紧凑型侧边栏 Git Worktree 预览列表。
+ *
+ * @remarks
+ * 当当前工作区不存在任何 Worktree 信息时返回 `null`；列表使用 `role="list"` / `role="listitem"` 语义，
+ * 并在存在未提交修改的条目前附加琥珀色状态圆点提示。
+ *
+ * @param props - 组件属性 {@link WorktreeListProps}
+ * @returns Worktree 列表容器；为空时返回 `null`
  */
 export const WorktreeList: React.FC<WorktreeListProps> = ({
   onSelectWorktree,

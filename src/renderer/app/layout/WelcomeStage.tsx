@@ -1,18 +1,12 @@
+/**
+ * `[Renderer]` 工作台居中新建会话欢迎舞台组件（对应 `/nodes/$nodeId/` 默认空态路由）。
+ */
+
 import * as React from 'react';
 import { useNavigate } from '@tanstack/react-router';
-import { ArrowUp, Check, ChevronDown, FolderOpen, Loader2 } from 'lucide-react';
+import { ArrowUp, FolderOpen, Loader2 } from 'lucide-react';
 import type { HarnessInfo__Output, HarnessKind } from '@shared/types/index';
-import { HarnessBrandIcon, ZephyrBrandIcon } from '@/components/icons';
-import { Button } from '@/components/ui/button';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { ZephyrBrandIcon } from '@/components/icons';
 import {
   PromptInput,
   PromptInputActions,
@@ -25,52 +19,40 @@ import { useConnectionStore } from '@/stores/connection.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
+import {
+  HarnessSelectorPopover,
+  ManualWorkspacePathDialog,
+  resolveHarnessDisplayName,
+  resolveTimeGreeting,
+} from './WelcomeStageParts';
 
+// ==============================
+// 导出 Props 契约与欢迎舞台组件
+// ==============================
+
+/**
+ * {@link WelcomeStage} 的组件属性接口。
+ */
 export interface WelcomeStageProps {
-  /** Optional greeting name override. */
+  /** 可选自定义问候称呼（缺省时显示「欢迎回到幽篁」）。 */
   greetingName?: string;
+  /** 可选追加至根 `<section>` 容器的自定义类名。 */
   className?: string;
 }
 
-function resolveTimeGreeting(name?: string): string {
-  const hour = new Date().getHours();
-  const prefix =
-    hour >= 5 && hour < 12
-      ? '早安'
-      : hour >= 12 && hour < 18
-        ? '午安'
-        : hour >= 18 && hour < 22
-          ? '傍晚好'
-          : '夜深了';
-  return name ? `${prefix}，${name}` : `${prefix}，欢迎回到幽篁`;
-}
-
-function resolveHarnessDisplayName(kind: HarnessKind | string, list: readonly HarnessInfo__Output[]): string {
-  const matched = list.find((h) => h.kind === kind);
-  if (matched?.displayName) return matched.displayName;
-  switch (kind) {
-    case 'HARNESS_KIND_BAMBOO':
-      return 'BambooHarness';
-    case 'HARNESS_KIND_CLAUDE_CODE':
-      return 'Claude Code';
-    case 'HARNESS_KIND_CODEX':
-      return 'Codex';
-    case 'HARNESS_KIND_PI':
-      return 'Pi';
-    case 'HARNESS_KIND_ACP':
-      return 'ACP';
-    default:
-      return 'BambooHarness';
-  }
-}
-
 /**
- * Centered new-conversation welcome empty state (`ZephyrRouteViews.SessionEmptyView`).
- * Strictly aligned with `0006-desktop-workbench-v1.html` L724-760:
- * - ZephyrBrandIcon + warm serif greeting + philosophy subtitle
- * - Centered rounded PromptInput with project workspace pill, Harness selector & submit button
- * - Real `createSession` + `submitTurn` navigation to `/nodes/$nodeId/sessions/$sessionId`
- * - 3 quick-start guidance capsules
+ * `[Renderer]` 居中新对话欢迎空态视图（作为路由槽位 `ZephyrRouteViews.SessionEmptyView` 挂载）。
+ *
+ * @remarks
+ * - **核心布局**：在主画布垂直居中展示品牌标识、基于时段生成的衬线体问候语、圆角
+ *   `PromptInput`（内部使用受控 `value`/`onValueChange` 绑定组件本地草稿状态），以及 3 个快捷引导胶囊；
+ * - **工作区与跨运行时降级**：当处于 Electron 运行时（`canSelectLocalDir === true`）点击工作区胶囊
+ *   或提交时无绑定目录，优先调用原生系统目录选择器；在纯 Web 运行时或原生选择器抛出异常时，
+ *   自动打开 {@link ManualWorkspacePathDialog} 降级为手动输入节点绝对路径；
+ * - **发起会话流程**：提交后串行调用 `createSession` 与 `sendCommand({ submitTurn })`，
+ *   成功后立即导航跳转至 `/nodes/$nodeId/sessions/$sessionId`；
+ * - **祖先约束**：必须在 TanStack Router 与 `TooltipProvider`（内部胶囊/弹窗）子树内渲染，
+ *   并依赖父容器提供明确可用高度以实现居中排版。
  */
 export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, className }) => {
   const navigate = useNavigate();
@@ -130,7 +112,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
         }
         return;
       } catch {
-        // Fallback to manual path dialog
+        // 原生目录弹窗不可用时安全降级为手动路径输入弹窗。
       }
     }
     setManualPath(effectiveWorkspaceRoot);
@@ -161,7 +143,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
             setWorkspaceRoot(picked);
           }
         } catch {
-          // fall through to manual prompt
+          // 降级进入下方的手动工作区路径引导。
         }
       }
       if (!workspace) {
@@ -253,7 +235,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
           隐于数字幽篁之中，以静谧之心破解代码繁局
         </p>
 
-        {/* Centered rounded PromptInput */}
+        {/* 居中圆角对话发起输入框 */}
         <PromptInput
           value={prompt}
           onValueChange={setPrompt}
@@ -286,66 +268,14 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
             </div>
 
             <div className="flex shrink-0 items-center gap-2">
-              <Popover open={harnessMenuOpen} onOpenChange={setHarnessMenuOpen}>
-                <PopoverTrigger asChild>
-                  <button
-                    type="button"
-                    className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[12.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-                    title="选择执行引擎 Harness"
-                  >
-                    <HarnessBrandIcon kind={String(selectedHarness)} size={15} />
-                    <span className="max-w-[140px] truncate">{activeHarnessName}</span>
-                    <ChevronDown className="size-3.5 opacity-70" strokeWidth={1.75} />
-                  </button>
-                </PopoverTrigger>
-                <PopoverContent align="end" className="w-64 p-1.5">
-                  <div className="px-2.5 py-1 text-[11.5px] font-medium text-muted-foreground">
-                    选择执行引擎 Harness
-                  </div>
-                  <div className="space-y-0.5">
-                    {selectableHarnesses.map((item) => {
-                      const isSelected = item.kind === selectedHarness;
-                      return (
-                        <button
-                          key={item.id || item.kind}
-                          type="button"
-                          disabled={!item.available}
-                          title={
-                            item.available
-                              ? item.displayName
-                              : item.unavailableReason || '当前节点不可用'
-                          }
-                          onClick={() => {
-                            setSelectedHarness(item.kind as HarnessKind);
-                            setHarnessMenuOpen(false);
-                          }}
-                          className={cn(
-                            'flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] tx-fast cursor-pointer disabled:pointer-events-none disabled:opacity-45',
-                            isSelected ? 'bg-accent text-foreground' : 'hover:bg-accent/70',
-                          )}
-                        >
-                          <span className="flex min-w-0 items-center gap-2">
-                            <HarnessBrandIcon kind={item.kind} size={16} className="shrink-0" />
-                            <span className="min-w-0">
-                              <span className="block truncate font-medium text-foreground">
-                                {item.displayName || item.id}
-                              </span>
-                              {!item.available ? (
-                                <span className="block truncate text-[11px] text-muted-foreground">
-                                  {item.unavailableReason || '未就绪'}
-                                </span>
-                              ) : null}
-                            </span>
-                          </span>
-                          {isSelected ? (
-                            <Check className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
-                          ) : null}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </PopoverContent>
-              </Popover>
+              <HarnessSelectorPopover
+                open={harnessMenuOpen}
+                onOpenChange={setHarnessMenuOpen}
+                selectedHarness={selectedHarness}
+                onSelectHarness={setSelectedHarness}
+                selectableHarnesses={selectableHarnesses}
+                activeHarnessName={activeHarnessName}
+              />
 
               <button
                 type="button"
@@ -371,7 +301,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
           </div>
         ) : null}
 
-        {/* 3 quick-start guidance capsules */}
+        {/* 三枚快速起步引导胶囊 */}
         <div className="mt-4 flex flex-wrap justify-center gap-2">
           <button
             type="button"
@@ -413,35 +343,13 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
         </div>
       </div>
 
-      {/* Manual workspace path dialog (Web runtime or fallback) */}
-      <Dialog open={pathDialogOpen} onOpenChange={setPathDialogOpen}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>指定项目工作区目录</DialogTitle>
-            <DialogDescription>
-              输入目标节点上仓库的绝对路径，用于绑定本次新对话的上下文。
-            </DialogDescription>
-          </DialogHeader>
-          <form onSubmit={handleConfirmManualPath} className="space-y-4">
-            <input
-              type="text"
-              value={manualPath}
-              onChange={(e) => setManualPath(e.target.value)}
-              placeholder="/Users/name/Projects/ZephyrDesktop"
-              autoFocus
-              className="flex h-9 w-full rounded-lg border border-input bg-background px-3 font-mono text-[12.5px] text-foreground placeholder:text-muted-foreground/70 focus-visible:outline-none"
-            />
-            <DialogFooter>
-              <Button variant="outline" size="sm" onClick={() => setPathDialogOpen(false)}>
-                取消
-              </Button>
-              <Button type="submit" size="sm" disabled={!manualPath.trim()}>
-                确认目录
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+      <ManualWorkspacePathDialog
+        open={pathDialogOpen}
+        onOpenChange={setPathDialogOpen}
+        manualPath={manualPath}
+        onManualPathChange={setManualPath}
+        onSubmit={handleConfirmManualPath}
+      />
     </section>
   );
 };

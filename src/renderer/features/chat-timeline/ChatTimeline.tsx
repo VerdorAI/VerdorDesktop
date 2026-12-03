@@ -8,23 +8,42 @@ import { useSessionStore } from '@/stores/session.store';
 import { ActiveTurnTail } from './ActiveTurnTail';
 import { MessageTurn } from './MessageTurn';
 
-export const VIRTUALIZATION_ITEM_THRESHOLD = 40;
-const BOTTOM_THRESHOLD_PX = 48;
+// ==============================
+// 导出常量、属性契约与主时间轴画布
+// ==============================
 
+/** 自动切换为虚拟滚动渲染的轮次或条目总数阈值（超过该阈值即启用 `VirtualList`）。 */
+export const VIRTUALIZATION_ITEM_THRESHOLD = 40;
+
+/**
+ * {@link ChatTimeline} 组件的输入属性。
+ */
 export interface ChatTimelineProps {
+  /** 点击任意文件变更计数时触发的自定义回调；未传入时使用默认 Diff 检查器跳转行为。 */
   onOpenDiff?: (filePath?: string) => void;
+  /** 点击轮次底部「检查点」按钮时触发的自定义回调。 */
   onOpenCheckpoints?: () => void;
+  /** 附加到最外层滚动容器的自定义样式类名。 */
   className?: string;
 }
 
 /**
- * Main conversation scroll canvas (`max-w-[740px] mx-auto`):
- * - Subscribes ONLY to frozen `committedTurns` (never to `activeTurn`), keeping history at
- *   0 re-renders during live token streaming.
- * - Automatically switches to `@/components/common/VirtualList` when turns or total items > 40.
- * - Enforces GPU entrance rules: at most first-screen `<= 10` visible items animate once on
- *   initial open; snapshot history & virtualized scroll reuse strictly pass `isHydrated={true}`.
- * - Displays non-blocking `streamGapNotice` bar & restrained "scroll to bottom" floating button.
+ * `[Renderer]` 主对话滚动时间轴画布（内容区最大宽度 `740px` 居中）。
+ *
+ * @remarks
+ * 架构与性能优化契约：
+ * - **流式增量订阅隔离**：仅订阅 `useSessionStore` 中的冻结历史轮次 `committedTurns`，
+ *   绝不直接订阅高频变化的 `activeTurn`；活跃流式尾部全权交由 {@link ActiveTurnTail}
+ *   挂载并保持零历史重渲染；
+ * - **按需虚拟列表**：当已提交轮次数量或累计时间轴条目数超过 {@link VIRTUALIZATION_ITEM_THRESHOLD}
+ *   时自动切换至 {@link VirtualList}，且虚拟复用行与快照恢复历史均严格传入 `isHydrated={true}`；
+ * - **动画去重与首次限流**：按 `activeSessionId` 维护会话级 `animatedStepIdsRef`，仅允许非虚拟化
+ *   首次打开的末轮（且无 `streamGapNotice` 断流补偿刷新时）触发至多 10 项的渐进模糊入场；
+ * - **自动吸底与悬浮按钮**：监听滚动位置与 `BOTTOM_THRESHOLD_PX` 判定吸底状态，出现新轮次或
+ *   流式尾部增长时通过 `requestAnimationFrame` 自动追随底部，不阻塞用户手动向上回溯历史。
+ *
+ * @param props - 组件属性，参见 {@link ChatTimelineProps}
+ * @returns 对话时间轴画布节点
  */
 export function ChatTimeline({
   onOpenDiff,
@@ -39,7 +58,7 @@ export function ChatTimeline({
   const lastError = useSessionStore((s) => s.view.lastError);
   const capabilities = useSessionStore((s) => s.view.capabilities);
 
-  // Per-session Set tracking animated ActivityTimeline node IDs to forbid replay on virtual remount.
+  // 会话级已动画步骤 ID 集合：切换会话时重置，确保虚拟列表卸载重挂载期间不重播入场动画。
   const sessionKeyRef = React.useRef<string | null>(activeSessionId);
   const animatedStepIdsRef = React.useRef<Set<string>>(new Set());
   if (sessionKeyRef.current !== activeSessionId) {
@@ -64,11 +83,10 @@ export function ChatTimeline({
     committedTurns.length > VIRTUALIZATION_ITEM_THRESHOLD ||
     totalCommittedItemCount > VIRTUALIZATION_ITEM_THRESHOLD;
 
-  // On initial non-virtual session open, allow at most the final turn to animate its visible
-  // first-screen steps (ActivityTimeline caps <= 10 items, 55ms stagger); older turns stay hydrated.
+  // 非虚拟化初次打开会话时，仅放行最后一个已提交轮次播放首屏渐进模糊入场；断流快照刷新时禁止重播。
   const firstScreenAnimatedTurnId = React.useMemo(() => {
     if (useVirtual || committedTurns.length === 0) return null;
-    if (streamGapNotice) return null; // Snapshot refresh after stream_gap must not replay blur.
+    if (streamGapNotice) return null;
     return committedTurns[committedTurns.length - 1]?.turnId ?? null;
   }, [useVirtual, committedTurns, streamGapNotice]);
 
@@ -90,7 +108,7 @@ export function ChatTimeline({
     [useVirtual],
   );
 
-  // Reset scroll to bottom when switching sessions or finishing initial snapshot load.
+  // 切换会话或完成初始快照同步后重置滚动位置至底部，卸载或重新调度时取消未执行动画帧。
   React.useEffect(() => {
     if (!activeSessionId || loadingSnapshot) return;
     const raf = window.requestAnimationFrame(() => {
@@ -99,7 +117,7 @@ export function ChatTimeline({
     return () => window.cancelAnimationFrame(raf);
   }, [activeSessionId, loadingSnapshot, scrollToBottom]);
 
-  // Follow newly committed turns if pinned near bottom.
+  // 当视图仍停留在底部阈值内时，跟随新提交轮次自动下滚。
   React.useEffect(() => {
     if (!atBottomRef.current) return;
     const raf = window.requestAnimationFrame(() => {
@@ -108,7 +126,7 @@ export function ChatTimeline({
     return () => window.cancelAnimationFrame(raf);
   }, [committedTurns.length, scrollToBottom]);
 
-  // Stable callback passed to ActiveTurnTail so streaming deltas follow bottom without re-rendering ChatTimeline.
+  // 传递引用稳定的尾流通知回调：流式输出增长时仅驱动滚动定位而不触发 ChatTimeline 重渲染。
   const handleTailUpdate = React.useCallback(() => {
     if (!atBottomRef.current) return;
     window.requestAnimationFrame(() => {
@@ -269,7 +287,7 @@ export function ChatTimeline({
         </div>
       )}
 
-      {/* Restrained scroll-to-bottom button (strictly opacity + transform, compositor-only) */}
+      {/* 仅使用透明度与位移的合成层吸底按钮，避免触发重排或绘制闪烁。 */}
       <div
         className={cn(
           'pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center',
@@ -296,7 +314,13 @@ export function ChatTimeline({
   );
 }
 
-/** Shown only when a session has neither committed turns nor a live activeTurn yet. */
+// ==============================
+// 私有阈值常量与空状态占位符
+// ==============================
+
+const BOTTOM_THRESHOLD_PX = 48; // 认定滚动条已处于底部的像素容差阈值
+
+// 当会话既无已提交轮次又无进行中轮次与待审批请求时展示的居中空状态提示。
 const EmptySessionPlaceholder = React.memo(function EmptySessionPlaceholder() {
   const hasActiveTurn = useSessionStore((s) => Boolean(s.activeTurn));
   const hasPendingApprovals = useSessionStore((s) => s.view.pendingApprovals.length > 0);

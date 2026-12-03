@@ -1,282 +1,70 @@
 import * as React from 'react';
-import { AlertCircle, Check, ShieldAlert, X } from 'lucide-react';
 import type { ApprovalDecisionKind, PendingApproval__Output } from '@shared/types/index';
-import { AsyncActionButton } from '@/components/common/AsyncActionButton';
-import { ShortcutBadge } from '@/components/common/ShortcutBadge';
 import type { ApprovalResolvedBannerItem } from '@/entities/timeline/index';
 import { cn } from '@/lib/utils';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
-import { ApprovalResolvedBanner } from './ApprovalResolvedBanner';
+import { ApprovalItem, type ConvergingApprovalState } from './ApprovalItem';
 
+// ==============================
+// 导出属性契约与兼容重导出
+// ==============================
+
+export { extractApprovalPreview, type ApprovalPreview } from './approvalPreview';
+
+/**
+ * {@link ApprovalDock} 组件的输入属性。
+ */
 export interface ApprovalDockProps {
-  /** Approvals to display. Defaults to active session's pendingApprovals from store. */
+  /**
+   * 显式传入的待审批请求列表（受控覆盖）。
+   * 未传入时默认订阅 `useSessionStore` 中当前活跃会话的 `view.pendingApprovals`。
+   */
   approvals?: readonly PendingApproval__Output[];
   /**
-   * 'timeline': renders directly as terminal ActivityTimeline nodes (design/0006 §3.5).
-   * 'dock': renders as a clean fallback dock above ComposerBar when outside a turn.
+   * 展示形态模式：
+   * - `'timeline'`：直接作为 `ActivityTimeline` 尾部的内联节点渲染（带左侧 1px 竖线）；
+   * - `'dock'`：当审批归属于 Turn 之外时，作为输入栏上方的独立停靠面板渲染。
+   *
+   * @defaultValue 'timeline'
    */
   variant?: 'timeline' | 'dock';
-  /** Enable keyboard shortcuts (Mod+Enter allow, Escape deny) for the topmost pending approval. */
+  /**
+   * 是否为当前列表首条未决审批启用全局键盘快捷键（`Mod+Enter` 允许、`Escape` 拒绝）。
+   * 当焦点位于 `<textarea>`、`<input>` 或 `contentEditable` 元素内时自动让位输入而不拦截。
+   *
+   * @defaultValue true
+   */
   enableShortcuts?: boolean;
-  /** Optional override resolver; defaults to `useSessionStore.getState().resolveApproval`. */
+  /**
+   * 自定义审批提交处理函数。
+   * 未提供时默认调用 `useSessionStore.getState().resolveApproval` 向 Daemon 提交仲裁。
+   */
   onResolve?: (
     approvalId: string,
     decision: ApprovalDecisionKind,
     options?: { reason?: string },
   ) => Promise<unknown>;
+  /** 附加到最外层容器的自定义样式类名。 */
   className?: string;
 }
 
-interface ConvergingApprovalState {
-  readonly approval: PendingApproval__Output;
-  readonly decision: ApprovalDecisionKind | string;
-  readonly resolvedByClientId: string;
-  readonly reason?: string;
-  readonly phase: 'collapsing' | 'converged';
-}
-
-export function extractApprovalPreview(approval: PendingApproval__Output): {
-  commandOrTarget: string;
-  prettyInput: string | null;
-} {
-  const raw = (approval.inputJson || '').trim();
-  if (!raw) {
-    return { commandOrTarget: approval.toolName || '敏感操作', prettyInput: null };
-  }
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      const rec = parsed as Record<string, unknown>;
-      const direct =
-        (typeof rec.command === 'string' && rec.command) ||
-        (typeof rec.cmd === 'string' && rec.cmd) ||
-        (typeof rec.CommandLine === 'string' && rec.CommandLine) ||
-        (typeof rec.file_path === 'string' && rec.file_path) ||
-        (typeof rec.filePath === 'string' && rec.filePath) ||
-        (typeof rec.path === 'string' && rec.path) ||
-        (typeof rec.url === 'string' && rec.url) ||
-        '';
-      const pretty = JSON.stringify(rec, null, 2);
-      return {
-        commandOrTarget: direct.trim() || approval.toolName || '敏感操作',
-        prettyInput: pretty.length <= 600 ? pretty : `${pretty.slice(0, 600)}\n…`,
-      };
-    }
-  } catch {
-    // Non-JSON payload; show concise raw text.
-  }
-  const singleLine = raw.replace(/\s+/g, ' ');
-  return {
-    commandOrTarget:
-      singleLine.length > 96 ? `${singleLine.slice(0, 96)}…` : singleLine,
-    prettyInput: raw.length > 96 ? raw.slice(0, 600) : null,
-  };
-}
-
-interface SingleApprovalItemProps {
-  approval: PendingApproval__Output;
-  variant: 'timeline' | 'dock';
-  showConnector: boolean;
-  isPrimaryShortcutTarget: boolean;
-  converging?: ConvergingApprovalState;
-  onDecide: (approval: PendingApproval__Output, decision: ApprovalDecisionKind) => Promise<void>;
-}
-
-function SingleApprovalItem({
-  approval,
-  variant,
-  showConnector,
-  isPrimaryShortcutTarget,
-  converging,
-  onDecide,
-}: SingleApprovalItemProps) {
-  const [showRawInput, setShowRawInput] = React.useState(false);
-  const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
-  const [submittingDecision, setSubmittingDecision] = React.useState<ApprovalDecisionKind | null>(
-    null,
-  );
-  const preview = React.useMemo(() => extractApprovalPreview(approval), [approval]);
-
-  const handleAction = React.useCallback(
-    async (decision: ApprovalDecisionKind) => {
-      if (submittingDecision) return;
-      setErrorMsg(null);
-      setSubmittingDecision(decision);
-      try {
-        await onDecide(approval, decision);
-      } catch (err) {
-        setErrorMsg(err instanceof Error ? err.message : String(err));
-        setSubmittingDecision(null);
-      }
-    },
-    [approval, onDecide, submittingDecision],
-  );
-
-  // If already converged past the 150ms panel fade-out, render the single-line converged node.
-  if (converging?.phase === 'converged') {
-    const resolvedItem: ApprovalResolvedBannerItem = {
-      id: `converged-${approval.approvalId}`,
-      kind: 'approval_resolved',
-      turnId: approval.turnId,
-      approvalId: approval.approvalId,
-      toolCallId: approval.toolCallId,
-      decision: converging.decision,
-      resolvedByClientId: converging.resolvedByClientId,
-      reason: converging.reason,
-      timestampUnixMs: Date.now(),
-    };
-    return (
-      <ApprovalResolvedBanner
-        item={resolvedItem}
-        targetLabel={preview.commandOrTarget}
-        variant={variant === 'timeline' ? 'timeline' : 'banner'}
-        showConnector={showConnector}
-      />
-    );
-  }
-
-  const isCollapsing = converging?.phase === 'collapsing';
-
-  const actionPanel = (
-    <div
-      data-slot="approval-panel"
-      className={cn(
-        'mt-2.5 rounded-xl border border-border bg-card p-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.03)]',
-        'transition-[opacity,transform] duration-150 ease-[cubic-bezier(0.2,0,0,1)]',
-        isCollapsing ? 'pointer-events-none scale-[0.985] opacity-0' : 'scale-100 opacity-100',
-      )}
-    >
-      <div className="flex items-start justify-between gap-2">
-        <p className="text-[13px] leading-relaxed text-muted-foreground">
-          {approval.reason || `允许工具 ${approval.toolName} 执行此操作？（跨端 First-Decision-Wins 仲裁）`}
-        </p>
-        {preview.prettyInput ? (
-          <button
-            type="button"
-            onClick={() => setShowRawInput((prev) => !prev)}
-            className="shrink-0 rounded-md px-1.5 py-0.5 text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-          >
-            {showRawInput ? '收起参数' : '查看参数'}
-          </button>
-        ) : null}
-      </div>
-
-      {showRawInput && preview.prettyInput ? (
-        <pre className="mt-2 max-h-40 overflow-auto rounded-lg bg-muted/60 px-3 py-2 font-mono text-[11.5px] leading-[1.55] text-foreground">
-          {preview.prettyInput}
-        </pre>
-      ) : null}
-
-      {errorMsg ? (
-        <p className="mt-2 text-[12px] text-destructive" role="alert">
-          {errorMsg}
-        </p>
-      ) : null}
-
-      <div className="mt-3 flex flex-wrap items-center gap-2">
-        <AsyncActionButton
-          size="sm"
-          variant="default"
-          loading={submittingDecision === 'APPROVAL_DECISION_KIND_ALLOW'}
-          disabled={Boolean(submittingDecision) || isCollapsing}
-          onClick={() => handleAction('APPROVAL_DECISION_KIND_ALLOW')}
-          className="h-8 px-3.5 text-[13px]"
-        >
-          <Check className="size-3.5" strokeWidth={1.75} />
-          <span>允许执行</span>
-          {isPrimaryShortcutTarget ? (
-            <ShortcutBadge
-              keys="Mod+Enter"
-              className="ml-0.5 opacity-80 [&>kbd]:border-primary-foreground/25 [&>kbd]:bg-primary-foreground/15 [&>kbd]:text-primary-foreground"
-            />
-          ) : null}
-        </AsyncActionButton>
-
-        <AsyncActionButton
-          size="sm"
-          variant="outline"
-          loading={submittingDecision === 'APPROVAL_DECISION_KIND_DENY'}
-          disabled={Boolean(submittingDecision) || isCollapsing}
-          onClick={() => handleAction('APPROVAL_DECISION_KIND_DENY')}
-          className="h-8 px-3.5 text-[13px]"
-        >
-          <X className="size-3.5" strokeWidth={1.75} />
-          <span>拒绝</span>
-          {isPrimaryShortcutTarget ? <ShortcutBadge keys="Esc" className="ml-0.5" /> : null}
-        </AsyncActionButton>
-
-        <AsyncActionButton
-          size="sm"
-          variant="ghost"
-          loading={submittingDecision === 'APPROVAL_DECISION_KIND_ALLOW_ALWAYS'}
-          disabled={Boolean(submittingDecision) || isCollapsing}
-          onClick={() => handleAction('APPROVAL_DECISION_KIND_ALLOW_ALWAYS')}
-          className="ml-auto h-8 px-2.5 text-[12.5px] text-muted-foreground"
-        >
-          本会话始终允许
-        </AsyncActionButton>
-      </div>
-    </div>
-  );
-
-  if (variant === 'dock') {
-    return (
-      <div
-        data-slot="approval-dock-item"
-        data-approval-id={approval.approvalId}
-        className="w-full"
-      >
-        <div className="flex items-center gap-2 text-[13.5px]">
-          <span className="flex size-5 shrink-0 items-center justify-center text-amber" aria-hidden="true">
-            <ShieldAlert className="size-3.5" strokeWidth={1.75} />
-          </span>
-          <span className="shrink-0 font-medium text-foreground">等待审批</span>
-          <span className="min-w-0 truncate font-mono text-[12.5px] text-muted-foreground">
-            {preview.commandOrTarget}
-          </span>
-        </div>
-        {actionPanel}
-      </div>
-    );
-  }
-
-  return (
-    <div
-      role="listitem"
-      data-slot="approval-timeline-node"
-      data-approval-id={approval.approvalId}
-      className="flex gap-3"
-    >
-      <div className="flex w-5 shrink-0 flex-col items-center">
-        <div
-          className="mt-[3px] flex size-5 items-center justify-center text-amber"
-          aria-hidden="true"
-        >
-          <AlertCircle className="size-3.5" strokeWidth={1.75} />
-        </div>
-        {showConnector ? <div className="my-1 w-px flex-1 bg-border" /> : null}
-      </div>
-      <div className={cn('min-w-0 flex-1', showConnector ? 'pb-3.5' : 'pb-0.5')}>
-        <div className="flex items-center gap-2 text-[13.5px]">
-          <span className="shrink-0 font-medium text-foreground">等待审批</span>
-          <span className="min-w-0 truncate font-mono text-[12.5px] text-muted-foreground">
-            {preview.commandOrTarget}
-          </span>
-        </div>
-        {actionPanel}
-      </div>
-    </div>
-  );
-}
+// ==============================
+// 导出审批容器组件
+// ==============================
 
 /**
- * ApprovalDock renders pending permission requests either inline as terminal
- * ActivityTimeline nodes (`variant="timeline"`) or as a fallback dock above the
- * Composer (`variant="dock"`).
+ * `[Renderer]` 渲染待审批权限请求列表并协调本端/远端 First-Decision-Wins 原位收敛动效。
  *
- * When decided locally or remotely (First-Decision-Wins), the action panel collapses
- * within 150ms and converges in-place into a single-line resolved node.
+ * @remarks
+ * 本组件支持两种渲染定位：在时间轴尾部内联展示（`variant="timeline"`，外层通常位于 `role="list"`
+ * 容器内部）或悬浮于输入区上方（`variant="dock"`）。当本地提交裁决或检测到远端客户端抢先仲裁
+ * （条目从 `pendingApprovals` 移除且时间轴出现对应 `approval_resolved` 项）时，动作面板会在
+ * 150ms 内淡出缩收，并就地收敛为单行 `ApprovalResolvedBanner`；当动画模式为 `'off'` 或
+ * 窗口不可见时立即跳过过渡。组件内部维护的所有收敛定时器均会在卸载时统一清理。
+ *
+ * @param props - 组件属性，参见 {@link ApprovalDockProps}
+ * @returns 渲染后的审批列表节点；当无待审批及收敛中条目时返回 `null`
  */
 export function ApprovalDock({
   approvals: propApprovals,
@@ -293,7 +81,7 @@ export function ApprovalDock({
 
   const activeApprovals = propApprovals ?? storeApprovals;
 
-  // Track approvals currently undergoing the 150ms in-place convergence animation.
+  // 跟踪正处于 150ms 原位收敛动画周期内的审批项映射。
   const [convergingMap, setConvergingMap] = React.useState<
     Record<string, ConvergingApprovalState>
   >({});
@@ -344,8 +132,7 @@ export function ApprovalDock({
         timersRef.current.push(t1);
       }
 
-      // If Timeline reducer already appended an authoritative ApprovalResolvedBannerItem,
-      // prune our transient local convergence shell shortly after to avoid duplicate rows.
+      // 延迟移除本地瞬态收敛外壳，等待时间轴 reducer 写入权威 ApprovalResolvedBannerItem 后平滑交接。
       const t2 = window.setTimeout(() => {
         setConvergingMap((prev) => {
           if (!prev[approval.approvalId]) return prev;
@@ -359,7 +146,7 @@ export function ApprovalDock({
     [resolvedMotionMode, isWindowVisible],
   );
 
-  // Detect remote First-Decision-Wins disappearance from pendingApprovals.
+  // 监听跨端 First-Decision-Wins 仲裁导致条目从 pendingApprovals 消失的场景。
   React.useEffect(() => {
     const prevList = prevApprovalsRef.current;
     prevApprovalsRef.current = activeApprovals;
@@ -399,7 +186,7 @@ export function ApprovalDock({
     [onResolve, scheduleConvergence, storeResolveApproval],
   );
 
-  // Keyboard shortcuts for the primary pending approval when focus is not inside a text input.
+  // 为首条待审批请求注册全局键盘快捷键；焦点位于可编辑控件内时不劫持输入按键。
   React.useEffect(() => {
     if (!enableShortcuts || activeApprovals.length === 0) return;
     const primary = activeApprovals[0];
@@ -427,7 +214,7 @@ export function ApprovalDock({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [activeApprovals, convergingMap, enableShortcuts, handleDecide]);
 
-  // Merge active pending approvals + transient converging approvals without duplicates.
+  // 合并当前活跃待审批项与处于过渡期的瞬态收敛项，避免交接期重复渲染。
   const combinedList = React.useMemo(() => {
     const entries: Array<{
       approval: PendingApproval__Output;
@@ -445,8 +232,7 @@ export function ApprovalDock({
 
     for (const [approvalId, conv] of Object.entries(convergingMap)) {
       if (seen.has(approvalId)) continue;
-      // If reducer already inserted the resolved item into the turn timeline and we're in timeline variant,
-      // only keep the transient converging node while still collapsing (<= 150ms) so it never duplicates.
+      // 在时间轴模式中若权威已裁决项已经进入 Turn 时间轴且局部动画已转入 converged，则隐藏瞬态外壳以防重行。
       const alreadyInTimeline = storeItems.some(
         (item) => item.kind === 'approval_resolved' && item.approvalId === approvalId,
       );
@@ -468,7 +254,7 @@ export function ApprovalDock({
         className={cn('mx-auto w-full max-w-[740px] space-y-2.5 px-6 pb-2', className)}
       >
         {combinedList.map((entry, idx) => (
-          <SingleApprovalItem
+          <ApprovalItem
             key={entry.approval.approvalId}
             approval={entry.approval}
             variant="dock"
@@ -485,7 +271,7 @@ export function ApprovalDock({
   return (
     <div data-slot="approval-timeline-group" className={cn('flex flex-col', className)}>
       {combinedList.map((entry, idx) => (
-        <SingleApprovalItem
+        <ApprovalItem
           key={entry.approval.approvalId}
           approval={entry.approval}
           variant="timeline"

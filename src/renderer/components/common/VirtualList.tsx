@@ -2,38 +2,143 @@ import * as React from 'react';
 import { useVirtualizer, type ScrollToOptions } from '@tanstack/react-virtual';
 import { cn } from '@/lib/utils';
 
+// ==============================
+// 导出命令式句柄与 Props 类型定义
+// ==============================
+
+/**
+ * `[Renderer]` {@link VirtualList} 通过 `listRef` 暴露的命令式滚动控制句柄。
+ */
 export interface VirtualListHandle {
+  /**
+   * 滚动列表容器至最底部并同步刷新吸底状态。
+   *
+   * @param behavior - 浏览器滚动行为（默认 `'auto'`）
+   */
   scrollToBottom: (behavior?: ScrollBehavior) => void;
+
+  /**
+   * 滚动定位至指定数据行索引（自动钳制在合法索引范围内，列表为空时安全忽略）。
+   *
+   * @param index - 目标数据项索引
+   * @param options - 透传给 `@tanstack/react-virtual` 的对齐与平滑参数
+   */
   scrollToIndex: (index: number, options?: ScrollToOptions) => void;
+
+  /** 获取底层滚动容器 `<div>` 元素；尚未挂载时返回 `null`。 */
   getScrollElement: () => HTMLDivElement | null;
+
+  /** 即时探测当前滚动位置是否仍处于 `bottomThresholdPx` 吸底阈值之内。 */
   isAtBottom: () => boolean;
 }
 
+/**
+ * `[Renderer]` {@link VirtualList} 通用虚拟滚动列表组件属性。
+ *
+ * @typeParam T - 列表数据源单条元素类型
+ */
 export interface VirtualListProps<T> {
+  /** 要虚拟化渲染的只读数据列表。 */
   items: readonly T[];
+
+  /** 渲染单条数据项内容的函数。 */
   renderItem: (item: T, index: number) => React.ReactNode;
+
+  /** 可选提取每条数据稳定唯一键的函数；提供时可显着提升动态高度测量缓存稳定性。 */
   getItemKey?: (item: T, index: number) => string | number;
+
+  /**
+   * 行高预估函数（像素），用于首屏及尚未测量项的虚拟视口占位计算。
+   *
+   * @defaultValue `() => 72`
+   */
   estimateSize?: (index: number) => number;
+
+  /**
+   * 视口上下额外预渲染的缓冲行数，用于减轻快速滚动白屏闪烁。
+   *
+   * @defaultValue 8
+   */
   overscan?: number;
-  /** Measure actual DOM heights dynamically for variable-height rows (default true). */
+
+  /**
+   * 是否启用 `ResizeObserver` 动态测量可变行高项的实际 DOM 高度。
+   *
+   * @defaultValue true
+   */
   measureDynamic?: boolean;
-  /** Distance from scroll bottom in pixels still considered "at bottom" (default 48). */
+
+  /**
+   * 距离滚动容器底部小于等于该像素值时判定为“处于底部（吸底）”。
+   *
+   * @defaultValue 48
+   */
   bottomThresholdPx?: number;
-  /** Called whenever whether the scroll viewport is pinned near bottom changes. */
+
+  /** 当“是否处于底部”状态翻转时触发（内置边缘去重，仅状态实际变化时回调）。 */
   onAtBottomChange?: (atBottom: boolean) => void;
-  /** Optional content rendered before the virtualized items inside the same scroll container. */
+
+  /** 可选渲染于同一滚动容器顶部、虚拟列表之前的前置节点。 */
   header?: React.ReactNode;
-  /** Optional content rendered after the virtualized items (e.g. active streaming tail). */
+
+  /** 可选渲染于虚拟列表之后的尾随节点（例如实时流式输出的当前轮次尾部）。 */
   footer?: React.ReactNode;
-  /** Imperative scroll handle ref. */
+
+  /** 接收 {@link VirtualListHandle} 命令式滚动方法的 Ref 对象或回调。 */
   listRef?: React.Ref<VirtualListHandle>;
+
+  /** 覆盖外层滚动容器 `<div>` 的样式类名（容器须具备显式高度约束如 `h-full` 或 `flex-1`）。 */
   className?: string;
+
+  /** 覆盖内部全宽包装层的样式类名。 */
   innerClassName?: string;
+
+  /** 覆盖每个绝对定位虚拟行包装层的样式类名。 */
   itemClassName?: string;
+
+  /**
+   * 虚拟列表核心容器的 ARIA 角色属性。
+   *
+   * @defaultValue 'list'
+   */
   role?: React.AriaRole;
+
+  /** 为虚拟列表区域提供的屏幕阅读器可读名称。 */
   'aria-label'?: string;
 }
 
+// ==============================
+// 导出通用虚拟滚动列表组件
+// ==============================
+
+/**
+ * `[Renderer]` 基于 `@tanstack/react-virtual` 的可变行高虚拟滚动列表容器。
+ *
+ * @remarks
+ * - **布局前提**：外层容器应用 `contain-panel overflow-y-auto`，调用方必须通过父级 flex/grid
+ *   或显式高度限定容器可视高度，否则所有行都会进入视口导致失去虚拟化收益；
+ * - **动态高度与稳定键**：开启 `measureDynamic`（默认 `true`）时会自动绑定 `virtualizer.measureElement`，
+ *   建议始终传入确定性的 `getItemKey` 避免列表前置插入或状态更新时错位；
+ * - **吸底跟踪**：内置 `atBottomRef` 仅在跨越 `bottomThresholdPx` 边界时调用 `onAtBottomChange`，
+ *   并在调用 `scrollToBottom` 时主动置位吸底状态。
+ *
+ * @typeParam T - 列表数据源单条元素类型
+ * @defaultValue `estimateSize = () => 72`、`overscan = 8`、`measureDynamic = true`、`bottomThresholdPx = 48`、`role = 'list'`
+ *
+ * @example
+ * ```tsx
+ * const listRef = React.useRef<VirtualListHandle>(null);
+ *
+ * <VirtualList
+ *   listRef={listRef}
+ *   className="flex-1 min-h-0"
+ *   items={turns}
+ *   getItemKey={(turn) => turn.turnId}
+ *   renderItem={(turn) => <TurnCard turn={turn} />}
+ *   footer={activeTurn ? <StreamingTurnCard turn={activeTurn} /> : null}
+ * />
+ * ```
+ */
 export function VirtualList<T>({
   items,
   renderItem,

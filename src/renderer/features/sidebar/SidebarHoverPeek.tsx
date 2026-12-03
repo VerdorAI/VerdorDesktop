@@ -2,15 +2,32 @@ import * as React from 'react';
 import { useUiStore } from '@/stores/ui.store';
 import { SidebarPanel } from './SidebarPanel';
 
+// ==============================
+// 导出组件 Props 接口
+// ==============================
+
+/**
+ * {@link SidebarHoverPeek} 组件属性。
+ */
 export interface SidebarHoverPeekProps {
+  /** 是否启用左缘悬停预览功能（通常仅在桌面端且主侧栏已折叠时为 `true`）。 */
   enabled: boolean;
+
+  /** 点击浮动侧栏顶部的固定按钮时调用，用于恢复常驻展开模式。 */
   onPinSidebar: () => void;
+
+  /** 完成导航跳转后的可选清理通知回调。 */
   onNavigateDone?: () => void;
 }
 
-const PEEK_ENTER_DELAY_MS = 120;
-const PEEK_LEAVE_GRACE_MS = 220;
+// ==============================
+// 私有时间常量与媒体查询 Hook
+// ==============================
 
+const PEEK_ENTER_DELAY_MS = 120; // 指针悬停左缘热区后的滑入防抖延迟（毫秒）
+const PEEK_LEAVE_GRACE_MS = 220; // 指针移出热区与抽屉后的滑出宽限延迟（毫秒）
+
+// 检测当前指针设备是否支持精确悬停（非纯触屏设备），并在系统媒体查询变化时自动更新与注销监听
 function useSupportsFineHover(): boolean {
   const [supports, setSupports] = React.useState<boolean>(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
@@ -35,12 +52,24 @@ function useSupportsFineHover(): boolean {
   return supports;
 }
 
+// ==============================
+// 导出组件实现
+// ==============================
+
 /**
- * Left-edge Hover Peek floating drawer when the desktop Sidebar is collapsed (`design/0007 §3.1`):
- * - Mounts a 10px transparent hotspot (`w-2.5`) on non-touch fine-pointer desktops only.
- * - 120ms enter debounce before sliding in (`setSidebarPeekOpen(true)`).
- * - 220ms leave grace before sliding out (`setSidebarPeekOpen(false)`).
- * - Strictly suspends leave collapse while `overlayLocked === true` (context menu, modals, NodeSwitcher).
+ * `[Renderer]` 桌面侧栏折叠态下的左缘悬停滑出预览面板容器。
+ *
+ * @remarks
+ * 交互时序与状态契约（依赖 {@link useUiStore} 的 `sidebarPeekOpen` 状态）：
+ * - **热区触发**：仅在 `enabled === true` 且命中 `(hover: hover) and (pointer: fine)` 桌面精确指针设备时，
+ *   于窗口最左侧挂载 `10px`（`w-2.5`）透明热区；
+ * - **防抖与宽限**：指针进入 `120ms` 后展开悬浮预览抽屉，移出后等待 `220ms` 自动收起；
+ * - **浮层锁死保护**：当内部 {@link SidebarPanel} 存在右键菜单、弹窗或节点切换菜单开启（`overlayLocked === true`）时，
+ *   挂起离开收起逻辑并在解锁后根据鼠标是否在区域内决定是否恢复延迟收起；
+ * - **键盘关闭与资源清理**：支持未锁定时按 `Escape` 收起预览；禁用、切换断点或组件卸载时强制清理进入/离开定时器。
+ *
+ * @param props - 组件属性 {@link SidebarHoverPeekProps}
+ * @returns 热区与悬浮侧栏容器；在禁用或触屏环境下返回 `null`
  */
 export const SidebarHoverPeek: React.FC<SidebarHoverPeekProps> = ({
   enabled,
@@ -97,7 +126,7 @@ export const SidebarHoverPeek: React.FC<SidebarHoverPeekProps> = ({
     [scheduleLeave],
   );
 
-  // Reset peek state & timers whenever Hover Peek is disabled or unmounted
+  // 当悬停预览被禁用或不再满足精确指针设备条件时，立即清除定时器并复位预览状态
   React.useEffect(() => {
     if (!enabled || !supportsFineHover) {
       clearTimers();
@@ -116,7 +145,7 @@ export const SidebarHoverPeek: React.FC<SidebarHoverPeekProps> = ({
     };
   }, [clearTimers]);
 
-  // Allow Escape to close an open unlocked peek drawer
+  // 未处于浮层锁定时支持按 Escape 立即关闭悬浮预览抽屉
   React.useEffect(() => {
     if (!enabled || !sidebarPeekOpen) return;
     const handleKeyDown = (event: KeyboardEvent) => {

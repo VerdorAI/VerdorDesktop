@@ -1,27 +1,55 @@
+// ==============================
+// 导出几何矩形与虚拟锚点契约
+// ==============================
+
+/**
+ * 与 `DOMRect` 兼容的二维布局矩形只读接口（便于测试直接传入纯对象夹具）。
+ */
 export interface RectLike {
+  /** 左边界 X 坐标（像素）。 */
   readonly left: number;
+  /** 上边界 Y 坐标（像素）。 */
   readonly top: number;
+  /** 右边界 X 坐标（像素）。 */
   readonly right: number;
+  /** 下边界 Y 坐标（像素）。 */
   readonly bottom: number;
+  /** 矩形宽度（像素）。 */
   readonly width: number;
+  /** 矩形高度（像素）。 */
   readonly height: number;
 }
 
+/**
+ * 视口坐标系下的指针位置（`clientX` / `clientY`）。
+ */
 export interface PointerCoords {
+  /** 指针相对视口左边缘的横坐标（像素）。 */
   readonly x: number;
+  /** 指针相对视口上边缘的纵坐标（像素）。 */
   readonly y: number;
 }
 
+/**
+ * 兼容 Base UI / Floating UI 的虚拟定位锚点协议接口。
+ */
 export interface InlineVirtualElement {
+  /** 返回当前锚定的视口边界矩形。 */
   getBoundingClientRect(): DOMRect;
+  /** 关联的真实 DOM 元素，用于悬浮定位器确定滚动容器与剪切上下文。 */
   readonly contextElement?: Element;
 }
 
+// ==============================
+// 私有可变矩形合并与 DOMRect 适配
+// ==============================
+
+// 聚合同行内联片段时使用的可变边界聚合框
 interface MutableRect {
-  left: number;
-  top: number;
-  right: number;
-  bottom: number;
+  left: number;   // 当前行聚合最小左边界
+  top: number;    // 当前行聚合最小上边界
+  right: number;  // 当前行聚合最大右边界
+  bottom: number; // 当前行聚合最大下边界
 }
 
 function toNormalizedRect(rect: RectLike): RectLike | null {
@@ -72,9 +100,28 @@ function toDomRect(rect: RectLike): DOMRect {
   } as DOMRect;
 }
 
+function axisDistance(value: number, min: number, max: number): number {
+  if (value < min) return min - value;
+  if (value > max) return value - max;
+  return 0;
+}
+
+// ==============================
+// 导出换行聚簇与虚拟锚点构建函数
+// ==============================
+
 /**
- * Clusters fragmented `getClientRects()` boxes from a wrapped inline `<a>` link
- * into per-visual-line bounding boxes sorted top-to-bottom.
+ * `[Renderer]` 将换行折断的内联 `<a>` 链接 `getClientRects()` 碎片按视觉行合并为边界框数组。
+ *
+ * @remarks
+ * 自动过滤宽高非正数或包含 `NaN` 的空片段，并通过顶部/中心 Y 轴差值或至少 50% 垂直重叠度
+ * 将同一视觉行的内联片段归并为一个矩形框，最终按从上到下、从左到右有序输出。
+ *
+ * @param rects - 来自 `Element.getClientRects()` 的可迭代或类数组矩形集合
+ * @param lineTolerancePx - 判定同行片段的最大垂直误差像素阈值（负值按 `0` 处理）
+ * @returns 按视觉行由上至下排列的矩形列表
+ *
+ * @defaultValue `lineTolerancePx = 4`
  */
 export function clusterClientRectsByLine(
   rects: Iterable<RectLike> | ArrayLike<RectLike>,
@@ -143,19 +190,18 @@ export function clusterClientRectsByLine(
     }));
 }
 
-function axisDistance(value: number, min: number, max: number): number {
-  if (value < min) return min - value;
-  if (value > max) return value - max;
-  return 0;
-}
-
 /**
- * Resolves the exact visual line rect to anchor a HoverCard against when a link wraps
- * across multiple lines:
- * - Given pointer `(x, y)`, prefers the visual line containing the pointer, or the
- *   vertically closest line (tie-breaking by horizontal distance).
- * - Without pointer coordinates (e.g. keyboard focus), falls back to the first visual
- *   line rect `clustered[0]`.
+ * `[Renderer]` 为跨多行折断的链接解析精确的 HoverCard 定位行矩形。
+ *
+ * @remarks
+ * - 若传入有效指针坐标 `(x, y)`，优先命中包含该坐标的视觉行（附带 `2px` 边缘容差）；
+ *   若未直接落入任一行内，则选择垂直距离最近的行（垂直距离相等时取水平距离最近者）；
+ * - 若无有效指针坐标（如键盘焦点触发），稳定回退为首个视觉行矩形 `clustered[0]`。
+ *
+ * @param rects - 原始内联客户端矩形列表
+ * @param pointer - 当前悬停指针坐标；传入 `null` / `undefined` 时使用首行回退策略
+ * @param lineTolerancePx - 同行聚合容差（像素），默认 `4`
+ * @returns 选定的单行锚点矩形；有效矩形集合为空时返回 `null`
  */
 export function resolveInlineAnchorRect(
   rects: Iterable<RectLike> | ArrayLike<RectLike>,
@@ -172,7 +218,7 @@ export function resolveInlineAnchorRect(
 
   const hitPadding = 2;
 
-  // 1. Direct pointer hit inside a visual line rect
+  // 1. 优先命中指针直接覆盖的视觉行矩形
   for (const line of clustered) {
     if (
       pointer.x >= line.left - hitPadding &&
@@ -184,7 +230,7 @@ export function resolveInlineAnchorRect(
     }
   }
 
-  // 2. Nearest visual line by vertical distance (then horizontal distance)
+  // 2. 否则选取垂直距离最近（同距时取水平最近）的视觉行
   let best = clustered[0];
   let bestDy = axisDistance(pointer.y, best.top, best.bottom);
   let bestDx = axisDistance(pointer.x, best.left, best.right);
@@ -204,8 +250,15 @@ export function resolveInlineAnchorRect(
 }
 
 /**
- * Builds a Base UI / Floating UI compatible virtual anchor for a wrapped inline link element.
- * Eliminates hover-card drift toward the whitespace center of multi-line links.
+ * `[Renderer]` 构造驱动 Base UI / Floating UI 悬浮层精准贴靠指针所在行的虚拟锚点对象。
+ *
+ * @remarks
+ * 消除跨行长链接在悬停时使用 `getBoundingClientRect()` 整体包围盒导致的浮层飘向空白中心的问题；
+ * 当目标元素尚未挂载或无可聚合子矩形时，安全降级返回空矩形或元素自身 `getBoundingClientRect()`。
+ *
+ * @param getElement - 惰性获取目标 `<a>` 元素的读取函数
+ * @param getPointer - 惰性获取最新指针坐标的读取函数
+ * @returns 符合 {@link InlineVirtualElement} 协议的虚拟定位锚点
  */
 export function createInlineVirtualAnchor(
   getElement: () => Element | null,

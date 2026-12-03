@@ -2,18 +2,24 @@ import * as React from 'react';
 import { cn } from '@/lib/utils';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './tooltip';
 
+// ==============================
+// 私有上下文与内部状态读取辅助
+// ==============================
+
+// PromptInput 内部上下文共享载荷，仅在组件子树内部传递。
 interface PromptInputContextValue {
-  value: string;
-  setValue: (next: string) => void;
-  isLoading: boolean;
-  disabled: boolean;
-  maxHeight: number;
-  onSubmit?: () => void;
-  textareaRef: React.RefObject<HTMLTextAreaElement | null>;
+  value: string;                                                   // 当前输入文本值（受控优先或非受控回退）
+  setValue: (next: string) => void;                                // 同步更新本地态并通知外部 onValueChange
+  isLoading: boolean;                                              // 标识是否处于发送/生成加载中
+  disabled: boolean;                                               // 标识整个输入容器是否禁用
+  maxHeight: number;                                               // 文本域自动扩高上限（像素）
+  onSubmit?: () => void;                                           // 按 Enter 触发的提交回调
+  textareaRef: React.RefObject<HTMLTextAreaElement | null>;        // 内部维护的 textarea 引用，供点击容器空白聚焦
 }
 
 const PromptInputContext = React.createContext<PromptInputContextValue | null>(null);
 
+// 读取 PromptInput 上下文；若子组件脱离 <PromptInput> 独立渲染则立即抛出边界错误。
 function usePromptInputContext(): PromptInputContextValue {
   const ctx = React.useContext(PromptInputContext);
   if (!ctx) {
@@ -22,16 +28,129 @@ function usePromptInputContext(): PromptInputContextValue {
   return ctx;
 }
 
+// ==============================
+// 导出 Props 类型定义
+// ==============================
+
+/**
+ * `[Renderer]` {@link PromptInput} 复合对话输入框根容器属性。
+ */
 export interface PromptInputProps extends React.HTMLAttributes<HTMLDivElement> {
+  /**
+   * 受控模式下的输入文本值；传入后组件由外部驱动，不再使用内部状态存储。
+   */
   value?: string;
+
+  /**
+   * 非受控模式下的初始输入文本。
+   *
+   * @defaultValue ''
+   */
   defaultValue?: string;
+
+  /** 输入文本变化回调，在受控与非受控模式下均会被触发。 */
   onValueChange?: (value: string) => void;
+
+  /**
+   * 标识后台推理或发送操作正在进行中（供子组件或外部状态感知）。
+   *
+   * @defaultValue false
+   */
   isLoading?: boolean;
+
+  /**
+   * 是否整体禁用输入交互并应用降透明度样式（透传至 `data-disabled`）。
+   *
+   * @defaultValue false
+   */
   disabled?: boolean;
+
+  /**
+   * {@link PromptInputTextarea} 自动扩高的最大高度（像素）。
+   *
+   * @defaultValue 220
+   */
   maxHeight?: number;
+
+  /** 当用户在 {@link PromptInputTextarea} 按下非组合态 `Enter` 键时触发的提交回调。 */
   onSubmit?: () => void;
 }
 
+/**
+ * `[Renderer]` {@link PromptInputTextarea} 自适应多行输入区属性。
+ */
+export interface PromptInputTextareaProps
+  extends React.TextareaHTMLAttributes<HTMLTextAreaElement> {
+  /**
+   * 是否禁用基于内容滚动高度的自动伸缩（`useLayoutEffect`）。
+   *
+   * @defaultValue false
+   */
+  disableAutosize?: boolean;
+
+  /**
+   * 是否在非输入法合成（`!isComposing`）且未按住 `Shift` 时按 `Enter` 自动触发提交。
+   *
+   * @defaultValue true
+   */
+  submitOnEnter?: boolean;
+}
+
+/**
+ * `[Renderer]` {@link PromptInputActions} 底部工具栏容器属性，继承原生 `<div>` 属性。
+ */
+export interface PromptInputActionsProps extends React.HTMLAttributes<HTMLDivElement> {}
+
+/**
+ * `[Renderer]` {@link PromptInputAction} 工具按钮提示包装属性。
+ */
+export interface PromptInputActionProps {
+  /** 悬停提示内容；传入真值时内部自动使用 `TooltipProvider` + `Tooltip` 包裹子元素。 */
+  tooltip?: React.ReactNode;
+
+  /**
+   * 悬停提示相对于触发按钮的弹出方位。
+   *
+   * @defaultValue 'top'
+   */
+  side?: 'top' | 'bottom' | 'left' | 'right';
+
+  /** 传给内部 `TooltipContent` 或降级 `<span>` 包裹层的样式类名。 */
+  className?: string;
+
+  /** 单个可接收 `ref` 的操作按钮元素（当提供 `tooltip` 时作为 `TooltipTrigger asChild`）。 */
+  children: React.ReactNode;
+}
+
+// ==============================
+// 导出复合输入组件集合
+// ==============================
+
+/**
+ * `[Renderer]` Prompt-Kit 风格对话提示词输入复合根容器。
+ *
+ * @remarks
+ * 支持受控（`value` + `onValueChange`）与非受控（`defaultValue`）模式（注意切勿在运行期在受控与非受控间切换）。
+ * 点击容器自身空白边距区域时会自动将焦点转移至内部 {@link PromptInputTextarea}；
+ * 须搭配 {@link PromptInputTextarea}、{@link PromptInputActions} 与 {@link PromptInputAction} 在同一子树内使用。
+ *
+ * @defaultValue `defaultValue = ''`、`isLoading = false`、`disabled = false`、`maxHeight = 220`
+ *
+ * @example
+ * ```tsx
+ * <PromptInput value={prompt} onValueChange={setPrompt} onSubmit={handleSend}>
+ *   <PromptInputTextarea placeholder="输入消息，Enter 发送，Shift+Enter 换行" />
+ *   <PromptInputActions>
+ *     <PromptInputAction tooltip="附加文件">
+ *       <Button size="icon-sm" variant="ghost" aria-label="附加文件">
+ *         <Paperclip className="size-4" />
+ *       </Button>
+ *     </PromptInputAction>
+ *     <Button size="sm" onClick={handleSend}>发送</Button>
+ *   </PromptInputActions>
+ * </PromptInput>
+ * ```
+ */
 const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(
   (
     {
@@ -63,6 +182,7 @@ const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(
       [controlledValue, onValueChange],
     );
 
+    // 缓存上下文对象引用，仅在状态或关键配置变化时重新分发给子树。
     const contextValue = React.useMemo<PromptInputContextValue>(
       () => ({
         value,
@@ -103,13 +223,17 @@ const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(
 );
 PromptInput.displayName = 'PromptInput';
 
-export interface PromptInputTextareaProps
-  extends React.TextareaHTMLAttributes<HTMLTextAreaElement> {
-  disableAutosize?: boolean;
-  /** Submit on Enter without Shift (default true). */
-  submitOnEnter?: boolean;
-}
-
+/**
+ * `[Renderer]` {@link PromptInput} 内部自适应高度多行文本输入域。
+ *
+ * @remarks
+ * 必须在 {@link PromptInput} 子树内渲染，否则会同步抛出错误。
+ * 通过合并内部 `textareaRef` 与外部 `ref`，支持外部直接调用 `.focus()` / 读取选区；
+ * 仅当 `submitOnEnter` 为 `true`、未按住 `Shift` 且 `!e.nativeEvent.isComposing`（排除中文/日文输入法选词确认）时触发 `onSubmit`。
+ *
+ * @defaultValue `disableAutosize = false`、`submitOnEnter = true`、`rows = 2`
+ * @throws {Error} 当脱离 {@link PromptInput} 上下文独立渲染时同步抛出
+ */
 const PromptInputTextarea = React.forwardRef<HTMLTextAreaElement, PromptInputTextareaProps>(
   (
     {
@@ -193,8 +317,9 @@ const PromptInputTextarea = React.forwardRef<HTMLTextAreaElement, PromptInputTex
 );
 PromptInputTextarea.displayName = 'PromptInputTextarea';
 
-export interface PromptInputActionsProps extends React.HTMLAttributes<HTMLDivElement> {}
-
+/**
+ * `[Renderer]` {@link PromptInput} 底部操作按钮行容器。
+ */
 const PromptInputActions = React.forwardRef<HTMLDivElement, PromptInputActionsProps>(
   ({ className, ...props }, ref) => (
     <div
@@ -207,13 +332,15 @@ const PromptInputActions = React.forwardRef<HTMLDivElement, PromptInputActionsPr
 );
 PromptInputActions.displayName = 'PromptInputActions';
 
-export interface PromptInputActionProps {
-  tooltip?: React.ReactNode;
-  side?: 'top' | 'bottom' | 'left' | 'right';
-  className?: string;
-  children: React.ReactNode;
-}
-
+/**
+ * `[Renderer]` {@link PromptInput} 工具栏单项操作包装器，可选附带 Tooltip 悬停提示。
+ *
+ * @remarks
+ * 当提供 `tooltip` 时会自动创建隔离的 {@link TooltipProvider} 并以 `TooltipTrigger asChild` 包裹 `children`，
+ * 因此 `children` 必须为单个可接收 `ref` 与 ARIA 事件 props 的 React 元素；未传 `tooltip` 时退化为轻量 `<span>`。
+ *
+ * @defaultValue `side = 'top'`
+ */
 const PromptInputAction = ({
   tooltip,
   side = 'top',

@@ -8,14 +8,32 @@ import { getPlatformCapabilities } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useUiStore } from '@/stores/ui.store';
 
+// ==============================
+// 导出组件 Props 接口
+// ==============================
+
+/**
+ * {@link NodeSwitcher} 组件属性。
+ */
 export interface NodeSwitcherProps {
-  /** Optional handler invoked when opening the node management view; defaults to navigating to `/connect`. */
+  /** 点击「管理节点与连接…」时的自定义跳转回调；未传入时默认导航至 `/connect` 路由。 */
   onOpenNodes?: () => void;
-  /** Notifies parent when the node switcher Popover opens/closes (used to lock Hover Peek). */
+
+  /**
+   * 节点切换弹出菜单开启或关闭时的通知回调，用于在悬浮预览态锁定
+   * {@link ./SidebarHoverPeek#SidebarHoverPeek | SidebarHoverPeek} 防止指针移入弹出菜单时侧栏折叠。
+   */
   onOpenChange?: (open: boolean) => void;
+
+  /** 可选附加触发器按钮类名。 */
   className?: string;
 }
 
+// ==============================
+// 私有状态映射与文案辅助函数
+// ==============================
+
+// 将连接存储层的连接状态与临时边车标志映射为通用状态点类型
 function mapConnectionStatusToIndicator(
   status: 'disconnected' | 'connecting' | 'connected' | 'error',
   ephemeral?: boolean,
@@ -26,6 +44,7 @@ function mapConnectionStatusToIndicator(
   return 'idle';
 }
 
+// 根据连接模式、传输标签与连接状态生成底部节点切换按钮副标题
 function resolveTransportSubtitle(
   mode: string | null,
   transportLabel: string,
@@ -43,10 +62,22 @@ function resolveTransportSubtitle(
   return '已连接';
 }
 
+// ==============================
+// 导出组件实现
+// ==============================
+
 /**
- * Compact active-node indicator & popover switcher anchored in the sidebar footer.
- * Respects `PlatformCapabilities` (hides local UDS & ephemeral sidecar in pure Web mode)
- * and notifies parent on popover open/close to prevent Hover Peek premature collapse.
+ * `[Renderer]` 锚定在侧边栏底部的紧凑型活跃 Daemon 节点指示器与快捷切换弹出面板。
+ *
+ * @remarks
+ * 依赖 TanStack Router（`useNavigate`）及 `connectionStore` / `uiStore`：
+ * - **运行态能力裁剪**：依据 `getPlatformCapabilities` 在纯 Web 降级模式下自动隐藏本机 UDS 常驻探活与临时边车启动入口，
+ *   并按 `supportedTransports` 过滤远端配置文件列表；
+ * - **安全跳转策略**：`ssh_tunnel` 远端配置支持原地发起连接，而直连 TCP / HTTPS / Hub 中继由于需要交互式会话凭据，会引导跳转至 `/connect`；
+ * - **浮层锁与卸载清理**：Popover 开关状态通过 `onOpenChange` 同步外传，并在组件卸载时兜底上报 `false`。
+ *
+ * @param props - 组件属性 {@link NodeSwitcherProps}
+ * @returns 节点切换弹出菜单节点
  */
 export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
   onOpenNodes,
@@ -178,7 +209,7 @@ export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
       return;
     }
 
-    // Direct TCP / Connect HTTPS / Hub ZK Relay require session credentials on /connect
+    // 直连 TCP / Connect HTTPS / Hub 端到端加密中继需在 /connect 页面补充或校验会话凭据
     handleManageNodes();
   };
 

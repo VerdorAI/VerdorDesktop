@@ -5,15 +5,31 @@ import { cn } from '@/lib/utils';
 import type { PlatformCapabilities } from '@/platform/capabilities';
 import { useConnectionStore } from '@/stores/connection.store';
 
+// ==============================
+// 导出属性契约与本机守护卡片组件
+// ==============================
+
+/**
+ * {@link LocalDaemonCard} 组件的输入属性。
+ */
 export interface LocalDaemonCardProps {
+  /** 当前宿主运行态平台能力矩阵，用于门控本机 UDS 探测与临时边车拉起卡片可见性。 */
   capabilities: PlatformCapabilities;
+  /** 本机常驻或临时边车节点连接并握手成功后的回调，参数为活跃节点 ID。 */
   onConnected?: (nodeId: string) => void;
+  /** 附加到卡片组外层容器的样式类名。 */
   className?: string;
 }
 
 /**
- * 本机常驻探测（UDS）与 `--ephemeral` 临时试用边车卡片。
- * Strictly gated by `PlatformCapabilities`: returns `null` when neither local daemon probing nor sidecar spawning is supported.
+ * `[Renderer]` 本机常驻守护探测（UDS）与 `--ephemeral` 临时试用边车卡片。
+ *
+ * @remarks
+ * 受 `capabilities` 严格门控：
+ * - 当 `canProbeLocalDaemon` 与 `canSpawnSidecar` 均为 `false`（如纯静态 Web 环境）时直接返回 `null`；
+ * - 若支持 `canProbeLocalDaemon` 且尚无探活结果，组件挂载后会自动发起一次静默 UDS 探测；
+ * - 「临时试用边车」会通过主进程以 `zephyr daemon --ephemeral` 启动随用随清的独立进程，
+ *   退出时自动回收且不会抢占本机常驻 Daemon 单实例锁。
  */
 export const LocalDaemonCard: React.FC<LocalDaemonCardProps> = ({
   capabilities,

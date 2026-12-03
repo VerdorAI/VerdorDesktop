@@ -4,15 +4,35 @@ import { cn } from '@/lib/utils';
 import { RIGHT_SIDE_MODULES, useUiStore } from '@/stores/ui.store';
 import { RightModuleIcon, RightPluginIcon } from './RightModuleIcon';
 
+// ==============================
+// 导出组件 Props 接口
+// ==============================
+
+/**
+ * {@link RightModuleLaunchpad} 组件属性。
+ */
 export interface RightModuleLaunchpadProps {
+  /** 目标右侧面板索引（`0` 为上方/主面板，`1` 为上下一分二时的下方副面板）。 */
   paneIdx: 0 | 1;
+
+  /** 可选附加容器类名。 */
   className?: string;
 }
 
+// ==============================
+// 导出组件实现
+// ==============================
+
 /**
- * Empty-state launchpad rendered when all tabs in a Right Side card are closed.
- * Lists the 5 collaboration modules (`git`, `files`, `board`, `terminal`, `browser`)
- * plus an «扩展» section for registered `ui.right_side@v1` plugin slots (omitted when none).
+ * `[Renderer]` 右侧卡片全部标签关闭后展示的空状态协作模块启动台。
+ *
+ * @remarks
+ * 依赖 {@link useUiStore} 读取并操作右侧面板状态：
+ * - 展示 5 个内置协作模块（`git`、`files`、`board`、`terminal`、`browser`）及其 Sheet 策略标签；
+ * - 当存在 `register === true` 的 `ui.right_side@v1` 插件槽位时追加「扩展」分组，无可用扩展时自动隐藏该区块（不会渲染空骨架）。
+ *
+ * @param props - 组件属性 {@link RightModuleLaunchpadProps}
+ * @returns 启动台视图元素
  */
 export const RightModuleLaunchpad: React.FC<RightModuleLaunchpadProps> = ({
   paneIdx,

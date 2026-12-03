@@ -1,0 +1,378 @@
+/**
+ * `[Renderer]` 按会话帧事件类型（`SessionServerFrame.event`）分派的纯状态归并分支模块。
+ *
+ * @remarks
+ * 本模块仅作为 `reducer` 模块的内部拆分单元，逐分支处理对话回合、流式思考/正文增量、
+ * 工具调用生命周期（委托 `reducer-tools`）、First-Decision-Wins 审批与用量统计等事件帧。
+ */
+
+import type { SessionServerFrame__Output } from '@shared/types/index';
+import {
+  buildUsage,
+  compareSeq,
+  ensureActiveTurn,
+  hasResolvedApproval,
+  mapProtoTurnStatus,
+  withUpdatedActiveTurn,
+} from './reducer-helpers';
+import {
+  applyToolCallCompleted,
+  applyToolCallDelta,
+  applyToolCallStarted,
+} from './reducer-tools';
+import type {
+  ApprovalResolvedBannerItem,
+  SessionViewState,
+  TimelineItem,
+  TimelineTurn,
+} from './types';
+
+// ==============================
+// 内部帧事件分支分派入口（@internal）
+// ==============================
+
+/**
+ * 依据 `frame.event` 类型将单条通过序号校验的 {@link SessionServerFrame__Output} 归并到状态中。
+ *
+ * @remarks
+ * 未知未来扩展 `oneof` 分支遵循 `design/0001` 协议演进规则安全忽略，仅推进 `latestSeq`。
+ *
+ * @internal
+ * @param prev - 归并前的会话视图状态
+ * @param frame - 原始服务端会话帧
+ * @param seq - 已规整的当前帧序号字符串
+ * @param nextLatestSeq - 经单调比较后应更新的目标 `latestSeq`
+ * @param ts - 已解析的 Unix 毫秒时间戳
+ * @param turnId - 解析得到的关联回合 ID
+ * @returns 不可变迁移后的新 {@link SessionViewState}
+ */
+export function dispatchSessionFrameEvent(
+  prev: SessionViewState,
+  frame: SessionServerFrame__Output,
+  seq: string,
+  nextLatestSeq: string,
+  ts: number,
+  turnId: string,
+): SessionViewState {
+  switch (frame.event) {
+    case 'watchAttached': {
+      const ev = frame.watchAttached;
+      if (!ev) return prev;
+      return {
+        ...prev,
+        latestSeq:
+          compareSeq(ev.latestSeq || '0', nextLatestSeq) > 0 ? ev.latestSeq : nextLatestSeq,
+        activeTurnId: ev.activeTurnId || prev.activeTurnId,
+        turnStatus: ev.turnStatus || prev.turnStatus,
+        capabilities: ev.harnessCapabilities ?? prev.capabilities,
+        pendingApprovals: [...(ev.pendingApprovals ?? [])],
+      };
+    }
+
+    case 'heartbeat':
+    case 'streamGap':
+      return { ...prev, latestSeq: nextLatestSeq };
+
+    case 'userTurnCommitted': {
+      const ev = frame.userTurnCommitted;
+      if (!ev) return prev;
+      const targetTurnId = frame.turnId || `turn-${seq}`;
+      const { committedTurns, activeTurn } = ensureActiveTurn(prev, targetTurnId, ts);
+      const nextActive: TimelineTurn = {
+        ...activeTurn,
+        status: 'running',
+        items: [
+          ...activeTurn.items,
+          {
+            id: ev.messageId || `user-${seq}`,
+            kind: 'user',
+            turnId: targetTurnId,
+            text: ev.prompt,
+            clientId: ev.clientId,
+            mentions: ev.mentions,
+            timestampUnixMs: ts,
+          },
+        ],
+      };
+      return withUpdatedActiveTurn(prev, committedTurns, nextActive, {
+        latestSeq: nextLatestSeq,
+        activeTurnId: targetTurnId,
+        turnStatus: 'TURN_STATUS_RUNNING',
+        lastError: null,
+      });
+    }
+
+    case 'steerCommitted': {
+      const ev = frame.steerCommitted;
+      if (!ev) return prev;
+      return appendActiveTurnItem(prev, turnId, ts, nextLatestSeq, (resolvedTurnId) => ({
+        id: `steer-${seq}`,
+        kind: 'steer',
+        turnId: resolvedTurnId,
+        text: ev.text,
+        clientId: ev.clientId,
+        timestampUnixMs: ts,
+      }));
+    }
+
+    case 'followUpCommitted': {
+      const ev = frame.followUpCommitted;
+      if (!ev) return prev;
+      return appendActiveTurnItem(prev, turnId, ts, nextLatestSeq, (resolvedTurnId) => ({
+        id: `followup-${seq}`,
+        kind: 'follow_up',
+        turnId: resolvedTurnId,
+        text: ev.text,
+        clientId: ev.clientId,
+        timestampUnixMs: ts,
+      }));
+    }
+
+    case 'turnAborted': {
+      const ev = frame.turnAborted;
+      if (!ev) return prev;
+      const { committedTurns, activeTurn } = ensureActiveTurn(prev, turnId, ts);
+      const abortedTurn: TimelineTurn = {
+        ...activeTurn,
+        status: 'aborted',
+        settledUnixMs: ts,
+        items: [
+          ...activeTurn.items,
+          {
+            id: `aborted-${seq}`,
+            kind: 'system',
+            turnId: activeTurn.turnId,
+            text: `轮次已中断${ev.reason ? ` (${ev.reason})` : ''}`,
+            clientId: ev.clientId,
+            timestampUnixMs: ts,
+          },
+        ],
+      };
+      return withUpdatedActiveTurn(prev, [...committedTurns, abortedTurn], null, {
+        latestSeq: nextLatestSeq,
+        activeTurnId: '',
+        turnStatus: 'TURN_STATUS_ABORTED',
+      });
+    }
+
+    case 'thinkingDelta': {
+      const ev = frame.thinkingDelta;
+      if (!ev) return prev;
+      return appendStreamDeltaItem(
+        prev,
+        turnId,
+        ts,
+        nextLatestSeq,
+        'thinking',
+        'thinking',
+        ev.itemId || 'default',
+        ev.delta,
+      );
+    }
+
+    case 'textDelta': {
+      const ev = frame.textDelta;
+      if (!ev) return prev;
+      return appendStreamDeltaItem(
+        prev,
+        turnId,
+        ts,
+        nextLatestSeq,
+        'assistant',
+        'assistant',
+        ev.itemId || 'default',
+        ev.delta,
+      );
+    }
+
+    case 'toolCallStarted':
+      return applyToolCallStarted(prev, frame, nextLatestSeq, ts, turnId);
+
+    case 'toolCallDelta':
+      return applyToolCallDelta(prev, frame, nextLatestSeq, ts, turnId);
+
+    case 'toolCallCompleted':
+      return applyToolCallCompleted(prev, frame, nextLatestSeq, ts, turnId);
+
+    case 'approvalRequested': {
+      const approval = frame.approvalRequested?.approval;
+      if (!approval) return prev;
+      if (hasResolvedApproval(prev, approval.approvalId)) {
+        return { ...prev, latestSeq: nextLatestSeq };
+      }
+      const exists = prev.pendingApprovals.some(
+        (item) => item.approvalId === approval.approvalId,
+      );
+      return {
+        ...prev,
+        latestSeq: nextLatestSeq,
+        pendingApprovals: exists
+          ? prev.pendingApprovals
+          : [...prev.pendingApprovals, approval],
+      };
+    }
+
+    case 'approvalResolved': {
+      const ev = frame.approvalResolved;
+      if (!ev) return prev;
+      const remaining = prev.pendingApprovals.filter(
+        (item) => item.approvalId !== ev.approvalId,
+      );
+      // First-Decision-Wins：若该审批早前已收敛过，仅幂等移除待审项而不重复插入横幅
+      if (hasResolvedApproval(prev, ev.approvalId)) {
+        return {
+          ...prev,
+          latestSeq: nextLatestSeq,
+          pendingApprovals: remaining,
+        };
+      }
+      const { committedTurns, activeTurn } = ensureActiveTurn(prev, turnId, ts);
+      const banner: ApprovalResolvedBannerItem = {
+        id: `approval-res-${ev.approvalId}-${seq}`,
+        kind: 'approval_resolved',
+        turnId: activeTurn.turnId,
+        approvalId: ev.approvalId,
+        toolCallId: ev.toolCallId,
+        decision: ev.decision,
+        resolvedByClientId: ev.resolvedByClientId,
+        reason: ev.reason,
+        timestampUnixMs: ts,
+      };
+      return withUpdatedActiveTurn(
+        prev,
+        committedTurns,
+        { ...activeTurn, items: [...activeTurn.items, banner] },
+        {
+          latestSeq: nextLatestSeq,
+          pendingApprovals: remaining,
+        },
+      );
+    }
+
+    case 'usageUpdated': {
+      const total = frame.usageUpdated?.sessionTotal ?? frame.usageUpdated?.turnUsage;
+      if (!total) return { ...prev, latestSeq: nextLatestSeq };
+      return {
+        ...prev,
+        latestSeq: nextLatestSeq,
+        sessionUsage: buildUsage(total),
+      };
+    }
+
+    case 'turnSettled': {
+      const ev = frame.turnSettled;
+      if (!ev) return prev;
+      const nextSession = prev.session
+        ? {
+            ...prev.session,
+            turnStatus: ev.status,
+            undoCount: ev.undoCount,
+            activeTurnId: '',
+          }
+        : null;
+
+      let committedTurns = prev.committedTurns;
+      if (prev.activeTurn) {
+        const settledTurn: TimelineTurn = {
+          ...prev.activeTurn,
+          status: mapProtoTurnStatus(ev.status),
+          settledUnixMs: ts,
+        };
+        committedTurns = [...prev.committedTurns, settledTurn];
+      }
+
+      return withUpdatedActiveTurn(prev, committedTurns, null, {
+        latestSeq: nextLatestSeq,
+        session: nextSession,
+        activeTurnId: '',
+        turnStatus: ev.status,
+        lastError: ev.errorMessage || null,
+        sessionUsage: buildUsage(ev.turnUsage) ?? prev.sessionUsage,
+      });
+    }
+
+    case 'slashCommandOutput': {
+      const ev = frame.slashCommandOutput;
+      if (!ev) return prev;
+      return appendActiveTurnItem(prev, turnId, ts, nextLatestSeq, (resolvedTurnId) => ({
+        id: `slash-${seq}`,
+        kind: 'slash',
+        turnId: resolvedTurnId,
+        command: ev.command,
+        text: ev.output,
+        isError: ev.isError,
+        timestampUnixMs: ts,
+      }));
+    }
+
+    case 'systemNotice': {
+      const ev = frame.systemNotice;
+      if (!ev) return prev;
+      return appendActiveTurnItem(prev, turnId, ts, nextLatestSeq, (resolvedTurnId) => ({
+        id: `notice-${seq}`,
+        kind: 'system',
+        turnId: resolvedTurnId,
+        text: `[${ev.level || 'info'}] ${ev.message}`,
+        isError: ev.level === 'error',
+        timestampUnixMs: ts,
+      }));
+    }
+
+    default:
+      // 安全忽略未来扩展的未知 oneof 事件分支（遵守 design/0001 演进规范）
+      return { ...prev, latestSeq: nextLatestSeq };
+  }
+}
+
+// ==============================
+// 私有单条目与流式文本增量合并辅助
+// ==============================
+
+function appendActiveTurnItem(
+  prev: SessionViewState,
+  turnId: string,
+  ts: number,
+  nextLatestSeq: string,
+  buildItem: (resolvedTurnId: string) => TimelineItem,
+): SessionViewState {
+  const { committedTurns, activeTurn } = ensureActiveTurn(prev, turnId, ts);
+  return withUpdatedActiveTurn(
+    prev,
+    committedTurns,
+    { ...activeTurn, items: [...activeTurn.items, buildItem(activeTurn.turnId)] },
+    { latestSeq: nextLatestSeq },
+  );
+}
+
+function appendStreamDeltaItem(
+  prev: SessionViewState,
+  turnId: string,
+  ts: number,
+  nextLatestSeq: string,
+  kind: 'thinking' | 'assistant',
+  idPrefix: 'thinking' | 'assistant',
+  rawItemId: string,
+  delta: string,
+): SessionViewState {
+  const { committedTurns, activeTurn } = ensureActiveTurn(prev, turnId, ts);
+  const nextItems = [...activeTurn.items];
+  const itemId = `${idPrefix}-${activeTurn.turnId}-${rawItemId}`;
+  const last = nextItems[nextItems.length - 1];
+  if (last && last.kind === kind && last.id === itemId) {
+    nextItems[nextItems.length - 1] = { ...last, text: last.text + delta };
+  } else {
+    nextItems.push({
+      id: itemId,
+      kind,
+      turnId: activeTurn.turnId,
+      text: delta,
+      timestampUnixMs: ts,
+    });
+  }
+  return withUpdatedActiveTurn(
+    prev,
+    committedTurns,
+    { ...activeTurn, items: nextItems },
+    { latestSeq: nextLatestSeq },
+  );
+}

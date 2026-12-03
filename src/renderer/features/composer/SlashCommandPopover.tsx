@@ -8,58 +8,72 @@ import type {
 import { evaluateHarnessFeature } from '@/entities/harness/capabilities';
 import { cn } from '@/lib/utils';
 
+// ==============================
+// 导出条目契约、命令合并与弹窗组件
+// ==============================
+
+/**
+ * 合并内置命令与节点远端命令并经过 Harness 能力矩阵评估后的斜杠命令条目。
+ */
 export interface SlashCommandEntry {
+  /** 不含前导 `/` 的命令名称。 */
   readonly name: string;
+  /** 命令功能简要中文说明。 */
   readonly description: string;
+  /** 用法提示文本（如 `'/undo [steps]'`）。 */
   readonly usage: string;
+  /** 在当前节点/引擎能力配置下是否允许执行。 */
   readonly available: boolean;
+  /** 当 `available` 为 `false` 时的诚实降级/不可用原因说明；可用时为 `null`。 */
   readonly unavailableReason: string | null;
 }
 
+/**
+ * {@link SlashCommandPopover} 通过 `React.useImperativeHandle` 对外暴露的命令式键盘句柄。
+ */
 export interface SlashCommandPopoverHandle {
+  /**
+   * 拦截并消费文本域键盘事件（`ArrowUp` / `ArrowDown` / `Enter` / `Tab` / `Escape`）。
+   * 即使当前选中项处于禁用态，按下 `Enter` / `Tab` 仍返回 `true` 以拦截误发送，但不会触发 `onSelect`。
+   */
   handleKeyDown: (event: React.KeyboardEvent<HTMLTextAreaElement>) => boolean;
 }
 
+/**
+ * {@link SlashCommandPopover} 组件的输入属性。
+ */
 export interface SlashCommandPopoverProps {
+  /** 受控弹窗开启状态；`false` 时直接返回 `null`。 */
   open: boolean;
+  /** 不含或含前导 `/` 的检索关键词。 */
   query: string;
+  /** 由远端 Daemon 声明返回的可用斜杠命令原始列表。 */
   commands: readonly SlashCommandInfo__Output[];
+  /** 当前活跃 Harness 描述信息，用于综合判断命令可用性。 */
   harness?: HarnessInfo__Output | null;
+  /** 会话级能力位图（若存在则覆盖或补充 `harness` 默认能力）。 */
   capabilities?: HarnessCapabilities__Output | null;
+  /** 用户确认选择一个可用命令时触发的回调。 */
   onSelect: (command: SlashCommandEntry) => void;
+  /** 请求关闭弹窗的回调（如按下 `Escape`）。 */
   onClose: () => void;
+  /** 附加到弹窗 `role="listbox"` 容器的自定义样式类名。 */
   className?: string;
 }
 
-const BUILTIN_SLASH_COMMANDS: readonly {
-  name: string;
-  description: string;
-  usage: string;
-  requiresCheckpoint?: boolean;
-}[] = [
-  {
-    name: 'undo',
-    description: '回滚至上一个文件系统检查点',
-    usage: '/undo [steps]',
-    requiresCheckpoint: true,
-  },
-  {
-    name: 'redo',
-    description: '重做最近一次回滚的检查点',
-    usage: '/redo',
-    requiresCheckpoint: true,
-  },
-  {
-    name: 'compact',
-    description: '压缩当前对话历史上下文以释放窗口预算',
-    usage: '/compact [focus]',
-  },
-];
-
-function normalizeCommandName(raw: string): string {
-  return raw.trim().replace(/^\/+/, '');
-}
-
+/**
+ * 合并内置标准命令（`/undo`、`/redo`、`/compact`）与节点返回的动态斜杠命令，
+ * 并结合 Harness 能力评估计算每项的诚实可用态与不可用理由。
+ *
+ * @remarks
+ * 检查点回滚类命令（`undo` / `redo`）受 `checkpointUndo` 特性严格门控；
+ * 同名远端命令会覆盖内置项的文案与用法，但仍受底层引擎能力上限约束。
+ *
+ * @param remoteCommands - 节点返回的动态斜杠命令列表
+ * @param harness - 可选当前引擎元信息
+ * @param capabilities - 可选当前会话实时能力位图
+ * @returns 去重合并后的斜杠命令列表
+ */
 export function buildMergedSlashCommands(
   remoteCommands: readonly SlashCommandInfo__Output[],
   harness?: HarnessInfo__Output | null,
@@ -122,8 +136,12 @@ export function buildMergedSlashCommands(
 }
 
 /**
- * Keyboard-driven `/slash` command completion popover.
- * Honestly greys out unsupported commands per Harness capabilities (`design/0006 §3.6`).
+ * `[Renderer]` 键盘驱动的 `/slash` 斜杠命令补全浮层。
+ *
+ * @remarks
+ * 根据 {@link buildMergedSlashCommands} 诚实置灰当前 Harness 不支持的命令，并附带 `aria-disabled`
+ * 与可见原因说明；支持 React 19 `ref` 获取 {@link SlashCommandPopoverHandle} 消费输入域按键，
+ * 鼠标点击条目时通过 `onMouseDown` 调用 `e.preventDefault()` 以保留 `<textarea>` 焦点。
  */
 export const SlashCommandPopover = React.forwardRef<
   SlashCommandPopoverHandle,
@@ -234,6 +252,7 @@ export const SlashCommandPopover = React.forwardRef<
                 data-slash-index={idx}
                 onMouseEnter={() => setActiveIndex(idx)}
                 onMouseDown={(e) => {
+                  // 阻止文本域失去焦点而提前销毁触发上下文。
                   e.preventDefault();
                   if (cmd.available) {
                     onSelect(cmd);
@@ -286,3 +305,40 @@ export const SlashCommandPopover = React.forwardRef<
     </div>
   );
 });
+
+// ==============================
+// 私有内置命令定义与规范化辅助
+// ==============================
+
+// 桌面端内置展示的默认斜杠命令基线条目描述。
+interface BuiltinSlashCommandDef {
+  name: string; // 不带前导斜杠的标准命令标识
+  description: string; // 在候选菜单展示的功能简介
+  usage: string; // 命令参数用法占位模板
+  requiresCheckpoint?: boolean; // 是否要求底层 Harness 支持 checkpointUndo 能力
+}
+
+const BUILTIN_SLASH_COMMANDS: readonly BuiltinSlashCommandDef[] = [
+  {
+    name: 'undo',
+    description: '回滚至上一个文件系统检查点',
+    usage: '/undo [steps]',
+    requiresCheckpoint: true,
+  },
+  {
+    name: 'redo',
+    description: '重做最近一次回滚的检查点',
+    usage: '/redo',
+    requiresCheckpoint: true,
+  },
+  {
+    name: 'compact',
+    description: '压缩当前对话历史上下文以释放窗口预算',
+    usage: '/compact [focus]',
+  },
+];
+
+// 去除输入文本首尾空白与一个或多个前导斜杠。
+function normalizeCommandName(raw: string): string {
+  return raw.trim().replace(/^\/+/, '');
+}

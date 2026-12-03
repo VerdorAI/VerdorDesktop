@@ -6,28 +6,43 @@ import { cn } from '@/lib/utils';
 import { useSessionStore } from '@/stores/session.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 
+// ==============================
+// 导出组件 Props 接口
+// ==============================
+
+/**
+ * {@link GitChangesTab} 组件属性。
+ */
 export interface GitChangesTabProps {
+  /** 可选附加根容器类名。 */
   className?: string;
 }
 
+// ==============================
+// 私有数据类型、常量与辅助函数
+// ==============================
+
+// 合并 Git 仓库变更列表与会话工具调用补丁信息后的单文件记录
 interface EnrichedChangedFile {
-  readonly path: string;
-  readonly status: string;
-  readonly staged: boolean;
-  readonly oldPath?: string;
-  readonly added?: number;
-  readonly removed?: number;
-  readonly diffPatch?: string;
+  readonly path: string;      // 工作区相对文件路径
+  readonly status: string;    // Git 变更状态码（M / A / D / R / ??）
+  readonly staged: boolean;   // 是否处于已暂存状态
+  readonly oldPath?: string;  // 重命名场景的源文件路径
+  readonly added?: number;    // 工具调用统计的累计新增行数
+  readonly removed?: number;  // 工具调用统计的累计删除行数
+  readonly diffPatch?: string; // 捕获到的 Unified Diff 补丁文本
 }
 
+// Git 状态码到中文展示标签与色阶样式映射
 const STATUS_BADGE_MAP: Record<string, { label: string; toneClass: string }> = {
-  M: { label: '已修改', toneClass: 'text-amber' },
-  A: { label: '新增', toneClass: 'text-primary' },
-  D: { label: '删除', toneClass: 'text-destructive' },
-  R: { label: '重命名', toneClass: 'text-muted-foreground' },
-  '??': { label: '未跟踪', toneClass: 'text-muted-foreground' },
+  M: { label: '已修改', toneClass: 'text-amber' },            // 内容已编辑
+  A: { label: '新增', toneClass: 'text-primary' },            // 新增跟踪文件
+  D: { label: '删除', toneClass: 'text-destructive' },        // 已移除文件
+  R: { label: '重命名', toneClass: 'text-muted-foreground' }, // 路径重命名
+  '??': { label: '未跟踪', toneClass: 'text-muted-foreground' }, // 未跟踪文件
 };
 
+// 启发式判断工具调用输出是否包含 Unified Diff 格式片段
 function looksLikeUnifiedDiff(text: string): boolean {
   if (!text) return false;
   return (
@@ -38,9 +53,21 @@ function looksLikeUnifiedDiff(text: string): boolean {
   );
 }
 
+// ==============================
+// 导出组件实现
+// ==============================
+
 /**
- * Git changes list with multi-color `FileTypeColorIcon`, `+N/-M` tabular stats,
- * and synchronized `DiffViewer` preview.
+ * `[Renderer]` 工作区独立检查器的「变更 Diff」标签页，整合仓库状态列表与同步差异预览。
+ *
+ * @remarks
+ * 依赖 {@link useWorkspaceStore} 与 {@link useSessionStore}：
+ * - 通过相对路径或后缀匹配将 Git 变更与会话中实时编辑工具调用的 `+N/-M` 行数及 Unified Diff 补丁关联；
+ * - 即使工作区 Git 状态尚未刷新，也会补充展示当前实时会话刚编辑过的文件条目；
+ * - 下方同步挂载 `DiffViewer`（限定 `maxHeight={380}` 并支持展示模式切换）。
+ *
+ * @param props - 组件属性 {@link GitChangesTabProps}
+ * @returns Git 变更与 Diff 审阅视图元素
  */
 export const GitChangesTab: React.FC<GitChangesTabProps> = ({ className }) => {
   const workspaceRoot = useWorkspaceStore((s) => s.workspaceRoot);
@@ -56,7 +83,7 @@ export const GitChangesTab: React.FC<GitChangesTabProps> = ({ className }) => {
 
   const targetRoot = session?.effectiveCwd || session?.workspaceRoot || workspaceRoot;
 
-  // Correlate session edit tool calls (diffStats & unified patch outputs) by relative/suffix path
+  // 按相对路径或后缀映射汇聚会话编辑工具的增删行统计与 Unified Diff 补丁
   const sessionEditMap = React.useMemo(() => {
     const map = new Map<string, { added: number; removed: number; patch?: string }>();
     for (const item of timelineItems) {
@@ -97,7 +124,7 @@ export const GitChangesTab: React.FC<GitChangesTabProps> = ({ className }) => {
       });
     }
 
-    // Include edited files reported by the live session even if gitStatus hasn't refreshed yet
+    // 在 gitStatus 尚未触发增量刷新前，补充呈现当前会话刚写入的文件变更
     for (const [editPath, info] of sessionEditMap.entries()) {
       const alreadyPresent = Array.from(seen).some(
         (p) => p === editPath || p.endsWith(`/${editPath}`) || editPath.endsWith(`/${p}`),
@@ -133,7 +160,7 @@ export const GitChangesTab: React.FC<GitChangesTabProps> = ({ className }) => {
 
   return (
     <div className={cn('space-y-3.5', className)}>
-      {/* Repository status header */}
+      {/* 仓库分支与提交摘要顶栏 */}
       <div className="flex items-center justify-between gap-2 rounded-xl border border-border bg-muted/40 px-3 py-2">
         <div className="flex min-w-0 items-center gap-2 text-[12.5px]">
           <GitBranch className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
@@ -186,7 +213,7 @@ export const GitChangesTab: React.FC<GitChangesTabProps> = ({ className }) => {
         />
       ) : (
         <>
-          {/* File list */}
+          {/* 变更文件列表 */}
           <div
             role="listbox"
             aria-label="变更文件列表"
@@ -237,7 +264,7 @@ export const GitChangesTab: React.FC<GitChangesTabProps> = ({ className }) => {
             })}
           </div>
 
-          {/* Synchronized DiffViewer */}
+          {/* 联动 DiffViewer 差异预览 */}
           {activeFile ? (
             <DiffViewer
               filePath={activeFile.path}

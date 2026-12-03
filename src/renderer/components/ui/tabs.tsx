@@ -2,8 +2,30 @@ import * as React from 'react';
 import * as TabsPrimitive from '@radix-ui/react-tabs';
 import { cn } from '@/lib/utils';
 
+/**
+ * `[Renderer]` 选项卡复合组件根容器，支持受控（`value` + `onValueChange`）与非受控（`defaultValue`）模式。
+ *
+ * @remarks
+ * 基于 `@radix-ui/react-tabs` 构建，支持键盘左右方向键在 {@link TabsTrigger} 间切换焦点与激活面板；
+ * 须搭配 {@link TabsList}、{@link TabsTrigger} 与 {@link TabsContent} 使用并确保 `value` 一一对应。
+ *
+ * @example
+ * ```tsx
+ * <Tabs defaultValue="harnesses">
+ *   <TabsList>
+ *     <TabsTrigger value="harnesses">运行时矩阵</TabsTrigger>
+ *     <TabsTrigger value="models">模型摘要</TabsTrigger>
+ *   </TabsList>
+ *   <TabsContent value="harnesses">矩阵内容</TabsContent>
+ *   <TabsContent value="models">模型列表</TabsContent>
+ * </Tabs>
+ * ```
+ */
 const Tabs = TabsPrimitive.Root;
 
+/**
+ * `[Renderer]` {@link Tabs} 选项卡导航条容器（胶囊式浅色底槽），用于承载多个 {@link TabsTrigger}。
+ */
 const TabsList = React.forwardRef<
   React.ComponentRef<typeof TabsPrimitive.List>,
   React.ComponentPropsWithoutRef<typeof TabsPrimitive.List>
@@ -20,6 +42,9 @@ const TabsList = React.forwardRef<
 ));
 TabsList.displayName = TabsPrimitive.List.displayName;
 
+/**
+ * `[Renderer]` 单个选项卡切换触发按钮，自动管理 `aria-selected` 与 `data-state="active"` 高亮胶囊态。
+ */
 const TabsTrigger = React.forwardRef<
   React.ComponentRef<typeof TabsPrimitive.Trigger>,
   React.ComponentPropsWithoutRef<typeof TabsPrimitive.Trigger>
@@ -36,6 +61,9 @@ const TabsTrigger = React.forwardRef<
 ));
 TabsTrigger.displayName = TabsPrimitive.Trigger.displayName;
 
+/**
+ * `[Renderer]` 与对应 `value` 关联的选项卡内容面板，聚焦时隐藏默认轮廓线。
+ */
 const TabsContent = React.forwardRef<
   React.ComponentRef<typeof TabsPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof TabsPrimitive.Content>

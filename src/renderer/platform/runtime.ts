@@ -1,11 +1,24 @@
+/**
+ * `[Renderer]` 双运行时（Electron / 纯 Web）探测与全局 `ZephyrClient` 单例管理模块。
+ *
+ * @remarks
+ * 本模块运行于 `[Renderer]` 渲染进程，自动根据 `window.zephyr` Preload 注入是否存在及可选的
+ * 模拟运行时覆写，惰性实例化并缓存 {@link ElectronIpcAdapter} 或 {@link WebConnectAdapter}。
+ * 在纯浏览器与无 DOM 测试环境中绝不抛出 `window.zephyr is undefined` 异常。
+ */
+
 import type { ZephyrClient, ZephyrDesktopApi } from '@shared/contracts/desktop-api';
 import {
   createPlatformCapabilities,
   type PlatformCapabilities,
   type RuntimeKind,
 } from './capabilities';
-import { createElectronAdapter } from './electron-adapter';
-import { createWebAdapter } from './web-adapter';
+import { createElectronAdapter, type ElectronIpcAdapter } from './electron-adapter';
+import { createWebAdapter, type WebConnectAdapter } from './web-adapter';
+
+// ==============================
+// 私有运行态单例缓存与全局桥接读取
+// ==============================
 
 let simulatedRuntimeOverride: RuntimeKind | null = null;
 let cachedClient: ZephyrClient | null = null;
@@ -17,10 +30,18 @@ function getAmbientElectronBridge(): ZephyrDesktopApi | undefined {
   return g.window.zephyr;
 }
 
+// ==============================
+// 公开运行时探测与客户端获取入口
+// ==============================
+
 /**
- * Detects whether the renderer is hosted inside Electron (preload injected `window.zephyr`)
- * or running as a standalone static Web SPA. Respects optional simulated runtime override
- * used by Settings preview and unit tests.
+ * 探测当前渲染进程运行在 Electron 桌面环境还是纯浏览器静态 Web SPA 环境。
+ *
+ * @remarks
+ * 若先前通过 {@link setSimulatedRuntimeOverride} 设置了非空模拟覆写值，则优先返回该覆写值；
+ * 否则检测全局 `window.zephyr` Preload 桥接对象是否存在。
+ *
+ * @returns 当前生效的运行时标识（`'electron'` 或 `'web'`）
  */
 export function detectRuntime(): RuntimeKind {
   if (simulatedRuntimeOverride !== null) {
@@ -30,24 +51,54 @@ export function detectRuntime(): RuntimeKind {
 }
 
 /**
- * Sets or clears a simulated runtime override (`'electron' | 'web' | null`).
- * Primarily used by Settings runtime preview and unit tests.
+ * 设置或清除模拟运行时覆写值（`'electron' | 'web' | null`）。
+ *
+ * @remarks
+ * 主要供设置页运行时预览开关以及单元测试切换双运行时行为使用；传入 `null` 恢复真实探测。
+ *
+ * @param runtime - 期望强制模拟的运行时类型，或传入 `null` 取消覆写
  */
 export function setSimulatedRuntimeOverride(runtime: RuntimeKind | null): void {
   simulatedRuntimeOverride = runtime;
 }
 
+/**
+ * 读取当前生效的模拟运行时覆写设置。
+ *
+ * @returns 已设置的模拟运行时标识；未覆写时返回 `null`
+ */
 export function getSimulatedRuntimeOverride(): RuntimeKind | null {
   return simulatedRuntimeOverride;
 }
 
+/**
+ * 获取指定或当前激活运行时的平台能力矩阵。
+ *
+ * @param runtime - 可选显式运行时标识
+ * @defaultValue `runtime` 默认取 {@link detectRuntime} 的探测结果
+ * @returns 不可变的 {@link PlatformCapabilities} 能力矩阵
+ */
 export function getPlatformCapabilities(runtime?: RuntimeKind): PlatformCapabilities {
   return createPlatformCapabilities(runtime ?? detectRuntime());
 }
 
 /**
- * Returns the active singleton `ZephyrClient` for the current runtime.
- * Never throws `window.zephyr is undefined` when running in pure Web mode.
+ * 获取当前运行时对应的单例 {@link ZephyrClient} 实例。
+ *
+ * @remarks
+ * 当模拟运行时切换或首次调用时按需创建适配器并缓存；即使处于纯 Web 模式或
+ * `simulatedRuntimeOverride === 'electron'` 但缺少真实 `window.zephyr` 桥接，
+ * 也会安全回退至 `WebConnectAdapter`，绝不抛出 `window.zephyr is undefined`。
+ *
+ * @returns 当前运行时活跃的 {@link ZephyrClient} 单例
+ *
+ * @example
+ * ```ts
+ * import { getZephyrClient } from '@/platform';
+ *
+ * const client = getZephyrClient();
+ * const state = await client.getConnectionState();
+ * ```
  */
 export function getZephyrClient(): ZephyrClient {
   const runtime = detectRuntime();
@@ -67,11 +118,26 @@ export function getZephyrClient(): ZephyrClient {
   return cachedClient;
 }
 
+// ==============================
+// 单元测试专用客户端注入与重置辅助（@internal）
+// ==============================
+
+/**
+ * 在单元测试中强制替换全局缓存的 {@link ZephyrClient} 单例。
+ *
+ * @internal
+ * @param client - Mock 客户端实例；传入 `null` 清空当前缓存
+ */
 export function setZephyrClientForTests(client: ZephyrClient | null): void {
   cachedClient = client;
   cachedClientRuntime = client ? detectRuntime() : null;
 }
 
+/**
+ * 重置测试期间注入的客户端单例缓存及模拟运行时覆写。
+ *
+ * @internal
+ */
 export function resetZephyrClientForTests(): void {
   cachedClient = null;
   cachedClientRuntime = null;

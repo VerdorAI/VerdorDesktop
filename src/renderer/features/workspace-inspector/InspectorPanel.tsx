@@ -9,20 +9,58 @@ import { CheckpointsTab } from './CheckpointsTab';
 import { GitChangesTab } from './GitChangesTab';
 import { WorktreesTab } from './WorktreesTab';
 
+// ==============================
+// 导出组件 Props 接口
+// ==============================
+
+/**
+ * {@link InspectorPanel} 组件属性。
+ */
 export interface InspectorPanelProps {
-  /** Whether to show the top-right close button (default true for split/drawer panel, false for full page). */
+  /**
+   * 是否在右上角展示关闭按钮（分栏/抽屉内嵌模式通常为 `true`，全页独立路由为 `false`）。
+   *
+   * @defaultValue true
+   */
   showCloseButton?: boolean;
-  /** Optional custom close callback; defaults to `useUiStore.getState().setInspectorOpen(false)`. */
+
+  /** 自定义关闭按钮点击回调；未传入时默认调用 `useUiStore.getState().setRightOpen(false)`。 */
   onClose?: () => void;
-  /** Visual framing: `card` uses rounded-2xl independent panel; `flush` fills parent Drawer/Page cleanly. */
+
+  /**
+   * 面板外框视觉样式模式：`card` 渲染带圆角边框与轻微阴影的独立卡片；`flush` 用于平铺贴合父级抽屉或页面容器。
+   *
+   * @defaultValue 'card'
+   */
   surface?: 'card' | 'flush';
+
+  /** 可选附加根容器类名。 */
   className?: string;
 }
 
 /**
- * Standalone workspace inspector panel (`变更 Diff` / `Worktree` / `检查点`).
- * Retained for `/nodes/$nodeId/workspace` standalone route compatibility while the
- * primary workbench uses the v2 floating `RightSideStack` (`@/features/right-side`).
+ * {@link WorkspacePage} 组件属性。
+ */
+export interface WorkspacePageProps {
+  /** 可选附加页面容器类名。 */
+  className?: string;
+}
+
+// ==============================
+// 导出组件实现
+// ==============================
+
+/**
+ * `[Renderer]` 工作区独立三标签检查器面板（`变更 Diff` / `Worktree` / `检查点`）。
+ *
+ * @remarks
+ * 架构定位与数据加载契约：
+ * - 主要面向 `/nodes/$nodeId/workspace` 独立路由及历史兼容场景；主工作台对话页面的右侧协作面板由 `@/features/right-side` 的 `RightSideStack` 承担；
+ * - 激活标签受控绑定至 {@link useWorkspaceStore} 的 `inspectorTab`；
+ * - 依据当前激活会话的 `effectiveCwd`（其次 `workspaceRoot`，再次 store 中的 `workspaceRoot`）自动触发 `loadWorkspaceGit`，并通过 `lastLoadedRef` 防止重复拉取同一路径。
+ *
+ * @param props - 组件属性 {@link InspectorPanelProps}
+ * @returns 检查器面板容器元素
  */
 export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   showCloseButton = true,
@@ -117,13 +155,15 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 };
 InspectorPanel.displayName = 'InspectorPanel';
 
-export interface WorkspacePageProps {
-  className?: string;
-}
-
 /**
- * Standalone route view for `/nodes/$nodeId/workspace` (`ZephyrRouteViews.WorkspaceView`).
- * Centers the three-tab workspace inspector on the main canvas.
+ * `[Renderer]` 对应 `/nodes/$nodeId/workspace` 路由的独立全屏工作区检查页面。
+ *
+ * @remarks
+ * 在主画布中居中限宽（`max-w-[920px]`）渲染隐藏关闭按钮的卡片态 {@link InspectorPanel}；
+ * 所在路由下 `WorkbenchShell` 会自动隐藏右侧浮动 `RightSideStack`。
+ *
+ * @param props - 组件属性 {@link WorkspacePageProps}
+ * @returns 独立工作区检查路由视图
  */
 export const WorkspacePage: React.FC<WorkspacePageProps> = ({ className }) => (
   <div

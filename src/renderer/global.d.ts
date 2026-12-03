@@ -1,18 +1,48 @@
+/**
+ * `[Renderer]` 渲染进程全局 `Window` 环境声明扩展模块。
+ *
+ * @remarks
+ * 本模块为渲染层提供与宿主进程隔离的双运行时全局类型视图，始终将 Preload 注入对象
+ * `window.zephyr` 视为可选属性，确保纯浏览器静态 Web 构建与单元测试环境下不会误假设
+ * Electron 原生桥接一定存在。
+ *
+ * ## 架构边界
+ *
+ * 上层 Store、Hook 与业务 Feature 严禁直接读取 `window.zephyr`，所有跨进程能力调用必须
+ * 统一经由 `@/platform` 模块提供的 `getZephyrClient()` 与 `detectRuntime()` 入口完成。
+ *
+ * @packageDocumentation
+ */
+
 import type { ZephyrDesktopApi } from '@shared/contracts/desktop-api';
 
+// ==============================
+// 双运行时宿主窗口视图类型
+// ==============================
+
 /**
- * Safe ambient Window view used by the dual-runtime platform adapter (`src/renderer/platform/`).
- * Always treats `zephyr` as optional so static Web builds never assume preload injection.
+ * 供双运行时平台适配层使用的安全 `Window` 局部视图类型。
+ *
+ * @remarks
+ * 将 `zephyr` 显式标记为可选，避免静态 Web 构建在未注入 Preload 桥接时触发类型或运行期假定错误。
  */
 export interface ZephyrAmbientWindow {
+  /** Electron Preload 注入的白名单桌面桥接对象；纯 Web 运行时为 `undefined`。 */
   zephyr?: ZephyrDesktopApi;
 }
+
+// ==============================
+// 全局 Window 接口扩展声明
+// ==============================
 
 declare global {
   interface Window {
     /**
-     * Present in Electron preload; undefined in standalone static Web runtime.
-     * New code MUST use `getZephyrClient()` / `detectRuntime()` instead of `window.zephyr`.
+     * Electron Preload 注入的受限桌面桥接对象；纯静态 Web 运行时为 `undefined`。
+     *
+     * @remarks
+     * 新代码必须通过 `@/platform` 的 `getZephyrClient()` 或 `detectRuntime()`
+     * 访问宿主能力，禁止直接依赖 `window.zephyr`。
      */
     zephyr?: ZephyrDesktopApi;
   }

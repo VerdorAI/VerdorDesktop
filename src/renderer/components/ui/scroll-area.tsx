@@ -2,6 +2,21 @@ import * as React from 'react';
 import * as ScrollAreaPrimitive from '@radix-ui/react-scroll-area';
 import { cn } from '@/lib/utils';
 
+/**
+ * `[Renderer]` 自定义样式滚动区域容器，封装 `@radix-ui/react-scroll-area`。
+ *
+ * @remarks
+ * 内部默认装配全尺寸 `Viewport`、纵向 {@link ScrollBar} 与角落填充 `Corner`；
+ * 当需要横向滚动条时可额外传入 `<ScrollBar orientation="horizontal" />` 作为子级（或配合内容超出容器使用）。
+ * 外层通常须指定显式高度或最大高度（如 `h-72` 或 `flex-1 min-h-0`）以触发内部滚动；`ref` 透传至根节点。
+ *
+ * @example
+ * ```tsx
+ * <ScrollArea className="h-64 rounded-lg border border-border">
+ *   <div className="p-3">长内容区域...</div>
+ * </ScrollArea>
+ * ```
+ */
 const ScrollArea = React.forwardRef<
   React.ComponentRef<typeof ScrollAreaPrimitive.Root>,
   React.ComponentPropsWithoutRef<typeof ScrollAreaPrimitive.Root>
@@ -21,6 +36,11 @@ const ScrollArea = React.forwardRef<
 ));
 ScrollArea.displayName = ScrollAreaPrimitive.Root.displayName;
 
+/**
+ * `[Renderer]` {@link ScrollArea} 的自定义主题色滑块滚动条组件。
+ *
+ * @defaultValue `orientation = 'vertical'`
+ */
 const ScrollBar = React.forwardRef<
   React.ComponentRef<typeof ScrollAreaPrimitive.ScrollAreaScrollbar>,
   React.ComponentPropsWithoutRef<typeof ScrollAreaPrimitive.ScrollAreaScrollbar>

@@ -3,21 +3,43 @@ import { AlertCircle, AlertTriangle, Info, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useUiStore, type UiToast } from '@/stores/ui.store';
 
+// ==============================
+// 导出常量与 Props 类型定义
+// ==============================
+
+/** `[Renderer]` 单条全局 Toast 通知默认自动消失时长（毫秒）。 */
 export const DEFAULT_TOAST_DURATION_MS = 3600;
+
+/** `[Renderer]` 同屏最多同时展示的 Toast 通知条数上限（超出仅保留最新若干条）。 */
 export const MAX_VISIBLE_TOASTS = 3;
 
+/**
+ * `[Renderer]` {@link ToastViewport} 全局通知视口组件属性。
+ */
 export interface ToastViewportProps {
-  /** Auto-dismiss timeout in milliseconds (default 3600ms). */
+  /**
+   * 通知条自动关闭延时（毫秒）；传入 `<= 0` 时不自动关闭，须由用户手动点击关闭。
+   *
+   * @defaultValue 3600
+   */
   durationMs?: number;
+
+  /** 覆盖外层固定定位视口容器的额外样式类名。 */
   className?: string;
 }
 
+// ==============================
+// 私有单条 Toast 渲染项与级别样式映射
+// ==============================
+
+// 内部单条通知渲染组件 Props。
 interface ToastItemProps {
-  toast: UiToast;
-  durationMs: number;
-  onDismiss: (id: string) => void;
+  toast: UiToast;                    // 来自 ui.store 的只读通知条目
+  durationMs: number;                // 自动关闭超时时长（毫秒）
+  onDismiss: (id: string) => void;   // 关闭通知回调（关联 store.dismissToast）
 }
 
+// 各通知严重级别对应的图标、图标着色与边框样式表。
 const LEVEL_STYLES: Record<
   UiToast['level'],
   {
@@ -30,19 +52,20 @@ const LEVEL_STYLES: Record<
     icon: Info,
     iconClassName: 'text-primary',
     borderClassName: 'border-border',
-  },
+  }, // 普通提示信息
   warning: {
     icon: AlertTriangle,
     iconClassName: 'text-amber',
     borderClassName: 'border-amber-soft',
-  },
+  }, // 警告提示信息
   error: {
     icon: AlertCircle,
     iconClassName: 'text-destructive',
     borderClassName: 'border-destructive/35',
-  },
+  }, // 错误告警信息
 };
 
+// 单条悬浮 Toast 条目：支持鼠标悬停暂停计时，并在卸载时自动清理定时器。
 const ToastItem: React.FC<ToastItemProps> = React.memo(({ toast, durationMs, onDismiss }) => {
   const [paused, setPaused] = React.useState(false);
 
@@ -87,10 +110,27 @@ const ToastItem: React.FC<ToastItemProps> = React.memo(({ toast, durationMs, onD
 });
 ToastItem.displayName = 'ToastItem';
 
+// ==============================
+// 导出全局通知队列视口组件
+// ==============================
+
 /**
- * Global floating toast queue (`Z-50`, design/0007 §2):
- * - Docked at top-center of `Left Side` to avoid bottom composer and right-side buttons.
- * - Shows at most 3 concurrent toasts with auto-dismiss (default 3600ms, pause on hover).
+ * `[Renderer]` 幽篁桌面端全局悬浮通知队列视口（层叠级别 `Z-50`）。
+ *
+ * @remarks
+ * 直接订阅 `useUiStore` 的 `toasts` 与 `dismissToast` 维护通知渲染：
+ * - 固定停靠在窗口顶部水平居中位置（`top-3 left-1/2 -translate-x-1/2`、`z-[var(--z-toast)]`），
+ *   避开底部对话输入栏与右侧辅助区操作按钮；
+ * - 最多同时显示最近 {@link MAX_VISIBLE_TOASTS}（3）条通知，支持鼠标悬停暂停自动关闭与手动点击消除；
+ * - 外层区域声明 `role="region"` 与 `aria-live="polite"`，其中 `error` 级条目使用 `role="alert"` 优先播报。
+ *
+ * @defaultValue `durationMs = 3600`
+ *
+ * @example
+ * ```tsx
+ * // 挂载于 WorkbenchShell 全局根布局中，配合 useUiStore().pushToast(...) 触发通知
+ * <ToastViewport />
+ * ```
  */
 export const ToastViewport: React.FC<ToastViewportProps> = ({
   durationMs = DEFAULT_TOAST_DURATION_MS,

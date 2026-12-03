@@ -5,32 +5,59 @@ import { FileTypeColorIcon } from '@/components/icons/index';
 import { cn } from '@/lib/utils';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 
+// ==============================
+// 导出句柄接口、属性与补全弹窗
+// ==============================
+
+/**
+ * {@link MentionPopover} 通过 `React.useImperativeHandle` 对外暴露的命令式键盘句柄。
+ *
+ * @remarks
+ * 由外层 `ComposerBar` 捕获文本域 `onKeyDown` 后转发，保证用户按上下方向键或回车时
+ * 光标与输入焦点始终留驻在 `<textarea>` 内部而不发生闪烁失焦。
+ */
 export interface MentionPopoverHandle {
+  /**
+   * 拦截并消费文本域键盘事件（`ArrowUp` / `ArrowDown` / `Enter` / `Tab` / `Escape`）。
+   * 返回 `true` 表示事件已被本弹窗消费，外层不应继续触发消息提交。
+   */
   handleKeyDown: (event: React.KeyboardEvent<HTMLTextAreaElement>) => boolean;
 }
 
+/**
+ * {@link MentionPopover} 组件的输入属性。
+ */
 export interface MentionPopoverProps {
+  /** 受控打开状态；`false` 时组件直接返回 `null` 并重置高亮索引与错误消息。 */
   open: boolean;
+  /** 用于查询工作区文件的根目录绝对路径；为空串时提示未绑定工作区。 */
   workspaceRoot: string;
+  /** `@` 之后的当前过滤关键词文本。 */
   query: string;
+  /** 用户通过鼠标或键盘确认选择某个文件/目录候选项时的回调。 */
   onSelect: (candidate: MentionCandidate__Output) => void;
+  /** 请求关闭弹窗的回调（如按下 `Escape`）。 */
   onClose: () => void;
+  /** 附加到弹窗 `role="listbox"` 容器的自定义样式类名。 */
   className?: string;
 }
 
-function splitPathParts(rawPath: string): { fileName: string; dirPath: string } {
-  const normalized = rawPath.replace(/\\/g, '/');
-  const idx = normalized.lastIndexOf('/');
-  if (idx < 0) return { fileName: normalized, dirPath: '' };
-  return {
-    fileName: normalized.slice(idx + 1),
-    dirPath: normalized.slice(0, idx),
-  };
-}
-
 /**
- * Keyboard-driven `@mention` file completion popover backed by `useWorkspaceStore.completeMention`.
- * Uses imperative keydown handling so the PromptInput textarea retains focus without flicker.
+ * `[Renderer]` 键盘驱动的 `@mention` 工作区文件补全浮层。
+ *
+ * @remarks
+ * ## 竞态防护与防抖契约
+ *
+ * - 通过 `65ms` `setTimeout` 防抖后调用 `useWorkspaceStore.completeMention` 检索至多 20 条候选，
+ *   并在依赖变更或卸载时清除未触发的定时器；
+ * - 每次触发查询递增局部单调序列号 `requestSeqRef`，慢返回的过期 Promise 结果或异常会被直接丢弃，
+ *   防止快速连续键入时旧列表反覆盖新检索结果。
+ *
+ * ## ARIA 与 Ref 契约
+ *
+ * - 支持通过 React 19 `ref`（`React.forwardRef`）获取 {@link MentionPopoverHandle}；
+ * - 列表项在 `onMouseDown` 中调用 `e.preventDefault()` 完成选中，避免鼠标点击夺走文本域焦点；
+ * - 无障碍语义采用 `role="listbox"` 与子项 `role="option"` + `aria-selected`。
  */
 export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopoverProps>(
   function MentionPopover({ open, workspaceRoot, query, onSelect, onClose, className }, ref) {
@@ -167,7 +194,7 @@ export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopo
                   data-mention-index={idx}
                   onMouseEnter={() => setActiveIndex(idx)}
                   onMouseDown={(e) => {
-                    // Prevent textarea blur before selection completes.
+                    // 阻止文本域失去焦点而提前销毁触发上下文。
                     e.preventDefault();
                     onSelect(candidate);
                   }}
@@ -210,3 +237,18 @@ export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopo
     );
   },
 );
+
+// ==============================
+// 私有路径拆分辅助函数
+// ==============================
+
+// 将候选文件路径规范化为文件名与父目录两段，便于分主次排版展示。
+function splitPathParts(rawPath: string): { fileName: string; dirPath: string } {
+  const normalized = rawPath.replace(/\\/g, '/');
+  const idx = normalized.lastIndexOf('/');
+  if (idx < 0) return { fileName: normalized, dirPath: '' };
+  return {
+    fileName: normalized.slice(idx + 1),
+    dirPath: normalized.slice(0, idx),
+  };
+}

@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 48px 极简顶部上下文标题栏组件（含 Electron macOS 红绿灯安全区自适应）。
+ */
+
 import * as React from 'react';
 import { useLocation } from '@tanstack/react-router';
 import { FolderOpen, PanelLeftOpen, PanelRightClose, PanelRightOpen } from 'lucide-react';
@@ -8,23 +12,42 @@ import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 
+// ==============================
+// 导出 Props 契约与标题栏组件
+// ==============================
+
+/**
+ * {@link TitleBar} 的组件属性接口。
+ */
 export interface TitleBarProps {
-  /** Whether the sidebar is currently rendered in narrow Drawer mode (< 1024px). */
+  /**
+   * 左侧导航栏当前是否以窄屏抽屉模式（`< 1024px`）渲染。
+   *
+   * @defaultValue false
+   */
   isNarrowViewport?: boolean;
-  /** Callback when clicking the expand-sidebar button. */
+  /** 点击左侧展开边栏按钮时的回调；未传入时默认回退调用 `useUiStore.toggleSidebar`。 */
   onOpenSidebar?: () => void;
-  /** Optional minimal right-side action slot (must never introduce text clutter). */
+  /** 可选右侧扩展操作插槽（遵循极简视觉约束，仅放置轻量图标控件）。 */
   rightExtra?: React.ReactNode;
+  /** 可选追加至标题栏 `<header>` 容器的自定义类名。 */
   className?: string;
 }
 
 /**
- * Minimal 48px (`h-12`) context bar aligned with design/0007 §4.1:
- * - Preserves Electron macOS drag region and 76px traffic-light safe zone when sidebar is hidden/narrow
- *   (automatically reclaimed in pure static Web runtime).
- * - Left: collapsed/narrow `PanelLeftOpen` toggle + `project / session` breadcrumb (prefers local alias).
- * - Right: strictly icon-only Lucide 1.75px buttons (`FolderOpen` + `PanelRightClose`/`PanelRightOpen`),
- *   zero visible Chinese/English text labels or counters.
+ * `[Renderer]` 对齐 `design/0007 §4.1` 的 48px（`h-12`）极简顶部上下文标题栏。
+ *
+ * @remarks
+ * - **Electron 与 Web 平台差异**：
+ *   - 在 Electron 桌面运行时下，`<header>` 挂载 `WebkitAppRegion: 'drag'` 支持原生无边框窗口拖拽，
+ *     左右交互按钮区域显式隔离为 `WebkitAppRegion: 'no-drag'`；
+ *   - 当左侧浮动导航栏收起或视口处于窄屏 Drawer 模式时，TitleBar 在 Electron 运行时自动应用 `pl-[76px]`
+ *     为 macOS 左上角红绿灯窗口控件保留安全区；在纯 Web 运行时中自动回收该 76px 留白。
+ * - **导航与 ARIA 语义**：
+ *   - 左侧展示受控于路由的页面标题或 `项目名 / 对话标题` 面包屑（优先使用 `localSessionAliases` 本地别名）；
+ *   - 右侧在非全屏页面仅渲染 `1.75px` 描边纯图标按钮（打开文件系统带 `data-open-file="true"`，
+ *     展开/收起右侧栏按钮带 `aria-pressed` 与快捷键提示），不输出任何文字计数或干扰标签。
+ * - **祖先约束**：必须在 TanStack Router 上下文内渲染（内部调用 `useLocation`）。
  */
 export const TitleBar: React.FC<TitleBarProps> = ({
   isNarrowViewport = false,
@@ -50,7 +73,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
 
   const isElectron = capabilities.runtime === 'electron';
   const showExpandButton = isNarrowViewport || !sidebarOpen;
-  // When the floating left sidebar is hidden in Electron macOS, TitleBar inherits the 76px traffic-light safe zone.
+  // Electron macOS 下左侧浮动边栏隐藏时，由 TitleBar 承接左上角 76px 红绿灯安全让位区。
   const needsTrafficLightOffset = isElectron && showExpandButton;
 
   const pathname = location.pathname;

@@ -1,3 +1,13 @@
+/**
+ * `[Renderer]` 守护进程节点连接、本机探活、远程节点配置档案与 Harness 能力矩阵状态库。
+ *
+ * @remarks
+ * 本模块运行于浏览器/渲染进程，通过 {@link getZephyrClient} 统一适配器屏蔽 Electron IPC
+ * 与纯 Web Connect-Web 之间的差异。所有操作均维护多节点列表 `nodes` 与当前活跃节点
+ * `activeNodeId`，可供 React 组件通过选择器订阅，或在事件回调、路由守卫中通过
+ * `useConnectionStore.getState()` 读取与更新。
+ */
+
 import { create } from 'zustand';
 import type {
   ConnectionConfig,
@@ -9,18 +19,37 @@ import type {
 } from '@shared/types/index';
 import { getZephyrClient } from '@/platform/runtime';
 
+// ==============================
+// 导出类型与初始常量
+// ==============================
+
+/**
+ * 节点切换器与状态栏展示的单个守护进程连接条目快照。
+ */
 export interface NodeConnectionEntry {
+  /** 由连接握手或配置推导出的节点唯一标识。 */
   readonly nodeId: string;
+  /** 用于 UI 展示的节点可读名称（如配置档案名、主机名或传输标签）。 */
   readonly label: string;
+  /** 连接运行模式；尚未建立配置时为 `null`。 */
   readonly mode: ConnectionMode | null;
+  /** 当前传输通道标签（如 UDS、SSH 隧道或 Connect HTTPS）。 */
   readonly transportLabel: string;
+  /** 实际连接的终结点地址或 Socket 路径。 */
   readonly endpointAddress: string;
+  /** 当前连接状态机阶段。 */
   readonly status: ConnectionState['status'];
+  /** 握手返回的目标宿主主机名；未握手时为 `undefined`。 */
   readonly hostname?: string;
+  /** 是否为随桌面进程启停的临时边车守护进程。 */
   readonly ephemeral?: boolean;
+  /** 成功建立连接的 Unix 毫秒时间戳；未连接时为 `null`。 */
   readonly connectedAtUnixMs: number | null;
 }
 
+/**
+ * 渲染层初始未连接状态快照，用于在启动或调用 {@link ConnectionStoreState.reset} 时重置连接态。
+ */
 export const INITIAL_CONNECTION_STATE: ConnectionState = {
   status: 'disconnected',
   mode: null,
@@ -33,6 +62,21 @@ export const INITIAL_CONNECTION_STATE: ConnectionState = {
   connectedAtUnixMs: null,
 };
 
+// ==============================
+// 导出纯辅助函数
+// ==============================
+
+/**
+ * 从当前连接状态与可选连接配置中推导稳定的节点唯一标识。
+ *
+ * @remarks
+ * 推导优先级依次为：握手返回的 `daemonId`、远程配置 `profileId`、
+ * 本机模式固定键（`'local-ephemeral'` / `'local-daemon'`）、终结点地址，最后回退为 `'default-node'`。
+ *
+ * @param state - 当前守护进程连接状态快照
+ * @param config - 发起连接时使用的可选连接配置
+ * @returns 用于路由参数与节点索引的稳定节点标识字符串
+ */
 export function deriveNodeIdFromConnection(
   state: ConnectionState,
   config?: ConnectionConfig,
@@ -49,71 +93,82 @@ export function deriveNodeIdFromConnection(
   return 'default-node';
 }
 
-function deriveNodeLabel(state: ConnectionState, config?: ConnectionConfig): string {
-  if (config?.mode === 'remote' && config.profileName) {
-    return config.profileName;
-  }
-  if (state.handshake?.hostname) {
-    return state.handshake.ephemeral
-      ? `${state.handshake.hostname} (临时边车)`
-      : state.handshake.hostname;
-  }
-  if (state.transportLabel) return state.transportLabel;
-  return state.mode === 'ephemeral' ? '本地临时边车' : '本地 Daemon';
-}
+// ==============================
+// 导出 Store 契约与实例
+// ==============================
 
-function upsertNodeEntry(
-  nodes: readonly NodeConnectionEntry[],
-  state: ConnectionState,
-  config?: ConnectionConfig,
-): { nodes: NodeConnectionEntry[]; nodeId: string | null } {
-  if (state.status === 'disconnected' && !state.handshake && !state.endpointAddress) {
-    return { nodes: [...nodes], nodeId: null };
-  }
-
-  const nodeId = deriveNodeIdFromConnection(state, config);
-  const entry: NodeConnectionEntry = {
-    nodeId,
-    label: deriveNodeLabel(state, config),
-    mode: state.mode,
-    transportLabel: state.transportLabel,
-    endpointAddress: state.endpointAddress,
-    status: state.status,
-    hostname: state.handshake?.hostname || undefined,
-    ephemeral: state.handshake?.ephemeral ?? false,
-    connectedAtUnixMs: state.connectedAtUnixMs,
-  };
-
-  const idx = nodes.findIndex((item) => item.nodeId === nodeId);
-  const nextNodes =
-    idx >= 0 ? nodes.map((item, i) => (i === idx ? entry : item)) : [...nodes, entry];
-  return { nodes: nextNodes, nodeId };
-}
-
+/**
+ * 连接状态库（{@link useConnectionStore}）的状态字段与操作契约。
+ */
 export interface ConnectionStoreState {
+  /** 已记录的历史与当前连接节点条目列表。 */
   nodes: NodeConnectionEntry[];
+  /** 当前处于激活状态的节点标识；未连接时为 `null`。 */
   activeNodeId: string | null;
+  /** 当前主连接的底层状态快照与握手信息。 */
   connection: ConnectionState;
+  /** 最近一次本机常驻守护进程探活结果；未探测过时为 `null`。 */
   probeResult: LocalDaemonProbeResult | null;
+  /** 是否正在执行本机守护进程探活。 */
   probingLocal: boolean;
+  /** 已保存的远程节点连接配置档案列表（不含明文密钥）。 */
   profiles: RemoteNodeProfile[];
+  /** 是否正在执行连接握手过程。 */
   connecting: boolean;
+  /** 是否正在强制探测或刷新可用 Harness 列表。 */
   harnessesProbing: boolean;
+  /** 最近一次连接或探活失败的错误消息；无错误时为 `null`。 */
   lastError: string | null;
 
+  /**
+   * 从宿主客户端拉取当前连接状态并同步至 Store。
+   *
+   * @remarks
+   * 若拉取失败会记录 `lastError` 而不抛出异常，并回退返回当前缓存的 `connection`。
+   */
   hydrateConnectionState: () => Promise<ConnectionState>;
+  /** 将来自主机推送或请求返回的连接状态应用到 `connection` 与 `nodes` 列表。 */
   applyConnectionState: (state: ConnectionState, config?: ConnectionConfig) => void;
+  /**
+   * 探测本机是否存在可复用的常驻守护进程。
+   *
+   * @throws 当运行时不支持本机探活（如纯 Web 环境）或底层探测异常时向上抛出
+   */
   probeLocalDaemon: () => Promise<LocalDaemonProbeResult | null>;
+  /**
+   * 按指定配置连接目标守护进程节点并更新状态机。
+   *
+   * @throws 连接失败时将状态标记为 `'error'`、记录 `lastError` 后重新抛出原异常
+   */
   connect: (config: ConnectionConfig) => Promise<ConnectionState>;
+  /** 主动断开当前守护进程连接并同步更新断开状态。 */
   disconnect: () => Promise<ConnectionState>;
+  /** 手动切换当前激活节点标识（传 `null` 表示清空激活焦点）。 */
   setActiveNode: (nodeId: string | null) => void;
+  /** 从宿主存储加载远程节点配置档案列表。 */
   loadProfiles: () => Promise<RemoteNodeProfile[]>;
+  /** 保存或更新远程节点配置档案并刷新内存列表。 */
   saveProfile: (profile: Omit<RemoteNodeProfile, 'updatedUnixMs'>) => Promise<RemoteNodeProfile[]>;
+  /** 按 ID 删除已保存的远程节点配置档案并刷新内存列表。 */
   deleteProfile: (id: string) => Promise<RemoteNodeProfile[]>;
+  /**
+   * 刷新当前已连接节点的执行引擎（Harness）可用性列表。
+   *
+   * @throws 当探活失败时清除 `harnessesProbing` 状态、写入 `lastError` 后重新抛出
+   */
   refreshHarnesses: (forceProbe?: boolean) => Promise<HarnessInfo__Output[]>;
+  /** 重置连接状态、节点缓存与探测结果至初始未连接状态（保留已加载的 `profiles`）。 */
   reset: () => void;
 }
 
+/**
+ * 管理守护进程节点连接、远程节点档案与 Harness 探测的 Zustand Store。
+ *
+ * @remarks
+ * 在 React 组件中建议按需订阅细粒度字段（例如 `useConnectionStore((s) => s.connection.status)`），
+ * 避免订阅整个 Store 引发多余重渲染。在路由守卫与非组件回调中应通过
+ * `useConnectionStore.getState()` 直接读取快照或触发动作。
+ */
 export const useConnectionStore = create<ConnectionStoreState>((set, get) => ({
   nodes: [],
   activeNodeId: null,
@@ -259,3 +314,50 @@ export const useConnectionStore = create<ConnectionStoreState>((set, get) => ({
     });
   },
 }));
+
+// ==============================
+// 私有节点列表推导辅助
+// ==============================
+
+// 按连接配置档案名、握手主机名与传输标签依次生成用于展示的节点名称。
+function deriveNodeLabel(state: ConnectionState, config?: ConnectionConfig): string {
+  if (config?.mode === 'remote' && config.profileName) {
+    return config.profileName;
+  }
+  if (state.handshake?.hostname) {
+    return state.handshake.ephemeral
+      ? `${state.handshake.hostname} (临时边车)`
+      : state.handshake.hostname;
+  }
+  if (state.transportLabel) return state.transportLabel;
+  return state.mode === 'ephemeral' ? '本地临时边车' : '本地 Daemon';
+}
+
+// 将最新连接快照合并进节点历史列表，若已存在相同 nodeId 则原地替换。
+function upsertNodeEntry(
+  nodes: readonly NodeConnectionEntry[],
+  state: ConnectionState,
+  config?: ConnectionConfig,
+): { nodes: NodeConnectionEntry[]; nodeId: string | null } {
+  if (state.status === 'disconnected' && !state.handshake && !state.endpointAddress) {
+    return { nodes: [...nodes], nodeId: null };
+  }
+
+  const nodeId = deriveNodeIdFromConnection(state, config);
+  const entry: NodeConnectionEntry = {
+    nodeId,
+    label: deriveNodeLabel(state, config),
+    mode: state.mode,
+    transportLabel: state.transportLabel,
+    endpointAddress: state.endpointAddress,
+    status: state.status,
+    hostname: state.handshake?.hostname || undefined,
+    ephemeral: state.handshake?.ephemeral ?? false,
+    connectedAtUnixMs: state.connectedAtUnixMs,
+  };
+
+  const idx = nodes.findIndex((item) => item.nodeId === nodeId);
+  const nextNodes =
+    idx >= 0 ? nodes.map((item, i) => (i === idx ? entry : item)) : [...nodes, entry];
+  return { nodes: nextNodes, nodeId };
+}

@@ -1,22 +1,41 @@
+/**
+ * `[Renderer]` 渲染进程 React 顶层未捕获异常错误边界组件。
+ */
+
 import React from 'react';
 import { detectRuntime } from '@/platform/runtime';
 
+// ==============================
+// 导出组件契约与错误边界实现
+// ==============================
+
+/**
+ * {@link ErrorBoundary} 的组件属性接口。
+ */
 export interface ErrorBoundaryProps {
+  /** 受错误边界保护的子组件树。 */
   children: React.ReactNode;
+  /**
+   * 可选的自定义降级渲染函数；未传入时展示幽篁工作台内置错误恢复卡片。
+   */
   fallback?: (context: {
     error: Error;
     reset: () => void;
     copyDiagnostics: () => Promise<boolean>;
   }) => React.ReactNode;
+  /** 捕获到渲染异常后的可选外部上报回调，透传原始错误及 React 组件堆栈。 */
   onError?: (error: Error, errorInfo: React.ErrorInfo) => void;
 }
 
-interface ErrorBoundaryState {
-  error: Error | null;
-  componentStack: string;
-  copied: boolean;
-}
-
+/**
+ * `[Renderer]` 捕获子树渲染阶段及生命周期异常的 React 类错误边界组件。
+ *
+ * @remarks
+ * - **可访问性**：内置兜底视图挂载 `role="alert"` 以便辅助技术立即播报渲染中断；
+ * - **诊断与隐私**：`copyDiagnostics` 会构造包含时间戳、运行时类型（`electron` / `web`）、
+ *   脱敏错误堆栈及 React 组件栈的纯文本诊断报告；当运行环境禁止访问系统剪贴板时静默降级返回 `false`；
+ * - **恢复语义**：点击「重新加载视图」调用内部 `handleReset` 清除异常状态并尝试重新挂载子树。
+ */
 export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoundaryState> {
   override state: ErrorBoundaryState = {
     error: null,
@@ -24,10 +43,12 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
     copied: false,
   };
 
+  /** 从异常派生状态使下一次渲染切换至降级错误界面。 */
   static getDerivedStateFromError(error: Error): Partial<ErrorBoundaryState> {
     return { error };
   }
 
+  /** 记录 React 组件调用栈并通知可选的外部 {@link ErrorBoundaryProps.onError} 回调。 */
   override componentDidCatch(error: Error, errorInfo: React.ErrorInfo): void {
     this.setState({ componentStack: errorInfo.componentStack ?? '' });
     this.props.onError?.(error, errorInfo);
@@ -65,7 +86,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
         return true;
       }
     } catch {
-      // Clipboard unavailable in restricted context.
+      // 受限上下文或未授权环境中剪贴板写入不可用时安全降级。
     }
     return false;
   };
@@ -117,4 +138,14 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
       </div>
     );
   }
+}
+
+// ==============================
+// 内部运行态状态模型
+// ==============================
+
+interface ErrorBoundaryState {
+  error: Error | null;     // 捕获到的运行时异常对象，无错误时为 null
+  componentStack: string;  // React 提供的组件出错调用栈描述
+  copied: boolean;         // 诊断报告是否已成功复制到系统剪贴板
 }

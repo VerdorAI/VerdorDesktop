@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 工作台底部可选低噪状态栏组件。
+ */
+
 import * as React from 'react';
 import { StatusIndicator, type StatusKind } from '@/components/common';
 import { HarnessBrandIcon } from '@/components/icons';
@@ -6,21 +10,31 @@ import { cn } from '@/lib/utils';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useSessionStore } from '@/stores/session.store';
 
+// ==============================
+// 导出 Props 契约与状态栏组件
+// ==============================
+
+/**
+ * {@link StatusBar} 的组件属性接口。
+ */
 export interface StatusBarProps {
-  /** Whether to dock a compact 0fps PetWidget on the right (default true). */
+  /**
+   * 是否在状态栏右侧停靠展示 0fps 紧凑型桌宠组件（`PetWidget`）。
+   *
+   * @defaultValue true
+   */
   showPet?: boolean;
+  /** 可选追加至底部栏容器的自定义样式类名。 */
   className?: string;
 }
 
-function mapStatus(status: 'disconnected' | 'connecting' | 'connected' | 'error'): StatusKind {
-  if (status === 'connected') return 'connected';
-  if (status === 'connecting') return 'connecting';
-  if (status === 'error') return 'error';
-  return 'idle';
-}
-
 /**
- * Low-noise optional bottom status bar: node epoch/transport, active Harness summary, and compact Pet dock.
+ * `[Renderer]` 工作台底部 28px（`h-7`）低噪状态栏。
+ *
+ * @remarks
+ * 采用语义化 `<footer>` 元素（`data-slot="status-bar"`），左侧显示节点连接状态、主机名或传输标签
+ * 与守护进程 `daemonEpoch` 短标识；右侧显示当前会话绑定的执行引擎（Harness）品牌图标，并可选停靠
+ * 紧凑形态的 `PetWidget`。仅依赖全局 Store 与内部 `React.useMemo`，无需额外注入专用 Context。
  */
 export const StatusBar: React.FC<StatusBarProps> = ({ showPet = true, className }) => {
   const connection = useConnectionStore((s) => s.connection);
@@ -71,3 +85,15 @@ export const StatusBar: React.FC<StatusBarProps> = ({ showPet = true, className 
   );
 };
 StatusBar.displayName = 'StatusBar';
+
+// ==============================
+// 私有状态枚举映射辅助
+// ==============================
+
+// 将连接层状态机枚举映射为通用 StatusIndicator 视觉状态。
+function mapStatus(status: 'disconnected' | 'connecting' | 'connected' | 'error'): StatusKind {
+  if (status === 'connected') return 'connected';
+  if (status === 'connecting') return 'connecting';
+  if (status === 'error') return 'error';
+  return 'idle';
+}

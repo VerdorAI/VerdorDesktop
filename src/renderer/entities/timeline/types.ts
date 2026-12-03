@@ -1,3 +1,11 @@
+/**
+ * `[Renderer]` 会话时间线活动步骤、Git 元数据、不可变回合与视图状态核心领域模型。
+ *
+ * @remarks
+ * 本模块仅包含纯 TypeScript 类型、只读常量映射及空状态工厂函数 {@link createEmptySessionViewState}，
+ * 供时间线分类器、增量归约器、快照水合器以及上层 React 组件共享。
+ */
+
 import type {
   ApprovalDecisionKind,
   HarnessCapabilities__Output,
@@ -5,6 +13,13 @@ import type {
   SessionSummary__Output,
 } from '@shared/types/index';
 
+// ==============================
+// 活动动词标签与 Diff 统计模型
+// ==============================
+
+/**
+ * 统一时间线活动步骤的标准化动词分类标识（对应 `design/0006`）。
+ */
 export type ActivityVerbKind =
   | 'thinking'
   | 'read'
@@ -17,166 +32,334 @@ export type ActivityVerbKind =
   | 'approval'
   | 'tool';
 
+/**
+ * 活动动词对应的进行态与完成态双态中文展示文案。
+ */
 export interface ActivityVerbLabel {
+  /** 工具或步骤处于运行中时显示的进行态标签（如 `'读取中'`）。 */
   readonly active: string;
+  /** 工具或步骤完成后显示的完成态标签（如 `'已读取'`）。 */
   readonly done: string;
 }
 
+/**
+ * 标准化活动动词 {@link ActivityVerbKind} 到中文双态文案 {@link ActivityVerbLabel} 的冻结映射表。
+ */
 export const ACTIVITY_VERB_LABELS: Readonly<Record<ActivityVerbKind, ActivityVerbLabel>> =
   Object.freeze({
-    thinking: { active: '思考中', done: '已思考' },
-    read: { active: '读取中', done: '已读取' },
-    search: { active: '检索中', done: '已检索' },
-    edit: { active: '编辑中', done: '已编辑' },
-    exec: { active: '执行中', done: '已执行' },
-    git_commit: { active: '提交中', done: '已提交' },
-    git_push: { active: '推送中', done: '已推送' },
-    git_switch_repo: { active: '切换仓库中', done: '已切换仓库' },
-    approval: { active: '等待审批', done: '已审批' },
-    tool: { active: '调用中', done: '已调用' },
+    thinking: { active: '思考中', done: '已思考' },         // 深度推理与思考步骤
+    read: { active: '读取中', done: '已读取' },             // 读取文件内容或查看目录
+    search: { active: '检索中', done: '已检索' },           // 代码检索、正则查找或文件枚举
+    edit: { active: '编辑中', done: '已编辑' },             // 编辑、写入或补丁修改文件
+    exec: { active: '执行中', done: '已执行' },             // 运行终端或 Shell 命令
+    git_commit: { active: '提交中', done: '已提交' },       // Git 提交变更专项事件
+    git_push: { active: '推送中', done: '已推送' },         // Git 推送分支至远端专项事件
+    git_switch_repo: { active: '切换仓库中', done: '已切换仓库' }, // Git 切换仓库/分支/Worktree 事件
+    approval: { active: '等待审批', done: '已审批' },       // 工具调用人工权限审批节点
+    tool: { active: '调用中', done: '已调用' },             // 未命中专用分类的通用工具调用
   });
 
+/**
+ * 文件编辑或提交产出的行级变更统计信息。
+ */
 export interface DiffStats {
+  /** 新增代码行数（`+N`）。 */
   readonly added: number;
+  /** 删除代码行数（`-M`）。 */
   readonly removed: number;
 }
 
+// ==============================
+// Git 专项事件元数据模型
+// ==============================
+
+/**
+ * 从 `git commit` 工具调用或命令输出提取的结构化提交元数据。
+ */
 export interface GitCommitMetadata {
+  /** 完整 40 位或提取到的提交哈希；未知时为空串 `''`。 */
   readonly hash: string;
+  /** 7 位短提交哈希；未知时为空串 `''`。 */
   readonly shortHash: string;
+  /** 提交首行摘要标题；无法提取时回退为 `'提交变更'`。 */
   readonly summary: string;
+  /** 所属仓库目录名称（可选）。 */
   readonly repo?: string;
+  /** 提交所在分支名称（可选）。 */
   readonly branch?: string;
+  /** 本次提交涉及的变更文件数量（可选）。 */
   readonly filesChanged?: number;
+  /** 本次提交总计新增行数（可选）。 */
   readonly insertions?: number;
+  /** 本次提交总计删除行数（可选）。 */
   readonly deletions?: number;
 }
 
+/**
+ * 单次 `git push` 包含的提交列表条目摘要。
+ */
 export interface GitPushCommitEntry {
+  /** 7 位短提交哈希（缺失时回退为 `'-------'`）。 */
   readonly shortHash: string;
+  /** 提交摘要信息。 */
   readonly summary: string;
+  /** 该提交涉及的文件数量（可选）。 */
   readonly filesChanged?: number;
 }
 
+/**
+ * 从 `git push` 工具调用或命令输出提取的推送元数据。
+ */
 export interface GitPushMetadata {
+  /** 推送远端名称（如 `'origin'`）。 */
   readonly remote: string;
+  /** 目标分支名称（如 `'main'`）。 */
   readonly branch: string;
+  /** 本次推送涵盖的提交总数。 */
   readonly commitCount: number;
+  /** 解析到的提交明细列表；若命令行输出未附带列表则为空数组。 */
   readonly commits: readonly GitPushCommitEntry[];
 }
 
+/**
+ * 切换仓库、分支或 Git Worktree 时提取的上下文变更元数据。
+ */
 export interface GitSwitchRepoMetadata {
+  /** 切换前的源仓库名称（可选）。 */
   readonly fromRepo?: string;
+  /** 切换后的目标仓库名称。 */
   readonly toRepo: string;
+  /** 切换前的源分支名称（可选）。 */
   readonly fromBranch?: string;
+  /** 切换后的目标分支名称（可选）。 */
   readonly toBranch?: string;
+  /** 关联的目标 Git Worktree 绝对路径（可选）。 */
   readonly worktreePath?: string;
 }
 
+/**
+ * 时间线中三类 Git 专项事件的辨析联合类型。
+ *
+ * @remarks
+ * 调用方应通过判别字段 `kind` 执行穷尽分支匹配：
+ * - `'git_commit'`：携带 {@link GitCommitMetadata}；
+ * - `'git_push'`：携带 {@link GitPushMetadata}；
+ * - `'git_switch_repo'`：携带 {@link GitSwitchRepoMetadata}。
+ */
 export type GitEventMetadata =
   | { readonly kind: 'git_commit'; readonly commit: GitCommitMetadata }
   | { readonly kind: 'git_push'; readonly push: GitPushMetadata }
   | { readonly kind: 'git_switch_repo'; readonly switchRepo: GitSwitchRepoMetadata };
 
+/**
+ * 单次工具调用经分类后附加的时间线展示元数据。
+ */
 export interface ActivityStepMeta {
+  /** 归一化的活动动词分类。 */
   readonly verb: ActivityVerbKind;
+  /** 动词对应的进行态/完成态中文标签对。 */
   readonly verbLabel: ActivityVerbLabel;
+  /** 面向摘要行展示的目标对象文本（如文件路径、查询词、命令行或 Git 摘要）。 */
   readonly target: string;
+  /** 从入参提取出的关联文件路径（可选）。 */
   readonly filePath?: string;
+  /** 解析出的行级新增/删除统计（可选）。 */
   readonly diffStats?: DiffStats;
+  /** 命中 Git 专项检测时附带的结构化事件元数据（可选）。 */
   readonly git?: GitEventMetadata;
 }
 
+/**
+ * 会话当前跟踪的活动 Git 仓库与分支上下文。
+ */
 export interface RepoContext {
+  /** 当前仓库目录短名。 */
   readonly repo: string;
+  /** 当前所处分支名（可选）。 */
   readonly branch?: string;
+  /** 当前关联 Worktree 路径（可选）。 */
   readonly worktreePath?: string;
 }
 
+// ==============================
+// 时间线条目与不可变回合结构
+// ==============================
+
+/**
+ * 时间线中的工具调用条目，包含输入输出、耗时与活动分类元数据。
+ */
 export interface ToolCallTimelineItem {
+  /** 条目在时间线中的唯一稳定标识（格式 `tool-<toolCallId>`）。 */
   readonly id: string;
+  /** 辨析判别字段，固定为 `'tool_call'`。 */
   readonly kind: 'tool_call';
+  /** 所属对话回合 ID。 */
   readonly turnId: string;
+  /** 守护进程分配的工具调用唯一 ID。 */
   readonly toolCallId: string;
+  /** 原始工具名称（如 `'read_file'`、`'bash'`）。 */
   readonly toolName: string;
+  /** 工具输入参数 JSON 字符串。 */
   readonly inputJson: string;
+  /** 工具累计标准输出或返回文本。 */
   readonly output: string;
+  /** 工具执行是否以错误结束。 */
   readonly isError: boolean;
+  /** 工具运行生命周期状态。 */
   readonly status: 'running' | 'completed';
+  /** 工具执行耗时（毫秒，仅在完成态且服务端返回时存在）。 */
   readonly durationMs?: number;
+  /** 条目创建的 Unix 毫秒时间戳。 */
   readonly timestampUnixMs: number;
+  /** 活动动词、目标摘要与统计元信息。 */
   readonly activity: ActivityStepMeta;
+  /** 从 `activity.diffStats` 提升的快捷行级 Diff 统计（可选）。 */
   readonly diffStats?: DiffStats;
+  /** 从 `activity.git` 提升的快捷 Git 专项事件元数据（可选）。 */
   readonly gitEvent?: GitEventMetadata;
 }
 
+/**
+ * 时间线中的文本消息类条目，覆盖用户、助手、思考、插队与系统提示等角色。
+ */
 export interface MessageTimelineItem {
+  /** 条目在时间线中的唯一稳定标识。 */
   readonly id: string;
+  /** 辨析判别字段，决定消息气泡或折叠块样式。 */
   readonly kind: 'user' | 'assistant' | 'thinking' | 'steer' | 'follow_up' | 'system' | 'slash';
+  /** 所属对话回合 ID。 */
   readonly turnId: string;
+  /** 消息正文或增量聚合后的完整文本。 */
   readonly text: string;
+  /** 发送该指令或消息的客户端标识（可选）。 */
   readonly clientId?: string;
+  /** 用户消息中通过 `@` 引用的上下文路径列表（可选）。 */
   readonly mentions?: readonly string[];
+  /** 是否为错误提示（常用于 `system` 或 `slash` 失败输出）。 */
   readonly isError?: boolean;
+  /** 当 `kind === 'slash'` 时记录对应的斜杠命令名称（可选）。 */
   readonly command?: string;
+  /** 条目创建的 Unix 毫秒时间戳。 */
   readonly timestampUnixMs: number;
 }
 
+/**
+ * 跨端 First-Decision-Wins 工具审批收敛后在时间线中落盘的横幅条目。
+ */
 export interface ApprovalResolvedBannerItem {
+  /** 条目唯一标识（格式 `approval-res-<approvalId>-<seq>`）。 */
   readonly id: string;
+  /** 辨析判别字段，固定为 `'approval_resolved'`。 */
   readonly kind: 'approval_resolved';
+  /** 所属对话回合 ID。 */
   readonly turnId: string;
+  /** 已完成决策的审批请求 ID。 */
   readonly approvalId: string;
+  /** 关联的挂起工具调用 ID。 */
   readonly toolCallId: string;
+  /** 最终胜出的审批决策枚举值或字符串标识。 */
   readonly decision: ApprovalDecisionKind | string;
+  /** 率先提交该决策的客户端 ID（可能是 Desktop 或远端 CLI）。 */
   readonly resolvedByClientId: string;
+  /** 可选审批附言或拒绝原因。 */
   readonly reason?: string;
+  /** 审批收敛时间戳（Unix 毫秒）。 */
   readonly timestampUnixMs: number;
 }
 
+/**
+ * 时间线虚拟列表与回合容器渲染的条目辨析联合类型。
+ *
+ * @remarks
+ * 通过 `kind` 判别：`'tool_call'` 对应 {@link ToolCallTimelineItem}，
+ * `'approval_resolved'` 对应 {@link ApprovalResolvedBannerItem}，其余消息类归属
+ * {@link MessageTimelineItem}。
+ */
 export type TimelineItem =
   | MessageTimelineItem
   | ToolCallTimelineItem
   | ApprovalResolvedBannerItem;
 
+/**
+ * 单个对话回合（Turn）的生命周期状态。
+ */
 export type TimelineTurnStatus = 'running' | 'completed' | 'aborted' | 'failed';
 
 /**
- * Immutable Turn unit. Committed turns preserve reference identity (`===`)
- * while `activeTurn` streams incremental frames so React.memo skips history re-renders.
+ * 不可变回合容器单元。
+ *
+ * @remarks
+ * 已落盘的历史回合存放于 `committedTurns` 数组中，在流式增量帧推进 `activeTurn` 期间
+ * 严格保持引用不变（`===`），使外层 `React.memo` 组件跳过历史回合重渲染。
  */
 export interface TimelineTurn {
+  /** 回合唯一标识。 */
   readonly turnId: string;
+  /** 当前回合生命周期状态。 */
   readonly status: TimelineTurnStatus;
+  /** 回合内部按时间顺序排列的时间线条目列表。 */
   readonly items: readonly TimelineItem[];
+  /** 回合开始时间戳（Unix 毫秒）。 */
   readonly startedUnixMs: number;
+  /** 回合结算时间戳（Unix 毫秒，仅终态回合存在）。 */
   readonly settledUnixMs?: number;
 }
 
+// ==============================
+// 会话视图状态与工厂函数
+// ==============================
+
+/**
+ * 会话累计 Token 消耗与美元费用汇总。
+ */
 export interface SessionUsageSummary {
+  /** 输入 Token 累计数量。 */
   readonly inputTokens: number;
+  /** 输出 Token 累计数量。 */
   readonly outputTokens: number;
+  /** Prompt Cache 命中读取 Token 数量。 */
   readonly cacheReadTokens: number;
+  /** Prompt Cache 写入 Token 数量。 */
   readonly cacheWriteTokens: number;
+  /** 累计估算花费（美元）。 */
   readonly costUsd: number;
 }
 
+/**
+ * 单个会话在渲染层 Store 中维护的完整不可变视图状态快照。
+ */
 export interface SessionViewState {
+  /** 当前会话摘要元数据；未加载会话时为 `null`。 */
   readonly session: SessionSummary__Output | null;
+  /** 已归约处理的最大单调事件序号字符串（用于 BigInt 比较与断线续传）。 */
   readonly latestSeq: string;
+  /** 已冻结的既往历史回合列表（流式期间保持严格引用不可变）。 */
   readonly committedTurns: readonly TimelineTurn[];
+  /** 当前正在流式执行的活跃回合；无活跃轮次时为 `null`。 */
   readonly activeTurn: TimelineTurn | null;
-  /** Flattened view of committedTurns + activeTurn kept for compatibility & virtual lists. */
+  /** `committedTurns` 与 `activeTurn` 的扁平化视图，供兼容选择器与虚拟列表使用。 */
   readonly items: readonly TimelineItem[];
+  /** 当前挂起等待人工审批的工具调用队列。 */
   readonly pendingApprovals: readonly PendingApproval__Output[];
+  /** 当前活跃回合 ID；空串表示无运行中回合。 */
   readonly activeTurnId: string;
+  /** 协议原始回合状态枚举字符串（如 `'TURN_STATUS_RUNNING'`）。 */
   readonly turnStatus: string;
+  /** 当前会话绑定的 Harness 能力位图；未声明时为 `null`。 */
   readonly capabilities: HarnessCapabilities__Output | null;
+  /** 最近一次回合失败或运行时错误信息；无错误时为 `null`。 */
   readonly lastError: string | null;
+  /** 会话或本轮累计 Token 与费用摘要；尚无上报时为 `null`。 */
   readonly sessionUsage: SessionUsageSummary | null;
+  /** 当前跟踪的 Git 仓库与分支上下文，随工具切换实时更新。 */
   readonly currentRepoContext: RepoContext | null;
 }
 
+/**
+ * 创建初始空的 {@link SessionViewState} 对象。
+ *
+ * @returns 所有队列为空、`latestSeq` 为 `'0'` 的初始会话视图状态
+ */
 export function createEmptySessionViewState(): SessionViewState {
   return {
     session: null,

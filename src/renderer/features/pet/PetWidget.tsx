@@ -3,19 +3,48 @@ import { PetMoodIcon } from '@/components/icons';
 import { cn } from '@/lib/utils';
 import { usePetMood } from './usePetMood';
 
+// ==============================
+// 导出组件属性接口
+// ==============================
+
+/**
+ * {@link PetWidget} 静伴挂件的组件属性。
+ */
 export interface PetWidgetProps {
-  /** Compact variant for StatusBar docking; default renders sidebar one-line companion row. */
+  /**
+   * 展示形态变体：`'compact'` 用于状态栏紧凑停靠，`'sidebar'` 渲染侧栏单行伴随条目。
+   *
+   * @defaultValue `'sidebar'`
+   */
   variant?: 'sidebar' | 'compact';
-  /** Respect `pet.store.placement === 'hidden'` by collapsing the widget (default true). */
+  /**
+   * 是否响应 `pet.store` 中的 `placement === 'hidden'` 设置并自动折叠隐藏组件。
+   *
+   * @defaultValue `true`
+   */
   respectPlacement?: boolean;
-  /** Optional custom click handler; defaults to cycling the 6-state mood preview. */
+  /** 可选自定义点击回调；未传入时默认调用 `cyclePreviewMood()` 轮流预览六态情绪。 */
   onClick?: () => void;
+  /** 追加至根 `<button>` 元素的自定义样式类名。 */
   className?: string;
 }
 
+// ==============================
+// 导出静伴挂件组件
+// ==============================
+
 /**
- * 幽篁灵静伴挂件（0fps 零功耗静默停靠）.
- * Strictly aligned with `0006-desktop-workbench-v1.html` L363-376 & `design/0006 §4`.
+ * `[Renderer]` 幽篁灵静伴挂件（0fps 零功耗静默停靠组件）。
+ *
+ * @remarks
+ * 严格对齐 `0006-desktop-workbench-v1.html`（L363-376）与 `design/0006 §4` 视觉规范：
+ * - **双形态支持**：通过 `variant` 在侧栏行级形态（`'sidebar'`）与底栏紧凑胶囊形态（`'compact'`）间切换；
+ * - **可见性控制**：当 `respectPlacement` 为 `true`（默认）且 Store 处于 `'hidden'` 停靠态时返回 `null`；
+ * - **无障碍与交互**：渲染为原生 `<button type="button">`，携带包含中文状态描述的 `aria-label` 与 `title`
+ *   悬浮提示（存在 `bubbleText` 时优先拼接展示气泡正文）。
+ *
+ * @param props - 组件配置属性，详见 {@link PetWidgetProps}
+ * @returns 渲染后的挂件按钮元素，或处于隐藏状态时返回 `null`
  */
 export const PetWidget: React.FC<PetWidgetProps> = ({
   variant = 'sidebar',

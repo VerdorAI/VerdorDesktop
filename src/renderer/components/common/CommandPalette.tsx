@@ -1,30 +1,7 @@
 import * as React from 'react';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { useLocation, useNavigate } from '@tanstack/react-router';
-import {
-  Check,
-  CircleOff,
-  FolderTree,
-  Gauge,
-  GitBranch,
-  Globe,
-  Kanban,
-  MessageSquare,
-  Moon,
-  PanelLeftClose,
-  PanelLeftOpen,
-  PanelRightClose,
-  PanelRightOpen,
-  Pin,
-  Plus,
-  Rows2,
-  Search,
-  Server,
-  Settings,
-  Sparkles,
-  SquareTerminal,
-  Sun,
-} from 'lucide-react';
+import { Check, MessageSquare, Pin, Plus, Search } from 'lucide-react';
 import {
   Command,
   CommandEmpty,
@@ -35,53 +12,55 @@ import {
   CommandSeparator,
   CommandShortcut,
 } from '@/components/ui/command';
-import { extractProjectName } from '@/lib/format';
 import { formatKeybindingHint } from '@/lib/keybindings';
 import { cn } from '@/lib/utils';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useSessionStore } from '@/stores/session.store';
+import { useUiStore } from '@/stores/ui.store';
 import {
-  RIGHT_SIDE_MODULES,
-  useUiStore,
-  type MotionMode,
-  type RightSideModuleId,
-} from '@/stores/ui.store';
+  buildCommandPaletteActionGroups,
+  extractNodeIdFromPath,
+  resolveCommandSessionMeta,
+  sortCommandPaletteSessions,
+  type CommandActionItem,
+} from './commandPaletteItems';
 
+// ==============================
+// 导出 Props 类型定义
+// ==============================
+
+/**
+ * `[Renderer]` {@link CommandPalette} 全局命令面板属性。
+ */
 export interface CommandPaletteProps {
+  /** 覆盖外层浮动命令面板对话容器（`DialogPrimitive.Content`）的样式类名。 */
   className?: string;
 }
 
-const MODULE_ICONS: Record<
-  RightSideModuleId,
-  React.ComponentType<{ className?: string; strokeWidth?: number }>
-> = {
-  git: GitBranch,
-  files: FolderTree,
-  board: Kanban,
-  terminal: SquareTerminal,
-  browser: Globe,
-};
-
-const MOTION_OPTIONS: ReadonlyArray<{
-  mode: Exclude<MotionMode, 'system'>;
-  label: string;
-  icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
-}> = [
-  { mode: 'full', label: '动效档位：完整动效 (full)', icon: Sparkles },
-  { mode: 'reduced', label: '动效档位：减弱动效 (reduced)', icon: Gauge },
-  { mode: 'off', label: '动效档位：关闭动效 (off)', icon: CircleOff },
-];
-
-function extractNodeIdFromPath(pathname: string): string | null {
-  const match = /^\/nodes\/([^/]+)/.exec(pathname);
-  return match ? decodeURIComponent(match[1]) : null;
-}
+// ==============================
+// 导出全局命令面板组件
+// ==============================
 
 /**
- * Global Command Palette (`⌘K` / `Ctrl+K`, `Z-40`, design/0007 §2 & §4.3):
- * - Top-offset floating dialog (`top-[16vh]`, `max-w-[560px]`, `z-[var(--z-modal)]`) with focus trap.
- * - 4 curated groups: recent sessions & projects, Right Side actions, workbench & view actions, nodes & connection.
- * - Uses Lucide 1.75px stroke icons consistently across all command rows.
+ * `[Renderer]` 幽篁桌面端全局命令面板（`⌘K` / `Ctrl+K`，层叠级别 `Z-40`）。
+ *
+ * @remarks
+ * 本组件运行于渲染进程（`renderer`）并强依赖以下全局上下文：
+ * - 路由上下文：使用 `@tanstack/react-router` 的 `useNavigate` 与 `useLocation` 进行跳转和路径节点解析；
+ * - 状态 Store：订阅 `useUiStore`、`useSessionStore` 与 `useConnectionStore` 读写面板开关、主题、动效、会话与节点。
+ *
+ * 交互与可访问性约定：
+ * - 顶部偏置悬浮弹窗（`top-[16vh]`、`max-w-[560px]`、`z-[var(--z-modal)]`）内建焦点陷阱与 `sr-only` 无障碍标题描述；
+ * - `onEscapeKeyDown` 会主动调用 `event.preventDefault()` 消费 `Escape` 按键事件并仅关闭命令面板自身，
+ *   防止事件继续传播至外层 `WorkbenchShell` 的全局 Escape 栈导致误关第二层抽屉/Sheet；
+ * - 共提供四组内置指令：最近对话与项目（最多前 40 条，置顶优先）、右侧面板动作、工作台与视图动作、节点与连接；
+ * - 静态条目构造与会话排序元数据解析拆分于同目录内部辅助模块。
+ *
+ * @example
+ * ```tsx
+ * // 通常挂载于 WorkbenchShell 根布局内，开关由 useUiStore().commandPaletteOpen 统一调度
+ * <CommandPalette />
+ * ```
  */
 export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => {
   const navigate = useNavigate();
@@ -124,19 +103,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
 
   const effectiveNodeId = activeNodeId ?? extractNodeIdFromPath(location.pathname);
 
-  const sortedSessions = React.useMemo(() => {
-    const pinnedSet = new Set(pinnedSessionIds);
-    return [...sessions]
-      .sort((a, b) => {
-        const aPinned = pinnedSet.has(a.sessionId) ? 1 : 0;
-        const bPinned = pinnedSet.has(b.sessionId) ? 1 : 0;
-        if (aPinned !== bPinned) return bPinned - aPinned;
-        const ta = Number.parseInt(a.updatedUnixMs || a.createdUnixMs || '0', 10) || 0;
-        const tb = Number.parseInt(b.updatedUnixMs || b.createdUnixMs || '0', 10) || 0;
-        return tb - ta;
-      })
-      .slice(0, 40);
-  }, [sessions, pinnedSessionIds]);
+  const sortedSessions = React.useMemo(
+    () => sortCommandPaletteSessions(sessions, pinnedSessionIds),
+    [sessions, pinnedSessionIds],
+  );
 
   const runAndClose = React.useCallback(
     (action: () => void) => {
@@ -150,10 +120,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
     runAndClose(() => {
       openNewSessionDraft();
       if (effectiveNodeId) {
-        void navigate({
-          to: '/nodes/$nodeId',
-          params: { nodeId: effectiveNodeId },
-        });
+        void navigate({ to: '/nodes/$nodeId', params: { nodeId: effectiveNodeId } });
       } else {
         void navigate({ to: '/connect' });
       }
@@ -176,79 +143,61 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
     [effectiveNodeId, navigate, runAndClose, selectSession],
   );
 
-  const handleOpenModule = React.useCallback(
-    (moduleId: RightSideModuleId) => {
-      runAndClose(() => {
-        openModuleInPane(0, moduleId);
-      });
-    },
-    [openModuleInPane, runAndClose],
-  );
-
-  const handleToggleSplit = React.useCallback(() => {
-    runAndClose(() => {
-      if (!rightOpen) {
-        setRightOpen(true);
-      }
-      toggleRightSplit();
-    });
-  }, [rightOpen, runAndClose, setRightOpen, toggleRightSplit]);
-
-  const handleToggleTheme = React.useCallback(() => {
-    runAndClose(() => {
-      const next = resolvedTheme === 'dark' ? 'light' : 'dark';
-      setTheme(next);
-      pushToast(next === 'dark' ? '已切换至墨竹夜露（暗色主题）' : '已切换至日和竹影（浅色主题）');
-    });
-  }, [pushToast, resolvedTheme, runAndClose, setTheme]);
-
-  const handleSelectMotion = React.useCallback(
-    (mode: Exclude<MotionMode, 'system'>) => {
-      runAndClose(() => {
-        setMotionMode(mode);
-        const label =
-          mode === 'full' ? '完整动效' : mode === 'reduced' ? '减弱动效' : '关闭动效';
-        pushToast(`动效档位已切换为：${label}`);
-      });
-    },
-    [pushToast, runAndClose, setMotionMode],
-  );
-
-  const handleOpenConnect = React.useCallback(() => {
-    runAndClose(() => {
-      void navigate({ to: '/connect' });
-    });
-  }, [navigate, runAndClose]);
-
-  const handleOpenSettings = React.useCallback(() => {
-    runAndClose(() => {
-      if (effectiveNodeId) {
-        void navigate({
-          to: '/nodes/$nodeId/settings',
-          params: { nodeId: effectiveNodeId },
-        });
-      } else {
-        pushToast('请先连接节点后再打开偏好设置', 'warning');
-        void navigate({ to: '/connect' });
-      }
-    });
-  }, [effectiveNodeId, navigate, pushToast, runAndClose]);
-
-  const handleSwitchNode = React.useCallback(
-    (nodeId: string) => {
-      runAndClose(() => {
-        void navigate({
-          to: '/nodes/$nodeId',
-          params: { nodeId },
-        });
-      });
-    },
-    [navigate, runAndClose],
-  );
-
   const shortcutNewChat = React.useMemo(() => formatKeybindingHint('mod+n'), []);
   const shortcutSidebar = React.useMemo(() => formatKeybindingHint('mod+\\'), []);
   const shortcutRight = React.useMemo(() => formatKeybindingHint('mod+.'), []);
+
+  const { rightSideItems, workbenchItems, nodeItems } = React.useMemo(
+    () =>
+      buildCommandPaletteActionGroups({
+        effectiveNodeId,
+        activeNodeId,
+        nodes,
+        resolvedTheme,
+        sidebarOpen,
+        rightOpen,
+        rightSplit,
+        motionMode,
+        resolvedMotionMode,
+        shortcutSidebar,
+        shortcutRight,
+        runAndClose,
+        openModuleInPane,
+        setRightOpen,
+        toggleRightSplit,
+        toggleRight,
+        setTheme,
+        toggleSidebar,
+        setMotionMode,
+        pushToast,
+        navigateTo: ({ to, params }) => {
+          void navigate({ to: to as never, params: params as never });
+        },
+      }),
+    [
+      effectiveNodeId,
+      activeNodeId,
+      nodes,
+      resolvedTheme,
+      sidebarOpen,
+      rightOpen,
+      rightSplit,
+      motionMode,
+      resolvedMotionMode,
+      shortcutSidebar,
+      shortcutRight,
+      runAndClose,
+      openModuleInPane,
+      setRightOpen,
+      toggleRightSplit,
+      toggleRight,
+      setTheme,
+      toggleSidebar,
+      setMotionMode,
+      pushToast,
+      navigate,
+    ],
+  );
 
   return (
     <DialogPrimitive.Root open={open} onOpenChange={setOpen}>
@@ -265,7 +214,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
             data-slot="command-palette"
             aria-label="全局命令面板"
             onEscapeKeyDown={(event) => {
-              // Consume Escape here so WorkbenchShell's global Escape stack never dismisses a second layer.
+              // 在命令面板内部直接拦截并消费 Escape，防止外层全局 Escape 栈同时关闭其它浮层。
               event.preventDefault();
               setOpen(false);
             }}
@@ -306,44 +255,39 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
                   </div>
                 </CommandEmpty>
 
-                {/* Group 1: 最近对话与项目 */}
+                {/* 第一组：最近对话与项目 */}
                 <CommandGroup heading="最近对话与项目">
-                  <CommandItem
-                    value="新建对话 new chat session"
-                    onSelect={handleNewSession}
-                  >
+                  <CommandItem value="新建对话 new chat session" onSelect={handleNewSession}>
                     <Plus className="size-4 text-primary" strokeWidth={1.75} />
                     <span className="truncate font-medium">新建对话</span>
                     <CommandShortcut>{shortcutNewChat}</CommandShortcut>
                   </CommandItem>
 
                   {sortedSessions.map((session) => {
-                    const alias = localSessionAliases[session.sessionId]?.trim();
-                    const title = alias || session.title?.trim() || '未命名对话';
-                    const projectName = session.workspaceRoot
-                      ? extractProjectName(session.workspaceRoot)
-                      : '未绑定工作区';
-                    const isPinned = pinnedSessionIds.includes(session.sessionId);
-                    const isActive = session.sessionId === activeSessionId;
-
+                    const meta = resolveCommandSessionMeta(
+                      session,
+                      localSessionAliases,
+                      pinnedSessionIds,
+                      activeSessionId,
+                    );
                     return (
                       <CommandItem
-                        key={session.sessionId}
-                        value={`${title} ${projectName} ${session.sessionId}`}
-                        onSelect={() => handleSelectSession(session.sessionId)}
+                        key={meta.sessionId}
+                        value={meta.searchValue}
+                        onSelect={() => handleSelectSession(meta.sessionId)}
                       >
                         <MessageSquare
                           className={cn(
                             'size-4',
-                            isActive ? 'text-primary' : 'text-muted-foreground',
+                            meta.isActive ? 'text-primary' : 'text-muted-foreground',
                           )}
                           strokeWidth={1.75}
                         />
-                        <span className="min-w-0 flex-1 truncate">{title}</span>
+                        <span className="min-w-0 flex-1 truncate">{meta.title}</span>
                         <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
-                          {projectName}
+                          {meta.projectName}
                         </span>
-                        {isPinned ? (
+                        {meta.isPinned ? (
                           <Pin
                             className="size-3.5 shrink-0 text-muted-foreground"
                             strokeWidth={1.75}
@@ -356,148 +300,23 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
 
                 <CommandSeparator />
 
-                {/* Group 2: 右侧面板动作 */}
+                {/* 第二组：右侧面板动作 */}
                 <CommandGroup heading="右侧面板动作">
-                  {RIGHT_SIDE_MODULES.map((mod) => {
-                    const ModIcon = MODULE_ICONS[mod.id];
-                    return (
-                      <CommandItem
-                        key={mod.id}
-                        value={`打开右侧面板 ${mod.label} ${mod.id} ${mod.description}`}
-                        onSelect={() => handleOpenModule(mod.id)}
-                      >
-                        <ModIcon className="size-4 text-muted-foreground" strokeWidth={1.75} />
-                        <span className="truncate">打开 {mod.label}</span>
-                        <span className="ml-auto font-mono text-[11px] text-muted-foreground">
-                          {mod.id}
-                        </span>
-                      </CommandItem>
-                    );
-                  })}
-
-                  <CommandItem
-                    value="切换右侧面板一分二 上下双面板 split right side"
-                    onSelect={handleToggleSplit}
-                  >
-                    <Rows2 className="size-4 text-muted-foreground" strokeWidth={1.75} />
-                    <span className="truncate">
-                      {rightSplit ? '合并右侧面板（关闭一分二）' : '切换右侧面板一分二（上下双面板）'}
-                    </span>
-                    <CommandShortcut>Split</CommandShortcut>
-                  </CommandItem>
-
-                  <CommandItem
-                    value="展开 收起 右侧面板 toggle right side"
-                    onSelect={() => runAndClose(toggleRight)}
-                  >
-                    {rightOpen ? (
-                      <PanelRightClose className="size-4 text-muted-foreground" strokeWidth={1.75} />
-                    ) : (
-                      <PanelRightOpen className="size-4 text-muted-foreground" strokeWidth={1.75} />
-                    )}
-                    <span className="truncate">
-                      {rightOpen ? '收起右侧面板' : '展开右侧面板'}
-                    </span>
-                    <CommandShortcut>{shortcutRight}</CommandShortcut>
-                  </CommandItem>
+                  {rightSideItems.map(renderActionCommandItem)}
                 </CommandGroup>
 
                 <CommandSeparator />
 
-                {/* Group 3: 工作台与视图动作 */}
+                {/* 第三组：工作台与视图动作 */}
                 <CommandGroup heading="工作台与视图动作">
-                  <CommandItem
-                    value="切换明暗主题 日和竹影 墨竹夜露 theme dark light"
-                    onSelect={handleToggleTheme}
-                  >
-                    {resolvedTheme === 'dark' ? (
-                      <Sun className="size-4 text-muted-foreground" strokeWidth={1.75} />
-                    ) : (
-                      <Moon className="size-4 text-muted-foreground" strokeWidth={1.75} />
-                    )}
-                    <span className="truncate">
-                      {resolvedTheme === 'dark'
-                        ? '切换至日和竹影（浅色主题）'
-                        : '切换至墨竹夜露（暗色主题）'}
-                    </span>
-                  </CommandItem>
-
-                  <CommandItem
-                    value="折叠 展开 侧边栏 toggle sidebar"
-                    onSelect={() => runAndClose(toggleSidebar)}
-                  >
-                    {sidebarOpen ? (
-                      <PanelLeftClose className="size-4 text-muted-foreground" strokeWidth={1.75} />
-                    ) : (
-                      <PanelLeftOpen className="size-4 text-muted-foreground" strokeWidth={1.75} />
-                    )}
-                    <span className="truncate">
-                      {sidebarOpen ? '折叠左侧边栏' : '展开左侧边栏'}
-                    </span>
-                    <CommandShortcut>{shortcutSidebar}</CommandShortcut>
-                  </CommandItem>
-
-                  {MOTION_OPTIONS.map(({ mode, label, icon: MotionIcon }) => {
-                    const isSelected = motionMode === mode || (motionMode === 'system' && resolvedMotionMode === mode);
-                    return (
-                      <CommandItem
-                        key={mode}
-                        value={`切换动效档位 ${label} motion ${mode}`}
-                        onSelect={() => handleSelectMotion(mode)}
-                      >
-                        <MotionIcon className="size-4 text-muted-foreground" strokeWidth={1.75} />
-                        <span className="truncate">{label}</span>
-                        {isSelected ? (
-                          <Check className="ml-auto size-3.5 text-primary" strokeWidth={1.75} />
-                        ) : null}
-                      </CommandItem>
-                    );
-                  })}
+                  {workbenchItems.map(renderActionCommandItem)}
                 </CommandGroup>
 
                 <CommandSeparator />
 
-                {/* Group 4: 节点与连接 */}
+                {/* 第四组：节点与连接 */}
                 <CommandGroup heading="节点与连接">
-                  {nodes.map((node) => (
-                    <CommandItem
-                      key={node.nodeId}
-                      value={`切换节点 ${node.label} ${node.nodeId} ${node.hostname ?? ''}`}
-                      onSelect={() => handleSwitchNode(node.nodeId)}
-                    >
-                      <Server
-                        className={cn(
-                          'size-4',
-                          node.nodeId === activeNodeId ? 'text-primary' : 'text-muted-foreground',
-                        )}
-                        strokeWidth={1.75}
-                      />
-                      <span className="truncate">节点：{node.label}</span>
-                      {node.nodeId === activeNodeId ? (
-                        <Check className="ml-auto size-3.5 text-primary" strokeWidth={1.75} />
-                      ) : (
-                        <span className="ml-auto font-mono text-[11px] text-muted-foreground">
-                          {node.status}
-                        </span>
-                      )}
-                    </CommandItem>
-                  ))}
-
-                  <CommandItem
-                    value="节点与连接 connect daemon hub remote local"
-                    onSelect={handleOpenConnect}
-                  >
-                    <Server className="size-4 text-muted-foreground" strokeWidth={1.75} />
-                    <span className="truncate">打开节点与连接</span>
-                  </CommandItem>
-
-                  <CommandItem
-                    value="偏好设置 settings harnesses models diagnostics"
-                    onSelect={handleOpenSettings}
-                  >
-                    <Settings className="size-4 text-muted-foreground" strokeWidth={1.75} />
-                    <span className="truncate">打开偏好设置</span>
-                  </CommandItem>
+                  {nodeItems.map(renderActionCommandItem)}
                 </CommandGroup>
               </CommandList>
 
@@ -513,3 +332,30 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
   );
 };
 CommandPalette.displayName = 'CommandPalette';
+
+// ==============================
+// 私有渲染辅助函数
+// ==============================
+
+// 渲染单个由命令条目描述生成的可执行 CommandItem 节点。
+function renderActionCommandItem(item: CommandActionItem): React.ReactElement {
+  const Icon = item.icon;
+  return (
+    <CommandItem key={item.key} value={item.value} onSelect={item.onSelect}>
+      <Icon
+        className={cn('size-4', item.iconClassName ?? 'text-muted-foreground')}
+        strokeWidth={1.75}
+      />
+      <span className="truncate">{item.label}</span>
+      {item.selected ? (
+        <Check className="ml-auto size-3.5 text-primary" strokeWidth={1.75} />
+      ) : item.shortcut !== undefined ? (
+        <CommandShortcut>{item.shortcut}</CommandShortcut>
+      ) : item.trailingTag !== undefined ? (
+        <span className="ml-auto font-mono text-[11px] text-muted-foreground">
+          {item.trailingTag}
+        </span>
+      ) : null}
+    </CommandItem>
+  );
+}

@@ -3,18 +3,80 @@ import { Search, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { ShortcutBadge } from './ShortcutBadge';
 
+// ==============================
+// 导出 Props 类型定义
+// ==============================
+
+/**
+ * `[Renderer]` {@link SearchFilterInput} 搜索过滤输入框属性。
+ */
 export interface SearchFilterInputProps
   extends Omit<React.InputHTMLAttributes<HTMLInputElement>, 'value' | 'defaultValue' | 'onChange'> {
+  /**
+   * 受控模式下的搜索关键字；传入后由外部状态驱动，不读取非受控内部状态。
+   */
   value?: string;
+
+  /**
+   * 非受控模式下的初始输入内容。
+   *
+   * @defaultValue ''
+   */
   defaultValue?: string;
+
+  /** 输入值实时变化回调（每次键入或清空均立即同步触发）。 */
   onChange?: (value: string) => void;
-  /** Called after `debounceMs` once input stabilizes (also fires immediately on clear). */
+
+  /**
+   * 防抖变化回调；在连续停止输入 `debounceMs` 毫秒后触发，点击清空按钮或按 `Escape` 清空时立即触发。
+   */
   onDebouncedChange?: (value: string) => void;
+
+  /**
+   * {@link SearchFilterInputProps.onDebouncedChange | onDebouncedChange} 的防抖等待时间（毫秒）；
+   * 设为 `<= 0` 时退化为同步立即触发。
+   *
+   * @defaultValue 180
+   */
   debounceMs?: number;
+
+  /**
+   * 当输入框内容为空时在右侧显示的快捷键徽标（传给 {@link ShortcutBadge}，如 `'Mod+F'`）。
+   */
   shortcutHint?: string | readonly string[];
+
+  /** 传给内部原生 `<input>` 元素的额外样式类名。 */
   inputClassName?: string;
 }
 
+// ==============================
+// 导出搜索过滤输入框组件
+// ==============================
+
+/**
+ * `[Renderer]` 带防抖回调、清空按钮与快捷键提示的搜索过滤输入框。
+ *
+ * @remarks
+ * - **受控与非受控**：支持 `value` + `onChange` 受控模式及 `defaultValue` 非受控模式，
+ *   调用方应保持生命周期内模式一致，避免在运行时切换受控性；
+ * - **键盘快捷清空**：输入框存在文本且外部 `onKeyDown` 未调用 `preventDefault()` 时，
+ *   按下 `Escape` 会阻止冒泡并立即清空输入且同步触发 `onDebouncedChange('')`；
+ * - **定时器清理**：内部通过 `useEffect` 在组件卸载时自动清理未触发的防抖定时器，避免卸载后回调泄漏；
+ * - **Ref 语义**：支持通过 `ref` 直接获取底层 `<input>` DOM 元素（用于聚焦或选区控制）。
+ *
+ * @defaultValue `defaultValue = ''`、`debounceMs = 180`、`placeholder = '搜索…'`
+ *
+ * @example
+ * ```tsx
+ * <SearchFilterInput
+ *   value={query}
+ *   onChange={setQuery}
+ *   onDebouncedChange={handleRemoteSearch}
+ *   shortcutHint="Mod+F"
+ *   placeholder="过滤文件..."
+ * />
+ * ```
+ */
 export const SearchFilterInput = React.forwardRef<HTMLInputElement, SearchFilterInputProps>(
   (
     {
@@ -37,6 +99,7 @@ export const SearchFilterInput = React.forwardRef<HTMLInputElement, SearchFilter
     const isControlled = controlledValue !== undefined;
     const value = isControlled ? controlledValue : uncontrolledValue;
 
+    // 使用 ref 持有最新防抖回调，避免外部内联函数引用变更导致定时器被频繁取消重建。
     const latestDebouncedCb = React.useRef(onDebouncedChange);
     latestDebouncedCb.current = onDebouncedChange;
     const timerRef = React.useRef<number | null>(null);

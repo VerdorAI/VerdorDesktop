@@ -1,0 +1,476 @@
+import { useSessionStore } from '@/stores/session.store';
+import type { FileLinkTarget } from './linkRouter';
+
+// ==============================
+// 导出文件预览预算与缓存容量常量
+// ==============================
+
+/** 单个文件预览窗口允许渲染的最大行数（`design/0015 §3`）。 */
+export const FILE_PREVIEW_MAX_LINES = 400;
+/** 单个文件预览窗口允许携带的最大总字符数（含换行符）。 */
+export const FILE_PREVIEW_MAX_CHARS = 40_000;
+/** 单个代码行展示的最大字符宽度，超出部分以省略号截断。 */
+export const FILE_PREVIEW_MAX_LINE_CHARS = 2_000;
+/** 当链接定位至目标行号时，在目标行上方保留的前置上下文行数。 */
+export const FILE_PREVIEW_CONTEXT_BEFORE_LINES = 120;
+/** 本地文件片段内存缓存条目过期时间（毫秒）。 */
+export const FILE_PREVIEW_CACHE_TTL_MS = 15_000;
+/** 本地文件片段内存 LRU 缓存允许保留的最大条目数。 */
+export const FILE_PREVIEW_CACHE_MAX_ENTRIES = 64;
+/** 本地文件片段内存 LRU 缓存允许占用的最大估算字节数（1 MiB）。 */
+export const FILE_PREVIEW_CACHE_MAX_BYTES = 1024 * 1024;
+
+// ==============================
+// 导出切片窗口与数据源类型契约
+// ==============================
+
+/**
+ * 经过窗口裁剪与单行截断后的单行代码视图数据。
+ */
+export interface SlicedFileLine {
+  /** 原始文件中的 1 基行号。 */
+  readonly lineNumber: number;
+  /** 裁剪后的当前行文本（可能末尾附带 `…`）。 */
+  readonly text: string;
+  /** 该行是否因超出 {@link FILE_PREVIEW_MAX_LINE_CHARS} 或总字符预算而被截断。 */
+  readonly truncated: boolean;
+  /** 该行是否位于链接指定的目标高亮行范围之内。 */
+  readonly highlighted: boolean;
+}
+
+/**
+ * 裁剪完毕的文件预览滑动窗口结构。
+ */
+export interface FilePreviewWindow {
+  /** 窗口包含的有序代码行集合。 */
+  readonly lines: readonly SlicedFileLine[];
+  /** 窗口首行对应的 1 基行号。 */
+  readonly startLine: number;
+  /** 窗口末行对应的 1 基行号。 */
+  readonly endLine: number;
+  /** 源文件总行数（规范化换行后，去除末尾空尾行）。 */
+  readonly totalLines: number;
+  /** 当前窗口实际输出的总字符数。 */
+  readonly totalChars: number;
+  /** 是否因总行数超出 {@link FILE_PREVIEW_MAX_LINES} 或存在前置截断而未完整展示全文件。 */
+  readonly truncatedByLines: boolean;
+  /** 是否因总字符数触及 {@link FILE_PREVIEW_MAX_CHARS} 或内存字节上限而提前截断。 */
+  readonly truncatedByChars: boolean;
+  /** 规范化并钳制到合法范围后的目标定位起始行号。 */
+  readonly targetLine?: number;
+  /** 规范化并钳制到合法范围后的高亮结束行号。 */
+  readonly highlightEndLine?: number;
+}
+
+/**
+ * 向文件片段提供器发起读取请求时的参数结构。
+ */
+export interface FileSnippetReadParams {
+  /** 当前工作区根目录路径。 */
+  readonly workspaceRoot: string;
+  /** 目标文件的相对或绝对路径。 */
+  readonly filePath: string;
+  /** 可选目标起始行号（1 基）。 */
+  readonly startLine?: number;
+  /** 可选目标结束行号（1 基）。 */
+  readonly endLine?: number;
+}
+
+/**
+ * 文件片段读取结果载荷。
+ */
+export interface FileSnippetResult {
+  /** 实际命中的文件路径。 */
+  readonly filePath: string;
+  /** 读取到的文件文本正文。 */
+  readonly content: string;
+  /** 推断或显式声明的编程语言标识（如 `'typescript'`、`'go'`）。 */
+  readonly language?: string;
+  /** 片段来源渠道标识（工作区 RPC、会话工具上下文或自定义测试注入）。 */
+  readonly sourceKind: 'workspace_rpc' | 'session_context' | 'custom';
+}
+
+/**
+ * 抽象文件片段数据源接口。
+ *
+ * @remarks
+ * 默认实现从当前活动会话时间线工具调用记录中提取文件正文，
+ * 并可通过 {@link setFileSnippetSource} 无缝切换至 `WorkspaceService.ReadWorkspaceFile`。
+ */
+export interface FileSnippetSource {
+  /** 异步读取指定路径的文件内容快照；未找到时返回 `null`。 */
+  readFileSnippet(params: FileSnippetReadParams): Promise<FileSnippetResult | null>;
+}
+
+// 文件片段 LRU 缓存内部记录项
+interface CachedFileSnippetEntry {
+  readonly key: string;                  // 缓存复合键（`${workspaceRoot}\n${filePath}`）
+  readonly result: FileSnippetResult | null; // 缓存的片段数据或空命中标记
+  readonly bytes: number;                // 估算占用的 UTF-16 内存字节数
+  readonly expiresAt: number;            // 绝对过期时间戳（毫秒）
+}
+
+// ==============================
+// 导出窗口切片函数与 LRU 缓存类
+// ==============================
+
+/**
+ * `[Renderer]` 按 `design/0015 §3` 内存与长度上限约束将文件全文裁剪为预览窗口。
+ *
+ * @remarks
+ * 统一 `\r\n` 并移除末尾空尾行后，保留目标行前 120 行上下文，最多截取 400 行与 40,000 总字符，
+ * 单行超出 2,000 字符时截断并附带 `…`（首行即超限则保留首行截断片段）。
+ *
+ * @param content - 原始文件全文字符串
+ * @param targetLine - 可选链接定位起始行号（1 基；非正数或 `NaN` 视作无定位）
+ * @param endLine - 可选链接定位结束行号（1 基；小于 `targetLine` 时回退等于 `targetLine`）
+ * @returns 裁剪后的只读 {@link FilePreviewWindow} 预览窗口
+ */
+export function sliceFilePreviewWindow(
+  content: string,
+  targetLine?: number,
+  endLine?: number,
+): FilePreviewWindow {
+  const normalized = content.replace(/\r\n/g, '\n');
+  const rawLines = normalized.split('\n');
+  if (rawLines.length > 1 && rawLines[rawLines.length - 1] === '') {
+    rawLines.pop();
+  }
+  const totalLines = rawLines.length;
+
+  const validTarget =
+    typeof targetLine === 'number' && Number.isFinite(targetLine) && targetLine >= 1
+      ? Math.min(Math.floor(targetLine), Math.max(1, totalLines))
+      : undefined;
+  const validEnd =
+    validTarget !== undefined &&
+    typeof endLine === 'number' &&
+    Number.isFinite(endLine) &&
+    endLine >= validTarget
+      ? Math.min(Math.floor(endLine), Math.max(1, totalLines))
+      : validTarget;
+
+  const startIndex =
+    validTarget !== undefined
+      ? Math.max(0, validTarget - 1 - FILE_PREVIEW_CONTEXT_BEFORE_LINES)
+      : 0;
+  const maxEndIndex = Math.min(totalLines, startIndex + FILE_PREVIEW_MAX_LINES);
+  const truncatedByLines = maxEndIndex < totalLines || startIndex > 0;
+
+  const lines: SlicedFileLine[] = [];
+  let totalChars = 0;
+  let truncatedByChars = false;
+
+  for (let idx = startIndex; idx < maxEndIndex; idx++) {
+    const rawLine = rawLines[idx] ?? '';
+    const lineTruncated = rawLine.length > FILE_PREVIEW_MAX_LINE_CHARS;
+    const text = lineTruncated
+      ? `${rawLine.slice(0, FILE_PREVIEW_MAX_LINE_CHARS - 1)}…`
+      : rawLine;
+
+    const lineCost = text.length + (lines.length > 0 ? 1 : 0);
+    if (totalChars + lineCost > FILE_PREVIEW_CACHE_MAX_BYTES) {
+      truncatedByChars = true;
+      break;
+    }
+
+    if (totalChars + lineCost > FILE_PREVIEW_MAX_CHARS) {
+      const remaining = FILE_PREVIEW_MAX_CHARS - totalChars - (lines.length > 0 ? 1 : 0);
+      if (lines.length === 0 && remaining > 1) {
+        const clipped = `${text.slice(0, remaining - 1)}…`;
+        const lineNumber = idx + 1;
+        lines.push({
+          lineNumber,
+          text: clipped,
+          truncated: true,
+          highlighted:
+            validTarget !== undefined &&
+            validEnd !== undefined &&
+            lineNumber >= validTarget &&
+            lineNumber <= validEnd,
+        });
+        totalChars += clipped.length;
+      }
+      truncatedByChars = true;
+      break;
+    }
+
+    const lineNumber = idx + 1;
+    lines.push({
+      lineNumber,
+      text,
+      truncated: lineTruncated,
+      highlighted:
+        validTarget !== undefined &&
+        validEnd !== undefined &&
+        lineNumber >= validTarget &&
+        lineNumber <= validEnd,
+    });
+    totalChars += lineCost;
+  }
+
+  const firstLineNumber = lines[0]?.lineNumber ?? startIndex + 1;
+  const lastLineNumber = lines[lines.length - 1]?.lineNumber ?? firstLineNumber;
+
+  return {
+    lines,
+    startLine: firstLineNumber,
+    endLine: lastLineNumber,
+    totalLines,
+    totalChars,
+    truncatedByLines,
+    truncatedByChars,
+    ...(validTarget !== undefined ? { targetLine: validTarget } : {}),
+    ...(validEnd !== undefined ? { highlightEndLine: validEnd } : {}),
+  };
+}
+
+/**
+ * `[Renderer]` 带 TTL 过期、条目数上限与内存字节上限的本地文件片段 LRU 缓存（`design/0015 §3`）。
+ *
+ * @remarks
+ * 默认 15 秒 TTL、最多 64 条目、最高 1 MiB（按 UTF-16 `content.length * 2` 估算，`null`
+ * 负缓存固定占 64 字节）；单条即超出 `maxBytes` 时跳过写入以免驱逐现有缓存。
+ */
+export class FileSnippetCache {
+  private readonly ttlMs: number;
+  private readonly maxEntries: number;
+  private readonly maxBytes: number;
+  private readonly map = new Map<string, CachedFileSnippetEntry>();
+  private totalBytes = 0;
+
+  /**
+   * 构造文件片段缓存实例。
+   *
+   * @param options - 可选覆盖 TTL、条目数上限与字节数上限配置
+   */
+  constructor(
+    options: {
+      ttlMs?: number;
+      maxEntries?: number;
+      maxBytes?: number;
+    } = {},
+  ) {
+    this.ttlMs = options.ttlMs ?? FILE_PREVIEW_CACHE_TTL_MS;
+    this.maxEntries = options.maxEntries ?? FILE_PREVIEW_CACHE_MAX_ENTRIES;
+    this.maxBytes = options.maxBytes ?? FILE_PREVIEW_CACHE_MAX_BYTES;
+  }
+
+  /** 当前缓存已存储的条目总数（含待惰性清理的过期项）。 */
+  public get size(): number {
+    return this.map.size;
+  }
+
+  /** 当前缓存估算占用的总内存字节数。 */
+  public get byteSize(): number {
+    return this.totalBytes;
+  }
+
+  /**
+   * 读取缓存片段并刷新 LRU 访问顺序；过期条目会自动清除并返回 `undefined`。
+   *
+   * @param key - 缓存复合键
+   * @param now - 当前时间戳（毫秒），默认取 `Date.now()`
+   * @returns 命中的片段结果（含 `null` 负缓存）或 `undefined`
+   */
+  public get(key: string, now = Date.now()): FileSnippetResult | null | undefined {
+    const entry = this.map.get(key);
+    if (!entry) return undefined;
+    if (now >= entry.expiresAt) {
+      this.delete(key);
+      return undefined;
+    }
+    this.map.delete(key);
+    this.map.set(key, entry);
+    return entry.result;
+  }
+
+  /**
+   * 写入缓存条目并驱逐过期及超出条目数/字节预算的最旧缓存。
+   *
+   * @param key - 缓存复合键
+   * @param result - 读取到的片段结果或 `null` 负缓存标识
+   * @param now - 当前时间戳（毫秒），默认取 `Date.now()`
+   */
+  public set(key: string, result: FileSnippetResult | null, now = Date.now()): void {
+    this.delete(key);
+    const bytes = result ? result.content.length * 2 : 64;
+    if (bytes > this.maxBytes) {
+      return;
+    }
+    const entry: CachedFileSnippetEntry = {
+      key,
+      result,
+      bytes,
+      expiresAt: now + this.ttlMs,
+    };
+    this.map.set(key, entry);
+    this.totalBytes += bytes;
+    this.evictIfNeeded(now);
+  }
+
+  /** 删除指定缓存键并同步扣减累计内存字节计数。 */
+  public delete(key: string): void {
+    const existing = this.map.get(key);
+    if (!existing) return;
+    this.map.delete(key);
+    this.totalBytes = Math.max(0, this.totalBytes - existing.bytes);
+  }
+
+  /** 清空全部文件片段缓存并将字节计数器归零。 */
+  public clear(): void {
+    this.map.clear();
+    this.totalBytes = 0;
+  }
+
+  private evictIfNeeded(now: number): void {
+    for (const [k, entry] of Array.from(this.map.entries())) {
+      if (now >= entry.expiresAt) {
+        this.delete(k);
+      }
+    }
+    while (this.map.size > this.maxEntries || this.totalBytes > this.maxBytes) {
+      const oldestKey = this.map.keys().next().value;
+      if (oldestKey === undefined) break;
+      this.delete(oldestKey);
+    }
+  }
+}
+
+/** 全局默认文件片段缓存单例（15s TTL / 64 条目 / 1 MiB）。 */
+export const defaultFileSnippetCache = new FileSnippetCache();
+
+// ==============================
+// 私有语言推断、路径归一化与会话读取辅助
+// ==============================
+
+function inferLanguageFromPath(filePath: string): string | undefined {
+  const ext = filePath.split('.').pop()?.toLowerCase();
+  if (!ext || ext === filePath.toLowerCase()) return undefined;
+  const map: Record<string, string> = {
+    ts: 'typescript',
+    tsx: 'tsx',
+    js: 'javascript',
+    jsx: 'jsx',
+    go: 'go',
+    rs: 'rust',
+    py: 'python',
+    md: 'markdown',
+    json: 'json',
+    css: 'css',
+    html: 'html',
+    yml: 'yaml',
+    yaml: 'yaml',
+    sh: 'bash',
+    proto: 'protobuf',
+  };
+  return map[ext] ?? ext;
+}
+
+function normalizePathForCompare(raw: string): string {
+  return raw.replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+/, '');
+}
+
+/**
+ * 比较候选路径与目标文件路径是否表示同一工作区相对或后缀匹配路径。
+ *
+ * @internal
+ * @param candidatePath - 来自 Git 变更或工具调用记录的候选路径
+ * @param targetPath - 待检索的目标文件路径
+ * @returns 归一化后完全相等或存在路径后缀边界匹配时返回 `true`
+ */
+export function pathsMatch(candidatePath: string, targetPath: string): boolean {
+  const a = normalizePathForCompare(candidatePath);
+  const b = normalizePathForCompare(targetPath);
+  if (!a || !b) return false;
+  return a === b || a.endsWith(`/${b}`) || b.endsWith(`/${a}`);
+}
+
+function readSnippetFromSessionContext(filePath: string): FileSnippetResult | null {
+  const { view } = useSessionStore.getState();
+  const items = view.items;
+
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i];
+    if (item.kind !== 'tool_call') continue;
+
+    let inputPath = '';
+    let inputContent = '';
+    if (item.inputJson) {
+      try {
+        const parsed = JSON.parse(item.inputJson) as Record<string, unknown>;
+        const rawPath =
+          parsed.file_path ?? parsed.filePath ?? parsed.path ?? parsed.target_file ?? '';
+        if (typeof rawPath === 'string') {
+          inputPath = rawPath;
+        }
+        const rawContent = parsed.content ?? parsed.new_string ?? parsed.Replacement ?? '';
+        if (typeof rawContent === 'string') {
+          inputContent = rawContent;
+        }
+      } catch {
+        // 忽略流式输出中尚未闭合的不完整 JSON 载荷
+      }
+    }
+
+    const candidatePath = inputPath || item.activity?.target || '';
+    if (!candidatePath || !pathsMatch(candidatePath, filePath)) {
+      continue;
+    }
+
+    const body = item.output?.trim() ? item.output : inputContent;
+    if (body) {
+      return {
+        filePath,
+        content: body,
+        language: inferLanguageFromPath(filePath),
+        sourceKind: 'session_context',
+      };
+    }
+  }
+
+  return null;
+}
+
+// ==============================
+// 导出默认数据源注册与引用格式化
+// ==============================
+
+/**
+ * 默认基于当前活动会话时间线上下文的 {@link FileSnippetSource} 实现。
+ *
+ * @remarks
+ * 从最新到最旧逆序检索 `tool_call` 输出及编辑内容；待 `WorkspaceService.ReadWorkspaceFile`
+ * RPC 就绪后可通过 {@link setFileSnippetSource} 无感切换。
+ */
+export const defaultSessionFileSnippetSource: FileSnippetSource = {
+  async readFileSnippet(params) {
+    return readSnippetFromSessionContext(params.filePath);
+  },
+};
+
+let activeFileSnippetSource: FileSnippetSource = defaultSessionFileSnippetSource;
+
+/** 注册并替换全局活跃的文件片段数据源实例。 */
+export function setFileSnippetSource(source: FileSnippetSource): void {
+  activeFileSnippetSource = source;
+}
+
+/** 获取当前全局活跃的文件片段数据源实例。 */
+export function getFileSnippetSource(): FileSnippetSource {
+  return activeFileSnippetSource;
+}
+
+/**
+ * 将解析后的 {@link FileLinkTarget} 格式化为标准 `path[:start[-end]]` 引用文本。
+ *
+ * @param target - 本地文件目标结构
+ * @returns 格式化后的短引用字符串（用于复制路径引用及标题展示）
+ */
+export function formatFileReference(target: FileLinkTarget): string {
+  if (target.startLine === undefined) return target.filePath;
+  if (target.endLine !== undefined && target.endLine !== target.startLine) {
+    return `${target.filePath}:${target.startLine}-${target.endLine}`;
+  }
+  return `${target.filePath}:${target.startLine}`;
+}

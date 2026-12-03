@@ -15,27 +15,53 @@ import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 
+// ==============================
+// 导出公共类型与组件 Props
+// ==============================
+
+/**
+ * {@link SessionContextMenu} 的锚点定位描述。
+ */
 export interface SessionContextMenuAnchor {
+  /** 触发菜单的会话摘要对象。 */
   readonly session: SessionSummary__Output;
+
+  /** 菜单触发点的视口横向坐标（像素）。 */
   readonly x: number;
+
+  /** 菜单触发点的视口纵向坐标（像素）。 */
   readonly y: number;
 }
 
+/**
+ * {@link SessionContextMenu} 组件属性。
+ */
 export interface SessionContextMenuProps {
-  /** Active menu anchor (session + viewport coordinates); null when closed. */
+  /** 当前打开菜单的会话与视口坐标；传入 `null` 时关闭菜单浮层。 */
   anchor: SessionContextMenuAnchor | null;
-  /** Called to close the context menu popover. */
+
+  /** 请求关闭上下文菜单浮层的回调。 */
   onClose: () => void;
-  /** Notifies parent (e.g. Hover Peek) whether menu or child modals are currently open. */
+
+  /**
+   * 通知父级容器当前是否存在活跃菜单或重命名/删除弹窗，
+   * 用于锁定 {@link ./SidebarHoverPeek#SidebarHoverPeek | SidebarHoverPeek} 的自动离开收起计时器。
+   */
   onOverlayLockChange?: (locked: boolean) => void;
-  /** Optional callback after navigation / right-side action completes. */
+
+  /** 执行「在右侧打开 Git」等跳转型操作完成后的可选通知回调。 */
   onNavigateDone?: () => void;
 }
 
-const MENU_WIDTH = 196;
-const MENU_HEIGHT = 172;
-const VIEWPORT_PADDING = 8;
+// ==============================
+// 私有布局常量与辅助函数
+// ==============================
 
+const MENU_WIDTH = 196;     // 上下文菜单固定宽度（像素）
+const MENU_HEIGHT = 172;    // 估算菜单高度（像素），用于视口防溢出钳制
+const VIEWPORT_PADDING = 8; // 距视口四边的安全留白（像素）
+
+// 将菜单弹出坐标限制在当前视口可见范围内
 function clampMenuPosition(x: number, y: number): { left: number; top: number } {
   if (typeof window === 'undefined') {
     return { left: x, top: y };
@@ -48,6 +74,7 @@ function clampMenuPosition(x: number, y: number): { left: number; top: number } 
   };
 }
 
+// 判断会话是否挂载了独立于主工作区根目录的隔离 Worktree 路径
 function hasSessionIsolatedWorktree(session: SessionSummary__Output | null): boolean {
   if (!session) return false;
   const wt = session.worktreePath?.trim();
@@ -55,9 +82,23 @@ function hasSessionIsolatedWorktree(session: SessionSummary__Output | null): boo
   return Boolean(wt && wt !== root);
 }
 
+// ==============================
+// 导出组件实现
+// ==============================
+
 /**
- * Floating Z-30 context menu and Z-40 rename / delete confirmation modals
- * for Sidebar conversation rows (`design/0007 §3` & `v2 prototype`).
+ * `[Renderer]` 侧边栏对话行统一右键及 `⋯` 按钮上下文菜单（Z-30）与轻弹窗套件（Z-40）。
+ *
+ * @remarks
+ * 功能与生命周期契约：
+ * - **菜单挂载与关闭**：通过 `createPortal` 挂载至 `document.body`，监听外部 `mousedown`（捕获阶段）、`Escape` 键与窗口失焦 `blur` 自动关闭，并在卸载时解除全部事件绑定；
+ * - **本地置顶与重命名**：置顶状态与本地别名均持久化于本机 `uiStore`（重命名仅作用于本机显示名称，不改写后端会话原始元数据）；
+ * - **联动右侧 Git**：通过 `useWorkspaceStore.getState()` 设置 `workspaceRoot`、触发 Git 状态刷新并打开右侧 Diff 面板；
+ * - **安全删除与 Worktree 清理**：若会话关联独立 Worktree，删除确认框默认勾选同步清理该 Worktree，并在删除成功后清理失效置顶及别名缓存；
+ * - **浮层锁保活**：菜单或任一子弹窗激活期间持续回调 `onOverlayLockChange(true)`，卸载时自动复位为 `false`。
+ *
+ * @param props - 组件属性 {@link SessionContextMenuProps}
+ * @returns Portal 菜单与重命名/删除确认对话框碎片
  */
 export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
   anchor,
@@ -92,7 +133,7 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
     };
   }, [onOverlayLockChange]);
 
-  // Dismiss context menu on outside click, Escape, scroll, or window blur
+  // 点击菜单外部、按下 Escape 或窗口失焦时自动关闭浮动菜单
   React.useEffect(() => {
     if (!anchor) return;
 

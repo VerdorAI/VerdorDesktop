@@ -1,156 +1,54 @@
+/**
+ * `[Renderer]` 会话列表、流式帧批处理合流、历史快照水合与审批裁决状态库。
+ *
+ * @remarks
+ * 本模块通过 20ms 窗口的 `createRendererStreamBatcher` 合并高频流式事件，
+ * 并将 `committedTurns`（已冻结历史回合）与 `activeTurn`（正在流式生成的当前回合）分离暴露，
+ * 使上层时间线列表得以借助 `React.memo` 避免在每次增量字符到达时重渲染历史回合。
+ */
+
 import { create } from 'zustand';
-import type {
-  ApprovalDecisionKind,
-  CreateSessionInput,
-  NoticeFrame__Output,
-  SendSessionCommandInput,
-  SendSessionCommandResponse__Output,
-  SessionServerFrame__Output,
-  SessionSnapshotRefreshEvent,
-  SessionSummary__Output,
-} from '@shared/types/index';
 import {
   applySessionFrames,
   createEmptySessionViewState,
-  createRendererStreamBatcher,
   hydrateSessionSnapshot,
-  type RendererStreamBatcher,
   type SessionViewState,
-  type TimelineTurn,
 } from '@/entities/timeline/index';
-import { extractProjectName } from '@/lib/format';
 import { getZephyrClient } from '@/platform/runtime';
+import {
+  flushSessionBatcher,
+  getOrCreateSessionBatcher,
+  groupSessionsByProject,
+  resetSessionBatcherForTests,
+} from './session/helpers';
+import type {
+  ProjectSessionGroup,
+  SessionStoreState,
+  StreamGapNotice,
+} from './session/types';
 
-export interface ProjectSessionGroup {
-  readonly workspaceRoot: string;
-  readonly projectName: string;
-  readonly sessions: readonly SessionSummary__Output[];
-  readonly sessionCount: number;
-  readonly pendingApprovalCount: number;
-  readonly latestUpdatedUnixMs: number;
-}
+// ==============================
+// 导出类型与纯辅助函数重导出
+// ==============================
 
-export interface StreamGapNotice {
-  readonly sessionId: string;
-  readonly reason: 'stream_gap' | 'reconnect';
-  readonly message: string;
-  readonly timestampUnixMs: number;
-}
+export type {
+  ProjectSessionGroup,
+  SessionStoreState,
+  StreamGapNotice,
+};
+export { groupSessionsByProject, resetSessionBatcherForTests };
+
+// ==============================
+// 导出 Store 实例
+// ==============================
 
 /**
- * Pure selector grouping sessions by `workspaceRoot` for the left Sidebar
- * 「项目 → 项目内对话计数与对话列表」 collapsible tree (design/0006 §3.1).
+ * 管理会话列表、时间线流式状态与审批队列的 Zustand Store。
+ *
+ * @remarks
+ * 在切换会话、退出到新建草稿或应用服务端快照补偿前，内部都会先行冲刷批处理器中的残余帧并
+ * `unwatchSession` 旧会话，防止旧会话异步分片污染新会话时间线。
  */
-export function groupSessionsByProject(
-  sessions: readonly SessionSummary__Output[],
-  pendingApprovalBySession: Readonly<Record<string, number>> = {},
-): ProjectSessionGroup[] {
-  const byRoot = new Map<string, SessionSummary__Output[]>();
-
-  for (const session of sessions) {
-    const key = (session.workspaceRoot || '').trim() || '__unassigned__';
-    let list = byRoot.get(key);
-    if (!list) {
-      list = [];
-      byRoot.set(key, list);
-    }
-    list.push(session);
-  }
-
-  const groups: ProjectSessionGroup[] = [];
-  for (const [workspaceRoot, groupSessions] of byRoot.entries()) {
-    const sorted = [...groupSessions].sort((a, b) => {
-      const ta = Number.parseInt(a.updatedUnixMs || a.createdUnixMs || '0', 10) || 0;
-      const tb = Number.parseInt(b.updatedUnixMs || b.createdUnixMs || '0', 10) || 0;
-      return tb - ta;
-    });
-
-    let pendingApprovalCount = 0;
-    let latestUpdatedUnixMs = 0;
-    for (const s of sorted) {
-      pendingApprovalCount += pendingApprovalBySession[s.sessionId] ?? 0;
-      const ts = Number.parseInt(s.updatedUnixMs || s.createdUnixMs || '0', 10) || 0;
-      if (ts > latestUpdatedUnixMs) latestUpdatedUnixMs = ts;
-    }
-
-    groups.push({
-      workspaceRoot: workspaceRoot === '__unassigned__' ? '' : workspaceRoot,
-      projectName:
-        workspaceRoot === '__unassigned__'
-          ? '未绑定工作区'
-          : extractProjectName(workspaceRoot),
-      sessions: sorted,
-      sessionCount: sorted.length,
-      pendingApprovalCount,
-      latestUpdatedUnixMs,
-    });
-  }
-
-  return groups.sort((a, b) => b.latestUpdatedUnixMs - a.latestUpdatedUnixMs);
-}
-
-export interface SessionStoreState {
-  sessions: SessionSummary__Output[];
-  activeSessionId: string | null;
-  draftWorkspaceRoot: string;
-  view: SessionViewState;
-  /** Frozen history turns mirrored for granular React.memo subscriptions. */
-  committedTurns: readonly TimelineTurn[];
-  /** Live streaming turn tail isolated from committedTurns. */
-  activeTurn: TimelineTurn | null;
-  loadingSessions: boolean;
-  loadingSnapshot: boolean;
-  sendingCommand: boolean;
-  streamGapNotice: StreamGapNotice | null;
-  pendingApprovalBySession: Record<string, number>;
-
-  refreshSessions: (workspaceRoot?: string) => Promise<SessionSummary__Output[]>;
-  selectSession: (sessionId: string) => Promise<SessionViewState>;
-  openNewSessionDraft: (workspaceRoot?: string) => void;
-  createSession: (input: CreateSessionInput) => Promise<SessionSummary__Output>;
-  deleteSession: (req: {
-    sessionId: string;
-    cleanupWorktree?: boolean;
-    forceDirtyWorktree?: boolean;
-  }) => Promise<void>;
-  sendCommand: (req: SendSessionCommandInput) => Promise<SendSessionCommandResponse__Output>;
-  resolveApproval: (
-    approvalId: string,
-    decision: ApprovalDecisionKind,
-    options?: { updatedInputJson?: string; reason?: string },
-  ) => Promise<SendSessionCommandResponse__Output | null>;
-  enqueueSessionFrame: (frame: SessionServerFrame__Output) => void;
-  applyBatchedFrames: (frames: readonly SessionServerFrame__Output[]) => void;
-  flushPendingFrames: () => void;
-  applySnapshotRefresh: (payload: SessionSnapshotRefreshEvent) => void;
-  dismissStreamGapNotice: () => void;
-  handleNotice: (frame: NoticeFrame__Output) => void;
-  reset: () => void;
-}
-
-let sessionFrameBatcher: RendererStreamBatcher | null = null;
-
-function getOrCreateSessionBatcher(
-  applyFn: (frames: readonly SessionServerFrame__Output[]) => void,
-): RendererStreamBatcher {
-  if (!sessionFrameBatcher) {
-    sessionFrameBatcher = createRendererStreamBatcher({
-      windowMs: 20,
-      onFlush: (frames) => {
-        applyFn(frames);
-      },
-    });
-  }
-  return sessionFrameBatcher;
-}
-
-export function resetSessionBatcherForTests(): void {
-  if (sessionFrameBatcher) {
-    sessionFrameBatcher.dispose();
-    sessionFrameBatcher = null;
-  }
-}
-
 export const useSessionStore = create<SessionStoreState>((set, get) => ({
   sessions: [],
   activeSessionId: null,
@@ -180,7 +78,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     const client = getZephyrClient();
     const prevId = get().activeSessionId;
 
-    // Flush any queued frames for the previous session before switching.
+    // 切换会话前先冲刷上一会话仍在批处理窗口内排队的流式帧。
     get().flushPendingFrames();
 
     if (prevId && prevId !== sessionId) {
@@ -347,7 +245,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   },
 
   flushPendingFrames: () => {
-    sessionFrameBatcher?.flush();
+    flushSessionBatcher();
   },
 
   applySnapshotRefresh: (payload) => {

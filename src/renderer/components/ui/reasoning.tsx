@@ -3,9 +3,14 @@ import { ChevronDown, Lightbulb, Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from './collapsible';
 
+// ==============================
+// 私有上下文定义
+// ==============================
+
+// 推理面板内部共享状态，供触发器同步旋转箭头与流式旋转图标。
 interface ReasoningContextValue {
-  open: boolean;
-  isStreaming: boolean;
+  open: boolean;       // 当前推理详情是否处于展开状态
+  isStreaming: boolean; // 模型思考流是否正在输出
 }
 
 const ReasoningContext = React.createContext<ReasoningContextValue>({
@@ -13,15 +18,86 @@ const ReasoningContext = React.createContext<ReasoningContextValue>({
   isStreaming: false,
 });
 
+// ==============================
+// 导出 Props 类型定义
+// ==============================
+
+/**
+ * `[Renderer]` {@link Reasoning} 推理过程折叠容器属性。
+ */
 export interface ReasoningProps {
+  /** 受控展开状态；传入后优先于内部非受控状态，需配合 {@link ReasoningProps.onOpenChange | onOpenChange} 使用。 */
   open?: boolean;
+
+  /**
+   * 非受控模式下的初始展开状态。
+   *
+   * @defaultValue false
+   */
   defaultOpen?: boolean;
+
+  /** 展开或收起状态切换回调。 */
   onOpenChange?: (open: boolean) => void;
+
+  /**
+   * 是否处于实时流式思考阶段；为 `true` 时触发器切换为高亮旋转指示图标与 `思考中` 标题。
+   *
+   * @defaultValue false
+   */
   isStreaming?: boolean;
+
+  /** 根节点额外样式类名。 */
   className?: string;
+
+  /** 内部组合的 {@link ReasoningTrigger} 与 {@link ReasoningContent} 节点。 */
   children?: React.ReactNode;
 }
 
+/**
+ * `[Renderer]` {@link ReasoningTrigger} 触发按钮属性。
+ */
+export interface ReasoningTriggerProps
+  extends React.ButtonHTMLAttributes<HTMLButtonElement> {
+  /** 自定义状态标签；省略时依据流式状态自动显示 `'思考中'` 或 `'已思考'`。 */
+  label?: React.ReactNode;
+
+  /** 可选耗时或字数补充标签（以 `tabular` 等宽数字呈现）。 */
+  durationLabel?: React.ReactNode;
+
+  /**
+   * 是否隐藏左侧状态图标（流式旋转图标或静态灯泡图标）。
+   *
+   * @defaultValue false
+   */
+  hideIcon?: boolean;
+}
+
+/**
+ * `[Renderer]` {@link ReasoningContent} 推理文本展示区属性，继承原生 `<div>` 属性。
+ */
+export interface ReasoningContentProps extends React.HTMLAttributes<HTMLDivElement> {}
+
+// ==============================
+// 导出推理展示复合组件
+// ==============================
+
+/**
+ * `[Renderer]` 模型思考与推理过程（Chain-of-Thought）可折叠展示根组件。
+ *
+ * @remarks
+ * 基于 {@link Collapsible} 封装，支持受控（`open` + `onOpenChange`）与非受控（`defaultOpen`）切换，
+ * 并通过 `data-streaming` 暴露流式生成标识；`ref` 透传至 {@link Collapsible} 根节点。
+ *
+ * @defaultValue `defaultOpen = false`、`isStreaming = false`
+ *
+ * @example
+ * ```tsx
+ * <Reasoning isStreaming={streaming} defaultOpen={false}>
+ *   <ReasoningTrigger durationLabel="2.4s" />
+ *   <ReasoningContent>{reasoningText}</ReasoningContent>
+ * </Reasoning>
+ * ```
+ */
 const Reasoning = React.forwardRef<HTMLDivElement, ReasoningProps>(
   (
     {
@@ -70,13 +146,15 @@ const Reasoning = React.forwardRef<HTMLDivElement, ReasoningProps>(
 );
 Reasoning.displayName = 'Reasoning';
 
-export interface ReasoningTriggerProps
-  extends React.ButtonHTMLAttributes<HTMLButtonElement> {
-  label?: React.ReactNode;
-  durationLabel?: React.ReactNode;
-  hideIcon?: boolean;
-}
-
+/**
+ * `[Renderer]` {@link Reasoning} 折叠面板触发按钮，内置思考状态图标、耗时标签与旋转箭头。
+ *
+ * @remarks
+ * 若传入自定义 `children`，将替换默认的标签与耗时文本但保留左右图标与折叠语义；
+ * `ref` 透传至内部 `<button>` 元素。
+ *
+ * @defaultValue `hideIcon = false`
+ */
 const ReasoningTrigger = React.forwardRef<HTMLButtonElement, ReasoningTriggerProps>(
   ({ className, label, durationLabel, hideIcon = false, children, ...props }, ref) => {
     const { open, isStreaming } = React.useContext(ReasoningContext);
@@ -124,8 +202,9 @@ const ReasoningTrigger = React.forwardRef<HTMLButtonElement, ReasoningTriggerPro
 );
 ReasoningTrigger.displayName = 'ReasoningTrigger';
 
-export interface ReasoningContentProps extends React.HTMLAttributes<HTMLDivElement> {}
-
+/**
+ * `[Renderer]` {@link Reasoning} 折叠展开后的思考正文容器，保留换行与自动断词排版。
+ */
 const ReasoningContent = React.forwardRef<HTMLDivElement, ReasoningContentProps>(
   ({ className, children, ...props }, ref) => (
     <CollapsibleContent data-slot="reasoning-content">

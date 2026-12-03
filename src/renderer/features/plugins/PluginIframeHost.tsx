@@ -3,7 +3,62 @@ import { detectRuntime } from '@/platform/runtime';
 import { usePluginStore } from '@/stores/plugin.store';
 import { useUiStore } from '@/stores/ui.store';
 
+// ==============================
+// 导出通信协议常量与公共类型
+// ==============================
+
+/**
+ * `ui.iframe@v1` 插件沙箱与宿主之间的 `postMessage` 固定通信通道标识。
+ */
 export const PLUGIN_IFRAME_CHANNEL = 'verdor-plugin-v1';
+
+/**
+ * {@link PluginIframeHost} 沙箱插件宿主组件的输入属性。
+ */
+export interface PluginIframeHostProps {
+  /** 目标插件唯一标识，同时用于构造 `verdor-plugin://` 协议源与查询刷新令牌。 */
+  pluginId: string;
+  /**
+   * 插件前端入口相对路径（如 `'./ui/index.html'`）。
+   *
+   * @defaultValue `'./ui/index.html'`
+   */
+  entry?: string;
+  /**
+   * 当前关联的工作区根路径，会作为查询参数透传给协议处理器。
+   *
+   * @defaultValue `''`
+   */
+  workspaceRoot?: string;
+  /**
+   * 当前活动会话 ID，调用后端动作时透传给宿主插件服务。
+   *
+   * @defaultValue `''`
+   */
+  sessionId?: string;
+  /** 面板挂载槽位（`'compact'` 紧凑侧栏或 `'sheet'` 展开抽屉）。 */
+  slot: 'compact' | 'sheet';
+  /** 追加至 `<iframe>` 元素上的自定义 CSS 类名。 */
+  className?: string;
+}
+
+/**
+ * 宿主与 `ui.iframe@v1` 插件之间双向传递的标准化消息封包结构。
+ */
+export interface PluginBridgeEnvelope {
+  /** 协议通道标识，固定为 {@link PLUGIN_IFRAME_CHANNEL}。 */
+  channel: typeof PLUGIN_IFRAME_CHANNEL;
+  /** 请求-响应关联 ID；存在时宿主通过 `host:response` 回传结果。 */
+  id?: string;
+  /** 消息事件类型（如 `'ready'`、`'composeQuote'`、`'callBackend'`、`'host:theme'`、`'host:event'`）。 */
+  type: string;
+  /** 结构化消息载荷。 */
+  payload?: Record<string, unknown>;
+}
+
+// ==============================
+// 私有 CSS 主题变量注入清单
+// ==============================
 
 const INJECTED_CSS_TOKENS = [
   '--background',
@@ -31,25 +86,18 @@ const INJECTED_CSS_TOKENS = [
   '--verdor-duration',
 ] as const;
 
-export interface PluginIframeHostProps {
-  pluginId: string;
-  entry?: string;
-  workspaceRoot?: string;
-  sessionId?: string;
-  slot: 'compact' | 'sheet';
-  className?: string;
-}
-
-export interface PluginBridgeEnvelope {
-  channel: typeof PLUGIN_IFRAME_CHANNEL;
-  id?: string;
-  type: string;
-  payload?: Record<string, unknown>;
-}
+// ==============================
+// 导出令牌采集、协议解析与沙箱宿主组件
+// ==============================
 
 /**
- * Collects live computed theme & motion CSS custom properties from the host document
- * so sandboxed `ui.iframe@v1` frontends automatically match Verdor's active theme pack.
+ * `[Renderer]` 从宿主根文档实时提取计算后的主题与动效 CSS 自定义属性快照。
+ *
+ * @remarks
+ * 用于向沙箱隔离的 `ui.iframe@v1` 插件前端同步当前纸墨双主题（`light` / `dark`）与
+ * 动效模式（`data-motion`）。在无 DOM 环境（如纯 Node 单元测试）下安全降级返回暗色默认快照。
+ *
+ * @returns 包含当前主题极性、动效模式及有效 CSS 变量键值对的对象
  */
 export function collectHostThemeTokens(): {
   theme: 'light' | 'dark';
@@ -74,7 +122,18 @@ export function collectHostThemeTokens(): {
 }
 
 /**
- * Computes the isolated iframe URL and expected strict `event.origin` for `ui.iframe@v1`.
+ * `[Renderer]` 计算 `ui.iframe@v1` 插件的沙箱加载 URL 与严格 `event.origin` 期望源。
+ *
+ * @remarks
+ * - **Electron 运行态**：生成自定义安全协议地址 `verdor-plugin://<pluginId>/<entry>`，
+ *   期望源固定为 `verdor-plugin://<pluginId>`，配合主进程协议处理器经 Daemon 代理读取受限资源；
+ * - **Web 降级运行态**：通过 {@link detectRuntime} 检测为 `'web'` 且存在 `window` 时，
+ *   回退至同源路径 `/plugins/<pluginId>/ui/<entry>`，期望源为 `window.location.origin`。
+ *
+ * @param pluginId - 插件唯一标识
+ * @param entry - 插件前端入口路径，默认 `'./ui/index.html'`（自动裁剪前导 `./` 与 `ui/`）
+ * @param workspaceRoot - 可选工作区根路径，非空时作为 `workspaceRoot` 查询参数附加
+ * @returns 包含 `iframe.src` 与消息源校验基准 `expectedOrigin` 的目标对象
  */
 export function resolvePluginIframeTarget(
   pluginId: string,
@@ -99,11 +158,22 @@ export function resolvePluginIframeTarget(
 }
 
 /**
- * Sandboxed `ui.iframe@v1` host (`<iframe sandbox="allow-scripts">`):
- * - Strictly isolates plugin HTML/JS from `window.zephyr` and Electron preload.
- * - Validates `event.source === iframe.contentWindow` and `event.origin === expectedOrigin`
- *   on every `verdor-plugin-v1` postMessage frame.
- * - Streams live theme & motion CSS variables on mount and on every theme/motion switch.
+ * `[Renderer]` 沙箱化 `ui.iframe@v1` 插件前端宿主组件（`<iframe sandbox="allow-scripts">`）。
+ *
+ * @remarks
+ * 安全隔离与跨边界契约：
+ * - **隔离沙箱**：仅授予 `allow-scripts`，不授予 `allow-same-origin`，彻底隔离插件脚本与宿主的
+ *   `window.zephyr` 预加载桥接、IndexedDB 及宿主 DOM；
+ * - **严格帧源校验**：在全局 `window.message` 监听中同时校验
+ *   `event.source === iframe.contentWindow` 与 `event.origin === expectedOrigin`，且通道必须匹配
+ *   {@link PLUGIN_IFRAME_CHANNEL}；
+ * - **双向桥接消息**：支持处理插件侧 `ready`（立即回推主题令牌）、`composeQuote`（写入输入框待引用区）
+ *   与 `callBackend`（转发至 {@link usePluginStore} 的 `invokePluginAction`），并在主题、动效或
+ *   `refreshNonceByPlugin` 变更时主动向子帧推送 `host:theme` 与 `host:event`；
+ * - **资源清理**：组件卸载时自动注销 `window` 上的 `message` 事件监听器。
+ *
+ * @param props - 宿主组件配置，详见 {@link PluginIframeHostProps}
+ * @returns 带沙箱隔离属性的受控 `<iframe>` 元素
  */
 export const PluginIframeHost: React.FC<PluginIframeHostProps> = ({
   pluginId,
@@ -141,7 +211,7 @@ export const PluginIframeHost: React.FC<PluginIframeHostProps> = ({
     try {
       win.postMessage(msg, expectedOrigin);
     } catch {
-      // Ignore if iframe has not finished committing its origin yet.
+      // 子帧尚未完成 origin 提交前静默忽略投递错误
     }
   }, [expectedOrigin, pluginId, slot]);
 
@@ -163,7 +233,7 @@ export const PluginIframeHost: React.FC<PluginIframeHostProps> = ({
         expectedOrigin,
       );
     } catch {
-      // Ignore cross-origin postMessage failure during unload.
+      // 忽略页面卸载期间的跨域 postMessage 失败
     }
   }, [refreshNonce, expectedOrigin, slot]);
 
@@ -194,7 +264,7 @@ export const PluginIframeHost: React.FC<PluginIframeHostProps> = ({
             expectedOrigin,
           );
         } catch {
-          // Ignore detached iframe.
+          // 忽略已卸载分离的 iframe 帧
         }
       };
 

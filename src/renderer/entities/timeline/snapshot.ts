@@ -1,3 +1,12 @@
+/**
+ * `[Renderer]` 会话全量快照水合器（Snapshot Hydrator）模块。
+ *
+ * @remarks
+ * 将守护进程 `GetSessionSnapshot` 返回的持久化消息块、挂起审批列表与近期增量帧
+ * 还原为结构化的 {@link SessionViewState}，物理隔离已提交历史回合 `committedTurns` 与
+ * 当前活跃回合 `activeTurn`。
+ */
+
 import type { GetSessionSnapshotResponse__Output } from '@shared/types/index';
 import { classifyActivityStep } from './classifier';
 import { applySessionFrame, compareSeq, flattenTurns, parseTimestamp } from './reducer';
@@ -8,6 +17,16 @@ import type {
   TimelineTurn,
   ToolCallTimelineItem,
 } from './types';
+
+// ==============================
+// 兼容重导出序号比较与回合扁平化工具
+// ==============================
+
+export { compareSeq, flattenTurns };
+
+// ==============================
+// 私有初始仓库上下文提取辅助
+// ==============================
 
 function extractInitialRepoContext(
   snapshot: GetSessionSnapshotResponse__Output,
@@ -24,9 +43,30 @@ function extractInitialRepoContext(
   };
 }
 
+// ==============================
+// 公开会话快照水合函数
+// ==============================
+
 /**
- * Hydrates a structured `SessionViewState` from `GetSessionSnapshotResponse`,
- * physically separating frozen historical `committedTurns` from the live `activeTurn`.
+ * 从 `GetSessionSnapshotResponse` 响应中水合构建结构化的 {@link SessionViewState}。
+ *
+ * @remarks
+ * 水合策略与边界契约：
+ * - **物理回合隔离**：按 `turnId` 顺序归组全部持久化消息块；仅当 `session.turnStatus` 为
+ *   `'TURN_STATUS_RUNNING'` 且匹配 `session.activeTurnId` 时将该轮置入 `activeTurn`，
+ *   其余轮次全部冻结为不可变 `committedTurns`；
+ * - **工具配对与活动分类**：将 `toolUse` 与后续匹配的 `toolResult` 配对合并为单个
+ *   {@link ToolCallTimelineItem}，沿时间轴追踪仓库切换上下文（`git_switch_repo`）；
+ * - **无持久化消息回放**：当 `snapshot.messages` 解析条目为空但存在 `snapshot.recentEvents` 时，
+ *   先按 `BigInt` 序号升序排序后启用 `allowReplay = true` 逐帧重放至视图状态中。
+ *
+ * @param snapshot - 守护进程返回的会话全量快照响应对象
+ * @returns 初始化完成的不可变 {@link SessionViewState}
+ *
+ * @example
+ * ```ts
+ * const viewState = hydrateSessionSnapshot(snapshotResponse);
+ * ```
  */
 export function hydrateSessionSnapshot(
   snapshot: GetSessionSnapshotResponse__Output,
@@ -142,7 +182,7 @@ export function hydrateSessionSnapshot(
     }
   }
 
-  // Group hydrated items into immutable turns in chronological order.
+  // 按时间出现顺序将扁平条目分组为不可变回合
   const turnOrder: string[] = [];
   const turnItemsMap = new Map<string, TimelineItem[]>();
   for (const item of flatItems) {
@@ -201,7 +241,7 @@ export function hydrateSessionSnapshot(
     currentRepoContext: repoContext,
   };
 
-  // Replay recentEvents in sorted seq order when no persisted messages exist yet.
+  // 若尚无持久化消息但存在 recentEvents，按 BigInt seq 升序排序后重放还原实时进度
   if (flatItems.length === 0 && snapshot.recentEvents && snapshot.recentEvents.length > 0) {
     const sortedEvents = [...snapshot.recentEvents].sort((a, b) =>
       compareSeq(a.seq || '0', b.seq || '0'),
@@ -213,5 +253,3 @@ export function hydrateSessionSnapshot(
 
   return state;
 }
-
-export { compareSeq, flattenTurns };

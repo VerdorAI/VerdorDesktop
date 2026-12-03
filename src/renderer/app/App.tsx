@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 渲染进程根应用装配组件，串联错误边界、全局运行时协调器与懒加载 Hash 路由器。
+ */
+
 import React from 'react';
 import { RouterProvider } from '@tanstack/react-router';
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -11,6 +15,36 @@ import { WorkspacePage } from '@/features/workspace-inspector';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useSessionStore } from '@/stores/session.store';
 
+// ==============================
+// 导出根应用组件
+// ==============================
+
+/**
+ * `[Renderer]` 幽篁桌面端与 Web 端渲染进程根应用入口组件。
+ *
+ * @remarks
+ * 自顶向下按固定层级包裹 {@link ErrorBoundary}、{@link TooltipProvider}、{@link Providers}
+ * 与路由器宿主，无需调用方在外层额外提供其他 React Context。启动完成后若浏览器初始 Hash
+ * 并非显式深链向导（`#/connect` 或 `#/overlay/pet`），且宿主已恢复连接状态，将自动执行一次
+ * 首跳同步跳转至对应节点工作台或活跃会话。
+ */
+export const App: React.FC = () => (
+  <ErrorBoundary>
+    <TooltipProvider>
+      <Providers>
+        <AppRouterHost />
+      </Providers>
+    </TooltipProvider>
+  </ErrorBoundary>
+);
+
+export default App;
+
+// ==============================
+// 私有路由懒加载与启动导航宿主
+// ==============================
+
+// 懒加载路由分片下载期间展示的无障碍状态提示占位。
 function RouteSuspenseFallback() {
   return (
     <div
@@ -23,6 +57,7 @@ function RouteSuspenseFallback() {
   );
 }
 
+// 构造带 Suspense 兜底的 React.lazy 路由视图包装组件，减小首屏核心包体积。
 function createLazyRouteView(
   loader: () => Promise<{ default: React.ComponentType }>,
 ): React.FC {
@@ -53,6 +88,7 @@ const appRouter = createZephyrRouter({
   PetOverlayView: LazyPetOverlayView,
 });
 
+// 挂载集中式路由器，并在应用首屏连接态水合完成后执行一次性的默认入口自动导航。
 const AppRouterHost: React.FC = () => {
   const connectionStatus = useConnectionStore((s) => s.connection.status);
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
@@ -95,15 +131,3 @@ const AppRouterHost: React.FC = () => {
 
   return <RouterProvider router={appRouter} />;
 };
-
-export const App: React.FC = () => (
-  <ErrorBoundary>
-    <TooltipProvider>
-      <Providers>
-        <AppRouterHost />
-      </Providers>
-    </TooltipProvider>
-  </ErrorBoundary>
-);
-
-export default App;

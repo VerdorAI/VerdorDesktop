@@ -6,36 +6,48 @@ import { cn } from '@/lib/utils';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore, type RightPaneState } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
+import {
+  buildSessionFileContextMap,
+  mergeWorkspaceFileEntries,
+  type WorkspaceFileEntry,
+} from './rightPaneUtils';
 
+// ==============================
+// 导出组件 Props 接口
+// ==============================
+
+/**
+ * {@link RightFilesPane} 组件属性。
+ */
 export interface RightFilesPaneProps {
+  /** 所属右侧面板索引（`0` 为主面板，`1` 为分栏副面板）。 */
   paneIdx: 0 | 1;
+
+  /** 当前面板运行时状态快照，提供 `sheetOpen`、`fsViewMode`、`fsFilter` 与选中路径。 */
   pane: RightPaneState;
+
+  /** 可选附加根容器类名。 */
   className?: string;
 }
 
-interface WorkspaceFileEntry {
-  readonly path: string;
-  readonly gitStatus?: string;
-  readonly diffPatch?: string;
-  readonly previewText?: string;
-}
-
-function looksLikeUnifiedDiff(text: string): boolean {
-  if (!text) return false;
-  return (
-    text.includes('@@ ') ||
-    text.includes('\n+++ ') ||
-    text.includes('\n--- ') ||
-    text.startsWith('diff --git ')
-  );
-}
+// ==============================
+// 导出组件实现
+// ==============================
 
 /**
- * Transitional `files` module slot inside Right Side:
- * - Aggregates paths from `useWorkspaceStore.completeMention`, `gitStatus.changes`,
- *   and active session tool calls
- * - Right-anchored filterable list with one-click `@` Composer injection
- * - Left-expanding read-only preview Sheet with `内容 | Diff` toggle
+ * `[Renderer]` 右侧面板内置「文件系统」过渡模块槽位。
+ *
+ * @remarks
+ * 运行数据与交互契约：
+ * - **多源路径聚合**：通过 `useWorkspaceStore.completeMention`（带 `120ms` 防抖检索）、`gitStatus.changes`
+ *   以及当前会话工具调用产物，按工作区路径归并排序生成只读文件条目；
+ * - **双区结构**：右侧锚定筛选与 `@` 引用列表（基础态占满宽度，Sheet 展开时固定 `w-[280px] shrink-0`）；
+ *   左侧仅在 `pane.sheetOpen === true` 时挂载只读预览与 `内容 | Diff` 切换 Sheet；
+ * - **降级与清理**：在 Daemon 尚未开放按需 `ReadWorkspaceFile` 接口前，展示已捕获工具快照或后设计说明，
+ *   并在路径筛选条件变化及组件卸载时清理防抖定时器。
+ *
+ * @param props - 组件属性 {@link RightFilesPaneProps}
+ * @returns 文件系统模块视图元素
  */
 export const RightFilesPane: React.FC<RightFilesPaneProps> = ({ paneIdx, pane, className }) => {
   const workspaceRoot = useWorkspaceStore((s) => s.workspaceRoot);
@@ -86,68 +98,21 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({ paneIdx, pane, c
     return () => clearTimeout(timer);
   }, [fetchMentionFiles, pane.fsFilter]);
 
-  const sessionFileContextMap = React.useMemo(() => {
-    const map = new Map<string, { patch?: string; preview?: string }>();
-    for (const item of timelineItems) {
-      if (item.kind !== 'tool_call') continue;
-      const fp = item.activity.filePath;
-      if (!fp) continue;
-      const prev = map.get(fp);
-      const isDiff = looksLikeUnifiedDiff(item.output);
-      map.set(fp, {
-        patch: isDiff ? item.output : prev?.patch,
-        preview: !isDiff && item.output ? item.output : prev?.preview,
-      });
-    }
-    return map;
-  }, [timelineItems]);
+  const sessionFileContextMap = React.useMemo(
+    () => buildSessionFileContextMap(timelineItems),
+    [timelineItems],
+  );
 
-  const entries = React.useMemo<WorkspaceFileEntry[]>(() => {
-    const byPath = new Map<string, WorkspaceFileEntry>();
-
-    for (const change of gitStatus?.changes ?? []) {
-      const ctx = sessionFileContextMap.get(change.path);
-      byPath.set(change.path, {
-        path: change.path,
-        gitStatus: change.status || 'M',
-        diffPatch: ctx?.patch,
-        previewText: ctx?.preview,
-      });
-    }
-
-    for (const [fp, ctx] of sessionFileContextMap.entries()) {
-      const existing = byPath.get(fp);
-      if (existing) {
-        byPath.set(fp, {
-          ...existing,
-          diffPatch: existing.diffPatch ?? ctx.patch,
-          previewText: existing.previewText ?? ctx.preview,
-        });
-      } else {
-        byPath.set(fp, {
-          path: fp,
-          diffPatch: ctx.patch,
-          previewText: ctx.preview,
-        });
-      }
-    }
-
-    for (const candidatePath of mentionPaths) {
-      if (!byPath.has(candidatePath)) {
-        const ctx = sessionFileContextMap.get(candidatePath);
-        byPath.set(candidatePath, {
-          path: candidatePath,
-          diffPatch: ctx?.patch,
-          previewText: ctx?.preview,
-        });
-      }
-    }
-
-    const q = pane.fsFilter.trim().toLowerCase();
-    return Array.from(byPath.values())
-      .filter((entry) => !q || entry.path.toLowerCase().includes(q))
-      .sort((a, b) => a.path.localeCompare(b.path));
-  }, [gitStatus?.changes, mentionPaths, pane.fsFilter, sessionFileContextMap]);
+  const entries = React.useMemo<WorkspaceFileEntry[]>(
+    () =>
+      mergeWorkspaceFileEntries({
+        changes: gitStatus?.changes ?? [],
+        mentionPaths,
+        sessionFileContextMap,
+        filterQuery: pane.fsFilter,
+      }),
+    [gitStatus?.changes, mentionPaths, pane.fsFilter, sessionFileContextMap],
+  );
 
   const activeEntry = React.useMemo<WorkspaceFileEntry | null>(() => {
     if (!pane.sheetOpen) return null;
@@ -188,7 +153,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({ paneIdx, pane, c
       data-slot="right-files-pane"
       className={cn('flex min-h-0 flex-1 overflow-hidden', className)}
     >
-      {/* Left expanding read-only file / diff preview Sheet */}
+      {/* 左侧只读文件/Diff 预览 Sheet，仅在展开态挂载 */}
       {pane.sheetOpen ? (
         <div
           data-slot="right-files-sheet"
@@ -316,7 +281,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({ paneIdx, pane, c
         </div>
       ) : null}
 
-      {/* Right-anchored workspace file list */}
+      {/* 右侧锚定工作区文件列表 */}
       <div
         data-slot="right-files-list"
         className={cn(

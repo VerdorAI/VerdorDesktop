@@ -1,3 +1,7 @@
+/**
+ * `[Renderer]` 挂载于路由层之上的全局运行时初始化、事件桥接与节能状态协调器。
+ */
+
 import React, { useEffect } from 'react';
 import { getZephyrClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
@@ -9,22 +13,40 @@ import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { ErrorBoundary } from './ErrorBoundary';
 
+// ==============================
+// 导出 Props 契约与全局协调器
+// ==============================
+
+/**
+ * {@link Providers} 的组件属性接口。
+ */
 export interface ProvidersProps {
+  /** 需要注入全局偏好水合、推送订阅及错误边界的子应用节点。 */
   children: React.ReactNode;
 }
 
 /**
- * Root runtime orchestrator mounted above the Router:
- * - Hydrates UI preferences (theme, motionMode, panel widths) & connection state.
- * - Bridges `getZephyrClient()` push events into domain Zustand stores.
- * - Hooks `visibilitychange` + window `focus`/`blur` for offscreen power-saving (design/0006 §5.4).
- * - Event-driven (zero-polling) synchronization for the 6-state Pet mood machine.
+ * `[Renderer]` 渲染进程全局运行时编排器，作为最外层服务容器包裹路由树并内嵌 {@link ErrorBoundary}。
+ *
+ * @remarks
+ * 在首次挂载的 `useEffect` 中按四阶段完成全链路初始化（兼容 React 19 `StrictMode` 双次挂载与清理重放）：
+ * 1. **偏好与初始状态水合**：依次拉取桌面偏好（主题、动效、侧栏/右侧双分栏宽度、最近工作区、终端与桌宠停靠偏好）、
+ *    已保存远程节点档案以及宿主连接状态；当初始处于 `'connected'` 时自动拉取会话列表、后台任务与插件清单。
+ * 2. **底层推送流桥接**：订阅 {@link getZephyrClient} 的 5 条单向事件流（`onConnectionState`、
+ *    `onSessionFrame`、`onSessionSnapshotRefresh`、`onBackgroundFrame`、`onNotice`），统一抹平 Electron IPC
+ *    与纯 Web Connect-Web 的差异；当连接迁至 `'disconnected'` 时级联调用会话/工作区/终端/插件 Store 的 `reset()`。
+ * 3. **零轮询桌宠心情同步**：订阅 {@link useConnectionStore} 与 {@link useSessionStore} 的变更回调，
+ *    通过 `usePetStore.getState().syncPetMoodFromAppState()` 即时推导 6 态心情。
+ * 4. **离屏节能与系统媒体监听**：注册 `document.visibilitychange`、`window.blur`/`focus` 触发
+ *    `setWindowVisible` 降频动画（`design/0006 §5.4`），并监听系统浅/暗色主题与减弱动效偏好切换。
+ *
+ * 所有事件监听与 Store 订阅均在组件卸载时返回幂等清理函数统一注销，杜绝泄漏。
  */
 export const Providers: React.FC<ProvidersProps> = ({ children }) => {
   useEffect(() => {
     const client = getZephyrClient();
 
-    // 1. Hydrate preferences, profiles, and initial connection state.
+    // 1. 水合本地偏好、节点档案列表与初始连接状态。
     void useUiStore
       .getState()
       .hydrateFromPreferences()
@@ -64,7 +86,7 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
         usePetStore.getState().syncPetMoodFromAppState();
       });
 
-    // 2. Subscribe to ZephyrClient push streams (works identically in Electron IPC & Web Connect).
+    // 2. 桥接 ZephyrClient 下行推送流（同时兼容 Electron IPC 与纯 Web Connect 模式）。
     const unsubConnection = client.onConnectionState((state) => {
       useConnectionStore.getState().applyConnectionState(state);
       if (state.status === 'connected') {
@@ -104,7 +126,7 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
       usePetStore.getState().syncPetMoodFromAppState();
     });
 
-    // 3. Event-driven Pet mood synchronization on store mutations (no polling timers).
+    // 3. 事件驱动（零轮询定时器）同步 6 态桌宠心情状态机。
     const unsubPetFromConn = useConnectionStore.subscribe(() => {
       usePetStore.getState().syncPetMoodFromAppState();
     });
@@ -112,7 +134,7 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
       usePetStore.getState().syncPetMoodFromAppState();
     });
 
-    // 4. Offscreen power saving (`blur`/`focus` + `visibilitychange`) & media query listeners.
+    // 4. 注册离屏降频节能（visibilitychange + blur/focus）与系统媒体查询变更监听。
     const updateVisibility = () => {
       if (typeof document === 'undefined') return;
       const isVisible = document.visibilityState === 'visible';

@@ -25,26 +25,66 @@ import {
 import { NodeSwitcher } from './NodeSwitcher';
 import { ProjectTree } from './ProjectTree';
 
+// ==============================
+// 导出组件 Props 接口
+// ==============================
+
+/**
+ * {@link SidebarPanel} 组件属性。
+ */
 export interface SidebarPanelProps {
+  /** 折叠按钮点击回调；未传入时默认触发 `useUiStore().toggleSidebar()`。 */
   onCollapse?: () => void;
+
+  /** 侧栏内触发导航跳转（新建对话、节点管理、设置或选中会话）后的通知回调。 */
   onNavigateDone?: () => void;
+
+  /**
+   * 是否渲染于窄屏左滑抽屉（`Drawer`）内部；为 `true` 时铺满抽屉容器且不显示右缘拖拽调宽手柄。
+   *
+   * @defaultValue false
+   */
   inDrawer?: boolean;
+
+  /**
+   * 是否以桌面悬浮全高圆角卡片形态渲染（`fixed top-2.5 left-2.5 bottom-2.5`）。
+   *
+   * @defaultValue false
+   */
   floating?: boolean;
+
+  /**
+   * 是否作为 {@link ./SidebarHoverPeek#SidebarHoverPeek | SidebarHoverPeek} 的左缘悬停预览卡片运行；为 `true` 时顶栏展示固定按钮而非折叠按钮。
+   *
+   * @defaultValue false
+   */
   isPeek?: boolean;
+
+  /** 在悬停预览模式（`isPeek`）下点击固定侧栏按钮时触发的回调。 */
   onPinSidebar?: () => void;
+
+  /** 汇总子级 {@link ProjectTree} 与 {@link NodeSwitcher} 浮层锁定状态后向上传播的回调。 */
   onOverlayLockChange?: (locked: boolean) => void;
+
+  /** 可选附加根容器类名。 */
   className?: string;
 }
 
+// ==============================
+// 导出组件实现
+// ==============================
+
 /**
- * Full-height floating left navigation Sidebar (`design/0007 §3`):
- * - Floating card (`fixed top-2.5 left-2.5 bottom-2.5 rounded-2xl Z-20`) with right-edge 6px resize handle.
- * - Strict 4 non-scrolling (`shrink-0`) sections:
- *   1. Top header (brand + Electron macOS traffic-light safe zone + PanelLeftClose / PanelLeftOpen)
- *   2. Search bar (controlled `sidebarQuery` + clickable `⌘K` badge)
- *   3. Compact primary shortcuts (`新对话` + `节点与连接`)
- *   4. Middle scrollable `ProjectTree` (`min-h-0 flex-1 overflow-y-auto no-scrollbar`)
- *   5. Footer (`PetWidget` + `NodeSwitcher` + Theme toggle + Settings)
+ * `[Renderer]` 悬浮双全高工作台左侧主导航边栏。
+ *
+ * @remarks
+ * 依赖 TanStack Router（`useNavigate` / `useLocation`）及 `uiStore` / `connectionStore` / `sessionStore`：
+ * - **严格五段式布局**：顶栏、搜索栏、快捷操作带与底部收口区均保持 `shrink-0` 静止，仅中部 {@link ProjectTree} 承担 `overflow-y-auto no-scrollbar` 滚动；
+ * - **Electron macOS 平台适配**：在桌面端非抽屉非预览态（`isElectron && !inDrawer && !isPeek`）下，顶栏启用 `-webkit-app-region: drag` 拖拽区，并保留 `pl-[68px]` 红绿灯窗口控制安全留白，内部按钮标记 `no-drag`；
+ * - **右缘 6px 调宽手柄**：仅在桌面固定悬浮卡片模式下挂载，拖拽受 `[SIDEBAR_WIDTH_MIN, SIDEBAR_WIDTH_MAX]` 约束，组件卸载时自动注销全局鼠标监听并清理 `resizing-col` 类名。
+ *
+ * @param props - 组件属性 {@link SidebarPanelProps}
+ * @returns 左侧边栏 `<aside>` 元素
  */
 export const SidebarPanel: React.FC<SidebarPanelProps> = ({
   onCollapse,
@@ -91,7 +131,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
     };
   }, [onOverlayLockChange]);
 
-  // Clean up any active column resize drag on unmount
+  // 组件卸载时兜底清理可能尚未结束的侧栏拖拽调宽监听器
   const resizeCleanupRef = React.useRef<(() => void) | null>(null);
   React.useEffect(() => {
     return () => {
@@ -113,7 +153,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
     const remoteCount = Math.max(
       profiles.filter((p) => capabilities.supportedTransports.includes(p.transport)).length,
       nodes.filter((n) => n.mode === 'remote').length,
-      1, // ZephyrHub E2EE slot is always visible
+      1, // ZephyrHub 端到端加密中继槽位始终计入
     );
     return localCount + remoteCount;
   }, [capabilities, nodes, profiles]);
@@ -406,7 +446,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
         </div>
       </div>
 
-      {/* 右侧边缘 6px 拖拽调宽手柄（仅非 Peek 悬浮态挂载） */}
+      {/* 右侧边缘 6px 拖拽调宽手柄（仅非悬停预览的悬浮固定态挂载） */}
       {isFloatingCard && !isPeek ? (
         <div
           data-sidebar-resize="true"

@@ -17,18 +17,40 @@ import { formatFileReference } from './FileHoverCard';
 import type { ClassifiedLinkTarget } from './linkRouter';
 import { UniversalLinkCard } from './UniversalLinkCard';
 
+// ==============================
+// 导出右键上下文菜单属性与引用派生
+// ==============================
+
+/**
+ * {@link LinkContextMenu} 线程链接右键上下文菜单组件属性。
+ */
 export interface LinkContextMenuProps {
+  /** 目标链接原始 `href` 地址。 */
   readonly href: string;
+  /** 可选链接展示文本，用作「复制 Markdown」时的默认锚点文字。 */
   readonly linkText?: string;
+  /** 由 `classifyLinkTarget` 产出的五路路由分类结果（详见 {@link ClassifiedLinkTarget}）。 */
   readonly route: ClassifiedLinkTarget;
+  /** 可选已解析的预览卡片数据；存在时在菜单顶部以只读 `inert` 模式展示。 */
   readonly card?: LinkCardData | null;
+  /** 链接预览卡片的解析来源类别。 */
   readonly source?: PreviewLinkSourceKind;
+  /** 由插件规则生成卡片时关联的插件标识。 */
   readonly pluginId?: string;
+  /** 右键菜单展开状态变更回调（常用于协调互斥关闭 HoverCard）。 */
   readonly onOpenChange?: (open: boolean) => void;
+  /** 自定义「在 Right Side 打开」操作处理器；省略时默认打开文件面板或内置浏览器面板。 */
   readonly onOpenInRightSide?: () => void;
+  /** 被菜单触发器包裹的链接节点（通常为 `PreviewCard.Trigger`）。 */
   readonly children: React.ReactNode;
 }
 
+/**
+ * `[Renderer]` 根据分类路由结果派生「复制引用编号」操作生成的短引用文本。
+ *
+ * @param route - 已分类的链接目标结构
+ * @returns 文件引用（如 `src/a.ts:12`）、内置引用标签（如 `owner/repo#142`）、插件参数标识或宿主名
+ */
 export function deriveLinkCitationText(route: ClassifiedLinkTarget): string {
   switch (route.kind) {
     case 'file':
@@ -44,11 +66,15 @@ export function deriveLinkCitationText(route: ClassifiedLinkTarget): string {
   }
 }
 
+// ==============================
+// 私有剪贴板与外部链接安全辅助
+// ==============================
+
 async function copyTextSafe(text: string): Promise<void> {
   try {
     await navigator.clipboard.writeText(text);
   } catch {
-    // Ignore clipboard errors in headless or restricted contexts
+    // 无头测试环境或权限受限上下文下安全忽略剪贴板异常
   }
 }
 
@@ -57,16 +83,26 @@ function openExternalUrlSafe(url: string): void {
   try {
     window.open(url, '_blank', 'noopener,noreferrer');
   } catch {
-    // Ignore blocked popups
+    // 忽略被宿主或弹窗策略拦截的窗口打开异常
   }
 }
 
+// ==============================
+// 导出线程链接右键上下文菜单组件
+// ==============================
+
 /**
- * Right-click ContextMenu wrapping thread links (design/0015 §3):
- * - Immediately suppresses/closes HoverCard when opened
- * - Embeds the exact same `UniversalLinkCard` in `inert` state at the top of the menu
- * - Exposes standardized actions: Open in browser, Open in Right Side, Copy link,
- *   Copy Markdown, and Copy reference citation.
+ * `[Renderer]` 包裹会话内链接的右键上下文菜单（`design/0015 §3`）。
+ *
+ * @remarks
+ * - **悬浮预览互斥与遮挡计数**：菜单打开时通过 `onOpenChange` 立即通知上层抑制并关闭 HoverCard，
+ *   同时增减 {@link useUiStore} 的 `popoverOpenCount` 以遮挡 Electron 右侧栏原生 `WebContentsView`；
+ *   组件卸载时若菜单仍处于打开状态，会自动扣减计数防止计数器泄漏；
+ * - **惰性预览头**：顶部以 `inert` 只读状态复用 {@link UniversalLinkCard} 或文件/网址摘要卡片，避免菜单内二次触发交互；
+ * - **安全外链打开**：仅对 `http:` / `https:` 链接暴露「在默认浏览器打开」项，并始终附加 `noopener,noreferrer`。
+ *
+ * @param props - 上下文菜单配置，详见 {@link LinkContextMenuProps}
+ * @returns 带右键 Portal 菜单的包裹容器元素
  */
 export function LinkContextMenu({
   href,
@@ -132,7 +168,7 @@ export function LinkContextMenu({
               'w-[min(320px,calc(100vw-24px))] overflow-hidden rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-[var(--shadow-menu)] outline-none',
             )}
           >
-            {/* Embedded inert preview header */}
+            {/* 顶部只读惰性预览头部 */}
             <div className="mb-1.5">
               {card ? (
                 <UniversalLinkCard

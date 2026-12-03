@@ -1,197 +1,100 @@
 import * as React from 'react';
 import { useNavigate } from '@tanstack/react-router';
-import { ChevronRight, Ellipsis, Folder, Pin, Plus } from 'lucide-react';
+import { Ellipsis, Pin, Plus } from 'lucide-react';
 import type { SessionSummary__Output } from '@shared/types/index';
-import { Button } from '@/components/ui/button';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities, getZephyrClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
-import {
-  groupSessionsByProject,
-  type ProjectSessionGroup,
-  useSessionStore,
-} from '@/stores/session.store';
+import { groupSessionsByProject, useSessionStore } from '@/stores/session.store';
 import {
   deriveSidebarSessionIndicator,
   type SidebarSessionIndicator,
   useUiStore,
 } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
+import { AddWorkspaceDialog } from './AddWorkspaceDialog';
+import { ProjectGroupHeader } from './ProjectGroupHeader';
+import {
+  SESSION_INDICATOR_META,
+  filterProjectGroups,
+  parseLatestSeq,
+  resolveSessionDisplayTitle,
+  sortSessionsWithPins,
+  type FilterProjectGroupsOptions,
+} from './projectTreeHelpers';
 import {
   SessionContextMenu,
   type SessionContextMenuAnchor,
 } from './SessionContextMenu';
 
-export interface FilterProjectGroupsOptions {
-  query?: string;
-  pinnedSessionIds?: readonly string[];
-  localSessionAliases?: Readonly<Record<string, string>>;
-}
+export {
+  filterProjectGroups,
+  resolveSessionDisplayTitle,
+  sortSessionsWithPins,
+  type FilterProjectGroupsOptions,
+};
 
+// ==============================
+// 导出组件 Props 接口
+// ==============================
+
+/**
+ * {@link ProjectTree} 组件属性。
+ */
 export interface ProjectTreeProps {
-  /** Called after selecting a session (e.g. closing mobile drawer or Hover Peek). */
+  /** 选中某个历史对话或上下文菜单完成导航跳转后的回调（常用于收起移动端抽屉或 Hover Peek）。 */
   onSelectSession?: (sessionId: string) => void;
-  /** Called when creating a new conversation inside a specific workspace root. */
+
+  /** 点击项目行 `+` 或添加工作区后触发的新建会话回调，参数为目标工作区绝对路径。 */
   onNewSessionInProject?: (workspaceRoot: string) => void;
-  /** Notifies parent when context menu or modal overlays are open (locks Hover Peek). */
+
+  /**
+   * 当右键上下文菜单、重命名/删除确认弹窗或添加工作区弹窗开启/关闭时通知父级组件，
+   * 用于锁定 {@link ./SidebarHoverPeek#SidebarHoverPeek | SidebarHoverPeek} 防止鼠标移出时误折叠。
+   */
   onOverlayLockChange?: (locked: boolean) => void;
+
+  /** 可选附加根容器类名。 */
   className?: string;
 }
 
-function parseSessionTimestamp(
-  session: Pick<SessionSummary__Output, 'updatedUnixMs' | 'createdUnixMs'>,
-): number {
-  return Number.parseInt(session.updatedUnixMs || session.createdUnixMs || '0', 10) || 0;
-}
+// ==============================
+// 私有渲染辅助函数
+// ==============================
 
-function parseLatestSeq(session: Pick<SessionSummary__Output, 'latestSeq'>): number {
-  return Number.parseInt(session.latestSeq || '0', 10) || 0;
-}
-
-/**
- * Resolves the display title of a conversation row, preferring local alias over raw title.
- */
-export function resolveSessionDisplayTitle(
-  session: Pick<SessionSummary__Output, 'sessionId' | 'title'>,
-  localSessionAliases?: Readonly<Record<string, string>>,
-): string {
-  const alias = localSessionAliases?.[session.sessionId]?.trim();
-  if (alias) return alias;
-  const title = session.title?.trim();
-  if (title) return title;
-  return '新对话';
-}
-
-/**
- * Pure comparator helper sorting conversations within a single project group:
- * 1. Pinned conversations (`pinnedSessionIds`) come first in pin order.
- * 2. Unpinned conversations are sorted by `updatedUnixMs || createdUnixMs` descending.
- */
-export function sortSessionsWithPins<
-  T extends Pick<SessionSummary__Output, 'sessionId' | 'updatedUnixMs' | 'createdUnixMs'>,
->(sessions: readonly T[], pinnedSessionIds: readonly string[]): T[] {
-  const pinRank = new Map<string, number>();
-  pinnedSessionIds.forEach((id, index) => {
-    if (!pinRank.has(id)) {
-      pinRank.set(id, index);
-    }
-  });
-
-  return [...sessions].sort((a, b) => {
-    const rankA = pinRank.get(a.sessionId);
-    const rankB = pinRank.get(b.sessionId);
-    const pinnedA = rankA !== undefined;
-    const pinnedB = rankB !== undefined;
-
-    if (pinnedA !== pinnedB) {
-      return pinnedA ? -1 : 1;
-    }
-    if (pinnedA && pinnedB && rankA !== rankB) {
-      return rankA - rankB;
-    }
-    return parseSessionTimestamp(b) - parseSessionTimestamp(a);
-  });
-}
-
-/**
- * Pure filter & sort pipeline for Sidebar project groups:
- * - Never pins or reorders project folders (folder pinning is strictly disallowed).
- * - Sorts conversations inside each project group via `sortSessionsWithPins`.
- * - Matches `query` against project name, workspace root, raw session title, and local aliases.
- */
-export function filterProjectGroups(
-  groups: readonly ProjectSessionGroup[],
-  options: FilterProjectGroupsOptions = {},
-): ProjectSessionGroup[] {
-  const normalizedQuery = (options.query ?? '').trim().toLowerCase();
-  const pinnedSessionIds = options.pinnedSessionIds ?? [];
-  const localSessionAliases = options.localSessionAliases ?? {};
-  const filtered: ProjectSessionGroup[] = [];
-
-  for (const group of groups) {
-    const orderedSessions = sortSessionsWithPins(group.sessions, pinnedSessionIds);
-    if (!normalizedQuery) {
-      filtered.push({
-        ...group,
-        sessions: orderedSessions,
-        sessionCount: orderedSessions.length,
-      });
-      continue;
-    }
-
-    const projectMatched =
-      group.projectName.toLowerCase().includes(normalizedQuery) ||
-      group.workspaceRoot.toLowerCase().includes(normalizedQuery);
-
-    const matchedSessions = projectMatched
-      ? orderedSessions
-      : orderedSessions.filter((session) => {
-          const rawTitle = (session.title ?? '').toLowerCase();
-          const alias = (localSessionAliases[session.sessionId] ?? '').toLowerCase();
-          return rawTitle.includes(normalizedQuery) || alias.includes(normalizedQuery);
-        });
-
-    if (matchedSessions.length > 0) {
-      filtered.push({
-        ...group,
-        sessions: matchedSessions,
-        sessionCount: matchedSessions.length,
-      });
-    }
-  }
-
-  return filtered;
-}
-
+// 根据互斥优先级状态标识渲染对话行末尾状态圆点（idle 状态返回 null）
 function renderIndicatorDot(indicator: SidebarSessionIndicator): React.ReactNode {
-  if (indicator === 'approval_needed') {
-    return (
-      <span
-        data-slot="session-status-dot"
-        data-indicator="approval_needed"
-        className="size-1.5 shrink-0 rounded-full bg-amber"
-        title="有待决审批"
-        aria-label="有待决审批"
-      />
-    );
+  if (indicator === 'idle') {
+    return null;
   }
-  if (indicator === 'running') {
-    return (
-      <span
-        data-slot="session-status-dot"
-        data-indicator="running"
-        className="size-1.5 shrink-0 rounded-full bg-primary dot-running"
-        title="运行中"
-        aria-label="运行中"
-      />
-    );
-  }
-  if (indicator === 'unread') {
-    return (
-      <span
-        data-slot="session-status-dot"
-        data-indicator="unread"
-        className="size-1.5 shrink-0 rounded-full bg-foreground/45"
-        title="未读更新"
-        aria-label="未读更新"
-      />
-    );
-  }
-  return null;
+  const meta = SESSION_INDICATOR_META[indicator];
+  return (
+    <span
+      data-slot="session-status-dot"
+      data-indicator={indicator}
+      className={meta.className}
+      title={meta.label}
+      aria-label={meta.label}
+    />
+  );
 }
 
+// ==============================
+// 导出组件实现
+// ==============================
+
 /**
- * Collapsible 「项目（工作区仓库）→ 二级对话列表」 tree with hidden scrollbar (`no-scrollbar`),
- * conversation-only pinning (trailing Lucide `Pin` icon), mutually exclusive status dots,
- * and right-click / ellipsis `SessionContextMenu`.
+ * `[Renderer]` 可折叠「项目（工作区仓库）→ 二级对话列表」导航树。
+ *
+ * @remarks
+ * 依赖 TanStack Router（`useNavigate`）及 `sessionStore` / `connectionStore` / `workspaceStore` / `uiStore`：
+ * - **隐藏滚动条**：根列表应用 `no-scrollbar` 类实现无视觉轨道的平滑纵向滚动；
+ * - **唯一置顶红线**：仅支持对话级别置顶并在末尾通过 Lucide `Pin` 图标展示，严禁项目目录置顶与星标符号；
+ * - **互斥状态点与顺序**：单条对话按 `approval_needed > running > unread > idle` 渲染状态圆点，且状态圆点始终位于置顶 `Pin` 图标之前；
+ * - **浮层锁同步**：挂载 {@link SessionContextMenu} 与 {@link AddWorkspaceDialog}，任一打开时上报 `onOverlayLockChange(true)`，卸载时复位为 `false`。
+ *
+ * @param props - 组件属性 {@link ProjectTreeProps}
+ * @returns 项目与对话树视图元素
  */
 export const ProjectTree: React.FC<ProjectTreeProps> = ({
   onSelectSession,
@@ -241,7 +144,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
 
   const hasQuery = sidebarQuery.trim().length > 0;
 
-  // Keep user's explicit expand/collapse choices; first two projects start expanded.
+  // 记录用户手动折叠/展开状态；默认仅前两个项目初始展开
   const [collapsedMap, setCollapsedMap] = React.useState<Record<string, boolean>>({});
   const [addDialogOpen, setAddDialogOpen] = React.useState(false);
   const [manualPath, setManualPath] = React.useState('');
@@ -303,7 +206,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
         }
         return;
       } catch {
-        // Fall back to manual path input dialog if native picker is unavailable.
+        // 原生目录选择器不可用时回退至手动路径输入弹窗
       }
     }
     setManualPath('');
@@ -352,11 +255,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
     (event: React.MouseEvent<HTMLButtonElement>, session: SessionSummary__Output) => {
       event.stopPropagation();
       const rect = event.currentTarget.getBoundingClientRect();
-      setContextMenuAnchor({
-        session,
-        x: rect.right + 4,
-        y: rect.top,
-      });
+      setContextMenuAnchor({ session, x: rect.right + 4, y: rect.top });
     },
     [],
   );
@@ -365,11 +264,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
     (event: React.MouseEvent, session: SessionSummary__Output) => {
       event.preventDefault();
       event.stopPropagation();
-      setContextMenuAnchor({
-        session,
-        x: event.clientX,
-        y: event.clientY,
-      });
+      setContextMenuAnchor({ session, x: event.clientX, y: event.clientY });
     },
     [],
   );
@@ -423,70 +318,17 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
 
             return (
               <div key={groupKey} className="space-y-0.5" data-project-group={groupKey}>
-                <div
-                  className={cn(
-                    'group flex h-8 items-center justify-between rounded-lg px-2 text-[13px] font-medium tx-fast hover:bg-sidebar-accent/70 hover:text-foreground',
-                    hasActiveChild ? 'text-foreground' : 'text-sidebar-foreground',
-                  )}
-                >
-                  <button
-                    type="button"
-                    onClick={() => toggleGroup(groupKey, expanded)}
-                    aria-expanded={expanded}
-                    className="flex min-w-0 flex-1 items-center gap-1.5 text-left cursor-pointer"
-                  >
-                    <ChevronRight
-                      className={cn(
-                        'size-3.5 shrink-0 text-muted-foreground tx-fast',
-                        expanded && 'rotate-90',
-                      )}
-                      strokeWidth={1.75}
-                    />
-                    <Folder
-                      className="size-3.5 shrink-0 text-muted-foreground"
-                      strokeWidth={1.75}
-                    />
-                    <span className="truncate" title={group.workspaceRoot || group.projectName}>
-                      {group.projectName}
-                    </span>
-                  </button>
-
-                  <div className="flex shrink-0 items-center gap-1">
-                    {!expanded && hasGroupApproval ? (
-                      <span
-                        className="size-1.5 rounded-full bg-amber"
-                        title="该项目下存在待审批对话"
-                        aria-label="该项目下存在待审批对话"
-                      />
-                    ) : !expanded && hasGroupRunning ? (
-                      <span
-                        className="size-1.5 rounded-full bg-primary dot-running"
-                        title="该项目下存在运行中对话"
-                        aria-label="该项目下存在运行中对话"
-                      />
-                    ) : null}
-
-                    <span
-                      className="px-1 font-mono text-[11.5px] text-muted-foreground tabular"
-                      title={`该项目下已开 ${group.sessions.length} 个对话`}
-                    >
-                      {group.sessions.length}
-                    </span>
-
-                    <button
-                      type="button"
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        handleOpenNewInProject(group.workspaceRoot);
-                      }}
-                      className="flex size-5 items-center justify-center rounded text-muted-foreground opacity-0 tx-fast cursor-pointer hover:bg-sidebar-accent hover:text-foreground group-hover:opacity-100 focus-visible:opacity-100"
-                      title={`在 ${group.projectName} 中新建对话`}
-                      aria-label={`在 ${group.projectName} 中新建对话`}
-                    >
-                      <Plus className="size-3.5" strokeWidth={1.75} />
-                    </button>
-                  </div>
-                </div>
+                <ProjectGroupHeader
+                  projectName={group.projectName}
+                  workspaceRoot={group.workspaceRoot}
+                  sessionCount={group.sessions.length}
+                  expanded={expanded}
+                  hasActiveChild={hasActiveChild}
+                  hasGroupApproval={hasGroupApproval}
+                  hasGroupRunning={hasGroupRunning}
+                  onToggleExpand={() => toggleGroup(groupKey, expanded)}
+                  onNewSession={() => handleOpenNewInProject(group.workspaceRoot)}
+                />
 
                 {expanded ? (
                   <div className="ml-3.5 space-y-0.5 border-l border-sidebar-border pl-2">
@@ -588,48 +430,13 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
       />
 
       {/* Web 运行态或手动添加工作区目录弹窗 */}
-      <Dialog open={addDialogOpen} onOpenChange={setAddDialogOpen}>
-        <DialogContent className="z-[var(--z-modal)] max-w-md">
-          <DialogHeader>
-            <DialogTitle>添加项目工作区</DialogTitle>
-            <DialogDescription>
-              输入目标节点上项目仓库的绝对路径，随后将在该工作区上下文中开启新对话。
-            </DialogDescription>
-          </DialogHeader>
-          <form onSubmit={handleConfirmManualProject} className="space-y-4">
-            <div className="space-y-1.5">
-              <label
-                htmlFor="zephyr-manual-workspace-root"
-                className="text-[12.5px] font-medium text-foreground"
-              >
-                工作区路径
-              </label>
-              <input
-                id="zephyr-manual-workspace-root"
-                type="text"
-                value={manualPath}
-                onChange={(event) => setManualPath(event.target.value)}
-                placeholder="/Users/name/Projects/my-repo"
-                autoFocus
-                className="flex h-9 w-full rounded-lg border border-input bg-background px-3 font-mono text-[12.5px] text-foreground placeholder:text-muted-foreground/70 focus:border-primary focus-visible:outline-none"
-              />
-            </div>
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => setAddDialogOpen(false)}
-              >
-                取消
-              </Button>
-              <Button type="submit" size="sm" disabled={!manualPath.trim()}>
-                以此目录新建对话
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+      <AddWorkspaceDialog
+        open={addDialogOpen}
+        manualPath={manualPath}
+        onOpenChange={setAddDialogOpen}
+        onManualPathChange={setManualPath}
+        onSubmit={handleConfirmManualProject}
+      />
     </div>
   );
 };

@@ -1,6 +1,28 @@
 import * as React from 'react';
 import { cn } from '@/lib/utils';
 
+/**
+ * `[Renderer]` 卡片容器根组件，提供圆角边框、表面背景与轻微阴影。
+ *
+ * @remarks
+ * 常与 {@link CardHeader}、{@link CardTitle}、{@link CardDescription}、
+ * {@link CardAction}、{@link CardContent} 及 {@link CardFooter} 组合使用；
+ * 支持通过 `ref` 透传底层 `<div>` 元素，带有 `data-slot="card"`。
+ *
+ * @example
+ * ```tsx
+ * <Card>
+ *   <CardHeader>
+ *     <CardTitle>本地守护进程</CardTitle>
+ *     <CardDescription>管理本机 ZephyrDaemon 连接与运行状态</CardDescription>
+ *   </CardHeader>
+ *   <CardContent>运行正常</CardContent>
+ *   <CardFooter>
+ *     <Button size="sm">重新检测</Button>
+ *   </CardFooter>
+ * </Card>
+ * ```
+ */
 const Card = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement>>(
   ({ className, ...props }, ref) => (
     <div
@@ -16,6 +38,9 @@ const Card = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElemen
 );
 Card.displayName = 'Card';
 
+/**
+ * `[Renderer]` {@link Card} 头部区块，纵向排布标题与副描述。
+ */
 const CardHeader = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement>>(
   ({ className, ...props }, ref) => (
     <div
@@ -28,6 +53,9 @@ const CardHeader = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDiv
 );
 CardHeader.displayName = 'CardHeader';
 
+/**
+ * `[Renderer]` {@link Card} 主标题元素，渲染为语义化 `<h3>`。
+ */
 const CardTitle = React.forwardRef<HTMLHeadingElement, React.HTMLAttributes<HTMLHeadingElement>>(
   ({ className, ...props }, ref) => (
     <h3
@@ -40,6 +68,9 @@ const CardTitle = React.forwardRef<HTMLHeadingElement, React.HTMLAttributes<HTML
 );
 CardTitle.displayName = 'CardTitle';
 
+/**
+ * `[Renderer]` {@link Card} 辅助说明文本段落。
+ */
 const CardDescription = React.forwardRef<
   HTMLParagraphElement,
   React.HTMLAttributes<HTMLParagraphElement>
@@ -53,6 +84,9 @@ const CardDescription = React.forwardRef<
 ));
 CardDescription.displayName = 'CardDescription';
 
+/**
+ * `[Renderer]` {@link Card} 右侧操作区容器，通过 `ml-auto` 自动推向行尾对齐。
+ */
 const CardAction = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement>>(
   ({ className, ...props }, ref) => (
     <div
@@ -65,6 +99,9 @@ const CardAction = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDiv
 );
 CardAction.displayName = 'CardAction';
 
+/**
+ * `[Renderer]` {@link Card} 主体内容容器。
+ */
 const CardContent = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement>>(
   ({ className, ...props }, ref) => (
     <div ref={ref} data-slot="card-content" className={cn('p-4 pt-2', className)} {...props} />
@@ -72,6 +109,9 @@ const CardContent = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDi
 );
 CardContent.displayName = 'CardContent';
 
+/**
+ * `[Renderer]` {@link Card} 底部操作栏容器，默认横向排列子元素。
+ */
 const CardFooter = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement>>(
   ({ className, ...props }, ref) => (
     <div

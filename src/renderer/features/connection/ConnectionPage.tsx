@@ -12,16 +12,31 @@ import { HubAccountCard } from './HubAccountCard';
 import { LocalDaemonCard } from './LocalDaemonCard';
 import { RemoteNodeCard } from './RemoteNodeCard';
 
+// ==============================
+// 导出属性契约与连接向导页组件
+// ==============================
+
+/**
+ * {@link ConnectionPage} 组件的输入属性。
+ */
 export interface ConnectionPageProps {
-  /** Optional callback after a node connects successfully; defaults to navigating to `/nodes/$nodeId`. */
+  /** 任意连接卡片握手成功后的自定义回调；未传入时默认导航至 `/nodes/$nodeId`。 */
   onConnected?: (nodeId: string) => void;
-  /** Optional className for container styling. */
+  /** 附加到最外层页面滚动容器的样式类名。 */
   className?: string;
 }
 
 /**
- * `/connect` connection wizard & 「节点与连接」 view.
- * Strictly aligned with `0006-desktop-workbench-v1.html` L762-796 & `design/0006 §3.6`.
+ * `[Renderer]` `/connect` 节点连接向导与「节点与接入方式」管理视图。
+ *
+ * @remarks
+ * 组合本机常驻/边车探测（{@link LocalDaemonCard}）、ZephyrHub 零知识中继（{@link HubAccountCard}）
+ * 与远端直连卡片（{@link RemoteNodeCard}），并遵循以下运行时与状态边界：
+ * - 页面挂载后自动调用 `useConnectionStore.loadProfiles()` 恢复已保存的远端节点档案，加载异常时
+ *   静默降级不阻断向导页展示；
+ * - 依据 `getPlatformCapabilities` 与 `useUiStore.simulatedRuntime` 动态裁剪本机 capability：
+ *   纯静态 Web 运行态自动隐藏本机 UDS 与 `--ephemeral` 边车卡片并展示诚实降级说明横幅；
+ * - 必须在 TanStack Router 上下文（提供 `useNavigate`）中渲染。
  */
 export const ConnectionPage: React.FC<ConnectionPageProps> = ({ onConnected, className }) => {
   const navigate = useNavigate();
@@ -74,7 +89,7 @@ export const ConnectionPage: React.FC<ConnectionPageProps> = ({ onConnected, cla
       )}
     >
       <div className="mx-auto w-full max-w-[720px] space-y-6 px-6 py-8 sm:px-8">
-        {/* Header */}
+        {/* 页眉与已连接快捷操作区 */}
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-1">
             <div className="flex items-center gap-2.5">
@@ -109,7 +124,7 @@ export const ConnectionPage: React.FC<ConnectionPageProps> = ({ onConnected, cla
           ) : null}
         </div>
 
-        {/* Active connection summary banner if already connected */}
+        {/* 当前已连接节点摘要条 */}
         {isConnected ? (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/35 bg-card px-4 py-3">
             <div className="flex min-w-0 items-center gap-2.5">
@@ -129,7 +144,7 @@ export const ConnectionPage: React.FC<ConnectionPageProps> = ({ onConnected, cla
           </div>
         ) : null}
 
-        {/* Honest pure-static Web runtime capability degradation banner */}
+        {/* 纯静态 Web 运行态诚实能力降级提示条 */}
         {isWebRuntime ? (
           <div
             role="status"
@@ -144,14 +159,14 @@ export const ConnectionPage: React.FC<ConnectionPageProps> = ({ onConnected, cla
           </div>
         ) : null}
 
-        {/* Connection error banner */}
+        {/* 节点连接失败全局错误信息条 */}
         {connection.status === 'error' && connection.error ? (
           <div className="rounded-xl border border-destructive/35 bg-destructive/8 px-4 py-3 text-[13px] text-destructive">
             连接失败：{connection.error}
           </div>
         ) : null}
 
-        {/* Node cards */}
+        {/* 三类节点接入卡片列表 */}
         <div className="space-y-3">
           <LocalDaemonCard capabilities={capabilities} onConnected={handleConnected} />
           <HubAccountCard onConnected={handleConnected} />

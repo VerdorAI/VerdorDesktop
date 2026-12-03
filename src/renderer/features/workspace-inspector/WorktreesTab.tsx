@@ -10,13 +10,34 @@ import { useConnectionStore } from '@/stores/connection.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 
+// ==============================
+// 导出组件 Props 接口
+// ==============================
+
+/**
+ * {@link WorktreesTab} 组件属性。
+ */
 export interface WorktreesTabProps {
+  /** 可选附加根容器类名。 */
   className?: string;
 }
 
+// ==============================
+// 导出组件实现
+// ==============================
+
 /**
- * Git Worktree list, branch & dirty state, session switching and cleanup actions,
- * with honest Harness `worktreeIsolation` degradation notice.
+ * `[Renderer]` 工作区独立检查器中的 Git Worktree 管理标签页。
+ *
+ * @remarks
+ * 依赖 TanStack Router（`useNavigate`）及 `workspaceStore` / `sessionStore` / `connectionStore`：
+ * - **能力降级横幅**：基于 `evaluateHarnessFeature(..., 'worktreeIsolation')` 检查当前 Harness 是否原生支持隔离 Worktree，
+ *   不支持时以状态条诚实提示退化行为；
+ * - **快捷切换与清理**：支持在任意 Worktree 路径下快速打开新对话草稿，并对已绑定会话的非主工作区隔离 Worktree 提供清理操作
+ *   （当工作树存在未提交改动时传递 `forceDirtyWorktree: true` 并在清理完成后自动刷新工作区 Git 状态）。
+ *
+ * @param props - 组件属性 {@link WorktreesTabProps}
+ * @returns Git Worktree 列表与管理视图元素
  */
 export const WorktreesTab: React.FC<WorktreesTabProps> = ({ className }) => {
   const navigate = useNavigate();
@@ -97,7 +118,7 @@ export const WorktreesTab: React.FC<WorktreesTabProps> = ({ className }) => {
         </AsyncActionButton>
       </div>
 
-      {/* Honest Harness degradation banner */}
+      {/* Harness 隔离 Worktree 能力诚实降级提示条 */}
       {!worktreeEval.supported && worktreeEval.reason ? (
         <div
           role="status"

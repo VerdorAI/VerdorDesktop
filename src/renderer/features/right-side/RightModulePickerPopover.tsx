@@ -1,0 +1,224 @@
+import * as React from 'react';
+import { Check, Plus } from 'lucide-react';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { cn } from '@/lib/utils';
+import {
+  RIGHT_SIDE_MODULES,
+  useUiStore,
+  type PluginTabId,
+  type RightPaneState,
+  type RightSideModuleId,
+  type RightSidePluginSlot,
+  type RightSideTabId,
+} from '@/stores/ui.store';
+import { RightModuleIcon, RightPluginIcon } from './RightModuleIcon';
+
+// ==============================
+// 导出组件 Props 接口（内部子组件）
+// ==============================
+
+/**
+ * {@link RightModulePickerPopover} 组件属性。
+ *
+ * @internal
+ */
+export interface RightModulePickerPopoverProps {
+  /** 所属右侧面板索引。 */
+  paneIdx: 0 | 1;
+
+  /** 当前面板运行时状态快照。 */
+  pane: RightPaneState;
+
+  /** 当前有效激活标签页标识（内置模块、插件标签或 `null`）。 */
+  effectiveActiveTab: RightSideTabId | null;
+
+  /** 当前已注册且允许展示在界面中的插件槽位列表。 */
+  registeredPluginSlots: readonly RightSidePluginSlot[];
+}
+
+// ==============================
+// 导出组件实现（内部子组件）
+// ==============================
+
+/**
+ * `[Renderer]` 右侧卡片顶栏 `+` 协作模块与插件扩展选择弹出菜单。
+ *
+ * @internal
+ *
+ * @remarks
+ * 菜单开启和关闭时通过 `popoverCountedRef` 幂等地同步增减
+ * {@link useUiStore} 的 `popoverOpenCount` 计数，并在组件卸载时兜底减一，
+ * 以确保 Electron 原生 `WebContentsView` 遮挡信号不会因半途卸载而永久卡在开启状态。
+ *
+ * @param props - 组件属性 {@link RightModulePickerPopoverProps}
+ * @returns 带 Popover 触发器与菜单内容的节点
+ */
+export const RightModulePickerPopover: React.FC<RightModulePickerPopoverProps> = ({
+  paneIdx,
+  pane,
+  effectiveActiveTab,
+  registeredPluginSlots,
+}) => {
+  const openModuleInPane = useUiStore((s) => s.openModuleInPane);
+  const openPluginInPane = useUiStore((s) => s.openPluginInPane);
+  const adjustPopoverOpenCount = useUiStore((s) => s.adjustPopoverOpenCount);
+
+  const [pickerOpen, setPickerOpen] = React.useState(false);
+  const popoverCountedRef = React.useRef(false);
+
+  // 同步 `+` 弹出菜单开启计数至 ui.store，驱动原生 WebContentsView 遮挡挂起
+  const handlePickerOpenChange = React.useCallback(
+    (nextOpen: boolean) => {
+      setPickerOpen(nextOpen);
+      if (nextOpen && !popoverCountedRef.current) {
+        popoverCountedRef.current = true;
+        adjustPopoverOpenCount(1);
+      } else if (!nextOpen && popoverCountedRef.current) {
+        popoverCountedRef.current = false;
+        adjustPopoverOpenCount(-1);
+      }
+    },
+    [adjustPopoverOpenCount],
+  );
+
+  React.useEffect(() => {
+    return () => {
+      if (popoverCountedRef.current) {
+        popoverCountedRef.current = false;
+        useUiStore.getState().adjustPopoverOpenCount(-1);
+      }
+    };
+  }, []);
+
+  const handleOpenModuleFromMenu = (moduleId: RightSideModuleId) => {
+    openModuleInPane(paneIdx, moduleId);
+    handlePickerOpenChange(false);
+  };
+
+  const handleOpenPluginFromMenu = (pluginTabId: PluginTabId) => {
+    openPluginInPane(paneIdx, pluginTabId);
+    handlePickerOpenChange(false);
+  };
+
+  return (
+    <Popover open={pickerOpen} onOpenChange={handlePickerOpenChange}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          aria-label="添加或切换模块"
+          aria-haspopup="menu"
+          aria-expanded={pickerOpen}
+          title="打开协作模块"
+          className="flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+        >
+          <Plus className="size-4" strokeWidth={1.75} aria-hidden="true" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="end"
+        sideOffset={6}
+        role="menu"
+        aria-label="选择右侧模块"
+        className="popover-glass z-[var(--z-popover)] w-56 rounded-xl border border-border p-1.5"
+      >
+        <div className="px-2 py-1 text-[11px] font-medium text-muted-foreground">打开协作模块</div>
+        <div className="space-y-0.5">
+          {RIGHT_SIDE_MODULES.map((mod) => {
+            const isOpen = pane.openTabs.includes(mod.id);
+            const isActive = effectiveActiveTab === mod.id;
+            return (
+              <button
+                key={mod.id}
+                type="button"
+                role="menuitem"
+                onClick={() => handleOpenModuleFromMenu(mod.id)}
+                className={cn(
+                  'flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[12.5px] tx-fast cursor-pointer',
+                  isActive
+                    ? 'bg-accent font-medium text-foreground'
+                    : 'text-foreground/90 hover:bg-accent/65',
+                )}
+              >
+                <span className="flex min-w-0 items-center gap-2">
+                  <RightModuleIcon
+                    moduleId={mod.id}
+                    className={cn(
+                      'size-3.5 shrink-0',
+                      isActive ? 'text-primary' : 'text-muted-foreground',
+                    )}
+                  />
+                  <span className="truncate">{mod.label}</span>
+                </span>
+                <span className="flex shrink-0 items-center gap-1.5">
+                  <span className="text-[10px] text-muted-foreground">
+                    {mod.policy === 'sheet-on-select' ? 'Sheet' : '紧凑'}
+                  </span>
+                  {isOpen ? (
+                    <Check
+                      className="size-3.5 text-primary"
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                    />
+                  ) : null}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        {registeredPluginSlots.length > 0 ? (
+          <div data-slot="right-menu-extensions" className="mt-1.5 border-t border-border pt-1.5">
+            <div className="px-2 py-1 text-[11px] font-medium text-muted-foreground">扩展</div>
+            <div className="space-y-0.5">
+              {registeredPluginSlots.map((slot) => {
+                const isOpen = pane.openPluginTabs.includes(slot.tabId);
+                const isActive = effectiveActiveTab === slot.tabId;
+                const isSheetCapable =
+                  slot.sheet.enabled && slot.sheet.policy !== 'locked-compact';
+                return (
+                  <button
+                    key={slot.tabId}
+                    type="button"
+                    role="menuitem"
+                    data-menu-plugin-id={slot.pluginId}
+                    onClick={() => handleOpenPluginFromMenu(slot.tabId)}
+                    className={cn(
+                      'flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[12.5px] tx-fast cursor-pointer',
+                      isActive
+                        ? 'bg-accent font-medium text-foreground'
+                        : 'text-foreground/90 hover:bg-accent/65',
+                    )}
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <RightPluginIcon
+                        icon={slot.icon}
+                        className={cn(
+                          'size-3.5 shrink-0',
+                          isActive ? 'text-primary' : 'text-muted-foreground',
+                        )}
+                      />
+                      <span className="truncate">{slot.title}</span>
+                    </span>
+                    <span className="flex shrink-0 items-center gap-1.5">
+                      <span className="text-[10px] text-muted-foreground">
+                        {isSheetCapable ? 'Sheet' : '紧凑'}
+                      </span>
+                      {isOpen ? (
+                        <Check
+                          className="size-3.5 text-primary"
+                          strokeWidth={1.75}
+                          aria-hidden="true"
+                        />
+                      ) : null}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ) : null}
+      </PopoverContent>
+    </Popover>
+  );
+};
+RightModulePickerPopover.displayName = 'RightModulePickerPopover';

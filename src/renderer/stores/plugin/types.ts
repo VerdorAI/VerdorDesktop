@@ -1,0 +1,117 @@
+/**
+ * `[Renderer]` 插件治理、SDUI 视图缓存与跨层动作状态契约定义。
+ */
+
+import type {
+  InvokePluginActionResult,
+  NoticeFrame__Output,
+  PluginBoardStatusItemDto,
+  PluginInfoDto,
+} from '@shared/types/index';
+import type { CachedPluginViewEntry } from '@/features/plugins/sdui/viewCache';
+
+// ==============================
+// 导出 Store 状态与动作契约
+// ==============================
+
+/**
+ * 插件状态库（`usePluginStore`）的状态字段与操作契约。
+ */
+export interface PluginStoreState {
+  /** 当前节点与工作区发现的全部插件元信息（含未启用及待信任插件）。 */
+  plugins: PluginInfoDto[];
+  /** 全局插件系统总开关是否开启。 */
+  pluginsEnabled: boolean;
+  /** 是否正在刷新插件清单列表。 */
+  loading: boolean;
+  /** 右侧实况看板汇总的插件状态指示条目。 */
+  boardStatusItems: PluginBoardStatusItemDto[];
+  /**
+   * 声明式 SDUI 视图缓存字典，键格式为 `${pluginId}::${viewId}::${slot}`。
+   */
+  views: Record<string, CachedPluginViewEntry>;
+  /**
+   * 收到宿主 `refresh_view` 效果指令时按 `pluginId` 递增的刷新序号，用于驱动视图重载。
+   */
+  refreshNonceByPlugin: Record<string, number>;
+  /**
+   * 由插件动作或内嵌 Iframe 注入至左侧对话输入框的待消费引用文本；无待消费内容时为 `null`。
+   */
+  pendingComposeQuote: string | null;
+
+  /**
+   * 刷新指定工作区的插件列表并同步右侧栏 `ui.right_side@v1` 槽位注册态。
+   *
+   * @remarks
+   * 当适配器未实现 `listPlugins` 时安全跳过；请求失败时仅复位 `loading` 标志。
+   */
+  refreshPlugins: (workspaceRoot?: string) => Promise<void>;
+  /**
+   * 拉取插件向实况看板推送的状态条目。
+   *
+   * @remarks
+   * 若守护进程尚未实现看板状态接口则静默忽略错误。
+   */
+  refreshBoardStatus: (workspaceRoot?: string) => Promise<void>;
+  /**
+   * 更新工作区随仓或第三方插件的信任及启用授权策略，并在成功后自动刷新插件列表。
+   */
+  setPluginTrust: (params: {
+    pluginId: string;
+    workspaceRoot?: string;
+    manifestHash?: string;
+    trusted: boolean;
+    enabled: boolean;
+    grantedPermissions?: readonly string[];
+  }) => Promise<PluginInfoDto | null>;
+  /**
+   * 按增量协商协议（`knownLayoutHash` + `knownDataRev`）加载或刷新插件 SDUI 视图。
+   *
+   * @remarks
+   * - 命中 `notModified` 时直接复用内存或 IndexedDB 中的同一对象引用，避免组件产生无谓重渲染；
+   * - 命中 `layoutUnchanged` 时仅合并 `stateJson` 并按顺序应用 `patches`；
+   * - 返回全量 `document` 时重构缓存条目并同步写入持久缓存 `sharedPluginViewCache`。
+   */
+  loadPluginView: (params: {
+    pluginId: string;
+    workspaceRoot?: string;
+    sessionId?: string;
+    viewId?: string;
+    slot?: 'compact' | 'sheet';
+    cursor?: string;
+    pageSize?: number;
+    force?: boolean;
+  }) => Promise<CachedPluginViewEntry | null>;
+  /**
+   * 仅更新本地缓存的视图交互态键值（不经后端），同步持久化至共享视图缓存。
+   */
+  updateLocalViewState: (
+    pluginId: string,
+    viewId: string,
+    slot: 'compact' | 'sheet',
+    key: string,
+    value: unknown,
+  ) => void;
+  /**
+   * 触发插件声明式视图动作，并自动处理返回的视图增量更新、输入框引用及 Sheet 展开/折叠指令。
+   */
+  invokePluginAction: (params: {
+    pluginId: string;
+    workspaceRoot?: string;
+    sessionId?: string;
+    viewId?: string;
+    slot?: 'compact' | 'sheet';
+    actionId: string;
+    payloadJson?: string;
+    cursor?: string;
+    pageSize?: number;
+  }) => Promise<InvokePluginActionResult | null>;
+  /**
+   * 消费守护进程推送的插件相关通知帧（`pluginStateChanged`、`pluginUiEffect`、`pluginViewPatched`）。
+   */
+  handleNotice: (frame: NoticeFrame__Output) => void;
+  /** 设置或清除注入左侧输入框的待消费引用字符串。 */
+  setPendingComposeQuote: (quote: string | null) => void;
+  /** 注销全部插件在右侧栏的注册槽位，并重置插件列表、视图缓存与通知状态。 */
+  reset: () => void;
+}

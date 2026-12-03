@@ -13,39 +13,97 @@ import { computeKeepAliveKeys } from './rightSideHelpers';
 
 export { computeKeepAliveKeys };
 
+// ==============================
+// 导出常量、事件载荷与组件 Props
+// ==============================
+
+/**
+ * 右侧面板遮挡状态变化时派发给宿主的全局 `CustomEvent` 事件名。
+ *
+ * @remarks
+ * Electron 宿主监听该事件用于同步挂起或恢复内嵌原生 `WebContentsView` 的显示与渲染帧率。
+ */
 export const RIGHT_SIDE_OCCLUSION_EVENT = 'verdor:right-side-occlusion';
 
+/**
+ * {@link RIGHT_SIDE_OCCLUSION_EVENT} 事件的 `detail` 载荷结构。
+ */
 export interface RightSideOcclusionEventDetail {
+  /** 是否触发了任意全局顶层遮挡（命令面板、Popover、模态弹窗、拖拽或链接悬停卡）。 */
   readonly globalOccluded: boolean;
+
+  /** 上方/主面板（`paneIdx = 0`）内嵌浏览器槽位当前是否处于被遮挡状态。 */
   readonly pane0Occluded: boolean;
+
+  /** 下方副面板（`paneIdx = 1`）内嵌浏览器槽位当前是否处于被遮挡状态（含上方全高 Sheet 覆盖场景）。 */
   readonly pane1Occluded: boolean;
+
+  /** 全局命令面板（`⌘K`）当前是否处于打开状态。 */
   readonly commandPaletteOpen: boolean;
+
+  /** 当前活跃打开的 Popover 浮层数量。 */
   readonly popoverOpenCount: number;
+
+  /** 当前活跃打开的模态对话框数量。 */
   readonly modalOpenCount: number;
+
+  /** 当前是否正在拖拽调整右侧面板宽度或上下分栏比例。 */
   readonly rightDragging: boolean;
+
+  /** 链接悬停预览卡当前是否处于打开状态。 */
   readonly hoverCardOpen: boolean;
+
+  /** 右侧面板当前是否启用桌面端「上下一分二」布局。 */
   readonly rightSplit: boolean;
 }
 
+/**
+ * {@link RightSideStack} 组件属性。
+ */
 export interface RightSideStackProps {
+  /** 当前路由上下文是否允许展示右侧面板栈（在独立全页设置、连接与工作区视图中为 `false`）。 */
   visible: boolean;
+
+  /** 当前视口总宽度（像素），透传给子级 {@link RightSideCard} 计算自适应 Sheet 宽度。 */
   viewportWidth: number;
+
+  /**
+   * 是否处于窄屏断点（`< 1024px`）。
+   *
+   * @defaultValue false
+   */
   isNarrowViewport?: boolean;
+
+  /**
+   * 是否处于移动 Web 小屏断点（`< 768px`），启用全屏布局并禁用分栏与拖拽。
+   *
+   * @defaultValue false
+   */
   isMobileViewport?: boolean;
+
+  /** 可选附加根容器类名。 */
   className?: string;
 }
 
+// ==============================
+// 导出组件实现
+// ==============================
+
 /**
- * Full-height floating Right Side stack container (`fixed top-2.5 right-2.5 bottom-2.5` on desktop,
- * full-screen `fixed inset-0` on mobile Web `< 768px`).
- * - Single-card mode (`!rightSplit` or mobile): renders pane 0 at full height (`top: 0; height: 100%`)
- * - 1-to-2 vertical split mode (`rightSplit` on desktop): renders panes 0 & 1 without clipping overflow
- *   so either card can expand smoothly to full height (`top: 0; height: 100%; zIndex: 25`)
- *   and adaptive horizontal Sheet width simultaneously, covering its sibling half-card.
- * - Maintains an offscreen Keep-Alive host (`data-keep-alive-host`) for `terminal` & registered plugin tabs.
- * - Aggregates global overlay & split-Sheet occlusion signals (`data-overlay-occluded`,
- *   `data-pane0-browser-occluded`, `data-pane1-browser-occluded`) and broadcasts
- *   `verdor:right-side-occlusion` CustomEvents for Electron `WebContentsView` freeze coordination.
+ * `[Renderer]` 悬浮双全高工作台的右侧面板栈容器。
+ *
+ * @remarks
+ * 布局与协同契约：
+ * - **双平台视口模式**：桌面端悬浮于 `fixed top-2.5 right-2.5 bottom-2.5`；移动 Web（`< 768px`）切换为全屏 `fixed inset-0`；
+ * - **单卡与一分二模式**：桌面开启 `rightSplit` 时渲染上下两个 {@link RightSideCard} 与水平分隔拖拽条，容器故意**不设** `overflow-hidden`，
+ *   使任一卡片展开 Sheet 时可同时向左延伸并纵向扩张至 `100%` 覆盖同侧兄弟卡片；
+ * - **离屏 Keep-Alive 宿主**：维护隐藏 `[data-keep-alive-host="true"]` 槽位以在标签切换期间保持 `terminal` 与插件实例身份；
+ * - **原生浏览器遮挡协同**：汇总全局浮层与分栏 Sheet 覆盖状态，标注 `data-overlay-occluded`、`data-pane0-browser-occluded`、
+ *   `data-pane1-browser-occluded` 属性，仅在遮挡布尔快照实际变更时在 `window` 上派发 {@link RIGHT_SIDE_OCCLUSION_EVENT}；
+ * - **资源清理**：组件卸载时兜底清理未结束的纵向分栏拖拽事件与 `resizing-row` / `rightDragging` 状态。
+ *
+ * @param props - 组件属性 {@link RightSideStackProps}
+ * @returns 右侧面板栈容器元素；当 `visible === false` 时返回 `null`
  */
 export const RightSideStack: React.FC<RightSideStackProps> = ({
   visible,
@@ -218,7 +276,7 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
           : `${Math.max(RIGHT_MIN_WIDTH, Math.round(rightBaseWidth))}px`,
       }}
     >
-      {/* Offscreen Keep-Alive host preserving terminal & registered plugin identities across tab switches */}
+      {/* 离屏 Keep-Alive 宿主：在标签切换期间保活终端 PTY 与已注册插件槽位身份 */}
       <div
         data-keep-alive-host="true"
         aria-hidden="true"
@@ -229,7 +287,7 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
         ))}
       </div>
 
-      {/* Intentionally NOT overflow-hidden so cards can expand both leftward and to full height */}
+      {/* 故意保留可见溢出边界，使子卡片可以同时向左并向全高平滑展开 Sheet */}
       <div ref={mountRef} className="relative flex min-h-0 flex-1 flex-col">
         <RightSideCard
           paneIdx={0}

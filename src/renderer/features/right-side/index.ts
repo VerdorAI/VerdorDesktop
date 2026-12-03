@@ -1,3 +1,55 @@
+/**
+ * `[Renderer]` 提供幽篁桌面端悬浮双全高工作台（`WorkbenchShell`）右侧协作面板系统。
+ *
+ * @remarks
+ * 本模块完全运行于 Electron `renderer` 进程或降级 Web 浏览器渲染环境，状态由 `@/stores/ui.store`
+ * 驱动；禁止绕过本入口直接依赖内部子组件或辅助实现文件（如 `RightSideCardHeader`、`rightPaneUtils`）。
+ *
+ * ## 核心布局与自适应 Sheet 契约
+ *
+ * - **双全高悬浮与一分二模式**：桌面端悬浮定位在 `top-2.5 right-2.5 bottom-2.5`；开启 `rightSplit` 后渲染上下两张独立
+ *   {@link RightSideCard}，容器保留可视溢出以便任一卡片展开 Sheet 时平滑覆写至全高（`zIndex: 25`）并向左拓展；
+ * - **3/4 屏自适应 Sheet 宽度**：{@link computeRightCardWidth} 在展开 Sheet 时左侧保留 1/4 视口宽度（钳制于 `[88px, 560px]`）
+ *   作为安全退避走廊；插件扩展槽位遵循 `[0.45, 0.80]` 比例钳制，用户手动拖拽记录的 `customSheetWidth` 拥有最高优先级；
+ * - **移动端（`< 768px`）**：自动切换为全屏推进式 Sheet，禁用左缘拖拽调宽、分栏与外部点击收起；
+ * - **指针外部自动收起**：{@link useOutsideSheetCollapse} 监听捕获阶段 `mousedown` 并豁免 {@link OUTSIDE_COLLAPSE_EXEMPT_SELECTORS}
+ *   白名单浮层（拖拽手柄、命令面板、弹窗、菜单、Popover、HoverCard、Base UI Portal 与 Toast）；
+ * - **Keep-Alive 与锁定紧凑**：{@link computeKeepAliveKeys} 为 `terminal` 与已打开插件标签维护离屏宿主保活；
+ *   内置 `board` / `terminal` / `browser` 及声明 `locked-compact` 的插件切入时强制缩回基础宽并禁止弹出 Sheet。
+ *
+ * ## 核心导出分组
+ *
+ * - 容器与卡片：{@link RightSideStack}、{@link RightSideCard}、{@link RightModuleLaunchpad}；
+ * - 内置模块槽位：{@link RightGitPane}、{@link RightFilesPane}、{@link RightPostDesignPane}；
+ * - 图标与启动台辅助：{@link RightModuleIcon}、{@link RightPluginIcon}；
+ * - Hooks 与纯计算：{@link useOutsideSheetCollapse}、{@link isOutsideCollapseExemptTarget}、
+ *   {@link shouldTriggerBlurTransition}、{@link shouldTriggerSheetItemContentBlur}、{@link splitSheetItemPath}、
+ *   {@link computeRightCardWidth}、{@link computeKeepAliveKeys}、{@link computePaneVerticalGeometry}。
+ *
+ * ## 典型用法
+ *
+ * ```tsx
+ * import { RightSideStack, RIGHT_SIDE_OCCLUSION_EVENT } from '@/features/right-side';
+ *
+ * // 在 WorkbenchShell 根节点内挂载（需由外层控制路由可见性及实时视口宽度）
+ * <RightSideStack
+ *   visible={rightSideRouteVisible}
+ *   viewportWidth={viewportWidth}
+ *   isNarrowViewport={isNarrowViewport}
+ *   isMobileViewport={isMobileViewport}
+ * />
+ * ```
+ *
+ * ## 错误降级与资源清理契约
+ *
+ * - 当 Daemon 尚未开启 `GetFileDiff` 或 `ReadWorkspaceFile` 按需接口、或宿主未同步某插件实时运行时实例时，
+ *   对应面板自动降级展示已捕获会话快照及友好提示，不抛出未捕获渲染异常；
+ * - 组件卸载时会自动清除全局 `mousemove`/`mouseup`/`blur` 拖拽监听、防抖定时器与 `mousedown` 捕获监听器，
+ *   并在挂载 `+` 模块菜单的弹出层卸载时主动回退 `popoverOpenCount`，确保宿主 `WebContentsView` 遮挡信号始终配对归零。
+ *
+ * @packageDocumentation
+ */
+
 export {
   RightSideStack,
   RIGHT_SIDE_OCCLUSION_EVENT,

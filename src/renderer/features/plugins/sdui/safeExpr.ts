@@ -1,14 +1,8 @@
-/**
- * Strict allowlist expression evaluator for `ui.sdui@v1` (`visibleWhen`, `disabledWhen`,
- * and `{{expr}}` string interpolation).
- *
- * Security invariants (spec/0005):
- * - NEVER calls `eval`, `new Function`, or any dynamic code compilation.
- * - Supports only: `==`, `!=`, `>`, `>=`, `<`, `<=`, `&&`, `||`, `!`,
- *   parentheses, literals (string/number/boolean/null), `state.*` / identifier paths,
- *   and allowlisted functions `len(...)` and `contains(...)`.
- */
+// ==============================
+// 私有词法扫描与递归下降解析器
+// ==============================
 
+// SDUI 安全表达式支持的词法单元类别
 type TokenKind =
   | 'ident'
   | 'string'
@@ -21,12 +15,13 @@ type TokenKind =
   | 'comma'
   | 'eof';
 
+// 词法扫描器输出的单个 Token 结构
 interface Token {
-  kind: TokenKind;
-  value: string;
+  kind: TokenKind; // 词法单元类型标记
+  value: string;   // 词法单元原始或解码后的文本值
 }
 
-const MAX_EXPR_LENGTH = 512;
+const MAX_EXPR_LENGTH = 512; // 表达式允许的最大字符长度
 
 function tokenize(input: string): Token[] {
   if (input.length > MAX_EXPR_LENGTH) {
@@ -137,7 +132,7 @@ function tokenize(input: string): Token[] {
 function resolveStatePath(path: string, state: Record<string, unknown>): unknown {
   const parts = path.split('.').filter(Boolean);
   if (parts.length === 0) return undefined;
-  // Support both `state.foo.bar` and shorthand `foo.bar`.
+  // 同时兼容 `state.foo.bar` 完整前缀与 `foo.bar` 简写路径
   const startIdx = parts[0] === 'state' ? 1 : 0;
   let cur: unknown = state;
   for (let i = startIdx; i < parts.length; i += 1) {
@@ -154,6 +149,7 @@ function resolveStatePath(path: string, state: Record<string, unknown>): unknown
   return cur;
 }
 
+// 基于白名单语法的递归下降表达式解析器（绝不触发任意 JS 执行）
 class ExprParser {
   private pos = 0;
 
@@ -284,7 +280,7 @@ class ExprParser {
   }
 
   private parseCall(fnName: string): unknown {
-    this.consume(); // '('
+    this.consume(); // 消耗左括号 '('
     const args: unknown[] = [];
     if (this.peek().kind !== 'rparen') {
       args.push(this.parseOr());
@@ -323,7 +319,25 @@ class ExprParser {
   }
 }
 
-/** Evaluates a safe allowlist expression against local SDUI state. */
+// ==============================
+// 导出安全表达式求值与文本插值
+// ==============================
+
+/**
+ * `[Renderer]` 在严格白名单约束下解析并求值 `ui.sdui@v1` 声明式表达式。
+ *
+ * @remarks
+ * 安全不变式（`spec/0005`）：
+ * - **严禁**调用 `eval`、`new Function` 或任何动态代码编译机制；
+ * - 仅允许 `==`、`!=`、`>`、`>=`、`<`、`<=`、`&&`、`||`、`!`、圆括号、基础字面量（字符串/数字/布尔/`null`）、
+ *   `state.*` 或属性路径访问以及白名单函数 `len(...)` 和 `contains(...)`；
+ * - 拦截 `__proto__`、`constructor`、`prototype` 访问，防止原型链逃逸；
+ * - 表达式长度上限为 512 字符；任何词法、语法错误或未在白名单中的函数调用均安全捕获并返回 `false`。
+ *
+ * @param expr - 待求值的表达式文本；传入 `undefined` 或空白串时默认返回 `true`
+ * @param state - 当前 SDUI 视图局部状态字典
+ * @returns 表达式求值结果；解析失败或触发安全拦截时返回 `false`
+ */
 export function evaluateSafeExpr(expr: string | undefined, state: Record<string, unknown>): unknown {
   const trimmed = (expr ?? '').trim();
   if (!trimmed) return true;
@@ -336,7 +350,14 @@ export function evaluateSafeExpr(expr: string | undefined, state: Record<string,
   }
 }
 
-/** Evaluates a boolean condition (`visibleWhen` / `disabledWhen`), defaulting to `fallback` when empty. */
+/**
+ * `[Renderer]` 将 `visibleWhen` 或 `disabledWhen` 条件表达式安全求值为布尔值。
+ *
+ * @param expr - 条件表达式；当为空字符串或 `undefined` 时直接返回 `fallback`
+ * @param state - 当前 SDUI 视图局部状态字典
+ * @param fallback - 表达式缺失或为空白时的默认布尔回退值
+ * @returns 条件求值后的布尔值；表达式非法时通过 {@link evaluateSafeExpr} 降级为 `false`
+ */
 export function evaluateSafeBool(
   expr: string | undefined,
   state: Record<string, unknown>,
@@ -346,7 +367,17 @@ export function evaluateSafeBool(
   return Boolean(evaluateSafeExpr(expr, state));
 }
 
-/** Interpolates `{{expr}}` placeholders inside SDUI text strings without ever executing JS. */
+/**
+ * `[Renderer]` 安全展开 SDUI 文本中的 `{{expr}}` 插值占位符。
+ *
+ * @remarks
+ * 每个 `{{...}}` 内部表达式均交由 {@link evaluateSafeExpr} 求值，绝不执行任意 JavaScript；
+ * 当求值结果为 `undefined` 或 `null` 时替换为空字符串。
+ *
+ * @param text - 包含可选 `{{expr}}` 占位符的模板字符串
+ * @param state - 当前 SDUI 视图局部状态字典
+ * @returns 替换完成后的纯文本结果；`text` 为空或 `undefined` 时返回 `''`
+ */
 export function interpolateSafeText(text: string | undefined, state: Record<string, unknown>): string {
   if (!text) return '';
   if (!text.includes('{{')) return text;

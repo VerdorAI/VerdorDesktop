@@ -1,8 +1,22 @@
 import * as React from 'react';
 import { IconBase, type IconBaseProps } from './IconBase';
 
+// ==============================
+// 导出类型与独立品牌图标原语
+// ==============================
+
+/**
+ * `[Renderer]` 单个 Agent Harness 品牌图标通用属性。
+ */
 export type HarnessIconProps = Omit<IconBaseProps, 'children' | 'viewBox'>;
 
+/**
+ * `[Renderer]` 支持解析的 Harness 类型标识，兼容 Proto 枚举名与短别名。
+ *
+ * @remarks
+ * 末尾保留 `(string & {})` 以兼顾 IDE 自动补全与未来新增 Harness 扩展名；
+ * 未知字符串统一回退至 {@link GenericHarnessIcon}。
+ */
 export type HarnessIconKind =
   | 'HARNESS_KIND_BAMBOO'
   | 'HARNESS_KIND_CLAUDE_CODE'
@@ -19,6 +33,11 @@ export type HarnessIconKind =
   | 'generic'
   | (string & {});
 
+/**
+ * `[Renderer]` Bamboo（竹节）Harness 多色品牌图标。
+ *
+ * @defaultValue `size = 18`
+ */
 export const BambooHarnessIcon = React.forwardRef<SVGSVGElement, HarnessIconProps>(
   ({ size = 18, ...props }, ref) => {
     const gradId = React.useId();
@@ -41,6 +60,11 @@ export const BambooHarnessIcon = React.forwardRef<SVGSVGElement, HarnessIconProp
 );
 BambooHarnessIcon.displayName = 'BambooHarnessIcon';
 
+/**
+ * `[Renderer]` Claude Code Harness 多色品牌图标。
+ *
+ * @defaultValue `size = 18`
+ */
 export const ClaudeHarnessIcon = React.forwardRef<SVGSVGElement, HarnessIconProps>(
   ({ size = 18, ...props }, ref) => {
     const gradId = React.useId();
@@ -66,6 +90,11 @@ export const ClaudeHarnessIcon = React.forwardRef<SVGSVGElement, HarnessIconProp
 );
 ClaudeHarnessIcon.displayName = 'ClaudeHarnessIcon';
 
+/**
+ * `[Renderer]` Codex CLI Harness 多色品牌图标。
+ *
+ * @defaultValue `size = 18`
+ */
 export const CodexHarnessIcon = React.forwardRef<SVGSVGElement, HarnessIconProps>(
   ({ size = 18, ...props }, ref) => {
     const gradId = React.useId();
@@ -92,6 +121,11 @@ export const CodexHarnessIcon = React.forwardRef<SVGSVGElement, HarnessIconProps
 );
 CodexHarnessIcon.displayName = 'CodexHarnessIcon';
 
+/**
+ * `[Renderer]` Pi Agent Harness 多色品牌图标。
+ *
+ * @defaultValue `size = 18`
+ */
 export const PiHarnessIcon = React.forwardRef<SVGSVGElement, HarnessIconProps>(
   ({ size = 18, ...props }, ref) => {
     const gradId = React.useId();
@@ -117,6 +151,11 @@ export const PiHarnessIcon = React.forwardRef<SVGSVGElement, HarnessIconProps>(
 );
 PiHarnessIcon.displayName = 'PiHarnessIcon';
 
+/**
+ * `[Renderer]` 通用 / 未知 Harness 兜底多色图标。
+ *
+ * @defaultValue `size = 18`
+ */
 export const GenericHarnessIcon = React.forwardRef<SVGSVGElement, HarnessIconProps>(
   ({ size = 18, ...props }, ref) => {
     const gradId = React.useId();
@@ -144,11 +183,23 @@ export const GenericHarnessIcon = React.forwardRef<SVGSVGElement, HarnessIconPro
 );
 GenericHarnessIcon.displayName = 'GenericHarnessIcon';
 
+// ==============================
+// 品牌映射解析与统一分发组件
+// ==============================
+
+/**
+ * `[Renderer]` Harness 品牌图标组件构造器类型（支持透传 `ref` 至 `<svg>`）。
+ */
 export type HarnessIconComponent = React.ForwardRefExoticComponent<
   HarnessIconProps & React.RefAttributes<SVGSVGElement>
 >;
 
-/** Maps a proto `HarnessKind` or short alias to its corresponding multi-color brand icon component. */
+/**
+ * `[Renderer]` 将 Proto `HarnessKind` 枚举值或短别名映射为对应的多色品牌图标组件。
+ *
+ * @param kind - Harness 类型字符串、`null` 或 `undefined`
+ * @returns 匹配的品牌图标组件引用；未识别或为空时返回 {@link GenericHarnessIcon}
+ */
 export function getHarnessBrandIcon(kind?: HarnessIconKind | null): HarnessIconComponent {
   const normalized = (kind ?? '').toLowerCase();
   if (normalized.includes('bamboo')) return BambooHarnessIcon;
@@ -160,10 +211,25 @@ export function getHarnessBrandIcon(kind?: HarnessIconKind | null): HarnessIconC
   return GenericHarnessIcon;
 }
 
+/**
+ * `[Renderer]` 动态分发组件 {@link HarnessBrandIcon} 的属性。
+ */
 export interface HarnessBrandIconProps extends HarnessIconProps {
+  /** 要渲染的 Harness 类型标识或短别名；为空时回退为通用图标。 */
   kind?: HarnessIconKind | null;
 }
 
+/**
+ * `[Renderer]` 按 {@link HarnessBrandIconProps.kind | kind} 自动分发的 Harness 多色品牌图标。
+ *
+ * @remarks
+ * 内部通过 {@link getHarnessBrandIcon} 解析目标图标组件，并完整透传 `ref` 与其余 SVG 属性。
+ *
+ * @example
+ * ```tsx
+ * <HarnessBrandIcon kind="HARNESS_KIND_CLAUDE_CODE" size={18} />
+ * ```
+ */
 export const HarnessBrandIcon = React.forwardRef<SVGSVGElement, HarnessBrandIconProps>(
   ({ kind, ...props }, ref) => {
     const Icon = getHarnessBrandIcon(kind);

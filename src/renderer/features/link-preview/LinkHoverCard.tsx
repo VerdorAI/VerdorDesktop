@@ -11,28 +11,61 @@ import type { ClassifiedLinkTarget } from './linkRouter';
 import { UniversalLinkCard } from './UniversalLinkCard';
 import { isCoarsePointerDevice } from './useLinkPreviewCache';
 
+// ==============================
+// 导出延迟常量与悬浮预览组件属性
+// ==============================
+
+/** 富文本卡片与本地文件预览的默认悬停打开延迟（毫秒）。 */
 export const HOVER_CARD_OPEN_DELAY_MS = 400;
+
+/** 富文本卡片与本地文件预览的默认移出关闭延迟（毫秒）。 */
 export const HOVER_CARD_CLOSE_DELAY_MS = 300;
+
+/** 降级纯文本 Tooltip（内网、禁预览或失败态）的打开延迟（毫秒）。 */
 export const FALLBACK_TOOLTIP_DELAY_MS = 500;
+
+/** 降级纯文本 Tooltip 的移出关闭延迟（毫秒）。 */
 export const FALLBACK_TOOLTIP_CLOSE_DELAY_MS = 140;
 
+/**
+ * {@link LinkHoverCard} 统一悬浮预览卡片组件属性。
+ */
 export interface LinkHoverCardProps {
+  /** 规范化或原始目标链接地址。 */
   readonly href: string;
+  /** 路由器返回的链接分类结果。 */
   readonly route: ClassifiedLinkTarget;
+  /** 预取成功的富卡片载荷；尚未就绪或无卡片数据时渲染降级 Tooltip。 */
   readonly card?: LinkCardData | null;
+  /** 卡片解析来源类别。 */
   readonly source?: PreviewLinkSourceKind;
+  /** 归属插件标识。 */
   readonly pluginId?: string;
+  /** 链接纯文本显示名，透传给右键菜单的「复制 Markdown」操作。 */
   readonly linkText?: string;
+  /** 可选覆盖工作区根目录，透传给 {@link FileHoverCard}。 */
   readonly workspaceRoot?: string;
+  /** 可选覆盖文件片段数据源，透传给 {@link FileHoverCard}。 */
   readonly fileSnippetSource?: FileSnippetSource;
+  /** 外部传入的锚点元素 Ref（用于视口预取观察器共享同一个 `<a>` 节点）。 */
   readonly triggerRef?: React.RefObject<HTMLAnchorElement | null>;
+  /** 追加至 `<a>` 触发元素的自定义 CSS 类名。 */
   readonly className?: string;
+  /** 原生 HTML `title` 提示属性。 */
   readonly title?: string;
+  /** 左键点击链接触发元素时的回调。 */
   readonly onLinkClick?: (e: React.MouseEvent<HTMLAnchorElement>) => void;
+  /** 鼠标首次移入触发元素时的回调（常用于兜底触发即时预取）。 */
   readonly onHoverStart?: () => void;
+  /** 从内嵌卡片或右键菜单点击「在 Right Side 打开」时的回调。 */
   readonly onOpenInRightSide?: () => void;
+  /** 渲染于 `<a>` 标签内部的子内容。 */
   readonly children: React.ReactNode;
 }
+
+// ==============================
+// 私有降级 Tooltip 文案构造辅助
+// ==============================
 
 function getFallbackTooltipLabel(route: ClassifiedLinkTarget): {
   readonly host: string;
@@ -63,14 +96,26 @@ function getFallbackTooltipLabel(route: ClassifiedLinkTarget): {
   };
 }
 
+// ==============================
+// 导出统一悬浮预览门面组件
+// ==============================
+
 /**
- * Unified HoverCard primitive backed by `@base-ui/react/preview-card`:
- * - 400ms open / 300ms close delay for rich cards & local file previews
- * - 500ms plain-text Tooltip fallback for intranet / disabled / failed links
- * - Wrapped multi-line `getClientRects()` virtual anchor driven by pointer coordinates
- * - Broadcasts `useUiStore.getState().setHoverCardOpen(open)` to occlude Right Side `WebContentsView`
- * - Automatically degrades to a plain `<a>` link on coarse-pointer touch devices
- * - Wrapped by `LinkContextMenu` which suppresses HoverCard on right-click
+ * `[Renderer]` 基于 `@base-ui/react/preview-card` 的统一链接悬浮预览原语。
+ *
+ * @remarks
+ * 集成多端边界与交互协同机制：
+ * - **分级时序策略**：本地文件与富卡片采用 400ms 打开 / 300ms 关闭延迟；内网、禁预览或暂无卡片的链接
+ *   自动降级为 500ms 打开 / 140ms 关闭纯文本 Tooltip（并设置 `role="tooltip"`）；
+ * - **跨行精确锚定**：通过 {@link createInlineVirtualAnchor} 追踪实时指针坐标与折行 `getClientRects()`，
+ *   防止跨行链接的浮层向空白包围盒中心漂移；
+ * - **Electron 原生视图遮挡协同**：浮层开合时同步更新 `useUiStore.getState().setHoverCardOpen(open)`，
+ *   以指示主进程/布局临时避让右侧 `WebContentsView`；组件卸载时强制复位为 `false` 防止遮挡死锁；
+ * - **触控设备与右键菜单**：粗指针设备（{@link isCoarsePointerDevice}）自动退化为普通 `<a>`；
+ *   外层包裹 {@link LinkContextMenu}，右键展开时立即强关预览弹层。
+ *
+ * @param props - 悬浮预览配置属性，详见 {@link LinkHoverCardProps}
+ * @returns 带有悬浮预览和右键菜单能力的链接元素树
  */
 export function LinkHoverCard({
   href,
@@ -171,7 +216,7 @@ export function LinkHoverCard({
     className,
   );
 
-  // Coarse pointer devices skip PreviewCard entirely and render a plain link
+  // 粗指针触控设备跳过 PreviewCard 挂载，直接渲染原生 <a> 链接
   if (coarsePointer) {
     return (
       <a

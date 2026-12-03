@@ -1,23 +1,58 @@
+/**
+ * `[Renderer]` 60fps（16–32ms / 64KB）流式增量帧微批合并节流器模块。
+ *
+ * @remarks
+ * 本模块运行于 `[Renderer]` 渲染进程（同时被 `session.store` 与 `WebConnectAdapter` 复用），
+ * 无强制 DOM 依赖，支持注入虚拟定时器在 Vitest Fake Timers 下执行确定性压测。
+ */
+
 import type { SessionServerFrame__Output } from '@shared/types/index';
 
+// ==============================
+// 批处理器配置与控制句柄接口
+// ==============================
+
+/**
+ * {@link createRendererStreamBatcher} 的配置参数。
+ */
 export interface RendererStreamBatcherOptions {
-  /** Coalescing window in milliseconds (design/0006 §5.1: 16-32ms). Defaults to 20ms. */
+  /**
+   * 增量帧合并时间窗（毫秒，对应 `design/0006 §5.1` 的 16–32ms 节流区间）。
+   * 传入值会被钳位在 `[16, 32]` 区间内。
+   * @defaultValue 20
+   */
   readonly windowMs?: number;
-  /** Immediate flush byte budget (design/0006 §5.1: 64KB). Defaults to 65536. */
+  /**
+   * 触发立即刷新的增量字节上限（字节，对应 `design/0006 §5.1` 的 64KB 预算）。
+   * 按合并中增量文本 UTF-16 字符数 `* 2` 估算。
+   * @defaultValue 65536
+   */
   readonly maxBatchBytes?: number;
-  /** Invoked with each coalesced batch of frames. */
+  /** 当批次到期、超字节阈值或遇到关键控制帧直通时触发的刷新回调。 */
   readonly onFlush: (frames: SessionServerFrame__Output[]) => void;
-  /** Optional timer injection for pure deterministic tests without DOM timers. */
+  /** 可选自定义定时器调度函数，用于无 DOM 环境的纯确定性单元测试。 */
   readonly setTimer?: (fn: () => void, ms: number) => unknown;
+  /** 可选自定义定时器取消函数，需与 `setTimer` 成对传入。 */
   readonly clearTimer?: (handle: unknown) => void;
 }
 
+/**
+ * 流式会话事件微批合并器实例控制接口。
+ */
 export interface RendererStreamBatcher {
+  /** 压入一条待合批或需直通的会话事件帧；实例已销毁后静默忽略。 */
   push(frame: SessionServerFrame__Output): void;
+  /** 立即取消挂起定时器并同步刷新当前队列中全部待处理帧。 */
   flush(): void;
+  /** 返回当前尚未刷新的缓冲队列帧数。 */
   pendingCount(): number;
+  /** 销毁批处理器、取消未触发定时器并清空积压队列；重复调用幂等。 */
   dispose(): void;
 }
+
+// ==============================
+// 私有常量与邻接增量合并辅助
+// ==============================
 
 const DEFAULT_WINDOW_MS = 20;
 const DEFAULT_MAX_BATCH_BYTES = 64 * 1024;
@@ -78,12 +113,36 @@ function mergeFrames(
   return next;
 }
 
+// ==============================
+// 公开微批合并器工厂函数
+// ==============================
+
 /**
- * Pure 16-32ms / 64KB micro-batch frame coalescer for renderer & WebConnectAdapter.
- * - Adjacent `textDelta` / `thinkingDelta` frames for the same (sessionId, turnId, itemId)
- *   are concatenated into a single frame per window.
- * - Approval requests/resolutions, turn terminal states, errors, tool boundaries, and all
- *   other non-delta frames flush pending deltas immediately and pass through with zero delay.
+ * 创建符合 60fps（16–32ms / 64KB）渲染预算的流式帧微批合并器。
+ *
+ * @remarks
+ * 工作契约：
+ * - **增量合并**：同一 `(sessionId, turnId, itemId)` 的相邻 `textDelta` 与 `thinkingDelta`
+ *   帧在时间窗内自动拼接文本并保留最新一帧的 `seq` 与时间戳，确保零字符丢失；
+ * - **关键帧零延迟直通**：审批请求/决策（`approvalRequested` / `approvalResolved`）、
+ *   回合结算（`turnSettled` / `turnAborted`）、工具边界与错误等所有非增量帧到达时，
+ *   会同步先将此前积压增量并入同一批次立即 `onFlush`，绝不引入 16–32ms 等待；
+ * - **内存与定时器清理**：页面销毁、断开连接或测试清理时必须调用返回对象的 `dispose()`
+ *   释放定时器与内存缓冲。
+ *
+ * @param options - 批处理器窗口、字节上限与刷新回调配置
+ * @returns {@link RendererStreamBatcher} 实例
+ *
+ * @example
+ * ```ts
+ * const batcher = createRendererStreamBatcher({
+ *   windowMs: 20,
+ *   onFlush: (frames) => applyFrames(frames),
+ * });
+ * batcher.push(deltaFrame);
+ * // 组件卸载或连接关闭时清理
+ * batcher.dispose();
+ * ```
  */
 export function createRendererStreamBatcher(
   options: RendererStreamBatcherOptions,
@@ -130,7 +189,7 @@ export function createRendererStreamBatcher(
     if (disposed) return;
 
     if (!isCoalescableDelta(frame)) {
-      // Zero-latency passthrough for approvals, turnSettled, tool events, errors, etc.
+      // 审批、回合结束、工具调用与错误帧需零延迟直通，并顺带冲刷此前排队的增量分片
       if (queue.length > 0) {
         const batch = queue;
         queue = [];

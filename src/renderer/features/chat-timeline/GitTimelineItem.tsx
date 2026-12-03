@@ -11,19 +11,35 @@ import type { GitEventMetadata, ToolCallTimelineItem } from '@/entities/timeline
 import { cn } from '@/lib/utils';
 import { useTimelineEnterMotion } from './TimelineStep';
 
+// ==============================
+// 导出属性契约与 Git 语义节点组件
+// ==============================
+
+/**
+ * {@link GitTimelineItem} 组件的输入属性。
+ */
 export interface GitTimelineItemProps {
+  /** 对应的原始工具调用时间轴条目，用于判断运行态、错误态及原始输出文本。 */
   item: ToolCallTimelineItem;
+  /** 从工具调用中识别出的结构化 Git 事件元数据（提交、推送或切换仓库）。 */
   gitEvent: GitEventMetadata;
+  /** 是否在左侧图标下方继续绘制垂直 1px 时间轴连接线。 */
   showConnector: boolean;
+  /** 渐进模糊入场动画交错延迟（毫秒）；传入 `null` 表示跳过入场动画。 */
   enterDelayMs: number | null;
+  /** 附加到最外层 `role="listitem"` 节点的样式类名。 */
   className?: string;
 }
 
 /**
- * Dedicated Git semantic Timeline node (`design/0006 §3.3` & v1 prototype L533–608):
- * - `git_commit`: `已提交` + summary + shortHash, expandable repo/branch/files/+N/-M details.
- * - `git_push`: `已推送` + `N 个提交至 remote/branch`, with a minimal hairline list of commits.
- * - `git_switch_repo`: `已切换仓库` + `from → to (branch)` milestone row.
+ * `[Renderer]` 专用 Git 语义化时间轴节点渲染组件。
+ *
+ * @remarks
+ * 根据 `gitEvent.kind` 分支呈现三类紧凑时间轴条目，并接入 {@link useTimelineEnterMotion}
+ * 保证入场模糊后自动释放 GPU 合成层：
+ * - `git_commit`：展示「提交中 / 已提交」+ 提交摘要 + 短哈希，默认折叠仓库、分支、变更文件数与增删行数详情；
+ * - `git_push`：展示「推送中 / 已推送」+ 推送提交数与目标分支，存在提交清单时默认展开细线提交列表；
+ * - `git_switch_repo`：展示「切换仓库中 / 已切换仓库」与来源/目标仓库及分支里程碑行。
  */
 export const GitTimelineItem = React.memo(function GitTimelineItem({
   item,
@@ -34,7 +50,7 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
 }: GitTimelineItemProps) {
   const isRunning = item.status === 'running';
   const motion = useTimelineEnterMotion(enterDelayMs);
-  // Push commit summary list defaults to expanded per prototype L572–587; commit details default collapsed.
+  // 推送节点的提交清单默认展开，提交节点详情默认折叠，以保持时间轴首屏紧凑可读。
   const [expanded, setExpanded] = React.useState(
     gitEvent.kind === 'git_push' && gitEvent.push.commits.length > 0,
   );
@@ -246,7 +262,7 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
     );
   }
 
-  // `git_switch_repo` milestone node
+  // `git_switch_repo` 仓库切换里程碑节点分支。
   const { switchRepo } = gitEvent;
   const verbText = isRunning ? '切换仓库中' : '已切换仓库';
   const showArrow = Boolean(switchRepo.fromRepo && switchRepo.fromRepo !== switchRepo.toRepo);

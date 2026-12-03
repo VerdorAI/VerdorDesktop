@@ -1,0 +1,455 @@
+/**
+ * `[Renderer]` 纯浏览器静态 Web 运行时的 `ZephyrClient` 适配器实现模块。
+ *
+ * @remarks
+ * 本模块提供 {@link WebConnectAdapter}、{@link WebAdapterOptions} 与工厂函数 {@link createWebAdapter}，
+ * 委托同级 `web/` 子模块完成非敏感偏好存储、Connect-Web HTTPS 一元与流式通信、
+ * 插件服务降级及 16–32ms 微批合并。
+ */
+
+import type { Transport } from '@connectrpc/connect';
+import type { ZephyrClient } from '@shared/contracts/desktop-api';
+import type {
+  BackgroundTaskSummary__Output,
+  ConnectionConfig,
+  ConnectionState,
+  ControlBackgroundResponse__Output,
+  CreateSessionInput,
+  DeleteSessionResponse__Output,
+  DesktopPreferences,
+  GetConfigSummaryResponse__Output,
+  GetDiagnosticsResponse__Output,
+  GetGitStatusResponse__Output,
+  GetIdentityResponse__Output,
+  GetPluginViewInput,
+  GetPluginViewResult,
+  GetSessionSnapshotResponse__Output,
+  HandshakeResponse__Output,
+  HarnessInfo__Output,
+  HubZkRelayRemoteConfig,
+  InvokePluginActionInput,
+  InvokePluginActionResult,
+  ListPluginsInput,
+  ListPluginsResult,
+  LocalDaemonProbeResult,
+  MentionCandidate__Output,
+  NoticeFrame__Output,
+  PluginBoardStatusItemDto,
+  PluginInfoDto,
+  PreviewLinkInput,
+  PreviewLinkResult,
+  ReadPluginAssetInput,
+  ReadPluginAssetResult,
+  RemoteNodeProfile,
+  SendSessionCommandInput,
+  SendSessionCommandResponse__Output,
+  SerializedBackgroundFrame,
+  SessionServerFrame__Output,
+  SessionSnapshotRefreshEvent,
+  SessionSummary__Output,
+  SetPluginTrustInput,
+  SkillInfo__Output,
+  SlashCommandInfo__Output,
+  TaskScope,
+  WorktreeInfo__Output,
+} from '@shared/types/index';
+import { UnsupportedInWebRuntimeError } from '../capabilities';
+import { establishWebConnection } from './connection';
+import * as pluginRpc from './plugin-rpc';
+import type { ConnectEndpointConfig } from './rpc';
+import * as serviceRpc from './service-rpc';
+import {
+  patchPreferencesInStorage,
+  readPreferencesFromStorage,
+  readProfilesFromStorage,
+  removeProfileFromStorage,
+  upsertProfileInStorage,
+} from './storage';
+import { WebStreamHub } from './streams';
+
+// ==============================
+// 导出配置接口、Web 适配器类与工厂函数
+// ==============================
+
+/**
+ * {@link WebConnectAdapter} 的构造配置项。
+ */
+export interface WebAdapterOptions {
+  /** 可选自定义 `fetch` 实现，常用于单元测试 Mock 或注入浏览器认证凭据。 */
+  fetchImpl?: typeof globalThis.fetch;
+  /**
+   * 入站会话增量帧的微批合并时间窗（毫秒，钳位在 `16`～`32`ms）。
+   * @defaultValue 20
+   */
+  streamBatchWindowMs?: number;
+  /** 预留给 `design/0004` 浏览器端 `hub_zk_relay`（Noise NK + yamux）E2EE 中继隧道的连接钩子。 */
+  hubZkRelayConnector?: (config: HubZkRelayRemoteConfig) => Promise<HandshakeResponse__Output>;
+}
+
+/**
+ * `[Renderer]` 脱离 `window.zephyr` 独立运行于纯静态浏览器环境的 {@link ZephyrClient} 实现。
+ *
+ * @remarks
+ * - **桌面独占能力诚实拒绝**：`probeLocalDaemon`、`selectDirectory` 与
+ *   `persistent` / `ephemeral` / `ssh_tunnel` / `direct_tcp` 连接均显式抛出
+ *   {@link UnsupportedInWebRuntimeError}；
+ * - **Connect-Web HTTPS 通信**：通过 JSON over HTTP/2（Connect Protocol v1）与远端守护进程交互；
+ * - **微批帧合并**：内部集成 16–32ms / 64KB 微批合并器聚合 `textDelta` 与 `thinkingDelta`，
+ *   审批与回合结束帧则零延迟同步直通；
+ * - **资源释放**：组件或宿主会话销毁时应调用 {@link WebConnectAdapter.dispose} 中止流并释放定时器。
+ */
+export class WebConnectAdapter implements ZephyrClient {
+  private readonly fetchImpl?: typeof globalThis.fetch;
+  private readonly hubZkRelayConnector?: WebAdapterOptions['hubZkRelayConnector'];
+  private readonly streamHub: WebStreamHub;
+  private readonly unimplementedPreviewHosts = new Set<string>();
+
+  private connectionState: ConnectionState;
+  private connectTransport: Transport | null = null;
+  private connectBaseUrl: string | null = null;
+  private bearerToken: string | null = null;
+  private memoryProfiles: RemoteNodeProfile[] = [];
+  private memoryPreferences: DesktopPreferences;
+
+  /**
+   * 构造纯 Web Connect 适配器实例并恢复 `localStorage` 中的非敏感偏好与节点档案。
+   *
+   * @param options - 可选传输、批处理窗口与中继扩展配置
+   */
+  constructor(options: WebAdapterOptions = {}) {
+    this.fetchImpl = options.fetchImpl;
+    this.hubZkRelayConnector = options.hubZkRelayConnector;
+    this.memoryPreferences = readPreferencesFromStorage();
+    this.memoryProfiles = readProfilesFromStorage([]);
+    this.streamHub = new WebStreamHub(options.streamBatchWindowMs ?? 20);
+    this.connectionState = {
+      status: 'disconnected',
+      mode: null,
+      transportLabel: '',
+      endpointAddress: '',
+      clientId: this.memoryPreferences.clientId,
+      handshake: null,
+      harnesses: [],
+      error: null,
+      connectedAtUnixMs: null,
+    };
+  }
+
+  /** 获取当前活跃的 Connect-Web {@link Transport} 实例，供诊断或测试校验。 */
+  getConnectTransport(): Transport | null {
+    return this.connectTransport;
+  }
+
+  /** 将一条原始会话帧喂入内置 16–32ms 微批器处理后通知订阅者。 */
+  ingestSessionFrame(frame: SessionServerFrame__Output): void {
+    this.streamHub.ingestSessionFrame(frame);
+  }
+
+  /** 立即冲刷微批队列中尚未派发的会话增量帧。 */
+  flushPendingSessionFrames(): void {
+    this.streamHub.flushPendingSessionFrames();
+  }
+
+  /** 获取当前连接状态快照。 */
+  async getConnectionState(): Promise<ConnectionState> {
+    return this.connectionState;
+  }
+
+  /** 纯浏览器环境不支持探测本机 UDS，恒抛出 {@link UnsupportedInWebRuntimeError}。 */
+  async probeLocalDaemon(): Promise<LocalDaemonProbeResult> {
+    throw new UnsupportedInWebRuntimeError(
+      'probeLocalDaemon',
+      '纯浏览器环境无法探测本机 Unix Domain Socket 或读取 ~/.zephyr/endpoint.json',
+    );
+  }
+
+  /** 建立与远程 Connect HTTPS 或 Hub ZK Relay 守护进程节点的连接并完成握手。 */
+  async connect(config: ConnectionConfig): Promise<ConnectionState> {
+    return establishWebConnection(config, {
+      clientId: this.memoryPreferences.clientId,
+      fetchImpl: this.fetchImpl,
+      hubZkRelayConnector: this.hubZkRelayConnector,
+      getConnectionState: () => this.connectionState,
+      emitConnectionState: (next) => this.emitConnectionState(next),
+      onTransportReady: ({ connectBaseUrl, bearerToken, connectTransport }) => {
+        this.connectBaseUrl = connectBaseUrl;
+        this.bearerToken = bearerToken;
+        this.connectTransport = connectTransport;
+      },
+      onTransportCleared: () => {
+        this.connectTransport = null;
+        this.connectBaseUrl = null;
+        this.bearerToken = null;
+      },
+    });
+  }
+
+  /** 断开当前远端节点连接、中止活动流并清空内存态 Bearer 令牌。 */
+  async disconnect(): Promise<ConnectionState> {
+    this.streamHub.abortAllStreamsAndFlush();
+    this.connectTransport = null;
+    this.connectBaseUrl = null;
+    this.bearerToken = null;
+
+    const nextState: ConnectionState = {
+      status: 'disconnected',
+      mode: null,
+      transportLabel: '',
+      endpointAddress: '',
+      clientId: this.memoryPreferences.clientId,
+      handshake: null,
+      harnesses: [],
+      error: null,
+      connectedAtUnixMs: null,
+    };
+    this.emitConnectionState(nextState);
+    return nextState;
+  }
+
+  /** 读取浏览器 `localStorage` 中保存的非敏感远程节点档案列表。 */
+  async listProfiles(): Promise<RemoteNodeProfile[]> {
+    return readProfilesFromStorage(this.memoryProfiles);
+  }
+
+  /** 清洗敏感字段后保存或更新远程节点地址档案至 `localStorage`。 */
+  async saveProfile(profile: Omit<RemoteNodeProfile, 'updatedUnixMs'>): Promise<RemoteNodeProfile[]> {
+    const next = upsertProfileInStorage(this.memoryProfiles, profile);
+    this.memoryProfiles = next;
+    return next;
+  }
+
+  /** 从 `localStorage` 删除指定 ID 的远程节点地址档案。 */
+  async deleteProfile(id: string): Promise<RemoteNodeProfile[]> {
+    const next = removeProfileFromStorage(this.memoryProfiles, id);
+    this.memoryProfiles = next;
+    return next;
+  }
+
+  /** 读取桌面 UI 偏好配置（缺失时按默认布局与浏览器稳定 `clientId` 补齐）。 */
+  async getPreferences(): Promise<DesktopPreferences> {
+    return readPreferencesFromStorage();
+  }
+
+  /** 按局部补丁更新桌面 UI 偏好设置并写回 `localStorage`（保留既有 `clientId`）。 */
+  async updatePreferences(patch: Partial<DesktopPreferences>): Promise<DesktopPreferences> {
+    const next = patchPreferencesInStorage(patch);
+    this.memoryPreferences = next;
+    return next;
+  }
+
+  /** 纯浏览器环境无法调起系统目录选择器，恒抛出 {@link UnsupportedInWebRuntimeError}。 */
+  async selectDirectory(): Promise<string | null> {
+    throw new UnsupportedInWebRuntimeError(
+      'selectDirectory',
+      '纯浏览器环境无法打开原生目录选择器，请手动输入远端工作区路径',
+    );
+  }
+
+  /** 查询远端节点的可用 Agent Harness 列表。 */
+  listHarnesses(forceProbe = false): Promise<HarnessInfo__Output[]> {
+    return serviceRpc.listHarnessesViaConnect(this.getEndpointConfig(), forceProbe);
+  }
+
+  /** 在远端工作区创建新会话。 */
+  createSession(req: CreateSessionInput): Promise<SessionSummary__Output> {
+    return serviceRpc.createSessionViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 列出远端节点的会话摘要列表。 */
+  listSessions(workspaceRoot = ''): Promise<SessionSummary__Output[]> {
+    return serviceRpc.listSessionsViaConnect(this.getEndpointConfig(), workspaceRoot);
+  }
+
+  /** 拉取指定会话的完整消息历史与近期流事件快照。 */
+  getSessionSnapshot(sessionId: string, recentEventLimit = 200): Promise<GetSessionSnapshotResponse__Output> {
+    return serviceRpc.getSessionSnapshotViaConnect(this.getEndpointConfig(), sessionId, recentEventLimit);
+  }
+
+  /** 删除指定会话及可选 Worktree 清理。 */
+  deleteSession(req: { sessionId: string; cleanupWorktree?: boolean; forceDirtyWorktree?: boolean }): Promise<DeleteSessionResponse__Output> {
+    return serviceRpc.deleteSessionViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 启动指定会话的 Connect-Web NDJSON 流式事件消费循环。 */
+  async watchSession(sessionId: string, afterSeq: string | number = 0): Promise<{ watching: boolean }> {
+    return this.streamHub.watchSession(sessionId, afterSeq, this.getEndpointConfig());
+  }
+
+  /** 中止并清理指定会话的流式监听。 */
+  async unwatchSession(sessionId: string): Promise<void> {
+    this.streamHub.unwatchSession(sessionId);
+  }
+
+  /** 向远端会话发送对话、插话、审批决策或斜杠命令。 */
+  sendSessionCommand(req: SendSessionCommandInput): Promise<SendSessionCommandResponse__Output> {
+    return serviceRpc.sendSessionCommandViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 在远端工作区创建交互式 PTY 终端后台任务。 */
+  createUserTerminal(req: { workspaceRoot: string; shell?: string; cols: number; rows: number; title?: string }): Promise<BackgroundTaskSummary__Output> {
+    return serviceRpc.createUserTerminalViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 列出符合条件的受管后台任务与 PTY 终端。 */
+  listBackgroundTasks(req?: { sessionId?: string; workspaceRoot?: string; scope?: TaskScope }): Promise<BackgroundTaskSummary__Output[]> {
+    return serviceRpc.listBackgroundTasksViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 注册指定后台任务流的中止控制句柄。 */
+  async watchBackground(taskId: string, _afterOffset: string | number = 0): Promise<{ watching: boolean }> {
+    return this.streamHub.watchBackground(taskId);
+  }
+
+  /** 取消并释放指定后台任务的中止控制句柄。 */
+  async unwatchBackground(taskId: string): Promise<void> {
+    this.streamHub.unwatchBackground(taskId);
+  }
+
+  /** 向远端 PTY 终端写入标准输入数据（自动将二进制字节解码为 UTF-8）。 */
+  writePtyInput(taskId: string, data: string | Uint8Array): Promise<ControlBackgroundResponse__Output> {
+    return serviceRpc.writePtyInputViaConnect(this.getEndpointConfig(), taskId, data);
+  }
+
+  /** 调整远端 PTY 终端行列尺寸。 */
+  resizePty(taskId: string, cols: number, rows: number): Promise<ControlBackgroundResponse__Output> {
+    return serviceRpc.resizePtyViaConnect(this.getEndpointConfig(), taskId, cols, rows);
+  }
+
+  /** 声明接管远端 PTY 视口所有权并同步视口尺寸。 */
+  claimViewport(taskId: string, cols: number, rows: number): Promise<ControlBackgroundResponse__Output> {
+    return serviceRpc.claimViewportViaConnect(this.getEndpointConfig(), taskId, cols, rows);
+  }
+
+  /** 终止指定的远端后台任务或 PTY 终端进程。 */
+  killBackgroundTask(taskId: string, force = false): Promise<ControlBackgroundResponse__Output> {
+    return serviceRpc.killBackgroundTaskViaConnect(this.getEndpointConfig(), taskId, force);
+  }
+
+  /** 检索远端工作区中的 `@` 引用候选文件列表。 */
+  completeMention(workspaceRoot: string, query: string, limit = 20): Promise<MentionCandidate__Output[]> {
+    return serviceRpc.completeMentionViaConnect(this.getEndpointConfig(), workspaceRoot, query, limit);
+  }
+
+  /** 查询远端工作区的 Git 状态摘要。 */
+  getGitStatus(workspaceRoot: string): Promise<GetGitStatusResponse__Output> {
+    return serviceRpc.getGitStatusViaConnect(this.getEndpointConfig(), workspaceRoot);
+  }
+
+  /** 列出远端工作区所属仓库的全部 Git Worktree。 */
+  listWorktrees(workspaceRoot: string): Promise<WorktreeInfo__Output[]> {
+    return serviceRpc.listWorktreesViaConnect(this.getEndpointConfig(), workspaceRoot);
+  }
+
+  /** 列出远端工作区可用的 Agent 技能清单。 */
+  listSkills(workspaceRoot: string): Promise<SkillInfo__Output[]> {
+    return serviceRpc.listSkillsViaConnect(this.getEndpointConfig(), workspaceRoot);
+  }
+
+  /** 列出指定会话上下文内可用的斜杠命令清单。 */
+  listCommands(sessionId: string): Promise<SlashCommandInfo__Output[]> {
+    return serviceRpc.listCommandsViaConnect(this.getEndpointConfig(), sessionId);
+  }
+
+  /** 获取脱敏后的远端守护进程配置摘要。 */
+  getConfigSummary(): Promise<GetConfigSummaryResponse__Output> {
+    return serviceRpc.getConfigSummaryViaConnect(this.getEndpointConfig());
+  }
+
+  /** 获取远端节点身份与公钥指纹摘要。 */
+  getIdentity(): Promise<GetIdentityResponse__Output> {
+    return serviceRpc.getIdentityViaConnect(this.getEndpointConfig());
+  }
+
+  /** 获取远端节点诊断自检结果。 */
+  getDiagnostics(): Promise<GetDiagnosticsResponse__Output> {
+    return serviceRpc.getDiagnosticsViaConnect(this.getEndpointConfig());
+  }
+
+  /** 解析链接预览卡片；服务端返回 404/501 时按主机维度缓存降级标记。 */
+  previewLink(req: PreviewLinkInput): Promise<PreviewLinkResult> {
+    return pluginRpc.previewLinkViaConnect(this.getEndpointConfig(), this.unimplementedPreviewHosts, req);
+  }
+
+  /** 列出插件信息列表；未连接或未实现时安全降级为空结果。 */
+  listPlugins(req?: ListPluginsInput): Promise<ListPluginsResult> {
+    return pluginRpc.listPluginsViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 更新插件的信任、启用开关与已授予权限集合。 */
+  setPluginTrust(req: SetPluginTrustInput): Promise<PluginInfoDto> {
+    return pluginRpc.setPluginTrustViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 读取受信任插件沙盒内的静态资源。 */
+  readPluginAsset(req: ReadPluginAssetInput): Promise<ReadPluginAssetResult> {
+    return pluginRpc.readPluginAssetViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 获取插件声明式 SDUI 视图文档或增量补丁。 */
+  getPluginView(req: GetPluginViewInput): Promise<GetPluginViewResult> {
+    return pluginRpc.getPluginViewViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 执行插件 SDUI 视图中的显式交互动作。 */
+  invokePluginAction(req: InvokePluginActionInput): Promise<InvokePluginActionResult> {
+    return pluginRpc.invokePluginActionViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 聚合工作区已启用的看板插件状态条目；未连接或异常时返回空数组。 */
+  listPluginBoardStatus(workspaceRoot?: string): Promise<PluginBoardStatusItemDto[]> {
+    return pluginRpc.listPluginBoardStatusViaConnect(this.getEndpointConfig(), workspaceRoot);
+  }
+
+  /** 订阅连接状态变更通知，返回幂等注销函数。 */
+  onConnectionState(cb: (state: ConnectionState) => void): () => void {
+    return this.streamHub.onConnectionState(cb);
+  }
+
+  /** 订阅节点级轻量通知帧，返回幂等注销函数。 */
+  onNotice(cb: (frame: NoticeFrame__Output) => void): () => void {
+    return this.streamHub.onNotice(cb);
+  }
+
+  /** 订阅经微批合并后的会话流式事件帧，返回幂等注销函数。 */
+  onSessionFrame(cb: (frame: SessionServerFrame__Output) => void): () => void {
+    return this.streamHub.onSessionFrame(cb);
+  }
+
+  /** 订阅会话断流补齐后的全量快照刷新通知，返回幂等注销函数。 */
+  onSessionSnapshotRefresh(cb: (payload: SessionSnapshotRefreshEvent) => void): () => void {
+    return this.streamHub.onSessionSnapshotRefresh(cb);
+  }
+
+  /** 订阅后台任务与 PTY 输出帧，返回幂等注销函数。 */
+  onBackgroundFrame(cb: (frame: SerializedBackgroundFrame) => void): () => void {
+    return this.streamHub.onBackgroundFrame(cb);
+  }
+
+  /** 释放微批定时器并中止全部活动会话与后台流订阅（幂等可重复调用）。 */
+  dispose(): void {
+    this.streamHub.dispose();
+  }
+
+  private getEndpointConfig(): ConnectEndpointConfig {
+    return {
+      baseUrl: this.connectBaseUrl,
+      bearerToken: this.bearerToken,
+      fetchImpl: this.fetchImpl,
+    };
+  }
+
+  private emitConnectionState(next: ConnectionState): void {
+    this.connectionState = next;
+    this.streamHub.emitConnectionState(next);
+  }
+}
+
+/**
+ * 创建纯静态 Web 运行时使用的 {@link WebConnectAdapter} 实例。
+ *
+ * @param options - 可选传输、批处理窗口与中继扩展配置
+ * @returns 新建的 {@link WebConnectAdapter} 实例（使用完毕后应调用 `.dispose()` 清理资源）
+ */
+export function createWebAdapter(options?: WebAdapterOptions): WebConnectAdapter {
+  return new WebConnectAdapter(options);
+}

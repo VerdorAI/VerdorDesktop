@@ -2,23 +2,61 @@ import * as React from 'react';
 import { Columns2, Rows2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
+// ==============================
+// 导出差异数据结构、解析函数与 Props
+// ==============================
+
+/**
+ * `[Renderer]` 单行 Unified Diff 语义类型枚举。
+ */
 export type DiffLineKind = 'hunk' | 'add' | 'del' | 'context' | 'meta';
 
+/**
+ * `[Renderer]` 解析后的单条代码差异行结构。
+ */
 export interface DiffLine {
+  /** 该行的差异类别。 */
   kind: DiffLineKind;
+
+  /** 剥离首字符 `+` / `-` / ` ` 前缀后的纯行文本内容（`hunk` 与 `meta` 保留原文）。 */
   content: string;
+
+  /** 变更前旧文件中的行号（仅 `'del'` 与 `'context'` 行且存在有效块头时提供）。 */
   oldLine?: number;
+
+  /** 变更后新文件中的行号（仅 `'add'` 与 `'context'` 行且存在有效块头时提供）。 */
   newLine?: number;
 }
 
+/**
+ * `[Renderer]` Unified Diff 字符串解析结果汇总。
+ */
 export interface ParsedDiffResult {
+  /** 按原始顺序解析出的所有差异行集合（包含 `meta` 与 `hunk` 头部）。 */
   lines: DiffLine[];
+
+  /** 累计新增行数量（`kind === 'add'`）。 */
   additions: number;
+
+  /** 累计删除行数量（`kind === 'del'`）。 */
   deletions: number;
 }
 
+/**
+ * `[Renderer]` {@link parseUnifiedDiff} 解析区块头正则（匹配 `@@ -old,+new @@`）。
+ */
 const HUNK_HEADER_RE = /^@@\s+-(\d+)(?:,\d+)?\s+\+(\d+)(?:,\d+)?\s+@@/;
 
+/**
+ * `[Renderer]` 解析标准 Unified Diff 补丁文本为结构化差异行列表与增删统计。
+ *
+ * @remarks
+ * 会自动统一 `\r\n` 换行符并跳过末尾孤立空行；识别 `diff --git`、`index`、`--- `、`+++ ` 为 `'meta'`，
+ * 识别 `@@ ... @@` 块头为 `'hunk'` 并据此递推后续每行的新旧行号。
+ *
+ * @param patch - 原始 Unified Diff 字符串
+ * @returns 结构化的行数组及总新增/删除行数统计
+ */
 export function parseUnifiedDiff(patch: string): ParsedDiffResult {
   const rawLines = patch.replace(/\r\n/g, '\n').split('\n');
   const lines: DiffLine[] = [];
@@ -74,12 +112,70 @@ export function parseUnifiedDiff(patch: string): ParsedDiffResult {
   return { lines, additions, deletions };
 }
 
-interface SplitRow {
-  left?: DiffLine;
-  right?: DiffLine;
-  fullRow?: DiffLine;
+/**
+ * `[Renderer]` {@link DiffViewer} 代码变更对比视图组件属性。
+ */
+export interface DiffViewerProps {
+  /** 可选目标文件路径，显示于组件顶栏左侧；省略且需渲染顶栏时显示 `'变更差异'`。 */
+  filePath?: string;
+
+  /**
+   * 原始 Unified Diff 补丁文本；当未传入 {@link DiffViewerProps.lines | lines} 时自动解析。
+   *
+   * @defaultValue ''
+   */
+  diff?: string;
+
+  /** 预解析完成的差异行集合；提供时优先使用且不再解析 `diff`。 */
+  lines?: readonly DiffLine[];
+
+  /** 显式覆盖顶栏展示的新增行数统计；省略时基于当前差异行自动汇总。 */
+  additions?: number;
+
+  /** 显式覆盖顶栏展示的删除行数统计；省略时基于当前差异行自动汇总。 */
+  deletions?: number;
+
+  /**
+   * 视图布局模式：`'unified'`（统一单栏）或 `'split'`（左右双栏对比）。
+   * 作为初始视图模式的同时，当外部变更该属性时会同步重置内部切换态。
+   *
+   * @defaultValue 'unified'
+   */
+  mode?: 'unified' | 'split';
+
+  /**
+   * 是否在顶栏右侧展示单栏 / 双栏视图切换按钮组。
+   *
+   * @defaultValue false
+   */
+  showModeToggle?: boolean;
+
+  /**
+   * 是否显示新旧文件行号列。
+   *
+   * @defaultValue true
+   */
+  showLineNumbers?: boolean;
+
+  /** 差异内容区最大滚动高度（数字像素值或 CSS 长度字符串）。 */
+  maxHeight?: number | string;
+
+  /** 覆盖外层卡片容器的额外样式类名。 */
+  className?: string;
 }
 
+// ==============================
+// 私有双栏配对算法与样式映射
+// ==============================
+
+// 双栏对比模式下的单行配对结构。
+interface SplitRow {
+  left?: DiffLine;    // 左侧旧文件对应行（上下文或删除行）
+  right?: DiffLine;   // 右侧新文件对应行（上下文或新增行）
+  fullRow?: DiffLine; // 通栏占满的区块头（hunk）行
+}
+
+// 将线性差异行重组为双栏并排视图行序列，连续的删除块与新增块按索引一一配对。
 function buildSplitRows(lines: readonly DiffLine[]): SplitRow[] {
   const rows: SplitRow[] = [];
   let i = 0;
@@ -113,21 +209,7 @@ function buildSplitRows(lines: readonly DiffLine[]): SplitRow[] {
   return rows;
 }
 
-export interface DiffViewerProps {
-  filePath?: string;
-  /** Raw unified diff string. Parsed automatically when `lines` is omitted. */
-  diff?: string;
-  /** Pre-parsed diff lines. Takes precedence over `diff` when provided. */
-  lines?: readonly DiffLine[];
-  additions?: number;
-  deletions?: number;
-  mode?: 'unified' | 'split';
-  showModeToggle?: boolean;
-  showLineNumbers?: boolean;
-  maxHeight?: number | string;
-  className?: string;
-}
-
+// 解析增删行对应的 CSS 主题变量背景与前景色。
 const lineBgStyle = (kind?: DiffLineKind): React.CSSProperties | undefined => {
   if (kind === 'add') {
     return { backgroundColor: 'var(--diff-add-bg)', color: 'var(--diff-add-fg)' };
@@ -138,6 +220,31 @@ const lineBgStyle = (kind?: DiffLineKind): React.CSSProperties | undefined => {
   return undefined;
 };
 
+// ==============================
+// 导出代码差异查看器组件
+// ==============================
+
+/**
+ * `[Renderer]` 支持统一单栏（Unified）与双栏对比（Split）的代码差异查看组件。
+ *
+ * @remarks
+ * - 自动过滤 `'meta'` 元数据行仅保留 `hunk`、`add`、`del` 与 `context`；
+ * - 组件在挂载时采用 `mode` 初始化视图状态，并允许用户通过内置切换按钮临时切换，
+ *   但当外部 `mode` prop 发生改变时会同步重置回外部指定值；
+ * - 无差异行时展示中文空状态提示文案 `'暂无可展示的代码差异'`。
+ *
+ * @defaultValue `diff = ''`、`mode = 'unified'`、`showModeToggle = false`、`showLineNumbers = true`
+ *
+ * @example
+ * ```tsx
+ * <DiffViewer
+ *   filePath="src/renderer/app/App.tsx"
+ *   diff={gitDiffPatch}
+ *   showModeToggle
+ *   maxHeight={420}
+ * />
+ * ```
+ */
 export function DiffViewer({
   filePath,
   diff = '',

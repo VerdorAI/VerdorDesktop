@@ -1,12 +1,12 @@
+/**
+ * `[Renderer]` 插件清单治理、SDUI 声明式视图增量缓存与 UI Effect 协调状态库。
+ *
+ * @remarks
+ * 本模块负责维护已安装插件元信息、工作区随仓插件信任审批、SDUI 视图缓存协商
+ * （`knownLayoutHash` / `knownDataRev` 零重渲染复用）以及与 {@link useUiStore} 的右侧栏槽位联动。
+ */
+
 import { create } from 'zustand';
-import type {
-  InvokePluginActionResult,
-  NoticeFrame__Output,
-  PluginBoardStatusItemDto,
-  PluginInfoDto,
-  PluginViewPatchDto,
-} from '@shared/types/index';
-import { normalizePluginViewPatch } from '@shared/types/index';
 import {
   applyPluginViewPatches,
   buildPluginViewCacheKey,
@@ -16,105 +16,27 @@ import {
 } from '@/features/plugins/sdui/viewCache';
 import { getZephyrClient } from '@/platform/runtime';
 import { useUiStore, type PluginTabId } from './ui.store';
+import { dispatchPluginNoticeFrame, syncRightSideSlots } from './plugin/helpers';
+import type { PluginStoreState } from './plugin/types';
 
-export interface PluginStoreState {
-  plugins: PluginInfoDto[];
-  pluginsEnabled: boolean;
-  loading: boolean;
-  boardStatusItems: PluginBoardStatusItemDto[];
-  /** Keyed by `${pluginId}::${viewId}::${slot}` */
-  views: Record<string, CachedPluginViewEntry>;
-  /** Incremented per plugin when a `refresh_view` UI effect arrives. */
-  refreshNonceByPlugin: Record<string, number>;
-  /** Pending quote string injected from plugin actions/iframe to Left Side composer. */
-  pendingComposeQuote: string | null;
+// ==============================
+// 导出类型重导出
+// ==============================
 
-  refreshPlugins: (workspaceRoot?: string) => Promise<void>;
-  refreshBoardStatus: (workspaceRoot?: string) => Promise<void>;
-  setPluginTrust: (params: {
-    pluginId: string;
-    workspaceRoot?: string;
-    manifestHash?: string;
-    trusted: boolean;
-    enabled: boolean;
-    grantedPermissions?: readonly string[];
-  }) => Promise<PluginInfoDto | null>;
-  loadPluginView: (params: {
-    pluginId: string;
-    workspaceRoot?: string;
-    sessionId?: string;
-    viewId?: string;
-    slot?: 'compact' | 'sheet';
-    cursor?: string;
-    pageSize?: number;
-    force?: boolean;
-  }) => Promise<CachedPluginViewEntry | null>;
-  updateLocalViewState: (
-    pluginId: string,
-    viewId: string,
-    slot: 'compact' | 'sheet',
-    key: string,
-    value: unknown,
-  ) => void;
-  invokePluginAction: (params: {
-    pluginId: string;
-    workspaceRoot?: string;
-    sessionId?: string;
-    viewId?: string;
-    slot?: 'compact' | 'sheet';
-    actionId: string;
-    payloadJson?: string;
-    cursor?: string;
-    pageSize?: number;
-  }) => Promise<InvokePluginActionResult | null>;
-  handleNotice: (frame: NoticeFrame__Output) => void;
-  setPendingComposeQuote: (quote: string | null) => void;
-  reset: () => void;
-}
+export type { PluginStoreState } from './plugin/types';
 
-function syncRightSideSlots(plugins: readonly PluginInfoDto[]): void {
-  const ui = useUiStore.getState();
-  const nextRegistered = new Set<string>();
+// ==============================
+// 导出 Store 实例
+// ==============================
 
-  for (const p of plugins) {
-    const rs = p.rightSide;
-    const providesRightSide = p.abilitiesProvides.includes('ui.right_side@v1');
-    if (providesRightSide && rs?.register && p.enabled && p.trusted) {
-      nextRegistered.add(p.pluginId);
-      ui.registerRightSidePluginSlot({
-        pluginId: p.pluginId,
-        register: true,
-        title: rs.title || p.displayName,
-        description: p.description,
-        icon: rs.icon,
-        sheet: {
-          enabled: rs.sheetEnabled,
-          policy: rs.sheetPolicy,
-          defaultWidthRatio: rs.defaultWidthRatio,
-        },
-      });
-    } else if (providesRightSide && rs?.register && p.state === 'untrusted') {
-      // Surface untrusted workspace plugins in Right Side with a trust-approval prompt card
-      // while Daemon still strictly blocks execution until approved.
-      nextRegistered.add(p.pluginId);
-      ui.registerRightSidePluginSlot({
-        pluginId: p.pluginId,
-        register: true,
-        title: `${rs.title || p.displayName} (待审批)`,
-        description: p.lastError || '工作区随仓插件需确认哈希信任后方可加载',
-        icon: rs.icon,
-        sheet: { enabled: false, policy: 'locked-compact' },
-      });
-    }
-  }
-
-  for (const existing of Object.values(ui.rightSidePluginSlots)) {
-    if (!nextRegistered.has(existing.pluginId)) {
-      ui.unregisterRightSidePluginSlot(existing.pluginId);
-    }
-  }
-}
-
+/**
+ * 管理插件发现、信任授权、声明式 SDUI 视图缓存与跨层效果的 Zustand Store。
+ *
+ * @remarks
+ * 收到宿主推送的插件通知帧时，由 `Providers` 在组件外部通过
+ * `usePluginStore.getState().handleNotice(frame)` 驱动增量更新；在断开连接时由
+ * `usePluginStore.getState().reset()` 清空视图缓存并注销右侧栏插件槽位。
+ */
 export const usePluginStore = create<PluginStoreState>((set, get) => ({
   plugins: [],
   pluginsEnabled: true,
@@ -153,7 +75,7 @@ export const usePluginStore = create<PluginStoreState>((set, get) => ({
       const items = await client.listPluginBoardStatus(workspaceRoot);
       set({ boardStatusItems: items });
     } catch {
-      // Ignore quietly when daemon does not implement board status.
+      // 若当前连接的守护进程未启用看板状态接口则静默降级忽略。
     }
   },
 
@@ -197,7 +119,7 @@ export const usePluginStore = create<PluginStoreState>((set, get) => ({
     });
 
     if (res.notModified && cached) {
-      // Zero rerender: reuse exact cached entry object if already in state.
+      // 命中 NOT_MODIFIED 时复用精确对象引用，避免触发关联订阅组件的冗余重渲染。
       if (!get().views[key]) {
         set((s) => ({ views: { ...s.views, [key]: cached } }));
       }
@@ -335,80 +257,10 @@ export const usePluginStore = create<PluginStoreState>((set, get) => ({
   },
 
   handleNotice: (frame) => {
-    const f = frame as unknown as Record<string, unknown>;
-    const payloadKind = f.payload;
-
-    if (payloadKind === 'pluginStateChanged' && f.pluginStateChanged) {
-      const notice = f.pluginStateChanged as Record<string, unknown>;
-      const wsRoot = typeof notice.workspaceRoot === 'string' ? notice.workspaceRoot : '';
-      void get().refreshPlugins(wsRoot);
-      if (notice.reason && typeof notice.reason === 'string') {
-        useUiStore.getState().pushToast(`插件 ${String(notice.pluginId ?? '')}: ${notice.reason}`, 'warning');
-      }
-      return;
-    }
-
-    if (payloadKind === 'pluginUiEffect' && f.pluginUiEffect) {
-      const effect = f.pluginUiEffect as Record<string, unknown>;
-      const pluginId = typeof effect.pluginId === 'string' ? effect.pluginId : '';
-      if (!pluginId) return;
-      const tabId: PluginTabId = `plugin:${pluginId}`;
-      const ui = useUiStore.getState();
-
-      if (effect.openTab) {
-        ui.setRightOpen(true);
-        ui.openPluginInPane(0, tabId);
-      }
-      if (effect.openSheet) {
-        ui.setRightOpen(true);
-        ui.requestPluginSheetOpen(
-          0,
-          tabId,
-          typeof effect.focusItemId === 'string' ? effect.focusItemId : undefined,
-        );
-      } else if (effect.closeSheet) {
-        ui.collapsePaneSheet(0);
-      }
-      if (effect.refreshView) {
-        set((s) => ({
-          refreshNonceByPlugin: {
-            ...s.refreshNonceByPlugin,
-            [pluginId]: (s.refreshNonceByPlugin[pluginId] ?? 0) + 1,
-          },
-        }));
-      }
-      if (typeof effect.toastMessage === 'string' && effect.toastMessage.trim()) {
-        const level =
-          effect.toastLevel === 'error' || effect.toastLevel === 'warning'
-            ? effect.toastLevel
-            : 'info';
-        ui.pushToast(effect.toastMessage, level);
-      }
-      return;
-    }
-
-    if (payloadKind === 'pluginViewPatched' && f.pluginViewPatched) {
-      const patched = f.pluginViewPatched as Record<string, unknown>;
-      const pluginId = typeof patched.pluginId === 'string' ? patched.pluginId : '';
-      const viewId = typeof patched.viewId === 'string' && patched.viewId ? patched.viewId : 'main';
-      const rawPatches = Array.isArray(patched.patches) ? patched.patches : [];
-      const patches: PluginViewPatchDto[] = rawPatches.map(normalizePluginViewPatch);
-      if (!pluginId || patches.length === 0) return;
-
-      set((s) => {
-        const nextViews = { ...s.views };
-        for (const slot of ['compact', 'sheet'] as const) {
-          const key = buildPluginViewCacheKey(pluginId, viewId, slot);
-          const existing = nextViews[key];
-          if (existing) {
-            const updated = applyPluginViewPatches(existing, patches);
-            sharedPluginViewCache.set(updated);
-            nextViews[key] = updated;
-          }
-        }
-        return { views: nextViews };
-      });
-    }
+    dispatchPluginNoticeFrame(frame, {
+      refreshPlugins: get().refreshPlugins,
+      updateState: (updater) => set(updater),
+    });
   },
 
   setPendingComposeQuote: (quote) => set({ pendingComposeQuote: quote }),

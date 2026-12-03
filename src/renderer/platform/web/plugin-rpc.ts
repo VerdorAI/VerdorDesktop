@@ -1,0 +1,336 @@
+/**
+ * `[Renderer]` 纯 Web 适配器的 `PluginService` RPC 调用与降级归一化模块。
+ *
+ * @remarks
+ * 本模块仅作为 `platform/web` 子系统的内部插件服务辅助层（`@internal`），
+ * 负责在纯浏览器环境中调用 `zephyr.core.v1.PluginService` 的 7 个方法，
+ * 对未升级服务端的旧版守护进程执行 `HTTP 404/501` `unimplemented` 主机级缓存与优雅降级。
+ */
+
+import {
+  LINK_CARD_LIMITS,
+  normalizePluginInfo,
+  normalizePluginTone,
+  normalizePluginViewDocument,
+  normalizePluginViewPatch,
+  normalizePreviewLinkResponse,
+  type GetPluginViewInput,
+  type GetPluginViewResult,
+  type InvokePluginActionInput,
+  type InvokePluginActionResult,
+  type ListPluginsInput,
+  type ListPluginsResult,
+  type PluginBoardStatusItemDto,
+  type PluginInfoDto,
+  type PreviewLinkInput,
+  type PreviewLinkResponse__Output,
+  type PreviewLinkResult,
+  type ReadPluginAssetInput,
+  type ReadPluginAssetResult,
+  type SetPluginTrustInput,
+} from '@shared/types/index';
+import { invokeConnectUnary, type ConnectEndpointConfig } from './rpc';
+
+// ==============================
+// 内部 PluginService RPC 封装函数（@internal）
+// ==============================
+
+/**
+ * 通过 Connect-Web 调用 `PluginService.PreviewLink` 解析链接预览卡片。
+ *
+ * @remarks
+ * 空 URL、超长 URL 或未连接状态下均返回 `ok: false` 结构化结果而不抛出异常；
+ * 若远端返回 HTTP 404/501 或 `unimplemented`，会缓存 `baseUrl` 到 `unimplementedHosts`
+ * 以避免后续悬浮预览重复发起无效请求。
+ *
+ * @internal
+ * @param endpoint - 当前 Connect 端点上下文
+ * @param unimplementedHosts - 已标记不支持 `PreviewLink` 的节点主机集合
+ * @param req - 链接预览输入参数
+ * @returns 归一化后的 {@link PreviewLinkResult}
+ */
+export async function previewLinkViaConnect(
+  endpoint: ConnectEndpointConfig,
+  unimplementedHosts: Set<string>,
+  req: PreviewLinkInput,
+): Promise<PreviewLinkResult> {
+  const trimmedUrl = (req.url ?? '').trim();
+  if (!trimmedUrl) {
+    return {
+      ok: false,
+      source: 'unspecified',
+      card: null,
+      failureReason: 'Empty preview URL',
+    };
+  }
+
+  if (trimmedUrl.length > LINK_CARD_LIMITS.urlMaxLen) {
+    return {
+      ok: false,
+      source: 'unspecified',
+      card: null,
+      failureReason: `URL exceeds max length (${LINK_CARD_LIMITS.urlMaxLen})`,
+    };
+  }
+
+  const hostKey = endpoint.baseUrl;
+  if (!hostKey) {
+    return {
+      ok: false,
+      source: 'unspecified',
+      card: null,
+      failureReason: 'Not connected to remote Connect daemon',
+    };
+  }
+
+  if (unimplementedHosts.has(hostKey)) {
+    return {
+      ok: false,
+      source: 'unspecified',
+      card: null,
+      unimplemented: true,
+      failureReason: 'UNIMPLEMENTED',
+    };
+  }
+
+  try {
+    const raw = await invokeConnectUnary<
+      { url: string; workspaceId: string; locale: string },
+      Partial<PreviewLinkResponse__Output>
+    >(endpoint, 'zephyr.core.v1.PluginService', 'PreviewLink', {
+      url: trimmedUrl,
+      workspaceId: req.workspaceId?.trim() ?? '',
+      locale: req.locale?.trim() ?? '',
+    });
+    return normalizePreviewLinkResponse(raw);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    if (/\bHTTP\s*(404|501)\b/i.test(message) || /unimplemented/i.test(message)) {
+      unimplementedHosts.add(hostKey);
+      return {
+        ok: false,
+        source: 'unspecified',
+        card: null,
+        unimplemented: true,
+        failureReason: 'UNIMPLEMENTED',
+      };
+    }
+    return {
+      ok: false,
+      source: 'unspecified',
+      card: null,
+      failureReason: message,
+    };
+  }
+}
+
+/**
+ * 通过 Connect-Web 列出节点与工作区发现的插件列表；未连接或远端未实现时优雅降级。
+ *
+ * @internal
+ * @param endpoint - 当前 Connect 端点上下文
+ * @param req - 可选工作区与禁用过滤参数
+ * @returns 归一化后的 {@link ListPluginsResult}
+ */
+export async function listPluginsViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: ListPluginsInput = {},
+): Promise<ListPluginsResult> {
+  if (!endpoint.baseUrl) {
+    return { plugins: [], pluginsEnabled: false };
+  }
+  try {
+    const raw = await invokeConnectUnary<
+      { workspaceRoot: string; includeDisabled: boolean },
+      { plugins?: unknown[]; pluginsEnabled?: boolean }
+    >(endpoint, 'zephyr.core.v1.PluginService', 'ListPlugins', {
+      workspaceRoot: req.workspaceRoot?.trim() ?? '',
+      includeDisabled: req.includeDisabled ?? true,
+    });
+    return {
+      plugins: (raw.plugins ?? []).map((p) => normalizePluginInfo(p)),
+      pluginsEnabled: Boolean(raw.pluginsEnabled),
+    };
+  } catch {
+    return { plugins: [], pluginsEnabled: false, unimplemented: true };
+  }
+}
+
+/**
+ * 通过 Connect-Web 更新指定插件的信任状态、启用开关与已授予权限集合。
+ *
+ * @internal
+ * @param endpoint - 当前 Connect 端点上下文
+ * @param req - 插件信任授权变更参数
+ * @returns 更新后的 {@link PluginInfoDto}
+ */
+export async function setPluginTrustViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: SetPluginTrustInput,
+): Promise<PluginInfoDto> {
+  const raw = await invokeConnectUnary<Record<string, unknown>, { plugin?: unknown }>(
+    endpoint,
+    'zephyr.core.v1.PluginService',
+    'SetPluginTrust',
+    {
+      pluginId: req.pluginId,
+      workspaceRoot: req.workspaceRoot?.trim() ?? '',
+      manifestHash: req.manifestHash ?? '',
+      trusted: req.trusted,
+      enabled: req.enabled,
+      grantedPermissions: req.grantedPermissions ? [...req.grantedPermissions] : [],
+    },
+  );
+  return normalizePluginInfo(raw.plugin);
+}
+
+/**
+ * 通过 Connect-Web 读取受信任插件沙盒内的静态资源并解码 Base64 字节荷载。
+ *
+ * @internal
+ * @param endpoint - 当前 Connect 端点上下文
+ * @param req - 资源路径与 ETag 缓存协商请求
+ * @returns 包含 MIME 类型、ETag 与 `Uint8Array` 字节内容的 {@link ReadPluginAssetResult}
+ */
+export async function readPluginAssetViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: ReadPluginAssetInput,
+): Promise<ReadPluginAssetResult> {
+  const raw = await invokeConnectUnary<
+    Record<string, unknown>,
+    { notModified?: boolean; contentType?: string; etag?: string; content?: string }
+  >(endpoint, 'zephyr.core.v1.PluginService', 'ReadPluginAsset', {
+    pluginId: req.pluginId,
+    workspaceRoot: req.workspaceRoot?.trim() ?? '',
+    assetPath: req.assetPath,
+    ifNoneMatch: req.ifNoneMatch ?? '',
+  });
+  const decoded =
+    typeof raw.content === 'string' && raw.content.length > 0 && typeof atob === 'function'
+      ? Uint8Array.from(atob(raw.content), (c) => c.charCodeAt(0))
+      : new Uint8Array(0);
+  return {
+    notModified: Boolean(raw.notModified),
+    contentType: raw.contentType ?? 'application/octet-stream',
+    etag: raw.etag ?? '',
+    content: decoded,
+  };
+}
+
+/**
+ * 通过 Connect-Web 拉取插件声明式 SDUI 视图文档或增量补丁。
+ *
+ * @internal
+ * @param endpoint - 当前 Connect 端点上下文
+ * @param req - 视图拉取与缓存协商请求
+ * @returns 归一化后的 {@link GetPluginViewResult}
+ */
+export async function getPluginViewViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: GetPluginViewInput,
+): Promise<GetPluginViewResult> {
+  const raw = await invokeConnectUnary<
+    Record<string, unknown>,
+    { notModified?: boolean; layoutUnchanged?: boolean; document?: unknown; patches?: unknown[] }
+  >(endpoint, 'zephyr.core.v1.PluginService', 'GetPluginView', {
+    pluginId: req.pluginId,
+    workspaceRoot: req.workspaceRoot?.trim() ?? '',
+    sessionId: req.sessionId?.trim() ?? '',
+    viewId: req.viewId ?? 'main',
+    knownLayoutHash: req.knownLayoutHash ?? '',
+    knownDataRev: String(req.knownDataRev ?? 0),
+    slot: req.slot ?? 'compact',
+    cursor: req.cursor ?? '',
+    pageSize: req.pageSize ?? 30,
+  });
+  return {
+    notModified: Boolean(raw.notModified),
+    layoutUnchanged: Boolean(raw.layoutUnchanged),
+    document: normalizePluginViewDocument(raw.document),
+    patches: (raw.patches ?? []).map((p) => normalizePluginViewPatch(p)),
+  };
+}
+
+/**
+ * 通过 Connect-Web 触发插件 SDUI 视图交互动作。
+ *
+ * @internal
+ * @param endpoint - 当前 Connect 端点上下文
+ * @param req - 插件动作调用参数
+ * @returns 归一化后的 {@link InvokePluginActionResult}
+ */
+export async function invokePluginActionViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: InvokePluginActionInput,
+): Promise<InvokePluginActionResult> {
+  const raw = await invokeConnectUnary<
+    Record<string, unknown>,
+    {
+      ok?: boolean;
+      resultJson?: string;
+      errorMessage?: string;
+      patches?: unknown[];
+      updatedDocument?: unknown;
+      composeQuote?: string;
+      openSheet?: boolean;
+      closeSheet?: boolean;
+      focusItemId?: string;
+    }
+  >(endpoint, 'zephyr.core.v1.PluginService', 'InvokePluginAction', {
+    pluginId: req.pluginId,
+    workspaceRoot: req.workspaceRoot?.trim() ?? '',
+    sessionId: req.sessionId?.trim() ?? '',
+    viewId: req.viewId ?? 'main',
+    actionId: req.actionId,
+    payloadJson: req.payloadJson ?? '{}',
+    stateJson: req.stateJson ?? '{}',
+    cursor: req.cursor ?? '',
+    pageSize: req.pageSize ?? 30,
+  });
+  return {
+    ok: Boolean(raw.ok),
+    resultJson: raw.resultJson ?? '',
+    errorMessage: raw.errorMessage ?? '',
+    patches: (raw.patches ?? []).map((p) => normalizePluginViewPatch(p)),
+    updatedDocument: normalizePluginViewDocument(raw.updatedDocument),
+    composeQuote: raw.composeQuote ?? '',
+    openSheet: Boolean(raw.openSheet),
+    closeSheet: Boolean(raw.closeSheet),
+    focusItemId: raw.focusItemId ?? '',
+  };
+}
+
+/**
+ * 通过 Connect-Web 聚合指定工作区内 `board.status@v1` 插件看板状态条目；
+ * 未连接或服务端异常时静默返回空数组以保障看板主流程可用。
+ *
+ * @internal
+ * @param endpoint - 当前 Connect 端点上下文
+ * @param workspaceRoot - 可选工作区根目录过滤条件
+ * @returns 规范化后的 {@link PluginBoardStatusItemDto} 数组
+ */
+export async function listPluginBoardStatusViaConnect(
+  endpoint: ConnectEndpointConfig,
+  workspaceRoot = '',
+): Promise<PluginBoardStatusItemDto[]> {
+  if (!endpoint.baseUrl) return [];
+  try {
+    const raw = await invokeConnectUnary<
+      { workspaceRoot: string },
+      { items?: Array<Record<string, unknown>> }
+    >(endpoint, 'zephyr.core.v1.PluginService', 'ListPluginBoardStatus', {
+      workspaceRoot: workspaceRoot.trim(),
+    });
+    return (raw.items ?? []).map((item) => ({
+      pluginId: typeof item.pluginId === 'string' ? item.pluginId : '',
+      id: typeof item.id === 'string' ? item.id : '',
+      label: typeof item.label === 'string' ? item.label : '',
+      value: typeof item.value === 'string' ? item.value : '',
+      tone: normalizePluginTone(item.tone),
+      detail: typeof item.detail === 'string' ? item.detail : '',
+      actionId: typeof item.actionId === 'string' ? item.actionId : '',
+    }));
+  } catch {
+    return [];
+  }
+}

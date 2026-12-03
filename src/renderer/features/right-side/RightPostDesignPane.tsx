@@ -6,42 +6,67 @@ import { useTerminalStore } from '@/stores/terminal.store';
 import { getRightSideModuleMeta } from '@/stores/ui.store';
 import { RightModuleIcon } from './RightModuleIcon';
 
+// ==============================
+// 导出组件 Props 接口
+// ==============================
+
+/**
+ * {@link RightPostDesignPane} 组件属性。
+ */
 export interface RightPostDesignPaneProps {
+  /** 处于「锁定紧凑（locked-compact）」后设计阶段的内置模块标识。 */
   moduleId: 'board' | 'terminal' | 'browser';
+
+  /** 可选附加容器类名。 */
   className?: string;
 }
 
+// ==============================
+// 私有静态文案配置
+// ==============================
+
+// 三个锁定紧凑模块的后设计过渡说明文案映射
 const POST_DESIGN_COPY: Record<
   'board' | 'terminal' | 'browser',
   { summary: string; details: readonly string[] }
 > = {
   board: {
-    summary: '任务与状态看板模块将在后续专项设计中独立收敛，当前按「锁定紧凑」策略运行。',
+    summary: '任务与状态看板模块将在后续专项设计中独立收敛，当前按「锁定紧凑」策略运行。', // 看板概述
     details: [
       '切入看板时自动缩回基础宽度，禁止向左弹出 Sheet 遮挡主画布',
       '支持在上下一分二模式中与上方 Git / 文件系统并行常驻',
-    ],
+    ], // 看板约束细节列表
   },
   terminal: {
-    summary: '双类后台 PTY 与 Keep-Alive 终端将在后续专项设计中接入，当前展示已有后台任务摘要。',
+    summary: '双类后台 PTY 与 Keep-Alive 终端将在后续专项设计中接入，当前展示已有后台任务摘要。', // 终端概述
     details: [
       '锁定紧凑宽度（locked-compact），不触发 Sheet 展开',
       '上下一分二模式下适合停靠于下半区持续观察命令与构建输出',
-    ],
+    ], // 终端约束细节列表
   },
   browser: {
-    summary: '内嵌本地预览与调试浏览器槽位将在后续专项设计中完善，当前按「锁定紧凑」策略占位。',
+    summary: '内嵌本地预览与调试浏览器槽位将在后续专项设计中完善，当前按「锁定紧凑」策略占位。', // 浏览器概述
     details: [
       '切入浏览器时自动缩回基础宽度，保持底层对话中廊阅读流畅',
       '预留与本地开发服务器预览及页面巡检能力的对接入口',
-    ],
+    ], // 浏览器约束细节列表
   },
 };
 
+// ==============================
+// 导出组件实现
+// ==============================
+
 /**
- * Restrained post-design placeholder pane for `locked-compact` Right Side modules
- * (`board`, `terminal`, `browser`). For `terminal`, also surfaces a live read-only
- * summary of existing `terminalStore` background tasks without breaking compact lock.
+ * `[Renderer]` 为处于后设计阶段且强制「锁定紧凑」的内置模块（`board` / `terminal` / `browser`）
+ * 提供克制的占位视图。
+ *
+ * @remarks
+ * 当 `moduleId === 'terminal'` 时，额外订阅 {@link useTerminalStore} 并以只读方式展示当前活跃的
+ * User PTY 与 Agent 后台任务列表及手动刷新入口，同时保持紧凑锁死不触发展开 Sheet。
+ *
+ * @param props - 组件属性 {@link RightPostDesignPaneProps}
+ * @returns 紧凑占位视图元素
  */
 export const RightPostDesignPane: React.FC<RightPostDesignPaneProps> = ({
   moduleId,
@@ -59,7 +84,7 @@ export const RightPostDesignPane: React.FC<RightPostDesignPaneProps> = ({
       data-slot={`right-post-design-${moduleId}`}
       className={cn('flex min-h-0 flex-1 flex-col space-y-3 overflow-y-auto p-3.5', className)}
     >
-      {/* Header banner */}
+      {/* 模块头部标识条 */}
       <div className="flex shrink-0 items-center justify-between gap-2 rounded-xl border border-border bg-muted/45 px-3 py-2 text-[12px]">
         <span className="flex min-w-0 items-center gap-1.5 font-medium text-foreground">
           <RightModuleIcon moduleId={moduleId} className="size-3.5 shrink-0 text-primary" />
@@ -76,7 +101,7 @@ export const RightPostDesignPane: React.FC<RightPostDesignPaneProps> = ({
         </div>
       </div>
 
-      {/* Live terminalStore background task summary when moduleId === 'terminal' */}
+      {/* 当模块为 terminal 时挂载 terminalStore 实时后台任务只读摘要 */}
       {moduleId === 'terminal' ? (
         <div className="space-y-2 rounded-xl border border-border bg-background/60 p-3">
           <div className="flex items-center justify-between gap-2">
@@ -146,7 +171,7 @@ export const RightPostDesignPane: React.FC<RightPostDesignPaneProps> = ({
         </div>
       ) : null}
 
-      {/* Post-design overview card */}
+      {/* 后设计阶段策略说明卡 */}
       <div className="space-y-2.5 rounded-xl border border-dashed border-border bg-background/50 p-3.5 text-[12px]">
         <p className="leading-relaxed text-foreground/90">{copy.summary}</p>
         <ul className="space-y-1.5 text-[11.5px] leading-relaxed text-muted-foreground">

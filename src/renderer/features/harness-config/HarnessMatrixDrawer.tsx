@@ -17,14 +17,30 @@ import {
 import { cn } from '@/lib/utils';
 import { useConnectionStore } from '@/stores/connection.store';
 
+// ==============================
+// 导出属性契约、矩阵视图与侧滑抽屉
+// ==============================
+
+/**
+ * {@link HarnessMatrixView} 组件的输入属性。
+ */
 export interface HarnessMatrixViewProps {
-  /** Optional explicit harness list; defaults to `useConnectionStore((s) => s.connection.harnesses)`. */
+  /**
+   * 显式传入的 Harness 列表（受控覆盖）。
+   * 未传入时默认订阅 `useConnectionStore` 中当前连接节点的 `connection.harnesses`。
+   */
   harnesses?: readonly HarnessInfo__Output[];
+  /** 附加到最外层对比视图容器的样式类名。 */
   className?: string;
 }
 
 /**
- * Multi-Harness capability matrix with multi-color brand icons and honest degradation explanations.
+ * `[Renderer]` 多 Harness 引擎能力对比矩阵视图。
+ *
+ * @remarks
+ * 展示不同引擎（Bamboo、Claude Code、Codex、Pi、ACP、Antigravity 等）在检查点、Worktree、
+ * Steer 纠偏与跨端审批等维度上的真实支持状态；针对外部引擎缺失或被降级的能力，在矩阵表格
+ * 及底部「诚实降级说明」区直观标注原因，支持一键触发 `refreshHarnesses(true)` 重新探测。
  */
 export const HarnessMatrixView: React.FC<HarnessMatrixViewProps> = ({
   harnesses: propHarnesses,
@@ -165,15 +181,24 @@ export const HarnessMatrixView: React.FC<HarnessMatrixViewProps> = ({
 };
 HarnessMatrixView.displayName = 'HarnessMatrixView';
 
+/**
+ * {@link HarnessMatrixDrawer} 组件的输入属性。
+ */
 export interface HarnessMatrixDrawerProps {
+  /** 受控抽屉打开状态。 */
   open: boolean;
+  /** 抽屉打开状态变化时触发的受控更新回调。 */
   onOpenChange: (open: boolean) => void;
+  /** 可选覆盖透传给内部 {@link HarnessMatrixView} 的 Harness 列表。 */
   harnesses?: readonly HarnessInfo__Output[];
 }
 
 /**
- * Slide-over Drawer wrapper for viewing the multi-Harness capability matrix from anywhere.
- * Uses `@/components/ui/drawer` (compositor-only transform + opacity animation).
+ * `[Renderer]` 侧滑抽屉容器封装，用于在任意工作台页面随时调出多 Harness 能力矩阵。
+ *
+ * @remarks
+ * 受控使用 `open` 与 `onOpenChange`；底层基于 `@/components/ui/drawer`（仅采用合成层
+ * `transform` + `opacity` 过渡动画）。
  */
 export const HarnessMatrixDrawer: React.FC<HarnessMatrixDrawerProps> = ({
   open,

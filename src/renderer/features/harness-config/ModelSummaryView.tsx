@@ -5,13 +5,27 @@ import { AsyncActionButton, EmptyState, KeyValueTable, type KeyValueRow } from '
 import { cn } from '@/lib/utils';
 import { getZephyrClient } from '@/platform/runtime';
 
+// ==============================
+// 导出属性契约与脱敏模型摘要视图
+// ==============================
+
+/**
+ * {@link ModelSummaryView} 组件的输入属性。
+ */
 export interface ModelSummaryViewProps {
+  /** 附加到最外层摘要视图容器的样式类名。 */
   className?: string;
 }
 
 /**
- * Read-only redacted model & provider configuration summary (`ConfigService.GetConfigSummary`).
- * Strictly prohibits any plaintext API key input fields or secret display per design/0002 & 0005.
+ * `[Renderer]` 只读脱敏的模型与 Provider 配置摘要视图（对接 `ConfigService.GetConfigSummary`）。
+ *
+ * @remarks
+ * ## 安全红线契约
+ *
+ * 本视图严格禁止在桌面端或纯静态 Web 端提供任何明文 API Key 输入框、明文展示或本地持久化存储；
+ * 所有凭据均由宿主机侧 `zephyr config` 与远端 Daemon 本地保管，前端仅呈现脱敏后的 `authConfigured`
+ * 布尔状态与 `authType` 类别提示。挂载后自动发起摘要拉取，拉取异常时在顶部呈现错误横幅而不崩溃。
  */
 export const ModelSummaryView: React.FC<ModelSummaryViewProps> = ({ className }) => {
   const [summary, setSummary] = React.useState<GetConfigSummaryResponse__Output | null>(null);

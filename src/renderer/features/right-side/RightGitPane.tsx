@@ -13,54 +13,50 @@ import { cn } from '@/lib/utils';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore, type RightPaneState } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
+import {
+  GIT_STATUS_BADGE_MAP,
+  buildSessionEditMap,
+  getFileBasename,
+  mergeGitChangeFiles,
+  type EnrichedGitFile,
+  type GitStageFilter,
+} from './rightPaneUtils';
 
+// ==============================
+// 导出组件 Props 接口
+// ==============================
+
+/**
+ * {@link RightGitPane} 组件属性。
+ */
 export interface RightGitPaneProps {
+  /** 所属右侧面板索引（`0` 为主面板，`1` 为分栏副面板）。 */
   paneIdx: 0 | 1;
+
+  /** 当前面板运行时状态快照，提供 `sheetOpen` 与选中项路径。 */
   pane: RightPaneState;
+
+  /** 可选附加根容器类名。 */
   className?: string;
 }
 
-interface EnrichedGitFile {
-  readonly path: string;
-  readonly status: string;
-  readonly staged: boolean;
-  readonly oldPath?: string;
-  readonly added?: number;
-  readonly removed?: number;
-  readonly diffPatch?: string;
-}
-
-type StageFilter = 'all' | 'staged' | 'unstaged';
-
-const STATUS_BADGE_MAP: Record<string, { label: string; toneClass: string }> = {
-  M: { label: '已修改', toneClass: 'text-amber' },
-  A: { label: '新增', toneClass: 'text-primary' },
-  D: { label: '删除', toneClass: 'text-destructive' },
-  R: { label: '重命名', toneClass: 'text-muted-foreground' },
-  '??': { label: '未跟踪', toneClass: 'text-muted-foreground' },
-};
-
-function looksLikeUnifiedDiff(text: string): boolean {
-  if (!text) return false;
-  return (
-    text.includes('@@ ') ||
-    text.includes('\n+++ ') ||
-    text.includes('\n--- ') ||
-    text.startsWith('diff --git ')
-  );
-}
-
-function getFileBasename(filePath: string): string {
-  const normalized = filePath.replace(/\\/g, '/');
-  const idx = normalized.lastIndexOf('/');
-  return idx >= 0 ? normalized.slice(idx + 1) : normalized;
-}
+// ==============================
+// 导出组件实现
+// ==============================
 
 /**
- * Transitional `git` module slot inside Right Side:
- * - Right-anchored change list (`w-full` in base state; fixed `w-[280px] shrink-0 border-l` when Sheet is open)
- * - Left-expanding Diff detail Sheet mounted exclusively while `pane.sheetOpen` is true
- * - Correlates `useWorkspaceStore.gitStatus` with `useSessionStore` edit tool call patches
+ * `[Renderer]` 右侧面板内置「Git 变更与 Diff 审阅」模块槽位。
+ *
+ * @remarks
+ * 交互布局与状态来源：
+ * - **双区协作结构**：右侧锚定仓库状态条、可选暂存筛选与变更文件列表（基础态占满宽度，展开 Sheet 后固定为 `w-[280px] shrink-0`）；
+ *   左侧仅在 `pane.sheetOpen === true` 时挂载 `DiffViewer` 详情 Sheet；
+ * - **会话变更对齐**：通过 {@link mergeGitChangeFiles} 将 `useWorkspaceStore.gitStatus.changes` 与
+ *   `useSessionStore` 时间线中的编辑工具补丁及行数统计对齐关联，并支持一键将当前 Diff 引用注入对话输入舱；
+ * - **数据懒加载与防重复**：切换 `targetRoot` 时自动触发 `loadWorkspaceGit(targetRoot)` 并使用 `lastLoadedRef` 避免重复拉取。
+ *
+ * @param props - 组件属性 {@link RightGitPaneProps}
+ * @returns Git 模块视图元素
  */
 export const RightGitPane: React.FC<RightGitPaneProps> = ({ paneIdx, pane, className }) => {
   const workspaceRoot = useWorkspaceStore((s) => s.workspaceRoot);
@@ -78,7 +74,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({ paneIdx, pane, class
   const session = useSessionStore((s) => s.view.session);
   const timelineItems = useSessionStore((s) => s.view.items);
 
-  const [stageFilter, setStageFilter] = React.useState<StageFilter>('all');
+  const [stageFilter, setStageFilter] = React.useState<GitStageFilter>('all');
   const targetRoot = session?.effectiveCwd || session?.workspaceRoot || workspaceRoot;
 
   const lastLoadedRef = React.useRef<string>('');
@@ -88,64 +84,15 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({ paneIdx, pane, class
     void loadWorkspaceGit(targetRoot);
   }, [targetRoot, loadWorkspaceGit]);
 
-  const sessionEditMap = React.useMemo(() => {
-    const map = new Map<string, { added: number; removed: number; patch?: string }>();
-    for (const item of timelineItems) {
-      if (item.kind !== 'tool_call') continue;
-      const filePath = item.activity.filePath;
-      if (!filePath) continue;
-      const stats = item.diffStats ?? item.activity.diffStats;
-      const prev = map.get(filePath);
-      const nextPatch = looksLikeUnifiedDiff(item.output) ? item.output : prev?.patch;
-      map.set(filePath, {
-        added: (prev?.added ?? 0) + (stats?.added ?? 0),
-        removed: (prev?.removed ?? 0) + (stats?.removed ?? 0),
-        patch: nextPatch,
-      });
-    }
-    return map;
-  }, [timelineItems]);
+  const sessionEditMap = React.useMemo(
+    () => buildSessionEditMap(timelineItems),
+    [timelineItems],
+  );
 
-  const allFiles = React.useMemo<EnrichedGitFile[]>(() => {
-    const list: EnrichedGitFile[] = [];
-    const seen = new Set<string>();
-
-    for (const change of gitStatus?.changes ?? []) {
-      const matchedEdit =
-        sessionEditMap.get(change.path) ??
-        Array.from(sessionEditMap.entries()).find(
-          ([k]) => k.endsWith(`/${change.path}`) || change.path.endsWith(`/${k}`),
-        )?.[1];
-      seen.add(change.path);
-      list.push({
-        path: change.path,
-        status: change.status || 'M',
-        staged: change.staged,
-        oldPath: change.oldPath || undefined,
-        added: matchedEdit?.added,
-        removed: matchedEdit?.removed,
-        diffPatch: matchedEdit?.patch,
-      });
-    }
-
-    for (const [editPath, info] of sessionEditMap.entries()) {
-      const alreadyPresent = Array.from(seen).some(
-        (p) => p === editPath || p.endsWith(`/${editPath}`) || editPath.endsWith(`/${p}`),
-      );
-      if (!alreadyPresent) {
-        list.push({
-          path: editPath,
-          status: 'M',
-          staged: false,
-          added: info.added,
-          removed: info.removed,
-          diffPatch: info.patch,
-        });
-      }
-    }
-
-    return list;
-  }, [gitStatus?.changes, sessionEditMap]);
+  const allFiles = React.useMemo<EnrichedGitFile[]>(
+    () => mergeGitChangeFiles(gitStatus?.changes ?? [], sessionEditMap),
+    [gitStatus?.changes, sessionEditMap],
+  );
 
   const hasStaged = React.useMemo(() => allFiles.some((f) => f.staged), [allFiles]);
 
@@ -201,7 +148,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({ paneIdx, pane, class
       data-slot="right-git-pane"
       className={cn('flex min-h-0 flex-1 overflow-hidden', className)}
     >
-      {/* Left expanding Diff detail Sheet (mounted strictly when sheetOpen === true) */}
+      {/* 左侧 Diff 详情 Sheet，严格仅在 sheetOpen === true 时挂载 */}
       {pane.sheetOpen ? (
         <div
           data-slot="right-git-sheet"
@@ -258,7 +205,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({ paneIdx, pane, class
                       {activeFile.path}
                     </span>
                     <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
-                      {STATUS_BADGE_MAP[activeFile.status]?.label ?? activeFile.status}
+                      {GIT_STATUS_BADGE_MAP[activeFile.status]?.label ?? activeFile.status}
                     </span>
                   </div>
                   <p className="text-[12.5px] leading-relaxed text-muted-foreground">
@@ -286,7 +233,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({ paneIdx, pane, class
         </div>
       ) : null}
 
-      {/* Right-anchored Git changes list */}
+      {/* 右侧锚定 Git 变更文件列表 */}
       <div
         data-slot="right-git-list"
         className={cn(
@@ -294,7 +241,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({ paneIdx, pane, class
           pane.sheetOpen ? 'w-[280px] shrink-0 border-l border-border' : 'w-full flex-1',
         )}
       >
-        {/* Repo summary bar */}
+        {/* 仓库分支、HEAD 提交摘要与刷新控制栏 */}
         <div className="flex shrink-0 items-center justify-between gap-2 rounded-xl border border-border bg-muted/45 px-2.5 py-1.5 text-[12px]">
           <div className="flex min-w-0 items-center gap-1.5 font-mono font-medium text-foreground">
             <GitBranch className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
@@ -340,7 +287,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({ paneIdx, pane, class
           </div>
         </div>
 
-        {/* Optional staged filter pills when staged changes exist */}
+        {/* 存在已暂存改动时展示「全部 / 已暂存 / 未暂存」切换条 */}
         {hasStaged ? (
           <div className="flex shrink-0 items-center gap-1 rounded-lg bg-muted/50 p-0.5 text-[11.5px]">
             {(
@@ -397,7 +344,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({ paneIdx, pane, class
           >
             {visibleFiles.map((file) => {
               const selected = pane.sheetOpen && activeFile?.path === file.path;
-              const statusMeta = STATUS_BADGE_MAP[file.status] ?? {
+              const statusMeta = GIT_STATUS_BADGE_MAP[file.status] ?? {
                 label: file.status,
                 toneClass: 'text-muted-foreground',
               };

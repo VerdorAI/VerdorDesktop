@@ -1,0 +1,287 @@
+/**
+ * `[Renderer]` 会话时间线归约器基础时间/序号工具与回合状态辅助模块。
+ *
+ * @remarks
+ * 对外公开 {@link parseTimestamp}、{@link compareSeq} 与 {@link flattenTurns} 三个纯函数，
+ * 并为同域 `reducer-turns` 与 `reducer` 提供 `@internal` 状态归并辅助方法，
+ * 严格保持 `committedTurns` 引用稳定性以配合上层 `React.memo` 渲染优化。
+ */
+
+import type {
+  RepoContext,
+  SessionUsageSummary,
+  SessionViewState,
+  TimelineItem,
+  TimelineTurn,
+  TimelineTurnStatus,
+  ToolCallTimelineItem,
+} from './types';
+
+// ==============================
+// 公开时间解析、BigInt 序号比较与回合扁平化
+// ==============================
+
+/**
+ * 解析服务端字符串或数字格式的 Unix 毫秒时间戳。
+ *
+ * @param raw - 服务端 Proto 字段中的时间戳（字符串、数字或 `undefined`）
+ * @returns 有效的正整数毫秒时间戳；无效或 `<= 0` 时回退为当前时间 `Date.now()`
+ */
+export function parseTimestamp(raw: string | number | undefined): number {
+  const num = typeof raw === 'number' ? raw : Number.parseInt(raw || '0', 10);
+  return Number.isFinite(num) && num > 0 ? num : Date.now();
+}
+
+/**
+ * 使用 `BigInt` 精确比较两条会话事件序号字符串的先后顺序。
+ *
+ * @remarks
+ * 避免 64 位 Proto `uint64` 序号转为 JS `Number` 后出现精度丢失，或直接字符串字典序比较时
+ * `'10' < '2'` 的排序错误；非法数字字符串按 `0n` 兜底处理。
+ *
+ * @param a - 左侧序号字符串
+ * @param b - 右侧序号字符串
+ * @returns 当 `a < b` 返回 `-1`，`a > b` 返回 `1`，相等返回 `0`
+ *
+ * @example
+ * ```ts
+ * compareSeq('2', '10'); // -1
+ * compareSeq('10', '10'); // 0
+ * ```
+ */
+export function compareSeq(a: string, b: string): number {
+  let ba = 0n;
+  let bb = 0n;
+  try {
+    ba = BigInt(a || '0');
+  } catch {
+    ba = 0n;
+  }
+  try {
+    bb = BigInt(b || '0');
+  } catch {
+    bb = 0n;
+  }
+  if (ba < bb) return -1;
+  if (ba > bb) return 1;
+  return 0;
+}
+
+/**
+ * 将历史已冻结回合列表与当前活跃回合扁平化为一维 {@link TimelineItem} 数组。
+ *
+ * @param committedTurns - 已落盘的不可变历史回合列表
+ * @param activeTurn - 当前正在流式接收增量帧的活跃回合；无活跃回合时为 `null`
+ * @returns 按时间顺序拼接的一维时间线条目数组，供虚拟列表与向后兼容选择器消费
+ */
+export function flattenTurns(
+  committedTurns: readonly TimelineTurn[],
+  activeTurn: TimelineTurn | null,
+): TimelineItem[] {
+  const result: TimelineItem[] = [];
+  for (const turn of committedTurns) {
+    for (const item of turn.items) {
+      result.push(item);
+    }
+  }
+  if (activeTurn) {
+    for (const item of activeTurn.items) {
+      result.push(item);
+    }
+  }
+  return result;
+}
+
+// ==============================
+// 内部回合管理与上下文派生辅助（@internal）
+// ==============================
+
+/**
+ * 将 Proto 协议的回合状态字符串映射为渲染层 {@link TimelineTurnStatus}。
+ *
+ * @internal
+ * @param status - 服务端原始 `TurnStatus` 枚举字符串
+ * @returns 归一化后的回合状态（未知或已完成态统一归为 `'completed'`）
+ */
+export function mapProtoTurnStatus(status: string | undefined): TimelineTurnStatus {
+  switch (status) {
+    case 'TURN_STATUS_RUNNING':
+      return 'running';
+    case 'TURN_STATUS_ABORTED':
+      return 'aborted';
+    case 'TURN_STATUS_FAILED':
+      return 'failed';
+    default:
+      return 'completed';
+  }
+}
+
+/**
+ * 根据工具调用提取到的 Git 事件增量更新当前活跃仓库与分支上下文。
+ *
+ * @internal
+ * @param prev - 更新前的仓库上下文
+ * @param toolItem - 刚生成或更新的工具调用条目
+ * @returns 更新后的 {@link RepoContext}；未涉及仓库变化时原样返回 `prev`
+ */
+export function deriveNextRepoContext(
+  prev: RepoContext | null,
+  toolItem: ToolCallTimelineItem,
+): RepoContext | null {
+  const git = toolItem.gitEvent;
+  if (!git) return prev;
+  if (git.kind === 'git_switch_repo') {
+    return {
+      repo: git.switchRepo.toRepo,
+      ...(git.switchRepo.toBranch ? { branch: git.switchRepo.toBranch } : {}),
+      ...(git.switchRepo.worktreePath ? { worktreePath: git.switchRepo.worktreePath } : {}),
+    };
+  }
+  if (git.kind === 'git_commit' && (git.commit.repo || git.commit.branch)) {
+    return {
+      repo: git.commit.repo || prev?.repo || '',
+      branch: git.commit.branch || prev?.branch,
+      worktreePath: prev?.worktreePath,
+    };
+  }
+  return prev;
+}
+
+/**
+ * 将服务端 Proto 用量载荷转换为渲染层数字结构 {@link SessionUsageSummary}。
+ *
+ * @internal
+ * @param raw - 服务端返回的 Token 与费用计数原始载荷
+ * @returns 规范化后的用量摘要；输入为空时返回 `null`
+ */
+export function buildUsage(
+  raw:
+    | {
+        inputTokens?: string;
+        outputTokens?: string;
+        cacheReadTokens?: string;
+        cacheWriteTokens?: string;
+        costUsd?: number;
+      }
+    | null
+    | undefined,
+): SessionUsageSummary | null {
+  if (!raw) return null;
+  return {
+    inputTokens: Number.parseInt(raw.inputTokens || '0', 10) || 0,
+    outputTokens: Number.parseInt(raw.outputTokens || '0', 10) || 0,
+    cacheReadTokens: Number.parseInt(raw.cacheReadTokens || '0', 10) || 0,
+    cacheWriteTokens: Number.parseInt(raw.cacheWriteTokens || '0', 10) || 0,
+    costUsd: raw.costUsd || 0,
+  };
+}
+
+/**
+ * 确保当前视图存在对应 `turnId` 的活跃回合，同时保证历史 `committedTurns` 引用稳定性。
+ *
+ * @remarks
+ * 当 `prev.activeTurn` 已匹配目标 `turnId` 时，直接按原引用（`===`）返回 `prev.committedTurns`，
+ * 不做任何数组拷贝；若存在旧的遗留 `activeTurn`，则将其冻结追加至 `committedTurns` 后再新建活跃回合。
+ *
+ * @internal
+ * @param prev - 更新前的会话视图状态
+ * @param turnId - 目标回合 ID
+ * @param ts - 当前事件毫秒时间戳
+ * @returns 冻结后的历史回合数组与可用的目标活跃回合
+ */
+export function ensureActiveTurn(
+  prev: SessionViewState,
+  turnId: string,
+  ts: number,
+): { committedTurns: readonly TimelineTurn[]; activeTurn: TimelineTurn } {
+  const resolvedTurnId = turnId || prev.activeTurn?.turnId || `turn-${ts}`;
+  if (prev.activeTurn && prev.activeTurn.turnId === resolvedTurnId) {
+    return {
+      committedTurns: prev.committedTurns,
+      activeTurn: prev.activeTurn,
+    };
+  }
+
+  // 若先前活跃回合属于更早的 turnId，先将其冻结落盘为已提交历史回合
+  const nextCommitted = prev.activeTurn
+    ? [
+        ...prev.committedTurns,
+        {
+          ...prev.activeTurn,
+          status:
+            prev.activeTurn.status === 'running'
+              ? ('completed' as const)
+              : prev.activeTurn.status,
+          settledUnixMs: prev.activeTurn.settledUnixMs ?? ts,
+        },
+      ]
+    : prev.committedTurns;
+
+  return {
+    committedTurns: nextCommitted,
+    activeTurn: {
+      turnId: resolvedTurnId,
+      status: 'running',
+      items: [],
+      startedUnixMs: ts,
+    },
+  };
+}
+
+/**
+ * 基于更新后的 `committedTurns` 与 `activeTurn` 构造新的不可变 {@link SessionViewState}。
+ *
+ * @internal
+ * @param prev - 前一会话视图状态
+ * @param committedTurns - 历史已冻结回合列表
+ * @param activeTurn - 更新后的活跃回合或 `null`
+ * @param extra - 需要同步合并的附加顶层状态字段
+ * @returns 同步刷新 `items` 扁平视图后的新 {@link SessionViewState}
+ */
+export function withUpdatedActiveTurn(
+  prev: SessionViewState,
+  committedTurns: readonly TimelineTurn[],
+  activeTurn: TimelineTurn | null,
+  extra: Partial<SessionViewState>,
+): SessionViewState {
+  return {
+    ...prev,
+    ...extra,
+    committedTurns,
+    activeTurn,
+    items: flattenTurns(committedTurns, activeTurn),
+  };
+}
+
+/**
+ * 检查指定 `approvalId` 是否已经在任意活跃或历史回合中落盘过审批收敛横幅。
+ *
+ * @remarks
+ * 用于保障 First-Decision-Wins 幂等收敛语义：后续迟到的重复审批请求或审批结果帧
+ * 不会再次生成挂起卡片或重复横幅。
+ *
+ * @internal
+ * @param state - 当前会话视图状态
+ * @param approvalId - 目标审批请求 ID
+ * @returns 已存在审批结果横幅时返回 `true`
+ */
+export function hasResolvedApproval(state: SessionViewState, approvalId: string): boolean {
+  if (
+    state.activeTurn?.items.some(
+      (item) => item.kind === 'approval_resolved' && item.approvalId === approvalId,
+    )
+  ) {
+    return true;
+  }
+  for (let i = state.committedTurns.length - 1; i >= 0; i--) {
+    const turn = state.committedTurns[i];
+    if (
+      turn.items.some(
+        (item) => item.kind === 'approval_resolved' && item.approvalId === approvalId,
+      )
+    ) {
+      return true;
+    }
+  }
+  return false;
+}

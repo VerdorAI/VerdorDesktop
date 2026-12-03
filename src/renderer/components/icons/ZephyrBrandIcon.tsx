@@ -1,11 +1,31 @@
 import * as React from 'react';
 import { IconBase, type IconBaseProps } from './IconBase';
 
+// ==============================
+// 导出 Props 类型与品牌徽标组件
+// ==============================
+
+/**
+ * `[Renderer]` 幽篁（Zephyr）品牌徽标图标属性。
+ *
+ * @remarks
+ * 基于 {@link IconBaseProps} 并固定内置 `viewBox` 与竹叶矢量内容。
+ */
 export type ZephyrBrandIconProps = Omit<IconBaseProps, 'children' | 'viewBox'>;
 
 /**
- * 幽篁 (Zephyr) gradient bamboo-leaf brand emblem.
- * Uses React `useId()` to prevent `<linearGradient>` ID collisions across multiple instances.
+ * `[Renderer]` 幽篁（Zephyr）渐变竹叶品牌徽标图标。
+ *
+ * @remarks
+ * 基于 {@link IconBase} 封装，内部使用 `React.useId()` 为 `<linearGradient>` 生成
+ * 唯一标识，避免同屏渲染多个品牌徽标时发生 SVG ID 冲突；支持 `ref` 透传至 `<svg>`。
+ *
+ * @defaultValue `size = 20`
+ *
+ * @example
+ * ```tsx
+ * <ZephyrBrandIcon size={24} label="幽篁桌面端" />
+ * ```
  */
 export const ZephyrBrandIcon = React.forwardRef<SVGSVGElement, ZephyrBrandIconProps>(
   ({ size = 20, ...props }, ref) => {

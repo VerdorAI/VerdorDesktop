@@ -11,48 +11,34 @@ import { DiagnosticsView } from './DiagnosticsView';
 import { HarnessMatrixView } from './HarnessMatrixDrawer';
 import { ModelSummaryView } from './ModelSummaryView';
 
+// ==============================
+// 导出标签类型、属性与设置页面
+// ==============================
+
+/** 系统详情区域支持的子页签标识。 */
 export type SettingsTabKey = 'harnesses' | 'models' | 'diagnostics';
 
+/**
+ * {@link SettingsPage} 组件的输入属性。
+ */
 export interface SettingsPageProps {
-  /** Optional initial detail tab section override. */
+  /** 初始默认选中的系统详情页签；当路由查询参数存在 `section` 时以路由参数为准。 */
   initialSection?: SettingsTabKey;
+  /** 附加到最外层设置页滚动容器的样式类名。 */
   className?: string;
 }
 
-function SegmentedOption({
-  active,
-  disabled = false,
-  title,
-  onClick,
-  children,
-}: {
-  active: boolean;
-  disabled?: boolean;
-  title?: string;
-  onClick: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      disabled={disabled}
-      title={title}
-      onClick={onClick}
-      className={cn(
-        'rounded-md px-2.5 py-1 text-[12.5px] tx-fast cursor-pointer disabled:pointer-events-none disabled:opacity-45',
-        active
-          ? 'bg-card font-medium text-foreground shadow-xs'
-          : 'text-muted-foreground hover:text-foreground',
-      )}
-    >
-      {children}
-    </button>
-  );
-}
-
 /**
- * `/nodes/$nodeId/settings` centralized Preferences & System Settings page.
- * Strictly aligned with `0006-desktop-workbench-v1.html` L799-839 and `design/0005 + 0006`.
+ * `[Renderer]` `/nodes/$nodeId/settings` 偏好与系统设置集中页面。
+ *
+ * @remarks
+ * 集中收敛以下运行态配置，保持主对话画布安静无打扰：
+ * - **外观与性能偏好**：界面主题（`useUiStore.setTheme`）、动效性能档位（`useUiStore.setMotionMode`）、
+ *   原型检验用的运行态模拟开关（`useUiStore.setSimulatedRuntime`）与幽篁灵位置（`usePetStore.setPlacement`）；
+ *   其中「独立浮窗」按钮受 `getPlatformCapabilities` 的 `canFloatPetWindow` 门控，纯静态 Web 下自动禁用；
+ * - **系统详情页签**：聚合 {@link HarnessMatrixView}、{@link ModelSummaryView} 与 {@link DiagnosticsView}；
+ * - 路由状态同步优先级：优先读取 URL `search.section`，缺失时回退至 `initialSection ?? 'harnesses'`。
+ *   必须在 TanStack Router 上下文内渲染以提供 `useNavigate` 与 `useLocation`。
  */
 export const SettingsPage: React.FC<SettingsPageProps> = ({ initialSection, className }) => {
   const navigate = useNavigate();
@@ -133,7 +119,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialSection, clas
       )}
     >
       <div className="mx-auto w-full max-w-[740px] space-y-7 px-6 py-8 sm:px-8">
-        {/* Page Heading */}
+        {/* 页面标题区域 */}
         <div>
           <h1 className="text-[20px] font-medium tracking-[-0.015em] text-foreground">
             偏好与系统设置
@@ -143,9 +129,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialSection, clas
           </p>
         </div>
 
-        {/* Appearance & Performance Card */}
+        {/* 外观、性能与静伴偏好卡片 */}
         <section aria-label="外观与性能偏好" className="divide-y divide-border rounded-xl border border-border bg-card">
-          {/* 1. Theme */}
+          {/* 1. 界面主题 */}
           <div className="flex flex-wrap items-center justify-between gap-3 p-4">
             <div className="min-w-0 flex-1">
               <div className="text-[14px] font-medium text-foreground">界面主题</div>
@@ -166,7 +152,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialSection, clas
             </div>
           </div>
 
-          {/* 2. Motion performance tier */}
+          {/* 2. 动效性能档位 */}
           <div className="flex flex-wrap items-center justify-between gap-3 p-4">
             <div className="min-w-0 flex-1">
               <div className="text-[14px] font-medium text-foreground">动效性能档位</div>
@@ -187,7 +173,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialSection, clas
             </div>
           </div>
 
-          {/* 3. Runtime simulation preview */}
+          {/* 3. 运行态模拟切换 */}
           <div className="flex flex-wrap items-center justify-between gap-3 p-4">
             <div className="min-w-0 flex-1">
               <div className="text-[14px] font-medium text-foreground">
@@ -222,7 +208,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialSection, clas
             </div>
           </div>
 
-          {/* 4. Pet placement */}
+          {/* 4. 幽篁灵静伴位置 */}
           <div className="flex flex-wrap items-center justify-between gap-3 p-4">
             <div className="min-w-0 flex-1">
               <div className="text-[14px] font-medium text-foreground">幽篁灵静伴位置</div>
@@ -258,7 +244,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialSection, clas
           </div>
         </section>
 
-        {/* System Details Tabs: Harnesses / Models / Diagnostics */}
+        {/* 系统详情标签页：Harness 能力矩阵 / 脱敏模型摘要 / 节点与诊断 */}
         <section aria-label="引擎与节点配置">
           <Tabs
             value={activeTab}
@@ -287,3 +273,42 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialSection, clas
   );
 };
 SettingsPage.displayName = 'SettingsPage';
+
+// ==============================
+// 私有分段按钮子组件
+// ==============================
+
+// 设置项卡片内的紧凑分段切换按钮属性。
+interface SegmentedOptionProps {
+  active: boolean; // 是否为当前选中的激活项
+  disabled?: boolean; // 是否在当前运行态下被禁用
+  title?: string; // 可选悬停提示文本（常用于说明禁用或功能细节）
+  onClick: () => void; // 点击选中触发的回调
+  children: React.ReactNode; // 按钮展示标签内容
+}
+
+// 统一的分段选项按钮封装，保持浅色/暗色主题下的对比与禁用状态。
+function SegmentedOption({
+  active,
+  disabled = false,
+  title,
+  onClick,
+  children,
+}: SegmentedOptionProps) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      title={title}
+      onClick={onClick}
+      className={cn(
+        'rounded-md px-2.5 py-1 text-[12.5px] tx-fast cursor-pointer disabled:pointer-events-none disabled:opacity-45',
+        active
+          ? 'bg-card font-medium text-foreground shadow-xs'
+          : 'text-muted-foreground hover:text-foreground',
+      )}
+    >
+      {children}
+    </button>
+  );
+}

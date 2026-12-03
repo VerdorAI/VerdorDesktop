@@ -4,20 +4,45 @@ import type { ApprovalResolvedBannerItem } from '@/entities/timeline/index';
 import { useConnectionStore } from '@/stores/connection.store';
 import { cn } from '@/lib/utils';
 
+// ==============================
+// 导出属性契约与裁决判定辅助
+// ==============================
+
+/**
+ * {@link ApprovalResolvedBanner} 组件的输入属性。
+ */
 export interface ApprovalResolvedBannerProps {
+  /** 已完成仲裁的审批结果时间轴数据条目。 */
   item: ApprovalResolvedBannerItem;
-  /** Optional command / tool summary shown alongside the verdict. */
+  /** 可选的关联命令或工具目标摘要文本，展示于裁决动词右侧。 */
   targetLabel?: string;
   /**
-   * 'timeline' renders as an inline ActivityTimeline row with the left 1px hairline;
-   * 'banner' renders as a standalone restrained single-line convergence strip.
+   * 视觉定位变体：
+   * - `'timeline'`：作为 `ActivityTimeline` 内联节点渲染，携带左侧 1px 引导竖线；
+   * - `'banner'`：作为独立的单行轻量状态条渲染（带有 `role="status"`）。
+   *
+   * @defaultValue 'timeline'
    */
   variant?: 'timeline' | 'banner';
-  /** Whether to draw the vertical 1px connector below the icon (timeline variant only). */
+  /**
+   * 是否在左侧图标下方继续绘制垂直 1px 连接线（仅 `variant="timeline"` 生效）。
+   *
+   * @defaultValue false
+   */
   showConnector?: boolean;
+  /** 附加到最外层节点的样式类名。 */
   className?: string;
 }
 
+/**
+ * 判断审批裁决类型是否属于“允许”分支（含单次允许与始终允许）。
+ *
+ * @remarks
+ * 兼容 gRPC Proto 枚举字符串形式与底层数字枚举值（`1` / `2`）。
+ *
+ * @param decision - 审批裁决枚举字符串、数字代码或 `undefined`
+ * @returns 允许执行时返回 `true`，拒绝或未定义时返回 `false`
+ */
 export function isApprovalAllowed(decision: string | number | undefined): boolean {
   return (
     decision === 'APPROVAL_DECISION_KIND_ALLOW' ||
@@ -27,10 +52,23 @@ export function isApprovalAllowed(decision: string | number | undefined): boolea
   );
 }
 
+/**
+ * 判断审批裁决是否为“本会话始终允许”。
+ *
+ * @param decision - 审批裁决枚举字符串、数字代码或 `undefined`
+ * @returns 属于始终允许枚举（字符串 `'APPROVAL_DECISION_KIND_ALLOW_ALWAYS'` 或数字 `2`）时返回 `true`
+ */
 export function isApprovalAlwaysAllowed(decision: string | number | undefined): boolean {
   return decision === 'APPROVAL_DECISION_KIND_ALLOW_ALWAYS' || decision === 2;
 }
 
+/**
+ * 将仲裁客户端标识规范化为面向界面的友好端名，并区分本端与远端客户端。
+ *
+ * @param clientId - 实际提交审批裁决的客户端 ID（空字符串视为本端默认回退）
+ * @param localClientId - 当前登录桌面端实例持有的客户端 ID，用于精准比对是否为本端
+ * @returns 包含可读标签文本与 `isLocal` 标识的对象
+ */
 export function formatClientLabel(clientId: string, localClientId?: string): {
   label: string;
   isLocal: boolean;
@@ -55,6 +93,14 @@ export function formatClientLabel(clientId: string, localClientId?: string): {
   return { label: trimmed, isLocal: false };
 }
 
+/**
+ * 结合审批裁决与仲裁客户端身份，生成用于收敛行展示的中文状态动词与远端标签。
+ *
+ * @param decision - 审批裁决类型（字符串或数字枚举）
+ * @param resolvedByClientId - 触发仲裁的客户端标识
+ * @param localClientId - 当前本端连接的客户端标识，用于识别是否为远端抢先仲裁
+ * @returns 包含裁决文本 `verb`、是否允许 `allowed`、是否远端仲裁 `isRemote` 及远端端 ID `clientTag`
+ */
 export function buildApprovalVerdictLabel(
   decision: string | number | undefined,
   resolvedByClientId: string,
@@ -86,9 +132,17 @@ export function buildApprovalVerdictLabel(
   };
 }
 
+// ==============================
+// 导出已裁决收敛视图组件
+// ==============================
+
 /**
- * Restrained single-line converged node for First-Decision-Wins approval outcomes
- * (both local verdicts and remote arbitrations from CLI / Mobile / Web).
+ * `[Renderer]` 展示跨端 First-Decision-Wins 审批已裁决结果的单行收敛节点。
+ *
+ * @remarks
+ * 从 `useConnectionStore` 读取当前客户端 `clientId` 以区分本端裁决与 CLI / 移动端 / Web 端的
+ * 远端仲裁。`'timeline'` 变体使用 `role="listitem"` 融入时间轴序列，`'banner'` 变体则使用
+ * `role="status"` 作为独立横幅展示。
  */
 export const ApprovalResolvedBanner = React.memo(function ApprovalResolvedBanner({
   item,

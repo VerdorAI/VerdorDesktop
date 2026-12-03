@@ -5,17 +5,27 @@ import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { useConnectionStore } from '@/stores/connection.store';
 
+// ==============================
+// 导出属性契约与 Hub 中继卡片组件
+// ==============================
+
+/**
+ * {@link HubAccountCard} 组件的输入属性。
+ */
 export interface HubAccountCardProps {
+  /** 通过 ZephyrHub 端到端加密隧道建立连接并握手成功后的回调，参数为活跃节点 ID。 */
   onConnected?: (nodeId: string) => void;
+  /** 附加到最外层卡片容器的样式类名。 */
   className?: string;
 }
 
-const INPUT_CLASS =
-  'flex h-9 w-full rounded-lg border border-input bg-background px-3 font-mono text-[12.5px] text-foreground placeholder:text-muted-foreground/70 focus-visible:outline-none';
-
 /**
- * ZephyrHub 零知识中继（Noise NK + yamux E2EE）接入位卡片。
- * Available in both Electron Desktop and pure static Web runtimes.
+ * `[Renderer]` ZephyrHub 零知识中继（Noise NK + yamux E2EE）节点接入卡片。
+ *
+ * @remarks
+ * 本接入方式在 Electron 桌面端与纯静态 Web 运行态下均可用。中继服务端仅承担节点目录与
+ * WSS 盲转发角色，端到端加密载荷仅由本地客户端与远端 Daemon 解密；可选填写短期中继票据
+ * 与节点静态公钥以完成对端身份钉扎。
  */
 export const HubAccountCard: React.FC<HubAccountCardProps> = ({ onConnected, className }) => {
   const connection = useConnectionStore((s) => s.connection);
@@ -182,3 +192,10 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({ onConnected, cla
   );
 };
 HubAccountCard.displayName = 'HubAccountCard';
+
+// ==============================
+// 私有输入框样式常量
+// ==============================
+
+const INPUT_CLASS =
+  'flex h-9 w-full rounded-lg border border-input bg-background px-3 font-mono text-[12.5px] text-foreground placeholder:text-muted-foreground/70 focus-visible:outline-none'; // Hub 表单字段共用的等宽单行输入框样式

@@ -6,14 +6,35 @@ import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { PET_MOOD_ORDER, usePetMood } from './usePetMood';
 
+// ==============================
+// 导出浮窗路由属性接口
+// ==============================
+
+/**
+ * {@link PetOverlayPage} 独立悬浮窗路由组件的输入属性。
+ */
 export interface PetOverlayPageProps {
-  /** Optional handler invoked when returning to the main workbench window. */
+  /** 可选返回主工作台回调；未传入时默认将停靠位置置为 `'docked'` 并替换导航至 `'/'`。 */
   onReturnToWorkbench?: () => void;
 }
 
+// ==============================
+// 导出独立悬浮窗路由组件
+// ==============================
+
 /**
- * Standalone transparent floating Pet route view (`#/overlay/pet`).
- * Electron-only (guarded by `PlatformCapabilities.canFloatPetWindow`); degrades honestly in Web mode.
+ * `[Renderer]` 幽篁灵独立透明悬浮窗路由视图（`#/overlay/pet`）。
+ *
+ * @remarks
+ * 本组件为 Electron 桌面浮窗专属视图，需配合以下前置约束运行：
+ * - **路由上下文依赖**：内部调用 TanStack Router 的 `useNavigate`，必须在路由 Provider 子树内渲染；
+ * - **能力边界与 Web 降级**：依据 {@link usePetMood} 返回的 `canFloatPetWindow` 判定能力边界；在纯 Web
+ *   或不支持透明浮窗的环境中降级渲染诚实的不可用提示卡片，提供一键返回主工作台按钮；
+ * - **桌面端窗口拖拽区**：悬浮卡片外层容器设置 `WebkitAppRegion: 'drag'` 以支持拖动无边框窗口，
+ *   内部六态切换网格与「停靠回侧栏」按钮区域显式声明 `WebkitAppRegion: 'no-drag'` 保障交互命中。
+ *
+ * @param props - 路由页面配置属性，详见 {@link PetOverlayPageProps}
+ * @returns 独立透明悬浮窗页面或能力受限降级视图
  */
 export const PetOverlayPage: React.FC<PetOverlayPageProps> = ({ onReturnToWorkbench }) => {
   const navigate = useNavigate();
