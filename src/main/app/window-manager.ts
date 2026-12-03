@@ -219,9 +219,9 @@ export class WindowManager {
       minHeight: MIN_MAIN_HEIGHT,
       title: '幽篁 · Verdor',
       backgroundColor: '#141518',
-      // macOS 使用 hiddenInset 保留顶部拖拽栏并为左上角红绿灯留白；Windows/Linux 使用标准标题栏
+      // macOS 使用 hiddenInset 保留顶部拖拽栏并为左上角红绿灯留白（中心与顶栏内容同为 y≈31px）；Windows/Linux 使用标准标题栏
       titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
-      trafficLightPosition: process.platform === 'darwin' ? { x: 14, y: 14 } : undefined,
+      trafficLightPosition: process.platform === 'darwin' ? { x: 20, y: 24 } : undefined,
       webPreferences: this.createStrictWebPreferences(),
     });
 

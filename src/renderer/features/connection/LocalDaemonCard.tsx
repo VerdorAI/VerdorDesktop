@@ -45,10 +45,15 @@ export const LocalDaemonCard: React.FC<LocalDaemonCardProps> = ({
 
   const [autoStart, setAutoStart] = React.useState(true);
   const [localError, setLocalError] = React.useState<string | null>(null);
+  const autoProbedRef = React.useRef(false);
 
   React.useEffect(() => {
-    if (!capabilities.canProbeLocalDaemon) return;
-    if (!probeResult && !probingLocal) {
+    if (!capabilities.canProbeLocalDaemon) {
+      autoProbedRef.current = false;
+      return;
+    }
+    if (!probeResult && !probingLocal && !autoProbedRef.current) {
+      autoProbedRef.current = true;
       void probeLocalDaemon().catch(() => {});
     }
   }, [capabilities.canProbeLocalDaemon, probeLocalDaemon, probeResult, probingLocal]);

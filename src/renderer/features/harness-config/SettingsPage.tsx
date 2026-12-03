@@ -1,11 +1,14 @@
 import * as React from 'react';
 import { useLocation, useNavigate } from '@tanstack/react-router';
-import { ExternalLink, FolderGit2 } from 'lucide-react';
+import { ExternalLink, FolderGit2, RefreshCw } from 'lucide-react';
+import type { LocalRuntimeLaunchMode } from '@shared/types/index';
+import { AsyncActionButton } from '@/components/common';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ProjectLibrarySettings } from '@/features/project-library';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities } from '@/platform/runtime';
+import { useConnectionStore } from '@/stores/connection.store';
 import { usePetStore, type PetPlacement } from '@/stores/pet.store';
 import { useUiStore, type MotionMode, type ThemeMode } from '@/stores/ui.store';
 import { DiagnosticsView } from './DiagnosticsView';
@@ -54,6 +57,13 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialSection, clas
   const setSimulatedRuntime = useUiStore((s) => s.setSimulatedRuntime);
   const webPreviewEnabled = useUiStore((s) => s.webPreviewEnabled);
   const setWebPreviewEnabled = useUiStore((s) => s.setWebPreviewEnabled);
+  const localLaunchMode = useUiStore((s) => s.localLaunchMode);
+  const setLocalLaunchMode = useUiStore((s) => s.setLocalLaunchMode);
+  const pushToast = useUiStore((s) => s.pushToast);
+
+  const connection = useConnectionStore((s) => s.connection);
+  const activeNodeId = useConnectionStore((s) => s.activeNodeId);
+  const connect = useConnectionStore((s) => s.connect);
 
   const petPlacement = usePetStore((s) => s.placement);
   const setPetPlacement = usePetStore((s) => s.setPlacement);
@@ -62,6 +72,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialSection, clas
     () => getPlatformCapabilities(simulatedRuntime ?? undefined),
     [simulatedRuntime],
   );
+  const canUseLocalRuntime = capabilities.canProbeLocalDaemon || capabilities.canSpawnSidecar;
+
+  const [pendingSwitchMode, setPendingSwitchMode] =
+    React.useState<LocalRuntimeLaunchMode | null>(null);
+  const [switchError, setSwitchError] = React.useState<string | null>(null);
 
   const routeSection = React.useMemo<SettingsTabKey>(() => {
     const search = (location.search ?? {}) as { section?: string };
@@ -112,6 +127,78 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialSection, clas
     },
     { value: 'hidden', label: '隐藏' },
   ];
+
+  const launchModeOptions: ReadonlyArray<{
+    value: LocalRuntimeLaunchMode;
+    label: string;
+    disabled?: boolean;
+    hint?: string;
+  }> = [
+    {
+      value: 'ephemeral',
+      label: '直接启动',
+      disabled: !canUseLocalRuntime,
+      hint: canUseLocalRuntime
+        ? '默认：打开时若无 Daemon 运行，自动启动本机临时运行时（--ephemeral）'
+        : '纯静态 Web 运行态不支持本机运行时启动方式',
+    },
+    {
+      value: 'persistent',
+      label: '后台运行',
+      disabled: !canUseLocalRuntime,
+      hint: canUseLocalRuntime
+        ? '使用或自动拉起本机后台常驻 Daemon，关闭桌面端后继续运行'
+        : '纯静态 Web 运行态不支持本机运行时启动方式',
+    },
+  ];
+
+  const handleSelectLaunchMode = (nextMode: LocalRuntimeLaunchMode) => {
+    setLocalLaunchMode(nextMode);
+    setSwitchError(null);
+    if (
+      canUseLocalRuntime &&
+      (connection.mode === 'ephemeral' || connection.mode === 'persistent') &&
+      connection.mode !== nextMode
+    ) {
+      setPendingSwitchMode(nextMode);
+    } else {
+      setPendingSwitchMode(null);
+    }
+  };
+
+  const handleSwitchRuntimeNow = async () => {
+    if (!pendingSwitchMode) return;
+    setSwitchError(null);
+    try {
+      const next = await connect(
+        pendingSwitchMode === 'persistent'
+          ? { mode: 'persistent', autoStart: true }
+          : { mode: 'ephemeral' },
+      );
+      if (next.status === 'connected') {
+        const targetMode = pendingSwitchMode;
+        setPendingSwitchMode(null);
+        pushToast(
+          targetMode === 'persistent'
+            ? '已切换并连接至本机后台常驻 Daemon'
+            : '已切换并连接至本机临时运行时（直接启动）',
+        );
+        const nextNodeId = useConnectionStore.getState().activeNodeId;
+        if (nextNodeId && nextNodeId !== activeNodeId) {
+          void navigate({
+            to: '/nodes/$nodeId/settings',
+            params: { nodeId: nextNodeId },
+            search: { section: activeTab },
+            replace: true,
+          });
+        }
+      } else if (next.error) {
+        setSwitchError(next.error);
+      }
+    } catch (err) {
+      setSwitchError(err instanceof Error ? err.message : String(err));
+    }
+  };
 
   const effectiveRuntime = capabilities.runtime;
 
@@ -248,7 +335,73 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialSection, clas
             </div>
           </div>
 
-          {/* 5. 公网链接自动预览（M03：绑定 useUiStore.webPreviewEnabled 持久化开关） */}
+          {/* 5. 本机运行时启动方式（直接启动 / 后台运行） */}
+          <div className="space-y-3 p-4" data-slot="settings-launch-mode">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <div className="text-[14px] font-medium text-foreground">本机运行时启动方式</div>
+                <div className="text-[12.5px] text-muted-foreground">
+                  直接启动（默认：无 Daemon 时启动本机临时运行时）或后台运行（常驻 Daemon）
+                </div>
+              </div>
+              <div className="inline-flex shrink-0 rounded-lg bg-muted p-0.5">
+                {launchModeOptions.map((opt) => (
+                  <SegmentedOption
+                    key={opt.value}
+                    active={localLaunchMode === opt.value}
+                    disabled={opt.disabled}
+                    title={opt.hint}
+                    onClick={() => handleSelectLaunchMode(opt.value)}
+                  >
+                    {opt.label}
+                  </SegmentedOption>
+                ))}
+              </div>
+            </div>
+
+            {pendingSwitchMode ? (
+              <div
+                data-slot="settings-launch-mode-banner"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-primary/30 bg-primary/8 px-3.5 py-2.5 text-[12.5px]"
+              >
+                <span className="min-w-0 flex-1 text-foreground">
+                  已保存为「{pendingSwitchMode === 'persistent' ? '后台运行' : '直接启动'}」，下次打开自动生效。当前仍连接着
+                  {connection.mode === 'persistent' ? '后台常驻 Daemon' : '本机临时运行时'}
+                  ，是否立即重连切换？
+                </span>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      setPendingSwitchMode(null);
+                      setSwitchError(null);
+                    }}
+                  >
+                    稍后
+                  </Button>
+                  <AsyncActionButton
+                    variant="default"
+                    size="sm"
+                    data-slot="settings-switch-runtime-btn"
+                    loadingText="切换中…"
+                    onClick={handleSwitchRuntimeNow}
+                  >
+                    <RefreshCw className="size-3.5" strokeWidth={1.75} />
+                    立即切换并重连
+                  </AsyncActionButton>
+                </div>
+              </div>
+            ) : null}
+
+            {switchError ? (
+              <div className="rounded-lg border border-destructive/30 bg-destructive/8 px-3 py-2 text-[12.5px] text-destructive">
+                切换运行时失败：{switchError}
+              </div>
+            ) : null}
+          </div>
+
+          {/* 6. 公网链接自动预览（M03：绑定 useUiStore.webPreviewEnabled 持久化开关） */}
           <div className="flex flex-wrap items-center justify-between gap-3 p-4">
             <div className="min-w-0 flex-1">
               <div className="text-[14px] font-medium text-foreground">公网链接自动预览</div>

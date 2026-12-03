@@ -1,8 +1,9 @@
 import * as React from 'react';
 import { Popover } from '@base-ui/react/popover';
-import { Check, ChevronDown, Cpu, Gauge, Loader2, Zap } from 'lucide-react';
+import { Check, ChevronDown, Gauge, Loader2, Zap } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/ui.store';
+import { ProviderBrandBadge, ProviderPickerContent } from './ProviderSelectorPopover';
 import {
   formatModelTriggerSummary,
   splitCompositeModelValue,
@@ -25,6 +26,16 @@ export interface ModelConfigPopoverProps {
   sessionId?: string | null;
   /** 当前活跃具名 Provider 元信息。 */
   provider: NamedProviderEntry;
+  /** 合并进同一选项框内的候选 Provider 列表；传入后将同时支持选择 Provider 与模型配置。 */
+  providers?: readonly NamedProviderEntry[];
+  /** Provider 是否处于只读态（对话态默认只读）。 */
+  readOnlyProvider?: boolean;
+  /** 欢迎态切换选中某个可用或待授权 Provider 时触发。 */
+  onSelectProvider?: (provider: NamedProviderEntry) => void;
+  /** 对话态点击「携当前工作区与摘要，换用其他 Provider 新建对话 →」时触发。 */
+  onForkToWelcome?: () => void;
+  /** 点击未就绪 Provider「设置」入口时触发。 */
+  onOpenSettings?: () => void;
   /** 当前生效配置项集合（空数组时诚实展示「建会后水合」）。 */
   configOptions: readonly SessionConfigOption[];
   /** 可选外部模型名兜底（如会话摘要已记录 `modelId` 但配置选项尚未水合）。 */
@@ -61,6 +72,11 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
   mode,
   sessionId = null,
   provider,
+  providers,
+  readOnlyProvider,
+  onSelectProvider,
+  onForkToWelcome,
+  onOpenSettings,
   configOptions,
   fallbackModelLabel,
   onChangeOption,
@@ -69,8 +85,13 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
   className,
 }) => {
   const [open, setOpen] = React.useState(defaultOpen);
+  const [providerDetailOpen, setProviderDetailOpen] = React.useState(false);
   const [busyOptionId, setBusyOptionId] = React.useState<string | null>(null);
   const [errorText, setErrorText] = React.useState<string | null>(null);
+
+  const hasProviders = Boolean(providers && providers.length > 0);
+  const isProviderReadOnly = readOnlyProvider ?? mode === 'chat';
+  const needsAuth = provider.authStatus === 'auth_required';
 
   // incidents/0008 双向守卫：会话标识 + 单调请求代次
   const sessionKey = `${sessionId ?? '__draft__'}::${provider.providerId}`;
@@ -198,20 +219,46 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
   )?.label;
 
   return (
-    <Popover.Root open={open} onOpenChange={setOpen}>
+    <Popover.Root
+      open={open}
+      onOpenChange={(nextOpen) => {
+        setOpen(nextOpen);
+        if (!nextOpen) setProviderDetailOpen(false);
+      }}
+    >
       <Popover.Trigger
         type="button"
         disabled={disabled}
         data-slot="model-config-trigger"
-        aria-label={`模型与参数配置：${triggerSummary.model}${triggerSummary.meta ? ` · ${triggerSummary.meta}` : ''}`}
+        data-provider-id={provider.providerId}
+        data-readonly={isProviderReadOnly ? 'true' : 'false'}
+        aria-label={`智能体与模型配置：${provider.displayName} · ${triggerSummary.model}${triggerSummary.meta ? ` · ${triggerSummary.meta}` : ''}`}
         className={cn(
-          'inline-flex h-7 max-w-[178px] items-center gap-1.5 rounded-lg border border-border/80 bg-muted/45 px-2 text-[12px] text-foreground/90 tx-fast cursor-pointer hover:bg-accent disabled:pointer-events-none disabled:opacity-50 sm:max-w-[230px] sm:px-2.5',
+          'inline-flex h-7 max-w-[260px] items-center gap-1.5 whitespace-nowrap rounded-lg border border-border/80 bg-muted/45 px-2 text-[12px] text-foreground/90 tx-fast cursor-pointer hover:bg-accent disabled:pointer-events-none disabled:opacity-50 sm:max-w-[330px] sm:px-2.5',
           open && 'border-primary/50 bg-accent/80',
           className,
         )}
       >
-        <Cpu className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-        <span className="truncate font-medium text-foreground">{triggerSummary.model}</span>
+        <ProviderBrandBadge
+          providerId={provider.providerId}
+          displayName={provider.displayName}
+          harnessKind={provider.harnessKind}
+          size={15}
+        />
+        <span className="max-w-[120px] truncate font-medium text-foreground">
+          {provider.displayName}
+        </span>
+        {needsAuth ? (
+          <span
+            data-slot="provider-auth-dot"
+            className="size-1.5 shrink-0 rounded-full bg-amber"
+            title="当前 Provider 需完成授权"
+          />
+        ) : null}
+        <span className="text-muted-foreground/50" aria-hidden="true">
+          ·
+        </span>
+        <span className="truncate text-foreground/85">{triggerSummary.model}</span>
         {triggerSummary.meta ? (
           <span
             data-slot="model-config-meta-badge"
@@ -241,7 +288,7 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
         >
           <Popover.Popup
             data-slot="model-config-popover"
-            className="composer-baseui-popup popover-glass w-[min(348px,calc(100vw-24px))] overflow-hidden rounded-2xl border border-border text-[12.5px] text-popover-foreground outline-none"
+            className="composer-baseui-popup popover-glass w-[min(372px,calc(100vw-24px))] max-h-[min(560px,75vh)] overflow-y-auto rounded-2xl border border-border text-[12.5px] text-popover-foreground outline-none"
           >
             {errorText ? (
               <div
@@ -249,6 +296,73 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                 className="border-b border-destructive/25 bg-destructive/8 px-3 py-2 text-[11.5px] text-destructive"
               >
                 {errorText}
+              </div>
+            ) : null}
+
+            {/* 区块 0：内置 Provider 选择（欢迎态直接展开切换；对话态收拢为能力详情与换用新建入口） */}
+            {hasProviders && providers ? (
+              <div
+                data-slot="unified-provider-section"
+                className="border-b border-border/75"
+              >
+                {!isProviderReadOnly ? (
+                  <ProviderPickerContent
+                    activeProvider={provider}
+                    providers={providers}
+                    isReadOnly={false}
+                    onSelectProvider={onSelectProvider}
+                    onOpenSettings={onOpenSettings}
+                    onRequestClose={() => setOpen(false)}
+                    closeOnSelect={false}
+                    listClassName="max-h-40"
+                  />
+                ) : (
+                  <div>
+                    <button
+                      type="button"
+                      data-slot="provider-readonly-toggle"
+                      aria-expanded={providerDetailOpen}
+                      onClick={() => setProviderDetailOpen((prev) => !prev)}
+                      className="flex w-full items-center justify-between gap-2 bg-muted/25 px-3 py-2 text-left text-[12px] tx-fast cursor-pointer hover:bg-accent/50"
+                    >
+                      <span className="flex min-w-0 items-center gap-2">
+                        <ProviderBrandBadge
+                          providerId={provider.providerId}
+                          displayName={provider.displayName}
+                          harnessKind={provider.harnessKind}
+                          size={15}
+                        />
+                        <span className="truncate font-medium text-foreground">
+                          {provider.displayName}
+                        </span>
+                        <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
+                          {provider.transportLabel}
+                        </span>
+                      </span>
+                      <span className="flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground">
+                        <span>能力与切换</span>
+                        <ChevronDown
+                          className={cn(
+                            'size-3.5 transition-transform duration-150',
+                            providerDetailOpen && 'rotate-180',
+                          )}
+                          strokeWidth={1.75}
+                        />
+                      </span>
+                    </button>
+                    {providerDetailOpen ? (
+                      <div className="border-t border-border/60">
+                        <ProviderPickerContent
+                          activeProvider={provider}
+                          providers={providers}
+                          isReadOnly
+                          onForkToWelcome={onForkToWelcome}
+                          onRequestClose={() => setOpen(false)}
+                        />
+                      </div>
+                    ) : null}
+                  </div>
+                )}
               </div>
             ) : null}
 

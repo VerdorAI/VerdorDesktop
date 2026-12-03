@@ -177,7 +177,6 @@ describe('Wave 4 E2E · Part A: Real Electron Production Bundle + Isolated $HOME
       daemonEpoch: string | undefined;
       directCertSha256: string;
       hash: string;
-      hasPetWidget: boolean;
     }>(`
       const state = await window.verdor.getConnectionState();
       const identity = await window.verdor.getIdentity();
@@ -187,7 +186,6 @@ describe('Wave 4 E2E · Part A: Real Electron Production Bundle + Isolated $HOME
         daemonEpoch: state.handshake?.daemonEpoch,
         directCertSha256: identity.directCertSha256 || '',
         hash: window.location.hash,
-        hasPetWidget: Boolean(document.querySelector('button[aria-label^="幽篁灵"]')),
       };
     `);
 
@@ -197,7 +195,6 @@ describe('Wave 4 E2E · Part A: Real Electron Production Bundle + Isolated $HOME
     expect(connInfo.daemonEpoch).toBe(persistentDaemonEpoch);
     expect(connInfo.directCertSha256).toMatch(/^[0-9a-f]{64}$/);
     expect(connInfo.hash).toMatch(/^#\/nodes\//);
-    expect(connInfo.hasPetWidget).toBe(true);
 
     // 导航至偏好设置页并在 file:// 协议下执行 location.reload() 验证无白屏
     await electronApp.page.evalJs(`

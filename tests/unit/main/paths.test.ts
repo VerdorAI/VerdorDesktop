@@ -109,6 +109,8 @@ describe('main/daemon/paths & storage/desktop-store', () => {
       inspectorOpen: true,
       sidebarOpen: false,
       petPlacement: 'docked',
+      onboardingCompleted: true,
+      localLaunchMode: 'persistent',
       // 模拟通过非安全类型转换强行注入密钥字段，验证落盘剥离边界
       ...({ apiKey: 'sk-forbidden', oauthToken: 'oauth-forbidden' } as Record<string, unknown>),
     });
@@ -119,6 +121,8 @@ describe('main/daemon/paths & storage/desktop-store', () => {
     expect(updated.inspectorOpen).toBe(true);
     expect(updated.sidebarOpen).toBe(false);
     expect(updated.petPlacement).toBe('docked');
+    expect(updated.onboardingCompleted).toBe(true);
+    expect(updated.localLaunchMode).toBe('persistent');
     expect(updated.clientId).toBe(initial.clientId);
 
     const reloaded = store.loadPreferences();

@@ -11,6 +11,7 @@
  * ## 核心导出分组
  *
  * - 连接向导主页面：{@link ConnectionPage}、{@link ConnectionPageProps}
+ * - 首次启动欢迎手卷：{@link WelcomeOnboardingSplit}、{@link WelcomeOnboardingSplitProps}
  * - 本机守护与临时边车：{@link LocalDaemonCard}、{@link LocalDaemonCardProps}
  * - 远端直连（HTTPS / Direct TLS / SSH）：{@link RemoteNodeCard}、{@link RemoteNodeCardProps}
  * - VerdorHub 零知识中继：{@link HubAccountCard}、{@link HubAccountCardProps}
@@ -26,6 +27,10 @@
  */
 
 export { ConnectionPage, type ConnectionPageProps } from './ConnectionPage';
+export {
+  WelcomeOnboardingSplit,
+  type WelcomeOnboardingSplitProps,
+} from './WelcomeOnboardingSplit';
 export { LocalDaemonCard, type LocalDaemonCardProps } from './LocalDaemonCard';
 export { RemoteNodeCard, type RemoteNodeCardProps } from './RemoteNodeCard';
 export { HubAccountCard, type HubAccountCardProps } from './HubAccountCard';

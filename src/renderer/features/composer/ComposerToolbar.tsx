@@ -22,7 +22,6 @@ import type {
   PartialSessionConfigPatch,
   SessionConfigOption,
 } from './providerCatalog';
-import { ProviderSelectorPopover } from './ProviderSelectorPopover';
 import type { SlashCommandEntry } from './SlashCommandPopover';
 
 // ==============================
@@ -469,25 +468,20 @@ export function ComposerToolbar({
         </Popover.Root>
       </div>
 
-      {/* 右侧严格按认知顺序：Provider 在前 → 模型/Effort/速度复合胶囊在后 → 运行态队列/中断 → 发送 */}
+      {/* 右侧严格按认知顺序：Provider 与模型/Effort/速度合一选项框 → 运行态队列/中断 → 发送 */}
       <div
         data-slot="composer-toolbar-right"
         className="flex max-w-full min-w-0 flex-wrap items-center gap-1.5"
       >
-        <ProviderSelectorPopover
-          mode={mode}
-          activeProvider={activeProvider}
-          providers={providers}
-          readOnly={!canSwitchProvider}
-          onSelectProvider={onSelectProvider}
-          onForkToWelcome={onForkToWelcome}
-          onOpenSettings={onOpenSettings}
-        />
-
         <ModelConfigPopover
           mode={mode}
           sessionId={sessionId}
           provider={activeProvider}
+          providers={providers}
+          readOnlyProvider={!canSwitchProvider}
+          onSelectProvider={onSelectProvider}
+          onForkToWelcome={onForkToWelcome}
+          onOpenSettings={onOpenSettings}
           configOptions={configOptions}
           fallbackModelLabel={fallbackModelLabel}
           onChangeOption={onChangeConfigOption}

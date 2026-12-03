@@ -79,7 +79,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
 
   const isElectron = capabilities.runtime === 'electron';
   const showExpandButton = isNarrowViewport || !sidebarOpen;
-  // Electron macOS 下左侧浮动边栏隐藏时，由 TitleBar 承接左上角 76px 红绿灯安全让位区。
+  // Electron macOS 下左侧浮动边栏隐藏时，由 TitleBar 承接左上角 92px 红绿灯安全让位区（与 x=20..79 红绿灯对齐）。
   const needsTrafficLightOffset = isElectron && showExpandButton;
 
   const pathname = location.pathname;
@@ -146,8 +146,9 @@ export const TitleBar: React.FC<TitleBarProps> = ({
       data-slot="title-bar"
       style={headerStyle}
       className={cn(
-        'relative flex h-12 shrink-0 items-center justify-between gap-3 px-4 select-none',
-        needsTrafficLightOffset && 'pl-[76px]',
+        'relative flex shrink-0 items-center justify-between gap-3 px-4 select-none',
+        isElectron ? 'h-[52px] pt-2.5' : 'h-12',
+        needsTrafficLightOffset && 'pl-[92px]',
         className,
       )}
     >

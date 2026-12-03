@@ -1146,3 +1146,51 @@ html[data-motion="off"] .stream-chunk-in {
   border-radius: 0.625rem;
   border: 1px solid var(--border);
 }
+
+/* 欢迎引导页右侧竹影微风轻拂动效（精简/关闭动效下自动静止） */
+@keyframes verdor-bamboo-sway {
+  0%,
+  100% {
+    transform: translateX(0) rotate(0deg);
+  }
+  38% {
+    transform: translateX(3.5px) rotate(0.62deg);
+  }
+  68% {
+    transform: translateX(1.5px) rotate(0.28deg);
+  }
+}
+
+@keyframes verdor-bamboo-sway-subtle {
+  0%,
+  100% {
+    transform: translateX(0) rotate(0deg);
+  }
+  45% {
+    transform: translateX(2.2px) rotate(0.38deg);
+  }
+}
+
+.bamboo-sway {
+  transform-origin: 62% 100%;
+  animation: verdor-bamboo-sway 10.5s ease-in-out infinite;
+}
+
+.bamboo-sway-subtle {
+  transform-origin: 72% 100%;
+  animation: verdor-bamboo-sway-subtle 13s ease-in-out -2.5s infinite;
+}
+
+html[data-motion="reduced"] .bamboo-sway,
+html[data-motion="reduced"] .bamboo-sway-subtle,
+html[data-motion="off"] .bamboo-sway,
+html[data-motion="off"] .bamboo-sway-subtle {
+  animation: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html:not([data-motion="full"]) .bamboo-sway,
+  html:not([data-motion="full"]) .bamboo-sway-subtle {
+    animation: none !important;
+  }
+}

@@ -642,7 +642,7 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
         },
       });
 
-      // 1. 欢迎态：无 <hr>，Provider 触发器在 ModelConfig 触发器之前，底座带显示主机 + 纯对话 + 技能，无上下文窗口水位
+      // 1. 欢迎态：无 <hr>，Provider 与 ModelConfig 合并为单一选项框触发器，底座带显示主机 + 纯对话 + 技能，无上下文窗口水位
       const welcomeHtml = renderToStaticMarkup(
         React.createElement(ComposerBar, {
           mode: 'welcome',
@@ -657,11 +657,12 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
       expect(welcomeHtml).toContain('纯对话');
       expect(welcomeHtml).not.toContain('data-slot="context-strip-window-trigger"');
 
-      const providerPos = welcomeHtml.indexOf('data-slot="provider-selector-trigger"');
+      expect(welcomeHtml).not.toContain('data-slot="provider-selector-trigger"');
       const modelPos = welcomeHtml.indexOf('data-slot="model-config-trigger"');
       const sendPos = welcomeHtml.indexOf('data-slot="composer-send-btn"');
-      expect(providerPos).toBeGreaterThan(-1);
-      expect(modelPos).toBeGreaterThan(providerPos);
+      expect(modelPos).toBeGreaterThan(-1);
+      expect(welcomeHtml).toContain('data-provider-id="bamboo"');
+      expect(welcomeHtml).toContain('Bamboo');
       expect(sendPos).toBeGreaterThan(modelPos);
 
       // 2. 对话态：挂载 SessionSkillsPopover 且右侧展示上下文窗口水位（42% · 84.2k / 200k）

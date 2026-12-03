@@ -2,7 +2,7 @@
  * `[Renderer]` 桌面壳层布局几何尺寸常量、Sheet 比例边界与右侧内置模块元信息目录。
  */
 
-import type { RightSideModuleId } from '@shared/types/index';
+import type { LocalRuntimeLaunchMode, RightSideModuleId } from '@shared/types/index';
 import type { MotionMode, RightSideModuleMeta, ThemeMode } from './types';
 
 // ==============================
@@ -178,3 +178,10 @@ export const INITIAL_CODE_WRAP = true;
  * @internal
  */
 export const INITIAL_WEB_PREVIEW_ENABLED = true;
+
+/**
+ * 首次启动默认本机运行时启动方式（直接启动本机临时运行时），仅供同目录 Store 初始化与水合回退使用。
+ *
+ * @internal
+ */
+export const INITIAL_LOCAL_LAUNCH_MODE: LocalRuntimeLaunchMode = 'ephemeral';

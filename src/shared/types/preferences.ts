@@ -208,6 +208,14 @@ export interface RemoteNodeProfile {
 }
 
 /**
+ * 本机守护进程运行时启动方式偏好。
+ *
+ * - `'ephemeral'`（默认，「直接启动」）：无运行中的本机常驻 Daemon 时启动隔离临时运行时（`--ephemeral`），关闭即回收；
+ * - `'persistent'`（「后台运行」）：使用本机常驻 Daemon（未运行时在后台分离拉起，关闭桌面端后继续运行）。
+ */
+export type LocalRuntimeLaunchMode = 'ephemeral' | 'persistent';
+
+/**
  * 保存在 `~/.verdor/desktop/preferences.json`（纯 Web 模式下为 `localStorage`）的非敏感桌面 UI 偏好设置。
  *
  * @remarks
@@ -216,6 +224,10 @@ export interface RemoteNodeProfile {
 export interface DesktopPreferences {
   /** 上次使用的守护进程连接模式；首次启动尚未连接时为 `null`。 */
   lastMode: ConnectionMode | null;
+  /** 是否已完成首次启动欢迎引导并保存初始接入偏好（为 `true` 时后续打开直接自动连接进入工作台）。 */
+  onboardingCompleted?: boolean;
+  /** 本机运行时默认启动方式：`'ephemeral'`（直接启动，默认）或 `'persistent'`（后台运行）。 */
+  localLaunchMode?: LocalRuntimeLaunchMode;
   /** 上次打开的工作区根目录绝对路径。 */
   lastWorkspaceRoot: string;
   /** 左侧边栏宽度（像素），写入时要求 `>= 200`。 */

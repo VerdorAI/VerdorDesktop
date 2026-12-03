@@ -6,6 +6,7 @@ import { create } from 'zustand';
 import { setSimulatedRuntimeOverride } from '@/platform/runtime';
 import {
   INITIAL_CODE_WRAP,
+  INITIAL_LOCAL_LAUNCH_MODE,
   INITIAL_MOTION_MODE,
   INITIAL_THEME_MODE,
   INITIAL_WEB_PREVIEW_ENABLED,
@@ -70,6 +71,8 @@ export const useUiStore = create<UiStoreState>((set, get, api) => ({
   codeWrap: INITIAL_CODE_WRAP,
   webPreviewEnabled: INITIAL_WEB_PREVIEW_ENABLED,
   webLinkPreviewEnabled: INITIAL_WEB_PREVIEW_ENABLED,
+  onboardingCompleted: false,
+  localLaunchMode: INITIAL_LOCAL_LAUNCH_MODE,
 
   inspectorOpen: false,
   inspectorWidth: RIGHT_BASE_WIDTH_DEFAULT,
@@ -115,6 +118,8 @@ export const useUiStore = create<UiStoreState>((set, get, api) => ({
       codeWrap: INITIAL_CODE_WRAP,
       webPreviewEnabled: INITIAL_WEB_PREVIEW_ENABLED,
       webLinkPreviewEnabled: INITIAL_WEB_PREVIEW_ENABLED,
+      onboardingCompleted: false,
+      localLaunchMode: INITIAL_LOCAL_LAUNCH_MODE,
       isWindowVisible: true,
       simulatedRuntime: null,
       toasts: [],

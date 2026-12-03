@@ -49,6 +49,8 @@ function generateClientId(): string {
 function createDefaultPreferences(): DesktopPreferences {
   return {
     lastMode: 'remote',
+    onboardingCompleted: false,
+    localLaunchMode: 'ephemeral',
     lastWorkspaceRoot: '',
     sidebarWidth: 264,
     terminalHeight: 240,

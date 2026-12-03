@@ -108,6 +108,13 @@ export function sanitizePreferences(
         : defaults.clientId,
   };
 
+  if (typeof input.onboardingCompleted === 'boolean') {
+    sanitized.onboardingCompleted = input.onboardingCompleted;
+  }
+  if (input.localLaunchMode === 'ephemeral' || input.localLaunchMode === 'persistent') {
+    sanitized.localLaunchMode = input.localLaunchMode;
+  }
+
   // Wave-1+ 可选 UI 偏好（严格白名单校验，禁止携带密钥）
   if (input.theme !== undefined && VALID_THEMES.has(input.theme)) {
     sanitized.theme = input.theme;

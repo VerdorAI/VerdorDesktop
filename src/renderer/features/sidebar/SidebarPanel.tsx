@@ -11,8 +11,8 @@ import {
   Sun,
 } from 'lucide-react';
 import { VerdorBrandIcon } from '@/components/icons';
+import { isMacPlatform } from '@/lib/keybindings';
 import { cn } from '@/lib/utils';
-import { PetWidget } from '@/features/pet';
 import { getPlatformCapabilities } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useProjectStore } from '@/stores/project.store';
@@ -148,7 +148,13 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
     [simulatedRuntime],
   );
   const isElectron = capabilities.runtime === 'electron';
-  const showTrafficLightSpacer = isElectron && !inDrawer && !isPeek;
+  const commandPaletteHint = React.useMemo(
+    () => (isMacPlatform() ? 'Command + K' : 'Ctrl + K'),
+    [],
+  );
+  // Electron macOS 红绿灯固定位于窗口左上角 (x=20, y=24，垂直中心 y≈31px)，无论是常驻浮动、Hover Peek 还是窄屏 Drawer 都需让位
+  const showTrafficLightSpacer = isElectron;
+  const enableHeaderDragRegion = isElectron && !inDrawer && !isPeek;
 
   const visibleNodeCount = React.useMemo(() => {
     const localCount =
@@ -260,28 +266,29 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
       {/* 1. 固定顶栏（strict shrink-0） */}
       <div
         data-slot="sidebar-header"
-        className="flex h-12 shrink-0 items-center justify-between px-3"
+        className={cn(
+          'flex shrink-0 items-center justify-between px-3',
+          isFloatingCard ? 'h-10' : showTrafficLightSpacer ? 'h-[52px] pt-2.5' : 'h-12',
+        )}
         style={
-          showTrafficLightSpacer
+          enableHeaderDragRegion
             ? ({ WebkitAppRegion: 'drag' } as React.CSSProperties)
             : undefined
         }
       >
         <div
-          className={cn('flex items-center gap-2', showTrafficLightSpacer && 'pl-[68px]')}
+          className={cn(
+            'flex items-center gap-2',
+            showTrafficLightSpacer && (isFloatingCard ? 'pl-[68px]' : 'pl-[80px]'),
+          )}
           style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
         >
-          <button
-            type="button"
-            onClick={handleOpenNewChat}
-            className="flex items-center gap-2 rounded-md px-1 py-1 text-left tx-fast cursor-pointer hover:bg-sidebar-accent"
-            title="回到幽篁首页"
-          >
+          <div className="flex items-center gap-2 px-1 py-1 select-none">
             <VerdorBrandIcon size={20} />
             <span className="text-[14px] font-medium tracking-[-0.01em] text-foreground">
-              幽篁
+              Verdor
             </span>
-          </button>
+          </div>
         </div>
 
         <div
@@ -331,16 +338,16 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
             }}
             placeholder="搜索对话或已挂载项目…"
             aria-label="搜索对话或已挂载项目"
-            className="h-8 w-full rounded-lg border border-sidebar-border bg-background pl-8 pr-12 text-[12.5px] text-foreground placeholder:text-muted-foreground tx-fast focus:border-primary focus-visible:outline-none"
+            className="h-8 w-full rounded-lg border border-sidebar-border bg-background pl-8 pr-[86px] text-[12.5px] text-foreground placeholder:text-muted-foreground tx-fast focus:border-primary focus-visible:outline-none"
           />
           <button
             type="button"
             onClick={() => setCommandPaletteOpen(true)}
-            className="absolute right-1.5 rounded border border-border bg-card px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground tx-fast cursor-pointer hover:border-input hover:text-foreground"
-            title="打开全局命令面板 (⌘K)"
+            className="absolute right-2.5 text-[11px] font-normal text-muted-foreground/75 tx-fast cursor-pointer hover:text-foreground select-none"
+            title={`打开全局命令面板 (${commandPaletteHint})`}
             aria-label="打开全局命令面板"
           >
-            ⌘K
+            {commandPaletteHint}
           </button>
         </div>
 
@@ -436,12 +443,11 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
         onOverlayLockChange={setTreeOverlayLocked}
       />
 
-      {/* 5. 固定底部收口区（strict shrink-0） */}
+      {/* 5. 固定底部收口区（strict shrink-0；PetWidget 暂不在侧栏底部展示） */}
       <div
         data-slot="sidebar-footer"
         className="shrink-0 space-y-1.5 border-t border-sidebar-border p-2.5"
       >
-        <PetWidget variant="sidebar" />
 
         <div className="flex items-center justify-between gap-1 rounded-lg px-1 py-0.5">
           <NodeSwitcher

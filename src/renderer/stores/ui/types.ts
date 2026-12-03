@@ -4,6 +4,7 @@
 
 import type {
   DesktopPreferences,
+  LocalRuntimeLaunchMode,
   PersistedRightPaneState,
   RightSideFsViewMode,
   RightSideModuleId,
@@ -14,7 +15,12 @@ import type { RuntimeKind } from '@/platform/capabilities';
 // 共享基础类型重导出
 // ==============================
 
-export type { RightSideModuleId, RightSideFsViewMode, PersistedRightPaneState };
+export type {
+  LocalRuntimeLaunchMode,
+  RightSideModuleId,
+  RightSideFsViewMode,
+  PersistedRightPaneState,
+};
 
 // ==============================
 // 导出主题、动效与标签标识类型
@@ -255,6 +261,11 @@ export interface UiStoreState {
   /** {@link webPreviewEnabled} 的向后兼容镜像字段。 */
   webLinkPreviewEnabled: boolean;
 
+  /** 是否已完成首次启动欢迎引导并保存初始接入偏好。 */
+  onboardingCompleted: boolean;
+  /** 本机守护进程运行时默认启动方式：`'ephemeral'`（直接启动）或 `'persistent'`（后台运行）。 */
+  localLaunchMode: LocalRuntimeLaunchMode;
+
   /** 与 `rightOpen` 同步维护的 v1 检查器开关兼容镜像。 */
   inspectorOpen: boolean;
   /** 与 `rightBaseWidth` 同步维护的 v1 检查器宽度兼容镜像。 */
@@ -281,6 +292,10 @@ export interface UiStoreState {
   setWebPreviewEnabled: (enabled: boolean) => void;
   /** 启用或禁用公网链接 OpenGraph 预览（{@link setWebPreviewEnabled} 的兼容别名）。 */
   setWebLinkPreviewEnabled: (enabled: boolean) => void;
+  /** 标记是否已完成首次启动欢迎引导并异步持久化。 */
+  setOnboardingCompleted: (completed: boolean) => void;
+  /** 切换本机运行时默认启动方式（`'ephemeral'` 直接启动 / `'persistent'` 后台运行）并异步持久化。 */
+  setLocalLaunchMode: (mode: LocalRuntimeLaunchMode) => void;
 
   /** 展开或收起左侧固定边栏（展开时自动关闭 Hover Peek）并异步持久化。 */
   setSidebarOpen: (open: boolean) => void;

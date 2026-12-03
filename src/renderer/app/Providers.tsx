@@ -3,7 +3,7 @@
  */
 
 import React, { useEffect } from 'react';
-import { getVerdorClient } from '@/platform/runtime';
+import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
 import { useBrowserStore } from '@/stores/browser.store';
 import { useConnectionStore } from '@/stores/connection.store';
 import { usePetStore } from '@/stores/pet.store';
@@ -45,15 +45,21 @@ export interface ProvidersProps {
  * 所有事件监听与 Store 订阅均在组件卸载时返回幂等清理函数统一注销，杜绝泄漏。
  */
 export const Providers: React.FC<ProvidersProps> = ({ children }) => {
+  // 在路由器首跳重定向（`/` -> `/connect`）前同步捕获入口 Hash，区分显式深链与正常默认启动。
+  const initialHashRef = React.useRef<string>(
+    typeof window !== 'undefined' ? window.location.hash : '',
+  );
+
   useEffect(() => {
+    let cancelled = false;
     const client = getVerdorClient();
 
     // 1. 水合本地偏好、节点档案列表与初始连接状态。
-    void useUiStore
+    const prefsPromise = useUiStore
       .getState()
       .hydrateFromPreferences()
       .then((prefs) => {
-        if (!prefs) return;
+        if (!prefs) return null;
         if (prefs.lastWorkspaceRoot) {
           const safeLastRoot = sanitizeWorkspaceRpcRoot(prefs.lastWorkspaceRoot);
           useSessionStore.setState({ draftWorkspaceRoot: safeLastRoot });
@@ -68,6 +74,7 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
         if (prefs.petPlacement) {
           usePetStore.getState().setPlacement(prefs.petPlacement);
         }
+        return prefs;
       });
 
     void useConnectionStore
@@ -75,7 +82,7 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
       .loadProfiles()
       .catch(() => {});
 
-    void useConnectionStore
+    const connPromise = useConnectionStore
       .getState()
       .hydrateConnectionState()
       .then((state) => {
@@ -88,7 +95,30 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
             .refreshPlugins(useWorkspaceStore.getState().workspaceRoot);
         }
         usePetStore.getState().syncPetMoodFromAppState();
+        return state;
       });
+
+    // 若已完成首次引导且非显式深链，重启后自动探测本机 Daemon（未运行时按偏好默认启动本机临时运行时）。
+    void Promise.all([prefsPromise, connPromise]).then(([prefs, state]) => {
+      if (cancelled) return;
+      const initialHash = initialHashRef.current;
+      if (initialHash.startsWith('#/connect') || initialHash.startsWith('#/overlay/pet')) {
+        return;
+      }
+      const caps = getPlatformCapabilities(useUiStore.getState().simulatedRuntime ?? undefined);
+      if (!caps.canProbeLocalDaemon && !caps.canSpawnSidecar) {
+        return;
+      }
+      if (
+        prefs?.onboardingCompleted &&
+        prefs.lastMode !== 'remote' &&
+        state.status === 'disconnected'
+      ) {
+        const launchMode =
+          prefs.localLaunchMode === 'persistent' ? 'persistent' : 'ephemeral';
+        void useConnectionStore.getState().autoConnectLocalStartup(launchMode);
+      }
+    });
 
     // 2. 桥接 VerdorClient 下行推送流（同时兼容 Electron IPC 与纯 Web Connect 模式）。
     const unsubConnection = client.onConnectionState((state) => {
@@ -203,6 +233,7 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
     reducedMotionMedia?.addEventListener?.('change', handleMediaChange);
 
     return () => {
+      cancelled = true;
       unsubConnection();
       unsubSessionFrame();
       unsubSnapshotRefresh();

@@ -6,6 +6,7 @@ import type { StateCreator } from 'zustand';
 import { getVerdorClient, setSimulatedRuntimeOverride } from '@/platform/runtime';
 import {
   INITIAL_CODE_WRAP,
+  INITIAL_LOCAL_LAUNCH_MODE,
   INITIAL_WEB_PREVIEW_ENABLED,
   RIGHT_BASE_WIDTH_DEFAULT,
   RIGHT_BASE_WIDTH_MAX,
@@ -41,6 +42,8 @@ type PreferencesSidebarActions = Pick<
   | 'toggleCodeWrap'
   | 'setWebPreviewEnabled'
   | 'setWebLinkPreviewEnabled'
+  | 'setOnboardingCompleted'
+  | 'setLocalLaunchMode'
   | 'setSidebarOpen'
   | 'toggleSidebar'
   | 'setSidebarWidth'
@@ -97,6 +100,10 @@ export const createPreferencesSidebarSlice: StateCreator<
 
       const webPreviewEnabled =
         prefs.webPreviewEnabled ?? prefs.webLinkPreviewEnabled ?? INITIAL_WEB_PREVIEW_ENABLED;
+      const localLaunchMode =
+        prefs.localLaunchMode === 'persistent' || prefs.localLaunchMode === 'ephemeral'
+          ? prefs.localLaunchMode
+          : INITIAL_LOCAL_LAUNCH_MODE;
       const nextState = {
         theme,
         resolvedTheme,
@@ -105,6 +112,8 @@ export const createPreferencesSidebarSlice: StateCreator<
         codeWrap: prefs.codeWrap ?? INITIAL_CODE_WRAP,
         webPreviewEnabled,
         webLinkPreviewEnabled: webPreviewEnabled,
+        onboardingCompleted: Boolean(prefs.onboardingCompleted),
+        localLaunchMode,
         sidebarOpen: prefs.sidebarOpen ?? true,
         sidebarWidth: clamp(
           prefs.sidebarWidth || SIDEBAR_WIDTH_DEFAULT,
@@ -201,6 +210,20 @@ export const createPreferencesSidebarSlice: StateCreator<
     set({ webLinkPreviewEnabled, webPreviewEnabled: webLinkPreviewEnabled });
     void getVerdorClient()
       .updatePreferences({ webLinkPreviewEnabled, webPreviewEnabled: webLinkPreviewEnabled })
+      .catch(() => {});
+  },
+
+  setOnboardingCompleted: (onboardingCompleted) => {
+    set({ onboardingCompleted });
+    void getVerdorClient()
+      .updatePreferences({ onboardingCompleted })
+      .catch(() => {});
+  },
+
+  setLocalLaunchMode: (localLaunchMode) => {
+    set({ localLaunchMode });
+    void getVerdorClient()
+      .updatePreferences({ localLaunchMode, lastMode: localLaunchMode })
       .catch(() => {});
   },
 

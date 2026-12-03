@@ -41,6 +41,32 @@ export interface ProviderSelectorPopoverProps {
 }
 
 /**
+ * {@link ProviderPickerContent} 组件的输入属性（复用于独立弹窗与合并后的配置弹层）。
+ */
+export interface ProviderPickerContentProps {
+  /** 当前选定或会话绑定的具名 Provider。 */
+  activeProvider: NamedProviderEntry;
+  /** 当前节点探测到的候选 Provider 列表。 */
+  providers: readonly NamedProviderEntry[];
+  /** 是否只读展示（对话态只读，支持查看能力与新建对话切换）。 */
+  isReadOnly: boolean;
+  /** 切换选中某个可用或待授权 Provider 时触发。 */
+  onSelectProvider?: (provider: NamedProviderEntry) => void;
+  /** 对话态点击「携当前工作区与摘要，换用其他 Provider 新建对话 →」时触发。 */
+  onForkToWelcome?: () => void;
+  /** 点击未就绪项的「前往设置」入口时触发。 */
+  onOpenSettings?: () => void;
+  /** 完成动作后关闭外层 Popover 的可选回调。 */
+  onRequestClose?: () => void;
+  /** 选中可用/待授权 Provider 后是否自动关闭外层 Popover（合并弹层中保持展开以便继续选模型）。 */
+  closeOnSelect?: boolean;
+  /** 列表最大高度样式覆写（用于合并弹层内部紧凑滚动）。 */
+  listClassName?: string;
+  /** 是否隐藏顶部标题栏（用于作为合并弹层的内嵌区块时去重标题）。 */
+  hideHeader?: boolean;
+}
+
+/**
  * 面向具名 Provider 的多色品牌 SVG 徽标（复用已有 `HarnessBrandIcon`，并补齐 Antigravity / Gemini / 自定义首字母徽章）。
  */
 export function ProviderBrandBadge({
@@ -159,6 +185,311 @@ const CAPABILITY_MATRIX_ITEMS: ReadonlyArray<{
 ];
 
 /**
+ * `[Renderer]` 具名 Provider 选择面板内容体（供独立 {@link ProviderSelectorPopover} 与合并后的配置弹层共享）。
+ */
+export const ProviderPickerContent: React.FC<ProviderPickerContentProps> = ({
+  activeProvider,
+  providers,
+  isReadOnly,
+  onSelectProvider,
+  onForkToWelcome,
+  onOpenSettings,
+  onRequestClose,
+  closeOnSelect = true,
+  listClassName,
+  hideHeader = false,
+}) => {
+  const [showUnavailable, setShowUnavailable] = React.useState(false);
+  const [hoveredProviderId, setHoveredProviderId] = React.useState<string | null>(null);
+
+  const visibleProviders = React.useMemo(() => filterVisibleProviders(providers), [providers]);
+  const partitioned = React.useMemo(
+    () => partitionProvidersByReadiness(visibleProviders),
+    [visibleProviders],
+  );
+
+  const previewProvider = React.useMemo(() => {
+    if (!hoveredProviderId) return activeProvider;
+    return visibleProviders.find((p) => p.providerId === hoveredProviderId) ?? activeProvider;
+  }, [activeProvider, hoveredProviderId, visibleProviders]);
+
+  if (isReadOnly) {
+    return (
+      <div data-slot="provider-readonly-card" className="space-y-2.5 p-3">
+        <div className="flex items-center justify-between gap-2">
+          <span className="flex min-w-0 items-center gap-2 font-medium text-foreground">
+            <ProviderBrandBadge
+              providerId={activeProvider.providerId}
+              displayName={activeProvider.displayName}
+              harnessKind={activeProvider.harnessKind}
+              size={16}
+            />
+            <span className="truncate">{activeProvider.displayName}</span>
+            {activeProvider.version ? (
+              <span className="truncate text-[11px] font-normal text-muted-foreground">
+                {activeProvider.version}
+              </span>
+            ) : null}
+          </span>
+          <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground">
+            {activeProvider.transportLabel}
+          </span>
+        </div>
+
+        <p className="text-[11.5px] leading-relaxed text-muted-foreground">
+          {activeProvider.summary}
+        </p>
+
+        <div data-slot="provider-capability-matrix" className="flex flex-wrap gap-1">
+          {CAPABILITY_MATRIX_ITEMS.map(({ key, label }) => {
+            const supported = Boolean(activeProvider.capabilities[key]);
+            return (
+              <span
+                key={key}
+                className={cn(
+                  'rounded px-1.5 py-0.5 text-[11px]',
+                  supported
+                    ? 'bg-primary/12 text-primary'
+                    : 'bg-muted text-muted-foreground/70 line-through',
+                )}
+              >
+                {label}
+              </span>
+            );
+          })}
+        </div>
+
+        {onForkToWelcome ? (
+          <button
+            type="button"
+            data-slot="provider-fork-action"
+            onClick={() => {
+              onRequestClose?.();
+              onForkToWelcome();
+            }}
+            className="w-full rounded-lg border border-border bg-muted/45 px-2.5 py-1.5 text-[12px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
+          >
+            携当前工作区与摘要，换用其他 Provider 新建对话 →
+          </button>
+        ) : null}
+      </div>
+    );
+  }
+
+  return (
+    <div>
+      {!hideHeader ? (
+        <div className="flex items-center justify-between border-b border-border/70 px-3 py-2 text-[11.5px] text-muted-foreground">
+          <span className="font-medium text-foreground">选择智能体 Provider</span>
+          <span>协议策略仅作副标</span>
+        </div>
+      ) : null}
+
+      <div className={cn('max-h-64 space-y-2 overflow-y-auto p-1.5', listClassName)}>
+        {/* 第一段：可用分组（默认展开） */}
+        {partitioned.ready.length > 0 ? (
+          <div data-slot="provider-group-ready">
+            <div className="px-2 py-0.5 text-[10.5px] font-medium text-muted-foreground">
+              可用 ({partitioned.ready.length})
+            </div>
+            <div className="space-y-0.5">
+              {partitioned.ready.map((item) => {
+                const isSelected = item.providerId === activeProvider.providerId;
+                return (
+                  <button
+                    key={item.providerId}
+                    type="button"
+                    data-slot="provider-option"
+                    data-provider-id={item.providerId}
+                    data-auth-status="ready"
+                    onMouseEnter={() => setHoveredProviderId(item.providerId)}
+                    onFocus={() => setHoveredProviderId(item.providerId)}
+                    onClick={() => {
+                      onSelectProvider?.(item);
+                      if (closeOnSelect) onRequestClose?.();
+                    }}
+                    className={cn(
+                      'flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left tx-fast cursor-pointer',
+                      isSelected
+                        ? 'bg-accent text-foreground'
+                        : 'text-foreground hover:bg-accent/70',
+                    )}
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <ProviderBrandBadge
+                        providerId={item.providerId}
+                        displayName={item.displayName}
+                        harnessKind={item.harnessKind}
+                        size={16}
+                      />
+                      <span className="truncate text-[13px] font-medium text-foreground">
+                        {item.displayName}
+                      </span>
+                      {item.version ? (
+                        <span className="truncate text-[11px] text-muted-foreground/80">
+                          {item.version}
+                        </span>
+                      ) : null}
+                    </span>
+                    <span className="flex shrink-0 items-center gap-1.5">
+                      <span className="font-mono text-[10.5px] text-muted-foreground/75">
+                        {item.transportLabel}
+                      </span>
+                      {isSelected ? (
+                        <Check className="size-3.5 text-primary" strokeWidth={2} />
+                      ) : null}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ) : null}
+
+        {/* 第二段：待授权分组（绝不禁用置灰，允许直接选中） */}
+        {partitioned.authRequired.length > 0 ? (
+          <div data-slot="provider-group-auth">
+            <div className="px-2 py-0.5 text-[10.5px] font-medium text-amber">
+              待授权 · 可直接选中 ({partitioned.authRequired.length})
+            </div>
+            <div className="space-y-0.5">
+              {partitioned.authRequired.map((item) => {
+                const isSelected = item.providerId === activeProvider.providerId;
+                return (
+                  <button
+                    key={item.providerId}
+                    type="button"
+                    data-slot="provider-option"
+                    data-provider-id={item.providerId}
+                    data-auth-status="auth_required"
+                    onMouseEnter={() => setHoveredProviderId(item.providerId)}
+                    onFocus={() => setHoveredProviderId(item.providerId)}
+                    onClick={() => {
+                      onSelectProvider?.(item);
+                      if (closeOnSelect) onRequestClose?.();
+                    }}
+                    className={cn(
+                      'flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left tx-fast cursor-pointer',
+                      isSelected
+                        ? 'bg-accent text-foreground'
+                        : 'text-foreground hover:bg-accent/70',
+                    )}
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <ProviderBrandBadge
+                        providerId={item.providerId}
+                        displayName={item.displayName}
+                        harnessKind={item.harnessKind}
+                        size={16}
+                      />
+                      <span className="truncate text-[13px] font-medium text-foreground">
+                        {item.displayName}
+                      </span>
+                      <span className="shrink-0 rounded bg-amber-soft px-1.5 py-0.5 text-[10px] font-medium text-amber">
+                        需授权
+                      </span>
+                    </span>
+                    <span className="flex shrink-0 items-center gap-1.5">
+                      <span className="font-mono text-[10.5px] text-muted-foreground/75">
+                        {item.transportLabel}
+                      </span>
+                      {isSelected ? (
+                        <Check className="size-3.5 text-primary" strokeWidth={2} />
+                      ) : null}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ) : null}
+
+        {/* 第三段：未就绪分组（默认折叠收拢） */}
+        {partitioned.unavailable.length > 0 ? (
+          <div
+            data-slot="provider-group-unavailable"
+            className="border-t border-border/60 pt-1"
+          >
+            <button
+              type="button"
+              data-slot="provider-unavailable-toggle"
+              aria-expanded={showUnavailable}
+              onClick={() => setShowUnavailable((prev) => !prev)}
+              className="flex w-full items-center justify-between rounded-lg px-2 py-1 text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent/60"
+            >
+              <span>查看 {partitioned.unavailable.length} 个未就绪 Provider</span>
+              <ChevronDown
+                className={cn(
+                  'size-3.5 transition-transform duration-150',
+                  showUnavailable && 'rotate-180',
+                )}
+                strokeWidth={1.75}
+              />
+            </button>
+
+            {showUnavailable ? (
+              <div className="mt-1 space-y-1">
+                {partitioned.unavailable.map((item) => (
+                  <div
+                    key={item.providerId}
+                    data-slot="provider-option-unavailable"
+                    data-provider-id={item.providerId}
+                    onMouseEnter={() => setHoveredProviderId(item.providerId)}
+                    className="rounded-lg px-2.5 py-1.5 opacity-60 hover:bg-accent/40"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-[12.5px]">
+                      <span className="flex min-w-0 items-center gap-2">
+                        <ProviderBrandBadge
+                          providerId={item.providerId}
+                          displayName={item.displayName}
+                          harnessKind={item.harnessKind}
+                          size={15}
+                        />
+                        <span className="truncate">{item.displayName}</span>
+                      </span>
+                      <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
+                        {item.transportLabel}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 flex items-center justify-between gap-2 pl-6 text-[11px] text-muted-foreground">
+                      <span className="truncate">
+                        {item.unavailableReason || '当前节点尚未检测到该运行时'}
+                      </span>
+                      {onOpenSettings ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onRequestClose?.();
+                            onOpenSettings();
+                          }}
+                          className="inline-flex shrink-0 items-center gap-0.5 text-primary hover:underline cursor-pointer"
+                        >
+                          <Settings className="size-3" strokeWidth={1.75} />
+                          <span>设置</span>
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+
+      {/* 底部固定一行悬停 Capability 摘要 */}
+      <div
+        data-slot="provider-capability-summary"
+        className="border-t border-border/80 bg-muted/45 px-3 py-2 text-[11.5px] leading-snug text-muted-foreground"
+      >
+        {previewProvider.summary}
+      </div>
+    </div>
+  );
+};
+ProviderPickerContent.displayName = 'ProviderPickerContent';
+
+/**
  * `[Renderer]` 具名 Provider 选择器（基于 `@base-ui/react/popover` 附着卡片）。
  *
  * @remarks
@@ -179,24 +510,9 @@ export const ProviderSelectorPopover: React.FC<ProviderSelectorPopoverProps> = (
   className,
 }) => {
   const [open, setOpen] = React.useState(defaultOpen);
-  const [showUnavailable, setShowUnavailable] = React.useState(false);
-  const [hoveredProviderId, setHoveredProviderId] = React.useState<string | null>(null);
 
   const isReadOnly = readOnly ?? mode === 'chat';
   const popSide = mode === 'welcome' ? 'bottom' : 'top';
-
-  const visibleProviders = React.useMemo(() => filterVisibleProviders(providers), [providers]);
-  const partitioned = React.useMemo(
-    () => partitionProvidersByReadiness(visibleProviders),
-    [visibleProviders],
-  );
-
-  const previewProvider = React.useMemo(() => {
-    if (!hoveredProviderId) return activeProvider;
-    return (
-      visibleProviders.find((p) => p.providerId === hoveredProviderId) ?? activeProvider
-    );
-  }, [activeProvider, hoveredProviderId, visibleProviders]);
 
   React.useEffect(() => {
     if (!open) return;
@@ -206,17 +522,10 @@ export const ProviderSelectorPopover: React.FC<ProviderSelectorPopoverProps> = (
     };
   }, [open]);
 
-  const handleOpenChange = React.useCallback((nextOpen: boolean) => {
-    setOpen(nextOpen);
-    if (!nextOpen) {
-      setHoveredProviderId(null);
-    }
-  }, []);
-
   const needsAuth = activeProvider.authStatus === 'auth_required';
 
   return (
-    <Popover.Root open={open} onOpenChange={handleOpenChange}>
+    <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger
         type="button"
         data-slot="provider-selector-trigger"
@@ -267,276 +576,15 @@ export const ProviderSelectorPopover: React.FC<ProviderSelectorPopoverProps> = (
             data-slot="provider-selector-popover"
             className="composer-baseui-popup popover-glass w-[min(352px,calc(100vw-24px))] overflow-hidden rounded-xl border border-border text-[12px] text-popover-foreground outline-none"
           >
-            {isReadOnly ? (
-              <div data-slot="provider-readonly-card" className="space-y-2.5 p-3">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="flex min-w-0 items-center gap-2 font-medium text-foreground">
-                    <ProviderBrandBadge
-                      providerId={activeProvider.providerId}
-                      displayName={activeProvider.displayName}
-                      harnessKind={activeProvider.harnessKind}
-                      size={16}
-                    />
-                    <span className="truncate">{activeProvider.displayName}</span>
-                    {activeProvider.version ? (
-                      <span className="truncate text-[11px] font-normal text-muted-foreground">
-                        {activeProvider.version}
-                      </span>
-                    ) : null}
-                  </span>
-                  <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground">
-                    {activeProvider.transportLabel}
-                  </span>
-                </div>
-
-                <p className="text-[11.5px] leading-relaxed text-muted-foreground">
-                  {activeProvider.summary}
-                </p>
-
-                <div
-                  data-slot="provider-capability-matrix"
-                  className="flex flex-wrap gap-1"
-                >
-                  {CAPABILITY_MATRIX_ITEMS.map(({ key, label }) => {
-                    const supported = Boolean(activeProvider.capabilities[key]);
-                    return (
-                      <span
-                        key={key}
-                        className={cn(
-                          'rounded px-1.5 py-0.5 text-[11px]',
-                          supported
-                            ? 'bg-primary/12 text-primary'
-                            : 'bg-muted text-muted-foreground/70 line-through',
-                        )}
-                      >
-                        {label}
-                      </span>
-                    );
-                  })}
-                </div>
-
-                {onForkToWelcome ? (
-                  <button
-                    type="button"
-                    data-slot="provider-fork-action"
-                    onClick={() => {
-                      handleOpenChange(false);
-                      onForkToWelcome();
-                    }}
-                    className="w-full rounded-lg border border-border bg-muted/45 px-2.5 py-1.5 text-[12px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
-                  >
-                    携当前工作区与摘要，换用其他 Provider 新建对话 →
-                  </button>
-                ) : null}
-              </div>
-            ) : (
-              <div>
-                <div className="flex items-center justify-between border-b border-border/70 px-3 py-2 text-[11.5px] text-muted-foreground">
-                  <span className="font-medium text-foreground">选择智能体 Provider</span>
-                  <span>协议策略仅作副标</span>
-                </div>
-
-                <div className="max-h-64 space-y-2 overflow-y-auto p-1.5">
-                  {/* 第一段：可用分组（默认展开） */}
-                  {partitioned.ready.length > 0 ? (
-                    <div data-slot="provider-group-ready">
-                      <div className="px-2 py-0.5 text-[10.5px] font-medium text-muted-foreground">
-                        可用 ({partitioned.ready.length})
-                      </div>
-                      <div className="space-y-0.5">
-                        {partitioned.ready.map((item) => {
-                          const isSelected = item.providerId === activeProvider.providerId;
-                          return (
-                            <button
-                              key={item.providerId}
-                              type="button"
-                              data-slot="provider-option"
-                              data-provider-id={item.providerId}
-                              data-auth-status="ready"
-                              onMouseEnter={() => setHoveredProviderId(item.providerId)}
-                              onFocus={() => setHoveredProviderId(item.providerId)}
-                              onClick={() => {
-                                onSelectProvider?.(item);
-                                handleOpenChange(false);
-                              }}
-                              className={cn(
-                                'flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left tx-fast cursor-pointer',
-                                isSelected
-                                  ? 'bg-accent text-foreground'
-                                  : 'text-foreground hover:bg-accent/70',
-                              )}
-                            >
-                              <span className="flex min-w-0 items-center gap-2">
-                                <ProviderBrandBadge
-                                  providerId={item.providerId}
-                                  displayName={item.displayName}
-                                  harnessKind={item.harnessKind}
-                                  size={16}
-                                />
-                                <span className="truncate text-[13px] font-medium text-foreground">
-                                  {item.displayName}
-                                </span>
-                                {item.version ? (
-                                  <span className="truncate text-[11px] text-muted-foreground/80">
-                                    {item.version}
-                                  </span>
-                                ) : null}
-                              </span>
-                              <span className="flex shrink-0 items-center gap-1.5">
-                                <span className="font-mono text-[10.5px] text-muted-foreground/75">
-                                  {item.transportLabel}
-                                </span>
-                                {isSelected ? (
-                                  <Check className="size-3.5 text-primary" strokeWidth={2} />
-                                ) : null}
-                              </span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  ) : null}
-
-                  {/* 第二段：待授权分组（绝不禁用置灰，允许直接选中） */}
-                  {partitioned.authRequired.length > 0 ? (
-                    <div data-slot="provider-group-auth">
-                      <div className="px-2 py-0.5 text-[10.5px] font-medium text-amber">
-                        待授权 · 可直接选中 ({partitioned.authRequired.length})
-                      </div>
-                      <div className="space-y-0.5">
-                        {partitioned.authRequired.map((item) => {
-                          const isSelected = item.providerId === activeProvider.providerId;
-                          return (
-                            <button
-                              key={item.providerId}
-                              type="button"
-                              data-slot="provider-option"
-                              data-provider-id={item.providerId}
-                              data-auth-status="auth_required"
-                              onMouseEnter={() => setHoveredProviderId(item.providerId)}
-                              onFocus={() => setHoveredProviderId(item.providerId)}
-                              onClick={() => {
-                                onSelectProvider?.(item);
-                                handleOpenChange(false);
-                              }}
-                              className={cn(
-                                'flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left tx-fast cursor-pointer',
-                                isSelected
-                                  ? 'bg-accent text-foreground'
-                                  : 'text-foreground hover:bg-accent/70',
-                              )}
-                            >
-                              <span className="flex min-w-0 items-center gap-2">
-                                <ProviderBrandBadge
-                                  providerId={item.providerId}
-                                  displayName={item.displayName}
-                                  harnessKind={item.harnessKind}
-                                  size={16}
-                                />
-                                <span className="truncate text-[13px] font-medium text-foreground">
-                                  {item.displayName}
-                                </span>
-                                <span className="shrink-0 rounded bg-amber-soft px-1.5 py-0.5 text-[10px] font-medium text-amber">
-                                  需授权
-                                </span>
-                              </span>
-                              <span className="flex shrink-0 items-center gap-1.5">
-                                <span className="font-mono text-[10.5px] text-muted-foreground/75">
-                                  {item.transportLabel}
-                                </span>
-                                {isSelected ? (
-                                  <Check className="size-3.5 text-primary" strokeWidth={2} />
-                                ) : null}
-                              </span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  ) : null}
-
-                  {/* 第三段：未就绪分组（默认折叠收拢） */}
-                  {partitioned.unavailable.length > 0 ? (
-                    <div
-                      data-slot="provider-group-unavailable"
-                      className="border-t border-border/60 pt-1"
-                    >
-                      <button
-                        type="button"
-                        data-slot="provider-unavailable-toggle"
-                        aria-expanded={showUnavailable}
-                        onClick={() => setShowUnavailable((prev) => !prev)}
-                        className="flex w-full items-center justify-between rounded-lg px-2 py-1 text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent/60"
-                      >
-                        <span>查看 {partitioned.unavailable.length} 个未就绪 Provider</span>
-                        <ChevronDown
-                          className={cn(
-                            'size-3.5 transition-transform duration-150',
-                            showUnavailable && 'rotate-180',
-                          )}
-                          strokeWidth={1.75}
-                        />
-                      </button>
-
-                      {showUnavailable ? (
-                        <div className="mt-1 space-y-1">
-                          {partitioned.unavailable.map((item) => (
-                            <div
-                              key={item.providerId}
-                              data-slot="provider-option-unavailable"
-                              data-provider-id={item.providerId}
-                              onMouseEnter={() => setHoveredProviderId(item.providerId)}
-                              className="rounded-lg px-2.5 py-1.5 opacity-60 hover:bg-accent/40"
-                            >
-                              <div className="flex items-center justify-between gap-2 text-[12.5px]">
-                                <span className="flex min-w-0 items-center gap-2">
-                                  <ProviderBrandBadge
-                                    providerId={item.providerId}
-                                    displayName={item.displayName}
-                                    harnessKind={item.harnessKind}
-                                    size={15}
-                                  />
-                                  <span className="truncate">{item.displayName}</span>
-                                </span>
-                                <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
-                                  {item.transportLabel}
-                                </span>
-                              </div>
-                              <div className="mt-0.5 flex items-center justify-between gap-2 pl-6 text-[11px] text-muted-foreground">
-                                <span className="truncate">
-                                  {item.unavailableReason || '当前节点尚未检测到该运行时'}
-                                </span>
-                                {onOpenSettings ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      handleOpenChange(false);
-                                      onOpenSettings();
-                                    }}
-                                    className="inline-flex shrink-0 items-center gap-0.5 text-primary hover:underline cursor-pointer"
-                                  >
-                                    <Settings className="size-3" strokeWidth={1.75} />
-                                    <span>设置</span>
-                                  </button>
-                                ) : null}
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      ) : null}
-                    </div>
-                  ) : null}
-                </div>
-
-                {/* 底部固定一行悬停 Capability 摘要 */}
-                <div
-                  data-slot="provider-capability-summary"
-                  className="border-t border-border/80 bg-muted/45 px-3 py-2 text-[11.5px] leading-snug text-muted-foreground"
-                >
-                  {previewProvider.summary}
-                </div>
-              </div>
-            )}
+            <ProviderPickerContent
+              activeProvider={activeProvider}
+              providers={providers}
+              isReadOnly={isReadOnly}
+              onSelectProvider={onSelectProvider}
+              onForkToWelcome={onForkToWelcome}
+              onOpenSettings={onOpenSettings}
+              onRequestClose={() => setOpen(false)}
+            />
           </Popover.Popup>
         </Popover.Positioner>
       </Popover.Portal>

@@ -15,6 +15,7 @@ import type {
   ConnectionState,
   HarnessInfo__Output,
   LocalDaemonProbeResult,
+  LocalRuntimeLaunchMode,
   RemoteNodeProfile,
 } from '@shared/types/index';
 import { getVerdorClient } from '@/platform/runtime';
@@ -115,6 +116,8 @@ export interface ConnectionStoreState {
   profiles: RemoteNodeProfile[];
   /** 是否正在执行连接握手过程。 */
   connecting: boolean;
+  /** 是否正在执行启动阶段的自动连接本机运行时流程。 */
+  startupAutoConnecting: boolean;
   /** 是否正在强制探测或刷新可用 Harness 列表。 */
   harnessesProbing: boolean;
   /** 最近一次连接或探活失败的错误消息；无错误时为 `null`。 */
@@ -141,6 +144,15 @@ export interface ConnectionStoreState {
    * @throws 连接失败时将状态标记为 `'error'`、记录 `lastError` 后重新抛出原异常
    */
   connect: (config: ConnectionConfig) => Promise<ConnectionState>;
+  /**
+   * 按本地运行时启动偏好连接本机节点：
+   * 若探测到已有常驻 Daemon 运行则优先直连复用；否则按 `launchMode` 启动临时运行时（`'ephemeral'`）或后台常驻 Daemon（`'persistent'`）。
+   */
+  connectLocalByPreference: (launchMode: LocalRuntimeLaunchMode) => Promise<ConnectionState>;
+  /**
+   * 在应用启动后执行至多一次的自动连接流程（兼容 React StrictMode 双重挂载，失败时静默停留在引导页）。
+   */
+  autoConnectLocalStartup: (launchMode: LocalRuntimeLaunchMode) => Promise<ConnectionState | null>;
   /** 主动断开当前守护进程连接并同步更新断开状态。 */
   disconnect: () => Promise<ConnectionState>;
   /** 手动切换当前激活节点标识（传 `null` 表示清空激活焦点）。 */
@@ -161,6 +173,9 @@ export interface ConnectionStoreState {
   reset: () => void;
 }
 
+// 启动自动连接去重标记，避免 React StrictMode 双次挂载并发拉起多个本地运行时。
+let startupAutoConnectAttempted = false;
+
 /**
  * 管理守护进程节点连接、远程节点档案与 Harness 探测的 Zustand Store。
  *
@@ -177,6 +192,7 @@ export const useConnectionStore = create<ConnectionStoreState>((set, get) => ({
   probingLocal: false,
   profiles: [],
   connecting: false,
+  startupAutoConnecting: false,
   harnessesProbing: false,
   lastError: null,
 
@@ -254,6 +270,39 @@ export const useConnectionStore = create<ConnectionStoreState>((set, get) => ({
     }
   },
 
+  connectLocalByPreference: async (launchMode) => {
+    const probe = await get()
+      .probeLocalDaemon()
+      .catch(() => null);
+    if (probe?.alive) {
+      return get().connect({ mode: 'persistent', autoStart: false });
+    }
+    if (launchMode === 'persistent') {
+      return get().connect({ mode: 'persistent', autoStart: true });
+    }
+    return get().connect({ mode: 'ephemeral' });
+  },
+
+  autoConnectLocalStartup: async (launchMode) => {
+    const currentStatus = get().connection.status;
+    if (
+      startupAutoConnectAttempted ||
+      currentStatus === 'connected' ||
+      currentStatus === 'connecting'
+    ) {
+      return null;
+    }
+    startupAutoConnectAttempted = true;
+    set({ startupAutoConnecting: true, lastError: null });
+    try {
+      return await get().connectLocalByPreference(launchMode);
+    } catch {
+      return get().connection;
+    } finally {
+      set({ startupAutoConnecting: false });
+    }
+  },
+
   disconnect: async () => {
     const next = await getVerdorClient().disconnect();
     get().applyConnectionState(next);
@@ -302,6 +351,7 @@ export const useConnectionStore = create<ConnectionStoreState>((set, get) => ({
   },
 
   reset: () => {
+    startupAutoConnectAttempted = false;
     set({
       nodes: [],
       activeNodeId: null,
@@ -309,6 +359,7 @@ export const useConnectionStore = create<ConnectionStoreState>((set, get) => ({
       probeResult: null,
       probingLocal: false,
       connecting: false,
+      startupAutoConnecting: false,
       harnessesProbing: false,
       lastError: null,
     });
