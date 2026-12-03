@@ -11,14 +11,21 @@ import type { Transport } from '@connectrpc/connect';
 import type { VerdorClient } from '@shared/contracts/desktop-api';
 import type {
   BackgroundTaskSummary__Output,
+  CommitWorkspaceChangesInput,
+  CommitWorkspaceChangesResponse__Output,
   ConnectionConfig,
   ConnectionState,
   ControlBackgroundResponse__Output,
   CreateSessionInput,
+  CreateWorktreeInput,
   DeleteSessionResponse__Output,
   DesktopPreferences,
+  DiscardWorkspaceFilesInput,
+  DiscardWorkspaceFilesResponse__Output,
   GetConfigSummaryResponse__Output,
   GetDiagnosticsResponse__Output,
+  GetFileDiffInput,
+  GetFileDiffResponse__Output,
   GetGitStatusResponse__Output,
   GetIdentityResponse__Output,
   GetPluginViewInput,
@@ -29,6 +36,8 @@ import type {
   HubZkRelayRemoteConfig,
   InvokePluginActionInput,
   InvokePluginActionResult,
+  ListDirectoryInput,
+  ListDirectoryResponse__Output,
   ListPluginsInput,
   ListPluginsResult,
   LocalDaemonProbeResult,
@@ -40,7 +49,10 @@ import type {
   PreviewLinkResult,
   ReadPluginAssetInput,
   ReadPluginAssetResult,
+  ReadWorkspaceFileInput,
+  ReadWorkspaceFileResult,
   RemoteNodeProfile,
+  RemoveWorktreeInput,
   SendSessionCommandInput,
   SendSessionCommandResponse__Output,
   SerializedBackgroundFrame,
@@ -50,7 +62,11 @@ import type {
   SetPluginTrustInput,
   SkillInfo__Output,
   SlashCommandInfo__Output,
+  StageWorkspaceFilesInput,
+  StageWorkspaceFilesResponse__Output,
   TaskScope,
+  WatchWorkspaceDirsInput,
+  WatchWorkspaceDirsResponse__Output,
   WorktreeInfo__Output,
 } from '@shared/types/index';
 import { UnsupportedInWebRuntimeError } from '../capabilities';
@@ -296,8 +312,8 @@ export class WebConnectAdapter implements VerdorClient {
   }
 
   /** 注册指定后台任务流的中止控制句柄。 */
-  async watchBackground(taskId: string, _afterOffset: string | number = 0): Promise<{ watching: boolean }> {
-    return this.streamHub.watchBackground(taskId);
+  async watchBackground(taskId: string, afterOffset: string | number = 0): Promise<{ watching: boolean }> {
+    return this.streamHub.watchBackground(taskId, afterOffset, this.getEndpointConfig());
   }
 
   /** 取消并释放指定后台任务的中止控制句柄。 */
@@ -348,6 +364,55 @@ export class WebConnectAdapter implements VerdorClient {
   /** 列出指定会话上下文内可用的斜杠命令清单。 */
   listCommands(sessionId: string): Promise<SlashCommandInfo__Output[]> {
     return serviceRpc.listCommandsViaConnect(this.getEndpointConfig(), sessionId);
+  }
+
+  /** 为远端工作区创建隔离 Git Worktree。 */
+  createWorktree(req: CreateWorktreeInput): Promise<WorktreeInfo__Output> {
+    return serviceRpc.createWorktreeViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 移除远端工作区关联的非主 Git Worktree。 */
+  removeWorktree(req: RemoveWorktreeInput): Promise<boolean> {
+    return serviceRpc.removeWorktreeViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 拉取指定文件的 Unified Diff。 */
+  getFileDiff(req: GetFileDiffInput): Promise<GetFileDiffResponse__Output> {
+    return serviceRpc.getFileDiffViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 暂存或取消暂存远端工作区文件。 */
+  stageWorkspaceFiles(req: StageWorkspaceFilesInput): Promise<StageWorkspaceFilesResponse__Output> {
+    return serviceRpc.stageWorkspaceFilesViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 丢弃/回滚远端工作区指定文件修改。 */
+  discardWorkspaceFiles(
+    req: DiscardWorkspaceFilesInput,
+  ): Promise<DiscardWorkspaceFilesResponse__Output> {
+    return serviceRpc.discardWorkspaceFilesViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 提交远端工作区已暂存变更。 */
+  commitWorkspaceChanges(
+    req: CommitWorkspaceChangesInput,
+  ): Promise<CommitWorkspaceChangesResponse__Output> {
+    return serviceRpc.commitWorkspaceChangesViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 按层读取远端工作区目录条目。 */
+  listDirectory(req: ListDirectoryInput): Promise<ListDirectoryResponse__Output> {
+    return serviceRpc.listDirectoryViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 安全读取远端工作区文件正文或白名单图片内容。 */
+  readWorkspaceFile(req: ReadWorkspaceFileInput): Promise<ReadWorkspaceFileResult> {
+    return serviceRpc.readWorkspaceFileViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 注册远端工作区展开目录变更监听。 */
+  watchWorkspaceDirs(req: WatchWorkspaceDirsInput): Promise<WatchWorkspaceDirsResponse__Output> {
+    return serviceRpc.watchWorkspaceDirsViaConnect(this.getEndpointConfig(), req);
   }
 
   /** 获取脱敏后的远端守护进程配置摘要。 */

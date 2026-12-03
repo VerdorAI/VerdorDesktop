@@ -7,18 +7,34 @@
 
 import type { IPC_EVENTS, IPC_INVOKE } from '../channels';
 import type {
+  CommitWorkspaceChangesInput,
+  CommitWorkspaceChangesResponse__Output,
   ConnectionState,
+  CreateWorktreeInput,
+  DiscardWorkspaceFilesInput,
+  DiscardWorkspaceFilesResponse__Output,
   GetConfigSummaryResponse__Output,
   GetDiagnosticsResponse__Output,
+  GetFileDiffInput,
+  GetFileDiffResponse__Output,
   GetGitStatusResponse__Output,
   GetIdentityResponse__Output,
+  ListDirectoryInput,
+  ListDirectoryResponse__Output,
   MentionCandidate__Output,
   NoticeFrame__Output,
+  ReadWorkspaceFileInput,
+  ReadWorkspaceFileResult,
+  RemoveWorktreeInput,
   SerializedBackgroundFrame,
   SessionServerFrame__Output,
   SessionSnapshotRefreshEvent,
   SkillInfo__Output,
   SlashCommandInfo__Output,
+  StageWorkspaceFilesInput,
+  StageWorkspaceFilesResponse__Output,
+  WatchWorkspaceDirsInput,
+  WatchWorkspaceDirsResponse__Output,
   WorktreeInfo__Output,
 } from '../../types/index';
 
@@ -80,6 +96,46 @@ export interface WorkspaceDesktopApi {
    * @returns 斜杠命令元信息列表
    */
   listCommands(sessionId: string): Promise<SlashCommandInfo__Output[]>;
+}
+
+/**
+ * 对应 `verdor.core.v1.WorkspaceService` 增量扩展的 Worktree 写操作、直接 FS 与 Git 读写桥接契约。
+ *
+ * @remarks
+ * 在 {@link VerdorDesktopApi} 上以 `Partial` 形式向后兼容混入，客户端适配器层（{@link VerdorClient}）
+ * 统一提供完整方法，并在旧版预加载或守护进程缺口时抛出带 `UNIMPLEMENTED` 信息的异常供上层降级。
+ */
+export interface WorkspaceDirectBridge {
+  /** 为工作区创建新的隔离 Git Worktree。 */
+  createWorktree(req: CreateWorktreeInput): Promise<WorktreeInfo__Output>;
+
+  /** 移除工作区关联的非主 Git Worktree。 */
+  removeWorktree(req: RemoveWorktreeInput): Promise<boolean>;
+
+  /** 拉取指定文件的 Unified Diff（含已暂存、未暂存及未跟踪新文件）。 */
+  getFileDiff(req: GetFileDiffInput): Promise<GetFileDiffResponse__Output>;
+
+  /** 暂存或取消暂存指定工作区文件并返回最新 Git 状态。 */
+  stageWorkspaceFiles(req: StageWorkspaceFilesInput): Promise<StageWorkspaceFilesResponse__Output>;
+
+  /** 丢弃/回滚指定工作区文件变更并返回最新 Git 状态。 */
+  discardWorkspaceFiles(
+    req: DiscardWorkspaceFilesInput,
+  ): Promise<DiscardWorkspaceFilesResponse__Output>;
+
+  /** 提交已暂存工作区变更并返回新提交哈希与最新 Git 状态。 */
+  commitWorkspaceChanges(
+    req: CommitWorkspaceChangesInput,
+  ): Promise<CommitWorkspaceChangesResponse__Output>;
+
+  /** 按层读取工作区受控目录内容（遵循 `os.Root` 沙箱与 `.gitignore` 规则）。 */
+  listDirectory(req: ListDirectoryInput): Promise<ListDirectoryResponse__Output>;
+
+  /** 安全读取工作区文本文件（硬上限 256 KiB）或白名单图像内容（上限 2 MiB）。 */
+  readWorkspaceFile(req: ReadWorkspaceFileInput): Promise<ReadWorkspaceFileResult>;
+
+  /** 向守护进程注册当前展开目录的 `fsnotify` 变更监听（上限 256 目录）。 */
+  watchWorkspaceDirs(req: WatchWorkspaceDirsInput): Promise<WatchWorkspaceDirsResponse__Output>;
 }
 
 // ==============================

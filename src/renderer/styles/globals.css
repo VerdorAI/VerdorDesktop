@@ -815,3 +815,28 @@ html[data-window-visible="false"] *::after {
     animation: flip-down-in-reduced 140ms var(--ease-standard) forwards;
   }
 }
+
+/* Pele 离线 Mermaid 图表主题映射（自动随日和竹影 Light / 墨竹夜露 Dark 无重绘切换） */
+.pele {
+  --pele-bg: transparent;
+  --pele-fg: var(--foreground);
+  --pele-fg-on-light: #1e1d1a;
+  --pele-fg-on-dark: #ecebe6;
+  --pele-muted: var(--muted-foreground);
+  --pele-line: var(--muted-foreground);
+  --pele-surface: var(--card);
+  --pele-surface-alt: var(--muted);
+  --pele-border: var(--border);
+  --pele-accent: var(--primary);
+  --pele-error: var(--destructive);
+  --pele-critical: var(--verdor-amber);
+  --pele-font: var(--font-sans);
+  --pele-font-mono: var(--font-mono);
+  --pele-radius: 8px;
+  --pele-series-1: var(--primary);
+  --pele-series-2: var(--review);
+  --pele-series-3: var(--verdor-amber);
+  --pele-series-4: #6ca0dc;
+  --pele-series-5: #56b6c2;
+  --pele-series-6: var(--destructive);
+}

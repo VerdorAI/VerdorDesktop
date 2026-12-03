@@ -1,0 +1,90 @@
+import type { DirectoryEntry__Output, MentionCandidate__Output } from '@shared/types/index';
+import type { PendingReviewComment } from '../workspace.store';
+
+export const FILE_PAGE_BYTES = 256 * 1024;
+export const FILE_PREVIEW_LIMIT = 40;
+
+export function isUnimplemented(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  return code === 12 || code === 'UNIMPLEMENTED' || code === 'unimplemented' ||
+    /\bunimplemented\b|^(?:Error: )?12(?:\b|:)/i.test(String(error));
+}
+
+export function workspaceCacheKey(root: string, path: string): string {
+  return `${root}::${path}`;
+}
+
+export function fileDiffKey(root: string, path: string, staged: boolean): string {
+  return workspaceCacheKey(root, `${staged ? 'staged' : 'unstaged'}::${path}`);
+}
+
+export function workspaceRelativePath(root: string, path: string): string {
+  const prefix = root.replace(/\/$/, '') + '/';
+  return path.startsWith(prefix) ? path.slice(prefix.length) : path;
+}
+
+export function parentDirectory(path: string): string {
+  return path.slice(0, Math.max(0, path.lastIndexOf('/')));
+}
+
+export function mentionDirectoryEntries(
+  root: string, dir: string, candidates: readonly MentionCandidate__Output[],
+): DirectoryEntry__Output[] {
+  const entries = new Map<string, DirectoryEntry__Output>();
+  const prefix = dir ? `${dir}/` : '';
+  for (const candidate of candidates) {
+    const path = workspaceRelativePath(root, candidate.path).replace(/\/$/, '');
+    if (!path.startsWith(prefix) || path.startsWith('/') || path.split('/').includes('..')) continue;
+    const [name, ...rest] = path.slice(prefix.length).split('/');
+    if (!name) continue;
+    const isDir = rest.length > 0 || /^(?:directory|dir|folder)$/i.test(candidate.kind);
+    if (entries.get(name)?.isDir) continue;
+    entries.set(name, {
+      path: prefix + name, name, isDir, sizeBytes: '0', modTimeUnixMs: '0',
+      isIgnored: false, gitStatus: '',
+    });
+  }
+  return [...entries.values()];
+}
+
+export function formatPendingReviewForComposer(comments: readonly PendingReviewComment[]): string {
+  if (!comments.length) return '';
+  return ['请处理以下代码审阅意见：', ...comments.map((item) => {
+    const lines = item.startLine === item.endLine
+      ? `L${item.startLine}` : `L${item.startLine}–L${item.endLine}`;
+    const side = item.side === 'deletions' ? '（旧版）' : '';
+    return `- ${item.filePath}:${lines}${side}\n  ${item.comment.trim().replace(/\n/g, '\n  ')}`;
+  })].join('\n');
+}
+
+const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/x-icon', 'image/vnd.microsoft.icon']);
+
+export function createPreviewUrl(mime: string, data: Uint8Array, text: string, truncated: boolean): string | undefined {
+  if (truncated || typeof URL.createObjectURL !== 'function') return;
+  if (mime === 'image/svg+xml' && text) return URL.createObjectURL(new Blob([text], { type: mime }));
+  if (data.length && IMAGE_TYPES.has(mime)) {
+    return URL.createObjectURL(new Blob([new Uint8Array(data)], { type: mime }));
+  }
+}
+
+export const isGitConflict = (status: string): boolean => /^(?:C|U|DD|AU|UD|UA|DU|AA|UU)$/.test(status);
+
+interface GitChange {
+  path: string;
+  oldPath: string;
+  staged: boolean;
+  status: string;
+}
+
+/** Porcelain v2 的 XY 分别描述索引区与工作区，两列都修改时都应可审阅。 */
+export function splitGitChanges(changes: readonly GitChange[]): GitChange[] {
+  return changes.flatMap((change) => {
+    if (isGitConflict(change.status)) return [{ ...change, staged: false }];
+    if (!/^[.MADRCT]{2}$/.test(change.status) || change.status === '..') return [change];
+    const [index, working] = change.status;
+    return [
+      ...(index === '.' ? [] : [{ ...change, staged: true, status: index }]),
+      ...(working === '.' ? [] : [{ ...change, staged: false, status: working }]),
+    ];
+  });
+}

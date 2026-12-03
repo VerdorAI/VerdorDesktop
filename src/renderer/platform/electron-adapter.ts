@@ -7,17 +7,28 @@
  * 始终与 Electron 全局变量解耦，并对可选的插件能力方法提供向后兼容降级。
  */
 
-import type { VerdorClient, VerdorDesktopApi } from '@shared/contracts/desktop-api';
+import type {
+  DesktopBrowserBridge,
+  VerdorClient,
+  VerdorDesktopApi,
+} from '@shared/contracts/desktop-api';
 import type {
   BackgroundTaskSummary__Output,
+  CommitWorkspaceChangesInput,
+  CommitWorkspaceChangesResponse__Output,
   ConnectionConfig,
   ConnectionState,
   ControlBackgroundResponse__Output,
   CreateSessionInput,
+  CreateWorktreeInput,
   DeleteSessionResponse__Output,
   DesktopPreferences,
+  DiscardWorkspaceFilesInput,
+  DiscardWorkspaceFilesResponse__Output,
   GetConfigSummaryResponse__Output,
   GetDiagnosticsResponse__Output,
+  GetFileDiffInput,
+  GetFileDiffResponse__Output,
   GetGitStatusResponse__Output,
   GetIdentityResponse__Output,
   GetPluginViewInput,
@@ -26,6 +37,8 @@ import type {
   HarnessInfo__Output,
   InvokePluginActionInput,
   InvokePluginActionResult,
+  ListDirectoryInput,
+  ListDirectoryResponse__Output,
   ListPluginsInput,
   ListPluginsResult,
   LocalDaemonProbeResult,
@@ -37,7 +50,10 @@ import type {
   PreviewLinkResult,
   ReadPluginAssetInput,
   ReadPluginAssetResult,
+  ReadWorkspaceFileInput,
+  ReadWorkspaceFileResult,
   RemoteNodeProfile,
+  RemoveWorktreeInput,
   SendSessionCommandInput,
   SendSessionCommandResponse__Output,
   SerializedBackgroundFrame,
@@ -47,7 +63,11 @@ import type {
   SetPluginTrustInput,
   SkillInfo__Output,
   SlashCommandInfo__Output,
+  StageWorkspaceFilesInput,
+  StageWorkspaceFilesResponse__Output,
   TaskScope,
+  WatchWorkspaceDirsInput,
+  WatchWorkspaceDirsResponse__Output,
   WorktreeInfo__Output,
 } from '@shared/types/index';
 
@@ -75,6 +95,11 @@ export class ElectronIpcAdapter implements VerdorClient {
    */
   constructor(bridge: VerdorDesktopApi) {
     this.bridge = bridge;
+  }
+
+  /** Electron 主进程原生内嵌浏览器桥接（透传 `window.verdor.browser`）。 */
+  get browser(): DesktopBrowserBridge | undefined {
+    return this.bridge.browser;
   }
 
   /** 获取当前守护进程连接状态快照。 */
@@ -265,6 +290,82 @@ export class ElectronIpcAdapter implements VerdorClient {
   /** 列出指定会话上下文内可用的斜杠命令清单。 */
   listCommands(sessionId: string): Promise<SlashCommandInfo__Output[]> {
     return this.bridge.listCommands(sessionId);
+  }
+
+  /** 为工作区创建隔离 Git Worktree。 */
+  createWorktree(req: CreateWorktreeInput): Promise<WorktreeInfo__Output> {
+    if (typeof this.bridge.createWorktree !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: WorkspaceService.CreateWorktree'));
+    }
+    return this.bridge.createWorktree(req);
+  }
+
+  /** 移除工作区关联的非主 Git Worktree。 */
+  removeWorktree(req: RemoveWorktreeInput): Promise<boolean> {
+    if (typeof this.bridge.removeWorktree !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: WorkspaceService.RemoveWorktree'));
+    }
+    return this.bridge.removeWorktree(req);
+  }
+
+  /** 拉取指定文件的 Unified Diff。 */
+  getFileDiff(req: GetFileDiffInput): Promise<GetFileDiffResponse__Output> {
+    if (typeof this.bridge.getFileDiff !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: WorkspaceService.GetFileDiff'));
+    }
+    return this.bridge.getFileDiff(req);
+  }
+
+  /** 暂存或取消暂存指定工作区文件。 */
+  stageWorkspaceFiles(req: StageWorkspaceFilesInput): Promise<StageWorkspaceFilesResponse__Output> {
+    if (typeof this.bridge.stageWorkspaceFiles !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: WorkspaceService.StageWorkspaceFiles'));
+    }
+    return this.bridge.stageWorkspaceFiles(req);
+  }
+
+  /** 丢弃/回滚指定工作区文件修改。 */
+  discardWorkspaceFiles(
+    req: DiscardWorkspaceFilesInput,
+  ): Promise<DiscardWorkspaceFilesResponse__Output> {
+    if (typeof this.bridge.discardWorkspaceFiles !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: WorkspaceService.DiscardWorkspaceFiles'));
+    }
+    return this.bridge.discardWorkspaceFiles(req);
+  }
+
+  /** 提交已暂存的工作区变更。 */
+  commitWorkspaceChanges(
+    req: CommitWorkspaceChangesInput,
+  ): Promise<CommitWorkspaceChangesResponse__Output> {
+    if (typeof this.bridge.commitWorkspaceChanges !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: WorkspaceService.CommitWorkspaceChanges'));
+    }
+    return this.bridge.commitWorkspaceChanges(req);
+  }
+
+  /** 按层读取工作区目录条目。 */
+  listDirectory(req: ListDirectoryInput): Promise<ListDirectoryResponse__Output> {
+    if (typeof this.bridge.listDirectory !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: WorkspaceService.ListDirectory'));
+    }
+    return this.bridge.listDirectory(req);
+  }
+
+  /** 安全读取工作区文件正文或白名单图片内容。 */
+  readWorkspaceFile(req: ReadWorkspaceFileInput): Promise<ReadWorkspaceFileResult> {
+    if (typeof this.bridge.readWorkspaceFile !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: WorkspaceService.ReadWorkspaceFile'));
+    }
+    return this.bridge.readWorkspaceFile(req);
+  }
+
+  /** 注册工作区已展开目录的 `fsnotify` 变更监听。 */
+  watchWorkspaceDirs(req: WatchWorkspaceDirsInput): Promise<WatchWorkspaceDirsResponse__Output> {
+    if (typeof this.bridge.watchWorkspaceDirs !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: WorkspaceService.WatchWorkspaceDirs'));
+    }
+    return this.bridge.watchWorkspaceDirs(req);
   }
 
   /** 获取严格脱敏后的守护进程全局配置摘要。 */

@@ -1,5 +1,16 @@
 import { ipcMain } from 'electron';
 import { IPC_INVOKE } from '../../shared/contracts/channels';
+import type {
+  CommitWorkspaceChangesInput,
+  CreateWorktreeInput,
+  DiscardWorkspaceFilesInput,
+  GetFileDiffInput,
+  ListDirectoryInput,
+  ReadWorkspaceFileInput,
+  RemoveWorktreeInput,
+  StageWorkspaceFilesInput,
+  WatchWorkspaceDirsInput,
+} from '../../shared/types';
 import type { ConnectionManager } from '../connection-manager';
 
 // ==============================
@@ -37,11 +48,48 @@ export function registerWorkspaceIpc(manager: ConnectionManager): string[] {
     bridge.listCommands(sessionId),
   );
 
+  ipcMain.handle(IPC_INVOKE.workspaceCreateWorktree, (_evt, req: CreateWorktreeInput) =>
+    bridge.createWorktree(req),
+  );
+  ipcMain.handle(IPC_INVOKE.workspaceRemoveWorktree, (_evt, req: RemoveWorktreeInput) =>
+    bridge.removeWorktree(req),
+  );
+  ipcMain.handle(IPC_INVOKE.workspaceGetFileDiff, (_evt, req: GetFileDiffInput) =>
+    bridge.getFileDiff(req),
+  );
+  ipcMain.handle(IPC_INVOKE.workspaceStageFiles, (_evt, req: StageWorkspaceFilesInput) =>
+    bridge.stageWorkspaceFiles(req),
+  );
+  ipcMain.handle(IPC_INVOKE.workspaceDiscardFiles, (_evt, req: DiscardWorkspaceFilesInput) =>
+    bridge.discardWorkspaceFiles(req),
+  );
+  ipcMain.handle(IPC_INVOKE.workspaceCommitChanges, (_evt, req: CommitWorkspaceChangesInput) =>
+    bridge.commitWorkspaceChanges(req),
+  );
+  ipcMain.handle(IPC_INVOKE.workspaceListDirectory, (_evt, req: ListDirectoryInput) =>
+    bridge.listDirectory(req),
+  );
+  ipcMain.handle(IPC_INVOKE.workspaceReadFile, (_evt, req: ReadWorkspaceFileInput) =>
+    bridge.readWorkspaceFile(req),
+  );
+  ipcMain.handle(IPC_INVOKE.workspaceWatchDirs, (_evt, req: WatchWorkspaceDirsInput) =>
+    bridge.watchWorkspaceDirs(req),
+  );
+
   return [
     IPC_INVOKE.workspaceCompleteMention,
     IPC_INVOKE.workspaceGetGitStatus,
     IPC_INVOKE.workspaceListWorktrees,
     IPC_INVOKE.workspaceListSkills,
     IPC_INVOKE.workspaceListCommands,
+    IPC_INVOKE.workspaceCreateWorktree,
+    IPC_INVOKE.workspaceRemoveWorktree,
+    IPC_INVOKE.workspaceGetFileDiff,
+    IPC_INVOKE.workspaceStageFiles,
+    IPC_INVOKE.workspaceDiscardFiles,
+    IPC_INVOKE.workspaceCommitChanges,
+    IPC_INVOKE.workspaceListDirectory,
+    IPC_INVOKE.workspaceReadFile,
+    IPC_INVOKE.workspaceWatchDirs,
   ];
 }

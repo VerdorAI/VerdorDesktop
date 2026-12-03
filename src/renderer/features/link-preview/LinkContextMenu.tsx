@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import type { LinkCardData, PreviewLinkSourceKind } from '@shared/types/index';
 import { cn } from '@/lib/utils';
+import { useBrowserStore } from '@/stores/browser.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { formatFileReference } from './FileHoverCard';
@@ -142,6 +143,10 @@ export function LinkContextMenu({
   const citationText = deriveLinkCitationText(route);
 
   const handleOpenRightSide = React.useCallback(() => {
+    if (isHttpLink) {
+      useBrowserStore.getState().openUrlInRightBrowser(href);
+      return;
+    }
     if (onOpenInRightSide) {
       onOpenInRightSide();
       return;
@@ -151,7 +156,7 @@ export function LinkContextMenu({
       return;
     }
     useUiStore.getState().openModuleInPane(0, 'browser');
-  }, [onOpenInRightSide, route]);
+  }, [href, isHttpLink, onOpenInRightSide, route]);
 
   return (
     <ContextMenu.Root onOpenChange={handleOpenChange}>

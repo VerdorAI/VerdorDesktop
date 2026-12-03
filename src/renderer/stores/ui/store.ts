@@ -53,6 +53,8 @@ export const useUiStore = create<UiStoreState>((set, get, api) => ({
   rightBaseWidth: RIGHT_BASE_WIDTH_DEFAULT,
   rightSplit: false,
   splitRatio: SPLIT_RATIO_DEFAULT,
+  boardPlacement: 'embedded',
+  floatingOverlayHeightPct: 30,
   panes: createInitialRightPanes(),
 
   rightSidePluginSlots: {},
@@ -95,6 +97,8 @@ export const useUiStore = create<UiStoreState>((set, get, api) => ({
       rightBaseWidth: RIGHT_BASE_WIDTH_DEFAULT,
       rightSplit: false,
       splitRatio: SPLIT_RATIO_DEFAULT,
+      boardPlacement: 'embedded',
+      floatingOverlayHeightPct: 30,
       panes: createInitialRightPanes(),
       rightSidePluginSlots: {},
       inspectorOpen: false,

@@ -12,8 +12,10 @@ import { RightFilesPane } from './RightFilesPane';
 import { RightGitPane } from './RightGitPane';
 import { RightModuleLaunchpad } from './RightModuleLaunchpad';
 import { RightPluginSlotPane } from './RightPluginSlotPane';
-import { RightPostDesignPane } from './RightPostDesignPane';
+import { RightSideBoardTab } from './RightSideBoardTab';
+import { RightSideBrowserTab } from './RightSideBrowserTab';
 import { RightSideCardHeader } from './RightSideCardHeader';
+import { RightSideTerminalTab } from './RightSideTerminalTab';
 import {
   computePaneVerticalGeometry,
   computeRightCardWidth,
@@ -400,6 +402,9 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
             '[&_[data-slot=right-git-list]]:hidden [&_[data-slot=right-files-list]]:hidden',
         )}
       >
+        {pane.openTabs.includes('terminal') ? (
+          <RightSideTerminalTab paneIdx={paneIdx} visible={effectiveActiveTab === 'terminal'} />
+        ) : null}
         {effectiveActiveTab === null ? (
           <RightModuleLaunchpad paneIdx={paneIdx} />
         ) : activePluginSlot ? (
@@ -411,15 +416,15 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
             isSheetBodyBlurAnimating={isSheetBodyBlurAnimating}
             onSheetBodyAnimationEnd={handleSheetBodyAnimationEnd}
           />
-        ) : pane.activeTab === 'git' ? (
+        ) : effectiveActiveTab === 'git' ? (
           <RightGitPane paneIdx={paneIdx} pane={pane} />
-        ) : pane.activeTab === 'files' ? (
+        ) : effectiveActiveTab === 'files' ? (
           <RightFilesPane paneIdx={paneIdx} pane={pane} />
-        ) : pane.activeTab ? (
-          <RightPostDesignPane moduleId={pane.activeTab} />
-        ) : (
-          <RightModuleLaunchpad paneIdx={paneIdx} />
-        )}
+        ) : effectiveActiveTab === 'board' ? (
+          <RightSideBoardTab paneIdx={paneIdx} />
+        ) : effectiveActiveTab === 'browser' ? (
+          <RightSideBrowserTab paneIdx={paneIdx} />
+        ) : null}
       </div>
     </aside>
   );

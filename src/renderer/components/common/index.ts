@@ -45,6 +45,7 @@ export * from './CodeBlock';
 export * from './DiffViewer';
 export * from './EmptyState';
 export * from './KeyValueTable';
+export * from './MermaidDiagram';
 export * from './SearchFilterInput';
 export * from './ShortcutBadge';
 export * from './StatusIndicator';

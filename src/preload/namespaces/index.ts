@@ -26,6 +26,7 @@
  * @packageDocumentation
  */
 
+export { browserApi } from './browser.api';
 export { backgroundApi, type BackgroundPreloadApi } from './background.api';
 export { configApi, type ConfigPreloadApi } from './config.api';
 export {

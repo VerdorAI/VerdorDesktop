@@ -36,6 +36,22 @@ import type {
   SlashCommandInfo__Output,
   TaskScope,
   WorktreeInfo__Output,
+  CommitWorkspaceChangesInput,
+  CommitWorkspaceChangesResponse__Output,
+  CreateWorktreeInput,
+  DiscardWorkspaceFilesInput,
+  DiscardWorkspaceFilesResponse__Output,
+  GetFileDiffInput,
+  GetFileDiffResponse__Output,
+  ListDirectoryInput,
+  ListDirectoryResponse__Output,
+  ReadWorkspaceFileInput,
+  ReadWorkspaceFileResult,
+  RemoveWorktreeInput,
+  StageWorkspaceFilesInput,
+  StageWorkspaceFilesResponse__Output,
+  WatchWorkspaceDirsInput,
+  WatchWorkspaceDirsResponse__Output,
 } from '../../shared/types';
 import type { TransportTarget } from '../transport/types';
 import {
@@ -399,6 +415,51 @@ export class VerdorRpcFacade extends EventEmitter {
   /** 列出工作区关联的所有 Git Worktree，详见 {@link WorkspaceRpcService.listWorktrees}。 */
   public listWorktrees(workspaceRoot: string, nodeId?: string): Promise<WorktreeInfo__Output[]> {
     return this.workspaceService.listWorktrees(workspaceRoot, nodeId);
+  }
+
+  /** 创建隔离 Git Worktree，详见 {@link WorkspaceRpcService.createWorktree}。 */
+  public createWorktree(req: CreateWorktreeInput, nodeId?: string): Promise<WorktreeInfo__Output> {
+    return this.workspaceService.createWorktree(req, nodeId);
+  }
+
+  /** 移除非主 Git Worktree，详见 {@link WorkspaceRpcService.removeWorktree}。 */
+  public removeWorktree(req: RemoveWorktreeInput, nodeId?: string): Promise<boolean> {
+    return this.workspaceService.removeWorktree(req, nodeId);
+  }
+
+  /** 读取指定文件的 Unified Diff，详见 {@link WorkspaceRpcService.getFileDiff}。 */
+  public getFileDiff(req: GetFileDiffInput, nodeId?: string): Promise<GetFileDiffResponse__Output> {
+    return this.workspaceService.getFileDiff(req, nodeId);
+  }
+
+  /** 暂存或取消暂存工作区文件，详见 {@link WorkspaceRpcService.stageWorkspaceFiles}。 */
+  public stageWorkspaceFiles(req: StageWorkspaceFilesInput, nodeId?: string): Promise<StageWorkspaceFilesResponse__Output> {
+    return this.workspaceService.stageWorkspaceFiles(req, nodeId);
+  }
+
+  /** 丢弃指定工作区文件的改动，详见 {@link WorkspaceRpcService.discardWorkspaceFiles}。 */
+  public discardWorkspaceFiles(req: DiscardWorkspaceFilesInput, nodeId?: string): Promise<DiscardWorkspaceFilesResponse__Output> {
+    return this.workspaceService.discardWorkspaceFiles(req, nodeId);
+  }
+
+  /** 提交已暂存的工作区改动，详见 {@link WorkspaceRpcService.commitWorkspaceChanges}。 */
+  public commitWorkspaceChanges(req: CommitWorkspaceChangesInput, nodeId?: string): Promise<CommitWorkspaceChangesResponse__Output> {
+    return this.workspaceService.commitWorkspaceChanges(req, nodeId);
+  }
+
+  /** 读取工作区目录内容，详见 {@link WorkspaceRpcService.listDirectory}。 */
+  public listDirectory(req: ListDirectoryInput, nodeId?: string): Promise<ListDirectoryResponse__Output> {
+    return this.workspaceService.listDirectory(req, nodeId);
+  }
+
+  /** 读取工作区文本或白名单图像，详见 {@link WorkspaceRpcService.readWorkspaceFile}。 */
+  public readWorkspaceFile(req: ReadWorkspaceFileInput, nodeId?: string): Promise<ReadWorkspaceFileResult> {
+    return this.workspaceService.readWorkspaceFile(req, nodeId);
+  }
+
+  /** 注册工作区展开目录的变更监听，详见 {@link WorkspaceRpcService.watchWorkspaceDirs}。 */
+  public watchWorkspaceDirs(req: WatchWorkspaceDirsInput, nodeId?: string): Promise<WatchWorkspaceDirsResponse__Output> {
+    return this.workspaceService.watchWorkspaceDirs(req, nodeId);
   }
 
   /** 列出工作区可用 Skills，详见 {@link WorkspaceRpcService.listSkills}。 */

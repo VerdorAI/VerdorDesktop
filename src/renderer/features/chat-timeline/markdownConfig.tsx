@@ -5,6 +5,7 @@ import {
   type Components as StreamdownComponents,
 } from 'streamdown';
 import { CodeBlock } from '@/components/common/CodeBlock';
+import { MermaidDiagram } from '@/components/common/MermaidDiagram';
 import { SmartThreadLink } from '@/features/link-preview';
 import { cn } from '@/lib/utils';
 
@@ -46,6 +47,9 @@ export const STREAMDOWN_COMPONENTS: StreamdownComponents = {
       const langMatch = (first.props.className ?? '').match(/language-([A-Za-z0-9_+.-]+)/);
       const language = langMatch?.[1] || undefined;
       const code = extractCodeText(first.props.children).replace(/\n$/, '');
+      if (language?.toLowerCase() === 'mermaid') {
+        return <MermaidDiagram code={code} />;
+      }
       return <CodeBlock code={code} language={language} collapseThreshold={80} />;
     }
     return (

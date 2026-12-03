@@ -89,6 +89,12 @@ export function registerAppLifecycle(deps: AppLifecycleDependencies): void {
     isShuttingDown = true;
 
     try {
+      deps.windowManager.disposeBrowserSurfaces();
+    } catch {
+      // 退出期间继续回收 IPC、托盘与连接资源。
+    }
+
+    try {
       deps.unregisterIpc?.();
     } catch {
       // 退出期间忽略 IPC 注销的非致命异常，确保继续回收连接资源

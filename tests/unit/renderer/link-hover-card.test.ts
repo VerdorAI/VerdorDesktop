@@ -13,6 +13,7 @@ import {
   FILE_PREVIEW_MAX_LINES,
   FILE_PREVIEW_MAX_LINE_CHARS,
   FileSnippetCache,
+  getFileSnippetSource,
   SmartThreadLink,
   UniversalLinkCard,
   getLinkCardToneStyle,
@@ -20,8 +21,10 @@ import {
 } from '@/features/link-preview';
 import { createElectronAdapter } from '@/platform/electron-adapter';
 import { createWebAdapter } from '@/platform/web-adapter';
+import { resetVerdorClientForTests, setVerdorClientForTests } from '@/platform/runtime';
+import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
-import type { TimelineTurn } from '@/entities/timeline/index';
+import { ACTIVITY_VERB_LABELS, type TimelineTurn } from '@/entities/timeline/index';
 import { SAMPLE_PNG_DATA_URL, makeCard } from './helpers/link-preview-fixtures';
 
 describe('HoverCard / LinkCard (design/0015) rendering & full-stack previewLink', () => {
@@ -82,6 +85,62 @@ describe('HoverCard / LinkCard (design/0015) rendering & full-stack previewLink'
   });
 
   describe('FileHoverCard window slicing & 15s / 64 / 1MiB cache', () => {
+    it('prefers workspace text and remembers UNIMPLEMENTED for the affected workspace', async () => {
+      const filePath = '/repo/preview/src/config.ts';
+      const workspaceRoot = '/repo/preview';
+      const requests: unknown[] = [];
+      const adapter = createWebAdapter({
+        fetchImpl: async (input, init) => {
+          const request = new Request(input, init);
+          if (request.url.endsWith('/Handshake')) return Response.json({ daemonId: 'snippet-node' });
+          if (request.url.endsWith('/ListHarnesses')) return Response.json({ harnesses: [] });
+          expect(request.url).toContain('/verdor.core.v1.WorkspaceService/ReadWorkspaceFile');
+          const body = await request.json() as { workspaceRoot: string; relativePath: string };
+          requests.push(body);
+          return body.workspaceRoot === workspaceRoot
+            ? Response.json({ textContent: 'export const live = 42;', totalBytes: '23' })
+            : Response.json({ code: 'unimplemented' }, { status: 501 });
+        },
+      });
+      const session = useSessionStore.getState();
+      useSessionStore.setState({ view: {
+        ...session.view,
+        items: [{
+          kind: 'tool_call', id: 'tool-read', turnId: 'turn-3', toolCallId: 'read-7',
+          toolName: 'read_file', inputJson: JSON.stringify({ path: 'src/config.ts' }),
+          output: 'export const cached = 17;', status: 'completed', isError: false,
+          timestampUnixMs: 1880000012345,
+          activity: { verb: 'read', verbLabel: ACTIVITY_VERB_LABELS.read, target: 'src/config.ts' },
+        }],
+      } });
+      setVerdorClientForTests(adapter);
+
+      try {
+        await adapter.connect({
+          mode: 'remote',
+          remote: { transport: 'connect_https', baseUrl: 'https://snippet.example.test', bearerToken: 'snippet-token' },
+        });
+        const source = getFileSnippetSource();
+        await expect(source.readFileSnippet({ workspaceRoot, filePath })).resolves.toEqual({
+          filePath, content: 'export const live = 42;', sourceKind: 'workspace_rpc', language: 'typescript',
+        });
+        const legacy = { workspaceRoot: '/repo/legacy', filePath: 'src/config.ts' };
+        for (const path of ['src/config.ts', './src/config.ts']) {
+          await expect(source.readFileSnippet({ ...legacy, filePath: path })).resolves.toMatchObject({
+            content: 'export const cached = 17;', sourceKind: 'session_context',
+          });
+        }
+        expect(requests).toEqual([
+          { workspaceRoot, relativePath: 'src/config.ts', maxBytes: 262144, allowBinaryImage: false },
+          { workspaceRoot: '/repo/legacy', relativePath: 'src/config.ts', maxBytes: 262144, allowBinaryImage: false },
+        ]);
+      } finally {
+        adapter.dispose();
+        resetVerdorClientForTests();
+        useSessionStore.setState({ view: session.view });
+      }
+    });
+
     it('enforces 400 lines, 120 leading context lines, 2000-char line cap, and 40,000-char total cap', () => {
       const longFile = Array.from({ length: 700 }, (_, i) => `const line_${i + 1} = ${i + 1};`).join(
         '\n',

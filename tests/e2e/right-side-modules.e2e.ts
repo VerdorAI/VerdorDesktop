@@ -1,0 +1,209 @@
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { CdpPageClient, launchElectronWithCdp, waitFor, type LaunchedElectronSession } from './helpers/cdp-electron';
+import { chooseCommand, click, openPalette, startBrowserFixture, submitBrowserUrl, waitInPage } from './helpers/right-side-actions';
+import { startIsolatedPersistentDaemon, stopChildProcess } from './helpers/smoke-actions';
+
+describe('Wave 3 · 真实 Electron + 隔离 Daemon 的 Right Side', () => {
+  let daemon: Awaited<ReturnType<typeof startIsolatedPersistentDaemon>>;
+  let app: LaunchedElectronSession;
+  let fixture: Awaited<ReturnType<typeof startBrowserFixture>>;
+  let root: string;
+  const file = 'wave-three.txt';
+  const content = 'Wave 3 unstaged content\n';
+  const browserTab = '[data-slot="right-side-browser-tab"]';
+  const frozen = '[data-slot="browser-frozen-snapshot"]';
+
+  beforeAll(async () => {
+    const desktop = path.resolve(__dirname, '../..');
+    const daemonBin = path.resolve(desktop, '../VerdorDaemon/bin/verdor');
+    daemon = await startIsolatedPersistentDaemon(daemonBin, 'wave3-e2e-token');
+    root = path.join(daemon.isolatedHome, 'wave3-project');
+    fs.mkdirSync(root);
+    const git = (...args: string[]) => execFileSync('git', args, {
+      cwd: root,
+      env: { ...process.env, HOME: daemon.isolatedHome },
+    });
+    git('init', '--quiet');
+    fs.writeFileSync(path.join(root, file), 'Wave 3 staged baseline\n');
+    git('add', file);
+    fs.writeFileSync(path.join(root, file), content);
+    fs.writeFileSync(path.join(daemon.isolatedHome, 'outside.txt'), 'outside the root');
+    fs.writeFileSync(path.join(root, 'large.txt'), 'A'.repeat(300 * 1024));
+    fs.writeFileSync(
+      path.join(root, 'diagram.md'),
+      '# 架构流\n\n```mermaid\nflowchart LR\n  A[幽篁文档] --> B[Pele 离线渲染]\n```\n',
+    );
+
+    app = await launchElectronWithCdp({
+      entryPath: path.join(desktop, 'dist/main/index.cjs'),
+      userDataDir: path.join(daemon.isolatedHome, 'electron'),
+      env: { HOME: daemon.isolatedHome, VERDOR_DAEMON_BIN: daemonBin },
+      urlMatcher: (target) => target.url.includes('dist/renderer/index.html'),
+    });
+    await waitInPage(app.page, 'window.verdor && document.querySelector(\'[data-slot="connection-page"]\')', '连接页');
+    await app.page.evalJs('await window.verdor.updatePreferences({ lastWorkspaceRoot: ' + JSON.stringify(root) + ' });');
+    await app.page.reload(false);
+    await waitInPage(app.page, "document.body.innerText.includes('连接本机')", '真实 UDS 可连接');
+    await app.page.evalJs("[...document.querySelectorAll('button')].find((button) => button.textContent.includes('连接本机')).click();");
+    await waitInPage(app.page, 'document.querySelector(\'[data-slot="workbench-shell"]\')', '已连接真实 Daemon');
+    fixture = await startBrowserFixture();
+  });
+
+  afterAll(async () => {
+    await app?.close();
+    await fixture?.close();
+    await stopChildProcess(daemon?.proc ?? null);
+    if (daemon) fs.rmSync(daemon.isolatedHome, { recursive: true, force: true });
+  });
+
+  it('通过真实 RPC 读取目录和文本，拒绝父目录并限制单次读取字节数', async () => {
+    const result = await app.page.evalJs<{
+      entries: string[];
+      body: string;
+      capped: { length: number; truncated: boolean };
+      rejected: Array<'fulfilled' | 'rejected'>;
+    }>(
+      'const workspaceRoot = ' + JSON.stringify(root) + ';' +
+      "const dir = await window.verdor.listDirectory({ workspaceRoot });" +
+      "const body = await window.verdor.readWorkspaceFile({ workspaceRoot, relativePath: 'wave-three.txt' });" +
+      "const large = await window.verdor.readWorkspaceFile({ workspaceRoot, relativePath: 'large.txt', maxBytes: 307200 });" +
+      "const errors = await Promise.allSettled([" +
+        "window.verdor.listDirectory({ workspaceRoot, relativeDir: '..' })," +
+        "window.verdor.readWorkspaceFile({ workspaceRoot, relativePath: '../outside.txt' })," +
+      "]);" +
+      "return { entries: dir.entries.map(({ path }) => path), body: body.textContent," +
+        " capped: { length: large.textContent.length, truncated: large.truncated }," +
+        " rejected: errors.map((error) => error.status) };",
+    );
+    expect(result.entries).toContain(file);
+    expect(result.body).toBe(content);
+    expect(result.capped).toEqual({ length: 256 * 1024, truncated: true });
+    expect(result.rejected).toEqual(['rejected', 'rejected']);
+  });
+
+  it('从命令面板进入文件和 Git，文件变更实时更新且 Git 可展开 Diff Sheet', async () => {
+    const files = '[data-slot="right-files-list"]';
+    const target = files + ' [role="treeitem"][title="' + file + '"]';
+    await chooseCommand(app.page, '打开 文件系统');
+    await waitInPage(app.page, 'document.querySelector(' + JSON.stringify(target) + ')', '文件树条目');
+    const watch = await app.page.evalJs<{ watchedCount: number }>(
+      'return window.verdor.watchWorkspaceDirs({ workspaceRoot: ' + JSON.stringify(root) +
+      ', relativeDirs: [""], includeGitDir: true });',
+    );
+    expect(watch.watchedCount).toBeGreaterThanOrEqual(1);
+    const newlyAdded = 'notice-refresh.txt';
+    fs.writeFileSync(path.join(root, newlyAdded), 'NoticeService refresh');
+    await waitInPage(app.page, 'document.querySelector(\'[role="treeitem"][title="notice-refresh.txt"]\')', 'NoticeService 文件树刷新');
+
+    await click(app.page, target);
+    const fileSheet = '[data-slot="right-files-sheet"]';
+    await waitInPage(app.page, 'document.querySelector(\'' + fileSheet + '\')?.textContent.includes("Wave 3 unstaged content")', '直接文件预览');
+    await click(app.page, fileSheet + ' [aria-label="@引用"]');
+    await waitInPage(app.page, 'document.querySelector(\'[data-slot="composer-quote-chip"]\')?.textContent.includes("wave-three.txt")', '文件引用送达欢迎页 Composer');
+    await click(app.page, '[data-slot="composer-quote-chip"] button');
+    expect(await app.page.evalJs('return document.querySelector(\'[data-slot="composer-quote-chip"]\') === null;')).toBe(true);
+
+    // 打开含 Mermaid 代码块的 Markdown 文件并切至「渲染」态，验证 Pele 离线动态加载 SVG
+    await click(app.page, files + ' [role="treeitem"][title="diagram.md"]');
+    await waitInPage(
+      app.page,
+      `[...document.querySelectorAll('${fileSheet} button')].some((b) => b.textContent.trim() === '渲染' && !b.disabled)`,
+      'Markdown 渲染切换按钮就绪',
+    );
+    await app.page.evalJs(
+      `[...document.querySelectorAll('${fileSheet} button')].find((b) => b.textContent.trim() === '渲染').click();`,
+    );
+    await waitInPage(
+      app.page,
+      `Boolean(document.querySelector('${fileSheet} [data-slot="mermaid-svg-host"] svg')) && ` +
+        `document.querySelector('${fileSheet} [data-slot="mermaid-svg-host"] svg').textContent.includes('Pele 离线渲染')`,
+      'Pele 离线 Mermaid SVG 渲染完成',
+    );
+
+    await chooseCommand(app.page, '打开 Git');
+    const gitRow = '[data-slot="git-file-row"][title="' + file + '"] button';
+    await waitInPage(app.page, 'document.querySelector(' + JSON.stringify(gitRow) + ')', 'Git 变更行');
+    await click(app.page, gitRow);
+    await waitInPage(app.page, 'document.querySelector(\'[data-slot="right-git-sheet"] diffs-container\')', '真实 Diff 载入');
+  });
+
+  it('看板宽屏占列和窄屏悬浮，终端 Shell 切换标签仍保持同一个 xterm DOM', async () => {
+    await chooseCommand(app.page, '打开 实况看板');
+    await waitInPage(app.page, '[...document.querySelectorAll("h2")].some((node) => node.textContent === "实况看板")', '内嵌实况看板');
+    await app.page.setViewport(1850, 900);
+    await chooseCommand(app.page, '实况看板：切换外部悬浮');
+    const overlay = 'document.querySelector(\'aside[aria-label="悬浮实况看板"]\')';
+    await waitInPage(app.page, overlay + '?.getBoundingClientRect().width === 348 && getComputedStyle(' + overlay + ').position === "relative"', '看板独立占列 348px');
+    await app.page.setViewport(1100, 850);
+    await waitInPage(app.page, overlay + '?.style.height === "30%" && getComputedStyle(' + overlay + ').position === "absolute"', '看板悬浮高度 30%');
+    await chooseCommand(app.page, '实况看板：停靠右侧');
+    expect(await app.page.evalJs('return ' + overlay + ' === null;')).toBe(true);
+
+    await chooseCommand(app.page, '终端：新建工作区 Shell');
+    await app.page.evalJs("window.dispatchEvent(new Event('focus'));");
+    const terminal = 'document.querySelector(\'[data-terminal-task] .xterm\')';
+    await waitInPage(app.page, terminal + '?.getClientRects().length', '工作区 Shell 的 xterm DOM');
+    await app.page.evalJs('window.__wave3Terminal = ' + terminal + ';');
+    await chooseCommand(app.page, '打开 浏览器');
+    await waitInPage(app.page, 'document.querySelector(\'' + browserTab + '\')', '生产浏览器 Tab');
+    expect(await app.page.evalJs('return ' + terminal + ' === window.__wave3Terminal && !window.__wave3Terminal.getClientRects().length;')).toBe(true);
+    await chooseCommand(app.page, '打开 终端');
+    expect(await app.page.evalJs('return ' + terminal + ' === window.__wave3Terminal;')).toBe(true);
+    await waitInPage(app.page, terminal + '?.getClientRects().length', '同一终端重新显示');
+  });
+
+  it('原生浏览器对命令面板和对侧 Git Sheet 冻结并恢复', async () => {
+    await app.page.send('Emulation.clearDeviceMetricsOverride');
+    await chooseCommand(app.page, '打开 浏览器');
+    await submitBrowserUrl(app.page, fixture.url);
+    const nativeTarget = await waitFor(async () => {
+      const response = await fetch('http://127.0.0.1:' + app.cdpPort + '/json/list');
+      const pages = await response.json() as Array<{ url: string; title: string; webSocketDebuggerUrl: string }>;
+      return pages.find((page) => page.url === fixture.url && page.title === 'Wave 3 Preview');
+    }, 10_000, 80, 'WebContentsView 原生页面加载');
+    const preview = await CdpPageClient.connect(nativeTarget.webSocketDebuggerUrl);
+    try {
+      expect(await preview.evalJs('return [typeof window.require, typeof window.process];')).toEqual(['undefined', 'undefined']);
+      // 请求 Chromium 合成首帧，避免 macOS 后台窗口尚未产生可捕获的表面。
+      const firstFrame = await preview.send('Page.captureScreenshot', { fromSurface: true });
+      expect(firstFrame.data).toEqual(expect.any(String));
+      await preview.evalJs('console.error("Wave 3 preview diagnostic");');
+    } finally {
+      preview.close();
+    }
+    expect(await app.page.evalJs('return document.querySelector("iframe") === null;')).toBe(true);
+    const quoteButton = '[aria-label^="引用页面报错到对话"]';
+    await waitInPage(app.page, 'document.querySelector(\'' + quoteButton + '\')?.disabled === false', '浏览器报错可引用');
+    await click(app.page, quoteButton);
+    await waitInPage(app.page, 'document.querySelector(\'[data-slot="composer-quote-chip"]\')?.textContent.includes("浏览器报错")', '浏览器报错送达 Composer');
+    await click(app.page, '[data-slot="composer-quote-chip"] button');
+
+    await openPalette(app.page);
+    const snapshot = 'document.querySelector(\'' + frozen + '\')';
+    await waitInPage(app.page, snapshot + '?.src.startsWith("data:image/png")', 'Cmd+K 冻结原生视图');
+    await app.page.evalJs("document.querySelector('[cmdk-input]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));");
+    await waitInPage(app.page, '!'+snapshot, '关闭命令面板恢复原生视图');
+
+    await chooseCommand(app.page, '切换右侧面板一分二');
+    const lower = '[data-pane-card="1"]';
+    await waitInPage(app.page, 'document.querySelector(\'' + lower + '\')', '右侧第二卡片');
+    await click(app.page, lower + ' [aria-label="添加或切换模块"]');
+    await waitInPage(app.page, 'document.querySelector(\'[aria-label="选择右侧模块"]\')', '对侧模块菜单');
+    await app.page.evalJs(
+      "[...document.querySelectorAll('[aria-label=\"选择右侧模块\"] [role=menuitem]')]" +
+      ".find((button) => button.textContent.trim() === 'GitSheet').click();",
+    );
+    await waitInPage(app.page, '!' + snapshot, '关闭模块菜单恢复原生视图');
+    const row = lower + ' [data-slot="git-file-row"][title="' + file + '"] button';
+    await waitInPage(app.page, 'document.querySelector(' + JSON.stringify(row) + ')', '对侧 Git 变更');
+    await click(app.page, row);
+    await waitInPage(app.page, snapshot + '?.src.startsWith("data:image/png")', '对侧 Sheet 冻结原生视图');
+    await click(app.page, lower + ' [data-slot="right-git-sheet"] [aria-label="收起详情"]');
+    await waitInPage(app.page, '!' + snapshot, '关闭对侧 Sheet 恢复原生视图');
+    expect(await app.page.evalJs('return document.body.innerText.includes("即将上线");')).toBe(false);
+    expect(app.page.exceptions).toEqual([]);
+  });
+});

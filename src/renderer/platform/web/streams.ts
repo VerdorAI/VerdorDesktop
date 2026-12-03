@@ -20,6 +20,7 @@ import {
   createRendererStreamBatcher,
   type RendererStreamBatcher,
 } from '@/entities/timeline/batcher';
+import { consumeBackgroundStream } from './background-stream';
 import type { ConnectEndpointConfig } from './rpc';
 
 // ==============================
@@ -112,11 +113,25 @@ export class WebStreamHub {
     }
   }
 
-  /** 注册或重置指定后台任务的输出流控制器。 */
-  watchBackground(taskId: string): { watching: boolean } {
-    const existing = this.backgroundStreams.get(taskId);
-    if (existing) existing.abort();
-    this.backgroundStreams.set(taskId, new AbortController());
+  /** 从指定偏移量开始订阅后台任务，同一任务的新订阅替换旧订阅。 */
+  watchBackground(
+    taskId: string,
+    afterOffset: string | number,
+    endpoint: ConnectEndpointConfig,
+  ): { watching: boolean } {
+    this.unwatchBackground(taskId);
+    if (!endpoint.baseUrl) return { watching: false };
+
+    const controller = new AbortController();
+    this.backgroundStreams.set(taskId, controller);
+    void consumeBackgroundStream(taskId, String(afterOffset), endpoint, controller.signal, (frame) => {
+      for (const listener of this.backgroundFrameListeners) {
+        if (controller.signal.aborted) break;
+        listener(frame);
+      }
+    }).finally(() => {
+      if (this.backgroundStreams.get(taskId) === controller) this.backgroundStreams.delete(taskId);
+    });
     return { watching: true };
   }
 

@@ -22,6 +22,7 @@ import { extractProjectName } from '@/lib/format';
 import type { NodeConnectionEntry } from '@/stores/connection.store';
 import {
   RIGHT_SIDE_MODULES,
+  type BoardPlacement,
   type MotionMode,
   type ResolvedMotionMode,
   type ResolvedTheme,
@@ -154,6 +155,10 @@ export interface CommandPaletteBuildInput {
 
   /** 右侧面板当前是否处于一分二布局。 */
   rightSplit: boolean;
+
+  boardPlacement: BoardPlacement;
+  setBoardPlacement: (placement: BoardPlacement) => void;
+  createWorkspaceShell?: () => void;
 
   /** 用户配置的动效档位。 */
   motionMode: MotionMode;
@@ -296,6 +301,27 @@ export function buildCommandPaletteActionGroups(
       trailingTag: mod.id,
       onSelect: () => input.runAndClose(() => input.openModuleInPane(0, mod.id)),
     })),
+    {
+      key: 'board-placement',
+      value: '实况看板 外部悬浮 停靠右侧 board placement',
+      label: input.boardPlacement === 'floating' ? '实况看板：停靠右侧' : '实况看板：切换外部悬浮',
+      icon: Kanban,
+      onSelect: () => input.runAndClose(() => {
+        const placement = input.boardPlacement === 'floating' ? 'embedded' : 'floating';
+        input.setBoardPlacement(placement);
+        if (placement === 'embedded') input.openModuleInPane(0, 'board');
+      }),
+    },
+    ...(input.createWorkspaceShell ? [{
+      key: 'terminal-new-shell',
+      value: '终端 新建工作区 Shell terminal',
+      label: '终端：新建工作区 Shell',
+      icon: SquareTerminal,
+      onSelect: () => input.runAndClose(() => {
+        input.openModuleInPane(0, 'terminal');
+        input.createWorkspaceShell?.();
+      }),
+    }] : []),
     {
       key: 'right-split',
       value: '切换右侧面板一分二 上下双面板 split right side',

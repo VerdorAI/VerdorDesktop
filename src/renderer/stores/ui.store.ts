@@ -11,6 +11,8 @@
 // ==============================
 
 export type {
+  BoardPlacement,
+  CanonicalRightSideFsViewMode,
   MotionMode,
   OverlayOcclusionSnapshot,
   PersistedRightPaneState,
@@ -91,6 +93,7 @@ export {
   isPluginTabId,
   isSheetAllowedModule,
   isSheetAllowedTab,
+  normalizeFsViewMode,
   normalizePluginSlot,
   toPluginTabId,
 } from './ui/pane-helpers';

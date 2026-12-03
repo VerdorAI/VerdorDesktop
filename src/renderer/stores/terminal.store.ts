@@ -15,10 +15,16 @@ import type {
 } from '@shared/types/index';
 import { extractProjectName } from '@/lib/format';
 import { getVerdorClient } from '@/platform/runtime';
+import { useWorkspaceStore } from './workspace.store';
 
 // ==============================
 // 导出 Store 契约与实例
 // ==============================
+
+/**
+ * 终端 PTY 二进制字节输出订阅回调（零 React 重渲染直写 xterm 通道，`design/0012`）。
+ */
+export type PtyOutputListener = (chunk: Uint8Array, offset: number) => void;
 
 /**
  * 终端与后台任务状态库（{@link useTerminalStore}）的状态字段与操作契约。
@@ -38,6 +44,17 @@ export interface TerminalStoreState {
   taskSizes: Record<string, { cols: number; rows: number }>;
   /** 各任务 ID 已接收的最后一条输出字节偏移量字符串映射表。 */
   latestOffsets: Record<string, string>;
+  /** 终端中点击过的任务本地预览地址。 */
+  detectedLocalUrls: Record<string, string>;
+  recordLocalUrl: (taskId: string, url: string) => void;
+  /** 已手动解锁允许介入输入的 Agent 后台任务 ID 集合。 */
+  unlockedAgentTaskIds: Record<string, boolean>;
+  /** 已暂停自动滚屏跟随的任务 ID 集合。 */
+  scrollPausedTaskIds: Record<string, boolean>;
+  /** 当前已启动 `WatchBackground` 实时流订阅的任务 ID 集合。 */
+  watchedTaskIds: Record<string, boolean>;
+  /** 当前打开终端内 `⌘F` 搜索栏的任务 ID 集合。 */
+  searchOpenByTaskId: Record<string, boolean>;
 
   /**
    * 刷新后台任务列表并同步视口归属与最新尺寸。
@@ -45,7 +62,7 @@ export interface TerminalStoreState {
    * @remarks
    * 若调用发生异常则静默忽略错误并保留并返回当前已缓存的任务列表。
    *
-   * @param req - 可选过滤作用域参数；缺省按工作区作用域 `'TASK_SCOPE_WORKSPACE'` 查询
+   * @param req - 可选过滤作用域参数；缺省同步全部作用域，以消费 Providers 的后台任务变更通知
    * @returns 刷新后的任务摘要列表
    */
   refreshTasks: (req?: {
@@ -100,6 +117,18 @@ export interface TerminalStoreState {
    * 消费来自守护进程的增量背景任务帧事件（视口归属变更、尺寸变化、任务状态流转与偏移推进）。
    */
   applyBackgroundFrame: (frame: SerializedBackgroundFrame) => void;
+  /** 确保指定后台任务已启动 `WatchBackground`（自动按 `latestOffsets` 断点续传）。 */
+  ensureWatchTask: (taskId: string) => Promise<void>;
+  /** 释放指定后台任务的 `WatchBackground` 流订阅。 */
+  releaseWatchTask: (taskId: string) => Promise<void>;
+  /** 注册指定任务的原始字节直写回调，返回幂等注销函数。 */
+  subscribeTaskOutput: (taskId: string, listener: PtyOutputListener, replay?: boolean) => () => void;
+  /** 切换指定 Agent 后台任务的键盘介入解锁状态。 */
+  setAgentInputUnlocked: (taskId: string, unlocked: boolean) => void;
+  /** 切换指定终端任务的暂停滚屏标志。 */
+  toggleScrollPaused: (taskId: string) => void;
+  /** 开关指定终端任务的 `⌘F` 搜索栏状态。 */
+  setSearchOpen: (taskId: string, open: boolean) => void;
   /** 清空任务列表、选中态与流式偏移缓存（保留本地抽屉开关与高度偏好）。 */
   reset: () => void;
 }
@@ -119,31 +148,38 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
   viewportOwners: {},
   taskSizes: {},
   latestOffsets: {},
+  detectedLocalUrls: {},
+  unlockedAgentTaskIds: {},
+  scrollPausedTaskIds: {},
+  watchedTaskIds: {},
+  searchOpenByTaskId: {},
 
   refreshTasks: async (req) => {
     try {
-      const tasks = await getVerdorClient().listBackgroundTasks(
-        req ?? { scope: 'TASK_SCOPE_WORKSPACE' },
-      );
+      const query = req ?? { scope: 'TASK_SCOPE_UNSPECIFIED' };
+      const revision = taskListRevision;
+      const tasks = await getVerdorClient().listBackgroundTasks(query);
+      if (revision !== taskListRevision) return get().tasks;
       set((prev) => {
-        const nextOwners: Record<string, string> = { ...prev.viewportOwners };
-        const nextSizes: Record<string, { cols: number; rows: number }> = { ...prev.taskSizes };
+        const matchesQuery = (task: BackgroundTaskSummary__Output) =>
+          (!query.scope || query.scope === 'TASK_SCOPE_UNSPECIFIED' || task.scope === query.scope)
+          && (!query.sessionId || task.sessionId === query.sessionId)
+          && (!query.workspaceRoot || task.workspaceRoot === query.workspaceRoot);
+        const received = new Set(tasks.map(({ taskId }) => taskId));
+        const nextTasks = prev.tasks.filter((task) => !matchesQuery(task) && !received.has(task.taskId));
+        nextTasks.push(...tasks);
+        const nextOwners = { ...prev.viewportOwners };
+        const nextSizes = { ...prev.taskSizes };
         for (const task of tasks) {
-          if (task.viewportOwnerClientId) {
-            nextOwners[task.taskId] = task.viewportOwnerClientId;
-          }
+          nextOwners[task.taskId] = task.viewportOwnerClientId;
           if (task.cols > 0 && task.rows > 0) {
             nextSizes[task.taskId] = { cols: task.cols, rows: task.rows };
           }
         }
-        const activeTaskId =
-          prev.activeTaskId && tasks.some((t) => t.taskId === prev.activeTaskId)
-            ? prev.activeTaskId
-            : (tasks[0]?.taskId ?? null);
-
         return {
-          tasks,
-          activeTaskId,
+          tasks: nextTasks,
+          activeTaskId: nextTasks.some((task) => task.taskId === prev.activeTaskId)
+            ? prev.activeTaskId : (nextTasks[0]?.taskId ?? null),
           viewportOwners: nextOwners,
           taskSizes: nextSizes,
         };
@@ -175,15 +211,19 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
 
   createUserTerminal: async (req) => {
     const client = getVerdorClient();
+    const generation = terminalGeneration;
     const task = await client.createUserTerminal({
       ...req,
       title: req.title ?? `Shell · ${extractProjectName(req.workspaceRoot)}`,
     });
-    await get().refreshTasks({
-      workspaceRoot: req.workspaceRoot,
-      scope: 'TASK_SCOPE_WORKSPACE',
-    });
-    set({ activeTaskId: task.taskId, drawerOpen: true });
+    if (terminalGeneration !== generation) return task;
+    useWorkspaceStore.getState().rememberCanonicalRoot(req.workspaceRoot, task.workspaceRoot);
+    taskListRevision++;
+    set((prev) => ({
+      tasks: prev.tasks.some(({ taskId }) => taskId === task.taskId) ? prev.tasks : [...prev.tasks, task],
+      activeTaskId: task.taskId,
+      drawerOpen: true,
+    }));
     return task;
   },
 
@@ -191,7 +231,18 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
 
   resizeTask: (taskId, cols, rows) => getVerdorClient().resizePty(taskId, cols, rows),
 
-  claimViewport: (taskId, cols, rows) => getVerdorClient().claimViewport(taskId, cols, rows),
+  claimViewport: async (taskId, cols, rows) => {
+    const response = await getVerdorClient().claimViewport(taskId, cols, rows);
+    const task = response.task;
+    if (response.ok && task) {
+      set((prev) => ({
+        tasks: prev.tasks.map((current) => current.taskId === taskId ? task : current),
+        viewportOwners: { ...prev.viewportOwners, [taskId]: task.viewportOwnerClientId },
+        taskSizes: { ...prev.taskSizes, [taskId]: { cols: task.cols, rows: task.rows } },
+      }));
+    }
+    return response;
+  },
 
   killTask: async (taskId, force = false) => {
     const res = await getVerdorClient().killBackgroundTask(taskId, force);
@@ -199,71 +250,233 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
     return res;
   },
 
+  recordLocalUrl: (taskId, url) => {
+    if (get().detectedLocalUrls[taskId] === url) return;
+    set((prev) => ({ detectedLocalUrls: { ...prev.detectedLocalUrls, [taskId]: url } }));
+  },
+
   applyBackgroundFrame: (frame) => {
+    const { taskId } = frame;
+    const watch = watches.get(taskId);
+    if (watch) watch.lastActivity = Date.now();
+    if (frame.event === 'ptyOutput' && frame.ptyOutput?.data) {
+      ptyOutputSink(taskId, frame.offset, frame.ptyOutput.data, get().latestOffsets[taskId]);
+      return;
+    }
+
+    const owner = frame.event === 'viewportOwnerChanged' ? frame.viewportOwnerChanged : undefined;
+    const size = frame.event === 'ptyResized' ? frame.ptyResized : owner;
+    const state = frame.event === 'taskStateChanged' ? frame.taskStateChanged : undefined;
+    if (!owner && !size && !state) {
+      if (frame.event === 'heartbeat') {
+        const offset = outputOffsets.get(taskId)?.toString();
+        if (offset && offset !== get().latestOffsets[taskId]) {
+          set((prev) => ({ latestOffsets: { ...prev.latestOffsets, [taskId]: offset } }));
+        }
+      }
+      return;
+    }
+
+    const missing = state ? /\bNOT_FOUND\b|\btask.+not found\b/i.test(state.message) : false;
+    const status = missing ? 'TASK_STATUS_FAILED' : state?.status;
+    const ended = Boolean(status && status !== 'TASK_STATUS_RUNNING' && status !== 'TASK_STATUS_UNSPECIFIED');
+    if (ended) clearWatch(taskId);
+
     set((prev) => {
-      const nextOffsets = {
-        ...prev.latestOffsets,
-        [frame.taskId]: frame.offset,
+      const actualSize = size && size.cols > 0 && size.rows > 0 ? { cols: size.cols, rows: size.rows } : undefined;
+      const watchedTaskIds = { ...prev.watchedTaskIds };
+      if (ended) delete watchedTaskIds[taskId];
+      const offset = outputOffsets.get(taskId)?.toString() ?? prev.latestOffsets[taskId];
+      return {
+        latestOffsets: offset ? { ...prev.latestOffsets, [taskId]: offset } : prev.latestOffsets,
+        watchedTaskIds: ended ? watchedTaskIds : prev.watchedTaskIds,
+        viewportOwners: owner ? { ...prev.viewportOwners, [taskId]: owner.ownerClientId } : prev.viewportOwners,
+        taskSizes: actualSize ? { ...prev.taskSizes, [taskId]: actualSize } : prev.taskSizes,
+        tasks: prev.tasks.map((task) => task.taskId === taskId ? {
+          ...task,
+          ...actualSize,
+          ...(owner ? { viewportOwnerClientId: owner.ownerClientId } : {}),
+          ...(state && status && status !== 'TASK_STATUS_UNSPECIFIED' ? { status, exitCode: missing ? -1 : state.exitCode } : {}),
+        } : task),
       };
-
-      if (frame.event === 'viewportOwnerChanged' && frame.viewportOwnerChanged) {
-        const owner = frame.viewportOwnerChanged.ownerClientId;
-        return {
-          latestOffsets: nextOffsets,
-          viewportOwners: {
-            ...prev.viewportOwners,
-            [frame.taskId]: owner,
-          },
-          tasks: prev.tasks.map((task) =>
-            task.taskId === frame.taskId
-              ? { ...task, viewportOwnerClientId: owner }
-              : task,
-          ),
-        };
-      }
-
-      if (frame.event === 'ptyResized' && frame.ptyResized) {
-        const { cols, rows } = frame.ptyResized;
-        return {
-          latestOffsets: nextOffsets,
-          taskSizes: {
-            ...prev.taskSizes,
-            [frame.taskId]: { cols, rows },
-          },
-          tasks: prev.tasks.map((task) =>
-            task.taskId === frame.taskId ? { ...task, cols, rows } : task,
-          ),
-        };
-      }
-
-      if (frame.event === 'taskStateChanged' && frame.taskStateChanged) {
-        const { status, exitCode } = frame.taskStateChanged;
-        return {
-          latestOffsets: nextOffsets,
-          tasks: prev.tasks.map((task) =>
-            task.taskId === frame.taskId ? { ...task, status, exitCode } : task,
-          ),
-        };
-      }
-
-      return { latestOffsets: nextOffsets };
     });
   },
 
+  ensureWatchTask: async (taskId) => {
+    if (!taskId || watches.has(taskId)) return;
+    const afterOffset = outputOffsets.get(taskId)?.toString() ?? get().latestOffsets[taskId] ?? '0';
+    const watch: BackgroundWatch = { lastActivity: Date.now() };
+    watches.set(taskId, watch);
+    set((prev) => ({
+      latestOffsets: { ...prev.latestOffsets, [taskId]: afterOffset },
+      watchedTaskIds: { ...prev.watchedTaskIds, [taskId]: true },
+    }));
+    try {
+      const result = await getVerdorClient().watchBackground(taskId, afterOffset);
+      if (result?.watching === false) throw new Error('未能附着终端');
+      if (watches.get(taskId) !== watch) return;
+      // Daemon 每 25 秒发送心跳。适配器未暴露流结束事件时以静默超时触发断点续传。
+      watch.timer = setInterval(() => {
+        if (Date.now() - watch.lastActivity < 60_000) return;
+        clearWatch(taskId);
+        void get().ensureWatchTask(taskId);
+      }, 15_000);
+    } catch (error) {
+      if (watches.get(taskId) !== watch) return;
+      clearWatch(taskId);
+      if (isMissingTask(error)) {
+        get().applyBackgroundFrame({
+          taskId, offset: afterOffset, timestampUnixMs: String(Date.now()), event: 'taskStateChanged',
+          taskStateChanged: { status: 'TASK_STATUS_FAILED', exitCode: -1, message: 'NOT_FOUND' },
+        });
+      } else {
+        set((prev) => {
+          const next = { ...prev.watchedTaskIds };
+          delete next[taskId];
+          return { watchedTaskIds: next };
+        });
+      }
+    }
+  },
+
+  releaseWatchTask: async (taskId) => {
+    if (!taskId || !watches.has(taskId)) return;
+    clearWatch(taskId);
+    set((prev) => {
+      const next = { ...prev.watchedTaskIds };
+      delete next[taskId];
+      const offset = outputOffsets.get(taskId)?.toString();
+      return {
+        watchedTaskIds: next,
+        latestOffsets: offset ? { ...prev.latestOffsets, [taskId]: offset } : prev.latestOffsets,
+      };
+    });
+    await getVerdorClient().unwatchBackground(taskId).catch(() => {});
+  },
+
+  subscribeTaskOutput: (taskId, listener, replay = true) => {
+    const bucket = ptyOutputListeners.get(taskId) ?? new Set<PtyOutputListener>();
+    ptyOutputListeners.set(taskId, bucket);
+    bucket.add(listener);
+    if (replay) {
+      for (const frame of outputBuffers.get(taskId)?.frames ?? []) listener(frame.data, frame.offset);
+    }
+    return () => {
+      if (ptyOutputListeners.get(taskId) !== bucket) return;
+      bucket.delete(listener);
+      if (!bucket.size) ptyOutputListeners.delete(taskId);
+    };
+  },
+
+  setAgentInputUnlocked: (taskId, unlocked) => {
+    set((prev) => ({
+      unlockedAgentTaskIds: { ...prev.unlockedAgentTaskIds, [taskId]: unlocked },
+    }));
+  },
+
+  toggleScrollPaused: (taskId) => {
+    set((prev) => ({
+      scrollPausedTaskIds: {
+        ...prev.scrollPausedTaskIds,
+        [taskId]: !prev.scrollPausedTaskIds[taskId],
+      },
+    }));
+  },
+
+  setSearchOpen: (taskId, open) => {
+    set((prev) => ({
+      searchOpenByTaskId: { ...prev.searchOpenByTaskId, [taskId]: open },
+    }));
+  },
+
   reset: () => {
+    terminalGeneration++;
+    taskListRevision++;
+    for (const taskId of watches.keys()) void get().releaseWatchTask(taskId);
+    outputOffsets.clear();
+    outputBuffers.clear();
+    ptyOutputListeners.clear();
     set({
       tasks: [],
       activeTaskId: null,
       viewportOwners: {},
       taskSizes: {},
       latestOffsets: {},
+      detectedLocalUrls: {},
+      unlockedAgentTaskIds: {},
+      scrollPausedTaskIds: {},
+      watchedTaskIds: {},
+      searchOpenByTaskId: {},
     });
   },
 }));
 
 // ==============================
-// 私有布局限幅常量
+// 私有布局限幅常量与输出回调注册表
 // ==============================
+
+interface BackgroundWatch {
+  lastActivity: number;
+  timer?: ReturnType<typeof setInterval>;
+}
+
+interface BufferedOutput {
+  bytes: number;
+  frames: Array<{ data: Uint8Array; offset: number }>;
+}
+
+const OUTPUT_BUFFER_BYTES = 256 * 1024;
+const OUTPUT_BUFFER_TASKS = 64;
+const OUTPUT_BUFFER_FRAMES = 256;
+const outputBuffers = new Map<string, BufferedOutput>();
+const outputOffsets = new Map<string, bigint>();
+const watches = new Map<string, BackgroundWatch>();
+let taskListRevision = 0;
+let terminalGeneration = 0;
+
+function clearWatch(taskId: string): void {
+  clearInterval(watches.get(taskId)?.timer);
+  watches.delete(taskId);
+}
+
+function isMissingTask(error: unknown): boolean {
+  if (typeof error === 'object' && error && 'code' in error && (error.code === 'NOT_FOUND' || error.code === 5)) {
+    return true;
+  }
+  return /\bNOT_FOUND\b|\btask.+not found\b/i.test(error instanceof Error ? error.message : String(error));
+}
+
+/** 去重重叠字节，并在 React 状态外保留最近的有界回放片段。 */
+function ptyOutputSink(taskId: string, offset: string, data: Uint8Array, checkpoint?: string): void {
+  if (!data.byteLength || !/^\d+$/.test(offset)) return;
+  const end = BigInt(offset);
+  const previous = outputOffsets.get(taskId) ?? (checkpoint && /^\d+$/.test(checkpoint) ? BigInt(checkpoint) : 0n);
+  if (end <= previous) return;
+  const start = end - BigInt(data.byteLength);
+  const chunk = start < previous && start >= 0n ? data.subarray(Number(previous - start)) : data;
+  outputOffsets.set(taskId, end);
+
+  const buffer = outputBuffers.get(taskId) ?? { bytes: 0, frames: [] };
+  const saved = Uint8Array.from(chunk.subarray(Math.max(0, chunk.byteLength - OUTPUT_BUFFER_BYTES)));
+  const numericOffset = Number(end);
+  buffer.frames.push({ data: saved, offset: numericOffset });
+  buffer.bytes += saved.byteLength;
+  while (buffer.bytes > OUTPUT_BUFFER_BYTES || buffer.frames.length > OUTPUT_BUFFER_FRAMES) {
+    buffer.bytes -= buffer.frames.shift()!.data.byteLength;
+  }
+  outputBuffers.delete(taskId);
+  outputBuffers.set(taskId, buffer);
+  if (outputBuffers.size > OUTPUT_BUFFER_TASKS) {
+    const oldest = outputBuffers.keys().next().value;
+    if (oldest !== undefined) outputBuffers.delete(oldest);
+  }
+
+  for (const listener of ptyOutputListeners.get(taskId) ?? []) {
+    listener(chunk, numericOffset);
+  }
+}
+
+const ptyOutputListeners = new Map<string, Set<PtyOutputListener>>();
 
 const MIN_DRAWER_HEIGHT = 160; // 终端抽屉允许的最小像素高度
 const MAX_DRAWER_HEIGHT = 600; // 终端抽屉允许的最大像素高度

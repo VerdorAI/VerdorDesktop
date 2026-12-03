@@ -19,8 +19,10 @@ import {
   type MessageTimelineItem,
   type ToolCallTimelineItem,
 } from '@/entities/timeline/index';
+import { useTerminalTasks } from '@/features/terminal/useTerminalTasks';
 import { formatDurationMs, truncatePath } from '@/lib/format';
 import { cn } from '@/lib/utils';
+import { useTerminalStore } from '@/stores/terminal.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { DiffFlipCounter } from './DiffFlipCounter';
@@ -303,6 +305,7 @@ export const TimelineStep = React.memo(function TimelineStep({
             ) : null}
           </button>
 
+          <OpenTerminalAction tool={tool} />
           {diffStats ? (
             <DiffFlipCounter
               added={diffStats.added}
@@ -424,4 +427,43 @@ function estimateThinkingDurationLabel(text: string): string {
   if (len === 0) return '';
   const approxSec = Math.max(0.4, Math.min(28, len / 180));
   return `${approxSec.toFixed(1)} 秒`;
+}
+
+function OpenTerminalAction({ tool }: { tool: ToolCallTimelineItem }) {
+  const { canonicalRoot, sessionId } = useTerminalTasks();
+  const references = React.useMemo(
+    () => new Set([tool.toolCallId, ...tool.inputJson.split(/[^\w-]+/), ...tool.output.split(/[^\w-]+/)]),
+    [tool.toolCallId, tool.inputJson, tool.output],
+  );
+  const taskId = useTerminalStore((state) => {
+    const tasks = state.tasks.filter((task) =>
+      task.scope === 'TASK_SCOPE_SESSION'
+        ? Boolean(sessionId && task.sessionId === sessionId)
+        : Boolean(canonicalRoot && task.workspaceRoot === canonicalRoot),
+    );
+    const referenced = tasks.find((task) => references.has(task.taskId));
+    if (referenced || tool.activity.verb !== 'exec') return referenced?.taskId;
+
+    const matching = tasks.filter((task) =>
+      task.scope === 'TASK_SCOPE_SESSION' && task.command === tool.activity.target,
+    );
+    return matching.length === 1 ? matching[0].taskId : undefined;
+  });
+
+  if (!taskId && tool.activity.verb !== 'exec') return null;
+
+  return (
+    <button
+      type="button"
+      aria-label="在右侧查看终端"
+      title="在右侧查看终端"
+      onClick={() => {
+        if (taskId) useTerminalStore.getState().setActiveTask(taskId);
+        useUiStore.getState().openModuleInPane(0, 'terminal');
+      }}
+      className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+    >
+      <Terminal className="size-3.5" strokeWidth={1.75} />
+    </button>
+  );
 }

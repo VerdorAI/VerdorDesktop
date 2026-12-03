@@ -98,7 +98,7 @@ export const RIGHT_SIDE_MODULES: readonly RightSideModuleMeta[] = [
     description: '变更文件列表与 Diff 审阅（支持弹出 Sheet）',
     lucideIcon: 'git-branch',
     policy: 'sheet-on-select',
-    postDesign: true,
+    postDesign: false,
   },
   {
     id: 'files',
@@ -106,7 +106,7 @@ export const RIGHT_SIDE_MODULES: readonly RightSideModuleMeta[] = [
     description: '工作区目录与只读预览（支持弹出 Sheet）',
     lucideIcon: 'folder-tree',
     policy: 'sheet-on-select',
-    postDesign: true,
+    postDesign: false,
   },
   {
     id: 'board',
@@ -114,7 +114,7 @@ export const RIGHT_SIDE_MODULES: readonly RightSideModuleMeta[] = [
     description: '运行态总览与跨模块联动（锁定紧凑）',
     lucideIcon: 'activity',
     policy: 'locked-compact',
-    postDesign: true,
+    postDesign: false,
   },
   {
     id: 'terminal',
@@ -122,7 +122,7 @@ export const RIGHT_SIDE_MODULES: readonly RightSideModuleMeta[] = [
     description: '双类后台 PTY 与 Shell 终端（锁定紧凑）',
     lucideIcon: 'square-terminal',
     policy: 'locked-compact',
-    postDesign: true,
+    postDesign: false,
   },
   {
     id: 'browser',
@@ -130,7 +130,7 @@ export const RIGHT_SIDE_MODULES: readonly RightSideModuleMeta[] = [
     description: '内嵌预览与调试浏览器（锁定紧凑）',
     lucideIcon: 'globe',
     policy: 'locked-compact',
-    postDesign: true,
+    postDesign: false,
   },
 ] as const;
 

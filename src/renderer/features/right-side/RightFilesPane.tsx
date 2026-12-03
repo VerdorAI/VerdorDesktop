@@ -1,404 +1,177 @@
 import * as React from 'react';
-import { AtSign, ChevronsRight, RefreshCw, Search } from 'lucide-react';
-import { AsyncActionButton, DiffViewer, EmptyState } from '@/components/common';
+import { AtSign, ChevronsDownUp, LocateFixed } from 'lucide-react';
+import type { DirectoryEntry__Output, MentionCandidate__Output } from '@shared/types/index';
+import { SearchFilterInput } from '@/components/common/SearchFilterInput';
 import { FileTypeColorIcon } from '@/components/icons';
-import { cn } from '@/lib/utils';
+import { FileTree } from '@/components/ui/file-tree';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore, type RightPaneState } from '@/stores/ui.store';
-import { useWorkspaceStore } from '@/stores/workspace.store';
-import {
-  buildSessionFileContextMap,
-  mergeWorkspaceFileEntries,
-  type WorkspaceFileEntry,
-} from './rightPaneUtils';
+import { useWorkspaceStore, workspaceRelativePath } from '@/stores/workspace.store';
+import { splitGitChanges } from '@/stores/workspace/helpers';
+import { cn } from '@/lib/utils';
+import { FilePreviewSheet } from './files/FilePreviewSheet';
+import { getFilePreviewKind } from './files/filePreview';
+import { getFileBasename } from './rightPaneUtils';
 
-// ==============================
-// 导出组件 Props 接口
-// ==============================
-
-/**
- * {@link RightFilesPane} 组件属性。
- */
 export interface RightFilesPaneProps {
-  /** 所属右侧面板索引（`0` 为主面板，`1` 为分栏副面板）。 */
   paneIdx: 0 | 1;
-
-  /** 当前面板运行时状态快照，提供 `sheetOpen`、`fsViewMode`、`fsFilter` 与选中路径。 */
   pane: RightPaneState;
-
-  /** 可选附加根容器类名。 */
   className?: string;
 }
 
-// ==============================
-// 导出组件实现
-// ==============================
+const EMPTY_DIRS: string[] = [];
+const action = 'rounded p-1 text-muted-foreground hover:bg-accent hover:text-primary';
 
-/**
- * `[Renderer]` 右侧面板内置「文件系统」过渡模块槽位。
- *
- * @remarks
- * 运行数据与交互契约：
- * - **多源路径聚合**：通过 `useWorkspaceStore.completeMention`（带 `120ms` 防抖检索）、`gitStatus.changes`
- *   以及当前会话工具调用产物，按工作区路径归并排序生成只读文件条目；
- * - **双区结构**：右侧锚定筛选与 `@` 引用列表（基础态占满宽度，Sheet 展开时固定 `w-[280px] shrink-0`）；
- *   左侧仅在 `pane.sheetOpen === true` 时挂载只读预览与 `内容 | Diff` 切换 Sheet；
- * - **降级与清理**：在 Daemon 尚未开放按需 `ReadWorkspaceFile` 接口前，展示已捕获工具快照或后设计说明，
- *   并在路径筛选条件变化及组件卸载时清理防抖定时器。
- *
- * @param props - 组件属性 {@link RightFilesPaneProps}
- * @returns 文件系统模块视图元素
- */
 export const RightFilesPane: React.FC<RightFilesPaneProps> = ({ paneIdx, pane, className }) => {
-  const workspaceRoot = useWorkspaceStore((s) => s.workspaceRoot);
-  const gitStatus = useWorkspaceStore((s) => s.gitStatus);
-  const completeMention = useWorkspaceStore((s) => s.completeMention);
-  const selectFile = useWorkspaceStore((s) => s.selectFile);
-  const enqueueComposerQuote = useWorkspaceStore((s) => s.enqueueComposerQuote);
-
-  const selectItemForSheet = useUiStore((s) => s.selectItemForSheet);
-  const collapsePaneSheet = useUiStore((s) => s.collapsePaneSheet);
-  const setPaneFsViewMode = useUiStore((s) => s.setPaneFsViewMode);
-  const setPaneFsFilter = useUiStore((s) => s.setPaneFsFilter);
-  const pushToast = useUiStore((s) => s.pushToast);
-
-  const session = useSessionStore((s) => s.view.session);
-  const timelineItems = useSessionStore((s) => s.view.items);
-
-  const targetRoot = session?.effectiveCwd || session?.workspaceRoot || workspaceRoot;
-  const [mentionPaths, setMentionPaths] = React.useState<string[]>([]);
-  const [loadingMentions, setLoadingMentions] = React.useState(false);
-
-  const fetchMentionFiles = React.useCallback(
-    async (query: string) => {
-      if (!targetRoot) {
-        setMentionPaths([]);
-        return;
-      }
-      setLoadingMentions(true);
-      try {
-        const candidates = await completeMention(targetRoot, query, 60);
-        const paths = candidates
-          .map((item) => item.path || item.label)
-          .filter((val): val is string => Boolean(val && val.trim()));
-        setMentionPaths(paths);
-      } catch {
-        setMentionPaths([]);
-      } finally {
-        setLoadingMentions(false);
-      }
-    },
-    [completeMention, targetRoot],
-  );
+  const sessionRoot = useSessionStore((state) => state.view.session?.effectiveCwd || state.view.session?.workspaceRoot);
+  const root = useWorkspaceStore((state) => sessionRoot || state.workspaceRoot);
+  const directoryCache = useWorkspaceStore((state) => state.directoryCache);
+  const expanded = useWorkspaceStore((state) => state.expandedDirs[root] ?? EMPTY_DIRS);
+  const unsupported = useWorkspaceStore((state) => state.supportsFsRpc === false);
+  const gitStatus = useWorkspaceStore((state) => state.gitStatusByRoot[root]);
+  const [query, setQuery] = React.useState(pane.fsFilter.trim());
+  const [found, setFound] = React.useState<MentionCandidate__Output[]>([]);
+  const [searching, setSearching] = React.useState(false);
+  const [searchError, setSearchError] = React.useState<string | null>(null);
+  const [treeError, setTreeError] = React.useState<string | null>(null);
+  const [revealed, setRevealed] = React.useState<string | null>(null);
+  const requests = React.useRef(new Set<string>());
+  const selected = pane.selectedItemPath ? workspaceRelativePath(root, pane.selectedItemPath) : null;
+  const search = Boolean(pane.fsFilter.trim());
+  const flat = search || unsupported;
+  const term = search ? query : '';
+  const limit = search ? 200 : 300;
+  const searchCached = useWorkspaceStore((state) => state.mentionsCache[`${root}::${term}::${limit}`]);
+  const ws = useWorkspaceStore.getState;
+  const ui = useUiStore.getState;
 
   React.useEffect(() => {
-    const timer = setTimeout(() => {
-      void fetchMentionFiles(pane.fsFilter.trim());
-    }, 120);
-    return () => clearTimeout(timer);
-  }, [fetchMentionFiles, pane.fsFilter]);
+    if (!root) return;
+    ws().setExpandedDirs(root, ws().expandedDirs[root] ?? []);
+    void ws().loadWorkspaceGit(root);
+  }, [root, ws]);
 
-  const sessionFileContextMap = React.useMemo(
-    () => buildSessionFileContextMap(timelineItems),
-    [timelineItems],
-  );
-
-  const entries = React.useMemo<WorkspaceFileEntry[]>(
-    () =>
-      mergeWorkspaceFileEntries({
-        changes: gitStatus?.changes ?? [],
-        mentionPaths,
-        sessionFileContextMap,
-        filterQuery: pane.fsFilter,
-      }),
-    [gitStatus?.changes, mentionPaths, pane.fsFilter, sessionFileContextMap],
-  );
-
-  const activeEntry = React.useMemo<WorkspaceFileEntry | null>(() => {
-    if (!pane.sheetOpen) return null;
-    const selectedPath = pane.selectedItemPath;
-    if (selectedPath) {
-      const found = entries.find((e) => e.path === selectedPath);
-      if (found) return found;
-      const ctx = sessionFileContextMap.get(selectedPath);
-      return {
-        path: selectedPath,
-        diffPatch: ctx?.patch,
-        previewText: ctx?.preview,
-      };
+  React.useEffect(() => {
+    if (!root || flat) return;
+    let active = true;
+    setTreeError(null);
+    for (const dir of ['', ...expanded]) {
+      const key = `${root}::${dir}`;
+      if (directoryCache[key] || requests.current.has(key)) continue;
+      requests.current.add(key);
+      void ws().loadDirectory(root, dir).catch((error: unknown) => {
+        if (active) setTreeError(String(error));
+      }).finally(() => requests.current.delete(key));
     }
-    return entries[0] ?? null;
-  }, [entries, pane.selectedItemPath, pane.sheetOpen, sessionFileContextMap]);
+    return () => { active = false; };
+  }, [root, expanded, directoryCache, flat, ws]);
 
-  const handleSelectFile = (filePath: string) => {
-    if (pane.sheetOpen && pane.selectedItemPath === filePath) {
-      collapsePaneSheet(paneIdx);
+  React.useEffect(() => {
+    if (!root || !flat || (search && term !== pane.fsFilter.trim())) return;
+    if (searchCached) {
+      setFound(searchCached);
+      setSearching(false);
+      setSearchError(null);
       return;
     }
-    selectFile(filePath);
-    selectItemForSheet(paneIdx, filePath);
+    setSearching(true);
+    setSearchError(null);
+    let active = true;
+    void ws().completeMention(root, term, limit).then((items) => {
+      if (active) setFound(items);
+    }, (error: unknown) => {
+      if (active) { setFound([]); setSearchError(String(error)); }
+    }).finally(() => {
+      if (active) setSearching(false);
+    });
+    return () => { active = false; };
+  }, [root, flat, search, term, limit, searchCached, pane.fsFilter, ws]);
+
+  const searchPaths = React.useMemo(() => [...new Set(found
+    .filter((candidate) => !/^(directory|dir|folder)$/i.test(candidate.kind))
+    .map((candidate) => workspaceRelativePath(root, candidate.path))
+    .filter((path) => path && !path.startsWith('/') && !path.split('/').includes('..')))], [found, root]);
+
+  const directories = React.useMemo(() => {
+    const prefix = `${root}::`;
+    return Object.fromEntries(Object.entries(directoryCache)
+      .filter(([key]) => key.startsWith(prefix)).map(([key, entries]) => [key.slice(prefix.length), entries]));
+  }, [root, directoryCache]);
+
+  const quote = (path: string) => {
+    ws().enqueueComposerQuote({ filePath: path, label: `@${path}`, kind: 'file' });
+    ui().pushToast(`已引用 ${getFileBasename(path)}`);
   };
 
-  const handleInjectAtQuote = (filePath: string) => {
-    enqueueComposerQuote({
-      filePath,
-      label: `@${filePath}`,
-      kind: 'file',
-    });
-    pushToast(`已将 @${filePath} 注入对话输入舱`);
+  const open = (path: string) => {
+    const kind = getFilePreviewKind(path);
+    ws().selectFile(path);
+    ui().selectItemForSheet(paneIdx, path);
+    ui().setPaneFsViewMode(paneIdx, kind === 'source' ? 'source' : 'render');
   };
+
+  const locate = (path: string) => {
+    const parts = path.split('/');
+    const ancestors = parts.slice(0, -1).map((_, index) => parts.slice(0, index + 1).join('/'));
+    ws().setExpandedDirs(root, [...expanded, ...ancestors]);
+    ui().setPaneFsFilter(paneIdx, '');
+    setQuery('');
+    setRevealed(path);
+  };
+
+  const selectedChanges = splitGitChanges(gitStatus?.changes.filter((entry) => entry.path === selected) ?? []);
+  const renderQuote = (entry: Pick<DirectoryEntry__Output, 'isDir' | 'path'>) => entry.isDir ? null : (
+    <button type="button" className={cn(action, 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100')}
+      title={`引用 ${entry.path}`} aria-label={`引用 ${entry.path}`}
+      onClick={(event) => { event.stopPropagation(); quote(entry.path); }}>
+      <AtSign className="size-3" />
+    </button>
+  );
 
   return (
-    <div
-      data-slot="right-files-pane"
-      className={cn('flex min-h-0 flex-1 overflow-hidden', className)}
-    >
-      {/* 左侧只读文件/Diff 预览 Sheet，仅在展开态挂载 */}
-      {pane.sheetOpen ? (
-        <div
-          data-slot="right-files-sheet"
-          className="flex min-w-0 flex-1 flex-col overflow-hidden bg-background"
-        >
-          <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border bg-muted/35 px-3 text-[12px]">
-            <div className="flex min-w-0 items-center gap-2">
-              {activeEntry ? (
-                <FileTypeColorIcon filePath={activeEntry.path} size={14} className="shrink-0" />
-              ) : null}
-              <span className="truncate font-mono font-medium text-foreground">
-                {activeEntry?.path ?? '未选择文件'}
-              </span>
-            </div>
-
-            <div className="flex shrink-0 items-center gap-1">
-              <div className="inline-flex rounded-md bg-muted/80 p-0.5">
-                <button
-                  type="button"
-                  onClick={() => setPaneFsViewMode(paneIdx, 'content')}
-                  className={cn(
-                    'h-6 rounded px-2 text-[11.5px] tx-fast cursor-pointer',
-                    pane.fsViewMode === 'content'
-                      ? 'bg-card font-medium text-foreground shadow-xs'
-                      : 'text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  内容
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPaneFsViewMode(paneIdx, 'diff')}
-                  className={cn(
-                    'h-6 rounded px-2 text-[11.5px] tx-fast cursor-pointer',
-                    pane.fsViewMode === 'diff'
-                      ? 'bg-card font-medium text-foreground shadow-xs'
-                      : 'text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  Diff
-                </button>
-              </div>
-
-              {activeEntry ? (
-                <button
-                  type="button"
-                  onClick={() => handleInjectAtQuote(activeEntry.path)}
-                  className="flex h-6 items-center gap-1 rounded-md border border-border bg-card px-2 font-mono text-[11px] text-foreground tx-fast cursor-pointer hover:border-primary/50 hover:text-primary"
-                  title="向对话输入舱注入 @引用"
-                >
-                  <AtSign className="size-3" strokeWidth={1.75} aria-hidden="true" />
-                  <span>引用</span>
-                </button>
-              ) : null}
-
-              <button
-                type="button"
-                onClick={() => collapsePaneSheet(paneIdx)}
-                className="flex size-6 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-                title="收起详情"
-                aria-label="收起详情"
-              >
-                <ChevronsRight className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-              </button>
-            </div>
-          </div>
-
-          <div className="min-h-0 flex-1 overflow-auto p-3 select-text">
-            {!activeEntry ? (
-              <EmptyState
-                compact
-                bordered
-                title="请选择右侧文件"
-                description="点击右侧文件列表项即可展开只读预览或 Diff 视图。"
-              />
-            ) : pane.fsViewMode === 'diff' ? (
-              activeEntry.diffPatch ? (
-                <DiffViewer filePath={activeEntry.path} diff={activeEntry.diffPatch} showModeToggle />
-              ) : (
-                <EmptyState
-                  compact
-                  bordered
-                  title="该文件暂无已捕获 Diff"
-                  description="当前会话未记录到该文件的补丁输出，可切回「内容」视图或先点击 @ 引用到对话。"
-                />
-              )
-            ) : activeEntry.previewText ? (
-              <pre className="rounded-xl border border-border bg-card p-3 font-mono text-[12px] leading-[1.65] whitespace-pre-wrap break-words text-foreground/90">
-                {activeEntry.previewText}
-              </pre>
-            ) : (
-              <div className="space-y-3 rounded-xl border border-border bg-card p-4">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="truncate font-mono text-[12.5px] font-medium text-foreground">
-                    {activeEntry.path}
-                  </span>
-                  {activeEntry.gitStatus ? (
-                    <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-[10.5px] text-amber">
-                      {activeEntry.gitStatus}
-                    </span>
-                  ) : null}
-                </div>
-                <p className="text-[12.5px] leading-relaxed text-muted-foreground">
-                  当前工作区文件模块处于「后设计」过渡适配阶段（基于{' '}
-                  <code className="rounded bg-muted px-1 py-0.5 font-mono text-[11.5px]">
-                    CompleteMention
-                  </code>{' '}
-                  与 Git 变更索引）。完整只读源码加载将在 Daemon 开放{' '}
-                  <code className="rounded bg-muted px-1 py-0.5 font-mono text-[11.5px]">
-                    ReadWorkspaceFile
-                  </code>{' '}
-                  RPC 后自动启用。
-                </p>
-                <button
-                  type="button"
-                  onClick={() => handleInjectAtQuote(activeEntry.path)}
-                  className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 font-mono text-[11.5px] text-foreground tx-fast cursor-pointer hover:border-primary/50 hover:text-primary"
-                >
-                  <AtSign className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                  <span>插入 @{activeEntry.path}</span>
-                </button>
-              </div>
-            )}
-          </div>
+    <div data-slot="right-files-pane" className={cn('flex min-h-0 flex-1 overflow-hidden', className)}>
+      {pane.sheetOpen && selected && (
+        <FilePreviewSheet key={`${root}::${selected}`} root={root} path={selected} paneIdx={paneIdx}
+          mode={pane.fsViewMode} hasDiff={selectedChanges.length > 0}
+          staged={selectedChanges.length > 0 && selectedChanges.every((change) => change.staged)}
+          onQuote={() => quote(selected)} />
+      )}
+      <div data-slot="right-files-list" className={cn('flex min-w-0 flex-col overflow-hidden',
+        pane.sheetOpen ? 'w-[280px] shrink-0 border-l border-border' : 'flex-1')}>
+        <div className="flex h-9 shrink-0 items-center justify-between gap-2 px-2 text-xs">
+          <span className="truncate font-mono" title={root}>{getFileBasename(root) || '未绑定工作区'}</span>
+          <button type="button" className={action} title="折叠全部" aria-label="折叠全部" disabled={!root || !expanded.length}
+            onClick={() => { setRevealed(null); ws().setExpandedDirs(root, []); }}><ChevronsDownUp className="size-4" /></button>
         </div>
-      ) : null}
-
-      {/* 右侧锚定工作区文件列表 */}
-      <div
-        data-slot="right-files-list"
-        className={cn(
-          'flex min-w-0 flex-col space-y-2 overflow-hidden p-3',
-          pane.sheetOpen ? 'w-[280px] shrink-0 border-l border-border' : 'w-full flex-1',
-        )}
-      >
-        <div className="flex shrink-0 items-center gap-1.5">
-          <div className="relative flex min-w-0 flex-1 items-center">
-            <Search
-              className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground"
-              strokeWidth={1.75}
-              aria-hidden="true"
-            />
-            <input
-              type="text"
-              value={pane.fsFilter}
-              onChange={(e) => setPaneFsFilter(paneIdx, e.target.value)}
-              placeholder="筛选文件路径…"
-              aria-label="筛选文件路径"
-              className="h-8 w-full rounded-lg border border-border bg-background pl-8 pr-2.5 font-mono text-[12px] text-foreground placeholder:text-muted-foreground/75 tx-fast focus:border-primary focus:outline-none"
-            />
+        <div className="px-2 pb-2">
+          <SearchFilterInput aria-label="搜索工作区文件" placeholder="搜索文件…" value={pane.fsFilter} debounceMs={160}
+            onChange={(value) => { ui().setPaneFsFilter(paneIdx, value); if (!value.trim()) setQuery(''); }}
+            onDebouncedChange={(value) => setQuery(value.trim())} disabled={!root} />
+        </div>
+        {unsupported && <p className="px-3 pb-2 text-xs text-muted-foreground">当前 Daemon 仅支持路径补全。升级后可展开目录并预览文件。</p>}
+        {!root ? <p className="p-3 text-xs text-muted-foreground">请选择工作区</p> : flat ? (
+          <div className="min-h-0 flex-1 overflow-auto">
+            {searchError ? <p role="alert" className="p-3 text-xs text-destructive">{searchError}</p>
+              : searching || search && query !== pane.fsFilter.trim() ? <p className="p-3 text-xs">正在搜索…</p>
+              : !searchPaths.length ? <p className="p-3 text-xs text-muted-foreground">无匹配文件</p>
+              : searchPaths.map((path) => (
+                  <div key={path} title={path} className="group flex h-7 items-center gap-1.5 px-2 text-xs hover:bg-accent">
+                    <FileTypeColorIcon filePath={path} size={14} className="shrink-0" />
+                    <button type="button" className="min-w-0 flex-1 truncate text-left font-mono" onClick={() => open(path)}>{path}</button>
+                    {!unsupported && <button type="button" className={action} title="定位到目录树" aria-label={`定位 ${path}`}
+                      onClick={() => { open(path); locate(path); }}><LocateFixed className="size-3.5" /></button>}
+                    {renderQuote({ path, isDir: false })}
+                  </div>
+              ))}
           </div>
-          <span className="shrink-0 rounded bg-muted px-1.5 py-1 text-[10px] text-muted-foreground">
-            后设计
-          </span>
-          <AsyncActionButton
-            variant="ghost"
-            size="icon-sm"
-            loading={loadingMentions}
-            disabled={!targetRoot}
-            aria-label="刷新文件列表"
-            title="刷新文件列表"
-            onClick={async () => {
-              await fetchMentionFiles(pane.fsFilter.trim());
-            }}
-          >
-            <RefreshCw className="size-3.5" strokeWidth={1.75} />
-          </AsyncActionButton>
-        </div>
-
-        <div className="flex shrink-0 items-center justify-between px-1 text-[11.5px] text-muted-foreground">
-          <span>文件列表 · 点击展开左侧预览</span>
-          <span className="font-mono tabular">{entries.length}</span>
-        </div>
-
-        {entries.length === 0 ? (
-          <EmptyState
-            compact
-            bordered
-            title="未检索到工作区文件"
-            description={
-              targetRoot
-                ? '输入路径关键字过滤，或等待工作区索引同步。'
-                : '进入绑定工作区的会话后即可浏览与 @ 引用文件。'
-            }
-          />
         ) : (
-          <div
-            role="listbox"
-            aria-label="工作区文件列表"
-            className="min-h-0 flex-1 space-y-0.5 overflow-y-auto rounded-xl border border-border bg-background/50 p-1.5"
-          >
-            {entries.map((entry) => {
-              const selected = pane.sheetOpen && activeEntry?.path === entry.path;
-              return (
-                <div
-                  key={entry.path}
-                  className={cn(
-                    'group flex items-center gap-1 rounded-lg px-2 py-1.5 tx-fast',
-                    selected
-                      ? 'bg-accent font-medium text-foreground'
-                      : 'text-foreground/85 hover:bg-accent/55',
-                  )}
-                >
-                  <button
-                    type="button"
-                    role="option"
-                    aria-selected={selected}
-                    onClick={() => handleSelectFile(entry.path)}
-                    className="flex min-w-0 flex-1 items-center gap-2 text-left text-[12px] cursor-pointer"
-                  >
-                    <FileTypeColorIcon filePath={entry.path} size={14} className="shrink-0" />
-                    <span className="truncate font-mono">{entry.path}</span>
-                  </button>
-
-                  {entry.gitStatus ? (
-                    <span
-                      className={cn(
-                        'shrink-0 font-mono text-[10.5px]',
-                        entry.gitStatus === 'A'
-                          ? 'text-primary'
-                          : entry.gitStatus === 'D'
-                            ? 'text-destructive'
-                            : 'text-amber',
-                      )}
-                    >
-                      {entry.gitStatus}
-                    </span>
-                  ) : null}
-
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleInjectAtQuote(entry.path);
-                    }}
-                    className="flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground opacity-70 tx-fast cursor-pointer hover:bg-background hover:text-primary group-hover:opacity-100"
-                    title={`注入 @${entry.path} 到对话`}
-                    aria-label={`引用 ${entry.path}`}
-                  >
-                    <AtSign className="size-3" strokeWidth={1.75} aria-hidden="true" />
-                  </button>
-                </div>
-              );
-            })}
-          </div>
+          <>
+            {treeError && <p role="alert" className="p-3 text-xs text-destructive">{treeError}</p>}
+            {directories['']?.length === 0 && <p className="p-3 text-xs text-muted-foreground">工作区没有文件</p>}
+            <FileTree key={root} directories={directories} expanded={expanded} selectedPath={selected} revealPath={revealed}
+              onExpandedChange={(paths) => ws().setExpandedDirs(root, paths)}
+              onOpen={(entry) => open(entry.path)} renderActions={renderQuote} />
+          </>
         )}
       </div>
     </div>

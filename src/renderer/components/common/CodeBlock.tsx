@@ -1,4 +1,6 @@
 import * as React from 'react';
+import type { LineAnnotation, SelectedLineRange, SupportedLanguages } from '@pierre/diffs';
+import { canRenderPierre, PierreBoundary, PierreFile, usePierreOptions } from './pierreDiffConfig';
 import { Check, ChevronDown, ChevronUp, Copy } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -18,6 +20,9 @@ export interface CodeBlockProps {
 
   /** 可选文件名或相对路径标题。 */
   filename?: string;
+
+  /** 外层已有面包屑时隐藏标题，文件名仍用于识别语法。 */
+  hideFilename?: boolean;
 
   /**
    * 是否在左侧渲染不可选中的行号列。
@@ -56,6 +61,8 @@ export interface CodeBlockProps {
 
   /** 覆盖外层卡片容器的额外样式类名。 */
   className?: string;
+  onLineSelectionEnd?: (range: SelectedLineRange | null) => void;
+  onQuoteLines?: (startLine: number, endLine: number, snippet: string) => void;
 }
 
 // ==============================
@@ -86,13 +93,23 @@ export function CodeBlock({
   code,
   language,
   filename,
+  hideFilename = false,
   showLineNumbers = true,
   collapseThreshold = 80,
   collapsedPreviewLines = 24,
   defaultExpanded = false,
   startLine = 1,
   className,
+  onLineSelectionEnd,
+  onQuoteLines,
 }: CodeBlockProps) {
+  const options = usePierreOptions(showLineNumbers);
+  const [range, setRange] = React.useState<SelectedLineRange | null>(null);
+  const onSelect = React.useCallback((next: SelectedLineRange | null) => {
+    setRange(next);
+    onLineSelectionEnd?.(next && { start: next.start + startLine - 1, end: next.end + startLine - 1 });
+  }, [onLineSelectionEnd, startLine]);
+  React.useEffect(() => setRange(null), [filename, code]);
   const lines = React.useMemo(() => {
     const normalized = code.replace(/\r\n/g, '\n');
     const split = normalized.split('\n');
@@ -120,6 +137,42 @@ export function CodeBlock({
     }
   }, [code]);
 
+  const file = React.useMemo(() => ({
+    name: filename ?? `代码.${language ?? 'txt'}`,
+    contents: visibleLines.join('\n'), lang: language as SupportedLanguages | undefined,
+  }), [filename, language, visibleLines]);
+  const fileOptions = React.useMemo(() => ({
+    ...options, enableLineSelection: Boolean(onLineSelectionEnd || onQuoteLines),
+    onLineSelectionEnd: onSelect,
+  }), [options, onLineSelectionEnd, onQuoteLines, onSelect]);
+  const annotations: LineAnnotation<unknown>[] = range && onQuoteLines ? [{ lineNumber: Math.max(range.start, range.end), metadata: undefined }] : [];
+  const fallback = (
+    <div className="overflow-x-auto py-2 font-mono text-[12px] leading-[1.65]">
+        <table className="w-full border-collapse">
+          <tbody>
+            {visibleLines.map((line, idx) => {
+              const lineNumber = startLine + idx;
+              return (
+                <tr key={lineNumber} className="hover:bg-muted/40">
+                  {showLineNumbers ? (
+                    <td
+                      aria-hidden="true"
+                      className="w-[1%] min-w-[3.2ch] select-none px-3 text-right align-top text-[11.5px] text-muted-foreground/65 tabular"
+                    >
+                      {lineNumber}
+                    </td>
+                  ) : null}
+                  <td className="px-3 align-top whitespace-pre text-foreground">
+                    {line.length > 0 ? line : ' '}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+  );
+
   return (
     <div
       data-slot="code-block"
@@ -130,7 +183,7 @@ export function CodeBlock({
     >
       <div className="flex items-center justify-between gap-2 border-b border-border bg-muted/50 px-3 py-1.5">
         <div className="flex min-w-0 items-center gap-2 text-[12px]">
-          {filename ? (
+          {filename && !hideFilename ? (
             <span className="truncate font-mono font-medium text-foreground">{filename}</span>
           ) : null}
           {language ? (
@@ -162,30 +215,24 @@ export function CodeBlock({
         </button>
       </div>
 
-      <div className="overflow-x-auto py-2 font-mono text-[12px] leading-[1.65]">
-        <table className="w-full border-collapse">
-          <tbody>
-            {visibleLines.map((line, idx) => {
-              const lineNumber = startLine + idx;
-              return (
-                <tr key={lineNumber} className="hover:bg-muted/40">
-                  {showLineNumbers ? (
-                    <td
-                      aria-hidden="true"
-                      className="w-[1%] min-w-[3.2ch] select-none px-3 text-right align-top text-[11.5px] text-muted-foreground/65 tabular"
-                    >
-                      {lineNumber}
-                    </td>
-                  ) : null}
-                  <td className="px-3 align-top whitespace-pre text-foreground">
-                    {line.length > 0 ? line : ' '}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
+      {canRenderPierre() && startLine === 1 ? (
+        <PierreBoundary key={filename} fallback={fallback}>
+          <React.Suspense fallback={fallback}>
+            <PierreFile file={file} options={fileOptions}
+              lineAnnotations={annotations}
+              renderAnnotation={() => {
+                if (!range || !onQuoteLines) return null;
+                const start = Math.min(range.start, range.end);
+                const end = Math.max(range.start, range.end);
+                return <button type="button" className="m-1 rounded bg-accent px-2 py-1 font-sans text-xs text-primary"
+                  onClick={() => {
+                    onQuoteLines(start, end, lines.slice(start - 1, end).join('\n'));
+                    onSelect(null);
+                  }}>引用 L{start}–L{end} 到对话</button>;
+              }} />
+          </React.Suspense>
+        </PierreBoundary>
+      ) : fallback}
 
       {shouldOfferCollapse ? (
         <div className="border-t border-border bg-muted/35 px-3 py-1.5">

@@ -52,6 +52,10 @@ export interface PlatformCapabilities {
   readonly canSelectLocalDir: boolean;
   /** 是否允许打开独立悬浮桌宠（Floating Pet）桌面窗口。 */
   readonly canFloatPetWindow: boolean;
+  /** 是否支持嵌入 Electron 主进程原生 `WebContentsView` 浏览器预览视图。 */
+  readonly canEmbedNativeBrowser: boolean;
+  /** 是否支持附着到守护进程交互式 PTY 终端并接收流式输出。 */
+  readonly canAttachPty: boolean;
   /** 当前运行时允许选用的传输协议只读列表。 */
   readonly supportedTransports: readonly SupportedTransport[];
 }
@@ -145,6 +149,8 @@ export function createPlatformCapabilities(runtime: RuntimeKind): PlatformCapabi
       canUseSshTunnel: true,
       canSelectLocalDir: true,
       canFloatPetWindow: true,
+      canEmbedNativeBrowser: true,
+      canAttachPty: true,
       supportedTransports: ELECTRON_TRANSPORTS,
     });
   }
@@ -156,6 +162,8 @@ export function createPlatformCapabilities(runtime: RuntimeKind): PlatformCapabi
     canUseSshTunnel: false,
     canSelectLocalDir: false,
     canFloatPetWindow: false,
+    canEmbedNativeBrowser: false,
+    canAttachPty: true,
     supportedTransports: WEB_TRANSPORTS,
   });
 }

@@ -1,5 +1,6 @@
 import { BrowserWindow, screen, type BrowserWindowConstructorOptions } from 'electron';
 import path from 'node:path';
+import type { BrowserSurfaceManager } from '../browser';
 import type { DesktopStore, WindowBoundsState } from '../storage/desktop-store';
 
 // ==============================
@@ -12,6 +13,9 @@ import type { DesktopStore, WindowBoundsState } from '../storage/desktop-store';
 export interface WindowManagerOptions {
   /** 桌面端本地存储实例，用于读取及防抖保存主窗口尺寸与屏幕坐标。 */
   store: DesktopStore;
+
+  /** 主窗口关闭时回收原生浏览器预览。 */
+  browserSurfaces?: BrowserSurfaceManager;
 
   /**
    * 预加载脚本（Preload Bundle）的绝对路径。
@@ -81,6 +85,7 @@ export class WindowManager {
   private readonly rendererIndexPath: string;
   private readonly devRendererUrl: string | null;
 
+  private readonly browserSurfaces?: BrowserSurfaceManager;
   private mainWindow: BrowserWindow | null = null;
   private petOverlayWindow: BrowserWindow | null = null;
   private saveBoundsTimer: ReturnType<typeof setTimeout> | null = null;
@@ -92,6 +97,7 @@ export class WindowManager {
    */
   constructor(options: WindowManagerOptions) {
     this.store = options.store;
+    this.browserSurfaces = options.browserSurfaces;
     this.preloadPath = options.preloadPath ?? path.join(__dirname, '../preload/index.cjs');
     this.rendererIndexPath =
       options.rendererIndexPath ?? path.join(__dirname, '../renderer/index.html');
@@ -236,6 +242,7 @@ export class WindowManager {
     });
     win.on('closed', () => {
       if (this.mainWindow === win) {
+        this.disposeBrowserSurfaces();
         this.mainWindow = null;
       }
     });
@@ -305,10 +312,16 @@ export class WindowManager {
     }
   }
 
+  /** 释放主窗口的原生浏览器视图，重复调用安全。 */
+  public disposeBrowserSurfaces(): void {
+    this.browserSurfaces?.disposeAll();
+  }
+
   /**
    * 清除待落盘的几何防抖定时器，并依次关闭桌宠浮层窗口与主工作台窗口。
    */
   public closeAllWindows(): void {
+    this.disposeBrowserSurfaces();
     if (this.saveBoundsTimer) {
       clearTimeout(this.saveBoundsTimer);
       this.saveBoundsTimer = null;

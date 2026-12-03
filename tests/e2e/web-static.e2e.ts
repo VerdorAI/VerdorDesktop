@@ -13,6 +13,7 @@ import {
   type MockConnectServer,
   type StaticRendererServer,
 } from './helpers/cdp-electron';
+import { chooseCommand, startBrowserFixture, submitBrowserUrl, waitInPage } from './helpers/right-side-actions';
 import { connectRemoteViaForm } from './helpers/smoke-actions';
 
 describe('Wave 4 E2E · Pure Static Web Dual-Mode Deployment (dist/renderer/)', () => {
@@ -358,4 +359,27 @@ describe('Wave 4 E2E · Pure Static Web Dual-Mode Deployment (dist/renderer/)', 
     );
     expect(browser.page.exceptions).toEqual([]);
   });
+  it('loads a sandboxed iframe preview without accessing the Electron preload bridge', async () => {
+    const fixture = await startBrowserFixture();
+    try {
+      await browser.page.evalJs("window.location.hash = '#/connect';");
+      await waitInPage(browser.page, 'document.querySelector(\'[data-slot="connection-page"]\')', 'Web 连接页');
+      await connectRemoteViaForm(browser.page, connectServer.baseUrl, 'web-e2e-bearer-token', 'Web 浏览器预览工作台');
+      await chooseCommand(browser.page, '打开 浏览器');
+      await submitBrowserUrl(browser.page, fixture.url);
+      const iframe = 'document.querySelector(\'[data-slot="browser-web-iframe"]\')';
+      await waitInPage(browser.page, iframe + ' && document.querySelector(\'[aria-label="刷新"]\')', 'iframe 加载完成');
+      const preview = await browser.page.evalJs<{ src: string; sandboxed: boolean; verdor: string }>(
+        'const frame = ' + iframe + '; return { src: frame.src, sandboxed: frame.hasAttribute("sandbox"), verdor: typeof window.verdor };',
+      );
+      expect(preview).toEqual({ src: fixture.url, sandboxed: true, verdor: 'undefined' });
+      expect(browser.page.exceptions).toEqual([]);
+      expect(browser.page.consoleEntries.filter(({ type, text }) =>
+        type === 'error' && /verdor.*undefined|cannot read properties of undefined/i.test(text),
+      )).toEqual([]);
+    } finally {
+      await fixture.close();
+    }
+  });
+
 });

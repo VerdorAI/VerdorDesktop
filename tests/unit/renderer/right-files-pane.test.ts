@@ -1,0 +1,143 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { VerdorClient } from '@shared/contracts/desktop-api';
+import type { DirectoryEntry__Output, ReadWorkspaceFileResult } from '@shared/types/index';
+import { sortFileTreeEntries } from '@/components/ui/file-tree';
+import { getFilePreviewKind } from '@/features/right-side/files/filePreview';
+import { setVerdorClientForTests } from '@/platform/runtime';
+import { useWorkspaceStore, workspaceCacheKey } from '@/stores/workspace.store';
+
+const root = '/fixture/project';
+const entry = (path: string, isDir = false, isIgnored = false): DirectoryEntry__Output => ({
+  path, name: path.split('/').at(-1)!, isDir, isIgnored, sizeBytes: '120', modTimeUnixMs: '1700000000', gitStatus: '',
+});
+const file = (fields: Partial<ReadWorkspaceFileResult> = {}): ReadWorkspaceFileResult => ({
+  textContent: '', binaryData: new Uint8Array(), detectedMime: 'text/plain',
+  totalBytes: 0, truncated: false, isBinary: false, sha256: 'sha-1', ...fields,
+});
+const ws = useWorkspaceStore.getState;
+const client = (methods: Partial<VerdorClient>) => setVerdorClientForTests(methods as VerdorClient);
+
+afterEach(() => {
+  ws().reset();
+  setVerdorClientForTests(null);
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+describe('Right Files workspace contracts', () => {
+  it('缓存目录并支持灰显忽略项与目录优先的自然字母序', async () => {
+    const entries = [entry('z10.txt'), entry('z2.txt'), entry('vendor', true, true), entry('docs', true)];
+    const listDirectory = vi.fn(async () => ({ entries, truncated: false }));
+    client({ listDirectory });
+    const loaded = await ws().loadDirectory(root);
+    expect(sortFileTreeEntries(loaded).map(({ path }) => path)).toEqual(['docs', 'vendor', 'z2.txt', 'z10.txt']);
+    expect((await ws().loadDirectory(root, '', false)).some((item) => item.isIgnored)).toBe(false);
+    expect(listDirectory).toHaveBeenCalledOnce();
+    expect(ws().directoryCache[workspaceCacheKey(root, '')]).toBe(loaded);
+  });
+
+  it('旧版目录 RPC 回退到 300 条补全结果并合成为逐层目录', async () => {
+    const listDirectory = vi.fn().mockRejectedValue(new Error('UNIMPLEMENTED'));
+    const completeMention = vi.fn(async (_root: string, _query: string, limit?: number) => [
+      { path: 'README.md', label: 'README.md', score: 1, kind: 'file' },
+      ...(limit === 300 ? [{ path: `${root}/src/nested/example.ts`, label: 'example.ts', score: 2, kind: 'file' }] : []),
+    ]);
+    client({ listDirectory, completeMention });
+    await ws().completeMention(root, '', 20);
+    expect(await ws().loadDirectory(root)).toEqual([
+      expect.objectContaining({ path: 'README.md', isDir: false }),
+      expect.objectContaining({ path: 'src', isDir: true }),
+    ]);
+    expect(await ws().loadDirectory(root, 'src/nested')).toEqual([
+      expect.objectContaining({ path: 'src/nested/example.ts', isDir: false }),
+    ]);
+    expect(listDirectory).toHaveBeenCalledOnce();
+    expect(completeMention).toHaveBeenLastCalledWith(root, '', 300);
+    expect(ws().supportsFsRpc).toBe(false);
+  });
+
+  it('按 UTF-8 字节偏移追加分页，文件改写时重新开始', async () => {
+    const readWorkspaceFile = vi.fn()
+      .mockResolvedValueOnce(file({ textContent: '竹a', truncated: true, totalBytes: 7 }))
+      .mockResolvedValueOnce(file({ textContent: '影', totalBytes: 7 }));
+    client({ readWorkspaceFile });
+    const path = 'docs/文.txt';
+    expect(await ws().readWorkspaceFile(root, path)).toMatchObject({ truncated: true, nextOffsetBytes: 4 });
+    expect(await ws().readWorkspaceFile(root, path, { append: true })).toMatchObject({ textContent: '竹a影', truncated: false });
+    expect(readWorkspaceFile.mock.calls[1][0]).toMatchObject({ offsetBytes: 4, maxBytes: 262144 });
+    readWorkspaceFile.mockResolvedValueOnce(file({ sha256: 'different', textContent: 'suffix' }))
+      .mockResolvedValueOnce(file({ sha256: 'different', textContent: 'new contents' }));
+    expect(await ws().readWorkspaceFile(root, path, { append: true })).toMatchObject({ textContent: 'new contents' });
+    expect(readWorkspaceFile.mock.lastCall?.[0]).toMatchObject({ offsetBytes: 0 });
+  });
+
+  it('位图和 SVG 以 Blob URL 隔离，LRU 淘汰和 reset 释放 URL', async () => {
+    const created: Blob[] = [];
+    vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) => {
+      created.push(blob as Blob);
+      return `blob:test-${created.length}`;
+    });
+    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    client({ readWorkspaceFile: async ({ relativePath }) => relativePath.endsWith('.svg')
+      ? file({ detectedMime: 'image/svg+xml', textContent: '<svg xmlns="http://www.w3.org/2000/svg"/>' })
+      : file({ detectedMime: 'image/png', binaryData: Uint8Array.from([137, 80, 78, 71]), isBinary: true, totalBytes: 4 }) });
+    await ws().readWorkspaceFile(root, 'artwork.svg', { allowImage: true });
+    for (let n = 0; n < 39; n++) await ws().readWorkspaceFile(root, `image-${n}.png`, { allowImage: true });
+    expect(created[0].type).toBe('image/svg+xml');
+    expect(created[1].type).toBe('image/png');
+    await ws().readWorkspaceFile(root, 'artwork.svg', { allowImage: true });
+    await ws().readWorkspaceFile(root, 'new.png', { allowImage: true });
+    expect(Object.keys(ws().filePreviewCache)).toHaveLength(40);
+    expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:test-2');
+    ws().reset();
+    expect(revoke).toHaveBeenCalledWith('blob:test-1');
+    expect(revoke).toHaveBeenCalledTimes(41);
+  });
+
+  it('目录变更精准失效子树，合并展开状态的监听登记', async () => {
+    vi.useFakeTimers();
+    const canonicalRoot = '/canonical/project';
+    const watchWorkspaceDirs = vi.fn(async () => ({
+      watchedCount: 3, truncated: false, workspaceRoot: canonicalRoot,
+    }));
+    client({
+      listDirectory: async () => ({ entries: [], truncated: false }),
+      readWorkspaceFile: async () => file({ textContent: 'cached' }),
+      watchWorkspaceDirs,
+    });
+    for (const dir of ['src', 'src/nested', 'docs']) {
+      await ws().loadDirectory(root, dir);
+      await ws().readWorkspaceFile(root, `${dir}/file.txt`);
+    }
+    ws().setExpandedDirs(root, ['src']);
+    ws().toggleExpandedDir(root, 'src/nested');
+    await vi.advanceTimersByTimeAsync(220);
+    expect(watchWorkspaceDirs).toHaveBeenCalledExactlyOnceWith({
+      workspaceRoot: root, relativeDirs: ['', 'src', 'src/nested'], includeGitDir: true,
+    });
+    ws().invalidateDirectories(canonicalRoot, ['src']);
+    expect(Object.keys(ws().directoryCache)).toEqual([workspaceCacheKey(root, 'docs')]);
+    expect(Object.keys(ws().filePreviewCache)).toEqual([workspaceCacheKey(root, 'docs/file.txt')]);
+  });
+
+  it('Git 通知刷新状态并仅清除此仓库的差异缓存', async () => {
+    const otherRoot = '/fixture/other';
+    const latest = { isGitRepo: true, branch: 'after-change', headCommit: 'def', dirty: true, ahead: 0, behind: 0, changes: [] };
+    const getGitStatus = vi.fn(async () => latest);
+    client({
+      getGitStatus, listWorktrees: async () => [],
+      getFileDiff: async () => ({ unifiedDiff: '', additions: 0, deletions: 0, hunkCount: 0, isBinary: false, truncated: false }),
+    });
+    await ws().loadFileDiff(root, 'main.ts', false);
+    await ws().loadFileDiff(otherRoot, 'main.ts', false);
+    ws().invalidateDirectories(root, [], true);
+    await vi.waitFor(() => expect(ws().gitStatus).toBe(latest));
+    expect(getGitStatus).toHaveBeenCalledExactlyOnceWith(root);
+    expect(Object.keys(ws().fileDiffCache)).toEqual([workspaceCacheKey(otherRoot, 'unstaged::main.ts')]);
+  });
+
+  it('按扩展名区分 Markdown、SVG、位图与普通源码', () => {
+    expect(['guide.MDX', 'icons/logo.svg', 'preview.WEBP', 'bin/file.zip', 'code.tsx'].map(getFilePreviewKind))
+      .toEqual(['markdown', 'svg', 'image', 'source', 'source']);
+  });
+});

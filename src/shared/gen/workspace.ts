@@ -11,24 +11,39 @@ export interface ProtoGrpcType {
   verdor: {
     core: {
       v1: {
+        CommitWorkspaceChangesRequest: MessageTypeDefinition
+        CommitWorkspaceChangesResponse: MessageTypeDefinition
         CompleteMentionRequest: MessageTypeDefinition
         CompleteMentionResponse: MessageTypeDefinition
         CreateWorktreeRequest: MessageTypeDefinition
         CreateWorktreeResponse: MessageTypeDefinition
+        DirectoryEntry: MessageTypeDefinition
+        DiscardWorkspaceFilesRequest: MessageTypeDefinition
+        DiscardWorkspaceFilesResponse: MessageTypeDefinition
+        GetFileDiffRequest: MessageTypeDefinition
+        GetFileDiffResponse: MessageTypeDefinition
         GetGitStatusRequest: MessageTypeDefinition
         GetGitStatusResponse: MessageTypeDefinition
         GitFileChange: MessageTypeDefinition
         ListCommandsRequest: MessageTypeDefinition
         ListCommandsResponse: MessageTypeDefinition
+        ListDirectoryRequest: MessageTypeDefinition
+        ListDirectoryResponse: MessageTypeDefinition
         ListSkillsRequest: MessageTypeDefinition
         ListSkillsResponse: MessageTypeDefinition
         ListWorktreesRequest: MessageTypeDefinition
         ListWorktreesResponse: MessageTypeDefinition
         MentionCandidate: MessageTypeDefinition
+        ReadWorkspaceFileRequest: MessageTypeDefinition
+        ReadWorkspaceFileResponse: MessageTypeDefinition
         RemoveWorktreeRequest: MessageTypeDefinition
         RemoveWorktreeResponse: MessageTypeDefinition
         SkillInfo: MessageTypeDefinition
         SlashCommandInfo: MessageTypeDefinition
+        StageWorkspaceFilesRequest: MessageTypeDefinition
+        StageWorkspaceFilesResponse: MessageTypeDefinition
+        WatchWorkspaceDirsRequest: MessageTypeDefinition
+        WatchWorkspaceDirsResponse: MessageTypeDefinition
         WorkspaceService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_WorkspaceServiceClient> & { service: _verdor_core_v1_WorkspaceServiceDefinition }
         WorktreeInfo: MessageTypeDefinition
       }

@@ -1,0 +1,313 @@
+import { shell, WebContentsView, type BrowserWindow, type WebContentsViewConstructorOptions } from 'electron';
+import contextMenu from 'electron-context-menu';
+import type {
+  BrowserConsoleIssue,
+  BrowserNavigationState,
+  BrowserOccludedResult,
+  BrowserPaneKey,
+  BrowserViewportBounds,
+} from '../../shared/types/browser';
+
+// ==============================
+// 导出宿主依赖与浏览器管理器
+// ==============================
+
+/** [Main] 原生视图、系统外链和上下文菜单的可替换宿主边界。 */
+export interface BrowserSurfaceHost {
+  createView(options: WebContentsViewConstructorOptions): WebContentsView;
+  openExternal: typeof shell.openExternal;
+  installContextMenu: typeof contextMenu;
+}
+
+/**
+ * 校验并规范化浏览器导航地址。
+ *
+ * @throws Error 地址无效或协议超出 HTTP/HTTPS 白名单。
+ */
+export function validateAllowedBrowserUrl(raw: string): string {
+  if (typeof raw !== 'string') throw new Error('浏览器地址必须为 HTTP 或 HTTPS URL');
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new Error('浏览器地址必须为有效的 HTTP 或 HTTPS URL');
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    throw new Error(`浏览器不允许使用 ${url.protocol} 协议，仅支持 HTTP 和 HTTPS`);
+  }
+  return url.href;
+}
+
+/** 为圆角容器内缩原生视图边界，默认四边各缩进 8px，宽高至少为 1px。 */
+export function computeInsetBrowserBounds(
+  bounds: BrowserViewportBounds,
+  insetPx = 8,
+): BrowserViewportBounds {
+  return {
+    x: bounds.x + insetPx,
+    y: bounds.y + insetPx,
+    width: Math.max(1, bounds.width - 2 * insetPx),
+    height: Math.max(1, bounds.height - 2 * insetPx),
+  };
+}
+
+/** [Main] 托管主窗口两个预览槽位及其 Chromium 导航、遮挡与资源生命周期。 */
+export class BrowserSurfaceManager {
+  private readonly surfaces = new Map<BrowserPaneKey, BrowserSurface>();
+  private readonly occludedPanes = new Set<BrowserPaneKey>();
+
+  constructor(
+    private readonly getWindow: () => BrowserWindow | null,
+    private readonly onNavigationState: (state: BrowserNavigationState) => void,
+    private readonly host: BrowserSurfaceHost = electronHost,
+  ) {}
+
+  /** 校验 URL 后创建或复用槽位，并等待页面加载。 */
+  public async navigate(
+    paneKey: BrowserPaneKey,
+    rawUrl: string,
+    bounds: BrowserViewportBounds,
+  ): Promise<void> {
+    const url = validateAllowedBrowserUrl(rawUrl);
+    validatePaneKey(paneKey);
+    validateBounds(bounds);
+    const surface = this.surfaces.get(paneKey) ?? this.createSurface(paneKey);
+    this.syncBounds(paneKey, bounds);
+    await surface.view.webContents.loadURL(url);
+  }
+
+  /** 存在上一条记录时沿 Chromium 历史栈后退。 */
+  public goBack(paneKey: BrowserPaneKey): void {
+    const history = this.getSurface(paneKey)?.view.webContents.navigationHistory;
+    if (history?.canGoBack()) history.goBack();
+  }
+
+  /** 存在下一条记录时沿 Chromium 历史栈前进。 */
+  public goForward(paneKey: BrowserPaneKey): void {
+    const history = this.getSurface(paneKey)?.view.webContents.navigationHistory;
+    if (history?.canGoForward()) history.goForward();
+  }
+
+  /** 刷新指定槽位的当前页面。 */
+  public reload(paneKey: BrowserPaneKey): void {
+    this.getSurface(paneKey)?.view.webContents.reload();
+  }
+
+  /** 以独立窗口打开指定槽位的 Chromium DevTools。 */
+  public openDevTools(paneKey: BrowserPaneKey): void {
+    this.getSurface(paneKey)?.view.webContents.openDevTools({ mode: 'detach' });
+  }
+
+  /** 记录内缩边界，遮挡期间延后至恢复可见时应用。 */
+  public syncBounds(paneKey: BrowserPaneKey, bounds: BrowserViewportBounds): void {
+    const surface = this.getSurface(paneKey);
+    validateBounds(bounds);
+    if (!surface) return;
+
+    surface.bounds = computeInsetBrowserBounds(bounds);
+    if (!this.occludedPanes.has(paneKey)) surface.view.setBounds(surface.bounds);
+  }
+
+  /**
+   * 冻结原生视图并返回末帧，或恢复视图至最近同步的边界。
+   *
+   * @remarks 截图失败时仍保持隐藏，过期截图在恢复或销毁后直接丢弃。
+   */
+  public async setOccluded(paneKey: BrowserPaneKey, occluded: boolean): Promise<BrowserOccludedResult> {
+    const surface = this.getSurface(paneKey);
+    if (typeof occluded !== 'boolean') throw new Error('浏览器遮挡状态必须为布尔值');
+
+    if (!occluded) {
+      this.occludedPanes.delete(paneKey);
+      if (surface) {
+        surface.snapshot = undefined;
+        if (surface.bounds) surface.view.setBounds(surface.bounds);
+        surface.view.setVisible(true);
+      }
+      return {};
+    }
+
+    this.occludedPanes.add(paneKey);
+    if (!surface) return {};
+    if (!surface.snapshot) {
+      surface.snapshot = surface.view.webContents.capturePage(undefined, { stayHidden: true }).then(
+        (image) => image.isEmpty() ? {} : { snapshotDataUrl: image.toDataURL() },
+        () => ({}),
+      );
+      surface.view.setVisible(false);
+    }
+
+    const snapshot = surface.snapshot;
+    const result = await snapshot;
+    return this.surfaces.get(paneKey) === surface && surface.snapshot === snapshot ? result : {};
+  }
+
+  /** 移除槽位视图、卸载菜单并关闭对应 WebContents，重复调用安全。 */
+  public disposeView(paneKey: BrowserPaneKey): void {
+    const surface = this.getSurface(paneKey);
+    this.occludedPanes.delete(paneKey);
+    if (!surface) return;
+
+    this.surfaces.delete(paneKey);
+    if (!surface.window.isDestroyed()) surface.window.contentView.removeChildView(surface.view);
+    surface.disposeMenu();
+    const contents = surface.view.webContents;
+    if (!contents.isDestroyed()) contents.close({ waitForBeforeUnload: false });
+  }
+
+  /** 回收全部槽位，供主窗口关闭和应用退出时调用。 */
+  public disposeAll(): void {
+    for (const paneKey of this.surfaces.keys()) this.disposeView(paneKey);
+    this.occludedPanes.clear();
+  }
+
+  // ==============================
+  // 私有视图装配与事件守卫
+  // ==============================
+
+  private getSurface(paneKey: BrowserPaneKey): BrowserSurface | undefined {
+    validatePaneKey(paneKey);
+    return this.surfaces.get(paneKey);
+  }
+
+  private createSurface(paneKey: BrowserPaneKey): BrowserSurface {
+    const window = this.getWindow();
+    if (!window || window.isDestroyed()) throw new Error('浏览器预览需要可用的主窗口');
+
+    const view = this.host.createView({
+      webPreferences: {
+        partition: 'persist:verdor-preview',
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+        webSecurity: true,
+      },
+    });
+    const contents = view.webContents;
+    const surface: BrowserSurface = {
+      window,
+      view,
+      consoleIssues: [],
+      disposeMenu: this.host.installContextMenu({
+        window: contents,
+        showInspectElement: true,
+        menu: (actions, params) => [
+          actions.cut(),
+          actions.copy(),
+          actions.paste(),
+          actions.selectAll(),
+          ...(allowedUrl(params.linkURL) ? [actions.copyLink()] : []),
+          {
+            ...actions.inspect(),
+            click: () => {
+              this.openDevTools(paneKey);
+              contents.inspectElement(params.x, params.y);
+            },
+          },
+        ],
+      }),
+    };
+    this.surfaces.set(paneKey, surface);
+
+    const emit = () => {
+      if (this.surfaces.get(paneKey) !== surface || contents.isDestroyed()) return;
+      this.onNavigationState({
+        paneKey,
+        url: contents.getURL(),
+        title: contents.getTitle(),
+        isLoading: contents.isLoading(),
+        canGoBack: contents.navigationHistory.canGoBack(),
+        canGoForward: contents.navigationHistory.canGoForward(),
+        lastError: surface.lastError,
+        recentConsoleErrors: [...surface.consoleIssues],
+      });
+    };
+    const guardNavigation = (event: { url: string; isMainFrame: boolean; preventDefault(): void }) => {
+      try {
+        validateAllowedBrowserUrl(event.url);
+      } catch (error) {
+        event.preventDefault();
+        if (event.isMainFrame && error instanceof Error) {
+          surface.lastError = error.message;
+          emit();
+        }
+      }
+    };
+
+    contents.on('will-frame-navigate', guardNavigation);
+    contents.on('will-redirect', guardNavigation);
+    contents.setWindowOpenHandler(({ url }) => {
+      const safeUrl = allowedUrl(url);
+      if (safeUrl) {
+        void this.host.openExternal(safeUrl).catch((error: unknown) => {
+          surface.lastError = `无法打开外部链接：${String(error)}`;
+          emit();
+        });
+      }
+      return { action: 'deny' };
+    });
+
+    contents.on('did-start-loading', () => {
+      surface.lastError = undefined;
+      emit();
+    });
+    contents.on('did-stop-loading', emit);
+    contents.on('did-navigate', emit);
+    contents.on('did-navigate-in-page', emit);
+    contents.on('page-title-updated', emit);
+    contents.on('did-fail-load', (_event, code, description, _url, isMainFrame) => {
+      // Chromium 的 ERR_ABORTED 表示导航被替换或取消。
+      if (!isMainFrame || code === -3) return;
+      surface.lastError = description;
+      emit();
+    });
+    contents.on('console-message', ({ level, message, sourceId, lineNumber }) => {
+      if (level !== 'warning' && level !== 'error') return;
+      surface.consoleIssues.push({ level, message, sourceId, line: lineNumber });
+      if (surface.consoleIssues.length > 20) surface.consoleIssues.shift();
+      emit();
+    });
+
+    view.setVisible(!this.occludedPanes.has(paneKey));
+    window.contentView.addChildView(view);
+    return surface;
+  }
+}
+
+// ==============================
+// 私有宿主装配与 IPC 载荷校验
+// ==============================
+
+interface BrowserSurface {
+  readonly window: BrowserWindow;
+  readonly view: WebContentsView;
+  readonly consoleIssues: BrowserConsoleIssue[];
+  readonly disposeMenu: () => void;
+  bounds?: BrowserViewportBounds;
+  snapshot?: Promise<BrowserOccludedResult>;
+  lastError?: string;
+}
+
+const electronHost: BrowserSurfaceHost = {
+  createView: (options) => new WebContentsView(options),
+  openExternal: (url, options) => shell.openExternal(url, options),
+  installContextMenu: contextMenu,
+};
+
+function validatePaneKey(paneKey: BrowserPaneKey): void {
+  if (paneKey !== 'pane-0' && paneKey !== 'pane-1') throw new Error('无效的浏览器预览槽位');
+}
+
+function validateBounds(bounds: BrowserViewportBounds): void {
+  if (!bounds || ![bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isSafeInteger)) {
+    throw new Error('浏览器视图边界必须为像素整数');
+  }
+}
+
+function allowedUrl(raw: string): string | undefined {
+  try {
+    return validateAllowedBrowserUrl(raw);
+  } catch {
+    return undefined;
+  }
+}

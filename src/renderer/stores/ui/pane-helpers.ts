@@ -4,6 +4,7 @@
 
 import type {
   PersistedRightPaneState,
+  RightSideFsViewMode,
   RightSideModuleId,
 } from '@shared/types/index';
 import {
@@ -13,6 +14,7 @@ import {
   PLUGIN_SHEET_WIDTH_RATIO_MIN,
 } from './constants';
 import type {
+  CanonicalRightSideFsViewMode,
   PluginSheetPolicy,
   PluginTabId,
   RightPaneState,
@@ -185,17 +187,27 @@ export function isSheetAllowedTab(
 // ==============================
 
 /**
+ * 将历史或外部传入的 `fsViewMode` 归一化为 `'source' | 'diff' | 'render'`（旧值 `'content'` 映射为 `'source'`）。
+ */
+export function normalizeFsViewMode(
+  mode: RightSideFsViewMode | undefined | null,
+): CanonicalRightSideFsViewMode {
+  if (mode === 'diff' || mode === 'render') return mode;
+  return 'source';
+}
+
+/**
  * 创建单个右侧分栏的默认运行时状态快照。
  *
  * @param openTabs - 初始已打开的内置模块页签列表
  * @param activeTab - 初始激活的内置模块页签
- * @param fsViewMode - 初始文件查看模式，默认 `'content'`
+ * @param fsViewMode - 初始文件查看模式，默认 `'source'`（兼容旧值 `'content'`）
  * @returns 初始化后的 {@link RightPaneState} 对象
  */
 export function createDefaultPane(
   openTabs: RightSideModuleId[],
   activeTab: RightSideModuleId | null,
-  fsViewMode: 'content' | 'diff' = 'content',
+  fsViewMode: RightSideFsViewMode = 'source',
 ): RightPaneState {
   return {
     openTabs: [...openTabs],
@@ -205,7 +217,7 @@ export function createDefaultPane(
     sheetOpen: false,
     customSheetWidth: null,
     selectedItemPath: null,
-    fsViewMode,
+    fsViewMode: normalizeFsViewMode(fsViewMode),
     fsFilter: '',
   };
 }
@@ -218,7 +230,7 @@ export function createDefaultPane(
 export function createInitialRightPanes(): [RightPaneState, RightPaneState] {
   return [
     createDefaultPane(['git', 'files'], 'git', 'diff'),
-    createDefaultPane(['files'], 'files', 'content'),
+    createDefaultPane(['files'], 'files', 'source'),
   ];
 }
 
@@ -278,7 +290,7 @@ export function hydratePaneFromPersisted(
     sheetOpen: false,
     customSheetWidth: null,
     selectedItemPath: null,
-    fsViewMode: persisted.fsViewMode === 'diff' ? 'diff' : 'content',
+    fsViewMode: normalizeFsViewMode(persisted.fsViewMode),
     fsFilter: '',
   };
 }

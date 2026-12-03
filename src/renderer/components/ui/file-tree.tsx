@@ -1,0 +1,109 @@
+import * as React from 'react';
+import { hotkeysCoreFeature, syncDataLoaderFeature } from '@headless-tree/core';
+import { useTree } from '@headless-tree/react';
+import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual';
+import { ChevronDown, ChevronRight, Folder, FolderOpen } from 'lucide-react';
+import type { DirectoryEntry__Output } from '@shared/types/index';
+import { FileTypeColorIcon } from '@/components/icons';
+import { isGitConflict } from '@/stores/workspace/helpers';
+import { cn } from '@/lib/utils';
+
+export function sortFileTreeEntries<T extends Pick<DirectoryEntry__Output, 'isDir' | 'name'>>(entries: readonly T[]): T[] {
+  return [...entries].sort((left, right) => Number(right.isDir) - Number(left.isDir) ||
+    left.name.localeCompare(right.name, undefined, { sensitivity: 'base', numeric: true }) ||
+    left.name.localeCompare(right.name));
+}
+
+interface FileTreeProps {
+  directories: Readonly<Record<string, readonly DirectoryEntry__Output[]>>;
+  expanded: string[];
+  selectedPath?: string | null;
+  revealPath?: string | null;
+  onExpandedChange: (paths: string[]) => void;
+  onOpen: (entry: DirectoryEntry__Output) => void;
+  renderActions?: (entry: DirectoryEntry__Output) => React.ReactNode;
+}
+
+const ROOT = '.';
+
+export function FileTree({ directories, expanded, selectedPath, revealPath, onExpandedChange, onOpen, renderActions }: FileTreeProps) {
+  const scrollRef = React.useRef<HTMLDivElement>(null);
+  const data = React.useMemo(() => {
+    const items = new Map<string, DirectoryEntry__Output>();
+    const children = new Map<string, string[]>();
+    for (const [dir, entries] of Object.entries(directories)) {
+      children.set(dir || ROOT, sortFileTreeEntries(entries).map((entry) => {
+        items.set(entry.path, entry);
+        return entry.path;
+      }));
+    }
+    return { items, children };
+  }, [directories]);
+  const tree = useTree<DirectoryEntry__Output>({
+    rootItemId: ROOT,
+    features: [syncDataLoaderFeature, hotkeysCoreFeature],
+    state: { expandedItems: expanded },
+    setExpandedItems: (update) => onExpandedChange(typeof update === 'function' ? update(expanded) : update),
+    dataLoader: {
+      getItem: (id) => data.items.get(id) ?? {
+        name: id, path: id, isDir: id === ROOT, sizeBytes: '0', modTimeUnixMs: '0', isIgnored: false, gitStatus: '',
+      },
+      getChildren: (id) => data.children.get(id) ?? [],
+    },
+    getItemName: (item) => item.getItemData().name,
+    isItemFolder: (item) => item.getItemData().isDir,
+    onPrimaryAction: (item) => { if (!item.isFolder()) onOpen(item.getItemData()); },
+    scrollToItem: (item) => {
+      const index = tree.getItems().findIndex((row) => row.getId() === item.getId());
+      if (index >= 0) virtualizer.scrollToIndex(index);
+    },
+  });
+  React.useLayoutEffect(() => tree.rebuildTree(), [data, expanded, tree]);
+  const items = tree.getItems();
+  const focusedIndex = items.findIndex((item) => item.isFocused());
+  const virtualizer = useVirtualizer({
+    count: items.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => 28, overscan: 10,
+    rangeExtractor: (range) => [...new Set([...defaultRangeExtractor(range), ...(focusedIndex < 0 ? [] : [focusedIndex])])]
+      .sort((a, b) => a - b),
+  });
+  React.useEffect(() => {
+    if (!revealPath) return;
+    const index = tree.getItems().findIndex((item) => item.getId() === revealPath);
+    if (index >= 0) {
+      virtualizer.scrollToIndex(index, { align: 'center' });
+      tree.getItems()[index].setFocused();
+    }
+  }, [revealPath, data, expanded, tree, virtualizer]);
+
+  return (
+    <div ref={scrollRef} className="min-h-0 flex-1 overflow-auto">
+      <div {...tree.getContainerProps('工作区文件')} style={{ height: virtualizer.getTotalSize(), position: 'relative' }}>
+        {virtualizer.getVirtualItems().map((row) => {
+          const item = items[row.index];
+          const entry = item.getItemData();
+          const status = entry.gitStatus === '??' ? 'U' : isGitConflict(entry.gitStatus)
+            ? 'C' : entry.gitStatus.replace(/^\./, '')[0];
+          const Chevron = item.isExpanded() ? ChevronDown : ChevronRight;
+          const FolderIcon = item.isExpanded() ? FolderOpen : Folder;
+          return (
+            <div {...item.getProps()} key={item.getKey()} title={entry.path}
+              aria-selected={selectedPath === entry.path}
+              className={cn('group absolute inset-x-0 flex items-center gap-1.5 pr-2 text-xs outline-none hover:bg-accent/55 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring',
+                selectedPath === entry.path && 'bg-accent', entry.isIgnored && 'text-muted-foreground/65')}
+              style={{ height: row.size, transform: `translateY(${row.start}px)`, paddingLeft: 8 + item.getItemMeta().level * 14 }}>
+              {item.isFolder() ? <><Chevron className="size-3 shrink-0" /><FolderIcon className="size-3.5 shrink-0" /></>
+                : <><span className="w-3 shrink-0" /><FileTypeColorIcon filePath={entry.path} size={14} className="shrink-0" /></>}
+              <span className="min-w-0 flex-1 truncate">{entry.name}</span>
+              {renderActions?.(entry)}
+              {status && <span className={cn('w-4 shrink-0 text-center font-mono',
+                status === 'D' ? 'text-destructive' : status === 'A' ? 'text-primary' :
+                  status === 'U' ? 'text-muted-foreground' : 'text-amber')}>{status}</span>}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

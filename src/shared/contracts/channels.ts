@@ -88,6 +88,41 @@ export const IPC_INVOKE = {
   workspaceListSkills: 'verdor:workspace:list-skills',
   /** WorkspaceService：查询指定会话上下文中可用的斜杠命令（Slash Command）列表。 */
   workspaceListCommands: 'verdor:workspace:list-commands',
+  /** WorkspaceService：创建隔离 Git Worktree。 */
+  workspaceCreateWorktree: 'verdor:workspace:create-worktree',
+  /** WorkspaceService：移除非主 Git Worktree。 */
+  workspaceRemoveWorktree: 'verdor:workspace:remove-worktree',
+  /** WorkspaceService：直读指定文件的 Unified Diff。 */
+  workspaceGetFileDiff: 'verdor:workspace:get-file-diff',
+  /** WorkspaceService：暂存或取消暂存工作区文件。 */
+  workspaceStageFiles: 'verdor:workspace:stage-files',
+  /** WorkspaceService：丢弃/回滚指定工作区文件修改。 */
+  workspaceDiscardFiles: 'verdor:workspace:discard-files',
+  /** WorkspaceService：提交已暂存工作区变更。 */
+  workspaceCommitChanges: 'verdor:workspace:commit-changes',
+  /** WorkspaceService：按层列出工作区目录内容。 */
+  workspaceListDirectory: 'verdor:workspace:list-directory',
+  /** WorkspaceService：安全直读工作区文件正文或白名单图片。 */
+  workspaceReadFile: 'verdor:workspace:read-file',
+  /** WorkspaceService：注册当前活跃展开目录的 `fsnotify` 变更监听。 */
+  workspaceWatchDirs: 'verdor:workspace:watch-dirs',
+
+  /** BrowserSurfaceManager：导航至受白名单保护的预览 URL 并同步边界。 */
+  browserNavigate: 'verdor:browser:navigate',
+  /** BrowserSurfaceManager：浏览器历史后退。 */
+  browserGoBack: 'verdor:browser:go-back',
+  /** BrowserSurfaceManager：浏览器历史前进。 */
+  browserGoForward: 'verdor:browser:go-forward',
+  /** BrowserSurfaceManager：重新加载当前预览页面。 */
+  browserReload: 'verdor:browser:reload',
+  /** BrowserSurfaceManager：打开独立 Chromium DevTools 窗口。 */
+  browserOpenDevTools: 'verdor:browser:open-devtools',
+  /** BrowserSurfaceManager：同步原生 WebContentsView 边界矩形。 */
+  browserSyncBounds: 'verdor:browser:sync-bounds',
+  /** BrowserSurfaceManager：切换遮挡冻结态并返回末帧截图 Data URL。 */
+  browserSetOccluded: 'verdor:browser:set-occluded',
+  /** BrowserSurfaceManager：销毁指定槽位原生浏览器视图。 */
+  browserDisposeView: 'verdor:browser:dispose-view',
 
   /** ConfigService：读取脱敏后的全局配置摘要（不含任何明文凭证）。 */
   configGetSummary: 'verdor:config:get-summary',
@@ -134,4 +169,6 @@ export const IPC_EVENTS = {
   sessionSnapshotRefresh: 'verdor:event:session-snapshot-refresh',
   /** 后台任务或交互式 PTY 终端的状态变更与输出帧事件。 */
   backgroundFrame: 'verdor:event:background-frame',
+  /** 内嵌原生浏览器导航状态与控制台报错推送事件。 */
+  browserNavigationState: 'verdor:event:browser-navigation-state',
 } as const;

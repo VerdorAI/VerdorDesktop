@@ -4,6 +4,7 @@
 
 import React, { useEffect } from 'react';
 import { getVerdorClient } from '@/platform/runtime';
+import { useBrowserStore } from '@/stores/browser.store';
 import { useConnectionStore } from '@/stores/connection.store';
 import { usePetStore } from '@/stores/pet.store';
 import { usePluginStore } from '@/stores/plugin.store';
@@ -88,18 +89,25 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
 
     // 2. 桥接 VerdorClient 下行推送流（同时兼容 Electron IPC 与纯 Web Connect 模式）。
     const unsubConnection = client.onConnectionState((state) => {
+      const previousStatus = useConnectionStore.getState().connection.status;
       useConnectionStore.getState().applyConnectionState(state);
       if (state.status === 'connected') {
+        const workspace = useWorkspaceStore.getState();
+        const { draftWorkspaceRoot } = useSessionStore.getState();
+        if (!workspace.workspaceRoot && draftWorkspaceRoot) {
+          workspace.setWorkspaceRoot(draftWorkspaceRoot);
+        }
         void useSessionStore.getState().refreshSessions();
         void useTerminalStore.getState().refreshTasks();
         void usePluginStore
           .getState()
           .refreshPlugins(useWorkspaceStore.getState().workspaceRoot);
-      } else if (state.status === 'disconnected') {
+      } else if (state.status === 'disconnected' && previousStatus !== 'disconnected') {
         useSessionStore.getState().reset();
         useWorkspaceStore.getState().reset();
         useTerminalStore.getState().reset();
         usePluginStore.getState().reset();
+        useBrowserStore.getState().reset();
       }
       usePetStore.getState().syncPetMoodFromAppState();
     });
@@ -122,6 +130,9 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
       usePluginStore.getState().handleNotice(frame);
       if (frame.payload === 'backgroundTask') {
         void useTerminalStore.getState().refreshTasks();
+      } else if (frame.payload === 'workspaceFsChanged' && frame.workspaceFsChanged) {
+        const { workspaceRoot, changedDirs, gitChanged } = frame.workspaceFsChanged;
+        void useWorkspaceStore.getState().invalidateDirectories(workspaceRoot, changedDirs, gitChanged);
       }
       usePetStore.getState().syncPetMoodFromAppState();
     });

@@ -20,7 +20,7 @@ describe('usePluginStore Notice & NOT_MODIFIED cache lifecycle', () => {
           sheetOpen: false,
           customSheetWidth: null,
           selectedItemPath: null,
-          fsViewMode: 'content',
+          fsViewMode: 'source',
           fsFilter: '',
         },
         {
@@ -31,7 +31,7 @@ describe('usePluginStore Notice & NOT_MODIFIED cache lifecycle', () => {
           sheetOpen: false,
           customSheetWidth: null,
           selectedItemPath: null,
-          fsViewMode: 'content',
+          fsViewMode: 'source',
           fsFilter: '',
         },
       ],

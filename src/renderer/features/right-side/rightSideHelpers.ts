@@ -1,3 +1,4 @@
+import type { RightSideFsViewMode } from '@shared/types/index';
 import {
   RIGHT_MIN_WIDTH,
   computePluginDefaultSheetWidth,
@@ -42,8 +43,8 @@ export interface RightBlurTransitionSnapshot {
   /** 当前有效激活标签页标识（含内置模块、插件标签或 `null` 启动台）。 */
   readonly activeTab: RightSideTabId | null;
 
-  /** 文件系统模块的当前查看模式（文件内容或 Diff）。 */
-  readonly fsViewMode: 'content' | 'diff';
+  /** 文件系统模块的当前查看模式（源码 / Diff / 渲染，兼容旧值 `'content'`）。 */
+  readonly fsViewMode: RightSideFsViewMode;
 
   /** 当前选中的工作区相对路径或插件视图标识；未选中时为 `null`。 */
   readonly selectedItemPath: string | null;

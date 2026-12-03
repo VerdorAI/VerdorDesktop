@@ -181,7 +181,7 @@ export function buildPromptWithQuotes(
   const mergeMentions = (base: string[]): string[] => {
     const merged = new Set(base);
     for (const q of quotes) {
-      if (q.filePath) merged.add(q.filePath);
+      if (q.filePath && !/^https?:\/\//i.test(q.filePath)) merged.add(q.filePath);
     }
     return Array.from(merged);
   };

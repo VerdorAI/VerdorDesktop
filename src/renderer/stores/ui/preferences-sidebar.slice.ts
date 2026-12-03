@@ -110,6 +110,11 @@ export const createPreferencesSidebarSlice: StateCreator<
           SPLIT_RATIO_MIN,
           SPLIT_RATIO_MAX,
         ),
+        boardPlacement:
+          prefs.boardPlacement === 'floating' || prefs.boardPlacement === 'embedded'
+            ? prefs.boardPlacement
+            : 'embedded',
+        floatingOverlayHeightPct: clamp(prefs.floatingOverlayHeightPct ?? 30, 20, 85),
         panes,
         inspectorOpen: rightOpen,
         inspectorWidth: rightBaseWidth,

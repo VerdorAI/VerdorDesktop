@@ -16,6 +16,7 @@ import {
   isPluginTabId,
   isSheetAllowedModule,
   isSheetAllowedTab,
+  normalizeFsViewMode,
   normalizePluginSlot,
   toPersistedRightPanes,
   toPluginTabId,
@@ -35,6 +36,8 @@ type RightPanesActions = Pick<
   | 'setRightSplit'
   | 'toggleRightSplit'
   | 'setSplitRatio'
+  | 'setBoardPlacement'
+  | 'setFloatingOverlayHeightPct'
   | 'openModuleInPane'
   | 'closeTabInPane'
   | 'registerRightSidePluginSlot'
@@ -114,6 +117,21 @@ export const createRightPanesSlice: StateCreator<
     set({ splitRatio });
     void getVerdorClient()
       .updatePreferences({ splitRatio })
+      .catch(() => {});
+  },
+
+  setBoardPlacement: (boardPlacement) => {
+    set({ boardPlacement });
+    void getVerdorClient()
+      .updatePreferences({ boardPlacement })
+      .catch(() => {});
+  },
+
+  setFloatingOverlayHeightPct: (pct) => {
+    const floatingOverlayHeightPct = clamp(pct, 20, 85);
+    set({ floatingOverlayHeightPct });
+    void getVerdorClient()
+      .updatePreferences({ floatingOverlayHeightPct })
       .catch(() => {});
   },
 
@@ -406,7 +424,7 @@ export const createRightPanesSlice: StateCreator<
   setPaneFsViewMode: (paneIdx, mode) => {
     const prev = get();
     const target = prev.panes[paneIdx];
-    const nextPane: RightPaneState = { ...target, fsViewMode: mode };
+    const nextPane: RightPaneState = { ...target, fsViewMode: normalizeFsViewMode(mode) };
     const nextPanes: [RightPaneState, RightPaneState] =
       paneIdx === 0 ? [nextPane, prev.panes[1]] : [prev.panes[0], nextPane];
     set({ panes: nextPanes });

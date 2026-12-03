@@ -1,0 +1,91 @@
+import type { WebglAddon } from '@xterm/addon-webgl';
+import type { Terminal } from '@xterm/xterm';
+import { useBrowserStore } from '@/stores/browser.store';
+import { useTerminalStore } from '@/stores/terminal.store';
+
+/** 隐藏或过小的视口不具备可用字体测量空间。 */
+export function safeFit(element: Pick<HTMLElement, 'getBoundingClientRect'>, fit: { fit(): void }): boolean {
+  const { width, height } = element.getBoundingClientRect();
+  if (!(width >= 40 && height >= 40)) return false;
+  fit.fit();
+  return true;
+}
+
+type WebglSlotAddon = Pick<WebglAddon, 'dispose' | 'onContextLoss'>;
+
+let webglSlot: { taskId: string; release: () => void } | undefined;
+
+/** 先释放上一槽位才创建下一上下文。返回仅释放本次申请的函数。 */
+export function acquireTerminalWebgl<T extends WebglSlotAddon>(
+  taskId: string,
+  create: () => T,
+  load: (addon: T) => void | (() => void),
+): () => void {
+  webglSlot?.release();
+  const slot = { taskId, release };
+  let addon: T | undefined;
+  let releaseContext: void | (() => void);
+  let contextLoss: ReturnType<WebglSlotAddon['onContextLoss']> | undefined;
+  function release() {
+    if (webglSlot !== slot) return;
+    webglSlot = undefined;
+    contextLoss?.dispose();
+    try {
+      addon?.dispose();
+    } catch {
+      // 加载失败时插件可能还未建立自己的渲染器。
+    } finally {
+      releaseContext?.();
+    }
+  }
+  webglSlot = slot;
+  try {
+    addon = create();
+    contextLoss = addon.onContextLoss(release);
+    releaseContext = load(addon);
+  } catch {
+    release();
+  }
+  return release;
+}
+
+/**
+ * 记录本次官方插件新建的 WebGL 画布。插件 dispose 会摘除画布，
+ * 这里再主动归还 GPU 上下文，使新槽位不依赖 GC 回收旧画布。
+ */
+export function loadTerminalWebgl(term: Terminal, addon: WebglAddon): () => void {
+  const screen = term.element?.querySelector('.xterm-screen');
+  const previousCanvases = new Set(screen?.querySelectorAll('canvas'));
+  term.loadAddon(addon);
+  // xterm v6 的链接层已有 2D 上下文，getContext('webgl2') 对它返回 null。
+  const contexts = [...(screen?.querySelectorAll('canvas') ?? [])]
+    .filter((canvas) => !previousCanvases.has(canvas))
+    .flatMap((canvas) => canvas.getContext('webgl2') ?? []);
+  return () => {
+    for (const context of contexts) {
+      if (!context.isContextLost()) context.getExtension('WEBGL_lose_context')?.loseContext();
+    }
+  };
+}
+
+/** 本地开发 URL 在右侧预览，其余 HTTP(S) 链接走受限的外部打开。 */
+export function classifyTerminalLink(url: string): 'local' | 'external' | 'unsupported' {
+  try {
+    const parsed = new URL(url);
+    if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) return 'unsupported';
+    if (['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname)) return 'local';
+    return 'external';
+  } catch {
+    return 'unsupported';
+  }
+}
+
+export function openTerminalLink(taskId: string, url: string): void {
+  const route = classifyTerminalLink(url);
+  if (route === 'local') {
+    useTerminalStore.getState().recordLocalUrl(taskId, url);
+    useBrowserStore.getState().openUrlInRightBrowser(url);
+  } else if (route === 'external') {
+    window.open(url, '_blank', 'noopener,noreferrer');
+  }
+}

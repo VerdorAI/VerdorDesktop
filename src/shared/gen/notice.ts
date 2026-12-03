@@ -70,6 +70,7 @@ export interface ProtoGrpcType {
         TurnStatus: EnumTypeDefinition
         UsageMetrics: MessageTypeDefinition
         WatchNoticesRequest: MessageTypeDefinition
+        WorkspaceFsChangedNotice: MessageTypeDefinition
         WorktreeMode: EnumTypeDefinition
       }
     }

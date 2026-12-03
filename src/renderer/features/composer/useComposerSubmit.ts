@@ -105,7 +105,7 @@ export function useComposerSubmit({
   const createSession = useSessionStore((s) => s.createSession);
 
   const composerQuotes = useWorkspaceStore((s) => s.composerQuotes);
-  const clearComposerQuotes = useWorkspaceStore((s) => s.clearComposerQuotes);
+  const removeComposerQuote = useWorkspaceStore((s) => s.removeComposerQuote);
   const pushToast = useUiStore((s) => s.pushToast);
 
   const [runningMode, setRunningMode] = React.useState<RunningSubmitMode>('steer');
@@ -171,18 +171,19 @@ export function useComposerSubmit({
     closePopovers();
 
     const { finalPrompt, mergeMentions } = buildPromptWithQuotes(trimmed, composerQuotes);
+    const removeSentQuotes = () => composerQuotes.forEach(({ id }) => removeComposerQuote(id));
 
     // 1. 草稿 / 欢迎态提交分支：尚无绑定会话时创建新会话或委托 onSubmitDraft 处理。
     if (!effectiveSessionId) {
       const mentions = mergeMentions(extractMentionsFromPrompt(trimmed));
       if (onSubmitDraft) {
         setValue('');
-        clearComposerQuotes();
         await onSubmitDraft({
           prompt: finalPrompt,
           mentions,
           harnessKind: effectiveHarnessKind,
         });
+        removeSentQuotes();
         return;
       }
 
@@ -193,7 +194,6 @@ export function useComposerSubmit({
 
       try {
         setValue('');
-        clearComposerQuotes();
         const created = await createSession({
           workspaceRoot: effectiveWorkspaceRoot,
           harnessKind: effectiveHarnessKind,
@@ -203,6 +203,7 @@ export function useComposerSubmit({
           sessionId: created.sessionId,
           submitTurn: { prompt: finalPrompt, mentions },
         });
+        removeSentQuotes();
       } catch (err) {
         setValue(trimmed);
         pushToast(err instanceof Error ? err.message : '创建会话失败', 'error');
@@ -256,8 +257,9 @@ export function useComposerSubmit({
           setValue('');
           await sendCommand({
             sessionId: effectiveSessionId,
-            steer: { text: trimmed },
+            steer: { text: finalPrompt },
           });
+          removeSentQuotes();
         } catch (err) {
           setValue(trimmed);
           pushToast(err instanceof Error ? err.message : '发送 Steer 指令失败', 'error');
@@ -277,8 +279,9 @@ export function useComposerSubmit({
         setValue('');
         await sendCommand({
           sessionId: effectiveSessionId,
-          followUp: { text: trimmed },
+          followUp: { text: finalPrompt },
         });
+        removeSentQuotes();
       } catch (err) {
         setValue(trimmed);
         pushToast(err instanceof Error ? err.message : '发送 FollowUp 消息失败', 'error');
@@ -290,7 +293,6 @@ export function useComposerSubmit({
     const mentions = mergeMentions(extractMentionsFromPrompt(trimmed));
     try {
       setValue('');
-      clearComposerQuotes();
       await sendCommand({
         sessionId: effectiveSessionId,
         submitTurn: {
@@ -298,6 +300,7 @@ export function useComposerSubmit({
           mentions,
         },
       });
+      removeSentQuotes();
     } catch (err) {
       setValue(trimmed);
       pushToast(err instanceof Error ? err.message : '发送消息失败', 'error');
@@ -306,7 +309,7 @@ export function useComposerSubmit({
     value,
     setValue,
     composerQuotes,
-    clearComposerQuotes,
+    removeComposerQuote,
     sendingCommand,
     closePopovers,
     effectiveSessionId,

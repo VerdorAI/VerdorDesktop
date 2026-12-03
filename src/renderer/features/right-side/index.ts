@@ -20,7 +20,7 @@
  * ## 核心导出分组
  *
  * - 容器与卡片：{@link RightSideStack}、{@link RightSideCard}、{@link RightModuleLaunchpad}；
- * - 内置模块槽位：{@link RightGitPane}、{@link RightFilesPane}、{@link RightPostDesignPane}；
+ * - 内置模块槽位：{@link RightGitPane}、{@link RightFilesPane}、{@link RightSideBoardTab}、{@link RightSideTerminalTab}、{@link RightSideBrowserTab}；
  * - 图标与启动台辅助：{@link RightModuleIcon}、{@link RightPluginIcon}；
  * - Hooks 与纯计算：{@link useOutsideSheetCollapse}、{@link isOutsideCollapseExemptTarget}、
  *   {@link shouldTriggerBlurTransition}、{@link shouldTriggerSheetItemContentBlur}、{@link splitSheetItemPath}、
@@ -66,7 +66,10 @@ export {
 } from './useOutsideSheetCollapse';
 export { RightGitPane, type RightGitPaneProps } from './RightGitPane';
 export { RightFilesPane, type RightFilesPaneProps } from './RightFilesPane';
-export { RightPostDesignPane, type RightPostDesignPaneProps } from './RightPostDesignPane';
+export { RightSideBoardTab } from './RightSideBoardTab';
+export { FloatingBoardOverlay } from './FloatingBoardOverlay';
+export { RightSideTerminalTab, type RightSideTerminalTabProps } from './RightSideTerminalTab';
+export { RightSideBrowserTab } from './RightSideBrowserTab';
 export {
   RightModuleIcon,
   RightPluginIcon,

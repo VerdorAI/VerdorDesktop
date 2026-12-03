@@ -38,6 +38,8 @@ html[data-theme="light"] {
   --radius: 0.75rem;
 
   --verdor-amber: #a96e1a;
+  --review: #6d4fc2;
+  --review-soft: rgba(109, 79, 194, 0.12);
 
   --diff-add-bg: rgba(30, 77, 59, 0.08);
   --diff-add-fg: #1e4d3b;

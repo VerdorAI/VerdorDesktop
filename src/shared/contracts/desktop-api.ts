@@ -8,6 +8,7 @@
  * Connect-Web 适配器）共同实现 {@link VerdorClient}。
  */
 
+import type { DesktopBrowserBridge } from './apis/browser';
 import type { ConnectionDesktopApi } from './apis/connection';
 import type { PluginPreviewBridge } from './apis/plugin';
 import type { BackgroundDesktopApi, SessionDesktopApi } from './apis/session-background';
@@ -15,6 +16,7 @@ import type {
   ConfigDesktopApi,
   DesktopEventSubscriptions,
   WorkspaceDesktopApi,
+  WorkspaceDirectBridge,
 } from './apis/workspace-config';
 
 // ==============================
@@ -25,10 +27,12 @@ export type {
   BackgroundDesktopApi,
   ConfigDesktopApi,
   ConnectionDesktopApi,
+  DesktopBrowserBridge,
   DesktopEventSubscriptions,
   PluginPreviewBridge,
   SessionDesktopApi,
   WorkspaceDesktopApi,
+  WorkspaceDirectBridge,
 };
 
 // ==============================
@@ -42,19 +46,23 @@ export type {
  * @remarks
  * - **安全边界**：所有方法均对应白名单 IPC 通道（`IPC_INVOKE` 与 `IPC_EVENTS`），
  *   严禁在实现中暴露裸 `ipcRenderer`、任意通道转发或本地模型密钥；
- * - **插件兼容性**：通过 `Partial<PluginPreviewBridge>` 混入插件相关方法，允许旧版预加载或
- *   守护进程优雅降级；
+ * - **插件与直接 FS 兼容性**：通过 `Partial<PluginPreviewBridge>`、`Partial<WorkspaceDirectBridge>`
+ *   与可选 `browser` 属性向后兼容旧版预加载或守护进程；
  * - **订阅清理**：继承自 {@link DesktopEventSubscriptions} 的全部 `on*` 订阅方法均返回幂等
  *   注销函数 `() => void`，渲染层在 React `useEffect` 清理阶段必须调用以避免监听泄漏。
  */
 export interface VerdorDesktopApi
   extends Partial<PluginPreviewBridge>,
+    Partial<WorkspaceDirectBridge>,
     ConnectionDesktopApi,
     SessionDesktopApi,
     BackgroundDesktopApi,
     WorkspaceDesktopApi,
     ConfigDesktopApi,
-    DesktopEventSubscriptions {}
+    DesktopEventSubscriptions {
+  /** Electron 桌面原生内嵌浏览器桥接（纯静态 Web 运行时缺省）。 */
+  readonly browser?: DesktopBrowserBridge;
+}
 
 /**
  * 渲染层平台无关的统一客户端契约类型别名。
@@ -63,4 +71,4 @@ export interface VerdorDesktopApi
  * Electron 运行时由 `ElectronIpcAdapter` 委托给 `window.verdor` 实现，纯 Web 静态部署时由
  * `WebConnectAdapter` 通过 Connect-Web 协议实现；上层 Store 与 Feature 统一依赖此契约。
  */
-export type VerdorClient = VerdorDesktopApi;
+export type VerdorClient = VerdorDesktopApi & WorkspaceDirectBridge;

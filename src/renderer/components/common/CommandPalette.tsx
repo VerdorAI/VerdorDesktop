@@ -12,6 +12,9 @@ import {
   CommandSeparator,
   CommandShortcut,
 } from '@/components/ui/command';
+import { useTerminalTasks } from '@/features/terminal/useTerminalTasks';
+import { getPlatformCapabilities } from '@/platform/runtime';
+import { useTerminalStore } from '@/stores/terminal.store';
 import { formatKeybindingHint } from '@/lib/keybindings';
 import { cn } from '@/lib/utils';
 import { useConnectionStore } from '@/stores/connection.store';
@@ -80,6 +83,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
   const toggleRight = useUiStore((s) => s.toggleRight);
   const rightSplit = useUiStore((s) => s.rightSplit);
   const toggleRightSplit = useUiStore((s) => s.toggleRightSplit);
+  const boardPlacement = useUiStore((s) => s.boardPlacement);
+  const setBoardPlacement = useUiStore((s) => s.setBoardPlacement);
   const openModuleInPane = useUiStore((s) => s.openModuleInPane);
   const pinnedSessionIds = useUiStore((s) => s.pinnedSessionIds);
   const localSessionAliases = useUiStore((s) => s.localSessionAliases);
@@ -92,6 +97,13 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
 
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const nodes = useConnectionStore((s) => s.nodes);
+  const connected = useConnectionStore((s) => s.connection.status === 'connected');
+  const { workspaceRoot } = useTerminalTasks();
+  const createWorkspaceShell = React.useCallback(() => {
+    void useTerminalStore.getState().createUserTerminal({ workspaceRoot, cols: 80, rows: 24 })
+      .catch((error: unknown) => pushToast(error instanceof Error ? error.message : '创建终端失败', 'error'));
+  }, [pushToast, workspaceRoot]);
+  const canCreateWorkspaceShell = connected && Boolean(workspaceRoot) && getPlatformCapabilities().canAttachPty;
 
   const [search, setSearch] = React.useState('');
 
@@ -157,6 +169,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
         sidebarOpen,
         rightOpen,
         rightSplit,
+        boardPlacement,
+        setBoardPlacement,
+        createWorkspaceShell: canCreateWorkspaceShell ? createWorkspaceShell : undefined,
         motionMode,
         resolvedMotionMode,
         shortcutSidebar,
@@ -182,6 +197,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
       sidebarOpen,
       rightOpen,
       rightSplit,
+      boardPlacement,
+      setBoardPlacement,
+      canCreateWorkspaceShell,
+      createWorkspaceShell,
       motionMode,
       resolvedMotionMode,
       shortcutSidebar,

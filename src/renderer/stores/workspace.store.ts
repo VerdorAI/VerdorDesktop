@@ -8,6 +8,12 @@
 
 import { create } from 'zustand';
 import type {
+  CommitWorkspaceChangesResponse__Output,
+  CreateWorktreeInput,
+  DirectoryEntry__Output,
+  DiscardWorkspaceFilesResponse__Output,
+  RemoveWorktreeInput,
+  StageWorkspaceFilesResponse__Output,
   GetGitStatusResponse__Output,
   MentionCandidate__Output,
   SkillInfo__Output,
@@ -16,6 +22,14 @@ import type {
 } from '@shared/types/index';
 import { getVerdorClient } from '@/platform/runtime';
 import { useUiStore } from './ui.store';
+import { useSessionStore } from './session.store';
+import { buildSessionEditMap } from '@/features/right-side/rightPaneUtils';
+import {
+  createPreviewUrl, FILE_PAGE_BYTES, FILE_PREVIEW_LIMIT, fileDiffKey, formatPendingReviewForComposer,
+  isUnimplemented, mentionDirectoryEntries, parentDirectory, splitGitChanges, workspaceCacheKey, workspaceRelativePath,
+} from './workspace/helpers';
+
+export { fileDiffKey, formatPendingReviewForComposer, workspaceCacheKey, workspaceRelativePath };
 
 // ==============================
 // 导出类型与引用模型
@@ -25,6 +39,57 @@ import { useUiStore } from './ui.store';
  * 全屏工作区检查器支持的子页签标识。
  */
 export type InspectorTab = 'diff' | 'worktrees' | 'checkpoints';
+
+/** Git 右侧模块的三合一子视图标识（`design/0009`）。 */
+export type GitSubView = 'changes' | 'worktrees' | 'checkpoints';
+
+/** Git 变更列表筛选模式。 */
+export type GitDiffFilter = 'all' | 'staged' | 'unstaged';
+
+/** Git Diff 视图展示模式（`auto` 在宽 Sheet 下自动切 `split`）。 */
+export type GitDiffViewMode = 'auto' | 'unified' | 'split';
+
+/** 单文件 Diff 数据缓存模型（兼容 Daemon RPC 与会话补丁降级）。 */
+export interface FileDiffData {
+  readonly filePath: string;
+  readonly oldPath?: string;
+  readonly staged: boolean;
+  readonly unifiedDiff: string;
+  readonly additions: number;
+  readonly deletions: number;
+  readonly hunkCount: number;
+  readonly isBinary: boolean;
+  readonly truncated: boolean;
+  readonly source: 'daemon_rpc' | 'session_fallback';
+}
+
+/** Git 连续多文件审阅流中的行级 Pending Review 批注模型（`design/0009`）。 */
+export interface PendingReviewComment {
+  readonly id: string;
+  readonly filePath: string;
+  readonly startLine: number;
+  readonly endLine: number;
+  readonly side?: 'additions' | 'deletions';
+  readonly comment: string;
+  readonly isConflict?: boolean;
+  readonly workspaceRoot?: string;
+  readonly staged?: boolean;
+}
+
+/** 文件系统预览只读内容缓存条目（`design/0010`，LRU 上限 40 份）。 */
+export interface CachedFilePreview {
+  readonly path: string;
+  readonly textContent: string;
+  readonly binaryObjectUrl?: string;
+  readonly totalBytes: number;
+  readonly truncated: boolean;
+  readonly isBinary: boolean;
+  readonly detectedMime: string;
+  readonly sha256: string;
+  readonly fetchedUnixMs: number;
+  readonly nextOffsetBytes?: number;
+  readonly requestedImage?: boolean;
+}
 
 /**
  * 从右侧文件/代码视图回注到左侧对话输入框的代码或文件引用片段。
@@ -44,6 +109,8 @@ export interface ComposerQuote {
   readonly label: string;
   /** 引用类别：`'code'` 表示代码选区片段，`'file'` 表示整文件引用。 */
   readonly kind: 'code' | 'file';
+  /** 批量审阅引用以原始批注集合去重，避免覆盖同一文件的代码摘录。 */
+  readonly reviewIds?: readonly string[];
 }
 
 // ==============================
@@ -60,6 +127,8 @@ export interface WorkspaceStoreState {
   gitStatus: GetGitStatusResponse__Output | null;
   /** 当前工作区关联的 Git Worktree 列表。 */
   worktrees: WorktreeInfo__Output[];
+  gitStatusRoot: string;
+  gitStatusByRoot: Record<string, GetGitStatusResponse__Output>;
   /** `@` 上下文路径补全结果内存缓存，键格式为 `${workspaceRoot}::${query}`。 */
   mentionsCache: Record<string, MentionCandidate__Output[]>;
   /** 当前工作区发现的可用技能（Skills）列表。 */
@@ -77,8 +146,30 @@ export interface WorkspaceStoreState {
   /** 最近一次加载工作区 Git 信息失败的错误描述；无错误时为 `null`。 */
   lastError: string | null;
 
+  /** Git 右侧模块扩展状态（`design/0009`）。 */
+  gitSubView: GitSubView;
+  gitTargetRoot: string | null;
+  diffFilter: GitDiffFilter;
+  diffViewMode: GitDiffViewMode;
+  selectedDiffStaged: boolean;
+  fileDiffCache: Record<string, FileDiffData>;
+  pendingReviewComments: PendingReviewComment[];
+  gitCapabilities: {
+    supportsFileDiffRpc: boolean | null;
+    supportsStageCommitRpc: boolean | null;
+  };
+
+  /** 文件系统模块扩展状态（`design/0010`）。 */
+  directoryCache: Record<string, DirectoryEntry__Output[]>;
+  expandedDirs: Record<string, string[]>;
+  filePreviewCache: Record<string, CachedFilePreview>;
+  supportsFsRpc: boolean | null;
+
   /** 设置当前活跃工作区根路径。 */
   setWorkspaceRoot: (workspaceRoot: string) => void;
+  /** 按用户输入路径记录 Daemon 返回的规范路径。 */
+  canonicalRoots: Record<string, string>;
+  rememberCanonicalRoot: (root: string, canonicalRoot: string) => void;
   /**
    * 并行拉取指定（或当前）工作区的 Git 状态与 Worktree 列表。
    *
@@ -130,175 +221,656 @@ export interface WorkspaceStoreState {
    * @param paneIdx - 目标右侧栏分栏索引；默认 `0`
    */
   openRightSideForFile: (filePath?: string | null, paneIdx?: 0 | 1) => void;
+  /** 切换 Git 子视图（`changes` / `worktrees` / `checkpoints`）。 */
+  setGitSubView: (view: GitSubView) => void;
+  /** 切换 Git 审阅目标工作区根路径（`null` 表示跟随当前会话 `effectiveCwd`）。 */
+  setGitTargetRoot: (root: string | null) => void;
+  /** 切换 Git 变更筛选模式。 */
+  setDiffFilter: (filter: GitDiffFilter) => void;
+  /** 切换 Git Diff 布局模式。 */
+  setDiffViewMode: (mode: GitDiffViewMode) => void;
+  /** 新增一条 Pending Review 批注并返回生成 ID。 */
+  addPendingReviewComment: (item: Omit<PendingReviewComment, 'id'>) => string;
+  /** 移除指定 ID 的 Pending Review 批注。 */
+  removePendingReviewComment: (id: string) => void;
+  /** 清空全部 Pending Review 批注。 */
+  clearPendingReviewComments: () => void;
+  loadFileDiff: (workspaceRoot: string, filePath: string, staged: boolean) => Promise<FileDiffData>;
+  createWorktree: (input: CreateWorktreeInput) => Promise<WorktreeInfo__Output>;
+  removeWorktree: (input: RemoveWorktreeInput) => Promise<boolean>;
+  stageFiles: (workspaceRoot: string, paths: readonly string[], unstage?: boolean) => Promise<StageWorkspaceFilesResponse__Output>;
+  discardFiles: (workspaceRoot: string, paths: readonly string[]) => Promise<DiscardWorkspaceFilesResponse__Output>;
+  commitChanges: (workspaceRoot: string, message: string, amend?: boolean) => Promise<CommitWorkspaceChangesResponse__Output>;
+  formatPendingReviewForComposer: () => string;
+  loadDirectory: (workspaceRoot: string, relativeDir?: string, includeIgnored?: boolean) => Promise<DirectoryEntry__Output[]>;
+  setExpandedDirs: (workspaceRoot: string, dirs: readonly string[]) => void;
+  toggleExpandedDir: (workspaceRoot: string, dir: string) => void;
+  invalidateDirectories: (workspaceRoot: string, changedDirs: readonly string[], gitChanged?: boolean) => void;
+  readWorkspaceFile: (workspaceRoot: string, relativePath: string, opts?: ReadFileOptions) => Promise<CachedFilePreview | null>;
   /** 重置工作区路径、Git 缓存、引用队列及错误信息至初始空状态。 */
   reset: () => void;
+}
+
+export interface ReadFileOptions {
+  allowImage?: boolean;
+  offsetBytes?: number;
+  append?: boolean;
 }
 
 /**
  * 管理当前工作区 Git 状态、补全缓存与跨侧栏文件联动动作的 Zustand Store。
  */
-export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => ({
-  workspaceRoot: '',
-  gitStatus: null,
-  worktrees: [],
-  mentionsCache: {},
-  skills: [],
-  slashCommands: [],
-  inspectorTab: 'diff',
-  selectedFilePath: null,
-  composerQuotes: [],
-  loadingGit: false,
-  lastError: null,
+export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
+  let generation = 0;
+  let gitRequest = 0;
+  const gitVersions = new Map<string, number>();
+  const gitWrites = new Map<string, Promise<unknown>>();
+  const gitReads = new Map<string, number>();
+  const readVersions = new Map<string, number>();
+  const watches = new Map<string, ReturnType<typeof setTimeout>>();
+  const unsupportedWatchRoots = new Set<string>();
+  const filteredDirectories = new Set<string>();
+  const diffRequests = new Map<string, Promise<FileDiffData>>();
 
-  setWorkspaceRoot: (workspaceRoot) => {
-    set({ workspaceRoot });
-  },
+  const version = (versions: Map<string, number>, key: string) => versions.get(key) ?? 0;
+  const bump = (versions: Map<string, number>, key: string) => {
+    versions.set(key, version(versions, key) + 1);
+  };
 
-  loadWorkspaceGit: async (workspaceRoot) => {
-    const targetRoot = workspaceRoot ?? get().workspaceRoot;
-    if (!targetRoot) {
-      set({ gitStatus: null, worktrees: [], loadingGit: false });
-      return;
+  const invalidateDiffs = (root: string, paths?: readonly string[]) => {
+    const cache = { ...get().fileDiffCache };
+    const prefix = `${root}::`;
+    for (const key of new Set([...Object.keys(cache), ...diffRequests.keys()])) {
+      if (!key.startsWith(prefix)) continue;
+      const path = key.slice(prefix.length).replace(/^(staged|unstaged)::/, '');
+      if (paths && !paths.includes(path)) continue;
+      delete cache[key];
+      diffRequests.delete(key);
     }
+    set({ fileDiffCache: cache });
+  };
 
-    set({ workspaceRoot: targetRoot, loadingGit: true, lastError: null });
+  const applyGitMutation = async <T extends { status: GetGitStatusResponse__Output | null }>(
+    root: string, run: () => Promise<T>, paths?: readonly string[],
+  ): Promise<T> => {
+    if (get().gitCapabilities.supportsStageCommitRpc === false) {
+      throw new Error('当前 Daemon 版本不支持 Git 写操作');
+    }
+    const epoch = generation;
     try {
+      const response = await run();
+      if (generation !== epoch) return response;
+      bump(gitVersions, root);
+      const relatedPaths = paths?.length ? new Set(paths) : undefined;
+      if (relatedPaths) {
+        const changes = [...(get().gitStatusByRoot[root]?.changes ?? []), ...(response.status?.changes ?? [])];
+        for (const change of changes) {
+          if (change.oldPath && (paths?.includes(change.path) || paths?.includes(change.oldPath))) {
+            relatedPaths.add(change.path);
+            relatedPaths.add(change.oldPath);
+          }
+        }
+      }
+      invalidateDiffs(root, relatedPaths ? [...relatedPaths] : undefined);
+      set((prev) => ({
+        gitCapabilities: { ...prev.gitCapabilities, supportsStageCommitRpc: true },
+        ...(response.status && {
+          gitStatusByRoot: { ...prev.gitStatusByRoot, [root]: response.status },
+          ...((!prev.gitStatusRoot || prev.gitStatusRoot === root) && {
+            gitStatusRoot: root, gitStatus: response.status, loadingGit: false,
+          }),
+        }),
+      }));
+      if (!response.status) await get().loadWorkspaceGit(root);
+      return response;
+    } catch (error) {
+      if (generation === epoch && isUnimplemented(error)) {
+        set((prev) => ({ gitCapabilities: { ...prev.gitCapabilities, supportsStageCommitRpc: false } }));
+      }
+      throw error;
+    }
+  };
+
+  // 同一仓库的写操作按提交顺序处理，旧响应不会覆盖下一次操作的状态。
+  const mutateGit = <T extends { status: GetGitStatusResponse__Output | null }>(
+    root: string, run: () => Promise<T>, paths?: readonly string[],
+  ): Promise<T> => {
+    const epoch = generation;
+    const prior = gitWrites.get(root) ?? Promise.resolve();
+    const request = prior.catch(() => {}).then(() => {
+      if (generation !== epoch) throw new Error('工作区已切换');
+      return applyGitMutation(root, run, paths);
+    }).finally(() => {
+      if (gitWrites.get(root) === request) gitWrites.delete(root);
+    });
+    gitWrites.set(root, request);
+    return request;
+  };
+
+  const usePreview = (key: string, preview: CachedFilePreview) => {
+    const cache = { ...get().filePreviewCache };
+    if (cache[key]?.binaryObjectUrl && cache[key].binaryObjectUrl !== preview.binaryObjectUrl) {
+      URL.revokeObjectURL(cache[key].binaryObjectUrl);
+    }
+    delete cache[key];
+    cache[key] = preview;
+    while (Object.keys(cache).length > FILE_PREVIEW_LIMIT) {
+      const oldest = Object.keys(cache)[0];
+      const url = cache[oldest].binaryObjectUrl;
+      if (url) URL.revokeObjectURL(url);
+      delete cache[oldest];
+    }
+    set({ filePreviewCache: cache });
+    return preview;
+  };
+
+  return {
+    workspaceRoot: '',
+    gitStatus: null,
+    worktrees: [],
+    gitStatusRoot: '',
+    gitStatusByRoot: {},
+    mentionsCache: {},
+    skills: [],
+    slashCommands: [],
+    inspectorTab: 'diff',
+    selectedFilePath: null,
+    composerQuotes: [],
+    loadingGit: false,
+    lastError: null,
+    gitSubView: 'changes',
+    gitTargetRoot: null,
+    diffFilter: 'all',
+    diffViewMode: 'auto',
+    selectedDiffStaged: false,
+    fileDiffCache: {},
+    pendingReviewComments: [],
+    gitCapabilities: {
+      supportsFileDiffRpc: null,
+      supportsStageCommitRpc: null,
+    },
+    canonicalRoots: {},
+    directoryCache: {},
+    expandedDirs: {},
+    filePreviewCache: {},
+    supportsFsRpc: null,
+
+    setWorkspaceRoot: (workspaceRoot) => {
+      set({ workspaceRoot });
+    },
+
+    rememberCanonicalRoot: (root, canonicalRoot) => {
+      if (root && canonicalRoot && get().canonicalRoots[root] !== canonicalRoot) {
+        set((prev) => ({ canonicalRoots: { ...prev.canonicalRoots, [root]: canonicalRoot } }));
+      }
+    },
+
+    loadWorkspaceGit: async (workspaceRoot) => {
+      const state = get();
+      const targetRoot = workspaceRoot ?? state.gitTargetRoot ?? state.workspaceRoot;
+      const foreground = !state.gitTargetRoot || state.gitTargetRoot === targetRoot;
+      const request = foreground ? ++gitRequest : gitRequest;
+      const epoch = generation;
+      const revision = version(gitVersions, targetRoot);
+      if (!targetRoot) {
+        set({ gitStatusRoot: '', gitStatus: null, worktrees: [], loadingGit: false });
+        return;
+      }
+
+      bump(gitReads, targetRoot);
+      const read = version(gitReads, targetRoot);
+      if (foreground) set((prev) => ({
+        workspaceRoot: prev.gitTargetRoot ? prev.workspaceRoot || targetRoot : targetRoot,
+        gitStatusRoot: targetRoot,
+        gitStatus: prev.gitStatusByRoot[targetRoot] ?? null,
+        worktrees: prev.gitStatusRoot === targetRoot ? prev.worktrees : [],
+        loadingGit: true,
+        lastError: null,
+      }));
       const client = getVerdorClient();
-      const [gitStatus, worktrees] = await Promise.all([
+      const [status, worktrees] = await Promise.allSettled([
         client.getGitStatus(targetRoot),
-        client.listWorktrees(targetRoot),
+        foreground ? client.listWorktrees(targetRoot) : Promise.resolve(undefined),
       ]);
-      set({
-        gitStatus,
-        worktrees,
-        loadingGit: false,
+      if (generation !== epoch) return;
+      const statusCurrent = revision === version(gitVersions, targetRoot) && read === version(gitReads, targetRoot);
+      const show = foreground && request === gitRequest;
+      set((prev) => ({
+        ...(statusCurrent && status.status === 'fulfilled' && {
+          ...(prev.gitStatusRoot === targetRoot && { gitStatus: status.value }),
+          gitStatusByRoot: { ...prev.gitStatusByRoot, [targetRoot]: status.value },
+        }),
+        ...(show && {
+          worktrees: worktrees.status === 'fulfilled' && worktrees.value ? worktrees.value : prev.worktrees,
+          loadingGit: false,
+          lastError: statusCurrent && status.status === 'rejected' ? String(status.reason) : null,
+        }),
+      }));
+    },
+
+    completeMention: async (workspaceRoot, query, limit = 20) => {
+      const cacheKey = `${workspaceRoot}::${query}::${limit}`;
+      const epoch = generation;
+      const revision = version(readVersions, workspaceRoot);
+      const cached = get().mentionsCache[cacheKey];
+      if (cached) return cached;
+
+      const candidates = await getVerdorClient().completeMention(workspaceRoot, query, limit);
+      if (generation !== epoch || revision !== version(readVersions, workspaceRoot)) return candidates;
+      set((prev) => ({
+        mentionsCache: {
+          ...prev.mentionsCache,
+          [cacheKey]: candidates,
+        },
+      }));
+      return candidates;
+    },
+
+    loadSkills: async (workspaceRoot) => {
+      const targetRoot = workspaceRoot ?? get().workspaceRoot;
+      if (!targetRoot) {
+        set({ skills: [] });
+        return [];
+      }
+      try {
+        const skills = await getVerdorClient().listSkills(targetRoot);
+        set({ skills });
+        return skills;
+      } catch {
+        return get().skills;
+      }
+    },
+
+    loadSlashCommands: async (sessionId) => {
+      if (!sessionId) {
+        set({ slashCommands: [] });
+        return [];
+      }
+      try {
+        const slashCommands = await getVerdorClient().listCommands(sessionId);
+        set({ slashCommands });
+        return slashCommands;
+      } catch {
+        return get().slashCommands;
+      }
+    },
+
+    setInspectorTab: (inspectorTab) => {
+      set({ inspectorTab });
+    },
+
+    selectFile: (selectedFilePath) => {
+      set((prev) => ({
+        selectedFilePath,
+        inspectorTab: selectedFilePath ? 'diff' : prev.inspectorTab,
+      }));
+    },
+
+    enqueueComposerQuote: (quote) => {
+      const id = `quote-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      set((prev) => {
+        const exists = prev.composerQuotes.some((item) => {
+          if (quote.reviewIds || item.reviewIds) {
+            return quote.reviewIds?.length === item.reviewIds?.length &&
+              quote.reviewIds?.every((reviewId, index) => reviewId === item.reviewIds?.[index]);
+          }
+          return item.filePath === quote.filePath &&
+            item.startLine === quote.startLine &&
+            item.endLine === quote.endLine &&
+            item.kind === quote.kind;
+        });
+        if (exists) return prev;
+        return {
+          composerQuotes: [...prev.composerQuotes, { ...quote, id }],
+        };
       });
-    } catch (err) {
+      return id;
+    },
+
+    removeComposerQuote: (id) => {
+      set((prev) => ({
+        composerQuotes: prev.composerQuotes.filter((item) => item.id !== id),
+      }));
+    },
+
+    clearComposerQuotes: () => {
+      set({ composerQuotes: [] });
+    },
+
+    openRightSideForDiff: (filePath, paneIdx = 0) => {
+      const ui = useUiStore.getState();
+      ui.openModuleInPane(paneIdx, 'git');
+      if (filePath) {
+        set({ gitSubView: 'changes', diffFilter: 'all', selectedDiffStaged: false, selectedFilePath: filePath, inspectorTab: 'diff' });
+        ui.selectItemForSheet(paneIdx, filePath);
+      } else {
+        set({ inspectorTab: 'diff' });
+      }
+    },
+
+    openRightSideForFile: (filePath, paneIdx = 0) => {
+      const ui = useUiStore.getState();
+      ui.openModuleInPane(paneIdx, 'files');
+      if (filePath) {
+        set({ selectedFilePath: filePath });
+        ui.selectItemForSheet(paneIdx, filePath);
+      }
+    },
+
+    setGitSubView: (gitSubView) => {
+      set({ gitSubView });
+    },
+
+    setGitTargetRoot: (gitTargetRoot) => {
+      set({ gitTargetRoot });
+    },
+
+    setDiffFilter: (diffFilter) => {
+      set({ diffFilter });
+    },
+
+    setDiffViewMode: (diffViewMode) => {
+      set({ diffViewMode });
+    },
+
+    addPendingReviewComment: (item) => {
+      const id = `review-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      set((prev) => ({
+        pendingReviewComments: [...prev.pendingReviewComments, { ...item, id }],
+      }));
+      return id;
+    },
+
+    removePendingReviewComment: (id) => {
+      set((prev) => ({
+        pendingReviewComments: prev.pendingReviewComments.filter((item) => item.id !== id),
+      }));
+    },
+
+    clearPendingReviewComments: () => {
+      set({ pendingReviewComments: [] });
+    },
+
+    formatPendingReviewForComposer: () => formatPendingReviewForComposer(get().pendingReviewComments),
+
+    loadFileDiff: (root, inputPath, staged) => {
+      const path = workspaceRelativePath(root, inputPath);
+      const key = fileDiffKey(root, path, staged);
+      const cached = get().fileDiffCache[key];
+      const git = get().gitStatusByRoot[root] ?? (get().gitStatusRoot === root ? get().gitStatus : null);
+      const oldPath = git?.changes.find((item) => item.path === path)?.oldPath || undefined;
+      if (cached?.source === 'daemon_rpc') return Promise.resolve(cached);
+      const pending = diffRequests.get(key);
+      if (pending) return pending;
+
+      const request: Promise<FileDiffData> = Promise.resolve().then(async () => {
+        let result: FileDiffData | undefined;
+        if (get().gitCapabilities.supportsFileDiffRpc !== false) {
+          try {
+            const response = await getVerdorClient().getFileDiff({ workspaceRoot: root, relativePath: path, staged });
+            result = { ...response, filePath: path, oldPath, staged, source: 'daemon_rpc' };
+          } catch (error) {
+            if (!isUnimplemented(error)) throw error;
+            if (diffRequests.get(key) === request) {
+              set((prev) => ({ gitCapabilities: { ...prev.gitCapabilities, supportsFileDiffRpc: false } }));
+            }
+          }
+        }
+        if (!result) {
+          const session = useSessionStore.getState().view;
+          const sessionRoot = session.session?.effectiveCwd || session.session?.workspaceRoot;
+          const edits = !sessionRoot || sessionRoot === root ? buildSessionEditMap(session.items) : new Map();
+          const edit = edits.get(path) ?? edits.get(`${root}/${path}`);
+          const unifiedDiff: string = edit?.patch ?? '';
+          result = {
+            filePath: path, oldPath, staged, unifiedDiff, additions: edit?.added ?? 0, deletions: edit?.removed ?? 0,
+            hunkCount: unifiedDiff.match(/^@@ /gm)?.length ?? 0, isBinary: false, truncated: false,
+            source: 'session_fallback',
+          };
+        }
+        const data = result;
+        if (diffRequests.get(key) === request) {
+          set((prev) => ({
+            fileDiffCache: { ...prev.fileDiffCache, [key]: data },
+            ...(data.source === 'daemon_rpc' && {
+              gitCapabilities: { ...prev.gitCapabilities, supportsFileDiffRpc: true },
+            }),
+          }));
+        }
+        return data;
+      }).finally(() => {
+        if (diffRequests.get(key) === request) diffRequests.delete(key);
+      });
+      diffRequests.set(key, request);
+      return request;
+    },
+
+    createWorktree: async (input) => {
+      const result = await getVerdorClient().createWorktree(input);
+      await get().loadWorkspaceGit(get().gitTargetRoot ?? input.workspaceRoot);
+      return result;
+    },
+
+    removeWorktree: async (input) => {
+      const result = await getVerdorClient().removeWorktree(input);
+      if (result && get().gitTargetRoot === input.worktreePath) get().setGitTargetRoot(null);
+      await get().loadWorkspaceGit(get().gitTargetRoot ?? input.workspaceRoot);
+      return result;
+    },
+
+    stageFiles: (workspaceRoot, paths, unstage = false) => mutateGit(
+      workspaceRoot, () => getVerdorClient().stageWorkspaceFiles({ workspaceRoot, paths, unstage }), paths,
+    ),
+
+    discardFiles: async (workspaceRoot, paths) => {
+      if (!paths.length) throw new Error('请选择要回滚的文件');
+      const result = await mutateGit(workspaceRoot,
+        () => getVerdorClient().discardWorkspaceFiles({ workspaceRoot, paths }), paths);
+      get().invalidateDirectories(workspaceRoot, paths.map(parentDirectory));
+      return result;
+    },
+
+    commitChanges: (workspaceRoot, message, amend = false) => {
+      if (!message.trim()) return Promise.reject(new Error('请输入提交说明'));
+      const prior = get().gitStatusByRoot[workspaceRoot] ?? (get().gitStatusRoot === workspaceRoot ? get().gitStatus : null);
+      return mutateGit(workspaceRoot,
+        () => getVerdorClient().commitWorkspaceChanges({ workspaceRoot, message: message.trim(), amend }),
+        amend || !prior ? undefined : splitGitChanges(prior.changes).filter((item) => item.staged)
+          .flatMap((item) => [item.path, item.oldPath].filter(Boolean)),
+      );
+    },
+
+    loadDirectory: async (root, dir = '', includeIgnored = true) => {
+      const key = workspaceCacheKey(root, dir);
+      const cached = get().directoryCache[key];
+      if (cached && (!includeIgnored || !filteredDirectories.has(key))) {
+        return includeIgnored ? cached : cached.filter((entry) => !entry.isIgnored);
+      }
+      const epoch = generation;
+      const revision = version(readVersions, root);
+      const current = () => generation === epoch && version(readVersions, root) === revision;
+      let entries: DirectoryEntry__Output[] | undefined;
+      if (get().supportsFsRpc !== false) {
+        try {
+          ({ entries } = await getVerdorClient().listDirectory({ workspaceRoot: root, relativeDir: dir, includeIgnored }));
+          if (current()) set({ supportsFsRpc: true });
+        } catch (error) {
+          if (!isUnimplemented(error)) throw error;
+          if (current()) set({ supportsFsRpc: false });
+        }
+      }
+      entries ??= mentionDirectoryEntries(root, dir, await get().completeMention(root, '', 300));
+      if (current() && (includeIgnored || !get().directoryCache[key] || filteredDirectories.has(key))) {
+        if (includeIgnored) filteredDirectories.delete(key);
+        else filteredDirectories.add(key);
+        set((prev) => ({ directoryCache: { ...prev.directoryCache, [key]: entries } }));
+      }
+      return includeIgnored ? entries : entries.filter((entry) => !entry.isIgnored);
+    },
+
+    setExpandedDirs: (root, dirs) => {
+      const relativeDirs = [...new Set(dirs.filter(Boolean))];
+      set((prev) => ({ expandedDirs: { ...prev.expandedDirs, [root]: relativeDirs } }));
+      clearTimeout(watches.get(root));
+      if (unsupportedWatchRoots.has(root)) return;
+      const epoch = generation;
+      watches.set(root, setTimeout(() => {
+        watches.delete(root);
+        void getVerdorClient().watchWorkspaceDirs({
+          workspaceRoot: root, relativeDirs: ['', ...relativeDirs], includeGitDir: true,
+        }).then(({ workspaceRoot }) => {
+          if (generation === epoch) get().rememberCanonicalRoot(root, workspaceRoot);
+        }).catch((error: unknown) => {
+          if (generation !== epoch) return;
+          if (isUnimplemented(error)) unsupportedWatchRoots.add(root);
+          else console.warn('工作区目录监听注册失败', error);
+        });
+      }, 180));
+    },
+
+    toggleExpandedDir: (root, dir) => {
+      const dirs = get().expandedDirs[root] ?? [];
+      get().setExpandedDirs(root, dirs.includes(dir) ? dirs.filter((item) => item !== dir) : [...dirs, dir]);
+    },
+
+    invalidateDirectories: (changedRoot, changedDirs, gitChanged = false) => {
+      const aliases = Object.entries(get().canonicalRoots)
+        .filter(([alias, canonical]) => alias !== changedRoot && canonical === changedRoot)
+        .map(([alias]) => alias);
+      const foreground = get().gitStatusRoot || get().workspaceRoot || aliases[0] || changedRoot;
+      const changed = new Set(changedDirs.map((dir) => dir === '.' ? '' : dir));
+      const affected = (dir: string) => {
+        if (changed.has(dir)) return true;
+        while (dir.includes('/')) {
+          dir = parentDirectory(dir);
+          if (changed.has(dir)) return true;
+        }
+        return false;
+      };
+      for (const root of [changedRoot, ...aliases]) {
+        bump(readVersions, root);
+        const inRoot = (key: string) => key.startsWith(`${root}::`);
+        for (const key of filteredDirectories) {
+          if (inRoot(key) && (gitChanged || affected(key.slice(root.length + 2)))) filteredDirectories.delete(key);
+        }
+        set((prev) => ({
+          directoryCache: Object.fromEntries(Object.entries(prev.directoryCache)
+            .filter(([key]) => !inRoot(key) || (!gitChanged && !affected(key.slice(root.length + 2))))),
+          filePreviewCache: Object.fromEntries(Object.entries(prev.filePreviewCache).filter(([key, entry]) => {
+            if (!inRoot(key) || !affected(parentDirectory(entry.path))) return true;
+            if (entry.binaryObjectUrl) URL.revokeObjectURL(entry.binaryObjectUrl);
+            return false;
+          })),
+          mentionsCache: Object.fromEntries(Object.entries(prev.mentionsCache).filter(([key]) => !inRoot(key))),
+        }));
+        if (gitChanged) {
+          invalidateDiffs(root);
+          if (foreground === root) void get().loadWorkspaceGit(root);
+          else {
+            const epoch = generation;
+            const revision = version(gitVersions, root);
+            void getVerdorClient().getGitStatus(root).then((status) => {
+              if (generation === epoch && revision === version(gitVersions, root)) {
+                set((prev) => ({ gitStatusByRoot: { ...prev.gitStatusByRoot, [root]: status } }));
+              }
+            }).catch(() => {});
+          }
+        }
+      }
+    },
+
+    readWorkspaceFile: async (root, inputPath, { allowImage = false, offsetBytes, append = false } = {}) => {
+      if (get().supportsFsRpc === false) return null;
+      const path = workspaceRelativePath(root, inputPath);
+      const key = workspaceCacheKey(root, path);
+      const cached = get().filePreviewCache[key];
+      if (!append && !offsetBytes && cached && (!allowImage || cached.requestedImage)) return usePreview(key, cached);
+      const epoch = generation;
+      const revision = version(readVersions, root);
+      const current = () => generation === epoch && version(readVersions, root) === revision;
+      const offset = append && cached ? offsetBytes ?? cached.nextOffsetBytes ?? 0 : offsetBytes ?? 0;
+      if (append && cached && cached.nextOffsetBytes !== undefined && offset !== cached.nextOffsetBytes) {
+        throw new Error('文件预览分段偏移已失效');
+      }
+      let data;
+      try {
+        data = await getVerdorClient().readWorkspaceFile({
+          workspaceRoot: root, relativePath: path, offsetBytes: offset, maxBytes: FILE_PAGE_BYTES,
+          allowBinaryImage: allowImage,
+        });
+      } catch (error) {
+        if (!isUnimplemented(error)) throw error;
+        if (current()) set({ supportsFsRpc: false });
+        return null;
+      }
+      if (!current()) return null;
+      if (append && cached && get().filePreviewCache[key] !== cached) return get().filePreviewCache[key] ?? null;
+      if (append && cached && (cached.sha256 !== data.sha256 || data.isBinary)) {
+        const cache = { ...get().filePreviewCache };
+        delete cache[key];
+        if (cached.binaryObjectUrl) URL.revokeObjectURL(cached.binaryObjectUrl);
+        set({ filePreviewCache: cache });
+        return get().readWorkspaceFile(root, path, { allowImage });
+      }
+      const textContent = (append && offset === cached?.nextOffsetBytes ? cached.textContent : '') + data.textContent;
+      const binaryObjectUrl = allowImage && (!offset || append) ? createPreviewUrl(
+        data.detectedMime, data.binaryData, offset === 0 || append ? textContent : '', data.truncated,
+      ) : undefined;
+      const preview = {
+        path, textContent, binaryObjectUrl, totalBytes: data.totalBytes, detectedMime: data.detectedMime,
+        isBinary: data.isBinary, truncated: data.truncated, sha256: data.sha256, fetchedUnixMs: Date.now(),
+        nextOffsetBytes: offset + new TextEncoder().encode(data.textContent).byteLength, requestedImage: allowImage,
+      };
+      set({ supportsFsRpc: true });
+      if (offset && !append) return preview;
+      return usePreview(key, preview);
+    },
+
+    reset: () => {
+      generation++;
+      gitVersions.clear();
+      gitWrites.clear();
+      gitReads.clear();
+      readVersions.clear();
+      diffRequests.clear();
+      for (const timer of watches.values()) clearTimeout(timer);
+      watches.clear();
+      unsupportedWatchRoots.clear();
+      filteredDirectories.clear();
+      for (const preview of Object.values(get().filePreviewCache)) {
+        if (preview.binaryObjectUrl) URL.revokeObjectURL(preview.binaryObjectUrl);
+      }
       set({
+        workspaceRoot: '',
         gitStatus: null,
         worktrees: [],
+        gitStatusRoot: '',
+        gitStatusByRoot: {},
+        mentionsCache: {},
+        skills: [],
+        slashCommands: [],
+        inspectorTab: 'diff',
+        selectedFilePath: null,
+        composerQuotes: [],
         loadingGit: false,
-        lastError: err instanceof Error ? err.message : String(err),
+        lastError: null,
+        gitSubView: 'changes',
+        gitTargetRoot: null,
+        diffFilter: 'all',
+        diffViewMode: 'auto',
+        selectedDiffStaged: false,
+        fileDiffCache: {},
+        pendingReviewComments: [],
+        gitCapabilities: {
+          supportsFileDiffRpc: null,
+          supportsStageCommitRpc: null,
+        },
+        canonicalRoots: {},
+        directoryCache: {},
+        expandedDirs: {},
+        filePreviewCache: {},
+        supportsFsRpc: null,
       });
-    }
-  },
-
-  completeMention: async (workspaceRoot, query, limit = 20) => {
-    const cacheKey = `${workspaceRoot}::${query}`;
-    const cached = get().mentionsCache[cacheKey];
-    if (cached) return cached;
-
-    const candidates = await getVerdorClient().completeMention(workspaceRoot, query, limit);
-    set((prev) => ({
-      mentionsCache: {
-        ...prev.mentionsCache,
-        [cacheKey]: candidates,
-      },
-    }));
-    return candidates;
-  },
-
-  loadSkills: async (workspaceRoot) => {
-    const targetRoot = workspaceRoot ?? get().workspaceRoot;
-    if (!targetRoot) {
-      set({ skills: [] });
-      return [];
-    }
-    try {
-      const skills = await getVerdorClient().listSkills(targetRoot);
-      set({ skills });
-      return skills;
-    } catch {
-      return get().skills;
-    }
-  },
-
-  loadSlashCommands: async (sessionId) => {
-    if (!sessionId) {
-      set({ slashCommands: [] });
-      return [];
-    }
-    try {
-      const slashCommands = await getVerdorClient().listCommands(sessionId);
-      set({ slashCommands });
-      return slashCommands;
-    } catch {
-      return get().slashCommands;
-    }
-  },
-
-  setInspectorTab: (inspectorTab) => {
-    set({ inspectorTab });
-  },
-
-  selectFile: (selectedFilePath) => {
-    set((prev) => ({
-      selectedFilePath,
-      inspectorTab: selectedFilePath ? 'diff' : prev.inspectorTab,
-    }));
-  },
-
-  enqueueComposerQuote: (quote) => {
-    const id = `quote-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    set((prev) => {
-      const exists = prev.composerQuotes.some(
-        (item) =>
-          item.filePath === quote.filePath &&
-          item.startLine === quote.startLine &&
-          item.endLine === quote.endLine &&
-          item.kind === quote.kind,
-      );
-      if (exists) return prev;
-      return {
-        composerQuotes: [...prev.composerQuotes, { ...quote, id }],
-      };
-    });
-    return id;
-  },
-
-  removeComposerQuote: (id) => {
-    set((prev) => ({
-      composerQuotes: prev.composerQuotes.filter((item) => item.id !== id),
-    }));
-  },
-
-  clearComposerQuotes: () => {
-    set({ composerQuotes: [] });
-  },
-
-  openRightSideForDiff: (filePath, paneIdx = 0) => {
-    const ui = useUiStore.getState();
-    ui.openModuleInPane(paneIdx, 'git');
-    if (filePath) {
-      set({ selectedFilePath: filePath, inspectorTab: 'diff' });
-      ui.selectItemForSheet(paneIdx, filePath);
-    } else {
-      set({ inspectorTab: 'diff' });
-    }
-  },
-
-  openRightSideForFile: (filePath, paneIdx = 0) => {
-    const ui = useUiStore.getState();
-    ui.openModuleInPane(paneIdx, 'files');
-    if (filePath) {
-      set({ selectedFilePath: filePath });
-      ui.selectItemForSheet(paneIdx, filePath);
-    }
-  },
-
-  reset: () => {
-    set({
-      workspaceRoot: '',
-      gitStatus: null,
-      worktrees: [],
-      mentionsCache: {},
-      skills: [],
-      slashCommands: [],
-      inspectorTab: 'diff',
-      selectedFilePath: null,
-      composerQuotes: [],
-      loadingGit: false,
-      lastError: null,
-    });
-  },
-}));
+    },
+  };
+});

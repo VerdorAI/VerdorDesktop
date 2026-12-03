@@ -134,4 +134,8 @@ export interface DesktopPreferences {
   localSessionAliases?: Record<string, string>;
   /** 是否允许对公网 HTTP/HTTPS 链接发起 OpenGraph 预览卡片抓取（`design/0015`，默认 `true`）。 */
   webLinkPreviewEnabled?: boolean;
+  /** 实况看板承载形态（`design/0011`）：内嵌右侧 Tab（`'embedded'`）或外部悬浮于对话区（`'floating'`）。 */
+  boardPlacement?: 'embedded' | 'floating';
+  /** 实况看板在窄对话宽度下外部覆盖悬浮的默认高度百分比（`20`–`85`，默认 `30`）。 */
+  floatingOverlayHeightPct?: number;
 }

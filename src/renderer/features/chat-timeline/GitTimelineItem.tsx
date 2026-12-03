@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import type { GitEventMetadata, ToolCallTimelineItem } from '@/entities/timeline/index';
 import { cn } from '@/lib/utils';
+import { useWorkspaceStore } from '@/stores/workspace.store';
 import { useTimelineEnterMotion } from './TimelineStep';
 
 // ==============================
@@ -90,42 +91,45 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
         </div>
 
         <div className={cn('min-w-0 flex-1', showConnector ? 'pb-3.5' : 'pb-0.5')}>
-          <button
-            type="button"
-            disabled={!hasDetails}
-            onClick={() => hasDetails && setExpanded((prev) => !prev)}
-            aria-expanded={hasDetails ? expanded : undefined}
-            className={cn(
-              'flex w-full items-center justify-between gap-2 text-left text-[13.5px]',
-              hasDetails && 'cursor-pointer',
-            )}
-          >
-            <span className="flex min-w-0 items-center gap-2">
-              <span
-                className={cn(
-                  'shrink-0 font-medium',
-                  item.isError ? 'text-destructive' : isRunning ? 'text-primary' : 'text-foreground',
-                )}
-              >
-                {verbText}
-              </span>
-              <span className="truncate text-foreground/90">{commit.summary}</span>
-              {commit.shortHash ? (
-                <span className="shrink-0 font-mono text-[12px] text-muted-foreground">
-                  {commit.shortHash}
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={!hasDetails}
+              onClick={() => hasDetails && setExpanded((prev) => !prev)}
+              aria-expanded={hasDetails ? expanded : undefined}
+              className={cn(
+                'flex min-w-0 flex-1 items-center justify-between gap-2 text-left text-[13.5px]',
+                hasDetails && 'cursor-pointer',
+              )}
+            >
+              <span className="flex min-w-0 items-center gap-2">
+                <span
+                  className={cn(
+                    'shrink-0 font-medium',
+                    item.isError ? 'text-destructive' : isRunning ? 'text-primary' : 'text-foreground',
+                  )}
+                >
+                  {verbText}
                 </span>
+                <span className="truncate text-foreground/90">{commit.summary}</span>
+                {commit.shortHash ? (
+                  <span className="shrink-0 font-mono text-[12px] text-muted-foreground">
+                    {commit.shortHash}
+                  </span>
+                ) : null}
+              </span>
+              {hasDetails ? (
+                <ChevronDown
+                  className={cn(
+                    'size-3.5 shrink-0 text-muted-foreground transition-transform duration-150',
+                    expanded && 'rotate-180',
+                  )}
+                  strokeWidth={1.75}
+                />
               ) : null}
-            </span>
-            {hasDetails ? (
-              <ChevronDown
-                className={cn(
-                  'size-3.5 shrink-0 text-muted-foreground transition-transform duration-150',
-                  expanded && 'rotate-180',
-                )}
-                strokeWidth={1.75}
-              />
-            ) : null}
-          </button>
+            </button>
+            <OpenGitButton />
+          </div>
 
           {expanded && hasDetails ? (
             <div className="mt-2 space-y-1 pl-0.5 text-[12.5px] text-muted-foreground">
@@ -198,42 +202,45 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
         </div>
 
         <div className={cn('min-w-0 flex-1', showConnector ? 'pb-3.5' : 'pb-0.5')}>
-          <button
-            type="button"
-            disabled={!hasCommits}
-            onClick={() => hasCommits && setExpanded((prev) => !prev)}
-            aria-expanded={hasCommits ? expanded : undefined}
-            className={cn(
-              'flex w-full items-center justify-between gap-2 text-left text-[13.5px]',
-              hasCommits && 'cursor-pointer',
-            )}
-          >
-            <span className="flex min-w-0 items-center gap-2">
-              <span
-                className={cn(
-                  'shrink-0 font-medium',
-                  item.isError ? 'text-destructive' : isRunning ? 'text-primary' : 'text-foreground',
-                )}
-              >
-                {verbText}
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={!hasCommits}
+              onClick={() => hasCommits && setExpanded((prev) => !prev)}
+              aria-expanded={hasCommits ? expanded : undefined}
+              className={cn(
+                'flex min-w-0 flex-1 items-center justify-between gap-2 text-left text-[13.5px]',
+                hasCommits && 'cursor-pointer',
+              )}
+            >
+              <span className="flex min-w-0 items-center gap-2">
+                <span
+                  className={cn(
+                    'shrink-0 font-medium',
+                    item.isError ? 'text-destructive' : isRunning ? 'text-primary' : 'text-foreground',
+                  )}
+                >
+                  {verbText}
+                </span>
+                <span className="shrink-0 text-foreground/90 tabular">
+                  {push.commitCount} 个提交至
+                </span>
+                <span className="truncate font-mono text-[12.5px] text-muted-foreground">
+                  {push.remote}/{push.branch}
+                </span>
               </span>
-              <span className="shrink-0 text-foreground/90 tabular">
-                {push.commitCount} 个提交至
-              </span>
-              <span className="truncate font-mono text-[12.5px] text-muted-foreground">
-                {push.remote}/{push.branch}
-              </span>
-            </span>
-            {hasCommits ? (
-              <ChevronDown
-                className={cn(
-                  'size-3.5 shrink-0 text-muted-foreground transition-transform duration-150',
-                  expanded && 'rotate-180',
-                )}
-                strokeWidth={1.75}
-              />
-            ) : null}
-          </button>
+              {hasCommits ? (
+                <ChevronDown
+                  className={cn(
+                    'size-3.5 shrink-0 text-muted-foreground transition-transform duration-150',
+                    expanded && 'rotate-180',
+                  )}
+                  strokeWidth={1.75}
+                />
+              ) : null}
+            </button>
+            <OpenGitButton />
+          </div>
 
           {expanded && hasCommits ? (
             <div className="mt-2 space-y-1.5 border-l border-border pl-3 text-[12.5px]">
@@ -311,3 +318,16 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
     </div>
   );
 });
+
+function OpenGitButton() {
+  return (
+    <button
+      type="button"
+      data-open-diff="true"
+      onClick={() => useWorkspaceStore.getState().openRightSideForDiff()}
+      className="shrink-0 rounded px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+    >
+      查看 Git
+    </button>
+  );
+}

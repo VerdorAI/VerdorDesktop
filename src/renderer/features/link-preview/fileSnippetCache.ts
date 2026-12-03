@@ -1,3 +1,5 @@
+import { getVerdorClient } from '@/platform/runtime';
+import { deriveNodeIdFromConnection, useConnectionStore } from '@/stores/connection.store';
 import { useSessionStore } from '@/stores/session.store';
 import type { FileLinkTarget } from './linkRouter';
 
@@ -94,8 +96,7 @@ export interface FileSnippetResult {
  * 抽象文件片段数据源接口。
  *
  * @remarks
- * 默认实现从当前活动会话时间线工具调用记录中提取文件正文，
- * 并可通过 {@link setFileSnippetSource} 无缝切换至 `WorkspaceService.ReadWorkspaceFile`。
+ * 默认通过 `WorkspaceService.ReadWorkspaceFile` 读取工作区文本，并在读取失败时回退至活动会话工具上下文。
  */
 export interface FileSnippetSource {
   /** 异步读取指定路径的文件内容快照；未找到时返回 `null`。 */
@@ -386,6 +387,31 @@ export function pathsMatch(candidatePath: string, targetPath: string): boolean {
   return a === b || a.endsWith(`/${b}`) || b.endsWith(`/${a}`);
 }
 
+const unsupportedSnippetsByClient = new WeakMap<
+  ReturnType<typeof getVerdorClient>, Map<string, Set<string>>
+>();
+
+function toWorkspaceRelativePath(workspaceRoot: string, filePath: string): string | undefined {
+  const path = filePath.replace(/\\/g, '/').replace(/^\/([a-z]:\/)/i, '$1');
+  if (!/^(?:[a-z]:)?\//i.test(path)) return path.replace(/^\.\//, '');
+
+  const rootPrefix = workspaceRoot.replace(/\\/g, '/').replace(/\/+$/, '') + '/';
+  const windowsPath = /^(?:[a-z]:\/|\/\/)/i.test(rootPrefix);
+  const matchesRoot = windowsPath
+    ? path.toLowerCase().startsWith(rootPrefix.toLowerCase())
+    : path.startsWith(rootPrefix);
+  return matchesRoot ? path.slice(rootPrefix.length) : undefined;
+}
+
+function isReadWorkspaceFileUnimplemented(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  return (
+    /\bunimplemented\b|\bHTTP\s+501\b/i.test(error.message) ||
+    ('code' in error && error.code === 12) ||
+    ('grpcCode' in error && error.grpcCode === 12)
+  );
+}
+
 function readSnippetFromSessionContext(filePath: string): FileSnippetResult | null {
   const { view } = useSessionStore.getState();
   const items = view.items;
@@ -437,15 +463,46 @@ function readSnippetFromSessionContext(filePath: string): FileSnippetResult | nu
 // ==============================
 
 /**
- * 默认基于当前活动会话时间线上下文的 {@link FileSnippetSource} 实现。
+ * 默认优先直读工作区文本，按节点与工作区记住旧守护进程的 UNIMPLEMENTED。
  *
- * @remarks
- * 从最新到最旧逆序检索 `tool_call` 输出及编辑内容；待 `WorkspaceService.ReadWorkspaceFile`
- * RPC 就绪后可通过 {@link setFileSnippetSource} 无感切换。
+ * @remarks 二进制文件、连接中断与 RPC 失败均回退至最近的会话工具记录。
  */
 export const defaultSessionFileSnippetSource: FileSnippetSource = {
-  async readFileSnippet(params) {
-    return readSnippetFromSessionContext(params.filePath);
+  async readFileSnippet({ workspaceRoot, filePath }) {
+    const relativePath = workspaceRoot.trim() && toWorkspaceRelativePath(workspaceRoot, filePath);
+    if (relativePath) {
+      const client = getVerdorClient();
+      const { activeNodeId, connection } = useConnectionStore.getState();
+      const nodeId = activeNodeId ?? deriveNodeIdFromConnection(connection);
+      const unsupportedByNode = unsupportedSnippetsByClient.get(client);
+      if (!unsupportedByNode?.get(nodeId)?.has(workspaceRoot)) {
+        try {
+          const response = await client.readWorkspaceFile({
+            workspaceRoot,
+            relativePath,
+            maxBytes: 262144,
+            allowBinaryImage: false,
+          });
+          if (!response.isBinary) {
+            return {
+              filePath,
+              content: response.textContent,
+              language: inferLanguageFromPath(filePath),
+              sourceKind: 'workspace_rpc',
+            };
+          }
+        } catch (error) {
+          if (isReadWorkspaceFileUnimplemented(error)) {
+            const nodes = unsupportedSnippetsByClient.get(client) ?? new Map<string, Set<string>>();
+            const roots = nodes.get(nodeId) ?? new Set<string>();
+            roots.add(workspaceRoot);
+            nodes.set(nodeId, roots);
+            unsupportedSnippetsByClient.set(client, nodes);
+          }
+        }
+      }
+    }
+    return readSnippetFromSessionContext(filePath);
   },
 };
 

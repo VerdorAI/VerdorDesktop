@@ -7,7 +7,7 @@ import { Outlet, useLocation, useNavigate } from '@tanstack/react-router';
 import { CommandPalette } from '@/components/common/CommandPalette';
 import { ToastViewport } from '@/components/common/ToastViewport';
 import { Drawer, DrawerContent, DrawerTitle } from '@/components/ui/drawer';
-import { RightSideStack } from '@/features/right-side';
+import { FloatingBoardOverlay, RightSideStack } from '@/features/right-side';
 import { SidebarHoverPeek, SidebarPanel } from '@/features/sidebar';
 import { dismissTopmostEscapeLayer, registerKeybindings } from '@/lib/keybindings';
 import { cn } from '@/lib/utils';
@@ -227,6 +227,8 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
     [sidebarOpen, sidebarWidth, showRightSide, rightBaseWidth, viewportWidth],
   );
 
+  const chatAvailWidth = Math.max(0, viewportWidth - insets.left - insets.right);
+
   const handleOpenSidebar = React.useCallback(() => {
     if (isNarrowViewport) {
       setMobileSidebarOpen(true);
@@ -258,8 +260,11 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
           onOpenSidebar={handleOpenSidebar}
         />
 
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          {children ?? <Outlet />}
+        <div className="relative flex min-h-0 flex-1 overflow-hidden">
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+            {children ?? <Outlet />}
+          </div>
+          {rightSideRouteVisible ? <FloatingBoardOverlay chatAvailWidth={chatAvailWidth} /> : null}
         </div>
 
         {showStatusBar ? <StatusBar /> : null}

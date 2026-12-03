@@ -38,7 +38,9 @@ import {
   WindowManager,
 } from './app';
 import { ConnectionManager } from './connection-manager';
-import { registerVerdorIpc } from './ipc';
+import { BrowserSurfaceManager } from './browser';
+import { broadcastToWindows, registerVerdorIpc } from './ipc';
+import { IPC_EVENTS } from '../shared/contracts/channels';
 import {
   registerPluginProtocolHandler,
   registerPluginProtocolScheme,
@@ -67,12 +69,16 @@ const hasSingleInstanceLock = acquireSingleInstanceLock(() => windowManager);
 if (hasSingleInstanceLock) {
   void app.whenReady().then(() => {
     const connectionManager = new ConnectionManager();
-    const unregisterIpc = registerVerdorIpc(connectionManager);
-    const unregisterPluginProtocol = registerPluginProtocolHandler(connectionManager);
-
+    const browserSurfaces = new BrowserSurfaceManager(
+      () => windowManager?.getMainWindow() ?? null,
+      (state) => broadcastToWindows(IPC_EVENTS.browserNavigationState, state),
+    );
     windowManager = new WindowManager({
       store: connectionManager.getStore(),
+      browserSurfaces,
     });
+    const unregisterIpc = registerVerdorIpc(connectionManager, browserSurfaces, windowManager);
+    const unregisterPluginProtocol = registerPluginProtocolHandler(connectionManager);
 
     const trayManager = new TrayManager({
       onActivateMainWindow: () => windowManager?.focusOrCreateMainWindow(),

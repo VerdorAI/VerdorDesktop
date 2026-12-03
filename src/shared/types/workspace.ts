@@ -1,15 +1,24 @@
 /**
- * `[Shared]` 工作区文件补全、Git 状态、Worktree 与斜杠命令共享类型。
+ * `[Shared]` 工作区文件补全、直接 FS/Git 读写、Worktree 与斜杠命令共享类型。
  *
  * @remarks
- * 本模块仅从生成的 `verdor.core.v1` 类型定义重导出工作区领域输出模型，
+ * 本模块仅从生成的 `verdor.core.v1` 类型定义重导出工作区领域输出模型并声明纯请求输入 DTO，
  * 不包含任何运行时依赖，供主进程 `WorkspaceRpcService`、Preload 与渲染层共同引用。
  */
 
+import type { CommitWorkspaceChangesResponse__Output } from '../gen/verdor/core/v1/CommitWorkspaceChangesResponse';
+import type { DirectoryEntry__Output } from '../gen/verdor/core/v1/DirectoryEntry';
+import type { DiscardWorkspaceFilesResponse__Output } from '../gen/verdor/core/v1/DiscardWorkspaceFilesResponse';
+import type { GetFileDiffResponse__Output } from '../gen/verdor/core/v1/GetFileDiffResponse';
 import type { GetGitStatusResponse__Output } from '../gen/verdor/core/v1/GetGitStatusResponse';
+import type { ListDirectoryResponse__Output } from '../gen/verdor/core/v1/ListDirectoryResponse';
 import type { MentionCandidate__Output } from '../gen/verdor/core/v1/MentionCandidate';
+import type { ReadWorkspaceFileResponse__Output } from '../gen/verdor/core/v1/ReadWorkspaceFileResponse';
 import type { SkillInfo__Output } from '../gen/verdor/core/v1/SkillInfo';
 import type { SlashCommandInfo__Output } from '../gen/verdor/core/v1/SlashCommandInfo';
+import type { StageWorkspaceFilesResponse__Output } from '../gen/verdor/core/v1/StageWorkspaceFilesResponse';
+import type { WatchWorkspaceDirsResponse__Output } from '../gen/verdor/core/v1/WatchWorkspaceDirsResponse';
+import type { WorkspaceFsChangedNotice__Output } from '../gen/verdor/core/v1/WorkspaceFsChangedNotice';
 import type { WorktreeInfo__Output } from '../gen/verdor/core/v1/WorktreeInfo';
 import type { WorktreeMode } from '../gen/verdor/core/v1/WorktreeMode';
 
@@ -18,10 +27,141 @@ import type { WorktreeMode } from '../gen/verdor/core/v1/WorktreeMode';
 // ==============================
 
 export type {
+  CommitWorkspaceChangesResponse__Output,
+  DirectoryEntry__Output,
+  DiscardWorkspaceFilesResponse__Output,
+  GetFileDiffResponse__Output,
   GetGitStatusResponse__Output,
+  ListDirectoryResponse__Output,
   MentionCandidate__Output,
+  ReadWorkspaceFileResponse__Output,
   SkillInfo__Output,
   SlashCommandInfo__Output,
+  StageWorkspaceFilesResponse__Output,
+  WatchWorkspaceDirsResponse__Output,
+  WorkspaceFsChangedNotice__Output,
   WorktreeInfo__Output,
   WorktreeMode,
 };
+
+// ==============================
+// 工作区直接 FS/Git 与 Worktree 请求输入 DTO
+// ==============================
+
+/** 创建隔离 Git Worktree 的请求参数。 */
+export interface CreateWorktreeInput {
+  /** 工作区根目录绝对路径。 */
+  readonly workspaceRoot: string;
+  /** 目标分支名称。 */
+  readonly branch: string;
+  /** 可选基准提交或分支引用（为空默认 HEAD）。 */
+  readonly baseRef?: string;
+  /** 可选自定义 Worktree 目标目录路径。 */
+  readonly path?: string;
+}
+
+/** 移除非主 Git Worktree 的请求参数。 */
+export interface RemoveWorktreeInput {
+  /** 工作区根目录绝对路径。 */
+  readonly workspaceRoot: string;
+  /** 待移除的 Worktree 目录路径。 */
+  readonly worktreePath: string;
+  /** 是否强制删除包含未提交变更的脏 Worktree。 */
+  readonly force?: boolean;
+}
+
+/** 拉取单个文件 Unified Diff 的请求参数（`design/0009`）。 */
+export interface GetFileDiffInput {
+  /** 工作区根目录绝对路径。 */
+  readonly workspaceRoot: string;
+  /** 相对工作区根的 POSIX 路径。 */
+  readonly relativePath: string;
+  /** `true` 读取已暂存差异（`--cached`），`false` 读取工作区未暂存或未跟踪差异。 */
+  readonly staged?: boolean;
+  /** 上下文行数，默认 `3`。 */
+  readonly contextLines?: number;
+  /** 最大返回字节数，上限 `524288`（512 KiB）。 */
+  readonly maxBytes?: number;
+}
+
+/** 暂存或取消暂存工作区文件的请求参数。 */
+export interface StageWorkspaceFilesInput {
+  /** 工作区根目录绝对路径。 */
+  readonly workspaceRoot: string;
+  /** 待操作相对路径列表；空数组表示全量暂存/取消暂存。 */
+  readonly paths?: readonly string[];
+  /** `true` 表示取消暂存，`false` 表示加入暂存区。 */
+  readonly unstage?: boolean;
+}
+
+/** 丢弃/回滚指定工作区文件改动的请求参数。 */
+export interface DiscardWorkspaceFilesInput {
+  /** 工作区根目录绝对路径。 */
+  readonly workspaceRoot: string;
+  /** 待丢弃的相对路径列表（严禁为空）。 */
+  readonly paths: readonly string[];
+}
+
+/** 提交已暂存工作区变更的请求参数。 */
+export interface CommitWorkspaceChangesInput {
+  /** 工作区根目录绝对路径。 */
+  readonly workspaceRoot: string;
+  /** 提交说明正文。 */
+  readonly message: string;
+  /** 是否执行 `--amend` 追加修正上一次提交。 */
+  readonly amend?: boolean;
+}
+
+/** 按层列出工作区目录条目的请求参数（`design/0010`）。 */
+export interface ListDirectoryInput {
+  /** 工作区根目录绝对路径。 */
+  readonly workspaceRoot: string;
+  /** 相对目录路径（空字符串表示根目录）。 */
+  readonly relativeDir?: string;
+  /** 是否包含命中 `.gitignore` 的忽略条目。 */
+  readonly includeIgnored?: boolean;
+}
+
+/** 读取工作区受限文件正文或白名单图片二进制内容的请求参数（`design/0010`）。 */
+export interface ReadWorkspaceFileInput {
+  /** 工作区根目录绝对路径。 */
+  readonly workspaceRoot: string;
+  /** 相对工作区根的文件路径。 */
+  readonly relativePath: string;
+  /** 文本分段读取字节偏移，默认 `0`。 */
+  readonly offsetBytes?: number;
+  /** 单次读取字节上限（文本硬上限 256 KiB，白名单图像硬上限 2 MiB）。 */
+  readonly maxBytes?: number;
+  /** 是否允许在命中安全图像 MIME 时回传 `binaryData`。 */
+  readonly allowBinaryImage?: boolean;
+}
+
+/**
+ * 渲染层安全的读取工作区文件响应（兼容主进程 `Uint8Array` 结构化克隆与纯 Web base64 解码）。
+ */
+export interface ReadWorkspaceFileResult {
+  /** UTF-8 文本正文。 */
+  readonly textContent: string;
+  /** 安全图像二进制字节（非图像或二进制关闭时为空数组）。 */
+  readonly binaryData: Uint8Array;
+  /** 是否被字节上限截断。 */
+  readonly truncated: boolean;
+  /** 是否被探测为二进制文件。 */
+  readonly isBinary: boolean;
+  /** 探测到的 MIME 类型。 */
+  readonly detectedMime: string;
+  /** 文件总字节数。 */
+  readonly totalBytes: number;
+  /** 文件内容 SHA-256 十六进制摘要。 */
+  readonly sha256: string;
+}
+
+/** 注册工作区活跃展开目录 `fsnotify` 监听的请求参数。 */
+export interface WatchWorkspaceDirsInput {
+  /** 工作区根目录绝对路径。 */
+  readonly workspaceRoot: string;
+  /** 当前已展开且需要监听的相对目录列表。 */
+  readonly relativeDirs: readonly string[];
+  /** 是否同步监听 `.git` 元数据变更以驱动 Git 状态刷新。 */
+  readonly includeGitDir?: boolean;
+}

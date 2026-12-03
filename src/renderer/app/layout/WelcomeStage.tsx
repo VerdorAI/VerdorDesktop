@@ -12,6 +12,8 @@ import {
   PromptInputActions,
   PromptInputTextarea,
 } from '@/components/ui/prompt-input';
+import { ComposerAttachments } from '@/features/composer/ComposerAttachments';
+import { buildPromptWithQuotes, extractMentionsFromPrompt } from '@/features/composer/composerTriggers';
 import { extractProjectName } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
@@ -67,6 +69,8 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
 
   const simulatedRuntime = useUiStore((s) => s.simulatedRuntime);
   const openModuleInPane = useUiStore((s) => s.openModuleInPane);
+  const composerQuotes = useWorkspaceStore((s) => s.composerQuotes);
+  const removeComposerQuote = useWorkspaceStore((s) => s.removeComposerQuote);
   const setWorkspaceRoot = useWorkspaceStore((s) => s.setWorkspaceRoot);
 
   const capabilities = React.useMemo(
@@ -164,10 +168,12 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
         title,
       });
 
+      const { finalPrompt, mergeMentions } = buildPromptWithQuotes(text, composerQuotes);
       await sendCommand({
         sessionId: created.sessionId,
-        submitTurn: { prompt: text },
+        submitTurn: { prompt: finalPrompt, mentions: mergeMentions(extractMentionsFromPrompt(text)) },
       });
+      composerQuotes.forEach(({ id }) => removeComposerQuote(id));
 
       setPrompt('');
 
@@ -186,6 +192,8 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
   }, [
     activeNodeId,
     capabilities.canSelectLocalDir,
+    composerQuotes,
+    removeComposerQuote,
     createSession,
     effectiveWorkspaceRoot,
     navigate,
@@ -244,6 +252,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
           onSubmit={() => void handleSubmit()}
           className="mt-7 w-full shadow-[0_2px_12px_rgba(0,0,0,0.04)]"
         >
+          <ComposerAttachments quotes={composerQuotes} onRemoveQuote={removeComposerQuote} />
           <PromptInputTextarea
             rows={3}
             placeholder={

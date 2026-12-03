@@ -38,6 +38,9 @@
 
 import { BrowserWindow, ipcMain } from 'electron';
 import { IPC_EVENTS } from '../../shared/contracts/channels';
+import type { WindowManager } from '../app';
+import type { BrowserSurfaceManager } from '../browser';
+import { registerBrowserIpc } from './browser.ipc';
 import type { ConnectionManager } from '../connection-manager';
 import { registerBackgroundIpc } from './background.ipc';
 import { registerConfigIpc } from './config.ipc';
@@ -77,9 +80,15 @@ export function broadcastToWindows(channel: string, payload: unknown): void {
  * 返回的注销函数是幂等的，重复调用安全，会解绑全部监听器并执行 `ipcMain.removeHandler`。
  *
  * @param manager - 主进程 {@link ConnectionManager} 单例
+ * @param browserSurfaces - 主窗口原生浏览器视图管理器
+ * @param windows - 用于校验浏览器 IPC 来源的窗口管理器
  * @returns 幂等的 IPC 与事件监听注销函数
  */
-export function registerVerdorIpc(manager: ConnectionManager): () => void {
+export function registerVerdorIpc(
+  manager: ConnectionManager,
+  browserSurfaces: BrowserSurfaceManager,
+  windows: WindowManager,
+): () => void {
   const onStateChanged = (state: unknown) => broadcastToWindows(IPC_EVENTS.connectionState, state);
   const onNotice = (frame: unknown) => broadcastToWindows(IPC_EVENTS.noticeFrame, frame);
   const onSessionFrame = (frame: unknown) => broadcastToWindows(IPC_EVENTS.sessionFrame, frame);
@@ -98,6 +107,7 @@ export function registerVerdorIpc(manager: ConnectionManager): () => void {
     ...registerConnectionIpc(manager),
     ...registerSessionIpc(manager),
     ...registerBackgroundIpc(manager),
+    ...registerBrowserIpc(browserSurfaces, windows),
     ...registerWorkspaceIpc(manager),
     ...registerConfigIpc(manager),
     ...registerHubIpc(manager),

@@ -141,6 +141,12 @@ export interface RightSidePluginSlotInput {
 // 导出分栏、遮挡与 Store 契约
 // ==============================
 
+/** 右侧文件面板当前有效的三种规范视图模式（旧值 `'content'` 在写入与水合时自动归一化为 `'source'`）。 */
+export type CanonicalRightSideFsViewMode = 'source' | 'diff' | 'render';
+
+/** 实况看板的双栖承载形态（`design/0011`）。 */
+export type BoardPlacement = 'embedded' | 'floating';
+
 /**
  * 右侧浮层单张卡片分栏的运行时状态（上/左主卡片为 `panes[0]`，分屏副卡片为 `panes[1]`）。
  */
@@ -159,8 +165,8 @@ export interface RightPaneState {
   customSheetWidth: number | null;
   /** 当前选中用于在 Sheet 中审阅或预览的文件/条目路径。 */
   selectedItemPath: string | null;
-  /** 文件与 Diff 视图当前展示模式（文件内容预览或 Diff 对比）。 */
-  fsViewMode: 'content' | 'diff';
+  /** 文件与 Diff 视图当前展示模式（源码 / Diff 对比 / 渲染预览）。 */
+  fsViewMode: CanonicalRightSideFsViewMode;
   /** 文件或变更列表的搜索过滤关键字。 */
   fsFilter: string;
 }
@@ -221,6 +227,10 @@ export interface UiStoreState {
   rightSplit: boolean;
   /** 上下分栏高度比例（限幅 `[0.28, 0.72]`）。 */
   splitRatio: number;
+  /** 实况看板承载形态（内嵌右侧 Tab 或外部悬浮于主对话区）。 */
+  boardPlacement: BoardPlacement;
+  /** 实况看板窄屏覆盖悬浮高度百分比（限幅 `[20, 85]`，默认 `30`）。 */
+  floatingOverlayHeightPct: number;
   /** 右侧双分栏状态数组 `[pane0, pane1]`。 */
   panes: [RightPaneState, RightPaneState];
 
@@ -291,6 +301,10 @@ export interface UiStoreState {
   setRightSplit: (split: boolean) => void;
   /** 调整右侧分栏上下高度分割比例（限幅 `[0.28, 0.72]`）并异步持久化。 */
   setSplitRatio: (ratio: number) => void;
+  /** 切换实况看板的内嵌右侧或外部悬浮形态并异步持久化。 */
+  setBoardPlacement: (placement: BoardPlacement) => void;
+  /** 调节实况看板外部覆盖悬浮高度百分比（限幅 `[20, 85]`）并异步持久化。 */
+  setFloatingOverlayHeightPct: (pct: number) => void;
 
   /** 在指定分栏打开并激活内置模块页签，自动确保右侧栏可见并强制约束 Sheet 策略。 */
   openModuleInPane: (paneIdx: 0 | 1, moduleId: RightSideModuleId) => void;
@@ -319,8 +333,8 @@ export interface UiStoreState {
   collapsePaneSheet: (paneIdx: 0 | 1) => void;
   /** 折叠右侧双分栏中全部展开的 Sheet。 */
   collapseAllSheets: () => void;
-  /** 切换指定分栏文件系统视图模式（`'content'` / `'diff'`）并异步持久化。 */
-  setPaneFsViewMode: (paneIdx: 0 | 1, mode: 'content' | 'diff') => void;
+  /** 切换指定分栏文件系统视图模式（`'source'` / `'diff'` / `'render'`，兼容旧值 `'content'`）并异步持久化。 */
+  setPaneFsViewMode: (paneIdx: 0 | 1, mode: RightSideFsViewMode) => void;
   /** 更新指定分栏的变更/文件过滤关键字。 */
   setPaneFsFilter: (paneIdx: 0 | 1, filter: string) => void;
 

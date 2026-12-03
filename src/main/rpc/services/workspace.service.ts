@@ -1,4 +1,28 @@
+import type { CallOptions, ClientUnaryCall, Metadata, requestCallback } from '@grpc/grpc-js';
+import type { CreateWorktreeResponse__Output } from '../../../shared/gen/verdor/core/v1/CreateWorktreeResponse';
+import type { RemoveWorktreeResponse__Output } from '../../../shared/gen/verdor/core/v1/RemoveWorktreeResponse';
+import type { ReadWorkspaceFileResponse__Output } from '../../../shared/gen/verdor/core/v1/ReadWorkspaceFileResponse';
+import type { StageWorkspaceFilesRequest } from '../../../shared/gen/verdor/core/v1/StageWorkspaceFilesRequest';
+import type { DiscardWorkspaceFilesRequest } from '../../../shared/gen/verdor/core/v1/DiscardWorkspaceFilesRequest';
+import type { WatchWorkspaceDirsRequest } from '../../../shared/gen/verdor/core/v1/WatchWorkspaceDirsRequest';
+import type { WorkspaceServiceClient } from '../../../shared/gen/verdor/core/v1/WorkspaceService';
 import type {
+  CommitWorkspaceChangesInput,
+  CommitWorkspaceChangesResponse__Output,
+  CreateWorktreeInput,
+  DiscardWorkspaceFilesInput,
+  DiscardWorkspaceFilesResponse__Output,
+  GetFileDiffInput,
+  GetFileDiffResponse__Output,
+  ListDirectoryInput,
+  ListDirectoryResponse__Output,
+  ReadWorkspaceFileInput,
+  ReadWorkspaceFileResult,
+  RemoveWorktreeInput,
+  StageWorkspaceFilesInput,
+  StageWorkspaceFilesResponse__Output,
+  WatchWorkspaceDirsInput,
+  WatchWorkspaceDirsResponse__Output,
   GetGitStatusResponse__Output,
   MentionCandidate__Output,
   SkillInfo__Output,
@@ -169,6 +193,111 @@ export class WorkspaceRpcService {
             return;
           }
           resolve(res?.commands ?? []);
+        },
+      );
+    });
+  }
+
+  // ==============================
+  // 工作区直读与 Git 写操作
+  // ==============================
+
+  /** 创建隔离 Git Worktree。 */
+  public async createWorktree(req: CreateWorktreeInput, nodeId?: string): Promise<WorktreeInfo__Output> {
+    const response = await this.invoke<CreateWorktreeInput, CreateWorktreeResponse__Output>(
+      (workspace) => workspace.createWorktree, req, nodeId,
+    );
+    if (!response.worktree) throw new Error('创建 Worktree 的响应缺少 worktree');
+    return response.worktree;
+  }
+
+  /** 移除非主 Git Worktree。 */
+  public async removeWorktree(req: RemoveWorktreeInput, nodeId?: string): Promise<boolean> {
+    const response = await this.invoke<RemoveWorktreeInput, RemoveWorktreeResponse__Output>(
+      (workspace) => workspace.removeWorktree, req, nodeId,
+    );
+    return response.removed;
+  }
+
+  /** 读取指定文件的 Unified Diff。 */
+  public getFileDiff(req: GetFileDiffInput, nodeId?: string): Promise<GetFileDiffResponse__Output> {
+    return this.invoke<GetFileDiffInput, GetFileDiffResponse__Output>(
+      (workspace) => workspace.getFileDiff, req, nodeId,
+    );
+  }
+
+  /** 暂存或取消暂存工作区文件。 */
+  public stageWorkspaceFiles(req: StageWorkspaceFilesInput, nodeId?: string): Promise<StageWorkspaceFilesResponse__Output> {
+    return this.invoke<StageWorkspaceFilesRequest, StageWorkspaceFilesResponse__Output>(
+      (workspace) => workspace.stageWorkspaceFiles,
+      { ...req, paths: req.paths && [...req.paths] },
+      nodeId,
+    );
+  }
+
+  /** 丢弃指定工作区文件的改动。 */
+  public discardWorkspaceFiles(req: DiscardWorkspaceFilesInput, nodeId?: string): Promise<DiscardWorkspaceFilesResponse__Output> {
+    return this.invoke<DiscardWorkspaceFilesRequest, DiscardWorkspaceFilesResponse__Output>(
+      (workspace) => workspace.discardWorkspaceFiles,
+      { ...req, paths: req.paths && [...req.paths] },
+      nodeId,
+    );
+  }
+
+  /** 提交已暂存的工作区改动。 */
+  public commitWorkspaceChanges(req: CommitWorkspaceChangesInput, nodeId?: string): Promise<CommitWorkspaceChangesResponse__Output> {
+    return this.invoke<CommitWorkspaceChangesInput, CommitWorkspaceChangesResponse__Output>(
+      (workspace) => workspace.commitWorkspaceChanges, req, nodeId,
+    );
+  }
+
+  /** 读取工作区目录内容。 */
+  public listDirectory(req: ListDirectoryInput, nodeId?: string): Promise<ListDirectoryResponse__Output> {
+    return this.invoke<ListDirectoryInput, ListDirectoryResponse__Output>(
+      (workspace) => workspace.listDirectory, req, nodeId,
+    );
+  }
+
+  /** 读取工作区文本或白名单图像。 */
+  public async readWorkspaceFile(req: ReadWorkspaceFileInput, nodeId?: string): Promise<ReadWorkspaceFileResult> {
+    const response = await this.invoke<ReadWorkspaceFileInput, ReadWorkspaceFileResponse__Output>(
+      (workspace) => workspace.readWorkspaceFile, req, nodeId,
+    );
+    return {
+      ...response,
+      binaryData: new Uint8Array(response.binaryData),
+      totalBytes: Number(response.totalBytes),
+    };
+  }
+
+  /** 注册工作区展开目录的变更监听。 */
+  public watchWorkspaceDirs(req: WatchWorkspaceDirsInput, nodeId?: string): Promise<WatchWorkspaceDirsResponse__Output> {
+    return this.invoke<WatchWorkspaceDirsRequest, WatchWorkspaceDirsResponse__Output>(
+      (workspace) => workspace.watchWorkspaceDirs,
+      { ...req, relativeDirs: req.relativeDirs && [...req.relativeDirs] },
+      nodeId,
+    );
+  }
+
+  // ==============================
+  // 私有一元调用封装
+  // ==============================
+
+  private invoke<TRequest, TResponse>(
+    select: (workspace: WorkspaceServiceClient) => (
+      req: TRequest, metadata: Metadata, options: CallOptions, callback: requestCallback<TResponse>,
+    ) => ClientUnaryCall,
+    req: TRequest,
+    nodeId?: string,
+  ): Promise<TResponse> {
+    const conn = this.pool.require('WorkspaceService', nodeId);
+    return new Promise((resolve, reject) => {
+      select(conn.workspace).call(
+        conn.workspace, req, conn.buildMetadata(), conn.buildCallOptions(),
+        (err, res) => {
+          if (err) reject(formatGrpcError(err));
+          else if (res === undefined) reject(new Error('WorkspaceService 返回空响应'));
+          else resolve(res);
         },
       );
     });

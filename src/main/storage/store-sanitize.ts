@@ -197,6 +197,21 @@ export function sanitizePreferences(
     }
     sanitized.localSessionAliases = aliases;
   }
+  if (typeof input.webLinkPreviewEnabled === 'boolean') {
+    sanitized.webLinkPreviewEnabled = input.webLinkPreviewEnabled;
+  }
+  if (input.boardPlacement === 'embedded' || input.boardPlacement === 'floating') {
+    sanitized.boardPlacement = input.boardPlacement;
+  }
+  if (
+    typeof input.floatingOverlayHeightPct === 'number' &&
+    Number.isFinite(input.floatingOverlayHeightPct)
+  ) {
+    sanitized.floatingOverlayHeightPct = Math.max(
+      20,
+      Math.min(85, Math.round(input.floatingOverlayHeightPct)),
+    );
+  }
 
   return sanitized;
 }
@@ -261,8 +276,13 @@ function sanitizeRightPane(
     openTabs,
     activeTab,
   };
-  if (pane.fsViewMode === 'content' || pane.fsViewMode === 'diff') {
-    result.fsViewMode = pane.fsViewMode;
+  if (
+    pane.fsViewMode === 'content' ||
+    pane.fsViewMode === 'source' ||
+    pane.fsViewMode === 'diff' ||
+    pane.fsViewMode === 'render'
+  ) {
+    result.fsViewMode = pane.fsViewMode === 'content' ? 'source' : pane.fsViewMode;
   }
   return result;
 }

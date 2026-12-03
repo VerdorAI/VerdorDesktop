@@ -1,4 +1,6 @@
 import * as React from 'react';
+import type { DiffLineAnnotation, MergeConflictActionPayload, SelectedLineRange } from '@pierre/diffs';
+import { canRenderPierre, PierreBoundary, PierreConflict, PierrePatch, usePierreOptions } from './pierreDiffConfig';
 import { Columns2, Rows2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -159,6 +161,14 @@ export interface DiffViewerProps {
 
   /** 差异内容区最大滚动高度（数字像素值或 CSS 长度字符串）。 */
   maxHeight?: number | string;
+  hideHeader?: boolean;
+  conflictContent?: string;
+  onMergeConflictAction?: (action: MergeConflictActionPayload) => void;
+  onLineSelectionEnd?: (range: SelectedLineRange | null) => void;
+  selectedLines?: SelectedLineRange | null;
+  lineAnnotations?: DiffLineAnnotation<unknown>[];
+  renderAnnotation?: (annotation: DiffLineAnnotation<unknown>) => React.ReactNode;
+  annotationCSS?: string;
 
   /** 覆盖外层卡片容器的额外样式类名。 */
   className?: string;
@@ -255,8 +265,17 @@ export function DiffViewer({
   showModeToggle = false,
   showLineNumbers = true,
   maxHeight,
+  hideHeader = false,
+  conflictContent,
+  onMergeConflictAction,
+  onLineSelectionEnd,
+  selectedLines,
+  lineAnnotations,
+  renderAnnotation,
+  annotationCSS,
   className,
 }: DiffViewerProps) {
+  const pierreOptions = usePierreOptions(showLineNumbers, annotationCSS);
   const [mode, setMode] = React.useState<'unified' | 'split'>(initialMode);
 
   React.useEffect(() => {
@@ -287,15 +306,42 @@ export function DiffViewer({
     [mode, visibleLines],
   );
 
+  const diffOptions = React.useMemo(() => ({
+    ...pierreOptions, diffStyle: mode, enableLineSelection: Boolean(onLineSelectionEnd),
+    onLineSelectionEnd, hunkSeparators: 'line-info' as const,
+  }), [pierreOptions, mode, onLineSelectionEnd]);
+  const annotationProps = { lineAnnotations, renderAnnotation, selectedLines };
+  const canRender = !providedLines && canRenderPierre() && (Boolean(conflictContent) ||
+    (visibleLines.some((line) => line.kind === 'hunk') && !/^@@@/m.test(diff)));
+  // git --no-index 可能在补丁前添加提示行，Pierre 只接收单文件补丁。
+  const patchStart = diff.indexOf('diff --git ');
+  const patch = patchStart < 0 ? diff : diff.slice(patchStart);
+  const highlighted = conflictContent ? (
+    <PierreConflict
+      file={{ name: filePath ?? 'conflict.txt', contents: conflictContent }}
+      options={diffOptions}
+      {...annotationProps}
+      renderMergeConflictUtility={(action) => onMergeConflictAction && (
+        <div className="flex flex-wrap gap-2 px-2 py-1 text-xs">
+          {([['current', '采用当前变更'], ['incoming', '采用传入变更'], ['both', '保留双方变更']] as const)
+            .map(([resolution, label]) => (
+              <button className="rounded bg-accent px-2 py-1" key={resolution} type="button"
+                onClick={() => onMergeConflictAction({ resolution, conflict: action.conflict })}>{label} · 批注</button>
+            ))}
+        </div>
+      )}
+    />
+  ) : <PierrePatch patch={patch} options={diffOptions} {...annotationProps} />;
+
   return (
     <div
       data-slot="diff-viewer"
       className={cn(
-        'overflow-hidden rounded-xl border border-border bg-card text-foreground',
+        hideHeader ? 'min-w-0 text-foreground' : 'overflow-hidden rounded-xl border border-border bg-card text-foreground',
         className,
       )}
     >
-      {filePath || showModeToggle || additions > 0 || deletions > 0 ? (
+      {!hideHeader && (filePath || showModeToggle || additions > 0 || deletions > 0) ? (
         <div className="flex items-center justify-between gap-2 border-b border-border bg-muted/50 px-3 py-2 text-[12.5px]">
           <span className="truncate font-mono font-medium text-foreground">
             {filePath ?? '变更差异'}
@@ -345,7 +391,11 @@ export function DiffViewer({
         className="overflow-auto py-1.5 font-mono text-[12px] leading-[1.65]"
         style={maxHeight !== undefined ? { maxHeight } : undefined}
       >
-        {visibleLines.length === 0 ? (
+        {canRender ? (
+          <PierreBoundary key={patch + Boolean(conflictContent)} fallback={<pre className="px-3">{conflictContent ?? diff}</pre>}>
+            <React.Suspense fallback={<pre className="px-3">{conflictContent ?? diff}</pre>}>{highlighted}</React.Suspense>
+          </PierreBoundary>
+        ) : visibleLines.length === 0 ? (
           <div className="px-3 py-4 text-center font-sans text-[12.5px] text-muted-foreground">
             暂无可展示的代码差异
           </div>

@@ -1,0 +1,372 @@
+import * as React from 'react';
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronsRight, MessageSquarePlus } from 'lucide-react';
+import type { DiffLineAnnotation, SelectedLineRange } from '@pierre/diffs';
+import { DiffViewer } from '@/components/common/DiffViewer';
+import { DiffFlipCounter } from '@/features/chat-timeline/DiffFlipCounter';
+import { fileDiffKey, useWorkspaceStore, type PendingReviewComment } from '@/stores/workspace.store';
+import { cn } from '@/lib/utils';
+import { useWorkspaceFile } from '../files/filePreview';
+import { getFileBasename, type EnrichedGitFile } from '../rightPaneUtils';
+import { gitFileId, gitStatusLetter, isGitConflict } from './gitChanges';
+
+interface ReviewSelection {
+  file: EnrichedGitFile;
+  range: SelectedLineRange;
+  pointer?: { x: number; y: number };
+}
+
+interface GitDiffSheetProps {
+  root: string;
+  files: readonly EnrichedGitFile[];
+  active: string | null;
+  comments: readonly PendingReviewComment[];
+  moveTo: { id: string; sequence: number; comment?: PendingReviewComment } | null;
+  onActive: (id: string) => void;
+  onNavigate: (file: EnrichedGitFile) => void;
+  onComment: (comment: PendingReviewComment) => void;
+  onClose: () => void;
+  onStage: (file: EnrichedGitFile) => void;
+  writable: boolean;
+  pendingReview: React.ReactNode;
+}
+
+const iconButton = 'rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40';
+
+function matchingLine(section: HTMLElement | undefined, line: number, side?: SelectedLineRange['side']) {
+  const shadow = section?.querySelector('diffs-container')?.shadowRoot;
+  if (!shadow) return null;
+  const query = `[data-line="${line}"]`;
+  if (side === 'deletions') {
+    return shadow.querySelector<HTMLElement>(`[data-deletions] ${query}, ${query}[data-line-type="change-deletion"], [data-alt-line="${line}"]`);
+  }
+  return shadow.querySelector<HTMLElement>(`[data-additions] ${query}, ${query}:not([data-line-type="change-deletion"])`);
+}
+
+export function GitDiffSheet(props: GitDiffSheetProps) {
+  const { root, files, active, comments, moveTo, onActive, onNavigate, onComment, onClose, onStage, writable, pendingReview } = props;
+  const sheet = React.useRef<HTMLDivElement>(null);
+  const scroll = React.useRef<HTMLDivElement>(null);
+  const sections = React.useRef(new Map<string, HTMLElement>());
+  const ignoreScrollUntil = React.useRef(0);
+  const [collapsed, setCollapsed] = React.useState<Set<string>>(() => new Set());
+  const [wide, setWide] = React.useState(false);
+  const [selection, setSelection] = React.useState<ReviewSelection | null>(null);
+  const requestedMode = useWorkspaceStore((state) => state.diffViewMode);
+  const mode = requestedMode === 'auto' ? wide ? 'split' : 'unified' : requestedMode;
+  const index = files.findIndex((file) => gitFileId(file) === active);
+  const activeFile = files[index] ?? files[0];
+  const allFolded = files.length > 0 && files.every((file) => collapsed.has(gitFileId(file)));
+
+  React.useEffect(() => {
+    if (!sheet.current || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(([entry]) => setWide(entry.contentRect.width >= 760));
+    observer.observe(sheet.current);
+    return () => observer.disconnect();
+  }, []);
+
+  React.useEffect(() => {
+    if (!moveTo) return;
+    setCollapsed((prev) => {
+      if (!prev.has(moveTo.id)) return prev;
+      const next = new Set(prev);
+      next.delete(moveTo.id);
+      return next;
+    });
+    const section = sections.current.get(moveTo.id);
+    if (!section) return;
+    const reduced = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    ignoreScrollUntil.current = performance.now() + 900;
+    section.scrollIntoView?.({ block: 'start', behavior: reduced ? 'instant' : 'smooth' });
+    const comment = moveTo.comment;
+    if (!comment) return;
+    let frame = 0;
+    const until = performance.now() + 4_000;
+    const locate = () => {
+      const target = matchingLine(section, comment.endLine, comment.side);
+      if (!target) {
+        if (performance.now() < until) frame = requestAnimationFrame(locate);
+        return;
+      }
+      ignoreScrollUntil.current = performance.now() + 900;
+      target.scrollIntoView?.({ block: 'center', behavior: reduced ? 'instant' : 'smooth' });
+      if (!reduced) target.animate?.([
+        { boxShadow: 'inset 0 0 0 2px var(--review)' }, { boxShadow: 'inset 0 0 0 0 transparent' },
+      ], { duration: 1050, iterations: 2 });
+    };
+    frame = requestAnimationFrame(locate);
+    return () => cancelAnimationFrame(frame);
+  }, [moveTo]);
+
+  const syncActive = () => {
+    if (performance.now() < ignoreScrollUntil.current) return;
+    const viewport = scroll.current?.getBoundingClientRect();
+    if (!viewport) return;
+    let current: string | undefined;
+    for (const file of files) {
+      const id = gitFileId(file);
+      const rect = sections.current.get(id)?.getBoundingClientRect();
+      if (!rect) continue;
+      if (rect.bottom > viewport.top + 30) { current = id; break; }
+    }
+    if (current && current !== active) onActive(current);
+  };
+
+  const toggle = (id: string) => setCollapsed((prev) => {
+    const next = new Set(prev);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    return next;
+  });
+
+  return (
+    <div ref={sheet} data-slot="right-git-sheet" className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-background">
+      <div className="flex h-10 shrink-0 items-center justify-end gap-1.5 border-b border-border px-2 text-xs">
+        <button type="button" className={iconButton} disabled={index <= 0} aria-label="上一个文件"
+          onClick={() => onNavigate(files[index - 1])}><ChevronLeft className="size-3.5" /></button>
+        <span className="font-mono tabular">{files.length ? Math.max(0, index) + 1 : 0}/{files.length}</span>
+        <button type="button" className={iconButton} disabled={index >= files.length - 1} aria-label="下一个文件"
+          onClick={() => onNavigate(files[index + 1])}><ChevronRight className="size-3.5" /></button>
+        {(['unified', 'split'] as const).map((option) => (
+          <button key={option} type="button" aria-pressed={mode === option}
+            className={cn(iconButton, mode === option && 'bg-accent text-foreground')}
+            onClick={() => useWorkspaceStore.getState().setDiffViewMode(option)}>{option === 'unified' ? 'Unified' : 'Split'}</button>
+        ))}
+        <button type="button" className={iconButton}
+          onClick={() => setCollapsed(allFolded ? new Set() : new Set(files.map(gitFileId)))}>
+          {allFolded ? '全部展开' : '全部折叠'}
+        </button>
+        <button type="button" className={iconButton} disabled={!activeFile} onClick={() => {
+          if (!activeFile) return;
+          toggleIfCollapsed(activeFile);
+          const fallback = sections.current.get(gitFileId(activeFile));
+          const first = fallback?.querySelector('diffs-container')?.shadowRoot?.querySelector('[data-line]');
+          const line = Number(first?.getAttribute('data-line')) || 1;
+          setSelection({ file: activeFile, range: { start: line, end: line } });
+        }}>评论</button>
+        <button type="button" className={iconButton} title="收起详情" aria-label="收起详情"
+          onClick={onClose}><ChevronsRight className="size-4" /></button>
+      </div>
+      <div ref={scroll} onScroll={syncActive}
+        onWheel={() => { ignoreScrollUntil.current = 0; }} onTouchMove={() => { ignoreScrollUntil.current = 0; }} className={cn('min-h-0 flex-1 overflow-auto select-text', comments.length && 'pb-14')}>
+        {!files.length && <p className="p-4 text-sm text-muted-foreground">当前筛选没有可审阅的改动</p>}
+        {files.map((file) => {
+          const id = gitFileId(file);
+          return <GitDiffSection key={id} root={root} file={file} mode={mode} collapsed={collapsed.has(id)}
+            scroll={scroll} attach={(node) => { if (node) sections.current.set(id, node); else sections.current.delete(id); }}
+            toggle={() => toggle(id)} onStage={() => onStage(file)} writable={writable}
+            comments={comments.filter((item) => item.filePath === file.path && (item.staged === undefined || item.staged === file.staged))}
+            onComment={onComment} onSelect={setSelection}
+            selectedLines={selection && gitFileId(selection.file) === id ? selection.range : undefined} />;
+        })}
+      </div>
+      {pendingReview && <div className="pointer-events-none absolute inset-x-2 bottom-2 z-20 [&>*]:pointer-events-auto">{pendingReview}</div>}
+      {selection && <ReviewDraft key={`${gitFileId(selection.file)}-${selection.range.start}-${selection.range.end}`}
+        selection={selection} sheet={sheet} scroll={scroll}
+        findSection={() => sections.current.get(gitFileId(selection.file))}
+        reserve={comments.length ? 54 : 0} onClose={() => setSelection(null)} onSubmit={(comment) => {
+          const { file, range } = selection;
+          useWorkspaceStore.getState().addPendingReviewComment({
+            workspaceRoot: root, staged: file.staged, filePath: file.path, comment,
+            startLine: Math.min(range.start, range.end), endLine: Math.max(range.start, range.end),
+            side: range.side, isConflict: isGitConflict(file.status),
+          });
+          setSelection(null);
+        }} />}
+    </div>
+  );
+
+  function toggleIfCollapsed(file: EnrichedGitFile) {
+    const id = gitFileId(file);
+    if (collapsed.has(id)) toggle(id);
+  }
+}
+
+function GitDiffSection({ root, file, mode, collapsed, scroll, attach, toggle, onStage, writable,
+  comments, onComment, onSelect, selectedLines }: {
+  root: string;
+  file: EnrichedGitFile;
+  mode: 'unified' | 'split';
+  collapsed: boolean;
+  scroll: React.RefObject<HTMLDivElement | null>;
+  attach: (node: HTMLElement | null) => void;
+  toggle: () => void;
+  onStage: () => void;
+  writable: boolean;
+  comments: readonly PendingReviewComment[];
+  onComment: (comment: PendingReviewComment) => void;
+  onSelect: (value: ReviewSelection | null) => void;
+  selectedLines?: SelectedLineRange;
+}) {
+  const section = React.useRef<HTMLElement>(null);
+  const pointer = React.useRef<{ x: number; y: number } | undefined>(undefined);
+  const [visible, setVisible] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+  const conflict = isGitConflict(file.status);
+  const key = fileDiffKey(root, file.path, file.staged);
+  const diff = useWorkspaceStore((state) => state.fileDiffCache[key]);
+  const { preview } = useWorkspaceFile(root, visible && !collapsed && conflict ? file.path : null);
+  const conflictText = preview && !preview.truncated && /^<<<<<<< /m.test(preview.textContent) ? preview.textContent : undefined;
+  const filePath = file.path;
+  const staged = file.staged;
+
+  React.useEffect(() => {
+    if (visible || collapsed || !section.current) return;
+    if (typeof IntersectionObserver === 'undefined') { setVisible(true); return; }
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) { setVisible(true); observer.disconnect(); }
+    }, { root: scroll.current, rootMargin: '320px 0px' });
+    observer.observe(section.current);
+    return () => observer.disconnect();
+  }, [collapsed, visible, scroll]);
+
+  React.useEffect(() => {
+    if (!visible || collapsed || diff && diff.source !== 'session_fallback') return;
+    let current = true;
+    setError(null);
+    void useWorkspaceStore.getState().loadFileDiff(root, filePath, staged).catch((err: unknown) => {
+      if (current) setError(String(err));
+    });
+    return () => { current = false; };
+  }, [root, filePath, staged, visible, collapsed, Boolean(diff), file.diffPatch]);
+
+  const annotations: DiffLineAnnotation<unknown>[] = comments.map((item) => ({
+    lineNumber: item.endLine, side: item.side ?? 'additions', metadata: item,
+  }));
+  const annotationCSS = React.useMemo(() => {
+    const selectors = new Set<string>();
+    for (const item of comments) {
+      for (let line = item.startLine; line <= Math.min(item.endLine, item.startLine + 3000); line++) {
+        if (!Number.isInteger(line)) break;
+        const side = item.side === 'deletions';
+        const kind = side ? 'deletion' : 'addition';
+        selectors.add(`[data-${kind}s] [data-line="${line}"]`);
+        selectors.add(`[data-${kind}s] [data-column-number="${line}"]`);
+        selectors.add(`[data-line-type="change-${kind}"][data-line="${line}"]`);
+        selectors.add(`[data-line-type="change-${kind}"][data-column-number="${line}"]`);
+        if (!side) selectors.add(`[data-line-type="context"][data-line="${line}"]`);
+      }
+    }
+    return selectors.size ? `${[...selectors].join(',')} {background: color-mix(in srgb, var(--review) 13%, transparent); box-shadow: inset 3px 0 var(--review);}` : '';
+  }, [comments]);
+
+  return (
+    <section ref={(node) => { section.current = node; attach(node); }}
+      onPointerUpCapture={(event) => { pointer.current = { x: event.clientX, y: event.clientY }; }}>
+      <header className="sticky top-0 z-10 flex min-h-8 items-center gap-1.5 border-b border-border bg-background px-2 text-xs">
+        <button type="button" onClick={toggle} className="flex min-w-0 flex-1 items-center gap-1.5 text-left" aria-expanded={!collapsed}>
+          {collapsed ? <ChevronRight className="size-3.5 shrink-0" /> : <ChevronDown className="size-3.5 shrink-0" />}
+          <span className="shrink-0 font-medium">{getFileBasename(file.path)}</span>
+          <span className="truncate text-muted-foreground" title={file.path}>{file.path.slice(0, file.path.lastIndexOf('/') + 1)}</span>
+        </button>
+        <span className={cn('rounded bg-muted px-1 font-mono', conflict && 'text-amber')}>{gitStatusLetter(file.status)}</span>
+        <DiffFlipCounter added={diff?.additions ?? file.added ?? 0} removed={diff?.deletions ?? file.removed ?? 0} onOpenDiff={() => section.current?.scrollIntoView?.()} />
+        {comments.length > 0 && <button type="button" className="rounded bg-review/15 px-1.5 text-review" title="跳到文件批注"
+          onClick={() => onComment(comments[0])}>{comments.length}</button>}
+        {conflict && writable ? <button type="button" className={iconButton} onClick={onStage}>标记已解决</button>
+          : <button type="button" className={iconButton} title="评论" aria-label="评论"
+            onClick={() => { if (collapsed) toggle(); onSelect({ file, range: { start: 1, end: 1 } }); }}>
+            <MessageSquarePlus className="size-3.5" />
+          </button>}
+      </header>
+      {!collapsed && (
+        error ? <p className="p-3 text-xs text-destructive" role="alert">{error}</p>
+          : diff?.isBinary ? <p className="m-2 rounded bg-muted/50 p-3 text-xs">不支持的文件属性 · 二进制文件</p>
+          : diff || conflictText ? (
+            <>
+              <DiffViewer filePath={file.path} diff={diff?.unifiedDiff} mode={mode} hideHeader
+                conflictContent={conflictText} selectedLines={selectedLines}
+                lineAnnotations={annotations} annotationCSS={annotationCSS}
+                onLineSelectionEnd={(range) => onSelect(range && { file, range, pointer: pointer.current })}
+                onMergeConflictAction={({ resolution, conflict: region }) => {
+                  const labels = { current: '采用当前变更', incoming: '采用传入变更', both: '保留双方变更' };
+                  // 当前 RPC 只能读取冲突文件。将区间和处理意图加入可发送的审阅队列。
+                  useWorkspaceStore.getState().addPendingReviewComment({
+                    workspaceRoot: root, filePath: file.path, staged, startLine: region.startLineNumber,
+                    endLine: region.endLineNumber, isConflict: true, comment: `请解决这段合并冲突，${labels[resolution]}。`,
+                  });
+                }}
+                renderAnnotation={({ metadata }) => {
+                  const item = metadata as PendingReviewComment;
+                  return (
+                    <div className="flex items-start gap-2 border-l-2 border-review bg-review/15 px-3 py-1 text-xs text-review">
+                      <button type="button" className="whitespace-nowrap font-mono" onClick={() => onComment(item)}>L{item.startLine}–L{item.endLine}</button>
+                      <span className="min-w-0 flex-1 break-words whitespace-pre-wrap">{item.comment}</span>
+                      <button type="button" aria-label="删除批注" className="px-1 hover:text-destructive"
+                        onClick={() => useWorkspaceStore.getState().removePendingReviewComment(item.id)}>×</button>
+                    </div>
+                  );
+                }} />
+              {diff?.source === 'session_fallback' && <p className="px-3 pb-2 text-xs text-muted-foreground">会话补丁 · 升级 Daemon 可读取工作区完整差异</p>}
+              {diff?.truncated && <p className="px-3 pb-2 text-xs text-muted-foreground">差异已截断</p>}
+            </>
+          ) : <p className="min-h-16 p-3 text-xs text-muted-foreground">{visible ? '正在读取差异…' : ''}</p>
+      )}
+    </section>
+  );
+}
+
+function ReviewDraft({ selection, sheet, scroll, findSection, reserve, onClose, onSubmit }: {
+  selection: ReviewSelection;
+  sheet: React.RefObject<HTMLDivElement | null>;
+  scroll: React.RefObject<HTMLDivElement | null>;
+  findSection: () => HTMLElement | undefined;
+  reserve: number;
+  onClose: () => void;
+  onSubmit: (text: string) => void;
+}) {
+  const card = React.useRef<HTMLFormElement>(null);
+  const [position, setPosition] = React.useState({ left: 8, top: 42, width: 300 });
+  const [text, setText] = React.useState('');
+  const { range, pointer, file } = selection;
+  const start = Math.min(range.start, range.end);
+  const end = Math.max(range.start, range.end);
+
+  React.useLayoutEffect(() => {
+    const update = () => {
+      const viewport = sheet.current?.getBoundingClientRect();
+      if (!viewport) return;
+      const section = findSection();
+      const row = matchingLine(section, range.end, range.endSide ?? range.side)?.getBoundingClientRect();
+      const fallback = section?.getBoundingClientRect();
+      const top = (row?.top ?? pointer?.y ?? fallback?.top ?? viewport.top + 40) - viewport.top;
+      const bottom = (row?.bottom ?? pointer?.y ?? fallback?.top ?? viewport.top + 40) - viewport.top;
+      const width = Math.min(344, viewport.width - 16);
+      const height = card.current?.offsetHeight ?? 140;
+      const limit = viewport.height - reserve - 8;
+      setPosition({
+        width,
+        top: Math.max(40, Math.min(limit - height, bottom + 8 + height > limit ? top - height - 8 : bottom + 8)),
+        left: Math.max(8, Math.min(viewport.width - width - 8, (pointer?.x ?? row?.left ?? viewport.left + 8) - viewport.left)),
+      });
+    };
+    const scroller = scroll.current;
+    update();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update);
+    if (sheet.current) observer?.observe(sheet.current);
+    if (card.current) observer?.observe(card.current);
+    scroller?.addEventListener('scroll', update);
+    window.addEventListener('resize', update);
+    return () => {
+      observer?.disconnect();
+      scroller?.removeEventListener('scroll', update);
+      window.removeEventListener('resize', update);
+    };
+  }, [sheet, scroll, findSection, range, pointer, reserve]);
+
+  return (
+    <form ref={card} data-slot="git-review-draft" style={position} className="absolute z-30 rounded-xl border border-review/40 bg-card p-2.5 text-xs shadow-md"
+      onSubmit={(event) => { event.preventDefault(); if (text.trim()) onSubmit(text.trim()); }}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') { event.stopPropagation(); onClose(); }
+        if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) { event.preventDefault(); if (text.trim()) onSubmit(text.trim()); }
+      }}>
+      <div className="mb-1 flex items-center justify-between gap-2 text-review">
+        <label className="truncate" htmlFor="git-review-comment">{getFileBasename(file.path)} · L{start}–L{end}</label>
+        <button className={iconButton} type="button" aria-label="关闭评论" onClick={onClose}>×</button>
+      </div>
+      <textarea id="git-review-comment" autoFocus value={text} rows={3} onChange={(event) => setText(event.target.value)}
+        placeholder="写下审阅意见…" className="w-full resize-none rounded border border-border bg-background p-2 outline-none focus:border-review" />
+      <button type="submit" disabled={!text.trim()} className="mt-1 rounded bg-review/15 px-2 py-1 text-review disabled:opacity-40">加入 Pending Review</button>
+    </form>
+  );
+}
