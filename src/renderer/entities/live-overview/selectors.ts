@@ -373,7 +373,15 @@ export function selectLiveOverviewSnapshot(input: LiveOverviewInput): LiveOvervi
       instructionFiles: session?.instructionMeta?.path ? [session.instructionMeta.path] : [],
       contextPercent: input.contextPercent !== undefined && Number.isFinite(input.contextPercent)
         ? Math.round(Math.min(100, Math.max(0, input.contextPercent))) : null,
-      tokensLabel: usage ? `${usage.inputTokens.toLocaleString('zh-CN')} 入 / ${usage.outputTokens.toLocaleString('zh-CN')} 出` : '',
+      tokensLabel: usage
+        ? [
+            `${usage.inputTokens.toLocaleString('zh-CN')} 入`,
+            `${usage.outputTokens.toLocaleString('zh-CN')} 出`,
+            ...(usage.thoughtTokens && usage.thoughtTokens > 0
+              ? [`${usage.thoughtTokens.toLocaleString('zh-CN')} 思`]
+              : []),
+          ].join(' / ')
+        : '',
       costLabel: usage ? `$${usage.costUsd.toFixed(4)}` : '',
       pendingApprovalCount: view.pendingApprovals.length,
     },

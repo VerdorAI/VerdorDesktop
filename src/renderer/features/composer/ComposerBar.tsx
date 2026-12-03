@@ -1,12 +1,14 @@
 import * as React from 'react';
 import type {
+  GetConfigSummaryResponse__Output,
   HarnessInfo__Output,
   HarnessKind,
   MentionCandidate__Output,
+  SessionConfigOption__Output as ProtoSessionConfigOption__Output,
 } from '@shared/types/index';
-import { PromptInput, PromptInputTextarea } from '@/components/ui/prompt-input';
 import { evaluateHarnessCapabilities } from '@/entities/harness/capabilities';
 import { cn } from '@/lib/utils';
+import { getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import {
   resolveActiveMountForSession,
@@ -15,28 +17,76 @@ import {
   useProjectStore,
 } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
+import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
-import { ComposerAttachments } from './ComposerAttachments';
+import {
+  ComposerAttachments,
+  formatAttachmentBytes,
+  type ExternalAttachmentItem,
+} from './ComposerAttachments';
 import { ComposerToolbar } from './ComposerToolbar';
-import { detectTrigger, type RunningSubmitMode } from './composerTriggers';
+import {
+  markupToPlainPrompt,
+  queryPluginMentionItems,
+  resolveInlineChipPresentation,
+  type PluginMentionItem,
+  type RunningSubmitMode,
+} from './composerTriggers';
+import {
+  HashMentionPopover,
+  type HashMentionPopoverHandle,
+} from './HashMentionPopover';
+import {
+  InlineRichEditor,
+  type InlineCaretTrigger,
+  type InlineRichEditorHandle,
+} from './InlineRichEditor';
 import { MentionPopover, type MentionPopoverHandle } from './MentionPopover';
 import {
+  applyPartialConfigOptionChange,
+  bindSessionModelToConfigOptions,
+  buildProviderCatalog,
+  extractDraftCreateOptions,
+  loadCachedProviderConfigOptions,
+  protoConfigOptionsToSessionConfigOptions,
+  saveCachedProviderConfigOptions,
+  splitCompositeModelValue,
+  type NamedProviderEntry,
+  type PartialSessionConfigPatch,
+  type SessionConfigOption,
+} from './providerCatalog';
+import {
+  SessionContextStrip,
+  type ContextWindowUsageInfo,
+} from './SessionContextStrip';
+import {
+  buildMergedSlashCommands,
   SlashCommandPopover,
   type SlashCommandEntry,
   type SlashCommandPopoverHandle,
 } from './SlashCommandPopover';
-import { useComposerSubmit } from './useComposerSubmit';
+import {
+  useComposerSubmit,
+  type ComposerSubmitOutcome,
+  type LocalQueueEnqueuePayload,
+} from './useComposerSubmit';
+import './composer-editor.css';
 
 // ==============================
 // 导出属性契约与主输入栏组件
 // ==============================
 
-export type { RunningSubmitMode };
+export type { ComposerSubmitOutcome, LocalQueueEnqueuePayload, RunningSubmitMode };
 
 /**
- * {@link ComposerBar} 组件的输入属性。
+ * {@link ComposerBar} 组件的输入属性（兼容既有会话页与欢迎页，并为 Wave 2 预留受控回填与队列口）。
  */
 export interface ComposerBarProps {
+  /**
+   * 显式指定视觉与交互阶段：`'welcome'`（欢迎态）或 `'chat'`（对话态）。
+   * 未传入时按 `effectiveSessionId` 自动推导。
+   */
+  mode?: 'welcome' | 'chat';
   /**
    * 显式指定目标会话 ID（受控覆盖）。
    * 未传入（`undefined`）时默认读取 `useSessionStore` 的 `activeSessionId`；传入 `null` 表示处于草稿/欢迎页状态。
@@ -44,65 +94,126 @@ export interface ComposerBarProps {
   sessionId?: string | null;
   /**
    * 显式覆盖 `@mention` 文件补全使用的工作区根目录路径。
-   * 未传入时按「当前会话 `effectiveCwd` → `workspaceRoot` → `useWorkspaceStore.workspaceRoot` → `draftWorkspaceRoot`」顺序回退。
    */
   workspaceRoot?: string;
   /**
-   * 草稿模式下受控预选的 Harness 引擎类型；未传入时由组件内部默认选用 `'HARNESS_KIND_BAMBOO'`。
+   * 受控草稿 `draftMarkup`（含行内 `{{ref:...}}` 标记）；省略时由组件内部托管。
+   */
+  draftMarkup?: string;
+  /**
+   * 受控外部同步版本号（递增时触发 `InlineRichEditor` 安全重建 DOM，如 Wave 2 队列回填或清空）。
+   */
+  syncVersion?: number;
+  /** 草稿 `draftMarkup` 变化时回调。 */
+  onDraftMarkupChange?: (nextMarkup: string) => void;
+  /**
+   * 草稿模式下受控预选的 Harness 引擎类型；未传入时自动选用首个就绪具名 Provider。
    */
   selectedHarnessKind?: HarnessKind;
-  /** 用户在草稿模式下从底部面板切换 Harness 引擎时触发的回调。 */
+  /** 用户在草稿模式下切换 Harness 引擎时触发的回调。 */
   onHarnessChange?: (kind: HarnessKind) => void;
-  /**
-   * 自定义草稿提交处理器（例如欢迎空态页拦截首条消息以创建新会话并立即下发指令）。
-   * 传入本回调时将解除未连接状态对输入栏的强制禁用。
-   */
+  /** 可选受控具名 Provider ID。 */
+  selectedProviderId?: string;
+  /** 用户切换具名 Provider 时的细粒度回调。 */
+  onProviderChange?: (provider: NamedProviderEntry) => void;
+  /** 可选外部注入或会话握手水合后的动态配置项列表（覆盖默认预探项）。 */
+  hydratedConfigOptions?: readonly SessionConfigOption[];
+  /** 可选单项配置局部变更回调（遵循 `incidents/0008`）；未提供时在本地会话态平滑生效。 */
+  onConfigOptionChange?: (patch: PartialSessionConfigPatch) => Promise<void> | void;
+  /** 对话态点击「携当前工作区与摘要，换用其他 Provider 新建对话 →」时触发。 */
+  onForkToWelcome?: () => void;
+  /** 自定义草稿提交处理器（例如欢迎空态页拦截首条消息创建会话并导航）。 */
   onSubmitDraft?: (payload: {
-    /** 已合并顶部附着引用的最终提示词文本。 */
+    /** 已合并顶部附着引用的最终纯文本提示词。 */
     prompt: string;
-    /** 从提示词正文与附着引用中提取去重后的文件路径列表。 */
+    /** 保留行内芯片混排顺序的原始 `draftMarkup`。 */
+    markup?: string;
+    /** 从提示词正文、行内芯片与附着引用中提取去重后的文件路径列表。 */
     mentions: string[];
     /** 提交时当前生效的 Harness 引擎类型。 */
     harnessKind: HarnessKind;
-  }) => Promise<void> | void;
-  /** 自定义空输入提示占位文本；未提供时依据运行状态与 `Steer`/`FollowUp` 支持情况动态生成。 */
+    /** 选定的模型提供方 ID（可选）。 */
+    modelProvider?: string;
+    /** 选定的模型 ID（可选）。 */
+    modelId?: string;
+    /** 创建会话时附带的 Harness 扩展配置（如 `effort` / `mode` 等）。 */
+    harnessOptions?: Record<string, string>;
+  }) => Promise<ComposerSubmitOutcome | void> | ComposerSubmitOutcome | void;
+  /** 无服务端队列的 ACP Provider 在流式运行中提交时触发（供 Wave 2 `LocalQueueBar` 接入）。 */
+  onLocalQueueEnqueue?: (payload: LocalQueueEnqueuePayload) => void;
+  /** 遇到 `AUTH_REQUIRED` 时的可选回调（用于 Wave 2 拉起 `AuthGuideCard`，草稿 100% 保留）。 */
+  onAuthRequired?: (error: unknown) => void;
+  /** 外部提交加载态（例如欢迎页建会中）。 */
+  submitting?: boolean;
+  /** 停靠于独立浮起输入卡片正上方的扩展槽位（供 Wave 2 挂载审批/问询/授权/本机队列浮卡）。 */
+  topDockSlot?: React.ReactNode;
+  /** 可选自定义 `#` 插件实体候选项。 */
+  extraPluginMentionItems?: readonly PluginMentionItem[];
+  /** 可选上下文窗口用量覆盖。 */
+  contextUsage?: ContextWindowUsageInfo | null;
+  /** 是否显示独立卡片正下方的轻盈会话上下文底座带，默认 `true`。 */
+  showContextStrip?: boolean;
+  /** 旧版守护进程降级态下点击工作区选择器的回调。 */
+  onChooseLegacyWorkspace?: () => void;
+  /** 旧版守护进程降级态下当前已选工作区路径。 */
+  legacyWorkspaceRoot?: string;
+  /** 点击主机菜单「连接或切换远端节点…」回调。 */
+  onOpenConnectNodes?: () => void;
+  /** 点击项目菜单「管理项目库…」回调。 */
+  onOpenProjectSettings?: () => void;
+  /** 点击 Provider 未就绪项「设置」入口回调。 */
+  onOpenSettings?: () => void;
+  /** 自定义空输入提示占位文本。 */
   placeholder?: string;
-  /**
-   * 是否在挂载时自动聚焦内部 `<textarea>` 输入框。
-   *
-   * @defaultValue false
-   */
+  /** 挂载时是否自动聚焦编辑器，默认 `false`。 */
   autoFocus?: boolean;
   /** 附加到最外层浮动输入容器的自定义样式类名。 */
   className?: string;
 }
 
+const IMAGE_MIME_OR_EXT = /^image\/|\.(?:png|jpe?g|gif|webp|svg|bmp|ico|avif)$/i;
+
 /**
- * `[Renderer]` 幽篁桌面端底置浮动 PromptInput 输入栏组件。
+ * `[Renderer]` 幽篁桌面端高保真输入舱组件（`design/0019` Wave 1C）。
  *
  * @remarks
- * 集成工作区文件 `@mention` 补全（{@link MentionPopover}）、受 Harness 能力矩阵门控的
- * `/slash` 命令面板（{@link SlashCommandPopover}）、顶部引用芯片栏（{@link ComposerAttachments}）、
- * 以及运行态 `Steer` / `FollowUp` 提交切换与中断控制（由 {@link useComposerSubmit} 编排）。
- *
- * ## 交互与键盘焦点契约
- *
- * - 内部通过 {@link PromptInput} 的受控 `value` / `onValueChange` 驱动文本更新，并结合光标位置
- *   实时判定 `@` / `/` 触发上下文；
- * - 按键优先交由打开状态的 {@link MentionPopover} 或 {@link SlashCommandPopover} 命令式 Ref
- *   （`handleKeyDown`）消费 `ArrowUp` / `ArrowDown` / `Enter` / `Tab` / `Escape`，避免文本域
- *   丢失焦点或误提交；当文本为空且轮次运行中按下 `Escape` 时直接触发中断请求；
- * - 所有异步提交失败时会自动回滚已清空的草稿正文并通过全局 Toast 提示错误原因。
- *
- * @param props - 组件属性，参见 {@link ComposerBarProps}
- * @returns 输入栏根容器节点
+ * - **独立浮起零 `hr` 输入卡片**：单一纯净圆角纸片（`var(--shadow-float-composer)`），内部严禁任何
+ *   `<hr>` 或横向 `border-t`/`border-b` 分割线；
+ * - **光标处行内混排富文本**：内部由 {@link InlineRichEditor} 驱动，支持 `@`（Daemon 内置文件/图片/历史对话）、
+ *   `#`（插件开放扩展）、`/`（内建指令与 Skill 兼容）三路触发与无内部 `×` 的原子芯片键盘跟随删除；
+ * - **认知顺序工具栏**：左侧单一 `+` 聚合菜单，右侧严格遵循 **`Provider` 在前 → `模型/Effort/速度` 在后 → 发送**；
+ * - **卡片下方会话上下文底座带**：由 {@link SessionContextStrip} 呈现执行主机、已挂载项目、技能开关
+ *   （复用既有 `SessionSkillsPopover`）及对话态上下文窗口大小与一键 `/compact`。
  */
+const EMPTY_PROTO_CONFIG_OPTIONS: readonly ProtoSessionConfigOption__Output[] = [];
+
 export function ComposerBar({
+  mode: propMode,
   sessionId: propSessionId,
   workspaceRoot: propWorkspaceRoot,
+  draftMarkup: controlledDraftMarkup,
+  syncVersion: controlledSyncVersion,
+  onDraftMarkupChange,
   selectedHarnessKind: propSelectedHarnessKind,
   onHarnessChange,
+  selectedProviderId: propSelectedProviderId,
+  onProviderChange,
+  hydratedConfigOptions,
+  onConfigOptionChange,
+  onForkToWelcome,
   onSubmitDraft,
+  onLocalQueueEnqueue,
+  onAuthRequired,
+  submitting: externalSubmitting = false,
+  topDockSlot,
+  extraPluginMentionItems,
+  contextUsage,
+  showContextStrip = true,
+  onChooseLegacyWorkspace,
+  legacyWorkspaceRoot,
+  onOpenConnectNodes,
+  onOpenProjectSettings,
+  onOpenSettings,
   placeholder,
   autoFocus = false,
   className,
@@ -111,22 +222,34 @@ export function ComposerBar({
   const draftWorkspaceRoot = useSessionStore((s) => s.draftWorkspaceRoot);
   const sessionSummary = useSessionStore((s) => s.view.session);
   const sessionCaps = useSessionStore((s) => s.view.capabilities);
+  const viewConfigOptions = useSessionStore(
+    (s) => s.view?.configOptions ?? EMPTY_PROTO_CONFIG_OPTIONS,
+  );
   const turnStatus = useSessionStore((s) => s.view.turnStatus);
   const activeTurnStatus = useSessionStore((s) => s.activeTurn?.status ?? null);
+  const sendCommand = useSessionStore((s) => s.sendCommand);
 
   const harnesses = useConnectionStore((s) => s.connection.harnesses);
   const connectionStatus = useConnectionStore((s) => s.connection.status);
+  const activeNodeId = useConnectionStore((s) => s.activeNodeId);
 
   const storeWorkspaceRoot = useWorkspaceStore((s) => s.workspaceRoot);
   const slashCommands = useWorkspaceStore((s) => s.slashCommands);
+  const workspaceSkills = useWorkspaceStore((s) => s.skills);
   const loadSlashCommands = useWorkspaceStore((s) => s.loadSlashCommands);
+  const completeMention = useWorkspaceStore((s) => s.completeMention);
   const composerQuotes = useWorkspaceStore((s) => s.composerQuotes);
   const removeComposerQuote = useWorkspaceStore((s) => s.removeComposerQuote);
+  const openRightSideForFile = useWorkspaceStore((s) => s.openRightSideForFile);
 
   const projectsById = useProjectStore((s) => s.projectsById);
   const activeMountIdBySession = useProjectStore((s) => s.activeMountIdBySession);
+  const pushToast = useUiStore((s) => s.pushToast);
 
   const effectiveSessionId = propSessionId !== undefined ? propSessionId : storeActiveSessionId;
+  const resolvedMode: 'welcome' | 'chat' =
+    propMode ?? (effectiveSessionId ? 'chat' : 'welcome');
+
   const sessionMounts = React.useMemo(
     () => resolveSessionMounts(sessionSummary, projectsById),
     [projectsById, sessionSummary],
@@ -146,72 +269,531 @@ export function ComposerBar({
     Boolean(effectiveSessionId) &&
     (turnStatus === 'TURN_STATUS_RUNNING' || activeTurnStatus === 'running');
 
-  const [value, setValue] = React.useState('');
-  const [caretPos, setCaretPos] = React.useState(0);
-  const [triggerDismissed, setTriggerDismissed] = React.useState(false);
-  const [manualPopover, setManualPopover] = React.useState<'mention' | 'slash' | null>(null);
-  const [localHarnessKind, setLocalHarnessKind] = React.useState<HarnessKind>(
-    propSelectedHarnessKind ?? 'HARNESS_KIND_BAMBOO',
+  // 受控 / 非受控兼容草稿状态（H06：合并外部与内部 syncVersion，失败回填必触发 DOM 重建且带会话守卫）
+  const [internalDraftMarkup, setInternalDraftMarkup] = React.useState('');
+  const [internalSyncVersion, setInternalSyncVersion] = React.useState(0);
+  const draftMarkup =
+    controlledDraftMarkup !== undefined ? controlledDraftMarkup : internalDraftMarkup;
+  const syncVersion = (controlledSyncVersion ?? 0) + internalSyncVersion;
+  const activeSessionIdRef = React.useRef<string | null>(effectiveSessionId ?? null);
+  activeSessionIdRef.current = effectiveSessionId ?? null;
+
+  const setDraftMarkupOnly = React.useCallback(
+    (next: string) => {
+      if (controlledDraftMarkup === undefined) {
+        setInternalDraftMarkup(next);
+      }
+      onDraftMarkupChange?.(next);
+    },
+    [controlledDraftMarkup, onDraftMarkupChange],
   );
 
-  const textareaRef = React.useRef<HTMLTextAreaElement | null>(null);
+  const setDraftWithSync = React.useCallback(
+    (next: string, expectedSessionId?: string | null) => {
+      // H06：切会话后若旧会话 RPC 失败回滚，必须丢弃旧回填，绝不覆写当前新会话草稿。
+      if (expectedSessionId !== undefined && activeSessionIdRef.current !== expectedSessionId) {
+        return;
+      }
+      if (controlledDraftMarkup === undefined) {
+        setInternalDraftMarkup(next);
+      } else {
+        onDraftMarkupChange?.(next);
+      }
+      // H06：无论外部是否受控 syncVersion，均递增内部版本确保 InlineRichEditor 重建可见 DOM。
+      setInternalSyncVersion((v) => v + 1);
+      if (editorRef.current && next === '') {
+        editorRef.current.clear();
+      }
+    },
+    [controlledDraftMarkup, onDraftMarkupChange],
+  );
+
+  // 触发器、外部附件与本地配置状态
+  const [caretTrigger, setCaretTrigger] = React.useState<InlineCaretTrigger | null>(null);
+  const [manualPopover, setManualPopover] = React.useState<'mention' | 'hash' | 'slash' | null>(
+    null,
+  );
+  const [externalFiles, setExternalFiles] = React.useState<ExternalAttachmentItem[]>([]);
+  const [draftSkillNames, setDraftSkillNames] = React.useState<string[]>([]);
+  const [configSummary, setConfigSummary] =
+    React.useState<GetConfigSummaryResponse__Output | null>(null);
+  const [configOverridesByProvider, setConfigOverridesByProvider] = React.useState<
+    Record<string, readonly SessionConfigOption[]>
+  >(() => loadCachedProviderConfigOptions());
+  const [optimisticChatConfig, setOptimisticChatConfig] = React.useState<{
+    readonly sessionId: string;
+    readonly options: readonly SessionConfigOption[];
+  } | null>(null);
+  // H04：记录用户在当前活跃会话中显式切换过的模型覆盖；切换会话时清空，绝不用节点默认覆盖已有会话。
+  const [explicitModelBySession, setExplicitModelBySession] = React.useState<{
+    readonly sessionId: string;
+    readonly modelProvider?: string;
+    readonly modelId?: string;
+  } | null>(null);
+  const [localProviderId, setLocalProviderId] = React.useState<string>(
+    propSelectedProviderId ?? '',
+  );
+  const [quickMentions, setQuickMentions] = React.useState<readonly MentionCandidate__Output[]>([]);
+  const [quickPlugins, setQuickPlugins] = React.useState<readonly PluginMentionItem[]>([]);
+
+  const editorRef = React.useRef<InlineRichEditorHandle | null>(null);
+  const fileInputRef = React.useRef<HTMLInputElement | null>(null);
   const mentionPopoverRef = React.useRef<MentionPopoverHandle | null>(null);
+  const hashPopoverRef = React.useRef<HashMentionPopoverHandle | null>(null);
   const slashPopoverRef = React.useRef<SlashCommandPopoverHandle | null>(null);
+  const externalFilesRef = React.useRef<ExternalAttachmentItem[]>(externalFiles);
+  externalFilesRef.current = externalFiles;
+  const chipLabelCacheRef = React.useRef<
+    Map<string, Pick<PluginMentionItem, 'tone' | 'leadingIcon' | 'badgeText'>>
+  >(new Map());
 
+  // 组件卸载时释放为图片缩略图创建的 ObjectURL，避免内存泄漏。
   React.useEffect(() => {
-    if (propSelectedHarnessKind) {
-      setLocalHarnessKind(propSelectedHarnessKind);
-    }
-  }, [propSelectedHarnessKind]);
+    return () => {
+      for (const item of externalFilesRef.current) {
+        if (item.previewUrl?.startsWith('blob:')) {
+          URL.revokeObjectURL(item.previewUrl);
+        }
+      }
+    };
+  }, []);
 
-  // 活跃会话切换时拉取当前会话/节点可用的斜杠命令清单。
+  // 拉取脱敏模型目录摘要，驱动 Bamboo 三段式模型选择面板（带请求代次防脏回包）。
+  const configLoadGenRef = React.useRef(0);
+  React.useEffect(() => {
+    if (connectionStatus !== 'connected') return;
+    const gen = ++configLoadGenRef.current;
+    let active = true;
+    void getVerdorClient()
+      .getConfigSummary()
+      .then((res) => {
+        if (!active || configLoadGenRef.current !== gen) return;
+        setConfigSummary(res);
+      })
+      .catch(() => {
+        // 旧版或离线测试环境下静默回退，绝不阻塞输入。
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeNodeId, connectionStatus]);
+
+  // 活跃会话切换时拉取斜杠命令并重置编辑器与局部触发态。
   React.useEffect(() => {
     if (!effectiveSessionId) return;
     void loadSlashCommands(effectiveSessionId);
   }, [effectiveSessionId, loadSlashCommands]);
 
+  // 为 `+` 聚合菜单预热少量 `@` 与 `#` 快速候选。
+  React.useEffect(() => {
+    let active = true;
+    void queryPluginMentionItems('', {
+      workspaceRoot: effectiveWorkspaceRoot,
+      sessionId: effectiveSessionId,
+      extraItems: extraPluginMentionItems,
+    })
+      .then((items) => {
+        if (active) setQuickPlugins(items);
+      })
+      .catch(() => {});
+    if (effectiveWorkspaceRoot && connectionStatus === 'connected') {
+      void completeMention(effectiveWorkspaceRoot, '', 8)
+        .then((list) => {
+          if (active) setQuickMentions(list);
+        })
+        .catch(() => {});
+    } else {
+      setQuickMentions([]);
+    }
+    return () => {
+      active = false;
+    };
+  }, [
+    completeMention,
+    connectionStatus,
+    effectiveSessionId,
+    effectiveWorkspaceRoot,
+    extraPluginMentionItems,
+  ]);
+
+  // 构建彻底过滤裸 ACP 后的具名 Provider 目录。
+  const providerCatalog = React.useMemo(
+    () =>
+      buildProviderCatalog(harnesses, {
+        configSummary,
+        hydratedOptionsByProvider: configOverridesByProvider,
+        sessionCapabilities: sessionCaps,
+        activeHarnessKind: sessionSummary?.harnessKind as HarnessKind | undefined,
+      }),
+    [
+      configOverridesByProvider,
+      configSummary,
+      harnesses,
+      sessionCaps,
+      sessionSummary?.harnessKind,
+    ],
+  );
+
+  // 推导当前活跃具名 Provider（对话态锁定会话绑定，欢迎态支持自由切换）。
+  const activeProvider = React.useMemo<NamedProviderEntry>(() => {
+    if (resolvedMode === 'chat' && sessionSummary?.harnessKind) {
+      const byKind = providerCatalog.find((p) => p.harnessKind === sessionSummary.harnessKind);
+      if (byKind) return byKind;
+    }
+    const preferredId = propSelectedProviderId || localProviderId;
+    if (preferredId) {
+      const byId = providerCatalog.find((p) => p.providerId === preferredId);
+      if (byId) return byId;
+    }
+    if (propSelectedHarnessKind) {
+      const byPropKind = providerCatalog.find((p) => p.harnessKind === propSelectedHarnessKind);
+      if (byPropKind) return byPropKind;
+    }
+    return (
+      providerCatalog.find((p) => p.available && p.authStatus === 'ready') ??
+      providerCatalog[0]!
+    );
+  }, [
+    localProviderId,
+    propSelectedHarnessKind,
+    propSelectedProviderId,
+    providerCatalog,
+    resolvedMode,
+    sessionSummary?.harnessKind,
+  ]);
+
   const effectiveHarnessKind: HarnessKind =
-    (sessionSummary?.harnessKind as HarnessKind | undefined) ??
-    propSelectedHarnessKind ??
-    localHarnessKind;
+    (resolvedMode === 'chat'
+      ? (sessionSummary?.harnessKind as HarnessKind | undefined)
+      : undefined) ?? activeProvider.harnessKind;
 
   const activeHarnessInfo: HarnessInfo__Output | null = React.useMemo(() => {
     if (harnesses.length === 0) return null;
-    return (
-      harnesses.find((h) => h.kind === effectiveHarnessKind) ??
-      harnesses.find((h) => h.available) ??
-      harnesses[0] ??
-      null
-    );
-  }, [harnesses, effectiveHarnessKind]);
+    const exact = harnesses.find((h) => h.kind === effectiveHarnessKind);
+    if (exact) return exact;
+    // 对话态已绑定特定引擎时，严禁回退借用 Bamboo 能力位图，避免误报 Steer/FollowUp。
+    if (resolvedMode === 'chat' && sessionSummary?.harnessKind) return null;
+    return harnesses.find((h) => h.available) ?? harnesses[0] ?? null;
+  }, [harnesses, effectiveHarnessKind, resolvedMode, sessionSummary?.harnessKind]);
 
   const capabilitySummary = React.useMemo(
     () => evaluateHarnessCapabilities(activeHarnessInfo, sessionCaps),
     [activeHarnessInfo, sessionCaps],
   );
 
-  const detectedTrigger = React.useMemo(
-    () => (triggerDismissed ? null : detectTrigger(value, caretPos)),
-    [value, caretPos, triggerDismissed],
+  const rawSessionConfigOptions =
+    viewConfigOptions.length > 0
+      ? viewConfigOptions
+      : sessionSummary?.configOptions ?? EMPTY_PROTO_CONFIG_OPTIONS;
+  const sessionConfigOptions = React.useMemo<readonly SessionConfigOption[]>(
+    () => protoConfigOptionsToSessionConfigOptions(rawSessionConfigOptions),
+    [rawSessionConfigOptions],
   );
 
-  const mentionOpen =
-    detectedTrigger?.kind === 'mention' || manualPopover === 'mention';
-  const slashOpen =
-    !mentionOpen && (detectedTrigger?.kind === 'slash' || manualPopover === 'slash');
+  // 会话切换时清除旧会话的显式模型覆盖标记，防止跨会话串台（H04）。
+  React.useEffect(() => {
+    setExplicitModelBySession((prev) =>
+      prev && prev.sessionId === (effectiveSessionId ?? '') ? prev : null,
+    );
+  }, [effectiveSessionId]);
 
-  const mentionQuery = detectedTrigger?.kind === 'mention' ? detectedTrigger.query : '';
-  const slashQuery = detectedTrigger?.kind === 'slash' ? detectedTrigger.query : '';
+  // 会话水合态下同步回写缓存快照并清除已由 Daemon 确认的乐观配置覆盖。
+  React.useEffect(() => {
+    setOptimisticChatConfig(null);
+    if (resolvedMode === 'chat' && sessionConfigOptions.length > 0) {
+      saveCachedProviderConfigOptions(activeProvider.providerId, sessionConfigOptions);
+      setConfigOverridesByProvider((prev) => ({
+        ...prev,
+        [activeProvider.providerId]: sessionConfigOptions,
+      }));
+    }
+  }, [activeProvider.providerId, effectiveSessionId, resolvedMode, sessionConfigOptions]);
+
+  // 当前 Provider 生效配置选项（H04：对话态严格优先已有会话绑定的 session.modelId，绝不用节点默认或草稿缓存覆盖）。
+  const activeConfigOptions = React.useMemo<readonly SessionConfigOption[]>(() => {
+    if (hydratedConfigOptions && hydratedConfigOptions.length > 0) {
+      return hydratedConfigOptions;
+    }
+    if (resolvedMode === 'chat') {
+      if (
+        optimisticChatConfig &&
+        optimisticChatConfig.sessionId === effectiveSessionId &&
+        optimisticChatConfig.options.length > 0
+      ) {
+        return optimisticChatConfig.options;
+      }
+      if (sessionConfigOptions.length > 0) {
+        const hasModelCurrent = sessionConfigOptions.some(
+          (o) => o.category === 'model' && Boolean(o.currentValue),
+        );
+        return !hasModelCurrent && sessionSummary?.modelId
+          ? bindSessionModelToConfigOptions(
+              sessionConfigOptions,
+              sessionSummary.modelProvider,
+              sessionSummary.modelId,
+            )
+          : sessionConfigOptions;
+      }
+      // 对话态 Bamboo 等目录型引擎：初始化为 sessionSummary 绑定的模型，而非欢迎页草稿缓存或节点默认模型。
+      const baseCatalogOptions = activeProvider.configOptions;
+      if (
+        explicitModelBySession &&
+        explicitModelBySession.sessionId === effectiveSessionId &&
+        explicitModelBySession.modelId
+      ) {
+        return bindSessionModelToConfigOptions(
+          baseCatalogOptions,
+          explicitModelBySession.modelProvider,
+          explicitModelBySession.modelId,
+        );
+      }
+      if (sessionSummary?.modelId) {
+        return bindSessionModelToConfigOptions(
+          baseCatalogOptions,
+          sessionSummary.modelProvider,
+          sessionSummary.modelId,
+        );
+      }
+      return baseCatalogOptions;
+    }
+    const localOverride = configOverridesByProvider[activeProvider.providerId];
+    if (localOverride && localOverride.length > 0) {
+      return localOverride;
+    }
+    return activeProvider.configOptions;
+  }, [
+    activeProvider,
+    configOverridesByProvider,
+    effectiveSessionId,
+    explicitModelBySession,
+    hydratedConfigOptions,
+    optimisticChatConfig,
+    resolvedMode,
+    sessionConfigOptions,
+    sessionSummary?.modelId,
+    sessionSummary?.modelProvider,
+  ]);
+
+  const hasExplicitSessionModelOverride =
+    resolvedMode === 'chat' &&
+    Boolean(effectiveSessionId) &&
+    explicitModelBySession?.sessionId === effectiveSessionId &&
+    Boolean(explicitModelBySession?.modelId);
+
+  const selectedDraftMeta = React.useMemo(() => {
+    const extracted = extractDraftCreateOptions(activeConfigOptions);
+    if (resolvedMode === 'chat') {
+      return {
+        modelProvider: hasExplicitSessionModelOverride
+          ? explicitModelBySession?.modelProvider
+          : undefined,
+        modelId: hasExplicitSessionModelOverride
+          ? explicitModelBySession?.modelId
+          : undefined,
+        harnessOptions: extracted.harnessOptions,
+      };
+    }
+    return {
+      modelProvider: extracted.modelProvider,
+      modelId: extracted.modelId,
+      harnessOptions: extracted.harnessOptions,
+    };
+  }, [
+    activeConfigOptions,
+    explicitModelBySession?.modelId,
+    explicitModelBySession?.modelProvider,
+    hasExplicitSessionModelOverride,
+    resolvedMode,
+  ]);
+
+  const mergedSlashCommands = React.useMemo(
+    () =>
+      buildMergedSlashCommands(
+        slashCommands,
+        activeHarnessInfo,
+        sessionCaps,
+        workspaceSkills,
+      ),
+    [activeHarnessInfo, sessionCaps, slashCommands, workspaceSkills],
+  );
+
+  const handleChangeConfigOption = React.useCallback(
+    async (patch: PartialSessionConfigPatch) => {
+      // H04：用户在对话态显式切换模型时，记录当前会话的显式模型覆盖。
+      if (
+        resolvedMode === 'chat' &&
+        effectiveSessionId &&
+        patch.category === 'model' &&
+        typeof patch.value === 'string'
+      ) {
+        const split = splitCompositeModelValue(patch.value);
+        setExplicitModelBySession({
+          sessionId: effectiveSessionId,
+          modelProvider: patch.modelProvider ?? split.modelProvider,
+          modelId: split.modelId,
+        });
+      }
+
+      // 遵循 incidents/0008：仅局部更新用户点选的那 1 项配置键。
+      if (
+        resolvedMode === 'chat' &&
+        sessionConfigOptions.length > 0 &&
+        effectiveSessionId &&
+        !onConfigOptionChange
+      ) {
+        const base =
+          optimisticChatConfig?.sessionId === effectiveSessionId
+            ? optimisticChatConfig.options
+            : sessionConfigOptions;
+        const nextOptions = applyPartialConfigOptionChange(base, patch.optionId, patch.value);
+        setOptimisticChatConfig({ sessionId: effectiveSessionId, options: nextOptions });
+        try {
+          const ack = await sendCommand({
+            sessionId: effectiveSessionId,
+            setConfigOption: {
+              optionId: patch.optionId,
+              isBool: typeof patch.value === 'boolean',
+              value: typeof patch.value === 'string' ? patch.value : '',
+              boolValue: typeof patch.value === 'boolean' ? patch.value : false,
+            },
+          });
+          if (ack?.status === 'COMMAND_ACK_STATUS_REJECTED') {
+            throw new Error(ack.message || '切换会话配置失败');
+          }
+          saveCachedProviderConfigOptions(patch.providerId, nextOptions);
+        } catch (err) {
+          setOptimisticChatConfig(null);
+          throw err;
+        }
+        return;
+      }
+
+      if (resolvedMode === 'chat' && effectiveSessionId && !onConfigOptionChange) {
+        const base =
+          optimisticChatConfig?.sessionId === effectiveSessionId
+            ? optimisticChatConfig.options
+            : activeConfigOptions;
+        const nextOptions = applyPartialConfigOptionChange(base, patch.optionId, patch.value);
+        setOptimisticChatConfig({ sessionId: effectiveSessionId, options: nextOptions });
+        return;
+      }
+
+      setConfigOverridesByProvider((prev) => {
+        const base = prev[patch.providerId] ?? activeProvider.configOptions;
+        const nextOptions = applyPartialConfigOptionChange(base, patch.optionId, patch.value);
+        saveCachedProviderConfigOptions(patch.providerId, nextOptions);
+        return {
+          ...prev,
+          [patch.providerId]: nextOptions,
+        };
+      });
+      if (onConfigOptionChange) {
+        await onConfigOptionChange(patch);
+      }
+    },
+    [
+      activeConfigOptions,
+      activeProvider.configOptions,
+      effectiveSessionId,
+      onConfigOptionChange,
+      optimisticChatConfig,
+      resolvedMode,
+      sendCommand,
+      sessionConfigOptions,
+    ],
+  );
+
+  const mentionOpen = caretTrigger?.kind === 'mention' || manualPopover === 'mention';
+  const hashOpen = !mentionOpen && (caretTrigger?.kind === 'hash' || manualPopover === 'hash');
+  const slashOpen =
+    !mentionOpen && !hashOpen && (caretTrigger?.kind === 'slash' || manualPopover === 'slash');
+
+  // M12：将 @ / # / / 三路补全菜单的合并打开态成对登记至 useUiStore 遮挡计数，防止 WebContentsView 穿透。
+  const anyTriggerPopoverOpen = mentionOpen || hashOpen || slashOpen;
+  React.useEffect(() => {
+    if (!anyTriggerPopoverOpen) return;
+    useUiStore.getState().setPopoverOpen(true);
+    return () => {
+      useUiStore.getState().setPopoverOpen(false);
+    };
+  }, [anyTriggerPopoverOpen]);
+
+  const mentionQuery = caretTrigger?.kind === 'mention' ? caretTrigger.query : '';
+  const hashQuery = caretTrigger?.kind === 'hash' ? caretTrigger.query : '';
+  const slashQuery = caretTrigger?.kind === 'slash' ? caretTrigger.query : '';
 
   const closePopovers = React.useCallback(() => {
-    setTriggerDismissed(true);
+    setCaretTrigger(null);
     setManualPopover(null);
   }, []);
 
+  const handleAddExternalFiles = React.useCallback(
+    (files: readonly File[]) => {
+      if (files.length === 0) return;
+      const supportsImage = activeProvider.capabilities.supportsMultimodalImage;
+      const nextItems: ExternalAttachmentItem[] = [];
+      let blockedImageCount = 0;
+
+      for (const file of files) {
+        const isImage = IMAGE_MIME_OR_EXT.test(file.type || file.name);
+        if (isImage && !supportsImage) {
+          blockedImageCount += 1;
+        }
+        const previewUrl =
+          isImage && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function'
+            ? URL.createObjectURL(file)
+            : undefined;
+        const ext = file.name.includes('.')
+          ? file.name.slice(file.name.lastIndexOf('.') + 1).toUpperCase()
+          : undefined;
+        nextItems.push({
+          id: `ext-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          kind: isImage ? 'image' : 'file',
+          name: file.name,
+          sizeLabel: formatAttachmentBytes(file.size),
+          metaLabel: isImage ? ext || 'IMG' : ext || 'FILE',
+          previewUrl,
+          file,
+        });
+      }
+
+      setExternalFiles((prev) => [...prev, ...nextItems]);
+      if (blockedImageCount > 0) {
+        pushToast(
+          `${activeProvider.displayName} 声明暂不支持多模态图片，已标注于上方托盘`,
+          'warning',
+        );
+      }
+    },
+    [activeProvider.capabilities.supportsMultimodalImage, activeProvider.displayName, pushToast],
+  );
+
+  const handleRemoveExternalFile = React.useCallback((attachmentId: string) => {
+    setExternalFiles((prev) => {
+      const target = prev.find((item) => item.id === attachmentId);
+      if (target?.previewUrl?.startsWith('blob:')) {
+        URL.revokeObjectURL(target.previewUrl);
+      }
+      return prev.filter((item) => item.id !== attachmentId);
+    });
+  }, []);
+
+  const handleClearDraft = React.useCallback(() => {
+    setDraftWithSync('');
+    setExternalFiles((prev) => {
+      for (const item of prev) {
+        if (item.previewUrl?.startsWith('blob:')) {
+          URL.revokeObjectURL(item.previewUrl);
+        }
+      }
+      return [];
+    });
+    closePopovers();
+  }, [closePopovers, setDraftWithSync]);
+
   const {
     runningMode,
-    steerSupported,
-    followUpSupported,
+    setRunningMode,
     canSendRunning,
     interrupting,
     sendingCommand,
@@ -219,26 +801,23 @@ export function ComposerBar({
     handleInterrupt,
     handleSubmit,
   } = useComposerSubmit({
-    value,
-    setValue,
+    draftMarkup,
+    setDraftWithSync,
     effectiveSessionId,
     effectiveWorkspaceRoot,
     effectiveHarnessKind,
+    selectedModelProvider: selectedDraftMeta.modelProvider,
+    selectedModelId: selectedDraftMeta.modelId,
+    includeModelOverrideInTurn: hasExplicitSessionModelOverride,
+    selectedHarnessOptions: selectedDraftMeta.harnessOptions,
     isTurnRunning,
     capabilitySummary,
     closePopovers,
+    onClearDraft: handleClearDraft,
     onSubmitDraft,
+    onLocalQueueEnqueue,
+    onAuthRequired,
   });
-
-  const focusAndPlaceCaret = React.useCallback((nextPos: number) => {
-    window.requestAnimationFrame(() => {
-      const el = textareaRef.current;
-      if (!el) return;
-      el.focus();
-      el.setSelectionRange(nextPos, nextPos);
-      setCaretPos(nextPos);
-    });
-  }, []);
 
   const handleSelectMention = React.useCallback(
     (candidate: MentionCandidate__Output) => {
@@ -249,219 +828,362 @@ export function ComposerBar({
         !normalizedPath.startsWith(`${activeSessionMount.mountAlias}/`)
           ? `${activeSessionMount.mountAlias}/${normalizedPath}`
           : candidate.path;
-      const insertToken = `@${mentionPath} `;
-      let nextValue: string;
-      let nextCaret: number;
+      const isImage = IMAGE_MIME_OR_EXT.test(mentionPath);
+      const targetKey =
+        candidate.kind === 'session'
+          ? mentionPath.startsWith('session:')
+            ? mentionPath
+            : `session:${mentionPath}`
+          : isImage
+            ? `img:${mentionPath}`
+            : `file:${mentionPath}`;
 
-      if (detectedTrigger?.kind === 'mention') {
-        nextValue =
-          value.slice(0, detectedTrigger.start) +
-          insertToken +
-          value.slice(detectedTrigger.end);
-        nextCaret = detectedTrigger.start + insertToken.length;
-      } else {
-        const prefix = value.slice(0, caretPos);
-        const suffix = value.slice(caretPos);
-        const needsSpace = prefix.length > 0 && !/\s$/.test(prefix);
-        const token = (needsSpace ? ' ' : '') + insertToken;
-        nextValue = prefix + token + suffix;
-        nextCaret = prefix.length + token.length;
-      }
-
-      setValue(nextValue);
+      editorRef.current?.insertChipAtCaret(
+        {
+          targetKey,
+          displayName: candidate.label || mentionPath.split('/').pop() || mentionPath,
+        },
+        caretTrigger?.kind === 'mention' ? caretTrigger : null,
+      );
       closePopovers();
-      focusAndPlaceCaret(nextCaret);
     },
-    [
-      activeSessionMount?.mountAlias,
-      caretPos,
-      closePopovers,
-      detectedTrigger,
-      focusAndPlaceCaret,
-      sessionMounts.length,
-      value,
-    ],
+    [activeSessionMount?.mountAlias, caretTrigger, closePopovers, sessionMounts.length],
   );
+
+  const handleSelectMentionSession = React.useCallback(
+    (session: { readonly sessionId: string; readonly title: string }) => {
+      editorRef.current?.insertChipAtCaret(
+        {
+          targetKey: `session:${session.sessionId}`,
+          displayName: session.title,
+        },
+        caretTrigger?.kind === 'mention' ? caretTrigger : null,
+      );
+      closePopovers();
+    },
+    [caretTrigger, closePopovers],
+  );
+
+  const handleSelectPluginMention = React.useCallback(
+    (item: PluginMentionItem) => {
+      const meta = {
+        tone: item.tone,
+        leadingIcon: item.leadingIcon,
+        badgeText: item.badgeText,
+      };
+      chipLabelCacheRef.current.set(item.key, meta);
+      editorRef.current?.insertChipAtCaret(
+        {
+          targetKey: item.key,
+          displayName: item.label,
+          pluginMeta: meta,
+        },
+        caretTrigger?.kind === 'hash' ? caretTrigger : null,
+      );
+      closePopovers();
+    },
+    [caretTrigger, closePopovers],
+  );
+
+  const handleCompactContext = React.useCallback(() => {
+    if (!effectiveSessionId || sendingCommand) return;
+    void sendCommand({
+      sessionId: effectiveSessionId,
+      slashCommand: {
+        name: 'compact',
+        args: [],
+        rawInput: '/compact',
+      },
+    }).catch((err) => {
+      pushToast(err instanceof Error ? err.message : '触发上下文压缩失败', 'error');
+    });
+  }, [effectiveSessionId, pushToast, sendCommand, sendingCommand]);
 
   const handleSelectSlash = React.useCallback(
     (command: SlashCommandEntry) => {
       if (!command.available) return;
-      const token = `/${command.name} `;
-      setValue(token);
+      const replaceTarget = caretTrigger?.kind === 'slash' ? caretTrigger : null;
       closePopovers();
-      focusAndPlaceCaret(token.length);
-    },
-    [closePopovers, focusAndPlaceCaret],
-  );
 
-  const handleTriggerButton = React.useCallback(
-    (kind: 'mention' | 'slash') => {
-      const el = textareaRef.current;
-      if (kind === 'mention') {
-        if (mentionOpen) {
-          closePopovers();
-          return;
-        }
-        const pos = el?.selectionStart ?? value.length;
-        const prefix = value.slice(0, pos);
-        const suffix = value.slice(pos);
-        const needsSpace = prefix.length > 0 && !/\s$/.test(prefix);
-        const inserted = needsSpace ? ' @' : '@';
-        const nextVal = prefix + inserted + suffix;
-        setValue(nextVal);
-        setTriggerDismissed(false);
-        setManualPopover('mention');
-        focusAndPlaceCaret(prefix.length + inserted.length);
-      } else {
-        if (slashOpen) {
-          closePopovers();
-          return;
-        }
-        if (!value.trim()) {
-          setValue('/');
-          setTriggerDismissed(false);
-          setManualPopover('slash');
-          focusAndPlaceCaret(1);
-        } else {
-          setTriggerDismissed(false);
-          setManualPopover('slash');
-          el?.focus();
-        }
-      }
-    },
-    [mentionOpen, slashOpen, value, closePopovers, focusAndPlaceCaret],
-  );
-
-  const handleTextareaKeyDown = React.useCallback(
-    (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
-      if (mentionOpen && mentionPopoverRef.current?.handleKeyDown(event)) {
+      if (command.name === 'clear-draft') {
+        handleClearDraft();
+        pushToast('已清空当前草稿与附件');
         return;
+      }
+
+      if (command.name === 'compact' && effectiveSessionId && !draftMarkup.trim().replace(/^\/[^\s]*/, '')) {
+        editorRef.current?.insertTextAtCaret('', replaceTarget);
+        handleCompactContext();
+        return;
+      }
+
+      editorRef.current?.insertTextAtCaret(`/${command.name} `, replaceTarget);
+    },
+    [
+      caretTrigger,
+      closePopovers,
+      draftMarkup,
+      effectiveSessionId,
+      handleClearDraft,
+      handleCompactContext,
+      pushToast,
+    ],
+  );
+
+  const handleTriggerShortcut = React.useCallback(
+    (kind: 'mention' | 'hash' | 'slash') => {
+      const symbol = kind === 'mention' ? '@' : kind === 'hash' ? '#' : '/';
+      editorRef.current?.insertTextAtCaret(symbol);
+      setManualPopover(kind);
+    },
+    [],
+  );
+
+  const handleTriggerKeyDown = React.useCallback(
+    (event: React.KeyboardEvent<HTMLDivElement>): boolean => {
+      if (mentionOpen && mentionPopoverRef.current?.handleKeyDown(event)) {
+        return true;
+      }
+      if (hashOpen && hashPopoverRef.current?.handleKeyDown(event)) {
+        return true;
       }
       if (slashOpen && slashPopoverRef.current?.handleKeyDown(event)) {
-        return;
+        return true;
       }
-      if (event.key === 'Escape' && isTurnRunning && !value.trim()) {
-        event.preventDefault();
-        void handleInterrupt();
-      }
+      return false;
     },
-    [mentionOpen, slashOpen, isTurnRunning, value, handleInterrupt],
+    [hashOpen, mentionOpen, slashOpen],
   );
 
-  const handleSelectHarness = React.useCallback(
-    (nextKind: HarnessKind) => {
-      setLocalHarnessKind(nextKind);
-      onHarnessChange?.(nextKind);
+  const handleSelectProvider = React.useCallback(
+    (nextProvider: NamedProviderEntry) => {
+      setLocalProviderId(nextProvider.providerId);
+      onProviderChange?.(nextProvider);
+      onHarnessChange?.(nextProvider.harnessKind);
     },
-    [onHarnessChange],
+    [onHarnessChange, onProviderChange],
+  );
+
+  const resolveChipMeta = React.useCallback(
+    (targetKey: string, customLabel?: string) =>
+      resolveInlineChipPresentation(
+        targetKey,
+        customLabel,
+        chipLabelCacheRef.current.get(targetKey),
+      ),
+    [],
+  );
+
+  const handleChipClick = React.useCallback(
+    (targetKey: string) => {
+      if (targetKey.startsWith('file:') || targetKey.startsWith('diff:')) {
+        openRightSideForFile(targetKey.slice(5));
+      }
+    },
+    [openRightSideForFile],
   );
 
   const isDisconnected = connectionStatus !== 'connected' && !onSubmitDraft;
+  const hasContent =
+    Boolean(markupToPlainPrompt(draftMarkup).trim()) || externalFiles.length > 0;
+  const isBusySubmitting = sendingCommand || externalSubmitting;
   const submitDisabled =
-    !value.trim() || sendingCommand || isDisconnected || !canSendRunning;
+    !hasContent || isBusySubmitting || isDisconnected || !canSendRunning;
 
   const computedPlaceholder =
     placeholder ??
-    (isTurnRunning
-      ? runningMode === 'steer'
-        ? steerSupported
-          ? '输入 Steer 纠偏指令实时插队，或按 Esc 中断当前轮次…'
-          : '当前 Harness 不支持运行中插队，请等待完成或点击右侧停止按钮…'
-        : followUpSupported
-          ? '输入 FollowUp 追问内容，将在本轮结束后自动接续…'
-          : '当前 Harness 不支持追问排队，请等待本轮完成…'
-      : '回复幽篁，输入 @ 引用文件或 / 调用命令…');
+    (resolvedMode === 'welcome'
+      ? '输入任务；直接键入 @ 在光标处引用文件/对话、# 插入插件实体、/ 执行指令或 Skill…'
+      : isTurnRunning
+        ? capabilitySummary.features.steer.supported ||
+          capabilitySummary.features.followUp.supported
+          ? runningMode === 'steer'
+            ? '输入 Steer 纠偏指令实时插队，或按 Esc 中断当前轮次…'
+            : '输入 FollowUp 追问内容，将在本轮结束后自动接续…'
+          : 'AI 正在输出，输入内容将进入本机待发暂存队列（支持光标处 @ / #）…'
+        : '继续对话，键入 @ 在光标处引用文件/对话、# 插件实体、/ 指令或 Skill…');
 
-  const canSwitchHarness = !effectiveSessionId && harnesses.length > 0;
+  const canSwitchProvider = resolvedMode === 'welcome' && providerCatalog.length > 0;
 
   return (
     <div
       data-slot="composer-bar"
+      data-mode={resolvedMode}
       className={cn(
-        'composer-fade-mask relative z-[var(--z-local-float)] shrink-0 px-6 pb-5 pt-2',
+        resolvedMode === 'chat'
+          ? 'composer-fade-mask relative z-[var(--z-local-float)] shrink-0 px-6 pt-2 pb-4'
+          : 'relative z-[var(--z-local-float)] w-full',
         className,
       )}
     >
-      <div className="relative mx-auto w-full max-w-[740px]">
-        <MentionPopover
-          ref={mentionPopoverRef}
-          open={mentionOpen}
-          workspaceRoot={effectiveWorkspaceRoot}
-          mountAlias={sessionMounts.length >= 2 ? activeSessionMount?.mountAlias : undefined}
-          query={mentionQuery}
-          onSelect={handleSelectMention}
-          onClose={closePopovers}
-        />
+      <div className="relative mx-auto w-full max-w-[740px] space-y-2.5">
+        {topDockSlot ? (
+          <div data-slot="composer-top-dock-slot" className="w-full">
+            {topDockSlot}
+          </div>
+        ) : null}
 
-        <SlashCommandPopover
-          ref={slashPopoverRef}
-          open={slashOpen}
-          query={slashQuery}
-          commands={slashCommands}
-          harness={activeHarnessInfo}
-          capabilities={sessionCaps}
-          onSelect={handleSelectSlash}
-          onClose={closePopovers}
-        />
-
-        <PromptInput
-          value={value}
-          onValueChange={(next) => {
-            setValue(next);
-            setTriggerDismissed(false);
-            setManualPopover(null);
+        {/* 1. 独立浮起的纯净圆角输入卡片（内部严禁任何 <hr> 或横向 border-t / border-b 分割线） */}
+        <div
+          data-slot="composer-floating-card"
+          data-disabled={isDisconnected ? 'true' : undefined}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              editorRef.current?.focus();
+            }
           }}
-          isLoading={sendingCommand}
-          disabled={isDisconnected}
-          onSubmit={() => void handleSubmit()}
-          className="shadow-[var(--shadow-float-composer)]"
+          style={{ boxShadow: 'var(--shadow-float-composer)' }}
+          className={cn(
+            'relative rounded-[22px] border border-border/90 bg-card transition-colors focus-within:border-primary/50',
+            isDisconnected && 'opacity-70',
+          )}
         >
-          <ComposerAttachments quotes={composerQuotes} onRemoveQuote={removeComposerQuote} />
+          {/* 三路实时触发补全浮层：@ (Daemon 内置) / # (插件扩展) / / (内部指令 + Skill 兼容) */}
+          <MentionPopover
+            ref={mentionPopoverRef}
+            open={mentionOpen}
+            workspaceRoot={effectiveWorkspaceRoot}
+            mountAlias={sessionMounts.length >= 2 ? activeSessionMount?.mountAlias : undefined}
+            currentSessionId={effectiveSessionId}
+            query={mentionQuery}
+            onSelect={handleSelectMention}
+            onSelectSession={handleSelectMentionSession}
+            onClose={closePopovers}
+          />
 
-          <PromptInputTextarea
-            ref={textareaRef}
-            autoFocus={autoFocus}
-            rows={2}
-            placeholder={computedPlaceholder}
-            onKeyDown={handleTextareaKeyDown}
+          <HashMentionPopover
+            ref={hashPopoverRef}
+            open={hashOpen}
+            query={hashQuery}
+            workspaceRoot={effectiveWorkspaceRoot}
+            sessionId={effectiveSessionId}
+            extraItems={extraPluginMentionItems}
+            onSelect={handleSelectPluginMention}
+            onClose={closePopovers}
+          />
+
+          <SlashCommandPopover
+            ref={slashPopoverRef}
+            open={slashOpen}
+            query={slashQuery}
+            commands={slashCommands}
+            skills={workspaceSkills}
+            harness={activeHarnessInfo}
+            capabilities={sessionCaps}
+            onSelect={handleSelectSlash}
+            onClose={closePopovers}
+          />
+
+          {/* 隐藏原生文件选择输入，服务 + 菜单「添加外部图片 / 文件」 */}
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            tabIndex={-1}
+            aria-hidden="true"
+            className="hidden"
             onChange={(e) => {
-              setCaretPos(e.target.selectionStart ?? e.target.value.length);
-            }}
-            onClick={(e) => {
-              setCaretPos(e.currentTarget.selectionStart ?? value.length);
-            }}
-            onKeyUp={(e) => {
-              if (
-                e.key === 'ArrowLeft' ||
-                e.key === 'ArrowRight' ||
-                e.key === 'Home' ||
-                e.key === 'End'
-              ) {
-                setCaretPos(e.currentTarget.selectionStart ?? value.length);
-              }
+              const files = e.target.files ? Array.from(e.target.files) : [];
+              handleAddExternalFiles(files);
+              e.target.value = '';
             }}
           />
 
+          {/* 仅外部拖入/粘贴/上传的真实图片与文件留在上方托盘（无分割线） */}
+          <ComposerAttachments
+            externalFiles={externalFiles}
+            onRemoveExternalFile={handleRemoveExternalFile}
+            supportsMultimodalImage={activeProvider.capabilities.supportsMultimodalImage}
+            quotes={composerQuotes}
+            onRemoveQuote={removeComposerQuote}
+          />
+
+          {/* 光标处行内混排富文本编辑区 */}
+          <div className="px-4 pt-3.5 pb-1.5 sm:px-4.5">
+            <InlineRichEditor
+              ref={editorRef}
+              draftMarkup={draftMarkup}
+              syncVersion={syncVersion}
+              mode={resolvedMode}
+              placeholder={computedPlaceholder}
+              disabled={isDisconnected}
+              autoFocus={autoFocus}
+              onDraftMarkupChange={(next) => {
+                setDraftMarkupOnly(next);
+                setManualPopover(null);
+              }}
+              onSubmit={() => void handleSubmit()}
+              onTriggerChange={setCaretTrigger}
+              onTriggerKeyDown={handleTriggerKeyDown}
+              onEscapeEmpty={
+                isTurnRunning
+                  ? () => {
+                      void handleInterrupt();
+                    }
+                  : undefined
+              }
+              onChipClick={handleChipClick}
+              onExternalFiles={handleAddExternalFiles}
+              resolveChipMeta={resolveChipMeta}
+            />
+          </div>
+
+          {/* 卡片底部极简操作行（零 border-t / 零 hr）：左 +，右 Provider → 模型/Effort/速度 → 发送 */}
           <ComposerToolbar
+            mode={resolvedMode}
+            sessionId={effectiveSessionId}
             isDisconnected={isDisconnected}
-            mentionOpen={mentionOpen}
-            slashOpen={slashOpen}
+            isSubmitting={isBusySubmitting}
             isTurnRunning={isTurnRunning}
             runningMode={runningMode}
-            canSendRunning={canSendRunning}
-            capabilitySummary={capabilitySummary}
-            onTriggerButton={handleTriggerButton}
+            onSelectRunningMode={setRunningMode}
             onToggleRunningMode={handleToggleRunningMode}
-            canSwitchHarness={canSwitchHarness}
-            harnesses={harnesses}
-            effectiveHarnessKind={effectiveHarnessKind}
-            onSelectHarness={handleSelectHarness}
+            capabilitySummary={capabilitySummary}
+            activeProvider={activeProvider}
+            providers={providerCatalog}
+            canSwitchProvider={canSwitchProvider}
+            onSelectProvider={handleSelectProvider}
+            onForkToWelcome={onForkToWelcome}
+            onOpenSettings={onOpenSettings}
+            configOptions={activeConfigOptions}
+            fallbackModelLabel={sessionSummary?.modelId || undefined}
+            onChangeConfigOption={handleChangeConfigOption}
+            onPickExternalFiles={() => fileInputRef.current?.click()}
+            onTriggerShortcut={handleTriggerShortcut}
+            quickMentionCandidates={quickMentions}
+            onQuickSelectMention={handleSelectMention}
+            quickPluginItems={quickPlugins}
+            onQuickSelectPluginItem={handleSelectPluginMention}
+            quickSlashCommands={mergedSlashCommands}
+            onQuickSelectSlashCommand={handleSelectSlash}
             interrupting={interrupting}
             onInterrupt={() => void handleInterrupt()}
             submitDisabled={submitDisabled}
             onSubmit={() => void handleSubmit()}
           />
-        </PromptInput>
+        </div>
+
+        {/* 2. 独立浮起输入卡片正下方的轻盈会话上下文底座带 */}
+        {showContextStrip ? (
+          <SessionContextStrip
+            mode={resolvedMode}
+            sessionId={effectiveSessionId}
+            workspaceRoot={effectiveWorkspaceRoot}
+            onChooseLegacyWorkspace={onChooseLegacyWorkspace}
+            legacyWorkspaceRoot={legacyWorkspaceRoot}
+            onOpenConnectNodes={onOpenConnectNodes}
+            onOpenProjectSettings={onOpenProjectSettings}
+            contextUsage={contextUsage}
+            onCompactContext={effectiveSessionId ? handleCompactContext : undefined}
+            compactDisabled={isDisconnected || sendingCommand}
+            draftSkillNames={draftSkillNames}
+            onToggleDraftSkill={(name) =>
+              setDraftSkillNames((prev) =>
+                prev.includes(name) ? prev.filter((item) => item !== name) : [...prev, name],
+              )
+            }
+          />
+        ) : null}
       </div>
     </div>
   );

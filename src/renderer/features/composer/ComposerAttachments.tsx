@@ -1,47 +1,147 @@
-import { AtSign, FileCode2, X } from 'lucide-react';
+import { AtSign, FileCode2, FileText, Image as ImageIcon, X } from 'lucide-react';
+import { cn } from '@/lib/utils';
 import type { ComposerQuote } from '@/stores/workspace.store';
 
 // ==============================
-// 导出属性契约与引用芯片展示条
+// 导出外部附件与托盘属性契约
 // ==============================
 
 /**
- * {@link ComposerAttachments} 组件的输入属性。
- *
- * @internal
+ * 拖入、粘贴或经 `+` 菜单上传的真实外部附件条目（独立留在上方托盘，与行内引用严格分流）。
  */
-export interface ComposerAttachmentsProps {
-  /** 从右侧工作区视图回注至输入区的代码选区或文件引用列表。 */
-  quotes: readonly ComposerQuote[];
-  /** 点击芯片右侧移除按钮时触发的回调，传入对应引用 `id`。 */
-  onRemoveQuote: (quoteId: string) => void;
+export interface ExternalAttachmentItem {
+  /** 本地唯一标识。 */
+  readonly id: string;
+  /** 附件类别：图片或常规外部文件。 */
+  readonly kind: 'image' | 'file';
+  /** 原始文件名。 */
+  readonly name: string;
+  /** 可读体积字符串（如 `'312 KB'`）。 */
+  readonly sizeLabel: string;
+  /** 可选类型或尺寸副标（如 `'1440×900'`、`'PDF'`）。 */
+  readonly metaLabel?: string;
+  /** 可选本地预览 Data URL / Object URL（图片缩略图用）。 */
+  readonly previewUrl?: string;
+  /** 原始浏览器 `File` 对象引用（供后续上传通道消费）。 */
+  readonly file?: File;
 }
 
 /**
- * `[Renderer]` 展示挂载于输入区顶部的代码片段与文件引用芯片栏。
+ * {@link ComposerAttachments} 组件的输入属性。
+ */
+export interface ComposerAttachmentsProps {
+  /** 从外部拖入、粘贴或上传的真实图片与文件附件列表。 */
+  externalFiles?: readonly ExternalAttachmentItem[];
+  /** 点击移除单个外部附件时触发。 */
+  onRemoveExternalFile?: (attachmentId: string) => void;
+  /** 当前 Provider 是否支持多模态图像输入（不支持时诚实提示仅作非图像附件）。 */
+  supportsMultimodalImage?: boolean;
+  /** 从右侧工作区视图回注的代码选区片段（保留兼容，内部严禁绘制横向分割线）。 */
+  quotes?: readonly ComposerQuote[];
+  /** 点击代码选区芯片移除按钮时触发。 */
+  onRemoveQuote?: (quoteId: string) => void;
+}
+
+/**
+ * 将字节数格式化为紧凑人类可读体积文本。
+ */
+export function formatAttachmentBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10240 ? 1 : 0)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/**
+ * `[Renderer]` 输入卡片上方外部附件托盘组件（零 `hr` / 零 `border-b` 分割线）。
  *
  * @remarks
- * 当 `quotes` 为空时返回 `null` 以保持输入框紧凑；每个引用芯片按 `kind` 区分
- * 代码选区图标（`FileCode2`）与文件图标（`AtSign`），并通过独立移除按钮取消附着。
- *
- * @param props - 组件属性，参见 {@link ComposerAttachmentsProps}
- * @returns 引用芯片栏容器；无附着引用时返回 `null`
- * @internal
+ * 严格遵循 `design/0019 §4.3`：
+ * - 上方托盘仅承接实际从外部拖入、粘贴或上传的图片与文件，以及来自右侧栏的代码摘录；
+ * - 工作区文件、历史会话与插件实体均作为行内原子 Label 融入正文句中，绝不堆叠于此处；
+ * - 内部严禁任何横向 `border-b` 或 `<hr>` 分割线，保持纯净浮起纸片一体感。
  */
-export function ComposerAttachments({ quotes, onRemoveQuote }: ComposerAttachmentsProps) {
-  if (quotes.length === 0) return null;
+export function ComposerAttachments({
+  externalFiles = [],
+  onRemoveExternalFile,
+  supportsMultimodalImage = true,
+  quotes = [],
+  onRemoveQuote,
+}: ComposerAttachmentsProps) {
+  if (externalFiles.length === 0 && quotes.length === 0) {
+    return null;
+  }
 
   return (
     <div
-      data-slot="composer-quote-bar"
-      className="flex flex-wrap items-center gap-1.5 border-b border-border/70 px-3 pt-2.5 pb-2"
+      data-slot="composer-attachments-tray"
+      className="flex flex-wrap items-center gap-2 px-3.5 pt-3.5 sm:px-4"
     >
+      {externalFiles.map((att) => {
+        const imageUnsupported = att.kind === 'image' && !supportsMultimodalImage;
+        return (
+          <div
+            key={att.id}
+            data-slot="composer-external-attachment"
+            data-attachment-kind={att.kind}
+            className={cn(
+              'group flex max-w-full items-center gap-2 rounded-xl border bg-muted/45 py-1.5 pr-2 pl-1.5 text-[11.5px]',
+              imageUnsupported ? 'border-amber/40 bg-amber-soft' : 'border-border/80',
+            )}
+          >
+            <div
+              className={cn(
+                'flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-border/70',
+                att.kind === 'image'
+                  ? 'bg-gradient-to-br from-primary/20 via-card to-primary/10 text-primary'
+                  : 'bg-card text-muted-foreground',
+              )}
+            >
+              {att.kind === 'image' && att.previewUrl ? (
+                <img
+                  src={att.previewUrl}
+                  alt={att.name}
+                  className="size-full object-cover"
+                />
+              ) : att.kind === 'image' ? (
+                <ImageIcon className="size-4" strokeWidth={1.75} />
+              ) : (
+                <FileText className="size-4" strokeWidth={1.75} />
+              )}
+            </div>
+
+            <div className="min-w-0 leading-tight">
+              <div className="max-w-[140px] truncate font-medium text-foreground sm:max-w-[160px]">
+                {att.name}
+              </div>
+              <div className="font-mono text-[10px] text-muted-foreground">
+                {imageUnsupported
+                  ? '当前引擎不支持图片'
+                  : [att.metaLabel, att.sizeLabel].filter(Boolean).join(' · ')}
+              </div>
+            </div>
+
+            {onRemoveExternalFile ? (
+              <button
+                type="button"
+                onClick={() => onRemoveExternalFile(att.id)}
+                aria-label={`移除外部附件 ${att.name}`}
+                title="移除外部附件"
+                className="ml-0.5 flex size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+              >
+                <X className="size-3" strokeWidth={1.75} />
+              </button>
+            ) : null}
+          </div>
+        );
+      })}
+
       {quotes.map((quote) => (
         <span
           key={quote.id}
           data-slot="composer-quote-chip"
           title={quote.filePath}
-          className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-border bg-secondary/75 px-2 py-0.5 font-mono text-[11.5px] text-foreground"
+          className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-border/80 bg-secondary/75 px-2 py-1 font-mono text-[11.5px] text-foreground"
         >
           {quote.kind === 'code' ? (
             <FileCode2 className="size-3 shrink-0 text-primary" strokeWidth={1.75} />
@@ -49,15 +149,17 @@ export function ComposerAttachments({ quotes, onRemoveQuote }: ComposerAttachmen
             <AtSign className="size-3 shrink-0 text-primary" strokeWidth={1.75} />
           )}
           <span className="max-w-[220px] truncate">{quote.label}</span>
-          <button
-            type="button"
-            onClick={() => onRemoveQuote(quote.id)}
-            aria-label={`移除引用 ${quote.label}`}
-            title="移除引用"
-            className="flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-          >
-            <X className="size-3" strokeWidth={1.75} />
-          </button>
+          {onRemoveQuote ? (
+            <button
+              type="button"
+              onClick={() => onRemoveQuote(quote.id)}
+              aria-label={`移除引用 ${quote.label}`}
+              title="移除引用"
+              className="flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+            >
+              <X className="size-3" strokeWidth={1.75} />
+            </button>
+          ) : null}
         </span>
       ))}
     </div>

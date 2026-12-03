@@ -310,4 +310,113 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
     );
     expect(state.pendingApprovals).toHaveLength(0);
   });
+
+  it('hydrates and updates ACP configOptions and usage thoughtTokens across WatchAttached, ConfigOptionsUpdated, and UsageUpdated', () => {
+    let state: SessionViewState = {
+      ...createEmptySessionViewState(),
+      session: makeSessionSummary({
+        harnessKind: 'HARNESS_KIND_ACP',
+        modelProvider: '',
+        modelId: 'gemini-2.5-pro',
+        latestSeq: '1',
+      }),
+      latestSeq: '1',
+    };
+
+    const initialConfig = [
+      {
+        id: 'model',
+        name: '模型',
+        description: '',
+        category: 'model',
+        kind: 'select',
+        currentValue: 'gemini-2.5-pro',
+        currentBool: false,
+        choices: [
+          { value: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro', description: '', group: '' },
+          { value: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash', description: '', group: '' },
+        ],
+      },
+      {
+        id: 'thought_level',
+        name: '思考深度',
+        description: '',
+        category: 'thought_level',
+        kind: 'select',
+        currentValue: 'high',
+        currentBool: false,
+        choices: [
+          { value: 'low', label: '低', description: '', group: '' },
+          { value: 'high', label: '高', description: '', group: '' },
+        ],
+      },
+    ];
+
+    state = applySessionFrame(
+      state,
+      makeFrame({
+        seq: '2',
+        event: 'watchAttached',
+        watchAttached: {
+          daemonEpoch: 'epoch-acp',
+          latestSeq: '2',
+          replayFromSeq: '2',
+          harnessKind: 'HARNESS_KIND_ACP',
+          harnessCapabilities: null,
+          activeTurnId: '',
+          turnStatus: 'TURN_STATUS_COMPLETED',
+          pendingApprovals: [],
+          configOptions: initialConfig,
+        },
+      }),
+    );
+    expect(state.configOptions).toHaveLength(2);
+    expect(state.configOptions[1]?.currentValue).toBe('high');
+
+    state = applySessionFrame(
+      state,
+      makeFrame({
+        seq: '3',
+        event: 'configOptionsUpdated',
+        configOptionsUpdated: {
+          configOptions: [
+            { ...initialConfig[0]!, currentValue: 'gemini-2.5-flash' },
+            { ...initialConfig[1]!, currentValue: 'low' },
+          ],
+        },
+      }),
+    );
+    expect(state.configOptions[0]?.currentValue).toBe('gemini-2.5-flash');
+    expect(state.configOptions[1]?.currentValue).toBe('low');
+    expect(state.session?.modelId).toBe('gemini-2.5-flash');
+    expect(state.session?.configOptions[1]?.currentValue).toBe('low');
+
+    state = applySessionFrame(
+      state,
+      makeFrame({
+        seq: '4',
+        turnId: 'turn-acp-1',
+        event: 'usageUpdated',
+        usageUpdated: {
+          sessionTotal: null,
+          turnUsage: {
+            inputTokens: '1200',
+            outputTokens: '350',
+            cacheReadTokens: '400',
+            cacheWriteTokens: '0',
+            thoughtTokens: '820',
+            costUsd: 0.012,
+          },
+        },
+      }),
+    );
+    expect(state.sessionUsage).toEqual({
+      inputTokens: 1200,
+      outputTokens: 350,
+      cacheReadTokens: 400,
+      cacheWriteTokens: 0,
+      thoughtTokens: 820,
+      costUsd: 0.012,
+    });
+  });
 });

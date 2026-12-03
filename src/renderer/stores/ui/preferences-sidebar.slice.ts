@@ -5,6 +5,8 @@
 import type { StateCreator } from 'zustand';
 import { getVerdorClient, setSimulatedRuntimeOverride } from '@/platform/runtime';
 import {
+  INITIAL_CODE_WRAP,
+  INITIAL_WEB_PREVIEW_ENABLED,
   RIGHT_BASE_WIDTH_DEFAULT,
   RIGHT_BASE_WIDTH_MAX,
   RIGHT_MIN_WIDTH,
@@ -35,6 +37,9 @@ type PreferencesSidebarActions = Pick<
   | 'hydrateFromPreferences'
   | 'setTheme'
   | 'setMotionMode'
+  | 'setCodeWrap'
+  | 'toggleCodeWrap'
+  | 'setWebPreviewEnabled'
   | 'setWebLinkPreviewEnabled'
   | 'setSidebarOpen'
   | 'toggleSidebar'
@@ -90,12 +95,16 @@ export const createPreferencesSidebarSlice: StateCreator<
           ]
         : defaultPanes;
 
+      const webPreviewEnabled =
+        prefs.webPreviewEnabled ?? prefs.webLinkPreviewEnabled ?? INITIAL_WEB_PREVIEW_ENABLED;
       const nextState = {
         theme,
         resolvedTheme,
         motionMode,
         resolvedMotionMode,
-        webLinkPreviewEnabled: prefs.webLinkPreviewEnabled ?? true,
+        codeWrap: prefs.codeWrap ?? INITIAL_CODE_WRAP,
+        webPreviewEnabled,
+        webLinkPreviewEnabled: webPreviewEnabled,
         sidebarOpen: prefs.sidebarOpen ?? true,
         sidebarWidth: clamp(
           prefs.sidebarWidth || SIDEBAR_WIDTH_DEFAULT,
@@ -170,10 +179,28 @@ export const createPreferencesSidebarSlice: StateCreator<
       .catch(() => {});
   },
 
-  setWebLinkPreviewEnabled: (webLinkPreviewEnabled) => {
-    set({ webLinkPreviewEnabled });
+  setCodeWrap: (codeWrap) => {
+    set({ codeWrap });
     void getVerdorClient()
-      .updatePreferences({ webLinkPreviewEnabled })
+      .updatePreferences({ codeWrap })
+      .catch(() => {});
+  },
+
+  toggleCodeWrap: () => {
+    get().setCodeWrap(!get().codeWrap);
+  },
+
+  setWebPreviewEnabled: (webPreviewEnabled) => {
+    set({ webPreviewEnabled, webLinkPreviewEnabled: webPreviewEnabled });
+    void getVerdorClient()
+      .updatePreferences({ webPreviewEnabled, webLinkPreviewEnabled: webPreviewEnabled })
+      .catch(() => {});
+  },
+
+  setWebLinkPreviewEnabled: (webLinkPreviewEnabled) => {
+    set({ webLinkPreviewEnabled, webPreviewEnabled: webLinkPreviewEnabled });
+    void getVerdorClient()
+      .updatePreferences({ webLinkPreviewEnabled, webPreviewEnabled: webLinkPreviewEnabled })
       .catch(() => {});
   },
 

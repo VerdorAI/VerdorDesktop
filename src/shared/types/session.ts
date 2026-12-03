@@ -8,14 +8,18 @@
 
 import type { ApprovalDecisionKind } from '../gen/verdor/core/v1/ApprovalDecisionKind';
 import type { ApprovalPendingNotice, ApprovalPendingNotice__Output } from '../gen/verdor/core/v1/ApprovalPendingNotice';
+import type { ConfigOptionsUpdatedEvent, ConfigOptionsUpdatedEvent__Output } from '../gen/verdor/core/v1/ConfigOptionsUpdatedEvent';
 import type { DeleteSessionResponse__Output } from '../gen/verdor/core/v1/DeleteSessionResponse';
 import type { GetSessionSnapshotResponse__Output } from '../gen/verdor/core/v1/GetSessionSnapshotResponse';
 import type { HarnessKind } from '../gen/verdor/core/v1/HarnessKind';
 import type { PendingApproval, PendingApproval__Output } from '../gen/verdor/core/v1/PendingApproval';
 import type { SendSessionCommandRequest } from '../gen/verdor/core/v1/SendSessionCommandRequest';
 import type { SendSessionCommandResponse__Output } from '../gen/verdor/core/v1/SendSessionCommandResponse';
+import type { SessionConfigChoice, SessionConfigChoice__Output } from '../gen/verdor/core/v1/SessionConfigChoice';
+import type { SessionConfigOption, SessionConfigOption__Output } from '../gen/verdor/core/v1/SessionConfigOption';
 import type { SessionServerFrame__Output } from '../gen/verdor/core/v1/SessionServerFrame';
 import type { SessionSummary, SessionSummary__Output } from '../gen/verdor/core/v1/SessionSummary';
+import type { SetSessionConfigOptionCommand, SetSessionConfigOptionCommand__Output } from '../gen/verdor/core/v1/SetSessionConfigOptionCommand';
 import type { StoredMessage__Output } from '../gen/verdor/core/v1/StoredMessage';
 import type { SubSessionChangedNotice, SubSessionChangedNotice__Output } from '../gen/verdor/core/v1/SubSessionChangedNotice';
 import type { WorktreeMode } from '../gen/verdor/core/v1/WorktreeMode';
@@ -28,6 +32,14 @@ export type {
   ApprovalDecisionKind,
   ApprovalPendingNotice,
   ApprovalPendingNotice__Output,
+  ConfigOptionsUpdatedEvent,
+  ConfigOptionsUpdatedEvent__Output,
+  SetSessionConfigOptionCommand,
+  SetSessionConfigOptionCommand__Output,
+  SessionConfigChoice,
+  SessionConfigChoice__Output,
+  SessionConfigOption,
+  SessionConfigOption__Output,
   DeleteSessionResponse__Output,
   GetSessionSnapshotResponse__Output,
   PendingApproval,
@@ -64,6 +76,8 @@ export interface CreateSessionInput {
   modelProvider?: string;
   /** 可选会话默认模型 ID（覆盖守护进程全局默认值）。 */
   modelId?: string;
+  /** 可选 Harness 级扩展启动选项（如 `effort` / `mode` / ACP 初始配置键值）。 */
+  harnessOptions?: Record<string, string>;
   /** 可选复用的虚拟项目 ID。 */
   projectId?: string;
   /** 可选初始挂载的已登记项目库 ID 列表（`projectId` 与 `repoIds` 均为空时开启 0 挂载直聊）。 */
@@ -151,6 +165,17 @@ export interface SendSessionCommandInput {
     args?: string[];
     /** 原始完整斜杠命令行输入文本。 */
     rawInput?: string;
+  };
+  /** 动态调整活动会话的配置项（如 ACP `thought_level` / `model` / `mode` 等）。 */
+  setConfigOption?: {
+    /** 目标配置项 ID（如 `'thought_level'` / `'model'` / `'mode'`）。 */
+    optionId: string;
+    /** 枚举/文本选项的目标值（`isBool=false` 时使用）。 */
+    value?: string;
+    /** 布尔开关选项的目标值（`isBool=true` 时使用）。 */
+    boolValue?: boolean;
+    /** 是否为布尔类型配置项。 */
+    isBool?: boolean;
   };
 }
 
@@ -242,7 +267,46 @@ export function normalizeSessionSummary(
     subsessionDepth: parsedDepth > 0 ? parsedDepth : parentSessionId ? 1 : 0,
     subsessionState: String(rec.subsessionState ?? rec.subsession_state ?? ''),
     spawnPurpose: String(rec.spawnPurpose ?? rec.spawn_purpose ?? ''),
+    configOptions: normalizeSessionConfigOptions(rec.configOptions ?? rec.config_options),
   };
+}
+
+/**
+ * 归一化会话动态配置选项数组（兼容 Connect-Web 省略空 `repeated` 与 camelCase/snake_case 字段）。
+ */
+export function normalizeSessionConfigOptions(
+  raw: unknown,
+): SessionConfigOption__Output[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const result: SessionConfigOption__Output[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue;
+    const item = entry as Record<string, unknown>;
+    const rawChoices = item.choices;
+    const choices: SessionConfigChoice__Output[] = Array.isArray(rawChoices)
+      ? rawChoices
+          .filter((choice): choice is Record<string, unknown> => Boolean(choice && typeof choice === 'object'))
+          .map((choice) => ({
+            value: String(choice.value ?? ''),
+            label: String(choice.label ?? choice.value ?? ''),
+            description: String(choice.description ?? ''),
+            group: String(choice.group ?? ''),
+          }))
+      : [];
+    result.push({
+      id: String(item.id ?? ''),
+      name: String(item.name ?? item.id ?? ''),
+      description: String(item.description ?? ''),
+      category: String(item.category ?? ''),
+      kind: String(item.kind ?? ''),
+      currentValue: String(item.currentValue ?? item.current_value ?? ''),
+      choices,
+      currentBool: Boolean(item.currentBool ?? item.current_bool),
+    });
+  }
+  return result;
 }
 
 /**

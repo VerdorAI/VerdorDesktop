@@ -79,6 +79,7 @@ import {
   type WorktreeInfo__Output,
 } from '@shared/types/index';
 import { invokeConnectUnary, type ConnectEndpointConfig } from './rpc';
+import { normalizeSessionServerFrame } from './streams';
 
 // ==============================
 // Connect-Web Proto3 JSON 归一化辅助（incidents/0004 防回归红线）
@@ -235,7 +236,9 @@ export function normalizeConnectSessionSnapshot(
   return {
     session: res.session ? normalizeConnectSessionSummary(res.session) : null,
     messages: Array.isArray(res.messages) ? res.messages : [],
-    recentEvents: Array.isArray(res.recentEvents) ? res.recentEvents : [],
+    recentEvents: Array.isArray(res.recentEvents)
+      ? res.recentEvents.map((ev) => normalizeSessionServerFrame(ev))
+      : [],
     pendingApprovals: Array.isArray(res.pendingApprovals)
       ? res.pendingApprovals.map((item) => normalizeConnectPendingApproval(item))
       : [],

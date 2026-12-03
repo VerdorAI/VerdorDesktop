@@ -1,0 +1,167 @@
+/* 可插拔三段式行内 Label 独立色系与芯片样式（design/0015 §3 & design/0019 §4.3） */
+
+.verdor-inline-label {
+  --label-fg: var(--primary);
+  --label-bg: color-mix(in srgb, var(--primary) 10%, transparent);
+  --label-bg-hover: color-mix(in srgb, var(--primary) 16%, transparent);
+  --label-border: color-mix(in srgb, var(--primary) 26%, transparent);
+  --label-border-hover: color-mix(in srgb, var(--primary) 46%, transparent);
+
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 1px 7px 1px 5px;
+  margin: 0 1px;
+  border-radius: 6px;
+  border: 1px solid var(--label-border);
+  background-color: var(--label-bg);
+  color: var(--label-fg);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.45;
+  vertical-align: baseline;
+  text-decoration: none;
+  transition:
+    background-color var(--motion-fast, 140ms) var(--ease-standard, ease),
+    border-color var(--motion-fast, 140ms) var(--ease-standard, ease),
+    color var(--motion-fast, 140ms) var(--ease-standard, ease);
+}
+
+.verdor-inline-label:hover,
+a:hover > .verdor-inline-label {
+  background-color: var(--label-bg-hover);
+  border-color: var(--label-border-hover);
+}
+
+.verdor-inline-label--compact {
+  padding: 0 6px 0 4px;
+  font-size: 12px;
+  gap: 4px;
+}
+
+/* 1. 本地文件 / Diff：青瓷蓝灰 + 等宽字体 */
+.verdor-inline-label--file {
+  --label-fg: #2b5d6e;
+  --label-bg: rgba(43, 93, 110, 0.09);
+  --label-bg-hover: rgba(43, 93, 110, 0.16);
+  --label-border: rgba(43, 93, 110, 0.24);
+  --label-border-hover: rgba(43, 93, 110, 0.44);
+  font-family: var(--font-mono, 'JetBrains Mono', ui-monospace, monospace);
+  font-size: 12px;
+}
+
+.dark .verdor-inline-label--file,
+html[data-theme="dark"] .verdor-inline-label--file {
+  --label-fg: #7eb8cc;
+  --label-bg: rgba(126, 184, 204, 0.12);
+  --label-bg-hover: rgba(126, 184, 204, 0.20);
+  --label-border: rgba(126, 184, 204, 0.28);
+  --label-border-hover: rgba(126, 184, 204, 0.48);
+}
+
+/* 2. 本地图片：柔和鸢尾紫 + 等宽字体 */
+.verdor-inline-label--image {
+  --label-fg: #6648ad;
+  --label-bg: rgba(102, 72, 173, 0.09);
+  --label-bg-hover: rgba(102, 72, 173, 0.16);
+  --label-border: rgba(102, 72, 173, 0.24);
+  --label-border-hover: rgba(102, 72, 173, 0.44);
+  font-family: var(--font-mono, 'JetBrains Mono', ui-monospace, monospace);
+  font-size: 12px;
+}
+
+.dark .verdor-inline-label--image,
+html[data-theme="dark"] .verdor-inline-label--image {
+  --label-fg: #b49ef6;
+  --label-bg: rgba(180, 158, 246, 0.13);
+  --label-bg-hover: rgba(180, 158, 246, 0.21);
+  --label-border: rgba(180, 158, 246, 0.30);
+  --label-border-hover: rgba(180, 158, 246, 0.50);
+}
+
+/* 3. Daemon 跨会话引用：温润琥珀砂 */
+.verdor-inline-label--session {
+  --label-fg: var(--verdor-amber, #a96e1a);
+  --label-bg: color-mix(in srgb, var(--verdor-amber, #a96e1a) 11%, transparent);
+  --label-bg-hover: color-mix(in srgb, var(--verdor-amber, #a96e1a) 18%, transparent);
+  --label-border: color-mix(in srgb, var(--verdor-amber, #a96e1a) 30%, transparent);
+  --label-border-hover: color-mix(in srgb, var(--verdor-amber, #a96e1a) 52%, transparent);
+}
+
+/* 4. 公网普通链接：幽篁竹绿主调 */
+.verdor-inline-label--link {
+  --label-fg: var(--primary, #1e4d3b);
+  --label-bg: color-mix(in srgb, var(--primary, #1e4d3b) 10%, transparent);
+  --label-bg-hover: color-mix(in srgb, var(--primary, #1e4d3b) 17%, transparent);
+  --label-border: color-mix(in srgb, var(--primary, #1e4d3b) 28%, transparent);
+  --label-border-hover: color-mix(in srgb, var(--primary, #1e4d3b) 48%, transparent);
+}
+
+/* 5. 插件实体（翠绿扩展色） */
+.verdor-inline-label--plugin {
+  --label-fg: #1d6f55;
+  --label-bg: rgba(29, 111, 85, 0.10);
+  --label-bg-hover: rgba(29, 111, 85, 0.17);
+  --label-border: rgba(29, 111, 85, 0.28);
+  --label-border-hover: rgba(29, 111, 85, 0.48);
+}
+
+.dark .verdor-inline-label--plugin,
+html[data-theme="dark"] .verdor-inline-label--plugin {
+  --label-fg: #5cc99e;
+  --label-bg: rgba(92, 201, 158, 0.13);
+  --label-bg-hover: rgba(92, 201, 158, 0.21);
+  --label-border: rgba(92, 201, 158, 0.30);
+  --label-border-hover: rgba(92, 201, 158, 0.50);
+}
+
+/* 6. 插件实体（靛蓝扩展色） */
+.verdor-inline-label--plugin-indigo {
+  --label-fg: #3f4fa8;
+  --label-bg: rgba(63, 79, 168, 0.10);
+  --label-bg-hover: rgba(63, 79, 168, 0.17);
+  --label-border: rgba(63, 79, 168, 0.28);
+  --label-border-hover: rgba(63, 79, 168, 0.48);
+}
+
+.dark .verdor-inline-label--plugin-indigo,
+html[data-theme="dark"] .verdor-inline-label--plugin-indigo {
+  --label-fg: #8c9df7;
+  --label-bg: rgba(140, 157, 247, 0.14);
+  --label-bg-hover: rgba(140, 157, 247, 0.22);
+  --label-border: rgba(140, 157, 247, 0.30);
+  --label-border-hover: rgba(140, 157, 247, 0.52);
+}
+
+.verdor-inline-label__leading {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  opacity: 0.9;
+}
+
+.verdor-inline-label__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.verdor-inline-label__trailing {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  opacity: 0.8;
+}
+
+.verdor-inline-label__badge {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 9999px;
+  border: 1px solid currentColor;
+  padding: 0 5px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.35;
+}

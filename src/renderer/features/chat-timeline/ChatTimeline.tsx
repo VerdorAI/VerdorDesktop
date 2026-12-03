@@ -23,6 +23,8 @@ export interface ChatTimelineProps {
   onOpenDiff?: (filePath?: string) => void;
   /** 点击轮次底部「检查点」按钮时触发的自定义回调。 */
   onOpenCheckpoints?: () => void;
+  /** 是否存在顶部悬浮执行计划胶囊；为 `true` 时自动为滚动容器预留顶部安全留白。 */
+  hasFloatingPlan?: boolean;
   /** 附加到最外层滚动容器的自定义样式类名。 */
   className?: string;
 }
@@ -48,6 +50,7 @@ export interface ChatTimelineProps {
 export function ChatTimeline({
   onOpenDiff,
   onOpenCheckpoints,
+  hasFloatingPlan = false,
   className,
 }: ChatTimelineProps) {
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
@@ -245,7 +248,7 @@ export function ChatTimeline({
           bottomThresholdPx={BOTTOM_THRESHOLD_PX}
           onAtBottomChange={handleVirtualAtBottomChange}
           aria-label="对话时间轴"
-          className="flex-1 px-6 pt-4 pb-8"
+          className={cn('flex-1 px-6 pb-8', hasFloatingPlan ? 'pt-14' : 'pt-4')}
           innerClassName="mx-auto w-full max-w-[740px]"
           header={
             gapBanner || errorBanner ? (
@@ -261,7 +264,8 @@ export function ChatTimeline({
         <div
           ref={plainScrollRef}
           onScroll={handlePlainScroll}
-          className="flex-1 overflow-y-auto px-6 pt-4 pb-8"
+          data-plan-padded={hasFloatingPlan ? 'true' : undefined}
+          className={cn('flex-1 overflow-y-auto px-6 pb-8', hasFloatingPlan ? 'pt-14' : 'pt-4')}
         >
           {gapBanner}
           {errorBanner}

@@ -19,6 +19,12 @@ export interface DiffFlipCounterProps {
   filePath?: string;
   /** 点击计数器时触发的自定义回调；未传入时默认打开右侧检查器的 `diff` 页签并定位到 `filePath`。 */
   onOpenDiff?: (filePath?: string) => void;
+  /**
+   * 以非交互 `<span>` 外壳渲染（当外层已被 `<a>` / `LinkHoverCard` 包裹时避免非法嵌套 `<button>`）。
+   *
+   * @defaultValue false
+   */
+  asSpan?: boolean;
   /** 附加到按钮根元素的样式类名。 */
   className?: string;
 }
@@ -38,6 +44,7 @@ export const DiffFlipCounter = React.memo(function DiffFlipCounter({
   removed,
   filePath,
   onOpenDiff,
+  asSpan = false,
   className,
 }: DiffFlipCounterProps) {
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
@@ -59,19 +66,8 @@ export const DiffFlipCounter = React.memo(function DiffFlipCounter({
     [filePath, onOpenDiff],
   );
 
-  return (
-    <button
-      type="button"
-      data-slot="diff-flip-counter"
-      data-open-diff="true"
-      onClick={handleClick}
-      title={filePath ? `点击查看 ${filePath} 完整 Diff` : '点击打开右侧完整 Diff'}
-      aria-label={`新增 ${safeAdded} 行，删除 ${safeRemoved} 行，点击查看差异`}
-      className={cn(
-        'inline-flex shrink-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 font-mono text-[12px] font-medium tabular tx-fast cursor-pointer hover:bg-accent',
-        className,
-      )}
-    >
+  const content = (
+    <>
       <FlipNumberSlot
         text={`+${safeAdded}`}
         direction="up"
@@ -84,6 +80,41 @@ export const DiffFlipCounter = React.memo(function DiffFlipCounter({
         animateEnabled={animateEnabled}
         colorClassName="text-destructive"
       />
+    </>
+  );
+
+  const sharedClassName = cn(
+    'inline-flex shrink-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 font-mono text-[12px] font-medium tabular tx-fast cursor-pointer hover:bg-accent',
+    className,
+  );
+  const titleText = filePath ? `点击查看 ${filePath} 完整 Diff` : '点击打开右侧完整 Diff';
+  const ariaLabel = `新增 ${safeAdded} 行，删除 ${safeRemoved} 行，点击查看差异`;
+
+  if (asSpan) {
+    return (
+      <span
+        data-slot="diff-flip-counter"
+        data-open-diff="true"
+        title={titleText}
+        aria-label={ariaLabel}
+        className={sharedClassName}
+      >
+        {content}
+      </span>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      data-slot="diff-flip-counter"
+      data-open-diff="true"
+      onClick={handleClick}
+      title={titleText}
+      aria-label={ariaLabel}
+      className={sharedClassName}
+    >
+      {content}
     </button>
   );
 });

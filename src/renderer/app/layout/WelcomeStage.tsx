@@ -4,17 +4,14 @@
 
 import * as React from 'react';
 import { useNavigate } from '@tanstack/react-router';
-import { ArrowUp, FolderOpen, Loader2 } from 'lucide-react';
-import type { HarnessInfo__Output, HarnessKind } from '@shared/types/index';
+import type { HarnessKind } from '@shared/types/index';
 import { VerdorBrandIcon } from '@/components/icons';
+import { AuthGuideCard } from '@/features/approval';
 import {
-  PromptInput,
-  PromptInputActions,
-  PromptInputTextarea,
-} from '@/components/ui/prompt-input';
-import { ComposerAttachments } from '@/features/composer/ComposerAttachments';
-import { buildPromptWithQuotes, extractMentionsFromPrompt } from '@/features/composer/composerTriggers';
-import { ProjectMountCapsule } from '@/features/project-library';
+  ComposerBar,
+  isAuthRequiredError,
+  type ComposerSubmitOutcome,
+} from '@/features/composer/index';
 import { extractProjectName } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
@@ -24,14 +21,13 @@ import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import {
-  HarnessSelectorPopover,
   ManualWorkspacePathDialog,
   resolveHarnessDisplayName,
   resolveTimeGreeting,
 } from './WelcomeStageParts';
 
 // ==============================
-// 导出 Props 契约与欢迎舞台组件
+// 导出 Props 契约与私有授权辅助
 // ==============================
 
 /**
@@ -44,19 +40,63 @@ export interface WelcomeStageProps {
   className?: string;
 }
 
+interface WelcomeDraftSubmitPayload {
+  readonly prompt: string;
+  readonly markup?: string;
+  readonly mentions: string[];
+  readonly harnessKind: HarnessKind;
+  readonly modelProvider?: string;
+  readonly modelId?: string;
+  readonly harnessOptions?: Record<string, string>;
+}
+
+interface PendingAuthGuideState {
+  readonly providerName: string;
+  readonly reason: string;
+  readonly authUrl?: string;
+  readonly pendingPayload: WelcomeDraftSubmitPayload;
+}
+
+const HTTP_URL_REGEX = /https?:\/\/[^\s"'<>)]+/i;
+
+function extractSafeAuthUrl(error: unknown): string | undefined {
+  if (error && typeof error === 'object') {
+    const rec = error as { authUrl?: unknown; url?: unknown };
+    for (const candidate of [rec.authUrl, rec.url]) {
+      if (typeof candidate === 'string' && /^https?:\/\//i.test(candidate.trim())) {
+        return candidate.trim();
+      }
+    }
+  }
+  const msg = error instanceof Error ? error.message : String(error ?? '');
+  const matched = msg.match(HTTP_URL_REGEX);
+  return matched?.[0];
+}
+
+function sanitizeAuthGuideReason(error: unknown): string {
+  const raw = (error instanceof Error ? error.message : String(error ?? '')).trim();
+  if (!raw) return '当前智能体凭证未就绪或已过期';
+  return raw
+    .replace(HTTP_URL_REGEX, '')
+    .replace(/\b(?:run|execute|运行|执行)\s*`[^`]+`/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+// ==============================
+// 导出欢迎舞台组件
+// ==============================
+
 /**
  * `[Renderer]` 居中新对话欢迎空态视图（作为路由槽位 `VerdorRouteViews.SessionEmptyView` 挂载）。
  *
  * @remarks
- * - **核心布局**：在主画布垂直居中展示品牌标识、基于时段生成的衬线体问候语、圆角
- *   `PromptInput`（内部使用受控 `value`/`onValueChange` 绑定组件本地草稿状态），以及 3 个快捷引导胶囊；
- * - **工作区与跨运行时降级**：当处于 Electron 运行时（`canSelectLocalDir === true`）点击工作区胶囊
- *   或提交时无绑定目录，优先调用原生系统目录选择器；在纯 Web 运行时或原生选择器抛出异常时，
- *   自动打开 {@link ManualWorkspacePathDialog} 降级为手动输入节点绝对路径；
- * - **发起会话流程**：提交后串行调用 `createSession` 与 `sendCommand({ submitTurn })`，
- *   成功后立即导航跳转至 `/nodes/$nodeId/sessions/$sessionId`；
- * - **祖先约束**：必须在 TanStack Router 与 `TooltipProvider`（内部胶囊/弹窗）子树内渲染，
- *   并依赖父容器提供明确可用高度以实现居中排版。
+ * - 直接复用 `design/0019` 独立浮起输入舱 {@link ComposerBar}（`mode="welcome"`），卡片内部零 `hr`
+ *   分割线，正下方轻盈上下文底座带集中呈现执行主机、已挂载项目（默认 0 挂载 `纯对话`）与技能入口；
+ * - **H08 并发防重入与 `AUTH_REQUIRED` 纯 GUI 闭环**：同步提交锁命中时返回 `'skipped'` 绝不清稿；
+ *   首次建会遇到 `AUTH_REQUIRED` 时保留草稿并在 `topDockSlot` 挂载 {@link AuthGuideCard}，
+ *   支持系统浏览器授权与一键原地续发；
+ * - 兼容旧版守护进程 `legacyDaemonMode`：仅在旧版 Daemon 模式下提示选择本地工作区目录。
  */
 export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, className }) => {
   const navigate = useNavigate();
@@ -80,8 +120,6 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
 
   const simulatedRuntime = useUiStore((s) => s.simulatedRuntime);
   const openModuleInPane = useUiStore((s) => s.openModuleInPane);
-  const composerQuotes = useWorkspaceStore((s) => s.composerQuotes);
-  const removeComposerQuote = useWorkspaceStore((s) => s.removeComposerQuote);
   const setWorkspaceRoot = useWorkspaceStore((s) => s.setWorkspaceRoot);
 
   const capabilities = React.useMemo(
@@ -93,21 +131,30 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
     draftWorkspaceRoot || sessions[0]?.workspaceRoot || '';
 
   const defaultHarnessKind = React.useMemo<HarnessKind>(() => {
-    const firstAvailable = harnesses.find((h) => h.available);
+    const firstAvailable = harnesses.find(
+      (h) => h.available && String(h.kind) !== 'HARNESS_KIND_ACP',
+    );
     if (firstAvailable?.kind) return firstAvailable.kind as HarnessKind;
     return 'HARNESS_KIND_BAMBOO';
   }, [harnesses]);
 
-  const [prompt, setPrompt] = React.useState('');
+  const [draftMarkup, setDraftMarkup] = React.useState('');
+  const [syncVersion, setSyncVersion] = React.useState(0);
   const [selectedHarness, setSelectedHarness] = React.useState<HarnessKind>(defaultHarnessKind);
-  const [harnessMenuOpen, setHarnessMenuOpen] = React.useState(false);
   const [submitting, setSubmitting] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const [authGuide, setAuthGuide] = React.useState<PendingAuthGuideState | null>(null);
   const [pathDialogOpen, setPathDialogOpen] = React.useState(false);
   const [manualPath, setManualPath] = React.useState(effectiveWorkspaceRoot);
 
+  // H08：同步并发锁，确保连按 Enter 命中锁时立即返回 'skipped' 且绝不清空草稿。
+  const submittingRef = React.useRef(false);
+
   React.useEffect(() => {
-    if (harnesses.length > 0 && !harnesses.some((h) => h.kind === selectedHarness && h.available)) {
+    if (
+      harnesses.length > 0 &&
+      !harnesses.some((h) => h.kind === selectedHarness && h.available)
+    ) {
       setSelectedHarness(defaultHarnessKind);
     }
   }, [defaultHarnessKind, harnesses, selectedHarness]);
@@ -116,7 +163,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
     ? extractProjectName(effectiveWorkspaceRoot)
     : '选择工作区';
 
-  const handleChooseWorkspace = async () => {
+  const handleChooseWorkspace = React.useCallback(async () => {
     setError(null);
     if (capabilities.canSelectLocalDir) {
       try {
@@ -132,116 +179,167 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
     }
     setManualPath(effectiveWorkspaceRoot);
     setPathDialogOpen(true);
-  };
+  }, [capabilities.canSelectLocalDir, effectiveWorkspaceRoot, openNewSessionDraft, setWorkspaceRoot]);
 
-  const handleConfirmManualPath = (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = manualPath.trim();
-    if (!trimmed) return;
-    openNewSessionDraft(trimmed);
-    setWorkspaceRoot(trimmed);
-    setPathDialogOpen(false);
-  };
+  const handleConfirmManualPath = React.useCallback(
+    (e: React.FormEvent) => {
+      e.preventDefault();
+      const trimmed = manualPath.trim();
+      if (!trimmed) return;
+      openNewSessionDraft(trimmed);
+      setWorkspaceRoot(trimmed);
+      setPathDialogOpen(false);
+    },
+    [manualPath, openNewSessionDraft, setWorkspaceRoot],
+  );
 
-  const handleSubmit = React.useCallback(async () => {
-    const text = prompt.trim();
-    if (!text || submitting) return;
+  const handleSubmitDraft = React.useCallback(
+    async (payload: WelcomeDraftSubmitPayload): Promise<ComposerSubmitOutcome> => {
+      const text = payload.prompt.trim();
+      if (!text || submittingRef.current) {
+        return 'skipped';
+      }
 
-    let workspace = legacyDaemonMode ? effectiveWorkspaceRoot.trim() : '';
-    if (legacyDaemonMode && !workspace) {
-      if (capabilities.canSelectLocalDir) {
-        try {
-          const picked = await getVerdorClient().selectDirectory();
-          if (picked) {
-            workspace = picked;
-            openNewSessionDraft(picked);
-            setWorkspaceRoot(picked);
+      let workspace = legacyDaemonMode ? effectiveWorkspaceRoot.trim() : '';
+      if (legacyDaemonMode && !workspace) {
+        if (capabilities.canSelectLocalDir) {
+          try {
+            const picked = await getVerdorClient().selectDirectory();
+            if (picked) {
+              workspace = picked;
+              openNewSessionDraft(picked);
+              setWorkspaceRoot(picked);
+            }
+          } catch {
+            // 降级进入下方的手动工作区路径引导。
           }
-        } catch {
-          // 降级进入下方的手动工作区路径引导。
+        }
+        if (!workspace) {
+          const msg = '当前连接的旧版守护进程需先指定项目工作区目录，再开启新对话。';
+          setError(msg);
+          setManualPath('');
+          setPathDialogOpen(true);
+          return 'skipped';
         }
       }
-      if (!workspace) {
-        setError('当前连接的旧版守护进程需先指定项目工作区目录，再开启新对话。');
-        setManualPath('');
-        setPathDialogOpen(true);
-        return;
-      }
-    }
 
-    setSubmitting(true);
-    setError(null);
-    try {
-      const title = text.length > 36 ? `${text.slice(0, 36)}…` : text;
-      const created = await createSession({
-        workspaceRoot: legacyDaemonMode ? workspace : '',
-        ...(legacyDaemonMode ? {} : { repoIds: [...draftRepoIds] }),
-        harnessKind: selectedHarness,
-        title,
-      });
-
-      const { finalPrompt, mergeMentions } = buildPromptWithQuotes(text, composerQuotes);
-      await sendCommand({
-        sessionId: created.sessionId,
-        submitTurn: { prompt: finalPrompt, mentions: mergeMentions(extractMentionsFromPrompt(text)) },
-      });
-      composerQuotes.forEach(({ id }) => removeComposerQuote(id));
-      if (!legacyDaemonMode) {
-        setDraftRepoIds([]);
-      }
-
-      setPrompt('');
-
-      const targetNodeId = activeNodeId || useConnectionStore.getState().activeNodeId;
-      if (targetNodeId) {
-        void navigate({
-          to: '/nodes/$nodeId/sessions/$sessionId',
-          params: { nodeId: targetNodeId, sessionId: created.sessionId },
+      submittingRef.current = true;
+      setSubmitting(true);
+      setError(null);
+      try {
+        const title = text.length > 36 ? `${text.slice(0, 36)}…` : text;
+        const created = await createSession({
+          workspaceRoot: legacyDaemonMode ? workspace : '',
+          ...(legacyDaemonMode ? {} : { repoIds: [...draftRepoIds] }),
+          harnessKind: payload.harnessKind,
+          ...(payload.modelProvider ? { modelProvider: payload.modelProvider } : {}),
+          ...(payload.modelId ? { modelId: payload.modelId } : {}),
+          ...(payload.harnessOptions && Object.keys(payload.harnessOptions).length > 0
+            ? { harnessOptions: payload.harnessOptions }
+            : {}),
+          title,
         });
+
+        await sendCommand({
+          sessionId: created.sessionId,
+          submitTurn: {
+            prompt: text,
+            mentions: payload.mentions,
+            ...(payload.modelProvider ? { modelProvider: payload.modelProvider } : {}),
+            ...(payload.modelId ? { modelId: payload.modelId } : {}),
+          },
+        });
+
+        if (!legacyDaemonMode) {
+          setDraftRepoIds([]);
+        }
+
+        setAuthGuide(null);
+        setDraftMarkup('');
+        setSyncVersion((v) => v + 1);
+
+        const targetNodeId = activeNodeId || useConnectionStore.getState().activeNodeId;
+        if (targetNodeId) {
+          void navigate({
+            to: '/nodes/$nodeId/sessions/$sessionId',
+            params: { nodeId: targetNodeId, sessionId: created.sessionId },
+          });
+        }
+        return 'sent';
+      } catch (err) {
+        if (isAuthRequiredError(err)) {
+          setError(null);
+          setAuthGuide({
+            providerName: resolveHarnessDisplayName(payload.harnessKind, harnesses),
+            reason: sanitizeAuthGuideReason(err),
+            authUrl: extractSafeAuthUrl(err),
+            pendingPayload: payload,
+          });
+          return 'failed';
+        }
+        setError(err instanceof Error ? err.message : String(err));
+        return 'failed';
+      } finally {
+        submittingRef.current = false;
+        setSubmitting(false);
       }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setSubmitting(false);
-    }
-  }, [
-    activeNodeId,
-    capabilities.canSelectLocalDir,
-    composerQuotes,
-    createSession,
-    draftRepoIds,
-    effectiveWorkspaceRoot,
-    legacyDaemonMode,
-    navigate,
-    openNewSessionDraft,
-    prompt,
-    removeComposerQuote,
-    selectedHarness,
-    sendCommand,
-    setDraftRepoIds,
-    setWorkspaceRoot,
-    submitting,
-  ]);
+    },
+    [
+      activeNodeId,
+      capabilities.canSelectLocalDir,
+      createSession,
+      draftRepoIds,
+      effectiveWorkspaceRoot,
+      harnesses,
+      legacyDaemonMode,
+      navigate,
+      openNewSessionDraft,
+      sendCommand,
+      setDraftRepoIds,
+      setWorkspaceRoot,
+    ],
+  );
+
+  const handleResumeAuthSubmit = React.useCallback(async () => {
+    if (!authGuide) return;
+    await handleSubmitDraft(authGuide.pendingPayload);
+  }, [authGuide, handleSubmitDraft]);
+
+  const handleOpenSettings = React.useCallback(
+    (section: 'projects' | 'harnesses') => {
+      const targetNodeId = activeNodeId || useConnectionStore.getState().activeNodeId;
+      if (!targetNodeId) return;
+      void navigate({
+        to: '/nodes/$nodeId/settings',
+        params: { nodeId: targetNodeId },
+        search: { section },
+      });
+    },
+    [activeNodeId, navigate],
+  );
 
   const latestSession = sessions[0] ?? null;
 
-  const selectableHarnesses = React.useMemo<HarnessInfo__Output[]>(() => {
-    if (harnesses.length > 0) return harnesses;
-    return [
-      {
-        id: 'bamboo',
-        kind: 'HARNESS_KIND_BAMBOO',
-        displayName: 'BambooHarness',
-        version: '',
-        protocol: 'native',
-        available: true,
-        unavailableReason: '',
-        capabilities: null,
-      },
-    ];
-  }, [harnesses]);
+  const welcomePlaceholder = legacyDaemonMode
+    ? effectiveWorkspaceRoot
+      ? `你想在 ${projectName} 中处理哪项任务？`
+      : '选择项目工作区，输入任务开启新对话…'
+    : draftRepoIds.length > 0
+      ? `已选 ${draftRepoIds.length} 个项目，直接输入任务（支持光标处 @ / # / /）…`
+      : registeredRepos.length > 0
+        ? '直接提问开启对话，键入 @ 引用文件/对话、# 插件实体或 / 指令…'
+        : '直接提问开启新对话（默认纯对话 0 挂载，随时在下方挂载项目）…';
 
-  const activeHarnessName = resolveHarnessDisplayName(selectedHarness, selectableHarnesses);
+  const authDockNode = authGuide ? (
+    <AuthGuideCard
+      providerName={authGuide.providerName}
+      reason={authGuide.reason}
+      authUrl={authGuide.authUrl}
+      busy={submitting}
+      onResumeSubmit={handleResumeAuthSubmit}
+      onDismiss={() => setAuthGuide(null)}
+    />
+  ) : null;
 
   return (
     <section
@@ -251,7 +349,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
         className,
       )}
     >
-      <div className="flex w-full max-w-[680px] flex-col items-center">
+      <div className="flex w-full max-w-[740px] flex-col items-center">
         <VerdorBrandIcon size={38} className="mb-4" />
 
         <h1 className="font-serif text-[32px] font-medium tracking-[-0.01em] text-foreground">
@@ -261,87 +359,38 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
           隐于数字幽篁之中，以静谧之心破解代码繁局
         </p>
 
-        {/* 居中圆角对话发起输入框 */}
-        <PromptInput
-          value={prompt}
-          onValueChange={setPrompt}
-          isLoading={submitting}
-          disabled={submitting}
-          onSubmit={() => void handleSubmit()}
-          className="mt-7 w-full shadow-[0_2px_12px_rgba(0,0,0,0.04)]"
-        >
-          <ComposerAttachments quotes={composerQuotes} onRemoveQuote={removeComposerQuote} />
-          <PromptInputTextarea
-            rows={3}
-            placeholder={
-              legacyDaemonMode
-                ? effectiveWorkspaceRoot
-                  ? `你想在 ${projectName} 中处理哪项任务？`
-                  : '选择项目工作区，输入任务开启新对话…'
-                : draftRepoIds.length > 0
-                  ? `已选 ${draftRepoIds.length} 个项目，直接输入任务开启新对话…`
-                  : registeredRepos.length > 0
-                    ? '直接提问开启对话，或随时挂载项目库中的仓库…'
-                    : '直接提问开启新对话，亦可稍后在顶栏挂载项目…'
-            }
-            className="text-[15px]"
-          />
-
-          <PromptInputActions>
-            <div className="flex min-w-0 items-center gap-1.5">
-              {legacyDaemonMode ? (
-                <button
-                  type="button"
-                  onClick={() => void handleChooseWorkspace()}
-                  title={effectiveWorkspaceRoot || '选择项目工作区目录'}
-                  className="inline-flex max-w-[220px] items-center gap-1.5 rounded-md bg-muted px-2 py-1 font-mono text-[12px] text-foreground tx-fast cursor-pointer hover:bg-accent"
-                >
-                  <FolderOpen
-                    className="size-3.5 shrink-0 text-muted-foreground"
-                    strokeWidth={1.75}
-                  />
-                  <span className="truncate">{projectName}</span>
-                </button>
-              ) : (
-                <ProjectMountCapsule mode="draft" />
-              )}
-            </div>
-
-            <div className="flex shrink-0 items-center gap-2">
-              <HarnessSelectorPopover
-                open={harnessMenuOpen}
-                onOpenChange={setHarnessMenuOpen}
-                selectedHarness={selectedHarness}
-                onSelectHarness={setSelectedHarness}
-                selectableHarnesses={selectableHarnesses}
-                activeHarnessName={activeHarnessName}
-              />
-
-              <button
-                type="button"
-                disabled={!prompt.trim() || submitting}
-                onClick={() => void handleSubmit()}
-                aria-label="开始对话"
-                title="发送并创建会话"
-                className="flex size-8 items-center justify-center rounded-xl bg-primary text-primary-foreground tx-fast cursor-pointer hover:opacity-90 active:scale-95 disabled:pointer-events-none disabled:opacity-45"
-              >
-                {submitting ? (
-                  <Loader2 className="size-4 spin-slow" strokeWidth={1.75} />
-                ) : (
-                  <ArrowUp className="size-4" strokeWidth={1.75} />
-                )}
-              </button>
-            </div>
-          </PromptInputActions>
-        </PromptInput>
+        {/* 复用独立浮起零 hr 输入舱、AUTH_REQUIRED 纯 GUI 引导卡与下方轻盈上下文底座带 */}
+        <ComposerBar
+          mode="welcome"
+          sessionId={null}
+          workspaceRoot={effectiveWorkspaceRoot}
+          draftMarkup={draftMarkup}
+          syncVersion={syncVersion}
+          onDraftMarkupChange={setDraftMarkup}
+          selectedHarnessKind={selectedHarness}
+          onHarnessChange={setSelectedHarness}
+          onSubmitDraft={handleSubmitDraft}
+          topDockSlot={authDockNode}
+          submitting={submitting}
+          placeholder={welcomePlaceholder}
+          onChooseLegacyWorkspace={() => void handleChooseWorkspace()}
+          legacyWorkspaceRoot={effectiveWorkspaceRoot}
+          onOpenConnectNodes={() => void navigate({ to: '/connect' })}
+          onOpenProjectSettings={() => handleOpenSettings('projects')}
+          onOpenSettings={() => handleOpenSettings('harnesses')}
+          className="mt-7 w-full"
+        />
 
         {error ? (
-          <div className="mt-3 w-full rounded-xl border border-destructive/30 bg-destructive/8 px-3.5 py-2 text-[12.5px] text-destructive">
+          <div
+            role="alert"
+            className="mt-3 w-full rounded-xl border border-destructive/30 bg-destructive/8 px-3.5 py-2 text-[12.5px] text-destructive"
+          >
             {error}
           </div>
         ) : null}
 
-        {/* 三枚快速起步引导胶囊 */}
+        {/* 三枚低对比度快捷起步胶囊 */}
         <div className="mt-4 flex flex-wrap justify-center gap-2">
           <button
             type="button"
@@ -352,7 +401,8 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                   params: { nodeId: activeNodeId, sessionId: latestSession.sessionId },
                 });
               } else {
-                setPrompt('帮我梳理当前仓库的核心目录结构与模块依赖关系。');
+                setDraftMarkup('帮我梳理当前仓库的核心目录结构与模块依赖关系。');
+                setSyncVersion((v) => v + 1);
               }
             }}
             className="rounded-full border border-border bg-card px-3.5 py-1.5 text-[13px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"

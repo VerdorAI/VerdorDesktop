@@ -197,6 +197,12 @@ export function sanitizePreferences(
     }
     sanitized.localSessionAliases = aliases;
   }
+  if (typeof input.codeWrap === 'boolean') {
+    sanitized.codeWrap = input.codeWrap;
+  }
+  if (typeof input.webPreviewEnabled === 'boolean') {
+    sanitized.webPreviewEnabled = input.webPreviewEnabled;
+  }
   if (typeof input.webLinkPreviewEnabled === 'boolean') {
     sanitized.webLinkPreviewEnabled = input.webLinkPreviewEnabled;
   }

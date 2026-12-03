@@ -1,12 +1,14 @@
 import * as React from 'react';
-import type { PluginLinkPatternRule } from '@shared/types/index';
+import type { InlineLabelPresentation, PluginLinkPatternRule } from '@shared/types/index';
 import { cn } from '@/lib/utils';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import type { FileSnippetSource } from './FileHoverCard';
-import { LinkHoverCard } from './LinkHoverCard';
+import { InlineLabel } from './InlineLabel';
+import { LinkHoverCard, type HoverCardAlign, type HoverCardSide } from './LinkHoverCard';
 import { classifyLinkTarget } from './linkRouter';
+import { resolveLabelPresentation } from './resolveLabelPresentation';
 import {
   isPrefetchableRouteKind,
   linkPreviewCache,
@@ -41,6 +43,12 @@ export interface SmartThreadLinkProps
   readonly node?: unknown;
   /** 局部覆写上下文中注入的插件链接规则，常用于测试或特定容器隔离。 */
   readonly pluginLinkRules?: readonly PluginLinkPatternRule[];
+  /** 可选插件自定义三段式行内 Label 覆写。 */
+  readonly labelOverride?: Partial<InlineLabelPresentation> | null;
+  /** 可选浮层默认弹出方位（如时间轴节点可传 `'right'`）。 */
+  readonly defaultSide?: HoverCardSide;
+  /** 可选浮层默认对齐方式（如时间轴节点可传 `'start'`）。 */
+  readonly defaultAlign?: HoverCardAlign;
   /**
    * 覆盖默认的全局 250 容量链接预览缓存实例。
    *
@@ -72,17 +80,21 @@ function extractPlainChildrenText(children: React.ReactNode): string {
 
 // 排除流式未闭合分支后的已解析链接内部渲染属性
 interface ResolvedSmartThreadLinkProps {
-  readonly href: string;                                                              // 标准化非空原始链接地址
-  readonly route: Exclude<ReturnType<typeof classifyLinkTarget>, { kind: 'incomplete' }>; // 已落入五路正式路由的结果
-  readonly hostId: string;                                                            // 当前活跃节点标识
-  readonly workspaceRoot: string;                                                     // 当前工作区根目录路径
-  readonly className?: string;                                                        // 透传至链接元素的 CSS 类名
-  readonly title?: string;                                                            // 透传至链接元素的 title 属性
-  readonly onClick?: React.MouseEventHandler<HTMLAnchorElement>;                      // 外层传入的点击事件处理器
-  readonly cache: LinkPreviewCache;                                                   // 使用的卡片预览缓存实例
-  readonly fetcher?: PreviewLinkFetcher;                                              // 可选自定义预取请求器
-  readonly fileSnippetSource?: FileSnippetSource;                                     // 可选文件片段数据源
-  readonly children?: React.ReactNode;                                                // 链接内部渲染子元素
+  readonly href: string;
+  readonly route: Exclude<ReturnType<typeof classifyLinkTarget>, { kind: 'incomplete' }>;
+  readonly hostId: string;
+  readonly workspaceRoot: string;
+  readonly webPreviewEnabled: boolean;
+  readonly className?: string;
+  readonly title?: string;
+  readonly onClick?: React.MouseEventHandler<HTMLAnchorElement>;
+  readonly labelOverride?: Partial<InlineLabelPresentation> | null;
+  readonly defaultSide?: HoverCardSide;
+  readonly defaultAlign?: HoverCardAlign;
+  readonly cache: LinkPreviewCache;
+  readonly fetcher?: PreviewLinkFetcher;
+  readonly fileSnippetSource?: FileSnippetSource;
+  readonly children?: React.ReactNode;
 }
 
 function ResolvedSmartThreadLink({
@@ -90,16 +102,22 @@ function ResolvedSmartThreadLink({
   route,
   hostId,
   workspaceRoot,
+  webPreviewEnabled,
   className,
   title,
   onClick,
+  labelOverride,
+  defaultSide,
+  defaultAlign,
   cache,
   fetcher,
   fileSnippetSource,
   children,
 }: ResolvedSmartThreadLinkProps) {
   const triggerRef = React.useRef<HTMLAnchorElement | null>(null);
-  const shouldFetchCard = isPrefetchableRouteKind(route.kind);
+  const shouldFetchCard =
+    isPrefetchableRouteKind(route.kind) &&
+    !(route.kind === 'web_og' && !webPreviewEnabled);
 
   useLinkPreviewPrefetch(triggerRef, {
     url: route.normalizedUrl,
@@ -115,9 +133,21 @@ function ResolvedSmartThreadLink({
   const resolvedCard =
     shouldFetchCard && entry?.status === 'ready' && entry.result?.ok ? entry.result.card : null;
   const resolvedSource = entry?.result?.source;
-  const resolvedPluginId = entry?.result?.pluginId;
+  const resolvedPluginId =
+    entry?.result?.pluginId ?? (route.kind === 'plugin' ? route.plugin.pluginId : undefined);
 
   const linkText = React.useMemo(() => extractPlainChildrenText(children), [children]);
+
+  const labelPresentation = React.useMemo(
+    () =>
+      resolveLabelPresentation({
+        route,
+        markdownText: linkText,
+        card: resolvedCard,
+        pluginOverride: labelOverride,
+      }),
+    [route, linkText, resolvedCard, labelOverride],
+  );
 
   const handleHoverStart = React.useCallback(() => {
     if (!shouldFetchCard) return;
@@ -128,9 +158,20 @@ function ResolvedSmartThreadLink({
       hostId,
       url: route.normalizedUrl,
       workspaceId: workspaceRoot || undefined,
+      routeKind: route.kind,
+      allowWebPreview: webPreviewEnabled,
       fetcher,
     });
-  }, [shouldFetchCard, cache, hostId, route.normalizedUrl, workspaceRoot, fetcher]);
+  }, [
+    shouldFetchCard,
+    cache,
+    hostId,
+    route.normalizedUrl,
+    route.kind,
+    workspaceRoot,
+    webPreviewEnabled,
+    fetcher,
+  ]);
 
   const handleOpenInRightSide = React.useCallback(() => {
     if (route.kind === 'file') {
@@ -140,6 +181,23 @@ function ResolvedSmartThreadLink({
     useUiStore.getState().openModuleInPane(0, 'browser');
   }, [route]);
 
+  const handleOpenPlugin = React.useCallback(
+    (pluginId?: string) => {
+      if (pluginId) {
+        const opened = useUiStore.getState().openPluginInPane(0, pluginId);
+        if (opened) return;
+      }
+      if (/^https?:\/\//i.test(href)) {
+        try {
+          window.open(href, '_blank', 'noopener,noreferrer');
+        } catch {
+          // 忽略无头/沙箱测试环境窗口打开异常
+        }
+      }
+    },
+    [href],
+  );
+
   const handleLinkClick = React.useCallback(
     (e: React.MouseEvent<HTMLAnchorElement>) => {
       onClick?.(e);
@@ -147,7 +205,10 @@ function ResolvedSmartThreadLink({
       if (route.kind === 'file') {
         e.preventDefault();
         useWorkspaceStore.getState().openRightSideForFile(route.file.filePath);
-      } else if (route.kind === 'builtin' && (route.builtin.kind === 'session' || route.builtin.kind === 'artifact')) {
+      } else if (
+        route.kind === 'builtin' &&
+        (route.builtin.kind === 'session' || route.builtin.kind === 'artifact')
+      ) {
         e.preventDefault();
       }
     },
@@ -164,14 +225,20 @@ function ResolvedSmartThreadLink({
       linkText={linkText}
       workspaceRoot={workspaceRoot}
       fileSnippetSource={fileSnippetSource}
+      defaultSide={defaultSide}
+      defaultAlign={defaultAlign}
+      bareTrigger
       triggerRef={triggerRef}
       className={className}
       title={title}
       onLinkClick={handleLinkClick}
       onHoverStart={handleHoverStart}
       onOpenInRightSide={handleOpenInRightSide}
+      onOpenPlugin={handleOpenPlugin}
     >
-      {children}
+      <InlineLabel presentation={labelPresentation}>
+        {children !== undefined && children !== null ? children : labelPresentation.displayName}
+      </InlineLabel>
     </LinkHoverCard>
   );
 }
@@ -184,17 +251,11 @@ function ResolvedSmartThreadLink({
  * `[Renderer]` 面向 Markdown 与会话时间线的五路智能链接组件（`components={{ a: SmartThreadLink }}`）。
  *
  * @remarks
- * 本组件读取 {@link PluginLinkRulesContext}、{@link useUiStore}、{@link useConnectionStore} 与
- * {@link useWorkspaceStore} 并完成如下边界控制：
  * - **流式零 RPC 硬保护**：当链接为 `streamdown:incomplete-link` 或空串时，立即返回静态 `<span>`
  *   （`data-slot="incomplete-thread-link"`），**零** RPC 调用且不挂载 PreviewCard；
- * - **五路路由调度**：经由 {@link LinkHoverCard} 将本地文件连接至 `FileHoverCard`（左键拦截并打开
- *   右侧文件面板），插件/内置/公网链接走视口懒预取与悬停即时补抓并渲染 `UniversalLinkCard`，
- *   内网、禁用预览或不支持协议降级为 500ms Tooltip；
- * - **内部协议拦截**：点击 `session` / `artifact` 内部协议链接时自动阻止浏览器默认跳转。
- *
- * @param props - 链接组件属性，详见 {@link SmartThreadLinkProps}
- * @returns 静态流式占位 `<span>` 或完整挂载悬浮预览与右键菜单的链接元素
+ * - **三段式行内 Label**：正式链接统一以 {@link InlineLabel} 呈现独立色系与尾标克制语义
+ *   （本地文件/Diff/图片无尾标，外链/会话/插件保留尾标或状态徽标）；
+ * - **隐私开关联动**：监听 `useUiStore.webPreviewEnabled`，关闭时公网链接直接降级 Tooltip 零抓包。
  */
 export function SmartThreadLink({
   href,
@@ -204,6 +265,9 @@ export function SmartThreadLink({
   onClick,
   node: _node,
   pluginLinkRules: propRules,
+  labelOverride,
+  defaultSide,
+  defaultAlign,
   cache = linkPreviewCache,
   fetcher,
   fileSnippetSource,
@@ -211,7 +275,7 @@ export function SmartThreadLink({
   const contextRules = React.useContext(PluginLinkRulesContext);
   const pluginLinkRules = propRules ?? contextRules;
 
-  const webLinkPreviewEnabled = useUiStore((s) => s.webLinkPreviewEnabled);
+  const webPreviewEnabled = useUiStore((s) => s.webPreviewEnabled);
   const activeNodeId = useConnectionStore(
     (s) => s.activeNodeId || s.connection.endpointAddress || 'default',
   );
@@ -221,9 +285,9 @@ export function SmartThreadLink({
     () =>
       classifyLinkTarget(href, {
         pluginLinkRules,
-        webLinkPreviewEnabled,
+        webLinkPreviewEnabled: webPreviewEnabled,
       }),
-    [href, pluginLinkRules, webLinkPreviewEnabled],
+    [href, pluginLinkRules, webPreviewEnabled],
   );
 
   // 流式未闭合链接严格守卫：零 RPC 请求、零 PreviewCard 挂载
@@ -247,9 +311,13 @@ export function SmartThreadLink({
       route={route}
       hostId={activeNodeId}
       workspaceRoot={workspaceRoot}
+      webPreviewEnabled={webPreviewEnabled}
       className={className}
       title={title}
       onClick={onClick}
+      labelOverride={labelOverride}
+      defaultSide={defaultSide}
+      defaultAlign={defaultAlign}
       cache={cache}
       fetcher={fetcher}
       fileSnippetSource={fileSnippetSource}

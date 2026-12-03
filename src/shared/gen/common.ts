@@ -18,6 +18,8 @@ export interface ProtoGrpcType {
         HarnessKind: EnumTypeDefinition
         InstructionSnapshotMeta: MessageTypeDefinition
         InstructionSource: EnumTypeDefinition
+        SessionConfigChoice: MessageTypeDefinition
+        SessionConfigOption: MessageTypeDefinition
         TaskScope: EnumTypeDefinition
         TaskStatus: EnumTypeDefinition
         TurnStatus: EnumTypeDefinition

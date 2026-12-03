@@ -1,13 +1,65 @@
 import * as React from 'react';
-import { ComposerBar, type ComposerBarProps } from '@/features/composer/index';
+import type { PersistedLocalQueueItem } from '@shared/types/index';
+import type { TimelineTurnStatus } from '@/entities/timeline/index';
+import {
+  AuthGuideCard,
+  ElicitationDock,
+  LocalQueueBar,
+  useSessionLocalQueue,
+  type ElicitationRequest,
+  type ElicitationResponsePayload,
+  type LocalQueueTurnTerminalStatus,
+} from '@/features/approval/index';
+import {
+  ComposerBar,
+  extractMentionsFromMarkup,
+  markupToPlainPrompt,
+  type ComposerBarProps,
+  type LocalQueueEnqueuePayload,
+} from '@/features/composer/index';
 import { cn } from '@/lib/utils';
+import { useConnectionStore } from '@/stores/connection.store';
 import { useSessionStore } from '@/stores/session.store';
+import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { ChatTimeline } from './ChatTimeline';
+import {
+  FloatingPlanPill,
+  extractSessionPlanEntries,
+  type FloatingPlanEntry,
+} from './FloatingPlanPill';
 
 // ==============================
 // 导出属性契约与会话页面容器
 // ==============================
+
+/**
+ * 触发 `AUTH_REQUIRED` 时冻结捕获的完整待发快照（H12：授权完成后精确重发失败快照）。
+ */
+export interface PendingAuthSubmissionSnapshot {
+  /** 触发授权失败时归属的会话 ID。 */
+  readonly sessionId: string;
+  /** 已展开纯文本提示词。 */
+  readonly prompt: string;
+  /** 保留行内引用标记的原始 `draftMarkup`。 */
+  readonly markup: string;
+  /** 从快照中提取去重后的上下文引用列表。 */
+  readonly mentions: readonly string[];
+}
+
+/**
+ * 触发纯 GUI 授权引导卡的上下文描述。
+ */
+export interface SessionAuthPromptState {
+  /** 需要授权的具名 Provider 名称。 */
+  readonly providerName: string;
+  /** 可选简要原因描述。 */
+  readonly reason?: string;
+  /** 可选 OAuth 系统浏览器跳转地址。 */
+  readonly authUrl?: string;
+  /** 触发本次授权拦截时的完整待发快照（用于精确续发，不盲读当前编辑区）。 */
+  readonly pendingSubmission?: PendingAuthSubmissionSnapshot;
+}
 
 /**
  * {@link SessionChatPage} 组件的输入属性。
@@ -21,6 +73,16 @@ export interface SessionChatPageProps {
   onOpenDiff?: (filePath?: string) => void;
   /** 点击轮次检查点按钮时触发的自定义跳转回调。 */
   onOpenCheckpoints?: () => void;
+  /** 可选显式注入的执行计划条目列表；省略时自动从会话时间轴中提取最新计划快照。 */
+  planEntries?: readonly FloatingPlanEntry[];
+  /** 可选外部注入的待处理 ACP Elicitation 问询队列。 */
+  elicitationRequests?: readonly ElicitationRequest[];
+  /** 响应 ACP Elicitation 问询时的回调。 */
+  onRespondElicitation?: (payload: ElicitationResponsePayload) => Promise<void> | void;
+  /** 可选外部注入的 `AUTH_REQUIRED` 授权引导上下文。 */
+  authPrompt?: SessionAuthPromptState | null;
+  /** 可选外部浏览器打开覆盖回调（用于单测或主进程桥接）。 */
+  onOpenExternalUrl?: (url: string) => boolean | Promise<boolean> | void;
   /** 透传给底部 {@link ComposerBar} 的部分覆盖属性。 */
   composerProps?: Partial<ComposerBarProps>;
   /** 附加到 `<section>` 根容器的样式类名。 */
@@ -28,32 +90,152 @@ export interface SessionChatPageProps {
 }
 
 /**
+ * `[Renderer]` 根据协议 `turnStatus` 与末轮已提交状态推导本轮终态（H02 区分正常完成 vs 中止/失败）。
+ */
+export function resolveLastTurnTerminalStatus(
+  turnStatus: string,
+  lastCommittedStatus?: TimelineTurnStatus | null,
+): LocalQueueTurnTerminalStatus {
+  if (turnStatus === 'TURN_STATUS_ABORTED') return 'aborted';
+  if (turnStatus === 'TURN_STATUS_FAILED') return 'failed';
+  if (
+    lastCommittedStatus === 'aborted' ||
+    lastCommittedStatus === 'failed' ||
+    lastCommittedStatus === 'completed'
+  ) {
+    return lastCommittedStatus;
+  }
+  if (turnStatus === 'TURN_STATUS_COMPLETED') return 'completed';
+  return null;
+}
+
+/**
+ * `[Renderer]` 根据当前草稿构建不可变待发快照（供 H12 授权恢复精确重发）。
+ */
+export function buildPendingAuthSnapshot(
+  sessionId: string,
+  markup: string,
+  plainTextOverride?: string,
+): PendingAuthSubmissionSnapshot | undefined {
+  const cleanSessionId = sessionId.trim();
+  const prompt = (plainTextOverride ?? markupToPlainPrompt(markup)).trim();
+  if (!cleanSessionId || !prompt) return undefined;
+  return {
+    sessionId: cleanSessionId,
+    prompt,
+    markup,
+    mentions: extractMentionsFromMarkup(markup),
+  };
+}
+
+function extractUrlFromError(err: unknown): string | undefined {
+  const text = err instanceof Error ? err.message : String(err ?? '');
+  const match = text.match(/https?:\/\/[^\s"'<>]+/i);
+  return match?.[0];
+}
+
+function resolveSessionProviderDisplayName(
+  harnessKind: unknown,
+  harnesses: ReadonlyArray<{ readonly kind?: unknown; readonly displayName?: string }>,
+): string {
+  const matched = harnesses.find((h) => h.kind === harnessKind && h.displayName);
+  if (matched?.displayName) return matched.displayName;
+  if (typeof harnessKind === 'string' && harnessKind.trim()) {
+    return harnessKind
+      .replace(/^HARNESS_KIND_/i, '')
+      .split('_')
+      .filter(Boolean)
+      .map((s) => s[0].toUpperCase() + s.slice(1).toLowerCase())
+      .join(' ');
+  }
+  return '当前 Provider';
+}
+
+/**
  * `[Renderer]` 会话主舞台页面容器（对应 `/nodes/$nodeId/sessions/$sessionId`）。
  *
  * @remarks
- * 纵向装配 {@link ChatTimeline} 与底部浮动 {@link ComposerBar}，并负责两项跨 Store 同步副作用：
- * 1. 当路由传入的 `sessionId` 与 `useSessionStore` 当前 `activeSessionId` 不一致时，自动触发
- *    `selectSession(sessionId)` 切换活跃会话并同步快照；
- * 2. 将 `workspaceRoot` 覆盖值或会话自身的 `effectiveCwd` / `workspaceRoot` 同步写入
- *    `useWorkspaceStore`，确保检查器与文件提及补全始终对齐正确的工作目录。
- *
- * @param props - 组件属性，参见 {@link SessionChatPageProps}
- * @returns 会话舞台 `<section>` 布局节点
+ * 统一装配：
+ * - 顶部中央悬浮计划胶囊 {@link FloatingPlanPill}（并在存在计划时自动为时间轴顶部预留留白）；
+ * - 主对话时间轴 {@link ChatTimeline}；
+ * - 输入舱上方同槽位阻塞停靠区（{@link AuthGuideCard} / {@link ElicitationDock} 聚焦最前沿 1 张）
+ *   与按 `sessionId` 落盘持久化的本机待发队列 {@link LocalQueueBar}；
+ * - 底部独立悬浮输入舱 {@link ComposerBar}，并按 `sessionId` 隔离未发送草稿（H13）、冻结捕获
+ *   授权待发快照（H12）、严格以 `activeSessionIdRef` 守卫跨会话 UI 更新（H03）。
  */
 export function SessionChatPage({
   sessionId,
   workspaceRoot,
   onOpenDiff,
   onOpenCheckpoints,
+  planEntries: propPlanEntries,
+  elicitationRequests = [],
+  onRespondElicitation,
+  authPrompt: propAuthPrompt,
+  onOpenExternalUrl,
   composerProps,
   className,
 }: SessionChatPageProps) {
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
   const selectSession = useSessionStore((s) => s.selectSession);
-  const sessionWorkspaceRoot = useSessionStore(
-    (s) => s.view.session?.effectiveCwd || s.view.session?.workspaceRoot || '',
-  );
+  const sendCommand = useSessionStore((s) => s.sendCommand);
+  const sessionItems = useSessionStore((s) => s.view.items);
+  const committedTurns = useSessionStore((s) => s.committedTurns);
+  const pendingApprovals = useSessionStore((s) => s.view.pendingApprovals);
+  const sessionSummary = useSessionStore((s) => s.view.session);
+  const turnStatus = useSessionStore((s) => s.view.turnStatus);
+  const activeTurnStatus = useSessionStore((s) => s.activeTurn?.status ?? null);
+  const lastError = useSessionStore((s) => s.view.lastError);
+  const harnesses = useConnectionStore((s) => s.connection.harnesses);
   const setWorkspaceRoot = useWorkspaceStore((s) => s.setWorkspaceRoot);
+  const pushToast = useUiStore((s) => s.pushToast);
+
+  const effectiveSessionId = sessionId ?? activeSessionId;
+  const sessionKey = (effectiveSessionId || '').trim();
+  const sessionWorkspaceRoot = sessionSummary?.effectiveCwd || sessionSummary?.workspaceRoot || '';
+  const effectiveWorkspaceRoot = workspaceRoot || sessionWorkspaceRoot;
+
+  // H13：按 sessionId 隔离未发送草稿，切换会话时保存旧草稿并加载目标会话草稿
+  const draftBySessionRef = React.useRef<Map<string, string>>(new Map());
+  const prevSessionKeyRef = React.useRef<string>(sessionKey);
+  const latestLocalDraftRef = React.useRef<string>('');
+
+  const [localDraftMarkup, setLocalDraftMarkup] = React.useState('');
+  const [localSyncVersion, setLocalSyncVersion] = React.useState(0);
+  const [localAuthPrompt, setLocalAuthPrompt] = React.useState<SessionAuthPromptState | null>(null);
+  const [resumingAuth, setResumingAuth] = React.useState(false);
+
+  const activeSessionIdRef = React.useRef(effectiveSessionId);
+  const resumeGenRef = React.useRef(0);
+
+  const isControlledDraft = composerProps?.draftMarkup !== undefined;
+  const draftMarkup = isControlledDraft ? (composerProps?.draftMarkup ?? '') : localDraftMarkup;
+  const syncVersion =
+    composerProps?.syncVersion !== undefined ? composerProps.syncVersion : localSyncVersion;
+
+  latestLocalDraftRef.current = draftMarkup;
+
+  // 切换会话时：保存旧会话草稿、恢复目标会话草稿并递增 syncVersion，同时重置瞬态授权引导与代次（H13 & incidents/0008）
+  React.useEffect(() => {
+    const prevKey = prevSessionKeyRef.current;
+    if (prevKey !== sessionKey) {
+      if (prevKey && !isControlledDraft) {
+        draftBySessionRef.current.set(prevKey, latestLocalDraftRef.current);
+      }
+      prevSessionKeyRef.current = sessionKey;
+      if (!isControlledDraft) {
+        const restored = sessionKey ? (draftBySessionRef.current.get(sessionKey) ?? '') : '';
+        setLocalDraftMarkup(restored);
+        latestLocalDraftRef.current = restored;
+        setLocalSyncVersion((v) => v + 1);
+      }
+    }
+
+    activeSessionIdRef.current = effectiveSessionId;
+    resumeGenRef.current += 1;
+    setLocalAuthPrompt(null);
+    setResumingAuth(false);
+  }, [effectiveSessionId, sessionKey, isControlledDraft]);
 
   // 直接通过 URL 导航至指定会话时，保持路由参数与 SessionStore 同步。
   React.useEffect(() => {
@@ -62,26 +244,286 @@ export function SessionChatPage({
   }, [sessionId, activeSessionId, selectSession]);
 
   // 将当前有效工作区路径同步到 WorkspaceStore，服务右侧检查器与 @mention 文件补全。
-  const effectiveWorkspaceRoot = workspaceRoot || sessionWorkspaceRoot;
   React.useEffect(() => {
     if (!effectiveWorkspaceRoot) return;
     setWorkspaceRoot(effectiveWorkspaceRoot);
   }, [effectiveWorkspaceRoot, setWorkspaceRoot]);
 
+  const resolvedPlanEntries = React.useMemo(() => {
+    if (propPlanEntries) return propPlanEntries;
+    return extractSessionPlanEntries(sessionItems);
+  }, [propPlanEntries, sessionItems]);
+
+  const hasFloatingPlan = resolvedPlanEntries.length > 0;
+  const activeAuthPrompt = propAuthPrompt !== undefined ? propAuthPrompt : localAuthPrompt;
+  const isTurnRunning =
+    activeTurnStatus === 'running' || turnStatus === 'TURN_STATUS_RUNNING';
+
+  const lastCommittedStatus =
+    committedTurns.length > 0 ? committedTurns[committedTurns.length - 1]?.status ?? null : null;
+  const lastTurnTerminalStatus = React.useMemo(
+    () => resolveLastTurnTerminalStatus(turnStatus, lastCommittedStatus),
+    [turnStatus, lastCommittedStatus],
+  );
+
+  const hasBlockingGate = Boolean(
+    activeAuthPrompt || elicitationRequests.length > 0 || pendingApprovals.length > 0,
+  );
+
+  const handleDraftMarkupChange = React.useCallback(
+    (nextMarkup: string) => {
+      if (sessionKey && !isControlledDraft) {
+        draftBySessionRef.current.set(sessionKey, nextMarkup);
+      }
+      if (!isControlledDraft) {
+        latestLocalDraftRef.current = nextMarkup;
+        setLocalDraftMarkup(nextMarkup);
+      }
+      composerProps?.onDraftMarkupChange?.(nextMarkup);
+    },
+    [sessionKey, isControlledDraft, composerProps],
+  );
+
+  const handleDispatchQueuedItem = React.useCallback(
+    async (item: PersistedLocalQueueItem): Promise<boolean> => {
+      const targetSessionId = activeSessionIdRef.current;
+      if (!targetSessionId || item.sessionId !== targetSessionId) return false;
+      const snapshot = buildPendingAuthSnapshot(
+        targetSessionId,
+        item.markup || item.plainText,
+        item.plainText,
+      );
+      if (!snapshot) return true;
+
+      try {
+        await sendCommand({
+          sessionId: targetSessionId,
+          submitTurn: {
+            prompt: snapshot.prompt,
+            mentions: [...snapshot.mentions],
+          },
+        });
+        return true;
+      } catch (err) {
+        // H03：所有可见 UI 提示与授权弹卡必须位于同会话守卫内，绝不把会话 A 的提示弹到会话 B
+        if (activeSessionIdRef.current === targetSessionId) {
+          const msg = err instanceof Error ? err.message : String(err ?? '');
+          if (/\bauth[_\s-]?required\b|未授权|需授权|unauthorized|unauthenticated/i.test(msg)) {
+            const providerName = resolveSessionProviderDisplayName(
+              sessionSummary?.harnessKind,
+              harnesses,
+            );
+            setLocalAuthPrompt({
+              providerName,
+              reason: msg,
+              authUrl: extractUrlFromError(err),
+              pendingSubmission: snapshot,
+            });
+          }
+          pushToast(msg || '续发本机队列消息失败', 'error');
+        }
+        return false;
+      }
+    },
+    [sendCommand, sessionSummary?.harnessKind, harnesses, pushToast],
+  );
+
+  const localQueue = useSessionLocalQueue({
+    sessionId: effectiveSessionId,
+    isTurnRunning,
+    lastTurnTerminalStatus,
+    hasBlockingGate,
+    hasError: Boolean(lastError),
+    onDispatchItem: handleDispatchQueuedItem,
+  });
+
+  const handleLocalQueueEnqueue = React.useCallback(
+    (payload: LocalQueueEnqueuePayload) => {
+      localQueue.enqueue({
+        markup: payload.markup,
+        plainText: payload.plainText,
+      });
+      composerProps?.onLocalQueueEnqueue?.(payload);
+    },
+    [localQueue, composerProps],
+  );
+
+  const handleEditQueuedItem = React.useCallback(
+    (item: PersistedLocalQueueItem) => {
+      localQueue.remove(item.id);
+      const restored = item.markup || item.plainText;
+      if (sessionKey && !isControlledDraft) {
+        draftBySessionRef.current.set(sessionKey, restored);
+      }
+      if (!isControlledDraft) {
+        latestLocalDraftRef.current = restored;
+        setLocalDraftMarkup(restored);
+        setLocalSyncVersion((v) => v + 1);
+      }
+      composerProps?.onDraftMarkupChange?.(restored);
+    },
+    [localQueue, sessionKey, isControlledDraft, composerProps],
+  );
+
+  const handleAuthRequired = React.useCallback(
+    (error: unknown) => {
+      const targetSessionId = activeSessionIdRef.current || '';
+      const providerName = resolveSessionProviderDisplayName(
+        sessionSummary?.harnessKind,
+        harnesses,
+      );
+      const reason = error instanceof Error ? error.message : String(error ?? '');
+      // H12：冻结捕获当前触发失败的完整待发快照，确保授权完成后精确重发该份快照
+      const snapshot = buildPendingAuthSnapshot(targetSessionId, latestLocalDraftRef.current);
+      setLocalAuthPrompt({
+        providerName,
+        reason: reason || undefined,
+        authUrl: extractUrlFromError(error),
+        pendingSubmission: snapshot,
+      });
+      composerProps?.onAuthRequired?.(error);
+    },
+    [sessionSummary?.harnessKind, harnesses, composerProps],
+  );
+
+  const handleResumeAfterAuth = React.useCallback(async () => {
+    const targetSessionId = activeSessionIdRef.current;
+    const myGen = ++resumeGenRef.current;
+    setResumingAuth(true);
+
+    // H12：优先重发冻结保存的失败快照，避免盲读可能已变动的编辑区
+    const frozenSnapshot = activeAuthPrompt?.pendingSubmission;
+    const fallbackSnapshot = targetSessionId
+      ? buildPendingAuthSnapshot(targetSessionId, latestLocalDraftRef.current)
+      : undefined;
+    const snapshot =
+      frozenSnapshot && (!targetSessionId || frozenSnapshot.sessionId === targetSessionId)
+        ? frozenSnapshot
+        : fallbackSnapshot;
+
+    try {
+      if (snapshot) {
+        await sendCommand({
+          sessionId: snapshot.sessionId,
+          submitTurn: {
+            prompt: snapshot.prompt,
+            mentions: [...snapshot.mentions],
+          },
+        });
+        if (activeSessionIdRef.current !== targetSessionId || resumeGenRef.current !== myGen) {
+          return;
+        }
+        // 仅当当前编辑区草稿仍与已成功续发的快照一致时才清稿，不误删用户新编写的文本
+        if (latestLocalDraftRef.current === snapshot.markup) {
+          if (sessionKey && !isControlledDraft) {
+            draftBySessionRef.current.set(sessionKey, '');
+          }
+          if (!isControlledDraft) {
+            latestLocalDraftRef.current = '';
+            setLocalDraftMarkup('');
+            setLocalSyncVersion((v) => v + 1);
+          }
+          composerProps?.onDraftMarkupChange?.('');
+        }
+      }
+      if (activeSessionIdRef.current === targetSessionId && resumeGenRef.current === myGen) {
+        setLocalAuthPrompt(null);
+        pushToast('已完成授权并续发消息');
+      }
+    } catch (err) {
+      if (activeSessionIdRef.current === targetSessionId && resumeGenRef.current === myGen) {
+        pushToast(err instanceof Error ? err.message : '授权续发失败，草稿已保留', 'error');
+      }
+    } finally {
+      if (resumeGenRef.current === myGen) {
+        setResumingAuth(false);
+      }
+    }
+  }, [activeAuthPrompt, sendCommand, sessionKey, isControlledDraft, composerProps, pushToast]);
+
+  const handleDismissAuth = React.useCallback(() => {
+    setLocalAuthPrompt(null);
+  }, []);
+
+  const handleRespondElicitation = React.useCallback(
+    async (payload: ElicitationResponsePayload) => {
+      if (onRespondElicitation) {
+        await onRespondElicitation(payload);
+        return;
+      }
+      pushToast(
+        payload.decision === 'accept'
+          ? '已提交问询响应'
+          : payload.decision === 'decline'
+            ? '已拒绝问询请求'
+            : '已取消问询',
+      );
+    },
+    [onRespondElicitation, pushToast],
+  );
+
+  // 同一时段仅聚焦最前沿 1 张阻塞卡（AuthGuideCard > ElicitationDock > 外部自定义 topDockSlot），下方承接 LocalQueueBar
+  const topBlockingCard = activeAuthPrompt ? (
+    <AuthGuideCard
+      providerName={activeAuthPrompt.providerName}
+      reason={activeAuthPrompt.reason}
+      authUrl={activeAuthPrompt.authUrl}
+      busy={resumingAuth}
+      onOpenExternalUrl={onOpenExternalUrl}
+      onResumeSubmit={handleResumeAfterAuth}
+      onDismiss={handleDismissAuth}
+    />
+  ) : elicitationRequests.length > 0 ? (
+    <ElicitationDock
+      requests={elicitationRequests}
+      onRespond={handleRespondElicitation}
+      onOpenExternalUrl={onOpenExternalUrl}
+    />
+  ) : (
+    composerProps?.topDockSlot ?? null
+  );
+
+  const hasLocalQueue = localQueue.items.length > 0;
+  const combinedTopDockSlot =
+    topBlockingCard || hasLocalQueue ? (
+      <div data-slot="session-top-dock-stack" className="space-y-2">
+        {topBlockingCard}
+        {hasLocalQueue ? (
+          <LocalQueueBar
+            items={localQueue.items}
+            onResume={localQueue.resume}
+            onEditItem={handleEditQueuedItem}
+            onMoveUpItem={localQueue.moveUp}
+            onRemoveItem={localQueue.remove}
+            onClearAll={localQueue.clear}
+          />
+        ) : null}
+      </div>
+    ) : null;
+
   return (
     <section
       data-slot="session-chat-page"
-      className={cn('flex h-full min-h-0 flex-1 flex-col', className)}
+      className={cn('relative flex h-full min-h-0 flex-1 flex-col', className)}
     >
+      <FloatingPlanPill entries={resolvedPlanEntries} />
+
       <ChatTimeline
+        hasFloatingPlan={hasFloatingPlan}
         onOpenDiff={onOpenDiff}
         onOpenCheckpoints={onOpenCheckpoints}
       />
 
       <ComposerBar
-        sessionId={sessionId ?? activeSessionId}
-        workspaceRoot={effectiveWorkspaceRoot}
         {...composerProps}
+        sessionId={effectiveSessionId}
+        workspaceRoot={effectiveWorkspaceRoot}
+        draftMarkup={draftMarkup}
+        syncVersion={syncVersion}
+        onDraftMarkupChange={handleDraftMarkupChange}
+        onLocalQueueEnqueue={handleLocalQueueEnqueue}
+        onAuthRequired={handleAuthRequired}
+        topDockSlot={combinedTopDockSlot}
       />
     </section>
   );

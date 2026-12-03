@@ -108,6 +108,22 @@ export type { TaskScope } from './gen/verdor/core/v1/TaskScope';
 export type { TaskStatus } from './gen/verdor/core/v1/TaskStatus';
 export type { InstructionSource } from './gen/verdor/core/v1/InstructionSource';
 export type { InstructionSnapshotMeta, InstructionSnapshotMeta__Output } from './gen/verdor/core/v1/InstructionSnapshotMeta';
+export type {
+  SessionConfigChoice,
+  SessionConfigChoice__Output,
+} from './gen/verdor/core/v1/SessionConfigChoice';
+export type {
+  SessionConfigOption,
+  SessionConfigOption__Output,
+} from './gen/verdor/core/v1/SessionConfigOption';
+export type {
+  ConfigOptionsUpdatedEvent,
+  ConfigOptionsUpdatedEvent__Output,
+} from './gen/verdor/core/v1/ConfigOptionsUpdatedEvent';
+export type {
+  SetSessionConfigOptionCommand,
+  SetSessionConfigOptionCommand__Output,
+} from './gen/verdor/core/v1/SetSessionConfigOptionCommand';
 export type { UsageMetrics, UsageMetrics__Output } from './gen/verdor/core/v1/UsageMetrics';
 
 export type { HandshakeRequest, HandshakeRequest__Output } from './gen/verdor/core/v1/HandshakeRequest';

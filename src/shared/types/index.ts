@@ -16,6 +16,7 @@
  * - 后台任务与 PTY（`./background`）：{@link SerializedBackgroundFrame}、{@link BackgroundTaskSummary__Output}；
  * - 本地偏好与脱敏配置（`./preferences`）：{@link DesktopPreferences}、{@link RemoteNodeProfile}、{@link GetConfigSummaryResponse__Output}；
  * - 链接预览卡片（`./link-card`）：{@link LinkCardData}、{@link LINK_CARD_LIMITS}、{@link normalizePreviewLinkResponse}；
+ * - 对话输入舱与队列契约（`./chat-composer`）：{@link InlineLabelPresentation}、{@link ProviderDisplayMeta}、{@link PersistedLocalQueueItem}；
  * - 插件治理与 SDUI（`./plugin`）：{@link PluginInfoDto}、{@link PluginViewDocumentDto}、{@link normalizePluginInfo}。
  *
  * @packageDocumentation
@@ -27,6 +28,7 @@ export * from './workspace';
 export * from './background';
 export * from './preferences';
 export * from './link-card';
+export * from './chat-composer';
 export * from './plugin';
 export * from './browser';
 export * from './project';

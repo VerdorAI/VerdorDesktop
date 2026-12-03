@@ -244,6 +244,7 @@ export function hydrateSessionSnapshot(
     lastError: null,
     sessionUsage: null,
     currentRepoContext: repoContext,
+    configOptions: snapshot.session?.configOptions ?? [],
   };
 
   // 若尚无持久化消息但存在 recentEvents，按 BigInt seq 升序排序后重放还原实时进度

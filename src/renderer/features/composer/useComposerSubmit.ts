@@ -7,7 +7,8 @@ import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import {
   buildPromptWithQuotes,
-  extractMentionsFromPrompt,
+  extractMentionsFromMarkup,
+  markupToPlainPrompt,
   parseSlashCommandInput,
   type RunningSubmitMode,
 } from './composerTriggers';
@@ -17,50 +18,97 @@ import {
 // ==============================
 
 /**
+ * 输入栏提交动作的结构化返回结果（H08：严格区分已发送、已入队、命中并发锁跳过与失败）。
+ */
+export type ComposerSubmitOutcome = 'sent' | 'queued' | 'skipped' | 'failed';
+
+/**
+ * 本机待发队列入队载荷（供 Wave 2 `LocalQueueBar` 消费）。
+ */
+export interface LocalQueueEnqueuePayload {
+  /** 含行内混排芯片标记的完整 `draftMarkup`。 */
+  readonly markup: string;
+  /** 转换后的纯文本提示词。 */
+  readonly plainText: string;
+  /** 去重后的文件/会话引用路径列表。 */
+  readonly mentions: string[];
+}
+
+/**
  * {@link useComposerSubmit} Hook 的入参配置。
- *
- * @internal
  */
 export interface UseComposerSubmitOptions {
-  /** 当前输入草稿全文。 */
-  value: string;
-  /** 更新输入草稿的受控状态写入函数（用于提交清空与失败时回滚正文）。 */
-  setValue: React.Dispatch<React.SetStateAction<string>>;
+  /** 当前输入草稿 `draftMarkup` 全文（含行内 `{{ref:...}}` 芯片）。 */
+  draftMarkup: string;
+  /**
+   * 设置草稿并强制递增 `syncVersion` 同步编辑器 DOM 的回调（H06：支持携带 `expectedSessionId` 守卫，
+   * 切会话后旧失败不覆写新会话）。
+   */
+  setDraftWithSync: (nextMarkup: string, expectedSessionId?: string | null) => void;
   /** 当前生效的会话 ID；为 `null` / `undefined` 时进入草稿/新建会话模式。 */
   effectiveSessionId: string | null | undefined;
-  /** 当前有效工作区根目录路径，新建会话时必填。 */
+  /** 当前有效工作区根目录路径，旧版 Daemon 降级时必填。 */
   effectiveWorkspaceRoot: string;
   /** 当前选定或绑定的 Harness 引擎类型。 */
   effectiveHarnessKind: HarnessKind;
-  /** 当前对话轮次是否正在执行中，决定进入运行态 `Steer`/`FollowUp` 分支。 */
+  /** 当前选定或会话绑定的模型提供方 ID（可选）。 */
+  selectedModelProvider?: string;
+  /** 当前选定或会话绑定的模型 ID（可选）。 */
+  selectedModelId?: string;
+  /**
+   * 对话态常规回合提交时是否显式附带 `modelProvider` / `modelId` 覆盖（H04）。
+   * 仅当用户在当前会话显式切换过模型时为 `true`，否则省略避免用节点默认模型静默覆盖已有会话。
+   */
+  includeModelOverrideInTurn?: boolean;
+  /** 创建会话时附带的 Harness 扩展配置（如 `effort` / `mode` 等）。 */
+  selectedHarnessOptions?: Record<string, string>;
+  /** 当前对话轮次是否正在执行中，决定进入运行态 `Steer`/`FollowUp` 或本机排队分支。 */
   isTurnRunning: boolean;
   /** 当前活跃 Harness 的能力评估汇总。 */
   capabilitySummary: HarnessCapabilitySummary;
   /** 关闭所有补全浮层的稳定回调。 */
   closePopovers: () => void;
-  /** 可选自定义草稿提交处理器，存在时优先接管首条消息提交。 */
+  /** 执行 `/clear-draft` 时清空外部附件与草稿的回调。 */
+  onClearDraft?: () => void;
+  /** 可选自定义草稿提交处理器（例如欢迎空态页拦截首条消息创建会话并跳转）。 */
   onSubmitDraft?: (payload: {
-    /** 已合并引用片段的最终提示词文本。 */
+    /** 已合并引用片段的最终纯文本提示词。 */
     prompt: string;
+    /** 保留行内芯片混排顺序的原始 `draftMarkup`。 */
+    markup: string;
     /** 去重后的 `@mention` 路径列表。 */
     mentions: string[];
-    /** 选定的 Harness 引擎类型。 */
+    /** 提交时当前生效的 Harness 引擎类型。 */
     harnessKind: HarnessKind;
-  }) => Promise<void> | void;
+    /** 选定的模型提供方 ID（可选）。 */
+    modelProvider?: string;
+    /** 选定的模型 ID（可选）。 */
+    modelId?: string;
+    /** 创建会话时附带的 Harness 扩展配置（可选）。 */
+    harnessOptions?: Record<string, string>;
+  }) => Promise<ComposerSubmitOutcome | void> | ComposerSubmitOutcome | void;
+  /**
+   * 当无服务端队列的 ACP Provider 在运行中提交时触发本机排队回调（供 Wave 2 `LocalQueueBar` 接入）。
+   */
+  onLocalQueueEnqueue?: (payload: LocalQueueEnqueuePayload) => void;
+  /** 检测到 `AUTH_REQUIRED` 错误时的可选回调（用于拉起 `AuthGuideCard`，严禁清稿）。 */
+  onAuthRequired?: (error: unknown) => void;
 }
 
 /**
  * {@link useComposerSubmit} Hook 的返回状态与操作句柄。
- *
- * @internal
  */
 export interface UseComposerSubmitResult {
   /** 当前运行态投递模式（`'steer'` 或 `'follow_up'`）。 */
   readonly runningMode: RunningSubmitMode;
+  /** 手动指定运行态投递模式。 */
+  readonly setRunningMode: (next: RunningSubmitMode) => void;
   /** 当前引擎能力评估是否允许 `Steer` 插队。 */
   readonly steerSupported: boolean;
   /** 当前引擎能力评估是否允许 `FollowUp` 排队。 */
   readonly followUpSupported: boolean;
+  /** 当前是否处于无服务端队列的本机排队态。 */
+  readonly isLocalQueueMode: boolean;
   /** 是否允许在当前运行状态下发送指令。 */
   readonly canSendRunning: boolean;
   /** 是否正在请求中断当前轮次。 */
@@ -71,34 +119,42 @@ export interface UseComposerSubmitResult {
   readonly handleToggleRunningMode: () => void;
   /** 中断当前正在执行的轮次（含防连点互斥）。 */
   readonly handleInterrupt: () => Promise<void>;
-  /** 统一提交处理入口：依次分发草稿建会、斜杠命令、运行态指令与标准轮次提交。 */
-  readonly handleSubmit: () => Promise<void>;
+  /** 统一提交处理入口：返回 `'sent' | 'queued' | 'skipped' | 'failed'`。 */
+  readonly handleSubmit: () => Promise<ComposerSubmitOutcome>;
+}
+
+const AUTH_REQUIRED_ERR_PATTERN =
+  /\bauth[_\s-]?required\b|未授权|需授权|需要授权|登录过期|unauthorized|unauthenticated/i;
+
+/**
+ * 判断异常是否属于需要纯 GUI 授权引导的 `AUTH_REQUIRED` 错误。
+ */
+export function isAuthRequiredError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  return AUTH_REQUIRED_ERR_PATTERN.test(msg);
 }
 
 /**
- * `[Renderer]` 管理输入栏提交路由、运行态 `Steer`/`FollowUp` 自动适配及轮次中断的自定义 Hook。
- *
- * @remarks
- * 依赖 `useSessionStore`、`useWorkspaceStore` 与 `useUiStore`（无需额外 React Context `Provider`）。
- * 具备以下行为与引用稳定性契约：
- * - 依据 `capabilitySummary` 自动切向唯一可用的运行态模式（防止单端能力不支持时发送按钮锁死）；
- * - `handleToggleRunningMode`、`handleInterrupt` 与 `handleSubmit` 均经 `useCallback` 稳定引用；
- * - 提交异常时自动回滚刚刚清空的草稿正文 `value` 并触发 `pushToast` 警告，确保用户输入不丢失。
- *
- * @param options - 提交流程配置选项，参见 {@link UseComposerSubmitOptions}
- * @returns 运行态模式状态、能力标志及稳定提交/中断动作回调
- * @internal
+ * `[Renderer]` 管理输入栏提交路由、运行态 `Steer`/`FollowUp`/`本机排队` 适配、
+ * `AUTH_REQUIRED` 保稿保护、切会话回滚守卫（H06）与并发防重入锁（H08）的自定义 Hook。
  */
 export function useComposerSubmit({
-  value,
-  setValue,
+  draftMarkup,
+  setDraftWithSync,
   effectiveSessionId,
   effectiveWorkspaceRoot,
   effectiveHarnessKind,
+  selectedModelProvider,
+  selectedModelId,
+  includeModelOverrideInTurn = false,
+  selectedHarnessOptions,
   isTurnRunning,
   capabilitySummary,
   closePopovers,
+  onClearDraft,
   onSubmitDraft,
+  onLocalQueueEnqueue,
+  onAuthRequired,
 }: UseComposerSubmitOptions): UseComposerSubmitResult {
   const activeTurnId = useSessionStore((s) => s.view.activeTurnId);
   const sendingCommand = useSessionStore((s) => s.sendingCommand);
@@ -109,43 +165,55 @@ export function useComposerSubmit({
   const removeComposerQuote = useWorkspaceStore((s) => s.removeComposerQuote);
   const pushToast = useUiStore((s) => s.pushToast);
 
-  const [runningMode, setRunningMode] = React.useState<RunningSubmitMode>('steer');
+  const [runningMode, setRunningModeState] = React.useState<RunningSubmitMode>('steer');
   const [interrupting, setInterrupting] = React.useState(false);
+
+  // H06 & H08 同步 Ref 守卫：防止并发重复按 Enter 清稿及切会话后旧失败回滚覆写新会话。
+  const activeSessionIdRef = React.useRef<string | null>(effectiveSessionId ?? null);
+  activeSessionIdRef.current = effectiveSessionId ?? null;
+  const submittingLockRef = React.useRef(false);
 
   const steerSupported = capabilitySummary.features.steer.supported;
   const followUpSupported = capabilitySummary.features.followUp.supported;
+  const isLocalQueueMode = isTurnRunning && !steerSupported && !followUpSupported;
 
   // 若当前引擎仅支持 Steer 或 FollowUp 其中之一，自动回退选中可用项。
   React.useEffect(() => {
     if (runningMode === 'steer' && !steerSupported && followUpSupported) {
-      setRunningMode('follow_up');
+      setRunningModeState('follow_up');
     } else if (runningMode === 'follow_up' && !followUpSupported && steerSupported) {
-      setRunningMode('steer');
+      setRunningModeState('steer');
     }
   }, [runningMode, steerSupported, followUpSupported]);
 
+  const setRunningMode = React.useCallback(
+    (next: RunningSubmitMode) => {
+      if (next === 'steer' && !steerSupported) {
+        if (capabilitySummary.features.steer.reason) {
+          pushToast(capabilitySummary.features.steer.reason, 'warning');
+        }
+        return;
+      }
+      if (next === 'follow_up' && !followUpSupported) {
+        if (capabilitySummary.features.followUp.reason) {
+          pushToast(capabilitySummary.features.followUp.reason, 'warning');
+        }
+        return;
+      }
+      setRunningModeState(next);
+    },
+    [
+      capabilitySummary.features.followUp.reason,
+      capabilitySummary.features.steer.reason,
+      followUpSupported,
+      pushToast,
+      steerSupported,
+    ],
+  );
+
   const handleToggleRunningMode = React.useCallback(() => {
-    if (runningMode === 'steer') {
-      if (followUpSupported) {
-        setRunningMode('follow_up');
-      } else if (capabilitySummary.features.followUp.reason) {
-        pushToast(capabilitySummary.features.followUp.reason, 'warning');
-      }
-    } else {
-      if (steerSupported) {
-        setRunningMode('steer');
-      } else if (capabilitySummary.features.steer.reason) {
-        pushToast(capabilitySummary.features.steer.reason, 'warning');
-      }
-    }
-  }, [
-    runningMode,
-    followUpSupported,
-    steerSupported,
-    capabilitySummary.features.followUp.reason,
-    capabilitySummary.features.steer.reason,
-    pushToast,
-  ]);
+    setRunningMode(runningMode === 'steer' ? 'follow_up' : 'steer');
+  }, [runningMode, setRunningMode]);
 
   const handleInterrupt = React.useCallback(async () => {
     if (!effectiveSessionId || interrupting) return;
@@ -165,186 +233,292 @@ export function useComposerSubmit({
     }
   }, [effectiveSessionId, activeTurnId, interrupting, sendCommand, pushToast]);
 
-  const handleSubmit = React.useCallback(async () => {
-    const trimmed = value.trim();
-    if (!trimmed || sendingCommand) return;
+  const handleSubmit = React.useCallback(async (): Promise<ComposerSubmitOutcome> => {
+    const rawMarkup = draftMarkup.trim();
+    const plainText = markupToPlainPrompt(rawMarkup).trim();
+    // H08：空内容或命中提交并发锁时立即返回 'skipped'，严禁清空草稿！
+    if (!plainText || sendingCommand || submittingLockRef.current) {
+      return 'skipped';
+    }
 
+    const submitSessionId = effectiveSessionId ?? null;
+    submittingLockRef.current = true;
     closePopovers();
 
-    const { finalPrompt, mergeMentions } = buildPromptWithQuotes(trimmed, composerQuotes);
-    const removeSentQuotes = () => composerQuotes.forEach(({ id }) => removeComposerQuote(id));
-
-    // 1. 草稿 / 欢迎态提交分支：尚无绑定会话时创建新会话或委托 onSubmitDraft 处理。
-    if (!effectiveSessionId) {
-      const mentions = mergeMentions(extractMentionsFromPrompt(trimmed));
-      if (onSubmitDraft) {
-        setValue('');
-        await onSubmitDraft({
-          prompt: finalPrompt,
-          mentions,
-          harnessKind: effectiveHarnessKind,
-        });
-        removeSentQuotes();
-        return;
+    const restoreDraftIfSameSession = () => {
+      if (activeSessionIdRef.current === submitSessionId) {
+        setDraftWithSync(rawMarkup, submitSessionId);
       }
+    };
 
-      const projectState = useProjectStore.getState();
-      const legacyDaemonMode = projectState.isNodeUnsupported();
-
-      if (legacyDaemonMode && !effectiveWorkspaceRoot) {
-        pushToast('当前守护进程需先选择一个项目工作区，再开始新对话', 'warning');
-        return;
-      }
-
-      try {
-        setValue('');
-        const created = await createSession({
-          workspaceRoot: legacyDaemonMode ? effectiveWorkspaceRoot : '',
-          ...(legacyDaemonMode ? {} : { repoIds: [...projectState.draftRepoIds] }),
-          harnessKind: effectiveHarnessKind,
-          title: trimmed.slice(0, 48),
-        });
-        await sendCommand({
-          sessionId: created.sessionId,
-          submitTurn: { prompt: finalPrompt, mentions },
-        });
-        if (!legacyDaemonMode) {
-          projectState.setDraftRepoIds([]);
+    try {
+      // 0. 本机内建指令 `/clear-draft`：无需发往后端，直接清空草稿与附件。
+      const parsedSlash = parseSlashCommandInput(plainText);
+      if (parsedSlash?.name === 'clear-draft') {
+        if (onClearDraft) {
+          onClearDraft();
+        } else {
+          setDraftWithSync('', submitSessionId);
         }
-        removeSentQuotes();
-      } catch (err) {
-        setValue(trimmed);
-        pushToast(err instanceof Error ? err.message : '创建会话失败', 'error');
+        pushToast('已清空当前草稿与附件');
+        return 'sent';
       }
-      return;
-    }
 
-    // 2. 斜杠命令路由分支：执行前按能力位图核查检查点类命令权限。
-    const parsedSlash = parseSlashCommandInput(trimmed);
-    if (parsedSlash) {
-      if (
-        (parsedSlash.name === 'undo' || parsedSlash.name === 'redo') &&
-        !capabilitySummary.features.checkpointUndo.supported
-      ) {
-        pushToast(
-          capabilitySummary.features.checkpointUndo.reason ||
-            '当前 Harness 不支持检查点回滚',
-          'warning',
-        );
-        return;
-      }
-      try {
-        setValue('');
-        await sendCommand({
-          sessionId: effectiveSessionId,
-          slashCommand: {
-            name: parsedSlash.name,
-            args: parsedSlash.args,
-            rawInput: trimmed,
-          },
-        });
-      } catch (err) {
-        setValue(trimmed);
-        pushToast(err instanceof Error ? err.message : '执行斜杠命令失败', 'error');
-      }
-      return;
-    }
+      const { finalPrompt, mergeMentions } = buildPromptWithQuotes(plainText, composerQuotes);
+      const mentions = mergeMentions(extractMentionsFromMarkup(rawMarkup));
+      const removeSentQuotes = () => composerQuotes.forEach(({ id }) => removeComposerQuote(id));
 
-    // 3. 轮次运行态投递分支：按当前模式发送受能力门控的 Steer 插队或 FollowUp 追问指令。
-    if (isTurnRunning) {
-      if (runningMode === 'steer') {
-        if (!steerSupported) {
+      // 1. 草稿 / 欢迎态提交分支：尚无绑定会话时创建新会话或委托 onSubmitDraft 处理。
+      if (!effectiveSessionId) {
+        const hasHarnessOptions =
+          Boolean(selectedHarnessOptions) && Object.keys(selectedHarnessOptions ?? {}).length > 0;
+        if (onSubmitDraft) {
+          try {
+            const outcome = await onSubmitDraft({
+              prompt: finalPrompt,
+              markup: rawMarkup,
+              mentions,
+              harnessKind: effectiveHarnessKind,
+              modelProvider: selectedModelProvider,
+              modelId: selectedModelId,
+              ...(hasHarnessOptions ? { harnessOptions: selectedHarnessOptions } : {}),
+            });
+            // H08：并发命中提交锁返回 'skipped' 或 'failed' 时严禁清空草稿！
+            if (outcome === 'skipped' || outcome === 'failed') {
+              return outcome;
+            }
+            setDraftWithSync('', submitSessionId);
+            removeSentQuotes();
+            return outcome ?? 'sent';
+          } catch (err) {
+            if (isAuthRequiredError(err)) {
+              onAuthRequired?.(err);
+            }
+            pushToast(err instanceof Error ? err.message : '发起新对话失败', 'error');
+            return 'failed';
+          }
+        }
+
+        const projectState = useProjectStore.getState();
+        const legacyDaemonMode = projectState.isNodeUnsupported();
+
+        if (legacyDaemonMode && !effectiveWorkspaceRoot) {
+          pushToast('当前守护进程需先选择一个项目工作区，再开始新对话', 'warning');
+          return 'skipped';
+        }
+
+        try {
+          const created = await createSession({
+            workspaceRoot: legacyDaemonMode ? effectiveWorkspaceRoot : '',
+            ...(legacyDaemonMode ? {} : { repoIds: [...projectState.draftRepoIds] }),
+            harnessKind: effectiveHarnessKind,
+            ...(selectedModelProvider ? { modelProvider: selectedModelProvider } : {}),
+            ...(selectedModelId ? { modelId: selectedModelId } : {}),
+            ...(hasHarnessOptions ? { harnessOptions: selectedHarnessOptions } : {}),
+            title: plainText.slice(0, 48),
+          });
+          await sendCommand({
+            sessionId: created.sessionId,
+            submitTurn: {
+              prompt: finalPrompt,
+              mentions,
+              ...(selectedModelProvider ? { modelProvider: selectedModelProvider } : {}),
+              ...(selectedModelId ? { modelId: selectedModelId } : {}),
+            },
+          });
+          setDraftWithSync('', submitSessionId);
+          if (!legacyDaemonMode) {
+            projectState.setDraftRepoIds([]);
+          }
+          removeSentQuotes();
+          return 'sent';
+        } catch (err) {
+          // AUTH_REQUIRED 或建会失败时严格保留草稿与行内引用芯片，绝不清空！
+          if (isAuthRequiredError(err)) {
+            onAuthRequired?.(err);
+          }
+          pushToast(err instanceof Error ? err.message : '创建会话失败', 'error');
+          return 'failed';
+        }
+      }
+
+      // 2. 斜杠命令路由分支：执行前按能力位图核查检查点类命令权限。
+      if (parsedSlash) {
+        if (
+          (parsedSlash.name === 'undo' || parsedSlash.name === 'redo') &&
+          !capabilitySummary.features.checkpointUndo.supported
+        ) {
           pushToast(
-            capabilitySummary.features.steer.reason ||
-              '当前 Harness 不支持运行中 Steer 插队',
+            capabilitySummary.features.checkpointUndo.reason ||
+              '当前 Harness 不支持检查点回滚',
             'warning',
           );
-          return;
+          return 'skipped';
         }
         try {
-          setValue('');
+          setDraftWithSync('', submitSessionId);
           await sendCommand({
             sessionId: effectiveSessionId,
-            steer: { text: finalPrompt },
+            slashCommand: {
+              name: parsedSlash.name,
+              args: parsedSlash.args,
+              rawInput: plainText,
+            },
+          });
+          return 'sent';
+        } catch (err) {
+          restoreDraftIfSameSession();
+          if (isAuthRequiredError(err)) {
+            onAuthRequired?.(err);
+          }
+          pushToast(err instanceof Error ? err.message : '执行斜杠命令失败', 'error');
+          return 'failed';
+        }
+      }
+
+      // 3. 轮次运行态投递分支：服务端原生 Steer / FollowUp 或诚实本机排队。
+      if (isTurnRunning) {
+        if (isLocalQueueMode) {
+          if (onLocalQueueEnqueue) {
+            onLocalQueueEnqueue({
+              markup: rawMarkup,
+              plainText: finalPrompt,
+              mentions,
+            });
+            setDraftWithSync('', submitSessionId);
+            removeSentQuotes();
+            return 'queued';
+          }
+          pushToast('当前引擎无服务端队列，请等待本轮完成后发送', 'warning');
+          return 'skipped';
+        }
+
+        if (runningMode === 'steer') {
+          if (!steerSupported) {
+            pushToast(
+              capabilitySummary.features.steer.reason ||
+                '当前 Harness 不支持运行中 Steer 插队',
+              'warning',
+            );
+            return 'skipped';
+          }
+          try {
+            setDraftWithSync('', submitSessionId);
+            await sendCommand({
+              sessionId: effectiveSessionId,
+              steer: { text: finalPrompt },
+            });
+            removeSentQuotes();
+            return 'sent';
+          } catch (err) {
+            restoreDraftIfSameSession();
+            if (isAuthRequiredError(err)) {
+              onAuthRequired?.(err);
+            }
+            pushToast(err instanceof Error ? err.message : '发送 Steer 指令失败', 'error');
+            return 'failed';
+          }
+        }
+
+        if (!followUpSupported) {
+          pushToast(
+            capabilitySummary.features.followUp.reason ||
+              '当前 Harness 不支持 FollowUp 排队',
+            'warning',
+          );
+          return 'skipped';
+        }
+        try {
+          setDraftWithSync('', submitSessionId);
+          await sendCommand({
+            sessionId: effectiveSessionId,
+            followUp: { text: finalPrompt },
           });
           removeSentQuotes();
+          return 'sent';
         } catch (err) {
-          setValue(trimmed);
-          pushToast(err instanceof Error ? err.message : '发送 Steer 指令失败', 'error');
+          restoreDraftIfSameSession();
+          if (isAuthRequiredError(err)) {
+            onAuthRequired?.(err);
+          }
+          pushToast(err instanceof Error ? err.message : '发送 FollowUp 消息失败', 'error');
+          return 'failed';
         }
-        return;
       }
 
-      if (!followUpSupported) {
-        pushToast(
-          capabilitySummary.features.followUp.reason ||
-            '当前 Harness 不支持 FollowUp 排队',
-          'warning',
-        );
-        return;
-      }
+      // 4. 空闲态标准轮次提交分支（H04：仅当用户显式切换过模型时才附带模型覆盖字段）。
       try {
-        setValue('');
+        setDraftWithSync('', submitSessionId);
         await sendCommand({
           sessionId: effectiveSessionId,
-          followUp: { text: finalPrompt },
+          submitTurn: {
+            prompt: finalPrompt,
+            mentions,
+            ...(includeModelOverrideInTurn && selectedModelProvider
+              ? { modelProvider: selectedModelProvider }
+              : {}),
+            ...(includeModelOverrideInTurn && selectedModelId
+              ? { modelId: selectedModelId }
+              : {}),
+          },
         });
         removeSentQuotes();
+        return 'sent';
       } catch (err) {
-        setValue(trimmed);
-        pushToast(err instanceof Error ? err.message : '发送 FollowUp 消息失败', 'error');
+        restoreDraftIfSameSession();
+        if (isAuthRequiredError(err)) {
+          onAuthRequired?.(err);
+        }
+        pushToast(err instanceof Error ? err.message : '发送消息失败', 'error');
+        return 'failed';
       }
-      return;
-    }
-
-    // 4. 空闲态标准轮次提交分支。
-    const mentions = mergeMentions(extractMentionsFromPrompt(trimmed));
-    try {
-      setValue('');
-      await sendCommand({
-        sessionId: effectiveSessionId,
-        submitTurn: {
-          prompt: finalPrompt,
-          mentions,
-        },
-      });
-      removeSentQuotes();
-    } catch (err) {
-      setValue(trimmed);
-      pushToast(err instanceof Error ? err.message : '发送消息失败', 'error');
+    } finally {
+      submittingLockRef.current = false;
     }
   }, [
-    value,
-    setValue,
-    composerQuotes,
-    removeComposerQuote,
+    draftMarkup,
     sendingCommand,
     closePopovers,
+    composerQuotes,
+    removeComposerQuote,
     effectiveSessionId,
-    effectiveWorkspaceRoot,
-    effectiveHarnessKind,
+    onClearDraft,
+    setDraftWithSync,
+    pushToast,
     onSubmitDraft,
+    effectiveHarnessKind,
+    selectedModelProvider,
+    selectedModelId,
+    includeModelOverrideInTurn,
+    selectedHarnessOptions,
+    effectiveWorkspaceRoot,
     createSession,
     sendCommand,
-    isTurnRunning,
-    runningMode,
-    steerSupported,
-    followUpSupported,
+    onAuthRequired,
     capabilitySummary.features.checkpointUndo,
     capabilitySummary.features.steer,
     capabilitySummary.features.followUp,
-    pushToast,
-  ]);
-
-  const canSendRunning =
-    !isTurnRunning ||
-    (runningMode === 'steer' ? steerSupported : followUpSupported) ||
-    value.trim().startsWith('/');
-
-  return {
+    isTurnRunning,
+    isLocalQueueMode,
+    onLocalQueueEnqueue,
     runningMode,
     steerSupported,
     followUpSupported,
+  ]);
+
+  const plainTrimmed = markupToPlainPrompt(draftMarkup).trim();
+  const canSendRunning =
+    !isTurnRunning ||
+    (runningMode === 'steer' ? steerSupported : followUpSupported) ||
+    (isLocalQueueMode && Boolean(onLocalQueueEnqueue)) ||
+    plainTrimmed.startsWith('/');
+
+  return {
+    runningMode,
+    setRunningMode,
+    steerSupported,
+    followUpSupported,
+    isLocalQueueMode,
     canSendRunning,
     interrupting,
     sendingCommand,

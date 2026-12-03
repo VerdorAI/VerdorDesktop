@@ -18,6 +18,7 @@ import type { UsageUpdatedEvent as _verdor_core_v1_UsageUpdatedEvent, UsageUpdat
 import type { TurnSettledEvent as _verdor_core_v1_TurnSettledEvent, TurnSettledEvent__Output as _verdor_core_v1_TurnSettledEvent__Output } from '../../../verdor/core/v1/TurnSettledEvent';
 import type { SlashCommandOutputEvent as _verdor_core_v1_SlashCommandOutputEvent, SlashCommandOutputEvent__Output as _verdor_core_v1_SlashCommandOutputEvent__Output } from '../../../verdor/core/v1/SlashCommandOutputEvent';
 import type { SystemNoticeEvent as _verdor_core_v1_SystemNoticeEvent, SystemNoticeEvent__Output as _verdor_core_v1_SystemNoticeEvent__Output } from '../../../verdor/core/v1/SystemNoticeEvent';
+import type { ConfigOptionsUpdatedEvent as _verdor_core_v1_ConfigOptionsUpdatedEvent, ConfigOptionsUpdatedEvent__Output as _verdor_core_v1_ConfigOptionsUpdatedEvent__Output } from '../../../verdor/core/v1/ConfigOptionsUpdatedEvent';
 import type { Long } from '@grpc/proto-loader';
 
 export interface SessionServerFrame {
@@ -43,7 +44,8 @@ export interface SessionServerFrame {
   'turnSettled'?: (_verdor_core_v1_TurnSettledEvent | null);
   'slashCommandOutput'?: (_verdor_core_v1_SlashCommandOutputEvent | null);
   'systemNotice'?: (_verdor_core_v1_SystemNoticeEvent | null);
-  'event'?: "watchAttached"|"heartbeat"|"streamGap"|"userTurnCommitted"|"steerCommitted"|"followUpCommitted"|"turnAborted"|"textDelta"|"thinkingDelta"|"toolCallStarted"|"toolCallDelta"|"toolCallCompleted"|"approvalRequested"|"approvalResolved"|"usageUpdated"|"turnSettled"|"slashCommandOutput"|"systemNotice";
+  'configOptionsUpdated'?: (_verdor_core_v1_ConfigOptionsUpdatedEvent | null);
+  'event'?: "watchAttached"|"heartbeat"|"streamGap"|"userTurnCommitted"|"steerCommitted"|"followUpCommitted"|"turnAborted"|"textDelta"|"thinkingDelta"|"toolCallStarted"|"toolCallDelta"|"toolCallCompleted"|"approvalRequested"|"approvalResolved"|"usageUpdated"|"turnSettled"|"slashCommandOutput"|"systemNotice"|"configOptionsUpdated";
 }
 
 export interface SessionServerFrame__Output {
@@ -69,5 +71,6 @@ export interface SessionServerFrame__Output {
   'turnSettled'?: (_verdor_core_v1_TurnSettledEvent__Output | null);
   'slashCommandOutput'?: (_verdor_core_v1_SlashCommandOutputEvent__Output | null);
   'systemNotice'?: (_verdor_core_v1_SystemNoticeEvent__Output | null);
-  'event'?: "watchAttached"|"heartbeat"|"streamGap"|"userTurnCommitted"|"steerCommitted"|"followUpCommitted"|"turnAborted"|"textDelta"|"thinkingDelta"|"toolCallStarted"|"toolCallDelta"|"toolCallCompleted"|"approvalRequested"|"approvalResolved"|"usageUpdated"|"turnSettled"|"slashCommandOutput"|"systemNotice";
+  'configOptionsUpdated'?: (_verdor_core_v1_ConfigOptionsUpdatedEvent__Output | null);
+  'event'?: "watchAttached"|"heartbeat"|"streamGap"|"userTurnCommitted"|"steerCommitted"|"followUpCommitted"|"turnAborted"|"textDelta"|"thinkingDelta"|"toolCallStarted"|"toolCallDelta"|"toolCallCompleted"|"approvalRequested"|"approvalResolved"|"usageUpdated"|"turnSettled"|"slashCommandOutput"|"systemNotice"|"configOptionsUpdated";
 }

@@ -1,0 +1,196 @@
+import * as React from 'react';
+import {
+  ArrowUpRight,
+  CircleDot,
+  ExternalLink,
+  FileCode2,
+  FileDiff,
+  FileText,
+  GitMerge,
+  GitPullRequest,
+  Globe,
+  Hash,
+  Image as ImageIcon,
+  Layers,
+  Link2,
+  MessageSquare,
+  Puzzle,
+  Sparkles,
+  X,
+} from 'lucide-react';
+import type { InlineLabelPresentation, InlineLabelTone } from '@shared/types/index';
+import { cn } from '@/lib/utils';
+import { enforceInlineLabelTrailingPolicy } from './resolveLabelPresentation';
+import { getLinkCardToneStyle } from './UniversalLinkCard';
+import './inline-label.css';
+
+// ==============================
+// 导出可插拔三段式行内 Label 属性
+// ==============================
+
+/**
+ * {@link InlineLabel} 三段式行内引用芯片组件属性。
+ */
+export interface InlineLabelProps {
+  /** 三段式行内标签展示描述符（前导图标 + 显示名称 + 可选尾部图标/徽标）。 */
+  readonly presentation: InlineLabelPresentation;
+  /** 可选自定义中间显示节点（如富文本或 Markdown 子节点）；省略时渲染 `presentation.displayName`。 */
+  readonly children?: React.ReactNode;
+  /** 是否使用更紧凑的内边距（适合输入舱行内混排芯片）。 @defaultValue `false` */
+  readonly compact?: boolean;
+  /** 可选移除回调（传入时在芯片末端渲染轻盈关闭按钮，适用于可编辑输入舱）。 */
+  readonly onRemove?: (targetKey: string) => void;
+  /** 追加至芯片根元素的自定义 CSS 类名。 */
+  readonly className?: string;
+  /** 原生 HTML `title` 提示文本。 */
+  readonly title?: string;
+}
+
+// ==============================
+// 私有图标映射与样式类辅助
+// ==============================
+
+const TONE_CLASS_MAP: Record<InlineLabelTone, string> = {
+  file: 'verdor-inline-label--file',
+  image: 'verdor-inline-label--image',
+  session: 'verdor-inline-label--session',
+  link: 'verdor-inline-label--link',
+  plugin: 'verdor-inline-label--plugin',
+  'plugin-indigo': 'verdor-inline-label--plugin-indigo',
+};
+
+function renderIconByName(iconName: string, className: string): React.ReactNode {
+  switch (iconName.trim().toLowerCase()) {
+    case 'file-code':
+    case 'file-code-2':
+      return <FileCode2 className={className} strokeWidth={1.8} />;
+    case 'file-diff':
+    case 'diff':
+      return <FileDiff className={className} strokeWidth={1.8} />;
+    case 'file':
+    case 'file-text':
+      return <FileText className={className} strokeWidth={1.8} />;
+    case 'image':
+      return <ImageIcon className={className} strokeWidth={1.8} />;
+    case 'message-square':
+    case 'session':
+      return <MessageSquare className={className} strokeWidth={1.8} />;
+    case 'globe':
+      return <Globe className={className} strokeWidth={1.8} />;
+    case 'puzzle':
+    case 'plugin':
+      return <Puzzle className={className} strokeWidth={1.8} />;
+    case 'git-pull-request':
+      return <GitPullRequest className={className} strokeWidth={1.8} />;
+    case 'git-merge':
+      return <GitMerge className={className} strokeWidth={1.8} />;
+    case 'circle-dot':
+      return <CircleDot className={className} strokeWidth={1.8} />;
+    case 'layers':
+    case 'artifact':
+      return <Layers className={className} strokeWidth={1.8} />;
+    case 'hash':
+      return <Hash className={className} strokeWidth={1.8} />;
+    case 'sparkles':
+      return <Sparkles className={className} strokeWidth={1.8} />;
+    case 'external-link':
+      return <ExternalLink className={className} strokeWidth={1.8} />;
+    case 'arrow-up-right':
+      return <ArrowUpRight className={className} strokeWidth={1.8} />;
+    case 'link':
+    case 'link-2':
+    default:
+      return <Link2 className={className} strokeWidth={1.8} />;
+  }
+}
+
+// ==============================
+// 导出可插拔三段式行内 Label 组件
+// ==============================
+
+/**
+ * `[Renderer]` 可插拔三段式行内 Label 芯片组件（`design/0015 §3` & `design/0019 §4.3`）。
+ *
+ * @remarks
+ * - **三段式结构**：`[前导图标]` + `[显示名称（Markdown 别名优先）]` + `[可选尾部图标/状态徽标]`；
+ * - **色系明确分离**：本地文件/Diff（青瓷蓝灰等宽）、图片（鸢尾紫等宽）、会话（琥珀砂）、
+ *   外链（幽篁竹绿）、插件（翠绿 / 靛蓝）；
+ * - **本地资源禁尾标硬规则**：渲染层再次通过 {@link enforceInlineLabelTrailingPolicy} 强制收敛，
+ *   确保 `file` / `diff` / `image` 永不出现尾部外跳箭头。
+ */
+export const InlineLabel = React.memo(function InlineLabel({
+  presentation,
+  children,
+  compact = false,
+  onRemove,
+  className,
+  title,
+}: InlineLabelProps) {
+  const safeTrailing = enforceInlineLabelTrailingPolicy(presentation.kind, presentation.trailing);
+  const toneClass = TONE_CLASS_MAP[presentation.tone] ?? TONE_CLASS_MAP.link;
+
+  const handleRemove = React.useCallback(
+    (e: React.MouseEvent<HTMLButtonElement>) => {
+      e.preventDefault();
+      e.stopPropagation();
+      onRemove?.(presentation.targetKey);
+    },
+    [onRemove, presentation.targetKey],
+  );
+
+  return (
+    <span
+      data-slot="inline-label"
+      data-label-kind={presentation.kind}
+      data-label-tone={presentation.tone}
+      data-target-key={presentation.targetKey}
+      title={title ?? presentation.targetKey}
+      className={cn(
+        'verdor-inline-label',
+        toneClass,
+        compact && 'verdor-inline-label--compact',
+        className,
+      )}
+    >
+      <span data-slot="inline-label-leading" className="verdor-inline-label__leading" aria-hidden="true">
+        {renderIconByName(presentation.leadingIcon, 'size-3 shrink-0')}
+      </span>
+
+      <span data-slot="inline-label-name" className="verdor-inline-label__name">
+        {children !== undefined && children !== null ? children : presentation.displayName}
+      </span>
+
+      {safeTrailing ? (
+        <span
+          data-slot="inline-label-trailing"
+          data-trailing-kind={safeTrailing.kind}
+          className="verdor-inline-label__trailing"
+        >
+          {safeTrailing.kind === 'icon' ? (
+            renderIconByName(safeTrailing.icon, 'size-3 shrink-0')
+          ) : (
+            <span
+              data-slot="inline-label-trailing-badge"
+              style={safeTrailing.tone ? getLinkCardToneStyle(safeTrailing.tone) : undefined}
+              className="verdor-inline-label__badge"
+            >
+              {safeTrailing.text}
+            </span>
+          )}
+        </span>
+      ) : null}
+
+      {onRemove ? (
+        <button
+          type="button"
+          data-slot="inline-label-remove"
+          aria-label={`移除 ${presentation.displayName}`}
+          onClick={handleRemove}
+          className="ml-0.5 inline-flex size-3.5 shrink-0 items-center justify-center rounded-sm opacity-65 transition-opacity hover:opacity-100 cursor-pointer"
+        >
+          <X className="size-2.5" strokeWidth={2} />
+        </button>
+      ) : null}
+    </span>
+  );
+});

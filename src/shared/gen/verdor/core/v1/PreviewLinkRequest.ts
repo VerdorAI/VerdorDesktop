@@ -5,10 +5,14 @@ export interface PreviewLinkRequest {
   'url'?: (string);
   'workspaceId'?: (string);
   'locale'?: (string);
+  'allowWebPreview'?: (boolean);
+  '_allowWebPreview'?: "allowWebPreview";
 }
 
 export interface PreviewLinkRequest__Output {
   'url': (string);
   'workspaceId': (string);
   'locale': (string);
+  'allowWebPreview'?: (boolean);
+  '_allowWebPreview'?: "allowWebPreview";
 }

@@ -18,6 +18,7 @@ export interface ProtoGrpcType {
         AttachProjectMountRequest: MessageTypeDefinition
         AttachProjectMountResponse: MessageTypeDefinition
         CommandAckStatus: EnumTypeDefinition
+        ConfigOptionsUpdatedEvent: MessageTypeDefinition
         ContentBlock: MessageTypeDefinition
         CreateProjectRequest: MessageTypeDefinition
         CreateProjectResponse: MessageTypeDefinition
@@ -60,10 +61,13 @@ export interface ProtoGrpcType {
         ResolveApprovalCommand: MessageTypeDefinition
         SendSessionCommandRequest: MessageTypeDefinition
         SendSessionCommandResponse: MessageTypeDefinition
+        SessionConfigChoice: MessageTypeDefinition
+        SessionConfigOption: MessageTypeDefinition
         SessionHeartbeatEvent: MessageTypeDefinition
         SessionServerFrame: MessageTypeDefinition
         SessionService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_SessionServiceClient> & { service: _verdor_core_v1_SessionServiceDefinition }
         SessionSummary: MessageTypeDefinition
+        SetSessionConfigOptionCommand: MessageTypeDefinition
         SlashCommand: MessageTypeDefinition
         SlashCommandOutputEvent: MessageTypeDefinition
         SteerCommand: MessageTypeDefinition

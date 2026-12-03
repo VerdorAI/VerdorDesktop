@@ -1,0 +1,579 @@
+import * as React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { InlineLabelPresentation, LinkCardData } from '@shared/types/index';
+import {
+  CUSTOM_CANVAS_IFRAME_TIMEOUT_MS,
+  FileHoverCard,
+  ImageHoverCard,
+  InlineLabel,
+  LinkHoverCard,
+  LinkPreviewCache,
+  SmartThreadLink,
+  UniversalLinkCard,
+  buildSafePluginCanvasIframeSrc,
+  classifyLinkTarget,
+  createInlineLabelPresentation,
+  deriveAuthorInitials,
+  enforceInlineLabelTrailingPolicy,
+  isHoverCardDisabledEnvironment,
+  isLocalImageFilePath,
+  isSafeImagePreviewSrc,
+  parseCustomCanvasSduiDocument,
+  resolveLabelPresentation,
+} from '@/features/link-preview';
+import { useUiStore } from '@/stores/ui.store';
+import { SAMPLE_PNG_DATA_URL, makeCard } from './helpers/link-preview-fixtures';
+
+const SAMPLE_PATCH = [
+  '--- a/src/renderer/features/composer/ComposerBar.tsx',
+  '+++ b/src/renderer/features/composer/ComposerBar.tsx',
+  '@@ -115,4 +115,4 @@ export function ComposerToolbar() {',
+  '-  <LegacyThreeIcons />',
+  '+  <UnifiedPlusAttachMenu />',
+].join('\n');
+
+function stubWindow(overrides: {
+  innerWidth?: number;
+  matchMediaMatches?: (query: string) => boolean;
+}): () => void {
+  const prevWindow = globalThis.window;
+  const fakeWindow = {
+    innerWidth: overrides.innerWidth ?? 1280,
+    matchMedia: (query: string) => ({
+      matches: overrides.matchMediaMatches ? overrides.matchMediaMatches(query) : false,
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+    }),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  } as unknown as Window & typeof globalThis;
+
+  Object.defineProperty(globalThis, 'window', {
+    value: fakeWindow,
+    configurable: true,
+    writable: true,
+  });
+
+  return () => {
+    if (prevWindow === undefined) {
+      Reflect.deleteProperty(globalThis, 'window');
+    } else {
+      Object.defineProperty(globalThis, 'window', {
+        value: prevWindow,
+        configurable: true,
+        writable: true,
+      });
+    }
+  };
+}
+
+describe('LinkPreview v2 (design/0015 rfc)', () => {
+  afterEach(() => {
+    useUiStore.getState().reset();
+    vi.restoreAllMocks();
+  });
+
+  describe('1. FileHoverCard 自动换行开关与 Diff 模式', () => {
+    it('默认绑定 useUiStore.codeWrap 并在切换全局或局部覆写时实时更新 wrap/scroll 状态', () => {
+      const target = { filePath: 'src/app/WelcomeStage.tsx', startLine: 7 };
+
+      // 初始状态：ui.store 默认 INITIAL_CODE_WRAP = true -> wrap
+      expect(useUiStore.getState().codeWrap).toBe(true);
+      const defaultWrapHtml = renderToStaticMarkup(
+        React.createElement(FileHoverCard, { target, patch: SAMPLE_PATCH }),
+      );
+      expect(defaultWrapHtml).toContain('data-slot="file-hover-card"');
+      expect(defaultWrapHtml).toContain('data-mode="diff"');
+      expect(defaultWrapHtml).toContain('data-code-wrap="wrap"');
+      expect(defaultWrapHtml).toContain('data-slot="file-hover-wrap-toggle"');
+      expect(defaultWrapHtml).toContain('aria-pressed="true"');
+      expect(defaultWrapHtml).toContain('换行');
+      expect(defaultWrapHtml).toContain('@pierre/diffs · wrap');
+
+      // 切换全局 toggleCodeWrap -> false，验证状态同步与受控渲染切换至 scroll
+      useUiStore.getState().toggleCodeWrap();
+      expect(useUiStore.getState().codeWrap).toBe(false);
+      const scrollHtml = renderToStaticMarkup(
+        React.createElement(FileHoverCard, {
+          target,
+          patch: SAMPLE_PATCH,
+          codeWrap: useUiStore.getState().codeWrap,
+        }),
+      );
+      expect(scrollHtml).toContain('data-code-wrap="scroll"');
+      expect(scrollHtml).toContain('aria-pressed="false"');
+      expect(scrollHtml).toContain('不换行');
+      expect(scrollHtml).toContain('@pierre/diffs · scroll');
+      expect(scrollHtml).toContain('whitespace-pre ');
+
+      // 再次切换回 true 并验证局部覆写 codeWrap={false}
+      useUiStore.getState().toggleCodeWrap();
+      expect(useUiStore.getState().codeWrap).toBe(true);
+      const localOverrideHtml = renderToStaticMarkup(
+        React.createElement(FileHoverCard, { target, patch: SAMPLE_PATCH, codeWrap: false }),
+      );
+      expect(localOverrideHtml).toContain('data-code-wrap="scroll"');
+      expect(localOverrideHtml).toContain('aria-pressed="false"');
+
+      // inert 惰性态不渲染交互按钮
+      const inertHtml = renderToStaticMarkup(
+        React.createElement(FileHoverCard, { target, patch: SAMPLE_PATCH, inert: true }),
+      );
+      expect(inertHtml).toContain('data-inert="true"');
+      expect(inertHtml).not.toContain('data-slot="file-hover-wrap-toggle"');
+    });
+  });
+
+  describe('2. ImageHoverCard 单层无嵌套图片预览', () => {
+    it('直接在外层卡片容器内全幅铺展 <img>（无嵌套画框）并渲染单行底栏元信息', () => {
+      expect(isLocalImageFilePath('assets/composer-sketch.png')).toBe(true);
+      expect(isLocalImageFilePath('src/index.ts')).toBe(false);
+
+      const html = renderToStaticMarkup(
+        React.createElement(ImageHoverCard, {
+          src: SAMPLE_PNG_DATA_URL,
+          name: 'composer-sketch.png',
+          filePath: 'assets/composer-sketch.png',
+          width: 1440,
+          height: 900,
+          formatLabel: 'png',
+          fileSizeBytes: 184 * 1024,
+        }),
+      );
+
+      // 关键断言：外层卡片容器 <div data-slot="image-hover-card"...> 直接紧跟 <img data-slot="image-hover-preview"，无中间嵌套画框
+      expect(html).toMatch(/<div[^>]*data-slot="image-hover-card"[^>]*><img[^>]*data-slot="image-hover-preview"/);
+      expect(html).toContain('data-slot="image-hover-meta"');
+      expect(html).toContain('composer-sketch.png');
+      expect(html).toContain('1440×900 · PNG · 184 KB');
+      expect(html).toContain('data-slot="image-hover-open"');
+    });
+
+    it('拦截不安全协议、任意 .svg 路径与未校验外部来源，仅放行安全位图白名单（M10）', () => {
+      expect(isSafeImagePreviewSrc(SAMPLE_PNG_DATA_URL)).toBe(true);
+      expect(isSafeImagePreviewSrc('assets/composer-sketch.webp')).toBe(true);
+      expect(isSafeImagePreviewSrc('verdor-plugin://demo/assets/thumb.png')).toBe(true);
+
+      // M10 严格拒绝 SVG（含相对路径与插件路径）、外部 HTTP(S) 直连、路径穿越与 javascript:
+      expect(isSafeImagePreviewSrc('data:image/svg+xml;base64,PHN2Zy8+')).toBe(false);
+      expect(isSafeImagePreviewSrc('assets/icon.svg')).toBe(false);
+      expect(isSafeImagePreviewSrc('assets/icon.svg?v=1')).toBe(false);
+      expect(isSafeImagePreviewSrc('verdor-plugin://demo/assets/icon.svg')).toBe(false);
+      expect(isSafeImagePreviewSrc('https://evil.example/a.png')).toBe(false);
+      expect(isSafeImagePreviewSrc('javascript:alert(1)')).toBe(false);
+      expect(isSafeImagePreviewSrc('../secret.png')).toBe(false);
+      expect(isLocalImageFilePath('assets/icon.svg')).toBe(false);
+
+      const svgPathHtml = renderToStaticMarkup(
+        React.createElement(ImageHoverCard, {
+          src: 'assets/evil.svg',
+          name: 'evil.svg',
+        }),
+      );
+      expect(svgPathHtml).toContain('data-slot="image-hover-fallback"');
+      expect(svgPathHtml).not.toContain('<img');
+    });
+  });
+
+  describe('3. UniversalLinkCard reference 头像/彩色 Diff 组与 custom-canvas 双轨渲染', () => {
+    it('reference 模板渲染作者头像/首字母圆徽、彩色 +additions / -deletions 与分块评审字段', () => {
+      expect(deriveAuthorInitials('xiao_lfeng')).toBe('XL');
+      expect(deriveAuthorInitials('Alice Chen')).toBe('AC');
+
+      const withAvatar = renderToStaticMarkup(
+        React.createElement(UniversalLinkCard, {
+          card: makeCard({
+            template: 'reference',
+            author: { name: 'xiao_lfeng', avatarDataUrl: SAMPLE_PNG_DATA_URL },
+            diffStats: { additions: 186, deletions: 42 },
+            fields: [{ label: '评审状态', value: 'Approved', mono: false }],
+          }),
+          source: 'builtin',
+        }),
+      );
+      expect(withAvatar).toContain('data-template="reference"');
+      expect(withAvatar).toContain('data-slot="reference-meta-blocks"');
+      expect(withAvatar).toContain('data-slot="reference-author-avatar"');
+      expect(withAvatar).toContain('xiao_lfeng');
+      expect(withAvatar).toContain('data-slot="diff-additions"');
+      expect(withAvatar).toContain('+186');
+      expect(withAvatar).toContain('data-slot="diff-deletions"');
+      expect(withAvatar).toContain('-42');
+      expect(withAvatar).toContain('data-slot="reference-field-block"');
+      expect(withAvatar).toContain('Approved');
+
+      // 无头像时渲染干净首字母圆徽
+      const withInitials = renderToStaticMarkup(
+        React.createElement(UniversalLinkCard, {
+          card: makeCard({
+            template: 'reference',
+            author: { name: 'xiao_lfeng' },
+            diffStats: { additions: 12, deletions: 3 },
+          }),
+        }),
+      );
+      expect(withInitials).toContain('data-slot="reference-author-initials"');
+      expect(withInitials).toContain('>XL<');
+    });
+
+    it('custom-canvas 模板优先渲染声明式 SDUI 视图，支持宿主统一头尾壳层与受控最大高度', () => {
+      const sduiJson = JSON.stringify({
+        id: 'root-stack',
+        kind: 'stack',
+        children: [
+          { id: 'stat-1', kind: 'stat', label: '覆盖率', text: '98.4%', tone: 'primary' },
+        ],
+      });
+
+      const parsedDoc = parseCustomCanvasSduiDocument(sduiJson);
+      expect(parsedDoc?.root?.kind).toBe('stack');
+
+      const card: LinkCardData = makeCard({
+        template: 'custom-canvas',
+        label: 'metrics-plugin',
+        end: 'v1.2',
+        footerText: 'metrics-plugin · v1.2.0',
+        canvasSlot: {
+          sduiViewJson: sduiJson,
+          iframePath: 'widgets/chart.html',
+          fallbackSummary: '静态指标回退摘要',
+          maxHeightPx: 240,
+        },
+      });
+
+      const html = renderToStaticMarkup(
+        React.createElement(UniversalLinkCard, {
+          card,
+          source: 'plugin',
+          pluginId: 'metrics-plugin',
+        }),
+      );
+      expect(html).toContain('data-template="custom-canvas"');
+      expect(html).toContain('data-slot="custom-canvas-header"');
+      expect(html).toContain('data-slot="custom-canvas-footer"');
+      expect(html).toContain('data-canvas-track="sdui"');
+      expect(html).toContain('data-slot="sdui-renderer"');
+      expect(html).toContain('98.4%');
+      expect(html).toContain('max-height:240px');
+      // 优先走 SDUI 通道，不额外挂载 iframe
+      expect(html).not.toContain('data-slot="custom-canvas-iframe"');
+    });
+
+    it('custom-canvas 无 SDUI 且具备安全 pluginId + iframePath 时挂载受控 <iframe sandbox="allow-scripts">', () => {
+      expect(buildSafePluginCanvasIframeSrc('chart-plugin', 'widgets/preview.html')).toBe(
+        'verdor-plugin://chart-plugin/widgets/preview.html',
+      );
+      expect(buildSafePluginCanvasIframeSrc('chart-plugin', '../etc/passwd')).toBeNull();
+      expect(buildSafePluginCanvasIframeSrc('chart-plugin', 'https://evil.test/x.html')).toBeNull();
+      expect(buildSafePluginCanvasIframeSrc('', 'widgets/preview.html')).toBeNull();
+
+      const html = renderToStaticMarkup(
+        React.createElement(UniversalLinkCard, {
+          card: makeCard({
+            template: 'custom-canvas',
+            label: 'chart-plugin',
+            canvasSlot: {
+              iframePath: 'widgets/preview.html',
+              fallbackSummary: '图表预览回退摘要',
+              maxHeightPx: 260,
+            },
+          }),
+          source: 'plugin',
+          pluginId: 'chart-plugin',
+        }),
+      );
+
+      expect(html).toContain('data-canvas-track="iframe"');
+      expect(html).toContain('data-slot="custom-canvas-iframe"');
+      expect(html).toContain(`data-iframe-timeout-ms="${CUSTOM_CANVAS_IFRAME_TIMEOUT_MS}"`);
+      expect(CUSTOM_CANVAS_IFRAME_TIMEOUT_MS).toBe(2500);
+      expect(html).toContain('sandbox="allow-scripts"');
+      expect(html).toContain('src="verdor-plugin://chart-plugin/widgets/preview.html"');
+    });
+
+    it('custom-canvas 在 SDUI 非法且无合法 iframe 源时安全回退展示 fallbackSummary', () => {
+      const html = renderToStaticMarkup(
+        React.createElement(UniversalLinkCard, {
+          card: makeCard({
+            template: 'custom-canvas',
+            label: 'broken-plugin',
+            canvasSlot: {
+              sduiViewJson: '{invalid-json',
+              iframePath: '../escape.html',
+              fallbackSummary: '离线静态回退摘要：构建成功 167/167',
+              maxHeightPx: 200,
+            },
+          }),
+          source: 'plugin',
+          pluginId: 'broken-plugin',
+        }),
+      );
+
+      expect(html).toContain('data-canvas-track="fallback"');
+      expect(html).toContain('data-slot="custom-canvas-fallback"');
+      expect(html).toContain('离线静态回退摘要：构建成功 167/167');
+      expect(html).not.toContain('<iframe');
+    });
+  });
+
+  describe('4. InlineLabel 三段式结构、色系分离与本地文件禁尾标硬规则', () => {
+    it('本地 file / diff / image 严禁渲染尾部外跳箭头，外链 / session / plugin 保留尾标', () => {
+      const fileRoute = classifyLinkTarget('src/renderer/app/WelcomeStage.tsx:7');
+      const imgRoute = classifyLinkTarget('assets/composer-sketch.png');
+      const webRoute = classifyLinkTarget('https://verdor.dev/docs');
+      const sessionRoute = classifyLinkTarget('verdor://session/sess-42');
+      const prRoute = classifyLinkTarget('https://github.com/VerdorAI/VerdorDesktop/pull/142');
+
+      expect(fileRoute.kind).toBe('file');
+      expect(imgRoute.kind).toBe('file');
+      expect(webRoute.kind).toBe('web_og');
+      expect(sessionRoute.kind).toBe('builtin');
+      expect(prRoute.kind).toBe('builtin');
+
+      if (
+        fileRoute.kind === 'incomplete' ||
+        imgRoute.kind === 'incomplete' ||
+        webRoute.kind === 'incomplete' ||
+        sessionRoute.kind === 'incomplete' ||
+        prRoute.kind === 'incomplete'
+      ) {
+        throw new Error('Unexpected incomplete route');
+      }
+
+      // 1. 本地文件与 Diff：即使强行覆写 trailing 仍被硬规则置为 null
+      const filePres = resolveLabelPresentation({
+        route: fileRoute,
+        pluginOverride: { trailing: { kind: 'icon', icon: 'external-link' } },
+      });
+      expect(filePres.kind).toBe('file');
+      expect(filePres.tone).toBe('file');
+      expect(filePres.displayName).toBe('WelcomeStage.tsx:L7');
+      expect(filePres.trailing).toBeNull();
+
+      const diffPres = resolveLabelPresentation({
+        route: fileRoute,
+        isDiff: true,
+        markdownText: 'WelcomeStage.tsx (Diff)',
+      });
+      expect(diffPres.kind).toBe('diff');
+      expect(diffPres.tone).toBe('file');
+      expect(diffPres.displayName).toBe('WelcomeStage.tsx (Diff)');
+      expect(diffPres.trailing).toBeNull();
+
+      // 2. 本地图片：鸢尾紫色系，无尾标
+      const imgPres = resolveLabelPresentation({ route: imgRoute });
+      expect(imgPres.kind).toBe('image');
+      expect(imgPres.tone).toBe('image');
+      expect(imgPres.trailing).toBeNull();
+
+      // 3. 强塞尾标直接传给 InlineLabel，渲染层仍强制剥离
+      const tamperedFile: InlineLabelPresentation = {
+        ...filePres,
+        trailing: { kind: 'icon', icon: 'external-link' },
+      };
+      const fileHtml = renderToStaticMarkup(
+        React.createElement(InlineLabel, { presentation: tamperedFile }),
+      );
+      expect(fileHtml).toContain('verdor-inline-label--file');
+      expect(fileHtml).toContain('data-slot="inline-label-leading"');
+      expect(fileHtml).toContain('WelcomeStage.tsx:L7');
+      expect(fileHtml).not.toContain('data-slot="inline-label-trailing"');
+
+      // 4. 外链：幽篁竹绿 + 外部跳转图标
+      const webPres = resolveLabelPresentation({
+        route: webRoute,
+        markdownText: 'ACP Session Config Options',
+      });
+      expect(webPres.kind).toBe('link');
+      expect(webPres.tone).toBe('link');
+      expect(webPres.displayName).toBe('ACP Session Config Options');
+      expect(webPres.trailing).toEqual({ kind: 'icon', icon: 'external-link' });
+
+      const webHtml = renderToStaticMarkup(
+        React.createElement(InlineLabel, { presentation: webPres }),
+      );
+      expect(webHtml).toContain('verdor-inline-label--link');
+      expect(webHtml).toContain('data-slot="inline-label-trailing"');
+      expect(webHtml).toContain('ACP Session Config Options');
+
+      // 5. 跨会话：琥珀砂 + 跳转箭头；PR 实体：翠绿 + 状态徽标
+      const sessionPres = resolveLabelPresentation({ route: sessionRoute });
+      expect(sessionPres.kind).toBe('session');
+      expect(sessionPres.tone).toBe('session');
+      expect(sessionPres.trailing).toEqual({ kind: 'icon', icon: 'arrow-up-right' });
+
+      const prPres = resolveLabelPresentation({
+        route: prRoute,
+        card: makeCard({ badges: [{ text: 'Open', tone: 'primary' }] }),
+      });
+      expect(prPres.kind).toBe('plugin');
+      expect(prPres.tone).toBe('plugin');
+      expect(prPres.trailing).toEqual({ kind: 'badge', text: 'Open', tone: 'primary' });
+
+      const prHtml = renderToStaticMarkup(
+        React.createElement(InlineLabel, { presentation: prPres }),
+      );
+      expect(prHtml).toContain('data-slot="inline-label-trailing-badge"');
+      expect(prHtml).toContain('Open');
+
+      // 6. 校验 createInlineLabelPresentation 与 enforceInlineLabelTrailingPolicy
+      expect(
+        enforceInlineLabelTrailingPolicy('image', { kind: 'icon', icon: 'arrow-up-right' }),
+      ).toBeNull();
+      const created = createInlineLabelPresentation({
+        kind: 'diff',
+        displayName: 'ComposerBar.tsx',
+        targetKey: 'src/ComposerBar.tsx',
+        trailing: { kind: 'icon', icon: 'external-link' },
+      });
+      expect(created.trailing).toBeNull();
+    });
+
+    it('SmartThreadLink 接入三段式 InlineLabel 并保持流式未闭合零请求守卫', () => {
+      const fileLinkHtml = renderToStaticMarkup(
+        React.createElement(SmartThreadLink, { href: 'src/a.ts:12' }, 'src/a.ts:L12'),
+      );
+      expect(fileLinkHtml).toContain('data-slot="inline-label"');
+      expect(fileLinkHtml).toContain('data-label-kind="file"');
+      expect(fileLinkHtml).not.toContain('data-slot="inline-label-trailing"');
+
+      const extLinkHtml = renderToStaticMarkup(
+        React.createElement(SmartThreadLink, { href: 'https://verdor.dev/docs' }, '幽篁文档'),
+      );
+      expect(extLinkHtml).toContain('data-slot="inline-label"');
+      expect(extLinkHtml).toContain('data-label-kind="link"');
+      expect(extLinkHtml).toContain('data-slot="inline-label-trailing"');
+      expect(extLinkHtml).toContain('幽篁文档');
+
+      const incompleteHtml = renderToStaticMarkup(
+        React.createElement(SmartThreadLink, { href: 'streamdown:incomplete-link' }, 'loading…'),
+      );
+      expect(incompleteHtml).toContain('data-slot="incomplete-thread-link"');
+      expect(incompleteHtml).not.toContain('data-slot="inline-label"');
+    });
+  });
+
+  describe('5. LinkHoverCard 方位透传、手机端/粗指针禁显与 webPreviewEnabled 联动', () => {
+    it('桌面端支持透传 defaultSide="right" 与 defaultAlign="start"', () => {
+      const restore = stubWindow({ innerWidth: 1440 });
+      try {
+        expect(isHoverCardDisabledEnvironment()).toBe(false);
+        const route = classifyLinkTarget('src/a.ts:42');
+        const html = renderToStaticMarkup(
+          React.createElement(LinkHoverCard, {
+            href: 'src/a.ts:42',
+            route,
+            defaultSide: 'right',
+            defaultAlign: 'start',
+            children: 'src/a.ts:42',
+          }),
+        );
+        expect(html).toContain('data-default-side="right"');
+        expect(html).toContain('data-default-align="start"');
+        expect(html).not.toContain('data-hover-disabled="true"');
+      } finally {
+        restore();
+      }
+    });
+
+    it('手机端 (<768px) 与粗指针触摸环境严格不挂载 HoverCard，同时保留链接点击渲染', () => {
+      const route = classifyLinkTarget('https://verdor.dev/docs');
+
+      // 场景 A：手机端视口 390px
+      const restoreMobile = stubWindow({ innerWidth: 390 });
+      try {
+        expect(isHoverCardDisabledEnvironment()).toBe(true);
+        const mobileHtml = renderToStaticMarkup(
+          React.createElement(LinkHoverCard, {
+            href: 'https://verdor.dev/docs',
+            route,
+            children: 'Verdor Docs',
+          }),
+        );
+        expect(mobileHtml).toContain('<a ');
+        expect(mobileHtml).toContain('href="https://verdor.dev/docs"');
+        expect(mobileHtml).toContain('data-hover-disabled="true"');
+        expect(mobileHtml).not.toContain('data-link-hover-card="true"');
+        expect(mobileHtml).not.toContain('data-default-side=');
+      } finally {
+        restoreMobile();
+      }
+
+      // 场景 B：宽屏但命中粗指针 (pointer: coarse)
+      const restoreCoarse = stubWindow({
+        innerWidth: 1280,
+        matchMediaMatches: (q) => q.includes('pointer: coarse'),
+      });
+      try {
+        expect(isHoverCardDisabledEnvironment()).toBe(true);
+        const coarseHtml = renderToStaticMarkup(
+          React.createElement(LinkHoverCard, {
+            href: 'https://verdor.dev/docs',
+            route,
+            children: 'Verdor Docs',
+          }),
+        );
+        expect(coarseHtml).toContain('data-hover-disabled="true"');
+        expect(coarseHtml).not.toContain('data-link-hover-card="true"');
+      } finally {
+        restoreCoarse();
+      }
+    });
+
+    it('LinkPreviewCache 读取 ui.store.webPreviewEnabled 透传 allowWebPreview，关闭时公网 URL 零抓取', async () => {
+      const cache = new LinkPreviewCache();
+      const fetcher = vi.fn(async () => ({
+        ok: true,
+        source: 'web_og' as const,
+        card: makeCard({ title: 'Verdor' }),
+      }));
+
+      // 1. 开启状态（默认 true）：透传 allowWebPreview: true
+      useUiStore.getState().setWebPreviewEnabled(true);
+      await cache.fetch({
+        hostId: 'node-1',
+        url: 'https://verdor.dev/open',
+        routeKind: 'web_og',
+        fetcher,
+      });
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      expect(fetcher).toHaveBeenCalledWith(
+        expect.objectContaining({
+          url: 'https://verdor.dev/open',
+          allowWebPreview: true,
+        }),
+      );
+
+      // 2. 关闭 webPreviewEnabled：公网 web_og 直接降级零抓取
+      useUiStore.getState().setWebPreviewEnabled(false);
+      const disabledRes = await cache.fetch({
+        hostId: 'node-1',
+        url: 'https://verdor.dev/disabled',
+        routeKind: 'web_og',
+        fetcher,
+      });
+      expect(disabledRes.ok).toBe(false);
+      expect(disabledRes.failureReason).toBe('web_preview_disabled');
+      expect(fetcher).toHaveBeenCalledTimes(1);
+
+      // 3. 插件/内置路由仍可透传 allowWebPreview: false 给后端由后端按策略决策
+      await cache.fetch({
+        hostId: 'node-1',
+        url: 'https://github.com/VerdorAI/VerdorDesktop/pull/142',
+        routeKind: 'builtin',
+        fetcher,
+      });
+      expect(fetcher).toHaveBeenCalledTimes(2);
+      expect(fetcher).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          url: 'https://github.com/VerdorAI/VerdorDesktop/pull/142',
+          allowWebPreview: false,
+        }),
+      );
+    });
+  });
+});

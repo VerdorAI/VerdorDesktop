@@ -52,6 +52,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialSection, clas
   const setMotionMode = useUiStore((s) => s.setMotionMode);
   const simulatedRuntime = useUiStore((s) => s.simulatedRuntime);
   const setSimulatedRuntime = useUiStore((s) => s.setSimulatedRuntime);
+  const webPreviewEnabled = useUiStore((s) => s.webPreviewEnabled);
+  const setWebPreviewEnabled = useUiStore((s) => s.setWebPreviewEnabled);
 
   const petPlacement = usePetStore((s) => s.placement);
   const setPetPlacement = usePetStore((s) => s.setPlacement);
@@ -244,6 +246,37 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialSection, clas
                 </Button>
               ) : null}
             </div>
+          </div>
+
+          {/* 5. 公网链接自动预览（M03：绑定 useUiStore.webPreviewEnabled 持久化开关） */}
+          <div className="flex flex-wrap items-center justify-between gap-3 p-4">
+            <div className="min-w-0 flex-1">
+              <div className="text-[14px] font-medium text-foreground">公网链接自动预览</div>
+              <div className="text-[12.5px] text-muted-foreground">
+                悬停消息中的公网网页链接时自动抓取摘要卡片，关闭后仅显示轻量域名提示
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={webPreviewEnabled}
+              aria-label="公网链接自动预览"
+              data-slot="settings-web-preview-switch"
+              onClick={() => setWebPreviewEnabled(!webPreviewEnabled)}
+              className={cn(
+                'relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border p-0.5 tx-fast cursor-pointer',
+                webPreviewEnabled
+                  ? 'border-primary bg-primary'
+                  : 'border-input bg-muted',
+              )}
+            >
+              <span
+                className={cn(
+                  'block size-4.5 rounded-full bg-card shadow-xs transition-transform duration-150',
+                  webPreviewEnabled ? 'translate-x-5' : 'translate-x-0',
+                )}
+              />
+            </button>
           </div>
         </section>
 

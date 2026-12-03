@@ -1,27 +1,12 @@
 /**
- * `[Renderer]` 幽篁桌面端工具权限审批与跨端仲裁结果收敛模块。
+ * `[Renderer]` 幽篁桌面端工具权限审批、纯 GUI 授权引导、ACP 问询停靠卡与本机持久化队列模块。
  *
  * @remarks
- * 本模块运行于浏览器/渲染进程，承载会话内敏感工具调用的交互式授权、跨客户端
- * `First-Decision-Wins` 仲裁状态原位收敛动效，以及已裁决结果展示。
- * 状态与网络动作默认依赖 `useSessionStore`（读取 `view.pendingApprovals` / `view.items`
- * 与提交 `resolveApproval`）、`useConnectionStore`（校验本端 `clientId`）及
- * `useUiStore`（读取动效性能档位 `resolvedMotionMode` 与窗口可见性 `isWindowVisible`）。
- *
- * ## 核心导出分组
- *
- * - 审批停靠与调度容器：{@link ApprovalDock}、{@link ApprovalDockProps}
- * - 已裁决单行收敛节点：{@link ApprovalResolvedBanner}、{@link ApprovalResolvedBannerProps}
- * - 参数提取与仲裁标签辅助：{@link extractApprovalPreview}、{@link buildApprovalVerdictLabel}、
- *   {@link formatClientLabel}、{@link isApprovalAllowed}、{@link isApprovalAlwaysAllowed}
- *
- * ## 键盘交互与资源清理契约
- *
- * - 当启用快捷键时，{@link ApprovalDock} 会在 `window` 上注册全局 `keydown` 监听（`Mod+Enter`
- *   允许、`Escape` 拒绝），焦点处于文本框或可编辑元素时自动避让；
- * - 组件内部为 150ms 原位收起动效与延迟交接创建的 `setTimeout` 句柄与键盘监听器均会在组件卸载
- *   时自动注销与清除，避免内存或状态更新泄漏；
- * - 内部子文件（`ApprovalItem`、`approvalPreview`）应通过本入口消费，不建议跨 Feature 直接耦合。
+ * 本模块运行于浏览器/渲染进程，统一承载 `design/0019` 输入舱正上方的阻塞停靠与排队交互：
+ * - 工具权限审批停靠与跨端 `First-Decision-Wins` 收敛：{@link ApprovalDock}、{@link ApprovalResolvedBanner}；
+ * - 纯 GUI `AUTH_REQUIRED` 授权引导（保留草稿零丢失、默认系统浏览器 OAuth）：{@link AuthGuideCard}；
+ * - ACP `CreateElicitation` 表单与防钓鱼主机名高亮 URL 问询：{@link ElicitationDock}；
+ * - 按 `sessionId` 落盘本机持久化（刷新重开默认强制安全暂停）的待发队列：{@link LocalQueueBar}、{@link useSessionLocalQueue}。
  *
  * @packageDocumentation
  */
@@ -39,3 +24,32 @@ export {
   isApprovalAlwaysAllowed,
   type ApprovalResolvedBannerProps,
 } from './ApprovalResolvedBanner';
+export {
+  AuthGuideCard,
+  openExternalBrowserUrl,
+  type AuthGuideCardProps,
+} from './AuthGuideCard';
+export {
+  ElicitationDock,
+  extractElicitationDisplayHost,
+  tryOpenElicitationExternalUrl,
+  type ElicitationDecision,
+  type ElicitationDockProps,
+  type ElicitationFormFieldSchema,
+  type ElicitationFormRequest,
+  type ElicitationRequest,
+  type ElicitationResponsePayload,
+  type ElicitationUnknownRequest,
+  type ElicitationUrlRequest,
+  type ParsedElicitationHost,
+} from './ElicitationDock';
+export {
+  LocalQueueBar,
+  formatLocalQueuePausedLabel,
+  removePersistedLocalQueueItem,
+  useSessionLocalQueue,
+  type LocalQueueBarProps,
+  type LocalQueueTurnTerminalStatus,
+  type UseSessionLocalQueueOptions,
+  type UseSessionLocalQueueResult,
+} from './LocalQueueBar';

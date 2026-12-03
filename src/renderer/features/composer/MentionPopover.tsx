@@ -1,8 +1,9 @@
 import * as React from 'react';
-import { Folder, Loader2 } from 'lucide-react';
+import { AtSign, Folder, Image as ImageIcon, Loader2, MessageSquare } from 'lucide-react';
 import type { MentionCandidate__Output } from '@shared/types/index';
 import { FileTypeColorIcon } from '@/components/icons/index';
 import { cn } from '@/lib/utils';
+import { useSessionStore } from '@/stores/session.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 
 // ==============================
@@ -13,16 +14,37 @@ import { useWorkspaceStore } from '@/stores/workspace.store';
  * {@link MentionPopover} 通过 `React.useImperativeHandle` 对外暴露的命令式键盘句柄。
  *
  * @remarks
- * 由外层 `ComposerBar` 捕获文本域 `onKeyDown` 后转发，保证用户按上下方向键或回车时
- * 光标与输入焦点始终留驻在 `<textarea>` 内部而不发生闪烁失焦。
+ * 兼容 `HTMLDivElement`（`InlineRichEditor`）与 `HTMLTextAreaElement`，保证用户按上下方向键、
+ * 回车或 Tab 时光标与输入焦点始终留驻在编辑器内部而不发生失焦。
  */
 export interface MentionPopoverHandle {
   /**
-   * 拦截并消费文本域键盘事件（`ArrowUp` / `ArrowDown` / `Enter` / `Tab` / `Escape`）。
+   * 拦截并消费键盘事件（`ArrowUp` / `ArrowDown` / `Enter` / `Tab` / `Escape`）。
    * 返回 `true` 表示事件已被本弹窗消费，外层不应继续触发消息提交。
    */
-  handleKeyDown: (event: React.KeyboardEvent<HTMLTextAreaElement>) => boolean;
+  handleKeyDown: (event: React.KeyboardEvent<HTMLElement>) => boolean;
 }
+
+/**
+ * `@` Daemon 内置引用统一候选条目（覆盖工作区文件/图片与历史会话 `session:`）。
+ */
+export type DaemonMentionItem =
+  | {
+      readonly group: 'file';
+      readonly targetKey: string;
+      readonly label: string;
+      readonly subtitle: string;
+      readonly isDir: boolean;
+      readonly isImage: boolean;
+      readonly rawCandidate: MentionCandidate__Output;
+    }
+  | {
+      readonly group: 'session';
+      readonly targetKey: string;
+      readonly sessionId: string;
+      readonly label: string;
+      readonly subtitle: string;
+    };
 
 /**
  * {@link MentionPopover} 组件的输入属性。
@@ -30,41 +52,55 @@ export interface MentionPopoverHandle {
 export interface MentionPopoverProps {
   /** 受控打开状态；`false` 时组件直接返回 `null` 并重置高亮索引与错误消息。 */
   open: boolean;
-  /** 用于查询工作区文件的根目录绝对路径；为空串时提示未挂载项目。 */
+  /** 用于查询工作区文件的根目录绝对路径；为空串时仅展示历史会话引用并提示挂载项目。 */
   workspaceRoot: string;
   /** 多挂载态下当前聚焦仓库的挂载别名（用于展示 `[<mount_alias>]` 提示）。 */
   mountAlias?: string;
+  /** 当前活跃会话 ID（用于在历史会话候选中排除自身）。 */
+  currentSessionId?: string | null;
   /** `@` 之后的当前过滤关键词文本。 */
   query: string;
-  /** 用户通过鼠标或键盘确认选择某个文件/目录候选项时的回调。 */
+  /** 用户通过鼠标或键盘确认选择某个文件/目录候选项时的兼容回调。 */
   onSelect: (candidate: MentionCandidate__Output) => void;
+  /** 用户选择历史对话（`session:`）引用时的回调。 */
+  onSelectSession?: (session: { readonly sessionId: string; readonly title: string }) => void;
   /** 请求关闭弹窗的回调（如按下 `Escape`）。 */
   onClose: () => void;
   /** 附加到弹窗 `role="listbox"` 容器的自定义样式类名。 */
   className?: string;
 }
 
+const IMAGE_EXT_REGEX = /\.(?:png|jpe?g|gif|webp|svg|bmp|ico|avif)$/i;
+
 /**
- * `[Renderer]` 键盘驱动的 `@mention` 工作区文件补全浮层。
+ * `[Renderer]` 键盘驱动的 `@`（Daemon 内置索引：工作区文件/图片 + 历史对话）补全浮层。
  *
  * @remarks
- * ## 竞态防护与防抖契约
- *
- * - 通过 `65ms` `setTimeout` 防抖后调用 `useWorkspaceStore.completeMention` 检索至多 20 条候选，
- *   并在依赖变更或卸载时清除未触发的定时器；
- * - 每次触发查询递增局部单调序列号 `requestSeqRef`，慢返回的过期 Promise 结果或异常会被直接丢弃，
- *   防止快速连续键入时旧列表反覆盖新检索结果。
- *
- * ## ARIA 与 Ref 契约
- *
- * - 支持通过 React 19 `ref`（`React.forwardRef`）获取 {@link MentionPopoverHandle}；
- * - 列表项在 `onMouseDown` 中调用 `e.preventDefault()` 完成选中，避免鼠标点击夺走文本域焦点；
- * - 无障碍语义采用 `role="listbox"` 与子项 `role="option"` + `aria-selected`。
+ * - 通过 `65ms` 防抖与递增 `requestSeqRef` 防止过期响应覆盖；
+ * - 遵守 `incidents/0004`：所有 React Hook 无条件位于早期 `if (!open) return null;` 之前；
+ * - 鼠标点击条目使用 `onMouseDown` 阻止编辑器失焦。
  */
 export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopoverProps>(
-  function MentionPopover({ open, workspaceRoot, mountAlias, query, onSelect, onClose, className }, ref) {
+  function MentionPopover(
+    {
+      open,
+      workspaceRoot,
+      mountAlias,
+      currentSessionId,
+      query,
+      onSelect,
+      onSelectSession,
+      onClose,
+      className,
+    },
+    ref,
+  ) {
     const completeMention = useWorkspaceStore((s) => s.completeMention);
-    const [candidates, setCandidates] = React.useState<readonly MentionCandidate__Output[]>([]);
+    const sessions = useSessionStore((s) => s.sessions);
+
+    const [fileCandidates, setFileCandidates] = React.useState<readonly MentionCandidate__Output[]>(
+      [],
+    );
     const [loading, setLoading] = React.useState(false);
     const [errorText, setErrorText] = React.useState<string | null>(null);
     const [activeIndex, setActiveIndex] = React.useState(0);
@@ -79,9 +115,9 @@ export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopo
       }
 
       if (!workspaceRoot) {
-        setCandidates([]);
+        setFileCandidates([]);
         setLoading(false);
-        setErrorText('当前对话未挂载项目，请先在顶栏挂载项目库中的仓库');
+        setErrorText(null);
         return;
       }
 
@@ -93,13 +129,13 @@ export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopo
         void completeMention(workspaceRoot, query, 20)
           .then((list) => {
             if (requestSeqRef.current !== seq) return;
-            setCandidates(list);
+            setFileCandidates(list);
             setActiveIndex(0);
             setLoading(false);
           })
           .catch((err) => {
             if (requestSeqRef.current !== seq) return;
-            setCandidates([]);
+            setFileCandidates([]);
             setLoading(false);
             setErrorText(err instanceof Error ? err.message : '无法加载文件候选');
           });
@@ -110,6 +146,49 @@ export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopo
       };
     }, [open, workspaceRoot, query, completeMention]);
 
+    const mergedItems = React.useMemo<DaemonMentionItem[]>(() => {
+      const items: DaemonMentionItem[] = fileCandidates.map((candidate) => {
+        const isDir = candidate.kind === 'dir' || candidate.kind === 'directory';
+        const isImage = !isDir && IMAGE_EXT_REGEX.test(candidate.path);
+        const { fileName, dirPath } = splitPathParts(candidate.path);
+        return {
+          group: 'file',
+          targetKey: isImage ? `img:${candidate.path}` : `file:${candidate.path}`,
+          label: candidate.label || fileName,
+          subtitle: dirPath,
+          isDir,
+          isImage,
+          rawCandidate: candidate,
+        };
+      });
+
+      const q = query.trim().toLowerCase().replace(/^session:/, '');
+      const matchingSessions = sessions
+        .filter((s) => s.sessionId && s.sessionId !== currentSessionId)
+        .filter((s) => {
+          if (!q) return true;
+          const title = (s.title || '').toLowerCase();
+          return title.includes(q) || s.sessionId.toLowerCase().includes(q);
+        })
+        .slice(0, 6);
+
+      for (const sess of matchingSessions) {
+        items.push({
+          group: 'session',
+          targetKey: `session:${sess.sessionId}`,
+          sessionId: sess.sessionId,
+          label: `对话 · ${sess.title || sess.sessionId.slice(0, 12)}`,
+          subtitle: sess.workspaceRoot || 'Daemon 历史会话',
+        });
+      }
+
+      return items;
+    }, [currentSessionId, fileCandidates, query, sessions]);
+
+    React.useEffect(() => {
+      setActiveIndex(0);
+    }, [query, open, mergedItems.length]);
+
     React.useEffect(() => {
       if (!open || !listRef.current) return;
       const activeEl = listRef.current.querySelector<HTMLElement>(
@@ -117,6 +196,26 @@ export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopo
       );
       activeEl?.scrollIntoView({ block: 'nearest' });
     }, [activeIndex, open]);
+
+    const commitItem = React.useCallback(
+      (item: DaemonMentionItem) => {
+        if (item.group === 'session') {
+          if (onSelectSession) {
+            onSelectSession({ sessionId: item.sessionId, title: item.label });
+          } else {
+            onSelect({
+              path: `session:${item.sessionId}`,
+              label: item.label,
+              kind: 'session',
+              score: 1,
+            });
+          }
+          return;
+        }
+        onSelect(item.rawCandidate);
+      },
+      [onSelect, onSelectSession],
+    );
 
     React.useImperativeHandle(
       ref,
@@ -128,30 +227,30 @@ export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopo
             onClose();
             return true;
           }
-          if (candidates.length === 0) return false;
+          if (mergedItems.length === 0) return false;
 
           if (event.key === 'ArrowDown') {
             event.preventDefault();
-            setActiveIndex((prev) => (prev + 1) % candidates.length);
+            setActiveIndex((prev) => (prev + 1) % mergedItems.length);
             return true;
           }
           if (event.key === 'ArrowUp') {
             event.preventDefault();
-            setActiveIndex((prev) => (prev - 1 + candidates.length) % candidates.length);
+            setActiveIndex((prev) => (prev - 1 + mergedItems.length) % mergedItems.length);
             return true;
           }
           if (event.key === 'Enter' || event.key === 'Tab') {
             event.preventDefault();
-            const chosen = candidates[activeIndex];
+            const chosen = mergedItems[activeIndex] ?? mergedItems[0];
             if (chosen) {
-              onSelect(chosen);
+              commitItem(chosen);
             }
             return true;
           }
           return false;
         },
       }),
-      [open, candidates, activeIndex, onSelect, onClose],
+      [open, mergedItems, activeIndex, commitItem, onClose],
     );
 
     if (!open) return null;
@@ -159,73 +258,90 @@ export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopo
     return (
       <div
         role="listbox"
-        aria-label="引用工作区文件"
+        aria-label="Daemon 内置引用 (@)"
         data-slot="mention-popover"
         className={cn(
-          'verdor-popover-content absolute bottom-[calc(100%+8px)] left-0 z-30 w-80 max-w-[min(22rem,calc(100vw-2rem))] overflow-hidden rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-lg',
+          'popover-glass absolute bottom-[calc(100%+8px)] left-0 z-[var(--z-popover)] w-[min(392px,calc(100vw-24px))] overflow-hidden rounded-xl border border-border p-1.5 text-popover-foreground',
           className,
         )}
       >
-        <div className="flex items-center justify-between px-2.5 py-1 text-[11.5px] font-medium text-muted-foreground">
-          <span className="truncate">
-            引用文件 {mountAlias ? `[${mountAlias}]` : ''} {query ? `· "${query}"` : ''}
+        <div className="flex items-center justify-between px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
+          <span className="flex min-w-0 items-center gap-1.5 truncate text-foreground">
+            <AtSign className="size-3.5 shrink-0 text-sky-500" strokeWidth={1.85} />
+            <span className="truncate">
+              Daemon 内置引用 {mountAlias ? `[${mountAlias}]` : ''}
+              {query ? ` · "${query}"` : ' · 插入光标位置'}
+            </span>
           </span>
           {loading ? (
-            <Loader2 className="size-3 spin-slow text-muted-foreground" strokeWidth={1.75} />
+            <Loader2 className="size-3 shrink-0 spin-slow text-muted-foreground" strokeWidth={1.75} />
           ) : (
-            <span className="font-mono text-[11px] tabular">{candidates.length}</span>
+            <span className="shrink-0 font-mono text-[10.5px] tabular">{mergedItems.length}</span>
           )}
         </div>
 
-        <div ref={listRef} className="max-h-60 overflow-y-auto py-0.5">
+        <div ref={listRef} className="max-h-60 space-y-0.5 overflow-y-auto py-0.5">
           {errorText ? (
             <div className="px-2.5 py-3 text-[12px] text-muted-foreground">{errorText}</div>
-          ) : candidates.length === 0 && !loading ? (
+          ) : mergedItems.length === 0 && !loading ? (
             <div className="px-2.5 py-3 text-[12px] text-muted-foreground">
-              未找到匹配的工作区文件
+              {workspaceRoot
+                ? '未找到匹配的工作区文件或历史对话'
+                : '当前为纯对话（0 挂载），挂载项目后可引用工作区文件'}
             </div>
           ) : (
-            candidates.map((candidate, idx) => {
+            mergedItems.map((item, idx) => {
               const isActive = idx === activeIndex;
-              const isDir = candidate.kind === 'dir' || candidate.kind === 'directory';
-              const { fileName, dirPath } = splitPathParts(candidate.path);
               return (
                 <button
-                  key={`${candidate.path}-${idx}`}
+                  key={`${item.targetKey}-${idx}`}
                   type="button"
                   role="option"
                   aria-selected={isActive}
                   data-mention-index={idx}
                   onMouseEnter={() => setActiveIndex(idx)}
                   onMouseDown={(e) => {
-                    // 阻止文本域失去焦点而提前销毁触发上下文。
                     e.preventDefault();
-                    onSelect(candidate);
+                    commitItem(item);
                   }}
                   className={cn(
-                    'flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] tx-fast cursor-pointer',
+                    'flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] tx-fast cursor-pointer',
                     isActive
                       ? 'bg-accent text-accent-foreground'
                       : 'text-foreground hover:bg-accent/70',
                   )}
                 >
-                  {isDir ? (
+                  {item.group === 'session' ? (
+                    <MessageSquare className="size-4 shrink-0 text-amber" strokeWidth={1.75} />
+                  ) : item.isDir ? (
                     <Folder className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+                  ) : item.isImage ? (
+                    <ImageIcon className="size-4 shrink-0 text-violet-500" strokeWidth={1.75} />
                   ) : (
-                    <FileTypeColorIcon filePath={candidate.path} size={16} className="shrink-0" />
+                    <FileTypeColorIcon
+                      filePath={item.rawCandidate.path}
+                      size={16}
+                      className="shrink-0"
+                    />
                   )}
                   <div className="min-w-0 flex-1">
-                    <div className="truncate font-mono text-[12.5px] font-medium text-foreground">
-                      {candidate.label || fileName}
+                    <div className="truncate font-mono text-[12px] font-medium text-foreground">
+                      {item.label}
                     </div>
-                    {dirPath ? (
-                      <div className="truncate font-mono text-[11px] text-muted-foreground">
-                        {dirPath}
+                    {item.subtitle ? (
+                      <div className="truncate font-mono text-[10.5px] text-muted-foreground">
+                        {item.subtitle}
                       </div>
                     ) : null}
                   </div>
-                  <span className="shrink-0 text-[11px] text-muted-foreground">
-                    {isDir ? '目录' : '文件'}
+                  <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                    {item.group === 'session'
+                      ? '对话'
+                      : item.isDir
+                        ? '目录'
+                        : item.isImage
+                          ? '图片'
+                          : '文件'}
                   </span>
                 </button>
               );
@@ -233,8 +349,8 @@ export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopo
           )}
         </div>
 
-        <div className="flex items-center justify-between border-t border-border/80 px-2.5 pt-1.5 pb-0.5 text-[11px] text-muted-foreground">
-          <span>↑↓ 选择 · Enter / Tab 插入</span>
+        <div className="flex items-center justify-between border-t border-border/80 px-2.5 pt-1.5 pb-0.5 text-[10.5px] text-muted-foreground">
+          <span>↑↓ 选择 · Enter / Tab 插入光标后</span>
           <span>Esc 关闭</span>
         </div>
       </div>
@@ -246,7 +362,6 @@ export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopo
 // 私有路径拆分辅助函数
 // ==============================
 
-// 将候选文件路径规范化为文件名与父目录两段，便于分主次排版展示。
 function splitPathParts(rawPath: string): { fileName: string; dirPath: string } {
   const normalized = rawPath.replace(/\\/g, '/');
   const idx = normalized.lastIndexOf('/');

@@ -95,12 +95,13 @@ export async function previewLinkViaConnect(
 
   try {
     const raw = await invokeConnectUnary<
-      { url: string; workspaceId: string; locale: string },
+      { url: string; workspaceId: string; locale: string; allowWebPreview?: boolean },
       Partial<PreviewLinkResponse__Output>
     >(endpoint, 'verdor.core.v1.PluginService', 'PreviewLink', {
       url: trimmedUrl,
       workspaceId: req.workspaceId?.trim() ?? '',
       locale: req.locale?.trim() ?? '',
+      ...(req.allowWebPreview !== undefined ? { allowWebPreview: req.allowWebPreview } : {}),
     });
     return normalizePreviewLinkResponse(raw);
   } catch (err) {

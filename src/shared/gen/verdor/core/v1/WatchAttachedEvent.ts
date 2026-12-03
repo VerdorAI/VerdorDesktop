@@ -4,6 +4,7 @@ import type { HarnessKind as _verdor_core_v1_HarnessKind, HarnessKind__Output as
 import type { HarnessCapabilities as _verdor_core_v1_HarnessCapabilities, HarnessCapabilities__Output as _verdor_core_v1_HarnessCapabilities__Output } from '../../../verdor/core/v1/HarnessCapabilities';
 import type { TurnStatus as _verdor_core_v1_TurnStatus, TurnStatus__Output as _verdor_core_v1_TurnStatus__Output } from '../../../verdor/core/v1/TurnStatus';
 import type { PendingApproval as _verdor_core_v1_PendingApproval, PendingApproval__Output as _verdor_core_v1_PendingApproval__Output } from '../../../verdor/core/v1/PendingApproval';
+import type { SessionConfigOption as _verdor_core_v1_SessionConfigOption, SessionConfigOption__Output as _verdor_core_v1_SessionConfigOption__Output } from '../../../verdor/core/v1/SessionConfigOption';
 import type { Long } from '@grpc/proto-loader';
 
 export interface WatchAttachedEvent {
@@ -15,6 +16,7 @@ export interface WatchAttachedEvent {
   'activeTurnId'?: (string);
   'turnStatus'?: (_verdor_core_v1_TurnStatus);
   'pendingApprovals'?: (_verdor_core_v1_PendingApproval)[];
+  'configOptions'?: (_verdor_core_v1_SessionConfigOption)[];
 }
 
 export interface WatchAttachedEvent__Output {
@@ -26,4 +28,5 @@ export interface WatchAttachedEvent__Output {
   'activeTurnId': (string);
   'turnStatus': (_verdor_core_v1_TurnStatus__Output);
   'pendingApprovals': (_verdor_core_v1_PendingApproval__Output)[];
+  'configOptions': (_verdor_core_v1_SessionConfigOption__Output)[];
 }

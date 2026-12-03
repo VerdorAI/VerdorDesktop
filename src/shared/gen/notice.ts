@@ -29,7 +29,10 @@ export interface ProtoGrpcType {
         InvokePluginActionRequest: MessageTypeDefinition
         InvokePluginActionResponse: MessageTypeDefinition
         LinkCard: MessageTypeDefinition
+        LinkCardAuthor: MessageTypeDefinition
         LinkCardBadge: MessageTypeDefinition
+        LinkCardCanvasSlot: MessageTypeDefinition
+        LinkCardDiffStats: MessageTypeDefinition
         LinkCardField: MessageTypeDefinition
         LinkCardTemplate: EnumTypeDefinition
         LinkCardTone: EnumTypeDefinition
@@ -65,6 +68,8 @@ export interface ProtoGrpcType {
         RenderPluginTuiRequest: MessageTypeDefinition
         RenderPluginTuiResponse: MessageTypeDefinition
         SessionChangedNotice: MessageTypeDefinition
+        SessionConfigChoice: MessageTypeDefinition
+        SessionConfigOption: MessageTypeDefinition
         SetPluginTrustRequest: MessageTypeDefinition
         SetPluginTrustResponse: MessageTypeDefinition
         SubSessionChangedNotice: MessageTypeDefinition

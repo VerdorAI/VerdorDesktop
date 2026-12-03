@@ -7,6 +7,7 @@ export const LinkCardTemplate = {
   LINK_CARD_TEMPLATE_MEDIA_ROW: 'LINK_CARD_TEMPLATE_MEDIA_ROW',
   LINK_CARD_TEMPLATE_MEDIA_BANNER: 'LINK_CARD_TEMPLATE_MEDIA_BANNER',
   LINK_CARD_TEMPLATE_GRID: 'LINK_CARD_TEMPLATE_GRID',
+  LINK_CARD_TEMPLATE_CUSTOM_CANVAS: 'LINK_CARD_TEMPLATE_CUSTOM_CANVAS',
 } as const;
 
 export type LinkCardTemplate =
@@ -22,5 +23,7 @@ export type LinkCardTemplate =
   | 4
   | 'LINK_CARD_TEMPLATE_GRID'
   | 5
+  | 'LINK_CARD_TEMPLATE_CUSTOM_CANVAS'
+  | 6
 
 export type LinkCardTemplate__Output = typeof LinkCardTemplate[keyof typeof LinkCardTemplate]

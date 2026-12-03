@@ -43,6 +43,7 @@ function makeSession(
     subsessionDepth: overrides.subsessionDepth ?? 0,
     subsessionState: overrides.subsessionState ?? '',
     spawnPurpose: overrides.spawnPurpose ?? '',
+    configOptions: overrides.configOptions ?? [],
   };
 }
 

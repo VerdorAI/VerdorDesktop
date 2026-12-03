@@ -56,6 +56,7 @@ export class SessionRpcService {
           worktreeBranch: req.worktreeBranch ?? '',
           modelProvider: req.modelProvider ?? '',
           modelId: req.modelId ?? '',
+          harnessOptions: req.harnessOptions ? { ...req.harnessOptions } : {},
           projectId: req.projectId ?? '',
           repoIds: req.repoIds ? [...req.repoIds] : [],
           parentSessionId: req.parentSessionId ?? '',
@@ -274,6 +275,13 @@ export class SessionRpcService {
         name: req.slashCommand.name,
         args: req.slashCommand.args ?? [],
         rawInput: req.slashCommand.rawInput ?? '',
+      };
+    } else if (req.setConfigOption) {
+      payload.setConfigOption = {
+        optionId: req.setConfigOption.optionId,
+        value: req.setConfigOption.value ?? '',
+        boolValue: Boolean(req.setConfigOption.boolValue),
+        isBool: Boolean(req.setConfigOption.isBool),
       };
     }
 

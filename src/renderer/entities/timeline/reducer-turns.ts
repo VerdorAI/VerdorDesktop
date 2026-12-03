@@ -65,14 +65,29 @@ export function dispatchSessionFrameEvent(
       const incomingApprovals = (ev.pendingApprovals ?? []).map((item) =>
         normalizePendingApproval(item),
       );
+      const nextConfigOptions =
+        ev.configOptions && ev.configOptions.length > 0 ? ev.configOptions : prev.configOptions;
+      const modelOption = nextConfigOptions.find(
+        (opt) => opt.category === 'model' || opt.id === 'model',
+      );
+      const nextSession =
+        prev.session && ev.configOptions && ev.configOptions.length > 0
+          ? {
+              ...prev.session,
+              configOptions: [...nextConfigOptions],
+              ...(modelOption?.currentValue ? { modelId: modelOption.currentValue } : {}),
+            }
+          : prev.session;
       return {
         ...prev,
+        session: nextSession,
         latestSeq:
           compareSeq(ev.latestSeq || '0', nextLatestSeq) > 0 ? ev.latestSeq : nextLatestSeq,
         activeTurnId: ev.activeTurnId || prev.activeTurnId,
         turnStatus: ev.turnStatus || prev.turnStatus,
         capabilities: ev.harnessCapabilities ?? prev.capabilities,
         pendingApprovals: mergePendingApprovals(prev.pendingApprovals, incomingApprovals, prev),
+        configOptions: nextConfigOptions,
       };
     }
 
@@ -319,6 +334,27 @@ export function dispatchSessionFrameEvent(
         isError: ev.level === 'error',
         timestampUnixMs: ts,
       }));
+    }
+
+    case 'configOptionsUpdated': {
+      const ev = frame.configOptionsUpdated;
+      const nextConfigOptions = ev?.configOptions ?? [];
+      const modelOption = nextConfigOptions.find(
+        (opt) => opt.category === 'model' || opt.id === 'model',
+      );
+      const nextSession = prev.session
+        ? {
+            ...prev.session,
+            configOptions: [...nextConfigOptions],
+            ...(modelOption?.currentValue ? { modelId: modelOption.currentValue } : {}),
+          }
+        : null;
+      return {
+        ...prev,
+        latestSeq: nextLatestSeq,
+        session: nextSession,
+        configOptions: nextConfigOptions,
+      };
     }
 
     default:

@@ -7,7 +7,10 @@
  */
 
 import type { LinkCard__Output } from '../gen/verdor/core/v1/LinkCard';
+import type { LinkCardAuthor__Output } from '../gen/verdor/core/v1/LinkCardAuthor';
 import type { LinkCardBadge__Output } from '../gen/verdor/core/v1/LinkCardBadge';
+import type { LinkCardCanvasSlot__Output } from '../gen/verdor/core/v1/LinkCardCanvasSlot';
+import type { LinkCardDiffStats__Output } from '../gen/verdor/core/v1/LinkCardDiffStats';
 import type { LinkCardField__Output } from '../gen/verdor/core/v1/LinkCardField';
 import type { LinkCardTemplate__Output } from '../gen/verdor/core/v1/LinkCardTemplate';
 import type { LinkCardTone__Output } from '../gen/verdor/core/v1/LinkCardTone';
@@ -21,7 +24,10 @@ import type { PreviewLinkSource__Output } from '../gen/verdor/core/v1/PreviewLin
 
 export type {
   LinkCard__Output,
+  LinkCardAuthor__Output,
   LinkCardBadge__Output,
+  LinkCardCanvasSlot__Output,
+  LinkCardDiffStats__Output,
   LinkCardField__Output,
   LinkCardTemplate__Output,
   LinkCardTone__Output,
@@ -35,14 +41,15 @@ export type {
 // ==============================
 
 /**
- * 链接预览卡片支持的五种标准布局模板标识。
+ * 链接预览卡片支持的五种内置标准模板与第 6 类插件空白画布模板标识。
  */
 export type LinkCardTemplateKind =
   | 'summary'
   | 'reference'
   | 'media-row'
   | 'media-banner'
-  | 'grid';
+  | 'grid'
+  | 'custom-canvas';
 
 /**
  * 卡片徽章使用的语义化色调标识。
@@ -79,10 +86,44 @@ export interface LinkCardFieldData {
 }
 
 /**
+ * 链接卡片作者信息（主要用于 PR/Issue 等 `reference` 模板）。
+ */
+export interface LinkCardAuthorData {
+  /** 作者展示名称（归一化后截断至 60 字符）。 */
+  readonly name: string;
+  /** 经白名单校验的作者头像 Base64 Data URL（仅允许 `png` / `jpeg` / `webp`）。 */
+  readonly avatarDataUrl?: string;
+}
+
+/**
+ * 链接卡片代码变更行数统计（主要用于 PR 等 `reference` 模板）。
+ */
+export interface LinkCardDiffStatsData {
+  /** 新增行数（非负整数）。 */
+  readonly additions: number;
+  /** 删除行数（非负整数）。 */
+  readonly deletions: number;
+}
+
+/**
+ * 插件自定义空白画布模板（`custom-canvas`）的双轨渲染槽位描述符。
+ */
+export interface LinkCardCanvasSlotData {
+  /** 可选声明式 SDUI 视图 JSON 字符串（优先零冷启瞬开渲染）。 */
+  readonly sduiViewJson?: string;
+  /** 可选受控轻量 `iframe` 相对资产路径（禁止 `..` 与绝对协议注入）。 */
+  readonly iframePath?: string;
+  /** 当画布无法加载或处于移动端/TUI 环境时的静态文本回退摘要。 */
+  readonly fallbackSummary?: string;
+  /** 画布容器最大高度（像素，钳制在 `[120, 420]`，缺省 `280`）。 */
+  readonly maxHeightPx: number;
+}
+
+/**
  * 经长度裁剪与图片 URI 白名单过滤后的规范化链接预览卡片 DTO。
  */
 export interface LinkCardData {
-  /** 选用的渲染模板；当媒体模板缺少安全图片数据时自动降级为 `'summary'`。 */
+  /** 选用的渲染模板；当媒体模板缺少安全图片或 `custom-canvas` 无有效画布回退数据时降级为 `'summary'`。 */
   readonly template: LinkCardTemplateKind;
   /** 顶部主标签或来源域名短文本。 */
   readonly label: string;
@@ -110,6 +151,12 @@ export interface LinkCardData {
   readonly footerIconDataUrl?: string;
   /** 解析后的规范化目标 URL。 */
   readonly canonicalUrl?: string;
+  /** 可选作者信息（头像与名称）。 */
+  readonly author?: LinkCardAuthorData;
+  /** 可选代码变更统计（新增与删除行数）。 */
+  readonly diffStats?: LinkCardDiffStatsData;
+  /** 可选插件空白画布槽位配置（`custom-canvas` 模板）。 */
+  readonly canvasSlot?: LinkCardCanvasSlotData;
 }
 
 /**
@@ -122,6 +169,8 @@ export interface PreviewLinkInput {
   readonly workspaceId?: string;
   /** 可选客户端语言区域（如 `'zh-CN'`、`'en-US'`）。 */
   readonly locale?: string;
+  /** 是否允许后端对公网链接发起 OpenGraph 抓取（未传时由后端按默认 `true` 处理）。 */
+  readonly allowWebPreview?: boolean;
 }
 
 /**
@@ -184,6 +233,12 @@ export const LINK_CARD_LIMITS = Object.freeze({
   maxBadges: 4,
   /** 单张卡片最多渲染的结构化字段数量。 */
   maxFields: 4,
+  /** `custom-canvas` 画布槽位最小允许高度（像素）。 */
+  canvasMinHeightPx: 120,
+  /** `custom-canvas` 画布槽位最大允许高度（像素）。 */
+  canvasMaxHeightPx: 420,
+  /** `custom-canvas` 画布槽位缺省高度（像素）。 */
+  canvasDefaultHeightPx: 280,
 });
 
 // ==============================
@@ -218,6 +273,11 @@ export function normalizeLinkCardTemplate(
     case 'LINK_CARD_TEMPLATE_GRID':
     case 5:
       return 'grid';
+    case 'custom-canvas':
+    case 'custom_canvas':
+    case 'LINK_CARD_TEMPLATE_CUSTOM_CANVAS':
+    case 6:
+      return 'custom-canvas';
     case 'summary':
     case 'LINK_CARD_TEMPLATE_SUMMARY':
     case 1:
@@ -286,6 +346,36 @@ export function normalizePreviewLinkSource(
 }
 
 /**
+ * 兼容 gRPC `LinkCard__Output` 与 Connect-Web 部分省略字段载荷的归一化入参类型。
+ */
+export type ProtoLinkCardInput = Omit<
+  Partial<LinkCard__Output>,
+  'template' | 'badges' | 'fields' | 'author' | 'diffStats' | 'canvasSlot'
+> & {
+  readonly template?: LinkCardTemplate__Output | LinkCardTemplateKind | string | number | null;
+  readonly badges?: ReadonlyArray<
+    Omit<Partial<LinkCardBadge__Output>, 'tone'> & {
+      readonly tone?: LinkCardTone__Output | LinkCardToneKind | string | number | null;
+    }
+  > | null;
+  readonly fields?: ReadonlyArray<Partial<LinkCardField__Output>> | null;
+  readonly author?: Partial<LinkCardAuthor__Output> | null;
+  readonly diffStats?: Partial<LinkCardDiffStats__Output> | null;
+  readonly canvasSlot?: Partial<LinkCardCanvasSlot__Output> | null;
+};
+
+/**
+ * 兼容 gRPC `PreviewLinkResponse__Output` 与 Connect-Web 局部字段省略载荷的归一化入参类型。
+ */
+export type ProtoPreviewLinkResponseInput = Omit<
+  Partial<PreviewLinkResponse__Output>,
+  'source' | 'card'
+> & {
+  readonly source?: PreviewLinkSource__Output | PreviewLinkSourceKind | string | number | null;
+  readonly card?: ProtoLinkCardInput | null;
+};
+
+/**
  * 将 Proto `LinkCard__Output` 载荷归一化并安全裁剪为前端消费的 {@link LinkCardData}。
  *
  * @remarks
@@ -297,7 +387,7 @@ export function normalizePreviewLinkSource(
  * @returns 规范化后的卡片数据；当输入为空时返回 `null`
  */
 export function normalizeProtoLinkCard(
-  raw: Partial<LinkCard__Output> | null | undefined,
+  raw: ProtoLinkCardInput | null | undefined,
 ): LinkCardData | null {
   if (!raw) return null;
 
@@ -306,9 +396,20 @@ export function normalizeProtoLinkCard(
     ? raw.footerIconDataUrl!.trim()
     : undefined;
 
+  const author = normalizeAuthor(raw.author);
+  const diffStats = normalizeDiffStats(raw.diffStats);
+  const canvasSlot = normalizeCanvasSlot(raw.canvasSlot);
+
   let template = normalizeLinkCardTemplate(raw.template);
   // 若媒体图片被安全校验剥离或缺失，将媒体模板平稳降级为纯文本摘要模板
   if ((template === 'media-row' || template === 'media-banner') && !mediaDataUrl) {
+    template = 'summary';
+  }
+  // custom-canvas 不因缺少 mediaDataUrl 降级，仅当 canvasSlot 无任何可渲染或回退内容时才回退 summary
+  if (
+    template === 'custom-canvas' &&
+    (!canvasSlot || (!canvasSlot.sduiViewJson && !canvasSlot.iframePath && !canvasSlot.fallbackSummary))
+  ) {
     template = 'summary';
   }
 
@@ -351,6 +452,9 @@ export function normalizeProtoLinkCard(
     footerText: truncateText(raw.footerText, LINK_CARD_LIMITS.footerTextMaxLen),
     ...(footerIconDataUrl ? { footerIconDataUrl } : {}),
     ...(raw.canonicalUrl ? { canonicalUrl: raw.canonicalUrl.trim() } : {}),
+    ...(author ? { author } : {}),
+    ...(diffStats ? { diffStats } : {}),
+    ...(canvasSlot ? { canvasSlot } : {}),
   };
 }
 
@@ -365,7 +469,7 @@ export function normalizeProtoLinkCard(
  * @returns 归一化后的预览结果
  */
 export function normalizePreviewLinkResponse(
-  raw: Partial<PreviewLinkResponse__Output> | null | undefined,
+  raw: ProtoPreviewLinkResponseInput | null | undefined,
 ): PreviewLinkResult {
   if (!raw) {
     return {
@@ -404,4 +508,95 @@ function truncateText(value: string | undefined | null, maxLen: number): string 
 function isSafeDataImageUrl(value: string | undefined | null): boolean {
   if (!value) return false;
   return /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/i.test(value.trim());
+}
+
+// 归一化作者信息；名称与合法头像俱空时返回 undefined。
+function normalizeAuthor(
+  raw: Partial<LinkCardAuthor__Output> | null | undefined,
+): LinkCardAuthorData | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const name = truncateText(raw.name, LINK_CARD_LIMITS.labelMaxLen);
+  const avatarDataUrl = isSafeDataImageUrl(raw.avatarDataUrl) ? raw.avatarDataUrl!.trim() : undefined;
+  if (!name && !avatarDataUrl) return undefined;
+  return {
+    name,
+    ...(avatarDataUrl ? { avatarDataUrl } : {}),
+  };
+}
+
+// 钳制非负整数，避免 NaN/Infinity/负数污染 Diff 计数。
+function clampNonNegativeInt(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+    return 0;
+  }
+  return Math.floor(value);
+}
+
+// 归一化 Diff 统计；未提供子消息时返回 undefined。
+function normalizeDiffStats(
+  raw: Partial<LinkCardDiffStats__Output> | null | undefined,
+): LinkCardDiffStatsData | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  return {
+    additions: clampNonNegativeInt(raw.additions),
+    deletions: clampNonNegativeInt(raw.deletions),
+  };
+}
+
+// 校验插件 iframe 相对路径：禁止 `..` 穿越、反斜杠、空字节及任何绝对协议注入。
+function sanitizeCanvasIframePath(value: string | undefined | null): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  if (/[\0\\]/.test(trimmed) || trimmed.startsWith('/') || trimmed.startsWith('//')) {
+    return undefined;
+  }
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed) || /(?:^|\/)\.\.(?:\/|$)|%2e%2e/i.test(trimmed)) {
+    return undefined;
+  }
+  try {
+    const decoded = decodeURIComponent(trimmed);
+    if (
+      /[\0\\]/.test(decoded) ||
+      decoded.startsWith('/') ||
+      decoded.startsWith('//') ||
+      /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(decoded) ||
+      /(?:^|\/)\.\.(?:\/|$)/.test(decoded)
+    ) {
+      return undefined;
+    }
+  } catch {
+    return undefined;
+  }
+  return trimmed;
+}
+
+// 钳制自定义画布最大高度至 [120, 420]，非正数或非法值回退 280。
+function clampCanvasMaxHeightPx(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+    return LINK_CARD_LIMITS.canvasDefaultHeightPx;
+  }
+  return Math.min(
+    LINK_CARD_LIMITS.canvasMaxHeightPx,
+    Math.max(LINK_CARD_LIMITS.canvasMinHeightPx, Math.round(value)),
+  );
+}
+
+// 归一化 custom-canvas 槽位描述符；缺失可渲染字段与回退摘要时返回 undefined。
+function normalizeCanvasSlot(
+  raw: Partial<LinkCardCanvasSlot__Output> | null | undefined,
+): LinkCardCanvasSlotData | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const sduiViewJson = typeof raw.sduiViewJson === 'string' ? raw.sduiViewJson.trim() : '';
+  const iframePath = sanitizeCanvasIframePath(raw.iframePath);
+  const fallbackSummary = truncateText(raw.fallbackSummary, LINK_CARD_LIMITS.bodyMaxLen);
+  if (!sduiViewJson && !iframePath && !fallbackSummary) {
+    return undefined;
+  }
+  return {
+    ...(sduiViewJson ? { sduiViewJson } : {}),
+    ...(iframePath ? { iframePath } : {}),
+    ...(fallbackSummary ? { fallbackSummary } : {}),
+    maxHeightPx: clampCanvasMaxHeightPx(raw.maxHeightPx),
+  };
 }

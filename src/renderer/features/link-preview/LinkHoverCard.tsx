@@ -5,14 +5,15 @@ import type { LinkCardData, PreviewLinkSourceKind } from '@shared/types/index';
 import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/ui.store';
 import { FileHoverCard, type FileSnippetSource } from './FileHoverCard';
+import { ImageHoverCard, type ImageHoverCardProps } from './ImageHoverCard';
 import { createInlineVirtualAnchor, type PointerCoords } from './inlineAnchor';
 import { LinkContextMenu } from './LinkContextMenu';
 import type { ClassifiedLinkTarget } from './linkRouter';
 import { UniversalLinkCard } from './UniversalLinkCard';
-import { isCoarsePointerDevice } from './useLinkPreviewCache';
+import { useHoverCardDisabled } from './useLinkPreviewCache';
 
 // ==============================
-// 导出延迟常量与悬浮预览组件属性
+// 导出延迟常量、方位类型与悬浮预览组件属性
 // ==============================
 
 /** 富文本卡片与本地文件预览的默认悬停打开延迟（毫秒）。 */
@@ -26,6 +27,12 @@ export const FALLBACK_TOOLTIP_DELAY_MS = 500;
 
 /** 降级纯文本 Tooltip 的移出关闭延迟（毫秒）。 */
 export const FALLBACK_TOOLTIP_CLOSE_DELAY_MS = 140;
+
+/** HoverCard 首选弹出方位。 */
+export type HoverCardSide = 'top' | 'bottom' | 'left' | 'right';
+
+/** HoverCard 首选对齐方式。 */
+export type HoverCardAlign = 'start' | 'center' | 'end';
 
 /**
  * {@link LinkHoverCard} 统一悬浮预览卡片组件属性。
@@ -47,6 +54,24 @@ export interface LinkHoverCardProps {
   readonly workspaceRoot?: string;
   /** 可选覆盖文件片段数据源，透传给 {@link FileHoverCard}。 */
   readonly fileSnippetSource?: FileSnippetSource;
+  /** 可选 Unified Diff 补丁内容；传入时 {@link FileHoverCard} 切换至 `<PatchDiff>` 模式。 */
+  readonly patch?: string;
+  /** 可选本地图片预览载荷；传入时直接渲染单层无嵌套 {@link ImageHoverCard}。 */
+  readonly imagePreview?: Omit<ImageHoverCardProps, 'inert' | 'onOpenInRightSide' | 'className'> | null;
+  /**
+   * 浮层默认优先弹出方位（如时间轴节点可传 `'right'`）。
+   *
+   * @defaultValue `'bottom'`
+   */
+  readonly defaultSide?: HoverCardSide;
+  /**
+   * 浮层默认对齐方式（如时间轴节点可传 `'start'`）。
+   *
+   * @defaultValue `'start'`
+   */
+  readonly defaultAlign?: HoverCardAlign;
+  /** 当子内容已是独立芯片（如 {@link InlineLabel}）时移除外层链接下划线。 @defaultValue `false` */
+  readonly bareTrigger?: boolean;
   /** 外部传入的锚点元素 Ref（用于视口预取观察器共享同一个 `<a>` 节点）。 */
   readonly triggerRef?: React.RefObject<HTMLAnchorElement | null>;
   /** 追加至 `<a>` 触发元素的自定义 CSS 类名。 */
@@ -59,6 +84,8 @@ export interface LinkHoverCardProps {
   readonly onHoverStart?: () => void;
   /** 从内嵌卡片或右键菜单点击「在 Right Side 打开」时的回调。 */
   readonly onOpenInRightSide?: () => void;
+  /** 从 `custom-canvas` 插件卡片顶栏点击打开时的回调。 */
+  readonly onOpenPlugin?: (pluginId?: string, canonicalUrl?: string) => void;
   /** 渲染于 `<a>` 标签内部的子内容。 */
   readonly children: React.ReactNode;
 }
@@ -104,18 +131,12 @@ function getFallbackTooltipLabel(route: ClassifiedLinkTarget): {
  * `[Renderer]` 基于 `@base-ui/react/preview-card` 的统一链接悬浮预览原语。
  *
  * @remarks
- * 集成多端边界与交互协同机制：
- * - **分级时序策略**：本地文件与富卡片采用 400ms 打开 / 300ms 关闭延迟；内网、禁预览或暂无卡片的链接
- *   自动降级为 500ms 打开 / 140ms 关闭纯文本 Tooltip（并设置 `role="tooltip"`）；
- * - **跨行精确锚定**：通过 {@link createInlineVirtualAnchor} 追踪实时指针坐标与折行 `getClientRects()`，
- *   防止跨行链接的浮层向空白包围盒中心漂移；
- * - **Electron 原生视图遮挡协同**：浮层开合时同步更新 `useUiStore.getState().setHoverCardOpen(open)`，
- *   以指示主进程/布局临时避让右侧 `WebContentsView`；组件卸载时强制复位为 `false` 防止遮挡死锁；
- * - **触控设备与右键菜单**：粗指针设备（{@link isCoarsePointerDevice}）自动退化为普通 `<a>`；
- *   外层包裹 {@link LinkContextMenu}，右键展开时立即强关预览弹层。
- *
- * @param props - 悬浮预览配置属性，详见 {@link LinkHoverCardProps}
- * @returns 带有悬浮预览和右键菜单能力的链接元素树
+ * - **方位优先级**：支持 `defaultSide` / `defaultAlign`（例如时间轴节点传 `defaultSide="right" defaultAlign="start"`），
+ *   空间不足时由 Floating UI 自动碰撞翻转；
+ * - **手机端与粗指针严格禁显**：视口宽度 `<768px` 或命中 `(hover: none), (pointer: coarse)` 时跳过
+ *   `PreviewCard` 挂载，仅渲染保留完整点击交互的原生 `<a>`；
+ * - **Hook 顺序严格合规**：全部 React Hook 均声明在早期 `return` 之前（遵守 `incidents/0004`）；
+ * - **Electron 原生视图遮挡协同与右键互斥**：开合时同步 `useUiStore.setHoverCardOpen`，卸载自动复位。
  */
 export function LinkHoverCard({
   href,
@@ -126,12 +147,18 @@ export function LinkHoverCard({
   linkText,
   workspaceRoot,
   fileSnippetSource,
+  patch,
+  imagePreview,
+  defaultSide = 'bottom',
+  defaultAlign = 'start',
+  bareTrigger = false,
   triggerRef: externalTriggerRef,
   className,
   title,
   onLinkClick,
   onHoverStart,
   onOpenInRightSide,
+  onOpenPlugin,
   children,
 }: LinkHoverCardProps) {
   const internalRef = React.useRef<HTMLAnchorElement | null>(null);
@@ -143,7 +170,7 @@ export function LinkHoverCard({
   const [contextMenuOpen, setContextMenuOpen] = React.useState(false);
 
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
-  const coarsePointer = React.useMemo(() => isCoarsePointerDevice(), []);
+  const hoverDisabled = useHoverCardDisabled();
 
   const virtualAnchor = React.useMemo(
     () =>
@@ -161,6 +188,14 @@ export function LinkHoverCard({
     }
   }, []);
 
+  // 当视口缩小至手机端或切入粗指针环境时，主动复位已打开的悬浮态与遮挡计数
+  React.useEffect(() => {
+    if (hoverDisabled && (hoverOpen || hoverWasOpenRef.current)) {
+      setHoverOpen(false);
+      syncHoverOcclusion(false);
+    }
+  }, [hoverDisabled, hoverOpen, syncHoverOcclusion]);
+
   React.useEffect(() => {
     return () => {
       if (hoverWasOpenRef.current) {
@@ -172,7 +207,7 @@ export function LinkHoverCard({
 
   const handlePreviewOpenChange = React.useCallback(
     (nextOpen: boolean) => {
-      if (contextMenuOpen && nextOpen) {
+      if (hoverDisabled || (contextMenuOpen && nextOpen)) {
         setHoverOpen(false);
         syncHoverOcclusion(false);
         return;
@@ -180,7 +215,7 @@ export function LinkHoverCard({
       setHoverOpen(nextOpen);
       syncHoverOcclusion(nextOpen);
     },
-    [contextMenuOpen, syncHoverOcclusion],
+    [hoverDisabled, contextMenuOpen, syncHoverOcclusion],
   );
 
   const handleContextMenuOpenChange = React.useCallback(
@@ -204,20 +239,25 @@ export function LinkHoverCard({
   const handleMouseEnter = React.useCallback(
     (e: React.MouseEvent<HTMLAnchorElement>) => {
       pointerRef.current = { x: e.clientX, y: e.clientY };
-      onHoverStart?.();
+      if (!hoverDisabled) {
+        onHoverStart?.();
+      }
     },
-    [onHoverStart],
+    [hoverDisabled, onHoverStart],
   );
 
   const isFileLink = route.kind === 'file';
+  const hasImagePreview = Boolean(imagePreview && imagePreview.src);
   const isHttpLink = /^https?:\/\//i.test(href);
   const linkClassName = cn(
-    'thread-link text-primary underline decoration-primary/40 underline-offset-4 hover:decoration-primary cursor-pointer',
+    bareTrigger
+      ? 'thread-link inline-flex max-w-full align-baseline no-underline cursor-pointer'
+      : 'thread-link text-primary underline decoration-primary/40 underline-offset-4 hover:decoration-primary cursor-pointer',
     className,
   );
 
-  // 粗指针触控设备跳过 PreviewCard 挂载，直接渲染原生 <a> 链接
-  if (coarsePointer) {
+  // 手机端（<768px）与粗指针触摸环境严格不挂载 HoverCard，同时完整保留点击交互
+  if (hoverDisabled) {
     return (
       <a
         ref={triggerRef}
@@ -225,6 +265,7 @@ export function LinkHoverCard({
         target={isHttpLink ? '_blank' : undefined}
         rel={isHttpLink ? 'noreferrer noopener' : undefined}
         title={title}
+        data-hover-disabled="true"
         onClick={onLinkClick}
         className={linkClassName}
       >
@@ -234,7 +275,7 @@ export function LinkHoverCard({
   }
 
   const hasRichCard = Boolean(card);
-  const useFallbackTooltip = !isFileLink && !hasRichCard;
+  const useFallbackTooltip = !hasImagePreview && !isFileLink && !hasRichCard;
   const openDelay = useFallbackTooltip ? FALLBACK_TOOLTIP_DELAY_MS : HOVER_CARD_OPEN_DELAY_MS;
   const closeDelay = useFallbackTooltip
     ? FALLBACK_TOOLTIP_CLOSE_DELAY_MS
@@ -271,6 +312,8 @@ export function LinkHoverCard({
           delay={openDelay}
           closeDelay={closeDelay}
           title={title}
+          data-default-side={defaultSide}
+          data-default-align={defaultAlign}
           onMouseEnter={handleMouseEnter}
           onMouseMove={handlePointerTrack}
           onClick={onLinkClick}
@@ -283,8 +326,8 @@ export function LinkHoverCard({
           <PreviewCard.Positioner
             anchor={virtualAnchor}
             positionMethod="fixed"
-            side="bottom"
-            align="start"
+            side={defaultSide}
+            align={defaultAlign}
             sideOffset={8}
             collisionPadding={12}
             className="z-[var(--z-popover)] outline-none"
@@ -295,15 +338,26 @@ export function LinkHoverCard({
               role={useFallbackTooltip ? 'tooltip' : undefined}
               className={cn('outline-none', popupMotionClass)}
             >
-              {isFileLink ? (
+              {hasImagePreview && imagePreview ? (
+                <ImageHoverCard
+                  {...imagePreview}
+                  onOpenInRightSide={onOpenInRightSide}
+                />
+              ) : isFileLink ? (
                 <FileHoverCard
                   target={route.file}
+                  patch={patch}
                   workspaceRoot={workspaceRoot}
                   snippetSource={fileSnippetSource}
                   onOpenInRightSide={onOpenInRightSide}
                 />
               ) : hasRichCard && card ? (
-                <UniversalLinkCard card={card} source={source} pluginId={pluginId} />
+                <UniversalLinkCard
+                  card={card}
+                  source={source}
+                  pluginId={pluginId}
+                  onOpenPlugin={onOpenPlugin}
+                />
               ) : fallbackTip ? (
                 <div className="flex max-w-[300px] items-center gap-2 rounded-lg border border-border bg-popover px-2.5 py-1.5 text-[12px] text-popover-foreground shadow-[var(--shadow-popover)]">
                   <Globe className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />

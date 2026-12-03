@@ -11,6 +11,7 @@
 
 import {
   normalizePendingApproval,
+  normalizeSessionConfigOptions,
   type ConnectionState,
   type NoticeFrame__Output,
   type SerializedBackgroundFrame,
@@ -410,6 +411,25 @@ export function normalizeSessionServerFrame(
         pendingApprovals: Array.isArray(raw.watchAttached.pendingApprovals)
           ? raw.watchAttached.pendingApprovals.map((item) => normalizePendingApproval(item))
           : [],
+        configOptions: normalizeSessionConfigOptions(raw.watchAttached.configOptions),
+      },
+    };
+  }
+  const rec = raw as unknown as Record<string, unknown>;
+  const rawConfigUpdated = rec.configOptionsUpdated ?? rec.config_options_updated;
+  if (
+    (raw.event === 'configOptionsUpdated' || (!raw.event && rawConfigUpdated)) &&
+    rawConfigUpdated &&
+    typeof rawConfigUpdated === 'object'
+  ) {
+    const updatedObj = rawConfigUpdated as Record<string, unknown>;
+    return {
+      ...raw,
+      event: 'configOptionsUpdated',
+      configOptionsUpdated: {
+        configOptions: normalizeSessionConfigOptions(
+          updatedObj.configOptions ?? updatedObj.config_options,
+        ),
       },
     };
   }

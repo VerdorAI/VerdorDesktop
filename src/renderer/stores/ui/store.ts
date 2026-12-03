@@ -5,8 +5,10 @@
 import { create } from 'zustand';
 import { setSimulatedRuntimeOverride } from '@/platform/runtime';
 import {
+  INITIAL_CODE_WRAP,
   INITIAL_MOTION_MODE,
   INITIAL_THEME_MODE,
+  INITIAL_WEB_PREVIEW_ENABLED,
   RIGHT_BASE_WIDTH_DEFAULT,
   SIDEBAR_WIDTH_DEFAULT,
   SPLIT_RATIO_DEFAULT,
@@ -65,7 +67,9 @@ export const useUiStore = create<UiStoreState>((set, get, api) => ({
   rightDragging: false,
   hoverCardOpen: false,
 
-  webLinkPreviewEnabled: true,
+  codeWrap: INITIAL_CODE_WRAP,
+  webPreviewEnabled: INITIAL_WEB_PREVIEW_ENABLED,
+  webLinkPreviewEnabled: INITIAL_WEB_PREVIEW_ENABLED,
 
   inspectorOpen: false,
   inspectorWidth: RIGHT_BASE_WIDTH_DEFAULT,
@@ -108,7 +112,9 @@ export const useUiStore = create<UiStoreState>((set, get, api) => ({
       modalOpenCount: 0,
       rightDragging: false,
       hoverCardOpen: false,
-      webLinkPreviewEnabled: true,
+      codeWrap: INITIAL_CODE_WRAP,
+      webPreviewEnabled: INITIAL_WEB_PREVIEW_ENABLED,
+      webLinkPreviewEnabled: INITIAL_WEB_PREVIEW_ENABLED,
       isWindowVisible: true,
       simulatedRuntime: null,
       toasts: [],

@@ -1,29 +1,16 @@
 /**
- * `[Renderer]` 幽篁桌面端底置指令输入栏、`@mention` 引用补全与 `/slash` 命令面板模块。
+ * `[Renderer]` 幽篁桌面端高保真输入舱、光标处行内富文本编辑、三路触发器（`@`/`#`/`/`）、
+ * 具名 Provider 选择器、三段式模型配置面板与会话上下文底座带模块。
  *
  * @remarks
- * 本模块运行于浏览器/渲染进程，负责用户输入编排、文件引用芯片挂载、行内触发器识别、
- * 运行态 `Steer` 插队 / `FollowUp` 追问切换、中断控制及草稿期 Harness 选型。
- * 依赖 `useSessionStore`（提交指令与创建会话）、`useWorkspaceStore`（检索文件候选、
- * 同步斜杠命令列表与管理引用芯片）、`useConnectionStore`（读取可用 Harness 列表与连接状态）
- * 以及 `useUiStore`（统一通过 Toast 提示错误与降级警告）。
- *
- * ## 核心导出分组
- *
- * - 主输入栏：{@link ComposerBar}、{@link ComposerBarProps}、{@link RunningSubmitMode}
- * - 工作区文件引用弹窗：{@link MentionPopover}、{@link MentionPopoverProps}、
- *   {@link MentionPopoverHandle}
- * - 斜杠命令补全与合并：{@link SlashCommandPopover}、{@link SlashCommandPopoverProps}、
- *   {@link SlashCommandPopoverHandle}、{@link SlashCommandEntry}、{@link buildMergedSlashCommands}
- *
- * ## 键盘、防抖与边界契约
- *
- * - {@link MentionPopover} 与 {@link SlashCommandPopover} 均暴露命令式 `handleKeyDown` 句柄，
- *   输入法组合与焦点始终保留于 `<textarea>`；`MentionPopover` 内置 `65ms` 防抖与递增请求序号
- *   过滤过期响应，卸载时自动清除定时器；
- * - 所有运行态特化功能（`Steer`、`FollowUp`、`/undo`、`/redo`）均依 Harness 能力矩阵诚实
- *   门控并回显不可用原因；内部子模块（`composerTriggers`、`useComposerSubmit`、
- *   `ComposerAttachments`、`ComposerToolbar`）请勿绕过本入口跨模块直引。
+ * 本模块运行于渲染进程（`[Renderer]`），落实 `design/0019` 输入舱与选择器高保真设计：
+ * - 独立浮起的纯净圆角输入卡片（内部严禁 `<hr>` 与横向分割线）+ 正下方轻盈会话上下文底座带；
+ * - 基于 `contentEditable` + `selectionchange` 实时 `Range` 记忆 + 中文 IME 保护的
+ *   {@link InlineRichEditor}，支持 `@`（Daemon 内置文件/图片/历史对话）、`#`（插件开放扩展
+ *   Plugin Mention API）与 `/`（内部指令 & Skill 兼容层），行内芯片无内部 `×` 按钮且随
+ *   `Backspace` / `Delete` 原子整块删除；
+ * - 具名 {@link ProviderSelectorPopover} 彻底过滤隐藏裸 `ACP` 条目并三段分组排序；
+ * - 三段式 {@link ModelConfigPopover} 严格遵守 `incidents/0008` 单项局部更新与切会话脏回包守卫。
  *
  * @packageDocumentation
  */
@@ -31,13 +18,71 @@
 export {
   ComposerBar,
   type ComposerBarProps,
+  type ComposerSubmitOutcome,
+  type LocalQueueEnqueuePayload,
   type RunningSubmitMode,
 } from './ComposerBar';
+
+export {
+  isAuthRequiredError,
+  useComposerSubmit,
+  type UseComposerSubmitOptions,
+  type UseComposerSubmitResult,
+} from './useComposerSubmit';
+
+export {
+  InlineRichEditor,
+  createInlineChipElement,
+  deleteAdjacentChipAtCaret,
+  insertChipIntoMarkupAtOffset,
+  isImeComposingKeyEvent,
+  isInlineChipNode,
+  renderMarkupIntoEditor,
+  serializeEditorToMarkup,
+  type InlineCaretTrigger,
+  type InlineChipInsertPayload,
+  type InlineRichEditorHandle,
+  type InlineRichEditorProps,
+} from './InlineRichEditor';
+
+export {
+  ComposerAttachments,
+  formatAttachmentBytes,
+  type ComposerAttachmentsProps,
+  type ExternalAttachmentItem,
+} from './ComposerAttachments';
+
+export {
+  ProviderBrandBadge,
+  ProviderSelectorPopover,
+  type ProviderSelectorPopoverProps,
+} from './ProviderSelectorPopover';
+
+export {
+  ModelConfigPopover,
+  type ModelConfigPopoverProps,
+} from './ModelConfigPopover';
+
+export {
+  SessionContextStrip,
+  formatCompactTokenCount,
+  type ContextWindowUsageInfo,
+  type SessionContextStripProps,
+} from './SessionContextStrip';
+
 export {
   MentionPopover,
+  type DaemonMentionItem,
   type MentionPopoverHandle,
   type MentionPopoverProps,
 } from './MentionPopover';
+
+export {
+  HashMentionPopover,
+  type HashMentionPopoverHandle,
+  type HashMentionPopoverProps,
+} from './HashMentionPopover';
+
 export {
   SlashCommandPopover,
   buildMergedSlashCommands,
@@ -45,3 +90,49 @@ export {
   type SlashCommandPopoverHandle,
   type SlashCommandPopoverProps,
 } from './SlashCommandPopover';
+
+export {
+  applyPartialConfigOptionChange,
+  bindSessionModelToConfigOptions,
+  buildBambooConfigOptionsFromSummary,
+  buildProviderCatalog,
+  extractDraftCreateOptions,
+  filterVisibleProviders,
+  formatModelTriggerSummary,
+  isBareAcpHarness,
+  loadCachedProviderConfigOptions,
+  partitionProvidersByReadiness,
+  protoConfigOptionsToSessionConfigOptions,
+  saveCachedProviderConfigOptions,
+  splitCompositeModelValue,
+  type ModelTriggerSummary,
+  type NamedProviderEntry,
+  type PartialSessionConfigPatch,
+  type PartitionedProviders,
+  type SessionConfigCategory,
+  type SessionConfigChoice,
+  type SessionConfigOption,
+} from './providerCatalog';
+
+export {
+  INLINE_REF_TOKEN_REGEX,
+  buildInlineRefToken,
+  buildPromptWithQuotes,
+  clearPluginMentionProvidersForTests,
+  detectTrigger,
+  extractMentionsFromMarkup,
+  extractMentionsFromPrompt,
+  getRegisteredPluginMentionProviders,
+  markupToPlainPrompt,
+  parseMarkupSegments,
+  parseSlashCommandInput,
+  queryPluginMentionItems,
+  registerPluginMentionProvider,
+  resolveInlineChipPresentation,
+  toHarnessIconKind,
+  type ActiveTrigger,
+  type ParsedMarkupSegment,
+  type PluginMentionItem,
+  type PluginMentionProvider,
+  type TriggerSymbol,
+} from './composerTriggers';

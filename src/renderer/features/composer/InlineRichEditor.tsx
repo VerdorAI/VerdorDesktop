@@ -1,0 +1,864 @@
+import * as React from 'react';
+import type { InlineLabelPresentation, InlineLabelTone } from '@shared/types/index';
+import { cn } from '@/lib/utils';
+import {
+  buildInlineRefToken,
+  detectTrigger,
+  parseMarkupSegments,
+  resolveInlineChipPresentation,
+  type ActiveTrigger,
+  type PluginMentionItem,
+} from './composerTriggers';
+import './composer-editor.css';
+
+// ==============================
+// 导出行内富文本编辑器契约与纯 DOM 引擎函数
+// ==============================
+
+/**
+ * 光标处检测到的带 DOM 文本节点锚点的实时触发器上下文。
+ */
+export interface InlineCaretTrigger {
+  /** 触发器类别：`mention`（`@`）、`hash`（`#`）或 `slash`（`/`）。 */
+  readonly kind: 'mention' | 'hash' | 'slash';
+  /** 触发符号。 */
+  readonly symbol: '@' | '#' | '/';
+  /** 触发符号后的过滤查询词。 */
+  readonly query: string;
+  /** 触发词所在的 DOM 文本节点引用（用于精确原地替换，不破坏句中其余文本）。 */
+  readonly node: Text;
+  /** 触发符号在该文本节点内的起始偏移。 */
+  readonly startOffset: number;
+  /** 当前光标在该文本节点内的结束偏移。 */
+  readonly endOffset: number;
+}
+
+/**
+ * 经触发器或 `+` 菜单向当前光标处插入的行内芯片载荷。
+ */
+export interface InlineChipInsertPayload {
+  /** 芯片规范目标键（如 `file:src/App.tsx`、`img:sketch.png`、`session:s1`、`pr:verdor-142`）。 */
+  readonly targetKey: string;
+  /** 可选显示名称（Markdown 别名或短文件名）。 */
+  readonly displayName?: string;
+  /** 可选插件扩展视觉元信息（配色、前导图标、状态尾标）。 */
+  readonly pluginMeta?: Pick<PluginMentionItem, 'tone' | 'leadingIcon' | 'badgeText'>;
+}
+
+/**
+ * {@link InlineRichEditor} 对外暴露的命令式操作句柄（供 `ComposerBar` 与 Wave 2 队列回填调用）。
+ */
+export interface InlineRichEditorHandle {
+  /** 聚焦编辑器并将光标恢复至最近记忆位置或末尾。 */
+  focus: () => void;
+  /** 将三段式原子芯片精确插入当前光标后面（若带 `replaceTrigger` 则原地替换触发词）。 */
+  insertChipAtCaret: (
+    payload: InlineChipInsertPayload,
+    replaceTrigger?: InlineCaretTrigger | null,
+  ) => void;
+  /** 将纯文本精确插入当前光标处（常用于 `/` 指令补全或粘贴纯文本）。 */
+  insertTextAtCaret: (
+    text: string,
+    replaceTrigger?: InlineCaretTrigger | null,
+  ) => void;
+  /** 清空编辑器内容并重置光标与触发状态。 */
+  clear: () => void;
+  /** 读取当前编辑器序列化后的 `draftMarkup` 字符串。 */
+  getMarkup: () => string;
+  /** 读取底层 `contentEditable` 容器 DOM 节点。 */
+  getElement: () => HTMLDivElement | null;
+}
+
+/**
+ * {@link InlineRichEditor} 组件属性。
+ */
+export interface InlineRichEditorProps {
+  /** 含 `{{ref:...}}` 标记的受控草稿字符串（仅在 `syncVersion` 或 `mode` 变更时重建 DOM）。 */
+  draftMarkup: string;
+  /** 外部同步版本号：外部清空、切换会话、提交回滚或队列回填时递增此版本号以安全重建 DOM。 */
+  syncVersion: number;
+  /** 当前显示模式：欢迎态行高更舒展，对话态紧凑起步。 */
+  mode?: 'welcome' | 'chat';
+  /** 空态占位提示文案（由 CSS `:empty::before` 渲染）。 */
+  placeholder?: string;
+  /** 是否禁用输入。 */
+  disabled?: boolean;
+  /** 挂载时是否自动聚焦。 */
+  autoFocus?: boolean;
+  /** 编辑器内容变更时回传最新序列化 `draftMarkup`。 */
+  onDraftMarkupChange: (nextMarkup: string) => void;
+  /** 按下非组合态 `Enter`（未按 `Shift`）时触发提交。 */
+  onSubmit: () => void;
+  /** 光标处 `@` / `#` / `/` 触发器上下文变化回调。 */
+  onTriggerChange?: (trigger: InlineCaretTrigger | null) => void;
+  /**
+   * 外部补全浮层的键盘拦截回调（返回 `true` 表示事件已消费，阻止编辑器默认行为与提交）。
+   */
+  onTriggerKeyDown?: (event: React.KeyboardEvent<HTMLDivElement>) => boolean;
+  /** 输入为空且按下 `Escape` 时的可选回调（如中断运行中轮次）。 */
+  onEscapeEmpty?: () => void;
+  /** 点击行内芯片时触发（如打开右侧文件/Diff 预览）。 */
+  onChipClick?: (targetKey: string, displayName: string) => void;
+  /** 鼠标悬停或离开行内芯片时触发（供桌面端 HoverCard 预览衔接）。 */
+  onChipHoverChange?: (
+    hovered: { readonly targetKey: string; readonly displayName: string; readonly element: HTMLElement } | null,
+  ) => void;
+  /** 粘贴或拖拽真实外部文件/图片时的分流回调（交由上方 `ComposerAttachments` 托盘承接）。 */
+  onExternalFiles?: (files: readonly File[]) => void;
+  /** 可选自定义芯片元数据解析器（用于回填历史/插件标签时恢复图标与尾标）。 */
+  resolveChipMeta?: (
+    targetKey: string,
+    customLabel?: string,
+  ) => InlineLabelPresentation;
+  /** 追加至 `contentEditable` 元素的自定义样式类名。 */
+  className?: string;
+}
+
+// ==============================
+// 纯 DOM 原子芯片构建、序列化与光标操作辅助（导出供单测直接验证）
+// ==============================
+
+const CHIP_SVG_MAP: Readonly<Record<string, string>> = Object.freeze({
+  file: '<svg viewBox="0 0 24 24" class="size-3 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 12.5 8 15l2 2.5"/><path d="m14 12.5 2 2.5-2 2.5"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z"/></svg>',
+  diff: '<svg viewBox="0 0 24 24" class="size-3 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M9 10h6"/><path d="M12 13V7"/><path d="M9 17h6"/></svg>',
+  image: '<svg viewBox="0 0 24 24" class="size-3 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>',
+  session: '<svg viewBox="0 0 24 24" class="size-3 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
+  pr: '<svg viewBox="0 0 24 24" class="size-3 shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><line x1="6" x2="6" y1="9" y2="21"/></svg>',
+  layers: '<svg viewBox="0 0 24 24" class="size-3 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/></svg>',
+  puzzle: '<svg viewBox="0 0 24 24" class="size-3 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19.439 7.85c-.049.322.059.648.289.878l1.568 1.568c.47.47.706 1.087.706 1.704s-.235 1.233-.706 1.704l-1.611 1.611a.98.98 0 0 1-.837.276c-.47-.07-.802-.48-.968-.925a2.501 2.501 0 1 0-3.214 3.214c.446.166.855.497.925.968a.979.979 0 0 1-.276.837l-1.61 1.61a2.404 2.404 0 0 1-1.705.707 2.402 2.402 0 0 1-1.704-.706l-1.568-1.568a1.026 1.026 0 0 0-.877-.29c-.493.074-.84.504-1.02.968a2.5 2.5 0 1 1-3.237-3.237c.464-.18.894-.527.967-1.02a1.026 1.026 0 0 0-.289-.877l-1.568-1.568A2.402 2.402 0 0 1 1.998 12c0-.617.236-1.234.706-1.704L4.23 8.77c.24-.24.581-.353.917-.303.515.077.877.528 1.073 1.01a2.5 2.5 0 1 0 3.259-3.259c-.482-.196-.933-.558-1.01-1.073-.05-.336.062-.676.303-.917l1.525-1.525A2.402 2.402 0 0 1 12 1.998c.617 0 1.234.236 1.704.706l1.568 1.568c.23.23.556.338.877.29.493-.074.84-.504 1.02-.968a2.5 2.5 0 1 1 3.237 3.237c-.464.18-.894.527-.967 1.02Z"/></svg>',
+  globe: '<svg viewBox="0 0 24 24" class="size-3 shrink-0 opacity-85" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>',
+  'arrow-up-right': '<svg viewBox="0 0 24 24" class="size-3 shrink-0 opacity-65" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg>',
+  'external-link': '<svg viewBox="0 0 24 24" class="size-2.5 shrink-0 opacity-70" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>',
+});
+
+function toneToClassName(tone: InlineLabelTone): string {
+  switch (tone) {
+    case 'file':
+      return 'label-file';
+    case 'image':
+      return 'label-image';
+    case 'session':
+      return 'label-session';
+    case 'plugin':
+      return 'label-plugin';
+    case 'plugin-indigo':
+      return 'label-plugin-indigo';
+    case 'link':
+    default:
+      return 'label-link';
+  }
+}
+
+/**
+ * 构建不可编辑的原子行内芯片 DOM 元素。
+ *
+ * @remarks
+ * - 设置 `contentEditable="false"` 与 `.composer-chip`（`user-select: all`）；
+ * - **严禁绘制任何内部 `×` 删除按钮**，作为特殊原子文本随 `Backspace` / `Delete` 或框选覆盖自然移除；
+ * - 本地文件 / Diff / 图片的 `presentation.trailing` 为 `null`，不渲染尾部外跳箭头。
+ */
+export function createInlineChipElement(
+  doc: Document,
+  presentation: InlineLabelPresentation,
+): HTMLSpanElement {
+  const chip = doc.createElement('span');
+  chip.setAttribute('contenteditable', 'false');
+  chip.contentEditable = 'false';
+  chip.className = `verdor-label ${toneToClassName(presentation.tone)} composer-chip`;
+  chip.dataset.refKey = presentation.targetKey;
+  chip.dataset.refLabel = presentation.displayName;
+  chip.dataset.refKind = presentation.kind;
+  chip.dataset.hoverKey = presentation.targetKey;
+
+  const leadSpan = doc.createElement('span');
+  leadSpan.className = 'inline-flex items-center shrink-0';
+  leadSpan.innerHTML = CHIP_SVG_MAP[presentation.leadingIcon] ?? CHIP_SVG_MAP.file;
+  chip.appendChild(leadSpan);
+
+  const nameSpan = doc.createElement('span');
+  nameSpan.className = 'truncate max-w-[180px]';
+  nameSpan.textContent = presentation.displayName;
+  chip.appendChild(nameSpan);
+
+  if (presentation.trailing) {
+    const trailSpan = doc.createElement('span');
+    trailSpan.className = 'inline-flex items-center shrink-0';
+    trailSpan.dataset.chipTrailing = presentation.trailing.kind;
+    if (presentation.trailing.kind === 'badge') {
+      const badgeEl = doc.createElement('span');
+      badgeEl.className =
+        'inline-flex items-center gap-0.5 rounded px-1 py-0 text-[9.5px] font-mono bg-current/10 opacity-90';
+      const dot = doc.createElement('span');
+      dot.className = 'size-1.5 rounded-full bg-current';
+      const text = doc.createElement('span');
+      text.textContent = presentation.trailing.text;
+      badgeEl.appendChild(dot);
+      badgeEl.appendChild(text);
+      trailSpan.appendChild(badgeEl);
+    } else {
+      trailSpan.innerHTML =
+        CHIP_SVG_MAP[presentation.trailing.icon] ?? CHIP_SVG_MAP['external-link'];
+    }
+    chip.appendChild(trailSpan);
+  }
+
+  return chip;
+}
+
+/**
+ * 将序列化 `draftMarkup` 重建渲染进 `contentEditable` 容器 DOM（仅外部 `syncVersion` 变更时调用）。
+ */
+export function renderMarkupIntoEditor(
+  editorEl: HTMLElement,
+  markup: string,
+  resolveMeta: (key: string, label?: string) => InlineLabelPresentation = resolveInlineChipPresentation,
+): void {
+  const doc = editorEl.ownerDocument;
+  editorEl.innerHTML = '';
+  if (!markup) return;
+
+  for (const segment of parseMarkupSegments(markup)) {
+    if (segment.type === 'newline') {
+      editorEl.appendChild(doc.createElement('br'));
+    } else if (segment.type === 'chip') {
+      const presentation = resolveMeta(segment.targetKey, segment.displayName);
+      editorEl.appendChild(createInlineChipElement(doc, presentation));
+    } else {
+      editorEl.appendChild(doc.createTextNode(segment.text));
+    }
+  }
+}
+
+/**
+ * 将 `contentEditable` DOM 树按原句节点顺序序列化回 `draftMarkup`。
+ */
+export function serializeEditorToMarkup(editorEl: HTMLElement): string {
+  const out: string[] = [];
+
+  const walk = (node: Node) => {
+    if (node.nodeType === 3 /* Node.TEXT_NODE */) {
+      const txt = (node.textContent || '').replace(/\u200B/g, '');
+      if (txt) out.push(txt);
+      return;
+    }
+    if (node.nodeType !== 1 /* Node.ELEMENT_NODE */) return;
+    const el = node as HTMLElement;
+    const refKey = el.dataset?.refKey;
+    if (refKey) {
+      out.push(buildInlineRefToken(refKey, el.dataset?.refLabel));
+      return;
+    }
+    if (el.tagName === 'BR') {
+      out.push('\n');
+      return;
+    }
+    const isBlock = el.tagName === 'DIV' || el.tagName === 'P';
+    if (isBlock && out.length > 0 && out[out.length - 1] !== '\n') {
+      out.push('\n');
+    }
+    for (const child of Array.from(el.childNodes)) {
+      walk(child);
+    }
+  };
+
+  for (const child of Array.from(editorEl.childNodes)) {
+    walk(child);
+  }
+  return out.join('').replace(/\n+$/, '');
+}
+
+/**
+ * 判断 DOM 节点是否为本编辑器生成的原子行内芯片。
+ */
+export function isInlineChipNode(node: Node | null | undefined): node is HTMLElement {
+  return Boolean(
+    node &&
+      node.nodeType === 1 &&
+      (node as HTMLElement).dataset &&
+      typeof (node as HTMLElement).dataset.refKey === 'string' &&
+      (node as HTMLElement).dataset.refKey!.length > 0,
+  );
+}
+
+/**
+ * 在纯逻辑字符串层面执行「光标中段插入行内芯片」，返回新 `markup` 与新光标位置（无 DOM 依赖，供单测与队列复用）。
+ */
+export function insertChipIntoMarkupAtOffset(
+  markup: string,
+  caretOffset: number,
+  chip: { readonly targetKey: string; readonly displayName?: string },
+  replaceRange?: { readonly start: number; readonly end: number } | null,
+): { readonly nextMarkup: string; readonly nextCaret: number } {
+  const start = replaceRange
+    ? Math.max(0, Math.min(replaceRange.start, markup.length))
+    : Math.max(0, Math.min(caretOffset, markup.length));
+  const end = replaceRange
+    ? Math.max(start, Math.min(replaceRange.end, markup.length))
+    : start;
+
+  const prefix = markup.slice(0, start);
+  const suffix = markup.slice(end);
+  const needsLeadSpace = prefix.length > 0 && !/\s$/.test(prefix);
+  const token = buildInlineRefToken(chip.targetKey, chip.displayName);
+  const inserted = `${needsLeadSpace ? ' ' : ''}${token} `;
+
+  return {
+    nextMarkup: `${prefix}${inserted}${suffix}`,
+    nextCaret: prefix.length + inserted.length,
+  };
+}
+
+/**
+ * 判断键盘事件是否处于中文/日文等 IME 输入法合成态（M08：兼容 `isComposing` 与 `keyCode === 229`）。
+ */
+export function isImeComposingKeyEvent(
+  isComposingRefCurrent: boolean,
+  event: Pick<React.KeyboardEvent<HTMLElement>, 'key' | 'keyCode' | 'nativeEvent'>,
+): boolean {
+  if (isComposingRefCurrent) return true;
+  if (event.key === 'Process') return true;
+  if (event.keyCode === 229) return true;
+  const native = event.nativeEvent as { isComposing?: boolean; keyCode?: number } | undefined;
+  if (native?.isComposing) return true;
+  if (native?.keyCode === 229) return true;
+  return false;
+}
+
+/**
+ * 在给定折叠光标位置执行 `Backspace`（`'backward'`）或 `Delete`（`'forward'`）原子芯片整块删除。
+ *
+ * @remarks
+ * 兼容真实浏览器 DOM `Range` 与轻量结构化 DOM 替身，保证原子芯片在键盘触发时一步整块移除并归位光标。
+ */
+export function deleteAdjacentChipAtCaret(
+  editorEl: HTMLElement,
+  caret: { readonly container: Node; readonly offset: number },
+  direction: 'backward' | 'forward',
+): {
+  readonly deleted: boolean;
+  readonly removedKey?: string;
+  readonly nextParent?: Node;
+  readonly nextOffset?: number;
+} {
+  let targetChip: HTMLElement | null = null;
+
+  if (direction === 'backward') {
+    if (caret.container.nodeType === 3 && caret.offset === 0) {
+      if (isInlineChipNode(caret.container.previousSibling)) {
+        targetChip = caret.container.previousSibling;
+      }
+    } else if (caret.container === editorEl && caret.offset > 0) {
+      const prev = editorEl.childNodes[caret.offset - 1];
+      if (isInlineChipNode(prev)) {
+        targetChip = prev;
+      }
+    }
+  } else {
+    if (
+      caret.container.nodeType === 3 &&
+      caret.offset === (caret.container.textContent || '').length
+    ) {
+      if (isInlineChipNode(caret.container.nextSibling)) {
+        targetChip = caret.container.nextSibling;
+      }
+    } else if (caret.container === editorEl && caret.offset < editorEl.childNodes.length) {
+      const next = editorEl.childNodes[caret.offset];
+      if (isInlineChipNode(next)) {
+        targetChip = next;
+      }
+    }
+  }
+
+  if (!targetChip || !targetChip.parentNode) {
+    return { deleted: false };
+  }
+
+  const parent = targetChip.parentNode;
+  const removedKey = targetChip.dataset.refKey;
+  const idx = Array.from(parent.childNodes).indexOf(targetChip);
+  parent.removeChild(targetChip);
+  const nextOffset = Math.max(0, Math.min(idx, parent.childNodes.length));
+
+  return {
+    deleted: true,
+    removedKey,
+    nextParent: parent,
+    nextOffset,
+  };
+}
+
+// ==============================
+// 导出行内富文本编辑器组件
+// ==============================
+
+/**
+ * `[Renderer]` 光标处行内混排富文本编辑器（支持 `selectionchange` 光标记忆、中文 IME 保护与原子芯片）。
+ *
+ * @remarks
+ * - 仅在 `syncVersion` 或 `mode` 改变时从 `draftMarkup` 重建 DOM，用户输入期间绝不覆写 DOM；
+ * - 监听 `document.selectionchange` 实时克隆保存有效 `Range`，使点击左下 `+` 菜单或外部浮层后
+ *   仍能精准将行内 Label 插入到用户刚刚停留的光标后面（绝不堆叠在输入框最前面）；
+ * - 完整遵守 `incidents/0004` 红线：所有 React Hook 无条件位于组件顶层。
+ */
+export const InlineRichEditor = React.forwardRef<InlineRichEditorHandle, InlineRichEditorProps>(
+  function InlineRichEditor(
+    {
+      draftMarkup,
+      syncVersion,
+      mode = 'chat',
+      placeholder = '继续对话，键入 @ 引用文件/对话、# 插件实体、/ 指令或 Skill…',
+      disabled = false,
+      autoFocus = false,
+      onDraftMarkupChange,
+      onSubmit,
+      onTriggerChange,
+      onTriggerKeyDown,
+      onEscapeEmpty,
+      onChipClick,
+      onChipHoverChange,
+      onExternalFiles,
+      resolveChipMeta = resolveInlineChipPresentation,
+      className,
+    },
+    ref,
+  ) {
+    const editorRef = React.useRef<HTMLDivElement | null>(null);
+    const savedRangeRef = React.useRef<Range | null>(null);
+    const isComposingRef = React.useRef(false);
+    const blurTimerRef = React.useRef<number | null>(null);
+    const draftMarkupRef = React.useRef(draftMarkup);
+    draftMarkupRef.current = draftMarkup;
+
+    const resolveMetaRef = React.useRef(resolveChipMeta);
+    resolveMetaRef.current = resolveChipMeta;
+
+    // 仅在外部 syncVersion 或 mode 变更时重建 DOM，避免输入期破坏光标与中文 IME。
+    React.useEffect(() => {
+      const el = editorRef.current;
+      if (!el) return;
+      renderMarkupIntoEditor(el, draftMarkupRef.current, resolveMetaRef.current);
+      savedRangeRef.current = null;
+      onTriggerChange?.(null);
+    }, [mode, syncVersion, onTriggerChange]);
+
+    React.useEffect(() => {
+      if (!autoFocus) return;
+      const el = editorRef.current;
+      if (!el) return;
+      el.focus();
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      range.collapse(false);
+      const sel = window.getSelection();
+      if (sel) {
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }
+      savedRangeRef.current = range.cloneRange();
+    }, [autoFocus]);
+
+    const saveCurrentCaret = React.useCallback(() => {
+      const el = editorRef.current;
+      if (!el || typeof window === 'undefined') return;
+      const sel = window.getSelection();
+      if (sel && sel.rangeCount > 0) {
+        const range = sel.getRangeAt(0);
+        if (el.contains(range.startContainer) && el.contains(range.endContainer)) {
+          savedRangeRef.current = range.cloneRange();
+        }
+      }
+    }, []);
+
+    React.useEffect(() => {
+      if (typeof document === 'undefined') return;
+      const onSelChange = () => saveCurrentCaret();
+      document.addEventListener('selectionchange', onSelChange);
+      return () => {
+        document.removeEventListener('selectionchange', onSelChange);
+        if (blurTimerRef.current !== null) {
+          window.clearTimeout(blurTimerRef.current);
+        }
+      };
+    }, [saveCurrentCaret]);
+
+    const syncMarkupFromEditor = React.useCallback(() => {
+      const el = editorRef.current;
+      if (!el) return;
+      // 清除浏览器删空 contentEditable 时遗留的单个 <br>，使 :empty placeholder 正常显现。
+      if (el.childNodes.length === 1 && el.firstChild?.nodeName === 'BR') {
+        el.innerHTML = '';
+      }
+      const nextMarkup = serializeEditorToMarkup(el);
+      draftMarkupRef.current = nextMarkup;
+      onDraftMarkupChange(nextMarkup);
+    }, [onDraftMarkupChange]);
+
+    const detectTriggerAtCaret = React.useCallback(() => {
+      const el = editorRef.current;
+      if (!el || isComposingRef.current || typeof window === 'undefined') {
+        onTriggerChange?.(null);
+        return;
+      }
+      const sel = window.getSelection();
+      if (!sel || sel.rangeCount === 0 || !sel.isCollapsed) {
+        onTriggerChange?.(null);
+        return;
+      }
+      const range = sel.getRangeAt(0);
+      if (!el.contains(range.startContainer) || range.startContainer.nodeType !== Node.TEXT_NODE) {
+        onTriggerChange?.(null);
+        return;
+      }
+      const textNode = range.startContainer as Text;
+      const detected: ActiveTrigger = detectTrigger(textNode.textContent || '', range.startOffset);
+      if (!detected) {
+        onTriggerChange?.(null);
+        return;
+      }
+      onTriggerChange?.({
+        kind: detected.kind,
+        symbol: detected.symbol,
+        query: detected.query,
+        node: textNode,
+        startOffset: detected.start,
+        endOffset: detected.end,
+      });
+    }, [onTriggerChange]);
+
+    const resolveTargetRange = React.useCallback(
+      (el: HTMLDivElement, replaceTrigger?: InlineCaretTrigger | null): Range => {
+        if (replaceTrigger && replaceTrigger.node && el.contains(replaceTrigger.node)) {
+          const r = document.createRange();
+          const len = (replaceTrigger.node.textContent || '').length;
+          r.setStart(replaceTrigger.node, Math.min(replaceTrigger.startOffset, len));
+          r.setEnd(replaceTrigger.node, Math.min(replaceTrigger.endOffset, len));
+          r.deleteContents();
+          return r;
+        }
+        if (savedRangeRef.current && el.contains(savedRangeRef.current.startContainer)) {
+          const r = savedRangeRef.current.cloneRange();
+          r.deleteContents();
+          return r;
+        }
+        const r = document.createRange();
+        r.selectNodeContents(el);
+        r.collapse(false);
+        return r;
+      },
+      [],
+    );
+
+    const insertChipAtCaret = React.useCallback(
+      (payload: InlineChipInsertPayload, replaceTrigger: InlineCaretTrigger | null = null) => {
+        const el = editorRef.current;
+        if (!el || disabled) return;
+        el.focus();
+        const sel = window.getSelection();
+        const range = resolveTargetRange(el, replaceTrigger);
+
+        // 若光标前紧贴非空白字符，先补一个轻盈空格避免行内标签粘连。
+        if (range.startContainer.nodeType === Node.TEXT_NODE && range.startOffset > 0) {
+          const prevChar = (range.startContainer.textContent || '')[range.startOffset - 1];
+          if (prevChar && !/\s/.test(prevChar)) {
+            const leadSpace = document.createTextNode(' ');
+            range.insertNode(leadSpace);
+            range.setStartAfter(leadSpace);
+            range.collapse(true);
+          }
+        }
+
+        const presentation = payload.pluginMeta
+          ? resolveInlineChipPresentation(payload.targetKey, payload.displayName, payload.pluginMeta)
+          : resolveMetaRef.current(payload.targetKey, payload.displayName);
+        const chipEl = createInlineChipElement(el.ownerDocument, presentation);
+        range.insertNode(chipEl);
+
+        const afterSpace = document.createTextNode(' ');
+        const caretRange = document.createRange();
+        caretRange.setStartAfter(chipEl);
+        caretRange.collapse(true);
+        caretRange.insertNode(afterSpace);
+
+        const finalRange = document.createRange();
+        finalRange.setStart(afterSpace, 1);
+        finalRange.collapse(true);
+        if (sel) {
+          sel.removeAllRanges();
+          sel.addRange(finalRange);
+        }
+        savedRangeRef.current = finalRange.cloneRange();
+        onTriggerChange?.(null);
+        syncMarkupFromEditor();
+      },
+      [disabled, onTriggerChange, resolveTargetRange, syncMarkupFromEditor],
+    );
+
+    const insertTextAtCaret = React.useCallback(
+      (text: string, replaceTrigger: InlineCaretTrigger | null = null) => {
+        const el = editorRef.current;
+        if (!el || disabled) return;
+        el.focus();
+        const sel = window.getSelection();
+        const range = resolveTargetRange(el, replaceTrigger);
+
+        const textNode = document.createTextNode(text);
+        range.insertNode(textNode);
+
+        const finalRange = document.createRange();
+        finalRange.setStart(textNode, text.length);
+        finalRange.collapse(true);
+        if (sel) {
+          sel.removeAllRanges();
+          sel.addRange(finalRange);
+        }
+        savedRangeRef.current = finalRange.cloneRange();
+        onTriggerChange?.(null);
+        syncMarkupFromEditor();
+        detectTriggerAtCaret();
+      },
+      [detectTriggerAtCaret, disabled, onTriggerChange, resolveTargetRange, syncMarkupFromEditor],
+    );
+
+    const clear = React.useCallback(() => {
+      const el = editorRef.current;
+      if (el) {
+        el.innerHTML = '';
+      }
+      savedRangeRef.current = null;
+      draftMarkupRef.current = '';
+      onTriggerChange?.(null);
+      onDraftMarkupChange('');
+    }, [onDraftMarkupChange, onTriggerChange]);
+
+    React.useImperativeHandle(
+      ref,
+      () => ({
+        focus: () => {
+          const el = editorRef.current;
+          if (!el) return;
+          el.focus();
+          const sel = window.getSelection();
+          if (sel && savedRangeRef.current && el.contains(savedRangeRef.current.startContainer)) {
+            sel.removeAllRanges();
+            sel.addRange(savedRangeRef.current.cloneRange());
+          }
+        },
+        insertChipAtCaret,
+        insertTextAtCaret,
+        clear,
+        getMarkup: () => {
+          const el = editorRef.current;
+          return el ? serializeEditorToMarkup(el) : draftMarkupRef.current;
+        },
+        getElement: () => editorRef.current,
+      }),
+      [clear, insertChipAtCaret, insertTextAtCaret],
+    );
+
+    const handleInput = React.useCallback(() => {
+      saveCurrentCaret();
+      syncMarkupFromEditor();
+      detectTriggerAtCaret();
+    }, [detectTriggerAtCaret, saveCurrentCaret, syncMarkupFromEditor]);
+
+    const handleKeyDown = React.useCallback(
+      (event: React.KeyboardEvent<HTMLDivElement>) => {
+        if (disabled) return;
+
+        // 0. M08：中文 IME 合成态守卫位于最顶部（早于 @/#// 补全菜单键盘委派），绝不拦截选词回车或方向键。
+        if (isImeComposingKeyEvent(isComposingRef.current, event)) {
+          return;
+        }
+
+        // 1. 补全浮层优先消费方向键、回车、Tab 与 Esc。
+        if (onTriggerKeyDown?.(event)) {
+          return;
+        }
+
+        // 2. Backspace / Delete 顺滑整块删除相邻原子芯片（无内部 × 按钮）。
+        if (event.key === 'Backspace' || event.key === 'Delete') {
+          const el = editorRef.current;
+          const sel = window.getSelection();
+          if (el && sel && sel.rangeCount > 0 && sel.isCollapsed) {
+            const range = sel.getRangeAt(0);
+            const result = deleteAdjacentChipAtCaret(
+              el,
+              { container: range.startContainer, offset: range.startOffset },
+              event.key === 'Backspace' ? 'backward' : 'forward',
+            );
+            if (result.deleted && result.nextParent) {
+              event.preventDefault();
+              onChipHoverChange?.(null);
+              const nextRange = document.createRange();
+              nextRange.setStart(result.nextParent, result.nextOffset ?? 0);
+              nextRange.collapse(true);
+              sel.removeAllRanges();
+              sel.addRange(nextRange);
+              savedRangeRef.current = nextRange.cloneRange();
+              syncMarkupFromEditor();
+              detectTriggerAtCaret();
+              return;
+            }
+          }
+        }
+
+        // 3. 空内容按 Escape 触发可选中断行为。
+        if (event.key === 'Escape' && !draftMarkupRef.current.trim()) {
+          event.preventDefault();
+          onEscapeEmpty?.();
+          return;
+        }
+
+        // 4. 非中文 IME 合成态下 Enter 提交（Shift+Enter 换行）。
+        if (event.key === 'Enter' && !event.shiftKey) {
+          event.preventDefault();
+          onSubmit();
+        }
+      },
+      [
+        detectTriggerAtCaret,
+        disabled,
+        onChipHoverChange,
+        onEscapeEmpty,
+        onSubmit,
+        onTriggerKeyDown,
+        syncMarkupFromEditor,
+      ],
+    );
+
+    const handlePaste = React.useCallback(
+      (event: React.ClipboardEvent<HTMLDivElement>) => {
+        if (disabled) return;
+        const files = event.clipboardData?.files
+          ? Array.from(event.clipboardData.files)
+          : [];
+        if (files.length > 0 && onExternalFiles) {
+          event.preventDefault();
+          onExternalFiles(files);
+          return;
+        }
+        event.preventDefault();
+        const plain = event.clipboardData?.getData('text/plain') ?? '';
+        if (plain) {
+          insertTextAtCaret(plain);
+        }
+      },
+      [disabled, insertTextAtCaret, onExternalFiles],
+    );
+
+    const handleDrop = React.useCallback(
+      (event: React.DragEvent<HTMLDivElement>) => {
+        if (disabled || !onExternalFiles) return;
+        const files = event.dataTransfer?.files ? Array.from(event.dataTransfer.files) : [];
+        if (files.length > 0) {
+          event.preventDefault();
+          onExternalFiles(files);
+        }
+      },
+      [disabled, onExternalFiles],
+    );
+
+    const handleClick = React.useCallback(
+      (event: React.MouseEvent<HTMLDivElement>) => {
+        const target = event.target as HTMLElement | null;
+        const chip = target?.closest?.('[data-ref-key]') as HTMLElement | null;
+        if (chip && editorRef.current?.contains(chip)) {
+          event.preventDefault();
+          const key = chip.dataset.refKey || '';
+          const label = chip.dataset.refLabel || key;
+          onChipClick?.(key, label);
+          return;
+        }
+        saveCurrentCaret();
+        detectTriggerAtCaret();
+      },
+      [detectTriggerAtCaret, onChipClick, saveCurrentCaret],
+    );
+
+    const handleMouseOver = React.useCallback(
+      (event: React.MouseEvent<HTMLDivElement>) => {
+        if (!onChipHoverChange) return;
+        const target = event.target as HTMLElement | null;
+        const chip = target?.closest?.('[data-ref-key]') as HTMLElement | null;
+        if (chip && editorRef.current?.contains(chip)) {
+          onChipHoverChange({
+            targetKey: chip.dataset.refKey || '',
+            displayName: chip.dataset.refLabel || chip.dataset.refKey || '',
+            element: chip,
+          });
+        }
+      },
+      [onChipHoverChange],
+    );
+
+    const handleMouseOut = React.useCallback(
+      (event: React.MouseEvent<HTMLDivElement>) => {
+        if (!onChipHoverChange) return;
+        const target = event.target as HTMLElement | null;
+        const chip = target?.closest?.('[data-ref-key]') as HTMLElement | null;
+        if (!chip) return;
+        const related = event.relatedTarget as Node | null;
+        if (related && chip.contains(related)) return;
+        onChipHoverChange(null);
+      },
+      [onChipHoverChange],
+    );
+
+    return (
+      <div
+        ref={editorRef}
+        data-slot="composer-inline-editor"
+        contentEditable={!disabled}
+        suppressContentEditableWarning
+        role="textbox"
+        aria-multiline="true"
+        aria-disabled={disabled ? 'true' : undefined}
+        aria-label="对话输入框"
+        data-placeholder={placeholder}
+        onInput={handleInput}
+        onKeyDown={handleKeyDown}
+        onKeyUp={() => {
+          saveCurrentCaret();
+          detectTriggerAtCaret();
+        }}
+        onMouseUp={() => {
+          saveCurrentCaret();
+          detectTriggerAtCaret();
+        }}
+        onClick={handleClick}
+        onPaste={handlePaste}
+        onDrop={handleDrop}
+        onDragOver={(e) => {
+          if (onExternalFiles && e.dataTransfer?.types?.includes('Files')) {
+            e.preventDefault();
+          }
+        }}
+        onCompositionStart={() => {
+          isComposingRef.current = true;
+          onTriggerChange?.(null);
+        }}
+        onCompositionEnd={() => {
+          isComposingRef.current = false;
+          handleInput();
+        }}
+        onBlur={() => {
+          saveCurrentCaret();
+          if (blurTimerRef.current !== null) {
+            window.clearTimeout(blurTimerRef.current);
+          }
+          blurTimerRef.current = window.setTimeout(() => {
+            onTriggerChange?.(null);
+          }, 160);
+        }}
+        onMouseOver={handleMouseOver}
+        onMouseOut={handleMouseOut}
+        className={cn(
+          'composer-editable w-full select-text bg-transparent text-[14.5px] leading-[1.72] text-foreground',
+          mode === 'chat' && 'composer-editable-chat',
+          className,
+        )}
+      />
+    );
+  },
+);
+InlineRichEditor.displayName = 'InlineRichEditor';

@@ -248,7 +248,11 @@ export interface UiStoreState {
   /** 悬浮预览卡片是否处于展示态。 */
   hoverCardOpen: boolean;
 
+  /** 代码与 Diff 预览默认是否自动换行（对应 `design/0015 v2`）。 */
+  codeWrap: boolean;
   /** 是否启用公网 Web URL OpenGraph 链接预览卡片（对应 `design/0015`）。 */
+  webPreviewEnabled: boolean;
+  /** {@link webPreviewEnabled} 的向后兼容镜像字段。 */
   webLinkPreviewEnabled: boolean;
 
   /** 与 `rightOpen` 同步维护的 v1 检查器开关兼容镜像。 */
@@ -269,7 +273,13 @@ export interface UiStoreState {
   setTheme: (theme: ThemeMode) => void;
   /** 切换动效模式，同步更新 `document.documentElement` 属性并异步持久化。 */
   setMotionMode: (motionMode: MotionMode) => void;
+  /** 设置代码与 Diff 预览自动换行开关并异步持久化。 */
+  setCodeWrap: (wrap: boolean) => void;
+  /** 反转代码与 Diff 预览自动换行开关并异步持久化。 */
+  toggleCodeWrap: () => void;
   /** 启用或禁用公网链接 OpenGraph 预览并异步持久化。 */
+  setWebPreviewEnabled: (enabled: boolean) => void;
+  /** 启用或禁用公网链接 OpenGraph 预览（{@link setWebPreviewEnabled} 的兼容别名）。 */
   setWebLinkPreviewEnabled: (enabled: boolean) => void;
 
   /** 展开或收起左侧固定边栏（展开时自动关闭 Hover Peek）并异步持久化。 */

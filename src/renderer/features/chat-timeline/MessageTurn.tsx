@@ -173,7 +173,9 @@ export const MessageTurn = React.memo(function MessageTurn({
                     </>
                   )}
                 </div>
-                <div className="whitespace-pre-wrap break-words">{seg.item.text}</div>
+                <div className="whitespace-pre-wrap break-words">
+                  {renderInlineMarkdown(seg.item.text, 'bg-background/70')}
+                </div>
               </div>
             </div>
           );

@@ -258,7 +258,11 @@ export interface DesktopPreferences {
   pinnedSessionIds?: string[];
   /** v2 本地会话标题别名映射（当远端守护进程未实现标题修改 RPC 时的本地兜底，单值截断至 160 字符）。 */
   localSessionAliases?: Record<string, string>;
+  /** 代码与 Diff 预览是否默认启用自动换行（`design/0015 v2`，默认 `true`）。 */
+  codeWrap?: boolean;
   /** 是否允许对公网 HTTP/HTTPS 链接发起 OpenGraph 预览卡片抓取（`design/0015`，默认 `true`）。 */
+  webPreviewEnabled?: boolean;
+  /** 是否允许对公网 HTTP/HTTPS 链接发起 OpenGraph 预览卡片抓取（`webPreviewEnabled` 的兼容字段，默认 `true`）。 */
   webLinkPreviewEnabled?: boolean;
   /** 实况看板承载形态（`design/0011`）：内嵌右侧 Tab（`'embedded'`）或外部悬浮于对话区（`'floating'`）。 */
   boardPlacement?: 'embedded' | 'floating';

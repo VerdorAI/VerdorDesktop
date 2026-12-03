@@ -161,6 +161,7 @@ export function buildUsage(
         outputTokens?: string;
         cacheReadTokens?: string;
         cacheWriteTokens?: string;
+        thoughtTokens?: string;
         costUsd?: number;
       }
     | null
@@ -172,6 +173,7 @@ export function buildUsage(
     outputTokens: Number.parseInt(raw.outputTokens || '0', 10) || 0,
     cacheReadTokens: Number.parseInt(raw.cacheReadTokens || '0', 10) || 0,
     cacheWriteTokens: Number.parseInt(raw.cacheWriteTokens || '0', 10) || 0,
+    thoughtTokens: Number.parseInt(raw.thoughtTokens || '0', 10) || 0,
     costUsd: raw.costUsd || 0,
   };
 }

@@ -1,14 +1,18 @@
 import * as React from 'react';
 import type { PreviewLinkInput, PreviewLinkResult } from '@shared/types/index';
 import { getVerdorClient } from '@/platform/runtime';
+import { useUiStore } from '@/stores/ui.store';
 import { stripUrlFragment, type LinkRouteKind } from './linkRouter';
 
 // ==============================
-// 导出缓存常量、状态类型与键工具
+// 导出缓存常量、环境探测与键工具
 // ==============================
 
 /** 默认链接预览卡片 LRU 缓存最大容量（条）。 */
 export const LINK_PREVIEW_CACHE_CAPACITY = 250;
+
+/** 移动端视口禁显 HoverCard 的宽度断点（像素，`< 768px` 禁显）。 */
+export const MOBILE_HOVER_BREAKPOINT_PX = 768;
 
 /** 链接预览缓存条目所处的请求生命周期状态。 */
 export type LinkPreviewEntryStatus = 'idle' | 'loading' | 'ready' | 'error' | 'unimplemented';
@@ -71,7 +75,7 @@ export function buildLinkPreviewCacheKey(hostId: string, url: string): string {
  * `[Renderer]` 检测当前环境是否处于粗指针或无悬停能力（`hover: none` / `pointer: coarse`）设备。
  *
  * @remarks
- * 用于在触控板上降级为普通 `<a>` 链接（`design/0015 §1`）；在无 `window.matchMedia`
+ * 用于在触控设备上降级为普通 `<a>` 链接（`design/0015 §1`）；在无 `window.matchMedia`
  * 环境下安全返回 `false`。
  */
 export function isCoarsePointerDevice(): boolean {
@@ -86,6 +90,93 @@ export function isCoarsePointerDevice(): boolean {
 }
 
 /**
+ * `[Renderer]` 检测当前视口是否小于移动端断点（`< 768px`）。
+ *
+ * @remarks
+ * 在无 `window` 的 SSR 环境下安全返回 `false`；浏览器与测试环境下同时兼容 `window.innerWidth`
+ * 与 `matchMedia('(max-width: 767.98px)')`。
+ */
+export function isMobileViewport(): boolean {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  if (typeof window.innerWidth === 'number' && window.innerWidth > 0) {
+    if (window.innerWidth < MOBILE_HOVER_BREAKPOINT_PX) {
+      return true;
+    }
+  }
+  if (typeof window.matchMedia === 'function') {
+    try {
+      return window.matchMedia(`(max-width: ${MOBILE_HOVER_BREAKPOINT_PX - 0.02}px)`).matches;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+/**
+ * `[Renderer]` 判断当前环境是否应严格禁用悬浮 HoverCard（手机端 `<768px` 或粗指针触摸设备）。
+ */
+export function isHoverCardDisabledEnvironment(): boolean {
+  return isCoarsePointerDevice() || isMobileViewport();
+}
+
+/**
+ * `[Renderer]` 响应式监听视口宽度与指针能力的 Hook；在 `<768px` 或粗指针触摸环境下返回 `true`。
+ *
+ * @remarks
+ * 组件卸载时自动清理 `resize` 与 `MediaQueryList` 监听，严格避免内存泄漏。
+ */
+export function useHoverCardDisabled(): boolean {
+  const [disabled, setDisabled] = React.useState<boolean>(() => isHoverCardDisabledEnvironment());
+
+  React.useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+
+    const sync = () => {
+      setDisabled(isHoverCardDisabledEnvironment());
+    };
+
+    sync();
+    window.addEventListener('resize', sync);
+
+    const mediaQueries: MediaQueryList[] = [];
+    if (typeof window.matchMedia === 'function') {
+      try {
+        mediaQueries.push(window.matchMedia('(hover: none), (pointer: coarse)'));
+        mediaQueries.push(window.matchMedia(`(max-width: ${MOBILE_HOVER_BREAKPOINT_PX - 0.02}px)`));
+      } catch {
+        // 忽略受限测试环境中 matchMedia 异常
+      }
+    }
+
+    for (const mq of mediaQueries) {
+      if (typeof mq.addEventListener === 'function') {
+        mq.addEventListener('change', sync);
+      } else if (typeof mq.addListener === 'function') {
+        mq.addListener(sync);
+      }
+    }
+
+    return () => {
+      window.removeEventListener('resize', sync);
+      for (const mq of mediaQueries) {
+        if (typeof mq.removeEventListener === 'function') {
+          mq.removeEventListener('change', sync);
+        } else if (typeof mq.removeListener === 'function') {
+          mq.removeListener(sync);
+        }
+      }
+    };
+  }, []);
+
+  return disabled;
+}
+
+/**
  * 判断指定 {@link LinkRouteKind} 是否需要向后端发起 `PreviewLink` 卡片预取。
  *
  * @param kind - 链接路由分类结果
@@ -96,7 +187,7 @@ export function isPrefetchableRouteKind(kind: LinkRouteKind): boolean {
 }
 
 // ==============================
-// 私有未实现响应构造辅助
+// 私有未实现与禁用响应构造辅助
 // ==============================
 
 function createUnimplementedResult(): PreviewLinkResult {
@@ -109,6 +200,15 @@ function createUnimplementedResult(): PreviewLinkResult {
   };
 }
 
+function createWebPreviewDisabledResult(): PreviewLinkResult {
+  return {
+    ok: false,
+    source: 'unspecified',
+    card: null,
+    failureReason: 'web_preview_disabled',
+  };
+}
+
 // ==============================
 // 导出 250 容量 LRU 缓存与默认实例
 // ==============================
@@ -118,8 +218,8 @@ function createUnimplementedResult(): PreviewLinkResult {
  *
  * @remarks
  * 以 `${hostId}\n${stripUrlHash(url)}` 归一化主键，通过 `inFlight` 对并发请求去重，
- * 并在任一节点返回 `unimplemented: true` 时执行单节点熔断降级；提供按键粒度的订阅以支持
- * `React.useSyncExternalStore`。
+ * 并在任一节点返回 `unimplemented: true` 时执行单节点熔断降级；自动从 {@link useUiStore}
+ * 读取 `webPreviewEnabled` 并透传 `allowWebPreview` 至 `previewLink`。
  */
 export class LinkPreviewCache {
   private readonly capacity: number;
@@ -250,24 +350,34 @@ export class LinkPreviewCache {
   }
 
   /**
-   * 获取或发起一次链接预览解析请求，内置缓存复用、并发去重及失败/未实现降级。
+   * 获取或发起一次链接预览解析请求，内置缓存复用、并发去重、`webPreviewEnabled` 门控及失败/未实现降级。
    *
    * @remarks
-   * 该方法永不向外 reject；异常时写入 `'error'` 状态并返回 `{ ok: false, failureReason }`。
-   *
-   * @param params - 包含节点 ID、目标 URL、可选工作区、语言区域与覆盖拉取器的请求参数
-   * @returns 归一化后的 {@link PreviewLinkResult}
+   * - 当 `allowWebPreview` 省略时，默认读取 `useUiStore.getState().webPreviewEnabled`；
+   * - 当 `routeKind === 'web_og'` 且 `allowWebPreview === false` 时，直接跳过网络抓取返回降级结果；
+   * - 该方法永不向外 reject；异常时写入 `'error'` 状态并返回 `{ ok: false, failureReason }`。
    */
   public async fetch(params: {
     hostId: string;
     url: string;
     workspaceId?: string;
     locale?: string;
+    routeKind?: LinkRouteKind;
+    allowWebPreview?: boolean;
     fetcher?: PreviewLinkFetcher;
   }): Promise<PreviewLinkResult> {
     const normalizedHost = (params.hostId || 'default').trim() || 'default';
     const normalizedUrl = stripUrlHash(params.url);
     const key = buildLinkPreviewCacheKey(normalizedHost, normalizedUrl);
+    const allowWebPreview =
+      params.allowWebPreview !== undefined
+        ? params.allowWebPreview
+        : useUiStore.getState().webPreviewEnabled;
+
+    // 当公网预览关闭且路由属于普通公网 web_og 时直接降级，严禁触发网络抓取
+    if (params.routeKind === 'web_og' && !allowWebPreview) {
+      return createWebPreviewDisabledResult();
+    }
 
     if (this.unimplementedHosts.has(normalizedHost)) {
       const unimpl = createUnimplementedResult();
@@ -311,6 +421,7 @@ export class LinkPreviewCache {
           url: normalizedUrl,
           ...(params.workspaceId ? { workspaceId: params.workspaceId } : {}),
           ...(params.locale ? { locale: params.locale } : {}),
+          allowWebPreview,
         });
 
         if (res.unimplemented) {
@@ -362,15 +473,6 @@ export const linkPreviewCache = new LinkPreviewCache(LINK_PREVIEW_CACHE_CAPACITY
 
 /**
  * `[Renderer]` 基于 `React.useSyncExternalStore` 细粒度订阅单条链接预览缓存状态。
- *
- * @remarks
- * 无需外部 Provider，仅当 `(hostId, stripUrlHash(url))` 对应条目更新时触发重渲染，
- * 卸载时自动注销监听器，支持 React 19 StrictMode。
- *
- * @param hostId - 目标节点 ID
- * @param url - 目标链接地址
- * @param cache - 可选缓存实例，默认 {@link linkPreviewCache}
- * @returns 当前缓存快照或 `undefined`
  */
 export function useLinkPreviewEntry(
   hostId: string,
@@ -390,11 +492,9 @@ export function useLinkPreviewEntry(
  * `[Renderer]` 当链接元素进入视口扩展区（`rootMargin: '80px'`）时懒惰预取预览卡片。
  *
  * @remarks
- * 自动跳过 `enabled === false`、空串、非可预取路由、粗指针设备（{@link isCoarsePointerDevice}）、
- * 已触发 `UNIMPLEMENTED` 节点及无 `IntersectionObserver` 环境；首次相交或组件卸载时均自动断开观察器。
- *
- * @param ref - 指向目标内联链接元素 `<a>` 的 React Ref
- * @param options - 预取路由、节点、缓存与可选自定义拉取配置，详见 {@link UseLinkPreviewPrefetchOptions}
+ * - 读取 `useUiStore.webPreviewEnabled` 并透传 `allowWebPreview`；当关闭时公网 `web_og` 链接直接跳过预取；
+ * - 自动跳过 `enabled === false`、空串、非可预取路由、手机端（`<768px`）与粗指针设备、
+ *   已触发 `UNIMPLEMENTED` 节点及无 `IntersectionObserver` 环境；首次相交或组件卸载时断开观察器。
  */
 export function useLinkPreviewPrefetch(
   ref: React.RefObject<Element | null>,
@@ -411,11 +511,16 @@ export function useLinkPreviewPrefetch(
     fetcher,
   } = options;
 
+  const webPreviewEnabled = useUiStore((s) => s.webPreviewEnabled);
+
   React.useEffect(() => {
     if (!enabled || !url || !isPrefetchableRouteKind(routeKind)) {
       return;
     }
-    if (isCoarsePointerDevice()) {
+    if (routeKind === 'web_og' && !webPreviewEnabled) {
+      return;
+    }
+    if (isHoverCardDisabledEnvironment()) {
       return;
     }
     if (cache.isHostUnimplemented(hostId)) {
@@ -433,6 +538,8 @@ export function useLinkPreviewPrefetch(
         url,
         workspaceId,
         locale,
+        routeKind,
+        allowWebPreview: webPreviewEnabled,
         fetcher,
       });
     };
@@ -454,5 +561,5 @@ export function useLinkPreviewPrefetch(
     return () => {
       observer.disconnect();
     };
-  }, [ref, url, routeKind, hostId, workspaceId, locale, enabled, cache, fetcher]);
+  }, [ref, url, routeKind, hostId, workspaceId, locale, enabled, cache, fetcher, webPreviewEnabled]);
 }

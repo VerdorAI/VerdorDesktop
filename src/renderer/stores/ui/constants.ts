@@ -164,3 +164,17 @@ export const INITIAL_THEME_MODE: ThemeMode = 'dark';
  * @internal
  */
 export const INITIAL_MOTION_MODE: MotionMode = 'system';
+
+/**
+ * 代码与 Diff 预览默认自动换行开关，仅供同目录 Store 初始化与水合回退使用。
+ *
+ * @internal
+ */
+export const INITIAL_CODE_WRAP = true;
+
+/**
+ * 公网链接自动预览默认开关，仅供同目录 Store 初始化与水合回退使用。
+ *
+ * @internal
+ */
+export const INITIAL_WEB_PREVIEW_ENABLED = true;

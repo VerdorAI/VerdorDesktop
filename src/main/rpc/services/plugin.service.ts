@@ -143,6 +143,7 @@ export class PluginRpcService {
           url: trimmedUrl,
           workspaceId: req.workspaceId?.trim() ?? '',
           locale: req.locale?.trim() ?? '',
+          ...(req.allowWebPreview !== undefined ? { allowWebPreview: req.allowWebPreview } : {}),
         },
         conn.buildMetadata(),
         conn.buildCallOptions(PREVIEW_LINK_TIMEOUT_MS),

@@ -8,6 +8,7 @@ export interface UsageMetrics {
   'cacheReadTokens'?: (number | string | Long);
   'cacheWriteTokens'?: (number | string | Long);
   'costUsd'?: (number | string);
+  'thoughtTokens'?: (number | string | Long);
 }
 
 export interface UsageMetrics__Output {
@@ -16,4 +17,5 @@ export interface UsageMetrics__Output {
   'cacheReadTokens': (string);
   'cacheWriteTokens': (string);
   'costUsd': (number);
+  'thoughtTokens': (string);
 }

@@ -1,28 +1,38 @@
-import type { HarnessKind } from '@shared/types/index';
+import type {
+  HarnessKind,
+  InlineLabelKind,
+  InlineLabelPresentation,
+  InlineLabelTone,
+  InlineLabelTrailing,
+} from '@shared/types/index';
 import type { HarnessIconKind } from '@/components/icons/index';
 import type { ComposerQuote } from '@/stores/workspace.store';
 
 // ==============================
-// 导出触发器类型与解析辅助函数
+// 导出触发器类型、插件扩展接口与解析辅助
 // ==============================
 
-/** 对话轮次仍在运行中时，主输入栏的指令投递模式：即时插队纠偏（`'steer'`）或排入下轮追问（`'follow_up'`）。 */
+/** 对话轮次仍在运行中时，主输入栏的指令投递模式：即时插队纠偏（`'steer'`）、服务端排队（`'follow_up'`）或诚实本机排队（`'local_queue'`）。 */
 export type RunningSubmitMode = 'steer' | 'follow_up';
 
+/** 三路行内触发符号枚举：`@`（Daemon 内置）、`#`（插件扩展）、`/`（内部指令与 Skill 兼容）。 */
+export type TriggerSymbol = '@' | '#' | '/';
+
 /**
- * 输入框光标前方识别出的命令/引用触发器状态。
+ * 输入框光标前方识别出的三路触发器状态。
  *
  * @remarks
- * 通过 `kind` 判别触发类型：`'mention'` 对应 `@file` 工作区文件引用，
- * `'slash'` 对应行首 `/command` 会话命令，`null` 表示当前光标不处于任何补全上下文。
- *
- * @internal
+ * - `'mention'`（`@`）：Daemon 内置索引（工作区文件/图片及历史会话 `session:`）；
+ * - `'hash'`（`#`）：插件开放扩展（Plugin Mention API）；
+ * - `'slash'`（`/`）：系统内建指令与动态 Skill 兼容层。
  */
 export type ActiveTrigger =
   | {
-      /** 触发器类别：工作区文件引用。 */
+      /** 触发器类别：Daemon 内置文件/对话引用（`@`）。 */
       readonly kind: 'mention';
-      /** `@` 符号在输入字符串中的起始索引（闭区间起点）。 */
+      /** 触发字符。 */
+      readonly symbol: '@';
+      /** `@` 符号在当前文本节点或字符串中的起始索引（闭区间起点）。 */
       readonly start: number;
       /** 当前光标位置索引（开区间终点）。 */
       readonly end: number;
@@ -30,57 +40,436 @@ export type ActiveTrigger =
       readonly query: string;
     }
   | {
-      /** 触发器类别：行首斜杠命令。 */
-      readonly kind: 'slash';
-      /** `/` 符号固定位于行首索引 `0`。 */
+      /** 触发器类别：插件开放实体扩展（`#`）。 */
+      readonly kind: 'hash';
+      /** 触发字符。 */
+      readonly symbol: '#';
+      /** `#` 符号在当前文本节点或字符串中的起始索引（闭区间起点）。 */
       readonly start: number;
       /** 当前光标位置索引（开区间终点）。 */
       readonly end: number;
-      /** 不含前导 `/` 的命令名称前缀。 */
+      /** 不含 `#` 的检索关键词文本。 */
+      readonly query: string;
+    }
+  | {
+      /** 触发器类别：内部指令与 Skill 兼容层（`/`）。 */
+      readonly kind: 'slash';
+      /** 触发字符。 */
+      readonly symbol: '/';
+      /** `/` 符号在当前文本节点或字符串中的起始索引（闭区间起点）。 */
+      readonly start: number;
+      /** 当前光标位置索引（开区间终点）。 */
+      readonly end: number;
+      /** 不含前导 `/` 的命令/Skill 名称前缀。 */
       readonly query: string;
     }
   | null;
 
 /**
- * 基于输入全文与当前光标索引，识别是否命中 `/slash` 或 `@mention` 补全触发条件。
+ * 基于输入全文（或光标所在文本节点片段）与当前光标索引，精准识别三路触发器（`@` / `#` / `/`）。
  *
  * @remarks
- * 匹配优先级为行首 `/` 斜杠命令优先，其次匹配位于字符串开头或空白字符之后的 `@` 引用；
- * 词中 `@`（如邮箱地址）或含空白后的文本不会错误激活补全弹窗。
+ * - `/` 匹配行首或空白后的斜杠指令前缀（如 `/compact` 或 `请执行 /ui-ux`）；
+ * - `@` 与 `#` 允许位于行首、空白或中文/标点之后（如 `请参考@Welcome`、`关联#ENG`），
+ *   但严禁在 ASCII 单词/邮箱内部误触发（如 `user@example.com` 或 `color#fff`）；
+ * - 若同一片段末尾无合法触发器则返回 `null`。
  *
- * @param text - 输入框完整文本内容
+ * @param text - 输入框或当前文本节点的字符串内容
  * @param caret - 当前光标所处字符索引（0 基）
- * @returns 命中的触发器描述对象；未处于触发上下文时返回 `null`
- * @internal
+ * @returns 命中的三路触发器描述对象；未处于触发上下文时返回 `null`
  */
 export function detectTrigger(text: string, caret: number): ActiveTrigger {
-  const before = text.slice(0, caret);
+  const safeCaret = Math.max(0, Math.min(caret, text.length));
+  const before = text.slice(0, safeCaret);
 
-  // 仅当光标前整段为行首 `/` 且不含空白或二次 `/` 时触发斜杠命令补全。
-  const slashMatch = before.match(/^\/([^\s/]*)$/);
+  // 1. 优先识别位于行首或空白字符之后的 `/` 指令与 Skill 兼容前缀。
+  const slashMatch = before.match(/(?:^|\s)\/([^\s/]*)$/);
   if (slashMatch) {
+    const query = slashMatch[1] ?? '';
+    const start = safeCaret - query.length - 1;
     return {
       kind: 'slash',
-      start: 0,
-      end: caret,
-      query: slashMatch[1] ?? '',
-    };
-  }
-
-  // 仅匹配位于行首或空白字符之后的 `@mention` 片段，防止误命中邮箱等包含 `@` 的文本。
-  const mentionMatch = before.match(/(?:^|\s)@([^\s@]*)$/);
-  if (mentionMatch) {
-    const query = mentionMatch[1] ?? '';
-    const start = caret - query.length - 1;
-    return {
-      kind: 'mention',
+      symbol: '/',
       start,
-      end: caret,
+      end: safeCaret,
       query,
     };
   }
 
+  // 2. 识别 `@`（Daemon 内置）与 `#`（插件开放扩展），避免命中邮箱或词中标识符。
+  const inlineMatch = before.match(/(?:^|[^A-Za-z0-9_.-])([@#])([^\s@#]*)$/);
+  if (inlineMatch) {
+    const symbol = inlineMatch[1] as '@' | '#';
+    const query = inlineMatch[2] ?? '';
+    const start = safeCaret - query.length - 1;
+    return symbol === '@'
+      ? {
+          kind: 'mention',
+          symbol: '@',
+          start,
+          end: safeCaret,
+          query,
+        }
+      : {
+          kind: 'hash',
+          symbol: '#',
+          start,
+          end: safeCaret,
+          query,
+        };
+  }
+
   return null;
+}
+
+// ==============================
+// `#` 插件开放扩展注册口（Plugin Mention API）
+// ==============================
+
+/**
+ * 插件通过 `#` 触发器向输入舱提供的单个可插入实体条目。
+ */
+export interface PluginMentionItem {
+  /** 全局唯一引用键（如 `'pr:verdor-142'`、`'plugin:linear-304'`）。 */
+  readonly key: string;
+  /** 行内芯片与候选列表显示名称。 */
+  readonly label: string;
+  /** 来源插件 ID 或名称（如 `'github-plugin'`、`'linear-plugin'`）。 */
+  readonly pluginId: string;
+  /** 实体简要说明。 */
+  readonly note?: string;
+  /** 芯片视觉配色（默认 `'plugin'`）。 */
+  readonly tone?: InlineLabelTone;
+  /** 前导图标键名（`'pr' | 'layers' | 'puzzle' | 'globe'`）。 */
+  readonly leadingIcon?: string;
+  /** 可选尾部状态徽标文本（如 `'Open'`、`'In Progress'`）；未提供时默认外跳图标。 */
+  readonly badgeText?: string;
+  /** 可选关联外部 URL（用于点击跳转或 HoverCard 预览）。 */
+  readonly url?: string;
+}
+
+/**
+ * 插件开放扩展检索提供方契约（供外部插件动态注册 `#` 实体源）。
+ */
+export interface PluginMentionProvider {
+  /** 提供方唯一插件标识。 */
+  readonly pluginId: string;
+  /** 面向 UI 的插件显示名称。 */
+  readonly displayName: string;
+  /** 根据 `#` 后输入关键词同步或异步检索匹配实体。 */
+  readonly search: (
+    query: string,
+    context?: { readonly workspaceRoot?: string; readonly sessionId?: string | null },
+  ) => Promise<readonly PluginMentionItem[]> | readonly PluginMentionItem[];
+}
+
+const pluginMentionRegistry = new Map<string, PluginMentionProvider>();
+
+/**
+ * 向输入舱 `#` 触发器注册一个插件实体检索提供方，返回注销清理函数。
+ */
+export function registerPluginMentionProvider(provider: PluginMentionProvider): () => void {
+  const id = provider.pluginId.trim();
+  if (!id) return () => {};
+  pluginMentionRegistry.set(id, provider);
+  return () => {
+    if (pluginMentionRegistry.get(id) === provider) {
+      pluginMentionRegistry.delete(id);
+    }
+  };
+}
+
+/**
+ * 获取当前已注册的全部插件实体检索提供方快照。
+ */
+export function getRegisteredPluginMentionProviders(): readonly PluginMentionProvider[] {
+  return Array.from(pluginMentionRegistry.values());
+}
+
+/**
+ * 清空插件实体检索注册表（仅供单测隔离环境使用）。
+ */
+export function clearPluginMentionProvidersForTests(): void {
+  pluginMentionRegistry.clear();
+}
+
+/**
+ * 并行查询所有已注册的 `#` 插件实体源并合并去重（单个插件抛错不阻塞其余结果）。
+ */
+export async function queryPluginMentionItems(
+  query: string,
+  options: {
+    readonly workspaceRoot?: string;
+    readonly sessionId?: string | null;
+    readonly extraItems?: readonly PluginMentionItem[];
+  } = {},
+): Promise<PluginMentionItem[]> {
+  const normalizedQuery = query.trim().toLowerCase();
+  const providers = getRegisteredPluginMentionProviders();
+
+  const settled = await Promise.allSettled(
+    providers.map((provider) =>
+      Promise.resolve().then(() =>
+        provider.search(query, {
+          workspaceRoot: options.workspaceRoot,
+          sessionId: options.sessionId,
+        }),
+      ),
+    ),
+  );
+
+  const merged: PluginMentionItem[] = [];
+  const seenKeys = new Set<string>();
+
+  const pushIfMatch = (item: PluginMentionItem) => {
+    if (!item.key || seenKeys.has(item.key)) return;
+    if (normalizedQuery) {
+      const hay = `${item.label} ${item.pluginId} ${item.note ?? ''} ${item.key}`.toLowerCase();
+      if (!hay.includes(normalizedQuery)) return;
+    }
+    seenKeys.add(item.key);
+    merged.push(item);
+  };
+
+  for (const res of settled) {
+    if (res.status === 'fulfilled' && Array.isArray(res.value)) {
+      for (const item of res.value) {
+        pushIfMatch(item);
+      }
+    }
+  }
+
+  for (const extra of options.extraItems ?? []) {
+    pushIfMatch(extra);
+  }
+
+  return merged;
+}
+
+// ==============================
+// 行内芯片序列化与三段式 Label 描述符
+// ==============================
+
+/**
+ * 行内引用标记正则：匹配 `{{ref:<targetKey>}}` 或 `{{ref:<targetKey>|<displayName>}}`。
+ */
+export const INLINE_REF_TOKEN_REGEX = /\{\{ref:([^}|]+)(?:\|([^}]+))?\}\}/g;
+
+/**
+ * 可解析的行内富文本片段（普通纯文本、换行或原子行内芯片）。
+ */
+export type ParsedMarkupSegment =
+  | { readonly type: 'text'; readonly text: string }
+  | { readonly type: 'newline' }
+  | { readonly type: 'chip'; readonly targetKey: string; readonly displayName?: string };
+
+const IMAGE_EXTENSION_REGEX = /\.(?:png|jpe?g|gif|webp|svg|bmp|ico|avif)$/i;
+
+/**
+ * 构造序列化行内芯片令牌字符串（供 `InlineRichEditor`、`LocalQueueBar` 与用户消息共享）。
+ */
+export function buildInlineRefToken(targetKey: string, displayName?: string): string {
+  const cleanKey = targetKey.trim().replace(/[|}]/g, '');
+  const cleanLabel = displayName?.trim().replace(/[}]/g, '');
+  if (!cleanLabel || cleanLabel === cleanKey) {
+    return `{{ref:${cleanKey}}}`;
+  }
+  return `{{ref:${cleanKey}|${cleanLabel}}}`;
+}
+
+/**
+ * 将 `draftMarkup` 解析为有序片段数组（纯文本 / 换行 / 行内芯片），保持原句混排顺序。
+ */
+export function parseMarkupSegments(markup: string): ParsedMarkupSegment[] {
+  if (!markup) return [];
+  const segments: ParsedMarkupSegment[] = [];
+  const tokenRegex = /(\{\{ref:[^}]+\}\}|\n)/g;
+  const parts = markup.split(tokenRegex);
+
+  for (const part of parts) {
+    if (!part) continue;
+    if (part === '\n') {
+      segments.push({ type: 'newline' });
+      continue;
+    }
+    if (part.startsWith('{{ref:') && part.endsWith('}}')) {
+      const inner = part.slice(6, -2);
+      const pipeIdx = inner.indexOf('|');
+      const targetKey = (pipeIdx >= 0 ? inner.slice(0, pipeIdx) : inner).trim();
+      const displayName = pipeIdx >= 0 ? inner.slice(pipeIdx + 1).trim() : undefined;
+      if (targetKey) {
+        segments.push({ type: 'chip', targetKey, displayName: displayName || undefined });
+      }
+      continue;
+    }
+    segments.push({ type: 'text', text: part });
+  }
+
+  return segments;
+}
+
+/**
+ * 根据 `targetKey` 与可选元数据解析三段式行内 Label 展示契约（对齐 `design/0015 §3` 与 `design/0019 §4.3`）。
+ *
+ * @remarks
+ * - 本地文件（`file:`）、Diff（`diff:`）与本地图片（`img:` / `image:` 或图片后缀）**`trailing` 严格为 `null`**，
+ *   绝不附加尾部外跳箭头；
+ * - 跨会话（`session:`）保留右上箭头尾标；
+ * - 插件实体（`pr:` / `plugin:` / `linear:`）按插件声明保留状态徽标或外跳图标；
+ * - 公网链接（`https://` / `http://` / `web:`）保留外跳图标。
+ */
+export function resolveInlineChipPresentation(
+  targetKey: string,
+  customLabel?: string,
+  pluginMeta?: Pick<PluginMentionItem, 'tone' | 'leadingIcon' | 'badgeText'>,
+): InlineLabelPresentation {
+  const key = targetKey.trim();
+
+  if (key.startsWith('diff:')) {
+    const rawPath = key.slice(5);
+    return {
+      kind: 'diff',
+      leadingIcon: 'diff',
+      displayName: customLabel?.trim() || extractShortFileName(rawPath) || key,
+      trailing: null,
+      tone: 'file',
+      targetKey: key,
+    };
+  }
+
+  if (key.startsWith('img:') || key.startsWith('image:')) {
+    const rawPath = key.replace(/^images?:/, '').replace(/^img:/, '');
+    return {
+      kind: 'image',
+      leadingIcon: 'image',
+      displayName: customLabel?.trim() || extractShortFileName(rawPath) || key,
+      trailing: null,
+      tone: 'image',
+      targetKey: key,
+    };
+  }
+
+  if (key.startsWith('file:')) {
+    const rawPath = key.slice(5);
+    const isImage = IMAGE_EXTENSION_REGEX.test(rawPath);
+    return {
+      kind: isImage ? 'image' : 'file',
+      leadingIcon: isImage ? 'image' : 'file',
+      displayName: customLabel?.trim() || extractShortFileName(rawPath) || key,
+      trailing: null,
+      tone: isImage ? 'image' : 'file',
+      targetKey: key,
+    };
+  }
+
+  if (key.startsWith('session:')) {
+    const sid = key.slice(8);
+    return {
+      kind: 'session',
+      leadingIcon: 'session',
+      displayName: customLabel?.trim() || `对话 · ${sid.slice(0, 12)}`,
+      trailing: { kind: 'icon', icon: 'arrow-up-right' },
+      tone: 'session',
+      targetKey: key,
+    };
+  }
+
+  if (key.startsWith('pr:') || key.startsWith('plugin:') || key.startsWith('linear:') || pluginMeta) {
+    const tone: InlineLabelTone =
+      pluginMeta?.tone ?? (key.includes('linear') ? 'plugin-indigo' : 'plugin');
+    const leadingIcon =
+      pluginMeta?.leadingIcon ?? (key.startsWith('pr:') ? 'pr' : key.includes('linear') ? 'layers' : 'puzzle');
+    const trailing: InlineLabelTrailing = pluginMeta?.badgeText
+      ? { kind: 'badge', text: pluginMeta.badgeText, tone: 'default' }
+      : { kind: 'icon', icon: 'external-link' };
+    return {
+      kind: 'plugin',
+      leadingIcon,
+      displayName: customLabel?.trim() || key.replace(/^(?:pr|plugin|linear):/, ''),
+      trailing,
+      tone,
+      targetKey: key,
+    };
+  }
+
+  if (/^https?:\/\//i.test(key) || key.startsWith('web:')) {
+    return {
+      kind: 'link',
+      leadingIcon: 'globe',
+      displayName: customLabel?.trim() || key.replace(/^web:/, ''),
+      trailing: { kind: 'icon', icon: 'external-link' },
+      tone: 'link',
+      targetKey: key,
+    };
+  }
+
+  // 未带协议前缀的普通工作区相对路径：按本地文件或本地图片处理，不附尾标。
+  const isImage = IMAGE_EXTENSION_REGEX.test(key);
+  const kind: InlineLabelKind = isImage ? 'image' : 'file';
+  return {
+    kind,
+    leadingIcon: isImage ? 'image' : 'file',
+    displayName: customLabel?.trim() || extractShortFileName(key) || key,
+    trailing: null,
+    tone: isImage ? 'image' : 'file',
+    targetKey: key,
+  };
+}
+
+/**
+ * 将含 `{{ref:...}}` 芯片标记的草稿转为发送给 Daemon 的纯文本提示词（严格保留原句顺序）。
+ */
+export function markupToPlainPrompt(markup: string): string {
+  if (!markup) return '';
+  return markup.replace(INLINE_REF_TOKEN_REGEX, (_, rawKey: string, rawLabel?: string) => {
+    const key = rawKey.trim();
+    const label = rawLabel?.trim();
+    if (key.startsWith('file:')) return `@${key.slice(5)}`;
+    if (key.startsWith('diff:')) return `@${key.slice(5)}`;
+    if (key.startsWith('img:')) return `@${key.slice(4)}`;
+    if (key.startsWith('image:')) return `@${key.slice(6)}`;
+    if (key.startsWith('session:')) return `@${key}`;
+    if (key.startsWith('pr:') || key.startsWith('plugin:') || key.startsWith('linear:')) {
+      return `#${label || key}`;
+    }
+    if (key.startsWith('web:')) return label || key.slice(4);
+    if (/^https?:\/\//i.test(key)) return label ? `[${label}](${key})` : key;
+    return `@${key}`;
+  });
+}
+
+/**
+ * 从 `draftMarkup` 中抽取全部去重后的文件路径与引用标识（同时兼容行内芯片与纯文本 `@path`）。
+ */
+export function extractMentionsFromMarkup(markup: string): string[] {
+  const found = new Set<string>();
+  if (!markup) return [];
+
+  for (const seg of parseMarkupSegments(markup)) {
+    if (seg.type !== 'chip') continue;
+    const key = seg.targetKey;
+    if (key.startsWith('file:')) {
+      const p = key.slice(5).trim();
+      if (p) found.add(p);
+    } else if (key.startsWith('diff:')) {
+      const p = key.slice(5).trim();
+      if (p) found.add(p);
+    } else if (key.startsWith('img:')) {
+      const p = key.slice(4).trim();
+      if (p) found.add(p);
+    } else if (key.startsWith('image:')) {
+      const p = key.slice(6).trim();
+      if (p) found.add(p);
+    } else if (key.startsWith('session:')) {
+      found.add(key);
+    }
+  }
+
+  for (const plainMention of extractMentionsFromPrompt(markupToPlainPrompt(markup))) {
+    found.add(plainMention);
+  }
+
+  return Array.from(found);
 }
 
 /**
@@ -88,7 +477,6 @@ export function detectTrigger(text: string, caret: number): ActiveTrigger {
  *
  * @param text - 待发送的提示词正文
  * @returns 去重后的引用路径列表（不含前导 `@`）
- * @internal
  */
 export function extractMentionsFromPrompt(text: string): string[] {
   const found = new Set<string>();
@@ -109,7 +497,6 @@ export function extractMentionsFromPrompt(text: string): string[] {
  *
  * @param kind - Harness 类型枚举（字符串、数值枚举或 `undefined`）
  * @returns 对应的 {@link HarnessIconKind} 字符串标识符
- * @internal
  */
 export function toHarnessIconKind(kind: HarnessKind | string | undefined): HarnessIconKind {
   if (typeof kind === 'string') return kind;
@@ -117,15 +504,15 @@ export function toHarnessIconKind(kind: HarnessKind | string | undefined): Harne
     case 1:
       return 'HARNESS_KIND_BAMBOO';
     case 2:
-      return 'HARNESS_KIND_CLAUDE_CODE';
+      return 'HARNESS_KIND_ACP';
     case 3:
-      return 'HARNESS_KIND_CODEX';
+      return 'HARNESS_KIND_ANTIGRAVITY';
     case 4:
       return 'HARNESS_KIND_PI';
     case 5:
-      return 'HARNESS_KIND_ACP';
+      return 'HARNESS_KIND_CLAUDE_CODE';
     case 6:
-      return 'HARNESS_KIND_ANTIGRAVITY';
+      return 'HARNESS_KIND_CODEX';
     default:
       return 'HARNESS_KIND_UNSPECIFIED';
   }
@@ -136,7 +523,6 @@ export function toHarnessIconKind(kind: HarnessKind | string | undefined): Harne
  *
  * @param raw - 输入框文本
  * @returns 若属于合法非空斜杠命令则返回 `{ name, args }`，否则返回 `null`
- * @internal
  */
 export function parseSlashCommandInput(raw: string): { name: string; args: string[] } | null {
   const trimmed = raw.trim();
@@ -155,7 +541,6 @@ export function parseSlashCommandInput(raw: string): { name: string; args: strin
  * @param trimmedPrompt - 去除首尾空白后的用户输入正文
  * @param quotes - 当前附着于输入区顶部的引用条目列表
  * @returns 包含拼接后 `finalPrompt` 与文件路径合并函数 `mergeMentions` 的结果对象
- * @internal
  */
 export function buildPromptWithQuotes(
   trimmedPrompt: string,
@@ -187,4 +572,14 @@ export function buildPromptWithQuotes(
   };
 
   return { finalPrompt, mergeMentions };
+}
+
+// ==============================
+// 私有辅助函数
+// ==============================
+
+function extractShortFileName(rawPath: string): string {
+  const normalized = rawPath.replace(/\\/g, '/').replace(/\/+$/, '');
+  const idx = normalized.lastIndexOf('/');
+  return idx >= 0 ? normalized.slice(idx + 1) : normalized;
 }

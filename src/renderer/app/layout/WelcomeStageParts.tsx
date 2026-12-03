@@ -3,9 +3,7 @@
  */
 
 import * as React from 'react';
-import { Check, ChevronDown } from 'lucide-react';
 import type { HarnessInfo__Output, HarnessKind } from '@shared/types/index';
-import { HarnessBrandIcon } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -15,11 +13,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { cn } from '@/lib/utils';
+import {
+  buildProviderCatalog,
+  ProviderSelectorPopover,
+} from '@/features/composer/index';
 
 // ==============================
-// 内部文案与执行引擎名称推导辅助
+// 内部文案与具名 Provider 名称推导辅助
 // ==============================
 
 /**
@@ -41,7 +41,7 @@ export function resolveTimeGreeting(name?: string): string {
 }
 
 /**
- * 根据 Harness 探测清单与枚举兜底解析人类可读执行引擎名称。
+ * 根据 Harness 探测清单与枚举兜底解析人类可读具名 Provider 名称（严禁回退暴露裸 `ACP`）。
  *
  * @internal
  */
@@ -49,122 +49,78 @@ export function resolveHarnessDisplayName(
   kind: HarnessKind | string,
   list: readonly HarnessInfo__Output[],
 ): string {
-  const matched = list.find((h) => h.kind === kind);
+  const catalog = buildProviderCatalog(list);
+  const matched = catalog.find((item) => item.harnessKind === kind);
   if (matched?.displayName) return matched.displayName;
   switch (kind) {
     case 'HARNESS_KIND_BAMBOO':
-      return 'BambooHarness';
+      return 'Bamboo';
     case 'HARNESS_KIND_CLAUDE_CODE':
       return 'Claude Code';
     case 'HARNESS_KIND_CODEX':
       return 'Codex';
     case 'HARNESS_KIND_PI':
       return 'Pi';
-    case 'HARNESS_KIND_ACP':
-      return 'ACP';
+    case 'HARNESS_KIND_ANTIGRAVITY':
+      return 'Antigravity';
     default:
-      return 'BambooHarness';
+      return 'Bamboo';
   }
 }
 
 // ==============================
-// 内部子组件：执行引擎菜单与路径输入弹窗
+// 内部子组件：兼容壳与路径输入弹窗
 // ==============================
 
 interface HarnessSelectorPopoverProps {
-  open: boolean;                                      // 受控菜单打开状态
-  onOpenChange: (open: boolean) => void;              // 菜单开关变更回调
-  selectedHarness: HarnessKind;                       // 当前已选中的执行引擎枚举
-  onSelectHarness: (kind: HarnessKind) => void;       // 选中可用引擎后的回调
-  selectableHarnesses: readonly HarnessInfo__Output[]; // 可供选择的引擎能力列表
-  activeHarnessName: string;                          // 当前选中引擎的显示名称
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  selectedHarness: HarnessKind;
+  onSelectHarness: (kind: HarnessKind) => void;
+  selectableHarnesses: readonly HarnessInfo__Output[];
+  activeHarnessName?: string;
 }
 
 /**
- * 欢迎舞台输入区右下角的执行引擎（Harness）下拉选择弹出面板。
+ * 兼容旧引用的具名 Provider 弹出选择器薄封装（内部直连 {@link ProviderSelectorPopover} 并过滤裸 ACP）。
  *
  * @internal
  */
 export const HarnessSelectorPopover: React.FC<HarnessSelectorPopoverProps> = ({
-  open,
-  onOpenChange,
   selectedHarness,
   onSelectHarness,
   selectableHarnesses,
-  activeHarnessName,
-}) => (
-  <Popover open={open} onOpenChange={onOpenChange}>
-    <PopoverTrigger asChild>
-      <button
-        type="button"
-        className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[12.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-        title="选择执行引擎 Harness"
-      >
-        <HarnessBrandIcon kind={String(selectedHarness)} size={15} />
-        <span className="max-w-[140px] truncate">{activeHarnessName}</span>
-        <ChevronDown className="size-3.5 opacity-70" strokeWidth={1.75} />
-      </button>
-    </PopoverTrigger>
-    <PopoverContent align="end" className="w-64 p-1.5">
-      <div className="px-2.5 py-1 text-[11.5px] font-medium text-muted-foreground">
-        选择执行引擎 Harness
-      </div>
-      <div className="space-y-0.5">
-        {selectableHarnesses.map((item) => {
-          const isSelected = item.kind === selectedHarness;
-          return (
-            <button
-              key={item.id || item.kind}
-              type="button"
-              disabled={!item.available}
-              title={
-                item.available
-                  ? item.displayName
-                  : item.unavailableReason || '当前节点不可用'
-              }
-              onClick={() => {
-                onSelectHarness(item.kind as HarnessKind);
-                onOpenChange(false);
-              }}
-              className={cn(
-                'flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] tx-fast cursor-pointer disabled:pointer-events-none disabled:opacity-45',
-                isSelected ? 'bg-accent text-foreground' : 'hover:bg-accent/70',
-              )}
-            >
-              <span className="flex min-w-0 items-center gap-2">
-                <HarnessBrandIcon kind={item.kind} size={16} className="shrink-0" />
-                <span className="min-w-0">
-                  <span className="block truncate font-medium text-foreground">
-                    {item.displayName || item.id}
-                  </span>
-                  {!item.available ? (
-                    <span className="block truncate text-[11px] text-muted-foreground">
-                      {item.unavailableReason || '未就绪'}
-                    </span>
-                  ) : null}
-                </span>
-              </span>
-              {isSelected ? (
-                <Check className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
-              ) : null}
-            </button>
-          );
-        })}
-      </div>
-    </PopoverContent>
-  </Popover>
-);
+}) => {
+  const catalog = React.useMemo(
+    () => buildProviderCatalog(selectableHarnesses),
+    [selectableHarnesses],
+  );
+  const activeProvider = React.useMemo(
+    () => catalog.find((p) => p.harnessKind === selectedHarness) ?? catalog[0]!,
+    [catalog, selectedHarness],
+  );
+
+  return (
+    <ProviderSelectorPopover
+      mode="welcome"
+      activeProvider={activeProvider}
+      providers={catalog}
+      readOnly={false}
+      onSelectProvider={(provider) => onSelectHarness(provider.harnessKind)}
+    />
+  );
+};
 
 interface ManualWorkspacePathDialogProps {
-  open: boolean;                         // 弹窗打开状态
-  onOpenChange: (open: boolean) => void; // 弹窗开关变更回调
-  manualPath: string;                    // 受控的手动路径输入值
-  onManualPathChange: (val: string) => void; // 输入框文本变化回调
-  onSubmit: (e: React.FormEvent) => void;    // 表单确认提交处理函数
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  manualPath: string;
+  onManualPathChange: (val: string) => void;
+  onSubmit: (e: React.FormEvent) => void;
 }
 
 /**
- * 纯 Web 运行时或原生目录选择器不可用时的工作区绝对路径输入弹窗。
+ * 纯 Web 运行时或原生目录选择器不可用时的工作区绝对路径输入弹窗（仅旧版守护进程降级使用）。
  *
  * @internal
  */

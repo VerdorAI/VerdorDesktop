@@ -10,6 +10,7 @@ import type {
   ApprovalDecisionKind,
   HarnessCapabilities__Output,
   PendingApproval__Output,
+  SessionConfigOption__Output,
   SessionSummary__Output,
 } from '@shared/types/index';
 
@@ -321,6 +322,8 @@ export interface SessionUsageSummary {
   readonly cacheReadTokens: number;
   /** Prompt Cache 写入 Token 数量。 */
   readonly cacheWriteTokens: number;
+  /** 推理 / 思考链路消耗的 Token 数量（可选，兼容既有构造器）。 */
+  readonly thoughtTokens?: number;
   /** 累计估算花费（美元）。 */
   readonly costUsd: number;
 }
@@ -353,6 +356,8 @@ export interface SessionViewState {
   readonly sessionUsage: SessionUsageSummary | null;
   /** 当前跟踪的 Git 仓库与分支上下文，随工具切换实时更新。 */
   readonly currentRepoContext: RepoContext | null;
+  /** 当前会话的动态配置选项列表（如 ACP/Bamboo 暴露的 `model` / `thought_level` / `mode` 等）。 */
+  readonly configOptions: readonly SessionConfigOption__Output[];
 }
 
 /**
@@ -374,5 +379,6 @@ export function createEmptySessionViewState(): SessionViewState {
     lastError: null,
     sessionUsage: null,
     currentRepoContext: null,
+    configOptions: [],
   };
 }

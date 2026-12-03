@@ -88,6 +88,7 @@ function makeSession(
     subsessionDepth: overrides.subsessionDepth ?? (overrides.parentSessionId ? 1 : 0),
     subsessionState: overrides.subsessionState ?? '',
     spawnPurpose: overrides.spawnPurpose ?? '',
+    configOptions: overrides.configOptions ?? [],
   };
 }
 
@@ -858,6 +859,7 @@ describe('Plan 0009 Neon Audit Fixes: P1-A / P1-B / P2-A / P2-B regressions', ()
         harnessKind: 'HARNESS_KIND_CLAUDE_CODE',
         harnessCapabilities: null,
         pendingApprovals: [],
+        configOptions: [],
       },
     });
     expect(view.pendingApprovals.map((a) => a.approvalId)).toEqual(['appr-parent-1']);

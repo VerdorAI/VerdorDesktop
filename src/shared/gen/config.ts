@@ -38,6 +38,8 @@ export interface ProtoGrpcType {
         ModelDefinition: MessageTypeDefinition
         ModelProviderSummary: MessageTypeDefinition
         OAuthAuthInput: MessageTypeDefinition
+        SessionConfigChoice: MessageTypeDefinition
+        SessionConfigOption: MessageTypeDefinition
         SetProviderAuthRequest: MessageTypeDefinition
         SetProviderAuthResponse: MessageTypeDefinition
         TaskScope: EnumTypeDefinition

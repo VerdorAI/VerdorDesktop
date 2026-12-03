@@ -16,7 +16,10 @@ export interface ProtoGrpcType {
         InvokePluginActionRequest: MessageTypeDefinition
         InvokePluginActionResponse: MessageTypeDefinition
         LinkCard: MessageTypeDefinition
+        LinkCardAuthor: MessageTypeDefinition
         LinkCardBadge: MessageTypeDefinition
+        LinkCardCanvasSlot: MessageTypeDefinition
+        LinkCardDiffStats: MessageTypeDefinition
         LinkCardField: MessageTypeDefinition
         LinkCardTemplate: EnumTypeDefinition
         LinkCardTone: EnumTypeDefinition

@@ -4,13 +4,29 @@ import { Streamdown } from 'streamdown';
 import { CodeBlock } from '@/components/common/CodeBlock';
 import { DiffViewer } from '@/components/common/DiffViewer';
 import { FileTypeColorIcon } from '@/components/icons';
-import { STREAMDOWN_COMPONENTS } from '@/features/chat-timeline/markdownConfig';
+import {
+  STREAMDOWN_COMPONENTS,
+  STREAMDOWN_CONTROLS,
+  STREAMDOWN_PLUGINS,
+  STREAMDOWN_REHYPE_PLUGINS,
+  STREAMDOWN_TRANSLATIONS,
+} from '@/features/chat-timeline/markdownConfig';
 import { useUiStore, type RightPaneState } from '@/stores/ui.store';
 import { fileDiffKey, useWorkspaceStore } from '@/stores/workspace.store';
 import { cn } from '@/lib/utils';
 import { getFilePreviewKind, useWorkspaceFile } from './filePreview';
 
 const button = 'rounded px-1.5 py-1 hover:bg-accent disabled:opacity-40';
+
+const FILE_PREVIEW_COMPONENTS: typeof STREAMDOWN_COMPONENTS = {
+  ...STREAMDOWN_COMPONENTS,
+  img: ({ alt }) =>
+    alt ? (
+      <span className="inline-flex items-center rounded-md border border-border bg-muted/40 px-2 py-0.5 text-xs text-muted-foreground">
+        [图片: {alt}]
+      </span>
+    ) : null,
+};
 
 interface FilePreviewSheetProps {
   root: string;
@@ -95,8 +111,15 @@ export function FilePreviewSheet({ root, path, paneIdx, mode, hasDiff, staged, o
                   onClick={() => ui().setPaneFsViewMode(paneIdx, 'render')}>查看图片</button></dd>}
               </dl>
             ) : currentMode === 'render' && kind === 'markdown' ? (
-              <Streamdown mode="static" controls={false} className="space-y-3 p-4 text-sm leading-relaxed"
-                components={{ ...STREAMDOWN_COMPONENTS, a: 'a', img: ({ alt }) => <span>{alt}</span> }}>
+              <Streamdown
+                mode="static"
+                controls={STREAMDOWN_CONTROLS}
+                plugins={STREAMDOWN_PLUGINS}
+                translations={STREAMDOWN_TRANSLATIONS}
+                rehypePlugins={STREAMDOWN_REHYPE_PLUGINS}
+                components={FILE_PREVIEW_COMPONENTS}
+                className="verdor-markdown p-4 text-[14px] leading-[1.68] text-foreground"
+              >
                 {preview.textContent}
               </Streamdown>
             ) : (

@@ -53,6 +53,7 @@ export function makeSessionSummary(
     subsessionDepth: 0,
     subsessionState: '',
     spawnPurpose: '',
+    configOptions: overrides.configOptions ?? [],
     ...overrides,
   };
 }

@@ -5,6 +5,7 @@ import type { HarnessCapabilities as _verdor_core_v1_HarnessCapabilities, Harnes
 import type { InstructionSnapshotMeta as _verdor_core_v1_InstructionSnapshotMeta, InstructionSnapshotMeta__Output as _verdor_core_v1_InstructionSnapshotMeta__Output } from '../../../verdor/core/v1/InstructionSnapshotMeta';
 import type { TurnStatus as _verdor_core_v1_TurnStatus, TurnStatus__Output as _verdor_core_v1_TurnStatus__Output } from '../../../verdor/core/v1/TurnStatus';
 import type { ProjectMount as _verdor_core_v1_ProjectMount, ProjectMount__Output as _verdor_core_v1_ProjectMount__Output } from '../../../verdor/core/v1/ProjectMount';
+import type { SessionConfigOption as _verdor_core_v1_SessionConfigOption, SessionConfigOption__Output as _verdor_core_v1_SessionConfigOption__Output } from '../../../verdor/core/v1/SessionConfigOption';
 import type { Long } from '@grpc/proto-loader';
 
 export interface SessionSummary {
@@ -33,6 +34,7 @@ export interface SessionSummary {
   'subsessionDepth'?: (number);
   'subsessionState'?: (string);
   'spawnPurpose'?: (string);
+  'configOptions'?: (_verdor_core_v1_SessionConfigOption)[];
 }
 
 export interface SessionSummary__Output {
@@ -61,4 +63,5 @@ export interface SessionSummary__Output {
   'subsessionDepth': (number);
   'subsessionState': (string);
   'spawnPurpose': (string);
+  'configOptions': (_verdor_core_v1_SessionConfigOption__Output)[];
 }
