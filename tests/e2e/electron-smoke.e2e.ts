@@ -1,16 +1,11 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import { findZephyrDaemonBinary } from '../../src/main/daemon/locator';
 import {
-  findZephyrDaemonBinary,
-  readEndpointRecord,
-} from '../../src/main/daemon/locator';
-import { resolveZephyrPaths } from '../../src/main/daemon/paths';
-import {
-  getFreePort,
   launchElectronWithCdp,
   sleep,
   startMockConnectServer,
@@ -20,6 +15,22 @@ import {
   type MockConnectServer,
   type StaticRendererServer,
 } from './helpers/cdp-electron';
+import {
+  connectRemoteViaForm,
+  installE2eMotionObserver,
+  measureVirtualScrollSweep,
+  startIsolatedPersistentDaemon,
+  stopChildProcess,
+} from './helpers/smoke-actions';
+import {
+  buildLiveGitTimelineFrames,
+  buildLiveMotionEditFrames,
+  buildPartBConnectFixtures,
+} from './helpers/smoke-fixtures';
+
+// ==============================
+// Part A：真实 Electron 生产构建包与隔离守护进程连通冒烟
+// ==============================
 
 describe('Wave 4 E2E · Part A: Real Electron Production Bundle + Isolated $HOME ZephyrDaemon', () => {
   const desktopRoot = path.resolve(__dirname, '../..');
@@ -52,63 +63,16 @@ describe('Wave 4 E2E · Part A: Real Electron Production Bundle + Isolated $HOME
       throw new Error(`dist/main/index.cjs not found; run pnpm run build first`);
     }
 
-    // Keep isolatedHome under /tmp so <home>/.zephyr/daemon/d-<hosthash>.sock stays < 100 bytes
-    isolatedHome = fs.mkdtempSync('/tmp/zd-e2e-');
-    fs.chmodSync(isolatedHome, 0o700);
+    const daemon = await startIsolatedPersistentDaemon(daemonBin, directBearerToken);
+    isolatedHome = daemon.isolatedHome;
+    directPort = daemon.directPort;
+    persistentProc = daemon.proc;
+    persistentDaemonPid = daemon.pid;
+    persistentDaemonEpoch = daemon.daemonEpoch;
+
     electronUserDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'zd-e2e-ud-'));
 
-    directPort = await getFreePort();
-    const paths = resolveZephyrPaths({ homeDir: isolatedHome });
-    fs.mkdirSync(paths.daemonDir, { recursive: true, mode: 0o700 });
-    fs.chmodSync(paths.zephyrRootDir, 0o700);
-    fs.chmodSync(paths.daemonDir, 0o700);
-
-    const settingsFile = path.join(paths.daemonDir, 'settings.json');
-    const authFile = path.join(paths.daemonDir, 'auth.json');
-    fs.writeFileSync(
-      settingsFile,
-      `${JSON.stringify({ direct: { enabled: true, listen_addr: `127.0.0.1:${directPort}` } }, null, 2)}\n`,
-      { mode: 0o600 },
-    );
-    fs.chmodSync(settingsFile, 0o600);
-
-    fs.writeFileSync(
-      authFile,
-      `${JSON.stringify({ direct: { bearer_token: directBearerToken } }, null, 2)}\n`,
-      { mode: 0o600 },
-    );
-    fs.chmodSync(authFile, 0o600);
-
-    let daemonStderr = '';
-    persistentProc = spawn(
-      daemonBin,
-      ['daemon', '--foreground', '--home', isolatedHome],
-      {
-        stdio: ['ignore', 'ignore', 'pipe'],
-        env: { ...process.env, HOME: isolatedHome },
-      },
-    );
-    persistentProc.stderr?.on('data', (chunk: Buffer) => {
-      daemonStderr += chunk.toString('utf8');
-    });
-
-    const endpoint = await waitFor(
-      () => {
-        if (persistentProc?.exitCode !== null) {
-          throw new Error(
-            `Persistent ZephyrDaemon exited early (code=${persistentProc?.exitCode}): ${daemonStderr}`,
-          );
-        }
-        return readEndpointRecord(paths.endpointFile);
-      },
-      12_000,
-      80,
-      'isolated ZephyrDaemon endpoint.json',
-    );
-    persistentDaemonPid = endpoint.pid;
-    persistentDaemonEpoch = endpoint.daemon_epoch;
-
-    // Launch real production Electron main bundle (`dist/main/index.cjs`) with isolated HOME & userDataDir
+    // 使用独立 HOME 与 userDataDir 拉起真实 Electron 主进程产物（dist/main/index.cjs）
     electronApp = await launchElectronWithCdp({
       entryPath: distMainEntry,
       userDataDir: electronUserDataDir,
@@ -132,29 +96,7 @@ describe('Wave 4 E2E · Part A: Real Electron Production Bundle + Isolated $HOME
 
   afterAll(async () => {
     await electronApp?.close();
-
-    if (persistentProc && persistentProc.exitCode === null) {
-      await new Promise<void>((resolve) => {
-        const timer = setTimeout(() => {
-          try {
-            persistentProc?.kill('SIGKILL');
-          } catch {
-            // ignore
-          }
-          resolve();
-        }, 4_000);
-        persistentProc?.once('exit', () => {
-          clearTimeout(timer);
-          resolve();
-        });
-        try {
-          persistentProc?.kill('SIGTERM');
-        } catch {
-          clearTimeout(timer);
-          resolve();
-        }
-      });
-    }
+    await stopChildProcess(persistentProc);
 
     if (electronUserDataDir && fs.existsSync(electronUserDataDir)) {
       fs.rmSync(electronUserDataDir, { recursive: true, force: true });
@@ -199,7 +141,7 @@ describe('Wave 4 E2E · Part A: Real Electron Production Bundle + Isolated $HOME
   });
 
   it('probes local UDS daemon, connects persistent mode, verifies Hash navigation + reload without white-screen', async () => {
-    // Wait until LocalDaemonCard auto-probe reports the isolated persistent daemon as alive
+    // 等待 LocalDaemonCard 自动探测到隔离常驻守护进程处于活跃状态
     const probeText = await waitFor(
       async () => {
         const txt = await electronApp.page.evalJs<string>('return document.body.innerText || "";');
@@ -212,7 +154,6 @@ describe('Wave 4 E2E · Part A: Real Electron Production Bundle + Isolated $HOME
     expect(probeText).toContain('本机常驻');
     expect(probeText).toContain('临时试用边车（Ephemeral）');
 
-    // Click 「连接本机」
     await electronApp.page.evalJs(`
       const btn = Array.from(document.querySelectorAll('button')).find((b) =>
         (b.textContent || '').includes('连接本机'),
@@ -259,7 +200,7 @@ describe('Wave 4 E2E · Part A: Real Electron Production Bundle + Isolated $HOME
     expect(connInfo.hash).toMatch(/^#\/nodes\//);
     expect(connInfo.hasPetWidget).toBe(true);
 
-    // Navigate to Settings via Hash route and execute location.reload() on file://
+    // 导航至偏好设置页并在 file:// 协议下执行 location.reload() 验证无白屏
     await electronApp.page.evalJs(`
       const settingsBtn = document.querySelector('button[aria-label="偏好与系统设置"]');
       if (!settingsBtn) throw new Error('Missing 偏好与系统设置 button');
@@ -289,7 +230,6 @@ describe('Wave 4 E2E · Part A: Real Electron Production Bundle + Isolated $HOME
   });
 
   it('launches and disconnects real --ephemeral sidecar and connects via pinned Direct TLS through UI', async () => {
-    // Navigate to #/connect
     await electronApp.page.evalJs(`window.location.hash = '#/connect';`);
     await waitFor(
       () =>
@@ -301,7 +241,7 @@ describe('Wave 4 E2E · Part A: Real Electron Production Bundle + Isolated $HOME
       'ConnectionPage for ephemeral & Direct TLS',
     );
 
-    // 1. Click 「拉起并连接」 on Ephemeral sidecar card
+    // 1. 拉起并连接 Ephemeral 临时边车实例
     await electronApp.page.evalJs(`
       const cards = Array.from(document.querySelectorAll('div'));
       const ephBtn = Array.from(document.querySelectorAll('button')).find((b) =>
@@ -336,7 +276,7 @@ describe('Wave 4 E2E · Part A: Real Electron Production Bundle + Isolated $HOME
     expect(ephState.ephemeral).toBe(true);
     expect(ephState.daemonEpoch).not.toBe(persistentDaemonEpoch);
 
-    // Disconnect ephemeral sidecar cleanly
+    // 优雅断开临时边车并回到连接配置页
     await electronApp.page.evalJs(`await window.zephyr.disconnect();`);
     await electronApp.page.evalJs(`window.location.hash = '#/connect';`);
     await waitFor(
@@ -349,7 +289,7 @@ describe('Wave 4 E2E · Part A: Real Electron Production Bundle + Isolated $HOME
       'ConnectionPage after ephemeral disconnect',
     );
 
-    // 2. Connect via Direct TLS (pinned SHA-256 fingerprint + Bearer token) through RemoteNodeCard UI
+    // 2. 通过界面表单填写固定 SHA-256 指纹与 Bearer 令牌以 Direct TLS 模式接入
     await electronApp.page.evalJs(`
       const openBtn = Array.from(document.querySelectorAll('button')).find((b) =>
         (b.textContent || '').includes('新建远端配置'),
@@ -448,78 +388,9 @@ describe('Wave 4 E2E · Part A: Real Electron Production Bundle + Isolated $HOME
   });
 });
 
-// ============================================================================
-// Part B: 1,000-Message Virtual Scroll, GPU Compositor Release, DiffFlipCounter,
-// Dedicated Git Events, First-Decision-Wins Approval Convergence & Diff Panel
-// ============================================================================
-
-function buildThousandMessageSnapshot(sessionId: string, workspaceRoot: string) {
-  // 500 turns * 2 messages = 1,000 history messages (including folded code & tool calls)
-  const messages: Array<Record<string, unknown>> = [];
-  const baseTs = Date.now() - 500 * 5_000;
-  for (let i = 0; i < 500; i++) {
-    const turnId = `hist-turn-${i + 1}`;
-    const ts = String(baseTs + i * 5_000);
-    messages.push({
-      messageId: `u-msg-${i + 1}`,
-      turnId,
-      role: 'MESSAGE_ROLE_USER',
-      createdUnixMs: ts,
-      blocks: [{ block: 'text', text: { text: `历史用户提问 #${i + 1}：核查第 ${i + 1} 批模块变更` } }],
-    });
-
-    const assistantBlocks: Array<Record<string, unknown>> = [];
-    if (i % 5 === 0) {
-      assistantBlocks.push({
-        block: 'toolUse',
-        toolUse: {
-          toolCallId: `hist-tc-${i + 1}`,
-          toolName: 'read_file',
-          inputJson: JSON.stringify({ file_path: `src/renderer/module_${i + 1}.ts` }),
-        },
-      });
-      assistantBlocks.push({
-        block: 'toolResult',
-        toolResult: {
-          toolCallId: `hist-tc-${i + 1}`,
-          toolName: 'read_file',
-          output: `export const mod${i + 1} = true;`,
-          isError: false,
-        },
-      });
-    }
-    assistantBlocks.push({
-      block: 'text',
-      text: {
-        text: `历史助手回复 #${i + 1}：已完成模块 ${i + 1} 核验，所有断言满足 design/0006 约束。`,
-      },
-    });
-
-    messages.push({
-      messageId: `a-msg-${i + 1}`,
-      turnId,
-      role: 'MESSAGE_ROLE_ASSISTANT',
-      createdUnixMs: String(Number(ts) + 1_200),
-      blocks: assistantBlocks,
-    });
-  }
-
-  return {
-    session: {
-      sessionId,
-      title: '1000条虚拟滚动压测会话',
-      workspaceRoot,
-      effectiveCwd: workspaceRoot,
-      harnessKind: 'HARNESS_KIND_BAMBOO',
-      turnStatus: 'TURN_STATUS_COMPLETED',
-      latestSeq: '1000',
-      updatedUnixMs: String(Date.now()),
-    },
-    latestSeq: '1000',
-    messages,
-    pendingApprovals: [],
-  };
-}
+// ==============================
+// Part B：1,000 消息虚拟滚动、GPU 释放、DiffFlipCounter、Git 事件、审批收敛与分栏 Sheet
+// ==============================
 
 describe('Wave 4 E2E · Part B: Real Chromium 1,000-Msg Virtual Scroll, GPU Compositor Release, DiffFlipCounter, Git & Approval Convergence', () => {
   const desktopRoot = path.resolve(__dirname, '../..');
@@ -538,53 +409,11 @@ describe('Wave 4 E2E · Part B: Real Chromium 1,000-Msg Virtual Scroll, GPU Comp
   beforeAll(async () => {
     staticServer = await startStaticRendererServer(distRendererDir);
 
-    const sessions = [
-      {
-        sessionId: bigSessionId,
-        title: '1000条虚拟滚动压测会话',
-        workspaceRoot,
-        effectiveCwd: workspaceRoot,
-        harnessKind: 'HARNESS_KIND_BAMBOO',
-        turnStatus: 'TURN_STATUS_COMPLETED',
-        latestSeq: '1000',
-        updatedUnixMs: String(Date.now()),
-      },
-      {
-        sessionId: liveSessionId,
-        title: '实时流式动效与Git审批验收',
-        workspaceRoot,
-        effectiveCwd: workspaceRoot,
-        harnessKind: 'HARNESS_KIND_BAMBOO',
-        turnStatus: 'TURN_STATUS_COMPLETED',
-        latestSeq: '10',
-        updatedUnixMs: String(Date.now() - 1_000),
-      },
-    ];
-
-    const snapshots: Record<string, Record<string, unknown>> = {
-      [bigSessionId]: buildThousandMessageSnapshot(bigSessionId, workspaceRoot),
-      [liveSessionId]: {
-        session: sessions[1],
-        latestSeq: '10',
-        messages: [
-          {
-            messageId: 'live-init-u',
-            turnId: 'turn-init',
-            role: 'MESSAGE_ROLE_USER',
-            createdUnixMs: String(Date.now() - 5_000),
-            blocks: [{ block: 'text', text: { text: '请重构传输层并提交推送变更' } }],
-          },
-          {
-            messageId: 'live-init-a',
-            turnId: 'turn-init',
-            role: 'MESSAGE_ROLE_ASSISTANT',
-            createdUnixMs: String(Date.now() - 4_000),
-            blocks: [{ block: 'text', text: { text: '好的，我先梳理目录结构再逐步执行。' } }],
-          },
-        ],
-        pendingApprovals: [],
-      },
-    };
+    const { sessions, snapshots } = buildPartBConnectFixtures(
+      bigSessionId,
+      liveSessionId,
+      workspaceRoot,
+    );
 
     connectServer = await startMockConnectServer({
       daemonId: 'perf-node-01',
@@ -616,44 +445,14 @@ describe('Wave 4 E2E · Part B: Real Chromium 1,000-Msg Virtual Scroll, GPU Comp
       'ConnectionPage mount for Part B',
     );
 
-    // Connect to local Connect server through UI
-    await browser.page.evalJs(`
-      const btn = Array.from(document.querySelectorAll('button')).find((b) =>
-        (b.textContent || '').includes('新建远端配置'),
-      );
-      btn?.click();
-    `);
-    await waitFor(
-      () => browser.page.evalJs<boolean>(`return Boolean(document.querySelector('input[type="url"]'));`),
-      5_000,
-      60,
-      'url input',
-    );
-    await browser.page.evalJs(`
-      const setNativeValue = (el, val) => {
-        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
-        setter.call(el, val);
-        el.dispatchEvent(new Event('input', { bubbles: true }));
-      };
-      setNativeValue(document.querySelector('input[type="url"]'), ${JSON.stringify(connectServer.baseUrl)});
-      setNativeValue(document.querySelector('input[type="password"]'), 'perf-token');
-      const submit = Array.from(document.querySelectorAll('button')).find((b) =>
-        (b.textContent || '').includes('保存并连接'),
-      );
-      submit?.click();
-    `);
-
-    await waitFor(
-      () =>
-        browser.page.evalJs<boolean>(
-          `return Boolean(document.querySelector('[data-slot="workbench-shell"]'));`,
-        ),
-      10_000,
-      80,
+    await connectRemoteViaForm(
+      browser.page,
+      connectServer.baseUrl,
+      'perf-token',
       'WorkbenchShell for Part B',
     );
 
-    // Ensure window focus + full motion mode for GPU blur entrance & flip tests
+    // 激活窗口焦点以开启完整动效档位，确保后续 GPU 模糊入场与翻牌动画测试生效
     await browser.page.evalJs(`window.dispatchEvent(new Event('focus'));`);
     await sleep(60);
   });
@@ -668,7 +467,6 @@ describe('Wave 4 E2E · Part B: Real Chromium 1,000-Msg Virtual Scroll, GPU Comp
   });
 
   it('renders 1,000 history messages via @tanstack/react-virtual (DOM turns << 500), scrolls smoothly without sustained >50ms long tasks, and never replays .tl-entering', async () => {
-    // Wait for sidebar project tree to show the 1000-message session and click it
     await waitFor(
       () =>
         browser.page.evalJs<boolean>(
@@ -724,69 +522,18 @@ describe('Wave 4 E2E · Part B: Real Chromium 1,000-Msg Virtual Scroll, GPU Comp
 
     console.log('[E2E-1000-virtual]', JSON.stringify(layoutAndVirtual));
 
-    // Layout sanity: VirtualList must have a real constrained viewport height & scrollable overflow, Composer visible inside viewport
+    // 布局边界：虚拟列表具有受约束可视高度与滚动余量，输入栏始终保持在视口内可见
     expect(layoutAndVirtual.virtualClientHeight).toBeGreaterThan(200);
     expect(layoutAndVirtual.virtualClientHeight).toBeLessThan(layoutAndVirtual.viewportHeight);
     expect(layoutAndVirtual.virtualScrollHeight).toBeGreaterThan(layoutAndVirtual.virtualClientHeight * 5);
     expect(layoutAndVirtual.composerBottom).toBeLessThanOrEqual(layoutAndVirtual.viewportHeight + 2);
-    // Virtualization: 500 turns (1,000 messages) must render only a small window in DOM
+    // 虚拟化窗口：500 个轮次（1,000 条消息）仅允许在 DOM 中渲染小窗口
     expect(layoutAndVirtual.renderedTurnCount).toBeGreaterThan(0);
     expect(layoutAndVirtual.renderedTurnCount).toBeLessThan(60);
-    // Hydrated history must never play progressive blur entrance
+    // 历史水合数据绝不能重放渐进模糊入场动效
     expect(layoutAndVirtual.enteringCountBeforeScroll).toBe(0);
 
-    // Perform multi-stop scroll sweep and measure long tasks (>50ms) + .tl-entering non-replay
-    const scrollMetrics = await browser.page.evalJs<{
-      maxFrameDeltaMs: number;
-      sustainedLongTasksOver50ms: number;
-      enteringDuringScroll: number;
-      maxRenderedTurnsDuringScroll: number;
-      distinctIndicesSeen: number;
-    }>(`
-      const vl = document.querySelector('[data-slot="virtual-list"]');
-      const longTaskDurations = [];
-      let observer = null;
-      if (typeof PerformanceObserver !== 'undefined') {
-        try {
-          observer = new PerformanceObserver((list) => {
-            for (const entry of list.getEntries()) {
-              longTaskDurations.push(entry.duration);
-            }
-          });
-          observer.observe({ entryTypes: ['longtask'] });
-        } catch {}
-      }
-
-      const maxScroll = Math.max(0, vl.scrollHeight - vl.clientHeight);
-      const stops = [0, 0.15, 0.35, 0.55, 0.75, 0.9, 1.0, 0.4, 0.05];
-      let maxDelta = 0;
-      let enteringSeen = 0;
-      let maxTurns = 0;
-      const indicesSeen = new Set();
-
-      for (const ratio of stops) {
-        const t0 = performance.now();
-        vl.scrollTop = Math.round(maxScroll * ratio);
-        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-        const dt = performance.now() - t0;
-        if (dt > maxDelta) maxDelta = dt;
-        enteringSeen += document.querySelectorAll('.tl-entering').length;
-        const turns = document.querySelectorAll('[data-slot="message-turn"]').length;
-        if (turns > maxTurns) maxTurns = turns;
-        document.querySelectorAll('[data-index]').forEach((el) => {
-          indicesSeen.add(el.getAttribute('data-index'));
-        });
-      }
-
-      observer?.disconnect();
-      return {
-        maxFrameDeltaMs: Math.round(maxDelta * 10) / 10,
-        sustainedLongTasksOver50ms: longTaskDurations.filter((d) => d > 50).length,
-        enteringDuringScroll: enteringSeen,
-        maxRenderedTurnsDuringScroll: maxTurns,
-        distinctIndicesSeen: indicesSeen.size,
-      };
-    `);
+    const scrollMetrics = await measureVirtualScrollSweep(browser.page);
 
     console.log('[E2E-1000-scroll]', JSON.stringify(scrollMetrics));
 
@@ -797,7 +544,6 @@ describe('Wave 4 E2E · Part B: Real Chromium 1,000-Msg Virtual Scroll, GPU Comp
   });
 
   it('verifies ActivityTimeline blur entrance + GPU layer release (filter===none, willChange===auto), DiffFlipCounter +N up / -M down, Git events, Approval First-Decision-Wins convergence, and rounded Diff Inspector', async () => {
-    // Switch to the live streaming session
     await browser.page.evalJs(`
       const btn = Array.from(document.querySelectorAll('button')).find((b) =>
         (b.textContent || '').includes('实时流式动效与Git审批验收'),
@@ -816,106 +562,22 @@ describe('Wave 4 E2E · Part B: Real Chromium 1,000-Msg Virtual Scroll, GPU Comp
       'live session loaded',
     );
 
-    // Wait until WebConnectAdapter establishes WatchSession stream with server
+    // 确认前端已建立 WatchSession NDJSON 长流后再推送实时帧
     await waitFor(() => connectServer.hasWatcher(liveSessionId), 8_000, 40, 'WatchSession stream attached');
 
-    // Ensure full motion mode & focused window
     await browser.page.evalJs(`window.dispatchEvent(new Event('focus'));`);
     await sleep(120);
 
-    // Install a MutationObserver inside Chromium to capture live transient classes (.tl-entering, .anim-up-in, .anim-down-in)
-    await browser.page.evalJs(`
-      window.__e2eMotionLog = {
-        sawTlEntering: false,
-        sawFlipUpIn: false,
-        sawFlipUpOut: false,
-        sawFlipDownIn: false,
-        sawFlipDownOut: false,
-      };
-      const scanClasses = (node) => {
-        if (!(node instanceof Element)) return;
-        const all = [node, ...node.querySelectorAll('*')];
-        for (const el of all) {
-          const cl = el.classList;
-          if (cl.contains('tl-entering')) window.__e2eMotionLog.sawTlEntering = true;
-          if (cl.contains('anim-up-in')) window.__e2eMotionLog.sawFlipUpIn = true;
-          if (cl.contains('anim-up-out')) window.__e2eMotionLog.sawFlipUpOut = true;
-          if (cl.contains('anim-down-in')) window.__e2eMotionLog.sawFlipDownIn = true;
-          if (cl.contains('anim-down-out')) window.__e2eMotionLog.sawFlipDownOut = true;
-        }
-      };
-      window.__e2eObserver = new MutationObserver((mutations) => {
-        for (const m of mutations) {
-          if (m.type === 'attributes' && m.target instanceof Element) {
-            scanClasses(m.target);
-          }
-          for (const added of m.addedNodes) {
-            scanClasses(added);
-          }
-        }
-      });
-      window.__e2eObserver.observe(document.body, {
-        subtree: true,
-        childList: true,
-        attributes: true,
-        attributeFilter: ['class'],
-      });
-    `);
+    await installE2eMotionObserver(browser.page);
 
     const now = Date.now();
     const turnId = 'live-turn-2';
 
-    // 1. Push real-time streaming frames: thinking + edit_file (+12 / -3) -> triggers progressive blur entrance
-    connectServer.pushSessionFrame(liveSessionId, {
-      sessionId: liveSessionId,
-      seq: '11',
-      timestampUnixMs: String(now),
-      turnId,
-      event: 'userTurnCommitted',
-      userTurnCommitted: {
-        messageId: 'u-live-2',
-        prompt: '开始执行核心改动并提交推送',
-        clientId: 'web-e2e',
-        mentions: [],
-      },
-    });
-    connectServer.pushSessionFrame(liveSessionId, {
-      sessionId: liveSessionId,
-      seq: '12',
-      timestampUnixMs: String(now + 10),
-      turnId,
-      event: 'thinkingDelta',
-      thinkingDelta: { delta: '分析传输层与 Timeline 状态机边界，准备编辑核心文件。' },
-    });
-    connectServer.pushSessionFrame(liveSessionId, {
-      sessionId: liveSessionId,
-      seq: '13',
-      timestampUnixMs: String(now + 20),
-      turnId,
-      event: 'toolCallStarted',
-      toolCallStarted: {
-        toolCallId: 'tc-edit-1',
-        toolName: 'edit_file',
-        inputJson: JSON.stringify({
-          file_path: 'src/renderer/features/chat-timeline/ChatTimeline.tsx',
-        }),
-      },
-    });
-    connectServer.pushSessionFrame(liveSessionId, {
-      sessionId: liveSessionId,
-      seq: '14',
-      timestampUnixMs: String(now + 30),
-      turnId,
-      event: 'toolCallDelta',
-      toolCallDelta: {
-        toolCallId: 'tc-edit-1',
-        toolName: 'edit_file',
-        outputDelta: '12 insertions(+), 3 deletions(-)\n',
-        isStderr: false,
-      },
-    });
+    // 阶段 1：推送思考与 edit_file 初始增量（+12 / -3），触发渐进模糊入场
+    for (const frame of buildLiveMotionEditFrames(liveSessionId, turnId, now)) {
+      connectServer.pushSessionFrame(liveSessionId, frame);
+    }
 
-    // Wait for DiffFlipCounter to appear with +12 / -3
     await waitFor(
       () =>
         browser.page.evalJs<boolean>(
@@ -926,7 +588,7 @@ describe('Wave 4 E2E · Part B: Real Chromium 1,000-Msg Virtual Scroll, GPU Comp
       'initial DiffFlipCounter +12 -3',
     );
 
-    // Wait for progressive blur entrance animationend (~450ms) and verify GPU layer release
+    // 等待 ~450ms 入场动画结束并校验合成层属性归位（filter=none, willChange=auto）
     await sleep(550);
     const afterEnterGpu = await browser.page.evalJs<{
       stepCount: number;
@@ -962,7 +624,7 @@ describe('Wave 4 E2E · Part B: Real Chromium 1,000-Msg Virtual Scroll, GPU Comp
     expect(afterEnterGpu.idleDiffFilters.every((f) => f === 'none')).toBe(true);
     expect(afterEnterGpu.idleDiffWillChange.every((w) => w === 'auto')).toBe(true);
 
-    // 2. Push toolCallCompleted with updated diff stats (+18 / -5) -> triggers green +N up & red -M down flip
+    // 阶段 2：推送 toolCallCompleted 更新变更统计至 +18 / -5，触发绿色向上与红色向下翻牌
     connectServer.pushSessionFrame(liveSessionId, {
       sessionId: liveSessionId,
       seq: '15',
@@ -988,7 +650,7 @@ describe('Wave 4 E2E · Part B: Real Chromium 1,000-Msg Virtual Scroll, GPU Comp
       'updated DiffFlipCounter +18 -5',
     );
 
-    // Wait past 240ms flip duration for crisp idle settlement
+    // 等待超过 240ms 翻牌动效周期，确认瞬态类全部清理并释放 GPU 图层
     await sleep(420);
     const flipAfterSettle = await browser.page.evalJs<{
       motionLog: Record<string, boolean>;
@@ -1016,96 +678,10 @@ describe('Wave 4 E2E · Part B: Real Chromium 1,000-Msg Virtual Scroll, GPU Comp
     expect(flipAfterSettle.settledFilters.every((f) => f === 'none')).toBe(true);
     expect(flipAfterSettle.settledWillChange.every((w) => w === 'auto')).toBe(true);
 
-    // 3. Push dedicated Git events: Commit, Push (2 commits), Switch Repo
-    connectServer.pushSessionFrame(liveSessionId, {
-      sessionId: liveSessionId,
-      seq: '16',
-      timestampUnixMs: String(now + 1100),
-      turnId,
-      event: 'toolCallStarted',
-      toolCallStarted: {
-        toolCallId: 'tc-git-commit',
-        toolName: 'bash',
-        inputJson: JSON.stringify({ command: 'git commit -m "feat(desktop): split grpc transport"' }),
-      },
-    });
-    connectServer.pushSessionFrame(liveSessionId, {
-      sessionId: liveSessionId,
-      seq: '17',
-      timestampUnixMs: String(now + 1120),
-      turnId,
-      event: 'toolCallCompleted',
-      toolCallCompleted: {
-        toolCallId: 'tc-git-commit',
-        toolName: 'bash',
-        output: '[main 9f4c2a1] feat(desktop): split grpc transport\n 3 files changed, 120 insertions(+), 18 deletions(-)',
-        isError: false,
-        durationMs: '95',
-      },
-    });
-
-    connectServer.pushSessionFrame(liveSessionId, {
-      sessionId: liveSessionId,
-      seq: '18',
-      timestampUnixMs: String(now + 1150),
-      turnId,
-      event: 'toolCallStarted',
-      toolCallStarted: {
-        toolCallId: 'tc-git-push',
-        toolName: 'bash',
-        inputJson: JSON.stringify({ command: 'git push origin main' }),
-      },
-    });
-    connectServer.pushSessionFrame(liveSessionId, {
-      sessionId: liveSessionId,
-      seq: '19',
-      timestampUnixMs: String(now + 1170),
-      turnId,
-      event: 'toolCallCompleted',
-      toolCallCompleted: {
-        toolCallId: 'tc-git-push',
-        toolName: 'bash',
-        output: [
-          'To github.com:zephyr/ZephyrDesktop.git',
-          '   7d11a0e..9f4c2a1  main -> main',
-          '8c20b1f refactor(main): isolate transport pool (4 files)',
-          '9f4c2a1 feat(desktop): split grpc transport (3 files)',
-        ].join('\n'),
-        isError: false,
-        durationMs: '320',
-      },
-    });
-
-    connectServer.pushSessionFrame(liveSessionId, {
-      sessionId: liveSessionId,
-      seq: '20',
-      timestampUnixMs: String(now + 1200),
-      turnId,
-      event: 'toolCallStarted',
-      toolCallStarted: {
-        toolCallId: 'tc-git-switch',
-        toolName: 'git_switch_repo',
-        inputJson: JSON.stringify({
-          fromRepo: 'ZephyrDesktop',
-          toRepo: 'ZephyrDocument',
-          toBranch: 'main',
-        }),
-      },
-    });
-    connectServer.pushSessionFrame(liveSessionId, {
-      sessionId: liveSessionId,
-      seq: '21',
-      timestampUnixMs: String(now + 1220),
-      turnId,
-      event: 'toolCallCompleted',
-      toolCallCompleted: {
-        toolCallId: 'tc-git-switch',
-        toolName: 'git_switch_repo',
-        output: "Switched to branch 'main'",
-        isError: false,
-        durationMs: '45',
-      },
-    });
+    // 阶段 3：推送专用 Git 时间线事件（Commit / Push / Switch Repo）并确认动画后释放 GPU 层
+    for (const frame of buildLiveGitTimelineFrames(liveSessionId, turnId, now)) {
+      connectServer.pushSessionFrame(liveSessionId, frame);
+    }
 
     await waitFor(
       () =>
@@ -1137,7 +713,6 @@ describe('Wave 4 E2E · Part B: Real Chromium 1,000-Msg Virtual Scroll, GPU Comp
     expect(gitCheck.switchText).toContain('ZephyrDesktop');
     expect(gitCheck.switchText).toContain('ZephyrDocument');
 
-    // Wait for Git items entrance animationend and confirm GPU layer cleanup
     await sleep(500);
     const gitGpuClean = await browser.page.evalJs<boolean>(`
       const items = Array.from(document.querySelectorAll('[data-slot="git-timeline-item"]'));
@@ -1148,7 +723,7 @@ describe('Wave 4 E2E · Part B: Real Chromium 1,000-Msg Virtual Scroll, GPU Comp
     `);
     expect(gitGpuClean).toBe(true);
 
-    // 4. Approval First-Decision-Wins in-place convergence
+    // 阶段 4：First-Decision-Wins 审批原位收敛验收
     connectServer.pushSessionFrame(liveSessionId, {
       sessionId: liveSessionId,
       seq: '22',
@@ -1180,7 +755,7 @@ describe('Wave 4 E2E · Part B: Real Chromium 1,000-Msg Virtual Scroll, GPU Comp
       'pending ApprovalDock panel',
     );
 
-    // Remote ZephyrCLI wins First-Decision-Wins arbitration
+    // 模拟远端 ZephyrCLI 率先完成授权决策
     connectServer.pushSessionFrame(liveSessionId, {
       sessionId: liveSessionId,
       seq: '23',
@@ -1197,7 +772,7 @@ describe('Wave 4 E2E · Part B: Real Chromium 1,000-Msg Virtual Scroll, GPU Comp
       },
     });
 
-    // Must converge in-place into single-line resolved node within ~250ms
+    // 审批面板应在原位收拢为单行已裁决节点
     const resolvedText = await waitFor(
       async () => {
         const res = await browser.page.evalJs<{ hasPanel: boolean; nodeText: string }>(`
@@ -1216,8 +791,7 @@ describe('Wave 4 E2E · Part B: Real Chromium 1,000-Msg Virtual Scroll, GPU Comp
     );
     expect(resolvedText).toContain('已由 ZephyrCLI 批准');
 
-    // 5. v2 Floating Workbench: pure-icon TitleBar, Right Side Sheet expand via DiffFlipCounter,
-    //    whole-body blur convergence (filter === 'none'), outside-click collapse, and 1-to-2 split full-height Sheet
+    // 阶段 5：v2 悬浮工作台纯图标顶栏、Sheet 展开与模糊收敛、点击外部收起与 1-to-2 垂直分栏
     const titleBarAudit = await browser.page.evalJs<{
       hasFilesBtn: boolean;
       hasRightToggleBtn: boolean;
@@ -1241,11 +815,11 @@ describe('Wave 4 E2E · Part B: Real Chromium 1,000-Msg Virtual Scroll, GPU Comp
     expect(titleBarAudit.dataTheme).toBe('dark');
     expect(titleBarAudit.hasFilesBtn).toBe(true);
     expect(titleBarAudit.hasRightToggleBtn).toBe(true);
-    // TitleBar right-side buttons must be pure Lucide icons with zero visible text labels
+    // 顶栏右侧操作按钮必须为纯图标呈现，不允许包含可见文字标签
     expect(titleBarAudit.filesBtnText).toBe('');
     expect(titleBarAudit.rightToggleBtnText).toBe('');
 
-    // Clicking DiffFlipCounter opens Right Side in Git tab and expands the Sheet for ChatTimeline.tsx
+    // 点击 DiffFlipCounter 唤起右侧 Git 标签并展开对应文件 Sheet
     await browser.page.evalJs(`
       const counter = document.querySelector('[data-slot="diff-flip-counter"]');
       if (!counter) throw new Error('Missing DiffFlipCounter');
@@ -1287,7 +861,7 @@ describe('Wave 4 E2E · Part B: Real Chromium 1,000-Msg Virtual Scroll, GPU Comp
     expect(Number.parseFloat(sheetOpenInfo.borderRadius)).toBeGreaterThanOrEqual(16);
     expect(sheetOpenInfo.width).toBeGreaterThanOrEqual(340);
 
-    // Wait for whole-body <= 3.5px Gaussian blur animation to settle to filter === 'none'
+    // 等待 <= 3.5px 整卡瞬时高斯模糊结束，确认 filter 回归 'none'
     const settledRightBlur = await waitFor(
       async () => {
         const state = await browser.page.evalJs<{
@@ -1313,7 +887,7 @@ describe('Wave 4 E2E · Part B: Real Chromium 1,000-Msg Virtual Scroll, GPU Comp
     expect(settledRightBlur.filter).toBe('none');
     expect(settledRightBlur.cardWidth).toBeGreaterThan(340);
 
-    // Outside click (mousedown on Left Side canvas) automatically collapses Sheet back to base width (>= 340px)
+    // 在左侧画布触发 mousedown 应自动折叠右侧 Sheet 至紧凑基宽（>= 340px）
     await browser.page.evalJs(`
       const main = document.querySelector('[data-slot="left-side"]');
       if (!main) throw new Error('Missing left-side');
@@ -1338,7 +912,7 @@ describe('Wave 4 E2E · Part B: Real Chromium 1,000-Msg Virtual Scroll, GPU Comp
     expect(collapsedSheet.sheetOpen).toBe(false);
     expect(collapsedSheet.styleWidth).toBeGreaterThanOrEqual(340);
 
-    // Toggle 1-to-2 vertical split (Rows2) and verify 2 independent cards render
+    // 切换上下一分二，校验双卡片渲染、下窗格展开全高及顶栏收起
     await browser.page.evalJs(`
       const splitBtn = document.querySelector('[data-pane-card="0"] button[title*="一分二"], [data-pane-card="0"] button[aria-label*="一分二"]');
       if (!splitBtn) throw new Error('Missing Rows2 split toggle button');
@@ -1368,14 +942,14 @@ describe('Wave 4 E2E · Part B: Real Chromium 1,000-Msg Virtual Scroll, GPU Comp
     expect(splitReady.hasPane0).toBe(true);
     expect(splitReady.hasPane1).toBe(true);
 
-    // Clicking a file in pane 1 expands pane 1 to full height (top: 0px, height: 100%, zIndex: 25)
+    // 点击下窗格内条目使其铺满全高后再通过纯图标顶栏收起右侧面板
     await browser.page.evalJs(`
       const pane1 = document.querySelector('[data-pane-card="1"]');
       const itemBtn = pane1?.querySelector('[data-pane-body="1"] button[data-file-path], [data-pane-body="1"] button');
       if (itemBtn) itemBtn.click();
     `);
     await sleep(80);
-    // Collapse Right Side cleanly via pure-icon TitleBar PanelRightClose toggle
+
     await browser.page.evalJs(`
       const closeBtn = document.querySelector('[data-slot="title-bar"] button[aria-label="收起右侧面板"]');
       if (!closeBtn) throw new Error('Missing pure-icon PanelRightClose button');

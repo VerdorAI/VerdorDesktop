@@ -1,0 +1,310 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type {
+  GetSessionSnapshotResponse__Output,
+  PendingApproval__Output,
+} from '@shared/types/index';
+import {
+  applySessionFrame,
+  createEmptySessionViewState,
+  hydrateSessionSnapshot,
+  type SessionViewState,
+  type ToolCallTimelineItem,
+} from '@/entities/timeline/index';
+import {
+  resetSessionBatcherForTests,
+  useSessionStore,
+} from '@/stores/session.store';
+import { makeFrame, makeSessionSummary } from './helpers/timeline-fixtures';
+
+afterEach(() => {
+  vi.useRealTimers();
+  resetSessionBatcherForTests();
+  useSessionStore.getState().reset();
+});
+
+describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
+  it('hydrates historical committedTurns separately from a running activeTurn', () => {
+    const snapshot: GetSessionSnapshotResponse__Output = {
+      session: makeSessionSummary({
+        latestSeq: '5',
+        activeTurnId: 'turn-2',
+        turnStatus: 'TURN_STATUS_RUNNING',
+      }),
+      latestSeq: '5',
+      pendingApprovals: [],
+      recentEvents: [],
+      messages: [
+        {
+          messageId: 'm1',
+          sessionId: 'sess-1',
+          seq: '1',
+          turnId: 'turn-1',
+          role: 'MESSAGE_ROLE_USER',
+          createdUnixMs: '1700000001000',
+          blocks: [{ block: 'text', text: { text: '检查项目结构' } }],
+        },
+        {
+          messageId: 'm2',
+          sessionId: 'sess-1',
+          seq: '2',
+          turnId: 'turn-1',
+          role: 'MESSAGE_ROLE_ASSISTANT',
+          createdUnixMs: '1700000002000',
+          blocks: [
+            {
+              block: 'toolUse',
+              toolUse: {
+                toolCallId: 'tc-1',
+                toolName: 'read_file',
+                inputJson: JSON.stringify({ file_path: 'src/renderer/timeline.ts' }),
+              },
+            },
+            {
+              block: 'toolResult',
+              toolResult: {
+                toolCallId: 'tc-1',
+                toolName: 'read_file',
+                output: 'file content',
+                isError: false,
+              },
+            },
+            { block: 'text', text: { text: '已经读取完成。' } },
+          ],
+        },
+        {
+          messageId: 'm3',
+          sessionId: 'sess-1',
+          seq: '3',
+          turnId: 'turn-2',
+          role: 'MESSAGE_ROLE_USER',
+          createdUnixMs: '1700000003000',
+          blocks: [{ block: 'text', text: { text: '继续重构' } }],
+        },
+      ],
+    };
+
+    const view = hydrateSessionSnapshot(snapshot);
+    expect(view.committedTurns).toHaveLength(1);
+    expect(view.committedTurns[0].turnId).toBe('turn-1');
+    expect(view.committedTurns[0].status).toBe('completed');
+    expect(view.activeTurn).not.toBeNull();
+    expect(view.activeTurn?.turnId).toBe('turn-2');
+    expect(view.activeTurn?.status).toBe('running');
+
+    const toolItem = view.committedTurns[0].items.find(
+      (i): i is ToolCallTimelineItem => i.kind === 'tool_call',
+    );
+    expect(toolItem?.activity.verb).toBe('read');
+    expect(toolItem?.activity.verbLabel).toEqual({ active: '读取中', done: '已读取' });
+    expect(toolItem?.activity.target).toBe('src/renderer/timeline.ts');
+  });
+
+  it('sorts out-of-order recentEvents by BigInt seq during empty-message hydration and drops stale live seqs', () => {
+    const snapshot: GetSessionSnapshotResponse__Output = {
+      session: makeSessionSummary({ latestSeq: '0', turnStatus: 'TURN_STATUS_RUNNING' }),
+      latestSeq: '0',
+      messages: [],
+      pendingApprovals: [],
+      recentEvents: [
+        makeFrame({
+          seq: '10',
+          turnId: 'turn-1',
+          event: 'textDelta',
+          textDelta: { itemId: 'a', delta: 'World' },
+        }),
+        makeFrame({
+          seq: '2',
+          turnId: 'turn-1',
+          event: 'textDelta',
+          textDelta: { itemId: 'a', delta: 'Hello ' },
+        }),
+      ],
+    };
+
+    const hydrated = hydrateSessionSnapshot(snapshot);
+    expect(hydrated.latestSeq).toBe('10');
+    expect(hydrated.activeTurn?.items[0]).toMatchObject({
+      kind: 'assistant',
+      text: 'Hello World',
+    });
+
+    // 重复或过期序号（seq <= 10）必须被静默丢弃并保持引用不变
+    const afterStale = applySessionFrame(
+      hydrated,
+      makeFrame({
+        seq: '9',
+        turnId: 'turn-1',
+        event: 'textDelta',
+        textDelta: { itemId: 'a', delta: 'STALE' },
+      }),
+    );
+    expect(afterStale).toBe(hydrated);
+  });
+
+  it('preserves strict === reference identity for committedTurns while activeTurn streams deltas', () => {
+    let state = hydrateSessionSnapshot({
+      session: makeSessionSummary({ latestSeq: '5', activeTurnId: '', turnStatus: 'TURN_STATUS_COMPLETED' }),
+      latestSeq: '5',
+      pendingApprovals: [],
+      recentEvents: [],
+      messages: [
+        {
+          messageId: 'm1',
+          sessionId: 'sess-1',
+          seq: '1',
+          turnId: 'turn-1',
+          role: 'MESSAGE_ROLE_USER',
+          createdUnixMs: '1700000001000',
+          blocks: [{ block: 'text', text: { text: '第一轮问题' } }],
+        },
+        {
+          messageId: 'm2',
+          sessionId: 'sess-1',
+          seq: '2',
+          turnId: 'turn-1',
+          role: 'MESSAGE_ROLE_ASSISTANT',
+          createdUnixMs: '1700000002000',
+          blocks: [{ block: 'text', text: { text: '第一轮回答' } }],
+        },
+      ],
+    });
+
+    const frozenTurnsRef = state.committedTurns;
+    const frozenTurn0Ref = state.committedTurns[0];
+
+    state = applySessionFrame(
+      state,
+      makeFrame({
+        seq: '6',
+        turnId: 'turn-2',
+        event: 'userTurnCommitted',
+        userTurnCommitted: {
+          messageId: 'u2',
+          prompt: '开始第二轮',
+          clientId: 'c1',
+          clientCmdId: 'cmd-1',
+          mentions: [],
+        },
+      }),
+    );
+    expect(state.committedTurns).toBe(frozenTurnsRef);
+    expect(state.committedTurns[0]).toBe(frozenTurn0Ref);
+
+    for (let i = 0; i < 20; i++) {
+      state = applySessionFrame(
+        state,
+        makeFrame({
+          seq: String(7 + i),
+          turnId: 'turn-2',
+          event: 'textDelta',
+          textDelta: { itemId: 'stream-1', delta: `chunk-${i} ` },
+        }),
+      );
+      expect(state.committedTurns).toBe(frozenTurnsRef);
+      expect(state.committedTurns[0]).toBe(frozenTurn0Ref);
+    }
+
+    // 结算 turn-2 仅追加新提交轮次，不得克隆或改写既有 turn-1 引用
+    state = applySessionFrame(
+      state,
+      makeFrame({
+        seq: '30',
+        turnId: 'turn-2',
+        event: 'turnSettled',
+        turnSettled: {
+          status: 'TURN_STATUS_COMPLETED',
+          errorMessage: '',
+          undoCount: 2,
+          turnUsage: null,
+        },
+      }),
+    );
+    expect(state.activeTurn).toBeNull();
+    expect(state.committedTurns).toHaveLength(2);
+    expect(state.committedTurns[0]).toBe(frozenTurn0Ref);
+  });
+
+  it('converges ApprovalRequested -> ApprovalResolved with cross-device First-Decision-Wins idempotency', () => {
+    let state: SessionViewState = {
+      ...createEmptySessionViewState(),
+      session: makeSessionSummary({ latestSeq: '1' }),
+      latestSeq: '1',
+    };
+
+    const approval: PendingApproval__Output = {
+      approvalId: 'apr-100',
+      sessionId: 'sess-1',
+      turnId: 'turn-2',
+      toolCallId: 'tc-exec',
+      toolName: 'bash',
+      inputJson: JSON.stringify({ command: 'rm -rf dist' }),
+      reason: '执行删除命令需审批',
+      supportsRewrite: true,
+      createdUnixMs: '1700000020000',
+    };
+
+    state = applySessionFrame(
+      state,
+      makeFrame({
+        seq: '2',
+        event: 'approvalRequested',
+        approvalRequested: { approval },
+      }),
+    );
+    expect(state.pendingApprovals).toHaveLength(1);
+    expect(state.pendingApprovals[0].approvalId).toBe('apr-100');
+
+    // 模拟远端 ZephyrCLI 客户端率先完成审批裁决
+    state = applySessionFrame(
+      state,
+      makeFrame({
+        seq: '3',
+        event: 'approvalResolved',
+        approvalResolved: {
+          approvalId: 'apr-100',
+          toolCallId: 'tc-exec',
+          decision: 'APPROVAL_DECISION_KIND_ALLOW',
+          resolvedByClientId: 'ZephyrCLI-01',
+          updatedInputJson: '',
+          reason: 'CLI 率先允许',
+        },
+      }),
+    );
+
+    expect(state.pendingApprovals).toHaveLength(0);
+    const banners = state.items.filter((i) => i.kind === 'approval_resolved');
+    expect(banners).toHaveLength(1);
+    expect(banners[0]).toMatchObject({
+      approvalId: 'apr-100',
+      resolvedByClientId: 'ZephyrCLI-01',
+    });
+
+    // 迟到的重复决议帧或重放请求帧必须严格幂等，遵循 First-Decision-Wins
+    state = applySessionFrame(
+      state,
+      makeFrame({
+        seq: '4',
+        event: 'approvalResolved',
+        approvalResolved: {
+          approvalId: 'apr-100',
+          toolCallId: 'tc-exec',
+          decision: 'APPROVAL_DECISION_KIND_DENY',
+          resolvedByClientId: 'ZephyrDesktop-02',
+          updatedInputJson: '',
+          reason: 'late duplicate',
+        },
+      }),
+    );
+    expect(state.items.filter((i) => i.kind === 'approval_resolved')).toHaveLength(1);
+
+    state = applySessionFrame(
+      state,
+      makeFrame({
+        seq: '5',
+        event: 'approvalRequested',
+        approvalRequested: { approval },
+      }),
+    );
+    expect(state.pendingApprovals).toHaveLength(0);
+  });
+});

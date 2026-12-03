@@ -68,14 +68,14 @@ describe('main/daemon/paths & storage/desktop-store', () => {
     expect(() => assertSocketPathWithinLimit(exact99)).not.toThrow();
     expect(() => assertSocketPathWithinLimit(exact100)).toThrow(/100-byte limit/i);
 
-    // Reserve suffix for daemon atomic takeover `<socket>.tmp.<pid>`
+    // 需为守护进程原子替换套接字 `<socket>.tmp.<pid>` 预留后缀字节预算
     const base90 = `/${'b'.repeat(89)}`;
     expect(isSocketPathWithinLimit(base90)).toBe(true);
     expect(isSocketPathWithinLimit(base90, '.tmp.9999999')).toBe(false);
     expect(() => assertSocketPathWithinLimit(base90, '.tmp.9999999')).toThrow(/100-byte limit/i);
 
-    // Multi-byte UTF-8 characters (3 bytes per CJK char) must be measured in UTF-8 bytes, not length
-    const cjkPath = `/${'幽'.repeat(34)}`; // 35 chars, 1 + 102 = 103 UTF-8 bytes
+    // 多字节 UTF-8 字符（如中文占 3 字节）必须按 UTF-8 字节长度而非字符串 length 计算
+    const cjkPath = `/${'幽'.repeat(34)}`; // 35 个字符，共 1 + 102 = 103 字节 UTF-8
     expect(cjkPath.length).toBeLessThan(100);
     expect(Buffer.byteLength(cjkPath, 'utf8')).toBe(103);
     expect(isSocketPathWithinLimit(cjkPath)).toBe(false);
@@ -109,7 +109,7 @@ describe('main/daemon/paths & storage/desktop-store', () => {
       inspectorOpen: true,
       sidebarOpen: false,
       petPlacement: 'docked',
-      // Attempt injecting forbidden secret keys via unsafe cast
+      // 模拟通过非安全类型转换强行注入密钥字段，验证落盘剥离边界
       ...({ apiKey: 'sk-forbidden', oauthToken: 'oauth-forbidden' } as Record<string, unknown>),
     });
 

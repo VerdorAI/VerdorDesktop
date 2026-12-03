@@ -79,9 +79,9 @@ describe('Sidebar conversation pinning, filtering, indicator priority, and sourc
       pinnedSessionIds: ['b-pinned', 'd-old'],
     });
 
-    // Project group order stays governed by project recency (no folder pinning)
+    // 项目分组顺序始终由项目最近更新时间决定（禁止文件夹置顶）
     expect(ordered.map((g) => g.projectName)).toEqual(['ZephyrDesktop', 'ZephyrDaemon']);
-    // Within each project group, pinned conversation rises to the top without crossing projects
+    // 同一项目分组内，置顶对话排在最前且绝不跨项目越界
     expect(ordered[0].sessions.map((s) => s.sessionId)).toEqual(['d-old', 'd-new']);
     expect(ordered[1].sessions.map((s) => s.sessionId)).toEqual(['b-pinned', 'b-other']);
   });
@@ -113,7 +113,7 @@ describe('Sidebar conversation pinning, filtering, indicator priority, and sourc
       'sess-b': '幽篁自定义别名 · PTY 压测',
     };
 
-    // 1. Matches project name -> keeps all sessions in that project
+    // 1. 命中项目名时保留该项目下全部分组会话
     const byProject = filterProjectGroups(groups, {
       query: 'zephyrdaemon',
       localSessionAliases,
@@ -122,7 +122,7 @@ describe('Sidebar conversation pinning, filtering, indicator priority, and sourc
     expect(byProject[0].projectName).toBe('ZephyrDaemon');
     expect(byProject[0].sessions.map((s) => s.sessionId)).toEqual(['sess-c']);
 
-    // 2. Matches raw title
+    // 2. 命中原始对话标题
     const byRawTitle = filterProjectGroups(groups, {
       query: '悬浮壳层',
       localSessionAliases,
@@ -130,7 +130,7 @@ describe('Sidebar conversation pinning, filtering, indicator priority, and sourc
     expect(byRawTitle).toHaveLength(1);
     expect(byRawTitle[0].sessions.map((s) => s.sessionId)).toEqual(['sess-a']);
 
-    // 3. Matches localSessionAliases
+    // 3. 命中本地自定义别名 localSessionAliases
     const byAlias = filterProjectGroups(groups, {
       query: 'PTY 压测',
       localSessionAliases,
@@ -139,7 +139,7 @@ describe('Sidebar conversation pinning, filtering, indicator priority, and sourc
     expect(byAlias[0].projectName).toBe('ZephyrDesktop');
     expect(byAlias[0].sessions.map((s) => s.sessionId)).toEqual(['sess-b']);
 
-    // 4. Display title resolves alias > raw title > fallback '新对话'
+    // 4. 展示标题优先级：本地别名 > 原始标题 > 兜底文案 '新对话'
     expect(resolveSessionDisplayTitle(sessions[1], localSessionAliases)).toBe(
       '幽篁自定义别名 · PTY 压测',
     );
@@ -213,18 +213,18 @@ describe('Sidebar conversation pinning, filtering, indicator priority, and sourc
     );
     const source = readFileSync(projectTreePath, 'utf8');
 
-    // Hard red line: zero star characters & zero folder pinning toggles
+    // 回归红线：禁止出现星标符号及文件夹级别置顶开关
     expect(source).not.toContain('★');
     expect(source).not.toMatch(/pinnedProject|togglePinProject|pinFolder|data-pin-proj/i);
 
-    // Must use hidden-scrollbar class for internal scrolling
+    // 内部列表滚动区必须使用隐藏滚动条样式类
     expect(source).toContain('no-scrollbar');
 
-    // Must render trailing Pin icon indicator with data-slot="session-pin-indicator"
+    // 必须渲染带 data-slot="session-pin-indicator" 的尾部置顶图标
     expect(source).toContain('data-slot="session-pin-indicator"');
     expect(source).toMatch(/<Pin\b[^>]*size-3[^>]*strokeWidth=\{1\.75\}/);
 
-    // Trailing pin indicator must appear AFTER renderIndicatorDot(indicator) in the conversation row
+    // 尾部置顶图标必须在会话行中位于状态指示圆点 renderIndicatorDot(indicator) 之后
     const dotIndex = source.indexOf('{renderIndicatorDot(indicator)}');
     const pinSlotIndex = source.indexOf('data-slot="session-pin-indicator"');
     expect(dotIndex).toBeGreaterThan(-1);

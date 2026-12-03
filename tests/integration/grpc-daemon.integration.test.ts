@@ -1,6 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
-import net from 'node:net';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -18,60 +17,13 @@ import type {
   SerializedBackgroundFrame,
   SessionServerFrame__Output,
 } from '../../src/shared/types';
-
-function getFreeTcpPort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const srv = net.createServer();
-    srv.unref();
-    srv.on('error', reject);
-    srv.listen(0, '127.0.0.1', () => {
-      const addr = srv.address();
-      if (!addr || typeof addr === 'string') {
-        srv.close();
-        reject(new Error('Failed to allocate free TCP port'));
-        return;
-      }
-      const { port } = addr;
-      srv.close(() => resolve(port));
-    });
-  });
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function isProcessAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    return (err as NodeJS.ErrnoException).code === 'EPERM';
-  }
-}
-
-async function waitFor<T>(
-  fn: () => Promise<T | null | undefined> | T | null | undefined,
-  timeoutMs: number,
-  intervalMs = 80,
-): Promise<T> {
-  const deadline = Date.now() + timeoutMs;
-  let lastErr: unknown = null;
-  while (Date.now() < deadline) {
-    try {
-      const result = await fn();
-      if (result !== null && result !== undefined) {
-        return result;
-      }
-    } catch (err) {
-      lastErr = err;
-    }
-    await sleep(intervalMs);
-  }
-  throw new Error(
-    `Condition timed out after ${timeoutMs}ms${lastErr ? `: ${(lastErr as Error).message}` : ''}`,
-  );
-}
+import {
+  getFreeTcpPort,
+  isProcessAlive,
+  seedDirectTlsConfig,
+  stopChildProcess,
+  waitFor,
+} from './helpers/daemon-test-utils';
 
 describe('ZephyrDesktop v1 real ZephyrDaemon 3-mode integration', () => {
   const daemonBin =
@@ -97,7 +49,7 @@ describe('ZephyrDesktop v1 real ZephyrDaemon 3-mode integration', () => {
       );
     }
 
-    // Use /tmp short path so <home>/.zephyr/daemon/d-<hosthash>.sock.tmp.<pid> stays strictly < 100 bytes
+    // 必须基于 /tmp 短路径创建隔离 HOME，确保 <home>/.zephyr/daemon/d-<hosthash>.sock.tmp.<pid> 严格低于 100 字节上限
     isolatedHome = fs.mkdtempSync('/tmp/zd-it-');
     fs.chmodSync(isolatedHome, 0o700);
 
@@ -107,47 +59,14 @@ describe('ZephyrDesktop v1 real ZephyrDaemon 3-mode integration', () => {
 
     directPort = await getFreeTcpPort();
 
-    // Seed daemon settings.json & auth.json (0600) in isolatedHome to enable Direct TLS TCP
+    // 在隔离 HOME 下写入 0600 权限的 Direct TLS 配置以供 Mode 3 验证
     const paths = resolveZephyrPaths({ homeDir: isolatedHome });
     fs.mkdirSync(paths.daemonDir, { recursive: true, mode: 0o700 });
     fs.chmodSync(paths.zephyrRootDir, 0o700);
     fs.chmodSync(paths.daemonDir, 0o700);
+    seedDirectTlsConfig(paths.daemonDir, directPort, directBearerToken);
 
-    const settingsFile = path.join(paths.daemonDir, 'settings.json');
-    const authFile = path.join(paths.daemonDir, 'auth.json');
-
-    fs.writeFileSync(
-      settingsFile,
-      `${JSON.stringify(
-        {
-          direct: {
-            enabled: true,
-            listen_addr: `127.0.0.1:${directPort}`,
-          },
-        },
-        null,
-        2,
-      )}\n`,
-      { mode: 0o600 },
-    );
-    fs.chmodSync(settingsFile, 0o600);
-
-    fs.writeFileSync(
-      authFile,
-      `${JSON.stringify(
-        {
-          direct: {
-            bearer_token: directBearerToken,
-          },
-        },
-        null,
-        2,
-      )}\n`,
-      { mode: 0o600 },
-    );
-    fs.chmodSync(authFile, 0o600);
-
-    // Start real persistent ZephyrDaemon in isolatedHome
+    // 在隔离 HOME 下拉起真实常驻 ZephyrDaemon
     let daemonStderr = '';
     persistentProc = spawn(
       daemonBin,
@@ -164,7 +83,7 @@ describe('ZephyrDesktop v1 real ZephyrDaemon 3-mode integration', () => {
       daemonStderr += chunk.toString('utf8');
     });
 
-    // Wait for endpoint.json written at identical <hosthash> path
+    // 等待同 hosthash 路径下的 endpoint.json 落盘就绪
     const endpoint = await waitFor(() => {
       if (persistentProc?.exitCode !== null) {
         throw new Error(
@@ -181,28 +100,7 @@ describe('ZephyrDesktop v1 real ZephyrDaemon 3-mode integration', () => {
   });
 
   afterAll(async () => {
-    if (persistentProc && persistentProc.exitCode === null) {
-      await new Promise<void>((resolve) => {
-        const timer = setTimeout(() => {
-          try {
-            persistentProc?.kill('SIGKILL');
-          } catch {
-            // ignore
-          }
-          resolve();
-        }, 4_000);
-        persistentProc?.once('exit', () => {
-          clearTimeout(timer);
-          resolve();
-        });
-        try {
-          persistentProc?.kill('SIGTERM');
-        } catch {
-          clearTimeout(timer);
-          resolve();
-        }
-      });
-    }
+    await stopChildProcess(persistentProc);
 
     if (isolatedHome && fs.existsSync(isolatedHome)) {
       fs.rmSync(isolatedHome, { recursive: true, force: true });
@@ -228,19 +126,17 @@ describe('ZephyrDesktop v1 real ZephyrDaemon 3-mode integration', () => {
       expect(state.handshake?.daemonId).toBe(persistentDaemonId);
       expect(state.handshake?.daemonEpoch).toBe(persistentDaemonEpoch);
 
-      // ListHarnesses
       const bridge = manager.getBridge();
       const harnesses = await bridge.listHarnesses(false);
       expect(harnesses.length).toBeGreaterThan(0);
       const harnessIds = harnesses.map((h) => h.id);
       expect(harnessIds).toEqual(expect.arrayContaining(['acp', 'antigravity', 'pi']));
 
-      // Retrieve Direct TLS certificate SHA-256 fingerprint for Mode 3 test
+      // 提取 Direct TLS 证书 SHA-256 指纹供后续 Mode 3 固定指纹校验使用
       const identity = await bridge.getIdentity();
       expect(identity.directCertSha256).toMatch(/^[0-9a-f]{64}$/);
       directCertSha256 = identity.directCertSha256;
 
-      // CreateSession + WatchSession
       const created = await bridge.createSession({
         workspaceRoot: workspaceDir,
         harnessKind: 'HARNESS_KIND_PI',
@@ -262,7 +158,7 @@ describe('ZephyrDesktop v1 real ZephyrDaemon 3-mode integration', () => {
         5_000,
       );
 
-      // CreateUserTerminal + WatchBackground + WritePtyInput echo verification
+      // 创建交互式终端并通过 PTY 回显标记串验证输入输出双向通道
       const term = await bridge.createUserTerminal({
         workspaceRoot: workspaceDir,
         cols: 80,
@@ -279,7 +175,6 @@ describe('ZephyrDesktop v1 real ZephyrDaemon 3-mode integration', () => {
       });
       bridge.watchBackground(term.taskId, 0);
 
-      // Claim viewport explicitly and echo marker
       const claimRes = await bridge.claimViewport(term.taskId, 96, 28);
       expect(claimRes.ok).toBe(true);
 
@@ -312,16 +207,16 @@ describe('ZephyrDesktop v1 real ZephyrDaemon 3-mode integration', () => {
     expect(sidecarPid).toBeTypeOf('number');
     expect(isProcessAlive(sidecarPid!)).toBe(true);
 
-    // Persistent endpoint.json must remain untouched (no lock stealing / no overwrite)
+    // 临时边车不得抢锁或覆盖常驻进程的 endpoint.json
     const epAfterSidecar = readEndpointRecord(ephemeralManager.getPaths().endpointFile);
     expect(epAfterSidecar?.daemon_epoch).toBe(persistentDaemonEpoch);
 
-    // Disconnect ephemeral sidecar -> must gracefully exit and reclaim sidecar process
+    // 断开临时边车连接后必须优雅退出并回收子进程
     await ephemeralManager.disconnect();
     await waitFor(() => (!isProcessAlive(sidecarPid!) ? true : null), 5_000);
     expect(isProcessAlive(sidecarPid!)).toBe(false);
 
-    // Persistent daemon must still be completely healthy
+    // 验证常驻守护进程未受任何干扰，仍保持健康可用
     const verifyPersistent = new ConnectionManager({
       homeDir: isolatedHome,
       daemonBinaryPath: daemonBin,
@@ -344,7 +239,7 @@ describe('ZephyrDesktop v1 real ZephyrDaemon 3-mode integration', () => {
     });
 
     try {
-      // 1. Wrong certSha256 MUST be rejected before handshake completes
+      // 1. 错误的证书 SHA-256 指纹必须在完成握手前被严格拦截
       const badPinState = await remoteManager.connect({
         mode: 'remote',
         remote: {
@@ -357,7 +252,7 @@ describe('ZephyrDesktop v1 real ZephyrDaemon 3-mode integration', () => {
       expect(badPinState.status).toBe('error');
       expect(badPinState.error).toMatch(/fingerprint mismatch/i);
 
-      // 2. Correct certSha256 + wrong Bearer token MUST be rejected as UNAUTHENTICATED
+      // 2. 证书指纹正确但 Bearer 令牌错误时必须被服务端拒绝并返回 UNAUTHENTICATED
       const badTokenState = await remoteManager.connect({
         mode: 'remote',
         remote: {
@@ -370,7 +265,7 @@ describe('ZephyrDesktop v1 real ZephyrDaemon 3-mode integration', () => {
       expect(badTokenState.status).toBe('error');
       expect(badTokenState.error).toMatch(/UNAUTHENTICATED|invalid bearer token/i);
 
-      // 3. Correct certSha256 + valid Bearer token MUST succeed Handshake + streaming RPCs
+      // 3. 正确证书指纹配合有效 Bearer 令牌可成功握手并建流 watchSession
       const okState = await remoteManager.connect({
         mode: 'remote',
         remote: {
@@ -468,7 +363,7 @@ describe('ZephyrDesktop v1 real ZephyrDaemon 3-mode integration', () => {
     });
     expect(view.pendingApprovals).toHaveLength(1);
 
-    // Resolved by a CLI client -> must immediately remove pending card & record banner
+    // 远端 CLI 客户端完成审批决议后，本地待审批卡片必须立即移除并记录决议横幅
     view = applySessionFrame(view, {
       sessionId: 'sess-1',
       seq: '2',

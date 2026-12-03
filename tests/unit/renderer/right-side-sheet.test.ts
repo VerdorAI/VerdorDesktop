@@ -93,12 +93,12 @@ describe('Right Side v2 container, Sheet adaptive sizing, split exclusivity & bl
       expect(cardWidth).toBe(sheetMax);
       expect(cardWidth).toBeGreaterThanOrEqual(RIGHT_MIN_WIDTH);
 
-      // Verify exact remaining left-side reserve from window left edge matches 1/4 reserve
+      // 验证从窗口左边缘算起的剩余留白严格等于 1/4 视口预留值
       const actualRemainingReserve = vw - cardWidth - FLOATING_EDGE_GAP;
       expect(actualRemainingReserve).toBe(reserve);
     }
 
-    // Custom dragged Sheet width is clamped cleanly to sheetMax
+    // 自定义拖拽宽度受 sheetMax 上限钳制
     const clamped = computeRightCardWidth({
       viewportWidth: 1280,
       sidebarOpen: true,
@@ -117,7 +117,7 @@ describe('Right Side v2 container, Sheet adaptive sizing, split exclusivity & bl
     store.openModuleInPane(0, 'git');
     store.openModuleInPane(1, 'files');
 
-    // Both panes share split geometry before any Sheet opens
+    // 未展开 Sheet 时上下两窗格按 splitRatio 平分垂直空间
     expect(
       computePaneVerticalGeometry({
         paneIdx: 0,
@@ -143,7 +143,7 @@ describe('Right Side v2 container, Sheet adaptive sizing, split exclusivity & bl
       zIndex: 20,
     });
 
-    // Upper card opens Sheet -> stretches full-height (top: 0px, height: 100%, zIndex: 25)
+    // 上窗格展开 Sheet 时独享全高覆盖（top: 0px, height: 100%, zIndex: 25）
     store.selectItemForSheet(0, 'src/renderer/features/right-side/RightSideStack.tsx');
     expect(useUiStore.getState().panes[0].sheetOpen).toBe(true);
     expect(useUiStore.getState().panes[1].sheetOpen).toBe(false);
@@ -160,7 +160,7 @@ describe('Right Side v2 container, Sheet adaptive sizing, split exclusivity & bl
       zIndex: 25,
     });
 
-    // Lower card opens Sheet -> automatically collapses upper card & takes full-height overlay
+    // 下窗格展开 Sheet 时互斥收起上窗格并接管全高覆盖
     store.selectItemForSheet(1, 'README.md');
     expect(useUiStore.getState().panes[0].sheetOpen).toBe(false);
     expect(useUiStore.getState().panes[1].sheetOpen).toBe(true);
@@ -177,7 +177,7 @@ describe('Right Side v2 container, Sheet adaptive sizing, split exclusivity & bl
       zIndex: 25,
     });
 
-    // Collapsing lower card restores original split geometry
+    // 收起下窗格 Sheet 后恢复原始分栏几何
     store.collapsePaneSheet(1);
     expect(useUiStore.getState().panes[1].sheetOpen).toBe(false);
   });
@@ -194,12 +194,12 @@ describe('Right Side v2 container, Sheet adaptive sizing, split exclusivity & bl
       expect(useUiStore.getState().panes[0].activeTab).toBe(lockedModule);
       expect(useUiStore.getState().panes[0].sheetOpen).toBe(false);
 
-      // Attempting to expand Sheet while locked-compact is active must be rejected
+      // 处于锁定紧凑模块时，强行选中文件不得重新撑开 Sheet
       store.selectItemForSheet(0, 'src/renderer/stores/ui.store.ts');
       expect(useUiStore.getState().panes[0].sheetOpen).toBe(false);
     }
 
-    // Closing all tabs enters Launchpad (activeTab === null) and ensures Sheet is closed
+    // 关闭全部标签页后回到 Launchpad（activeTab === null），Sheet 同步保持关闭
     const openTabs = [...useUiStore.getState().panes[0].openTabs];
     for (const tab of openTabs) {
       store.closeTabInPane(0, tab);
@@ -216,10 +216,10 @@ describe('Right Side v2 container, Sheet adaptive sizing, split exclusivity & bl
       selectedItemPath: null,
     };
 
-    // Initial mount never triggers blur flash
+    // 首次挂载绝不触发整卡模糊闪烁
     expect(shouldTriggerBlurTransition(null, baseClosed)).toBe(false);
 
-    // Sheet expand (false -> true): MUST trigger blur
+    // Sheet 展开（false -> true）：触发整卡过渡模糊
     const expandedFileA: RightBlurTransitionSnapshot = {
       ...baseClosed,
       sheetOpen: true,
@@ -227,22 +227,21 @@ describe('Right Side v2 container, Sheet adaptive sizing, split exclusivity & bl
     };
     expect(shouldTriggerBlurTransition(baseClosed, expandedFileA)).toBe(true);
 
-    // Switching files while Sheet stays open (true -> true, only selectedItemPath changes):
-    // STRICT ZERO-FLICKER REDLINE -> MUST return false!
+    // 零闪烁红线：Sheet 保持展开且仅切换选中项（仅 selectedItemPath 变化）时必须返回 false
     const expandedFileB: RightBlurTransitionSnapshot = {
       ...expandedFileA,
       selectedItemPath: 'src/b.ts',
     };
     expect(shouldTriggerBlurTransition(expandedFileA, expandedFileB)).toBe(false);
 
-    // Sheet collapse (true -> false): MUST trigger blur
+    // Sheet 收起（true -> false）：触发整卡过渡模糊
     const collapsedAfterB: RightBlurTransitionSnapshot = {
       ...expandedFileB,
       sheetOpen: false,
     };
     expect(shouldTriggerBlurTransition(expandedFileB, collapsedAfterB)).toBe(true);
 
-    // Switching activeTab (git -> files, or files -> null Launchpad): MUST trigger blur
+    // 切换 activeTab（含切回 null 启动台）：触发整卡过渡模糊
     const switchedToFiles: RightBlurTransitionSnapshot = {
       ...expandedFileB,
       activeTab: 'files',
@@ -255,7 +254,7 @@ describe('Right Side v2 container, Sheet adaptive sizing, split exclusivity & bl
     };
     expect(shouldTriggerBlurTransition(collapsedAfterB, switchedToLaunchpad)).toBe(true);
 
-    // Switching fsViewMode (diff -> content): MUST trigger blur
+    // 切换 fsViewMode（diff -> content）：触发整卡过渡模糊
     const switchedFsMode: RightBlurTransitionSnapshot = {
       ...switchedToFiles,
       fsViewMode: 'content',
@@ -269,13 +268,13 @@ describe('Right Side v2 container, Sheet adaptive sizing, split exclusivity & bl
       expect(isOutsideCollapseExemptTarget(target)).toBe(true);
     }
 
-    // Text node child whose parentElement matches an exempt selector
+    // 文本子节点需沿 parentElement 向上命中豁免选择器
     const textNodeLike = {
       parentElement: createMockElement(['[data-open-diff]']),
     } as unknown as EventTarget;
     expect(isOutsideCollapseExemptTarget(textNodeLike)).toBe(true);
 
-    // Regular outside element (e.g. main conversation paragraph) is NOT exempt
+    // 普通外部画布节点与 null 目标不享有豁免
     const normalOutsideTarget = createMockElement([]);
     expect(isOutsideCollapseExemptTarget(normalOutsideTarget)).toBe(false);
     expect(isOutsideCollapseExemptTarget(null)).toBe(false);

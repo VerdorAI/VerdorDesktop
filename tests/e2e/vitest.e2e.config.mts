@@ -5,6 +5,7 @@ import { defineConfig } from 'vitest/config';
 const e2eDir = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(e2eDir, '../..');
 
+// 仅匹配 *.e2e.ts，防止 tests/e2e/helpers/ 下的辅助模块被当作测试套件执行
 export default defineConfig({
   resolve: {
     alias: {

@@ -60,7 +60,7 @@ describe('main/transport/direct-tls certificate SHA-256 pinning', () => {
   it('rejects mismatched fingerprints, missing DER bytes, and malformed expected hashes', () => {
     const mockDer = Buffer.from('mock-zephyr-leaf-certificate-der-payload', 'utf8');
     const actualHex = crypto.createHash('sha256').update(mockDer).digest('hex');
-    // Flip last hex char to simulate single-bit / cert mismatch
+    // 翻转末位十六进制字符以模拟单比特篡改或证书不匹配
     const wrongHex = `${actualHex.slice(0, 63)}${actualHex.endsWith('0') ? '1' : '0'}`;
 
     const cert = makeMockCert(mockDer);

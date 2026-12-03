@@ -13,6 +13,7 @@ import {
   type MockConnectServer,
   type StaticRendererServer,
 } from './helpers/cdp-electron';
+import { connectRemoteViaForm } from './helpers/smoke-actions';
 
 describe('Wave 4 E2E · Pure Static Web Dual-Mode Deployment (dist/renderer/)', () => {
   const desktopRoot = path.resolve(__dirname, '../..');
@@ -44,7 +45,7 @@ describe('Wave 4 E2E · Pure Static Web Dual-Mode Deployment (dist/renderer/)', 
       urlMatcher: (target) => target.url.startsWith(staticServer.baseUrl),
     });
 
-    // Wait for ConnectionPage to mount inside real Chromium
+    // 等待 ConnectionPage 在真实无 preload Chromium 中挂载完成
     await waitFor(
       () =>
         browser.page.evalJs<boolean>(
@@ -70,7 +71,7 @@ describe('Wave 4 E2E · Pure Static Web Dual-Mode Deployment (dist/renderer/)', 
     expect(indexHtml).toContain('./assets/');
     expect(indexHtml).not.toMatch(/(?:src|href)=["']\/assets\//);
 
-    // Every static asset requested by Chromium while booting dist/renderer/ must be HTTP 200
+    // 启动期间 Chromium 请求的每一个静态资源都必须返回 HTTP 200
     expect(staticServer.requests.length).toBeGreaterThanOrEqual(3);
     const failedRequests = staticServer.requests.filter((r) => r.statusCode !== 200);
     expect(failedRequests).toEqual([]);
@@ -113,7 +114,7 @@ describe('Wave 4 E2E · Pure Static Web Dual-Mode Deployment (dist/renderer/)', 
     expect(snapshot.hasLocalUdsCard).toBe(false);
     expect(snapshot.hasEphemeralCard).toBe(false);
 
-    // Zero uncaught page exceptions and zero window.zephyr errors in console
+    // 确认零未捕获异常且控制台无 window.zephyr 相关报错
     expect(browser.page.exceptions).toEqual([]);
     const zephyrUndefinedErrors = browser.page.consoleEntries.filter(
       (e) =>
@@ -124,7 +125,7 @@ describe('Wave 4 E2E · Pure Static Web Dual-Mode Deployment (dist/renderer/)', 
   });
 
   it('enforces Web route guards (#/connect?mode=local -> remote, #/overlay/pet -> /connect) and has zero horizontal overflow at 1024x680', async () => {
-    // 1. Check minimum viewport 1024x680 overflow on #/connect
+    // 1. 校验最小桌面视口 1024x680 下连接页无横向溢出
     await browser.page.setViewport(1024, 680);
     await sleep(100);
     const overflowConnect = await browser.page.evalJs<{
@@ -141,7 +142,7 @@ describe('Wave 4 E2E · Pure Static Web Dual-Mode Deployment (dist/renderer/)', 
     expect(overflowConnect.innerWidth).toBe(1024);
     expect(overflowConnect.scrollWidth).toBeLessThanOrEqual(overflowConnect.innerWidth);
 
-    // 2. Navigating to #/connect?mode=local must fallback to mode=remote in Web runtime
+    // 2. 纯 Web 运行态下访问 #/connect?mode=local 必须自动回退为 mode=remote
     await browser.page.evalJs(`window.location.hash = '#/connect?mode=local';`);
     const fallbackHash = await waitFor(
       async () => {
@@ -154,7 +155,7 @@ describe('Wave 4 E2E · Pure Static Web Dual-Mode Deployment (dist/renderer/)', 
     );
     expect(fallbackHash).toContain('mode=remote');
 
-    // 3. Navigating to #/overlay/pet in Web runtime must redirect back to /connect
+    // 3. 纯 Web 运行态下访问桌面端悬浮宠物路由 #/overlay/pet 必须重定向回 /connect
     await browser.page.evalJs(`window.location.hash = '#/overlay/pet';`);
     const petRedirectHash = await waitFor(
       async () => {
@@ -167,7 +168,7 @@ describe('Wave 4 E2E · Pure Static Web Dual-Mode Deployment (dist/renderer/)', 
     );
     expect(petRedirectHash).toMatch(/^#\/connect/);
 
-    // 4. Reload at #/connect must NOT white-screen
+    // 4. 在 #/connect 路由执行硬刷新不得白屏
     await browser.page.reload(true);
     await waitFor(
       () =>
@@ -182,59 +183,15 @@ describe('Wave 4 E2E · Pure Static Web Dual-Mode Deployment (dist/renderer/)', 
   });
 
   it('connects over Connect-Web, navigates via Hash routes + reload without white-screen, switches Light/Dark themes and reduced/off motionMode', async () => {
-    // 1. Open remote form and connect to local mock Connect-Web endpoint
-    await browser.page.evalJs(`
-      const btn = Array.from(document.querySelectorAll('button')).find((b) =>
-        (b.textContent || '').includes('新建远端配置'),
-      );
-      if (!btn) throw new Error('Missing 新建远端配置 button');
-      btn.click();
-    `);
-
-    await waitFor(
-      () =>
-        browser.page.evalJs<boolean>(
-          `return Boolean(document.querySelector('input[type="url"]'));`,
-        ),
-      5_000,
-      60,
-      'Connect HTTPS url input',
-    );
-
-    const connectUrl = connectServer.baseUrl;
-    await browser.page.evalJs(`
-      const setNativeValue = (el, val) => {
-        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
-        setter.call(el, val);
-        el.dispatchEvent(new Event('input', { bubbles: true }));
-      };
-      const urlInput = document.querySelector('input[type="url"]');
-      const tokenInput = document.querySelector('input[type="password"]');
-      if (!urlInput || !tokenInput) throw new Error('Missing Connect form inputs');
-      setNativeValue(urlInput, ${JSON.stringify(connectUrl)});
-      setNativeValue(tokenInput, 'web-e2e-bearer-token');
-    `);
-
-    await browser.page.evalJs(`
-      const submit = Array.from(document.querySelectorAll('button')).find((b) =>
-        (b.textContent || '').includes('保存并连接'),
-      );
-      if (!submit) throw new Error('Missing 保存并连接 button');
-      submit.click();
-    `);
-
-    // Wait for Hash navigation into WorkbenchShell (`/nodes/web-static-node-01`)
-    await waitFor(
-      () =>
-        browser.page.evalJs<boolean>(
-          `return Boolean(document.querySelector('[data-slot="workbench-shell"]'));`,
-        ),
-      10_000,
-      80,
+    // 1. 通过远端配置表单连接到本地模拟 Connect-Web 服务并进入工作台
+    await connectRemoteViaForm(
+      browser.page,
+      connectServer.baseUrl,
+      'web-e2e-bearer-token',
       'WorkbenchShell after Connect-Web handshake',
     );
 
-    // Ensure 1024x680 WorkbenchShell has zero horizontal overflow & macOS traffic-light spacer is reclaimed in Web
+    // 确认 1024x680 下的工作台无横向溢出，且 Web 态回收 macOS 红绿灯左侧留白
     const overflowWorkbench = await browser.page.evalJs<{
       scrollWidth: number;
       innerWidth: number;
@@ -254,7 +211,7 @@ describe('Wave 4 E2E · Pure Static Web Dual-Mode Deployment (dist/renderer/)', 
     expect(overflowWorkbench.scrollWidth).toBeLessThanOrEqual(overflowWorkbench.innerWidth);
     expect(overflowWorkbench.sidebarHeaderPaddingLeft).toBe('0px');
 
-    // 2. Navigate to Settings via Sidebar button
+    // 2. 通过侧栏设置按钮导航至系统设置页
     await browser.page.evalJs(`
       const settingsBtn = document.querySelector('button[aria-label="偏好与系统设置"]');
       if (!settingsBtn) throw new Error('Missing 偏好与系统设置 button');
@@ -270,11 +227,11 @@ describe('Wave 4 E2E · Pure Static Web Dual-Mode Deployment (dist/renderer/)', 
       'SettingsPage mount',
     );
 
-    // Ensure window visibility is active so html[data-motion] reflects user's chosen motionMode
+    // 派发 focus 确保窗口可见状态活跃，使 html[data-motion] 准确反映用户动效档位
     await browser.page.evalJs(`window.dispatchEvent(new Event('focus'));`);
     await sleep(60);
 
-    // 3. Switch theme to Light (#faf9f5) and Dark (#1f1f1d)
+    // 3. 切换「日和浅色」(#faf9f5) 与「墨竹暗色」(#1f1f1d) 主题并校验 CSS 变量
     await browser.page.evalJs(`
       const lightBtn = Array.from(document.querySelectorAll('button')).find((b) =>
         (b.textContent || '').trim() === '日和浅色',
@@ -329,7 +286,7 @@ describe('Wave 4 E2E · Pure Static Web Dual-Mode Deployment (dist/renderer/)', 
     expect(darkCheck.bgVar).toBe('#1f1f1d');
     expect(darkCheck.bodyBg).toBe('rgb(31, 31, 29)');
 
-    // 4. Switch motionMode -> reduced -> off and verify computed CSS convergence
+    // 4. 切换动效模式至 reduced 与 off，并校验实际计算样式收敛至无动画/无滤镜
     await browser.page.evalJs(`
       const btn = Array.from(document.querySelectorAll('button')).find((b) =>
         (b.textContent || '').trim() === '精简',
@@ -382,12 +339,13 @@ describe('Wave 4 E2E · Pure Static Web Dual-Mode Deployment (dist/renderer/)', 
     expect(offCheck.dataMotion).toBe('off');
     const parsedDurationSec = Number.parseFloat(offCheck.transitionDuration);
     expect(Number.isFinite(parsedDurationSec)).toBe(true);
-    expect(parsedDurationSec).toBeLessThanOrEqual(0.001); // 0.01ms -> 1e-05s in Chromium
+    // 0.01ms 在 Chromium 中计算为 1e-05s
+    expect(parsedDurationSec).toBeLessThanOrEqual(0.001);
     expect(offCheck.tlEnteringAnim).toBe('none');
     expect(offCheck.tlEnteringOpacity).toBe('1');
     expect(offCheck.tlEnteringFilter).toBe('none');
 
-    // 5. location.reload() from Hash route (after reload Web disconnects memory token -> cleanly redirects to #/connect without white screen)
+    // 5. Hash 路由刷新后由于 Web 内存令牌被重置，应平滑重定向至 #/connect 且不白屏
     await browser.page.reload(false);
     await waitFor(
       () =>

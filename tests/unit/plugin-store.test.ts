@@ -96,6 +96,7 @@ describe('usePluginStore Notice & NOT_MODIFIED cache lifecycle', () => {
         patches: [],
       });
 
+    // 注入模拟的 window.zephyr 桥接对象以驱动 Electron 运行态加载路径，并在 finally 中恢复
     (globalThis as { window?: unknown }).window = {
       zephyr: {
         listPlugins: vi.fn().mockResolvedValue({
@@ -127,11 +128,11 @@ describe('usePluginStore Notice & NOT_MODIFIED cache lifecycle', () => {
         viewId: 'main',
         slot: 'compact',
       });
-      // Exact object identity reused on NOT_MODIFIED -> zero re-render!
+      // NOT_MODIFIED 响应必须直接复用同一对象引用，避免 React 订阅无意义重渲染
       expect(second).toBe(first);
       expect(getPluginViewMock).toHaveBeenCalledTimes(2);
 
-      // Handle PluginUiEffectNotice (open_tab + open_sheet) & PluginViewPatchedNotice.
+      // 验证 PluginUiEffectNotice（open_tab + open_sheet）与 PluginViewPatchedNotice 的状态联动
       usePluginStore.getState().handleNotice({
         noticeId: '10',
         timestampUnixMs: String(Date.now()),

@@ -31,7 +31,7 @@ describe('VerdorDesktop Plugin Framework (Wave 2A)', () => {
     expect(evaluateSafeBool('!false && (state.count <= 5 || state.count > 10)', state, false)).toBe(true);
     expect(interpolateSafeText('共 {{len(state.items)}} 项 ({{state.tab}})', state)).toBe('共 3 项 (open)');
 
-    // Disallowed function calls & prototype traversal must evaluate safely to false/undefined.
+    // 非白名单函数调用与原型链越界访问必须被安全拦截为 false 或 undefined
     expect(evaluateSafeExpr('alert(1)', state)).toBe(false);
     expect(evaluateSafeExpr('state.__proto__.polluted', state)).toBeUndefined();
     expect(evaluateSafeExpr('constructor.constructor("return 1")()', state)).toBe(false);
@@ -89,7 +89,7 @@ describe('VerdorDesktop Plugin Framework (Wave 2A)', () => {
     expect(patched.dataRev).toBe(3);
     expect(patched.document.root?.children?.[0]?.text).toBe('Synced');
     expect(patched.document.root?.children?.[0]?.tone).toBe('primary');
-    // Local tab state is preserved across patches.
+    // 增量修补后必须保留面板未受影响的本地筛选页签状态
     expect(patched.state.activeTab).toBe('mine');
     expect(patched.state.rows).toEqual([
       { id: '1', title: 'Issue 1' },

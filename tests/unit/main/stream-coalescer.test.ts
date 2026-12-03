@@ -43,6 +43,7 @@ function makeThinkingDelta(
 }
 
 describe('main/rpc/stream-hub SessionStreamCoalescer', () => {
+  // 使用假时钟精确控制 16-32ms 微批合流窗口，避免依赖系统定时器抖动
   beforeEach(() => {
     vi.useFakeTimers();
   });
@@ -54,19 +55,18 @@ describe('main/rpc/stream-hub SessionStreamCoalescer', () => {
   it('coalesces high-frequency textDelta and thinkingDelta frames within the 16-32ms window', () => {
     const emitted: SessionServerFrame__Output[] = [];
     const coalescer = new SessionStreamCoalescer({
-      windowMs: DEFAULT_COALESCE_WINDOW_MS, // 24ms (within 16-32ms)
+      windowMs: DEFAULT_COALESCE_WINDOW_MS, // 24ms（处于 16-32ms 预算区间内）
       onEmit: (frame) => emitted.push(frame),
     });
 
     expect(coalescer.getWindowMs()).toBeGreaterThanOrEqual(16);
     expect(coalescer.getWindowMs()).toBeLessThanOrEqual(32);
 
-    // Push 50 rapid textDelta frames in a single burst
     for (let i = 1; i <= 50; i += 1) {
       coalescer.push(makeTextDelta(i, `w${i} `));
     }
 
-    // Nothing emitted yet before window expires
+    // 合流窗口未到时必须保持挂起，不提前发送
     expect(emitted).toHaveLength(0);
     expect(coalescer.hasPending('sess-1')).toBe(true);
 
@@ -80,7 +80,6 @@ describe('main/rpc/stream-hub SessionStreamCoalescer', () => {
       Array.from({ length: 50 }, (_, idx) => `w${idx + 1} `).join(''),
     );
 
-    // Next burst: thinkingDelta frames
     coalescer.push(makeThinkingDelta(51, 'step 1 -> '));
     coalescer.push(makeThinkingDelta(52, 'step 2'));
     expect(emitted).toHaveLength(1);
@@ -106,14 +105,13 @@ describe('main/rpc/stream-hub SessionStreamCoalescer', () => {
     coalescer.push(makeTextDelta(1, chunk32k));
     expect(emitted).toHaveLength(0);
 
-    // Second 32KB pushes buffer to exactly 64KB -> immediate synchronous flush
+    // 累计达到 64KB 上限触发同步立即刷出，且后续定时器推进不得重复发射
     coalescer.push(makeTextDelta(2, chunk32k));
     expect(emitted).toHaveLength(1);
     expect(emitted[0].seq).toBe('2');
     expect(Buffer.byteLength(emitted[0].textDelta?.delta ?? '', 'utf8')).toBe(64 * 1024);
     expect(coalescer.hasPending('sess-1')).toBe(false);
 
-    // Advancing timer must not emit duplicate frames
     vi.advanceTimersByTime(100);
     expect(emitted).toHaveLength(1);
     coalescer.dispose();
@@ -126,12 +124,11 @@ describe('main/rpc/stream-hub SessionStreamCoalescer', () => {
       onEmit: (frame) => emitted.push(frame),
     });
 
-    // 1. Buffer two text deltas
     coalescer.push(makeTextDelta(1, 'Let me run '));
     coalescer.push(makeTextDelta(2, 'this command.'));
     expect(emitted).toHaveLength(0);
 
-    // 2. Approval request arrives -> must synchronously flush buffered delta FIRST, then emit approval immediately
+    // 紧接到达的审批请求必须先同步刷出前置增量，再按严格序号立即透传审批帧
     const approvalFrame: SessionServerFrame__Output = {
       sessionId: 'sess-1',
       seq: '3',
@@ -154,7 +151,7 @@ describe('main/rpc/stream-hub SessionStreamCoalescer', () => {
     };
     coalescer.push(approvalFrame);
 
-    // Zero timer advance! Both frames already emitted in strict order [textDelta(1+2), approvalRequested(3)]
+    // 未推进假时钟：两条帧应已按 [textDelta(1+2), approvalRequested(3)] 顺序同步发射
     expect(emitted).toHaveLength(2);
     expect(emitted[0].event).toBe('textDelta');
     expect(emitted[0].seq).toBe('2');
@@ -162,7 +159,6 @@ describe('main/rpc/stream-hub SessionStreamCoalescer', () => {
     expect(emitted[1].event).toBe('approvalRequested');
     expect(emitted[1].seq).toBe('3');
 
-    // 3. Another text delta followed immediately by turnSettled terminal frame
     coalescer.push(makeTextDelta(4, 'Done!'));
     expect(emitted).toHaveLength(2);
 
@@ -187,7 +183,7 @@ describe('main/rpc/stream-hub SessionStreamCoalescer', () => {
     expect(emitted[3].event).toBe('turnSettled');
     expect(emitted[3].seq).toBe('5');
 
-    // 4. Error / streamGap frame passes immediately too
+    // streamGap 断层告警帧同样必须零延迟直通
     const gapFrame: SessionServerFrame__Output = {
       sessionId: 'sess-1',
       seq: '6',
@@ -216,16 +212,16 @@ describe('main/rpc/stream-hub SessionStreamCoalescer', () => {
     });
 
     coalescer.push(makeThinkingDelta(1, 'thinking...', { sessionId: 'sess-a', turnId: 't1', itemId: 'i1' }));
-    // Switching from thinkingDelta to textDelta in same session flushes thinkingDelta synchronously
+    // 同会话内切换事件类型（thinkingDelta -> textDelta）触发前一种类同步刷出
     coalescer.push(makeTextDelta(2, 'answer ', { sessionId: 'sess-a', turnId: 't1', itemId: 'i2' }));
     expect(emitted).toHaveLength(1);
     expect(emitted[0].event).toBe('thinkingDelta');
 
-    // Different session buffers independently without flushing sess-a
+    // 不同 sessionId 各自独立缓冲，不得相互触发刷出
     coalescer.push(makeTextDelta(1, 'other-sess', { sessionId: 'sess-b', turnId: 't1', itemId: 'i1' }));
     expect(emitted).toHaveLength(1);
 
-    // Switching turnId on sess-a flushes prior textDelta
+    // 同会话跨 turnId 边界必须先刷出上一轮次挂起增量
     coalescer.push(makeTextDelta(3, 'next-turn', { sessionId: 'sess-a', turnId: 't2', itemId: 'i2' }));
     expect(emitted).toHaveLength(2);
     expect(emitted[1].turnId).toBe('t1');

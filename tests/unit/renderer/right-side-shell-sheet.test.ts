@@ -2,6 +2,7 @@ import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+// Node 环境下无 DOM 订阅触发重渲染，代理 zustand.create 令 SSR 期间直接读取最新 store.getState()
 vi.mock('zustand', async () => {
   const actual = await vi.importActual<typeof import('zustand')>('zustand');
   const createLive: typeof actual.create = ((initializer?: unknown) => {
@@ -20,14 +21,11 @@ vi.mock('zustand', async () => {
     create: createLive,
   };
 });
+
 import {
   OUTSIDE_COLLAPSE_EXEMPT_SELECTORS,
-  RightModuleIcon,
-  RightModuleLaunchpad,
-  RightPluginIcon,
   RightSideCard,
   RightSideStack,
-  computeKeepAliveKeys,
   computeRightCardWidth,
   isOutsideCollapseExemptTarget,
   shouldTriggerBlurTransition,
@@ -40,24 +38,15 @@ import {
   PLUGIN_SHEET_WIDTH_RATIO_MAX,
   PLUGIN_SHEET_WIDTH_RATIO_MIN,
   RIGHT_MIN_WIDTH,
-  RIGHT_SIDE_MODULES,
   SIDEBAR_WIDTH_DEFAULT,
   computePluginDefaultSheetWidth,
   computeSheetMaxWidth,
   normalizePluginSlot,
   useUiStore,
 } from '@/stores/ui.store';
+import { createMockElement } from './helpers/right-side-fixtures';
 
-function createMockElement(matchedSelectors: readonly string[]): EventTarget {
-  const matched = new Set(matchedSelectors);
-  return {
-    closest(selector: string) {
-      return matched.has(selector) ? { selector } : null;
-    },
-  } as unknown as EventTarget;
-}
-
-describe('Right Side shell optimization (plan/0004 Wave 1)', () => {
+describe('Right Side shell Sheet geometry, blur & mobile (plan/0004 Wave 1)', () => {
   afterEach(() => {
     useUiStore.getState().reset();
   });
@@ -68,7 +57,7 @@ describe('Right Side shell optimization (plan/0004 Wave 1)', () => {
       const sheetMax = computeSheetMaxWidth(vw, true, SIDEBAR_WIDTH_DEFAULT);
       expect(sheetMax).toBe(1070);
 
-      // Normal plugin ratio (0.65 -> round(1440 * 0.65) = 936 <= 1070)
+      // 合法区间内的插件宽度比例：round(1440 * 0.65) = 936 <= 1070
       const linearSlot = normalizePluginSlot({
         pluginId: 'linear-workbench',
         register: true,
@@ -91,7 +80,7 @@ describe('Right Side shell optimization (plan/0004 Wave 1)', () => {
         sheetMax,
       });
 
-      // Below-min ratio (0.2 -> clamped to 0.45 -> 648)
+      // 低于最小比例阈值（0.2 -> 钳制为 0.45 -> 648）
       const narrowPluginSlot = normalizePluginSlot({
         pluginId: 'compact-notes',
         register: true,
@@ -111,7 +100,7 @@ describe('Right Side shell optimization (plan/0004 Wave 1)', () => {
         }).cardWidth,
       ).toBe(computePluginDefaultSheetWidth(vw, 0.2));
 
-      // Above-max ratio (0.98 -> clamped to 0.80 -> 1152, then bounded by sheetMax = 1070)
+      // 超出最大比例阈值（0.98 -> 钳制为 0.80 -> 1152，再受 sheetMax = 1070 上限约束）
       const greedyPluginSlot = normalizePluginSlot({
         pluginId: 'greedy-canvas',
         register: true,
@@ -131,7 +120,7 @@ describe('Right Side shell optimization (plan/0004 Wave 1)', () => {
         }).cardWidth,
       ).toBe(sheetMax);
 
-      // User manual drag width always takes priority over plugin defaultWidthRatio
+      // 用户手动拖拽宽度 customSheetWidth 始终优先于插件默认比例
       expect(
         computeRightCardWidth({
           viewportWidth: vw,
@@ -147,7 +136,7 @@ describe('Right Side shell optimization (plan/0004 Wave 1)', () => {
         sheetMax,
       });
 
-      // Base state ignores activePluginSlot ratio and enforces RIGHT_MIN_WIDTH
+      // 紧凑基态下忽略插件展开比例并保持 rightBaseWidth
       expect(
         computeRightCardWidth({
           viewportWidth: vw,
@@ -210,35 +199,33 @@ describe('Right Side shell optimization (plan/0004 Wave 1)', () => {
         selectedItemPath: 'issue/VER-2',
       };
 
-      // Initial mount -> neither blur fires
+      // 首次挂载绝不触发模糊闪烁
       expect(shouldTriggerBlurTransition(null, openFileA)).toBe(false);
       expect(shouldTriggerSheetItemContentBlur(null, openFileA)).toBe(false);
 
-      // Expand Sheet -> whole blur only
+      // 展开 Sheet：仅触发整卡过渡模糊
       expect(shouldTriggerBlurTransition(closed, openFileA)).toBe(true);
       expect(shouldTriggerSheetItemContentBlur(closed, openFileA)).toBe(false);
 
-      // Switch selected item while Sheet stays open -> item content blur ONLY (zero right-list flicker)
+      // Sheet 已展开时仅切换选中项：仅模糊右侧详情内容，避免左侧列表闪烁
       expect(shouldTriggerBlurTransition(openFileA, openFileB)).toBe(false);
       expect(shouldTriggerSheetItemContentBlur(openFileA, openFileB)).toBe(true);
 
-      // Same selected item -> neither fires
+      // 选中项未变时两侧均不触发
       expect(shouldTriggerBlurTransition(openFileB, openFileB)).toBe(false);
       expect(shouldTriggerSheetItemContentBlur(openFileB, openFileB)).toBe(false);
 
-      // Collapse Sheet -> whole blur only
+      // 收起 Sheet / 切换 Tab / 切换文件视图模式：均触发整卡过渡模糊
       expect(shouldTriggerBlurTransition(openFileB, closed)).toBe(true);
       expect(shouldTriggerSheetItemContentBlur(openFileB, closed)).toBe(false);
 
-      // Switch Tab -> whole blur only
       expect(shouldTriggerBlurTransition(openFileB, openFilesTab)).toBe(true);
       expect(shouldTriggerSheetItemContentBlur(openFileB, openFilesTab)).toBe(false);
 
-      // Switch fsViewMode -> whole blur only
       expect(shouldTriggerBlurTransition(openFilesTab, openFilesContentMode)).toBe(true);
       expect(shouldTriggerSheetItemContentBlur(openFilesTab, openFilesContentMode)).toBe(false);
 
-      // Switch into plugin tab -> whole blur only; switch item inside plugin Sheet -> item blur only
+      // 切入插件 Tab 触发整卡模糊；插件 Sheet 内切换条目仅模糊详情区
       expect(shouldTriggerBlurTransition(openFilesContentMode, openPluginTab)).toBe(true);
       expect(shouldTriggerSheetItemContentBlur(openFilesContentMode, openPluginTab)).toBe(false);
       expect(shouldTriggerBlurTransition(openPluginTab, openPluginItem2)).toBe(false);
@@ -309,7 +296,7 @@ describe('Right Side shell optimization (plan/0004 Wave 1)', () => {
       store.setRightSplit(true);
       store.openModuleInPane(0, 'git');
 
-      // Mobile list state: no resize handle, no width badge, no split button, no pane 1
+      // 移动端列表态：隐藏拖拽手柄、宽度角标、上下分栏按钮及第 2 窗格
       const listHtml = renderToStaticMarkup(
         React.createElement(RightSideStack, {
           visible: true,
@@ -326,7 +313,7 @@ describe('Right Side shell optimization (plan/0004 Wave 1)', () => {
       expect(listHtml).not.toContain('data-pane-card="1"');
       expect(listHtml).toContain('data-mobile-right-close="true"');
 
-      // Mobile Sheet state: pushed full-screen view with back-to-list & close-to-chat controls
+      // 移动端 Sheet 态：推送全屏详情视图并展示「返回列表」与「关闭回对话」按钮
       store.selectItemForSheet(0, 'src/renderer/app/layout/WorkbenchShell.tsx');
       const sheetHtml = renderToStaticMarkup(
         React.createElement(RightSideCard, {
@@ -343,235 +330,6 @@ describe('Right Side shell optimization (plan/0004 Wave 1)', () => {
       expect(sheetHtml).toContain('data-mobile-sheet-close="true"');
       expect(sheetHtml).toContain('aria-label="关闭回对话"');
       expect(sheetHtml).toContain('WorkbenchShell.tsx');
-    });
-  });
-
-  describe('4. Keep-Alive offscreen host & global overlay occlusion aggregation', () => {
-    it('preserves terminal and registered plugin keys across tab switches via computeKeepAliveKeys', () => {
-      const store = useUiStore.getState();
-      expect(computeKeepAliveKeys(useUiStore.getState().panes)).toEqual([]);
-
-      // Open terminal then switch back to git -> terminal stays in Keep-Alive host
-      store.openModuleInPane(0, 'terminal');
-      store.openModuleInPane(0, 'git');
-      expect(computeKeepAliveKeys(useUiStore.getState().panes)).toEqual(['pane:0:terminal']);
-
-      // Register & open plugin on pane 1, then switch back to files -> plugin stays in Keep-Alive host
-      store.registerRightSidePluginSlot({
-        pluginId: 'linear-workbench',
-        register: true,
-        title: 'Linear',
-        icon: 'Kanban',
-        sheet: { enabled: true, policy: 'sheet-on-select', defaultWidthRatio: 0.65 },
-      });
-      store.openPluginInPane(1, 'linear-workbench');
-      store.openModuleInPane(1, 'files');
-      expect(computeKeepAliveKeys(useUiStore.getState().panes)).toEqual([
-        'pane:0:terminal',
-        'pane:1:plugin:linear-workbench',
-      ]);
-
-      // Verify DOM renders offscreen data-keep-alive-host with both preserved slots
-      const html = renderToStaticMarkup(
-        React.createElement(RightSideStack, {
-          visible: true,
-          viewportWidth: 1440,
-        }),
-      );
-      expect(html).toContain('data-keep-alive-host="true"');
-      expect(html).toContain('data-keep-alive-slot="pane:0:terminal"');
-      expect(html).toContain('data-keep-alive-slot="pane:1:plugin:linear-workbench"');
-
-      // Closing terminal tab releases its Keep-Alive slot
-      store.closeTabInPane(0, 'terminal');
-      expect(computeKeepAliveKeys(useUiStore.getState().panes)).toEqual([
-        'pane:1:plugin:linear-workbench',
-      ]);
-    });
-
-    it('exposes global overlay and per-pane browser occlusion attributes on RightSideStack', () => {
-      const store = useUiStore.getState();
-      store.setRightOpen(true);
-
-      // Baseline: nothing occluded
-      let html = renderToStaticMarkup(
-        React.createElement(RightSideStack, { visible: true, viewportWidth: 1440 }),
-      );
-      expect(html).toContain('data-overlay-occluded="false"');
-      expect(html).toContain('data-pane0-browser-occluded="false"');
-      expect(html).toContain('data-pane1-browser-occluded="false"');
-
-      // Global overlay (hoverCardOpen / rightDragging / popoverOpenCount / commandPaletteOpen) occludes all
-      store.setHoverCardOpen(true);
-      html = renderToStaticMarkup(
-        React.createElement(RightSideStack, { visible: true, viewportWidth: 1440 }),
-      );
-      expect(html).toContain('data-overlay-occluded="true"');
-      expect(html).toContain('data-pane0-browser-occluded="true"');
-      expect(html).toContain('data-pane1-browser-occluded="true"');
-      store.setHoverCardOpen(false);
-
-      store.setRightDragging(true);
-      html = renderToStaticMarkup(
-        React.createElement(RightSideStack, { visible: true, viewportWidth: 1440 }),
-      );
-      expect(html).toContain('data-overlay-occluded="true"');
-      store.setRightDragging(false);
-
-      store.adjustPopoverOpenCount(1);
-      html = renderToStaticMarkup(
-        React.createElement(RightSideStack, { visible: true, viewportWidth: 1440 }),
-      );
-      expect(html).toContain('data-overlay-occluded="true"');
-      store.adjustPopoverOpenCount(-1);
-
-      // Split mode: pane 0 full-height Sheet occludes sibling pane 1 browser ONLY
-      store.setRightSplit(true);
-      store.openModuleInPane(0, 'git');
-      store.openModuleInPane(1, 'browser');
-      store.selectItemForSheet(0, 'src/renderer/stores/ui.store.ts');
-
-      html = renderToStaticMarkup(
-        React.createElement(RightSideStack, { visible: true, viewportWidth: 1440 }),
-      );
-      expect(html).toContain('data-overlay-occluded="false"');
-      expect(html).toContain('data-pane0-browser-occluded="false"');
-      expect(html).toContain('data-pane1-browser-occluded="true"');
-    });
-  });
-
-  describe('5. Plugin ui.right_side@v1 slots & «实况看板» naming/icon sync', () => {
-    it('syncs board label to «实况看板» with Activity icon and maps RightPluginIcon with Puzzle fallback', () => {
-      const boardMeta = RIGHT_SIDE_MODULES.find((m) => m.id === 'board');
-      expect(boardMeta?.label).toBe('实况看板');
-      expect(boardMeta?.lucideIcon).toBe('activity');
-
-      const boardSvg = renderToStaticMarkup(
-        React.createElement(RightModuleIcon, { moduleId: 'board' }),
-      );
-      expect(boardSvg).toContain('lucide-activity');
-      expect(boardSvg).toContain('stroke-width="1.75"');
-
-      const kanbanSvg = renderToStaticMarkup(
-        React.createElement(RightPluginIcon, { icon: 'Kanban' }),
-      );
-      expect(kanbanSvg).toContain('lucide-kanban');
-      expect(kanbanSvg).toContain('stroke-width="1.75"');
-
-      const dbSvg = renderToStaticMarkup(
-        React.createElement(RightPluginIcon, { icon: 'database' }),
-      );
-      expect(dbSvg).toContain('lucide-database');
-
-      const fallbackSvg = renderToStaticMarkup(
-        React.createElement(RightPluginIcon, { icon: 'NonExistentCustomIcon' }),
-      );
-      expect(fallbackSvg).toContain('lucide-puzzle');
-    });
-
-    it('renders extensions in Launchpad only when registered plugins exist (omits register=false)', () => {
-      const store = useUiStore.getState();
-
-      // No plugins -> no empty extensions section
-      let html = renderToStaticMarkup(
-        React.createElement(RightModuleLaunchpad, { paneIdx: 0 }),
-      );
-      expect(html).toContain('实况看板');
-      expect(html).not.toContain('data-slot="right-launchpad-extensions"');
-
-      // Plugin with register=false must NOT appear
-      store.registerRightSidePluginSlot({
-        pluginId: 'silent-tools',
-        register: false,
-        title: 'Silent Tools',
-      });
-      html = renderToStaticMarkup(
-        React.createElement(RightModuleLaunchpad, { paneIdx: 0 }),
-      );
-      expect(html).not.toContain('data-slot="right-launchpad-extensions"');
-      expect(html).not.toContain('Silent Tools');
-
-      // Plugin with register=true appears under «扩展»
-      store.registerRightSidePluginSlot({
-        pluginId: 'linear-workbench',
-        register: true,
-        title: 'Linear',
-        description: 'Linear Issue 协作看板',
-        icon: 'Kanban',
-        sheet: { enabled: true, policy: 'sheet-on-select', defaultWidthRatio: 0.65 },
-      });
-      html = renderToStaticMarkup(
-        React.createElement(RightModuleLaunchpad, { paneIdx: 0 }),
-      );
-      expect(html).toContain('data-slot="right-launchpad-extensions"');
-      expect(html).toContain('扩展');
-      expect(html).toContain('Linear');
-      expect(html).toContain('data-pane-open-plugin="linear-workbench"');
-    });
-
-    it('renders plugin tabs with Sheet vs locked-compact enforcement and hides list on mobile Sheet', () => {
-      const store = useUiStore.getState();
-      store.setRightOpen(true);
-
-      // 1) sheet-on-open plugin auto-opens Sheet on activation
-      store.registerRightSidePluginSlot({
-        pluginId: 'linear-workbench',
-        register: true,
-        title: 'Linear',
-        icon: 'Kanban',
-        sheet: { enabled: true, policy: 'sheet-on-open', defaultWidthRatio: 0.65 },
-      });
-      expect(store.openPluginInPane(0, 'linear-workbench')).toBe(true);
-      expect(useUiStore.getState().panes[0].sheetOpen).toBe(true);
-
-      const desktopPluginHtml = renderToStaticMarkup(
-        React.createElement(RightSideCard, {
-          paneIdx: 0,
-          viewportWidth: 1440,
-          isMobileViewport: false,
-        }),
-      );
-      expect(desktopPluginHtml).toContain('data-plugin-tab="linear-workbench"');
-      expect(desktopPluginHtml).toContain('data-slot="right-plugin-pane"');
-      expect(desktopPluginHtml).toContain('data-slot="right-plugin-sheet"');
-      expect(desktopPluginHtml).toContain('data-slot="right-plugin-list"');
-      // Width badge reflects 0.65 * 1440 = 936px
-      expect(desktopPluginHtml).toContain('936px');
-
-      // Mobile full-screen Sheet hides plugin compact list completely
-      const mobilePluginHtml = renderToStaticMarkup(
-        React.createElement(RightSideCard, {
-          paneIdx: 0,
-          viewportWidth: 390,
-          isNarrowViewport: true,
-          isMobileViewport: true,
-        }),
-      );
-      expect(mobilePluginHtml).toContain('data-slot="right-plugin-sheet"');
-      expect(mobilePluginHtml).not.toContain('data-slot="right-plugin-list"');
-
-      // 2) locked-compact plugin (sheet.enabled === false) forces compact layout & blocks Sheet
-      store.registerRightSidePluginSlot({
-        pluginId: 'metrics-compact',
-        register: true,
-        title: 'Metrics',
-        icon: 'Database',
-        sheet: { enabled: false, policy: 'locked-compact' },
-      });
-      expect(store.openPluginInPane(0, 'metrics-compact')).toBe(true);
-      expect(useUiStore.getState().panes[0].sheetOpen).toBe(false);
-      expect(store.requestPluginSheetOpen(0, 'metrics-compact', 'item/1')).toBe(false);
-
-      const lockedHtml = renderToStaticMarkup(
-        React.createElement(RightSideCard, {
-          paneIdx: 0,
-          viewportWidth: 1440,
-          isMobileViewport: false,
-        }),
-      );
-      expect(lockedHtml).toContain('data-plugin-locked-compact="true"');
-      expect(lockedHtml).not.toContain('data-slot="right-plugin-sheet"');
-      expect(lockedHtml).toContain('锁定紧凑');
     });
   });
 });

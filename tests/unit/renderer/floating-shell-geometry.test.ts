@@ -36,13 +36,13 @@ describe('Floating Shell v2 geometry & Right Side contracts', () => {
   it('computes dynamic 3/4-screen sheet max width without subtracting Sidebar width and never drops below 340px', () => {
     // 1920 - 480 - 10 = 1430
     expect(computeSheetMaxWidth(1920, true, 264)).toBe(1430);
-    // 1440 - 360 - 10 = 1070 (independent of sidebar open/closed)
+    // 1440 - 360 - 10 = 1070（与侧栏展开或收起状态无关）
     expect(computeSheetMaxWidth(1440, true, 264)).toBe(1070);
     expect(computeSheetMaxWidth(1440, false, 264)).toBe(1070);
     // 1280 - 320 - 10 = 950; 1024 - 256 - 10 = 758
     expect(computeSheetMaxWidth(1280, true, 264)).toBe(950);
     expect(computeSheetMaxWidth(1024, true, 264)).toBe(758);
-    // Ultra narrow viewport clamps cleanly at RIGHT_MIN_WIDTH
+    // 极窄视口下不得跌破 RIGHT_MIN_WIDTH
     expect(computeSheetMaxWidth(400, true, 264)).toBe(RIGHT_MIN_WIDTH);
   });
 
@@ -60,7 +60,7 @@ describe('Floating Shell v2 geometry & Right Side contracts', () => {
       right: 380 + FLOATING_EDGE_GAP,
     });
 
-    // Clamps out-of-range base widths
+    // 越界基宽应先按最小/最大范围钳制后再叠加边缘间距
     expect(
       computeCorridorInsets({
         sidebarOpen: true,
@@ -87,7 +87,7 @@ describe('Floating Shell v2 geometry & Right Side contracts', () => {
       right: 0,
     });
 
-    // Narrow viewport (< 1024) overlays both side cards instead of shrinking the corridor
+    // 窄屏（< 1024px）改为两侧浮层覆盖对话走廊，走廊内边距归零
     expect(
       computeCorridorInsets({
         sidebarOpen: true,
@@ -126,17 +126,16 @@ describe('Floating Shell v2 geometry & Right Side contracts', () => {
     store.openModuleInPane(0, 'git');
     store.openModuleInPane(1, 'files');
 
-    // Expand pane 0 sheet
     store.selectItemForSheet(0, 'src/renderer/app/layout/WorkbenchShell.tsx');
     expect(useUiStore.getState().panes[0].sheetOpen).toBe(true);
     expect(useUiStore.getState().panes[1].sheetOpen).toBe(false);
 
-    // Expanding pane 1 automatically collapses pane 0 (mutually exclusive full-height sheet)
+    // 分栏模式下，展开下窗格 Sheet 会互斥收起上窗格全高 Sheet
     store.selectItemForSheet(1, 'README.md');
     expect(useUiStore.getState().panes[0].sheetOpen).toBe(false);
     expect(useUiStore.getState().panes[1].sheetOpen).toBe(true);
 
-    // Switching pane 1 to locked-compact module collapses sheet and refuses re-expanding
+    // 切换至锁定紧凑模块时自动关闭 Sheet，且禁止再次展开
     store.openModuleInPane(1, 'terminal');
     expect(useUiStore.getState().panes[1].sheetOpen).toBe(false);
     store.selectItemForSheet(1, 'some-file.ts');
@@ -198,7 +197,7 @@ describe('Floating Shell v2 geometry & Right Side contracts', () => {
       }),
     ).toBe('unread');
 
-    // Active session never shows unread dot
+    // 当前活跃会话在左侧栏永不显示未读圆点
     expect(
       deriveSidebarSessionIndicator({
         sessionId: 's1',
