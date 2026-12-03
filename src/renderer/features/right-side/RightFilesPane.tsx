@@ -34,7 +34,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({ paneIdx, pane, c
   const projectsById = useProjectStore((state) => state.projectsById);
   const activeMountIdBySession = useProjectStore((state) => state.activeMountIdBySession);
   const setActiveMountForSession = useProjectStore((state) => state.setActiveMountForSession);
-  const storeWorkspaceRoot = useWorkspaceStore((state) => state.workspaceRoot);
+  const rightOpen = useUiStore((state) => state.rightOpen);
   const mounts = React.useMemo(
     () => resolveSessionMounts(session, projectsById),
     [projectsById, session],
@@ -43,9 +43,10 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({ paneIdx, pane, c
     () => resolveActiveMountForSession(session, projectsById, activeMountIdBySession),
     [activeMountIdBySession, projectsById, session],
   );
+  // 仅当存在活跃会话且聚焦到真实挂载仓（或兼容旧单仓）时才允许读取文件系统，0 挂载与无会话一律为空态。
   const root = session
     ? resolveSessionFocusWorkspaceRoot(session, projectsById, activeMountIdBySession)
-    : storeWorkspaceRoot;
+    : '';
   const directoryCache = useWorkspaceStore((state) => state.directoryCache);
   const expanded = useWorkspaceStore((state) => state.expandedDirs[root] ?? EMPTY_DIRS);
   const unsupported = useWorkspaceStore((state) => state.supportsFsRpc === false);
@@ -67,13 +68,13 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({ paneIdx, pane, c
   const ui = useUiStore.getState;
 
   React.useEffect(() => {
-    if (!root) return;
+    if (!root || !rightOpen) return;
     ws().setExpandedDirs(root, ws().expandedDirs[root] ?? []);
     void ws().loadWorkspaceGit(root);
-  }, [root, ws]);
+  }, [root, rightOpen, ws]);
 
   React.useEffect(() => {
-    if (!root || flat) return;
+    if (!root || !rightOpen || flat) return;
     let active = true;
     setTreeError(null);
     for (const dir of ['', ...expanded]) {
@@ -85,10 +86,10 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({ paneIdx, pane, c
       }).finally(() => requests.current.delete(key));
     }
     return () => { active = false; };
-  }, [root, expanded, directoryCache, flat, ws]);
+  }, [root, rightOpen, expanded, directoryCache, flat, ws]);
 
   React.useEffect(() => {
-    if (!root || !flat || (search && term !== pane.fsFilter.trim())) return;
+    if (!root || !rightOpen || !flat || (search && term !== pane.fsFilter.trim())) return;
     if (searchCached) {
       setFound(searchCached);
       setSearching(false);

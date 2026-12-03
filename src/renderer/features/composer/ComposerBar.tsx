@@ -14,6 +14,7 @@ import {
   resolveActiveMountForSession,
   resolveSessionFocusWorkspaceRoot,
   resolveSessionMounts,
+  sanitizeWorkspaceRpcRoot,
   useProjectStore,
 } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
@@ -261,9 +262,12 @@ export function ComposerBar({
   const sessionFocusRoot = sessionSummary
     ? resolveSessionFocusWorkspaceRoot(sessionSummary, projectsById, activeMountIdBySession)
     : '';
+  const explicitWorkspaceRoot = sanitizeWorkspaceRpcRoot(propWorkspaceRoot);
+  // 对话态严格以当前会话聚焦工作区为准（0 挂载为空）；欢迎态以显式传入的预选项目或降级草稿目录为准，绝不误读残留旧仓。
   const effectiveWorkspaceRoot =
-    propWorkspaceRoot ||
-    (sessionSummary ? sessionFocusRoot : storeWorkspaceRoot || draftWorkspaceRoot || '');
+    resolvedMode === 'welcome'
+      ? explicitWorkspaceRoot
+      : explicitWorkspaceRoot || (sessionSummary ? sessionFocusRoot : sanitizeWorkspaceRpcRoot(storeWorkspaceRoot || draftWorkspaceRoot));
 
   const isTurnRunning =
     Boolean(effectiveSessionId) &&

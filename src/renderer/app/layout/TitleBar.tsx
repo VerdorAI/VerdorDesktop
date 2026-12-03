@@ -122,10 +122,17 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   }, [activeNodeId, navigate, parentSessionId]);
 
   const handleOpenFiles = React.useCallback(() => {
+    if (!isSessionRoute) return;
     useWorkspaceStore.getState().openRightSideForFile(null, 0);
-  }, []);
+  }, [isSessionRoute]);
+
+  const handleToggleRight = React.useCallback(() => {
+    if (!isSessionRoute) return;
+    toggleRight();
+  }, [isSessionRoute, toggleRight]);
 
   const showRightActions = !isWorkspaceRoute && !isSettingsRoute && !isConnectRoute;
+  const rightActionsDisabled = !isSessionRoute;
 
   const headerStyle: React.CSSProperties = isElectron
     ? ({
@@ -220,26 +227,45 @@ export const TitleBar: React.FC<TitleBarProps> = ({
             <button
               type="button"
               data-open-file="true"
+              disabled={rightActionsDisabled}
+              aria-disabled={rightActionsDisabled}
               onClick={handleOpenFiles}
               aria-label="打开文件系统"
-              title="打开文件系统"
-              className="flex size-8 items-center justify-center rounded-lg text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+              title={rightActionsDisabled ? '开启对话后可用' : '打开文件系统'}
+              className={cn(
+                'flex size-8 items-center justify-center rounded-lg text-muted-foreground tx-fast',
+                rightActionsDisabled
+                  ? 'cursor-not-allowed opacity-40'
+                  : 'cursor-pointer hover:bg-accent hover:text-foreground',
+              )}
             >
               <FolderOpen className="size-4" strokeWidth={1.75} />
             </button>
 
             <button
               type="button"
-              onClick={toggleRight}
-              aria-pressed={rightOpen}
-              aria-label={rightOpen ? '收起右侧面板' : '展开右侧面板'}
-              title={rightOpen ? '收起右侧面板 (⌘.)' : '展开右侧面板 (⌘.)'}
+              disabled={rightActionsDisabled}
+              aria-disabled={rightActionsDisabled}
+              onClick={handleToggleRight}
+              aria-pressed={!rightActionsDisabled && rightOpen}
+              aria-label={rightOpen && !rightActionsDisabled ? '收起右侧面板' : '展开右侧面板'}
+              title={
+                rightActionsDisabled
+                  ? '开启对话后可用'
+                  : rightOpen
+                    ? '收起右侧面板 (⌘.)'
+                    : '展开右侧面板 (⌘.)'
+              }
               className={cn(
-                'flex size-8 items-center justify-center rounded-lg tx-fast cursor-pointer hover:bg-accent hover:text-foreground',
-                rightOpen ? 'bg-accent/70 text-foreground' : 'text-muted-foreground',
+                'flex size-8 items-center justify-center rounded-lg tx-fast',
+                rightActionsDisabled
+                  ? 'cursor-not-allowed text-muted-foreground opacity-40'
+                  : rightOpen
+                    ? 'cursor-pointer bg-accent/70 text-foreground hover:bg-accent'
+                    : 'cursor-pointer text-muted-foreground hover:bg-accent hover:text-foreground',
               )}
             >
-              {rightOpen ? (
+              {rightOpen && !rightActionsDisabled ? (
                 <PanelRightClose className="size-4" strokeWidth={1.75} />
               ) : (
                 <PanelRightOpen className="size-4" strokeWidth={1.75} />

@@ -136,6 +136,10 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
         description: '展开 / 收起右侧面板',
         allowInInput: true,
         handler: () => {
+          if (!pathnameRef.current.includes('/sessions/')) {
+            useUiStore.getState().pushToast('开启对话后可使用右侧协作面板');
+            return;
+          }
           useUiStore.getState().toggleRight();
         },
       },
@@ -214,7 +218,10 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   const isFullWorkspaceRoute = location.pathname.endsWith('/workspace');
   const isSettingsRoute = location.pathname.endsWith('/settings');
   const isConnectRoute = location.pathname === '/connect';
-  const rightSideRouteVisible = !isFullWorkspaceRoute && !isSettingsRoute && !isConnectRoute;
+  const isSessionRoute = location.pathname.includes('/sessions/');
+  // 未开启对话（欢迎空态/新对话草稿页）及独立全屏页禁止展示与挂载右侧协作面板。
+  const rightSideRouteVisible =
+    isSessionRoute && !isFullWorkspaceRoute && !isSettingsRoute && !isConnectRoute;
   const showRightSide = rightOpen && rightSideRouteVisible;
 
   const insets = React.useMemo(

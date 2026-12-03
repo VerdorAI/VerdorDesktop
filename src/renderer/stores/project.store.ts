@@ -38,6 +38,12 @@ import { getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from './connection.store';
 import { useSessionStore } from './session.store';
 import { useWorkspaceStore } from './workspace.store';
+import {
+  isVirtualProjectProjectionRoot,
+  sanitizeWorkspaceRpcRoot,
+} from './workspace/helpers';
+
+export { isVirtualProjectProjectionRoot, sanitizeWorkspaceRpcRoot };
 
 // ==============================
 // 导出纯工具函数与路径展示辅助
@@ -94,7 +100,7 @@ export function resolveActiveMountForSession(
  * @remarks
  * - 当会话存在已挂载项目时，始终返回当前聚焦挂载点的 `activeTargetPath || originRootPath`；
  * - 当会话绑定了虚拟项目（`projectId` 非空）且挂载数为 0 时，返回 `''`（0 挂载空态）；
- * - 兼容存量无 `projectId` 的单仓旧会话，回退至 `effectiveCwd || workspaceRoot`。
+ * - 兼容存量无 `projectId` 的单仓旧会话，回退至清洗后的 `effectiveCwd || workspaceRoot`（绝不泄露虚拟投影根 `p/<hash>`）。
  */
 export function resolveSessionFocusWorkspaceRoot(
   session: SessionSummary__Output | null | undefined,
@@ -104,12 +110,12 @@ export function resolveSessionFocusWorkspaceRoot(
   if (!session) return '';
   const activeMount = resolveActiveMountForSession(session, projectsById, activeMountIdBySession);
   if (activeMount) {
-    return activeMount.activeTargetPath || activeMount.originRootPath || '';
+    return sanitizeWorkspaceRpcRoot(activeMount.activeTargetPath || activeMount.originRootPath);
   }
   if (session.projectId) {
     return '';
   }
-  return session.effectiveCwd || session.workspaceRoot || '';
+  return sanitizeWorkspaceRpcRoot(session.effectiveCwd || session.workspaceRoot);
 }
 
 /**

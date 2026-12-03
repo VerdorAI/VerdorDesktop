@@ -16,7 +16,7 @@ import { extractProjectName } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
-import { useProjectStore } from '@/stores/project.store';
+import { sanitizeWorkspaceRpcRoot, useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
@@ -119,7 +119,6 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
   const legacyDaemonMode = Boolean(unsupportedByNode[nodeKey]);
 
   const simulatedRuntime = useUiStore((s) => s.simulatedRuntime);
-  const openModuleInPane = useUiStore((s) => s.openModuleInPane);
   const setWorkspaceRoot = useWorkspaceStore((s) => s.setWorkspaceRoot);
 
   const capabilities = React.useMemo(
@@ -127,8 +126,16 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
     [simulatedRuntime],
   );
 
-  const effectiveWorkspaceRoot =
-    draftWorkspaceRoot || sessions[0]?.workspaceRoot || '';
+  const draftSelectedRoot = React.useMemo(() => {
+    if (draftRepoIds.length === 0) return '';
+    const firstRepo = registeredRepos.find((repo) => draftRepoIds.includes(repo.repoId));
+    return sanitizeWorkspaceRpcRoot(firstRepo?.originRootPath);
+  }, [draftRepoIds, registeredRepos]);
+
+  // 正常虚拟项目模式下默认 0 挂载纯对话（不继承历史会话的 p/<hash> 投影目录）；仅在旧版 Daemon 降级态回退历史路径。
+  const effectiveWorkspaceRoot = legacyDaemonMode
+    ? sanitizeWorkspaceRpcRoot(draftWorkspaceRoot || sessions[0]?.workspaceRoot)
+    : draftSelectedRoot;
 
   const defaultHarnessKind = React.useMemo<HarnessKind>(() => {
     const firstAvailable = harnesses.find(
@@ -423,12 +430,12 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
           <button
             type="button"
             data-open-diff="true"
-            onClick={() => {
-              openModuleInPane(0, 'git');
-            }}
-            className="rounded-full border border-border bg-card px-3.5 py-1.5 text-[13px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+            disabled
+            aria-disabled="true"
+            title="开启对话并挂载项目后可用"
+            className="rounded-full border border-border bg-card px-3.5 py-1.5 text-[13px] text-muted-foreground opacity-45 cursor-not-allowed"
           >
-            打开右侧 Git 变更面板
+            打开右侧 Git 变更面板（需先开启对话）
           </button>
         </div>
       </div>

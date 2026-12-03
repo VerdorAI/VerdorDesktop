@@ -14,6 +14,7 @@ import { BookOpen, Loader2, RefreshCw, Sparkles, X } from 'lucide-react';
 import { normalizeSkillList, type SkillInfo__Output } from '@shared/types/index';
 import { cn } from '@/lib/utils';
 import { getVerdorClient } from '@/platform/runtime';
+import { sanitizeWorkspaceRpcRoot } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 
@@ -200,8 +201,10 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
     propProjectId !== undefined ? propProjectId : (storeSession?.projectId ?? '');
   const effectiveWorkspacePath =
     propWorkspacePath !== undefined
-      ? propWorkspacePath
-      : storeSession?.effectiveCwd || storeSession?.workspaceRoot || '';
+      ? sanitizeWorkspaceRpcRoot(propWorkspacePath)
+      : effectiveSessionId && effectiveProjectId
+        ? ''
+        : sanitizeWorkspaceRpcRoot(storeSession?.workspaceRoot || storeSession?.effectiveCwd);
 
   const [open, setOpen] = React.useState(defaultOpen);
   const [skills, setSkills] = React.useState<SkillInfo__Output[]>(() =>

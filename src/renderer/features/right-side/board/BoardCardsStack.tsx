@@ -6,6 +6,11 @@ import { selectLiveOverviewSnapshot } from '@/entities/live-overview';
 import { useTerminalTasks } from '@/features/terminal/useTerminalTasks';
 import { useConnectionStore } from '@/stores/connection.store';
 import { usePluginStore } from '@/stores/plugin.store';
+import {
+  resolveSessionFocusWorkspaceRoot,
+  sanitizeWorkspaceRpcRoot,
+  useProjectStore,
+} from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useTerminalStore } from '@/stores/terminal.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
@@ -24,16 +29,24 @@ export function BoardCardsStack({ paneIdx = 0, embedded = false }: { paneIdx?: 0
   const sessions = useSessionStore((state) => state.sessions);
   const subSessionsByParentId = useSessionStore((state) => state.subSessionsByParentId);
   const pendingApprovalBySession = useSessionStore((state) => state.pendingApprovalBySession);
-  const effectiveCwd = view.session?.effectiveCwd || workspaceRoot;
+  const projectsById = useProjectStore((state) => state.projectsById);
+  const activeMountIdBySession = useProjectStore((state) => state.activeMountIdBySession);
+  const focusWorkspaceRoot = view.session
+    ? resolveSessionFocusWorkspaceRoot(view.session, projectsById, activeMountIdBySession)
+    : sanitizeWorkspaceRpcRoot(workspaceRoot);
   const cachedGitStatus = useWorkspaceStore((state) =>
-    state.gitStatusByRoot[effectiveCwd] ?? (!state.gitStatusRoot || state.gitStatusRoot === effectiveCwd ? state.gitStatus : null));
+    focusWorkspaceRoot
+      ? (state.gitStatusByRoot[focusWorkspaceRoot] ??
+        (!state.gitStatusRoot || state.gitStatusRoot === focusWorkspaceRoot ? state.gitStatus : null))
+      : null,
+  );
   const tasks = useTerminalStore((state) => state.tasks);
   const detectedLocalUrls = useTerminalStore((state) => state.detectedLocalUrls);
   const boardStatusItems = usePluginStore((state) => state.boardStatusItems);
   const connection = useConnectionStore((state) => state.connection);
   const activeNodeId = useConnectionStore((state) => state.activeNodeId);
   const [localGit, setLocalGit] = useState<{ root: string; status: GetGitStatusResponse__Output } | null>(null);
-  const gitStatus = cachedGitStatus ?? (connection.status === 'connected' && localGit?.root === effectiveCwd ? localGit.status : null);
+  const gitStatus = cachedGitStatus ?? (connection.status === 'connected' && focusWorkspaceRoot && localGit?.root === focusWorkspaceRoot ? localGit.status : null);
 
   const activeSessionId = view.session?.sessionId || sessionId || '';
   const isTopLevelSession =
@@ -62,13 +75,13 @@ export function BoardCardsStack({ paneIdx = 0, embedded = false }: { paneIdx?: 0
   }, [activeSessionId, connection.status, isTopLevelSession, subSessionsByParentId]);
 
   useEffect(() => {
-    if (connection.status !== 'connected' || !effectiveCwd || cachedGitStatus) return;
+    if (connection.status !== 'connected' || !focusWorkspaceRoot || cachedGitStatus) return;
     let cancelled = false;
-    void getVerdorClient().getGitStatus(effectiveCwd).then((status) => {
-      if (!cancelled) setLocalGit({ root: effectiveCwd, status });
+    void getVerdorClient().getGitStatus(focusWorkspaceRoot).then((status) => {
+      if (!cancelled) setLocalGit({ root: focusWorkspaceRoot, status });
     }).catch(() => {});
     return () => { cancelled = true; };
-  }, [connection.status, connection.handshake?.daemonEpoch, effectiveCwd, cachedGitStatus]);
+  }, [connection.status, connection.handshake?.daemonEpoch, focusWorkspaceRoot, cachedGitStatus]);
 
   const handleFocusSubSession = useCallback(
     (targetSessionId: string) => {

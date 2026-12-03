@@ -8,6 +8,7 @@ import {
   resolveActiveMountForSession,
   resolveSessionFocusWorkspaceRoot,
   resolveSessionMounts,
+  sanitizeWorkspaceRpcRoot,
   useProjectStore,
 } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
@@ -36,13 +37,13 @@ const tabs: readonly [GitSubView, string][] = [['changes', '变更'], ['worktree
 const filters: readonly [GitDiffFilter, string][] = [['all', '全部'], ['staged', '已暂存'], ['unstaged', '未暂存']];
 
 export const RightGitPane: React.FC<RightGitPaneProps> = ({ paneIdx, pane, className }) => {
-  const workspaceRoot = useWorkspaceStore((state) => state.workspaceRoot);
   const gitTarget = useWorkspaceStore((state) => state.gitTargetRoot);
   const subView = useWorkspaceStore((state) => state.gitSubView);
   const filter = useWorkspaceStore((state) => state.diffFilter);
   const reviewQueue = useWorkspaceStore((state) => state.pendingReviewComments);
   const writable = useWorkspaceStore((state) => state.gitCapabilities.supportsStageCommitRpc !== false);
   const diffCache = useWorkspaceStore((state) => state.fileDiffCache);
+  const rightOpen = useUiStore((state) => state.rightOpen);
   const session = useSessionStore((state) => state.view.session);
   const timeline = useSessionStore((state) => state.view.items);
   const projectsById = useProjectStore((state) => state.projectsById);
@@ -56,10 +57,11 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({ paneIdx, pane, class
     () => resolveActiveMountForSession(session, projectsById, activeMountIdBySession),
     [activeMountIdBySession, projectsById, session],
   );
+  // 仅当存在活跃会话且聚焦到真实挂载仓（或兼容旧单仓）时才允许读取 Git 状态，0 挂载与无会话一律为空态。
   const home = session
     ? resolveSessionFocusWorkspaceRoot(session, projectsById, activeMountIdBySession)
-    : workspaceRoot;
-  const root = gitTarget || home;
+    : '';
+  const root = home ? sanitizeWorkspaceRpcRoot(gitTarget) || home : '';
   const gitStatus = useWorkspaceStore((state) => state.gitStatusByRoot[root] ??
     (state.gitStatusRoot === root || !state.gitStatusRoot ? state.gitStatus : null));
   const loading = useWorkspaceStore((state) => state.loadingGit && state.gitStatusRoot === root);
@@ -103,12 +105,12 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({ paneIdx, pane, class
   const stagedCount = allFiles.filter((file) => file.staged).length;
 
   React.useEffect(() => {
-    if (!root) return;
+    if (!root || !rightOpen) return;
     setSelected(new Set()); setMulti(false); setConfirmDiscard(null); setActive(null);
     setMessage(''); setAmend(false); setFeedback(null);
     ws().setExpandedDirs(root, ws().expandedDirs[root] ?? []);
     void ws().loadWorkspaceGit(root);
-  }, [root, ws]);
+  }, [root, rightOpen, ws]);
 
   React.useEffect(() => {
     if (!sheetOpen || !currentPath) {

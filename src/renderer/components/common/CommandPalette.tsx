@@ -114,6 +114,45 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
   }, [open]);
 
   const effectiveNodeId = activeNodeId ?? extractNodeIdFromPath(location.pathname);
+  const isSessionRoute = location.pathname.includes('/sessions/');
+
+  const guardedOpenModuleInPane = React.useCallback(
+    (paneIndex: 0 | 1, moduleId: Parameters<typeof openModuleInPane>[1]) => {
+      if (!isSessionRoute) {
+        pushToast('开启对话后可使用右侧协作面板');
+        return;
+      }
+      openModuleInPane(paneIndex, moduleId);
+    },
+    [isSessionRoute, openModuleInPane, pushToast],
+  );
+
+  const guardedSetRightOpen = React.useCallback(
+    (nextOpen: boolean) => {
+      if (nextOpen && !isSessionRoute) {
+        pushToast('开启对话后可使用右侧协作面板');
+        return;
+      }
+      setRightOpen(nextOpen);
+    },
+    [isSessionRoute, pushToast, setRightOpen],
+  );
+
+  const guardedToggleRight = React.useCallback(() => {
+    if (!isSessionRoute) {
+      pushToast('开启对话后可使用右侧协作面板');
+      return;
+    }
+    toggleRight();
+  }, [isSessionRoute, pushToast, toggleRight]);
+
+  const guardedToggleRightSplit = React.useCallback(() => {
+    if (!isSessionRoute) {
+      pushToast('开启对话后可使用右侧协作面板');
+      return;
+    }
+    toggleRightSplit();
+  }, [isSessionRoute, pushToast, toggleRightSplit]);
 
   const sortedSessions = React.useMemo(
     () => sortCommandPaletteSessions(sessions, pinnedSessionIds),
@@ -177,10 +216,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
         shortcutSidebar,
         shortcutRight,
         runAndClose,
-        openModuleInPane,
-        setRightOpen,
-        toggleRightSplit,
-        toggleRight,
+        openModuleInPane: guardedOpenModuleInPane,
+        setRightOpen: guardedSetRightOpen,
+        toggleRightSplit: guardedToggleRightSplit,
+        toggleRight: guardedToggleRight,
         setTheme,
         toggleSidebar,
         setMotionMode,
@@ -206,10 +245,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
       shortcutSidebar,
       shortcutRight,
       runAndClose,
-      openModuleInPane,
-      setRightOpen,
-      toggleRightSplit,
-      toggleRight,
+      guardedOpenModuleInPane,
+      guardedSetRightOpen,
+      guardedToggleRightSplit,
+      guardedToggleRight,
       setTheme,
       toggleSidebar,
       setMotionMode,

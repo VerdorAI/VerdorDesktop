@@ -4,6 +4,33 @@ import type { PendingReviewComment } from '../workspace.store';
 export const FILE_PAGE_BYTES = 256 * 1024;
 export const FILE_PREVIEW_LIMIT = 40;
 
+const VIRTUAL_PROJECT_PROJECTION_ROOT_RE = /(?:^|[\\/])\.verdor[\\/]daemon[\\/]p[\\/][a-f0-9]+$/i;
+
+/**
+ * 判断路径是否为不可直接作为 Workspace RPC 目标的虚拟项目投影根目录（`.../.verdor/daemon/p/<project_hash>`）。
+ *
+ * @remarks
+ * 虚拟项目根目录本身不带 `<mount_alias>`，Daemon 路径翻译器会对其返回 `INVALID_ARGUMENT`；
+ * 带 `<mount_alias>` 的子路径（如 `.../p/<hash>/<alias>`）不受拦截。
+ */
+export function isVirtualProjectProjectionRoot(rawPath: string | null | undefined): boolean {
+  const trimmed = (rawPath || '').trim().replace(/[\\/]+$/, '');
+  if (!trimmed) return false;
+  return VIRTUAL_PROJECT_PROJECTION_ROOT_RE.test(trimmed);
+}
+
+/**
+ * 清洗供 Workspace RPC（Git / 文件树 / `@mention` / 目录监听）使用的工作区根路径。
+ * 若入参为空或指向虚拟项目投影根目录（`p/<hash>`），统一归一化为空串 `''`。
+ */
+export function sanitizeWorkspaceRpcRoot(rawPath: string | null | undefined): string {
+  const trimmed = (rawPath || '').trim();
+  if (!trimmed || isVirtualProjectProjectionRoot(trimmed)) {
+    return '';
+  }
+  return trimmed;
+}
+
 export function isUnimplemented(error: unknown): boolean {
   const code = (error as { code?: unknown } | null)?.code;
   return code === 12 || code === 'UNIMPLEMENTED' || code === 'unimplemented' ||

@@ -125,7 +125,7 @@ export function RightSideTerminalTab({ paneIdx = 0, visible }: RightSideTerminal
         {!tasks.length && (
           <div className="flex h-full flex-col items-center justify-center gap-2 text-xs text-muted-foreground">
             <SquareTerminal className="size-5" aria-hidden="true" />
-            <p>{workspaceRoot ? '暂无终端或会话后台任务' : '选择工作区后可新建用户终端'}</p>
+            <p>{workspaceRoot ? '暂无终端或会话后台任务' : '当前对话未挂载项目，挂载后可新建工作区终端'}</p>
           </div>
         )}
         {tasks.map((task) => (

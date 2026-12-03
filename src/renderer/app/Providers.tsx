@@ -8,7 +8,7 @@ import { useBrowserStore } from '@/stores/browser.store';
 import { useConnectionStore } from '@/stores/connection.store';
 import { usePetStore } from '@/stores/pet.store';
 import { usePluginStore } from '@/stores/plugin.store';
-import { useProjectStore } from '@/stores/project.store';
+import { sanitizeWorkspaceRpcRoot, useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useTerminalStore } from '@/stores/terminal.store';
 import { useUiStore } from '@/stores/ui.store';
@@ -55,8 +55,9 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
       .then((prefs) => {
         if (!prefs) return;
         if (prefs.lastWorkspaceRoot) {
-          useSessionStore.setState({ draftWorkspaceRoot: prefs.lastWorkspaceRoot });
-          useWorkspaceStore.getState().setWorkspaceRoot(prefs.lastWorkspaceRoot);
+          const safeLastRoot = sanitizeWorkspaceRpcRoot(prefs.lastWorkspaceRoot);
+          useSessionStore.setState({ draftWorkspaceRoot: safeLastRoot });
+          useWorkspaceStore.getState().setWorkspaceRoot(safeLastRoot);
         }
         if (typeof prefs.terminalOpen === 'boolean') {
           useTerminalStore.setState({ drawerOpen: prefs.terminalOpen });
@@ -96,8 +97,9 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
       if (state.status === 'connected') {
         const workspace = useWorkspaceStore.getState();
         const { draftWorkspaceRoot } = useSessionStore.getState();
-        if (!workspace.workspaceRoot && draftWorkspaceRoot) {
-          workspace.setWorkspaceRoot(draftWorkspaceRoot);
+        const safeDraftRoot = sanitizeWorkspaceRpcRoot(draftWorkspaceRoot);
+        if (!workspace.workspaceRoot && safeDraftRoot) {
+          workspace.setWorkspaceRoot(safeDraftRoot);
         }
         void useProjectStore.getState().loadRegisteredRepos();
         void useSessionStore.getState().refreshSessions();

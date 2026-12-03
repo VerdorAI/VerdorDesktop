@@ -19,6 +19,11 @@ import {
 } from '@/features/composer/index';
 import { cn } from '@/lib/utils';
 import { useConnectionStore } from '@/stores/connection.store';
+import {
+  resolveSessionFocusWorkspaceRoot,
+  sanitizeWorkspaceRpcRoot,
+  useProjectStore,
+} from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
@@ -187,13 +192,18 @@ export function SessionChatPage({
   const activeTurnStatus = useSessionStore((s) => s.activeTurn?.status ?? null);
   const lastError = useSessionStore((s) => s.view.lastError);
   const harnesses = useConnectionStore((s) => s.connection.harnesses);
+  const projectsById = useProjectStore((s) => s.projectsById);
+  const activeMountIdBySession = useProjectStore((s) => s.activeMountIdBySession);
   const setWorkspaceRoot = useWorkspaceStore((s) => s.setWorkspaceRoot);
   const pushToast = useUiStore((s) => s.pushToast);
 
   const effectiveSessionId = sessionId ?? activeSessionId;
   const sessionKey = (effectiveSessionId || '').trim();
-  const sessionWorkspaceRoot = sessionSummary?.effectiveCwd || sessionSummary?.workspaceRoot || '';
-  const effectiveWorkspaceRoot = workspaceRoot || sessionWorkspaceRoot;
+  const sessionFocusRoot = React.useMemo(
+    () => resolveSessionFocusWorkspaceRoot(sessionSummary, projectsById, activeMountIdBySession),
+    [activeMountIdBySession, projectsById, sessionSummary],
+  );
+  const effectiveWorkspaceRoot = sanitizeWorkspaceRpcRoot(workspaceRoot) || sessionFocusRoot;
 
   // H13：按 sessionId 隔离未发送草稿，切换会话时保存旧草稿并加载目标会话草稿
   const draftBySessionRef = React.useRef<Map<string, string>>(new Map());
@@ -243,9 +253,8 @@ export function SessionChatPage({
     void selectSession(sessionId);
   }, [sessionId, activeSessionId, selectSession]);
 
-  // 将当前有效工作区路径同步到 WorkspaceStore，服务右侧检查器与 @mention 文件补全。
+  // 将当前有效工作区路径同步到 WorkspaceStore（0 挂载纯对话同步清空为 ''，杜绝残留旧仓或泄露 p/<hash>）。
   React.useEffect(() => {
-    if (!effectiveWorkspaceRoot) return;
     setWorkspaceRoot(effectiveWorkspaceRoot);
   }, [effectiveWorkspaceRoot, setWorkspaceRoot]);
 

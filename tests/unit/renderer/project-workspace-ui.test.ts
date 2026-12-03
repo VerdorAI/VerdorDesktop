@@ -23,11 +23,14 @@ vi.mock('zustand', async () => {
   };
 });
 
+import type { VerdorClient } from '@shared/contracts/desktop-api';
 import type {
   PendingApproval__Output,
   ProjectMount__Output,
   RegisteredRepo__Output,
 } from '@shared/types/index';
+import { TitleBar } from '@/app/layout/TitleBar';
+import { WelcomeStage } from '@/app/layout/WelcomeStage';
 import { createVerdorRouter, validateSettingsSearch } from '@/app/routes';
 import { ApprovalItem } from '@/features/approval/ApprovalItem';
 import { parseProjectMountApproval } from '@/features/approval/approvalPreview';
@@ -41,11 +44,16 @@ import {
   MountRepoSwitcher,
   UnmountedWorkspaceEmptyState,
 } from '@/features/right-side/MountRepoSwitcher';
-import { setSimulatedRuntimeOverride } from '@/platform/runtime';
+import { setSimulatedRuntimeOverride, setVerdorClientForTests } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
-import { useProjectStore } from '@/stores/project.store';
+import {
+  isVirtualProjectProjectionRoot,
+  sanitizeWorkspaceRpcRoot,
+  useProjectStore,
+} from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
+import { useWorkspaceStore } from '@/stores/workspace.store';
 
 const sampleRepos: RegisteredRepo__Output[] = [
   {
@@ -95,9 +103,11 @@ const sampleMounts: ProjectMount__Output[] = [
 
 afterEach(() => {
   vi.restoreAllMocks();
+  setVerdorClientForTests(null);
   setSimulatedRuntimeOverride(null);
   useProjectStore.getState().reset();
   useSessionStore.getState().reset();
+  useWorkspaceStore.getState().reset();
   useUiStore.getState().reset();
   useConnectionStore.setState({ activeNodeId: 'local-default' });
 });
@@ -335,5 +345,88 @@ describe('Virtual Project Workspace UI components & route guards', () => {
     });
     const missingHtml = renderCapsule('session');
     expect(missingHtml).toContain('text-amber');
+  });
+
+  it('拦截虚拟项目根路径 p/<hash>，0 挂载纯对话绝不向 Daemon 发送无效 Workspace RPC', async () => {
+    const virtualRoot = '/Users/demo/.verdor/daemon/p/310178367b5f5653';
+    expect(isVirtualProjectProjectionRoot(virtualRoot)).toBe(true);
+    expect(isVirtualProjectProjectionRoot(`${virtualRoot}/`)).toBe(true);
+    expect(isVirtualProjectProjectionRoot(`${virtualRoot}/VerdorDesktop`)).toBe(false);
+    expect(sanitizeWorkspaceRpcRoot(virtualRoot)).toBe('');
+    expect(sanitizeWorkspaceRpcRoot('/Users/demo/Projects/VerdorDesktop')).toBe(
+      '/Users/demo/Projects/VerdorDesktop',
+    );
+
+    const listDirectory = vi.fn();
+    const completeMention = vi.fn();
+    const getGitStatus = vi.fn();
+    const listWorktrees = vi.fn();
+    const watchWorkspaceDirs = vi.fn();
+    setVerdorClientForTests({
+      listDirectory,
+      completeMention,
+      getGitStatus,
+      listWorktrees,
+      watchWorkspaceDirs,
+    } as unknown as VerdorClient);
+
+    const ws = useWorkspaceStore.getState();
+    ws.setWorkspaceRoot(virtualRoot);
+    expect(useWorkspaceStore.getState().workspaceRoot).toBe('');
+
+    await expect(ws.loadDirectory(virtualRoot, '')).resolves.toEqual([]);
+    await expect(ws.completeMention(virtualRoot, '', 8)).resolves.toEqual([]);
+    await ws.loadWorkspaceGit(virtualRoot);
+    ws.setExpandedDirs(virtualRoot, []);
+
+    expect(listDirectory).not.toHaveBeenCalled();
+    expect(completeMention).not.toHaveBeenCalled();
+    expect(getGitStatus).not.toHaveBeenCalled();
+    expect(listWorktrees).not.toHaveBeenCalled();
+    expect(watchWorkspaceDirs).not.toHaveBeenCalled();
+  });
+
+  it('未开启对话（欢迎态）禁用 TitleBar 右侧栏/文件系统入口与 WelcomeStage 右侧 Git 快捷入口，进入对话后恢复可用', async () => {
+    const prevConn = useConnectionStore.getState().connection;
+    useConnectionStore.setState({
+      activeNodeId: 'local-default',
+      connection: { ...prevConn, status: 'connected' },
+    });
+    const welcomeRouter = createVerdorRouter(undefined, {
+      history: createMemoryHistory({ initialEntries: ['/nodes/local-default'] }),
+    });
+    await welcomeRouter.load();
+
+    const welcomeTitleHtml = renderToStaticMarkup(
+      React.createElement(RouterContextProvider, {
+        router: welcomeRouter,
+        children: React.createElement(TitleBar),
+      }),
+    );
+    expect(welcomeTitleHtml).toContain('title="开启对话后可用"');
+    expect(welcomeTitleHtml).toContain('aria-disabled="true"');
+
+    const welcomeStageHtml = renderToStaticMarkup(
+      React.createElement(RouterContextProvider, {
+        router: welcomeRouter,
+        children: React.createElement(WelcomeStage),
+      }),
+    );
+    expect(welcomeStageHtml).toContain('data-open-diff="true"');
+    expect(welcomeStageHtml).toContain('开启对话并挂载项目后可用');
+
+    const sessionRouter = createVerdorRouter(undefined, {
+      history: createMemoryHistory({ initialEntries: ['/nodes/local-default/sessions/sess-1'] }),
+    });
+    await sessionRouter.load();
+
+    const sessionTitleHtml = renderToStaticMarkup(
+      React.createElement(RouterContextProvider, {
+        router: sessionRouter,
+        children: React.createElement(TitleBar),
+      }),
+    );
+    expect(sessionTitleHtml).toContain('title="打开文件系统"');
+    expect(sessionTitleHtml).not.toContain('title="开启对话后可用"');
   });
 });

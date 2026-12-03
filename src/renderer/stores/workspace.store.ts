@@ -26,7 +26,8 @@ import { useSessionStore } from './session.store';
 import { buildSessionEditMap } from '@/features/right-side/rightPaneUtils';
 import {
   createPreviewUrl, FILE_PAGE_BYTES, FILE_PREVIEW_LIMIT, fileDiffKey, formatPendingReviewForComposer,
-  isUnimplemented, mentionDirectoryEntries, parentDirectory, splitGitChanges, workspaceCacheKey, workspaceRelativePath,
+  isUnimplemented, mentionDirectoryEntries, parentDirectory, sanitizeWorkspaceRpcRoot, splitGitChanges,
+  workspaceCacheKey, workspaceRelativePath,
 } from './workspace/helpers';
 
 export { fileDiffKey, formatPendingReviewForComposer, workspaceCacheKey, workspaceRelativePath };
@@ -396,7 +397,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
     supportsFsRpc: null,
 
     setWorkspaceRoot: (workspaceRoot) => {
-      set({ workspaceRoot });
+      set({ workspaceRoot: sanitizeWorkspaceRpcRoot(workspaceRoot) });
     },
 
     rememberCanonicalRoot: (root, canonicalRoot) => {
@@ -407,13 +408,13 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
 
     loadWorkspaceGit: async (workspaceRoot) => {
       const state = get();
-      const targetRoot = workspaceRoot ?? state.gitTargetRoot ?? state.workspaceRoot;
+      const targetRoot = sanitizeWorkspaceRpcRoot(workspaceRoot ?? state.gitTargetRoot ?? state.workspaceRoot);
       const foreground = !state.gitTargetRoot || state.gitTargetRoot === targetRoot;
       const request = foreground ? ++gitRequest : gitRequest;
       const epoch = generation;
       const revision = version(gitVersions, targetRoot);
       if (!targetRoot) {
-        set({ gitStatusRoot: '', gitStatus: null, worktrees: [], loadingGit: false });
+        set({ gitStatusRoot: '', gitStatus: null, worktrees: [], loadingGit: false, lastError: null });
         return;
       }
 
@@ -449,14 +450,16 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
     },
 
     completeMention: async (workspaceRoot, query, limit = 20) => {
-      const cacheKey = `${workspaceRoot}::${query}::${limit}`;
+      const safeRoot = sanitizeWorkspaceRpcRoot(workspaceRoot);
+      if (!safeRoot) return [];
+      const cacheKey = `${safeRoot}::${query}::${limit}`;
       const epoch = generation;
-      const revision = version(readVersions, workspaceRoot);
+      const revision = version(readVersions, safeRoot);
       const cached = get().mentionsCache[cacheKey];
       if (cached) return cached;
 
-      const candidates = await getVerdorClient().completeMention(workspaceRoot, query, limit);
-      if (generation !== epoch || revision !== version(readVersions, workspaceRoot)) return candidates;
+      const candidates = await getVerdorClient().completeMention(safeRoot, query, limit);
+      if (generation !== epoch || revision !== version(readVersions, safeRoot)) return candidates;
       set((prev) => ({
         mentionsCache: {
           ...prev.mentionsCache,
@@ -467,7 +470,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
     },
 
     loadSkills: async (workspaceRoot) => {
-      const targetRoot = workspaceRoot ?? get().workspaceRoot;
+      const targetRoot = sanitizeWorkspaceRpcRoot(workspaceRoot ?? get().workspaceRoot);
       if (!targetRoot) {
         set({ skills: [] });
         return [];
@@ -681,25 +684,27 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
     },
 
     loadDirectory: async (root, dir = '', includeIgnored = true) => {
-      const key = workspaceCacheKey(root, dir);
+      const safeRoot = sanitizeWorkspaceRpcRoot(root);
+      if (!safeRoot) return [];
+      const key = workspaceCacheKey(safeRoot, dir);
       const cached = get().directoryCache[key];
       if (cached && (!includeIgnored || !filteredDirectories.has(key))) {
         return includeIgnored ? cached : cached.filter((entry) => !entry.isIgnored);
       }
       const epoch = generation;
-      const revision = version(readVersions, root);
-      const current = () => generation === epoch && version(readVersions, root) === revision;
+      const revision = version(readVersions, safeRoot);
+      const current = () => generation === epoch && version(readVersions, safeRoot) === revision;
       let entries: DirectoryEntry__Output[] | undefined;
       if (get().supportsFsRpc !== false) {
         try {
-          ({ entries } = await getVerdorClient().listDirectory({ workspaceRoot: root, relativeDir: dir, includeIgnored }));
+          ({ entries } = await getVerdorClient().listDirectory({ workspaceRoot: safeRoot, relativeDir: dir, includeIgnored }));
           if (current()) set({ supportsFsRpc: true });
         } catch (error) {
           if (!isUnimplemented(error)) throw error;
           if (current()) set({ supportsFsRpc: false });
         }
       }
-      entries ??= mentionDirectoryEntries(root, dir, await get().completeMention(root, '', 300));
+      entries ??= mentionDirectoryEntries(safeRoot, dir, await get().completeMention(safeRoot, '', 300));
       if (current() && (includeIgnored || !get().directoryCache[key] || filteredDirectories.has(key))) {
         if (includeIgnored) filteredDirectories.delete(key);
         else filteredDirectories.add(key);
@@ -709,20 +714,22 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
     },
 
     setExpandedDirs: (root, dirs) => {
+      const safeRoot = sanitizeWorkspaceRpcRoot(root);
+      if (!safeRoot) return;
       const relativeDirs = [...new Set(dirs.filter(Boolean))];
-      set((prev) => ({ expandedDirs: { ...prev.expandedDirs, [root]: relativeDirs } }));
-      clearTimeout(watches.get(root));
-      if (unsupportedWatchRoots.has(root)) return;
+      set((prev) => ({ expandedDirs: { ...prev.expandedDirs, [safeRoot]: relativeDirs } }));
+      clearTimeout(watches.get(safeRoot));
+      if (unsupportedWatchRoots.has(safeRoot)) return;
       const epoch = generation;
-      watches.set(root, setTimeout(() => {
-        watches.delete(root);
+      watches.set(safeRoot, setTimeout(() => {
+        watches.delete(safeRoot);
         void getVerdorClient().watchWorkspaceDirs({
-          workspaceRoot: root, relativeDirs: ['', ...relativeDirs], includeGitDir: true,
+          workspaceRoot: safeRoot, relativeDirs: ['', ...relativeDirs], includeGitDir: true,
         }).then(({ workspaceRoot }) => {
-          if (generation === epoch) get().rememberCanonicalRoot(root, workspaceRoot);
+          if (generation === epoch) get().rememberCanonicalRoot(safeRoot, workspaceRoot);
         }).catch((error: unknown) => {
           if (generation !== epoch) return;
-          if (isUnimplemented(error)) unsupportedWatchRoots.add(root);
+          if (isUnimplemented(error)) unsupportedWatchRoots.add(safeRoot);
           else console.warn('工作区目录监听注册失败', error);
         });
       }, 180));
@@ -780,14 +787,15 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
     },
 
     readWorkspaceFile: async (root, inputPath, { allowImage = false, offsetBytes, append = false } = {}) => {
-      if (get().supportsFsRpc === false) return null;
-      const path = workspaceRelativePath(root, inputPath);
-      const key = workspaceCacheKey(root, path);
+      const safeRoot = sanitizeWorkspaceRpcRoot(root);
+      if (!safeRoot || get().supportsFsRpc === false) return null;
+      const path = workspaceRelativePath(safeRoot, inputPath);
+      const key = workspaceCacheKey(safeRoot, path);
       const cached = get().filePreviewCache[key];
       if (!append && !offsetBytes && cached && (!allowImage || cached.requestedImage)) return usePreview(key, cached);
       const epoch = generation;
-      const revision = version(readVersions, root);
-      const current = () => generation === epoch && version(readVersions, root) === revision;
+      const revision = version(readVersions, safeRoot);
+      const current = () => generation === epoch && version(readVersions, safeRoot) === revision;
       const offset = append && cached ? offsetBytes ?? cached.nextOffsetBytes ?? 0 : offsetBytes ?? 0;
       if (append && cached && cached.nextOffsetBytes !== undefined && offset !== cached.nextOffsetBytes) {
         throw new Error('文件预览分段偏移已失效');
@@ -795,7 +803,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       let data;
       try {
         data = await getVerdorClient().readWorkspaceFile({
-          workspaceRoot: root, relativePath: path, offsetBytes: offset, maxBytes: FILE_PAGE_BYTES,
+          workspaceRoot: safeRoot, relativePath: path, offsetBytes: offset, maxBytes: FILE_PAGE_BYTES,
           allowBinaryImage: allowImage,
         });
       } catch (error) {
