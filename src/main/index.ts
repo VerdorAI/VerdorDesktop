@@ -1,17 +1,57 @@
+/**
+ * `[Main]` ZephyrDesktop Electron 主进程应用启动入口与核心服务装配管线。
+ *
+ * @remarks
+ * 本模块运行于 Electron `main` 主进程（构建产物 `dist/main/index.cjs`），负责编排从协议注册、
+ * 单实例锁定到窗口与后端连接建立的完整初始化链路，严禁在 `preload` 或 `renderer` 进程引入。
+ *
+ * ## 启动与初始化顺序
+ *
+ * 1. 在 `app.whenReady()` 之前同步调用 {@link registerPluginProtocolScheme}，将 `verdor-plugin://`
+ *    注册为标准安全特权协议；
+ * 2. 注册进程级 `uncaughtException` 与 `unhandledRejection` 兜底日志监听；
+ * 3. 调用 {@link acquireSingleInstanceLock} 抢占系统级单实例锁（失败时立即退出）；
+ * 4. 在 `app.whenReady()` 回调内依次装配：
+ *    - {@link ConnectionManager}（管理本地/远端 gRPC 通道与临时边车）；
+ *    - {@link registerZephyrIpc}（挂载全部领域 `ipcMain.handle` 与向渲染层广播的事件总线）；
+ *    - {@link registerPluginProtocolHandler}（挂载代理 `verdor-plugin://` 资产读取处理器）；
+ *    - {@link WindowManager}、{@link TrayManager} 与 {@link setupApplicationMenu}；
+ *    - {@link registerAppLifecycle} 挂载跨平台窗口激活与 `before-quit` 优雅退出链；
+ *    - 拉起首个主工作台窗口。
+ *
+ * ## 安全与资源释放边界
+ *
+ * - 全部受管窗口在 {@link WindowManager} 中强制启用 `contextIsolation: true`、
+ *   `nodeIntegration: false` 与 `sandbox: true`；
+ * - 退出时通过 {@link registerAppLifecycle} 异步逆序释放协议处理器、IPC 通道、托盘实例、
+ *   gRPC 通道、受管 SSH 隧道与临时边车进程。
+ *
+ * @packageDocumentation
+ */
+
 import { app } from 'electron';
-import { acquireSingleInstanceLock, registerAppLifecycle } from './app/lifecycle';
-import { setupApplicationMenu } from './app/menu';
-import { TrayManager } from './app/tray';
-import { WindowManager } from './app/window-manager';
+import {
+  acquireSingleInstanceLock,
+  registerAppLifecycle,
+  setupApplicationMenu,
+  TrayManager,
+  WindowManager,
+} from './app';
 import { ConnectionManager } from './connection-manager';
 import { registerZephyrIpc } from './ipc';
 import {
   registerPluginProtocolHandler,
   registerPluginProtocolScheme,
-} from './protocol/plugin-protocol';
+} from './protocol';
 
+// ==============================
+// 协议预注册与主进程引导启动逻辑
+// ==============================
+
+// 必须在 app.whenReady() 之前注册自定义协议特权配置，否则 Electron 会抛出生命周期异常
 registerPluginProtocolScheme();
 
+// 保留主窗口管理器引用，供单实例二次拉起（second-instance）回调聚焦窗口
 let windowManager: WindowManager | null = null;
 
 process.on('uncaughtException', (err) => {

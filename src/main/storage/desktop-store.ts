@@ -1,253 +1,69 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import path from 'node:path';
 import type {
   DesktopPreferences,
-  PersistedRightPaneState,
   RemoteNodeProfile,
   RemoteTransportKind,
-  RightSideModuleId,
 } from '../../shared/types';
 import type { ResolvedZephyrPaths } from '../daemon/paths';
+import {
+  ensurePrivateDir,
+  sanitizePreferences,
+  VALID_REMOTE_TRANSPORTS,
+  writeJsonAtomically,
+} from './store-sanitize';
 
+// ==============================
+// 导出窗口几何类型与桌面端存储类
+// ==============================
+
+/**
+ * `[Main]` 持久化保存的主窗口尺寸、屏幕坐标与最大化状态。
+ */
 export interface WindowBoundsState {
+  /** 窗口宽度（像素），读取与落盘时钳制为不小于 `1024`。 */
   width: number;
+
+  /** 窗口高度（像素），读取与落盘时钳制为不小于 `680`。 */
   height: number;
+
+  /** 可选窗口左上角横坐标（像素）；未设置或非有限数值时由系统决定居中位置。 */
   x?: number;
+
+  /** 可选窗口左上角纵坐标（像素）；未设置或非有限数值时由系统决定居中位置。 */
   y?: number;
+
+  /** 窗口上次退出或变更前是否处于最大化状态。 */
   isMaximized?: boolean;
 }
 
-const VALID_THEMES = new Set<NonNullable<DesktopPreferences['theme']>>([
-  'dark',
-  'light',
-  'system',
-]);
-const VALID_MOTION_MODES = new Set<NonNullable<DesktopPreferences['motionMode']>>([
-  'system',
-  'full',
-  'reduced',
-  'off',
-]);
-const VALID_PET_PLACEMENTS = new Set<NonNullable<DesktopPreferences['petPlacement']>>([
-  'docked',
-  'overlay',
-  'hidden',
-]);
-const VALID_REMOTE_TRANSPORTS = new Set<RemoteTransportKind>([
-  'direct_tcp',
-  'ssh_tunnel',
-  'connect_https',
-  'hub_zk_relay',
-]);
-const VALID_RIGHT_MODULES = new Set<RightSideModuleId>([
-  'git',
-  'files',
-  'board',
-  'terminal',
-  'browser',
-]);
-
-function sanitizeRightPane(
-  pane: Partial<PersistedRightPaneState> | undefined,
-  fallback: PersistedRightPaneState,
-): PersistedRightPaneState {
-  if (!pane || typeof pane !== 'object') {
-    return {
-      openTabs: [...fallback.openTabs],
-      activeTab: fallback.activeTab,
-      ...(fallback.fsViewMode ? { fsViewMode: fallback.fsViewMode } : {}),
-    };
-  }
-
-  const openTabs: RightSideModuleId[] = [];
-  if (Array.isArray(pane.openTabs)) {
-    for (const tab of pane.openTabs) {
-      if (VALID_RIGHT_MODULES.has(tab as RightSideModuleId) && !openTabs.includes(tab)) {
-        openTabs.push(tab);
-      }
-    }
-  }
-
-  const activeTab: RightSideModuleId | null =
-    pane.activeTab === null
-      ? null
-      : pane.activeTab && openTabs.includes(pane.activeTab)
-        ? pane.activeTab
-        : (openTabs[0] ?? null);
-
-  const result: PersistedRightPaneState = {
-    openTabs,
-    activeTab,
-  };
-  if (pane.fsViewMode === 'content' || pane.fsViewMode === 'diff') {
-    result.fsViewMode = pane.fsViewMode;
-  }
-  return result;
-}
-
-function ensurePrivateDir(dirPath: string): void {
-  if (!fs.existsSync(dirPath)) {
-    fs.mkdirSync(dirPath, { recursive: true, mode: 0o700 });
-  }
-  if (process.platform !== 'win32') {
-    fs.chmodSync(dirPath, 0o700);
-  }
-}
-
-function writeJsonAtomically(filePath: string, payload: unknown): void {
-  const dir = path.dirname(filePath);
-  ensurePrivateDir(dir);
-  const tmpPath = path.join(
-    dir,
-    `.zephyr-tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`,
-  );
-  const serialized = `${JSON.stringify(payload, null, 2)}\n`;
-  fs.writeFileSync(tmpPath, serialized, { encoding: 'utf8', mode: 0o600 });
-  if (process.platform !== 'win32') {
-    fs.chmodSync(tmpPath, 0o600);
-  }
-  fs.renameSync(tmpPath, filePath);
-}
-
-function sanitizePreferences(
-  input: Partial<DesktopPreferences>,
-  defaults: DesktopPreferences,
-): DesktopPreferences {
-  const sanitized: DesktopPreferences = {
-    lastMode:
-      input.lastMode === 'persistent' ||
-      input.lastMode === 'ephemeral' ||
-      input.lastMode === 'remote'
-        ? input.lastMode
-        : null,
-    lastWorkspaceRoot:
-      typeof input.lastWorkspaceRoot === 'string' && input.lastWorkspaceRoot.trim()
-        ? input.lastWorkspaceRoot
-        : defaults.lastWorkspaceRoot,
-    sidebarWidth:
-      typeof input.sidebarWidth === 'number' &&
-      Number.isFinite(input.sidebarWidth) &&
-      input.sidebarWidth >= 200
-        ? Math.round(input.sidebarWidth)
-        : defaults.sidebarWidth,
-    terminalHeight:
-      typeof input.terminalHeight === 'number' &&
-      Number.isFinite(input.terminalHeight) &&
-      input.terminalHeight >= 140
-        ? Math.round(input.terminalHeight)
-        : defaults.terminalHeight,
-    terminalOpen: typeof input.terminalOpen === 'boolean' ? input.terminalOpen : false,
-    clientId:
-      typeof input.clientId === 'string' && input.clientId.trim().length > 0
-        ? input.clientId.trim()
-        : defaults.clientId,
-  };
-
-  // Optional Wave-1+ UI preferences (strictly whitelisted, non-secret)
-  if (input.theme !== undefined && VALID_THEMES.has(input.theme)) {
-    sanitized.theme = input.theme;
-  }
-  if (input.motionMode !== undefined && VALID_MOTION_MODES.has(input.motionMode)) {
-    sanitized.motionMode = input.motionMode;
-  }
-  if (
-    typeof input.inspectorWidth === 'number' &&
-    Number.isFinite(input.inspectorWidth) &&
-    input.inspectorWidth >= 240 &&
-    input.inspectorWidth <= 800
-  ) {
-    sanitized.inspectorWidth = Math.round(input.inspectorWidth);
-  }
-  if (typeof input.inspectorOpen === 'boolean') {
-    sanitized.inspectorOpen = input.inspectorOpen;
-  }
-  if (typeof input.sidebarOpen === 'boolean') {
-    sanitized.sidebarOpen = input.sidebarOpen;
-  }
-  if (input.petPlacement !== undefined && VALID_PET_PLACEMENTS.has(input.petPlacement)) {
-    sanitized.petPlacement = input.petPlacement;
-  }
-
-  // v2 Floating Workbench preferences (strictly whitelisted, non-secret)
-  if (typeof input.rightOpen === 'boolean') {
-    sanitized.rightOpen = input.rightOpen;
-  }
-  if (
-    typeof input.rightBaseWidth === 'number' &&
-    Number.isFinite(input.rightBaseWidth) &&
-    input.rightBaseWidth >= 240 &&
-    input.rightBaseWidth <= 960
-  ) {
-    sanitized.rightBaseWidth = Math.max(340, Math.round(input.rightBaseWidth));
-  }
-  if (typeof input.rightSplit === 'boolean') {
-    sanitized.rightSplit = input.rightSplit;
-  }
-  if (typeof input.splitRatio === 'number' && Number.isFinite(input.splitRatio)) {
-    sanitized.splitRatio = Math.max(0.28, Math.min(0.72, Math.round(input.splitRatio * 1000) / 1000));
-  }
-  if (Array.isArray(input.rightPanes) && input.rightPanes.length === 2) {
-    const defaultPane0: PersistedRightPaneState = {
-      openTabs: ['git', 'files'],
-      activeTab: 'git',
-    };
-    const defaultPane1: PersistedRightPaneState = {
-      openTabs: ['files'],
-      activeTab: 'files',
-    };
-    sanitized.rightPanes = [
-      sanitizeRightPane(input.rightPanes[0], defaultPane0),
-      sanitizeRightPane(input.rightPanes[1], defaultPane1),
-    ];
-  }
-  if (Array.isArray(input.pinnedSessionIds)) {
-    const uniquePins: string[] = [];
-    for (const id of input.pinnedSessionIds) {
-      if (typeof id === 'string') {
-        const trimmed = id.trim();
-        if (trimmed.length > 0 && !uniquePins.includes(trimmed)) {
-          uniquePins.push(trimmed);
-        }
-      }
-    }
-    sanitized.pinnedSessionIds = uniquePins;
-  }
-  if (
-    input.localSessionAliases &&
-    typeof input.localSessionAliases === 'object' &&
-    !Array.isArray(input.localSessionAliases)
-  ) {
-    const aliases: Record<string, string> = {};
-    for (const [key, value] of Object.entries(input.localSessionAliases)) {
-      const k = key.trim();
-      if (k.length > 0 && typeof value === 'string') {
-        const v = value.trim().slice(0, 160);
-        if (v.length > 0) {
-          aliases[k] = v;
-        }
-      }
-    }
-    sanitized.localSessionAliases = aliases;
-  }
-
-  return sanitized;
-}
-
 /**
- * Persists strictly non-secret desktop UI preferences, window bounds, and remote node address
- * profiles under `~/.zephyr/desktop/` (mode 0700).
+ * `[Main]` 在 `~/.zephyr/desktop/`（权限 `0700`）下持久化严格非密桌面端状态的存储管理器。
  *
- * Per design/0002, this store NEVER stores model configs, API keys, OAuth tokens,
- * or bearer tokens.
+ * @remarks
+ * 本存储层仅维护三类非密数据：`preferences.json`（UI 布局、主题、工作区路径与稳定 `clientId`）、
+ * `profiles.json`（远端节点连接地址与钉扎指纹档案）及 `window-state.json`（窗口几何位置）。
+ *
+ * **安全红线**：遵循架构隔离规范，本类通过字段白名单清洗与重构，**绝不持久化任何模型配置、
+ * 模型 API Key、OAuth 凭据或 Direct TLS Bearer Token**；即使外部传入包含上述字段的脏对象也会被剥离。
  */
 export class DesktopStore {
   private readonly paths: ResolvedZephyrPaths;
 
+  /**
+   * 构造桌面端持久化存储实例。
+   *
+   * @param paths - 已解析的 Zephyr 路径映射（不会在构造阶段创建磁盘目录）
+   */
   constructor(paths: ResolvedZephyrPaths) {
     this.paths = paths;
   }
 
+  /**
+   * 获取当前存储绑定的只读路径配置对象。
+   *
+   * @returns 构造时注入的 {@link ResolvedZephyrPaths}
+   */
   public getPaths(): ResolvedZephyrPaths {
     return this.paths;
   }
@@ -263,6 +79,15 @@ export class DesktopStore {
     };
   }
 
+  /**
+   * 从磁盘读取并清洗桌面端 UI 偏好设置。
+   *
+   * @remarks
+   * 若偏好文件不存在、JSON 解析失败或缺少有效的非空 `clientId`，则自动生成（或补全）
+   * 稳定的 UUID `clientId` 并立即原子写回 `preferences.json`。
+   *
+   * @returns 经过严格白名单校验的 {@link DesktopPreferences}
+   */
   public loadPreferences(): DesktopPreferences {
     const defaults = this.createDefaultPreferences();
 
@@ -275,15 +100,21 @@ export class DesktopStore {
       }
       return merged;
     } catch {
-      // First launch: persist stable clientId under ~/.zephyr/desktop/preferences.json
+      // 首次启动或偏好损坏时：生成并持久化稳定的 clientId 到 preferences.json
       this.savePreferences(defaults);
       return defaults;
     }
   }
 
+  /**
+   * 将桌面端偏好按白名单字段清洗后原子落盘至 `preferences.json`。
+   *
+   * @param prefs - 待保存的偏好对象（未知密钥字段会被剔除，越界数值会被钳制或回退默认）
+   * @returns 实际写入磁盘的清洗后偏好副本
+   */
   public savePreferences(prefs: DesktopPreferences): DesktopPreferences {
     const defaults = this.createDefaultPreferences();
-    // Whitelist strictly non-secret UI preference fields only
+    // 严格仅保留白名单内的非密 UI 偏好字段
     const sanitized = sanitizePreferences(prefs, defaults);
     ensurePrivateDir(this.paths.zephyrRootDir);
     ensurePrivateDir(this.paths.desktopDir);
@@ -291,6 +122,12 @@ export class DesktopStore {
     return sanitized;
   }
 
+  /**
+   * 增量合并并保存桌面端偏好补丁，同时锁定既有的稳定 `clientId` 不被篡改。
+   *
+   * @param patch - 需要局部更新的偏好字段集合
+   * @returns 合并并清洗后落盘的完整 {@link DesktopPreferences}
+   */
   public updatePreferences(patch: Partial<DesktopPreferences>): DesktopPreferences {
     const current = this.loadPreferences();
     return this.savePreferences({
@@ -300,6 +137,15 @@ export class DesktopStore {
     });
   }
 
+  /**
+   * 读取所有已保存的远端节点连接档案。
+   *
+   * @remarks
+   * 若 `profiles.json` 不存在、损坏或非数组格式，静默回退为空数组 `[]`；
+   * 返回前会过滤掉缺少 `id`、`name` 或 `transport` 不在合法枚举集合中的条目。
+   *
+   * @returns 合法的 {@link RemoteNodeProfile} 数组
+   */
   public listProfiles(): RemoteNodeProfile[] {
     try {
       const raw = fs.readFileSync(this.paths.desktopProfilesFile, 'utf8');
@@ -319,9 +165,21 @@ export class DesktopStore {
     }
   }
 
+  /**
+   * 新增或覆盖保存一条远端节点配置档案（置顶到列表首位）。
+   *
+   * @remarks
+   * 仅保留地址、指纹、SSH 目标与端口等非密元信息，绝不写入 Bearer Token 等敏感字段；
+   * - `id` 为空时自动生成 UUID；
+   * - `name` 裁剪后为空时默认 `'Remote Node'`；
+   * - `certSha256` 统一转为小写并剔除冒号。
+   *
+   * @param profile - 待保存的节点配置（不含由服务端生成的 `updatedUnixMs`）
+   * @returns 更新并原子写入磁盘后的完整档案数组
+   */
   public saveProfile(profile: Omit<RemoteNodeProfile, 'updatedUnixMs'>): RemoteNodeProfile[] {
     const existing = this.listProfiles();
-    // Whitelist non-secret fields only; never persist bearer tokens, OAuth tokens, or API keys
+    // 严格仅保留非密配置字段，严禁持久化 Bearer Token、OAuth 凭据或 API Key
     const sanitized: RemoteNodeProfile = {
       id: profile.id || crypto.randomUUID(),
       name: profile.name.trim() || 'Remote Node',
@@ -345,6 +203,12 @@ export class DesktopStore {
     return next;
   }
 
+  /**
+   * 按 `id` 删除指定的远端节点档案并原子写回 `profiles.json`。
+   *
+   * @param id - 待删除节点的唯一标识（不存在时相当于幂等无操作并重写列表）
+   * @returns 删除后剩余的 {@link RemoteNodeProfile} 数组
+   */
   public deleteProfile(id: string): RemoteNodeProfile[] {
     const next = this.listProfiles().filter((item) => item.id !== id);
     ensurePrivateDir(this.paths.zephyrRootDir);
@@ -353,6 +217,15 @@ export class DesktopStore {
     return next;
   }
 
+  /**
+   * 读取上次保存的主窗口几何位置与最大化状态。
+   *
+   * @remarks
+   * 当文件不存在、JSON 无效或宽高非有限数字时返回 `null`；有效读取的宽高会分别钳制至
+   * `>= 1024` 与 `>= 680` 并取整。
+   *
+   * @returns 清洗后的 {@link WindowBoundsState}；缺失或无效时返回 `null`
+   */
   public loadWindowBounds(): WindowBoundsState | null {
     try {
       const raw = fs.readFileSync(this.paths.desktopWindowStateFile, 'utf8');
@@ -378,6 +251,11 @@ export class DesktopStore {
     }
   }
 
+  /**
+   * 清洗并原子写入当前主窗口几何状态至 `window-state.json`。
+   *
+   * @param bounds - 当前窗口尺寸、可选坐标与最大化标记
+   */
   public saveWindowBounds(bounds: WindowBoundsState): void {
     const sanitized: WindowBoundsState = {
       width: Math.max(1024, Math.round(bounds.width)),

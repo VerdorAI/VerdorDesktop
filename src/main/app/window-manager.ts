@@ -2,45 +2,78 @@ import { BrowserWindow, screen, type BrowserWindowConstructorOptions } from 'ele
 import path from 'node:path';
 import type { DesktopStore, WindowBoundsState } from '../storage/desktop-store';
 
+// ==============================
+// 导出窗口配置接口与窗口管理器
+// ==============================
+
+/**
+ * `[Main]` {@link WindowManager} 初始化所需的存储与路径配置。
+ */
 export interface WindowManagerOptions {
+  /** 桌面端本地存储实例，用于读取及防抖保存主窗口尺寸与屏幕坐标。 */
   store: DesktopStore;
+
+  /**
+   * 预加载脚本（Preload Bundle）的绝对路径。
+   *
+   * @defaultValue `path.join(__dirname, '../preload/index.cjs')`
+   */
   preloadPath?: string;
+
+  /**
+   * 生产环境渲染层入口 HTML 文件路径。
+   *
+   * @defaultValue `path.join(__dirname, '../renderer/index.html')`
+   */
   rendererIndexPath?: string;
+
+  /**
+   * 开发模式下渲染层 Vite Dev Server 地址；为空或空白时自动回退至环境变量
+   * `ZEPHYR_RENDERER_URL`，若仍为空则加载本地 `rendererIndexPath`。
+   */
   devRendererUrl?: string;
 }
 
+/**
+ * `[Main]` 预留的桌面桌宠浮层窗口（`#/overlay/pet`）创建选项。
+ */
 export interface PetOverlayOptions {
+  /**
+   * 浮层窗口初始宽度（像素）。
+   *
+   * @defaultValue 220
+   */
   width?: number;
+
+  /**
+   * 浮层窗口初始高度（像素）。
+   *
+   * @defaultValue 220
+   */
   height?: number;
+
+  /**
+   * 浮层窗口是否始终置顶显示。
+   *
+   * @defaultValue true
+   */
   alwaysOnTop?: boolean;
 }
 
-const DEFAULT_MAIN_WIDTH = 1440;
-const DEFAULT_MAIN_HEIGHT = 920;
-const MIN_MAIN_WIDTH = 1024;
-const MIN_MAIN_HEIGHT = 680;
-const DEFAULT_PET_WIDTH = 220;
-const DEFAULT_PET_HEIGHT = 220;
-
-function isBoundsVisibleOnAnyDisplay(bounds: WindowBoundsState): boolean {
-  if (bounds.x === undefined || bounds.y === undefined) {
-    return false;
-  }
-  const displays = screen.getAllDisplays();
-  return displays.some((display) => {
-    const area = display.workArea;
-    return (
-      bounds.x! >= area.x - bounds.width + 64 &&
-      bounds.x! <= area.x + area.width - 64 &&
-      bounds.y! >= area.y &&
-      bounds.y! <= area.y + area.height - 64
-    );
-  });
-}
-
 /**
- * Manages the Electron main workbench window (with bounds persistence and strict sandbox
- * webPreferences) and provides the reserved `#/overlay/pet` floating pet window hook.
+ * `[Main]` 管理 Electron 主工作台窗口与预留桌宠透明浮层窗口的生命周期与安全边界。
+ *
+ * @remarks
+ * 安全与平台行为契约：
+ * - **严格沙盒隔离**：全部受管窗口均通过 `createStrictWebPreferences` 强制锁定
+ *   `contextIsolation: true`、`nodeIntegration: false` 与 `sandbox: true`，渲染进程仅允许通过
+ *   Preload 白名单 `window.zephyr` 与主进程通信；
+ * - **macOS（`darwin`）标题栏适配**：`darwin` 下启用 `titleBarStyle: 'hiddenInset'` 并将红绿灯按钮
+ *   定位在 `{ x: 14, y: 14 }`，使渲染层顶部导航栏能够与原生红绿灯共存并留出安全拖拽区；
+ *   Windows / Linux 则使用 `'default'` 系统边框标题栏；
+ * - **多屏可见性与防抖持久化**：恢复窗口位置前通过 `screen.getAllDisplays()` 校验是否仍处于
+ *   任一活跃显示器工作区内（避免外接显示器断开后窗口隐身）；`resize` / `move` 以 250ms 防抖
+ *   持久化，并在窗口 `close` 前清除定时器并立即落盘。
  */
 export class WindowManager {
   private readonly store: DesktopStore;
@@ -52,6 +85,11 @@ export class WindowManager {
   private petOverlayWindow: BrowserWindow | null = null;
   private saveBoundsTimer: ReturnType<typeof setTimeout> | null = null;
 
+  /**
+   * 构造主进程窗口管理器。
+   *
+   * @param options - 存储实例及可选脚本/渲染资源路径覆写项
+   */
   constructor(options: WindowManagerOptions) {
     this.store = options.store;
     this.preloadPath = options.preloadPath ?? path.join(__dirname, '../preload/index.cjs');
@@ -61,10 +99,20 @@ export class WindowManager {
     this.devRendererUrl = url.length > 0 ? url : null;
   }
 
+  /**
+   * 获取当前存活的主工作台窗口实例。
+   *
+   * @returns 主窗口存在且未销毁时返回该 {@link BrowserWindow}，否则返回 `null`
+   */
   public getMainWindow(): BrowserWindow | null {
     return this.mainWindow && !this.mainWindow.isDestroyed() ? this.mainWindow : null;
   }
 
+  /**
+   * 获取当前存活的桌宠透明浮层窗口实例。
+   *
+   * @returns 浮层窗口存在且未销毁时返回该 {@link BrowserWindow}，否则返回 `null`
+   */
   public getPetOverlayWindow(): BrowserWindow | null {
     return this.petOverlayWindow && !this.petOverlayWindow.isDestroyed()
       ? this.petOverlayWindow
@@ -129,10 +177,19 @@ export class WindowManager {
         isMaximized,
       });
     } catch {
-      // ignore non-fatal window bounds persistence errors
+      // 忽略窗口几何状态持久化时的非致命磁盘错误
     }
   }
 
+  /**
+   * 创建或激活主工作台窗口。
+   *
+   * @remarks
+   * 若主窗口已存在且未销毁，直接恢复最小化并显示聚焦；否则读取持久化窗口位置（校验在当前
+   * 显示器可见后再应用坐标），按平台差异配置标题栏并挂载边界持久化监听。
+   *
+   * @returns 活跃的主工作台 {@link BrowserWindow} 实例
+   */
   public createMainWindow(): BrowserWindow {
     const existing = this.getMainWindow();
     if (existing) {
@@ -156,6 +213,7 @@ export class WindowManager {
       minHeight: MIN_MAIN_HEIGHT,
       title: '幽篁 · Zephyr',
       backgroundColor: '#21211f',
+      // macOS 使用 hiddenInset 保留顶部拖拽栏并为左上角红绿灯留白；Windows/Linux 使用标准标题栏
       titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
       trafficLightPosition: process.platform === 'darwin' ? { x: 14, y: 14 } : undefined,
       webPreferences: this.createStrictWebPreferences(),
@@ -186,13 +244,24 @@ export class WindowManager {
     return win;
   }
 
+  /**
+   * 聚焦既有主工作台窗口，若尚未创建或已销毁则重新创建。
+   *
+   * @returns 聚焦后的主工作台 {@link BrowserWindow} 实例
+   */
   public focusOrCreateMainWindow(): BrowserWindow {
     return this.createMainWindow();
   }
 
   /**
-   * Reserved entry point for opening the optional transparent floating pet overlay window
-   * rendered via the shared `#/overlay/pet` Hash route.
+   * 打开预留的可选透明桌宠浮层窗口（加载共享 Hash 路由 `#/overlay/pet`）。
+   *
+   * @remarks
+   * 若浮层窗口已存活，直接显示并返回既有实例；新建窗口固定采用无边框透明置顶样式，
+   * 同样受严格沙盒 `webPreferences` 约束。
+   *
+   * @param options - 浮层尺寸与置顶行为可选配置
+   * @returns 浮层 {@link BrowserWindow} 实例
    */
   public openPetOverlayWindow(options: PetOverlayOptions = {}): BrowserWindow {
     const existing = this.getPetOverlayWindow();
@@ -225,6 +294,9 @@ export class WindowManager {
     return overlay;
   }
 
+  /**
+   * 幂等关闭桌宠浮层窗口并清空内部引用。
+   */
   public closePetOverlayWindow(): void {
     const overlay = this.getPetOverlayWindow();
     if (overlay) {
@@ -233,6 +305,9 @@ export class WindowManager {
     }
   }
 
+  /**
+   * 清除待落盘的几何防抖定时器，并依次关闭桌宠浮层窗口与主工作台窗口。
+   */
   public closeAllWindows(): void {
     if (this.saveBoundsTimer) {
       clearTimeout(this.saveBoundsTimer);
@@ -245,4 +320,31 @@ export class WindowManager {
       this.mainWindow = null;
     }
   }
+}
+
+// ==============================
+// 私有默认尺寸常量与显示器可见性辅助
+// ==============================
+
+const DEFAULT_MAIN_WIDTH = 1440;
+const DEFAULT_MAIN_HEIGHT = 920;
+const MIN_MAIN_WIDTH = 1024;
+const MIN_MAIN_HEIGHT = 680;
+const DEFAULT_PET_WIDTH = 220;
+const DEFAULT_PET_HEIGHT = 220;
+
+function isBoundsVisibleOnAnyDisplay(bounds: WindowBoundsState): boolean {
+  if (bounds.x === undefined || bounds.y === undefined) {
+    return false;
+  }
+  const displays = screen.getAllDisplays();
+  return displays.some((display) => {
+    const area = display.workArea;
+    return (
+      bounds.x! >= area.x - bounds.width + 64 &&
+      bounds.x! <= area.x + area.width - 64 &&
+      bounds.y! >= area.y &&
+      bounds.y! <= area.y + area.height - 64
+    );
+  });
 }

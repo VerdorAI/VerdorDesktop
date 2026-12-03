@@ -4,60 +4,75 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+// ==============================
+// 导出路径常量、类型与解析接口
+// ==============================
+
 /**
- * Unix Domain Socket `sun_path` safe upper bound (Linux 108B / macOS 104B).
- * Per design/0001, every Zephyr UDS path must stay strictly under 100 UTF-8 bytes.
+ * `[Main]` Unix Domain Socket `sun_path` 安全上限（UTF-8 字节数）。
+ *
+ * @remarks
+ * 操作系统内核对 `sun_path` 长度限制严格（Linux 为 108 字节，macOS 为 104 字节，含结尾空字符）。
+ * 为确保原子接管后缀（`.tmp.<pid>`）拼接后仍不会越界，Zephyr 体系强制规定任何 UDS 路径
+ * 必须严格小于 `100` UTF-8 字节。
  */
 export const MAX_SOCKET_PATH_BYTES = 100;
 
+/**
+ * `[Main]` 解析后的 `~/.zephyr/daemon` 与 `~/.zephyr/desktop` 目录及核心文件路径集合。
+ */
 export interface ResolvedZephyrPaths {
+  /** 解析后的用户主目录绝对路径。 */
   homeDir: string;
+
+  /** `~/.zephyr` 根配置目录路径。 */
   zephyrRootDir: string;
+
+  /** `~/.zephyr/daemon` 守护进程运行目录路径。 */
   daemonDir: string;
+
+  /** 与 ZephyrDaemon 对齐的 16 位小写十六进制主机哈希标识。 */
   hostHash: string;
+
+  /** 当前主机专属运行目录（`~/.zephyr/daemon/hosts/<hostHash>`）。 */
   hostDir: string;
+
+  /** 常驻守护进程端点发现文件（`endpoint.json`）路径。 */
   endpointFile: string;
+
+  /** 常驻守护进程实例锁文件（`daemon.lock`）路径。 */
   lockFile: string;
+
+  /** 当前主机默认监听的本地 UDS 套接字路径（`d-<hostHash>.sock`）。 */
   defaultSocketPath: string;
+
+  /** `~/.zephyr/desktop` 桌面端非密持久化目录路径。 */
   desktopDir: string;
+
+  /** 桌面端 UI 偏好设置文件（`preferences.json`）路径。 */
   desktopPreferencesFile: string;
+
+  /** 桌面端远端节点地址配置列表文件（`profiles.json`）路径。 */
   desktopProfilesFile: string;
+
+  /** 桌面端窗口几何状态文件（`window-state.json`）路径。 */
   desktopWindowStateFile: string;
 }
 
-function mapNodePlatformToGoos(platform: NodeJS.Platform): string {
-  switch (platform) {
-    case 'win32':
-      return 'windows';
-    case 'darwin':
-      return 'darwin';
-    case 'linux':
-      return 'linux';
-    default:
-      return platform;
-  }
-}
-
-function mapNodeArchToGoarch(arch: string): string {
-  switch (arch) {
-    case 'x64':
-      return 'amd64';
-    case 'ia32':
-      return '386';
-    case 'arm64':
-      return 'arm64';
-    default:
-      return arch;
-  }
-}
-
-const IO_PLATFORM_UUID_RE = /"IOPlatformUUID"\s*=\s*"([^"]+)"/;
-
 /**
- * Computes machineId identically to ZephyrDaemon/internal/config/paths.go:detectMachineID.
+ * `[Main]` 检测当前宿主的唯一机器标识，与 Go 侧 `detectMachineID` 算法保持一致。
+ *
+ * @remarks
+ * 按以下优先级依次探测：
+ * 1. Linux 系统依次读取 `/etc/machine-id` 与 `/var/lib/dbus/machine-id`；
+ * 2. macOS（`darwin`）调用 `ioreg -rd1 -c IOPlatformExpertDevice` 提取 `IOPlatformUUID`；
+ * 3. 若以上均不可用，回退为确定性格式 `${hostname}:${goos}:${goarch}`。
+ *
+ * @param hostnameOverride - 可选主机名覆盖值（仅在回退路径生效）；缺省或为空时读取 `os.hostname()`，最终回退为 `'localhost'`
+ * @returns 规范化后的宿主机标识字符串
  */
 export function detectMachineId(hostnameOverride?: string): string {
-  // 1. Linux machine-id paths
+  // 1. Linux 平台优先读取 systemd / D-Bus machine-id 文件
   for (const candidate of ['/etc/machine-id', '/var/lib/dbus/machine-id']) {
     try {
       const content = fs.readFileSync(candidate, 'utf8').trim();
@@ -65,11 +80,11 @@ export function detectMachineId(hostnameOverride?: string): string {
         return content;
       }
     } catch {
-      // ignore missing/unreadable candidate
+      // 忽略缺失或无权限读取的候选文件
     }
   }
 
-  // 2. macOS IOPlatformUUID via ioreg
+  // 2. macOS 通过 ioreg 提取硬件平台 UUID，确保跨重命名或网络切换的稳定性
   if (process.platform === 'darwin') {
     try {
       const out = execFileSync('ioreg', ['-rd1', '-c', 'IOPlatformExpertDevice'], {
@@ -85,11 +100,11 @@ export function detectMachineId(hostnameOverride?: string): string {
         }
       }
     } catch {
-      // fall through to hostname fallback
+      // ioreg 调用失败时降级至主机名回退策略
     }
   }
 
-  // 3. Deterministic fallback matching Go runtime.GOOS / runtime.GOARCH
+  // 3. 确定性兜底格式，对齐 Go runtime.GOOS / runtime.GOARCH 命名约定
   const hostname = (hostnameOverride ?? os.hostname() ?? 'localhost').trim() || 'localhost';
   const goos = mapNodePlatformToGoos(process.platform);
   const goarch = mapNodeArchToGoarch(process.arch);
@@ -97,7 +112,10 @@ export function detectMachineId(hostnameOverride?: string): string {
 }
 
 /**
- * Computes the 16-character lowercase hex SHA-256 prefix matching ZephyrDaemon's ComputeHostHash.
+ * `[Main]` 计算 16 位小写十六进制 SHA-256 主机哈希（与 ZephyrDaemon 的 `ComputeHostHash` 对齐）。
+ *
+ * @param machineId - 可选机器标识字符串；未传时调用 {@link detectMachineId} 自动探测，计算前会裁剪首尾空白
+ * @returns 16 个字符的小写十六进制哈希摘要
  */
 export function computeHostHash(machineId?: string): string {
   const effectiveId = (machineId ?? detectMachineId()).trim();
@@ -105,7 +123,14 @@ export function computeHostHash(machineId?: string): string {
 }
 
 /**
- * Checks whether a Unix socket path (plus optional atomic-takeover suffix) is strictly under 100 UTF-8 bytes.
+ * `[Main]` 检查指定 Unix Domain Socket 路径（连同可选接管后缀）是否严格小于 {@link MAX_SOCKET_PATH_BYTES}。
+ *
+ * @remarks
+ * 按 UTF-8 字节数（`Buffer.byteLength`）而非 JavaScript UTF-16 字符数计算，以防止多字节中文用户名路径误判。
+ *
+ * @param socketPath - 待校验的 UDS 路径；空白字符串直接返回 `false`
+ * @param reserveSuffix - 可选预留后缀（如 Daemon 原子接管后缀 `.tmp.9999999`），默认 `''`
+ * @returns 路径非空且总 UTF-8 字节数严格小于 `100` 时返回 `true`，否则返回 `false`
  */
 export function isSocketPathWithinLimit(socketPath: string, reserveSuffix = ''): boolean {
   if (!socketPath.trim()) {
@@ -115,7 +140,11 @@ export function isSocketPathWithinLimit(socketPath: string, reserveSuffix = ''):
 }
 
 /**
- * Throws if a Unix socket path reaches or exceeds the 100-byte UDS kernel safety limit.
+ * `[Main]` 断言 Unix Domain Socket 路径（含可选后缀）未达到或超过 {@link MAX_SOCKET_PATH_BYTES} 安全上限。
+ *
+ * @param socketPath - 待校验的 UDS 路径
+ * @param reserveSuffix - 可选预留后缀，默认 `''`
+ * @throws `Error` 当 `socketPath` 为空白或拼接后 UTF-8 字节长度 `>= 100` 时抛出
  */
 export function assertSocketPathWithinLimit(socketPath: string, reserveSuffix = ''): void {
   const effective = `${socketPath}${reserveSuffix}`;
@@ -128,7 +157,15 @@ export function assertSocketPathWithinLimit(socketPath: string, reserveSuffix = 
 }
 
 /**
- * Resolves ~/.zephyr/daemon and ~/.zephyr/desktop paths without touching disk.
+ * `[Main]` 纯内存计算并返回 `~/.zephyr/daemon` 与 `~/.zephyr/desktop` 相关完整路径集合。
+ *
+ * @remarks
+ * 本函数仅执行路径拼接与哈希计算，**绝不会触碰或创建磁盘目录/文件**。
+ *
+ * @param options - 可选路径计算参数
+ * @param options.homeDir - 覆盖主目录路径；缺省或空白时回退为 `os.homedir()`
+ * @param options.machineId - 覆盖机器标识；缺省时由 {@link computeHostHash} 自动探测
+ * @returns 完整解析后的路径映射对象 {@link ResolvedZephyrPaths}
  */
 export function resolveZephyrPaths(options?: {
   homeDir?: string;
@@ -155,4 +192,36 @@ export function resolveZephyrPaths(options?: {
     desktopProfilesFile: path.join(desktopDir, 'profiles.json'),
     desktopWindowStateFile: path.join(desktopDir, 'window-state.json'),
   };
+}
+
+// ==============================
+// 私有平台名与硬件 UUID 映射辅助
+// ==============================
+
+const IO_PLATFORM_UUID_RE = /"IOPlatformUUID"\s*=\s*"([^"]+)"/;
+
+function mapNodePlatformToGoos(platform: NodeJS.Platform): string {
+  switch (platform) {
+    case 'win32':
+      return 'windows';
+    case 'darwin':
+      return 'darwin';
+    case 'linux':
+      return 'linux';
+    default:
+      return platform;
+  }
+}
+
+function mapNodeArchToGoarch(arch: string): string {
+  switch (arch) {
+    case 'x64':
+      return 'amd64';
+    case 'ia32':
+      return '386';
+    case 'arm64':
+      return 'arm64';
+    default:
+      return arch;
+  }
 }

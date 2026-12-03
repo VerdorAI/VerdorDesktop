@@ -1,14 +1,33 @@
 import { app, Menu, type MenuItemConstructorOptions } from 'electron';
 import type { WindowManager } from './window-manager';
 
+// ==============================
+// 导出菜单配置接口与安装函数
+// ==============================
+
+/**
+ * `[Main]` 安装原生操作系统应用菜单所需配置项。
+ */
 export interface ApplicationMenuOptions {
+  /** 主进程窗口管理器，用于响应菜单项及全局快捷键对主窗口的聚焦或重建。 */
   windowManager: WindowManager;
 }
 
 /**
- * Installs the native OS application menu and standard editing/view/window shortcuts.
+ * `[Main]` 安装原生操作系统应用菜单及标准编辑、视图与窗口快捷键。
+ *
+ * @remarks
+ * 跨平台菜单结构差异：
+ * - 在 macOS（`darwin`）上，系统顶部菜单栏首个条目必须为应用主菜单（包含 `about`、`services`、
+ *   `hide`/`hideOthers`/`unhide` 与 `quit`），`Edit` 菜单追加 `pasteAndMatchStyle`，`File` 仅关闭窗口
+ *   （`close`），`Window` 提供 `zoom` 与 `front`；
+ * - 在 Windows / Linux 上无顶栏应用主菜单，由 `File` 菜单承载 `quit` 退出入口，并绑定标准化剪贴板角色；
+ * - 全平台统一注册 `CmdOrCtrl+Shift+Z` 快捷键用于快速聚焦或拉起主工作台窗口。
+ *
+ * @param options - 包含 {@link WindowManager} 实例的菜单配置
  */
 export function setupApplicationMenu(options: ApplicationMenuOptions): void {
+  // macOS 强制将首个菜单作为系统级应用菜单，且文件关闭与窗口角色语义与 Win/Linux 不同
   const isMac = process.platform === 'darwin';
 
   const template: MenuItemConstructorOptions[] = [];

@@ -3,8 +3,21 @@ import { IPC_INVOKE } from '../../shared/contracts/channels';
 import type { TaskScope } from '../../shared/types';
 import type { ConnectionManager } from '../connection-manager';
 
+// ==============================
+// 导出后台任务与 PTY 终端 IPC 注册函数
+// ==============================
+
 /**
- * Registers all BackgroundService / TerminalPanel PTY IPC handlers (100% backward compatible).
+ * `[Main]` 注册 `BackgroundService` 与终端面板 PTY 控制的全部 IPC 处理器。
+ *
+ * @remarks
+ * 保持 100% 向后兼容的通道契约：
+ * - 创建交互式用户终端、按会话/工作区/作用域查询后台任务列表；
+ * - 启动与取消后台流监听（`afterOffset` 缺省回退为 `0`，启动后返回 `{ watching: true }`）；
+ * - 写入 PTY 键盘输入、调整终端行列数、声明当前客户端视口所有权及终止后台任务（`force` 缺省 `false`）。
+ *
+ * @param manager - 主进程 {@link ConnectionManager} 实例
+ * @returns 本模块注册的所有 `ipcMain.handle` 通道名称列表
  */
 export function registerBackgroundIpc(manager: ConnectionManager): string[] {
   const bridge = manager.getBridge();

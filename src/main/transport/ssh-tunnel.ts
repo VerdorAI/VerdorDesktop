@@ -11,37 +11,35 @@ import {
 } from '../daemon/paths';
 import { createBaseChannelOptions, type DialedTransport } from './types';
 
-function allocateShortTunnelDir(): { tmpDir: string; localSock: string } {
-  const candidates = [os.tmpdir(), '/tmp'];
-  for (const base of candidates) {
-    try {
-      const tmpDir = fs.mkdtempSync(path.join(base, 'zssh-'));
-      if (process.platform !== 'win32') {
-        fs.chmodSync(tmpDir, 0o700);
-      }
-      const localSock = path.join(tmpDir, 't.sock');
-      if (isSocketPathWithinLimit(localSock)) {
-        return { tmpDir, localSock };
-      }
-      fs.rmSync(tmpDir, { recursive: true, force: true });
-    } catch {
-      // try next candidate
-    }
-  }
-  throw new Error(
-    `SSH tunnel local socket path exceeds ${MAX_SOCKET_PATH_BYTES} bytes in all temp candidates`,
-  );
-}
+// ==============================
+// 导出 SSH 隧道管理器与拨号函数
+// ==============================
 
 /**
- * Manages a single `ssh -N -L <local.sock>:<remote.sock>` forwarding subprocess
- * and cleans up both process and temporary socket directory on teardown.
+ * `[Main]` 管理单个 `ssh -N -L <local.sock>:<remote.sock>` 本地转发子进程的生命周期。
+ *
+ * @remarks
+ * 启动时在短临时目录创建本地监听套接字并启用 `ExitOnForwardFailure=yes`、
+ * `BatchMode=yes` 与 `ServerAliveInterval=15`，避免阻塞密码输入或静默挂死；
+ * 失败与关闭时负责终止子进程并递归清理临时套接字目录。
  */
 export class ManagedSshTunnel {
   private proc: ChildProcess | null = null;
   private tmpDir: string | null = null;
   private localSock: string | null = null;
 
+  /**
+   * 启动 SSH UDS 本地端口转发并等待本地套接字文件就绪。
+   *
+   * @remarks
+   * 若当前实例已有运行中的旧隧道，会先幂等调用 {@link ManagedSshTunnel.stop} 回收资源；
+   * 当启动超时或子进程提前退出时，会自动回收残余进程及临时目录后再 reject。
+   *
+   * @param config - SSH 目标主机、远端 UDS 路径及可选端口与私钥路径
+   * @param timeoutMs - 等待本地套接字就绪的超时毫秒数，默认 `10000`
+   * @returns 本地就绪的 UDS 文件路径（长度严格小于 {@link MAX_SOCKET_PATH_BYTES}）
+   * @throws `Error` 当临时路径超出 UDS 字节上限、`ssh` 拉起失败、提前退出或超时时 reject
+   */
   public async start(config: SshTunnelRemoteConfig, timeoutMs = 10_000): Promise<string> {
     await this.stop();
 
@@ -127,6 +125,13 @@ export class ManagedSshTunnel {
     }
   }
 
+  /**
+   * 幂等停止受管 SSH 转发子进程并删除临时套接字目录。
+   *
+   * @remarks
+   * 先发送 `SIGTERM` 等待子进程正常退出，若 2 秒内未退出则强制发送 `SIGKILL` 兜底，
+   * 随后清理临时目录以防泄漏孤儿套接字文件。
+   */
   public async stop(): Promise<void> {
     const proc = this.proc;
     this.proc = null;
@@ -137,7 +142,7 @@ export class ManagedSshTunnel {
           try {
             proc.kill('SIGKILL');
           } catch {
-            // ignore
+            // 忽略进程已退出时的异常
           }
           resolve();
         }, 2_000);
@@ -161,14 +166,22 @@ export class ManagedSshTunnel {
       try {
         fs.rmSync(tmpDir, { recursive: true, force: true });
       } catch {
-        // ignore
+        // 忽略清理临时目录失败
       }
     }
   }
 }
 
 /**
- * Starts a managed SSH UDS forwarding tunnel and returns a gRPC DialedTransport with cleanup hook.
+ * `[Main]` 启动受管 SSH UDS 本地转发隧道并返回携带清理钩子的 gRPC {@link DialedTransport}。
+ *
+ * @remarks
+ * 返回对象的 `cleanup` 回调绑定了 {@link ManagedSshTunnel.stop}，供连接池在断开或替换节点时
+ * 自动回收底层 `ssh` 子进程与临时套接字目录。
+ *
+ * @param config - SSH 远端隧道连接配置
+ * @returns 已就绪的 UDS 转发传输描述对象
+ * @throws `Error` 当隧道进程启动失败或等待本地转发套接字超时时 reject
  */
 export async function dialSshTunnelTransport(
   config: SshTunnelRemoteConfig,
@@ -184,4 +197,36 @@ export async function dialSshTunnelTransport(
     transportLabel: 'SSH UDS Tunnel',
     cleanup: () => tunnel.stop(),
   };
+}
+
+// ==============================
+// 私有短路径临时套接字目录分配
+// ==============================
+
+/**
+ * 在系统临时目录与 `/tmp` 中挑选满足 UDS 100 字节上限的私有（`0700`）隧道目录。
+ * macOS 的 `os.tmpdir()`（`/var/folders/...`）路径常超过 60+ 字节，叠加目录与文件名易逼近
+ * `sun_path`（104B）限制，因此不可用时需回退到 `/tmp`。
+ */
+function allocateShortTunnelDir(): { tmpDir: string; localSock: string } {
+  const candidates = [os.tmpdir(), '/tmp'];
+  for (const base of candidates) {
+    try {
+      const tmpDir = fs.mkdtempSync(path.join(base, 'zssh-'));
+      // 非 Windows 平台收紧目录权限，防止同机其他用户访问转发套接字
+      if (process.platform !== 'win32') {
+        fs.chmodSync(tmpDir, 0o700);
+      }
+      const localSock = path.join(tmpDir, 't.sock');
+      if (isSocketPathWithinLimit(localSock)) {
+        return { tmpDir, localSock };
+      }
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    } catch {
+      // 尝试下一个候选根目录
+    }
+  }
+  throw new Error(
+    `SSH tunnel local socket path exceeds ${MAX_SOCKET_PATH_BYTES} bytes in all temp candidates`,
+  );
 }

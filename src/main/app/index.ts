@@ -1,0 +1,44 @@
+/**
+ * `[Main]` 管理 Electron 原生窗口、应用菜单、系统托盘与单实例生命周期的核心壳层模块。
+ *
+ * @remarks
+ * 本模块运行于 Electron `main` 主进程，直接操控 `app`、`BrowserWindow`、`Menu` 与 `screen`，
+ * 严禁在 `preload` 或 `renderer` 进程引入。
+ *
+ * ## 核心能力分组
+ *
+ * - **生命周期与单实例锁**：{@link acquireSingleInstanceLock}、{@link registerAppLifecycle}、
+ *   {@link AppLifecycleDependencies}；
+ * - **窗口与沙盒隔离**：{@link WindowManager}、{@link WindowManagerOptions}、
+ *   {@link PetOverlayOptions}；
+ * - **原生应用菜单**：{@link setupApplicationMenu}、{@link ApplicationMenuOptions}；
+ * - **系统托盘骨架**：{@link TrayManager}、{@link TrayManagerOptions}、
+ *   {@link TrayConnectionStatus}。
+ *
+ * ## 安全与平台边界
+ *
+ * - {@link WindowManager} 为所有窗口强制配置 `contextIsolation: true`、`nodeIntegration: false`
+ *   与 `sandbox: true`，确保渲染进程无法直接访问 Node 原生模块；
+ * - macOS（`darwin`）下保留 `window-all-closed` 后 Dock 常驻特性，采用 `hiddenInset` 标题栏并
+ *   构造符合苹果人机规范的首个应用主菜单；Windows/Linux 下关闭全部窗口即退出应用；
+ * - 应用退出时由 {@link registerAppLifecycle} 拦截 `before-quit` 异步释放 IPC、托盘与后台连接。
+ *
+ * @packageDocumentation
+ */
+
+export {
+  acquireSingleInstanceLock,
+  registerAppLifecycle,
+  type AppLifecycleDependencies,
+} from './lifecycle';
+export { setupApplicationMenu, type ApplicationMenuOptions } from './menu';
+export {
+  TrayManager,
+  type TrayConnectionStatus,
+  type TrayManagerOptions,
+} from './tray';
+export {
+  WindowManager,
+  type PetOverlayOptions,
+  type WindowManagerOptions,
+} from './window-manager';

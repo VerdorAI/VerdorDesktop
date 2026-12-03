@@ -11,30 +11,46 @@ import {
   type TlsPinningResult,
 } from './types';
 
-const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
+// ==============================
+// 导出指纹校验与 Direct TLS 拨号接口
+// ==============================
 
 /**
- * Normalizes a SHA-256 certificate fingerprint string into lowercase bare hex
- * by stripping colons, optional `sha256:` prefix, and whitespace.
+ * `[Main]` 将 SHA-256 证书指纹规范化为纯小写 64 位十六进制形式。
+ *
+ * @remarks
+ * 自动移除首尾空白、可选的 `sha256:` / `sha-256:` / `sha256=` 前缀、
+ * 冒号分隔符与内部空格，并统一转为小写。
+ *
+ * @param raw - 原始证书指纹字符串（支持冒号分隔或带前缀格式）
+ * @returns 规范化后的十六进制字符串（若输入本身不合法，调用方需配合 {@link isValidSha256Hex} 校验）
  */
 export function normalizeSha256Hex(raw: string): string {
   const stripped = raw.trim().replace(/^sha-?256[:=]/i, '');
   return stripped.toLowerCase().replace(/:/g, '').replace(/\s+/g, '');
 }
 
+/**
+ * `[Main]` 校验规范化后的指纹字符串是否为合法的 64 位小写十六进制 SHA-256 值。
+ *
+ * @param normalizedHex - 经 {@link normalizeSha256Hex} 处理后的指纹字符串
+ * @returns 满足 64 位 `[0-9a-f]` 格式时返回 `true`，否则返回 `false`
+ */
 export function isValidSha256Hex(normalizedHex: string): boolean {
   return SHA256_HEX_RE.test(normalizedHex);
 }
 
-function derToPemCertificate(der: Buffer): string {
-  const b64 = der.toString('base64');
-  const lines = b64.match(/.{1,64}/g) ?? [];
-  return `-----BEGIN CERTIFICATE-----\n${lines.join('\n')}\n-----END CERTIFICATE-----\n`;
-}
-
 /**
- * Verifies a TLS peer certificate's raw DER bytes against a pinned SHA-256 hex fingerprint
- * using constant-time comparison. Returns `undefined` when matched, or an `Error` on mismatch.
+ * `[Main]` 使用常量时间比较校验对端 TLS 叶证书的原始 DER 字节指纹。
+ *
+ * @remarks
+ * 内部对 `cert.raw` 计算 SHA-256 并使用 `crypto.timingSafeEqual` 与预期指纹比对，
+ * 以防范时序侧信道；若 `expectedHexRaw` 格式非法、`cert.raw` 缺失或指纹不一致，
+ * 返回对应描述的 `Error` 对象而非直接抛出，便于在 TLS 回调与测试中直接判定。
+ *
+ * @param cert - Node TLS 握手返回的对端证书对象
+ * @param expectedHexRaw - 预期的 SHA-256 指纹字符串（内部会先做规范化）
+ * @returns 指纹匹配时返回 `undefined`；不匹配或入参无效时返回 `Error` 实例
  */
 export function verifyPeerCertificateFingerprint(
   cert: tls.PeerCertificate | tls.DetailedPeerCertificate,
@@ -63,12 +79,23 @@ export function verifyPeerCertificateFingerprint(
   return undefined;
 }
 
+/**
+ * `[Main]` 严格解析远程 Direct TLS 地址中的主机名与端口号。
+ *
+ * @remarks
+ * 支持普通域名/IPv4（`host:port`）及带方括号的 IPv6（`[::1]:7443`）格式，
+ * 并校验端口必须为 `1..65535` 范围内的整数。
+ *
+ * @param address - 待解析的 `host:port` 地址字符串
+ * @returns 包含 `host` 与整数 `port` 的解析结果
+ * @throws `Error` 当地址为空、缺少端口、IPv6 方括号格式错误或端口超出 `1..65535` 范围时抛出
+ */
 export function parseHostPort(address: string): { host: string; port: number } {
   const trimmed = address.trim();
   if (!trimmed) {
     throw new Error('Remote Direct TLS address is empty');
   }
-  // Handle IPv6 [::1]:7443
+  // 单独处理带方括号的 IPv6 字面量格式（如 [::1]:7443）
   if (trimmed.startsWith('[')) {
     const endBracket = trimmed.indexOf(']');
     if (endBracket === -1 || trimmed[endBracket + 1] !== ':') {
@@ -95,9 +122,18 @@ export function parseHostPort(address: string): { host: string; port: number } {
 }
 
 /**
- * Performs a TLS 1.3 leaf-certificate fingerprint verification before creating the gRPC channel
- * and extracts the verified PEM chain so OpenSSL trusts the pinned self-signed cert while
- * `checkServerIdentity` re-verifies the exact SHA-256 fingerprint on every gRPC handshake.
+ * `[Main]` 在建立 gRPC 通道前执行一次 TLS 1.3 探活握手，校验叶证书指纹并提取 PEM 证书链。
+ *
+ * @remarks
+ * 该预探测流程用于：
+ * 1. 在创建长连接 gRPC 信道前尽早阻断指纹不匹配或证书格式错误的连接；
+ * 2. 提取服务端完整证书链并转码为 PEM，注入后续自定义 {@link PinnedTlsChannelCredentials}
+ *    的 `SecureContext`；即便如此，每次 gRPC 真正建立底层 HTTP/2 TLS 会话时仍会再次执行
+ *    叶证书 DER SHA-256 强制核对。
+ *
+ * @param params - 包含目标地址、预期指纹、可选 SNI 与超时时间的探测参数
+ * @returns 包含 PEM 证书链、规范化指纹及实际 SNI 目标名的 {@link TlsPinningResult}
+ * @throws `Error` 当指纹格式非法、地址无效、连接超时、网络失败或证书指纹不匹配时 reject
  */
 export async function probeAndPinTlsCertificates(
   params: TlsPinningParams,
@@ -186,13 +222,72 @@ export async function probeAndPinTlsCertificates(
 }
 
 /**
- * ChannelCredentials enforcing TLS 1.3 + mandatory constant-time SHA-256 leaf-certificate
- * pinning on every handshake/reconnect.
+ * `[Main]` 通过强制 TLS 1.3 + SHA-256 叶证书钉扎 + Bearer Token 元数据拨号远端 Daemon。
  *
- * Electron ships BoringSSL, which rejects non-CA self-signed leaf certificates before
- * `checkServerIdentity` runs even when passed in `rootCerts`. By performing TLS 1.3
- * handshake and verifying `leaf.raw` SHA-256 before releasing the socket to gRPC HTTP/2,
- * pinning remains cryptographically strict across both Node OpenSSL and Electron BoringSSL.
+ * @remarks
+ * 先通过 {@link probeAndPinTlsCertificates} 完成一次证书指纹验证并获取证书链，随后
+ * 组合自定义 {@link PinnedTlsChannelCredentials} 与 Metadata Bearer 认证凭据，确保
+ * 每次握手与断线重连均校验相同的叶证书指纹并在每次 RPC 请求头注入 `authorization`。
+ *
+ * @param config - Direct TLS 远端连接配置（包含地址、预期 SHA-256 指纹、Bearer Token 与可选 SNI）
+ * @returns 已完成 TLS 凭据组装与 Keepalive 选项配置的 {@link DialedTransport}
+ * @throws `Error` 当预探测握手超时、指纹校验失败或地址格式无效时 reject
+ */
+export async function dialDirectTlsTransport(
+  config: DirectTcpRemoteConfig,
+): Promise<DialedTransport> {
+  const { address, certSha256, bearerToken, serverName } = config;
+  const { pinnedRootCerts, expectedHex, sslTargetName } = await probeAndPinTlsCertificates({
+    address,
+    certSha256,
+    serverName,
+  });
+
+  const sslCreds = new PinnedTlsChannelCredentials(expectedHex, sslTargetName, pinnedRootCerts);
+  const trimmedToken = bearerToken.trim();
+
+  const callCreds = grpc.credentials.createFromMetadataGenerator((_params, callback) => {
+    const md = new grpc.Metadata();
+    if (trimmedToken) {
+      md.set(ZEPHYR_METADATA_KEYS.authorization, `Bearer ${trimmedToken}`);
+    }
+    callback(null, md);
+  });
+
+  const credentials = grpc.credentials.combineChannelCredentials(sslCreds, callCreds);
+  const dialTarget = address.trim();
+
+  return {
+    dialTarget,
+    credentials,
+    channelOptions: createBaseChannelOptions({
+      'grpc.ssl_target_name_override': sslTargetName,
+    }),
+    endpointAddress: dialTarget,
+    transportLabel: 'Direct TLS TCP',
+  };
+}
+
+// ==============================
+// 私有证书转码与钉扎凭据实现
+// ==============================
+
+const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
+
+function derToPemCertificate(der: Buffer): string {
+  const b64 = der.toString('base64');
+  const lines = b64.match(/.{1,64}/g) ?? [];
+  return `-----BEGIN CERTIFICATE-----\n${lines.join('\n')}\n-----END CERTIFICATE-----\n`;
+}
+
+/**
+ * 强制在每次 TLS 1.3 握手及重连阶段执行常量时间 SHA-256 叶证书指纹钉扎的 gRPC 凭据实现。
+ *
+ * 原因说明：Electron 运行时携带的 BoringSSL 会在 `checkServerIdentity` 回调运行前拒绝
+ * 非 CA 的自签名叶证书（即便该证书已填入 `rootCerts`）；因此此处在 `_createSecureConnector`
+ * 内先完成 `minVersion: 'TLSv1.3'` 与 ALPN `h2` 握手，再显式对 `getPeerCertificate(true)`
+ * 原始 DER 字节执行 SHA-256 指纹核对后才把 socket 交还 gRPC HTTP/2 层，从而在 Node OpenSSL
+ * 与 Electron BoringSSL 环境下均维持同等强度的密码学钉扎。
  */
 class PinnedTlsChannelCredentials extends grpc.ChannelCredentials {
   private readonly expectedHex: string;
@@ -268,42 +363,4 @@ class PinnedTlsChannelCredentials extends grpc.ChannelCredentials {
       destroy() {},
     };
   }
-}
-
-/**
- * Dials a remote Daemon via mandatory TLS 1.3 + SHA-256 leaf-cert pinning + Bearer token metadata.
- */
-export async function dialDirectTlsTransport(
-  config: DirectTcpRemoteConfig,
-): Promise<DialedTransport> {
-  const { address, certSha256, bearerToken, serverName } = config;
-  const { pinnedRootCerts, expectedHex, sslTargetName } = await probeAndPinTlsCertificates({
-    address,
-    certSha256,
-    serverName,
-  });
-
-  const sslCreds = new PinnedTlsChannelCredentials(expectedHex, sslTargetName, pinnedRootCerts);
-  const trimmedToken = bearerToken.trim();
-
-  const callCreds = grpc.credentials.createFromMetadataGenerator((_params, callback) => {
-    const md = new grpc.Metadata();
-    if (trimmedToken) {
-      md.set(ZEPHYR_METADATA_KEYS.authorization, `Bearer ${trimmedToken}`);
-    }
-    callback(null, md);
-  });
-
-  const credentials = grpc.credentials.combineChannelCredentials(sslCreds, callCreds);
-  const dialTarget = address.trim();
-
-  return {
-    dialTarget,
-    credentials,
-    channelOptions: createBaseChannelOptions({
-      'grpc.ssl_target_name_override': sslTargetName,
-    }),
-    endpointAddress: dialTarget,
-    transportLabel: 'Direct TLS TCP',
-  };
 }

@@ -3,16 +3,36 @@ import type { ConnectionManager } from '../connection-manager';
 import type { TrayManager } from './tray';
 import type { WindowManager } from './window-manager';
 
+// ==============================
+// 导出生命周期依赖类型与注册接口
+// ==============================
+
+/**
+ * `[Main]` 应用级生命周期管理所需的主进程核心依赖集合。
+ */
 export interface AppLifecycleDependencies {
+  /** 主进程核心连接管理器，用于在应用退出时断开 gRPC 并回收边车/SSH 隧道。 */
   connectionManager: ConnectionManager;
+
+  /** 窗口管理器，用于响应 macOS `activate` 及二次拉起窗口激活请求。 */
   windowManager: WindowManager;
+
+  /** 可选的系统托盘管理器，在 `before-quit` 阶段执行资源释放。 */
   trayManager?: TrayManager;
+
+  /** 可选的 IPC 与自定义协议注销回调，在 `before-quit` 阶段幂等执行。 */
   unregisterIpc?: () => void;
 }
 
 /**
- * Acquires the OS single-instance lock before `app.whenReady()`.
- * Returns `false` if another ZephyrDesktop instance is already running (and quits immediately).
+ * `[Main]` 在 `app.whenReady()` 之前申请操作系统级单实例锁。
+ *
+ * @remarks
+ * 当系统中已有另一个 ZephyrDesktop 实例运行时，立即调用 `app.quit()` 并返回 `false`；
+ * 获取锁成功后会监听 `second-instance` 事件，在用户重复启动应用时唤起或重建主窗口。
+ *
+ * @param getWindowManager - 延迟解析 {@link WindowManager} 的读取函数（因在 `whenReady` 后才初始化）
+ * @returns 成功取得单实例锁时返回 `true`，否则返回 `false`
  */
 export function acquireSingleInstanceLock(getWindowManager: () => WindowManager | null): boolean {
   const gotLock = app.requestSingleInstanceLock();
@@ -30,8 +50,18 @@ export function acquireSingleInstanceLock(getWindowManager: () => WindowManager 
 }
 
 /**
- * Binds `activate`, `window-all-closed`, and graceful async `before-quit` teardown
- * (disposing IPC handlers, tray, and ConnectionManager / ephemeral sidecar / SSH tunnels).
+ * `[Main]` 绑定 Electron 主进程核心生命周期事件与优雅异步退出回收链路。
+ *
+ * @remarks
+ * 跨平台与资源清理契约：
+ * - **`activate`（主要针对 macOS Dock 点击）**：若当前无存活窗口则新建主窗口，否则聚焦现有主窗口；
+ * - **`window-all-closed`**：在非 `darwin`（Windows/Linux）平台上关闭全部窗口即触发 `app.quit()`；
+ *   而在 macOS 上遵循系统交互惯例保持应用进程常驻 Dock，等待重新激活或显式退出；
+ * - **`before-quit`**：首次拦截默认同步退出（防止重入），依次清理 IPC/协议处理器与系统托盘，
+ *   再异步等待 `connectionManager.shutdown()` 彻底关闭 gRPC 通道、临时边车及 SSH 隧道后
+ *   重新调用 `app.quit()` 完成退出。
+ *
+ * @param deps - 包含连接管理器、窗口管理器及可选托盘与 IPC 卸载钩子的依赖对象
  */
 export function registerAppLifecycle(deps: AppLifecycleDependencies): void {
   let isShuttingDown = false;
@@ -45,6 +75,7 @@ export function registerAppLifecycle(deps: AppLifecycleDependencies): void {
   });
 
   app.on('window-all-closed', () => {
+    // macOS 惯例下关闭全部窗口后应用仍驻留 Dock，仅 Windows/Linux 直接退出进程
     if (process.platform !== 'darwin') {
       app.quit();
     }
@@ -60,19 +91,19 @@ export function registerAppLifecycle(deps: AppLifecycleDependencies): void {
     try {
       deps.unregisterIpc?.();
     } catch {
-      // ignore IPC teardown errors
+      // 退出期间忽略 IPC 注销的非致命异常，确保继续回收连接资源
     }
 
     try {
       deps.trayManager?.dispose();
     } catch {
-      // ignore tray teardown errors
+      // 退出期间忽略托盘释放的非致命异常
     }
 
     void deps.connectionManager
       .shutdown()
       .catch(() => {
-        // ignore teardown errors on quit
+        // 忽略关机阶段的传输清理错误，避免阻塞应用退出
       })
       .finally(() => {
         app.quit();

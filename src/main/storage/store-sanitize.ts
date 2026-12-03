@@ -1,0 +1,268 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import type {
+  DesktopPreferences,
+  PersistedRightPaneState,
+  RemoteTransportKind,
+  RightSideModuleId,
+} from '../../shared/types';
+
+// ==============================
+// 导出内部白名单与原子落盘辅助函数
+// ==============================
+
+/**
+ * `[Main]` 允许持久化在 `profiles.json` 中的远端传输协议白名单集合。
+ *
+ * @internal
+ */
+export const VALID_REMOTE_TRANSPORTS = new Set<RemoteTransportKind>([
+  'direct_tcp',
+  'ssh_tunnel',
+  'connect_https',
+  'hub_zk_relay',
+]);
+
+/**
+ * `[Main]` 递归确保目标目录存在，并在非 Windows 平台上收紧为 `0700` 仅当前用户可访问。
+ *
+ * @internal
+ * @param dirPath - 待创建或收紧权限的目录路径
+ */
+export function ensurePrivateDir(dirPath: string): void {
+  if (!fs.existsSync(dirPath)) {
+    fs.mkdirSync(dirPath, { recursive: true, mode: 0o700 });
+  }
+  // Windows NTFS 不使用 POSIX 八进制权限位，仅在类 Unix 系统上收紧为 0700
+  if (process.platform !== 'win32') {
+    fs.chmodSync(dirPath, 0o700);
+  }
+}
+
+/**
+ * `[Main]` 通过同目录随机临时文件 + `0600` 权限 + `fs.renameSync` 原子写入 JSON 载荷。
+ *
+ * @internal
+ * @param filePath - 目标落盘文件路径
+ * @param payload - 待序列化的 JSON 数据对象
+ */
+export function writeJsonAtomically(filePath: string, payload: unknown): void {
+  const dir = path.dirname(filePath);
+  ensurePrivateDir(dir);
+  const tmpPath = path.join(
+    dir,
+    `.zephyr-tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`,
+  );
+  const serialized = `${JSON.stringify(payload, null, 2)}\n`;
+  fs.writeFileSync(tmpPath, serialized, { encoding: 'utf8', mode: 0o600 });
+  if (process.platform !== 'win32') {
+    fs.chmodSync(tmpPath, 0o600);
+  }
+  fs.renameSync(tmpPath, filePath);
+}
+
+/**
+ * `[Main]` 严格按非密 UI 白名单字段清洗与回退 {@link DesktopPreferences} 对象。
+ *
+ * @remarks
+ * 剔除任何未声明在白名单内的字段（包括恶意或误传入的 `apiKey`、`oauthToken` 等敏感键），
+ * 并对侧栏宽度、终端高度、右栏宽度、分栏比例与会话别名长度执行边界钳制。
+ *
+ * @internal
+ * @param input - 来自磁盘或调用方的部分偏好对象
+ * @param defaults - 当必填字段缺失或越界时使用的默认回退值
+ * @returns 经过完整白名单清洗的新 {@link DesktopPreferences} 对象
+ */
+export function sanitizePreferences(
+  input: Partial<DesktopPreferences>,
+  defaults: DesktopPreferences,
+): DesktopPreferences {
+  const sanitized: DesktopPreferences = {
+    lastMode:
+      input.lastMode === 'persistent' ||
+      input.lastMode === 'ephemeral' ||
+      input.lastMode === 'remote'
+        ? input.lastMode
+        : null,
+    lastWorkspaceRoot:
+      typeof input.lastWorkspaceRoot === 'string' && input.lastWorkspaceRoot.trim()
+        ? input.lastWorkspaceRoot
+        : defaults.lastWorkspaceRoot,
+    sidebarWidth:
+      typeof input.sidebarWidth === 'number' &&
+      Number.isFinite(input.sidebarWidth) &&
+      input.sidebarWidth >= 200
+        ? Math.round(input.sidebarWidth)
+        : defaults.sidebarWidth,
+    terminalHeight:
+      typeof input.terminalHeight === 'number' &&
+      Number.isFinite(input.terminalHeight) &&
+      input.terminalHeight >= 140
+        ? Math.round(input.terminalHeight)
+        : defaults.terminalHeight,
+    terminalOpen: typeof input.terminalOpen === 'boolean' ? input.terminalOpen : false,
+    clientId:
+      typeof input.clientId === 'string' && input.clientId.trim().length > 0
+        ? input.clientId.trim()
+        : defaults.clientId,
+  };
+
+  // Wave-1+ 可选 UI 偏好（严格白名单校验，禁止携带密钥）
+  if (input.theme !== undefined && VALID_THEMES.has(input.theme)) {
+    sanitized.theme = input.theme;
+  }
+  if (input.motionMode !== undefined && VALID_MOTION_MODES.has(input.motionMode)) {
+    sanitized.motionMode = input.motionMode;
+  }
+  if (
+    typeof input.inspectorWidth === 'number' &&
+    Number.isFinite(input.inspectorWidth) &&
+    input.inspectorWidth >= 240 &&
+    input.inspectorWidth <= 800
+  ) {
+    sanitized.inspectorWidth = Math.round(input.inspectorWidth);
+  }
+  if (typeof input.inspectorOpen === 'boolean') {
+    sanitized.inspectorOpen = input.inspectorOpen;
+  }
+  if (typeof input.sidebarOpen === 'boolean') {
+    sanitized.sidebarOpen = input.sidebarOpen;
+  }
+  if (input.petPlacement !== undefined && VALID_PET_PLACEMENTS.has(input.petPlacement)) {
+    sanitized.petPlacement = input.petPlacement;
+  }
+
+  // v2 浮动工作台右栏偏好（严格白名单校验，禁止携带密钥）
+  if (typeof input.rightOpen === 'boolean') {
+    sanitized.rightOpen = input.rightOpen;
+  }
+  if (
+    typeof input.rightBaseWidth === 'number' &&
+    Number.isFinite(input.rightBaseWidth) &&
+    input.rightBaseWidth >= 240 &&
+    input.rightBaseWidth <= 960
+  ) {
+    sanitized.rightBaseWidth = Math.max(340, Math.round(input.rightBaseWidth));
+  }
+  if (typeof input.rightSplit === 'boolean') {
+    sanitized.rightSplit = input.rightSplit;
+  }
+  if (typeof input.splitRatio === 'number' && Number.isFinite(input.splitRatio)) {
+    sanitized.splitRatio = Math.max(
+      0.28,
+      Math.min(0.72, Math.round(input.splitRatio * 1000) / 1000),
+    );
+  }
+  if (Array.isArray(input.rightPanes) && input.rightPanes.length === 2) {
+    const defaultPane0: PersistedRightPaneState = {
+      openTabs: ['git', 'files'],
+      activeTab: 'git',
+    };
+    const defaultPane1: PersistedRightPaneState = {
+      openTabs: ['files'],
+      activeTab: 'files',
+    };
+    sanitized.rightPanes = [
+      sanitizeRightPane(input.rightPanes[0], defaultPane0),
+      sanitizeRightPane(input.rightPanes[1], defaultPane1),
+    ];
+  }
+  if (Array.isArray(input.pinnedSessionIds)) {
+    const uniquePins: string[] = [];
+    for (const id of input.pinnedSessionIds) {
+      if (typeof id === 'string') {
+        const trimmed = id.trim();
+        if (trimmed.length > 0 && !uniquePins.includes(trimmed)) {
+          uniquePins.push(trimmed);
+        }
+      }
+    }
+    sanitized.pinnedSessionIds = uniquePins;
+  }
+  if (
+    input.localSessionAliases &&
+    typeof input.localSessionAliases === 'object' &&
+    !Array.isArray(input.localSessionAliases)
+  ) {
+    const aliases: Record<string, string> = {};
+    for (const [key, value] of Object.entries(input.localSessionAliases)) {
+      const k = key.trim();
+      if (k.length > 0 && typeof value === 'string') {
+        const v = value.trim().slice(0, 160);
+        if (v.length > 0) {
+          aliases[k] = v;
+        }
+      }
+    }
+    sanitized.localSessionAliases = aliases;
+  }
+
+  return sanitized;
+}
+
+// ==============================
+// 私有枚举集合与右栏分片清洗辅助
+// ==============================
+
+const VALID_THEMES = new Set<NonNullable<DesktopPreferences['theme']>>([
+  'dark',
+  'light',
+  'system',
+]);
+const VALID_MOTION_MODES = new Set<NonNullable<DesktopPreferences['motionMode']>>([
+  'system',
+  'full',
+  'reduced',
+  'off',
+]);
+const VALID_PET_PLACEMENTS = new Set<NonNullable<DesktopPreferences['petPlacement']>>([
+  'docked',
+  'overlay',
+  'hidden',
+]);
+const VALID_RIGHT_MODULES = new Set<RightSideModuleId>([
+  'git',
+  'files',
+  'board',
+  'terminal',
+  'browser',
+]);
+
+function sanitizeRightPane(
+  pane: Partial<PersistedRightPaneState> | undefined,
+  fallback: PersistedRightPaneState,
+): PersistedRightPaneState {
+  if (!pane || typeof pane !== 'object') {
+    return {
+      openTabs: [...fallback.openTabs],
+      activeTab: fallback.activeTab,
+      ...(fallback.fsViewMode ? { fsViewMode: fallback.fsViewMode } : {}),
+    };
+  }
+
+  const openTabs: RightSideModuleId[] = [];
+  if (Array.isArray(pane.openTabs)) {
+    for (const tab of pane.openTabs) {
+      if (VALID_RIGHT_MODULES.has(tab as RightSideModuleId) && !openTabs.includes(tab)) {
+        openTabs.push(tab);
+      }
+    }
+  }
+
+  const activeTab: RightSideModuleId | null =
+    pane.activeTab === null
+      ? null
+      : pane.activeTab && openTabs.includes(pane.activeTab)
+        ? pane.activeTab
+        : (openTabs[0] ?? null);
+
+  const result: PersistedRightPaneState = {
+    openTabs,
+    activeTab,
+  };
+  if (pane.fsViewMode === 'content' || pane.fsViewMode === 'diff') {
+    result.fsViewMode = pane.fsViewMode;
+  }
+  return result;
+}

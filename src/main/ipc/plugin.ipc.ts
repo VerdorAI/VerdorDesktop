@@ -10,6 +10,21 @@ import type {
 } from '../../shared/types';
 import type { ConnectionManager } from '../connection-manager';
 
+// ==============================
+// 导出插件与链接预览 IPC 注册函数
+// ==============================
+
+/**
+ * `[Main]` 注册 `PluginService` 相关的链接预览与开放插件能力 IPC 处理器。
+ *
+ * @remarks
+ * 包含链接卡片预览（`pluginPreviewLink` 在未连接或旧版 Daemon 返回 `UNIMPLEMENTED` 时于 RPC 层
+ * 降级为结构化 `PreviewLinkResult`）、插件清单查询、信任与权限授予、资产字节读取、
+ * 声明式 SDUI 视图拉取、动作回调及插件面板状态项查询。
+ *
+ * @param manager - 主进程 {@link ConnectionManager} 实例
+ * @returns 本模块注册的所有 `ipcMain.handle` 通道名称列表
+ */
 export function registerPluginIpc(manager: ConnectionManager): string[] {
   const bridge = manager.getBridge();
 

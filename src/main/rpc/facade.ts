@@ -1,0 +1,469 @@
+import { EventEmitter } from 'node:events';
+import type {
+  BackgroundTaskSummary__Output,
+  ControlBackgroundResponse__Output,
+  CreateSessionInput,
+  DeleteSessionResponse__Output,
+  GetConfigSummaryResponse__Output,
+  GetDiagnosticsResponse__Output,
+  GetGitStatusResponse__Output,
+  GetIdentityResponse__Output,
+  GetPluginViewInput,
+  GetPluginViewResult,
+  GetSessionSnapshotResponse__Output,
+  HandshakeResponse__Output,
+  HarnessInfo__Output,
+  InvokePluginActionInput,
+  InvokePluginActionResult,
+  ListPluginsInput,
+  ListPluginsResult,
+  MentionCandidate__Output,
+  NoticeFrame__Output,
+  PluginBoardStatusItemDto,
+  PluginInfoDto,
+  PreviewLinkInput,
+  PreviewLinkResult,
+  ReadPluginAssetInput,
+  ReadPluginAssetResult,
+  SendSessionCommandInput,
+  SendSessionCommandResponse__Output,
+  SerializedBackgroundFrame,
+  SessionServerFrame__Output,
+  SessionSnapshotRefreshEvent,
+  SessionSummary__Output,
+  SetPluginTrustInput,
+  SkillInfo__Output,
+  SlashCommandInfo__Output,
+  TaskScope,
+  WorktreeInfo__Output,
+} from '../../shared/types';
+import type { TransportTarget } from '../transport/types';
+import {
+  DEFAULT_NODE_ID,
+  GrpcClientPool,
+  type GrpcClientPoolOptions,
+} from './client-pool';
+import {
+  BackgroundRpcService,
+  ConfigRpcService,
+  HubRpcService,
+  NodeRpcService,
+  PluginRpcService,
+  SessionRpcService,
+  WorkspaceRpcService,
+} from './services';
+import { RpcStreamHub } from './stream-hub';
+
+// ==============================
+// 导出门面配置与事件契约
+// ==============================
+
+/**
+ * `[Main]` {@link ZephyrRpcFacade} 初始化选项，扩展 {@link GrpcClientPoolOptions} 并透传流合并参数。
+ */
+export interface ZephyrRpcFacadeOptions extends GrpcClientPoolOptions {
+  /**
+   * 透传给会话流微批合并器的刷新窗口时长（毫秒，推荐 16–32ms）。
+   * @defaultValue 24
+   */
+  coalesceWindowMs?: number;
+
+  /**
+   * 透传给会话流微批合并器的单桶即时刷新字节上限。
+   * @defaultValue 65536 (64 KiB)
+   */
+  coalesceMaxBytes?: number;
+}
+
+/**
+ * `[Main]` {@link ZephyrRpcFacade} 转发的流推送与错误事件映射表。
+ */
+export interface ZephyrRpcEvents {
+  /** 守护进程全局通知帧到达。 */
+  notice: (frame: NoticeFrame__Output) => void;
+
+  /** 经过微批合并器处理后的会话服务端推送帧。 */
+  sessionFrame: (frame: SessionServerFrame__Output) => void;
+
+  /** 会话流发生 `STREAM_GAP` 后自动拉取的完整快照刷新载荷。 */
+  sessionSnapshotRefresh: (payload: SessionSnapshotRefreshEvent) => void;
+
+  /** 已归一化为 IPC 安全结构的后台任务 / PTY 输出帧。 */
+  backgroundFrame: (frame: SerializedBackgroundFrame) => void;
+
+  /** 底层非 `CANCELLED` 类流错误或 `STREAM_GAP` 快照恢复失败通知。 */
+  streamError: (info: { stream: string; key?: string; error: string }) => void;
+}
+
+// ==============================
+// 导出统一 gRPC 门面类
+// ==============================
+
+/**
+ * `[Main]` 统一组合 {@link GrpcClientPool}、{@link RpcStreamHub} 与 7 个领域服务的桌面主进程 RPC 门面。
+ *
+ * @remarks
+ * - 继承 `EventEmitter` 并透传 {@link ZephyrRpcEvents} 定义的全部推送与错误事件；
+ * - {@link connect} 在拨号前先执行 {@link disconnect}，确保切换节点或连接模式时仅保留单一活跃会话通道，
+ *   并在握手失败时自动回滚断开连接与底层传输资源；
+ * - 应用退出或断开连接时务必调用 {@link disconnect} 停止全部流并销毁底层 gRPC 连接。
+ */
+export class ZephyrRpcFacade extends EventEmitter {
+  /** 底层多节点 gRPC 通道与 Stub 连接池。 */
+  public readonly pool: GrpcClientPool;
+
+  /** 服务端推送流订阅与 16–32ms 微批合并编排中心。 */
+  public readonly streams: RpcStreamHub;
+
+  /** `NodeService` 领域服务实例。 */
+  public readonly nodeService: NodeRpcService;
+
+  /** `SessionService` 领域服务实例。 */
+  public readonly sessionService: SessionRpcService;
+
+  /** `BackgroundService` 领域服务实例。 */
+  public readonly backgroundService: BackgroundRpcService;
+
+  /** `WorkspaceService` 领域服务实例。 */
+  public readonly workspaceService: WorkspaceRpcService;
+
+  /** `ConfigService` 领域服务实例。 */
+  public readonly configService: ConfigRpcService;
+
+  /** 预留 `HubService` 领域门面实例。 */
+  public readonly hubService: HubRpcService;
+
+  /** `PluginService` 领域服务实例。 */
+  public readonly pluginService: PluginRpcService;
+
+  private connected = false;
+  private endpointAddress = '';
+  private transportLabel = '';
+
+  /**
+   * 构造统一 RPC 门面并装配连接池、7 个领域服务与 {@link RpcStreamHub} 事件桥接。
+   *
+   * @param options - 客户端标识、Proto 路径与流合并参数配置
+   * @throws Error 当无法定位或加载 `zephyr/core/v1/*.proto` 时同步抛出
+   */
+  constructor(options: ZephyrRpcFacadeOptions) {
+    super();
+    this.pool = new GrpcClientPool(options);
+    this.nodeService = new NodeRpcService(this.pool);
+    this.workspaceService = new WorkspaceRpcService(this.pool);
+    this.configService = new ConfigRpcService(this.pool);
+    this.hubService = new HubRpcService();
+    this.pluginService = new PluginRpcService(this.pool);
+
+    // 注入快照拉取函数，供 StreamHub 在遇到 StreamGapEvent 时自动执行断点快照恢复。
+    this.streams = new RpcStreamHub({
+      pool: this.pool,
+      fetchSessionSnapshot: (sessionId, recentEventLimit, nodeId) =>
+        this.sessionService.getSessionSnapshot(sessionId, recentEventLimit, nodeId),
+      coalesceWindowMs: options.coalesceWindowMs,
+      coalesceMaxBytes: options.coalesceMaxBytes,
+    });
+    this.sessionService = new SessionRpcService(this.pool, this.streams);
+    this.backgroundService = new BackgroundRpcService(this.pool, this.streams);
+
+    this.streams.on('notice', (frame: NoticeFrame__Output) => this.emit('notice', frame));
+    this.streams.on('sessionFrame', (frame: SessionServerFrame__Output) =>
+      this.emit('sessionFrame', frame),
+    );
+    this.streams.on('sessionSnapshotRefresh', (payload: SessionSnapshotRefreshEvent) =>
+      this.emit('sessionSnapshotRefresh', payload),
+    );
+    this.streams.on('backgroundFrame', (frame: SerializedBackgroundFrame) =>
+      this.emit('backgroundFrame', frame),
+    );
+    this.streams.on('streamError', (info: { stream: string; key?: string; error: string }) =>
+      this.emit('streamError', info),
+    );
+  }
+
+  /** 是否已完成拨号与节点协议握手。 */
+  public get isConnected(): boolean {
+    return this.connected;
+  }
+
+  /** 当前已连接节点的端点地址文本；未连接时为空字符串。 */
+  public get currentEndpoint(): string {
+    return this.endpointAddress;
+  }
+
+  /** 当前连接使用的传输方式展示标签；未连接时为空字符串。 */
+  public get currentTransportLabel(): string {
+    return this.transportLabel;
+  }
+
+  /** 获取当前桌面端唯一标识（透传自 {@link GrpcClientPool.getClientId}）。 */
+  public getClientId(): string {
+    return this.pool.getClientId();
+  }
+
+  /**
+   * 断开既有连接后拨号新传输目标并执行节点协议握手。
+   *
+   * @remarks
+   * 每次调用都会先执行 {@link disconnect} 清空所有活跃流和既有节点通道；若拨号或握手阶段
+   * 发生异常，也会再次调用 {@link disconnect} 清理半开资源后再向外抛出错误。
+   *
+   * @param target - 传输层拨号目标（UDS、Direct TLS、SSH 隧道或预留 Hub 中继）
+   * @param nodeId - 注册节点键名，默认 {@link DEFAULT_NODE_ID}
+   * @returns 节点握手成功响应
+   */
+  public async connect(
+    target: TransportTarget,
+    nodeId = DEFAULT_NODE_ID,
+  ): Promise<HandshakeResponse__Output> {
+    await this.disconnect();
+
+    try {
+      const conn = await this.pool.connect(target, nodeId);
+      this.endpointAddress = conn.dialed.endpointAddress;
+      this.transportLabel = conn.dialed.transportLabel;
+
+      const handshake = await this.nodeService.handshake(nodeId);
+      this.connected = true;
+      return handshake;
+    } catch (err) {
+      await this.disconnect();
+      throw err;
+    }
+  }
+
+  /**
+   * 幂等断开门面管理的全部流订阅、合并器定时器与 gRPC 连接通道，并重置连接状态。
+   */
+  public async disconnect(): Promise<void> {
+    this.connected = false;
+    this.streams.stopAll();
+    await this.pool.disconnectAll();
+    this.endpointAddress = '';
+    this.transportLabel = '';
+  }
+
+  /** 在目标节点执行协议握手，详见 {@link NodeRpcService.handshake}。 */
+  public handshake(nodeId?: string): Promise<HandshakeResponse__Output> {
+    return this.nodeService.handshake(nodeId);
+  }
+
+  /** 查询或强制探测可用 AI Harness 列表（`forceProbe` 默认 `false`），详见 {@link NodeRpcService.listHarnesses}。 */
+  public listHarnesses(forceProbe = false, nodeId?: string): Promise<HarnessInfo__Output[]> {
+    return this.nodeService.listHarnesses(forceProbe, nodeId);
+  }
+
+  /** 启动全局通知流订阅（`afterNoticeId` 默认 `0`），详见 {@link RpcStreamHub.startWatchNotices}。 */
+  public startWatchNotices(afterNoticeId: string | number = 0, nodeId?: string): void {
+    this.streams.startWatchNotices(afterNoticeId, nodeId);
+  }
+
+  /** 创建新会话，详见 {@link SessionRpcService.createSession}。 */
+  public createSession(req: CreateSessionInput, nodeId?: string): Promise<SessionSummary__Output> {
+    return this.sessionService.createSession(req, nodeId);
+  }
+
+  /** 列举指定工作区（默认 `''` 即全部）的会话列表，详见 {@link SessionRpcService.listSessions}。 */
+  public listSessions(workspaceRoot = '', nodeId?: string): Promise<SessionSummary__Output[]> {
+    return this.sessionService.listSessions(workspaceRoot, nodeId);
+  }
+
+  /** 获取会话完整快照（`recentEventLimit` 默认 `200`），详见 {@link SessionRpcService.getSessionSnapshot}。 */
+  public getSessionSnapshot(
+    sessionId: string,
+    recentEventLimit = 200,
+    nodeId?: string,
+  ): Promise<GetSessionSnapshotResponse__Output> {
+    return this.sessionService.getSessionSnapshot(sessionId, recentEventLimit, nodeId);
+  }
+
+  /** 删除会话并同步注销流订阅，详见 {@link SessionRpcService.deleteSession}。 */
+  public deleteSession(
+    req: {
+      sessionId: string;
+      cleanupWorktree?: boolean;
+      forceDirtyWorktree?: boolean;
+    },
+    nodeId?: string,
+  ): Promise<DeleteSessionResponse__Output> {
+    return this.sessionService.deleteSession(req, nodeId);
+  }
+
+  /** 订阅指定会话实时流（`afterSeq` 默认 `0`），详见 {@link RpcStreamHub.watchSession}。 */
+  public watchSession(sessionId: string, afterSeq: string | number = 0, nodeId?: string): void {
+    this.streams.watchSession(sessionId, afterSeq, nodeId);
+  }
+
+  /** 取消指定会话实时流订阅并清理缓冲，详见 {@link RpcStreamHub.unwatchSession}。 */
+  public unwatchSession(sessionId: string): void {
+    this.streams.unwatchSession(sessionId);
+  }
+
+  /** 下发会话对话或控制命令，详见 {@link SessionRpcService.sendSessionCommand}。 */
+  public sendSessionCommand(
+    req: SendSessionCommandInput,
+    nodeId?: string,
+  ): Promise<SendSessionCommandResponse__Output> {
+    return this.sessionService.sendSessionCommand(req, nodeId);
+  }
+
+  /** 创建用户交互式 PTY 终端任务，详见 {@link BackgroundRpcService.createUserTerminal}。 */
+  public createUserTerminal(
+    req: {
+      workspaceRoot: string;
+      shell?: string;
+      cols: number;
+      rows: number;
+      title?: string;
+    },
+    nodeId?: string,
+  ): Promise<BackgroundTaskSummary__Output> {
+    return this.backgroundService.createUserTerminal(req, nodeId);
+  }
+
+  /** 过滤列举后台任务列表，详见 {@link BackgroundRpcService.listBackgroundTasks}。 */
+  public listBackgroundTasks(
+    req?: {
+      sessionId?: string;
+      workspaceRoot?: string;
+      scope?: TaskScope;
+    },
+    nodeId?: string,
+  ): Promise<BackgroundTaskSummary__Output[]> {
+    return this.backgroundService.listBackgroundTasks(req, nodeId);
+  }
+
+  /** 订阅指定后台任务输出流（`afterOffset` 默认 `0`），详见 {@link RpcStreamHub.watchBackground}。 */
+  public watchBackground(taskId: string, afterOffset: string | number = 0, nodeId?: string): void {
+    this.streams.watchBackground(taskId, afterOffset, nodeId);
+  }
+
+  /** 取消指定后台任务输出流订阅，详见 {@link RpcStreamHub.unwatchBackground}。 */
+  public unwatchBackground(taskId: string): void {
+    this.streams.unwatchBackground(taskId);
+  }
+
+  /** 向后台 PTY 写入标准输入数据，详见 {@link BackgroundRpcService.writePtyInput}。 */
+  public writePtyInput(
+    taskId: string,
+    data: string | Uint8Array,
+    nodeId?: string,
+  ): Promise<ControlBackgroundResponse__Output> {
+    return this.backgroundService.writePtyInput(taskId, data, nodeId);
+  }
+
+  /** 调整后台 PTY 终端尺寸，详见 {@link BackgroundRpcService.resizePty}。 */
+  public resizePty(
+    taskId: string,
+    cols: number,
+    rows: number,
+    nodeId?: string,
+  ): Promise<ControlBackgroundResponse__Output> {
+    return this.backgroundService.resizePty(taskId, cols, rows, nodeId);
+  }
+
+  /** 声明客户端接管后台 PTY 视口所有权，详见 {@link BackgroundRpcService.claimViewport}。 */
+  public claimViewport(
+    taskId: string,
+    cols: number,
+    rows: number,
+    nodeId?: string,
+  ): Promise<ControlBackgroundResponse__Output> {
+    return this.backgroundService.claimViewport(taskId, cols, rows, nodeId);
+  }
+
+  /** 终止后台任务并注销流订阅（`force` 默认 `false`），详见 {@link BackgroundRpcService.killBackgroundTask}。 */
+  public killBackgroundTask(
+    taskId: string,
+    force = false,
+    nodeId?: string,
+  ): Promise<ControlBackgroundResponse__Output> {
+    return this.backgroundService.killBackgroundTask(taskId, force, nodeId);
+  }
+
+  /** 查询 `@` 引用补全候选（`limit` 默认 `20`），详见 {@link WorkspaceRpcService.completeMention}。 */
+  public completeMention(
+    workspaceRoot: string,
+    query: string,
+    limit = 20,
+    nodeId?: string,
+  ): Promise<MentionCandidate__Output[]> {
+    return this.workspaceService.completeMention(workspaceRoot, query, limit, nodeId);
+  }
+
+  /** 获取工作区 Git 仓库状态，详见 {@link WorkspaceRpcService.getGitStatus}。 */
+  public getGitStatus(workspaceRoot: string, nodeId?: string): Promise<GetGitStatusResponse__Output> {
+    return this.workspaceService.getGitStatus(workspaceRoot, nodeId);
+  }
+
+  /** 列出工作区关联的所有 Git Worktree，详见 {@link WorkspaceRpcService.listWorktrees}。 */
+  public listWorktrees(workspaceRoot: string, nodeId?: string): Promise<WorktreeInfo__Output[]> {
+    return this.workspaceService.listWorktrees(workspaceRoot, nodeId);
+  }
+
+  /** 列出工作区可用 Skills，详见 {@link WorkspaceRpcService.listSkills}。 */
+  public listSkills(workspaceRoot: string, nodeId?: string): Promise<SkillInfo__Output[]> {
+    return this.workspaceService.listSkills(workspaceRoot, nodeId);
+  }
+
+  /** 列出会话可用斜杠命令，详见 {@link WorkspaceRpcService.listCommands}。 */
+  public listCommands(sessionId: string, nodeId?: string): Promise<SlashCommandInfo__Output[]> {
+    return this.workspaceService.listCommands(sessionId, nodeId);
+  }
+
+  /** 获取脱敏配置摘要，详见 {@link ConfigRpcService.getConfigSummary}。 */
+  public getConfigSummary(nodeId?: string): Promise<GetConfigSummaryResponse__Output> {
+    return this.configService.getConfigSummary(nodeId);
+  }
+
+  /** 获取节点身份标识，详见 {@link ConfigRpcService.getIdentity}。 */
+  public getIdentity(nodeId?: string): Promise<GetIdentityResponse__Output> {
+    return this.configService.getIdentity(nodeId);
+  }
+
+  /** 获取守护进程运行诊断信息，详见 {@link ConfigRpcService.getDiagnostics}。 */
+  public getDiagnostics(nodeId?: string): Promise<GetDiagnosticsResponse__Output> {
+    return this.configService.getDiagnostics(nodeId);
+  }
+
+  /** 预览链接悬停卡片（按端点缓存 `UNIMPLEMENTED`），详见 {@link PluginRpcService.previewLink}。 */
+  public previewLink(req: PreviewLinkInput, nodeId?: string): Promise<PreviewLinkResult> {
+    return this.pluginService.previewLink(req, nodeId);
+  }
+
+  /** 列举工作区或全局已发现插件，详见 {@link PluginRpcService.listPlugins}。 */
+  public listPlugins(req?: ListPluginsInput, nodeId?: string): Promise<ListPluginsResult> {
+    return this.pluginService.listPlugins(req, nodeId);
+  }
+
+  /** 更新插件信任状态、启用开关与授权权限，详见 {@link PluginRpcService.setPluginTrust}。 */
+  public setPluginTrust(req: SetPluginTrustInput, nodeId?: string): Promise<PluginInfoDto> {
+    return this.pluginService.setPluginTrust(req, nodeId);
+  }
+
+  /** 读取插件静态前端资产字节内容，详见 {@link PluginRpcService.readPluginAsset}。 */
+  public readPluginAsset(req: ReadPluginAssetInput, nodeId?: string): Promise<ReadPluginAssetResult> {
+    return this.pluginService.readPluginAsset(req, nodeId);
+  }
+
+  /** 拉取插件声明式 UI 视图文档或补丁，详见 {@link PluginRpcService.getPluginView}。 */
+  public getPluginView(req: GetPluginViewInput, nodeId?: string): Promise<GetPluginViewResult> {
+    return this.pluginService.getPluginView(req, nodeId);
+  }
+
+  /** 触发插件声明式 UI 动作，详见 {@link PluginRpcService.invokePluginAction}。 */
+  public invokePluginAction(
+    req: InvokePluginActionInput,
+    nodeId?: string,
+  ): Promise<InvokePluginActionResult> {
+    return this.pluginService.invokePluginAction(req, nodeId);
+  }
+
+  /** 聚合获取工作区插件状态栏摘要列表（`workspaceRoot` 默认 `''`），详见 {@link PluginRpcService.listPluginBoardStatus}。 */
+  public listPluginBoardStatus(
+    workspaceRoot?: string,
+    nodeId?: string,
+  ): Promise<PluginBoardStatusItemDto[]> {
+    return this.pluginService.listPluginBoardStatus(workspaceRoot, nodeId);
+  }
+}

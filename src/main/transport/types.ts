@@ -5,37 +5,122 @@ import type {
   SshTunnelRemoteConfig,
 } from '../../shared/types';
 
-export type TransportTarget =
-  | { kind: 'uds'; socketPath: string }
-  | { kind: 'direct_tcp'; config: DirectTcpRemoteConfig }
-  | { kind: 'ssh_tunnel'; config: SshTunnelRemoteConfig }
-  | { kind: 'hub_zk_relay'; config: HubZkRelayRemoteConfig };
+// ==============================
+// 导出传输目标与拨号结果类型
+// ==============================
 
+/**
+ * gRPC 客户端可拨号的传输目标联合类型。
+ *
+ * @remarks
+ * 本类型用于 `[Main]` 进程传输层与 RPC 连接池之间传递连接目标，通过判别字段 `kind`
+ * 区分四类传输通道：
+ * - `'uds'`：本地 Unix Domain Socket 或 Windows 命名管道；
+ * - `'direct_tcp'`：远程 Direct TLS 1.3 TCP 直连（强制证书指纹钉扎）；
+ * - `'ssh_tunnel'`：受管 SSH 本地 UDS 转发隧道；
+ * - `'hub_zk_relay'`：预留的 ZephyrHub 零知识中继 E2EE 通道。
+ */
+export type TransportTarget =
+  | {
+      /** 本地 Unix Domain Socket 或命名管道传输标识。 */
+      kind: 'uds';
+      /** 本地 Socket 文件路径或 Windows 命名管道路径。 */
+      socketPath: string;
+    }
+  | {
+      /** Direct TLS 1.3 直连传输标识。 */
+      kind: 'direct_tcp';
+      /** Direct TLS 远端连接配置。 */
+      config: DirectTcpRemoteConfig;
+    }
+  | {
+      /** 受管 SSH UDS 转发隧道传输标识。 */
+      kind: 'ssh_tunnel';
+      /** SSH 隧道连接配置。 */
+      config: SshTunnelRemoteConfig;
+    }
+  | {
+      /** 预留的 ZephyrHub 零知识中继传输标识。 */
+      kind: 'hub_zk_relay';
+      /** Hub 中继连接配置。 */
+      config: HubZkRelayRemoteConfig;
+    };
+
+/**
+ * `[Main]` TLS 1.3 叶证书指纹探测与钉扎的入参配置。
+ */
 export interface TlsPinningParams {
+  /** 远端节点 `host:port` 地址（支持 IPv6 `[host]:port` 写法）。 */
   address: string;
+
+  /** 预期的服务端叶证书 SHA-256 十六进制指纹（允许带 `sha256:` 前缀或冒号分隔）。 */
   certSha256: string;
+
+  /**
+   * 可选 TLS SNI 服务器名称覆盖值。
+   *
+   * @defaultValue 当目标主机为 IP 地址时回退为 `'localhost'`，否则使用解析出的主机名
+   */
   serverName?: string;
+
+  /**
+   * 探测握手的超时时间（毫秒）。
+   *
+   * @defaultValue 5000
+   */
   timeoutMs?: number;
 }
 
+/**
+ * `[Main]` TLS 证书指纹探测成功后的钉扎凭据结果。
+ */
 export interface TlsPinningResult {
+  /** 从对端握手提取并拼装的 PEM 证书链缓冲区，用于注入安全上下文信任根。 */
   pinnedRootCerts: Buffer;
+
+  /** 规范化后的 64 位小写十六进制 SHA-256 指纹。 */
   expectedHex: string;
+
+  /** 实际用于 TLS SNI 校验与 gRPC `ssl_target_name_override` 的目标服务器名。 */
   sslTargetName: string;
 }
 
+/**
+ * `[Main]` 传输拨号完成后返回给 gRPC 客户端池的统一通道描述符。
+ */
 export interface DialedTransport {
+  /** 传递给 `@grpc/grpc-js` 客户端构造函数的目标 URI（如 `unix://...` 或 `host:port`）。 */
   dialTarget: string;
+
+  /** 已构造的 gRPC 通道凭据（含传输层安全凭据与可选 CallCredentials）。 */
   credentials: grpc.ChannelCredentials;
+
+  /** 合并基础 Keepalive 与传输特有配置后的 gRPC 通道参数。 */
   channelOptions: grpc.ChannelOptions;
+
+  /** 用于界面展示与连接标识的规范化端点地址文本。 */
   endpointAddress: string;
+
+  /** 用于界面展示的传输通道人类可读标签。 */
   transportLabel: string;
+
+  /**
+   * 可选的传输层资源回收回调（例如停止受管 SSH 隧道进程并删除临时套接字目录）。
+   * 未定义时表示该传输无需额外清理除 gRPC 通道外的外部资源。
+   */
   cleanup?: () => Promise<void> | void;
 }
 
+// ==============================
+// 默认 gRPC 通道策略与构造辅助
+// ==============================
+
 /**
- * Default HTTP/2 keepalive policy aligned with design/0001 (25s application heartbeat +
- * 20s transport keepalive so frps / home NAT gateways don't drop idle streams).
+ * `[Main]` 默认的 HTTP/2 Keepalive 通道参数配置。
+ *
+ * @remarks
+ * 采用 20 秒发送 Keepalive Ping、10 秒等待 ACK 且允许无活跃调用时发送探测的策略，
+ * 配合应用层 25 秒心跳共同防止 `frps` 或家用 NAT 网关因空闲超时静默掐断长流连接。
  */
 export const DEFAULT_GRPC_CHANNEL_OPTIONS: grpc.ChannelOptions = {
   'grpc.keepalive_time_ms': 20_000,
@@ -43,6 +128,12 @@ export const DEFAULT_GRPC_CHANNEL_OPTIONS: grpc.ChannelOptions = {
   'grpc.keepalive_permit_without_calls': 1,
 };
 
+/**
+ * `[Main]` 基于 {@link DEFAULT_GRPC_CHANNEL_OPTIONS} 合并生成 gRPC 通道选项。
+ *
+ * @param overrides - 可选的传输特有通道选项覆盖项（如 `grpc.ssl_target_name_override`）
+ * @returns 合并后的新 `grpc.ChannelOptions` 对象
+ */
 export function createBaseChannelOptions(
   overrides: grpc.ChannelOptions = {},
 ): grpc.ChannelOptions {

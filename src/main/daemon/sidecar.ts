@@ -8,21 +8,51 @@ import {
   MAX_SOCKET_PATH_BYTES,
 } from './paths';
 
-const TAKEOVER_SUFFIX_MARGIN = '.tmp.9999999';
+// ==============================
+// 导出临时边车配置、目录分配与控制器
+// ==============================
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+/**
+ * `[Main]` 启动隔离临时边车（`--ephemeral`）的入参配置。
+ */
+export interface EphemeralSidecarStartOptions {
+  /** 本地 `zephyr` 可执行文件绝对路径。 */
+  binaryPath: string;
+
+  /** 传递给子进程 `--home` 及 `HOME` 环境变量的工作主目录路径。 */
+  homeDir: string;
+
+  /**
+   * 可选显式 UDS 路径覆盖值（主要用于隔离测试）；未传或为空时自动分配短临时路径。
+   * 无论显式传入还是自动分配，路径均不得达到或超过 {@link MAX_SOCKET_PATH_BYTES}（100 字节）。
+   */
+  socketPathOverride?: string;
+
+  /**
+   * 等待临时边车创建监听套接字并完成就绪回调的最大毫秒数。
+   *
+   * @defaultValue 10000
+   */
+  readyTimeoutMs?: number;
 }
 
 /**
- * Allocates a short private temporary directory (`0700`) whose socket path
- * (including ZephyrDaemon's `<socket>.tmp.<pid>` takeover margin) stays strictly < 100 UTF-8 bytes.
+ * `[Main]` 在 `os.tmpdir()` 或 `/tmp` 下分配一个私有（`0700`）短路径临时套接字目录。
+ *
+ * @remarks
+ * 校验时会额外预留 ZephyrDaemon 原子接管后缀（`.tmp.9999999`）的长度空间，保证
+ * `<tmpDir>/s.sock.tmp.<pid>` 严格小于 {@link MAX_SOCKET_PATH_BYTES}（100 UTF-8 字节）。
+ * 在 macOS 上 `os.tmpdir()`（`/var/folders/...`）往往过长，因此失败时自动回退 `/tmp`。
+ *
+ * @returns 包含新建私有临时目录 `dir` 与套接字目标路径 `socketPath` 的对象
+ * @throws `Error` 当所有候选临时根目录下均无法满足 UDS 字节长度上限时抛出
  */
 export function createShortSidecarSocketDir(): { dir: string; socketPath: string } {
   const candidates = [os.tmpdir(), '/tmp'];
   for (const base of candidates) {
     try {
       const dir = fs.mkdtempSync(path.join(base, 'zeph-'));
+      // 非 Windows 平台收紧为 0700 私有权限，防止其他本机用户访问边车套接字
       if (process.platform !== 'win32') {
         fs.chmodSync(dir, 0o700);
       }
@@ -32,7 +62,7 @@ export function createShortSidecarSocketDir(): { dir: string; socketPath: string
       }
       fs.rmSync(dir, { recursive: true, force: true });
     } catch {
-      // try next candidate
+      // 尝试下一个候选根目录
     }
   }
   throw new Error(
@@ -40,19 +70,14 @@ export function createShortSidecarSocketDir(): { dir: string; socketPath: string
   );
 }
 
-export interface EphemeralSidecarStartOptions {
-  binaryPath: string;
-  homeDir: string;
-  socketPathOverride?: string;
-  readyTimeoutMs?: number;
-}
-
 /**
- * Manages an isolated `zephyr daemon --ephemeral --socket <tmp.sock>` sidecar process
- * without touching `daemon.lock` or `endpoint.json`.
+ * `[Main]` 管理隔离运行的 `zephyr daemon --ephemeral --socket <tmp.sock>` 临时边车子进程。
  *
- * Keeps stdin open as a pipe so ZephyrDaemon's `watchEphemeralParent()` exits automatically
- * when Desktop closes stdin or terminates.
+ * @remarks
+ * 该模式不触碰 `daemon.lock` 与 `endpoint.json`，不会与已运行的常驻守护进程产生锁竞争。
+ * 子进程启动时以 `stdio: ['pipe', 'ignore', 'pipe']` 保持 `stdin` 管道打开：当桌面端调用
+ * {@link EphemeralSidecar.stop} 主动关闭 `stdin` 或主进程异常退出时，ZephyrDaemon 内部的
+ * `watchEphemeralParent()` 会感知 EOF 并自动优雅退出。
  */
 export class EphemeralSidecar {
   private proc: ChildProcess | null = null;
@@ -60,18 +85,47 @@ export class EphemeralSidecar {
   private socketPath: string | null = null;
   private pid: number | null = null;
 
+  /**
+   * 获取当前运行中临时边车子进程的 PID。
+   *
+   * @returns 存活子进程的 PID；未运行或已退出时返回 `null`
+   */
   public getPid(): number | null {
     return this.pid;
   }
 
+  /**
+   * 获取当前临时边车绑定的 UDS 套接字路径。
+   *
+   * @returns 当前套接字绝对路径；未启动或已停止时返回 `null`
+   */
   public getSocketPath(): string | null {
     return this.socketPath;
   }
 
+  /**
+   * 判断临时边车子进程当前是否处于运行状态。
+   *
+   * @returns 进程存在、尚未退出且未被标记 `killed` 时返回 `true`
+   */
   public isRunning(): boolean {
     return Boolean(this.proc && this.proc.exitCode === null && !this.proc.killed);
   }
 
+  /**
+   * 拉起隔离的临时边车进程，等待套接字就绪并执行握手回调。
+   *
+   * @remarks
+   * 启动前会先调用 {@link EphemeralSidecar.stop} 清理任何遗留边车实例；
+   * 若路径超出 UDS 100 字节上限、子进程提前退出、超时或 `onSocketReady` 校验失败，
+   * 将在抛出错误前自动调用 `stop()` 彻底回收进程与临时目录。
+   *
+   * @typeParam T - `onSocketReady` 回调成功后的返回值类型
+   * @param options - 二进制路径、主目录及可选超时/套接字覆写配置
+   * @param onSocketReady - 当套接字文件出现后调用的异步校验与握手回调
+   * @returns `onSocketReady` 首次成功返回的结果
+   * @throws `Error` 当套接字超长、子进程启动/提前退出或超时未就绪时 reject
+   */
   public async start<T>(
     options: EphemeralSidecarStartOptions,
     onSocketReady: (socketPath: string) => Promise<T>,
@@ -163,6 +217,16 @@ export class EphemeralSidecar {
     }
   }
 
+  /**
+   * 幂等停止临时边车进程并清理临时套接字或目录。
+   *
+   * @remarks
+   * 三阶段逐级退出策略：
+   * 1. 关闭 `stdin` 管道触发 ZephyrDaemon `watchEphemeralParent()` 优雅关机；
+   * 2. 若 2.5 秒后仍未退出，发送 `SIGTERM`；
+   * 3. 若 5 秒后仍未退出，发送 `SIGKILL` 强制回收后完成清理。
+   * 随后删除自动分配的私有临时目录（或显式覆写的套接字文件）。
+   */
   public async stop(): Promise<void> {
     const proc = this.proc;
     this.proc = null;
@@ -180,32 +244,32 @@ export class EphemeralSidecar {
 
         proc.once('exit', done);
 
-        // Step 1: Close stdin pipe -> triggers ZephyrDaemon's watchEphemeralParent() graceful shutdown
+        // 阶段 1：关闭 stdin 管道 -> 触发 ZephyrDaemon 的 watchEphemeralParent() 优雅退出
         try {
           proc.stdin?.end();
           proc.stdin?.destroy();
         } catch {
-          // ignore
+          // 忽略流已关闭导致的异常
         }
 
-        // Step 2: Fallback SIGTERM after 2.5s if stdin EOF didn't finish teardown
+        // 阶段 2：若 stdin EOF 在 2.5s 内未结束进程，发送 SIGTERM 兜底
         const termTimer = setTimeout(() => {
           if (proc.exitCode === null) {
             try {
               proc.kill('SIGTERM');
             } catch {
-              // ignore
+              // 忽略
             }
           }
         }, 2_500);
 
-        // Step 3: Last-resort SIGKILL after 5s
+        // 阶段 3：5s 最终强制 SIGKILL 兜底回收
         const killTimer = setTimeout(() => {
           if (proc.exitCode === null) {
             try {
               proc.kill('SIGKILL');
             } catch {
-              // ignore
+              // 忽略
             }
           }
           done();
@@ -224,7 +288,7 @@ export class EphemeralSidecar {
       try {
         fs.rmSync(tmpDir, { recursive: true, force: true });
       } catch {
-        // ignore
+        // 忽略临时目录清理错误
       }
     } else if (sockPath) {
       try {
@@ -232,8 +296,18 @@ export class EphemeralSidecar {
           fs.rmSync(sockPath, { force: true });
         }
       } catch {
-        // ignore
+        // 忽略套接字文件清理错误
       }
     }
   }
+}
+
+// ==============================
+// 私有接管后缀与轮询等待辅助
+// ==============================
+
+const TAKEOVER_SUFFIX_MARGIN = '.tmp.9999999';
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }

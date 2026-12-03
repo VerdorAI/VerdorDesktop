@@ -1,375 +1,55 @@
-import { EventEmitter } from 'node:events';
-import type {
-  BackgroundTaskSummary__Output,
-  ControlBackgroundResponse__Output,
-  CreateSessionInput,
-  DeleteSessionResponse__Output,
-  GetConfigSummaryResponse__Output,
-  GetDiagnosticsResponse__Output,
-  GetGitStatusResponse__Output,
-  GetIdentityResponse__Output,
-  GetPluginViewInput,
-  GetPluginViewResult,
-  GetSessionSnapshotResponse__Output,
-  HandshakeResponse__Output,
-  HarnessInfo__Output,
-  InvokePluginActionInput,
-  InvokePluginActionResult,
-  ListPluginsInput,
-  ListPluginsResult,
-  MentionCandidate__Output,
-  NoticeFrame__Output,
-  PluginBoardStatusItemDto,
-  PluginInfoDto,
-  PreviewLinkInput,
-  PreviewLinkResult,
-  ReadPluginAssetInput,
-  ReadPluginAssetResult,
-  SendSessionCommandInput,
-  SendSessionCommandResponse__Output,
-  SerializedBackgroundFrame,
-  SessionServerFrame__Output,
-  SessionSnapshotRefreshEvent,
-  SessionSummary__Output,
-  SetPluginTrustInput,
-  SkillInfo__Output,
-  SlashCommandInfo__Output,
-  TaskScope,
-  WorktreeInfo__Output,
-} from '../../shared/types';
-import type { TransportTarget } from '../transport/types';
-import {
-  DEFAULT_NODE_ID,
-  GrpcClientPool,
-  type GrpcClientPoolOptions,
-} from './client-pool';
-import { BackgroundRpcService } from './services/background.service';
-import { ConfigRpcService } from './services/config.service';
-import { HubRpcService } from './services/hub.service';
-import { NodeRpcService } from './services/node.service';
-import { PluginRpcService } from './services/plugin.service';
-import { SessionRpcService } from './services/session.service';
-import { WorkspaceRpcService } from './services/workspace.service';
-import { RpcStreamHub } from './stream-hub';
-
-export interface ZephyrRpcFacadeOptions extends GrpcClientPoolOptions {
-  coalesceWindowMs?: number;
-  coalesceMaxBytes?: number;
-}
-
-export interface ZephyrRpcEvents {
-  notice: (frame: NoticeFrame__Output) => void;
-  sessionFrame: (frame: SessionServerFrame__Output) => void;
-  sessionSnapshotRefresh: (payload: SessionSnapshotRefreshEvent) => void;
-  backgroundFrame: (frame: SerializedBackgroundFrame) => void;
-  streamError: (info: { stream: string; key?: string; error: string }) => void;
-}
-
 /**
- * Thin RPC facade composing `GrpcClientPool`, `RpcStreamHub` (with micro-batch delta coalescing),
- * and the 6 domain services (`node`, `session`, `background`, `workspace`, `config`, `hub`).
+ * `[Main]` ZephyrDesktop 主进程 `zephyr.core.v1` gRPC 通信门面、连接池与流订阅中心入口。
  *
- * Preserves the full public method & EventEmitter surface of the legacy monolithic GrpcBridge.
+ * @remarks
+ * 本模块仅运行于 Electron `[Main]` 进程（依赖 Node 内置事件/加密模块与 `@grpc/grpc-js` /
+ * `@grpc/proto-loader`），严禁在 `preload` 或 `renderer` 进程直接引用；渲染进程仅能通过
+ * IPC Bridge 消费序列化后的结果与推送帧。
+ *
+ * ## 核心能力分组
+ *
+ * - **统一 RPC 门面**：{@link ZephyrRpcFacade}（配合 {@link ZephyrRpcFacadeOptions}、{@link ZephyrRpcEvents}）
+ *   组合连接池、流编排器与 7 个领域服务包装器，供 `ConnectionManager` 与 IPC 注册层统一调用；
+ * - **Proto 动态加载**：连接池初始化时内部通过 {@link ./proto-loader#loadZephyrCorePackage | loadZephyrCorePackage} 使用与代码生成器完全一致的
+ *   `PROTO_LOADER_OPTIONS` 同步加载冻结 `.proto` 服务定义，确保运行时 Stub 与静态类型零偏差；
+ * - **单连接池切换与节点索引**：{@link GrpcClientPool}（配合 {@link NodeRpcConnection}、{@link formatGrpcError}、
+ *   {@link DEFAULT_NODE_ID}、{@link DEFAULT_RPC_TIMEOUT_MS}、{@link HANDSHAKE_TIMEOUT_MS}）按 `nodeId`
+ *   串行维护通道与 7 组服务 Stub；{@link ZephyrRpcFacade.connect} 每次拨号前都会先执行
+ *   {@link ZephyrRpcFacade.disconnect} 清空现有通道与活跃流，保持主进程单活跃会话切换语义，并在握手失败时自动回滚；
+ * - **16–32ms Delta 帧合并器与背压断路器恢复**：{@link SessionStreamCoalescer}（常量
+ *   {@link MIN_COALESCE_WINDOW_MS} / {@link DEFAULT_COALESCE_WINDOW_MS} / {@link MAX_COALESCE_WINDOW_MS} /
+ *   {@link DEFAULT_COALESCE_MAX_BYTES}）按会话与内容块以默认 24ms（推荐 16–32ms）窗口或 64 KiB 阈值微批合并
+ *   `textDelta` / `thinkingDelta`，并在遇到审批/终态/`streamGap` 等非增量帧时同步刷盘保序透传；
+ *   {@link RpcStreamHub} 在收到服务端 `STREAM_GAP`（`streamGap`）背压断路事件时自动拉取最新快照、
+ *   派发 `sessionSnapshotRefresh` 并基于 `latestSeq` 重建订阅；
+ * - **领域 RPC 服务**：{@link NodeRpcService}、{@link SessionRpcService}、{@link BackgroundRpcService}、
+ *   {@link WorkspaceRpcService}、{@link ConfigRpcService}、{@link HubRpcService}（预留 `HUB_E2EE_NOT_IMPLEMENTED`）
+ *   与 {@link PluginRpcService}（支持 `UNIMPLEMENTED` 端点缓存与降级）。
+ *
+ * ## 资源清理与 `dispose()` 契约
+ *
+ * - 独立使用的 {@link SessionStreamCoalescer} 应在销毁时调用 {@link SessionStreamCoalescer.dispose}
+ *   取消所有未触发定时器并释放内存桶（直接丢弃未发出缓冲）；
+ * - 门面断连或应用退出（`before-quit`）时必须调用 {@link ZephyrRpcFacade.disconnect}，依次触发
+ *   {@link RpcStreamHub.stopAll}（清理合并器并取消全部 gRPC 服务端推送流）与 {@link GrpcClientPool.disconnectAll}
+ *   （幂等关闭 7 组 Stub 并回收 SSH 隧道等底层传输句柄）。
+ *
+ * @example
+ * ```ts
+ * const rpc = new ZephyrRpcFacade({ clientId: 'desktop-main' });
+ * rpc.on('sessionFrame', (frame) => console.log(frame.sessionId, frame.event));
+ * try {
+ *   await rpc.connect({ kind: 'uds', socketPath: '/tmp/zephyr.sock' });
+ *   rpc.startWatchNotices(0);
+ * } finally {
+ *   await rpc.disconnect();
+ * }
+ * ```
+ *
+ * @packageDocumentation
  */
-export class ZephyrRpcFacade extends EventEmitter {
-  public readonly pool: GrpcClientPool;
-  public readonly streams: RpcStreamHub;
-  public readonly nodeService: NodeRpcService;
-  public readonly sessionService: SessionRpcService;
-  public readonly backgroundService: BackgroundRpcService;
-  public readonly workspaceService: WorkspaceRpcService;
-  public readonly configService: ConfigRpcService;
-  public readonly hubService: HubRpcService;
-  public readonly pluginService: PluginRpcService;
 
-  private connected = false;
-  private endpointAddress = '';
-  private transportLabel = '';
-
-  constructor(options: ZephyrRpcFacadeOptions) {
-    super();
-    this.pool = new GrpcClientPool(options);
-    this.nodeService = new NodeRpcService(this.pool);
-    this.workspaceService = new WorkspaceRpcService(this.pool);
-    this.configService = new ConfigRpcService(this.pool);
-    this.hubService = new HubRpcService();
-    this.pluginService = new PluginRpcService(this.pool);
-
-    // Wire StreamHub with snapshot fetcher for automatic StreamGapEvent recovery
-    this.streams = new RpcStreamHub({
-      pool: this.pool,
-      fetchSessionSnapshot: (sessionId, recentEventLimit, nodeId) =>
-        this.sessionService.getSessionSnapshot(sessionId, recentEventLimit, nodeId),
-      coalesceWindowMs: options.coalesceWindowMs,
-      coalesceMaxBytes: options.coalesceMaxBytes,
-    });
-    this.sessionService = new SessionRpcService(this.pool, this.streams);
-    this.backgroundService = new BackgroundRpcService(this.pool, this.streams);
-
-    this.streams.on('notice', (frame: NoticeFrame__Output) => this.emit('notice', frame));
-    this.streams.on('sessionFrame', (frame: SessionServerFrame__Output) =>
-      this.emit('sessionFrame', frame),
-    );
-    this.streams.on('sessionSnapshotRefresh', (payload: SessionSnapshotRefreshEvent) =>
-      this.emit('sessionSnapshotRefresh', payload),
-    );
-    this.streams.on('backgroundFrame', (frame: SerializedBackgroundFrame) =>
-      this.emit('backgroundFrame', frame),
-    );
-    this.streams.on('streamError', (info: { stream: string; key?: string; error: string }) =>
-      this.emit('streamError', info),
-    );
-  }
-
-  public get isConnected(): boolean {
-    return this.connected;
-  }
-
-  public get currentEndpoint(): string {
-    return this.endpointAddress;
-  }
-
-  public get currentTransportLabel(): string {
-    return this.transportLabel;
-  }
-
-  public getClientId(): string {
-    return this.pool.getClientId();
-  }
-
-  public async connect(
-    target: TransportTarget,
-    nodeId = DEFAULT_NODE_ID,
-  ): Promise<HandshakeResponse__Output> {
-    await this.disconnect();
-
-    try {
-      const conn = await this.pool.connect(target, nodeId);
-      this.endpointAddress = conn.dialed.endpointAddress;
-      this.transportLabel = conn.dialed.transportLabel;
-
-      const handshake = await this.nodeService.handshake(nodeId);
-      this.connected = true;
-      return handshake;
-    } catch (err) {
-      await this.disconnect();
-      throw err;
-    }
-  }
-
-  public async disconnect(): Promise<void> {
-    this.connected = false;
-    this.streams.stopAll();
-    await this.pool.disconnectAll();
-    this.endpointAddress = '';
-    this.transportLabel = '';
-  }
-
-  // NodeService
-  public handshake(nodeId?: string): Promise<HandshakeResponse__Output> {
-    return this.nodeService.handshake(nodeId);
-  }
-
-  public listHarnesses(forceProbe = false, nodeId?: string): Promise<HarnessInfo__Output[]> {
-    return this.nodeService.listHarnesses(forceProbe, nodeId);
-  }
-
-  // NoticeService
-  public startWatchNotices(afterNoticeId: string | number = 0, nodeId?: string): void {
-    this.streams.startWatchNotices(afterNoticeId, nodeId);
-  }
-
-  // SessionService
-  public createSession(req: CreateSessionInput, nodeId?: string): Promise<SessionSummary__Output> {
-    return this.sessionService.createSession(req, nodeId);
-  }
-
-  public listSessions(workspaceRoot = '', nodeId?: string): Promise<SessionSummary__Output[]> {
-    return this.sessionService.listSessions(workspaceRoot, nodeId);
-  }
-
-  public getSessionSnapshot(
-    sessionId: string,
-    recentEventLimit = 200,
-    nodeId?: string,
-  ): Promise<GetSessionSnapshotResponse__Output> {
-    return this.sessionService.getSessionSnapshot(sessionId, recentEventLimit, nodeId);
-  }
-
-  public deleteSession(
-    req: {
-      sessionId: string;
-      cleanupWorktree?: boolean;
-      forceDirtyWorktree?: boolean;
-    },
-    nodeId?: string,
-  ): Promise<DeleteSessionResponse__Output> {
-    return this.sessionService.deleteSession(req, nodeId);
-  }
-
-  public watchSession(sessionId: string, afterSeq: string | number = 0, nodeId?: string): void {
-    this.streams.watchSession(sessionId, afterSeq, nodeId);
-  }
-
-  public unwatchSession(sessionId: string): void {
-    this.streams.unwatchSession(sessionId);
-  }
-
-  public sendSessionCommand(
-    req: SendSessionCommandInput,
-    nodeId?: string,
-  ): Promise<SendSessionCommandResponse__Output> {
-    return this.sessionService.sendSessionCommand(req, nodeId);
-  }
-
-  // BackgroundService
-  public createUserTerminal(
-    req: {
-      workspaceRoot: string;
-      shell?: string;
-      cols: number;
-      rows: number;
-      title?: string;
-    },
-    nodeId?: string,
-  ): Promise<BackgroundTaskSummary__Output> {
-    return this.backgroundService.createUserTerminal(req, nodeId);
-  }
-
-  public listBackgroundTasks(
-    req?: {
-      sessionId?: string;
-      workspaceRoot?: string;
-      scope?: TaskScope;
-    },
-    nodeId?: string,
-  ): Promise<BackgroundTaskSummary__Output[]> {
-    return this.backgroundService.listBackgroundTasks(req, nodeId);
-  }
-
-  public watchBackground(taskId: string, afterOffset: string | number = 0, nodeId?: string): void {
-    this.streams.watchBackground(taskId, afterOffset, nodeId);
-  }
-
-  public unwatchBackground(taskId: string): void {
-    this.streams.unwatchBackground(taskId);
-  }
-
-  public writePtyInput(
-    taskId: string,
-    data: string | Uint8Array,
-    nodeId?: string,
-  ): Promise<ControlBackgroundResponse__Output> {
-    return this.backgroundService.writePtyInput(taskId, data, nodeId);
-  }
-
-  public resizePty(
-    taskId: string,
-    cols: number,
-    rows: number,
-    nodeId?: string,
-  ): Promise<ControlBackgroundResponse__Output> {
-    return this.backgroundService.resizePty(taskId, cols, rows, nodeId);
-  }
-
-  public claimViewport(
-    taskId: string,
-    cols: number,
-    rows: number,
-    nodeId?: string,
-  ): Promise<ControlBackgroundResponse__Output> {
-    return this.backgroundService.claimViewport(taskId, cols, rows, nodeId);
-  }
-
-  public killBackgroundTask(
-    taskId: string,
-    force = false,
-    nodeId?: string,
-  ): Promise<ControlBackgroundResponse__Output> {
-    return this.backgroundService.killBackgroundTask(taskId, force, nodeId);
-  }
-
-  // WorkspaceService
-  public completeMention(
-    workspaceRoot: string,
-    query: string,
-    limit = 20,
-    nodeId?: string,
-  ): Promise<MentionCandidate__Output[]> {
-    return this.workspaceService.completeMention(workspaceRoot, query, limit, nodeId);
-  }
-
-  public getGitStatus(workspaceRoot: string, nodeId?: string): Promise<GetGitStatusResponse__Output> {
-    return this.workspaceService.getGitStatus(workspaceRoot, nodeId);
-  }
-
-  public listWorktrees(workspaceRoot: string, nodeId?: string): Promise<WorktreeInfo__Output[]> {
-    return this.workspaceService.listWorktrees(workspaceRoot, nodeId);
-  }
-
-  public listSkills(workspaceRoot: string, nodeId?: string): Promise<SkillInfo__Output[]> {
-    return this.workspaceService.listSkills(workspaceRoot, nodeId);
-  }
-
-  public listCommands(sessionId: string, nodeId?: string): Promise<SlashCommandInfo__Output[]> {
-    return this.workspaceService.listCommands(sessionId, nodeId);
-  }
-
-  // ConfigService
-  public getConfigSummary(nodeId?: string): Promise<GetConfigSummaryResponse__Output> {
-    return this.configService.getConfigSummary(nodeId);
-  }
-
-  public getIdentity(nodeId?: string): Promise<GetIdentityResponse__Output> {
-    return this.configService.getIdentity(nodeId);
-  }
-
-  public getDiagnostics(nodeId?: string): Promise<GetDiagnosticsResponse__Output> {
-    return this.configService.getDiagnostics(nodeId);
-  }
-
-  // PluginService
-  public previewLink(req: PreviewLinkInput, nodeId?: string): Promise<PreviewLinkResult> {
-    return this.pluginService.previewLink(req, nodeId);
-  }
-
-  public listPlugins(req?: ListPluginsInput, nodeId?: string): Promise<ListPluginsResult> {
-    return this.pluginService.listPlugins(req, nodeId);
-  }
-
-  public setPluginTrust(req: SetPluginTrustInput, nodeId?: string): Promise<PluginInfoDto> {
-    return this.pluginService.setPluginTrust(req, nodeId);
-  }
-
-  public readPluginAsset(req: ReadPluginAssetInput, nodeId?: string): Promise<ReadPluginAssetResult> {
-    return this.pluginService.readPluginAsset(req, nodeId);
-  }
-
-  public getPluginView(req: GetPluginViewInput, nodeId?: string): Promise<GetPluginViewResult> {
-    return this.pluginService.getPluginView(req, nodeId);
-  }
-
-  public invokePluginAction(
-    req: InvokePluginActionInput,
-    nodeId?: string,
-  ): Promise<InvokePluginActionResult> {
-    return this.pluginService.invokePluginAction(req, nodeId);
-  }
-
-  public listPluginBoardStatus(
-    workspaceRoot?: string,
-    nodeId?: string,
-  ): Promise<PluginBoardStatusItemDto[]> {
-    return this.pluginService.listPluginBoardStatus(workspaceRoot, nodeId);
-  }
-}
-
+export * from './facade';
 export * from './client-pool';
 export * from './stream-hub';
-export * from './services/node.service';
-export * from './services/session.service';
-export * from './services/background.service';
-export * from './services/workspace.service';
-export * from './services/config.service';
-export * from './services/hub.service';
-export * from './services/plugin.service';
+export * from './services';

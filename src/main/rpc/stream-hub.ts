@@ -11,229 +11,39 @@ import type {
   SessionSnapshotRefreshEvent,
 } from '../../shared/types';
 import { formatGrpcError, type GrpcClientPool } from './client-pool';
+import {
+  DEFAULT_COALESCE_MAX_BYTES,
+  DEFAULT_COALESCE_WINDOW_MS,
+  SessionStreamCoalescer,
+} from './stream-coalescer';
 
-export const MIN_COALESCE_WINDOW_MS = 16;
-export const DEFAULT_COALESCE_WINDOW_MS = 24;
-export const MAX_COALESCE_WINDOW_MS = 32;
-export const DEFAULT_COALESCE_MAX_BYTES = 64 * 1024; // 64 KiB
+// ==============================
+// 重导出微批合并器公共契约
+// ==============================
 
-export interface SessionStreamCoalescerOptions {
-  /** Micro-batch flush window in ms (recommended 16–32ms; defaults to 24ms). */
-  windowMs?: number;
-  /** Immediate flush threshold in UTF-8 bytes (defaults to 64 KiB). */
-  maxBytes?: number;
-  /** Sink invoked for every emitted (coalesced or immediate) session frame. */
-  onEmit: (frame: SessionServerFrame__Output) => void;
-}
+export {
+  DEFAULT_COALESCE_MAX_BYTES,
+  DEFAULT_COALESCE_WINDOW_MS,
+  MAX_COALESCE_WINDOW_MS,
+  MIN_COALESCE_WINDOW_MS,
+  SessionStreamCoalescer,
+} from './stream-coalescer';
+export type { SessionStreamCoalescerOptions } from './stream-coalescer';
 
-type CoalescableEventKind = 'textDelta' | 'thinkingDelta';
-
-interface PendingDeltaBucket {
-  sessionId: string;
-  turnId: string;
-  event: CoalescableEventKind;
-  itemId: string;
-  frame: SessionServerFrame__Output;
-  bufferedBytes: number;
-  timer: ReturnType<typeof setTimeout> | null;
-}
-
-function extractCoalescableDelta(
-  frame: SessionServerFrame__Output,
-): { event: CoalescableEventKind; itemId: string; delta: string } | null {
-  if (frame.event === 'textDelta' && frame.textDelta) {
-    return {
-      event: 'textDelta',
-      itemId: frame.textDelta.itemId ?? '',
-      delta: frame.textDelta.delta ?? '',
-    };
-  }
-  if (frame.event === 'thinkingDelta' && frame.thinkingDelta) {
-    return {
-      event: 'thinkingDelta',
-      itemId: frame.thinkingDelta.itemId ?? '',
-      delta: frame.thinkingDelta.delta ?? '',
-    };
-  }
-  return null;
-}
-
-function cloneDeltaFrame(
-  frame: SessionServerFrame__Output,
-  event: CoalescableEventKind,
-  itemId: string,
-  delta: string,
-): SessionServerFrame__Output {
-  if (event === 'textDelta') {
-    return {
-      ...frame,
-      event: 'textDelta',
-      textDelta: { itemId, delta },
-    };
-  }
-  return {
-    ...frame,
-    event: 'thinkingDelta',
-    thinkingDelta: { itemId, delta },
-  };
-}
+// ==============================
+// 导出帧序列化辅助与配置接口
+// ==============================
 
 /**
- * Per-session micro-batch coalescer (design/0006 §5.1):
- * - Coalesces consecutive `textDelta` or `thinkingDelta` frames sharing the same
- *   `(sessionId, turnId, event, itemId)` within a 16–32ms window or up to 64 KiB.
- * - Any non-delta frame (`approvalRequested`, `approvalResolved`, `turnSettled`,
- *   `turnAborted`, tool calls, `streamGap`, errors, heartbeats, etc.) flushes pending
- *   deltas for that session synchronously first and then passes through with zero delay,
- *   strictly preserving frame ordering.
+ * `[Main]` 将后台 PTY 服务端帧转换为可跨 Electron IPC 安全传输的结构化纯对象。
+ *
+ * @remarks
+ * 会为 `ptyOutput.data` 构造独立视图或字节拷贝，并将缺省的联合分支统一显式归一化为 `null`，
+ * 避免 `webContents.send` 结构化克隆或渲染进程反序列化出现原型污染或 `undefined` 差异。
+ *
+ * @param frame - 原始 gRPC `BackgroundServerFrame__Output` 消息
+ * @returns 序列化后的 {@link SerializedBackgroundFrame} 对象
  */
-export class SessionStreamCoalescer {
-  private readonly windowMs: number;
-  private readonly maxBytes: number;
-  private readonly onEmit: (frame: SessionServerFrame__Output) => void;
-  private readonly buckets = new Map<string, PendingDeltaBucket>();
-
-  constructor(options: SessionStreamCoalescerOptions) {
-    const requestedWindow = options.windowMs ?? DEFAULT_COALESCE_WINDOW_MS;
-    this.windowMs = Math.max(1, Math.round(requestedWindow));
-    this.maxBytes = Math.max(1, Math.round(options.maxBytes ?? DEFAULT_COALESCE_MAX_BYTES));
-    this.onEmit = options.onEmit;
-  }
-
-  public getWindowMs(): number {
-    return this.windowMs;
-  }
-
-  public getMaxBytes(): number {
-    return this.maxBytes;
-  }
-
-  public hasPending(sessionId?: string): boolean {
-    if (sessionId !== undefined) {
-      return this.buckets.has(sessionId);
-    }
-    return this.buckets.size > 0;
-  }
-
-  public push(frame: SessionServerFrame__Output): void {
-    const sessionId = frame.sessionId;
-    const deltaInfo = extractCoalescableDelta(frame);
-
-    // Non-delta frames (approvals, terminal turn events, tool calls, errors, streamGap, etc.)
-    // flush any pending delta for this session first, then emit immediately with zero latency.
-    if (!deltaInfo) {
-      this.flush(sessionId);
-      this.onEmit(frame);
-      return;
-    }
-
-    const deltaBytes = Buffer.byteLength(deltaInfo.delta, 'utf8');
-    const existing = this.buckets.get(sessionId);
-
-    if (existing) {
-      const sameStreamBlock =
-        existing.turnId === frame.turnId &&
-        existing.event === deltaInfo.event &&
-        existing.itemId === deltaInfo.itemId;
-
-      if (sameStreamBlock) {
-        const mergedDelta =
-          existing.event === 'textDelta'
-            ? `${existing.frame.textDelta?.delta ?? ''}${deltaInfo.delta}`
-            : `${existing.frame.thinkingDelta?.delta ?? ''}${deltaInfo.delta}`;
-
-        existing.frame = cloneDeltaFrame(
-          {
-            ...existing.frame,
-            seq: frame.seq,
-            timestampUnixMs: frame.timestampUnixMs,
-          },
-          existing.event,
-          existing.itemId,
-          mergedDelta,
-        );
-        existing.bufferedBytes += deltaBytes;
-
-        if (existing.bufferedBytes >= this.maxBytes) {
-          this.flush(sessionId);
-        }
-        return;
-      }
-
-      // Different turnId / event / itemId: flush previous bucket first to preserve strict order
-      this.flush(sessionId);
-    }
-
-    // If a single delta chunk already reaches or exceeds maxBytes, emit immediately
-    const cloned = cloneDeltaFrame(frame, deltaInfo.event, deltaInfo.itemId, deltaInfo.delta);
-    if (deltaBytes >= this.maxBytes) {
-      this.onEmit(cloned);
-      return;
-    }
-
-    const bucket: PendingDeltaBucket = {
-      sessionId,
-      turnId: frame.turnId,
-      event: deltaInfo.event,
-      itemId: deltaInfo.itemId,
-      frame: cloned,
-      bufferedBytes: deltaBytes,
-      timer: null,
-    };
-
-    bucket.timer = setTimeout(() => {
-      this.flush(sessionId);
-    }, this.windowMs);
-    bucket.timer.unref?.();
-
-    this.buckets.set(sessionId, bucket);
-  }
-
-  public flush(sessionId: string): void {
-    const bucket = this.buckets.get(sessionId);
-    if (!bucket) {
-      return;
-    }
-    this.buckets.delete(sessionId);
-    if (bucket.timer !== null) {
-      clearTimeout(bucket.timer);
-      bucket.timer = null;
-    }
-    this.onEmit(bucket.frame);
-  }
-
-  public flushAll(): void {
-    const keys = Array.from(this.buckets.keys());
-    for (const sessionId of keys) {
-      this.flush(sessionId);
-    }
-  }
-
-  public clear(sessionId?: string): void {
-    if (sessionId !== undefined) {
-      const bucket = this.buckets.get(sessionId);
-      if (bucket) {
-        if (bucket.timer !== null) {
-          clearTimeout(bucket.timer);
-        }
-        this.buckets.delete(sessionId);
-      }
-      return;
-    }
-
-    for (const bucket of this.buckets.values()) {
-      if (bucket.timer !== null) {
-        clearTimeout(bucket.timer);
-      }
-    }
-    this.buckets.clear();
-  }
-
-  public dispose(): void {
-    this.clear();
-  }
-}
-
 export function serializeBackgroundFrame(
   frame: BackgroundServerFrame__Output,
 ): SerializedBackgroundFrame {
@@ -261,20 +71,67 @@ export function serializeBackgroundFrame(
   };
 }
 
+/**
+ * `[Main]` {@link RpcStreamHub} 初始化配置参数。
+ */
 export interface RpcStreamHubOptions {
+  /** 提供 gRPC 连接查询与服务校验的多节点连接池。 */
   pool: GrpcClientPool;
+
+  /**
+   * 在会话流发生 `STREAM_GAP` 背压断流事件时用于拉取最新完整会话快照的异步回调。
+   *
+   * @param sessionId - 发生序号缺口的会话 ID
+   * @param recentEventLimit - 期望随快照一并返回的最近事件条数上限
+   * @param nodeId - 所属节点标识
+   * @returns 最新会话快照响应
+   */
   fetchSessionSnapshot: (
     sessionId: string,
     recentEventLimit?: number,
     nodeId?: string,
   ) => Promise<GetSessionSnapshotResponse__Output>;
+
+  /**
+   * 透传给内部 {@link SessionStreamCoalescer} 的合并窗口时长（毫秒）。
+   * @defaultValue {@link DEFAULT_COALESCE_WINDOW_MS} (24)
+   */
   coalesceWindowMs?: number;
+
+  /**
+   * 透传给内部 {@link SessionStreamCoalescer} 的单桶字节立即刷新上限。
+   * @defaultValue {@link DEFAULT_COALESCE_MAX_BYTES} (65536)
+   */
   coalesceMaxBytes?: number;
 }
 
+// ==============================
+// 私有流订阅状态定义
+// ==============================
+
+// 单个活跃会话流订阅的运行态记录。
+interface SessionStreamEntry {
+  stream: grpc.ClientReadableStream<SessionServerFrame__Output>; // 底层 gRPC 只读服务端流句柄
+  lastSeq: bigint;                                               // 当前已观察到的最大帧序号
+  nodeId: string;                                                // 订阅所在节点的 pool 键名
+}
+
+// ==============================
+// 导出多路流订阅中心
+// ==============================
+
 /**
- * Manages Notice, Session (with micro-batch delta coalescing + StreamGap recovery),
- * and Background PTY server-streaming subscriptions.
+ * `[Main]` 统一管理 Notice、Session（含微批合并与 `STREAM_GAP` 自动恢复）及 Background PTY 服务端流订阅。
+ *
+ * @remarks
+ * 继承自 `EventEmitter`，对外派发以下事件：
+ * - `'notice'`: `(frame: NoticeFrame__Output)` — 守护进程全局通知帧；
+ * - `'sessionFrame'`: `(frame: SessionServerFrame__Output)` — 经过 {@link SessionStreamCoalescer} 合并后的会话帧；
+ * - `'sessionSnapshotRefresh'`: `(payload: SessionSnapshotRefreshEvent)` — 触发 `streamGap` 恢复后拉取的完整快照；
+ * - `'backgroundFrame'`: `(frame: SerializedBackgroundFrame)` — 经 {@link serializeBackgroundFrame} 规范化的 PTY 帧；
+ * - `'streamError'`: `({ stream, key?, error })` — 非 `CANCELLED` 类流异常或快照恢复失败通知。
+ *
+ * 断开连接或退出应用时应调用 {@link stopAll}，幂等取消全部底层 gRPC 流并清理合并器定时器。
  */
 export class RpcStreamHub extends EventEmitter {
   private readonly pool: GrpcClientPool;
@@ -282,15 +139,17 @@ export class RpcStreamHub extends EventEmitter {
   private readonly coalescer: SessionStreamCoalescer;
 
   private noticesStream: grpc.ClientReadableStream<NoticeFrame__Output> | null = null;
-  private readonly sessionStreams = new Map<
-    string,
-    { stream: grpc.ClientReadableStream<SessionServerFrame__Output>; lastSeq: bigint; nodeId: string }
-  >();
+  private readonly sessionStreams = new Map<string, SessionStreamEntry>();
   private readonly backgroundStreams = new Map<
     string,
     grpc.ClientReadableStream<BackgroundServerFrame__Output>
   >();
 
+  /**
+   * 初始化多路流订阅编排中心与内部 {@link SessionStreamCoalescer}。
+   *
+   * @param options - 连接池、快照恢复回调与合并参数配置
+   */
   constructor(options: RpcStreamHubOptions) {
     super();
     this.pool = options.pool;
@@ -304,10 +163,22 @@ export class RpcStreamHub extends EventEmitter {
     });
   }
 
+  /** 获取内部使用的 {@link SessionStreamCoalescer} 实例（主要用于诊断或单测检查）。 */
   public getCoalescer(): SessionStreamCoalescer {
     return this.coalescer;
   }
 
+  /**
+   * 启动或重启守护进程全局通知流订阅（`NoticeService.watchNotices`）。
+   *
+   * @remarks
+   * 启动新流前会先调用 {@link stopWatchNotices} 取消已有订阅；底层收到 `grpc.status.CANCELLED`
+   * 时静默忽略，其余错误通过 `'streamError'` 事件上报。
+   *
+   * @param afterNoticeId - 断点续订起始通知 ID（游标），默认为 `0`
+   * @param nodeId - 目标节点标识，省略时使用连接池当前活跃节点
+   * @throws Error 当指定节点未连接时由 `pool.require` 同步抛出
+   */
   public startWatchNotices(afterNoticeId: string | number = 0, nodeId?: string): void {
     const conn = this.pool.require('NoticeService', nodeId);
     this.stopWatchNotices();
@@ -331,6 +202,7 @@ export class RpcStreamHub extends EventEmitter {
     });
   }
 
+  /** 幂等取消当前活跃的全局通知流订阅。 */
   public stopWatchNotices(): void {
     if (this.noticesStream) {
       const current = this.noticesStream;
@@ -338,11 +210,25 @@ export class RpcStreamHub extends EventEmitter {
       try {
         current.cancel();
       } catch {
-        // ignore cancel errors
+        // 忽略主动取消流时可能出现的竞态异常
       }
     }
   }
 
+  /**
+   * 订阅指定会话的事件推送流（`SessionService.watchSession`），并接入增量合并与断流恢复。
+   *
+   * @remarks
+   * - 同会话存在旧订阅时先调用 {@link unwatchSession} 取消旧流并清除残留合并缓冲。
+   * - 收到 `streamGap`（背压断路器触发）事件时，先由合并器冲刷先序帧，再异步触发快照拉取与
+   *   `sessionSnapshotRefresh`（`reason: 'stream_gap'`）事件并从 `snapshot.latestSeq || '0'` 重建订阅。
+   * - 流报错或正常结束时都会先冲刷当前会话合并缓冲，避免末尾未满窗口的文本增量丢失。
+   *
+   * @param sessionId - 目标会话 ID
+   * @param afterSeq - 断点续订起始事件序号，默认为 `0`
+   * @param nodeId - 目标节点标识，省略时使用连接池当前活跃节点
+   * @throws Error 当指定节点未连接时由 `pool.require` 同步抛出
+   */
   public watchSession(
     sessionId: string,
     afterSeq: string | number = 0,
@@ -356,7 +242,7 @@ export class RpcStreamHub extends EventEmitter {
       { sessionId, afterSeq: initialSeq.toString() },
       conn.buildMetadata(),
     );
-    const entry = { stream, lastSeq: initialSeq, nodeId: conn.nodeId };
+    const entry: SessionStreamEntry = { stream, lastSeq: initialSeq, nodeId: conn.nodeId };
     this.sessionStreams.set(sessionId, entry);
 
     stream.on('data', (frame: SessionServerFrame__Output) => {
@@ -365,10 +251,10 @@ export class RpcStreamHub extends EventEmitter {
         entry.lastSeq = seqNum;
       }
 
-      // Push through micro-batch coalescer (non-delta frames flush pending deltas & emit immediately)
+      // 经由微批合并器处理：非增量帧会同步刷新积压增量并零延迟透传。
       this.coalescer.push(frame);
 
-      // Automatic StreamGapEvent recovery: fetch full snapshot & re-subscribe from latest_seq
+      // 服务端触发 STREAM_GAP 时拉取全量快照并基于最新序号重建流订阅。
       if (frame.event === 'streamGap' && frame.streamGap) {
         void this.recoverSessionFromStreamGap(sessionId, entry.nodeId);
       }
@@ -395,30 +281,11 @@ export class RpcStreamHub extends EventEmitter {
     });
   }
 
-  private async recoverSessionFromStreamGap(sessionId: string, nodeId: string): Promise<void> {
-    if (!this.pool.has(nodeId)) {
-      return;
-    }
-    try {
-      const snapshot = await this.fetchSessionSnapshot(sessionId, 200, nodeId);
-      const payload: SessionSnapshotRefreshEvent = {
-        sessionId,
-        snapshot,
-        reason: 'stream_gap',
-      };
-      this.emit('sessionSnapshotRefresh', payload);
-      if (this.pool.has(nodeId)) {
-        this.watchSession(sessionId, snapshot.latestSeq || '0', nodeId);
-      }
-    } catch (err) {
-      this.emit('streamError', {
-        stream: 'session',
-        key: sessionId,
-        error: `StreamGap snapshot recovery failed: ${(err as Error).message}`,
-      });
-    }
-  }
-
+  /**
+   * 幂等取消指定会话的推送流订阅，并清除该会话尚未刷新的微批缓冲与定时器。
+   *
+   * @param sessionId - 目标会话 ID
+   */
   public unwatchSession(sessionId: string): void {
     this.coalescer.clear(sessionId);
     const existing = this.sessionStreams.get(sessionId);
@@ -427,11 +294,23 @@ export class RpcStreamHub extends EventEmitter {
       try {
         existing.stream.cancel();
       } catch {
-        // ignore
+        // 忽略取消底层流时可能出现的并发关闭异常
       }
     }
   }
 
+  /**
+   * 订阅指定后台任务或终端 PTY 的输出推送流（`BackgroundService.watchBackground`）。
+   *
+   * @remarks
+   * 启动新流前会先调用 {@link unwatchBackground} 替换旧订阅；每帧输出均经
+   * {@link serializeBackgroundFrame} 转换后通过 `'backgroundFrame'` 事件派发。
+   *
+   * @param taskId - 后台任务唯一 ID
+   * @param afterOffset - 字节流断点续订偏移量，默认为 `0`
+   * @param nodeId - 目标节点标识，省略时使用连接池当前活跃节点
+   * @throws Error 当指定节点未连接时由 `pool.require` 同步抛出
+   */
   public watchBackground(
     taskId: string,
     afterOffset: string | number = 0,
@@ -466,6 +345,11 @@ export class RpcStreamHub extends EventEmitter {
     });
   }
 
+  /**
+   * 幂等取消指定后台任务的推送流订阅。
+   *
+   * @param taskId - 目标后台任务 ID
+   */
   public unwatchBackground(taskId: string): void {
     const existing = this.backgroundStreams.get(taskId);
     if (existing) {
@@ -473,11 +357,14 @@ export class RpcStreamHub extends EventEmitter {
       try {
         existing.cancel();
       } catch {
-        // ignore
+        // 忽略取消底层流时可能出现的并发关闭异常
       }
     }
   }
 
+  /**
+   * 幂等停止并取消所有活跃的通知流、会话流与后台 PTY 流，同时清理微批合并器定时器。
+   */
   public stopAll(): void {
     this.coalescer.clear();
     this.stopWatchNotices();
@@ -486,7 +373,7 @@ export class RpcStreamHub extends EventEmitter {
       try {
         entry.stream.cancel();
       } catch {
-        // ignore
+        // 忽略批量清理时的取消异常
       }
     }
     this.sessionStreams.clear();
@@ -495,9 +382,34 @@ export class RpcStreamHub extends EventEmitter {
       try {
         stream.cancel();
       } catch {
-        // ignore
+        // 忽略批量清理时的取消异常
       }
     }
     this.backgroundStreams.clear();
+  }
+
+  // 在收到 streamGap 后拉取会话最新快照并基于 latestSeq 重建订阅；若拉取失败则转为 streamError 上报。
+  private async recoverSessionFromStreamGap(sessionId: string, nodeId: string): Promise<void> {
+    if (!this.pool.has(nodeId)) {
+      return;
+    }
+    try {
+      const snapshot = await this.fetchSessionSnapshot(sessionId, 200, nodeId);
+      const payload: SessionSnapshotRefreshEvent = {
+        sessionId,
+        snapshot,
+        reason: 'stream_gap',
+      };
+      this.emit('sessionSnapshotRefresh', payload);
+      if (this.pool.has(nodeId)) {
+        this.watchSession(sessionId, snapshot.latestSeq || '0', nodeId);
+      }
+    } catch (err) {
+      this.emit('streamError', {
+        stream: 'session',
+        key: sessionId,
+        error: `StreamGap snapshot recovery failed: ${(err as Error).message}`,
+      });
+    }
   }
 }

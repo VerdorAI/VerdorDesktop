@@ -22,9 +22,17 @@ import {
 } from '../../../shared/types';
 import { formatGrpcError, type GrpcClientPool } from '../client-pool';
 
+// ==============================
+// 私有超时常量与降级辅助
+// ==============================
+
+// 链接预览与状态看板的短超时预算（毫秒），避免悬停交互卡顿。
 const PREVIEW_LINK_TIMEOUT_MS = 6_000;
+
+// 插件视图、资产读取与动作调用的常规超时预算（毫秒）。
 const PLUGIN_RPC_TIMEOUT_MS = 30_000;
 
+// 构造远端守护进程尚未实现 PluginService.PreviewLink 时的统一降级响应。
 function buildUnimplementedResult(): PreviewLinkResult {
   return {
     ok: false,
@@ -35,20 +43,46 @@ function buildUnimplementedResult(): PreviewLinkResult {
   };
 }
 
+// ==============================
+// 导出插件服务包装器
+// ==============================
+
 /**
- * Main-process wrapper for `zephyr.core.v1.PluginService`.
- * Caches gRPC `UNIMPLEMENTED` (code 12) per connected endpoint so legacy Daemons
- * without plugin support degrade gracefully without repeated failing RPCs.
+ * `[Main]` `zephyr.core.v1.PluginService` 主进程 RPC 包装器。
+ *
+ * @remarks
+ * - **兼容降级缓存**：针对 {@link previewLink} 按 `${nodeId}::${endpointAddress}` 缓存 gRPC
+ *   `UNIMPLEMENTED`（状态码 12），避免与不支持插件系统的旧版守护进程重复发起无效请求；
+ * - **非阻塞降级**：{@link previewLink}、{@link listPlugins} 与 {@link listPluginBoardStatus}
+ *   在未连接或远端 `UNIMPLEMENTED`（`listPluginBoardStatus` 涵盖任意 RPC 错误）时按优雅降级结果返回而不抛错；
+ * - **强一致操作**：{@link setPluginTrust}、{@link readPluginAsset}、{@link getPluginView} 与
+ *   {@link invokePluginAction} 在未连接或 RPC 失败时直接返回被拒绝的 Promise。
  */
 export class PluginRpcService {
   private readonly unimplementedEndpoints = new Set<string>();
 
+  /**
+   * 构造插件服务 RPC 包装器。
+   *
+   * @param pool - 主进程多节点 gRPC 连接池
+   */
   constructor(private readonly pool: GrpcClientPool) {}
 
+  /**
+   * 检查指定端点键是否已被标记为不支持插件链接预览（`UNIMPLEMENTED`）。
+   *
+   * @param endpointKey - 形式为 `${nodeId}::${endpointAddress}` 的端点标识键
+   * @returns 已缓存未实现状态返回 `true`
+   */
   public isEndpointUnimplemented(endpointKey: string): boolean {
     return this.unimplementedEndpoints.has(endpointKey);
   }
 
+  /**
+   * 清除特定端点或全部端点的 `UNIMPLEMENTED` 兼容降级缓存。
+   *
+   * @param endpointKey - 可选端点键；省略时清空整个缓存集合
+   */
   public clearUnimplementedCache(endpointKey?: string): void {
     if (endpointKey) {
       this.unimplementedEndpoints.delete(endpointKey);
@@ -57,6 +91,17 @@ export class PluginRpcService {
     this.unimplementedEndpoints.clear();
   }
 
+  /**
+   * 请求守护进程或已启用插件解析链接预览卡片（支持 `UNIMPLEMENTED` 缓存与本地输入校验）。
+   *
+   * @remarks
+   * 空 URL、超过 `LINK_CARD_LIMITS.urlMaxLen` 的 URL、未连接状态以及底层 RPC 异常均以
+   * `{ ok: false, card: null, failureReason }` 形式正常解析返回，不拒绝 Promise。
+   *
+   * @param req - 链接预览请求参数（含目标 URL 与可选工作区/语言环境）
+   * @param nodeId - 目标节点标识，省略时使用连接池当前活跃节点
+   * @returns 归一化后的 {@link PreviewLinkResult} 预览结果
+   */
   public previewLink(req: PreviewLinkInput, nodeId?: string): Promise<PreviewLinkResult> {
     const trimmedUrl = (req.url ?? '').trim();
     if (!trimmedUrl) {
@@ -122,6 +167,17 @@ export class PluginRpcService {
     });
   }
 
+  /**
+   * 枚举当前节点及工作区下已发现的插件列表。
+   *
+   * @remarks
+   * 未连接时返回 `{ plugins: [], pluginsEnabled: false }`；当守护进程返回 `UNIMPLEMENTED` 时
+   * 额外附带 `unimplemented: true`；其他 gRPC 错误经 {@link formatGrpcError} 包装后拒绝。
+   *
+   * @param req - 查询过滤参数（`workspaceRoot` 默认 `''`，`includeDisabled` 默认 `true`）
+   * @param nodeId - 目标节点标识，省略时使用连接池当前活跃节点
+   * @returns 插件列表与全局启用状态
+   */
   public listPlugins(req: ListPluginsInput = {}, nodeId?: string): Promise<ListPluginsResult> {
     const conn = this.pool.get(nodeId);
     if (!conn) {
@@ -153,6 +209,14 @@ export class PluginRpcService {
     });
   }
 
+  /**
+   * 更新指定插件的信任状态、启用开关与已授予权限清单。
+   *
+   * @param req - 插件信任与权限变更请求
+   * @param nodeId - 目标节点标识，省略时使用连接池当前活跃节点
+   * @returns 更新后的插件元信息 DTO
+   * @throws Error 未连接节点或 gRPC 调用失败时异步拒绝
+   */
   public setPluginTrust(req: SetPluginTrustInput, nodeId?: string): Promise<PluginInfoDto> {
     const conn = this.pool.get(nodeId);
     if (!conn) {
@@ -181,6 +245,14 @@ export class PluginRpcService {
     });
   }
 
+  /**
+   * 读取插件前端包内的静态资产字节内容（支持基于 ETag 的 `ifNoneMatch` 协商缓存）。
+   *
+   * @param req - 插件静态资产读取请求
+   * @param nodeId - 目标节点标识，省略时使用连接池当前活跃节点
+   * @returns 含 `notModified`、`contentType`（默认 `'application/octet-stream'`）、`etag` 与字节数组的资产结果
+   * @throws Error 未连接节点或 gRPC 调用失败时异步拒绝
+   */
   public readPluginAsset(req: ReadPluginAssetInput, nodeId?: string): Promise<ReadPluginAssetResult> {
     const conn = this.pool.get(nodeId);
     if (!conn) {
@@ -219,6 +291,14 @@ export class PluginRpcService {
     });
   }
 
+  /**
+   * 拉取插件声明式 UI 视图文档或增量补丁（支持按 `knownLayoutHash` 与 `knownDataRev` 条件协商）。
+   *
+   * @param req - 视图拉取参数（`viewId` 默认 `'main'`、`slot` 默认 `'compact'`、`pageSize` 默认 `30`）
+   * @param nodeId - 目标节点标识，省略时使用连接池当前活跃节点
+   * @returns 归一化后的视图文档及补丁列表
+   * @throws Error 未连接节点或 gRPC 调用失败时异步拒绝
+   */
   public getPluginView(req: GetPluginViewInput, nodeId?: string): Promise<GetPluginViewResult> {
     const conn = this.pool.get(nodeId);
     if (!conn) {
@@ -255,6 +335,14 @@ export class PluginRpcService {
     });
   }
 
+  /**
+   * 触发声明式插件视图中某个交互动作，并返回状态更新、局部补丁或 UI 导航指令。
+   *
+   * @param req - 插件动作请求（`viewId` 默认 `'main'`、`payloadJson`/`stateJson` 默认 `'{}'`、`pageSize` 默认 `30`）
+   * @param nodeId - 目标节点标识，省略时使用连接池当前活跃节点
+   * @returns 归一化后的动作执行结果与视图变更指令
+   * @throws Error 未连接节点或 gRPC 调用失败时异步拒绝
+   */
   public invokePluginAction(
     req: InvokePluginActionInput,
     nodeId?: string,
@@ -299,6 +387,13 @@ export class PluginRpcService {
     });
   }
 
+  /**
+   * 聚合读取工作区插件向状态看板上报的状态摘要条目（未连接或调用失败时静默降级为空数组）。
+   *
+   * @param workspaceRoot - 可选工作区根路径，默认空字符串 `''`
+   * @param nodeId - 目标节点标识，省略时使用连接池当前活跃节点
+   * @returns 归一化后的插件状态栏条目数组；错误或未连接时安全返回 `[]`
+   */
   public listPluginBoardStatus(
     workspaceRoot = '',
     nodeId?: string,

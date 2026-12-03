@@ -6,12 +6,34 @@ import type {
 import { formatGrpcError, type GrpcClientPool } from '../client-pool';
 import type { RpcStreamHub } from '../stream-hub';
 
+/**
+ * `[Main]` `zephyr.core.v1.BackgroundService` 主进程 RPC 包装器。
+ *
+ * @remarks
+ * 负责创建交互式用户终端、查询后台任务列表以及向运行中的 PTY 进程发送输入、尺寸变更、
+ * 视口所有权声明或强制终止指令。若构造时注入了 {@link RpcStreamHub}，则在调用
+ * {@link killBackgroundTask} 时会提前取消该任务的流订阅。
+ */
 export class BackgroundRpcService {
+  /**
+   * 构造后台任务与终端服务 RPC 包装器。
+   *
+   * @param pool - 主进程多节点 gRPC 连接池
+   * @param streamHub - 可选流订阅中心，用于在终止任务时同步注销 PTY 推送流
+   */
   constructor(
     private readonly pool: GrpcClientPool,
     private readonly streamHub?: RpcStreamHub,
   ) {}
 
+  /**
+   * 在目标工作区下创建新的用户交互式 PTY 终端任务。
+   *
+   * @param req - 终端初始化配置（工作区路径、初始列/行数，以及可选 `shell` 与标题 `title`）
+   * @param nodeId - 目标节点标识，省略时使用连接池当前活跃节点
+   * @returns 创建成功后的后台任务摘要信息
+   * @throws Error 未连接节点同步抛错；gRPC 失败或响应缺少 `task` 字段时异步拒绝
+   */
   public createUserTerminal(
     req: {
       workspaceRoot: string;
@@ -49,6 +71,14 @@ export class BackgroundRpcService {
     });
   }
 
+  /**
+   * 按会话、工作区或任务作用域过滤查询后台任务列表。
+   *
+   * @param req - 可选过滤条件（`sessionId`、`workspaceRoot` 默认 `''`，`scope` 默认 `'TASK_SCOPE_UNSPECIFIED'`）
+   * @param nodeId - 目标节点标识，省略时使用连接池当前活跃节点
+   * @returns 匹配的后台任务摘要数组；缺省时回退为空数组 `[]`
+   * @throws Error 未连接节点同步抛错；gRPC 失败时异步拒绝
+   */
   public listBackgroundTasks(
     req?: {
       sessionId?: string;
@@ -78,6 +108,15 @@ export class BackgroundRpcService {
     });
   }
 
+  /**
+   * 向指定后台任务的 PTY 标准输入写入文本或原始字节序列。
+   *
+   * @param taskId - 后台任务 ID
+   * @param data - 待写入内容；传入 `string` 时按 UTF-8 编码为 `Buffer`
+   * @param nodeId - 目标节点标识，省略时使用连接池当前活跃节点
+   * @returns 控制响应；若服务端返回空则默认回退为 `{ ok: true, message: '', task: null }`
+   * @throws Error 未连接节点同步抛错；gRPC 失败时异步拒绝
+   */
   public writePtyInput(
     taskId: string,
     data: string | Uint8Array,
@@ -101,6 +140,16 @@ export class BackgroundRpcService {
     });
   }
 
+  /**
+   * 调整指定后台任务 PTY 的终端行列尺寸。
+   *
+   * @param taskId - 后台任务 ID
+   * @param cols - 终端列数
+   * @param rows - 终端行数
+   * @param nodeId - 目标节点标识，省略时使用连接池当前活跃节点
+   * @returns 控制响应；若服务端返回空则回退为 `{ ok: true, message: '', task: null }`
+   * @throws Error 未连接节点同步抛错；gRPC 失败时异步拒绝
+   */
   public resizePty(
     taskId: string,
     cols: number,
@@ -124,6 +173,16 @@ export class BackgroundRpcService {
     });
   }
 
+  /**
+   * 声明当前桌面客户端接管指定后台任务 PTY 的视口所有权并同步尺寸。
+   *
+   * @param taskId - 后台任务 ID
+   * @param cols - 当前视口列数
+   * @param rows - 当前视口行数
+   * @param nodeId - 目标节点标识，省略时使用连接池当前活跃节点
+   * @returns 控制响应；若服务端返回空则回退为 `{ ok: true, message: '', task: null }`
+   * @throws Error 未连接节点同步抛错；gRPC 失败时异步拒绝
+   */
   public claimViewport(
     taskId: string,
     cols: number,
@@ -147,6 +206,15 @@ export class BackgroundRpcService {
     });
   }
 
+  /**
+   * 终止指定后台任务或终端进程，并先期注销其流订阅。
+   *
+   * @param taskId - 后台任务 ID
+   * @param force - 为 `true` 时请求强制杀死进程（如 `SIGKILL`），默认 `false`
+   * @param nodeId - 目标节点标识，省略时使用连接池当前活跃节点
+   * @returns 控制响应；若服务端返回空则回退为 `{ ok: true, message: '', task: null }`
+   * @throws Error 未连接节点同步抛错；gRPC 失败时异步拒绝
+   */
   public killBackgroundTask(
     taskId: string,
     force = false,

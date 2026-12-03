@@ -17,10 +17,29 @@ import type { DialedTransport, TransportTarget } from '../transport/types';
 import { dialUdsTransport } from '../transport/uds';
 import { loadZephyrCorePackage, type ZephyrCoreGrpcPackage } from './proto-loader';
 
+// ==============================
+// 导出常量、错误处理与连接契约
+// ==============================
+
+/** 默认节点标识，用于单节点桌面直连与缺省 `nodeId` 参数回退。 */
 export const DEFAULT_NODE_ID = 'default';
+
+/** 常规 Unary gRPC 请求默认超时时间（毫秒）。 */
 export const DEFAULT_RPC_TIMEOUT_MS = 15_000;
+
+/** 节点协议握手（`NodeService.Handshake`）默认超时时间（毫秒）。 */
 export const HANDSHAKE_TIMEOUT_MS = 5_000;
 
+/**
+ * `[Main]` 将底层 gRPC `ServiceError` 格式化为附带可读状态前缀的标准 `Error`。
+ *
+ * @remarks
+ * 当入参包含数字型 `code` 属性时，返回错误消息格式为 `[gRPC <STATUS>] <details>`，
+ * 并在返回实例上附加 `grpcCode` 数值属性以保留原始 gRPC 状态码；普通 `Error` 则原样返回。
+ *
+ * @param err - gRPC 回调错误对象或标准 `Error` 实例
+ * @returns 格式化后的 `Error` 实例（保留可选 `grpcCode` 属性）
+ */
 export function formatGrpcError(err: grpc.ServiceError | Error): Error {
   if ('code' in err && typeof err.code === 'number') {
     const details = err.details || err.message;
@@ -31,27 +50,84 @@ export function formatGrpcError(err: grpc.ServiceError | Error): Error {
   return err;
 }
 
+/**
+ * `[Main]` 单个节点上已建立的完整 `zephyr.core.v1` gRPC 通道与服务 Stub 集合。
+ */
 export interface NodeRpcConnection {
+  /** 节点连接唯一标识，默认由 {@link DEFAULT_NODE_ID} 指定。 */
   readonly nodeId: string;
+
+  /** 已完成拨号的底层传输描述与资源清理句柄。 */
   readonly dialed: DialedTransport;
+
+  /** `NodeService` gRPC 客户端 Stub。 */
   readonly node: NodeServiceClient;
+
+  /** `NoticeService` gRPC 客户端 Stub。 */
   readonly notice: NoticeServiceClient;
+
+  /** `SessionService` gRPC 客户端 Stub。 */
   readonly session: SessionServiceClient;
+
+  /** `BackgroundService` gRPC 客户端 Stub。 */
   readonly background: BackgroundServiceClient;
+
+  /** `WorkspaceService` gRPC 客户端 Stub。 */
   readonly workspace: WorkspaceServiceClient;
+
+  /** `ConfigService` gRPC 客户端 Stub。 */
   readonly config: ConfigServiceClient;
+
+  /** `PluginService` gRPC 客户端 Stub。 */
   readonly plugin: PluginServiceClient;
+
+  /**
+   * 构造带有 `x-zephyr-client-kind` 与 `x-zephyr-client-id` 标识的请求元数据。
+   *
+   * @returns 新的 `grpc.Metadata` 实例
+   */
   buildMetadata(): grpc.Metadata;
+
+  /**
+   * 构造包含 `deadline` 截止时间的 gRPC 调用选项。
+   *
+   * @param timeoutMs - 超时时长（毫秒），默认取 {@link DEFAULT_RPC_TIMEOUT_MS}
+   * @returns 包含 `deadline` 的 `grpc.CallOptions` 对象
+   */
   buildCallOptions(timeoutMs?: number): grpc.CallOptions;
+
+  /**
+   * 幂等关闭本连接关联的 7 个 gRPC Client Stub 并触发底层传输清理（如 SSH 隧道回收）。
+   *
+   * @returns 异步关闭完成 Promise；多次调用仅首次执行实际清理
+   */
   close(): Promise<void>;
 }
 
+/**
+ * `[Main]` {@link GrpcClientPool} 初始化配置项。
+ */
 export interface GrpcClientPoolOptions {
+  /** 桌面客户端实例唯一标识，写入每次 RPC 请求的 Metadata。 */
   clientId: string;
+
+  /**
+   * 桌面客户端版本号，在节点握手时上报给守护进程。
+   * @defaultValue '0.1.0'
+   */
   clientVersion?: string;
+
+  /**
+   * 包含 `zephyr/core/v1/*.proto` 的目录路径；未传时由 `resolveProtoRootDir` 自动探测。
+   */
   protoRootDir?: string;
 }
 
+// ==============================
+// 私有传输拨号辅助
+// ==============================
+
+// 根据目标传输类型分派对应的主进程传输层实现（UDS / 直连 TLS / SSH 隧道 / 预留 Hub 中继）。
 async function dialTransport(target: TransportTarget): Promise<DialedTransport> {
   switch (target.kind) {
     case 'uds':
@@ -65,10 +141,17 @@ async function dialTransport(target: TransportTarget): Promise<DialedTransport> 
   }
 }
 
+// ==============================
+// 导出多节点连接池
+// ==============================
+
 /**
- * Multi-node gRPC channel & client stub pool indexed by `nodeId` (default `'default'`).
- * Handles serialized connection replacement per node and clean teardown of gRPC channels
- * plus transport-level resources (e.g. managed SSH tunnels).
+ * `[Main]` 按 `nodeId` 索引的多节点 gRPC 通道与 Client Stub 连接池。
+ *
+ * @remarks
+ * 负责加载 `zephyr.core.v1` 协议定义、维护活跃节点标识（默认 {@link DEFAULT_NODE_ID}），
+ * 并通过内部节点级操作队列保证同 `nodeId` 的 `connect` 与 `disconnect` 严格串行执行，
+ * 防止并发切连或退连导致传输句柄泄漏。
  */
 export class GrpcClientPool {
   private readonly clientId: string;
@@ -78,6 +161,12 @@ export class GrpcClientPool {
   private readonly pendingOps = new Map<string, Promise<unknown>>();
   private activeNodeId: string = DEFAULT_NODE_ID;
 
+  /**
+   * 创建 gRPC 连接池并同步加载 `zephyr.core.v1` 协议包定义。
+   *
+   * @param options - 客户端标识与可选的 Proto 根目录配置
+   * @throws Error 当无法定位或加载 `zephyr/core/v1/*.proto` 目录时同步抛出
+   */
   constructor(options: GrpcClientPoolOptions) {
     this.clientId = options.clientId;
     this.clientVersion = options.clientVersion ?? '0.1.0';
@@ -85,34 +174,63 @@ export class GrpcClientPool {
     this.pkg = loadZephyrCorePackage(protoRoot);
   }
 
+  /** 获取当前客户端标识（`clientId`）。 */
   public getClientId(): string {
     return this.clientId;
   }
 
+  /** 获取握手时上报的桌面端版本号。 */
   public getClientVersion(): string {
     return this.clientVersion;
   }
 
+  /** 获取当前默认活跃节点标识。 */
   public getActiveNodeId(): string {
     return this.activeNodeId;
   }
 
+  /**
+   * 切换当前默认活跃节点标识。
+   *
+   * @param nodeId - 目标节点标识；传入空字符串时回退为 {@link DEFAULT_NODE_ID}
+   */
   public setActiveNodeId(nodeId: string): void {
     this.activeNodeId = nodeId || DEFAULT_NODE_ID;
   }
 
+  /** 列出当前已建立连接的所有 `nodeId`。 */
   public listNodeIds(): string[] {
     return Array.from(this.connections.keys());
   }
 
+  /**
+   * 判断指定节点是否存在已建立的 RPC 连接。
+   *
+   * @param nodeId - 目标节点标识，默认使用当前活跃节点
+   * @returns 存在连接返回 `true`，否则返回 `false`
+   */
   public has(nodeId = this.activeNodeId): boolean {
     return this.connections.has(nodeId);
   }
 
+  /**
+   * 获取指定节点的 RPC 连接句柄，不存在时返回 `null`。
+   *
+   * @param nodeId - 目标节点标识，默认使用当前活跃节点
+   * @returns 连接句柄或 `null`
+   */
   public get(nodeId = this.activeNodeId): NodeRpcConnection | null {
     return this.connections.get(nodeId) ?? null;
   }
 
+  /**
+   * 获取指定节点的必选 RPC 连接句柄，未连接时同步抛出异常。
+   *
+   * @param serviceName - 调用方服务名，用于构造更明确的未连接错误信息
+   * @param nodeId - 目标节点标识，默认使用当前活跃节点
+   * @returns 可用的 {@link NodeRpcConnection}
+   * @throws Error 当目标节点尚未连接时同步抛出
+   */
   public require(serviceName: string, nodeId = this.activeNodeId): NodeRpcConnection {
     const conn = this.connections.get(nodeId);
     if (!conn) {
@@ -121,27 +239,28 @@ export class GrpcClientPool {
     return conn;
   }
 
+  /**
+   * 快捷获取指定节点的 `PluginServiceClient` Stub。
+   *
+   * @param nodeId - 目标节点标识，默认使用当前活跃节点
+   * @returns `PluginService` gRPC 客户端 Stub
+   * @throws Error 当目标节点尚未连接时同步抛出
+   */
   public getPluginClient(nodeId = this.activeNodeId): PluginServiceClient {
     return this.require('PluginService', nodeId).plugin;
   }
 
-  private runSerialized<T>(nodeId: string, task: () => Promise<T>): Promise<T> {
-    const prev = this.pendingOps.get(nodeId) ?? Promise.resolve();
-    const next = prev.then(task, task);
-    this.pendingOps.set(
-      nodeId,
-      next.finally(() => {
-        if (this.pendingOps.get(nodeId) === next) {
-          this.pendingOps.delete(nodeId);
-        }
-      }),
-    );
-    return next;
-  }
-
   /**
-   * Dials the target transport and registers a complete `zephyr.core.v1` client bundle
-   * under `nodeId`, cleanly closing any prior connection for that `nodeId`.
+   * 拨号目标传输并在 `nodeId` 下注册全套 `zephyr.core.v1` 服务 Stub。
+   *
+   * @remarks
+   * 同一 `nodeId` 的连接操作会按队列串行执行，并在拨号前先关闭既有旧连接；
+   * 若服务 Stub 实例化过程中发生异常，会自动触发 `dialed.cleanup()` 回滚传输资源后重新抛出；
+   * 连接成功后同步将该 `nodeId` 设为活跃节点。
+   *
+   * @param target - 传输目标配置（UDS、Direct TLS、SSH 隧道或预留 Hub 中继）
+   * @param nodeId - 注册键名，默认为 {@link DEFAULT_NODE_ID}
+   * @returns 已注册的 {@link NodeRpcConnection} 连接句柄
    */
   public connect(
     target: TransportTarget,
@@ -192,7 +311,7 @@ export class GrpcClientPool {
               try {
                 client.close();
               } catch {
-                // ignore channel close errors
+                // 忽略通道关闭阶段的非致命异常，确保其余 Stub 与传输句柄继续释放
               }
             }
             if (dialed.cleanup) {
@@ -209,7 +328,7 @@ export class GrpcClientPool {
           try {
             await dialed.cleanup();
           } catch {
-            // ignore cleanup errors on failed connect
+            // 忽略失败回滚阶段的清理错误，避免掩盖原始拨号/构造异常
           }
         }
         throw err;
@@ -217,15 +336,42 @@ export class GrpcClientPool {
     });
   }
 
+  /**
+   * 串行断开指定节点的 gRPC 连接并回收其底层传输资源。
+   *
+   * @param nodeId - 目标节点标识，默认使用当前活跃节点
+   * @returns 节点连接与传输资源关闭完成 Promise
+   */
   public disconnect(nodeId = this.activeNodeId): Promise<void> {
     return this.runSerialized(nodeId, () => this.closeNodeInternal(nodeId));
   }
 
+  /**
+   * 并发断开所有已连接节点及排队挂起中的节点操作并释放全部通道与传输句柄。
+   *
+   * @returns 全部节点清理完成 Promise
+   */
   public async disconnectAll(): Promise<void> {
     const ids = Array.from(new Set([...this.connections.keys(), ...this.pendingOps.keys()]));
     await Promise.all(ids.map((id) => this.disconnect(id)));
   }
 
+  // 将同一 nodeId 上的连接与断开任务串行排队，避免并发竞态。
+  private runSerialized<T>(nodeId: string, task: () => Promise<T>): Promise<T> {
+    const prev = this.pendingOps.get(nodeId) ?? Promise.resolve();
+    const next = prev.then(task, task);
+    this.pendingOps.set(
+      nodeId,
+      next.finally(() => {
+        if (this.pendingOps.get(nodeId) === next) {
+          this.pendingOps.delete(nodeId);
+        }
+      }),
+    );
+    return next;
+  }
+
+  // 从映射表移除指定节点连接并执行异步关闭。
   private async closeNodeInternal(nodeId: string): Promise<void> {
     const existing = this.connections.get(nodeId);
     if (!existing) {
