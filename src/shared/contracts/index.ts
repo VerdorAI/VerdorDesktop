@@ -27,6 +27,7 @@ export type {
   ConnectionDesktopApi,
   DesktopEventSubscriptions,
   DesktopProjectBridge,
+  DesktopWorkspaceBridge,
   PluginPreviewBridge,
   SessionDesktopApi,
   WorkspaceDesktopApi,

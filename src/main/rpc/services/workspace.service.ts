@@ -5,29 +5,35 @@ import type { ReadWorkspaceFileResponse__Output } from '../../../shared/gen/verd
 import type { StageWorkspaceFilesRequest } from '../../../shared/gen/verdor/core/v1/StageWorkspaceFilesRequest';
 import type { DiscardWorkspaceFilesRequest } from '../../../shared/gen/verdor/core/v1/DiscardWorkspaceFilesRequest';
 import type { WatchWorkspaceDirsRequest } from '../../../shared/gen/verdor/core/v1/WatchWorkspaceDirsRequest';
+import type { UpdateSessionSkillsRequest } from '../../../shared/gen/verdor/core/v1/UpdateSessionSkillsRequest';
+import type { UpdateSessionSkillsResponse__Output } from '../../../shared/gen/verdor/core/v1/UpdateSessionSkillsResponse';
 import type { WorkspaceServiceClient } from '../../../shared/gen/verdor/core/v1/WorkspaceService';
-import type {
-  CommitWorkspaceChangesInput,
-  CommitWorkspaceChangesResponse__Output,
-  CreateWorktreeInput,
-  DiscardWorkspaceFilesInput,
-  DiscardWorkspaceFilesResponse__Output,
-  GetFileDiffInput,
-  GetFileDiffResponse__Output,
-  ListDirectoryInput,
-  ListDirectoryResponse__Output,
-  ReadWorkspaceFileInput,
-  ReadWorkspaceFileResult,
-  RemoveWorktreeInput,
-  StageWorkspaceFilesInput,
-  StageWorkspaceFilesResponse__Output,
-  WatchWorkspaceDirsInput,
-  WatchWorkspaceDirsResponse__Output,
-  GetGitStatusResponse__Output,
-  MentionCandidate__Output,
-  SkillInfo__Output,
-  SlashCommandInfo__Output,
-  WorktreeInfo__Output,
+import {
+  normalizeSkillList,
+  type CommitWorkspaceChangesInput,
+  type CommitWorkspaceChangesResponse__Output,
+  type CreateWorktreeInput,
+  type DiscardWorkspaceFilesInput,
+  type DiscardWorkspaceFilesResponse__Output,
+  type GetFileDiffInput,
+  type GetFileDiffResponse__Output,
+  type ListDirectoryInput,
+  type ListDirectoryResponse__Output,
+  type ListSkillsInput,
+  type ReadWorkspaceFileInput,
+  type ReadWorkspaceFileResult,
+  type RemoveWorktreeInput,
+  type StageWorkspaceFilesInput,
+  type StageWorkspaceFilesResponse__Output,
+  type UpdateSessionSkillsInput,
+  type UpdateSessionSkillsResult,
+  type WatchWorkspaceDirsInput,
+  type WatchWorkspaceDirsResponse__Output,
+  type GetGitStatusResponse__Output,
+  type MentionCandidate__Output,
+  type SkillInfo__Output,
+  type SlashCommandInfo__Output,
+  type WorktreeInfo__Output,
 } from '../../../shared/types';
 import { formatGrpcError, type GrpcClientPool } from '../client-pool';
 
@@ -154,11 +160,22 @@ export class WorkspaceRpcService {
    * @returns Skill 描述数组；缺省时回退为空数组 `[]`
    * @throws Error 未连接节点同步抛错；gRPC 失败时异步拒绝
    */
-  public listSkills(workspaceRoot: string, nodeId?: string): Promise<SkillInfo__Output[]> {
+  public listSkills(
+    workspaceRootOrInput: string | ListSkillsInput,
+    nodeId?: string,
+  ): Promise<SkillInfo__Output[]> {
     const conn = this.pool.require('WorkspaceService', nodeId);
+    const reqPayload =
+      typeof workspaceRootOrInput === 'string'
+        ? { workspaceRoot: workspaceRootOrInput }
+        : {
+            workspaceRoot: workspaceRootOrInput.workspacePath ?? '',
+            sessionId: workspaceRootOrInput.sessionId ?? '',
+            projectId: workspaceRootOrInput.projectId ?? '',
+          };
     return new Promise((resolve, reject) => {
       conn.workspace.listSkills(
-        { workspaceRoot },
+        reqPayload,
         conn.buildMetadata(),
         conn.buildCallOptions(),
         (err, res) => {
@@ -166,7 +183,7 @@ export class WorkspaceRpcService {
             reject(formatGrpcError(err));
             return;
           }
-          resolve(res?.skills ?? []);
+          resolve(normalizeSkillList(res?.skills));
         },
       );
     });
@@ -277,6 +294,25 @@ export class WorkspaceRpcService {
       { ...req, relativeDirs: req.relativeDirs && [...req.relativeDirs] },
       nodeId,
     );
+  }
+
+  /** 更新指定会话的动态技能启用/禁用名单并返回最新生效快照。 */
+  public async updateSessionSkills(
+    req: UpdateSessionSkillsInput,
+    nodeId?: string,
+  ): Promise<UpdateSessionSkillsResult> {
+    const response = await this.invoke<UpdateSessionSkillsRequest, UpdateSessionSkillsResponse__Output>(
+      (workspace) => workspace.updateSessionSkills,
+      {
+        sessionId: req.sessionId,
+        enabledSkillNames: req.enabledSkillNames ? [...req.enabledSkillNames] : [],
+        disabledSkillNames: req.disabledSkillNames ? [...req.disabledSkillNames] : [],
+      },
+      nodeId,
+    );
+    return {
+      activeSkills: normalizeSkillList(response.activeSkills),
+    };
   }
 
   // ==============================

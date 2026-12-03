@@ -9,6 +9,7 @@ import { getPlatformCapabilities } from '@/platform/runtime';
 import { usePetStore, type PetPlacement } from '@/stores/pet.store';
 import { useUiStore, type MotionMode, type ThemeMode } from '@/stores/ui.store';
 import { DiagnosticsView } from './DiagnosticsView';
+import { HarnessIsolationPanel } from './HarnessIsolationPanel';
 import { HarnessMatrixView } from './HarnessMatrixDrawer';
 import { ModelSummaryView } from './ModelSummaryView';
 
@@ -266,7 +267,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialSection, clas
             <TabsContent value="projects">
               <ProjectLibrarySettings />
             </TabsContent>
-            <TabsContent value="harnesses">
+            <TabsContent value="harnesses" className="space-y-6">
+              <HarnessIsolationPanel />
               <HarnessMatrixView />
             </TabsContent>
             <TabsContent value="models">

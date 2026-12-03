@@ -17,6 +17,7 @@ import type {
   GetPluginViewResult,
   GetSessionSnapshotResponse__Output,
   HandshakeResponse__Output,
+  HarnessConfigSummary__Output,
   HarnessInfo__Output,
   InvokePluginActionInput,
   InvokePluginActionResult,
@@ -24,6 +25,7 @@ import type {
   ListPluginsResult,
   ListProjectsInput,
   ListProjectsResult,
+  ListSkillsInput,
   MentionCandidate__Output,
   NoticeFrame__Output,
   PluginBoardStatusItemDto,
@@ -49,7 +51,10 @@ import type {
   TaskScope,
   TranslatedPathEntry__Output,
   TranslateProjectPathsInput,
+  UpdateHarnessConfigInput,
   UpdateRegisteredRepoInput,
+  UpdateSessionSkillsInput,
+  UpdateSessionSkillsResult,
   WorktreeInfo__Output,
   CommitWorkspaceChangesInput,
   CommitWorkspaceChangesResponse__Output,
@@ -487,8 +492,19 @@ export class VerdorRpcFacade extends EventEmitter {
   }
 
   /** 列出工作区可用 Skills，详见 {@link WorkspaceRpcService.listSkills}。 */
-  public listSkills(workspaceRoot: string, nodeId?: string): Promise<SkillInfo__Output[]> {
-    return this.workspaceService.listSkills(workspaceRoot, nodeId);
+  public listSkills(
+    workspaceRootOrInput: string | ListSkillsInput,
+    nodeId?: string,
+  ): Promise<SkillInfo__Output[]> {
+    return this.workspaceService.listSkills(workspaceRootOrInput, nodeId);
+  }
+
+  /** 更新指定会话动态技能开关，详见 {@link WorkspaceRpcService.updateSessionSkills}。 */
+  public updateSessionSkills(
+    req: UpdateSessionSkillsInput,
+    nodeId?: string,
+  ): Promise<UpdateSessionSkillsResult> {
+    return this.workspaceService.updateSessionSkills(req, nodeId);
   }
 
   /** 列出会话可用斜杠命令，详见 {@link WorkspaceRpcService.listCommands}。 */
@@ -499,6 +515,14 @@ export class VerdorRpcFacade extends EventEmitter {
   /** 获取脱敏配置摘要，详见 {@link ConfigRpcService.getConfigSummary}。 */
   public getConfigSummary(nodeId?: string): Promise<GetConfigSummaryResponse__Output> {
     return this.configService.getConfigSummary(nodeId);
+  }
+
+  /** 更新指定执行引擎（Harness）的非敏感配置项（含隔离模式），详见 {@link ConfigRpcService.updateHarnessConfig}。 */
+  public updateHarnessConfig(
+    req: UpdateHarnessConfigInput,
+    nodeId?: string,
+  ): Promise<HarnessConfigSummary__Output> {
+    return this.configService.updateHarnessConfig(req, nodeId);
   }
 
   /** 获取节点身份标识，详见 {@link ConfigRpcService.getIdentity}。 */

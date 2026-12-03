@@ -5,6 +5,7 @@
 import * as React from 'react';
 import { useLocation } from '@tanstack/react-router';
 import { FolderOpen, PanelLeftOpen, PanelRightClose, PanelRightOpen } from 'lucide-react';
+import { SessionSkillsPopover } from '@/components/layout/SessionSkillsPopover';
 import { ProjectMountCapsule } from '@/features/project-library';
 import { extractProjectName } from '@/lib/format';
 import { cn } from '@/lib/utils';
@@ -151,6 +152,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
                   {projectLabel}
                 </span>
               )}
+              <SessionSkillsPopover />
             </>
           ) : (
             <>

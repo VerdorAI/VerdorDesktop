@@ -10,6 +10,8 @@ export interface HarnessCapabilities {
   'supportsSessionResume'?: (boolean);
   'supportsStreaming'?: (boolean);
   'supportsToolApproval'?: (boolean);
+  'supportsSkillIsolation'?: (boolean);
+  'supportsMcpOverride'?: (boolean);
 }
 
 export interface HarnessCapabilities__Output {
@@ -21,4 +23,6 @@ export interface HarnessCapabilities__Output {
   'supportsSessionResume': (boolean);
   'supportsStreaming': (boolean);
   'supportsToolApproval': (boolean);
+  'supportsSkillIsolation': (boolean);
+  'supportsMcpOverride': (boolean);
 }

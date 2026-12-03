@@ -14,9 +14,10 @@ import type { GetGitStatusResponse__Output } from '../gen/verdor/core/v1/GetGitS
 import type { ListDirectoryResponse__Output } from '../gen/verdor/core/v1/ListDirectoryResponse';
 import type { MentionCandidate__Output } from '../gen/verdor/core/v1/MentionCandidate';
 import type { ReadWorkspaceFileResponse__Output } from '../gen/verdor/core/v1/ReadWorkspaceFileResponse';
-import type { SkillInfo__Output } from '../gen/verdor/core/v1/SkillInfo';
+import type { SkillInfo, SkillInfo__Output } from '../gen/verdor/core/v1/SkillInfo';
 import type { SlashCommandInfo__Output } from '../gen/verdor/core/v1/SlashCommandInfo';
 import type { StageWorkspaceFilesResponse__Output } from '../gen/verdor/core/v1/StageWorkspaceFilesResponse';
+import type { UpdateSessionSkillsResponse__Output } from '../gen/verdor/core/v1/UpdateSessionSkillsResponse';
 import type { WatchWorkspaceDirsResponse__Output } from '../gen/verdor/core/v1/WatchWorkspaceDirsResponse';
 import type { WorkspaceFsChangedNotice__Output } from '../gen/verdor/core/v1/WorkspaceFsChangedNotice';
 import type { WorktreeInfo__Output } from '../gen/verdor/core/v1/WorktreeInfo';
@@ -35,9 +36,11 @@ export type {
   ListDirectoryResponse__Output,
   MentionCandidate__Output,
   ReadWorkspaceFileResponse__Output,
+  SkillInfo,
   SkillInfo__Output,
   SlashCommandInfo__Output,
   StageWorkspaceFilesResponse__Output,
+  UpdateSessionSkillsResponse__Output,
   WatchWorkspaceDirsResponse__Output,
   WorkspaceFsChangedNotice__Output,
   WorktreeInfo__Output,
@@ -164,4 +167,67 @@ export interface WatchWorkspaceDirsInput {
   readonly relativeDirs: readonly string[];
   /** 是否同步监听 `.git` 元数据变更以驱动 Git 状态刷新。 */
   readonly includeGitDir?: boolean;
+}
+
+/**
+ * 查询可用技能（Skill）清单的扩展请求参数（支持按工作区、会话或虚拟项目作用域查询）。
+ */
+export interface ListSkillsInput {
+  /** 可选工作区根目录绝对路径。 */
+  readonly workspacePath?: string;
+  /** 可选受管会话 ID（传入时附带该会话的显式启停状态）。 */
+  readonly sessionId?: string;
+  /** 可选虚拟项目 ID（传入时汇聚活跃挂载仓库的技能）。 */
+  readonly projectId?: string;
+}
+
+/**
+ * 更新指定会话动态技能启用/禁用名单的请求参数（`plan/0008`）。
+ */
+export interface UpdateSessionSkillsInput {
+  /** 目标受管会话 ID。 */
+  readonly sessionId: string;
+  /** 本次显式启用的技能名称列表。 */
+  readonly enabledSkillNames?: readonly string[];
+  /** 本次显式禁用的技能名称列表。 */
+  readonly disabledSkillNames?: readonly string[];
+}
+
+/**
+ * 更新会话技能开关后的响应载荷（已对 `activeSkills` 做空数组归一化）。
+ */
+export interface UpdateSessionSkillsResult {
+  /** 变更后当前会话实际生效的技能快照列表。 */
+  readonly activeSkills: readonly SkillInfo__Output[];
+}
+
+/**
+ * 将单条原始技能元信息归一化为字段齐备的 {@link SkillInfo__Output}。
+ *
+ * @remarks
+ * 兼容 Proto3 JSON（Connect-Web）省略默认 `false` 布尔值与空字符串的序列化行为。
+ */
+export function normalizeSkillInfo(
+  raw: Partial<SkillInfo> | Partial<SkillInfo__Output> | null | undefined,
+): SkillInfo__Output {
+  return {
+    name: typeof raw?.name === 'string' ? raw.name : '',
+    description: typeof raw?.description === 'string' ? raw.description : '',
+    scope: typeof raw?.scope === 'string' ? raw.scope : '',
+    path: typeof raw?.path === 'string' ? raw.path : '',
+    enabled: Boolean(raw?.enabled),
+    hasReferences: Boolean(raw?.hasReferences),
+  };
+}
+
+/**
+ * 将可能省略或为 `undefined` 的技能数组归一化为标准 {@link SkillInfo__Output} 数组。
+ */
+export function normalizeSkillList(
+  rawList: ReadonlyArray<Partial<SkillInfo> | Partial<SkillInfo__Output>> | null | undefined,
+): SkillInfo__Output[] {
+  if (!Array.isArray(rawList)) {
+    return [];
+  }
+  return rawList.map((item) => normalizeSkillInfo(item));
 }

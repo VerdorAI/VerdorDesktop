@@ -6,6 +6,8 @@ export interface SkillInfo {
   'description'?: (string);
   'scope'?: (string);
   'path'?: (string);
+  'enabled'?: (boolean);
+  'hasReferences'?: (boolean);
 }
 
 export interface SkillInfo__Output {
@@ -13,4 +15,6 @@ export interface SkillInfo__Output {
   'description': (string);
   'scope': (string);
   'path': (string);
+  'enabled': (boolean);
+  'hasReferences': (boolean);
 }

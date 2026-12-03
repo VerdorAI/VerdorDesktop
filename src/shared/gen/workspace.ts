@@ -42,6 +42,8 @@ export interface ProtoGrpcType {
         SlashCommandInfo: MessageTypeDefinition
         StageWorkspaceFilesRequest: MessageTypeDefinition
         StageWorkspaceFilesResponse: MessageTypeDefinition
+        UpdateSessionSkillsRequest: MessageTypeDefinition
+        UpdateSessionSkillsResponse: MessageTypeDefinition
         WatchWorkspaceDirsRequest: MessageTypeDefinition
         WatchWorkspaceDirsResponse: MessageTypeDefinition
         WorkspaceService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_WorkspaceServiceClient> & { service: _verdor_core_v1_WorkspaceServiceDefinition }

@@ -19,8 +19,10 @@ import type {
   GetFileDiffResponse__Output,
   GetGitStatusResponse__Output,
   GetIdentityResponse__Output,
+  HarnessConfigSummary__Output,
   ListDirectoryInput,
   ListDirectoryResponse__Output,
+  ListSkillsInput,
   MentionCandidate__Output,
   NoticeFrame__Output,
   ReadWorkspaceFileInput,
@@ -33,6 +35,9 @@ import type {
   SlashCommandInfo__Output,
   StageWorkspaceFilesInput,
   StageWorkspaceFilesResponse__Output,
+  UpdateHarnessConfigInput,
+  UpdateSessionSkillsInput,
+  UpdateSessionSkillsResult,
   WatchWorkspaceDirsInput,
   WatchWorkspaceDirsResponse__Output,
   WorktreeInfo__Output,
@@ -80,13 +85,13 @@ export interface WorkspaceDesktopApi {
   listWorktrees(workspaceRoot: string): Promise<WorktreeInfo__Output[]>;
 
   /**
-   * 列出指定工作区下已加载或可发现的 Agent 技能（Skill）清单。
+   * 列出指定工作区、会话或虚拟项目下可发现的 Agent 技能（Skill）清单。
    *
    * @remarks 对应通道 {@link IPC_INVOKE.workspaceListSkills}。
-   * @param workspaceRoot - 工作区根目录绝对路径
+   * @param workspaceRootOrInput - 工作区根目录路径或扩展查询参数 {@link ListSkillsInput}
    * @returns 技能元信息列表
    */
-  listSkills(workspaceRoot: string): Promise<SkillInfo__Output[]>;
+  listSkills(workspaceRootOrInput: string | ListSkillsInput): Promise<SkillInfo__Output[]>;
 
   /**
    * 列出指定会话上下文内可用的斜杠命令（Slash Command）清单。
@@ -136,7 +141,18 @@ export interface WorkspaceDirectBridge {
 
   /** 向守护进程注册当前展开目录的 `fsnotify` 变更监听（上限 256 目录）。 */
   watchWorkspaceDirs(req: WatchWorkspaceDirsInput): Promise<WatchWorkspaceDirsResponse__Output>;
+
+  /**
+   * 更新指定会话的动态技能启用/禁用开关并返回最新生效快照。
+   * 对应通道 {@link IPC_INVOKE.workspaceUpdateSessionSkills}。
+   */
+  updateSessionSkills(req: UpdateSessionSkillsInput): Promise<UpdateSessionSkillsResult>;
 }
+
+/**
+ * 冻结的 `WorkspaceService` 增量扩展桌面桥接契约别名（与 {@link WorkspaceDirectBridge} 等价）。
+ */
+export type DesktopWorkspaceBridge = WorkspaceDirectBridge;
 
 // ==============================
 // 脱敏配置与诊断接口契约
@@ -169,6 +185,23 @@ export interface ConfigDesktopApi {
    * @returns 节点诊断检查响应
    */
   getDiagnostics(): Promise<GetDiagnosticsResponse__Output>;
+
+  /**
+   * 更新指定执行引擎（Harness）的非敏感配置项（含隔离模式切换）。
+   *
+   * @remarks 对应通道 {@link IPC_INVOKE.configUpdateHarness}；旧版 Preload 可能缺省，由适配器层统一兜底。
+   * @param req - Harness 配置更新请求载荷
+   * @returns 持久化更新后的 Harness 配置摘要
+   */
+  updateHarnessConfig?(req: UpdateHarnessConfigInput): Promise<HarnessConfigSummary__Output>;
+}
+
+/**
+ * 对应 `verdor.core.v1.ConfigService` 的增量非敏感写操作桥接契约。
+ */
+export interface ConfigWriteBridge {
+  /** 更新指定执行引擎（Harness）的非敏感配置项（含 `isolationMode` 隔离模式切换）。 */
+  updateHarnessConfig(req: UpdateHarnessConfigInput): Promise<HarnessConfigSummary__Output>;
 }
 
 // ==============================

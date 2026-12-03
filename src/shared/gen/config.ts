@@ -27,6 +27,7 @@ export interface ProtoGrpcType {
         HarnessCapabilities: MessageTypeDefinition
         HarnessConfigSummary: MessageTypeDefinition
         HarnessInfo: MessageTypeDefinition
+        HarnessIsolationMode: EnumTypeDefinition
         HarnessKind: EnumTypeDefinition
         InstructionSnapshotMeta: MessageTypeDefinition
         InstructionSource: EnumTypeDefinition

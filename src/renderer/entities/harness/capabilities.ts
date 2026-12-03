@@ -135,6 +135,8 @@ function defaultCapabilitiesForKind(kind?: HarnessKind | string): HarnessCapabil
       supportsSessionResume: true,
       supportsStreaming: true,
       supportsToolApproval: true,
+      supportsSkillIsolation: false,
+      supportsMcpOverride: false,
     };
   }
   return {
@@ -146,6 +148,8 @@ function defaultCapabilitiesForKind(kind?: HarnessKind | string): HarnessCapabil
     supportsSessionResume: false,
     supportsStreaming: true,
     supportsToolApproval: false,
+    supportsSkillIsolation: false,
+    supportsMcpOverride: false,
   };
 }
 

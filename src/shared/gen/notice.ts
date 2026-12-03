@@ -22,6 +22,7 @@ export interface ProtoGrpcType {
         GetPluginViewResponse: MessageTypeDefinition
         HarnessCapabilities: MessageTypeDefinition
         HarnessInfo: MessageTypeDefinition
+        HarnessIsolationMode: EnumTypeDefinition
         HarnessKind: EnumTypeDefinition
         InstructionSnapshotMeta: MessageTypeDefinition
         InstructionSource: EnumTypeDefinition

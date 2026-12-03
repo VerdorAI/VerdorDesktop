@@ -28,6 +28,8 @@ import type { RemoveWorktreeRequest as _verdor_core_v1_RemoveWorktreeRequest, Re
 import type { RemoveWorktreeResponse as _verdor_core_v1_RemoveWorktreeResponse, RemoveWorktreeResponse__Output as _verdor_core_v1_RemoveWorktreeResponse__Output } from '../../../verdor/core/v1/RemoveWorktreeResponse';
 import type { StageWorkspaceFilesRequest as _verdor_core_v1_StageWorkspaceFilesRequest, StageWorkspaceFilesRequest__Output as _verdor_core_v1_StageWorkspaceFilesRequest__Output } from '../../../verdor/core/v1/StageWorkspaceFilesRequest';
 import type { StageWorkspaceFilesResponse as _verdor_core_v1_StageWorkspaceFilesResponse, StageWorkspaceFilesResponse__Output as _verdor_core_v1_StageWorkspaceFilesResponse__Output } from '../../../verdor/core/v1/StageWorkspaceFilesResponse';
+import type { UpdateSessionSkillsRequest as _verdor_core_v1_UpdateSessionSkillsRequest, UpdateSessionSkillsRequest__Output as _verdor_core_v1_UpdateSessionSkillsRequest__Output } from '../../../verdor/core/v1/UpdateSessionSkillsRequest';
+import type { UpdateSessionSkillsResponse as _verdor_core_v1_UpdateSessionSkillsResponse, UpdateSessionSkillsResponse__Output as _verdor_core_v1_UpdateSessionSkillsResponse__Output } from '../../../verdor/core/v1/UpdateSessionSkillsResponse';
 import type { WatchWorkspaceDirsRequest as _verdor_core_v1_WatchWorkspaceDirsRequest, WatchWorkspaceDirsRequest__Output as _verdor_core_v1_WatchWorkspaceDirsRequest__Output } from '../../../verdor/core/v1/WatchWorkspaceDirsRequest';
 import type { WatchWorkspaceDirsResponse as _verdor_core_v1_WatchWorkspaceDirsResponse, WatchWorkspaceDirsResponse__Output as _verdor_core_v1_WatchWorkspaceDirsResponse__Output } from '../../../verdor/core/v1/WatchWorkspaceDirsResponse';
 
@@ -149,6 +151,15 @@ export interface WorkspaceServiceClient extends grpc.Client {
   stageWorkspaceFiles(argument: _verdor_core_v1_StageWorkspaceFilesRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_StageWorkspaceFilesResponse__Output>): grpc.ClientUnaryCall;
   stageWorkspaceFiles(argument: _verdor_core_v1_StageWorkspaceFilesRequest, callback: grpc.requestCallback<_verdor_core_v1_StageWorkspaceFilesResponse__Output>): grpc.ClientUnaryCall;
   
+  UpdateSessionSkills(argument: _verdor_core_v1_UpdateSessionSkillsRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_UpdateSessionSkillsResponse__Output>): grpc.ClientUnaryCall;
+  UpdateSessionSkills(argument: _verdor_core_v1_UpdateSessionSkillsRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_UpdateSessionSkillsResponse__Output>): grpc.ClientUnaryCall;
+  UpdateSessionSkills(argument: _verdor_core_v1_UpdateSessionSkillsRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_UpdateSessionSkillsResponse__Output>): grpc.ClientUnaryCall;
+  UpdateSessionSkills(argument: _verdor_core_v1_UpdateSessionSkillsRequest, callback: grpc.requestCallback<_verdor_core_v1_UpdateSessionSkillsResponse__Output>): grpc.ClientUnaryCall;
+  updateSessionSkills(argument: _verdor_core_v1_UpdateSessionSkillsRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_UpdateSessionSkillsResponse__Output>): grpc.ClientUnaryCall;
+  updateSessionSkills(argument: _verdor_core_v1_UpdateSessionSkillsRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_UpdateSessionSkillsResponse__Output>): grpc.ClientUnaryCall;
+  updateSessionSkills(argument: _verdor_core_v1_UpdateSessionSkillsRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_UpdateSessionSkillsResponse__Output>): grpc.ClientUnaryCall;
+  updateSessionSkills(argument: _verdor_core_v1_UpdateSessionSkillsRequest, callback: grpc.requestCallback<_verdor_core_v1_UpdateSessionSkillsResponse__Output>): grpc.ClientUnaryCall;
+  
   WatchWorkspaceDirs(argument: _verdor_core_v1_WatchWorkspaceDirsRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_WatchWorkspaceDirsResponse__Output>): grpc.ClientUnaryCall;
   WatchWorkspaceDirs(argument: _verdor_core_v1_WatchWorkspaceDirsRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_WatchWorkspaceDirsResponse__Output>): grpc.ClientUnaryCall;
   WatchWorkspaceDirs(argument: _verdor_core_v1_WatchWorkspaceDirsRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_WatchWorkspaceDirsResponse__Output>): grpc.ClientUnaryCall;
@@ -187,6 +198,8 @@ export interface WorkspaceServiceHandlers extends grpc.UntypedServiceImplementat
   
   StageWorkspaceFiles: grpc.handleUnaryCall<_verdor_core_v1_StageWorkspaceFilesRequest__Output, _verdor_core_v1_StageWorkspaceFilesResponse>;
   
+  UpdateSessionSkills: grpc.handleUnaryCall<_verdor_core_v1_UpdateSessionSkillsRequest__Output, _verdor_core_v1_UpdateSessionSkillsResponse>;
+  
   WatchWorkspaceDirs: grpc.handleUnaryCall<_verdor_core_v1_WatchWorkspaceDirsRequest__Output, _verdor_core_v1_WatchWorkspaceDirsResponse>;
   
 }
@@ -205,5 +218,6 @@ export interface WorkspaceServiceDefinition extends grpc.ServiceDefinition {
   ReadWorkspaceFile: MethodDefinition<_verdor_core_v1_ReadWorkspaceFileRequest, _verdor_core_v1_ReadWorkspaceFileResponse, _verdor_core_v1_ReadWorkspaceFileRequest__Output, _verdor_core_v1_ReadWorkspaceFileResponse__Output>
   RemoveWorktree: MethodDefinition<_verdor_core_v1_RemoveWorktreeRequest, _verdor_core_v1_RemoveWorktreeResponse, _verdor_core_v1_RemoveWorktreeRequest__Output, _verdor_core_v1_RemoveWorktreeResponse__Output>
   StageWorkspaceFiles: MethodDefinition<_verdor_core_v1_StageWorkspaceFilesRequest, _verdor_core_v1_StageWorkspaceFilesResponse, _verdor_core_v1_StageWorkspaceFilesRequest__Output, _verdor_core_v1_StageWorkspaceFilesResponse__Output>
+  UpdateSessionSkills: MethodDefinition<_verdor_core_v1_UpdateSessionSkillsRequest, _verdor_core_v1_UpdateSessionSkillsResponse, _verdor_core_v1_UpdateSessionSkillsRequest__Output, _verdor_core_v1_UpdateSessionSkillsResponse__Output>
   WatchWorkspaceDirs: MethodDefinition<_verdor_core_v1_WatchWorkspaceDirsRequest, _verdor_core_v1_WatchWorkspaceDirsResponse, _verdor_core_v1_WatchWorkspaceDirsRequest__Output, _verdor_core_v1_WatchWorkspaceDirsResponse__Output>
 }

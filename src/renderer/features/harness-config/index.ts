@@ -27,6 +27,12 @@
 
 export { SettingsPage, type SettingsPageProps, type SettingsTabKey } from './SettingsPage';
 export {
+  HarnessIsolationPanel,
+  HARNESS_ISOLATION_MODE_OPTIONS,
+  isHarnessConfigUpdateUnimplemented,
+  type HarnessIsolationPanelProps,
+} from './HarnessIsolationPanel';
+export {
   HarnessMatrixView,
   HarnessMatrixDrawer,
   type HarnessMatrixViewProps,

@@ -92,8 +92,14 @@ export type { ProjectServiceClient } from './gen/verdor/core/v1/ProjectService';
 // ==============================
 
 export type { HarnessKind } from './gen/verdor/core/v1/HarnessKind';
+export type {
+  HarnessIsolationMode as ProtoHarnessIsolationMode,
+  HarnessIsolationMode__Output as ProtoHarnessIsolationMode__Output,
+} from './gen/verdor/core/v1/HarnessIsolationMode';
 export type { HarnessCapabilities, HarnessCapabilities__Output } from './gen/verdor/core/v1/HarnessCapabilities';
 export type { HarnessInfo, HarnessInfo__Output } from './gen/verdor/core/v1/HarnessInfo';
+export type { HarnessConfigSummary, HarnessConfigSummary__Output } from './gen/verdor/core/v1/HarnessConfigSummary';
+export type { SkillInfo, SkillInfo__Output } from './gen/verdor/core/v1/SkillInfo';
 export type { WorktreeMode } from './gen/verdor/core/v1/WorktreeMode';
 export type { ApprovalDecisionKind } from './gen/verdor/core/v1/ApprovalDecisionKind';
 export type { CommandAckStatus } from './gen/verdor/core/v1/CommandAckStatus';

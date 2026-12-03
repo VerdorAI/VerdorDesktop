@@ -8,6 +8,7 @@
  */
 
 import { ipcRenderer } from 'electron';
+import type { ConfigWriteBridge } from '../../shared/contracts/apis/workspace-config';
 import { IPC_INVOKE } from '../../shared/contracts/channels';
 import type { VerdorDesktopApi } from '../../shared/contracts/desktop-api';
 
@@ -16,18 +17,20 @@ import type { VerdorDesktopApi } from '../../shared/contracts/desktop-api';
 // ==============================
 
 /**
- * `[Preload]` 脱敏配置摘要、节点指纹身份与健康诊断接口子集。
+ * `[Preload]` 脱敏配置摘要、Harness 隔离模式更新、节点指纹身份与健康诊断接口子集。
  */
 export type ConfigPreloadApi = Pick<
   VerdorDesktopApi,
   'getConfigSummary' | 'getIdentity' | 'getDiagnostics'
->;
+> &
+  ConfigWriteBridge;
 
 /**
  * `[Preload]` 挂载到 `window.verdor` 的脱敏配置与诊断桥接实现（纯 `invoke` 请求-响应）。
  */
 export const configApi: ConfigPreloadApi = {
   getConfigSummary: () => ipcRenderer.invoke(IPC_INVOKE.configGetSummary),
+  updateHarnessConfig: (req) => ipcRenderer.invoke(IPC_INVOKE.configUpdateHarness, req),
   getIdentity: () => ipcRenderer.invoke(IPC_INVOKE.configGetIdentity),
   getDiagnostics: () => ipcRenderer.invoke(IPC_INVOKE.configGetDiagnostics),
 };

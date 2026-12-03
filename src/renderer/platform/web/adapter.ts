@@ -32,6 +32,7 @@ import type {
   GetPluginViewResult,
   GetSessionSnapshotResponse__Output,
   HandshakeResponse__Output,
+  HarnessConfigSummary__Output,
   HarnessInfo__Output,
   HubZkRelayRemoteConfig,
   InvokePluginActionInput,
@@ -40,6 +41,7 @@ import type {
   ListDirectoryResponse__Output,
   ListPluginsInput,
   ListPluginsResult,
+  ListSkillsInput,
   LocalDaemonProbeResult,
   MentionCandidate__Output,
   NoticeFrame__Output,
@@ -65,6 +67,9 @@ import type {
   StageWorkspaceFilesInput,
   StageWorkspaceFilesResponse__Output,
   TaskScope,
+  UpdateHarnessConfigInput,
+  UpdateSessionSkillsInput,
+  UpdateSessionSkillsResult,
   WatchWorkspaceDirsInput,
   WatchWorkspaceDirsResponse__Output,
   WorktreeInfo__Output,
@@ -393,9 +398,9 @@ export class WebConnectAdapter implements VerdorClient {
     return serviceRpc.listWorktreesViaConnect(this.getEndpointConfig(), workspaceRoot);
   }
 
-  /** 列出远端工作区可用的 Agent 技能清单。 */
-  listSkills(workspaceRoot: string): Promise<SkillInfo__Output[]> {
-    return serviceRpc.listSkillsViaConnect(this.getEndpointConfig(), workspaceRoot);
+  /** 列出远端工作区、会话或虚拟项目可用的 Agent 技能清单。 */
+  listSkills(workspaceRootOrInput: string | ListSkillsInput): Promise<SkillInfo__Output[]> {
+    return serviceRpc.listSkillsViaConnect(this.getEndpointConfig(), workspaceRootOrInput);
   }
 
   /** 列出指定会话上下文内可用的斜杠命令清单。 */
@@ -452,9 +457,19 @@ export class WebConnectAdapter implements VerdorClient {
     return serviceRpc.watchWorkspaceDirsViaConnect(this.getEndpointConfig(), req);
   }
 
+  /** 更新远端会话动态技能开关并返回最新生效快照。 */
+  updateSessionSkills(req: UpdateSessionSkillsInput): Promise<UpdateSessionSkillsResult> {
+    return serviceRpc.updateSessionSkillsViaConnect(this.getEndpointConfig(), req);
+  }
+
   /** 获取脱敏后的远端守护进程配置摘要。 */
   getConfigSummary(): Promise<GetConfigSummaryResponse__Output> {
     return serviceRpc.getConfigSummaryViaConnect(this.getEndpointConfig());
+  }
+
+  /** 更新远端节点指定执行引擎（Harness）的非敏感配置项（含隔离模式切换）。 */
+  updateHarnessConfig(req: UpdateHarnessConfigInput): Promise<HarnessConfigSummary__Output> {
+    return serviceRpc.updateHarnessConfigViaConnect(this.getEndpointConfig(), req);
   }
 
   /** 获取远端节点身份与公钥指纹摘要。 */

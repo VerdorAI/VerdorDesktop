@@ -11,6 +11,7 @@ import { ipcRenderer } from 'electron';
 import type { WorkspaceDirectBridge } from '../../shared/contracts/apis/workspace-config';
 import { IPC_INVOKE } from '../../shared/contracts/channels';
 import type { VerdorDesktopApi } from '../../shared/contracts/desktop-api';
+import type { ListSkillsInput } from '../../shared/types';
 
 // ==============================
 // 工作区命名空间类型与 Preload 桥接实现
@@ -34,8 +35,8 @@ export const workspaceApi: WorkspacePreloadApi = {
     ipcRenderer.invoke(IPC_INVOKE.workspaceGetGitStatus, workspaceRoot),
   listWorktrees: (workspaceRoot: string) =>
     ipcRenderer.invoke(IPC_INVOKE.workspaceListWorktrees, workspaceRoot),
-  listSkills: (workspaceRoot: string) =>
-    ipcRenderer.invoke(IPC_INVOKE.workspaceListSkills, workspaceRoot),
+  listSkills: (workspaceRootOrInput: string | ListSkillsInput) =>
+    ipcRenderer.invoke(IPC_INVOKE.workspaceListSkills, workspaceRootOrInput),
   listCommands: (sessionId: string) =>
     ipcRenderer.invoke(IPC_INVOKE.workspaceListCommands, sessionId),
   createWorktree: (req) => ipcRenderer.invoke(IPC_INVOKE.workspaceCreateWorktree, req),
@@ -47,4 +48,5 @@ export const workspaceApi: WorkspacePreloadApi = {
   listDirectory: (req) => ipcRenderer.invoke(IPC_INVOKE.workspaceListDirectory, req),
   readWorkspaceFile: (req) => ipcRenderer.invoke(IPC_INVOKE.workspaceReadFile, req),
   watchWorkspaceDirs: (req) => ipcRenderer.invoke(IPC_INVOKE.workspaceWatchDirs, req),
+  updateSessionSkills: (req) => ipcRenderer.invoke(IPC_INVOKE.workspaceUpdateSessionSkills, req),
 };

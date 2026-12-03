@@ -7,59 +7,198 @@
  * 状态管理与跨平台契约编排。
  */
 
-import type {
-  AttachProjectMountInput,
-  AttachProjectMountResult,
-  BackgroundTaskSummary__Output,
-  CommitWorkspaceChangesInput,
-  CommitWorkspaceChangesResponse__Output,
-  ControlBackgroundResponse__Output,
-  CreateProjectInput,
-  CreateSessionInput,
-  CreateWorktreeInput,
-  DeleteProjectInput,
-  DeleteSessionResponse__Output,
-  DetachProjectMountInput,
-  DiscardWorkspaceFilesInput,
-  DiscardWorkspaceFilesResponse__Output,
-  GetConfigSummaryResponse__Output,
-  GetDiagnosticsResponse__Output,
-  GetFileDiffInput,
-  GetFileDiffResponse__Output,
-  GetGitStatusResponse__Output,
-  GetIdentityResponse__Output,
-  GetSessionSnapshotResponse__Output,
-  HarnessInfo__Output,
-  ListDirectoryInput,
-  ListDirectoryResponse__Output,
-  ListProjectsInput,
-  ListProjectsResult,
-  MentionCandidate__Output,
-  ProjectMount__Output,
-  ProjectSummary__Output,
-  ReadWorkspaceFileInput,
-  ReadWorkspaceFileResult,
-  RegisteredRepo__Output,
-  RegisterRepoInput,
-  RemoveWorktreeInput,
-  SendSessionCommandInput,
-  SendSessionCommandResponse__Output,
-  SessionSummary__Output,
-  SkillInfo__Output,
-  SlashCommandInfo__Output,
-  StageWorkspaceFilesInput,
-  StageWorkspaceFilesResponse__Output,
-  SwitchMountWorktreeInput,
-  SwitchMountWorktreeResult,
-  TaskScope,
-  TranslatedPathEntry__Output,
-  TranslateProjectPathsInput,
-  UpdateRegisteredRepoInput,
-  WatchWorkspaceDirsInput,
-  WatchWorkspaceDirsResponse__Output,
-  WorktreeInfo__Output,
+import {
+  normalizeHarnessIsolationMode,
+  normalizeProtoHarnessIsolationMode,
+  normalizeSkillInfo,
+  normalizeSkillList,
+  toProtoHarnessIsolationMode,
+  type AttachProjectMountInput,
+  type AttachProjectMountResult,
+  type BackgroundTaskSummary__Output,
+  type CommitWorkspaceChangesInput,
+  type CommitWorkspaceChangesResponse__Output,
+  type ControlBackgroundResponse__Output,
+  type CreateProjectInput,
+  type CreateSessionInput,
+  type CreateWorktreeInput,
+  type DeleteProjectInput,
+  type DeleteSessionResponse__Output,
+  type DetachProjectMountInput,
+  type DiscardWorkspaceFilesInput,
+  type DiscardWorkspaceFilesResponse__Output,
+  type GetConfigSummaryResponse__Output,
+  type GetDiagnosticsResponse__Output,
+  type GetFileDiffInput,
+  type GetFileDiffResponse__Output,
+  type GetGitStatusResponse__Output,
+  type GetIdentityResponse__Output,
+  type GetSessionSnapshotResponse__Output,
+  type HarnessCapabilities__Output,
+  type HarnessConfigSummary__Output,
+  type HarnessInfo__Output,
+  type HarnessIsolationMode,
+  type ListDirectoryInput,
+  type ListDirectoryResponse__Output,
+  type ListProjectsInput,
+  type ListProjectsResult,
+  type ListSkillsInput,
+  type MentionCandidate__Output,
+  type ProjectMount__Output,
+  type ProjectSummary__Output,
+  type ReadWorkspaceFileInput,
+  type ReadWorkspaceFileResult,
+  type RegisteredRepo__Output,
+  type RegisterRepoInput,
+  type RemoveWorktreeInput,
+  type SendSessionCommandInput,
+  type SendSessionCommandResponse__Output,
+  type SessionSummary__Output,
+  type SkillInfo,
+  type SkillInfo__Output,
+  type SlashCommandInfo__Output,
+  type StageWorkspaceFilesInput,
+  type StageWorkspaceFilesResponse__Output,
+  type SwitchMountWorktreeInput,
+  type SwitchMountWorktreeResult,
+  type TaskScope,
+  type TranslatedPathEntry__Output,
+  type TranslateProjectPathsInput,
+  type UpdateHarnessConfigInput,
+  type UpdateRegisteredRepoInput,
+  type UpdateSessionSkillsInput,
+  type UpdateSessionSkillsResult,
+  type WatchWorkspaceDirsInput,
+  type WatchWorkspaceDirsResponse__Output,
+  type WorktreeInfo__Output,
 } from '@shared/types/index';
 import { invokeConnectUnary, type ConnectEndpointConfig } from './rpc';
+
+// ==============================
+// Connect-Web Proto3 JSON 归一化辅助（incidents/0004 防回归红线）
+// ==============================
+
+/**
+ * 归一化单条 Connect-Web `SkillInfo`，显式补全被 Proto3 JSON 省略的布尔与字符串默认值。
+ */
+export function normalizeConnectSkillInfo(
+  raw: Partial<SkillInfo> | Partial<SkillInfo__Output> | null | undefined,
+): SkillInfo__Output {
+  return normalizeSkillInfo(raw);
+}
+
+/**
+ * 归一化 Connect-Web `repeated SkillInfo` 响应数组（省略时强制归为 `[]`）。
+ */
+export function normalizeConnectSkillList(
+  rawList: ReadonlyArray<Partial<SkillInfo> | Partial<SkillInfo__Output>> | null | undefined,
+): SkillInfo__Output[] {
+  return normalizeSkillList(rawList);
+}
+
+/**
+ * 归一化 Connect-Web `HarnessCapabilities`，确保 `supportsSkillIsolation` / `supportsMcpOverride` 等布尔字段显式齐备。
+ */
+export function normalizeConnectHarnessCapabilities(
+  raw: Partial<HarnessCapabilities__Output> | null | undefined,
+): HarnessCapabilities__Output | null {
+  if (!raw) return null;
+  return {
+    supportsSteer: Boolean(raw.supportsSteer),
+    supportsFollowUp: Boolean(raw.supportsFollowUp),
+    supportsApprovalRewrite: Boolean(raw.supportsApprovalRewrite),
+    supportsCheckpointUndo: Boolean(raw.supportsCheckpointUndo),
+    usesCoreModelCatalog: Boolean(raw.usesCoreModelCatalog),
+    supportsSessionResume: Boolean(raw.supportsSessionResume),
+    supportsStreaming: Boolean(raw.supportsStreaming),
+    supportsToolApproval: Boolean(raw.supportsToolApproval),
+    supportsSkillIsolation: Boolean(raw.supportsSkillIsolation),
+    supportsMcpOverride: Boolean(raw.supportsMcpOverride),
+  };
+}
+
+/**
+ * 归一化 Connect-Web `HarnessInfo`。
+ */
+export function normalizeConnectHarnessInfo(
+  raw: Partial<HarnessInfo__Output>,
+): HarnessInfo__Output {
+  return {
+    kind: raw.kind ?? 'HARNESS_KIND_UNSPECIFIED',
+    id: raw.id ?? '',
+    displayName: raw.displayName ?? '',
+    available: Boolean(raw.available),
+    version: raw.version ?? '',
+    unavailableReason: raw.unavailableReason ?? '',
+    protocol: raw.protocol ?? '',
+    capabilities: normalizeConnectHarnessCapabilities(raw.capabilities),
+  };
+}
+
+/**
+ * 将前端 {@link HarnessIsolationMode} 编码为 Connect-Web ProtoJSON 枚举字符串。
+ */
+export function encodeHarnessIsolationModeToProto(
+  mode?: HarnessIsolationMode | string | number | null,
+): 'HARNESS_ISOLATION_MODE_VERDOR_MANAGED' | 'HARNESS_ISOLATION_MODE_PASSTHROUGH' {
+  return toProtoHarnessIsolationMode(mode);
+}
+
+/**
+ * 将 Connect-Web ProtoJSON 枚举值解码为前端标准 {@link HarnessIsolationMode}（空值默认 `'verdor_managed'`）。
+ */
+export function decodeHarnessIsolationModeFromProto(
+  raw?: string | number | null,
+): HarnessIsolationMode {
+  return normalizeHarnessIsolationMode(raw);
+}
+
+/**
+ * 归一化 Connect-Web `HarnessConfigSummary`，诚实保留后端返回的 `isolationMode`（含 `UNSPECIFIED`）并补齐 `options`。
+ */
+export function normalizeConnectHarnessConfigSummary(
+  raw: Partial<HarnessConfigSummary__Output>,
+): HarnessConfigSummary__Output {
+  return {
+    kind: raw.kind ?? 'HARNESS_KIND_UNSPECIFIED',
+    enabled: Boolean(raw.enabled),
+    binaryPath: raw.binaryPath ?? '',
+    defaultPermissionMode: raw.defaultPermissionMode ?? '',
+    injectVerdorApi: Boolean(raw.injectVerdorApi),
+    options: raw.options && typeof raw.options === 'object' ? { ...raw.options } : {},
+    isolationMode: normalizeProtoHarnessIsolationMode(raw.isolationMode),
+  };
+}
+
+/**
+ * 归一化 Connect-Web `GetConfigSummaryResponse`，防止 Proto3 JSON 省略空 `providers` / `harnesses` / `models`。
+ */
+export function normalizeConnectConfigSummary(
+  raw: Partial<GetConfigSummaryResponse__Output>,
+): GetConfigSummaryResponse__Output {
+  return {
+    defaultProvider: raw.defaultProvider ?? '',
+    defaultModel: raw.defaultModel ?? '',
+    defaultThinkingLevel: raw.defaultThinkingLevel ?? '',
+    directListenAddr: raw.directListenAddr ?? '',
+    directEnabled: Boolean(raw.directEnabled),
+    directCertSha256: raw.directCertSha256 ?? '',
+    directAuthConfigured: Boolean(raw.directAuthConfigured),
+    hubEndpoint: raw.hubEndpoint ?? '',
+    hubAuthConfigured: Boolean(raw.hubAuthConfigured),
+    socketPath: raw.socketPath ?? '',
+    providers: Array.isArray(raw.providers)
+      ? raw.providers.map((p) => ({
+          ...p,
+          models: Array.isArray(p.models) ? p.models : [],
+        }))
+      : [],
+    harnesses: Array.isArray(raw.harnesses)
+      ? raw.harnesses.map((h) => normalizeConnectHarnessConfigSummary(h))
+      : [],
+    globalInstruction: raw.globalInstruction ?? null,
+  };
+}
 
 // ==============================
 // NodeService 与 SessionService 一元 RPC（@internal）
@@ -72,9 +211,11 @@ export async function listHarnessesViaConnect(
 ): Promise<HarnessInfo__Output[]> {
   const res = await invokeConnectUnary<
     { forceProbe: boolean },
-    { harnesses?: HarnessInfo__Output[] }
+    { harnesses?: Partial<HarnessInfo__Output>[] }
   >(endpoint, 'verdor.core.v1.NodeService', 'ListHarnesses', { forceProbe });
-  return res.harnesses ?? [];
+  return Array.isArray(res.harnesses)
+    ? res.harnesses.map((item) => normalizeConnectHarnessInfo(item))
+    : [];
 }
 
 /** 在远端工作区创建新会话。 @internal */
@@ -270,16 +411,46 @@ export async function listWorktreesViaConnect(
   return res.worktrees ?? [];
 }
 
-/** 列出远端工作区可用的 Agent 技能清单。 @internal */
+/** 列出远端工作区、会话或虚拟项目可用的 Agent 技能清单。 @internal */
 export async function listSkillsViaConnect(
   endpoint: ConnectEndpointConfig,
-  workspaceRoot: string,
+  workspaceRootOrInput: string | ListSkillsInput,
 ): Promise<SkillInfo__Output[]> {
+  const payload =
+    typeof workspaceRootOrInput === 'string'
+      ? { workspaceRoot: workspaceRootOrInput }
+      : {
+          workspaceRoot: workspaceRootOrInput.workspacePath ?? '',
+          sessionId: workspaceRootOrInput.sessionId ?? '',
+          projectId: workspaceRootOrInput.projectId ?? '',
+        };
   const res = await invokeConnectUnary<
-    { workspaceRoot: string },
-    { skills?: SkillInfo__Output[] }
-  >(endpoint, 'verdor.core.v1.WorkspaceService', 'ListSkills', { workspaceRoot });
-  return res.skills ?? [];
+    { workspaceRoot: string; sessionId?: string; projectId?: string },
+    { skills?: Partial<SkillInfo__Output>[] }
+  >(endpoint, 'verdor.core.v1.WorkspaceService', 'ListSkills', payload);
+  return normalizeConnectSkillList(res.skills);
+}
+
+/** 更新远端会话动态技能开关并返回最新生效快照。 @internal */
+export async function updateSessionSkillsViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: UpdateSessionSkillsInput,
+): Promise<UpdateSessionSkillsResult> {
+  const res = await invokeConnectUnary<
+    {
+      sessionId: string;
+      enabledSkillNames: string[];
+      disabledSkillNames: string[];
+    },
+    { activeSkills?: Partial<SkillInfo__Output>[] }
+  >(endpoint, 'verdor.core.v1.WorkspaceService', 'UpdateSessionSkills', {
+    sessionId: req.sessionId,
+    enabledSkillNames: req.enabledSkillNames ? [...req.enabledSkillNames] : [],
+    disabledSkillNames: req.disabledSkillNames ? [...req.disabledSkillNames] : [],
+  });
+  return {
+    activeSkills: normalizeConnectSkillList(res.activeSkills),
+  };
 }
 
 /** 列出指定会话上下文内可用的斜杠命令清单。 @internal */
@@ -452,7 +623,39 @@ export async function watchWorkspaceDirsViaConnect(
 export async function getConfigSummaryViaConnect(
   endpoint: ConnectEndpointConfig,
 ): Promise<GetConfigSummaryResponse__Output> {
-  return invokeConnectUnary(endpoint, 'verdor.core.v1.ConfigService', 'GetConfigSummary', {});
+  const res = await invokeConnectUnary<
+    Record<string, never>,
+    Partial<GetConfigSummaryResponse__Output>
+  >(endpoint, 'verdor.core.v1.ConfigService', 'GetConfigSummary', {});
+  return normalizeConnectConfigSummary(res);
+}
+
+/** 更新远端节点指定执行引擎（Harness）的非敏感配置项（含隔离模式切换）。 @internal */
+export async function updateHarnessConfigViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: UpdateHarnessConfigInput,
+): Promise<HarnessConfigSummary__Output> {
+  const payload: Record<string, unknown> = {
+    kind: req.kind,
+    ...(req.enabled !== undefined ? { enabled: req.enabled } : {}),
+    ...(req.binaryPath !== undefined ? { binaryPath: req.binaryPath } : {}),
+    ...(req.defaultPermissionMode !== undefined
+      ? { defaultPermissionMode: req.defaultPermissionMode }
+      : {}),
+    ...(req.injectVerdorApi !== undefined ? { injectVerdorApi: req.injectVerdorApi } : {}),
+    ...(req.options !== undefined ? { options: { ...req.options } } : {}),
+    ...(req.isolationMode !== undefined
+      ? { isolationMode: encodeHarnessIsolationModeToProto(req.isolationMode) }
+      : {}),
+  };
+  const res = await invokeConnectUnary<
+    Record<string, unknown>,
+    { harness?: Partial<HarnessConfigSummary__Output> }
+  >(endpoint, 'verdor.core.v1.ConfigService', 'UpdateHarnessConfig', payload);
+  if (!res.harness) {
+    throw new Error('UpdateHarnessConfig 返回空 Harness 配置摘要');
+  }
+  return normalizeConnectHarnessConfigSummary(res.harness);
 }
 
 /** 获取远端节点身份与公钥指纹摘要。 @internal */

@@ -10,6 +10,9 @@
 import type { GetConfigSummaryResponse__Output } from '../gen/verdor/core/v1/GetConfigSummaryResponse';
 import type { GetDiagnosticsResponse__Output } from '../gen/verdor/core/v1/GetDiagnosticsResponse';
 import type { GetIdentityResponse__Output } from '../gen/verdor/core/v1/GetIdentityResponse';
+import type { HarnessConfigSummary__Output } from '../gen/verdor/core/v1/HarnessConfigSummary';
+import type { HarnessIsolationMode__Output as ProtoHarnessIsolationMode__Output } from '../gen/verdor/core/v1/HarnessIsolationMode';
+import type { HarnessKind } from '../gen/verdor/core/v1/HarnessKind';
 import type { ConnectionMode, RemoteTransportKind } from './connection';
 
 // ==============================
@@ -20,7 +23,130 @@ export type {
   GetConfigSummaryResponse__Output,
   GetDiagnosticsResponse__Output,
   GetIdentityResponse__Output,
+  HarnessConfigSummary__Output,
 };
+
+// ==============================
+// 执行引擎（Harness）隔离与配置模型
+// ==============================
+
+/**
+ * 外部执行引擎（Harness）配置隔离模式。
+ *
+ * - `'verdor_managed'`（默认）：屏蔽外部引擎宿主机全局 Skill 与 MCP，仅保留合法登录认证；
+ * - `'passthrough'`：透传保留外部引擎原有宿主机全局配置。
+ */
+export type HarnessIsolationMode = 'verdor_managed' | 'passthrough';
+
+/**
+ * 解析服务端明确确认的外部执行引擎隔离模式；
+ * 当后端省略该字段或返回 `UNSPECIFIED`（`0` / `''` / `'HARNESS_ISOLATION_MODE_UNSPECIFIED'`）时返回 `undefined`，
+ * 用于区分「旧版 Daemon 忽略该字段」与「后端明确确认 `'verdor_managed' | 'passthrough'`」。
+ */
+export function parseConfirmedHarnessIsolationMode(
+  mode?: string | number | null,
+): HarnessIsolationMode | undefined {
+  if (mode === 1) {
+    return 'verdor_managed';
+  }
+  if (mode === 2) {
+    return 'passthrough';
+  }
+  const normalized = String(mode ?? '')
+    .trim()
+    .toLowerCase();
+  if (
+    normalized === '1' ||
+    normalized === 'verdor_managed' ||
+    normalized === 'harness_isolation_mode_verdor_managed'
+  ) {
+    return 'verdor_managed';
+  }
+  if (
+    normalized === '2' ||
+    normalized === 'passthrough' ||
+    normalized === 'harness_isolation_mode_passthrough'
+  ) {
+    return 'passthrough';
+  }
+  return undefined;
+}
+
+/**
+ * 将字符串、数字或线协议枚举值归一化为前端标准 {@link HarnessIsolationMode}，空值默认回退 `'verdor_managed'`。
+ */
+export function normalizeHarnessIsolationMode(mode?: string | number | null): HarnessIsolationMode {
+  return parseConfirmedHarnessIsolationMode(mode) ?? 'verdor_managed';
+}
+
+/**
+ * 将服务端返回的线协议隔离模式归一化为 Proto 枚举字符串，并诚实保留 `HARNESS_ISOLATION_MODE_UNSPECIFIED`。
+ *
+ * @remarks
+ * 绝不将缺失或 `UNSPECIFIED` 值伪造为 `HARNESS_ISOLATION_MODE_VERDOR_MANAGED`，
+ * 以便调用方准确识别旧版 Daemon 忽略 `isolationMode` 字段的情形。
+ */
+export function normalizeProtoHarnessIsolationMode(
+  mode?: string | number | null,
+): ProtoHarnessIsolationMode__Output {
+  const confirmed = parseConfirmedHarnessIsolationMode(mode);
+  if (confirmed === 'passthrough') {
+    return 'HARNESS_ISOLATION_MODE_PASSTHROUGH';
+  }
+  if (confirmed === 'verdor_managed') {
+    return 'HARNESS_ISOLATION_MODE_VERDOR_MANAGED';
+  }
+  return 'HARNESS_ISOLATION_MODE_UNSPECIFIED';
+}
+
+/**
+ * 将前端 {@link HarnessIsolationMode}（或兼容字符串/数字）编码为 Proto 线协议枚举字符串。
+ */
+export function toProtoHarnessIsolationMode(
+  mode?: HarnessIsolationMode | string | number | null,
+): Exclude<ProtoHarnessIsolationMode__Output, 'HARNESS_ISOLATION_MODE_UNSPECIFIED'> {
+  return normalizeHarnessIsolationMode(mode) === 'passthrough'
+    ? 'HARNESS_ISOLATION_MODE_PASSTHROUGH'
+    : 'HARNESS_ISOLATION_MODE_VERDOR_MANAGED';
+}
+
+/**
+ * 更新指定执行引擎（Harness）非敏感配置的请求载荷（`ConfigService.UpdateHarnessConfig`）。
+ */
+export interface UpdateHarnessConfigInput {
+  /** 目标执行引擎类型枚举。 */
+  readonly kind: HarnessKind;
+  /** 可选：是否启用该执行引擎。 */
+  readonly enabled?: boolean;
+  /** 可选：外部驱动二进制路径覆盖项。 */
+  readonly binaryPath?: string;
+  /** 可选：该引擎的默认权限审批模式。 */
+  readonly defaultPermissionMode?: string;
+  /** 可选：是否向引擎注入 Verdor 托管 API 配置。 */
+  readonly injectVerdorApi?: boolean;
+  /** 可选：透传给执行引擎驱动的扩展键值选项。 */
+  readonly options?: Record<string, string>;
+  /** 可选：外部引擎配置隔离模式（`'verdor_managed'` 默认 | `'passthrough'` 透传）。 */
+  readonly isolationMode?: HarnessIsolationMode;
+}
+
+/**
+ * `settings.json` 中单个执行引擎的配置条目结构（与守护进程 `HarnessConfigEntry` 对齐）。
+ */
+export interface HarnessConfigEntry {
+  /** 标识该执行引擎是否允许调度使用。 */
+  enabled: boolean;
+  /** 可选的外部驱动二进制绝对路径覆盖项。 */
+  binaryPath?: string;
+  /** 该引擎的默认权限审批模式。 */
+  defaultPermissionMode?: string;
+  /** 是否向引擎注入 Verdor 托管模型与 API 配置。 */
+  injectVerdorApi?: boolean;
+  /** 透传给具体执行引擎驱动的扩展键值对选项。 */
+  options?: Record<string, string>;
+  /** 外部引擎隔离模式（默认为 `'verdor_managed'`）。 */
+  isolationMode?: HarnessIsolationMode;
+}
 
 // ==============================
 // 桌面本地 UI 偏好与远程节点档案

@@ -13,8 +13,9 @@ import type {
   VerdorClient,
   VerdorDesktopApi,
 } from '@shared/contracts/desktop-api';
-import type {
-  BackgroundTaskSummary__Output,
+import {
+  normalizeSkillList,
+  type BackgroundTaskSummary__Output,
   CommitWorkspaceChangesInput,
   CommitWorkspaceChangesResponse__Output,
   ConnectionConfig,
@@ -35,6 +36,7 @@ import type {
   GetPluginViewInput,
   GetPluginViewResult,
   GetSessionSnapshotResponse__Output,
+  HarnessConfigSummary__Output,
   HarnessInfo__Output,
   InvokePluginActionInput,
   InvokePluginActionResult,
@@ -42,6 +44,7 @@ import type {
   ListDirectoryResponse__Output,
   ListPluginsInput,
   ListPluginsResult,
+  ListSkillsInput,
   LocalDaemonProbeResult,
   MentionCandidate__Output,
   NoticeFrame__Output,
@@ -67,6 +70,9 @@ import type {
   StageWorkspaceFilesInput,
   StageWorkspaceFilesResponse__Output,
   TaskScope,
+  UpdateHarnessConfigInput,
+  UpdateSessionSkillsInput,
+  UpdateSessionSkillsResult,
   WatchWorkspaceDirsInput,
   WatchWorkspaceDirsResponse__Output,
   WorktreeInfo__Output,
@@ -288,9 +294,10 @@ export class ElectronIpcAdapter implements VerdorClient {
     return this.bridge.listWorktrees(workspaceRoot);
   }
 
-  /** 列出指定工作区可用 Agent 技能清单。 */
-  listSkills(workspaceRoot: string): Promise<SkillInfo__Output[]> {
-    return this.bridge.listSkills(workspaceRoot);
+  /** 列出指定工作区、会话或虚拟项目可用 Agent 技能清单。 */
+  async listSkills(workspaceRootOrInput: string | ListSkillsInput): Promise<SkillInfo__Output[]> {
+    const list = await this.bridge.listSkills(workspaceRootOrInput);
+    return normalizeSkillList(list);
   }
 
   /** 列出指定会话上下文内可用的斜杠命令清单。 */
@@ -374,9 +381,28 @@ export class ElectronIpcAdapter implements VerdorClient {
     return this.bridge.watchWorkspaceDirs(req);
   }
 
+  /** 更新指定会话动态技能开关并返回最新生效快照。 */
+  async updateSessionSkills(req: UpdateSessionSkillsInput): Promise<UpdateSessionSkillsResult> {
+    if (typeof this.bridge.updateSessionSkills !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: WorkspaceService.UpdateSessionSkills'));
+    }
+    const res = await this.bridge.updateSessionSkills(req);
+    return {
+      activeSkills: normalizeSkillList(res?.activeSkills),
+    };
+  }
+
   /** 获取严格脱敏后的守护进程全局配置摘要。 */
   getConfigSummary(): Promise<GetConfigSummaryResponse__Output> {
     return this.bridge.getConfigSummary();
+  }
+
+  /** 更新指定执行引擎（Harness）的非敏感配置项（含隔离模式切换）。 */
+  updateHarnessConfig(req: UpdateHarnessConfigInput): Promise<HarnessConfigSummary__Output> {
+    if (typeof this.bridge.updateHarnessConfig !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: ConfigService.UpdateHarnessConfig'));
+    }
+    return this.bridge.updateHarnessConfig(req);
   }
 
   /** 获取守护进程节点身份与证书/Noise 公钥指纹。 */

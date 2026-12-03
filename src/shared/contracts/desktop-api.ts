@@ -15,7 +15,9 @@ import type { DesktopProjectBridge } from './apis/project.api';
 import type { BackgroundDesktopApi, SessionDesktopApi } from './apis/session-background';
 import type {
   ConfigDesktopApi,
+  ConfigWriteBridge,
   DesktopEventSubscriptions,
+  DesktopWorkspaceBridge,
   WorkspaceDesktopApi,
   WorkspaceDirectBridge,
 } from './apis/workspace-config';
@@ -27,10 +29,12 @@ import type {
 export type {
   BackgroundDesktopApi,
   ConfigDesktopApi,
+  ConfigWriteBridge,
   ConnectionDesktopApi,
   DesktopBrowserBridge,
   DesktopEventSubscriptions,
   DesktopProjectBridge,
+  DesktopWorkspaceBridge,
   PluginPreviewBridge,
   SessionDesktopApi,
   WorkspaceDesktopApi,
@@ -75,4 +79,4 @@ export interface VerdorDesktopApi
  * Electron 运行时由 `ElectronIpcAdapter` 委托给 `window.verdor` 实现，纯 Web 静态部署时由
  * `WebConnectAdapter` 通过 Connect-Web 协议实现；上层 Store 与 Feature 统一依赖此契约。
  */
-export type VerdorClient = VerdorDesktopApi & WorkspaceDirectBridge;
+export type VerdorClient = VerdorDesktopApi & WorkspaceDirectBridge & ConfigWriteBridge;

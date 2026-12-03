@@ -24,6 +24,8 @@ const BAMBOO_HARNESS: HarnessInfo__Output = {
     supportsSessionResume: true,
     supportsStreaming: true,
     supportsToolApproval: true,
+    supportsSkillIsolation: false,
+    supportsMcpOverride: false,
   },
 };
 
@@ -44,6 +46,8 @@ const CLAUDE_CODE_HARNESS: HarnessInfo__Output = {
     supportsSessionResume: true,
     supportsStreaming: true,
     supportsToolApproval: true,
+    supportsSkillIsolation: false,
+    supportsMcpOverride: false,
   },
 };
 
@@ -64,6 +68,8 @@ const CODEX_HARNESS: HarnessInfo__Output = {
     supportsSessionResume: true,
     supportsStreaming: true,
     supportsToolApproval: true,
+    supportsSkillIsolation: false,
+    supportsMcpOverride: false,
   },
 };
 
@@ -84,6 +90,8 @@ const PI_UNAVAILABLE_HARNESS: HarnessInfo__Output = {
     supportsSessionResume: false,
     supportsStreaming: true,
     supportsToolApproval: false,
+    supportsSkillIsolation: false,
+    supportsMcpOverride: false,
   },
 };
 
@@ -138,6 +146,8 @@ describe('entities/harness/capabilities honest degradation & matrix', () => {
         supportsSessionResume: false,
         supportsStreaming: true,
         supportsToolApproval: true,
+        supportsSkillIsolation: false,
+        supportsMcpOverride: false,
       },
       'followUp',
     );

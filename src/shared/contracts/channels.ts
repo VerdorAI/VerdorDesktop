@@ -86,6 +86,8 @@ export const IPC_INVOKE = {
   workspaceListWorktrees: 'verdor:workspace:list-worktrees',
   /** WorkspaceService：查询指定工作区下可用的技能（Skill）定义列表。 */
   workspaceListSkills: 'verdor:workspace:list-skills',
+  /** WorkspaceService：更新指定会话的动态技能启用/禁用名单。 */
+  workspaceUpdateSessionSkills: 'verdor:workspace:update-session-skills',
   /** WorkspaceService：查询指定会话上下文中可用的斜杠命令（Slash Command）列表。 */
   workspaceListCommands: 'verdor:workspace:list-commands',
   /** WorkspaceService：创建隔离 Git Worktree。 */
@@ -126,6 +128,8 @@ export const IPC_INVOKE = {
 
   /** ConfigService：读取脱敏后的全局配置摘要（不含任何明文凭证）。 */
   configGetSummary: 'verdor:config:get-summary',
+  /** ConfigService：更新指定执行引擎（Harness）的非敏感配置项（含隔离模式切换）。 */
+  configUpdateHarness: 'verdor:config:update-harness',
   /** ConfigService：读取当前守护进程节点身份标识与指纹摘要。 */
   configGetIdentity: 'verdor:config:get-identity',
   /** ConfigService：读取守护进程存储、Socket 与全局指令加载诊断信息。 */

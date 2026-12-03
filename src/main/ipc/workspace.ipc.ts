@@ -6,9 +6,11 @@ import type {
   DiscardWorkspaceFilesInput,
   GetFileDiffInput,
   ListDirectoryInput,
+  ListSkillsInput,
   ReadWorkspaceFileInput,
   RemoveWorktreeInput,
   StageWorkspaceFilesInput,
+  UpdateSessionSkillsInput,
   WatchWorkspaceDirsInput,
 } from '../../shared/types';
 import type { ConnectionManager } from '../connection-manager';
@@ -41,8 +43,14 @@ export function registerWorkspaceIpc(manager: ConnectionManager): string[] {
   ipcMain.handle(IPC_INVOKE.workspaceListWorktrees, (_evt, workspaceRoot: string) =>
     bridge.listWorktrees(workspaceRoot),
   );
-  ipcMain.handle(IPC_INVOKE.workspaceListSkills, (_evt, workspaceRoot: string) =>
-    bridge.listSkills(workspaceRoot),
+  ipcMain.handle(
+    IPC_INVOKE.workspaceListSkills,
+    (_evt, workspaceRootOrInput: string | ListSkillsInput) =>
+      bridge.listSkills(workspaceRootOrInput),
+  );
+  ipcMain.handle(
+    IPC_INVOKE.workspaceUpdateSessionSkills,
+    (_evt, req: UpdateSessionSkillsInput) => bridge.updateSessionSkills(req),
   );
   ipcMain.handle(IPC_INVOKE.workspaceListCommands, (_evt, sessionId: string) =>
     bridge.listCommands(sessionId),
@@ -81,6 +89,7 @@ export function registerWorkspaceIpc(manager: ConnectionManager): string[] {
     IPC_INVOKE.workspaceGetGitStatus,
     IPC_INVOKE.workspaceListWorktrees,
     IPC_INVOKE.workspaceListSkills,
+    IPC_INVOKE.workspaceUpdateSessionSkills,
     IPC_INVOKE.workspaceListCommands,
     IPC_INVOKE.workspaceCreateWorktree,
     IPC_INVOKE.workspaceRemoveWorktree,
