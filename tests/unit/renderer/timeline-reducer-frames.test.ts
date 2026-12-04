@@ -14,12 +14,14 @@ import {
   resetSessionBatcherForTests,
   useSessionStore,
 } from '@/stores/session.store';
+import { useUiStore } from '@/stores/ui.store';
 import { makeFrame, makeSessionSummary } from './helpers/timeline-fixtures';
 
 afterEach(() => {
   vi.useRealTimers();
   resetSessionBatcherForTests();
   useSessionStore.getState().reset();
+  useUiStore.setState({ toasts: [] });
 });
 
 describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
@@ -418,5 +420,130 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
       thoughtTokens: 820,
       costUsd: 0.012,
     });
+  });
+
+  it('never fabricates a running activeTurn or pollutes timeline on idle mode/permission systemNotice frames', () => {
+    let state: SessionViewState = {
+      ...createEmptySessionViewState(),
+      session: makeSessionSummary({
+        latestSeq: '144',
+        activeTurnId: '',
+        turnStatus: 'TURN_STATUS_COMPLETED',
+      }),
+      latestSeq: '144',
+      activeTurnId: '',
+      turnStatus: 'TURN_STATUS_COMPLETED',
+    };
+
+    state = applySessionFrame(
+      state,
+      makeFrame({
+        seq: '145',
+        turnId: '',
+        event: 'systemNotice',
+        systemNotice: {
+          level: 'info',
+          code: 'mode_changed',
+          message: 'mode switched to accept-edits',
+        },
+      }),
+    );
+    expect(state.latestSeq).toBe('145');
+    expect(state.activeTurn).toBeNull();
+    expect(state.activeTurnId).toBe('');
+    expect(state.turnStatus).toBe('TURN_STATUS_COMPLETED');
+    expect(state.items).toHaveLength(0);
+
+    state = applySessionFrame(
+      state,
+      makeFrame({
+        seq: '146',
+        turnId: '',
+        event: 'systemNotice',
+        systemNotice: {
+          level: 'info',
+          code: 'permission_mode_switched',
+          message: '已切换为全自动模式，后续常规工具调用将自动放行',
+        },
+      }),
+    );
+    expect(state.latestSeq).toBe('146');
+    expect(state.activeTurn).toBeNull();
+    expect(state.committedTurns).toHaveLength(0);
+    expect(state.items).toHaveLength(0);
+
+    // 其他非配置类空闲 systemNotice 必须直接落为已结算条目，绝不能构造 status: 'running' 幽灵轮次
+    state = applySessionFrame(
+      state,
+      makeFrame({
+        seq: '147',
+        turnId: '',
+        event: 'systemNotice',
+        systemNotice: {
+          level: 'info',
+          code: 'subsession_completed',
+          message: '派生任务已完成',
+        },
+      }),
+    );
+    expect(state.latestSeq).toBe('147');
+    expect(state.activeTurn).toBeNull();
+    expect(state.turnStatus).toBe('TURN_STATUS_COMPLETED');
+    expect(state.committedTurns).toHaveLength(1);
+    expect(state.committedTurns[0]?.status).toBe('completed');
+    expect(state.items).toHaveLength(1);
+    expect(state.items[0]).toMatchObject({
+      kind: 'system',
+      text: '[info] 派生任务已完成',
+    });
+  });
+
+  it('routes permission mode notices to lightweight Toast via session store without polluting timeline', () => {
+    const baseState: SessionViewState = {
+      ...createEmptySessionViewState(),
+      session: makeSessionSummary({
+        sessionId: 'sess-1',
+        latestSeq: '10',
+        activeTurnId: 'turn-1',
+        turnStatus: 'TURN_STATUS_RUNNING',
+      }),
+      latestSeq: '10',
+      activeTurnId: 'turn-1',
+      turnStatus: 'TURN_STATUS_RUNNING',
+      activeTurn: {
+        turnId: 'turn-1',
+        status: 'running',
+        items: [],
+        startedUnixMs: 1700000000000,
+      },
+    };
+    useSessionStore.setState({
+      activeSessionId: 'sess-1',
+      view: baseState,
+      committedTurns: baseState.committedTurns,
+      activeTurn: baseState.activeTurn,
+    });
+
+    useSessionStore.getState().applyBatchedFrames([
+      makeFrame({
+        sessionId: 'sess-1',
+        seq: '11',
+        turnId: 'turn-1',
+        event: 'systemNotice',
+        systemNotice: {
+          level: 'info',
+          code: 'permission_mode_pending',
+          message: '已预约切换为全自动模式，将在当前工具执行完成后重启会话并自动继续',
+        },
+      }),
+    ]);
+
+    const nextView = useSessionStore.getState().view;
+    expect(nextView.latestSeq).toBe('11');
+    expect(nextView.items).toHaveLength(0);
+    const toasts = useUiStore.getState().toasts;
+    expect(toasts).toHaveLength(1);
+    expect(toasts[0]?.message).toContain('已预约切换为全自动模式');
+    expect(toasts[0]?.level).toBe('info');
   });
 });

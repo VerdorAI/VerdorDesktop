@@ -17,6 +17,7 @@ import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/ui.store';
 import type { PluginMentionItem, RunningSubmitMode } from './composerTriggers';
 import { ModelConfigPopover } from './ModelConfigPopover';
+import { PermissionModePopover } from './PermissionModePopover';
 import type {
   NamedProviderEntry,
   PartialSessionConfigPatch,
@@ -104,10 +105,10 @@ type PlusMenuView = 'root' | 'mention' | 'hash' | 'slash';
  * `[Renderer]` 独立浮起输入卡片底部的极简操作行（严格零 `hr` / 零 `border-t` 分割线）。
  *
  * @remarks
- * - **左侧**：单一 **`+`** `@base-ui/react/popover` 聚合按钮，汇聚外部附件、`@` Daemon 引用、
- *   `#` 插件实体与 `/` 指令 & Skill 兼容层；
+ * - **左侧**：**`+`** `@base-ui/react/popover` 聚合按钮（外部附件、`@` Daemon 引用、`#` 插件实体与 `/` 指令/技能）
+ *   紧邻独立的 {@link PermissionModePopover} 执行权限切换胶囊；
  * - **右侧**：严格遵循 `design/0019` 认知顺序排布：
- *   **`ProviderSelectorPopover` 在前 → `ModelConfigPopover` 在后 → 运行态队列指示 → 单槽位主动作按钮（空闲/可排队发送时为发送按钮，运行且无待发内容时原地切换为中断按钮）**。
+ *   **`ModelConfigPopover`（智能体与模型/思考/速度合一胶囊）→ 运行态队列指示 → 单槽位主动作按钮（空闲/可排队发送时为发送按钮，运行且无待发内容时原地切换为中断按钮）**。
  */
 export function ComposerToolbar({
   mode,
@@ -181,8 +182,8 @@ export function ComposerToolbar({
       data-slot="composer-toolbar"
       className="flex flex-wrap items-center justify-between gap-2 px-3 pt-1 pb-3 sm:px-3.5"
     >
-      {/* 左侧：单一 + 聚合 @base-ui/react/popover 按钮 */}
-      <div className="flex items-center gap-1">
+      {/* 左侧：+ 聚合入口紧邻独立执行权限切换胶囊 */}
+      <div className="flex items-center gap-1.5">
         <Popover.Root open={plusOpen} onOpenChange={handlePlusOpenChange}>
           <Popover.Trigger
             type="button"
@@ -470,6 +471,15 @@ export function ComposerToolbar({
             </Popover.Positioner>
           </Popover.Portal>
         </Popover.Root>
+
+        <PermissionModePopover
+          mode={mode}
+          sessionId={sessionId}
+          providerId={activeProvider.providerId}
+          configOptions={configOptions}
+          onChangeOption={onChangeConfigOption}
+          disabled={isDisconnected}
+        />
       </div>
 
       {/* 右侧严格按认知顺序：Provider 与模型/Effort/速度合一选项框 → 运行态队列/中断 → 发送 */}

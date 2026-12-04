@@ -784,18 +784,14 @@ export function formatModelTriggerSummary(
   const modelOpt = options.find((o) => o.category === 'model');
   const effortOpt = options.find((o) => o.category === 'thought_level');
   const speedOpt = options.find((o) => o.category === 'speed');
-  const modeOpt = options.find((o) => o.category === 'mode');
 
   const modelChoice = modelOpt?.choices?.find((c) => c.value === modelOpt.currentValue);
   const effortChoice = effortOpt?.choices?.find((c) => c.value === effortOpt.currentValue);
-  const modeChoice = modeOpt?.choices?.find((c) => c.value === modeOpt.currentValue);
 
   const model =
     modelChoice?.label || fallbackModelLabel?.trim() || modelOpt?.currentValue || '默认模型';
   const meta =
-    (effortChoice && effortChoice.value !== 'off' ? effortChoice.label : '') ||
-    modeChoice?.label ||
-    '';
+    effortChoice && effortChoice.value !== 'off' ? effortChoice.label : '';
   const fast = speedOpt?.currentValue === 'fast';
 
   return {
@@ -803,6 +799,99 @@ export function formatModelTriggerSummary(
     meta,
     fast,
     hydrated: true,
+  };
+}
+
+/**
+ * 权限模式视觉色调分类。
+ */
+export type PermissionModeTone = 'yolo' | 'auto' | 'plan' | 'default';
+
+/**
+ * 根据权限模式值或名称归纳视觉语义色调。
+ */
+export function classifyPermissionTone(value?: string, label?: string): PermissionModeTone {
+  const key = `${value ?? ''} ${label ?? ''}`.toLowerCase();
+  if (
+    key.includes('yolo') ||
+    key.includes('full') ||
+    key.includes('bypass') ||
+    key.includes('dangerously') ||
+    key.includes('托管') ||
+    key.includes('完全') ||
+    key.includes('全自动')
+  ) {
+    return 'yolo';
+  }
+  if (key.includes('accept') || key.includes('edit') || key.includes('auto') || key.includes('自动')) {
+    return 'auto';
+  }
+  if (key.includes('plan') || key.includes('只读') || key.includes('规划')) {
+    return 'plan';
+  }
+  return 'default';
+}
+
+/**
+ * 返回权限模式的面向用户简体中文提示语。
+ */
+export function describePermissionMode(value?: string, label?: string): string | null {
+  const key = `${value ?? ''} ${label ?? ''}`.trim();
+  if (!key) return null;
+  switch (classifyPermissionTone(value, label)) {
+    case 'yolo':
+      return '全程自动执行编辑与命令，适合受信任的工作区；对话途中切换会在当前工具完成后自动续跑';
+    case 'auto':
+      return '常规文件编辑自动生效，涉及高风险命令时再征求确认';
+    case 'plan':
+      return '仅分析与制定方案，不直接改动本地文件';
+    default:
+      return '修改文件与执行命令前，均先征求你的确认';
+  }
+}
+
+/**
+ * 从当前配置项中提取执行权限选项，始终确保包含「全自动 (YOLO)」可选项；
+ * 当底层尚未下发 `mode` 项时提供标准默认二元切换项。
+ */
+export function resolvePermissionModeOption(
+  configOptions: readonly SessionConfigOption[],
+): SessionConfigOption {
+  const existing =
+    configOptions.find(
+      (o) => o.category === 'mode' || o.id === 'mode' || o.id === 'permission_mode',
+    ) ?? null;
+  if (existing) {
+    const choices = existing.choices ?? [];
+    const hasYoloChoice = choices.some((c) => {
+      const v = c.value.trim().toLowerCase();
+      return (
+        v === 'yolo' ||
+        v === 'bypass' ||
+        v === 'bypasspermissions' ||
+        v === 'dangerously-skip-permissions' ||
+        v === 'full'
+      );
+    });
+    if (hasYoloChoice) return existing;
+    return {
+      ...existing,
+      choices: [
+        ...choices,
+        { value: 'yolo', label: '全自动 (YOLO)', meta: '跳过常规工具确认' },
+      ],
+    };
+  }
+  return {
+    id: 'mode',
+    name: '执行权限',
+    category: 'mode',
+    kind: 'select',
+    currentValue: 'default',
+    choices: [
+      { value: 'default', label: '按需确认' },
+      { value: 'yolo', label: '全自动 (YOLO)', meta: '跳过常规工具确认' },
+    ],
   };
 }
 

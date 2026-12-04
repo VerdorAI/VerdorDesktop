@@ -30,6 +30,8 @@ import { WelcomeStage } from '@/app/layout/WelcomeStage';
 import { evaluateHarnessCapabilities } from '@/entities/harness/capabilities';
 import {
   ComposerBar,
+  ModelConfigPopover,
+  PermissionModePopover,
   SessionContextStrip,
   applyPartialConfigOptionChange,
   bindSessionModelToConfigOptions,
@@ -54,10 +56,12 @@ import {
   registerPluginMentionProvider,
   renderMarkupIntoEditor,
   resolveInlineChipPresentation,
+  resolvePermissionModeOption,
   serializeEditorToMarkup,
   toHarnessIconKind,
   useComposerSubmit,
   type ComposerSubmitOutcome,
+  type NamedProviderEntry,
   type SessionConfigOption,
   type UseComposerSubmitOptions,
   type UseComposerSubmitResult,
@@ -652,6 +656,10 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
       expect(welcomeHtml).toContain('data-slot="composer-floating-card"');
       expect(welcomeHtml).not.toContain('<hr');
       expect(welcomeHtml).toContain('data-slot="composer-plus-trigger"');
+      expect(welcomeHtml).toContain('data-slot="composer-permission-trigger"');
+      const plusPos = welcomeHtml.indexOf('data-slot="composer-plus-trigger"');
+      const permPos = welcomeHtml.indexOf('data-slot="composer-permission-trigger"');
+      expect(permPos).toBeGreaterThan(plusPos);
       expect(welcomeHtml).toContain('data-slot="session-context-strip"');
       expect(welcomeHtml).toContain('MacBook Pro (M3 Pro)');
       expect(welcomeHtml).toContain('data-slot="context-project-trigger"');
@@ -661,7 +669,7 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
       expect(welcomeHtml).not.toContain('data-slot="provider-selector-trigger"');
       const modelPos = welcomeHtml.indexOf('data-slot="model-config-trigger"');
       const sendPos = welcomeHtml.indexOf('data-slot="composer-send-btn"');
-      expect(modelPos).toBeGreaterThan(-1);
+      expect(modelPos).toBeGreaterThan(permPos);
       expect(welcomeHtml).toContain('data-provider-id="bamboo"');
       expect(welcomeHtml).toContain('Bamboo');
       expect(sendPos).toBeGreaterThan(modelPos);
@@ -1248,6 +1256,80 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
       );
       expect(welcomeStageHtml).toContain('data-slot="welcome-stage"');
       expect(welcomeStageHtml).toContain('data-slot="composer-floating-card"');
+    });
+
+    it('BUG 0009：执行权限入口已拆出至 + 按钮旁，且 ModelConfigPopover 不再承载执行权限区块', () => {
+      const resolvedDefault = resolvePermissionModeOption([]);
+      expect(resolvedDefault.id).toBe('mode');
+      expect(resolvedDefault.choices?.map((c) => c.value)).toEqual(['default', 'yolo']);
+
+      const yoloActive = resolvePermissionModeOption([
+        {
+          id: 'mode',
+          name: '执行权限',
+          category: 'mode',
+          kind: 'select',
+          currentValue: 'yolo',
+          choices: [
+            { value: 'default', label: '按需确认' },
+            { value: 'accept-edits', label: '自动编辑' },
+          ],
+        },
+      ]);
+      expect(yoloActive.choices?.some((c) => c.value === 'yolo')).toBe(true);
+
+      const permTriggerHtml = renderToStaticMarkup(
+        React.createElement(PermissionModePopover, {
+          mode: 'chat',
+          sessionId: 'sess-perm-1',
+          providerId: 'claude-code',
+          configOptions: [yoloActive],
+        }),
+      );
+      expect(permTriggerHtml).toContain('data-slot="composer-permission-trigger"');
+      expect(permTriggerHtml).toContain('data-permission-mode="yolo"');
+      expect(permTriggerHtml).toContain('data-permission-tone="yolo"');
+      expect(permTriggerHtml).toContain('全自动 (YOLO)');
+
+      const providerEntry: NamedProviderEntry = {
+        providerId: 'claude-code',
+        displayName: 'Claude Code',
+        transportLabel: 'stream-json',
+        harnessKind: 'HARNESS_KIND_CLAUDE_CODE',
+        available: true,
+        authStatus: 'ready',
+        usesCoreModelCatalog: false,
+        summary: 'Claude Code',
+        capabilities: {
+          supportsDynamicConfig: true,
+          supportsPlan: true,
+          supportsElicitation: false,
+          supportsMultimodalImage: true,
+          supportsSlashCommands: true,
+          supportsSteer: false,
+          supportsFollowUp: false,
+          supportsCheckpointUndo: false,
+          supportsSessionResume: true,
+          supportsStreaming: true,
+          supportsToolApproval: true,
+          supportsModelCatalog: false,
+          supportsSkillIsolation: false,
+          supportsMcpOverride: false,
+        },
+        configOptions: [yoloActive],
+      };
+
+      const modelPopoverHtml = renderToStaticMarkup(
+        React.createElement(ModelConfigPopover, {
+          mode: 'chat',
+          sessionId: 'sess-perm-1',
+          provider: providerEntry,
+          configOptions: [yoloActive],
+          defaultOpen: true,
+        }),
+      );
+      expect(modelPopoverHtml).not.toContain('data-slot="model-config-section-permissions"');
+      expect(modelPopoverHtml).not.toContain('data-slot="permission-mode-btn"');
     });
   });
 });

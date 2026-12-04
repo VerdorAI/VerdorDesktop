@@ -19,12 +19,14 @@ import {
 } from '@shared/types/index';
 import {
   applySessionFrames,
+  compareSeq,
   createEmptySessionViewState,
   hydrateSessionSnapshot,
   mergePendingApprovals,
   type SessionViewState,
 } from '@/entities/timeline/index';
 import { getVerdorClient } from '@/platform/runtime';
+import { useUiStore } from './ui.store';
 import {
   flushSessionBatcher,
   getOrCreateSessionBatcher,
@@ -775,6 +777,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
 
   applyBatchedFrames: (frames) => {
     if (frames.length === 0) return;
+    const pendingToasts: Array<{ message: string; level: 'info' | 'warning' | 'error' }> = [];
     set((prev) => {
       const activeId = prev.activeSessionId;
       if (!activeId) return prev;
@@ -782,6 +785,32 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         (frame) => !frame.sessionId || frame.sessionId === activeId,
       );
       if (relevant.length === 0) return prev;
+
+      const prevLatestSeq = prev.view.latestSeq || '0';
+      for (const frame of relevant) {
+        if (frame.event !== 'systemNotice' || !frame.systemNotice) continue;
+        const seq = String(frame.seq ?? '0');
+        if (seq !== '0' && compareSeq(seq, prevLatestSeq) <= 0) continue;
+        const code = (frame.systemNotice.code || '').trim();
+        if (
+          code === 'permission_mode_switched' ||
+          code === 'permission_mode_pending' ||
+          code === 'permission_mode_resuming' ||
+          code === 'permission_mode_switch_failed' ||
+          code === 'permission_mode_resume_failed'
+        ) {
+          const message = frame.systemNotice.message?.trim();
+          if (message) {
+            const level =
+              frame.systemNotice.level === 'error'
+                ? 'error'
+                : frame.systemNotice.level === 'warn' || frame.systemNotice.level === 'warning'
+                  ? 'warning'
+                  : 'info';
+            pendingToasts.push({ message, level });
+          }
+        }
+      }
 
       const nextView = applySessionFrames(prev.view, relevant);
       if (nextView === prev.view) return prev;
@@ -803,6 +832,12 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         pendingApprovalBySession: nextPendingMap,
       };
     });
+    if (pendingToasts.length > 0) {
+      const ui = useUiStore.getState();
+      for (const item of pendingToasts) {
+        ui.pushToast(item.message, item.level);
+      }
+    }
   },
 
   flushPendingFrames: () => {

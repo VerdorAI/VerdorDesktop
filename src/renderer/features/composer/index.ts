@@ -64,6 +64,11 @@ export {
 } from './ModelConfigPopover';
 
 export {
+  PermissionModePopover,
+  type PermissionModePopoverProps,
+} from './PermissionModePopover';
+
+export {
   SessionContextStrip,
   formatCompactTokenCount,
   type ContextWindowUsageInfo,
@@ -96,6 +101,8 @@ export {
   bindSessionModelToConfigOptions,
   buildBambooConfigOptionsFromSummary,
   buildProviderCatalog,
+  classifyPermissionTone,
+  describePermissionMode,
   extractDraftCreateOptions,
   filterVisibleProviders,
   formatModelTriggerSummary,
@@ -103,12 +110,14 @@ export {
   loadCachedProviderConfigOptions,
   partitionProvidersByReadiness,
   protoConfigOptionsToSessionConfigOptions,
+  resolvePermissionModeOption,
   saveCachedProviderConfigOptions,
   splitCompositeModelValue,
   type ModelTriggerSummary,
   type NamedProviderEntry,
   type PartialSessionConfigPatch,
   type PartitionedProviders,
+  type PermissionModeTone,
   type SessionConfigCategory,
   type SessionConfigChoice,
   type SessionConfigOption,

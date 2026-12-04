@@ -65,7 +65,7 @@ export interface ModelConfigPopoverProps {
 }
 
 // ==============================
-// 私有能力徽标与权限说明映射
+// 私有能力徽标映射
 // ==============================
 
 const CAPABILITY_BADGES: ReadonlyArray<{
@@ -80,31 +80,6 @@ const CAPABILITY_BADGES: ReadonlyArray<{
   { key: 'supportsCheckpointUndo', label: '检查点回退' },
 ];
 
-function describePermissionMode(value?: string, label?: string): string | null {
-  const key = `${value ?? ''} ${label ?? ''}`.toLowerCase();
-  if (!key.trim()) return null;
-  if (
-    key.includes('yolo') ||
-    key.includes('full') ||
-    key.includes('bypass') ||
-    key.includes('托管') ||
-    key.includes('完全') ||
-    key.includes('全自动')
-  ) {
-    return '全程自动执行编辑与命令，适合受信任的工作区；对话途中切换会在当前工具完成后自动重启并继续';
-  }
-  if (key.includes('accept') || key.includes('edit') || key.includes('auto') || key.includes('自动')) {
-    return '常规文件编辑自动生效，涉及高风险命令时再征求确认';
-  }
-  if (key.includes('plan') || key.includes('只读') || key.includes('规划')) {
-    return '仅分析与制定方案，不直接改动本地文件';
-  }
-  if (key.includes('ask') || key.includes('default') || key.includes('confirm') || key.includes('确认')) {
-    return '修改文件与执行命令前，均先征求你的确认';
-  }
-  return null;
-}
-
 // ==============================
 // 导出 Master-Detail 双栏模型配置面板组件
 // ==============================
@@ -117,7 +92,7 @@ function describePermissionMode(value?: string, label?: string): string | null {
  * - **左右 Master-Detail 骨架（宽屏 `524px`，窄屏平滑退化为上下双区）**：
  *   - 左栏（`174px` 微深侧轨）：纵向罗列智能体列表（支持 `↑↓` 切换与 `Tab` 切栏），区分已就绪与需登录态；
  *   - 右栏（主详情区）：顶栏展示选中智能体摘要与状态胶囊，中段呈现高可读模型列表或饱满就绪/待登录引导，
- *     底栏以微浅底双行紧凑呈现「思考深度 / 响应速度 / 执行权限 / 布尔开关」；
+ *     底栏以微浅底紧凑呈现「思考深度 / 响应速度 / 布尔开关」（执行权限已独立置于输入栏左下角 `+` 号旁）；
  * - **严守 `incidents/0004` 与 `incidents/0008`**：所有 Hook 置于顶层；每次仅提交单项局部 Patch，
  *   并通过 `(activeSessionKeyRef, requestGenRef)` 双向守卫防止快速切会话串台。
  */
@@ -217,35 +192,6 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
     () => configOptions.find((o) => o.category === 'speed') ?? null,
     [configOptions],
   );
-  const modeOpt = React.useMemo<SessionConfigOption | null>(() => {
-    const existing = configOptions.find((o) => o.category === 'mode') ?? null;
-    if (existing) {
-      const choices = existing.choices ?? [];
-      const hasYoloChoice = choices.some((c) => {
-        const v = c.value.trim().toLowerCase();
-        return v === 'yolo' || v === 'bypass' || v === 'bypasspermissions' || v === 'dangerously-skip-permissions' || v === 'full';
-      });
-      if (hasYoloChoice) return existing;
-      return {
-        ...existing,
-        choices: [
-          ...choices,
-          { value: 'yolo', label: '全自动 (YOLO)', meta: '跳过常规工具确认' },
-        ],
-      };
-    }
-    return {
-      id: 'mode',
-      name: '执行权限',
-      category: 'mode',
-      kind: 'select',
-      currentValue: 'default',
-      choices: [
-        { value: 'default', label: '按需确认' },
-        { value: 'yolo', label: '全自动 (YOLO)', meta: '跳过常规工具确认' },
-      ],
-    };
-  }, [configOptions]);
   const boolOpts = React.useMemo(
     () => configOptions.filter((o) => o.kind === 'boolean'),
     [configOptions],
@@ -367,17 +313,9 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
   );
 
   const popSide = mode === 'welcome' ? 'bottom' : 'top';
-  const activeModeChoice = modeOpt?.choices?.find((c) => c.value === modeOpt.currentValue);
-  const permissionHint = describePermissionMode(
-    activeModeChoice?.value ?? modeOpt?.currentValue,
-    activeModeChoice?.label,
-  );
   const hasBottomControls = Boolean(
     !isPreviewingOtherInChat &&
-      (effortOpt?.choices?.length ||
-        speedOpt?.choices?.length ||
-        modeOpt?.choices?.length ||
-        boolOpts.length > 0),
+      (effortOpt?.choices?.length || speedOpt?.choices?.length || boolOpts.length > 0),
   );
 
   return (
@@ -953,55 +891,12 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                       </div>
                     ) : null}
 
-                    {/* 第二行：执行权限 + 布尔开关 */}
-                    {modeOpt?.choices?.length || boolOpts.length > 0 ? (
+                    {/* 第二行：布尔开关 */}
+                    {boolOpts.length > 0 ? (
                       <div
-                        data-slot="model-config-section-permissions"
+                        data-slot="model-config-section-booleans"
                         className="space-y-1.5"
                       >
-                        {modeOpt && modeOpt.choices && modeOpt.choices.length > 0 ? (
-                          <div className="space-y-1">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="shrink-0 text-[11px] font-medium text-muted-foreground">
-                                执行权限
-                              </span>
-                              <div
-                                role="radiogroup"
-                                aria-label="执行权限模式"
-                                className="inline-flex items-center gap-0.5 rounded-lg border border-[var(--popover-hairline)] bg-background/70 p-0.5"
-                              >
-                                {modeOpt.choices.map((choice) => {
-                                  const selected = modeOpt.currentValue === choice.value;
-                                  return (
-                                    <button
-                                      key={choice.value}
-                                      type="button"
-                                      role="radio"
-                                      aria-checked={selected}
-                                      disabled={busyOptionId === modeOpt.id}
-                                      data-slot="permission-mode-btn"
-                                      onClick={() => void commitPartialPatch(modeOpt, choice.value)}
-                                      className={cn(
-                                        'truncate rounded-md px-2 py-0.5 text-center text-[11px] tx-fast cursor-pointer',
-                                        selected
-                                          ? 'bg-card font-semibold text-foreground shadow-xs ring-1 ring-border/60'
-                                          : 'text-muted-foreground hover:text-foreground',
-                                      )}
-                                    >
-                                      {choice.label}
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            </div>
-                            {permissionHint ? (
-                              <div className="text-[10.5px] leading-snug text-muted-foreground/85">
-                                {permissionHint}
-                              </div>
-                            ) : null}
-                          </div>
-                        ) : null}
-
                         {boolOpts.map((opt) => {
                           const checked = Boolean(opt.currentBool);
                           return (

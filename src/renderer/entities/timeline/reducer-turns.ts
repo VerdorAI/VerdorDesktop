@@ -26,6 +26,7 @@ import {
 } from './reducer-tools';
 import type {
   ApprovalResolvedBannerItem,
+  MessageTimelineItem,
   SessionViewState,
   TimelineItem,
   TimelineTurn,
@@ -34,6 +35,21 @@ import type {
 // ==============================
 // 内部帧事件分支分派入口（@internal）
 // ==============================
+
+/**
+ * 配置同步、权限切换过渡态与底层引擎调试日志类 `systemNotice` code 集合。
+ * 该类事件仅用于后端状态同步或前端轻提示（Toast），绝不写入聊天时间线。
+ */
+const SUPPRESSED_TIMELINE_NOTICE_CODES = new Set<string>([
+  'mode_changed',
+  'permission_mode_switched',
+  'permission_mode_pending',
+  'permission_mode_resuming',
+  'acp_set_mode_skipped',
+  'acp_set_model_skipped',
+  'acp_set_effort_skipped',
+  'stream_json_init',
+]);
 
 /**
  * 依据 `frame.event` 类型将单条通过序号校验的 {@link SessionServerFrame__Output} 归并到状态中。
@@ -326,14 +342,53 @@ export function dispatchSessionFrameEvent(
     case 'systemNotice': {
       const ev = frame.systemNotice;
       if (!ev) return prev;
-      return appendActiveTurnItem(prev, turnId, ts, nextLatestSeq, (resolvedTurnId) => ({
+      const code = (ev.code || '').trim();
+      if (SUPPRESSED_TIMELINE_NOTICE_CODES.has(code)) {
+        return { ...prev, latestSeq: nextLatestSeq };
+      }
+
+      const noticeItem: MessageTimelineItem = {
         id: `notice-${seq}`,
         kind: 'system',
-        turnId: resolvedTurnId,
+        turnId: turnId || prev.activeTurn?.turnId || `notice-turn-${seq}`,
         text: `[${ev.level || 'info'}] ${ev.message}`,
         isError: ev.level === 'error',
         timestampUnixMs: ts,
-      }));
+      };
+
+      // 正在进行中的活跃轮次：直接挂载到当前 activeTurn，不改变轮次状态。
+      if (prev.activeTurn && (!turnId || prev.activeTurn.turnId === turnId)) {
+        return withUpdatedActiveTurn(
+          prev,
+          prev.committedTurns,
+          { ...prev.activeTurn, items: [...prev.activeTurn.items, noticeItem] },
+          { latestSeq: nextLatestSeq },
+        );
+      }
+
+      // 空闲态（prev.activeTurn === null 且 turnId 为空）：严禁调用 ensureActiveTurn 伪造 status: 'running' 幽灵轮次。
+      if (!turnId && !prev.activeTurn) {
+        const settledNoticeTurn: TimelineTurn = {
+          turnId: noticeItem.turnId,
+          status: 'completed',
+          items: [noticeItem],
+          startedUnixMs: ts,
+          settledUnixMs: ts,
+        };
+        return withUpdatedActiveTurn(prev, [...prev.committedTurns, settledNoticeTurn], null, {
+          latestSeq: nextLatestSeq,
+        });
+      }
+
+      // 已结算的历史回合补录通知：直接归入对应历史回合，绝不重新拉起运行态。
+      if (turnId && !prev.activeTurn && prev.committedTurns.some((t) => t.turnId === turnId)) {
+        const nextCommitted = prev.committedTurns.map((t) =>
+          t.turnId === turnId ? { ...t, items: [...t.items, noticeItem] } : t,
+        );
+        return withUpdatedActiveTurn(prev, nextCommitted, null, { latestSeq: nextLatestSeq });
+      }
+
+      return appendActiveTurnItem(prev, turnId, ts, nextLatestSeq, () => noticeItem);
     }
 
     case 'configOptionsUpdated': {
