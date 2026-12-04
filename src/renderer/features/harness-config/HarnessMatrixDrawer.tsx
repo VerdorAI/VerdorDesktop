@@ -103,7 +103,13 @@ export const HarnessMatrixView: React.FC<HarnessMatrixViewProps> = ({
                   {matrix.harnesses.map((h) => (
                     <th key={h.id} className="min-w-[120px] px-3 py-2.5 font-medium text-foreground">
                       <div className="flex items-center gap-2">
-                        <HarnessBrandIcon kind={String(h.kind)} size={18} className="shrink-0" />
+                        <HarnessBrandIcon
+                          kind={String(h.kind)}
+                          providerId={h.id}
+                          size={18}
+                          framed
+                          className="shrink-0"
+                        />
                         <div className="min-w-0">
                           <div className="truncate text-[12.5px] font-medium leading-tight">
                             {h.displayName}
@@ -162,7 +168,13 @@ export const HarnessMatrixView: React.FC<HarnessMatrixViewProps> = ({
               <div className="space-y-1.5 text-[12px] leading-relaxed text-muted-foreground">
                 {degradationSummary.map((item) => (
                   <div key={item.harnessId} className="flex items-start gap-2">
-                    <HarnessBrandIcon kind={String(item.harnessKind)} size={15} className="mt-0.5 shrink-0" />
+                    <HarnessBrandIcon
+                      kind={String(item.harnessKind)}
+                      providerId={item.harnessId}
+                      size={15}
+                      framed
+                      className="mt-0.5 shrink-0"
+                    />
                     <div className="min-w-0">
                       <span className="font-medium text-foreground">{item.displayName}：</span>
                       {!item.available

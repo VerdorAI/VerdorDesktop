@@ -42,3 +42,6 @@ export * from './VerdorBrandIcon';
 export * from './FileTypeColorIcons';
 export * from './HarnessBrandIcons';
 export * from './PetMoodIcons';
+export * from './aiBrandRegistry';
+export * from './aiBrandResolver';
+export * from './AiBrandIcon';

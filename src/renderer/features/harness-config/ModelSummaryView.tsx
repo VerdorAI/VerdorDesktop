@@ -2,6 +2,7 @@ import * as React from 'react';
 import { RefreshCw, ShieldCheck } from 'lucide-react';
 import type { GetConfigSummaryResponse__Output } from '@shared/types/index';
 import { AsyncActionButton, EmptyState, KeyValueTable, type KeyValueRow } from '@/components/common';
+import { AiBrandIcon } from '@/components/icons';
 import { cn } from '@/lib/utils';
 import { getVerdorClient } from '@/platform/runtime';
 
@@ -193,8 +194,13 @@ export const ModelSummaryView: React.FC<ModelSummaryViewProps> = ({ className })
 
                   return (
                     <div key={provider.providerId} className="space-y-1.5">
-                      <div className="px-1 font-mono text-[12.5px] font-medium text-foreground">
-                        {provider.providerId}
+                      <div className="flex items-center gap-2 px-1 font-mono text-[12.5px] font-medium text-foreground">
+                        <AiBrandIcon
+                          providerId={provider.providerId}
+                          fallbackName={provider.providerId}
+                          size={16}
+                        />
+                        <span className="truncate">{provider.providerId}</span>
                       </div>
                       <KeyValueTable dense items={providerRows} />
                     </div>

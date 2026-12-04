@@ -667,3 +667,11 @@ html[data-motion="off"] .settings-row-focus-pulse {
     box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 18%, transparent);
   }
 }
+
+/* AI 品牌单色 mask-image 图标在系统强制高对比度模式下的前景兜底（design/0026） */
+@media (forced-colors: active) {
+  [data-slot="ai-brand-icon"][data-render-mode="mask"] {
+    background-color: CanvasText !important;
+    forced-color-adjust: none;
+  }
+}

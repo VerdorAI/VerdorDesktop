@@ -10,6 +10,7 @@ import {
   Sparkles,
   Zap,
 } from 'lucide-react';
+import { ModelBrandIcon } from '@/components/icons/index';
 import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/ui.store';
 import { ProviderBrandBadge } from './ProviderSelectorPopover';
@@ -818,6 +819,11 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                                 >
                                   <span className="min-w-0 flex-1">
                                     <span className="flex items-center gap-1.5">
+                                      <ModelBrandIcon
+                                        modelId={choice.value}
+                                        modelProvider={choice.providerId}
+                                        size={14}
+                                      />
                                       <span
                                         className={cn(
                                           'truncate text-[12.5px] leading-snug',

@@ -72,7 +72,12 @@ export const StatusBar: React.FC<StatusBarProps> = ({ showPet = true, className 
       <div className="flex shrink-0 items-center gap-2.5">
         {session?.harnessKind ? (
           <span className="inline-flex items-center gap-1.5 text-[11.5px] text-muted-foreground">
-            <HarnessBrandIcon kind={session.harnessKind} size={14} />
+            <HarnessBrandIcon
+              kind={session.harnessKind}
+              providerId={activeHarness?.id}
+              size={14}
+              variant="mono"
+            />
             <span className="hidden sm:inline">
               {activeHarness?.displayName || session.harnessKind.replace('HARNESS_KIND_', '')}
             </span>

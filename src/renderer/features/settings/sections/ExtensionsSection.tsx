@@ -19,7 +19,6 @@ import {
   ExternalLink,
   FileText,
   Loader2,
-  Plug,
   Puzzle,
   RefreshCw,
   ShieldAlert,
@@ -32,6 +31,7 @@ import {
   type SkillInfo__Output,
 } from '@shared/types/index';
 import { AsyncActionButton, EmptyState, StatusIndicator } from '@/components/common';
+import { AiBrandIcon } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { PluginTrustCard } from '@/features/plugins';
 import { cn } from '@/lib/utils';
@@ -640,7 +640,7 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
         dataSlot="settings-extensions-mcp-card"
         title={
           <span className="inline-flex items-center gap-2">
-            <Plug className="size-4 text-primary" strokeWidth={1.75} />
+            <AiBrandIcon brand="mcp" variant="mono" size={16} className="text-primary" />
             <span>MCP 服务</span>
           </span>
         }

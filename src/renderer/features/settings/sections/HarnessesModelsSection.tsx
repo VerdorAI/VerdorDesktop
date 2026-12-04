@@ -16,6 +16,7 @@ import * as React from 'react';
 import { AlertTriangle, CheckCircle2, PlugZap, RefreshCw } from 'lucide-react';
 import type { GetConfigSummaryResponse__Output } from '@shared/types/index';
 import { AsyncActionButton } from '@/components/common';
+import { AiBrandIcon } from '@/components/icons';
 import {
   HarnessIsolationPanel,
   HarnessMatrixView,
@@ -265,12 +266,19 @@ export const HarnessesModelsSection: React.FC<HarnessesModelsSectionProps> = ({ 
                         className="space-y-1.5 px-3 py-2.5"
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="min-w-0 flex-1">
-                            <div className="truncate font-mono text-[12.5px] font-medium text-foreground">
-                              {provider.providerId}
-                            </div>
-                            <div className="truncate text-[11.5px] text-muted-foreground">
-                              {provider.baseUrl || '默认官方端点'}
+                          <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                            <AiBrandIcon
+                              providerId={provider.providerId}
+                              fallbackName={provider.providerId}
+                              size={16}
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="truncate font-mono text-[12.5px] font-medium text-foreground">
+                                {provider.providerId}
+                              </div>
+                              <div className="truncate text-[11.5px] text-muted-foreground">
+                                {provider.baseUrl || '默认官方端点'}
+                              </div>
                             </div>
                           </div>
 

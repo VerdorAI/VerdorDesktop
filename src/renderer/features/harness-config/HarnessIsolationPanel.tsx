@@ -359,7 +359,13 @@ export const HarnessIsolationPanel: React.FC<HarnessIsolationPanelProps> = ({
                   {/* 左侧引擎信息与诚实能力标签 */}
                   <div className="min-w-0 flex-1 space-y-1.5">
                     <div className="flex flex-wrap items-center gap-2">
-                      <HarnessBrandIcon kind={kindKey} size={18} className="shrink-0" />
+                      <HarnessBrandIcon
+                        kind={kindKey}
+                        providerId={item.id}
+                        size={18}
+                        framed
+                        className="shrink-0"
+                      />
                       <span className="text-[13.5px] font-medium text-foreground">
                         {item.displayName}
                       </span>

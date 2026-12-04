@@ -23,6 +23,7 @@
     "@grpc/proto-loader": "^0.7.15",
     "@headless-tree/core": "^1.8.1",
     "@headless-tree/react": "^1.8.1",
+    "@lobehub/icons-static-svg": "^1.107.0",
     "@pierre/diffs": "^1.7.2",
     "@streamdown/cjk": "^1.0.5",
     "@streamdown/math": "^1.0.4",

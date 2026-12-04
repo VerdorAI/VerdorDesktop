@@ -2,10 +2,9 @@ import * as React from 'react';
 import { Popover } from '@base-ui/react/popover';
 import { Check, ChevronDown, Settings } from 'lucide-react';
 import type { HarnessKind } from '@shared/types/index';
-import { HarnessBrandIcon } from '@/components/icons/index';
+import { AiBrandIcon } from '@/components/icons/index';
 import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/ui.store';
-import { toHarnessIconKind } from './composerTriggers';
 import {
   filterVisibleProviders,
   partitionProvidersByReadiness,
@@ -67,7 +66,7 @@ export interface ProviderPickerContentProps {
 }
 
 /**
- * 面向具名 Provider 的多色品牌 SVG 徽标（复用已有 `HarnessBrandIcon`，并补齐 Antigravity / Gemini / 自定义首字母徽章）。
+ * 面向具名智能体 / Provider 的统一品牌图标徽标（委托 {@link AiBrandIcon}，覆盖全部预置智能体与兜底首字母徽章）。
  */
 export function ProviderBrandBadge({
   providerId,
@@ -82,88 +81,15 @@ export function ProviderBrandBadge({
   readonly size?: number;
   readonly className?: string;
 }) {
-  const idLower = providerId.toLowerCase();
-  const gradId = React.useId();
-
-  if (
-    idLower === 'bamboo' ||
-    idLower === 'claude-code' ||
-    idLower === 'claude_code' ||
-    idLower === 'codex' ||
-    idLower === 'pi'
-  ) {
-    return (
-      <HarnessBrandIcon
-        kind={harnessKind !== undefined ? toHarnessIconKind(harnessKind) : idLower}
-        size={size}
-        className={className}
-      />
-    );
-  }
-
-  if (idLower.includes('antigravity')) {
-    return (
-      <svg
-        width={size}
-        height={size}
-        viewBox="0 0 24 24"
-        fill="none"
-        aria-hidden="true"
-        className={cn('shrink-0', className)}
-      >
-        <defs>
-          <linearGradient id={gradId} x1="2" y1="2" x2="22" y2="22" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stopColor="var(--verdor-lapis)" />
-            <stop offset="100%" stopColor="var(--primary)" />
-          </linearGradient>
-        </defs>
-        <rect x="2" y="2" width="20" height="20" rx="6" fill={`url(#${gradId})`} />
-        <path
-          d="M12 6.5 17 17h-2.5l-1-2.3h-3L9.5 17H7l5-10.5Zm0 3.7-1.1 2.7h2.2L12 10.2Z"
-          fill="var(--verdor-lapis-foreground)"
-        />
-      </svg>
-    );
-  }
-
-  if (idLower.includes('gemini')) {
-    return (
-      <svg
-        width={size}
-        height={size}
-        viewBox="0 0 24 24"
-        fill="none"
-        aria-hidden="true"
-        className={cn('shrink-0', className)}
-      >
-        <defs>
-          <linearGradient id={gradId} x1="3" y1="3" x2="21" y2="21" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stopColor="var(--verdor-lapis)" />
-            <stop offset="100%" stopColor="var(--verdor-amber)" />
-          </linearGradient>
-        </defs>
-        <rect x="2" y="2" width="20" height="20" rx="6" fill={`url(#${gradId})`} />
-        <path
-          d="M12 5.8c.7 3.2 2.9 5.5 6.2 6.2-3.3.7-5.5 3-6.2 6.2-.7-3.2-2.9-5.5-6.2-6.2 3.3-.7 5.5-3 6.2-6.2Z"
-          fill="var(--verdor-lapis-foreground)"
-        />
-      </svg>
-    );
-  }
-
-  // 其余外部具名或自定义 Provider：生成沉静低饱和度的首字母圆角徽章
-  const initial = (displayName.trim()[0] || providerId[0] || 'P').toUpperCase();
   return (
-    <span
-      aria-hidden="true"
-      style={{ width: size, height: size, fontSize: Math.max(9, Math.round(size * 0.58)) }}
-      className={cn(
-        'inline-flex shrink-0 items-center justify-center rounded-[5px] border border-border/80 bg-muted font-mono font-semibold leading-none text-foreground/85',
-        className,
-      )}
-    >
-      {initial}
-    </span>
+    <AiBrandIcon
+      providerId={providerId}
+      harnessKind={harnessKind !== undefined ? String(harnessKind) : undefined}
+      fallbackName={displayName || providerId}
+      size={size}
+      framed
+      className={className}
+    />
   );
 }
 

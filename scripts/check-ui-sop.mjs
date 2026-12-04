@@ -34,8 +34,9 @@
  *   以及独立的 `ease-in`（放行 `ease-in-out`）。
  * - **规则 E（依赖原语防回退守护）**：
  *   扫描 `src/renderer/**\/*.{ts,tsx}` 的静态 `import` / `export ... from` / 动态 `import()` / `require()`，
- *   全仓零容忍拦截任何 `framer-motion` 与 `@radix-ui/*` 导入（已完成 `@base-ui/react` 与 `motion/react` 全量收敛；
- *   保留 `--strict-radix` 参数向后兼容，默认即等效严格模式）。
+ *   全仓零容忍拦截任何 `framer-motion`、`@radix-ui/*`、`@lobehub/icons`（主包）与 `@lobehub/ui` 导入，
+ *   以及 `src/renderer/components/icons/aiBrandRegistry.ts` 之外对 `@lobehub/icons-static-svg` 的越界直导
+ *   （保留 `--strict-radix` 参数向后兼容，默认即等效严格模式）。
  */
 
 import fs from 'node:fs';
@@ -979,6 +980,8 @@ function scanRuleD(allFiles) {
   return violations;
 }
 
+const AI_BRAND_REGISTRY_FILE = 'src/renderer/components/icons/aiBrandRegistry.ts';
+
 function scanRuleE(allSrcTsFiles) {
   const violations = [];
   const importPatterns = [
@@ -1004,8 +1007,23 @@ function scanRuleE(allSrcTsFiles) {
         const isFramerMotion =
           specifier === 'framer-motion' || specifier.startsWith('framer-motion/');
         const isRadix = specifier.startsWith('@radix-ui/');
+        const isLobeIconsMain =
+          specifier === '@lobehub/icons' || specifier.startsWith('@lobehub/icons/');
+        const isLobeUi = specifier === '@lobehub/ui' || specifier.startsWith('@lobehub/ui/');
+        const isLobeStaticSvgOutOfBounds =
+          (specifier === '@lobehub/icons-static-svg' ||
+            specifier.startsWith('@lobehub/icons-static-svg/')) &&
+          relPath !== AI_BRAND_REGISTRY_FILE;
 
-        if (!isFramerMotion && !isRadix) continue;
+        if (
+          !isFramerMotion &&
+          !isRadix &&
+          !isLobeIconsMain &&
+          !isLobeUi &&
+          !isLobeStaticSvgOutOfBounds
+        ) {
+          continue;
+        }
 
         const matchOffset = match.index + match[0].lastIndexOf(specifier);
         const lineNo = stripped.slice(0, matchOffset).split('\n').length;
@@ -1032,6 +1050,28 @@ function scanRuleE(allSrcTsFiles) {
             file: relPath,
             line: lineNo,
             detail: `严禁导入 @radix-ui/* [${specifier}]，请使用 @base-ui/react`,
+            snippet,
+          });
+          continue;
+        }
+
+        if (isLobeIconsMain || isLobeUi) {
+          violations.push({
+            rule: 'E',
+            file: relPath,
+            line: lineNo,
+            detail: `严禁导入 [${specifier}]（违反 spec/0011 重型依赖禁区），请经 @/components/icons 的 AiBrandIcon 使用`,
+            snippet,
+          });
+          continue;
+        }
+
+        if (isLobeStaticSvgOutOfBounds) {
+          violations.push({
+            rule: 'E',
+            file: relPath,
+            line: lineNo,
+            detail: `严禁在 ${AI_BRAND_REGISTRY_FILE} 之外直接导入 [${specifier}]，请使用 @/components/icons 的 AiBrandIcon`,
             snippet,
           });
         }
