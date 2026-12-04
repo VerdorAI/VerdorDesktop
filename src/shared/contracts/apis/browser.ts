@@ -9,7 +9,7 @@
 import type {
   BrowserNavigationState,
   BrowserOccludedResult,
-  BrowserPaneKey,
+  BrowserSurfaceKey,
   BrowserViewportBounds,
 } from '../../types/browser';
 
@@ -21,35 +21,35 @@ import type {
  * Electron 主进程 `BrowserSurfaceManager` 暴露给渲染层的白名单桥接接口。
  */
 export interface DesktopBrowserBridge {
-  /** 在指定分栏加载或导航至受白名单保护的 `http:` / `https:` URL 并同步边界。 */
-  navigate(paneKey: BrowserPaneKey, url: string, bounds: BrowserViewportBounds): Promise<void>;
+  /** 在指定分栏或标签页加载或导航至受白名单保护的 `http:` / `https:` URL 并同步边界。 */
+  navigate(paneKey: BrowserSurfaceKey, url: string, bounds: BrowserViewportBounds): Promise<void>;
 
-  /** 令指定分栏浏览器后退至上一历史记录。 */
-  goBack(paneKey: BrowserPaneKey): Promise<void>;
+  /** 令指定浏览器表面后退至上一历史记录。 */
+  goBack(paneKey: BrowserSurfaceKey): Promise<void>;
 
-  /** 令指定分栏浏览器前进至下一历史记录。 */
-  goForward(paneKey: BrowserPaneKey): Promise<void>;
+  /** 令指定浏览器表面前进至下一历史记录。 */
+  goForward(paneKey: BrowserSurfaceKey): Promise<void>;
 
-  /** 刷新指定分栏浏览器当前页面。 */
-  reload(paneKey: BrowserPaneKey): Promise<void>;
+  /** 刷新指定浏览器表面当前页面。 */
+  reload(paneKey: BrowserSurfaceKey): Promise<void>;
 
   /** 唤起独立分离窗口的 Chromium 原生 DevTools（`openDevTools({ mode: 'detach' })`）。 */
-  openDevTools(paneKey: BrowserPaneKey): Promise<void>;
+  openDevTools(paneKey: BrowserSurfaceKey): Promise<void>;
 
-  /** 同步指定分栏原生 `WebContentsView` 在主窗口客户区中的位置与尺寸。 */
-  syncBounds(paneKey: BrowserPaneKey, bounds: BrowserViewportBounds): Promise<void>;
+  /** 同步指定原生 `WebContentsView` 在主窗口客户区中的位置与尺寸。 */
+  syncBounds(paneKey: BrowserSurfaceKey, bounds: BrowserViewportBounds): Promise<void>;
 
   /**
-   * 通知主进程当前浏览器视图进入或解除遮挡态。
+   * 通知主进程当前浏览器视图进入或解除遮挡/折叠隐藏态。
    *
    * @remarks
-   * `occluded === true` 时主进程立即执行 `capturePage()` 返回末帧 PNG Data URL 并隐藏原生视图，
-   * 彻底避免原生窗口层穿透 DOM 浮层、全高 Sheet 或高斯模糊动效。
+   * `occluded === true` 时默认执行 `capturePage()` 返回末帧 PNG Data URL 并隐藏原生视图（保留页面实例与滚动位置，绝不销毁）；
+   * 折叠 Sheet 回到标签列表或切至后台标签时仍保持页面存活，待再次展开时即时恢复。
    */
-  setOccluded(paneKey: BrowserPaneKey, occluded: boolean): Promise<BrowserOccludedResult>;
+  setOccluded(paneKey: BrowserSurfaceKey, occluded: boolean): Promise<BrowserOccludedResult>;
 
-  /** 销毁指定分栏的 `WebContentsView` 实例并释放 Chromium 渲染资源。 */
-  disposeView(paneKey: BrowserPaneKey): Promise<void>;
+  /** 销毁指定分栏或标签页的 `WebContentsView` 实例并释放 Chromium 渲染资源。 */
+  disposeView(paneKey: BrowserSurfaceKey): Promise<void>;
 
   /** 订阅主进程广播的浏览器导航与控制台报错状态快照，返回幂等注销函数。 */
   onNavigationState(cb: (state: BrowserNavigationState) => void): () => void;

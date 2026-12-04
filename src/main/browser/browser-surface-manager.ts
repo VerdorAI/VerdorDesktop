@@ -4,7 +4,7 @@ import type {
   BrowserConsoleIssue,
   BrowserNavigationState,
   BrowserOccludedResult,
-  BrowserPaneKey,
+  BrowserSurfaceKey,
   BrowserViewportBounds,
 } from '../../shared/types/browser';
 
@@ -51,10 +51,12 @@ export function computeInsetBrowserBounds(
   };
 }
 
-/** [Main] 托管主窗口两个预览槽位及其 Chromium 导航、遮挡与资源生命周期。 */
+const MAX_BROWSER_SURFACES = 16;
+
+/** [Main] 托管主窗口内嵌浏览器多标签预览表面及其 Chromium 导航、折叠保活、遮挡与资源生命周期。 */
 export class BrowserSurfaceManager {
-  private readonly surfaces = new Map<BrowserPaneKey, BrowserSurface>();
-  private readonly occludedPanes = new Set<BrowserPaneKey>();
+  private readonly surfaces = new Map<BrowserSurfaceKey, BrowserSurface>();
+  private readonly occludedPanes = new Set<BrowserSurfaceKey>();
 
   constructor(
     private readonly getWindow: () => BrowserWindow | null,
@@ -62,9 +64,9 @@ export class BrowserSurfaceManager {
     private readonly host: BrowserSurfaceHost = electronHost,
   ) {}
 
-  /** 校验 URL 后创建或复用槽位，并等待页面加载。 */
+  /** 校验 URL 后创建或复用表面，并等待页面加载。 */
   public async navigate(
-    paneKey: BrowserPaneKey,
+    paneKey: BrowserSurfaceKey,
     rawUrl: string,
     bounds: BrowserViewportBounds,
   ): Promise<void> {
@@ -72,34 +74,35 @@ export class BrowserSurfaceManager {
     validatePaneKey(paneKey);
     validateBounds(bounds);
     const surface = this.surfaces.get(paneKey) ?? this.createSurface(paneKey);
+    this.touchSurface(paneKey, surface);
     this.syncBounds(paneKey, bounds);
     await surface.view.webContents.loadURL(url);
   }
 
   /** 存在上一条记录时沿 Chromium 历史栈后退。 */
-  public goBack(paneKey: BrowserPaneKey): void {
+  public goBack(paneKey: BrowserSurfaceKey): void {
     const history = this.getSurface(paneKey)?.view.webContents.navigationHistory;
     if (history?.canGoBack()) history.goBack();
   }
 
   /** 存在下一条记录时沿 Chromium 历史栈前进。 */
-  public goForward(paneKey: BrowserPaneKey): void {
+  public goForward(paneKey: BrowserSurfaceKey): void {
     const history = this.getSurface(paneKey)?.view.webContents.navigationHistory;
     if (history?.canGoForward()) history.goForward();
   }
 
-  /** 刷新指定槽位的当前页面。 */
-  public reload(paneKey: BrowserPaneKey): void {
+  /** 刷新指定表面的当前页面。 */
+  public reload(paneKey: BrowserSurfaceKey): void {
     this.getSurface(paneKey)?.view.webContents.reload();
   }
 
-  /** 以独立窗口打开指定槽位的 Chromium DevTools。 */
-  public openDevTools(paneKey: BrowserPaneKey): void {
+  /** 以独立窗口打开指定表面的 Chromium DevTools。 */
+  public openDevTools(paneKey: BrowserSurfaceKey): void {
     this.getSurface(paneKey)?.view.webContents.openDevTools({ mode: 'detach' });
   }
 
-  /** 记录内缩边界，遮挡期间延后至恢复可见时应用。 */
-  public syncBounds(paneKey: BrowserPaneKey, bounds: BrowserViewportBounds): void {
+  /** 记录内缩边界，遮挡或折叠保活期间延后至恢复可见时应用。 */
+  public syncBounds(paneKey: BrowserSurfaceKey, bounds: BrowserViewportBounds): void {
     const surface = this.getSurface(paneKey);
     validateBounds(bounds);
     if (!surface) return;
@@ -111,15 +114,16 @@ export class BrowserSurfaceManager {
   /**
    * 冻结原生视图并返回末帧，或恢复视图至最近同步的边界。
    *
-   * @remarks 截图失败时仍保持隐藏，过期截图在恢复或销毁后直接丢弃。
+   * @remarks 截图失败时仍保持隐藏，过期截图在恢复或销毁后直接丢弃；隐藏期间完整保留页面实例与滚动状态。
    */
-  public async setOccluded(paneKey: BrowserPaneKey, occluded: boolean): Promise<BrowserOccludedResult> {
+  public async setOccluded(paneKey: BrowserSurfaceKey, occluded: boolean): Promise<BrowserOccludedResult> {
     const surface = this.getSurface(paneKey);
     if (typeof occluded !== 'boolean') throw new Error('浏览器遮挡状态必须为布尔值');
 
     if (!occluded) {
       this.occludedPanes.delete(paneKey);
       if (surface) {
+        this.touchSurface(paneKey, surface);
         surface.snapshot = undefined;
         if (surface.bounds) surface.view.setBounds(surface.bounds);
         surface.view.setVisible(true);
@@ -142,8 +146,8 @@ export class BrowserSurfaceManager {
     return this.surfaces.get(paneKey) === surface && surface.snapshot === snapshot ? result : {};
   }
 
-  /** 移除槽位视图、卸载菜单并关闭对应 WebContents，重复调用安全。 */
-  public disposeView(paneKey: BrowserPaneKey): void {
+  /** 移除表面视图、卸载菜单并关闭对应 WebContents，重复调用安全。 */
+  public disposeView(paneKey: BrowserSurfaceKey): void {
     const surface = this.getSurface(paneKey);
     this.occludedPanes.delete(paneKey);
     if (!surface) return;
@@ -155,9 +159,9 @@ export class BrowserSurfaceManager {
     if (!contents.isDestroyed()) contents.close({ waitForBeforeUnload: false });
   }
 
-  /** 回收全部槽位，供主窗口关闭和应用退出时调用。 */
+  /** 回收全部表面，供主窗口关闭和应用退出时调用。 */
   public disposeAll(): void {
-    for (const paneKey of this.surfaces.keys()) this.disposeView(paneKey);
+    for (const paneKey of [...this.surfaces.keys()]) this.disposeView(paneKey);
     this.occludedPanes.clear();
   }
 
@@ -165,14 +169,32 @@ export class BrowserSurfaceManager {
   // 私有视图装配与事件守卫
   // ==============================
 
-  private getSurface(paneKey: BrowserPaneKey): BrowserSurface | undefined {
+  private getSurface(paneKey: BrowserSurfaceKey): BrowserSurface | undefined {
     validatePaneKey(paneKey);
     return this.surfaces.get(paneKey);
   }
 
-  private createSurface(paneKey: BrowserPaneKey): BrowserSurface {
+  private touchSurface(paneKey: BrowserSurfaceKey, surface: BrowserSurface): void {
+    this.surfaces.delete(paneKey);
+    this.surfaces.set(paneKey, surface);
+  }
+
+  private evictOldestHiddenIfNeeded(): void {
+    if (this.surfaces.size < MAX_BROWSER_SURFACES) return;
+    for (const candidateKey of this.surfaces.keys()) {
+      if (this.occludedPanes.has(candidateKey)) {
+        this.disposeView(candidateKey);
+        if (this.surfaces.size < MAX_BROWSER_SURFACES) return;
+      }
+    }
+    const oldest = this.surfaces.keys().next().value;
+    if (oldest) this.disposeView(oldest);
+  }
+
+  private createSurface(paneKey: BrowserSurfaceKey): BrowserSurface {
     const window = this.getWindow();
     if (!window || window.isDestroyed()) throw new Error('浏览器预览需要可用的主窗口');
+    this.evictOldestHiddenIfNeeded();
 
     const view = this.host.createView({
       webPreferences: {
@@ -294,8 +316,12 @@ const electronHost: BrowserSurfaceHost = {
   installContextMenu: contextMenu,
 };
 
-function validatePaneKey(paneKey: BrowserPaneKey): void {
-  if (paneKey !== 'pane-0' && paneKey !== 'pane-1') throw new Error('无效的浏览器预览槽位');
+const VALID_SURFACE_KEY_RE = /^pane-[01](::[a-zA-Z0-9_-]{1,64})?$/;
+
+function validatePaneKey(paneKey: BrowserSurfaceKey): void {
+  if (typeof paneKey !== 'string' || !VALID_SURFACE_KEY_RE.test(paneKey)) {
+    throw new Error('无效的浏览器预览槽位');
+  }
 }
 
 function validateBounds(bounds: BrowserViewportBounds): void {

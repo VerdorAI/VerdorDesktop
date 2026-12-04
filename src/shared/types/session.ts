@@ -8,7 +8,12 @@
 
 import type { ApprovalDecisionKind } from '../gen/verdor/core/v1/ApprovalDecisionKind';
 import type { ApprovalPendingNotice, ApprovalPendingNotice__Output } from '../gen/verdor/core/v1/ApprovalPendingNotice';
+import type { BootstrapAuthRequiredEvent, BootstrapAuthRequiredEvent__Output } from '../gen/verdor/core/v1/BootstrapAuthRequiredEvent';
+import type { BootstrapReadyEvent, BootstrapReadyEvent__Output } from '../gen/verdor/core/v1/BootstrapReadyEvent';
+import type { BootstrapStepEvent, BootstrapStepEvent__Output } from '../gen/verdor/core/v1/BootstrapStepEvent';
+import type { BootstrapStepStatus, BootstrapStepStatus__Output } from '../gen/verdor/core/v1/BootstrapStepStatus';
 import type { ConfigOptionsUpdatedEvent, ConfigOptionsUpdatedEvent__Output } from '../gen/verdor/core/v1/ConfigOptionsUpdatedEvent';
+import type { CreateSessionStreamFrame, CreateSessionStreamFrame__Output } from '../gen/verdor/core/v1/CreateSessionStreamFrame';
 import type { DeleteSessionResponse__Output } from '../gen/verdor/core/v1/DeleteSessionResponse';
 import type { GetSessionSnapshotResponse__Output } from '../gen/verdor/core/v1/GetSessionSnapshotResponse';
 import type { HarnessKind } from '../gen/verdor/core/v1/HarnessKind';
@@ -32,8 +37,18 @@ export type {
   ApprovalDecisionKind,
   ApprovalPendingNotice,
   ApprovalPendingNotice__Output,
+  BootstrapAuthRequiredEvent,
+  BootstrapAuthRequiredEvent__Output,
+  BootstrapReadyEvent,
+  BootstrapReadyEvent__Output,
+  BootstrapStepEvent,
+  BootstrapStepEvent__Output,
+  BootstrapStepStatus,
+  BootstrapStepStatus__Output,
   ConfigOptionsUpdatedEvent,
   ConfigOptionsUpdatedEvent__Output,
+  CreateSessionStreamFrame,
+  CreateSessionStreamFrame__Output,
   SetSessionConfigOptionCommand,
   SetSessionConfigOptionCommand__Output,
   SessionConfigChoice,
@@ -195,6 +210,22 @@ export interface SessionSnapshotRefreshEvent {
   reason: 'stream_gap' | 'reconnect';
 }
 
+/**
+ * 流式建会通道向渲染层投递的事件信封（兼顾阶段帧、流结束与结构化错误）。
+ */
+export interface CreateSessionStreamEnvelope {
+  /** 本次建会流的客户端请求标识。 */
+  readonly requestId: string;
+  /** 归一化后的服务端冷启动事件帧；流终结或报错帧时可为空。 */
+  readonly frame?: CreateSessionStreamFrame__Output;
+  /** 服务端流是否已正常或异常终结。 */
+  readonly done?: boolean;
+  /** 可选错误文案（`done: true` 且流异常终止时填充）。 */
+  readonly error?: string;
+  /** 可选结构化错误码（如 `'UNIMPLEMENTED'` / `'CANCELLED'`）。 */
+  readonly errorCode?: string;
+}
+
 // ==============================
 // 会话与审批协议归一化辅助（incidents/0004 防回归）
 // ==============================
@@ -334,4 +365,79 @@ export function isSubSessionActive(
     return false;
   }
   return session.turnStatus === 'TURN_STATUS_RUNNING';
+}
+
+const BOOTSTRAP_STEP_STATUS_MAP: Record<string, BootstrapStepStatus__Output> = {
+  '0': 'BOOTSTRAP_STEP_STATUS_UNSPECIFIED',
+  '1': 'BOOTSTRAP_STEP_STATUS_RUNNING',
+  '2': 'BOOTSTRAP_STEP_STATUS_COMPLETED',
+  '3': 'BOOTSTRAP_STEP_STATUS_SKIPPED',
+  '4': 'BOOTSTRAP_STEP_STATUS_FAILED',
+  BOOTSTRAP_STEP_STATUS_UNSPECIFIED: 'BOOTSTRAP_STEP_STATUS_UNSPECIFIED',
+  BOOTSTRAP_STEP_STATUS_RUNNING: 'BOOTSTRAP_STEP_STATUS_RUNNING',
+  BOOTSTRAP_STEP_STATUS_COMPLETED: 'BOOTSTRAP_STEP_STATUS_COMPLETED',
+  BOOTSTRAP_STEP_STATUS_SKIPPED: 'BOOTSTRAP_STEP_STATUS_SKIPPED',
+  BOOTSTRAP_STEP_STATUS_FAILED: 'BOOTSTRAP_STEP_STATUS_FAILED',
+};
+
+/**
+ * 归一化一条 `CreateSessionStreamFrame`（兼容 gRPC-JS 与 Connect-Web Proto3 JSON 枚举/camelCase/snake_case 差异）。
+ */
+export function normalizeCreateSessionStreamFrame(
+  raw: CreateSessionStreamFrame | CreateSessionStreamFrame__Output | Record<string, unknown> | null | undefined,
+): CreateSessionStreamFrame__Output {
+  const rec = (raw ?? {}) as Record<string, unknown>;
+  const rawStep = (rec.step ?? null) as Record<string, unknown> | null;
+  const rawAuth = (rec.authRequired ?? rec.auth_required ?? null) as Record<string, unknown> | null;
+  const rawReady = (rec.ready ?? null) as Record<string, unknown> | null;
+
+  if (rawStep && typeof rawStep === 'object') {
+    const rawStatus = String(rawStep.status ?? 'BOOTSTRAP_STEP_STATUS_UNSPECIFIED');
+    return {
+      event: 'step',
+      step: {
+        phase: String(rawStep.phase ?? ''),
+        status: BOOTSTRAP_STEP_STATUS_MAP[rawStatus] ?? 'BOOTSTRAP_STEP_STATUS_UNSPECIFIED',
+        target: String(rawStep.target ?? ''),
+        detail: String(rawStep.detail ?? ''),
+        durationMs: String(rawStep.durationMs ?? rawStep.duration_ms ?? '0'),
+        errorMessage: String(rawStep.errorMessage ?? rawStep.error_message ?? ''),
+      },
+      authRequired: null,
+      ready: null,
+    };
+  }
+
+  if (rawAuth && typeof rawAuth === 'object') {
+    return {
+      event: 'authRequired',
+      step: null,
+      authRequired: {
+        providerId: String(rawAuth.providerId ?? rawAuth.provider_id ?? ''),
+        providerName: String(rawAuth.providerName ?? rawAuth.provider_name ?? ''),
+        reason: String(rawAuth.reason ?? ''),
+        authUrl: String(rawAuth.authUrl ?? rawAuth.auth_url ?? ''),
+        failedPhase: String(rawAuth.failedPhase ?? rawAuth.failed_phase ?? ''),
+      },
+      ready: null,
+    };
+  }
+
+  if (rawReady && typeof rawReady === 'object') {
+    const session = normalizeSessionSummary(
+      (rawReady.session ?? {}) as Partial<SessionSummary>,
+    );
+    return {
+      event: 'ready',
+      step: null,
+      authRequired: null,
+      ready: { session },
+    };
+  }
+
+  return {
+    step: null,
+    authRequired: null,
+    ready: null,
+  };
 }

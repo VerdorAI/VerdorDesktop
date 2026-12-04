@@ -182,10 +182,10 @@ describe('Right Side v2 container, Sheet adaptive sizing, split exclusivity & bl
     expect(useUiStore.getState().panes[1].sheetOpen).toBe(false);
   });
 
-  it('auto-collapses Sheet and blocks re-expansion when switching into locked-compact modules (board/terminal/browser)', () => {
+  it('auto-collapses Sheet and blocks re-expansion when switching into locked-compact modules (board/terminal) while allowing sheet-on-select for browser', () => {
     const store = useUiStore.getState();
 
-    for (const lockedModule of ['board', 'terminal', 'browser'] as const) {
+    for (const lockedModule of ['board', 'terminal'] as const) {
       store.openModuleInPane(0, 'git');
       store.selectItemForSheet(0, 'src/renderer/stores/ui.store.ts');
       expect(useUiStore.getState().panes[0].sheetOpen).toBe(true);
@@ -198,6 +198,17 @@ describe('Right Side v2 container, Sheet adaptive sizing, split exclusivity & bl
       store.selectItemForSheet(0, 'src/renderer/stores/ui.store.ts');
       expect(useUiStore.getState().panes[0].sheetOpen).toBe(false);
     }
+
+    // 切入 browser 模块时默认合上展示标签列表，选中标签后允许展开 Sheet
+    store.openModuleInPane(0, 'git');
+    store.selectItemForSheet(0, 'src/renderer/stores/ui.store.ts');
+    store.openModuleInPane(0, 'browser');
+    expect(useUiStore.getState().panes[0].activeTab).toBe('browser');
+    expect(useUiStore.getState().panes[0].sheetOpen).toBe(false);
+
+    store.selectItemForSheet(0, 'tab-1');
+    expect(useUiStore.getState().panes[0].sheetOpen).toBe(true);
+    expect(useUiStore.getState().panes[0].selectedItemPath).toBe('tab-1');
 
     // 关闭全部标签页后回到 Launchpad（activeTab === null），Sheet 同步保持关闭
     const openTabs = [...useUiStore.getState().panes[0].openTabs];

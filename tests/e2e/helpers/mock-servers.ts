@@ -161,6 +161,12 @@ export interface MockConnectServerOptions {
 
   /** 拦截并自定义 `SessionService/SendSessionCommand` 响应的钩子。 */
   onSendCommand?: (reqBody: Record<string, unknown>) => Record<string, unknown> | void;
+
+  /** 自定义 `SessionService/CreateSessionStream` 服务端流式冷启动的异步钩子。 */
+  onCreateSessionStream?: (
+    reqBody: Record<string, unknown>,
+    res: http.ServerResponse,
+  ) => void | Promise<void>;
 }
 
 /**
@@ -340,6 +346,25 @@ export async function startMockConnectServer(
         case '/verdor.core.v1.SessionService/SendSessionCommand': {
           const custom = options.onSendCommand?.(body);
           sendJson(custom ?? { accepted: true, ok: true });
+          return;
+        }
+
+        case '/verdor.core.v1.SessionService/CreateSessionStream': {
+          if (!options.onCreateSessionStream) {
+            res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ code: 'unimplemented', message: 'CreateSessionStream not mocked' }));
+            return;
+          }
+          res.writeHead(200, {
+            'Content-Type': 'application/x-ndjson; charset=utf-8',
+            'Cache-Control': 'no-cache',
+            Connection: 'keep-alive',
+          });
+          void Promise.resolve(options.onCreateSessionStream(body, res)).catch((err) => {
+            if (!res.writableEnded) {
+              res.end(`${JSON.stringify({ error: String(err) })}\n`);
+            }
+          });
           return;
         }
 

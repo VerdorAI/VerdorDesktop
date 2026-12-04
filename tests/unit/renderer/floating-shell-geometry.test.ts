@@ -116,9 +116,9 @@ describe('Floating Shell v2 geometry & Right Side contracts', () => {
   it('enforces module sheet policies (sheet-on-select vs locked-compact) and split exclusivity', () => {
     expect(isSheetAllowedModule('git')).toBe(true);
     expect(isSheetAllowedModule('files')).toBe(true);
+    expect(isSheetAllowedModule('browser')).toBe(true);
     expect(isSheetAllowedModule('board')).toBe(false);
     expect(isSheetAllowedModule('terminal')).toBe(false);
-    expect(isSheetAllowedModule('browser')).toBe(false);
     expect(isSheetAllowedModule(null)).toBe(false);
 
     const store = useUiStore.getState();

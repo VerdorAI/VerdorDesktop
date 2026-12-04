@@ -4,9 +4,12 @@ import { VirtualList, type VirtualListHandle } from '@/components/common/Virtual
 import { VerdorBrandIcon } from '@/components/icons/index';
 import type { TimelineTurn } from '@/entities/timeline/index';
 import { cn } from '@/lib/utils';
+import { useConnectionStore } from '@/stores/connection.store';
 import { useSessionStore } from '@/stores/session.store';
 import { ActiveTurnTail } from './ActiveTurnTail';
+import { BootstrapTimeline } from './BootstrapTimeline';
 import { MessageTurn } from './MessageTurn';
+import { buildProviderCatalog } from '../composer/providerCatalog';
 
 // ==============================
 // 导出常量、属性契约与主时间轴画布
@@ -60,6 +63,11 @@ export function ChatTimeline({
   const dismissStreamGapNotice = useSessionStore((s) => s.dismissStreamGapNotice);
   const lastError = useSessionStore((s) => s.view.lastError);
   const capabilities = useSessionStore((s) => s.view.capabilities);
+  const sessionSummary = useSessionStore((s) => s.view.session);
+  const bootstrapRecord = useSessionStore((s) =>
+    s.activeSessionId ? s.bootstrapRecordBySessionId[s.activeSessionId] ?? null : null,
+  );
+  const harnesses = useConnectionStore((s) => s.connection.harnesses);
 
   // 会话级已动画步骤 ID 集合：切换会话时重置，确保虚拟列表卸载重挂载期间不重播入场动画。
   const sessionKeyRef = React.useRef<string | null>(activeSessionId);
@@ -216,6 +224,32 @@ export function ChatTimeline({
     </div>
   ) : null;
 
+  const bootstrapAnimatedIds = React.useMemo(
+    () => new Set(bootstrapRecord?.animatedStepIds ?? []),
+    [bootstrapRecord],
+  );
+  const bootstrapProviderName = React.useMemo(() => {
+    const kind = sessionSummary?.harnessKind;
+    if (!kind) return 'Bamboo';
+    const catalog = buildProviderCatalog(harnesses);
+    const matched = catalog.find((item) => item.harnessKind === kind);
+    return matched?.displayName || 'Bamboo';
+  }, [harnesses, sessionSummary?.harnessKind]);
+
+  const bootstrapSummaryNode = bootstrapRecord ? (
+    <BootstrapTimeline
+      steps={bootstrapRecord.steps}
+      providerName={bootstrapProviderName}
+      isFallback={bootstrapRecord.isFallback}
+      totalDurationMs={bootstrapRecord.totalDurationMs}
+      animatedStepIds={bootstrapAnimatedIds}
+      isHydrated
+      collapsible
+      defaultCollapsed
+      className="pb-1"
+    />
+  ) : null;
+
   const tailElement = (
     <ActiveTurnTail
       animatedStepIds={animatedStepIdsRef.current}
@@ -251,10 +285,11 @@ export function ChatTimeline({
           className={cn('flex-1 px-6 pb-8', hasFloatingPlan ? 'pt-14' : 'pt-4')}
           innerClassName="mx-auto w-full max-w-[740px]"
           header={
-            gapBanner || errorBanner ? (
+            gapBanner || errorBanner || bootstrapSummaryNode ? (
               <div className="pb-2">
                 {gapBanner}
                 {errorBanner}
+                {bootstrapSummaryNode}
               </div>
             ) : null
           }
@@ -270,6 +305,7 @@ export function ChatTimeline({
           {gapBanner}
           {errorBanner}
           <div className="mx-auto flex w-full max-w-[740px] flex-col gap-7">
+            {bootstrapSummaryNode}
             {committedTurns.map((turn) => (
               <MessageTurn
                 key={turn.turnId}

@@ -1,6 +1,7 @@
 import * as React from 'react';
 import type { InlineLabelPresentation, PluginLinkPatternRule } from '@shared/types/index';
 import { cn } from '@/lib/utils';
+import { useBrowserStore } from '@/stores/browser.store';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
@@ -178,8 +179,15 @@ function ResolvedSmartThreadLink({
       useWorkspaceStore.getState().openRightSideForFile(route.file.filePath);
       return;
     }
+    if (/^https?:\/\//i.test(href)) {
+      useBrowserStore.getState().openUrlInRightBrowser(href, undefined, {
+        openSheet: true,
+        title: resolvedCard?.title || linkText || undefined,
+      });
+      return;
+    }
     useUiStore.getState().openModuleInPane(0, 'browser');
-  }, [route]);
+  }, [href, linkText, resolvedCard?.title, route]);
 
   const handleOpenPlugin = React.useCallback(
     (pluginId?: string) => {
@@ -188,14 +196,13 @@ function ResolvedSmartThreadLink({
         if (opened) return;
       }
       if (/^https?:\/\//i.test(href)) {
-        try {
-          window.open(href, '_blank', 'noopener,noreferrer');
-        } catch {
-          // 忽略无头/沙箱测试环境窗口打开异常
-        }
+        useBrowserStore.getState().openUrlInRightBrowser(href, undefined, {
+          openSheet: true,
+          title: resolvedCard?.title || linkText || undefined,
+        });
       }
     },
-    [href],
+    [href, linkText, resolvedCard?.title],
   );
 
   const handleLinkClick = React.useCallback(
@@ -210,9 +217,23 @@ function ResolvedSmartThreadLink({
         (route.builtin.kind === 'session' || route.builtin.kind === 'artifact')
       ) {
         e.preventDefault();
+      } else if (
+        /^https?:\/\//i.test(href) &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.shiftKey &&
+        !e.altKey &&
+        e.button === 0
+      ) {
+        // 默认收敛进右侧协作浏览器打开（新建或复用标签并展开 Sheet）；按修饰键或右键菜单才外跳系统浏览器。
+        e.preventDefault();
+        useBrowserStore.getState().openUrlInRightBrowser(href, undefined, {
+          openSheet: true,
+          title: resolvedCard?.title || linkText || undefined,
+        });
       }
     },
-    [onClick, route],
+    [href, linkText, onClick, resolvedCard?.title, route],
   );
 
   return (

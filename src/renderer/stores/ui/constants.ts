@@ -133,9 +133,9 @@ export const RIGHT_SIDE_MODULES: readonly RightSideModuleMeta[] = [
   {
     id: 'browser',
     label: '浏览器',
-    description: '内嵌预览与调试浏览器（锁定紧凑）',
+    description: '多标签网页预览与调试（选中标签展开网页）',
     lucideIcon: 'globe',
-    policy: 'locked-compact',
+    policy: 'sheet-on-select',
     postDesign: false,
   },
 ] as const;

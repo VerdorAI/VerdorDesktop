@@ -2,9 +2,14 @@ import type { DesktopBrowserBridge } from '@shared/contracts/apis/browser';
 import type {
   BrowserNavigationState,
   BrowserPaneKey,
+  BrowserSurfaceKey,
   BrowserViewportBounds,
 } from '@shared/types/browser';
-import { normalizeAllowedBrowserUrl, useBrowserStore } from '@/stores/browser.store';
+import {
+  normalizeAllowedBrowserUrl,
+  parseBrowserSurfaceKey,
+  useBrowserStore,
+} from '@/stores/browser.store';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
 
 interface BrowserSurfaceOptions {
@@ -14,93 +19,121 @@ interface BrowserSurfaceOptions {
   initiallyOccluded: boolean;
 }
 
+interface TabSurfaceEntry {
+  hasSurface: boolean;
+  hidden?: boolean;
+  visibilityRevision: number;
+  boundsSent?: string;
+  navigationToken?: number;
+  pendingNavigation?: { latest?: BrowserNavigationState };
+}
+
 /** 从当前运行时取得可用的原生桥接，静态 Web 使用 iframe。 */
 export function getNativeBrowserBridge(): DesktopBrowserBridge | undefined {
   return getPlatformCapabilities().canEmbedNativeBrowser ? getVerdorClient().browser : undefined;
 }
 
 /**
- * 协调单个 Chromium 视图的显式导航、遮挡与回收。
+ * 协调单个右侧分栏下多个 Chromium 浏览器标签页表面的显式导航、折叠/切换保活、遮挡与回收。
  *
- * @remarks 恢复前先同步最新边界。遮挡再次出现或槽位销毁时，丢弃上一轮异步结果。
+ * @remarks
+ * - 仅在标签页被关闭、清空或整个浏览器模块卸载时销毁 `WebContentsView`；
+ * - 折叠 Sheet、切换后台标签或切换其他右侧模块时仅隐藏视图并保留页面实例与滚动定位，
+ *   再次展开或切回时直接同步边界并恢复可见，绝不重复 `navigate` 刷新页面。
  */
 export function connectBrowserSurface({
   paneKey, bridge, getBounds, initiallyOccluded,
 }: BrowserSurfaceOptions) {
   const store = useBrowserStore.getState();
+  const entries = new Map<BrowserSurfaceKey, TabSurfaceEntry>();
   let occluded = initiallyOccluded;
-  let hidden: boolean | undefined;
-  let visibilityRevision = 0;
-  let boundsSent: string | undefined;
   let disposed = false;
-  let hasSurface = false;
-  let navigationRequest: ReturnType<typeof readPane>['navigationRequest'];
-  let pendingNavigation: { latest?: BrowserNavigationState } | undefined;
 
   function readPane() {
     return useBrowserStore.getState().byPane[paneKey];
   }
 
-  function release() {
-    visibilityRevision += 1;
-    pendingNavigation = undefined;
-    navigationRequest = undefined;
-    boundsSent = undefined;
-    if (hasSurface || hidden !== undefined) void bridge.disposeView(paneKey).catch(reportBridgeError);
-    hidden = undefined;
-    hasSurface = false;
+  function getOrCreateEntry(surfaceKey: BrowserSurfaceKey): TabSurfaceEntry {
+    let entry = entries.get(surfaceKey);
+    if (!entry) {
+      entry = { hasSurface: false, visibilityRevision: 0 };
+      entries.set(surfaceKey, entry);
+    }
+    return entry;
   }
 
-  function hide() {
-    if (hidden === true && boundsSent === undefined) return;
-    hidden = true;
-    boundsSent = undefined;
-    const revision = ++visibilityRevision;
-    void bridge.setOccluded(paneKey, true).then(({ snapshotDataUrl }) => {
-      if (!disposed && revision === visibilityRevision && occluded) {
-        store.setSnapshotDataUrl(paneKey, snapshotDataUrl ?? null);
+  function releaseSurface(surfaceKey: BrowserSurfaceKey) {
+    const entry = entries.get(surfaceKey);
+    if (!entry) return;
+    entry.visibilityRevision += 1;
+    entry.pendingNavigation = undefined;
+    entry.navigationToken = undefined;
+    entry.boundsSent = undefined;
+    if (entry.hasSurface || entry.hidden !== undefined) {
+      void bridge.disposeView(surfaceKey).catch(reportBridgeError);
+    }
+    entry.hidden = undefined;
+    entry.hasSurface = false;
+    entries.delete(surfaceKey);
+    store.setSnapshotDataUrl(surfaceKey, null);
+  }
+
+  function releaseAll() {
+    for (const surfaceKey of [...entries.keys()]) {
+      releaseSurface(surfaceKey);
+    }
+  }
+
+  function hideSurface(surfaceKey: BrowserSurfaceKey, entry: TabSurfaceEntry, captureSnapshot: boolean) {
+    if (entry.hidden === true && entry.boundsSent === undefined) return;
+    entry.hidden = true;
+    entry.boundsSent = undefined;
+    const revision = ++entry.visibilityRevision;
+    void bridge.setOccluded(surfaceKey, true).then(({ snapshotDataUrl }) => {
+      if (!disposed && revision === entry.visibilityRevision && captureSnapshot && occluded) {
+        store.setSnapshotDataUrl(surfaceKey, snapshotDataUrl ?? null);
       }
     }).catch((error: unknown) => {
-      if (revision === visibilityRevision) hidden = undefined;
+      if (revision === entry.visibilityRevision) entry.hidden = undefined;
       reportBridgeError(error);
     });
   }
 
-  function showAt(bounds: BrowserViewportBounds) {
+  function showSurfaceAt(surfaceKey: BrowserSurfaceKey, entry: TabSurfaceEntry, bounds: BrowserViewportBounds) {
     const key = `${bounds.x},${bounds.y},${bounds.width},${bounds.height}`;
-    if (boundsSent === key) return;
-    boundsSent = key;
-    const revision = ++visibilityRevision;
-    void bridge.syncBounds(paneKey, bounds).then(async () => {
-      if (disposed || occluded || revision !== visibilityRevision) return;
-      if (hidden !== false) {
-        hidden = false;
-        await bridge.setOccluded(paneKey, false);
+    if (entry.boundsSent === key && entry.hidden === false) return;
+    entry.boundsSent = key;
+    const revision = ++entry.visibilityRevision;
+    void bridge.syncBounds(surfaceKey, bounds).then(async () => {
+      if (disposed || occluded || revision !== entry.visibilityRevision) return;
+      if (entry.hidden !== false) {
+        entry.hidden = false;
+        await bridge.setOccluded(surfaceKey, false);
       }
-      if (!disposed && revision === visibilityRevision) {
-        store.setSnapshotDataUrl(paneKey, null);
+      if (!disposed && revision === entry.visibilityRevision) {
+        store.setSnapshotDataUrl(surfaceKey, null);
       }
     }).catch((error: unknown) => {
-      if (revision === visibilityRevision) {
-        boundsSent = undefined;
-        hidden = undefined;
+      if (revision === entry.visibilityRevision) {
+        entry.boundsSent = undefined;
+        entry.hidden = undefined;
       }
       reportBridgeError(error);
     });
   }
 
-  function navigate(url: string, bounds: BrowserViewportBounds) {
-    const pending: NonNullable<typeof pendingNavigation> = {};
-    pendingNavigation = pending;
-    void bridge.navigate(paneKey, url, bounds).then(() => {
-      if (pendingNavigation !== pending) return;
-      pendingNavigation = undefined;
+  function navigateSurface(surfaceKey: BrowserSurfaceKey, entry: TabSurfaceEntry, url: string, bounds: BrowserViewportBounds) {
+    const pending: NonNullable<TabSurfaceEntry['pendingNavigation']> = {};
+    entry.pendingNavigation = pending;
+    void bridge.navigate(surfaceKey, url, bounds).then(() => {
+      if (entry.pendingNavigation !== pending) return;
+      entry.pendingNavigation = undefined;
       if (pending.latest) store.applyNavigationState(pending.latest);
     }, (error: unknown) => {
-      if (pendingNavigation !== pending) return;
-      pendingNavigation = undefined;
+      if (entry.pendingNavigation !== pending) return;
+      entry.pendingNavigation = undefined;
       store.applyNavigationState({
-        paneKey,
+        paneKey: surfaceKey,
         url,
         title: '',
         isLoading: false,
@@ -116,35 +149,68 @@ export function connectBrowserSurface({
   function refresh() {
     if (disposed) return;
     const pane = readPane();
-    const url = normalizeAllowedBrowserUrl(pane.url);
-    if (!url) {
-      release();
-      return;
+    const aliveSurfaceKeys = new Set<BrowserSurfaceKey>();
+    for (const tab of pane.tabs) {
+      aliveSurfaceKeys.add(tab.surfaceKey);
+    }
+
+    // 1. 仅回收已被显式关闭或清空的标签页视图。
+    for (const existingKey of [...entries.keys()]) {
+      if (!aliveSurfaceKeys.has(existingKey)) {
+        releaseSurface(existingKey);
+      }
     }
 
     const bounds = getBounds();
-    const shouldHide = occluded || !bounds || Boolean(pane.navState?.lastError);
-    if (shouldHide) hide();
-    if (!bounds) return;
 
-    if (!hasSurface || navigationRequest !== pane.navigationRequest) {
-      navigationRequest = pane.navigationRequest;
-      hasSurface = true;
-      navigate(url, bounds);
+    // 2. 后台标签页统一隐藏保活（绝不销毁或重新加载），活跃标签页按展开/遮挡状态协调显示。
+    for (const tab of pane.tabs) {
+      const url = normalizeAllowedBrowserUrl(tab.url);
+      if (!url) {
+        if (entries.has(tab.surfaceKey)) releaseSurface(tab.surfaceKey);
+        continue;
+      }
+
+      const isActive = tab.id === pane.activeTabId;
+      if (!isActive) {
+        const bgEntry = entries.get(tab.surfaceKey);
+        if (bgEntry?.hasSurface) {
+          hideSurface(tab.surfaceKey, bgEntry, false);
+        }
+        continue;
+      }
+
+      const entry = getOrCreateEntry(tab.surfaceKey);
+      const shouldHide = occluded || !bounds || Boolean(tab.navState?.lastError);
+      if (shouldHide) {
+        hideSurface(tab.surfaceKey, entry, occluded);
+      }
+      if (!bounds) continue;
+
+      const reqToken = tab.navigationRequest?.token;
+      if (!entry.hasSurface || (reqToken !== undefined && entry.navigationToken !== reqToken)) {
+        entry.navigationToken = reqToken;
+        entry.hasSurface = true;
+        navigateSurface(tab.surfaceKey, entry, url, bounds);
+      }
+      if (!shouldHide) {
+        showSurfaceAt(tab.surfaceKey, entry, bounds);
+      }
     }
-    if (!shouldHide) showAt(bounds);
   }
 
   const unsubscribeNavigation = bridge.onNavigationState((state) => {
-    if (disposed || !hasSurface || state.paneKey !== paneKey) return;
-    if (pendingNavigation) pendingNavigation.latest = state;
-    store.applyNavigationState(pendingNavigation ? { ...state, url: '' } : state);
+    if (disposed) return;
+    const parsed = parseBrowserSurfaceKey(state.paneKey);
+    if (parsed.paneKey !== paneKey) return;
+    const entry = entries.get(state.paneKey);
+    if (!entry || !entry.hasSurface) return;
+    if (entry.pendingNavigation) entry.pendingNavigation.latest = state;
+    store.applyNavigationState(entry.pendingNavigation ? { ...state, url: '' } : state);
   });
+
   const unsubscribeStore = useBrowserStore.subscribe((state, previous) => {
-    const pane = state.byPane[paneKey];
-    const prior = previous.byPane[paneKey];
-    if (pane.navigationRequest !== prior.navigationRequest || !pane.url && prior.url
-      || pane.navState?.lastError !== prior.navState?.lastError || pane.preset !== prior.preset) {
+    if (state.byPane[paneKey] !== previous.byPane[paneKey]) {
       refresh();
     }
   });
@@ -162,8 +228,7 @@ export function connectBrowserSurface({
       disposed = true;
       unsubscribeNavigation();
       unsubscribeStore();
-      release();
-      store.setSnapshotDataUrl(paneKey, null);
+      releaseAll();
     },
   };
 }

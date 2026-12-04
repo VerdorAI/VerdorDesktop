@@ -1,9 +1,12 @@
 import crypto from 'node:crypto';
+import * as grpc from '@grpc/grpc-js';
 import type { SendSessionCommandRequest } from '../../../shared/proto-types';
 import {
+  normalizeCreateSessionStreamFrame,
   normalizePendingApproval,
   normalizeSessionSummary,
   type CreateSessionInput,
+  type CreateSessionStreamEnvelope,
   type DeleteSessionResponse__Output,
   type GetSessionSnapshotResponse__Output,
   type ListSessionsInput,
@@ -13,6 +16,23 @@ import {
 } from '../../../shared/types';
 import { formatGrpcError, type GrpcClientPool } from '../client-pool';
 import type { RpcStreamHub } from '../stream-hub';
+
+function buildCreateSessionPayload(req: CreateSessionInput) {
+  return {
+    workspaceRoot: req.workspaceRoot ?? '',
+    harnessKind: req.harnessKind,
+    title: req.title ?? '',
+    worktreeMode: req.worktreeMode ?? 'WORKTREE_MODE_NONE',
+    worktreeBranch: req.worktreeBranch ?? '',
+    modelProvider: req.modelProvider ?? '',
+    modelId: req.modelId ?? '',
+    harnessOptions: req.harnessOptions ? { ...req.harnessOptions } : {},
+    projectId: req.projectId ?? '',
+    repoIds: req.repoIds ? [...req.repoIds] : [],
+    parentSessionId: req.parentSessionId ?? '',
+    spawnPurpose: req.spawnPurpose ?? '',
+  };
+}
 
 /**
  * `[Main]` `verdor.core.v1.SessionService` 主进程 RPC 包装器。
@@ -48,20 +68,7 @@ export class SessionRpcService {
     const conn = this.pool.require('SessionService', nodeId);
     return new Promise((resolve, reject) => {
       conn.session.createSession(
-        {
-          workspaceRoot: req.workspaceRoot ?? '',
-          harnessKind: req.harnessKind,
-          title: req.title ?? '',
-          worktreeMode: req.worktreeMode ?? 'WORKTREE_MODE_NONE',
-          worktreeBranch: req.worktreeBranch ?? '',
-          modelProvider: req.modelProvider ?? '',
-          modelId: req.modelId ?? '',
-          harnessOptions: req.harnessOptions ? { ...req.harnessOptions } : {},
-          projectId: req.projectId ?? '',
-          repoIds: req.repoIds ? [...req.repoIds] : [],
-          parentSessionId: req.parentSessionId ?? '',
-          spawnPurpose: req.spawnPurpose ?? '',
-        },
+        buildCreateSessionPayload(req),
         conn.buildMetadata(),
         conn.buildCallOptions(),
         (err, res) => {
@@ -77,6 +84,69 @@ export class SessionRpcService {
         },
       );
     });
+  }
+
+  /**
+   * 发起流式冷启动建会（`SessionService.CreateSessionStream`），实时回调阶段事件并在完成或异常时收口。
+   *
+   * @remarks
+   * 不设置 15s 一元 RPC 超时，以支持耗时较长的 Worktree 创建与外部 ACP 进程冷启动握手；
+   * 返回的 `cancel` 句柄幂等安全，调用后立即向守护进程发送 gRPC 取消信号以清理未就绪资源。
+   */
+  public createSessionStream(
+    req: CreateSessionInput,
+    onEnvelope: (envelope: Omit<CreateSessionStreamEnvelope, 'requestId'>) => void,
+    nodeId?: string,
+  ): { cancel: () => void } {
+    const conn = this.pool.require('SessionService', nodeId);
+    const stream = conn.session.createSessionStream(
+      buildCreateSessionPayload(req),
+      conn.buildMetadata(),
+    );
+
+    let finished = false;
+    const finish = (envelope: Omit<CreateSessionStreamEnvelope, 'requestId'>) => {
+      if (finished) return;
+      finished = true;
+      onEnvelope(envelope);
+    };
+
+    stream.on('data', (rawFrame) => {
+      if (finished) return;
+      onEnvelope({ frame: normalizeCreateSessionStreamFrame(rawFrame) });
+    });
+
+    stream.on('error', (err: grpc.ServiceError | Error) => {
+      const wrapped = formatGrpcError(err);
+      const grpcCode = (wrapped as Error & { grpcCode?: number }).grpcCode;
+      const codeName =
+        typeof grpcCode === 'number' ? String(grpc.status[grpcCode] ?? grpcCode) : undefined;
+      finish({
+        done: true,
+        error: wrapped.message,
+        errorCode: codeName,
+      });
+    });
+
+    stream.on('end', () => {
+      finish({ done: true });
+    });
+
+    return {
+      cancel: () => {
+        if (finished) return;
+        finish({
+          done: true,
+          error: 'cancelled by client',
+          errorCode: 'CANCELLED',
+        });
+        try {
+          stream.cancel();
+        } catch {
+          // 忽略主动取消流时可能出现的竞态异常
+        }
+      },
+    };
   }
 
   /**

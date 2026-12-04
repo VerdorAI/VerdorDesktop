@@ -8,6 +8,7 @@ import {
   Hash,
   Layers,
   Link2,
+  PanelRightOpen,
   Puzzle,
   Sparkles,
 } from 'lucide-react';
@@ -51,6 +52,8 @@ export interface UniversalLinkCardProps {
   readonly inert?: boolean;
   /** 点击 `custom-canvas` 顶栏打开动作按钮时的回调。 */
   readonly onOpenPlugin?: (pluginId?: string, canonicalUrl?: string) => void;
+  /** 点击通用卡片打开网页动作时的回调（默认在右侧协作浏览器展开）。 */
+  readonly onOpenInRightSide?: () => void;
   /** 追加至卡片根容器的自定义 CSS 类名。 */
   readonly className?: string;
 }
@@ -651,11 +654,16 @@ function CustomCanvasCard({
 function CardFooter({
   card,
   pluginId,
+  inert = false,
+  onOpenInRightSide,
 }: {
   readonly card: LinkCardData;
   readonly pluginId?: string;
+  readonly inert?: boolean;
+  readonly onOpenInRightSide?: () => void;
 }) {
-  if (!card.footerText && !card.footerIconDataUrl && !pluginId) {
+  const showOpenButton = !inert && Boolean(onOpenInRightSide);
+  if (!card.footerText && !card.footerIconDataUrl && !pluginId && !showOpenButton) {
     return null;
   }
   return (
@@ -675,11 +683,26 @@ function CardFooter({
         ) : null}
         <span className="truncate">{card.footerText || card.label}</span>
       </div>
-      {pluginId ? (
-        <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground/70">
-          {pluginId}
-        </span>
-      ) : null}
+      <div className="flex shrink-0 items-center gap-2">
+        {pluginId ? (
+          <span className="font-mono text-[10.5px] text-muted-foreground/70">
+            {pluginId}
+          </span>
+        ) : null}
+        {showOpenButton ? (
+          <button
+            type="button"
+            data-slot="link-card-open-right-side"
+            data-open-browser="true"
+            onClick={onOpenInRightSide}
+            className="inline-flex h-5 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/12"
+            title="在右侧浏览器打开"
+          >
+            <PanelRightOpen className="size-3" strokeWidth={1.75} aria-hidden="true" />
+            <span>右侧打开</span>
+          </button>
+        ) : null}
+      </div>
     </div>
   );
 }
@@ -735,6 +758,7 @@ export const UniversalLinkCard = React.memo(function UniversalLinkCard({
   pluginId,
   inert = false,
   onOpenPlugin,
+  onOpenInRightSide,
   className,
 }: UniversalLinkCardProps) {
   const hasUsableCanvas = Boolean(
@@ -810,7 +834,12 @@ export const UniversalLinkCard = React.memo(function UniversalLinkCard({
             ) : null}
             <InlineFieldsRow fields={card.fields} />
           </div>
-          <CardFooter card={card} pluginId={pluginId} />
+          <CardFooter
+            card={card}
+            pluginId={pluginId}
+            inert={inert}
+            onOpenInRightSide={onOpenInRightSide}
+          />
         </div>
       ) : effectiveTemplate === 'media-row' && card.mediaDataUrl ? (
         <div>
@@ -846,7 +875,12 @@ export const UniversalLinkCard = React.memo(function UniversalLinkCard({
               <InlineFieldsRow fields={card.fields} />
             </div>
           ) : null}
-          <CardFooter card={card} pluginId={pluginId} />
+          <CardFooter
+            card={card}
+            pluginId={pluginId}
+            inert={inert}
+            onOpenInRightSide={onOpenInRightSide}
+          />
         </div>
       ) : effectiveTemplate === 'reference' ? (
         <div>
@@ -883,7 +917,12 @@ export const UniversalLinkCard = React.memo(function UniversalLinkCard({
               fields={card.fields}
             />
           </div>
-          <CardFooter card={card} pluginId={pluginId} />
+          <CardFooter
+            card={card}
+            pluginId={pluginId}
+            inert={inert}
+            onOpenInRightSide={onOpenInRightSide}
+          />
         </div>
       ) : effectiveTemplate === 'grid' ? (
         <div>
@@ -935,7 +974,12 @@ export const UniversalLinkCard = React.memo(function UniversalLinkCard({
               </div>
             ) : null}
           </div>
-          <CardFooter card={card} pluginId={pluginId} />
+          <CardFooter
+            card={card}
+            pluginId={pluginId}
+            inert={inert}
+            onOpenInRightSide={onOpenInRightSide}
+          />
         </div>
       ) : (
         /* 默认回退分支：`summary` 摘要模板 */
@@ -964,7 +1008,12 @@ export const UniversalLinkCard = React.memo(function UniversalLinkCard({
             ) : null}
             <InlineFieldsRow fields={card.fields} />
           </div>
-          <CardFooter card={card} pluginId={pluginId} />
+          <CardFooter
+            card={card}
+            pluginId={pluginId}
+            inert={inert}
+            onOpenInRightSide={onOpenInRightSide}
+          />
         </div>
       )}
     </div>

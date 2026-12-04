@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { ArrowLeft, ChevronsRight, Rows2, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { useBrowserStore } from '@/stores/browser.store';
 import {
   getRightSideModuleMeta,
   useUiStore,
@@ -92,9 +93,22 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
   const collapsePaneSheet = useUiStore((s) => s.collapsePaneSheet);
   const toggleRightSplit = useUiStore((s) => s.toggleRightSplit);
 
-  const { fileName: sheetFileName, dirPath: sheetDirPath } = splitSheetItemPath(
-    pane.selectedItemPath,
-  );
+  const paneKey = paneIdx === 0 ? 'pane-0' : 'pane-1';
+  const browserActiveTab = useBrowserStore((s) => {
+    const rec = s.byPane[paneKey];
+    if (!rec.activeTabId) return null;
+    return rec.tabs.find((t) => t.id === rec.activeTabId) ?? null;
+  });
+  const isBrowserTabActive = !activePluginSlot && pane.activeTab === 'browser';
+  const splitItem = splitSheetItemPath(pane.selectedItemPath);
+  const sheetFileName = isBrowserTabActive
+    ? browserActiveTab?.navState?.title || browserActiveTab?.title || browserActiveTab?.url || '新标签页'
+    : splitItem.fileName;
+  const sheetDirPath = isBrowserTabActive
+    ? browserActiveTab?.url && browserActiveTab.url !== sheetFileName
+      ? browserActiveTab.url
+      : ''
+    : splitItem.dirPath;
   const sheetTitleFallback = activePluginSlot
     ? activePluginSlot.title
     : pane.activeTab

@@ -53,3 +53,7 @@ export {
   type UseSessionLocalQueueOptions,
   type UseSessionLocalQueueResult,
 } from './LocalQueueBar';
+export {
+  PendingFirstTurnDock,
+  type PendingFirstTurnDockProps,
+} from './PendingFirstTurnDock';

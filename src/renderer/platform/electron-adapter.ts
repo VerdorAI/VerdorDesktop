@@ -22,6 +22,7 @@ import {
   ConnectionState,
   ControlBackgroundResponse__Output,
   CreateSessionInput,
+  CreateSessionStreamEnvelope,
   CreateWorktreeInput,
   DeleteSessionResponse__Output,
   DesktopPreferences,
@@ -95,6 +96,10 @@ import {
  */
 export class ElectronIpcAdapter implements VerdorClient {
   private readonly bridge: VerdorDesktopApi;
+  private readonly fallbackBootstrapListeners = new Set<
+    (envelope: CreateSessionStreamEnvelope) => void
+  >();
+  private readonly cancelledFallbackRequests = new Set<string>();
 
   /**
    * 构造 Electron IPC 适配器实例。
@@ -173,6 +178,38 @@ export class ElectronIpcAdapter implements VerdorClient {
   /** 在指定工作区创建新的 Agent 会话。 */
   createSession(req: CreateSessionInput): Promise<SessionSummary__Output> {
     return this.bridge.createSession(req);
+  }
+
+  /** 发起流式冷启动建会；旧版 Preload 缺少该桥接方法时发送 `UNIMPLEMENTED` 降级信号。 */
+  async createSessionStreamStart(
+    req: CreateSessionInput,
+    requestId?: string,
+  ): Promise<{ requestId: string }> {
+    if (typeof this.bridge.createSessionStreamStart === 'function') {
+      return this.bridge.createSessionStreamStart(req, requestId);
+    }
+    const id = requestId?.trim() || `fallback-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    queueMicrotask(() => {
+      if (this.cancelledFallbackRequests.delete(id)) return;
+      for (const listener of this.fallbackBootstrapListeners) {
+        listener({
+          requestId: id,
+          done: true,
+          errorCode: 'UNIMPLEMENTED',
+          error: 'UNIMPLEMENTED: SessionService.CreateSessionStream',
+        });
+      }
+    });
+    return { requestId: id };
+  }
+
+  /** 主动中止指定 `requestId` 对应的流式建会请求。 */
+  async createSessionStreamCancel(requestId: string): Promise<void> {
+    if (typeof this.bridge.createSessionStreamCancel === 'function') {
+      await this.bridge.createSessionStreamCancel(requestId);
+      return;
+    }
+    this.cancelledFallbackRequests.add(requestId);
   }
 
   /** 列出当前节点或指定工作区/虚拟项目/父会话下的会话摘要。 */
@@ -508,6 +545,17 @@ export class ElectronIpcAdapter implements VerdorClient {
   /** 订阅会话流式事件帧推送，返回幂等注销函数。 */
   onSessionFrame(cb: (frame: SessionServerFrame__Output) => void): () => void {
     return this.bridge.onSessionFrame(cb);
+  }
+
+  /** 订阅流式冷启动建会事件帧推送，返回幂等注销函数。 */
+  onSessionBootstrapFrame(cb: (envelope: CreateSessionStreamEnvelope) => void): () => void {
+    if (typeof this.bridge.onSessionBootstrapFrame === 'function') {
+      return this.bridge.onSessionBootstrapFrame(cb);
+    }
+    this.fallbackBootstrapListeners.add(cb);
+    return () => {
+      this.fallbackBootstrapListeners.delete(cb);
+    };
   }
 
   /** 订阅会话断流补齐后的快照刷新事件，返回幂等注销函数。 */

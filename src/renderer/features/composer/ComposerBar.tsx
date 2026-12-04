@@ -639,16 +639,19 @@ export function ComposerBar({
       }
 
       // 遵循 incidents/0008：仅局部更新用户点选的那 1 项配置键。
+      // 对话态切换执行权限（含 YOLO）即使后端初始未水合 configOptions，也必须下发 setConfigOption 由 Daemon 编排重启续跑。
       if (
         resolvedMode === 'chat' &&
-        sessionConfigOptions.length > 0 &&
+        (sessionConfigOptions.length > 0 || patch.category === 'mode') &&
         effectiveSessionId &&
         !onConfigOptionChange
       ) {
         const base =
           optimisticChatConfig?.sessionId === effectiveSessionId
             ? optimisticChatConfig.options
-            : sessionConfigOptions;
+            : sessionConfigOptions.length > 0
+              ? sessionConfigOptions
+              : activeConfigOptions;
         const nextOptions = applyPartialConfigOptionChange(base, patch.optionId, patch.value);
         setOptimisticChatConfig({ sessionId: effectiveSessionId, options: nextOptions });
         try {

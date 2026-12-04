@@ -16,12 +16,16 @@ function isPaneOccluded(state: UiStoreState, paneIdx: 0 | 1): boolean {
   const pane = state.panes[paneIdx];
   const rightSplit = state.rightSplit
     && (typeof window === 'undefined' || window.innerWidth >= MOBILE_BREAKPOINT_PX);
-  return !state.rightOpen || (paneIdx === 1 && !rightSplit) || pane.activeTab !== 'browser'
-    || Boolean(pane.activePluginTabId) || selectPaneOccludedForBrowser({ ...state, rightSplit }, paneIdx);
+  return !state.rightOpen
+    || (paneIdx === 1 && !rightSplit)
+    || pane.activeTab !== 'browser'
+    || Boolean(pane.activePluginTabId)
+    || !pane.sheetOpen
+    || selectPaneOccludedForBrowser({ ...state, rightSplit }, paneIdx);
 }
 
 /**
- * 将右侧分栏和浮层信号合并为视图遮挡状态，并为原生及 Web 预览测量同一个宿主槽位。
+ * 将右侧分栏、Sheet 展开态与浮层信号合并为视图遮挡状态，并为原生及 Web 预览测量同一个宿主槽位。
  */
 export function useBrowserOcclusion(paneIdx: 0 | 1, bridge?: DesktopBrowserBridge) {
   const paneKey = paneIdx === 0 ? 'pane-0' : 'pane-1';
@@ -33,6 +37,7 @@ export function useBrowserOcclusion(paneIdx: 0 | 1, bridge?: DesktopBrowserBridg
     const host = hostRef.current;
     if (!host) return;
     let eventOccluded = false;
+    let rafId: number | null = null;
     const readOcclusion = () => eventOccluded || isPaneOccluded(useUiStore.getState(), paneIdx);
     const readRect = () => {
       const rect = host.getBoundingClientRect();
@@ -53,10 +58,21 @@ export function useBrowserOcclusion(paneIdx: 0 | 1, bridge?: DesktopBrowserBridg
         : { width, height });
       surface?.refresh();
     };
+    const scheduleSync = () => {
+      sync();
+      if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+        if (rafId !== null) window.cancelAnimationFrame(rafId);
+        rafId = window.requestAnimationFrame(() => {
+          rafId = null;
+          sync();
+        });
+      }
+    };
     const syncOcclusion = () => {
       const occluded = readOcclusion();
       surface?.setOccluded(occluded);
       setIsOccluded(occluded);
+      if (!occluded) scheduleSync();
     };
     const onOcclusionEvent = (event: Event) => {
       const { detail } = event as CustomEvent<RightSideOcclusionEventDetail>;
@@ -68,7 +84,12 @@ export function useBrowserOcclusion(paneIdx: 0 | 1, bridge?: DesktopBrowserBridg
     observer.observe(host);
     const unsubscribeUi = useUiStore.subscribe(syncOcclusion);
     const unsubscribeBrowser = useBrowserStore.subscribe((state, previous) => {
-      if (state.byPane[paneKey].preset !== previous.byPane[paneKey].preset) sync();
+      if (
+        state.byPane[paneKey].preset !== previous.byPane[paneKey].preset ||
+        state.byPane[paneKey].activeTabId !== previous.byPane[paneKey].activeTabId
+      ) {
+        scheduleSync();
+      }
     });
     const onResize = () => {
       syncOcclusion();
@@ -85,6 +106,7 @@ export function useBrowserOcclusion(paneIdx: 0 | 1, bridge?: DesktopBrowserBridg
     sync();
 
     return () => {
+      if (rafId !== null && typeof window !== 'undefined') window.cancelAnimationFrame(rafId);
       observer.disconnect();
       unsubscribeUi();
       unsubscribeBrowser();

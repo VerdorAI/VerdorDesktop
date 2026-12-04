@@ -3,23 +3,37 @@
  */
 
 import * as React from 'react';
-import { m } from 'motion/react';
+import { AnimatePresence, m } from 'motion/react';
 import { useNavigate } from '@tanstack/react-router';
-import type { HarnessKind } from '@shared/types/index';
+import type {
+  BootstrapAuthRequiredEvent__Output,
+  HarnessKind,
+  SessionSummary__Output,
+} from '@shared/types/index';
 import { VerdorBrandIcon } from '@/components/icons';
-import { AuthGuideCard } from '@/features/approval';
+import { AuthGuideCard, PendingFirstTurnDock } from '@/features/approval';
+import { BootstrapTimeline, sanitizeBootstrapCopyText } from '@/features/chat-timeline';
 import {
   ComposerBar,
   isAuthRequiredError,
   type ComposerSubmitOutcome,
 } from '@/features/composer/index';
 import { extractProjectName } from '@/lib/format';
-import { clearInlineMotionFilter, createTransientBlurPreset } from '@/lib/motion';
+import {
+  clearInlineMotionFilter,
+  createTransientBlurPreset,
+  resolveEffectiveMotionMode,
+} from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
+import { usePetStore } from '@/stores/pet.store';
 import { sanitizeWorkspaceRpcRoot, useProjectStore } from '@/stores/project.store';
-import { useSessionStore } from '@/stores/session.store';
+import {
+  runSessionBootstrapStream,
+  useSessionStore,
+  type BootstrapStepItem,
+} from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import {
@@ -29,7 +43,7 @@ import {
 } from './WelcomeStageParts';
 
 // ==============================
-// 导出 Props 契约与私有授权辅助
+// 导出 Props 契约与私有冷启动状态模型
 // ==============================
 
 /**
@@ -52,37 +66,43 @@ interface WelcomeDraftSubmitPayload {
   readonly harnessOptions?: Record<string, string>;
 }
 
+interface FrozenPendingTurn {
+  readonly payload: WelcomeDraftSubmitPayload;
+  readonly workspaceRoot: string;
+  readonly repoIds: readonly string[];
+  readonly title: string;
+  readonly providerName: string;
+}
+
+type BootstrapUiPhase =
+  | 'idle'
+  | 'bootstrapping'
+  | 'auth_required'
+  | 'failed'
+  | 'dispatching';
+
 interface PendingAuthGuideState {
   readonly providerName: string;
   readonly reason: string;
   readonly authUrl?: string;
-  readonly pendingPayload: WelcomeDraftSubmitPayload;
 }
 
 const HTTP_URL_REGEX = /https?:\/\/[^\s"'<>)]+/i;
 
-function extractSafeAuthUrl(error: unknown): string | undefined {
-  if (error && typeof error === 'object') {
-    const rec = error as { authUrl?: unknown; url?: unknown };
-    for (const candidate of [rec.authUrl, rec.url]) {
-      if (typeof candidate === 'string' && /^https?:\/\//i.test(candidate.trim())) {
-        return candidate.trim();
-      }
-    }
-  }
-  const msg = error instanceof Error ? error.message : String(error ?? '');
+function extractSafeAuthUrl(rawText: string | undefined): string | undefined {
+  const msg = (rawText ?? '').trim();
+  if (!msg) return undefined;
   const matched = msg.match(HTTP_URL_REGEX);
   return matched?.[0];
 }
 
-function sanitizeAuthGuideReason(error: unknown): string {
-  const raw = (error instanceof Error ? error.message : String(error ?? '')).trim();
-  if (!raw) return '当前智能体凭证未就绪或已过期';
-  return raw
+function sanitizeAuthGuideReason(rawText: string | undefined): string {
+  const cleaned = sanitizeBootstrapCopyText(rawText)
     .replace(HTTP_URL_REGEX, '')
-    .replace(/\b(?:run|execute|运行|执行)\s*`[^`]+`/gi, '')
     .replace(/\s+/g, ' ')
+    .replace(/^[：:，,。\s]+|[：:，,\s]+$/g, '')
     .trim();
+  return cleaned || '当前智能体凭证未就绪或已过期';
 }
 
 // ==============================
@@ -90,15 +110,15 @@ function sanitizeAuthGuideReason(error: unknown): string {
 // ==============================
 
 /**
- * `[Renderer]` 居中新对话欢迎空态视图（作为路由槽位 `VerdorRouteViews.SessionEmptyView` 挂载）。
+ * `[Renderer]` 新建对话欢迎舞台与冷启动转场协调器（承接 `design/0022`）。
  *
  * @remarks
- * - 直接复用 `design/0019` 独立浮起输入舱 {@link ComposerBar}（`mode="welcome"`），卡片内部零 `hr`
- *   分割线，正下方轻盈上下文底座带集中呈现执行主机、已挂载项目（默认 0 挂载 `纯对话`）与技能入口；
- * - **H08 并发防重入与 `AUTH_REQUIRED` 纯 GUI 闭环**：同步提交锁命中时返回 `'skipped'` 绝不清稿；
- *   首次建会遇到 `AUTH_REQUIRED` 时保留草稿并在 `topDockSlot` 挂载 {@link AuthGuideCard}，
- *   支持系统浏览器授权与一键原地续发；
- * - 兼容旧版守护进程 `legacyDaemonMode`：仅在旧版 Daemon 模式下提示选择本地工作区目录。
+ * - `idle` 态居中展示品牌徽标、时段问候语、输入舱与快捷起步胶囊；
+ * - 提交首条消息瞬间（`T = 0ms`）采集 `getBoundingClientRect().top`，切入底部停靠布局并通过
+ *   合成层 FLIP `transform: translateY`（`full`: `280ms`，`reduced`: `140ms`，`off`: `0ms`）平滑落位；
+ * - 激活时间轴 {@link BootstrapTimeline} 与输入舱上方 {@link PendingFirstTurnDock} 并行工作，
+ *   严格在收到 `BootstrapReadyEvent` 且水合 `ConfigOptions` 后才发出首条 `submitTurn`；
+ * - 支持冷启动期无损「取消并退回编辑」、`AUTH_REQUIRED` 纯 GUI 授权续跑、切会话自动中止隔离。
  */
 export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, className }) => {
   const navigate = useNavigate();
@@ -108,8 +128,12 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
   const harnesses = useConnectionStore((s) => s.connection.harnesses);
   const sessions = useSessionStore((s) => s.sessions);
   const draftWorkspaceRoot = useSessionStore((s) => s.draftWorkspaceRoot);
+  const draftMarkup = useSessionStore((s) => s.welcomeDraftMarkup);
+  const setWelcomeDraftMarkup = useSessionStore((s) => s.setWelcomeDraftMarkup);
   const openNewSessionDraft = useSessionStore((s) => s.openNewSessionDraft);
-  const createSession = useSessionStore((s) => s.createSession);
+  const finalizeCreatedSession = useSessionStore((s) => s.finalizeCreatedSession);
+  const setSessionBootstrapRecord = useSessionStore((s) => s.setSessionBootstrapRecord);
+  const setActiveBootstrapHeader = useSessionStore((s) => s.setActiveBootstrapHeader);
   const sendCommand = useSessionStore((s) => s.sendCommand);
 
   const draftRepoIds = useProjectStore((s) => s.draftRepoIds);
@@ -126,6 +150,11 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
 
   const heroMotionRef = React.useRef<HTMLDivElement | null>(null);
   const suggestionsMotionRef = React.useRef<HTMLDivElement | null>(null);
+  const composerDockRef = React.useRef<HTMLDivElement | null>(null);
+  const pendingFlipFromTopRef = React.useRef<number | null>(null);
+
+  const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
+
   const welcomeEnterPreset = React.useMemo(
     () =>
       createTransientBlurPreset(resolvedMotionMode, {
@@ -136,6 +165,26 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
       }),
     [resolvedMotionMode, isWindowVisible],
   );
+
+  const heroExitAnim = React.useMemo(() => {
+    if (effectiveMotionMode === 'off') {
+      return undefined;
+    }
+    if (effectiveMotionMode === 'reduced') {
+      return {
+        opacity: 0,
+        y: -8,
+        filter: 'none',
+        transition: { duration: 0.12, ease: [0.2, 0, 0, 1] as const },
+      };
+    }
+    return {
+      opacity: 0,
+      y: -14,
+      filter: 'none',
+      transition: { duration: 0.18, ease: [0.2, 0, 0, 1] as const },
+    };
+  }, [effectiveMotionMode]);
 
   React.useEffect(() => {
     if (!welcomeEnterPreset.enabled) {
@@ -165,17 +214,132 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
     return 'HARNESS_KIND_BAMBOO';
   }, [harnesses]);
 
-  const [draftMarkup, setDraftMarkup] = React.useState('');
+  const setDraftMarkup = React.useCallback(
+    (next: string) => {
+      setWelcomeDraftMarkup(next);
+    },
+    [setWelcomeDraftMarkup],
+  );
   const [syncVersion, setSyncVersion] = React.useState(0);
   const [selectedHarness, setSelectedHarness] = React.useState<HarnessKind>(defaultHarnessKind);
-  const [submitting, setSubmitting] = React.useState(false);
+  const [bootstrapPhase, setBootstrapPhase] = React.useState<BootstrapUiPhase>('idle');
+  const [bootstrapSteps, setBootstrapSteps] = React.useState<readonly BootstrapStepItem[]>([]);
+  const [bootstrapFallback, setBootstrapFallback] = React.useState(false);
+  const [frozenTurn, setFrozenTurn] = React.useState<FrozenPendingTurn | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [authGuide, setAuthGuide] = React.useState<PendingAuthGuideState | null>(null);
   const [pathDialogOpen, setPathDialogOpen] = React.useState(false);
   const [manualPath, setManualPath] = React.useState(effectiveWorkspaceRoot);
 
-  // H08：同步并发锁，确保连按 Enter 命中锁时立即返回 'skipped' 且绝不清空草稿。
+  // H08 / H03 同步并发锁与流生命周期控制。
   const submittingRef = React.useRef(false);
+  const activeTokenRef = React.useRef(0);
+  const activeStreamRef = React.useRef<{ cancel: () => void } | null>(null);
+  const bootstrapStartMsRef = React.useRef(0);
+  const bootstrapAnimatedIdsRef = React.useRef<Set<string>>(new Set());
+  const pendingOutcomeResolveRef = React.useRef<((outcome: ComposerSubmitOutcome) => void) | null>(
+    null,
+  );
+  const bootstrapPhaseRef = React.useRef<BootstrapUiPhase>('idle');
+  bootstrapPhaseRef.current = bootstrapPhase;
+  const frozenTurnRef = React.useRef<FrozenPendingTurn | null>(null);
+  frozenTurnRef.current = frozenTurn;
+  const completedDispatchedRef = React.useRef(false);
+
+  const isBootstrappingLayout = bootstrapPhase !== 'idle';
+
+  const settleSubmitOutcome = React.useCallback((outcome: ComposerSubmitOutcome) => {
+    const resolver = pendingOutcomeResolveRef.current;
+    pendingOutcomeResolveRef.current = null;
+    if (resolver) {
+      resolver(outcome);
+    }
+  }, []);
+
+  // FLIP 合成层下移：仅操作 transform: translateY，结束后立即清除内联样式与 will-change。
+  React.useLayoutEffect(() => {
+    if (!isBootstrappingLayout) return;
+    const firstTop = pendingFlipFromTopRef.current;
+    pendingFlipFromTopRef.current = null;
+    const el = composerDockRef.current;
+    if (firstTop === null || !el) return;
+
+    const lastTop = el.getBoundingClientRect().top;
+    const deltaY = firstTop - lastTop;
+    if (effectiveMotionMode === 'off' || Math.abs(deltaY) < 2) {
+      return;
+    }
+
+    const durationMs = effectiveMotionMode === 'reduced' ? 140 : 280;
+    const easing =
+      effectiveMotionMode === 'reduced'
+        ? 'cubic-bezier(0.2, 0, 0, 1)'
+        : 'cubic-bezier(0.22, 1, 0.36, 1)';
+
+    el.style.transition = 'none';
+    el.style.transform = `translateY(${deltaY}px)`;
+    el.style.willChange = 'transform';
+
+    let cleaned = false;
+    let rafId = 0;
+    let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
+      el.removeEventListener('transitionend', onEnd);
+      if (fallbackTimer) {
+        clearTimeout(fallbackTimer);
+        fallbackTimer = null;
+      }
+      el.style.transition = '';
+      el.style.transform = '';
+      el.style.willChange = '';
+    };
+
+    const onEnd = (evt: TransitionEvent) => {
+      if (evt.target === el && evt.propertyName === 'transform') {
+        cleanup();
+      }
+    };
+
+    el.addEventListener('transitionend', onEnd);
+    rafId = requestAnimationFrame(() => {
+      el.style.transition = `transform ${durationMs}ms ${easing}`;
+      el.style.transform = 'translateY(0px)';
+      fallbackTimer = setTimeout(cleanup, durationMs + 50);
+    });
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      cleanup();
+    };
+  }, [isBootstrappingLayout, effectiveMotionMode]);
+
+  // 切走欢迎页或组件卸载时：始终使当前异步代次失效以防切走后抢回路由或误发；
+  // 若尚未完成发信则取消在途建会流并将冻结草稿无损归还 Store，待用户切回「新对话」继续编辑。
+  React.useEffect(() => {
+    return () => {
+      activeTokenRef.current += 1;
+      if (!completedDispatchedRef.current && bootstrapPhaseRef.current !== 'idle') {
+        if (bootstrapPhaseRef.current !== 'dispatching') {
+          activeStreamRef.current?.cancel();
+          activeStreamRef.current = null;
+        }
+        const pending = frozenTurnRef.current;
+        if (pending) {
+          const restoreMarkup = pending.payload.markup ?? pending.payload.prompt ?? '';
+          if (restoreMarkup) {
+            setWelcomeDraftMarkup(restoreMarkup);
+          }
+        }
+        submittingRef.current = false;
+        settleSubmitOutcome('skipped');
+      }
+      setActiveBootstrapHeader(null);
+      usePetStore.getState().syncPetMoodFromAppState();
+    };
+  }, [setActiveBootstrapHeader, setWelcomeDraftMarkup, settleSubmitOutcome]);
 
   React.useEffect(() => {
     if (
@@ -220,10 +384,291 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
     [manualPath, openNewSessionDraft, setWorkspaceRoot],
   );
 
+  const restoreFrozenTurnToEditor = React.useCallback(
+    (frozen: FrozenPendingTurn | null) => {
+      const markupToRestore = frozen?.payload.markup ?? frozen?.payload.prompt ?? '';
+      if (markupToRestore) {
+        setDraftMarkup(markupToRestore);
+        setSyncVersion((v) => v + 1);
+      }
+    },
+    [],
+  );
+
+  const launchBootstrapStream = React.useCallback(
+    (frozen: FrozenPendingTurn) => {
+      activeStreamRef.current?.cancel();
+      const token = ++activeTokenRef.current;
+      completedDispatchedRef.current = false;
+      submittingRef.current = true;
+      bootstrapStartMsRef.current = Date.now();
+      bootstrapAnimatedIdsRef.current = new Set();
+
+      setError(null);
+      setAuthGuide(null);
+      setBootstrapFallback(false);
+      setBootstrapSteps([]);
+      setBootstrapPhase('bootstrapping');
+      setActiveBootstrapHeader({
+        title: frozen.title,
+        providerName: frozen.providerName,
+        status: 'bootstrapping',
+      });
+      usePetStore.getState().syncPetMoodFromAppState();
+
+      let latestSteps: readonly BootstrapStepItem[] = [];
+      let latestFallback = false;
+
+      const streamHandle = runSessionBootstrapStream(
+        {
+          workspaceRoot: legacyDaemonMode ? frozen.workspaceRoot : '',
+          ...(legacyDaemonMode ? {} : { repoIds: [...frozen.repoIds] }),
+          harnessKind: frozen.payload.harnessKind,
+          ...(frozen.payload.modelProvider ? { modelProvider: frozen.payload.modelProvider } : {}),
+          ...(frozen.payload.modelId ? { modelId: frozen.payload.modelId } : {}),
+          ...(frozen.payload.harnessOptions &&
+          Object.keys(frozen.payload.harnessOptions).length > 0
+            ? { harnessOptions: frozen.payload.harnessOptions }
+            : {}),
+          title: frozen.title,
+        },
+        {
+          onStepsChange: (steps, isFallback) => {
+            if (activeTokenRef.current !== token) return;
+            latestSteps = steps;
+            latestFallback = isFallback;
+            setBootstrapSteps(steps);
+            setBootstrapFallback(isFallback);
+          },
+          onAuthRequired: (authEv: BootstrapAuthRequiredEvent__Output) => {
+            if (activeTokenRef.current !== token) return;
+            activeStreamRef.current = null;
+            submittingRef.current = false;
+            setBootstrapPhase('auth_required');
+            setBootstrapSteps((prev) =>
+              prev.map((step) =>
+                step.phase === (authEv.failedPhase || 'acp_handshake') || step.status === 'running'
+                  ? {
+                      ...step,
+                      status: 'auth_required',
+                      errorMessage: undefined,
+                    }
+                  : step,
+              ),
+            );
+            setAuthGuide({
+              providerName: authEv.providerName || frozen.providerName,
+              reason: sanitizeAuthGuideReason(authEv.reason),
+              authUrl: authEv.authUrl || extractSafeAuthUrl(authEv.reason),
+            });
+            setActiveBootstrapHeader({
+              title: frozen.title,
+              providerName: frozen.providerName,
+              status: 'auth_required',
+            });
+            usePetStore.getState().syncPetMoodFromAppState();
+          },
+          onError: (err) => {
+            if (activeTokenRef.current !== token) return;
+            activeStreamRef.current = null;
+            submittingRef.current = false;
+            if (isAuthRequiredError(err)) {
+              setBootstrapPhase('auth_required');
+              setBootstrapSteps((prev) =>
+                prev.map((step) =>
+                  step.status === 'running' || step.phase === 'acp_handshake'
+                    ? { ...step, status: 'auth_required', errorMessage: undefined }
+                    : step,
+                ),
+              );
+              setAuthGuide({
+                providerName: frozen.providerName,
+                reason: sanitizeAuthGuideReason(err.message),
+                authUrl: extractSafeAuthUrl(err.message),
+              });
+              setActiveBootstrapHeader({
+                title: frozen.title,
+                providerName: frozen.providerName,
+                status: 'auth_required',
+              });
+              usePetStore.getState().syncPetMoodFromAppState();
+              return;
+            }
+            const errMsg = sanitizeBootstrapCopyText(err.message) || '激活会话环境失败';
+            setBootstrapPhase('failed');
+            setError(errMsg);
+            setBootstrapSteps((prev) => {
+              if (prev.some((item) => item.status === 'failed')) return prev;
+              const runningIdx = prev.findIndex((item) => item.status === 'running');
+              if (runningIdx >= 0) {
+                return prev.map((item, idx) =>
+                  idx === runningIdx
+                    ? { ...item, status: 'failed', errorMessage: errMsg }
+                    : item,
+                );
+              }
+              return [
+                ...prev,
+                {
+                  id: 'bs-fallback_create',
+                  phase: 'fallback_create',
+                  status: 'failed',
+                  target: frozen.providerName,
+                  detail: '',
+                  durationMs: Math.max(0, Date.now() - bootstrapStartMsRef.current),
+                  startedAtMs: bootstrapStartMsRef.current,
+                  errorMessage: errMsg,
+                },
+              ];
+            });
+            setActiveBootstrapHeader({
+              title: frozen.title,
+              providerName: frozen.providerName,
+              status: 'failed',
+            });
+            usePetStore.getState().syncPetMoodFromAppState();
+          },
+          onReady: (created: SessionSummary__Output, isFallback: boolean) => {
+            if (activeTokenRef.current !== token) return;
+            activeStreamRef.current = null;
+            setBootstrapPhase('dispatching');
+
+            const totalDurationMs = Math.max(0, Date.now() - bootstrapStartMsRef.current);
+            const settledSteps = latestSteps.map((step) =>
+              step.status === 'running'
+                ? {
+                    ...step,
+                    status: 'completed' as const,
+                    durationMs:
+                      step.durationMs > 0
+                        ? step.durationMs
+                        : Math.max(0, Date.now() - step.startedAtMs),
+                  }
+                : step,
+            );
+            const effectiveFallback = isFallback || latestFallback;
+            const hasReadyOrFallback = settledSteps.some(
+              (s) => s.phase === 'ready' || (effectiveFallback && s.phase === 'fallback_create'),
+            );
+            const finalSteps: BootstrapStepItem[] = hasReadyOrFallback
+              ? settledSteps
+              : [
+                  ...settledSteps,
+                  {
+                    id: 'bs-ready',
+                    phase: 'ready',
+                    status: 'completed',
+                    target: frozen.providerName,
+                    detail: '',
+                    durationMs: totalDurationMs,
+                    startedAtMs: bootstrapStartMsRef.current,
+                  },
+                ];
+            setBootstrapSteps(finalSteps);
+
+            const animatedIds = Array.from(
+              new Set([
+                ...bootstrapAnimatedIdsRef.current,
+                ...finalSteps.map((step) => step.id),
+              ]),
+            );
+            setSessionBootstrapRecord(created.sessionId, {
+              sessionId: created.sessionId,
+              steps: finalSteps,
+              animatedStepIds: animatedIds,
+              totalDurationMs,
+              isFallback: effectiveFallback,
+            });
+
+            void (async () => {
+              try {
+                await finalizeCreatedSession(created, frozen.workspaceRoot);
+                if (activeTokenRef.current !== token) return;
+
+                // 严格门控：仅在收到 BootstrapReadyEvent 并完成会话水合后才正式提交首条消息。
+                await sendCommand({
+                  sessionId: created.sessionId,
+                  submitTurn: {
+                    prompt: frozen.payload.prompt,
+                    mentions: [...frozen.payload.mentions],
+                    ...(frozen.payload.modelProvider
+                      ? { modelProvider: frozen.payload.modelProvider }
+                      : {}),
+                    ...(frozen.payload.modelId ? { modelId: frozen.payload.modelId } : {}),
+                  },
+                });
+                if (activeTokenRef.current !== token) return;
+
+                if (!legacyDaemonMode) {
+                  setDraftRepoIds([]);
+                }
+                completedDispatchedRef.current = true;
+                setActiveBootstrapHeader(null);
+                usePetStore.getState().syncPetMoodFromAppState();
+                submittingRef.current = false;
+                settleSubmitOutcome('sent');
+
+                const targetNodeId =
+                  activeNodeId || useConnectionStore.getState().activeNodeId;
+                if (targetNodeId) {
+                  void navigate({
+                    to: '/nodes/$nodeId/sessions/$sessionId',
+                    params: { nodeId: targetNodeId, sessionId: created.sessionId },
+                    replace: true,
+                  });
+                }
+              } catch (dispatchErr) {
+                if (activeTokenRef.current !== token) return;
+                submittingRef.current = false;
+                setActiveBootstrapHeader(null);
+                usePetStore.getState().syncPetMoodFromAppState();
+                settleSubmitOutcome('failed');
+                setError(
+                  dispatchErr instanceof Error ? dispatchErr.message : String(dispatchErr),
+                );
+                setBootstrapPhase('failed');
+              }
+            })();
+          },
+        },
+      );
+
+      activeStreamRef.current = streamHandle;
+    },
+    [
+      activeNodeId,
+      finalizeCreatedSession,
+      legacyDaemonMode,
+      navigate,
+      sendCommand,
+      setActiveBootstrapHeader,
+      setDraftRepoIds,
+      setSessionBootstrapRecord,
+      settleSubmitOutcome,
+    ],
+  );
+
+  const handleCancelAndRestoreDraft = React.useCallback(() => {
+    activeTokenRef.current += 1;
+    activeStreamRef.current?.cancel();
+    activeStreamRef.current = null;
+    submittingRef.current = false;
+
+    restoreFrozenTurnToEditor(frozenTurn);
+    setFrozenTurn(null);
+    setBootstrapSteps([]);
+    setAuthGuide(null);
+    setError(null);
+    setBootstrapPhase('idle');
+    setActiveBootstrapHeader(null);
+    usePetStore.getState().syncPetMoodFromAppState();
+    settleSubmitOutcome('skipped');
+  }, [frozenTurn, restoreFrozenTurnToEditor, setActiveBootstrapHeader, settleSubmitOutcome]);
+
   const handleSubmitDraft = React.useCallback(
     async (payload: WelcomeDraftSubmitPayload): Promise<ComposerSubmitOutcome> => {
       const text = payload.prompt.trim();
-      if (!text || submittingRef.current) {
+      if (!text || submittingRef.current || bootstrapPhaseRef.current !== 'idle') {
         return 'skipped';
       }
 
@@ -250,87 +695,51 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
         }
       }
 
-      submittingRef.current = true;
-      setSubmitting(true);
-      setError(null);
-      try {
-        const title = text.length > 36 ? `${text.slice(0, 36)}…` : text;
-        const created = await createSession({
-          workspaceRoot: legacyDaemonMode ? workspace : '',
-          ...(legacyDaemonMode ? {} : { repoIds: [...draftRepoIds] }),
-          harnessKind: payload.harnessKind,
-          ...(payload.modelProvider ? { modelProvider: payload.modelProvider } : {}),
-          ...(payload.modelId ? { modelId: payload.modelId } : {}),
-          ...(payload.harnessOptions && Object.keys(payload.harnessOptions).length > 0
-            ? { harnessOptions: payload.harnessOptions }
-            : {}),
-          title,
-        });
+      // 在切入 bootstrapping 布局前精确测量输入舱几何纵坐标，驱动 FLIP 下移。
+      pendingFlipFromTopRef.current =
+        composerDockRef.current?.getBoundingClientRect().top ?? null;
 
-        await sendCommand({
-          sessionId: created.sessionId,
-          submitTurn: {
-            prompt: text,
-            mentions: payload.mentions,
-            ...(payload.modelProvider ? { modelProvider: payload.modelProvider } : {}),
-            ...(payload.modelId ? { modelId: payload.modelId } : {}),
-          },
-        });
+      const title = text.length > 36 ? `${text.slice(0, 36)}…` : text;
+      const providerName = resolveHarnessDisplayName(payload.harnessKind, harnesses);
+      const frozen: FrozenPendingTurn = {
+        payload,
+        workspaceRoot: workspace,
+        repoIds: [...draftRepoIds],
+        title,
+        providerName,
+      };
 
-        if (!legacyDaemonMode) {
-          setDraftRepoIds([]);
-        }
+      // 冻结首条快照并转交 PendingFirstTurnDock，清空编辑区防止重复误触。
+      setFrozenTurn(frozen);
+      setDraftMarkup('');
+      setSyncVersion((v) => v + 1);
 
-        setAuthGuide(null);
-        setDraftMarkup('');
-        setSyncVersion((v) => v + 1);
-
-        const targetNodeId = activeNodeId || useConnectionStore.getState().activeNodeId;
-        if (targetNodeId) {
-          void navigate({
-            to: '/nodes/$nodeId/sessions/$sessionId',
-            params: { nodeId: targetNodeId, sessionId: created.sessionId },
-          });
-        }
-        return 'sent';
-      } catch (err) {
-        if (isAuthRequiredError(err)) {
-          setError(null);
-          setAuthGuide({
-            providerName: resolveHarnessDisplayName(payload.harnessKind, harnesses),
-            reason: sanitizeAuthGuideReason(err),
-            authUrl: extractSafeAuthUrl(err),
-            pendingPayload: payload,
-          });
-          return 'failed';
-        }
-        setError(err instanceof Error ? err.message : String(err));
-        return 'failed';
-      } finally {
-        submittingRef.current = false;
-        setSubmitting(false);
-      }
+      return new Promise<ComposerSubmitOutcome>((resolve) => {
+        pendingOutcomeResolveRef.current = resolve;
+        launchBootstrapStream(frozen);
+      });
     },
     [
-      activeNodeId,
       capabilities.canSelectLocalDir,
-      createSession,
       draftRepoIds,
       effectiveWorkspaceRoot,
       harnesses,
+      launchBootstrapStream,
       legacyDaemonMode,
-      navigate,
       openNewSessionDraft,
-      sendCommand,
-      setDraftRepoIds,
       setWorkspaceRoot,
     ],
   );
 
-  const handleResumeAuthSubmit = React.useCallback(async () => {
-    if (!authGuide) return;
-    await handleSubmitDraft(authGuide.pendingPayload);
-  }, [authGuide, handleSubmitDraft]);
+  const handleResumeAuthSubmit = React.useCallback(() => {
+    if (!frozenTurn) return;
+    launchBootstrapStream(frozenTurn);
+  }, [frozenTurn, launchBootstrapStream]);
+
+  const handleRetryBootstrap = React.useCallback(() => {
+    if (!frozenTurn) return;
+    launchBootstrapStream(frozenTurn);
+  }, [frozenTurn, launchBootstrapStream]);
 
   const handleOpenSettings = React.useCallback(
     (section: 'projects' | 'harnesses') => {
@@ -346,74 +755,120 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
   );
 
   const latestSession = sessions[0] ?? null;
+  const activeProviderDisplayName =
+    frozenTurn?.providerName || resolveHarnessDisplayName(selectedHarness, harnesses);
 
-  const welcomePlaceholder = legacyDaemonMode
-    ? effectiveWorkspaceRoot
-      ? `你想在 ${projectName} 中处理哪项任务？`
-      : '选择项目文件夹，输入任务开启新对话…'
-    : '有什么可以帮你？输入 @ 引用文件，/ 使用指令…';
+  const welcomePlaceholder = isBootstrappingLayout
+    ? '会话环境激活中，可点击上方「取消并退回编辑」调整首条消息…'
+    : legacyDaemonMode
+      ? effectiveWorkspaceRoot
+        ? `你想在 ${projectName} 中处理哪项任务？`
+        : '选择项目文件夹，输入任务开启新对话…'
+      : '有什么可以帮你？输入 @ 引用文件，/ 使用指令…';
 
-  const authDockNode = authGuide ? (
+  const topDockNode = authGuide ? (
     <AuthGuideCard
       providerName={authGuide.providerName}
       reason={authGuide.reason}
       authUrl={authGuide.authUrl}
-      busy={submitting}
+      busy={bootstrapPhase === 'bootstrapping'}
       onResumeSubmit={handleResumeAuthSubmit}
-      onDismiss={() => setAuthGuide(null)}
+      onDismiss={handleCancelAndRestoreDraft}
+    />
+  ) : isBootstrappingLayout && frozenTurn ? (
+    <PendingFirstTurnDock
+      promptPreview={frozenTurn.payload.prompt}
+      dispatching={bootstrapPhase === 'dispatching'}
+      onCancelAndRestore={handleCancelAndRestoreDraft}
     />
   ) : null;
 
   return (
     <section
       data-slot="welcome-stage"
+      data-bootstrap-phase={bootstrapPhase}
       className={cn(
-        'contain-panel flex h-full w-full flex-col items-center justify-center overflow-y-auto px-6 pb-16',
+        'contain-panel flex h-full w-full flex-col items-center overflow-y-auto px-6',
+        isBootstrappingLayout ? 'justify-between pt-4 pb-4' : 'justify-center pb-16',
         className,
       )}
     >
-      <div className="flex w-full max-w-[740px] flex-col items-center">
-        <m.div
-          ref={heroMotionRef}
-          initial={welcomeEnterPreset.initial}
-          animate={welcomeEnterPreset.animate}
-          transition={welcomeEnterPreset.transition}
-          onAnimationComplete={() => clearInlineMotionFilter(heroMotionRef.current)}
-          className="flex flex-col items-center"
+      {isBootstrappingLayout ? (
+        <div
+          data-slot="welcome-bootstrap-canvas"
+          className="flex min-h-0 w-full max-w-[740px] flex-1 flex-col justify-start overflow-y-auto pt-4 pb-6"
         >
-          <VerdorBrandIcon size={38} className="mb-4" />
+          <BootstrapTimeline
+            steps={bootstrapSteps}
+            providerName={activeProviderDisplayName}
+            isBootstrapping={bootstrapPhase === 'bootstrapping' || bootstrapPhase === 'dispatching'}
+            isFallback={bootstrapFallback}
+            animatedStepIds={bootstrapAnimatedIdsRef.current}
+            onRetry={bootstrapPhase === 'failed' ? handleRetryBootstrap : undefined}
+            onBackToEdit={bootstrapPhase === 'failed' ? handleCancelAndRestoreDraft : undefined}
+          />
+        </div>
+      ) : null}
 
-          <h1 className="font-serif text-[32px] font-medium tracking-[-0.01em] text-foreground">
-            {resolveTimeGreeting(greetingName)}
-          </h1>
-          <p className="mt-1.5 text-[14px] text-muted-foreground">
-            隐于数字幽篁之中，以静谧之心破解代码繁局
-          </p>
-        </m.div>
+      <div
+        className={cn(
+          'flex w-full max-w-[740px] flex-col items-center',
+          isBootstrappingLayout && 'shrink-0',
+        )}
+      >
+        <AnimatePresence initial={false}>
+          {!isBootstrappingLayout ? (
+            <m.div
+              key="welcome-hero"
+              ref={heroMotionRef}
+              initial={welcomeEnterPreset.initial}
+              animate={welcomeEnterPreset.animate}
+              exit={heroExitAnim}
+              transition={welcomeEnterPreset.transition}
+              onAnimationComplete={() => clearInlineMotionFilter(heroMotionRef.current)}
+              className="flex flex-col items-center"
+            >
+              <VerdorBrandIcon size={38} className="mb-4" />
 
-        {/* 复用独立浮起零 hr 输入舱、AUTH_REQUIRED 纯 GUI 引导卡与下方轻盈上下文底座带 */}
-        <ComposerBar
-          mode="welcome"
-          sessionId={null}
-          workspaceRoot={effectiveWorkspaceRoot}
-          draftMarkup={draftMarkup}
-          syncVersion={syncVersion}
-          onDraftMarkupChange={setDraftMarkup}
-          selectedHarnessKind={selectedHarness}
-          onHarnessChange={setSelectedHarness}
-          onSubmitDraft={handleSubmitDraft}
-          topDockSlot={authDockNode}
-          submitting={submitting}
-          placeholder={welcomePlaceholder}
-          onChooseLegacyWorkspace={() => void handleChooseWorkspace()}
-          legacyWorkspaceRoot={effectiveWorkspaceRoot}
-          onOpenConnectNodes={() => void navigate({ to: '/connect' })}
-          onOpenProjectSettings={() => handleOpenSettings('projects')}
-          onOpenSettings={() => handleOpenSettings('harnesses')}
-          className="mt-7 w-full"
-        />
+              <h1 className="font-serif text-[32px] font-medium tracking-[-0.01em] text-foreground">
+                {resolveTimeGreeting(greetingName)}
+              </h1>
+              <p className="mt-1.5 text-[14px] text-muted-foreground">
+                隐于数字幽篁之中，以静谧之心破解代码繁局
+              </p>
+            </m.div>
+          ) : null}
+        </AnimatePresence>
 
-        {error ? (
+        {/* FLIP 合成层包裹容器：确保输入舱、上方停靠卡与下方上下文底座带同步下移落位 */}
+        <div
+          ref={composerDockRef}
+          data-slot="welcome-composer-dock"
+          className={cn('w-full', !isBootstrappingLayout && 'mt-7')}
+        >
+          <ComposerBar
+            mode="welcome"
+            sessionId={null}
+            workspaceRoot={effectiveWorkspaceRoot}
+            draftMarkup={draftMarkup}
+            syncVersion={syncVersion}
+            onDraftMarkupChange={setDraftMarkup}
+            selectedHarnessKind={selectedHarness}
+            onHarnessChange={setSelectedHarness}
+            onSubmitDraft={handleSubmitDraft}
+            topDockSlot={topDockNode}
+            submitting={isBootstrappingLayout}
+            placeholder={welcomePlaceholder}
+            onChooseLegacyWorkspace={() => void handleChooseWorkspace()}
+            legacyWorkspaceRoot={effectiveWorkspaceRoot}
+            onOpenConnectNodes={() => void navigate({ to: '/connect' })}
+            onOpenProjectSettings={() => handleOpenSettings('projects')}
+            onOpenSettings={() => handleOpenSettings('harnesses')}
+            className="w-full"
+          />
+        </div>
+
+        {error && !isBootstrappingLayout ? (
           <div
             role="alert"
             className="mt-3 w-full rounded-xl border border-destructive/30 bg-destructive/8 px-3.5 py-2 text-[12.5px] text-destructive"
@@ -422,58 +877,64 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
           </div>
         ) : null}
 
-        {/* 快捷起步胶囊（仅展示当前立即可执行的正面建议） */}
-        <m.div
-          ref={suggestionsMotionRef}
-          data-slot="welcome-suggestions"
-          initial={welcomeEnterPreset.initial}
-          animate={welcomeEnterPreset.animate}
-          transition={welcomeEnterPreset.transition}
-          onAnimationComplete={() => clearInlineMotionFilter(suggestionsMotionRef.current)}
-          className="mt-4 flex flex-wrap justify-center gap-2"
-        >
-          <button
-            type="button"
-            data-slot="welcome-suggestion-primary"
-            onClick={() => {
-              if (latestSession && activeNodeId) {
-                void navigate({
-                  to: '/nodes/$nodeId/sessions/$sessionId',
-                  params: { nodeId: activeNodeId, sessionId: latestSession.sessionId },
-                });
-              } else {
-                setDraftMarkup('帮我梳理当前项目的目录结构与模块职责。');
-                setSyncVersion((v) => v + 1);
-              }
-            }}
-            className="rounded-full border border-border bg-card px-3.5 py-1.5 text-[13px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-          >
-            {latestSession
-              ? `继续「${(latestSession.title || '最近对话').slice(0, 18)}」`
-              : '梳理项目目录与模块职责'}
-          </button>
+        {/* 快捷起步胶囊（仅在 welcome 静息态展示，冷启动瞬间同步退场） */}
+        <AnimatePresence initial={false}>
+          {!isBootstrappingLayout ? (
+            <m.div
+              key="welcome-suggestions"
+              ref={suggestionsMotionRef}
+              data-slot="welcome-suggestions"
+              initial={welcomeEnterPreset.initial}
+              animate={welcomeEnterPreset.animate}
+              exit={heroExitAnim}
+              transition={welcomeEnterPreset.transition}
+              onAnimationComplete={() => clearInlineMotionFilter(suggestionsMotionRef.current)}
+              className="mt-4 flex flex-wrap justify-center gap-2"
+            >
+              <button
+                type="button"
+                data-slot="welcome-suggestion-primary"
+                onClick={() => {
+                  if (latestSession && activeNodeId) {
+                    void navigate({
+                      to: '/nodes/$nodeId/sessions/$sessionId',
+                      params: { nodeId: activeNodeId, sessionId: latestSession.sessionId },
+                    });
+                  } else {
+                    setDraftMarkup('帮我梳理当前项目的目录结构与模块职责。');
+                    setSyncVersion((v) => v + 1);
+                  }
+                }}
+                className="rounded-full border border-border bg-card px-3.5 py-1.5 text-[13px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+              >
+                {latestSession
+                  ? `继续「${(latestSession.title || '最近对话').slice(0, 18)}」`
+                  : '梳理项目目录与模块职责'}
+              </button>
 
-          <button
-            type="button"
-            data-slot="welcome-suggestion-troubleshoot"
-            onClick={() => {
-              setDraftMarkup('帮我排查最近的构建或测试报错，定位根因并给出修复方案。');
-              setSyncVersion((v) => v + 1);
-            }}
-            className="rounded-full border border-border bg-card px-3.5 py-1.5 text-[13px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-          >
-            排查构建或测试报错
-          </button>
+              <button
+                type="button"
+                data-slot="welcome-suggestion-troubleshoot"
+                onClick={() => {
+                  setDraftMarkup('帮我排查最近的构建或测试报错，定位根因并给出修复方案。');
+                  setSyncVersion((v) => v + 1);
+                }}
+                className="rounded-full border border-border bg-card px-3.5 py-1.5 text-[13px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+              >
+                排查构建或测试报错
+              </button>
 
-          <button
-            type="button"
-            data-slot="welcome-suggestion-connect-remote"
-            onClick={() => void navigate({ to: '/connect' })}
-            className="rounded-full border border-border bg-card px-3.5 py-1.5 text-[13px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-          >
-            连接远端设备
-          </button>
-        </m.div>
+              <button
+                type="button"
+                data-slot="welcome-suggestion-connect-remote"
+                onClick={() => void navigate({ to: '/connect' })}
+                className="rounded-full border border-border bg-card px-3.5 py-1.5 text-[13px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+              >
+                连接远端设备
+              </button>
+            </m.div>
+          ) : null}
+        </AnimatePresence>
       </div>
 
       <ManualWorkspacePathDialog

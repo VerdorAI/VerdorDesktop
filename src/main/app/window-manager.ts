@@ -1,4 +1,4 @@
-import { BrowserWindow, screen, type BrowserWindowConstructorOptions } from 'electron';
+import { BrowserWindow, screen, shell, type BrowserWindowConstructorOptions } from 'electron';
 import path from 'node:path';
 import type { BrowserSurfaceManager } from '../browser';
 import type { DesktopStore, WindowBoundsState } from '../storage/desktop-store';
@@ -238,6 +238,23 @@ export class WindowManager {
 
     if (saved?.isMaximized) {
       win.maximize();
+    }
+
+    // 禁止渲染层 target="_blank" / window.open 弹出裸 Electron 窗口；仅白名单 HTTP(S) 转交系统默认浏览器。
+    if (typeof win.webContents?.setWindowOpenHandler === 'function') {
+      win.webContents.setWindowOpenHandler(({ url }) => {
+        try {
+          const parsed = new URL(url);
+          if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+            void shell.openExternal(parsed.href).catch((error: unknown) => {
+              console.warn('打开系统外部浏览器失败', error);
+            });
+          }
+        } catch {
+          // 忽略非法 URL
+        }
+        return { action: 'deny' };
+      });
     }
 
     this.loadRouteIntoWindow(win);

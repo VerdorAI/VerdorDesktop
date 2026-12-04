@@ -140,4 +140,33 @@ describe('Right Files workspace contracts', () => {
     expect(['guide.MDX', 'icons/logo.svg', 'preview.WEBP', 'bin/file.zip', 'code.tsx'].map(getFilePreviewKind))
       .toEqual(['markdown', 'svg', 'image', 'source', 'source']);
   });
+
+  it('切换项目工作区时退订旧工作区监听，且非活跃工作区 Git 通知不触发后台拉取', async () => {
+    vi.useFakeTimers();
+    const otherRoot = '/fixture/other';
+    const watchWorkspaceDirs = vi.fn(async ({ workspaceRoot }: { workspaceRoot: string }) => ({
+      watchedCount: 1, truncated: false, workspaceRoot,
+    }));
+    const getGitStatus = vi.fn(async () => ({
+      isGitRepo: true, branch: 'main', headCommit: 'abc', dirty: false, ahead: 0, behind: 0, changes: [],
+    }));
+    client({ watchWorkspaceDirs, getGitStatus, listWorktrees: async () => [] });
+
+    ws().setWorkspaceRoot(root);
+    ws().setExpandedDirs(root, ['src']);
+    await vi.advanceTimersByTimeAsync(220);
+    expect(watchWorkspaceDirs).toHaveBeenCalledWith({
+      workspaceRoot: root, relativeDirs: ['', 'src'], includeGitDir: true,
+    });
+
+    // 切换到另一项目，应主动退订旧工作区监听
+    ws().setWorkspaceRoot(otherRoot);
+    expect(watchWorkspaceDirs).toHaveBeenCalledWith({
+      workspaceRoot: root, relativeDirs: [], includeGitDir: false,
+    });
+
+    // 非活跃工作区收到 gitChanged 通知时，仅清理缓存而不在后台触发 getGitStatus
+    ws().invalidateDirectories(root, [], true);
+    expect(getGitStatus).not.toHaveBeenCalled();
+  });
 });

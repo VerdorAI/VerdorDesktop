@@ -1,8 +1,9 @@
 import * as React from 'react';
 import { PreviewCard } from '@base-ui/react/preview-card';
-import { ExternalLink, Globe } from 'lucide-react';
+import { Globe, PanelRightOpen } from 'lucide-react';
 import type { LinkCardData, PreviewLinkSourceKind } from '@shared/types/index';
 import { cn } from '@/lib/utils';
+import { useBrowserStore } from '@/stores/browser.store';
 import { useUiStore } from '@/stores/ui.store';
 import { FileHoverCard, type FileSnippetSource } from './FileHoverCard';
 import { ImageHoverCard, type ImageHoverCardProps } from './ImageHoverCard';
@@ -119,7 +120,7 @@ function getFallbackTooltipLabel(route: ClassifiedLinkTarget): {
   }
   return {
     host: route.displayHost || route.href,
-    hint: '点击在新窗口打开',
+    hint: '点击在右侧浏览器打开',
   };
 }
 
@@ -249,6 +250,39 @@ export function LinkHoverCard({
   const isFileLink = route.kind === 'file';
   const hasImagePreview = Boolean(imagePreview && imagePreview.src);
   const isHttpLink = /^https?:\/\//i.test(href);
+  const handleOpenInRightSideResolved = React.useCallback(() => {
+    setHoverOpen(false);
+    if (onOpenInRightSide) {
+      onOpenInRightSide();
+      return;
+    }
+    if (isHttpLink) {
+      useBrowserStore.getState().openUrlInRightBrowser(href, undefined, {
+        openSheet: true,
+        title: card?.title || linkText || undefined,
+      });
+    }
+  }, [card?.title, href, isHttpLink, linkText, onOpenInRightSide]);
+
+  const handleEffectiveLinkClick = React.useCallback(
+    (e: React.MouseEvent<HTMLAnchorElement>) => {
+      onLinkClick?.(e);
+      if (e.defaultPrevented) return;
+      if (
+        isHttpLink &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.shiftKey &&
+        !e.altKey &&
+        e.button === 0
+      ) {
+        e.preventDefault();
+        handleOpenInRightSideResolved();
+      }
+    },
+    [handleOpenInRightSideResolved, isHttpLink, onLinkClick],
+  );
+
   const linkClassName = cn(
     bareTrigger
       ? 'thread-link inline-flex max-w-full align-baseline no-underline cursor-pointer'
@@ -266,7 +300,8 @@ export function LinkHoverCard({
         rel={isHttpLink ? 'noreferrer noopener' : undefined}
         title={title}
         data-hover-disabled="true"
-        onClick={onLinkClick}
+        data-open-browser={isHttpLink ? 'true' : undefined}
+        onClick={handleEffectiveLinkClick}
         className={linkClassName}
       >
         {children}
@@ -298,7 +333,7 @@ export function LinkHoverCard({
       source={source}
       pluginId={pluginId}
       onOpenChange={handleContextMenuOpenChange}
-      onOpenInRightSide={onOpenInRightSide}
+      onOpenInRightSide={handleOpenInRightSideResolved}
     >
       <PreviewCard.Root
         open={contextMenuOpen ? false : hoverOpen}
@@ -314,9 +349,10 @@ export function LinkHoverCard({
           title={title}
           data-default-side={defaultSide}
           data-default-align={defaultAlign}
+          data-open-browser={isHttpLink ? 'true' : undefined}
           onMouseEnter={handleMouseEnter}
           onMouseMove={handlePointerTrack}
-          onClick={onLinkClick}
+          onClick={handleEffectiveLinkClick}
           className={linkClassName}
         >
           {children}
@@ -341,7 +377,7 @@ export function LinkHoverCard({
               {hasImagePreview && imagePreview ? (
                 <ImageHoverCard
                   {...imagePreview}
-                  onOpenInRightSide={onOpenInRightSide}
+                  onOpenInRightSide={handleOpenInRightSideResolved}
                 />
               ) : isFileLink ? (
                 <FileHoverCard
@@ -349,7 +385,7 @@ export function LinkHoverCard({
                   patch={patch}
                   workspaceRoot={workspaceRoot}
                   snippetSource={fileSnippetSource}
-                  onOpenInRightSide={onOpenInRightSide}
+                  onOpenInRightSide={handleOpenInRightSideResolved}
                 />
               ) : hasRichCard && card ? (
                 <UniversalLinkCard
@@ -357,25 +393,44 @@ export function LinkHoverCard({
                   source={source}
                   pluginId={pluginId}
                   onOpenPlugin={onOpenPlugin}
+                  onOpenInRightSide={isHttpLink ? handleOpenInRightSideResolved : undefined}
                 />
               ) : fallbackTip ? (
-                <div className="flex max-w-[300px] items-center gap-2 rounded-lg border border-border bg-popover px-2.5 py-1.5 text-[12px] text-popover-foreground shadow-[var(--shadow-popover)]">
-                  <Globe className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate font-mono text-[11.5px] font-medium text-foreground">
-                      {fallbackTip.host}
+                isHttpLink ? (
+                  <button
+                    type="button"
+                    data-slot="link-fallback-open-browser"
+                    data-open-browser="true"
+                    onClick={handleOpenInRightSideResolved}
+                    className="flex max-w-[300px] items-center gap-2 rounded-lg border border-border bg-popover px-2.5 py-1.5 text-left text-[12px] text-popover-foreground shadow-[var(--shadow-popover)] tx-fast cursor-pointer hover:bg-accent/60"
+                  >
+                    <Globe className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate font-mono text-[11.5px] font-medium text-foreground">
+                        {fallbackTip.host}
+                      </div>
+                      <div className="truncate text-[11px] text-muted-foreground">
+                        {fallbackTip.hint}
+                      </div>
                     </div>
-                    <div className="truncate text-[11px] text-muted-foreground">
-                      {fallbackTip.hint}
-                    </div>
-                  </div>
-                  {isHttpLink ? (
-                    <ExternalLink
-                      className="size-3 shrink-0 text-muted-foreground/80"
+                    <PanelRightOpen
+                      className="size-3.5 shrink-0 text-muted-foreground/80"
                       strokeWidth={1.75}
                     />
-                  ) : null}
-                </div>
+                  </button>
+                ) : (
+                  <div className="flex max-w-[300px] items-center gap-2 rounded-lg border border-border bg-popover px-2.5 py-1.5 text-[12px] text-popover-foreground shadow-[var(--shadow-popover)]">
+                    <Globe className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate font-mono text-[11.5px] font-medium text-foreground">
+                        {fallbackTip.host}
+                      </div>
+                      <div className="truncate text-[11px] text-muted-foreground">
+                        {fallbackTip.hint}
+                      </div>
+                    </div>
+                  </div>
+                )
               ) : null}
             </PreviewCard.Popup>
           </PreviewCard.Positioner>

@@ -501,11 +501,14 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
         className={cn(
           'flex min-h-0 flex-1 flex-col overflow-hidden',
           isMobileFullscreenSheet &&
-            '[&_[data-slot=right-git-list]]:hidden [&_[data-slot=right-files-list]]:hidden',
+            '[&_[data-slot=right-git-list]]:hidden [&_[data-slot=right-files-list]]:hidden [&_[data-slot=right-browser-list]]:hidden',
         )}
       >
         {pane.openTabs.includes('terminal') ? (
           <RightSideTerminalTab paneIdx={paneIdx} visible={effectiveActiveTab === 'terminal'} />
+        ) : null}
+        {pane.openTabs.includes('browser') ? (
+          <RightSideBrowserTab paneIdx={paneIdx} visible={effectiveActiveTab === 'browser'} />
         ) : null}
         {effectiveActiveTab === null ? (
           <RightModuleLaunchpad paneIdx={paneIdx} />
@@ -522,8 +525,6 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
           <RightFilesPane paneIdx={paneIdx} pane={pane} />
         ) : effectiveActiveTab === 'board' ? (
           <RightSideBoardTab paneIdx={paneIdx} />
-        ) : effectiveActiveTab === 'browser' ? (
-          <RightSideBrowserTab paneIdx={paneIdx} />
         ) : null}
       </div>
     </aside>

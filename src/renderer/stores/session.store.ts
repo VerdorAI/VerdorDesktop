@@ -30,7 +30,11 @@ import {
   resetSessionBatcherForTests,
 } from './session/helpers';
 import type {
+  ActiveBootstrapHeader,
+  BootstrapStepItem,
+  BootstrapStepRuntimeStatus,
   ProjectSessionGroup,
+  SessionBootstrapRecord,
   SessionStoreState,
   StreamGapNotice,
 } from './session/types';
@@ -40,10 +44,15 @@ import type {
 // ==============================
 
 export type {
+  ActiveBootstrapHeader,
+  BootstrapStepItem,
+  BootstrapStepRuntimeStatus,
   ProjectSessionGroup,
+  SessionBootstrapRecord,
   SessionStoreState,
   StreamGapNotice,
 };
+export { runSessionBootstrapStream } from './session/bootstrap';
 export { groupSessionsByProject, resetSessionBatcherForTests };
 
 // ==============================
@@ -239,6 +248,9 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   pendingApprovalIdsBySession: {},
   subSessionsByParentId: {},
   loadingSubSessionsByParentId: {},
+  bootstrapRecordBySessionId: {},
+  activeBootstrapHeader: null,
+  welcomeDraftMarkup: '',
 
   refreshSessions: async (workspaceRoot = '', projectId = '') => {
     const gen = ++refreshSessionsGen;
@@ -544,21 +556,58 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     }));
   },
 
-  createSession: async (input) => {
+  setSessionBootstrapRecord: (sessionId, record) => {
+    const id = sessionId.trim();
+    if (!id) return;
+    set((prev) => ({
+      bootstrapRecordBySessionId: {
+        ...prev.bootstrapRecordBySessionId,
+        [id]: record,
+      },
+    }));
+  },
+
+  setActiveBootstrapHeader: (header) => {
+    set({ activeBootstrapHeader: header });
+  },
+
+  setWelcomeDraftMarkup: (markup) => {
+    set({ welcomeDraftMarkup: markup });
+  },
+
+  finalizeCreatedSession: async (rawCreated, workspaceRootHint) => {
     const client = getVerdorClient();
-    const created = normalizeSessionSummary(await client.createSession(input));
-    const resolvedRoot = (input.workspaceRoot ?? created.workspaceRoot ?? '').trim();
+    const created = normalizeSessionSummary(rawCreated);
+    const resolvedRoot = (workspaceRootHint ?? created.workspaceRoot ?? '').trim();
     if (resolvedRoot) {
       void client.updatePreferences({ lastWorkspaceRoot: resolvedRoot }).catch(() => {});
     }
-    set({ draftWorkspaceRoot: resolvedRoot });
+    set((prev) => {
+      const nextSessions = isSubSessionSummary(created)
+        ? prev.sessions
+        : [created, ...prev.sessions.filter((item) => item.sessionId !== created.sessionId)];
+      return {
+        draftWorkspaceRoot: resolvedRoot,
+        sessions: nextSessions,
+        view: {
+          ...prev.view,
+          session: created,
+        },
+      };
+    });
     if (isSubSessionSummary(created)) {
       get().upsertSubSession(created);
     } else {
-      await get().refreshSessions();
+      void get().refreshSessions();
     }
     await get().selectSession(created.sessionId);
     return created;
+  },
+
+  createSession: async (input) => {
+    const client = getVerdorClient();
+    const created = await client.createSession(input);
+    return get().finalizeCreatedSession(created, input.workspaceRoot);
   },
 
   deleteSession: async (req) => {
@@ -1010,6 +1059,9 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       pendingApprovalIdsBySession: {},
       subSessionsByParentId: {},
       loadingSubSessionsByParentId: {},
+      bootstrapRecordBySessionId: {},
+      activeBootstrapHeader: null,
+      welcomeDraftMarkup: '',
     });
   },
 }));

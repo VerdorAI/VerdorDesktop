@@ -1,7 +1,9 @@
+import crypto from 'node:crypto';
 import { ipcMain } from 'electron';
-import { IPC_INVOKE } from '../../shared/contracts/channels';
+import { IPC_EVENTS, IPC_INVOKE } from '../../shared/contracts/channels';
 import type {
   CreateSessionInput,
+  CreateSessionStreamEnvelope,
   ListSessionsInput,
   SendSessionCommandInput,
 } from '../../shared/types';
@@ -25,9 +27,64 @@ import type { ConnectionManager } from '../connection-manager';
  */
 export function registerSessionIpc(manager: ConnectionManager): string[] {
   const bridge = manager.getBridge();
+  const activeBootstrapStreams = new Map<string, () => void>();
 
   ipcMain.handle(IPC_INVOKE.sessionCreate, (_evt, req: CreateSessionInput) =>
     bridge.createSession(req),
+  );
+  ipcMain.handle(
+    IPC_INVOKE.sessionCreateStreamStart,
+    (evt, req: CreateSessionInput, clientRequestId?: string) => {
+      const requestId = clientRequestId?.trim() || crypto.randomUUID();
+      const prevCancel = activeBootstrapStreams.get(requestId);
+      if (prevCancel) {
+        activeBootstrapStreams.delete(requestId);
+        prevCancel();
+      }
+
+      const sender = evt.sender;
+      let handle: { cancel: () => void } | null = null;
+      const cleanup = () => {
+        activeBootstrapStreams.delete(requestId);
+        sender.off('destroyed', onSenderDestroyed);
+      };
+      const onSenderDestroyed = () => {
+        cleanup();
+        handle?.cancel();
+      };
+
+      handle = bridge.createSessionStream(req, (partial) => {
+        const envelope: CreateSessionStreamEnvelope = {
+          requestId,
+          ...partial,
+        };
+        if (partial.done) {
+          cleanup();
+        }
+        if (!sender.isDestroyed()) {
+          sender.send(IPC_EVENTS.sessionBootstrapFrame, envelope);
+        }
+      });
+
+      sender.once('destroyed', onSenderDestroyed);
+      activeBootstrapStreams.set(requestId, () => {
+        cleanup();
+        handle?.cancel();
+      });
+      return { requestId };
+    },
+  );
+  ipcMain.handle(
+    IPC_INVOKE.sessionCreateStreamCancel,
+    (_evt, requestId: string) => {
+      const id = requestId?.trim();
+      if (!id) return;
+      const cancel = activeBootstrapStreams.get(id);
+      if (cancel) {
+        activeBootstrapStreams.delete(id);
+        cancel();
+      }
+    },
   );
   ipcMain.handle(
     IPC_INVOKE.sessionList,
@@ -62,6 +119,8 @@ export function registerSessionIpc(manager: ConnectionManager): string[] {
 
   return [
     IPC_INVOKE.sessionCreate,
+    IPC_INVOKE.sessionCreateStreamStart,
+    IPC_INVOKE.sessionCreateStreamCancel,
     IPC_INVOKE.sessionList,
     IPC_INVOKE.sessionGetSnapshot,
     IPC_INVOKE.sessionDelete,

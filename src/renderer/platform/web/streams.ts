@@ -9,10 +9,15 @@
  * - 基于 `fetch` 可读流的 `WatchSession` NDJSON 增量帧消费循环。
  */
 
+import { encodeEnvelope, transformSplitEnvelope } from '@connectrpc/connect/protocol';
+import { endStreamFlag } from '@connectrpc/connect/protocol-connect';
 import {
+  normalizeCreateSessionStreamFrame,
   normalizePendingApproval,
   normalizeSessionConfigOptions,
   type ConnectionState,
+  type CreateSessionInput,
+  type CreateSessionStreamEnvelope,
   type NoticeFrame__Output,
   type SerializedBackgroundFrame,
   type SessionServerFrame__Output,
@@ -38,6 +43,9 @@ export class WebStreamHub {
   private readonly connectionListeners = new Set<(state: ConnectionState) => void>();
   private readonly noticeListeners = new Set<(frame: NoticeFrame__Output) => void>();
   private readonly sessionFrameListeners = new Set<(frame: SessionServerFrame__Output) => void>();
+  private readonly bootstrapFrameListeners = new Set<
+    (envelope: CreateSessionStreamEnvelope) => void
+  >();
   private readonly snapshotRefreshListeners = new Set<
     (payload: SessionSnapshotRefreshEvent) => void
   >();
@@ -46,6 +54,7 @@ export class WebStreamHub {
   >();
 
   private readonly sessionStreams = new Map<string, AbortController>();
+  private readonly bootstrapStreams = new Map<string, AbortController>();
   private readonly backgroundStreams = new Map<string, AbortController>();
   private noticeStream: AbortController | null = null;
   private readonly frameBatcher: RendererStreamBatcher;
@@ -208,6 +217,52 @@ export class WebStreamHub {
     };
   }
 
+  /** 注册流式冷启动建会事件监听器并返回幂等注销函数。 */
+  onSessionBootstrapFrame(cb: (envelope: CreateSessionStreamEnvelope) => void): () => void {
+    this.bootstrapFrameListeners.add(cb);
+    return () => {
+      this.bootstrapFrameListeners.delete(cb);
+    };
+  }
+
+  /** 发起远端 Connect-Web `SessionService/CreateSessionStream` 冷启动流。 */
+  startCreateSessionStream(
+    req: CreateSessionInput,
+    endpoint: ConnectEndpointConfig,
+    clientRequestId?: string,
+  ): { requestId: string } {
+    const requestId =
+      clientRequestId?.trim() ||
+      (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `web-bs-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+    this.cancelCreateSessionStream(requestId);
+
+    const controller = new AbortController();
+    this.bootstrapStreams.set(requestId, controller);
+    void this.consumeBootstrapStream(requestId, req, endpoint, controller.signal).finally(() => {
+      if (this.bootstrapStreams.get(requestId) === controller) {
+        this.bootstrapStreams.delete(requestId);
+      }
+    });
+    return { requestId };
+  }
+
+  /** 主动中止指定 `requestId` 的流式冷启动建会请求。 */
+  cancelCreateSessionStream(requestId: string): void {
+    const ctrl = this.bootstrapStreams.get(requestId);
+    if (ctrl) {
+      this.bootstrapStreams.delete(requestId);
+      ctrl.abort();
+      this.emitBootstrapEnvelope({
+        requestId,
+        done: true,
+        errorCode: 'CANCELLED',
+        error: 'cancelled by client',
+      });
+    }
+  }
+
   /** 注册快照刷新通知监听器并返回幂等注销函数。 */
   onSessionSnapshotRefresh(cb: (payload: SessionSnapshotRefreshEvent) => void): () => void {
     this.snapshotRefreshListeners.add(cb);
@@ -231,6 +286,16 @@ export class WebStreamHub {
       ctrl.abort();
     }
     this.sessionStreams.clear();
+    for (const [requestId, ctrl] of this.bootstrapStreams.entries()) {
+      ctrl.abort();
+      this.emitBootstrapEnvelope({
+        requestId,
+        done: true,
+        errorCode: 'CANCELLED',
+        error: 'connection closed',
+      });
+    }
+    this.bootstrapStreams.clear();
     for (const ctrl of this.backgroundStreams.values()) {
       ctrl.abort();
     }
@@ -245,11 +310,251 @@ export class WebStreamHub {
     for (const ctrl of this.sessionStreams.values()) {
       ctrl.abort();
     }
+    for (const [requestId, ctrl] of this.bootstrapStreams.entries()) {
+      ctrl.abort();
+      this.emitBootstrapEnvelope({
+        requestId,
+        done: true,
+        errorCode: 'CANCELLED',
+        error: 'disposed',
+      });
+    }
     for (const ctrl of this.backgroundStreams.values()) {
       ctrl.abort();
     }
     this.sessionStreams.clear();
+    this.bootstrapStreams.clear();
     this.backgroundStreams.clear();
+  }
+
+  private emitBootstrapEnvelope(envelope: CreateSessionStreamEnvelope): void {
+    for (const listener of this.bootstrapFrameListeners) {
+      listener(envelope);
+    }
+  }
+
+  private async consumeBootstrapStream(
+    requestId: string,
+    req: CreateSessionInput,
+    endpoint: ConnectEndpointConfig,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const fetcher = endpoint.fetchImpl ?? globalThis.fetch;
+    if (!endpoint.baseUrl || typeof fetcher !== 'function') {
+      this.emitBootstrapEnvelope({
+        requestId,
+        done: true,
+        errorCode: 'UNAVAILABLE',
+        error: '当前 Web 客户端尚未连接至远端 Daemon 节点',
+      });
+      return;
+    }
+
+    const url = `${endpoint.baseUrl}/verdor.core.v1.SessionService/CreateSessionStream`;
+    const bodyJson = JSON.stringify({
+      workspaceRoot: req.workspaceRoot ?? '',
+      harnessKind: req.harnessKind,
+      title: req.title ?? '',
+      worktreeMode: req.worktreeMode ?? 'WORKTREE_MODE_NONE',
+      worktreeBranch: req.worktreeBranch ?? '',
+      modelProvider: req.modelProvider ?? '',
+      modelId: req.modelId ?? '',
+      harnessOptions: req.harnessOptions ? { ...req.harnessOptions } : {},
+      projectId: req.projectId ?? '',
+      repoIds: req.repoIds ? [...req.repoIds] : [],
+      parentSessionId: req.parentSessionId ?? '',
+      spawnPurpose: req.spawnPurpose ?? '',
+    });
+
+    try {
+      const baseHeaders: Record<string, string> = {
+        'Connect-Protocol-Version': '1',
+      };
+      if (endpoint.bearerToken) {
+        baseHeaders.Authorization = `Bearer ${endpoint.bearerToken}`;
+      }
+
+      let response = await fetcher(url, {
+        method: 'POST',
+        headers: { ...baseHeaders, 'Content-Type': 'application/json' },
+        body: bodyJson,
+        signal,
+      });
+
+      // 兼容严格要求 5 字节 Connect envelope 的服务端流端点（HTTP 415 回退重发）
+      if (response.status === 415 && !signal.aborted) {
+        await response.body?.cancel().catch(() => undefined);
+        const envelope = encodeEnvelope(0, new TextEncoder().encode(bodyJson));
+        response = await fetcher(url, {
+          method: 'POST',
+          headers: { ...baseHeaders, 'Content-Type': 'application/connect+json' },
+          body: new Uint8Array(envelope),
+          signal,
+        });
+      }
+
+      if (!response.ok) {
+        const rawErr = await response.text().catch(() => '');
+        let code = response.status === 404 || response.status === 501 ? 'UNIMPLEMENTED' : '';
+        let msg = rawErr || `HTTP ${response.status}`;
+        if (rawErr) {
+          try {
+            const parsed = JSON.parse(rawErr) as { code?: string; message?: string };
+            if (typeof parsed.code === 'string' && parsed.code.toLowerCase() === 'unimplemented') {
+              code = 'UNIMPLEMENTED';
+            } else if (typeof parsed.code === 'string' && parsed.code.trim()) {
+              code = parsed.code.trim().toUpperCase();
+            }
+            if (typeof parsed.message === 'string' && parsed.message.trim()) {
+              msg = parsed.message.trim();
+            }
+          } catch {
+            // 保留原始文本错误
+          }
+        }
+        if (!signal.aborted) {
+          this.emitBootstrapEnvelope({
+            requestId,
+            done: true,
+            errorCode: code || undefined,
+            error: msg,
+          });
+        }
+        return;
+      }
+
+      if (!response.body) {
+        if (!signal.aborted) {
+          this.emitBootstrapEnvelope({
+            requestId,
+            done: true,
+            errorCode: 'UNIMPLEMENTED',
+            error: 'CreateSessionStream response body missing',
+          });
+        }
+        return;
+      }
+
+      const reader = response.body.getReader();
+      const cancelReader = () => {
+        void reader.cancel().catch(() => undefined);
+      };
+      signal.addEventListener('abort', cancelReader, { once: true });
+
+      const decoder = new TextDecoder();
+      const contentType = response.headers.get('Content-Type');
+      try {
+        let first = await reader.read();
+        while (!first.done && first.value.length === 0) {
+          first = await reader.read();
+        }
+        if (!first.done && !signal.aborted) {
+          const firstChunk = first.value;
+          const isFramed =
+            contentType?.toLowerCase().includes('application/connect+json') || firstChunk[0] <= 3;
+
+          if (isFramed) {
+            async function* framedChunks(): AsyncGenerator<Uint8Array> {
+              yield firstChunk;
+              while (!signal.aborted) {
+                const next = await reader.read();
+                if (next.done) break;
+                yield next.value;
+              }
+            }
+            const envelopes = transformSplitEnvelope(4 * 1024 * 1024)(framedChunks());
+            for await (const env of envelopes) {
+              if (signal.aborted) break;
+              if ((env.flags & endStreamFlag) !== 0) {
+                const endRaw = decoder.decode(env.data).trim();
+                if (endRaw) {
+                  try {
+                    const parsedEnd = JSON.parse(endRaw) as {
+                      error?: { code?: string; message?: string };
+                    };
+                    if (parsedEnd.error) {
+                      const errCode = parsedEnd.error.code?.trim().toUpperCase();
+                      this.emitBootstrapEnvelope({
+                        requestId,
+                        done: true,
+                        errorCode: errCode || undefined,
+                        error: parsedEnd.error.message || 'CreateSessionStream failed',
+                      });
+                      return;
+                    }
+                  } catch {
+                    // 忽略无 error 字段的 EndStreamResponse
+                  }
+                }
+                break;
+              }
+              if (env.flags !== 0) continue;
+              const jsonLine = decoder.decode(env.data).trim();
+              if (!jsonLine) continue;
+              try {
+                const parsed = JSON.parse(jsonLine) as Record<string, unknown>;
+                this.emitBootstrapEnvelope({
+                  requestId,
+                  frame: normalizeCreateSessionStreamFrame(parsed),
+                });
+              } catch {
+                // 跳过不可解析分帧
+              }
+            }
+          } else {
+            let buffer = decoder.decode(firstChunk, { stream: true });
+            const flushLines = () => {
+              const lines = buffer.split('\n');
+              buffer = lines.pop() ?? '';
+              for (const rawLine of lines) {
+                const trimmed = rawLine.trim();
+                if (!trimmed) continue;
+                try {
+                  const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+                  this.emitBootstrapEnvelope({
+                    requestId,
+                    frame: normalizeCreateSessionStreamFrame(parsed),
+                  });
+                } catch {
+                  // 跳过半包或保活心跳封包
+                }
+              }
+            };
+            flushLines();
+            while (!signal.aborted) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              buffer += decoder.decode(value, { stream: true });
+              flushLines();
+            }
+            if (buffer.trim() && !signal.aborted) {
+              try {
+                const parsed = JSON.parse(buffer.trim()) as Record<string, unknown>;
+                this.emitBootstrapEnvelope({
+                  requestId,
+                  frame: normalizeCreateSessionStreamFrame(parsed),
+                });
+              } catch {
+                // 忽略末尾不完整切片
+              }
+            }
+          }
+        }
+      } finally {
+        signal.removeEventListener('abort', cancelReader);
+      }
+
+      if (!signal.aborted) {
+        this.emitBootstrapEnvelope({ requestId, done: true });
+      }
+    } catch (err) {
+      if (signal.aborted) return;
+      this.emitBootstrapEnvelope({
+        requestId,
+        done: true,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
   }
 
   private async consumeNoticeStream(

@@ -6,6 +6,7 @@ import type {
   ControlBackgroundResponse__Output,
   CreateProjectInput,
   CreateSessionInput,
+  CreateSessionStreamEnvelope,
   DeleteProjectInput,
   DeleteSessionResponse__Output,
   DetachProjectMountInput,
@@ -303,6 +304,15 @@ export class VerdorRpcFacade extends EventEmitter {
   /** 创建新会话，详见 {@link SessionRpcService.createSession}。 */
   public createSession(req: CreateSessionInput, nodeId?: string): Promise<SessionSummary__Output> {
     return this.sessionService.createSession(req, nodeId);
+  }
+
+  /** 发起流式冷启动建会，详见 {@link SessionRpcService.createSessionStream}。 */
+  public createSessionStream(
+    req: CreateSessionInput,
+    onEnvelope: (envelope: Omit<CreateSessionStreamEnvelope, 'requestId'>) => void,
+    nodeId?: string,
+  ): { cancel: () => void } {
+    return this.sessionService.createSessionStream(req, onEnvelope, nodeId);
   }
 
   /** 列举指定工作区、虚拟项目或父会话（默认 `includeSubsessions: false`）的会话列表，详见 {@link SessionRpcService.listSessions}。 */

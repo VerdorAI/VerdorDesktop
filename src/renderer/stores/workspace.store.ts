@@ -269,9 +269,30 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
   const gitReads = new Map<string, number>();
   const readVersions = new Map<string, number>();
   const watches = new Map<string, ReturnType<typeof setTimeout>>();
+  const activeWatchedRoots = new Set<string>();
   const unsupportedWatchRoots = new Set<string>();
   const filteredDirectories = new Set<string>();
   const diffRequests = new Map<string, Promise<FileDiffData>>();
+
+  // 切换工作区时回收旧工作区监听句柄，避免非活跃项目残留 kqueue/inotify 监听与后台通知。
+  const releaseInactiveWatches = (keepRoots: ReadonlySet<string>) => {
+    const canonicalRoots = get().canonicalRoots;
+    const isKept = (root: string) => keepRoots.has(root) || (canonicalRoots[root] ? keepRoots.has(canonicalRoots[root]) : false);
+    for (const [root, timer] of watches) {
+      if (!isKept(root)) {
+        clearTimeout(timer);
+        watches.delete(root);
+      }
+    }
+    for (const root of [...activeWatchedRoots]) {
+      if (isKept(root)) continue;
+      activeWatchedRoots.delete(root);
+      if (unsupportedWatchRoots.has(root)) continue;
+      void getVerdorClient().watchWorkspaceDirs({
+        workspaceRoot: root, relativeDirs: [], includeGitDir: false,
+      }).catch(() => {});
+    }
+  };
 
   const version = (versions: Map<string, number>, key: string) => versions.get(key) ?? 0;
   const bump = (versions: Map<string, number>, key: string) => {
@@ -397,7 +418,16 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
     supportsFsRpc: null,
 
     setWorkspaceRoot: (workspaceRoot) => {
-      set({ workspaceRoot: sanitizeWorkspaceRpcRoot(workspaceRoot) });
+      const safeRoot = sanitizeWorkspaceRpcRoot(workspaceRoot);
+      const prevRoot = get().workspaceRoot;
+      set({ workspaceRoot: safeRoot });
+      if (prevRoot && prevRoot !== safeRoot) {
+        const keep = new Set<string>();
+        if (safeRoot) keep.add(safeRoot);
+        const gitTarget = get().gitTargetRoot;
+        if (gitTarget) keep.add(gitTarget);
+        releaseInactiveWatches(keep);
+      }
     },
 
     rememberCanonicalRoot: (root, canonicalRoot) => {
@@ -726,7 +756,11 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         void getVerdorClient().watchWorkspaceDirs({
           workspaceRoot: safeRoot, relativeDirs: ['', ...relativeDirs], includeGitDir: true,
         }).then(({ workspaceRoot }) => {
-          if (generation === epoch) get().rememberCanonicalRoot(safeRoot, workspaceRoot);
+          if (generation === epoch) {
+            activeWatchedRoots.add(safeRoot);
+            if (workspaceRoot) activeWatchedRoots.add(workspaceRoot);
+            get().rememberCanonicalRoot(safeRoot, workspaceRoot);
+          }
         }).catch((error: unknown) => {
           if (generation !== epoch) return;
           if (isUnimplemented(error)) unsupportedWatchRoots.add(safeRoot);
@@ -772,15 +806,17 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         }));
         if (gitChanged) {
           invalidateDiffs(root);
-          if (foreground === root) void get().loadWorkspaceGit(root);
-          else {
-            const epoch = generation;
-            const revision = version(gitVersions, root);
-            void getVerdorClient().getGitStatus(root).then((status) => {
-              if (generation === epoch && revision === version(gitVersions, root)) {
-                set((prev) => ({ gitStatusByRoot: { ...prev.gitStatusByRoot, [root]: status } }));
-              }
-            }).catch(() => {});
+          // 仅前台活跃工作区立即重拉 Git 状态；非活跃工作区切回时按需加载，避免后台无谓 RPC。
+          if (foreground === root) {
+            void get().loadWorkspaceGit(root);
+          } else {
+            bump(gitVersions, root);
+            set((prev) => {
+              if (!(root in prev.gitStatusByRoot)) return prev;
+              const nextByRoot = { ...prev.gitStatusByRoot };
+              delete nextByRoot[root];
+              return { gitStatusByRoot: nextByRoot };
+            });
           }
         }
       }
@@ -843,6 +879,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       diffRequests.clear();
       for (const timer of watches.values()) clearTimeout(timer);
       watches.clear();
+      activeWatchedRoots.clear();
       unsupportedWatchRoots.clear();
       filteredDirectories.clear();
       for (const preview of Object.values(get().filePreviewCache)) {

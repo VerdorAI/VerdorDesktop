@@ -28,6 +28,7 @@ import {
   type StreamdownTranslations,
 } from 'streamdown';
 import { resolveInlineChipPresentation } from '@/features/composer/composerTriggers';
+import { useBrowserStore } from '@/stores/browser.store';
 import {
   InlineLabel,
   LinkHoverCard,
@@ -258,9 +259,22 @@ export function InlineRefChipLink({
         (route.builtin.kind === 'session' || route.builtin.kind === 'artifact')
       ) {
         e.preventDefault();
+      } else if (
+        /^https?:\/\//i.test(route.href) &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.shiftKey &&
+        !e.altKey &&
+        e.button === 0
+      ) {
+        e.preventDefault();
+        useBrowserStore.getState().openUrlInRightBrowser(route.href, undefined, {
+          openSheet: true,
+          title: presentation.displayName || undefined,
+        });
       }
     },
-    [route],
+    [presentation.displayName, route],
   );
 
   if (route.kind === 'incomplete') {
@@ -489,6 +503,7 @@ function NoPrefetchSmartLink({
   children,
   className,
   node: _node,
+  onClick,
   ...rest
 }: AnchorWithExtraProps) {
   const safeHref = typeof href === 'string' ? href : '';
@@ -498,8 +513,26 @@ function NoPrefetchSmartLink({
       href={isExternal ? safeHref : undefined}
       target={isExternal ? '_blank' : undefined}
       rel={isExternal ? 'noopener noreferrer' : undefined}
+      data-open-browser={isExternal ? 'true' : undefined}
+      onClick={(e) => {
+        onClick?.(e);
+        if (e.defaultPrevented) return;
+        if (
+          isExternal &&
+          !e.metaKey &&
+          !e.ctrlKey &&
+          !e.shiftKey &&
+          !e.altKey &&
+          e.button === 0
+        ) {
+          e.preventDefault();
+          useBrowserStore.getState().openUrlInRightBrowser(safeHref, undefined, {
+            openSheet: true,
+          });
+        }
+      }}
       className={cn(
-        'text-primary underline decoration-primary/40 underline-offset-2 tx-fast hover:decoration-primary',
+        'text-primary underline decoration-primary/40 underline-offset-2 tx-fast hover:decoration-primary cursor-pointer',
         className,
       )}
       {...rest}

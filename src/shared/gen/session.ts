@@ -17,6 +17,10 @@ export interface ProtoGrpcType {
         ApprovalResolvedEvent: MessageTypeDefinition
         AttachProjectMountRequest: MessageTypeDefinition
         AttachProjectMountResponse: MessageTypeDefinition
+        BootstrapAuthRequiredEvent: MessageTypeDefinition
+        BootstrapReadyEvent: MessageTypeDefinition
+        BootstrapStepEvent: MessageTypeDefinition
+        BootstrapStepStatus: EnumTypeDefinition
         CommandAckStatus: EnumTypeDefinition
         ConfigOptionsUpdatedEvent: MessageTypeDefinition
         ContentBlock: MessageTypeDefinition
@@ -24,6 +28,7 @@ export interface ProtoGrpcType {
         CreateProjectResponse: MessageTypeDefinition
         CreateSessionRequest: MessageTypeDefinition
         CreateSessionResponse: MessageTypeDefinition
+        CreateSessionStreamFrame: MessageTypeDefinition
         DeleteProjectRequest: MessageTypeDefinition
         DeleteProjectResponse: MessageTypeDefinition
         DeleteSessionRequest: MessageTypeDefinition

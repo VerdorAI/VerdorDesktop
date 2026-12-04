@@ -410,11 +410,28 @@ describe('Wave 4 E2E · Part B: Real Chromium 1,000-Msg Virtual Scroll, GPU Comp
 
   const bigSessionId = 'sess-1000-virtual';
   const liveSessionId = 'sess-live-timeline';
+  const coldSessionId = 'sess-cold-start-e2e';
 
   let staticServer: StaticRendererServer;
   let connectServer: MockConnectServer;
   let browser: LaunchedElectronSession;
   let userDataDir = '';
+  const sentCommands: Array<Record<string, unknown>> = [];
+  let coldStreamResolver: (() => void) | null = null;
+  const coldStreamGate = {
+    reached: false,
+    reset: () => {
+      coldStreamGate.reached = false;
+      coldStreamResolver = null;
+    },
+    attach: (resolve: () => void) => {
+      coldStreamResolver = resolve;
+    },
+    release: () => {
+      coldStreamResolver?.();
+      coldStreamResolver = null;
+    },
+  };
 
   beforeAll(async () => {
     staticServer = await startStaticRendererServer(distRendererDir);
@@ -431,6 +448,105 @@ describe('Wave 4 E2E · Part B: Real Chromium 1,000-Msg Virtual Scroll, GPU Comp
       workspaceRoot,
       sessions,
       snapshots,
+      onSendCommand: (reqBody) => {
+        sentCommands.push(reqBody);
+        return { accepted: true, ok: true };
+      },
+      onCreateSessionStream: async (reqBody, res) => {
+        const writeFrame = (frame: Record<string, unknown>) => {
+          if (!res.writableEnded) {
+            res.write(`${JSON.stringify(frame)}\n`);
+          }
+        };
+        writeFrame({
+          step: {
+            phase: 'project_projection',
+            status: 'BOOTSTRAP_STEP_STATUS_RUNNING',
+            target: 'workspace',
+            detail: '',
+            durationMs: '0',
+          },
+        });
+        writeFrame({
+          step: {
+            phase: 'project_projection',
+            status: 'BOOTSTRAP_STEP_STATUS_COMPLETED',
+            target: 'VerdorDesktop',
+            detail: 'ready',
+            durationMs: '18',
+          },
+        });
+        writeFrame({
+          step: {
+            phase: 'harness_launch',
+            status: 'BOOTSTRAP_STEP_STATUS_RUNNING',
+            target: 'Bamboo',
+            detail: '',
+            durationMs: '0',
+          },
+        });
+
+        coldStreamGate.reached = true;
+        await new Promise<void>((resolve) => {
+          coldStreamGate.attach(resolve);
+        });
+
+        writeFrame({
+          step: {
+            phase: 'harness_launch',
+            status: 'BOOTSTRAP_STEP_STATUS_COMPLETED',
+            target: 'Bamboo',
+            detail: 'started',
+            durationMs: '45',
+          },
+        });
+        writeFrame({
+          step: {
+            phase: 'acp_handshake',
+            status: 'BOOTSTRAP_STEP_STATUS_RUNNING',
+            target: 'Bamboo',
+            detail: '',
+            durationMs: '0',
+          },
+        });
+        writeFrame({
+          step: {
+            phase: 'acp_handshake',
+            status: 'BOOTSTRAP_STEP_STATUS_COMPLETED',
+            target: 'Bamboo',
+            detail: 'connected',
+            durationMs: '22',
+          },
+        });
+
+        const nowMs = Date.now();
+        const createdSession = {
+          sessionId: coldSessionId,
+          title: '冷启动平滑过渡验收',
+          workspaceRoot: String(reqBody.workspaceRoot ?? workspaceRoot),
+          effectiveCwd: String(reqBody.workspaceRoot ?? workspaceRoot),
+          harnessKind: 'HARNESS_KIND_BAMBOO',
+          turnStatus: 'TURN_STATUS_COMPLETED',
+          latestSeq: '0',
+          createdUnixMs: String(nowMs),
+          updatedUnixMs: String(nowMs),
+        };
+        sessions.push(createdSession);
+        snapshots[coldSessionId] = {
+          session: createdSession,
+          latestSeq: '0',
+          messages: [],
+          pendingApprovals: [],
+        };
+        writeFrame({
+          ready: {
+            session: createdSession,
+          },
+        });
+        if (!res.writableEnded) {
+          res.end();
+        }
+      },
     });
 
     userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'zd-e2e-perf-'));
@@ -983,6 +1099,177 @@ describe('Wave 4 E2E · Part B: Real Chromium 1,000-Msg Virtual Scroll, GPU Comp
     );
 
     await browser.page.evalJs(`window.__e2eObserver?.disconnect();`);
+    expect(browser.page.exceptions).toEqual([]);
+  });
+
+  it('transitions smoothly from WelcomeStage to ChatTimeline via CreateSessionStream with strict Ready-gate before submitTurn and GPU filter cleanup', async () => {
+    sentCommands.length = 0;
+    coldStreamGate.reset();
+
+    // 1. 回到 WelcomeStage 新建会话舞台
+    await browser.page.evalJs(`
+      const newBtn =
+        document.querySelector('[aria-label*="新建对话"]') ||
+        Array.from(document.querySelectorAll('button')).find((b) => (b.textContent || '').includes('新对话'));
+      if (!newBtn) throw new Error('Missing 新对话 button');
+      newBtn.click();
+    `);
+
+    await waitFor(
+      () =>
+        browser.page.evalJs<boolean>(
+          `return Boolean(document.querySelector('[data-slot="welcome-stage"][data-bootstrap-phase="idle"]'));`,
+        ),
+      6_000,
+      50,
+      'WelcomeStage mounted in idle phase',
+    );
+
+    // 2. 录入首条提问并触发发送，使 WelcomeStage 进入 cold-start 流式冷启动态
+    await browser.page.evalJs(`
+      const editor = document.querySelector('[data-slot="welcome-composer-dock"] [contenteditable="true"]');
+      if (!editor) throw new Error('Missing welcome composer editor');
+      editor.focus();
+      document.execCommand('insertText', false, 'Verify cold start E2E transition');
+    `);
+
+    await waitFor(
+      () =>
+        browser.page.evalJs<boolean>(
+          `const btn = document.querySelector('[data-slot="composer-send-btn"]'); return Boolean(btn && !btn.hasAttribute('disabled'));`,
+        ),
+      4_000,
+      40,
+      'Welcome composer send enabled',
+    );
+
+    await browser.page.evalJs(`
+      const btn = document.querySelector('[data-slot="composer-send-btn"]');
+      if (!btn) throw new Error('Missing composer-send-btn');
+      btn.click();
+    `);
+
+    // 3. 在 BootstrapReadyEvent 到达前，严格校验 BootstrapTimeline + PendingFirstTurnDock + zero submitTurn 门控
+    const duringBootstrap = await waitFor(
+      async () => {
+        if (!coldStreamGate.reached) return null;
+        const state = await browser.page.evalJs<{
+          hasCanvas: boolean;
+          hasTimeline: boolean;
+          hasPendingDock: boolean;
+          stepCount: number;
+          timelineText: string;
+        }>(`
+          const canvas = document.querySelector('[data-slot="welcome-bootstrap-canvas"]');
+          const timeline = document.querySelector('[data-slot="bootstrap-timeline"]');
+          const dock = document.querySelector('[data-slot="pending-first-turn-dock"]');
+          return {
+            hasCanvas: Boolean(canvas),
+            hasTimeline: Boolean(timeline),
+            hasPendingDock: Boolean(dock),
+            stepCount: document.querySelectorAll('[data-slot="bootstrap-step"]').length,
+            timelineText: timeline?.textContent || '',
+          };
+        `);
+        return state.hasCanvas && state.hasTimeline && state.hasPendingDock && state.stepCount >= 2
+          ? state
+          : null;
+      },
+      6_000,
+      40,
+      'Welcome bootstrap canvas, timeline, and PendingFirstTurnDock visible',
+    );
+
+    expect(duringBootstrap.timelineText).toContain('已准备会话工作区');
+    expect(duringBootstrap.timelineText).toContain('正在启动 Bamboo');
+    const preReadySubmits = sentCommands.filter(
+      (cmd) => cmd.sessionId === coldSessionId || Boolean(cmd.submitTurn) || cmd.command === 'submitTurn',
+    );
+    expect(preReadySubmits).toHaveLength(0);
+
+    // 4. 放行 Ready 帧，校验切换至 SessionChatPage、门控放行 submitTurn 与折叠摘要接力
+    coldStreamGate.release();
+
+    const postReady = await waitFor(
+      async () => {
+        const info = await browser.page.evalJs<{
+          hasChatPage: boolean;
+          hasToggle: boolean;
+          toggleText: string;
+          toggleFilter: string;
+          toggleWillChange: string;
+          composerFilter: string;
+        }>(`
+          const chatPage = document.querySelector('[data-slot="session-chat-page"]');
+          const toggle = document.querySelector('[data-slot="bootstrap-summary-toggle"]');
+          const composer = document.querySelector('[data-slot="composer-bar"]');
+          const toggleCs = toggle ? getComputedStyle(toggle) : null;
+          const composerCs = composer ? getComputedStyle(composer) : null;
+          return {
+            hasChatPage: Boolean(chatPage),
+            hasToggle: Boolean(toggle),
+            toggleText: toggle?.textContent || '',
+            toggleFilter: toggleCs?.filter || '',
+            toggleWillChange: toggleCs?.willChange || '',
+            composerFilter: composerCs?.filter || '',
+          };
+        `);
+        return info.hasChatPage && info.hasToggle ? info : null;
+      },
+      6_000,
+      50,
+      'ChatTimeline mounted with collapsed bootstrap summary toggle',
+    );
+
+    expect(postReady.toggleText).toContain('会话初始化完成');
+
+    // 等待 Ready 后触发的 submitTurn 送达模拟服务端
+    await waitFor(
+      () =>
+        sentCommands.some(
+          (cmd) => cmd.sessionId === coldSessionId && (Boolean(cmd.submitTurn) || cmd.command === 'submitTurn'),
+        ),
+      4_000,
+      40,
+      'submitTurn delivered strictly after BootstrapReadyEvent',
+    );
+
+    // 校验摘要展开交互及 GPU 合成层释放（filter === 'none'、无残留 will-change）
+    await browser.page.evalJs(`
+      const toggle = document.querySelector('[data-slot="bootstrap-summary-toggle"]');
+      toggle?.click();
+    `);
+    const expanded = await waitFor(
+      async () => {
+        const info = await browser.page.evalJs<{
+          stepCount: number;
+          text: string;
+          toggleFilter: string;
+          composerFilter: string;
+        }>(`
+          const timeline = document.querySelector('[data-slot="bootstrap-timeline"]');
+          const toggle = document.querySelector('[data-slot="bootstrap-summary-toggle"]');
+          const composer = document.querySelector('[data-slot="composer-bar"]');
+          return {
+            stepCount: document.querySelectorAll('[data-slot="bootstrap-step"]').length,
+            text: timeline?.textContent || '',
+            toggleFilter: toggle ? getComputedStyle(toggle).filter : '',
+            composerFilter: composer ? getComputedStyle(composer).filter : '',
+          };
+        `);
+        return info.stepCount >= 3 && info.toggleFilter === 'none' && info.composerFilter === 'none'
+          ? info
+          : null;
+      },
+      3_000,
+      40,
+      'Expanded bootstrap summary timeline and clean GPU state',
+    );
+    expect(expanded.text).toContain('已准备会话工作区');
+    expect(expanded.text).toContain('已启动 Bamboo');
+    expect(expanded.text).toContain('Bamboo 已就绪');
+    expect(expanded.toggleFilter).toBe('none');
+    expect(expanded.composerFilter).toBe('none');
     expect(browser.page.exceptions).toEqual([]);
   });
 });

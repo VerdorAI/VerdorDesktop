@@ -62,6 +62,8 @@ export interface PetMoodSnapshotInput {
   readonly sessionError: string | null;
   /** 输入框当前是否处于聚焦输入状态。 */
   readonly composerFocused?: boolean;
+  /** 新建对话冷启动临时状态（用于引导期桌宠心情同步）。 */
+  readonly bootstrapStatus?: 'bootstrapping' | 'auth_required' | 'failed' | null;
 }
 
 /**
@@ -76,7 +78,7 @@ export interface PetMoodSnapshotInput {
  * @returns 计算得到的目标 {@link PetMood} 状态
  */
 export function derivePetMoodFromAppState(input: PetMoodSnapshotInput): PetMood {
-  if (input.pendingApprovalCount > 0) {
+  if (input.pendingApprovalCount > 0 || input.bootstrapStatus === 'auth_required') {
     return 'approval_needed';
   }
 
@@ -84,9 +86,14 @@ export function derivePetMoodFromAppState(input: PetMoodSnapshotInput): PetMood 
     input.connectionStatus === 'error' ||
     Boolean(input.connectionError) ||
     input.turnStatus === 'TURN_STATUS_FAILED' ||
-    Boolean(input.sessionError)
+    Boolean(input.sessionError) ||
+    input.bootstrapStatus === 'failed'
   ) {
     return 'error';
+  }
+
+  if (input.bootstrapStatus === 'bootstrapping') {
+    return 'running';
   }
 
   if (input.turnStatus === 'TURN_STATUS_RUNNING') {
@@ -228,11 +235,14 @@ export const usePetStore = create<PetStoreState>((set, get) => ({
       hasRunningTool,
       sessionError: sess.view.lastError,
       composerFocused: get().composerFocused,
+      bootstrapStatus: sess.activeBootstrapHeader?.status ?? null,
     });
 
     const bubbleText =
       nextMood === 'approval_needed'
-        ? `有 ${totalPendingApprovals} 项权限待审批`
+        ? sess.activeBootstrapHeader?.status === 'auth_required'
+          ? '等待完成智能体授权'
+          : `有 ${totalPendingApprovals} 项权限待审批`
         : nextMood === 'error'
           ? conn.connection.error || sess.view.lastError || '发生异常，请查看详情'
           : null;

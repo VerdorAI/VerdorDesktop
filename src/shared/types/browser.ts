@@ -15,6 +15,11 @@
 export type BrowserPaneKey = 'pane-0' | 'pane-1';
 
 /**
+ * 原生浏览器表面标识键：支持按分栏单表面（`'pane-0' | 'pane-1'`）或多标签页表面（`'pane-0::tab-1'`）。
+ */
+export type BrowserSurfaceKey = BrowserPaneKey | `${BrowserPaneKey}::${string}`;
+
+/**
  * 内嵌浏览器视口预设模式：自适应填充容器（`'fill'`）或 390×844 居中手机预览（`'mobile_390'`）。
  */
 export type BrowserViewportPreset = 'fill' | 'mobile_390';
@@ -51,8 +56,8 @@ export interface BrowserConsoleIssue {
  * 主进程 `BrowserSurfaceManager` 推送给渲染层的导航与错误状态快照。
  */
 export interface BrowserNavigationState {
-  /** 归属的右侧面板槽位键。 */
-  readonly paneKey: BrowserPaneKey;
+  /** 归属的右侧面板或标签页表面标识键。 */
+  readonly paneKey: BrowserSurfaceKey;
   /** 当前页面完整 URL。 */
   readonly url: string;
   /** 当前页面标题。 */

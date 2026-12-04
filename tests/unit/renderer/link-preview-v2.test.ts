@@ -576,4 +576,35 @@ describe('LinkPreview v2 (design/0015 rfc)', () => {
       );
     });
   });
+
+  describe('7. 网页链接与 HoverCard 默认收口进右侧协作浏览器（bugs/0004）', () => {
+    it('UniversalLinkCard 非惰性态提供右侧打开按钮，惰性菜单头隐藏该按钮', () => {
+      const card = makeCard({
+        template: 'summary',
+        title: 'Verdor 架构文档',
+        footerText: 'verdor.dev',
+      });
+
+      const activeHtml = renderToStaticMarkup(
+        React.createElement(UniversalLinkCard, {
+          card,
+          source: 'web_og',
+          onOpenInRightSide: () => {},
+        }),
+      );
+      expect(activeHtml).toContain('data-slot="link-card-open-right-side"');
+      expect(activeHtml).toContain('data-open-browser="true"');
+      expect(activeHtml).toContain('右侧打开');
+
+      const inertHtml = renderToStaticMarkup(
+        React.createElement(UniversalLinkCard, {
+          card,
+          source: 'web_og',
+          inert: true,
+          onOpenInRightSide: () => {},
+        }),
+      );
+      expect(inertHtml).not.toContain('data-slot="link-card-open-right-side"');
+    });
+  });
 });

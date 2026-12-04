@@ -17,6 +17,7 @@ import type {
   ConnectionState,
   ControlBackgroundResponse__Output,
   CreateSessionInput,
+  CreateSessionStreamEnvelope,
   CreateWorktreeInput,
   DeleteSessionResponse__Output,
   DesktopPreferences,
@@ -314,6 +315,19 @@ export class WebConnectAdapter implements VerdorClient {
     return serviceRpc.createSessionViaConnect(this.getEndpointConfig(), req);
   }
 
+  /** 发起远端流式冷启动建会请求。 */
+  async createSessionStreamStart(
+    req: CreateSessionInput,
+    requestId?: string,
+  ): Promise<{ requestId: string }> {
+    return this.streamHub.startCreateSessionStream(req, this.getEndpointConfig(), requestId);
+  }
+
+  /** 中止指定 `requestId` 对应的远端流式冷启动建会请求。 */
+  async createSessionStreamCancel(requestId: string): Promise<void> {
+    this.streamHub.cancelCreateSessionStream(requestId);
+  }
+
   /** 列出远端节点的会话摘要列表（默认 `includeSubsessions: false`）。 */
   listSessions(
     workspaceRootOrInput: string | ListSessionsInput = '',
@@ -543,6 +557,11 @@ export class WebConnectAdapter implements VerdorClient {
   /** 订阅经微批合并后的会话流式事件帧，返回幂等注销函数。 */
   onSessionFrame(cb: (frame: SessionServerFrame__Output) => void): () => void {
     return this.streamHub.onSessionFrame(cb);
+  }
+
+  /** 订阅流式冷启动建会事件帧，返回幂等注销函数。 */
+  onSessionBootstrapFrame(cb: (envelope: CreateSessionStreamEnvelope) => void): () => void {
+    return this.streamHub.onSessionBootstrapFrame(cb);
   }
 
   /** 订阅会话断流补齐后的全量快照刷新通知，返回幂等注销函数。 */

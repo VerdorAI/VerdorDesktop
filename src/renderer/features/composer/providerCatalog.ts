@@ -639,6 +639,21 @@ export function buildBambooConfigOptionsFromSummary(
 }
 
 /**
+ * 判断权限模式取值是否表示全自动免审批（YOLO / bypass）模式。
+ */
+export function isYoloPermissionModeValue(value?: string | null): boolean {
+  const normalized = (value ?? '').trim().toLowerCase();
+  return (
+    normalized === 'yolo' ||
+    normalized === 'bypass' ||
+    normalized === 'bypasspermissions' ||
+    normalized === 'dangerously-skip-permissions' ||
+    normalized === 'dangerously_skip_permissions' ||
+    normalized === 'full'
+  );
+}
+
+/**
  * 局部应用单条配置项变更，生成新的不可变配置选项数组（严禁跨项覆盖）。
  */
 export function applyPartialConfigOptionChange(
@@ -646,13 +661,48 @@ export function applyPartialConfigOptionChange(
   optionId: string,
   nextValue: string | boolean,
 ): SessionConfigOption[] {
-  return options.map((opt) => {
+  let matched = false;
+  const updated = options.map((opt) => {
     if (opt.id !== optionId) return opt;
+    matched = true;
     if (opt.kind === 'boolean') {
       return { ...opt, currentBool: Boolean(nextValue) };
     }
-    return { ...opt, currentValue: String(nextValue) };
+    const nextStr = String(nextValue);
+    if (
+      opt.category === 'mode' &&
+      isYoloPermissionModeValue(nextStr) &&
+      opt.choices &&
+      !opt.choices.some((choice) => choice.value === nextStr)
+    ) {
+      return {
+        ...opt,
+        currentValue: nextStr,
+        choices: [
+          ...opt.choices,
+          { value: nextStr, label: '全自动 (YOLO)', meta: '跳过常规工具确认' },
+        ],
+      };
+    }
+    return { ...opt, currentValue: nextStr };
   });
+  if (!matched && optionId === 'mode' && typeof nextValue === 'string') {
+    return [
+      ...updated,
+      {
+        id: 'mode',
+        name: '执行权限',
+        category: 'mode',
+        kind: 'select',
+        currentValue: nextValue,
+        choices: [
+          { value: 'default', label: '按需确认' },
+          { value: 'yolo', label: '全自动 (YOLO)', meta: '跳过常规工具确认' },
+        ],
+      },
+    ];
+  }
+  return updated;
 }
 
 /**
@@ -848,6 +898,10 @@ export function extractDraftCreateOptions(
       harnessOptions.effort = val;
     } else if (opt.category === 'mode') {
       harnessOptions.mode = val;
+      harnessOptions.permission_mode = val;
+      if (isYoloPermissionModeValue(val)) {
+        harnessOptions.dangerously_skip_permissions = 'true';
+      }
     } else {
       harnessOptions[opt.id] = val;
     }

@@ -4,6 +4,7 @@ import type * as grpc from '@grpc/grpc-js'
 import type { MethodDefinition } from '@grpc/proto-loader'
 import type { CreateSessionRequest as _verdor_core_v1_CreateSessionRequest, CreateSessionRequest__Output as _verdor_core_v1_CreateSessionRequest__Output } from '../../../verdor/core/v1/CreateSessionRequest';
 import type { CreateSessionResponse as _verdor_core_v1_CreateSessionResponse, CreateSessionResponse__Output as _verdor_core_v1_CreateSessionResponse__Output } from '../../../verdor/core/v1/CreateSessionResponse';
+import type { CreateSessionStreamFrame as _verdor_core_v1_CreateSessionStreamFrame, CreateSessionStreamFrame__Output as _verdor_core_v1_CreateSessionStreamFrame__Output } from '../../../verdor/core/v1/CreateSessionStreamFrame';
 import type { DeleteSessionRequest as _verdor_core_v1_DeleteSessionRequest, DeleteSessionRequest__Output as _verdor_core_v1_DeleteSessionRequest__Output } from '../../../verdor/core/v1/DeleteSessionRequest';
 import type { DeleteSessionResponse as _verdor_core_v1_DeleteSessionResponse, DeleteSessionResponse__Output as _verdor_core_v1_DeleteSessionResponse__Output } from '../../../verdor/core/v1/DeleteSessionResponse';
 import type { GetSessionSnapshotRequest as _verdor_core_v1_GetSessionSnapshotRequest, GetSessionSnapshotRequest__Output as _verdor_core_v1_GetSessionSnapshotRequest__Output } from '../../../verdor/core/v1/GetSessionSnapshotRequest';
@@ -24,6 +25,11 @@ export interface SessionServiceClient extends grpc.Client {
   createSession(argument: _verdor_core_v1_CreateSessionRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_CreateSessionResponse__Output>): grpc.ClientUnaryCall;
   createSession(argument: _verdor_core_v1_CreateSessionRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_CreateSessionResponse__Output>): grpc.ClientUnaryCall;
   createSession(argument: _verdor_core_v1_CreateSessionRequest, callback: grpc.requestCallback<_verdor_core_v1_CreateSessionResponse__Output>): grpc.ClientUnaryCall;
+  
+  CreateSessionStream(argument: _verdor_core_v1_CreateSessionRequest, metadata: grpc.Metadata, options?: grpc.CallOptions): grpc.ClientReadableStream<_verdor_core_v1_CreateSessionStreamFrame__Output>;
+  CreateSessionStream(argument: _verdor_core_v1_CreateSessionRequest, options?: grpc.CallOptions): grpc.ClientReadableStream<_verdor_core_v1_CreateSessionStreamFrame__Output>;
+  createSessionStream(argument: _verdor_core_v1_CreateSessionRequest, metadata: grpc.Metadata, options?: grpc.CallOptions): grpc.ClientReadableStream<_verdor_core_v1_CreateSessionStreamFrame__Output>;
+  createSessionStream(argument: _verdor_core_v1_CreateSessionRequest, options?: grpc.CallOptions): grpc.ClientReadableStream<_verdor_core_v1_CreateSessionStreamFrame__Output>;
   
   DeleteSession(argument: _verdor_core_v1_DeleteSessionRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_DeleteSessionResponse__Output>): grpc.ClientUnaryCall;
   DeleteSession(argument: _verdor_core_v1_DeleteSessionRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_DeleteSessionResponse__Output>): grpc.ClientUnaryCall;
@@ -71,6 +77,8 @@ export interface SessionServiceClient extends grpc.Client {
 export interface SessionServiceHandlers extends grpc.UntypedServiceImplementation {
   CreateSession: grpc.handleUnaryCall<_verdor_core_v1_CreateSessionRequest__Output, _verdor_core_v1_CreateSessionResponse>;
   
+  CreateSessionStream: grpc.handleServerStreamingCall<_verdor_core_v1_CreateSessionRequest__Output, _verdor_core_v1_CreateSessionStreamFrame>;
+  
   DeleteSession: grpc.handleUnaryCall<_verdor_core_v1_DeleteSessionRequest__Output, _verdor_core_v1_DeleteSessionResponse>;
   
   GetSessionSnapshot: grpc.handleUnaryCall<_verdor_core_v1_GetSessionSnapshotRequest__Output, _verdor_core_v1_GetSessionSnapshotResponse>;
@@ -85,6 +93,7 @@ export interface SessionServiceHandlers extends grpc.UntypedServiceImplementatio
 
 export interface SessionServiceDefinition extends grpc.ServiceDefinition {
   CreateSession: MethodDefinition<_verdor_core_v1_CreateSessionRequest, _verdor_core_v1_CreateSessionResponse, _verdor_core_v1_CreateSessionRequest__Output, _verdor_core_v1_CreateSessionResponse__Output>
+  CreateSessionStream: MethodDefinition<_verdor_core_v1_CreateSessionRequest, _verdor_core_v1_CreateSessionStreamFrame, _verdor_core_v1_CreateSessionRequest__Output, _verdor_core_v1_CreateSessionStreamFrame__Output>
   DeleteSession: MethodDefinition<_verdor_core_v1_DeleteSessionRequest, _verdor_core_v1_DeleteSessionResponse, _verdor_core_v1_DeleteSessionRequest__Output, _verdor_core_v1_DeleteSessionResponse__Output>
   GetSessionSnapshot: MethodDefinition<_verdor_core_v1_GetSessionSnapshotRequest, _verdor_core_v1_GetSessionSnapshotResponse, _verdor_core_v1_GetSessionSnapshotRequest__Output, _verdor_core_v1_GetSessionSnapshotResponse__Output>
   ListSessions: MethodDefinition<_verdor_core_v1_ListSessionsRequest, _verdor_core_v1_ListSessionsResponse, _verdor_core_v1_ListSessionsRequest__Output, _verdor_core_v1_ListSessionsResponse__Output>

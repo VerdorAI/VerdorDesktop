@@ -48,6 +48,10 @@ export const IPC_INVOKE = {
 
   /** SessionService：在指定工作区创建新的 Agent 会话。 */
   sessionCreate: 'verdor:session:create',
+  /** SessionService：发起流式建会（推送冷启动阶段事件与最终就绪会话摘要）。 */
+  sessionCreateStreamStart: 'verdor:session:create-stream-start',
+  /** SessionService：主动中止指定请求对应的流式建会过程并触发服务端回滚清理。 */
+  sessionCreateStreamCancel: 'verdor:session:create-stream-cancel',
   /** SessionService：查询当前节点或指定工作区下的会话摘要列表。 */
   sessionList: 'verdor:session:list',
   /** SessionService：拉取指定会话的完整消息历史、待审批项与近期事件快照。 */
@@ -194,6 +198,8 @@ export const IPC_EVENTS = {
   noticeFrame: 'verdor:event:notice-frame',
   /** 会话增量服务端事件帧（经主进程微批聚合后的输出、工具调用、审批与结算事件）。 */
   sessionFrame: 'verdor:event:session-frame',
+  /** 流式建会冷启动事件帧（阶段进度、授权中断、就绪摘要与流结束/异常信封）。 */
+  sessionBootstrapFrame: 'verdor:event:session-bootstrap-frame',
   /** 因断流缺口（`streamGap`）或重连触发的会话全量快照刷新事件。 */
   sessionSnapshotRefresh: 'verdor:event:session-snapshot-refresh',
   /** 后台任务或交互式 PTY 终端的状态变更与输出帧事件。 */

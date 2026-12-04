@@ -23,6 +23,8 @@ export const OUTSIDE_COLLAPSE_EXEMPT_SELECTORS = [
   '[data-pane-resize]',                // 卡片左缘双模式宽度拖拽手柄
   '[data-open-diff]',                  // 跨栏打开 Git Diff 的触发器
   '[data-open-file]',                  // 跨栏打开文件预览的触发器
+  '[data-open-browser]',               // 跨栏在右侧浏览器打开网页的触发器
+  '.thread-link',                      // 对话流内嵌链接触发器
   '[data-slot="command-palette"]',     // 全局命令面板浮层
   '[role="dialog"]',                   // 对话框与模态弹窗
   '[role="menu"]',                     // 上下文或下拉菜单
@@ -302,6 +304,9 @@ export function computeKeepAliveKeys(
     if (!pane) continue;
     if (pane.openTabs.includes('terminal') || pane.activeTab === 'terminal') {
       pushKey(`pane:${idx}:terminal`);
+    }
+    if (pane.openTabs.includes('browser') || pane.activeTab === 'browser') {
+      pushKey(`pane:${idx}:browser`);
     }
     for (const pluginTabId of pane.openPluginTabs) {
       pushKey(`pane:${idx}:${pluginTabId}`);

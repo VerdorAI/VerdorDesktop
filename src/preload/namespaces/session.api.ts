@@ -14,6 +14,7 @@ import { IPC_EVENTS, IPC_INVOKE } from '../../shared/contracts/channels';
 import type { VerdorDesktopApi } from '../../shared/contracts/desktop-api';
 import type {
   CreateSessionInput,
+  CreateSessionStreamEnvelope,
   ListSessionsInput,
   SendSessionCommandInput,
   SessionServerFrame__Output,
@@ -31,6 +32,8 @@ import { subscribeIpcEvent } from './connection.api';
 export type SessionPreloadApi = Pick<
   VerdorDesktopApi,
   | 'createSession'
+  | 'createSessionStreamStart'
+  | 'createSessionStreamCancel'
   | 'listSessions'
   | 'getSessionSnapshot'
   | 'deleteSession'
@@ -38,6 +41,7 @@ export type SessionPreloadApi = Pick<
   | 'unwatchSession'
   | 'sendSessionCommand'
   | 'onSessionFrame'
+  | 'onSessionBootstrapFrame'
   | 'onSessionSnapshotRefresh'
 >;
 
@@ -45,12 +49,16 @@ export type SessionPreloadApi = Pick<
  * `[Preload]` 挂载到 `window.verdor` 的会话管理与流式事件桥接实现。
  *
  * @remarks
- * `onSessionFrame` 与 `onSessionSnapshotRefresh` 返回的取消订阅函数均具备幂等性，
+ * `onSessionFrame`、`onSessionBootstrapFrame` 与 `onSessionSnapshotRefresh` 返回的取消订阅函数均具备幂等性，
  * 并在清理后立即解除底层 `ipcRenderer` 监听；注意如需停止服务端 gRPC 流推送，仍需配合
  * 调用 {@link SessionPreloadApi.unwatchSession}。
  */
 export const sessionApi: SessionPreloadApi = {
   createSession: (req: CreateSessionInput) => ipcRenderer.invoke(IPC_INVOKE.sessionCreate, req),
+  createSessionStreamStart: (req: CreateSessionInput, requestId?: string) =>
+    ipcRenderer.invoke(IPC_INVOKE.sessionCreateStreamStart, req, requestId),
+  createSessionStreamCancel: (requestId: string) =>
+    ipcRenderer.invoke(IPC_INVOKE.sessionCreateStreamCancel, requestId),
   listSessions: (workspaceRootOrInput?: string | ListSessionsInput, projectId?: string) =>
     ipcRenderer.invoke(IPC_INVOKE.sessionList, workspaceRootOrInput, projectId),
   getSessionSnapshot: (sessionId: string, recentEventLimit?: number) =>
@@ -64,6 +72,8 @@ export const sessionApi: SessionPreloadApi = {
 
   onSessionFrame: (cb) =>
     subscribeIpcEvent<SessionServerFrame__Output>(IPC_EVENTS.sessionFrame, cb),
+  onSessionBootstrapFrame: (cb) =>
+    subscribeIpcEvent<CreateSessionStreamEnvelope>(IPC_EVENTS.sessionBootstrapFrame, cb),
   onSessionSnapshotRefresh: (cb) =>
     subscribeIpcEvent<SessionSnapshotRefreshEvent>(IPC_EVENTS.sessionSnapshotRefresh, cb),
 };

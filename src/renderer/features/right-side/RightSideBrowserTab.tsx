@@ -1,43 +1,97 @@
 import * as React from 'react';
 import {
-  ArrowLeft, ArrowRight, ExternalLink, Globe, MessageSquareQuote, Monitor,
-  RotateCw, ShieldAlert, Smartphone, Wrench,
+  ArrowLeft,
+  ArrowRight,
+  ChevronsRight,
+  ExternalLink,
+  Globe,
+  Loader2,
+  MessageSquareQuote,
+  Monitor,
+  Plus,
+  RotateCw,
+  ShieldAlert,
+  Smartphone,
+  Wrench,
+  X,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import {
   BROWSER_LOCAL_URL_PRESETS,
   formatBrowserIssuesForQuote,
   useBrowserStore,
+  type BrowserTabRecord,
 } from '@/stores/browser.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { validateBrowserInputUrl } from './browser/browserHelpers';
 import { getNativeBrowserBridge } from './browser/browserSurface';
 import { useBrowserOcclusion } from './browser/useBrowserOcclusion';
-import { useWebBrowserHistory } from './browser/useWebBrowserHistory';
 
-const recoveryButton = 'rounded-lg border border-border bg-card px-2.5 py-1 text-[11px] hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring';
+const recoveryButton =
+  'rounded-lg border border-border bg-card px-2.5 py-1 text-[11px] tx-fast cursor-pointer hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring';
+
+const toolbarIconButton =
+  'flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:opacity-40 disabled:cursor-not-allowed';
+
+function formatCompactHost(rawUrl: string): string {
+  if (!rawUrl) return '等待输入网址';
+  try {
+    const parsed = new URL(rawUrl);
+    const suffix = parsed.pathname && parsed.pathname !== '/' ? parsed.pathname : '';
+    return `${parsed.host}${suffix}`;
+  } catch {
+    return rawUrl;
+  }
+}
 
 /**
- * 右侧紧凑浏览器标签页，按运行时挂载原生 Chromium 或隔离的 Web 预览。
+ * 右侧协作浏览器面板（`sheet-on-select` + 多标签折叠保活）。
  *
- * @remarks 上下分栏各自维护地址、导航状态和视口预设。
+ * @remarks
+ * - 默认合上态（`sheetOpen: false`）在右侧栏展示已打开的浏览器标签页列表；
+ * - 点击任意标签页或外部链接时向左展开全高 Sheet 显示网页视图，同时在右侧保留标签页列表便于无刷新快切；
+ * - 折叠 Sheet、切换标签页或切换其他右侧模块时，原生 `WebContentsView` 与 Web `<iframe>` 均保持存活，
+ *   再次展开时直接恢复页面实例与滚动定位，绝不重新刷新。
  */
-export const RightSideBrowserTab: React.FC<{ paneIdx: 0 | 1 }> = ({ paneIdx }) => {
+export const RightSideBrowserTab: React.FC<{ paneIdx: 0 | 1; visible?: boolean }> = ({
+  paneIdx,
+  visible = true,
+}) => {
   const paneKey = paneIdx === 0 ? 'pane-0' : 'pane-1';
-  const { url, inputValue, preset, navState, snapshotDataUrl } = useBrowserStore((s) => s.byPane[paneKey]);
+  const paneRecord = useBrowserStore((s) => s.byPane[paneKey]);
   const detectedLocalUrls = useBrowserStore((s) => s.detectedLocalUrls);
+  const sheetOpen = useUiStore((s) => s.panes[paneIdx].sheetOpen);
+  const urlInputRef = React.useRef<HTMLInputElement>(null);
+
+  const activeTab: BrowserTabRecord | null = React.useMemo(() => {
+    if (!paneRecord.activeTabId) return paneRecord.tabs[0] ?? null;
+    return paneRecord.tabs.find((tab) => tab.id === paneRecord.activeTabId) ?? paneRecord.tabs[0] ?? null;
+  }, [paneRecord.activeTabId, paneRecord.tabs]);
+
+  const url = activeTab?.url ?? paneRecord.url;
+  const inputValue = activeTab?.inputValue ?? paneRecord.inputValue;
+  const preset = activeTab?.preset ?? paneRecord.preset;
+  const navState = activeTab?.navState ?? paneRecord.navState;
+  const snapshotDataUrl = activeTab?.snapshotDataUrl ?? paneRecord.snapshotDataUrl;
+  const activeSurfaceKey = activeTab?.surfaceKey ?? paneKey;
+
   const bridge = getNativeBrowserBridge();
   const { hostRef, isOccluded, viewport } = useBrowserOcclusion(paneIdx, bridge);
-  const webHistory = useWebBrowserHistory(bridge ? '' : url, (target) => {
-    useBrowserStore.getState().setPaneUrl(paneKey, target);
-  });
-  // 宿主同源文档须使用不透明源，避免脚本取得 iframe 元素后移除沙箱。
-  const sameOrigin = Boolean(!bridge && url && typeof window !== 'undefined'
-    && new URL(url).origin === window.location.origin);
-  const [loadedFrame, setLoadedFrame] = React.useState<string>();
-  const issueCount = (navState?.recentConsoleErrors.length ?? 0) + Number(Boolean(navState?.lastError));
-  const isLoading = bridge ? navState?.isLoading : Boolean(url) && loadedFrame !== webHistory.frameKey;
+
+  // 记录已加载完成的 Web iframe 键（仅用于加载态微标，绝不作为卸载或重置依据）。
+  const [loadedFrames, setLoadedFrames] = React.useState<Record<string, boolean>>({});
+  const activeFrameKey = activeTab ? `${activeTab.id}::${activeTab.reloadToken}` : '';
+  const issueCount =
+    (navState?.recentConsoleErrors.length ?? 0) + Number(Boolean(navState?.lastError));
+  const isLoading = bridge
+    ? Boolean(navState?.isLoading)
+    : Boolean(url) && !loadedFrames[activeFrameKey];
+
+  const quickUrls = React.useMemo(() => {
+    const merged = [...detectedLocalUrls, ...BROWSER_LOCAL_URL_PRESETS];
+    return [...new Set(merged)].slice(0, 6);
+  }, [detectedLocalUrls]);
 
   function runNative(operation: () => Promise<void>) {
     void operation().catch((error: unknown) => {
@@ -46,17 +100,18 @@ export const RightSideBrowserTab: React.FC<{ paneIdx: 0 | 1 }> = ({ paneIdx }) =
     });
   }
 
-  function reload() {
-    if (bridge && navState?.lastError) {
+  function reloadCurrent() {
+    if (!activeTab) return;
+    if (bridge && navState?.lastError && url) {
       useBrowserStore.getState().setPaneUrl(paneKey, url);
     } else if (bridge) {
-      runNative(() => bridge.reload(paneKey));
+      runNative(() => bridge.reload(activeSurfaceKey));
     } else {
-      webHistory.reload();
+      useBrowserStore.getState().reloadActiveTab(paneKey);
     }
   }
 
-  function submit(raw: string) {
+  function submitUrl(raw: string) {
     const result = validateBrowserInputUrl(raw);
     if (!result.ok) {
       useUiStore.getState().pushToast(result.error, 'error');
@@ -65,211 +120,506 @@ export const RightSideBrowserTab: React.FC<{ paneIdx: 0 | 1 }> = ({ paneIdx }) =
     const store = useBrowserStore.getState();
     store.setPaneUrl(paneKey, result.url);
     store.recordDetectedLocalUrl(result.url);
-    if (!bridge && result.url === url) webHistory.reload();
+    const updated = useBrowserStore.getState().byPane[paneKey];
+    if (updated.activeTabId) {
+      useUiStore.getState().selectItemForSheet(paneIdx, updated.activeTabId);
+    }
   }
 
-  function quoteIssues() {
-    if (!url || !navState || !issueCount) return;
-    const quote = formatBrowserIssuesForQuote(url, navState.recentConsoleErrors, navState.lastError);
-    const workspace = useWorkspaceStore.getState();
-    const existing = workspace.composerQuotes.find((item) =>
-      item.filePath === quote.filePath && item.kind === quote.kind && item.label === quote.label);
-    if (existing && existing.snippet !== quote.snippet) workspace.removeComposerQuote(existing.id);
-    workspace.enqueueComposerQuote(quote);
-    useUiStore.getState().pushToast('页面报错已加入对话输入框');
+  function openExternalCurrent() {
+    const target = validateBrowserInputUrl(url || inputValue);
+    if (!target.ok) {
+      useUiStore.getState().pushToast(target.error, 'error');
+      return;
+    }
+    window.open(target.url, '_blank', 'noopener,noreferrer');
   }
 
-  const externalLabel = bridge ? '在外部窗口打开' : '在新标签页打开';
+  function handleCreateBlankTab() {
+    const tab = useBrowserStore.getState().createTab(paneKey, '', { openSheet: true });
+    useUiStore.getState().selectItemForSheet(paneIdx, tab.id);
+    if (typeof window !== 'undefined') {
+      window.requestAnimationFrame(() => urlInputRef.current?.focus());
+    }
+  }
+
+  function handleOpenQuickUrl(targetUrl: string) {
+    useBrowserStore.getState().openUrlInRightBrowser(targetUrl, paneKey, { openSheet: true });
+  }
+
+  function handleSelectTab(tabId: string) {
+    useBrowserStore.getState().selectTab(paneKey, tabId, { openSheet: true });
+  }
+
+  function handleCloseTab(event: React.MouseEvent, tabId: string) {
+    event.stopPropagation();
+    useBrowserStore.getState().closeTab(paneKey, tabId);
+  }
+
+  function handleCollapseSheet() {
+    useUiStore.getState().collapsePaneSheet(paneIdx);
+  }
+
+  function quoteErrors() {
+    if (!url || !issueCount) return;
+    const quote = formatBrowserIssuesForQuote(
+      url,
+      navState?.recentConsoleErrors ?? [],
+      navState?.lastError,
+    );
+    useWorkspaceStore.getState().enqueueComposerQuote(quote);
+    useUiStore.getState().pushToast('已将页面问题引用至输入舱', 'info');
+  }
 
   return (
     <div
       data-slot="right-side-browser-tab"
-      data-browser-occluded={isOccluded}
-      className="flex min-h-0 min-w-0 flex-1 flex-col"
-    >
-      <form
-        className="flex h-10 shrink-0 items-center gap-0.5 border-b border-border bg-muted/35 px-1.5 sm:gap-1 sm:px-2"
-        onSubmit={(event) => { event.preventDefault(); submit(inputValue); }}
-      >
-        <BrowserButton
-          label="后退"
-          disabled={bridge ? !navState?.canGoBack : !webHistory.canGoBack}
-          onClick={() => bridge ? runNative(() => bridge.goBack(paneKey)) : webHistory.goBack()}
-        >
-          <ArrowLeft />
-        </BrowserButton>
-        <BrowserButton
-          label="前进"
-          disabled={bridge ? !navState?.canGoForward : !webHistory.canGoForward}
-          onClick={() => bridge ? runNative(() => bridge.goForward(paneKey)) : webHistory.goForward()}
-        >
-          <ArrowRight />
-        </BrowserButton>
-        <BrowserButton label={isLoading ? '正在加载 · 刷新' : '刷新'} disabled={!url} onClick={reload}>
-          <RotateCw className={isLoading ? 'motion-safe:animate-spin' : undefined} />
-        </BrowserButton>
-        <input
-          aria-label="浏览器地址"
-          type="text"
-          inputMode="url"
-          autoCapitalize="none"
-          autoComplete="off"
-          spellCheck={false}
-          placeholder="输入预览地址"
-          value={inputValue}
-          onChange={(event) => useBrowserStore.getState().setInputValue(paneKey, event.target.value)}
-          className="h-7 min-w-0 flex-1 rounded-lg border border-border bg-background px-2 font-mono text-[11px] text-foreground outline-none focus:border-primary"
-        />
-        <BrowserButton
-          label={preset === 'fill' ? '切换至手机视口（390×844）' : '切换至自适应视口'}
-          pressed={preset === 'mobile_390'}
-          onClick={() => useBrowserStore.getState().setPreset(paneKey, preset === 'fill' ? 'mobile_390' : 'fill')}
-        >
-          {preset === 'fill' ? <Monitor /> : <Smartphone />}
-        </BrowserButton>
-        <span title={bridge ? undefined : 'Web 预览无法打开 Chromium DevTools'}>
-          <BrowserButton
-            label={bridge ? '打开 Chromium DevTools' : 'Web 预览无法打开 Chromium DevTools'}
-            disabled={!bridge || !url}
-            onClick={() => bridge && runNative(() => bridge.openDevTools(paneKey))}
-          >
-            <Wrench />
-          </BrowserButton>
-        </span>
-        <BrowserButton
-          label={externalLabel}
-          disabled={!url}
-          onClick={() => {
-            const target = validateBrowserInputUrl(url);
-            if (target.ok) window.open(target.url, '_blank', 'noopener,noreferrer');
-          }}
-        >
-          <ExternalLink />
-        </BrowserButton>
-        <BrowserButton
-          label={issueCount ? `引用页面报错到对话（${issueCount} 条）` : '引用页面报错到对话'}
-          disabled={!issueCount || !url}
-          className={issueCount ? 'text-destructive' : undefined}
-          onClick={quoteIssues}
-        >
-          <MessageSquareQuote />
-          {issueCount > 0 && (
-            <span className="absolute -right-0.5 -top-0.5 min-w-3 rounded-full bg-destructive px-0.5 text-center text-[8px] leading-3 text-white">
-              {issueCount}
-            </span>
-          )}
-        </BrowserButton>
-      </form>
-
-      {!bridge && url && (
-        <p className="shrink-0 border-b border-border px-2.5 py-1 text-[10.5px] text-muted-foreground">
-          若 X-Frame-Options 或 CSP 阻止嵌入，可在新标签页打开。
-        </p>
+      data-pane={paneKey}
+      data-sheet-open={sheetOpen ? 'true' : 'false'}
+      data-occluded={isOccluded ? 'true' : 'false'}
+      className={cn(
+        visible ? 'flex min-h-0 flex-1 overflow-hidden' : 'hidden',
       )}
-
-      <div className="flex min-h-0 flex-1 px-1.5 pb-2 pt-1">
-        <div
-          ref={hostRef}
-          data-slot="browser-viewport-host"
-          className={cn(
-            'relative flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden rounded-xl bg-background',
-            preset === 'mobile_390' && 'bg-muted/40',
-          )}
+    >
+      {/* 左侧全高网页 Sheet：折叠态以 hidden 保持 DOM 与所有保活 iframe 挂载，绝不销毁刷新 */}
+      <section
+        data-slot="right-browser-sheet"
+        aria-label="浏览器网页视图"
+        className={cn(
+          sheetOpen
+            ? 'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background/40'
+            : 'hidden',
+        )}
+      >
+        {/* 网页控制工具栏（40px） */}
+        <form
+          data-slot="right-browser-toolbar"
+          onSubmit={(event) => {
+            event.preventDefault();
+            submitUrl(inputValue);
+          }}
+          className="flex h-10 shrink-0 items-center gap-1 border-b border-border/80 bg-card/70 px-2"
         >
-          {!url ? (
-            <BrowserEmptyState urls={detectedLocalUrls} onSelect={submit} />
-          ) : bridge ? (
-            <>
-              {snapshotDataUrl && (
+          <button
+            type="button"
+            aria-label="后退"
+            title="后退"
+            disabled={!bridge || !navState?.canGoBack}
+            onClick={() => bridge && runNative(() => bridge.goBack(activeSurfaceKey))}
+            className={toolbarIconButton}
+          >
+            <ArrowLeft className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            aria-label="前进"
+            title="前进"
+            disabled={!bridge || !navState?.canGoForward}
+            onClick={() => bridge && runNative(() => bridge.goForward(activeSurfaceKey))}
+            className={toolbarIconButton}
+          >
+            <ArrowRight className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            aria-label="刷新页面"
+            title="刷新页面"
+            disabled={!url}
+            onClick={reloadCurrent}
+            className={toolbarIconButton}
+          >
+            <RotateCw
+              className={cn('size-3.5', isLoading && 'animate-spin')}
+              strokeWidth={1.75}
+              aria-hidden="true"
+            />
+          </button>
+
+          <input
+            ref={urlInputRef}
+            type="text"
+            value={inputValue}
+            onChange={(event) => useBrowserStore.getState().setInputValue(paneKey, event.target.value)}
+            placeholder="输入网页地址（如 https://... 或 http://localhost:5173）"
+            aria-label="浏览器地址"
+            data-slot="right-browser-url-input"
+            className="h-7 min-w-0 flex-1 rounded-lg border border-border bg-background/80 px-2.5 font-mono text-[11.5px] text-foreground placeholder:text-muted-foreground/70 focus:border-ring focus:outline-none"
+          />
+
+          <button
+            type="button"
+            aria-label={preset === 'fill' ? '切换至手机视口（390px）' : '切换至自适应宽度'}
+            title={preset === 'fill' ? '切换至手机视口（390px）' : '切换至自适应宽度'}
+            data-slot="right-browser-preset-toggle"
+            onClick={() =>
+              useBrowserStore
+                .getState()
+                .setPreset(paneKey, preset === 'fill' ? 'mobile_390' : 'fill')
+            }
+            className={cn(
+              toolbarIconButton,
+              preset === 'mobile_390' && 'bg-accent text-foreground',
+            )}
+          >
+            {preset === 'fill' ? (
+              <Monitor className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+            ) : (
+              <Smartphone className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+            )}
+          </button>
+
+          {bridge ? (
+            <button
+              type="button"
+              aria-label="打开开发者工具"
+              title="打开开发者工具"
+              disabled={!url}
+              data-slot="right-browser-devtools"
+              onClick={() => runNative(() => bridge.openDevTools(activeSurfaceKey))}
+              className={toolbarIconButton}
+            >
+              <Wrench className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+            </button>
+          ) : null}
+
+          <button
+            type="button"
+            aria-label="在外部浏览器打开"
+            title="在外部浏览器打开"
+            disabled={!url && !inputValue.trim()}
+            data-slot="right-browser-open-external"
+            onClick={openExternalCurrent}
+            className={toolbarIconButton}
+          >
+            <ExternalLink className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+          </button>
+
+          {issueCount > 0 ? (
+            <button
+              type="button"
+              aria-label={`引用页面报错到对话（${issueCount}）`}
+              title="引用页面报错到对话"
+              data-slot="right-browser-quote-errors"
+              onClick={quoteErrors}
+              className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md bg-destructive/12 px-1.5 text-[11px] font-medium text-destructive tx-fast cursor-pointer hover:bg-destructive/20"
+            >
+              <MessageSquareQuote className="size-3" strokeWidth={1.75} aria-hidden="true" />
+              <span>{issueCount}</span>
+            </button>
+          ) : null}
+
+          <button
+            type="button"
+            aria-label="收起网页回到标签列表"
+            title="收起网页回到标签列表（保留页面状态）"
+            data-slot="right-browser-collapse-sheet"
+            onClick={handleCollapseSheet}
+            className={toolbarIconButton}
+          >
+            <ChevronsRight className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+          </button>
+        </form>
+
+        {/* 网页视口宿主区（预留圆角安全内衬） */}
+        <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden p-1.5">
+          <div
+            ref={hostRef}
+            data-slot="right-browser-viewport-host"
+            data-preset={preset}
+            className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-xl border border-border/70 bg-muted/20"
+          >
+            {/* 无 URL 时的空标签页快捷入口 */}
+            {!url ? (
+              <div
+                data-slot="right-browser-empty"
+                className="flex max-w-sm flex-col items-center gap-3 px-5 text-center"
+              >
+                <div className="flex size-10 items-center justify-center rounded-xl bg-accent/70 text-foreground">
+                  <Globe className="size-5" strokeWidth={1.6} aria-hidden="true" />
+                </div>
+                <div className="space-y-1">
+                  <div className="text-[13px] font-medium text-foreground">输入地址开始浏览</div>
+                  <div className="text-[11.5px] leading-relaxed text-muted-foreground">
+                    支持本地开发服务与公网网页预览，折叠后仍会保留当前页面与滚动位置。
+                  </div>
+                </div>
+                <div className="flex flex-wrap justify-center gap-1.5">
+                  {quickUrls.map((candidate) => (
+                    <button
+                      key={candidate}
+                      type="button"
+                      onClick={() => submitUrl(candidate)}
+                      className={recoveryButton}
+                    >
+                      {formatCompactHost(candidate)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+
+            {/* 原生加载失败恢复卡片 */}
+            {url && navState?.lastError ? (
+              <div
+                data-slot="right-browser-error-card"
+                className="z-10 flex max-w-sm flex-col items-center gap-3 rounded-xl border border-border bg-card/95 p-5 text-center shadow-sm"
+              >
+                <ShieldAlert className="size-6 text-destructive" strokeWidth={1.6} aria-hidden="true" />
+                <div className="space-y-1">
+                  <div className="text-[13px] font-medium text-foreground">目标页面暂时无法加载</div>
+                  <div className="break-all font-mono text-[11px] text-muted-foreground">
+                    {navState.lastError}
+                  </div>
+                </div>
+                <div className="flex flex-wrap justify-center gap-2">
+                  <button type="button" onClick={reloadCurrent} className={recoveryButton}>
+                    重试加载
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => useUiStore.getState().openModuleInPane(paneIdx, 'terminal')}
+                    className={recoveryButton}
+                  >
+                    查看终端
+                  </button>
+                  <button type="button" onClick={openExternalCurrent} className={recoveryButton}>
+                    在外部浏览器打开
+                  </button>
+                </div>
+              </div>
+            ) : null}
+
+            {/* 遮挡态静帧快照垫底（防止 Electron 原生层穿透上层浮层） */}
+            {bridge && url && !navState?.lastError && isOccluded && snapshotDataUrl ? (
+              <div
+                data-slot="right-browser-snapshot"
+                className="relative flex h-full w-full items-center justify-center"
+              >
                 <img
                   data-slot="browser-frozen-snapshot"
                   src={snapshotDataUrl}
-                  alt="浏览器预览已冻结"
-                  draggable={false}
-                  className="pointer-events-none block bg-background object-fill"
-                  style={viewport}
+                  alt="已切换静态预览快照"
+                  style={
+                    preset === 'mobile_390' && viewport
+                      ? { width: viewport.width, height: viewport.height }
+                      : undefined
+                  }
+                  className={cn(
+                    'object-contain',
+                    preset === 'fill' ? 'h-full w-full' : 'rounded-lg border border-border shadow-xs',
+                  )}
                 />
-              )}
-              {navState?.lastError && (
-                <div role="status" className="absolute inset-0 flex flex-col items-center justify-center gap-2 overflow-auto bg-background p-4 text-center">
-                  <ShieldAlert className="size-5 shrink-0 text-destructive" aria-hidden="true" />
-                  <p className="text-[13px] font-medium">{navState.lastError.includes('ERR_CONNECTION_REFUSED') ? '目标本地服务未响应' : '页面加载失败'}</p>
-                  <p className="max-w-full break-all font-mono text-[11px] text-muted-foreground">{navState.lastError}</p>
-                  <div className="flex flex-wrap justify-center gap-2">
-                    <button type="button" className={recoveryButton} onClick={() => useUiStore.getState().openModuleInPane(paneIdx, 'terminal')}>切至终端查看</button>
-                    <button type="button" className={recoveryButton} onClick={reload}>重试</button>
-                  </div>
-                </div>
-              )}
-            </>
-          ) : (
-            <iframe
-              key={webHistory.frameKey}
-              data-slot="browser-web-iframe"
-              title="浏览器页面预览"
-              src={url}
-              sandbox={sameOrigin
-                ? 'allow-scripts allow-forms allow-popups'
-                : 'allow-scripts allow-forms allow-popups allow-same-origin'}
-              referrerPolicy="no-referrer"
-              onLoad={() => setLoadedFrame(webHistory.frameKey)}
-              className={cn('block border-0 bg-background', preset === 'mobile_390' && 'rounded-xl shadow-sm')}
-              style={viewport ?? { width: '100%', height: '100%' }}
-            />
-          )}
+                <span className="pointer-events-none absolute right-2 bottom-2 rounded-md bg-card/90 px-2 py-0.5 text-[10px] text-muted-foreground shadow-xs">
+                  已切换静态预览快照
+                </span>
+              </div>
+            ) : null}
+
+            {/* 纯 Web 运行时多标签保活 iframe 池：切换标签或折叠 Sheet 时仅切 hidden，绝不卸载刷新 */}
+            {!bridge
+              ? paneRecord.tabs.map((tab) => {
+                  if (!tab.url) return null;
+                  const isActiveTab = tab.id === activeTab?.id;
+                  const frameKey = `${tab.id}::${tab.reloadToken}`;
+                  let sameOrigin = false;
+                  if (typeof window !== 'undefined') {
+                    try {
+                      sameOrigin = new URL(tab.url).origin === window.location.origin;
+                    } catch {
+                      sameOrigin = false;
+                    }
+                  }
+                  return (
+                    <iframe
+                      key={frameKey}
+                      src={tab.url}
+                      title={tab.title || tab.url}
+                      data-slot={isActiveTab ? 'right-browser-iframe' : 'right-browser-iframe-bg'}
+                      data-tab-id={tab.id}
+                      sandbox={
+                        sameOrigin
+                          ? 'allow-scripts allow-forms allow-popups'
+                          : 'allow-scripts allow-forms allow-popups allow-same-origin'
+                      }
+                      onLoad={() =>
+                        setLoadedFrames((prev) =>
+                          prev[frameKey] ? prev : { ...prev, [frameKey]: true },
+                        )
+                      }
+                      style={
+                        isActiveTab && preset === 'mobile_390' && viewport
+                          ? { width: viewport.width, height: viewport.height }
+                          : undefined
+                      }
+                      className={cn(
+                        isActiveTab
+                          ? preset === 'fill'
+                            ? 'h-full w-full border-0 bg-white'
+                            : 'rounded-lg border border-border bg-white shadow-xs'
+                          : 'hidden',
+                      )}
+                    />
+                  );
+                })
+              : null}
+          </div>
         </div>
-      </div>
+      </section>
+
+      {/* 右侧锚定列：浏览器标签页列表（合上态占满全宽；展开态缩为右侧 260px 列表便于秒切） */}
+      <aside
+        data-slot="right-browser-list"
+        aria-label="浏览器标签页列表"
+        className={cn(
+          'flex min-h-0 flex-col overflow-hidden bg-card/50',
+          sheetOpen ? 'w-[260px] shrink-0 border-l border-border' : 'min-w-0 flex-1',
+        )}
+      >
+        <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border/80 px-3">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <Globe className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+            <span className="truncate text-[12px] font-medium text-foreground">已打开网页</span>
+            {paneRecord.tabs.length > 0 ? (
+              <span className="rounded-full bg-muted px-1.5 py-0.2 text-[10px] font-medium text-muted-foreground">
+                {paneRecord.tabs.length}
+              </span>
+            ) : null}
+          </div>
+          <button
+            type="button"
+            data-slot="right-browser-new-tab"
+            onClick={handleCreateBlankTab}
+            aria-label="新建标签页"
+            title="新建标签页"
+            className="inline-flex h-6 items-center gap-1 rounded-md border border-border/80 bg-background/70 px-2 text-[11px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
+          >
+            <Plus className="size-3" strokeWidth={1.9} aria-hidden="true" />
+            <span>新建</span>
+          </button>
+        </div>
+
+        <div className="min-h-0 flex-1 overflow-y-auto p-2">
+          {paneRecord.tabs.length === 0 ? (
+            <div
+              data-slot="right-browser-list-empty"
+              className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-border/80 bg-background/40 px-4 py-6 text-center"
+            >
+              <div className="flex size-9 items-center justify-center rounded-xl bg-accent/60 text-muted-foreground">
+                <Globe className="size-4" strokeWidth={1.75} aria-hidden="true" />
+              </div>
+              <div className="space-y-1">
+                <div className="text-[12.5px] font-medium text-foreground">暂无打开的网页</div>
+                <div className="text-[11px] leading-relaxed text-muted-foreground">
+                  点击对话中的网页链接或新建标签页即可展开浏览，合上后仍会保留页面状态。
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleCreateBlankTab}
+                className={recoveryButton}
+              >
+                新建标签页
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-1" role="list">
+              {paneRecord.tabs.map((tab) => {
+                const isSelected = tab.id === activeTab?.id;
+                const tabIssues =
+                  (tab.navState?.recentConsoleErrors.length ?? 0) +
+                  Number(Boolean(tab.navState?.lastError));
+                const tabLoading = Boolean(tab.navState?.isLoading);
+                const displayTitle = tab.navState?.title || tab.title || '新标签页';
+                const displaySub = formatCompactHost(tab.url);
+
+                return (
+                  <div
+                    key={tab.id}
+                    role="listitem"
+                    data-slot="right-browser-tab-item"
+                    data-tab-id={tab.id}
+                    data-active={isSelected && sheetOpen ? 'true' : 'false'}
+                    onClick={() => handleSelectTab(tab.id)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        handleSelectTab(tab.id);
+                      }
+                    }}
+                    tabIndex={0}
+                    className={cn(
+                      'group flex items-start gap-2 rounded-xl border px-2.5 py-2 text-left tx-fast cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                      isSelected && sheetOpen
+                        ? 'border-primary/40 bg-primary/8 text-foreground'
+                        : isSelected
+                          ? 'border-border bg-accent/50 text-foreground hover:bg-accent/70'
+                          : 'border-transparent bg-background/50 text-foreground hover:border-border/70 hover:bg-accent/45',
+                    )}
+                  >
+                    <div className="mt-0.5 flex size-4 shrink-0 items-center justify-center text-muted-foreground">
+                      {tabLoading ? (
+                        <Loader2 className="size-3.5 animate-spin text-primary" strokeWidth={1.8} aria-hidden="true" />
+                      ) : (
+                        <Globe className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                      )}
+                    </div>
+
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate text-[12px] font-medium leading-tight">
+                          {displayTitle}
+                        </span>
+                        {tabIssues > 0 ? (
+                          <span
+                            title={`页面有 ${tabIssues} 条告警或错误`}
+                            className="shrink-0 rounded-full bg-destructive/15 px-1.5 text-[10px] font-medium text-destructive"
+                          >
+                            {tabIssues}
+                          </span>
+                        ) : null}
+                      </div>
+                      <div className="mt-0.5 truncate font-mono text-[10.5px] text-muted-foreground">
+                        {displaySub}
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      aria-label={`关闭标签页 ${displayTitle}`}
+                      title="关闭标签页"
+                      data-slot="right-browser-close-tab"
+                      onClick={(event) => handleCloseTab(event, tab.id)}
+                      className="flex size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-65 tx-fast cursor-pointer hover:bg-accent hover:text-foreground group-hover:opacity-100"
+                    >
+                      <X className="size-3" strokeWidth={1.8} aria-hidden="true" />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* 快捷开发服务入口 */}
+          <div className="mt-4 space-y-1.5 border-t border-border/60 pt-3">
+            <div className="px-1 text-[10.5px] font-medium text-muted-foreground">
+              常用本地预览
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {quickUrls.map((candidate) => (
+                <button
+                  key={candidate}
+                  type="button"
+                  onClick={() => handleOpenQuickUrl(candidate)}
+                  className={recoveryButton}
+                >
+                  {formatCompactHost(candidate)}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      </aside>
     </div>
   );
 };
-
 RightSideBrowserTab.displayName = 'RightSideBrowserTab';
-
-interface BrowserButtonProps extends Pick<React.ButtonHTMLAttributes<HTMLButtonElement>, 'children' | 'className' | 'disabled' | 'onClick'> {
-  label: string;
-  pressed?: boolean;
-}
-
-function BrowserButton({ label, disabled, pressed, children, className, onClick }: BrowserButtonProps) {
-  return (
-    <button
-      type="button"
-      title={label}
-      aria-label={label}
-      aria-pressed={pressed}
-      disabled={disabled}
-      onClick={onClick}
-      className={cn(
-        'relative flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40 [&>svg]:size-3.5',
-        pressed && 'bg-accent text-primary',
-        className,
-      )}
-    >
-      {children}
-    </button>
-  );
-}
-
-function BrowserEmptyState({ urls, onSelect }: { urls: readonly string[]; onSelect: (url: string) => void }) {
-  const choices = [...new Set([...urls, ...BROWSER_LOCAL_URL_PRESETS])];
-  return (
-    <div className="max-h-full w-full max-w-sm overflow-auto px-4 py-4 text-center">
-      <Globe className="mx-auto mb-2 size-7 text-primary/65" aria-hidden="true" />
-      <p className="text-[13px] font-medium">预览开发页面</p>
-      <p className="mt-1 text-[11px] text-muted-foreground">输入地址，或选择本地开发服务。</p>
-      <div className="mt-3 flex flex-wrap justify-center gap-1.5">
-        {choices.map((url) => (
-          <button
-            key={url}
-            type="button"
-            title={url}
-            onClick={() => onSelect(url)}
-            className="max-w-full truncate rounded-full border border-border bg-muted/40 px-2 py-1 font-mono text-[10.5px] text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            {url.replace(/^http:\/\//, '').replace(/\/$/, '')}
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-}

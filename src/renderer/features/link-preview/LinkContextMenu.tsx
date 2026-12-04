@@ -221,23 +221,23 @@ export function LinkContextMenu({
             <ContextMenu.Separator className="my-1 h-px bg-border/80" />
 
             <div className="space-y-0.5 text-[12.5px]">
+              <ContextMenu.Item
+                onClick={handleOpenRightSide}
+                className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-foreground outline-none data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground"
+              >
+                <PanelRightOpen className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
+                <span>{isHttpLink ? '在右侧浏览器打开' : '在右侧面板打开'}</span>
+              </ContextMenu.Item>
+
               {isHttpLink ? (
                 <ContextMenu.Item
                   onClick={() => openExternalUrlSafe(href)}
                   className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-foreground outline-none data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground"
                 >
                   <ExternalLink className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
-                  <span>在默认浏览器打开</span>
+                  <span>在外部浏览器打开</span>
                 </ContextMenu.Item>
               ) : null}
-
-              <ContextMenu.Item
-                onClick={handleOpenRightSide}
-                className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-foreground outline-none data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground"
-              >
-                <PanelRightOpen className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
-                <span>在 Right Side 打开</span>
-              </ContextMenu.Item>
 
               <ContextMenu.Separator className="my-1 h-px bg-border/80" />
 

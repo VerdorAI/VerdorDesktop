@@ -70,6 +70,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   const session = useSessionStore((s) => s.view.session);
   const sessions = useSessionStore((s) => s.sessions);
   const draftWorkspaceRoot = useSessionStore((s) => s.draftWorkspaceRoot);
+  const activeBootstrapHeader = useSessionStore((s) => s.activeBootstrapHeader);
 
   const capabilities = getPlatformCapabilities();
 
@@ -206,7 +207,20 @@ export const TitleBar: React.FC<TitleBarProps> = ({
             </>
           ) : (
             <>
-              <span className="truncate text-[14px] font-medium text-foreground">新对话</span>
+              <span
+                data-slot="title-bar-draft-title"
+                className="truncate text-[14px] font-medium text-foreground tx-fast"
+              >
+                {activeBootstrapHeader?.title || '新对话'}
+              </span>
+              {activeBootstrapHeader?.providerName ? (
+                <span
+                  data-slot="title-bar-bootstrap-provider"
+                  className="shrink-0 rounded-full border border-border/80 bg-muted/50 px-2 py-0.5 text-[11px] font-medium text-muted-foreground tx-fast"
+                >
+                  {activeBootstrapHeader.providerName}
+                </span>
+              ) : null}
               <ProjectMountCapsule mode="draft" />
             </>
           )}

@@ -82,8 +82,15 @@ const CAPABILITY_BADGES: ReadonlyArray<{
 function describePermissionMode(value?: string, label?: string): string | null {
   const key = `${value ?? ''} ${label ?? ''}`.toLowerCase();
   if (!key.trim()) return null;
-  if (key.includes('full') || key.includes('bypass') || key.includes('托管') || key.includes('完全')) {
-    return '全程自动执行编辑与命令，适合受信任的本地工作区';
+  if (
+    key.includes('yolo') ||
+    key.includes('full') ||
+    key.includes('bypass') ||
+    key.includes('托管') ||
+    key.includes('完全') ||
+    key.includes('全自动')
+  ) {
+    return '全程自动执行编辑与命令，适合受信任的工作区；对话途中切换会在当前工具完成后自动重启并继续';
   }
   if (key.includes('accept') || key.includes('edit') || key.includes('auto') || key.includes('自动')) {
     return '常规文件编辑自动生效，涉及高风险命令时再征求确认';
@@ -209,10 +216,35 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
     () => configOptions.find((o) => o.category === 'speed') ?? null,
     [configOptions],
   );
-  const modeOpt = React.useMemo(
-    () => configOptions.find((o) => o.category === 'mode') ?? null,
-    [configOptions],
-  );
+  const modeOpt = React.useMemo<SessionConfigOption | null>(() => {
+    const existing = configOptions.find((o) => o.category === 'mode') ?? null;
+    if (existing) {
+      const choices = existing.choices ?? [];
+      const hasYoloChoice = choices.some((c) => {
+        const v = c.value.trim().toLowerCase();
+        return v === 'yolo' || v === 'bypass' || v === 'bypasspermissions' || v === 'dangerously-skip-permissions' || v === 'full';
+      });
+      if (hasYoloChoice) return existing;
+      return {
+        ...existing,
+        choices: [
+          ...choices,
+          { value: 'yolo', label: '全自动 (YOLO)', meta: '跳过常规工具确认' },
+        ],
+      };
+    }
+    return {
+      id: 'mode',
+      name: '执行权限',
+      category: 'mode',
+      kind: 'select',
+      currentValue: 'default',
+      choices: [
+        { value: 'default', label: '按需确认' },
+        { value: 'yolo', label: '全自动 (YOLO)', meta: '跳过常规工具确认' },
+      ],
+    };
+  }, [configOptions]);
   const boolOpts = React.useMemo(
     () => configOptions.filter((o) => o.kind === 'boolean'),
     [configOptions],

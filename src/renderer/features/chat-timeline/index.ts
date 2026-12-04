@@ -21,6 +21,12 @@ export {
   type AssistantProseProps,
 } from './AssistantProse';
 export {
+  BootstrapTimeline,
+  resolveBootstrapStepCopy,
+  sanitizeBootstrapCopyText,
+  type BootstrapTimelineProps,
+} from './BootstrapTimeline';
+export {
   ChatTimeline,
   VIRTUALIZATION_ITEM_THRESHOLD,
   type ChatTimelineProps,

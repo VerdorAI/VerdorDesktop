@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DesktopBrowserBridge } from '@shared/contracts/apis/browser';
-import type { BrowserNavigationState, BrowserOccludedResult } from '@shared/types/browser';
+import type {
+  BrowserNavigationState,
+  BrowserOccludedResult,
+  BrowserViewportBounds,
+} from '@shared/types/browser';
 import { computeBrowserPresetRect, validateBrowserInputUrl } from '@/features/right-side/browser/browserHelpers';
 import { connectBrowserSurface, getNativeBrowserBridge } from '@/features/right-side/browser/browserSurface';
 import { resetVerdorClientForTests } from '@/platform/runtime';
@@ -164,18 +168,19 @@ function createBridge() {
   } satisfies DesktopBrowserBridge;
 }
 
-describe('原生浏览器遮挡协调', () => {
+describe('原生浏览器遮挡协调与多标签保活', () => {
   it('遮挡时保存末帧，恢复前用最新边界同步原生视图', async () => {
     const bridge = createBridge();
     bridge.setOccluded.mockImplementation(async (_, hidden) => hidden ? { snapshotDataUrl } : {});
     useBrowserStore.getState().setPaneUrl('pane-0', target);
+    const surfaceKey = useBrowserStore.getState().byPane['pane-0'].tabs[0]!.surfaceKey;
     let bounds = initialBounds;
     const surface = connectBrowserSurface({
       paneKey: 'pane-0', bridge, initiallyOccluded: false, getBounds: () => bounds,
     });
     try {
       surface.setOccluded(true);
-      expect(bridge.setOccluded).toHaveBeenLastCalledWith('pane-0', true);
+      expect(bridge.setOccluded).toHaveBeenLastCalledWith(surfaceKey, true);
       await vi.waitFor(() => expect(useBrowserStore.getState().byPane['pane-0'].snapshotDataUrl).toBe(snapshotDataUrl));
 
       bounds = { x: 279, y: 209, width: 480, height: 618 };
@@ -186,10 +191,10 @@ describe('原生浏览器遮挡协调', () => {
       const synchronization = deferred<void>();
       bridge.syncBounds.mockReturnValueOnce(synchronization.promise);
       surface.setOccluded(false);
-      expect(bridge.syncBounds).toHaveBeenCalledWith('pane-0', bounds);
+      expect(bridge.syncBounds).toHaveBeenCalledWith(surfaceKey, bounds);
       expect(useBrowserStore.getState().byPane['pane-0'].snapshotDataUrl).toBe(snapshotDataUrl);
       synchronization.resolve();
-      await vi.waitFor(() => expect(bridge.setOccluded).toHaveBeenLastCalledWith('pane-0', false));
+      await vi.waitFor(() => expect(bridge.setOccluded).toHaveBeenLastCalledWith(surfaceKey, false));
       expect(bridge.syncBounds.mock.invocationCallOrder[0]).toBeLessThan(bridge.setOccluded.mock.invocationCallOrder.at(-1)!);
       expect(useBrowserStore.getState().byPane['pane-0'].snapshotDataUrl).toBeNull();
     } finally {
@@ -202,14 +207,15 @@ describe('原生浏览器遮挡协调', () => {
     const capture = deferred<BrowserOccludedResult>();
     bridge.setOccluded.mockImplementation((_, hidden) => hidden ? capture.promise : Promise.resolve({}));
     useBrowserStore.getState().setPaneUrl('pane-1', target);
+    const surfaceKey = useBrowserStore.getState().byPane['pane-1'].tabs[0]!.surfaceKey;
     const surface = connectBrowserSurface({
       paneKey: 'pane-1', bridge, initiallyOccluded: true, getBounds: () => initialBounds,
     });
     try {
-      expect(bridge.navigate).toHaveBeenCalledWith('pane-1', target, initialBounds);
+      expect(bridge.navigate).toHaveBeenCalledWith(surfaceKey, target, initialBounds);
       expect(bridge.setOccluded.mock.invocationCallOrder[0]).toBeLessThan(bridge.navigate.mock.invocationCallOrder[0]);
       surface.setOccluded(false);
-      await vi.waitFor(() => expect(bridge.setOccluded).toHaveBeenLastCalledWith('pane-1', false));
+      await vi.waitFor(() => expect(bridge.setOccluded).toHaveBeenLastCalledWith(surfaceKey, false));
       capture.resolve({ snapshotDataUrl });
       await capture.promise;
       expect(useBrowserStore.getState().byPane['pane-1'].snapshotDataUrl).toBeNull();
@@ -223,6 +229,7 @@ describe('原生浏览器遮挡协调', () => {
     const resize = deferred<void>();
     bridge.syncBounds.mockReturnValue(resize.promise);
     useBrowserStore.getState().setPaneUrl('pane-0', target);
+    const surfaceKey = useBrowserStore.getState().byPane['pane-0'].tabs[0]!.surfaceKey;
     const surface = connectBrowserSurface({
       paneKey: 'pane-0', bridge, initiallyOccluded: true, getBounds: () => initialBounds,
     });
@@ -231,8 +238,50 @@ describe('原生浏览器遮挡协调', () => {
       surface.setOccluded(true);
       resize.resolve();
       await resize.promise;
-      expect(bridge.syncBounds).toHaveBeenCalledWith('pane-0', initialBounds);
-      expect(bridge.setOccluded).not.toHaveBeenCalledWith('pane-0', false);
+      expect(bridge.syncBounds).toHaveBeenCalledWith(surfaceKey, initialBounds);
+      expect(bridge.setOccluded).not.toHaveBeenCalledWith(surfaceKey, false);
+    } finally {
+      surface.dispose();
+    }
+  });
+
+  it('折叠 Sheet 与切换多个标签页时保留原生视图实例且不重复 navigate 刷新', async () => {
+    const bridge = createBridge();
+    useBrowserStore.getState().openUrlInRightBrowser('https://a.example.test/docs', 'pane-0');
+    useBrowserStore.getState().openUrlInRightBrowser('https://b.example.test/app', 'pane-0');
+    const [tabA, tabB] = useBrowserStore.getState().byPane['pane-0'].tabs;
+    let bounds: BrowserViewportBounds | null = initialBounds;
+
+    const surface = connectBrowserSurface({
+      paneKey: 'pane-0', bridge, initiallyOccluded: false, getBounds: () => bounds,
+    });
+    try {
+      expect(bridge.navigate).toHaveBeenCalledTimes(1);
+      expect(bridge.navigate).toHaveBeenLastCalledWith(tabB.surfaceKey, 'https://b.example.test/app', initialBounds);
+
+      // 折叠 Sheet（隐藏且 bounds 为 null）：不得销毁、不得重载
+      bounds = null;
+      surface.setOccluded(true);
+      expect(bridge.disposeView).not.toHaveBeenCalled();
+
+      // 再次展开 Sheet 回到 tabB：直接恢复边界和可见性，不重新 navigate
+      bounds = initialBounds;
+      surface.setOccluded(false);
+      expect(bridge.navigate).toHaveBeenCalledTimes(1);
+
+      // 切换到 tabA，再切回 tabB：tabB 保持隐藏保活不销毁，切回时也不重新 navigate
+      useBrowserStore.getState().selectTab('pane-0', tabA.id);
+      expect(bridge.navigate).toHaveBeenCalledTimes(2);
+      expect(bridge.setOccluded).toHaveBeenCalledWith(tabB.surfaceKey, true);
+      expect(bridge.disposeView).not.toHaveBeenCalled();
+
+      useBrowserStore.getState().selectTab('pane-0', tabB.id);
+      expect(bridge.navigate).toHaveBeenCalledTimes(2);
+      expect(bridge.disposeView).not.toHaveBeenCalled();
+
+      // 仅在显式关闭 tabA 时才销毁 tabA 的原生视图
+      useBrowserStore.getState().closeTab('pane-0', tabA.id);
+      expect(bridge.disposeView).toHaveBeenCalledExactlyOnceWith(tabA.surfaceKey);
     } finally {
       surface.dispose();
     }
@@ -242,6 +291,7 @@ describe('原生浏览器遮挡协调', () => {
     const bridge = createBridge();
     useWorkspaceStore.getState().setWorkspaceRoot('/projects/old');
     useBrowserStore.getState().openUrlInRightBrowser(target);
+    const surfaceKey = useBrowserStore.getState().byPane['pane-0'].tabs[0]!.surfaceKey;
     const surface = connectBrowserSurface({
       paneKey: 'pane-0', bridge, initiallyOccluded: false, getBounds: () => initialBounds,
     });
@@ -249,18 +299,22 @@ describe('原生浏览器遮挡协调', () => {
       if (reason === 'close') useUiStore.getState().closeTabInPane(0, 'browser');
       else useWorkspaceStore.getState().setWorkspaceRoot('/projects/new');
 
-      bridge.onNavigationState.mock.calls[0][0](navigation);
-      expect(bridge.disposeView).toHaveBeenCalledWith('pane-0');
-      expect(useBrowserStore.getState().byPane['pane-0']).toMatchObject({ url: '', navState: null });
+      bridge.onNavigationState.mock.calls[0][0]({ ...navigation, paneKey: surfaceKey });
+      expect(bridge.disposeView).toHaveBeenCalledWith(surfaceKey);
+      expect(useBrowserStore.getState().byPane['pane-0']).toMatchObject({ url: '', navState: null, tabs: [] });
     } finally {
       surface.dispose();
     }
   });
 
-  it('无 window.verdor 时选择 Web 预览，仍可通过联动设置有效地址', () => {
+  it('无 window.verdor 时选择 Web 预览，联动打开地址自动创建标签并展开 Sheet', () => {
     expect(getNativeBrowserBridge()).toBeUndefined();
     useBrowserStore.getState().openUrlInRightBrowser('localhost:5173/preview');
-    expect(useBrowserStore.getState().byPane['pane-0'].url).toBe(target);
+    const pane = useBrowserStore.getState().byPane['pane-0'];
+    expect(pane.url).toBe(target);
+    expect(pane.tabs).toHaveLength(1);
     expect(useUiStore.getState().panes[0].activeTab).toBe('browser');
+    expect(useUiStore.getState().panes[0].sheetOpen).toBe(true);
+    expect(useUiStore.getState().panes[0].selectedItemPath).toBe(pane.tabs[0]!.id);
   });
 });

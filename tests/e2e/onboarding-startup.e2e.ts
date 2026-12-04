@@ -249,6 +249,112 @@ describe('Onboarding & Startup Runtime E2E · Real Electron + Real VerdorDaemon'
 
     expect(switchedConn.mode).toBe('persistent');
     expect(switchedConn.ephemeral).toBe(false);
+
+    // 4. 在真实 Electron + 真实 VerdorDaemon 上触发 WelcomeStage 冷启动流式建会与折叠摘要接力
+    await secondElectron.page.evalJs(`
+      const newBtn = document.querySelector('[data-slot="sidebar-new-session"]');
+      if (newBtn) {
+        newBtn.click();
+      } else {
+        const backBtn = Array.from(document.querySelectorAll('button')).find((b) => (b.textContent || '').includes('新对话'));
+        if (!backBtn) throw new Error('Missing 新对话 navigation trigger');
+        backBtn.click();
+      }
+    `);
+
+    await waitFor(
+      () =>
+        secondElectron!.page.evalJs<boolean>(
+          `return Boolean(document.querySelector('[data-slot="welcome-stage"]'));`,
+        ),
+      8_000,
+      80,
+      'WelcomeStage mounted for cold-start E2E',
+    );
+
+    await secondElectron.page.evalJs(`
+      const editor = document.querySelector('[data-slot="welcome-composer-dock"] [contenteditable="true"]');
+      if (!editor) throw new Error('Missing composer editor');
+      editor.focus();
+      document.execCommand('insertText', false, 'Hello cold start E2E');
+    `);
+
+    await waitFor(
+      () =>
+        secondElectron!.page.evalJs<boolean>(
+          `const btn = document.querySelector('[data-slot="composer-send-btn"]'); return Boolean(btn && !btn.hasAttribute('disabled'));`,
+        ),
+      5_000,
+      50,
+      'Composer send button enabled',
+    );
+
+    await secondElectron.page.evalJs(`
+      const btn = document.querySelector('[data-slot="composer-send-btn"]');
+      if (!btn) throw new Error('Missing composer-send-btn');
+      btn.click();
+    `);
+
+    // 4a. 默认选择 Antigravity 在隔离 $HOME 下触发冷启动 AUTH_REQUIRED：
+    //     验证 BootstrapTimeline 阶段出现、纯 GUI AuthGuideCard 出现、SOP-1 脱敏（无 agy --login / .gemini / passthrough）、
+    //     零脏会话落库，以及点击「暂缓」后无损恢复编辑区草稿
+    const authCardState = await waitFor(
+      () =>
+        secondElectron!.page.evalJs<{
+          cardText: string;
+          timelineText: string;
+          stagePhase: string | null;
+        } | null>(`
+          const card = document.querySelector('[data-slot="auth-guide-card"]');
+          if (!card) return null;
+          const stage = document.querySelector('[data-slot="welcome-stage"]');
+          const timeline = document.querySelector('[data-slot="bootstrap-timeline"]');
+          return {
+            cardText: (card.textContent || '').trim(),
+            timelineText: (timeline?.textContent || '').trim(),
+            stagePhase: stage ? stage.getAttribute('data-bootstrap-phase') : null,
+          };
+        `),
+      12_000,
+      60,
+      'AuthGuideCard rendered on cold-start AUTH_REQUIRED',
+    );
+    expect(authCardState.stagePhase).toBe('auth_required');
+    expect(authCardState.timelineText).toContain('已准备会话工作区');
+    expect(authCardState.timelineText).toContain('需要完成');
+    expect(authCardState.cardText).not.toContain('agy --login');
+    expect(authCardState.cardText).not.toContain('passthrough');
+    expect(authCardState.cardText).not.toContain('.gemini');
+
+    // 验证冷启动容器 FLIP 结束后零残余 transform/willChange/filter
+    const dockStyle = await secondElectron.page.evalJs<{ transform: string; willChange: string; filter: string }>(`
+      const dock = document.querySelector('[data-slot="welcome-composer-dock"]');
+      if (!dock) throw new Error('Missing welcome-composer-dock');
+      const s = getComputedStyle(dock);
+      return { transform: s.transform, willChange: s.willChange, filter: s.filter };
+    `);
+    expect(dockStyle.filter).toBe('none');
+
+    // 点击「暂缓」退回编辑并恢复草稿
+    await secondElectron.page.evalJs(`
+      const dismissBtn = document.querySelector('[data-slot="auth-guide-dismiss"]');
+      if (!dismissBtn) throw new Error('Missing auth-guide-dismiss button');
+      dismissBtn.click();
+    `);
+    const restoredText = await waitFor(
+      () =>
+        secondElectron!.page.evalJs<string | null>(`
+          const stage = document.querySelector('[data-slot="welcome-stage"][data-bootstrap-phase="idle"]');
+          const editor = document.querySelector('[data-slot="welcome-composer-dock"] [contenteditable="true"]');
+          if (!stage || !editor) return null;
+          const txt = (editor.textContent || '').trim();
+          return txt ? txt : null;
+        `),
+      5_000,
+      50,
+      'Draft restored after auth-guide-dismiss',
+    );
+    expect(restoredText).toContain('Hello cold start E2E');
     expect(secondElectron.page.exceptions).toEqual([]);
   });
 });

@@ -10,6 +10,7 @@ import type {
   BackgroundTaskSummary__Output,
   ControlBackgroundResponse__Output,
   CreateSessionInput,
+  CreateSessionStreamEnvelope,
   DeleteSessionResponse__Output,
   GetSessionSnapshotResponse__Output,
   ListSessionsInput,
@@ -117,6 +118,24 @@ export interface SessionDesktopApi {
    * @returns 守护进程受理确认状态及关联轮次序号
    */
   sendSessionCommand(req: SendSessionCommandInput): Promise<SendSessionCommandResponse__Output>;
+}
+
+/**
+ * `verdor.core.v1.SessionService` 增量扩展的流式冷启动建会桥接契约。
+ *
+ * @remarks
+ * 在 {@link VerdorDesktopApi} 上以 `Partial` 形式向后兼容混入，由平台适配器层统一实现，
+ * 当远端或旧版 Preload 缺省时由上层透明回退至一元 `createSession`。
+ */
+export interface SessionBootstrapBridge {
+  /** 发起流式建会并返回本次订阅的客户端 `requestId`；事件通过 `onSessionBootstrapFrame` 推送。 */
+  createSessionStreamStart(req: CreateSessionInput, requestId?: string): Promise<{ requestId: string }>;
+
+  /** 主动中止指定 `requestId` 的流式建会请求并触发服务端回滚清理。 */
+  createSessionStreamCancel(requestId: string): Promise<void>;
+
+  /** 订阅流式建会冷启动事件帧。 */
+  onSessionBootstrapFrame(cb: (envelope: CreateSessionStreamEnvelope) => void): () => void;
 }
 
 // ==============================

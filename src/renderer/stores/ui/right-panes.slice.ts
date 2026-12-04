@@ -142,13 +142,16 @@ export const createRightPanesSlice: StateCreator<
       ? target.openTabs
       : [...target.openTabs, moduleId];
     const allowSheet = isSheetAllowedModule(moduleId);
+    const switchingAcrossBrowser =
+      (target.activeTab !== moduleId || Boolean(target.activePluginTabId)) &&
+      (moduleId === 'browser' || target.activeTab === 'browser');
     const nextPane: RightPaneState = {
       ...target,
       openTabs,
       activeTab: moduleId,
       activePluginTabId: null,
-      sheetOpen: allowSheet ? target.sheetOpen : false,
-      selectedItemPath: allowSheet ? target.selectedItemPath : null,
+      sheetOpen: allowSheet && !switchingAcrossBrowser ? target.sheetOpen : false,
+      selectedItemPath: allowSheet && !switchingAcrossBrowser ? target.selectedItemPath : null,
     };
     const nextPanes: [RightPaneState, RightPaneState] =
       paneIdx === 0 ? [nextPane, prev.panes[1]] : [prev.panes[0], nextPane];

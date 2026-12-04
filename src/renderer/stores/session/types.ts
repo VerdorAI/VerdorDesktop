@@ -50,6 +50,66 @@ export interface StreamGapNotice {
   readonly timestampUnixMs: number;
 }
 
+/**
+ * 冷启动激活时间轴单步节点的运行态枚举。
+ */
+export type BootstrapStepRuntimeStatus =
+  | 'running'
+  | 'completed'
+  | 'skipped'
+  | 'failed'
+  | 'auth_required';
+
+/**
+ * 冷启动激活时间轴中的单步进度记录（供 `WelcomeStage` 与 `SessionChatPage` 跨路由无缝接力）。
+ */
+export interface BootstrapStepItem {
+  /** 稳定节点标识（按 `phase` 映射去重）。 */
+  readonly id: string;
+  /** 阶段键（如 `project_projection`、`worktree_create`、`skill_mcp_prepare`、`harness_launch`、`acp_handshake`、`ready`、`fallback_create`）。 */
+  readonly phase: string;
+  /** 当前阶段状态。 */
+  readonly status: BootstrapStepRuntimeStatus;
+  /** 脱敏后的客体标签（项目展示名/分支名/Provider 名）。 */
+  readonly target: string;
+  /** 同一 `phase` 原地刷新的子进度副文本。 */
+  readonly detail: string;
+  /** 阶段耗时（毫秒）。 */
+  readonly durationMs: number;
+  /** 本地开始时间戳（毫秒）。 */
+  readonly startedAtMs: number;
+  /** 失败时的结构化错误摘要。 */
+  readonly errorMessage?: string;
+}
+
+/**
+ * 已就绪会话在 `SessionStore` 中跨路由接力的冷启动摘要快照（仅内存态保存）。
+ */
+export interface SessionBootstrapRecord {
+  /** 已创建并就绪的目标会话 ID。 */
+  readonly sessionId: string;
+  /** 已结算的激活阶段列表。 */
+  readonly steps: readonly BootstrapStepItem[];
+  /** 已播完入场动效的节点 ID 列表（供接管后阻止重复模糊入场）。 */
+  readonly animatedStepIds: readonly string[];
+  /** 全程冷启动耗时（毫秒）。 */
+  readonly totalDurationMs: number;
+  /** 是否走了一元 `CreateSession` 降级路径。 */
+  readonly isFallback: boolean;
+}
+
+/**
+ * 冷启动期间同步给 `TitleBar` 与 `PetStore` 的轻量化临时状态。
+ */
+export interface ActiveBootstrapHeader {
+  /** 首条输入截断生成的临时会话标题。 */
+  readonly title: string;
+  /** 具名 Provider 展示名（如 `Antigravity`、`Bamboo`）。 */
+  readonly providerName: string;
+  /** 当前冷启动状态（用于驱动 `Pet` 心情联动）。 */
+  readonly status: 'bootstrapping' | 'auth_required' | 'failed';
+}
+
 // ==============================
 // 导出 Store 状态与动作契约
 // ==============================
@@ -90,6 +150,12 @@ export interface SessionStoreState {
   subSessionsByParentId: Record<string, SessionSummary__Output[]>;
   /** 按父会话 ID 索引的子会话列表加载态映射表。 */
   loadingSubSessionsByParentId: Record<string, boolean>;
+  /** 按会话 ID 索引的冷启动激活记录（用于从 `WelcomeStage` 跨路由接力至 `SessionChatPage` 折叠摘要）。 */
+  bootstrapRecordBySessionId: Record<string, SessionBootstrapRecord>;
+  /** 欢迎舞台冷启动期临时同步至顶栏与桌宠的上下文摘要；空闲时为 `null`。 */
+  activeBootstrapHeader: ActiveBootstrapHeader | null;
+  /** 欢迎页尚未正式发出的草稿缓存（用于切往历史会话后再返回时无损恢复）。 */
+  welcomeDraftMarkup: string;
 
   /**
    * 刷新顶层会话列表（默认 `includeSubsessions: false`，防御性过滤子会话）；请求失败时保留当前 `sessions` 不抛出异常。
@@ -129,6 +195,25 @@ export interface SessionStoreState {
    * 创建新会话、记录最近工作区偏好并立即刷新列表与切换激活该会话。
    */
   createSession: (input: CreateSessionInput) => Promise<SessionSummary__Output>;
+  /**
+   * 写入已就绪会话的冷启动引导记录，供路由接管后零闪烁渲染折叠摘要。
+   */
+  setSessionBootstrapRecord: (sessionId: string, record: SessionBootstrapRecord) => void;
+  /**
+   * 更新或清空当前冷启动顶栏/桌宠联动状态。
+   */
+  setActiveBootstrapHeader: (header: ActiveBootstrapHeader | null) => void;
+  /**
+   * 缓存或清空欢迎页未发出草稿（防切会话丢失）。
+   */
+  setWelcomeDraftMarkup: (markup: string) => void;
+  /**
+   * 同步将冷启动流已就绪的 `SessionSummary` 水合至列表、偏好并选中激活该会话。
+   */
+  finalizeCreatedSession: (
+    created: SessionSummary__Output,
+    workspaceRootHint?: string,
+  ) => Promise<SessionSummary__Output>;
   /**
    * 删除指定会话（可选清理关联 Worktree）；若恰好删除当前激活会话，自动切换至剩余首个会话或重置空视图。
    */
