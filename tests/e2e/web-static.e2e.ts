@@ -373,8 +373,8 @@ describe('Wave 4 E2E · Pure Static Web Dual-Mode Deployment (dist/renderer/)', 
       await waitInPage(browser.page, 'window.location.hash.includes("/sessions/")', '进入对话路由以启用右侧协作面板');
       await chooseCommand(browser.page, '打开 浏览器');
       await submitBrowserUrl(browser.page, fixture.url);
-      const iframe = 'document.querySelector(\'[data-slot="browser-web-iframe"]\')';
-      await waitInPage(browser.page, iframe + ' && document.querySelector(\'[aria-label="刷新"]\')', 'iframe 加载完成');
+      const iframe = 'document.querySelector(\'[data-slot="right-browser-iframe"]\')';
+      await waitInPage(browser.page, iframe + ' && document.querySelector(\'[aria-label="刷新页面"]\')', 'iframe 加载完成');
       const preview = await browser.page.evalJs<{ src: string; sandboxed: boolean; verdor: string }>(
         'const frame = ' + iframe + '; return { src: frame.src, sandboxed: frame.hasAttribute("sandbox"), verdor: typeof window.verdor };',
       );

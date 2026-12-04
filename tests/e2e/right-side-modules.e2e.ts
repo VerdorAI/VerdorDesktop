@@ -211,10 +211,16 @@ describe('Wave 3 · 真实 Electron + 隔离 Daemon 的 Right Side', () => {
     await waitInPage(app.page, '!'+snapshot, '关闭命令面板恢复原生视图');
 
     await chooseCommand(app.page, '切换右侧面板一分二');
+    const upper = '[data-pane-card="0"]';
     const lower = '[data-pane-card="1"]';
     await waitInPage(app.page, 'document.querySelector(\'' + lower + '\')', '右侧第二卡片');
+    // 开启一分二会收起全高 Sheet，点击已保活的标签页重新展开上方浏览器原生视图
+    await click(app.page, upper + ' [data-slot="right-browser-tab-item"]');
+    await waitInPage(app.page, '!' + snapshot, '重新展开浏览器原生视图');
+
     await click(app.page, lower + ' [aria-label="添加或切换模块"]');
     await waitInPage(app.page, 'document.querySelector(\'[aria-label="选择右侧模块"]\')', '对侧模块菜单');
+    await waitInPage(app.page, snapshot + '?.src.startsWith("data:image/png")', '对侧模块菜单冻结原生视图');
     await app.page.evalJs(
       "[...document.querySelectorAll('[aria-label=\"选择右侧模块\"] [role=menuitem]')]" +
       ".find((button) => button.textContent.trim().startsWith('Git')).click();",
@@ -225,7 +231,9 @@ describe('Wave 3 · 真实 Electron + 隔离 Daemon 的 Right Side', () => {
     await click(app.page, row);
     await waitInPage(app.page, snapshot + '?.src.startsWith("data:image/png")', '对侧 Sheet 冻结原生视图');
     await click(app.page, lower + ' [data-slot="right-git-sheet"] [aria-label="收起详情"]');
-    await waitInPage(app.page, '!' + snapshot, '关闭对侧 Sheet 恢复原生视图');
+    // 上下全高 Sheet 互斥，展开 Git Sheet 会收起上方浏览器 Sheet；再次点击保活标签页即恢复原生视图
+    await click(app.page, upper + ' [data-slot="right-browser-tab-item"]');
+    await waitInPage(app.page, '!' + snapshot, '关闭对侧 Sheet 后重开保活标签恢复原生视图');
     expect(await app.page.evalJs('return document.body.innerText.includes("即将上线");')).toBe(false);
     expect(app.page.exceptions).toEqual([]);
   });
