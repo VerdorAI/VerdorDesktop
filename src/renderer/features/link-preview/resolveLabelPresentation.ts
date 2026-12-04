@@ -29,10 +29,11 @@ export interface ResolveLabelPresentationInput {
 }
 
 /**
- * 本地工作区文件、Diff 与图片语义类别集合（严禁附带尾部外跳箭头）。
+ * 本地工作区文件、文件夹、Diff 与图片语义类别集合（严禁附带尾部外跳箭头）。
  */
 const LOCAL_WORKSPACE_LABEL_KINDS: ReadonlySet<InlineLabelKind> = new Set([
   'file',
+  'folder',
   'diff',
   'image',
 ]);
@@ -74,11 +75,21 @@ function formatShortFileDisplayName(file: FileLinkTarget): string {
   return `${baseName}:L${file.startLine}`;
 }
 
+function formatShortFolderDisplayName(folderPath: string): string {
+  const normalized = folderPath.replace(/\\/g, '/');
+  if (normalized === '.' || normalized === '..' || normalized === '/') {
+    return normalized;
+  }
+  return normalized.split('/').filter(Boolean).pop() || folderPath;
+}
+
 function defaultToneForKind(kind: InlineLabelKind): InlineLabelTone {
   switch (kind) {
     case 'file':
     case 'diff':
       return 'file';
+    case 'folder':
+      return 'folder';
     case 'image':
       return 'image';
     case 'session':
@@ -131,6 +142,18 @@ export function resolveLabelPresentation(
         displayName,
         trailing: null,
         tone,
+        targetKey: route.normalizedUrl,
+      };
+      break;
+    }
+
+    case 'folder': {
+      base = {
+        kind: 'folder',
+        leadingIcon: 'folder',
+        displayName: explicitMarkdownName || formatShortFolderDisplayName(route.folder.folderPath),
+        trailing: null,
+        tone: 'folder',
         targetKey: route.normalizedUrl,
       };
       break;
@@ -255,6 +278,7 @@ export function createInlineLabelPresentation(
 ): InlineLabelPresentation {
   const defaultLeadingMap: Record<InlineLabelKind, string> = {
     file: 'file-code',
+    folder: 'folder',
     diff: 'file-diff',
     image: 'image',
     session: 'message-square',
@@ -263,6 +287,7 @@ export function createInlineLabelPresentation(
   };
   const defaultTrailingMap: Record<InlineLabelKind, InlineLabelTrailing> = {
     file: null,
+    folder: null,
     diff: null,
     image: null,
     session: { kind: 'icon', icon: 'arrow-up-right' },

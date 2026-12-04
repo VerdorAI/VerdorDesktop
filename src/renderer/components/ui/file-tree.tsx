@@ -20,6 +20,7 @@ interface FileTreeProps {
   expanded: string[];
   selectedPath?: string | null;
   revealPath?: string | null;
+  revealNonce?: number;
   onExpandedChange: (paths: string[]) => void;
   onOpen: (entry: DirectoryEntry__Output) => void;
   renderActions?: (entry: DirectoryEntry__Output) => React.ReactNode;
@@ -27,8 +28,9 @@ interface FileTreeProps {
 
 const ROOT = '.';
 
-export function FileTree({ directories, expanded, selectedPath, revealPath, onExpandedChange, onOpen, renderActions }: FileTreeProps) {
+export function FileTree({ directories, expanded, selectedPath, revealPath, revealNonce, onExpandedChange, onOpen, renderActions }: FileTreeProps) {
   const scrollRef = React.useRef<HTMLDivElement>(null);
+  const lastRevealedKeyRef = React.useRef<string | null>(null);
   const rowHeight = useUiStore((state) => state.resolvedFonts.fileTreeRowHeightPx);
   const data = React.useMemo(() => {
     const items = new Map<string, DirectoryEntry__Output>();
@@ -74,13 +76,19 @@ export function FileTree({ directories, expanded, selectedPath, revealPath, onEx
     virtualizer.measure();
   }, [rowHeight, virtualizer]);
   React.useEffect(() => {
-    if (!revealPath) return;
+    if (!revealPath) {
+      lastRevealedKeyRef.current = null;
+      return;
+    }
+    const revealKey = `${revealNonce ?? 0}::${revealPath}`;
+    if (lastRevealedKeyRef.current === revealKey) return;
     const index = tree.getItems().findIndex((item) => item.getId() === revealPath);
     if (index >= 0) {
+      lastRevealedKeyRef.current = revealKey;
       virtualizer.scrollToIndex(index, { align: 'center' });
       tree.getItems()[index].setFocused();
     }
-  }, [revealPath, data, expanded, tree, virtualizer]);
+  }, [revealPath, revealNonce, data, expanded, tree, virtualizer]);
 
   return (
     <div ref={scrollRef} className="min-h-0 flex-1 overflow-auto">

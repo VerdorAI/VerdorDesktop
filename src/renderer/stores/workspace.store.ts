@@ -21,6 +21,7 @@ import type {
   WorktreeInfo__Output,
 } from '@shared/types/index';
 import { getVerdorClient } from '@/platform/runtime';
+import { useConnectionStore } from './connection.store';
 import { useUiStore } from './ui.store';
 import { useSessionStore } from './session.store';
 import { buildSessionEditMap } from '@/features/right-side/rightPaneUtils';
@@ -36,6 +37,7 @@ import {
   resolveWorkspacePathTarget,
   switchSessionActiveMount,
   tryNormalizeWorkspaceRelativePath,
+  type WorkspacePathResolution,
 } from './workspace/pathResolver';
 
 export {
@@ -54,6 +56,20 @@ export interface OpenRightSideFileOptions {
   readonly baseDir?: string;
   /** 可选显式工作区根目录覆盖（如 Markdown 阅读器当前打开的挂载根）。 */
   readonly workspaceRoot?: string;
+  /** 显式指定目标是否为文件夹（省略时按路径词法形态或目录缓存自动判断）。 */
+  readonly isDir?: boolean;
+}
+
+/**
+ * 右侧文件系统目录树定位请求描述符（用于从对话链接或搜索结果跳转展开并滚动定位条目）。
+ */
+export interface RevealFileTreeRequest {
+  /** 归属物理工作区根路径。 */
+  readonly root: string;
+  /** 相对工作区根的目标文件或文件夹路径。 */
+  readonly path: string;
+  /** 单调递增请求序号，保证重复点击同一文件夹时仍可重新触发滚动定位。 */
+  readonly nonce: number;
 }
 
 // ==============================
@@ -189,6 +205,8 @@ export interface WorkspaceStoreState {
   expandedDirs: Record<string, string[]>;
   filePreviewCache: Record<string, CachedFilePreview>;
   supportsFsRpc: boolean | null;
+  /** 当前待滚动定位与聚焦的文件树请求（用于外部链接选中文件夹/文件定位）。 */
+  revealFileRequest: RevealFileTreeRequest | null;
 
   /** 设置当前活跃工作区根路径。 */
   setWorkspaceRoot: (workspaceRoot: string) => void;
@@ -252,6 +270,20 @@ export interface WorkspaceStoreState {
     paneIdx?: 0 | 1,
     options?: OpenRightSideFileOptions,
   ) => void;
+  /**
+   * 跨侧联动：在右侧栏目标分栏打开文件系统模块并选中定位指定文件夹（不打开文件预览 Sheet）。
+   *
+   * @param folderPath - 目标文件夹路径（相对路径、绝对路径或 `file://` URI）
+   * @param paneIdx - 目标右侧栏分栏索引；默认 `0`
+   * @param options - 可选相对链接解析上下文（`baseDir` / `workspaceRoot`）
+   */
+  openRightSideForFolder: (
+    folderPath?: string | null,
+    paneIdx?: 0 | 1,
+    options?: OpenRightSideFileOptions,
+  ) => void;
+  /** 展开目标路径全部祖先目录并触发文件树滚动定位高亮。 */
+  revealFileInTree: (workspaceRoot: string, relativePath: string) => void;
   /** 切换 Git 子视图（`changes` / `worktrees` / `checkpoints`）。 */
   setGitSubView: (view: GitSubView) => void;
   /** 切换 Git 审阅目标工作区根路径（`null` 表示跟随当前会话 `effectiveCwd`）。 */
@@ -302,7 +334,69 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
   const activeWatchedRoots = new Set<string>();
   const unsupportedWatchRoots = new Set<string>();
   const filteredDirectories = new Set<string>();
+  const directoryLoads = new Map<string, Promise<DirectoryEntry__Output[]>>();
   const diffRequests = new Map<string, Promise<FileDiffData>>();
+  let revealNonce = 0;
+
+  const isLexicalDirTarget = (rawPath: string): boolean => {
+    const clean = rawPath.trim().split('#')[0].split('?')[0].trim();
+    if (!clean) return false;
+    if (clean === '.' || clean === '..' || /[\\/]$/.test(clean)) return true;
+    const parts = clean.split(/[\\/]/);
+    const last = parts[parts.length - 1];
+    return last === '.' || last === '..';
+  };
+
+  const isAmbiguousExtensionlessFileCandidate = (rawPath: string, relativePath: string): boolean => {
+    if (/(?::\d+|#L\d+)/i.test(rawPath)) return false;
+    const baseName = relativePath.split('/').pop() ?? '';
+    if (!baseName) return false;
+    const hasExtension = /\.[A-Za-z0-9_-]{1,16}$/.test(baseName) && !baseName.startsWith('.');
+    if (hasExtension) return false;
+    return !new Set([
+      'makefile', 'dockerfile', 'readme', 'license', 'changelog',
+      'gemfile', 'procfile', 'rakefile', 'justfile', 'vagrantfile', 'brewfile',
+    ]).has(baseName.toLowerCase());
+  };
+
+  const resolveRightSideTarget = (
+    rawPath: string,
+    options: OpenRightSideFileOptions | undefined,
+    allowRoot: boolean,
+  ): {
+    readonly resolution: WorkspacePathResolution;
+    readonly session: ReturnType<typeof useSessionStore.getState>['view']['session'];
+    readonly effectiveRoot: string;
+  } => {
+    const session = useSessionStore.getState().view.session;
+    const projectCtx = getProjectPathContextSnapshot(session, get().workspaceRoot);
+    const effectiveRoot = sanitizeWorkspaceRpcRoot(
+      options?.workspaceRoot || projectCtx.focusWorkspaceRoot || get().workspaceRoot,
+    );
+    const resolution = resolveWorkspacePathTarget({
+      rawPath,
+      workspaceRoot: effectiveRoot,
+      baseDir: options?.baseDir,
+      mounts: projectCtx.mounts,
+      activeMount: projectCtx.activeMount,
+      projectionDirs: projectCtx.projectionDirs,
+      registeredRepos: projectCtx.registeredRepos,
+      allowRoot,
+    });
+    return { resolution, session, effectiveRoot };
+  };
+
+  const expandAncestorsAndReveal = (root: string, relativePath: string) => {
+    const safeRoot = sanitizeWorkspaceRpcRoot(root);
+    if (!safeRoot || !relativePath) return;
+    const parts = relativePath.split('/').filter(Boolean);
+    const ancestors = parts.slice(0, -1).map((_, index) => parts.slice(0, index + 1).join('/'));
+    if (ancestors.length > 0) {
+      get().setExpandedDirs(safeRoot, [...(get().expandedDirs[safeRoot] ?? []), ...ancestors]);
+    }
+    revealNonce += 1;
+    set({ revealFileRequest: { root: safeRoot, path: relativePath, nonce: revealNonce } });
+  };
 
   // 切换工作区时回收旧工作区监听句柄，避免非活跃项目残留 kqueue/inotify 监听与后台通知。
   const releaseInactiveWatches = (keepRoots: ReadonlySet<string>) => {
@@ -446,6 +540,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
     expandedDirs: {},
     filePreviewCache: {},
     supportsFsRpc: null,
+    revealFileRequest: null,
 
     setWorkspaceRoot: (workspaceRoot) => {
       const safeRoot = sanitizeWorkspaceRpcRoot(workspaceRoot);
@@ -618,20 +713,12 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         return;
       }
 
-      const session = useSessionStore.getState().view.session;
-      const projectCtx = getProjectPathContextSnapshot(session, get().workspaceRoot);
-      const effectiveRoot = sanitizeWorkspaceRpcRoot(
-        options?.workspaceRoot || projectCtx.focusWorkspaceRoot || get().workspaceRoot,
-      );
-      const resolution = resolveWorkspacePathTarget({
-        rawPath: filePath,
-        workspaceRoot: effectiveRoot,
-        baseDir: options?.baseDir,
-        mounts: projectCtx.mounts,
-        activeMount: projectCtx.activeMount,
-        projectionDirs: projectCtx.projectionDirs,
-        registeredRepos: projectCtx.registeredRepos,
-      });
+      if (options?.isDir === true || isLexicalDirTarget(filePath)) {
+        get().openRightSideForFolder(filePath, paneIdx, options);
+        return;
+      }
+
+      const { resolution, session, effectiveRoot } = resolveRightSideTarget(filePath, options, true);
 
       if (resolution.kind === 'outside_workspace') {
         // 兼容无会话/无工作区上下文下的离线相对路径调用（如独立 UI 测试），其余越界/未挂载路径一律前置拦截
@@ -651,12 +738,107 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         return;
       }
 
+      if (resolution.relativePath === '') {
+        get().openRightSideForFolder(filePath, paneIdx, { ...options, isDir: true });
+        return;
+      }
+
+      const commitFileOpen = () => {
+        if (resolution.switchedMount && resolution.mountId && session?.sessionId) {
+          switchSessionActiveMount(session.sessionId, resolution.mountId);
+        }
+        ui.openModuleInPane(paneIdx, 'files');
+        set({ selectedFilePath: resolution.relativePath });
+        ui.selectItemForSheet(paneIdx, resolution.relativePath);
+      };
+
+      const parentDir = parentDirectory(resolution.relativePath);
+      const cachedEntries = get().directoryCache[workspaceCacheKey(resolution.workspaceRoot, parentDir)];
+      if (cachedEntries) {
+        const matchedEntry = cachedEntries.find((entry) => entry.path === resolution.relativePath);
+        if (matchedEntry?.isDir) {
+          get().openRightSideForFolder(filePath, paneIdx, { ...options, isDir: true });
+          return;
+        }
+        commitFileOpen();
+        return;
+      }
+
+      if (
+        options?.isDir === undefined &&
+        isAmbiguousExtensionlessFileCandidate(filePath, resolution.relativePath) &&
+        get().supportsFsRpc !== false &&
+        useConnectionStore.getState().connection.status === 'connected'
+      ) {
+        void get()
+          .loadDirectory(resolution.workspaceRoot, parentDir)
+          .then((entries) => {
+            const matchedEntry = entries.find((entry) => entry.path === resolution.relativePath);
+            if (matchedEntry?.isDir) {
+              get().openRightSideForFolder(filePath, paneIdx, { ...options, isDir: true });
+            } else {
+              commitFileOpen();
+            }
+          })
+          .catch(() => {
+            commitFileOpen();
+          });
+        return;
+      }
+
+      commitFileOpen();
+    },
+
+    openRightSideForFolder: (folderPath, paneIdx = 0, options) => {
+      const ui = useUiStore.getState();
+      if (!folderPath || !folderPath.trim()) {
+        ui.openModuleInPane(paneIdx, 'files');
+        return;
+      }
+
+      const { resolution, session, effectiveRoot } = resolveRightSideTarget(folderPath, options, true);
+
+      if (resolution.kind === 'outside_workspace') {
+        const trimmedRel = folderPath
+          .trim()
+          .replace(/\\/g, '/')
+          .replace(/^\.\//, '')
+          .replace(/\/+$/, '');
+        if (resolution.reason === 'no_workspace' && !session?.projectId && !effectiveRoot) {
+          if (trimmedRel === '.' || trimmedRel === '') {
+            set({ selectedFilePath: null, revealFileRequest: null });
+            ui.selectFolderInFilesPane(paneIdx, null);
+            return;
+          }
+          if (isValidWorkspaceRelativePath(trimmedRel)) {
+            set({ selectedFilePath: trimmedRel });
+            ui.selectFolderInFilesPane(paneIdx, trimmedRel);
+            return;
+          }
+        }
+        ui.pushToast(formatOutsideWorkspaceMessage(resolution, { isFolder: true }), 'error');
+        return;
+      }
+
       if (resolution.switchedMount && resolution.mountId && session?.sessionId) {
         switchSessionActiveMount(session.sessionId, resolution.mountId);
       }
-      ui.openModuleInPane(paneIdx, 'files');
-      set({ selectedFilePath: resolution.relativePath });
-      ui.selectItemForSheet(paneIdx, resolution.relativePath);
+
+      const targetRel = resolution.relativePath;
+      if (!targetRel) {
+        set({ selectedFilePath: null, revealFileRequest: null });
+        ui.selectFolderInFilesPane(paneIdx, null);
+        return;
+      }
+
+      set({ selectedFilePath: targetRel });
+      expandAncestorsAndReveal(resolution.workspaceRoot, targetRel);
+      ui.selectFolderInFilesPane(paneIdx, targetRel);
+    },
+
+    revealFileInTree: (workspaceRoot, relativePath) => {
+      if (!workspaceRoot || !relativePath) return;
+      expandAncestorsAndReveal(workspaceRoot, relativePath);
     },
 
     setGitSubView: (gitSubView) => {
@@ -794,26 +976,37 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       if (cached && (!includeIgnored || !filteredDirectories.has(key))) {
         return includeIgnored ? cached : cached.filter((entry) => !entry.isIgnored);
       }
+      const loadKey = `${key}::${includeIgnored ? 'all' : 'visible'}`;
+      const existingLoad = directoryLoads.get(loadKey);
+      if (existingLoad) return existingLoad;
+
       const epoch = generation;
       const revision = version(readVersions, safeRoot);
       const current = () => generation === epoch && version(readVersions, safeRoot) === revision;
-      let entries: DirectoryEntry__Output[] | undefined;
-      if (get().supportsFsRpc !== false) {
-        try {
-          ({ entries } = await getVerdorClient().listDirectory({ workspaceRoot: safeRoot, relativeDir: dir, includeIgnored }));
-          if (current()) set({ supportsFsRpc: true });
-        } catch (error) {
-          if (!isUnimplemented(error)) throw error;
-          if (current()) set({ supportsFsRpc: false });
+      const loadPromise = (async () => {
+        let entries: DirectoryEntry__Output[] | undefined;
+        if (get().supportsFsRpc !== false) {
+          try {
+            ({ entries } = await getVerdorClient().listDirectory({ workspaceRoot: safeRoot, relativeDir: dir, includeIgnored }));
+            if (current()) set({ supportsFsRpc: true });
+          } catch (error) {
+            if (!isUnimplemented(error)) throw error;
+            if (current()) set({ supportsFsRpc: false });
+          }
         }
-      }
-      entries ??= mentionDirectoryEntries(safeRoot, dir, await get().completeMention(safeRoot, '', 300));
-      if (current() && (includeIgnored || !get().directoryCache[key] || filteredDirectories.has(key))) {
-        if (includeIgnored) filteredDirectories.delete(key);
-        else filteredDirectories.add(key);
-        set((prev) => ({ directoryCache: { ...prev.directoryCache, [key]: entries } }));
-      }
-      return includeIgnored ? entries : entries.filter((entry) => !entry.isIgnored);
+        entries ??= mentionDirectoryEntries(safeRoot, dir, await get().completeMention(safeRoot, '', 300));
+        if (current() && (includeIgnored || !get().directoryCache[key] || filteredDirectories.has(key))) {
+          if (includeIgnored) filteredDirectories.delete(key);
+          else filteredDirectories.add(key);
+          set((prev) => ({ directoryCache: { ...prev.directoryCache, [key]: entries } }));
+        }
+        return includeIgnored ? entries : entries.filter((entry) => !entry.isIgnored);
+      })().finally(() => {
+        directoryLoads.delete(loadKey);
+      });
+
+      directoryLoads.set(loadKey, loadPromise);
+      return loadPromise;
     },
 
     setExpandedDirs: (root, dirs) => {
@@ -958,6 +1151,8 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       activeWatchedRoots.clear();
       unsupportedWatchRoots.clear();
       filteredDirectories.clear();
+      directoryLoads.clear();
+      revealNonce = 0;
       for (const preview of Object.values(get().filePreviewCache)) {
         if (preview.binaryObjectUrl) URL.revokeObjectURL(preview.binaryObjectUrl);
       }
@@ -991,6 +1186,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         expandedDirs: {},
         filePreviewCache: {},
         supportsFsRpc: null,
+        revealFileRequest: null,
       });
     },
   };

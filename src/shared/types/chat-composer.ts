@@ -15,13 +15,14 @@
 /**
  * 行内引用芯片支持的语义类别。
  */
-export type InlineLabelKind = 'file' | 'diff' | 'image' | 'session' | 'link' | 'plugin';
+export type InlineLabelKind = 'file' | 'folder' | 'diff' | 'image' | 'session' | 'link' | 'plugin';
 
 /**
  * 行内芯片的语义配色变体标识（对应 `design/0015 §3` 与 `design/0019 §4.3`）。
  */
 export type InlineLabelTone =
   | 'file'
+  | 'folder'
   | 'image'
   | 'session'
   | 'link'
@@ -32,7 +33,7 @@ export type InlineLabelTone =
  * 行内标签第 3 段可选尾部呈现配置。
  *
  * @remarks
- * 本地工作区文件、Diff 与图片芯片的 `trailing` 必须保持为 `null`，严禁附加外跳箭头。
+ * 本地工作区文件、文件夹、Diff 与图片芯片的 `trailing` 必须保持为 `null`，严禁附加外跳箭头。
  */
 export type InlineLabelTrailing =
   | {

@@ -1,6 +1,26 @@
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+
+// Node 环境下无 DOM 订阅触发重渲染，代理 zustand.create 令 SSR 期间直接读取最新 store.getState()
+vi.mock('zustand', async () => {
+  const actual = await vi.importActual<typeof import('zustand')>('zustand');
+  const createLive: typeof actual.create = ((initializer?: unknown) => {
+    if (typeof initializer !== 'function') {
+      return (innerInitializer: unknown) => createLive(innerInitializer as never);
+    }
+    const store = actual.create(initializer as never);
+    const useLiveStore = (selector?: (state: unknown) => unknown) => {
+      const state = store.getState();
+      return selector ? selector(state) : state;
+    };
+    return Object.assign(useLiveStore, store);
+  }) as typeof actual.create;
+  return {
+    ...actual,
+    create: createLive,
+  };
+});
 import type {
   ProjectMount__Output,
   ProjectSummary__Output,
@@ -8,12 +28,13 @@ import type {
   SessionSummary__Output,
 } from '@shared/types/index';
 import { buildMarkdownComponents, getMarkdownProfileConfig } from '@/components/markdown';
+import { SmartThreadLink } from '@/features/link-preview';
 import { defaultSessionFileSnippetSource } from '@/features/link-preview/fileSnippetCache';
 import * as runtimeModule from '@/platform/runtime';
 import { useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
-import { useWorkspaceStore } from '@/stores/workspace.store';
+import { useWorkspaceStore, workspaceCacheKey } from '@/stores/workspace.store';
 import {
   formatOutsideWorkspaceMessage,
   resolveWorkspacePathTarget,
@@ -315,5 +336,107 @@ describe('BUG 0008 · 工作区相对连接、跨挂载路径解析与虚拟文�
     );
     expect(html).toContain('设计文档');
     expect(html).not.toContain('incomplete-thread-link');
+  });
+
+  it('BUG 0010 · 文件夹链接渲染为 folder 标签且点击项目内目录时展开祖先并在文件树选中（不弹 FilePreviewSheet）', () => {
+    const project: ProjectSummary__Output = {
+      projectId: 'proj-1',
+      projectHash: '310178367b5f5653',
+      displayName: 'VerdorAI',
+      layoutMode: 'multi',
+      projectionDir: '/Users/dev/.verdor/daemon/p/310178367b5f5653',
+      mounts: [mountDoc, mountDaemon],
+      createdUnixMs: '0',
+      updatedUnixMs: '0',
+    };
+    useProjectStore.setState({
+      projectsById: { 'proj-1': project },
+      activeMountIdBySession: { 'sess-vp-1': 'mount-doc' },
+      registeredRepos: [unmountedRegisteredRepo],
+    });
+    useSessionStore.setState({
+      activeSessionId: 'sess-vp-1',
+      view: {
+        ...useSessionStore.getState().view,
+        session: makeVirtualSession([mountDoc, mountDaemon]),
+      },
+    });
+    useWorkspaceStore.setState({
+      workspaceRoot: mountDoc.activeTargetPath,
+      directoryCache: {
+        [workspaceCacheKey(mountDoc.activeTargetPath, 'engineering')]: [
+          {
+            name: 'design',
+            path: 'engineering/design',
+            isDir: true,
+            sizeBytes: '0',
+            modTimeUnixMs: '0',
+            isIgnored: false,
+            gitStatus: '',
+          },
+        ],
+      },
+    });
+
+    // 1. 无尾斜杠但目录缓存确认 isDir=true -> SmartThreadLink 渲染为 folder 芯片
+    const cachedDirHtml = renderToStaticMarkup(
+      React.createElement(
+        SmartThreadLink,
+        { href: 'engineering/design' },
+        'engineering/design',
+      ),
+    );
+    expect(cachedDirHtml).toContain('verdor-inline-label--folder');
+    expect(cachedDirHtml).toContain('data-label-kind="folder"');
+    expect(cachedDirHtml).not.toContain('verdor-inline-label--file');
+
+    // 2. chat-user {{ref:folder:...}} 芯片同样渲染为 folder 芯片
+    const userComponents = buildMarkdownComponents({
+      profile: getMarkdownProfileConfig('chat-user'),
+      workspaceRoot: mountDoc.activeTargetPath,
+    });
+    const RefChip = userComponents['verdor-ref'] as React.ComponentType<Record<string, unknown>>;
+    const chipHtml = renderToStaticMarkup(
+      React.createElement(RefChip, { 'data-key': 'folder:engineering/design' }),
+    );
+    expect(chipHtml).toContain('verdor-inline-label--folder');
+    expect(chipHtml).toContain('data-label-kind="folder"');
+
+    // 3. 先打开某个文件（令 sheetOpen=true），再点击同仓文件夹 -> 关闭 Sheet、选中目录并展开祖先目录
+    useUiStore.getState().setPaneFsFilter(0, 'design');
+    useWorkspaceStore.getState().openRightSideForFile('README.md', 0);
+    expect(useUiStore.getState().panes[0].sheetOpen).toBe(true);
+
+    useWorkspaceStore.getState().openRightSideForFile('engineering/design', 0);
+    const paneAfterFolder = useUiStore.getState().panes[0];
+    expect(paneAfterFolder.activeTab).toBe('files');
+    expect(paneAfterFolder.sheetOpen).toBe(false);
+    expect(paneAfterFolder.selectedItemPath).toBe('engineering/design');
+    expect(paneAfterFolder.fsFilter).toBe('');
+    expect(useWorkspaceStore.getState().expandedDirs[mountDoc.activeTargetPath]).toContain('engineering');
+    expect(useWorkspaceStore.getState().revealFileRequest).toMatchObject({
+      root: mountDoc.activeTargetPath,
+      path: 'engineering/design',
+    });
+
+    // 4. 跨挂载文件夹链接（带尾斜杠或直接命中另一挂载根目录）-> 自动切换挂载并在文件树选中
+    useWorkspaceStore.getState().openRightSideForFolder('../../../VerdorDaemon/internal/workspace/', 0, {
+      baseDir: 'engineering/design',
+      workspaceRoot: mountDoc.activeTargetPath,
+    });
+    expect(useProjectStore.getState().activeMountIdBySession['sess-vp-1']).toBe('mount-daemon');
+    expect(useUiStore.getState().panes[0].sheetOpen).toBe(false);
+    expect(useUiStore.getState().panes[0].selectedItemPath).toBe('internal/workspace');
+    expect(useWorkspaceStore.getState().expandedDirs[mountDaemon.activeTargetPath]).toContain('internal');
+
+    // 5. 直接指向挂载根目录（allowRoot）-> 切换挂载并清空残留选中文件与 Sheet
+    useWorkspaceStore.getState().openRightSideForFolder(mountDoc.activeTargetPath, 0);
+    expect(useProjectStore.getState().activeMountIdBySession['sess-vp-1']).toBe('mount-doc');
+    expect(useUiStore.getState().panes[0].sheetOpen).toBe(false);
+    expect(useUiStore.getState().panes[0].selectedItemPath).toBeNull();
+
+    // 6. 项目外目录 -> 友好提示，不覆盖当前选中状态
+    useWorkspaceStore.getState().openRightSideForFolder('/Users/xiaolfeng/project-worktree/', 0);
+    expect(useUiStore.getState().toasts.some((t) => t.message.includes('base-core-sdk'))).toBe(true);
   });
 });

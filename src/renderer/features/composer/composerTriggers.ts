@@ -349,8 +349,32 @@ export function resolveInlineChipPresentation(
     };
   }
 
+  if (key.startsWith('folder:') || key.startsWith('dir:')) {
+    const rawPath = key.startsWith('folder:') ? key.slice(7) : key.slice(4);
+    const cleaned = rawPath.replace(/[\\/]+$/, '') || rawPath;
+    return {
+      kind: 'folder',
+      leadingIcon: 'folder',
+      displayName: customLabel?.trim() || extractShortFileName(cleaned) || key,
+      trailing: null,
+      tone: 'folder',
+      targetKey: key,
+    };
+  }
+
   if (key.startsWith('file:')) {
     const rawPath = key.slice(5);
+    if (/[\\/]$/.test(rawPath)) {
+      const cleaned = rawPath.replace(/[\\/]+$/, '') || rawPath;
+      return {
+        kind: 'folder',
+        leadingIcon: 'folder',
+        displayName: customLabel?.trim() || extractShortFileName(cleaned) || key,
+        trailing: null,
+        tone: 'folder',
+        targetKey: key,
+      };
+    }
     const isImage = IMAGE_EXTENSION_REGEX.test(rawPath);
     return {
       kind: isImage ? 'image' : 'file',
@@ -403,7 +427,18 @@ export function resolveInlineChipPresentation(
     };
   }
 
-  // 未带协议前缀的普通工作区相对路径：按本地文件或本地图片处理，不附尾标。
+  // 未带协议前缀的普通工作区相对路径：按本地文件夹、文件或图片处理，不附尾标。
+  if (/[\\/]$/.test(key)) {
+    const cleaned = key.replace(/[\\/]+$/, '') || key;
+    return {
+      kind: 'folder',
+      leadingIcon: 'folder',
+      displayName: customLabel?.trim() || extractShortFileName(cleaned) || key,
+      trailing: null,
+      tone: 'folder',
+      targetKey: key,
+    };
+  }
   const isImage = IMAGE_EXTENSION_REGEX.test(key);
   const kind: InlineLabelKind = isImage ? 'image' : 'file';
   return {
@@ -424,6 +459,8 @@ export function markupToPlainPrompt(markup: string): string {
   return markup.replace(INLINE_REF_TOKEN_REGEX, (_, rawKey: string, rawLabel?: string) => {
     const key = rawKey.trim();
     const label = rawLabel?.trim();
+    if (key.startsWith('folder:')) return `@${key.slice(7)}`;
+    if (key.startsWith('dir:')) return `@${key.slice(4)}`;
     if (key.startsWith('file:')) return `@${key.slice(5)}`;
     if (key.startsWith('diff:')) return `@${key.slice(5)}`;
     if (key.startsWith('img:')) return `@${key.slice(4)}`;
@@ -448,7 +485,13 @@ export function extractMentionsFromMarkup(markup: string): string[] {
   for (const seg of parseMarkupSegments(markup)) {
     if (seg.type !== 'chip') continue;
     const key = seg.targetKey;
-    if (key.startsWith('file:')) {
+    if (key.startsWith('folder:')) {
+      const p = key.slice(7).trim();
+      if (p) found.add(p);
+    } else if (key.startsWith('dir:')) {
+      const p = key.slice(4).trim();
+      if (p) found.add(p);
+    } else if (key.startsWith('file:')) {
       const p = key.slice(5).trim();
       if (p) found.add(p);
     } else if (key.startsWith('diff:')) {

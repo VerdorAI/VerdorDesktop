@@ -11,6 +11,7 @@ import {
   isPreviewablePublicWebUrl,
   matchPluginLinkRules,
   parseLocalFileHref,
+  parseLocalFolderHref,
   resolveInlineAnchorRect,
   type RectLike,
 } from '@/features/link-preview';
@@ -75,6 +76,28 @@ describe('HoverCard / LinkCard (design/0015) router, anchor & LRU cache', () => 
         });
         expect(deriveLinkCitationText(routed)).toBe('src/renderer/app.tsx:18-36');
       }
+    });
+
+    it('classifies explicit directory paths into folder route while keeping bare slash non-folder', () => {
+      expect(parseLocalFolderHref('src/renderer/')).toEqual({ folderPath: 'src/renderer' });
+      expect(parseLocalFolderHref('./docs/')).toEqual({ folderPath: './docs' });
+      expect(parseLocalFolderHref('file:///Users/dev/project/src/')).toEqual({
+        folderPath: '/Users/dev/project/src',
+      });
+      expect(parseLocalFolderHref('.')).toEqual({ folderPath: '.' });
+      expect(parseLocalFolderHref('..')).toEqual({ folderPath: '..' });
+
+      expect(parseLocalFileHref('src/renderer/')).toBeNull();
+      expect(parseLocalFileHref('./docs/')).toBeNull();
+
+      const folderRoute = classifyLinkTarget('src/renderer/');
+      expect(folderRoute.kind).toBe('folder');
+      if (folderRoute.kind === 'folder') {
+        expect(folderRoute.folder.folderPath).toBe('src/renderer');
+        expect(deriveLinkCitationText(folderRoute)).toBe('src/renderer');
+      }
+
+      expect(classifyLinkTarget('/').kind).toBe('fallback_tooltip');
     });
 
     it('matches declarative pluginLinkRules purely on data with parameter extraction', () => {

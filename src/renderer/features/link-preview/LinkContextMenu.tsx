@@ -5,6 +5,7 @@ import {
   ExternalLink,
   FileCode2,
   FileText,
+  Folder,
   Globe,
   Hash,
   PanelRightOpen,
@@ -56,6 +57,8 @@ export function deriveLinkCitationText(route: ClassifiedLinkTarget): string {
   switch (route.kind) {
     case 'file':
       return formatFileReference(route.file);
+    case 'folder':
+      return route.folder.folderPath;
     case 'builtin':
       return route.builtin.refLabel;
     case 'plugin': {
@@ -151,6 +154,10 @@ export function LinkContextMenu({
       onOpenInRightSide();
       return;
     }
+    if (route.kind === 'folder') {
+      useWorkspaceStore.getState().openRightSideForFolder(route.folder.folderPath);
+      return;
+    }
     if (route.kind === 'file') {
       useWorkspaceStore.getState().openRightSideForFile(route.file.filePath);
       return;
@@ -183,6 +190,25 @@ export function LinkContextMenu({
                   inert
                   className="w-full max-w-none rounded-lg border-border/70 shadow-none"
                 />
+              ) : route.kind === 'folder' ? (
+                <div
+                  inert
+                  data-slot="link-context-folder-header"
+                  className="pointer-events-none select-none flex items-center gap-2 rounded-lg border border-border/70 bg-muted/45 px-2.5 py-2"
+                >
+                  <Folder
+                    className="size-4 shrink-0 text-[var(--label-folder,var(--verdor-lapis))]"
+                    strokeWidth={1.75}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate font-mono text-[12px] font-medium text-foreground">
+                      {route.folder.folderPath}
+                    </div>
+                    <div className="truncate text-[11px] text-muted-foreground">
+                      项目文件夹
+                    </div>
+                  </div>
+                </div>
               ) : route.kind === 'file' ? (
                 <div
                   inert
@@ -226,7 +252,13 @@ export function LinkContextMenu({
                 className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-foreground outline-none data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground"
               >
                 <PanelRightOpen className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
-                <span>{isHttpLink ? '在右侧浏览器打开' : '在右侧面板打开'}</span>
+                <span>
+                  {isHttpLink
+                    ? '在右侧浏览器打开'
+                    : route.kind === 'folder'
+                      ? '在文件树中选中'
+                      : '在右侧面板打开'}
+                </span>
               </ContextMenu.Item>
 
               {isHttpLink ? (

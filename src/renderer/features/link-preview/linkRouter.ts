@@ -32,6 +32,7 @@ export { extractDisplayHost, isPreviewablePublicWebUrl } from './linkUrlSafety';
 export type LinkRouteKind =
   | 'incomplete'
   | 'file'
+  | 'folder'
   | 'plugin'
   | 'builtin'
   | 'web_og'
@@ -47,6 +48,14 @@ export interface FileLinkTarget {
   readonly startLine?: number;
   /** 可选结束行号（仅当大于等于 `startLine` 时保留）。 */
   readonly endLine?: number;
+}
+
+/**
+ * 解析后的本地工作区文件夹链接目标。
+ */
+export interface FolderLinkTarget {
+  /** 规范化后的本地文件夹路径（保留 `.`、`..`、`/` 与盘符根 `C:/`，其余去除尾部冗余分隔符）。 */
+  readonly folderPath: string;
 }
 
 /**
@@ -100,6 +109,18 @@ export type ClassifiedLinkTarget =
       readonly displayHost: string;
       /** 解析后的结构化文件目标 {@link FileLinkTarget}。 */
       readonly file: FileLinkTarget;
+    }
+  | {
+      /** 路由分支判别标识：本地工作区文件夹引用分支。 */
+      readonly kind: 'folder';
+      /** 裁剪空白后的原始 `href` 字符串。 */
+      readonly href: string;
+      /** 归一化后的文件夹引用字符串。 */
+      readonly normalizedUrl: string;
+      /** 展示用文件夹路径文本。 */
+      readonly displayHost: string;
+      /** 解析后的结构化文件夹目标 {@link FolderLinkTarget}。 */
+      readonly folder: FolderLinkTarget;
     }
   | {
       /** 路由分支判别标识：插件模式匹配分支。 */
@@ -202,24 +223,39 @@ function parsePositiveInt(raw: string | undefined): number | undefined {
   return parsed;
 }
 
-// ==============================
-// 导出本地文件解析、内置识别与主路由器
-// ==============================
+function normalizeFolderTargetPath(rawPath: string): string {
+  const trimmed = rawPath.trim();
+  if (trimmed === '/' || trimmed === '\\') return '/';
+  if (/^[a-zA-Z]:[\\/]+$/.test(trimmed)) {
+    return `${trimmed[0]}:/`;
+  }
+  if (trimmed === './') return '.';
+  if (trimmed === '../') return '..';
+  const stripped = trimmed.replace(/[\\/]+$/, '');
+  return stripped || '/';
+}
 
 /**
- * `[Renderer]` 解析本地工作区文件引用及可选行列范围。
+ * `[Renderer]` 判断路径在词法形态上是否显式指向文件夹（如以 `/` 或 `\` 结尾，或 `.` / `..` 目录段）。
  *
- * @remarks
- * 支持如下常见路径格式，同时排除网络协议、空锚点及纯域名（如 `example.com`）误判：
- * - 冒号行号：`src/a.ts:42`、`src/a.ts:42-60`、`src/a.ts:42:5`
- * - GitHub/IDE 锚点：`./foo/bar.go#L12-L20`、`../pkg/main.rs#L10`、`#L12C4-L20C8`
- * - `file://` URI：`file:///Users/dev/project/src/a.ts#L12-L20`（自动执行 URI 组件安全解码）
- * - 绝对路径或无扩展名常见工程文件：`/abs/path/file.tsx:10`、`README.md:12`、`Makefile:5`
- *
- * @param href - 原始链接字符串
- * @returns 解析成功的 {@link FileLinkTarget}；不属于合法本地文件引用时返回 `null`
+ * @param rawPath - 剥离行号与查询参数后的路径文本
+ * @returns 词法上明确为目录时返回 `true`
  */
-export function parseLocalFileHref(href: string): FileLinkTarget | null {
+export function isLexicalFolderPath(rawPath: string): boolean {
+  const trimmed = rawPath.trim();
+  if (!trimmed) return false;
+  if (trimmed === '.' || trimmed === '..') return true;
+  if (/[\\/]$/.test(trimmed)) return true;
+  const parts = trimmed.split(/[\\/]/);
+  const last = parts[parts.length - 1];
+  return last === '.' || last === '..';
+}
+
+type ParsedLocalPathCandidate =
+  | { readonly kind: 'file'; readonly file: FileLinkTarget }
+  | { readonly kind: 'folder'; readonly folder: FolderLinkTarget };
+
+function parseLocalPathCandidate(href: string): ParsedLocalPathCandidate | null {
   const trimmed = href.trim();
   if (!trimmed || trimmed.startsWith('#') || trimmed.startsWith('//')) {
     return null;
@@ -286,13 +322,17 @@ export function parseLocalFileHref(href: string): FileLinkTarget | null {
   const cleanPath = decodedPath.trim();
   if (!cleanPath) return null;
 
-  // 非 file:// 协议下过滤既无路径分隔符、又无合法扩展名且非已知无后缀工程文件的裸词
+  // 非 file:// 协议下过滤纯根斜杠 `/`、既无路径分隔符又无合法扩展名且非已知工程文件/目录段的裸词
   if (!isFileUri) {
+    if (cleanPath === '/' || cleanPath === '\\') {
+      return null;
+    }
     const hasSlash = cleanPath.includes('/') || cleanPath.includes('\\');
     const baseName = cleanPath.split(/[\\/]/).pop() ?? '';
     const hasExtension = /\.[A-Za-z0-9_-]{1,16}$/.test(baseName) && !baseName.startsWith('.');
     const isKnownFile = KNOWN_EXTENSIONLESS_FILES.has(baseName.toLowerCase());
-    if (!hasSlash && !hasExtension && !isKnownFile) {
+    const isDotDir = cleanPath === '.' || cleanPath === '..';
+    if (!hasSlash && !hasExtension && !isKnownFile && !isDotDir) {
       return null;
     }
     // 防止将无路径和行号的裸域名（如 `example.com`）误判为本地文件
@@ -301,14 +341,59 @@ export function parseLocalFileHref(href: string): FileLinkTarget | null {
     }
   }
 
+  if (startLine === undefined && isLexicalFolderPath(cleanPath)) {
+    return {
+      kind: 'folder',
+      folder: {
+        folderPath: normalizeFolderTargetPath(cleanPath),
+      },
+    };
+  }
+
   const normalizedEnd =
     startLine !== undefined && endLine !== undefined && endLine >= startLine ? endLine : undefined;
 
   return {
-    filePath: cleanPath,
-    ...(startLine !== undefined ? { startLine } : {}),
-    ...(normalizedEnd !== undefined ? { endLine: normalizedEnd } : {}),
+    kind: 'file',
+    file: {
+      filePath: cleanPath,
+      ...(startLine !== undefined ? { startLine } : {}),
+      ...(normalizedEnd !== undefined ? { endLine: normalizedEnd } : {}),
+    },
   };
+}
+
+// ==============================
+// 导出本地文件/目录解析、内置识别与主路由器
+// ==============================
+
+/**
+ * `[Renderer]` 解析本地工作区文件引用及可选行列范围。
+ *
+ * @remarks
+ * 支持如下常见路径格式，同时排除网络协议、空锚点、纯域名（如 `example.com`）及显式目录路径误判：
+ * - 冒号行号：`src/a.ts:42`、`src/a.ts:42-60`、`src/a.ts:42:5`
+ * - GitHub/IDE 锚点：`./foo/bar.go#L12-L20`、`../pkg/main.rs#L10`、`#L12C4-L20C8`
+ * - `file://` URI：`file:///Users/dev/project/src/a.ts#L12-L20`（自动执行 URI 组件安全解码）
+ * - 绝对路径或无扩展名常见工程文件：`/abs/path/file.tsx:10`、`README.md:12`、`Makefile:5`
+ *
+ * @param href - 原始链接字符串
+ * @returns 解析成功的 {@link FileLinkTarget}；不属于合法本地文件引用时返回 `null`
+ */
+export function parseLocalFileHref(href: string): FileLinkTarget | null {
+  const parsed = parseLocalPathCandidate(href);
+  return parsed?.kind === 'file' ? parsed.file : null;
+}
+
+/**
+ * `[Renderer]` 解析显式指向本地工作区文件夹的链接引用（如 `src/renderer/`、`./docs/`、`file:///.../dir/`、`.`、`..`）。
+ *
+ * @param href - 原始链接字符串
+ * @returns 解析成功的 {@link FolderLinkTarget}；不属于显式目录引用时返回 `null`
+ */
+export function parseLocalFolderHref(href: string): FolderLinkTarget | null {
+  const parsed = parseLocalPathCandidate(href);
+  return parsed?.kind === 'folder' ? parsed.folder : null;
 }
 
 /**
@@ -410,9 +495,19 @@ export function classifyLinkTarget(
 
   const trimmed = href!.trim();
 
-  // 路由 1：本地工作区文件或 `file:line` 行范围引用
-  const fileTarget = parseLocalFileHref(trimmed);
-  if (fileTarget) {
+  // 路由 1：本地工作区文件或文件夹引用
+  const localCandidate = parseLocalPathCandidate(trimmed);
+  if (localCandidate?.kind === 'folder') {
+    return {
+      kind: 'folder',
+      href: trimmed,
+      normalizedUrl: localCandidate.folder.folderPath,
+      displayHost: localCandidate.folder.folderPath,
+      folder: localCandidate.folder,
+    };
+  }
+  if (localCandidate?.kind === 'file') {
+    const fileTarget = localCandidate.file;
     const normalizedFileRef =
       fileTarget.startLine !== undefined
         ? fileTarget.endLine !== undefined

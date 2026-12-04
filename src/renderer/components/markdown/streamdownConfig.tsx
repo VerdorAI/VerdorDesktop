@@ -34,7 +34,9 @@ import {
   LinkHoverCard,
   SmartThreadLink,
   classifyLinkTarget,
+  resolveLabelPresentation,
 } from '@/features/link-preview';
+import { useResolvedWorkspaceLink } from '@/features/link-preview/useResolvedWorkspaceLink';
 import { cn } from '@/lib/utils';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { AlertBlock } from './blocks/AlertBlock';
@@ -246,28 +248,63 @@ export function InlineRefChipLink({
   readonly baseDir?: string;
   readonly workspaceRoot?: string;
 }) {
-  const presentation = React.useMemo(
+  const trimmedKey = targetKey.trim();
+  const isExplicitFolderChip =
+    trimmedKey.startsWith('folder:') || trimmedKey.startsWith('dir:');
+  const href = React.useMemo(() => resolveChipHref(targetKey), [targetKey]);
+  const initialRoute = React.useMemo(() => classifyLinkTarget(href), [href]);
+  const resolved = useResolvedWorkspaceLink({
+    route: initialRoute,
+    baseDir,
+    workspaceRoot,
+    forceFolder: isExplicitFolderChip,
+  });
+  const basePresentation = React.useMemo(
     () => resolveInlineChipPresentation(targetKey, displayName),
     [targetKey, displayName],
   );
-  const href = React.useMemo(() => resolveChipHref(targetKey), [targetKey]);
-  const route = React.useMemo(() => classifyLinkTarget(href), [href]);
+  const presentation = React.useMemo(() => {
+    if (resolved.route.kind === 'folder') {
+      return resolveLabelPresentation({
+        route: resolved.route,
+        markdownText: displayName,
+      });
+    }
+    return basePresentation;
+  }, [basePresentation, displayName, resolved.route]);
+
+  const handleOpenInRightSide = React.useCallback(() => {
+    if (resolved.route.kind === 'folder') {
+      useWorkspaceStore
+        .getState()
+        .openRightSideForFolder(resolved.rawTargetPath ?? resolved.route.folder.folderPath, 0, {
+          baseDir,
+          workspaceRoot: resolved.originWorkspaceRoot,
+        });
+      return;
+    }
+    if (resolved.route.kind === 'file') {
+      useWorkspaceStore
+        .getState()
+        .openRightSideForFile(resolved.rawTargetPath ?? resolved.route.file.filePath, 0, {
+          baseDir,
+          workspaceRoot: resolved.originWorkspaceRoot,
+        });
+    }
+  }, [baseDir, resolved]);
 
   const handleClick = React.useCallback(
     (e: React.MouseEvent<HTMLAnchorElement>) => {
-      if (route.kind === 'file') {
+      if (resolved.route.kind === 'folder' || resolved.route.kind === 'file') {
         e.preventDefault();
-        useWorkspaceStore.getState().openRightSideForFile(route.file.filePath, 0, {
-          baseDir,
-          workspaceRoot,
-        });
+        handleOpenInRightSide();
       } else if (
-        route.kind === 'builtin' &&
-        (route.builtin.kind === 'session' || route.builtin.kind === 'artifact')
+        resolved.route.kind === 'builtin' &&
+        (resolved.route.builtin.kind === 'session' || resolved.route.builtin.kind === 'artifact')
       ) {
         e.preventDefault();
       } else if (
-        /^https?:\/\//i.test(route.href) &&
+        /^https?:\/\//i.test(resolved.route.href) &&
         !e.metaKey &&
         !e.ctrlKey &&
         !e.shiftKey &&
@@ -275,27 +312,28 @@ export function InlineRefChipLink({
         e.button === 0
       ) {
         e.preventDefault();
-        useBrowserStore.getState().openUrlInRightBrowser(route.href, undefined, {
+        useBrowserStore.getState().openUrlInRightBrowser(resolved.route.href, undefined, {
           openSheet: true,
           title: presentation.displayName || undefined,
         });
       }
     },
-    [baseDir, presentation.displayName, route, workspaceRoot],
+    [handleOpenInRightSide, presentation.displayName, resolved.route],
   );
 
-  if (route.kind === 'incomplete') {
+  if (resolved.route.kind === 'incomplete') {
     return <InlineLabel presentation={presentation} compact />;
   }
 
   return (
     <LinkHoverCard
-      href={route.href}
-      route={route}
+      href={resolved.route.href}
+      route={resolved.route}
       linkText={presentation.displayName}
-      workspaceRoot={workspaceRoot}
+      workspaceRoot={resolved.workspaceRoot}
       bareTrigger
       onLinkClick={handleClick}
+      onOpenInRightSide={handleOpenInRightSide}
     >
       <InlineLabel presentation={presentation} compact />
     </LinkHoverCard>
@@ -546,6 +584,16 @@ function NoPrefetchSmartLink({
     () => (isExternal ? null : classifyLinkTarget(safeHref)),
     [isExternal, safeHref],
   );
+  const resolvedLocal = useResolvedWorkspaceLink({
+    route: localRoute ?? {
+      kind: 'incomplete',
+      href: safeHref,
+      normalizedUrl: safeHref,
+      displayHost: '',
+    },
+    baseDir,
+    workspaceRoot,
+  });
   return (
     <a
       href={isExternal ? safeHref : undefined}
@@ -555,12 +603,32 @@ function NoPrefetchSmartLink({
       onClick={(e) => {
         onClick?.(e);
         if (e.defaultPrevented) return;
-        if (localRoute?.kind === 'file') {
+        if (resolvedLocal.route.kind === 'folder') {
           e.preventDefault();
-          useWorkspaceStore.getState().openRightSideForFile(localRoute.file.filePath, 0, {
-            baseDir,
-            workspaceRoot,
-          });
+          useWorkspaceStore
+            .getState()
+            .openRightSideForFolder(
+              resolvedLocal.rawTargetPath ?? resolvedLocal.route.folder.folderPath,
+              0,
+              {
+                baseDir,
+                workspaceRoot: resolvedLocal.originWorkspaceRoot,
+              },
+            );
+          return;
+        }
+        if (resolvedLocal.route.kind === 'file') {
+          e.preventDefault();
+          useWorkspaceStore
+            .getState()
+            .openRightSideForFile(
+              resolvedLocal.rawTargetPath ?? resolvedLocal.route.file.filePath,
+              0,
+              {
+                baseDir,
+                workspaceRoot: resolvedLocal.originWorkspaceRoot,
+              },
+            );
           return;
         }
         if (
@@ -622,6 +690,8 @@ function ExternalSafeOnlyLink({
 
 function resolveChipHref(targetKey: string): string {
   const key = targetKey.trim();
+  if (key.startsWith('folder:')) return key.slice(7);
+  if (key.startsWith('dir:')) return key.slice(4);
   if (key.startsWith('file:')) return key.slice(5);
   if (key.startsWith('diff:')) return key.slice(5);
   if (key.startsWith('img:')) return key.slice(4);

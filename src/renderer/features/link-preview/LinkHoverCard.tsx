@@ -1,9 +1,11 @@
 import * as React from 'react';
 import { PreviewCard } from '@base-ui/react/preview-card';
-import { Globe, PanelRightOpen } from 'lucide-react';
+import { Folder, Globe, PanelRightOpen } from 'lucide-react';
 import type { LinkCardData, PreviewLinkSourceKind } from '@shared/types/index';
 import { cn } from '@/lib/utils';
 import { useBrowserStore } from '@/stores/browser.store';
+import { formatProjectPathDisplay, useProjectStore } from '@/stores/project.store';
+import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { FileHoverCard, type FileSnippetSource } from './FileHoverCard';
 import { ImageHoverCard, type ImageHoverCardProps } from './ImageHoverCard';
@@ -122,6 +124,54 @@ function getFallbackTooltipLabel(route: ClassifiedLinkTarget): {
     host: route.displayHost || route.href,
     hint: '点击在右侧浏览器打开',
   };
+}
+
+function FolderHoverCard({
+  folderPath,
+  onOpenInRightSide,
+}: {
+  readonly folderPath: string;
+  readonly onOpenInRightSide?: () => void;
+}) {
+  const currentSession = useSessionStore((s) => s.view.session);
+  const projectsById = useProjectStore((s) => s.projectsById);
+  const display = React.useMemo(
+    () => formatProjectPathDisplay(folderPath, currentSession, projectsById),
+    [currentSession, folderPath, projectsById],
+  );
+  const shownPath = display.fullPath || folderPath;
+
+  return (
+    <div
+      data-slot="folder-hover-card"
+      className="flex max-w-[340px] items-center gap-2.5 rounded-lg border border-border bg-popover px-3 py-2 text-left text-[12px] text-popover-foreground shadow-[var(--shadow-popover)]"
+    >
+      <Folder
+        className="size-4 shrink-0 text-[var(--label-folder,var(--verdor-lapis))]"
+        strokeWidth={1.75}
+      />
+      <div className="min-w-0 flex-1">
+        <div className="truncate font-mono text-[11.5px] font-medium text-foreground" title={shownPath}>
+          {shownPath}
+        </div>
+        <div className="truncate text-[11px] text-muted-foreground">
+          项目文件夹 · 点击在文件树中选中
+        </div>
+      </div>
+      {onOpenInRightSide ? (
+        <button
+          type="button"
+          data-slot="folder-hover-open"
+          title="在文件系统树中选中"
+          aria-label="在文件系统树中选中"
+          onClick={onOpenInRightSide}
+          className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-accent hover:text-foreground cursor-pointer"
+        >
+          <PanelRightOpen className="size-3.5" strokeWidth={1.75} />
+        </button>
+      ) : null}
+    </div>
+  );
 }
 
 // ==============================
@@ -248,6 +298,7 @@ export function LinkHoverCard({
   );
 
   const isFileLink = route.kind === 'file';
+  const isFolderLink = route.kind === 'folder';
   const hasImagePreview = Boolean(imagePreview && imagePreview.src);
   const isHttpLink = /^https?:\/\//i.test(href);
   const handleOpenInRightSideResolved = React.useCallback(() => {
@@ -310,7 +361,7 @@ export function LinkHoverCard({
   }
 
   const hasRichCard = Boolean(card);
-  const useFallbackTooltip = !hasImagePreview && !isFileLink && !hasRichCard;
+  const useFallbackTooltip = !hasImagePreview && !isFileLink && !isFolderLink && !hasRichCard;
   const openDelay = useFallbackTooltip ? FALLBACK_TOOLTIP_DELAY_MS : HOVER_CARD_OPEN_DELAY_MS;
   const closeDelay = useFallbackTooltip
     ? FALLBACK_TOOLTIP_CLOSE_DELAY_MS
@@ -377,6 +428,11 @@ export function LinkHoverCard({
               {hasImagePreview && imagePreview ? (
                 <ImageHoverCard
                   {...imagePreview}
+                  onOpenInRightSide={handleOpenInRightSideResolved}
+                />
+              ) : isFolderLink ? (
+                <FolderHoverCard
+                  folderPath={route.folder.folderPath}
                   onOpenInRightSide={handleOpenInRightSideResolved}
                 />
               ) : isFileLink ? (

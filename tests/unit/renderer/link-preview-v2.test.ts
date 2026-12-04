@@ -607,4 +607,38 @@ describe('LinkPreview v2 (design/0015 rfc)', () => {
       expect(inertHtml).not.toContain('data-slot="link-card-open-right-side"');
     });
   });
+
+  describe('8. 文件夹行内渲染与禁尾标规范（bugs/0010）', () => {
+    it('目录路由解析为 folder 类型与文件夹图标，并严格剥离尾部外跳箭头', () => {
+      const folderRoute = classifyLinkTarget('src/renderer/components/');
+      expect(folderRoute.kind).toBe('folder');
+      if (folderRoute.kind !== 'folder') {
+        throw new Error('Unexpected non-folder route');
+      }
+
+      const pres = resolveLabelPresentation({
+        route: folderRoute,
+        pluginOverride: { trailing: { kind: 'icon', icon: 'external-link' } },
+      });
+      expect(pres.kind).toBe('folder');
+      expect(pres.tone).toBe('folder');
+      expect(pres.leadingIcon).toBe('folder');
+      expect(pres.displayName).toBe('components');
+      expect(pres.trailing).toBeNull();
+
+      const html = renderToStaticMarkup(
+        React.createElement(InlineLabel, { presentation: pres }),
+      );
+      expect(html).toContain('verdor-inline-label--folder');
+      expect(html).toContain('data-label-kind="folder"');
+      expect(html).toContain('components');
+      expect(html).not.toContain('data-slot="inline-label-trailing"');
+
+      const aliasedPres = resolveLabelPresentation({
+        route: folderRoute,
+        markdownText: 'UI 组件目录',
+      });
+      expect(aliasedPres.displayName).toBe('UI 组件目录');
+    });
+  });
 });

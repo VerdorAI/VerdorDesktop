@@ -56,6 +56,7 @@ html[data-theme="light"] {
 
   /* 行内标签（Inline Label）语义色板（确保在页面/卡片/悬停底色均满足 WCAG AA >= 4.5:1） */
   --label-file: var(--verdor-lapis);
+  --label-folder: #1d5e63;
   --label-image: #6648ad;
   --label-session: #7d4f0a;
   --label-link: var(--primary);

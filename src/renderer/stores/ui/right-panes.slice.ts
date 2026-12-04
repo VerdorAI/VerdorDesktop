@@ -46,6 +46,7 @@ type RightPanesActions = Pick<
   | 'closePluginTabInPane'
   | 'requestPluginSheetOpen'
   | 'selectItemForSheet'
+  | 'selectFolderInFilesPane'
   | 'setPaneSheetWidth'
   | 'collapsePaneSheet'
   | 'collapseAllSheets'
@@ -387,6 +388,38 @@ export const createRightPanesSlice: StateCreator<
       inspectorOpen: true,
       panes: nextPanes,
     });
+  },
+
+  selectFolderInFilesPane: (paneIdx, folderPath) => {
+    const prev = get();
+    const target = prev.panes[paneIdx];
+    const openTabs = target.openTabs.includes('files')
+      ? target.openTabs
+      : [...target.openTabs, 'files' as const];
+    const nextPane: RightPaneState = {
+      ...target,
+      openTabs,
+      activeTab: 'files',
+      activePluginTabId: null,
+      sheetOpen: false,
+      selectedItemPath: folderPath || null,
+      fsFilter: '',
+    };
+    const nextPanes: [RightPaneState, RightPaneState] =
+      paneIdx === 0 ? [nextPane, prev.panes[1]] : [prev.panes[0], nextPane];
+
+    set({
+      rightOpen: true,
+      inspectorOpen: true,
+      panes: nextPanes,
+    });
+    void getVerdorClient()
+      .updatePreferences({
+        rightOpen: true,
+        inspectorOpen: true,
+        rightPanes: toPersistedRightPanes(nextPanes),
+      })
+      .catch(() => {});
   },
 
   setPaneSheetWidth: (paneIdx, width) => {

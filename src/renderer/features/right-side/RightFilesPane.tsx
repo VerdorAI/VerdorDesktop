@@ -55,14 +55,16 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({ paneIdx, pane, c
   const directoryCache = useWorkspaceStore((state) => state.directoryCache);
   const expanded = useWorkspaceStore((state) => state.expandedDirs[root] ?? EMPTY_DIRS);
   const unsupported = useWorkspaceStore((state) => state.supportsFsRpc === false);
+  const revealFileRequest = useWorkspaceStore((state) => state.revealFileRequest);
   const gitStatus = useWorkspaceStore((state) => state.gitStatusByRoot[root]);
   const [query, setQuery] = React.useState(pane.fsFilter.trim());
   const [found, setFound] = React.useState<MentionCandidate__Output[]>([]);
   const [searching, setSearching] = React.useState(false);
   const [searchError, setSearchError] = React.useState<string | null>(null);
   const [treeError, setTreeError] = React.useState<string | null>(null);
-  const [revealed, setRevealed] = React.useState<string | null>(null);
   const requests = React.useRef(new Set<string>());
+  const revealed = revealFileRequest && revealFileRequest.root === root ? revealFileRequest.path : null;
+  const revealNonce = revealFileRequest && revealFileRequest.root === root ? revealFileRequest.nonce : undefined;
   const selected =
     pane.selectedItemPath && root
       ? tryNormalizeWorkspaceRelativePath(root, pane.selectedItemPath)
@@ -74,6 +76,12 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({ paneIdx, pane, c
   const searchCached = useWorkspaceStore((state) => state.mentionsCache[`${root}::${term}::${limit}`]);
   const ws = useWorkspaceStore.getState;
   const ui = useUiStore.getState;
+
+  React.useEffect(() => {
+    if (!pane.fsFilter.trim() && query) {
+      setQuery('');
+    }
+  }, [pane.fsFilter, query]);
 
   React.useEffect(() => {
     if (!root || !rightOpen) return;
@@ -141,12 +149,9 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({ paneIdx, pane, c
   };
 
   const locate = (path: string) => {
-    const parts = path.split('/');
-    const ancestors = parts.slice(0, -1).map((_, index) => parts.slice(0, index + 1).join('/'));
-    ws().setExpandedDirs(root, [...expanded, ...ancestors]);
+    ws().revealFileInTree(root, path);
     ui().setPaneFsFilter(paneIdx, '');
     setQuery('');
-    setRevealed(path);
   };
 
   const selectedChanges = splitGitChanges(gitStatus?.changes.filter((entry) => entry.path === selected) ?? []);
@@ -182,7 +187,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({ paneIdx, pane, c
             {activeMount?.mountAlias || getFileBasename(root) || '未关联项目'}
           </span>
           <button type="button" className={action} title="折叠全部" aria-label="折叠全部" disabled={!root || !expanded.length}
-            onClick={() => { setRevealed(null); ws().setExpandedDirs(root, []); }}><ChevronsDownUp className="size-4" strokeWidth={1.75} /></button>
+            onClick={() => ws().setExpandedDirs(root, [])}><ChevronsDownUp className="size-4" strokeWidth={1.75} /></button>
         </div>
         {!root ? (
           <UnmountedWorkspaceEmptyState moduleLabel="工作区文件树与源码预览" />
@@ -213,7 +218,8 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({ paneIdx, pane, c
           <>
             {treeError && <p role="alert" className="p-3 text-xs text-destructive">{treeError}</p>}
             {directories['']?.length === 0 && <p className="p-3 text-xs text-muted-foreground">工作区没有文件</p>}
-            <FileTree key={root} directories={directories} expanded={expanded} selectedPath={selected} revealPath={revealed}
+            <FileTree key={root} directories={directories} expanded={expanded} selectedPath={selected}
+              revealPath={revealed} revealNonce={revealNonce}
               onExpandedChange={(paths) => ws().setExpandedDirs(root, paths)}
               onOpen={(entry) => open(entry.path)} renderActions={renderQuote} />
           </>

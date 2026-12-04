@@ -8,6 +8,7 @@
  * ## 核心能力分组
  *
  * - **五路路由与安全预检**：{@link classifyLinkTarget}、{@link parseLocalFileHref}、
+ *   {@link parseLocalFolderHref}、{@link isLexicalFolderPath}、
  *   {@link matchPluginLinkRules}、{@link compilePluginPattern}、{@link matchBuiltinEntityHref}、
  *   {@link isPreviewablePublicWebUrl}、{@link isIncompleteStreamdownHref}、
  *   {@link extractDisplayHost}、{@link stripUrlFragment}；
@@ -35,15 +36,18 @@ export {
   compilePluginPattern,
   extractDisplayHost,
   isIncompleteStreamdownHref,
+  isLexicalFolderPath,
   isPreviewablePublicWebUrl,
   matchBuiltinEntityHref,
   matchPluginLinkRules,
   parseLocalFileHref,
+  parseLocalFolderHref,
   stripUrlFragment,
   type BuiltinLinkTarget,
   type ClassifiedLinkTarget,
   type ClassifyLinkOptions,
   type FileLinkTarget,
+  type FolderLinkTarget,
   type LinkRouteKind,
   type PluginLinkMatch,
 } from './linkRouter';
@@ -153,3 +157,9 @@ export {
   SmartThreadLink,
   type SmartThreadLinkProps,
 } from './SmartThreadLink';
+
+export {
+  useResolvedWorkspaceLink,
+  type ResolvedWorkspaceLinkResult,
+  type UseResolvedWorkspaceLinkOptions,
+} from './useResolvedWorkspaceLink';

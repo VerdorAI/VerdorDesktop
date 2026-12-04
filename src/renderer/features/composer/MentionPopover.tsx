@@ -153,7 +153,11 @@ export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopo
         const { fileName, dirPath } = splitPathParts(candidate.path);
         return {
           group: 'file',
-          targetKey: isImage ? `img:${candidate.path}` : `file:${candidate.path}`,
+          targetKey: isDir
+            ? `folder:${candidate.path}`
+            : isImage
+              ? `img:${candidate.path}`
+              : `file:${candidate.path}`,
           label: candidate.label || fileName,
           subtitle: dirPath,
           isDir,

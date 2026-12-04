@@ -59,6 +59,25 @@ html[data-theme="dark"] .verdor-inline-label--file {
   --label-border-hover: color-mix(in srgb, var(--label-file) 50%, transparent);
 }
 
+/* 1.5 本地文件夹：苍青松石色 + 等宽字体 */
+.verdor-inline-label--folder {
+  --label-fg: var(--label-folder, var(--verdor-lapis));
+  --label-bg: color-mix(in srgb, var(--label-folder, var(--verdor-lapis)) 10%, transparent);
+  --label-bg-hover: color-mix(in srgb, var(--label-folder, var(--verdor-lapis)) 18%, transparent);
+  --label-border: color-mix(in srgb, var(--label-folder, var(--verdor-lapis)) 28%, transparent);
+  --label-border-hover: color-mix(in srgb, var(--label-folder, var(--verdor-lapis)) 48%, transparent);
+  font-family: var(--font-mono, 'JetBrains Mono', ui-monospace, monospace);
+  font-size: 12px;
+}
+
+.dark .verdor-inline-label--folder,
+html[data-theme="dark"] .verdor-inline-label--folder {
+  --label-bg: color-mix(in srgb, var(--label-folder, var(--verdor-lapis)) 13%, transparent);
+  --label-bg-hover: color-mix(in srgb, var(--label-folder, var(--verdor-lapis)) 21%, transparent);
+  --label-border: color-mix(in srgb, var(--label-folder, var(--verdor-lapis)) 30%, transparent);
+  --label-border-hover: color-mix(in srgb, var(--label-folder, var(--verdor-lapis)) 50%, transparent);
+}
+
 /* 2. 本地图片：柔和鸢尾紫 + 等宽字体 */
 .verdor-inline-label--image {
   --label-fg: var(--label-image);

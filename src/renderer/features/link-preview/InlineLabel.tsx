@@ -6,6 +6,8 @@ import {
   FileCode2,
   FileDiff,
   FileText,
+  Folder,
+  FolderOpen,
   GitMerge,
   GitPullRequest,
   Globe,
@@ -52,6 +54,7 @@ export interface InlineLabelProps {
 
 const TONE_CLASS_MAP: Record<InlineLabelTone, string> = {
   file: 'verdor-inline-label--file',
+  folder: 'verdor-inline-label--folder',
   image: 'verdor-inline-label--image',
   session: 'verdor-inline-label--session',
   link: 'verdor-inline-label--link',
@@ -64,6 +67,12 @@ function renderIconByName(iconName: string, className: string): React.ReactNode 
     case 'file-code':
     case 'file-code-2':
       return <FileCode2 className={className} strokeWidth={1.8} />;
+    case 'folder':
+    case 'dir':
+    case 'directory':
+      return <Folder className={className} strokeWidth={1.8} />;
+    case 'folder-open':
+      return <FolderOpen className={className} strokeWidth={1.8} />;
     case 'file-diff':
     case 'diff':
       return <FileDiff className={className} strokeWidth={1.8} />;

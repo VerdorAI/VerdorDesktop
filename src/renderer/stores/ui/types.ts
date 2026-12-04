@@ -443,6 +443,8 @@ export interface UiStoreState {
 
   /** 在允许 Sheet 的当前页签中选中条目并展开全高 Sheet，同时自动折叠兄弟分栏 Sheet（互斥）。 */
   selectItemForSheet: (paneIdx: 0 | 1, itemPath: string) => void;
+  /** 在右侧栏目标分栏激活 `'files'` 模块并选中目标文件夹（不打开文件内容预览 Sheet，同时清空过滤词以展示目录树）。 */
+  selectFolderInFilesPane: (paneIdx: 0 | 1, folderPath: string | null) => void;
   /** 更新用户手动拖拽后的自定义 Sheet 宽度（`null` 表示恢复视口自适应），最小不低于 `340`。 */
   setPaneSheetWidth: (paneIdx: 0 | 1, width: number | null) => void;
   /** 折叠指定分栏当前展开的 Sheet。 */

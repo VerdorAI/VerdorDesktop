@@ -245,6 +245,7 @@ export function ComposerBar({
   const composerQuotes = useWorkspaceStore((s) => s.composerQuotes);
   const removeComposerQuote = useWorkspaceStore((s) => s.removeComposerQuote);
   const openRightSideForFile = useWorkspaceStore((s) => s.openRightSideForFile);
+  const openRightSideForFolder = useWorkspaceStore((s) => s.openRightSideForFolder);
 
   const projectsById = useProjectStore((s) => s.projectsById);
   const activeMountIdBySession = useProjectStore((s) => s.activeMountIdBySession);
@@ -987,11 +988,15 @@ export function ComposerBar({
 
   const handleChipClick = React.useCallback(
     (targetKey: string) => {
-      if (targetKey.startsWith('file:') || targetKey.startsWith('diff:')) {
+      if (targetKey.startsWith('folder:')) {
+        openRightSideForFolder(targetKey.slice(7));
+      } else if (targetKey.startsWith('dir:')) {
+        openRightSideForFolder(targetKey.slice(4));
+      } else if (targetKey.startsWith('file:') || targetKey.startsWith('diff:')) {
         openRightSideForFile(targetKey.slice(5));
       }
     },
-    [openRightSideForFile],
+    [openRightSideForFile, openRightSideForFolder],
   );
 
   const isDisconnected = connectionStatus !== 'connected' && !onSubmitDraft;

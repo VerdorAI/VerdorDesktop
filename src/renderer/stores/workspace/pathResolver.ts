@@ -68,6 +68,8 @@ export interface ResolveWorkspacePathParams {
   readonly projectionDirs?: readonly string[];
   /** 项目库已登记仓库清单（用于未挂载路径命中时给出精准友好引导）。 */
   readonly registeredRepos?: readonly RegisteredRepo__Output[];
+  /** 是否允许直接解析到工作区或挂载点根目录本身（`relativePath: ''`），适用于文件夹定位场景。 @defaultValue `false` */
+  readonly allowRoot?: boolean;
 }
 
 // ==============================
@@ -166,6 +168,7 @@ function resolveMountPhysicalRoot(mount: ProjectMount__Output): string {
 function matchMountByAbsolutePath(
   normalizedAbs: string,
   mounts: readonly ProjectMount__Output[],
+  allowRoot = false,
 ): { mount: ProjectMount__Output; workspaceRoot: string; relativePath: string } | null {
   // 按候选物理根长度倒序匹配，避免嵌套仓库路径误命中外层父目录
   const candidates: Array<{
@@ -192,6 +195,13 @@ function matchMountByAbsolutePath(
 
   for (const item of candidates) {
     const rel = stripAbsoluteRootPrefix(normalizedAbs, item.normRoot);
+    if (rel === '' && allowRoot) {
+      return {
+        mount: item.mount,
+        workspaceRoot: item.rawRoot,
+        relativePath: '',
+      };
+    }
     if (rel !== null && rel.length > 0 && isValidWorkspaceRelativePath(rel)) {
       return {
         mount: item.mount,
@@ -206,12 +216,25 @@ function matchMountByAbsolutePath(
 function matchMountByAliasPath(
   aliasPrefixedPath: string,
   mounts: readonly ProjectMount__Output[],
+  allowRoot = false,
 ): { mount: ProjectMount__Output; workspaceRoot: string; relativePath: string } | null {
-  const cleaned = aliasPrefixedPath.replace(/^\/+/, '');
+  const cleaned = aliasPrefixedPath.replace(/^\/+/, '').replace(/\/+$/, '');
   for (const mount of mounts) {
     if (mount.status === 'detached') continue;
     const alias = (mount.mountAlias || '').trim();
     if (!alias) continue;
+    if (cleaned === alias) {
+      if (!allowRoot) continue;
+      const targetRoot = resolveMountPhysicalRoot(mount);
+      if (targetRoot) {
+        return {
+          mount,
+          workspaceRoot: targetRoot,
+          relativePath: '',
+        };
+      }
+      continue;
+    }
     if (!cleaned.startsWith(`${alias}/`)) continue;
     const rel = cleaned.slice(alias.length + 1);
     const normRel = normalizeRelativeSegments([], rel);
@@ -386,6 +409,7 @@ export function resolveWorkspacePathTarget({
   activeMount = null,
   projectionDirs = [],
   registeredRepos,
+  allowRoot = false,
 }: ResolveWorkspacePathParams): WorkspacePathResolution {
   const trimmedRaw = (rawPath || '').trim();
   const normalized = decodeAndCleanInputPath(trimmedRaw);
@@ -435,7 +459,7 @@ export function resolveWorkspacePathTarget({
         }
       }
       if (aliasRelCandidate) {
-        const matched = matchMountByAliasPath(aliasRelCandidate, activeMounts);
+        const matched = matchMountByAliasPath(aliasRelCandidate, activeMounts, allowRoot);
         if (matched) {
           return {
             kind: 'resolved',
@@ -454,7 +478,7 @@ export function resolveWorkspacePathTarget({
     // A2. 优先检查是否落在当前聚焦工作区根之内
     if (currentNormRoot) {
       const rel = stripAbsoluteRootPrefix(normalizedAbs, currentNormRoot);
-      if (rel && isValidWorkspaceRelativePath(rel)) {
+      if ((rel === '' && allowRoot) || (rel && isValidWorkspaceRelativePath(rel))) {
         return {
           kind: 'resolved',
           workspaceRoot: currentSafeRoot,
@@ -468,7 +492,7 @@ export function resolveWorkspacePathTarget({
 
     // A3. 反查同虚拟项目内其他已授权活跃挂载（含 worktree / originRootPath）
     if (activeMounts.length > 0) {
-      const matched = matchMountByAbsolutePath(normalizedAbs, activeMounts);
+      const matched = matchMountByAbsolutePath(normalizedAbs, activeMounts, allowRoot);
       if (matched) {
         return {
           kind: 'resolved',
@@ -520,6 +544,16 @@ export function resolveWorkspacePathTarget({
   // B1. 未越出当前根
   if (escapedLevels === 0) {
     if (segments.length === 0) {
+      if (allowRoot && currentSafeRoot) {
+        return {
+          kind: 'resolved',
+          workspaceRoot: currentSafeRoot,
+          relativePath: '',
+          mountId: activeMount?.mountId,
+          mountAlias: activeMount?.mountAlias,
+          switchedMount: false,
+        };
+      }
       return {
         kind: 'outside_workspace',
         rawPath: trimmedRaw,
@@ -533,7 +567,7 @@ export function resolveWorkspacePathTarget({
       const otherMounts = activeMount
         ? activeMounts.filter((m) => m.mountId !== activeMount.mountId)
         : activeMounts;
-      const aliasMatched = matchMountByAliasPath(joined, otherMounts);
+      const aliasMatched = matchMountByAliasPath(joined, otherMounts, allowRoot);
       if (aliasMatched) {
         return {
           kind: 'resolved',
@@ -559,7 +593,7 @@ export function resolveWorkspacePathTarget({
 
     // 兜底：若当前无 currentSafeRoot 但存在虚拟挂载，按挂载别名尝试匹配
     if (activeMounts.length > 0) {
-      const aliasMatched = matchMountByAliasPath(joined, activeMounts);
+      const aliasMatched = matchMountByAliasPath(joined, activeMounts, allowRoot);
       if (aliasMatched) {
         return {
           kind: 'resolved',
@@ -582,8 +616,8 @@ export function resolveWorkspacePathTarget({
 
   // B2. 向上穿越 `..` 超出当前挂载根：尝试虚拟文件夹系统跨挂载解析（严守已授权挂载白名单）
   // B2.1 虚拟别名跨挂载：`../<mount_alias_b>/...`（越出当前挂载 1 层进入虚拟投影根 `p/<hash>/`）
-  if (escapedLevels === 1 && activeMounts.length > 0 && segments.length >= 2) {
-    const aliasMatched = matchMountByAliasPath(segments.join('/'), activeMounts);
+  if (escapedLevels === 1 && activeMounts.length > 0 && segments.length >= (allowRoot ? 1 : 2)) {
+    const aliasMatched = matchMountByAliasPath(segments.join('/'), activeMounts, allowRoot);
     if (aliasMatched) {
       return {
         kind: 'resolved',
@@ -605,7 +639,7 @@ export function resolveWorkspacePathTarget({
     const joinedRawAbs = `${currentNormRoot.replace(/\/+$/, '')}/${basePart}${normalized}`;
     resolvedEscapedAbs = normalizePosixAbsolutePath(joinedRawAbs);
     if (resolvedEscapedAbs && activeMounts.length > 0) {
-      const physMatched = matchMountByAbsolutePath(resolvedEscapedAbs, activeMounts);
+      const physMatched = matchMountByAbsolutePath(resolvedEscapedAbs, activeMounts, allowRoot);
       if (physMatched) {
         return {
           kind: 'resolved',
@@ -635,14 +669,24 @@ export function resolveWorkspacePathTarget({
 /**
  * 将越界/未授权路径解析结果格式化为符合 L0–L2 产品文案规范的用户友好提示。
  */
-export function formatOutsideWorkspaceMessage(result: OutsideWorkspacePathResult): string {
+export function formatOutsideWorkspaceMessage(
+  result: OutsideWorkspacePathResult,
+  options?: { readonly isFolder?: boolean },
+): string {
+  const isFolder = Boolean(options?.isFolder);
   if (result.matchedRegisteredRepoName) {
-    return `该文件位于项目库中的「${result.matchedRegisteredRepoName}」，请先在当前项目中挂载该仓库后再查看`;
+    return isFolder
+      ? `该文件夹位于项目库中的「${result.matchedRegisteredRepoName}」，请先在当前项目中挂载该仓库后再查看`
+      : `该文件位于项目库中的「${result.matchedRegisteredRepoName}」，请先在当前项目中挂载该仓库后再查看`;
   }
   if (result.reason === 'no_workspace') {
-    return '当前对话尚未关联工作区或已挂载仓库，暂无法预览本地文件';
+    return isFolder
+      ? '当前对话尚未关联工作区或已挂载仓库，暂无法定位本地文件夹'
+      : '当前对话尚未关联工作区或已挂载仓库，暂无法预览本地文件';
   }
-  return '该路径不在当前工作区或已挂载仓库范围内，暂无法直接预览';
+  return isFolder
+    ? '该文件夹不在当前工作区或已挂载仓库范围内，暂无法在文件系统中选中'
+    : '该路径不在当前工作区或已挂载仓库范围内，暂无法直接预览';
 }
 
 // ==============================

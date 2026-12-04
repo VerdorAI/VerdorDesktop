@@ -3,14 +3,8 @@ import type { InlineLabelPresentation, PluginLinkPatternRule } from '@shared/typ
 import { cn } from '@/lib/utils';
 import { useBrowserStore } from '@/stores/browser.store';
 import { useConnectionStore } from '@/stores/connection.store';
-import { useProjectStore } from '@/stores/project.store';
-import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
-import {
-  getProjectPathContextSnapshot,
-  resolveWorkspacePathTarget,
-} from '@/stores/workspace/pathResolver';
 import type { FileSnippetSource } from './FileHoverCard';
 import { InlineLabel } from './InlineLabel';
 import { LinkHoverCard, type HoverCardAlign, type HoverCardSide } from './LinkHoverCard';
@@ -24,6 +18,7 @@ import {
   type LinkPreviewCache,
   type PreviewLinkFetcher,
 } from './useLinkPreviewCache';
+import { useResolvedWorkspaceLink } from './useResolvedWorkspaceLink';
 
 // ==============================
 // 导出插件规则上下文与智能链接属性
@@ -191,6 +186,13 @@ function ResolvedSmartThreadLink({
   ]);
 
   const handleOpenInRightSide = React.useCallback(() => {
+    if (route.kind === 'folder') {
+      useWorkspaceStore.getState().openRightSideForFolder(rawFilePath ?? route.folder.folderPath, 0, {
+        baseDir,
+        workspaceRoot: originWorkspaceRoot ?? workspaceRoot,
+      });
+      return;
+    }
     if (route.kind === 'file') {
       useWorkspaceStore.getState().openRightSideForFile(rawFilePath ?? route.file.filePath, 0, {
         baseDir,
@@ -228,7 +230,13 @@ function ResolvedSmartThreadLink({
     (e: React.MouseEvent<HTMLAnchorElement>) => {
       onClick?.(e);
       if (e.defaultPrevented) return;
-      if (route.kind === 'file') {
+      if (route.kind === 'folder') {
+        e.preventDefault();
+        useWorkspaceStore.getState().openRightSideForFolder(rawFilePath ?? route.folder.folderPath, 0, {
+          baseDir,
+          workspaceRoot: originWorkspaceRoot ?? workspaceRoot,
+        });
+      } else if (route.kind === 'file') {
         e.preventDefault();
         useWorkspaceStore.getState().openRightSideForFile(rawFilePath ?? route.file.filePath, 0, {
           baseDir,
@@ -324,12 +332,8 @@ export function SmartThreadLink({
   const activeNodeId = useConnectionStore(
     (s) => s.activeNodeId || s.connection.endpointAddress || 'default',
   );
-  const storeWorkspaceRoot = useWorkspaceStore((s) => s.workspaceRoot);
-  const currentSession = useSessionStore((s) => s.view.session);
-  const projectsById = useProjectStore((s) => s.projectsById);
-  const activeMountIdBySession = useProjectStore((s) => s.activeMountIdBySession);
 
-  const route = React.useMemo(
+  const initialRoute = React.useMemo(
     () =>
       classifyLinkTarget(href, {
         pluginLinkRules,
@@ -338,64 +342,12 @@ export function SmartThreadLink({
     [href, pluginLinkRules, webPreviewEnabled],
   );
 
-  // 结合当前文档 baseDir 与虚拟项目挂载布局归一化本地文件相对/跨挂载链接，完整保留行号范围
-  const resolvedFileContext = React.useMemo(() => {
-    const baseRoot = propWorkspaceRoot ?? storeWorkspaceRoot;
-    if (route.kind !== 'file') {
-      return {
-        route,
-        workspaceRoot: baseRoot,
-        originWorkspaceRoot: baseRoot,
-        rawFilePath: undefined as string | undefined,
-      };
-    }
-    const projectCtx = getProjectPathContextSnapshot(currentSession, baseRoot);
-    const originRoot = propWorkspaceRoot || projectCtx.focusWorkspaceRoot || storeWorkspaceRoot;
-    const resolution = resolveWorkspacePathTarget({
-      rawPath: route.file.filePath,
-      workspaceRoot: originRoot,
-      baseDir,
-      mounts: projectCtx.mounts,
-      activeMount: projectCtx.activeMount,
-      projectionDirs: projectCtx.projectionDirs,
-      registeredRepos: projectCtx.registeredRepos,
-    });
-    if (resolution.kind !== 'resolved') {
-      return {
-        route,
-        workspaceRoot: originRoot,
-        originWorkspaceRoot: originRoot,
-        rawFilePath: route.file.filePath,
-      };
-    }
-    const lineSuffix =
-      route.file.startLine !== undefined
-        ? route.file.endLine !== undefined && route.file.endLine !== route.file.startLine
-          ? `#L${route.file.startLine}-L${route.file.endLine}`
-          : `#L${route.file.startLine}`
-        : '';
-    return {
-      route: {
-        ...route,
-        normalizedUrl: `${resolution.relativePath}${lineSuffix}`,
-        file: {
-          ...route.file,
-          filePath: resolution.relativePath,
-        },
-      },
-      workspaceRoot: resolution.workspaceRoot,
-      originWorkspaceRoot: originRoot,
-      rawFilePath: route.file.filePath,
-    };
-  }, [
-    activeMountIdBySession,
+  // 结合当前文档 baseDir、虚拟项目挂载与工作区目录缓存归一化本地文件/文件夹链接
+  const resolvedFileContext = useResolvedWorkspaceLink({
+    route: initialRoute,
     baseDir,
-    currentSession,
-    projectsById,
-    propWorkspaceRoot,
-    route,
-    storeWorkspaceRoot,
-  ]);
+    workspaceRoot: propWorkspaceRoot,
+  });
 
   // 流式未闭合链接严格守卫：零 RPC 请求、零 PreviewCard 挂载
   if (resolvedFileContext.route.kind === 'incomplete') {
@@ -416,7 +368,7 @@ export function SmartThreadLink({
     <ResolvedSmartThreadLink
       href={resolvedFileContext.route.href}
       route={resolvedFileContext.route}
-      rawFilePath={resolvedFileContext.rawFilePath}
+      rawFilePath={resolvedFileContext.rawTargetPath}
       baseDir={baseDir}
       originWorkspaceRoot={resolvedFileContext.originWorkspaceRoot}
       hostId={activeNodeId}
