@@ -24,6 +24,7 @@ export {
 } from './ComposerBar';
 
 export {
+  applyDraftSkillSelection,
   isAuthRequiredError,
   useComposerSubmit,
   type UseComposerSubmitOptions,

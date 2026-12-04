@@ -33,6 +33,7 @@ import {
   ModelConfigPopover,
   PermissionModePopover,
   SessionContextStrip,
+  SlashCommandPopover,
   applyPartialConfigOptionChange,
   bindSessionModelToConfigOptions,
   buildBambooConfigOptionsFromSummary,
@@ -332,6 +333,23 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
       const skillEntry = merged.find((c) => c.name === 'ui-ux-pro-max');
       expect(skillEntry?.sourceGroup).toBe('skill');
       expect(skillEntry?.available).toBe(true);
+
+      const slashHtml = renderToStaticMarkup(
+        React.createElement(SlashCommandPopover, {
+          open: true,
+          query: '',
+          commands: [],
+          skills,
+          onSelect: vi.fn(),
+          onClose: vi.fn(),
+        }),
+      );
+      expect(slashHtml).toContain('data-slot="slash-command-popover"');
+      expect(slashHtml).toContain('快捷指令与技能');
+      expect(slashHtml).toContain('会话指令');
+      expect(slashHtml).toContain('技能快捷调用');
+      expect(slashHtml).toContain('/ui-ux-pro-max');
+      expect(slashHtml).toContain('/compact');
     });
   });
 

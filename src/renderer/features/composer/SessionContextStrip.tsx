@@ -7,7 +7,9 @@ import {
   Folder,
   FolderOpen,
   Laptop,
+  Loader2,
   Minimize2,
+  RefreshCw,
   Search,
   Sparkles,
   X,
@@ -25,6 +27,7 @@ import { useConnectionStore } from '@/stores/connection.store';
 import {
   resolveActiveMountForSession,
   resolveSessionMounts,
+  sanitizeWorkspaceRpcRoot,
   useProjectStore,
 } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
@@ -156,6 +159,8 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
   const setDraftRepoIds = useProjectStore((s) => s.setDraftRepoIds);
 
   const workspaceSkills = useWorkspaceStore((s) => s.skills);
+  const workspaceSkillsLoading = useWorkspaceStore((s) => s.skillsLoading);
+  const loadDraftSkills = useWorkspaceStore((s) => s.loadDraftSkills);
   const pushToast = useUiStore((s) => s.pushToast);
 
   const [hostOpen, setHostOpen] = React.useState(false);
@@ -175,6 +180,17 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
   const nodeKey = activeNodeId || connection.endpointAddress || 'default';
   const legacyDaemonMode = Boolean(unsupportedByNode[nodeKey]);
   const isSessionProjectMode = !isWelcome && Boolean(sessionSummary?.projectId);
+  const matchedSkillsSession =
+    sessionId && sessionSummary?.sessionId === sessionId ? sessionSummary : null;
+  const skillsProjectId = matchedSkillsSession?.projectId || undefined;
+  // 虚拟项目会话下不得把当前聚焦挂载仓路径（sessionFocusRoot）透传为 workspace_root，否则 Daemon 会因与会话投影根不一致拒绝 ListSkills。
+  const skillsWorkspacePath = matchedSkillsSession
+    ? matchedSkillsSession.projectId
+      ? undefined
+      : sanitizeWorkspaceRpcRoot(
+          matchedSkillsSession.workspaceRoot || matchedSkillsSession.effectiveCwd,
+        ) || undefined
+    : undefined;
 
   const anyLocalPopoverOpen = hostOpen || projectOpen || draftSkillOpen || ctxOpen;
   React.useEffect(() => {
@@ -208,6 +224,21 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
     () => registeredRepos.filter((r) => draftRepoIds.includes(r.repoId)),
     [draftRepoIds, registeredRepos],
   );
+  const draftSkillRoots = React.useMemo(() => {
+    const roots = draftSelectedRepos
+      .map((repo) => sanitizeWorkspaceRpcRoot(repo.originRootPath))
+      .filter(Boolean);
+    if (roots.length === 0 && legacyWorkspaceRoot) {
+      const cleanLegacy = sanitizeWorkspaceRpcRoot(legacyWorkspaceRoot);
+      if (cleanLegacy) roots.push(cleanLegacy);
+    }
+    return roots;
+  }, [draftSelectedRepos, legacyWorkspaceRoot]);
+
+  React.useEffect(() => {
+    if (!isWelcome || !draftSkillOpen || connection.status !== 'connected') return;
+    void loadDraftSkills(draftSkillRoots);
+  }, [connection.status, draftSkillOpen, draftSkillRoots, isWelcome, loadDraftSkills]);
 
   const activeHostLabel = React.useMemo(() => {
     const connectedNodeId = connection.handshake?.daemonId || activeNodeId;
@@ -662,8 +693,8 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
           >
             <SessionSkillsPopover
               sessionId={sessionId}
-              projectId={sessionSummary?.projectId}
-              workspacePath={workspaceRoot}
+              projectId={skillsProjectId}
+              workspacePath={skillsWorkspacePath}
               align="start"
             />
           </div>
@@ -712,9 +743,24 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
                         </span>
                       ) : null}
                     </div>
-                    <span className="rounded-full bg-muted/80 px-2 py-0.5 text-[10.5px] text-muted-foreground">
-                      发送后生效
-                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <span className="rounded-full bg-muted/80 px-2 py-0.5 text-[10.5px] text-muted-foreground">
+                        发送后生效
+                      </span>
+                      <button
+                        type="button"
+                        disabled={workspaceSkillsLoading || connection.status !== 'connected'}
+                        onClick={() => void loadDraftSkills(draftSkillRoots)}
+                        aria-label="刷新对话技能"
+                        title="刷新可用技能"
+                        className="flex size-6 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-45"
+                      >
+                        <RefreshCw
+                          className={cn('size-3.5', workspaceSkillsLoading && 'spin-slow')}
+                          strokeWidth={1.75}
+                        />
+                      </button>
+                    </div>
                   </div>
 
                   {/* 多技能时自动浮现轻量筛选栏 */}
@@ -751,13 +797,18 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
 
                   {/* 主体列表或柔和空态 */}
                   <div className="max-h-60 overflow-y-auto px-2 py-2.5">
-                    {workspaceSkills.length === 0 ? (
+                    {workspaceSkillsLoading && workspaceSkills.length === 0 ? (
+                      <div className="flex items-center justify-center gap-2 py-6 text-[12px] text-muted-foreground">
+                        <Loader2 className="size-3.5 spin-slow text-primary" strokeWidth={1.75} />
+                        <span>正在加载可用技能…</span>
+                      </div>
+                    ) : workspaceSkills.length === 0 ? (
                       <div className="rounded-xl border border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] px-3.5 py-4 text-center">
                         <div className="text-[12.5px] font-medium text-foreground">
-                          开启对话后自动发现技能
+                          暂未发现可用技能
                         </div>
                         <p className="mt-1 text-[11.5px] leading-relaxed text-muted-foreground">
-                          将自动加载当前项目与全局可用技能，对话中途也可随时开关切换。
+                          可在所选项目 <span className="font-mono">.agents/skills</span>、全局目录 <span className="font-mono">~/.verdor/daemon/skills</span> 或「设置 → 插件、MCP 与指令」导入启用技能。
                         </p>
                       </div>
                     ) : filteredDraftSkills.length === 0 ? (

@@ -7,18 +7,20 @@
  */
 
 import { create } from 'zustand';
-import type {
-  CommitWorkspaceChangesResponse__Output,
-  CreateWorktreeInput,
-  DirectoryEntry__Output,
-  DiscardWorkspaceFilesResponse__Output,
-  RemoveWorktreeInput,
-  StageWorkspaceFilesResponse__Output,
-  GetGitStatusResponse__Output,
-  MentionCandidate__Output,
-  SkillInfo__Output,
-  SlashCommandInfo__Output,
-  WorktreeInfo__Output,
+import {
+  normalizeSkillList,
+  type CommitWorkspaceChangesResponse__Output,
+  type CreateWorktreeInput,
+  type DirectoryEntry__Output,
+  type DiscardWorkspaceFilesResponse__Output,
+  type ListSkillsInput,
+  type RemoveWorktreeInput,
+  type StageWorkspaceFilesResponse__Output,
+  type GetGitStatusResponse__Output,
+  type MentionCandidate__Output,
+  type SkillInfo__Output,
+  type SlashCommandInfo__Output,
+  type WorktreeInfo__Output,
 } from '@shared/types/index';
 import { getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from './connection.store';
@@ -174,6 +176,8 @@ export interface WorkspaceStoreState {
   mentionsCache: Record<string, MentionCandidate__Output[]>;
   /** 当前工作区发现的可用技能（Skills）列表。 */
   skills: SkillInfo__Output[];
+  /** 是否正在拉取当前工作区或草稿态可用技能列表。 */
+  skillsLoading: boolean;
   /** 当前活跃会话支持的 Slash 指令列表。 */
   slashCommands: SlashCommandInfo__Output[];
   /** 工作区检查器当前激活的子页签。 */
@@ -232,8 +236,12 @@ export interface WorkspaceStoreState {
     query: string,
     limit?: number,
   ) => Promise<MentionCandidate__Output[]>;
-  /** 加载指定（或当前）工作区可用的 Skills 列表；失败时保留已有缓存列表。 */
+  /** 加载指定（或当前）工作区可用的 Skills 列表；未挂载仓库时仍发现全局与已启用插件技能。 */
   loadSkills: (workspaceRoot?: string) => Promise<SkillInfo__Output[]>;
+  /** 加载指定会话上下文可见的 Skills 列表，供 `/` 指令浮层等复用。 */
+  loadSessionSkills: (input: ListSkillsInput) => Promise<SkillInfo__Output[]>;
+  /** 欢迎态按预选仓库集合汇聚去重可用 Skills（0 仓库时发现全局与插件技能）。 */
+  loadDraftSkills: (workspaceRoots?: readonly string[]) => Promise<SkillInfo__Output[]>;
   /** 加载指定会话关联的 Slash 指令列表；`sessionId` 为空时清空列表。 */
   loadSlashCommands: (sessionId: string) => Promise<SlashCommandInfo__Output[]>;
   /** 切换工作区检查器激活的子页签。 */
@@ -336,6 +344,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
   const filteredDirectories = new Set<string>();
   const directoryLoads = new Map<string, Promise<DirectoryEntry__Output[]>>();
   const diffRequests = new Map<string, Promise<FileDiffData>>();
+  let skillsRequestSeq = 0;
   let revealNonce = 0;
 
   const isLexicalDirTarget = (rawPath: string): boolean => {
@@ -518,6 +527,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
     gitStatusByRoot: {},
     mentionsCache: {},
     skills: [],
+    skillsLoading: false,
     slashCommands: [],
     inspectorTab: 'diff',
     selectedFilePath: null,
@@ -626,16 +636,96 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
 
     loadSkills: async (workspaceRoot) => {
       const targetRoot = sanitizeWorkspaceRpcRoot(workspaceRoot ?? get().workspaceRoot);
-      if (!targetRoot) {
-        set({ skills: [] });
-        return [];
-      }
+      const epoch = generation;
+      const reqSeq = ++skillsRequestSeq;
+      set({ skillsLoading: true });
       try {
-        const skills = await getVerdorClient().listSkills(targetRoot);
-        set({ skills });
+        const skills = normalizeSkillList(await getVerdorClient().listSkills(targetRoot));
+        if (generation === epoch && skillsRequestSeq === reqSeq) {
+          set({ skills });
+        }
         return skills;
       } catch {
         return get().skills;
+      } finally {
+        if (generation === epoch && skillsRequestSeq === reqSeq) {
+          set({ skillsLoading: false });
+        }
+      }
+    },
+
+    loadSessionSkills: async (input) => {
+      const sessionId = (input.sessionId ?? '').trim();
+      if (!sessionId) {
+        return get().loadDraftSkills(input.workspacePath ? [input.workspacePath] : []);
+      }
+      const epoch = generation;
+      const reqSeq = ++skillsRequestSeq;
+      set({ skillsLoading: true });
+      try {
+        const skills = normalizeSkillList(
+          await getVerdorClient().listSkills({
+            sessionId,
+            projectId: input.projectId || undefined,
+            workspacePath: sanitizeWorkspaceRpcRoot(input.workspacePath) || undefined,
+          }),
+        );
+        if (generation === epoch && skillsRequestSeq === reqSeq) {
+          set({ skills });
+        }
+        return skills;
+      } catch {
+        return get().skills;
+      } finally {
+        if (generation === epoch && skillsRequestSeq === reqSeq) {
+          set({ skillsLoading: false });
+        }
+      }
+    },
+
+    loadDraftSkills: async (workspaceRoots = []) => {
+      const uniqueRoots = Array.from(
+        new Set(workspaceRoots.map((r) => sanitizeWorkspaceRpcRoot(r)).filter(Boolean)),
+      );
+      const epoch = generation;
+      const reqSeq = ++skillsRequestSeq;
+      set({ skillsLoading: true });
+      try {
+        const client = getVerdorClient();
+        let merged: SkillInfo__Output[] = [];
+        if (uniqueRoots.length === 0) {
+          merged = normalizeSkillList(await client.listSkills(''));
+        } else {
+          const settled = await Promise.allSettled(
+            uniqueRoots.map((root) => client.listSkills(root)),
+          );
+          const byName = new Map<string, SkillInfo__Output>();
+          let anyFulfilled = false;
+          for (const res of settled) {
+            if (res.status !== 'fulfilled') continue;
+            anyFulfilled = true;
+            for (const skill of normalizeSkillList(res.value)) {
+              if (skill.name && !byName.has(skill.name)) {
+                byName.set(skill.name, skill);
+              }
+            }
+          }
+          if (!anyFulfilled) {
+            merged = normalizeSkillList(await client.listSkills(''));
+          } else {
+            merged = Array.from(byName.values()).sort((a, b) => a.name.localeCompare(b.name));
+          }
+        }
+        if (generation === epoch && skillsRequestSeq === reqSeq) {
+          set({ skills: merged });
+        }
+        return merged;
+      } catch {
+        return get().skills;
+      } finally {
+        if (generation === epoch && skillsRequestSeq === reqSeq) {
+          set({ skillsLoading: false });
+        }
       }
     },
 
@@ -1146,6 +1236,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       gitReads.clear();
       readVersions.clear();
       diffRequests.clear();
+      skillsRequestSeq += 1;
       for (const timer of watches.values()) clearTimeout(timer);
       watches.clear();
       activeWatchedRoots.clear();
@@ -1164,6 +1255,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         gitStatusByRoot: {},
         mentionsCache: {},
         skills: [],
+        skillsLoading: false,
         slashCommands: [],
         inspectorTab: 'diff',
         selectedFilePath: null,

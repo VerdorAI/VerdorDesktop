@@ -15,6 +15,7 @@ import { AuthGuideCard, PendingFirstTurnDock } from '@/features/approval';
 import { BootstrapTimeline, sanitizeBootstrapCopyText } from '@/features/chat-timeline';
 import {
   ComposerBar,
+  applyDraftSkillSelection,
   isAuthRequiredError,
   type ComposerSubmitOutcome,
 } from '@/features/composer/index';
@@ -64,6 +65,8 @@ interface WelcomeDraftSubmitPayload {
   readonly modelProvider?: string;
   readonly modelId?: string;
   readonly harnessOptions?: Record<string, string>;
+  readonly selectedSkillNames?: readonly string[];
+  readonly availableSkillNames?: readonly string[];
 }
 
 interface FrozenPendingTurn {
@@ -583,6 +586,13 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
             void (async () => {
               try {
                 await finalizeCreatedSession(created, frozen.workspaceRoot);
+                if (activeTokenRef.current !== token) return;
+
+                await applyDraftSkillSelection(
+                  created.sessionId,
+                  frozen.payload.selectedSkillNames,
+                  frozen.payload.availableSkillNames,
+                );
                 if (activeTokenRef.current !== token) return;
 
                 // 严格门控：仅在收到 BootstrapReadyEvent 并完成会话水合后才正式提交首条消息。

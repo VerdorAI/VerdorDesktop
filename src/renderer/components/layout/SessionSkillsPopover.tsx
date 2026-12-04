@@ -197,14 +197,18 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
       ? propSessionId
       : storeSession?.sessionId || storeActiveSessionId
   )?.trim() || '';
+  const matchedStoreSession =
+    storeSession && storeSession.sessionId === effectiveSessionId ? storeSession : null;
   const effectiveProjectId =
-    propProjectId !== undefined ? propProjectId : (storeSession?.projectId ?? '');
+    propProjectId !== undefined ? propProjectId : (matchedStoreSession?.projectId ?? '');
   const effectiveWorkspacePath =
     propWorkspacePath !== undefined
       ? sanitizeWorkspaceRpcRoot(propWorkspacePath)
       : effectiveSessionId && effectiveProjectId
         ? ''
-        : sanitizeWorkspaceRpcRoot(storeSession?.workspaceRoot || storeSession?.effectiveCwd);
+        : sanitizeWorkspaceRpcRoot(
+            matchedStoreSession?.workspaceRoot || matchedStoreSession?.effectiveCwd,
+          );
 
   const [open, setOpen] = React.useState(defaultOpen);
   const [skills, setSkills] = React.useState<SkillInfo__Output[]>(() =>
@@ -590,7 +594,7 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
               >
                 <div className="text-[12.5px] font-medium text-foreground">暂未发现可用技能</div>
                 <p className="mt-1 text-[11.5px] leading-relaxed text-muted-foreground">
-                  当前项目与全局目录下暂无已安装技能。
+                  可在当前项目 <span className="font-mono">.agents/skills</span>、全局目录 <span className="font-mono">~/.verdor/daemon/skills</span> 或「设置 → 插件、MCP 与指令」导入启用技能。
                 </p>
               </div>
             ) : filteredSkills.length === 0 ? (

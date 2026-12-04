@@ -74,9 +74,15 @@ import {
   resolveSkillScopeMeta,
   type SessionSkillsPopoverProps,
 } from '@/components/layout/SessionSkillsPopover';
+import {
+  SessionContextStrip,
+  type SessionContextStripProps,
+} from '@/features/composer/SessionContextStrip';
+import { applyDraftSkillSelection } from '@/features/composer/useComposerSubmit';
 import { setVerdorClientForTests } from '@/platform/runtime';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
+import { useWorkspaceStore } from '@/stores/workspace.store';
 
 // ==============================
 // 轻量严格 Hook 顺序验证器（捕获 React error #300 回归）
@@ -302,6 +308,7 @@ afterEach(() => {
   setVerdorClientForTests(null);
   useSessionStore.getState().reset();
   useUiStore.getState().reset();
+  useWorkspaceStore.getState().reset();
 });
 
 describe('SessionSkillsPopover (Wave 2A)', () => {
@@ -817,5 +824,227 @@ describe('SessionSkillsPopover (Wave 2A)', () => {
     ).toHaveLength(3);
 
     harness.unmount();
+  });
+
+  it('SessionContextStrip 对话态在虚拟项目与旧版 worktree 会话下不向 SessionSkillsPopover 透传冲突挂载路径', () => {
+    const baseSession = {
+      sessionId: 'sess-proj-1',
+      title: '虚拟项目会话',
+      workspaceRoot: '',
+      effectiveCwd: '/Users/demo/.verdor/daemon/p/hash-1',
+      worktreePath: '',
+      worktreeBranch: '',
+      harnessKind: 'HARNESS_KIND_BAMBOO' as const,
+      harnessCapabilities: null,
+      externalSessionId: '',
+      instructionMeta: null,
+      latestSeq: '1',
+      activeTurnId: '',
+      turnStatus: 'TURN_STATUS_COMPLETED' as const,
+      createdUnixMs: '0',
+      updatedUnixMs: '0',
+      modelProvider: '',
+      modelId: '',
+      undoCount: 0,
+      projectId: 'proj-virtual-1',
+      projectHash: 'hash-1',
+      mountedRepos: [],
+      parentSessionId: '',
+      subsessionDepth: 0,
+      subsessionState: '',
+      spawnPurpose: '',
+      configOptions: [],
+      tags: [],
+      lastReadSeq: '0',
+      pendingContextDeltaCount: 0,
+      pinned: false,
+    };
+
+    // 1. 虚拟项目会话：即便 ComposerBar 传入了当前聚焦挂载仓路径，也不得作为 workspacePath 传给 SessionSkillsPopover
+    useSessionStore.setState({
+      activeSessionId: 'sess-proj-1',
+      view: {
+        ...useSessionStore.getState().view,
+        session: baseSession,
+      },
+    });
+    const stripHarness = mountStrictHookHarness<SessionContextStripProps>(SessionContextStrip, {
+      mode: 'chat',
+      sessionId: 'sess-proj-1',
+      workspaceRoot: '/Users/demo/repos/VerdorDesktop',
+    });
+    const projectPopover = findElement(
+      stripHarness.getTree(),
+      (el) => el.type === SessionSkillsPopover,
+    );
+    expect(projectPopover).not.toBeNull();
+    expect(projectPopover!.props.sessionId).toBe('sess-proj-1');
+    expect(projectPopover!.props.projectId).toBe('proj-virtual-1');
+    expect(projectPopover!.props.workspacePath).toBeUndefined();
+
+    // 2. 旧版非虚拟项目会话（含 worktree）：必须回传 session.workspaceRoot，而非 worktree effectiveCwd
+    useSessionStore.setState({
+      activeSessionId: 'sess-legacy-wt',
+      view: {
+        ...useSessionStore.getState().view,
+        session: {
+          ...baseSession,
+          sessionId: 'sess-legacy-wt',
+          projectId: '',
+          projectHash: '',
+          workspaceRoot: '/Users/demo/repos/legacy-main',
+          effectiveCwd: '/Users/demo/repos/legacy-main/.verdor/worktrees/feat-x',
+          worktreePath: '/Users/demo/repos/legacy-main/.verdor/worktrees/feat-x',
+          worktreeBranch: 'feat-x',
+        },
+      },
+    });
+    stripHarness.rerender({
+      mode: 'chat',
+      sessionId: 'sess-legacy-wt',
+      workspaceRoot: '/Users/demo/repos/legacy-main/.verdor/worktrees/feat-x',
+    });
+    const legacyPopover = findElement(
+      stripHarness.getTree(),
+      (el) => el.type === SessionSkillsPopover,
+    );
+    expect(legacyPopover).not.toBeNull();
+    expect(legacyPopover!.props.sessionId).toBe('sess-legacy-wt');
+    expect(legacyPopover!.props.projectId).toBeUndefined();
+    expect(legacyPopover!.props.workspacePath).toBe('/Users/demo/repos/legacy-main');
+
+    // 3. storeSession 尚未同步切换到新 sessionId 时，绝不泄露旧会话的 projectId 或 workspacePath
+    stripHarness.rerender({
+      mode: 'chat',
+      sessionId: 'sess-other',
+      workspaceRoot: '/Users/demo/repos/stale-focus',
+    });
+    const mismatchPopover = findElement(
+      stripHarness.getTree(),
+      (el) => el.type === SessionSkillsPopover,
+    );
+    expect(mismatchPopover).not.toBeNull();
+    expect(mismatchPopover!.props.sessionId).toBe('sess-other');
+    expect(mismatchPopover!.props.projectId).toBeUndefined();
+    expect(mismatchPopover!.props.workspacePath).toBeUndefined();
+
+    stripHarness.unmount();
+  });
+
+  it('SessionSkillsPopover 在 propSessionId 与 storeSession.sessionId 不一致时不读取旧会话元数据', async () => {
+    const listSkills = vi.fn(async () => SAMPLE_SKILLS);
+    mockClient({
+      listSkills,
+      updateSessionSkills: vi.fn(async () => ({ activeSkills: [] })),
+    });
+
+    useSessionStore.setState({
+      activeSessionId: 'sess-old',
+      view: {
+        ...useSessionStore.getState().view,
+        session: {
+          sessionId: 'sess-old',
+          title: '旧会话',
+          workspaceRoot: '/stale/workspace',
+          effectiveCwd: '/stale/workspace',
+          worktreePath: '',
+          worktreeBranch: '',
+          harnessKind: 'HARNESS_KIND_BAMBOO',
+          harnessCapabilities: null,
+          externalSessionId: '',
+          instructionMeta: null,
+          latestSeq: '1',
+          activeTurnId: '',
+          turnStatus: 'TURN_STATUS_COMPLETED',
+          createdUnixMs: '0',
+          updatedUnixMs: '0',
+          modelProvider: '',
+          modelId: '',
+          undoCount: 0,
+          projectId: 'proj-old',
+          projectHash: '',
+          mountedRepos: [],
+          parentSessionId: '',
+          subsessionDepth: 0,
+          subsessionState: '',
+          spawnPurpose: '',
+          configOptions: [],
+          tags: [],
+          lastReadSeq: '0',
+          pendingContextDeltaCount: 0,
+          pinned: false,
+        },
+      },
+    });
+
+    const harness = mountStrictHookHarness<SessionSkillsPopoverProps>(SessionSkillsPopover, {
+      sessionId: 'sess-new',
+      defaultOpen: true,
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(listSkills).toHaveBeenCalledWith({
+      sessionId: 'sess-new',
+      projectId: undefined,
+      workspacePath: undefined,
+    });
+
+    harness.unmount();
+  });
+
+  it('useWorkspaceStore 支持 0 仓库欢迎态与多仓预选汇聚加载可用技能，并支持建会后应用预选技能', async () => {
+    const listSkills = vi.fn(async (input: string | { sessionId?: string }) => {
+      if (input === '') {
+        return [SAMPLE_SKILLS[1], SAMPLE_SKILLS[2]];
+      }
+      if (input === '/repo-a') {
+        return [SAMPLE_SKILLS[0], SAMPLE_SKILLS[1]];
+      }
+      if (input === '/repo-b') {
+        return [
+          {
+            name: 'rust-doc',
+            description: 'Rust 文档规范',
+            scope: 'project',
+            path: '/repo-b/.agents/skills/rust-doc/SKILL.md',
+            enabled: true,
+            hasReferences: false,
+          },
+          SAMPLE_SKILLS[0],
+        ];
+      }
+      return SAMPLE_SKILLS;
+    });
+    const updateSessionSkills = vi.fn(async () => ({ activeSkills: [SAMPLE_SKILLS[0]] }));
+    mockClient({ listSkills, updateSessionSkills });
+
+    // 1. 0 挂载欢迎态：空工作区依然拉取全局与插件技能
+    const globalList = await useWorkspaceStore.getState().loadSkills('');
+    expect(listSkills).toHaveBeenCalledWith('');
+    expect(globalList.map((s) => s.name)).toEqual(['ui-ux-pro-max', 'apifox-cli']);
+    expect(useWorkspaceStore.getState().skills.map((s) => s.name)).toEqual([
+      'ui-ux-pro-max',
+      'apifox-cli',
+    ]);
+
+    // 2. 多仓预选欢迎态：跨仓库汇聚去重并按名称排序
+    const draftMerged = await useWorkspaceStore
+      .getState()
+      .loadDraftSkills(['/repo-a', '/repo-b', '/repo-a']);
+    expect(draftMerged.map((s) => s.name)).toEqual(['go-doc', 'rust-doc', 'ui-ux-pro-max']);
+    expect(useWorkspaceStore.getState().skillsLoading).toBe(false);
+
+    // 3. 建会后应用欢迎态预选技能：仅启用选中项并禁用其余已知技能
+    await applyDraftSkillSelection(
+      'sess-created',
+      ['go-doc'],
+      ['go-doc', 'rust-doc', 'ui-ux-pro-max'],
+    );
+    expect(updateSessionSkills).toHaveBeenCalledWith({
+      sessionId: 'sess-created',
+      enabledSkillNames: ['go-doc'],
+      disabledSkillNames: ['rust-doc', 'ui-ux-pro-max'],
+    });
   });
 });

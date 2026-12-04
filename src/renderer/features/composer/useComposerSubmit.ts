@@ -1,6 +1,7 @@
 import * as React from 'react';
 import type { HarnessKind } from '@shared/types/index';
 import type { HarnessCapabilitySummary } from '@/entities/harness/capabilities';
+import { getVerdorClient } from '@/platform/runtime';
 import { useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
@@ -62,6 +63,10 @@ export interface UseComposerSubmitOptions {
   includeModelOverrideInTurn?: boolean;
   /** 创建会话时附带的 Harness 扩展配置（如 `effort` / `mode` 等）。 */
   selectedHarnessOptions?: Record<string, string>;
+  /** 欢迎态预选启用的技能名称列表（为空时沿用默认全量启用）。 */
+  selectedSkillNames?: readonly string[];
+  /** 当前已发现的可用技能名称全集（用于同步禁用未预选技能）。 */
+  availableSkillNames?: readonly string[];
   /** 当前对话轮次是否正在执行中，决定进入运行态 `Steer`/`FollowUp` 或本机排队分支。 */
   isTurnRunning: boolean;
   /** 当前活跃 Harness 的能力评估汇总。 */
@@ -86,6 +91,10 @@ export interface UseComposerSubmitOptions {
     modelId?: string;
     /** 创建会话时附带的 Harness 扩展配置（可选）。 */
     harnessOptions?: Record<string, string>;
+    /** 欢迎态预选启用的技能名称列表（可选）。 */
+    selectedSkillNames?: readonly string[];
+    /** 当前已发现的可用技能名称全集（可选）。 */
+    availableSkillNames?: readonly string[];
   }) => Promise<ComposerSubmitOutcome | void> | ComposerSubmitOutcome | void;
   /**
    * 当无服务端队列的 ACP Provider 在运行中提交时触发本机排队回调（供 Wave 2 `LocalQueueBar` 接入）。
@@ -135,6 +144,30 @@ export function isAuthRequiredError(err: unknown): boolean {
 }
 
 /**
+ * 若用户在欢迎态显式预选了技能子集，则在创建会话后、发送首条消息前应用技能启停名单。
+ */
+export async function applyDraftSkillSelection(
+  sessionId: string,
+  selectedSkillNames?: readonly string[],
+  availableSkillNames?: readonly string[],
+): Promise<void> {
+  if (!sessionId || !selectedSkillNames || selectedSkillNames.length === 0) {
+    return;
+  }
+  const selectedSet = new Set(selectedSkillNames);
+  const disabledSkillNames = (availableSkillNames ?? []).filter((name) => !selectedSet.has(name));
+  try {
+    await getVerdorClient().updateSessionSkills({
+      sessionId,
+      enabledSkillNames: [...selectedSet],
+      disabledSkillNames,
+    });
+  } catch {
+    // 旧版守护进程或非关键技能配置失败时静默降级，不阻断首条消息发送。
+  }
+}
+
+/**
  * `[Renderer]` 管理输入栏提交路由、运行态 `Steer`/`FollowUp`/`本机排队` 适配、
  * `AUTH_REQUIRED` 保稿保护、切会话回滚守卫（H06）与并发防重入锁（H08）的自定义 Hook。
  */
@@ -148,6 +181,8 @@ export function useComposerSubmit({
   selectedModelId,
   includeModelOverrideInTurn = false,
   selectedHarnessOptions,
+  selectedSkillNames,
+  availableSkillNames,
   isTurnRunning,
   capabilitySummary,
   closePopovers,
@@ -282,6 +317,12 @@ export function useComposerSubmit({
               modelProvider: selectedModelProvider,
               modelId: selectedModelId,
               ...(hasHarnessOptions ? { harnessOptions: selectedHarnessOptions } : {}),
+              ...(selectedSkillNames && selectedSkillNames.length > 0
+                ? {
+                    selectedSkillNames: [...selectedSkillNames],
+                    availableSkillNames: [...(availableSkillNames ?? [])],
+                  }
+                : {}),
             });
             // H08：并发命中提交锁返回 'skipped' 或 'failed' 时严禁清空草稿！
             if (outcome === 'skipped' || outcome === 'failed') {
@@ -317,6 +358,11 @@ export function useComposerSubmit({
             ...(hasHarnessOptions ? { harnessOptions: selectedHarnessOptions } : {}),
             title: plainText.slice(0, 48),
           });
+          await applyDraftSkillSelection(
+            created.sessionId,
+            selectedSkillNames,
+            availableSkillNames,
+          );
           await sendCommand({
             sessionId: created.sessionId,
             submitTurn: {
@@ -491,6 +537,8 @@ export function useComposerSubmit({
     selectedModelId,
     includeModelOverrideInTurn,
     selectedHarnessOptions,
+    selectedSkillNames,
+    availableSkillNames,
     effectiveWorkspaceRoot,
     createSession,
     sendCommand,

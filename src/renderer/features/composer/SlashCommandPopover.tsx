@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { AlertTriangle, Slash, Sparkles } from 'lucide-react';
+import { AlertTriangle, Slash, Sparkles, Terminal } from 'lucide-react';
 import type {
   HarnessCapabilities__Output,
   HarnessInfo__Output,
@@ -108,7 +108,7 @@ export function buildMergedSlashCommands(
       available,
       unavailableReason,
       sourceGroup: 'builtin',
-      sourceLabel: builtin.localOnly ? '内建' : '内建 / 会话',
+      sourceLabel: builtin.localOnly ? '内建' : '会话',
     });
   }
 
@@ -124,32 +124,32 @@ export function buildMergedSlashCommands(
       available = false;
       unavailableReason = unavailableReason || checkpointEval.reason;
     } else if (!available && !unavailableReason) {
-      unavailableReason = slashEval.reason || '当前 Harness 不支持该命令';
+      unavailableReason = slashEval.reason || '当前智能体不支持该指令';
     }
 
     map.set(cleanName, {
       name: cleanName,
-      description: remote.description || map.get(cleanName)?.description || '会话斜杠命令',
+      description: remote.description || map.get(cleanName)?.description || '会话快捷指令',
       usage: remote.usage || `/${cleanName}`,
       available,
       unavailableReason,
       sourceGroup: 'remote',
-      sourceLabel: '动态指令',
+      sourceLabel: '引擎',
     });
   }
 
-  // 合入动态 Skill 兼容指令（如 `/ui-ux-pro-max`），同名系统命令优先不被覆盖。
+  // 合入动态 Skill 快捷调用（如 `/ui-ux-pro-max`），同名系统指令优先不被覆盖。
   for (const skill of skills ?? []) {
     const cleanName = normalizeCommandName(skill.name);
     if (!cleanName || map.has(cleanName)) continue;
     map.set(cleanName, {
       name: cleanName,
-      description: skill.description || `调用动态 Skill：${cleanName}`,
+      description: skill.description || `调用技能：${cleanName}`,
       usage: `/${cleanName}`,
       available: true,
       unavailableReason: null,
       sourceGroup: 'skill',
-      sourceLabel: 'Skill 兼容',
+      sourceLabel: '技能',
     });
   }
 
@@ -157,7 +157,201 @@ export function buildMergedSlashCommands(
 }
 
 /**
- * `[Renderer]` 键盘驱动的 `/`（内部指令 & Skill 兼容层）补全浮层。
+ * 按「会话指令 / 技能快捷调用」分组并保持键盘上下导航与视觉顺序一致。
+ */
+export function groupSlashCommands(commands: readonly SlashCommandEntry[]): {
+  readonly sections: ReadonlyArray<{
+    readonly key: 'commands' | 'skills';
+    readonly title: string;
+    readonly items: readonly SlashCommandEntry[];
+  }>;
+  readonly ordered: readonly SlashCommandEntry[];
+} {
+  const commandItems = commands.filter((cmd) => cmd.sourceGroup !== 'skill');
+  const skillItems = commands.filter((cmd) => cmd.sourceGroup === 'skill');
+  const sections: Array<{
+    readonly key: 'commands' | 'skills';
+    readonly title: string;
+    readonly items: readonly SlashCommandEntry[];
+  }> = [];
+  if (commandItems.length > 0) {
+    sections.push({ key: 'commands', title: '会话指令', items: commandItems });
+  }
+  if (skillItems.length > 0) {
+    sections.push({ key: 'skills', title: '技能快捷调用', items: skillItems });
+  }
+  return {
+    sections,
+    ordered: [...commandItems, ...skillItems],
+  };
+}
+
+/**
+ * 共享指令/技能列表渲染内容：供 `/` 实时浮层与 `+` 聚合子页统一复用。
+ */
+export const SlashCommandListContent: React.FC<{
+  commands: readonly SlashCommandEntry[];
+  activeIndex?: number;
+  emptyTitle: string;
+  emptyDescription?: string;
+  onHoverIndex?: (index: number) => void;
+  onSelect: (command: SlashCommandEntry) => void;
+  useMouseDownSelect?: boolean;
+}> = ({
+  commands,
+  activeIndex = -1,
+  emptyTitle,
+  emptyDescription,
+  onHoverIndex,
+  onSelect,
+  useMouseDownSelect = false,
+}) => {
+  const { sections } = React.useMemo(() => groupSlashCommands(commands), [commands]);
+
+  if (commands.length === 0) {
+    return (
+      <div className="rounded-xl border border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] px-3.5 py-4 text-center">
+        <div className="text-[12.5px] font-medium text-foreground">{emptyTitle}</div>
+        {emptyDescription ? (
+          <p className="mt-1 text-[11.5px] leading-relaxed text-muted-foreground">
+            {emptyDescription}
+          </p>
+        ) : null}
+      </div>
+    );
+  }
+
+  let runningIndex = 0;
+  return (
+    <div className="space-y-2.5">
+      {sections.map((section) => (
+        <div key={section.key} className="space-y-0.5">
+          <div className="flex items-center justify-between px-2 pb-0.5 text-[10.5px] font-medium text-muted-foreground/85">
+            <span>{section.title}</span>
+            <span className="font-mono tabular opacity-80">{section.items.length}</span>
+          </div>
+          {section.items.map((cmd) => {
+            const idx = runningIndex++;
+            const isActive = idx === activeIndex;
+            const isSkill = cmd.sourceGroup === 'skill';
+            const argHint = extractCommandArgHint(cmd.name, cmd.usage);
+            return (
+              <button
+                key={cmd.name}
+                type="button"
+                role="option"
+                aria-selected={isActive}
+                aria-disabled={!cmd.available}
+                data-slash-index={idx}
+                onMouseEnter={() => onHoverIndex?.(idx)}
+                onMouseDown={
+                  useMouseDownSelect
+                    ? (e) => {
+                        e.preventDefault();
+                        if (cmd.available) {
+                          onSelect(cmd);
+                        }
+                      }
+                    : undefined
+                }
+                onClick={
+                  useMouseDownSelect
+                    ? undefined
+                    : () => {
+                        if (cmd.available) {
+                          onSelect(cmd);
+                        }
+                      }
+                }
+                title={cmd.unavailableReason ?? cmd.usage}
+                className={cn(
+                  'group flex w-full items-start gap-2.5 rounded-[10px] px-2.5 py-2 text-left tx-fast',
+                  cmd.available
+                    ? cn(
+                        'cursor-pointer',
+                        isActive
+                          ? 'bg-primary/10 text-foreground ring-1 ring-primary/25'
+                          : 'text-foreground hover:bg-accent/65',
+                      )
+                    : cn(
+                        'cursor-not-allowed opacity-55',
+                        isActive && 'bg-muted/60',
+                      ),
+                )}
+              >
+                <span
+                  className={cn(
+                    'mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg border',
+                    !cmd.available
+                      ? 'border-border/70 bg-muted/60 text-muted-foreground'
+                      : isSkill
+                        ? 'border-primary/25 bg-primary/10 text-primary'
+                        : 'border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] text-foreground/80',
+                  )}
+                >
+                  {isSkill ? (
+                    <Sparkles className="size-3.5" strokeWidth={1.8} />
+                  ) : (
+                    <Terminal className="size-3.5" strokeWidth={1.8} />
+                  )}
+                </span>
+
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center justify-between gap-2">
+                    <span className="flex min-w-0 items-baseline gap-1.5">
+                      <span className="truncate font-mono text-[12px] font-semibold text-foreground">
+                        /{cmd.name}
+                      </span>
+                      {argHint ? (
+                        <span className="truncate font-mono text-[11px] text-muted-foreground/75">
+                          {argHint}
+                        </span>
+                      ) : null}
+                    </span>
+
+                    <span className="flex shrink-0 items-center gap-1">
+                      <span
+                        className={cn(
+                          'rounded border px-1.5 py-0.2 text-[10px] font-medium leading-tight',
+                          !cmd.available
+                            ? 'border-border bg-muted text-muted-foreground'
+                            : isSkill
+                              ? 'border-primary/25 bg-primary/10 text-primary'
+                              : 'border-border/80 bg-muted/70 text-muted-foreground',
+                        )}
+                      >
+                        {cmd.available ? cmd.sourceLabel || '指令' : '不可用'}
+                      </span>
+                      {isActive && cmd.available ? (
+                        <span className="rounded border border-primary/25 bg-primary/10 px-1 py-0.2 font-mono text-[10px] text-primary">
+                          ↵
+                        </span>
+                      ) : null}
+                    </span>
+                  </span>
+
+                  <span className="mt-0.5 line-clamp-2 text-[11.5px] leading-snug text-muted-foreground">
+                    {cmd.description}
+                  </span>
+
+                  {!cmd.available && cmd.unavailableReason ? (
+                    <span className="mt-1 flex items-center gap-1 text-[11px] text-amber">
+                      <AlertTriangle className="size-3 shrink-0" strokeWidth={1.75} />
+                      <span className="truncate">{cmd.unavailableReason}</span>
+                    </span>
+                  ) : null}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      ))}
+    </div>
+  );
+};
+
+/**
+ * `[Renderer]` 键盘驱动的 `/`（快捷指令与技能）ProKit 三段式补全浮层。
  */
 export const SlashCommandPopover = React.forwardRef<
   SlashCommandPopoverHandle,
@@ -176,14 +370,21 @@ export const SlashCommandPopover = React.forwardRef<
 
   const filtered = React.useMemo(() => {
     const q = normalizeCommandName(query).toLowerCase();
-    if (!q) return merged;
-    return merged.filter(
-      (item) =>
-        item.name.toLowerCase().includes(q) ||
-        item.description.toLowerCase().includes(q) ||
-        (item.sourceLabel ?? '').toLowerCase().includes(q),
-    );
+    const matched = !q
+      ? merged
+      : merged.filter(
+          (item) =>
+            item.name.toLowerCase().includes(q) ||
+            item.description.toLowerCase().includes(q) ||
+            (item.sourceLabel ?? '').toLowerCase().includes(q),
+        );
+    return groupSlashCommands(matched).ordered;
   }, [merged, query]);
+
+  const availableCount = React.useMemo(
+    () => filtered.reduce((count, cmd) => count + (cmd.available ? 1 : 0), 0),
+    [filtered],
+  );
 
   React.useEffect(() => {
     setActiveIndex(0);
@@ -236,104 +437,69 @@ export const SlashCommandPopover = React.forwardRef<
 
   if (!open) return null;
 
+  const cleanQuery = normalizeCommandName(query);
+
   return (
     <div
       role="listbox"
-      aria-label="内部指令与 Skill 兼容层 (/)"
+      aria-label="快捷指令与技能 (/)"
       data-slot="slash-command-popover"
       className={cn(
-        'popover-glass absolute bottom-[calc(100%+8px)] left-0 z-[var(--z-popover)] w-[min(392px,calc(100vw-24px))] overflow-hidden rounded-xl border border-border p-1.5 text-popover-foreground',
+        'popover-glass absolute bottom-[calc(100%+8px)] left-0 z-[var(--z-popover)] w-[min(420px,calc(100vw-24px))] overflow-hidden rounded-2xl border border-[var(--popover-border)] p-0 text-[12px] text-popover-foreground',
         className,
       )}
     >
-      <div className="flex items-center justify-between px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
-        <span className="flex items-center gap-1.5 text-foreground">
-          <Slash className="size-3.5 text-primary" strokeWidth={1.85} />
-          <span>内部指令 & Skill 兼容层</span>
+      {/* 1. 微沉页眉 */}
+      <div className="flex items-center justify-between gap-2 border-b border-[var(--popover-hairline)] bg-[var(--popover-rail)] px-3.5 py-2.5">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="flex size-6 shrink-0 items-center justify-center rounded-lg border border-primary/25 bg-primary/12 text-primary">
+            <Slash className="size-3.5" strokeWidth={1.85} />
+          </span>
+          <span className="truncate text-[12.5px] font-semibold text-foreground">
+            快捷指令与技能
+          </span>
+          {cleanQuery ? (
+            <span className="truncate rounded-md bg-muted/90 px-1.5 py-0.5 font-mono text-[10.5px] text-foreground/85">
+              /{cleanQuery}
+            </span>
+          ) : null}
+        </div>
+        <span className="shrink-0 rounded-full bg-muted/80 px-2 py-0.5 font-mono text-[10.5px] text-muted-foreground tabular">
+          {availableCount}/{filtered.length}
         </span>
-        <span className="font-mono text-[10.5px] tabular">{filtered.length}</span>
       </div>
 
-      <div ref={listRef} className="max-h-64 space-y-0.5 overflow-y-auto py-0.5">
-        {filtered.length === 0 ? (
-          <div className="px-2.5 py-3 text-[12px] text-muted-foreground">
-            未找到匹配的指令或 Skill “/{normalizeCommandName(query)}”
-          </div>
-        ) : (
-          filtered.map((cmd, idx) => {
-            const isActive = idx === activeIndex;
-            const isSkill = cmd.sourceGroup === 'skill';
-            return (
-              <button
-                key={cmd.name}
-                type="button"
-                role="option"
-                aria-selected={isActive}
-                aria-disabled={!cmd.available}
-                data-slash-index={idx}
-                onMouseEnter={() => setActiveIndex(idx)}
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  if (cmd.available) {
-                    onSelect(cmd);
-                  }
-                }}
-                title={cmd.unavailableReason ?? cmd.usage}
-                className={cn(
-                  'flex w-full flex-col gap-0.5 rounded-lg px-2.5 py-1.5 text-left tx-fast',
-                  cmd.available
-                    ? cn(
-                        'cursor-pointer',
-                        isActive
-                          ? 'bg-accent text-accent-foreground'
-                          : 'text-foreground hover:bg-accent/70',
-                      )
-                    : cn(
-                        'cursor-not-allowed opacity-55',
-                        isActive && 'bg-muted/60',
-                      ),
-                )}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="flex min-w-0 items-center gap-1.5 font-mono text-[12px] font-medium">
-                    {isSkill ? (
-                      <Sparkles className="size-3 shrink-0 text-primary" strokeWidth={1.75} />
-                    ) : (
-                      <Slash className="size-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-                    )}
-                    <span className="truncate">/{cmd.name}</span>
-                  </span>
-                  <span
-                    className={cn(
-                      'shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px]',
-                      !cmd.available
-                        ? 'bg-muted text-muted-foreground'
-                        : isSkill
-                          ? 'bg-primary/12 text-primary'
-                          : 'bg-muted text-muted-foreground',
-                    )}
-                  >
-                    {cmd.available ? cmd.sourceLabel || cmd.usage : '不支持'}
-                  </span>
-                </div>
-                <div className="truncate text-[11.5px] text-muted-foreground">
-                  {cmd.description}
-                </div>
-                {!cmd.available && cmd.unavailableReason ? (
-                  <div className="mt-0.5 flex items-center gap-1 text-[11px] text-amber">
-                    <AlertTriangle className="size-3 shrink-0" strokeWidth={1.75} />
-                    <span className="truncate">{cmd.unavailableReason}</span>
-                  </div>
-                ) : null}
-              </button>
-            );
-          })
-        )}
+      {/* 2. 主体分组清单 */}
+      <div ref={listRef} className="max-h-72 overflow-y-auto px-2 py-2.5">
+        <SlashCommandListContent
+          commands={filtered}
+          activeIndex={activeIndex}
+          emptyTitle={cleanQuery ? `未找到匹配「/${cleanQuery}」的指令或技能` : '暂无可用指令'}
+          emptyDescription="试试输入 compact、clear-draft 或关键词筛选。"
+          onHoverIndex={setActiveIndex}
+          onSelect={onSelect}
+          useMouseDownSelect
+        />
       </div>
 
-      <div className="flex items-center justify-between border-t border-border/80 px-2.5 pt-1.5 pb-0.5 text-[10.5px] text-muted-foreground">
-        <span>↑↓ 选择 · Enter / Tab 补全</span>
-        <span>Esc 关闭</span>
+      {/* 3. 贴底状态脚栏 */}
+      <div className="flex items-center justify-between gap-2 border-t border-[var(--popover-hairline)] bg-[var(--popover-footer)] px-3.5 py-2 text-[11px] text-muted-foreground">
+        <span className="flex items-center gap-1.5">
+          <kbd className="rounded border border-border/80 bg-background/70 px-1 py-0.2 font-mono text-[10px]">
+            ↑↓
+          </kbd>
+          <span>选择</span>
+          <span className="opacity-50">·</span>
+          <kbd className="rounded border border-border/80 bg-background/70 px-1 py-0.2 font-mono text-[10px]">
+            Enter
+          </kbd>
+          <span>/</span>
+          <kbd className="rounded border border-border/80 bg-background/70 px-1 py-0.2 font-mono text-[10px]">
+            Tab
+          </kbd>
+          <span>插入</span>
+        </span>
+        <span className="opacity-80">Esc 关闭</span>
       </div>
     </div>
   );
@@ -379,4 +545,11 @@ const BUILTIN_SLASH_COMMANDS: readonly BuiltinSlashCommandDef[] = [
 
 function normalizeCommandName(raw: string): string {
   return raw.trim().replace(/^\/+/, '');
+}
+
+function extractCommandArgHint(name: string, usage: string): string {
+  const cleanUsage = usage.trim();
+  const prefix = `/${name}`;
+  if (!cleanUsage.startsWith(prefix)) return '';
+  return cleanUsage.slice(prefix.length).trim();
 }

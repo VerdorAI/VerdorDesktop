@@ -1,14 +1,18 @@
 import * as React from 'react';
 import { Popover } from '@base-ui/react/popover';
 import {
+  ArrowLeft,
   ArrowUp,
   AtSign,
   Hash,
   Loader2,
   Paperclip,
   Plus,
+  Search,
+  Slash,
   SlashSquare,
   Square,
+  X,
 } from 'lucide-react';
 import type { MentionCandidate__Output } from '@shared/types/index';
 import { PromptInputAction } from '@/components/ui/prompt-input';
@@ -23,7 +27,10 @@ import type {
   PartialSessionConfigPatch,
   SessionConfigOption,
 } from './providerCatalog';
-import type { SlashCommandEntry } from './SlashCommandPopover';
+import {
+  SlashCommandListContent,
+  type SlashCommandEntry,
+} from './SlashCommandPopover';
 
 // ==============================
 // 导出极简底部操作行属性契约
@@ -146,6 +153,7 @@ export function ComposerToolbar({
 }: ComposerToolbarProps) {
   const [plusOpen, setPlusOpen] = React.useState(false);
   const [plusView, setPlusView] = React.useState<PlusMenuView>('root');
+  const [slashQuery, setSlashQuery] = React.useState('');
 
   React.useEffect(() => {
     if (!plusOpen) return;
@@ -159,8 +167,24 @@ export function ComposerToolbar({
     setPlusOpen(nextOpen);
     if (!nextOpen) {
       setPlusView('root');
+      setSlashQuery('');
     }
   }, []);
+
+  const availableSlashCommands = React.useMemo(
+    () => quickSlashCommands.filter((cmd) => cmd.available),
+    [quickSlashCommands],
+  );
+  const filteredSlashCommands = React.useMemo(() => {
+    const q = slashQuery.trim().replace(/^\/+/, '').toLowerCase();
+    if (!q) return availableSlashCommands;
+    return availableSlashCommands.filter(
+      (cmd) =>
+        cmd.name.toLowerCase().includes(q) ||
+        cmd.description.toLowerCase().includes(q) ||
+        (cmd.sourceLabel ?? '').toLowerCase().includes(q),
+    );
+  }, [availableSlashCommands, slashQuery]);
 
   const popSide = mode === 'welcome' ? 'bottom' : 'top';
   const steerSupported = capabilitySummary.features.steer.supported;
@@ -218,7 +242,14 @@ export function ComposerToolbar({
             >
               <Popover.Popup
                 data-slot="composer-plus-popover"
-                className="composer-baseui-popup popover-glass w-[min(316px,calc(100vw-24px))] rounded-xl border border-border p-1.5 text-[12.5px] text-popover-foreground outline-none"
+                className={cn(
+                  'composer-baseui-popup popover-glass overflow-hidden rounded-2xl border border-[var(--popover-border)] text-[12.5px] text-popover-foreground outline-none',
+                  plusView === 'slash'
+                    ? 'w-[min(380px,calc(100vw-24px))] p-0 text-[12px]'
+                    : plusView === 'root'
+                      ? 'w-[min(324px,calc(100vw-24px))] p-1.5'
+                      : 'w-[min(340px,calc(100vw-24px))] p-1.5',
+                )}
               >
                 {plusView === 'root' ? (
                   <div className="space-y-0.5">
@@ -425,48 +456,100 @@ export function ComposerToolbar({
                 ) : null}
 
                 {plusView === 'slash' ? (
-                  <div className="space-y-0.5">
-                    <div className="flex items-center justify-between px-2 py-1 text-[11px] text-muted-foreground">
-                      <span className="font-medium text-foreground">指令与技能 (/)</span>
-                      <button
-                        type="button"
-                        onClick={() => setPlusView('root')}
-                        className="text-primary hover:underline cursor-pointer"
-                      >
-                        返回
-                      </button>
-                    </div>
-                    <div className="max-h-52 space-y-0.5 overflow-y-auto">
-                      {quickSlashCommands.filter((c) => c.available).slice(0, 10).map((cmd) => (
+                  <div data-slot="composer-plus-slash-view">
+                    {/* 1. 微沉页眉 */}
+                    <div className="flex items-center justify-between gap-2 border-b border-[var(--popover-hairline)] bg-[var(--popover-rail)] px-3 py-2.5">
+                      <div className="flex items-center gap-2">
                         <button
-                          key={cmd.name}
                           type="button"
                           onClick={() => {
-                            handlePlusOpenChange(false);
-                            onQuickSelectSlashCommand?.(cmd);
+                            setPlusView('root');
+                            setSlashQuery('');
                           }}
-                          className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left tx-fast cursor-pointer hover:bg-accent"
+                          aria-label="返回上一级菜单"
+                          className="flex size-6 items-center justify-center rounded-lg border border-border/70 bg-background/60 text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
                         >
-                          <span className="min-w-0 truncate">
-                            <span className="font-mono font-medium text-foreground">
-                              /{cmd.name}
-                            </span>
-                            <span className="ml-2 text-[11px] text-muted-foreground">
-                              {cmd.description}
-                            </span>
-                          </span>
-                          <span
-                            className={cn(
-                              'shrink-0 font-mono text-[10px]',
-                              cmd.sourceGroup === 'skill'
-                                ? 'text-primary'
-                                : 'text-muted-foreground/80',
-                            )}
-                          >
-                            {cmd.sourceLabel || cmd.usage}
-                          </span>
+                          <ArrowLeft className="size-3.5" strokeWidth={1.85} />
                         </button>
-                      ))}
+                        <span className="flex size-6 shrink-0 items-center justify-center rounded-lg border border-primary/25 bg-primary/12 text-primary">
+                          <Slash className="size-3.5" strokeWidth={1.85} />
+                        </span>
+                        <span className="text-[12.5px] font-semibold text-foreground">
+                          指令与技能
+                        </span>
+                      </div>
+                      <span className="rounded-full bg-muted/80 px-2 py-0.5 font-mono text-[10.5px] text-muted-foreground tabular">
+                        {filteredSlashCommands.length}
+                      </span>
+                    </div>
+
+                    {/* 2. 多项时浮现轻量筛选栏 */}
+                    {availableSlashCommands.length >= 6 ? (
+                      <div className="flex items-center gap-1.5 border-b border-[var(--popover-hairline)] px-3 py-2">
+                        <Search
+                          className="size-3 shrink-0 text-muted-foreground"
+                          strokeWidth={1.75}
+                        />
+                        <input
+                          type="text"
+                          value={slashQuery}
+                          onChange={(e) => setSlashQuery(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Escape' && slashQuery) {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              setSlashQuery('');
+                            }
+                          }}
+                          placeholder="筛选指令或技能名称…"
+                          aria-label="筛选指令与技能"
+                          className="min-w-0 flex-1 bg-transparent text-[12px] text-foreground placeholder:text-muted-foreground/75 focus:outline-none"
+                        />
+                        {slashQuery ? (
+                          <button
+                            type="button"
+                            onClick={() => setSlashQuery('')}
+                            aria-label="清空指令筛选"
+                            className="flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
+                          >
+                            <X className="size-3" strokeWidth={1.75} />
+                          </button>
+                        ) : null}
+                      </div>
+                    ) : null}
+
+                    {/* 3. 分组指令与技能列表 */}
+                    <div className="max-h-68 overflow-y-auto px-2 py-2.5">
+                      <SlashCommandListContent
+                        commands={filteredSlashCommands}
+                        emptyTitle={
+                          slashQuery.trim()
+                            ? `未找到匹配「${slashQuery.trim()}」的指令或技能`
+                            : '暂无可用指令或技能'
+                        }
+                        emptyDescription="试试输入 compact 或在输入框直接键入 / 查看全部。"
+                        onSelect={(cmd) => {
+                          handlePlusOpenChange(false);
+                          onQuickSelectSlashCommand?.(cmd);
+                        }}
+                      />
+                    </div>
+
+                    {/* 4. 贴底跳转栏 */}
+                    <div className="border-t border-[var(--popover-hairline)] bg-[var(--popover-footer)] px-2.5 py-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handlePlusOpenChange(false);
+                          onTriggerShortcut('slash');
+                        }}
+                        className="flex w-full items-center justify-between rounded-lg px-2 py-1 text-[11.5px] font-medium text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                      >
+                        <span>在输入框中键入 / 实时补全…</span>
+                        <span className="rounded border border-border/80 bg-background/70 px-1.5 py-0.2 font-mono text-[10px]">
+                          /
+                        </span>
+                      </button>
                     </div>
                   </div>
                 ) : null}

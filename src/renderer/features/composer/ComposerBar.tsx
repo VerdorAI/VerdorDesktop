@@ -241,12 +241,16 @@ export function ComposerBar({
   const slashCommands = useWorkspaceStore((s) => s.slashCommands);
   const workspaceSkills = useWorkspaceStore((s) => s.skills);
   const loadSlashCommands = useWorkspaceStore((s) => s.loadSlashCommands);
+  const loadSessionSkills = useWorkspaceStore((s) => s.loadSessionSkills);
+  const loadDraftSkills = useWorkspaceStore((s) => s.loadDraftSkills);
   const completeMention = useWorkspaceStore((s) => s.completeMention);
   const composerQuotes = useWorkspaceStore((s) => s.composerQuotes);
   const removeComposerQuote = useWorkspaceStore((s) => s.removeComposerQuote);
   const openRightSideForFile = useWorkspaceStore((s) => s.openRightSideForFile);
   const openRightSideForFolder = useWorkspaceStore((s) => s.openRightSideForFolder);
 
+  const registeredRepos = useProjectStore((s) => s.registeredRepos);
+  const draftRepoIds = useProjectStore((s) => s.draftRepoIds);
   const projectsById = useProjectStore((s) => s.projectsById);
   const activeMountIdBySession = useProjectStore((s) => s.activeMountIdBySession);
   const pushToast = useUiStore((s) => s.pushToast);
@@ -387,11 +391,52 @@ export function ComposerBar({
     };
   }, [activeNodeId, connectionStatus]);
 
-  // 活跃会话切换时拉取斜杠命令并重置编辑器与局部触发态。
+  // 活跃会话或欢迎态预选项目变化时同步拉取斜杠命令与可用技能，确保底座技能按钮与 / 补全均非空。
+  const draftSkillRoots = React.useMemo(() => {
+    const roots = registeredRepos
+      .filter((repo) => draftRepoIds.includes(repo.repoId))
+      .map((repo) => sanitizeWorkspaceRpcRoot(repo.originRootPath))
+      .filter(Boolean);
+    if (roots.length === 0 && effectiveWorkspaceRoot) {
+      roots.push(effectiveWorkspaceRoot);
+    }
+    return roots;
+  }, [draftRepoIds, effectiveWorkspaceRoot, registeredRepos]);
+
+  const matchedSessionProjectId =
+    effectiveSessionId && sessionSummary?.sessionId === effectiveSessionId
+      ? sessionSummary.projectId || undefined
+      : undefined;
+  const matchedSessionLegacyRoot =
+    effectiveSessionId && sessionSummary?.sessionId === effectiveSessionId && !sessionSummary.projectId
+      ? sanitizeWorkspaceRpcRoot(sessionSummary.workspaceRoot || sessionSummary.effectiveCwd) || undefined
+      : undefined;
+
   React.useEffect(() => {
-    if (!effectiveSessionId) return;
-    void loadSlashCommands(effectiveSessionId);
-  }, [effectiveSessionId, loadSlashCommands]);
+    if (effectiveSessionId) {
+      void loadSlashCommands(effectiveSessionId);
+      if (connectionStatus === 'connected') {
+        void loadSessionSkills({
+          sessionId: effectiveSessionId,
+          projectId: matchedSessionProjectId,
+          workspacePath: matchedSessionLegacyRoot,
+        });
+      }
+      return;
+    }
+    if (connectionStatus === 'connected') {
+      void loadDraftSkills(draftSkillRoots);
+    }
+  }, [
+    connectionStatus,
+    draftSkillRoots,
+    effectiveSessionId,
+    loadDraftSkills,
+    loadSessionSkills,
+    loadSlashCommands,
+    matchedSessionLegacyRoot,
+    matchedSessionProjectId,
+  ]);
 
   // 为 `+` 聚合菜单预热少量 `@` 与 `#` 快速候选。
   React.useEffect(() => {
@@ -822,6 +867,8 @@ export function ComposerBar({
     selectedModelId: selectedDraftMeta.modelId,
     includeModelOverrideInTurn: hasExplicitSessionModelOverride,
     selectedHarnessOptions: selectedDraftMeta.harnessOptions,
+    selectedSkillNames: draftSkillNames,
+    availableSkillNames: workspaceSkills.map((item) => item.name).filter(Boolean),
     isTurnRunning,
     capabilitySummary,
     closePopovers,
@@ -830,6 +877,14 @@ export function ComposerBar({
     onLocalQueueEnqueue,
     onAuthRequired,
   });
+
+  const handleSubmitWithDraftReset = React.useCallback(() => {
+    void handleSubmit().then((outcome) => {
+      if (outcome === 'sent' && !effectiveSessionId) {
+        setDraftSkillNames([]);
+      }
+    });
+  }, [effectiveSessionId, handleSubmit]);
 
   const handleSelectMention = React.useCallback(
     (candidate: MentionCandidate__Output) => {
@@ -1180,7 +1235,7 @@ export function ComposerBar({
                   setDraftMarkupOnly(next);
                   setManualPopover(null);
                 }}
-                onSubmit={() => void handleSubmit()}
+                onSubmit={handleSubmitWithDraftReset}
                 onTriggerChange={setCaretTrigger}
                 onTriggerKeyDown={handleTriggerKeyDown}
                 onEscapeEmpty={
@@ -1228,7 +1283,7 @@ export function ComposerBar({
               interrupting={interrupting}
               onInterrupt={() => void handleInterrupt()}
               submitDisabled={submitDisabled}
-              onSubmit={() => void handleSubmit()}
+              onSubmit={handleSubmitWithDraftReset}
             />
           </div>
         </div>
