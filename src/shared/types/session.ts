@@ -17,6 +17,7 @@ import type { CreateSessionStreamFrame, CreateSessionStreamFrame__Output } from 
 import type { DeleteSessionResponse__Output } from '../gen/verdor/core/v1/DeleteSessionResponse';
 import type { GetSessionSnapshotResponse__Output } from '../gen/verdor/core/v1/GetSessionSnapshotResponse';
 import type { HarnessKind } from '../gen/verdor/core/v1/HarnessKind';
+import type { ListSessionMessagesResponse__Output } from '../gen/verdor/core/v1/ListSessionMessagesResponse';
 import type { PendingApproval, PendingApproval__Output } from '../gen/verdor/core/v1/PendingApproval';
 import type { SendSessionCommandRequest } from '../gen/verdor/core/v1/SendSessionCommandRequest';
 import type { SendSessionCommandResponse__Output } from '../gen/verdor/core/v1/SendSessionCommandResponse';
@@ -60,6 +61,7 @@ export type {
   SessionConfigOption__Output,
   DeleteSessionResponse__Output,
   GetSessionSnapshotResponse__Output,
+  ListSessionMessagesResponse__Output,
   PendingApproval,
   PendingApproval__Output,
   SendSessionCommandRequest,

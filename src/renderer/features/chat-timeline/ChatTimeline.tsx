@@ -4,6 +4,7 @@ import { VirtualList, type VirtualListHandle } from '@/components/common/Virtual
 import { VerdorBrandIcon } from '@/components/icons/index';
 import type { TimelineTurn } from '@/entities/timeline/index';
 import { cn } from '@/lib/utils';
+import { isAskUserQuestionToolName } from '@/features/approval/index';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
@@ -60,11 +61,16 @@ export function ChatTimeline({
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
   const committedTurns = useSessionStore((s) => s.committedTurns);
   const loadingSnapshot = useSessionStore((s) => s.loadingSnapshot);
+  const loadingOlderMessages = useSessionStore((s) => s.loadingOlderMessages);
+  const hasMoreMessages = useSessionStore((s) => s.view.hasMoreMessages);
+  const loadOlderMessages = useSessionStore((s) => s.loadOlderMessages);
   const streamGapNotice = useSessionStore((s) => s.streamGapNotice);
   const dismissStreamGapNotice = useSessionStore((s) => s.dismissStreamGapNotice);
   const lastError = useSessionStore((s) => s.view.lastError);
   const capabilities = useSessionStore((s) => s.view.capabilities);
   const sessionSummary = useSessionStore((s) => s.view.session);
+  const hasActiveTurn = useSessionStore((s) => Boolean(s.activeTurn));
+  const pendingApprovals = useSessionStore((s) => s.view.pendingApprovals);
   const bootstrapRecord = useSessionStore((s) =>
     s.activeSessionId ? s.bootstrapRecordBySessionId[s.activeSessionId] ?? null : null,
   );
@@ -90,6 +96,7 @@ export function ChatTimeline({
   const atBottomRef = React.useRef(true);
   const plainScrollRef = React.useRef<HTMLDivElement | null>(null);
   const virtualListRef = React.useRef<VirtualListHandle | null>(null);
+  const pendingScrollAnchorRef = React.useRef<{ prevHeight: number; prevTop: number } | null>(null);
 
   const totalCommittedItemCount = React.useMemo(() => {
     let count = 0;
@@ -158,6 +165,34 @@ export function ChatTimeline({
     });
   }, []);
 
+  const getActiveScrollElement = React.useCallback((): HTMLDivElement | null => {
+    return useVirtual ? virtualListRef.current?.getScrollElement() ?? null : plainScrollRef.current;
+  }, [useVirtual]);
+
+  const triggerLoadOlderMessages = React.useCallback(() => {
+    if (loadingSnapshot || loadingOlderMessages || !hasMoreMessages) return;
+    const el = getActiveScrollElement();
+    if (el) {
+      pendingScrollAnchorRef.current = {
+        prevHeight: el.scrollHeight,
+        prevTop: el.scrollTop,
+      };
+    }
+    void loadOlderMessages();
+  }, [getActiveScrollElement, hasMoreMessages, loadOlderMessages, loadingOlderMessages, loadingSnapshot]);
+
+  React.useLayoutEffect(() => {
+    const anchor = pendingScrollAnchorRef.current;
+    if (!anchor || loadingOlderMessages) return;
+    pendingScrollAnchorRef.current = null;
+    const el = getActiveScrollElement();
+    if (!el) return;
+    const delta = el.scrollHeight - anchor.prevHeight;
+    if (delta > 0) {
+      el.scrollTop = anchor.prevTop + delta;
+    }
+  }, [committedTurns, getActiveScrollElement, loadingOlderMessages]);
+
   const handlePlainScroll = React.useCallback(() => {
     const el = plainScrollRef.current;
     if (!el) return;
@@ -167,28 +202,68 @@ export function ChatTimeline({
       atBottomRef.current = nextAtBottom;
       setAtBottom(nextAtBottom);
     }
-  }, []);
+    if (!nextAtBottom && el.scrollTop <= TOP_LAZY_LOAD_THRESHOLD_PX) {
+      triggerLoadOlderMessages();
+    }
+  }, [triggerLoadOlderMessages]);
 
   const handleVirtualAtBottomChange = React.useCallback((nextAtBottom: boolean) => {
     atBottomRef.current = nextAtBottom;
     setAtBottom(nextAtBottom);
   }, []);
 
+  const handleVirtualScroll = React.useCallback(
+    (el: HTMLDivElement) => {
+      if (!atBottomRef.current && el.scrollTop <= TOP_LAZY_LOAD_THRESHOLD_PX) {
+        triggerLoadOlderMessages();
+      }
+    },
+    [triggerLoadOlderMessages],
+  );
+
+  const lastCommittedTurnId =
+    committedTurns.length > 0 ? committedTurns[committedTurns.length - 1]?.turnId ?? null : null;
+  const blockedQuestionToolIds = React.useMemo(() => {
+    const ids = new Set<string>();
+    for (const approval of pendingApprovals) {
+      if (approval.toolCallId) {
+        ids.add(approval.toolCallId);
+      }
+      if (isAskUserQuestionToolName(approval.toolName)) {
+        ids.add('__ask_question_pending__');
+      }
+    }
+    return ids;
+  }, [pendingApprovals]);
+
   const renderVirtualTurn = React.useCallback(
-    (turn: TimelineTurn) => (
-      <div className="pb-7">
-        <MessageTurn
-          turn={turn}
-          isHydrated
-          chatStageStyle={chatStageStyle}
-          animatedStepIds={animatedStepIdsRef.current}
-          capabilities={capabilities}
-          onOpenDiff={onOpenDiff}
-          onOpenCheckpoints={onOpenCheckpoints}
-        />
-      </div>
-    ),
-    [capabilities, chatStageStyle, onOpenCheckpoints, onOpenDiff],
+    (turn: TimelineTurn) => {
+      const isLatestTurn = !hasActiveTurn && turn.turnId === lastCommittedTurnId;
+      return (
+        <div className="pb-7">
+          <MessageTurn
+            turn={turn}
+            isLatestTurn={isLatestTurn}
+            blockedQuestionToolIds={isLatestTurn ? blockedQuestionToolIds : undefined}
+            isHydrated
+            chatStageStyle={chatStageStyle}
+            animatedStepIds={animatedStepIdsRef.current}
+            capabilities={capabilities}
+            onOpenDiff={onOpenDiff}
+            onOpenCheckpoints={onOpenCheckpoints}
+          />
+        </div>
+      );
+    },
+    [
+      blockedQuestionToolIds,
+      capabilities,
+      chatStageStyle,
+      hasActiveTurn,
+      lastCommittedTurnId,
+      onOpenCheckpoints,
+      onOpenDiff,
+    ],
   );
 
   const getTurnKey = React.useCallback((turn: TimelineTurn) => turn.turnId, []);
@@ -282,6 +357,27 @@ export function ChatTimeline({
     />
   ) : null;
 
+  const olderHistoryBanner = hasMoreMessages ? (
+    <div className="mx-auto mb-2 flex w-full max-w-[740px] justify-center">
+      <button
+        type="button"
+        disabled={loadingOlderMessages}
+        onClick={triggerLoadOlderMessages}
+        data-slot="load-older-messages-btn"
+        className="inline-flex h-7 items-center gap-1.5 rounded-full border border-border bg-card px-3 text-[12px] font-medium text-muted-foreground tx-fast hover:bg-accent hover:text-foreground disabled:cursor-default disabled:opacity-70 cursor-pointer"
+      >
+        {loadingOlderMessages ? (
+          <>
+            <Loader2 className="size-3 spin-slow" strokeWidth={1.75} />
+            <span>正在加载更早历史…</span>
+          </>
+        ) : (
+          <span>加载更早历史</span>
+        )}
+      </button>
+    </div>
+  ) : null;
+
   const tailElement = (
     <ActiveTurnTail
       animatedStepIds={animatedStepIdsRef.current}
@@ -313,14 +409,16 @@ export function ChatTimeline({
           overscan={6}
           bottomThresholdPx={BOTTOM_THRESHOLD_PX}
           onAtBottomChange={handleVirtualAtBottomChange}
+          onScroll={handleVirtualScroll}
           aria-label="对话时间轴"
           className={cn('flex-1 px-6 pb-8', hasFloatingPlan ? 'pt-14' : 'pt-4')}
           innerClassName={cn('mx-auto w-full', stageMaxWidthClass)}
           header={
-            gapBanner || errorBanner || editorialHeaderNode || bootstrapSummaryNode ? (
+            gapBanner || errorBanner || olderHistoryBanner || editorialHeaderNode || bootstrapSummaryNode ? (
               <div className="space-y-3 pb-3">
                 {gapBanner}
                 {errorBanner}
+                {olderHistoryBanner}
                 {editorialHeaderNode}
                 {bootstrapSummaryNode}
               </div>
@@ -337,21 +435,27 @@ export function ChatTimeline({
         >
           {gapBanner}
           {errorBanner}
+          {olderHistoryBanner}
           <div className={cn('mx-auto flex w-full flex-col gap-7', stageMaxWidthClass)}>
             {editorialHeaderNode}
             {bootstrapSummaryNode}
-            {committedTurns.map((turn) => (
-              <MessageTurn
-                key={turn.turnId}
-                turn={turn}
-                chatStageStyle={chatStageStyle}
-                isHydrated={turn.turnId !== firstScreenAnimatedTurnId}
-                animatedStepIds={animatedStepIdsRef.current}
-                capabilities={capabilities}
-                onOpenDiff={onOpenDiff}
-                onOpenCheckpoints={onOpenCheckpoints}
-              />
-            ))}
+            {committedTurns.map((turn) => {
+              const isLatestTurn = !hasActiveTurn && turn.turnId === lastCommittedTurnId;
+              return (
+                <MessageTurn
+                  key={turn.turnId}
+                  turn={turn}
+                  isLatestTurn={isLatestTurn}
+                  blockedQuestionToolIds={isLatestTurn ? blockedQuestionToolIds : undefined}
+                  chatStageStyle={chatStageStyle}
+                  isHydrated={turn.turnId !== firstScreenAnimatedTurnId}
+                  animatedStepIds={animatedStepIdsRef.current}
+                  capabilities={capabilities}
+                  onOpenDiff={onOpenDiff}
+                  onOpenCheckpoints={onOpenCheckpoints}
+                />
+              );
+            })}
 
             {tailElement}
 
@@ -394,6 +498,7 @@ export function ChatTimeline({
 // ==============================
 
 const BOTTOM_THRESHOLD_PX = 48; // 认定滚动条已处于底部的像素容差阈值
+const TOP_LAZY_LOAD_THRESHOLD_PX = 120; // 向上滚动接近顶部时自动触发历史懒加载的像素阈值
 
 // 当会话既无已提交轮次又无进行中轮次与待审批请求时展示的居中空状态提示。
 const EmptySessionPlaceholder = React.memo(function EmptySessionPlaceholder() {

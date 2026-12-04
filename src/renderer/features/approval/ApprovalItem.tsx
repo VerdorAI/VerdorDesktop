@@ -6,6 +6,7 @@ import {
   FolderPlus,
   GitBranch,
   Layers,
+  MessageCircleQuestion,
   ShieldAlert,
   X,
 } from 'lucide-react';
@@ -23,6 +24,11 @@ import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { ApprovalResolvedBanner } from './ApprovalResolvedBanner';
 import { extractApprovalPreview, parseProjectMountApproval } from './approvalPreview';
+import {
+  parseAskUserQuestionApproval,
+  type AskUserQuestionSubmission,
+} from './askQuestion';
+import { AskUserQuestionCard } from './AskUserQuestionCard';
 
 // ==============================
 // 内部状态类型与子组件契约
@@ -63,7 +69,11 @@ export interface ApprovalItemProps {
   /** 可选收敛过渡态；当 `phase === 'converged'` 时就地渲染为 {@link ApprovalResolvedBanner}。 */
   converging?: ConvergingApprovalState;
   /** 审批提交回调函数，提交失败时抛出的错误将回显于当前项告警区域。 */
-  onDecide: (approval: PendingApproval__Output, decision: ApprovalDecisionKind) => Promise<void>;
+  onDecide: (
+    approval: PendingApproval__Output,
+    decision: ApprovalDecisionKind,
+    options?: { updatedInputJson?: string; reason?: string },
+  ) => Promise<void>;
 }
 
 /**
@@ -102,6 +112,10 @@ export function ApprovalItem({
   const mountApproval = React.useMemo(
     () => parseProjectMountApproval(approval, registeredRepos, currentMounts),
     [approval, currentMounts, registeredRepos],
+  );
+  const askQuestionMeta = React.useMemo(
+    () => parseAskUserQuestionApproval(approval),
+    [approval],
   );
   const preview = React.useMemo(() => extractApprovalPreview(approval), [approval]);
 
@@ -194,16 +208,25 @@ export function ApprovalItem({
       : '子会话越界权限申请'
     : mountApproval
       ? mountApproval.actionTitle
-      : '等待审批';
-  const headerTarget = mountApproval ? mountApproval.repoDisplayName : preview.commandOrTarget;
+      : askQuestionMeta
+        ? '等待回答问题'
+        : '等待审批';
+  const headerTarget = mountApproval
+    ? mountApproval.repoDisplayName
+    : askQuestionMeta
+      ? askQuestionMeta.questions[0]?.header || `共 ${askQuestionMeta.questions.length} 个问题`
+      : preview.commandOrTarget;
 
   const handleAction = React.useCallback(
-    async (decision: ApprovalDecisionKind) => {
+    async (
+      decision: ApprovalDecisionKind,
+      options?: { updatedInputJson?: string; reason?: string },
+    ) => {
       if (submittingDecision) return;
       setErrorMsg(null);
       setSubmittingDecision(decision);
       try {
-        await onDecide(approval, decision);
+        await onDecide(approval, decision, options);
       } catch (err) {
         setErrorMsg(err instanceof Error ? err.message : String(err));
         setSubmittingDecision(null);
@@ -211,6 +234,22 @@ export function ApprovalItem({
     },
     [approval, onDecide, submittingDecision],
   );
+
+  const handleSubmitQuestion = React.useCallback(
+    async (submission: AskUserQuestionSubmission) => {
+      await handleAction('APPROVAL_DECISION_KIND_ALLOW', {
+        ...(approval.supportsRewrite ? { updatedInputJson: submission.updatedInputJson } : {}),
+        reason: submission.summaryText,
+      });
+    },
+    [approval.supportsRewrite, handleAction],
+  );
+
+  const handleCancelQuestion = React.useCallback(async () => {
+    await handleAction('APPROVAL_DECISION_KIND_DENY', {
+      reason: '用户跳过回答问题',
+    });
+  }, [handleAction]);
 
   // 已完成 150ms 面板淡出收敛时，直接就地渲染单行已裁决节点。
   if (converging?.phase === 'converged') {
@@ -245,7 +284,9 @@ export function ApprovalItem({
           ? 'subsession_scope_expansion'
           : mountApproval
             ? 'project_mount'
-            : 'tool'
+            : askQuestionMeta
+              ? 'ask_question'
+              : 'tool'
       }
       data-expands-parent-scope={expandsParentScope ? 'true' : 'false'}
       className={cn(
@@ -301,118 +342,134 @@ export function ApprovalItem({
         </div>
       ) : null}
 
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0 flex-1 space-y-1.5">
-          {mountApproval ? (
-            <>
-              <div className="flex flex-wrap items-center gap-1.5 text-[13px] font-medium text-foreground">
-                {mountApproval.action === 'switch_worktree' ? (
-                  <GitBranch className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
-                ) : mountApproval.action === 'detach' ? (
-                  <FolderMinus className="size-3.5 shrink-0 text-amber" strokeWidth={1.75} />
-                ) : (
-                  <FolderPlus className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
-                )}
-                <span>{mountApproval.repoDisplayName}</span>
-                {mountApproval.worktreeDetail ? (
-                  <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] font-normal text-muted-foreground">
-                    {mountApproval.worktreeDetail}
-                  </span>
-                ) : null}
-              </div>
-              {mountApproval.originRootPath ? (
-                <div
-                  data-slot="approval-origin-path"
-                  className="truncate font-mono text-[12px] text-muted-foreground"
-                  title={mountApproval.originRootPath}
-                >
-                  {mountApproval.originRootPath}
-                </div>
-              ) : null}
-              <p className="text-[13px] leading-relaxed text-muted-foreground">
-                {mountApproval.reason || 'AI 申请调整当前对话关联的项目文件夹，确认后将立即生效。'}
-              </p>
-            </>
-          ) : (
-            <p className="text-[13px] leading-relaxed text-muted-foreground">
-              {approval.reason || `允许「${approval.toolName}」执行此操作？`}
-            </p>
-          )}
-        </div>
-        {prettyInputToDisplay ? (
-          <button
-            type="button"
-            onClick={() => setShowRawInput((prev) => !prev)}
-            className="shrink-0 rounded-md px-1.5 py-0.5 text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-          >
-            {showRawInput ? '收起参数' : '查看参数'}
-          </button>
-        ) : null}
-      </div>
+      {askQuestionMeta ? (
+        <AskUserQuestionCard
+          parsed={askQuestionMeta}
+          rawInputJson={approval.inputJson}
+          mode="approval"
+          disabled={isCollapsing}
+          busy={Boolean(submittingDecision)}
+          errorMessage={errorMsg}
+          onSubmit={handleSubmitQuestion}
+          onCancel={handleCancelQuestion}
+          className="border-0 bg-transparent p-0 shadow-none"
+        />
+      ) : (
+        <>
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0 flex-1 space-y-1.5">
+              {mountApproval ? (
+                <>
+                  <div className="flex flex-wrap items-center gap-1.5 text-[13px] font-medium text-foreground">
+                    {mountApproval.action === 'switch_worktree' ? (
+                      <GitBranch className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
+                    ) : mountApproval.action === 'detach' ? (
+                      <FolderMinus className="size-3.5 shrink-0 text-amber" strokeWidth={1.75} />
+                    ) : (
+                      <FolderPlus className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
+                    )}
+                    <span>{mountApproval.repoDisplayName}</span>
+                    {mountApproval.worktreeDetail ? (
+                      <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] font-normal text-muted-foreground">
+                        {mountApproval.worktreeDetail}
+                      </span>
+                    ) : null}
+                  </div>
+                  {mountApproval.originRootPath ? (
+                    <div
+                      data-slot="approval-origin-path"
+                      className="truncate font-mono text-[12px] text-muted-foreground"
+                      title={mountApproval.originRootPath}
+                    >
+                      {mountApproval.originRootPath}
+                    </div>
+                  ) : null}
+                  <p className="text-[13px] leading-relaxed text-muted-foreground">
+                    {mountApproval.reason || 'AI 申请调整当前对话关联的项目文件夹，确认后将立即生效。'}
+                  </p>
+                </>
+              ) : (
+                <p className="text-[13px] leading-relaxed text-muted-foreground">
+                  {approval.reason || `允许「${approval.toolName}」执行此操作？`}
+                </p>
+              )}
+            </div>
+            {prettyInputToDisplay ? (
+              <button
+                type="button"
+                onClick={() => setShowRawInput((prev) => !prev)}
+                className="shrink-0 rounded-md px-1.5 py-0.5 text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+              >
+                {showRawInput ? '收起参数' : '查看参数'}
+              </button>
+            ) : null}
+          </div>
 
-      {showRawInput && prettyInputToDisplay ? (
-        <pre className="mt-2 max-h-40 overflow-auto rounded-lg bg-muted/60 px-3 py-2 font-mono text-[11.5px] leading-[1.55] text-foreground">
-          {prettyInputToDisplay}
-        </pre>
-      ) : null}
-
-      {errorMsg ? (
-        <p className="mt-2 text-[12px] text-destructive" role="alert">
-          {errorMsg}
-        </p>
-      ) : null}
-
-      <div className="mt-3 flex flex-wrap items-center gap-2">
-        <AsyncActionButton
-          size="sm"
-          variant="default"
-          loading={submittingDecision === 'APPROVAL_DECISION_KIND_ALLOW'}
-          disabled={Boolean(submittingDecision) || isCollapsing}
-          onClick={() => handleAction('APPROVAL_DECISION_KIND_ALLOW')}
-          className="h-8 px-3.5 text-[13px]"
-        >
-          <Check className="size-3.5" strokeWidth={1.75} />
-          <span>
-            {expandsParentScope
-              ? '允许（父子同开）'
-              : mountApproval
-                ? '允许挂载变更'
-                : '允许执行'}
-          </span>
-          {isPrimaryShortcutTarget ? (
-            <ShortcutBadge
-              keys="Mod+Enter"
-              className="ml-0.5 opacity-80 [&>kbd]:border-primary-foreground/25 [&>kbd]:bg-primary-foreground/15 [&>kbd]:text-primary-foreground"
-            />
+          {showRawInput && prettyInputToDisplay ? (
+            <pre className="mt-2 max-h-40 overflow-auto rounded-lg bg-muted/60 px-3 py-2 font-mono text-[11.5px] leading-[1.55] text-foreground">
+              {prettyInputToDisplay}
+            </pre>
           ) : null}
-        </AsyncActionButton>
 
-        <AsyncActionButton
-          size="sm"
-          variant="outline"
-          loading={submittingDecision === 'APPROVAL_DECISION_KIND_DENY'}
-          disabled={Boolean(submittingDecision) || isCollapsing}
-          onClick={() => handleAction('APPROVAL_DECISION_KIND_DENY')}
-          className="h-8 px-3.5 text-[13px]"
-        >
-          <X className="size-3.5" strokeWidth={1.75} />
-          <span>拒绝</span>
-          {isPrimaryShortcutTarget ? <ShortcutBadge keys="Esc" className="ml-0.5" /> : null}
-        </AsyncActionButton>
+          {errorMsg ? (
+            <p className="mt-2 text-[12px] text-destructive" role="alert">
+              {errorMsg}
+            </p>
+          ) : null}
 
-        {!mountApproval ? (
-          <AsyncActionButton
-            size="sm"
-            variant="ghost"
-            loading={submittingDecision === 'APPROVAL_DECISION_KIND_ALLOW_ALWAYS'}
-            disabled={Boolean(submittingDecision) || isCollapsing}
-            onClick={() => handleAction('APPROVAL_DECISION_KIND_ALLOW_ALWAYS')}
-            className="ml-auto h-8 px-2.5 text-[12.5px] text-muted-foreground"
-          >
-            本会话始终允许
-          </AsyncActionButton>
-        ) : null}
-      </div>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <AsyncActionButton
+              size="sm"
+              variant="default"
+              loading={submittingDecision === 'APPROVAL_DECISION_KIND_ALLOW'}
+              disabled={Boolean(submittingDecision) || isCollapsing}
+              onClick={() => handleAction('APPROVAL_DECISION_KIND_ALLOW')}
+              className="h-8 px-3.5 text-[13px]"
+            >
+              <Check className="size-3.5" strokeWidth={1.75} />
+              <span>
+                {expandsParentScope
+                  ? '允许（父子同开）'
+                  : mountApproval
+                    ? '允许挂载变更'
+                    : '允许执行'}
+              </span>
+              {isPrimaryShortcutTarget ? (
+                <ShortcutBadge
+                  keys="Mod+Enter"
+                  className="ml-0.5 opacity-80 [&>kbd]:border-primary-foreground/25 [&>kbd]:bg-primary-foreground/15 [&>kbd]:text-primary-foreground"
+                />
+              ) : null}
+            </AsyncActionButton>
+
+            <AsyncActionButton
+              size="sm"
+              variant="outline"
+              loading={submittingDecision === 'APPROVAL_DECISION_KIND_DENY'}
+              disabled={Boolean(submittingDecision) || isCollapsing}
+              onClick={() => handleAction('APPROVAL_DECISION_KIND_DENY')}
+              className="h-8 px-3.5 text-[13px]"
+            >
+              <X className="size-3.5" strokeWidth={1.75} />
+              <span>拒绝</span>
+              {isPrimaryShortcutTarget ? <ShortcutBadge keys="Esc" className="ml-0.5" /> : null}
+            </AsyncActionButton>
+
+            {!mountApproval ? (
+              <AsyncActionButton
+                size="sm"
+                variant="ghost"
+                loading={submittingDecision === 'APPROVAL_DECISION_KIND_ALLOW_ALWAYS'}
+                disabled={Boolean(submittingDecision) || isCollapsing}
+                onClick={() => handleAction('APPROVAL_DECISION_KIND_ALLOW_ALWAYS')}
+                className="ml-auto h-8 px-2.5 text-[12.5px] text-muted-foreground"
+              >
+                本会话始终允许
+              </AsyncActionButton>
+            ) : null}
+          </div>
+        </>
+      )}
     </div>
   );
 
@@ -424,8 +481,18 @@ export function ApprovalItem({
         className="w-full"
       >
         <div className="flex items-center gap-2 text-[13.5px]">
-          <span className="flex size-5 shrink-0 items-center justify-center text-amber" aria-hidden="true">
-            <ShieldAlert className="size-3.5" strokeWidth={1.75} />
+          <span
+            className={cn(
+              'flex size-5 shrink-0 items-center justify-center',
+              askQuestionMeta ? 'text-primary' : 'text-amber',
+            )}
+            aria-hidden="true"
+          >
+            {askQuestionMeta ? (
+              <MessageCircleQuestion className="size-3.5" strokeWidth={1.75} />
+            ) : (
+              <ShieldAlert className="size-3.5" strokeWidth={1.75} />
+            )}
           </span>
           <span className="shrink-0 font-medium text-foreground">{headerTitle}</span>
           <span className="min-w-0 truncate font-mono text-[12.5px] text-muted-foreground">
@@ -446,10 +513,17 @@ export function ApprovalItem({
     >
       <div className="flex w-5 shrink-0 flex-col items-center">
         <div
-          className="mt-[3px] flex size-5 items-center justify-center text-amber"
+          className={cn(
+            'mt-[3px] flex size-5 items-center justify-center',
+            askQuestionMeta ? 'text-primary' : 'text-amber',
+          )}
           aria-hidden="true"
         >
-          <AlertCircle className="size-3.5" strokeWidth={1.75} />
+          {askQuestionMeta ? (
+            <MessageCircleQuestion className="size-3.5" strokeWidth={1.75} />
+          ) : (
+            <AlertCircle className="size-3.5" strokeWidth={1.75} />
+          )}
         </div>
         {showConnector ? <div className="my-1 w-px flex-1 bg-border" /> : null}
       </div>

@@ -45,6 +45,7 @@ import {
   type ListDirectoryResponse__Output,
   type ListProjectsInput,
   type ListProjectsResult,
+  type ListSessionMessagesResponse__Output,
   type ListSessionsInput,
   type ListSkillsInput,
   type MentionCandidate__Output,
@@ -248,6 +249,8 @@ export function normalizeConnectSessionSnapshot(
       ? res.pendingApprovals.map((item) => normalizeConnectPendingApproval(item))
       : [],
     latestSeq: String(res.latestSeq ?? '0'),
+    hasMoreMessages: Boolean(res.hasMoreMessages),
+    oldestMessageSeq: String(res.oldestMessageSeq ?? '0'),
   };
 }
 
@@ -332,20 +335,44 @@ export async function listSessionsViaConnect(
     : [];
 }
 
-/** 拉取指定会话的消息历史与近期流事件快照，并对全部 `repeated` 与 `PendingApproval` 归一化。 @internal */
+/** 拉取指定会话的近期消息历史窗口与近期流事件快照，并对全部 `repeated` 与 `PendingApproval` 归一化。 @internal */
 export async function getSessionSnapshotViaConnect(
   endpoint: ConnectEndpointConfig,
   sessionId: string,
   recentEventLimit = 200,
+  recentMessageLimit = 0,
 ): Promise<GetSessionSnapshotResponse__Output> {
   const res = await invokeConnectUnary<
-    { sessionId: string; recentEventLimit: number },
+    { sessionId: string; recentEventLimit: number; recentMessageLimit?: number },
     Partial<GetSessionSnapshotResponse__Output>
   >(endpoint, 'verdor.core.v1.SessionService', 'GetSessionSnapshot', {
     sessionId,
     recentEventLimit,
+    ...(recentMessageLimit > 0 ? { recentMessageLimit } : {}),
   });
   return normalizeConnectSessionSnapshot(res);
+}
+
+/** 按游标向前分页懒加载指定会话更早期的结构化历史消息。 @internal */
+export async function listSessionMessagesViaConnect(
+  endpoint: ConnectEndpointConfig,
+  sessionId: string,
+  beforeSeq: string | number = 0,
+  limit = 20,
+): Promise<ListSessionMessagesResponse__Output> {
+  const res = await invokeConnectUnary<
+    { sessionId: string; beforeSeq: string; limit: number },
+    Partial<ListSessionMessagesResponse__Output>
+  >(endpoint, 'verdor.core.v1.SessionService', 'ListSessionMessages', {
+    sessionId,
+    beforeSeq: String(beforeSeq || 0),
+    limit,
+  });
+  return {
+    messages: Array.isArray(res.messages) ? res.messages : [],
+    hasMore: Boolean(res.hasMore),
+    oldestSeq: String(res.oldestSeq ?? '0'),
+  };
 }
 
 /** 删除指定会话及可选 Worktree 清理。 @internal */

@@ -9,6 +9,7 @@ import {
   FolderOpen,
   Lightbulb,
   Loader2,
+  MessageCircleQuestion,
   Pencil,
   Search,
   Terminal,
@@ -685,6 +686,14 @@ function renderVerbIcon(
 ): React.ReactNode {
   if (isError) {
     return <AlertCircle className="size-3.5 text-destructive" strokeWidth={1.75} />;
+  }
+  if (verb === 'question') {
+    return (
+      <MessageCircleQuestion
+        className={cn('size-3.5', isRunning ? 'text-amber' : 'text-primary')}
+        strokeWidth={1.75}
+      />
+    );
   }
   if (isRunning) {
     return <Loader2 className="size-3.5 spin-slow text-primary" strokeWidth={1.75} />;

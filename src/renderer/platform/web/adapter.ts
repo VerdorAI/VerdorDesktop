@@ -24,6 +24,16 @@ import type {
   DiscardWorkspaceFilesInput,
   DiscardWorkspaceFilesResponse__Output,
   GetConfigSummaryResponse__Output,
+  ExternalPluginInspectionDto,
+  InspectExternalPluginInput,
+  InstallExternalPluginInput,
+  InstallExternalPluginResult,
+  ScanLocalExternalPluginsInput,
+  ScanLocalExternalPluginsResult,
+  UninstallPluginInput,
+  UninstallPluginResult,
+  UpdateImportedPluginInput,
+  UpdateImportedPluginResult,
   GetDiagnosticsResponse__Output,
   GetFileDiffInput,
   GetFileDiffResponse__Output,
@@ -42,6 +52,7 @@ import type {
   ListDirectoryResponse__Output,
   ListPluginsInput,
   ListPluginsResult,
+  ListSessionMessagesResponse__Output,
   ListSessionsInput,
   ListSkillsInput,
   LocalDaemonProbeResult,
@@ -71,6 +82,7 @@ import type {
   SlashCommandInfo__Output,
   StageWorkspaceFilesInput,
   StageWorkspaceFilesResponse__Output,
+  StreamErrorEvent,
   TaskScope,
   UpdateHarnessConfigInput,
   UpdateSessionSkillsInput,
@@ -343,9 +355,32 @@ export class WebConnectAdapter implements VerdorClient {
     );
   }
 
-  /** 拉取指定会话的完整消息历史与近期流事件快照。 */
-  getSessionSnapshot(sessionId: string, recentEventLimit = 200): Promise<GetSessionSnapshotResponse__Output> {
-    return serviceRpc.getSessionSnapshotViaConnect(this.getEndpointConfig(), sessionId, recentEventLimit);
+  /** 拉取指定会话的近期消息历史窗口与近期流事件快照。 */
+  getSessionSnapshot(
+    sessionId: string,
+    recentEventLimit = 200,
+    recentMessageLimit = 0,
+  ): Promise<GetSessionSnapshotResponse__Output> {
+    return serviceRpc.getSessionSnapshotViaConnect(
+      this.getEndpointConfig(),
+      sessionId,
+      recentEventLimit,
+      recentMessageLimit,
+    );
+  }
+
+  /** 按游标向前分页懒加载指定会话更早期的结构化历史消息。 */
+  listSessionMessages(
+    sessionId: string,
+    beforeSeq: string | number = 0,
+    limit = 20,
+  ): Promise<ListSessionMessagesResponse__Output> {
+    return serviceRpc.listSessionMessagesViaConnect(
+      this.getEndpointConfig(),
+      sessionId,
+      beforeSeq,
+      limit,
+    );
   }
 
   /** 删除指定会话及可选 Worktree 清理。 */
@@ -562,6 +597,28 @@ export class WebConnectAdapter implements VerdorClient {
     return pluginRpc.listPluginBoardStatusViaConnect(this.getEndpointConfig(), workspaceRoot);
   }
 
+  scanLocalExternalPlugins(
+    req?: ScanLocalExternalPluginsInput,
+  ): Promise<ScanLocalExternalPluginsResult> {
+    return pluginRpc.scanLocalExternalPluginsViaConnect(this.getEndpointConfig(), req);
+  }
+
+  inspectExternalPlugin(req: InspectExternalPluginInput): Promise<ExternalPluginInspectionDto> {
+    return pluginRpc.inspectExternalPluginViaConnect(this.getEndpointConfig(), req);
+  }
+
+  installExternalPlugin(req: InstallExternalPluginInput): Promise<InstallExternalPluginResult> {
+    return pluginRpc.installExternalPluginViaConnect(this.getEndpointConfig(), req);
+  }
+
+  updateImportedPlugin(req: UpdateImportedPluginInput): Promise<UpdateImportedPluginResult> {
+    return pluginRpc.updateImportedPluginViaConnect(this.getEndpointConfig(), req);
+  }
+
+  uninstallPlugin(req: UninstallPluginInput): Promise<UninstallPluginResult> {
+    return pluginRpc.uninstallPluginViaConnect(this.getEndpointConfig(), req);
+  }
+
   /** 订阅连接状态变更通知，返回幂等注销函数。 */
   onConnectionState(cb: (state: ConnectionState) => void): () => void {
     return this.streamHub.onConnectionState(cb);
@@ -595,6 +652,11 @@ export class WebConnectAdapter implements VerdorClient {
   /** 订阅后台任务与 PTY 输出帧，返回幂等注销函数。 */
   onBackgroundFrame(cb: (frame: SerializedBackgroundFrame) => void): () => void {
     return this.streamHub.onBackgroundFrame(cb);
+  }
+
+  /** 订阅流异常事件，返回幂等注销函数。 */
+  onStreamError(cb: (info: StreamErrorEvent) => void): () => void {
+    return this.streamHub.onStreamError(cb);
   }
 
   /** 释放微批定时器并中止全部活动会话与后台流订阅（幂等可重复调用）。 */

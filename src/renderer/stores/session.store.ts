@@ -16,6 +16,7 @@ import {
   type PendingApproval__Output,
   type SessionSummary__Output,
   type SessionTagDefinition__Output,
+  type StreamErrorEvent,
 } from '@shared/types/index';
 import {
   applySessionFrames,
@@ -23,6 +24,7 @@ import {
   createEmptySessionViewState,
   hydrateSessionSnapshot,
   mergePendingApprovals,
+  prependOlderSessionMessages,
   type SessionViewState,
 } from '@/entities/timeline/index';
 import { getVerdorClient } from '@/platform/runtime';
@@ -248,6 +250,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   activeTurn: null,
   loadingSessions: false,
   loadingSnapshot: false,
+  loadingOlderMessages: false,
   sendingCommand: false,
   streamGapNotice: null,
   pendingApprovalBySession: {},
@@ -559,6 +562,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     set({
       activeSessionId: sessionId,
       loadingSnapshot: true,
+      loadingOlderMessages: false,
       streamGapNotice: null,
     });
 
@@ -612,9 +616,54 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
           committedTurns: fallbackView.committedTurns,
           activeTurn: fallbackView.activeTurn,
           loadingSnapshot: false,
+          loadingOlderMessages: false,
         });
       }
       return fallbackView;
+    }
+  },
+
+  loadOlderMessages: async () => {
+    const state = get();
+    const sessionId = state.activeSessionId;
+    if (
+      !sessionId ||
+      state.loadingSnapshot ||
+      state.loadingOlderMessages ||
+      !state.view.hasMoreMessages
+    ) {
+      return;
+    }
+    const beforeSeq = state.view.oldestMessageSeq;
+    if (!beforeSeq || beforeSeq === '0') {
+      return;
+    }
+    const gen = selectSessionGen;
+    set({ loadingOlderMessages: true });
+    try {
+      const page = await getVerdorClient().listSessionMessages(sessionId, beforeSeq, 20);
+      if (selectSessionGen !== gen || get().activeSessionId !== sessionId) {
+        return;
+      }
+      set((prev) => {
+        const nextView = prependOlderSessionMessages(prev.view, page);
+        return {
+          view: nextView,
+          committedTurns: nextView.committedTurns,
+          activeTurn: nextView.activeTurn,
+          loadingOlderMessages: false,
+        };
+      });
+    } catch (err) {
+      if (selectSessionGen === gen && get().activeSessionId === sessionId) {
+        set((prev) => ({
+          loadingOlderMessages: false,
+          view: {
+            ...prev.view,
+            lastError: err instanceof Error ? err.message : String(err),
+          },
+        }));
+      }
     }
   },
 
@@ -632,6 +681,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       view: empty,
       committedTurns: empty.committedTurns,
       activeTurn: empty.activeTurn,
+      loadingOlderMessages: false,
       streamGapNotice: null,
     }));
   },
@@ -1151,6 +1201,17 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     }
   },
 
+  handleStreamError: (info) => {
+    if (info.stream === 'session' && info.key && info.key === get().activeSessionId) {
+      set((prev) => ({
+        view: {
+          ...prev.view,
+          lastError: info.error,
+        },
+      }));
+    }
+  },
+
   reset: () => {
     selectSessionGen += 1;
     refreshSessionsGen += 1;
@@ -1168,6 +1229,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       activeTurn: empty.activeTurn,
       loadingSessions: false,
       loadingSnapshot: false,
+      loadingOlderMessages: false,
       sendingCommand: false,
       streamGapNotice: null,
       pendingApprovalBySession: {},

@@ -4,9 +4,11 @@
 export interface GetSessionSnapshotRequest {
   'sessionId'?: (string);
   'recentEventLimit'?: (number);
+  'recentMessageLimit'?: (number);
 }
 
 export interface GetSessionSnapshotRequest__Output {
   'sessionId': (string);
   'recentEventLimit': (number);
+  'recentMessageLimit': (number);
 }

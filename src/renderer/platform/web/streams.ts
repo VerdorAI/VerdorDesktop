@@ -22,6 +22,7 @@ import {
   type SerializedBackgroundFrame,
   type SessionServerFrame__Output,
   type SessionSnapshotRefreshEvent,
+  type StreamErrorEvent,
 } from '@shared/types/index';
 import {
   createRendererStreamBatcher,
@@ -52,6 +53,7 @@ export class WebStreamHub {
   private readonly backgroundFrameListeners = new Set<
     (frame: SerializedBackgroundFrame) => void
   >();
+  private readonly streamErrorListeners = new Set<(info: StreamErrorEvent) => void>();
 
   private readonly sessionStreams = new Map<string, AbortController>();
   private readonly bootstrapStreams = new Map<string, AbortController>();
@@ -279,6 +281,14 @@ export class WebStreamHub {
     };
   }
 
+  /** 注册流异常事件监听器并返回幂等注销函数。 */
+  onStreamError(cb: (info: StreamErrorEvent) => void): () => void {
+    this.streamErrorListeners.add(cb);
+    return () => {
+      this.streamErrorListeners.delete(cb);
+    };
+  }
+
   /** 断开连接时中止全部活动流并冲刷微批队列中剩余帧。 */
   abortAllStreamsAndFlush(): void {
     this.stopWatchNotices();
@@ -462,7 +472,7 @@ export class WebStreamHub {
                 yield next.value;
               }
             }
-            const envelopes = transformSplitEnvelope(4 * 1024 * 1024)(framedChunks());
+            const envelopes = transformSplitEnvelope(64 * 1024 * 1024)(framedChunks());
             for await (const env of envelopes) {
               if (signal.aborted) break;
               if ((env.flags & endStreamFlag) !== 0) {
@@ -584,7 +594,15 @@ export class WebStreamHub {
         },
       );
 
-      if (!response.ok || !response.body) return;
+      if (!response.ok || !response.body) {
+        if (!signal.aborted) {
+          this.emitStreamError({
+            stream: 'notices',
+            error: `WatchNotices HTTP ${response.status}`,
+          });
+        }
+        return;
+      }
 
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
@@ -641,7 +659,16 @@ export class WebStreamHub {
         },
       );
 
-      if (!response.ok || !response.body) return;
+      if (!response.ok || !response.body) {
+        if (!signal.aborted) {
+          this.emitStreamError({
+            stream: 'session',
+            key: sessionId,
+            error: `WatchSession HTTP ${response.status}`,
+          });
+        }
+        return;
+      }
 
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
@@ -666,8 +693,20 @@ export class WebStreamHub {
         }
       }
       this.frameBatcher.flush();
-    } catch {
-      // 主动中止或瞬时断流由上层连接/快照重拉生命周期接管处理
+    } catch (err) {
+      if (!signal.aborted) {
+        this.emitStreamError({
+          stream: 'session',
+          key: sessionId,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+  }
+
+  private emitStreamError(info: StreamErrorEvent): void {
+    for (const listener of this.streamErrorListeners) {
+      listener(info);
     }
   }
 }

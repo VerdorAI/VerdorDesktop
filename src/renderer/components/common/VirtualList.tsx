@@ -78,6 +78,9 @@ export interface VirtualListProps<T> {
   /** 当“是否处于底部”状态翻转时触发（内置边缘去重，仅状态实际变化时回调）。 */
   onAtBottomChange?: (atBottom: boolean) => void;
 
+  /** 底层滚动容器滚动时触发的可选回调（可用于向上滚顶懒加载等场景）。 */
+  onScroll?: (scrollElement: HTMLDivElement) => void;
+
   /** 可选渲染于同一滚动容器顶部、虚拟列表之前的前置节点。 */
   header?: React.ReactNode;
 
@@ -148,6 +151,7 @@ export function VirtualList<T>({
   measureDynamic = true,
   bottomThresholdPx = 48,
   onAtBottomChange,
+  onScroll,
   header,
   footer,
   listRef,
@@ -186,7 +190,11 @@ export function VirtualList<T>({
       atBottomRef.current = nextAtBottom;
       onAtBottomChange?.(nextAtBottom);
     }
-  }, [checkIsAtBottom, onAtBottomChange]);
+    const el = scrollRef.current;
+    if (el) {
+      onScroll?.(el);
+    }
+  }, [checkIsAtBottom, onAtBottomChange, onScroll]);
 
   React.useImperativeHandle(
     listRef,

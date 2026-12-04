@@ -20,8 +20,16 @@ import type {
   MessageTimelineItem,
   TimelineItem,
   TimelineTurn,
+  ToolCallTimelineItem,
 } from '@/entities/timeline/index';
+import {
+  AskUserQuestionCard,
+  isAskUserQuestionToolName,
+  parseAskUserQuestionInput,
+  type AskUserQuestionSubmission,
+} from '@/features/approval/index';
 import { cn } from '@/lib/utils';
+import { useSessionStore } from '@/stores/session.store';
 import type { ChatStageStyle } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { VerdorMarkdown } from '@/components/markdown';
@@ -87,6 +95,20 @@ export interface MessageTurnProps {
    */
   isActiveTurn?: boolean;
   /**
+   * 标识当前轮次是否为整段对话的最末一轮，用于在尚未收到回答前展示交互式问答选择卡。
+   *
+   * @defaultValue false
+   */
+  isLatestTurn?: boolean;
+  /**
+   * 已有阻塞式待审批项覆盖的问题工具 ID 集合（用于避免与 `ApprovalDock` 重复渲染问答卡）。
+   */
+  blockedQuestionToolIds?: ReadonlySet<string>;
+  /**
+   * 非阻塞时间线问答卡提交用户选择时的自定义回调；未传入时默认通过会话命令发送新一轮回答。
+   */
+  onSubmitQuestionReply?: (replyPrompt: string, toolCallId: string) => Promise<void> | void;
+  /**
    * 标识是否源于历史快照回放或虚拟列表重挂载，用于抑制渐进模糊入场动画重复触发。
    *
    * @defaultValue false
@@ -125,9 +147,12 @@ export interface MessageTurnProps {
 export const MessageTurn = React.memo(function MessageTurn({
   turn,
   isActiveTurn = false,
+  isLatestTurn = false,
   isHydrated = false,
   animatedStepIds,
   pendingApprovals,
+  blockedQuestionToolIds,
+  onSubmitQuestionReply,
   capabilities,
   onOpenDiff,
   onOpenCheckpoints,
@@ -136,6 +161,7 @@ export const MessageTurn = React.memo(function MessageTurn({
   className,
 }: MessageTurnProps) {
   const [copied, setCopied] = React.useState(false);
+  const [submittedQuestionIds, setSubmittedQuestionIds] = React.useState<readonly string[]>([]);
 
   const segments = React.useMemo(() => groupTurnSegments(turn.items), [turn.items]);
   const lastActivityIdx = React.useMemo(() => {
@@ -179,6 +205,89 @@ export const MessageTurn = React.memo(function MessageTurn({
   }, [checkpointEval.supported, onOpenCheckpoints]);
 
   const hasPendingApprovals = Boolean(pendingApprovals && pendingApprovals.length > 0);
+  const pendingQuestion = React.useMemo(() => {
+    if (!isLatestTurn) return null;
+    for (let i = turn.items.length - 1; i >= 0; i--) {
+      const item = turn.items[i];
+      if (!item || item.kind !== 'tool_call') continue;
+      const tool: ToolCallTimelineItem = item;
+      if (tool.status === 'completed') continue;
+      if (submittedQuestionIds.includes(tool.toolCallId)) continue;
+      if (
+        blockedQuestionToolIds?.has(tool.toolCallId) ||
+        blockedQuestionToolIds?.has('__ask_question_pending__')
+      ) {
+        continue;
+      }
+      if (
+        pendingApprovals?.some(
+          (approval) =>
+            approval.toolCallId === tool.toolCallId ||
+            isAskUserQuestionToolName(approval.toolName),
+        )
+      ) {
+        continue;
+      }
+      const parsed = parseAskUserQuestionInput(tool.toolName, tool.inputJson);
+      if (parsed) {
+        return { tool, parsed };
+      }
+    }
+    return null;
+  }, [
+    blockedQuestionToolIds,
+    isLatestTurn,
+    pendingApprovals,
+    submittedQuestionIds,
+    turn.items,
+  ]);
+
+  const handleSubmitPendingQuestion = React.useCallback(
+    async (submission: AskUserQuestionSubmission) => {
+      if (!pendingQuestion) return;
+      const { tool } = pendingQuestion;
+      if (onSubmitQuestionReply) {
+        await onSubmitQuestionReply(submission.replyPrompt, tool.toolCallId);
+        setSubmittedQuestionIds((prev) =>
+          prev.includes(tool.toolCallId) ? prev : [...prev, tool.toolCallId],
+        );
+        return;
+      }
+
+      const storeState = useSessionStore.getState();
+      const targetSessionId = storeState.activeSessionId;
+      if (!targetSessionId) {
+        throw new Error('当前未选中会话，无法提交回答');
+      }
+      const isSessionRunning = storeState.view.turnStatus === 'TURN_STATUS_RUNNING';
+      if (!isSessionRunning) {
+        await storeState.sendCommand({
+          sessionId: targetSessionId,
+          submitTurn: { prompt: submission.replyPrompt, mentions: [] },
+        });
+      } else if (capabilities?.supportsFollowUp) {
+        await storeState.sendCommand({
+          sessionId: targetSessionId,
+          followUp: { text: submission.replyPrompt },
+        });
+      } else if (capabilities?.supportsSteer) {
+        await storeState.sendCommand({
+          sessionId: targetSessionId,
+          steer: { text: submission.replyPrompt },
+        });
+      } else {
+        await storeState.sendCommand({
+          sessionId: targetSessionId,
+          submitTurn: { prompt: submission.replyPrompt, mentions: [] },
+        });
+      }
+      setSubmittedQuestionIds((prev) =>
+        prev.includes(tool.toolCallId) ? prev : [...prev, tool.toolCallId],
+      );
+    },
+    [capabilities?.supportsFollowUp, capabilities?.supportsSteer, onSubmitQuestionReply, pendingQuestion],
+  );
+
   const showFooterActions = !isActiveTurn && assistantPlainText.length > 0;
 
   if (segments.length === 0 && !hasPendingApprovals) {
@@ -411,6 +520,17 @@ export const MessageTurn = React.memo(function MessageTurn({
             onOpenDiff={onOpenDiff}
           />
         )
+      ) : null}
+
+      {pendingQuestion ? (
+        <div className={cn(isPrecision && 'sm:pl-[90px]')}>
+          <AskUserQuestionCard
+            parsed={pendingQuestion.parsed}
+            rawInputJson={pendingQuestion.tool.inputJson}
+            mode="turn"
+            onSubmit={handleSubmitPendingQuestion}
+          />
+        </div>
       ) : null}
 
       {showFooterActions ? (

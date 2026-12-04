@@ -18,6 +18,7 @@ import type {
   DesktopPreferences,
   NoticeFrame__Output,
   RemoteNodeProfile,
+  StreamErrorEvent,
 } from '../../shared/types';
 
 // ==============================
@@ -69,6 +70,7 @@ export type ConnectionPreloadApi = Pick<
   | 'listHarnesses'
   | 'onConnectionState'
   | 'onNotice'
+  | 'onStreamError'
 >;
 
 /**
@@ -99,4 +101,5 @@ export const connectionApi: ConnectionPreloadApi = {
 
   onConnectionState: (cb) => subscribeIpcEvent<ConnectionState>(IPC_EVENTS.connectionState, cb),
   onNotice: (cb) => subscribeIpcEvent<NoticeFrame__Output>(IPC_EVENTS.noticeFrame, cb),
+  onStreamError: (cb) => subscribeIpcEvent<StreamErrorEvent>(IPC_EVENTS.streamError, cb),
 };

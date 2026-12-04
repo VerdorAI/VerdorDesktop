@@ -12,6 +12,7 @@ import type {
   SessionSnapshotRefreshEvent,
   SessionSummary__Output,
   SessionTagDefinition__Output,
+  StreamErrorEvent,
   UpdateSessionMetadataInput,
   UpsertTagDefinitionInput,
 } from '@shared/types/index';
@@ -145,6 +146,8 @@ export interface SessionStoreState {
   loadingSessions: boolean;
   /** 是否正在加载选中会话的历史快照。 */
   loadingSnapshot: boolean;
+  /** 是否正在向上分页懒加载更早期的历史消息。 */
+  loadingOlderMessages: boolean;
   /** 是否正在发送会话控制或对话输入指令。 */
   sendingCommand: boolean;
   /** 断流或重连快照同步通知横幅状态；无提示或已关闭时为 `null`。 */
@@ -211,6 +214,10 @@ export interface SessionStoreState {
    */
   selectSession: (sessionId: string) => Promise<SessionViewState>;
   /**
+   * 基于当前 `view.oldestMessageSeq` 游标向前懒加载一页更早期的历史消息并无损合并至时间线顶部。
+   */
+  loadOlderMessages: () => Promise<void>;
+  /**
    * 退出当前活跃会话（先冲刷帧并 `unwatchSession`）进入新建会话草稿空态，并可选更新默认工作区路径。
    */
   openNewSessionDraft: (workspaceRoot?: string) => void;
@@ -275,6 +282,10 @@ export interface SessionStoreState {
    * 处理全局通知帧（`sessionChanged`、`approvalPending`、`approvalResolved`）。
    */
   handleNotice: (frame: NoticeFrame__Output) => void;
+  /**
+   * 处理主进程或 Web 流中心转发的非取消类流异常事件；若作用于当前激活会话则同步更新 `view.lastError`。
+   */
+  handleStreamError: (info: StreamErrorEvent) => void;
   /** 销毁流式批处理器并将所有会话列表、视图与计数状态重置为初始空值。 */
   reset: () => void;
 }

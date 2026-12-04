@@ -106,6 +106,8 @@ function makeSnapshot(
     recentEvents: [],
     pendingApprovals,
     latestSeq: session.latestSeq || '1',
+    hasMoreMessages: false,
+    oldestMessageSeq: '0',
   };
 }
 

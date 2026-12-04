@@ -2,11 +2,16 @@ import { ipcMain } from 'electron';
 import { IPC_INVOKE } from '../../shared/contracts/channels';
 import type {
   GetPluginViewInput,
+  InspectExternalPluginInput,
+  InstallExternalPluginInput,
   InvokePluginActionInput,
   ListPluginsInput,
   PreviewLinkInput,
   ReadPluginAssetInput,
+  ScanLocalExternalPluginsInput,
   SetPluginTrustInput,
+  UninstallPluginInput,
+  UpdateImportedPluginInput,
 } from '../../shared/types';
 import type { ConnectionManager } from '../connection-manager';
 
@@ -49,6 +54,21 @@ export function registerPluginIpc(manager: ConnectionManager): string[] {
   ipcMain.handle(IPC_INVOKE.pluginListBoardStatus, (_evt, workspaceRoot?: string) =>
     bridge.listPluginBoardStatus(workspaceRoot),
   );
+  ipcMain.handle(IPC_INVOKE.pluginScanLocalExternal, (_evt, req?: ScanLocalExternalPluginsInput) =>
+    bridge.scanLocalExternalPlugins(req),
+  );
+  ipcMain.handle(IPC_INVOKE.pluginInspectExternal, (_evt, req: InspectExternalPluginInput) =>
+    bridge.inspectExternalPlugin(req),
+  );
+  ipcMain.handle(IPC_INVOKE.pluginInstallExternal, (_evt, req: InstallExternalPluginInput) =>
+    bridge.installExternalPlugin(req),
+  );
+  ipcMain.handle(IPC_INVOKE.pluginUpdateImported, (_evt, req: UpdateImportedPluginInput) =>
+    bridge.updateImportedPlugin(req),
+  );
+  ipcMain.handle(IPC_INVOKE.pluginUninstall, (_evt, req: UninstallPluginInput) =>
+    bridge.uninstallPlugin(req),
+  );
 
   return [
     IPC_INVOKE.pluginPreviewLink,
@@ -58,5 +78,10 @@ export function registerPluginIpc(manager: ConnectionManager): string[] {
     IPC_INVOKE.pluginGetView,
     IPC_INVOKE.pluginInvokeAction,
     IPC_INVOKE.pluginListBoardStatus,
+    IPC_INVOKE.pluginScanLocalExternal,
+    IPC_INVOKE.pluginInspectExternal,
+    IPC_INVOKE.pluginInstallExternal,
+    IPC_INVOKE.pluginUpdateImported,
+    IPC_INVOKE.pluginUninstall,
   ];
 }

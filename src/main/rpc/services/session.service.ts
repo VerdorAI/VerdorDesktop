@@ -10,6 +10,7 @@ import {
   type CreateSessionStreamEnvelope,
   type DeleteSessionResponse__Output,
   type GetSessionSnapshotResponse__Output,
+  type ListSessionMessagesResponse__Output,
   type ListSessionsInput,
   type SendSessionCommandInput,
   type SendSessionCommandResponse__Output,
@@ -222,11 +223,12 @@ export class SessionRpcService {
     sessionId: string,
     recentEventLimit = 200,
     nodeId?: string,
+    recentMessageLimit = 0,
   ): Promise<GetSessionSnapshotResponse__Output> {
     const conn = this.pool.require('SessionService', nodeId);
     return new Promise((resolve, reject) => {
       conn.session.getSessionSnapshot(
-        { sessionId, recentEventLimit },
+        { sessionId, recentEventLimit, recentMessageLimit },
         conn.buildMetadata(),
         conn.buildCallOptions(),
         (err, res) => {
@@ -246,6 +248,45 @@ export class SessionRpcService {
             pendingApprovals: (res.pendingApprovals ?? []).map((item) =>
               normalizePendingApproval(item),
             ),
+            hasMoreMessages: Boolean(res.hasMoreMessages),
+            oldestMessageSeq: res.oldestMessageSeq || '0',
+          });
+        },
+      );
+    });
+  }
+
+  /**
+   * 按游标向前分页懒加载指定会话更早期的历史消息切片。
+   *
+   * @param sessionId - 目标会话 ID
+   * @param beforeSeq - 仅拉取 `seq < beforeSeq` 的消息（`0` 表示从最新开始）
+   * @param limit - 本页最大消息条数，默认 `20`
+   * @param nodeId - 目标节点标识，省略时使用连接池当前活跃节点
+   * @returns 按 `seq` 升序排列的消息分页结果
+   * @throws Error 未连接节点同步抛错；gRPC 失败时异步拒绝
+   */
+  public listSessionMessages(
+    sessionId: string,
+    beforeSeq: string | number = 0,
+    limit = 20,
+    nodeId?: string,
+  ): Promise<ListSessionMessagesResponse__Output> {
+    const conn = this.pool.require('SessionService', nodeId);
+    return new Promise((resolve, reject) => {
+      conn.session.listSessionMessages(
+        { sessionId, beforeSeq: String(beforeSeq || 0), limit },
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve({
+            messages: res?.messages ?? [],
+            hasMore: Boolean(res?.hasMore),
+            oldestSeq: res?.oldestSeq || '0',
           });
         },
       );

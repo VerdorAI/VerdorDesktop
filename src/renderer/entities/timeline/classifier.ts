@@ -26,7 +26,47 @@ export { parseDiffStats } from './diff-parser';
 // 私有基础动词启发式分类
 // ==============================
 
+function isQuestionToolName(normalizedToolName: string): boolean {
+  if (!normalizedToolName) return false;
+  return (
+    normalizedToolName === 'ask_question' ||
+    normalizedToolName === 'askuserquestion' ||
+    normalizedToolName === 'ask_user_question' ||
+    normalizedToolName.endsWith(':ask_question') ||
+    normalizedToolName.endsWith('.ask_question') ||
+    normalizedToolName.endsWith(':askuserquestion') ||
+    normalizedToolName.endsWith('.askuserquestion') ||
+    normalizedToolName.includes('askuserquestion')
+  );
+}
+
+function extractQuestionTarget(input: Record<string, unknown> | null): string {
+  if (!input) return '';
+  const questions = Array.isArray(input.questions) ? input.questions : null;
+  if (questions && questions.length > 0) {
+    const first = questions[0];
+    const firstRecord =
+      first && typeof first === 'object' && !Array.isArray(first)
+        ? (first as Record<string, unknown>)
+        : null;
+    const header = firstRecord && typeof firstRecord.header === 'string' ? firstRecord.header.trim() : '';
+    const prompt = firstRecord && typeof firstRecord.question === 'string' ? firstRecord.question.trim() : '';
+    const summary = header || prompt;
+    if (questions.length > 1) {
+      return summary ? `${questions.length} 个问题 · ${summary}` : `${questions.length} 个问题`;
+    }
+    return summary || '1 个问题';
+  }
+  if (typeof input.question === 'string' && input.question.trim()) {
+    return input.question.trim();
+  }
+  return '';
+}
+
 function classifyBaseVerb(normalizedToolName: string): ActivityVerbKind {
+  if (isQuestionToolName(normalizedToolName)) {
+    return 'question';
+  }
   if (
     normalizedToolName.includes('think') ||
     normalizedToolName.includes('reason')
@@ -178,7 +218,9 @@ export function classifyActivityStep(
   const diffStats = verb === 'edit' ? parseDiffStats(inputJson, output) : undefined;
 
   let target = '';
-  if (verb === 'read' || verb === 'edit') {
+  if (verb === 'question') {
+    target = extractQuestionTarget(input) || '向您确认问题';
+  } else if (verb === 'read' || verb === 'edit') {
     target = filePath || toolName;
   } else if (verb === 'search') {
     target = query || filePath || toolName;

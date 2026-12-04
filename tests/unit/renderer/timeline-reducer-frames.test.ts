@@ -7,6 +7,7 @@ import {
   applySessionFrame,
   createEmptySessionViewState,
   hydrateSessionSnapshot,
+  prependOlderSessionMessages,
   type SessionViewState,
   type ToolCallTimelineItem,
 } from '@/entities/timeline/index';
@@ -35,6 +36,8 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
       latestSeq: '5',
       pendingApprovals: [],
       recentEvents: [],
+      hasMoreMessages: false,
+      oldestMessageSeq: '1',
       messages: [
         {
           messageId: 'm1',
@@ -107,6 +110,8 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
       latestSeq: '0',
       messages: [],
       pendingApprovals: [],
+      hasMoreMessages: false,
+      oldestMessageSeq: '0',
       recentEvents: [
         makeFrame({
           seq: '10',
@@ -149,6 +154,8 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
       latestSeq: '5',
       pendingApprovals: [],
       recentEvents: [],
+      hasMoreMessages: false,
+      oldestMessageSeq: '1',
       messages: [
         {
           messageId: 'm1',
@@ -545,5 +552,226 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
     expect(toasts).toHaveLength(1);
     expect(toasts[0]?.message).toContain('已预约切换为全自动模式');
     expect(toasts[0]?.level).toBe('info');
+  });
+
+  it('restores active-turn tools from recentEvents when messages already contain historical turns and current user prompt (BUG 0011)', () => {
+    const snapshot: GetSessionSnapshotResponse__Output = {
+      session: makeSessionSummary({
+        latestSeq: '15',
+        activeTurnId: 'turn-2',
+        turnStatus: 'TURN_STATUS_RUNNING',
+      }),
+      latestSeq: '15',
+      pendingApprovals: [],
+      hasMoreMessages: false,
+      oldestMessageSeq: '1',
+      messages: [
+        {
+          messageId: 'm1',
+          sessionId: 'sess-1',
+          seq: '1',
+          turnId: 'turn-1',
+          role: 'MESSAGE_ROLE_USER',
+          createdUnixMs: '1700000001000',
+          blocks: [{ block: 'text', text: { text: '第一轮问题' } }],
+        },
+        {
+          messageId: 'm2',
+          sessionId: 'sess-1',
+          seq: '5',
+          turnId: 'turn-1',
+          role: 'MESSAGE_ROLE_ASSISTANT',
+          createdUnixMs: '1700000002000',
+          blocks: [{ block: 'text', text: { text: '第一轮回答' } }],
+        },
+        {
+          messageId: 'm3',
+          sessionId: 'sess-1',
+          seq: '10',
+          turnId: 'turn-2',
+          role: 'MESSAGE_ROLE_USER',
+          createdUnixMs: '1700000010000',
+          blocks: [{ block: 'text', text: { text: '开始执行第二轮循环' } }],
+        },
+      ],
+      recentEvents: [
+        // 历史轮次 turn-1 的尾部事件，必须被幂等忽略而不重复造轮
+        makeFrame({
+          seq: '5',
+          turnId: 'turn-1',
+          event: 'turnSettled',
+          turnSettled: {
+            status: 'TURN_STATUS_COMPLETED',
+            errorMessage: '',
+            undoCount: 0,
+            turnUsage: null,
+          },
+        }),
+        // 活跃轮次 turn-2 的 userTurnCommitted（m3 已在 messages 中，不可重复插入 user 气泡）
+        makeFrame({
+          seq: '10',
+          turnId: 'turn-2',
+          event: 'userTurnCommitted',
+          userTurnCommitted: {
+            messageId: 'm3',
+            clientCmdId: 'cmd-2',
+            clientId: 'cli-1',
+            prompt: '开始执行第二轮循环',
+            mentions: [],
+          },
+        }),
+        // 活跃轮次已执行完成的工具与正在执行的工具（切换回来必须完整可见）
+        makeFrame({
+          seq: '11',
+          turnId: 'turn-2',
+          event: 'toolCallStarted',
+          toolCallStarted: {
+            toolCallId: 'tc-done',
+            toolName: 'read_file',
+            inputJson: '{"file_path":"src/main.ts"}',
+          },
+        }),
+        makeFrame({
+          seq: '12',
+          turnId: 'turn-2',
+          event: 'toolCallCompleted',
+          toolCallCompleted: {
+            toolCallId: 'tc-done',
+            toolName: 'read_file',
+            output: 'export const ok = true;',
+            isError: false,
+            durationMs: '18',
+          },
+        }),
+        makeFrame({
+          seq: '13',
+          turnId: 'turn-2',
+          event: 'toolCallStarted',
+          toolCallStarted: {
+            toolCallId: 'tc-running',
+            toolName: 'run_command',
+            inputJson: '{"command":"pnpm test"}',
+          },
+        }),
+        makeFrame({
+          seq: '14',
+          turnId: 'turn-2',
+          event: 'thinkingDelta',
+          thinkingDelta: { itemId: 'th-2', delta: '分析测试结果中…' },
+        }),
+      ],
+    };
+
+    const hydrated = hydrateSessionSnapshot(snapshot);
+    expect(hydrated.committedTurns).toHaveLength(1);
+    expect(hydrated.committedTurns[0]?.turnId).toBe('turn-1');
+
+    expect(hydrated.activeTurn).not.toBeNull();
+    expect(hydrated.activeTurn?.turnId).toBe('turn-2');
+    expect(hydrated.activeTurn?.status).toBe('running');
+
+    const userItems =
+      hydrated.activeTurn?.items.filter(
+        (i): i is import('@/entities/timeline/index').MessageTimelineItem => i.kind === 'user',
+      ) ?? [];
+    expect(userItems).toHaveLength(1);
+    expect(userItems[0]?.text).toBe('开始执行第二轮循环');
+
+    const tools =
+      hydrated.activeTurn?.items.filter(
+        (i): i is ToolCallTimelineItem => i.kind === 'tool_call',
+      ) ?? [];
+    expect(tools).toHaveLength(2);
+    expect(tools[0]).toMatchObject({
+      toolCallId: 'tc-done',
+      status: 'completed',
+      output: 'export const ok = true;',
+    });
+    expect(tools[1]).toMatchObject({
+      toolCallId: 'tc-running',
+      status: 'running',
+    });
+    expect(hydrated.activeTurn?.items.some((i) => i.kind === 'thinking')).toBe(true);
+    expect(hydrated.latestSeq).toBe('15');
+  });
+
+  it('prepends older lazy-loaded messages and merges split boundary turns without duplicates', () => {
+    const initialSnapshot: GetSessionSnapshotResponse__Output = {
+      session: makeSessionSummary({ latestSeq: '10', turnStatus: 'TURN_STATUS_COMPLETED' }),
+      latestSeq: '10',
+      pendingApprovals: [],
+      recentEvents: [],
+      hasMoreMessages: true,
+      oldestMessageSeq: '6',
+      messages: [
+        {
+          messageId: 'm-split-assistant',
+          sessionId: 'sess-1',
+          seq: '6',
+          turnId: 'turn-2',
+          role: 'MESSAGE_ROLE_ASSISTANT',
+          createdUnixMs: '1700000006000',
+          blocks: [{ block: 'text', text: { text: '第二轮回答' } }],
+        },
+        {
+          messageId: 'm-latest-user',
+          sessionId: 'sess-1',
+          seq: '9',
+          turnId: 'turn-3',
+          role: 'MESSAGE_ROLE_USER',
+          createdUnixMs: '1700000009000',
+          blocks: [{ block: 'text', text: { text: '第三轮问题' } }],
+        },
+      ],
+    };
+
+    const view1 = hydrateSessionSnapshot(initialSnapshot);
+    expect(view1.hasMoreMessages).toBe(true);
+    expect(view1.oldestMessageSeq).toBe('6');
+    expect(view1.committedTurns.map((t) => t.turnId)).toEqual(['turn-2', 'turn-3']);
+
+    // 向上懒加载一页：包含更早完整的 turn-1 以及跨页拆分的 turn-2 用户提问
+    const view2 = prependOlderSessionMessages(view1, {
+      hasMore: false,
+      oldestSeq: '1',
+      messages: [
+        {
+          messageId: 'm1-user',
+          sessionId: 'sess-1',
+          seq: '1',
+          turnId: 'turn-1',
+          role: 'MESSAGE_ROLE_USER',
+          createdUnixMs: '1700000001000',
+          blocks: [{ block: 'text', text: { text: '第一轮问题' } }],
+        },
+        {
+          messageId: 'm1-assistant',
+          sessionId: 'sess-1',
+          seq: '2',
+          turnId: 'turn-1',
+          role: 'MESSAGE_ROLE_ASSISTANT',
+          createdUnixMs: '1700000002000',
+          blocks: [{ block: 'text', text: { text: '第一轮回答' } }],
+        },
+        {
+          messageId: 'm-split-user',
+          sessionId: 'sess-1',
+          seq: '5',
+          turnId: 'turn-2',
+          role: 'MESSAGE_ROLE_USER',
+          createdUnixMs: '1700000005000',
+          blocks: [{ block: 'text', text: { text: '第二轮问题' } }],
+        },
+      ],
+    });
+
+    expect(view2.hasMoreMessages).toBe(false);
+    expect(view2.oldestMessageSeq).toBe('1');
+    expect(view2.committedTurns.map((t) => t.turnId)).toEqual(['turn-1', 'turn-2', 'turn-3']);
+    // 跨页的 turn-2 必须合并为单个轮次且用户提问在前、助手回复在后
+    expect(view2.committedTurns[1]?.items.map((i) => i.id)).toEqual([
+      'm-split-user-text-0',
+      'm-split-assistant-text-0',
+    ]);
   });
 });

@@ -93,6 +93,7 @@ export const ActiveTurnTail = React.memo(function ActiveTurnTail({
         <MessageTurn
           turn={activeTurn}
           isActiveTurn
+          isLatestTurn
           isHydrated={false}
           chatStageStyle={chatStageStyle}
           livePhase={liveSnapshot.phase}

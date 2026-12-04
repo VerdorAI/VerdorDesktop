@@ -16,6 +16,18 @@
  */
 
 export type {
+  ExternalMcpServerPreviewDto,
+  ExternalPluginCandidateDto,
+  ExternalPluginEcosystemDto,
+  ExternalPluginInspectionDto,
+  ExternalPluginSourceKindDto,
+  ImportCompatibilityItemDto,
+  ImportCompatibilityStatusDto,
+  ImportEnvRequirementDto,
+  ImportedPluginOriginDto,
+  InspectExternalPluginInput,
+  InstallExternalPluginInput,
+  InstallExternalPluginResult,
   ListPluginsInput,
   ListPluginsResult,
   PluginInfoDto,
@@ -29,7 +41,13 @@ export type {
   PluginToolInfoDto,
   ReadPluginAssetInput,
   ReadPluginAssetResult,
+  ScanLocalExternalPluginsInput,
+  ScanLocalExternalPluginsResult,
   SetPluginTrustInput,
+  UninstallPluginInput,
+  UninstallPluginResult,
+  UpdateImportedPluginInput,
+  UpdateImportedPluginResult,
 } from './manifest';
 
 export type {
@@ -44,6 +62,12 @@ export type {
 } from './view';
 
 export {
+  normalizeExternalEcosystem,
+  normalizeExternalPluginCandidate,
+  normalizeExternalPluginInspection,
+  normalizeExternalSourceKind,
+  normalizeImportCompatibilityStatus,
+  normalizeImportedPluginOrigin,
   normalizePluginInfo,
   normalizePluginLifecycleState,
   normalizePluginRuntimeKind,

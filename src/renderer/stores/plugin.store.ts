@@ -331,4 +331,52 @@ export const usePluginStore = create<PluginStoreState>((set, get) => ({
       pendingComposeQuote: null,
     });
   },
+
+  scanLocalExternalPlugins: async (req) => {
+    const client = getVerdorClient();
+    if (typeof client.scanLocalExternalPlugins !== 'function') {
+      return { candidates: [], warnings: [] };
+    }
+    return client.scanLocalExternalPlugins(req);
+  },
+
+  inspectExternalPlugin: async (req) => {
+    const client = getVerdorClient();
+    if (typeof client.inspectExternalPlugin !== 'function') {
+      throw new Error('当前连接的设备服务暂不支持外部插件探测');
+    }
+    return client.inspectExternalPlugin(req);
+  },
+
+  installExternalPlugin: async (req) => {
+    const client = getVerdorClient();
+    if (typeof client.installExternalPlugin !== 'function') {
+      throw new Error('当前连接的设备服务暂不支持外部插件安装');
+    }
+    const res = await client.installExternalPlugin(req);
+    await get().refreshPlugins('');
+    return res;
+  },
+
+  updateImportedPlugin: async (req) => {
+    const client = getVerdorClient();
+    if (typeof client.updateImportedPlugin !== 'function') {
+      throw new Error('当前连接的设备服务暂不支持插件更新');
+    }
+    const res = await client.updateImportedPlugin(req);
+    if (res.updated) {
+      await get().refreshPlugins('');
+    }
+    return res;
+  },
+
+  uninstallPlugin: async (req) => {
+    const client = getVerdorClient();
+    if (typeof client.uninstallPlugin !== 'function') {
+      throw new Error('当前连接的设备服务暂不支持插件卸载');
+    }
+    const res = await client.uninstallPlugin(req);
+    await get().refreshPlugins('');
+    return res;
+  },
 }));

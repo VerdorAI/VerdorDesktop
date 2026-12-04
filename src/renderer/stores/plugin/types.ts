@@ -3,10 +3,20 @@
  */
 
 import type {
+  ExternalPluginInspectionDto,
+  InspectExternalPluginInput,
+  InstallExternalPluginInput,
+  InstallExternalPluginResult,
   InvokePluginActionResult,
   NoticeFrame__Output,
   PluginBoardStatusItemDto,
   PluginInfoDto,
+  ScanLocalExternalPluginsInput,
+  ScanLocalExternalPluginsResult,
+  UninstallPluginInput,
+  UninstallPluginResult,
+  UpdateImportedPluginInput,
+  UpdateImportedPluginResult,
 } from '@shared/types/index';
 import type { CachedPluginViewEntry } from '@/features/plugins/sdui/viewCache';
 
@@ -118,4 +128,16 @@ export interface PluginStoreState {
   setPendingComposeQuote: (quote: string | null) => void;
   /** 注销全部插件在右侧栏的注册槽位，并重置插件列表、视图缓存与通知状态。 */
   reset: () => void;
+  /** 扫描本机已安装的 Claude Code 与 Codex 插件缓存。 */
+  scanLocalExternalPlugins: (
+    req?: ScanLocalExternalPluginsInput,
+  ) => Promise<ScanLocalExternalPluginsResult>;
+  /** 探测外部插件或市场来源并生成兼容性与环境变量预览。 */
+  inspectExternalPlugin: (req: InspectExternalPluginInput) => Promise<ExternalPluginInspectionDto>;
+  /** 导入并安装外部插件后自动刷新插件清单。 */
+  installExternalPlugin: (req: InstallExternalPluginInput) => Promise<InstallExternalPluginResult>;
+  /** 检查或执行已导入插件版本更新，并在成功更新后刷新插件清单。 */
+  updateImportedPlugin: (req: UpdateImportedPluginInput) => Promise<UpdateImportedPluginResult>;
+  /** 卸载全局已安装插件并刷新插件清单。 */
+  uninstallPlugin: (req: UninstallPluginInput) => Promise<UninstallPluginResult>;
 }

@@ -11,6 +11,8 @@ import type { DeleteTagDefinitionRequest as _verdor_core_v1_DeleteTagDefinitionR
 import type { DeleteTagDefinitionResponse as _verdor_core_v1_DeleteTagDefinitionResponse, DeleteTagDefinitionResponse__Output as _verdor_core_v1_DeleteTagDefinitionResponse__Output } from '../../../verdor/core/v1/DeleteTagDefinitionResponse';
 import type { GetSessionSnapshotRequest as _verdor_core_v1_GetSessionSnapshotRequest, GetSessionSnapshotRequest__Output as _verdor_core_v1_GetSessionSnapshotRequest__Output } from '../../../verdor/core/v1/GetSessionSnapshotRequest';
 import type { GetSessionSnapshotResponse as _verdor_core_v1_GetSessionSnapshotResponse, GetSessionSnapshotResponse__Output as _verdor_core_v1_GetSessionSnapshotResponse__Output } from '../../../verdor/core/v1/GetSessionSnapshotResponse';
+import type { ListSessionMessagesRequest as _verdor_core_v1_ListSessionMessagesRequest, ListSessionMessagesRequest__Output as _verdor_core_v1_ListSessionMessagesRequest__Output } from '../../../verdor/core/v1/ListSessionMessagesRequest';
+import type { ListSessionMessagesResponse as _verdor_core_v1_ListSessionMessagesResponse, ListSessionMessagesResponse__Output as _verdor_core_v1_ListSessionMessagesResponse__Output } from '../../../verdor/core/v1/ListSessionMessagesResponse';
 import type { ListSessionsRequest as _verdor_core_v1_ListSessionsRequest, ListSessionsRequest__Output as _verdor_core_v1_ListSessionsRequest__Output } from '../../../verdor/core/v1/ListSessionsRequest';
 import type { ListSessionsResponse as _verdor_core_v1_ListSessionsResponse, ListSessionsResponse__Output as _verdor_core_v1_ListSessionsResponse__Output } from '../../../verdor/core/v1/ListSessionsResponse';
 import type { ListTagDefinitionsRequest as _verdor_core_v1_ListTagDefinitionsRequest, ListTagDefinitionsRequest__Output as _verdor_core_v1_ListTagDefinitionsRequest__Output } from '../../../verdor/core/v1/ListTagDefinitionsRequest';
@@ -65,6 +67,15 @@ export interface SessionServiceClient extends grpc.Client {
   getSessionSnapshot(argument: _verdor_core_v1_GetSessionSnapshotRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_GetSessionSnapshotResponse__Output>): grpc.ClientUnaryCall;
   getSessionSnapshot(argument: _verdor_core_v1_GetSessionSnapshotRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetSessionSnapshotResponse__Output>): grpc.ClientUnaryCall;
   getSessionSnapshot(argument: _verdor_core_v1_GetSessionSnapshotRequest, callback: grpc.requestCallback<_verdor_core_v1_GetSessionSnapshotResponse__Output>): grpc.ClientUnaryCall;
+  
+  ListSessionMessages(argument: _verdor_core_v1_ListSessionMessagesRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ListSessionMessagesResponse__Output>): grpc.ClientUnaryCall;
+  ListSessionMessages(argument: _verdor_core_v1_ListSessionMessagesRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_ListSessionMessagesResponse__Output>): grpc.ClientUnaryCall;
+  ListSessionMessages(argument: _verdor_core_v1_ListSessionMessagesRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ListSessionMessagesResponse__Output>): grpc.ClientUnaryCall;
+  ListSessionMessages(argument: _verdor_core_v1_ListSessionMessagesRequest, callback: grpc.requestCallback<_verdor_core_v1_ListSessionMessagesResponse__Output>): grpc.ClientUnaryCall;
+  listSessionMessages(argument: _verdor_core_v1_ListSessionMessagesRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ListSessionMessagesResponse__Output>): grpc.ClientUnaryCall;
+  listSessionMessages(argument: _verdor_core_v1_ListSessionMessagesRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_ListSessionMessagesResponse__Output>): grpc.ClientUnaryCall;
+  listSessionMessages(argument: _verdor_core_v1_ListSessionMessagesRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ListSessionMessagesResponse__Output>): grpc.ClientUnaryCall;
+  listSessionMessages(argument: _verdor_core_v1_ListSessionMessagesRequest, callback: grpc.requestCallback<_verdor_core_v1_ListSessionMessagesResponse__Output>): grpc.ClientUnaryCall;
   
   ListSessions(argument: _verdor_core_v1_ListSessionsRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ListSessionsResponse__Output>): grpc.ClientUnaryCall;
   ListSessions(argument: _verdor_core_v1_ListSessionsRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_ListSessionsResponse__Output>): grpc.ClientUnaryCall;
@@ -129,6 +140,8 @@ export interface SessionServiceHandlers extends grpc.UntypedServiceImplementatio
   
   GetSessionSnapshot: grpc.handleUnaryCall<_verdor_core_v1_GetSessionSnapshotRequest__Output, _verdor_core_v1_GetSessionSnapshotResponse>;
   
+  ListSessionMessages: grpc.handleUnaryCall<_verdor_core_v1_ListSessionMessagesRequest__Output, _verdor_core_v1_ListSessionMessagesResponse>;
+  
   ListSessions: grpc.handleUnaryCall<_verdor_core_v1_ListSessionsRequest__Output, _verdor_core_v1_ListSessionsResponse>;
   
   ListTagDefinitions: grpc.handleUnaryCall<_verdor_core_v1_ListTagDefinitionsRequest__Output, _verdor_core_v1_ListTagDefinitionsResponse>;
@@ -149,6 +162,7 @@ export interface SessionServiceDefinition extends grpc.ServiceDefinition {
   DeleteSession: MethodDefinition<_verdor_core_v1_DeleteSessionRequest, _verdor_core_v1_DeleteSessionResponse, _verdor_core_v1_DeleteSessionRequest__Output, _verdor_core_v1_DeleteSessionResponse__Output>
   DeleteTagDefinition: MethodDefinition<_verdor_core_v1_DeleteTagDefinitionRequest, _verdor_core_v1_DeleteTagDefinitionResponse, _verdor_core_v1_DeleteTagDefinitionRequest__Output, _verdor_core_v1_DeleteTagDefinitionResponse__Output>
   GetSessionSnapshot: MethodDefinition<_verdor_core_v1_GetSessionSnapshotRequest, _verdor_core_v1_GetSessionSnapshotResponse, _verdor_core_v1_GetSessionSnapshotRequest__Output, _verdor_core_v1_GetSessionSnapshotResponse__Output>
+  ListSessionMessages: MethodDefinition<_verdor_core_v1_ListSessionMessagesRequest, _verdor_core_v1_ListSessionMessagesResponse, _verdor_core_v1_ListSessionMessagesRequest__Output, _verdor_core_v1_ListSessionMessagesResponse__Output>
   ListSessions: MethodDefinition<_verdor_core_v1_ListSessionsRequest, _verdor_core_v1_ListSessionsResponse, _verdor_core_v1_ListSessionsRequest__Output, _verdor_core_v1_ListSessionsResponse__Output>
   ListTagDefinitions: MethodDefinition<_verdor_core_v1_ListTagDefinitionsRequest, _verdor_core_v1_ListTagDefinitionsResponse, _verdor_core_v1_ListTagDefinitionsRequest__Output, _verdor_core_v1_ListTagDefinitionsResponse__Output>
   SendSessionCommand: MethodDefinition<_verdor_core_v1_SendSessionCommandRequest, _verdor_core_v1_SendSessionCommandResponse, _verdor_core_v1_SendSessionCommandRequest__Output, _verdor_core_v1_SendSessionCommandResponse__Output>

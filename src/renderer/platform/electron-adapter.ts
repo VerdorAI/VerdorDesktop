@@ -29,6 +29,16 @@ import {
   DiscardWorkspaceFilesInput,
   DiscardWorkspaceFilesResponse__Output,
   GetConfigSummaryResponse__Output,
+  type ExternalPluginInspectionDto,
+  type InspectExternalPluginInput,
+  type InstallExternalPluginInput,
+  type InstallExternalPluginResult,
+  type ScanLocalExternalPluginsInput,
+  type ScanLocalExternalPluginsResult,
+  type UninstallPluginInput,
+  type UninstallPluginResult,
+  type UpdateImportedPluginInput,
+  type UpdateImportedPluginResult,
   GetDiagnosticsResponse__Output,
   GetFileDiffInput,
   GetFileDiffResponse__Output,
@@ -45,6 +55,7 @@ import {
   ListDirectoryResponse__Output,
   ListPluginsInput,
   ListPluginsResult,
+  ListSessionMessagesResponse__Output,
   ListSessionsInput,
   ListSkillsInput,
   LocalDaemonProbeResult,
@@ -74,6 +85,7 @@ import {
   SlashCommandInfo__Output,
   StageWorkspaceFilesInput,
   StageWorkspaceFilesResponse__Output,
+  StreamErrorEvent,
   TaskScope,
   UpdateHarnessConfigInput,
   UpdateSessionSkillsInput,
@@ -223,12 +235,25 @@ export class ElectronIpcAdapter implements VerdorClient {
     return this.bridge.listSessions(workspaceRootOrInput, projectId);
   }
 
-  /** 拉取指定会话的消息历史、待审批列表与近期流式事件快照。 */
+  /** 拉取指定会话的近期消息历史窗口、待审批列表与近期流式事件快照。 */
   getSessionSnapshot(
     sessionId: string,
     recentEventLimit?: number,
+    recentMessageLimit?: number,
   ): Promise<GetSessionSnapshotResponse__Output> {
-    return this.bridge.getSessionSnapshot(sessionId, recentEventLimit);
+    return this.bridge.getSessionSnapshot(sessionId, recentEventLimit, recentMessageLimit);
+  }
+
+  /** 按游标向前分页懒加载指定会话更早期的历史消息切片。 */
+  listSessionMessages(
+    sessionId: string,
+    beforeSeq?: string | number,
+    limit?: number,
+  ): Promise<ListSessionMessagesResponse__Output> {
+    if (typeof this.bridge.listSessionMessages === 'function') {
+      return this.bridge.listSessionMessages(sessionId, beforeSeq, limit);
+    }
+    return Promise.resolve({ messages: [], hasMore: false, oldestSeq: '0' });
   }
 
   /** 删除指定会话并按需清理关联 Git Worktree 与后台任务。 */
@@ -567,6 +592,43 @@ export class ElectronIpcAdapter implements VerdorClient {
     return this.bridge.listPluginBoardStatus(workspaceRoot);
   }
 
+  scanLocalExternalPlugins(
+    req?: ScanLocalExternalPluginsInput,
+  ): Promise<ScanLocalExternalPluginsResult> {
+    if (typeof this.bridge.scanLocalExternalPlugins !== 'function') {
+      return Promise.resolve({ candidates: [], warnings: [] });
+    }
+    return this.bridge.scanLocalExternalPlugins(req);
+  }
+
+  inspectExternalPlugin(req: InspectExternalPluginInput): Promise<ExternalPluginInspectionDto> {
+    if (typeof this.bridge.inspectExternalPlugin !== 'function') {
+      return Promise.reject(new Error('PluginService.InspectExternalPlugin is unavailable'));
+    }
+    return this.bridge.inspectExternalPlugin(req);
+  }
+
+  installExternalPlugin(req: InstallExternalPluginInput): Promise<InstallExternalPluginResult> {
+    if (typeof this.bridge.installExternalPlugin !== 'function') {
+      return Promise.reject(new Error('PluginService.InstallExternalPlugin is unavailable'));
+    }
+    return this.bridge.installExternalPlugin(req);
+  }
+
+  updateImportedPlugin(req: UpdateImportedPluginInput): Promise<UpdateImportedPluginResult> {
+    if (typeof this.bridge.updateImportedPlugin !== 'function') {
+      return Promise.reject(new Error('PluginService.UpdateImportedPlugin is unavailable'));
+    }
+    return this.bridge.updateImportedPlugin(req);
+  }
+
+  uninstallPlugin(req: UninstallPluginInput): Promise<UninstallPluginResult> {
+    if (typeof this.bridge.uninstallPlugin !== 'function') {
+      return Promise.reject(new Error('PluginService.UninstallPlugin is unavailable'));
+    }
+    return this.bridge.uninstallPlugin(req);
+  }
+
   /** 订阅连接状态变更广播，返回幂等注销函数。 */
   onConnectionState(cb: (state: ConnectionState) => void): () => void {
     return this.bridge.onConnectionState(cb);
@@ -601,6 +663,14 @@ export class ElectronIpcAdapter implements VerdorClient {
   /** 订阅后台任务与 PTY 输出帧推送，返回幂等注销函数。 */
   onBackgroundFrame(cb: (frame: SerializedBackgroundFrame) => void): () => void {
     return this.bridge.onBackgroundFrame(cb);
+  }
+
+  /** 订阅主进程流订阅中心或快照补偿阶段的流式异常通知，返回幂等注销函数。 */
+  onStreamError(cb: (info: StreamErrorEvent) => void): () => void {
+    if (typeof this.bridge.onStreamError === 'function') {
+      return this.bridge.onStreamError(cb);
+    }
+    return () => {};
   }
 }
 

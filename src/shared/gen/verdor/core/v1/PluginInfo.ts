@@ -6,6 +6,7 @@ import type { PluginLifecycleState as _verdor_core_v1_PluginLifecycleState, Plug
 import type { PluginRightSideInfo as _verdor_core_v1_PluginRightSideInfo, PluginRightSideInfo__Output as _verdor_core_v1_PluginRightSideInfo__Output } from '../../../verdor/core/v1/PluginRightSideInfo';
 import type { PluginToolInfo as _verdor_core_v1_PluginToolInfo, PluginToolInfo__Output as _verdor_core_v1_PluginToolInfo__Output } from '../../../verdor/core/v1/PluginToolInfo';
 import type { PluginLinkRuleInfo as _verdor_core_v1_PluginLinkRuleInfo, PluginLinkRuleInfo__Output as _verdor_core_v1_PluginLinkRuleInfo__Output } from '../../../verdor/core/v1/PluginLinkRuleInfo';
+import type { ImportedPluginOrigin as _verdor_core_v1_ImportedPluginOrigin, ImportedPluginOrigin__Output as _verdor_core_v1_ImportedPluginOrigin__Output } from '../../../verdor/core/v1/ImportedPluginOrigin';
 
 export interface PluginInfo {
   'pluginId'?: (string);
@@ -27,6 +28,8 @@ export interface PluginInfo {
   'rightSide'?: (_verdor_core_v1_PluginRightSideInfo | null);
   'tools'?: (_verdor_core_v1_PluginToolInfo)[];
   'links'?: (_verdor_core_v1_PluginLinkRuleInfo)[];
+  'iconAssetPath'?: (string);
+  'origin'?: (_verdor_core_v1_ImportedPluginOrigin | null);
 }
 
 export interface PluginInfo__Output {
@@ -49,4 +52,6 @@ export interface PluginInfo__Output {
   'rightSide': (_verdor_core_v1_PluginRightSideInfo__Output | null);
   'tools': (_verdor_core_v1_PluginToolInfo__Output)[];
   'links': (_verdor_core_v1_PluginLinkRuleInfo__Output)[];
+  'iconAssetPath': (string);
+  'origin': (_verdor_core_v1_ImportedPluginOrigin__Output | null);
 }

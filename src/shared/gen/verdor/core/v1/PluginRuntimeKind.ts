@@ -5,6 +5,7 @@ export const PluginRuntimeKind = {
   PLUGIN_RUNTIME_KIND_GRPC: 'PLUGIN_RUNTIME_KIND_GRPC',
   PLUGIN_RUNTIME_KIND_WASM: 'PLUGIN_RUNTIME_KIND_WASM',
   PLUGIN_RUNTIME_KIND_MCP: 'PLUGIN_RUNTIME_KIND_MCP',
+  PLUGIN_RUNTIME_KIND_ASSETS: 'PLUGIN_RUNTIME_KIND_ASSETS',
 } as const;
 
 export type PluginRuntimeKind =
@@ -16,5 +17,7 @@ export type PluginRuntimeKind =
   | 2
   | 'PLUGIN_RUNTIME_KIND_MCP'
   | 3
+  | 'PLUGIN_RUNTIME_KIND_ASSETS'
+  | 4
 
 export type PluginRuntimeKind__Output = typeof PluginRuntimeKind[keyof typeof PluginRuntimeKind]

@@ -7,8 +7,12 @@
 
 import type { IPC_INVOKE } from '../channels';
 import type {
+  ExternalPluginInspectionDto,
   GetPluginViewInput,
   GetPluginViewResult,
+  InspectExternalPluginInput,
+  InstallExternalPluginInput,
+  InstallExternalPluginResult,
   InvokePluginActionInput,
   InvokePluginActionResult,
   ListPluginsInput,
@@ -19,7 +23,13 @@ import type {
   PreviewLinkResult,
   ReadPluginAssetInput,
   ReadPluginAssetResult,
+  ScanLocalExternalPluginsInput,
+  ScanLocalExternalPluginsResult,
   SetPluginTrustInput,
+  UninstallPluginInput,
+  UninstallPluginResult,
+  UpdateImportedPluginInput,
+  UpdateImportedPluginResult,
 } from '../../types/index';
 
 // ==============================
@@ -118,4 +128,27 @@ export interface PluginPreviewBridge {
    * @returns 扁平化的插件看板状态条目列表
    */
   listPluginBoardStatus?(workspaceRoot?: string): Promise<PluginBoardStatusItemDto[]>;
+
+  /** 只读扫描本机 Claude Code 与 Codex 插件缓存。 */
+  scanLocalExternalPlugins?(
+    req?: ScanLocalExternalPluginsInput,
+  ): Promise<ScanLocalExternalPluginsResult>;
+
+  /** 探测外部插件或市场目录，返回兼容性、命令与环境变量预审报告。 */
+  inspectExternalPlugin?(
+    req: InspectExternalPluginInput,
+  ): Promise<ExternalPluginInspectionDto>;
+
+  /** 转换并原子安装外部插件至守护进程全局插件目录。 */
+  installExternalPlugin?(
+    req: InstallExternalPluginInput,
+  ): Promise<InstallExternalPluginResult>;
+
+  /** 检查或执行已导入外部插件的版本更新。 */
+  updateImportedPlugin?(
+    req: UpdateImportedPluginInput,
+  ): Promise<UpdateImportedPluginResult>;
+
+  /** 停止并卸载已安装的全局插件。 */
+  uninstallPlugin?(req: UninstallPluginInput): Promise<UninstallPluginResult>;
 }

@@ -12,7 +12,27 @@
 /**
  * 插件宿主运行时协议类型。
  */
-export type PluginRuntimeKindDto = 'grpc' | 'wasm' | 'mcp' | 'unspecified';
+export type PluginRuntimeKindDto = 'grpc' | 'wasm' | 'mcp' | 'assets' | 'unspecified';
+
+/** 外部插件所属生态标识。 */
+export type ExternalPluginEcosystemDto = 'claude_code' | 'codex' | 'manifestless' | 'unspecified';
+
+/** 外部插件导入来源类型。 */
+export type ExternalPluginSourceKindDto =
+  | 'local_path'
+  | 'git_repo'
+  | 'marketplace_url'
+  | 'claude_cache'
+  | 'codex_cache'
+  | 'unspecified';
+
+/** 外部插件资产兼容状态分类。 */
+export type ImportCompatibilityStatusDto =
+  | 'supported'
+  | 'degraded'
+  | 'preserved'
+  | 'skipped'
+  | 'unspecified';
 
 /**
  * 插件配置发现来源作用域。
@@ -140,6 +160,142 @@ export interface PluginInfoDto {
   readonly tools: readonly PluginToolInfoDto[];
   /** 插件注册的链接预览匹配规则列表。 */
   readonly links: readonly PluginLinkRuleInfoDto[];
+  /** 可选：插件图标相对资源路径。 */
+  readonly iconAssetPath?: string;
+  /** 可选：外部导入插件的来源追踪摘要。 */
+  readonly origin?: ImportedPluginOriginDto;
+}
+
+/** 外部导入插件的来源追踪信息。 */
+export interface ImportedPluginOriginDto {
+  readonly ecosystem: ExternalPluginEcosystemDto;
+  readonly sourceKind: ExternalPluginSourceKindDto;
+  readonly externalKey: string;
+  readonly marketplaceName: string;
+  readonly sourceLocation: string;
+  readonly installedVersion: string;
+  readonly sourceRevision: string;
+  readonly importedUnixMs: number;
+}
+
+/** 导入预审中的单项资产兼容评估记录。 */
+export interface ImportCompatibilityItemDto {
+  readonly assetKind: string;
+  readonly name: string;
+  readonly target: string;
+  readonly status: ImportCompatibilityStatusDto;
+  readonly note: string;
+}
+
+/** 导入插件所需环境变量声明。 */
+export interface ImportEnvRequirementDto {
+  readonly name: string;
+  readonly required: boolean;
+  readonly defaultValue: string;
+  readonly isSet: boolean;
+  readonly referencedBy: readonly string[];
+}
+
+/** 外部插件内声明的 MCP 服务器预览条目。 */
+export interface ExternalMcpServerPreviewDto {
+  readonly id: string;
+  readonly name: string;
+  readonly transport: string;
+  readonly command: string;
+  readonly args: readonly string[];
+  readonly url: string;
+  readonly hasStdioCommand: boolean;
+}
+
+/** 本机缓存扫描或市场目录中的候选插件条目。 */
+export interface ExternalPluginCandidateDto {
+  readonly ecosystem: ExternalPluginEcosystemDto;
+  readonly sourceKind: ExternalPluginSourceKindDto;
+  readonly externalKey: string;
+  readonly name: string;
+  readonly displayName: string;
+  readonly version: string;
+  readonly description: string;
+  readonly marketplaceName: string;
+  readonly sourceLocation: string;
+  readonly sourceRevision: string;
+  readonly enabledInOrigin: boolean;
+  readonly installedPluginId: string;
+  readonly installStatus: string;
+}
+
+/** 外部插件探测与兼容性预览完整报告。 */
+export interface ExternalPluginInspectionDto {
+  readonly ecosystem: ExternalPluginEcosystemDto;
+  readonly sourceKind: ExternalPluginSourceKindDto;
+  readonly suggestedPluginId: string;
+  readonly displayName: string;
+  readonly version: string;
+  readonly description: string;
+  readonly externalKey: string;
+  readonly marketplaceName: string;
+  readonly sourceLocation: string;
+  readonly sourceRevision: string;
+  readonly compatibility: readonly ImportCompatibilityItemDto[];
+  readonly envRequirements: readonly ImportEnvRequirementDto[];
+  readonly mcpServers: readonly ExternalMcpServerPreviewDto[];
+  readonly requiresExecutionApproval: boolean;
+  readonly approvalSummary: string;
+  readonly marketplaceEntries: readonly ExternalPluginCandidateDto[];
+}
+
+export interface ScanLocalExternalPluginsInput {
+  readonly includeDisabled?: boolean;
+}
+
+export interface ScanLocalExternalPluginsResult {
+  readonly candidates: readonly ExternalPluginCandidateDto[];
+  readonly warnings: readonly string[];
+}
+
+export interface InspectExternalPluginInput {
+  readonly sourceKind: ExternalPluginSourceKindDto;
+  readonly location: string;
+  readonly pluginSelector?: string;
+}
+
+export interface InstallExternalPluginInput {
+  readonly sourceKind: ExternalPluginSourceKindDto;
+  readonly location: string;
+  readonly pluginSelector?: string;
+  readonly pluginId?: string;
+  readonly envValues?: Readonly<Record<string, string>>;
+  readonly approveExecution?: boolean;
+  readonly overwriteExisting?: boolean;
+}
+
+export interface InstallExternalPluginResult {
+  readonly plugin: PluginInfoDto;
+  readonly inspection: ExternalPluginInspectionDto;
+}
+
+export interface UpdateImportedPluginInput {
+  readonly pluginId: string;
+  readonly checkOnly?: boolean;
+  readonly approveExecution?: boolean;
+  readonly envValues?: Readonly<Record<string, string>>;
+}
+
+export interface UpdateImportedPluginResult {
+  readonly updateAvailable: boolean;
+  readonly updated: boolean;
+  readonly plugin?: PluginInfoDto;
+  readonly inspection?: ExternalPluginInspectionDto;
+}
+
+export interface UninstallPluginInput {
+  readonly pluginId: string;
+  readonly purgeData?: boolean;
+}
+
+export interface UninstallPluginResult {
+  readonly removed: boolean;
+  readonly pluginId: string;
 }
 
 // ==============================

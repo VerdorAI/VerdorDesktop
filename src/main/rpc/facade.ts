@@ -10,6 +10,7 @@ import type {
   DeleteProjectInput,
   DeleteSessionResponse__Output,
   DetachProjectMountInput,
+  ExternalPluginInspectionDto,
   GetConfigSummaryResponse__Output,
   GetDiagnosticsResponse__Output,
   GetGitStatusResponse__Output,
@@ -20,12 +21,16 @@ import type {
   HandshakeResponse__Output,
   HarnessConfigSummary__Output,
   HarnessInfo__Output,
+  InspectExternalPluginInput,
+  InstallExternalPluginInput,
+  InstallExternalPluginResult,
   InvokePluginActionInput,
   InvokePluginActionResult,
   ListPluginsInput,
   ListPluginsResult,
   ListProjectsInput,
   ListProjectsResult,
+  ListSessionMessagesResponse__Output,
   ListSessionsInput,
   ListSkillsInput,
   MentionCandidate__Output,
@@ -39,6 +44,8 @@ import type {
   ReadPluginAssetResult,
   RegisteredRepo__Output,
   RegisterRepoInput,
+  ScanLocalExternalPluginsInput,
+  ScanLocalExternalPluginsResult,
   SendSessionCommandInput,
   SendSessionCommandResponse__Output,
   SerializedBackgroundFrame,
@@ -53,6 +60,10 @@ import type {
   SwitchMountWorktreeResult,
   TaskScope,
   TranslatedPathEntry__Output,
+  UninstallPluginInput,
+  UninstallPluginResult,
+  UpdateImportedPluginInput,
+  UpdateImportedPluginResult,
   TranslateProjectPathsInput,
   UpdateSessionMetadataInput,
   UpsertTagDefinitionInput,
@@ -327,13 +338,29 @@ export class VerdorRpcFacade extends EventEmitter {
     return this.sessionService.listSessions(workspaceRootOrInput, nodeId, projectId);
   }
 
-  /** 获取会话完整快照（`recentEventLimit` 默认 `200`），详见 {@link SessionRpcService.getSessionSnapshot}。 */
+  /** 获取会话近期快照（`recentEventLimit` 默认 `200`，`recentMessageLimit` 默认由服务端控制），详见 {@link SessionRpcService.getSessionSnapshot}。 */
   public getSessionSnapshot(
     sessionId: string,
     recentEventLimit = 200,
     nodeId?: string,
+    recentMessageLimit = 0,
   ): Promise<GetSessionSnapshotResponse__Output> {
-    return this.sessionService.getSessionSnapshot(sessionId, recentEventLimit, nodeId);
+    return this.sessionService.getSessionSnapshot(
+      sessionId,
+      recentEventLimit,
+      nodeId,
+      recentMessageLimit,
+    );
+  }
+
+  /** 按游标向前分页懒加载更早期历史消息，详见 {@link SessionRpcService.listSessionMessages}。 */
+  public listSessionMessages(
+    sessionId: string,
+    beforeSeq: string | number = 0,
+    limit = 20,
+    nodeId?: string,
+  ): Promise<ListSessionMessagesResponse__Output> {
+    return this.sessionService.listSessionMessages(sessionId, beforeSeq, limit, nodeId);
   }
 
   /** 删除会话并同步注销流订阅，详见 {@link SessionRpcService.deleteSession}。 */
@@ -614,6 +641,46 @@ export class VerdorRpcFacade extends EventEmitter {
     nodeId?: string,
   ): Promise<PluginBoardStatusItemDto[]> {
     return this.pluginService.listPluginBoardStatus(workspaceRoot, nodeId);
+  }
+
+  /** 扫描本机 Claude Code / Codex 插件缓存候选列表，详见 {@link PluginRpcService.scanLocalExternalPlugins}。 */
+  public scanLocalExternalPlugins(
+    req?: ScanLocalExternalPluginsInput,
+    nodeId?: string,
+  ): Promise<ScanLocalExternalPluginsResult> {
+    return this.pluginService.scanLocalExternalPlugins(req, nodeId);
+  }
+
+  /** 预审外部插件来源、兼容性分流与环境变量需求，详见 {@link PluginRpcService.inspectExternalPlugin}。 */
+  public inspectExternalPlugin(
+    req: InspectExternalPluginInput,
+    nodeId?: string,
+  ): Promise<ExternalPluginInspectionDto> {
+    return this.pluginService.inspectExternalPlugin(req, nodeId);
+  }
+
+  /** 导入安装外部插件，详见 {@link PluginRpcService.installExternalPlugin}。 */
+  public installExternalPlugin(
+    req: InstallExternalPluginInput,
+    nodeId?: string,
+  ): Promise<InstallExternalPluginResult> {
+    return this.pluginService.installExternalPlugin(req, nodeId);
+  }
+
+  /** 检查或执行已导入插件更新，详见 {@link PluginRpcService.updateImportedPlugin}。 */
+  public updateImportedPlugin(
+    req: UpdateImportedPluginInput,
+    nodeId?: string,
+  ): Promise<UpdateImportedPluginResult> {
+    return this.pluginService.updateImportedPlugin(req, nodeId);
+  }
+
+  /** 卸载用户级插件，详见 {@link PluginRpcService.uninstallPlugin}。 */
+  public uninstallPlugin(
+    req: UninstallPluginInput,
+    nodeId?: string,
+  ): Promise<UninstallPluginResult> {
+    return this.pluginService.uninstallPlugin(req, nodeId);
   }
 
   /** 向项目库登记本机目录，详见 {@link ProjectRpcService.registerRepo}。 */

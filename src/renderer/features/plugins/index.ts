@@ -38,6 +38,7 @@
  * @packageDocumentation
  */
 
+export * from './ExternalPluginImportDialog';
 export * from './PluginIframeHost';
 export * from './PluginPaneContent';
 export * from './PluginTrustCard';

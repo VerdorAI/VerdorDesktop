@@ -18,12 +18,25 @@ export interface ProtoGrpcType {
         BackgroundTaskNotice: MessageTypeDefinition
         CommandAckStatus: EnumTypeDefinition
         DaemonStatusNotice: MessageTypeDefinition
+        ExternalMcpServerPreview: MessageTypeDefinition
+        ExternalPluginCandidate: MessageTypeDefinition
+        ExternalPluginEcosystem: EnumTypeDefinition
+        ExternalPluginInspection: MessageTypeDefinition
+        ExternalPluginSourceKind: EnumTypeDefinition
         GetPluginViewRequest: MessageTypeDefinition
         GetPluginViewResponse: MessageTypeDefinition
         HarnessCapabilities: MessageTypeDefinition
         HarnessInfo: MessageTypeDefinition
         HarnessIsolationMode: EnumTypeDefinition
         HarnessKind: EnumTypeDefinition
+        ImportCompatibilityItem: MessageTypeDefinition
+        ImportCompatibilityStatus: EnumTypeDefinition
+        ImportEnvRequirement: MessageTypeDefinition
+        ImportedPluginOrigin: MessageTypeDefinition
+        InspectExternalPluginRequest: MessageTypeDefinition
+        InspectExternalPluginResponse: MessageTypeDefinition
+        InstallExternalPluginRequest: MessageTypeDefinition
+        InstallExternalPluginResponse: MessageTypeDefinition
         InstructionSnapshotMeta: MessageTypeDefinition
         InstructionSource: EnumTypeDefinition
         InvokePluginActionRequest: MessageTypeDefinition
@@ -67,6 +80,8 @@ export interface ProtoGrpcType {
         ReadPluginAssetResponse: MessageTypeDefinition
         RenderPluginTuiRequest: MessageTypeDefinition
         RenderPluginTuiResponse: MessageTypeDefinition
+        ScanLocalExternalPluginsRequest: MessageTypeDefinition
+        ScanLocalExternalPluginsResponse: MessageTypeDefinition
         SessionChangedNotice: MessageTypeDefinition
         SessionConfigChoice: MessageTypeDefinition
         SessionConfigOption: MessageTypeDefinition
@@ -76,6 +91,10 @@ export interface ProtoGrpcType {
         TaskScope: EnumTypeDefinition
         TaskStatus: EnumTypeDefinition
         TurnStatus: EnumTypeDefinition
+        UninstallPluginRequest: MessageTypeDefinition
+        UninstallPluginResponse: MessageTypeDefinition
+        UpdateImportedPluginRequest: MessageTypeDefinition
+        UpdateImportedPluginResponse: MessageTypeDefinition
         UsageMetrics: MessageTypeDefinition
         WatchNoticesRequest: MessageTypeDefinition
         WorkspaceFsChangedNotice: MessageTypeDefinition

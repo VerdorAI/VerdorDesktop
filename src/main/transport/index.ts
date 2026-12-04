@@ -8,7 +8,7 @@
  * ## 核心能力分组
  *
  * - **公共契约与 Keepalive 策略**：{@link TransportTarget}、{@link DialedTransport}、
- *   {@link DEFAULT_GRPC_CHANNEL_OPTIONS}、{@link createBaseChannelOptions}；
+ *   {@link DEFAULT_GRPC_MAX_MESSAGE_BYTES}、{@link DEFAULT_GRPC_CHANNEL_OPTIONS}、{@link createBaseChannelOptions}；
  * - **本地进程间传输**：{@link dialUdsTransport} 支持 Unix Domain Socket 与 Windows 命名管道；
  * - **直连安全传输**：{@link dialDirectTlsTransport}、{@link probeAndPinTlsCertificates}、
  *   {@link verifyPeerCertificateFingerprint}、{@link normalizeSha256Hex}、{@link isValidSha256Hex}、
@@ -30,6 +30,7 @@
 export {
   createBaseChannelOptions,
   DEFAULT_GRPC_CHANNEL_OPTIONS,
+  DEFAULT_GRPC_MAX_MESSAGE_BYTES,
   type DialedTransport,
   type TlsPinningParams,
   type TlsPinningResult,

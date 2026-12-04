@@ -35,6 +35,7 @@ import type {
   SlashCommandInfo__Output,
   StageWorkspaceFilesInput,
   StageWorkspaceFilesResponse__Output,
+  StreamErrorEvent,
   UpdateHarnessConfigInput,
   UpdateSessionSkillsInput,
   UpdateSessionSkillsResult,
@@ -260,4 +261,13 @@ export interface DesktopEventSubscriptions {
    * @returns 幂等的取消订阅函数；重复调用安全
    */
   onBackgroundFrame(cb: (frame: SerializedBackgroundFrame) => void): () => void;
+
+  /**
+   * 订阅主进程流订阅中心或快照补偿阶段的流式异常通知。
+   *
+   * @remarks 对应通道 {@link IPC_EVENTS.streamError}。
+   * @param cb - 收到流异常事件时的回调函数
+   * @returns 幂等的取消订阅函数；重复调用安全
+   */
+  onStreamError(cb: (info: StreamErrorEvent) => void): () => void;
 }

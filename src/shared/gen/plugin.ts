@@ -11,8 +11,21 @@ export interface ProtoGrpcType {
   verdor: {
     core: {
       v1: {
+        ExternalMcpServerPreview: MessageTypeDefinition
+        ExternalPluginCandidate: MessageTypeDefinition
+        ExternalPluginEcosystem: EnumTypeDefinition
+        ExternalPluginInspection: MessageTypeDefinition
+        ExternalPluginSourceKind: EnumTypeDefinition
         GetPluginViewRequest: MessageTypeDefinition
         GetPluginViewResponse: MessageTypeDefinition
+        ImportCompatibilityItem: MessageTypeDefinition
+        ImportCompatibilityStatus: EnumTypeDefinition
+        ImportEnvRequirement: MessageTypeDefinition
+        ImportedPluginOrigin: MessageTypeDefinition
+        InspectExternalPluginRequest: MessageTypeDefinition
+        InspectExternalPluginResponse: MessageTypeDefinition
+        InstallExternalPluginRequest: MessageTypeDefinition
+        InstallExternalPluginResponse: MessageTypeDefinition
         InvokePluginActionRequest: MessageTypeDefinition
         InvokePluginActionResponse: MessageTypeDefinition
         LinkCard: MessageTypeDefinition
@@ -47,8 +60,14 @@ export interface ProtoGrpcType {
         ReadPluginAssetResponse: MessageTypeDefinition
         RenderPluginTuiRequest: MessageTypeDefinition
         RenderPluginTuiResponse: MessageTypeDefinition
+        ScanLocalExternalPluginsRequest: MessageTypeDefinition
+        ScanLocalExternalPluginsResponse: MessageTypeDefinition
         SetPluginTrustRequest: MessageTypeDefinition
         SetPluginTrustResponse: MessageTypeDefinition
+        UninstallPluginRequest: MessageTypeDefinition
+        UninstallPluginResponse: MessageTypeDefinition
+        UpdateImportedPluginRequest: MessageTypeDefinition
+        UpdateImportedPluginResponse: MessageTypeDefinition
       }
     }
   }

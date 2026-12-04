@@ -7,6 +7,15 @@
  */
 
 import type {
+  ExternalMcpServerPreviewDto,
+  ExternalPluginCandidateDto,
+  ExternalPluginEcosystemDto,
+  ExternalPluginInspectionDto,
+  ExternalPluginSourceKindDto,
+  ImportCompatibilityItemDto,
+  ImportCompatibilityStatusDto,
+  ImportEnvRequirementDto,
+  ImportedPluginOriginDto,
   PluginInfoDto,
   PluginLifecycleStateDto,
   PluginRightSideInfoDto,
@@ -64,6 +73,56 @@ export function normalizePluginRuntimeKind(raw: unknown): PluginRuntimeKindDto {
   if (s === 'PLUGIN_RUNTIME_KIND_GRPC' || s === 'GRPC' || raw === 1) return 'grpc';
   if (s === 'PLUGIN_RUNTIME_KIND_WASM' || s === 'WASM' || raw === 2) return 'wasm';
   if (s === 'PLUGIN_RUNTIME_KIND_MCP' || s === 'MCP' || raw === 3) return 'mcp';
+  if (s === 'PLUGIN_RUNTIME_KIND_ASSETS' || s === 'ASSETS' || raw === 4) return 'assets';
+  return 'unspecified';
+}
+
+export function normalizeExternalEcosystem(raw: unknown): ExternalPluginEcosystemDto {
+  const s = asStr(raw).toUpperCase();
+  if (s === 'EXTERNAL_PLUGIN_ECOSYSTEM_CLAUDE_CODE' || s === 'CLAUDE_CODE' || raw === 1) {
+    return 'claude_code';
+  }
+  if (s === 'EXTERNAL_PLUGIN_ECOSYSTEM_CODEX' || s === 'CODEX' || raw === 2) return 'codex';
+  if (s === 'EXTERNAL_PLUGIN_ECOSYSTEM_MANIFESTLESS' || s === 'MANIFESTLESS' || raw === 3) {
+    return 'manifestless';
+  }
+  return 'unspecified';
+}
+
+export function normalizeExternalSourceKind(raw: unknown): ExternalPluginSourceKindDto {
+  const s = asStr(raw).toUpperCase();
+  if (s === 'EXTERNAL_PLUGIN_SOURCE_KIND_LOCAL_PATH' || s === 'LOCAL_PATH' || raw === 1) {
+    return 'local_path';
+  }
+  if (s === 'EXTERNAL_PLUGIN_SOURCE_KIND_GIT_REPO' || s === 'GIT_REPO' || raw === 2) {
+    return 'git_repo';
+  }
+  if (s === 'EXTERNAL_PLUGIN_SOURCE_KIND_MARKETPLACE_URL' || s === 'MARKETPLACE_URL' || raw === 3) {
+    return 'marketplace_url';
+  }
+  if (s === 'EXTERNAL_PLUGIN_SOURCE_KIND_CLAUDE_CACHE' || s === 'CLAUDE_CACHE' || raw === 4) {
+    return 'claude_cache';
+  }
+  if (s === 'EXTERNAL_PLUGIN_SOURCE_KIND_CODEX_CACHE' || s === 'CODEX_CACHE' || raw === 5) {
+    return 'codex_cache';
+  }
+  return 'unspecified';
+}
+
+export function normalizeImportCompatibilityStatus(raw: unknown): ImportCompatibilityStatusDto {
+  const s = asStr(raw).toUpperCase();
+  if (s === 'IMPORT_COMPATIBILITY_STATUS_SUPPORTED' || s === 'SUPPORTED' || raw === 1) {
+    return 'supported';
+  }
+  if (s === 'IMPORT_COMPATIBILITY_STATUS_DEGRADED' || s === 'DEGRADED' || raw === 2) {
+    return 'degraded';
+  }
+  if (s === 'IMPORT_COMPATIBILITY_STATUS_PRESERVED' || s === 'PRESERVED' || raw === 3) {
+    return 'preserved';
+  }
+  if (s === 'IMPORT_COMPATIBILITY_STATUS_SKIPPED' || s === 'SKIPPED' || raw === 4) {
+    return 'skipped';
+  }
   return 'unspecified';
 }
 
@@ -186,6 +245,108 @@ export function normalizePluginInfo(raw: unknown): PluginInfoDto {
           };
         })
       : [],
+    ...(asStr(r.iconAssetPath) ? { iconAssetPath: asStr(r.iconAssetPath) } : {}),
+    ...(r.origin && typeof r.origin === 'object'
+      ? { origin: normalizeImportedPluginOrigin(r.origin) }
+      : {}),
+  };
+}
+
+export function normalizeImportedPluginOrigin(raw: unknown): ImportedPluginOriginDto {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  return {
+    ecosystem: normalizeExternalEcosystem(r.ecosystem),
+    sourceKind: normalizeExternalSourceKind(r.sourceKind),
+    externalKey: asStr(r.externalKey),
+    marketplaceName: asStr(r.marketplaceName),
+    sourceLocation: asStr(r.sourceLocation),
+    installedVersion: asStr(r.installedVersion),
+    sourceRevision: asStr(r.sourceRevision),
+    importedUnixMs: asNum(r.importedUnixMs),
+  };
+}
+
+export function normalizeExternalPluginCandidate(raw: unknown): ExternalPluginCandidateDto {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  return {
+    ecosystem: normalizeExternalEcosystem(r.ecosystem),
+    sourceKind: normalizeExternalSourceKind(r.sourceKind),
+    externalKey: asStr(r.externalKey),
+    name: asStr(r.name),
+    displayName: asStr(r.displayName) || asStr(r.name),
+    version: asStr(r.version),
+    description: asStr(r.description),
+    marketplaceName: asStr(r.marketplaceName),
+    sourceLocation: asStr(r.sourceLocation),
+    sourceRevision: asStr(r.sourceRevision),
+    enabledInOrigin: Boolean(r.enabledInOrigin),
+    installedPluginId: asStr(r.installedPluginId),
+    installStatus: asStr(r.installStatus),
+  };
+}
+
+export function normalizeExternalPluginInspection(raw: unknown): ExternalPluginInspectionDto {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const compatibility: ImportCompatibilityItemDto[] = Array.isArray(r.compatibility)
+    ? r.compatibility.map((c) => {
+        const item = (c && typeof c === 'object' ? c : {}) as Record<string, unknown>;
+        return {
+          assetKind: asStr(item.assetKind),
+          name: asStr(item.name),
+          target: asStr(item.target),
+          status: normalizeImportCompatibilityStatus(item.status),
+          note: asStr(item.note),
+        };
+      })
+    : [];
+  const envRequirements: ImportEnvRequirementDto[] = Array.isArray(r.envRequirements)
+    ? r.envRequirements.map((e) => {
+        const item = (e && typeof e === 'object' ? e : {}) as Record<string, unknown>;
+        return {
+          name: asStr(item.name),
+          required: Boolean(item.required),
+          defaultValue: asStr(item.defaultValue),
+          isSet: Boolean(item.isSet),
+          referencedBy: Array.isArray(item.referencedBy)
+            ? item.referencedBy.map(asStr).filter(Boolean)
+            : [],
+        };
+      })
+    : [];
+  const mcpServers: ExternalMcpServerPreviewDto[] = Array.isArray(r.mcpServers)
+    ? r.mcpServers.map((m) => {
+        const item = (m && typeof m === 'object' ? m : {}) as Record<string, unknown>;
+        return {
+          id: asStr(item.id),
+          name: asStr(item.name),
+          transport: asStr(item.transport),
+          command: asStr(item.command),
+          args: Array.isArray(item.args) ? item.args.map(asStr) : [],
+          url: asStr(item.url),
+          hasStdioCommand: Boolean(item.hasStdioCommand),
+        };
+      })
+    : [];
+  const marketplaceEntries = Array.isArray(r.marketplaceEntries)
+    ? r.marketplaceEntries.map(normalizeExternalPluginCandidate)
+    : [];
+  return {
+    ecosystem: normalizeExternalEcosystem(r.ecosystem),
+    sourceKind: normalizeExternalSourceKind(r.sourceKind),
+    suggestedPluginId: asStr(r.suggestedPluginId),
+    displayName: asStr(r.displayName) || asStr(r.suggestedPluginId),
+    version: asStr(r.version) || '0.1.0',
+    description: asStr(r.description),
+    externalKey: asStr(r.externalKey),
+    marketplaceName: asStr(r.marketplaceName),
+    sourceLocation: asStr(r.sourceLocation),
+    sourceRevision: asStr(r.sourceRevision),
+    compatibility,
+    envRequirements,
+    mcpServers,
+    requiresExecutionApproval: Boolean(r.requiresExecutionApproval),
+    approvalSummary: asStr(r.approvalSummary),
+    marketplaceEntries,
   };
 }
 

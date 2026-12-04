@@ -17,6 +17,26 @@ export {
   type ApprovalDockProps,
 } from './ApprovalDock';
 export {
+  AskUserQuestionCard,
+  type AskUserQuestionCardProps,
+} from './AskUserQuestionCard';
+export {
+  applyRecommendedSelections,
+  buildAskUserQuestionSubmission,
+  createInitialAskQuestionDrafts,
+  hasAnyRecommendedOption,
+  isAskUserQuestionToolName,
+  parseAskUserQuestionApproval,
+  parseAskUserQuestionInput,
+  resolveSingleQuestionAnswer,
+  stripRecommendationMarker,
+  type AskQuestionAnswerDraft,
+  type AskQuestionItem,
+  type AskQuestionOption,
+  type AskUserQuestionSubmission,
+  type ParsedAskUserQuestion,
+} from './askQuestion';
+export {
   ApprovalResolvedBanner,
   buildApprovalVerdictLabel,
   formatClientLabel,

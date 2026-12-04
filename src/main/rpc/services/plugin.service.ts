@@ -1,13 +1,20 @@
 import * as grpc from '@grpc/grpc-js';
+import type { ExternalPluginSourceKind } from '../../../shared/gen/verdor/core/v1/ExternalPluginSourceKind';
 import {
   LINK_CARD_LIMITS,
+  normalizeExternalPluginCandidate,
+  normalizeExternalPluginInspection,
   normalizePluginInfo,
   normalizePluginTone,
   normalizePluginViewDocument,
   normalizePluginViewPatch,
   normalizePreviewLinkResponse,
+  type ExternalPluginInspectionDto,
   type GetPluginViewInput,
   type GetPluginViewResult,
+  type InspectExternalPluginInput,
+  type InstallExternalPluginInput,
+  type InstallExternalPluginResult,
   type InvokePluginActionInput,
   type InvokePluginActionResult,
   type ListPluginsInput,
@@ -18,7 +25,13 @@ import {
   type PreviewLinkResult,
   type ReadPluginAssetInput,
   type ReadPluginAssetResult,
+  type ScanLocalExternalPluginsInput,
+  type ScanLocalExternalPluginsResult,
   type SetPluginTrustInput,
+  type UninstallPluginInput,
+  type UninstallPluginResult,
+  type UpdateImportedPluginInput,
+  type UpdateImportedPluginResult,
 } from '../../../shared/types';
 import { formatGrpcError, type GrpcClientPool } from '../client-pool';
 
@@ -31,6 +44,24 @@ const PREVIEW_LINK_TIMEOUT_MS = 6_000;
 
 // 插件视图、资产读取与动作调用的常规超时预算（毫秒）。
 const PLUGIN_RPC_TIMEOUT_MS = 30_000;
+const PLUGIN_IMPORT_TIMEOUT_MS = 60_000;
+
+function toProtoExternalSourceKind(kind: string | undefined): ExternalPluginSourceKind {
+  switch (kind) {
+    case 'local_path':
+      return 'EXTERNAL_PLUGIN_SOURCE_KIND_LOCAL_PATH';
+    case 'git_repo':
+      return 'EXTERNAL_PLUGIN_SOURCE_KIND_GIT_REPO';
+    case 'marketplace_url':
+      return 'EXTERNAL_PLUGIN_SOURCE_KIND_MARKETPLACE_URL';
+    case 'claude_cache':
+      return 'EXTERNAL_PLUGIN_SOURCE_KIND_CLAUDE_CACHE';
+    case 'codex_cache':
+      return 'EXTERNAL_PLUGIN_SOURCE_KIND_CODEX_CACHE';
+    default:
+      return 'EXTERNAL_PLUGIN_SOURCE_KIND_UNSPECIFIED';
+  }
+}
 
 // 构造远端守护进程尚未实现 PluginService.PreviewLink 时的统一降级响应。
 function buildUnimplementedResult(): PreviewLinkResult {
@@ -424,6 +455,166 @@ export class PluginRpcService {
               actionId: item.actionId ?? '',
             })),
           );
+        },
+      );
+    });
+  }
+
+  public scanLocalExternalPlugins(
+    req?: ScanLocalExternalPluginsInput,
+    nodeId?: string,
+  ): Promise<ScanLocalExternalPluginsResult> {
+    const conn = this.pool.get(nodeId);
+    if (!conn) {
+      return Promise.resolve({ candidates: [], warnings: [] });
+    }
+    return new Promise((resolve, reject) => {
+      conn.plugin.scanLocalExternalPlugins(
+        { includeDisabled: req?.includeDisabled ?? true },
+        conn.buildMetadata(),
+        conn.buildCallOptions(PLUGIN_RPC_TIMEOUT_MS),
+        (err, res) => {
+          if (err) {
+            if (err.code === grpc.status.UNIMPLEMENTED) {
+              resolve({ candidates: [], warnings: [] });
+              return;
+            }
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve({
+            candidates: (res?.candidates ?? []).map((c) => normalizeExternalPluginCandidate(c)),
+            warnings: [...(res?.warnings ?? [])],
+          });
+        },
+      );
+    });
+  }
+
+  public inspectExternalPlugin(
+    req: InspectExternalPluginInput,
+    nodeId?: string,
+  ): Promise<ExternalPluginInspectionDto> {
+    const conn = this.pool.get(nodeId);
+    if (!conn) {
+      return Promise.reject(new Error('Not connected to VerdorDaemon'));
+    }
+    return new Promise((resolve, reject) => {
+      conn.plugin.inspectExternalPlugin(
+        {
+          sourceKind: toProtoExternalSourceKind(req.sourceKind),
+          location: req.location.trim(),
+          pluginSelector: req.pluginSelector?.trim() ?? '',
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(PLUGIN_IMPORT_TIMEOUT_MS),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve(normalizeExternalPluginInspection(res?.inspection));
+        },
+      );
+    });
+  }
+
+  public installExternalPlugin(
+    req: InstallExternalPluginInput,
+    nodeId?: string,
+  ): Promise<InstallExternalPluginResult> {
+    const conn = this.pool.get(nodeId);
+    if (!conn) {
+      return Promise.reject(new Error('Not connected to VerdorDaemon'));
+    }
+    return new Promise((resolve, reject) => {
+      conn.plugin.installExternalPlugin(
+        {
+          sourceKind: toProtoExternalSourceKind(req.sourceKind),
+          location: req.location.trim(),
+          pluginSelector: req.pluginSelector?.trim() ?? '',
+          pluginId: req.pluginId?.trim() ?? '',
+          envValues: req.envValues ? { ...req.envValues } : {},
+          approveExecution: Boolean(req.approveExecution),
+          overwriteExisting: Boolean(req.overwriteExisting),
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(PLUGIN_IMPORT_TIMEOUT_MS),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve({
+            plugin: normalizePluginInfo(res?.plugin),
+            inspection: normalizeExternalPluginInspection(res?.inspection),
+          });
+        },
+      );
+    });
+  }
+
+  public updateImportedPlugin(
+    req: UpdateImportedPluginInput,
+    nodeId?: string,
+  ): Promise<UpdateImportedPluginResult> {
+    const conn = this.pool.get(nodeId);
+    if (!conn) {
+      return Promise.reject(new Error('Not connected to VerdorDaemon'));
+    }
+    return new Promise((resolve, reject) => {
+      conn.plugin.updateImportedPlugin(
+        {
+          pluginId: req.pluginId.trim(),
+          checkOnly: Boolean(req.checkOnly),
+          approveExecution: Boolean(req.approveExecution),
+          envValues: req.envValues ? { ...req.envValues } : {},
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(PLUGIN_IMPORT_TIMEOUT_MS),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve({
+            updateAvailable: Boolean(res?.updateAvailable),
+            updated: Boolean(res?.updated),
+            ...(res?.plugin ? { plugin: normalizePluginInfo(res.plugin) } : {}),
+            ...(res?.inspection
+              ? { inspection: normalizeExternalPluginInspection(res.inspection) }
+              : {}),
+          });
+        },
+      );
+    });
+  }
+
+  public uninstallPlugin(
+    req: UninstallPluginInput,
+    nodeId?: string,
+  ): Promise<UninstallPluginResult> {
+    const conn = this.pool.get(nodeId);
+    if (!conn) {
+      return Promise.reject(new Error('Not connected to VerdorDaemon'));
+    }
+    return new Promise((resolve, reject) => {
+      conn.plugin.uninstallPlugin(
+        {
+          pluginId: req.pluginId.trim(),
+          purgeData: Boolean(req.purgeData),
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(PLUGIN_RPC_TIMEOUT_MS),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve({
+            removed: Boolean(res?.removed),
+            pluginId: res?.pluginId ?? req.pluginId.trim(),
+          });
         },
       );
     });

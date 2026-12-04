@@ -179,6 +179,8 @@ describe('500fps textDelta micro-batch stress test (<= 65 flushes/s, 0 lost char
       latestSeq: '1',
       pendingApprovals: [],
       recentEvents: [],
+      hasMoreMessages: false,
+      oldestMessageSeq: '1',
       messages: [
         {
           messageId: 'hist-1',

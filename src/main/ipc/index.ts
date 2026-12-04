@@ -97,12 +97,14 @@ export function registerVerdorIpc(
     broadcastToWindows(IPC_EVENTS.sessionSnapshotRefresh, payload);
   const onBackgroundFrame = (frame: unknown) =>
     broadcastToWindows(IPC_EVENTS.backgroundFrame, frame);
+  const onStreamError = (info: unknown) => broadcastToWindows(IPC_EVENTS.streamError, info);
 
   manager.on('stateChanged', onStateChanged);
   manager.on('notice', onNotice);
   manager.on('sessionFrame', onSessionFrame);
   manager.on('sessionSnapshotRefresh', onSessionSnapshotRefresh);
   manager.on('backgroundFrame', onBackgroundFrame);
+  manager.on('streamError', onStreamError);
 
   const registeredChannels = [
     ...registerConnectionIpc(manager),
@@ -127,6 +129,7 @@ export function registerVerdorIpc(
     manager.off('sessionFrame', onSessionFrame);
     manager.off('sessionSnapshotRefresh', onSessionSnapshotRefresh);
     manager.off('backgroundFrame', onBackgroundFrame);
+    manager.off('streamError', onStreamError);
     for (const channel of registeredChannels) {
       ipcMain.removeHandler(channel);
     }

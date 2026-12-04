@@ -5,6 +5,7 @@ import { cn } from '@/lib/utils';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { ApprovalItem, type ConvergingApprovalState } from './ApprovalItem';
+import { isAskUserQuestionToolName } from './askQuestion';
 
 // ==============================
 // 导出属性契约与兼容重导出
@@ -43,7 +44,7 @@ export interface ApprovalDockProps {
   onResolve?: (
     approvalId: string,
     decision: ApprovalDecisionKind,
-    options?: { reason?: string },
+    options?: { updatedInputJson?: string; reason?: string },
   ) => Promise<unknown>;
   /** 附加到最外层容器的自定义样式类名。 */
   className?: string;
@@ -175,22 +176,27 @@ export function ApprovalDock({
   }, [activeApprovals, convergingMap, scheduleConvergence, storeItems]);
 
   const handleDecide = React.useCallback(
-    async (approval: PendingApproval__Output, decision: ApprovalDecisionKind) => {
+    async (
+      approval: PendingApproval__Output,
+      decision: ApprovalDecisionKind,
+      options?: { updatedInputJson?: string; reason?: string },
+    ) => {
       if (onResolve) {
-        await onResolve(approval.approvalId, decision);
+        await onResolve(approval.approvalId, decision, options);
       } else {
-        await storeResolveApproval(approval.approvalId, decision);
+        await storeResolveApproval(approval.approvalId, decision, options);
       }
-      scheduleConvergence(approval, decision, '');
+      scheduleConvergence(approval, decision, '', options?.reason);
     },
     [onResolve, scheduleConvergence, storeResolveApproval],
   );
 
-  // 为首条待审批请求注册全局键盘快捷键；焦点位于可编辑控件内时不劫持输入按键。
+  // 为首条待审批请求注册全局键盘快捷键；焦点位于可编辑控件或交互问答卡内时不劫持输入按键。
   React.useEffect(() => {
     if (!enableShortcuts || activeApprovals.length === 0) return;
     const primary = activeApprovals[0];
     if (!primary || convergingMap[primary.approvalId]) return;
+    if (isAskUserQuestionToolName(primary.toolName)) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
       // 上层弹窗/命令面板已消费事件或存在全屏模态遮罩时，暂停后台审批快捷键，避免按 Escape 关闭弹窗时误拒审批。

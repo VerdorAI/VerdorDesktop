@@ -1,12 +1,21 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { GetPluginViewResult, PluginInfoDto } from '@shared/types/index';
-import { setSimulatedRuntimeOverride } from '../../src/renderer/platform/runtime';
+import {
+  normalizeExternalPluginInspection,
+  normalizePluginInfo,
+  type GetPluginViewResult,
+  type PluginInfoDto,
+} from '@shared/types/index';
+import {
+  resetVerdorClientForTests,
+  setSimulatedRuntimeOverride,
+} from '../../src/renderer/platform/runtime';
 import { usePluginStore } from '../../src/renderer/stores/plugin.store';
 import { useUiStore } from '../../src/renderer/stores/ui.store';
 import { sharedPluginViewCache } from '../../src/renderer/features/plugins/sdui/viewCache';
 
 describe('usePluginStore Notice & NOT_MODIFIED cache lifecycle', () => {
   beforeEach(() => {
+    resetVerdorClientForTests();
     sharedPluginViewCache.clear();
     usePluginStore.getState().reset();
     useUiStore.setState({
@@ -179,7 +188,136 @@ describe('usePluginStore Notice & NOT_MODIFIED cache lifecycle', () => {
       expect(updated?.dataRev).toBe(2);
       expect(updated?.state.tab).toBe('updated');
     } finally {
-      setSimulatedRuntimeOverride(null);
+      resetVerdorClientForTests();
+      delete (globalThis as { window?: unknown }).window;
+    }
+  });
+
+  it('normalizes assets runtime + origin metadata and manages external import/update/uninstall store lifecycle', async () => {
+    const normalized = normalizePluginInfo({
+      pluginId: 'ext-claude-demo',
+      displayName: 'Claude Demo',
+      version: '1.0.0',
+      source: 'PLUGIN_SOURCE_KIND_GLOBAL',
+      runtimeKind: 'PLUGIN_RUNTIME_KIND_ASSETS',
+      state: 'PLUGIN_LIFECYCLE_STATE_READY',
+      trusted: true,
+      enabled: true,
+      origin: {
+        ecosystem: 'EXTERNAL_PLUGIN_ECOSYSTEM_CLAUDE_CODE',
+        sourceKind: 'EXTERNAL_PLUGIN_SOURCE_KIND_CLAUDE_CACHE',
+        externalKey: 'demo@official',
+        marketplaceName: 'official',
+        sourceLocation: '/tmp/.claude/plugins/cache/official/demo',
+        installedVersion: '1.0.0',
+        sourceRevision: 'sha-1',
+        importedUnixMs: '1700000000000',
+      },
+    } as never);
+    expect(normalized.runtimeKind).toBe('assets');
+    expect(normalized.origin?.ecosystem).toBe('claude_code');
+    expect(normalized.origin?.sourceKind).toBe('claude_cache');
+    expect(normalized.origin?.importedUnixMs).toBe(1700000000000);
+
+    const inspection = normalizeExternalPluginInspection({
+      ecosystem: 'EXTERNAL_PLUGIN_ECOSYSTEM_CODEX',
+      sourceKind: 'EXTERNAL_PLUGIN_SOURCE_KIND_LOCAL_PATH',
+      suggestedPluginId: 'codex-helper',
+      name: 'codex-helper',
+      requiresExecutionApproval: true,
+      compatibility: [
+        {
+          assetKind: 'skill',
+          name: 'review',
+          target: 'skills/review/SKILL.md',
+          status: 'IMPORT_COMPATIBILITY_STATUS_SUPPORTED',
+          note: '',
+        },
+        {
+          assetKind: 'hook',
+          name: 'PreToolUse',
+          target: 'hooks/hooks.json',
+          status: 'IMPORT_COMPATIBILITY_STATUS_SKIPPED',
+          note: 'unsafe shell hook skipped',
+        },
+      ],
+      envRequirements: [
+        {
+          name: 'DEMO_TOKEN',
+          required: true,
+          defaultValue: '',
+          isSet: false,
+          referencedBy: ['mcp:demo'],
+        },
+      ],
+    } as never);
+    expect(inspection.ecosystem).toBe('codex');
+    expect(inspection.requiresExecutionApproval).toBe(true);
+    expect(inspection.compatibility[0].status).toBe('supported');
+    expect(inspection.compatibility[1].status).toBe('skipped');
+    expect(inspection.envRequirements[0].name).toBe('DEMO_TOKEN');
+
+    const installedPlugin: PluginInfoDto = {
+      ...normalized,
+      pluginId: 'codex-helper',
+      displayName: 'Codex Helper',
+      version: '1.2.0',
+    };
+    const updatedPlugin: PluginInfoDto = {
+      ...installedPlugin,
+      version: '1.3.0',
+    };
+
+    const listPluginsMock = vi
+      .fn()
+      .mockResolvedValueOnce({ plugins: [installedPlugin], pluginsEnabled: true })
+      .mockResolvedValueOnce({ plugins: [updatedPlugin], pluginsEnabled: true })
+      .mockResolvedValueOnce({ plugins: [], pluginsEnabled: true });
+
+    (globalThis as { window?: unknown }).window = {
+      verdor: {
+        listPlugins: listPluginsMock,
+        installExternalPlugin: vi.fn().mockResolvedValue({
+          plugin: installedPlugin,
+          inspection,
+        }),
+        updateImportedPlugin: vi.fn().mockResolvedValue({
+          updateAvailable: true,
+          updated: true,
+          plugin: updatedPlugin,
+          inspection,
+        }),
+        uninstallPlugin: vi.fn().mockResolvedValue({
+          removed: true,
+          pluginId: 'codex-helper',
+        }),
+      },
+    };
+    setSimulatedRuntimeOverride('electron');
+
+    try {
+      const installRes = await usePluginStore.getState().installExternalPlugin({
+        sourceKind: 'local_path',
+        location: '/tmp/codex-helper',
+        approveExecution: true,
+      });
+      expect(installRes.plugin.pluginId).toBe('codex-helper');
+      expect(usePluginStore.getState().plugins.map((p) => p.pluginId)).toEqual(['codex-helper']);
+
+      const updateRes = await usePluginStore.getState().updateImportedPlugin({
+        pluginId: 'codex-helper',
+        approveExecution: true,
+      });
+      expect(updateRes.updated).toBe(true);
+      expect(usePluginStore.getState().plugins[0]?.version).toBe('1.3.0');
+
+      const uninstallRes = await usePluginStore.getState().uninstallPlugin({
+        pluginId: 'codex-helper',
+      });
+      expect(uninstallRes.removed).toBe(true);
+      expect(usePluginStore.getState().plugins).toEqual([]);
+    } finally {
+      resetVerdorClientForTests();
       delete (globalThis as { window?: unknown }).window;
     }
   });

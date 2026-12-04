@@ -167,6 +167,11 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
       useTerminalStore.getState().applyBackgroundFrame(frame);
     });
 
+    const unsubStreamError = client.onStreamError((info) => {
+      useSessionStore.getState().handleStreamError(info);
+      usePetStore.getState().syncPetMoodFromAppState();
+    });
+
     const unsubNotice = client.onNotice((frame) => {
       useSessionStore.getState().handleNotice(frame);
       useProjectStore.getState().handleNotice(frame);
@@ -244,6 +249,7 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
       unsubSessionFrame();
       unsubSnapshotRefresh();
       unsubBackgroundFrame();
+      unsubStreamError();
       unsubNotice();
       unsubPetFromConn();
       unsubPetFromSession();

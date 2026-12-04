@@ -54,6 +54,8 @@ export interface ProtoGrpcType {
         ListProjectsResponse: MessageTypeDefinition
         ListRegisteredReposRequest: MessageTypeDefinition
         ListRegisteredReposResponse: MessageTypeDefinition
+        ListSessionMessagesRequest: MessageTypeDefinition
+        ListSessionMessagesResponse: MessageTypeDefinition
         ListSessionsRequest: MessageTypeDefinition
         ListSessionsResponse: MessageTypeDefinition
         ListTagDefinitionsRequest: MessageTypeDefinition

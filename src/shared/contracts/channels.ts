@@ -54,8 +54,10 @@ export const IPC_INVOKE = {
   sessionCreateStreamCancel: 'verdor:session:create-stream-cancel',
   /** SessionService：查询当前节点或指定工作区下的会话摘要列表。 */
   sessionList: 'verdor:session:list',
-  /** SessionService：拉取指定会话的完整消息历史、待审批项与近期事件快照。 */
+  /** SessionService：拉取指定会话的近期消息窗口、待审批项与近期事件快照。 */
   sessionGetSnapshot: 'verdor:session:get-snapshot',
+  /** SessionService：按游标向前分页懒加载指定会话更早期的历史消息。 */
+  sessionListMessages: 'verdor:session:list-messages',
   /** SessionService：删除指定会话并按需清理关联 Git Worktree 与后台任务。 */
   sessionDelete: 'verdor:session:delete',
   /** SessionService：订阅指定会话的增量服务端事件流。 */
@@ -161,6 +163,16 @@ export const IPC_INVOKE = {
   pluginInvokeAction: 'verdor:plugin:invoke-action',
   /** PluginService：聚合所有提供 `board.status@v1` 能力的插件看板状态项。 */
   pluginListBoardStatus: 'verdor:plugin:list-board-status',
+  /** PluginService：只读扫描本机 Claude Code 与 Codex 插件缓存。 */
+  pluginScanLocalExternal: 'verdor:plugin:scan-local-external',
+  /** PluginService：探测外部插件/市场来源并生成兼容性与环境变量预览报告。 */
+  pluginInspectExternal: 'verdor:plugin:inspect-external',
+  /** PluginService：转换并原子安装外部插件至守护进程全局插件目录。 */
+  pluginInstallExternal: 'verdor:plugin:install-external',
+  /** PluginService：检查或执行已导入外部插件的版本更新。 */
+  pluginUpdateImported: 'verdor:plugin:update-imported',
+  /** PluginService：停止并卸载已安装的全局插件。 */
+  pluginUninstall: 'verdor:plugin:uninstall',
 
   /** ProjectService：向「设置 → 项目库」登记合法本地仓库目录。 */
   projectRegisterRepo: 'verdor:project:register-repo',
@@ -212,6 +224,8 @@ export const IPC_EVENTS = {
   sessionSnapshotRefresh: 'verdor:event:session-snapshot-refresh',
   /** 后台任务或交互式 PTY 终端的状态变更与输出帧事件。 */
   backgroundFrame: 'verdor:event:background-frame',
+  /** 主进程流订阅中心或快照断流补偿阶段捕获的非取消类异常推送事件。 */
+  streamError: 'verdor:event:stream-error',
   /** 内嵌原生浏览器导航状态与控制台报错推送事件。 */
   browserNavigationState: 'verdor:event:browser-navigation-state',
 } as const;

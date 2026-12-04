@@ -13,6 +13,7 @@ import type {
   CreateSessionStreamEnvelope,
   DeleteSessionResponse__Output,
   GetSessionSnapshotResponse__Output,
+  ListSessionMessagesResponse__Output,
   ListSessionsInput,
   SendSessionCommandInput,
   SendSessionCommandResponse__Output,
@@ -57,17 +58,34 @@ export interface SessionDesktopApi {
   ): Promise<SessionSummary__Output[]>;
 
   /**
-   * 拉取指定会话的完整消息历史、待审批记录及近期流式事件快照。
+   * 拉取指定会话的近期消息历史窗口、待审批记录及近期流式事件快照。
    *
-   * @remarks 对应通道 {@link IPC_INVOKE.sessionGetSnapshot}。
+   * @remarks 对应通道 {@link IPC_INVOKE.sessionGetSnapshot}；更早期历史消息可通过 {@link listSessionMessages} 游标懒加载。
    * @param sessionId - 目标会话 ID
    * @param recentEventLimit - 附带返回的最近事件帧条数上限，主进程默认 `200`
+   * @param recentMessageLimit - 附带返回的最近持久化消息条数上限，默认由服务端按窗口策略控制（`20` 条且受 2 MiB 预算约束）
    * @returns 会话快照响应对象
    */
   getSessionSnapshot(
     sessionId: string,
     recentEventLimit?: number,
+    recentMessageLimit?: number,
   ): Promise<GetSessionSnapshotResponse__Output>;
+
+  /**
+   * 按游标向前分页懒加载指定会话更早期的结构化消息。
+   *
+   * @remarks 对应通道 {@link IPC_INVOKE.sessionListMessages}。
+   * @param sessionId - 目标会话 ID
+   * @param beforeSeq - 游标上限（仅返回 `seq < beforeSeq` 的消息；`0` 表示从最新开始）
+   * @param limit - 本页期望返回的最大消息条数（默认 `20`）
+   * @returns 按 `seq` 升序排列的历史消息页与下一页游标信息
+   */
+  listSessionMessages(
+    sessionId: string,
+    beforeSeq?: string | number,
+    limit?: number,
+  ): Promise<ListSessionMessagesResponse__Output>;
 
   /**
    * 删除指定会话并按需清理关联 Git Worktree 与后台任务。

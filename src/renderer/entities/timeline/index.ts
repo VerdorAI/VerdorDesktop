@@ -89,7 +89,7 @@ export {
   mergePendingApprovals,
   parseTimestamp,
 } from './reducer';
-export { hydrateSessionSnapshot } from './snapshot';
+export { hydrateSessionSnapshot, prependOlderSessionMessages } from './snapshot';
 export {
   deriveLiveActivitySnapshot,
   formatElapsedClock,

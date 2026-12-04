@@ -13,9 +13,11 @@
 import * as React from 'react';
 import {
   AlertTriangle,
+  ArrowUpCircle,
   BookOpen,
   Check,
   Copy,
+  Download,
   ExternalLink,
   FileText,
   Loader2,
@@ -23,9 +25,11 @@ import {
   RefreshCw,
   ShieldAlert,
   Sparkles,
+  Trash2,
 } from 'lucide-react';
 import {
   normalizeSkillList,
+  type ExternalPluginEcosystemDto,
   type GetConfigSummaryResponse__Output,
   type PluginInfoDto,
   type SkillInfo__Output,
@@ -33,7 +37,7 @@ import {
 import { AsyncActionButton, EmptyState, StatusIndicator } from '@/components/common';
 import { AiBrandIcon } from '@/components/icons';
 import { Button } from '@/components/ui/button';
-import { PluginTrustCard } from '@/features/plugins';
+import { ExternalPluginImportDialog, PluginTrustCard } from '@/features/plugins';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
@@ -94,15 +98,33 @@ function formatRuntimeKindLabel(runtimeKind: string): string {
     case 'builtin':
       return '内置插件';
     case 'go_rpc':
+    case 'grpc':
       return '原生扩展';
     case 'wasm':
       return '沙箱组件';
+    case 'mcp':
+      return 'MCP 扩展';
+    case 'assets':
+      return '静态技能包';
     case 'node':
       return 'Node 扩展';
     case 'python':
       return 'Python 扩展';
     default:
       return runtimeKind || '扩展组件';
+  }
+}
+
+function formatExternalEcosystemLabel(ecosystem: ExternalPluginEcosystemDto): string | null {
+  switch (ecosystem) {
+    case 'claude_code':
+      return 'Claude Code';
+    case 'codex':
+      return 'Codex';
+    case 'manifestless':
+      return '通用导入';
+    default:
+      return null;
   }
 }
 
@@ -163,6 +185,8 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
   const pluginStoreUnimplemented = usePluginStore((s) => s.unimplemented);
   const refreshPlugins = usePluginStore((s) => s.refreshPlugins);
   const setPluginTrust = usePluginStore((s) => s.setPluginTrust);
+  const updateImportedPlugin = usePluginStore((s) => s.updateImportedPlugin);
+  const uninstallPlugin = usePluginStore((s) => s.uninstallPlugin);
 
   const capabilities = getPlatformCapabilities();
   const nodeKey = activeNodeId || endpointAddress || 'default';
@@ -173,8 +197,14 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
   const [pluginError, setPluginError] = React.useState<string | null>(null);
   const [pluginUnsupported, setPluginUnsupported] = React.useState(false);
   const [togglingPluginId, setTogglingPluginId] = React.useState<string | null>(null);
+  const [importDialogOpen, setImportDialogOpen] = React.useState(false);
+  const [updatingPluginId, setUpdatingPluginId] = React.useState<string | null>(null);
+  const [pendingUpdateApprovalId, setPendingUpdateApprovalId] = React.useState<string | null>(null);
+  const [confirmUninstallId, setConfirmUninstallId] = React.useState<string | null>(null);
+  const [uninstallingPluginId, setUninstallingPluginId] = React.useState<string | null>(null);
   const pluginGenRef = React.useRef(0);
   const pluginToggleGenRef = React.useRef(0);
+  const pluginLifecycleGenRef = React.useRef(0);
 
   // 2. MCP 服务局部态
   const [mcpServers, setMcpServers] = React.useState<McpServerItem[]>([]);
@@ -395,6 +425,142 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
     [pushToast, setPluginTrust, togglingPluginId],
   );
 
+  const handleUpdateImportedPlugin = React.useCallback(
+    async (plugin: PluginInfoDto, approveExecution = false) => {
+      if (updatingPluginId || uninstallingPluginId) return;
+      const lifecycleGen = ++pluginLifecycleGenRef.current;
+      const expectedNodeKey = activeNodeKeyRef.current;
+      setUpdatingPluginId(plugin.pluginId);
+      setPluginError(null);
+      try {
+        const checkRes = await updateImportedPlugin({
+          pluginId: plugin.pluginId,
+          checkOnly: !approveExecution,
+          approveExecution,
+        });
+        if (
+          pluginLifecycleGenRef.current !== lifecycleGen ||
+          activeNodeKeyRef.current !== expectedNodeKey
+        ) {
+          return;
+        }
+        if (checkRes.updated) {
+          setPendingUpdateApprovalId(null);
+          pushToast(`已更新插件「${plugin.displayName || plugin.pluginId}」`);
+          void loadMcpServers();
+          void loadSkills();
+          return;
+        }
+        if (!checkRes.updateAvailable) {
+          setPendingUpdateApprovalId(null);
+          pushToast(`插件「${plugin.displayName || plugin.pluginId}」已是最新版本`);
+          return;
+        }
+        const missingEnv =
+          checkRes.inspection?.envRequirements.filter((item) => item.required && !item.isSet) ?? [];
+        if (missingEnv.length > 0) {
+          const missingNames = missingEnv.map((item) => item.name).join('、');
+          setPluginError(`插件更新需要补充环境变量：${missingNames}`);
+          return;
+        }
+        if (checkRes.inspection?.requiresExecutionApproval && !approveExecution) {
+          setPendingUpdateApprovalId(plugin.pluginId);
+          return;
+        }
+        const applyRes = await updateImportedPlugin({
+          pluginId: plugin.pluginId,
+          checkOnly: false,
+          approveExecution,
+        });
+        if (
+          pluginLifecycleGenRef.current !== lifecycleGen ||
+          activeNodeKeyRef.current !== expectedNodeKey
+        ) {
+          return;
+        }
+        if (applyRes.updated) {
+          setPendingUpdateApprovalId(null);
+          pushToast(`已更新插件「${plugin.displayName || plugin.pluginId}」`);
+          void loadMcpServers();
+          void loadSkills();
+        }
+      } catch (err) {
+        if (
+          pluginLifecycleGenRef.current !== lifecycleGen ||
+          activeNodeKeyRef.current !== expectedNodeKey
+        ) {
+          return;
+        }
+        if (isUnimplementedError(err)) {
+          setPluginUnsupported(true);
+        } else {
+          setPluginError(err instanceof Error ? err.message : String(err));
+        }
+      } finally {
+        if (pluginLifecycleGenRef.current === lifecycleGen) {
+          setUpdatingPluginId(null);
+        }
+      }
+    },
+    [
+      loadMcpServers,
+      loadSkills,
+      pushToast,
+      uninstallingPluginId,
+      updateImportedPlugin,
+      updatingPluginId,
+    ],
+  );
+
+  const handleUninstallPlugin = React.useCallback(
+    async (plugin: PluginInfoDto) => {
+      if (uninstallingPluginId || updatingPluginId) return;
+      const lifecycleGen = ++pluginLifecycleGenRef.current;
+      const expectedNodeKey = activeNodeKeyRef.current;
+      setUninstallingPluginId(plugin.pluginId);
+      setPluginError(null);
+      try {
+        const res = await uninstallPlugin({ pluginId: plugin.pluginId, purgeData: false });
+        if (
+          pluginLifecycleGenRef.current !== lifecycleGen ||
+          activeNodeKeyRef.current !== expectedNodeKey
+        ) {
+          return;
+        }
+        setConfirmUninstallId(null);
+        if (res.removed) {
+          pushToast(`已卸载插件「${plugin.displayName || plugin.pluginId}」`);
+          void loadMcpServers();
+          void loadSkills();
+        }
+      } catch (err) {
+        if (
+          pluginLifecycleGenRef.current !== lifecycleGen ||
+          activeNodeKeyRef.current !== expectedNodeKey
+        ) {
+          return;
+        }
+        if (isUnimplementedError(err)) {
+          setPluginUnsupported(true);
+        } else {
+          setPluginError(err instanceof Error ? err.message : String(err));
+        }
+      } finally {
+        if (pluginLifecycleGenRef.current === lifecycleGen) {
+          setUninstallingPluginId(null);
+        }
+      }
+    },
+    [
+      loadMcpServers,
+      loadSkills,
+      pushToast,
+      uninstallPlugin,
+      uninstallingPluginId,
+      updatingPluginId,
+    ],
+  );
+
   const handleReconnectMcp = React.useCallback(
     async (serverName: string) => {
       const client = getVerdorClient() as ReturnType<typeof getVerdorClient> &
@@ -494,16 +660,28 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
         }
         description="管理已安装插件的启停状态，并审核工作区随仓插件的权限与哈希指纹。"
         headerRight={
-          <AsyncActionButton
-            variant="outline"
-            size="sm"
-            loading={pluginsLoading}
-            loadingText="刷新中…"
-            onClick={loadPlugins}
-          >
-            <RefreshCw className="size-3.5" strokeWidth={1.75} />
-            <span>刷新</span>
-          </AsyncActionButton>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              data-slot="settings-import-external-plugin-btn"
+              onClick={() => setImportDialogOpen(true)}
+            >
+              <Download className="size-3.5" strokeWidth={1.75} />
+              <span>导入外部插件</span>
+            </Button>
+            <AsyncActionButton
+              variant="outline"
+              size="sm"
+              loading={pluginsLoading}
+              loadingText="刷新中…"
+              onClick={loadPlugins}
+            >
+              <RefreshCw className="size-3.5" strokeWidth={1.75} />
+              <span>刷新</span>
+            </AsyncActionButton>
+          </div>
         }
       >
         <div className="space-y-3 p-4">
@@ -574,53 +752,166 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
                     >
                       {trustedPlugins.map((plugin) => {
                         const busy = togglingPluginId === plugin.pluginId;
+                        const updating = updatingPluginId === plugin.pluginId;
+                        const uninstalling = uninstallingPluginId === plugin.pluginId;
+                        const rowLocked =
+                          busy ||
+                          togglingPluginId !== null ||
+                          updatingPluginId !== null ||
+                          uninstallingPluginId !== null;
+                        const originLabel = plugin.origin
+                          ? formatExternalEcosystemLabel(plugin.origin.ecosystem)
+                          : null;
+                        const canManageLifecycle =
+                          plugin.source === 'global' && Boolean(plugin.origin);
+                        const awaitingUpdateApproval =
+                          pendingUpdateApprovalId === plugin.pluginId;
+                        const awaitingUninstallConfirm =
+                          confirmUninstallId === plugin.pluginId;
                         return (
                           <div
                             key={plugin.pluginId}
                             data-slot="settings-plugin-row"
                             data-plugin-id={plugin.pluginId}
-                            className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-3"
+                            className="space-y-2.5 px-3.5 py-3"
                           >
-                            <div className="min-w-0 flex-1 space-y-1">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <span className="text-[13.5px] font-medium text-foreground">
-                                  {plugin.displayName || plugin.pluginId}
-                                </span>
-                                <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
-                                  {formatRuntimeKindLabel(plugin.runtimeKind)}
-                                </span>
-                                {plugin.version ? (
-                                  <span className="font-mono text-[11px] text-muted-foreground">
-                                    v{plugin.version}
+                            <div className="flex flex-wrap items-center justify-between gap-3">
+                              <div className="min-w-0 flex-1 space-y-1">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="text-[13.5px] font-medium text-foreground">
+                                    {plugin.displayName || plugin.pluginId}
                                   </span>
+                                  <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
+                                    {formatRuntimeKindLabel(plugin.runtimeKind)}
+                                  </span>
+                                  {originLabel ? (
+                                    <span className="rounded border border-primary/25 bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary">
+                                      {originLabel}
+                                    </span>
+                                  ) : null}
+                                  {plugin.version ? (
+                                    <span className="font-mono text-[11px] text-muted-foreground">
+                                      v{plugin.version}
+                                    </span>
+                                  ) : null}
+                                </div>
+                                {plugin.description ? (
+                                  <p className="text-[12px] text-muted-foreground">
+                                    {plugin.description}
+                                  </p>
+                                ) : null}
+                                {plugin.lastError ? (
+                                  <details className="text-[11.5px] text-muted-foreground">
+                                    <summary className="cursor-pointer select-none text-destructive hover:underline">
+                                      最近运行异常 · 查看详情
+                                    </summary>
+                                    <pre className="mt-1 max-h-20 select-all overflow-auto whitespace-pre-wrap break-all rounded-md border border-border bg-card p-2 font-mono text-[11px] text-muted-foreground">
+                                      {plugin.lastError}
+                                    </pre>
+                                  </details>
                                 ) : null}
                               </div>
-                              {plugin.description ? (
-                                <p className="text-[12px] text-muted-foreground">
-                                  {plugin.description}
-                                </p>
-                              ) : null}
-                              {plugin.lastError ? (
-                                <details className="text-[11.5px] text-muted-foreground">
-                                  <summary className="cursor-pointer select-none text-destructive hover:underline">
-                                    最近运行异常 · 查看详情
-                                  </summary>
-                                  <pre className="mt-1 max-h-20 select-all overflow-auto whitespace-pre-wrap break-all rounded-md border border-border bg-card p-2 font-mono text-[11px] text-muted-foreground">
-                                    {plugin.lastError}
-                                  </pre>
-                                </details>
-                              ) : null}
+
+                              <div className="flex shrink-0 items-center gap-2">
+                                {canManageLifecycle ? (
+                                  <>
+                                    <AsyncActionButton
+                                      variant="ghost"
+                                      size="sm"
+                                      loading={updating}
+                                      loadingText="检查中…"
+                                      disabled={rowLocked && !updating}
+                                      data-slot={`settings-plugin-update-${plugin.pluginId}`}
+                                      onClick={() => handleUpdateImportedPlugin(plugin, false)}
+                                    >
+                                      <ArrowUpCircle className="size-3.5" strokeWidth={1.75} />
+                                      <span>检查更新</span>
+                                    </AsyncActionButton>
+                                    <Button
+                                      type="button"
+                                      variant="ghost"
+                                      size="sm"
+                                      disabled={rowLocked}
+                                      data-slot={`settings-plugin-uninstall-${plugin.pluginId}`}
+                                      className="text-muted-foreground hover:text-destructive"
+                                      onClick={() =>
+                                        setConfirmUninstallId((curr) =>
+                                          curr === plugin.pluginId ? null : plugin.pluginId,
+                                        )
+                                      }
+                                    >
+                                      <Trash2 className="size-3.5" strokeWidth={1.75} />
+                                      <span>卸载</span>
+                                    </Button>
+                                  </>
+                                ) : null}
+                                <SettingsSwitch
+                                  checked={plugin.enabled}
+                                  disabled={rowLocked}
+                                  ariaLabel={`切换插件 ${plugin.displayName || plugin.pluginId} 启用状态`}
+                                  dataSlot={`settings-plugin-switch-${plugin.pluginId}`}
+                                  onCheckedChange={(next) =>
+                                    void handleToggleTrustedPlugin(plugin, next)
+                                  }
+                                />
+                              </div>
                             </div>
 
-                            <SettingsSwitch
-                              checked={plugin.enabled}
-                              disabled={busy || togglingPluginId !== null}
-                              ariaLabel={`切换插件 ${plugin.displayName || plugin.pluginId} 启用状态`}
-                              dataSlot={`settings-plugin-switch-${plugin.pluginId}`}
-                              onCheckedChange={(next) =>
-                                void handleToggleTrustedPlugin(plugin, next)
-                              }
-                            />
+                            {awaitingUpdateApproval ? (
+                              <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber/35 bg-amber/10 px-3 py-2 text-[12px] text-foreground">
+                                <span>
+                                  检测到新版本，且包含将在本机运行的扩展工具服务，确认授权后继续更新。
+                                </span>
+                                <div className="flex items-center gap-1.5">
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="ghost"
+                                    disabled={updating}
+                                    onClick={() => setPendingUpdateApprovalId(null)}
+                                  >
+                                    取消
+                                  </Button>
+                                  <AsyncActionButton
+                                    size="sm"
+                                    loading={updating}
+                                    loadingText="更新中…"
+                                    onClick={() => handleUpdateImportedPlugin(plugin, true)}
+                                  >
+                                    确认更新
+                                  </AsyncActionButton>
+                                </div>
+                              </div>
+                            ) : null}
+
+                            {awaitingUninstallConfirm ? (
+                              <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-destructive/35 bg-destructive/10 px-3 py-2 text-[12px] text-foreground">
+                                <span>
+                                  确定卸载全局插件「{plugin.displayName || plugin.pluginId}」？原生态目录文件不会被修改。
+                                </span>
+                                <div className="flex items-center gap-1.5">
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="ghost"
+                                    disabled={uninstalling}
+                                    onClick={() => setConfirmUninstallId(null)}
+                                  >
+                                    取消
+                                  </Button>
+                                  <AsyncActionButton
+                                    size="sm"
+                                    variant="destructive"
+                                    loading={uninstalling}
+                                    loadingText="卸载中…"
+                                    data-slot={`settings-plugin-confirm-uninstall-${plugin.pluginId}`}
+                                    onClick={() => handleUninstallPlugin(plugin)}
+                                  >
+                                    确认卸载
+                                  </AsyncActionButton>
+                                </div>
+                              </div>
+                            ) : null}
                           </div>
                         );
                       })}
@@ -1051,6 +1342,16 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
           )}
         </div>
       </SettingsGroupCard>
+
+      <ExternalPluginImportDialog
+        open={importDialogOpen}
+        onOpenChange={setImportDialogOpen}
+        onInstalled={() => {
+          void loadPlugins();
+          void loadMcpServers();
+          void loadSkills();
+        }}
+      />
     </div>
   );
 };

@@ -37,6 +37,18 @@ export type NoticeEvent =
   | { kind: 'subSessionChanged'; payload: SubSessionChangedNotice__Output }
   | { kind: 'noticeFrame'; payload: NoticeFrame__Output };
 
+/**
+ * 主进程或流订阅中心转发的后台流异常事件。
+ */
+export interface StreamErrorEvent {
+  /** 发生异常的流类别（如 `'session'`、`'notices'`、`'background'`）。 */
+  readonly stream: string;
+  /** 可选关联实体键（如 `sessionId` 或 `taskId`）。 */
+  readonly key?: string;
+  /** 可读错误描述文本。 */
+  readonly error: string;
+}
+
 // ==============================
 // 连接模式与远程传输配置模型
 // ==============================

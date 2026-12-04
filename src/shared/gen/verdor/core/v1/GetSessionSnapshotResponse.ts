@@ -12,6 +12,8 @@ export interface GetSessionSnapshotResponse {
   'messages'?: (_verdor_core_v1_StoredMessage)[];
   'pendingApprovals'?: (_verdor_core_v1_PendingApproval)[];
   'recentEvents'?: (_verdor_core_v1_SessionServerFrame)[];
+  'hasMoreMessages'?: (boolean);
+  'oldestMessageSeq'?: (number | string | Long);
 }
 
 export interface GetSessionSnapshotResponse__Output {
@@ -20,4 +22,6 @@ export interface GetSessionSnapshotResponse__Output {
   'messages': (_verdor_core_v1_StoredMessage__Output)[];
   'pendingApprovals': (_verdor_core_v1_PendingApproval__Output)[];
   'recentEvents': (_verdor_core_v1_SessionServerFrame__Output)[];
+  'hasMoreMessages': (boolean);
+  'oldestMessageSeq': (string);
 }

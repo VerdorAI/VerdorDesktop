@@ -9,13 +9,19 @@
 
 import {
   LINK_CARD_LIMITS,
+  normalizeExternalPluginCandidate,
+  normalizeExternalPluginInspection,
   normalizePluginInfo,
   normalizePluginTone,
   normalizePluginViewDocument,
   normalizePluginViewPatch,
   normalizePreviewLinkResponse,
+  type ExternalPluginInspectionDto,
   type GetPluginViewInput,
   type GetPluginViewResult,
+  type InspectExternalPluginInput,
+  type InstallExternalPluginInput,
+  type InstallExternalPluginResult,
   type InvokePluginActionInput,
   type InvokePluginActionResult,
   type ListPluginsInput,
@@ -27,7 +33,13 @@ import {
   type PreviewLinkResult,
   type ReadPluginAssetInput,
   type ReadPluginAssetResult,
+  type ScanLocalExternalPluginsInput,
+  type ScanLocalExternalPluginsResult,
   type SetPluginTrustInput,
+  type UninstallPluginInput,
+  type UninstallPluginResult,
+  type UpdateImportedPluginInput,
+  type UpdateImportedPluginResult,
 } from '@shared/types/index';
 import { invokeConnectUnary, type ConnectEndpointConfig } from './rpc';
 
@@ -334,4 +346,100 @@ export async function listPluginBoardStatusViaConnect(
   } catch {
     return [];
   }
+}
+
+export async function scanLocalExternalPluginsViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req?: ScanLocalExternalPluginsInput,
+): Promise<ScanLocalExternalPluginsResult> {
+  if (!endpoint.baseUrl) return { candidates: [], warnings: [] };
+  try {
+    const raw = await invokeConnectUnary<
+      { includeDisabled: boolean },
+      { candidates?: unknown[]; warnings?: string[] }
+    >(endpoint, 'verdor.core.v1.PluginService', 'ScanLocalExternalPlugins', {
+      includeDisabled: req?.includeDisabled ?? true,
+    });
+    return {
+      candidates: (raw.candidates ?? []).map((c) => normalizeExternalPluginCandidate(c)),
+      warnings: Array.isArray(raw.warnings) ? raw.warnings : [],
+    };
+  } catch {
+    return { candidates: [], warnings: [] };
+  }
+}
+
+export async function inspectExternalPluginViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: InspectExternalPluginInput,
+): Promise<ExternalPluginInspectionDto> {
+  const raw = await invokeConnectUnary<
+    Record<string, unknown>,
+    { inspection?: unknown }
+  >(endpoint, 'verdor.core.v1.PluginService', 'InspectExternalPlugin', {
+    sourceKind: req.sourceKind,
+    location: req.location.trim(),
+    pluginSelector: req.pluginSelector?.trim() ?? '',
+  });
+  return normalizeExternalPluginInspection(raw.inspection);
+}
+
+export async function installExternalPluginViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: InstallExternalPluginInput,
+): Promise<InstallExternalPluginResult> {
+  const raw = await invokeConnectUnary<
+    Record<string, unknown>,
+    { plugin?: unknown; inspection?: unknown }
+  >(endpoint, 'verdor.core.v1.PluginService', 'InstallExternalPlugin', {
+    sourceKind: req.sourceKind,
+    location: req.location.trim(),
+    pluginSelector: req.pluginSelector?.trim() ?? '',
+    pluginId: req.pluginId?.trim() ?? '',
+    envValues: req.envValues ?? {},
+    approveExecution: Boolean(req.approveExecution),
+    overwriteExisting: Boolean(req.overwriteExisting),
+  });
+  return {
+    plugin: normalizePluginInfo(raw.plugin),
+    inspection: normalizeExternalPluginInspection(raw.inspection),
+  };
+}
+
+export async function updateImportedPluginViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: UpdateImportedPluginInput,
+): Promise<UpdateImportedPluginResult> {
+  const raw = await invokeConnectUnary<
+    Record<string, unknown>,
+    { updateAvailable?: boolean; updated?: boolean; plugin?: unknown; inspection?: unknown }
+  >(endpoint, 'verdor.core.v1.PluginService', 'UpdateImportedPlugin', {
+    pluginId: req.pluginId.trim(),
+    checkOnly: Boolean(req.checkOnly),
+    approveExecution: Boolean(req.approveExecution),
+    envValues: req.envValues ?? {},
+  });
+  return {
+    updateAvailable: Boolean(raw.updateAvailable),
+    updated: Boolean(raw.updated),
+    ...(raw.plugin ? { plugin: normalizePluginInfo(raw.plugin) } : {}),
+    ...(raw.inspection ? { inspection: normalizeExternalPluginInspection(raw.inspection) } : {}),
+  };
+}
+
+export async function uninstallPluginViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: UninstallPluginInput,
+): Promise<UninstallPluginResult> {
+  const raw = await invokeConnectUnary<
+    Record<string, unknown>,
+    { removed?: boolean; pluginId?: string }
+  >(endpoint, 'verdor.core.v1.PluginService', 'UninstallPlugin', {
+    pluginId: req.pluginId.trim(),
+    purgeData: Boolean(req.purgeData),
+  });
+  return {
+    removed: Boolean(raw.removed),
+    pluginId: typeof raw.pluginId === 'string' ? raw.pluginId : req.pluginId.trim(),
+  };
 }

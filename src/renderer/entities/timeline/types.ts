@@ -31,6 +31,7 @@ export type ActivityVerbKind =
   | 'git_push'
   | 'git_switch_repo'
   | 'approval'
+  | 'question'
   | 'tool';
 
 /**
@@ -57,6 +58,7 @@ export const ACTIVITY_VERB_LABELS: Readonly<Record<ActivityVerbKind, ActivityVer
     git_push: { active: '推送中', done: '已推送' },         // Git 推送分支至远端专项事件
     git_switch_repo: { active: '切换仓库中', done: '已切换仓库' }, // Git 切换仓库/分支/Worktree 事件
     approval: { active: '等待审批', done: '已审批' },       // 工具调用人工权限审批节点
+    question: { active: '提问中', done: '已提问' },         // 向用户发起交互式选择题/问答确认
     tool: { active: '调用中', done: '已调用' },             // 未命中专用分类的通用工具调用
   });
 
@@ -360,6 +362,10 @@ export interface SessionViewState {
   readonly configOptions: readonly SessionConfigOption__Output[];
   /** 当前活跃回合最近一次收到实时事件或心跳帧的客户端接收时间（Unix 毫秒，用于 >30s 无帧停滞检测）。 */
   readonly lastFrameReceivedUnixMs?: number;
+  /** 是否仍存在比当前时间线更早的持久化历史消息可供向上懒加载。 */
+  readonly hasMoreMessages: boolean;
+  /** 当前已加载最早一条持久化消息的事件序号（用于 `listSessionMessages` 游标）。 */
+  readonly oldestMessageSeq: string;
 }
 
 /**
@@ -383,5 +389,7 @@ export function createEmptySessionViewState(): SessionViewState {
     currentRepoContext: null,
     configOptions: [],
     lastFrameReceivedUnixMs: undefined,
+    hasMoreMessages: false,
+    oldestMessageSeq: '0',
   };
 }

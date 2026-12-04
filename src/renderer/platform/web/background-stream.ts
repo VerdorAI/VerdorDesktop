@@ -54,7 +54,7 @@ export async function consumeBackgroundStream(
 
 const PTY_BATCH_MS = 16;
 const PTY_BATCH_MAX_BYTES = 64 * 1024;
-const MAX_CONNECT_FRAME_BYTES = 4 * 1024 * 1024;
+const MAX_CONNECT_FRAME_BYTES = 64 * 1024 * 1024;
 const BACKGROUND_EVENT_KEYS = [
   'ptyOutput', 'ptyResized', 'taskStateChanged', 'viewportOwnerChanged', 'heartbeat',
 ] as const;

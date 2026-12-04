@@ -13,11 +13,16 @@ import { IPC_INVOKE } from '../../shared/contracts/channels';
 import type { PluginPreviewBridge } from '../../shared/contracts/desktop-api';
 import type {
   GetPluginViewInput,
+  InspectExternalPluginInput,
+  InstallExternalPluginInput,
   InvokePluginActionInput,
   ListPluginsInput,
   PreviewLinkInput,
   ReadPluginAssetInput,
+  ScanLocalExternalPluginsInput,
   SetPluginTrustInput,
+  UninstallPluginInput,
+  UpdateImportedPluginInput,
 } from '../../shared/types';
 
 // ==============================
@@ -47,4 +52,14 @@ export const pluginApi: PluginPreloadApi = {
     ipcRenderer.invoke(IPC_INVOKE.pluginInvokeAction, req),
   listPluginBoardStatus: (workspaceRoot?: string) =>
     ipcRenderer.invoke(IPC_INVOKE.pluginListBoardStatus, workspaceRoot),
+  scanLocalExternalPlugins: (req?: ScanLocalExternalPluginsInput) =>
+    ipcRenderer.invoke(IPC_INVOKE.pluginScanLocalExternal, req),
+  inspectExternalPlugin: (req: InspectExternalPluginInput) =>
+    ipcRenderer.invoke(IPC_INVOKE.pluginInspectExternal, req),
+  installExternalPlugin: (req: InstallExternalPluginInput) =>
+    ipcRenderer.invoke(IPC_INVOKE.pluginInstallExternal, req),
+  updateImportedPlugin: (req: UpdateImportedPluginInput) =>
+    ipcRenderer.invoke(IPC_INVOKE.pluginUpdateImported, req),
+  uninstallPlugin: (req: UninstallPluginInput) =>
+    ipcRenderer.invoke(IPC_INVOKE.pluginUninstall, req),
 };

@@ -95,8 +95,13 @@ export function registerSessionIpc(manager: ConnectionManager): string[] {
   );
   ipcMain.handle(
     IPC_INVOKE.sessionGetSnapshot,
-    (_evt, sessionId: string, recentEventLimit?: number) =>
-      bridge.getSessionSnapshot(sessionId, recentEventLimit ?? 200),
+    (_evt, sessionId: string, recentEventLimit?: number, recentMessageLimit?: number) =>
+      bridge.getSessionSnapshot(sessionId, recentEventLimit ?? 200, undefined, recentMessageLimit ?? 0),
+  );
+  ipcMain.handle(
+    IPC_INVOKE.sessionListMessages,
+    (_evt, sessionId: string, beforeSeq?: string | number, limit?: number) =>
+      bridge.listSessionMessages(sessionId, beforeSeq ?? 0, limit ?? 20),
   );
   ipcMain.handle(
     IPC_INVOKE.sessionDelete,

@@ -10,6 +10,8 @@
 import {
   normalizePendingApproval,
   type GetSessionSnapshotResponse__Output,
+  type ListSessionMessagesResponse__Output,
+  type StoredMessage__Output,
 } from '@shared/types/index';
 import { classifyActivityStep } from './classifier';
 import { applySessionFrame, compareSeq, flattenTurns, parseTimestamp } from './reducer';
@@ -60,8 +62,9 @@ function extractInitialRepoContext(
  *   其余轮次全部冻结为不可变 `committedTurns`；
  * - **工具配对与活动分类**：将 `toolUse` 与后续匹配的 `toolResult` 配对合并为单个
  *   {@link ToolCallTimelineItem}，沿时间轴追踪仓库切换上下文（`git_switch_repo`）；
- * - **无持久化消息回放**：当 `snapshot.messages` 解析条目为空但存在 `snapshot.recentEvents` 时，
- *   先按 `BigInt` 序号升序排序后启用 `allowReplay = true` 逐帧重放至视图状态中。
+ * - **无持久化消息与活跃轮增量回放**：当存在 `snapshot.recentEvents` 时按 `BigInt` 序号升序排序后
+ *   启用 `allowReplay = true` 重放；已从 `snapshot.messages` 完整水合的历史已提交轮次与已落盘用户消息
+ *   自动去重跳过，从而在运行中切换会话后完整保留活跃轮次已执行/执行中的工具调用与流式输出。
  *
  * @param snapshot - 守护进程返回的会话全量快照响应对象
  * @returns 初始化完成的不可变 {@link SessionViewState}
@@ -71,14 +74,20 @@ function extractInitialRepoContext(
  * const viewState = hydrateSessionSnapshot(snapshotResponse);
  * ```
  */
-export function hydrateSessionSnapshot(
-  snapshot: GetSessionSnapshotResponse__Output,
-): SessionViewState {
+// 将有序持久化消息切片转换为按 turnId 归组的 TimelineTurn 列表（共享于首屏快照与历史懒加载分页）。
+function storedMessagesToTurns(
+  messages: readonly StoredMessage__Output[],
+  initialRepoContext: RepoContext | null,
+): {
+  turns: TimelineTurn[];
+  flatItems: TimelineItem[];
+  repoContext: RepoContext | null;
+} {
   const flatItems: TimelineItem[] = [];
   const toolIndex = new Map<string, number>();
-  let repoContext = extractInitialRepoContext(snapshot);
+  let repoContext = initialRepoContext;
 
-  for (const msg of snapshot.messages ?? []) {
+  for (const msg of messages) {
     const ts = parseTimestamp(msg.createdUnixMs);
     const role = msg.role;
     const msgTurnId = msg.turnId || `snapshot-msg-${msg.messageId}`;
@@ -185,7 +194,6 @@ export function hydrateSessionSnapshot(
     }
   }
 
-  // 按时间出现顺序将扁平条目分组为不可变回合
   const turnOrder: string[] = [];
   const turnItemsMap = new Map<string, TimelineItem[]>();
   for (const item of flatItems) {
@@ -199,6 +207,31 @@ export function hydrateSessionSnapshot(
     list.push(item);
   }
 
+  const turns: TimelineTurn[] = turnOrder.map((tId) => {
+    const tItems = turnItemsMap.get(tId) ?? [];
+    const startedUnixMs = tItems[0]?.timestampUnixMs ?? Date.now();
+    const lastTs = tItems[tItems.length - 1]?.timestampUnixMs ?? startedUnixMs;
+    return {
+      turnId: tId,
+      status: 'completed',
+      items: tItems,
+      startedUnixMs,
+      settledUnixMs: lastTs,
+    };
+  });
+
+  return { turns, flatItems, repoContext };
+}
+
+export function hydrateSessionSnapshot(
+  snapshot: GetSessionSnapshotResponse__Output,
+): SessionViewState {
+  const initialRepoContext = extractInitialRepoContext(snapshot);
+  const { turns, flatItems, repoContext } = storedMessagesToTurns(
+    snapshot.messages ?? [],
+    initialRepoContext,
+  );
+
   const sessionActiveTurnId = snapshot.session?.activeTurnId ?? '';
   const turnStatus = snapshot.session?.turnStatus ?? 'TURN_STATUS_UNSPECIFIED';
   const isLiveRunning = turnStatus === 'TURN_STATUS_RUNNING' && Boolean(sessionActiveTurnId);
@@ -206,28 +239,23 @@ export function hydrateSessionSnapshot(
   const committedTurns: TimelineTurn[] = [];
   let activeTurn: TimelineTurn | null = null;
 
-  for (const tId of turnOrder) {
-    const tItems = turnItemsMap.get(tId) ?? [];
-    const startedUnixMs = tItems[0]?.timestampUnixMs ?? Date.now();
-    const lastTs = tItems[tItems.length - 1]?.timestampUnixMs ?? startedUnixMs;
-
-    if (isLiveRunning && tId === sessionActiveTurnId) {
+  for (const turn of turns) {
+    if (isLiveRunning && turn.turnId === sessionActiveTurnId) {
       activeTurn = {
-        turnId: tId,
+        ...turn,
         status: 'running',
-        items: tItems,
-        startedUnixMs,
+        settledUnixMs: undefined,
       };
     } else {
-      committedTurns.push({
-        turnId: tId,
-        status: 'completed',
-        items: tItems,
-        startedUnixMs,
-        settledUnixMs: lastTs,
-      });
+      committedTurns.push(turn);
     }
   }
+
+  const fallbackOldestSeq = snapshot.messages?.[0]?.seq || '0';
+  const oldestMessageSeq =
+    snapshot.oldestMessageSeq && snapshot.oldestMessageSeq !== '0'
+      ? snapshot.oldestMessageSeq
+      : fallbackOldestSeq;
 
   let state: SessionViewState = {
     session: snapshot.session ?? null,
@@ -246,14 +274,59 @@ export function hydrateSessionSnapshot(
     currentRepoContext: repoContext,
     configOptions: snapshot.session?.configOptions ?? [],
     lastFrameReceivedUnixMs: isLiveRunning ? Date.now() : undefined,
+    hasMoreMessages: Boolean(snapshot.hasMoreMessages),
+    oldestMessageSeq,
   };
 
-  // 若尚无持久化消息但存在 recentEvents，按 BigInt seq 升序排序后重放还原实时进度
-  if (flatItems.length === 0 && snapshot.recentEvents && snapshot.recentEvents.length > 0) {
+  // 若存在 recentEvents，按 BigInt seq 升序排序后幂等重放，还原尚未固化到 assistant 消息中的活跃轮工具与流式进度。
+  if (snapshot.recentEvents && snapshot.recentEvents.length > 0) {
+    const persistedTurnIds = new Set(committedTurns.map((turn) => turn.turnId));
+    const persistedMessageIds = new Set<string>();
+    const persistedUserTurnIds = new Set<string>();
+    for (const msg of snapshot.messages ?? []) {
+      if (msg.messageId) {
+        persistedMessageIds.add(msg.messageId);
+      }
+      if (msg.role === 'MESSAGE_ROLE_USER' && msg.turnId) {
+        persistedUserTurnIds.add(msg.turnId);
+      }
+    }
+
     const sortedEvents = [...snapshot.recentEvents].sort((a, b) =>
       compareSeq(a.seq || '0', b.seq || '0'),
     );
     for (const frame of sortedEvents) {
+      const frameTurnId = frame.turnId || '';
+      const frameSeq = frame.seq || '0';
+
+      if (flatItems.length > 0) {
+        // 已从持久化 messages 水合完成的历史轮次（committedTurns）禁止再次按流式帧展开，以免重复造轮；
+        // 仅允许会话级元信息同步帧更新状态，并单调推进 latestSeq。
+        if (frameTurnId && persistedTurnIds.has(frameTurnId)) {
+          if (frame.event === 'usageUpdated' || frame.event === 'configOptionsUpdated') {
+            state = applySessionFrame(state, frame, true);
+          } else if (compareSeq(frameSeq, state.latestSeq) > 0) {
+            state = { ...state, latestSeq: frameSeq };
+          }
+          continue;
+        }
+
+        // 若活跃轮次的用户提示词已通过 CommitTurnTx 落盘到 messages，则跳过重复 userTurnCommitted 追加，
+        // 保留 activeTurn 内后续 toolCallStarted / toolCallDelta / toolCallCompleted / thinkingDelta 重放。
+        if (frame.event === 'userTurnCommitted' && frame.userTurnCommitted) {
+          const msgId = frame.userTurnCommitted.messageId;
+          if (
+            (msgId && persistedMessageIds.has(msgId)) ||
+            (frameTurnId && persistedUserTurnIds.has(frameTurnId))
+          ) {
+            if (compareSeq(frameSeq, state.latestSeq) > 0) {
+              state = { ...state, latestSeq: frameSeq };
+            }
+            continue;
+          }
+        }
+      }
+
       state = applySessionFrame(state, frame, true);
     }
     if (state.activeTurn?.status === 'running' && state.lastFrameReceivedUnixMs === undefined) {
@@ -265,4 +338,86 @@ export function hydrateSessionSnapshot(
   }
 
   return state;
+}
+
+/**
+ * 将 `ListSessionMessages` 分页拉取到的更早期历史消息无损前插合并至既有 {@link SessionViewState}。
+ *
+ * @remarks
+ * - 若分页边界恰好将同一 `turnId` 拆在两页（例如上页是用户消息、本页是助手回复），
+ *   按 `turnId` 合并条目并按 `item.id` 去重，绝不产生重复轮次卡片；
+ * - 若正在流式运行的 `activeTurn` 尚未包含在当前窗口且命中同 `turnId`，合并至 `activeTurn`。
+ */
+export function prependOlderSessionMessages(
+  prevView: SessionViewState,
+  page: ListSessionMessagesResponse__Output,
+): SessionViewState {
+  const incoming = page.messages ?? [];
+  const nextHasMore = Boolean(page.hasMore);
+  const nextOldestSeq =
+    page.oldestSeq && page.oldestSeq !== '0' ? page.oldestSeq : prevView.oldestMessageSeq;
+
+  if (incoming.length === 0) {
+    return {
+      ...prevView,
+      hasMoreMessages: nextHasMore,
+      oldestMessageSeq: nextOldestSeq,
+    };
+  }
+
+  const { turns: olderTurns } = storedMessagesToTurns(incoming, null);
+  const existingCommittedById = new Map<string, number>();
+  const nextCommitted = [...prevView.committedTurns];
+  nextCommitted.forEach((turn, idx) => {
+    existingCommittedById.set(turn.turnId, idx);
+  });
+
+  let nextActiveTurn = prevView.activeTurn;
+  const prependedTurns: TimelineTurn[] = [];
+
+  for (const older of olderTurns) {
+    if (nextActiveTurn && older.turnId === nextActiveTurn.turnId) {
+      const seen = new Set(nextActiveTurn.items.map((item) => item.id));
+      const mergedItems = [
+        ...older.items.filter((item) => !seen.has(item.id)),
+        ...nextActiveTurn.items,
+      ];
+      nextActiveTurn = {
+        ...nextActiveTurn,
+        items: mergedItems,
+        startedUnixMs: Math.min(older.startedUnixMs, nextActiveTurn.startedUnixMs),
+      };
+      continue;
+    }
+
+    const existingIdx = existingCommittedById.get(older.turnId);
+    if (existingIdx !== undefined) {
+      const target = nextCommitted[existingIdx];
+      if (target) {
+        const seen = new Set(target.items.map((item) => item.id));
+        const mergedItems = [
+          ...older.items.filter((item) => !seen.has(item.id)),
+          ...target.items,
+        ];
+        nextCommitted[existingIdx] = {
+          ...target,
+          items: mergedItems,
+          startedUnixMs: Math.min(older.startedUnixMs, target.startedUnixMs),
+        };
+      }
+      continue;
+    }
+
+    prependedTurns.push(older);
+  }
+
+  const finalCommitted = [...prependedTurns, ...nextCommitted];
+  return {
+    ...prevView,
+    committedTurns: finalCommitted,
+    activeTurn: nextActiveTurn,
+    items: flattenTurns(finalCommitted, nextActiveTurn),
+    hasMoreMessages: nextHasMore,
+    oldestMessageSeq: nextOldestSeq,
+  };
 }
