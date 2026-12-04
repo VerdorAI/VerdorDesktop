@@ -724,6 +724,21 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
       // Antigravity 在流式运行态且无服务端队列时展示「自动排队」
       expect(chatHtml).toContain('data-slot="composer-local-queue-badge"');
       expect(chatHtml).toContain('自动排队');
+      // BUG 0006：AI 运行且输入框为空时，停止按钮原地替换发送按钮，绝不并排出现两个按钮
+      expect(chatHtml).toContain('data-slot="composer-interrupt-btn"');
+      expect(chatHtml).not.toContain('data-slot="composer-send-btn"');
+
+      // BUG 0006：AI 运行期间输入可排队发送内容时，原地切回发送按钮且仍保持单槽位
+      const chatRunningWithDraftHtml = renderToStaticMarkup(
+        React.createElement(ComposerBar, {
+          mode: 'chat',
+          sessionId: 'sess-chat-1',
+          draftMarkup: '请顺便检查下单测',
+          onLocalQueueEnqueue: () => {},
+        }),
+      );
+      expect(chatRunningWithDraftHtml).toContain('data-slot="composer-send-btn"');
+      expect(chatRunningWithDraftHtml).not.toContain('data-slot="composer-interrupt-btn"');
     });
 
     it('正确对齐 common.proto 枚举值并支持 ACP ConfigOptions 水合与 thought_level 建会传参提取', () => {

@@ -107,7 +107,7 @@ type PlusMenuView = 'root' | 'mention' | 'hash' | 'slash';
  * - **左侧**：单一 **`+`** `@base-ui/react/popover` 聚合按钮，汇聚外部附件、`@` Daemon 引用、
  *   `#` 插件实体与 `/` 指令 & Skill 兼容层；
  * - **右侧**：严格遵循 `design/0019` 认知顺序排布：
- *   **`ProviderSelectorPopover` 在前 → `ModelConfigPopover` 在后 → 运行态队列/中断控制 → 主发送按钮**。
+ *   **`ProviderSelectorPopover` 在前 → `ModelConfigPopover` 在后 → 运行态队列指示 → 单槽位主动作按钮（空闲/可排队发送时为发送按钮，运行且无待发内容时原地切换为中断按钮）**。
  */
 export function ComposerToolbar({
   mode,
@@ -171,6 +171,10 @@ export function ComposerToolbar({
         : '加入待发队列，完成后继续 (Enter)'
       : '加入待发队列 (Enter)'
     : '发送消息 (Enter)';
+
+  // 对话运行中且无法发送排队内容（如输入框为空）时，在原发送按钮槽位原地切换为停止按钮，避免并排出现两个按钮。
+  const showInterruptInPlace =
+    mode === 'chat' && isTurnRunning && submitDisabled && !isSubmitting;
 
   return (
     <div
@@ -545,37 +549,37 @@ export function ComposerToolbar({
           )
         ) : null}
 
-        {mode === 'chat' && isTurnRunning ? (
+        {showInterruptInPlace ? (
           <PromptInputAction tooltip="中断当前轮次 (Esc)">
             <button
               type="button"
               onClick={onInterrupt}
-              disabled={interrupting}
+              disabled={interrupting || isDisconnected}
               aria-label="中断当前轮次"
               data-slot="composer-interrupt-btn"
-              className="flex size-8 shrink-0 items-center justify-center rounded-xl border border-border bg-secondary text-foreground tx-fast cursor-pointer hover:bg-destructive/15 hover:text-destructive disabled:opacity-50"
+              className="flex size-8 shrink-0 items-center justify-center rounded-xl border border-border bg-secondary text-foreground tx-fast cursor-pointer hover:bg-destructive/15 hover:text-destructive active:scale-95 disabled:pointer-events-none disabled:opacity-50"
             >
               <Square className="size-3.5 fill-current" strokeWidth={1.75} />
             </button>
           </PromptInputAction>
-        ) : null}
-
-        <PromptInputAction tooltip={sendTooltip}>
-          <button
-            type="button"
-            onClick={onSubmit}
-            disabled={submitDisabled}
-            aria-label="发送"
-            data-slot="composer-send-btn"
-            className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground tx-fast cursor-pointer hover:opacity-90 active:scale-95 disabled:pointer-events-none disabled:opacity-40"
-          >
-            {isSubmitting ? (
-              <Loader2 className="size-4 spin-slow" strokeWidth={2} />
-            ) : (
-              <ArrowUp className="size-4" strokeWidth={2} />
-            )}
-          </button>
-        </PromptInputAction>
+        ) : (
+          <PromptInputAction tooltip={sendTooltip}>
+            <button
+              type="button"
+              onClick={onSubmit}
+              disabled={submitDisabled}
+              aria-label="发送"
+              data-slot="composer-send-btn"
+              className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground tx-fast cursor-pointer hover:opacity-90 active:scale-95 disabled:pointer-events-none disabled:opacity-40"
+            >
+              {isSubmitting ? (
+                <Loader2 className="size-4 spin-slow" strokeWidth={2} />
+              ) : (
+                <ArrowUp className="size-4" strokeWidth={2} />
+              )}
+            </button>
+          </PromptInputAction>
+        )}
       </div>
     </div>
   );

@@ -42,6 +42,7 @@ import {
   isVirtualProjectProjectionRoot,
   sanitizeWorkspaceRpcRoot,
 } from './workspace/helpers';
+import { registerProjectPathContextProvider } from './workspace/pathResolver';
 
 export { isVirtualProjectProjectionRoot, sanitizeWorkspaceRpcRoot };
 
@@ -917,4 +918,36 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
       });
     },
   };
+});
+
+// 注册虚拟项目路径上下文提供者，供 workspace.store 与链接预览层零循环依赖地解析多挂载相对链接
+registerProjectPathContextProvider({
+  getContext: (session) => {
+    const state = useProjectStore.getState();
+    const mounts = resolveSessionMounts(session, state.projectsById);
+    const activeMount = resolveActiveMountForSession(
+      session,
+      state.projectsById,
+      state.activeMountIdBySession,
+    );
+    const focusWorkspaceRoot = resolveSessionFocusWorkspaceRoot(
+      session,
+      state.projectsById,
+      state.activeMountIdBySession,
+    );
+    const project = session?.projectId ? state.projectsById[session.projectId] : undefined;
+    const projectionDirs = [project?.projectionDir, session?.effectiveCwd].filter(
+      Boolean,
+    ) as string[];
+    return {
+      focusWorkspaceRoot,
+      mounts,
+      activeMount,
+      projectionDirs,
+      registeredRepos: state.registeredRepos,
+    };
+  },
+  switchActiveMount: (sessionId, mountId) => {
+    useProjectStore.getState().setActiveMountForSession(sessionId, mountId);
+  },
 });

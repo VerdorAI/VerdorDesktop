@@ -9,6 +9,10 @@ import { cn } from '@/lib/utils';
 import { getVerdorClient } from '@/platform/runtime';
 import { useUiStore } from '@/stores/ui.store';
 import { createPreviewUrl } from '@/stores/workspace/helpers';
+import {
+  normalizePosixAbsolutePath,
+  normalizeRelativeSegments,
+} from '@/stores/workspace/pathResolver';
 import type { MarkdownProfileConfig } from '../types';
 
 // ==============================
@@ -39,47 +43,10 @@ const FORBIDDEN_SCHEME_RE = /^(?:javascript|data|file|vbscript|blob|about):/i;
 const GENERIC_SCHEME_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
 const WINDOWS_DRIVE_RE = /^[a-zA-Z]:\//;
 
-function normalizePosixAbsolutePath(input: string): string | null {
-  const replaced = input.replace(/\\/g, '/');
-  let prefix = '';
-  let body = replaced;
-
-  if (WINDOWS_DRIVE_RE.test(replaced)) {
-    prefix = replaced.slice(0, 2);
-    body = replaced.slice(2);
-  } else if (replaced.startsWith('/')) {
-    prefix = '/';
-    body = replaced.slice(1);
-  } else {
-    return null;
-  }
-
-  const stack: string[] = [];
-  for (const segment of body.split('/')) {
-    if (!segment || segment === '.') continue;
-    if (segment === '..') {
-      if (stack.length === 0) return null;
-      stack.pop();
-      continue;
-    }
-    stack.push(segment);
-  }
-
-  return prefix === '/' ? `/${stack.join('/')}` : `${prefix}/${stack.join('/')}`;
-}
-
 function normalizeRelativeStack(baseSegments: readonly string[], relPath: string): string | null {
-  const stack: string[] = [...baseSegments];
-  for (const segment of relPath.split('/')) {
-    if (!segment || segment === '.') continue;
-    if (segment === '..') {
-      if (stack.length === 0) return null;
-      stack.pop();
-      continue;
-    }
-    stack.push(segment);
-  }
-  return stack.length > 0 ? stack.join('/') : null;
+  const { segments, escapedLevels } = normalizeRelativeSegments(baseSegments, relPath);
+  if (escapedLevels > 0 || segments.length === 0) return null;
+  return segments.join('/');
 }
 
 /**

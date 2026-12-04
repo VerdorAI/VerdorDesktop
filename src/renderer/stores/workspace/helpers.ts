@@ -46,8 +46,19 @@ export function fileDiffKey(root: string, path: string, staged: boolean): string
 }
 
 export function workspaceRelativePath(root: string, path: string): string {
-  const prefix = root.replace(/\/$/, '') + '/';
-  return path.startsWith(prefix) ? path.slice(prefix.length) : path;
+  const normPath = path.replace(/\\/g, '/').replace(/^\/([a-zA-Z]:\/)/, '$1');
+  const normRoot = root.replace(/\\/g, '/').replace(/\/+$/, '');
+  if (normRoot) {
+    const prefix = `${normRoot}/`;
+    const caseInsensitive = /^(?:[a-zA-Z]:\/|\/\/)/.test(prefix);
+    const matches = caseInsensitive
+      ? normPath.toLowerCase().startsWith(prefix.toLowerCase())
+      : normPath.startsWith(prefix);
+    if (matches) {
+      return normPath.slice(prefix.length);
+    }
+  }
+  return normPath.startsWith('./') ? normPath.slice(2) : normPath;
 }
 
 export function parentDirectory(path: string): string {

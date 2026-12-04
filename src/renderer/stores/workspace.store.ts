@@ -29,8 +29,32 @@ import {
   isUnimplemented, mentionDirectoryEntries, parentDirectory, sanitizeWorkspaceRpcRoot, splitGitChanges,
   workspaceCacheKey, workspaceRelativePath,
 } from './workspace/helpers';
+import {
+  formatOutsideWorkspaceMessage,
+  getProjectPathContextSnapshot,
+  isValidWorkspaceRelativePath,
+  resolveWorkspacePathTarget,
+  switchSessionActiveMount,
+  tryNormalizeWorkspaceRelativePath,
+} from './workspace/pathResolver';
 
-export { fileDiffKey, formatPendingReviewForComposer, workspaceCacheKey, workspaceRelativePath };
+export {
+  fileDiffKey,
+  formatPendingReviewForComposer,
+  tryNormalizeWorkspaceRelativePath,
+  workspaceCacheKey,
+  workspaceRelativePath,
+};
+
+/**
+ * {@link WorkspaceStoreState.openRightSideForFile} 的可选路径解析上下文参数。
+ */
+export interface OpenRightSideFileOptions {
+  /** 相对链接所在当前文档目录（相对于 `workspaceRoot` 或其子绝对路径）。 */
+  readonly baseDir?: string;
+  /** 可选显式工作区根目录覆盖（如 Markdown 阅读器当前打开的挂载根）。 */
+  readonly workspaceRoot?: string;
+}
 
 // ==============================
 // 导出类型与引用模型
@@ -216,12 +240,18 @@ export interface WorkspaceStoreState {
    */
   openRightSideForDiff: (filePath?: string | null, paneIdx?: 0 | 1) => void;
   /**
-   * 跨侧联动：在右侧栏目标分栏打开文件系统模块；若提供 `filePath` 则同时展开内容预览 Sheet。
+   * 跨侧联动：在右侧栏目标分栏打开文件系统模块；若提供 `filePath` 则结合当前会话工作区与虚拟项目
+   * 挂载上下文解析相对链接/跨挂载路径并展开内容预览 Sheet；越界或未授权路径将友好提示而不发起无效 RPC。
    *
    * @param filePath - 可选待预览的文件路径
    * @param paneIdx - 目标右侧栏分栏索引；默认 `0`
+   * @param options - 可选相对链接解析上下文（`baseDir` / `workspaceRoot`）
    */
-  openRightSideForFile: (filePath?: string | null, paneIdx?: 0 | 1) => void;
+  openRightSideForFile: (
+    filePath?: string | null,
+    paneIdx?: 0 | 1,
+    options?: OpenRightSideFileOptions,
+  ) => void;
   /** 切换 Git 子视图（`changes` / `worktrees` / `checkpoints`）。 */
   setGitSubView: (view: GitSubView) => void;
   /** 切换 Git 审阅目标工作区根路径（`null` 表示跟随当前会话 `effectiveCwd`）。 */
@@ -581,13 +611,52 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       }
     },
 
-    openRightSideForFile: (filePath, paneIdx = 0) => {
+    openRightSideForFile: (filePath, paneIdx = 0, options) => {
       const ui = useUiStore.getState();
-      ui.openModuleInPane(paneIdx, 'files');
-      if (filePath) {
-        set({ selectedFilePath: filePath });
-        ui.selectItemForSheet(paneIdx, filePath);
+      if (!filePath || !filePath.trim()) {
+        ui.openModuleInPane(paneIdx, 'files');
+        return;
       }
+
+      const session = useSessionStore.getState().view.session;
+      const projectCtx = getProjectPathContextSnapshot(session, get().workspaceRoot);
+      const effectiveRoot = sanitizeWorkspaceRpcRoot(
+        options?.workspaceRoot || projectCtx.focusWorkspaceRoot || get().workspaceRoot,
+      );
+      const resolution = resolveWorkspacePathTarget({
+        rawPath: filePath,
+        workspaceRoot: effectiveRoot,
+        baseDir: options?.baseDir,
+        mounts: projectCtx.mounts,
+        activeMount: projectCtx.activeMount,
+        projectionDirs: projectCtx.projectionDirs,
+        registeredRepos: projectCtx.registeredRepos,
+      });
+
+      if (resolution.kind === 'outside_workspace') {
+        // 兼容无会话/无工作区上下文下的离线相对路径调用（如独立 UI 测试），其余越界/未挂载路径一律前置拦截
+        const trimmedRel = filePath.trim().replace(/\\/g, '/').replace(/^\.\//, '');
+        if (
+          resolution.reason === 'no_workspace' &&
+          !session?.projectId &&
+          !effectiveRoot &&
+          isValidWorkspaceRelativePath(trimmedRel)
+        ) {
+          ui.openModuleInPane(paneIdx, 'files');
+          set({ selectedFilePath: trimmedRel });
+          ui.selectItemForSheet(paneIdx, trimmedRel);
+          return;
+        }
+        ui.pushToast(formatOutsideWorkspaceMessage(resolution), 'error');
+        return;
+      }
+
+      if (resolution.switchedMount && resolution.mountId && session?.sessionId) {
+        switchSessionActiveMount(session.sessionId, resolution.mountId);
+      }
+      ui.openModuleInPane(paneIdx, 'files');
+      set({ selectedFilePath: resolution.relativePath });
+      ui.selectItemForSheet(paneIdx, resolution.relativePath);
     },
 
     setGitSubView: (gitSubView) => {
@@ -627,7 +696,11 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
     formatPendingReviewForComposer: () => formatPendingReviewForComposer(get().pendingReviewComments),
 
     loadFileDiff: (root, inputPath, staged) => {
-      const path = workspaceRelativePath(root, inputPath);
+      const normalizedPath = tryNormalizeWorkspaceRelativePath(root, inputPath);
+      if (!normalizedPath) {
+        return Promise.reject(new Error('该路径不在当前工作区或已挂载仓库范围内，暂无法读取差异'));
+      }
+      const path = normalizedPath;
       const key = fileDiffKey(root, path, staged);
       const cached = get().fileDiffCache[key];
       const git = get().gitStatusByRoot[root] ?? (get().gitStatusRoot === root ? get().gitStatus : null);
@@ -825,7 +898,10 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
     readWorkspaceFile: async (root, inputPath, { allowImage = false, offsetBytes, append = false } = {}) => {
       const safeRoot = sanitizeWorkspaceRpcRoot(root);
       if (!safeRoot || get().supportsFsRpc === false) return null;
-      const path = workspaceRelativePath(safeRoot, inputPath);
+      const path = tryNormalizeWorkspaceRelativePath(safeRoot, inputPath);
+      if (!path) {
+        throw new Error('该路径不在当前工作区或已挂载仓库范围内，暂无法直接预览');
+      }
       const key = workspaceCacheKey(safeRoot, path);
       const cached = get().filePreviewCache[key];
       if (!append && !offsetBytes && cached && (!allowImage || cached.requestedImage)) return usePreview(key, cached);

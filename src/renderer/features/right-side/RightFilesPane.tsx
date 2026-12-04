@@ -12,7 +12,11 @@ import {
   useProjectStore,
 } from '@/stores/project.store';
 import { useUiStore, type RightPaneState } from '@/stores/ui.store';
-import { useWorkspaceStore, workspaceRelativePath } from '@/stores/workspace.store';
+import {
+  tryNormalizeWorkspaceRelativePath,
+  useWorkspaceStore,
+  workspaceRelativePath,
+} from '@/stores/workspace.store';
 import { splitGitChanges } from '@/stores/workspace/helpers';
 import { cn } from '@/lib/utils';
 import { FilePreviewSheet } from './files/FilePreviewSheet';
@@ -59,7 +63,10 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({ paneIdx, pane, c
   const [treeError, setTreeError] = React.useState<string | null>(null);
   const [revealed, setRevealed] = React.useState<string | null>(null);
   const requests = React.useRef(new Set<string>());
-  const selected = pane.selectedItemPath ? workspaceRelativePath(root, pane.selectedItemPath) : null;
+  const selected =
+    pane.selectedItemPath && root
+      ? tryNormalizeWorkspaceRelativePath(root, pane.selectedItemPath)
+      : null;
   const search = Boolean(pane.fsFilter.trim());
   const flat = search || unsupported;
   const term = search ? query : '';

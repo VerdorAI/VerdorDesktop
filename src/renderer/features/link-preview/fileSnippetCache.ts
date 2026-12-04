@@ -1,6 +1,11 @@
 import { getVerdorClient } from '@/platform/runtime';
 import { deriveNodeIdFromConnection, useConnectionStore } from '@/stores/connection.store';
 import { useSessionStore } from '@/stores/session.store';
+import {
+  getProjectPathContextSnapshot,
+  resolveWorkspacePathTarget,
+  tryNormalizeWorkspaceRelativePath,
+} from '@/stores/workspace/pathResolver';
 import type { FileLinkTarget } from './linkRouter';
 
 // ==============================
@@ -391,16 +396,30 @@ const unsupportedSnippetsByClient = new WeakMap<
   ReturnType<typeof getVerdorClient>, Map<string, Set<string>>
 >();
 
-function toWorkspaceRelativePath(workspaceRoot: string, filePath: string): string | undefined {
-  const path = filePath.replace(/\\/g, '/').replace(/^\/([a-z]:\/)/i, '$1');
-  if (!/^(?:[a-z]:)?\//i.test(path)) return path.replace(/^\.\//, '');
-
-  const rootPrefix = workspaceRoot.replace(/\\/g, '/').replace(/\/+$/, '') + '/';
-  const windowsPath = /^(?:[a-z]:\/|\/\/)/i.test(rootPrefix);
-  const matchesRoot = windowsPath
-    ? path.toLowerCase().startsWith(rootPrefix.toLowerCase())
-    : path.startsWith(rootPrefix);
-  return matchesRoot ? path.slice(rootPrefix.length) : undefined;
+function resolveSnippetReadTarget(
+  workspaceRoot: string,
+  filePath: string,
+): { workspaceRoot: string; relativePath: string } | null {
+  const session = useSessionStore.getState().view.session;
+  const projectCtx = getProjectPathContextSnapshot(session, workspaceRoot);
+  const effectiveRoot = workspaceRoot.trim() || projectCtx.focusWorkspaceRoot;
+  if (projectCtx.mounts.length > 0) {
+    const res = resolveWorkspacePathTarget({
+      rawPath: filePath,
+      workspaceRoot: effectiveRoot,
+      mounts: projectCtx.mounts,
+      activeMount: projectCtx.activeMount,
+      projectionDirs: projectCtx.projectionDirs,
+      registeredRepos: projectCtx.registeredRepos,
+    });
+    if (res.kind === 'resolved') {
+      return { workspaceRoot: res.workspaceRoot, relativePath: res.relativePath };
+    }
+    return null;
+  }
+  if (!effectiveRoot) return null;
+  const rel = tryNormalizeWorkspaceRelativePath(effectiveRoot, filePath);
+  return rel ? { workspaceRoot: effectiveRoot, relativePath: rel } : null;
 }
 
 function isReadWorkspaceFileUnimplemented(error: unknown): boolean {
@@ -469,17 +488,17 @@ function readSnippetFromSessionContext(filePath: string): FileSnippetResult | nu
  */
 export const defaultSessionFileSnippetSource: FileSnippetSource = {
   async readFileSnippet({ workspaceRoot, filePath }) {
-    const relativePath = workspaceRoot.trim() && toWorkspaceRelativePath(workspaceRoot, filePath);
-    if (relativePath) {
+    const resolvedTarget = resolveSnippetReadTarget(workspaceRoot, filePath);
+    if (resolvedTarget) {
       const client = getVerdorClient();
       const { activeNodeId, connection } = useConnectionStore.getState();
       const nodeId = activeNodeId ?? deriveNodeIdFromConnection(connection);
       const unsupportedByNode = unsupportedSnippetsByClient.get(client);
-      if (!unsupportedByNode?.get(nodeId)?.has(workspaceRoot)) {
+      if (!unsupportedByNode?.get(nodeId)?.has(resolvedTarget.workspaceRoot)) {
         try {
           const response = await client.readWorkspaceFile({
-            workspaceRoot,
-            relativePath,
+            workspaceRoot: resolvedTarget.workspaceRoot,
+            relativePath: resolvedTarget.relativePath,
             maxBytes: 262144,
             allowBinaryImage: false,
           });
@@ -495,7 +514,7 @@ export const defaultSessionFileSnippetSource: FileSnippetSource = {
           if (isReadWorkspaceFileUnimplemented(error)) {
             const nodes = unsupportedSnippetsByClient.get(client) ?? new Map<string, Set<string>>();
             const roots = nodes.get(nodeId) ?? new Set<string>();
-            roots.add(workspaceRoot);
+            roots.add(resolvedTarget.workspaceRoot);
             nodes.set(nodeId, roots);
             unsupportedSnippetsByClient.set(client, nodes);
           }

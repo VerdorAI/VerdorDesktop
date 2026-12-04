@@ -238,9 +238,13 @@ export function createHeadingIdAllocator(headings: readonly TocHeading[]): Headi
 export function InlineRefChipLink({
   targetKey,
   displayName,
+  baseDir,
+  workspaceRoot,
 }: {
   readonly targetKey: string;
   readonly displayName?: string;
+  readonly baseDir?: string;
+  readonly workspaceRoot?: string;
 }) {
   const presentation = React.useMemo(
     () => resolveInlineChipPresentation(targetKey, displayName),
@@ -253,7 +257,10 @@ export function InlineRefChipLink({
     (e: React.MouseEvent<HTMLAnchorElement>) => {
       if (route.kind === 'file') {
         e.preventDefault();
-        useWorkspaceStore.getState().openRightSideForFile(route.file.filePath);
+        useWorkspaceStore.getState().openRightSideForFile(route.file.filePath, 0, {
+          baseDir,
+          workspaceRoot,
+        });
       } else if (
         route.kind === 'builtin' &&
         (route.builtin.kind === 'session' || route.builtin.kind === 'artifact')
@@ -274,7 +281,7 @@ export function InlineRefChipLink({
         });
       }
     },
-    [presentation.displayName, route],
+    [baseDir, presentation.displayName, route, workspaceRoot],
   );
 
   if (route.kind === 'incomplete') {
@@ -286,6 +293,7 @@ export function InlineRefChipLink({
       href={route.href}
       route={route}
       linkText={presentation.displayName}
+      workspaceRoot={workspaceRoot}
       bareTrigger
       onLinkClick={handleClick}
     >
@@ -311,7 +319,10 @@ export function buildMarkdownComponents({
   workspaceRoot,
   onQuoteCodeLines,
 }: BuildMarkdownComponentsOptions): StreamdownComponents {
-  const LinkRenderer = createProfileLinkRenderer(profile.linkPolicy);
+  const LinkRenderer = createProfileLinkRenderer(profile.linkPolicy, {
+    baseDir,
+    workspaceRoot,
+  });
 
   const components: StreamdownComponents = {
     a: LinkRenderer,
@@ -363,7 +374,14 @@ export function buildMarkdownComponents({
       const keyVal = readStringAttr(rawProps, 'data-key', 'dataKey');
       const labelVal = readStringAttr(rawProps, 'data-label', 'dataLabel');
       if (!keyVal) return null;
-      return <InlineRefChipLink targetKey={keyVal} displayName={labelVal || undefined} />;
+      return (
+        <InlineRefChipLink
+          targetKey={keyVal}
+          displayName={labelVal || undefined}
+          baseDir={baseDir}
+          workspaceRoot={workspaceRoot}
+        />
+      );
     },
     'verdor-alert': (rawProps: Record<string, unknown>) => {
       if (!profile.parseAlerts) {
@@ -481,20 +499,34 @@ function DocumentInternalAnchor({
   );
 }
 
-function createProfileLinkRenderer(linkPolicy: MarkdownProfileConfig['linkPolicy']) {
-  const Delegate =
-    linkPolicy === 'smart-hover'
-      ? SmartThreadLink
-      : linkPolicy === 'smart-no-prefetch'
-        ? NoPrefetchSmartLink
-        : ExternalSafeOnlyLink;
-
+function createProfileLinkRenderer(
+  linkPolicy: MarkdownProfileConfig['linkPolicy'],
+  context?: { readonly baseDir?: string; readonly workspaceRoot?: string },
+) {
   return function ProfileMarkdownLink(props: AnchorWithExtraProps) {
     // 完整保留 GFM 脚注（data-footnote-ref / data-footnote-backref / id）及页内 # 锚点属性，避免被 HoverCard 覆盖
     if (isDocumentInternalAnchor(props)) {
       return <DocumentInternalAnchor {...props} />;
     }
-    return <Delegate {...props} />;
+    if (linkPolicy === 'smart-hover') {
+      return (
+        <SmartThreadLink
+          {...props}
+          baseDir={context?.baseDir}
+          workspaceRoot={context?.workspaceRoot}
+        />
+      );
+    }
+    if (linkPolicy === 'smart-no-prefetch') {
+      return (
+        <NoPrefetchSmartLink
+          {...props}
+          baseDir={context?.baseDir}
+          workspaceRoot={context?.workspaceRoot}
+        />
+      );
+    }
+    return <ExternalSafeOnlyLink {...props} />;
   };
 }
 
@@ -504,10 +536,16 @@ function NoPrefetchSmartLink({
   className,
   node: _node,
   onClick,
+  baseDir,
+  workspaceRoot,
   ...rest
-}: AnchorWithExtraProps) {
+}: AnchorWithExtraProps & { readonly baseDir?: string; readonly workspaceRoot?: string }) {
   const safeHref = typeof href === 'string' ? href : '';
   const isExternal = /^https?:\/\//i.test(safeHref);
+  const localRoute = React.useMemo(
+    () => (isExternal ? null : classifyLinkTarget(safeHref)),
+    [isExternal, safeHref],
+  );
   return (
     <a
       href={isExternal ? safeHref : undefined}
@@ -517,6 +555,14 @@ function NoPrefetchSmartLink({
       onClick={(e) => {
         onClick?.(e);
         if (e.defaultPrevented) return;
+        if (localRoute?.kind === 'file') {
+          e.preventDefault();
+          useWorkspaceStore.getState().openRightSideForFile(localRoute.file.filePath, 0, {
+            baseDir,
+            workspaceRoot,
+          });
+          return;
+        }
         if (
           isExternal &&
           !e.metaKey &&
