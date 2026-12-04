@@ -1,10 +1,9 @@
 import * as React from 'react';
-import { ChevronsRight, Lock } from 'lucide-react';
+import { ChevronsRight } from 'lucide-react';
 import { PluginPaneContent } from '@/features/plugins/PluginPaneContent';
 import { cn } from '@/lib/utils';
 import { usePluginStore } from '@/stores/plugin.store';
 import {
-  PLUGIN_SHEET_WIDTH_RATIO_DEFAULT,
   useUiStore,
   type RightPaneState,
   type RightSidePluginSlot,
@@ -77,9 +76,6 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
   const allowSheet = slot.sheet.enabled && slot.sheet.policy !== 'locked-compact';
   const showSheet = allowSheet && pane.sheetOpen;
   const hideCompactList = isMobileViewport && showSheet;
-  const ratioPct = Math.round(
-    (slot.sheet.defaultWidthRatio ?? PLUGIN_SHEET_WIDTH_RATIO_DEFAULT) * 100,
-  );
 
   return (
     <div
@@ -136,15 +132,11 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
               <div className="space-y-3 rounded-xl border border-border bg-card p-4">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-mono text-[12px] font-medium text-foreground">
-                    {pane.selectedItemPath || `${slot.pluginId} 详情视图`}
-                  </span>
-                  <span className="rounded bg-primary/12 px-1.5 py-0.5 font-mono text-[10.5px] text-primary">
-                    {slot.sheet.policy} · {ratioPct}%
+                    {pane.selectedItemPath || `${slot.title}详情`}
                   </span>
                 </div>
                 <p className="text-[12px] leading-relaxed text-muted-foreground">
-                  {slot.description ||
-                    '此区域为插件 ui.right_side@v1 左侧 Sheet 详情宿位，支持声明式 SDUI 与沙箱 iframe 挂载。'}
+                  {slot.description || '此区域用于展示扩展详情视图。'}
                 </p>
               </div>
             )}
@@ -165,12 +157,6 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
               <RightPluginIcon icon={slot.icon} className="size-3.5 shrink-0 text-primary" />
               <span className="truncate">{slot.title}</span>
             </span>
-            <span className="inline-flex shrink-0 items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-              {!allowSheet ? (
-                <Lock className="size-2.5" strokeWidth={1.75} aria-hidden="true" />
-              ) : null}
-              <span>{allowSheet ? `Sheet · ${ratioPct}%` : '锁定紧凑'}</span>
-            </span>
           </div>
 
           <div
@@ -181,7 +167,7 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
               <PluginPaneContent pluginId={slot.pluginId} slot="compact" />
             ) : (
               <p className="leading-relaxed text-foreground/90">
-                {slot.description || `已挂载插件扩展槽位（${slot.tabId}）。`}
+                {slot.description || '已加载扩展面板。'}
               </p>
             )}
             {allowSheet ? (
@@ -198,14 +184,10 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
                   }
                   className="inline-flex h-7 items-center rounded-lg border border-border bg-card px-2.5 text-[11.5px] font-medium text-foreground tx-fast cursor-pointer hover:border-primary/50 hover:text-primary"
                 >
-                  {showSheet ? '刷新详情视图' : '展开详情 Sheet'}
+                  {showSheet ? '刷新详情视图' : '展开详情'}
                 </button>
               </div>
-            ) : (
-              <p className="text-[11.5px] leading-relaxed text-muted-foreground">
-                该插件声明为锁定紧凑（locked-compact），禁止展开 Sheet。
-              </p>
-            )}
+            ) : null}
           </div>
         </div>
       ) : null}

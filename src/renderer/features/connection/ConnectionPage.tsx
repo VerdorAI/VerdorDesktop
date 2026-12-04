@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { useNavigate } from '@tanstack/react-router';
-import { ArrowLeft, Info, Loader2, Unplug } from 'lucide-react';
+import { ArrowLeft, Check, Copy, Info, Loader2, Unplug } from 'lucide-react';
 import type { LocalRuntimeLaunchMode } from '@shared/types/index';
 import { AsyncActionButton, StatusIndicator } from '@/components/common';
 import { VerdorBrandIcon } from '@/components/icons';
@@ -12,7 +12,7 @@ import { useUiStore } from '@/stores/ui.store';
 import { HubAccountCard } from './HubAccountCard';
 import { LocalDaemonCard } from './LocalDaemonCard';
 import { RemoteNodeCard } from './RemoteNodeCard';
-import { BIYORI_XUAN_THEME_VARS, WelcomeOnboardingSplit } from './WelcomeOnboardingSplit';
+import { WelcomeOnboardingSplit } from './WelcomeOnboardingSplit';
 
 // ==============================
 // 导出属性契约与连接向导页组件
@@ -28,17 +28,88 @@ export interface ConnectionPageProps {
   className?: string;
 }
 
+interface ConnectionErrorBannerProps {
+  detail: string;
+}
+
+/** 三段式连接失败反馈：自然语言结果 + 指引提示 + 默认折叠的详情与复制按钮。 */
+function ConnectionErrorBanner({ detail }: ConnectionErrorBannerProps) {
+  const [copyState, setCopyState] = React.useState<'idle' | 'copied' | 'failed'>('idle');
+
+  const handleCopy = () => {
+    if (typeof navigator === 'undefined' || !navigator.clipboard) {
+      setCopyState('failed');
+      return;
+    }
+    void navigator.clipboard
+      .writeText(detail)
+      .then(() => {
+        setCopyState('copied');
+        window.setTimeout(() => setCopyState('idle'), 1800);
+      })
+      .catch(() => {
+        setCopyState('failed');
+      });
+  };
+
+  return (
+    <div
+      role="alert"
+      data-slot="connection-error-banner"
+      className="space-y-2.5 rounded-xl border border-destructive/35 bg-destructive/8 px-4 py-3 text-[13px] text-foreground"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="font-medium text-destructive">无法连接目标设备</span>
+        <span className="text-[12px] text-muted-foreground">
+          请在下方对应设备卡片中核对配置后重试
+        </span>
+      </div>
+      <details className="text-[12px] text-muted-foreground">
+        <summary className="cursor-pointer select-none hover:text-foreground">查看详情</summary>
+        <div className="mt-2 space-y-2 rounded-lg border border-border bg-background/80 p-2.5">
+          <pre className="max-h-28 select-all overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] text-muted-foreground">
+            {detail}
+          </pre>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleCopy}
+              className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-1 text-[11px] text-foreground tx-fast cursor-pointer hover:bg-accent"
+            >
+              {copyState === 'copied' ? (
+                <>
+                  <Check className="size-3 text-primary" strokeWidth={1.75} />
+                  <span>已复制诊断信息</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="size-3" strokeWidth={1.75} />
+                  <span>复制诊断信息</span>
+                </>
+              )}
+            </button>
+            {copyState === 'failed' ? (
+              <span className="text-[11px] text-muted-foreground">
+                未能自动复制，请直接选中上方详情手动复制
+              </span>
+            ) : null}
+          </div>
+        </div>
+      </details>
+    </div>
+  );
+}
+
 /**
- * `[Renderer]` `/connect` 首次欢迎引导与「节点与接入方式」管理视图。
+ * `[Renderer]` `/connect` 首次欢迎引导与「设备与连接」管理视图。
  *
  * @remarks
- * - **Electron 无边框窗口拖拽**：顶部固定挂载 48px 可拖拽标题栏（`WebkitAppRegion: 'drag'`），
- *   macOS 下预留左上角红绿灯 `76px` 安全区，交互按钮区域显式隔离为 `no-drag`，修复引导页无法拖动窗口的问题；
- * - **首次欢迎引导与自动进入**：首次进入尚未保存引导配置时启用纸墨轩「日和竹影宣纸手卷」双栏引导视图
- *   （{@link WelcomeOnboardingSplit}），外层与顶栏统一应用 {@link BIYORI_XUAN_THEME_VARS} 宣纸浅色氛围，
- *   默认推荐「直接启动（本机临时运行时）」，下方保留可平滑滚动直达的 `#manual-nodes-section` 完整接入卡片；
- *   保存并接入成功后记录 `onboardingCompleted`，后续打开将自动检测本机 Daemon 并直接进入工作台；
- * - 依据 `getPlatformCapabilities` 与 `useUiStore.simulatedRuntime` 动态裁剪本机 capability，纯静态 Web 态自动隐藏本机 UDS 与边车能力。
+ * - **Electron 无边框窗口拖拽**：顶部固定挂载可拖拽标题栏（`WebkitAppRegion: 'drag'`），
+ *   macOS 下预留左上角红绿灯安全区，交互按钮区域显式隔离为 `no-drag`；
+ * - **首次欢迎引导与自动进入**：首次进入尚未保存引导配置时启用纸墨轩双栏引导视图
+ *   （{@link WelcomeOnboardingSplit}），全部交互控件与顶栏均使用语义 CSS 变量原生适配 Light/Dark 双主题；
+ *   下方保留可平滑滚动直达的 `#manual-nodes-section` 完整接入卡片；
+ * - 依据 `getPlatformCapabilities` 动态裁剪本机 capability，纯静态 Web 态自动隐藏本机服务入口。
  */
 export const ConnectionPage: React.FC<ConnectionPageProps> = ({ onConnected, className }) => {
   const navigate = useNavigate();
@@ -52,16 +123,12 @@ export const ConnectionPage: React.FC<ConnectionPageProps> = ({ onConnected, cla
   const probeLocalDaemon = useConnectionStore((s) => s.probeLocalDaemon);
   const connectLocalByPreference = useConnectionStore((s) => s.connectLocalByPreference);
 
-  const simulatedRuntime = useUiStore((s) => s.simulatedRuntime);
   const onboardingCompleted = useUiStore((s) => s.onboardingCompleted);
   const storedLaunchMode = useUiStore((s) => s.localLaunchMode);
   const setOnboardingCompleted = useUiStore((s) => s.setOnboardingCompleted);
   const setLocalLaunchMode = useUiStore((s) => s.setLocalLaunchMode);
 
-  const capabilities = React.useMemo(
-    () => getPlatformCapabilities(simulatedRuntime ?? undefined),
-    [simulatedRuntime],
-  );
+  const capabilities = getPlatformCapabilities();
 
   const [selectedLaunchMode, setSelectedLaunchMode] =
     React.useState<LocalRuntimeLaunchMode>(storedLaunchMode);
@@ -162,33 +229,24 @@ export const ConnectionPage: React.FC<ConnectionPageProps> = ({ onConnected, cla
   return (
     <div
       data-slot="connection-page"
-      style={showWelcomeGuide ? BIYORI_XUAN_THEME_VARS : undefined}
       className={cn(
         'contain-panel flex h-full w-full flex-col overflow-hidden bg-background text-foreground',
         className,
       )}
     >
-      {/* 固定顶部可拖拽栏：Electron 无边框窗口下确保引导与节点页均可稳定拖动 */}
+      {/* 固定顶部可拖拽栏：Electron 无边框窗口下确保引导与设备页均可稳定拖动 */}
       <header
         data-slot="connect-title-bar"
         style={dragBarStyle}
         className={cn(
-          'relative flex shrink-0 items-center justify-between gap-3 px-4 select-none',
+          'relative flex shrink-0 items-center justify-between gap-3 border-b border-border/60 bg-background px-4 text-foreground select-none',
           isElectron ? 'h-[52px] pt-2.5 pl-[92px]' : 'h-12',
-          showWelcomeGuide
-            ? 'border-b border-[#e2dfd5]/75 bg-[#faf9f5] text-[#1e1d1a]'
-            : 'border-b border-border/40',
         )}
       >
         <div className="flex min-w-0 items-center gap-2">
           <VerdorBrandIcon size={18} />
-          <span
-            className={cn(
-              'truncate text-[13.5px] font-medium',
-              showWelcomeGuide ? 'text-[#3c3a35]' : 'text-foreground',
-            )}
-          >
-            {showWelcomeGuide ? '幽篁 · Verdor' : '节点与接入方式'}
+          <span className="truncate text-[13.5px] font-medium text-foreground">
+            {showWelcomeGuide ? '幽篁 · Verdor' : '设备与连接'}
           </span>
         </div>
 
@@ -211,7 +269,7 @@ export const ConnectionPage: React.FC<ConnectionPageProps> = ({ onConnected, cla
             </AsyncActionButton>
           </div>
         ) : showWelcomeGuide ? (
-          <span className="hidden font-serif text-[12px] tracking-[0.14em] text-[#6d6a61] sm:inline">
+          <span className="hidden font-serif text-[12px] tracking-[0.14em] text-muted-foreground sm:inline">
             纸墨轩 · 日和竹影
           </span>
         ) : null}
@@ -226,15 +284,15 @@ export const ConnectionPage: React.FC<ConnectionPageProps> = ({ onConnected, cla
             <div className="mb-4 flex size-12 items-center justify-center rounded-2xl bg-primary/10 text-primary">
               <Loader2 className="size-6 animate-spin" strokeWidth={1.75} />
             </div>
-            <h1 className="text-[17px] font-medium text-foreground">正在启动幽篁运行时…</h1>
+            <h1 className="text-[17px] font-medium text-foreground">正在准备 Verdor 服务…</h1>
             <p className="mt-1.5 text-[13px] leading-relaxed text-muted-foreground">
               {storedLaunchMode === 'persistent'
-                ? '正在检测并连接本机后台常驻 Daemon，随后直接进入工作台。'
-                : '正在检测本机 Daemon，未运行时将自动启动本机临时运行时。'}
+                ? '正在连接本机后台服务，随后直接进入工作台。'
+                : '正在启动本机服务，随后直接进入工作台。'}
             </p>
             <div className="mt-5">
               <Button variant="outline" size="sm" onClick={() => setManualSelectOpen(true)}>
-                手动切换节点
+                切换其他设备
               </Button>
             </div>
           </div>
@@ -254,27 +312,25 @@ export const ConnectionPage: React.FC<ConnectionPageProps> = ({ onConnected, cla
           <section
             id="manual-nodes-section"
             ref={manualNodesRef}
-            aria-label="其他节点接入"
-            className="border-t border-[#e2dfd5] bg-[#f4f1e8]/75 px-6 py-10 sm:px-8"
+            aria-label="连接其他设备"
+            className="border-t border-border bg-muted/45 px-6 py-10 sm:px-8"
           >
             <div className="mx-auto w-full max-w-[720px] space-y-4">
               <div className="space-y-1">
-                <div className="inline-flex items-center gap-2 font-serif text-[12px] tracking-[0.12em] text-[#1e4d3b]">
-                  <span aria-hidden="true" className="h-[1px] w-4 bg-[#1e4d3b]/50" />
-                  <span>其他节点接入</span>
+                <div className="inline-flex items-center gap-2 font-serif text-[12px] tracking-[0.12em] text-primary">
+                  <span aria-hidden="true" className="h-[1px] w-4 bg-primary/50" />
+                  <span>连接其他设备</span>
                 </div>
-                <h2 className="text-[16px] font-semibold tracking-[-0.01em] text-[#1e1d1a]">
-                  手动选择特定守护进程或远端中继节点
+                <h2 className="text-[16px] font-semibold tracking-[-0.01em] text-foreground">
+                  选择本机服务或连接远端设备
                 </h2>
-                <p className="text-[12.5px] leading-relaxed text-[#5f5c54]">
-                  支持直连本机常驻 Daemon、单独拉起临时试用边车、接入 VerdorHub 零知识中继或配置远端直连节点。
+                <p className="text-[12.5px] leading-relaxed text-muted-foreground">
+                  支持连接本机服务、通过账号使用中继加密连接，或手动配置远端服务器。
                 </p>
               </div>
 
               {connection.status === 'error' && connection.error ? (
-                <div className="rounded-xl border border-destructive/35 bg-destructive/8 px-4 py-3 text-[13px] text-destructive">
-                  连接失败：{connection.error}
-                </div>
+                <ConnectionErrorBanner detail={connection.error} />
               ) : null}
 
               <div className="space-y-3">
@@ -299,57 +355,56 @@ export const ConnectionPage: React.FC<ConnectionPageProps> = ({ onConnected, cla
               <div className="flex items-center gap-2.5">
                 <VerdorBrandIcon size={24} />
                 <h1 className="text-[20px] font-medium tracking-[-0.015em] text-foreground">
-                  节点与接入方式
+                  设备与连接
                 </h1>
               </div>
               <p className="text-[13.5px] text-muted-foreground">
-                同一套工作台框架支持本机守护、临时边车与远端零知识中继节点。
+                选择本机服务或连接远端设备，随时在不同工作环境之间切换。
               </p>
             </div>
 
-            {/* 当前已连接节点摘要条 */}
+            {/* 当前已连接设备摘要条 */}
             {isConnected ? (
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/35 bg-card px-4 py-3">
+              <div
+                data-slot="connected-node-summary"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/35 bg-card px-4 py-3"
+              >
                 <div className="flex min-w-0 items-center gap-2.5">
                   <StatusIndicator status="connected" />
                   <div className="min-w-0">
                     <div className="truncate text-[13.5px] font-medium text-foreground">
-                      已连接：{connection.handshake?.hostname || activeNodeId}
+                      已连接：{connection.handshake?.hostname || '本机'}
                     </div>
-                    <div className="truncate font-mono text-[12px] text-muted-foreground">
-                      {connection.transportLabel || connection.mode} · {connection.endpointAddress}
+                    <div className="truncate text-[12px] text-muted-foreground">
+                      {connection.transportLabel ||
+                        (connection.mode === 'remote' ? '远端设备' : '本机服务')}
                     </div>
                   </div>
                 </div>
                 <Button variant="secondary" size="sm" onClick={handleReturnToWorkbench}>
-                  进入会话画布
+                  进入工作台
                 </Button>
               </div>
             ) : null}
 
-            {/* 纯静态 Web 运行态诚实能力降级提示条 */}
+            {/* 纯网页端环境提示 */}
             {isWebRuntime ? (
               <div
                 role="status"
+                data-slot="web-runtime-notice"
                 className="flex items-start gap-2.5 rounded-xl border border-border bg-muted/60 px-4 py-3 text-[13px] leading-relaxed text-muted-foreground"
               >
                 <Info className="mt-0.5 size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-                <span>
-                  当前处于纯静态 Web 运行态，已按{' '}
-                  <span className="font-mono text-foreground">PlatformCapabilities</span> 自动隐藏本机
-                  UDS 与 <span className="font-mono text-foreground">--ephemeral</span> 边车节点。
-                </span>
+                <span>网页端暂不支持直接启动本机服务，请连接远端设备或使用桌面端应用。</span>
               </div>
             ) : null}
 
-            {/* 节点连接失败全局错误信息条 */}
+            {/* 连接失败三段式错误反馈 */}
             {connection.status === 'error' && connection.error ? (
-              <div className="rounded-xl border border-destructive/35 bg-destructive/8 px-4 py-3 text-[13px] text-destructive">
-                连接失败：{connection.error}
-              </div>
+              <ConnectionErrorBanner detail={connection.error} />
             ) : null}
 
-            {/* 三类节点接入卡片列表 */}
+            {/* 设备接入卡片列表 */}
             <div className="space-y-3">
               <LocalDaemonCard
                 capabilities={capabilities}

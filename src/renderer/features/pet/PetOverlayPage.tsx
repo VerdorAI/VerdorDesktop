@@ -51,19 +51,27 @@ export const PetOverlayPage: React.FC<PetOverlayPageProps> = ({ onReturnToWorkbe
 
   if (!canFloatPetWindow) {
     return (
-      <div className="contain-panel flex h-screen w-screen items-center justify-center bg-background p-6 text-foreground">
+      <div
+        data-slot="pet-overlay-unavailable"
+        className="contain-panel flex h-screen w-screen items-center justify-center bg-background p-6 text-foreground"
+      >
         <div className="w-full max-w-sm rounded-2xl border border-border bg-card p-5 text-center shadow-sm">
           <div className="mx-auto mb-3 flex size-12 items-center justify-center rounded-2xl bg-muted/70">
             <PetMoodIcon mood={mood} size={32} />
           </div>
-          <h1 className="text-[15px] font-medium text-foreground">独立幽篁灵浮窗不可用</h1>
+          <h1 className="text-[15px] font-medium text-foreground">独立桌面浮窗暂不可用</h1>
           <p className="mt-1.5 text-[13px] leading-relaxed text-muted-foreground">
-            当前运行态不支持透明桌面悬浮窗（<span className="font-mono text-foreground">canFloatPetWindow = false</span>），幽篁灵已自动停靠于主界面侧栏底部。
+            当前环境不支持独立桌面浮窗，幽篁灵已自动停靠在主窗口侧栏底部。
           </p>
           <div className="mt-4 flex justify-center">
-            <Button variant="outline" size="sm" onClick={handleReturn}>
+            <Button
+              variant="outline"
+              size="sm"
+              data-slot="pet-overlay-return-btn"
+              onClick={handleReturn}
+            >
               <ArrowLeft className="size-3.5" strokeWidth={1.75} />
-              返回主工作台
+              返回主窗口
             </Button>
           </div>
         </div>
@@ -73,13 +81,13 @@ export const PetOverlayPage: React.FC<PetOverlayPageProps> = ({ onReturnToWorkbe
 
   return (
     <div
+      data-slot="pet-overlay-page"
       className="contain-panel flex h-screen w-screen select-none flex-col items-center justify-center bg-transparent p-3 text-foreground"
       style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
     >
       <div className="flex w-full max-w-[260px] flex-col items-center rounded-2xl border border-border bg-card/95 p-4 text-center shadow-lg">
         <div className="flex w-full items-center justify-between text-[11px] text-muted-foreground">
           <span className="font-medium text-foreground/85">幽篁灵</span>
-          <span className="font-mono opacity-75 tabular">0fps · 事件驱动</span>
         </div>
 
         <div className="my-3 flex flex-col items-center gap-2">

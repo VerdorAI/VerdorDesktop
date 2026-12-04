@@ -101,15 +101,15 @@ export const WorktreesTab: React.FC<WorktreesTabProps> = ({ className }) => {
     <div className={cn('space-y-3.5', className)}>
       <div className="flex items-center justify-between gap-2">
         <div className="text-[12.5px] text-muted-foreground">
-          共 <span className="font-mono text-foreground tabular">{worktrees.length}</span> 个工作树
+          共 <span className="font-mono text-foreground tabular">{worktrees.length}</span> 个独立工作目录
         </div>
         <AsyncActionButton
           variant="ghost"
           size="icon-sm"
           loading={loadingGit}
           disabled={!targetRoot}
-          aria-label="刷新 Worktree 列表"
-          title="刷新 Worktree"
+          aria-label="刷新独立工作目录列表"
+          title="刷新独立工作目录"
           onClick={async () => {
             if (targetRoot) await loadWorkspaceGit(targetRoot);
           }}
@@ -139,11 +139,11 @@ export const WorktreesTab: React.FC<WorktreesTabProps> = ({ className }) => {
         <EmptyState
           compact
           bordered
-          title="暂无 Git Worktree 信息"
+          title="暂无独立工作目录"
           description={
             targetRoot
-              ? '当前目录未检测到多 Worktree 或尚未完成 Git 探测。'
-              : '选择一个项目工作区后即可查看并管理独立 Worktree。'
+              ? '当前仓库尚未创建额外的独立工作目录，或正在读取状态。'
+              : '选择一个项目工作区后即可查看并管理独立工作目录。'
           }
         />
       ) : (
@@ -222,7 +222,7 @@ export const WorktreesTab: React.FC<WorktreesTabProps> = ({ className }) => {
                       onClick={() => handleCleanupWorktreeSession(boundSession.sessionId, wt.dirty)}
                     >
                       <Trash2 className="size-3.5" strokeWidth={1.75} />
-                      清理 Worktree
+                      清理独立工作目录
                     </AsyncActionButton>
                   ) : null}
                 </div>

@@ -2,6 +2,7 @@ import { BrowserWindow, screen, type BrowserWindowConstructorOptions } from 'ele
 import path from 'node:path';
 import type { BrowserSurfaceManager } from '../browser';
 import type { DesktopStore, WindowBoundsState } from '../storage/desktop-store';
+import { resolveAppResourceIconPath } from './resource-icons';
 
 // ==============================
 // 导出窗口配置接口与窗口管理器
@@ -36,6 +37,12 @@ export interface WindowManagerOptions {
    * `VERDOR_RENDERER_URL`，若仍为空则加载本地 `rendererIndexPath`。
    */
   devRendererUrl?: string;
+
+  /**
+   * 可选应用窗口图标路径（主要用于 Windows / Linux 窗口任务栏图标）；
+   * 省略时自动解析 `resources/icons/icon.png`。
+   */
+  iconPath?: string;
 }
 
 /**
@@ -84,6 +91,7 @@ export class WindowManager {
   private readonly preloadPath: string;
   private readonly rendererIndexPath: string;
   private readonly devRendererUrl: string | null;
+  private readonly windowIconPath: string | undefined;
 
   private readonly browserSurfaces?: BrowserSurfaceManager;
   private mainWindow: BrowserWindow | null = null;
@@ -103,6 +111,8 @@ export class WindowManager {
       options.rendererIndexPath ?? path.join(__dirname, '../renderer/index.html');
     const url = (options.devRendererUrl ?? process.env.VERDOR_RENDERER_URL ?? '').trim();
     this.devRendererUrl = url.length > 0 ? url : null;
+    this.windowIconPath =
+      options.iconPath ?? resolveAppResourceIconPath('icon.png') ?? undefined;
   }
 
   /**
@@ -218,6 +228,7 @@ export class WindowManager {
       minWidth: MIN_MAIN_WIDTH,
       minHeight: MIN_MAIN_HEIGHT,
       title: '幽篁 · Verdor',
+      icon: this.windowIconPath,
       backgroundColor: '#141518',
       // macOS 使用 hiddenInset 保留顶部拖拽栏并为左上角红绿灯留白（中心与顶栏内容同为 y≈31px）；Windows/Linux 使用标准标题栏
       titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',

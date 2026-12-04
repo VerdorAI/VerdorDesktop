@@ -2,7 +2,6 @@ import * as React from 'react';
 import { PET_MOOD_LABELS } from '@/components/icons';
 import { getPlatformCapabilities } from '@/platform/runtime';
 import { usePetStore, type PetMood, type PetPlacement } from '@/stores/pet.store';
-import { useUiStore } from '@/stores/ui.store';
 
 // ==============================
 // 导出常量与 Hook 返回契约
@@ -58,7 +57,7 @@ export interface UsePetMoodResult {
  * 本 Hook 严格遵循零功耗 0fps 架构（`design/0006 §4 & §5.3`）：内部不启动任何轮询定时器或
  * `requestAnimationFrame` 循环，仅通过 Zustand 精确字段选择器响应状态变更。
  *
- * - **运行前提**：仅在渲染进程环境调用，底层自动读取 {@link usePetStore} 与 {@link useUiStore}，
+ * - **运行前提**：仅在渲染进程环境调用，底层自动读取 {@link usePetStore}，
  *   无需额外 React Context Provider；
  * - **引用稳定性**：`setMood` 与 `setPlacement` 直接透传自 Store（引用永久稳定）；
  *   `cyclePreviewMood` 经 `React.useCallback` 缓存并在当前 `mood` 变化时更新；
@@ -75,12 +74,8 @@ export function usePetMood(): UsePetMoodResult {
   const lastUpdatedUnixMs = usePetStore((s) => s.lastUpdatedUnixMs);
   const setMood = usePetStore((s) => s.setMood);
   const setPlacement = usePetStore((s) => s.setPlacement);
-  const simulatedRuntime = useUiStore((s) => s.simulatedRuntime);
 
-  const canFloatPetWindow = React.useMemo(
-    () => getPlatformCapabilities(simulatedRuntime ?? undefined).canFloatPetWindow,
-    [simulatedRuntime],
-  );
+  const canFloatPetWindow = getPlatformCapabilities().canFloatPetWindow;
 
   const cyclePreviewMood = React.useCallback((): PetMood => {
     const currentIndex = PET_MOOD_ORDER.indexOf(mood);

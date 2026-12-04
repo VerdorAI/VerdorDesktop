@@ -266,7 +266,7 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
       if (uiState.localSessionAliases[target.sessionId]) {
         uiState.setLocalSessionAlias(target.sessionId, '');
       }
-      pushToast(shouldCleanup ? '已删除对话并清理关联的隔离 Worktree' : '已删除对话');
+      pushToast(shouldCleanup ? '已删除对话并清理关联的独立工作目录' : '已删除对话');
       setDeleteTarget(null);
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
@@ -317,7 +317,7 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
           className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left tx-fast cursor-pointer hover:bg-accent"
         >
           <FolderPlus className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
-          <span>管理挂载项目…</span>
+          <span>关联项目文件夹…</span>
         </button>
 
         <button
@@ -421,7 +421,7 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
           <DialogHeader>
             <DialogTitle>删除对话</DialogTitle>
             <DialogDescription>
-              确定删除「{deleteDisplayName}」吗？该操作不可撤销，会话记录将从当前节点移除。
+              确定删除「{deleteDisplayName}」吗？该操作不可撤销，对话记录将被永久移除。
             </DialogDescription>
           </DialogHeader>
 
@@ -435,7 +435,7 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
                 className="mt-0.5 accent-[var(--primary)]"
               />
               <span className="min-w-0 space-y-0.5">
-                <span className="block font-medium">同时清理关联的隔离 Worktree</span>
+                <span className="block font-medium">同时清理关联的独立工作目录</span>
                 {deleteTarget?.worktreePath ? (
                   <span className="block truncate font-mono text-[11px] text-muted-foreground">
                     {deleteTarget.worktreeBranch
@@ -464,7 +464,7 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
               disabled={deleting}
               onClick={() => void handleConfirmDelete()}
             >
-              {deleting ? '删除中…' : '确认删除'}
+              {deleting ? '删除中…' : '永久删除'}
             </Button>
           </DialogFooter>
         </DialogContent>

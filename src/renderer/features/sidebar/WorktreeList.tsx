@@ -55,7 +55,7 @@ export const WorktreeList: React.FC<WorktreeListProps> = ({
   const remaining = worktrees.length - visible.length;
 
   return (
-    <div className={cn('space-y-0.5', className)} role="list" aria-label="工作区 Worktree 列表">
+    <div className={cn('space-y-0.5', className)} role="list" aria-label="独立工作目录列表">
       {visible.map((wt) => {
         const label = wt.branch || extractProjectName(wt.path);
         return (
@@ -73,7 +73,7 @@ export const WorktreeList: React.FC<WorktreeListProps> = ({
             </span>
             <span className="flex shrink-0 items-center gap-1.5">
               {wt.isMain ? (
-                <span className="text-[11px] text-muted-foreground">主区</span>
+                <span className="text-[11px] text-muted-foreground">主目录</span>
               ) : null}
               {wt.dirty ? (
                 <span
@@ -88,7 +88,7 @@ export const WorktreeList: React.FC<WorktreeListProps> = ({
       })}
       {remaining > 0 ? (
         <div className="px-2 py-0.5 text-[11px] text-muted-foreground tabular">
-          还有 {remaining} 个 Worktree…
+          还有 {remaining} 个独立工作目录…
         </div>
       ) : null}
     </div>

@@ -142,13 +142,17 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
   });
 
   const verticalGeometry = isMobileViewport
-    ? { top: '0px', height: '100%', zIndex: pane.sheetOpen ? 25 : 20 }
+    ? { top: '0px', height: '100%', zIndex: pane.sheetOpen ? 1 : 0 }
     : computePaneVerticalGeometry({
         paneIdx,
         rightSplit,
         splitRatio,
         sheetOpen: pane.sheetOpen,
       });
+  const cardZIndex =
+    pane.sheetOpen || (!isMobileViewport && verticalGeometry.zIndex >= 25)
+      ? 'var(--z-sheet-float)'
+      : 'var(--z-side-float)';
 
   // 稳定传给 useOutsideSheetCollapse 的收起回调，并在移动端全屏态自动停用外部点击收起
   const handleCollapse = React.useCallback(() => {
@@ -351,7 +355,7 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
         top: verticalGeometry.top,
         height: verticalGeometry.height,
         width: isMobileViewport ? '100%' : `${cardWidth}px`,
-        zIndex: verticalGeometry.zIndex,
+        zIndex: cardZIndex,
         boxShadow: isMobileViewport
           ? 'none'
           : pane.sheetOpen

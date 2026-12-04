@@ -2,6 +2,7 @@ import * as React from 'react';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { X } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { ModalLayerContext, ModalOcclusionTracker } from './modal-layer-context';
 
 // ==============================
 // 对话框根原语与触发器透传
@@ -67,7 +68,7 @@ const DialogOverlay = React.forwardRef<
     ref={ref}
     data-slot="dialog-overlay"
     className={cn(
-      'verdor-overlay fixed inset-0 z-50 bg-black/40',
+      'verdor-overlay fixed inset-0 z-[var(--z-modal)] bg-black/40',
       className,
     )}
     {...props}
@@ -102,8 +103,9 @@ const DialogContent = React.forwardRef<
   DialogContentProps
 >(({ className, children, showCloseButton = true, ...props }, ref) => (
   <DialogPortal>
+    <ModalOcclusionTracker />
     <DialogOverlay />
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 pointer-events-none">
+    <div className="fixed inset-0 z-[var(--z-modal)] flex items-center justify-center p-4 pointer-events-none">
       <DialogPrimitive.Content
         ref={ref}
         data-slot="dialog-content"
@@ -113,7 +115,9 @@ const DialogContent = React.forwardRef<
         )}
         {...props}
       >
-        {children}
+        <ModalLayerContext.Provider value={true}>
+          {children}
+        </ModalLayerContext.Provider>
         {showCloseButton ? (
           <DialogPrimitive.Close
             className="absolute right-3.5 top-3.5 flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"

@@ -443,7 +443,8 @@ describe('Wave 2 · ChatWorkspace v2 (design/0019)', () => {
           onRespond: vi.fn(),
         }),
       );
-      expect(unknownHtml).toContain('未定义的问询模式');
+      expect(unknownHtml).toContain('data-elicitation-kind="unknown"');
+      expect(unknownHtml).toContain('暂不支持的确认请求');
       expect(unknownHtml).toContain('data-slot="elicitation-cancel"');
       expect(unknownHtml).not.toContain('data-slot="elicitation-submit"');
     });

@@ -49,6 +49,29 @@ describe('Wave 3 · 真实 Electron + 隔离 Daemon 的 Right Side', () => {
     await waitInPage(app.page, "document.body.innerText.includes('连接本机')", '真实 UDS 可连接');
     await app.page.evalJs("[...document.querySelectorAll('button')].find((button) => button.textContent.includes('连接本机')).click();");
     await waitInPage(app.page, 'document.querySelector(\'[data-slot="workbench-shell"]\')', '已连接真实 Daemon');
+    // 在隔离 Daemon 中登记测试仓库、创建关联项目空间并开启真实会话，进入会话路由解锁右侧协作面板
+    await app.page.evalJs(`
+      const repo = await window.verdor.project.registerRepo({
+        originRootPath: ${JSON.stringify(root)},
+        displayName: 'wave3-project',
+      });
+      const proj = await window.verdor.project.createProject({
+        displayName: 'wave3-project',
+        initialRepoIds: [repo.repoId],
+      });
+      const created = await window.verdor.createSession({
+        projectId: proj.projectId,
+        workspaceRoot: ${JSON.stringify(root)},
+        harnessKind: 'HARNESS_KIND_PI',
+        title: 'Wave 3 E2E 会话',
+        worktreeMode: 'WORKTREE_MODE_NONE',
+      });
+      const sid = created?.sessionId;
+      if (!sid) throw new Error('createSession did not return sessionId');
+      const base = window.location.hash.replace(/\\/?$/, '');
+      window.location.hash = base.includes('/sessions/') ? base : (base + '/sessions/' + encodeURIComponent(sid));
+    `);
+    await waitInPage(app.page, 'window.location.hash.includes("/sessions/")', '已进入真实会话工作台');
     fixture = await startBrowserFixture();
   });
 
@@ -194,7 +217,7 @@ describe('Wave 3 · 真实 Electron + 隔离 Daemon 的 Right Side', () => {
     await waitInPage(app.page, 'document.querySelector(\'[aria-label="选择右侧模块"]\')', '对侧模块菜单');
     await app.page.evalJs(
       "[...document.querySelectorAll('[aria-label=\"选择右侧模块\"] [role=menuitem]')]" +
-      ".find((button) => button.textContent.trim() === 'GitSheet').click();",
+      ".find((button) => button.textContent.trim().startsWith('Git')).click();",
     );
     await waitInPage(app.page, '!' + snapshot, '关闭模块菜单恢复原生视图');
     const row = lower + ' [data-slot="git-file-row"][title="' + file + '"] button';

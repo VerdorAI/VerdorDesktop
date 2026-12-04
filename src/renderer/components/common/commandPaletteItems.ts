@@ -1,5 +1,6 @@
 import type * as React from 'react';
 import {
+  Activity,
   CircleOff,
   FolderTree,
   Gauge,
@@ -52,9 +53,9 @@ const MOTION_OPTIONS: ReadonlyArray<{
   toastLabel: string;
   icon: CommandIconComponent;
 }> = [
-  { mode: 'full', label: '动效档位：完整动效 (full)', toastLabel: '完整动效', icon: Sparkles },
-  { mode: 'reduced', label: '动效档位：减弱动效 (reduced)', toastLabel: '减弱动效', icon: Gauge },
-  { mode: 'off', label: '动效档位：关闭动效 (off)', toastLabel: '关闭动效', icon: CircleOff },
+  { mode: 'full', label: '动效档位：完整动效', toastLabel: '完整动效', icon: Sparkles },
+  { mode: 'reduced', label: '动效档位：减弱动效', toastLabel: '减弱动效', icon: Gauge },
+  { mode: 'off', label: '动效档位：关闭动效', toastLabel: '关闭动效', icon: CircleOff },
 ];
 
 // 会话摘要对象最小字段约束。
@@ -99,6 +100,9 @@ export interface CommandActionItem {
 
   /** 是否在尾部显示已选中对勾图标（优先级高于 `trailingTag`）。 */
   selected?: boolean;
+
+  /** 可选稳定测试定位属性（渲染为 `data-slot`）。 */
+  dataSlot?: string;
 
   /** 选中并激活该命令条目时的回调。 */
   onSelect: () => void;
@@ -198,6 +202,9 @@ export interface CommandPaletteBuildInput {
 
   /** 推送全局 Toast 通知。 */
   pushToast: (message: string, level?: 'info' | 'warning' | 'error') => void;
+
+  /** 打开 L3 按需系统诊断与排障详情弹窗。 */
+  openDiagnosticsModal: () => void;
 
   /** 前端路由跳转函数。 */
   navigateTo: (target: { to: string; params?: Record<string, string> }) => void;
@@ -412,7 +419,7 @@ export function buildCommandPaletteActionGroups(
     },
     {
       key: 'open-settings',
-      value: '偏好设置 settings harnesses models diagnostics',
+      value: '偏好设置 settings harnesses models',
       label: '打开偏好设置',
       icon: Settings,
       onSelect: () =>
@@ -427,6 +434,14 @@ export function buildCommandPaletteActionGroups(
             input.navigateTo({ to: '/connect' });
           }
         }),
+    },
+    {
+      key: 'open-diagnostics-modal',
+      value: '诊断 系统诊断 排障 守护进程 diagnostics debug pid socket',
+      label: '系统诊断与排障详情',
+      icon: Activity,
+      dataSlot: 'command-item-diagnostics',
+      onSelect: () => input.runAndClose(input.openDiagnosticsModal),
     },
   ];
 

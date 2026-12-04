@@ -108,7 +108,6 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
   const sidebarQuery = useUiStore((s) => s.sidebarQuery);
   const setSidebarQuery = useUiStore((s) => s.setSidebarQuery);
   const setCommandPaletteOpen = useUiStore((s) => s.setCommandPaletteOpen);
-  const simulatedRuntime = useUiStore((s) => s.simulatedRuntime);
 
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const connection = useConnectionStore((s) => s.connection);
@@ -143,10 +142,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
     };
   }, []);
 
-  const capabilities = React.useMemo(
-    () => getPlatformCapabilities(simulatedRuntime ?? undefined),
-    [simulatedRuntime],
-  );
+  const capabilities = getPlatformCapabilities();
   const isElectron = capabilities.runtime === 'electron';
   const commandPaletteHint = React.useMemo(
     () => (isMacPlatform() ? 'Command + K' : 'Ctrl + K'),
@@ -277,6 +273,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
         }
       >
         <div
+          data-slot="sidebar-brand"
           className={cn(
             'flex items-center gap-2',
             showTrafficLightSpacer && (isFloatingCard ? 'pl-[68px]' : 'pl-[80px]'),
@@ -336,8 +333,8 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
                 setSidebarQuery('');
               }
             }}
-            placeholder="搜索对话或已挂载项目…"
-            aria-label="搜索对话或已挂载项目"
+            placeholder="搜索对话或项目…"
+            aria-label="搜索对话或项目"
             className="h-8 w-full rounded-lg border border-sidebar-border bg-background pl-8 pr-[86px] text-[12.5px] text-foreground placeholder:text-muted-foreground tx-fast focus:border-primary focus-visible:outline-none"
           />
           <button
@@ -355,7 +352,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
           <div
             data-slot="sidebar-repo-filter"
             role="group"
-            aria-label="按已登记项目库筛选"
+            aria-label="按项目筛选"
             className="flex items-center gap-1 overflow-x-auto no-scrollbar py-0.5"
           >
             <button
@@ -484,7 +481,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
                   : 'text-muted-foreground',
               )}
               aria-label="偏好与系统设置"
-              title="外观、动效与诊断设置"
+              title="偏好与系统设置"
             >
               <Settings className="size-[15px]" strokeWidth={1.75} />
             </button>

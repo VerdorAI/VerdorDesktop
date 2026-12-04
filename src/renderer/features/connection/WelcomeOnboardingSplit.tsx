@@ -1,7 +1,8 @@
 import * as React from 'react';
-import { ArrowRight, ChevronDown } from 'lucide-react';
+import { ArrowRight, Check, ChevronDown, Copy } from 'lucide-react';
 import type { LocalDaemonProbeResult, LocalRuntimeLaunchMode } from '@shared/types/index';
 import { AsyncActionButton, StatusIndicator } from '@/components/common';
+import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
 // ==============================
@@ -12,66 +13,29 @@ import { cn } from '@/lib/utils';
  * {@link WelcomeOnboardingSplit} 组件输入属性。
  */
 export interface WelcomeOnboardingSplitProps {
-  /** 当前选中的本机默认启动方式（`'ephemeral'` 直接启动 / `'persistent'` 后台运行）。 */
+  /** 当前选中的本机默认启动方式（`'ephemeral'` 随应用启动与退出 / `'persistent'` 后台常驻运行）。 */
   selectedLaunchMode: LocalRuntimeLaunchMode;
   /** 切换选中的本机默认启动方式回调。 */
   onSelectLaunchMode: (mode: LocalRuntimeLaunchMode) => void;
-  /** 本机常驻守护进程探活结果。 */
+  /** 本机后台服务探活结果。 */
   probeResult: LocalDaemonProbeResult | null;
-  /** 是否正在执行本机守护进程探活。 */
+  /** 是否正在执行本机服务探活。 */
   probingLocal: boolean;
   /** 引导接入过程中的错误提示；无错误时为 `null`。 */
   error: string | null;
   /** 点击「保存并进入工作台」主按钮时的异步回调。 */
   onSaveAndEnter: () => Promise<void>;
-  /** 点击「其他节点接入」时滚动展开下方全部接入卡片的回调。 */
+  /** 点击「连接其他设备」时滚动展开下方全部接入卡片的回调。 */
   onExploreManualNodes: () => void;
 }
-
-/**
- * 方向三「日和竹影宣纸手卷」欢迎页面专属的局部浅色主题变量，确保无论全局主题为何，
- * 首次启动引导页（含顶部拖拽标题栏与下方手动接入卡片）都保持统一温润的宣纸与古砚墨绿质感。
- *
- * @internal
- */
-export const BIYORI_XUAN_THEME_VARS: React.CSSProperties = {
-  colorScheme: 'light',
-  '--background': '#faf9f5',
-  '--foreground': '#1e1d1a',
-  '--sidebar': '#f3f1eb',
-  '--sidebar-foreground': '#3c3a35',
-  '--sidebar-accent': '#e7e4dc',
-  '--sidebar-border': '#e4e1d8',
-  '--card': '#ffffff',
-  '--card-foreground': '#1e1d1a',
-  '--popover': '#ffffff',
-  '--popover-foreground': '#1e1d1a',
-  '--primary': '#1e4d3b',
-  '--primary-foreground': '#faf9f5',
-  '--secondary': '#eceae2',
-  '--secondary-foreground': '#1e1d1a',
-  '--muted': '#f2efe6',
-  '--muted-foreground': '#5f5c54',
-  '--accent': '#e5e2d9',
-  '--accent-foreground': '#1e1d1a',
-  '--destructive': '#b84444',
-  '--destructive-foreground': '#faf9f5',
-  '--border': '#e2dfd5',
-  '--input': '#dad7cd',
-  '--ring': '#1e4d3b',
-  '--verdor-amber': '#a96e1a',
-  '--verdor-lapis': '#1d3c6e',
-  '--verdor-lapis-foreground': '#faf9f5',
-  '--review': '#1d3c6e',
-} as React.CSSProperties;
 
 /**
  * `[Renderer]` 幽篁首次启动欢迎引导双栏视图（方向三：纸墨轩「日和竹影宣纸手卷」）。
  *
  * @remarks
- * - 左侧（44%）：衬线标题、本机 Daemon 探测状态条、直接启动（默认本机临时运行时）与后台运行（常驻 Daemon）
- *   纸感选项卡片，以及「保存并进入工作台」与「其他节点接入」入口；
- * - 右侧（56%）：日和障子门暖阳竹影工笔画屏，随左侧所选运行模式实时更新左下角运行时落款笺。
+ * - 左侧（44%）：衬线标题、本机服务探测状态条、「随应用启动与退出」与「后台常驻运行」
+ *   双行法则单选卡片，以及「保存并进入工作台」与「连接其他设备」入口；全部使用语义 CSS 变量原生适配双主题；
+ * - 右侧（56%）：日和障子门暖阳竹影工笔画屏，随左侧所选运行模式实时更新左下角状态浮笺。
  */
 export const WelcomeOnboardingSplit: React.FC<WelcomeOnboardingSplitProps> = ({
   selectedLaunchMode,
@@ -82,31 +46,33 @@ export const WelcomeOnboardingSplit: React.FC<WelcomeOnboardingSplitProps> = ({
   onSaveAndEnter,
   onExploreManualNodes,
 }) => {
+  const [copyState, setCopyState] = React.useState<'idle' | 'copied' | 'failed'>('idle');
+
   const probeAlive = Boolean(probeResult?.alive);
 
   const probeStatusText = probingLocal
-    ? '正在检测本机 Daemon 运行状态…'
+    ? '正在检测本机服务状态…'
     : probeAlive
-      ? `已检测到运行中的本机常驻 Daemon（PID ${probeResult?.endpoint?.pid ?? '—'}），将直连复用`
-      : '未检测到运行中的 Daemon，默认将启动「本机临时运行时」';
+      ? '已检测到运行中的本机服务，将直接连接'
+      : '请选择偏好的启动方式，随时可在设置中更改';
 
   const runtimeTitle = probeAlive
-    ? '就绪：直连复用已有常驻 Daemon'
+    ? '已检测到运行中的本机服务'
     : selectedLaunchMode === 'persistent'
-      ? '当前预选：后台运行（本机常驻 Daemon）'
-      : '当前预选：直接启动（本机临时运行时）';
+      ? '后台常驻运行'
+      : '随应用启动与退出';
 
   const runtimeMeta = probeAlive
-    ? `local_uds · PID ${probeResult?.endpoint?.pid ?? '—'}`
+    ? '进入工作台时将直接连接'
     : selectedLaunchMode === 'persistent'
-      ? 'verdor daemon --foreground · 后台驻留'
-      : 'verdor daemon --ephemeral · 退出即清理';
+      ? '关闭窗口后继续在后台执行任务'
+      : '打开时自动就绪，关闭窗口后随之退出';
 
   const runtimeBadge = probeAlive
-    ? 'UDS 复用'
+    ? '直接连接'
     : selectedLaunchMode === 'persistent'
-      ? '--foreground'
-      : '--ephemeral';
+      ? '后台模式'
+      : '推荐';
 
   const handleRadioKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (
@@ -120,39 +86,58 @@ export const WelcomeOnboardingSplit: React.FC<WelcomeOnboardingSplitProps> = ({
     }
   };
 
+  const handleCopyError = () => {
+    if (!error || typeof navigator === 'undefined' || !navigator.clipboard) {
+      setCopyState('failed');
+      return;
+    }
+    void navigator.clipboard
+      .writeText(error)
+      .then(() => {
+        setCopyState('copied');
+        window.setTimeout(() => setCopyState('idle'), 1800);
+      })
+      .catch(() => {
+        setCopyState('failed');
+      });
+  };
+
   return (
     <section
       data-slot="welcome-onboarding-card"
       aria-label="首次启动引导"
-      className="grid min-h-[calc(100vh-48px)] w-full grid-cols-1 bg-[#faf9f5] lg:grid-cols-[44%_56%]"
+      className="grid min-h-[calc(100vh-48px)] w-full grid-cols-1 bg-background lg:grid-cols-[44%_56%]"
     >
-      {/* 左侧 44%：宣纸排印与运行时选择区 */}
+      {/* 左侧 44%：语义 Token 驱动的交互控件区（原生适配 Light / Dark 双主题） */}
       <div className="flex flex-col justify-between px-7 py-8 sm:px-11 lg:py-9 lg:pr-10 lg:pl-[52px]">
         <div className="my-auto max-w-[468px] space-y-5">
           <div>
-            <div className="mb-3 inline-flex items-center gap-2 font-serif text-[13px] tracking-[0.14em] text-[#1e4d3b]">
-              <span aria-hidden="true" className="h-[1px] w-5 bg-[#1e4d3b]/55" />
+            <div className="mb-3 inline-flex items-center gap-2 font-serif text-[13px] tracking-[0.14em] text-primary">
+              <span aria-hidden="true" className="h-[1px] w-5 bg-primary/55" />
               <span>纸墨轩 · 首次启卷</span>
             </div>
-            <h1 className="font-serif text-[32px] leading-[1.24] font-semibold tracking-[-0.01em] text-[#1e1d1a] sm:text-[37px]">
+            <h1 className="font-serif text-[32px] leading-[1.24] font-semibold tracking-[-0.01em] text-foreground sm:text-[37px]">
               竹影扫阶，
               <br />
               静候一席代码清谈
             </h1>
-            <p className="mt-3.5 text-[13.5px] leading-[1.72] text-[#5f5c54]">
-              选定默认运行方式并保存，此后每次打开将跳过引导直达工作台；设置中可随时切换直接启动或后台运行。
+            <p className="mt-3.5 text-[13.5px] leading-[1.72] text-muted-foreground">
+              选定默认启动方式并保存，此后每次打开将直接进入工作台；后续可在设置中随时更改。
             </p>
           </div>
 
-          {/* 探活状态提示条 */}
-          <div className="flex items-center gap-2.5 rounded-[11px] border border-[#dfdcd1] bg-[#f2efe6] px-3.5 py-2.5 text-[12.5px] text-[#1e1d1a] shadow-[inset_0_1px_0_rgba(255,255,255,0.68)]">
+          {/* 本机服务检测状态条 */}
+          <div
+            data-slot="onboarding-probe-status"
+            className="flex items-center gap-2.5 rounded-[11px] border border-border bg-muted/65 px-3.5 py-2.5 text-[12.5px] text-foreground"
+          >
             <StatusIndicator
-              status={probeAlive ? 'connected' : probingLocal ? 'connecting' : 'warning'}
+              status={probeAlive ? 'connected' : probingLocal ? 'connecting' : 'idle'}
             />
             <span className="min-w-0 flex-1 leading-snug">{probeStatusText}</span>
           </div>
 
-          {/* 纸感单选卡片 */}
+          {/* 双行法则单选卡片 */}
           <div
             role="radiogroup"
             aria-label="选择本机默认启动方式"
@@ -161,26 +146,87 @@ export const WelcomeOnboardingSplit: React.FC<WelcomeOnboardingSplitProps> = ({
           >
             <LaunchModePaperOption
               slot="onboarding-mode-ephemeral"
+              modeKey="startup-mode-ephemeral"
               active={selectedLaunchMode === 'ephemeral'}
-              title="直接启动（本机临时运行时）"
-              badge="默认推荐"
-              codeFlag="--ephemeral"
-              description="轻盈无负担：打开时若无 Daemon 运行，自动拉起 --ephemeral 临时运行时，关闭即回收。"
+              title="随应用启动与退出"
+              badge="推荐"
+              description="打开 Verdor 时自动就绪，退出 Verdor 后随之退出，不占用后台资源"
               onClick={() => onSelectLaunchMode('ephemeral')}
             />
             <LaunchModePaperOption
               slot="onboarding-mode-persistent"
+              modeKey="startup-mode-persistent"
               active={selectedLaunchMode === 'persistent'}
-              title="后台运行（本机常驻 Daemon）"
-              codeFlag="--foreground"
-              description="持久守护：后台常驻运行，关闭桌面窗口后依然保留会话与后台智能体任务。"
+              title="后台常驻运行"
+              description="关闭窗口后继续在后台执行任务，重新打开即可接续进度"
               onClick={() => onSelectLaunchMode('persistent')}
             />
           </div>
 
+          {/* 三段式启动失败反馈：人话结果 + 恢复动作 + 默认折叠详情 */}
           {error ? (
-            <div className="rounded-xl border border-[#b84444]/35 bg-[#b84444]/8 px-3.5 py-2.5 text-[12.5px] text-[#9f3333]">
-              启动失败：{error}
+            <div
+              role="alert"
+              data-slot="onboarding-error-banner"
+              className="space-y-2.5 rounded-xl border border-destructive/35 bg-destructive/8 px-3.5 py-3 text-[12.5px] text-foreground"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-medium text-destructive">无法启动本机服务</span>
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void onSaveAndEnter()}
+                    className="h-7 px-2.5 text-[12px]"
+                  >
+                    重试连接
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={onExploreManualNodes}
+                    className="h-7 px-2.5 text-[12px]"
+                  >
+                    切换其他设备
+                  </Button>
+                </div>
+              </div>
+              <details className="text-[12px] text-muted-foreground">
+                <summary className="cursor-pointer select-none hover:text-foreground">
+                  查看详情
+                </summary>
+                <div className="mt-2 space-y-2 rounded-lg border border-border bg-background/80 p-2.5">
+                  <pre className="max-h-28 select-all overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] text-muted-foreground">
+                    {error}
+                  </pre>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleCopyError}
+                      className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-1 text-[11px] text-foreground tx-fast cursor-pointer hover:bg-accent"
+                    >
+                      {copyState === 'copied' ? (
+                        <>
+                          <Check className="size-3 text-primary" strokeWidth={1.75} />
+                          <span>已复制诊断信息</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="size-3" strokeWidth={1.75} />
+                          <span>复制诊断信息</span>
+                        </>
+                      )}
+                    </button>
+                    {copyState === 'failed' ? (
+                      <span className="text-[11px] text-muted-foreground">
+                        未能自动复制，请直接选中上方详情手动复制
+                      </span>
+                    ) : null}
+                  </div>
+                </div>
+              </details>
             </div>
           ) : null}
 
@@ -189,9 +235,10 @@ export const WelcomeOnboardingSplit: React.FC<WelcomeOnboardingSplitProps> = ({
               variant="default"
               size="default"
               data-slot="onboarding-save-enter-btn"
-              loadingText="正在接入…"
+              data-action="onboarding-start-btn"
+              loadingText="正在连接…"
               onClick={onSaveAndEnter}
-              className="h-11 rounded-[10px] bg-[#1e4d3b] px-6 text-[14px] font-semibold text-[#faf9f5] shadow-[0_10px_22px_-12px_rgba(30,77,59,0.58),inset_0_1px_0_rgba(255,255,255,0.16)] hover:bg-[#194233] active:scale-[0.988]"
+              className="h-11 rounded-[10px] bg-primary px-6 text-[14px] font-semibold text-primary-foreground shadow-sm hover:bg-primary/90 active:scale-[0.988]"
             >
               <span>保存并进入工作台</span>
               <ArrowRight className="size-4" strokeWidth={1.8} />
@@ -199,36 +246,38 @@ export const WelcomeOnboardingSplit: React.FC<WelcomeOnboardingSplitProps> = ({
 
             <button
               type="button"
+              data-slot="onboarding-other-nodes-btn"
               onClick={onExploreManualNodes}
-              className="inline-flex items-center gap-1 rounded-lg px-2.5 py-2 text-[13px] text-[#5f5c54] tx-fast cursor-pointer hover:bg-[#ece9df]/70 hover:text-[#1e4d3b]"
+              className="inline-flex items-center gap-1 rounded-lg px-2.5 py-2 text-[13px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-primary"
             >
-              <span>其他节点接入</span>
+              <span>连接其他设备</span>
               <ChevronDown className="size-3.5" strokeWidth={1.75} />
             </button>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 pt-6 text-[12px] text-[#6d6a61]">
-          <span aria-hidden="true" className="inline-block size-1 rounded-full bg-[#1e4d3b]/45" />
-          <span>后续可在「偏好与系统设置」随时切换直接启动或后台运行</span>
+        <div className="flex items-center gap-2 pt-6 text-[12px] text-muted-foreground">
+          <span aria-hidden="true" className="inline-block size-1 rounded-full bg-primary/45" />
+          <span>后续可在「偏好与系统设置」随时更改启动方式</span>
         </div>
       </div>
 
       {/* 右侧 56%：日和竹影障子门画屏 */}
       <aside
         aria-label="日和竹影障子门"
-        className="relative m-1.5 mb-5 mr-5 hidden min-h-[560px] flex-col justify-between overflow-hidden rounded-[20px] border border-[#dcd8cb] p-7 shadow-[0_18px_44px_-24px_rgba(30,29,26,0.22),inset_0_1px_0_rgba(255,255,255,0.78)] md:mx-7 md:mb-6 md:flex lg:m-1 lg:mb-5 lg:mr-5"
+        className="relative m-1.5 mb-5 mr-5 hidden min-h-[560px] flex-col justify-between overflow-hidden rounded-[20px] border border-border p-7 shadow-[var(--shadow-float-panel)] md:mx-7 md:mb-6 md:flex lg:m-1 lg:mb-5 lg:mr-5"
         style={{
           background: [
             'linear-gradient(132deg, rgba(255, 253, 244, 0.76) 0%, rgba(250, 246, 233, 0.34) 40%, rgba(226, 220, 204, 0.46) 78%, rgba(213, 207, 190, 0.68) 100%)',
-            'radial-gradient(ellipse 84% 70% at 78% 14%, rgba(255, 252, 238, 0.99) 0%, rgba(241, 237, 223, 0.92) 58%, #dad4c3 100%)',
+            'radial-gradient(ellipse 84% 70% at 78% 14%, rgba(255, 252, 238, 0.99) 0%, rgba(241, 237, 223, 0.92) 58%, rgba(218, 212, 195, 1) 100%)',
           ].join(', '),
         }}
       >
         {/* 障子木格、斜阳晨光与多层次工笔水墨修竹画布 */}
         <ShojiBambooScrollSvg />
 
-        {/* 右上竖排题字与金石篆刻「幽篁」朱砂印章 */}
+        {/* @sop-exempt-hex: shoji-illustration-start */}
+        {/* 右上竖排题字与金石篆刻「幽篁」朱砂印章（隶属宣纸插画画屏） */}
         <div className="relative z-[2] flex items-start justify-end gap-3.5 pt-1 pr-1 select-none">
           <div
             className="font-serif text-[14px] leading-[1.85] tracking-[0.28em] text-[#4d4a42]"
@@ -238,30 +287,31 @@ export const WelcomeOnboardingSplit: React.FC<WelcomeOnboardingSplitProps> = ({
           </div>
           <CinnabarSeal />
         </div>
+        {/* @sop-exempt-hex: shoji-illustration-end */}
 
-        {/* 左下角实时运行时状态浮笺 */}
-        <div className="relative z-[2] flex max-w-[390px] items-stretch gap-3 self-start rounded-[12px] border border-[#1e1d1a]/12 bg-[#faf9f5]/90 px-3.5 py-2.5 shadow-[0_10px_28px_-14px_rgba(30,29,26,0.22),inset_0_1px_0_rgba(255,255,255,0.88)] backdrop-blur-md">
+        {/* 左下角实时启动方式状态浮笺（采用语义变量，双主题下均保持清晰对比度） */}
+        <div className="relative z-[2] flex max-w-[390px] items-stretch gap-3 self-start rounded-[12px] border border-border bg-card/92 px-3.5 py-2.5 shadow-[var(--shadow-popover)] backdrop-blur-md">
           <span
             aria-hidden="true"
             className={cn(
               'my-0.5 w-[3px] shrink-0 rounded-full tx-fast',
               probeAlive
-                ? 'bg-[#2c6951]'
+                ? 'bg-primary'
                 : selectedLaunchMode === 'persistent'
-                  ? 'bg-[#1d3c6e]'
-                  : 'bg-[#1e4d3b]',
+                  ? 'bg-lapis'
+                  : 'bg-primary',
             )}
           />
           <div className="min-w-0 flex-1">
             <div className="flex items-center justify-between gap-2.5">
-              <span className="truncate text-[12.5px] font-semibold text-[#1e1d1a]">
+              <span className="truncate text-[12.5px] font-semibold text-card-foreground">
                 {runtimeTitle}
               </span>
-              <span className="shrink-0 rounded-md border border-[#1e4d3b]/18 bg-[#1e4d3b]/8 px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-[#1e4d3b]">
+              <span className="shrink-0 rounded-md border border-primary/20 bg-primary/10 px-1.5 py-0.5 text-[10.5px] font-medium text-primary">
                 {runtimeBadge}
               </span>
             </div>
-            <div className="mt-0.5 truncate font-mono text-[11.5px] text-[#1e4d3b]/92">
+            <div className="mt-0.5 truncate text-[11.5px] text-muted-foreground">
               {runtimeMeta}
             </div>
           </div>
@@ -273,25 +323,25 @@ export const WelcomeOnboardingSplit: React.FC<WelcomeOnboardingSplitProps> = ({
 WelcomeOnboardingSplit.displayName = 'WelcomeOnboardingSplit';
 
 // ==============================
-// 内部纸感单选卡片与朱砂印章组件
+// 内部纸感单选卡片组件
 // ==============================
 
 interface LaunchModePaperOptionProps {
   slot: string;
+  modeKey: string;
   active: boolean;
   title: string;
   badge?: string;
-  codeFlag: string;
   description: string;
   onClick: () => void;
 }
 
 function LaunchModePaperOption({
   slot,
+  modeKey,
   active,
   title,
   badge,
-  codeFlag,
   description,
   onClick,
 }: LaunchModePaperOptionProps) {
@@ -301,50 +351,42 @@ function LaunchModePaperOption({
       role="radio"
       aria-checked={active}
       data-slot={slot}
+      data-mode-option={modeKey}
       onClick={onClick}
       className={cn(
         'group relative flex w-full items-start justify-between gap-3.5 rounded-[13px] border px-4.5 py-4 text-left tx-fast cursor-pointer',
         active
-          ? 'border-[#1e4d3b] bg-[#ffffff] shadow-[0_10px_26px_-14px_rgba(30,77,59,0.34),inset_0_0_0_1px_#1e4d3b,inset_0_1px_0_rgba(255,255,255,0.9)]'
-          : 'border-[#e0ddd2] bg-[#ffffff]/88 shadow-[0_2px_6px_-2px_rgba(30,29,26,0.04),inset_0_1px_0_rgba(255,255,255,0.85)] hover:-translate-y-[1px] hover:border-[#c2beb0] hover:bg-[#ffffff] hover:shadow-[0_8px_20px_-12px_rgba(30,29,26,0.12)]',
+          ? 'border-primary bg-card ring-1 ring-primary/60 shadow-sm'
+          : 'border-border bg-card/85 hover:-translate-y-[1px] hover:border-primary/45 hover:bg-card hover:shadow-sm',
       )}
     >
       <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-center gap-2 text-[14.5px] font-semibold text-[#1e1d1a]">
+        <div className="flex flex-wrap items-center gap-2 text-[14.5px] font-semibold text-card-foreground">
           <span>{title}</span>
           {badge ? (
-            <span className="rounded-full border border-[#1e4d3b]/16 bg-[#1e4d3b]/10 px-2 py-0.5 text-[11px] font-medium text-[#1e4d3b]">
+            <span className="rounded-full border border-primary/20 bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
               {badge}
             </span>
           ) : null}
-          <span
-            className={cn(
-              'rounded px-1.5 py-0.5 font-mono text-[10.5px] tx-fast',
-              active
-                ? 'bg-[#f0f4f1] text-[#1e4d3b]'
-                : 'bg-[#f4f2eb] text-[#6d6a61] group-hover:text-[#3e3c36]',
-            )}
-          >
-            {codeFlag}
-          </span>
         </div>
-        <p className="mt-1.5 text-[12.5px] leading-[1.58] text-[#5f5c54]">{description}</p>
+        <p className="mt-1.5 text-[12.5px] leading-[1.58] text-muted-foreground">{description}</p>
       </div>
       <span
         aria-hidden="true"
         className={cn(
           'mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full border-[1.5px] tx-fast',
           active
-            ? 'border-[#1e4d3b] bg-[#1e4d3b] shadow-[0_2px_6px_rgba(30,77,59,0.28)]'
-            : 'border-[#cbc7ba] bg-[#faf9f5] group-hover:border-[#9e9a8d]',
+            ? 'border-primary bg-primary'
+            : 'border-input bg-background group-hover:border-muted-foreground',
         )}
       >
-        {active ? <span className="size-1.5 rounded-full bg-[#faf9f5]" /> : null}
+        {active ? <span className="size-1.5 rounded-full bg-primary-foreground" /> : null}
       </span>
     </button>
   );
 }
 
+/* @sop-exempt-hex: shoji-illustration-start */
 /**
  * 右上角「幽篁」朱砂金石篆刻印章（带手作残边刀意与宣纸微渗肌理）。
  */
@@ -997,3 +1039,4 @@ function ShojiBambooScrollSvg() {
     </svg>
   );
 }
+/* @sop-exempt-hex: shoji-illustration-end */

@@ -260,7 +260,8 @@ describe('Right Side shell Keep-Alive, occlusion & plugin tabs (plan/0004 Wave 1
       );
       expect(lockedHtml).toContain('data-plugin-locked-compact="true"');
       expect(lockedHtml).not.toContain('data-slot="right-plugin-sheet"');
-      expect(lockedHtml).toContain('锁定紧凑');
+      expect(lockedHtml).not.toContain('data-plugin-open-sheet-trigger');
+      expect(lockedHtml).not.toContain('锁定紧凑');
     });
   });
 });

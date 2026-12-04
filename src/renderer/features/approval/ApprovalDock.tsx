@@ -193,6 +193,13 @@ export function ApprovalDock({
     if (!primary || convergingMap[primary.approvalId]) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      // 上层弹窗/命令面板已消费事件或存在全屏模态遮罩时，暂停后台审批快捷键，避免按 Escape 关闭弹窗时误拒审批。
+      if (e.defaultPrevented) return;
+      const uiState = useUiStore.getState();
+      if (uiState.modalOpenCount > 0 || uiState.commandPaletteOpen || uiState.diagnosticsModalOpen) {
+        return;
+      }
+
       const target = e.target as HTMLElement | null;
       const isEditable =
         target &&

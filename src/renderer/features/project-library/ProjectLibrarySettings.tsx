@@ -71,7 +71,6 @@ export function parseRepoTagsInput(raw: string): string[] {
 export const ProjectLibrarySettings: React.FC<ProjectLibrarySettingsProps> = ({ className }) => {
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const endpointAddress = useConnectionStore((s) => s.connection.endpointAddress);
-  const simulatedRuntime = useUiStore((s) => s.simulatedRuntime);
   const pushToast = useUiStore((s) => s.pushToast);
 
   const registeredRepos = useProjectStore((s) => s.registeredRepos);
@@ -85,10 +84,7 @@ export const ProjectLibrarySettings: React.FC<ProjectLibrarySettingsProps> = ({ 
   const nodeKey = activeNodeId || endpointAddress || 'default';
   const unsupported = Boolean(unsupportedByNode[nodeKey]);
 
-  const capabilities = React.useMemo(
-    () => getPlatformCapabilities(simulatedRuntime ?? undefined),
-    [simulatedRuntime],
-  );
+  const capabilities = getPlatformCapabilities();
 
   // 新增登记表单状态
   const [originRootPath, setOriginRootPath] = React.useState('');
@@ -235,10 +231,10 @@ export const ProjectLibrarySettings: React.FC<ProjectLibrarySettingsProps> = ({ 
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex items-center gap-2 text-[14px] font-medium text-foreground">
             <FolderGit2 className="size-4 text-primary" strokeWidth={1.75} />
-            <span>已授权项目库白名单</span>
+            <span>已授权项目文件夹</span>
           </div>
           <p className="text-[12.5px] leading-relaxed text-muted-foreground">
-            仅此处登记的本机目录允许挂载至虚拟项目空间或由 AI 发起审批申请；未登记的磁盘目录对 AI 完全不可见。
+            仅此处添加的文件夹可供对话关联访问；未添加的本地目录不会对智能体开放。
           </p>
         </div>
 
@@ -265,29 +261,28 @@ export const ProjectLibrarySettings: React.FC<ProjectLibrarySettingsProps> = ({ 
         >
           <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber" strokeWidth={1.75} />
           <div className="space-y-1">
-            <div className="font-medium">当前连接的守护进程版本暂不支持虚拟项目库</div>
+            <div className="font-medium">当前连接的服务版本暂不支持多项目关联</div>
             <p className="text-[12.5px] text-muted-foreground">
-              检测到守护进程未实现 <span className="font-mono">ProjectService</span>（UNIMPLEMENTED）。
-              新建对话将自动回退为传统单目录选择流程，升级 VerdorDaemon 后即可启用 0 挂载直聊与多仓动态挂载。
+              新建对话将自动使用单文件夹模式；升级本机服务后即可随时关联多个项目文件夹。
             </p>
           </div>
         </div>
       ) : (
         <>
-          {/* 登记新项目表单 */}
+          {/* 添加新项目表单 */}
           <form
             onSubmit={(e) => void handleAddSubmit(e)}
             className="space-y-3 rounded-xl border border-border bg-card p-4"
-            aria-label="登记项目至项目库"
+            aria-label="添加项目文件夹"
           >
             <div className="flex items-center justify-between gap-2">
               <h2 className="flex items-center gap-1.5 text-[13.5px] font-medium text-foreground">
                 <FolderPlus className="size-4 text-primary" strokeWidth={1.75} />
-                <span>添加项目目录</span>
+                <span>添加项目文件夹</span>
               </h2>
               {!capabilities.canSelectLocalDir ? (
                 <span className="text-[11.5px] text-muted-foreground">
-                  纯静态 Web 运行态 · 请手动输入守护进程宿主机绝对路径
+                  网页端暂不支持本地浏览窗口，请直接输入目标设备上的文件夹路径
                 </span>
               ) : null}
             </div>
@@ -358,7 +353,7 @@ export const ProjectLibrarySettings: React.FC<ProjectLibrarySettingsProps> = ({ 
                   type="text"
                   value={tagsText}
                   onChange={(e) => setTagsText(e.target.value)}
-                  placeholder="backend, go, daemon"
+                  placeholder="backend, go, web"
                   disabled={submitting}
                   className="flex h-9 w-full rounded-lg border border-input bg-background px-3 text-[12.5px] text-foreground placeholder:text-muted-foreground/70 focus:border-primary focus-visible:outline-none"
                 />
@@ -369,14 +364,14 @@ export const ProjectLibrarySettings: React.FC<ProjectLibrarySettingsProps> = ({ 
                   htmlFor="verdor-repo-desc-input"
                   className="text-[12px] font-medium text-foreground"
                 >
-                  简介（可选，帮助 AI 了解仓库职责）
+                  简介（可选，帮助智能体了解项目职责）
                 </label>
                 <input
                   id="verdor-repo-desc-input"
                   type="text"
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
-                  placeholder="例如：Verdor 守护进程内核（Go + SQLite + gRPC）"
+                  placeholder="例如：核心后端服务与接口层"
                   disabled={submitting}
                   className="flex h-9 w-full rounded-lg border border-input bg-background px-3 text-[12.5px] text-foreground placeholder:text-muted-foreground/70 focus:border-primary focus-visible:outline-none"
                 />
@@ -423,7 +418,7 @@ export const ProjectLibrarySettings: React.FC<ProjectLibrarySettingsProps> = ({ 
 
             {registeredRepos.length === 0 ? (
               <div className="px-4 py-8 text-center text-[13px] text-muted-foreground">
-                暂无已登记项目。在上方添加本机项目目录后，即可在对话顶栏随时勾选挂载或让 AI 审批挂载。
+                尚未添加项目文件夹。在上方添加后，即可在对话中随时关联。
               </div>
             ) : (
               registeredRepos.map((repo) => (

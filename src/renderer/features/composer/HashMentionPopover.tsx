@@ -134,7 +134,7 @@ export const HashMentionPopover = React.forwardRef<
   return (
     <div
       role="listbox"
-      aria-label="插件开放实体扩展 (#)"
+      aria-label="扩展引用 (#)"
       data-slot="hash-mention-popover"
       className={cn(
         'popover-glass absolute bottom-[calc(100%+8px)] left-0 z-[var(--z-popover)] w-[min(392px,calc(100vw-24px))] overflow-hidden rounded-xl border border-border p-1.5 text-popover-foreground',
@@ -144,7 +144,7 @@ export const HashMentionPopover = React.forwardRef<
       <div className="flex items-center justify-between px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
         <span className="flex items-center gap-1.5 text-foreground">
           <Hash className="size-3.5 text-primary" strokeWidth={1.85} />
-          <span>插件开放扩展 · 插入光标位置</span>
+          <span>扩展引用 (#) · 插入光标位置</span>
         </span>
         {loading ? (
           <Loader2 className="size-3 spin-slow text-muted-foreground" strokeWidth={1.75} />
@@ -157,8 +157,8 @@ export const HashMentionPopover = React.forwardRef<
         {items.length === 0 && !loading ? (
           <div className="px-2.5 py-3 text-[12px] text-muted-foreground">
             {query
-              ? `未找到匹配 “#${query}” 的插件实体`
-              : '暂无已注册的 # 插件实体扩展，插件接入 Plugin Mention API 后将自动出现'}
+              ? `未找到匹配 “#${query}” 的扩展引用`
+              : '暂无可用扩展引用'}
           </div>
         ) : (
           items.map((item, idx) => {

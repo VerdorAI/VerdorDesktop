@@ -1,0 +1,978 @@
+import * as React from 'react';
+import { Popover } from '@base-ui/react/popover';
+import {
+  AlertTriangle,
+  ArrowRight,
+  Check,
+  ChevronRight,
+  FolderPlus,
+  GitBranch,
+  Loader2,
+  Plus,
+  RotateCcw,
+  Search,
+  Settings,
+  X,
+} from 'lucide-react';
+import type { ProjectMount__Output, RegisteredRepo__Output } from '@shared/types/index';
+import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
+
+// ==============================
+// 导出属性契约与路径缩写工具
+// ==============================
+
+/** 独立工作目录候选项最小结构。 */
+export interface WorktreeCandidate {
+  /** 目录物理路径。 */
+  readonly path: string;
+  /** 可选分支名称。 */
+  readonly branch?: string;
+}
+
+/**
+ * {@link ProjectBranchPopoverCard} 二级分支选择卡片的输入属性。
+ */
+export interface ProjectBranchPopoverCardProps {
+  /** 目标已关联项目挂载对象。 */
+  mount: ProjectMount__Output;
+  /** 该项目下的独立工作目录候选列表。 */
+  worktrees: readonly WorktreeCandidate[];
+  /** 是否正在拉取工作目录列表。 */
+  loading: boolean;
+  /** 当前项目是否正执行切换/创建操作。 */
+  busy: boolean;
+  /** 是否在底部提供原地新建分支表单。 */
+  allowCreateBranch?: boolean;
+  /** 切换已有分支目录、切回主目录或新建分支回调。 */
+  onSwitchWorktree: (
+    mount: ProjectMount__Output,
+    opts: { targetWorktreePath?: string; createBranch?: string; resetToOrigin?: boolean },
+  ) => Promise<void> | void;
+  /** 请求关闭当前二级分支卡片回调。 */
+  onClose?: () => void;
+}
+
+/**
+ * {@link ProjectCommandPopoverBody} 组件的输入属性。
+ */
+export interface ProjectCommandPopoverBodyProps {
+  /** 是否处于真实会话关联模式（否则为欢迎草稿预选模式）。 */
+  isSessionMode: boolean;
+  /** 项目库中所有已登记仓库。 */
+  registeredRepos: readonly RegisteredRepo__Output[];
+  /** 当前会话已关联项目列表。 */
+  mounts: readonly ProjectMount__Output[];
+  /** 欢迎草稿态下已勾选的仓库 ID 集合。 */
+  draftRepoIds?: readonly string[];
+  /** 当前忙碌操作键（用于局部加载指示与防重锁）。 */
+  busyKey: string | null;
+  /** 当前打开二级分支卡片的 `mountId`。 */
+  expandedMountId: string | null;
+  /** 正在拉取独立工作目录列表的 `mountId`。 */
+  loadingWtMountId: string | null;
+  /** 按 `mountId` 缓存的独立工作目录列表。 */
+  worktreesByMountId: Readonly<Record<string, readonly WorktreeCandidate[]>>;
+  /** 勾选或取消关联仓库回调。 */
+  onToggleRepo: (repoId: string, matchedMount?: ProjectMount__Output) => Promise<void> | void;
+  /** 可选一键取消全部关联回调。 */
+  onClearAll?: () => Promise<void> | void;
+  /** 打开或收起某已关联项目的二级分支选择卡片。 */
+  onToggleWorktree: (mount: ProjectMount__Output) => Promise<void> | void;
+  /** 可选显式关闭指定（或当前）二级分支卡片回调，用于避免跨行切换竞态。 */
+  onCloseWorktree?: (mountId?: string) => void;
+  /** 切换已有独立工作目录、切回主目录或新建分支目录。 */
+  onSwitchWorktree: (
+    mount: ProjectMount__Output,
+    opts: { targetWorktreePath?: string; createBranch?: string; resetToOrigin?: boolean },
+  ) => Promise<void> | void;
+  /** 是否在二级分支卡片底部允许原地输入新建分支目录。 */
+  allowCreateBranch?: boolean;
+  /** 可选悬空失效目录告警列表。 */
+  missingMounts?: readonly ProjectMount__Output[];
+  /** 可选活跃 Turn 写锁冲突确认对象。 */
+  forceConflict?: { readonly message: string } | null;
+  /** 取消强制执行写锁冲突回调。 */
+  onCancelForceConflict?: () => void;
+  /** 确认强制执行写锁冲突回调。 */
+  onConfirmForceConflict?: () => Promise<void> | void;
+  /** 可选内联错误文本。 */
+  errorText?: string | null;
+  /** 打开设置页项目库管理（兼添加本地文件夹）回调。 */
+  onOpenProjectSettings?: () => void;
+  /** 请求关闭外层弹出层回调。 */
+  onClose?: () => void;
+}
+
+/**
+ * 将本地绝对路径优雅缩写为面向人类阅读的短路径（如 `/Users/alice/Projects/app` → `~/Projects/app`）。
+ */
+export function formatShortDisplayPath(rawPath: string): string {
+  if (!rawPath) return '';
+  const normalized = rawPath.replace(/\\/g, '/');
+  const homeReplaced = normalized
+    .replace(/^\/Users\/[^/]+(?=\/|$)/, '~')
+    .replace(/^\/home\/[^/]+(?=\/|$)/, '~')
+    .replace(/^[A-Za-z]:\/Users\/[^/]+(?=\/|$)/, '~');
+  if (homeReplaced.length <= 44) return homeReplaced;
+  const parts = homeReplaced.split('/').filter(Boolean);
+  if (parts.length <= 3) return homeReplaced;
+  const prefix = homeReplaced.startsWith('~') ? '~' : homeReplaced.startsWith('/') ? '' : parts[0];
+  const tail = parts.slice(-2).join('/');
+  return `${prefix}/…/${tail}`;
+}
+
+/**
+ * 归一化路径并兼容 macOS `/private/tmp` 与 `/tmp`、`/private/var` 与 `/var` 别名比对。
+ */
+function isSameNormalizedPath(a?: string, b?: string): boolean {
+  if (!a || !b) return false;
+  const norm = (value: string) =>
+    value
+      .replace(/\\/g, '/')
+      .replace(/\/+$/, '')
+      .replace(/^\/private(?=\/(?:tmp|var)(?:\/|$))/, '');
+  return norm(a) === norm(b);
+}
+
+// ==============================
+// 内部列表项模型
+// ==============================
+
+interface CommandRepoRow {
+  readonly repoId: string;
+  readonly displayName: string;
+  readonly rawPath: string;
+  readonly shortPath: string;
+  readonly checked: boolean;
+  readonly matchedMount?: ProjectMount__Output;
+  readonly branchLabel?: string;
+  readonly isMissing: boolean;
+}
+
+interface CommandRepoRowItemProps {
+  row: CommandRepoRow;
+  flatIndex: number;
+  isFocused: boolean;
+  isRowBusy: boolean;
+  anyBusy: boolean;
+  isExpanded: boolean;
+  wtList: readonly WorktreeCandidate[];
+  loadingWt: boolean;
+  allowCreateBranch: boolean;
+  onHover: (index: number) => void;
+  onToggleRepo: (repoId: string, matchedMount?: ProjectMount__Output) => Promise<void> | void;
+  onToggleWorktree: (mount: ProjectMount__Output) => Promise<void> | void;
+  onCloseBranchPopover: (mount?: ProjectMount__Output) => void;
+  onSwitchWorktree: (
+    mount: ProjectMount__Output,
+    opts: { targetWorktreePath?: string; createBranch?: string; resetToOrigin?: boolean },
+  ) => Promise<void> | void;
+  onOpenProjectSettings?: () => void;
+  onCloseMain?: () => void;
+}
+
+const CommandRepoRowItem: React.FC<CommandRepoRowItemProps> = ({
+  row,
+  flatIndex,
+  isFocused,
+  isRowBusy,
+  anyBusy,
+  isExpanded,
+  wtList,
+  loadingWt,
+  allowCreateBranch,
+  onHover,
+  onToggleRepo,
+  onToggleWorktree,
+  onCloseBranchPopover,
+  onSwitchWorktree,
+  onOpenProjectSettings,
+  onCloseMain,
+}) => {
+  // 锚定到整行容器（覆盖主卡片全宽内缩 8px），确保二级分支卡片无论向右还是碰撞向左翻转都停靠在主卡片外侧 8px，绝不遮挡主卡片
+  const rowRef = React.useRef<HTMLDivElement | null>(null);
+
+  return (
+    <div
+      ref={rowRef}
+      data-slot={row.matchedMount ? 'mounted-repo-item' : undefined}
+      onMouseEnter={() => onHover(flatIndex)}
+      className={cn(
+        'group flex items-center gap-2 rounded-[10px] px-2.5 py-2 tx-fast',
+        isExpanded
+          ? 'bg-accent/90 ring-1 ring-border/70'
+          : isFocused
+            ? 'bg-accent/80'
+            : row.checked
+              ? 'bg-accent/35'
+              : 'hover:bg-accent/65',
+      )}
+    >
+      {/* 左侧主勾选区域 */}
+      <button
+        type="button"
+        disabled={anyBusy}
+        data-slot="repo-mount-option"
+        data-repo-id={row.repoId}
+        aria-pressed={row.checked}
+        onClick={() => {
+          if (isExpanded && row.matchedMount) {
+            onCloseBranchPopover(row.matchedMount);
+          }
+          void onToggleRepo(row.repoId, row.matchedMount);
+        }}
+        className="flex min-w-0 flex-1 items-center gap-2.5 text-left cursor-pointer disabled:opacity-60"
+      >
+        <span
+          className={cn(
+            'flex size-4 shrink-0 items-center justify-center rounded-[5px] border tx-fast',
+            row.checked
+              ? 'border-primary bg-primary text-primary-foreground'
+              : 'border-input bg-background/70 group-hover:border-muted-foreground/60',
+          )}
+        >
+          {isRowBusy ? (
+            <Loader2 className="size-3 spin-slow" strokeWidth={2} />
+          ) : row.checked ? (
+            <Check className="size-3" strokeWidth={2.4} />
+          ) : null}
+        </span>
+
+        <span className="min-w-0 flex-1">
+          <span className="flex items-center gap-1.5">
+            <span className="truncate text-[12.5px] font-medium text-foreground">
+              {row.displayName}
+            </span>
+            {row.isMissing ? (
+              <span className="shrink-0 rounded bg-amber/15 px-1.5 py-0.5 text-[10px] font-medium text-amber">
+                目录缺失
+              </span>
+            ) : null}
+          </span>
+          <span
+            className="mt-0.5 block truncate font-mono text-[10.5px] text-muted-foreground"
+            title={row.rawPath}
+          >
+            {row.shortPath}
+          </span>
+        </span>
+      </button>
+
+      {/* 右侧行内青金石藏蓝分支微丸 → 锚定整行侧滑打开独立二级分支 Popover 卡片 */}
+      {row.matchedMount ? (
+        row.isMissing ? (
+          onOpenProjectSettings ? (
+            <button
+              type="button"
+              onClick={() => {
+                onCloseMain?.();
+                onOpenProjectSettings();
+              }}
+              className="shrink-0 rounded-md border border-amber/35 bg-amber/12 px-2 py-1 text-[11px] font-medium text-amber tx-fast cursor-pointer hover:bg-amber/20"
+            >
+              重新定位
+            </button>
+          ) : null
+        ) : (
+          <Popover.Root
+            open={isExpanded}
+            onOpenChange={(nextOpen) => {
+              if (!row.matchedMount) return;
+              if (nextOpen) {
+                if (!isExpanded) {
+                  void onToggleWorktree(row.matchedMount);
+                }
+              } else if (isExpanded) {
+                onCloseBranchPopover(row.matchedMount);
+              }
+            }}
+          >
+            <Popover.Trigger
+              type="button"
+              disabled={isRowBusy}
+              data-slot="project-branch-pill"
+              aria-expanded={isExpanded}
+              title="选择分支或独立工作目录"
+              className={cn(
+                'inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[11px] font-medium tx-fast cursor-pointer disabled:opacity-60',
+                isExpanded
+                  ? 'border-[color-mix(in_srgb,var(--verdor-lapis)_55%,transparent)] bg-[color-mix(in_srgb,var(--verdor-lapis)_24%,transparent)] text-[var(--label-file)] shadow-xs'
+                  : 'border-[color-mix(in_srgb,var(--verdor-lapis)_34%,transparent)] bg-[color-mix(in_srgb,var(--verdor-lapis)_13%,transparent)] text-[var(--label-file)] hover:bg-[color-mix(in_srgb,var(--verdor-lapis)_21%,transparent)]',
+              )}
+            >
+              <GitBranch className="size-3 shrink-0" strokeWidth={1.75} />
+              <span className="max-w-[96px] truncate">{row.branchLabel || '主目录'}</span>
+              <ChevronRight
+                className={cn(
+                  'size-3 shrink-0 opacity-75 transition-transform duration-150',
+                  isExpanded && 'translate-x-0.5 opacity-100',
+                )}
+                strokeWidth={1.85}
+              />
+            </Popover.Trigger>
+
+            <Popover.Portal>
+              <Popover.Positioner
+                anchor={rowRef}
+                side="right"
+                align="start"
+                sideOffset={16}
+                alignOffset={-8}
+                collisionPadding={12}
+                className="z-[calc(var(--z-popover)+1)]"
+              >
+                <Popover.Popup
+                  data-slot="project-branch-popover"
+                  aria-label={`${row.displayName} 分支与独立工作目录`}
+                  className="prokit-sub-popup popover-glass w-[min(280px,calc(100vw-24px))] overflow-hidden rounded-2xl border border-[var(--popover-border)] p-0 text-[12px] text-popover-foreground outline-none"
+                >
+                  <ProjectBranchPopoverCard
+                    mount={row.matchedMount}
+                    worktrees={wtList}
+                    loading={loadingWt}
+                    busy={isRowBusy}
+                    allowCreateBranch={allowCreateBranch}
+                    onSwitchWorktree={onSwitchWorktree}
+                    onClose={() => onCloseBranchPopover(row.matchedMount)}
+                  />
+                </Popover.Popup>
+              </Popover.Positioner>
+            </Popover.Portal>
+          </Popover.Root>
+        )
+      ) : null}
+    </div>
+  );
+};
+
+// ==============================
+// 导出二级分支与独立工作目录选择卡片
+// ==============================
+
+/**
+ * `[Renderer]` 二级侧滑弹出卡片：独立承载单个项目的分支与独立工作目录切换、搜索与原地新建。
+ *
+ * @remarks
+ * 通过与一级文件夹命令面板空间解耦，确保主项目列表高度稳定不被挤压，同时赋予多分支切换、
+ * 路径核对与新建分支充裕的阅读和交互空间。
+ */
+export const ProjectBranchPopoverCard: React.FC<ProjectBranchPopoverCardProps> = ({
+  mount,
+  worktrees,
+  loading,
+  busy,
+  allowCreateBranch = true,
+  onSwitchWorktree,
+  onClose,
+}) => {
+  const [branchQuery, setBranchQuery] = React.useState('');
+  const [newBranchName, setNewBranchName] = React.useState('');
+
+  const trimmedBranchQuery = branchQuery.trim().toLowerCase();
+  const filteredWorktrees = React.useMemo(() => {
+    if (!trimmedBranchQuery) return worktrees;
+    return worktrees.filter((wt) => {
+      const hay = `${wt.branch ?? ''} ${wt.path}`.toLowerCase();
+      return hay.includes(trimmedBranchQuery);
+    });
+  }, [trimmedBranchQuery, worktrees]);
+
+  const showFilterBar = !loading && worktrees.length >= 4;
+
+  return (
+    <div data-slot="project-branch-card" className="flex flex-col overflow-hidden">
+      {/* 1. 顶部精简页眉（微沉底色与主卡片视觉呼应） */}
+      <div className="flex items-center justify-between gap-2 border-b border-[var(--popover-hairline)] bg-[var(--popover-rail)] px-3 py-2.5">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="flex size-6 shrink-0 items-center justify-center rounded-lg border border-[color-mix(in_srgb,var(--verdor-lapis)_32%,transparent)] bg-[color-mix(in_srgb,var(--verdor-lapis)_14%,transparent)] text-[var(--label-file)]">
+            <GitBranch className="size-3.5" strokeWidth={1.85} />
+          </span>
+          <div className="min-w-0">
+            <div className="truncate text-[12.5px] font-semibold leading-tight text-foreground">
+              {mount.mountAlias}
+            </div>
+            <div className="mt-0.5 text-[10.5px] leading-none text-muted-foreground">
+              分支与独立工作目录
+              {!loading && worktrees.length > 0 ? (
+                <span className="ml-1 font-mono tabular opacity-80">({worktrees.length})</span>
+              ) : null}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1">
+          {mount.isWorktree ? (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={async () => {
+                await onSwitchWorktree(mount, { resetToOrigin: true });
+                onClose?.();
+              }}
+              className="inline-flex items-center gap-1 rounded-md border border-primary/25 bg-primary/10 px-2 py-1 text-[11px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/16 disabled:opacity-50"
+            >
+              <RotateCcw className="size-2.5" strokeWidth={1.9} />
+              <span>切回主目录</span>
+            </button>
+          ) : null}
+          {onClose ? (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="关闭分支卡片"
+              className="flex size-6 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+            >
+              <X className="size-3.5" strokeWidth={1.75} />
+            </button>
+          ) : null}
+        </div>
+      </div>
+
+      {/* 2. 多分支时自动浮现轻量筛选栏 */}
+      {showFilterBar ? (
+        <div className="flex items-center gap-1.5 border-b border-[var(--popover-hairline)] px-3 py-2">
+          <Search className="size-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+          <input
+            type="text"
+            value={branchQuery}
+            onChange={(e) => setBranchQuery(e.target.value)}
+            placeholder="筛选分支或路径…"
+            aria-label="筛选分支或路径"
+            className="min-w-0 flex-1 bg-transparent text-[12px] text-foreground placeholder:text-muted-foreground/75 focus:outline-none"
+          />
+          {branchQuery ? (
+            <button
+              type="button"
+              onClick={() => setBranchQuery('')}
+              aria-label="清空分支筛选"
+              className="flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
+            >
+              <X className="size-3" strokeWidth={1.75} />
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {/* 3. 中段独立工作目录 / 分支清单 */}
+      <div className="max-h-[228px] overflow-y-auto px-1.5 py-2">
+        {loading ? (
+          <div className="flex items-center justify-center gap-2 py-6 text-[12px] text-muted-foreground">
+            <Loader2 className="size-3.5 spin-slow text-primary" strokeWidth={1.8} />
+            <span>读取分支与工作目录…</span>
+          </div>
+        ) : worktrees.length === 0 ? (
+          <div className="rounded-xl border border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] px-3 py-4 text-center text-[11.5px] text-muted-foreground">
+            当前目录暂无其他分支工作目录，可在下方新建。
+          </div>
+        ) : filteredWorktrees.length === 0 ? (
+          <div className="py-5 text-center text-[11.5px] text-muted-foreground">
+            未找到匹配「{branchQuery.trim()}」的分支
+          </div>
+        ) : (
+          <div className="space-y-0.5">
+            {filteredWorktrees.map((wt) => {
+              const isCurrent = isSameNormalizedPath(wt.path, mount.activeTargetPath);
+              const isOrigin = isSameNormalizedPath(wt.path, mount.originRootPath);
+              const branchTitle = wt.branch || formatShortDisplayPath(wt.path);
+              return (
+                <button
+                  key={wt.path}
+                  type="button"
+                  data-slot="branch-option-row"
+                  data-current={isCurrent ? 'true' : 'false'}
+                  disabled={busy || isCurrent}
+                  onClick={async () => {
+                    await onSwitchWorktree(mount, { targetWorktreePath: wt.path });
+                    onClose?.();
+                  }}
+                  className={cn(
+                    'group flex w-full items-center justify-between gap-2 rounded-[10px] px-2.5 py-2 text-left tx-fast cursor-pointer disabled:cursor-default',
+                    isCurrent
+                      ? 'bg-primary/12 text-primary ring-1 ring-primary/25'
+                      : 'text-foreground/90 hover:bg-accent/75',
+                  )}
+                >
+                  <div className="flex min-w-0 flex-1 items-start gap-2">
+                    <GitBranch
+                      className={cn(
+                        'mt-0.5 size-3.5 shrink-0',
+                        isCurrent ? 'text-primary' : 'text-muted-foreground group-hover:text-foreground',
+                      )}
+                      strokeWidth={1.8}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate font-mono text-[12px] font-medium">
+                          {branchTitle}
+                        </span>
+                        {isOrigin ? (
+                          <span className="shrink-0 rounded bg-muted px-1 py-0.5 text-[9.5px] font-medium text-muted-foreground">
+                            主目录
+                          </span>
+                        ) : null}
+                      </div>
+                      <div
+                        className="mt-0.5 truncate font-mono text-[10px] text-muted-foreground"
+                        title={wt.path}
+                      >
+                        {formatShortDisplayPath(wt.path)}
+                      </div>
+                    </div>
+                  </div>
+                  {isCurrent ? (
+                    <span className="inline-flex shrink-0 items-center gap-0.5 text-[10.5px] font-medium text-primary">
+                      <Check className="size-3.5" strokeWidth={2.2} />
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* 4. 贴底原地新建分支脚栏 */}
+      {allowCreateBranch ? (
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const branch = newBranchName.trim();
+            if (!branch || busy) return;
+            await onSwitchWorktree(mount, { createBranch: branch });
+            setNewBranchName('');
+            onClose?.();
+          }}
+          className="flex items-center gap-1.5 border-t border-[var(--popover-hairline)] bg-[var(--popover-footer)] px-2.5 py-2"
+        >
+          <input
+            type="text"
+            value={newBranchName}
+            onChange={(e) => setNewBranchName(e.target.value)}
+            placeholder="新建分支名，如 feat/ui"
+            aria-label="新建分支名"
+            disabled={busy}
+            className="h-7 min-w-0 flex-1 rounded-lg border border-input bg-background px-2 font-mono text-[11px] text-foreground placeholder:text-muted-foreground/70 focus:border-primary focus-visible:outline-none"
+          />
+          <Button
+            type="submit"
+            size="sm"
+            variant="secondary"
+            className="h-7 shrink-0 gap-1 rounded-lg px-2.5 text-[11px]"
+            disabled={busy || !newBranchName.trim()}
+          >
+            {busy ? (
+              <Loader2 className="size-3 spin-slow" strokeWidth={1.75} />
+            ) : (
+              <>
+                <Plus className="size-3" strokeWidth={1.9} />
+                <span>新建</span>
+              </>
+            )}
+          </Button>
+        </form>
+      ) : null}
+    </div>
+  );
+};
+ProjectBranchPopoverCard.displayName = 'ProjectBranchPopoverCard';
+
+// ==============================
+// 导出 Raycast 式文件夹命令弹出层主体
+// ==============================
+
+/**
+ * `[Renderer]` 方向二（Raycast × Linear Command Popover）项目文件夹与独立工作目录选择器主体。
+ *
+ * @remarks
+ * 供顶栏 {@link ProjectMountCapsule} 与输入舱底座 {@link SessionContextStrip} 共享复用：
+ * - 置顶无边框一体搜索栏（支持 `↑↓` 键盘焦点、`Enter` 切换关联、`Esc` 先清词再关弹层）；
+ * - 「已关联 / 项目库」清晰双分组 + `~/...` 友好路径缩写；
+ * - 已关联行内放置青金石藏蓝分支微丸，点击通过嵌套 `@base-ui/react/popover` 在侧边弹出独立二级分支卡片
+ *   {@link ProjectBranchPopoverCard}（主列表零挤压，空间不足自动翻转）；
+ * - 贴底动作脚栏直达「添加本地文件夹…」与「管理项目库 →」。
+ */
+export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps> = ({
+  isSessionMode,
+  registeredRepos,
+  mounts,
+  draftRepoIds = [],
+  busyKey,
+  expandedMountId,
+  loadingWtMountId,
+  worktreesByMountId,
+  onToggleRepo,
+  onClearAll,
+  onToggleWorktree,
+  onCloseWorktree,
+  onSwitchWorktree,
+  allowCreateBranch = true,
+  missingMounts = [],
+  forceConflict = null,
+  onCancelForceConflict,
+  onConfirmForceConflict,
+  errorText = null,
+  onOpenProjectSettings,
+  onClose,
+}) => {
+  const [query, setQuery] = React.useState('');
+  const [focusedIndex, setFocusedIndex] = React.useState(0);
+  const searchInputRef = React.useRef<HTMLInputElement | null>(null);
+
+  // 将 registeredRepos 与当前会话 mounts 归一化为统一行列表
+  const allRows = React.useMemo<CommandRepoRow[]>(() => {
+    const rows: CommandRepoRow[] = [];
+    const seenRepoIds = new Set<string>();
+
+    for (const repo of registeredRepos) {
+      seenRepoIds.add(repo.repoId);
+      const matchedMount = isSessionMode
+        ? mounts.find(
+            (m) => m.repoId === repo.repoId || m.originRootPath === repo.originRootPath,
+          )
+        : undefined;
+      const checked = isSessionMode
+        ? Boolean(matchedMount)
+        : draftRepoIds.includes(repo.repoId);
+      const rawPath = matchedMount?.activeTargetPath || repo.originRootPath;
+      rows.push({
+        repoId: repo.repoId,
+        displayName: repo.displayName,
+        rawPath,
+        shortPath: formatShortDisplayPath(rawPath),
+        checked,
+        matchedMount,
+        branchLabel: matchedMount?.activeWorktreeBranch || undefined,
+        isMissing: matchedMount?.status === 'missing',
+      });
+    }
+
+    // 兜底：若会话已关联了未在当前项目库缓存中的目录，仍如实呈现以便用户查看或取消关联
+    if (isSessionMode) {
+      for (const mount of mounts) {
+        if (seenRepoIds.has(mount.repoId)) continue;
+        const rawPath = mount.activeTargetPath || mount.originRootPath;
+        rows.push({
+          repoId: mount.repoId,
+          displayName: mount.mountAlias,
+          rawPath,
+          shortPath: formatShortDisplayPath(rawPath),
+          checked: true,
+          matchedMount: mount,
+          branchLabel: mount.activeWorktreeBranch || undefined,
+          isMissing: mount.status === 'missing',
+        });
+      }
+    }
+
+    return rows;
+  }, [draftRepoIds, isSessionMode, mounts, registeredRepos]);
+
+  const trimmedQuery = query.trim().toLowerCase();
+  const filteredRows = React.useMemo(() => {
+    if (!trimmedQuery) return allRows;
+    return allRows.filter((row) => {
+      const hay = `${row.displayName} ${row.rawPath} ${row.branchLabel ?? ''}`.toLowerCase();
+      return hay.includes(trimmedQuery);
+    });
+  }, [allRows, trimmedQuery]);
+
+  const linkedRows = React.useMemo(
+    () => filteredRows.filter((row) => row.checked),
+    [filteredRows],
+  );
+  const libraryRows = React.useMemo(
+    () => filteredRows.filter((row) => !row.checked),
+    [filteredRows],
+  );
+  const orderedRows = React.useMemo(
+    () => [...linkedRows, ...libraryRows],
+    [libraryRows, linkedRows],
+  );
+
+  React.useEffect(() => {
+    setFocusedIndex((prev) => {
+      if (orderedRows.length === 0) return 0;
+      return Math.min(prev, orderedRows.length - 1);
+    });
+  }, [orderedRows.length]);
+
+  const hasAnyLinked = React.useMemo(
+    () => allRows.some((row) => row.checked),
+    [allRows],
+  );
+
+  const closeBranchPopover = React.useCallback(
+    (mount?: ProjectMount__Output) => {
+      if (onCloseWorktree) {
+        onCloseWorktree(mount?.mountId);
+        return;
+      }
+      if (mount && expandedMountId === mount.mountId) {
+        void onToggleWorktree(mount);
+      }
+    },
+    [expandedMountId, onCloseWorktree, onToggleWorktree],
+  );
+
+  const handleSearchKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'ArrowDown') {
+      if (orderedRows.length === 0) return;
+      event.preventDefault();
+      setFocusedIndex((prev) => (prev + 1) % orderedRows.length);
+      return;
+    }
+    if (event.key === 'ArrowUp') {
+      if (orderedRows.length === 0) return;
+      event.preventDefault();
+      setFocusedIndex((prev) => (prev - 1 + orderedRows.length) % orderedRows.length);
+      return;
+    }
+    if (event.key === 'Enter' && orderedRows.length > 0) {
+      const target = orderedRows[focusedIndex];
+      if (!target || busyKey) return;
+      event.preventDefault();
+      void onToggleRepo(target.repoId, target.matchedMount);
+      return;
+    }
+    if (event.key === 'Escape' && query) {
+      event.preventDefault();
+      event.stopPropagation();
+      setQuery('');
+    }
+  };
+
+  const renderRepoRow = (row: CommandRepoRow, flatIndex: number) => {
+    const isRowBusy =
+      busyKey === row.repoId ||
+      (row.matchedMount ? busyKey === `wt:${row.matchedMount.mountId}` : false);
+    const isExpanded = Boolean(row.matchedMount && expandedMountId === row.matchedMount.mountId);
+    const wtList = row.matchedMount ? (worktreesByMountId[row.matchedMount.mountId] ?? []) : [];
+
+    return (
+      <CommandRepoRowItem
+        key={row.repoId}
+        row={row}
+        flatIndex={flatIndex}
+        isFocused={flatIndex === focusedIndex}
+        isRowBusy={isRowBusy}
+        anyBusy={Boolean(busyKey)}
+        isExpanded={isExpanded}
+        wtList={wtList}
+        loadingWt={Boolean(row.matchedMount && loadingWtMountId === row.matchedMount.mountId)}
+        allowCreateBranch={allowCreateBranch}
+        onHover={setFocusedIndex}
+        onToggleRepo={onToggleRepo}
+        onToggleWorktree={onToggleWorktree}
+        onCloseBranchPopover={closeBranchPopover}
+        onSwitchWorktree={onSwitchWorktree}
+        onOpenProjectSettings={onOpenProjectSettings}
+        onCloseMain={onClose}
+      />
+    );
+  };
+
+  return (
+    <div className="flex flex-col overflow-hidden">
+      {/* 1. 置顶无边框一体搜索输入栏（Raycast Command Popover） */}
+      <div className="flex items-center gap-2 border-b border-[var(--popover-hairline)] px-3.5 py-2.5">
+        <Search className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+        <input
+          ref={searchInputRef}
+          type="text"
+          value={query}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setFocusedIndex(0);
+            if (expandedMountId) {
+              onCloseWorktree?.();
+            }
+          }}
+          onKeyDown={handleSearchKeyDown}
+          placeholder="搜索项目名称、路径或分支…"
+          aria-label="搜索项目文件夹"
+          className="min-w-0 flex-1 bg-transparent text-[12.5px] text-foreground placeholder:text-muted-foreground/75 focus:outline-none"
+        />
+        {query ? (
+          <button
+            type="button"
+            onClick={() => {
+              setQuery('');
+              searchInputRef.current?.focus();
+            }}
+            aria-label="清空搜索"
+            className="flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+          >
+            <X className="size-3" strokeWidth={1.75} />
+          </button>
+        ) : null}
+        <span
+          aria-hidden="true"
+          className="hidden shrink-0 select-none text-[11px] text-muted-foreground/65 sm:inline"
+        >
+          ↑↓ · Enter
+        </span>
+      </div>
+
+      {/* 异常/告警反馈区（仅存在时渲染） */}
+      {missingMounts.length > 0 || forceConflict || errorText ? (
+        <div className="space-y-2 border-b border-[var(--popover-hairline)] px-3 py-2">
+          {missingMounts.length > 0 ? (
+            <div
+              role="alert"
+              data-slot="missing-mount-alert"
+              className="flex items-start gap-2 rounded-lg border border-amber/35 bg-amber/10 px-2.5 py-2 text-[11.5px] text-foreground"
+            >
+              <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-amber" strokeWidth={1.75} />
+              <div className="min-w-0 flex-1 space-y-1">
+                <div>
+                  {missingMounts.map((m) => m.mountAlias).join('、')} 对应的本地文件夹已不存在。
+                </div>
+                {onOpenProjectSettings ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose?.();
+                      onOpenProjectSettings();
+                    }}
+                    className="font-medium text-primary underline-offset-4 hover:underline cursor-pointer"
+                  >
+                    前往设置重新定位
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
+
+          {forceConflict ? (
+            <div
+              role="alert"
+              data-slot="write-lock-conflict"
+              className="space-y-2 rounded-lg border border-amber/35 bg-amber/10 p-2.5 text-[11.5px]"
+            >
+              <p className="text-foreground">{forceConflict.message}</p>
+              <div className="flex items-center justify-end gap-1.5">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-7 px-2 text-[11px]"
+                  onClick={onCancelForceConflict}
+                >
+                  等待完成
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="destructive"
+                  className="h-7 px-2 text-[11px]"
+                  onClick={() => void onConfirmForceConflict?.()}
+                >
+                  强制执行
+                </Button>
+              </div>
+            </div>
+          ) : null}
+
+          {errorText ? (
+            <div
+              role="alert"
+              className="rounded-lg border border-destructive/30 bg-destructive/8 px-2.5 py-1.5 text-[11.5px] text-destructive"
+            >
+              {errorText}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {/* 2. 中段双分组列表：「已关联」与「项目库」 */}
+      <div className="max-h-[316px] space-y-3 overflow-y-auto px-2 py-2.5">
+        {allRows.length === 0 ? (
+          <div className="rounded-xl border border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] px-3.5 py-4 text-center">
+            <div className="text-[12.5px] font-medium text-foreground">尚未添加项目文件夹</div>
+            <p className="mt-1 text-[11.5px] leading-relaxed text-muted-foreground">
+              可直接开始对话，或点击下方「添加本地文件夹」将代码仓库加入项目库。
+            </p>
+          </div>
+        ) : orderedRows.length === 0 ? (
+          <div className="py-6 text-center text-[12px] text-muted-foreground">
+            未找到匹配「{query.trim()}」的项目文件夹
+          </div>
+        ) : (
+          <>
+            {linkedRows.length > 0 ? (
+              <div className="space-y-1">
+                <div className="flex items-center justify-between px-2 text-[11px] font-medium text-muted-foreground">
+                  <span>
+                    已关联 <span className="font-mono tabular">({linkedRows.length})</span>
+                  </span>
+                  {hasAnyLinked && onClearAll ? (
+                    <button
+                      type="button"
+                      disabled={Boolean(busyKey)}
+                      onClick={() => {
+                        onCloseWorktree?.();
+                        void onClearAll();
+                      }}
+                      className="text-[11px] font-normal text-primary hover:underline cursor-pointer disabled:opacity-50"
+                    >
+                      取消全部关联
+                    </button>
+                  ) : null}
+                </div>
+                <div className="space-y-0.5">
+                  {linkedRows.map((row, idx) => renderRepoRow(row, idx))}
+                </div>
+              </div>
+            ) : null}
+
+            {libraryRows.length > 0 ? (
+              <div className="space-y-1">
+                <div className="flex items-center justify-between px-2 text-[11px] font-medium text-muted-foreground">
+                  <span>
+                    项目库 <span className="font-mono tabular">({libraryRows.length})</span>
+                  </span>
+                </div>
+                <div className="space-y-0.5">
+                  {libraryRows.map((row, idx) => renderRepoRow(row, linkedRows.length + idx))}
+                </div>
+              </div>
+            ) : null}
+          </>
+        )}
+      </div>
+
+      {/* 3. 贴底动作脚栏（Raycast Action Footer） */}
+      {onOpenProjectSettings ? (
+        <div className="flex items-center justify-between gap-2 border-t border-[var(--popover-hairline)] bg-[var(--popover-footer)] px-3 py-2 text-[11.5px]">
+          <button
+            type="button"
+            onClick={() => {
+              onCloseWorktree?.();
+              onClose?.();
+              onOpenProjectSettings();
+            }}
+            className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 font-medium text-foreground/90 tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+          >
+            <FolderPlus className="size-3.5 text-primary" strokeWidth={1.75} />
+            <span>添加本地文件夹…</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onCloseWorktree?.();
+              onClose?.();
+              onOpenProjectSettings();
+            }}
+            className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+          >
+            <Settings className="size-3" strokeWidth={1.75} />
+            <span>管理项目库</span>
+            <ArrowRight className="size-3 opacity-75" strokeWidth={1.75} />
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
+};
+ProjectCommandPopoverBody.displayName = 'ProjectCommandPopoverBody';

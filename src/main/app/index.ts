@@ -31,6 +31,7 @@ export {
   registerAppLifecycle,
   type AppLifecycleDependencies,
 } from './lifecycle';
+export { resolveAppResourceIconPath } from './resource-icons';
 export { setupApplicationMenu, type ApplicationMenuOptions } from './menu';
 export {
   TrayManager,

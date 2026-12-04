@@ -1,0 +1,204 @@
+import path from 'node:path';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const {
+  mockCreateFromPath,
+  mockSetTemplateImage,
+  mockBuildFromTemplate,
+  mockBrowserWindowCtor,
+  trayInstances,
+} = vi.hoisted(() => {
+  const instances: Array<{
+    image: unknown;
+    tooltip: string;
+    menu: unknown;
+    destroyed: boolean;
+  }> = [];
+  return {
+    mockSetTemplateImage: vi.fn(),
+    mockCreateFromPath: vi.fn((filePath: string) => ({
+      filePath,
+      isEmpty: () => false,
+      setTemplateImage: mockSetTemplateImage,
+    })),
+    mockBuildFromTemplate: vi.fn((template: unknown[]) => ({ template })),
+    mockBrowserWindowCtor: vi.fn(),
+    trayInstances: instances,
+  };
+});
+
+vi.mock('electron', async () => {
+  const { EventEmitter } = await import('node:events');
+  const nodePath = await import('node:path');
+
+  class MockTray extends EventEmitter {
+    public readonly image: unknown;
+    public tooltip = '';
+    public menu: unknown = null;
+    public destroyed = false;
+
+    constructor(image: unknown) {
+      super();
+      this.image = image;
+      trayInstances.push({
+        image,
+        tooltip: '',
+        menu: null,
+        destroyed: false,
+      });
+    }
+
+    public setToolTip(text: string): void {
+      this.tooltip = text;
+      const latest = trayInstances[trayInstances.length - 1];
+      if (latest) latest.tooltip = text;
+    }
+
+    public setContextMenu(menu: unknown): void {
+      this.menu = menu;
+      const latest = trayInstances[trayInstances.length - 1];
+      if (latest) latest.menu = menu;
+    }
+
+    public isDestroyed(): boolean {
+      return this.destroyed;
+    }
+
+    public destroy(): void {
+      this.destroyed = true;
+      const latest = trayInstances[trayInstances.length - 1];
+      if (latest) latest.destroyed = true;
+    }
+  }
+
+  class MockBrowserWindow extends EventEmitter {
+    public readonly webContents = new EventEmitter();
+    public destroyed = false;
+
+    constructor(options: Record<string, unknown>) {
+      super();
+      mockBrowserWindowCtor(options);
+    }
+
+    public isDestroyed(): boolean {
+      return this.destroyed;
+    }
+
+    public isMinimized(): boolean {
+      return false;
+    }
+
+    public isMaximized(): boolean {
+      return false;
+    }
+
+    public getBounds() {
+      return { x: 0, y: 0, width: 1200, height: 800 };
+    }
+
+    public loadFile(): Promise<void> {
+      return Promise.resolve();
+    }
+
+    public loadURL(): Promise<void> {
+      return Promise.resolve();
+    }
+  }
+
+  return {
+    app: {
+      getAppPath: () => nodePath.resolve(__dirname, '../../..'),
+    },
+    BrowserWindow: MockBrowserWindow,
+    Menu: {
+      buildFromTemplate: mockBuildFromTemplate,
+    },
+    nativeImage: {
+      createFromPath: mockCreateFromPath,
+    },
+    screen: {
+      getAllDisplays: () => [{ workArea: { x: 0, y: 0, width: 1920, height: 1080 } }],
+    },
+    Tray: MockTray,
+  };
+});
+
+import { resolveAppResourceIconPath } from '../../../src/main/app/resource-icons';
+import { TrayManager } from '../../../src/main/app/tray';
+import { WindowManager } from '../../../src/main/app/window-manager';
+import type { DesktopStore } from '../../../src/main/storage/desktop-store';
+
+describe('main/app icons, WindowManager & TrayManager', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    trayInstances.length = 0;
+  });
+
+  it('resolves all shipped resources/icons assets on disk', () => {
+    for (const fileName of [
+      'icon.icns',
+      'icon.ico',
+      'icon.png',
+      'macos-dock.png',
+      'trayTemplate.png',
+      'trayTemplate@2x.png',
+    ]) {
+      const resolved = resolveAppResourceIconPath(fileName);
+      expect(resolved).not.toBeNull();
+      expect(resolved?.endsWith(path.join('resources', 'icons', fileName))).toBe(true);
+    }
+    expect(resolveAppResourceIconPath('does-not-exist.png')).toBeNull();
+  });
+
+  it('initializes native Tray, refreshes status menu/tooltip, and disposes cleanly', () => {
+    const onActivateMainWindow = vi.fn();
+    const onQuitRequested = vi.fn();
+    const manager = new TrayManager({
+      onActivateMainWindow,
+      onQuitRequested,
+    });
+
+    manager.init();
+    expect(manager.isInitialized()).toBe(true);
+    expect(manager.hasNativeTray()).toBe(true);
+    expect(trayInstances).toHaveLength(1);
+    expect(trayInstances[0]?.tooltip).toContain('未连接节点');
+
+    if (process.platform === 'darwin') {
+      expect(mockSetTemplateImage).toHaveBeenCalledWith(true);
+    }
+
+    manager.setStatus('connected');
+    expect(manager.getStatus()).toBe('connected');
+    expect(trayInstances[0]?.tooltip).toContain('已连接 · 就绪');
+
+    const latestCall = mockBuildFromTemplate.mock.calls.at(-1)?.[0] as Array<{
+      label?: string;
+      click?: () => void;
+    }>;
+    latestCall.find((item) => item.label === '显示主窗口')?.click?.();
+    latestCall.find((item) => item.label === '退出幽篁')?.click?.();
+    expect(onActivateMainWindow).toHaveBeenCalledTimes(1);
+    expect(onQuitRequested).toHaveBeenCalledTimes(1);
+
+    manager.dispose();
+    expect(manager.isInitialized()).toBe(false);
+    expect(manager.hasNativeTray()).toBe(false);
+    expect(trayInstances[0]?.destroyed).toBe(true);
+  });
+
+  it('passes resolved icon.png to BrowserWindow options', () => {
+    const fakeStore = {
+      loadWindowBounds: () => null,
+      saveWindowBounds: vi.fn(),
+    } as unknown as DesktopStore;
+
+    const wm = new WindowManager({ store: fakeStore });
+    wm.createMainWindow();
+
+    expect(mockBrowserWindowCtor).toHaveBeenCalledTimes(1);
+    const ctorOptions = mockBrowserWindowCtor.mock.calls[0]?.[0] as { icon?: string };
+    expect(ctorOptions.icon).toBeTruthy();
+    expect(ctorOptions.icon?.endsWith(path.join('resources', 'icons', 'icon.png'))).toBe(true);
+  });
+});

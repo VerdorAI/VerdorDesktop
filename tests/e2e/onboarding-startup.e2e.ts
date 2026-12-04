@@ -97,20 +97,21 @@ describe('Onboarding & Startup Runtime E2E · Real Electron + Real VerdorDaemon'
     const firstUi = await firstElectron.page.evalJs<{
       dragRegion: string;
       ephemeralChecked: string | null;
-      bodyText: string;
+      probeStatusText: string;
     }>(`
       const bar = document.querySelector('[data-slot="connect-title-bar"]');
       const ephRadio = document.querySelector('[data-slot="onboarding-mode-ephemeral"]');
+      const probeEl = document.querySelector('[data-slot="onboarding-probe-status"]');
       return {
         dragRegion: bar ? getComputedStyle(bar).webkitAppRegion : '',
         ephemeralChecked: ephRadio ? ephRadio.getAttribute('aria-checked') : null,
-        bodyText: document.body.innerText || '',
+        probeStatusText: probeEl ? (probeEl.textContent || '') : '',
       };
     `);
 
     expect(firstUi.dragRegion).toBe('drag');
     expect(firstUi.ephemeralChecked).toBe('true');
-    expect(firstUi.bodyText).toContain('未检测到运行中的 Daemon');
+    expect(firstUi.probeStatusText).toContain('请选择偏好的启动方式');
 
     // 点击「保存并进入工作台」-> 启动本机临时运行时并进入工作台
     await firstElectron.page.evalJs(`
@@ -210,11 +211,8 @@ describe('Onboarding & Startup Runtime E2E · Real Electron + Real VerdorDaemon'
     );
 
     await secondElectron.page.evalJs(`
-      const row = document.querySelector('[data-slot="settings-launch-mode"]');
-      const bgBtn = Array.from(row.querySelectorAll('button')).find((b) =>
-        (b.textContent || '').trim() === '后台运行',
-      );
-      if (!bgBtn) throw new Error('Missing 后台运行 button');
+      const bgBtn = document.querySelector('[data-slot="settings-launch-mode-persistent"]');
+      if (!bgBtn) throw new Error('Missing settings-launch-mode-persistent button');
       bgBtn.click();
     `);
 

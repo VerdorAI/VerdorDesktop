@@ -11,7 +11,6 @@ import { getPlatformCapabilities } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { usePetStore, type PetPlacement } from '@/stores/pet.store';
 import { useUiStore, type MotionMode, type ThemeMode } from '@/stores/ui.store';
-import { DiagnosticsView } from './DiagnosticsView';
 import { HarnessIsolationPanel } from './HarnessIsolationPanel';
 import { HarnessMatrixView } from './HarnessMatrixDrawer';
 import { ModelSummaryView } from './ModelSummaryView';
@@ -20,8 +19,11 @@ import { ModelSummaryView } from './ModelSummaryView';
 // 导出标签类型、属性与设置页面
 // ==============================
 
-/** 系统详情区域支持的子页签标识。 */
-export type SettingsTabKey = 'projects' | 'harnesses' | 'models' | 'diagnostics';
+/** 常规设置页可见的系统详情子页签标识。 */
+type VisibleSettingsTabKey = 'projects' | 'harnesses' | 'models';
+
+/** 系统详情区域支持的子页签标识（保留 `'diagnostics'` 以兼容旧深链并自动转由按需诊断弹窗承接）。 */
+export type SettingsTabKey = VisibleSettingsTabKey | 'diagnostics';
 
 /**
  * {@link SettingsPage} 组件的输入属性。
@@ -37,13 +39,11 @@ export interface SettingsPageProps {
  * `[Renderer]` `/nodes/$nodeId/settings` 偏好与系统设置集中页面。
  *
  * @remarks
- * 集中收敛以下运行态配置，保持主对话画布安静无打扰：
- * - **外观与性能偏好**：界面主题（`useUiStore.setTheme`）、动效性能档位（`useUiStore.setMotionMode`）、
- *   原型检验用的运行态模拟开关（`useUiStore.setSimulatedRuntime`）与幽篁灵位置（`usePetStore.setPlacement`）；
- *   其中「独立浮窗」按钮受 `getPlatformCapabilities` 的 `canFloatPetWindow` 门控，纯静态 Web 下自动禁用；
- * - **系统详情页签**：聚合 {@link HarnessMatrixView}、{@link ModelSummaryView} 与 {@link DiagnosticsView}；
- * - 路由状态同步优先级：优先读取 URL `search.section`，缺失时回退至 `initialSection ?? 'harnesses'`。
- *   必须在 TanStack Router 上下文内渲染以提供 `useNavigate` 与 `useLocation`。
+ * 集中收敛常规业务偏好配置，保持主对话画布安静无打扰：
+ * - **外观、动效与幽篁灵偏好**：界面主题（`useUiStore.setTheme`）、动效档位（`useUiStore.setMotionMode`）
+ *   与幽篁灵位置（`usePetStore.setPlacement`）；当宿主不支持独立桌面浮窗时直接隐藏对应选项；
+ * - **系统详情页签**：聚合项目库、智能体能力矩阵（{@link HarnessMatrixView}）与模型摘要（{@link ModelSummaryView}）；
+ *   L3 系统诊断不再作为常规设置页常驻 Tab，若路由深链指定 `section=diagnostics`，自动打开按需诊断弹窗并回落至默认页签。
  */
 export const SettingsPage: React.FC<SettingsPageProps> = ({ initialSection, className }) => {
   const navigate = useNavigate();
@@ -53,12 +53,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialSection, clas
   const setTheme = useUiStore((s) => s.setTheme);
   const motionMode = useUiStore((s) => s.motionMode);
   const setMotionMode = useUiStore((s) => s.setMotionMode);
-  const simulatedRuntime = useUiStore((s) => s.simulatedRuntime);
-  const setSimulatedRuntime = useUiStore((s) => s.setSimulatedRuntime);
   const webPreviewEnabled = useUiStore((s) => s.webPreviewEnabled);
   const setWebPreviewEnabled = useUiStore((s) => s.setWebPreviewEnabled);
   const localLaunchMode = useUiStore((s) => s.localLaunchMode);
   const setLocalLaunchMode = useUiStore((s) => s.setLocalLaunchMode);
+  const setDiagnosticsModalOpen = useUiStore((s) => s.setDiagnosticsModalOpen);
   const pushToast = useUiStore((s) => s.pushToast);
 
   const connection = useConnectionStore((s) => s.connection);
@@ -68,34 +67,60 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialSection, clas
   const petPlacement = usePetStore((s) => s.placement);
   const setPetPlacement = usePetStore((s) => s.setPlacement);
 
-  const capabilities = React.useMemo(
-    () => getPlatformCapabilities(simulatedRuntime ?? undefined),
-    [simulatedRuntime],
-  );
+  const capabilities = getPlatformCapabilities();
   const canUseLocalRuntime = capabilities.canProbeLocalDaemon || capabilities.canSpawnSidecar;
 
   const [pendingSwitchMode, setPendingSwitchMode] =
     React.useState<LocalRuntimeLaunchMode | null>(null);
+  const [switchingRuntime, setSwitchingRuntime] = React.useState(false);
   const [switchError, setSwitchError] = React.useState<string | null>(null);
+  const switchGenRef = React.useRef(0);
 
-  const routeSection = React.useMemo<SettingsTabKey>(() => {
+  // 组件卸载或切换活跃节点时使在途回调失效，避免旧请求迟到后误弹提示或拉回设置页（incidents/0008）
+  React.useEffect(() => {
+    return () => {
+      switchGenRef.current += 1;
+    };
+  }, [activeNodeId]);
+
+  const isDiagnosticsDeepLink = React.useMemo(() => {
+    const search = (location.search ?? {}) as { section?: string };
+    return search.section === 'diagnostics' || (!search.section && initialSection === 'diagnostics');
+  }, [initialSection, location.search]);
+
+  const routeSection = React.useMemo<VisibleSettingsTabKey>(() => {
     const search = (location.search ?? {}) as { section?: string };
     if (
       search.section === 'projects' ||
       search.section === 'harnesses' ||
-      search.section === 'models' ||
-      search.section === 'diagnostics'
+      search.section === 'models'
     ) {
       return search.section;
     }
-    return initialSection ?? 'projects';
+    if (
+      initialSection === 'projects' ||
+      initialSection === 'harnesses' ||
+      initialSection === 'models'
+    ) {
+      return initialSection;
+    }
+    return 'projects';
   }, [initialSection, location.search]);
 
-  const [activeTab, setActiveTab] = React.useState<SettingsTabKey>(routeSection);
+  const [activeTab, setActiveTab] = React.useState<VisibleSettingsTabKey>(routeSection);
+  const lastDiagnosticsDeepLinkRef = React.useRef(false);
 
   React.useEffect(() => {
     setActiveTab(routeSection);
   }, [routeSection]);
+
+  // 兼容旧深链 `?section=diagnostics`：打开 L3 按需诊断弹窗，不在常规设置页常驻展示诊断页签。
+  React.useEffect(() => {
+    if (isDiagnosticsDeepLink && !lastDiagnosticsDeepLinkRef.current) {
+      setDiagnosticsModalOpen(true);
+    }
+    lastDiagnosticsDeepLinkRef.current = isDiagnosticsDeepLink;
+  }, [isDiagnosticsDeepLink, setDiagnosticsModalOpen]);
 
   const themeOptions: ReadonlyArray<{ value: ThemeMode; label: string }> = [
     { value: 'light', label: '日和浅色' },
@@ -113,46 +138,48 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialSection, clas
   const petOptions: ReadonlyArray<{
     value: PetPlacement;
     label: string;
-    disabled?: boolean;
     hint?: string;
-  }> = [
-    { value: 'docked', label: '侧栏停靠' },
-    {
-      value: 'overlay',
-      label: '独立浮窗',
-      disabled: !capabilities.canFloatPetWindow,
-      hint: capabilities.canFloatPetWindow
-        ? '在独立透明窗口中显示幽篁灵'
-        : '纯静态 Web 运行态不支持独立桌面悬浮窗',
-    },
-    { value: 'hidden', label: '隐藏' },
-  ];
+    dataSlot?: string;
+  }> = capabilities.canFloatPetWindow
+    ? [
+        { value: 'docked', label: '侧栏停靠' },
+        {
+          value: 'overlay',
+          label: '独立桌面浮窗',
+          hint: '在独立透明窗口中显示幽篁灵',
+          dataSlot: 'settings-pet-overlay-option',
+        },
+        { value: 'hidden', label: '隐藏' },
+      ]
+    : [
+        { value: 'docked', label: '侧栏停靠' },
+        { value: 'hidden', label: '隐藏' },
+      ];
 
   const launchModeOptions: ReadonlyArray<{
     value: LocalRuntimeLaunchMode;
     label: string;
-    disabled?: boolean;
-    hint?: string;
+    hint: string;
   }> = [
     {
       value: 'ephemeral',
-      label: '直接启动',
-      disabled: !canUseLocalRuntime,
-      hint: canUseLocalRuntime
-        ? '默认：打开时若无 Daemon 运行，自动启动本机临时运行时（--ephemeral）'
-        : '纯静态 Web 运行态不支持本机运行时启动方式',
+      label: '随应用启动与退出',
+      hint: '打开 Verdor 时自动就绪，退出 Verdor 后随之退出，不占用后台资源',
     },
     {
       value: 'persistent',
-      label: '后台运行',
-      disabled: !canUseLocalRuntime,
-      hint: canUseLocalRuntime
-        ? '使用或自动拉起本机后台常驻 Daemon，关闭桌面端后继续运行'
-        : '纯静态 Web 运行态不支持本机运行时启动方式',
+      label: '后台常驻运行',
+      hint: '关闭窗口后继续在后台执行任务，重新打开即可接续进度',
     },
   ];
 
+  const activeLaunchModeHint =
+    localLaunchMode === 'persistent'
+      ? '关闭窗口后继续在后台执行任务，重新打开即可接续进度'
+      : '打开 Verdor 时自动就绪，退出 Verdor 后随之退出，不占用后台资源';
+
   const handleSelectLaunchMode = (nextMode: LocalRuntimeLaunchMode) => {
+    switchGenRef.current += 1;
     setLocalLaunchMode(nextMode);
     setSwitchError(null);
     if (
@@ -167,21 +194,24 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialSection, clas
   };
 
   const handleSwitchRuntimeNow = async () => {
-    if (!pendingSwitchMode) return;
+    if (!pendingSwitchMode || switchingRuntime) return;
+    const targetMode = pendingSwitchMode;
+    const gen = ++switchGenRef.current;
+    setSwitchingRuntime(true);
     setSwitchError(null);
     try {
       const next = await connect(
-        pendingSwitchMode === 'persistent'
+        targetMode === 'persistent'
           ? { mode: 'persistent', autoStart: true }
           : { mode: 'ephemeral' },
       );
+      if (gen !== switchGenRef.current) return;
       if (next.status === 'connected') {
-        const targetMode = pendingSwitchMode;
         setPendingSwitchMode(null);
         pushToast(
           targetMode === 'persistent'
-            ? '已切换并连接至本机后台常驻 Daemon'
-            : '已切换并连接至本机临时运行时（直接启动）',
+            ? '已切换为后台常驻运行'
+            : '已切换为随应用启动与退出',
         );
         const nextNodeId = useConnectionStore.getState().activeNodeId;
         if (nextNodeId && nextNodeId !== activeNodeId) {
@@ -196,11 +226,14 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialSection, clas
         setSwitchError(next.error);
       }
     } catch (err) {
+      if (gen !== switchGenRef.current) return;
       setSwitchError(err instanceof Error ? err.message : String(err));
+    } finally {
+      if (gen === switchGenRef.current) {
+        setSwitchingRuntime(false);
+      }
     }
   };
-
-  const effectiveRuntime = capabilities.runtime;
 
   return (
     <div
@@ -217,7 +250,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialSection, clas
             偏好与系统设置
           </h1>
           <p className="mt-1 text-[13.5px] text-muted-foreground">
-            所有主题、动效降级与运行态选项集中于此，保持主工作台安静无干扰。
+            统一管理界面外观、动效偏好与常用配置。
           </p>
         </div>
 
@@ -244,12 +277,12 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialSection, clas
             </div>
           </div>
 
-          {/* 2. 动效性能档位 */}
+          {/* 2. 动效档位 */}
           <div className="flex flex-wrap items-center justify-between gap-3 p-4">
             <div className="min-w-0 flex-1">
-              <div className="text-[14px] font-medium text-foreground">动效性能档位</div>
+              <div className="text-[14px] font-medium text-foreground">动效档位</div>
               <div className="text-[12.5px] text-muted-foreground">
-                标准（含渐进模糊与翻页）、精简（绕过滤镜仅淡入）或关闭
+                按需选择完整动效、减弱动效、关闭或跟随系统设置
               </div>
             </div>
             <div className="inline-flex shrink-0 rounded-lg bg-muted p-0.5">
@@ -265,47 +298,15 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialSection, clas
             </div>
           </div>
 
-          {/* 3. 运行态模拟切换 */}
-          <div className="flex flex-wrap items-center justify-between gap-3 p-4">
+          {/* 3. 幽篁灵位置 */}
+          <div
+            data-slot="settings-pet-placement"
+            className="flex flex-wrap items-center justify-between gap-3 p-4"
+          >
             <div className="min-w-0 flex-1">
-              <div className="text-[14px] font-medium text-foreground">
-                模拟部署运行态（原型检验）
-              </div>
+              <div className="text-[14px] font-medium text-foreground">幽篁灵位置</div>
               <div className="text-[12.5px] text-muted-foreground">
-                验证同一套静态产物在纯网页浏览器中的能力诚实降级
-                {simulatedRuntime ? (
-                  <button
-                    type="button"
-                    onClick={() => setSimulatedRuntime(null)}
-                    className="ml-2 text-primary underline-offset-4 hover:underline cursor-pointer"
-                  >
-                    恢复真实环境
-                  </button>
-                ) : null}
-              </div>
-            </div>
-            <div className="inline-flex shrink-0 rounded-lg bg-muted p-0.5">
-              <SegmentedOption
-                active={effectiveRuntime === 'electron'}
-                onClick={() => setSimulatedRuntime('electron')}
-              >
-                Electron
-              </SegmentedOption>
-              <SegmentedOption
-                active={effectiveRuntime === 'web'}
-                onClick={() => setSimulatedRuntime('web')}
-              >
-                纯静态 Web
-              </SegmentedOption>
-            </div>
-          </div>
-
-          {/* 4. 幽篁灵静伴位置 */}
-          <div className="flex flex-wrap items-center justify-between gap-3 p-4">
-            <div className="min-w-0 flex-1">
-              <div className="text-[14px] font-medium text-foreground">幽篁灵静伴位置</div>
-              <div className="text-[12.5px] text-muted-foreground">
-                默认停靠于侧栏底部（0fps 零功耗），桌面端可按需拉起独立透明浮窗
+                默认停靠在侧栏底部，安静陪伴你的工作流
               </div>
             </div>
             <div className="flex shrink-0 items-center gap-2">
@@ -314,8 +315,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialSection, clas
                   <SegmentedOption
                     key={opt.value}
                     active={petPlacement === opt.value}
-                    disabled={opt.disabled}
                     title={opt.hint}
+                    dataSlot={opt.dataSlot}
                     onClick={() => setPetPlacement(opt.value)}
                   >
                     {opt.label}
@@ -335,73 +336,104 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialSection, clas
             </div>
           </div>
 
-          {/* 5. 本机运行时启动方式（直接启动 / 后台运行） */}
-          <div className="space-y-3 p-4" data-slot="settings-launch-mode">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="min-w-0 flex-1">
-                <div className="text-[14px] font-medium text-foreground">本机运行时启动方式</div>
-                <div className="text-[12.5px] text-muted-foreground">
-                  直接启动（默认：无 Daemon 时启动本机临时运行时）或后台运行（常驻 Daemon）
+          {/* 4. 本机服务启动方式（仅支持本机运行时的桌面端展示） */}
+          {canUseLocalRuntime ? (
+            <div className="space-y-3 p-4" data-slot="settings-launch-mode">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <div className="text-[14px] font-medium text-foreground">本机服务启动方式</div>
+                  <div className="text-[12.5px] text-muted-foreground">
+                    {activeLaunchModeHint}
+                  </div>
+                </div>
+                <div className="inline-flex shrink-0 rounded-lg bg-muted p-0.5">
+                  {launchModeOptions.map((opt) => (
+                    <SegmentedOption
+                      key={opt.value}
+                      active={localLaunchMode === opt.value}
+                      title={opt.hint}
+                      dataSlot={`settings-launch-mode-${opt.value}`}
+                      onClick={() => handleSelectLaunchMode(opt.value)}
+                    >
+                      {opt.label}
+                    </SegmentedOption>
+                  ))}
                 </div>
               </div>
-              <div className="inline-flex shrink-0 rounded-lg bg-muted p-0.5">
-                {launchModeOptions.map((opt) => (
-                  <SegmentedOption
-                    key={opt.value}
-                    active={localLaunchMode === opt.value}
-                    disabled={opt.disabled}
-                    title={opt.hint}
-                    onClick={() => handleSelectLaunchMode(opt.value)}
-                  >
-                    {opt.label}
-                  </SegmentedOption>
-                ))}
-              </div>
+
+              {pendingSwitchMode ? (
+                <div
+                  data-slot="settings-launch-mode-banner"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-primary/30 bg-primary/8 px-3.5 py-2.5 text-[12.5px]"
+                >
+                  <span className="min-w-0 flex-1 text-foreground">
+                    已保存为「
+                    {pendingSwitchMode === 'persistent' ? '后台常驻运行' : '随应用启动与退出'}
+                    」，下次打开自动生效。当前仍连接着
+                    {connection.mode === 'persistent' ? '后台常驻服务' : '随应用启动服务'}
+                    ，是否立即切换？
+                  </span>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={switchingRuntime}
+                      onClick={() => {
+                        switchGenRef.current += 1;
+                        setPendingSwitchMode(null);
+                        setSwitchError(null);
+                      }}
+                    >
+                      稍后
+                    </Button>
+                    <AsyncActionButton
+                      variant="default"
+                      size="sm"
+                      data-slot="settings-switch-runtime-btn"
+                      loadingText="切换中…"
+                      onClick={handleSwitchRuntimeNow}
+                    >
+                      <RefreshCw className="size-3.5" strokeWidth={1.75} />
+                      立即切换
+                    </AsyncActionButton>
+                  </div>
+                </div>
+              ) : null}
+
+              {switchError ? (
+                <div
+                  role="alert"
+                  className="space-y-2 rounded-lg border border-destructive/30 bg-destructive/8 px-3 py-2.5 text-[12.5px] text-foreground"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-medium text-destructive">暂时无法切换本机启动方式</span>
+                    {pendingSwitchMode ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={switchingRuntime}
+                        onClick={() => void handleSwitchRuntimeNow()}
+                        className="h-7 px-2.5 text-[12px]"
+                      >
+                        重试切换
+                      </Button>
+                    ) : null}
+                  </div>
+                  <details className="text-[11.5px] text-muted-foreground">
+                    <summary className="cursor-pointer select-none hover:text-foreground">
+                      查看详情
+                    </summary>
+                    <pre className="mt-1.5 max-h-24 select-all overflow-auto whitespace-pre-wrap break-all rounded-md border border-border bg-background/80 p-2 font-mono text-[11px]">
+                      {switchError}
+                    </pre>
+                  </details>
+                </div>
+              ) : null}
             </div>
+          ) : null}
 
-            {pendingSwitchMode ? (
-              <div
-                data-slot="settings-launch-mode-banner"
-                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-primary/30 bg-primary/8 px-3.5 py-2.5 text-[12.5px]"
-              >
-                <span className="min-w-0 flex-1 text-foreground">
-                  已保存为「{pendingSwitchMode === 'persistent' ? '后台运行' : '直接启动'}」，下次打开自动生效。当前仍连接着
-                  {connection.mode === 'persistent' ? '后台常驻 Daemon' : '本机临时运行时'}
-                  ，是否立即重连切换？
-                </span>
-                <div className="flex shrink-0 items-center gap-1.5">
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => {
-                      setPendingSwitchMode(null);
-                      setSwitchError(null);
-                    }}
-                  >
-                    稍后
-                  </Button>
-                  <AsyncActionButton
-                    variant="default"
-                    size="sm"
-                    data-slot="settings-switch-runtime-btn"
-                    loadingText="切换中…"
-                    onClick={handleSwitchRuntimeNow}
-                  >
-                    <RefreshCw className="size-3.5" strokeWidth={1.75} />
-                    立即切换并重连
-                  </AsyncActionButton>
-                </div>
-              </div>
-            ) : null}
-
-            {switchError ? (
-              <div className="rounded-lg border border-destructive/30 bg-destructive/8 px-3 py-2 text-[12.5px] text-destructive">
-                切换运行时失败：{switchError}
-              </div>
-            ) : null}
-          </div>
-
-          {/* 6. 公网链接自动预览（M03：绑定 useUiStore.webPreviewEnabled 持久化开关） */}
+          {/* 5. 公网链接自动预览（M03：绑定 useUiStore.webPreviewEnabled 持久化开关） */}
           <div className="flex flex-wrap items-center justify-between gap-3 p-4">
             <div className="min-w-0 flex-1">
               <div className="text-[14px] font-medium text-foreground">公网链接自动预览</div>
@@ -433,21 +465,20 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialSection, clas
           </div>
         </section>
 
-        {/* 系统详情标签页：项目库 / Harness 能力矩阵 / 脱敏模型摘要 / 节点与诊断 */}
-        <section aria-label="引擎与节点配置">
+        {/* 系统详情标签页：项目库 / 智能体能力矩阵 / 模型配置摘要（L3 诊断已收口至全局命令面板按需弹窗） */}
+        <section aria-label="项目与智能体配置" data-slot="settings-tabs-section">
           <Tabs
             value={activeTab}
-            onValueChange={(next) => setActiveTab(next as SettingsTabKey)}
+            onValueChange={(next) => setActiveTab(next as VisibleSettingsTabKey)}
             className="space-y-4"
           >
-            <TabsList>
+            <TabsList data-slot="settings-tabs">
               <TabsTrigger value="projects" className="gap-1.5">
                 <FolderGit2 className="size-3.5" strokeWidth={1.75} />
                 <span>项目库</span>
               </TabsTrigger>
-              <TabsTrigger value="harnesses">Harness 能力矩阵</TabsTrigger>
-              <TabsTrigger value="models">脱敏模型摘要</TabsTrigger>
-              <TabsTrigger value="diagnostics">节点与诊断</TabsTrigger>
+              <TabsTrigger value="harnesses">智能体能力矩阵</TabsTrigger>
+              <TabsTrigger value="models">模型配置摘要</TabsTrigger>
             </TabsList>
 
             <TabsContent value="projects">
@@ -459,9 +490,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialSection, clas
             </TabsContent>
             <TabsContent value="models">
               <ModelSummaryView />
-            </TabsContent>
-            <TabsContent value="diagnostics">
-              <DiagnosticsView />
             </TabsContent>
           </Tabs>
         </section>
@@ -479,7 +507,8 @@ SettingsPage.displayName = 'SettingsPage';
 interface SegmentedOptionProps {
   active: boolean; // 是否为当前选中的激活项
   disabled?: boolean; // 是否在当前运行态下被禁用
-  title?: string; // 可选悬停提示文本（常用于说明禁用或功能细节）
+  title?: string; // 可选悬停提示文本（常用于说明选项影响）
+  dataSlot?: string; // 可选稳定测试定位属性
   onClick: () => void; // 点击选中触发的回调
   children: React.ReactNode; // 按钮展示标签内容
 }
@@ -489,6 +518,7 @@ function SegmentedOption({
   active,
   disabled = false,
   title,
+  dataSlot,
   onClick,
   children,
 }: SegmentedOptionProps) {
@@ -497,6 +527,7 @@ function SegmentedOption({
       type="button"
       disabled={disabled}
       title={title}
+      data-slot={dataSlot}
       onClick={onClick}
       className={cn(
         'rounded-md px-2.5 py-1 text-[12.5px] tx-fast cursor-pointer disabled:pointer-events-none disabled:opacity-45',

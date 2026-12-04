@@ -1,5 +1,9 @@
+import { Menu, nativeImage, Tray, type MenuItemConstructorOptions } from 'electron';
+import path from 'node:path';
+import { resolveAppResourceIconPath } from './resource-icons';
+
 // ==============================
-// 导出托盘状态类型、配置接口与骨架管理器
+// 导出托盘状态类型、配置接口与托盘管理器
 // ==============================
 
 /**
@@ -12,30 +16,38 @@ export type TrayConnectionStatus = 'disconnected' | 'connecting' | 'connected' |
  */
 export interface TrayManagerOptions {
   /**
-   * 可选托盘图标文件路径（预留对接 `resources/icons/trayTemplate.png` 等模板图标）。
-   *
-   * @defaultValue 由未落地的原生图标资源策略决定
+   * 可选托盘图标文件路径；省略时在 macOS 自动解析 `resources/icons/trayTemplate.png`，
+   * 在 Windows / Linux 自动解析 `resources/icons/icon.png`。
    */
   iconPath?: string;
 
-  /** 用户点击托盘主操作项时激活或新建主窗口的回调。 */
+  /** 用户点击托盘图标或「显示主窗口」菜单项时激活或新建主窗口的回调。 */
   onActivateMainWindow?: () => void;
 
   /** 用户通过托盘菜单触发退出应用时的回调。 */
   onQuitRequested?: () => void;
 }
 
+const TRAY_STATUS_LABELS: Record<TrayConnectionStatus, string> = {
+  disconnected: '未连接节点',
+  connecting: '正在连接…',
+  connected: '已连接 · 就绪',
+  error: '连接异常',
+};
+
 /**
- * `[Main]` 预留的跨平台系统托盘管理骨架（对应 `design/0005` `main/app/tray.ts`）。
+ * `[Main]` 跨平台系统托盘管理器（对应 `design/0005` `main/app/tray.ts`）。
  *
  * @remarks
- * 当前保持完整的生命周期与连接状态跟踪接口，待 `resources/icons/trayTemplate.png`
- * （macOS 深浅色菜单栏自动适配的 Template 图标）及 Windows/Linux 托盘图标资产就绪后，
- * 即可在 {@link TrayManager.init} 中挂载 Electron `Tray` 实例并同步状态徽标与右键菜单。
+ * - **macOS（`darwin`）**：优先加载 `resources/icons/trayTemplate.png`（自动匹配同目录 `@2x`
+ *   Retina 模板图并跟随菜单栏深浅色反色渲染）；
+ * - **Windows / Linux**：加载彩色圆角图标 `resources/icons/icon.png` 并绑定左键激活主窗口；
+ * - 若运行于无头测试环境或图标文件尚未落盘，自动安全降级为空操作而不阻塞主进程启动。
  */
 export class TrayManager {
   private status: TrayConnectionStatus = 'disconnected';
   private initialized = false;
+  private tray: Tray | null = null;
 
   /**
    * 构造系统托盘管理器实例。
@@ -45,15 +57,43 @@ export class TrayManager {
   constructor(private readonly options: TrayManagerOptions = {}) {}
 
   /**
-   * 初始化系统托盘实例并标记就绪状态。
-   *
-   * @remarks
-   * 在原生图标资产尚未随包发布前保留为空操作并置位内部初始化标记，保证调用时序兼容。
+   * 初始化系统托盘实例并绑定右键菜单与激活回调。
    */
   public init(): void {
-    // 保留空操作直至 resources/icons/trayTemplate.png 原生托盘图标资源就绪
-    void this.options;
+    if (this.initialized) {
+      return;
+    }
     this.initialized = true;
+
+    const defaultIconName = process.platform === 'darwin' ? 'trayTemplate.png' : 'icon.png';
+    const resolvedPath = this.options.iconPath ?? resolveAppResourceIconPath(defaultIconName);
+    if (!resolvedPath || typeof Tray !== 'function' || typeof nativeImage?.createFromPath !== 'function') {
+      return;
+    }
+
+    try {
+      const iconImage = nativeImage.createFromPath(resolvedPath);
+      if (iconImage.isEmpty()) {
+        return;
+      }
+
+      if (process.platform === 'darwin' && path.basename(resolvedPath).includes('Template')) {
+        iconImage.setTemplateImage(true);
+      }
+
+      const tray = new Tray(iconImage);
+      if (process.platform !== 'darwin') {
+        tray.on('click', () => {
+          this.options.onActivateMainWindow?.();
+        });
+      }
+
+      this.tray = tray;
+      this.syncTrayPresentation();
+    } catch {
+      // 无头环境或 Electron 未就绪时保持安全降级，不影响主工作台生命周期
+      this.tray = null;
+    }
   }
 
   /**
@@ -66,6 +106,15 @@ export class TrayManager {
   }
 
   /**
+   * 返回底层原生 Electron `Tray` 实例是否已成功挂载且尚未销毁。
+   *
+   * @returns 原生托盘图标活跃时返回 `true`
+   */
+  public hasNativeTray(): boolean {
+    return this.tray !== null && !this.tray.isDestroyed();
+  }
+
+  /**
    * 获取当前记录在托盘上的连接状态。
    *
    * @returns 当前 {@link TrayConnectionStatus}
@@ -75,18 +124,61 @@ export class TrayManager {
   }
 
   /**
-   * 同步更新托盘关联的后端连接状态。
+   * 同步更新托盘关联的后端连接状态并刷新菜单提示文案。
    *
    * @param status - 最新的连接状态值
    */
   public setStatus(status: TrayConnectionStatus): void {
     this.status = status;
+    this.syncTrayPresentation();
   }
 
   /**
-   * 幂等销毁托盘句柄并重置初始化状态标记。
+   * 幂等销毁原生托盘句柄并重置初始化状态标记。
    */
   public dispose(): void {
+    if (this.tray && !this.tray.isDestroyed()) {
+      try {
+        this.tray.destroy();
+      } catch {
+        // 忽略退出阶段的托盘销毁异常
+      }
+    }
+    this.tray = null;
     this.initialized = false;
+  }
+
+  private syncTrayPresentation(): void {
+    if (!this.tray || this.tray.isDestroyed()) {
+      return;
+    }
+
+    const statusLabel = TRAY_STATUS_LABELS[this.status];
+    this.tray.setToolTip(`幽篁 · Verdor（${statusLabel}）`);
+
+    if (typeof Menu?.buildFromTemplate !== 'function') {
+      return;
+    }
+
+    const menuTemplate: MenuItemConstructorOptions[] = [
+      { label: '幽篁 · Verdor', enabled: false },
+      { label: `节点状态：${statusLabel}`, enabled: false },
+      { type: 'separator' },
+      {
+        label: '显示主窗口',
+        click: () => {
+          this.options.onActivateMainWindow?.();
+        },
+      },
+      { type: 'separator' },
+      {
+        label: '退出幽篁',
+        click: () => {
+          this.options.onQuitRequested?.();
+        },
+      },
+    ];
+
+    this.tray.setContextMenu(Menu.buildFromTemplate(menuTemplate));
   }
 }

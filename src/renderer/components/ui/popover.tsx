@@ -1,6 +1,7 @@
 import * as React from 'react';
 import * as PopoverPrimitive from '@radix-ui/react-popover';
 import { cn } from '@/lib/utils';
+import { useIsInsideModal } from './modal-layer-context';
 
 /**
  * `[Renderer]` 轻量浮层弹出框根容器，支持受控（`open` + `onOpenChange`）与非受控（`defaultOpen`）模式。
@@ -44,21 +45,25 @@ const PopoverAnchor = PopoverPrimitive.Anchor;
 const PopoverContent = React.forwardRef<
   React.ComponentRef<typeof PopoverPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof PopoverPrimitive.Content>
->(({ className, align = 'start', sideOffset = 8, ...props }, ref) => (
-  <PopoverPrimitive.Portal>
-    <PopoverPrimitive.Content
-      ref={ref}
-      data-slot="popover-content"
-      align={align}
-      sideOffset={sideOffset}
-      className={cn(
-        'verdor-popover-content z-40 w-72 rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-lg focus:outline-none',
-        className,
-      )}
-      {...props}
-    />
-  </PopoverPrimitive.Portal>
-));
+>(({ className, align = 'start', sideOffset = 8, ...props }, ref) => {
+  const insideModal = useIsInsideModal();
+  return (
+    <PopoverPrimitive.Portal>
+      <PopoverPrimitive.Content
+        ref={ref}
+        data-slot="popover-content"
+        align={align}
+        sideOffset={sideOffset}
+        className={cn(
+          'verdor-popover-content w-72 rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-lg focus:outline-none',
+          insideModal ? 'z-[calc(var(--z-modal)+1)]' : 'z-[var(--z-popover)]',
+          className,
+        )}
+        {...props}
+      />
+    </PopoverPrimitive.Portal>
+  );
+});
 PopoverContent.displayName = PopoverPrimitive.Content.displayName;
 
 export { Popover, PopoverTrigger, PopoverContent, PopoverAnchor };

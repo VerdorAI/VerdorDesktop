@@ -87,7 +87,11 @@
   --shadow-float-panel: 0 14px 38px -14px rgba(30, 29, 26, 0.16), 0 2px 8px -2px rgba(30, 29, 26, 0.06);
   --shadow-sheet-panel: 0 22px 54px -14px rgba(30, 29, 26, 0.24), 0 4px 14px -4px rgba(30, 29, 26, 0.08);
   --shadow-float-composer: 0 8px 26px -12px rgba(30, 29, 26, 0.12), 0 1px 4px rgba(30, 29, 26, 0.05);
-  --shadow-popover: 0 10px 28px -10px rgba(30, 29, 26, 0.18), 0 2px 6px rgba(30, 29, 26, 0.06);
+  --shadow-popover:
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    0 1px 2px rgba(30, 29, 26, 0.05),
+    0 14px 32px -6px rgba(30, 29, 26, 0.12),
+    0 24px 52px -14px rgba(30, 29, 26, 0.09);
   --shadow-menu: 0 12px 32px -10px rgba(30, 29, 26, 0.20), 0 2px 8px rgba(30, 29, 26, 0.07);
 }
 
@@ -96,7 +100,11 @@ html[data-theme="dark"] {
   --shadow-float-panel: 0 18px 46px -12px rgba(0, 0, 0, 0.58), 0 2px 10px -2px rgba(0, 0, 0, 0.36);
   --shadow-sheet-panel: 0 26px 64px -12px rgba(0, 0, 0, 0.72), 0 6px 18px -4px rgba(0, 0, 0, 0.44);
   --shadow-float-composer: 0 10px 28px -10px rgba(0, 0, 0, 0.44), 0 1px 4px rgba(0, 0, 0, 0.24);
-  --shadow-popover: 0 14px 36px -10px rgba(0, 0, 0, 0.54), 0 2px 8px rgba(0, 0, 0, 0.30);
+  --shadow-popover:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 0 0 1px rgba(0, 0, 0, 0.48),
+    0 12px 30px -4px rgba(0, 0, 0, 0.56),
+    0 26px 56px -12px rgba(0, 0, 0, 0.46);
   --shadow-menu: 0 16px 40px -10px rgba(0, 0, 0, 0.62), 0 3px 10px rgba(0, 0, 0, 0.36);
 }
 
@@ -341,10 +349,47 @@ body.resizing-row .tx-sheet {
 }
 
 .popover-glass {
-  background-color: color-mix(in srgb, var(--popover) 94%, transparent);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
+  background-color: color-mix(in srgb, var(--popover) 98.5%, transparent);
+  border-color: var(--popover-border, var(--border));
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
   box-shadow: var(--shadow-popover);
+}
+
+html:not(.dark) .popover-glass {
+  background-color: color-mix(in srgb, var(--popover) 99%, transparent);
+}
+
+/* 二级侧滑弹出卡片进出场微动效（严格仅 transform + opacity，支持 reduced / off） */
+.prokit-sub-popup {
+  transform-origin: var(--transform-origin);
+  transition:
+    transform 160ms cubic-bezier(0.2, 0, 0, 1),
+    opacity 140ms ease;
+}
+
+.prokit-sub-popup[data-starting-style],
+.prokit-sub-popup[data-ending-style] {
+  opacity: 0;
+  transform: scale(0.98) translateX(-5px);
+}
+
+.prokit-sub-popup[data-side="left"][data-starting-style],
+.prokit-sub-popup[data-side="left"][data-ending-style] {
+  transform: scale(0.98) translateX(5px);
+}
+
+html[data-motion="reduced"] .prokit-sub-popup {
+  transition: opacity 100ms ease;
+}
+
+html[data-motion="reduced"] .prokit-sub-popup[data-starting-style],
+html[data-motion="reduced"] .prokit-sub-popup[data-ending-style] {
+  transform: none;
+}
+
+html[data-motion="off"] .prokit-sub-popup {
+  transition: none !important;
 }
 
 @keyframes verdor-pulse {

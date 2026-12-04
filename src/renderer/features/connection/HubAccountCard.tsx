@@ -41,7 +41,8 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({ onConnected, cla
   const isHubConnected =
     connection.status === 'connected' &&
     connection.mode === 'remote' &&
-    connection.transportLabel.toLowerCase().includes('hub');
+    (connection.transportLabel.toLowerCase().includes('hub') ||
+      connection.transportLabel.includes('中继'));
 
   const handleConnectHub = async () => {
     setError(null);
@@ -73,6 +74,8 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({ onConnected, cla
       if (next.status === 'connected') {
         const connectedId = useConnectionStore.getState().activeNodeId;
         if (connectedId) onConnected?.(connectedId);
+      } else if (next.status === 'error') {
+        setError(next.error || '无法通过中继服务建立连接');
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -81,6 +84,7 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({ onConnected, cla
 
   return (
     <div
+      data-slot="hub-account-card"
       className={cn(
         'rounded-xl border bg-card p-4 tx-fast',
         isHubConnected ? 'border-primary/45' : 'border-border',
@@ -92,11 +96,11 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({ onConnected, cla
           <div className="flex items-center gap-2">
             <StatusIndicator status={isHubConnected ? 'connected' : 'idle'} />
             <span className="text-[14px] font-medium text-foreground">
-              VerdorHub 零知识中继（E2EE）
+              中继加密连接
             </span>
           </div>
-          <div className="font-mono text-[12px] text-muted-foreground">
-            hub_zk_relay · Noise NK + yamux E2EE · 盲转发不解密正文
+          <div className="text-[12px] text-muted-foreground">
+            通过 VerdorHub 端到端加密中继访问你的其他设备，中继不解密正文
           </div>
         </div>
 
@@ -115,14 +119,14 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({ onConnected, cla
           <div className="flex items-start gap-2 rounded-lg bg-muted/60 px-3 py-2 text-[12px] leading-relaxed text-muted-foreground">
             <Shield className="mt-0.5 size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
             <span>
-              Hub 仅提供节点目录与 WSS 盲转发，所有代码对话均经 Noise NK 端到端加密，模型流量由远端 Daemon 直连上游网关。
+              中继服务仅负责转发加密数据，所有代码与对话均经端到端加密，模型请求仍由远端设备直接发出。
             </span>
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-1">
               <label className="text-[12px] font-medium text-muted-foreground">
-                Hub WSS 端点
+                中继服务地址
               </label>
               <input
                 type="url"
@@ -134,7 +138,7 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({ onConnected, cla
             </div>
             <div className="space-y-1">
               <label className="text-[12px] font-medium text-muted-foreground">
-                目标节点 ID
+                目标设备 ID
               </label>
               <input
                 type="text"
@@ -146,33 +150,55 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({ onConnected, cla
             </div>
             <div className="space-y-1">
               <label className="text-[12px] font-medium text-muted-foreground">
-                中继票据 Relay Token（可选）
+                中继访问凭据（可选）
               </label>
               <input
                 type="password"
                 value={relayToken}
                 onChange={(e) => setRelayToken(e.target.value)}
-                placeholder="Hub 签发的短期票据"
+                placeholder="中继服务签发的短期凭据"
                 className={INPUT_CLASS}
               />
             </div>
             <div className="space-y-1">
               <label className="text-[12px] font-medium text-muted-foreground">
-                节点静态公钥 Noise NK（可选）
+                设备公钥指纹（可选）
               </label>
               <input
                 type="text"
                 value={daemonStaticPubKey}
                 onChange={(e) => setDaemonStaticPubKey(e.target.value)}
-                placeholder="Daemon static public key (hex/base64)"
+                placeholder="输入对端设备公钥（可选）"
                 className={INPUT_CLASS}
               />
             </div>
           </div>
 
           {error ? (
-            <div className="rounded-lg border border-destructive/30 bg-destructive/8 px-3 py-2 text-[12.5px] text-destructive">
-              {error}
+            <div
+              role="alert"
+              className="space-y-2 rounded-lg border border-destructive/30 bg-destructive/8 px-3 py-2.5 text-[12.5px] text-foreground"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-medium text-destructive">无法建立中继连接</span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void handleConnectHub()}
+                  className="h-7 px-2.5 text-[12px]"
+                >
+                  重试连接
+                </Button>
+              </div>
+              <details className="text-[12px] text-muted-foreground">
+                <summary className="cursor-pointer select-none hover:text-foreground">
+                  查看详情
+                </summary>
+                <pre className="mt-1.5 max-h-24 select-all overflow-auto whitespace-pre-wrap break-all rounded-md border border-border bg-background/80 p-2 font-mono text-[11px]">
+                  {error}
+                </pre>
+              </details>
             </div>
           ) : null}
 
@@ -180,10 +206,10 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({ onConnected, cla
             <AsyncActionButton
               variant="default"
               size="sm"
-              loadingText="建立隧道…"
+              loadingText="连接中…"
               onClick={handleConnectHub}
             >
-              通过 Hub 连接节点
+              连接远端设备
             </AsyncActionButton>
           </div>
         </div>

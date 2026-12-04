@@ -66,9 +66,7 @@ export const PetWidget: React.FC<PetWidgetProps> = ({
     }
   };
 
-  const tooltip = bubbleText
-    ? `幽篁灵 · ${label}：${bubbleText}`
-    : `幽篁灵 · ${label}（点击切换状态预览）`;
+  const tooltip = bubbleText ? `幽篁灵 · ${label}：${bubbleText}` : `幽篁灵 · ${label}`;
 
   if (variant === 'compact') {
     return (
@@ -84,7 +82,6 @@ export const PetWidget: React.FC<PetWidgetProps> = ({
       >
         <PetMoodIcon mood={mood} size={16} />
         <span className="truncate">{label}</span>
-        <span className="font-mono text-[10.5px] opacity-65 tabular">0fps</span>
       </button>
     );
   }
@@ -105,9 +102,6 @@ export const PetWidget: React.FC<PetWidgetProps> = ({
         <span className="truncate text-[12.5px] text-muted-foreground">
           幽篁灵 · {label}
         </span>
-      </span>
-      <span className="shrink-0 font-mono text-[11px] text-muted-foreground/70 tabular">
-        0fps
       </span>
     </button>
   );

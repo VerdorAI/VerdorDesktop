@@ -144,9 +144,9 @@ export const UnmountedWorkspaceEmptyState: React.FC<UnmountedWorkspaceEmptyState
         <FolderPlus className="size-4" strokeWidth={1.75} />
       </div>
       <div className="space-y-1">
-        <p className="text-[13px] font-medium text-foreground">当前对话未挂载项目</p>
+        <p className="text-[13px] font-medium text-foreground">当前对话尚未关联项目</p>
         <p className="text-[12px] leading-relaxed text-muted-foreground">
-          挂载项目库中的仓库后，即可在此查看{moduleLabel}。
+          关联项目文件夹后，即可在此查看{moduleLabel}。
         </p>
       </div>
       <div className="flex flex-wrap items-center justify-center gap-2">
@@ -156,7 +156,7 @@ export const UnmountedWorkspaceEmptyState: React.FC<UnmountedWorkspaceEmptyState
           className="inline-flex h-7 items-center gap-1.5 rounded-lg bg-primary px-2.5 text-[12px] font-medium text-primary-foreground tx-fast cursor-pointer hover:opacity-90"
         >
           <FolderPlus className="size-3.5" strokeWidth={1.75} />
-          <span>挂载项目</span>
+          <span>关联项目</span>
         </button>
         <button
           type="button"

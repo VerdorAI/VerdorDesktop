@@ -65,9 +65,9 @@ export const HarnessMatrixView: React.FC<HarnessMatrixViewProps> = ({
     <div className={cn('space-y-4', className)}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h3 className="text-[14px] font-medium text-foreground">多 Harness 能力对比矩阵</h3>
+          <h3 className="text-[14px] font-medium text-foreground">智能体能力对比</h3>
           <p className="text-[12.5px] text-muted-foreground">
-            由当前连接节点实时探测；外部 Harness 缺失的能力会在界面中诚实置灰提示。
+            部分高级能力取决于当前智能体的原生支持。
           </p>
         </div>
         <AsyncActionButton
@@ -88,8 +88,8 @@ export const HarnessMatrixView: React.FC<HarnessMatrixViewProps> = ({
         <EmptyState
           compact
           bordered
-          title="尚未获取到 Harness 列表"
-          description="请确认已连接到 VerdorDaemon 节点，或点击右上角「重新探测」刷新能力位图。"
+          title="尚未获取到可用智能体"
+          description="请确认已连接到设备服务，或点击右上角「重新探测」刷新。"
         />
       ) : (
         <>
@@ -158,7 +158,7 @@ export const HarnessMatrixView: React.FC<HarnessMatrixViewProps> = ({
 
           {degradationSummary.length > 0 ? (
             <div className="space-y-2 rounded-xl border border-border bg-muted/40 p-3.5">
-              <div className="text-[12px] font-medium text-foreground">诚实降级说明</div>
+              <div className="text-[12px] font-medium text-foreground">能力差异说明</div>
               <div className="space-y-1.5 text-[12px] leading-relaxed text-muted-foreground">
                 {degradationSummary.map((item) => (
                   <div key={item.harnessId} className="flex items-start gap-2">
@@ -166,7 +166,7 @@ export const HarnessMatrixView: React.FC<HarnessMatrixViewProps> = ({
                     <div className="min-w-0">
                       <span className="font-medium text-foreground">{item.displayName}：</span>
                       {!item.available
-                        ? item.unavailableReason || '当前节点未检测到可执行文件或未就绪'
+                        ? item.unavailableReason || '当前设备未检测到对应程序或尚未就绪'
                         : item.degradedNotices.slice(0, 2).join('；')}
                     </div>
                   </div>
@@ -208,9 +208,9 @@ export const HarnessMatrixDrawer: React.FC<HarnessMatrixDrawerProps> = ({
   <Drawer open={open} onOpenChange={onOpenChange}>
     <DrawerContent side="right" className="w-[min(640px,calc(100vw-20px))]">
       <DrawerHeader>
-        <DrawerTitle>Harness 能力矩阵</DrawerTitle>
+        <DrawerTitle>智能体能力矩阵</DrawerTitle>
         <DrawerDescription>
-          对比各引擎支持的检查点、Worktree、Steer 纠偏与审批能力边界
+          部分高级能力取决于当前智能体的原生支持，可对比检查点、独立工作目录、实时插队与审批能力
         </DrawerDescription>
       </DrawerHeader>
       <div className="flex-1 overflow-y-auto p-4">

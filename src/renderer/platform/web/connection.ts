@@ -75,14 +75,14 @@ export async function establishWebConnection(
   if (config.mode === 'persistent') {
     throw new UnsupportedInWebRuntimeError(
       'connect(persistent)',
-      '纯浏览器环境不支持连接本机常驻 UDS Daemon',
+      '网页端暂不支持直接连接本机服务，请连接远端设备或使用桌面端应用',
     );
   }
 
   if (config.mode === 'ephemeral') {
     throw new UnsupportedInWebRuntimeError(
       'connect(ephemeral)',
-      '纯浏览器环境无法启动 --ephemeral 本地边车进程',
+      '网页端暂不支持直接启动本机服务，请连接远端设备或使用桌面端应用',
     );
   }
 
@@ -90,14 +90,14 @@ export async function establishWebConnection(
   if (remote.transport === 'ssh_tunnel') {
     throw new UnsupportedInWebRuntimeError(
       'connect(ssh_tunnel)',
-      '纯浏览器环境无法创建本地 SSH 端口/UDS 转发子进程',
+      '网页端暂不支持通过本机 SSH 隧道转发连接，请改用 HTTPS 直连或中继加密连接',
     );
   }
 
   if (remote.transport === 'direct_tcp') {
     throw new UnsupportedInWebRuntimeError(
       'connect(direct_tcp)',
-      '浏览器沙箱无法执行原始 gRPC TLS 指纹钉扎，请改用 connect_https 或 hub_zk_relay',
+      '网页端暂不支持 TLS 直连方式，请改用 HTTPS 直连或中继加密连接',
     );
   }
 
@@ -106,14 +106,14 @@ export async function establishWebConnection(
       ...ctx.getConnectionState(),
       status: 'connecting',
       mode: 'remote',
-      transportLabel: 'VerdorHub ZK Relay',
+      transportLabel: '中继加密连接',
       endpointAddress: `${remote.hubUrl}#${remote.nodeId}`,
       error: null,
     });
 
     if (!ctx.hubZkRelayConnector) {
       const message =
-        'VerdorHub 零知识中继（WSS + Noise NK + yamux）尚未启用，请待 Hub 中继服务就绪或改用 Connect HTTPS 直连';
+        '中继加密连接服务暂未启用，请改用 HTTPS 直连或稍后再试';
       ctx.emitConnectionState({
         ...ctx.getConnectionState(),
         status: 'error',

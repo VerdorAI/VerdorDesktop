@@ -115,7 +115,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               ) : null}
             </TabsTrigger>
             <TabsTrigger value="worktrees">
-              <span>Worktree</span>
+              <span>独立工作目录</span>
               {worktrees.length > 0 ? (
                 <span className="font-mono text-[11px] text-muted-foreground tabular">
                   {worktrees.length}

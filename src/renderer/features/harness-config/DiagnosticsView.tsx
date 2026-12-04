@@ -35,7 +35,6 @@ export interface DiagnosticsViewProps {
  */
 export const DiagnosticsView: React.FC<DiagnosticsViewProps> = ({ className }) => {
   const connection = useConnectionStore((s) => s.connection);
-  const simulatedRuntime = useUiStore((s) => s.simulatedRuntime);
   const theme = useUiStore((s) => s.theme);
   const motionMode = useUiStore((s) => s.motionMode);
 
@@ -45,10 +44,7 @@ export const DiagnosticsView: React.FC<DiagnosticsViewProps> = ({ className }) =
   const [error, setError] = React.useState<string | null>(null);
   const [copied, setCopied] = React.useState(false);
 
-  const capabilities = React.useMemo(
-    () => getPlatformCapabilities(simulatedRuntime ?? undefined),
-    [simulatedRuntime],
-  );
+  const capabilities = getPlatformCapabilities();
 
   const loadDiagnostics = React.useCallback(async () => {
     setLoading(true);
@@ -76,7 +72,6 @@ export const DiagnosticsView: React.FC<DiagnosticsViewProps> = ({ className }) =
     () => ({
       exportedAt: new Date().toISOString(),
       runtime: capabilities.runtime,
-      simulatedRuntime,
       uiPreferences: { theme, motionMode },
       connection: {
         status: connection.status,
@@ -89,7 +84,7 @@ export const DiagnosticsView: React.FC<DiagnosticsViewProps> = ({ className }) =
       identity,
       diagnostics,
     }),
-    [capabilities.runtime, connection, diagnostics, identity, motionMode, simulatedRuntime, theme],
+    [capabilities.runtime, connection, diagnostics, identity, motionMode, theme],
   );
 
   const handleCopyJson = async () => {
@@ -127,9 +122,7 @@ export const DiagnosticsView: React.FC<DiagnosticsViewProps> = ({ className }) =
       {
         key: 'runtime-env',
         label: '前端运行态',
-        value: simulatedRuntime
-          ? `${capabilities.runtime}（模拟态）`
-          : capabilities.runtime,
+        value: capabilities.runtime,
       },
       {
         key: 'daemon-dir',
@@ -158,10 +151,10 @@ export const DiagnosticsView: React.FC<DiagnosticsViewProps> = ({ className }) =
         copyValue: identity?.directCertSha256 || undefined,
       },
     ];
-  }, [capabilities.runtime, connection, diagnostics, identity, simulatedRuntime]);
+  }, [capabilities.runtime, connection, diagnostics, identity]);
 
   return (
-    <div className={cn('space-y-4', className)}>
+    <div data-slot="diagnostics-view" className={cn('space-y-4', className)}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="text-[14px] font-medium text-foreground">节点状态与诊断报告</h3>
@@ -171,13 +164,18 @@ export const DiagnosticsView: React.FC<DiagnosticsViewProps> = ({ className }) =
         </div>
 
         <div className="flex items-center gap-1.5">
-          <Button variant="outline" size="sm" onClick={() => void handleCopyJson()}>
+          <Button
+            variant="outline"
+            size="sm"
+            data-slot="diagnostics-copy-btn"
+            onClick={() => void handleCopyJson()}
+          >
             {copied ? (
               <Check className="size-3.5 text-primary" strokeWidth={1.75} />
             ) : (
               <Copy className="size-3.5" strokeWidth={1.75} />
             )}
-            {copied ? '已复制 JSON' : '复制诊断 JSON'}
+            {copied ? '已复制诊断信息' : '复制诊断信息'}
           </Button>
           <AsyncActionButton
             variant="outline"

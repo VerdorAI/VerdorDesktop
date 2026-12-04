@@ -326,7 +326,7 @@ export const ElicitationDock = React.memo(function ElicitationDock({
   return (
     <div
       role="region"
-      aria-label={primary.title || '代理交互式问询'}
+      aria-label={primary.title || (primary.kind === 'url' ? '外部授权确认' : '需要补充信息')}
       data-slot="elicitation-dock"
       data-elicitation-kind={primary.kind}
       data-elicitation-id={primary.elicitationId}
@@ -354,10 +354,10 @@ export const ElicitationDock = React.memo(function ElicitationDock({
           <span className="truncate">
             {primary.title ||
               (primary.kind === 'url'
-                ? '外部链接授权（URL）'
+                ? '外部授权确认'
                 : primary.kind === 'form'
-                  ? '请求补充参数（Form）'
-                  : '未支持的问询模式')}
+                  ? '需要补充信息'
+                  : '暂不支持的确认请求')}
           </span>
           {queueBadge ? (
             <span
@@ -376,11 +376,7 @@ export const ElicitationDock = React.memo(function ElicitationDock({
           >
             {parsedUrl.host}
           </span>
-        ) : (
-          <span className="hidden font-mono text-[10.5px] text-muted-foreground sm:inline">
-            First-Decision-Wins
-          </span>
-        )}
+        ) : null}
       </div>
 
       {primary.kind === 'form' ? (
@@ -580,7 +576,7 @@ export const ElicitationDock = React.memo(function ElicitationDock({
       ) : (
         <>
           <p className="text-[12px] leading-relaxed text-muted-foreground">
-            收到未定义的问询模式（{primary.rawKind || 'unknown'}），为保障安全已阻止自动渲染与跳转。
+            收到暂不支持的确认类型，为保障安全已阻止自动展示与跳转。
           </p>
           <div className="flex items-center justify-end">
             <button

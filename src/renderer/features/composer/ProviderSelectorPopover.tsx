@@ -113,15 +113,14 @@ export function ProviderBrandBadge({
       >
         <defs>
           <linearGradient id={gradId} x1="2" y1="2" x2="22" y2="22" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stopColor="#60a5fa" />
-            <stop offset="55%" stopColor="#818cf8" />
-            <stop offset="100%" stopColor="#34d399" />
+            <stop offset="0%" stopColor="var(--verdor-lapis)" />
+            <stop offset="100%" stopColor="var(--primary)" />
           </linearGradient>
         </defs>
         <rect x="2" y="2" width="20" height="20" rx="6" fill={`url(#${gradId})`} />
         <path
           d="M12 6.5 17 17h-2.5l-1-2.3h-3L9.5 17H7l5-10.5Zm0 3.7-1.1 2.7h2.2L12 10.2Z"
-          fill="#ffffff"
+          fill="var(--verdor-lapis-foreground)"
         />
       </svg>
     );
@@ -139,14 +138,14 @@ export function ProviderBrandBadge({
       >
         <defs>
           <linearGradient id={gradId} x1="3" y1="3" x2="21" y2="21" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stopColor="#3b82f6" />
-            <stop offset="100%" stopColor="#a855f7" />
+            <stop offset="0%" stopColor="var(--verdor-lapis)" />
+            <stop offset="100%" stopColor="var(--verdor-amber)" />
           </linearGradient>
         </defs>
         <rect x="2" y="2" width="20" height="20" rx="6" fill={`url(#${gradId})`} />
         <path
           d="M12 5.8c.7 3.2 2.9 5.5 6.2 6.2-3.3.7-5.5 3-6.2 6.2-.7-3.2-2.9-5.5-6.2-6.2 3.3-.7 5.5-3 6.2-6.2Z"
-          fill="#ffffff"
+          fill="var(--verdor-lapis-foreground)"
         />
       </svg>
     );
@@ -176,12 +175,12 @@ const CAPABILITY_MATRIX_ITEMS: ReadonlyArray<{
   readonly key: keyof NamedProviderEntry['capabilities'];
   readonly label: string;
 }> = [
-  { key: 'supportsPlan', label: 'Plan' },
-  { key: 'supportsElicitation', label: 'Elicitation' },
-  { key: 'supportsMultimodalImage', label: '多模态图' },
-  { key: 'supportsSteer', label: 'Steer' },
-  { key: 'supportsFollowUp', label: 'FollowUp' },
-  { key: 'supportsCheckpointUndo', label: '检查点' },
+  { key: 'supportsPlan', label: '执行计划' },
+  { key: 'supportsElicitation', label: '表单与补充确认' },
+  { key: 'supportsMultimodalImage', label: '图片理解' },
+  { key: 'supportsSteer', label: '运行中纠偏' },
+  { key: 'supportsFollowUp', label: '任务排队' },
+  { key: 'supportsCheckpointUndo', label: '检查点回退' },
 ];
 
 /**
@@ -231,9 +230,6 @@ export const ProviderPickerContent: React.FC<ProviderPickerContentProps> = ({
               </span>
             ) : null}
           </span>
-          <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground">
-            {activeProvider.transportLabel}
-          </span>
         </div>
 
         <p className="text-[11.5px] leading-relaxed text-muted-foreground">
@@ -269,7 +265,7 @@ export const ProviderPickerContent: React.FC<ProviderPickerContentProps> = ({
             }}
             className="w-full rounded-lg border border-border bg-muted/45 px-2.5 py-1.5 text-[12px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
           >
-            携当前工作区与摘要，换用其他 Provider 新建对话 →
+            换用其他智能体新建对话 →
           </button>
         ) : null}
       </div>
@@ -280,17 +276,16 @@ export const ProviderPickerContent: React.FC<ProviderPickerContentProps> = ({
     <div>
       {!hideHeader ? (
         <div className="flex items-center justify-between border-b border-border/70 px-3 py-2 text-[11.5px] text-muted-foreground">
-          <span className="font-medium text-foreground">选择智能体 Provider</span>
-          <span>协议策略仅作副标</span>
+          <span className="font-medium text-foreground">选择智能体</span>
         </div>
       ) : null}
 
       <div className={cn('max-h-64 space-y-2 overflow-y-auto p-1.5', listClassName)}>
-        {/* 第一段：可用分组（默认展开） */}
+        {/* 第一段：当前可用分组（默认展开） */}
         {partitioned.ready.length > 0 ? (
           <div data-slot="provider-group-ready">
             <div className="px-2 py-0.5 text-[10.5px] font-medium text-muted-foreground">
-              可用 ({partitioned.ready.length})
+              当前可用 ({partitioned.ready.length})
             </div>
             <div className="space-y-0.5">
               {partitioned.ready.map((item) => {
@@ -332,9 +327,6 @@ export const ProviderPickerContent: React.FC<ProviderPickerContentProps> = ({
                       ) : null}
                     </span>
                     <span className="flex shrink-0 items-center gap-1.5">
-                      <span className="font-mono text-[10.5px] text-muted-foreground/75">
-                        {item.transportLabel}
-                      </span>
                       {isSelected ? (
                         <Check className="size-3.5 text-primary" strokeWidth={2} />
                       ) : null}
@@ -346,11 +338,11 @@ export const ProviderPickerContent: React.FC<ProviderPickerContentProps> = ({
           </div>
         ) : null}
 
-        {/* 第二段：待授权分组（绝不禁用置灰，允许直接选中） */}
+        {/* 第二段：需登录分组（允许直接选中） */}
         {partitioned.authRequired.length > 0 ? (
           <div data-slot="provider-group-auth">
             <div className="px-2 py-0.5 text-[10.5px] font-medium text-amber">
-              待授权 · 可直接选中 ({partitioned.authRequired.length})
+              需登录 ({partitioned.authRequired.length})
             </div>
             <div className="space-y-0.5">
               {partitioned.authRequired.map((item) => {
@@ -386,13 +378,10 @@ export const ProviderPickerContent: React.FC<ProviderPickerContentProps> = ({
                         {item.displayName}
                       </span>
                       <span className="shrink-0 rounded bg-amber-soft px-1.5 py-0.5 text-[10px] font-medium text-amber">
-                        需授权
+                        需登录
                       </span>
                     </span>
                     <span className="flex shrink-0 items-center gap-1.5">
-                      <span className="font-mono text-[10.5px] text-muted-foreground/75">
-                        {item.transportLabel}
-                      </span>
                       {isSelected ? (
                         <Check className="size-3.5 text-primary" strokeWidth={2} />
                       ) : null}
@@ -404,7 +393,7 @@ export const ProviderPickerContent: React.FC<ProviderPickerContentProps> = ({
           </div>
         ) : null}
 
-        {/* 第三段：未就绪分组（默认折叠收拢） */}
+        {/* 第三段：更多智能体分组（默认折叠收拢） */}
         {partitioned.unavailable.length > 0 ? (
           <div
             data-slot="provider-group-unavailable"
@@ -417,7 +406,7 @@ export const ProviderPickerContent: React.FC<ProviderPickerContentProps> = ({
               onClick={() => setShowUnavailable((prev) => !prev)}
               className="flex w-full items-center justify-between rounded-lg px-2 py-1 text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent/60"
             >
-              <span>查看 {partitioned.unavailable.length} 个未就绪 Provider</span>
+              <span>更多智能体 ({partitioned.unavailable.length})</span>
               <ChevronDown
                 className={cn(
                   'size-3.5 transition-transform duration-150',
@@ -447,13 +436,10 @@ export const ProviderPickerContent: React.FC<ProviderPickerContentProps> = ({
                         />
                         <span className="truncate">{item.displayName}</span>
                       </span>
-                      <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
-                        {item.transportLabel}
-                      </span>
                     </div>
                     <div className="mt-0.5 flex items-center justify-between gap-2 pl-6 text-[11px] text-muted-foreground">
                       <span className="truncate">
-                        {item.unavailableReason || '当前节点尚未检测到该运行时'}
+                        {item.unavailableReason || '当前设备尚未检测到该智能体'}
                       </span>
                       {onOpenSettings ? (
                         <button
@@ -533,8 +519,8 @@ export const ProviderSelectorPopover: React.FC<ProviderSelectorPopoverProps> = (
         data-readonly={isReadOnly ? 'true' : 'false'}
         aria-label={
           isReadOnly
-            ? `当前会话 Provider：${activeProvider.displayName}（${activeProvider.transportLabel}）`
-            : `选择智能体 Provider：当前 ${activeProvider.displayName}`
+            ? `当前会话智能体：${activeProvider.displayName}`
+            : `选择智能体：当前 ${activeProvider.displayName}`
         }
         className={cn(
           'inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-lg border border-border/85 bg-muted/35 px-2 text-[12px] text-foreground tx-fast cursor-pointer hover:bg-accent',
@@ -555,12 +541,9 @@ export const ProviderSelectorPopover: React.FC<ProviderSelectorPopoverProps> = (
           <span
             data-slot="provider-auth-dot"
             className="size-1.5 shrink-0 rounded-full bg-amber"
-            title="当前 Provider 需完成授权"
+            title="需要完成登录"
           />
         ) : null}
-        <span className="hidden font-mono text-[10px] text-muted-foreground/75 sm:inline">
-          {activeProvider.transportLabel}
-        </span>
         <ChevronDown className="size-3 shrink-0 opacity-60" strokeWidth={1.75} />
       </Popover.Trigger>
 

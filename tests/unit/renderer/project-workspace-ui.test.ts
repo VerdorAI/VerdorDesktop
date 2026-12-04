@@ -35,8 +35,11 @@ import { createVerdorRouter, validateSettingsSearch } from '@/app/routes';
 import { ApprovalItem } from '@/features/approval/ApprovalItem';
 import { parseProjectMountApproval } from '@/features/approval/approvalPreview';
 import {
+  ProjectBranchPopoverCard,
+  ProjectCommandPopoverBody,
   ProjectLibrarySettings,
   ProjectMountCapsule,
+  formatShortDisplayPath,
   isActiveTurnWriteLockError,
   parseRepoTagsInput,
 } from '@/features/project-library';
@@ -44,7 +47,11 @@ import {
   MountRepoSwitcher,
   UnmountedWorkspaceEmptyState,
 } from '@/features/right-side/MountRepoSwitcher';
-import { setSimulatedRuntimeOverride, setVerdorClientForTests } from '@/platform/runtime';
+import {
+  resetVerdorClientForTests,
+  setSimulatedRuntimeOverride,
+  setVerdorClientForTests,
+} from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import {
   isVirtualProjectProjectionRoot,
@@ -103,8 +110,7 @@ const sampleMounts: ProjectMount__Output[] = [
 
 afterEach(() => {
   vi.restoreAllMocks();
-  setVerdorClientForTests(null);
-  setSimulatedRuntimeOverride(null);
+  resetVerdorClientForTests();
   useProjectStore.getState().reset();
   useSessionStore.getState().reset();
   useWorkspaceStore.getState().reset();
@@ -126,17 +132,15 @@ describe('Virtual Project Workspace UI components & route guards', () => {
 
     useConnectionStore.setState({ activeNodeId: 'web-node' });
     useProjectStore.setState({ registeredRepos: sampleRepos });
-    useUiStore.setState({ simulatedRuntime: 'web' });
     setSimulatedRuntimeOverride('web');
 
     const webHtml = renderToStaticMarkup(React.createElement(ProjectLibrarySettings));
     expect(webHtml).toContain('VerdorDaemon');
     expect(webHtml).toContain('/Users/demo/Projects/VerdorDaemon');
-    expect(webHtml).toContain('纯静态 Web 运行态');
+    expect(webHtml).toContain('网页端暂不支持本地浏览窗口');
     expect(webHtml).not.toContain('选择目录');
 
     // Electron 运行态显示原生「选择目录」按钮
-    useUiStore.setState({ simulatedRuntime: 'electron' });
     setSimulatedRuntimeOverride('electron');
     const electronHtml = renderToStaticMarkup(React.createElement(ProjectLibrarySettings));
     expect(electronHtml).toContain('选择目录');
@@ -145,7 +149,7 @@ describe('Virtual Project Workspace UI components & route guards', () => {
     useProjectStore.setState({ unsupportedByNode: { 'web-node': true } });
     const legacyHtml = renderToStaticMarkup(React.createElement(ProjectLibrarySettings));
     expect(legacyHtml).toContain('project-library-unsupported');
-    expect(legacyHtml).toContain('ProjectService');
+    expect(legacyHtml).toContain('当前连接的服务版本暂不支持多项目关联');
   });
 
   it('ApprovalItem 语义化渲染 request_project_mount 审批卡，展示原始路径且绝不泄露 p/<hash> 与禁止始终允许', () => {
@@ -209,7 +213,7 @@ describe('Virtual Project Workspace UI components & route guards', () => {
       sampleRepos,
       sampleMounts,
     );
-    expect(switchMeta?.actionTitle).toBe('AI 申请切换 Worktree');
+    expect(switchMeta?.actionTitle).toBe('AI 申请切换独立工作目录');
     expect(switchMeta?.worktreeDetail).toContain('feat/new-branch');
 
     const detachMeta = parseProjectMountApproval(
@@ -259,8 +263,8 @@ describe('Virtual Project Workspace UI components & route guards', () => {
         moduleLabel: 'Git 变更与 Worktree',
       }),
     );
-    expect(emptyHtml).toContain('当前对话未挂载项目');
-    expect(emptyHtml).toContain('挂载项目');
+    expect(emptyHtml).toContain('当前对话尚未关联项目');
+    expect(emptyHtml).toContain('关联项目');
     expect(emptyHtml).toContain('前往项目库');
 
     // 活跃 Turn 写锁冲突判定
@@ -281,10 +285,11 @@ describe('Virtual Project Workspace UI components & route guards', () => {
         }),
       );
 
-    // 1. 草稿 0 挂载态显示「挂载项目」
+    // 1. 草稿未关联态显示「添加项目」
     useProjectStore.setState({ registeredRepos: sampleRepos, draftRepoIds: [] });
     const emptyDraftHtml = renderCapsule('draft');
-    expect(emptyDraftHtml).toContain('挂载项目');
+    expect(emptyDraftHtml).toContain('data-slot="project-mount-trigger"');
+    expect(emptyDraftHtml).toContain('添加项目');
     expect(emptyDraftHtml).toContain('project-mount-capsule');
 
     // 2. 会话多挂载态展示主仓、Worktree 分支与 +1 后缀
@@ -386,7 +391,7 @@ describe('Virtual Project Workspace UI components & route guards', () => {
     expect(watchWorkspaceDirs).not.toHaveBeenCalled();
   });
 
-  it('未开启对话（欢迎态）禁用 TitleBar 右侧栏/文件系统入口与 WelcomeStage 右侧 Git 快捷入口，进入对话后恢复可用', async () => {
+  it('未开启对话（欢迎态）禁用 TitleBar 右侧栏/文件系统入口并隐藏 WelcomeStage 置灰 Git 死胡同，进入对话后恢复可用', async () => {
     const prevConn = useConnectionStore.getState().connection;
     useConnectionStore.setState({
       activeNodeId: 'local-default',
@@ -412,8 +417,10 @@ describe('Virtual Project Workspace UI components & route guards', () => {
         children: React.createElement(WelcomeStage),
       }),
     );
-    expect(welcomeStageHtml).toContain('data-open-diff="true"');
-    expect(welcomeStageHtml).toContain('开启对话并挂载项目后可用');
+    expect(welcomeStageHtml).toContain('data-slot="welcome-suggestions"');
+    expect(welcomeStageHtml).toContain('data-slot="welcome-suggestion-connect-remote"');
+    expect(welcomeStageHtml).not.toContain('data-open-diff="true"');
+    expect(welcomeStageHtml).not.toContain('开启对话并挂载项目后可用');
 
     const sessionRouter = createVerdorRouter(undefined, {
       history: createMemoryHistory({ initialEntries: ['/nodes/local-default/sessions/sess-1'] }),
@@ -428,5 +435,73 @@ describe('Virtual Project Workspace UI components & route guards', () => {
     );
     expect(sessionTitleHtml).toContain('title="打开文件系统"');
     expect(sessionTitleHtml).not.toContain('title="开启对话后可用"');
+  });
+
+  it('ProjectCommandPopoverBody 与二级分支卡片 ProjectBranchPopoverCard 渲染双分组、短路径、分支微丸与独立分支列表', () => {
+    expect(formatShortDisplayPath('/Users/demo/Projects/VerdorDaemon')).toBe(
+      '~/Projects/VerdorDaemon',
+    );
+    expect(
+      formatShortDisplayPath('/Users/demo/ProgramProjects/Cooperate/VerdorAI/VerdorDesktop'),
+    ).toBe('~/…/VerdorAI/VerdorDesktop');
+
+    const bodyHtml = renderToStaticMarkup(
+      React.createElement(ProjectCommandPopoverBody, {
+        isSessionMode: true,
+        registeredRepos: sampleRepos,
+        mounts: [sampleMounts[0]!],
+        busyKey: null,
+        expandedMountId: 'm-1',
+        loadingWtMountId: null,
+        worktreesByMountId: {
+          'm-1': [
+            { path: '/Users/demo/Projects/VerdorDaemon-wt-feat', branch: 'feat/virtual-ws' },
+            { path: '/Users/demo/Projects/VerdorDaemon', branch: 'main' },
+          ],
+        },
+        onToggleRepo: () => {},
+        onClearAll: () => {},
+        onToggleWorktree: () => {},
+        onSwitchWorktree: () => {},
+        allowCreateBranch: true,
+        onOpenProjectSettings: () => {},
+      }),
+    );
+
+    expect(bodyHtml).toContain('搜索项目名称、路径或分支…');
+    expect(bodyHtml).toContain('已关联');
+    expect(bodyHtml).toContain('项目库');
+    expect(bodyHtml).toContain('取消全部关联');
+    expect(bodyHtml).toContain('~/Projects/VerdorDaemon-wt-feat');
+    expect(bodyHtml).toContain('data-slot="project-branch-pill"');
+    expect(bodyHtml).not.toContain('data-slot="project-branch-drawer"');
+    expect(bodyHtml).toContain('添加本地文件夹…');
+    expect(bodyHtml).toContain('管理项目库');
+
+    const branchCardHtml = renderToStaticMarkup(
+      React.createElement(ProjectBranchPopoverCard, {
+        mount: sampleMounts[0]!,
+        worktrees: [
+          { path: '/Users/demo/Projects/VerdorDaemon-wt-feat', branch: 'feat/virtual-ws' },
+          { path: '/Users/demo/Projects/VerdorDaemon', branch: 'main' },
+          { path: '/Users/demo/Projects/VerdorDaemon-wt-fix', branch: 'fix/auth' },
+          { path: '/Users/demo/Projects/VerdorDaemon-wt-docs', branch: 'docs/ui' },
+        ],
+        loading: false,
+        busy: false,
+        allowCreateBranch: true,
+        onSwitchWorktree: () => {},
+        onClose: () => {},
+      }),
+    );
+
+    expect(branchCardHtml).toContain('data-slot="project-branch-card"');
+    expect(branchCardHtml).toContain('分支与独立工作目录');
+    expect(branchCardHtml).toContain('筛选分支或路径…');
+    expect(branchCardHtml).toContain('feat/virtual-ws');
+    expect(branchCardHtml).toContain('data-current="true"');
+    expect(branchCardHtml).toContain('主目录');
+    expect(branchCardHtml).toContain('切回主目录');
+    expect(branchCardHtml).toContain('新建分支名，如 feat/ui');
   });
 });

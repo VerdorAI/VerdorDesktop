@@ -304,7 +304,7 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
             aria-label="拖拽调整上下分栏高度比例"
             title="拖拽调整上下两个 Right Side 高度比例"
             onMouseDown={handleSplitDividerMouseDown}
-            className="group absolute right-0 left-0 z-[21] flex h-[10px] cursor-row-resize items-center justify-center"
+            className="group absolute right-0 left-0 z-[calc(var(--z-side-float)+1)] flex h-[10px] cursor-row-resize items-center justify-center"
             style={{ top: `calc(${splitPercent}% - 5px)` }}
           >
             <div className="h-1 w-12 rounded-full bg-border tx-fast group-hover:bg-primary/60" />

@@ -65,17 +65,13 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   const rightOpen = useUiStore((s) => s.rightOpen);
   const toggleRight = useUiStore((s) => s.toggleRight);
   const localSessionAliases = useUiStore((s) => s.localSessionAliases);
-  const simulatedRuntime = useUiStore((s) => s.simulatedRuntime);
 
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const session = useSessionStore((s) => s.view.session);
   const sessions = useSessionStore((s) => s.sessions);
   const draftWorkspaceRoot = useSessionStore((s) => s.draftWorkspaceRoot);
 
-  const capabilities = React.useMemo(
-    () => getPlatformCapabilities(simulatedRuntime ?? undefined),
-    [simulatedRuntime],
-  );
+  const capabilities = getPlatformCapabilities();
 
   const isElectron = capabilities.runtime === 'electron';
   const showExpandButton = isNarrowViewport || !sidebarOpen;

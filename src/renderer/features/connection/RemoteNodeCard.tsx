@@ -194,13 +194,13 @@ export const RemoteNodeCard: React.FC<RemoteNodeCardProps> = ({
             <div className="flex items-center gap-2">
               <Globe className="size-4 text-muted-foreground" strokeWidth={1.75} />
               <span className="text-[14px] font-medium text-foreground">
-                直连远端节点（HTTPS / Direct TLS{capabilities.canUseSshTunnel ? ' / SSH' : ''}）
+                手动连接远端设备（HTTPS / TLS 直连{capabilities.canUseSshTunnel ? ' / SSH' : ''}）
               </span>
             </div>
             <p className="text-[12.5px] text-muted-foreground">
               {capabilities.runtime === 'web'
-                ? '纯静态 Web 运行态支持 Connect HTTPS 直连远端守护进程。'
-                : '支持 Connect HTTPS、强制证书指纹钉扎的 Direct TLS 及本机 SSH 隧道。'}
+                ? '网页端支持通过 HTTPS 地址直连远端设备。'
+                : '支持 HTTPS 地址、带 TLS 证书指纹校验的直连及 SSH 连接。'}
             </p>
           </div>
 

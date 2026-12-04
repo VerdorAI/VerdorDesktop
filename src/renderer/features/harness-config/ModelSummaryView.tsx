@@ -69,23 +69,17 @@ export const ModelSummaryView: React.FC<ModelSummaryViewProps> = ({ className })
       },
       {
         key: 'direct-tls',
-        label: 'Direct TLS 监听',
+        label: 'TLS 直连监听',
         value: summary.directEnabled
           ? `${summary.directListenAddr || '已启用'}（鉴权${summary.directAuthConfigured ? '已配置' : '未配置'}）`
           : '未启用',
       },
       {
         key: 'hub-relay',
-        label: 'VerdorHub 中继',
+        label: '中继连接',
         value: summary.hubEndpoint
           ? `${summary.hubEndpoint}（凭据${summary.hubAuthConfigured ? '已配置' : '未配置'}）`
           : '未绑定',
-      },
-      {
-        key: 'socket-path',
-        label: '本机 Socket 路径',
-        value: summary.socketPath || '—',
-        copyValue: summary.socketPath || undefined,
       },
     ];
   }, [summary]);
@@ -94,9 +88,9 @@ export const ModelSummaryView: React.FC<ModelSummaryViewProps> = ({ className })
     <div className={cn('space-y-4', className)}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h3 className="text-[14px] font-medium text-foreground">脱敏模型与 Provider 摘要</h3>
+          <h3 className="text-[14px] font-medium text-foreground">模型与服务商配置摘要</h3>
           <p className="text-[12.5px] text-muted-foreground">
-            模型密钥仅由远端 VerdorDaemon 本地保管，客户端仅做只读脱敏展示。
+            模型凭据仅由设备本地保管，客户端仅展示脱敏后的配置状态。
           </p>
         </div>
         <AsyncActionButton
@@ -114,14 +108,32 @@ export const ModelSummaryView: React.FC<ModelSummaryViewProps> = ({ className })
       <div className="flex items-start gap-2 rounded-xl border border-border bg-muted/50 px-3.5 py-2.5 text-[12.5px] text-muted-foreground">
         <ShieldCheck className="mt-0.5 size-4 shrink-0 text-primary" strokeWidth={1.75} />
         <span>
-          安全红线：桌面端与纯静态 Web 端不提供明文 API Key 输入与落盘存储，请在宿主机通过{' '}
+          为保障密钥安全，客户端不保存明文 API Key，请在设备终端中使用{' '}
           <span className="font-mono text-foreground">verdor config</span> 管理模型凭据。
         </span>
       </div>
 
       {error ? (
-        <div className="rounded-xl border border-destructive/35 bg-destructive/8 px-3.5 py-2.5 text-[12.5px] text-destructive">
-          获取配置摘要失败：{error}
+        <div
+          role="alert"
+          className="space-y-2 rounded-xl border border-destructive/35 bg-destructive/8 px-3.5 py-2.5 text-[12.5px] text-foreground"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-medium text-destructive">暂时无法获取模型配置摘要</span>
+            <button
+              type="button"
+              onClick={() => void loadSummary()}
+              className="rounded-md border border-border bg-card px-2 py-0.5 text-[11.5px] text-foreground hover:bg-accent"
+            >
+              重试
+            </button>
+          </div>
+          <details className="text-[11.5px] text-muted-foreground">
+            <summary className="cursor-pointer select-none hover:text-foreground">查看详情</summary>
+            <pre className="mt-1.5 max-h-24 select-all overflow-auto whitespace-pre-wrap break-all rounded-md border border-border bg-background/80 p-2 font-mono text-[11px]">
+              {error}
+            </pre>
+          </details>
         </div>
       ) : null}
 
@@ -131,15 +143,15 @@ export const ModelSummaryView: React.FC<ModelSummaryViewProps> = ({ className })
 
           <div className="space-y-2.5">
             <div className="text-[12.5px] font-medium text-muted-foreground">
-              已声明 Provider（<span className="font-mono tabular">{summary.providers.length}</span>）
+              已配置模型服务商（<span className="font-mono tabular">{summary.providers.length}</span>）
             </div>
 
             {summary.providers.length === 0 ? (
               <EmptyState
                 compact
                 bordered
-                title="暂无已配置模型 Provider"
-                description="Daemon 尚未声明任何模型服务商。"
+                title="暂无已配置模型服务商"
+                description="当前设备尚未配置任何模型服务商。"
               />
             ) : (
               <div className="space-y-2.5">

@@ -10,7 +10,7 @@
  */
 
 import * as React from 'react';
-import { BookOpen, Loader2, RefreshCw, Sparkles, X } from 'lucide-react';
+import { BookOpen, Loader2, RefreshCw, Search, Sparkles, X } from 'lucide-react';
 import { normalizeSkillList, type SkillInfo__Output } from '@shared/types/index';
 import { cn } from '@/lib/utils';
 import { getVerdorClient } from '@/platform/runtime';
@@ -214,6 +214,7 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
   const [busySkillName, setBusySkillName] = React.useState<string | null>(null);
   const [errorText, setErrorText] = React.useState<string | null>(null);
   const [readOnlyLegacy, setReadOnlyLegacy] = React.useState(initialReadOnlyLegacy);
+  const [skillQuery, setSkillQuery] = React.useState('');
 
   const containerRef = React.useRef<HTMLDivElement | null>(null);
   const mountedRef = React.useRef(true);
@@ -329,16 +330,16 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
       }
     };
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !event.defaultPrevented) {
         event.stopPropagation();
         setOpen(false);
       }
     };
     window.addEventListener('mousedown', handlePointerDown, true);
-    window.addEventListener('keydown', handleKeyDown, true);
+    window.addEventListener('keydown', handleKeyDown);
     return () => {
       window.removeEventListener('mousedown', handlePointerDown, true);
-      window.removeEventListener('keydown', handleKeyDown, true);
+      window.removeEventListener('keydown', handleKeyDown);
     };
   }, [open]);
 
@@ -414,6 +415,14 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
     [skills],
   );
 
+  const filteredSkills = React.useMemo(() => {
+    const q = skillQuery.trim().toLowerCase();
+    if (!q) return skills;
+    return skills.filter((item) =>
+      `${item.name} ${item.description ?? ''} ${item.scope ?? ''}`.toLowerCase().includes(q),
+    );
+  }, [skillQuery, skills]);
+
   const triggerTitle = React.useMemo(() => {
     if (readOnlyLegacy) {
       return `会话 Skills（只读模式，共 ${skills.length} 项）`;
@@ -467,23 +476,25 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
       {open ? (
         <div
           role="dialog"
-          aria-label="会话动态 Skills"
+          aria-label="会话动态技能"
           data-slot="session-skills-dialog"
           className={cn(
-            'popover-glass absolute top-[calc(100%+6px)] z-[var(--z-popover)] w-[348px] max-w-[calc(100vw-24px)] rounded-xl border border-border p-3 text-[12.5px] text-popover-foreground shadow-lg',
+            'popover-glass absolute top-[calc(100%+6px)] z-[var(--z-popover)] w-[min(364px,calc(100vw-24px))] overflow-hidden rounded-2xl border border-[var(--popover-border)] p-0 text-[12px] text-popover-foreground',
             align === 'end' ? 'right-0' : 'left-0',
           )}
         >
-          {/* 弹层顶栏 */}
-          <div className="mb-2 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 font-medium text-foreground">
-              <Sparkles className="size-3.5 text-primary" strokeWidth={1.75} />
-              <span>会话 Skills</span>
+          {/* 1. 微沉页眉 */}
+          <div className="flex items-center justify-between gap-2 border-b border-[var(--popover-hairline)] bg-[var(--popover-rail)] px-3.5 py-2.5">
+            <div className="flex items-center gap-2">
+              <span className="flex size-6 shrink-0 items-center justify-center rounded-lg border border-primary/25 bg-primary/12 text-primary">
+                <Sparkles className="size-3.5" strokeWidth={1.8} />
+              </span>
+              <span className="text-[12.5px] font-semibold text-foreground">对话技能</span>
               <span className="font-mono text-[11px] font-normal text-muted-foreground tabular">
                 {enabledCount}/{skills.length}
               </span>
             </div>
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-0.5">
               <button
                 type="button"
                 disabled={loading || busySkillName !== null}
@@ -508,140 +519,184 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
             </div>
           </div>
 
-          {/* 旧版守护进程 UNIMPLEMENTED 只读降级提示 */}
-          {readOnlyLegacy ? (
-            <div
-              role="status"
-              data-slot="session-skills-readonly-banner"
-              className="mb-2.5 rounded-lg border border-amber/35 bg-amber/10 px-2.5 py-2 text-[11.5px] leading-relaxed text-foreground"
-            >
-              当前守护进程版本暂不支持会话内 Skill 热切换，已降级为只读模式。
+          {/* 多技能时自动浮现轻量筛选栏 */}
+          {skills.length >= 4 ? (
+            <div className="flex items-center gap-1.5 border-b border-[var(--popover-hairline)] px-3 py-2">
+              <Search className="size-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+              <input
+                type="text"
+                value={skillQuery}
+                onChange={(e) => setSkillQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape' && skillQuery) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setSkillQuery('');
+                  }
+                }}
+                placeholder="筛选技能名称或说明…"
+                aria-label="筛选会话技能"
+                className="min-w-0 flex-1 bg-transparent text-[12px] text-foreground placeholder:text-muted-foreground/75 focus:outline-none"
+              />
+              {skillQuery ? (
+                <button
+                  type="button"
+                  onClick={() => setSkillQuery('')}
+                  aria-label="清空技能筛选"
+                  className="flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
+                >
+                  <X className="size-3" strokeWidth={1.75} />
+                </button>
+              ) : null}
             </div>
           ) : null}
 
-          {/* 请求异常提示 */}
-          {errorText ? (
-            <div
-              role="alert"
-              data-slot="session-skills-error"
-              className="mb-2.5 rounded-lg border border-destructive/30 bg-destructive/8 px-2.5 py-1.5 text-[11.5px] text-destructive"
-            >
-              {errorText}
+          {/* 异常与只读降级提示区 */}
+          {readOnlyLegacy || errorText ? (
+            <div className="space-y-2 border-b border-[var(--popover-hairline)] px-3 py-2">
+              {readOnlyLegacy ? (
+                <div
+                  role="status"
+                  data-slot="session-skills-readonly-banner"
+                  className="rounded-lg border border-amber/35 bg-amber/10 px-2.5 py-2 text-[11.5px] leading-relaxed text-foreground"
+                >
+                  当前服务版本暂不支持对话内实时开关技能，已切换为只读查看。
+                </div>
+              ) : null}
+
+              {errorText ? (
+                <div
+                  role="alert"
+                  data-slot="session-skills-error"
+                  className="rounded-lg border border-destructive/30 bg-destructive/8 px-2.5 py-1.5 text-[11.5px] text-destructive"
+                >
+                  {errorText}
+                </div>
+              ) : null}
             </div>
           ) : null}
 
-          {/* Skill 列表主体 */}
-          {loading && skills.length === 0 ? (
-            <div className="flex items-center justify-center gap-2 py-6 text-[12px] text-muted-foreground">
-              <Loader2 className="size-3.5 spin-slow" strokeWidth={1.75} />
-              <span>正在加载会话 Skills…</span>
-            </div>
-          ) : skills.length === 0 ? (
-            <div
-              data-slot="session-skills-empty"
-              className="rounded-lg bg-muted/45 px-3 py-4 text-center text-[12px] text-muted-foreground"
-            >
-              当前工作区与全局目录暂未发现可用 Skill。
-            </div>
-          ) : (
-            <div
-              data-slot="session-skills-list"
-              className="max-h-64 space-y-1 overflow-y-auto pr-0.5"
-            >
-              {skills.map((skill) => {
-                const scopeMeta = resolveSkillScopeMeta(skill.scope);
-                const isBusy = busySkillName === skill.name;
-                return (
-                  <div
-                    key={skill.name}
-                    data-slot="session-skill-item"
-                    data-skill-name={skill.name}
-                    className={cn(
-                      'flex items-center justify-between gap-2.5 rounded-lg border px-2.5 py-2 tx-fast',
-                      skill.enabled
-                        ? 'border-primary/25 bg-primary/5'
-                        : 'border-border/70 bg-background/60',
-                    )}
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="truncate font-mono text-[12px] font-medium text-foreground">
-                          {skill.name}
-                        </span>
-                        <span
-                          data-slot="skill-scope-badge"
-                          data-scope={scopeMeta.key}
-                          className={cn(
-                            'inline-flex shrink-0 items-center rounded border px-1.5 py-0.2 text-[10px] font-medium leading-tight',
-                            scopeMeta.className,
-                          )}
-                        >
-                          {scopeMeta.label}
-                        </span>
-                        {skill.hasReferences ? (
-                          <span
-                            data-slot="skill-references-badge"
-                            title="包含附属 references/ 参考资料，可按需渐进读取"
-                            className="inline-flex shrink-0 items-center gap-0.5 rounded bg-muted px-1.5 py-0.2 text-[10px] text-muted-foreground"
-                          >
-                            <BookOpen className="size-2.5" strokeWidth={1.75} />
-                            <span>参考</span>
+          {/* 2. 主体技能清单 */}
+          <div className="px-2 py-2.5">
+            {loading && skills.length === 0 ? (
+              <div className="flex items-center justify-center gap-2 py-6 text-[12px] text-muted-foreground">
+                <Loader2 className="size-3.5 spin-slow text-primary" strokeWidth={1.75} />
+                <span>正在加载对话技能…</span>
+              </div>
+            ) : skills.length === 0 ? (
+              <div
+                data-slot="session-skills-empty"
+                className="rounded-xl border border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] px-3.5 py-4 text-center"
+              >
+                <div className="text-[12.5px] font-medium text-foreground">暂未发现可用技能</div>
+                <p className="mt-1 text-[11.5px] leading-relaxed text-muted-foreground">
+                  当前项目与全局目录下暂无已安装技能。
+                </p>
+              </div>
+            ) : filteredSkills.length === 0 ? (
+              <div className="py-6 text-center text-[11.5px] text-muted-foreground">
+                未找到匹配「{skillQuery.trim()}」的技能
+              </div>
+            ) : (
+              <div
+                data-slot="session-skills-list"
+                className="max-h-64 space-y-0.5 overflow-y-auto"
+              >
+                {filteredSkills.map((skill) => {
+                  const scopeMeta = resolveSkillScopeMeta(skill.scope);
+                  const isBusy = busySkillName === skill.name;
+                  return (
+                    <div
+                      key={skill.name}
+                      data-slot="session-skill-item"
+                      data-skill-name={skill.name}
+                      className={cn(
+                        'flex items-center justify-between gap-2.5 rounded-[10px] px-2.5 py-2 tx-fast',
+                        skill.enabled
+                          ? 'bg-primary/8 ring-1 ring-primary/20'
+                          : 'hover:bg-accent/60',
+                      )}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="truncate font-mono text-[12px] font-medium text-foreground">
+                            {skill.name}
                           </span>
+                          <span
+                            data-slot="skill-scope-badge"
+                            data-scope={scopeMeta.key}
+                            className={cn(
+                              'inline-flex shrink-0 items-center rounded border px-1.5 py-0.2 text-[10px] font-medium leading-tight',
+                              scopeMeta.className,
+                            )}
+                          >
+                            {scopeMeta.label}
+                          </span>
+                          {skill.hasReferences ? (
+                            <span
+                              data-slot="skill-references-badge"
+                              title="包含附属参考资料，可按需读取"
+                              className="inline-flex shrink-0 items-center gap-0.5 rounded bg-muted px-1.5 py-0.2 text-[10px] text-muted-foreground"
+                            >
+                              <BookOpen className="size-2.5" strokeWidth={1.75} />
+                              <span>参考</span>
+                            </span>
+                          ) : null}
+                        </div>
+                        {skill.description ? (
+                          <p
+                            title={skill.description}
+                            className="mt-0.5 truncate text-[11px] text-muted-foreground"
+                          >
+                            {skill.description}
+                          </p>
                         ) : null}
                       </div>
-                      {skill.description ? (
-                        <p
-                          title={skill.description}
-                          className="mt-0.5 truncate text-[11.5px] text-muted-foreground"
-                        >
-                          {skill.description}
-                        </p>
-                      ) : null}
-                    </div>
 
-                    {!readOnlyLegacy ? (
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={skill.enabled}
-                        aria-label={`${skill.enabled ? '停用' : '启用'} Skill ${skill.name}`}
-                        data-slot="session-skill-toggle"
-                        data-skill-name={skill.name}
-                        disabled={busySkillName !== null}
-                        onClick={() => void handleToggleSkill(skill)}
-                        className={cn(
-                          'relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border p-0.5 tx-fast cursor-pointer disabled:pointer-events-none disabled:opacity-50',
-                          skill.enabled
-                            ? 'border-primary bg-primary'
-                            : 'border-input bg-muted',
-                        )}
-                      >
-                        <span
+                      {!readOnlyLegacy ? (
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={skill.enabled}
+                          aria-label={`${skill.enabled ? '停用' : '启用'}技能 ${skill.name}`}
+                          data-slot="session-skill-toggle"
+                          data-skill-name={skill.name}
+                          disabled={busySkillName !== null}
+                          onClick={() => void handleToggleSkill(skill)}
                           className={cn(
-                            'flex size-3.5 items-center justify-center rounded-full bg-card shadow-xs transition-transform duration-150',
-                            skill.enabled ? 'translate-x-4' : 'translate-x-0',
+                            'relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border p-0.5 tx-fast cursor-pointer disabled:pointer-events-none disabled:opacity-50',
+                            skill.enabled
+                              ? 'border-primary bg-primary'
+                              : 'border-input bg-muted',
                           )}
                         >
-                          {isBusy ? (
-                            <Loader2
-                              className="size-2.5 text-muted-foreground spin-slow"
-                              strokeWidth={2}
-                            />
-                          ) : null}
-                        </span>
-                      </button>
-                    ) : null}
-                  </div>
-                );
-              })}
-            </div>
-          )}
+                          <span
+                            className={cn(
+                              'flex size-3.5 items-center justify-center rounded-full bg-card shadow-xs transition-transform duration-150',
+                              skill.enabled ? 'translate-x-4' : 'translate-x-0',
+                            )}
+                          >
+                            {isBusy ? (
+                              <Loader2
+                                className="size-2.5 text-muted-foreground spin-slow"
+                                strokeWidth={2}
+                              />
+                            ) : null}
+                          </span>
+                        </button>
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
 
-          {/* 底部说明 */}
-          <div className="mt-2.5 border-t border-border/70 pt-2 text-[11px] text-muted-foreground">
+          {/* 3. 贴底状态说明脚栏 */}
+          <div className="border-t border-[var(--popover-hairline)] bg-[var(--popover-footer)] px-3.5 py-2 text-[11px] text-muted-foreground">
             {readOnlyLegacy
-              ? '升级 VerdorDaemon 后即可在对话中途零重启热插拔 Skill。'
-              : '切换后立即生效，下一轮对话按需增量披露，不污染原仓库目录。'}
+              ? '升级后台服务后即可在对话中途实时开关技能。'
+              : '切换后立即生效，按需加载，不改动项目目录。'}
           </div>
         </div>
       ) : null}

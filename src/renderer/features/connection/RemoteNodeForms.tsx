@@ -74,6 +74,7 @@ export function RemoteNodeForms({
               <button
                 key={tab}
                 type="button"
+                data-slot={`remote-tab-${tab}`}
                 onClick={() => onTransportChange(tab)}
                 className={cn(
                   'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[12.5px] tx-fast cursor-pointer',

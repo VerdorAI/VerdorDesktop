@@ -111,7 +111,7 @@ export function parseProjectMountApproval(
   if (action === 'attach') {
     actionTitle = 'AI 申请挂载项目';
   } else if (action === 'switch_worktree') {
-    actionTitle = 'AI 申请切换 Worktree';
+    actionTitle = 'AI 申请切换独立工作目录';
   } else if (action === 'detach') {
     actionTitle = 'AI 申请移出挂载';
   }
@@ -121,9 +121,9 @@ export function parseProjectMountApproval(
     if (resetToOrigin) {
       worktreeDetail = '回切至主仓目录';
     } else if (createBranch) {
-      worktreeDetail = `新建分支 Worktree：${createBranch}`;
+      worktreeDetail = `新建分支独立工作目录：${createBranch}`;
     } else if (targetWorktreePath) {
-      worktreeDetail = `切换至 Worktree：${sanitizeProjectionPath(targetWorktreePath)}`;
+      worktreeDetail = `切换至独立工作目录：${sanitizeProjectionPath(targetWorktreePath)}`;
     }
   }
 

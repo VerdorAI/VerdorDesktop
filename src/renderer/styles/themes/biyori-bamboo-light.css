@@ -16,6 +16,11 @@ html[data-theme="light"] {
 
   --popover: #ffffff;
   --popover-foreground: #1e1d1a;
+  --popover-rail: #f4f2ea;
+  --popover-subsurface: #f7f5ee;
+  --popover-footer: #f6f4ec;
+  --popover-hairline: rgba(30, 29, 26, 0.08);
+  --popover-border: #dedad0;
 
   --primary: #1e4d3b;
   --primary-foreground: #faf9f5;
@@ -47,4 +52,12 @@ html[data-theme="light"] {
   --diff-add-fg: #1e4d3b;
   --diff-del-bg: rgba(184, 68, 68, 0.08);
   --diff-del-fg: #9f3333;
+
+  /* 行内标签（Inline Label）语义色板（确保在页面/卡片/悬停底色均满足 WCAG AA >= 4.5:1） */
+  --label-file: var(--verdor-lapis);
+  --label-image: #6648ad;
+  --label-session: #7d4f0a;
+  --label-link: var(--primary);
+  --label-plugin: var(--primary);
+  --label-plugin-indigo: var(--verdor-lapis);
 }

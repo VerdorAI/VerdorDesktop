@@ -150,9 +150,6 @@ export const RightModulePickerPopover: React.FC<RightModulePickerPopoverProps> =
                   <span className="truncate">{mod.label}</span>
                 </span>
                 <span className="flex shrink-0 items-center gap-1.5">
-                  <span className="text-[10px] text-muted-foreground">
-                    {mod.policy === 'sheet-on-select' ? 'Sheet' : '紧凑'}
-                  </span>
                   {isOpen ? (
                     <Check
                       className="size-3.5 text-primary"
@@ -173,8 +170,6 @@ export const RightModulePickerPopover: React.FC<RightModulePickerPopoverProps> =
               {registeredPluginSlots.map((slot) => {
                 const isOpen = pane.openPluginTabs.includes(slot.tabId);
                 const isActive = effectiveActiveTab === slot.tabId;
-                const isSheetCapable =
-                  slot.sheet.enabled && slot.sheet.policy !== 'locked-compact';
                 return (
                   <button
                     key={slot.tabId}
@@ -200,9 +195,6 @@ export const RightModulePickerPopover: React.FC<RightModulePickerPopoverProps> =
                       <span className="truncate">{slot.title}</span>
                     </span>
                     <span className="flex shrink-0 items-center gap-1.5">
-                      <span className="text-[10px] text-muted-foreground">
-                        {isSheetCapable ? 'Sheet' : '紧凑'}
-                      </span>
                       {isOpen ? (
                         <Check
                           className="size-3.5 text-primary"

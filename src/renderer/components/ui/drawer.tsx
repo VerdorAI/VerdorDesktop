@@ -2,6 +2,7 @@ import * as React from 'react';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { X } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { ModalLayerContext, ModalOcclusionTracker } from './modal-layer-context';
 
 // ==============================
 // 抽屉根原语与导出类型
@@ -54,7 +55,7 @@ const DrawerOverlay = React.forwardRef<
   <DialogPrimitive.Overlay
     ref={ref}
     data-slot="drawer-overlay"
-    className={cn('verdor-overlay fixed inset-0 z-50 bg-black/35', className)}
+    className={cn('verdor-overlay fixed inset-0 z-[var(--z-modal)] bg-black/35', className)}
     {...props}
   />
 ));
@@ -116,19 +117,22 @@ const DrawerContent = React.forwardRef<
   DrawerContentProps
 >(({ side = 'right', showCloseButton = true, className, children, ...props }, ref) => (
   <DrawerPortal>
+    <ModalOcclusionTracker />
     <DrawerOverlay />
     <DialogPrimitive.Content
       ref={ref}
       data-slot="drawer-content"
       data-side={side}
       className={cn(
-        'contain-panel fixed z-50 flex flex-col overflow-hidden bg-card text-card-foreground shadow-lg focus:outline-none',
+        'contain-panel fixed z-[var(--z-modal)] flex flex-col overflow-hidden bg-card text-card-foreground shadow-lg focus:outline-none',
         sidePositionClass[side],
         className,
       )}
       {...props}
     >
-      {children}
+      <ModalLayerContext.Provider value={true}>
+        {children}
+      </ModalLayerContext.Provider>
       {showCloseButton ? (
         <DialogPrimitive.Close
           className="absolute right-3 top-3 flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"

@@ -171,7 +171,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({ paneIdx, pane, c
         />
         <div className="flex h-9 shrink-0 items-center justify-between gap-2 px-2 text-xs">
           <span className="truncate font-mono" title={root}>
-            {activeMount?.mountAlias || getFileBasename(root) || '未挂载项目'}
+            {activeMount?.mountAlias || getFileBasename(root) || '未关联项目'}
           </span>
           <button type="button" className={action} title="折叠全部" aria-label="折叠全部" disabled={!root || !expanded.length}
             onClick={() => { setRevealed(null); ws().setExpandedDirs(root, []); }}><ChevronsDownUp className="size-4" strokeWidth={1.75} /></button>

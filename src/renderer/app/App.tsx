@@ -3,7 +3,7 @@
  */
 
 import React from 'react';
-import { RouterProvider } from '@tanstack/react-router';
+import { RouterProvider, useNavigate } from '@tanstack/react-router';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { ErrorBoundary } from '@/app/ErrorBoundary';
 import { Providers } from '@/app/Providers';
@@ -78,11 +78,32 @@ const LazyPetOverlayView = createLazyRouteView(() =>
   import('@/features/pet/PetOverlayPage').then((mod) => ({ default: mod.PetOverlayPage })),
 );
 
+const SessionRouteView: React.FC = () => {
+  const navigate = useNavigate();
+  const activeNodeId = useConnectionStore((s) => s.activeNodeId);
+  const handleOpenProjectSettings = React.useCallback(() => {
+    const targetNodeId = activeNodeId || useConnectionStore.getState().activeNodeId;
+    if (!targetNodeId) return;
+    void navigate({
+      to: '/nodes/$nodeId/settings',
+      params: { nodeId: targetNodeId },
+      search: { section: 'projects' },
+    });
+  }, [activeNodeId, navigate]);
+  return (
+    <SessionChatPage
+      composerProps={{
+        onOpenProjectSettings: handleOpenProjectSettings,
+      }}
+    />
+  );
+};
+
 const appRouter = createVerdorRouter({
   ConnectView: ConnectionPage,
   WorkbenchLayout: WorkbenchShell,
   SessionEmptyView: WelcomeStage,
-  SessionView: SessionChatPage,
+  SessionView: SessionRouteView,
   WorkspaceView: WorkspacePage,
   SettingsView: LazySettingsView,
   PetOverlayView: LazyPetOverlayView,

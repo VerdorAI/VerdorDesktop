@@ -343,18 +343,20 @@ export class ConnectionManager extends EventEmitter {
 
       if (config.mode === 'persistent') {
         handshake = await dialPersistentDaemon(ctx, config);
-        transportLabel = '常驻 Daemon (UDS)';
+        transportLabel = '本机后台运行';
       } else if (config.mode === 'ephemeral') {
         handshake = await dialEphemeralSidecar(ctx, config);
-        transportLabel = '临时边车 (--ephemeral UDS)';
+        transportLabel = '本机随应用运行';
       } else {
         handshake = await dialRemoteNode(ctx, config);
         transportLabel =
           config.remote.transport === 'direct_tcp'
-            ? '纯远控 (Direct TLS + Pin)'
-            : config.remote.transport === 'ssh_tunnel'
-              ? '纯远控 (SSH UDS Tunnel)'
-              : '纯远控 (Hub E2EE)';
+            ? 'TLS 直连'
+            : config.remote.transport === 'connect_https'
+              ? 'HTTPS 直连'
+              : config.remote.transport === 'ssh_tunnel'
+                ? 'SSH 连接'
+                : '中继加密连接';
       }
 
       let harnesses: HarnessInfo__Output[] = [];

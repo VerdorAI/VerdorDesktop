@@ -47,8 +47,8 @@ const FEATURE_META: Readonly<
     description: '支持会话级文件系统快照回滚与重做',
   },
   worktreeIsolation: {
-    label: 'Worktree 隔离',
-    description: '允许在独立 Git Worktree 分支中隔离运行会话变更',
+    label: '独立工作目录',
+    description: '允许在隔离工作目录中独立运行会话变更，不干扰主分支',
   },
   steer: {
     label: 'Steer 实时插队',
@@ -60,7 +60,7 @@ const FEATURE_META: Readonly<
   },
   toolApproval: {
     label: '工具权限审批',
-    description: '敏感工具调用前挂起并跨端广播 First-Decision-Wins 审批',
+    description: '敏感工具调用前挂起确认，任一设备处理后自动同步',
   },
   approvalRewrite: {
     label: '审批参数改写',
@@ -245,7 +245,7 @@ export function evaluateHarnessFeature(
         label: meta.label,
         supported: false,
         badge: 'degraded',
-        reason: `${displayName} 不支持 Worktree 隔离会话恢复，已降级为共享工作目录运行`,
+        reason: `${displayName} 暂不支持独立工作目录会话恢复，将直接在当前工作目录运行`,
       };
     }
 

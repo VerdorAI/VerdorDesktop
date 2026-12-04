@@ -105,7 +105,7 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
       if (initialHash.startsWith('#/connect') || initialHash.startsWith('#/overlay/pet')) {
         return;
       }
-      const caps = getPlatformCapabilities(useUiStore.getState().simulatedRuntime ?? undefined);
+      const caps = getPlatformCapabilities();
       if (!caps.canProbeLocalDaemon && !caps.canSpawnSidecar) {
         return;
       }

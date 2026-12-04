@@ -141,23 +141,42 @@ describe('Wave 4 E2E · Part A: Real Electron Production Bundle + Isolated $HOME
 
   it('probes local UDS daemon, connects persistent mode, verifies Hash navigation + reload without white-screen', async () => {
     // 等待 LocalDaemonCard 自动探测到隔离常驻守护进程处于活跃状态
-    const probeText = await waitFor(
+    const probeSnapshot = await waitFor(
       async () => {
-        const txt = await electronApp.page.evalJs<string>('return document.body.innerText || "";');
-        return txt.includes(`PID ${persistentDaemonPid}`) && txt.includes('连接本机') ? txt : null;
+        const res = await electronApp.page.evalJs<{
+          hasPersistentCard: boolean;
+          hasEphemeralCard: boolean;
+          hasConnectBtn: boolean;
+          text: string;
+        }>(`
+          const persistent = document.querySelector('[data-slot="local-daemon-persistent-card"]');
+          const ephemeral = document.querySelector('[data-slot="local-daemon-ephemeral-card"]');
+          const connectBtn = document.querySelector('[data-slot="connect-local-persistent-btn"]');
+          return {
+            hasPersistentCard: Boolean(persistent),
+            hasEphemeralCard: Boolean(ephemeral),
+            hasConnectBtn: Boolean(connectBtn),
+            text: document.body.innerText || '',
+          };
+        `);
+        return res.hasPersistentCard &&
+          res.hasConnectBtn &&
+          res.text.includes('已检测到运行中的本机服务')
+          ? res
+          : null;
       },
       10_000,
       100,
       'LocalDaemonCard auto-probe ready',
     );
-    expect(probeText).toContain('本机常驻');
-    expect(probeText).toContain('临时试用边车（Ephemeral）');
+    expect(probeSnapshot.hasPersistentCard).toBe(true);
+    expect(probeSnapshot.hasEphemeralCard).toBe(true);
+    expect(probeSnapshot.text).toContain('本机服务');
+    expect(probeSnapshot.text).toContain('随应用启动与退出');
 
     await electronApp.page.evalJs(`
-      const btn = Array.from(document.querySelectorAll('button')).find((b) =>
-        (b.textContent || '').includes('连接本机'),
-      );
-      if (!btn) throw new Error('Missing 连接本机 button');
+      const btn = document.querySelector('[data-slot="connect-local-persistent-btn"]');
+      if (!btn) throw new Error('Missing connect-local-persistent-btn');
       btn.click();
     `);
 
@@ -237,13 +256,10 @@ describe('Wave 4 E2E · Part A: Real Electron Production Bundle + Isolated $HOME
       'ConnectionPage for ephemeral & Direct TLS',
     );
 
-    // 1. 拉起并连接 Ephemeral 临时边车实例
+    // 1. 拉起并连接随应用模式（ephemeral）实例
     await electronApp.page.evalJs(`
-      const cards = Array.from(document.querySelectorAll('div'));
-      const ephBtn = Array.from(document.querySelectorAll('button')).find((b) =>
-        (b.textContent || '').includes('拉起并连接'),
-      );
-      if (!ephBtn) throw new Error('Missing Ephemeral 拉起并连接 button');
+      const ephBtn = document.querySelector('[data-slot="connect-local-ephemeral-btn"]');
+      if (!ephBtn) throw new Error('Missing connect-local-ephemeral-btn');
       ephBtn.click();
     `);
 
@@ -297,18 +313,16 @@ describe('Wave 4 E2E · Part A: Real Electron Production Bundle + Isolated $HOME
     await waitFor(
       () =>
         electronApp.page.evalJs<boolean>(
-          `return Array.from(document.querySelectorAll('button')).some((b) => (b.textContent || '').includes('Direct TLS'));`,
+          `return Boolean(document.querySelector('[data-slot="remote-tab-direct_tcp"]'));`,
         ),
       5_000,
       60,
-      'Direct TLS tab button',
+      'TLS 直连 tab button',
     );
 
     await electronApp.page.evalJs(`
-      const tlsTab = Array.from(document.querySelectorAll('button')).find((b) =>
-        (b.textContent || '').includes('Direct TLS'),
-      );
-      if (!tlsTab) throw new Error('Missing Direct TLS tab');
+      const tlsTab = document.querySelector('[data-slot="remote-tab-direct_tcp"]');
+      if (!tlsTab) throw new Error('Missing remote-tab-direct_tcp tab');
       tlsTab.click();
     `);
     await sleep(80);

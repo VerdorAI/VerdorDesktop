@@ -34,7 +34,7 @@ export function GitWorktrees({ root, onInspect }: { root: string; onInspect: (pa
             workspaceRoot: primaryRoot, branch: branch.trim(), baseRef: baseRef.trim() || undefined, path: path.trim() || undefined,
           });
           setBranch(''); setBaseRef(''); setPath('');
-          useUiStore.getState().pushToast('已创建 Worktree');
+          useUiStore.getState().pushToast('已创建独立工作目录');
         });
       }}>
         <label className="block">新分支<input value={branch} onChange={(event) => setBranch(event.target.value)} required
@@ -43,7 +43,7 @@ export function GitWorktrees({ root, onInspect }: { root: string; onInspect: (pa
           className="mt-1 w-full rounded border border-border bg-background px-2 py-1" /></label>
         <label className="block">目标目录（可选）<input value={path} onChange={(event) => setPath(event.target.value)}
           className="mt-1 w-full rounded border border-border bg-background px-2 py-1" /></label>
-        <button type="submit" className={button + ' bg-primary/10 text-primary'} disabled={pending || !branch.trim()}>创建 Worktree</button>
+        <button type="submit" className={button + ' bg-primary/10 text-primary'} disabled={pending || !branch.trim()}>创建独立工作目录</button>
       </form>
       {worktrees.map((item) => (
         <section key={item.path} className="space-y-1 border-b border-border py-2">
@@ -75,9 +75,9 @@ export function GitWorktrees({ root, onInspect }: { root: string; onInspect: (pa
                   const removed = await useWorkspaceStore.getState().removeWorktree({
                     workspaceRoot: primaryRoot, worktreePath: item.path, force: item.dirty,
                   });
-                  if (!removed) throw new Error('Worktree 移除失败');
+                  if (!removed) throw new Error('移除独立工作目录失败');
                   setConfirm(null);
-                  useUiStore.getState().pushToast('已移除 Worktree');
+                  useUiStore.getState().pushToast('已移除独立工作目录');
                 });
               }}>{confirm === item.path ? '强制删除并丢弃改动' : '移除'}</button>}
             {confirm === item.path && <button type="button" className={button} onClick={() => setConfirm(null)}>取消</button>}

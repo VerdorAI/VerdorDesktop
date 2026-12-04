@@ -1,6 +1,7 @@
 import * as React from 'react';
 import * as TooltipPrimitive from '@radix-ui/react-tooltip';
 import { cn } from '@/lib/utils';
+import { useIsInsideModal } from './modal-layer-context';
 
 /**
  * `[Renderer]` 工具提示全局或局部延时上下文提供者，封装 `@radix-ui/react-tooltip` 的 `Provider`。
@@ -50,20 +51,24 @@ const TooltipTrigger = TooltipPrimitive.Trigger;
 const TooltipContent = React.forwardRef<
   React.ComponentRef<typeof TooltipPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof TooltipPrimitive.Content>
->(({ className, sideOffset = 6, ...props }, ref) => (
-  <TooltipPrimitive.Portal>
-    <TooltipPrimitive.Content
-      ref={ref}
-      data-slot="tooltip-content"
-      sideOffset={sideOffset}
-      className={cn(
-        'verdor-popover-content z-50 overflow-hidden rounded-lg border border-border bg-popover px-2.5 py-1 text-[12px] text-popover-foreground shadow-md',
-        className,
-      )}
-      {...props}
-    />
-  </TooltipPrimitive.Portal>
-));
+>(({ className, sideOffset = 6, ...props }, ref) => {
+  const insideModal = useIsInsideModal();
+  return (
+    <TooltipPrimitive.Portal>
+      <TooltipPrimitive.Content
+        ref={ref}
+        data-slot="tooltip-content"
+        sideOffset={sideOffset}
+        className={cn(
+          'verdor-popover-content overflow-hidden rounded-lg border border-border bg-popover px-2.5 py-1 text-[12px] text-popover-foreground shadow-md',
+          insideModal ? 'z-[calc(var(--z-modal)+1)]' : 'z-[var(--z-popover)]',
+          className,
+        )}
+        {...props}
+      />
+    </TooltipPrimitive.Portal>
+  );
+});
 TooltipContent.displayName = TooltipPrimitive.Content.displayName;
 
 export { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider };

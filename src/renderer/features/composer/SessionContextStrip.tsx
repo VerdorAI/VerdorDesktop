@@ -1,19 +1,23 @@
 import * as React from 'react';
 import { Popover } from '@base-ui/react/popover';
 import {
+  ArrowRight,
   Check,
   ChevronDown,
   Folder,
   FolderOpen,
-  GitBranch,
   Laptop,
-  Loader2,
-  RotateCcw,
-  Settings,
+  Minimize2,
+  Search,
   Sparkles,
+  X,
 } from 'lucide-react';
 import type { ProjectMount__Output, WorktreeInfo__Output } from '@shared/types/index';
-import { SessionSkillsPopover } from '@/components/layout/SessionSkillsPopover';
+import {
+  SessionSkillsPopover,
+  resolveSkillScopeMeta,
+} from '@/components/layout/SessionSkillsPopover';
+import { ProjectCommandPopoverBody } from '@/features/project-library/ProjectCommandPopoverBody';
 import { extractProjectName } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { getVerdorClient } from '@/platform/runtime';
@@ -157,6 +161,7 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
   const [hostOpen, setHostOpen] = React.useState(false);
   const [projectOpen, setProjectOpen] = React.useState(false);
   const [draftSkillOpen, setDraftSkillOpen] = React.useState(false);
+  const [draftSkillQuery, setDraftSkillQuery] = React.useState('');
   const [ctxOpen, setCtxOpen] = React.useState(false);
   const [busyRepoKey, setBusyRepoKey] = React.useState<string | null>(null);
   const [expandedMountId, setExpandedMountId] = React.useState<string | null>(null);
@@ -212,12 +217,11 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
     if (connectedEntry?.label) return connectedEntry.label;
     if (connection.handshake?.hostname) return connection.handshake.hostname;
     if (connection.transportLabel) return connection.transportLabel;
-    return connection.mode === 'ephemeral' ? '本机临时边车' : '本机 Daemon';
+    return '本机';
   }, [
     activeNodeId,
     connection.handshake?.daemonId,
     connection.handshake?.hostname,
-    connection.mode,
     connection.transportLabel,
     nodes,
   ]);
@@ -228,12 +232,12 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
     if (isWelcome) {
       if (legacyDaemonMode) {
         return {
-          label: legacyWorkspaceRoot ? extractProjectName(legacyWorkspaceRoot) : '选择工作区',
+          label: legacyWorkspaceRoot ? extractProjectName(legacyWorkspaceRoot) : '添加项目',
           hasMounted: Boolean(legacyWorkspaceRoot),
         };
       }
       if (draftSelectedRepos.length === 0) {
-        return { label: '纯对话', hasMounted: false };
+        return { label: '添加项目', hasMounted: false };
       }
       if (draftSelectedRepos.length === 1) {
         return { label: draftSelectedRepos[0]!.displayName, hasMounted: true };
@@ -248,7 +252,7 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
       if (workspaceRoot && !sessionSummary?.projectId) {
         return { label: extractProjectName(workspaceRoot), hasMounted: true };
       }
-      return { label: '纯对话', hasMounted: false };
+      return { label: '添加项目', hasMounted: false };
     }
     const primary = activeMount ?? mounts[0]!;
     const branchSuffix = primary.activeWorktreeBranch ? ` · ${primary.activeWorktreeBranch}` : '';
@@ -321,7 +325,7 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
           await attachMount({ projectId, repoId });
         }
       } catch (err) {
-        pushToast(err instanceof Error ? err.message : '调整挂载项目失败', 'error');
+        pushToast(err instanceof Error ? err.message : '调整关联项目失败', 'error');
       } finally {
         setBusyRepoKey(null);
       }
@@ -351,7 +355,7 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
         await detachMount({ projectId, mountId: m.mountId });
       }
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : '切回纯对话失败', 'error');
+      pushToast(err instanceof Error ? err.message : '移除关联项目失败', 'error');
     } finally {
       setBusyRepoKey(null);
     }
@@ -365,6 +369,17 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
     sessionSummary?.projectId,
     setDraftRepoIds,
   ]);
+
+  const handleCloseWorktree = React.useCallback((mountId?: string) => {
+    setExpandedMountId((prev) => (!mountId || prev === mountId ? null : prev));
+  }, []);
+
+  const handleProjectOpenChange = React.useCallback((nextOpen: boolean) => {
+    setProjectOpen(nextOpen);
+    if (!nextOpen) {
+      setExpandedMountId(null);
+    }
+  }, []);
 
   const handleToggleWorktreeList = React.useCallback(
     async (mount: ProjectMount__Output) => {
@@ -389,7 +404,7 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
   const handleSwitchWorktree = React.useCallback(
     async (
       mount: ProjectMount__Output,
-      opts: { targetWorktreePath?: string; resetToOrigin?: boolean },
+      opts: { targetWorktreePath?: string; createBranch?: string; resetToOrigin?: boolean },
     ) => {
       const projectId = sessionSummary?.projectId;
       if (!projectId || busyRepoKey) return;
@@ -400,9 +415,9 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
           mountId: mount.mountId,
           ...opts,
         });
-        pushToast(`已切换 ${mount.mountAlias} 工作目录`);
+        pushToast(`已切换 ${mount.mountAlias} 独立工作目录`);
       } catch (err) {
-        pushToast(err instanceof Error ? err.message : '切换 Worktree 失败', 'error');
+        pushToast(err instanceof Error ? err.message : '切换独立工作目录失败', 'error');
       } finally {
         setBusyRepoKey(null);
       }
@@ -412,6 +427,14 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
 
   const circleCircumference = 43.98;
   const strokeDashoffset = String(circleCircumference * (1 - ctxPct / 100));
+  const ctxNearLimit = ctxPct >= 80;
+  const filteredDraftSkills = React.useMemo(() => {
+    const q = draftSkillQuery.trim().toLowerCase();
+    if (!q) return workspaceSkills;
+    return workspaceSkills.filter((sk) =>
+      `${sk.name} ${sk.description ?? ''} ${sk.scope ?? ''}`.toLowerCase().includes(q),
+    );
+  }, [draftSkillQuery, workspaceSkills]);
 
   return (
     <div
@@ -428,7 +451,7 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
           <span
             data-slot="context-strip-host-readonly"
             data-readonly="true"
-            title={`当前会话绑定执行主机：${activeHostLabel}${connection.transportLabel ? ` (${connection.transportLabel})` : ''}`}
+            title={`当前运行设备：${activeHostLabel}`}
             className="inline-flex h-6 items-center gap-1.5 rounded-md px-2 text-muted-foreground select-none"
           >
             <Laptop className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
@@ -448,7 +471,7 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
               type="button"
               data-slot="context-strip-host-trigger"
               className="inline-flex h-6 items-center gap-1.5 rounded-md px-2 tx-fast cursor-pointer hover:bg-accent/70 hover:text-foreground"
-              title={`当前实际连接执行主机：${activeHostLabel}`}
+              title={`当前运行设备：${activeHostLabel}`}
             >
               <Laptop className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
               <span
@@ -472,66 +495,92 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
               >
                 <Popover.Popup
                   data-slot="context-strip-host-popover"
-                  className="composer-baseui-popup popover-glass w-[min(284px,calc(100vw-24px))] space-y-1.5 rounded-xl border border-border p-2 text-[12px] text-popover-foreground outline-none"
+                  className="composer-baseui-popup popover-glass w-[min(304px,calc(100vw-24px))] overflow-hidden rounded-2xl border border-[var(--popover-border)] p-0 text-[12px] text-popover-foreground outline-none"
                 >
-                  <div className="px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
-                    当前实际连接执行主机
-                  </div>
-                  <div
-                    data-slot="context-strip-active-host-card"
-                    className="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-background/60 px-2.5 py-2"
-                  >
-                    <span className="min-w-0">
-                      <span className="block truncate font-medium text-foreground">
-                        {activeHostLabel}
+                  {/* 微沉页眉 */}
+                  <div className="flex items-center justify-between gap-2 border-b border-[var(--popover-hairline)] bg-[var(--popover-rail)] px-3.5 py-2.5">
+                    <div className="flex items-center gap-2">
+                      <span className="flex size-6 shrink-0 items-center justify-center rounded-lg border border-border/80 bg-background/70 text-foreground/85">
+                        <Laptop className="size-3.5" strokeWidth={1.8} />
                       </span>
-                      <span className="block truncate font-mono text-[10.5px] text-muted-foreground">
-                        {connection.transportLabel ||
-                          connection.endpointAddress ||
-                          (connection.mode === 'ephemeral' ? 'ephemeral-sidecar' : 'local-uds')}
+                      <span className="text-[12.5px] font-semibold text-foreground">
+                        当前运行设备
                       </span>
-                    </span>
-                    <span className="inline-flex shrink-0 items-center gap-1 rounded bg-primary/12 px-1.5 py-0.5 text-[10px] font-medium text-primary">
+                    </div>
+                    <span
+                      className={cn(
+                        'inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-0.5 text-[10.5px] font-medium',
+                        hostStatusOnline
+                          ? 'bg-primary/12 text-primary'
+                          : 'bg-muted text-muted-foreground',
+                      )}
+                    >
                       <span
                         className={cn(
                           'size-1.5 rounded-full',
-                          hostStatusOnline ? 'bg-primary' : 'bg-muted-foreground/50',
+                          hostStatusOnline ? 'bg-primary' : 'bg-muted-foreground/60',
                         )}
                       />
-                      <span>{hostStatusOnline ? '已连接' : '未连接'}</span>
+                      <span>{hostStatusOnline ? '已连接' : '连接断开'}</span>
                     </span>
                   </div>
-                  {onOpenConnectNodes ? (
-                    <button
-                      type="button"
-                      data-slot="context-strip-switch-host-action"
-                      onClick={() => {
-                        setHostOpen(false);
-                        onOpenConnectNodes();
-                      }}
-                      className="flex w-full items-center justify-between rounded-lg border border-border/80 bg-muted/45 px-2.5 py-1.5 text-[11.5px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
+
+                  {/* 主体设备卡 */}
+                  <div className="p-2.5">
+                    <div
+                      data-slot="context-strip-active-host-card"
+                      className="flex items-center justify-between gap-2.5 rounded-[10px] border border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] px-3 py-2.5"
                     >
-                      <span>前往连接设置切换主机</span>
-                      <span className="font-mono text-[10.5px]">→</span>
-                    </button>
-                  ) : (
-                    <div className="px-1.5 text-[11px] text-muted-foreground">
-                      如需切换其他主机节点，请前往连接设置重新建立连接。
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[12.5px] font-medium text-foreground">
+                          {activeHostLabel}
+                        </span>
+                        <span className="mt-0.5 block truncate text-[11px] text-muted-foreground">
+                          {connection.transportLabel ||
+                            (connection.mode === 'remote' ? '远端设备' : '本机服务')}
+                        </span>
+                      </span>
+                      <span className="shrink-0 rounded-md border border-[var(--popover-hairline)] bg-background/70 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                        {connection.mode === 'remote' ? '远端' : '本机'}
+                      </span>
                     </div>
-                  )}
+                  </div>
+
+                  {/* 贴底动作脚栏 */}
+                  <div className="border-t border-[var(--popover-hairline)] bg-[var(--popover-footer)] px-2.5 py-2">
+                    {onOpenConnectNodes ? (
+                      <button
+                        type="button"
+                        data-slot="context-strip-switch-host-action"
+                        onClick={() => {
+                          setHostOpen(false);
+                          onOpenConnectNodes();
+                        }}
+                        className="flex w-full items-center justify-between rounded-lg px-2 py-1 text-[11.5px] font-medium text-foreground/90 tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                      >
+                        <span>切换其他设备</span>
+                        <ArrowRight className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
+                      </button>
+                    ) : (
+                      <div className="px-1.5 py-0.5 text-[11px] text-muted-foreground">
+                        前往设备与连接页面可切换其他运行设备。
+                      </div>
+                    )}
+                  </div>
                 </Popover.Popup>
               </Popover.Positioner>
             </Popover.Portal>
           </Popover.Root>
         )}
 
-        {/* 2. 已挂载项目（纯对话 / 单仓 / 多仓多选与 Worktree） */}
+        {/* 2. 关联项目文件夹与独立工作目录 */}
         {isWelcome && legacyDaemonMode && onChooseLegacyWorkspace ? (
           <button
             type="button"
-            data-slot="context-strip-project-trigger"
+            data-slot="context-project-trigger"
+            data-legacy-slot="context-strip-project-trigger"
             onClick={onChooseLegacyWorkspace}
-            title={legacyWorkspaceRoot || '选择项目工作区目录'}
+            title={legacyWorkspaceRoot || '选择项目文件夹'}
             className={cn(
               'inline-flex h-6 items-center gap-1.5 rounded-md px-2 tx-fast cursor-pointer hover:bg-accent/70',
               projectDisplay.hasMounted ? 'text-foreground/90' : 'hover:text-foreground',
@@ -547,15 +596,16 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
             <span className="max-w-[140px] truncate">{projectDisplay.label}</span>
           </button>
         ) : (
-          <Popover.Root open={projectOpen} onOpenChange={setProjectOpen}>
+          <Popover.Root open={projectOpen} onOpenChange={handleProjectOpenChange}>
             <Popover.Trigger
               type="button"
-              data-slot="context-strip-project-trigger"
+              data-slot="context-project-trigger"
+              data-legacy-slot="context-strip-project-trigger"
               className={cn(
                 'inline-flex h-6 items-center gap-1.5 rounded-md px-2 tx-fast cursor-pointer hover:bg-accent/70',
                 projectDisplay.hasMounted ? 'text-foreground/90' : 'hover:text-foreground',
               )}
-              title="挂载项目库与 Worktree 切换"
+              title="关联项目文件夹与独立工作目录"
             >
               <Folder
                 className={cn(
@@ -578,190 +628,26 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
               >
                 <Popover.Popup
                   data-slot="context-strip-project-popover"
-                  className="composer-baseui-popup popover-glass w-[min(312px,calc(100vw-24px))] space-y-1.5 rounded-xl border border-border p-2 text-[12px] text-popover-foreground outline-none"
+                  className="composer-baseui-popup popover-glass w-[min(432px,calc(100vw-24px))] overflow-hidden rounded-2xl border border-[var(--popover-border)] p-0 text-[12px] text-popover-foreground outline-none"
                 >
-                  <div className="flex items-center justify-between px-1.5 py-0.5 text-[11px] text-muted-foreground">
-                    <span className="font-medium text-foreground">挂载项目库（0..N）</span>
-                    <button
-                      type="button"
-                      disabled={Boolean(busyRepoKey)}
-                      onClick={() => void handleClearToPureChat()}
-                      className="text-primary hover:underline cursor-pointer disabled:opacity-50"
-                    >
-                      切回纯对话
-                    </button>
-                  </div>
-
-                  {/* 对话态已挂载仓库的 Worktree 热切区域 */}
-                  {isSessionProjectMode && mounts.length > 0 ? (
-                    <div className="space-y-1 border-b border-border/70 pb-1.5">
-                      {mounts.map((mount) => {
-                        const expanded = expandedMountId === mount.mountId;
-                        const wtList = worktreesByMountId[mount.mountId] ?? [];
-                        return (
-                          <div
-                            key={mount.mountId}
-                            className="rounded-lg border border-border/70 bg-background/60 p-1.5"
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="flex min-w-0 items-center gap-1.5">
-                                <span className="truncate font-mono text-[11.5px] font-medium text-foreground">
-                                  {mount.mountAlias}
-                                </span>
-                                {mount.activeWorktreeBranch ? (
-                                  <span className="inline-flex items-center gap-0.5 rounded bg-muted px-1 py-0.5 font-mono text-[10px] text-muted-foreground">
-                                    <GitBranch className="size-2.5" strokeWidth={1.75} />
-                                    {mount.activeWorktreeBranch}
-                                  </span>
-                                ) : null}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => void handleToggleWorktreeList(mount)}
-                                className="inline-flex shrink-0 items-center gap-0.5 rounded px-1.5 py-0.5 text-[10.5px] text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
-                              >
-                                <GitBranch className="size-3" strokeWidth={1.75} />
-                                <span>Worktree</span>
-                              </button>
-                            </div>
-
-                            {expanded ? (
-                              <div className="mt-1.5 space-y-1 border-t border-border/60 pt-1.5">
-                                {loadingWtMountId === mount.mountId ? (
-                                  <div className="flex items-center gap-1 text-[11px] text-muted-foreground">
-                                    <Loader2 className="size-3 spin-slow" />
-                                    <span>加载 Worktree…</span>
-                                  </div>
-                                ) : (
-                                  <div className="max-h-24 space-y-0.5 overflow-y-auto">
-                                    {mount.isWorktree ? (
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          void handleSwitchWorktree(mount, { resetToOrigin: true })
-                                        }
-                                        className="flex w-full items-center gap-1.5 rounded px-1.5 py-1 text-left text-[11px] hover:bg-accent cursor-pointer"
-                                      >
-                                        <RotateCcw className="size-3 text-primary" />
-                                        <span className="truncate">回切主仓</span>
-                                      </button>
-                                    ) : null}
-                                    {wtList.length === 0 ? (
-                                      <div className="px-1.5 py-1 text-[11px] text-muted-foreground">
-                                        暂无其他 Worktree
-                                      </div>
-                                    ) : (
-                                      wtList.map((wt) => {
-                                        const isCurrent = wt.path === mount.activeTargetPath;
-                                        return (
-                                          <button
-                                            key={wt.path}
-                                            type="button"
-                                            disabled={isCurrent}
-                                            onClick={() =>
-                                              void handleSwitchWorktree(mount, {
-                                                targetWorktreePath: wt.path,
-                                              })
-                                            }
-                                            className={cn(
-                                              'flex w-full items-center justify-between rounded px-1.5 py-1 text-left font-mono text-[11px] cursor-pointer',
-                                              isCurrent
-                                                ? 'bg-primary/10 text-primary'
-                                                : 'hover:bg-accent',
-                                            )}
-                                          >
-                                            <span className="truncate">{wt.branch || wt.path}</span>
-                                            {isCurrent ? <Check className="size-3 shrink-0" /> : null}
-                                          </button>
-                                        );
-                                      })
-                                    )}
-                                  </div>
-                                )}
-                              </div>
-                            ) : null}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  ) : null}
-
-                  {/* 项目库多选清单 */}
-                  {registeredRepos.length === 0 ? (
-                    <div className="rounded-lg bg-muted/45 px-2.5 py-2.5 text-[11.5px] text-muted-foreground">
-                      项目库为空；当前为 0 挂载纯对话模式，亦可随时登记仓库目录。
-                    </div>
-                  ) : (
-                    <div className="max-h-44 space-y-0.5 overflow-y-auto">
-                      {registeredRepos.map((repo) => {
-                        const matchedMount = isSessionProjectMode
-                          ? mounts.find(
-                              (m) =>
-                                m.repoId === repo.repoId ||
-                                m.originRootPath === repo.originRootPath,
-                            )
-                          : undefined;
-                        const active = isSessionProjectMode
-                          ? Boolean(matchedMount)
-                          : draftRepoIds.includes(repo.repoId);
-                        const isBusy = busyRepoKey === repo.repoId;
-                        return (
-                          <button
-                            key={repo.repoId}
-                            type="button"
-                            disabled={Boolean(busyRepoKey)}
-                            onClick={() => void handleToggleRepo(repo.repoId, matchedMount)}
-                            className={cn(
-                              'flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left tx-fast cursor-pointer hover:bg-accent',
-                              active && 'bg-accent/70',
-                            )}
-                          >
-                            <span className="min-w-0">
-                              <span className="block truncate font-medium text-foreground">
-                                {repo.displayName}
-                              </span>
-                              <span className="block truncate font-mono text-[10.5px] text-muted-foreground">
-                                {repo.originRootPath}
-                              </span>
-                            </span>
-                            <span
-                              className={cn(
-                                'flex size-4 shrink-0 items-center justify-center rounded border',
-                                active
-                                  ? 'border-primary bg-primary text-primary-foreground'
-                                  : 'border-input',
-                              )}
-                            >
-                              {isBusy ? (
-                                <Loader2 className="size-3 spin-slow" />
-                              ) : active ? (
-                                <Check className="size-3" strokeWidth={2.4} />
-                              ) : null}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-
-                  {onOpenProjectSettings ? (
-                    <div className="border-t border-border/70 pt-1">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setProjectOpen(false);
-                          onOpenProjectSettings();
-                        }}
-                        className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-                      >
-                        <span className="flex items-center gap-1.5">
-                          <Settings className="size-3.5" strokeWidth={1.75} />
-                          <span>管理项目库…</span>
-                        </span>
-                        <span className="text-[10.5px] opacity-75">设置</span>
-                      </button>
-                    </div>
-                  ) : null}
+                  <ProjectCommandPopoverBody
+                    isSessionMode={isSessionProjectMode}
+                    registeredRepos={registeredRepos}
+                    mounts={mounts}
+                    draftRepoIds={draftRepoIds}
+                    busyKey={busyRepoKey}
+                    expandedMountId={expandedMountId}
+                    loadingWtMountId={loadingWtMountId}
+                    worktreesByMountId={worktreesByMountId}
+                    onToggleRepo={handleToggleRepo}
+                    onClearAll={handleClearToPureChat}
+                    onToggleWorktree={handleToggleWorktreeList}
+                    onCloseWorktree={handleCloseWorktree}
+                    onSwitchWorktree={handleSwitchWorktree}
+                    allowCreateBranch={isSessionProjectMode}
+                    onOpenProjectSettings={onOpenProjectSettings}
+                    onClose={() => handleProjectOpenChange(false)}
+                  />
                 </Popover.Popup>
               </Popover.Positioner>
             </Popover.Portal>
@@ -790,7 +676,7 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
                 'inline-flex h-6 items-center gap-1.5 rounded-md px-2 tx-fast cursor-pointer hover:bg-accent/70',
                 draftSkillNames.length > 0 ? 'text-foreground/90' : 'hover:text-foreground',
               )}
-              title="动态 Skill 开关（托管隔离）"
+              title="选择对话技能"
             >
               <Sparkles
                 className={cn(
@@ -811,59 +697,138 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
               >
                 <Popover.Popup
                   data-slot="context-strip-draft-skills-popover"
-                  className="composer-baseui-popup popover-glass w-[min(308px,calc(100vw-24px))] space-y-1 rounded-xl border border-border p-2 text-[12px] text-popover-foreground outline-none"
+                  className="composer-baseui-popup popover-glass w-[min(340px,calc(100vw-24px))] overflow-hidden rounded-2xl border border-[var(--popover-border)] p-0 text-[12px] text-popover-foreground outline-none"
                 >
-                  <div className="flex items-center justify-between px-1.5 py-0.5 text-[11px] text-muted-foreground">
-                    <span className="font-medium text-foreground">动态 Skill（Verdor 托管隔离）</span>
-                    <span>开聊生效</span>
-                  </div>
-                  {workspaceSkills.length === 0 ? (
-                    <div className="rounded-lg bg-muted/45 px-2.5 py-3 text-[11.5px] text-muted-foreground">
-                      开启对话后将自动加载当前工作区与全局可用 Skills 并支持零重启热切换。
+                  {/* 微沉页眉 */}
+                  <div className="flex items-center justify-between gap-2 border-b border-[var(--popover-hairline)] bg-[var(--popover-rail)] px-3.5 py-2.5">
+                    <div className="flex items-center gap-2">
+                      <span className="flex size-6 shrink-0 items-center justify-center rounded-lg border border-primary/25 bg-primary/12 text-primary">
+                        <Sparkles className="size-3.5" strokeWidth={1.8} />
+                      </span>
+                      <span className="text-[12.5px] font-semibold text-foreground">对话技能</span>
+                      {workspaceSkills.length > 0 ? (
+                        <span className="font-mono text-[11px] text-muted-foreground tabular">
+                          {draftSkillNames.length}/{workspaceSkills.length}
+                        </span>
+                      ) : null}
                     </div>
-                  ) : (
-                    <div className="max-h-52 space-y-0.5 overflow-y-auto">
-                      {workspaceSkills.map((sk) => {
-                        const active = draftSkillNames.includes(sk.name);
-                        return (
-                          <button
-                            key={sk.name}
-                            type="button"
-                            onClick={() => onToggleDraftSkill?.(sk.name)}
-                            className="flex w-full items-start justify-between gap-2 rounded-lg px-2 py-1.5 text-left tx-fast cursor-pointer hover:bg-accent"
-                          >
-                            <span className="min-w-0">
-                              <span className="flex items-center gap-1.5">
-                                <span className="truncate font-mono text-[12px] font-medium text-foreground">
-                                  {sk.name}
+                    <span className="rounded-full bg-muted/80 px-2 py-0.5 text-[10.5px] text-muted-foreground">
+                      发送后生效
+                    </span>
+                  </div>
+
+                  {/* 多技能时自动浮现轻量筛选栏 */}
+                  {workspaceSkills.length >= 4 ? (
+                    <div className="flex items-center gap-1.5 border-b border-[var(--popover-hairline)] px-3 py-2">
+                      <Search className="size-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+                      <input
+                        type="text"
+                        value={draftSkillQuery}
+                        onChange={(e) => setDraftSkillQuery(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Escape' && draftSkillQuery) {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setDraftSkillQuery('');
+                          }
+                        }}
+                        placeholder="筛选技能名称或说明…"
+                        aria-label="筛选对话技能"
+                        className="min-w-0 flex-1 bg-transparent text-[12px] text-foreground placeholder:text-muted-foreground/75 focus:outline-none"
+                      />
+                      {draftSkillQuery ? (
+                        <button
+                          type="button"
+                          onClick={() => setDraftSkillQuery('')}
+                          aria-label="清空技能筛选"
+                          className="flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
+                        >
+                          <X className="size-3" strokeWidth={1.75} />
+                        </button>
+                      ) : null}
+                    </div>
+                  ) : null}
+
+                  {/* 主体列表或柔和空态 */}
+                  <div className="max-h-60 overflow-y-auto px-2 py-2.5">
+                    {workspaceSkills.length === 0 ? (
+                      <div className="rounded-xl border border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] px-3.5 py-4 text-center">
+                        <div className="text-[12.5px] font-medium text-foreground">
+                          开启对话后自动发现技能
+                        </div>
+                        <p className="mt-1 text-[11.5px] leading-relaxed text-muted-foreground">
+                          将自动加载当前项目与全局可用技能，对话中途也可随时开关切换。
+                        </p>
+                      </div>
+                    ) : filteredDraftSkills.length === 0 ? (
+                      <div className="py-5 text-center text-[11.5px] text-muted-foreground">
+                        未找到匹配「{draftSkillQuery.trim()}」的技能
+                      </div>
+                    ) : (
+                      <div className="space-y-0.5">
+                        {filteredDraftSkills.map((sk) => {
+                          const active = draftSkillNames.includes(sk.name);
+                          const scopeMeta = resolveSkillScopeMeta(sk.scope);
+                          return (
+                            <button
+                              key={sk.name}
+                              type="button"
+                              onClick={() => onToggleDraftSkill?.(sk.name)}
+                              className={cn(
+                                'flex w-full items-start gap-2.5 rounded-[10px] px-2.5 py-2 text-left tx-fast cursor-pointer',
+                                active
+                                  ? 'bg-primary/8 ring-1 ring-primary/20'
+                                  : 'hover:bg-accent/65',
+                              )}
+                            >
+                              <span
+                                className={cn(
+                                  'mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-[5px] border tx-fast',
+                                  active
+                                    ? 'border-primary bg-primary text-primary-foreground'
+                                    : 'border-input bg-background/70',
+                                )}
+                              >
+                                {active ? <Check className="size-3" strokeWidth={2.4} /> : null}
+                              </span>
+                              <span className="min-w-0 flex-1">
+                                <span className="flex items-center gap-1.5">
+                                  <span className="truncate font-mono text-[12px] font-medium text-foreground">
+                                    {sk.name}
+                                  </span>
+                                  {sk.scope ? (
+                                    <span
+                                      className={cn(
+                                        'inline-flex shrink-0 items-center rounded border px-1.5 py-0.2 text-[10px] font-medium leading-tight',
+                                        scopeMeta.className,
+                                      )}
+                                    >
+                                      {scopeMeta.label}
+                                    </span>
+                                  ) : null}
                                 </span>
-                                {sk.scope ? (
-                                  <span className="rounded bg-muted px-1 text-[10px] text-muted-foreground">
-                                    {sk.scope}
+                                {sk.description ? (
+                                  <span className="mt-0.5 block truncate text-[11px] text-muted-foreground">
+                                    {sk.description}
                                   </span>
                                 ) : null}
                               </span>
-                              {sk.description ? (
-                                <span className="block truncate text-[11px] text-muted-foreground">
-                                  {sk.description}
-                                </span>
-                              ) : null}
-                            </span>
-                            <span
-                              className={cn(
-                                'mt-0.5 flex size-4 shrink-0 items-center justify-center rounded border',
-                                active
-                                  ? 'border-primary bg-primary text-primary-foreground'
-                                  : 'border-input',
-                              )}
-                            >
-                              {active ? <Check className="size-3" strokeWidth={2.4} /> : null}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* 贴底状态脚栏 */}
+                  <div className="flex items-center justify-between gap-2 border-t border-[var(--popover-hairline)] bg-[var(--popover-footer)] px-3.5 py-2 text-[11px] text-muted-foreground">
+                    <span>
+                      {draftSkillNames.length > 0
+                        ? `已预选 ${draftSkillNames.length} 项技能`
+                        : '按需加载 · 不改动原项目目录'}
+                    </span>
+                    <span className="opacity-75">首条消息生效</span>
+                  </div>
                 </Popover.Popup>
               </Popover.Positioner>
             </Popover.Portal>
@@ -921,82 +886,143 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
             >
               <Popover.Popup
                 data-slot="context-strip-window-popover"
-                className="composer-baseui-popup popover-glass w-64 space-y-2 rounded-xl border border-border p-3 text-[12px] text-popover-foreground outline-none"
+                className="composer-baseui-popup popover-glass w-[min(308px,calc(100vw-24px))] overflow-hidden rounded-2xl border border-[var(--popover-border)] p-0 text-[12px] text-popover-foreground outline-none"
               >
-                <div className="flex items-center justify-between">
-                  <span className="font-medium text-foreground">上下文窗口与 Token 用量</span>
-                  <span className="font-mono text-[11px] text-primary tabular">{ctxPct}%</span>
-                </div>
-                <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-                  <div
-                    className="h-full rounded-full bg-primary"
-                    style={{ width: `${ctxPct}%` }}
-                  />
-                </div>
-                <div className="flex items-center justify-between font-mono text-[11px] text-muted-foreground tabular">
-                  <span>
-                    {effectiveContextUsage.usedTokens.toLocaleString()} /{' '}
-                    {effectiveContextUsage.maxTokens.toLocaleString()}
-                  </span>
-                  {typeof effectiveContextUsage.costUsd === 'number' &&
-                  effectiveContextUsage.costUsd > 0 ? (
-                    <span>${effectiveContextUsage.costUsd.toFixed(4)}</span>
-                  ) : null}
-                </div>
-                {(effectiveContextUsage.inputTokens !== undefined ||
-                  effectiveContextUsage.outputTokens !== undefined ||
-                  effectiveContextUsage.thoughtTokens !== undefined ||
-                  effectiveContextUsage.cacheReadTokens !== undefined) ? (
-                  <div
-                    data-slot="context-strip-token-breakdown"
-                    className="grid grid-cols-2 gap-1.5 rounded-lg border border-border/70 bg-muted/35 p-2 font-mono text-[10.5px] tabular"
-                  >
-                    <div className="flex items-center justify-between gap-1 text-muted-foreground">
-                      <span>输入</span>
-                      <span className="text-foreground">
-                        {(effectiveContextUsage.inputTokens ?? 0).toLocaleString()}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between gap-1 text-muted-foreground">
-                      <span>输出</span>
-                      <span className="text-foreground">
-                        {(effectiveContextUsage.outputTokens ?? 0).toLocaleString()}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between gap-1 text-muted-foreground">
-                      <span>思考</span>
-                      <span
-                        data-slot="context-strip-thought-tokens"
-                        className={
-                          (effectiveContextUsage.thoughtTokens ?? 0) > 0
-                            ? 'font-semibold text-primary'
-                            : 'text-foreground'
-                        }
+                {/* 微沉页眉 */}
+                <div className="flex items-center justify-between gap-2 border-b border-[var(--popover-hairline)] bg-[var(--popover-rail)] px-3.5 py-2.5">
+                  <div className="flex items-center gap-2">
+                    <span className="flex size-6 shrink-0 items-center justify-center rounded-lg border border-border/80 bg-background/70">
+                      <svg
+                        className="size-3.5 -rotate-90"
+                        viewBox="0 0 20 20"
+                        aria-hidden="true"
                       >
-                        {(effectiveContextUsage.thoughtTokens ?? 0).toLocaleString()}
-                      </span>
+                        <circle
+                          cx="10"
+                          cy="10"
+                          r="7"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeOpacity="0.2"
+                          strokeWidth="2.8"
+                        />
+                        <circle
+                          cx="10"
+                          cy="10"
+                          r="7"
+                          fill="none"
+                          stroke={ctxNearLimit ? 'var(--verdor-amber)' : 'var(--primary)'}
+                          strokeWidth="2.8"
+                          strokeDasharray={String(circleCircumference)}
+                          strokeDashoffset={strokeDashoffset}
+                          strokeLinecap="round"
+                        />
+                      </svg>
+                    </span>
+                    <span className="text-[12.5px] font-semibold text-foreground">上下文窗口</span>
+                  </div>
+                  <span
+                    className={cn(
+                      'rounded-full px-2 py-0.5 font-mono text-[11px] font-semibold tabular',
+                      ctxNearLimit
+                        ? 'bg-amber/15 text-amber'
+                        : 'bg-primary/12 text-primary',
+                    )}
+                  >
+                    {ctxPct}%
+                  </span>
+                </div>
+
+                {/* 主体进度与四格微凹指标 */}
+                <div className="space-y-3 p-3.5">
+                  <div className="space-y-1.5">
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                      <div
+                        className={cn(
+                          'h-full rounded-full',
+                          ctxNearLimit ? 'bg-amber' : 'bg-primary',
+                        )}
+                        style={{ width: `${ctxPct}%` }}
+                      />
                     </div>
-                    <div className="flex items-center justify-between gap-1 text-muted-foreground">
-                      <span>缓存</span>
-                      <span className="text-foreground">
-                        {(effectiveContextUsage.cacheReadTokens ?? 0).toLocaleString()}
+                    <div className="flex items-center justify-between font-mono text-[11px] text-muted-foreground tabular">
+                      <span>
+                        {effectiveContextUsage.usedTokens.toLocaleString()} /{' '}
+                        {effectiveContextUsage.maxTokens.toLocaleString()}
                       </span>
+                      {typeof effectiveContextUsage.costUsd === 'number' &&
+                      effectiveContextUsage.costUsd > 0 ? (
+                        <span className="text-foreground/85">
+                          ${effectiveContextUsage.costUsd.toFixed(4)}
+                        </span>
+                      ) : null}
                     </div>
                   </div>
-                ) : null}
+
+                  {(effectiveContextUsage.inputTokens !== undefined ||
+                    effectiveContextUsage.outputTokens !== undefined ||
+                    effectiveContextUsage.thoughtTokens !== undefined ||
+                    effectiveContextUsage.cacheReadTokens !== undefined) ? (
+                    <div
+                      data-slot="context-strip-token-breakdown"
+                      className="grid grid-cols-2 gap-1.5 tabular"
+                    >
+                      <div className="rounded-[10px] border border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] px-2.5 py-2">
+                        <div className="text-[10.5px] text-muted-foreground">输入</div>
+                        <div className="mt-0.5 font-mono text-[12px] font-medium text-foreground">
+                          {(effectiveContextUsage.inputTokens ?? 0).toLocaleString()}
+                        </div>
+                      </div>
+                      <div className="rounded-[10px] border border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] px-2.5 py-2">
+                        <div className="text-[10.5px] text-muted-foreground">输出</div>
+                        <div className="mt-0.5 font-mono text-[12px] font-medium text-foreground">
+                          {(effectiveContextUsage.outputTokens ?? 0).toLocaleString()}
+                        </div>
+                      </div>
+                      <div className="rounded-[10px] border border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] px-2.5 py-2">
+                        <div className="text-[10.5px] text-muted-foreground">思考</div>
+                        <div
+                          data-slot="context-strip-thought-tokens"
+                          className={cn(
+                            'mt-0.5 font-mono text-[12px] font-medium',
+                            (effectiveContextUsage.thoughtTokens ?? 0) > 0
+                              ? 'font-semibold text-primary'
+                              : 'text-foreground',
+                          )}
+                        >
+                          {(effectiveContextUsage.thoughtTokens ?? 0).toLocaleString()}
+                        </div>
+                      </div>
+                      <div className="rounded-[10px] border border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] px-2.5 py-2">
+                        <div className="text-[10.5px] text-muted-foreground">缓存命中</div>
+                        <div className="mt-0.5 font-mono text-[12px] font-medium text-foreground">
+                          {(effectiveContextUsage.cacheReadTokens ?? 0).toLocaleString()}
+                        </div>
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+
+                {/* 贴底动作脚栏 */}
                 {onCompactContext ? (
-                  <button
-                    type="button"
-                    disabled={compactDisabled}
-                    data-slot="context-strip-compact-btn"
-                    onClick={() => {
-                      setCtxOpen(false);
-                      onCompactContext();
-                    }}
-                    className="w-full rounded-lg border border-border bg-muted/45 px-2.5 py-1.5 text-[11.5px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent disabled:pointer-events-none disabled:opacity-50"
-                  >
-                    立即触发 /compact 压缩上下文
-                  </button>
+                  <div className="border-t border-[var(--popover-hairline)] bg-[var(--popover-footer)] px-2.5 py-2">
+                    <button
+                      type="button"
+                      disabled={compactDisabled}
+                      data-slot="context-strip-compact-btn"
+                      onClick={() => {
+                        setCtxOpen(false);
+                        onCompactContext();
+                      }}
+                      className="flex w-full items-center justify-between rounded-lg px-2 py-1 text-[11.5px] font-medium text-foreground/90 tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-45"
+                    >
+                      <span className="inline-flex items-center gap-1.5">
+                        <Minimize2 className="size-3.5 text-primary" strokeWidth={1.8} />
+                        <span>压缩对话上下文</span>
+                      </span>
+                      <span className="font-mono text-[10.5px] text-muted-foreground">/compact</span>
+                    </button>
+                  </div>
                 ) : null}
               </Popover.Popup>
             </Popover.Positioner>

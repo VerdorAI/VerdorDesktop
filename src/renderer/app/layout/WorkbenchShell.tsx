@@ -7,6 +7,7 @@ import { Outlet, useLocation, useNavigate } from '@tanstack/react-router';
 import { CommandPalette } from '@/components/common/CommandPalette';
 import { ToastViewport } from '@/components/common/ToastViewport';
 import { Drawer, DrawerContent, DrawerTitle } from '@/components/ui/drawer';
+import { DiagnosticsModal } from '@/features/harness-config';
 import { FloatingBoardOverlay, RightSideStack } from '@/features/right-side';
 import { SidebarHoverPeek, SidebarPanel } from '@/features/sidebar';
 import { dismissTopmostEscapeLayer, registerKeybindings } from '@/lib/keybindings';
@@ -187,6 +188,11 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
           const ui = useUiStore.getState();
           const dismissed = dismissTopmostEscapeLayer([
             {
+              id: 'diagnostics-modal',
+              isActive: () => ui.diagnosticsModalOpen,
+              dismiss: () => ui.setDiagnosticsModalOpen(false),
+            },
+            {
               id: 'command-palette',
               isActive: () => ui.commandPaletteOpen,
               dismiss: () => ui.setCommandPaletteOpen(false),
@@ -309,8 +315,9 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
         isMobileViewport={isMobileViewport}
       />
 
-      {/* 4. 全局最高层级浮层：命令面板（Z-40）与 Toast 队列（Z-50） */}
+      {/* 4. 全局最高层级浮层：命令面板、L3 按需诊断弹窗（Z-40）与 Toast 队列（Z-50） */}
       <CommandPalette />
+      <DiagnosticsModal />
       <ToastViewport />
     </div>
   );

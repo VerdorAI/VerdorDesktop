@@ -71,6 +71,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
 
   const open = useUiStore((s) => s.commandPaletteOpen);
   const setOpen = useUiStore((s) => s.setCommandPaletteOpen);
+  const setDiagnosticsModalOpen = useUiStore((s) => s.setDiagnosticsModalOpen);
   const resolvedTheme = useUiStore((s) => s.resolvedTheme);
   const setTheme = useUiStore((s) => s.setTheme);
   const motionMode = useUiStore((s) => s.motionMode);
@@ -198,6 +199,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
   const shortcutSidebar = React.useMemo(() => formatKeybindingHint('mod+\\'), []);
   const shortcutRight = React.useMemo(() => formatKeybindingHint('mod+.'), []);
 
+  const openDiagnosticsModal = React.useCallback(() => {
+    setDiagnosticsModalOpen(true);
+  }, [setDiagnosticsModalOpen]);
+
   const { rightSideItems, workbenchItems, nodeItems } = React.useMemo(
     () =>
       buildCommandPaletteActionGroups({
@@ -224,6 +229,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
         toggleSidebar,
         setMotionMode,
         pushToast,
+        openDiagnosticsModal,
         navigateTo: ({ to, params }) => {
           void navigate({ to: to as never, params: params as never });
         },
@@ -253,6 +259,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
       toggleSidebar,
       setMotionMode,
       pushToast,
+      openDiagnosticsModal,
       navigate,
     ],
   );
@@ -399,7 +406,12 @@ CommandPalette.displayName = 'CommandPalette';
 function renderActionCommandItem(item: CommandActionItem): React.ReactElement {
   const Icon = item.icon;
   return (
-    <CommandItem key={item.key} value={item.value} onSelect={item.onSelect}>
+    <CommandItem
+      key={item.key}
+      value={item.value}
+      data-slot={item.dataSlot}
+      onSelect={item.onSelect}
+    >
       <Icon
         className={cn('size-4', item.iconClassName ?? 'text-muted-foreground')}
         strokeWidth={1.75}

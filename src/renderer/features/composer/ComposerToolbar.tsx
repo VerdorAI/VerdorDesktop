@@ -167,9 +167,9 @@ export function ComposerToolbar({
   const sendTooltip = isTurnRunning
     ? hasServerQueue
       ? runningMode === 'steer'
-        ? '发送 Steer 即时插队指令 (Enter)'
-        : '加入服务端 FollowUp 队列 (Enter)'
-      : '加入本机待发暂存队列 (Enter)'
+        ? '运行中插队调整方向 (Enter)'
+        : '加入待发队列，完成后继续 (Enter)'
+      : '加入待发队列 (Enter)'
     : '发送消息 (Enter)';
 
   return (
@@ -184,8 +184,8 @@ export function ComposerToolbar({
             type="button"
             disabled={isDisconnected}
             data-slot="composer-plus-trigger"
-            aria-label="添加附件、引用、插件实体或指令"
-            title="添加外部文件、在光标处插入 @ Daemon 引用、# 插件扩展或 / 指令"
+            aria-label="添加文件、引用或指令"
+            title="添加图片或文件、引用文件与对话 (@)、扩展引用 (#) 或使用指令 (/)"
             className={cn(
               'flex size-7 items-center justify-center rounded-lg border border-border/80 bg-muted/40 text-foreground/85 tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-45',
               plusOpen && 'border-primary/45 bg-accent text-foreground',
@@ -229,12 +229,12 @@ export function ComposerToolbar({
                       <Paperclip className="size-4 shrink-0 text-primary" strokeWidth={1.75} />
                       <span className="min-w-0">
                         <span className="block font-medium text-foreground">
-                          添加外部图片 / 文件
+                          添加图片或文件
                         </span>
                         <span className="block truncate text-[11px] text-muted-foreground">
                           {supportsImage
-                            ? '附于输入舱上方外部附件托盘'
-                            : '当前引擎仅限非图片外部文件'}
+                            ? '附加到当前消息'
+                            : '当前智能体仅支持非图片文件'}
                         </span>
                       </span>
                     </button>
@@ -256,10 +256,10 @@ export function ComposerToolbar({
                         <AtSign className="size-4 shrink-0 text-lapis" strokeWidth={1.75} />
                         <span className="min-w-0">
                           <span className="block font-medium text-foreground">
-                            引用文件 / 其他对话
+                            文件与对话 (@)
                           </span>
                           <span className="block truncate text-[11px] text-muted-foreground">
-                            Daemon 内置 · 插入当前光标后面
+                            引用项目文件或历史对话，插入光标位置
                           </span>
                         </span>
                       </span>
@@ -284,9 +284,9 @@ export function ComposerToolbar({
                       <span className="flex min-w-0 items-center gap-2.5">
                         <Hash className="size-4 shrink-0 text-primary" strokeWidth={1.75} />
                         <span className="min-w-0">
-                          <span className="block font-medium text-foreground">插件实体扩展</span>
+                          <span className="block font-medium text-foreground">扩展引用 (#)</span>
                           <span className="block truncate text-[11px] text-muted-foreground">
-                            Plugin Mention API · 插入光标后面
+                            引用已启用扩展提供的内容
                           </span>
                         </span>
                       </span>
@@ -315,10 +315,10 @@ export function ComposerToolbar({
                         />
                         <span className="min-w-0">
                           <span className="block font-medium text-foreground">
-                            内部指令 & Skill 兼容
+                            指令与技能 (/)
                           </span>
                           <span className="block truncate text-[11px] text-muted-foreground">
-                            内建命令与 /skill 调用 · 插入光标处
+                            使用快捷指令与工作流技能
                           </span>
                         </span>
                       </span>
@@ -332,7 +332,7 @@ export function ComposerToolbar({
                 {plusView === 'mention' ? (
                   <div className="space-y-0.5">
                     <div className="flex items-center justify-between px-2 py-1 text-[11px] text-muted-foreground">
-                      <span className="font-medium text-foreground">Daemon 内置引用 (@)</span>
+                      <span className="font-medium text-foreground">文件与对话 (@)</span>
                       <button
                         type="button"
                         onClick={() => setPlusView('root')}
@@ -377,7 +377,7 @@ export function ComposerToolbar({
                 {plusView === 'hash' ? (
                   <div className="space-y-0.5">
                     <div className="flex items-center justify-between px-2 py-1 text-[11px] text-muted-foreground">
-                      <span className="font-medium text-foreground">插件扩展资源 (#)</span>
+                      <span className="font-medium text-foreground">扩展引用 (#)</span>
                       <button
                         type="button"
                         onClick={() => setPlusView('root')}
@@ -419,7 +419,7 @@ export function ComposerToolbar({
                 {plusView === 'slash' ? (
                   <div className="space-y-0.5">
                     <div className="flex items-center justify-between px-2 py-1 text-[11px] text-muted-foreground">
-                      <span className="font-medium text-foreground">内部指令 & Skill 兼容 (/)</span>
+                      <span className="font-medium text-foreground">指令与技能 (/)</span>
                       <button
                         type="button"
                         onClick={() => setPlusView('root')}
@@ -536,11 +536,11 @@ export function ComposerToolbar({
           ) : (
             <span
               data-slot="composer-local-queue-badge"
-              title="当前 Provider 无服务端队列，发送内容将暂存于本机待发队列并在本轮完成后安全续发"
+              title="运行中发送的消息将排队，待本轮完成后自动发出"
               className="hidden items-center gap-1 rounded-md bg-muted/60 px-2 py-0.5 text-[11px] text-muted-foreground sm:inline-flex"
             >
               <span className="size-1.5 rounded-full bg-primary/70" />
-              <span>本机排队</span>
+              <span>自动排队</span>
             </span>
           )
         ) : null}

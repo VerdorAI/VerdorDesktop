@@ -101,20 +101,19 @@ function buildHighlightUnsafeCss(
   highlightStart?: number,
   highlightEnd?: number,
 ): string {
-  const surface = themeType === 'dark' ? '#141518' : '#faf9f5';
   const baseCss = `
     :host {
       --diffs-font-size: 11.5px;
       --diffs-line-height: 18px;
-      --diffs-bg: ${surface};
+      --diffs-bg: var(--background);
     }
   `;
   if (highlightStart === undefined || highlightStart < 1) {
     return baseCss;
   }
   const end = Math.max(highlightStart, highlightEnd ?? highlightStart);
-  const bg = themeType === 'dark' ? 'rgba(91, 132, 196, 0.16)' : 'rgba(29, 60, 110, 0.10)';
-  const border = themeType === 'dark' ? '#5b84c4' : '#1d3c6e';
+  const mixPct = themeType === 'dark' ? '16%' : '10%';
+  const bg = `color-mix(in srgb, var(--verdor-lapis) ${mixPct}, transparent)`;
   const selectors: string[] = [];
   const capEnd = Math.min(end, highlightStart + 40);
   for (let ln = highlightStart; ln <= capEnd; ln++) {
@@ -124,7 +123,7 @@ function buildHighlightUnsafeCss(
     ${baseCss}
     ${selectors.join(', ')} {
       background: ${bg} !important;
-      box-shadow: inset 3px 0 0 ${border};
+      box-shadow: inset 3px 0 0 var(--verdor-lapis);
     }
   `;
 }

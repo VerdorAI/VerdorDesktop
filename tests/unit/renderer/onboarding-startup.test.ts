@@ -26,9 +26,14 @@ vi.mock('zustand', async () => {
 import type { VerdorClient } from '@shared/contracts/desktop-api';
 import type { ConnectionConfig, ConnectionState, LocalDaemonProbeResult } from '@shared/types/index';
 import { createVerdorRouter } from '@/app/routes';
+import { buildCommandPaletteActionGroups } from '@/components/common/commandPaletteItems';
 import { ConnectionPage } from '@/features/connection';
 import { SettingsPage } from '@/features/harness-config';
-import { resetVerdorClientForTests, setVerdorClientForTests } from '@/platform/runtime';
+import {
+  resetVerdorClientForTests,
+  setSimulatedRuntimeOverride,
+  setVerdorClientForTests,
+} from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useUiStore } from '@/stores/ui.store';
 import { sanitizePreferences } from '../../../src/main/storage/store-sanitize';
@@ -37,7 +42,7 @@ function createConnectedState(mode: 'ephemeral' | 'persistent'): ConnectionState
   return {
     status: 'connected',
     mode,
-    transportLabel: mode === 'ephemeral' ? '临时边车 (--ephemeral UDS)' : '常驻 Daemon (UDS)',
+    transportLabel: mode === 'ephemeral' ? '本机随应用运行' : '本机后台运行',
     endpointAddress: '/tmp/verdor-test.sock',
     clientId: 'client-test',
     handshake: {
@@ -222,31 +227,32 @@ describe('startup onboarding, default ephemeral runtime & launch mode switching'
   });
 
   it('renders draggable top bar and welcome onboarding card on first launch, and hides onboarding after saved', () => {
-    useUiStore.getState().setSimulatedRuntime('electron');
+    setSimulatedRuntimeOverride('electron');
 
     const firstLaunchHtml = renderWithRouter(React.createElement(ConnectionPage), '/connect');
     expect(firstLaunchHtml).toContain('data-slot="connection-page"');
-    expect(firstLaunchHtml).toContain('--background:#faf9f5');
     expect(firstLaunchHtml).toContain('data-slot="connect-title-bar"');
     expect(firstLaunchHtml).toContain('app-region:drag');
     expect(firstLaunchHtml).toContain('pl-[92px]');
     expect(firstLaunchHtml).toContain('data-slot="welcome-onboarding-card"');
+    expect(firstLaunchHtml).toContain('data-slot="onboarding-probe-status"');
     expect(firstLaunchHtml).toContain('data-slot="onboarding-mode-ephemeral"');
     expect(firstLaunchHtml).toContain('data-slot="onboarding-mode-persistent"');
     expect(firstLaunchHtml).toContain('data-slot="onboarding-save-enter-btn"');
-    expect(firstLaunchHtml).toContain('直接启动（本机临时运行时）');
-    expect(firstLaunchHtml).toContain('后台运行（本机常驻 Daemon）');
-    expect(firstLaunchHtml).toContain('未检测到运行中的 Daemon');
+    expect(firstLaunchHtml).toContain('随应用启动与退出');
+    expect(firstLaunchHtml).toContain('后台常驻运行');
+    expect(firstLaunchHtml).toContain('请选择偏好的启动方式');
     expect(firstLaunchHtml).toContain('风过竹林幽处静');
     expect(firstLaunchHtml).toContain('id="manual-nodes-section"');
-    expect(firstLaunchHtml).toContain('本机常驻');
-    expect(firstLaunchHtml).toContain('临时试用边车（Ephemeral）');
+    expect(firstLaunchHtml).toContain('data-slot="local-daemon-persistent-card"');
+    expect(firstLaunchHtml).toContain('data-slot="local-daemon-ephemeral-card"');
+    expect(firstLaunchHtml).toContain('本机服务');
 
     useUiStore.setState({ onboardingCompleted: true });
     const savedLaunchHtml = renderWithRouter(React.createElement(ConnectionPage), '/connect');
     expect(savedLaunchHtml).toContain('data-slot="connect-title-bar"');
     expect(savedLaunchHtml).not.toContain('data-slot="welcome-onboarding-card"');
-    expect(savedLaunchHtml).not.toContain('--background:#faf9f5');
+    expect(savedLaunchHtml).not.toContain('纸墨轩 · 首次启卷');
 
     useConnectionStore.setState({ startupAutoConnecting: true });
     const autoConnectHtml = renderWithRouter(React.createElement(ConnectionPage), '/connect');
@@ -254,12 +260,92 @@ describe('startup onboarding, default ephemeral runtime & launch mode switching'
     expect(autoConnectHtml).toContain('data-slot="startup-autoconnect-card"');
   });
 
-  it('renders launch mode switcher (直接启动 / 后台运行) in SettingsPage', () => {
-    useUiStore.getState().setSimulatedRuntime('electron');
-    const html = renderWithRouter(React.createElement(SettingsPage), '/nodes/local/settings');
-    expect(html).toContain('data-slot="settings-launch-mode"');
-    expect(html).toContain('本机运行时启动方式');
-    expect(html).toContain('直接启动');
-    expect(html).toContain('后台运行');
+  it('renders launch mode switcher and removes prototype toggles / resident diagnostics tab in SettingsPage', () => {
+    setSimulatedRuntimeOverride('electron');
+    const electronHtml = renderWithRouter(React.createElement(SettingsPage), '/nodes/local/settings');
+    expect(electronHtml).toContain('data-slot="settings-launch-mode"');
+    expect(electronHtml).toContain('data-slot="settings-launch-mode-ephemeral"');
+    expect(electronHtml).toContain('data-slot="settings-launch-mode-persistent"');
+    expect(electronHtml).toContain('随应用启动与退出');
+    expect(electronHtml).toContain('后台常驻运行');
+    expect(electronHtml).toContain('data-slot="settings-pet-overlay-option"');
+    expect(electronHtml).not.toContain('模拟部署运行态');
+    expect(electronHtml).not.toContain('节点与诊断');
+
+    // 纯 Web 运行态下隐藏不支持的独立桌面浮窗选项
+    setSimulatedRuntimeOverride('web');
+    const webHtml = renderWithRouter(React.createElement(SettingsPage), '/nodes/web/settings');
+    expect(webHtml).toContain('data-slot="settings-pet-placement"');
+    expect(webHtml).not.toContain('data-slot="settings-pet-overlay-option"');
+  });
+
+  it('exposes on-demand diagnostics action in CommandPalette that opens DiagnosticsModal', () => {
+    useUiStore.getState().setCommandPaletteOpen(true);
+    const groups = buildCommandPaletteActionGroups({
+      effectiveNodeId: 'local',
+      activeNodeId: 'local',
+      nodes: [],
+      resolvedTheme: 'light',
+      sidebarOpen: true,
+      rightOpen: false,
+      rightSplit: false,
+      boardPlacement: 'embedded',
+      setBoardPlacement: vi.fn(),
+      motionMode: 'full',
+      resolvedMotionMode: 'full',
+      shortcutSidebar: '⌘\\',
+      shortcutRight: '⌘.',
+      runAndClose: (action) => {
+        useUiStore.getState().setCommandPaletteOpen(false);
+        action();
+      },
+      openModuleInPane: vi.fn(),
+      setRightOpen: vi.fn(),
+      toggleRightSplit: vi.fn(),
+      toggleRight: vi.fn(),
+      setTheme: vi.fn(),
+      toggleSidebar: vi.fn(),
+      setMotionMode: vi.fn(),
+      pushToast: vi.fn(),
+      openDiagnosticsModal: () => useUiStore.getState().setDiagnosticsModalOpen(true),
+      navigateTo: vi.fn(),
+    });
+
+    const diagItem = groups.nodeItems.find((item) => item.key === 'open-diagnostics-modal');
+    expect(diagItem).toBeDefined();
+    expect(diagItem?.dataSlot).toBe('command-item-diagnostics');
+    expect(diagItem?.value).toContain('诊断');
+    expect(diagItem?.value).toContain('diagnostics');
+
+    diagItem?.onSelect();
+    expect(useUiStore.getState().diagnosticsModalOpen).toBe(true);
+    expect(useUiStore.getState().commandPaletteOpen).toBe(false);
+  });
+
+  it('tracks modal occlusion and lifts modal-nested popovers above --z-modal', async () => {
+    const { ModalLayerContext } = await import('@/components/ui/modal-layer-context');
+    const { DiagnosticsModal } = await import('@/features/harness-config/DiagnosticsModal');
+
+    // 验证 DiagnosticsModal 组件可安全渲染，并在关闭态不泄漏遮挡计数
+    useUiStore.getState().setDiagnosticsModalOpen(false);
+    const closedHtml = renderToStaticMarkup(React.createElement(DiagnosticsModal));
+    expect(closedHtml).toBe('');
+    expect(useUiStore.getState().modalOpenCount).toBe(0);
+
+    // 验证 ModalLayerContext 为模态内子组件提供层级标识
+    let capturedInsideModal = false;
+    const Probe = () => {
+      capturedInsideModal = React.useContext(ModalLayerContext);
+      return React.createElement('span', null, capturedInsideModal ? 'in-modal' : 'root');
+    };
+    const modalHtml = renderToStaticMarkup(
+      React.createElement(
+        ModalLayerContext.Provider,
+        { value: true },
+        React.createElement(Probe),
+      ),
+    );
+    expect(modalHtml).toContain('in-modal');
+    expect(capturedInsideModal).toBe(true);
   });
 });

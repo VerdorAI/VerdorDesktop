@@ -18,7 +18,6 @@ import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { sanitizeWorkspaceRpcRoot, useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
-import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import {
   ManualWorkspacePathDialog,
@@ -118,13 +117,9 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
   const nodeKey = activeNodeId || endpointAddress || 'default';
   const legacyDaemonMode = Boolean(unsupportedByNode[nodeKey]);
 
-  const simulatedRuntime = useUiStore((s) => s.simulatedRuntime);
   const setWorkspaceRoot = useWorkspaceStore((s) => s.setWorkspaceRoot);
 
-  const capabilities = React.useMemo(
-    () => getPlatformCapabilities(simulatedRuntime ?? undefined),
-    [simulatedRuntime],
-  );
+  const capabilities = getPlatformCapabilities();
 
   const draftSelectedRoot = React.useMemo(() => {
     if (draftRepoIds.length === 0) return '';
@@ -222,7 +217,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
           }
         }
         if (!workspace) {
-          const msg = '当前连接的旧版守护进程需先指定项目工作区目录，再开启新对话。';
+          const msg = '当前连接的服务版本较旧，请先选择项目文件夹再开启对话。';
           setError(msg);
           setManualPath('');
           setPathDialogOpen(true);
@@ -330,12 +325,8 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
   const welcomePlaceholder = legacyDaemonMode
     ? effectiveWorkspaceRoot
       ? `你想在 ${projectName} 中处理哪项任务？`
-      : '选择项目工作区，输入任务开启新对话…'
-    : draftRepoIds.length > 0
-      ? `已选 ${draftRepoIds.length} 个项目，直接输入任务（支持光标处 @ / # / /）…`
-      : registeredRepos.length > 0
-        ? '直接提问开启对话，键入 @ 引用文件/对话、# 插件实体或 / 指令…'
-        : '直接提问开启新对话（默认纯对话 0 挂载，随时在下方挂载项目）…';
+      : '选择项目文件夹，输入任务开启新对话…'
+    : '有什么可以帮你？输入 @ 引用文件，/ 使用指令…';
 
   const authDockNode = authGuide ? (
     <AuthGuideCard
@@ -397,10 +388,11 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
           </div>
         ) : null}
 
-        {/* 三枚低对比度快捷起步胶囊 */}
-        <div className="mt-4 flex flex-wrap justify-center gap-2">
+        {/* 快捷起步胶囊（仅展示当前立即可执行的正面建议） */}
+        <div data-slot="welcome-suggestions" className="mt-4 flex flex-wrap justify-center gap-2">
           <button
             type="button"
+            data-slot="welcome-suggestion-primary"
             onClick={() => {
               if (latestSession && activeNodeId) {
                 void navigate({
@@ -408,7 +400,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                   params: { nodeId: activeNodeId, sessionId: latestSession.sessionId },
                 });
               } else {
-                setDraftMarkup('帮我梳理当前仓库的核心目录结构与模块依赖关系。');
+                setDraftMarkup('帮我梳理当前项目的目录结构与模块职责。');
                 setSyncVersion((v) => v + 1);
               }
             }}
@@ -416,26 +408,28 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
           >
             {latestSession
               ? `继续「${(latestSession.title || '最近对话').slice(0, 18)}」`
-              : '梳理仓库目录与核心模块'}
+              : '梳理项目目录与模块职责'}
           </button>
 
           <button
             type="button"
+            data-slot="welcome-suggestion-troubleshoot"
+            onClick={() => {
+              setDraftMarkup('帮我排查最近的构建或测试报错，定位根因并给出修复方案。');
+              setSyncVersion((v) => v + 1);
+            }}
+            className="rounded-full border border-border bg-card px-3.5 py-1.5 text-[13px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+          >
+            排查构建或测试报错
+          </button>
+
+          <button
+            type="button"
+            data-slot="welcome-suggestion-connect-remote"
             onClick={() => void navigate({ to: '/connect' })}
             className="rounded-full border border-border bg-card px-3.5 py-1.5 text-[13px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
           >
-            切换远端 Hub E2EE 节点
-          </button>
-
-          <button
-            type="button"
-            data-open-diff="true"
-            disabled
-            aria-disabled="true"
-            title="开启对话并挂载项目后可用"
-            className="rounded-full border border-border bg-card px-3.5 py-1.5 text-[13px] text-muted-foreground opacity-45 cursor-not-allowed"
-          >
-            打开右侧 Git 变更面板（需先开启对话）
+            连接远端设备
           </button>
         </div>
       </div>

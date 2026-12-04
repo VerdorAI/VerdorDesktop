@@ -370,18 +370,15 @@ export const useConnectionStore = create<ConnectionStoreState>((set, get) => ({
 // 私有节点列表推导辅助
 // ==============================
 
-// 按连接配置档案名、握手主机名与传输标签依次生成用于展示的节点名称。
+// 按连接配置档案名与握手主机名生成用于展示的节点名称。
 function deriveNodeLabel(state: ConnectionState, config?: ConnectionConfig): string {
   if (config?.mode === 'remote' && config.profileName) {
     return config.profileName;
   }
   if (state.handshake?.hostname) {
-    return state.handshake.ephemeral
-      ? `${state.handshake.hostname} (临时边车)`
-      : state.handshake.hostname;
+    return state.handshake.hostname;
   }
-  if (state.transportLabel) return state.transportLabel;
-  return state.mode === 'ephemeral' ? '本地临时边车' : '本地 Daemon';
+  return '本机';
 }
 
 // 将最新连接快照合并进节点历史列表，若已存在相同 nodeId 则原地替换。

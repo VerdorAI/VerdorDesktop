@@ -89,7 +89,7 @@ export function SavedProfilesSection({
                     ? profile.transport === 'ssh_tunnel'
                       ? '立即建立 SSH 隧道连接'
                       : '载入并填写 Bearer Token 连接'
-                    : '当前纯静态 Web 运行态不支持该传输协议'
+                    : '网页端暂不支持该连接方式'
                 }
                 onClick={() => onQuickConnect(profile)}
               >

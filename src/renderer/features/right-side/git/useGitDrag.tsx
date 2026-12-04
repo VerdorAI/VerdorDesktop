@@ -68,7 +68,7 @@ export function useGitDrag(root: string) {
     },
     finish,
     ghost: position && createPortal(
-      <div className="pointer-events-none fixed z-[100] rounded-lg border border-border bg-card px-3 py-1.5 text-xs shadow-md"
+      <div className="pointer-events-none fixed z-[var(--z-toast)] rounded-lg border border-border bg-card px-3 py-1.5 text-xs shadow-md"
         style={{ left: position.x + 10, top: position.y + 12, transform: `rotate(${position.angle}deg)` }}>
         <span className={position.still ? 'inline-block motion-safe:animate-[verdor-file-sway_1.8s_ease-in-out_infinite]' : undefined}>{label}</span>
         <style>{'@keyframes verdor-file-sway{0%,100%{transform:rotate(-2deg)}50%{transform:rotate(2deg)}}'}</style>

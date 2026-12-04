@@ -12,7 +12,8 @@
     "build": "pnpm run build:electron && pnpm run build:renderer",
     "dev:renderer": "vite",
     "start": "pnpm run build && electron .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "check:ui-sop": "node scripts/check-ui-sop.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",

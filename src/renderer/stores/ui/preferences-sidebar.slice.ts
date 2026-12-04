@@ -3,7 +3,7 @@
  */
 
 import type { StateCreator } from 'zustand';
-import { getVerdorClient, setSimulatedRuntimeOverride } from '@/platform/runtime';
+import { getVerdorClient } from '@/platform/runtime';
 import {
   INITIAL_CODE_WRAP,
   INITIAL_LOCAL_LAUNCH_MODE,
@@ -54,6 +54,7 @@ type PreferencesSidebarActions = Pick<
   | 'markSessionRead'
   | 'setCommandPaletteOpen'
   | 'toggleCommandPalette'
+  | 'setDiagnosticsModalOpen'
   | 'adjustPopoverOpenCount'
   | 'setPopoverOpen'
   | 'adjustModalOpenCount'
@@ -61,7 +62,6 @@ type PreferencesSidebarActions = Pick<
   | 'setRightDragging'
   | 'setHoverCardOpen'
   | 'setWindowVisible'
-  | 'setSimulatedRuntime'
   | 'syncSystemMediaQueries'
   | 'pushToast'
   | 'dismissToast'
@@ -306,6 +306,10 @@ export const createPreferencesSidebarSlice: StateCreator<
     set((prev) => ({ commandPaletteOpen: !prev.commandPaletteOpen }));
   },
 
+  setDiagnosticsModalOpen: (diagnosticsModalOpen) => {
+    set({ diagnosticsModalOpen });
+  },
+
   adjustPopoverOpenCount: (delta) => {
     set((prev) => ({
       popoverOpenCount: Math.max(0, prev.popoverOpenCount + delta),
@@ -348,11 +352,6 @@ export const createPreferencesSidebarSlice: StateCreator<
       resolvedMotionMode: get().resolvedMotionMode,
       isWindowVisible,
     });
-  },
-
-  setSimulatedRuntime: (simulatedRuntime) => {
-    setSimulatedRuntimeOverride(simulatedRuntime);
-    set({ simulatedRuntime });
   },
 
   syncSystemMediaQueries: () => {

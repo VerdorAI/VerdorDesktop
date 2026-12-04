@@ -92,18 +92,16 @@ describe('Wave 4 E2E · Pure Static Web Dual-Mode Deployment (dist/renderer/)', 
       hasEphemeralCard: boolean;
     }>(`
       const text = document.body.innerText || '';
-      const statusBanner = Array.from(document.querySelectorAll('[role="status"]'))
-        .map((el) => el.textContent || '')
-        .join('\\n');
+      const notice = document.querySelector('[data-slot="web-runtime-notice"]');
       return {
         verdorType: typeof window.verdor,
         requireType: typeof window.require,
         processType: typeof window.process,
         hash: window.location.hash,
         bodyText: text,
-        hasWebBanner: statusBanner.includes('纯静态 Web 运行态') && statusBanner.includes('PlatformCapabilities'),
-        hasLocalUdsCard: text.includes('本机常驻') || text.includes('local_uds'),
-        hasEphemeralCard: text.includes('临时试用边车（Ephemeral）') || text.includes('verdor daemon --ephemeral'),
+        hasWebBanner: Boolean(notice && (notice.textContent || '').includes('网页端暂不支持直接启动本机服务')),
+        hasLocalUdsCard: Boolean(document.querySelector('[data-slot="local-daemon-persistent-card"]')),
+        hasEphemeralCard: Boolean(document.querySelector('[data-slot="local-daemon-ephemeral-card"]')),
       };
     `);
 
@@ -200,7 +198,7 @@ describe('Wave 4 E2E · Pure Static Web Dual-Mode Deployment (dist/renderer/)', 
       sidebarHeaderPaddingLeft: string;
     }>(`
       const sidebar = document.querySelector('[data-slot="sidebar-panel"]');
-      const brandWrap = sidebar ? sidebar.querySelector('button[title="回到幽篁首页"]')?.parentElement : null;
+      const brandWrap = sidebar ? sidebar.querySelector('[data-slot="sidebar-brand"]') : null;
       return {
         scrollWidth: document.documentElement.scrollWidth,
         innerWidth: window.innerWidth,
@@ -365,6 +363,11 @@ describe('Wave 4 E2E · Pure Static Web Dual-Mode Deployment (dist/renderer/)', 
       await browser.page.evalJs("window.location.hash = '#/connect';");
       await waitInPage(browser.page, 'document.querySelector(\'[data-slot="connection-page"]\')', 'Web 连接页');
       await connectRemoteViaForm(browser.page, connectServer.baseUrl, 'web-e2e-bearer-token', 'Web 浏览器预览工作台');
+      await browser.page.evalJs(`
+        const base = window.location.hash.replace(/\\/?$/, '');
+        window.location.hash = base.includes('/sessions/') ? base : (base + '/sessions/web-preview-session');
+      `);
+      await waitInPage(browser.page, 'window.location.hash.includes("/sessions/")', '进入对话路由以启用右侧协作面板');
       await chooseCommand(browser.page, '打开 浏览器');
       await submitBrowserUrl(browser.page, fixture.url);
       const iframe = 'document.querySelector(\'[data-slot="browser-web-iframe"]\')';

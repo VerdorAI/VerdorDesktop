@@ -1,16 +1,51 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none">
   <defs>
-    <linearGradient id="verdor-logo-grad" x1="2" y1="2" x2="22" y2="22" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#4da67e" />
-      <stop offset="100%" stop-color="#2d6a4f" />
+    <clipPath id="verdor-squircle">
+      <rect x="0" y="0" width="24" height="24" rx="5.4" />
+    </clipPath>
+    <linearGradient id="verdor-sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f7f0e6" />
+      <stop offset="100%" stop-color="#faf6ee" />
+    </linearGradient>
+    <linearGradient id="verdor-mtn-l" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#4e74b5" />
+      <stop offset="100%" stop-color="#b7c6df" />
+    </linearGradient>
+    <linearGradient id="verdor-mtn-r" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#2c4b82" />
+      <stop offset="100%" stop-color="#7f9ac6" />
     </linearGradient>
   </defs>
-  <rect x="2" y="2" width="20" height="20" rx="6" fill="url(#verdor-logo-grad)" />
-  <path
-    d="M12 5.75V18.25M12 10.6C14.6 9.9 16.2 8.2 16.9 6.5C14.7 6.9 13 8.1 12 10.6ZM12 13.7C9.4 13 7.8 11.3 7.1 9.6C9.3 10 11 11.2 12 13.7Z"
-    stroke="#faf9f5"
-    stroke-width="1.6"
-    stroke-linecap="round"
-    stroke-linejoin="round"
-  />
+  <g clip-path="url(#verdor-squircle)">
+    <rect x="0" y="0" width="24" height="24" fill="url(#verdor-sky)" />
+    <circle cx="17.2" cy="3.6" r="1.5" fill="#b4781c" />
+    <path d="M0 15 Q3 7 6.8 11.5 T13.5 14 L13.5 18 L0 18 Z" fill="url(#verdor-mtn-l)" opacity="0.88" />
+    <path d="M12.5 15 Q16.5 9.5 19.5 11.5 T24 9 L24 18 L12.5 18 Z" fill="url(#verdor-mtn-r)" opacity="0.92" />
+    <path d="M0 16.5 Q5.5 13 11 16.2 T24 15.5 L24 20.6 L0 20.6 Z" fill="#4f8b6c" />
+    <path d="M0 18.2 Q4.2 15.6 8.2 18.5 T24 17.8 L24 20.6 L0 20.6 Z" fill="#2d553f" />
+    <rect x="0" y="20.4" width="24" height="3.6" fill="#3b5b85" />
+    <path
+      d="M7.1 5.1 C8.5 4.5 10.1 4.6 10.6 5.4 C10.8 7.5 11 9.5 11.1 10.6 C11.9 13.6 13 16.8 13.4 19.4 C12.4 20.6 9.8 20.7 9 19.6 C8.8 17 8.2 13.8 7.6 11.2 C7.3 9.2 7 7 7.1 5.1 Z"
+      fill="#3e8467"
+      stroke="#1e1d1a"
+      stroke-width="1"
+      stroke-linejoin="round"
+    />
+    <path d="M7.6 11.1 Q9.5 11.3 11.1 10.6" stroke="#1e1d1a" stroke-width="0.9" stroke-linecap="round" />
+    <path
+      d="M11.1 10.6 C11.7 7.4 14.3 5.5 17.4 5.7 C17 8.7 14.4 10.8 11.1 10.6 Z"
+      fill="#5ca17f"
+      stroke="#1e1d1a"
+      stroke-width="1"
+      stroke-linejoin="round"
+    />
+    <path
+      d="M11.1 10.6 C14.4 10.2 17.2 11.6 18.8 14.4 C15.6 15.1 12.6 13.7 11.1 10.6 Z"
+      fill="#1e4933"
+      stroke="#1e1d1a"
+      stroke-width="1"
+      stroke-linejoin="round"
+    />
+    <circle cx="17.8" cy="9.9" r="1.15" fill="#1d3c6e" stroke="#1e1d1a" stroke-width="0.9" />
+  </g>
 </svg>

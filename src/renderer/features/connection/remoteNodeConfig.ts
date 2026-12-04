@@ -17,10 +17,10 @@ export type DirectRemoteTab = 'connect_https' | 'direct_tcp' | 'ssh_tunnel';
  * @internal
  */
 export const TRANSPORT_LABEL: Record<RemoteTransportKind, string> = {
-  connect_https: 'Connect HTTPS', // 标准 HTTPS / Connect-Web 协议，浏览器与桌面端通用
-  direct_tcp: 'Direct TLS',       // 强制 SHA-256 证书指纹钉扎的直连 TLS 通道
-  ssh_tunnel: 'SSH 隧道',         // 基于本机 SSH 进程转发远端 Unix Socket（仅桌面端）
-  hub_zk_relay: 'Hub E2EE',       // 经由 VerdorHub 盲转发的 Noise NK 端到端加密中继
+  connect_https: 'HTTPS 直连',    // 标准 HTTPS 协议，浏览器与桌面端通用
+  direct_tcp: 'TLS 直连',         // 强制 SHA-256 证书指纹校验的直连 TLS 通道
+  ssh_tunnel: 'SSH 连接',         // 基于本机 SSH 进程转发远端连接（仅桌面端）
+  hub_zk_relay: '中继加密连接',   // 经由 VerdorHub 盲转发的端到端加密中继
 };
 
 /**
@@ -135,13 +135,13 @@ export function buildRemoteConnectionConfig(
     if (!baseUrl) {
       return {
         ok: false,
-        error: '请填写 Connect HTTPS 端点地址（例如 https://daemon.example.com:7443）',
+        error: '请填写 HTTPS 服务器地址（例如 https://server.example.com:7443）',
       };
     }
     if (!token) {
       return {
         ok: false,
-        error: '请填写远端节点的 Bearer Token（仅内存持有，不落盘明文密钥）',
+        error: '请填写访问 Token（仅当前会话有效，不会保存在本地）',
       };
     }
     return {
@@ -169,11 +169,11 @@ export function buildRemoteConnectionConfig(
     const addr = address.trim();
     const sha = certSha256.trim();
     const token = bearerToken.trim();
-    if (!addr) return { ok: false, error: '请填写 Direct TLS 地址（host:port）' };
+    if (!addr) return { ok: false, error: '请填写 TLS 直连地址（host:port）' };
     if (!sha) {
-      return { ok: false, error: 'Direct TLS 强制要求填写服务端证书 SHA-256 指纹（钉扎校验）' };
+      return { ok: false, error: '请填写服务端 TLS 证书 SHA-256 指纹' };
     }
-    if (!token) return { ok: false, error: '请填写远端节点的 Bearer Token' };
+    if (!token) return { ok: false, error: '请填写访问 Token' };
     return {
       ok: true,
       config: {
@@ -203,7 +203,7 @@ export function buildRemoteConnectionConfig(
   const target = sshTarget.trim();
   const sock = remoteSocketPath.trim();
   if (!target) return { ok: false, error: '请填写 SSH 目标（例如 dev@my-server）' };
-  if (!sock) return { ok: false, error: '请填写远端 Daemon Unix Socket 路径' };
+  if (!sock) return { ok: false, error: '请填写远端服务套接字路径' };
   const parsedPort = sshPort.trim() ? Number.parseInt(sshPort.trim(), 10) : undefined;
   if (sshPort.trim() && (!parsedPort || parsedPort <= 0 || parsedPort > 65535)) {
     return { ok: false, error: 'SSH 端口必须是 1–65535 之间的有效整数' };
@@ -258,7 +258,7 @@ export function buildProfileOnlyPayload(
   // 当仅存储连接地址与指纹档案时，允许未填瞬态 Bearer Token。
   if (transport !== 'ssh_tunnel' && values.address.trim()) {
     if (transport === 'direct_tcp' && !values.certSha256.trim()) {
-      return { ok: false, error: 'Direct TLS 配置必须包含 SHA-256 证书指纹' };
+      return { ok: false, error: 'TLS 直连配置必须包含 SHA-256 证书指纹' };
     }
     return {
       ok: true,

@@ -55,102 +55,102 @@ html[data-motion="off"] .composer-baseui-popup {
 .label-file {
   font-family: var(--font-mono);
   font-size: 12px;
-  background-color: color-mix(in srgb, var(--verdor-lapis, #1d3c6e) 10%, transparent);
-  border-color: color-mix(in srgb, var(--verdor-lapis, #1d3c6e) 28%, transparent);
-  color: var(--verdor-lapis, #1d3c6e);
+  background-color: color-mix(in srgb, var(--label-file) 10%, transparent);
+  border-color: color-mix(in srgb, var(--label-file) 28%, transparent);
+  color: var(--label-file);
 }
 
 .dark .label-file,
 html[data-theme="dark"] .label-file {
-  background-color: color-mix(in srgb, var(--verdor-lapis, #5b84c4) 13%, transparent);
-  border-color: color-mix(in srgb, var(--verdor-lapis, #5b84c4) 30%, transparent);
-  color: var(--verdor-lapis, #5b84c4);
+  background-color: color-mix(in srgb, var(--label-file) 13%, transparent);
+  border-color: color-mix(in srgb, var(--label-file) 30%, transparent);
+  color: var(--label-file);
 }
 
 .label-file:hover {
-  background-color: color-mix(in srgb, var(--verdor-lapis) 18%, transparent);
-  border-color: color-mix(in srgb, var(--verdor-lapis) 48%, transparent);
+  background-color: color-mix(in srgb, var(--label-file) 18%, transparent);
+  border-color: color-mix(in srgb, var(--label-file) 48%, transparent);
 }
 
 /* 本地图片 Label：柔和鸢尾紫调 */
 .label-image {
   font-family: var(--font-mono);
   font-size: 12px;
-  background-color: rgba(139, 92, 246, 0.1);
-  border-color: rgba(139, 92, 246, 0.26);
-  color: #6d28d9;
+  background-color: color-mix(in srgb, var(--label-image) 9%, transparent);
+  border-color: color-mix(in srgb, var(--label-image) 24%, transparent);
+  color: var(--label-image);
 }
 
 .dark .label-image,
 html[data-theme="dark"] .label-image {
-  background-color: rgba(167, 139, 250, 0.12);
-  border-color: rgba(167, 139, 250, 0.28);
-  color: #c4b5fd;
+  background-color: color-mix(in srgb, var(--label-image) 13%, transparent);
+  border-color: color-mix(in srgb, var(--label-image) 30%, transparent);
+  color: var(--label-image);
 }
 
 .label-image:hover {
-  background-color: rgba(139, 92, 246, 0.18);
-  border-color: rgba(139, 92, 246, 0.48);
+  background-color: color-mix(in srgb, var(--label-image) 18%, transparent);
+  border-color: color-mix(in srgb, var(--label-image) 48%, transparent);
 }
 
 /* Daemon 引用其他对话 Label：温润琥珀砂调 */
 .label-session {
-  background-color: color-mix(in srgb, var(--verdor-amber) 11%, transparent);
-  border-color: color-mix(in srgb, var(--verdor-amber) 30%, transparent);
-  color: var(--verdor-amber);
+  background-color: color-mix(in srgb, var(--label-session) 11%, transparent);
+  border-color: color-mix(in srgb, var(--label-session) 30%, transparent);
+  color: var(--label-session);
 }
 
 .label-session:hover {
-  background-color: color-mix(in srgb, var(--verdor-amber) 18%, transparent);
+  background-color: color-mix(in srgb, var(--label-session) 18%, transparent);
 }
 
 /* 公网普通链接 Label：幽篁竹绿主调 */
 .label-link {
-  background-color: color-mix(in srgb, var(--primary) 9%, transparent);
-  border-color: color-mix(in srgb, var(--primary) 24%, transparent);
-  color: var(--primary);
+  background-color: color-mix(in srgb, var(--label-link) 9%, transparent);
+  border-color: color-mix(in srgb, var(--label-link) 24%, transparent);
+  color: var(--label-link);
 }
 
 .label-link:hover {
-  background-color: color-mix(in srgb, var(--primary) 16%, transparent);
-  border-color: color-mix(in srgb, var(--primary) 45%, transparent);
+  background-color: color-mix(in srgb, var(--label-link) 16%, transparent);
+  border-color: color-mix(in srgb, var(--label-link) 45%, transparent);
 }
 
 /* 插件扩展实体 Label（纸墨轩墨绿 / 青金石藏蓝） */
 .label-plugin {
-  background-color: color-mix(in srgb, var(--primary) 10%, transparent);
-  border-color: color-mix(in srgb, var(--primary) 28%, transparent);
-  color: var(--primary);
+  background-color: color-mix(in srgb, var(--label-plugin) 10%, transparent);
+  border-color: color-mix(in srgb, var(--label-plugin) 28%, transparent);
+  color: var(--label-plugin);
 }
 
 .dark .label-plugin,
 html[data-theme="dark"] .label-plugin {
-  background-color: color-mix(in srgb, var(--primary) 13%, transparent);
-  border-color: color-mix(in srgb, var(--primary) 30%, transparent);
-  color: var(--primary);
+  background-color: color-mix(in srgb, var(--label-plugin) 13%, transparent);
+  border-color: color-mix(in srgb, var(--label-plugin) 30%, transparent);
+  color: var(--label-plugin);
 }
 
 .label-plugin:hover {
-  background-color: color-mix(in srgb, var(--primary) 18%, transparent);
-  border-color: color-mix(in srgb, var(--primary) 48%, transparent);
+  background-color: color-mix(in srgb, var(--label-plugin) 18%, transparent);
+  border-color: color-mix(in srgb, var(--label-plugin) 48%, transparent);
 }
 
 .label-plugin-indigo {
-  background-color: color-mix(in srgb, var(--verdor-lapis) 10%, transparent);
-  border-color: color-mix(in srgb, var(--verdor-lapis) 28%, transparent);
-  color: var(--verdor-lapis);
+  background-color: color-mix(in srgb, var(--label-plugin-indigo) 10%, transparent);
+  border-color: color-mix(in srgb, var(--label-plugin-indigo) 28%, transparent);
+  color: var(--label-plugin-indigo);
 }
 
 .dark .label-plugin-indigo,
 html[data-theme="dark"] .label-plugin-indigo {
-  background-color: color-mix(in srgb, var(--verdor-lapis) 13%, transparent);
-  border-color: color-mix(in srgb, var(--verdor-lapis) 30%, transparent);
-  color: var(--verdor-lapis);
+  background-color: color-mix(in srgb, var(--label-plugin-indigo) 13%, transparent);
+  border-color: color-mix(in srgb, var(--label-plugin-indigo) 30%, transparent);
+  color: var(--label-plugin-indigo);
 }
 
 .label-plugin-indigo:hover {
-  background-color: color-mix(in srgb, var(--verdor-lapis) 18%, transparent);
-  border-color: color-mix(in srgb, var(--verdor-lapis) 48%, transparent);
+  background-color: color-mix(in srgb, var(--label-plugin-indigo) 18%, transparent);
+  border-color: color-mix(in srgb, var(--label-plugin-indigo) 48%, transparent);
 }
 
 /* 光标处行内混排富文本编辑器 */

@@ -1,0 +1,1035 @@
+/**
+ * `[SOP-4]` VerdorDesktop UI/UX、文案表达与视觉工艺静态门禁巡检脚本。
+ *
+ * @remarks
+ * 零外部依赖 ESM 脚本，依据以下规范执行提交前自动化巡检：
+ * - `spec/0007`（面向用户的产品界面表达与 UX Writing 规范）条款 9 SOP-4；
+ * - `spec/0008`（产品 UI/UX、动效与设计哲学落地规范）条款 2、4、8；
+ * - `plan/0011` Wave 0 门禁要求。
+ *
+ * ## 规则与白名单豁免说明
+ *
+ * - **规则 A（L0–L2 禁用工程词与 Spec-Speak）**：
+ *   扫描 `src/renderer/**\/*.{ts,tsx}` 与 `src/main/connection-manager.ts` 中 `transportLabel` 赋值。
+ *   - 豁免：`src/renderer/features/harness-config/DiagnosticsView.tsx` 与 `DiagnosticsModal.tsx`
+ *     （依据 `spec/0007` 条款 2，L3 按需诊断模块允许展示底层运行参数与协议标识）。
+ * - **规则 B（6 级 `--z-*` 守护）**：
+ *   扫描 `src/renderer/**\/*.{ts,tsx,css}`，拦截 `z-40`、`z-50` 及 `z-[N]`（`N >= 10`）。
+ *   - 豁免：`src/renderer/styles/globals.css`（6 级 `--z-*` 全局变量定义源）；允许局部微调 `z-[1]` / `z-[2]`
+ *     及语义变量写法 `z-[var(--z-...)]` / `z-[calc(var(--z-...))]`。
+ * - **规则 C（业务硬编码 Hex 守护）**：
+ *   扫描 `src/renderer/**\/*.{ts,tsx,css}`，拦截未豁免的 `#RGB` / `#RRGGBB` / `#RRGGBBAA` 色值。
+ *   - 白名单豁免（均具明确工程与美学依据）：
+ *     1. `src/renderer/styles/themes/*.css`：纸墨轩 Light / Dark 主题 CSS 变量定义源；
+ *     2. `src/renderer/styles/globals.css`：基础样式、全局滚动条与兜底默认变量定义；
+ *     3. `src/renderer/components/icons/`：品牌徽标、Provider 彩标、文件类型彩标与幽篁灵多色 SVG 资产；
+ *     4. `src/renderer/features/terminal/xtermThemes.ts`：终端 ANSI 16 色标准调色板；
+ *     5. `src/renderer/components/common/pierreDiffConfig.tsx`：Diff / Shiki 语法高亮引擎色值配置；
+ *     6. `src/renderer/app/ErrorBoundary.tsx`：样式表加载失效时的顶层崩溃兜底 `var(--token, #fallback)`；
+ *     7. `src/renderer/features/connection/WelcomeOnboardingSplit.tsx` 中位于
+ *        `@sop-exempt-hex: shoji-illustration-start` 与 `@sop-exempt-hex: shoji-illustration-end`
+ *        标记之间的东方「日和竹影障子门」品牌矢量插画 SVG。
+ * - **规则 D（动效红线防回退）**：
+ *   扫描 `src/renderer/**\/*.{ts,tsx,css}`，拦截 `transition-all`（含 CSS `transition: all`）
+ *   以及独立的 `ease-in`（放行 `ease-in-out`）。
+ */
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT_DIR = path.resolve(__dirname, '..');
+const RENDERER_DIR = path.join(ROOT_DIR, 'src/renderer');
+const MAIN_CONNECTION_MANAGER = path.join(ROOT_DIR, 'src/main/connection-manager.ts');
+
+/** 规则 A 豁免的 L3 按需诊断模块（相对路径） */
+const RULE_A_EXEMPT_FILES = new Set([
+  'src/renderer/features/harness-config/DiagnosticsView.tsx',
+  'src/renderer/features/harness-config/DiagnosticsModal.tsx',
+]);
+
+/** 规则 B 豁免文件（全局变量定义源与纯数值几何算法函数） */
+const RULE_B_EXEMPT_FILES = new Set([
+  'src/renderer/styles/globals.css',
+  'src/renderer/features/right-side/rightSideHelpers.ts',
+]);
+
+/** 规则 C 允许使用的成对豁免区域标签白名单 */
+const ALLOWED_EXEMPT_HEX_TAGS = new Set(['shoji-illustration']);
+
+/** 规则 C 白名单精确文件路径 */
+const RULE_C_EXEMPT_FILES = new Set([
+  'src/renderer/styles/globals.css',
+  'src/renderer/features/terminal/xtermThemes.ts',
+  'src/renderer/components/common/pierreDiffConfig.tsx',
+  'src/renderer/app/ErrorBoundary.tsx',
+]);
+
+/** 规则 C 白名单目录前缀 */
+const RULE_C_EXEMPT_PREFIXES = [
+  'src/renderer/styles/themes/',
+  'src/renderer/components/icons/',
+];
+
+/** 规则 C 成对区域豁免白名单（仅允许对应文件中的特定视觉插画区块） */
+const RULE_C_EXEMPT_REGION_FILES = new Set([
+  'src/renderer/features/connection/WelcomeOnboardingSplit.tsx',
+]);
+
+/**
+ * 规则 A 禁用词列表（按长度降序排列以便最长词优先去重匹配）。
+ */
+const RULE_A_LITERAL_TERMS = [
+  'canFloatPetWindow = false',
+  '锁定紧凑（locked-compact）',
+  'First-Decision-Wins',
+  'Plugin Mention API',
+  'ACP ConfigOptions',
+  '纯静态 Web 运行态',
+  '协议策略仅作副标',
+  '本机常驻 Daemon',
+  '模拟部署运行态',
+  '临时隔离边车',
+  '临时试用边车',
+  '本地临时边车',
+  'SSH 端口/UDS',
+  '常驻 Daemon',
+  '本地 Daemon',
+  'Ephemeral ·',
+  'local_uds ·',
+  'Daemon 内置',
+  'models.json',
+  'Elicitation',
+  '为保持诚实',
+  '--ephemeral',
+  'Noise NK',
+  'd-*.sock',
+  'Hub E2EE',
+  '建会后水合',
+  '自动水合',
+  '缓存快照',
+  '诚实降级',
+  '诚实置灰',
+  '临时边车',
+  '原型检验',
+  '0 挂载',
+  '纯对话',
+  '零功耗',
+  '0..N',
+  '0fps',
+].sort((a, b) => b.length - a.length);
+
+/** 仅在 JSX 文本节点或面向用户的可见属性（aria-label/title/placeholder）中禁止的内部代号 */
+const RULE_A_UI_VISIBLE_CODES = [
+  'ephemeral-sidecar',
+  'sheet-on-select',
+  'locked-compact',
+  'hub_zk_relay',
+  'local_uds',
+  'local-uds',
+];
+
+// ==============================
+// 文件枚举与路径标准化工具
+// ==============================
+
+function toPosixRelative(absPath) {
+  return path.relative(ROOT_DIR, absPath).split(path.sep).join('/');
+}
+
+function walkFiles(dir, extensions) {
+  if (!fs.existsSync(dir)) return [];
+  const results = [];
+  const entries = fs.readdirSync(dir, { withFileTypes: true });
+  for (const entry of entries) {
+    const fullPath = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      results.push(...walkFiles(fullPath, extensions));
+    } else if (entry.isFile() && extensions.has(path.extname(entry.name))) {
+      results.push(fullPath);
+    }
+  }
+  return results.sort();
+}
+
+// ==============================
+// 词法降噪：注释剥离与区域豁免计算
+// ==============================
+
+/**
+ * 计算规则 C 的成对注释区域豁免行集合（1-based 行号）。
+ * 识别 `@sop-exempt-hex: <name>-start` 与 `@sop-exempt-hex: <name>-end`。
+ */
+function computeExemptHexLines(source, relPath) {
+  const exemptLines = new Set();
+  const markerErrors = [];
+  const lines = source.split('\n');
+  let activeTag = null;
+  let activeStartLine = 0;
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    const lineNo = i + 1;
+    const startMatch = line.match(/@sop-exempt-hex:\s*([a-zA-Z0-9_-]+)-start\b/);
+    const endMatch = line.match(/@sop-exempt-hex:\s*([a-zA-Z0-9_-]+)-end\b/);
+
+    if (startMatch) {
+      const tag = startMatch[1];
+      if (!ALLOWED_EXEMPT_HEX_TAGS.has(tag)) {
+        markerErrors.push({
+          rule: 'C',
+          file: relPath,
+          line: lineNo,
+          detail: `未授权的 Hex 豁免区域标签 [${tag}]`,
+          snippet: line.trim(),
+        });
+        continue;
+      }
+      if (activeTag !== null) {
+        markerErrors.push({
+          rule: 'C',
+          file: relPath,
+          line: lineNo,
+          detail: `嵌套或未闭合的 Hex 豁免区域 [${activeTag}]`,
+          snippet: line.trim(),
+        });
+      }
+      activeTag = tag;
+      activeStartLine = lineNo;
+      exemptLines.add(lineNo);
+      continue;
+    }
+
+    if (activeTag !== null) {
+      exemptLines.add(lineNo);
+      if (endMatch && endMatch[1] === activeTag) {
+        activeTag = null;
+        activeStartLine = 0;
+      }
+    } else if (endMatch) {
+      markerErrors.push({
+        rule: 'C',
+        file: relPath,
+        line: lineNo,
+        detail: `孤立的 Hex 豁免结束标记 [${endMatch[1]}]`,
+        snippet: line.trim(),
+      });
+    }
+  }
+
+  if (activeTag !== null) {
+    markerErrors.push({
+      rule: 'C',
+      file: relPath,
+      line: activeStartLine,
+      detail: `未闭合的 Hex 豁免区域标记 [${activeTag}-start]，缺少对应 -end`,
+      snippet: (lines[activeStartLine - 1] ?? '').trim(),
+    });
+  }
+
+  return { exemptLines, markerErrors };
+}
+
+const REGEX_PREV_KEYWORDS = new Set([
+  'return',
+  'case',
+  'throw',
+  'typeof',
+  'void',
+  'delete',
+  'in',
+  'instanceof',
+  'new',
+  'await',
+  'yield',
+  'else',
+]);
+
+const REGEX_PREV_CHARS = new Set([
+  '',
+  '=',
+  '(',
+  '[',
+  '{',
+  ',',
+  ':',
+  ';',
+  '!',
+  '?',
+  '&',
+  '|',
+  '^',
+  '~',
+  '+',
+  '-',
+  '*',
+  '%',
+  '<',
+]);
+
+/**
+ * 若当前位置 `i` 为 JS/TS 正则字面量起始（`/`），返回扫描至正则结束标志后的索引；否则返回 `-1`。
+ */
+function scanRegexEnd(source, i, prevNonWsChar, prevIdent) {
+  const len = source.length;
+  const next = i + 1 < len ? source[i + 1] : '';
+  if (
+    source[i] !== '/' ||
+    next === '/' ||
+    next === '*' ||
+    (!REGEX_PREV_CHARS.has(prevNonWsChar) && !REGEX_PREV_KEYWORDS.has(prevIdent))
+  ) {
+    return -1;
+  }
+
+  let idx = i + 1;
+  let inCharClass = false;
+  while (idx < len && source[idx] !== '\n') {
+    const rch = source[idx];
+    if (rch === '\\' && idx + 1 < len && source[idx + 1] !== '\n') {
+      idx += 2;
+      continue;
+    }
+    if (rch === '[' && !inCharClass) {
+      inCharClass = true;
+    } else if (rch === ']' && inCharClass) {
+      inCharClass = false;
+    } else if (rch === '/' && !inCharClass) {
+      idx += 1;
+      while (idx < len && /[a-z]/i.test(source[idx])) {
+        idx += 1;
+      }
+      return idx;
+    }
+    idx += 1;
+  }
+  return idx;
+}
+
+/**
+ * 剥离 JS/TS/TSX/CSS 注释并保留精确换行数，不破坏字符串、正则字面量与 URL 中的 `//`、`/*`。
+ */
+function stripCommentsPreservingLines(source, isCss) {
+  const out = [];
+  const len = source.length;
+  let i = 0;
+
+  let quote = null; // "'" | '"'
+  // 模板字符串栈：每层记录是否在 `${...}` 表达式内以及大括号深度
+  const templateStack = [];
+  // 上一个非空白非注释字符（用于区分正则字面量 `/.../` 与除法 `/`）
+  let prevNonWsChar = '';
+  let prevIdent = '';
+
+  const inTemplateText = () =>
+    templateStack.length > 0 && templateStack[templateStack.length - 1].exprDepth === 0;
+
+  while (i < len) {
+    const ch = source[i];
+    const next = i + 1 < len ? source[i + 1] : '';
+
+    // 1. 普通单/双引号字符串内
+    if (quote !== null) {
+      out.push(ch);
+      if (ch === '\\' && i + 1 < len) {
+        out.push(next);
+        i += 2;
+        continue;
+      }
+      if (ch === quote) {
+        quote = null;
+        prevNonWsChar = ch;
+        prevIdent = '';
+      }
+      i += 1;
+      continue;
+    }
+
+    // 2. 模板字符串静态文本段内（非 CSS）
+    if (!isCss && inTemplateText()) {
+      if (ch === '\\' && i + 1 < len) {
+        out.push(ch, next);
+        i += 2;
+        continue;
+      }
+      if (ch === '$' && next === '{') {
+        out.push('${');
+        templateStack[templateStack.length - 1].exprDepth = 1;
+        prevNonWsChar = '{';
+        prevIdent = '';
+        i += 2;
+        continue;
+      }
+      if (ch === '`') {
+        out.push('`');
+        templateStack.pop();
+        prevNonWsChar = '`';
+        prevIdent = '';
+        i += 1;
+        continue;
+      }
+      out.push(ch);
+      i += 1;
+      continue;
+    }
+
+    // 3. 在模板插值表达式内部追踪大括号平衡
+    if (!isCss && templateStack.length > 0 && templateStack[templateStack.length - 1].exprDepth > 0) {
+      if (ch === '{') {
+        templateStack[templateStack.length - 1].exprDepth += 1;
+      } else if (ch === '}') {
+        templateStack[templateStack.length - 1].exprDepth -= 1;
+        if (templateStack[templateStack.length - 1].exprDepth === 0) {
+          out.push('}');
+          i += 1;
+          continue;
+        }
+      }
+    }
+
+    // 4. 进入块注释 /* ... */（兼容 JSX `{/* ... */}`）
+    if (ch === '/' && next === '*') {
+      out.push('  ');
+      i += 2;
+      while (i < len) {
+        if (source[i] === '*' && i + 1 < len && source[i + 1] === '/') {
+          out.push('  ');
+          i += 2;
+          break;
+        }
+        out.push(source[i] === '\n' ? '\n' : ' ');
+        i += 1;
+      }
+      continue;
+    }
+
+    // 5. 进入行注释 // ...（非 CSS，且避免误杀 URL 协议 `://`）
+    if (!isCss && ch === '/' && next === '/') {
+      const prev = i > 0 ? source[i - 1] : '';
+      if (prev !== ':') {
+        while (i < len && source[i] !== '\n') {
+          out.push(' ');
+          i += 1;
+        }
+        continue;
+      }
+    }
+
+    // 6. JS/TS 正则字面量 `/.../flags`（不跨行，避免内部的引号干扰字符串状态）
+    if (!isCss) {
+      const regexEnd = scanRegexEnd(source, i, prevNonWsChar, prevIdent);
+      if (regexEnd !== -1) {
+        out.push(source.slice(i, regexEnd));
+        i = regexEnd;
+        prevNonWsChar = '/';
+        prevIdent = '';
+        continue;
+      }
+    }
+
+    // 7. 进入引号或模板字符串
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      out.push(ch);
+      i += 1;
+      continue;
+    }
+    if (!isCss && ch === '`') {
+      templateStack.push({ exprDepth: 0 });
+      out.push(ch);
+      i += 1;
+      continue;
+    }
+
+    out.push(ch);
+    if (!/\s/.test(ch)) {
+      prevNonWsChar = ch;
+      if (/[A-Za-z0-9_$]/.test(ch)) {
+        prevIdent += ch;
+      } else {
+        prevIdent = '';
+      }
+    } else if (ch === '\n' && prevNonWsChar !== ')') {
+      prevIdent = '';
+    }
+    i += 1;
+  }
+
+  return out.join('');
+}
+
+/**
+ * 计算剥离注释后的 TS/TSX 中需要跳过的 `import` / `export type` / `interface` / `type` 声明行。
+ * 注意仅返回 1-based 行号集合。
+ */
+function computeDeclarationLines(strippedSource) {
+  const skipLines = new Set();
+  const lines = strippedSource.split('\n');
+  let inMultiLineImport = false;
+  let inTypeBlock = false;
+  let braceDepth = 0;
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const trimmed = lines[i].trim();
+    const lineNo = i + 1;
+
+    if (inMultiLineImport) {
+      skipLines.add(lineNo);
+      if (trimmed.includes(' from ') || trimmed.endsWith(';')) {
+        inMultiLineImport = false;
+      }
+      continue;
+    }
+
+    if (inTypeBlock) {
+      skipLines.add(lineNo);
+      for (const ch of lines[i]) {
+        if (ch === '{') braceDepth += 1;
+        else if (ch === '}') braceDepth -= 1;
+      }
+      if (braceDepth <= 0 && (trimmed.endsWith('}') || trimmed.endsWith('};') || trimmed.endsWith(';'))) {
+        inTypeBlock = false;
+        braceDepth = 0;
+      }
+      continue;
+    }
+
+    if (/^import\b/.test(trimmed)) {
+      skipLines.add(lineNo);
+      if (!trimmed.includes(' from ') && !trimmed.endsWith(';')) {
+        inMultiLineImport = true;
+      }
+      continue;
+    }
+
+    if (/^(?:export\s+)?(?:interface|type)\s+[A-Za-z_$][\w$]*/.test(trimmed)) {
+      skipLines.add(lineNo);
+      let openBraces = 0;
+      for (const ch of lines[i]) {
+        if (ch === '{') openBraces += 1;
+        else if (ch === '}') openBraces -= 1;
+      }
+      if (openBraces > 0) {
+        inTypeBlock = true;
+        braceDepth = openBraces;
+      }
+      continue;
+    }
+
+    if (/^export\s+type\s*\{/.test(trimmed)) {
+      skipLines.add(lineNo);
+      if (!trimmed.includes('}')) {
+        inMultiLineImport = true;
+      }
+    }
+  }
+
+  return skipLines;
+}
+
+/**
+ * 从剥离注释后的 TS/TSX 源码中提取用于上下文检查的字符串字面量（按行记录）和 JSX 文本片段。
+ * 返回 `{ stringsByLine, jsxTextsByLine }`，用于精准判断 `Worktree` 等易混淆词。
+ */
+function extractUiTextFragments(strippedSource, isTsx) {
+  const stringsByLine = new Map();
+  const jsxTextsByLine = new Map();
+
+  const pushMap = (map, line, text) => {
+    if (!text) return;
+    const arr = map.get(line) ?? [];
+    arr.push(text);
+    map.set(line, arr);
+  };
+
+  // 提取单引号、双引号和模板字符串字面量（跳过正则字面量并剥离 ${...} 插值表达式）
+  const len = strippedSource.length;
+  let i = 0;
+  let line = 1;
+  let quote = null;
+  let buf = '';
+  let startLine = 1;
+  let prevNonWsChar = '';
+  let prevIdent = '';
+  const templateStack = [];
+
+  while (i < len) {
+    const ch = strippedSource[i];
+    const next = i + 1 < len ? strippedSource[i + 1] : '';
+
+    if (quote !== null) {
+      if (ch === '\\' && i + 1 < len) {
+        buf += ch + next;
+        if (next === '\n') line += 1;
+        i += 2;
+        continue;
+      }
+      if (ch === quote) {
+        pushMap(stringsByLine, startLine, buf);
+        quote = null;
+        buf = '';
+        prevNonWsChar = ch;
+        prevIdent = '';
+        i += 1;
+        continue;
+      }
+      buf += ch;
+      if (ch === '\n') line += 1;
+      i += 1;
+      continue;
+    }
+
+    if (templateStack.length > 0) {
+      const top = templateStack[templateStack.length - 1];
+      if (top.exprDepth === 0) {
+        if (ch === '\\' && i + 1 < len) {
+          top.buf += ch + next;
+          if (next === '\n') line += 1;
+          i += 2;
+          continue;
+        }
+        if (ch === '$' && next === '{') {
+          pushMap(stringsByLine, top.startLine, top.buf);
+          top.buf = '';
+          top.exprDepth = 1;
+          prevNonWsChar = '{';
+          prevIdent = '';
+          i += 2;
+          continue;
+        }
+        if (ch === '`') {
+          pushMap(stringsByLine, top.startLine, top.buf);
+          templateStack.pop();
+          prevNonWsChar = '`';
+          prevIdent = '';
+          i += 1;
+          continue;
+        }
+        top.buf += ch;
+        if (ch === '\n') line += 1;
+        i += 1;
+        continue;
+      } else {
+        if (ch === '{') top.exprDepth += 1;
+        else if (ch === '}') {
+          top.exprDepth -= 1;
+          if (top.exprDepth === 0) {
+            top.startLine = line;
+            prevNonWsChar = '}';
+            prevIdent = '';
+            i += 1;
+            continue;
+          }
+        }
+      }
+    }
+
+    const regexEnd = scanRegexEnd(strippedSource, i, prevNonWsChar, prevIdent);
+    if (regexEnd !== -1) {
+      i = regexEnd;
+      prevNonWsChar = '/';
+      prevIdent = '';
+      continue;
+    }
+
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      buf = '';
+      startLine = line;
+      i += 1;
+      continue;
+    }
+    if (ch === '`') {
+      templateStack.push({ exprDepth: 0, buf: '', startLine: line });
+      i += 1;
+      continue;
+    }
+
+    if (ch === '\n') line += 1;
+    if (!/\s/.test(ch)) {
+      prevNonWsChar = ch;
+      if (/[A-Za-z0-9_$]/.test(ch)) {
+        prevIdent += ch;
+      } else {
+        prevIdent = '';
+      }
+    } else if (ch === '\n' && prevNonWsChar !== ')') {
+      prevIdent = '';
+    }
+    i += 1;
+  }
+
+  // 仅对 TSX 文件提取 JSX 文本片段（如 `<span>Worktree</span>`、`>读取 Worktree 列表…<`）
+  if (isTsx) {
+    const jsxTextRegex = /(?<![=-])>([^<>{}=;`'"]+)</g;
+    let match;
+    while ((match = jsxTextRegex.exec(strippedSource)) !== null) {
+      const rawText = match[1];
+      const trimmed = rawText.trim();
+      if (!trimmed) continue;
+      // 跳过包含常见 TypeScript / JS 表达式关键字的片段（如泛型 `>` 与后续 `<` 之间）
+      if (/\b(?:const|let|var|return|import|export|interface|type|function)\b|&&|\|\|/.test(trimmed)) {
+        continue;
+      }
+      const prefix = strippedSource.slice(0, match.index + 1);
+      const startLineNo = prefix.split('\n').length;
+      const leadingNewlines = rawText.slice(0, rawText.indexOf(trimmed)).split('\n').length - 1;
+      pushMap(jsxTextsByLine, startLineNo + leadingNewlines, trimmed);
+    }
+  }
+
+  return { stringsByLine, jsxTextsByLine };
+}
+
+// ==============================
+// 四项规则扫描实现
+// ==============================
+
+const HAN_CHAR_REGEX = /[\u4e00-\u9fff]/;
+
+function scanRuleA(tsFiles) {
+  const violations = [];
+
+  for (const absPath of tsFiles) {
+    const relPath = toPosixRelative(absPath);
+    if (RULE_A_EXEMPT_FILES.has(relPath)) continue;
+
+    const raw = fs.readFileSync(absPath, 'utf8');
+    const stripped = stripCommentsPreservingLines(raw, false);
+    const declLines = computeDeclarationLines(stripped);
+    const lines = stripped.split('\n');
+    const isTsx = path.extname(absPath) === '.tsx';
+    const { stringsByLine, jsxTextsByLine } = extractUiTextFragments(stripped, isTsx);
+
+    for (let idx = 0; idx < lines.length; idx += 1) {
+      const lineNo = idx + 1;
+      if (declLines.has(lineNo)) continue;
+
+      const lineText = lines[idx];
+      const matchedTerms = [];
+
+      // 1. 直接禁用词（跳过已经被更长词覆盖的重复子串）
+      for (const term of RULE_A_LITERAL_TERMS) {
+        if (!lineText.includes(term)) continue;
+        if (term === '--ephemeral' && !/(?<![a-zA-Z0-9_-])--ephemeral(?![a-zA-Z0-9_-])/.test(lineText)) {
+          continue;
+        }
+        // 特殊豁免：ElicitationRequest 等纯英文代码标识符（不含中文语境的 PascalCase 标识符）
+        if (term === 'Elicitation') {
+          const cleaned = lineText.replace(/\bElicitation[A-Z]\w*\b/g, '').replace(/\b[a-z]+Elicitation\w*\b/g, '');
+          if (!/\bElicitation\b/.test(cleaned)) continue;
+        }
+        if (matchedTerms.some((existing) => existing.includes(term))) continue;
+        matchedTerms.push(term);
+      }
+
+      // 2. 上下文敏感：`--foreground`（仅拦截 CLI 参数语义，放行 CSS 变量 `'--foreground'` / `var(--foreground)`）
+      if (lineText.includes('--foreground')) {
+        const withoutCssVar = lineText
+          .replace(/var\(\s*--foreground(?:\s*,[^)]+)?\)/g, '')
+          .replace(/['"]--foreground['"]/g, '')
+          .replace(/--foreground\s*:/g, '');
+        if (/(?<![a-zA-Z0-9_-])--foreground(?![a-zA-Z0-9_-])/.test(withoutCssVar)) {
+          matchedTerms.push('--foreground');
+        }
+      }
+
+      // 3. 上下文敏感：内部代号（ephemeral-sidecar / sheet-on-select / locked-compact / local_uds / local-uds）
+      //    仅在 JSX 文本节点、面向用户的可见属性（aria-label/title/placeholder）或含中文的 UI 文案串中拦截，
+      //    避免误报纯 TS 逻辑变量赋值与枚举比较。
+      const lineStrings = stringsByLine.get(lineNo) ?? [];
+      const lineJsxTexts = jsxTextsByLine.get(lineNo) ?? [];
+      const visibleAttrMatches = [
+        ...lineText.matchAll(/\b(?:aria-label|title|placeholder)\s*=\s*(?:["']([^"']+)["']|\{\s*['"`]([^'"`]+)['"`]\s*\})/g),
+      ].map((m) => m[1] ?? m[2] ?? '');
+
+      for (const code of RULE_A_UI_VISIBLE_CODES) {
+        if (matchedTerms.some((t) => t.includes(code))) continue;
+        const inJsx = lineJsxTexts.some((frag) => frag.includes(code));
+        const inVisibleAttr = visibleAttrMatches.some((attr) => attr.includes(code));
+        const inChineseStr = lineStrings.some(
+          (frag) => frag.includes(code) && HAN_CHAR_REGEX.test(frag),
+        );
+        if (inJsx || inVisibleAttr || inChineseStr) {
+          matchedTerms.push(`${code} (UI 文案)`);
+        }
+      }
+
+      // 4. 上下文敏感：`Worktree`（在面向用户的中文 UI 字符串、JSX 文本节点或可见属性中命中）
+      const worktreeInChineseStr = lineStrings.some(
+        (s) => HAN_CHAR_REGEX.test(s) && /\bWorktrees?\b/.test(s),
+      );
+      const worktreeInJsx = lineJsxTexts.some((t) => /\bWorktrees?\b/.test(t));
+      const worktreeInVisibleAttr = visibleAttrMatches.some((attr) => /\bWorktrees?\b/.test(attr));
+      if (worktreeInChineseStr || worktreeInJsx || worktreeInVisibleAttr) {
+        matchedTerms.push('Worktree (UI 文案)');
+      }
+
+      if (matchedTerms.length > 0) {
+        violations.push({
+          rule: 'A',
+          file: relPath,
+          line: lineNo,
+          detail: `命中 L0–L2 禁用工程词 [${matchedTerms.join(', ')}]`,
+          snippet: lineText.trim(),
+        });
+      }
+    }
+  }
+
+  // 额外检查 `src/main/connection-manager.ts` 中的 `transportLabel` 赋值语句
+  if (fs.existsSync(MAIN_CONNECTION_MANAGER)) {
+    const relMain = toPosixRelative(MAIN_CONNECTION_MANAGER);
+    const rawMain = fs.readFileSync(MAIN_CONNECTION_MANAGER, 'utf8');
+    const strippedMain = stripCommentsPreservingLines(rawMain, false);
+    const mainLines = strippedMain.split('\n');
+
+    let inTransportAssignment = false;
+    for (let idx = 0; idx < mainLines.length; idx += 1) {
+      const lineNo = idx + 1;
+      const lineText = mainLines[idx];
+
+      if (/\btransportLabel\s*=/.test(lineText)) {
+        inTransportAssignment = true;
+      }
+
+      if (inTransportAssignment) {
+        const hitTerms = RULE_A_LITERAL_TERMS.filter((term) => lineText.includes(term));
+        if (/\bUDS\b/.test(lineText)) hitTerms.push('UDS');
+        if (/\bDirect TLS\b/.test(lineText) && lineText.includes('Pin')) hitTerms.push('Direct TLS + Pin');
+        if (lineText.includes('纯远控')) hitTerms.push('纯远控');
+
+        if (hitTerms.length > 0) {
+          violations.push({
+            rule: 'A',
+            file: relMain,
+            line: lineNo,
+            detail: `main transportLabel 含底层协议/工程黑话 [${hitTerms.join(', ')}]`,
+            snippet: lineText.trim(),
+          });
+        }
+
+        if (lineText.includes(';')) {
+          inTransportAssignment = false;
+        }
+      }
+    }
+  }
+
+  return violations;
+}
+
+function scanRuleB(allFiles) {
+  const violations = [];
+  const zNamedRegex = /(?<![a-zA-Z0-9_-])z-(?:40|50)(?![a-zA-Z0-9_-])/g;
+  const zArbitraryRegex = /(?<![a-zA-Z0-9_-])z-\[(\d+)\]/g;
+  const zCssPropRegex = /\bz-index\s*:\s*(\d+)\b/g;
+  const zInlineStyleRegex = /\bzIndex\s*:\s*(\d+)\b/g;
+
+  for (const absPath of allFiles) {
+    const relPath = toPosixRelative(absPath);
+    if (RULE_B_EXEMPT_FILES.has(relPath)) continue;
+
+    const isCss = path.extname(absPath) === '.css';
+    const raw = fs.readFileSync(absPath, 'utf8');
+    const stripped = stripCommentsPreservingLines(raw, isCss);
+    const lines = stripped.split('\n');
+
+    for (let idx = 0; idx < lines.length; idx += 1) {
+      const lineNo = idx + 1;
+      const lineText = lines[idx];
+      const hits = [];
+
+      zNamedRegex.lastIndex = 0;
+      let m;
+      while ((m = zNamedRegex.exec(lineText)) !== null) {
+        hits.push(m[0]);
+      }
+
+      zArbitraryRegex.lastIndex = 0;
+      while ((m = zArbitraryRegex.exec(lineText)) !== null) {
+        if (Number(m[1]) >= 10) {
+          hits.push(m[0]);
+        }
+      }
+
+      zCssPropRegex.lastIndex = 0;
+      while ((m = zCssPropRegex.exec(lineText)) !== null) {
+        if (Number(m[1]) >= 10) {
+          hits.push(m[0]);
+        }
+      }
+
+      zInlineStyleRegex.lastIndex = 0;
+      while ((m = zInlineStyleRegex.exec(lineText)) !== null) {
+        if (Number(m[1]) >= 10) {
+          hits.push(m[0]);
+        }
+      }
+
+      if (hits.length > 0) {
+        violations.push({
+          rule: 'B',
+          file: relPath,
+          line: lineNo,
+          detail: `硬编码越界 Z-Index [${hits.join(', ')}]，应绑定 6 级 --z-* 变量`,
+          snippet: lineText.trim(),
+        });
+      }
+    }
+  }
+
+  return violations;
+}
+
+function scanRuleC(allFiles) {
+  const violations = [];
+  const hexRegex = /#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})\b/g;
+
+  for (const absPath of allFiles) {
+    const relPath = toPosixRelative(absPath);
+    if (
+      RULE_C_EXEMPT_FILES.has(relPath) ||
+      RULE_C_EXEMPT_PREFIXES.some((prefix) => relPath.startsWith(prefix))
+    ) {
+      continue;
+    }
+
+    const isCss = path.extname(absPath) === '.css';
+    const raw = fs.readFileSync(absPath, 'utf8');
+    let exemptLines = new Set();
+    if (RULE_C_EXEMPT_REGION_FILES.has(relPath)) {
+      const regionRes = computeExemptHexLines(raw, relPath);
+      exemptLines = regionRes.exemptLines;
+      violations.push(...regionRes.markerErrors);
+    }
+    const stripped = stripCommentsPreservingLines(raw, isCss);
+    const lines = stripped.split('\n');
+
+    for (let idx = 0; idx < lines.length; idx += 1) {
+      const lineNo = idx + 1;
+      if (exemptLines.has(lineNo)) continue;
+
+      const lineText = lines[idx];
+      hexRegex.lastIndex = 0;
+      const hits = [];
+      let m;
+      while ((m = hexRegex.exec(lineText)) !== null) {
+        hits.push(m[0]);
+      }
+
+      if (hits.length > 0) {
+        violations.push({
+          rule: 'C',
+          file: relPath,
+          line: lineNo,
+          detail: `业务硬编码 Hex [${hits.join(', ')}]，应迁移为语义 CSS 变量`,
+          snippet: lineText.trim(),
+        });
+      }
+    }
+  }
+
+  return violations;
+}
+
+function scanRuleD(allFiles) {
+  const violations = [];
+  const transitionAllClassRegex = /(?<![a-zA-Z0-9-])transition-all(?![a-zA-Z0-9-])/;
+  const transitionAllCssRegex = /\btransition\s*:\s*all\b/;
+  const easeInRegex = /(?<![a-zA-Z0-9-])ease-in(?![a-zA-Z0-9-])/;
+
+  for (const absPath of allFiles) {
+    const relPath = toPosixRelative(absPath);
+    const isCss = path.extname(absPath) === '.css';
+    const raw = fs.readFileSync(absPath, 'utf8');
+    const stripped = stripCommentsPreservingLines(raw, isCss);
+    const lines = stripped.split('\n');
+
+    for (let idx = 0; idx < lines.length; idx += 1) {
+      const lineNo = idx + 1;
+      const lineText = lines[idx];
+      const hits = [];
+
+      if (transitionAllClassRegex.test(lineText) || transitionAllCssRegex.test(lineText)) {
+        hits.push('transition-all');
+      }
+      if (easeInRegex.test(lineText)) {
+        hits.push('ease-in');
+      }
+
+      if (hits.length > 0) {
+        violations.push({
+          rule: 'D',
+          file: relPath,
+          line: lineNo,
+          detail: `违反动效红线 [${hits.join(', ')}]（禁止 transition-all 与入场 ease-in）`,
+          snippet: lineText.trim(),
+        });
+      }
+    }
+  }
+
+  return violations;
+}
+
+// ==============================
+// 主巡检执行与分组报告输出
+// ==============================
+
+const tsFiles = walkFiles(RENDERER_DIR, new Set(['.ts', '.tsx']));
+const allRendererFiles = walkFiles(RENDERER_DIR, new Set(['.ts', '.tsx', '.css']));
+
+const ruleGroups = [
+  {
+    id: 'A',
+    title: '规则 A · L0–L2 禁用工程词与 Spec-Speak',
+    items: scanRuleA(tsFiles),
+  },
+  {
+    id: 'B',
+    title: '规则 B · 6 级 --z-* 守护（禁止 z-40 / z-50 / z-[>=10]）',
+    items: scanRuleB(allRendererFiles),
+  },
+  {
+    id: 'C',
+    title: '规则 C · 业务硬编码 Hex 守护',
+    items: scanRuleC(allRendererFiles),
+  },
+  {
+    id: 'D',
+    title: '规则 D · 动效红线守护（禁止 transition-all 与独立 ease-in）',
+    items: scanRuleD(allRendererFiles),
+  },
+];
+
+let totalViolations = 0;
+
+console.log('============================================================');
+console.log('VerdorDesktop SOP-4 静态巡检报告');
+console.log(
+  `扫描范围: ${tsFiles.length} 个 TS/TSX 文件, ${allRendererFiles.length} 个渲染层文件 (+ main/connection-manager.ts)`,
+);
+console.log('============================================================');
+
+for (const group of ruleGroups) {
+  totalViolations += group.items.length;
+  console.log(`\n[${group.title}] -> ${group.items.length} 处命中`);
+  for (const item of group.items) {
+    console.log(`  - ${item.file}:${item.line} | ${item.detail}`);
+    console.log(`    ${item.snippet}`);
+  }
+}
+
+console.log('\n============================================================');
+console.log(
+  `汇总: A=${ruleGroups[0].items.length}, B=${ruleGroups[1].items.length}, C=${ruleGroups[2].items.length}, D=${ruleGroups[3].items.length}, 总计=${totalViolations}`,
+);
+
+if (totalViolations > 0) {
+  console.error('SOP-4 静态巡检未通过：存在待治理违规项。');
+  process.exitCode = 1;
+} else {
+  console.log('SOP-4 静态巡检通过：0 违规。');
+}

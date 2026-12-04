@@ -137,8 +137,7 @@ const KNOWN_PROVIDER_PRESETS: readonly KnownProviderPreset[] = [
     transportLabel: 'native',
     harnessKind: 'HARNESS_KIND_BAMBOO',
     usesCoreModelCatalog: true,
-    summary:
-      '幽篁内置主控核心 · 直连本机 models.json 目录 · 原生支持 Steer 插队 / FollowUp 排队与检查点回退',
+    summary: '幽篁内置智能体 · 支持运行中即时纠偏、任务排队与检查点回退',
     defaults: {
       supportsModelCatalog: true,
       supportsDynamicConfig: true,
@@ -160,8 +159,7 @@ const KNOWN_PROVIDER_PRESETS: readonly KnownProviderPreset[] = [
     transportLabel: 'acp',
     harnessKind: 'HARNESS_KIND_ANTIGRAVITY',
     usesCoreModelCatalog: false,
-    summary:
-      'Google Antigravity 代理 · 通过 ACP 协议协同 · 支持计划拆解、表单/URL 问询与多模态输入（运行中自动启用本机队列）',
+    summary: 'Google Antigravity 智能体 · 支持执行计划、表单确认与图片输入',
     defaults: {
       supportsDynamicConfig: true,
       supportsPlan: true,
@@ -181,7 +179,7 @@ const KNOWN_PROVIDER_PRESETS: readonly KnownProviderPreset[] = [
     transportLabel: 'pi-rpc',
     harnessKind: 'HARNESS_KIND_PI',
     usesCoreModelCatalog: false,
-    summary: 'Pi 编程代理 · 通过专用 pi-rpc 通道协同 · 原生支持运行中 Steer 插队与服务端 FollowUp 排队',
+    summary: 'Pi 编程智能体 · 支持运行中即时纠偏与任务排队',
     defaults: {
       supportsDynamicConfig: true,
       supportsMultimodalImage: true,
@@ -197,7 +195,7 @@ const KNOWN_PROVIDER_PRESETS: readonly KnownProviderPreset[] = [
     transportLabel: 'stream-json',
     harnessKind: 'HARNESS_KIND_CLAUDE_CODE',
     usesCoreModelCatalog: false,
-    summary: 'Claude Code · 通过 stream-json 原生渠道接入 · 支持计划拆解与工具权限审批',
+    summary: 'Claude Code · 支持执行计划与工具权限审批',
     defaults: {
       supportsDynamicConfig: true,
       supportsPlan: true,
@@ -213,7 +211,7 @@ const KNOWN_PROVIDER_PRESETS: readonly KnownProviderPreset[] = [
     transportLabel: 'app-server',
     harnessKind: 'HARNESS_KIND_CODEX',
     usesCoreModelCatalog: false,
-    summary: 'OpenAI Codex · 通过 app-server 原生服务接入 · 支持即时 Steer 纠偏与工具审批',
+    summary: 'OpenAI Codex · 支持运行中即时纠偏与工具权限审批',
     defaults: {
       supportsDynamicConfig: true,
       supportsPlan: true,
@@ -230,7 +228,7 @@ const KNOWN_PROVIDER_PRESETS: readonly KnownProviderPreset[] = [
     transportLabel: 'acp',
     harnessKind: 'HARNESS_KIND_ACP',
     usesCoreModelCatalog: false,
-    summary: 'Gemini CLI · 通过 ACP 协议协同 · 支持执行计划、表单/URL 问询与多模态图片',
+    summary: 'Gemini CLI · 支持执行计划、表单确认与图片输入',
     defaults: {
       supportsDynamicConfig: true,
       supportsPlan: true,
@@ -246,7 +244,7 @@ const KNOWN_PROVIDER_PRESETS: readonly KnownProviderPreset[] = [
     transportLabel: 'acp',
     harnessKind: 'HARNESS_KIND_ACP',
     usesCoreModelCatalog: false,
-    summary: 'OpenCode · 通过 ACP 协议协同 · 建会握手后按需水合模型与权限选项',
+    summary: 'OpenCode · 支持执行计划与动态模型配置',
     defaults: {
       supportsDynamicConfig: true,
       supportsPlan: true,
@@ -259,7 +257,7 @@ const KNOWN_PROVIDER_PRESETS: readonly KnownProviderPreset[] = [
     transportLabel: 'acp',
     harnessKind: 'HARNESS_KIND_ACP',
     usesCoreModelCatalog: false,
-    summary: 'Cursor Agent · 通过 ACP 协议协同 · 支持多模态上下文与计划拆解',
+    summary: 'Cursor Agent · 支持图片上下文与执行计划',
     defaults: {
       supportsDynamicConfig: true,
       supportsPlan: true,
@@ -273,7 +271,7 @@ const KNOWN_PROVIDER_PRESETS: readonly KnownProviderPreset[] = [
     transportLabel: 'acp',
     harnessKind: 'HARNESS_KIND_ACP',
     usesCoreModelCatalog: false,
-    summary: 'Kiro CLI · 通过 ACP 协议协同 · 支持结构化计划与表单问询',
+    summary: 'Kiro CLI · 支持结构化计划与表单确认',
     defaults: {
       supportsDynamicConfig: true,
       supportsPlan: true,
@@ -287,7 +285,7 @@ const KNOWN_PROVIDER_PRESETS: readonly KnownProviderPreset[] = [
     transportLabel: 'acp',
     harnessKind: 'HARNESS_KIND_ACP',
     usesCoreModelCatalog: false,
-    summary: 'Kimi Code · 通过 ACP 协议协同 · 支持长上下文与工具执行',
+    summary: 'Kimi Code · 支持长上下文与工具执行',
     defaults: {
       supportsDynamicConfig: true,
       supportsPlan: true,
@@ -300,7 +298,7 @@ const KNOWN_PROVIDER_PRESETS: readonly KnownProviderPreset[] = [
     transportLabel: 'acp',
     harnessKind: 'HARNESS_KIND_ACP',
     usesCoreModelCatalog: false,
-    summary: 'Qwen Code · 通过 ACP 协议协同 · 支持动态斜杠指令与执行计划',
+    summary: 'Qwen Code · 支持斜杠指令与执行计划',
     defaults: {
       supportsDynamicConfig: true,
       supportsPlan: true,
@@ -314,7 +312,7 @@ const KNOWN_PROVIDER_PRESETS: readonly KnownProviderPreset[] = [
     transportLabel: 'acp',
     harnessKind: 'HARNESS_KIND_ACP',
     usesCoreModelCatalog: false,
-    summary: 'Cline · 通过 ACP 协议协同 · 支持多步工程任务与工具审批',
+    summary: 'Cline · 支持多步工程任务与工具权限审批',
     defaults: {
       supportsDynamicConfig: true,
       supportsPlan: true,
@@ -328,7 +326,7 @@ const KNOWN_PROVIDER_PRESETS: readonly KnownProviderPreset[] = [
     transportLabel: 'acp',
     harnessKind: 'HARNESS_KIND_ACP',
     usesCoreModelCatalog: false,
-    summary: 'GitHub Copilot · 通过 ACP 协议协同 · 深度结合仓库上下文编码',
+    summary: 'GitHub Copilot · 结合项目上下文协助编码',
     defaults: {
       supportsDynamicConfig: true,
       supportsPlan: true,
@@ -496,7 +494,7 @@ export function buildProviderCatalog(
       cleanDisplayName(raw.displayName, preset?.displayName) || preset?.displayName || raw.id;
     const summary =
       preset?.summary ??
-      `${displayName} · 通过 ${transportLabel} 协议协同${capabilities.supportsSteer || capabilities.supportsFollowUp ? ' · 支持运行中队列协同' : ' · 运行中自动启用本机排队'}`;
+      `${displayName} · 支持流式对话与智能体任务协同`;
 
     const hydrated = options.hydratedOptionsByProvider?.[providerId];
     const configOptions =
@@ -592,11 +590,10 @@ export function buildBambooConfigOptionsFromSummary(
       kind: 'select',
       currentValue: matchedCurrent,
       choices,
-      sourceLabel: 'models.json',
     },
     {
       id: 'thought_level',
-      name: '推理 Effort',
+      name: '思考深度',
       category: 'thought_level',
       kind: 'select',
       currentValue: currentEffort,
@@ -727,7 +724,7 @@ export function formatModelTriggerSummary(
 ): ModelTriggerSummary {
   if (!options || options.length === 0) {
     return {
-      model: fallbackModelLabel?.trim() || '默认配置',
+      model: fallbackModelLabel?.trim() || '默认模型',
       meta: '',
       fast: false,
       hydrated: false,
@@ -785,7 +782,7 @@ const PROVIDER_CONFIG_CACHE_KEY = 'verdor.composer.providerConfigSnapshot.v1';
  */
 export function protoConfigOptionsToSessionConfigOptions(
   raw: readonly ProtoSessionConfigOption__Output[] | null | undefined,
-  sourceLabel = 'ACP ConfigOptions',
+  sourceLabel = '',
 ): SessionConfigOption[] {
   if (!Array.isArray(raw) || raw.length === 0) return [];
 

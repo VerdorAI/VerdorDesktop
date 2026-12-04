@@ -5,6 +5,14 @@
  */
 
 export {
+  ProjectBranchPopoverCard,
+  ProjectCommandPopoverBody,
+  formatShortDisplayPath,
+  type ProjectBranchPopoverCardProps,
+  type ProjectCommandPopoverBodyProps,
+  type WorktreeCandidate,
+} from './ProjectCommandPopoverBody';
+export {
   ProjectLibrarySettings,
   parseRepoTagsInput,
   type ProjectLibrarySettingsProps,

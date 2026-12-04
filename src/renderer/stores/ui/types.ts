@@ -9,7 +9,6 @@ import type {
   RightSideFsViewMode,
   RightSideModuleId,
 } from '@shared/types/index';
-import type { RuntimeKind } from '@/platform/capabilities';
 
 // ==============================
 // 共享基础类型重导出
@@ -245,6 +244,8 @@ export interface UiStoreState {
 
   /** 全局命令面板（`⌘K`）打开状态。 */
   commandPaletteOpen: boolean;
+  /** L3 按需系统诊断与排障详情弹窗打开状态（不持久化）。 */
+  diagnosticsModalOpen: boolean;
   /** 活跃 Popover 计数（用于原生嵌入式浏览器冻结遮挡判断）。 */
   popoverOpenCount: number;
   /** 活跃 Modal 对话框计数（用于原生嵌入式浏览器冻结遮挡判断）。 */
@@ -273,8 +274,6 @@ export interface UiStoreState {
 
   /** 当前桌面窗口是否处于聚焦且屏幕可见态（用于离屏动效节能降频）。 */
   isWindowVisible: boolean;
-  /** 设置页或单元测试注入的模拟运行时覆盖值；正常情况为 `null`。 */
-  simulatedRuntime: RuntimeKind | null;
   /** 当前展示中的 Toast 轻提示队列（最多保留最近 3 条）。 */
   toasts: UiToast[];
 
@@ -367,6 +366,8 @@ export interface UiStoreState {
   setCommandPaletteOpen: (open: boolean) => void;
   /** 反转全局命令面板开关状态。 */
   toggleCommandPalette: () => void;
+  /** 设置 L3 按需系统诊断弹窗开关状态（不持久化）。 */
+  setDiagnosticsModalOpen: (open: boolean) => void;
   /** 按增量增减活跃 Popover 计数（下限钳位为 `0`）。 */
   adjustPopoverOpenCount: (delta: number) => void;
   /** 以布尔开关形式步进活跃 Popover 计数（`true` 加 1，`false` 减 1）。 */
@@ -389,8 +390,6 @@ export interface UiStoreState {
 
   /** 更新窗口可见/聚焦状态并同步刷新 `html[data-motion]` 节能标志。 */
   setWindowVisible: (visible: boolean) => void;
-  /** 覆盖平台探测模拟运行时（仅供设置页预览与单元测试使用）。 */
-  setSimulatedRuntime: (runtime: RuntimeKind | null) => void;
   /** 响应系统深色模式或减弱动效媒体查询变化，重新解析并同步文档属性。 */
   syncSystemMediaQueries: () => void;
   /** 推送一条 Toast 通知（保留最多最近 3 条），返回生成的通知 ID。 */

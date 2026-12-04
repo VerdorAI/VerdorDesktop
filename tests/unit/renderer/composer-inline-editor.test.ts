@@ -530,10 +530,10 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
       expect(groups.unavailable.map((p) => p.providerId)).toEqual(['cursor']);
     });
 
-    it('局部配置更新仅改动目标单项且诚实反映未缓存快照状态', () => {
-      // 无缓存配置时诚实标记 hydrated: false
+    it('局部配置更新仅改动目标单项且准确反映未加载配置状态', () => {
+      // 无缓存配置时保持 hydrated: false 且显示「默认模型」
       expect(formatModelTriggerSummary([])).toEqual({
-        model: '默认配置',
+        model: '默认模型',
         meta: '',
         fast: false,
         hydrated: false,
@@ -642,7 +642,7 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
         },
       });
 
-      // 1. 欢迎态：无 <hr>，Provider 与 ModelConfig 合并为单一选项框触发器，底座带显示主机 + 纯对话 + 技能，无上下文窗口水位
+      // 1. 欢迎态：无 <hr>，Provider 与 ModelConfig 合并为单一选项框触发器，底座带显示主机 + 添加项目 + 技能，无上下文窗口水位
       const welcomeHtml = renderToStaticMarkup(
         React.createElement(ComposerBar, {
           mode: 'welcome',
@@ -654,7 +654,8 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
       expect(welcomeHtml).toContain('data-slot="composer-plus-trigger"');
       expect(welcomeHtml).toContain('data-slot="session-context-strip"');
       expect(welcomeHtml).toContain('MacBook Pro (M3 Pro)');
-      expect(welcomeHtml).toContain('纯对话');
+      expect(welcomeHtml).toContain('data-slot="context-project-trigger"');
+      expect(welcomeHtml).toContain('添加项目');
       expect(welcomeHtml).not.toContain('data-slot="context-strip-window-trigger"');
 
       expect(welcomeHtml).not.toContain('data-slot="provider-selector-trigger"');
@@ -720,9 +721,9 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
       expect(chatHtml).toContain('data-slot="context-strip-window-trigger"');
       expect(chatHtml).toContain('42%');
       expect(chatHtml).toContain('84.2k / 200k');
-      // Antigravity 在流式运行态且无服务端队列时诚实显示「本机排队」
+      // Antigravity 在流式运行态且无服务端队列时展示「自动排队」
       expect(chatHtml).toContain('data-slot="composer-local-queue-badge"');
-      expect(chatHtml).toContain('本机排队');
+      expect(chatHtml).toContain('自动排队');
     });
 
     it('正确对齐 common.proto 枚举值并支持 ACP ConfigOptions 水合与 thought_level 建会传参提取', () => {

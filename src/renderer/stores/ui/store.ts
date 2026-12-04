@@ -3,7 +3,6 @@
  */
 
 import { create } from 'zustand';
-import { setSimulatedRuntimeOverride } from '@/platform/runtime';
 import {
   INITIAL_CODE_WRAP,
   INITIAL_LOCAL_LAUNCH_MODE,
@@ -36,7 +35,7 @@ import type { UiStoreState } from './types';
  *   `useUiStore((s) => s.sidebarOpen)`），避免在选择器内每次构造新对象；
  * - **渲染外调用**：在快捷键回调、路由守卫或跨 Store 协调（如 `Providers`、`WorkbenchShell`、
  *   `useWorkspaceStore`）中应使用 `useUiStore.getState()` 直接调用动作；
- * - **重置与 DOM 同步**：调用 `reset()` 会同时清除模拟运行时覆盖并把主题与动效属性重新同步至 `document.documentElement`。
+ * - **重置与 DOM 同步**：调用 `reset()` 会将主题与动效属性重新同步至 `document.documentElement`。
  */
 export const useUiStore = create<UiStoreState>((set, get, api) => ({
   theme: INITIAL_THEME_MODE,
@@ -63,6 +62,7 @@ export const useUiStore = create<UiStoreState>((set, get, api) => ({
   rightSidePluginSlots: {},
 
   commandPaletteOpen: false,
+  diagnosticsModalOpen: false,
   popoverOpenCount: 0,
   modalOpenCount: 0,
   rightDragging: false,
@@ -78,14 +78,12 @@ export const useUiStore = create<UiStoreState>((set, get, api) => ({
   inspectorWidth: RIGHT_BASE_WIDTH_DEFAULT,
 
   isWindowVisible: true,
-  simulatedRuntime: null,
   toasts: [],
 
   ...createPreferencesSidebarSlice(set, get, api),
   ...createRightPanesSlice(set, get, api),
 
   reset: () => {
-    setSimulatedRuntimeOverride(null);
     const resolvedTheme = resolveTheme(INITIAL_THEME_MODE);
     const resolvedMotionMode = resolveMotionMode(INITIAL_MOTION_MODE);
     set({
@@ -111,6 +109,7 @@ export const useUiStore = create<UiStoreState>((set, get, api) => ({
       inspectorOpen: false,
       inspectorWidth: RIGHT_BASE_WIDTH_DEFAULT,
       commandPaletteOpen: false,
+      diagnosticsModalOpen: false,
       popoverOpenCount: 0,
       modalOpenCount: 0,
       rightDragging: false,
@@ -121,7 +120,6 @@ export const useUiStore = create<UiStoreState>((set, get, api) => ({
       onboardingCompleted: false,
       localLaunchMode: INITIAL_LOCAL_LAUNCH_MODE,
       isWindowVisible: true,
-      simulatedRuntime: null,
       toasts: [],
     });
     syncDocumentThemeAndMotion({

@@ -3,7 +3,7 @@
  *
  * @remarks
  * 本模块运行于浏览器/渲染进程，面向 Electron 桌面端与纯静态 Web 降级端提供统一的
- * 多模式节点接入界面。通过 `getPlatformCapabilities` 与 `useUiStore.simulatedRuntime`
+ * 多模式节点接入界面。通过 `getPlatformCapabilities`
  * 按当前运行态诚实裁切可用通道：纯静态 Web 运行态隐藏本机 UDS、临时 `--ephemeral`
  * 边车与系统 SSH 隧道，仅开放 Connect HTTPS 与 VerdorHub 零知识中继。
  * 状态与连接动作依赖 `useConnectionStore` 与 `@tanstack/react-router` 路由上下文。

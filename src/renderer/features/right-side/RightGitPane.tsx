@@ -33,7 +33,7 @@ export interface RightGitPaneProps {
 }
 
 const action = 'rounded px-1.5 py-1 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40';
-const tabs: readonly [GitSubView, string][] = [['changes', '变更'], ['worktrees', 'Worktree'], ['checkpoints', '检查点']];
+const tabs: readonly [GitSubView, string][] = [['changes', '变更'], ['worktrees', '独立工作目录'], ['checkpoints', '检查点']];
 const filters: readonly [GitDiffFilter, string][] = [['all', '全部'], ['staged', '已暂存'], ['unstaged', '未暂存']];
 
 export const RightGitPane: React.FC<RightGitPaneProps> = ({ paneIdx, pane, className }) => {
@@ -200,7 +200,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({ paneIdx, pane, class
     setConfirmDiscard(null);
     void run(async () => {
       await ws().discardFiles(root, [file.path]);
-      ui().pushToast(`已回滚 ${getFileBasename(file.path)} · 当前 Daemon 无 Undo 快照`);
+      ui().pushToast(`已回滚 ${getFileBasename(file.path)}`);
     });
   };
 
@@ -242,7 +242,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({ paneIdx, pane, class
           <GitBranch className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
           <span className="min-w-0 flex-1 truncate font-mono" title={root}>
             {!root
-              ? '未挂载项目'
+              ? '未关联项目'
               : gitStatus?.branch || (gitStatus?.isGitRepo === false ? '非 Git 仓库' : loading ? '正在读取分支…' : '未加载分支')}
           </span>
           {gitStatus && (gitStatus.ahead > 0 || gitStatus.behind > 0) && <span className="shrink-0 font-mono tabular text-muted-foreground">
@@ -252,11 +252,11 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({ paneIdx, pane, class
             onClick={() => { ws().invalidateDirectories(root, [], true); }}><RefreshCw className="size-3.5" strokeWidth={1.75} /></button>
         </div>
         {!root ? (
-          <UnmountedWorkspaceEmptyState moduleLabel="Git 变更与 Worktree" />
+          <UnmountedWorkspaceEmptyState moduleLabel="Git 变更与独立工作目录" />
         ) : (
           <>
         {gitTarget && <div className="flex items-center gap-1 px-2 pb-1 text-xs text-muted-foreground">
-          <span className="flex-1 truncate" title={gitTarget}>Worktree · {getFileBasename(gitTarget)}</span>
+          <span className="flex-1 truncate" title={gitTarget}>独立工作目录 · {getFileBasename(gitTarget)}</span>
           <button type="button" className={action} onClick={() => { ui().collapsePaneSheet(paneIdx); ws().setGitTargetRoot(null); }}>返回主仓</button>
         </div>}
         <nav aria-label="Git 子视图" className="flex shrink-0 border-y border-border text-xs">
@@ -267,7 +267,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({ paneIdx, pane, class
         {subView === 'worktrees' && (gitStatus?.isGitRepo ? <GitWorktrees root={root} onInspect={(path) => {
           ws().setGitTargetRoot(path === home ? null : path);
           changeTab('changes');
-        }} /> : <p className="p-3 text-xs text-muted-foreground">当前工作区没有可用的 Worktree</p>)}
+        }} /> : <p className="p-3 text-xs text-muted-foreground">当前工作区暂无可用的独立工作目录</p>)}
         {subView === 'checkpoints' && <CheckpointsTab className="min-h-0 flex-1 overflow-auto" />}
         {subView === 'changes' && (
           <>
@@ -286,7 +286,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({ paneIdx, pane, class
             </div>}
             {feedback && <div role="status" className="flex items-center gap-2 px-2 py-1 text-xs text-primary">
               <span className="mr-auto">{feedback.text}</span>
-              {feedback.undo && <button className={action} type="button" disabled={busy} onClick={feedback.undo}>Undo</button>}
+              {feedback.undo && <button className={action} type="button" disabled={busy} onClick={feedback.undo}>撤销</button>}
               <button type="button" className={action} aria-label="关闭提示" onClick={() => setFeedback(null)}>
                 <X className="size-3" strokeWidth={1.75} />
               </button>
@@ -333,7 +333,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({ paneIdx, pane, class
                             </button>
                             {!file.staged && <button type="button" disabled={busy}
                               className={cn(action, confirmDiscard === fileId && 'border border-destructive text-destructive')}
-                              title={confirmDiscard === fileId ? '确认回滚 · 当前 Daemon 无 Undo 快照' : '回滚工作区改动'}
+                              title={confirmDiscard === fileId ? '再次点击确认丢弃未提交改动' : '回滚工作区改动'}
                               aria-label={confirmDiscard === fileId ? '确认回滚' : '回滚工作区改动'} onClick={() => discard(file)}>
                               {confirmDiscard === fileId ? '确认' : <RotateCcw className="size-3" />}
                             </button>}

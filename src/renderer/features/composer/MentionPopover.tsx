@@ -178,7 +178,7 @@ export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopo
           targetKey: `session:${sess.sessionId}`,
           sessionId: sess.sessionId,
           label: `对话 · ${sess.title || sess.sessionId.slice(0, 12)}`,
-          subtitle: sess.workspaceRoot || 'Daemon 历史会话',
+          subtitle: sess.workspaceRoot || '历史对话',
         });
       }
 
@@ -258,7 +258,7 @@ export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopo
     return (
       <div
         role="listbox"
-        aria-label="Daemon 内置引用 (@)"
+        aria-label="文件与对话 (@)"
         data-slot="mention-popover"
         className={cn(
           'popover-glass absolute bottom-[calc(100%+8px)] left-0 z-[var(--z-popover)] w-[min(392px,calc(100vw-24px))] overflow-hidden rounded-xl border border-border p-1.5 text-popover-foreground',
@@ -269,7 +269,7 @@ export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopo
           <span className="flex min-w-0 items-center gap-1.5 truncate text-foreground">
             <AtSign className="size-3.5 shrink-0 text-lapis" strokeWidth={1.85} />
             <span className="truncate">
-              Daemon 内置引用 {mountAlias ? `[${mountAlias}]` : ''}
+              文件与对话 {mountAlias ? `[${mountAlias}]` : ''}
               {query ? ` · "${query}"` : ' · 插入光标位置'}
             </span>
           </span>
@@ -287,7 +287,7 @@ export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopo
             <div className="px-2.5 py-3 text-[12px] text-muted-foreground">
               {workspaceRoot
                 ? '未找到匹配的工作区文件或历史对话'
-                : '当前为纯对话（0 挂载），挂载项目后可引用工作区文件'}
+                : '关联项目文件夹后可引用工作区文件'}
             </div>
           ) : (
             mergedItems.map((item, idx) => {

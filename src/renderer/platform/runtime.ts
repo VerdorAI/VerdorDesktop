@@ -54,8 +54,11 @@ export function detectRuntime(): RuntimeKind {
  * 设置或清除模拟运行时覆写值（`'electron' | 'web' | null`）。
  *
  * @remarks
- * 主要供设置页运行时预览开关以及单元测试切换双运行时行为使用；传入 `null` 恢复真实探测。
+ * **仅限单元测试与自动化测试矩阵调用，严禁暴露给生产 UI。**
+ * 传入 `'electron'` 或 `'web'` 可在无真实 Electron Preload 的测试环境中切换平台能力探测结果；
+ * 传入 `null` 恢复真实宿主探测。
  *
+ * @internal
  * @param runtime - 期望强制模拟的运行时类型，或传入 `null` 取消覆写
  */
 export function setSimulatedRuntimeOverride(runtime: RuntimeKind | null): void {
@@ -63,8 +66,9 @@ export function setSimulatedRuntimeOverride(runtime: RuntimeKind | null): void {
 }
 
 /**
- * 读取当前生效的模拟运行时覆写设置。
+ * 读取当前生效的模拟运行时覆写设置（仅限单元测试校验）。
  *
+ * @internal
  * @returns 已设置的模拟运行时标识；未覆写时返回 `null`
  */
 export function getSimulatedRuntimeOverride(): RuntimeKind | null {
@@ -135,6 +139,9 @@ export function setVerdorClientForTests(client: VerdorClient | null): void {
 
 /**
  * 重置测试期间注入的客户端单例缓存及模拟运行时覆写。
+ *
+ * @remarks
+ * **仅限单元测试调用，严禁暴露给生产 UI。**
  *
  * @internal
  */

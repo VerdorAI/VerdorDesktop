@@ -29,10 +29,11 @@
  * @packageDocumentation
  */
 
-import { app } from 'electron';
+import { app, nativeImage } from 'electron';
 import {
   acquireSingleInstanceLock,
   registerAppLifecycle,
+  resolveAppResourceIconPath,
   setupApplicationMenu,
   TrayManager,
   WindowManager,
@@ -68,6 +69,18 @@ const hasSingleInstanceLock = acquireSingleInstanceLock(() => windowManager);
 
 if (hasSingleInstanceLock) {
   void app.whenReady().then(() => {
+    // 非打包开发运行态下为 macOS Dock 注入带 Apple 安全边距的原生风格图标
+    if (process.platform === 'darwin' && !app.isPackaged && app.dock) {
+      const dockIconPath =
+        resolveAppResourceIconPath('macos-dock.png') ?? resolveAppResourceIconPath('icon.png');
+      if (dockIconPath) {
+        const dockImage = nativeImage.createFromPath(dockIconPath);
+        if (!dockImage.isEmpty()) {
+          app.dock.setIcon(dockImage);
+        }
+      }
+    }
+
     const connectionManager = new ConnectionManager();
     const browserSurfaces = new BrowserSurfaceManager(
       () => windowManager?.getMainWindow() ?? null,

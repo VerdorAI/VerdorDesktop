@@ -330,12 +330,12 @@ export function ApprovalItem({
                 </div>
               ) : null}
               <p className="text-[13px] leading-relaxed text-muted-foreground">
-                {mountApproval.reason || 'AI 申请调整当前对话的项目挂载配置，确认后将在虚拟项目空间生效。'}
+                {mountApproval.reason || 'AI 申请调整当前对话关联的项目文件夹，确认后将立即生效。'}
               </p>
             </>
           ) : (
             <p className="text-[13px] leading-relaxed text-muted-foreground">
-              {approval.reason || `允许工具 ${approval.toolName} 执行此操作？（跨端 First-Decision-Wins 仲裁）`}
+              {approval.reason || `允许「${approval.toolName}」执行此操作？`}
             </p>
           )}
         </div>
