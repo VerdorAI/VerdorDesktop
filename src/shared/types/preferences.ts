@@ -216,6 +216,15 @@ export interface RemoteNodeProfile {
 export type LocalRuntimeLaunchMode = 'ephemeral' | 'persistent';
 
 /**
+ * 纯对话主区三套可选视觉风格（`design/0019`）。
+ *
+ * - `'quiet-tactile'`（默认，「静谧裱框」）：极简裱框卡片与输入舱顶沿实时脉搏条；
+ * - `'editorial-study'`（「书斋宣纸」）：衬线章节报头、可折叠操作日志与正文尾标 12 格心跳卡；
+ * - `'precision-workbench'`（「精密手账」）：顶部居中悬浮遥测仪、左侧 78px 时间码列与内联权限速切。
+ */
+export type ChatStageStyle = 'quiet-tactile' | 'editorial-study' | 'precision-workbench';
+
+/**
  * Markdown 纸墨轩排版风格预设（`design/0023`）。
  *
  * - `'crisp'`（默认，「清朗现代」）：全无衬线干净利落，适合高频编码问答与技术排障；
@@ -339,6 +348,8 @@ export interface DesktopPreferences {
   markdownScale?: MarkdownReadingScale;
   /** Markdown 实时流式呈现策略（`design/0023`，默认 `'smooth'`）。 */
   markdownStreamingStyle?: MarkdownStreamingStyle;
+  /** 纯对话主区视觉风格预设（`design/0019`，默认 `'quiet-tactile'`）。 */
+  chatStageStyle?: ChatStageStyle;
   /** 三域字体适配与代码排版偏好（`design/0024`，缺省时全部回退至各域默认值）。 */
   fonts?: DesktopFontPreferences;
 }

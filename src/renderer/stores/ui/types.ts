@@ -3,6 +3,7 @@
  */
 
 import type {
+  ChatStageStyle,
   CodeFontScale,
   DesktopFontPreferences,
   DesktopPreferences,
@@ -22,6 +23,7 @@ import type { FontDomain, ResolvedFontState } from '@/lib/fonts';
 // ==============================
 
 export type {
+  ChatStageStyle,
   CodeFontScale,
   DesktopFontPreferences,
   FontDomain,
@@ -315,6 +317,8 @@ export interface UiStoreState {
   markdownScale: MarkdownReadingScale;
   /** Markdown 流式呈现策略（对应 `design/0023`）。 */
   markdownStreamingStyle: MarkdownStreamingStyle;
+  /** 纯对话主区三套视觉风格预设（对应 `design/0019`）。 */
+  chatStageStyle: ChatStageStyle;
   /** 三域字体与代码排版持久化偏好快照（对应 `design/0024`）。 */
   fontPreferences: Required<DesktopFontPreferences>;
   /** 解析后的三域字体栈、代码像素尺度与变更版本号快照（对应 `design/0024`）。 */
@@ -355,6 +359,8 @@ export interface UiStoreState {
   setMarkdownScale: (scale: MarkdownReadingScale) => void;
   /** 切换 Markdown 流式呈现策略并异步持久化。 */
   setMarkdownStreamingStyle: (style: MarkdownStreamingStyle) => void;
+  /** 切换纯对话主区视觉风格预设，同步更新 `html[data-chat-style]` 并异步持久化。 */
+  setChatStageStyle: (style: ChatStageStyle) => void;
   /** 设置指定语义域（界面 / 对话内容 / 代码）的字体偏好，同步更新 DOM 变量并异步持久化。 */
   setFontPreference: (domain: FontDomain, value: FontPreferenceValue) => void;
   /** 切换代码字号三档尺度（紧凑 / 标准 / 舒展），同步更新 DOM 变量与异构渲染载体并异步持久化。 */

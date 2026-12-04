@@ -771,3 +771,98 @@ html[data-motion="off"] .verdor-spine-running {
   border-color: color-mix(in srgb, var(--verdor-plum) 26%, transparent);
   color: var(--verdor-plum);
 }
+
+/* ============================================================================
+ * 0019 纯对话主区实时工作态矢量动效与背景氛围层（100% 语义令牌，遵循 data-motion）
+ * ========================================================================== */
+
+@keyframes verdor-live-orbit {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes verdor-live-breathe {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.84);
+  }
+}
+
+@keyframes verdor-live-ripple {
+  0% {
+    opacity: 0.55;
+    transform: scale(0.74);
+  }
+  70% {
+    opacity: 0.12;
+    transform: scale(1.1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.16);
+  }
+}
+
+@keyframes verdor-live-blink {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.28;
+  }
+}
+
+.verdor-live-orbit {
+  transform-origin: 10px 10px;
+  animation: verdor-live-orbit 1.35s linear infinite;
+}
+
+.verdor-live-orbit-slow {
+  transform-origin: 10px 10px;
+  animation: verdor-live-orbit 2.4s linear infinite;
+}
+
+.verdor-live-breathe {
+  transform-origin: 10px 10px;
+  animation: verdor-live-breathe 1.8s ease-in-out infinite;
+}
+
+.verdor-live-ripple {
+  transform-origin: 10px 10px;
+  animation: verdor-live-ripple 2.1s ease-out infinite;
+}
+
+.verdor-live-blink {
+  animation: verdor-live-blink 1.2s ease-in-out infinite;
+}
+
+html[data-motion="reduced"] .verdor-live-orbit,
+html[data-motion="reduced"] .verdor-live-orbit-slow,
+html[data-motion="reduced"] .verdor-live-breathe,
+html[data-motion="reduced"] .verdor-live-ripple,
+html[data-motion="reduced"] .verdor-live-blink,
+html[data-motion="off"] .verdor-live-orbit,
+html[data-motion="off"] .verdor-live-orbit-slow,
+html[data-motion="off"] .verdor-live-breathe,
+html[data-motion="off"] .verdor-live-ripple,
+html[data-motion="off"] .verdor-live-blink {
+  animation: none;
+}
+
+.chat-stage-quiet-glow {
+  background-image: radial-gradient(
+    68% 36% at 50% 0%,
+    color-mix(in srgb, var(--primary) 6%, transparent) 0%,
+    transparent 74%
+  );
+}

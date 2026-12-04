@@ -48,6 +48,7 @@ export function applySessionFrame(
   prev: SessionViewState,
   frame: SessionServerFrame__Output,
   allowReplay = false,
+  receivedAtUnixMs = Date.now(),
 ): SessionViewState {
   if (prev.session && frame.sessionId && frame.sessionId !== prev.session.sessionId) {
     return prev;
@@ -77,7 +78,26 @@ export function applySessionFrame(
   const ts = parseTimestamp(frame.timestampUnixMs);
   const turnId = frame.turnId || prev.activeTurnId || prev.activeTurn?.turnId || '';
 
-  return dispatchSessionFrameEvent(prev, frame, seq, nextLatestSeq, ts, turnId);
+  const next = dispatchSessionFrameEvent(prev, frame, seq, nextLatestSeq, ts, turnId);
+  if (allowReplay) {
+    return next;
+  }
+  if (next.activeTurn?.status === 'running') {
+    if (next.lastFrameReceivedUnixMs === receivedAtUnixMs) {
+      return next;
+    }
+    return {
+      ...next,
+      lastFrameReceivedUnixMs: receivedAtUnixMs,
+    };
+  }
+  if (next.lastFrameReceivedUnixMs !== undefined) {
+    return {
+      ...next,
+      lastFrameReceivedUnixMs: undefined,
+    };
+  }
+  return next;
 }
 
 /**
@@ -90,6 +110,7 @@ export function applySessionFrame(
  * @param prev - 批量归约前的会话视图状态
  * @param frames - 按到达顺序排列的会话事件帧数组
  * @param allowReplay - 是否允许跳过单调序号过滤执行回放
+ * @param receivedAtUnixMs - 客户端接收该批帧的本地时间戳（Unix 毫秒，默认 `Date.now()`）
  * @defaultValue `allowReplay` 默认为 `false`
  * @returns 全部事件帧顺次归约后的最终 {@link SessionViewState}
  */
@@ -97,10 +118,11 @@ export function applySessionFrames(
   prev: SessionViewState,
   frames: readonly SessionServerFrame__Output[],
   allowReplay = false,
+  receivedAtUnixMs = Date.now(),
 ): SessionViewState {
   let state = prev;
   for (const frame of frames) {
-    state = applySessionFrame(state, frame, allowReplay);
+    state = applySessionFrame(state, frame, allowReplay, receivedAtUnixMs);
   }
   return state;
 }

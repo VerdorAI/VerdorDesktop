@@ -358,6 +358,8 @@ export interface SessionViewState {
   readonly currentRepoContext: RepoContext | null;
   /** 当前会话的动态配置选项列表（如 ACP/Bamboo 暴露的 `model` / `thought_level` / `mode` 等）。 */
   readonly configOptions: readonly SessionConfigOption__Output[];
+  /** 当前活跃回合最近一次收到实时事件或心跳帧的客户端接收时间（Unix 毫秒，用于 >30s 无帧停滞检测）。 */
+  readonly lastFrameReceivedUnixMs?: number;
 }
 
 /**
@@ -380,5 +382,6 @@ export function createEmptySessionViewState(): SessionViewState {
     sessionUsage: null,
     currentRepoContext: null,
     configOptions: [],
+    lastFrameReceivedUnixMs: undefined,
   };
 }

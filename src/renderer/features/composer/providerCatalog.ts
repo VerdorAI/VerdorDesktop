@@ -766,7 +766,75 @@ export function bindSessionModelToConfigOptions(
 }
 
 /**
- * 从当前配置项集合推导单一复合模型触发胶囊的摘要（模型名 + Effort/模式微标 + 极速闪电标）。
+ * 将 Effort / 思考深度配置项映射为面向触发器与 Effort 分段轨的简明英文标签（无框包裹展示）。
+ *
+ * @remarks
+ * 严格遵循 `design/0019` 审阅定稿：输入胶囊与 Effort 分段轨直接显示简洁英文
+ * （`Low` / `Medium` / `High` / `Max`），当值为 `off` 或 `none` 时返回空串。
+ */
+export function formatEffortTriggerLabel(value?: string | null, label?: string | null): string {
+  const rawValue = (value ?? '').trim().toLowerCase();
+  const rawLabel = (label ?? '').trim();
+  const key = `${rawValue} ${rawLabel.toLowerCase()}`.trim();
+  if (!key || rawValue === 'off' || rawValue === 'none' || rawValue === 'disabled') {
+    return '';
+  }
+  if (
+    rawValue === 'max' ||
+    rawValue === 'xhigh' ||
+    rawValue === 'extra_high' ||
+    rawValue === 'extra-high' ||
+    rawValue === 'maximum' ||
+    key.includes('极深') ||
+    key.includes('最高') ||
+    key.includes('max')
+  ) {
+    return 'Max';
+  }
+  if (
+    rawValue === 'high' ||
+    rawValue === 'deep' ||
+    key.includes('深度') ||
+    key.includes('高思考') ||
+    rawLabel === '高'
+  ) {
+    return 'High';
+  }
+  if (
+    rawValue === 'medium' ||
+    rawValue === 'med' ||
+    rawValue === 'standard' ||
+    rawValue === 'balanced' ||
+    rawValue === 'normal' ||
+    rawValue === 'default' ||
+    key.includes('标准') ||
+    key.includes('均衡') ||
+    rawLabel === '中'
+  ) {
+    return 'Medium';
+  }
+  if (
+    rawValue === 'low' ||
+    rawValue === 'minimal' ||
+    rawValue === 'fast' ||
+    rawValue === 'light' ||
+    key.includes('轻度') ||
+    key.includes('快速') ||
+    rawLabel === '低'
+  ) {
+    return 'Low';
+  }
+  if (/^[a-z0-9][a-z0-9._ -]*$/i.test(rawLabel)) {
+    return rawLabel.charAt(0).toUpperCase() + rawLabel.slice(1);
+  }
+  if (/^[a-z0-9][a-z0-9._ -]*$/i.test(rawValue)) {
+    return rawValue.charAt(0).toUpperCase() + rawValue.slice(1);
+  }
+  return rawLabel;
+}
+
+/**
+ * 从当前配置项集合推导单一复合模型触发胶囊的摘要（模型名 + 英文 Effort + 极速闪电标）。
  */
 export function formatModelTriggerSummary(
   options: readonly SessionConfigOption[],
@@ -790,8 +858,11 @@ export function formatModelTriggerSummary(
 
   const model =
     modelChoice?.label || fallbackModelLabel?.trim() || modelOpt?.currentValue || '默认模型';
-  const meta =
-    effortChoice && effortChoice.value !== 'off' ? effortChoice.label : '';
+  const meta = effortChoice
+    ? formatEffortTriggerLabel(effortChoice.value, effortChoice.label)
+    : effortOpt?.currentValue
+      ? formatEffortTriggerLabel(effortOpt.currentValue)
+      : '';
   const fast = speedOpt?.currentValue === 'fast';
 
   return {

@@ -11,6 +11,7 @@ import {
 import { resolveFontState, syncDocumentFonts } from '@/lib/fonts';
 import { getVerdorClient } from '@/platform/runtime';
 import {
+  INITIAL_CHAT_STAGE_STYLE,
   INITIAL_CODE_WRAP,
   INITIAL_FONT_PREFERENCES,
   INITIAL_LOCAL_LAUNCH_MODE,
@@ -33,6 +34,7 @@ import {
   clampRatio,
   resolveMotionMode,
   resolveTheme,
+  syncDocumentChatStageStyle,
   syncDocumentThemeAndMotion,
 } from './geometry-helpers';
 import { createInitialRightPanes, hydratePaneFromPersisted } from './pane-helpers';
@@ -71,6 +73,7 @@ type PreferencesSidebarActions = Pick<
   | 'setMarkdownPreset'
   | 'setMarkdownScale'
   | 'setMarkdownStreamingStyle'
+  | 'setChatStageStyle'
   | 'setFontPreference'
   | 'setCodeFontScale'
   | 'setCodeLigatures'
@@ -164,6 +167,12 @@ export const createPreferencesSidebarSlice: StateCreator<
         prefs.markdownStreamingStyle === 'smooth' || prefs.markdownStreamingStyle === 'instant'
           ? prefs.markdownStreamingStyle
           : INITIAL_MARKDOWN_STREAMING_STYLE;
+      const chatStageStyle =
+        prefs.chatStageStyle === 'quiet-tactile' ||
+        prefs.chatStageStyle === 'editorial-study' ||
+        prefs.chatStageStyle === 'precision-workbench'
+          ? prefs.chatStageStyle
+          : INITIAL_CHAT_STAGE_STYLE;
       const fontPreferences = normalizeFontPreferences(prefs.fonts);
       const resolvedFonts = resolveFontState(fontPreferences, get().resolvedFonts);
       const nextState = {
@@ -177,6 +186,7 @@ export const createPreferencesSidebarSlice: StateCreator<
         markdownPreset,
         markdownScale,
         markdownStreamingStyle,
+        chatStageStyle,
         fontPreferences,
         resolvedFonts,
         onboardingCompleted: Boolean(prefs.onboardingCompleted),
@@ -229,6 +239,7 @@ export const createPreferencesSidebarSlice: StateCreator<
         resolvedMotionMode,
         isWindowVisible: get().isWindowVisible,
       });
+      syncDocumentChatStageStyle(chatStageStyle);
       syncDocumentFonts(resolvedFonts);
       return prefs;
     } catch {
@@ -237,6 +248,7 @@ export const createPreferencesSidebarSlice: StateCreator<
         resolvedMotionMode: get().resolvedMotionMode,
         isWindowVisible: get().isWindowVisible,
       });
+      syncDocumentChatStageStyle(get().chatStageStyle);
       syncDocumentFonts(get().resolvedFonts);
       return null;
     }
@@ -311,6 +323,14 @@ export const createPreferencesSidebarSlice: StateCreator<
     set({ markdownStreamingStyle });
     void getVerdorClient()
       .updatePreferences({ markdownStreamingStyle })
+      .catch(() => {});
+  },
+
+  setChatStageStyle: (chatStageStyle) => {
+    set({ chatStageStyle });
+    syncDocumentChatStageStyle(chatStageStyle);
+    void getVerdorClient()
+      .updatePreferences({ chatStageStyle })
       .catch(() => {});
   },
 

@@ -13,6 +13,7 @@
 export type {
   BoardPlacement,
   CanonicalRightSideFsViewMode,
+  ChatStageStyle,
   CodeFontScale,
   DesktopFontPreferences,
   FontDomain,
@@ -89,6 +90,7 @@ export {
   resolveTheme,
   selectGlobalOverlayOccluded,
   selectPaneOccludedForBrowser,
+  syncDocumentChatStageStyle,
   syncDocumentThemeAndMotion,
 } from './ui/geometry-helpers';
 

@@ -148,6 +148,8 @@ export interface ComposerBarProps {
   submitting?: boolean;
   /** 停靠于独立浮起输入卡片正上方的扩展槽位（供 Wave 2 挂载审批/问询/授权/本机队列浮卡）。 */
   topDockSlot?: React.ReactNode;
+  /** 紧贴输入卡片顶沿的实时脉搏条槽位（风格 A「静谧裱框」专用）。 */
+  workRimSlot?: React.ReactNode;
   /** 可选自定义 `#` 插件实体候选项。 */
   extraPluginMentionItems?: readonly PluginMentionItem[];
   /** 可选上下文窗口用量覆盖。 */
@@ -207,6 +209,7 @@ export function ComposerBar({
   onAuthRequired,
   submitting: externalSubmitting = false,
   topDockSlot,
+  workRimSlot,
   extraPluginMentionItems,
   contextUsage,
   showContextStrip = true,
@@ -246,6 +249,7 @@ export function ComposerBar({
   const projectsById = useProjectStore((s) => s.projectsById);
   const activeMountIdBySession = useProjectStore((s) => s.activeMountIdBySession);
   const pushToast = useUiStore((s) => s.pushToast);
+  const chatStageStyle = useUiStore((s) => s.chatStageStyle);
 
   const effectiveSessionId = propSessionId !== undefined ? propSessionId : storeActiveSessionId;
   const resolvedMode: 'welcome' | 'chat' =
@@ -1011,11 +1015,26 @@ export function ComposerBar({
         : '继续对话，键入 @ 在光标处引用文件/对话、# 插件实体、/ 指令或 Skill…');
 
   const canSwitchProvider = resolvedMode === 'welcome' && providerCatalog.length > 0;
+  const effectiveChatStyle = resolvedMode === 'chat' ? chatStageStyle : 'quiet-tactile';
+  const composerMaxWidthClass =
+    effectiveChatStyle === 'precision-workbench'
+      ? 'max-w-[820px]'
+      : effectiveChatStyle === 'editorial-study'
+        ? 'max-w-[720px]'
+        : 'max-w-[740px]';
+  const precisionProgressPct =
+    contextUsage &&
+    Number.isFinite(contextUsage.usedTokens) &&
+    Number.isFinite(contextUsage.maxTokens) &&
+    contextUsage.maxTokens > 0
+      ? Math.max(4, Math.min(100, Math.round((contextUsage.usedTokens / contextUsage.maxTokens) * 100)))
+      : 0;
 
   return (
     <div
       data-slot="composer-bar"
       data-mode={resolvedMode}
+      data-chat-style={effectiveChatStyle}
       className={cn(
         resolvedMode === 'chat'
           ? 'composer-fade-mask relative z-[var(--z-local-float)] shrink-0 px-6 pt-2 pb-4'
@@ -1023,151 +1042,190 @@ export function ComposerBar({
         className,
       )}
     >
-      <div className="relative mx-auto w-full max-w-[740px] space-y-2.5">
+      <div className={cn('relative mx-auto w-full space-y-2.5', composerMaxWidthClass)}>
         {topDockSlot ? (
           <div data-slot="composer-top-dock-slot" className="w-full">
             {topDockSlot}
           </div>
         ) : null}
 
-        {/* 1. 独立浮起的纯净圆角输入卡片（内部严禁任何 <hr> 或横向 border-t / border-b 分割线） */}
         <div
-          data-slot="composer-floating-card"
-          data-disabled={isDisconnected ? 'true' : undefined}
-          onClick={(e) => {
-            if (e.target === e.currentTarget) {
-              editorRef.current?.focus();
-            }
-          }}
-          style={{ boxShadow: 'var(--shadow-float-composer)' }}
           className={cn(
-            'relative rounded-[22px] border border-border/90 bg-card transition-colors focus-within:border-primary/50',
-            isDisconnected && 'opacity-70',
+            effectiveChatStyle === 'editorial-study' &&
+              'rounded-[24px] bg-muted/40 p-1.5 ring-1 ring-border/70',
           )}
         >
-          {/* 三路实时触发补全浮层：@ (Daemon 内置) / # (插件扩展) / / (内部指令 + Skill 兼容) */}
-          <MentionPopover
-            ref={mentionPopoverRef}
-            open={mentionOpen}
-            workspaceRoot={effectiveWorkspaceRoot}
-            mountAlias={sessionMounts.length >= 2 ? activeSessionMount?.mountAlias : undefined}
-            currentSessionId={effectiveSessionId}
-            query={mentionQuery}
-            onSelect={handleSelectMention}
-            onSelectSession={handleSelectMentionSession}
-            onClose={closePopovers}
-          />
+          {workRimSlot ? (
+            <div data-slot="composer-work-rim-slot" className="w-full">
+              {workRimSlot}
+            </div>
+          ) : null}
 
-          <HashMentionPopover
-            ref={hashPopoverRef}
-            open={hashOpen}
-            query={hashQuery}
-            workspaceRoot={effectiveWorkspaceRoot}
-            sessionId={effectiveSessionId}
-            extraItems={extraPluginMentionItems}
-            onSelect={handleSelectPluginMention}
-            onClose={closePopovers}
-          />
-
-          <SlashCommandPopover
-            ref={slashPopoverRef}
-            open={slashOpen}
-            query={slashQuery}
-            commands={slashCommands}
-            skills={workspaceSkills}
-            harness={activeHarnessInfo}
-            capabilities={sessionCaps}
-            onSelect={handleSelectSlash}
-            onClose={closePopovers}
-          />
-
-          {/* 隐藏原生文件选择输入，服务 + 菜单「添加外部图片 / 文件」 */}
-          <input
-            ref={fileInputRef}
-            type="file"
-            multiple
-            tabIndex={-1}
-            aria-hidden="true"
-            className="hidden"
-            onChange={(e) => {
-              const files = e.target.files ? Array.from(e.target.files) : [];
-              handleAddExternalFiles(files);
-              e.target.value = '';
-            }}
-          />
-
-          {/* 仅外部拖入/粘贴/上传的真实图片与文件留在上方托盘（无分割线） */}
-          <ComposerAttachments
-            externalFiles={externalFiles}
-            onRemoveExternalFile={handleRemoveExternalFile}
-            supportsMultimodalImage={activeProvider.capabilities.supportsMultimodalImage}
-            quotes={composerQuotes}
-            onRemoveQuote={removeComposerQuote}
-          />
-
-          {/* 光标处行内混排富文本编辑区 */}
-          <div className="px-4 pt-3.5 pb-1.5 sm:px-4.5">
-            <InlineRichEditor
-              ref={editorRef}
-              draftMarkup={draftMarkup}
-              syncVersion={syncVersion}
-              mode={resolvedMode}
-              placeholder={computedPlaceholder}
-              disabled={isDisconnected}
-              autoFocus={autoFocus}
-              onDraftMarkupChange={(next) => {
-                setDraftMarkupOnly(next);
-                setManualPopover(null);
-              }}
-              onSubmit={() => void handleSubmit()}
-              onTriggerChange={setCaretTrigger}
-              onTriggerKeyDown={handleTriggerKeyDown}
-              onEscapeEmpty={
-                isTurnRunning
-                  ? () => {
-                      void handleInterrupt();
-                    }
-                  : undefined
+          {/* 1. 独立浮起的纯净圆角输入卡片（内部严禁任何 <hr> 或横向 border-t / border-b 分割线） */}
+          <div
+            data-slot="composer-floating-card"
+            data-disabled={isDisconnected ? 'true' : undefined}
+            onClick={(e) => {
+              if (e.target === e.currentTarget) {
+                editorRef.current?.focus();
               }
-              onChipClick={handleChipClick}
-              onExternalFiles={handleAddExternalFiles}
-              resolveChipMeta={resolveChipMeta}
+            }}
+            style={{ boxShadow: 'var(--shadow-float-composer)' }}
+            className={cn(
+              'relative border border-border/90 bg-card transition-colors focus-within:border-primary/50',
+              effectiveChatStyle === 'editorial-study'
+                ? 'rounded-[18px]'
+                : effectiveChatStyle === 'precision-workbench'
+                  ? 'rounded-[16px]'
+                  : 'rounded-[22px]',
+              isDisconnected && 'opacity-70',
+            )}
+          >
+            {effectiveChatStyle === 'precision-workbench' ? (
+              <div
+                aria-hidden="true"
+                data-slot="precision-context-hairline"
+                className="pointer-events-none absolute inset-x-3 top-0 h-[2px] overflow-hidden rounded-full bg-border/45"
+              >
+                <div
+                  className={cn(
+                    'h-full rounded-full transition-[width] duration-200',
+                    precisionProgressPct >= 85
+                      ? 'bg-destructive'
+                      : precisionProgressPct >= 65
+                        ? 'bg-amber'
+                        : 'bg-primary',
+                  )}
+                  style={{ width: `${precisionProgressPct > 0 ? precisionProgressPct : 18}%` }}
+                />
+              </div>
+            ) : null}
+
+            {/* 三路实时触发补全浮层：@ (Daemon 内置) / # (插件扩展) / / (内部指令 + Skill 兼容) */}
+            <MentionPopover
+              ref={mentionPopoverRef}
+              open={mentionOpen}
+              workspaceRoot={effectiveWorkspaceRoot}
+              mountAlias={sessionMounts.length >= 2 ? activeSessionMount?.mountAlias : undefined}
+              currentSessionId={effectiveSessionId}
+              query={mentionQuery}
+              onSelect={handleSelectMention}
+              onSelectSession={handleSelectMentionSession}
+              onClose={closePopovers}
+            />
+
+            <HashMentionPopover
+              ref={hashPopoverRef}
+              open={hashOpen}
+              query={hashQuery}
+              workspaceRoot={effectiveWorkspaceRoot}
+              sessionId={effectiveSessionId}
+              extraItems={extraPluginMentionItems}
+              onSelect={handleSelectPluginMention}
+              onClose={closePopovers}
+            />
+
+            <SlashCommandPopover
+              ref={slashPopoverRef}
+              open={slashOpen}
+              query={slashQuery}
+              commands={slashCommands}
+              skills={workspaceSkills}
+              harness={activeHarnessInfo}
+              capabilities={sessionCaps}
+              onSelect={handleSelectSlash}
+              onClose={closePopovers}
+            />
+
+            {/* 隐藏原生文件选择输入，服务 + 菜单「添加外部图片 / 文件」 */}
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              tabIndex={-1}
+              aria-hidden="true"
+              className="hidden"
+              onChange={(e) => {
+                const files = e.target.files ? Array.from(e.target.files) : [];
+                handleAddExternalFiles(files);
+                e.target.value = '';
+              }}
+            />
+
+            {/* 仅外部拖入/粘贴/上传的真实图片与文件留在上方托盘（无分割线） */}
+            <ComposerAttachments
+              externalFiles={externalFiles}
+              onRemoveExternalFile={handleRemoveExternalFile}
+              supportsMultimodalImage={activeProvider.capabilities.supportsMultimodalImage}
+              quotes={composerQuotes}
+              onRemoveQuote={removeComposerQuote}
+            />
+
+            {/* 光标处行内混排富文本编辑区 */}
+            <div className="px-4 pt-3.5 pb-1.5 sm:px-4.5">
+              <InlineRichEditor
+                ref={editorRef}
+                draftMarkup={draftMarkup}
+                syncVersion={syncVersion}
+                mode={resolvedMode}
+                placeholder={computedPlaceholder}
+                disabled={isDisconnected}
+                autoFocus={autoFocus}
+                onDraftMarkupChange={(next) => {
+                  setDraftMarkupOnly(next);
+                  setManualPopover(null);
+                }}
+                onSubmit={() => void handleSubmit()}
+                onTriggerChange={setCaretTrigger}
+                onTriggerKeyDown={handleTriggerKeyDown}
+                onEscapeEmpty={
+                  isTurnRunning
+                    ? () => {
+                        void handleInterrupt();
+                      }
+                    : undefined
+                }
+                onChipClick={handleChipClick}
+                onExternalFiles={handleAddExternalFiles}
+                resolveChipMeta={resolveChipMeta}
+              />
+            </div>
+
+            {/* 卡片底部极简操作行（零 border-t / 零 hr）：左 +，右 Provider → 模型/Effort/速度 → 发送 */}
+            <ComposerToolbar
+              mode={resolvedMode}
+              chatStageStyle={effectiveChatStyle}
+              sessionId={effectiveSessionId}
+              isDisconnected={isDisconnected}
+              isSubmitting={isBusySubmitting}
+              isTurnRunning={isTurnRunning}
+              runningMode={runningMode}
+              onSelectRunningMode={setRunningMode}
+              onToggleRunningMode={handleToggleRunningMode}
+              capabilitySummary={capabilitySummary}
+              activeProvider={activeProvider}
+              providers={providerCatalog}
+              canSwitchProvider={canSwitchProvider}
+              onSelectProvider={handleSelectProvider}
+              onForkToWelcome={onForkToWelcome}
+              onOpenSettings={onOpenSettings}
+              configOptions={activeConfigOptions}
+              fallbackModelLabel={sessionSummary?.modelId || undefined}
+              onChangeConfigOption={handleChangeConfigOption}
+              onPickExternalFiles={() => fileInputRef.current?.click()}
+              onTriggerShortcut={handleTriggerShortcut}
+              quickMentionCandidates={quickMentions}
+              onQuickSelectMention={handleSelectMention}
+              quickPluginItems={quickPlugins}
+              onQuickSelectPluginItem={handleSelectPluginMention}
+              quickSlashCommands={mergedSlashCommands}
+              onQuickSelectSlashCommand={handleSelectSlash}
+              interrupting={interrupting}
+              onInterrupt={() => void handleInterrupt()}
+              submitDisabled={submitDisabled}
+              onSubmit={() => void handleSubmit()}
             />
           </div>
-
-          {/* 卡片底部极简操作行（零 border-t / 零 hr）：左 +，右 Provider → 模型/Effort/速度 → 发送 */}
-          <ComposerToolbar
-            mode={resolvedMode}
-            sessionId={effectiveSessionId}
-            isDisconnected={isDisconnected}
-            isSubmitting={isBusySubmitting}
-            isTurnRunning={isTurnRunning}
-            runningMode={runningMode}
-            onSelectRunningMode={setRunningMode}
-            onToggleRunningMode={handleToggleRunningMode}
-            capabilitySummary={capabilitySummary}
-            activeProvider={activeProvider}
-            providers={providerCatalog}
-            canSwitchProvider={canSwitchProvider}
-            onSelectProvider={handleSelectProvider}
-            onForkToWelcome={onForkToWelcome}
-            onOpenSettings={onOpenSettings}
-            configOptions={activeConfigOptions}
-            fallbackModelLabel={sessionSummary?.modelId || undefined}
-            onChangeConfigOption={handleChangeConfigOption}
-            onPickExternalFiles={() => fileInputRef.current?.click()}
-            onTriggerShortcut={handleTriggerShortcut}
-            quickMentionCandidates={quickMentions}
-            onQuickSelectMention={handleSelectMention}
-            quickPluginItems={quickPlugins}
-            onQuickSelectPluginItem={handleSelectPluginMention}
-            quickSlashCommands={mergedSlashCommands}
-            onQuickSelectSlashCommand={handleSelectSlash}
-            interrupting={interrupting}
-            onInterrupt={() => void handleInterrupt()}
-            submitDisabled={submitDisabled}
-            onSubmit={() => void handleSubmit()}
-          />
         </div>
 
         {/* 2. 独立浮起输入卡片正下方的轻盈会话上下文底座带 */}

@@ -5,6 +5,7 @@
 import { create } from 'zustand';
 import { resolveFontState, syncDocumentFonts } from '@/lib/fonts';
 import {
+  INITIAL_CHAT_STAGE_STYLE,
   INITIAL_CODE_WRAP,
   INITIAL_FONT_PREFERENCES,
   INITIAL_LOCAL_LAUNCH_MODE,
@@ -21,6 +22,7 @@ import {
 import {
   resolveMotionMode,
   resolveTheme,
+  syncDocumentChatStageStyle,
   syncDocumentThemeAndMotion,
 } from './geometry-helpers';
 import { createInitialRightPanes } from './pane-helpers';
@@ -87,6 +89,7 @@ export const useUiStore = create<UiStoreState>((set, get, api) => ({
   markdownPreset: INITIAL_MARKDOWN_PRESET,
   markdownScale: INITIAL_MARKDOWN_SCALE,
   markdownStreamingStyle: INITIAL_MARKDOWN_STREAMING_STYLE,
+  chatStageStyle: INITIAL_CHAT_STAGE_STYLE,
   fontPreferences: { ...INITIAL_FONT_PREFERENCES },
   resolvedFonts: resolveFontState(INITIAL_FONT_PREFERENCES),
   onboardingCompleted: false,
@@ -148,6 +151,7 @@ export const useUiStore = create<UiStoreState>((set, get, api) => ({
       markdownPreset: INITIAL_MARKDOWN_PRESET,
       markdownScale: INITIAL_MARKDOWN_SCALE,
       markdownStreamingStyle: INITIAL_MARKDOWN_STREAMING_STYLE,
+      chatStageStyle: INITIAL_CHAT_STAGE_STYLE,
       fontPreferences: initialFonts,
       resolvedFonts,
       onboardingCompleted: false,
@@ -160,6 +164,7 @@ export const useUiStore = create<UiStoreState>((set, get, api) => ({
       resolvedMotionMode,
       isWindowVisible: true,
     });
+    syncDocumentChatStageStyle(INITIAL_CHAT_STAGE_STYLE);
     syncDocumentFonts(resolvedFonts);
   },
 }));

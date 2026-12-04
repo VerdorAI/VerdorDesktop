@@ -1,0 +1,239 @@
+/**
+ * `[Renderer]` 活跃回合实况工作态、心跳活跃度与 30 秒停滞检测纯函数推导模块。
+ *
+ * @remarks
+ * 严格遵循 `design/0019` 实时运行反馈语义：
+ * - 状态优先级固定为：`approval` > `stalled`（`>= 30s` 无新帧） > `tool`（含工具执行） > `thinking`（含推理/生成中） > `idle`；
+ * - **人工审批豁免误报**：当存在挂起审批（`pendingApprovals.length > 0`）时，恒返回 `'approval'`，绝不误判为停滞；
+ * - 纯函数零副作用，由局部 1 秒时钟 Hook 驱动，不向全局 Store 写入高频心跳状态。
+ */
+
+import type { PendingApproval__Output } from '@shared/types/index';
+import type { TimelineTurn, ToolCallTimelineItem } from './types';
+
+// ==============================
+// 导出心跳阈值与实况状态模型
+// ==============================
+
+/**
+ * 连续未收到新事件帧触发「响应偏慢 / 停滞提醒」的阈值（30 秒）。
+ */
+export const LIVE_STALL_THRESHOLD_MS = 30_000;
+
+/**
+ * 活跃回合的五种核心实时工作阶段枚举（同时驱动 {@link LiveActivitySvg} 动画形态）。
+ */
+export type LiveActivityPhase = 'thinking' | 'tool' | 'approval' | 'stalled' | 'idle';
+
+/**
+ * 推导 {@link LiveActivitySnapshot} 所需的只读输入上下文。
+ */
+export interface DeriveLiveActivityInput {
+  /** 当前活跃回合；无运行回合时为 `null`。 */
+  readonly activeTurn: TimelineTurn | null;
+  /** 当前会话挂起等待人工确认的审批队列。 */
+  readonly pendingApprovals: readonly PendingApproval__Output[];
+  /** 最近一次收到实时帧或心跳的本地接收时间戳（Unix 毫秒）。 */
+  readonly lastFrameReceivedUnixMs?: number;
+  /** 当前时钟时间戳（Unix 毫秒），默认取 `Date.now()`。 */
+  readonly nowMs?: number;
+}
+
+/**
+ * 供静谧裱框脉搏条、书斋宣纸 12 格心跳卡、精密手账遥测仪共享的实时工作态快照。
+ */
+export interface LiveActivitySnapshot {
+  /** 当前主工作阶段（驱动矢量状态动画与语义色调）。 */
+  readonly phase: LiveActivityPhase;
+  /** 面向人类阅读的简洁阶段标签（如「思考中」「工作中」「等待确认」「响应偏慢」「已就绪」）。 */
+  readonly stageLabel: string;
+  /** 当前正在推进的动作摘要（如正在执行的工具目标、审批提示或停滞提醒）。 */
+  readonly detail: string;
+  /** 本轮累计已用时间（非负整秒）。 */
+  readonly elapsedSec: number;
+  /** 距离上次收到事件帧的间隔秒数（非负整秒）。 */
+  readonly lastFrameAgeSec: number;
+  /** 本轮已完成工具步骤计数。 */
+  readonly completedSteps: number;
+  /** 本轮已出现的工具步骤总数。 */
+  readonly totalSteps: number;
+  /** 当前回合是否仍处于运行中。 */
+  readonly isRunning: boolean;
+  /** 是否已达到或超过 30 秒无新帧的停滞阈值。 */
+  readonly isStalled: boolean;
+}
+
+// ==============================
+// 导出纯推导函数与时钟格式化工具
+// ==============================
+
+/**
+ * 根据活跃回合、待审批队列与最近帧接收时间戳推导统一的 {@link LiveActivitySnapshot}。
+ *
+ * @param input - 活跃回合与心跳时间输入快照
+ * @returns 面向 UI 直接消费的不可变实况工作态快照
+ */
+export function deriveLiveActivitySnapshot(
+  input: DeriveLiveActivityInput,
+): LiveActivitySnapshot {
+  const nowMs = input.nowMs ?? Date.now();
+  const { activeTurn, pendingApprovals, lastFrameReceivedUnixMs } = input;
+
+  if (!activeTurn || activeTurn.status !== 'running') {
+    if (pendingApprovals.length > 0) {
+      const first = pendingApprovals[0];
+      return {
+        phase: 'approval',
+        stageLabel: '等待确认',
+        detail: first?.toolName ? `等待确认 · ${first.toolName}` : '等待你的操作确认',
+        elapsedSec: 0,
+        lastFrameAgeSec: 0,
+        completedSteps: 0,
+        totalSteps: 0,
+        isRunning: false,
+        isStalled: false,
+      };
+    }
+    return {
+      phase: 'idle',
+      stageLabel: '已就绪',
+      detail: '可以继续提问或下达下一步指令',
+      elapsedSec: 0,
+      lastFrameAgeSec: 0,
+      completedSteps: 0,
+      totalSteps: 0,
+      isRunning: false,
+      isStalled: false,
+    };
+  }
+
+  const startedAt =
+    Number.isFinite(activeTurn.startedUnixMs) && activeTurn.startedUnixMs > 0
+      ? activeTurn.startedUnixMs
+      : nowMs;
+  const elapsedMs = Math.max(0, nowMs - startedAt);
+  const elapsedSec = Math.floor(elapsedMs / 1000);
+
+  const baselineFrameMs =
+    typeof lastFrameReceivedUnixMs === 'number' &&
+    Number.isFinite(lastFrameReceivedUnixMs) &&
+    lastFrameReceivedUnixMs > 0
+      ? lastFrameReceivedUnixMs
+      : startedAt;
+  const lastFrameAgeMs = Math.max(0, nowMs - baselineFrameMs);
+  const lastFrameAgeSec = Math.floor(lastFrameAgeMs / 1000);
+
+  const toolItems: ToolCallTimelineItem[] = [];
+  let runningTool: ToolCallTimelineItem | null = null;
+  let hasThinkingItem = false;
+  let hasAssistantText = false;
+
+  for (const item of activeTurn.items) {
+    if (item.kind === 'tool_call') {
+      toolItems.push(item);
+      if (item.status === 'running') {
+        runningTool = item;
+      }
+    } else if (item.kind === 'thinking') {
+      hasThinkingItem = true;
+    } else if (item.kind === 'assistant' && item.text.trim().length > 0) {
+      hasAssistantText = true;
+    }
+  }
+
+  const totalSteps = toolItems.length;
+  const completedSteps = toolItems.filter((item) => item.status === 'completed').length;
+
+  // 1. 人工审批永远具有最高优先级，且绝不误报为停滞
+  if (pendingApprovals.length > 0) {
+    const first = pendingApprovals[0];
+    const target = first?.reason?.trim() || first?.toolName?.trim() || '待确认操作';
+    return {
+      phase: 'approval',
+      stageLabel: '等待确认',
+      detail:
+        pendingApprovals.length > 1
+          ? `${target} 等 ${pendingApprovals.length} 项待确认`
+          : `等待确认 · ${target}`,
+      elapsedSec,
+      lastFrameAgeSec,
+      completedSteps,
+      totalSteps,
+      isRunning: true,
+      isStalled: false,
+    };
+  }
+
+  // 2. 超过 30 秒未收到任何事件或心跳帧 -> 诚实提醒响应偏慢
+  if (lastFrameAgeMs >= LIVE_STALL_THRESHOLD_MS) {
+    return {
+      phase: 'stalled',
+      stageLabel: '响应偏慢',
+      detail: `已 ${lastFrameAgeSec}s 未收到新进展，可继续等待或随时中止`,
+      elapsedSec,
+      lastFrameAgeSec,
+      completedSteps,
+      totalSteps,
+      isRunning: true,
+      isStalled: true,
+    };
+  }
+
+  // 3. 正在执行具体工具调用
+  if (runningTool) {
+    const verb = runningTool.activity.verbLabel.active || '执行中';
+    const target = runningTool.activity.target || runningTool.toolName;
+    return {
+      phase: 'tool',
+      stageLabel: '工作中',
+      detail: target ? `${verb} · ${target}` : verb,
+      elapsedSec,
+      lastFrameAgeSec,
+      completedSteps,
+      totalSteps,
+      isRunning: true,
+      isStalled: false,
+    };
+  }
+
+  // 4. 正在思考或流式撰写正文
+  const latestCompletedTool = toolItems.length > 0 ? toolItems[toolItems.length - 1] : null;
+  const detail = hasAssistantText
+    ? '正在整理并输出回复内容'
+    : hasThinkingItem
+      ? '正在推理与规划下一步方案'
+      : latestCompletedTool
+        ? `已完成 ${latestCompletedTool.activity.verbLabel.done}，正在汇总结果`
+        : '正在理解上下文并构思方案';
+
+  return {
+    phase: 'thinking',
+    stageLabel: hasAssistantText ? '回复中' : '思考中',
+    detail,
+    elapsedSec,
+    lastFrameAgeSec,
+    completedSteps,
+    totalSteps,
+    isRunning: true,
+    isStalled: false,
+  };
+}
+
+/**
+ * 将累计秒数格式化为等宽时钟字符串（`MM:SS` 或 `HH:MM:SS`）。
+ *
+ * @param elapsedSec - 非负累计秒数
+ * @returns 两位补零的时钟字符串
+ */
+export function formatElapsedClock(elapsedSec: number): string {
+  const safe = Number.isFinite(elapsedSec) && elapsedSec > 0 ? Math.floor(elapsedSec) : 0;
+  const hours = Math.floor(safe / 3600);
+  const minutes = Math.floor((safe % 3600) / 60);
+  const seconds = safe % 60;
+  const mm = String(minutes).padStart(2, '0');
+  const ss = String(seconds).padStart(2, '0');
+  if (hours > 0) {
+    return `${String(hours).padStart(2, '0')}:${mm}:${ss}`;
+  }
+  return `${mm}:${ss}`;
+}

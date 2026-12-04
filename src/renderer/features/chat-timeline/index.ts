@@ -49,6 +49,14 @@ export {
   type GitTimelineItemProps,
 } from './GitTimelineItem';
 export {
+  LiveActivitySvg,
+  type LiveActivitySvgProps,
+} from './LiveActivitySvg';
+export {
+  LivingHeartbeatCard,
+  type LivingHeartbeatCardProps,
+} from './LivingHeartbeatCard';
+export {
   MessageTurn,
   parseContextDeltaPrefix,
   type MessageTurnProps,
@@ -62,6 +70,18 @@ export {
   type SessionAuthPromptState,
   type SessionChatPageProps,
 } from './SessionChatPage';
+export {
+  TelemetryCapsule,
+  type TelemetryCapsuleProps,
+} from './TelemetryCapsule';
+export {
+  useLiveTurnClock,
+  type LiveTurnClockState,
+} from './useLiveTurnClock';
+export {
+  WorkRimBar,
+  type WorkRimBarProps,
+} from './WorkRimBar';
 export {
   TIMELINE_MAX_DELAY_MS,
   TimelineStep,

@@ -14,7 +14,7 @@ import type { MentionCandidate__Output } from '@shared/types/index';
 import { PromptInputAction } from '@/components/ui/prompt-input';
 import type { HarnessCapabilitySummary } from '@/entities/harness/capabilities';
 import { cn } from '@/lib/utils';
-import { useUiStore } from '@/stores/ui.store';
+import { useUiStore, type ChatStageStyle } from '@/stores/ui.store';
 import type { PluginMentionItem, RunningSubmitMode } from './composerTriggers';
 import { ModelConfigPopover } from './ModelConfigPopover';
 import { PermissionModePopover } from './PermissionModePopover';
@@ -35,6 +35,8 @@ import type { SlashCommandEntry } from './SlashCommandPopover';
 export interface ComposerToolbarProps {
   /** 当前所处模式：欢迎态向下附着、对话态向上附着。 */
   mode: 'welcome' | 'chat';
+  /** 纯对话主区风格预设（风格 C「精密手账」启用内联 4 段权限速切）。 */
+  chatStageStyle?: ChatStageStyle;
   /** 当前会话 ID（欢迎态为 `null`）。 */
   sessionId?: string | null;
   /** 是否处于断连状态。 */
@@ -112,6 +114,7 @@ type PlusMenuView = 'root' | 'mention' | 'hash' | 'slash';
  */
 export function ComposerToolbar({
   mode,
+  chatStageStyle = 'quiet-tactile',
   sessionId = null,
   isDisconnected,
   isSubmitting = false,
@@ -474,6 +477,9 @@ export function ComposerToolbar({
 
         <PermissionModePopover
           mode={mode}
+          variant={
+            mode === 'chat' && chatStageStyle === 'precision-workbench' ? 'segmented' : 'popover'
+          }
           sessionId={sessionId}
           providerId={activeProvider.providerId}
           configOptions={configOptions}

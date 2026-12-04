@@ -90,3 +90,11 @@ export {
   parseTimestamp,
 } from './reducer';
 export { hydrateSessionSnapshot } from './snapshot';
+export {
+  deriveLiveActivitySnapshot,
+  formatElapsedClock,
+  LIVE_STALL_THRESHOLD_MS,
+  type DeriveLiveActivityInput,
+  type LiveActivityPhase,
+  type LiveActivitySnapshot,
+} from './heartbeat';

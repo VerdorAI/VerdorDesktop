@@ -40,8 +40,23 @@ export interface PermissionModePopoverProps {
   onChangeOption?: (patch: PartialSessionConfigPatch) => Promise<void> | void;
   /** 是否禁用交互。 */
   disabled?: boolean;
+  /** 渲染形态：默认弹出胶囊（`'popover'`）或精密手账内联分段速切（`'segmented'`）。 */
+  variant?: 'popover' | 'segmented';
   /** 追加至触发胶囊的类名。 */
   className?: string;
+}
+
+function formatCompactPermissionLabel(value?: string, label?: string): string {
+  switch (classifyPermissionTone(value, label)) {
+    case 'yolo':
+      return 'YOLO';
+    case 'auto':
+      return '自动编辑';
+    case 'plan':
+      return '仅规划';
+    default:
+      return '按需';
+  }
 }
 
 // ==============================
@@ -100,6 +115,7 @@ export const PermissionModePopover: React.FC<PermissionModePopoverProps> = ({
   configOptions,
   onChangeOption,
   disabled = false,
+  variant = 'popover',
   className,
 }) => {
   const [open, setOpen] = React.useState(false);
@@ -206,6 +222,55 @@ export const PermissionModePopover: React.FC<PermissionModePopoverProps> = ({
 
   if (choices.length === 0) {
     return null;
+  }
+
+  if (variant === 'segmented' && choices.length <= 4) {
+    return (
+      <div
+        role="radiogroup"
+        aria-label="执行权限模式"
+        data-slot="composer-permission-segmented"
+        data-permission-mode={modeOpt.currentValue || 'default'}
+        data-permission-tone={activeTone}
+        className={cn(
+          'inline-flex h-7 items-center gap-0.5 rounded-lg border border-border/80 bg-muted/45 p-0.5 text-[11px]',
+          className,
+        )}
+      >
+        {choices.map((choice) => {
+          const selected = modeOpt.currentValue === choice.value;
+          const choiceTone = classifyPermissionTone(choice.value, choice.label);
+          const hint = choice.meta || describePermissionMode(choice.value, choice.label);
+          const shortLabel = formatCompactPermissionLabel(choice.value, choice.label);
+          return (
+            <button
+              key={choice.value}
+              type="button"
+              role="radio"
+              aria-checked={selected}
+              disabled={disabled || busy}
+              title={hint ?? choice.label}
+              data-slot="permission-mode-btn"
+              data-mode-value={choice.value}
+              onClick={() => void handleSelectMode(choice.value)}
+              className={cn(
+                'inline-flex h-full items-center gap-1 rounded-md px-2 whitespace-nowrap tx-fast cursor-pointer disabled:pointer-events-none disabled:opacity-45',
+                selected
+                  ? choiceTone === 'yolo'
+                    ? 'bg-amber-soft font-semibold text-foreground shadow-xs'
+                    : 'bg-card font-semibold text-foreground shadow-xs ring-1 ring-border/60'
+                  : 'text-muted-foreground hover:text-foreground',
+              )}
+            >
+              {busy && selected ? (
+                <Loader2 className="size-3 shrink-0 spin-slow text-primary" strokeWidth={1.85} />
+              ) : null}
+              <span>{shortLabel}</span>
+            </button>
+          );
+        })}
+      </div>
+    );
   }
 
   return (

@@ -255,6 +255,9 @@ export function sanitizePreferences(
   ) {
     sanitized.markdownStreamingStyle = input.markdownStreamingStyle;
   }
+  if (input.chatStageStyle !== undefined && VALID_CHAT_STAGE_STYLES.has(input.chatStageStyle)) {
+    sanitized.chatStageStyle = input.chatStageStyle;
+  }
   const sanitizedFonts = sanitizeFontPreferences(input.fonts);
   if (sanitizedFonts) {
     sanitized.fonts = sanitizedFonts;
@@ -303,6 +306,11 @@ const VALID_MARKDOWN_SCALES = new Set<NonNullable<DesktopPreferences['markdownSc
 const VALID_MARKDOWN_STREAMING_STYLES = new Set<
   NonNullable<DesktopPreferences['markdownStreamingStyle']>
 >(['smooth', 'instant']);
+const VALID_CHAT_STAGE_STYLES = new Set<NonNullable<DesktopPreferences['chatStageStyle']>>([
+  'quiet-tactile',
+  'editorial-study',
+  'precision-workbench',
+]);
 
 function sanitizeRightPane(
   pane: Partial<PersistedRightPaneState> | undefined,

@@ -245,6 +245,7 @@ export function hydrateSessionSnapshot(
     sessionUsage: null,
     currentRepoContext: repoContext,
     configOptions: snapshot.session?.configOptions ?? [],
+    lastFrameReceivedUnixMs: isLiveRunning ? Date.now() : undefined,
   };
 
   // 若尚无持久化消息但存在 recentEvents，按 BigInt seq 升序排序后重放还原实时进度
@@ -254,6 +255,12 @@ export function hydrateSessionSnapshot(
     );
     for (const frame of sortedEvents) {
       state = applySessionFrame(state, frame, true);
+    }
+    if (state.activeTurn?.status === 'running' && state.lastFrameReceivedUnixMs === undefined) {
+      state = {
+        ...state,
+        lastFrameReceivedUnixMs: Date.now(),
+      };
     }
   }
 

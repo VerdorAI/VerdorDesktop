@@ -6,6 +6,7 @@ import type { TimelineTurn } from '@/entities/timeline/index';
 import { cn } from '@/lib/utils';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useSessionStore } from '@/stores/session.store';
+import { useUiStore } from '@/stores/ui.store';
 import { ActiveTurnTail } from './ActiveTurnTail';
 import { BootstrapTimeline } from './BootstrapTimeline';
 import { MessageTurn } from './MessageTurn';
@@ -68,6 +69,14 @@ export function ChatTimeline({
     s.activeSessionId ? s.bootstrapRecordBySessionId[s.activeSessionId] ?? null : null,
   );
   const harnesses = useConnectionStore((s) => s.connection.harnesses);
+  const chatStageStyle = useUiStore((s) => s.chatStageStyle);
+
+  const stageMaxWidthClass =
+    chatStageStyle === 'precision-workbench'
+      ? 'max-w-[820px]'
+      : chatStageStyle === 'editorial-study'
+        ? 'max-w-[720px]'
+        : 'max-w-[740px]';
 
   // 会话级已动画步骤 ID 集合：切换会话时重置，确保虚拟列表卸载重挂载期间不重播入场动画。
   const sessionKeyRef = React.useRef<string | null>(activeSessionId);
@@ -171,6 +180,7 @@ export function ChatTimeline({
         <MessageTurn
           turn={turn}
           isHydrated
+          chatStageStyle={chatStageStyle}
           animatedStepIds={animatedStepIdsRef.current}
           capabilities={capabilities}
           onOpenDiff={onOpenDiff}
@@ -178,7 +188,7 @@ export function ChatTimeline({
         />
       </div>
     ),
-    [capabilities, onOpenDiff, onOpenCheckpoints],
+    [capabilities, chatStageStyle, onOpenCheckpoints, onOpenDiff],
   );
 
   const getTurnKey = React.useCallback((turn: TimelineTurn) => turn.turnId, []);
@@ -236,6 +246,28 @@ export function ChatTimeline({
     return matched?.displayName || 'Bamboo';
   }, [harnesses, sessionSummary?.harnessKind]);
 
+  const editorialHeaderNode =
+    chatStageStyle === 'editorial-study' &&
+    (committedTurns.length > 0 || Boolean(sessionSummary?.title)) ? (
+      <header
+        data-slot="editorial-study-header"
+        className="border-b border-border/75 pb-4 pt-1"
+      >
+        <div className="flex items-center gap-2 text-[11px] font-medium tracking-[0.04em] text-muted-foreground">
+          <span>{bootstrapProviderName}</span>
+          {sessionSummary?.modelId ? (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono">{sessionSummary.modelId}</span>
+            </>
+          ) : null}
+        </div>
+        <h1 className="mt-1.5 font-serif text-[22px] font-medium leading-snug tracking-[-0.015em] text-foreground">
+          {sessionSummary?.title || '未命名对话手记'}
+        </h1>
+      </header>
+    ) : null;
+
   const bootstrapSummaryNode = bootstrapRecord ? (
     <BootstrapTimeline
       steps={bootstrapRecord.steps}
@@ -283,12 +315,13 @@ export function ChatTimeline({
           onAtBottomChange={handleVirtualAtBottomChange}
           aria-label="对话时间轴"
           className={cn('flex-1 px-6 pb-8', hasFloatingPlan ? 'pt-14' : 'pt-4')}
-          innerClassName="mx-auto w-full max-w-[740px]"
+          innerClassName={cn('mx-auto w-full', stageMaxWidthClass)}
           header={
-            gapBanner || errorBanner || bootstrapSummaryNode ? (
-              <div className="pb-2">
+            gapBanner || errorBanner || editorialHeaderNode || bootstrapSummaryNode ? (
+              <div className="space-y-3 pb-3">
                 {gapBanner}
                 {errorBanner}
+                {editorialHeaderNode}
                 {bootstrapSummaryNode}
               </div>
             ) : null
@@ -304,12 +337,14 @@ export function ChatTimeline({
         >
           {gapBanner}
           {errorBanner}
-          <div className="mx-auto flex w-full max-w-[740px] flex-col gap-7">
+          <div className={cn('mx-auto flex w-full flex-col gap-7', stageMaxWidthClass)}>
+            {editorialHeaderNode}
             {bootstrapSummaryNode}
             {committedTurns.map((turn) => (
               <MessageTurn
                 key={turn.turnId}
                 turn={turn}
+                chatStageStyle={chatStageStyle}
                 isHydrated={turn.turnId !== firstScreenAnimatedTurnId}
                 animatedStepIds={animatedStepIdsRef.current}
                 capabilities={capabilities}

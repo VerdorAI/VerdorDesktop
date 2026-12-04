@@ -1,7 +1,12 @@
 import * as React from 'react';
+import { deriveLiveActivitySnapshot } from '@/entities/timeline/index';
 import { ApprovalDock } from '@/features/approval/index';
 import { useSessionStore } from '@/stores/session.store';
+import { useUiStore } from '@/stores/ui.store';
+import { LiveActivitySvg } from './LiveActivitySvg';
+import { LivingHeartbeatCard } from './LivingHeartbeatCard';
 import { MessageTurn } from './MessageTurn';
+import { useLiveTurnClock } from './useLiveTurnClock';
 
 // ==============================
 // 导出属性契约与流式尾部订阅器
@@ -40,6 +45,24 @@ export const ActiveTurnTail = React.memo(function ActiveTurnTail({
   const activeTurn = useSessionStore((s) => s.activeTurn);
   const pendingApprovals = useSessionStore((s) => s.view.pendingApprovals);
   const capabilities = useSessionStore((s) => s.view.capabilities);
+  const lastFrameReceivedUnixMs = useSessionStore((s) => s.view.lastFrameReceivedUnixMs);
+  const chatStageStyle = useUiStore((s) => s.chatStageStyle);
+
+  const isRunning = activeTurn?.status === 'running';
+  const { nowMs } = useLiveTurnClock(
+    isRunning && chatStageStyle !== 'editorial-study',
+    lastFrameReceivedUnixMs,
+  );
+  const liveSnapshot = React.useMemo(
+    () =>
+      deriveLiveActivitySnapshot({
+        activeTurn,
+        pendingApprovals,
+        lastFrameReceivedUnixMs,
+        nowMs,
+      }),
+    [activeTurn, lastFrameReceivedUnixMs, nowMs, pendingApprovals],
+  );
 
   // 流式内容或待审批集合增长时通知滚动容器维持吸底状态。
   React.useEffect(() => {
@@ -65,18 +88,42 @@ export const ActiveTurnTail = React.memo(function ActiveTurnTail({
   }
 
   return (
-    <div data-slot="active-turn-tail" className="flex flex-col gap-6">
+    <div data-slot="active-turn-tail" className="flex flex-col gap-5">
       {activeTurn ? (
         <MessageTurn
           turn={activeTurn}
           isActiveTurn
           isHydrated={false}
+          chatStageStyle={chatStageStyle}
+          livePhase={liveSnapshot.phase}
           animatedStepIds={animatedStepIds}
           pendingApprovals={attachedApprovals}
           capabilities={capabilities}
           onOpenDiff={onOpenDiff}
           onOpenCheckpoints={onOpenCheckpoints}
         />
+      ) : null}
+
+      {isRunning && chatStageStyle === 'editorial-study' ? (
+        <LivingHeartbeatCard />
+      ) : isRunning ? (
+        <div
+          role="status"
+          aria-live="polite"
+          data-slot="active-turn-live-indicator"
+          data-phase={liveSnapshot.phase}
+          className={
+            chatStageStyle === 'precision-workbench'
+              ? 'flex items-center gap-2 text-[12px] text-muted-foreground sm:pl-[90px]'
+              : 'flex items-center gap-2 text-[12.5px] text-muted-foreground'
+          }
+        >
+          <LiveActivitySvg phase={liveSnapshot.phase} size={15} />
+          <span className="font-medium text-foreground/85">{liveSnapshot.stageLabel}</span>
+          {liveSnapshot.phase === 'stalled' ? (
+            <span className="text-destructive">{liveSnapshot.detail}</span>
+          ) : null}
+        </div>
       ) : null}
 
       {orphanApprovals.length > 0 ? (

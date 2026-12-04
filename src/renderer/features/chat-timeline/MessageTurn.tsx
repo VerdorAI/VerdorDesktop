@@ -16,11 +16,13 @@ import type {
 } from '@shared/types/index';
 import { evaluateHarnessFeature } from '@/entities/harness/capabilities';
 import type {
+  LiveActivityPhase,
   MessageTimelineItem,
   TimelineItem,
   TimelineTurn,
 } from '@/entities/timeline/index';
 import { cn } from '@/lib/utils';
+import type { ChatStageStyle } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { VerdorMarkdown } from '@/components/markdown';
 import { ActivityTimeline, type ActivityTimelineNode } from './ActivityTimeline';
@@ -100,6 +102,10 @@ export interface MessageTurnProps {
   onOpenDiff?: (filePath?: string) => void;
   /** 点击底部「检查点」操作按钮时触发的自定义回调；未传入时默认打开右侧工作区检查器。 */
   onOpenCheckpoints?: () => void;
+  /** 纯对话主区当前生效的视觉风格（`design/0019`）。 */
+  chatStageStyle?: ChatStageStyle;
+  /** 活跃轮次当前推导出的实时工作阶段（仅精密手账左时间码列使用）。 */
+  livePhase?: LiveActivityPhase;
   /** 附加到 `<article>` 根节点的样式类名。 */
   className?: string;
 }
@@ -125,6 +131,8 @@ export const MessageTurn = React.memo(function MessageTurn({
   capabilities,
   onOpenDiff,
   onOpenCheckpoints,
+  chatStageStyle = 'quiet-tactile',
+  livePhase,
   className,
 }: MessageTurnProps) {
   const [copied, setCopied] = React.useState(false);
@@ -177,20 +185,90 @@ export const MessageTurn = React.memo(function MessageTurn({
     return null;
   }
 
+  const isEditorial = chatStageStyle === 'editorial-study';
+  const isPrecision = chatStageStyle === 'precision-workbench';
+  const turnClock = formatTurnShortClock(turn.startedUnixMs);
+
+  const renderPrecisionRow = (
+    key: string,
+    tag: 'USER' | 'LIVE' | 'WAIT' | 'STALL' | 'DONE' | 'SYS',
+    content: React.ReactNode,
+  ) => (
+    <div
+      key={key}
+      className="grid grid-cols-1 gap-y-1.5 sm:grid-cols-[78px_minmax(0,1fr)] sm:gap-x-3"
+    >
+      <div
+        data-slot="precision-timecode-gutter"
+        className="flex items-center gap-1.5 pt-0.5 font-mono text-[10.5px] leading-tight tabular sm:flex-col sm:items-end sm:gap-0.5 sm:text-right"
+      >
+        <span
+          className={cn(
+            'font-semibold tracking-[0.04em]',
+            tag === 'LIVE'
+              ? 'text-primary'
+              : tag === 'WAIT'
+                ? 'text-amber'
+                : tag === 'STALL'
+                  ? 'text-destructive'
+                  : 'text-muted-foreground/80',
+          )}
+        >
+          {tag}
+        </span>
+        <span className="text-[10px] text-muted-foreground/65">{turnClock}</span>
+      </div>
+      <div className="min-w-0">{content}</div>
+    </div>
+  );
+
+  const assistantTag: 'LIVE' | 'WAIT' | 'STALL' | 'DONE' = isActiveTurn
+    ? livePhase === 'approval'
+      ? 'WAIT'
+      : livePhase === 'stalled'
+        ? 'STALL'
+        : 'LIVE'
+    : 'DONE';
+
   return (
     <article
       data-slot="message-turn"
       data-turn-id={turn.turnId}
       data-turn-status={turn.status}
+      data-chat-style={chatStageStyle}
       className={cn('flex flex-col gap-4', className)}
     >
       {segments.map((seg, idx) => {
         if (seg.kind === 'user') {
+          if (isPrecision) {
+            return renderPrecisionRow(
+              seg.item.id,
+              'USER',
+              <div
+                data-slot="user-message"
+                className="rounded-xl border border-border/75 bg-secondary/75 px-3.5 py-2.5 text-[14px] leading-[1.6] text-foreground break-words"
+              >
+                <UserMessageContent text={seg.item.text} />
+              </div>,
+            );
+          }
+          if (isEditorial) {
+            return (
+              <div key={seg.item.id} className="flex justify-start">
+                <div
+                  data-slot="user-message"
+                  className="w-full rounded-r-xl border-l-2 border-primary/55 bg-secondary/55 px-4 py-2.5 text-[14.5px] leading-[1.68] text-foreground break-words"
+                >
+                  <UserMessageContent text={seg.item.text} />
+                </div>
+              </div>
+            );
+          }
           return (
             <div key={seg.item.id} className="flex justify-end">
               <div
                 data-slot="user-message"
-                className="max-w-[82%] rounded-2xl bg-secondary px-4 py-2.5 text-[14.5px] leading-[1.6] text-foreground break-words"
+                className="max-w-[82%] rounded-2xl border border-border/60 bg-secondary px-4 py-2.5 text-[14.5px] leading-[1.6] text-foreground break-words"
               >
                 <UserMessageContent text={seg.item.text} />
               </div>
@@ -200,57 +278,66 @@ export const MessageTurn = React.memo(function MessageTurn({
 
         if (seg.kind === 'steer' || seg.kind === 'follow_up') {
           const isSteer = seg.kind === 'steer';
+          const node = (
+            <div className="max-w-[78%] rounded-2xl border border-border/80 bg-secondary/75 px-3.5 py-2 text-[13.5px] leading-[1.55] text-foreground">
+              <div className="mb-1 flex items-center gap-1 text-[11.5px] font-medium text-primary">
+                {isSteer ? (
+                  <>
+                    <Zap className="size-3" strokeWidth={1.75} />
+                    <span>Steer 插队</span>
+                  </>
+                ) : (
+                  <>
+                    <CornerDownRight className="size-3" strokeWidth={1.75} />
+                    <span>FollowUp 追问</span>
+                  </>
+                )}
+              </div>
+              <div className="break-words">
+                <UserMessageContent text={seg.item.text} />
+              </div>
+            </div>
+          );
+          if (isPrecision) {
+            return renderPrecisionRow(seg.item.id, 'USER', node);
+          }
           return (
             <div key={seg.item.id} className="flex justify-end">
-              <div className="max-w-[78%] rounded-2xl border border-border/80 bg-secondary/75 px-3.5 py-2 text-[13.5px] leading-[1.55] text-foreground">
-                <div className="mb-1 flex items-center gap-1 text-[11.5px] font-medium text-primary">
-                  {isSteer ? (
-                    <>
-                      <Zap className="size-3" strokeWidth={1.75} />
-                      <span>Steer 插队</span>
-                    </>
-                  ) : (
-                    <>
-                      <CornerDownRight className="size-3" strokeWidth={1.75} />
-                      <span>FollowUp 追问</span>
-                    </>
-                  )}
-                </div>
-                <div className="break-words">
-                  <UserMessageContent text={seg.item.text} />
-                </div>
-              </div>
+              {node}
             </div>
           );
         }
 
         if (seg.kind === 'assistant') {
-          return (
+          const prose = (
             <AssistantProse
               key={seg.item.id}
               text={seg.item.text}
               isStreaming={isActiveTurn && idx === segments.length - 1}
             />
           );
+          return isPrecision ? renderPrecisionRow(seg.item.id, assistantTag, prose) : prose;
         }
 
         if (seg.kind === 'activity') {
           const attachPendingHere = hasPendingApprovals && idx === lastActivityIdx;
-          return (
+          const timeline = (
             <ActivityTimeline
               key={seg.id}
               nodes={seg.nodes}
               pendingApprovals={attachPendingHere ? pendingApprovals : undefined}
               isTurnActive={isActiveTurn}
               isHydrated={isHydrated}
+              chatStageStyle={chatStageStyle}
               animatedStepIds={animatedStepIds}
               onOpenDiff={onOpenDiff}
             />
           );
+          return isPrecision ? renderPrecisionRow(seg.id, assistantTag, timeline) : timeline;
         }
 
         if (seg.kind === 'slash') {
-          return (
+          const slashNode = (
             <div
               key={seg.item.id}
               data-slot="slash-output"
@@ -275,10 +362,11 @@ export const MessageTurn = React.memo(function MessageTurn({
               ) : null}
             </div>
           );
+          return isPrecision ? renderPrecisionRow(seg.item.id, 'SYS', slashNode) : slashNode;
         }
 
         // 系统提示消息分支
-        return (
+        const systemNode = (
           <div
             key={seg.item.id}
             data-slot="system-notice"
@@ -293,24 +381,45 @@ export const MessageTurn = React.memo(function MessageTurn({
             <span>{seg.item.text}</span>
           </div>
         );
+        return isPrecision ? renderPrecisionRow(seg.item.id, 'SYS', systemNode) : systemNode;
       })}
 
       {/* 当存在归属本轮次的待审批请求但前面尚无活动节点时，单独挂接一行尾部时间轴承载审批面板。 */}
       {hasPendingApprovals && lastActivityIdx === -1 ? (
-        <ActivityTimeline
-          nodes={[]}
-          pendingApprovals={pendingApprovals}
-          isTurnActive={isActiveTurn}
-          isHydrated={isHydrated}
-          animatedStepIds={animatedStepIds}
-          onOpenDiff={onOpenDiff}
-        />
+        isPrecision ? (
+          renderPrecisionRow(
+            'pending-approvals-tail',
+            'WAIT',
+            <ActivityTimeline
+              nodes={[]}
+              pendingApprovals={pendingApprovals}
+              isTurnActive={isActiveTurn}
+              isHydrated={isHydrated}
+              chatStageStyle={chatStageStyle}
+              animatedStepIds={animatedStepIds}
+              onOpenDiff={onOpenDiff}
+            />,
+          )
+        ) : (
+          <ActivityTimeline
+            nodes={[]}
+            pendingApprovals={pendingApprovals}
+            isTurnActive={isActiveTurn}
+            isHydrated={isHydrated}
+            chatStageStyle={chatStageStyle}
+            animatedStepIds={animatedStepIds}
+            onOpenDiff={onOpenDiff}
+          />
+        )
       ) : null}
 
       {showFooterActions ? (
         <div
           data-slot="turn-actions"
-          className="flex items-center gap-1 pt-0.5 text-muted-foreground"
+          className={cn(
+            'flex items-center gap-1 pt-0.5 text-muted-foreground',
+            isPrecision && 'sm:pl-[90px]',
+          )}
         >
           <button
             type="button"
@@ -349,6 +458,15 @@ export const MessageTurn = React.memo(function MessageTurn({
     </article>
   );
 });
+
+// 格式化精密手账时间码列使用的短时标（HH:MM）。
+function formatTurnShortClock(unixMs: number): string {
+  if (!Number.isFinite(unixMs) || unixMs <= 0) return '--:--';
+  const date = new Date(unixMs);
+  const hh = String(date.getHours()).padStart(2, '0');
+  const mm = String(date.getMinutes()).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
 
 // ==============================
 // 私有用户消息前置变更折叠条与分段归并辅助

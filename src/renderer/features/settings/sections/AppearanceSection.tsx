@@ -10,6 +10,7 @@ import { getPlatformCapabilities } from '@/platform/runtime';
 import { usePetStore, type PetPlacement } from '@/stores/pet.store';
 import {
   useUiStore,
+  type ChatStageStyle,
   type MarkdownReadingScale,
   type MarkdownStreamingStyle,
   type MarkdownTypographyPreset,
@@ -68,6 +69,20 @@ const MARKDOWN_STREAMING_OPTIONS: readonly SettingsSegmentOption<MarkdownStreami
     { value: 'instant', label: '即时直出', dataSlot: 'settings-markdown-streaming-instant' },
   ]);
 
+const CHAT_STAGE_STYLE_OPTIONS: readonly SettingsSegmentOption<ChatStageStyle>[] = Object.freeze([
+  { value: 'quiet-tactile', label: '静谧裱框', dataSlot: 'settings-chat-stage-style-quiet-tactile' },
+  {
+    value: 'editorial-study',
+    label: '书斋宣纸',
+    dataSlot: 'settings-chat-stage-style-editorial-study',
+  },
+  {
+    value: 'precision-workbench',
+    label: '精密手账',
+    dataSlot: 'settings-chat-stage-style-precision-workbench',
+  },
+]);
+
 /**
  * `[Renderer]` 设置大卡片「通用与外观」分区。
  *
@@ -90,6 +105,8 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({ focusRowId
   const setMarkdownScale = useUiStore((s) => s.setMarkdownScale);
   const markdownStreamingStyle = useUiStore((s) => s.markdownStreamingStyle);
   const setMarkdownStreamingStyle = useUiStore((s) => s.setMarkdownStreamingStyle);
+  const chatStageStyle = useUiStore((s) => s.chatStageStyle);
+  const setChatStageStyle = useUiStore((s) => s.setChatStageStyle);
 
   const petPlacement = usePetStore((s) => s.placement);
   const setPetPlacement = usePetStore((s) => s.setPlacement);
@@ -221,9 +238,24 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({ focusRowId
       {/* 对话阅读与排版 */}
       <SettingsGroupCard
         title="对话阅读与排版"
-        description="统一调节对话回复、文档精读与长文流式输出节奏"
+        description="统一调节对话主区视觉风格、文档精读与长文流式输出节奏"
         dataSlot="settings-appearance-reading-card"
       >
+        <SettingsRow
+          rowId="settings-row-chat-stage-style"
+          focused={focusRowId === 'settings-row-chat-stage-style'}
+          dataSlot="settings-chat-stage-style"
+          title="对话主区样式"
+          description="静谧裱框突出输入舱脉搏条，书斋宣纸注重长文阅读与 12 格心跳卡，精密手账提供顶部遥测仪与时间码列"
+        >
+          <SettingsSegmentedControl
+            value={chatStageStyle}
+            options={CHAT_STAGE_STYLE_OPTIONS}
+            onChange={setChatStageStyle}
+            ariaLabel="对话主区样式"
+          />
+        </SettingsRow>
+
         <SettingsRow
           rowId="settings-row-markdown-preset"
           focused={focusRowId === 'settings-row-markdown-preset'}

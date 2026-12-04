@@ -16,6 +16,7 @@ import {
   SPLIT_RATIO_DEFAULT,
 } from './constants';
 import type {
+  ChatStageStyle,
   MotionMode,
   OverlayOcclusionSnapshot,
   ResolvedMotionMode,
@@ -263,6 +264,16 @@ export function syncDocumentThemeAndMotion(state: {
   root.dataset.theme = state.resolvedTheme;
   root.dataset.motion = state.isWindowVisible ? state.resolvedMotionMode : 'off';
   root.dataset.windowVisible = state.isWindowVisible ? 'true' : 'false';
+}
+
+/**
+ * 将纯对话主区视觉风格同步写入 `document.documentElement.dataset.chatStyle`。
+ *
+ * @param chatStageStyle - 当前生效的纯对话主区风格预设
+ */
+export function syncDocumentChatStageStyle(chatStageStyle: ChatStageStyle): void {
+  if (typeof document === 'undefined' || !document.documentElement) return;
+  document.documentElement.dataset.chatStyle = chatStageStyle;
 }
 
 // ==============================

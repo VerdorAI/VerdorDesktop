@@ -33,6 +33,8 @@ import {
   extractSessionPlanEntries,
   type FloatingPlanEntry,
 } from './FloatingPlanPill';
+import { TelemetryCapsule } from './TelemetryCapsule';
+import { WorkRimBar } from './WorkRimBar';
 
 // ==============================
 // 导出属性契约与会话页面容器
@@ -196,6 +198,7 @@ export function SessionChatPage({
   const activeMountIdBySession = useProjectStore((s) => s.activeMountIdBySession);
   const setWorkspaceRoot = useWorkspaceStore((s) => s.setWorkspaceRoot);
   const pushToast = useUiStore((s) => s.pushToast);
+  const chatStageStyle = useUiStore((s) => s.chatStageStyle);
 
   const effectiveSessionId = sessionId ?? activeSessionId;
   const sessionKey = (effectiveSessionId || '').trim();
@@ -513,12 +516,21 @@ export function SessionChatPage({
   return (
     <section
       data-slot="session-chat-page"
-      className={cn('relative flex h-full min-h-0 flex-1 flex-col', className)}
+      data-chat-style={chatStageStyle}
+      className={cn(
+        'relative flex h-full min-h-0 flex-1 flex-col',
+        chatStageStyle === 'quiet-tactile' && 'chat-stage-quiet-glow',
+        className,
+      )}
     >
-      <FloatingPlanPill entries={resolvedPlanEntries} />
+      {chatStageStyle === 'precision-workbench' ? (
+        <TelemetryCapsule planEntries={resolvedPlanEntries} />
+      ) : (
+        <FloatingPlanPill entries={resolvedPlanEntries} />
+      )}
 
       <ChatTimeline
-        hasFloatingPlan={hasFloatingPlan}
+        hasFloatingPlan={hasFloatingPlan || chatStageStyle === 'precision-workbench'}
         onOpenDiff={onOpenDiff}
         onOpenCheckpoints={onOpenCheckpoints}
       />
@@ -533,6 +545,7 @@ export function SessionChatPage({
         onLocalQueueEnqueue={handleLocalQueueEnqueue}
         onAuthRequired={handleAuthRequired}
         topDockSlot={combinedTopDockSlot}
+        workRimSlot={chatStageStyle === 'quiet-tactile' ? <WorkRimBar /> : undefined}
       />
     </section>
   );

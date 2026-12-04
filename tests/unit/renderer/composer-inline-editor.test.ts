@@ -593,7 +593,7 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
       const summary = formatModelTriggerSummary(updated);
       expect(summary).toEqual({
         model: 'Claude Sonnet 4.5',
-        meta: '均衡',
+        meta: 'Medium',
         fast: true,
         hydrated: true,
       });

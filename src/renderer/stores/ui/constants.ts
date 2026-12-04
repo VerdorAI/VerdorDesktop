@@ -4,6 +4,7 @@
 
 import { DEFAULT_FONT_PREFERENCES } from '@shared/font-sanitize';
 import type {
+  ChatStageStyle,
   DesktopFontPreferences,
   LocalRuntimeLaunchMode,
   MarkdownReadingScale,
@@ -214,6 +215,13 @@ export const INITIAL_MARKDOWN_SCALE: MarkdownReadingScale = 'md';
  * @internal
  */
 export const INITIAL_MARKDOWN_STREAMING_STYLE: MarkdownStreamingStyle = 'smooth';
+
+/**
+ * 纯对话主区默认视觉风格预设（静谧裱框），仅供同目录 Store 初始化与水合回退使用。
+ *
+ * @internal
+ */
+export const INITIAL_CHAT_STAGE_STYLE: ChatStageStyle = 'quiet-tactile';
 
 /**
  * 三域字体与代码排版默认偏好，仅供同目录 Store 初始化与重置使用。

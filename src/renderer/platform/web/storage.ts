@@ -72,6 +72,7 @@ function createDefaultPreferences(): DesktopPreferences {
     markdownPreset: 'crisp',
     markdownScale: 'md',
     markdownStreamingStyle: 'smooth',
+    chatStageStyle: 'quiet-tactile',
   };
 }
 
@@ -189,6 +190,12 @@ export function readPreferencesFromStorage(): DesktopPreferences {
         candidate.markdownStreamingStyle === 'instant'
           ? candidate.markdownStreamingStyle
           : fallback.markdownStreamingStyle,
+      chatStageStyle:
+        candidate.chatStageStyle === 'quiet-tactile' ||
+        candidate.chatStageStyle === 'editorial-study' ||
+        candidate.chatStageStyle === 'precision-workbench'
+          ? candidate.chatStageStyle
+          : fallback.chatStageStyle,
       clientId:
         typeof candidate.clientId === 'string' && candidate.clientId.length > 0
           ? candidate.clientId
