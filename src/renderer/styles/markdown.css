@@ -106,6 +106,8 @@ html[data-motion="off"] [data-sd-animate-marker]::marker {
   color: var(--foreground);
   overflow-wrap: anywhere;
   text-rendering: optimizeLegibility;
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 /* 阅读字号尺度 */

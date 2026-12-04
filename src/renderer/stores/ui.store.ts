@@ -38,6 +38,7 @@ export type {
   RightSidePluginSlotInput,
   RightSideTabId,
   SettingsSectionId,
+  SidebarKindFilter,
   SidebarSessionIndicator,
   ThemeMode,
   UiStoreState,

@@ -159,6 +159,12 @@ export interface MockConnectServerOptions {
   /** 自定义 `WorkspaceService/ListWorktrees` 响应列表。 */
   worktrees?: Array<Record<string, unknown>>;
 
+  /** 自定义 `ProjectService/ListRegisteredRepos` 响应列表。 */
+  registeredRepos?: Array<Record<string, unknown>>;
+
+  /** 自定义 `SessionService/ListTagDefinitions` 初始标签定义列表。 */
+  tagDefinitions?: Array<Record<string, unknown>>;
+
   /** 拦截并自定义 `SessionService/SendSessionCommand` 响应的钩子。 */
   onSendCommand?: (reqBody: Record<string, unknown>) => Record<string, unknown> | void;
 
@@ -321,6 +327,101 @@ export async function startMockConnectServer(
         case '/verdor.core.v1.SessionService/ListSessions':
           sendJson({ sessions });
           return;
+
+        case '/verdor.core.v1.ProjectService/ListRegisteredRepos':
+          sendJson({ repos: options.registeredRepos ?? [] });
+          return;
+
+        case '/verdor.core.v1.SessionService/ListTagDefinitions':
+          sendJson({ definitions: options.tagDefinitions ?? [] });
+          return;
+
+        case '/verdor.core.v1.SessionService/UpsertTagDefinition': {
+          const defs = (options.tagDefinitions ??= []);
+          const rawName = String(body.name ?? '').trim();
+          const tagId = String(body.tagId ?? '').trim() || `tag-${defs.length + 1}`;
+          const next = {
+            tagId,
+            name: rawName,
+            icon: String(body.icon ?? 'tag') || 'tag',
+            colorToken: String(body.colorToken ?? 'neutral') || 'neutral',
+            createdUnixMs: String(Date.now()),
+            updatedUnixMs: String(Date.now()),
+          };
+          const idx = defs.findIndex((d) => d.tagId === tagId);
+          if (idx >= 0) defs[idx] = next;
+          else defs.push(next);
+          sendJson({ definition: next });
+          return;
+        }
+
+        case '/verdor.core.v1.SessionService/DeleteTagDefinition': {
+          const defs = (options.tagDefinitions ??= []);
+          const tagId = String(body.tagId ?? '');
+          const idx = defs.findIndex((d) => d.tagId === tagId);
+          if (idx >= 0) defs.splice(idx, 1);
+          sendJson({ deleted: idx >= 0 });
+          return;
+        }
+
+        case '/verdor.core.v1.SessionService/UpdateSessionMetadata': {
+          const sid = String(body.sessionId ?? '');
+          const target = sessions.find((s) => s.sessionId === sid);
+          if (target) {
+            if (typeof body.title === 'string' && body.title.trim()) {
+              target.title = body.title.trim();
+            }
+            if (typeof body.pinned === 'boolean') {
+              target.pinned = body.pinned;
+            }
+            if (body.lastReadSeq !== undefined) {
+              target.lastReadSeq = String(body.lastReadSeq);
+            }
+            if (body.updateTags && Array.isArray(body.tagIds)) {
+              const defs = options.tagDefinitions ?? [];
+              const existing = Array.isArray(target.tags)
+                ? (target.tags as Array<Record<string, unknown>>)
+                : [];
+              target.tags = (body.tagIds as string[]).map((tid) => {
+                const prev = existing.find((t) => t.tagId === tid);
+                if (prev) return prev;
+                const def = defs.find((d) => d.tagId === tid);
+                return {
+                  tagId: tid,
+                  name: String(def?.name ?? tid),
+                  icon: String(def?.icon ?? 'tag'),
+                  colorToken: String(def?.colorToken ?? 'neutral'),
+                  origin: 'TAG_ORIGIN_USER',
+                  taggedByModel: '',
+                  reason: '',
+                  createdUnixMs: String(Date.now()),
+                };
+              });
+            }
+            if (body.updateMountedRepos && Array.isArray(body.repoIds)) {
+              const repos = options.registeredRepos ?? [];
+              target.mountedRepos = (body.repoIds as string[]).map((rid, idx) => {
+                const repo = repos.find((r) => r.repoId === rid);
+                return {
+                  mountId: `m-${rid}`,
+                  repoId: rid,
+                  mountAlias: String(repo?.displayName ?? rid),
+                  originRootPath: String(repo?.originRootPath ?? `/workspace/${rid}`),
+                  activeTargetPath: String(repo?.originRootPath ?? `/workspace/${rid}`),
+                  activeWorktreeBranch: 'main',
+                  status: 'active',
+                  isWorktree: false,
+                  sortOrder: idx,
+                };
+              });
+            }
+          }
+          sendJson({
+            session: target ?? { sessionId: sid },
+            pendingContextDeltaCount: 1,
+          });
+          return;
+        }
 
         case '/verdor.core.v1.SessionService/GetSessionSnapshot': {
           const sid = String(body.sessionId ?? '');

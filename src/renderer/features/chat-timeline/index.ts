@@ -50,7 +50,9 @@ export {
 } from './GitTimelineItem';
 export {
   MessageTurn,
+  parseContextDeltaPrefix,
   type MessageTurnProps,
+  type ParsedContextDeltaPrefix,
 } from './MessageTurn';
 export {
   SessionChatPage,

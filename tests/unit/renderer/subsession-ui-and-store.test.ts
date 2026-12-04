@@ -89,6 +89,10 @@ function makeSession(
     subsessionState: overrides.subsessionState ?? '',
     spawnPurpose: overrides.spawnPurpose ?? '',
     configOptions: overrides.configOptions ?? [],
+    tags: overrides.tags ?? [],
+    lastReadSeq: overrides.lastReadSeq ?? '0',
+    pendingContextDeltaCount: overrides.pendingContextDeltaCount ?? 0,
+    pinned: overrides.pinned ?? false,
   };
 }
 
@@ -553,9 +557,9 @@ describe('Plan 0009 Wave 2A: Quiet Sidebar, Parent-Child Approval Card, Live Boa
     expect(allRenderedIds).not.toContain('sub-leaked');
     expect(allRenderedIds).toEqual(['parent-1', 'parent-2']);
 
-    // 2. parent-1 因 sub-2 处于 waiting_approval 自动跃升至「等待查阅」，且活跃子会话微标计数为 2（排除 completed）
-    const reviewSection = sections.find((sec) => sec.id === 'needs_review');
-    expect(reviewSection?.label).toBe('等待查阅');
+    // 2. parent-1 因 sub-2 处于 waiting_approval 自动跃升至「需处理」，且活跃子会话微标计数为 2（排除 completed）
+    const reviewSection = sections.find((sec) => sec.id === 'attention');
+    expect(reviewSection?.label).toBe('需处理');
     expect(reviewSection?.items).toHaveLength(1);
     expect(reviewSection?.items[0].session.sessionId).toBe('parent-1');
     expect(reviewSection?.items[0].activeSubSessionCount).toBe(2);
@@ -578,7 +582,7 @@ describe('Plan 0009 Wave 2A: Quiet Sidebar, Parent-Child Approval Card, Live Boa
         children: React.createElement(ProjectTree),
       }),
     );
-    expect(html).toContain('等待查阅');
+    expect(html).toContain('需处理');
     expect(html).toContain('data-slot="session-subsession-badge"');
     expect(html).toContain('data-active-subsessions="2"');
     expect(html).not.toContain('绝不能平铺的子会话');
@@ -1034,15 +1038,15 @@ describe('Plan 0009 Neon Audit Fixes: P1-A / P1-B / P2-A / P2-B regressions', ()
       useSessionStore.getState().subSessionsByParentId['parent-bg'].map((s) => s.sessionId),
     ).toEqual(['sub-bg-wait', 'sub-bg-run']);
 
-    // 未选中 parent-bg 时，冷启动即展示活跃子会话微标（2）并自动进入 Sidebar「等待查阅」
+    // 未选中 parent-bg 时，冷启动即展示活跃子会话微标（2）并自动进入 Sidebar「需处理」
     const sections = buildSidebarStatusSections({
       sessions: useSessionStore.getState().sessions,
       activeSessionId: 'parent-active',
       sessionReadSeq: { 'parent-active': 1, 'parent-bg': 1 },
       subSessionsByParentId: useSessionStore.getState().subSessionsByParentId,
     });
-    const reviewSection = sections.find((sec) => sec.id === 'needs_review');
-    expect(reviewSection?.label).toBe('等待查阅');
+    const reviewSection = sections.find((sec) => sec.id === 'attention');
+    expect(reviewSection?.label).toBe('需处理');
     expect(reviewSection?.items).toHaveLength(1);
     expect(reviewSection?.items[0].session.sessionId).toBe('parent-bg');
     expect(reviewSection?.items[0].activeSubSessionCount).toBe(2);

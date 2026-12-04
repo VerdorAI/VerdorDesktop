@@ -321,6 +321,8 @@ export interface DesktopPreferences {
   pinnedSessionIds?: string[];
   /** v2 本地会话标题别名映射（当远端守护进程未实现标题修改 RPC 时的本地兜底，单值截断至 160 字符）。 */
   localSessionAliases?: Record<string, string>;
+  /** 各会话持久化已读事件序号映射表（与 Daemon `last_read_seq` 取最大值，根治重启后历史会话状态回跳）。 */
+  sessionReadSeq?: Record<string, number>;
   /** 代码与 Diff 预览是否默认启用自动换行（`design/0015 v2`，默认 `true`）。 */
   codeWrap?: boolean;
   /** 是否允许对公网 HTTP/HTTPS 链接发起 OpenGraph 预览卡片抓取（`design/0015`，默认 `true`）。 */

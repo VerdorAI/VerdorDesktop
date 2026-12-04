@@ -63,6 +63,9 @@ import type {
   SessionServerFrame__Output,
   SessionSnapshotRefreshEvent,
   SessionSummary__Output,
+  SessionTagDefinition__Output,
+  UpdateSessionMetadataInput,
+  UpsertTagDefinitionInput,
   SetPluginTrustInput,
   SkillInfo__Output,
   SlashCommandInfo__Output,
@@ -363,6 +366,26 @@ export class WebConnectAdapter implements VerdorClient {
   /** 向远端会话发送对话、插话、审批决策或斜杠命令。 */
   sendSessionCommand(req: SendSessionCommandInput): Promise<SendSessionCommandResponse__Output> {
     return serviceRpc.sendSessionCommandViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 更新远端会话元数据（标题、多选关联项目、标签、置顶态与已读位点）。 */
+  updateSessionMetadata(req: UpdateSessionMetadataInput): Promise<SessionSummary__Output> {
+    return serviceRpc.updateSessionMetadataViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 列举远端全局会话标签定义。 */
+  listTagDefinitions(): Promise<SessionTagDefinition__Output[]> {
+    return serviceRpc.listTagDefinitionsViaConnect(this.getEndpointConfig());
+  }
+
+  /** 新建或更新远端全局会话标签定义。 */
+  upsertTagDefinition(req: UpsertTagDefinitionInput): Promise<SessionTagDefinition__Output> {
+    return serviceRpc.upsertTagDefinitionViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 删除远端全局会话标签定义。 */
+  deleteTagDefinition(tagId: string): Promise<void> {
+    return serviceRpc.deleteTagDefinitionViaConnect(this.getEndpointConfig(), tagId);
   }
 
   /** 在远端工作区创建交互式 PTY 终端后台任务。 */

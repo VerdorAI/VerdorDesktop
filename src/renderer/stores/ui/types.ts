@@ -64,8 +64,11 @@ export type PluginSheetPolicy = 'locked-compact' | 'sheet-on-select' | 'sheet-on
 /** 右侧内置模块 Sheet 策略的兼容别名，等价于 {@link PluginSheetPolicy}。 */
 export type RightModuleSheetPolicy = PluginSheetPolicy;
 
-/** 侧边栏单条对话行的互斥状态指示灯枚举，优先级由高到低依次为 `approval_needed > running > unread > idle`。 */
-export type SidebarSessionIndicator = 'approval_needed' | 'running' | 'unread' | 'idle';
+/** 侧边栏单条对话行的互斥状态指示灯枚举，优先级由高到低依次为 `approval_needed > running > failed > unread > idle`。 */
+export type SidebarSessionIndicator = 'approval_needed' | 'running' | 'failed' | 'unread' | 'idle';
+
+/** 侧边栏顶部三段式会话类型筛选枚举（全部 / 自由对话 / 项目）。 */
+export type SidebarKindFilter = 'all' | 'free' | 'project';
 
 /** 设置悬浮大卡片的一级分类标识（与 URL 深链 `?section=` 对齐）。 */
 export type SettingsSectionId =
@@ -209,6 +212,8 @@ export interface OverlayOcclusionSnapshot {
   readonly commandPaletteOpen: boolean;
   /** 设置悬浮大卡片模态窗是否打开。 */
   readonly settingsModalOpen?: boolean;
+  /** 编辑对话弹窗是否打开。 */
+  readonly editSessionModalId?: string | null;
   /** 当前打开的 Popover 浮层引用计数。 */
   readonly popoverOpenCount: number;
   /** 当前打开的模态对话框引用计数。 */
@@ -244,6 +249,10 @@ export interface UiStoreState {
   sidebarPeekOpen: boolean;
   /** 左侧边栏搜索过滤关键词。 */
   sidebarQuery: string;
+  /** 左侧边栏三段类型筛选（全部 / 自由对话 / 项目）。 */
+  sidebarKindFilter: SidebarKindFilter;
+  /** 左侧边栏按特定仓库细筛的仓库名或标识（空表示全部项目）。 */
+  sidebarRepoFilter: string | null;
   /** 已置顶对话 ID 列表（严禁对项目/文件夹进行置顶）。 */
   pinnedSessionIds: string[];
   /** 本地会话别名映射表（当后端未实现元数据修改接口时作为本地回退）。 */
@@ -279,10 +288,16 @@ export interface UiStoreState {
   settingsActiveSection: SettingsSectionId;
   /** 从搜索或外部入口直达设置大卡片时需滚动并高亮的目标行标识（不持久化）。 */
   settingsFocusRowId: string | null;
+  /** 「编辑对话」居中弹窗当前编辑的目标会话 ID（`null` 表示关闭）。 */
+  editSessionModalId: string | null;
+  /** 打开「编辑对话」弹窗时是否自动展开并聚焦「新建自定义标签」内联表单。 */
+  editSessionModalFocusCreateTag: boolean;
   /** 活跃 Popover 计数（用于原生嵌入式浏览器冻结遮挡判断）。 */
   popoverOpenCount: number;
   /** 活跃 Modal 对话框计数（用于原生嵌入式浏览器冻结遮挡判断）。 */
   modalOpenCount: number;
+  /** 是否正在拖拽左侧边栏边缘。 */
+  sidebarDragging: boolean;
   /** 是否正在拖拽右侧浮层边缘。 */
   rightDragging: boolean;
   /** 悬浮预览卡片是否处于展示态。 */
@@ -365,12 +380,24 @@ export interface UiStoreState {
   setSidebarPeekOpen: (open: boolean) => void;
   /** 更新左侧边栏对话搜索过滤关键字。 */
   setSidebarQuery: (query: string) => void;
+  /** 切换左侧边栏三段类型筛选（全部 / 自由对话 / 项目）。 */
+  setSidebarKindFilter: (kind: SidebarKindFilter) => void;
+  /** 切换左侧边栏按特定项目仓库细筛（传 `null` 清除）。 */
+  setSidebarRepoFilter: (repoName: string | null) => void;
   /** 切换指定对话的置顶状态并异步持久化（忽略空白 ID）。 */
   togglePinSession: (sessionId: string) => void;
   /** 设置或清除指定对话的本地自定义别名（最大 160 字符）并异步持久化。 */
   setLocalSessionAlias: (sessionId: string, alias: string) => void;
-  /** 单调递增记录指定会话的已读序号，用于消除未读红点。 */
+  /** 单调递增记录指定会话的已读序号并持久化，彻底消除重启回跳。 */
   markSessionRead: (sessionId: string, seq: number) => void;
+  /** 批量标记多条会话为已读并持久化（供「已完成待查看 → 全部已读」调用）。 */
+  markSessionsReadBatch: (entries: ReadonlyArray<{ sessionId: string; seq: number }>) => void;
+  /** 将远端会话列表中的持久化 `lastReadSeq` 合并进本地已读映射（取最大值）。 */
+  mergeRemoteReadSeqs: (entries: ReadonlyArray<{ sessionId: string; seq: number }>) => void;
+  /** 打开「编辑对话」居中弹窗（支持可选自动展开新建标签表单）。 */
+  openEditSessionModal: (sessionId: string, focusCreateTag?: boolean) => void;
+  /** 关闭「编辑对话」居中弹窗。 */
+  closeEditSessionModal: () => void;
 
   /** 展开或收起右侧浮层容器（收起时同步折叠所有分栏 Sheet）并异步持久化。 */
   setRightOpen: (open: boolean) => void;
@@ -441,6 +468,8 @@ export interface UiStoreState {
   adjustModalOpenCount: (delta: number) => void;
   /** 以布尔开关形式步进活跃 Modal 对话框计数。 */
   setModalOpen: (open: boolean) => void;
+  /** 标记是否正在拖拽左侧边栏边缘，用于切回 0ms 零延迟跟手。 */
+  setSidebarDragging: (dragging: boolean) => void;
   /** 标记是否正在拖拽右侧浮层边缘，用于暂停原生 `WebContentsView` 更新防止撕裂。 */
   setRightDragging: (dragging: boolean) => void;
   /** 标记链接/文件悬浮预览卡片是否打开。 */

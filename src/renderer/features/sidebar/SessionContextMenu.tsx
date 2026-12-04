@@ -1,7 +1,18 @@
+/**
+ * `[Renderer]` 侧边栏对话行精简右键及 `⋯` 上下文菜单（`Z-30`）与安全删除确认弹窗（`Z-40`）。
+ *
+ * @remarks
+ * 遵循 `design/0027` 视觉克制原则，菜单仅保留 5 项高频清晰动作：
+ * 1. 「编辑对话…」→ 打开 {@link EditSessionModal} 一站式修改名称、多选关联项目与标签；
+ * 2. 「管理与新建标签…」→ 打开 {@link EditSessionModal} 并自动展开内联新建标签表单；
+ * 3. 分隔线 + 「置顶对话 / 取消置顶」；
+ * 4. 若会话当前处于未读态，展示「标记为已读」；
+ * 5. 分隔线 + 「删除对话…」→ 弹出安全删除确认弹窗（含独立 Worktree 清理勾选框）。
+ */
+
 import * as React from 'react';
 import { createPortal } from 'react-dom';
-import { useNavigate } from '@tanstack/react-router';
-import { FolderPlus, GitBranch, Pencil, Pin, Trash2 } from 'lucide-react';
+import { CheckCheck, Pencil, Pin, Tag, Trash2 } from 'lucide-react';
 import type { SessionSummary__Output } from '@shared/types/index';
 import { Button } from '@/components/ui/button';
 import {
@@ -12,11 +23,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { useConnectionStore } from '@/stores/connection.store';
-import { useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
-import { useUiStore } from '@/stores/ui.store';
-import { useWorkspaceStore } from '@/stores/workspace.store';
+import { deriveSidebarSessionIndicator, useUiStore } from '@/stores/ui.store';
+import { parseLatestSeq } from './projectTreeHelpers';
 
 // ==============================
 // 导出公共类型与组件 Props
@@ -34,6 +43,15 @@ export interface SessionContextMenuAnchor {
 
   /** 菜单触发点的视口纵向坐标（像素）。 */
   readonly y: number;
+
+  /** 可选覆盖展示标题（未传时按本地别名 ＞ 原始标题 ＞ 新对话解析）。 */
+  readonly displayTitle?: string;
+
+  /** 可选覆盖置顶状态（未传时从 `useUiStore.pinnedSessionIds` 推导）。 */
+  readonly isPinned?: boolean;
+
+  /** 可选覆盖未读状态（未传时自动结合 `sessionReadSeq` 与会话最新序号推导）。 */
+  readonly isUnread?: boolean;
 }
 
 /**
@@ -47,21 +65,33 @@ export interface SessionContextMenuProps {
   onClose: () => void;
 
   /**
-   * 通知父级容器当前是否存在活跃菜单或重命名/删除弹窗，
+   * 通知父级容器当前是否存在活跃菜单或删除确认弹窗，
    * 用于锁定 {@link ./SidebarHoverPeek#SidebarHoverPeek | SidebarHoverPeek} 的自动离开收起计时器。
    */
   onOverlayLockChange?: (locked: boolean) => void;
 
-  /** 执行「在右侧打开 Git」等跳转型操作完成后的可选通知回调。 */
+  /** 兼容保留的导航完成回调。 */
   onNavigateDone?: () => void;
+
+  /** 可选覆盖展示标题（优先级低于 `anchor.displayTitle`）。 */
+  displayTitle?: string;
+
+  /** 可选覆盖置顶状态（优先级低于 `anchor.isPinned`）。 */
+  isPinned?: boolean;
+
+  /** 可选覆盖未读状态（优先级低于 `anchor.isUnread`）。 */
+  isUnread?: boolean;
+
+  /** 点击「标记为已读」时的自定义回调；未传时默认写入本地与远端已读位点。 */
+  onMarkRead?: (session: SessionSummary__Output) => void;
 }
 
 // ==============================
 // 私有布局常量与辅助函数
 // ==============================
 
-const MENU_WIDTH = 196;     // 上下文菜单固定宽度（像素）
-const MENU_HEIGHT = 210;    // 估算菜单高度（像素），用于视口防溢出钳制
+const MENU_WIDTH = 204;     // 上下文菜单固定宽度（像素）
+const MENU_HEIGHT = 216;    // 估算菜单高度（像素），用于视口防溢出钳制
 const VIEWPORT_PADDING = 8; // 距视口四边的安全留白（像素）
 
 // 将菜单弹出坐标限制在当前视口可见范围内
@@ -90,42 +120,36 @@ function hasSessionIsolatedWorktree(session: SessionSummary__Output | null): boo
 // ==============================
 
 /**
- * `[Renderer]` 侧边栏对话行统一右键及 `⋯` 按钮上下文菜单（Z-30）与轻弹窗套件（Z-40）。
- *
- * @remarks
- * 功能与生命周期契约：
- * - **菜单挂载与关闭**：通过 `createPortal` 挂载至 `document.body`，监听外部 `mousedown`（捕获阶段）、`Escape` 键与窗口失焦 `blur` 自动关闭，并在卸载时解除全部事件绑定；
- * - **本地置顶与重命名**：置顶状态与本地别名均持久化于本机 `uiStore`（重命名仅作用于本机显示名称，不改写后端会话原始元数据）；
- * - **联动右侧 Git**：通过 `useWorkspaceStore.getState()` 设置 `workspaceRoot`、触发 Git 状态刷新并打开右侧 Diff 面板；
- * - **安全删除与 Worktree 清理**：若会话关联独立 Worktree，删除确认框默认勾选同步清理该 Worktree，并在删除成功后清理失效置顶及别名缓存；
- * - **浮层锁保活**：菜单或任一子弹窗激活期间持续回调 `onOverlayLockChange(true)`，卸载时自动复位为 `false`。
- *
- * @param props - 组件属性 {@link SessionContextMenuProps}
- * @returns Portal 菜单与重命名/删除确认对话框碎片
+ * `[Renderer]` 侧边栏对话行统一精简上下文菜单（Z-30）与安全删除确认对话框（Z-40）。
  */
 export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
   anchor,
   onClose,
   onOverlayLockChange,
-  onNavigateDone,
+  displayTitle: propDisplayTitle,
+  isPinned: propIsPinned,
+  isUnread: propIsUnread,
+  onMarkRead,
 }) => {
-  const navigate = useNavigate();
   const menuRef = React.useRef<HTMLDivElement | null>(null);
 
   const pinnedSessionIds = useUiStore((s) => s.pinnedSessionIds);
   const localSessionAliases = useUiStore((s) => s.localSessionAliases);
+  const sessionReadSeq = useUiStore((s) => s.sessionReadSeq);
   const togglePinSession = useUiStore((s) => s.togglePinSession);
-  const setLocalSessionAlias = useUiStore((s) => s.setLocalSessionAlias);
+  const markSessionRead = useUiStore((s) => s.markSessionRead);
+  const openEditSessionModal = useUiStore((s) => s.openEditSessionModal);
   const pushToast = useUiStore((s) => s.pushToast);
 
-  const [renameTarget, setRenameTarget] = React.useState<SessionSummary__Output | null>(null);
-  const [renameDraft, setRenameDraft] = React.useState('');
+  const activeSessionId = useSessionStore((s) => s.activeSessionId);
+  const activeTurnStatus = useSessionStore((s) => s.activeTurn?.status);
+  const pendingApprovalBySession = useSessionStore((s) => s.pendingApprovalBySession);
 
   const [deleteTarget, setDeleteTarget] = React.useState<SessionSummary__Output | null>(null);
   const [cleanupWorktree, setCleanupWorktree] = React.useState(true);
   const [deleting, setDeleting] = React.useState(false);
 
-  const overlayLocked = Boolean(anchor || renameTarget || deleteTarget);
+  const overlayLocked = Boolean(anchor || deleteTarget);
 
   React.useEffect(() => {
     onOverlayLockChange?.(overlayLocked);
@@ -170,61 +194,99 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
   }, [anchor, onClose]);
 
   const activeSession = anchor?.session ?? null;
-  const isActivePinned = activeSession
-    ? pinnedSessionIds.includes(activeSession.sessionId)
-    : false;
+
+  const isActivePinned = React.useMemo(() => {
+    if (!activeSession) return false;
+    if (typeof anchor?.isPinned === 'boolean') return anchor.isPinned;
+    if (typeof propIsPinned === 'boolean') return propIsPinned;
+    return Boolean(activeSession.pinned) || pinnedSessionIds.includes(activeSession.sessionId);
+  }, [activeSession, anchor?.isPinned, pinnedSessionIds, propIsPinned]);
+
+  const isActiveUnread = React.useMemo(() => {
+    if (!activeSession) return false;
+    if (typeof anchor?.isUnread === 'boolean') return anchor.isUnread;
+    if (typeof propIsUnread === 'boolean') return propIsUnread;
+
+    const latestSeq = parseLatestSeq(activeSession);
+    const remoteReadSeq = Number.parseInt(activeSession.lastReadSeq || '0', 10) || 0;
+    const localReadSeq = sessionReadSeq[activeSession.sessionId] ?? 0;
+    const effectiveReadSeq = Math.max(localReadSeq, remoteReadSeq);
+
+    const isStreaming =
+      activeSession.turnStatus === 'TURN_STATUS_RUNNING' ||
+      (activeSession.sessionId === activeSessionId && activeTurnStatus === 'running');
+    const isFailed = activeSession.turnStatus === 'TURN_STATUS_FAILED';
+
+    const indicator = deriveSidebarSessionIndicator({
+      sessionId: activeSession.sessionId,
+      activeSessionId,
+      pendingApprovalCount: pendingApprovalBySession[activeSession.sessionId] ?? 0,
+      isStreaming,
+      isFailed,
+      latestSeq,
+      lastReadSeq: effectiveReadSeq,
+    });
+    return indicator === 'unread';
+  }, [
+    activeSession,
+    activeSessionId,
+    activeTurnStatus,
+    anchor?.isUnread,
+    pendingApprovalBySession,
+    propIsUnread,
+    sessionReadSeq,
+  ]);
+
+  const handleOpenEditSession = () => {
+    if (!activeSession) return;
+    openEditSessionModal(activeSession.sessionId, false);
+    onClose();
+  };
+
+  const handleOpenManageTags = () => {
+    if (!activeSession) return;
+    openEditSessionModal(activeSession.sessionId, true);
+    onClose();
+  };
 
   const handleTogglePin = () => {
     if (!activeSession) return;
-    const wasPinned = pinnedSessionIds.includes(activeSession.sessionId);
+    const nextPinned = !isActivePinned;
     togglePinSession(activeSession.sessionId);
-    pushToast(wasPinned ? '已取消置顶对话' : '已置顶对话');
+    void useSessionStore
+      .getState()
+      .updateSessionMetadata({
+        sessionId: activeSession.sessionId,
+        pinned: nextPinned,
+      })
+      .catch(() => {
+        // 旧版服务端不支持持久化置顶时，本机偏好已生效，静默忽略
+      });
+    pushToast(nextPinned ? '已置顶对话' : '已取消置顶对话');
     onClose();
   };
 
-  const handleManageProjectMounts = () => {
+  const handleMarkRead = () => {
     if (!activeSession) return;
-    const nodeId = useConnectionStore.getState().activeNodeId;
-    if (activeSession.projectId) {
-      if (useSessionStore.getState().activeSessionId !== activeSession.sessionId) {
-        if (nodeId) {
-          void navigate({
-            to: '/nodes/$nodeId/sessions/$sessionId',
-            params: { nodeId, sessionId: activeSession.sessionId },
-          });
-        } else {
-          void useSessionStore.getState().selectSession(activeSession.sessionId);
-        }
-      }
-      useProjectStore.getState().requestOpenMountPopover();
+    if (onMarkRead) {
+      onMarkRead(activeSession);
     } else {
-      useUiStore.getState().openSettingsModal('projects');
+      const latestSeq = parseLatestSeq(activeSession);
+      if (latestSeq > 0) {
+        markSessionRead(activeSession.sessionId, latestSeq);
+        void useSessionStore
+          .getState()
+          .updateSessionMetadata({
+            sessionId: activeSession.sessionId,
+            lastReadSeq: latestSeq,
+          })
+          .catch(() => {
+            // 旧版服务端不支持远端已读位点同步时，本机持久化已生效，静默忽略
+          });
+      }
+      pushToast('已标记为已读');
     }
     onClose();
-    onNavigateDone?.();
-  };
-
-  const handleOpenRename = () => {
-    if (!activeSession) return;
-    const currentLabel =
-      localSessionAliases[activeSession.sessionId]?.trim() ||
-      activeSession.title?.trim() ||
-      '';
-    setRenameDraft(currentLabel);
-    setRenameTarget(activeSession);
-    onClose();
-  };
-
-  const handleOpenGitInRightSide = () => {
-    if (!activeSession) return;
-    const ws = useWorkspaceStore.getState();
-    if (activeSession.workspaceRoot) {
-      ws.setWorkspaceRoot(activeSession.workspaceRoot);
-      void ws.loadWorkspaceGit(activeSession.workspaceRoot);
-    }
-    ws.openRightSideForDiff(null, 0);
-    onClose();
-    onNavigateDone?.();
   };
 
   const handleOpenDelete = () => {
@@ -232,16 +294,6 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
     setCleanupWorktree(hasSessionIsolatedWorktree(activeSession));
     setDeleteTarget(activeSession);
     onClose();
-  };
-
-  const handleConfirmRename = (event: React.FormEvent) => {
-    event.preventDefault();
-    if (!renameTarget) return;
-    const trimmed = renameDraft.trim();
-    if (!trimmed) return;
-    setLocalSessionAlias(renameTarget.sessionId, trimmed);
-    pushToast('已更新本地对话名称（仅本机生效）');
-    setRenameTarget(null);
   };
 
   const handleConfirmDelete = async () => {
@@ -275,7 +327,10 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
   const menuPosition = anchor ? clampMenuPosition(anchor.x, anchor.y) : null;
   const deleteHasWorktree = hasSessionIsolatedWorktree(deleteTarget);
   const deleteDisplayName = deleteTarget
-    ? localSessionAliases[deleteTarget.sessionId]?.trim() ||
+    ? (anchor?.session.sessionId === deleteTarget.sessionId
+        ? anchor.displayTitle?.trim() || propDisplayTitle?.trim()
+        : undefined) ||
+      localSessionAliases[deleteTarget.sessionId]?.trim() ||
       deleteTarget.title?.trim() ||
       '新对话'
     : '';
@@ -287,13 +342,38 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
         role="menu"
         aria-label="对话操作菜单"
         data-slot="session-context-menu"
-        className="popover-glass fixed z-[var(--z-popover)] w-48 rounded-xl border border-border p-1 text-[12.5px] text-popover-foreground"
+        className="popover-glass fixed z-[var(--z-popover)] w-[204px] rounded-xl border border-border p-1 text-[12.5px] text-popover-foreground"
         style={{ left: menuPosition.left, top: menuPosition.top }}
         onContextMenu={(event) => event.preventDefault()}
       >
         <button
           type="button"
           role="menuitem"
+          data-slot="session-menu-edit"
+          onClick={handleOpenEditSession}
+          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left tx-fast cursor-pointer hover:bg-accent"
+        >
+          <Pencil className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
+          <span>编辑对话…</span>
+        </button>
+
+        <button
+          type="button"
+          role="menuitem"
+          data-slot="session-menu-manage-tags"
+          onClick={handleOpenManageTags}
+          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left tx-fast cursor-pointer hover:bg-accent"
+        >
+          <Tag className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
+          <span>管理与新建标签…</span>
+        </button>
+
+        <div className="my-1 h-px bg-border" role="separator" />
+
+        <button
+          type="button"
+          role="menuitem"
+          data-slot="session-menu-toggle-pin"
           onClick={handleTogglePin}
           className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left tx-fast cursor-pointer hover:bg-accent"
         >
@@ -306,41 +386,25 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
           <span>{isActivePinned ? '取消置顶' : '置顶对话'}</span>
         </button>
 
-        <button
-          type="button"
-          role="menuitem"
-          onClick={handleManageProjectMounts}
-          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left tx-fast cursor-pointer hover:bg-accent"
-        >
-          <FolderPlus className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
-          <span>关联项目文件夹…</span>
-        </button>
-
-        <button
-          type="button"
-          role="menuitem"
-          onClick={handleOpenRename}
-          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left tx-fast cursor-pointer hover:bg-accent"
-        >
-          <Pencil className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
-          <span>重命名对话</span>
-        </button>
-
-        <button
-          type="button"
-          role="menuitem"
-          onClick={handleOpenGitInRightSide}
-          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left tx-fast cursor-pointer hover:bg-accent"
-        >
-          <GitBranch className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
-          <span>在右侧打开 Git</span>
-        </button>
+        {isActiveUnread ? (
+          <button
+            type="button"
+            role="menuitem"
+            data-slot="session-menu-mark-read"
+            onClick={handleMarkRead}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left tx-fast cursor-pointer hover:bg-accent"
+          >
+            <CheckCheck className="size-3.5 text-[var(--verdor-lapis)]" strokeWidth={1.75} />
+            <span>标记为已读</span>
+          </button>
+        ) : null}
 
         <div className="my-1 h-px bg-border" role="separator" />
 
         <button
           type="button"
           role="menuitem"
+          data-slot="session-menu-delete"
           onClick={handleOpenDelete}
           className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-destructive tx-fast cursor-pointer hover:bg-destructive/10"
         >
@@ -356,57 +420,7 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
         ? createPortal(menuNode, document.body)
         : null}
 
-      {/* Z-40 重命名对话轻弹窗 */}
-      <Dialog
-        open={Boolean(renameTarget)}
-        onOpenChange={(open) => {
-          if (!open) setRenameTarget(null);
-        }}
-      >
-        <DialogContent className="z-[var(--z-modal)] max-w-md">
-          <DialogHeader>
-            <DialogTitle>重命名对话</DialogTitle>
-            <DialogDescription>
-              修改该对话在侧边栏中的显示名称。当前名称保存在本机偏好中（仅本机生效）。
-            </DialogDescription>
-          </DialogHeader>
-          <form onSubmit={handleConfirmRename} className="space-y-4">
-            <div className="space-y-1.5">
-              <label
-                htmlFor="verdor-session-rename-input"
-                className="text-[12.5px] font-medium text-foreground"
-              >
-                对话名称
-              </label>
-              <input
-                id="verdor-session-rename-input"
-                type="text"
-                value={renameDraft}
-                onChange={(event) => setRenameDraft(event.target.value)}
-                placeholder="输入新的对话名称…"
-                maxLength={160}
-                autoFocus
-                className="flex h-9 w-full rounded-lg border border-input bg-background px-3 text-[13px] text-foreground placeholder:text-muted-foreground/70 focus:border-primary focus-visible:outline-none"
-              />
-            </div>
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => setRenameTarget(null)}
-              >
-                取消
-              </Button>
-              <Button type="submit" size="sm" disabled={!renameDraft.trim()}>
-                保存名称
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
-
-      {/* Z-40 删除对话确认弹窗 */}
+      {/* Z-40 删除对话安全确认弹窗 */}
       <Dialog
         open={Boolean(deleteTarget)}
         onOpenChange={(open) => {

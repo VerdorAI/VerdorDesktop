@@ -11,53 +11,63 @@ import { resolveSessionMounts } from '@/stores/project.store';
 import type { ProjectSessionGroup } from '@/stores/session.store';
 import {
   deriveSidebarSessionIndicator,
+  type SidebarKindFilter,
   type SidebarSessionIndicator,
 } from '@/stores/ui.store';
 
 // ==============================
-// 导出公共配置接口与三状态视图契约
+// 导出公共配置接口与三级注意力分层视图契约
 // ==============================
 
-/** 左侧边栏三状态视图分区标识：`needs_review`（等待查阅）、`running`（进行中）、`idle`（等待中）。 */
-export type SidebarStatusGroup = 'needs_review' | 'running' | 'idle';
-
 /**
- * 侧边栏三状态分区中单条会话的派生渲染条目。
+ * 左侧边栏三级优先级分组标识：
+ * - 优先级 1：`attention`（需处理：待审批 / 进行中 / 已失败）
+ * - 优先级 2：`completed_unread`（已完成待查看：后台已完成的新回复，含一键全部已读）
+ * - 优先级 3：稳定时间轴 `pinned`（已置顶）→ `today`（今天）→ `week`（近 7 天）→ `earlier`（更早）
  */
+export type SidebarStatusGroup =
+  | 'attention'
+  | 'completed_unread'
+  | 'pinned'
+  | 'today'
+  | 'week'
+  | 'earlier';
+
+/** 侧边栏单条会话的派生渲染条目。 */
 export interface SidebarStatusSessionItem {
   /** 原始会话摘要对象。 */
   readonly session: SessionSummary__Output;
   /** 经「本地别名 ＞ 原始标题 ＞ 新对话」解析的展示标题。 */
   readonly displayTitle: string;
-  /** 互斥优先级状态指示器。 */
+  /** 互斥优先级状态指示器（`approval_needed > running > failed > unread > idle`）。 */
   readonly indicator: SidebarSessionIndicator;
-  /** 归属的状态分组。 */
+  /** 归属的分层分组标识。 */
   readonly group: SidebarStatusGroup;
   /** 是否为已置顶对话。 */
   readonly isPinned: boolean;
-  /** 克制的已挂载项目微标（0 挂载为 `null`）。 */
+  /** 克制的已挂载项目微标（自由对话无关联项目时为 `null`）。 */
   readonly mountBadge: { readonly label: string; readonly title: string } | null;
-  /** 当前父会话下活跃子会话（`running` / `waiting_approval`）数量（0 表示不显示微标）。 */
+  /** 当前父会话下活跃子会话（`running` / `waiting_approval`）数量。 */
   readonly activeSubSessionCount: number;
-  /** 是否因任一子会话存在待审批事件而驱动父会话进入 `等待查阅`。 */
+  /** 是否因任一子会话存在待审批事件而驱动父会话进入 `需处理`。 */
   readonly hasSubSessionWaitingApproval: boolean;
+  /** 紧凑展示的当前模型短名（如 `Sonnet 4.6`、`GPT-5.4`）。 */
+  readonly modelLabel: string;
+  /** 人类可读的相对时间标签（如 `刚刚`、`12m`、`昨天`）。 */
+  readonly relativeTimeLabel: string;
 }
 
-/**
- * 侧边栏单个状态分区的聚合结构。
- */
+/** 侧边栏单个分组的聚合结构。 */
 export interface SidebarStatusSection {
-  /** 分区标识。 */
+  /** 分组标识。 */
   readonly id: SidebarStatusGroup;
-  /** 分区中文标题（等待查阅 / 进行中 / 等待中）。 */
+  /** 分组中文标题。 */
   readonly label: string;
   /** 分区内已排序的会话渲染条目列表。 */
   readonly items: readonly SidebarStatusSessionItem[];
 }
 
-/**
- * {@link buildSidebarStatusSections} 的输入参数。
- */
+/** {@link buildSidebarStatusSections} 的输入参数。 */
 export interface BuildSidebarStatusSectionsOptions {
   /** 全量会话摘要列表。 */
   readonly sessions: readonly SessionSummary__Output[];
@@ -75,42 +85,39 @@ export interface BuildSidebarStatusSectionsOptions {
   readonly localSessionAliases?: Readonly<Record<string, string>>;
   /** 虚拟项目详情缓存表。 */
   readonly projectsById?: Readonly<Record<string, ProjectSummary__Output>>;
-  /** 搜索过滤词。 */
+  /** 搜索过滤词（匹配标题、项目、标签名与模型短名）。 */
   readonly query?: string;
+  /** 对话类型筛选（`all` 全部 / `free` 自由对话 / `project` 项目）。 */
+  readonly kindFilter?: SidebarKindFilter;
   /** 当前选中的项目库筛选条目；`null` 或省略表示不过滤。 */
   readonly filterRepo?: RegisteredRepo__Output | null;
-  /** 按父会话 ID 索引的单层派生子会话映射表，用于渲染活跃微标与聚合待审批态。 */
+  /** 按父会话 ID 索引的单层派生子会话映射表。 */
   readonly subSessionsByParentId?: Readonly<Record<string, readonly SessionSummary__Output[]>>;
-  /** 当前活跃会话快照中的待审批列表，用于兜底感知父会话内携带 `originSessionId` 的子会话审批。 */
+  /** 当前活跃会话快照中的待审批列表。 */
   readonly activeSessionPendingApprovals?: readonly PendingApproval__Output[];
+  /** 可选当前时间戳（毫秒，供单测确定性校验时间分桶）。 */
+  readonly nowUnixMs?: number;
 }
 
-/**
- * {@link filterProjectGroups} 的过滤与置顶排序配置选项（向后兼容保留）。
- */
+/** {@link filterProjectGroups} 的过滤与置顶排序配置选项（向后兼容保留）。 */
 export interface FilterProjectGroupsOptions {
-  /** 搜索关键字，按项目名称、工作区根路径、原始标题与本地别名模糊匹配（忽略大小写）。 */
   query?: string;
-
-  /** 已置顶的对话 ID 列表，排序时同一项目分组内按此数组索引升序排在最前。 */
   pinnedSessionIds?: readonly string[];
-
-  /** 本机持久化保存的对话别名映射表（`sessionId -> 别名`），优先级高于后端原始标题。 */
   localSessionAliases?: Readonly<Record<string, string>>;
 }
 
 // ==============================
-// 内部状态点描述符与常量映射
+// 内部状态描述符与常量映射
 // ==============================
 
-// 侧边栏非空闲对话状态圆点的视觉与可访问性描述符
 interface SessionIndicatorVisualMeta {
-  readonly className: string; // Tailwind 尺寸与状态色阶类名
-  readonly label: string; // 悬停 title 与 aria-label 文本
+  readonly className: string;
+  readonly spineClassName: string;
+  readonly label: string;
 }
 
 /**
- * 侧边栏状态圆点描述符映射表，对应优先级顺序 `approval_needed > running > unread`。
+ * 侧边栏状态圆点与左侧书脊色描述符映射表（优先级：`approval_needed > running > failed > unread`）。
  *
  * @internal
  */
@@ -118,40 +125,138 @@ export const SESSION_INDICATOR_META: Readonly<
   Record<Exclude<SidebarSessionIndicator, 'idle'>, SessionIndicatorVisualMeta>
 > = {
   approval_needed: {
-    className: 'size-1.5 shrink-0 rounded-full bg-amber', // 琥珀色提示存在待审批项
-    label: '有待决审批', // 待决审批提示文案
+    className: 'size-1.5 shrink-0 rounded-full bg-[var(--verdor-amber)]',
+    spineClassName: 'bg-[var(--verdor-amber)]',
+    label: '待审批',
   },
   running: {
-    className: 'size-1.5 shrink-0 rounded-full bg-primary dot-running', // 主色脉冲指示运行中
-    label: '运行中', // 运行中提示文案
+    className: 'size-1.5 shrink-0 rounded-full bg-primary dot-running',
+    spineClassName: 'bg-primary verdor-spine-running',
+    label: '进行中',
+  },
+  failed: {
+    className: 'size-1.5 shrink-0 rounded-full bg-destructive',
+    spineClassName: 'bg-destructive',
+    label: '已失败',
   },
   unread: {
-    className: 'size-1.5 shrink-0 rounded-full bg-foreground/45', // 中性半透明圆点提示未读更新
-    label: '未读更新', // 未读更新提示文案
+    className: 'size-1.5 shrink-0 rounded-full bg-[var(--verdor-lapis)]',
+    spineClassName: 'bg-[var(--verdor-lapis)]',
+    label: '已完成待查看',
   },
 };
 
 const STATUS_SECTION_LABELS: Readonly<Record<SidebarStatusGroup, string>> = {
-  needs_review: '等待查阅',
-  running: '进行中',
-  idle: '等待中',
+  attention: '需处理',
+  completed_unread: '已完成待查看',
+  pinned: '已置顶',
+  today: '今天',
+  week: '近 7 天',
+  earlier: '更早',
+};
+
+const ATTENTION_PRIORITY: Readonly<Record<SidebarSessionIndicator, number>> = {
+  approval_needed: 0,
+  running: 1,
+  failed: 2,
+  unread: 3,
+  idle: 4,
 };
 
 // ==============================
 // 导出纯函数与内部解析辅助
 // ==============================
 
+/** 解析单条空闲会话归属的时间分桶（`today` / `week` / `earlier`）。 */
+export function resolveSessionTimeBucket(
+  tsMs: number,
+  nowMs: number = Date.now(),
+): 'today' | 'week' | 'earlier' {
+  if (!tsMs || tsMs <= 0) return 'today';
+  const nowDate = new Date(nowMs);
+  const startOfToday = new Date(
+    nowDate.getFullYear(),
+    nowDate.getMonth(),
+    nowDate.getDate(),
+  ).getTime();
+  if (tsMs >= startOfToday) return 'today';
+  const sevenDaysAgo = startOfToday - 6 * 24 * 60 * 60 * 1000;
+  if (tsMs >= sevenDaysAgo) return 'week';
+  return 'earlier';
+}
+
+/** 将会话时间戳格式化为紧凑中文相对时间。 */
+export function formatRelativeSessionTime(tsMs: number, nowMs: number = Date.now()): string {
+  if (!tsMs || tsMs <= 0) return '刚刚';
+  const diffMs = Math.max(0, nowMs - tsMs);
+  const diffMin = Math.floor(diffMs / 60_000);
+  if (diffMin < 1) return '刚刚';
+  if (diffMin < 60) return `${diffMin}m`;
+  const diffHours = Math.floor(diffMin / 60);
+  if (diffHours < 24) return `${diffHours}小时前`;
+  const diffDays = Math.floor(diffHours / 24);
+  if (diffDays === 1) return '昨天';
+  if (diffDays < 30) return `${diffDays}天前`;
+  const date = new Date(tsMs);
+  return `${date.getMonth() + 1}/${date.getDate()}`;
+}
+
+/** 将模型 ID 规整为侧栏右下角紧凑可读短名。 */
+export function formatCompactModelLabel(modelId?: string | null, provider?: string | null): string {
+  const raw = (modelId ?? '').trim();
+  if (!raw) {
+    const p = (provider ?? '').trim();
+    return p ? p.slice(0, 14) : '默认模型';
+  }
+  const tail = raw.includes('/') ? (raw.split('/').pop() ?? raw) : raw;
+  const lower = tail.toLowerCase();
+
+  const claudeMatch = /claude[-_](sonnet|opus|haiku)[-_](\d+)[.-](\d+)/i.exec(lower);
+  if (claudeMatch) {
+    const tier = claudeMatch[1].charAt(0).toUpperCase() + claudeMatch[1].slice(1);
+    return `${tier} ${claudeMatch[2]}.${claudeMatch[3]}`;
+  }
+  const claudeOldMatch = /claude[-_](\d+)[.-](\d+)[-_](sonnet|opus|haiku)/i.exec(lower);
+  if (claudeOldMatch) {
+    const tier = claudeOldMatch[3].charAt(0).toUpperCase() + claudeOldMatch[3].slice(1);
+    return `${tier} ${claudeOldMatch[1]}.${claudeOldMatch[2]}`;
+  }
+  const gptMatch = /^(gpt[-_][\d.]+(?:[-_](?:mini|nano|turbo|codex))?)/i.exec(lower);
+  if (gptMatch) {
+    return gptMatch[1].replace(/^gpt/i, 'GPT').replace(/_/g, '-');
+  }
+  const geminiMatch = /^gemini[-_]([\d.]+)(?:[-_](pro|flash))?/i.exec(lower);
+  if (geminiMatch) {
+    return geminiMatch[2] && geminiMatch[2] === 'flash'
+      ? `Gemini ${geminiMatch[1]} Flash`
+      : `Gemini ${geminiMatch[1]}`;
+  }
+  const deepseekMatch = /^deepseek[-_](r\d+|v\d+(?:\.\d+)?)/i.exec(lower);
+  if (deepseekMatch) {
+    return `DeepSeek ${deepseekMatch[1].toUpperCase()}`;
+  }
+
+  return tail.length > 16 ? `${tail.slice(0, 15)}…` : tail;
+}
+
 /**
- * 将单条会话的互斥指示器映射为三状态视图分组。
+ * 将单条会话的互斥指示器映射为三级优先级分组标识。
  */
-export function deriveSidebarStatusGroup(indicator: SidebarSessionIndicator): SidebarStatusGroup {
-  if (indicator === 'approval_needed' || indicator === 'unread') {
-    return 'needs_review';
+export function deriveSidebarStatusGroup(
+  indicator: SidebarSessionIndicator,
+  isPinned = false,
+  timeBucket: 'today' | 'week' | 'earlier' = 'today',
+): SidebarStatusGroup {
+  if (indicator === 'approval_needed' || indicator === 'running' || indicator === 'failed') {
+    return 'attention';
   }
-  if (indicator === 'running') {
-    return 'running';
+  if (indicator === 'unread') {
+    return 'completed_unread';
   }
-  return 'idle';
+  if (isPinned) {
+    return 'pinned';
+  }
+  return timeBucket;
 }
 
 /**
@@ -175,6 +280,15 @@ export function parseLatestSeq(session: Pick<SessionSummary__Output, 'latestSeq'
 }
 
 /**
+ * 解析会话摘要中服务端持久化的 `lastReadSeq` 序号。
+ *
+ * @internal
+ */
+export function parseLastReadSeq(session: Pick<SessionSummary__Output, 'lastReadSeq'>): number {
+  return Number.parseInt(session.lastReadSeq || '0', 10) || 0;
+}
+
+/**
  * 解析对话行在侧边栏中的展示标题。
  *
  * @remarks
@@ -192,7 +306,7 @@ export function resolveSessionDisplayTitle(
 }
 
 /**
- * 计算单条会话的克制已挂载项目微标（0 挂载不显示，1 挂载显仓库名，N 挂载显 `<主仓名> +(N-1)`）。
+ * 计算单条会话的克制已挂载项目微标（自由对话返回 `null`，1 挂载显仓库名，N 挂载显 `<主仓名> +(N-1)`）。
  */
 export function formatSessionMountBadge(
   session: SessionSummary__Output,
@@ -215,7 +329,7 @@ export function formatSessionMountBadge(
         .join('\n'),
     };
   }
-  // 0 挂载的虚拟项目不显示微标；仅兼容存量未绑定 projectId 的旧单仓会话。
+  // 无挂载虚拟项目按自由对话处理；仅兼容存量未绑定 projectId 的旧单仓会话。
   if (!session.projectId && session.workspaceRoot) {
     return {
       label: extractProjectName(session.workspaceRoot),
@@ -225,9 +339,7 @@ export function formatSessionMountBadge(
   return null;
 }
 
-/**
- * 判断指定会话是否命中某个已登记项目库筛选芯片（按 `repoId` 或规范化路径匹配）。
- */
+/** 判断指定会话是否命中某个已登记项目库筛选芯片。 */
 export function matchesRepoFilter(
   session: SessionSummary__Output,
   filterRepo: RegisteredRepo__Output | null | undefined,
@@ -256,9 +368,7 @@ export function matchesRepoFilter(
   return false;
 }
 
-/**
- * 对会话数组执行纯函数不可变排序（仅限对话维度置顶）。
- */
+/** 对会话数组执行纯函数不可变排序（仅限对话维度置顶）。 */
 export function sortSessionsWithPins<
   T extends Pick<SessionSummary__Output, 'sessionId' | 'updatedUnixMs' | 'createdUnixMs'>,
 >(sessions: readonly T[], pinnedSessionIds: readonly string[]): T[] {
@@ -286,12 +396,10 @@ export function sortSessionsWithPins<
 }
 
 /**
- * 按注意力优先级构建 Sidebar 三状态视图分区：`等待查阅` → `进行中` → `等待中`。
- *
- * @remarks
- * - `等待查阅`（`needs_review`）与 `进行中`（`running`）在空态时自动省略不返回；
- * - `等待中`（`idle`）内支持仅对话置顶（按 `pinnedSessionIds` 顺序排于顶部），其余按更新时间倒序；
- * - 关键字搜索同时匹配对话标题、本地别名、已挂载项目名与原始物理路径。
+ * 按三级优先级构建 Sidebar 分组视图：
+ * 1. `需处理`（待审批 / 进行中 / 已失败）
+ * 2. `已完成待查看`（后台新完成且尚未查看）
+ * 3. 稳定时间轴（`已置顶` → `今天` → `近 7 天` → `更早`）
  */
 export function buildSidebarStatusSections(
   options: BuildSidebarStatusSectionsOptions,
@@ -306,31 +414,44 @@ export function buildSidebarStatusSections(
     localSessionAliases = {},
     projectsById = {},
     query = '',
+    kindFilter = 'all',
     filterRepo = null,
     subSessionsByParentId = {},
     activeSessionPendingApprovals = [],
+    nowUnixMs = Date.now(),
   } = options;
 
   const normalizedQuery = query.trim().toLowerCase();
   const buckets: Record<SidebarStatusGroup, SidebarStatusSessionItem[]> = {
-    needs_review: [],
-    running: [],
-    idle: [],
+    attention: [],
+    completed_unread: [],
+    pinned: [],
+    today: [],
+    week: [],
+    earlier: [],
   };
 
   for (const session of sessions) {
-    // 安静侧栏红线：SubSession 绝不在左侧 Sidebar 主列表平铺干扰极简秩序。
     if (isSubSessionSummary(session)) {
       continue;
     }
 
+    const mountBadge = formatSessionMountBadge(session, projectsById);
+    const hasProject = mountBadge !== null;
+
+    if (kindFilter === 'free' && hasProject) {
+      continue;
+    }
+    if (kindFilter === 'project' && !hasProject) {
+      continue;
+    }
     if (!matchesRepoFilter(session, filterRepo, projectsById)) {
       continue;
     }
 
     const displayTitle = resolveSessionDisplayTitle(session, localSessionAliases);
-    const mountBadge = formatSessionMountBadge(session, projectsById);
     const mounts = resolveSessionMounts(session, projectsById);
+    const modelLabel = formatCompactModelLabel(session.modelId, session.modelProvider);
 
     if (normalizedQuery) {
       const haystacks = [
@@ -338,6 +459,9 @@ export function buildSidebarStatusSections(
         session.title ?? '',
         session.workspaceRoot ?? '',
         mountBadge?.label ?? '',
+        session.modelId ?? '',
+        modelLabel,
+        ...(session.tags ?? []).map((t) => t.name),
         ...mounts.flatMap((m) => [m.mountAlias, m.originRootPath, m.activeTargetPath]),
       ];
       const matched = haystacks.some((h) => h.toLowerCase().includes(normalizedQuery));
@@ -367,53 +491,72 @@ export function buildSidebarStatusSections(
     const isStreaming =
       session.turnStatus === 'TURN_STATUS_RUNNING' ||
       (session.sessionId === activeSessionId && isActiveTurnRunning);
+    const isFailed = session.turnStatus === 'TURN_STATUS_FAILED';
+    const effectiveReadSeq = Math.max(
+      sessionReadSeq[session.sessionId] ?? 0,
+      parseLastReadSeq(session),
+    );
     const indicator = deriveSidebarSessionIndicator({
       sessionId: session.sessionId,
       activeSessionId,
       pendingApprovalCount: effectivePendingApprovalCount,
       isStreaming,
+      isFailed,
       latestSeq: parseLatestSeq(session),
-      lastReadSeq: sessionReadSeq[session.sessionId] ?? 0,
+      lastReadSeq: effectiveReadSeq,
     });
-    const group = deriveSidebarStatusGroup(indicator);
+
+    const isPinned = Boolean(session.pinned) || pinnedSessionIds.includes(session.sessionId);
+    const tsMs = parseSessionTimestamp(session);
+    const timeBucket = resolveSessionTimeBucket(tsMs, nowUnixMs);
+    const group = deriveSidebarStatusGroup(indicator, isPinned, timeBucket);
 
     buckets[group].push({
       session,
       displayTitle,
       indicator,
       group,
-      isPinned: pinnedSessionIds.includes(session.sessionId),
+      isPinned,
       mountBadge,
       activeSubSessionCount,
       hasSubSessionWaitingApproval,
+      modelLabel,
+      relativeTimeLabel: formatRelativeSessionTime(tsMs, nowUnixMs),
     });
   }
 
-  // 等待查阅：待审批优先于未读，再按更新时间倒序
-  buckets.needs_review.sort((a, b) => {
+  // 1. 需处理：按 待审批 > 进行中 > 已失败，再按更新时间倒序
+  buckets.attention.sort((a, b) => {
     if (a.indicator !== b.indicator) {
-      return a.indicator === 'approval_needed' ? -1 : 1;
+      return ATTENTION_PRIORITY[a.indicator] - ATTENTION_PRIORITY[b.indicator];
     }
     return parseSessionTimestamp(b.session) - parseSessionTimestamp(a.session);
   });
 
-  // 进行中：按更新时间倒序
-  buckets.running.sort(
+  // 2. 已完成待查看：按更新时间倒序
+  buckets.completed_unread.sort(
     (a, b) => parseSessionTimestamp(b.session) - parseSessionTimestamp(a.session),
   );
 
-  // 等待中：仅对话置顶优先于顶部，其余按更新时间倒序
-  const orderedIdleSessions = sortSessionsWithPins(
-    buckets.idle.map((item) => item.session),
+  // 3. 已置顶：按 pinnedSessionIds 顺序，其余按更新时间倒序
+  const orderedPinned = sortSessionsWithPins(
+    buckets.pinned.map((item) => item.session),
     pinnedSessionIds,
   );
-  const idleMap = new Map(buckets.idle.map((item) => [item.session.sessionId, item]));
-  buckets.idle = orderedIdleSessions
-    .map((s) => idleMap.get(s.sessionId))
+  const pinnedMap = new Map(buckets.pinned.map((item) => [item.session.sessionId, item]));
+  buckets.pinned = orderedPinned
+    .map((s) => pinnedMap.get(s.sessionId))
     .filter((item): item is SidebarStatusSessionItem => Boolean(item));
 
+  // 4. 今天 / 近 7 天 / 更早：各自按更新时间倒序
+  for (const key of ['today', 'week', 'earlier'] as const) {
+    buckets[key].sort(
+      (a, b) => parseSessionTimestamp(b.session) - parseSessionTimestamp(a.session),
+    );
+  }
+
   const sections: SidebarStatusSection[] = [];
-  for (const id of ['needs_review', 'running', 'idle'] as const) {
+  for (const id of ['attention', 'completed_unread', 'pinned', 'today', 'week', 'earlier'] as const) {
     if (buckets[id].length > 0) {
       sections.push({
         id,
@@ -423,6 +566,28 @@ export function buildSidebarStatusSections(
     }
   }
   return sections;
+}
+
+/**
+ * 统计各会话类型（全部 / 自由对话 / 项目）计数，供顶部三段切换器展示。
+ */
+export function countSidebarSessionKinds(
+  sessions: readonly SessionSummary__Output[],
+  projectsById: Readonly<Record<string, ProjectSummary__Output>> = {},
+): { readonly all: number; readonly free: number; readonly project: number } {
+  let all = 0;
+  let free = 0;
+  let project = 0;
+  for (const session of sessions) {
+    if (isSubSessionSummary(session)) continue;
+    all += 1;
+    if (formatSessionMountBadge(session, projectsById) !== null) {
+      project += 1;
+    } else {
+      free += 1;
+    }
+  }
+  return { all, free, project };
 }
 
 /**

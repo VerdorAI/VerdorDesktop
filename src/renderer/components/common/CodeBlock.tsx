@@ -270,7 +270,7 @@ export function CodeBlock({
     >
       <div
         className={cn(
-          'flex items-center justify-between gap-2 border-b border-border bg-muted/50',
+          'flex items-center justify-between gap-2 border-b border-border bg-muted/50 select-none',
           compact ? 'px-2.5 py-1' : 'px-3 py-1.5',
         )}
       >

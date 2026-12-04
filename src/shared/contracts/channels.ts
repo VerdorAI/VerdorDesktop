@@ -64,6 +64,14 @@ export const IPC_INVOKE = {
   sessionUnwatch: 'verdor:session:unwatch',
   /** SessionService：向运行中或空闲会话发送指令（提问、插话、中断、审批等）。 */
   sessionSendCommand: 'verdor:session:send-command',
+  /** SessionService：更新会话元数据（标题、多选关联项目、标签、置顶与已读位点）。 */
+  sessionUpdateMetadata: 'verdor:session:update-metadata',
+  /** SessionService：列举全局可复用的会话标签定义。 */
+  sessionListTagDefinitions: 'verdor:session:list-tag-definitions',
+  /** SessionService：新建或更新全局会话标签定义。 */
+  sessionUpsertTagDefinition: 'verdor:session:upsert-tag-definition',
+  /** SessionService：删除全局会话标签定义并级联解绑。 */
+  sessionDeleteTagDefinition: 'verdor:session:delete-tag-definition',
 
   /** BackgroundService：在工作区创建用户交互式 PTY 终端任务。 */
   backgroundCreateTerminal: 'verdor:background:create-terminal',

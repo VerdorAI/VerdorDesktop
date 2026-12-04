@@ -6,6 +6,8 @@ import type {
   CreateSessionStreamEnvelope,
   ListSessionsInput,
   SendSessionCommandInput,
+  UpdateSessionMetadataInput,
+  UpsertTagDefinitionInput,
 } from '../../shared/types';
 import type { ConnectionManager } from '../connection-manager';
 
@@ -116,6 +118,16 @@ export function registerSessionIpc(manager: ConnectionManager): string[] {
   ipcMain.handle(IPC_INVOKE.sessionSendCommand, (_evt, req: SendSessionCommandInput) =>
     bridge.sendSessionCommand(req),
   );
+  ipcMain.handle(IPC_INVOKE.sessionUpdateMetadata, (_evt, req: UpdateSessionMetadataInput) =>
+    bridge.updateSessionMetadata(req),
+  );
+  ipcMain.handle(IPC_INVOKE.sessionListTagDefinitions, () => bridge.listTagDefinitions());
+  ipcMain.handle(IPC_INVOKE.sessionUpsertTagDefinition, (_evt, req: UpsertTagDefinitionInput) =>
+    bridge.upsertTagDefinition(req),
+  );
+  ipcMain.handle(IPC_INVOKE.sessionDeleteTagDefinition, (_evt, tagId: string) =>
+    bridge.deleteTagDefinition(tagId),
+  );
 
   return [
     IPC_INVOKE.sessionCreate,
@@ -127,5 +139,9 @@ export function registerSessionIpc(manager: ConnectionManager): string[] {
     IPC_INVOKE.sessionWatch,
     IPC_INVOKE.sessionUnwatch,
     IPC_INVOKE.sessionSendCommand,
+    IPC_INVOKE.sessionUpdateMetadata,
+    IPC_INVOKE.sessionListTagDefinitions,
+    IPC_INVOKE.sessionUpsertTagDefinition,
+    IPC_INVOKE.sessionDeleteTagDefinition,
   ];
 }

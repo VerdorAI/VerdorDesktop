@@ -12,8 +12,10 @@ import {
   isSubSessionSummary,
   normalizePendingApproval,
   normalizeSessionSummary,
+  normalizeSessionTagDefinition,
   type PendingApproval__Output,
   type SessionSummary__Output,
+  type SessionTagDefinition__Output,
 } from '@shared/types/index';
 import {
   applySessionFrames,
@@ -235,6 +237,8 @@ function findSessionSummaryInStore(
  */
 export const useSessionStore = create<SessionStoreState>((set, get) => ({
   sessions: [],
+  tagDefinitions: [],
+  loadingTagDefinitions: false,
   activeSessionId: null,
   draftWorkspaceRoot: '',
   view: createEmptySessionViewState(),
@@ -336,6 +340,80 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       set({ loadingSessions: false });
       return get().sessions;
     }
+  },
+
+  loadTagDefinitions: async () => {
+    set({ loadingTagDefinitions: true });
+    try {
+      const client = getVerdorClient();
+      if (typeof client.listTagDefinitions !== 'function') {
+        set({ loadingTagDefinitions: false });
+        return get().tagDefinitions;
+      }
+      const list = await client.listTagDefinitions();
+      const normalized = (list ?? []).map((item) => normalizeSessionTagDefinition(item));
+      set({ tagDefinitions: normalized, loadingTagDefinitions: false });
+      return normalized;
+    } catch {
+      set({ loadingTagDefinitions: false });
+      return get().tagDefinitions;
+    }
+  },
+
+  upsertTagDefinition: async (req) => {
+    const client = getVerdorClient();
+    const raw = await client.upsertTagDefinition(req);
+    const saved = normalizeSessionTagDefinition(raw);
+    set((prev) => {
+      const exists = prev.tagDefinitions.some((t) => t.tagId === saved.tagId);
+      const nextDefs = exists
+        ? prev.tagDefinitions.map((t) => (t.tagId === saved.tagId ? saved : t))
+        : [...prev.tagDefinitions, saved];
+      return { tagDefinitions: nextDefs };
+    });
+    return saved;
+  },
+
+  deleteTagDefinition: async (tagId) => {
+    const id = tagId.trim();
+    if (!id) return;
+    const client = getVerdorClient();
+    await client.deleteTagDefinition(id);
+    set((prev) => ({
+      tagDefinitions: prev.tagDefinitions.filter((t) => t.tagId !== id),
+      sessions: prev.sessions.map((s) => ({
+        ...s,
+        tags: (s.tags ?? []).filter((b) => b.tagId !== id),
+      })),
+      view: prev.view.session
+        ? {
+            ...prev.view,
+            session: {
+              ...prev.view.session,
+              tags: (prev.view.session.tags ?? []).filter((b) => b.tagId !== id),
+            },
+          }
+        : prev.view,
+    }));
+  },
+
+  updateSessionMetadata: async (req) => {
+    const client = getVerdorClient();
+    const raw = await client.updateSessionMetadata(req);
+    const updated = normalizeSessionSummary(raw);
+    set((prev) => ({
+      sessions: prev.sessions.map((item) =>
+        item.sessionId === updated.sessionId ? updated : item,
+      ),
+      view:
+        prev.view.session?.sessionId === updated.sessionId
+          ? {
+              ...prev.view,
+              session: updated,
+            }
+          : prev.view,
+    }));
+    return updated;
   },
 
   loadSubSessions: async (parentSessionId) => {
@@ -1047,6 +1125,8 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     const empty = createEmptySessionViewState();
     set({
       sessions: [],
+      tagDefinitions: [],
+      loadingTagDefinitions: false,
       activeSessionId: null,
       view: empty,
       committedTurns: empty.committedTurns,

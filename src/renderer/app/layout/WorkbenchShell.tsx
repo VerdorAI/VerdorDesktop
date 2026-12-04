@@ -4,21 +4,33 @@
 
 import * as React from 'react';
 import { Outlet, useLocation, useNavigate } from '@tanstack/react-router';
+import { AnimatePresence, m, type Transition } from 'motion/react';
 import { CommandPalette } from '@/components/common/CommandPalette';
 import { ToastViewport } from '@/components/common/ToastViewport';
 import { Drawer, DrawerContent, DrawerTitle } from '@/components/ui/drawer';
 import { DiagnosticsModal } from '@/features/harness-config';
 import { FloatingBoardOverlay, RightSideStack } from '@/features/right-side';
 import { SettingsModal } from '@/features/settings';
-import { SidebarHoverPeek, SidebarPanel } from '@/features/sidebar';
+import { EditSessionModal, SidebarHoverPeek, SidebarPanel } from '@/features/sidebar';
 import { dismissTopmostEscapeLayer, registerKeybindings } from '@/lib/keybindings';
 import { cn } from '@/lib/utils';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
-import { MOBILE_BREAKPOINT_PX, computeCorridorInsets, useUiStore } from '@/stores/ui.store';
+import {
+  FLOATING_EDGE_GAP,
+  MOBILE_BREAKPOINT_PX,
+  computeCorridorInsets,
+  useUiStore,
+} from '@/stores/ui.store';
 import { StatusBar } from './StatusBar';
 import { TitleBar } from './TitleBar';
+
+// 双侧悬浮面板真实二阶物理弹簧配置（design/0007 · 1:1 刚体推拉滑移、零穿模、可随时打断）
+const SPRING_PANEL_OPEN: Transition = { type: 'spring', stiffness: 360, damping: 28, mass: 0.9 };
+const SPRING_PANEL_CLOSE: Transition = { type: 'spring', stiffness: 460, damping: 38, mass: 0.85 };
+const REDUCED_PANEL_TRANSITION: Transition = { duration: 0.12, ease: 'easeOut' };
+const INSTANT_TRANSITION: Transition = { duration: 0 };
 
 // ==============================
 // 导出 Props 契约与工作台布局壳层
@@ -68,8 +80,11 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   const sidebarOpen = useUiStore((s) => s.sidebarOpen);
   const sidebarWidth = useUiStore((s) => s.sidebarWidth);
   const setSidebarOpen = useUiStore((s) => s.setSidebarOpen);
+  const sidebarDragging = useUiStore((s) => s.sidebarDragging);
   const rightOpen = useUiStore((s) => s.rightOpen);
   const rightBaseWidth = useUiStore((s) => s.rightBaseWidth);
+  const rightDragging = useUiStore((s) => s.rightDragging);
+  const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
 
   const [viewportWidth, setViewportWidth] = React.useState<number>(readViewportWidth);
   const [mobileSidebarOpen, setMobileSidebarOpen] = React.useState(false);
@@ -203,6 +218,11 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
               dismiss: () => ui.setDiagnosticsModalOpen(false),
             },
             {
+              id: 'edit-session-modal',
+              isActive: () => Boolean(ui.editSessionModalId),
+              dismiss: () => ui.closeEditSessionModal(),
+            },
+            {
               id: 'settings-modal',
               isActive: () => ui.settingsModalOpen,
               dismiss: () => ui.closeSettingsModal(),
@@ -267,6 +287,45 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
     }
   }, [isNarrowViewport, setSidebarOpen]);
 
+  const leftCorridorTransition: Transition =
+    sidebarDragging || resolvedMotionMode === 'off'
+      ? INSTANT_TRANSITION
+      : resolvedMotionMode === 'reduced'
+        ? REDUCED_PANEL_TRANSITION
+        : sidebarOpen
+          ? SPRING_PANEL_OPEN
+          : SPRING_PANEL_CLOSE;
+
+  const rightCorridorTransition: Transition =
+    rightDragging || resolvedMotionMode === 'off'
+      ? INSTANT_TRANSITION
+      : resolvedMotionMode === 'reduced'
+        ? REDUCED_PANEL_TRANSITION
+        : showRightSide
+          ? SPRING_PANEL_OPEN
+          : SPRING_PANEL_CLOSE;
+
+  const corridorTransition: Transition = {
+    paddingLeft: leftCorridorTransition,
+    paddingRight: rightCorridorTransition,
+  };
+
+  const sidebarEnterTransition: Transition =
+    resolvedMotionMode === 'off'
+      ? INSTANT_TRANSITION
+      : resolvedMotionMode === 'reduced'
+        ? REDUCED_PANEL_TRANSITION
+        : SPRING_PANEL_OPEN;
+
+  const sidebarExitTransition: Transition =
+    resolvedMotionMode === 'off'
+      ? INSTANT_TRANSITION
+      : resolvedMotionMode === 'reduced'
+        ? REDUCED_PANEL_TRANSITION
+        : SPRING_PANEL_CLOSE;
+
+  const sidebarSlideOffset = -(sidebarWidth + FLOATING_EDGE_GAP + 14);
+
   return (
     <div
       data-slot="workbench-shell"
@@ -276,14 +335,16 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
         className,
       )}
     >
-      {/* 1. 底层全宽 Left Side 主画布（安全走廊仅随两侧基础宽度平移，避免流式重排抖动） */}
-      <main
+      {/* 1. 底层全宽 Left Side 主画布（与双侧悬浮面板共享同源弹簧方程，1:1 刚体让位零穿模） */}
+      <m.main
         data-slot="left-side"
-        className="contain-panel flex h-full w-full flex-col overflow-hidden tx-width"
-        style={{
+        className="contain-panel flex h-full w-full flex-col overflow-hidden"
+        initial={false}
+        animate={{
           paddingLeft: insets.left,
           paddingRight: insets.right,
         }}
+        transition={corridorTransition}
       >
         <TitleBar
           isNarrowViewport={isNarrowViewport}
@@ -298,12 +359,40 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
         </div>
 
         {showStatusBar ? <StatusBar /> : null}
-      </main>
+      </m.main>
 
-      {/* 2. 左侧全高浮动导航栏（桌面端悬浮或 Hover Peek；窄屏切换滑出 Drawer） */}
-      {!isNarrowViewport && sidebarOpen ? (
-        <SidebarPanel floating onCollapse={() => setSidebarOpen(false)} />
-      ) : null}
+      {/* 2. 左侧全高浮动导航栏（桌面端真实弹簧实体推拉滑移；窄屏切换滑出 Drawer） */}
+      <AnimatePresence initial={false}>
+        {!isNarrowViewport && sidebarOpen ? (
+          <m.div
+            key="floating-sidebar-spring"
+            data-slot="floating-sidebar-motion"
+            className="verdor-drawer-clip pointer-events-none fixed top-2.5 bottom-2.5 left-2.5 z-[var(--z-side-float)]"
+            style={{ width: sidebarWidth }}
+            initial={
+              resolvedMotionMode === 'full'
+                ? { x: sidebarSlideOffset, opacity: 0.01 }
+                : { opacity: 0 }
+            }
+            animate={{
+              x: 0,
+              opacity: 1,
+              transition: sidebarEnterTransition,
+            }}
+            exit={
+              resolvedMotionMode === 'full'
+                ? { x: sidebarSlideOffset, opacity: 0, transition: sidebarExitTransition }
+                : { opacity: 0, transition: sidebarExitTransition }
+            }
+          >
+            <SidebarPanel
+              floating
+              onCollapse={() => setSidebarOpen(false)}
+              className="pointer-events-auto !static !h-full"
+            />
+          </m.div>
+        ) : null}
+      </AnimatePresence>
 
       {!isNarrowViewport && !sidebarOpen ? (
         <SidebarHoverPeek enabled onPinSidebar={() => setSidebarOpen(true)} />
@@ -330,8 +419,9 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
         isMobileViewport={isMobileViewport}
       />
 
-      {/* 4. 全局最高层级浮层：命令面板、全局设置大卡片、L3 按需诊断弹窗（Z-40）与 Toast 队列（Z-50） */}
+      {/* 4. 全局最高层级浮层：命令面板、编辑对话弹窗、全局设置大卡片、L3 诊断弹窗（Z-40）与 Toast 队列（Z-50） */}
       <CommandPalette />
+      <EditSessionModal />
       <SettingsModal />
       <DiagnosticsModal />
       <ToastViewport />

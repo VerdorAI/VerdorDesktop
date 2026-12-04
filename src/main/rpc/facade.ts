@@ -45,6 +45,7 @@ import type {
   SessionServerFrame__Output,
   SessionSnapshotRefreshEvent,
   SessionSummary__Output,
+  SessionTagDefinition__Output,
   SetPluginTrustInput,
   SkillInfo__Output,
   SlashCommandInfo__Output,
@@ -53,6 +54,8 @@ import type {
   TaskScope,
   TranslatedPathEntry__Output,
   TranslateProjectPathsInput,
+  UpdateSessionMetadataInput,
+  UpsertTagDefinitionInput,
   UpdateHarnessConfigInput,
   UpdateRegisteredRepoInput,
   UpdateSessionSkillsInput,
@@ -361,6 +364,32 @@ export class VerdorRpcFacade extends EventEmitter {
     nodeId?: string,
   ): Promise<SendSessionCommandResponse__Output> {
     return this.sessionService.sendSessionCommand(req, nodeId);
+  }
+
+  /** 更新会话元数据，详见 {@link SessionRpcService.updateSessionMetadata}。 */
+  public updateSessionMetadata(
+    req: UpdateSessionMetadataInput,
+    nodeId?: string,
+  ): Promise<SessionSummary__Output> {
+    return this.sessionService.updateSessionMetadata(req, nodeId);
+  }
+
+  /** 列举全局会话标签定义，详见 {@link SessionRpcService.listTagDefinitions}。 */
+  public listTagDefinitions(nodeId?: string): Promise<SessionTagDefinition__Output[]> {
+    return this.sessionService.listTagDefinitions(nodeId);
+  }
+
+  /** 新建或更新全局会话标签定义，详见 {@link SessionRpcService.upsertTagDefinition}。 */
+  public upsertTagDefinition(
+    req: UpsertTagDefinitionInput,
+    nodeId?: string,
+  ): Promise<SessionTagDefinition__Output> {
+    return this.sessionService.upsertTagDefinition(req, nodeId);
+  }
+
+  /** 删除全局会话标签定义，详见 {@link SessionRpcService.deleteTagDefinition}。 */
+  public deleteTagDefinition(tagId: string, nodeId?: string): Promise<void> {
+    return this.sessionService.deleteTagDefinition(tagId, nodeId);
   }
 
   /** 创建用户交互式 PTY 终端任务，详见 {@link BackgroundRpcService.createUserTerminal}。 */

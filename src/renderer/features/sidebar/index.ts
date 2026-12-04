@@ -53,6 +53,15 @@ export {
   type SessionContextMenuProps,
 } from './SessionContextMenu';
 export {
+  StatusColorLegendHoverCard,
+  type StatusColorLegendHoverCardProps,
+} from './StatusColorLegendHoverCard';
+export {
+  SessionDetailHoverCard,
+  type SessionDetailHoverCardProps,
+} from './SessionDetailHoverCard';
+export { EditSessionModal } from './EditSessionModal';
+export {
   ProjectTree,
   buildSidebarStatusSections,
   deriveSidebarStatusGroup,

@@ -2,9 +2,11 @@ import * as React from 'react';
 import {
   AlertCircle,
   Check,
+  ChevronRight,
   Copy,
   CornerDownRight,
   History,
+  Layers,
   Terminal,
   Zap,
 } from 'lucide-react';
@@ -25,8 +27,49 @@ import { ActivityTimeline, type ActivityTimelineNode } from './ActivityTimeline'
 import { AssistantProse } from './AssistantProse';
 
 // ==============================
-// 导出属性契约与 Turn 渲染组件
+// 导出前置上下文变更解析器与属性契约
 // ==============================
+
+/**
+ * 解析自用户消息开头的前置上下文变更摘要与纯净正文（`design/0027 §4`）。
+ */
+export interface ParsedContextDeltaPrefix {
+  /** 去除外层方括号与前缀标签后的变更摘要文本。 */
+  readonly summary: string;
+  /** 经顿号/逗号拆解计算出的净变更条目数量（至少为 `1`）。 */
+  readonly count: number;
+  /** 剥离前置提示与紧随换行后的用户纯净正文。 */
+  readonly body: string;
+}
+
+const CONTEXT_DELTA_PREFIX_RE =
+  /^[ \t]*【本轮上下文变更[：:]\s*([^】]+)】(?:[ \t]*\r?\n+([\s\S]*)|[ \t]*)$/;
+
+/**
+ * 解析拼接在用户消息首部的 `【本轮上下文变更：…】` 前置提示。
+ *
+ * @remarks
+ * 支持双换行（`\n\n`）、单换行（`\n`）与 `\r\n` 换行格式；未命中前置标记时返回 `null`。
+ */
+export function parseContextDeltaPrefix(text: string): ParsedContextDeltaPrefix | null {
+  if (!text) return null;
+  const match = CONTEXT_DELTA_PREFIX_RE.exec(text);
+  if (!match) return null;
+
+  const summary = match[1].trim();
+  if (!summary) return null;
+
+  const parts = summary
+    .split(/[、，,；;]+/)
+    .map((segment) => segment.trim())
+    .filter(Boolean);
+
+  return {
+    summary,
+    count: Math.max(1, parts.length),
+    body: match[2] ?? '',
+  };
+}
 
 /**
  * {@link MessageTurn} 组件的输入属性。
@@ -149,7 +192,7 @@ export const MessageTurn = React.memo(function MessageTurn({
                 data-slot="user-message"
                 className="max-w-[82%] rounded-2xl bg-secondary px-4 py-2.5 text-[14.5px] leading-[1.6] text-foreground break-words"
               >
-                <VerdorMarkdown profile="chat-user" content={seg.item.text} />
+                <UserMessageContent text={seg.item.text} />
               </div>
             </div>
           );
@@ -174,7 +217,7 @@ export const MessageTurn = React.memo(function MessageTurn({
                   )}
                 </div>
                 <div className="break-words">
-                  <VerdorMarkdown profile="chat-user" content={seg.item.text} />
+                  <UserMessageContent text={seg.item.text} />
                 </div>
               </div>
             </div>
@@ -308,8 +351,53 @@ export const MessageTurn = React.memo(function MessageTurn({
 });
 
 // ==============================
-// 私有时间轴分段归并辅助
+// 私有用户消息前置变更折叠条与分段归并辅助
 // ==============================
+
+const UserMessageContent: React.FC<{ readonly text: string }> = ({ text }) => {
+  const [expanded, setExpanded] = React.useState(false);
+  const parsed = React.useMemo(() => parseContextDeltaPrefix(text), [text]);
+
+  if (!parsed) {
+    return <VerdorMarkdown profile="chat-user" content={text} />;
+  }
+
+  return (
+    <div className="space-y-2">
+      <div data-slot="user-context-delta" className="space-y-1.5">
+        <button
+          type="button"
+          aria-expanded={expanded}
+          data-slot="user-context-delta-toggle"
+          onClick={() => setExpanded((prev) => !prev)}
+          className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-border/70 bg-background/55 px-2.5 py-1 text-left text-[11.5px] leading-tight text-muted-foreground tx-fast cursor-pointer hover:bg-background/85 hover:text-foreground"
+        >
+          <Layers className="size-3 shrink-0 opacity-75" strokeWidth={1.75} aria-hidden="true" />
+          <span className="truncate tabular">已随本轮同步 {parsed.count} 项上下文变更</span>
+          <ChevronRight
+            className={cn(
+              'size-3 shrink-0 opacity-75 transition-transform duration-150 ease-[var(--ease-standard)]',
+              expanded ? 'rotate-90' : '',
+            )}
+            strokeWidth={1.75}
+            aria-hidden="true"
+          />
+        </button>
+
+        {expanded ? (
+          <div
+            data-slot="user-context-delta-detail"
+            className="select-text rounded-lg border border-border/65 bg-background/50 px-2.5 py-1.5 text-[12px] leading-relaxed text-muted-foreground"
+          >
+            {parsed.summary}
+          </div>
+        ) : null}
+      </div>
+
+      {parsed.body ? <VerdorMarkdown profile="chat-user" content={parsed.body} /> : null}
+    </div>
+  );
+};
 
 // 按渲染形态分组后的单轮内部片段联合类型。
 type TurnSegment =

@@ -19,6 +19,8 @@ import type {
   SendSessionCommandInput,
   SessionServerFrame__Output,
   SessionSnapshotRefreshEvent,
+  UpdateSessionMetadataInput,
+  UpsertTagDefinitionInput,
 } from '../../shared/types';
 import { subscribeIpcEvent } from './connection.api';
 
@@ -40,6 +42,10 @@ export type SessionPreloadApi = Pick<
   | 'watchSession'
   | 'unwatchSession'
   | 'sendSessionCommand'
+  | 'updateSessionMetadata'
+  | 'listTagDefinitions'
+  | 'upsertTagDefinition'
+  | 'deleteTagDefinition'
   | 'onSessionFrame'
   | 'onSessionBootstrapFrame'
   | 'onSessionSnapshotRefresh'
@@ -69,6 +75,13 @@ export const sessionApi: SessionPreloadApi = {
   unwatchSession: (sessionId: string) => ipcRenderer.invoke(IPC_INVOKE.sessionUnwatch, sessionId),
   sendSessionCommand: (req: SendSessionCommandInput) =>
     ipcRenderer.invoke(IPC_INVOKE.sessionSendCommand, req),
+  updateSessionMetadata: (req: UpdateSessionMetadataInput) =>
+    ipcRenderer.invoke(IPC_INVOKE.sessionUpdateMetadata, req),
+  listTagDefinitions: () => ipcRenderer.invoke(IPC_INVOKE.sessionListTagDefinitions),
+  upsertTagDefinition: (req: UpsertTagDefinitionInput) =>
+    ipcRenderer.invoke(IPC_INVOKE.sessionUpsertTagDefinition, req),
+  deleteTagDefinition: (tagId: string) =>
+    ipcRenderer.invoke(IPC_INVOKE.sessionDeleteTagDefinition, tagId),
 
   onSessionFrame: (cb) =>
     subscribeIpcEvent<SessionServerFrame__Output>(IPC_EVENTS.sessionFrame, cb),

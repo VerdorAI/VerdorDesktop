@@ -11,6 +11,9 @@ import type {
   SessionServerFrame__Output,
   SessionSnapshotRefreshEvent,
   SessionSummary__Output,
+  SessionTagDefinition__Output,
+  UpdateSessionMetadataInput,
+  UpsertTagDefinitionInput,
 } from '@shared/types/index';
 import type { SessionViewState, TimelineTurn } from '@/entities/timeline/index';
 
@@ -120,6 +123,10 @@ export interface ActiveBootstrapHeader {
 export interface SessionStoreState {
   /** 当前已拉取的会话摘要列表。 */
   sessions: SessionSummary__Output[];
+  /** 全局可复用的会话标签定义清单（含用户自选 Lucide 图标与 6 档语义色）。 */
+  tagDefinitions: SessionTagDefinition__Output[];
+  /** 是否正在拉取全局标签定义清单。 */
+  loadingTagDefinitions: boolean;
   /** 当前选中并正在监听流式事件的会话 ID；处于新建草稿态时为 `null`。 */
   activeSessionId: string | null;
   /** 新建会话草稿态默认绑定的工作区根目录。 */
@@ -161,6 +168,22 @@ export interface SessionStoreState {
    * 刷新顶层会话列表（默认 `includeSubsessions: false`，防御性过滤子会话）；请求失败时保留当前 `sessions` 不抛出异常。
    */
   refreshSessions: (workspaceRoot?: string, projectId?: string) => Promise<SessionSummary__Output[]>;
+  /**
+   * 拉取全局可复用的会话标签定义列表；旧版 Daemon 不支持时返回空数组且不抛出异常。
+   */
+  loadTagDefinitions: () => Promise<SessionTagDefinition__Output[]>;
+  /**
+   * 新建或更新一条全局会话标签定义，并原地刷新本地 `tagDefinitions`。
+   */
+  upsertTagDefinition: (req: UpsertTagDefinitionInput) => Promise<SessionTagDefinition__Output>;
+  /**
+   * 删除一条全局会话标签定义，并同步清理本地定义与各会话缓存绑定。
+   */
+  deleteTagDefinition: (tagId: string) => Promise<void>;
+  /**
+   * 统一更新会话标题、多选关联项目、标签集合、置顶态或已读位点，并原地同步至 `sessions` 与 `view.session`。
+   */
+  updateSessionMetadata: (req: UpdateSessionMetadataInput) => Promise<SessionSummary__Output>;
   /**
    * 按指定父会话 ID 拉取其派生的全部 `SubSession`（带代次防脏写守卫，避免切会话乱序覆盖）。
    */

@@ -17,7 +17,10 @@ import type {
   SendSessionCommandInput,
   SendSessionCommandResponse__Output,
   SessionSummary__Output,
+  SessionTagDefinition__Output,
   TaskScope,
+  UpdateSessionMetadataInput,
+  UpsertTagDefinitionInput,
 } from '../../types/index';
 import type { DesktopEventSubscriptions } from './workspace-config';
 
@@ -118,6 +121,26 @@ export interface SessionDesktopApi {
    * @returns 守护进程受理确认状态及关联轮次序号
    */
   sendSessionCommand(req: SendSessionCommandInput): Promise<SendSessionCommandResponse__Output>;
+
+  /**
+   * 统一更新指定会话的标题、多选关联项目、标签绑定、置顶状态或已读位点。
+   */
+  updateSessionMetadata(req: UpdateSessionMetadataInput): Promise<SessionSummary__Output>;
+
+  /**
+   * 列举全局可复用的会话标签定义清单。
+   */
+  listTagDefinitions(): Promise<SessionTagDefinition__Output[]>;
+
+  /**
+   * 新建或更新一条会话标签定义（名称、自选 Lucide 图标与语义色）。
+   */
+  upsertTagDefinition(req: UpsertTagDefinitionInput): Promise<SessionTagDefinition__Output>;
+
+  /**
+   * 删除一条全局会话标签定义并级联清理各会话绑定。
+   */
+  deleteTagDefinition(tagId: string): Promise<void>;
 }
 
 /**

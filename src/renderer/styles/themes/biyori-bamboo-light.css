@@ -44,6 +44,7 @@ html[data-theme="light"] {
 
   --verdor-amber: #a96e1a;
   --verdor-lapis: #1d3c6e;
+  --verdor-plum: #6f4c7a;
   --verdor-lapis-foreground: #faf9f5;
   --review: var(--verdor-lapis);
   --review-soft: rgba(29, 60, 110, 0.11);

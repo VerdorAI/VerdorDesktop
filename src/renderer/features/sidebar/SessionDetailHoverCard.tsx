@@ -1,0 +1,373 @@
+/**
+ * `[Renderer]` 侧边栏单条会话卡片的悬浮详情卡（`Z-30`，对应 `design/0027`）。
+ *
+ * @remarks
+ * 遵循视觉分层纪律：
+ * - 悬停防抖 `320ms` 展开、离开宽限 `160ms`，允许鼠标移入卡片查看长项目列表或点击「编辑对话…」；
+ * - 当 `disabled` 为 `true`、右键上下文菜单开启或「编辑对话」弹窗打开时立即隐藏并禁止触发，绝不叠层冲突；
+ * - 完整展示会话标题、书脊状态色与中文释义、相对时间、全部多选关联项目（空态显「自由对话 · 未关联项目」）、
+ *   全量标签列表（对 `origin === 'TAG_ORIGIN_AI'` 柔和展示低对比度 `AI 标注` 小标与归因提示）及当前模型名称。
+ */
+
+import * as React from 'react';
+import { PreviewCard } from '@base-ui/react/preview-card';
+import { Cpu, FolderGit2, GitBranch, MessageSquare, Pencil } from 'lucide-react';
+import type { SessionSummary__Output } from '@shared/types/index';
+import { extractProjectName, formatRelativeTime } from '@/lib/format';
+import { cn } from '@/lib/utils';
+import { resolveSessionMounts, useProjectStore } from '@/stores/project.store';
+import { type SidebarSessionIndicator, useUiStore } from '@/stores/ui.store';
+import { parseSessionTimestamp } from './projectTreeHelpers';
+import { resolveTagColorOption, resolveTagIcon } from './tagRegistry';
+
+// ==============================
+// 导出组件 Props 接口
+// ==============================
+
+/**
+ * {@link SessionDetailHoverCard} 组件属性。
+ */
+export interface SessionDetailHoverCardProps {
+  /** 当前会话摘要对象。 */
+  session: SessionSummary__Output;
+  /** 经别名解析后的完整对话标题。 */
+  displayTitle: string;
+  /** 侧边栏互斥状态指示器。 */
+  indicator: SidebarSessionIndicator;
+  /** 外部禁用开关（如右键菜单打开时传入 `true` 立即收起并阻止弹出）。 */
+  disabled?: boolean;
+  /** 触发悬浮详情的会话行元素。 */
+  children: React.ReactNode;
+}
+
+// ==============================
+// 私有常量与状态视觉映射
+// ==============================
+
+const DETAIL_OPEN_DELAY_MS = 320;
+const DETAIL_CLOSE_DELAY_MS = 160;
+
+interface IndicatorDetailMeta {
+  readonly label: string;
+  readonly dotClassName: string;
+  readonly textClassName: string;
+}
+
+const INDICATOR_DETAIL_META: Readonly<Record<SidebarSessionIndicator, IndicatorDetailMeta>> = {
+  approval_needed: {
+    label: '待审批',
+    dotClassName: 'bg-[var(--verdor-amber)]',
+    textClassName: 'text-[var(--verdor-amber)]',
+  },
+  running: {
+    label: '进行中',
+    dotClassName: 'bg-primary verdor-spine-running',
+    textClassName: 'text-primary',
+  },
+  failed: {
+    label: '已失败',
+    dotClassName: 'bg-destructive',
+    textClassName: 'text-destructive',
+  },
+  unread: {
+    label: '已完成待查看',
+    dotClassName: 'bg-[var(--verdor-lapis)]',
+    textClassName: 'text-[var(--verdor-lapis)]',
+  },
+  idle: {
+    label: '等待中',
+    dotClassName: 'bg-muted-foreground/45',
+    textClassName: 'text-muted-foreground',
+  },
+};
+
+function resolveModelLabel(session: SessionSummary__Output): {
+  readonly label: string;
+  readonly fullTitle: string;
+} {
+  const modelId = session.modelId?.trim() ?? '';
+  const provider = session.modelProvider?.trim() ?? '';
+  if (modelId && provider) {
+    return { label: modelId, fullTitle: `${provider} / ${modelId}` };
+  }
+  if (modelId) {
+    return { label: modelId, fullTitle: modelId };
+  }
+  if (provider) {
+    return { label: provider, fullTitle: provider };
+  }
+  return { label: '默认模型', fullTitle: '使用默认模型' };
+}
+
+// ==============================
+// 导出组件实现
+// ==============================
+
+/**
+ * `[Renderer]` 侧边栏单条对话卡片的完整元数据悬浮详情卡。
+ */
+export const SessionDetailHoverCard: React.FC<SessionDetailHoverCardProps> = ({
+  session,
+  displayTitle,
+  indicator,
+  disabled = false,
+  children,
+}) => {
+  const [open, setOpen] = React.useState(false);
+  const wasOpenRef = React.useRef(false);
+
+  const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
+  const editSessionModalId = useUiStore((s) => s.editSessionModalId);
+  const projectsById = useProjectStore((s) => s.projectsById);
+
+  const isBlocked = Boolean(disabled || editSessionModalId);
+
+  const syncHoverOcclusion = React.useCallback((nextOpen: boolean) => {
+    if (wasOpenRef.current !== nextOpen) {
+      wasOpenRef.current = nextOpen;
+      useUiStore.getState().setHoverCardOpen(nextOpen);
+    }
+  }, []);
+
+  React.useEffect(() => {
+    if (isBlocked && (open || wasOpenRef.current)) {
+      setOpen(false);
+      syncHoverOcclusion(false);
+    }
+  }, [isBlocked, open, syncHoverOcclusion]);
+
+  React.useEffect(() => {
+    return () => {
+      if (wasOpenRef.current) {
+        wasOpenRef.current = false;
+        useUiStore.getState().setHoverCardOpen(false);
+      }
+    };
+  }, []);
+
+  const handleOpenChange = React.useCallback(
+    (nextOpen: boolean) => {
+      if (isBlocked && nextOpen) {
+        setOpen(false);
+        syncHoverOcclusion(false);
+        return;
+      }
+      setOpen(nextOpen);
+      syncHoverOcclusion(nextOpen);
+    },
+    [isBlocked, syncHoverOcclusion],
+  );
+
+  const handleTriggerContextMenu = React.useCallback(() => {
+    if (open || wasOpenRef.current) {
+      setOpen(false);
+      syncHoverOcclusion(false);
+    }
+  }, [open, syncHoverOcclusion]);
+
+  const handleOpenEditModal = React.useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      event.stopPropagation();
+      setOpen(false);
+      syncHoverOcclusion(false);
+      useUiStore.getState().openEditSessionModal(session.sessionId, false);
+    },
+    [session.sessionId, syncHoverOcclusion],
+  );
+
+  const mounts = React.useMemo(
+    () => resolveSessionMounts(session, projectsById),
+    [projectsById, session],
+  );
+  const tags = session.tags ?? [];
+  const statusMeta = INDICATOR_DETAIL_META[indicator];
+  const relativeTime = formatRelativeTime(parseSessionTimestamp(session));
+  const modelMeta = resolveModelLabel(session);
+
+  const popupMotionClass =
+    resolvedMotionMode === 'full'
+      ? 'transition-[opacity,transform] duration-150 ease-[var(--ease-standard)] data-[starting-style]:opacity-0 data-[starting-style]:translate-y-0.5 data-[starting-style]:scale-[0.985] data-[ending-style]:opacity-0 data-[ending-style]:translate-y-0.5 data-[ending-style]:scale-[0.985]'
+      : resolvedMotionMode === 'reduced'
+        ? 'transition-opacity duration-100 ease-linear data-[starting-style]:opacity-0 data-[ending-style]:opacity-0'
+        : '';
+
+  return (
+    <PreviewCard.Root open={isBlocked ? false : open} onOpenChange={handleOpenChange}>
+      <PreviewCard.Trigger
+        delay={DETAIL_OPEN_DELAY_MS}
+        closeDelay={DETAIL_CLOSE_DELAY_MS}
+        onContextMenu={handleTriggerContextMenu}
+        render={<div className="w-full" />}
+      >
+        {children}
+      </PreviewCard.Trigger>
+
+      <PreviewCard.Portal>
+        <PreviewCard.Positioner
+          positionMethod="fixed"
+          side="right"
+          align="start"
+          sideOffset={10}
+          collisionPadding={12}
+          className="z-[var(--z-popover)] outline-none"
+        >
+          <PreviewCard.Popup
+            data-slot="session-detail-hover-card"
+            data-session-id={session.sessionId}
+            className={cn(
+              'popover-glass w-[300px] max-w-[320px] rounded-xl border border-border p-3.5 text-popover-foreground outline-none',
+              popupMotionClass,
+            )}
+          >
+            {/* 头部：完整对话标题 */}
+            <div className="space-y-1.5">
+              <div
+                data-slot="session-detail-title"
+                className="line-clamp-3 break-words text-[13.5px] font-medium leading-snug text-foreground"
+              >
+                {displayTitle}
+              </div>
+
+              {/* 状态圆点 + 中文释义 + 相对时间 */}
+              <div className="flex items-center justify-between gap-2 text-[11.5px]">
+                <span className={cn('inline-flex items-center gap-1.5 font-medium', statusMeta.textClassName)}>
+                  <span
+                    aria-hidden="true"
+                    className={cn('size-[7px] shrink-0 rounded-full', statusMeta.dotClassName)}
+                  />
+                  <span>{statusMeta.label}</span>
+                </span>
+                <span className="shrink-0 text-[11px] text-muted-foreground tabular">
+                  {relativeTime}
+                </span>
+              </div>
+            </div>
+
+            {/* 关联项目完整列表 */}
+            <div className="mt-3 space-y-1.5 border-t border-border/80 pt-2.5">
+              <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
+                <span>关联项目</span>
+                {mounts.length > 0 ? (
+                  <span className="font-mono text-[10.5px] tabular">{mounts.length} 个</span>
+                ) : null}
+              </div>
+
+              {mounts.length === 0 ? (
+                <div
+                  data-slot="session-detail-free-chat"
+                  className="flex items-center gap-1.5 rounded-lg bg-muted/45 px-2.5 py-1.5 text-[11.5px] text-muted-foreground"
+                >
+                  <MessageSquare className="size-3.5 shrink-0 opacity-75" strokeWidth={1.75} />
+                  <span>自由对话 · 未关联项目</span>
+                </div>
+              ) : (
+                <ul data-slot="session-detail-projects" className="max-h-32 space-y-1 overflow-y-auto pr-0.5">
+                  {mounts.map((mount) => {
+                    const realPath = mount.activeTargetPath || mount.originRootPath;
+                    const label = mount.mountAlias?.trim() || extractProjectName(realPath);
+                    return (
+                      <li
+                        key={mount.mountId || mount.repoId || realPath}
+                        title={realPath || label}
+                        className="flex items-center justify-between gap-2 rounded-lg bg-muted/45 px-2.5 py-1.5 text-[11.5px] text-foreground"
+                      >
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          <FolderGit2
+                            className="size-3.5 shrink-0 text-muted-foreground"
+                            strokeWidth={1.75}
+                          />
+                          <span className="truncate font-medium">{label}</span>
+                        </span>
+                        {mount.activeWorktreeBranch ? (
+                          <span className="inline-flex max-w-[110px] shrink-0 items-center gap-0.5 truncate rounded bg-background/70 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                            <GitBranch className="size-2.5 shrink-0" strokeWidth={1.75} />
+                            <span className="truncate">{mount.activeWorktreeBranch}</span>
+                          </span>
+                        ) : null}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+
+            {/* 全部标签完整列表（含独立 AI 标注来源呈现） */}
+            <div className="mt-3 space-y-1.5 border-t border-border/80 pt-2.5">
+              <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
+                <span>标签</span>
+                {tags.length > 0 ? (
+                  <span className="font-mono text-[10.5px] tabular">{tags.length} 个</span>
+                ) : null}
+              </div>
+
+              {tags.length === 0 ? (
+                <div className="text-[11.5px] text-muted-foreground/75">暂无标签</div>
+              ) : (
+                <div data-slot="session-detail-tags" className="flex flex-wrap gap-1.5">
+                  {tags.map((binding) => {
+                    const Icon = resolveTagIcon(binding.icon);
+                    const colorOpt = resolveTagColorOption(binding.colorToken);
+                    const isAi = binding.origin === 'TAG_ORIGIN_AI';
+                    const aiTooltip = isAi
+                      ? binding.reason?.trim()
+                        ? `AI 标注：${binding.reason.trim()}`
+                        : binding.taggedByModel?.trim()
+                          ? `由 ${binding.taggedByModel.trim()} 自动标注`
+                          : '由 AI 自动标注'
+                      : undefined;
+                    return (
+                      <span
+                        key={binding.tagId || binding.name}
+                        data-slot="session-detail-tag-item"
+                        data-tag-origin={isAi ? 'ai' : 'user'}
+                        title={aiTooltip ?? binding.name}
+                        className={cn(
+                          'inline-flex max-w-full items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium leading-tight',
+                          colorOpt.pillClassName,
+                        )}
+                      >
+                        <Icon className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                        <span className="truncate">{binding.name}</span>
+                        {isAi ? (
+                          <span
+                            data-slot="tag-ai-origin-badge"
+                            title={aiTooltip}
+                            className="ml-0.5 shrink-0 rounded bg-background/75 px-1 py-px text-[9.5px] font-normal text-muted-foreground"
+                          >
+                            AI 标注
+                          </span>
+                        ) : null}
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* 底部：模型名称 + 「编辑对话…」快捷入口 */}
+            <div className="mt-3 flex items-center justify-between gap-2 border-t border-border/80 pt-2.5">
+              <div
+                title={modelMeta.fullTitle}
+                className="flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground"
+              >
+                <Cpu className="size-3.5 shrink-0 opacity-75" strokeWidth={1.75} aria-hidden="true" />
+                <span className="truncate font-mono">{modelMeta.label}</span>
+              </div>
+
+              <button
+                type="button"
+                data-slot="session-detail-edit-button"
+                onClick={handleOpenEditModal}
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-border bg-secondary/75 px-2.5 py-1 text-[11.5px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
+              >
+                <Pencil className="size-3 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+                <span>编辑对话…</span>
+              </button>
+            </div>
+          </PreviewCard.Popup>
+        </PreviewCard.Positioner>
+      </PreviewCard.Portal>
+    </PreviewCard.Root>
+  );
+};
+SessionDetailHoverCard.displayName = 'SessionDetailHoverCard';

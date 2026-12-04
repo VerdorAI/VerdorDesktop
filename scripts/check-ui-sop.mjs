@@ -37,6 +37,9 @@
  *   全仓零容忍拦截任何 `framer-motion`、`@radix-ui/*`、`@lobehub/icons`（主包）与 `@lobehub/ui` 导入，
  *   以及 `src/renderer/components/icons/aiBrandRegistry.ts` 之外对 `@lobehub/icons-static-svg` 的越界直导
  *   （保留 `--strict-radix` 参数向后兼容，默认即等效严格模式）。
+ * - **规则 F（桌面原生文本选择基线守护）**：
+ *   校验 `src/renderer/styles/globals.css` 根层 `html, body` 默认声明 `user-select: none`（去网页感铁律），
+ *   且显式对输入编辑域（`input` / `textarea` / `[contenteditable]`）放行 `user-select: text`。
  */
 
 import fs from 'node:fs';
@@ -1109,6 +1112,55 @@ function scanRuleE(allSrcTsFiles) {
 }
 
 // ==============================
+// 规则 F：桌面原生文本选择基线守护（spec/0008）
+// ==============================
+
+function scanRuleF() {
+  const violations = [];
+  const globalsPath = path.join(RENDERER_DIR, 'styles/globals.css');
+  const relPath = toPosixRelative(globalsPath);
+
+  if (!fs.existsSync(globalsPath)) {
+    violations.push({
+      rule: 'F',
+      file: relPath,
+      line: 1,
+      detail: '缺少全局样式表 src/renderer/styles/globals.css，无法确认桌面原生 user-select 基线',
+      snippet: '(file missing)',
+    });
+    return violations;
+  }
+
+  const raw = fs.readFileSync(globalsPath, 'utf8');
+  const stripped = raw.replace(/\/\*[\s\S]*?\*\//g, '');
+
+  const rootSelectNonePattern = /html\s*,\s*body\s*\{[^}]*\buser-select\s*:\s*none\b/m;
+  if (!rootSelectNonePattern.test(stripped)) {
+    violations.push({
+      rule: 'F',
+      file: relPath,
+      line: 1,
+      detail: '根层 html, body 必须默认声明 user-select: none（spec/0008 去网页感铁律）',
+      snippet: 'html, body { user-select: none; }',
+    });
+  }
+
+  const inputSelectTextPattern =
+    /(?:^|[,\s])(?:input|textarea|\[contenteditable)[^}]*\{[^}]*\buser-select\s*:\s*text\b/m;
+  if (!inputSelectTextPattern.test(stripped)) {
+    violations.push({
+      rule: 'F',
+      file: relPath,
+      line: 1,
+      detail: '输入编辑域（input/textarea/[contenteditable]）必须显式放行 user-select: text',
+      snippet: 'input, textarea, [contenteditable="true"] { user-select: text; }',
+    });
+  }
+
+  return violations;
+}
+
+// ==============================
 // 主巡检执行与分组报告输出
 // ==============================
 
@@ -1118,6 +1170,7 @@ const allSrcTsFiles = walkFiles(SRC_DIR, new Set(['.ts', '.tsx']));
 const tsFiles = walkFiles(RENDERER_DIR, new Set(['.ts', '.tsx']));
 const allRendererFiles = walkFiles(RENDERER_DIR, new Set(['.ts', '.tsx', '.css']));
 const ruleEViolations = scanRuleE(allSrcTsFiles);
+const ruleFViolations = scanRuleF();
 
 const ruleGroups = [
   {
@@ -1145,6 +1198,11 @@ const ruleGroups = [
     title: '规则 E · 依赖原语防回退守护（全仓零容忍禁止 framer-motion 与 @radix-ui/*）',
     items: ruleEViolations,
   },
+  {
+    id: 'F',
+    title: '规则 F · 桌面原生文本选择基线守护（全局 user-select: none + 输入域放行）',
+    items: ruleFViolations,
+  },
 ];
 
 let totalViolations = 0;
@@ -1167,7 +1225,7 @@ for (const group of ruleGroups) {
 
 console.log('\n============================================================');
 console.log(
-  `汇总: A=${ruleGroups[0].items.length}, B=${ruleGroups[1].items.length}, C=${ruleGroups[2].items.length}, D=${ruleGroups[3].items.length}, E=${ruleGroups[4].items.length}, 总计=${totalViolations}`,
+  `汇总: A=${ruleGroups[0].items.length}, B=${ruleGroups[1].items.length}, C=${ruleGroups[2].items.length}, D=${ruleGroups[3].items.length}, E=${ruleGroups[4].items.length}, F=${ruleGroups[5].items.length}, 总计=${totalViolations}`,
 );
 
 if (totalViolations > 0) {

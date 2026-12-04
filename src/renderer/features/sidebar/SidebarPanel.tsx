@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import {
+  FolderGit2,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
@@ -20,10 +21,12 @@ import {
   FLOATING_EDGE_GAP,
   SIDEBAR_WIDTH_MAX,
   SIDEBAR_WIDTH_MIN,
+  type SidebarKindFilter,
   useUiStore,
 } from '@/stores/ui.store';
 import { NodeSwitcher } from './NodeSwitcher';
 import { ProjectTree } from './ProjectTree';
+import { countSidebarSessionKinds } from './projectTreeHelpers';
 
 // ==============================
 // 导出组件 Props 接口
@@ -105,16 +108,32 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
   const setSidebarWidth = useUiStore((s) => s.setSidebarWidth);
   const sidebarQuery = useUiStore((s) => s.sidebarQuery);
   const setSidebarQuery = useUiStore((s) => s.setSidebarQuery);
+  const sidebarKindFilter = useUiStore((s) => s.sidebarKindFilter);
+  const setSidebarKindFilter = useUiStore((s) => s.setSidebarKindFilter);
   const setCommandPaletteOpen = useUiStore((s) => s.setCommandPaletteOpen);
   const settingsModalOpen = useUiStore((s) => s.settingsModalOpen);
 
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
 
+  const sessions = useSessionStore((s) => s.sessions);
   const openNewSessionDraft = useSessionStore((s) => s.openNewSessionDraft);
   const registeredRepos = useProjectStore((s) => s.registeredRepos);
+  const projectsById = useProjectStore((s) => s.projectsById);
   const selectedFilterRepoId = useProjectStore((s) => s.selectedFilterRepoId);
   const setSelectedFilterRepoId = useProjectStore((s) => s.setSelectedFilterRepoId);
   const setDraftRepoIds = useProjectStore((s) => s.setDraftRepoIds);
+
+  const kindCounts = React.useMemo(
+    () => countSidebarSessionKinds(sessions, projectsById),
+    [projectsById, sessions],
+  );
+  const selectedFilterRepo = React.useMemo(
+    () =>
+      selectedFilterRepoId
+        ? registeredRepos.find((r) => r.repoId === selectedFilterRepoId) ?? null
+        : null,
+    [registeredRepos, selectedFilterRepoId],
+  );
 
   const [treeOverlayLocked, setTreeOverlayLocked] = React.useState(false);
   const [nodeSwitcherLocked, setNodeSwitcherLocked] = React.useState(false);
@@ -150,7 +169,11 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
 
   const handleOpenNewChat = React.useCallback(() => {
     openNewSessionDraft('');
-    setDraftRepoIds([]);
+    if (sidebarKindFilter !== 'free' && selectedFilterRepoId) {
+      setDraftRepoIds([selectedFilterRepoId]);
+    } else {
+      setDraftRepoIds([]);
+    }
     if (activeNodeId) {
       void navigate({
         to: '/nodes/$nodeId',
@@ -160,7 +183,15 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
       void navigate({ to: '/connect' });
     }
     onNavigateDone?.();
-  }, [activeNodeId, navigate, onNavigateDone, openNewSessionDraft, setDraftRepoIds]);
+  }, [
+    activeNodeId,
+    navigate,
+    onNavigateDone,
+    openNewSessionDraft,
+    selectedFilterRepoId,
+    setDraftRepoIds,
+    sidebarKindFilter,
+  ]);
 
   const handleOpenNodes = React.useCallback(() => {
     if (activeNodeId) {
@@ -193,6 +224,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
       if (typeof document === 'undefined' || typeof window === 'undefined') return;
 
       document.body.classList.add('resizing-col');
+      useUiStore.getState().setSidebarDragging(true);
 
       const handleMouseMove = (moveEvent: MouseEvent) => {
         const rawWidth = moveEvent.clientX - FLOATING_EDGE_GAP;
@@ -202,6 +234,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
 
       const cleanup = () => {
         document.body.classList.remove('resizing-col');
+        useUiStore.getState().setSidebarDragging(false);
         window.removeEventListener('mousemove', handleMouseMove);
         window.removeEventListener('mouseup', cleanup);
         window.removeEventListener('blur', cleanup);
@@ -258,7 +291,10 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
         >
           <div className="flex items-center gap-2 px-1 py-1 select-none">
             <VerdorBrandIcon size={20} />
-            <span className="text-[14px] font-medium tracking-[-0.01em] text-foreground">
+            <span
+              data-slot="sidebar-brand-title"
+              className="verdor-brand-script text-foreground"
+            >
               Verdor
             </span>
           </div>
@@ -292,7 +328,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
         </div>
       </div>
 
-      {/* 2. 固定搜索框与项目库轻量筛选芯片（strict shrink-0） */}
+      {/* 2. 固定搜索框与新建对话（strict shrink-0） */}
       <div data-slot="sidebar-search" className="shrink-0 space-y-1.5 px-2.5 pb-2">
         <div className="relative flex items-center">
           <Search
@@ -309,8 +345,8 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
                 setSidebarQuery('');
               }
             }}
-            placeholder="搜索对话或项目…"
-            aria-label="搜索对话或项目"
+            placeholder="搜索对话、标签或模型…"
+            aria-label="搜索对话、标签或模型"
             className="h-8 w-full rounded-lg border border-sidebar-border bg-background pl-8 pr-[86px] text-[12.5px] text-foreground placeholder:text-muted-foreground tx-fast focus:border-primary focus-visible:outline-none"
           />
           <button
@@ -324,25 +360,94 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
           </button>
         </div>
 
-        {registeredRepos.length > 0 ? (
+        <button
+          type="button"
+          data-slot="sidebar-new-chat"
+          onClick={handleOpenNewChat}
+          className="flex h-8 w-full items-center justify-between rounded-lg bg-sidebar-accent/70 px-2.5 text-[13px] font-medium text-foreground tx-fast cursor-pointer hover:bg-sidebar-accent"
+        >
+          <span className="flex min-w-0 items-center gap-2">
+            <Plus className="size-4 shrink-0 text-primary" strokeWidth={1.75} />
+            <span className="shrink-0">新对话</span>
+            {sidebarKindFilter === 'free' ? (
+              <span className="truncate font-mono text-[11px] font-normal text-muted-foreground">
+                · 自由对话
+              </span>
+            ) : selectedFilterRepo ? (
+              <span className="truncate font-mono text-[11px] font-normal text-muted-foreground">
+                · {selectedFilterRepo.displayName}
+              </span>
+            ) : null}
+          </span>
+          <span className="shrink-0 font-mono text-[11px] text-muted-foreground/75">⌘N</span>
+        </button>
+      </div>
+
+      {/* 3. 三段对话类型切换器（全部 / 自由对话 / 项目）+ 项目细筛胶囊（strict shrink-0） */}
+      <div
+        data-slot="sidebar-shortcuts"
+        className="shrink-0 space-y-1.5 border-y border-sidebar-border/70 px-2.5 py-2"
+      >
+        <div
+          data-slot="sidebar-kind-filter"
+          role="tablist"
+          aria-label="按对话类型筛选"
+          className="grid grid-cols-3 gap-0.5 rounded-lg border border-sidebar-border bg-background p-0.5"
+        >
+          {(
+            [
+              { id: 'all', label: '全部', count: kindCounts.all },
+              { id: 'free', label: '自由对话', count: kindCounts.free },
+              { id: 'project', label: '项目', count: kindCounts.project },
+            ] as const
+          ).map((tab) => {
+            const active = sidebarKindFilter === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                data-kind-filter={tab.id}
+                onClick={() => {
+                  setSidebarKindFilter(tab.id as SidebarKindFilter);
+                  if (tab.id === 'free') {
+                    setSelectedFilterRepoId(null);
+                  }
+                }}
+                className={cn(
+                  'inline-flex h-6 items-center justify-center gap-1 rounded-[6px] text-[11.5px] tx-fast cursor-pointer whitespace-nowrap',
+                  active
+                    ? 'bg-sidebar-accent font-medium text-foreground'
+                    : 'text-muted-foreground hover:text-foreground',
+                )}
+              >
+                <span>{tab.label}</span>
+                <span className="font-mono text-[10px] tabular opacity-65">{tab.count}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {sidebarKindFilter !== 'free' && registeredRepos.length > 0 ? (
           <div
             data-slot="sidebar-repo-filter"
             role="group"
             aria-label="按项目筛选"
-            className="flex items-center gap-1 overflow-x-auto no-scrollbar py-0.5"
+            className="flex items-center gap-1 overflow-x-auto no-scrollbar"
           >
             <button
               type="button"
               aria-pressed={selectedFilterRepoId === null}
               onClick={() => setSelectedFilterRepoId(null)}
               className={cn(
-                'shrink-0 rounded-full px-2 py-0.5 text-[11px] tx-fast cursor-pointer',
+                'shrink-0 rounded-md px-2 py-0.5 text-[11px] tx-fast cursor-pointer',
                 selectedFilterRepoId === null
                   ? 'bg-primary/15 font-medium text-primary'
-                  : 'bg-background/70 text-muted-foreground hover:bg-sidebar-accent hover:text-foreground',
+                  : 'text-muted-foreground hover:bg-sidebar-accent/70 hover:text-foreground',
               )}
             >
-              全部
+              全部项目
             </button>
             {registeredRepos.map((repo) => {
               const active = selectedFilterRepoId === repo.repoId;
@@ -353,38 +458,27 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
                   data-filter-repo-id={repo.repoId}
                   aria-pressed={active}
                   title={repo.originRootPath}
-                  onClick={() => setSelectedFilterRepoId(active ? null : repo.repoId)}
+                  onClick={() => {
+                    const nextId = active ? null : repo.repoId;
+                    setSelectedFilterRepoId(nextId);
+                    if (nextId) {
+                      setSidebarKindFilter('project');
+                    }
+                  }}
                   className={cn(
-                    'max-w-[120px] shrink-0 truncate rounded-full px-2 py-0.5 font-mono text-[11px] tx-fast cursor-pointer',
+                    'inline-flex max-w-[124px] shrink-0 items-center gap-1 truncate rounded-md px-2 py-0.5 font-mono text-[11px] tx-fast cursor-pointer',
                     active
                       ? 'bg-primary/15 font-medium text-primary'
-                      : 'bg-background/70 text-muted-foreground hover:bg-sidebar-accent hover:text-foreground',
+                      : 'text-muted-foreground hover:bg-sidebar-accent/70 hover:text-foreground',
                   )}
                 >
-                  {repo.displayName}
+                  <FolderGit2 className="size-2.5 shrink-0 opacity-80" strokeWidth={1.75} />
+                  <span className="truncate">{repo.displayName}</span>
                 </button>
               );
             })}
           </div>
         ) : null}
-      </div>
-
-      {/* 3. 固定主功能快捷带（strict shrink-0，仅保留「新对话」） */}
-      <div
-        data-slot="sidebar-shortcuts"
-        className="shrink-0 space-y-0.5 border-b border-sidebar-border/60 px-2.5 pb-2"
-      >
-        <button
-          type="button"
-          onClick={handleOpenNewChat}
-          className="flex h-8 w-full items-center justify-between rounded-lg px-2.5 text-[13.5px] font-medium text-foreground tx-fast cursor-pointer hover:bg-sidebar-accent"
-        >
-          <span className="flex items-center gap-2.5">
-            <Plus className="size-4 text-primary" strokeWidth={1.75} />
-            <span>新对话</span>
-          </span>
-          <span className="font-mono text-[11px] text-muted-foreground/75">⌘N</span>
-        </button>
       </div>
 
       {/* 4. 中部唯一滚动区：项目 -> 对话树（隐藏滚动条） */}

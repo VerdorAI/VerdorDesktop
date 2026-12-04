@@ -154,6 +154,24 @@ html[data-motion="reduced"] {
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    /* Electron 桌面原生基线（spec/0008）：UI 壳体与控件默认不可误选，消除网页感 */
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  /* 仅面向输入编辑域与预格式化内容块显式放行文本选择，嵌入式按钮仍禁止误选 */
+  input,
+  textarea,
+  [contenteditable="true"],
+  [contenteditable="plaintext-only"],
+  pre {
+    user-select: text;
+    -webkit-user-select: text;
+  }
+
+  button {
+    user-select: none;
+    -webkit-user-select: none;
   }
 
   :where(button, [role="button"], a, input, textarea, select, [tabindex]):focus-visible {
@@ -178,6 +196,8 @@ html[data-motion="reduced"] {
   line-height: var(--code-line-height);
   font-variant-ligatures: var(--code-font-ligatures);
   font-feature-settings: var(--code-font-features);
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 ::-webkit-scrollbar {
@@ -674,4 +694,80 @@ html[data-motion="off"] .settings-row-focus-pulse {
     background-color: CanvasText !important;
     forced-color-adjust: none;
   }
+}
+
+/* ==========================================================================
+ * Sidebar 专项重构与自定义会话标签语义样式（design/0007 · design/0027）
+ * ========================================================================== */
+
+.verdor-brand-script {
+  font-family: "Verdor Brand Script", "Allura", Georgia, cursive;
+  font-size: 21px;
+  font-weight: 400;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  transform: translateY(1px);
+  -webkit-font-smoothing: antialiased;
+}
+
+.verdor-drawer-clip {
+  clip-path: inset(-24px 0 -24px 0);
+}
+
+@keyframes verdor-spine-pulse {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.verdor-spine-running {
+  animation: verdor-spine-pulse 1.8s ease-in-out infinite;
+}
+
+html[data-motion="reduced"] .verdor-spine-running,
+html[data-motion="off"] .verdor-spine-running {
+  animation: none;
+}
+
+.verdor-tag-pill {
+  border: 1px solid color-mix(in srgb, var(--border) 90%, transparent);
+}
+
+.verdor-tag-neutral {
+  background: color-mix(in srgb, var(--foreground) 6%, transparent);
+  border-color: color-mix(in srgb, var(--foreground) 10%, transparent);
+  color: var(--sidebar-foreground);
+}
+
+.verdor-tag-bamboo {
+  background: color-mix(in srgb, var(--primary) 13%, transparent);
+  border-color: color-mix(in srgb, var(--primary) 24%, transparent);
+  color: var(--primary);
+}
+
+.verdor-tag-lapis {
+  background: color-mix(in srgb, var(--verdor-lapis) 15%, transparent);
+  border-color: color-mix(in srgb, var(--verdor-lapis) 26%, transparent);
+  color: var(--verdor-lapis);
+}
+
+.verdor-tag-amber {
+  background: color-mix(in srgb, var(--verdor-amber) 14%, transparent);
+  border-color: color-mix(in srgb, var(--verdor-amber) 26%, transparent);
+  color: var(--verdor-amber);
+}
+
+.verdor-tag-vermilion {
+  background: color-mix(in srgb, var(--destructive) 14%, transparent);
+  border-color: color-mix(in srgb, var(--destructive) 26%, transparent);
+  color: var(--destructive);
+}
+
+.verdor-tag-plum {
+  background: color-mix(in srgb, var(--verdor-plum) 14%, transparent);
+  border-color: color-mix(in srgb, var(--verdor-plum) 26%, transparent);
+  color: var(--verdor-plum);
 }

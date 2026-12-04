@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { m, type Transition } from 'motion/react';
 import { cn } from '@/lib/utils';
 import {
   RIGHT_MIN_WIDTH,
@@ -12,6 +13,11 @@ import { RightSideCard } from './RightSideCard';
 import { computeKeepAliveKeys } from './rightSideHelpers';
 
 export { computeKeepAliveKeys };
+
+const SPRING_RIGHT_OPEN: Transition = { type: 'spring', stiffness: 360, damping: 28, mass: 0.9 };
+const SPRING_RIGHT_CLOSE: Transition = { type: 'spring', stiffness: 460, damping: 38, mass: 0.85 };
+const REDUCED_RIGHT_TRANSITION: Transition = { duration: 0.12, ease: 'easeOut' };
+const INSTANT_RIGHT_TRANSITION: Transition = { duration: 0 };
 
 // ==============================
 // 导出常量、事件载荷与组件 Props
@@ -43,6 +49,9 @@ export interface RightSideOcclusionEventDetail {
 
   /** 设置悬浮大卡片模态窗当前是否处于打开状态。 */
   readonly settingsModalOpen: boolean;
+
+  /** 编辑对话模态弹窗当前是否处于打开状态。 */
+  readonly editSessionModalOpen?: boolean;
 
   /** 当前活跃打开的 Popover 浮层数量。 */
   readonly popoverOpenCount: number;
@@ -122,6 +131,8 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
   const panes = useUiStore((s) => s.panes);
   const commandPaletteOpen = useUiStore((s) => s.commandPaletteOpen);
   const settingsModalOpen = useUiStore((s) => s.settingsModalOpen);
+  const editSessionModalId = useUiStore((s) => s.editSessionModalId);
+  const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const popoverOpenCount = useUiStore((s) => s.popoverOpenCount);
   const modalOpenCount = useUiStore((s) => s.modalOpenCount);
   const rightDragging = useUiStore((s) => s.rightDragging);
@@ -139,6 +150,7 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
     () => ({
       commandPaletteOpen,
       settingsModalOpen,
+      editSessionModalId,
       popoverOpenCount,
       modalOpenCount,
       rightDragging,
@@ -149,6 +161,7 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
     [
       commandPaletteOpen,
       settingsModalOpen,
+      editSessionModalId,
       popoverOpenCount,
       modalOpenCount,
       rightDragging,
@@ -190,6 +203,7 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
       pane1Occluded,
       commandPaletteOpen,
       settingsModalOpen,
+      editSessionModalOpen: Boolean(editSessionModalId),
       popoverOpenCount,
       modalOpenCount,
       rightDragging,
@@ -204,6 +218,7 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
     pane1Occluded,
     commandPaletteOpen,
     settingsModalOpen,
+    editSessionModalId,
     popoverOpenCount,
     modalOpenCount,
     rightDragging,
@@ -259,8 +274,19 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
     window.addEventListener('blur', cleanup);
   };
 
+  const effectiveRightWidth = Math.max(RIGHT_MIN_WIDTH, Math.round(rightBaseWidth));
+  const rightTransition: Transition =
+    rightDragging || resolvedMotionMode === 'off'
+      ? INSTANT_RIGHT_TRANSITION
+      : resolvedMotionMode === 'reduced'
+        ? REDUCED_RIGHT_TRANSITION
+        : rightOpen
+          ? SPRING_RIGHT_OPEN
+          : SPRING_RIGHT_CLOSE;
+  const closedOffsetX = isMobileViewport ? viewportWidth + 24 : effectiveRightWidth + 24;
+
   return (
-    <div
+    <m.div
       data-slot="right-side-stack"
       data-right-open={rightOpen ? 'true' : 'false'}
       data-right-split={effectiveRightSplit ? 'true' : 'false'}
@@ -269,19 +295,33 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
       data-pane0-browser-occluded={String(pane0Occluded)}
       data-pane1-browser-occluded={String(pane1Occluded)}
       aria-hidden={!rightOpen}
+      initial={false}
+      animate={
+        resolvedMotionMode === 'full'
+          ? {
+              x: rightOpen ? 0 : closedOffsetX,
+              opacity: rightOpen ? 1 : 0,
+            }
+          : {
+              x: 0,
+              opacity: rightOpen ? 1 : 0,
+            }
+      }
+      transition={rightTransition}
+      onAnimationComplete={() => {
+        if (rightOpen && typeof window !== 'undefined') {
+          window.dispatchEvent(new Event('resize'));
+        }
+      }}
       className={cn(
-        'fixed flex flex-col tx-panel',
+        'fixed flex flex-col',
         isMobileViewport ? 'inset-0' : 'top-2.5 right-2.5 bottom-2.5',
         anySheetOpen ? 'z-[var(--z-sheet-float)]' : 'z-[var(--z-side-float)]',
-        rightOpen
-          ? 'translate-x-0 opacity-100 pointer-events-auto'
-          : 'translate-x-[calc(100%+24px)] opacity-0 pointer-events-none',
+        rightOpen ? 'pointer-events-auto' : 'pointer-events-none',
         className,
       )}
       style={{
-        width: isMobileViewport
-          ? '100%'
-          : `${Math.max(RIGHT_MIN_WIDTH, Math.round(rightBaseWidth))}px`,
+        width: isMobileViewport ? '100%' : `${effectiveRightWidth}px`,
       }}
     >
       {/* 离屏 Keep-Alive 宿主：在标签切换期间保活终端 PTY 与已注册插件槽位身份 */}
@@ -328,7 +368,7 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
           />
         ) : null}
       </div>
-    </div>
+    </m.div>
   );
 };
 RightSideStack.displayName = 'RightSideStack';

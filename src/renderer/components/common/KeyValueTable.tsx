@@ -146,7 +146,7 @@ export function KeyValueTable({
             <div className="flex min-w-0 items-center justify-end gap-1.5 text-right">
               <div
                 className={cn(
-                  'min-w-0 break-all text-foreground',
+                  'min-w-0 break-all select-text text-foreground',
                   isMono ? 'font-mono text-[12px] tabular' : 'text-[13px]',
                 )}
               >

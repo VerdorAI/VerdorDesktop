@@ -698,6 +698,10 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
             subsessionState: '',
             spawnPurpose: '',
             configOptions: [],
+            tags: [],
+            lastReadSeq: '0',
+            pendingContextDeltaCount: 0,
+            pinned: false,
           },
           turnStatus: 'TURN_STATUS_RUNNING',
           sessionUsage: {

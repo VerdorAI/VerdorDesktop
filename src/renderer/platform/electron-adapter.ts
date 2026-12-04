@@ -63,6 +63,9 @@ import {
   SendSessionCommandInput,
   SendSessionCommandResponse__Output,
   SerializedBackgroundFrame,
+  SessionTagDefinition__Output,
+  UpdateSessionMetadataInput,
+  UpsertTagDefinitionInput,
   SessionServerFrame__Output,
   SessionSnapshotRefreshEvent,
   SessionSummary__Output,
@@ -250,6 +253,38 @@ export class ElectronIpcAdapter implements VerdorClient {
   /** 向指定会话发送对话、插话、审批决策或斜杠命令。 */
   sendSessionCommand(req: SendSessionCommandInput): Promise<SendSessionCommandResponse__Output> {
     return this.bridge.sendSessionCommand(req);
+  }
+
+  /** 更新指定会话的标题、多选关联项目、标签、置顶态或已读位点。 */
+  updateSessionMetadata(req: UpdateSessionMetadataInput): Promise<SessionSummary__Output> {
+    if (typeof this.bridge.updateSessionMetadata === 'function') {
+      return this.bridge.updateSessionMetadata(req);
+    }
+    return Promise.reject(new Error('当前连接暂不支持更新会话元数据'));
+  }
+
+  /** 列举全局可复用的会话标签定义清单。 */
+  listTagDefinitions(): Promise<SessionTagDefinition__Output[]> {
+    if (typeof this.bridge.listTagDefinitions === 'function') {
+      return this.bridge.listTagDefinitions();
+    }
+    return Promise.resolve([]);
+  }
+
+  /** 新建或更新一条全局会话标签定义。 */
+  upsertTagDefinition(req: UpsertTagDefinitionInput): Promise<SessionTagDefinition__Output> {
+    if (typeof this.bridge.upsertTagDefinition === 'function') {
+      return this.bridge.upsertTagDefinition(req);
+    }
+    return Promise.reject(new Error('当前连接暂不支持创建或修改标签'));
+  }
+
+  /** 删除一条全局会话标签定义。 */
+  deleteTagDefinition(tagId: string): Promise<void> {
+    if (typeof this.bridge.deleteTagDefinition === 'function') {
+      return this.bridge.deleteTagDefinition(tagId);
+    }
+    return Promise.resolve();
   }
 
   /** 在指定工作区下创建交互式 PTY 用户终端任务。 */

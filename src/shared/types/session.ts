@@ -24,9 +24,12 @@ import type { SessionConfigChoice, SessionConfigChoice__Output } from '../gen/ve
 import type { SessionConfigOption, SessionConfigOption__Output } from '../gen/verdor/core/v1/SessionConfigOption';
 import type { SessionServerFrame__Output } from '../gen/verdor/core/v1/SessionServerFrame';
 import type { SessionSummary, SessionSummary__Output } from '../gen/verdor/core/v1/SessionSummary';
+import type { SessionTagBinding, SessionTagBinding__Output } from '../gen/verdor/core/v1/SessionTagBinding';
+import type { SessionTagDefinition, SessionTagDefinition__Output } from '../gen/verdor/core/v1/SessionTagDefinition';
 import type { SetSessionConfigOptionCommand, SetSessionConfigOptionCommand__Output } from '../gen/verdor/core/v1/SetSessionConfigOptionCommand';
 import type { StoredMessage__Output } from '../gen/verdor/core/v1/StoredMessage';
 import type { SubSessionChangedNotice, SubSessionChangedNotice__Output } from '../gen/verdor/core/v1/SubSessionChangedNotice';
+import type { TagOrigin, TagOrigin__Output } from '../gen/verdor/core/v1/TagOrigin';
 import type { WorktreeMode } from '../gen/verdor/core/v1/WorktreeMode';
 
 // ==============================
@@ -64,10 +67,40 @@ export type {
   SessionServerFrame__Output,
   SessionSummary,
   SessionSummary__Output,
+  SessionTagBinding,
+  SessionTagBinding__Output,
+  SessionTagDefinition,
+  SessionTagDefinition__Output,
   StoredMessage__Output,
   SubSessionChangedNotice,
   SubSessionChangedNotice__Output,
+  TagOrigin,
+  TagOrigin__Output,
 };
+
+/**
+ * 统一更新会话元数据（标题、多选关联项目、标签集合、置顶态与已读位点）的请求载荷。
+ */
+export interface UpdateSessionMetadataInput {
+  sessionId: string;
+  title?: string;
+  updateMountedRepos?: boolean;
+  repoIds?: string[];
+  updateTags?: boolean;
+  tagIds?: string[];
+  pinned?: boolean;
+  lastReadSeq?: string | number;
+}
+
+/**
+ * 新建或更新全局可复用标签定义的请求载荷。
+ */
+export interface UpsertTagDefinitionInput {
+  tagId?: string;
+  name: string;
+  icon?: string;
+  colorToken?: string;
+}
 
 // ==============================
 // 会话输入载荷与快照刷新事件
@@ -299,7 +332,66 @@ export function normalizeSessionSummary(
     subsessionState: String(rec.subsessionState ?? rec.subsession_state ?? ''),
     spawnPurpose: String(rec.spawnPurpose ?? rec.spawn_purpose ?? ''),
     configOptions: normalizeSessionConfigOptions(rec.configOptions ?? rec.config_options),
+    tags: normalizeSessionTagBindings(rec.tags),
+    lastReadSeq: String(rec.lastReadSeq ?? rec.last_read_seq ?? '0'),
+    pendingContextDeltaCount:
+      typeof rec.pendingContextDeltaCount === 'number'
+        ? rec.pendingContextDeltaCount
+        : Number(rec.pending_context_delta_count ?? 0) || 0,
+    pinned: Boolean(rec.pinned),
   };
+}
+
+const TAG_ORIGIN_MAP: Record<string, TagOrigin__Output> = {
+  '0': 'TAG_ORIGIN_UNSPECIFIED',
+  '1': 'TAG_ORIGIN_USER',
+  '2': 'TAG_ORIGIN_AI',
+  user: 'TAG_ORIGIN_USER',
+  ai: 'TAG_ORIGIN_AI',
+  TAG_ORIGIN_UNSPECIFIED: 'TAG_ORIGIN_UNSPECIFIED',
+  TAG_ORIGIN_USER: 'TAG_ORIGIN_USER',
+  TAG_ORIGIN_AI: 'TAG_ORIGIN_AI',
+};
+
+/**
+ * 归一化单条全局标签定义（兼容 gRPC-JS 与 Connect-Web camelCase/snake_case）。
+ */
+export function normalizeSessionTagDefinition(
+  raw: Partial<SessionTagDefinition> | Partial<SessionTagDefinition__Output> | Record<string, unknown> | null | undefined,
+): SessionTagDefinition__Output {
+  const item = (raw ?? {}) as Record<string, unknown>;
+  return {
+    tagId: String(item.tagId ?? item.tag_id ?? ''),
+    name: String(item.name ?? ''),
+    icon: String(item.icon ?? 'tag') || 'tag',
+    colorToken: String(item.colorToken ?? item.color_token ?? 'neutral') || 'neutral',
+    createdUnixMs: String(item.createdUnixMs ?? item.created_unix_ms ?? '0'),
+    updatedUnixMs: String(item.updatedUnixMs ?? item.updated_unix_ms ?? '0'),
+  };
+}
+
+/**
+ * 归一化会话标签绑定列表（含独立 `origin` AI/User 来源字段）。
+ */
+export function normalizeSessionTagBindings(raw: unknown): SessionTagBinding__Output[] {
+  if (!Array.isArray(raw)) return [];
+  const out: SessionTagBinding__Output[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue;
+    const item = entry as Record<string, unknown>;
+    const rawOrigin = String(item.origin ?? 'TAG_ORIGIN_UNSPECIFIED');
+    out.push({
+      tagId: String(item.tagId ?? item.tag_id ?? ''),
+      name: String(item.name ?? ''),
+      icon: String(item.icon ?? 'tag') || 'tag',
+      colorToken: String(item.colorToken ?? item.color_token ?? 'neutral') || 'neutral',
+      origin: TAG_ORIGIN_MAP[rawOrigin] ?? TAG_ORIGIN_MAP[rawOrigin.toLowerCase()] ?? 'TAG_ORIGIN_UNSPECIFIED',
+      taggedByModel: String(item.taggedByModel ?? item.tagged_by_model ?? ''),
+      reason: String(item.reason ?? ''),
+      createdUnixMs: String(item.createdUnixMs ?? item.created_unix_ms ?? '0'),
+    });
+  }
+  return out;
 }
 
 /**

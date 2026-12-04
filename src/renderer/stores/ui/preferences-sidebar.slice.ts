@@ -83,9 +83,15 @@ type PreferencesSidebarActions = Pick<
   | 'setSidebarWidth'
   | 'setSidebarPeekOpen'
   | 'setSidebarQuery'
+  | 'setSidebarKindFilter'
+  | 'setSidebarRepoFilter'
   | 'togglePinSession'
   | 'setLocalSessionAlias'
   | 'markSessionRead'
+  | 'markSessionsReadBatch'
+  | 'mergeRemoteReadSeqs'
+  | 'openEditSessionModal'
+  | 'closeEditSessionModal'
   | 'setCommandPaletteOpen'
   | 'toggleCommandPalette'
   | 'setDiagnosticsModalOpen'
@@ -96,6 +102,7 @@ type PreferencesSidebarActions = Pick<
   | 'setPopoverOpen'
   | 'adjustModalOpenCount'
   | 'setModalOpen'
+  | 'setSidebarDragging'
   | 'setRightDragging'
   | 'setHoverCardOpen'
   | 'setWindowVisible'
@@ -203,6 +210,17 @@ export const createPreferencesSidebarSlice: StateCreator<
           prefs.localSessionAliases && typeof prefs.localSessionAliases === 'object'
             ? { ...prefs.localSessionAliases }
             : {},
+        sessionReadSeq: (() => {
+          const merged = { ...get().sessionReadSeq };
+          if (prefs.sessionReadSeq && typeof prefs.sessionReadSeq === 'object') {
+            for (const [sid, val] of Object.entries(prefs.sessionReadSeq)) {
+              if (typeof val === 'number' && Number.isFinite(val) && val > (merged[sid] ?? 0)) {
+                merged[sid] = Math.floor(val);
+              }
+            }
+          }
+          return merged;
+        })(),
       };
 
       set(nextState);
@@ -400,17 +418,34 @@ export const createPreferencesSidebarSlice: StateCreator<
     set({ sidebarQuery });
   },
 
+  setSidebarKindFilter: (sidebarKindFilter) => {
+    set((prev) => ({
+      sidebarKindFilter,
+      sidebarRepoFilter: sidebarKindFilter === 'free' ? null : prev.sidebarRepoFilter,
+    }));
+  },
+
+  setSidebarRepoFilter: (sidebarRepoFilter) => {
+    set((prev) => ({
+      sidebarRepoFilter,
+      sidebarKindFilter: sidebarRepoFilter ? 'project' : prev.sidebarKindFilter,
+    }));
+  },
+
   togglePinSession: (sessionId) => {
     const id = sessionId.trim();
     if (!id) return;
     const current = get().pinnedSessionIds;
-    const pinnedSessionIds = current.includes(id)
-      ? current.filter((item) => item !== id)
-      : [id, ...current];
+    const nextPinned = !current.includes(id);
+    const pinnedSessionIds = nextPinned
+      ? [id, ...current]
+      : current.filter((item) => item !== id);
     set({ pinnedSessionIds });
-    void getVerdorClient()
-      .updatePreferences({ pinnedSessionIds })
-      .catch(() => {});
+    const client = getVerdorClient();
+    void client.updatePreferences({ pinnedSessionIds }).catch(() => {});
+    if (typeof client.updateSessionMetadata === 'function') {
+      void client.updateSessionMetadata({ sessionId: id, pinned: nextPinned }).catch(() => {});
+    }
   },
 
   setLocalSessionAlias: (sessionId, alias) => {
@@ -431,14 +466,83 @@ export const createPreferencesSidebarSlice: StateCreator<
 
   markSessionRead: (sessionId, seq) => {
     if (!sessionId || !Number.isFinite(seq)) return;
+    const normalized = Math.floor(seq);
     const prevSeq = get().sessionReadSeq[sessionId] ?? 0;
-    if (seq <= prevSeq) return;
-    set((prev) => ({
-      sessionReadSeq: {
-        ...prev.sessionReadSeq,
-        [sessionId]: seq,
-      },
-    }));
+    if (normalized <= prevSeq) return;
+    const nextMap = {
+      ...get().sessionReadSeq,
+      [sessionId]: normalized,
+    };
+    set({ sessionReadSeq: nextMap });
+    const client = getVerdorClient();
+    void client.updatePreferences({ sessionReadSeq: nextMap }).catch(() => {});
+    if (typeof client.updateSessionMetadata === 'function') {
+      void client
+        .updateSessionMetadata({ sessionId, lastReadSeq: normalized })
+        .catch(() => {});
+    }
+  },
+
+  markSessionsReadBatch: (entries) => {
+    if (!entries.length) return;
+    const current = get().sessionReadSeq;
+    let changed = false;
+    const nextMap = { ...current };
+    const changedItems: Array<{ sessionId: string; seq: number }> = [];
+    for (const item of entries) {
+      if (!item.sessionId || !Number.isFinite(item.seq)) continue;
+      const normalized = Math.floor(item.seq);
+      if (normalized > (nextMap[item.sessionId] ?? 0)) {
+        nextMap[item.sessionId] = normalized;
+        changedItems.push({ sessionId: item.sessionId, seq: normalized });
+        changed = true;
+      }
+    }
+    if (!changed) return;
+    set({ sessionReadSeq: nextMap });
+    const client = getVerdorClient();
+    void client.updatePreferences({ sessionReadSeq: nextMap }).catch(() => {});
+    if (typeof client.updateSessionMetadata === 'function') {
+      for (const item of changedItems) {
+        void client
+          .updateSessionMetadata({ sessionId: item.sessionId, lastReadSeq: item.seq })
+          .catch(() => {});
+      }
+    }
+  },
+
+  mergeRemoteReadSeqs: (entries) => {
+    if (!entries.length) return;
+    const current = get().sessionReadSeq;
+    let changed = false;
+    const nextMap = { ...current };
+    for (const item of entries) {
+      if (!item.sessionId || !Number.isFinite(item.seq)) continue;
+      const normalized = Math.floor(item.seq);
+      if (normalized > (nextMap[item.sessionId] ?? 0)) {
+        nextMap[item.sessionId] = normalized;
+        changed = true;
+      }
+    }
+    if (changed) {
+      set({ sessionReadSeq: nextMap });
+    }
+  },
+
+  openEditSessionModal: (sessionId, focusCreateTag = false) => {
+    const id = sessionId.trim();
+    if (!id) return;
+    set({
+      editSessionModalId: id,
+      editSessionModalFocusCreateTag: Boolean(focusCreateTag),
+    });
+  },
+
+  closeEditSessionModal: () => {
+    set({
+      editSessionModalId: null,
+      editSessionModalFocusCreateTag: false,
+    });
   },
 
   setCommandPaletteOpen: (commandPaletteOpen) => {
@@ -501,6 +605,10 @@ export const createPreferencesSidebarSlice: StateCreator<
     set((prev) => ({
       modalOpenCount: open ? prev.modalOpenCount + 1 : Math.max(0, prev.modalOpenCount - 1),
     }));
+  },
+
+  setSidebarDragging: (sidebarDragging) => {
+    set({ sidebarDragging });
   },
 
   setRightDragging: (rightDragging) => {

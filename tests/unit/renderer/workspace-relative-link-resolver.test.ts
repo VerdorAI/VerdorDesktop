@@ -66,6 +66,10 @@ function makeVirtualSession(
     subsessionState: '',
     spawnPurpose: '',
     configOptions: [],
+    tags: [],
+    lastReadSeq: '0',
+    pendingContextDeltaCount: 0,
+    pinned: false,
     ...overrides,
   };
 }

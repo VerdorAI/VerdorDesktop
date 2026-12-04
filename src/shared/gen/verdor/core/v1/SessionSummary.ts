@@ -6,6 +6,7 @@ import type { InstructionSnapshotMeta as _verdor_core_v1_InstructionSnapshotMeta
 import type { TurnStatus as _verdor_core_v1_TurnStatus, TurnStatus__Output as _verdor_core_v1_TurnStatus__Output } from '../../../verdor/core/v1/TurnStatus';
 import type { ProjectMount as _verdor_core_v1_ProjectMount, ProjectMount__Output as _verdor_core_v1_ProjectMount__Output } from '../../../verdor/core/v1/ProjectMount';
 import type { SessionConfigOption as _verdor_core_v1_SessionConfigOption, SessionConfigOption__Output as _verdor_core_v1_SessionConfigOption__Output } from '../../../verdor/core/v1/SessionConfigOption';
+import type { SessionTagBinding as _verdor_core_v1_SessionTagBinding, SessionTagBinding__Output as _verdor_core_v1_SessionTagBinding__Output } from '../../../verdor/core/v1/SessionTagBinding';
 import type { Long } from '@grpc/proto-loader';
 
 export interface SessionSummary {
@@ -35,6 +36,10 @@ export interface SessionSummary {
   'subsessionState'?: (string);
   'spawnPurpose'?: (string);
   'configOptions'?: (_verdor_core_v1_SessionConfigOption)[];
+  'tags'?: (_verdor_core_v1_SessionTagBinding)[];
+  'lastReadSeq'?: (number | string | Long);
+  'pendingContextDeltaCount'?: (number);
+  'pinned'?: (boolean);
 }
 
 export interface SessionSummary__Output {
@@ -64,4 +69,8 @@ export interface SessionSummary__Output {
   'subsessionState': (string);
   'spawnPurpose': (string);
   'configOptions': (_verdor_core_v1_SessionConfigOption__Output)[];
+  'tags': (_verdor_core_v1_SessionTagBinding__Output)[];
+  'lastReadSeq': (string);
+  'pendingContextDeltaCount': (number);
+  'pinned': (boolean);
 }

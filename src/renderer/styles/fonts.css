@@ -69,3 +69,16 @@
     U+FEFF,
     U+FFFD;
 }
+
+/* ==========================================================================
+ * 幽篁（Verdor）品牌顶栏六字母专用飘逸字标（Allura · SIL OFL 1.1 · 仅含 Verdor 字符）
+ * ========================================================================== */
+
+@font-face {
+  font-family: "Verdor Brand Script";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("../assets/fonts/allura-verdor.woff2") format("woff2");
+  unicode-range: U+0056, U+0064-0065, U+006F, U+0072;
+}

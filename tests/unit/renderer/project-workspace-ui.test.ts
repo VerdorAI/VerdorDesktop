@@ -325,6 +325,10 @@ describe('Virtual Project Workspace UI components & route guards', () => {
           subsessionState: '',
           spawnPurpose: '',
           configOptions: [],
+          tags: [],
+          lastReadSeq: '0',
+          pendingContextDeltaCount: 0,
+          pinned: false,
         },
       },
     });

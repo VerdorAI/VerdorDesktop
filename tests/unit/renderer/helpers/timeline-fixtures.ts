@@ -54,6 +54,10 @@ export function makeSessionSummary(
     subsessionState: '',
     spawnPurpose: '',
     configOptions: overrides.configOptions ?? [],
+    tags: overrides.tags ?? [],
+    lastReadSeq: overrides.lastReadSeq ?? '0',
+    pendingContextDeltaCount: overrides.pendingContextDeltaCount ?? 0,
+    pinned: overrides.pinned ?? false,
     ...overrides,
   };
 }

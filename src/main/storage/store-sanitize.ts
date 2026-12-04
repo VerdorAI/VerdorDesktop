@@ -205,6 +205,23 @@ export function sanitizePreferences(
     }
     sanitized.localSessionAliases = aliases;
   }
+  if (
+    input.sessionReadSeq &&
+    typeof input.sessionReadSeq === 'object' &&
+    !Array.isArray(input.sessionReadSeq)
+  ) {
+    const readSeqMap: Record<string, number> = {};
+    let count = 0;
+    for (const [key, value] of Object.entries(input.sessionReadSeq)) {
+      if (count >= 2000) break;
+      const k = key.trim();
+      if (k.length > 0 && typeof value === 'number' && Number.isFinite(value) && value >= 0) {
+        readSeqMap[k] = Math.floor(value);
+        count += 1;
+      }
+    }
+    sanitized.sessionReadSeq = readSeqMap;
+  }
   if (typeof input.codeWrap === 'boolean') {
     sanitized.codeWrap = input.codeWrap;
   }

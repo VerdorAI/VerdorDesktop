@@ -81,6 +81,10 @@ function makeSessionSummary(id = 'sess-cold-1'): SessionSummary__Output {
         currentBool: false,
       },
     ],
+    tags: [],
+    lastReadSeq: '0',
+    pendingContextDeltaCount: 0,
+    pinned: false,
   };
 }
 

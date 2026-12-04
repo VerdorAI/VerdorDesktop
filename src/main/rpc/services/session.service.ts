@@ -5,6 +5,7 @@ import {
   normalizeCreateSessionStreamFrame,
   normalizePendingApproval,
   normalizeSessionSummary,
+  normalizeSessionTagDefinition,
   type CreateSessionInput,
   type CreateSessionStreamEnvelope,
   type DeleteSessionResponse__Output,
@@ -13,6 +14,9 @@ import {
   type SendSessionCommandInput,
   type SendSessionCommandResponse__Output,
   type SessionSummary__Output,
+  type SessionTagDefinition__Output,
+  type UpdateSessionMetadataInput,
+  type UpsertTagDefinitionInput,
 } from '../../../shared/types';
 import { formatGrpcError, type GrpcClientPool } from '../client-pool';
 import type { RpcStreamHub } from '../stream-hub';
@@ -370,6 +374,123 @@ export class SessionRpcService {
             return;
           }
           resolve(res);
+        },
+      );
+    });
+  }
+
+  /**
+   * 统一更新指定会话元数据（标题、多选关联项目、标签、置顶态或已读位点）。
+   */
+  public updateSessionMetadata(
+    req: UpdateSessionMetadataInput,
+    nodeId?: string,
+  ): Promise<SessionSummary__Output> {
+    const conn = this.pool.require('SessionService', nodeId);
+    const payload: Record<string, unknown> = {
+      sessionId: req.sessionId,
+      updateMountedRepos: Boolean(req.updateMountedRepos),
+      repoIds: req.repoIds ? [...req.repoIds] : [],
+      updateTags: Boolean(req.updateTags),
+      tagIds: req.tagIds ? [...req.tagIds] : [],
+    };
+    if (req.title !== undefined) payload.title = req.title;
+    if (req.pinned !== undefined) payload.pinned = req.pinned;
+    if (req.lastReadSeq !== undefined) payload.lastReadSeq = String(req.lastReadSeq);
+
+    return new Promise((resolve, reject) => {
+      conn.session.updateSessionMetadata(
+        payload,
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          if (!res?.session) {
+            reject(new Error('Empty UpdateSessionMetadataResponse'));
+            return;
+          }
+          resolve(normalizeSessionSummary(res.session));
+        },
+      );
+    });
+  }
+
+  /**
+   * 列举全局可复用的会话标签定义清单。
+   */
+  public listTagDefinitions(nodeId?: string): Promise<SessionTagDefinition__Output[]> {
+    const conn = this.pool.require('SessionService', nodeId);
+    return new Promise((resolve, reject) => {
+      conn.session.listTagDefinitions(
+        {},
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          const tags = Array.isArray(res?.tags)
+            ? res.tags.map((item) => normalizeSessionTagDefinition(item))
+            : [];
+          resolve(tags);
+        },
+      );
+    });
+  }
+
+  /**
+   * 新建或更新全局会话标签定义。
+   */
+  public upsertTagDefinition(
+    req: UpsertTagDefinitionInput,
+    nodeId?: string,
+  ): Promise<SessionTagDefinition__Output> {
+    const conn = this.pool.require('SessionService', nodeId);
+    return new Promise((resolve, reject) => {
+      conn.session.upsertTagDefinition(
+        {
+          tagId: req.tagId ?? '',
+          name: req.name,
+          icon: req.icon ?? 'tag',
+          colorToken: req.colorToken ?? 'neutral',
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          if (!res?.tag) {
+            reject(new Error('Empty UpsertTagDefinitionResponse'));
+            return;
+          }
+          resolve(normalizeSessionTagDefinition(res.tag));
+        },
+      );
+    });
+  }
+
+  /**
+   * 删除一条全局会话标签定义。
+   */
+  public deleteTagDefinition(tagId: string, nodeId?: string): Promise<void> {
+    const conn = this.pool.require('SessionService', nodeId);
+    return new Promise((resolve, reject) => {
+      conn.session.deleteTagDefinition(
+        { tagId },
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve();
         },
       );
     });

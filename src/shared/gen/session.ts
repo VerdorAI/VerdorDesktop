@@ -33,6 +33,8 @@ export interface ProtoGrpcType {
         DeleteProjectResponse: MessageTypeDefinition
         DeleteSessionRequest: MessageTypeDefinition
         DeleteSessionResponse: MessageTypeDefinition
+        DeleteTagDefinitionRequest: MessageTypeDefinition
+        DeleteTagDefinitionResponse: MessageTypeDefinition
         DetachProjectMountRequest: MessageTypeDefinition
         DetachProjectMountResponse: MessageTypeDefinition
         FollowUpCommand: MessageTypeDefinition
@@ -54,6 +56,8 @@ export interface ProtoGrpcType {
         ListRegisteredReposResponse: MessageTypeDefinition
         ListSessionsRequest: MessageTypeDefinition
         ListSessionsResponse: MessageTypeDefinition
+        ListTagDefinitionsRequest: MessageTypeDefinition
+        ListTagDefinitionsResponse: MessageTypeDefinition
         MessageRole: EnumTypeDefinition
         PathTranslateDirection: EnumTypeDefinition
         PendingApproval: MessageTypeDefinition
@@ -72,6 +76,8 @@ export interface ProtoGrpcType {
         SessionServerFrame: MessageTypeDefinition
         SessionService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_SessionServiceClient> & { service: _verdor_core_v1_SessionServiceDefinition }
         SessionSummary: MessageTypeDefinition
+        SessionTagBinding: MessageTypeDefinition
+        SessionTagDefinition: MessageTypeDefinition
         SetSessionConfigOptionCommand: MessageTypeDefinition
         SlashCommand: MessageTypeDefinition
         SlashCommandOutputEvent: MessageTypeDefinition
@@ -83,6 +89,7 @@ export interface ProtoGrpcType {
         SwitchMountWorktreeRequest: MessageTypeDefinition
         SwitchMountWorktreeResponse: MessageTypeDefinition
         SystemNoticeEvent: MessageTypeDefinition
+        TagOrigin: EnumTypeDefinition
         TaskScope: EnumTypeDefinition
         TaskStatus: EnumTypeDefinition
         TextContentBlock: MessageTypeDefinition
@@ -104,6 +111,10 @@ export interface ProtoGrpcType {
         UnregisterRepoResponse: MessageTypeDefinition
         UpdateRegisteredRepoRequest: MessageTypeDefinition
         UpdateRegisteredRepoResponse: MessageTypeDefinition
+        UpdateSessionMetadataRequest: MessageTypeDefinition
+        UpdateSessionMetadataResponse: MessageTypeDefinition
+        UpsertTagDefinitionRequest: MessageTypeDefinition
+        UpsertTagDefinitionResponse: MessageTypeDefinition
         UsageMetrics: MessageTypeDefinition
         UsageUpdatedEvent: MessageTypeDefinition
         UserTurnCommittedEvent: MessageTypeDefinition

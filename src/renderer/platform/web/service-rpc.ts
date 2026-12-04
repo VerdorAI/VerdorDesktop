@@ -12,6 +12,7 @@ import {
   normalizePendingApproval,
   normalizeProtoHarnessIsolationMode,
   normalizeSessionSummary,
+  normalizeSessionTagDefinition,
   normalizeSkillInfo,
   normalizeSkillList,
   toProtoHarnessIsolationMode,
@@ -60,6 +61,8 @@ import {
   type SendSessionCommandResponse__Output,
   type SessionSummary,
   type SessionSummary__Output,
+  type SessionTagDefinition,
+  type SessionTagDefinition__Output,
   type SkillInfo,
   type SkillInfo__Output,
   type SlashCommandInfo__Output,
@@ -72,8 +75,10 @@ import {
   type TranslateProjectPathsInput,
   type UpdateHarnessConfigInput,
   type UpdateRegisteredRepoInput,
+  type UpdateSessionMetadataInput,
   type UpdateSessionSkillsInput,
   type UpdateSessionSkillsResult,
+  type UpsertTagDefinitionInput,
   type WatchWorkspaceDirsInput,
   type WatchWorkspaceDirsResponse__Output,
   type WorktreeInfo__Output,
@@ -362,6 +367,71 @@ export async function sendSessionCommandViaConnect(
     'SendSessionCommand',
     req,
   );
+}
+
+/** 更新远端会话元数据（标题、多选关联项目、标签、置顶态与已读位点）。 @internal */
+export async function updateSessionMetadataViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: UpdateSessionMetadataInput,
+): Promise<SessionSummary__Output> {
+  const payload: Record<string, unknown> = {
+    sessionId: req.sessionId,
+    updateMountedRepos: Boolean(req.updateMountedRepos),
+    repoIds: req.repoIds ? [...req.repoIds] : [],
+    updateTags: Boolean(req.updateTags),
+    tagIds: req.tagIds ? [...req.tagIds] : [],
+  };
+  if (req.title !== undefined) payload.title = req.title;
+  if (req.pinned !== undefined) payload.pinned = req.pinned;
+  if (req.lastReadSeq !== undefined) payload.lastReadSeq = String(req.lastReadSeq);
+
+  const res = await invokeConnectUnary<typeof payload, { session?: Partial<SessionSummary> }>(
+    endpoint,
+    'verdor.core.v1.SessionService',
+    'UpdateSessionMetadata',
+    payload,
+  );
+  return normalizeSessionSummary(res.session);
+}
+
+/** 列举远端全局会话标签定义。 @internal */
+export async function listTagDefinitionsViaConnect(
+  endpoint: ConnectEndpointConfig,
+): Promise<SessionTagDefinition__Output[]> {
+  const res = await invokeConnectUnary<Record<string, never>, { tags?: Partial<SessionTagDefinition>[] }>(
+    endpoint,
+    'verdor.core.v1.SessionService',
+    'ListTagDefinitions',
+    {},
+  );
+  return Array.isArray(res.tags) ? res.tags.map((item) => normalizeSessionTagDefinition(item)) : [];
+}
+
+/** 新建或更新远端全局会话标签定义。 @internal */
+export async function upsertTagDefinitionViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: UpsertTagDefinitionInput,
+): Promise<SessionTagDefinition__Output> {
+  const res = await invokeConnectUnary<
+    { tagId: string; name: string; icon: string; colorToken: string },
+    { tag?: Partial<SessionTagDefinition> }
+  >(endpoint, 'verdor.core.v1.SessionService', 'UpsertTagDefinition', {
+    tagId: req.tagId ?? '',
+    name: req.name,
+    icon: req.icon ?? 'tag',
+    colorToken: req.colorToken ?? 'neutral',
+  });
+  return normalizeSessionTagDefinition(res.tag);
+}
+
+/** 删除远端全局会话标签定义。 @internal */
+export async function deleteTagDefinitionViaConnect(
+  endpoint: ConnectEndpointConfig,
+  tagId: string,
+): Promise<void> {
+  await invokeConnectUnary(endpoint, 'verdor.core.v1.SessionService', 'DeleteTagDefinition', {
+    tagId,
+  });
 }
 
 // ==============================

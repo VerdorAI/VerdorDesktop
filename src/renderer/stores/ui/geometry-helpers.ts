@@ -159,11 +159,13 @@ export function deriveSidebarSessionIndicator(params: {
   activeSessionId: string | null;
   pendingApprovalCount: number;
   isStreaming: boolean;
+  isFailed?: boolean;
   latestSeq: number;
   lastReadSeq: number;
 }): SidebarSessionIndicator {
   if (params.pendingApprovalCount > 0) return 'approval_needed';
   if (params.isStreaming) return 'running';
+  if (params.isFailed) return 'failed';
   if (params.sessionId !== params.activeSessionId && params.latestSeq > params.lastReadSeq) {
     return 'unread';
   }
@@ -184,6 +186,7 @@ export function selectGlobalOverlayOccluded(state: OverlayOcclusionSnapshot): bo
   return (
     state.commandPaletteOpen ||
     Boolean(state.settingsModalOpen) ||
+    Boolean(state.editSessionModalId) ||
     state.popoverOpenCount > 0 ||
     state.modalOpenCount > 0 ||
     state.rightDragging ||

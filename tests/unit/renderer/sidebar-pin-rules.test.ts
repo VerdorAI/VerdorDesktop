@@ -44,6 +44,10 @@ function makeSession(
     subsessionState: overrides.subsessionState ?? '',
     spawnPurpose: overrides.spawnPurpose ?? '',
     configOptions: overrides.configOptions ?? [],
+    tags: overrides.tags ?? [],
+    lastReadSeq: overrides.lastReadSeq ?? '0',
+    pendingContextDeltaCount: overrides.pendingContextDeltaCount ?? 0,
+    pinned: overrides.pinned ?? false,
   };
 }
 
@@ -218,7 +222,7 @@ describe('Sidebar conversation pinning, filtering, indicator priority, and sourc
     ).toBe('idle');
   });
 
-  it('guarantees ProjectTree.tsx has no folder pin controls or star symbols, and renders trailing Pin + no-scrollbar', () => {
+  it('guarantees ProjectTree.tsx has no folder pin controls or star symbols, and renders status spine + trailing Pin + no-scrollbar', () => {
     const projectTreePath = resolve(
       process.cwd(),
       'src/renderer/features/sidebar/ProjectTree.tsx',
@@ -236,14 +240,15 @@ describe('Sidebar conversation pinning, filtering, indicator priority, and sourc
     expect(source).toContain('data-slot="session-pin-indicator"');
     expect(source).toMatch(/<Pin\b[^>]*size-3[^>]*strokeWidth=\{1\.75\}/);
 
-    // 尾部置顶图标必须在会话行中位于状态指示圆点 renderIndicatorDot(indicator) 之后
-    const dotIndex = source.indexOf('{renderIndicatorDot(indicator)}');
+    // 尾部置顶图标必须在会话行中位于左侧语义状态书脊 data-slot="session-status-spine" 之后
+    const spineIndex = source.indexOf('data-slot="session-status-spine"');
     const pinSlotIndex = source.indexOf('data-slot="session-pin-indicator"');
-    expect(dotIndex).toBeGreaterThan(-1);
-    expect(pinSlotIndex).toBeGreaterThan(dotIndex);
+    expect(spineIndex).toBeGreaterThan(-1);
+    expect(pinSlotIndex).toBeGreaterThan(spineIndex);
   });
 
-  it('groups sessions into three status views (等待查阅 / 进行中 / 等待中), hides empty groups, preserves idle Pin order, and filters by registered repo', () => {
+  it('groups sessions into three tiers (需处理 / 已完成待查看 / 稳定时间轴), hides empty groups, preserves pinned bucket, and filters by registered repo', () => {
+    const nowMs = Date.now();
     const mountDaemon = {
       mountId: 'm1',
       repoId: 'repo-daemon',
@@ -272,7 +277,7 @@ describe('Sidebar conversation pinning, filtering, indicator priority, and sourc
       title: '申请挂载审批',
       projectId: 'p1',
       mountedRepos: [],
-      updatedUnixMs: '1000',
+      updatedUnixMs: String(nowMs - 40_000),
     });
     const sUnread = makeSession({
       sessionId: 's-unread',
@@ -280,7 +285,7 @@ describe('Sidebar conversation pinning, filtering, indicator priority, and sourc
       projectId: 'p2',
       mountedRepos: [mountDaemon],
       latestSeq: '12',
-      updatedUnixMs: '2000',
+      updatedUnixMs: String(nowMs - 30_000),
     });
     const sRunning = makeSession({
       sessionId: 's-running',
@@ -288,7 +293,7 @@ describe('Sidebar conversation pinning, filtering, indicator priority, and sourc
       projectId: 'p3',
       mountedRepos: [mountDaemon, mountDesktop],
       turnStatus: 'TURN_STATUS_RUNNING',
-      updatedUnixMs: '3000',
+      updatedUnixMs: String(nowMs - 20_000),
     });
     const sIdleOldPinned = makeSession({
       sessionId: 's-idle-pin',
@@ -296,7 +301,7 @@ describe('Sidebar conversation pinning, filtering, indicator priority, and sourc
       projectId: 'p4',
       mountedRepos: [mountDesktop],
       latestSeq: '5',
-      updatedUnixMs: '500',
+      updatedUnixMs: String(nowMs - 10 * 86_400_000),
     });
     const sIdleNew = makeSession({
       sessionId: 's-idle-new',
@@ -304,13 +309,14 @@ describe('Sidebar conversation pinning, filtering, indicator priority, and sourc
       projectId: 'p5',
       mountedRepos: [],
       latestSeq: '5',
-      updatedUnixMs: '9000',
+      updatedUnixMs: String(nowMs - 5_000),
     });
 
-    expect(deriveSidebarStatusGroup('approval_needed')).toBe('needs_review');
-    expect(deriveSidebarStatusGroup('unread')).toBe('needs_review');
-    expect(deriveSidebarStatusGroup('running')).toBe('running');
-    expect(deriveSidebarStatusGroup('idle')).toBe('idle');
+    expect(deriveSidebarStatusGroup('approval_needed')).toBe('attention');
+    expect(deriveSidebarStatusGroup('running')).toBe('attention');
+    expect(deriveSidebarStatusGroup('failed')).toBe('attention');
+    expect(deriveSidebarStatusGroup('unread')).toBe('completed_unread');
+    expect(deriveSidebarStatusGroup('idle')).toBe('today');
 
     // 微标规则：0 不显、1 显名、N 显 <主仓> +(N-1)
     expect(formatSessionMountBadge(sApproval)).toBeNull();
@@ -323,24 +329,33 @@ describe('Sidebar conversation pinning, filtering, indicator priority, and sourc
       pendingApprovalBySession: { 's-approval': 1 },
       sessionReadSeq: { 's-unread': 3, 's-idle-pin': 5, 's-idle-new': 5 },
       pinnedSessionIds: ['s-idle-pin'],
+      nowUnixMs: nowMs,
     });
 
-    expect(sections.map((sec) => sec.id)).toEqual(['needs_review', 'running', 'idle']);
-    expect(sections[0].label).toBe('等待查阅');
-    expect(sections[0].items.map((i) => i.session.sessionId)).toEqual(['s-approval', 's-unread']);
-    expect(sections[1].label).toBe('进行中');
-    expect(sections[1].items.map((i) => i.session.sessionId)).toEqual(['s-running']);
-    expect(sections[2].label).toBe('等待中');
-    // 等待中内：置顶对话排在顶部
-    expect(sections[2].items.map((i) => i.session.sessionId)).toEqual(['s-idle-pin', 's-idle-new']);
+    expect(sections.map((sec) => sec.id)).toEqual([
+      'attention',
+      'completed_unread',
+      'pinned',
+      'today',
+    ]);
+    expect(sections[0].label).toBe('需处理');
+    // 需处理内按 approval_needed > running > failed 排序
+    expect(sections[0].items.map((i) => i.session.sessionId)).toEqual(['s-approval', 's-running']);
+    expect(sections[1].label).toBe('已完成待查看');
+    expect(sections[1].items.map((i) => i.session.sessionId)).toEqual(['s-unread']);
+    expect(sections[2].label).toBe('已置顶');
+    expect(sections[2].items.map((i) => i.session.sessionId)).toEqual(['s-idle-pin']);
+    expect(sections[3].label).toBe('今天');
+    expect(sections[3].items.map((i) => i.session.sessionId)).toEqual(['s-idle-new']);
 
-    // 空态分组自动隐藏（无待审批与运行中时仅保留 idle）
+    // 空态分组自动隐藏（仅常规对话时直接进入时间轴）
     const idleOnly = buildSidebarStatusSections({
       sessions: [sIdleNew, sIdleOldPinned],
       activeSessionId: 's-idle-new',
       sessionReadSeq: { 's-idle-pin': 5, 's-idle-new': 5 },
+      nowUnixMs: nowMs,
     });
-    expect(idleOnly.map((sec) => sec.id)).toEqual(['idle']);
+    expect(idleOnly.map((sec) => sec.id)).toEqual(['today', 'earlier']);
 
     // 项目筛选芯片过滤
     const filterRepo = {
@@ -361,6 +376,7 @@ describe('Sidebar conversation pinning, filtering, indicator priority, and sourc
       activeSessionId: null,
       sessionReadSeq: { 's-idle-pin': 5 },
       filterRepo,
+      nowUnixMs: nowMs,
     });
     expect(filteredSections.flatMap((s) => s.items.map((i) => i.session.sessionId))).toEqual([
       's-running',
