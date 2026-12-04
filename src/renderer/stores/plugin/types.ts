@@ -24,6 +24,10 @@ export interface PluginStoreState {
   pluginsEnabled: boolean;
   /** 是否正在刷新插件清单列表。 */
   loading: boolean;
+  /** 最近一次刷新插件清单失败的错误摘要；正常或未加载时为 `null`。 */
+  lastError?: string | null;
+  /** 当前节点是否明确返回 `UNIMPLEMENTED`（旧版守护进程未支持插件服务）。 */
+  unimplemented?: boolean;
   /** 右侧实况看板汇总的插件状态指示条目。 */
   boardStatusItems: PluginBoardStatusItemDto[];
   /**

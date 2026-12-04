@@ -11,8 +11,8 @@ import * as React from 'react';
 import { AlertTriangle, FolderGit2, FolderPlus, GitBranch, Settings } from 'lucide-react';
 import type { ProjectMount__Output } from '@shared/types/index';
 import { cn } from '@/lib/utils';
-import { useConnectionStore } from '@/stores/connection.store';
 import { useProjectStore } from '@/stores/project.store';
+import { useUiStore } from '@/stores/ui.store';
 
 // ==============================
 // 导出挂载仓切换器 Props 与组件
@@ -126,10 +126,7 @@ export const UnmountedWorkspaceEmptyState: React.FC<UnmountedWorkspaceEmptyState
       onOpenProjectLibrary();
       return;
     }
-    const nodeId = useConnectionStore.getState().activeNodeId;
-    if (typeof window !== 'undefined' && nodeId) {
-      window.location.hash = `#/nodes/${encodeURIComponent(nodeId)}/settings?section=projects`;
-    }
+    useUiStore.getState().openSettingsModal('projects');
   };
 
   return (

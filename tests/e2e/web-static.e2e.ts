@@ -210,7 +210,7 @@ describe('Wave 4 E2E · Pure Static Web Dual-Mode Deployment (dist/renderer/)', 
     expect(overflowWorkbench.scrollWidth).toBeLessThanOrEqual(overflowWorkbench.innerWidth);
     expect(overflowWorkbench.sidebarHeaderPaddingLeft).toBe('0px');
 
-    // 2. 通过侧栏设置按钮导航至系统设置页
+    // 2. 通过侧栏设置按钮打开居中悬浮设置大卡片
     await browser.page.evalJs(`
       const settingsBtn = document.querySelector('button[aria-label="偏好与系统设置"]');
       if (!settingsBtn) throw new Error('Missing 偏好与系统设置 button');
@@ -219,11 +219,11 @@ describe('Wave 4 E2E · Pure Static Web Dual-Mode Deployment (dist/renderer/)', 
     await waitFor(
       () =>
         browser.page.evalJs<boolean>(
-          `return Boolean(document.querySelector('[data-slot="settings-page"]'));`,
+          `return Boolean(document.querySelector('[data-slot="settings-modal"]'));`,
         ),
       8_000,
       80,
-      'SettingsPage mount',
+      'SettingsModal mount',
     );
 
     // 派发 focus 确保窗口可见状态活跃，使 html[data-motion] 准确反映用户动效档位

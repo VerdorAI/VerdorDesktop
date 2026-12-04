@@ -24,6 +24,7 @@
 
 export * from './contracts/index';
 export * from './types/index';
+export * from './font-sanitize';
 
 export {
   PROTO_LOADER_OPTIONS,

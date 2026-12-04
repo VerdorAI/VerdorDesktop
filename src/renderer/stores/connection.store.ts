@@ -184,6 +184,8 @@ let startupAutoConnectAttempted = false;
  * 避免订阅整个 Store 引发多余重渲染。在路由守卫与非组件回调中应通过
  * `useConnectionStore.getState()` 直接读取快照或触发动作。
  */
+let connectionOpGen = 0;
+
 export const useConnectionStore = create<ConnectionStoreState>((set, get) => ({
   nodes: [],
   activeNodeId: null,
@@ -197,11 +199,18 @@ export const useConnectionStore = create<ConnectionStoreState>((set, get) => ({
   lastError: null,
 
   hydrateConnectionState: async () => {
+    const gen = ++connectionOpGen;
     try {
       const state = await getVerdorClient().getConnectionState();
+      if (gen !== connectionOpGen) {
+        return get().connection;
+      }
       get().applyConnectionState(state);
       return state;
     } catch (err) {
+      if (gen !== connectionOpGen) {
+        return get().connection;
+      }
       const message = err instanceof Error ? err.message : String(err);
       set({ lastError: message });
       return get().connection;
@@ -250,12 +259,19 @@ export const useConnectionStore = create<ConnectionStoreState>((set, get) => ({
   },
 
   connect: async (config) => {
+    const gen = ++connectionOpGen;
     set({ connecting: true, lastError: null });
     try {
       const next = await getVerdorClient().connect(config);
+      if (gen !== connectionOpGen) {
+        return get().connection;
+      }
       get().applyConnectionState(next, config);
       return next;
     } catch (err) {
+      if (gen !== connectionOpGen) {
+        return get().connection;
+      }
       const message = err instanceof Error ? err.message : String(err);
       set((prev) => ({
         connecting: false,

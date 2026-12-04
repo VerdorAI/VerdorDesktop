@@ -48,10 +48,10 @@ export function GitWorktrees({ root, onInspect }: { root: string; onInspect: (pa
       {worktrees.map((item) => (
         <section key={item.path} className="space-y-1 border-b border-border py-2">
           <div className="flex items-center gap-1">
-            <strong className="min-w-0 flex-1 truncate font-mono">{item.branch || item.headCommit.slice(0, 7)}</strong>
+            <strong className="min-w-0 flex-1 truncate font-mono text-[length:var(--code-font-size)]">{item.branch || item.headCommit.slice(0, 7)}</strong>
             <span className="shrink-0 text-muted-foreground">{item.isMain ? '主仓' : item.dirty ? '有改动' : '干净'}</span>
           </div>
-          <p className="truncate text-muted-foreground" title={item.path}>{item.path}</p>
+          <p className="truncate font-mono text-[length:var(--code-font-size)] text-muted-foreground" title={item.path}>{item.path}</p>
           <div className="flex flex-wrap gap-1">
             <button type="button" className={button} onClick={() => onInspect(item.path)}>查看变更</button>
             <button type="button" className={button} disabled={pending} onClick={() => void run(async () => {

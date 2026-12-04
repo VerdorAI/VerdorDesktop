@@ -193,11 +193,27 @@ describe('Onboarding & Startup Runtime E2E · Real Electron + Real VerdorDaemon'
     expect(secondConn.mode).toBe('ephemeral');
     expect(secondConn.ephemeral).toBe(true);
 
-    // 3. 在设置页切换为「后台运行」并立即切换重连至本机常驻 Daemon
+    // 3. 打开设置悬浮卡片并切至「设备与连接」，切换为「后台运行」并立即切换重连至本机常驻 Daemon
     await secondElectron.page.evalJs(`
       const btn = document.querySelector('button[aria-label="偏好与系统设置"]');
       if (!btn) throw new Error('Missing 偏好与系统设置 button');
       btn.click();
+    `);
+
+    await waitFor(
+      () =>
+        secondElectron!.page.evalJs<boolean>(
+          `return Boolean(document.querySelector('[data-slot="settings-modal"]'));`,
+        ),
+      8_000,
+      80,
+      'SettingsModal mounted',
+    );
+
+    await secondElectron.page.evalJs(`
+      const devicesNav = document.querySelector('[data-slot="settings-nav-item-devices"]');
+      if (!devicesNav) throw new Error('Missing settings-nav-item-devices button');
+      devicesNav.click();
     `);
 
     await waitFor(

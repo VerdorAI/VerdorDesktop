@@ -197,12 +197,8 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
         }
       }
       useProjectStore.getState().requestOpenMountPopover();
-    } else if (nodeId) {
-      void navigate({
-        to: '/nodes/$nodeId/settings',
-        params: { nodeId },
-        search: { section: 'projects' },
-      });
+    } else {
+      useUiStore.getState().openSettingsModal('projects');
     }
     onClose();
     onNavigateDone?.();

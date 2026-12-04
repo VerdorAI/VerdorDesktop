@@ -23,11 +23,13 @@ import { extractProjectName } from '@/lib/format';
 import type { NodeConnectionEntry } from '@/stores/connection.store';
 import {
   RIGHT_SIDE_MODULES,
+  useUiStore,
   type BoardPlacement,
   type MotionMode,
   type ResolvedMotionMode,
   type ResolvedTheme,
   type RightSideModuleId,
+  type SettingsSectionId,
 } from '@/stores/ui.store';
 
 // ==============================
@@ -205,6 +207,9 @@ export interface CommandPaletteBuildInput {
 
   /** 打开 L3 按需系统诊断与排障详情弹窗。 */
   openDiagnosticsModal: () => void;
+
+  /** 可选：打开居中悬浮设置大卡片（支持指定初始分类）。 */
+  openSettingsModal?: (section?: SettingsSectionId) => void;
 
   /** 前端路由跳转函数。 */
   navigateTo: (target: { to: string; params?: Record<string, string> }) => void;
@@ -412,23 +417,31 @@ export function buildCommandPaletteActionGroups(
     }),
     {
       key: 'open-connect',
-      value: '节点与连接 connect daemon hub remote local',
-      label: '打开节点与连接',
+      value: '设备与连接 节点与连接 设置 connect devices daemon hub remote local',
+      label: '打开设备与连接',
       icon: Server,
-      onSelect: () => input.runAndClose(() => input.navigateTo({ to: '/connect' })),
+      onSelect: () =>
+        input.runAndClose(() => {
+          if (input.effectiveNodeId && input.openSettingsModal) {
+            input.openSettingsModal('devices');
+          } else {
+            input.navigateTo({ to: '/connect' });
+          }
+        }),
     },
     {
       key: 'open-settings',
-      value: '偏好设置 settings harnesses models',
+      value: '偏好设置 设置 外观 字体 项目 设备 settings appearance fonts harnesses models devices',
       label: '打开偏好设置',
       icon: Settings,
       onSelect: () =>
         input.runAndClose(() => {
           if (input.effectiveNodeId) {
-            input.navigateTo({
-              to: '/nodes/$nodeId/settings',
-              params: { nodeId: input.effectiveNodeId },
-            });
+            if (input.openSettingsModal) {
+              input.openSettingsModal('appearance');
+            } else {
+              useUiStore.getState().openSettingsModal('appearance');
+            }
           } else {
             input.pushToast('请先连接节点后再打开偏好设置', 'warning');
             input.navigateTo({ to: '/connect' });

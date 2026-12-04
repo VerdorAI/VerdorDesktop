@@ -3,7 +3,7 @@
  */
 
 import React from 'react';
-import { RouterProvider, useNavigate } from '@tanstack/react-router';
+import { RouterProvider } from '@tanstack/react-router';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { ErrorBoundary } from '@/app/ErrorBoundary';
 import { Providers } from '@/app/Providers';
@@ -14,6 +14,7 @@ import { ConnectionPage } from '@/features/connection';
 import { WorkspacePage } from '@/features/workspace-inspector';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useSessionStore } from '@/stores/session.store';
+import { useUiStore } from '@/stores/ui.store';
 
 // ==============================
 // 导出根应用组件
@@ -79,17 +80,9 @@ const LazyPetOverlayView = createLazyRouteView(() =>
 );
 
 const SessionRouteView: React.FC = () => {
-  const navigate = useNavigate();
-  const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const handleOpenProjectSettings = React.useCallback(() => {
-    const targetNodeId = activeNodeId || useConnectionStore.getState().activeNodeId;
-    if (!targetNodeId) return;
-    void navigate({
-      to: '/nodes/$nodeId/settings',
-      params: { nodeId: targetNodeId },
-      search: { section: 'projects' },
-    });
-  }, [activeNodeId, navigate]);
+    useUiStore.getState().openSettingsModal('projects');
+  }, []);
   return (
     <SessionChatPage
       composerProps={{
@@ -131,6 +124,32 @@ const AppRouterHost: React.FC = () => {
 
     if (connectionStatus === 'connected' && activeNodeId) {
       startupSyncDoneRef.current = true;
+      const settingsMatch = /^#\/nodes\/[^/?]+\/settings(?:\?([^#]*))?/.exec(initialHash);
+      if (settingsMatch) {
+        const searchParams = new URLSearchParams(settingsMatch[1] ?? '');
+        const sectionParam = searchParams.get('section') ?? undefined;
+        const validSections = new Set([
+          'appearance',
+          'fonts',
+          'projects',
+          'harnesses',
+          'models',
+          'extensions',
+          'devices',
+          'about',
+          'diagnostics',
+        ]);
+        void appRouter.navigate({
+          to: '/nodes/$nodeId/settings',
+          params: { nodeId: activeNodeId },
+          search: sectionParam && validSections.has(sectionParam)
+            ? { section: sectionParam as never }
+            : {},
+          replace: true,
+        });
+        return;
+      }
+
       const currentPath = appRouter.state.location.pathname;
       if (currentPath === '/' || currentPath === '/connect') {
         if (activeSessionId) {

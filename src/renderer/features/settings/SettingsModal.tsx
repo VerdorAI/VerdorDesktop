@@ -1,0 +1,730 @@
+/**
+ * `[Renderer]` 居中悬浮大卡片全局设置模态窗（Desktop 1040×720 / Mobile 全屏双步抽屉，对应 `design/0025`）。
+ *
+ * @remarks
+ * - 基于 `@base-ui/react/dialog`，打开时自动挂载 {@link ModalLayerContext} 与
+ *   {@link ModalOcclusionTracker}，协同主进程冻结右侧原生 `WebContentsView`；
+ * - 实现严格单层 `Escape` 拦截：依次优先放行更高层诊断/确认弹窗、收起内嵌 Popover、
+ *   关闭内联注册层、清空搜索关键词，最后才关闭设置大卡片并阻止冒泡穿透；
+ * - 内置跨 7 域即时搜索面板、按运行时能力动态裁剪的检索索引，以及跳转后的
+ *   `requestAnimationFrame` 滚动定位与 `900ms` 温和墨绿脉冲高亮。
+ */
+
+import * as React from 'react';
+import { Dialog as DialogPrimitive } from '@base-ui/react/dialog';
+import { m } from 'motion/react';
+import { ArrowLeft, ChevronRight, Search, X } from 'lucide-react';
+import { ModalLayerContext, ModalOcclusionTracker } from '@/components/ui/modal-layer-context';
+import { EASE_OUT_EXPO, REDUCED_FADE_MAX_MS, TRANSITION_INSTANT } from '@/lib/motion';
+import { cn } from '@/lib/utils';
+import { getPlatformCapabilities } from '@/platform/runtime';
+import { useUiStore, type SettingsSectionId } from '@/stores/ui.store';
+import { SETTINGS_NAV_SECTIONS, searchSettingsItems } from './searchIndex';
+import { SettingsNav } from './SettingsNav';
+import { AppearanceSection } from './sections/AppearanceSection';
+import { DevicesConnectionSection } from './sections/DevicesConnectionSection';
+import { ExtensionsSection } from './sections/ExtensionsSection';
+import { FontsSection } from './sections/FontsSection';
+import { HarnessesModelsSection } from './sections/HarnessesModelsSection';
+import { ProjectsSection } from './sections/ProjectsSection';
+import { ShortcutsAboutSection } from './sections/ShortcutsAboutSection';
+import type { SettingsNavSectionMeta, SettingsSearchItem } from './types';
+
+// ==============================
+// 导出内层 Escape 协调上下文与 Hook
+// ==============================
+
+interface InnerEscapeEntry {
+  readonly id: number;
+  readonly dismiss: () => void;
+}
+
+interface SettingsModalEscapeContextValue {
+  readonly register: (dismiss: () => void) => () => void;
+}
+
+/**
+ * 供设置大卡片内嵌表单或子面板注册单层 `Escape` 收起动作的轻量上下文。
+ */
+export const SettingsModalEscapeContext =
+  React.createContext<SettingsModalEscapeContextValue | null>(null);
+
+/**
+ * `[Renderer]` 在设置大卡片内注册一条高优先级内层 `Escape` 拦截器。
+ *
+ * @remarks
+ * 当 `active` 为 `true` 时，按下 `Escape` 将优先触发 `onDismiss` 并取消关闭整个设置大卡片；
+ * 在非 `SettingsModal` 树内调用时安全空转。
+ *
+ * @param active - 当前内层表单或浮层是否处于打开状态
+ * @param onDismiss - 按下 `Escape` 时执行的收起回调
+ */
+export function useSettingsInnerEscape(active: boolean, onDismiss: () => void): void {
+  const ctx = React.useContext(SettingsModalEscapeContext);
+  const dismissRef = React.useRef(onDismiss);
+  dismissRef.current = onDismiss;
+
+  React.useEffect(() => {
+    if (!ctx || !active) return;
+    return ctx.register(() => dismissRef.current());
+  }, [active, ctx]);
+}
+
+// ==============================
+// 导出居中悬浮大卡片设置模态窗组件
+// ==============================
+
+/** {@link SettingsModal} 组件属性。 */
+export interface SettingsModalProps {
+  /** 可选附加到外层大卡片面板的样式类名。 */
+  readonly className?: string;
+}
+
+const SECTION_META_BY_ID = new Map<SettingsSectionId, SettingsNavSectionMeta>(
+  SETTINGS_NAV_SECTIONS.map((section) => [section.id, section]),
+);
+
+const RECOMMENDED_SEARCH_CHIPS = ['主题', '字体', '项目', '快捷键'] as const;
+const FOCUS_PULSE_DURATION_MS = 900;
+const MOBILE_QUERY = '(max-width: 767px)';
+
+/**
+ * `[Renderer]` 幽篁全局设置居中悬浮大卡片模态窗。
+ */
+export const SettingsModal: React.FC<SettingsModalProps> = ({ className }) => {
+  const open = useUiStore((s) => s.settingsModalOpen);
+  const activeSection = useUiStore((s) => s.settingsActiveSection);
+  const focusRowId = useUiStore((s) => s.settingsFocusRowId);
+  const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
+  const popoverOpenCount = useUiStore((s) => s.popoverOpenCount);
+  const openSettingsModal = useUiStore((s) => s.openSettingsModal);
+  const setSettingsSection = useUiStore((s) => s.setSettingsSection);
+  const closeSettingsModal = useUiStore((s) => s.closeSettingsModal);
+
+  const isMobile = useIsNarrowViewport();
+  const [mobileStep, setMobileStep] = React.useState<'nav' | 'detail'>('nav');
+  const [searchQuery, setSearchQuery] = React.useState('');
+  const [highlightedRowId, setHighlightedRowId] = React.useState<string | null>(null);
+
+  const popupRef = React.useRef<HTMLDivElement | null>(null);
+  const contentScrollRef = React.useRef<HTMLDivElement | null>(null);
+  const searchInputRef = React.useRef<HTMLInputElement | null>(null);
+
+  // 内层 Escape 拦截栈与同 tick Popover 竞态保护
+  const escapeStackRef = React.useRef<InnerEscapeEntry[]>([]);
+  const escapeIdSeedRef = React.useRef(0);
+  const prevPopoverCountRef = React.useRef(popoverOpenCount);
+  const lastPopoverCloseTsRef = React.useRef(0);
+  const captureEscapeGuardRef = React.useRef<{
+    readonly ts: number;
+    readonly hadPopover: boolean;
+    readonly hadHigherDialog: boolean;
+    readonly hadDomInnerEscape: boolean;
+  } | null>(null);
+
+  React.useEffect(() => {
+    if (prevPopoverCountRef.current > 0 && popoverOpenCount === 0) {
+      lastPopoverCloseTsRef.current = nowMs();
+    }
+    prevPopoverCountRef.current = popoverOpenCount;
+  }, [popoverOpenCount]);
+
+  const escapeContextValue = React.useMemo<SettingsModalEscapeContextValue>(
+    () => ({
+      register: (dismiss) => {
+        const id = ++escapeIdSeedRef.current;
+        escapeStackRef.current = [...escapeStackRef.current, { id, dismiss }];
+        return () => {
+          escapeStackRef.current = escapeStackRef.current.filter((entry) => entry.id !== id);
+        };
+      },
+    }),
+    [],
+  );
+
+  const prevOpenForStepRef = React.useRef(false);
+  const prevMobileForStepRef = React.useRef(isMobile);
+
+  // 仅在打开瞬间或跨越窄屏断点时初始化移动端步骤，避免窄屏切回 appearance 时弹回目录（M8）
+  React.useEffect(() => {
+    const justOpened = open && !prevOpenForStepRef.current;
+    const justEnteredMobile = open && isMobile && !prevMobileForStepRef.current;
+    prevOpenForStepRef.current = open;
+    prevMobileForStepRef.current = isMobile;
+
+    if (!open) {
+      setSearchQuery('');
+      setHighlightedRowId(null);
+      setMobileStep('nav');
+      return;
+    }
+
+    if (justOpened || justEnteredMobile) {
+      if (isMobile) {
+        setMobileStep(focusRowId || activeSection !== 'appearance' ? 'detail' : 'nav');
+      } else {
+        setMobileStep('nav');
+      }
+    }
+  }, [activeSection, focusRowId, isMobile, open]);
+
+  // 捕获阶段记录当前按键瞬间是否存在内嵌 Popover、更高层 Dialog 或声明式内联表单
+  React.useEffect(() => {
+    if (!open || typeof window === 'undefined') return;
+
+    const onKeyDownCapture = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      const ui = useUiStore.getState();
+      const hadPopover = ui.popoverOpenCount > 0;
+      const hadHigherDialog = ui.diagnosticsModalOpen || hasExternalDialogOpen(popupRef.current);
+      const hadDomInnerEscape = Boolean(
+        popupRef.current?.querySelector('[data-settings-inner-escape="true"]'),
+      );
+      captureEscapeGuardRef.current = {
+        ts: nowMs(),
+        hadPopover,
+        hadHigherDialog,
+        hadDomInnerEscape,
+      };
+    };
+
+    window.addEventListener('keydown', onKeyDownCapture, true);
+    return () => {
+      window.removeEventListener('keydown', onKeyDownCapture, true);
+    };
+  }, [open]);
+
+  // 监听 settingsActiveSection 与 settingsFocusRowId：定位滚动 + 900ms 温和脉冲高亮
+  React.useEffect(() => {
+    if (!open) return;
+    if (searchQuery.trim().length > 0) return;
+    if (isMobile && mobileStep !== 'detail') return;
+
+    if (!focusRowId) {
+      setHighlightedRowId(null);
+      if (contentScrollRef.current) {
+        contentScrollRef.current.scrollTop = 0;
+      }
+      return;
+    }
+
+    setHighlightedRowId(focusRowId);
+
+    let innerRafId: number | null = null;
+    const outerRafId = window.requestAnimationFrame(() => {
+      innerRafId = window.requestAnimationFrame(() => {
+        const container = contentScrollRef.current;
+        if (!container) return;
+        const selector = `[data-settings-row-id="${escapeAttrValue(focusRowId)}"]`;
+        const target = container.querySelector<HTMLElement>(selector);
+        if (target && typeof target.scrollIntoView === 'function') {
+          target.scrollIntoView({
+            block: 'center',
+            behavior: resolvedMotionMode === 'off' ? 'instant' : 'smooth',
+          });
+        }
+      });
+    });
+
+    const pulseTimer = window.setTimeout(() => {
+      setHighlightedRowId((current) => (current === focusRowId ? null : current));
+    }, FOCUS_PULSE_DURATION_MS);
+
+    return () => {
+      window.cancelAnimationFrame(outerRafId);
+      if (innerRafId !== null) {
+        window.cancelAnimationFrame(innerRafId);
+      }
+      window.clearTimeout(pulseTimer);
+    };
+  }, [activeSection, focusRowId, isMobile, mobileStep, open, resolvedMotionMode, searchQuery]);
+
+  const capabilities = getPlatformCapabilities();
+  const trimmedSearch = searchQuery.trim();
+  const isSearching = trimmedSearch.length > 0;
+
+  const searchResults = React.useMemo(
+    () => (isSearching ? searchSettingsItems(trimmedSearch, capabilities) : []),
+    [capabilities, isSearching, trimmedSearch],
+  );
+
+  const groupedSearchResults = React.useMemo(() => {
+    if (searchResults.length === 0) return [];
+    const bySection = new Map<SettingsSectionId, SettingsSearchItem[]>();
+    for (const item of searchResults) {
+      const list = bySection.get(item.sectionId) ?? [];
+      list.push(item);
+      bySection.set(item.sectionId, list);
+    }
+    return SETTINGS_NAV_SECTIONS.filter((sec) => bySection.has(sec.id)).map((section) => ({
+      section,
+      items: bySection.get(section.id) ?? [],
+    }));
+  }, [searchResults]);
+
+  const activeSectionMeta =
+    SECTION_META_BY_ID.get(activeSection) ?? SETTINGS_NAV_SECTIONS[0];
+
+  const handleSelectSection = React.useCallback(
+    (section: SettingsSectionId) => {
+      setSearchQuery('');
+      setSettingsSection(section);
+      if (isMobile) {
+        setMobileStep('detail');
+      }
+    },
+    [isMobile, setSettingsSection],
+  );
+
+  const handleSelectSearchHit = React.useCallback(
+    (item: SettingsSearchItem) => {
+      setSearchQuery('');
+      openSettingsModal(item.sectionId, item.rowId);
+      if (isMobile) {
+        setMobileStep('detail');
+      }
+    },
+    [isMobile, openSettingsModal],
+  );
+
+  const handleOpenChange = React.useCallback(
+    (nextOpen: boolean, eventDetails: DialogPrimitive.Root.ChangeEventDetails) => {
+      if (nextOpen) return;
+
+      if (eventDetails.reason === 'escape-key') {
+        const nativeEvent = eventDetails.event;
+        const now = nowMs();
+        const guard =
+          captureEscapeGuardRef.current && now - captureEscapeGuardRef.current.ts < 120
+            ? captureEscapeGuardRef.current
+            : null;
+        captureEscapeGuardRef.current = null;
+
+        const ui = useUiStore.getState();
+
+        // 1. 更高层诊断弹窗或嵌套确认弹窗打开时，彻底放行给更高层处理
+        if (
+          ui.diagnosticsModalOpen ||
+          guard?.hadHigherDialog ||
+          hasExternalDialogOpen(popupRef.current)
+        ) {
+          eventDetails.cancel();
+          return;
+        }
+
+        // 2. 内嵌 Popover（如字体下拉选择器）刚处理过或仍打开时，仅收起 Popover 不误关设置大卡片
+        if (
+          ui.popoverOpenCount > 0 ||
+          guard?.hadPopover ||
+          now - lastPopoverCloseTsRef.current < 80
+        ) {
+          nativeEvent.stopPropagation();
+          nativeEvent.preventDefault();
+          eventDetails.cancel();
+          return;
+        }
+
+        // 3. 已注册的内层 Escape 拦截器（如内联展开表单/确认区）优先逐层收起
+        if (escapeStackRef.current.length > 0) {
+          const top = escapeStackRef.current[escapeStackRef.current.length - 1];
+          top.dismiss();
+          nativeEvent.stopPropagation();
+          nativeEvent.preventDefault();
+          eventDetails.cancel();
+          return;
+        }
+
+        // 4. 零耦合 DOM 声明式内联防误关区域
+        if (
+          guard?.hadDomInnerEscape ||
+          popupRef.current?.querySelector('[data-settings-inner-escape="true"]')
+        ) {
+          const innerEl = popupRef.current?.querySelector<HTMLElement>(
+            '[data-settings-inner-escape="true"]',
+          );
+          innerEl?.dispatchEvent(
+            new CustomEvent('verdor:settings-inner-escape', { bubbles: false }),
+          );
+          nativeEvent.stopPropagation();
+          nativeEvent.preventDefault();
+          eventDetails.cancel();
+          return;
+        }
+
+        // 5. 存在搜索词时，优先清空搜索关键词回归当前分区
+        if (searchQuery.trim().length > 0) {
+          setSearchQuery('');
+          nativeEvent.stopPropagation();
+          nativeEvent.preventDefault();
+          eventDetails.cancel();
+          return;
+        }
+
+        // 6. 否则关闭设置大卡片并阻止冒泡至底层工作台
+        nativeEvent.stopPropagation();
+        nativeEvent.preventDefault();
+        closeSettingsModal();
+        return;
+      }
+
+      // 遮罩点击等非按键关闭：若当前有更高层弹窗或内嵌 Popover 处于开启状态，避免连带误关大卡片
+      const ui = useUiStore.getState();
+      if (
+        eventDetails.reason === 'outside-press' &&
+        (ui.popoverOpenCount > 0 ||
+          ui.diagnosticsModalOpen ||
+          hasExternalDialogOpen(popupRef.current))
+      ) {
+        eventDetails.cancel();
+        return;
+      }
+
+      closeSettingsModal();
+    },
+    [closeSettingsModal, searchQuery],
+  );
+
+  const panelMotion = React.useMemo(() => {
+    if (resolvedMotionMode === 'off') {
+      return {
+        initial: false as const,
+        animate: { opacity: 1, y: 0 },
+        transition: TRANSITION_INSTANT,
+      };
+    }
+    if (resolvedMotionMode === 'reduced') {
+      return {
+        initial: { opacity: 0 },
+        animate: { opacity: 1 },
+        transition: { duration: REDUCED_FADE_MAX_MS / 1000, ease: EASE_OUT_EXPO },
+      };
+    }
+    return {
+      initial: { opacity: 0, y: 4 },
+      animate: { opacity: 1, y: 0 },
+      transition: { duration: 0.14, ease: EASE_OUT_EXPO },
+    };
+  }, [resolvedMotionMode]);
+
+  const renderActiveSection = () => {
+    switch (activeSection) {
+      case 'appearance':
+        return <AppearanceSection focusRowId={highlightedRowId} />;
+      case 'fonts':
+        return <FontsSection focusRowId={highlightedRowId} />;
+      case 'projects':
+        return <ProjectsSection focusRowId={highlightedRowId} />;
+      case 'harnesses':
+        return <HarnessesModelsSection focusRowId={highlightedRowId} />;
+      case 'extensions':
+        return <ExtensionsSection focusRowId={highlightedRowId} />;
+      case 'devices':
+        return <DevicesConnectionSection focusRowId={highlightedRowId} />;
+      case 'about':
+        return <ShortcutsAboutSection focusRowId={highlightedRowId} />;
+      default:
+        return <AppearanceSection focusRowId={highlightedRowId} />;
+    }
+  };
+
+  const renderSearchPanel = () => (
+    <div data-slot="settings-search-results" className="flex flex-col gap-5">
+      {groupedSearchResults.length > 0 ? (
+        groupedSearchResults.map(({ section, items }) => (
+          <section key={section.id} className="flex flex-col gap-2">
+            <div className="flex items-center justify-between px-0.5 text-[12px] font-medium text-muted-foreground">
+              <span>{section.title}</span>
+              <span className="tabular text-[11px]">{items.length} 项</span>
+            </div>
+            <div className="divide-y divide-border overflow-hidden rounded-[12px] border border-border bg-card">
+              {items.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  data-slot={`settings-search-hit-${item.id}`}
+                  onClick={() => handleSelectSearchHit(item)}
+                  className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left tx-fast cursor-pointer hover:bg-accent/60"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-[13.5px] font-medium text-foreground">
+                      {item.title}
+                    </div>
+                    <div className="mt-0.5 truncate text-[12px] text-muted-foreground">
+                      {item.description}
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <span className="rounded-[6px] border border-border bg-secondary px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                      {section.title}
+                    </span>
+                    <ChevronRight
+                      className="size-3.5 text-muted-foreground"
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                    />
+                  </div>
+                </button>
+              ))}
+            </div>
+          </section>
+        ))
+      ) : (
+        <div
+          data-slot="settings-search-empty"
+          className="flex flex-col items-center justify-center rounded-[12px] border border-border bg-card px-6 py-12 text-center"
+        >
+          <span
+            aria-hidden="true"
+            className="inline-flex size-10 items-center justify-center rounded-full border border-border bg-secondary text-muted-foreground"
+          >
+            <Search className="size-4" strokeWidth={1.75} />
+          </span>
+          <div className="mt-3 text-[14px] font-medium text-foreground">
+            未找到与『{trimmedSearch}』相关的设置项
+          </div>
+          <div className="mt-1 text-[12.5px] text-muted-foreground">
+            试试切换关键词，或直接点击下方常用检索词：
+          </div>
+          <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+            {RECOMMENDED_SEARCH_CHIPS.map((keyword) => (
+              <button
+                key={keyword}
+                type="button"
+                data-slot={`settings-search-chip-${keyword}`}
+                onClick={() => setSearchQuery(keyword)}
+                className="rounded-[6px] border border-border bg-background px-2.5 py-1 text-[12px] font-medium text-foreground tx-fast cursor-pointer hover:border-primary/45 hover:bg-primary/10 hover:text-primary"
+              >
+                {keyword}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+
+  return (
+    <DialogPrimitive.Root open={open} onOpenChange={handleOpenChange}>
+      <DialogPrimitive.Portal>
+        {open ? <ModalOcclusionTracker /> : null}
+        <DialogPrimitive.Backdrop
+          data-slot="settings-modal-backdrop"
+          className="verdor-modal-backdrop fixed inset-0 z-[var(--z-modal)] bg-[rgba(30,29,26,0.30)] dark:bg-[rgba(10,11,14,0.56)]"
+        />
+        <DialogPrimitive.Viewport
+          className={cn(
+            'pointer-events-none fixed inset-0 z-[var(--z-modal)] flex items-center justify-center',
+            isMobile ? 'p-0' : 'p-4',
+          )}
+        >
+          <DialogPrimitive.Popup
+            ref={popupRef}
+            data-slot="settings-modal"
+            aria-label="设置"
+            className={cn(
+              'verdor-modal-popup pointer-events-auto relative overflow-hidden bg-background text-foreground focus:outline-none',
+              isMobile
+                ? 'fixed inset-0 flex h-[100dvh] w-screen flex-col rounded-none border-0'
+                : 'settings-modal-surface flex h-[min(86vh,720px)] w-[min(92vw,1040px)] rounded-[18px] border border-border',
+              className,
+            )}
+          >
+            <ModalLayerContext.Provider value={true}>
+              <SettingsModalEscapeContext.Provider value={escapeContextValue}>
+                {/* 屏幕阅读器无障碍标题与描述 */}
+                <DialogPrimitive.Title className="sr-only">幽篁设置</DialogPrimitive.Title>
+                <DialogPrimitive.Description className="sr-only">
+                  管理界面外观、三域字体、项目库、智能体与模型、扩展能力、设备连接及快捷键。
+                </DialogPrimitive.Description>
+
+                {isMobile ? (
+                  mobileStep === 'nav' ? (
+                    <div
+                      data-slot="settings-mobile-nav-step"
+                      className="flex min-h-0 flex-1 flex-col bg-[var(--sidebar)]"
+                    >
+                      <header className="flex h-13 shrink-0 items-center justify-between border-b border-border px-4">
+                        <span className="text-[15px] font-semibold text-foreground">设置</span>
+                        <DialogPrimitive.Close
+                          aria-label="关闭设置"
+                          data-slot="settings-modal-close"
+                          className="inline-flex size-8 items-center justify-center rounded-[8px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                        >
+                          <X className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                        </DialogPrimitive.Close>
+                      </header>
+
+                      <SettingsNav
+                        activeSection={activeSection}
+                        onSelectSection={handleSelectSection}
+                        searchQuery={searchQuery}
+                        onSearchQueryChange={setSearchQuery}
+                        searchInputRef={searchInputRef}
+                        isMobile
+                        mobileSearchResultsNode={isSearching ? renderSearchPanel() : undefined}
+                      />
+                    </div>
+                  ) : (
+                    <div
+                      data-slot="settings-mobile-detail-step"
+                      className="flex min-h-0 flex-1 flex-col bg-background"
+                    >
+                      <header className="flex h-13 shrink-0 items-center justify-between gap-2 border-b border-border px-3">
+                        <button
+                          type="button"
+                          data-slot="settings-mobile-back"
+                          onClick={() => setMobileStep('nav')}
+                          className="inline-flex h-8 items-center gap-1 rounded-[8px] px-2 text-[13px] font-medium text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                        >
+                          <ArrowLeft className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                          <span>返回分类</span>
+                        </button>
+                        <div className="min-w-0 flex-1 truncate text-center text-[14.5px] font-semibold text-foreground">
+                          {activeSectionMeta.title}
+                        </div>
+                        <DialogPrimitive.Close
+                          aria-label="关闭设置"
+                          data-slot="settings-modal-close"
+                          className="inline-flex size-8 shrink-0 items-center justify-center rounded-[8px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                        >
+                          <X className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                        </DialogPrimitive.Close>
+                      </header>
+                      <div
+                        ref={contentScrollRef}
+                        data-slot="settings-modal-body"
+                        className="contain-panel min-h-0 flex-1 overflow-y-auto px-4 pt-4 pb-8"
+                      >
+                        <m.div
+                          key={activeSection}
+                          initial={panelMotion.initial}
+                          animate={panelMotion.animate}
+                          transition={panelMotion.transition}
+                        >
+                          {renderActiveSection()}
+                        </m.div>
+                      </div>
+                    </div>
+                  )
+                ) : (
+                  <>
+                    {/* 左侧导览栏（桌面固定 232px） */}
+                    <SettingsNav
+                      activeSection={activeSection}
+                      onSelectSection={handleSelectSection}
+                      searchQuery={searchQuery}
+                      onSearchQueryChange={setSearchQuery}
+                      searchInputRef={searchInputRef}
+                    />
+
+                    {/* 右侧独立滚动内容区 */}
+                    <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
+                      <header className="flex h-[58px] shrink-0 items-center justify-between gap-3 border-b border-border bg-background pr-5 pl-6">
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-[15.5px] font-semibold tracking-[-0.01em] text-foreground">
+                            {isSearching ? `搜索结果 · “${trimmedSearch}”` : activeSectionMeta.title}
+                          </div>
+                          <div className="mt-0.5 truncate text-[12px] text-muted-foreground">
+                            {isSearching
+                              ? `跨全部可用设置域共找到 ${searchResults.length} 项匹配结果`
+                              : activeSectionMeta.subtitle}
+                          </div>
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-2">
+                          <DialogPrimitive.Close
+                            aria-label="关闭设置"
+                            data-slot="settings-modal-close"
+                            className="inline-flex size-7 items-center justify-center rounded-[8px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                          >
+                            <X className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                          </DialogPrimitive.Close>
+                        </div>
+                      </header>
+
+                      <div
+                        ref={contentScrollRef}
+                        data-slot="settings-modal-body"
+                        className="contain-panel min-h-0 flex-1 overflow-y-auto px-6 pt-5 pb-8"
+                      >
+                        {isSearching ? (
+                          renderSearchPanel()
+                        ) : (
+                          <m.div
+                            key={activeSection}
+                            initial={panelMotion.initial}
+                            animate={panelMotion.animate}
+                            transition={panelMotion.transition}
+                          >
+                            {renderActiveSection()}
+                          </m.div>
+                        )}
+                      </div>
+                    </div>
+                  </>
+                )}
+              </SettingsModalEscapeContext.Provider>
+            </ModalLayerContext.Provider>
+          </DialogPrimitive.Popup>
+        </DialogPrimitive.Viewport>
+      </DialogPrimitive.Portal>
+    </DialogPrimitive.Root>
+  );
+};
+SettingsModal.displayName = 'SettingsModal';
+
+// ==============================
+// 私有响应式检测与 DOM 安全工具
+// ==============================
+
+function useIsNarrowViewport(): boolean {
+  const [narrow, setNarrow] = React.useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    if (typeof window.matchMedia === 'function') {
+      return window.matchMedia(MOBILE_QUERY).matches;
+    }
+    return window.innerWidth < 768;
+  });
+
+  React.useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return;
+    }
+    const mq = window.matchMedia(MOBILE_QUERY);
+    const update = () => setNarrow(mq.matches);
+    update();
+    if (typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', update);
+      return () => mq.removeEventListener('change', update);
+    }
+    mq.addListener(update);
+    return () => mq.removeListener(update);
+  }, []);
+
+  return narrow;
+}
+
+function nowMs(): number {
+  return typeof performance !== 'undefined' && typeof performance.now === 'function'
+    ? performance.now()
+    : Date.now();
+}
+
+function hasExternalDialogOpen(selfPopup: HTMLElement | null): boolean {
+  if (typeof document === 'undefined') return false;
+  const dialogs = document.querySelectorAll<HTMLElement>('[role="dialog"]');
+  for (const el of dialogs) {
+    if (el === selfPopup) continue;
+    if (selfPopup && selfPopup.contains(el)) continue;
+    if (el.getAttribute('aria-hidden') === 'true') continue;
+    return true;
+  }
+  return false;
+}
+
+function escapeAttrValue(value: string): string {
+  if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
+    return CSS.escape(value);
+  }
+  return value.replace(/["\\]/g, '\\$&');
+}

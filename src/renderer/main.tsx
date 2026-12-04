@@ -19,16 +19,24 @@ import { createRoot } from 'react-dom/client';
 import 'katex/dist/katex.min.css';
 import 'streamdown/styles.css';
 import { App } from '@/app/App';
+import { syncDocumentFonts, watchBundledFontReady } from '@/lib/fonts';
+import { useUiStore } from '@/stores/ui.store';
 import '@/styles/globals.css';
 
 // ==============================
-// 根容器定位与 React 挂载
+// 根容器定位、首帧字体同步与 React 挂载
 // ==============================
 
 const rootEl = document.getElementById('root');
 if (!rootEl) {
   throw new Error('Root element #root not found');
 }
+
+// 首帧挂载前先将当前默认/初始三域字体同步至 DOM Root，并监听内置等宽字体解码就绪校准终端与 Diff
+syncDocumentFonts(useUiStore.getState().resolvedFonts);
+watchBundledFontReady(() => {
+  useUiStore.getState().bumpCodeFontRevision();
+});
 
 createRoot(rootEl).render(
   <React.StrictMode>

@@ -35,6 +35,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({ paneIdx, pane, c
   const activeMountIdBySession = useProjectStore((state) => state.activeMountIdBySession);
   const setActiveMountForSession = useProjectStore((state) => state.setActiveMountForSession);
   const rightOpen = useUiStore((state) => state.rightOpen);
+  const rowHeight = useUiStore((state) => state.resolvedFonts.fileTreeRowHeightPx);
   const mounts = React.useMemo(
     () => resolveSessionMounts(session, projectsById),
     [projectsById, session],
@@ -170,7 +171,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({ paneIdx, pane, c
           }}
         />
         <div className="flex h-9 shrink-0 items-center justify-between gap-2 px-2 text-xs">
-          <span className="truncate font-mono" title={root}>
+          <span className="truncate font-mono text-[length:var(--code-font-size)]" title={root}>
             {activeMount?.mountAlias || getFileBasename(root) || '未关联项目'}
           </span>
           <button type="button" className={action} title="折叠全部" aria-label="折叠全部" disabled={!root || !expanded.length}
@@ -192,9 +193,9 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({ paneIdx, pane, c
               : searching || search && query !== pane.fsFilter.trim() ? <p className="p-3 text-xs">正在搜索…</p>
               : !searchPaths.length ? <p className="p-3 text-xs text-muted-foreground">无匹配文件</p>
               : searchPaths.map((path) => (
-                  <div key={path} title={path} className="group flex h-7 items-center gap-1.5 px-2 text-xs hover:bg-accent">
+                  <div key={path} title={path} style={{ height: rowHeight }} className="group flex items-center gap-1.5 px-2 text-xs hover:bg-accent">
                     <FileTypeColorIcon filePath={path} size={14} className="shrink-0" />
-                    <button type="button" className="min-w-0 flex-1 truncate text-left font-mono" onClick={() => open(path)}>{path}</button>
+                    <button type="button" className="min-w-0 flex-1 truncate text-left font-mono text-[length:var(--code-font-size)]" onClick={() => open(path)}>{path}</button>
                     {!unsupported && <button type="button" className={action} title="定位到目录树" aria-label={`定位 ${path}`}
                       onClick={() => { open(path); locate(path); }}><LocateFixed className="size-3.5" /></button>}
                     {renderQuote({ path, isDir: false })}

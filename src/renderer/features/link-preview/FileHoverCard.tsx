@@ -103,8 +103,6 @@ function buildHighlightUnsafeCss(
 ): string {
   const baseCss = `
     :host {
-      --diffs-font-size: 11.5px;
-      --diffs-line-height: 18px;
       --diffs-bg: var(--background);
     }
   `;

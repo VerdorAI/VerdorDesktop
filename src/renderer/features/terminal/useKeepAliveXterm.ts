@@ -9,7 +9,16 @@ import '@xterm/xterm/css/xterm.css';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useTerminalStore } from '@/stores/terminal.store';
 import { VERDOR_XTERM_SEARCH, VERDOR_XTERM_THEMES } from './xtermThemes';
-import { acquireTerminalWebgl, loadTerminalWebgl, openTerminalLink, safeFit } from './xtermViewportActions';
+import {
+  acquireTerminalWebgl,
+  clearActiveTerminalWebglAtlas,
+  loadTerminalWebgl,
+  openTerminalLink,
+  safeFit,
+} from './xtermViewportActions';
+
+const DEFAULT_XTERM_FONT_FAMILY =
+  '"Verdor JetBrains Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
 
 interface KeepAliveOptions {
   taskId: string;
@@ -19,6 +28,9 @@ interface KeepAliveOptions {
   ownsViewport: boolean;
   paused: boolean;
   theme: 'dark' | 'light';
+  fontFamily?: string;
+  fontSize?: number;
+  fontRevision?: number;
   cols: number;
   rows: number;
   onInputError: (error: string) => void;
@@ -36,9 +48,19 @@ const watchUsers = new Map<string, number>();
 /** 槽位在挂载期间持有终端实例和输出流，显示状态仅控制渲染器与尺寸同步。 */
 export function useKeepAliveXterm(options: KeepAliveOptions) {
   const { taskId, visible, canAttach, canInput, ownsViewport, paused, theme } = options;
+  const effectiveFontFamily = options.fontFamily || DEFAULT_XTERM_FONT_FAMILY;
+  const effectiveFontSize = options.fontSize || 12;
+  const effectiveFontRevision = options.fontRevision ?? 0;
   const host = useRef<HTMLDivElement>(null);
   const instance = useRef<TerminalInstance>(null);
   const current = useRef(options);
+  const fontDirtyRef = useRef(false);
+  const lastFontRef = useRef({
+    fontFamily: effectiveFontFamily,
+    fontSize: effectiveFontSize,
+    fontRevision: effectiveFontRevision,
+  });
+  const measureTriggerRef = useRef<(() => void) | null>(null);
 
   useLayoutEffect(() => {
     current.current = options;
@@ -47,12 +69,21 @@ export function useKeepAliveXterm(options: KeepAliveOptions) {
   useLayoutEffect(() => {
     if (!host.current) return;
     const initial = current.current;
+    const initialFontFamily = initial.fontFamily || DEFAULT_XTERM_FONT_FAMILY;
+    const initialFontSize = initial.fontSize || 12;
+    const initialFontRevision = initial.fontRevision ?? 0;
+    lastFontRef.current = {
+      fontFamily: initialFontFamily,
+      fontSize: initialFontSize,
+      fontRevision: initialFontRevision,
+    };
+    fontDirtyRef.current = false;
     const term = new Terminal({
       cols: initial.cols || 80,
       rows: initial.rows || 24,
       scrollback: 5000,
-      fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-      fontSize: 12,
+      fontFamily: initialFontFamily,
+      fontSize: initialFontSize,
       lineHeight: 1.15,
       allowProposedApi: true,
       cursorBlink: initial.canInput,
@@ -169,9 +200,52 @@ export function useKeepAliveXterm(options: KeepAliveOptions) {
   }, [taskId, theme, canInput, paused]);
 
   useLayoutEffect(() => {
+    const term = instance.current?.term;
+    if (!term) return;
+    const prev = lastFontRef.current;
+    const changed =
+      prev.fontFamily !== effectiveFontFamily ||
+      prev.fontSize !== effectiveFontSize ||
+      prev.fontRevision !== effectiveFontRevision;
+    if (!changed) return;
+
+    const onlyRevisionChanged =
+      prev.fontFamily === effectiveFontFamily &&
+      prev.fontSize === effectiveFontSize &&
+      prev.fontRevision !== effectiveFontRevision;
+
+    lastFontRef.current = {
+      fontFamily: effectiveFontFamily,
+      fontSize: effectiveFontSize,
+      fontRevision: effectiveFontRevision,
+    };
+    if (onlyRevisionChanged) {
+      // 内置 .woff2 首帧异步就绪时字族字符串未变；通过一次轻量变更通知 OptionsService 强制触发 CharSizeService 重测字符宽
+      term.options.fontFamily = `${effectiveFontFamily} `;
+    }
+    term.options.fontFamily = effectiveFontFamily;
+    term.options.fontSize = effectiveFontSize;
+    clearActiveTerminalWebglAtlas(taskId);
+
+    if (!current.current.visible) {
+      fontDirtyRef.current = true;
+      return;
+    }
+
+    const frame = requestAnimationFrame(() => {
+      clearActiveTerminalWebglAtlas(taskId);
+      measureTriggerRef.current?.();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [taskId, effectiveFontFamily, effectiveFontSize, effectiveFontRevision]);
+
+  useLayoutEffect(() => {
     const viewport = host.current;
     const terminal = instance.current;
-    if (!visible || !viewport || !terminal) return;
+    if (!visible || !viewport || !terminal) {
+      measureTriggerRef.current = null;
+      return;
+    }
 
     const { term, fit } = terminal;
     let disposed = false;
@@ -216,10 +290,23 @@ export function useKeepAliveXterm(options: KeepAliveOptions) {
         return;
       }
       releaseWebgl ??= acquireTerminalWebgl(taskId, () => new WebglAddon(), (addon) => loadTerminalWebgl(term, addon));
+      if (fontDirtyRef.current) {
+        fontDirtyRef.current = false;
+        clearActiveTerminalWebglAtlas(taskId);
+      }
       synchronizeSize();
     };
+    measureTriggerRef.current = measure;
     const frame = requestAnimationFrame(measure);
-    void document.fonts?.ready.then(measure);
+    void document.fonts?.ready.then(() => {
+      if (disposed) return;
+      // 确保字体集解码完毕后重新测量单字符像素宽度，避免首帧沿用回退等宽字体度量
+      const activeFamily = current.current.fontFamily || DEFAULT_XTERM_FONT_FAMILY;
+      term.options.fontFamily = `${activeFamily} `;
+      term.options.fontFamily = activeFamily;
+      clearActiveTerminalWebglAtlas(taskId);
+      measure();
+    });
     const observer = new ResizeObserver(() => {
       clearTimeout(debounce);
       debounce = setTimeout(measure, 80);
@@ -227,6 +314,7 @@ export function useKeepAliveXterm(options: KeepAliveOptions) {
     observer.observe(viewport);
     return () => {
       disposed = true;
+      measureTriggerRef.current = null;
       cancelAnimationFrame(frame);
       clearTimeout(debounce);
       observer.disconnect();

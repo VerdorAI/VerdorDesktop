@@ -255,10 +255,10 @@ function GitDiffSection({ root, file, mode, collapsed, scroll, attach, toggle, o
       <header className="sticky top-0 z-10 flex min-h-8 items-center gap-1.5 border-b border-border bg-background px-2 text-xs">
         <button type="button" onClick={toggle} className="flex min-w-0 flex-1 items-center gap-1.5 text-left" aria-expanded={!collapsed}>
           {collapsed ? <ChevronRight className="size-3.5 shrink-0" /> : <ChevronDown className="size-3.5 shrink-0" />}
-          <span className="shrink-0 font-medium">{getFileBasename(file.path)}</span>
-          <span className="truncate text-muted-foreground" title={file.path}>{file.path.slice(0, file.path.lastIndexOf('/') + 1)}</span>
+          <span className="shrink-0 font-mono text-[length:var(--code-font-size)] font-medium">{getFileBasename(file.path)}</span>
+          <span className="truncate font-mono text-[length:var(--code-font-size)] text-muted-foreground" title={file.path}>{file.path.slice(0, file.path.lastIndexOf('/') + 1)}</span>
         </button>
-        <span className={cn('rounded bg-muted px-1 font-mono', conflict && 'text-amber')}>{gitStatusLetter(file.status)}</span>
+        <span className={cn('rounded bg-muted px-1 font-mono text-[length:var(--code-font-size)]', conflict && 'text-amber')}>{gitStatusLetter(file.status)}</span>
         <DiffFlipCounter added={diff?.additions ?? file.added ?? 0} removed={diff?.deletions ?? file.removed ?? 0} onOpenDiff={() => section.current?.scrollIntoView?.()} />
         {comments.length > 0 && <button type="button" className="rounded bg-review/15 px-1.5 text-review" title="跳到文件批注"
           onClick={() => onComment(comments[0])}>{comments.length}</button>}
@@ -289,7 +289,7 @@ function GitDiffSection({ root, file, mode, collapsed, scroll, attach, toggle, o
                   const item = metadata as PendingReviewComment;
                   return (
                     <div className="flex items-start gap-2 border-l-2 border-review bg-review/15 px-3 py-1 text-xs text-review">
-                      <button type="button" className="whitespace-nowrap font-mono" onClick={() => onComment(item)}>L{item.startLine}–L{item.endLine}</button>
+                      <button type="button" className="whitespace-nowrap font-mono text-[length:var(--code-font-size)]" onClick={() => onComment(item)}>L{item.startLine}–L{item.endLine}</button>
                       <span className="min-w-0 flex-1 break-words whitespace-pre-wrap">{item.comment}</span>
                       <button type="button" aria-label="删除批注" className="px-1 hover:text-destructive"
                         onClick={() => useWorkspaceStore.getState().removePendingReviewComment(item.id)}>×</button>
@@ -361,7 +361,7 @@ function ReviewDraft({ selection, sheet, scroll, findSection, reserve, onClose, 
         if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) { event.preventDefault(); if (text.trim()) onSubmit(text.trim()); }
       }}>
       <div className="mb-1 flex items-center justify-between gap-2 text-review">
-        <label className="truncate" htmlFor="git-review-comment">{getFileBasename(file.path)} · L{start}–L{end}</label>
+        <label className="truncate font-mono text-[length:var(--code-font-size)]" htmlFor="git-review-comment">{getFileBasename(file.path)} · L{start}–L{end}</label>
         <button className={iconButton} type="button" aria-label="关闭评论" onClick={onClose}>×</button>
       </div>
       <textarea id="git-review-comment" autoFocus value={text} rows={3} onChange={(event) => setText(event.target.value)}

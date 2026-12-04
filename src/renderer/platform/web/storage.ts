@@ -8,6 +8,7 @@
  * Node 单元测试无 `window.localStorage` 环境中自动降级为内存态运行。
  */
 
+import { sanitizeFontPreferences } from '@shared/font-sanitize';
 import type { DesktopPreferences, RemoteNodeProfile } from '@shared/types/index';
 
 // ==============================
@@ -167,7 +168,8 @@ export function readPreferencesFromStorage(): DesktopPreferences {
     const parsed: unknown = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object') return fallback;
     const candidate = parsed as Partial<DesktopPreferences>;
-    return {
+    const sanitizedFonts = sanitizeFontPreferences(candidate.fonts);
+    const result: DesktopPreferences = {
       ...fallback,
       ...candidate,
       markdownPreset:
@@ -192,6 +194,12 @@ export function readPreferencesFromStorage(): DesktopPreferences {
           ? candidate.clientId
           : fallback.clientId,
     };
+    if (sanitizedFonts) {
+      result.fonts = sanitizedFonts;
+    } else {
+      delete result.fonts;
+    }
+    return result;
   } catch {
     return fallback;
   }
@@ -256,7 +264,23 @@ export function patchPreferencesInStorage(
   patch: Partial<DesktopPreferences>,
 ): DesktopPreferences {
   const current = readPreferencesFromStorage();
-  const next: DesktopPreferences = { ...current, ...patch, clientId: current.clientId };
-  writePreferencesToStorage(next);
-  return next;
+  const merged: DesktopPreferences = { ...current, ...patch, clientId: current.clientId };
+  if ('fonts' in patch) {
+    if (patch.fonts === undefined) {
+      delete merged.fonts;
+    } else {
+      const sanitizedPatchFonts = sanitizeFontPreferences(patch.fonts);
+      const combined = sanitizeFontPreferences({
+        ...(current.fonts ?? {}),
+        ...(sanitizedPatchFonts ?? {}),
+      });
+      if (combined) {
+        merged.fonts = combined;
+      } else {
+        delete merged.fonts;
+      }
+    }
+  }
+  writePreferencesToStorage(merged);
+  return merged;
 }

@@ -32,6 +32,7 @@
 import { app, nativeImage } from 'electron';
 import {
   acquireSingleInstanceLock,
+  installAppSessionPermissions,
   registerAppLifecycle,
   resolveAppResourceIconPath,
   setupApplicationMenu,
@@ -90,6 +91,9 @@ if (hasSingleInstanceLock) {
       store: connectionManager.getStore(),
       browserSurfaces,
     });
+    const uninstallSessionPermissions = installAppSessionPermissions({
+      getMainWebContents: () => windowManager?.getMainWindow()?.webContents ?? null,
+    });
     const unregisterIpc = registerVerdorIpc(connectionManager, browserSurfaces, windowManager);
     const unregisterPluginProtocol = registerPluginProtocolHandler(connectionManager);
 
@@ -108,6 +112,7 @@ if (hasSingleInstanceLock) {
       windowManager,
       trayManager,
       unregisterIpc: () => {
+        uninstallSessionPermissions();
         unregisterPluginProtocol();
         unregisterIpc();
       },

@@ -11,9 +11,18 @@ export function safeFit(element: Pick<HTMLElement, 'getBoundingClientRect'>, fit
   return true;
 }
 
-type WebglSlotAddon = Pick<WebglAddon, 'dispose' | 'onContextLoss'>;
+type WebglSlotAddon = Pick<WebglAddon, 'dispose' | 'onContextLoss'> & {
+  clearTextureAtlas?: () => void;
+};
 
-let webglSlot: { taskId: string; release: () => void } | undefined;
+let webglSlot: { taskId: string; release: () => void; clearAtlas: () => void } | undefined;
+
+/** 清理当前活跃终端槽位的 WebGL 纹理图集，避免代码字体/字号热切换后残留旧字形缓存。 */
+export function clearActiveTerminalWebglAtlas(taskId: string): boolean {
+  if (!webglSlot || webglSlot.taskId !== taskId) return false;
+  webglSlot.clearAtlas();
+  return true;
+}
 
 /** 先释放上一槽位才创建下一上下文。返回仅释放本次申请的函数。 */
 export function acquireTerminalWebgl<T extends WebglSlotAddon>(
@@ -22,10 +31,17 @@ export function acquireTerminalWebgl<T extends WebglSlotAddon>(
   load: (addon: T) => void | (() => void),
 ): () => void {
   webglSlot?.release();
-  const slot = { taskId, release };
   let addon: T | undefined;
   let releaseContext: void | (() => void);
   let contextLoss: ReturnType<WebglSlotAddon['onContextLoss']> | undefined;
+  const clearAtlas = () => {
+    try {
+      addon?.clearTextureAtlas?.();
+    } catch {
+      // 上下文丢失或尚未完成初始化时静默忽略图集清理异常。
+    }
+  };
+  const slot = { taskId, release, clearAtlas };
   function release() {
     if (webglSlot !== slot) return;
     webglSlot = undefined;

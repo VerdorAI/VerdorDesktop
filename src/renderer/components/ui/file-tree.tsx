@@ -5,6 +5,7 @@ import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual';
 import { ChevronDown, ChevronRight, Folder, FolderOpen } from 'lucide-react';
 import type { DirectoryEntry__Output } from '@shared/types/index';
 import { FileTypeColorIcon } from '@/components/icons';
+import { useUiStore } from '@/stores/ui.store';
 import { isGitConflict } from '@/stores/workspace/helpers';
 import { cn } from '@/lib/utils';
 
@@ -28,6 +29,7 @@ const ROOT = '.';
 
 export function FileTree({ directories, expanded, selectedPath, revealPath, onExpandedChange, onOpen, renderActions }: FileTreeProps) {
   const scrollRef = React.useRef<HTMLDivElement>(null);
+  const rowHeight = useUiStore((state) => state.resolvedFonts.fileTreeRowHeightPx);
   const data = React.useMemo(() => {
     const items = new Map<string, DirectoryEntry__Output>();
     const children = new Map<string, string[]>();
@@ -64,10 +66,13 @@ export function FileTree({ directories, expanded, selectedPath, revealPath, onEx
   const virtualizer = useVirtualizer({
     count: items.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => 28, overscan: 10,
+    estimateSize: () => rowHeight, overscan: 10,
     rangeExtractor: (range) => [...new Set([...defaultRangeExtractor(range), ...(focusedIndex < 0 ? [] : [focusedIndex])])]
       .sort((a, b) => a - b),
   });
+  React.useLayoutEffect(() => {
+    virtualizer.measure();
+  }, [rowHeight, virtualizer]);
   React.useEffect(() => {
     if (!revealPath) return;
     const index = tree.getItems().findIndex((item) => item.getId() === revealPath);
@@ -95,9 +100,9 @@ export function FileTree({ directories, expanded, selectedPath, revealPath, onEx
               style={{ height: row.size, transform: `translateY(${row.start}px)`, paddingLeft: 8 + item.getItemMeta().level * 14 }}>
               {item.isFolder() ? <><Chevron className="size-3 shrink-0" /><FolderIcon className="size-3.5 shrink-0" /></>
                 : <><span className="w-3 shrink-0" /><FileTypeColorIcon filePath={entry.path} size={14} className="shrink-0" /></>}
-              <span className="min-w-0 flex-1 truncate">{entry.name}</span>
+              <span data-slot="file-tree-entry-name" className="min-w-0 flex-1 truncate font-mono text-[length:var(--code-font-size)]">{entry.name}</span>
               {renderActions?.(entry)}
-              {status && <span className={cn('w-4 shrink-0 text-center font-mono',
+              {status && <span className={cn('w-4 shrink-0 text-center font-mono text-[length:var(--code-font-size)]',
                 status === 'D' ? 'text-destructive' : status === 'A' ? 'text-primary' :
                   status === 'U' ? 'text-muted-foreground' : 'text-amber')}>{status}</span>}
             </div>

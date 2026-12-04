@@ -1,0 +1,311 @@
+import * as React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { HookDispatcher } from './helpers/settings-test-harness';
+
+const hookBridge = vi.hoisted(() => ({ current: null as HookDispatcher | null }));
+const routerState = vi.hoisted(() => ({
+  pathname: '/nodes/node-1',
+  search: {} as Record<string, unknown>,
+  navigate: vi.fn(async () => {}),
+}));
+
+vi.mock('react', async () => {
+  const actual = await vi.importActual<typeof import('react')>('react');
+  const wrapped: typeof actual = {
+    ...actual,
+    useState: ((...a: Parameters<typeof actual.useState>) =>
+      hookBridge.current ? hookBridge.current.useState(...a) : actual.useState(...a)) as typeof actual.useState,
+    useMemo: ((...a: Parameters<typeof actual.useMemo>) =>
+      hookBridge.current ? hookBridge.current.useMemo(...a) : actual.useMemo(...a)) as typeof actual.useMemo,
+    useCallback: ((...a: Parameters<typeof actual.useCallback>) =>
+      hookBridge.current ? hookBridge.current.useCallback(...a) : actual.useCallback(...a)) as typeof actual.useCallback,
+    useRef: ((...a: Parameters<typeof actual.useRef>) =>
+      hookBridge.current ? hookBridge.current.useRef(...a) : actual.useRef(...a)) as typeof actual.useRef,
+    useEffect: ((...a: Parameters<typeof actual.useEffect>) =>
+      hookBridge.current ? hookBridge.current.useEffect(...a) : actual.useEffect(...a)) as typeof actual.useEffect,
+    useContext: ((...a: Parameters<typeof actual.useContext>) =>
+      hookBridge.current ? hookBridge.current.useContext(...a) : actual.useContext(...a)) as typeof actual.useContext,
+  };
+  return { ...wrapped, default: wrapped };
+});
+
+vi.mock('@tanstack/react-router', async () => {
+  const actual = await vi.importActual<typeof import('@tanstack/react-router')>(
+    '@tanstack/react-router',
+  );
+  return {
+    ...actual,
+    useLocation: () => ({ pathname: routerState.pathname, search: routerState.search }),
+    useNavigate: () => routerState.navigate,
+  };
+});
+
+// Node SSR 渲染环境下直读最新 Zustand 状态快照
+vi.mock('zustand', async () => {
+  const actual = await vi.importActual<typeof import('zustand')>('zustand');
+  const createLive: typeof actual.create = ((initializer?: unknown) => {
+    if (typeof initializer !== 'function') {
+      return (innerInitializer: unknown) => createLive(innerInitializer as never);
+    }
+    const store = actual.create(initializer as never);
+    const useLiveStore = (selector?: (state: unknown) => unknown) => {
+      const state = store.getState();
+      return selector ? selector(state) : state;
+    };
+    return Object.assign(useLiveStore, store);
+  }) as typeof actual.create;
+  return { ...actual, create: createLive };
+});
+
+import type { RegisteredRepo__Output } from '@shared/types/index';
+import { WorkbenchShell } from '@/app/layout/WorkbenchShell';
+import { validateSettingsSearch } from '@/app/routes';
+import { SettingsPage } from '@/features/harness-config';
+import { LiveAtelierDeskPreview, searchSettingsItems } from '@/features/settings';
+import { isMacPlatform } from '@/lib/keybindings';
+import { createPlatformCapabilities } from '@/platform/capabilities';
+import { useConnectionStore } from '@/stores/connection.store';
+import { useProjectStore } from '@/stores/project.store';
+import { selectGlobalOverlayOccluded, useUiStore } from '@/stores/ui.store';
+import { mountHookHarness } from './helpers/settings-test-harness';
+
+function makeKeyboardEvent(init: { key: string; metaKey?: boolean; ctrlKey?: boolean }) {
+  const event = new Event('keydown', { cancelable: true }) as Event & {
+    key: string;
+    metaKey: boolean;
+    ctrlKey: boolean;
+    altKey: boolean;
+    shiftKey: boolean;
+    isComposing: boolean;
+  };
+  event.key = init.key;
+  event.metaKey = Boolean(init.metaKey);
+  event.ctrlKey = Boolean(init.ctrlKey);
+  event.altKey = false;
+  event.shiftKey = false;
+  event.isComposing = false;
+  return event;
+}
+
+afterEach(() => {
+  hookBridge.current = null;
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  routerState.pathname = '/nodes/node-1';
+  routerState.search = {};
+  routerState.navigate.mockReset();
+  useUiStore.getState().reset();
+  useConnectionStore.getState().reset();
+  useProjectStore.getState().reset();
+});
+
+describe('Settings Modal 状态流转、快捷键与跨 7 域搜索', () => {
+  it('useUiStore 管理设置悬浮大卡片状态迁移、遮挡信号及 reset 还原', () => {
+    const ui = useUiStore.getState();
+    expect(selectGlobalOverlayOccluded(useUiStore.getState())).toBe(false);
+
+    ui.openSettingsModal('fonts', 'settings-row-code-scale');
+    let snap = useUiStore.getState();
+    expect(snap.settingsModalOpen).toBe(true);
+    expect(snap.settingsActiveSection).toBe('fonts');
+    expect(snap.settingsFocusRowId).toBe('settings-row-code-scale');
+    expect(selectGlobalOverlayOccluded(snap)).toBe(true);
+
+    ui.setSettingsSection('projects');
+    snap = useUiStore.getState();
+    expect(snap.settingsActiveSection).toBe('projects');
+    expect(snap.settingsFocusRowId).toBeNull();
+
+    ui.closeSettingsModal();
+    snap = useUiStore.getState();
+    expect(snap.settingsModalOpen).toBe(false);
+    expect(snap.settingsFocusRowId).toBeNull();
+    expect(selectGlobalOverlayOccluded(snap)).toBe(false);
+
+    ui.openSettingsModal('devices', 'settings-row-verdorhub');
+    ui.reset();
+    snap = useUiStore.getState();
+    expect(snap.settingsModalOpen).toBe(false);
+    expect(snap.settingsActiveSection).toBe('appearance');
+    expect(snap.settingsFocusRowId).toBeNull();
+  });
+
+  it('WorkbenchShell 注册 mod+, 打开设置并按单层 Escape 优先级逐层退出', () => {
+    const fakeWindow = Object.assign(new EventTarget(), { innerWidth: 1440 });
+    vi.stubGlobal('window', fakeWindow);
+
+    const shell = mountHookHarness(hookBridge, WorkbenchShell, {});
+    const mac = isMacPlatform();
+
+    fakeWindow.dispatchEvent(makeKeyboardEvent({ key: ',', metaKey: mac, ctrlKey: !mac }));
+    expect(useUiStore.getState().settingsModalOpen).toBe(true);
+
+    // 四层同时激活时按 diagnostics-modal > settings-modal > command-palette > right-side-sheet 逐层退出
+    useUiStore.setState((prev) => ({
+      ...prev,
+      diagnosticsModalOpen: true,
+      settingsModalOpen: true,
+      commandPaletteOpen: true,
+      panes: [{ ...prev.panes[0], sheetOpen: true }, prev.panes[1]],
+    }));
+
+    fakeWindow.dispatchEvent(makeKeyboardEvent({ key: 'Escape' }));
+    expect(useUiStore.getState().diagnosticsModalOpen).toBe(false);
+    expect(useUiStore.getState().settingsModalOpen).toBe(true);
+    expect(useUiStore.getState().commandPaletteOpen).toBe(true);
+    expect(useUiStore.getState().panes[0].sheetOpen).toBe(true);
+
+    fakeWindow.dispatchEvent(makeKeyboardEvent({ key: 'Escape' }));
+    expect(useUiStore.getState().settingsModalOpen).toBe(false);
+    expect(useUiStore.getState().commandPaletteOpen).toBe(true);
+    expect(useUiStore.getState().panes[0].sheetOpen).toBe(true);
+
+    fakeWindow.dispatchEvent(makeKeyboardEvent({ key: 'Escape' }));
+    expect(useUiStore.getState().commandPaletteOpen).toBe(false);
+    expect(useUiStore.getState().panes[0].sheetOpen).toBe(true);
+
+    fakeWindow.dispatchEvent(makeKeyboardEvent({ key: 'Escape' }));
+    expect(useUiStore.getState().panes[0].sheetOpen).toBe(false);
+
+    shell.unmount();
+    fakeWindow.dispatchEvent(makeKeyboardEvent({ key: ',', metaKey: mac, ctrlKey: !mac }));
+    expect(useUiStore.getState().settingsModalOpen).toBe(false);
+  });
+
+  it.each([
+    { query: '连字', expectedId: 'fonts-code-ligatures', expectedSection: 'fonts' },
+    { query: 'SSH', expectedId: 'devices-add-ssh', expectedSection: 'devices' },
+    { query: '主题', expectedId: 'appearance-theme', expectedSection: 'appearance' },
+    { query: '快捷键', expectedId: 'about-shortcuts', expectedSection: 'about' },
+    { query: '版本', expectedId: 'about-version', expectedSection: 'about' },
+  ])(
+    'searchSettingsItems 支持跨 7 域检索词「$query」命中 $expectedId',
+    ({ query, expectedId, expectedSection }) => {
+      const electronCaps = createPlatformCapabilities('electron');
+      const hits = searchSettingsItems(query, electronCaps);
+      expect(hits.some((item) => item.id === expectedId && item.sectionId === expectedSection)).toBe(
+        true,
+      );
+    },
+  );
+
+  it('searchSettingsItems 在纯 Web 能力下自动剔除 floatPetWindow / localDaemonControl / sshTunnel 条目', () => {
+    const electronCaps = createPlatformCapabilities('electron');
+    const webCaps = createPlatformCapabilities('web');
+
+    expect(searchSettingsItems('独立桌面浮窗', electronCaps).map((i) => i.id)).toContain(
+      'appearance-pet-floating-window',
+    );
+    expect(searchSettingsItems('独立桌面浮窗', webCaps)).toEqual([]);
+
+    expect(searchSettingsItems('本机服务启动方式', electronCaps).map((i) => i.id)).toContain(
+      'devices-local-launch-mode',
+    );
+    expect(searchSettingsItems('本机服务启动方式', webCaps)).toEqual([]);
+
+    expect(searchSettingsItems('SSH', electronCaps).map((i) => i.id)).toContain('devices-add-ssh');
+    expect(searchSettingsItems('SSH', webCaps)).toEqual([]);
+  });
+
+  it('LiveAtelierDeskPreview 同步响应主题、排版预设、阅读字号、链接预览、流式风格与项目数', () => {
+    const repos: RegisteredRepo__Output[] = [
+      {
+        repoId: 'repo-1',
+        displayName: 'VerdorDesktop',
+        originRootPath: '/work/VerdorDesktop',
+        description: '',
+        tags: [],
+        createdUnixMs: '100',
+        updatedUnixMs: '100',
+      },
+      {
+        repoId: 'repo-2',
+        displayName: 'VerdorDaemon',
+        originRootPath: '/work/VerdorDaemon',
+        description: '',
+        tags: [],
+        createdUnixMs: '200',
+        updatedUnixMs: '200',
+      },
+    ];
+    useProjectStore.setState({ registeredRepos: repos });
+
+    useUiStore.setState({
+      theme: 'light',
+      resolvedTheme: 'light',
+      markdownPreset: 'editorial',
+      markdownScale: 'lg',
+      webPreviewEnabled: true,
+      markdownStreamingStyle: 'smooth',
+    });
+    const editorialHtml = renderToStaticMarkup(
+      React.createElement(LiveAtelierDeskPreview, { host: 'appearance' }),
+    );
+    expect(editorialHtml).toContain('data-md-preset="editorial"');
+    expect(editorialHtml).toContain('data-md-scale="lg"');
+    expect(editorialHtml).toContain('纸墨书卷 · 舒展');
+    expect(editorialHtml).toContain('data-slot="atelier-link-preview-card"');
+    expect(editorialHtml).toContain('柔和流式回放');
+    expect(editorialHtml).toMatch(/data-slot="atelier-project-count"[^>]*>2<\/span>/);
+
+    useUiStore.setState({
+      theme: 'dark',
+      resolvedTheme: 'dark',
+      markdownPreset: 'compact',
+      markdownScale: 'sm',
+      webPreviewEnabled: false,
+      markdownStreamingStyle: 'instant',
+    });
+    const compactHtml = renderToStaticMarkup(
+      React.createElement(LiveAtelierDeskPreview, { host: 'fonts' }),
+    );
+    expect(compactHtml).toContain('data-md-preset="compact"');
+    expect(compactHtml).toContain('data-md-scale="sm"');
+    expect(compactHtml).toContain('紧凑工程 · 紧凑');
+    expect(compactHtml).toContain('data-slot="atelier-link-preview-minimal"');
+    expect(compactHtml).toContain('即时直出预览');
+
+    useUiStore.setState({ markdownPreset: 'crisp', markdownScale: 'md' });
+    const crispHtml = renderToStaticMarkup(
+      React.createElement(LiveAtelierDeskPreview, { host: 'appearance' }),
+    );
+    expect(crispHtml).toContain('data-md-preset="crisp"');
+    expect(crispHtml).toContain('清朗现代 · 标准');
+  });
+
+  it('validateSettingsSearch 白名单与 SettingsPage 挂载深链映射至对应弹窗与分类', () => {
+    expect(validateSettingsSearch({ section: 'projects' })).toEqual({ section: 'projects' });
+    expect(validateSettingsSearch({ section: 'models' })).toEqual({ section: 'models' });
+    expect(validateSettingsSearch({ section: 'diagnostics' })).toEqual({ section: 'diagnostics' });
+    expect(validateSettingsSearch({ section: 'invalid-tab' })).toEqual({});
+
+    useConnectionStore.setState({ activeNodeId: 'node-alpha' });
+    routerState.pathname = '/nodes/node-alpha/settings';
+
+    routerState.search = { section: 'projects' };
+    const projectsMount = mountHookHarness(hookBridge, SettingsPage, {});
+    expect(useUiStore.getState().settingsModalOpen).toBe(true);
+    expect(useUiStore.getState().settingsActiveSection).toBe('projects');
+    expect(routerState.navigate).toHaveBeenCalledWith({
+      to: '/nodes/$nodeId',
+      params: { nodeId: 'node-alpha' },
+      replace: true,
+    });
+    projectsMount.unmount();
+
+    useUiStore.getState().reset();
+    routerState.search = { section: 'models' };
+    const modelsMount = mountHookHarness(hookBridge, SettingsPage, {});
+    expect(useUiStore.getState().settingsModalOpen).toBe(true);
+    expect(useUiStore.getState().settingsActiveSection).toBe('harnesses');
+    modelsMount.unmount();
+
+    useUiStore.getState().reset();
+    routerState.search = { section: 'diagnostics' };
+    const diagMount = mountHookHarness(hookBridge, SettingsPage, {});
+    expect(useUiStore.getState().diagnosticsModalOpen).toBe(true);
+    expect(useUiStore.getState().settingsModalOpen).toBe(false);
+    diagMount.unmount();
+  });
+});

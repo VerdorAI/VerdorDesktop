@@ -76,6 +76,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
   const open = useUiStore((s) => s.commandPaletteOpen);
   const setOpen = useUiStore((s) => s.setCommandPaletteOpen);
   const setDiagnosticsModalOpen = useUiStore((s) => s.setDiagnosticsModalOpen);
+  const openSettingsModal = useUiStore((s) => s.openSettingsModal);
   const resolvedTheme = useUiStore((s) => s.resolvedTheme);
   const setTheme = useUiStore((s) => s.setTheme);
   const motionMode = useUiStore((s) => s.motionMode);
@@ -246,6 +247,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
         setMotionMode,
         pushToast,
         openDiagnosticsModal,
+        openSettingsModal,
         navigateTo: ({ to, params }) => {
           void navigate({ to: to as never, params: params as never });
         },
@@ -276,6 +278,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
       setMotionMode,
       pushToast,
       openDiagnosticsModal,
+      openSettingsModal,
       navigate,
     ],
   );

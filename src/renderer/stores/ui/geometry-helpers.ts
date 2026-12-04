@@ -174,7 +174,8 @@ export function deriveSidebarSessionIndicator(params: {
  * 汇总判断当前是否存在任一全局悬浮层正在遮挡底层原生 Electron `WebContentsView`（`design/0013`）。
  *
  * @remarks
- * 当命令面板、Popover、Modal、边缘拖拽或悬浮预览任一激活时返回 `true`，通知宿主通过 `capturePage()` 冻结原生视口。
+ * 当命令面板、设置悬浮大卡片、Popover、Modal、边缘拖拽或悬浮预览任一激活时返回 `true`，
+ * 通知宿主通过 `capturePage()` 冻结原生视口。
  *
  * @param state - 遮挡信号只读快照
  * @returns 若需要触发全局冻结遮挡则返回 `true`
@@ -182,6 +183,7 @@ export function deriveSidebarSessionIndicator(params: {
 export function selectGlobalOverlayOccluded(state: OverlayOcclusionSnapshot): boolean {
   return (
     state.commandPaletteOpen ||
+    Boolean(state.settingsModalOpen) ||
     state.popoverOpenCount > 0 ||
     state.modalOpenCount > 0 ||
     state.rightDragging ||

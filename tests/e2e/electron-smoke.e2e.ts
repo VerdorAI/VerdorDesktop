@@ -215,7 +215,7 @@ describe('Wave 4 E2E · Part A: Real Electron Production Bundle + Isolated $HOME
     expect(connInfo.directCertSha256).toMatch(/^[0-9a-f]{64}$/);
     expect(connInfo.hash).toMatch(/^#\/nodes\//);
 
-    // 导航至偏好设置页并在 file:// 协议下执行 location.reload() 验证无白屏
+    // 打开居中悬浮设置大卡片并在 file:// 协议下执行 location.reload() 验证无白屏
     await electronApp.page.evalJs(`
       const settingsBtn = document.querySelector('button[aria-label="偏好与系统设置"]');
       if (!settingsBtn) throw new Error('Missing 偏好与系统设置 button');
@@ -224,11 +224,11 @@ describe('Wave 4 E2E · Part A: Real Electron Production Bundle + Isolated $HOME
     await waitFor(
       () =>
         electronApp.page.evalJs<boolean>(
-          `return Boolean(document.querySelector('[data-slot="settings-page"]'));`,
+          `return Boolean(document.querySelector('[data-slot="settings-modal"]'));`,
         ),
       8_000,
       80,
-      'SettingsPage mount in Electron',
+      'SettingsModal mount in Electron',
     );
 
     await electronApp.page.reload(false);

@@ -1,0 +1,290 @@
+/**
+ * `[Renderer]` 设置悬浮大卡片「通用与外观」分区面板（对应 `design/0025`）。
+ */
+
+import * as React from 'react';
+import { useRouter } from '@tanstack/react-router';
+import { ArrowRight, ExternalLink } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { getPlatformCapabilities } from '@/platform/runtime';
+import { usePetStore, type PetPlacement } from '@/stores/pet.store';
+import {
+  useUiStore,
+  type MarkdownReadingScale,
+  type MarkdownStreamingStyle,
+  type MarkdownTypographyPreset,
+  type MotionMode,
+  type ThemeMode,
+} from '@/stores/ui.store';
+import {
+  SettingsGroupCard,
+  SettingsRow,
+  SettingsSegmentedControl,
+  SettingsSwitch,
+  type SettingsSegmentOption,
+} from '../components/SettingRow';
+import { LiveAtelierDeskPreview } from '../LiveAtelierDeskPreview';
+
+// ==============================
+// 导出属性契约与通用外观设置分区
+// ==============================
+
+/** {@link AppearanceSection} 组件属性。 */
+export interface AppearanceSectionProps {
+  /** 从跨分组搜索或深链跳转过来时需要脉冲高亮的目标行标识。 */
+  readonly focusRowId?: string | null;
+}
+
+const THEME_OPTIONS: readonly SettingsSegmentOption<ThemeMode>[] = Object.freeze([
+  { value: 'light', label: '日和浅色', dataSlot: 'settings-theme-light' },
+  { value: 'dark', label: '墨竹暗色', dataSlot: 'settings-theme-dark' },
+  { value: 'system', label: '跟随系统', dataSlot: 'settings-theme-system' },
+]);
+
+const MOTION_OPTIONS: readonly SettingsSegmentOption<MotionMode>[] = Object.freeze([
+  { value: 'full', label: '标准', dataSlot: 'settings-motion-full' },
+  { value: 'reduced', label: '精简', dataSlot: 'settings-motion-reduced' },
+  { value: 'off', label: '关闭', dataSlot: 'settings-motion-off' },
+  { value: 'system', label: '跟随系统', dataSlot: 'settings-motion-system' },
+]);
+
+const MARKDOWN_PRESET_OPTIONS: readonly SettingsSegmentOption<MarkdownTypographyPreset>[] =
+  Object.freeze([
+    { value: 'crisp', label: '清朗现代', dataSlot: 'settings-markdown-preset-crisp' },
+    { value: 'editorial', label: '纸墨书卷', dataSlot: 'settings-markdown-preset-editorial' },
+    { value: 'compact', label: '紧凑工程', dataSlot: 'settings-markdown-preset-compact' },
+  ]);
+
+const MARKDOWN_SCALE_OPTIONS: readonly SettingsSegmentOption<MarkdownReadingScale>[] =
+  Object.freeze([
+    { value: 'sm', label: '紧凑', dataSlot: 'settings-markdown-scale-sm' },
+    { value: 'md', label: '标准', dataSlot: 'settings-markdown-scale-md' },
+    { value: 'lg', label: '舒展', dataSlot: 'settings-markdown-scale-lg' },
+  ]);
+
+const MARKDOWN_STREAMING_OPTIONS: readonly SettingsSegmentOption<MarkdownStreamingStyle>[] =
+  Object.freeze([
+    { value: 'smooth', label: '柔和流式', dataSlot: 'settings-markdown-streaming-smooth' },
+    { value: 'instant', label: '即时直出', dataSlot: 'settings-markdown-streaming-instant' },
+  ]);
+
+/**
+ * `[Renderer]` 设置大卡片「通用与外观」分区。
+ *
+ * @remarks
+ * 顶部嵌入 {@link LiveAtelierDeskPreview}，下方依次收敛「视觉与交互节奏」与「对话阅读与排版」
+ * 两大同心圆角分组卡片，并在纯 Web 宿主下自动裁剪桌面独占的幽篁灵独立浮窗选项。
+ */
+export const AppearanceSection: React.FC<AppearanceSectionProps> = ({ focusRowId }) => {
+  const router = useRouter({ warn: false });
+
+  const theme = useUiStore((s) => s.theme);
+  const setTheme = useUiStore((s) => s.setTheme);
+  const motionMode = useUiStore((s) => s.motionMode);
+  const setMotionMode = useUiStore((s) => s.setMotionMode);
+  const webPreviewEnabled = useUiStore((s) => s.webPreviewEnabled);
+  const setWebPreviewEnabled = useUiStore((s) => s.setWebPreviewEnabled);
+  const markdownPreset = useUiStore((s) => s.markdownPreset);
+  const setMarkdownPreset = useUiStore((s) => s.setMarkdownPreset);
+  const markdownScale = useUiStore((s) => s.markdownScale);
+  const setMarkdownScale = useUiStore((s) => s.setMarkdownScale);
+  const markdownStreamingStyle = useUiStore((s) => s.markdownStreamingStyle);
+  const setMarkdownStreamingStyle = useUiStore((s) => s.setMarkdownStreamingStyle);
+
+  const petPlacement = usePetStore((s) => s.placement);
+  const setPetPlacement = usePetStore((s) => s.setPlacement);
+
+  const capabilities = getPlatformCapabilities();
+
+  const petOptions = React.useMemo<readonly SettingsSegmentOption<PetPlacement>[]>(
+    () =>
+      capabilities.canFloatPetWindow
+        ? [
+            { value: 'docked', label: '侧栏停靠', dataSlot: 'settings-pet-docked-option' },
+            {
+              value: 'overlay',
+              label: '独立桌面浮窗',
+              dataSlot: 'settings-pet-overlay-option',
+            },
+            { value: 'hidden', label: '隐藏', dataSlot: 'settings-pet-hidden-option' },
+          ]
+        : [
+            { value: 'docked', label: '侧栏停靠', dataSlot: 'settings-pet-docked-option' },
+            { value: 'hidden', label: '隐藏', dataSlot: 'settings-pet-hidden-option' },
+          ],
+    [capabilities.canFloatPetWindow],
+  );
+
+  const handleOpenPetOverlay = () => {
+    useUiStore.getState().closeSettingsModal();
+    if (router) {
+      void router.navigate({ to: '/overlay/pet' });
+    } else if (typeof window !== 'undefined') {
+      window.location.hash = '#/overlay/pet';
+    }
+  };
+
+  return (
+    <div
+      data-slot="settings-appearance-section"
+      aria-label="通用与外观"
+      className="flex flex-col gap-5"
+    >
+      {/* 顶部共享活态微缩幽篁书案 */}
+      <div className="flex flex-col gap-2">
+        <div className="px-0.5 text-[12.5px] font-semibold text-foreground">实时效果预览</div>
+        <LiveAtelierDeskPreview host="appearance" />
+      </div>
+
+      {/* 视觉与交互节奏 */}
+      <SettingsGroupCard
+        title="视觉与交互节奏"
+        description="即时联动工作台明暗主题、动效舒适度与幽篁灵静伴形态"
+        dataSlot="settings-appearance-visual-card"
+      >
+        <SettingsRow
+          rowId="settings-row-theme"
+          focused={focusRowId === 'settings-row-theme'}
+          dataSlot="settings-theme"
+          title="界面主题"
+          description="「日和竹影」暖米纸浅色 或「墨竹夜露」暖炭暗色"
+        >
+          <SettingsSegmentedControl
+            value={theme}
+            options={THEME_OPTIONS}
+            onChange={setTheme}
+            ariaLabel="界面主题"
+          />
+        </SettingsRow>
+
+        <SettingsRow
+          rowId="settings-row-motion"
+          focused={focusRowId === 'settings-row-motion'}
+          dataSlot="settings-motion"
+          title="动效档位"
+          description="按需选择标准动效、精简过渡、关闭或跟随系统无障碍设置"
+        >
+          <SettingsSegmentedControl
+            value={motionMode}
+            options={MOTION_OPTIONS}
+            onChange={setMotionMode}
+            ariaLabel="动效档位"
+          />
+        </SettingsRow>
+
+        <SettingsRow
+          rowId="settings-row-pet-placement"
+          focused={focusRowId === 'settings-row-pet-placement'}
+          dataSlot="settings-pet-placement"
+          title="幽篁灵位置"
+          description="默认停靠在侧栏底部，安静陪伴你的工作流"
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <SettingsSegmentedControl
+              value={petPlacement}
+              options={petOptions}
+              onChange={setPetPlacement}
+              ariaLabel="幽篁灵位置"
+            />
+            {capabilities.canFloatPetWindow && petPlacement === 'overlay' ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                data-slot="settings-pet-open-overlay-btn"
+                onClick={handleOpenPetOverlay}
+                className="h-7 rounded-[8px] px-2.5 text-[12px]"
+              >
+                <ExternalLink className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                <span>打开浮窗</span>
+              </Button>
+            ) : null}
+          </div>
+        </SettingsRow>
+
+        <SettingsRow
+          rowId="settings-row-web-preview"
+          focused={focusRowId === 'settings-row-web-preview'}
+          dataSlot="settings-web-preview"
+          title="公网链接自动预览"
+          description="悬停或展示对话中的公网链接时自动获取网页摘要卡片，关闭后仅显示轻量域名提示"
+        >
+          <SettingsSwitch
+            checked={webPreviewEnabled}
+            onCheckedChange={setWebPreviewEnabled}
+            ariaLabel="公网链接自动预览"
+            dataSlot="settings-web-preview-switch"
+          />
+        </SettingsRow>
+      </SettingsGroupCard>
+
+      {/* 对话阅读与排版 */}
+      <SettingsGroupCard
+        title="对话阅读与排版"
+        description="统一调节对话回复、文档精读与长文流式输出节奏"
+        dataSlot="settings-appearance-reading-card"
+      >
+        <SettingsRow
+          rowId="settings-row-markdown-preset"
+          focused={focusRowId === 'settings-row-markdown-preset'}
+          dataSlot="settings-markdown-preset"
+          title="排版风格"
+          description="清朗现代兼顾效率，纸墨书卷舒展优雅，紧凑工程适合高密度审阅"
+        >
+          <SettingsSegmentedControl
+            value={markdownPreset}
+            options={MARKDOWN_PRESET_OPTIONS}
+            onChange={setMarkdownPreset}
+            ariaLabel="排版风格"
+          />
+        </SettingsRow>
+
+        <SettingsRow
+          rowId="settings-row-markdown-scale"
+          focused={focusRowId === 'settings-row-markdown-scale'}
+          dataSlot="settings-markdown-scale"
+          title="阅读字号"
+          description="按需缩放对话正文基准字号与行高比例"
+        >
+          <SettingsSegmentedControl
+            value={markdownScale}
+            options={MARKDOWN_SCALE_OPTIONS}
+            onChange={setMarkdownScale}
+            ariaLabel="阅读字号"
+          />
+        </SettingsRow>
+
+        <SettingsRow
+          rowId="settings-row-markdown-streaming"
+          focused={focusRowId === 'settings-row-markdown-streaming'}
+          dataSlot="settings-markdown-streaming"
+          title="流式呈现"
+          description="柔和流式以自然节奏渐显新字，即时直出则随生成结果立即呈现"
+        >
+          <SettingsSegmentedControl
+            value={markdownStreamingStyle}
+            options={MARKDOWN_STREAMING_OPTIONS}
+            onChange={setMarkdownStreamingStyle}
+            ariaLabel="流式呈现"
+          />
+        </SettingsRow>
+
+        <SettingsRow
+          title="字体与代码字形"
+          description="分别为软件界面、对话内容与代码区域定制字体、代码字号及编程连字"
+        >
+          <button
+            type="button"
+            data-slot="settings-go-fonts-btn"
+            onClick={() => useUiStore.getState().setSettingsSection('fonts')}
+            className="inline-flex h-7 items-center gap-1 rounded-[8px] border border-border bg-background px-2.5 text-[12px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
+          >
+            <span>前往字体设置</span>
+            <ArrowRight className="size-3.5 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+          </button>
+        </SettingsRow>
+      </SettingsGroupCard>
+    </div>
+  );
+};
+AppearanceSection.displayName = 'AppearanceSection';

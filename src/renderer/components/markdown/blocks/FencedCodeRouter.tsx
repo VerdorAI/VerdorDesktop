@@ -450,7 +450,7 @@ export function FencedCodeRouter({
       <pre
         data-slot="markdown-raw-code-block"
         className={cn(
-          'my-3.5 overflow-x-auto rounded-xl border border-border bg-muted/40 px-3.5 py-2.5 font-mono text-[12px] leading-[1.65] text-foreground [overflow-wrap:normal]',
+          'my-3.5 overflow-x-auto rounded-xl border border-border bg-muted/40 px-3.5 py-2.5 verdor-code-surface text-foreground [overflow-wrap:normal]',
         )}
       >
         <code className="whitespace-pre">{code}</code>

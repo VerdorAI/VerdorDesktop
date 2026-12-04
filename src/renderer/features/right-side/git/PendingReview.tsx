@@ -50,7 +50,7 @@ export function PendingReview({ comments, onJump, open, setOpen, sending, setSen
         {comments.map((item) => (
           <li key={item.id} className="flex items-start gap-1 rounded px-1 hover:bg-review/10">
             <button type="button" className="min-w-0 flex-1 py-1 text-left" onClick={() => onJump(item)}>
-              <span className="block truncate font-mono text-review">{item.filePath}:L{item.startLine}–L{item.endLine}</span>
+              <span className="block truncate font-mono text-[length:var(--code-font-size)] text-review">{item.filePath}:L{item.startLine}–L{item.endLine}</span>
               <span className="block truncate" title={item.comment}>{item.comment}</span>
             </button>
             <button type="button" className="p-1 hover:text-destructive" aria-label="删除批注"

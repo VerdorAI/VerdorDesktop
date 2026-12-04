@@ -388,7 +388,7 @@ export function DiffViewer({
       ) : null}
 
       <div
-        className="overflow-auto py-1.5 font-mono text-[12px] leading-[1.65]"
+        className="overflow-auto py-1.5 verdor-code-surface"
         style={maxHeight !== undefined ? { maxHeight } : undefined}
       >
         {canRender ? (

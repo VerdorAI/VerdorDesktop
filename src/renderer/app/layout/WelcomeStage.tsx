@@ -743,16 +743,19 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
 
   const handleOpenSettings = React.useCallback(
     (section: 'projects' | 'harnesses') => {
-      const targetNodeId = activeNodeId || useConnectionStore.getState().activeNodeId;
-      if (!targetNodeId) return;
-      void navigate({
-        to: '/nodes/$nodeId/settings',
-        params: { nodeId: targetNodeId },
-        search: { section },
-      });
+      useUiStore.getState().openSettingsModal(section);
     },
-    [activeNodeId, navigate],
+    [],
   );
+
+  const handleOpenConnectNodes = React.useCallback(() => {
+    const targetNodeId = activeNodeId || useConnectionStore.getState().activeNodeId;
+    if (targetNodeId) {
+      useUiStore.getState().openSettingsModal('devices');
+    } else {
+      void navigate({ to: '/connect' });
+    }
+  }, [activeNodeId, navigate]);
 
   const latestSession = sessions[0] ?? null;
   const activeProviderDisplayName =
@@ -861,7 +864,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
             placeholder={welcomePlaceholder}
             onChooseLegacyWorkspace={() => void handleChooseWorkspace()}
             legacyWorkspaceRoot={effectiveWorkspaceRoot}
-            onOpenConnectNodes={() => void navigate({ to: '/connect' })}
+            onOpenConnectNodes={handleOpenConnectNodes}
             onOpenProjectSettings={() => handleOpenSettings('projects')}
             onOpenSettings={() => handleOpenSettings('harnesses')}
             className="w-full"
@@ -927,7 +930,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
               <button
                 type="button"
                 data-slot="welcome-suggestion-connect-remote"
-                onClick={() => void navigate({ to: '/connect' })}
+                onClick={handleOpenConnectNodes}
                 className="rounded-full border border-border bg-card px-3.5 py-1.5 text-[13px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
               >
                 连接远端设备

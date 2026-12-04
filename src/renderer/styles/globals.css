@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @source "../../../node_modules/streamdown/dist/*.js";
+@import "./fonts.css";
 @import "./themes/biyori-bamboo-light.css";
 @import "./themes/ink-bamboo-dark.css";
 @import "./markdown.css";
@@ -49,9 +50,9 @@
   --color-diff-del-bg: var(--diff-del-bg);
   --color-diff-del-fg: var(--diff-del-fg);
 
-  --font-sans: "Inter", "Noto Sans SC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-sans: var(--font-ui);
   --font-serif: "Instrument Serif", "Noto Serif SC", Georgia, "Songti SC", serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --font-mono: var(--font-code);
 
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
@@ -61,6 +62,21 @@
 }
 
 :root {
+  /* 三域字体语义 Token 与代码排版尺度（design/0024，由字体适配层实时同步） */
+  --font-ui: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI",
+    "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei UI", "Microsoft YaHei",
+    "Source Han Sans SC", "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
+  --font-prose: var(--font-ui);
+  --font-code: "Verdor JetBrains Mono", "JetBrains Mono", "SF Mono", "Cascadia Mono",
+    ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
+    "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei UI", "Microsoft YaHei",
+    "Source Han Sans SC", "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", monospace;
+
+  --code-font-size: 12px;
+  --code-line-height: 20px;
+  --code-font-ligatures: contextual common-ligatures;
+  --code-font-features: "calt" 1, "liga" 1;
+
   --motion-instant: 80ms;
   --motion-fast: 150ms;
   --motion-panel: 220ms;
@@ -153,6 +169,15 @@ html[data-motion="reduced"] {
 
 .tabular {
   font-variant-numeric: tabular-nums;
+}
+
+/* 统一代码表面字族、字号、行高与编程连字语义工具类（design/0024） */
+.verdor-code-surface {
+  font-family: var(--font-code);
+  font-size: var(--code-font-size);
+  line-height: var(--code-line-height);
+  font-variant-ligatures: var(--code-font-ligatures);
+  font-feature-settings: var(--code-font-features);
 }
 
 ::-webkit-scrollbar {
@@ -585,5 +610,60 @@ html[data-motion="off"] .bamboo-sway-subtle {
   html:not([data-motion="full"]) .bamboo-sway,
   html:not([data-motion="full"]) .bamboo-sway-subtle {
     animation: none !important;
+  }
+}
+
+/* 设置悬浮大卡片（design/0025）：1px 顶部极轻镜面内高光与双主题悬浮投影 */
+.settings-modal-surface {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    0 0 0 1px rgba(30, 29, 26, 0.07),
+    0 28px 68px -14px rgba(30, 29, 26, 0.22),
+    0 10px 24px -8px rgba(30, 29, 26, 0.12);
+}
+
+.dark .settings-modal-surface,
+html[data-theme="dark"] .settings-modal-surface {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    0 0 0 1px rgba(255, 255, 255, 0.05),
+    0 28px 72px -12px rgba(6, 7, 10, 0.72),
+    0 10px 28px -8px rgba(6, 7, 10, 0.52);
+}
+
+/* 设置搜索命中行跳转：900ms 温和墨绿描边聚焦脉冲（仅动画 box-shadow 与 border-color） */
+@keyframes settings-row-focus-pulse-kf {
+  0% {
+    border-color: color-mix(in srgb, var(--primary) 72%, var(--border));
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 26%, transparent);
+  }
+  55% {
+    border-color: color-mix(in srgb, var(--primary) 52%, var(--border));
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 16%, transparent);
+  }
+  100% {
+    border-color: var(--border);
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+.settings-row-focus-pulse {
+  border-color: color-mix(in srgb, var(--primary) 56%, var(--border));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 20%, transparent);
+  animation: settings-row-focus-pulse-kf 900ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+html[data-motion="reduced"] .settings-row-focus-pulse,
+html[data-motion="off"] .settings-row-focus-pulse {
+  animation: none !important;
+  border-color: color-mix(in srgb, var(--primary) 56%, var(--border));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 18%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html:not([data-motion="full"]) .settings-row-focus-pulse {
+    animation: none !important;
+    border-color: color-mix(in srgb, var(--primary) 56%, var(--border));
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 18%, transparent);
   }
 }

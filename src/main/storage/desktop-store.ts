@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import { sanitizeFontPreferences } from '../../shared/font-sanitize';
 import type {
   DesktopPreferences,
   RemoteNodeProfile,
@@ -130,11 +131,28 @@ export class DesktopStore {
    */
   public updatePreferences(patch: Partial<DesktopPreferences>): DesktopPreferences {
     const current = this.loadPreferences();
-    return this.savePreferences({
+    const merged: DesktopPreferences = {
       ...current,
       ...patch,
       clientId: current.clientId,
-    });
+    };
+    if ('fonts' in patch) {
+      if (patch.fonts === undefined) {
+        delete merged.fonts;
+      } else {
+        const sanitizedPatchFonts = sanitizeFontPreferences(patch.fonts);
+        const combined = sanitizeFontPreferences({
+          ...(current.fonts ?? {}),
+          ...(sanitizedPatchFonts ?? {}),
+        });
+        if (combined) {
+          merged.fonts = combined;
+        } else {
+          delete merged.fonts;
+        }
+      }
+    }
+    return this.savePreferences(merged);
   }
 
   /**

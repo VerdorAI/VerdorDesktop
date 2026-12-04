@@ -3,9 +3,16 @@
  */
 
 import type { StateCreator } from 'zustand';
+import {
+  normalizeFontPreferences,
+  sanitizeFontPreferenceValue,
+  VALID_CODE_FONT_SCALES,
+} from '@shared/font-sanitize';
+import { resolveFontState, syncDocumentFonts } from '@/lib/fonts';
 import { getVerdorClient } from '@/platform/runtime';
 import {
   INITIAL_CODE_WRAP,
+  INITIAL_FONT_PREFERENCES,
   INITIAL_LOCAL_LAUNCH_MODE,
   INITIAL_MARKDOWN_PRESET,
   INITIAL_MARKDOWN_SCALE,
@@ -29,11 +36,27 @@ import {
   syncDocumentThemeAndMotion,
 } from './geometry-helpers';
 import { createInitialRightPanes, hydratePaneFromPersisted } from './pane-helpers';
-import type { MotionMode, RightPaneState, ThemeMode, UiStoreState } from './types';
+import type {
+  MotionMode,
+  RightPaneState,
+  SettingsSectionId,
+  ThemeMode,
+  UiStoreState,
+} from './types';
 
 // ==============================
 // 内部切片类型与构造工厂
 // ==============================
+
+const VALID_SETTINGS_SECTIONS = new Set<SettingsSectionId>([
+  'appearance',
+  'fonts',
+  'projects',
+  'harnesses',
+  'extensions',
+  'devices',
+  'about',
+]);
 
 // 偏好、侧栏、全局遮挡及系统动作集合。
 type PreferencesSidebarActions = Pick<
@@ -48,6 +71,11 @@ type PreferencesSidebarActions = Pick<
   | 'setMarkdownPreset'
   | 'setMarkdownScale'
   | 'setMarkdownStreamingStyle'
+  | 'setFontPreference'
+  | 'setCodeFontScale'
+  | 'setCodeLigatures'
+  | 'bumpCodeFontRevision'
+  | 'resetFontPreferences'
   | 'setOnboardingCompleted'
   | 'setLocalLaunchMode'
   | 'setSidebarOpen'
@@ -61,6 +89,9 @@ type PreferencesSidebarActions = Pick<
   | 'setCommandPaletteOpen'
   | 'toggleCommandPalette'
   | 'setDiagnosticsModalOpen'
+  | 'openSettingsModal'
+  | 'setSettingsSection'
+  | 'closeSettingsModal'
   | 'adjustPopoverOpenCount'
   | 'setPopoverOpen'
   | 'adjustModalOpenCount'
@@ -126,6 +157,8 @@ export const createPreferencesSidebarSlice: StateCreator<
         prefs.markdownStreamingStyle === 'smooth' || prefs.markdownStreamingStyle === 'instant'
           ? prefs.markdownStreamingStyle
           : INITIAL_MARKDOWN_STREAMING_STYLE;
+      const fontPreferences = normalizeFontPreferences(prefs.fonts);
+      const resolvedFonts = resolveFontState(fontPreferences, get().resolvedFonts);
       const nextState = {
         theme,
         resolvedTheme,
@@ -137,6 +170,8 @@ export const createPreferencesSidebarSlice: StateCreator<
         markdownPreset,
         markdownScale,
         markdownStreamingStyle,
+        fontPreferences,
+        resolvedFonts,
         onboardingCompleted: Boolean(prefs.onboardingCompleted),
         localLaunchMode,
         sidebarOpen: prefs.sidebarOpen ?? true,
@@ -176,6 +211,7 @@ export const createPreferencesSidebarSlice: StateCreator<
         resolvedMotionMode,
         isWindowVisible: get().isWindowVisible,
       });
+      syncDocumentFonts(resolvedFonts);
       return prefs;
     } catch {
       syncDocumentThemeAndMotion({
@@ -183,6 +219,7 @@ export const createPreferencesSidebarSlice: StateCreator<
         resolvedMotionMode: get().resolvedMotionMode,
         isWindowVisible: get().isWindowVisible,
       });
+      syncDocumentFonts(get().resolvedFonts);
       return null;
     }
   },
@@ -256,6 +293,66 @@ export const createPreferencesSidebarSlice: StateCreator<
     set({ markdownStreamingStyle });
     void getVerdorClient()
       .updatePreferences({ markdownStreamingStyle })
+      .catch(() => {});
+  },
+
+  setFontPreference: (domain, value) => {
+    const sanitized = sanitizeFontPreferenceValue(domain, value);
+    if (sanitized === undefined) return;
+    const prevPrefs = get().fontPreferences;
+    const nextPrefs =
+      domain === 'prose'
+        ? { ...prevPrefs, prose: sanitized }
+        : domain === 'ui'
+          ? { ...prevPrefs, ui: sanitized as typeof prevPrefs.ui }
+          : { ...prevPrefs, code: sanitized as typeof prevPrefs.code };
+    const resolvedFonts = resolveFontState(nextPrefs, get().resolvedFonts);
+    set({ fontPreferences: nextPrefs, resolvedFonts });
+    syncDocumentFonts(resolvedFonts);
+    void getVerdorClient()
+      .updatePreferences({ fonts: nextPrefs })
+      .catch(() => {});
+  },
+
+  setCodeFontScale: (codeScale) => {
+    if (!VALID_CODE_FONT_SCALES.has(codeScale)) return;
+    const nextPrefs = { ...get().fontPreferences, codeScale };
+    const resolvedFonts = resolveFontState(nextPrefs, get().resolvedFonts);
+    set({ fontPreferences: nextPrefs, resolvedFonts });
+    syncDocumentFonts(resolvedFonts);
+    void getVerdorClient()
+      .updatePreferences({ fonts: nextPrefs })
+      .catch(() => {});
+  },
+
+  setCodeLigatures: (codeLigatures) => {
+    const nextPrefs = { ...get().fontPreferences, codeLigatures: Boolean(codeLigatures) };
+    const resolvedFonts = resolveFontState(nextPrefs, get().resolvedFonts);
+    set({ fontPreferences: nextPrefs, resolvedFonts });
+    syncDocumentFonts(resolvedFonts);
+    void getVerdorClient()
+      .updatePreferences({ fonts: nextPrefs })
+      .catch(() => {});
+  },
+
+  bumpCodeFontRevision: () => {
+    const prev = get().resolvedFonts;
+    if (!prev.usesBundledCodeFont) return;
+    set({
+      resolvedFonts: Object.freeze({
+        ...prev,
+        codeRevision: prev.codeRevision + 1,
+      }),
+    });
+  },
+
+  resetFontPreferences: () => {
+    const nextPrefs = { ...INITIAL_FONT_PREFERENCES };
+    const resolvedFonts = resolveFontState(nextPrefs, get().resolvedFonts);
+    set({ fontPreferences: nextPrefs, resolvedFonts });
+    syncDocumentFonts(resolvedFonts);
+    void getVerdorClient()
+      .updatePreferences({ fonts: nextPrefs })
       .catch(() => {});
   },
 
@@ -354,6 +451,30 @@ export const createPreferencesSidebarSlice: StateCreator<
 
   setDiagnosticsModalOpen: (diagnosticsModalOpen) => {
     set({ diagnosticsModalOpen });
+  },
+
+  openSettingsModal: (section, focusRowId) => {
+    set((prev) => ({
+      settingsModalOpen: true,
+      settingsActiveSection:
+        section && VALID_SETTINGS_SECTIONS.has(section) ? section : prev.settingsActiveSection,
+      settingsFocusRowId: focusRowId ?? null,
+    }));
+  },
+
+  setSettingsSection: (section) => {
+    if (!VALID_SETTINGS_SECTIONS.has(section)) return;
+    set({
+      settingsActiveSection: section,
+      settingsFocusRowId: null,
+    });
+  },
+
+  closeSettingsModal: () => {
+    set({
+      settingsModalOpen: false,
+      settingsFocusRowId: null,
+    });
   },
 
   adjustPopoverOpenCount: (delta) => {

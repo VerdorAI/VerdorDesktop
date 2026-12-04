@@ -31,6 +31,7 @@ describe('platform/capabilities Electron vs Web matrix', () => {
     expect(caps.canFloatPetWindow).toBe(true);
     expect(caps.canEmbedNativeBrowser).toBe(true);
     expect(caps.canAttachPty).toBe(true);
+    expect(caps.canAutoEnumerateLocalFonts).toBe(true);
     expect(caps.supportedTransports).toEqual([
       'local_uds',
       'direct_tcp',
@@ -52,6 +53,7 @@ describe('platform/capabilities Electron vs Web matrix', () => {
     expect(caps.canFloatPetWindow).toBe(false);
     expect(caps.canEmbedNativeBrowser).toBe(false);
     expect(caps.canAttachPty).toBe(true);
+    expect(caps.canAutoEnumerateLocalFonts).toBe(false);
     expect(caps.supportedTransports).toEqual(['connect_https', 'hub_zk_relay']);
     expect(supportsTransport(caps, 'local_uds')).toBe(false);
     expect(supportsTransport(caps, 'connect_https')).toBe(true);

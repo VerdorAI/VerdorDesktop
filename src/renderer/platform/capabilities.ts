@@ -56,6 +56,8 @@ export interface PlatformCapabilities {
   readonly canEmbedNativeBrowser: boolean;
   /** 是否支持附着到守护进程交互式 PTY 终端并接收流式输出。 */
   readonly canAttachPty: boolean;
+  /** 是否允许无需浏览器权限弹窗直接静默枚举本机已安装字体（Electron 为 `true`，纯 Web 为 `false`）。 */
+  readonly canAutoEnumerateLocalFonts: boolean;
   /** 当前运行时允许选用的传输协议只读列表。 */
   readonly supportedTransports: readonly SupportedTransport[];
 }
@@ -151,6 +153,7 @@ export function createPlatformCapabilities(runtime: RuntimeKind): PlatformCapabi
       canFloatPetWindow: true,
       canEmbedNativeBrowser: true,
       canAttachPty: true,
+      canAutoEnumerateLocalFonts: true,
       supportedTransports: ELECTRON_TRANSPORTS,
     });
   }
@@ -164,6 +167,7 @@ export function createPlatformCapabilities(runtime: RuntimeKind): PlatformCapabi
     canFloatPetWindow: false,
     canEmbedNativeBrowser: false,
     canAttachPty: true,
+    canAutoEnumerateLocalFonts: false,
     supportedTransports: WEB_TRANSPORTS,
   });
 }

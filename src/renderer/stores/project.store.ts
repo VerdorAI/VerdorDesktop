@@ -450,6 +450,9 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
     }
   };
 
+  // 模块私有：按单调递增代次防止慢速旧节点回包覆盖新节点项目库列表与草稿关联（incidents/0008）
+  let loadReposGen = 0;
+
   return {
     registeredRepos: [],
     projectsById: {},
@@ -469,10 +472,14 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
 
     loadRegisteredRepos: async (query = '') => {
       const nodeKey = resolveCurrentNodeKey();
+      const gen = ++loadReposGen;
       set({ loadingRepos: true, lastError: null });
       try {
         const bridge = requireProjectBridge(() => markNodeUnsupported(nodeKey));
         const repos = await bridge.listRegisteredRepos(query);
+        if (gen !== loadReposGen || resolveCurrentNodeKey() !== nodeKey) {
+          return get().registeredRepos;
+        }
         markNodeSupported(nodeKey);
         set((prev) => ({
           registeredRepos: repos,
@@ -485,6 +492,9 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         }));
         return repos;
       } catch (err) {
+        if (gen !== loadReposGen || resolveCurrentNodeKey() !== nodeKey) {
+          return get().registeredRepos;
+        }
         if (isProjectServiceUnimplemented(err)) {
           markNodeUnsupported(nodeKey);
           set({ loadingRepos: false, registeredRepos: [], lastError: null });

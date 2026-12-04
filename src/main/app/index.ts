@@ -31,6 +31,14 @@ export {
   registerAppLifecycle,
   type AppLifecycleDependencies,
 } from './lifecycle';
+export {
+  installAppSessionPermissions,
+  isTrustedAppOrigin,
+  PREVIEW_BROWSER_PARTITION,
+  type InstallAppSessionPermissionsOptions,
+  type PermissionSessionLike,
+  type PermissionWebContentsLike,
+} from './permissions';
 export { resolveAppResourceIconPath } from './resource-icons';
 export { setupApplicationMenu, type ApplicationMenuOptions } from './menu';
 export {

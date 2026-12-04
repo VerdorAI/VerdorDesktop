@@ -3,7 +3,10 @@
  */
 
 import type {
+  CodeFontScale,
+  DesktopFontPreferences,
   DesktopPreferences,
+  FontPreferenceValue,
   LocalRuntimeLaunchMode,
   MarkdownReadingScale,
   MarkdownStreamingStyle,
@@ -12,16 +15,22 @@ import type {
   RightSideFsViewMode,
   RightSideModuleId,
 } from '@shared/types/index';
+import type { FontDomain, ResolvedFontState } from '@/lib/fonts';
 
 // ==============================
 // 共享基础类型重导出
 // ==============================
 
 export type {
+  CodeFontScale,
+  DesktopFontPreferences,
+  FontDomain,
+  FontPreferenceValue,
   LocalRuntimeLaunchMode,
   MarkdownTypographyPreset,
   MarkdownReadingScale,
   MarkdownStreamingStyle,
+  ResolvedFontState,
   RightSideModuleId,
   RightSideFsViewMode,
   PersistedRightPaneState,
@@ -57,6 +66,16 @@ export type RightModuleSheetPolicy = PluginSheetPolicy;
 
 /** 侧边栏单条对话行的互斥状态指示灯枚举，优先级由高到低依次为 `approval_needed > running > unread > idle`。 */
 export type SidebarSessionIndicator = 'approval_needed' | 'running' | 'unread' | 'idle';
+
+/** 设置悬浮大卡片的一级分类标识（与 URL 深链 `?section=` 对齐）。 */
+export type SettingsSectionId =
+  | 'appearance'
+  | 'fonts'
+  | 'projects'
+  | 'harnesses'
+  | 'extensions'
+  | 'devices'
+  | 'about';
 
 // ==============================
 // 导出通知、模块与插件槽位模型
@@ -188,6 +207,8 @@ export interface RightPaneState {
 export interface OverlayOcclusionSnapshot {
   /** 全局命令面板（`⌘K`）是否打开。 */
   readonly commandPaletteOpen: boolean;
+  /** 设置悬浮大卡片模态窗是否打开。 */
+  readonly settingsModalOpen?: boolean;
   /** 当前打开的 Popover 浮层引用计数。 */
   readonly popoverOpenCount: number;
   /** 当前打开的模态对话框引用计数。 */
@@ -252,6 +273,12 @@ export interface UiStoreState {
   commandPaletteOpen: boolean;
   /** L3 按需系统诊断与排障详情弹窗打开状态（不持久化）。 */
   diagnosticsModalOpen: boolean;
+  /** 设置悬浮大卡片是否打开（纯运行时交互态，不持久化）。 */
+  settingsModalOpen: boolean;
+  /** 设置悬浮大卡片当前激活的一级分类（默认 `'appearance'`，不持久化）。 */
+  settingsActiveSection: SettingsSectionId;
+  /** 从搜索或外部入口直达设置大卡片时需滚动并高亮的目标行标识（不持久化）。 */
+  settingsFocusRowId: string | null;
   /** 活跃 Popover 计数（用于原生嵌入式浏览器冻结遮挡判断）。 */
   popoverOpenCount: number;
   /** 活跃 Modal 对话框计数（用于原生嵌入式浏览器冻结遮挡判断）。 */
@@ -273,6 +300,10 @@ export interface UiStoreState {
   markdownScale: MarkdownReadingScale;
   /** Markdown 流式呈现策略（对应 `design/0023`）。 */
   markdownStreamingStyle: MarkdownStreamingStyle;
+  /** 三域字体与代码排版持久化偏好快照（对应 `design/0024`）。 */
+  fontPreferences: Required<DesktopFontPreferences>;
+  /** 解析后的三域字体栈、代码像素尺度与变更版本号快照（对应 `design/0024`）。 */
+  resolvedFonts: ResolvedFontState;
 
   /** 是否已完成首次启动欢迎引导并保存初始接入偏好。 */
   onboardingCompleted: boolean;
@@ -309,6 +340,16 @@ export interface UiStoreState {
   setMarkdownScale: (scale: MarkdownReadingScale) => void;
   /** 切换 Markdown 流式呈现策略并异步持久化。 */
   setMarkdownStreamingStyle: (style: MarkdownStreamingStyle) => void;
+  /** 设置指定语义域（界面 / 对话内容 / 代码）的字体偏好，同步更新 DOM 变量并异步持久化。 */
+  setFontPreference: (domain: FontDomain, value: FontPreferenceValue) => void;
+  /** 切换代码字号三档尺度（紧凑 / 标准 / 舒展），同步更新 DOM 变量与异构渲染载体并异步持久化。 */
+  setCodeFontScale: (scale: CodeFontScale) => void;
+  /** 开启或关闭代码连字，同步更新 DOM 变量并异步持久化。 */
+  setCodeLigatures: (enabled: boolean) => void;
+  /** 内置等宽字体首帧就绪后递增代码字体度量版本号，促使终端与 Diff 校准字符宽度。 */
+  bumpCodeFontRevision: () => void;
+  /** 将三域字体、代码字号与代码连字一键还原为默认值并异步持久化。 */
+  resetFontPreferences: () => void;
   /** 标记是否已完成首次启动欢迎引导并异步持久化。 */
   setOnboardingCompleted: (completed: boolean) => void;
   /** 切换本机运行时默认启动方式（`'ephemeral'` 直接启动 / `'persistent'` 后台运行）并异步持久化。 */
@@ -386,6 +427,12 @@ export interface UiStoreState {
   toggleCommandPalette: () => void;
   /** 设置 L3 按需系统诊断弹窗开关状态（不持久化）。 */
   setDiagnosticsModalOpen: (open: boolean) => void;
+  /** 打开设置悬浮大卡片，可选指定目标分类与滚动定位行标识。 */
+  openSettingsModal: (section?: SettingsSectionId, focusRowId?: string | null) => void;
+  /** 切换设置悬浮大卡片当前分类并清除残留定位行。 */
+  setSettingsSection: (section: SettingsSectionId) => void;
+  /** 关闭设置悬浮大卡片并清除定位行。 */
+  closeSettingsModal: () => void;
   /** 按增量增减活跃 Popover 计数（下限钳位为 `0`）。 */
   adjustPopoverOpenCount: (delta: number) => void;
   /** 以布尔开关形式步进活跃 Popover 计数（`true` 加 1，`false` 减 1）。 */

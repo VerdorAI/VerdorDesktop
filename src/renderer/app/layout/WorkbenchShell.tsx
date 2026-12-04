@@ -9,6 +9,7 @@ import { ToastViewport } from '@/components/common/ToastViewport';
 import { Drawer, DrawerContent, DrawerTitle } from '@/components/ui/drawer';
 import { DiagnosticsModal } from '@/features/harness-config';
 import { FloatingBoardOverlay, RightSideStack } from '@/features/right-side';
+import { SettingsModal } from '@/features/settings';
 import { SidebarHoverPeek, SidebarPanel } from '@/features/sidebar';
 import { dismissTopmostEscapeLayer, registerKeybindings } from '@/lib/keybindings';
 import { cn } from '@/lib/utils';
@@ -52,9 +53,9 @@ export interface WorkbenchShellProps {
  *   - 移动端（`< 768px`）：首次进入自动折叠两侧面板让出全屏聊天宽度，不覆写后续用户手动切换；
  * - **右侧栏与 Keep-Alive 协调**：挂载 `RightSideStack`（在 `/workspace`、`/settings`、`/connect`
  *   全屏路由下自动隐藏），其内部维持离线 Keep-Alive 宿主槽位并广播遮挡事件协调原生 `WebContentsView` 冻结；
- * - **快捷键与单层 Escape 栈**：挂载后自动注册 `mod+k`（命令面板）、`mod+.`（右侧栏）、
- *   `mod+\`（左侧栏）、`mod+n`（新建会话）以及按「命令面板 → 右侧 Sheet → 侧栏 Hover Peek → 侧栏搜索词」
- *   递进退出的单层 `Escape` 栈，卸载时清理全部快捷键监听。
+ * - **快捷键与单层 Escape 栈**：挂载后自动注册 `mod+k`（命令面板）、`mod+,`（打开设置）、
+ *   `mod+.`（右侧栏）、`mod+\`（左侧栏）、`mod+n`（新建会话）以及按「L3 诊断 → 设置大卡片 →
+ *   命令面板 → 右侧 Sheet → 侧栏 Hover Peek → 侧栏搜索词」递进退出的单层 `Escape` 栈，卸载时清理全部快捷键监听。
  */
 export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   children,
@@ -132,6 +133,15 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
         },
       },
       {
+        id: 'workbench.openSettings',
+        combo: 'mod+,',
+        description: '打开设置',
+        allowInInput: true,
+        handler: () => {
+          useUiStore.getState().openSettingsModal();
+        },
+      },
+      {
         id: 'workbench.toggleRightSide',
         combo: 'mod+.',
         description: '展开 / 收起右侧面板',
@@ -191,6 +201,11 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
               id: 'diagnostics-modal',
               isActive: () => ui.diagnosticsModalOpen,
               dismiss: () => ui.setDiagnosticsModalOpen(false),
+            },
+            {
+              id: 'settings-modal',
+              isActive: () => ui.settingsModalOpen,
+              dismiss: () => ui.closeSettingsModal(),
             },
             {
               id: 'command-palette',
@@ -315,8 +330,9 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
         isMobileViewport={isMobileViewport}
       />
 
-      {/* 4. 全局最高层级浮层：命令面板、L3 按需诊断弹窗（Z-40）与 Toast 队列（Z-50） */}
+      {/* 4. 全局最高层级浮层：命令面板、全局设置大卡片、L3 按需诊断弹窗（Z-40）与 Toast 队列（Z-50） */}
       <CommandPalette />
+      <SettingsModal />
       <DiagnosticsModal />
       <ToastViewport />
     </div>

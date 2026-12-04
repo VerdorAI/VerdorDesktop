@@ -15,6 +15,7 @@ import {
   type CachedPluginViewEntry,
 } from '@/features/plugins/sdui/viewCache';
 import { getVerdorClient } from '@/platform/runtime';
+import { useConnectionStore } from './connection.store';
 import { useUiStore, type PluginTabId } from './ui.store';
 import { dispatchPluginNoticeFrame, syncRightSideSlots } from './plugin/helpers';
 import type { PluginStoreState } from './plugin/types';
@@ -24,6 +25,35 @@ import type { PluginStoreState } from './plugin/types';
 // ==============================
 
 export type { PluginStoreState } from './plugin/types';
+
+// ==============================
+// 私有代次与节点守卫辅助
+// ==============================
+
+let refreshPluginsGen = 0;
+
+function resolvePluginNodeKey(): string {
+  const conn = useConnectionStore.getState();
+  return conn.activeNodeId || conn.connection.endpointAddress || 'default';
+}
+
+function isPluginServiceUnimplemented(error: unknown): boolean {
+  if (error && typeof error === 'object') {
+    const errObj = error as { grpcCode?: unknown; code?: unknown; rawCode?: unknown };
+    if (errObj.grpcCode === 12 || errObj.code === 12) return true;
+    for (const candidate of [errObj.code, errObj.rawCode]) {
+      if (typeof candidate === 'string' && candidate.trim().toLowerCase() === 'unimplemented') {
+        return true;
+      }
+    }
+  }
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  return (
+    /\bUNIMPLEMENTED\b/i.test(message) ||
+    /\bHTTP\s+501\b/i.test(message) ||
+    /\bunknown\s+(?:service|method)\b/i.test(message)
+  );
+}
 
 // ==============================
 // 导出 Store 实例
@@ -41,6 +71,8 @@ export const usePluginStore = create<PluginStoreState>((set, get) => ({
   plugins: [],
   pluginsEnabled: true,
   loading: false,
+  lastError: null,
+  unimplemented: false,
   boardStatusItems: [],
   views: {},
   refreshNonceByPlugin: {},
@@ -49,20 +81,39 @@ export const usePluginStore = create<PluginStoreState>((set, get) => ({
   refreshPlugins: async (workspaceRoot = '') => {
     const client = getVerdorClient();
     if (typeof client.listPlugins !== 'function') {
+      set({ lastError: null, unimplemented: true, loading: false });
       return;
     }
-    set({ loading: true });
+    const gen = ++refreshPluginsGen;
+    const expectedNodeKey = resolvePluginNodeKey();
+    set({ loading: true, lastError: null });
     try {
       const res = await client.listPlugins({ workspaceRoot, includeDisabled: true });
+      if (gen !== refreshPluginsGen || resolvePluginNodeKey() !== expectedNodeKey) {
+        return;
+      }
       const plugins = [...res.plugins];
       set({
         plugins,
         pluginsEnabled: res.pluginsEnabled,
         loading: false,
+        lastError: null,
+        unimplemented: Boolean(res.unimplemented),
       });
       syncRightSideSlots(plugins);
-    } catch {
-      set({ loading: false });
+    } catch (err) {
+      if (gen !== refreshPluginsGen || resolvePluginNodeKey() !== expectedNodeKey) {
+        return;
+      }
+      if (isPluginServiceUnimplemented(err)) {
+        set({ loading: false, lastError: null, unimplemented: true });
+      } else {
+        set({
+          loading: false,
+          lastError: err instanceof Error ? err.message : String(err),
+          unimplemented: false,
+        });
+      }
     }
   },
 
@@ -266,11 +317,14 @@ export const usePluginStore = create<PluginStoreState>((set, get) => ({
   setPendingComposeQuote: (quote) => set({ pendingComposeQuote: quote }),
 
   reset: () => {
+    refreshPluginsGen += 1;
     syncRightSideSlots([]);
     set({
       plugins: [],
       pluginsEnabled: true,
       loading: false,
+      lastError: null,
+      unimplemented: false,
       boardStatusItems: [],
       views: {},
       refreshNonceByPlugin: {},

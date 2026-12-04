@@ -11,7 +11,6 @@
  */
 
 import * as React from 'react';
-import { useNavigate } from '@tanstack/react-router';
 import {
   AlertTriangle,
   ChevronDown,
@@ -88,8 +87,6 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
   align = 'start',
   className,
 }) => {
-  const navigate = useNavigate();
-
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const endpointAddress = useConnectionStore((s) => s.connection.endpointAddress);
   const session = useSessionStore((s) => s.view.session);
@@ -212,15 +209,8 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
 
   const handleOpenSettingsLibrary = React.useCallback(() => {
     setOpen(false);
-    const targetNodeId = activeNodeId || useConnectionStore.getState().activeNodeId;
-    if (targetNodeId) {
-      void navigate({
-        to: '/nodes/$nodeId/settings',
-        params: { nodeId: targetNodeId },
-        search: { section: 'projects' },
-      });
-    }
-  }, [activeNodeId, navigate]);
+    useUiStore.getState().openSettingsModal('projects');
+  }, []);
 
   const handleToggleRepoMount = async (repoId: string, existingMount?: ProjectMount__Output) => {
     if (!isSessionMode || !session?.projectId) {

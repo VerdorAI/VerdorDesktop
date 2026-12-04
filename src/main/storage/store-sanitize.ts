@@ -7,6 +7,7 @@ import type {
   RemoteTransportKind,
   RightSideModuleId,
 } from '../../shared/types';
+import { sanitizeFontPreferences } from '../../shared/font-sanitize';
 
 // ==============================
 // 导出内部白名单与原子落盘辅助函数
@@ -236,6 +237,10 @@ export function sanitizePreferences(
     VALID_MARKDOWN_STREAMING_STYLES.has(input.markdownStreamingStyle)
   ) {
     sanitized.markdownStreamingStyle = input.markdownStreamingStyle;
+  }
+  const sanitizedFonts = sanitizeFontPreferences(input.fonts);
+  if (sanitizedFonts) {
+    sanitized.fonts = sanitizedFonts;
   }
 
   return sanitized;

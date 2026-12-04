@@ -235,6 +235,38 @@ export type MarkdownReadingScale = 'sm' | 'md' | 'lg';
 export type MarkdownStreamingStyle = 'smooth' | 'instant';
 
 /**
+ * 单个字体槽位的持久化选择值（`design/0024`）：
+ * - `'default'`：使用该域默认字体栈（代码域默认优先内置 `JetBrains Mono` 拉丁子集 + 系统 CJK）；
+ * - `'inherit-ui'`：仅 `prose` 槽位有效，表示跟随「软件界面字体」；
+ * - `'preset:<id>'`：使用内置跨平台精选字体预设；
+ * - `'system:<family>'`：指定宿主机已安装字体族名（经严格白名单清洗）。
+ */
+export type FontPreferenceValue =
+  | 'default'
+  | 'inherit-ui'
+  | `preset:${string}`
+  | `system:${string}`;
+
+/** 代码区域三档字号尺度（`design/0024`）：`'sm'`（11px）/ `'md'`（12px，默认）/ `'lg'`（13px）。 */
+export type CodeFontScale = 'sm' | 'md' | 'lg';
+
+/**
+ * 三域字体与代码排版偏好配置（`design/0024`，非敏感客户端本地 UI 偏好）。
+ */
+export interface DesktopFontPreferences {
+  /** 软件界面字体（默认 `'default'`；不支持 `'inherit-ui'`）。 */
+  ui?: Exclude<FontPreferenceValue, 'inherit-ui'>;
+  /** 对话输出内容与输入编辑区字体（默认 `'inherit-ui'`，跟随软件界面字体）。 */
+  prose?: FontPreferenceValue;
+  /** 代码字体，含 Right Side Git / 文件系统 / 终端 / Diff（默认 `'default'`）。 */
+  code?: Exclude<FontPreferenceValue, 'inherit-ui'>;
+  /** 代码字号尺度（默认 `'md'`，12px）。 */
+  codeScale?: CodeFontScale;
+  /** 是否启用代码连字（默认 `true`）。 */
+  codeLigatures?: boolean;
+}
+
+/**
  * 保存在 `~/.verdor/desktop/preferences.json`（纯 Web 模式下为 `localStorage`）的非敏感桌面 UI 偏好设置。
  *
  * @remarks
@@ -305,4 +337,6 @@ export interface DesktopPreferences {
   markdownScale?: MarkdownReadingScale;
   /** Markdown 实时流式呈现策略（`design/0023`，默认 `'smooth'`）。 */
   markdownStreamingStyle?: MarkdownStreamingStyle;
+  /** 三域字体适配与代码排版偏好（`design/0024`，缺省时全部回退至各域默认值）。 */
+  fonts?: DesktopFontPreferences;
 }

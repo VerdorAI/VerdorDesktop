@@ -1,6 +1,5 @@
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { RouterContextProvider, createMemoryHistory } from '@tanstack/react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 type HookDispatcher = {
@@ -71,13 +70,12 @@ import type {
   HarnessConfigSummary__Output,
   HarnessInfo__Output,
 } from '@shared/types/index';
-import { createVerdorRouter } from '@/app/routes';
 import {
   HarnessIsolationPanel,
-  SettingsPage,
   isHarnessConfigUpdateUnimplemented,
   type HarnessIsolationPanelProps,
 } from '@/features/harness-config';
+import { HarnessesModelsSection } from '@/features/settings';
 import { setVerdorClientForTests } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useUiStore } from '@/stores/ui.store';
@@ -315,8 +313,8 @@ afterEach(() => {
   }));
 });
 
-describe('SettingsPage & HarnessIsolationPanel (Wave 2A)', () => {
-  it('SettingsPage harnesses 页签诚实标注 supportsSkillIsolation / supportsMcpOverride 与配置模式选项', async () => {
+describe('HarnessesModelsSection & HarnessIsolationPanel (Wave 2A)', () => {
+  it('HarnessesModelsSection 诚实标注 supportsSkillIsolation / supportsMcpOverride 与配置模式选项', () => {
     useConnectionStore.setState((prev) => ({
       ...prev,
       connection: {
@@ -325,17 +323,7 @@ describe('SettingsPage & HarnessIsolationPanel (Wave 2A)', () => {
       },
     }));
 
-    const router = createVerdorRouter(undefined, {
-      history: createMemoryHistory({ initialEntries: ['/connect'] }),
-    });
-    await router.load();
-
-    const html = renderToStaticMarkup(
-      React.createElement(RouterContextProvider, {
-        router,
-        children: React.createElement(SettingsPage, { initialSection: 'harnesses' }),
-      }),
-    );
+    const html = renderToStaticMarkup(React.createElement(HarnessesModelsSection));
 
     expect(html).toContain('data-slot="harness-isolation-panel"');
     expect(html).toContain('Verdor 托管接管（默认）');

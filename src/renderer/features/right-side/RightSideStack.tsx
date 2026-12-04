@@ -41,6 +41,9 @@ export interface RightSideOcclusionEventDetail {
   /** 全局命令面板（`⌘K`）当前是否处于打开状态。 */
   readonly commandPaletteOpen: boolean;
 
+  /** 设置悬浮大卡片模态窗当前是否处于打开状态。 */
+  readonly settingsModalOpen: boolean;
+
   /** 当前活跃打开的 Popover 浮层数量。 */
   readonly popoverOpenCount: number;
 
@@ -118,6 +121,7 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
   const splitRatio = useUiStore((s) => s.splitRatio);
   const panes = useUiStore((s) => s.panes);
   const commandPaletteOpen = useUiStore((s) => s.commandPaletteOpen);
+  const settingsModalOpen = useUiStore((s) => s.settingsModalOpen);
   const popoverOpenCount = useUiStore((s) => s.popoverOpenCount);
   const modalOpenCount = useUiStore((s) => s.modalOpenCount);
   const rightDragging = useUiStore((s) => s.rightDragging);
@@ -134,6 +138,7 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
   const occlusionSnapshot = React.useMemo(
     () => ({
       commandPaletteOpen,
+      settingsModalOpen,
       popoverOpenCount,
       modalOpenCount,
       rightDragging,
@@ -143,6 +148,7 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
     }),
     [
       commandPaletteOpen,
+      settingsModalOpen,
       popoverOpenCount,
       modalOpenCount,
       rightDragging,
@@ -183,6 +189,7 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
       pane0Occluded,
       pane1Occluded,
       commandPaletteOpen,
+      settingsModalOpen,
       popoverOpenCount,
       modalOpenCount,
       rightDragging,
@@ -196,6 +203,7 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
     pane0Occluded,
     pane1Occluded,
     commandPaletteOpen,
+    settingsModalOpen,
     popoverOpenCount,
     modalOpenCount,
     rightDragging,

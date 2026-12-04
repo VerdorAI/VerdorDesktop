@@ -1,12 +1,11 @@
 import * as React from 'react';
-import { useLocation, useNavigate } from '@tanstack/react-router';
+import { useNavigate } from '@tanstack/react-router';
 import {
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
   Search,
-  Server,
   Settings,
   Sun,
 } from 'lucide-react';
@@ -79,7 +78,7 @@ export interface SidebarPanelProps {
  * `[Renderer]` 悬浮双全高工作台左侧主导航边栏。
  *
  * @remarks
- * 依赖 TanStack Router（`useNavigate` / `useLocation`）及 `uiStore` / `connectionStore` / `sessionStore`：
+ * 依赖 TanStack Router（`useNavigate`）及 `uiStore` / `connectionStore` / `sessionStore`：
  * - **严格五段式布局**：顶栏、搜索栏、快捷操作带与底部收口区均保持 `shrink-0` 静止，仅中部 {@link ProjectTree} 承担 `overflow-y-auto no-scrollbar` 滚动；
  * - **Electron macOS 平台适配**：在桌面端非抽屉非预览态（`isElectron && !inDrawer && !isPeek`）下，顶栏启用 `-webkit-app-region: drag` 拖拽区，并保留 `pl-[68px]` 红绿灯窗口控制安全留白，内部按钮标记 `no-drag`；
  * - **右缘 6px 调宽手柄**：仅在桌面固定悬浮卡片模式下挂载，拖拽受 `[SIDEBAR_WIDTH_MIN, SIDEBAR_WIDTH_MAX]` 约束，组件卸载时自动注销全局鼠标监听并清理 `resizing-col` 类名。
@@ -98,7 +97,6 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
   className,
 }) => {
   const navigate = useNavigate();
-  const location = useLocation();
 
   const resolvedTheme = useUiStore((s) => s.resolvedTheme);
   const setTheme = useUiStore((s) => s.setTheme);
@@ -108,11 +106,9 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
   const sidebarQuery = useUiStore((s) => s.sidebarQuery);
   const setSidebarQuery = useUiStore((s) => s.setSidebarQuery);
   const setCommandPaletteOpen = useUiStore((s) => s.setCommandPaletteOpen);
+  const settingsModalOpen = useUiStore((s) => s.settingsModalOpen);
 
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
-  const connection = useConnectionStore((s) => s.connection);
-  const nodes = useConnectionStore((s) => s.nodes);
-  const profiles = useConnectionStore((s) => s.profiles);
 
   const openNewSessionDraft = useSessionStore((s) => s.openNewSessionDraft);
   const registeredRepos = useProjectStore((s) => s.registeredRepos);
@@ -152,26 +148,6 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
   const showTrafficLightSpacer = isElectron;
   const enableHeaderDragRegion = isElectron && !inDrawer && !isPeek;
 
-  const visibleNodeCount = React.useMemo(() => {
-    const localCount =
-      (capabilities.canProbeLocalDaemon ? 1 : 0) + (capabilities.canSpawnSidecar ? 1 : 0);
-    const remoteCount = Math.max(
-      profiles.filter((p) => capabilities.supportedTransports.includes(p.transport)).length,
-      nodes.filter((n) => n.mode === 'remote').length,
-      1, // VerdorHub 端到端加密中继槽位始终计入
-    );
-    return localCount + remoteCount;
-  }, [capabilities, nodes, profiles]);
-
-  const connectionDotClass = React.useMemo(() => {
-    if (connection.status === 'connected') {
-      return connection.handshake?.ephemeral ? 'bg-amber' : 'bg-primary';
-    }
-    if (connection.status === 'connecting') return 'bg-amber dot-running';
-    if (connection.status === 'error') return 'bg-destructive';
-    return 'bg-muted-foreground/45';
-  }, [connection.handshake?.ephemeral, connection.status]);
-
   const handleOpenNewChat = React.useCallback(() => {
     openNewSessionDraft('');
     setDraftRepoIds([]);
@@ -187,16 +163,17 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
   }, [activeNodeId, navigate, onNavigateDone, openNewSessionDraft, setDraftRepoIds]);
 
   const handleOpenNodes = React.useCallback(() => {
-    void navigate({ to: '/connect' });
+    if (activeNodeId) {
+      useUiStore.getState().openSettingsModal('devices');
+    } else {
+      void navigate({ to: '/connect' });
+    }
     onNavigateDone?.();
-  }, [navigate, onNavigateDone]);
+  }, [activeNodeId, navigate, onNavigateDone]);
 
   const handleOpenSettings = React.useCallback(() => {
     if (activeNodeId) {
-      void navigate({
-        to: '/nodes/$nodeId/settings',
-        params: { nodeId: activeNodeId },
-      });
+      useUiStore.getState().openSettingsModal('appearance');
     } else {
       void navigate({ to: '/connect' });
     }
@@ -239,8 +216,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
     [floating, inDrawer, isPeek, setSidebarWidth],
   );
 
-  const isNodesActive = location.pathname === '/connect';
-  const isSettingsActive = location.pathname.endsWith('/settings');
+  const isSettingsActive = settingsModalOpen;
   const isFloatingCard = floating && !inDrawer;
 
   return (
@@ -393,7 +369,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
         ) : null}
       </div>
 
-      {/* 3. 固定主功能快捷带（strict shrink-0，仅保留「新对话」与「节点与连接」） */}
+      {/* 3. 固定主功能快捷带（strict shrink-0，仅保留「新对话」） */}
       <div
         data-slot="sidebar-shortcuts"
         className="shrink-0 space-y-0.5 border-b border-sidebar-border/60 px-2.5 pb-2"
@@ -408,28 +384,6 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
             <span>新对话</span>
           </span>
           <span className="font-mono text-[11px] text-muted-foreground/75">⌘N</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={handleOpenNodes}
-          className={cn(
-            'flex h-8 w-full items-center justify-between rounded-lg px-2.5 text-[13px] tx-fast cursor-pointer hover:bg-sidebar-accent hover:text-foreground',
-            isNodesActive
-              ? 'bg-sidebar-accent font-medium text-foreground'
-              : 'text-sidebar-foreground',
-          )}
-        >
-          <span className="flex items-center gap-2.5">
-            <Server className="size-[15px]" strokeWidth={1.75} />
-            <span>节点与连接</span>
-          </span>
-          <span className="flex items-center gap-1.5">
-            <span className={cn('size-1.5 rounded-full', connectionDotClass)} />
-            <span className="font-mono text-[11.5px] text-muted-foreground tabular">
-              {visibleNodeCount}
-            </span>
-          </span>
         </button>
       </div>
 

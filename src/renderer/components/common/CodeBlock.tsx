@@ -214,7 +214,7 @@ export function CodeBlock({
   const fallback = (
     <div
       className={cn(
-        'overflow-x-auto font-mono text-[12px] leading-[1.65] [overflow-wrap:normal]',
+        'overflow-x-auto verdor-code-surface [overflow-wrap:normal]',
         compact ? 'py-1.5' : 'py-2',
       )}
     >

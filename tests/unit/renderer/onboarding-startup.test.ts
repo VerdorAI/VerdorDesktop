@@ -28,7 +28,7 @@ import type { ConnectionConfig, ConnectionState, LocalDaemonProbeResult } from '
 import { createVerdorRouter } from '@/app/routes';
 import { buildCommandPaletteActionGroups } from '@/components/common/commandPaletteItems';
 import { ConnectionPage } from '@/features/connection';
-import { SettingsPage } from '@/features/harness-config';
+import { AppearanceSection, DevicesConnectionSection } from '@/features/settings';
 import {
   resetVerdorClientForTests,
   setSimulatedRuntimeOverride,
@@ -260,23 +260,40 @@ describe('startup onboarding, default ephemeral runtime & launch mode switching'
     expect(autoConnectHtml).toContain('data-slot="startup-autoconnect-card"');
   });
 
-  it('renders launch mode switcher and removes prototype toggles / resident diagnostics tab in SettingsPage', () => {
+  it('renders launch mode switcher and removes prototype toggles / resident diagnostics tab in settings sections', () => {
     setSimulatedRuntimeOverride('electron');
-    const electronHtml = renderWithRouter(React.createElement(SettingsPage), '/nodes/local/settings');
-    expect(electronHtml).toContain('data-slot="settings-launch-mode"');
-    expect(electronHtml).toContain('data-slot="settings-launch-mode-ephemeral"');
-    expect(electronHtml).toContain('data-slot="settings-launch-mode-persistent"');
-    expect(electronHtml).toContain('随应用启动与退出');
-    expect(electronHtml).toContain('后台常驻运行');
-    expect(electronHtml).toContain('data-slot="settings-pet-overlay-option"');
-    expect(electronHtml).not.toContain('模拟部署运行态');
-    expect(electronHtml).not.toContain('节点与诊断');
+    const electronDevicesHtml = renderWithRouter(
+      React.createElement(DevicesConnectionSection),
+      '/nodes/local',
+    );
+    const electronAppearanceHtml = renderWithRouter(
+      React.createElement(AppearanceSection),
+      '/nodes/local',
+    );
+    expect(electronDevicesHtml).toContain('data-slot="settings-launch-mode"');
+    expect(electronDevicesHtml).toContain('data-slot="settings-launch-mode-ephemeral"');
+    expect(electronDevicesHtml).toContain('data-slot="settings-launch-mode-persistent"');
+    expect(electronDevicesHtml).toContain('随应用启动与退出');
+    expect(electronDevicesHtml).toContain('后台常驻运行');
+    expect(electronAppearanceHtml).toContain('data-slot="settings-pet-overlay-option"');
+    expect(electronDevicesHtml).not.toContain('模拟部署运行态');
+    expect(electronAppearanceHtml).not.toContain('模拟部署运行态');
+    expect(electronDevicesHtml).not.toContain('节点与诊断');
+    expect(electronAppearanceHtml).not.toContain('节点与诊断');
 
-    // 纯 Web 运行态下隐藏不支持的独立桌面浮窗选项
+    // 纯 Web 运行态下隐藏不支持的独立桌面浮窗选项与本机启动方式
     setSimulatedRuntimeOverride('web');
-    const webHtml = renderWithRouter(React.createElement(SettingsPage), '/nodes/web/settings');
-    expect(webHtml).toContain('data-slot="settings-pet-placement"');
-    expect(webHtml).not.toContain('data-slot="settings-pet-overlay-option"');
+    const webDevicesHtml = renderWithRouter(
+      React.createElement(DevicesConnectionSection),
+      '/nodes/web',
+    );
+    const webAppearanceHtml = renderWithRouter(
+      React.createElement(AppearanceSection),
+      '/nodes/web',
+    );
+    expect(webDevicesHtml).not.toContain('data-slot="settings-launch-mode"');
+    expect(webAppearanceHtml).toContain('data-slot="settings-pet-placement"');
+    expect(webAppearanceHtml).not.toContain('data-slot="settings-pet-overlay-option"');
   });
 
   it('exposes on-demand diagnostics action in CommandPalette that opens DiagnosticsModal', () => {

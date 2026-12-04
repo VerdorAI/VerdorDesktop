@@ -171,7 +171,7 @@ export function FilePreviewSheet({ root, path, paneIdx, mode, hasDiff, staged, o
     <div data-slot="right-files-sheet" className="flex min-w-0 flex-1 flex-col overflow-hidden bg-background">
       <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-1 border-b border-border px-2 text-xs">
         <FileTypeColorIcon filePath={path} size={15} className="shrink-0" />
-        <div title={path} className="min-w-20 flex-1 truncate font-mono">{path.split('/').join(' › ')}</div>
+        <div title={path} className="min-w-20 flex-1 truncate font-mono text-[length:var(--code-font-size)]">{path.split('/').join(' › ')}</div>
         {([['source', '源码', true], ['diff', 'Diff', hasDiff], ['render', '渲染', canRender]] as const)
           .map(([value, label, enabled]) => (
             <button key={value} type="button" aria-pressed={currentMode === value} disabled={!enabled}

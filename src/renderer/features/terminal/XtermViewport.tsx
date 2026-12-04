@@ -24,6 +24,9 @@ export function XtermViewport({ task, visible, canAttach }: XtermViewportProps) 
   const searchOpen = useTerminalStore((state) => Boolean(state.searchOpenByTaskId[taskId]));
   const clientId = useConnectionStore((state) => state.connection.clientId);
   const theme = useUiStore((state) => state.resolvedTheme);
+  const codeFontFamily = useUiStore((state) => state.resolvedFonts.code);
+  const codeFontSize = useUiStore((state) => state.resolvedFonts.codeFontSizePx);
+  const codeFontRevision = useUiStore((state) => state.resolvedFonts.codeRevision);
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
   const [caseSensitive, setCaseSensitive] = useState(false);
@@ -36,7 +39,17 @@ export function XtermViewport({ task, visible, canAttach }: XtermViewportProps) 
   const agent = task.scope === 'TASK_SCOPE_SESSION';
   const running = task.status === 'TASK_STATUS_RUNNING';
   const terminal = useKeepAliveXterm({
-    taskId, visible, canAttach, ownsViewport, paused, theme, cols: task.cols, rows: task.rows,
+    taskId,
+    visible,
+    canAttach,
+    ownsViewport,
+    paused,
+    theme,
+    fontFamily: codeFontFamily,
+    fontSize: codeFontSize,
+    fontRevision: codeFontRevision,
+    cols: task.cols,
+    rows: task.rows,
     canInput: canAttach && running && ownsViewport && (!agent || unlocked),
     onInputError: setError,
   });

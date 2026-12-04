@@ -2,7 +2,9 @@
  * `[Renderer]` 桌面壳层布局几何尺寸常量、Sheet 比例边界与右侧内置模块元信息目录。
  */
 
+import { DEFAULT_FONT_PREFERENCES } from '@shared/font-sanitize';
 import type {
+  DesktopFontPreferences,
   LocalRuntimeLaunchMode,
   MarkdownReadingScale,
   MarkdownStreamingStyle,
@@ -212,3 +214,11 @@ export const INITIAL_MARKDOWN_SCALE: MarkdownReadingScale = 'md';
  * @internal
  */
 export const INITIAL_MARKDOWN_STREAMING_STYLE: MarkdownStreamingStyle = 'smooth';
+
+/**
+ * 三域字体与代码排版默认偏好，仅供同目录 Store 初始化与重置使用。
+ *
+ * @internal
+ */
+export const INITIAL_FONT_PREFERENCES: Readonly<Required<DesktopFontPreferences>> =
+  DEFAULT_FONT_PREFERENCES;

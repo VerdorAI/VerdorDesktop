@@ -3,8 +3,10 @@
  */
 
 import { create } from 'zustand';
+import { resolveFontState, syncDocumentFonts } from '@/lib/fonts';
 import {
   INITIAL_CODE_WRAP,
+  INITIAL_FONT_PREFERENCES,
   INITIAL_LOCAL_LAUNCH_MODE,
   INITIAL_MARKDOWN_PRESET,
   INITIAL_MARKDOWN_SCALE,
@@ -66,6 +68,9 @@ export const useUiStore = create<UiStoreState>((set, get, api) => ({
 
   commandPaletteOpen: false,
   diagnosticsModalOpen: false,
+  settingsModalOpen: false,
+  settingsActiveSection: 'appearance',
+  settingsFocusRowId: null,
   popoverOpenCount: 0,
   modalOpenCount: 0,
   rightDragging: false,
@@ -77,6 +82,8 @@ export const useUiStore = create<UiStoreState>((set, get, api) => ({
   markdownPreset: INITIAL_MARKDOWN_PRESET,
   markdownScale: INITIAL_MARKDOWN_SCALE,
   markdownStreamingStyle: INITIAL_MARKDOWN_STREAMING_STYLE,
+  fontPreferences: { ...INITIAL_FONT_PREFERENCES },
+  resolvedFonts: resolveFontState(INITIAL_FONT_PREFERENCES),
   onboardingCompleted: false,
   localLaunchMode: INITIAL_LOCAL_LAUNCH_MODE,
 
@@ -92,6 +99,8 @@ export const useUiStore = create<UiStoreState>((set, get, api) => ({
   reset: () => {
     const resolvedTheme = resolveTheme(INITIAL_THEME_MODE);
     const resolvedMotionMode = resolveMotionMode(INITIAL_MOTION_MODE);
+    const initialFonts = { ...INITIAL_FONT_PREFERENCES };
+    const resolvedFonts = resolveFontState(initialFonts);
     set({
       theme: INITIAL_THEME_MODE,
       resolvedTheme,
@@ -116,6 +125,9 @@ export const useUiStore = create<UiStoreState>((set, get, api) => ({
       inspectorWidth: RIGHT_BASE_WIDTH_DEFAULT,
       commandPaletteOpen: false,
       diagnosticsModalOpen: false,
+      settingsModalOpen: false,
+      settingsActiveSection: 'appearance',
+      settingsFocusRowId: null,
       popoverOpenCount: 0,
       modalOpenCount: 0,
       rightDragging: false,
@@ -126,6 +138,8 @@ export const useUiStore = create<UiStoreState>((set, get, api) => ({
       markdownPreset: INITIAL_MARKDOWN_PRESET,
       markdownScale: INITIAL_MARKDOWN_SCALE,
       markdownStreamingStyle: INITIAL_MARKDOWN_STREAMING_STYLE,
+      fontPreferences: initialFonts,
+      resolvedFonts,
       onboardingCompleted: false,
       localLaunchMode: INITIAL_LOCAL_LAUNCH_MODE,
       isWindowVisible: true,
@@ -136,5 +150,6 @@ export const useUiStore = create<UiStoreState>((set, get, api) => ({
       resolvedMotionMode,
       isWindowVisible: true,
     });
+    syncDocumentFonts(resolvedFonts);
   },
 }));

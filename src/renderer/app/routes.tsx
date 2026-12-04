@@ -32,8 +32,17 @@ export type NodeDrawerKind = 'harnesses' | 'config';
 /** 全屏工作区检查器路由的子视图页签标识。 */
 export type WorkspaceRouteTab = 'changes' | 'worktrees' | 'checkpoints';
 
-/** 设置路由的子分区标识。 */
-export type SettingsRouteSection = 'projects' | 'harnesses' | 'models' | 'diagnostics';
+/** 设置路由的子分区标识（覆盖全局设置大卡片七大分类，并向后兼容 `models` 与 `diagnostics` 深链）。 */
+export type SettingsRouteSection =
+  | 'appearance'
+  | 'fonts'
+  | 'projects'
+  | 'harnesses'
+  | 'models'
+  | 'extensions'
+  | 'devices'
+  | 'about'
+  | 'diagnostics';
 
 /** `/connect` 路由的 URL Search 参数结构。 */
 export interface ConnectSearch {
@@ -99,18 +108,25 @@ export function validateWorkspaceSearch(search: Record<string, unknown>): Worksp
   return {};
 }
 
+const VALID_SETTINGS_ROUTE_SECTIONS: ReadonlySet<string> = new Set<SettingsRouteSection>([
+  'appearance',
+  'fonts',
+  'projects',
+  'harnesses',
+  'models',
+  'extensions',
+  'devices',
+  'about',
+  'diagnostics',
+]);
+
 /**
  * 校验并清洗 `/nodes/$nodeId/settings` 路由的原始 Search 参数。
  */
 export function validateSettingsSearch(search: Record<string, unknown>): SettingsSearch {
   const section = search.section;
-  if (
-    section === 'projects' ||
-    section === 'harnesses' ||
-    section === 'models' ||
-    section === 'diagnostics'
-  ) {
-    return { section };
+  if (typeof section === 'string' && VALID_SETTINGS_ROUTE_SECTIONS.has(section)) {
+    return { section: section as SettingsRouteSection };
   }
   return {};
 }

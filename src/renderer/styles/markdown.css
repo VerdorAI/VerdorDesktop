@@ -86,11 +86,12 @@ html[data-motion="off"] [data-sd-animate-marker]::marker {
  * -------------------------------------------------------------------------- */
 
 .verdor-markdown {
+  --md-font-body: var(--font-prose);
   --md-font-size: 15px;
   --md-line-height: 1.72;
   --md-block-gap: 0.72em;
-  --md-heading-font: var(--font-sans);
-  --md-quote-font: var(--font-sans);
+  --md-heading-font: var(--font-prose);
+  --md-quote-font: var(--font-prose);
   --md-heading-weight: 600;
   --md-h1-size: 1.44em;
   --md-h2-size: 1.22em;
@@ -99,6 +100,7 @@ html[data-motion="off"] [data-sd-animate-marker]::marker {
   --md-code-pad-y: 0.1em;
   --md-code-pad-x: 0.36em;
 
+  font-family: var(--md-font-body);
   font-size: var(--md-font-size);
   line-height: var(--md-line-height);
   color: var(--foreground);
@@ -124,20 +126,24 @@ html[data-motion="off"] [data-sd-animate-marker]::marker {
 
 /* 预设一：清朗现代（crisp，默认） */
 .verdor-markdown[data-md-preset="crisp"] {
-  --md-heading-font: var(--font-sans);
-  --md-quote-font: var(--font-sans);
+  --md-heading-font: var(--font-prose);
+  --md-quote-font: var(--font-prose);
   --md-block-gap: 0.72em;
 }
 
 /* 预设二：纸墨书卷（editorial） */
 .verdor-markdown[data-md-preset="editorial"] {
-  --md-heading-font: var(--font-serif);
-  --md-quote-font: var(--font-serif);
   --md-line-height: 1.82;
   --md-block-gap: 0.86em;
   --md-h1-size: 1.56em;
   --md-h2-size: 1.28em;
   --md-h3-size: 1.12em;
+}
+
+/* 仅当用户未自定义对话输出内容字体时，editorial 保留衬线标题与引用对比韵律（design/0024 §5） */
+html:not([data-prose-font-custom="true"]) .verdor-markdown[data-md-preset="editorial"] {
+  --md-heading-font: var(--font-serif);
+  --md-quote-font: var(--font-serif);
 }
 
 .verdor-markdown[data-md-preset="editorial"][data-md-scale="sm"] {
@@ -150,8 +156,8 @@ html[data-motion="off"] [data-sd-animate-marker]::marker {
 
 /* 预设三：紧凑工程（compact） */
 .verdor-markdown[data-md-preset="compact"] {
-  --md-heading-font: var(--font-sans);
-  --md-quote-font: var(--font-sans);
+  --md-heading-font: var(--font-prose);
+  --md-quote-font: var(--font-prose);
   --md-line-height: 1.58;
   --md-block-gap: 0.54em;
   --md-h1-size: 1.28em;
@@ -270,7 +276,7 @@ html[data-motion="off"] [data-sd-animate-marker]::marker {
 .verdor-markdown [data-streamdown="heading-4"],
 .verdor-markdown h4 {
   margin: 1em 0 0.34em;
-  font-family: var(--font-sans);
+  font-family: var(--font-prose);
   font-size: var(--md-h4-size);
   line-height: 1.44;
 }
@@ -280,7 +286,7 @@ html[data-motion="off"] [data-sd-animate-marker]::marker {
 .verdor-markdown h5,
 .verdor-markdown h6 {
   margin: 0.88em 0 0.28em;
-  font-family: var(--font-sans);
+  font-family: var(--font-prose);
   font-size: 0.9em;
   line-height: 1.45;
   letter-spacing: 0.03em;
@@ -660,6 +666,8 @@ html[data-motion="off"] [data-sd-animate-marker]::marker {
   padding: var(--md-code-pad-y) var(--md-code-pad-x);
   font-family: var(--font-mono);
   font-size: 0.86em;
+  font-variant-ligatures: var(--code-font-ligatures);
+  font-feature-settings: var(--code-font-features);
   color: var(--foreground);
 }
 

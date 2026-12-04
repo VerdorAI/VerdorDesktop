@@ -49,15 +49,23 @@ export function canRenderPierre(): boolean {
 
 export function usePierreOptions(showLineNumbers: boolean, unsafeCSS = ''): BaseCodeOptions {
   const themeType = useUiStore((state) => state.resolvedTheme);
+  const codeRevision = useUiStore((state) => state.resolvedFonts.codeRevision);
   return React.useMemo(() => ({
     theme: { dark: 'verdor-dark', light: 'verdor-light' }, themeType,
     disableFileHeader: true, disableLineNumbers: !showLineNumbers,
     unsafeCSS: `
-      :host { --diffs-font-size: 12px; --diffs-line-height: 20px; }
+      /* verdor-code-font-rev:${codeRevision} */
+      :host {
+        --diffs-font-family: var(--font-code);
+        --diffs-header-font-family: var(--font-ui);
+        --diffs-font-size: var(--code-font-size);
+        --diffs-line-height: var(--code-line-height);
+        --diffs-font-features: var(--code-font-features);
+      }
       [data-selected-line] { box-shadow: inset 3px 0 var(--review, #5b84c4); }
       ${unsafeCSS}
     `,
-  }), [themeType, showLineNumbers, unsafeCSS]);
+  }), [themeType, showLineNumbers, unsafeCSS, codeRevision]);
 }
 
 export class PierreBoundary extends React.Component<{

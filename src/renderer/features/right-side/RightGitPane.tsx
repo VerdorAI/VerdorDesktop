@@ -240,12 +240,12 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({ paneIdx, pane, class
         />
         <div className="flex h-9 shrink-0 items-center gap-1.5 px-2 text-xs">
           <GitBranch className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
-          <span className="min-w-0 flex-1 truncate font-mono" title={root}>
+          <span className="min-w-0 flex-1 truncate font-mono text-[length:var(--code-font-size)]" title={root}>
             {!root
               ? '未关联项目'
               : gitStatus?.branch || (gitStatus?.isGitRepo === false ? '非 Git 仓库' : loading ? '正在读取分支…' : '未加载分支')}
           </span>
-          {gitStatus && (gitStatus.ahead > 0 || gitStatus.behind > 0) && <span className="shrink-0 font-mono tabular text-muted-foreground">
+          {gitStatus && (gitStatus.ahead > 0 || gitStatus.behind > 0) && <span className="shrink-0 font-mono text-[length:var(--code-font-size)] tabular text-muted-foreground">
             ↑{gitStatus.ahead} ↓{gitStatus.behind}
           </span>}
           <button type="button" className={action} disabled={!root || loading} aria-label="刷新 Git 状态" title="刷新 Git 状态"
