@@ -68,6 +68,9 @@ function createDefaultPreferences(): DesktopPreferences {
     localSessionAliases: {},
     sidebarOpen: true,
     petPlacement: 'docked',
+    markdownPreset: 'crisp',
+    markdownScale: 'md',
+    markdownStreamingStyle: 'smooth',
   };
 }
 
@@ -167,6 +170,23 @@ export function readPreferencesFromStorage(): DesktopPreferences {
     return {
       ...fallback,
       ...candidate,
+      markdownPreset:
+        candidate.markdownPreset === 'crisp' ||
+        candidate.markdownPreset === 'editorial' ||
+        candidate.markdownPreset === 'compact'
+          ? candidate.markdownPreset
+          : fallback.markdownPreset,
+      markdownScale:
+        candidate.markdownScale === 'sm' ||
+        candidate.markdownScale === 'md' ||
+        candidate.markdownScale === 'lg'
+          ? candidate.markdownScale
+          : fallback.markdownScale,
+      markdownStreamingStyle:
+        candidate.markdownStreamingStyle === 'smooth' ||
+        candidate.markdownStreamingStyle === 'instant'
+          ? candidate.markdownStreamingStyle
+          : fallback.markdownStreamingStyle,
       clientId:
         typeof candidate.clientId === 'string' && candidate.clientId.length > 0
           ? candidate.clientId

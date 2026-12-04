@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { ChevronDown, ChevronRight, Copy } from 'lucide-react';
 import type { PluginSemanticSurface, PluginSemanticTone } from '@shared/types/index';
+import { VerdorMarkdown } from '@/components/markdown';
 import { cn } from '@/lib/utils';
 import { evaluateSafeBool, interpolateSafeText } from './safeExpr';
 import { SduiTableNode } from './SduiTableNode';
@@ -189,9 +190,9 @@ export const SduiNode: React.FC<SduiNodeProps> = ({ node, state, onStateChange, 
         <div
           data-sdui-node={node.id}
           data-sdui-kind="markdown"
-          className={cn('whitespace-pre-wrap text-[12.5px] leading-relaxed', TONE_TEXT_CLASS[tone], surfaceCls)}
+          className={cn(TONE_TEXT_CLASS[tone], surfaceCls)}
         >
-          {text}
+          <VerdorMarkdown profile="plugin-sdui" content={text} />
         </div>
       );
 

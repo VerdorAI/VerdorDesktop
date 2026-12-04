@@ -2,7 +2,13 @@
  * `[Renderer]` 桌面壳层布局几何尺寸常量、Sheet 比例边界与右侧内置模块元信息目录。
  */
 
-import type { LocalRuntimeLaunchMode, RightSideModuleId } from '@shared/types/index';
+import type {
+  LocalRuntimeLaunchMode,
+  MarkdownReadingScale,
+  MarkdownStreamingStyle,
+  MarkdownTypographyPreset,
+  RightSideModuleId,
+} from '@shared/types/index';
 import type { MotionMode, RightSideModuleMeta, ThemeMode } from './types';
 
 // ==============================
@@ -185,3 +191,24 @@ export const INITIAL_WEB_PREVIEW_ENABLED = true;
  * @internal
  */
 export const INITIAL_LOCAL_LAUNCH_MODE: LocalRuntimeLaunchMode = 'ephemeral';
+
+/**
+ * Markdown 默认排版风格预设（清朗现代），仅供同目录 Store 初始化与水合回退使用。
+ *
+ * @internal
+ */
+export const INITIAL_MARKDOWN_PRESET: MarkdownTypographyPreset = 'crisp';
+
+/**
+ * Markdown 默认阅读字号尺度（标准），仅供同目录 Store 初始化与水合回退使用。
+ *
+ * @internal
+ */
+export const INITIAL_MARKDOWN_SCALE: MarkdownReadingScale = 'md';
+
+/**
+ * Markdown 默认流式呈现策略（柔和流式），仅供同目录 Store 初始化与水合回退使用。
+ *
+ * @internal
+ */
+export const INITIAL_MARKDOWN_STREAMING_STYLE: MarkdownStreamingStyle = 'smooth';

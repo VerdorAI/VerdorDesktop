@@ -1,32 +1,23 @@
 import * as React from 'react';
-import { AtSign, ChevronsRight, Copy } from 'lucide-react';
-import { Streamdown } from 'streamdown';
+import { Popover } from '@base-ui/react/popover';
+import { AtSign, ChevronsRight, Copy, SlidersHorizontal } from 'lucide-react';
 import { CodeBlock } from '@/components/common/CodeBlock';
 import { DiffViewer } from '@/components/common/DiffViewer';
 import { FileTypeColorIcon } from '@/components/icons';
 import {
-  STREAMDOWN_COMPONENTS,
-  STREAMDOWN_CONTROLS,
-  STREAMDOWN_PLUGINS,
-  STREAMDOWN_REHYPE_PLUGINS,
-  STREAMDOWN_TRANSLATIONS,
-} from '@/features/chat-timeline/markdownConfig';
+  DocumentTocPopover,
+  VerdorMarkdown,
+  type MarkdownDocumentMeta,
+  type MarkdownReadingScale,
+  type MarkdownTypographyPreset,
+  type TocHeading,
+} from '@/components/markdown';
+import { cn } from '@/lib/utils';
 import { useUiStore, type RightPaneState } from '@/stores/ui.store';
 import { fileDiffKey, useWorkspaceStore } from '@/stores/workspace.store';
-import { cn } from '@/lib/utils';
 import { getFilePreviewKind, useWorkspaceFile } from './filePreview';
 
 const button = 'rounded px-1.5 py-1 hover:bg-accent disabled:opacity-40';
-
-const FILE_PREVIEW_COMPONENTS: typeof STREAMDOWN_COMPONENTS = {
-  ...STREAMDOWN_COMPONENTS,
-  img: ({ alt }) =>
-    alt ? (
-      <span className="inline-flex items-center rounded-md border border-border bg-muted/40 px-2 py-0.5 text-xs text-muted-foreground">
-        [图片: {alt}]
-      </span>
-    ) : null,
-};
 
 interface FilePreviewSheetProps {
   root: string;
@@ -41,14 +32,84 @@ interface FilePreviewSheetProps {
 export function FilePreviewSheet({ root, path, paneIdx, mode, hasDiff, staged, onQuote }: FilePreviewSheetProps) {
   const kind = getFilePreviewKind(path);
   const canRender = kind !== 'source';
-  const currentMode = mode === 'diff' && !hasDiff || mode === 'render' && !canRender ? 'source' : mode;
+  const currentMode = (mode === 'diff' && !hasDiff) || (mode === 'render' && !canRender) ? 'source' : mode;
   const image = kind === 'image' || kind === 'svg';
-  const { preview, unsupported, error, appending, loadNext } = useWorkspaceFile(root, currentMode !== 'diff' ? path : null, image);
+  const isMarkdownRender = currentMode === 'render' && kind === 'markdown';
+
+  const { preview, unsupported, error, appending, loadNext } = useWorkspaceFile(
+    root,
+    currentMode !== 'diff' ? path : null,
+    image,
+  );
   const diff = useWorkspaceStore((state) => state.fileDiffCache[fileDiffKey(root, path, staged)]);
   const [diffError, setDiffError] = React.useState<string | null>(null);
   const [actualSize, setActualSize] = React.useState(false);
   const [dimensions, setDimensions] = React.useState('');
+  const docKey = `${root}::${path}`;
+  const [docMetaState, setDocMetaState] = React.useState<{
+    readonly key: string;
+    readonly meta: MarkdownDocumentMeta;
+  }>({
+    key: docKey,
+    meta: { frontmatter: null, headings: [] },
+  });
+  const docMeta = React.useMemo<MarkdownDocumentMeta>(
+    () => (docMetaState.key === docKey ? docMetaState.meta : { frontmatter: null, headings: [] }),
+    [docMetaState, docKey],
+  );
+  const [activeHeadingState, setActiveHeadingState] = React.useState<{
+    readonly key: string;
+    readonly id: string | null;
+  }>({ key: docKey, id: null });
+  const activeHeadingId = activeHeadingState.key === docKey ? activeHeadingState.id : null;
+  const scrollContainerRef = React.useRef<HTMLDivElement | null>(null);
   const ui = useUiStore.getState;
+
+  const handleDocumentMetaChange = React.useCallback(
+    (meta: MarkdownDocumentMeta) => {
+      setDocMetaState({ key: docKey, meta });
+    },
+    [docKey],
+  );
+
+  // 长文精读滚动时同步高亮当前阅读章节（rAF 节流）
+  React.useEffect(() => {
+    if (!isMarkdownRender || docMeta.headings.length === 0) return;
+    const container = scrollContainerRef.current;
+    if (!container) return;
+
+    let rafId: number | null = null;
+    const updateActiveHeading = () => {
+      rafId = null;
+      const containerTop = container.getBoundingClientRect().top;
+      let currentId: string | null = docMeta.headings[0]?.id ?? null;
+      for (const heading of docMeta.headings) {
+        const el = container.querySelector<HTMLElement>(`[id="${CSS.escape(heading.id)}"]`);
+        if (!el) continue;
+        if (el.getBoundingClientRect().top - containerTop <= 48) {
+          currentId = heading.id;
+        } else {
+          break;
+        }
+      }
+      setActiveHeadingState((prev) =>
+        prev.key === docKey && prev.id === currentId ? prev : { key: docKey, id: currentId },
+      );
+    };
+
+    const handleScroll = () => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(updateActiveHeading);
+    };
+
+    container.addEventListener('scroll', handleScroll, { passive: true });
+    return () => {
+      container.removeEventListener('scroll', handleScroll);
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+      }
+    };
+  }, [isMarkdownRender, docMeta.headings, docKey]);
 
   React.useEffect(() => {
     if (!root || currentMode !== 'diff' || diff) return;
@@ -58,6 +119,53 @@ export function FilePreviewSheet({ root, path, paneIdx, mode, hasDiff, staged, o
     });
     return () => { cancelled = true; };
   }, [root, path, staged, currentMode, diff]);
+
+  const handleSelectHeading = React.useCallback((heading: TocHeading) => {
+    setActiveHeadingState({ key: docKey, id: heading.id });
+    const container = scrollContainerRef.current;
+    const target = container
+      ? container.querySelector<HTMLElement>(`[id="${CSS.escape(heading.id)}"]`)
+      : document.getElementById(heading.id);
+    if (!target) return;
+    target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    target.classList.remove('verdor-md-heading-highlight');
+    // 触发短暂聚焦高亮
+    void target.offsetWidth;
+    target.classList.add('verdor-md-heading-highlight');
+  }, [docKey]);
+
+  const handleQuoteCodeLines = React.useCallback(
+    (startLine: number, endLine: number, snippet: string) => {
+      useWorkspaceStore.getState().enqueueComposerQuote({
+        filePath: path,
+        startLine,
+        endLine,
+        snippet,
+        label: `${path}:L${startLine}–L${endLine}`,
+        kind: 'code',
+      });
+      ui().pushToast('已引用所选代码行');
+    },
+    [path, ui],
+  );
+
+  // Markdown 渲染态围栏内部行号并非整份 .md 绝对行号，诚实标注为代码片段引用
+  const handleQuoteMarkdownCodeLines = React.useCallback(
+    (startLine: number, endLine: number, snippet: string) => {
+      useWorkspaceStore.getState().enqueueComposerQuote({
+        filePath: path,
+        startLine,
+        endLine,
+        snippet,
+        label: `${path}（代码片段 L${startLine}–L${endLine}）`,
+        kind: 'code',
+      });
+      ui().pushToast('已引用代码片段');
+    },
+    [path, ui],
+  );
+
+  const baseDir = React.useMemo(() => dirnamePosix(path), [path]);
 
   return (
     <div data-slot="right-files-sheet" className="flex min-w-0 flex-1 flex-col overflow-hidden bg-background">
@@ -70,13 +178,23 @@ export function FilePreviewSheet({ root, path, paneIdx, mode, hasDiff, staged, o
               className={cn(button, currentMode === value && 'bg-accent text-foreground')}
               onClick={() => ui().setPaneFsViewMode(paneIdx, value)}>{label}</button>
           ))}
+        {isMarkdownRender ? (
+          <>
+            <DocumentTocPopover
+              headings={docMeta.headings}
+              activeHeadingId={activeHeadingId}
+              onSelectHeading={handleSelectHeading}
+            />
+            <ReaderTypographyPopover />
+          </>
+        ) : null}
         <button type="button" className={button} title="@引用" aria-label="@引用" onClick={onQuote}><AtSign className="size-3.5" /></button>
         <button type="button" className={button} title="复制路径" aria-label="复制路径"
           onClick={() => void navigator.clipboard.writeText(path).then(() => ui().pushToast('已复制路径'), () => ui().pushToast('复制路径失败', 'error'))}><Copy className="size-3.5" /></button>
         <button type="button" className={button} title="收起预览" aria-label="收起预览"
           onClick={() => ui().collapsePaneSheet(paneIdx)}><ChevronsRight className="size-4" /></button>
       </div>
-      <div className="min-h-0 flex-1 overflow-auto select-text">
+      <div ref={scrollContainerRef} className="min-h-0 flex-1 overflow-auto select-text">
         {currentMode === 'diff' ? (
           diffError ? <p role="alert" className="p-3 text-sm text-destructive">{diffError}</p>
             : !diff ? <p className="p-3 text-sm text-muted-foreground">正在读取差异…</p>
@@ -87,7 +205,7 @@ export function FilePreviewSheet({ root, path, paneIdx, mode, hasDiff, staged, o
           <>
             {error && <p role="alert" className="p-3 text-sm text-destructive">{error}</p>}
             {!preview && !error && <p className="p-3 text-sm text-muted-foreground">
-              {unsupported ? '当前 Daemon 仅支持路径补全。升级后可预览文件。' : '正在读取文件…'}
+              {unsupported ? '当前服务版本仅支持路径补全，升级后可预览文件。' : '正在读取文件…'}
             </p>}
             {preview && (image && currentMode === 'render' && preview.binaryObjectUrl ? (
               <div className="flex min-h-full flex-col">
@@ -110,27 +228,21 @@ export function FilePreviewSheet({ root, path, paneIdx, mode, hasDiff, staged, o
                 {preview.binaryObjectUrl && <dd><button className={button} type="button"
                   onClick={() => ui().setPaneFsViewMode(paneIdx, 'render')}>查看图片</button></dd>}
               </dl>
-            ) : currentMode === 'render' && kind === 'markdown' ? (
-              <Streamdown
-                mode="static"
-                controls={STREAMDOWN_CONTROLS}
-                plugins={STREAMDOWN_PLUGINS}
-                translations={STREAMDOWN_TRANSLATIONS}
-                rehypePlugins={STREAMDOWN_REHYPE_PLUGINS}
-                components={FILE_PREVIEW_COMPONENTS}
-                className="verdor-markdown p-4 text-[14px] leading-[1.68] text-foreground"
-              >
-                {preview.textContent}
-              </Streamdown>
+            ) : isMarkdownRender ? (
+              <VerdorMarkdown
+                key={docKey}
+                profile="file-reader"
+                content={preview.textContent}
+                workspaceRoot={root}
+                baseDir={baseDir}
+                onDocumentMetaChange={handleDocumentMetaChange}
+                onQuoteCodeLines={handleQuoteMarkdownCodeLines}
+                className="p-5"
+              />
             ) : (
               <CodeBlock code={preview.textContent} filename={path} hideFilename defaultExpanded
                 className="rounded-none border-0"
-                onQuoteLines={(startLine, endLine, snippet) => {
-                  useWorkspaceStore.getState().enqueueComposerQuote({
-                    filePath: path, startLine, endLine, snippet, label: `${path}:L${startLine}–L${endLine}`, kind: 'code',
-                  });
-                  ui().pushToast('已引用所选代码行');
-                }} />
+                onQuoteLines={handleQuoteCodeLines} />
             ))}
             {preview?.truncated && !preview.isBinary && <button type="button" className="m-3 rounded border border-border px-3 py-1.5 text-xs hover:bg-accent"
               disabled={appending} onClick={() => void loadNext()}>
@@ -141,4 +253,149 @@ export function FilePreviewSheet({ root, path, paneIdx, mode, hasDiff, staged, o
       </div>
     </div>
   );
+}
+
+// ==============================
+// 私有阅读排版快捷浮层与路径辅助
+// ==============================
+
+const PRESET_OPTIONS: ReadonlyArray<{ readonly value: MarkdownTypographyPreset; readonly label: string }> = [
+  { value: 'crisp', label: '清朗现代' },
+  { value: 'editorial', label: '纸墨书卷' },
+  { value: 'compact', label: '紧凑工程' },
+];
+
+const SCALE_OPTIONS: ReadonlyArray<{ readonly value: MarkdownReadingScale; readonly label: string }> = [
+  { value: 'sm', label: '紧凑' },
+  { value: 'md', label: '标准' },
+  { value: 'lg', label: '舒展' },
+];
+
+function ReaderTypographyPopover() {
+  const [open, setOpen] = React.useState(false);
+  const countedRef = React.useRef(false);
+
+  const preset = useUiStore((s) => s.markdownPreset);
+  const setPreset = useUiStore((s) => s.setMarkdownPreset);
+  const scale = useUiStore((s) => s.markdownScale);
+  const setScale = useUiStore((s) => s.setMarkdownScale);
+  const codeWrap = useUiStore((s) => s.codeWrap);
+  const setCodeWrap = useUiStore((s) => s.setCodeWrap);
+
+  const syncOpenCount = React.useCallback((nextOpen: boolean) => {
+    if (nextOpen && !countedRef.current) {
+      countedRef.current = true;
+      useUiStore.getState().adjustPopoverOpenCount(1);
+    } else if (!nextOpen && countedRef.current) {
+      countedRef.current = false;
+      useUiStore.getState().adjustPopoverOpenCount(-1);
+    }
+  }, []);
+
+  React.useEffect(() => {
+    return () => {
+      if (countedRef.current) {
+        countedRef.current = false;
+        useUiStore.getState().adjustPopoverOpenCount(-1);
+      }
+    };
+  }, []);
+
+  return (
+    <Popover.Root
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        syncOpenCount(next);
+      }}
+    >
+      <Popover.Trigger
+        type="button"
+        title="排版偏好"
+        aria-label="排版偏好"
+        data-slot="reader-typography-trigger"
+        className={cn(button, open && 'bg-accent text-foreground')}
+      >
+        <SlidersHorizontal className="size-3.5" strokeWidth={1.75} />
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Positioner side="bottom" align="end" sideOffset={6} className="z-[var(--z-popover)]">
+          <Popover.Popup
+            data-slot="reader-typography-popover"
+            className="w-64 space-y-3 rounded-xl border border-popover-border bg-popover p-3 text-popover-foreground shadow-lg outline-none"
+          >
+            <div className="space-y-1.5">
+              <div className="text-[11.5px] font-medium text-muted-foreground">排版风格</div>
+              <div className="grid grid-cols-3 gap-1 rounded-lg bg-muted p-0.5">
+                {PRESET_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => setPreset(opt.value)}
+                    className={cn(
+                      'rounded-md py-1 text-[11.5px] tx-fast cursor-pointer',
+                      preset === opt.value
+                        ? 'bg-card font-medium text-foreground shadow-xs'
+                        : 'text-muted-foreground hover:text-foreground',
+                    )}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="text-[11.5px] font-medium text-muted-foreground">阅读字号</div>
+              <div className="grid grid-cols-3 gap-1 rounded-lg bg-muted p-0.5">
+                {SCALE_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => setScale(opt.value)}
+                    className={cn(
+                      'rounded-md py-1 text-[11.5px] tx-fast cursor-pointer',
+                      scale === opt.value
+                        ? 'bg-card font-medium text-foreground shadow-xs'
+                        : 'text-muted-foreground hover:text-foreground',
+                    )}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 border-t border-border/70 pt-2.5">
+              <span className="text-[12px] text-foreground">代码自动换行</span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={codeWrap}
+                aria-label="代码自动换行"
+                onClick={() => setCodeWrap(!codeWrap)}
+                className={cn(
+                  'relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border p-0.5 tx-fast cursor-pointer',
+                  codeWrap ? 'border-primary bg-primary' : 'border-input bg-muted',
+                )}
+              >
+                <span
+                  className={cn(
+                    'block size-3.5 rounded-full bg-card shadow-xs transition-transform duration-150',
+                    codeWrap ? 'translate-x-4' : 'translate-x-0',
+                  )}
+                />
+              </button>
+            </div>
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
+  );
+}
+
+function dirnamePosix(filePath: string): string {
+  const normalized = filePath.replace(/\\/g, '/');
+  const idx = normalized.lastIndexOf('/');
+  return idx <= 0 ? '' : normalized.slice(0, idx);
 }

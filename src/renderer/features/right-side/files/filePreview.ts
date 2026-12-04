@@ -17,11 +17,21 @@ export function useWorkspaceFile(root: string, path: string | null, allowImage =
 
   React.useEffect(() => {
     setError(null);
-    if (!root || !path || unsupported || preview && (!allowImage || preview.requestedImage)) return;
+    if (!root || !path || unsupported || (preview && (!allowImage || preview.requestedImage))) return;
     let disposed = false;
-    void read(root, path, { allowImage }).catch((err: unknown) => {
-      if (!disposed) setError(String(err));
-    });
+    const loadWithRetry = async (attempt: number) => {
+      try {
+        const result = await read(root, path, { allowImage });
+        if (disposed || result) return;
+        // 若在途读取因工作区文件变更代次递增被放弃（而非服务不支持），重试读取最新内容防永久停留加载态
+        if (attempt < 2 && useWorkspaceStore.getState().supportsFsRpc !== false) {
+          await loadWithRetry(attempt + 1);
+        }
+      } catch (err: unknown) {
+        if (!disposed) setError(String(err));
+      }
+    };
+    void loadWithRetry(0);
     return () => { disposed = true; };
   }, [root, path, preview, unsupported, read, allowImage]);
 

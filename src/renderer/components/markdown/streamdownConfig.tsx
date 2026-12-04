@@ -1,0 +1,641 @@
+/**
+ * `[Renderer]` 幽篁统一 Markdown 引擎的 Streamdown 插件链、安全白名单、Lucide 图标与组件映射工厂（`design/0023`）。
+ */
+
+import * as React from 'react';
+import { cjk } from '@streamdown/cjk';
+import { createMathPlugin } from '@streamdown/math';
+import {
+  Check,
+  Copy,
+  Download,
+  ExternalLink,
+  Loader2,
+  Maximize2,
+  RotateCcw,
+  X,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
+import {
+  Streamdown,
+  defaultRehypePlugins,
+  type AllowedTags,
+  type Components as StreamdownComponents,
+  type ControlsConfig,
+  type IconMap,
+  type PluginConfig,
+  type StreamdownTranslations,
+} from 'streamdown';
+import { resolveInlineChipPresentation } from '@/features/composer/composerTriggers';
+import {
+  InlineLabel,
+  LinkHoverCard,
+  SmartThreadLink,
+  classifyLinkTarget,
+} from '@/features/link-preview';
+import { cn } from '@/lib/utils';
+import { useWorkspaceStore } from '@/stores/workspace.store';
+import { AlertBlock } from './blocks/AlertBlock';
+import { FencedCodeRouter } from './blocks/FencedCodeRouter';
+import { SafeMarkdownImage } from './blocks/SafeMarkdownImage';
+import { slugifyHeading } from './preprocessor';
+import type { MarkdownAlertKind, MarkdownProfileConfig, TocHeading } from './types';
+
+// ==============================
+// 导出 Streamdown 基础常量与分场景安全白名单
+// ==============================
+
+/** 基础语义 HTML 扩展标签白名单（不含具备宿主交互能力的 `<verdor-ref>`）。 */
+const BASE_ALLOWED_TAGS: AllowedTags = {
+  details: ['open'],
+  summary: [],
+  kbd: [],
+  mark: [],
+  sub: [],
+  sup: [],
+  abbr: ['title'],
+};
+
+/** 完整自定义扩展标签白名单（供兼容重导出与全量测试引用）。 */
+export const VERDOR_ALLOWED_TAGS: AllowedTags = {
+  ...BASE_ALLOWED_TAGS,
+  'verdor-ref': ['data-key', 'data-label'],
+  'verdor-alert': ['data-kind', 'data-title'],
+};
+
+/**
+ * 按业务场景 Profile 最小权限原则派生 `allowedTags`：
+ * 仅 `parseInlineRefs === true` 放行 `<verdor-ref>`，仅 `parseAlerts === true` 放行 `<verdor-alert>`，
+ * 彻底阻断 `plugin-sdui` 等非信任场景通过手写自定义标签触达宿主文件预览。
+ */
+export function getVerdorAllowedTags(profile: MarkdownProfileConfig): AllowedTags {
+  return {
+    ...BASE_ALLOWED_TAGS,
+    ...(profile.parseInlineRefs ? { 'verdor-ref': ['data-key', 'data-label'] } : {}),
+    ...(profile.parseAlerts ? { 'verdor-alert': ['data-kind', 'data-title'] } : {}),
+  };
+}
+
+/** 内部文本不进行二级 Markdown 解析的自定义白名单标签。 */
+export const VERDOR_LITERAL_TAG_CONTENT: string[] = ['verdor-ref'];
+
+/** 原样等宽展示、不做语法高亮与行号破坏对齐的语言标识列表。 */
+export const VERDOR_RAW_CODE_LANGUAGES: string[] = [
+  'text',
+  'txt',
+  'ascii',
+  'plaintext',
+  'diagram',
+];
+
+/** 幽篁 Streamdown 全量 Rehype 插件链（向后兼容导出）。 */
+export const VERDOR_REHYPE_PLUGINS = buildVerdorRehypePlugins({
+  allowInlineRef: true,
+  allowAlert: true,
+});
+
+const REHYPE_PLUGINS_CACHE = new Map<
+  string,
+  NonNullable<React.ComponentProps<typeof Streamdown>['rehypePlugins']>
+>();
+
+/** 按 Profile 能力位返回最小权限缓存 Rehype 插件链（引用稳定不触发 Streamdown 重建）。 */
+export function getVerdorRehypePlugins(
+  profile: MarkdownProfileConfig,
+): NonNullable<React.ComponentProps<typeof Streamdown>['rehypePlugins']> {
+  const key = `${profile.parseInlineRefs ? '1' : '0'}:${profile.parseAlerts ? '1' : '0'}`;
+  const cached = REHYPE_PLUGINS_CACHE.get(key);
+  if (cached) return cached;
+  const built = buildVerdorRehypePlugins({
+    allowInlineRef: profile.parseInlineRefs,
+    allowAlert: profile.parseAlerts,
+  });
+  REHYPE_PLUGINS_CACHE.set(key, built);
+  return built;
+}
+
+/** 启用单 `$` 行内公式的 KaTeX 插件实例（与预处理器 `$100` / `$HOME` 防护协同工作）。 */
+const VERDOR_MATH_PLUGIN = createMathPlugin({ singleDollarTextMath: true });
+
+/** 幽篁 Streamdown 能力插件集（全功能含 CJK + 单/双 `$` KaTeX 数学公式）。 */
+export const VERDOR_PLUGINS_WITH_MATH: PluginConfig = {
+  cjk,
+  math: VERDOR_MATH_PLUGIN,
+};
+
+/** 幽篁 Streamdown 轻量插件集（仅 CJK 混排边界，不含数学公式）。 */
+export const VERDOR_PLUGINS_CJK_ONLY: PluginConfig = {
+  cjk,
+};
+
+/** 幽篁 Streamdown 控件配置（保留表格复制/导出/全屏，代码/图表/图片由自有容器承接）。 */
+export const VERDOR_CONTROLS_WITH_TABLE: ControlsConfig = {
+  table: true,
+  code: false,
+  mermaid: false,
+  image: false,
+};
+
+/** 精简场景 Streamdown 控件配置（隐藏表格重工具栏，保持气泡/思考流轻盈）。 */
+export const VERDOR_CONTROLS_MINIMAL: ControlsConfig = {
+  table: false,
+  code: false,
+  mermaid: false,
+  image: false,
+};
+
+/** 幽篁 Streamdown 全中文界面文案映射。 */
+export const VERDOR_STREAMDOWN_TRANSLATIONS: Partial<StreamdownTranslations> = {
+  close: '关闭',
+  copied: '已复制',
+  copyCode: '复制代码',
+  copyLink: '复制链接',
+  copyTable: '复制表格',
+  copyTableAsCsv: '复制为 CSV',
+  copyTableAsMarkdown: '复制为 Markdown',
+  copyTableAsTsv: '复制为 TSV',
+  downloadFile: '下载文件',
+  downloadImage: '下载图片',
+  downloadTable: '导出表格',
+  downloadTableAsCsv: '导出为 CSV',
+  downloadTableAsMarkdown: '导出为 Markdown',
+  exitFullscreen: '退出全屏',
+  externalLinkWarning: '即将打开外部链接',
+  imageNotAvailable: '图片暂不可用',
+  openExternalLink: '打开外部链接',
+  openLink: '打开链接',
+  tableFormatCsv: 'CSV',
+  tableFormatMarkdown: 'Markdown',
+  tableFormatTsv: 'TSV',
+  viewFullscreen: '全屏查看',
+};
+
+/** 将 Streamdown 内置控件图标统一替换为 Lucide `1.75px` 线性图标，对齐幽篁全仓视觉秩序。 */
+export const VERDOR_STREAMDOWN_ICONS: Partial<IconMap> = {
+  CheckIcon: (props) => <Check strokeWidth={1.75} {...props} />,
+  CopyIcon: (props) => <Copy strokeWidth={1.75} {...props} />,
+  DownloadIcon: (props) => <Download strokeWidth={1.75} {...props} />,
+  ExternalLinkIcon: (props) => <ExternalLink strokeWidth={1.75} {...props} />,
+  Loader2Icon: (props) => <Loader2 strokeWidth={1.75} {...props} />,
+  Maximize2Icon: (props) => <Maximize2 strokeWidth={1.75} {...props} />,
+  RotateCcwIcon: (props) => <RotateCcw strokeWidth={1.75} {...props} />,
+  XIcon: (props) => <X strokeWidth={1.75} {...props} />,
+  ZoomInIcon: (props) => <ZoomIn strokeWidth={1.75} {...props} />,
+  ZoomOutIcon: (props) => <ZoomOut strokeWidth={1.75} {...props} />,
+};
+
+// ==============================
+// 导出标题序列与渲染上下文（解耦 components 依赖，保证流式期间零重建）
+// ==============================
+
+/** 供 `file-reader` 标题组件按序消费唯一去重锚点 ID 的只读分配器。 */
+export interface HeadingIdAllocator {
+  readonly nextId: (level: 1 | 2 | 3 | 4, plainText: string) => string;
+}
+
+/** 标题锚点分配器 Context，使 `ReaderHeading` 引用恒定且精准区分同级同名标题。 */
+export const HeadingIdAllocatorContext = React.createContext<HeadingIdAllocator | null>(null);
+
+/** 根据预处理器提取的 `headings` 列表创建确定性按序 ID 分配器。 */
+export function createHeadingIdAllocator(headings: readonly TocHeading[]): HeadingIdAllocator {
+  const queues = new Map<string, string[]>();
+  for (const h of headings) {
+    const key = `${h.level}:${h.text}`;
+    const list = queues.get(key);
+    if (list) {
+      list.push(h.id);
+    } else {
+      queues.set(key, [h.id]);
+    }
+  }
+  const fallbackCounts = new Map<string, number>();
+
+  return {
+    nextId(level, plainText) {
+      const normalized = plainText.trim();
+      const key = `${level}:${normalized}`;
+      const list = queues.get(key);
+      if (list && list.length > 0) {
+        return list.shift()!;
+      }
+      const base = slugifyHeading(normalized);
+      const count = fallbackCounts.get(base) ?? 0;
+      fallbackCounts.set(base, count + 1);
+      return count === 0 ? base : `${base}-${count + 1}`;
+    },
+  };
+}
+
+// ==============================
+// 导出行内引用芯片与动态组件映射工厂
+// ==============================
+
+/**
+ * 渲染 `{{ref:...}}` 芯片为可悬停的 {@link InlineLabel} + {@link LinkHoverCard}。
+ */
+export function InlineRefChipLink({
+  targetKey,
+  displayName,
+}: {
+  readonly targetKey: string;
+  readonly displayName?: string;
+}) {
+  const presentation = React.useMemo(
+    () => resolveInlineChipPresentation(targetKey, displayName),
+    [targetKey, displayName],
+  );
+  const href = React.useMemo(() => resolveChipHref(targetKey), [targetKey]);
+  const route = React.useMemo(() => classifyLinkTarget(href), [href]);
+
+  const handleClick = React.useCallback(
+    (e: React.MouseEvent<HTMLAnchorElement>) => {
+      if (route.kind === 'file') {
+        e.preventDefault();
+        useWorkspaceStore.getState().openRightSideForFile(route.file.filePath);
+      } else if (
+        route.kind === 'builtin' &&
+        (route.builtin.kind === 'session' || route.builtin.kind === 'artifact')
+      ) {
+        e.preventDefault();
+      }
+    },
+    [route],
+  );
+
+  if (route.kind === 'incomplete') {
+    return <InlineLabel presentation={presentation} compact />;
+  }
+
+  return (
+    <LinkHoverCard
+      href={route.href}
+      route={route}
+      linkText={presentation.displayName}
+      bareTrigger
+      onLinkClick={handleClick}
+    >
+      <InlineLabel presentation={presentation} compact />
+    </LinkHoverCard>
+  );
+}
+
+/** 创建组件映射所需的上下文参数（不依赖易变 `headings`，流式期保持引用稳定）。 */
+export interface BuildMarkdownComponentsOptions {
+  readonly profile: MarkdownProfileConfig;
+  readonly baseDir?: string;
+  readonly workspaceRoot?: string;
+  readonly onQuoteCodeLines?: (startLine: number, endLine: number, snippet: string) => void;
+}
+
+/**
+ * 按当前业务 Profile 与工作区上下文组装 Streamdown `components` 映射。
+ */
+export function buildMarkdownComponents({
+  profile,
+  baseDir,
+  workspaceRoot,
+  onQuoteCodeLines,
+}: BuildMarkdownComponentsOptions): StreamdownComponents {
+  const LinkRenderer = createProfileLinkRenderer(profile.linkPolicy);
+
+  const components: StreamdownComponents = {
+    a: LinkRenderer,
+    img: ({ src, alt, title }) => (
+      <SafeMarkdownImage
+        src={typeof src === 'string' ? src : undefined}
+        alt={typeof alt === 'string' ? alt : undefined}
+        title={typeof title === 'string' ? title : undefined}
+        imagePolicy={profile.imagePolicy}
+        baseDir={baseDir}
+        workspaceRoot={workspaceRoot}
+      />
+    ),
+    pre: ({ children }) => (
+      <FencedCodeRouter
+        codeBlockMode={profile.codeBlockMode}
+        routeDiffFences={profile.routeDiffFences}
+        enableMermaid={profile.enableMermaid}
+        onQuoteCodeLines={onQuoteCodeLines}
+      >
+        {children}
+      </FencedCodeRouter>
+    ),
+    code: ({ className, children, node: _node, ...rest }) => {
+      const isBlockCode = typeof className === 'string' && /language-/.test(className);
+      if (isBlockCode) {
+        return (
+          <code className={className} {...rest}>
+            {children}
+          </code>
+        );
+      }
+      return (
+        <code
+          data-streamdown="inline-code"
+          className={cn(
+            'rounded-md border border-border/75 bg-muted/80 px-1.5 py-0.5 font-mono text-[0.86em] text-foreground',
+            className,
+          )}
+          {...rest}
+        >
+          {children}
+        </code>
+      );
+    },
+    'verdor-ref': (rawProps: Record<string, unknown>) => {
+      // 安全边界：仅允许显式开启 parseInlineRefs 的场景（如 chat-user）渲染可交互宿主芯片
+      if (!profile.parseInlineRefs) return null;
+      const keyVal = readStringAttr(rawProps, 'data-key', 'dataKey');
+      const labelVal = readStringAttr(rawProps, 'data-label', 'dataLabel');
+      if (!keyVal) return null;
+      return <InlineRefChipLink targetKey={keyVal} displayName={labelVal || undefined} />;
+    },
+    'verdor-alert': (rawProps: Record<string, unknown>) => {
+      if (!profile.parseAlerts) {
+        return <>{rawProps.children as React.ReactNode}</>;
+      }
+      const rawKind = readStringAttr(rawProps, 'data-kind', 'dataKind').toLowerCase();
+      const kind: MarkdownAlertKind = VALID_ALERT_KINDS.has(rawKind as MarkdownAlertKind)
+        ? (rawKind as MarkdownAlertKind)
+        : 'note';
+      const title = readStringAttr(rawProps, 'data-title', 'dataTitle') || undefined;
+      return (
+        <AlertBlock kind={kind} title={title}>
+          {rawProps.children as React.ReactNode}
+        </AlertBlock>
+      );
+    },
+  };
+
+  if (profile.extractToc) {
+    components.h1 = ReaderH1;
+    components.h2 = ReaderH2;
+    components.h3 = ReaderH3;
+    components.h4 = ReaderH4;
+  }
+
+  return components;
+}
+
+// ==============================
+// 私有标题锚点、脚注保留链接与 Rehype 组装
+// ==============================
+
+const VALID_ALERT_KINDS = new Set<MarkdownAlertKind>([
+  'note',
+  'tip',
+  'important',
+  'warning',
+  'caution',
+]);
+
+function makeStaticReaderHeading(Tag: 'h1' | 'h2' | 'h3' | 'h4', level: 1 | 2 | 3 | 4) {
+  return function ReaderHeading({
+    children,
+    node: _node,
+    ...rest
+  }: React.HTMLAttributes<HTMLHeadingElement> & { node?: unknown }) {
+    const allocator = React.useContext(HeadingIdAllocatorContext);
+    const plain = extractNodeText(children).trim();
+    const headingId = rest.id || (allocator ? allocator.nextId(level, plain) : slugifyHeading(plain));
+
+    return (
+      <Tag id={headingId} {...rest}>
+        <a
+          href={`#${headingId}`}
+          className="verdor-md-heading-anchor"
+          aria-label="复制章节锚点"
+          title="复制章节锚点"
+          onClick={(e) => {
+            e.preventDefault();
+            void navigator.clipboard?.writeText(`#${headingId}`).catch(() => {});
+            const el = document.getElementById(headingId);
+            el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }}
+        >
+          #
+        </a>
+        {children}
+      </Tag>
+    );
+  };
+}
+
+const ReaderH1 = makeStaticReaderHeading('h1', 1);
+const ReaderH2 = makeStaticReaderHeading('h2', 2);
+const ReaderH3 = makeStaticReaderHeading('h3', 3);
+const ReaderH4 = makeStaticReaderHeading('h4', 4);
+
+type AnchorWithExtraProps = React.AnchorHTMLAttributes<HTMLAnchorElement> & {
+  node?: unknown;
+  'data-footnote-ref'?: unknown;
+  'data-footnote-backref'?: unknown;
+};
+
+function isDocumentInternalAnchor(props: AnchorWithExtraProps): boolean {
+  if ('data-footnote-ref' in props || 'data-footnote-backref' in props) {
+    return true;
+  }
+  return typeof props.href === 'string' && props.href.startsWith('#');
+}
+
+function DocumentInternalAnchor({
+  href,
+  children,
+  onClick,
+  node: _node,
+  ...rest
+}: AnchorWithExtraProps) {
+  return (
+    <a
+      href={href}
+      {...rest}
+      onClick={(e) => {
+        onClick?.(e);
+        if (e.defaultPrevented || !href || !href.startsWith('#')) return;
+        const targetId = href.slice(1);
+        if (!targetId) return;
+        const targetEl = document.getElementById(targetId);
+        if (!targetEl) return;
+        e.preventDefault();
+        targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }}
+    >
+      {children}
+    </a>
+  );
+}
+
+function createProfileLinkRenderer(linkPolicy: MarkdownProfileConfig['linkPolicy']) {
+  const Delegate =
+    linkPolicy === 'smart-hover'
+      ? SmartThreadLink
+      : linkPolicy === 'smart-no-prefetch'
+        ? NoPrefetchSmartLink
+        : ExternalSafeOnlyLink;
+
+  return function ProfileMarkdownLink(props: AnchorWithExtraProps) {
+    // 完整保留 GFM 脚注（data-footnote-ref / data-footnote-backref / id）及页内 # 锚点属性，避免被 HoverCard 覆盖
+    if (isDocumentInternalAnchor(props)) {
+      return <DocumentInternalAnchor {...props} />;
+    }
+    return <Delegate {...props} />;
+  };
+}
+
+function NoPrefetchSmartLink({
+  href,
+  children,
+  className,
+  node: _node,
+  ...rest
+}: AnchorWithExtraProps) {
+  const safeHref = typeof href === 'string' ? href : '';
+  const isExternal = /^https?:\/\//i.test(safeHref);
+  return (
+    <a
+      href={isExternal ? safeHref : undefined}
+      target={isExternal ? '_blank' : undefined}
+      rel={isExternal ? 'noopener noreferrer' : undefined}
+      className={cn(
+        'text-primary underline decoration-primary/40 underline-offset-2 tx-fast hover:decoration-primary',
+        className,
+      )}
+      {...rest}
+    >
+      {children}
+    </a>
+  );
+}
+
+function ExternalSafeOnlyLink({
+  href,
+  children,
+  className,
+  node: _node,
+  ...rest
+}: AnchorWithExtraProps) {
+  const safeHref = typeof href === 'string' ? href.trim() : '';
+  const isSafeExternal = /^https?:\/\//i.test(safeHref) || /^mailto:/i.test(safeHref);
+  if (!isSafeExternal) {
+    return (
+      <span className={cn('text-muted-foreground', className)} {...rest}>
+        {children}
+      </span>
+    );
+  }
+  return (
+    <a
+      href={safeHref}
+      target="_blank"
+      rel="noopener noreferrer"
+      className={cn(
+        'text-primary underline decoration-primary/40 underline-offset-2 tx-fast hover:decoration-primary',
+        className,
+      )}
+      {...rest}
+    >
+      {children}
+    </a>
+  );
+}
+
+function resolveChipHref(targetKey: string): string {
+  const key = targetKey.trim();
+  if (key.startsWith('file:')) return key.slice(5);
+  if (key.startsWith('diff:')) return key.slice(5);
+  if (key.startsWith('img:')) return key.slice(4);
+  if (key.startsWith('image:')) return key.slice(6);
+  if (key.startsWith('session:')) return `verdor://session/${key.slice(8)}`;
+  if (key.startsWith('web:')) return key.slice(4);
+  return key;
+}
+
+function readStringAttr(
+  props: Record<string, unknown>,
+  kebabKey: string,
+  camelKey: string,
+): string {
+  const value = props[kebabKey] ?? props[camelKey];
+  return typeof value === 'string' ? value : '';
+}
+
+function extractNodeText(children: React.ReactNode): string {
+  if (typeof children === 'string' || typeof children === 'number') {
+    return String(children);
+  }
+  if (Array.isArray(children)) {
+    return children.map(extractNodeText).join('');
+  }
+  if (React.isValidElement<{ children?: React.ReactNode }>(children)) {
+    return extractNodeText(children.props.children);
+  }
+  return '';
+}
+
+function buildVerdorRehypePlugins({
+  allowInlineRef,
+  allowAlert,
+}: {
+  readonly allowInlineRef: boolean;
+  readonly allowAlert: boolean;
+}) {
+  const plugins: NonNullable<React.ComponentProps<typeof Streamdown>['rehypePlugins']> = [];
+  if (defaultRehypePlugins.raw) {
+    plugins.push(defaultRehypePlugins.raw);
+  }
+  const sanitizeEntry = defaultRehypePlugins.sanitize;
+  if (Array.isArray(sanitizeEntry) && sanitizeEntry.length >= 2) {
+    const [sanitizeFn, rawOpts] = sanitizeEntry;
+    const opts = (rawOpts ?? {}) as {
+      tagNames?: string[];
+      attributes?: Record<string, unknown[]>;
+      protocols?: { href?: string[]; [key: string]: unknown };
+      [key: string]: unknown;
+    };
+    const existingHrefProtocols = Array.isArray(opts.protocols?.href)
+      ? opts.protocols.href
+      : ['http', 'https', 'mailto'];
+    const mergedHrefProtocols = Array.from(
+      new Set([...existingHrefProtocols, 'file', 'verdor', 'streamdown']),
+    );
+    const existingTags = Array.isArray(opts.tagNames) ? opts.tagNames : [];
+    const extraTags = [
+      ...Object.keys(BASE_ALLOWED_TAGS),
+      ...(allowInlineRef ? ['verdor-ref'] : []),
+      ...(allowAlert ? ['verdor-alert'] : []),
+    ];
+    const mergedTagNames = Array.from(new Set([...existingTags, ...extraTags]));
+    const existingAttrs = opts.attributes ?? {};
+    const mergedAttributes: Record<string, unknown[]> = {
+      ...existingAttrs,
+      details: Array.from(new Set([...(existingAttrs.details ?? []), 'open'])),
+      abbr: Array.from(new Set([...(existingAttrs.abbr ?? []), 'title'])),
+      ...(allowInlineRef
+        ? { 'verdor-ref': ['dataKey', 'dataLabel', 'data-key', 'data-label'] }
+        : {}),
+      ...(allowAlert
+        ? { 'verdor-alert': ['dataKind', 'dataTitle', 'data-kind', 'data-title'] }
+        : {}),
+    };
+    plugins.push([
+      sanitizeFn,
+      {
+        ...opts,
+        tagNames: mergedTagNames,
+        attributes: mergedAttributes,
+        protocols: {
+          ...opts.protocols,
+          href: mergedHrefProtocols,
+        },
+      },
+    ]);
+  } else if (sanitizeEntry) {
+    plugins.push(sanitizeEntry);
+  }
+  if (defaultRehypePlugins.undoubleClobberPrefix) {
+    plugins.push(defaultRehypePlugins.undoubleClobberPrefix);
+  }
+  return plugins;
+}

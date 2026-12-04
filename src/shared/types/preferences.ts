@@ -216,6 +216,25 @@ export interface RemoteNodeProfile {
 export type LocalRuntimeLaunchMode = 'ephemeral' | 'persistent';
 
 /**
+ * Markdown 纸墨轩排版风格预设（`design/0023`）。
+ *
+ * - `'crisp'`（默认，「清朗现代」）：全无衬线干净利落，适合高频编码问答与技术排障；
+ * - `'editorial'`（「纸墨书卷」）：H1–H3 与引用启用衬线字体并适度舒展行距，适合长文精读；
+ * - `'compact'`（「紧凑工程」）：收敛标题级差与段距，适合窄屏对比与高密度审阅。
+ */
+export type MarkdownTypographyPreset = 'crisp' | 'editorial' | 'compact';
+
+/**
+ * Markdown 阅读字号尺度（`design/0023`）：`'sm'`（紧凑 14px）/ `'md'`（标准 15px）/ `'lg'`（舒展 16px）。
+ */
+export type MarkdownReadingScale = 'sm' | 'md' | 'lg';
+
+/**
+ * Markdown 实时流式呈现策略（`design/0023`）：`'smooth'`（柔和流式，默认）或 `'instant'`（即时直出）。
+ */
+export type MarkdownStreamingStyle = 'smooth' | 'instant';
+
+/**
  * 保存在 `~/.verdor/desktop/preferences.json`（纯 Web 模式下为 `localStorage`）的非敏感桌面 UI 偏好设置。
  *
  * @remarks
@@ -280,4 +299,10 @@ export interface DesktopPreferences {
   boardPlacement?: 'embedded' | 'floating';
   /** 实况看板在窄对话宽度下外部覆盖悬浮的默认高度百分比（`20`–`85`，默认 `30`）。 */
   floatingOverlayHeightPct?: number;
+  /** Markdown 排版风格预设（`design/0023`，默认 `'crisp'`）。 */
+  markdownPreset?: MarkdownTypographyPreset;
+  /** Markdown 阅读字号尺度（`design/0023`，默认 `'md'`）。 */
+  markdownScale?: MarkdownReadingScale;
+  /** Markdown 实时流式呈现策略（`design/0023`，默认 `'smooth'`）。 */
+  markdownStreamingStyle?: MarkdownStreamingStyle;
 }

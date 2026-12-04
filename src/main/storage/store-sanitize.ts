@@ -225,6 +225,18 @@ export function sanitizePreferences(
       Math.min(85, Math.round(input.floatingOverlayHeightPct)),
     );
   }
+  if (input.markdownPreset !== undefined && VALID_MARKDOWN_PRESETS.has(input.markdownPreset)) {
+    sanitized.markdownPreset = input.markdownPreset;
+  }
+  if (input.markdownScale !== undefined && VALID_MARKDOWN_SCALES.has(input.markdownScale)) {
+    sanitized.markdownScale = input.markdownScale;
+  }
+  if (
+    input.markdownStreamingStyle !== undefined &&
+    VALID_MARKDOWN_STREAMING_STYLES.has(input.markdownStreamingStyle)
+  ) {
+    sanitized.markdownStreamingStyle = input.markdownStreamingStyle;
+  }
 
   return sanitized;
 }
@@ -256,6 +268,19 @@ const VALID_RIGHT_MODULES = new Set<RightSideModuleId>([
   'terminal',
   'browser',
 ]);
+const VALID_MARKDOWN_PRESETS = new Set<NonNullable<DesktopPreferences['markdownPreset']>>([
+  'crisp',
+  'editorial',
+  'compact',
+]);
+const VALID_MARKDOWN_SCALES = new Set<NonNullable<DesktopPreferences['markdownScale']>>([
+  'sm',
+  'md',
+  'lg',
+]);
+const VALID_MARKDOWN_STREAMING_STYLES = new Set<
+  NonNullable<DesktopPreferences['markdownStreamingStyle']>
+>(['smooth', 'instant']);
 
 function sanitizeRightPane(
   pane: Partial<PersistedRightPaneState> | undefined,

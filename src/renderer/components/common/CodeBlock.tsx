@@ -1,8 +1,9 @@
 import * as React from 'react';
 import type { LineAnnotation, SelectedLineRange, SupportedLanguages } from '@pierre/diffs';
-import { canRenderPierre, PierreBoundary, PierreFile, usePierreOptions } from './pierreDiffConfig';
-import { Check, ChevronDown, ChevronUp, Copy } from 'lucide-react';
+import { Check, ChevronDown, ChevronUp, Copy, WrapText } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { useUiStore } from '@/stores/ui.store';
+import { canRenderPierre, PierreBoundary, PierreFile, usePierreOptions } from './pierreDiffConfig';
 
 // ==============================
 // 导出 Props 类型定义
@@ -59,6 +60,25 @@ export interface CodeBlockProps {
    */
   startLine?: number;
 
+  /**
+   * 是否处于流式未闭合输出阶段；为 `true` 时强制使用轻量等宽视图并暂缓超长折叠。
+   *
+   * @defaultValue false
+   */
+  isStreamingIncomplete?: boolean;
+
+  /**
+   * 需要淡高亮强调的 1-based 绝对行号集合（如来自围栏元信息 `{3-5,8}`）。
+   */
+  highlightLines?: readonly number[];
+
+  /**
+   * 是否使用更紧凑的顶栏与控件尺寸（常用于次级折叠区块或嵌入式场景）。
+   *
+   * @defaultValue false
+   */
+  compact?: boolean;
+
   /** 覆盖外层卡片容器的额外样式类名。 */
   className?: string;
   onLineSelectionEnd?: (range: SelectedLineRange | null) => void;
@@ -70,24 +90,14 @@ export interface CodeBlockProps {
 // ==============================
 
 /**
- * `[Renderer]` 带文件名顶栏、行号列、一键复制与长文本折叠功能的等宽代码块组件。
+ * `[Renderer]` 带文件名顶栏、行号列、单块换行覆盖、一键复制、行级高亮与长文本折叠的等宽代码块组件。
  *
  * @remarks
- * - 当有效行数超过 `collapseThreshold`（默认 80 行）时自动截断为 `collapsedPreviewLines`（默认 24 行），
- *   并在底部提供展开/收起切换按钮；
+ * - 订阅全局 `useUiStore.codeWrap` 偏好，并允许通过顶栏 `WrapText` 按钮对当前代码块单独覆盖换行；
+ * - 流式未闭合期间（`isStreamingIncomplete`）走零闪烁轻量渲染并暂停超长折叠，闭合后自动升格至语法高亮引擎；
  * - 复制功能调用 `navigator.clipboard.writeText`，在无权限或无头沙盒环境下失败时静默降级不抛异常。
  *
- * @defaultValue `showLineNumbers = true`、`collapseThreshold = 80`、`collapsedPreviewLines = 24`、`defaultExpanded = false`、`startLine = 1`
- *
- * @example
- * ```tsx
- * <CodeBlock
- *   filename="src/main/index.ts"
- *   language="ts"
- *   code={sourceCode}
- *   startLine={10}
- * />
- * ```
+ * @defaultValue `showLineNumbers = true`、`collapseThreshold = 80`、`collapsedPreviewLines = 24`、`defaultExpanded = false`、`startLine = 1`、`isStreamingIncomplete = false`、`compact = false`
  */
 export function CodeBlock({
   code,
@@ -99,17 +109,43 @@ export function CodeBlock({
   collapsedPreviewLines = 24,
   defaultExpanded = false,
   startLine = 1,
+  isStreamingIncomplete = false,
+  highlightLines,
+  compact = false,
   className,
   onLineSelectionEnd,
   onQuoteLines,
 }: CodeBlockProps) {
+  const globalCodeWrap = useUiStore((s) => s.codeWrap);
+  const [localWrap, setLocalWrap] = React.useState<boolean | null>(null);
+  const effectiveWrap = localWrap ?? globalCodeWrap;
+
   const options = usePierreOptions(showLineNumbers);
   const [range, setRange] = React.useState<SelectedLineRange | null>(null);
-  const onSelect = React.useCallback((next: SelectedLineRange | null) => {
-    setRange(next);
-    onLineSelectionEnd?.(next && { start: next.start + startLine - 1, end: next.end + startLine - 1 });
-  }, [onLineSelectionEnd, startLine]);
+  const [expanded, setExpanded] = React.useState(defaultExpanded);
+  const [copied, setCopied] = React.useState(false);
+  const copiedTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const onSelect = React.useCallback(
+    (next: SelectedLineRange | null) => {
+      setRange(next);
+      onLineSelectionEnd?.(
+        next && { start: next.start + startLine - 1, end: next.end + startLine - 1 },
+      );
+    },
+    [onLineSelectionEnd, startLine],
+  );
+
   React.useEffect(() => setRange(null), [filename, code]);
+
+  React.useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current) {
+        clearTimeout(copiedTimerRef.current);
+      }
+    };
+  }, []);
+
   const lines = React.useMemo(() => {
     const normalized = code.replace(/\r\n/g, '\n');
     const split = normalized.split('\n');
@@ -119,69 +155,125 @@ export function CodeBlock({
     return split;
   }, [code]);
 
-  const shouldOfferCollapse = lines.length > collapseThreshold;
-  const [expanded, setExpanded] = React.useState(defaultExpanded);
-  const [copied, setCopied] = React.useState(false);
+  const highlightSet = React.useMemo(() => {
+    if (!highlightLines || highlightLines.length === 0) return null;
+    return new Set(highlightLines);
+  }, [highlightLines]);
+
+  const hasHighlightLines = Boolean(highlightSet && highlightSet.size > 0);
+  const shouldOfferCollapse = !isStreamingIncomplete && lines.length > collapseThreshold;
 
   const visibleLines =
     shouldOfferCollapse && !expanded ? lines.slice(0, collapsedPreviewLines) : lines;
   const hiddenLineCount = lines.length - visibleLines.length;
 
+  const handleToggleWrap = React.useCallback(() => {
+    setLocalWrap((prev) => !(prev ?? globalCodeWrap));
+  }, [globalCodeWrap]);
+
   const handleCopy = React.useCallback(async () => {
     try {
       await navigator.clipboard.writeText(code);
       setCopied(true);
-      window.setTimeout(() => setCopied(false), 1800);
+      if (copiedTimerRef.current) {
+        clearTimeout(copiedTimerRef.current);
+      }
+      copiedTimerRef.current = setTimeout(() => setCopied(false), 1800);
     } catch {
       // 在无头测试环境或非安全上下文中剪贴板 API 可能受限，静默降级忽略异常。
     }
   }, [code]);
 
-  const file = React.useMemo(() => ({
-    name: filename ?? `代码.${language ?? 'txt'}`,
-    contents: visibleLines.join('\n'), lang: language as SupportedLanguages | undefined,
-  }), [filename, language, visibleLines]);
-  const fileOptions = React.useMemo(() => ({
-    ...options, enableLineSelection: Boolean(onLineSelectionEnd || onQuoteLines),
-    onLineSelectionEnd: onSelect,
-  }), [options, onLineSelectionEnd, onQuoteLines, onSelect]);
-  const annotations: LineAnnotation<unknown>[] = range && onQuoteLines ? [{ lineNumber: Math.max(range.start, range.end), metadata: undefined }] : [];
-  const fallback = (
-    <div className="overflow-x-auto py-2 font-mono text-[12px] leading-[1.65]">
-        <table className="w-full border-collapse">
-          <tbody>
-            {visibleLines.map((line, idx) => {
-              const lineNumber = startLine + idx;
-              return (
-                <tr key={lineNumber} className="hover:bg-muted/40">
-                  {showLineNumbers ? (
-                    <td
-                      aria-hidden="true"
-                      className="w-[1%] min-w-[3.2ch] select-none px-3 text-right align-top text-[11.5px] text-muted-foreground/65 tabular"
-                    >
-                      {lineNumber}
-                    </td>
-                  ) : null}
-                  <td className="px-3 align-top whitespace-pre text-foreground">
-                    {line.length > 0 ? line : ' '}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
+  const file = React.useMemo(
+    () => ({
+      name: filename ?? `代码.${language ?? 'txt'}`,
+      contents: visibleLines.join('\n'),
+      lang: language as SupportedLanguages | undefined,
+    }),
+    [filename, language, visibleLines],
   );
+
+  const fileOptions = React.useMemo(
+    () => ({
+      ...options,
+      overflow: (effectiveWrap ? 'wrap' : 'scroll') as 'wrap' | 'scroll',
+      enableLineSelection: Boolean(onLineSelectionEnd || onQuoteLines),
+      onLineSelectionEnd: onSelect,
+    }),
+    [options, effectiveWrap, onLineSelectionEnd, onQuoteLines, onSelect],
+  );
+
+  const annotations: LineAnnotation<unknown>[] =
+    range && onQuoteLines
+      ? [{ lineNumber: Math.max(range.start, range.end), metadata: undefined }]
+      : [];
+
+  const usePierreRenderer =
+    !isStreamingIncomplete && canRenderPierre() && startLine === 1 && !hasHighlightLines;
+
+  const fallback = (
+    <div
+      className={cn(
+        'overflow-x-auto font-mono text-[12px] leading-[1.65] [overflow-wrap:normal]',
+        compact ? 'py-1.5' : 'py-2',
+      )}
+    >
+      <table className="w-full border-collapse">
+        <tbody>
+          {visibleLines.map((line, idx) => {
+            const lineNumber = startLine + idx;
+            const isHighlighted = Boolean(highlightSet?.has(lineNumber));
+            return (
+              <tr
+                key={lineNumber}
+                data-highlighted={isHighlighted ? 'true' : undefined}
+                className={cn(
+                  'hover:bg-muted/40',
+                  isHighlighted && 'bg-primary/10 shadow-[inset_2px_0_0_var(--primary)]',
+                )}
+              >
+                {showLineNumbers ? (
+                  <td
+                    aria-hidden="true"
+                    className="w-[1%] min-w-[3.2ch] select-none whitespace-nowrap px-3 text-right align-top text-[11.5px] text-muted-foreground/65 tabular"
+                  >
+                    {lineNumber}
+                  </td>
+                ) : null}
+                <td
+                  className={cn(
+                    'px-3 align-top text-foreground',
+                    effectiveWrap ? 'whitespace-pre-wrap break-words' : 'whitespace-pre',
+                  )}
+                >
+                  {line.length > 0 ? line : ' '}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+
+  const actionBtnHeight = compact ? 'h-6' : 'h-7';
 
   return (
     <div
       data-slot="code-block"
+      data-streaming-incomplete={isStreamingIncomplete ? 'true' : undefined}
+      data-code-wrap={effectiveWrap ? 'true' : 'false'}
       className={cn(
-        'overflow-hidden rounded-xl border border-border bg-card text-foreground',
+        'overflow-hidden rounded-xl border border-border bg-card text-foreground [overflow-wrap:normal]',
         className,
       )}
     >
-      <div className="flex items-center justify-between gap-2 border-b border-border bg-muted/50 px-3 py-1.5">
+      <div
+        className={cn(
+          'flex items-center justify-between gap-2 border-b border-border bg-muted/50',
+          compact ? 'px-2.5 py-1' : 'px-3 py-1.5',
+        )}
+      >
         <div className="flex min-w-0 items-center gap-2 text-[12px]">
           {filename && !hideFilename ? (
             <span className="truncate font-mono font-medium text-foreground">{filename}</span>
@@ -194,45 +286,92 @@ export function CodeBlock({
           <span className="shrink-0 font-mono text-[11px] text-muted-foreground/80 tabular">
             {lines.length} 行
           </span>
+          {isStreamingIncomplete ? (
+            <span
+              data-slot="code-block-streaming-badge"
+              className="inline-flex shrink-0 items-center gap-1.5 text-[11px] text-muted-foreground"
+            >
+              <span
+                aria-hidden="true"
+                className="size-1.5 rounded-full bg-primary dot-running"
+              />
+              <span>生成中…</span>
+            </span>
+          ) : null}
         </div>
-        <button
-          type="button"
-          onClick={() => void handleCopy()}
-          className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-          aria-label="复制代码"
-        >
-          {copied ? (
-            <>
-              <Check className="size-3.5 text-primary" strokeWidth={1.75} />
-              <span className="text-primary">已复制</span>
-            </>
-          ) : (
-            <>
-              <Copy className="size-3.5" strokeWidth={1.75} />
-              <span>复制</span>
-            </>
-          )}
-        </button>
+
+        <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={handleToggleWrap}
+            aria-label={effectiveWrap ? '取消自动换行' : '开启自动换行'}
+            title={effectiveWrap ? '取消自动换行' : '开启自动换行'}
+            aria-pressed={effectiveWrap}
+            className={cn(
+              'inline-flex items-center gap-1 rounded-md px-1.5 text-[11.5px] tx-fast cursor-pointer',
+              actionBtnHeight,
+              effectiveWrap
+                ? 'bg-accent text-foreground'
+                : 'text-muted-foreground hover:bg-accent hover:text-foreground',
+            )}
+          >
+            <WrapText className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleCopy()}
+            className={cn(
+              'inline-flex items-center gap-1 rounded-md px-2 text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground',
+              actionBtnHeight,
+            )}
+            aria-label="复制代码"
+          >
+            {copied ? (
+              <>
+                <Check className="size-3.5 text-primary" strokeWidth={1.75} aria-hidden="true" />
+                <span className="text-primary">已复制</span>
+              </>
+            ) : (
+              <>
+                <Copy className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                <span>复制</span>
+              </>
+            )}
+          </button>
+        </div>
       </div>
 
-      {canRenderPierre() && startLine === 1 ? (
-        <PierreBoundary key={filename} fallback={fallback}>
+      {usePierreRenderer ? (
+        <PierreBoundary key={`${filename ?? ''}-${effectiveWrap ? 'wrap' : 'scroll'}`} fallback={fallback}>
           <React.Suspense fallback={fallback}>
-            <PierreFile file={file} options={fileOptions}
+            <PierreFile
+              file={file}
+              options={fileOptions}
               lineAnnotations={annotations}
               renderAnnotation={() => {
                 if (!range || !onQuoteLines) return null;
                 const start = Math.min(range.start, range.end);
                 const end = Math.max(range.start, range.end);
-                return <button type="button" className="m-1 rounded bg-accent px-2 py-1 font-sans text-xs text-primary"
-                  onClick={() => {
-                    onQuoteLines(start, end, lines.slice(start - 1, end).join('\n'));
-                    onSelect(null);
-                  }}>引用 L{start}–L{end} 到对话</button>;
-              }} />
+                return (
+                  <button
+                    type="button"
+                    className="m-1 rounded bg-accent px-2 py-1 font-sans text-xs text-primary"
+                    onClick={() => {
+                      onQuoteLines(start, end, lines.slice(start - 1, end).join('\n'));
+                      onSelect(null);
+                    }}
+                  >
+                    引用 L{start}–L{end} 到对话
+                  </button>
+                );
+              }}
+            />
           </React.Suspense>
         </PierreBoundary>
-      ) : fallback}
+      ) : (
+        fallback
+      )}
 
       {shouldOfferCollapse ? (
         <div className="border-t border-border bg-muted/35 px-3 py-1.5">
@@ -243,12 +382,12 @@ export function CodeBlock({
           >
             {expanded ? (
               <>
-                <ChevronUp className="size-3.5" strokeWidth={1.75} />
+                <ChevronUp className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
                 <span>收起长代码块</span>
               </>
             ) : (
               <>
-                <ChevronDown className="size-3.5" strokeWidth={1.75} />
+                <ChevronDown className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
                 <span className="tabular">
                   展开剩余 {hiddenLineCount} 行（共 {lines.length} 行）
                 </span>

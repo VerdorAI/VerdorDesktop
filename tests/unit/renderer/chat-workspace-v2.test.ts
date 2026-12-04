@@ -276,7 +276,7 @@ describe('Wave 2 · ChatWorkspace v2 (design/0019)', () => {
   });
 
   describe('3. AssistantProse 单一完整流式渲染（M14）与 MessageTurn {{ref:...}} 行内 Label', () => {
-    it('流式模式保持单一连续 Streamdown（保留四空格缩进代码块语义）并应用 .stream-chunk-in，历史态零流式动画', () => {
+    it('流式模式保持单一连续 Streamdown（保留四空格缩进代码块语义）并启用逐词流式动画，历史态零流式动画', () => {
       const indentedCodeMarkdown = [
         '前置说明段落：',
         '',
@@ -291,15 +291,17 @@ describe('Wave 2 · ChatWorkspace v2 (design/0019)', () => {
       );
       expect(streamingHtml).toContain('data-slot="assistant-prose"');
       expect(streamingHtml).toContain('data-streaming="true"');
-      expect(streamingHtml).toContain('stream-chunk-in');
-      // 关键断言（M14）：四空格缩进代码块完整保留为 <pre><code>，不被 .trim() 剥离破坏
-      expect(streamingHtml).toContain('<pre');
+      expect(streamingHtml).toContain('data-md-streaming="true"');
+      expect(streamingHtml).toContain('data-sd-animate');
+      // 关键断言（M14）：四空格缩进代码块完整保留（路由为代码块或 <pre>），不被 .trim() 剥离破坏
+      expect(streamingHtml).toMatch(/data-slot="code-block"|<pre/);
       expect(streamingHtml).toContain('const preservedIndent = 42;');
 
       const staticHtml = renderToStaticMarkup(
         React.createElement(AssistantProse, { text: indentedCodeMarkdown, isStreaming: false }),
       );
-      expect(staticHtml).not.toContain('stream-chunk-in');
+      expect(staticHtml).toContain('data-md-streaming="false"');
+      expect(staticHtml).not.toContain('data-sd-animate');
       expect(staticHtml).not.toContain('data-streaming="true"');
       expect(staticHtml).toContain('const preservedIndent = 42;');
     });

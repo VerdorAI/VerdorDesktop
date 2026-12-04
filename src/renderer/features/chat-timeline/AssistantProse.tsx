@@ -1,13 +1,6 @@
 import * as React from 'react';
-import { Streamdown } from 'streamdown';
-import { cn } from '@/lib/utils';
-import {
-  STREAMDOWN_COMPONENTS,
-  STREAMDOWN_CONTROLS,
-  STREAMDOWN_PLUGINS,
-  STREAMDOWN_REHYPE_PLUGINS,
-  STREAMDOWN_TRANSLATIONS,
-} from './markdownConfig';
+import { VerdorMarkdown } from '@/components/markdown';
+import { useWorkspaceStore } from '@/stores/workspace.store';
 
 // ==============================
 // 导出助手正文属性契约
@@ -23,8 +16,8 @@ export interface AssistantProseProps {
   text: string;
   /**
    * 是否处于活跃流式输出阶段。
-   * 开启后启用 Streamdown `streaming` 模式与未闭合语法补全，并通过外层 `.stream-chunk-in`
-   * 提供柔和视觉淡入过渡，同时完整保留原始 Markdown 空白与缩进语义。
+   * 开启后启用统一渲染引擎的自适应流速缓冲（`StreamPacer`）与逐词水墨柔焦揭示，
+   * 历史冻结轮次自动进入零开销静态态。
    *
    * @defaultValue false
    */
@@ -36,14 +29,13 @@ export interface AssistantProseProps {
 // ==============================
 
 /**
- * `[Renderer]` 无气泡卡片包裹的助手 Markdown 长文渲染组件（`15px / 1.7` 阅读排版）。
+ * `[Renderer]` 无气泡卡片包裹的助手 Markdown 长文渲染组件（委托统一引擎 `chat-prose` Profile）。
  *
  * @remarks
- * - **单一完整 Markdown 解析（M14）**：不对流式 Markdown 做 `.trim()` 或双 `<Streamdown>` 拆分，
- *   完整保留四空格缩进代码块与跨段上下文语义；
- * - **官方插件全接入**：挂载 CJK 混排边界、KaTeX 数学公式、中文表格控件与 `.verdor-markdown` 排版系统；
- * - **流式柔和淡入与历史冻结零开销**：`isStreaming === true` 时在容器上应用 `.stream-chunk-in`
- *   （`340ms` 高斯模糊淡入，`reduced` 降级 `160ms` 纯透明，`off` 无动画），历史冻结轮次零额外动画。
+ * - 100% 保持既有 Props 与 `data-slot="assistant-prose"` / `data-streaming` 测试钩子向后兼容；
+ * - 流式态由 `<VerdorMarkdown profile="chat-prose" />` 统一驱动 `StreamPacer`、`AnimateTimeline`
+ *   逐词柔焦、块级冻结与围栏两段机；
+ * - 透传当前工作区根目录以支持安全的相对路径本地图片预览。
  *
  * @internal
  */
@@ -51,30 +43,22 @@ export const AssistantProse = React.memo(function AssistantProse({
   text,
   isStreaming = false,
 }: AssistantProseProps) {
+  const workspaceRoot = useWorkspaceStore((s) => s.workspaceRoot);
+
   if (!text.trim()) return null;
 
   return (
     <div
       data-slot="assistant-prose"
       data-streaming={isStreaming ? 'true' : undefined}
-      className={cn(
-        'verdor-markdown text-[15px] leading-[1.7] text-foreground',
-        isStreaming && 'stream-chunk-in',
-      )}
+      className="min-w-0 text-foreground"
     >
-      <Streamdown
-        mode={isStreaming ? 'streaming' : 'static'}
-        parseIncompleteMarkdown={isStreaming}
-        isAnimating={isStreaming}
-        controls={STREAMDOWN_CONTROLS}
-        plugins={STREAMDOWN_PLUGINS}
-        translations={STREAMDOWN_TRANSLATIONS}
-        rehypePlugins={STREAMDOWN_REHYPE_PLUGINS}
-        components={STREAMDOWN_COMPONENTS}
-        className="space-y-3 whitespace-normal [&>*:first-child]:mt-0 [&>*:last-child]:mb-0"
-      >
-        {text}
-      </Streamdown>
+      <VerdorMarkdown
+        profile="chat-prose"
+        content={text}
+        isStreaming={isStreaming}
+        workspaceRoot={workspaceRoot || undefined}
+      />
     </div>
   );
 });

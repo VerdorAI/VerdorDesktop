@@ -14,6 +14,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import { CodeBlock } from '@/components/common/CodeBlock';
+import { VerdorMarkdown } from '@/components/markdown';
 import {
   ACTIVITY_VERB_LABELS,
   type ActivityVerbKind,
@@ -295,8 +296,12 @@ export const TimelineStep = React.memo(function TimelineStep({
           </button>
 
           {expanded && hasDetails ? (
-            <div className="mt-2 whitespace-pre-wrap pl-0.5 text-[13px] leading-relaxed text-muted-foreground">
-              {item.text}
+            <div className="mt-2 pl-0.5">
+              <VerdorMarkdown
+                profile="chat-thinking"
+                content={item.text}
+                isStreaming={isActive}
+              />
             </div>
           ) : null}
         </div>

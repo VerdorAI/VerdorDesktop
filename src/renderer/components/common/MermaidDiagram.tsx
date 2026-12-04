@@ -1,7 +1,20 @@
 import * as React from 'react';
-import { Check, Code2, Copy, GitFork } from 'lucide-react';
+import { Dialog } from '@base-ui/react/dialog';
+import {
+  Check,
+  Code2,
+  Copy,
+  Download,
+  GitFork,
+  Maximize2,
+  RotateCcw,
+  X,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
 import { renderAsync, type RenderOptions, type RenderResult } from 'pele/lazy';
 import { cn } from '@/lib/utils';
+import { useUiStore } from '@/stores/ui.store';
 import { CodeBlock } from './CodeBlock';
 
 // ==============================
@@ -14,6 +27,8 @@ import { CodeBlock } from './CodeBlock';
 export interface MermaidDiagramProps {
   /** 待渲染的 Mermaid 图表源码文本。 */
   readonly code: string;
+  /** 是否处于流式未闭合阶段（启用两段防抖预渲染与静默容错）。 */
+  readonly isStreamingIncomplete?: boolean;
   /** 可选附加外层容器类名。 */
   readonly className?: string;
 }
@@ -52,6 +67,49 @@ export async function renderMermaidWithPele(
 }
 
 // ==============================
+// 私有流式图头探测、缩放常量与导出辅助
+// ==============================
+
+const STREAMING_PREVIEW_DEBOUNCE_MS = 600;
+const ZOOM_MIN = 0.4;
+const ZOOM_MAX = 3;
+const ZOOM_STEP = 0.2;
+
+const MERMAID_HEADER_RE =
+  /^(?:graph|flowchart|sequenceDiagram|classDiagram|stateDiagram|erDiagram|gantt|pie|mindmap|timeline|gitGraph|journey|quadrantChart|requirementDiagram|C4Context|sankey-beta|xychart-beta)\b/;
+
+function hasRecognizedMermaidHeader(code: string): boolean {
+  const lines = code.replace(/\r\n/g, '\n').split('\n');
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('%%')) continue;
+    return MERMAID_HEADER_RE.test(trimmed);
+  }
+  return false;
+}
+
+function clampZoom(value: number): number {
+  return Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round(value * 100) / 100));
+}
+
+function triggerSvgDownload(svgMarkup: string, filenameBase: string): void {
+  if (typeof URL.createObjectURL !== 'function' || typeof document === 'undefined') return;
+  const blob = new Blob([svgMarkup], { type: 'image/svg+xml;charset=utf-8' });
+  const objectUrl = URL.createObjectURL(blob);
+  try {
+    const anchor = document.createElement('a');
+    anchor.href = objectUrl;
+    anchor.download = `${filenameBase.replace(/[^a-zA-Z0-9_-]+/g, '-') || 'mermaid'}.svg`;
+    anchor.rel = 'noopener';
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+// ==============================
 // 导出离线 Mermaid 图表组件
 // ==============================
 
@@ -60,11 +118,12 @@ export async function renderMermaidWithPele(
  *
  * @remarks
  * - 配色完全由 `.pele` CSS 变量驱动，切换「墨竹夜露 / 日和竹影」主题时零重绘瞬时同步；
- * - 在 AI 流式生成尚未闭合语法阶段保留上一帧有效 SVG 避免闪烁；若首次即存在语法错误则优雅回落至源码视图；
- * - 顶栏提供紧凑「图表 / 源码」切换与一键复制源码动作。
+ * - 流式未闭合期间采用两段机：静默等待 600ms 停顿且识别到合法图头后再预渲染，绝不闪烁报错；
+ * - 顶栏提供「图表 / 源码」切换、全屏缩放平移弹窗、导出 SVG 与一键复制源码动作。
  */
 export const MermaidDiagram = React.memo(function MermaidDiagram({
   code,
+  isStreamingIncomplete = false,
   className,
 }: MermaidDiagramProps) {
   const instanceId = React.useId().replace(/[^a-zA-Z0-9_-]/g, '');
@@ -72,32 +131,94 @@ export const MermaidDiagram = React.memo(function MermaidDiagram({
   const [errorMessage, setErrorMessage] = React.useState<string | null>(null);
   const [viewMode, setViewMode] = React.useState<'diagram' | 'source'>('diagram');
   const [copied, setCopied] = React.useState(false);
+  const [fullscreenOpen, setFullscreenOpen] = React.useState(false);
+  const [scale, setScale] = React.useState(1);
+  const [offset, setOffset] = React.useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [isDragging, setIsDragging] = React.useState(false);
+
   const copiedTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const modalWasOpenRef = React.useRef(false);
+  const dragOriginRef = React.useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    originX: number;
+    originY: number;
+  } | null>(null);
 
-  React.useEffect(() => {
-    let cancelled = false;
-    void renderMermaidWithPele(code, { idPrefix: `verdor-pele-${instanceId}-` })
-      .then((result) => {
-        if (cancelled) return;
-        setRendered(result);
-        setErrorMessage(null);
-      })
-      .catch((cause: unknown) => {
-        if (cancelled) return;
-        setErrorMessage(cause instanceof Error ? cause.message : String(cause));
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [code, instanceId]);
+  const syncModalOcclusion = React.useCallback((nextOpen: boolean) => {
+    if (modalWasOpenRef.current !== nextOpen) {
+      modalWasOpenRef.current = nextOpen;
+      useUiStore.getState().adjustModalOpenCount(nextOpen ? 1 : -1);
+    }
+  }, []);
 
+  const handleFullscreenChange = React.useCallback(
+    (nextOpen: boolean) => {
+      setFullscreenOpen(nextOpen);
+      syncModalOcclusion(nextOpen);
+      if (nextOpen) {
+        setScale(1);
+        setOffset({ x: 0, y: 0 });
+        setIsDragging(false);
+        dragOriginRef.current = null;
+      }
+    },
+    [syncModalOcclusion],
+  );
+
+  // 卸载兜底：若组件在全屏弹窗开启时被销毁，主动释放遮挡计数防止原生视图长期冻结
   React.useEffect(() => {
     return () => {
       if (copiedTimerRef.current) {
         clearTimeout(copiedTimerRef.current);
       }
+      if (modalWasOpenRef.current) {
+        modalWasOpenRef.current = false;
+        useUiStore.getState().adjustModalOpenCount(-1);
+      }
     };
   }, []);
+
+  // 流式两段机：未闭合态静默防抖 >= 600ms + 图头探测；闭合态立即渲染
+  React.useEffect(() => {
+    let cancelled = false;
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const runRender = (silentFailure: boolean) => {
+      void renderMermaidWithPele(code, { idPrefix: `verdor-pele-${instanceId}-` })
+        .then((result) => {
+          if (cancelled) return;
+          setRendered(result);
+          setErrorMessage(null);
+        })
+        .catch((cause: unknown) => {
+          if (cancelled) return;
+          if (silentFailure) return;
+          setErrorMessage(cause instanceof Error ? cause.message : String(cause));
+        });
+    };
+
+    if (isStreamingIncomplete) {
+      setErrorMessage(null);
+      if (hasRecognizedMermaidHeader(code)) {
+        debounceTimer = setTimeout(() => {
+          if (!cancelled) {
+            runRender(true);
+          }
+        }, STREAMING_PREVIEW_DEBOUNCE_MS);
+      }
+    } else {
+      runRender(false);
+    }
+
+    return () => {
+      cancelled = true;
+      if (debounceTimer) {
+        clearTimeout(debounceTimer);
+      }
+    };
+  }, [code, instanceId, isStreamingIncomplete]);
 
   const handleCopy = React.useCallback(async () => {
     try {
@@ -112,13 +233,75 @@ export const MermaidDiagram = React.memo(function MermaidDiagram({
     }
   }, [code]);
 
-  const showSource = viewMode === 'source' || (!rendered && Boolean(errorMessage));
   const diagramTypeLabel = rendered?.mermaidType || rendered?.type || 'mermaid';
+
+  const handleExportSvg = React.useCallback(() => {
+    if (!rendered || isStreamingIncomplete) return;
+    triggerSvgDownload(rendered.svg, `verdor-${diagramTypeLabel}`);
+  }, [rendered, isStreamingIncomplete, diagramTypeLabel]);
+
+  const handleZoomIn = React.useCallback(() => {
+    setScale((prev) => clampZoom(prev + ZOOM_STEP));
+  }, []);
+
+  const handleZoomOut = React.useCallback(() => {
+    setScale((prev) => clampZoom(prev - ZOOM_STEP));
+  }, []);
+
+  const handleZoomReset = React.useCallback(() => {
+    setScale(1);
+    setOffset({ x: 0, y: 0 });
+  }, []);
+
+  const handleWheelZoom = React.useCallback((event: React.WheelEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    const direction = event.deltaY < 0 ? 1 : -1;
+    const step = event.ctrlKey || event.metaKey ? 0.12 : 0.15;
+    setScale((prev) => clampZoom(prev + direction * step));
+  }, []);
+
+  const handlePointerDown = React.useCallback(
+    (event: React.PointerEvent<HTMLDivElement>) => {
+      if (event.button !== 0) return;
+      event.currentTarget.setPointerCapture?.(event.pointerId);
+      dragOriginRef.current = {
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startY: event.clientY,
+        originX: offset.x,
+        originY: offset.y,
+      };
+      setIsDragging(true);
+    },
+    [offset.x, offset.y],
+  );
+
+  const handlePointerMove = React.useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragOriginRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    setOffset({
+      x: drag.originX + (event.clientX - drag.startX),
+      y: drag.originY + (event.clientY - drag.startY),
+    });
+  }, []);
+
+  const handlePointerEnd = React.useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragOriginRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    dragOriginRef.current = null;
+    setIsDragging(false);
+  }, []);
+
+  const showSource =
+    viewMode === 'source' || (!isStreamingIncomplete && !rendered && Boolean(errorMessage));
+  const canToggleSource = Boolean(rendered || isStreamingIncomplete);
+  const canExportSvg = Boolean(rendered && !isStreamingIncomplete);
 
   return (
     <div
       data-slot="mermaid-diagram"
       data-diagram-type={diagramTypeLabel}
+      data-streaming-incomplete={isStreamingIncomplete ? 'true' : undefined}
       className={cn(
         'overflow-hidden rounded-xl border border-border bg-card text-foreground',
         className,
@@ -131,13 +314,18 @@ export const MermaidDiagram = React.memo(function MermaidDiagram({
           <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
             {diagramTypeLabel}
           </span>
-          {errorMessage && rendered ? (
+          {isStreamingIncomplete ? (
+            <span className="inline-flex shrink-0 items-center gap-1.5 text-[11px] text-muted-foreground">
+              <span aria-hidden="true" className="size-1.5 rounded-full bg-primary dot-running" />
+              <span>绘制中…</span>
+            </span>
+          ) : errorMessage && rendered ? (
             <span className="truncate text-[11px] text-muted-foreground">（等待语法闭合…）</span>
           ) : null}
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
-          {rendered ? (
+          {canToggleSource ? (
             <button
               type="button"
               onClick={() => setViewMode((prev) => (prev === 'diagram' ? 'source' : 'diagram'))}
@@ -146,6 +334,30 @@ export const MermaidDiagram = React.memo(function MermaidDiagram({
             >
               <Code2 className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
               <span>{viewMode === 'source' ? '图表' : '源码'}</span>
+            </button>
+          ) : null}
+
+          {rendered ? (
+            <button
+              type="button"
+              onClick={() => handleFullscreenChange(true)}
+              className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+              aria-label="全屏查看图表"
+              title="全屏查看"
+            >
+              <Maximize2 className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+            </button>
+          ) : null}
+
+          {canExportSvg ? (
+            <button
+              type="button"
+              onClick={handleExportSvg}
+              className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+              aria-label="导出 SVG"
+              title="导出 SVG"
+            >
+              <Download className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
             </button>
           ) : null}
 
@@ -172,7 +384,7 @@ export const MermaidDiagram = React.memo(function MermaidDiagram({
 
       {showSource ? (
         <div>
-          {errorMessage && !rendered ? (
+          {!isStreamingIncomplete && errorMessage && !rendered ? (
             <p className="border-b border-border/60 bg-muted/25 px-3 py-1.5 text-[11.5px] text-muted-foreground">
               Mermaid 图表暂无法解析，已回退展示源码：{errorMessage}
             </p>
@@ -181,6 +393,7 @@ export const MermaidDiagram = React.memo(function MermaidDiagram({
             code={code}
             language="mermaid"
             defaultExpanded
+            isStreamingIncomplete={isStreamingIncomplete}
             className="rounded-none border-0"
           />
         </div>
@@ -190,9 +403,127 @@ export const MermaidDiagram = React.memo(function MermaidDiagram({
           className="pele overflow-x-auto p-4 [&>svg]:mx-auto [&>svg]:block [&>svg]:h-auto [&>svg]:max-w-full"
           dangerouslySetInnerHTML={{ __html: rendered.svg }}
         />
+      ) : isStreamingIncomplete ? (
+        <div
+          data-slot="mermaid-streaming-skeleton"
+          className="flex items-center gap-2.5 px-4 py-6 text-[12px] text-muted-foreground"
+        >
+          <span aria-hidden="true" className="size-2 rounded-full bg-primary/70 dot-running" />
+          <span>正在绘制图表…</span>
+        </div>
       ) : (
         <div className="px-3 py-4 text-[12px] text-muted-foreground">正在离线渲染图表…</div>
       )}
+
+      {rendered ? (
+        <Dialog.Root open={fullscreenOpen} onOpenChange={handleFullscreenChange}>
+          <Dialog.Portal>
+            <Dialog.Backdrop className="fixed inset-0 z-[var(--z-modal)] bg-background/85 transition-opacity duration-150 ease-out" />
+            <Dialog.Popup
+              data-slot="mermaid-fullscreen-dialog"
+              className="fixed inset-4 z-[var(--z-modal)] flex flex-col overflow-hidden rounded-2xl border border-border bg-card text-foreground shadow-lg outline-none"
+            >
+              <div className="flex items-center justify-between gap-2 border-b border-border bg-muted/50 px-4 py-2.5">
+                <div className="flex min-w-0 items-center gap-2">
+                  <GitFork
+                    className="size-4 shrink-0 text-primary"
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                  />
+                  <Dialog.Title className="truncate text-[13px] font-medium text-foreground">
+                    Mermaid 图表预览
+                  </Dialog.Title>
+                  <span className="shrink-0 font-mono text-[11.5px] text-muted-foreground">
+                    {diagramTypeLabel}
+                  </span>
+                </div>
+
+                <div className="flex shrink-0 items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={handleZoomOut}
+                    disabled={scale <= ZOOM_MIN}
+                    className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+                    aria-label="缩小图表"
+                    title="缩小"
+                  >
+                    <ZoomOut className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                  </button>
+
+                  <span
+                    data-slot="mermaid-zoom-label"
+                    className="min-w-[4.5ch] text-center font-mono text-[11.5px] text-foreground tabular"
+                  >
+                    {Math.round(scale * 100)}%
+                  </span>
+
+                  <button
+                    type="button"
+                    onClick={handleZoomIn}
+                    disabled={scale >= ZOOM_MAX}
+                    className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+                    aria-label="放大图表"
+                    title="放大"
+                  >
+                    <ZoomIn className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleZoomReset}
+                    className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                    aria-label="重置视图"
+                    title="重置缩放与位置"
+                  >
+                    <RotateCcw className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                  </button>
+
+                  {canExportSvg ? (
+                    <button
+                      type="button"
+                      onClick={handleExportSvg}
+                      className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                      aria-label="导出 SVG"
+                      title="导出 SVG"
+                    >
+                      <Download className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                      <span>导出 SVG</span>
+                    </button>
+                  ) : null}
+
+                  <Dialog.Close
+                    className="ml-1 inline-flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                    aria-label="关闭全屏预览"
+                  >
+                    <X className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                  </Dialog.Close>
+                </div>
+              </div>
+
+              <div
+                data-slot="mermaid-fullscreen-stage"
+                onWheel={handleWheelZoom}
+                onPointerDown={handlePointerDown}
+                onPointerMove={handlePointerMove}
+                onPointerUp={handlePointerEnd}
+                onPointerCancel={handlePointerEnd}
+                className={cn(
+                  'relative flex min-h-0 flex-1 select-none items-center justify-center overflow-hidden bg-background/60 p-6',
+                  isDragging ? 'cursor-grabbing' : 'cursor-grab',
+                )}
+              >
+                <div
+                  className="pele origin-center [&>svg]:block [&>svg]:h-auto [&>svg]:max-w-none"
+                  style={{
+                    transform: `translate3d(${offset.x}px, ${offset.y}px, 0) scale(${scale})`,
+                  }}
+                  dangerouslySetInnerHTML={{ __html: rendered.svg }}
+                />
+              </div>
+            </Dialog.Popup>
+          </Dialog.Portal>
+        </Dialog.Root>
+      ) : null}
     </div>
   );
 });
@@ -201,7 +532,8 @@ export const MermaidDiagram = React.memo(function MermaidDiagram({
 // 私有 SVG 纵深安全校验辅助
 // ==============================
 
-const UNSAFE_SVG_TAG_RE = /<(?:script|foreignObject|iframe|object|embed)\b[\s\S]*?>[\s\S]*?<\/(?:script|foreignObject|iframe|object|embed)>|<(?:script|foreignObject|iframe|object|embed)\b[^>]*\/?>/gi;
+const UNSAFE_SVG_TAG_RE =
+  /<(?:script|foreignObject|iframe|object|embed)\b[\s\S]*?>[\s\S]*?<\/(?:script|foreignObject|iframe|object|embed)>|<(?:script|foreignObject|iframe|object|embed)\b[^>]*\/?>/gi;
 const UNSAFE_EVENT_ATTR_RE = /\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi;
 
 function assertSafeSvgMarkup(rawSvg: string): string {

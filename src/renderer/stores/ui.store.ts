@@ -13,6 +13,9 @@
 export type {
   BoardPlacement,
   CanonicalRightSideFsViewMode,
+  MarkdownReadingScale,
+  MarkdownStreamingStyle,
+  MarkdownTypographyPreset,
   MotionMode,
   OverlayOcclusionSnapshot,
   PersistedRightPaneState,

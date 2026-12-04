@@ -7,6 +7,9 @@ import { getVerdorClient } from '@/platform/runtime';
 import {
   INITIAL_CODE_WRAP,
   INITIAL_LOCAL_LAUNCH_MODE,
+  INITIAL_MARKDOWN_PRESET,
+  INITIAL_MARKDOWN_SCALE,
+  INITIAL_MARKDOWN_STREAMING_STYLE,
   INITIAL_WEB_PREVIEW_ENABLED,
   RIGHT_BASE_WIDTH_DEFAULT,
   RIGHT_BASE_WIDTH_MAX,
@@ -42,6 +45,9 @@ type PreferencesSidebarActions = Pick<
   | 'toggleCodeWrap'
   | 'setWebPreviewEnabled'
   | 'setWebLinkPreviewEnabled'
+  | 'setMarkdownPreset'
+  | 'setMarkdownScale'
+  | 'setMarkdownStreamingStyle'
   | 'setOnboardingCompleted'
   | 'setLocalLaunchMode'
   | 'setSidebarOpen'
@@ -104,6 +110,22 @@ export const createPreferencesSidebarSlice: StateCreator<
         prefs.localLaunchMode === 'persistent' || prefs.localLaunchMode === 'ephemeral'
           ? prefs.localLaunchMode
           : INITIAL_LOCAL_LAUNCH_MODE;
+      const markdownPreset =
+        prefs.markdownPreset === 'crisp' ||
+        prefs.markdownPreset === 'editorial' ||
+        prefs.markdownPreset === 'compact'
+          ? prefs.markdownPreset
+          : INITIAL_MARKDOWN_PRESET;
+      const markdownScale =
+        prefs.markdownScale === 'sm' ||
+        prefs.markdownScale === 'md' ||
+        prefs.markdownScale === 'lg'
+          ? prefs.markdownScale
+          : INITIAL_MARKDOWN_SCALE;
+      const markdownStreamingStyle =
+        prefs.markdownStreamingStyle === 'smooth' || prefs.markdownStreamingStyle === 'instant'
+          ? prefs.markdownStreamingStyle
+          : INITIAL_MARKDOWN_STREAMING_STYLE;
       const nextState = {
         theme,
         resolvedTheme,
@@ -112,6 +134,9 @@ export const createPreferencesSidebarSlice: StateCreator<
         codeWrap: prefs.codeWrap ?? INITIAL_CODE_WRAP,
         webPreviewEnabled,
         webLinkPreviewEnabled: webPreviewEnabled,
+        markdownPreset,
+        markdownScale,
+        markdownStreamingStyle,
         onboardingCompleted: Boolean(prefs.onboardingCompleted),
         localLaunchMode,
         sidebarOpen: prefs.sidebarOpen ?? true,
@@ -210,6 +235,27 @@ export const createPreferencesSidebarSlice: StateCreator<
     set({ webLinkPreviewEnabled, webPreviewEnabled: webLinkPreviewEnabled });
     void getVerdorClient()
       .updatePreferences({ webLinkPreviewEnabled, webPreviewEnabled: webLinkPreviewEnabled })
+      .catch(() => {});
+  },
+
+  setMarkdownPreset: (markdownPreset) => {
+    set({ markdownPreset });
+    void getVerdorClient()
+      .updatePreferences({ markdownPreset })
+      .catch(() => {});
+  },
+
+  setMarkdownScale: (markdownScale) => {
+    set({ markdownScale });
+    void getVerdorClient()
+      .updatePreferences({ markdownScale })
+      .catch(() => {});
+  },
+
+  setMarkdownStreamingStyle: (markdownStreamingStyle) => {
+    set({ markdownStreamingStyle });
+    void getVerdorClient()
+      .updatePreferences({ markdownStreamingStyle })
       .catch(() => {});
   },
 

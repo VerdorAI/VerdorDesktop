@@ -10,7 +10,14 @@ import { cn } from '@/lib/utils';
 import { getPlatformCapabilities } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { usePetStore, type PetPlacement } from '@/stores/pet.store';
-import { useUiStore, type MotionMode, type ThemeMode } from '@/stores/ui.store';
+import {
+  useUiStore,
+  type MarkdownReadingScale,
+  type MarkdownStreamingStyle,
+  type MarkdownTypographyPreset,
+  type MotionMode,
+  type ThemeMode,
+} from '@/stores/ui.store';
 import { HarnessIsolationPanel } from './HarnessIsolationPanel';
 import { HarnessMatrixView } from './HarnessMatrixDrawer';
 import { ModelSummaryView } from './ModelSummaryView';
@@ -55,6 +62,12 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialSection, clas
   const setMotionMode = useUiStore((s) => s.setMotionMode);
   const webPreviewEnabled = useUiStore((s) => s.webPreviewEnabled);
   const setWebPreviewEnabled = useUiStore((s) => s.setWebPreviewEnabled);
+  const markdownPreset = useUiStore((s) => s.markdownPreset);
+  const setMarkdownPreset = useUiStore((s) => s.setMarkdownPreset);
+  const markdownScale = useUiStore((s) => s.markdownScale);
+  const setMarkdownScale = useUiStore((s) => s.setMarkdownScale);
+  const markdownStreamingStyle = useUiStore((s) => s.markdownStreamingStyle);
+  const setMarkdownStreamingStyle = useUiStore((s) => s.setMarkdownStreamingStyle);
   const localLaunchMode = useUiStore((s) => s.localLaunchMode);
   const setLocalLaunchMode = useUiStore((s) => s.setLocalLaunchMode);
   const setDiagnosticsModalOpen = useUiStore((s) => s.setDiagnosticsModalOpen);
@@ -133,6 +146,23 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialSection, clas
     { value: 'reduced', label: '精简' },
     { value: 'off', label: '关闭' },
     { value: 'system', label: '系统' },
+  ];
+
+  const markdownPresetOptions: ReadonlyArray<{ value: MarkdownTypographyPreset; label: string }> = [
+    { value: 'crisp', label: '清朗现代' },
+    { value: 'editorial', label: '纸墨书卷' },
+    { value: 'compact', label: '紧凑工程' },
+  ];
+
+  const markdownScaleOptions: ReadonlyArray<{ value: MarkdownReadingScale; label: string }> = [
+    { value: 'sm', label: '紧凑' },
+    { value: 'md', label: '标准' },
+    { value: 'lg', label: '舒展' },
+  ];
+
+  const markdownStreamingOptions: ReadonlyArray<{ value: MarkdownStreamingStyle; label: string }> = [
+    { value: 'smooth', label: '柔和流式' },
+    { value: 'instant', label: '即时直出' },
   ];
 
   const petOptions: ReadonlyArray<{
@@ -462,6 +492,81 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialSection, clas
                 )}
               />
             </button>
+          </div>
+
+          {/* 6. 排版风格（design/0023） */}
+          <div
+            data-slot="settings-markdown-preset"
+            className="flex flex-wrap items-center justify-between gap-3 p-4"
+          >
+            <div className="min-w-0 flex-1">
+              <div className="text-[14px] font-medium text-foreground">排版风格</div>
+              <div className="text-[12.5px] text-muted-foreground">
+                统一调节对话长文与文档阅读的标题韵律、段落呼吸感与列表层次
+              </div>
+            </div>
+            <div className="inline-flex shrink-0 rounded-lg bg-muted p-0.5">
+              {markdownPresetOptions.map((opt) => (
+                <SegmentedOption
+                  key={opt.value}
+                  active={markdownPreset === opt.value}
+                  dataSlot={`settings-markdown-preset-${opt.value}`}
+                  onClick={() => setMarkdownPreset(opt.value)}
+                >
+                  {opt.label}
+                </SegmentedOption>
+              ))}
+            </div>
+          </div>
+
+          {/* 7. 阅读字号（design/0023） */}
+          <div
+            data-slot="settings-markdown-scale"
+            className="flex flex-wrap items-center justify-between gap-3 p-4"
+          >
+            <div className="min-w-0 flex-1">
+              <div className="text-[14px] font-medium text-foreground">阅读字号</div>
+              <div className="text-[12.5px] text-muted-foreground">
+                按需缩放正文基准字号与行高比例，兼顾窄屏密度与长文舒适度
+              </div>
+            </div>
+            <div className="inline-flex shrink-0 rounded-lg bg-muted p-0.5">
+              {markdownScaleOptions.map((opt) => (
+                <SegmentedOption
+                  key={opt.value}
+                  active={markdownScale === opt.value}
+                  dataSlot={`settings-markdown-scale-${opt.value}`}
+                  onClick={() => setMarkdownScale(opt.value)}
+                >
+                  {opt.label}
+                </SegmentedOption>
+              ))}
+            </div>
+          </div>
+
+          {/* 8. 流式呈现（design/0023） */}
+          <div
+            data-slot="settings-markdown-streaming"
+            className="flex flex-wrap items-center justify-between gap-3 p-4"
+          >
+            <div className="min-w-0 flex-1">
+              <div className="text-[14px] font-medium text-foreground">流式呈现</div>
+              <div className="text-[12.5px] text-muted-foreground">
+                柔和流式以自然节奏渐显新字，即时直出则随生成结果立即呈现
+              </div>
+            </div>
+            <div className="inline-flex shrink-0 rounded-lg bg-muted p-0.5">
+              {markdownStreamingOptions.map((opt) => (
+                <SegmentedOption
+                  key={opt.value}
+                  active={markdownStreamingStyle === opt.value}
+                  dataSlot={`settings-markdown-streaming-${opt.value}`}
+                  onClick={() => setMarkdownStreamingStyle(opt.value)}
+                >
+                  {opt.label}
+                </SegmentedOption>
+              ))}
+            </div>
           </div>
         </section>
 

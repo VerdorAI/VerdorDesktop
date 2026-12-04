@@ -5,6 +5,9 @@
 import type {
   DesktopPreferences,
   LocalRuntimeLaunchMode,
+  MarkdownReadingScale,
+  MarkdownStreamingStyle,
+  MarkdownTypographyPreset,
   PersistedRightPaneState,
   RightSideFsViewMode,
   RightSideModuleId,
@@ -16,6 +19,9 @@ import type {
 
 export type {
   LocalRuntimeLaunchMode,
+  MarkdownTypographyPreset,
+  MarkdownReadingScale,
+  MarkdownStreamingStyle,
   RightSideModuleId,
   RightSideFsViewMode,
   PersistedRightPaneState,
@@ -261,6 +267,12 @@ export interface UiStoreState {
   webPreviewEnabled: boolean;
   /** {@link webPreviewEnabled} 的向后兼容镜像字段。 */
   webLinkPreviewEnabled: boolean;
+  /** Markdown 纸墨轩排版风格预设（对应 `design/0023`）。 */
+  markdownPreset: MarkdownTypographyPreset;
+  /** Markdown 阅读字号尺度（对应 `design/0023`）。 */
+  markdownScale: MarkdownReadingScale;
+  /** Markdown 流式呈现策略（对应 `design/0023`）。 */
+  markdownStreamingStyle: MarkdownStreamingStyle;
 
   /** 是否已完成首次启动欢迎引导并保存初始接入偏好。 */
   onboardingCompleted: boolean;
@@ -291,6 +303,12 @@ export interface UiStoreState {
   setWebPreviewEnabled: (enabled: boolean) => void;
   /** 启用或禁用公网链接 OpenGraph 预览（{@link setWebPreviewEnabled} 的兼容别名）。 */
   setWebLinkPreviewEnabled: (enabled: boolean) => void;
+  /** 切换 Markdown 排版风格预设并异步持久化。 */
+  setMarkdownPreset: (preset: MarkdownTypographyPreset) => void;
+  /** 切换 Markdown 阅读字号尺度并异步持久化。 */
+  setMarkdownScale: (scale: MarkdownReadingScale) => void;
+  /** 切换 Markdown 流式呈现策略并异步持久化。 */
+  setMarkdownStreamingStyle: (style: MarkdownStreamingStyle) => void;
   /** 标记是否已完成首次启动欢迎引导并异步持久化。 */
   setOnboardingCompleted: (completed: boolean) => void;
   /** 切换本机运行时默认启动方式（`'ephemeral'` 直接启动 / `'persistent'` 后台运行）并异步持久化。 */

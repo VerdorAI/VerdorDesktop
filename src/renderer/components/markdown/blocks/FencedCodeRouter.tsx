@@ -1,0 +1,494 @@
+/**
+ * `[Renderer]` Markdown 围栏代码块智能路由器（原生 raw / Mermaid / Unified Diff / CodeBlock）。
+ */
+
+import * as React from 'react';
+import { Check, Code2, Copy, FileDiff } from 'lucide-react';
+import { useIsCodeFenceIncomplete } from 'streamdown';
+import { CodeBlock } from '@/components/common/CodeBlock';
+import { DiffViewer } from '@/components/common/DiffViewer';
+import { MermaidDiagram } from '@/components/common/MermaidDiagram';
+import { cn } from '@/lib/utils';
+import { decodeFenceMetaPayload, VERDOR_FENCE_META_DELIMITER } from '../preprocessor';
+import type { CodeFenceMeta, MarkdownProfileConfig } from '../types';
+
+// ==============================
+// 导出 Props 类型与元信息/差异解析辅助函数
+// ==============================
+
+/**
+ * `[Renderer]` {@link FencedCodeRouter} 围栏路由器属性契约。
+ */
+export interface FencedCodeRouterProps {
+  /** Streamdown / react-markdown 传入的 `<pre>` 子节点（通常包含单个 `<code>` 元素）。 */
+  readonly children?: React.ReactNode;
+  /** 代码块渲染密度与能力等级。 */
+  readonly codeBlockMode: MarkdownProfileConfig['codeBlockMode'];
+  /** 是否将合法 `diff` / `patch` 围栏自动路由至 `<DiffViewer>`。 */
+  readonly routeDiffFences: boolean;
+  /** 是否将 `mermaid` 围栏自动路由至 `<MermaidDiagram>`。 */
+  readonly enableMermaid: boolean;
+  /** 可选行级代码引用回调（仅 `codeBlockMode === 'full'` 透传）。 */
+  readonly onQuoteCodeLines?: (startLine: number, endLine: number, snippet: string) => void;
+}
+
+const RAW_TEXT_LANGUAGES = new Set(['text', 'txt', 'ascii', 'plaintext', 'diagram']);
+const VERDOR_META_CLASS_PREFIX = 'verdor-meta-';
+const MAX_HIGHLIGHT_LINE_NUMBER = 1_000_000;
+const MAX_HIGHLIGHT_COUNT = 200;
+
+const HUNK_HEADER_LINE_RE = /^@@\s+-\d+(?:,\d+)?\s+\+\d+(?:,\d+)?\s+@@/m;
+
+function normalizeDiffForViewer(code: string, title?: string): string {
+  const hasFileHeaders = /^---\s+/m.test(code) && /^\+\+\+\s+/m.test(code);
+  if (hasFileHeaders || !HUNK_HEADER_LINE_RE.test(code)) {
+    return code;
+  }
+  const safePath = (title?.trim() || 'snippet.diff').replace(/[\r\n]+/g, '');
+  return `--- a/${safePath}\n+++ b/${safePath}\n${code}`;
+}
+
+/**
+ * 解析围栏代码块信息串中的语言、标题/文件路径、起始行号与高亮行号集合。
+ *
+ * @remarks
+ * 支持：
+ * - `title="src/a.ts"`、`title='src/a.ts'`、`title=src/a.ts`、`filename="..."` 或裸路径（如 `src/main.go`）；
+ * - `startLine=42`（不区分大小写，正整数）；
+ * - `{3-5,8}` 高亮行区间与单行组合（升序去重，行号限幅 `[1, 1_000_000]`，单块最多 `200` 行防阻塞）。
+ */
+export function parseCodeFenceMeta(rawInfo: string): CodeFenceMeta {
+  const input = rawInfo.trim();
+  if (!input) return {};
+
+  let remaining = input;
+  let title: string | undefined;
+  let startLine: number | undefined;
+  let highlightLines: number[] | undefined;
+
+  // 1. 提取高亮行集合 `{3-5,8}`（严格校验安全整数与总量上限，杜绝大整数死循环）
+  const highlightSet = new Set<number>();
+  remaining = remaining.replace(/\{([0-9,\s-]+)\}/g, (_match, expr: string) => {
+    const parts = expr.split(',');
+    for (const rawPart of parts) {
+      if (highlightSet.size >= MAX_HIGHLIGHT_COUNT) break;
+      const part = rawPart.trim();
+      if (!part) continue;
+      const rangeMatch = /^(\d+)\s*-\s*(\d+)$/.exec(part);
+      if (rangeMatch) {
+        const from = Number.parseInt(rangeMatch[1], 10);
+        const to = Number.parseInt(rangeMatch[2], 10);
+        if (
+          Number.isSafeInteger(from) &&
+          Number.isSafeInteger(to) &&
+          from >= 1 &&
+          to >= from &&
+          to <= MAX_HIGHLIGHT_LINE_NUMBER &&
+          to - from <= MAX_HIGHLIGHT_COUNT
+        ) {
+          for (let line = from; line <= to && highlightSet.size < MAX_HIGHLIGHT_COUNT; line += 1) {
+            highlightSet.add(line);
+          }
+        }
+        continue;
+      }
+      const single = Number.parseInt(part, 10);
+      if (
+        Number.isSafeInteger(single) &&
+        single >= 1 &&
+        single <= MAX_HIGHLIGHT_LINE_NUMBER &&
+        highlightSet.size < MAX_HIGHLIGHT_COUNT
+      ) {
+        highlightSet.add(single);
+      }
+    }
+    return ' ';
+  });
+  if (highlightSet.size > 0) {
+    highlightLines = [...highlightSet].sort((a, b) => a - b);
+  }
+
+  // 2. 提取显式 `title="..."` / `title='...'` / `title=...` / `filename=...`
+  remaining = remaining.replace(
+    /\b(?:title|filename)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s]+))/gi,
+    (_match, dq?: string, sq?: string, bare?: string) => {
+      const candidate = (dq ?? sq ?? bare ?? '').trim();
+      if (candidate && !title) {
+        title = candidate;
+      }
+      return ' ';
+    },
+  );
+
+  // 3. 提取 `startLine=42`
+  remaining = remaining.replace(/\bstartLine\s*=\s*(\d+)/gi, (_match, numStr: string) => {
+    const parsed = Number.parseInt(numStr, 10);
+    if (Number.isInteger(parsed) && parsed >= 1) {
+      startLine = parsed;
+    }
+    return ' ';
+  });
+
+  // 4. 解析剩余词元：识别可选首词语言及裸文件路径（如 `src/main.go`、`README.md`）
+  let language: string | undefined;
+  const tokens = remaining.split(/\s+/).filter(Boolean);
+  for (let i = 0; i < tokens.length; i += 1) {
+    const token = tokens[i];
+    if (token.includes('=')) continue;
+
+    const looksLikeFilePath =
+      token.includes('/') ||
+      token.includes('\\') ||
+      /^[A-Za-z0-9_.-]+\.[A-Za-z0-9]{1,10}$/.test(token);
+
+    if (looksLikeFilePath) {
+      if (!title) {
+        title = token;
+      }
+      continue;
+    }
+
+    if (i === 0 && !language && /^[A-Za-z0-9_+#.-]+$/.test(token)) {
+      language = token.toLowerCase();
+    }
+  }
+
+  return {
+    ...(language ? { language } : {}),
+    ...(title ? { title } : {}),
+    ...(startLine !== undefined ? { startLine } : {}),
+    ...(highlightLines ? { highlightLines } : {}),
+  };
+}
+
+/**
+ * 判断代码文本是否为合法的 Unified Diff 补丁内容。
+ *
+ * @remarks
+ * 包含 `@@ -a,b +c,d @@` 区块头，或包含成对 `+` / `-` 变更行（含 `--- ` / `+++ ` 文件头）时返回 `true`。
+ */
+export function isUnifiedDiffContent(code: string): boolean {
+  const normalized = code.replace(/\r\n/g, '\n');
+  if (!normalized.trim()) return false;
+  if (HUNK_HEADER_LINE_RE.test(normalized)) {
+    return true;
+  }
+
+  const lines = normalized.split('\n');
+  let hasAddLine = false;
+  let hasDelLine = false;
+  let hasFileHeaders = false;
+  let sawMinusHeader = false;
+
+  for (const line of lines) {
+    if (line.startsWith('--- ')) {
+      sawMinusHeader = true;
+      continue;
+    }
+    if (line.startsWith('+++ ')) {
+      if (sawMinusHeader) hasFileHeaders = true;
+      continue;
+    }
+    if (line.startsWith('+')) {
+      hasAddLine = true;
+    } else if (line.startsWith('-')) {
+      hasDelLine = true;
+    }
+  }
+
+  return (hasAddLine && hasDelLine) || (hasFileHeaders && (hasAddLine || hasDelLine));
+}
+
+// ==============================
+// 私有 AST 子节点提取与 Diff 围栏包装组件
+// ==============================
+
+interface ExtractedCodeNode {
+  readonly code: string;
+  readonly language?: string;
+  readonly meta: CodeFenceMeta;
+}
+
+interface HastCodeNodeLike {
+  readonly data?: {
+    readonly meta?: unknown;
+  };
+}
+
+interface CodeElementPropsLike {
+  readonly className?: string;
+  readonly children?: React.ReactNode;
+  readonly node?: HastCodeNodeLike;
+  readonly metastring?: string;
+  readonly 'data-meta'?: string;
+}
+
+function extractPlainText(node: React.ReactNode): string {
+  if (typeof node === 'string' || typeof node === 'number') {
+    return String(node);
+  }
+  if (Array.isArray(node)) {
+    return node.map(extractPlainText).join('');
+  }
+  if (React.isValidElement<{ readonly children?: React.ReactNode }>(node)) {
+    return extractPlainText(node.props.children);
+  }
+  return '';
+}
+
+function findFirstCodeElement(
+  children: React.ReactNode,
+): React.ReactElement<CodeElementPropsLike> | null {
+  const items = React.Children.toArray(children);
+  for (const child of items) {
+    if (!React.isValidElement(child)) continue;
+    if (child.type === 'code') {
+      return child as React.ReactElement<CodeElementPropsLike>;
+    }
+  }
+  for (const child of items) {
+    if (React.isValidElement(child)) {
+      return child as React.ReactElement<CodeElementPropsLike>;
+    }
+  }
+  return null;
+}
+
+function extractCodeFenceData(children: React.ReactNode): ExtractedCodeNode {
+  const codeEl = findFirstCodeElement(children);
+  if (!codeEl) {
+    return {
+      code: extractPlainText(children),
+      meta: {},
+    };
+  }
+
+  const props = codeEl.props;
+  const code = extractPlainText(props.children).replace(/\n$/, '');
+  const classTokens = (props.className ?? '').split(/\s+/).filter(Boolean);
+
+  let rawLang: string | undefined;
+  const metaSegments: string[] = [];
+
+  for (const token of classTokens) {
+    if (token.startsWith('language-')) {
+      const langValue = token.slice('language-'.length);
+      const delimIdx = langValue.indexOf(VERDOR_FENCE_META_DELIMITER);
+      if (delimIdx !== -1) {
+        const langPart = langValue.slice(0, delimIdx).trim();
+        const encodedPart = langValue.slice(delimIdx + VERDOR_FENCE_META_DELIMITER.length);
+        if (langPart) {
+          rawLang = langPart.toLowerCase();
+        }
+        const decoded = decodeFenceMetaPayload(encodedPart);
+        if (decoded) {
+          metaSegments.push(decoded);
+        }
+      } else if (langValue.trim()) {
+        rawLang = langValue.trim().toLowerCase();
+      }
+      continue;
+    }
+
+    if (token.startsWith(VERDOR_META_CLASS_PREFIX)) {
+      const encodedPart = token.slice(VERDOR_META_CLASS_PREFIX.length);
+      const decoded = decodeFenceMetaPayload(encodedPart);
+      if (decoded) {
+        metaSegments.push(decoded);
+      }
+    }
+  }
+
+  const nodeMeta = typeof props.node?.data?.meta === 'string' ? props.node.data.meta.trim() : '';
+  const propMeta = typeof props.metastring === 'string' ? props.metastring.trim() : '';
+  const dataMeta = typeof props['data-meta'] === 'string' ? props['data-meta'].trim() : '';
+
+  if (nodeMeta) metaSegments.push(nodeMeta);
+  if (propMeta) metaSegments.push(propMeta);
+  if (dataMeta) metaSegments.push(dataMeta);
+
+  const parsedMeta = parseCodeFenceMeta(metaSegments.join(' '));
+  const resolvedLanguage = rawLang || parsedMeta.language;
+
+  return {
+    code,
+    language: resolvedLanguage,
+    meta: {
+      ...parsedMeta,
+      ...(resolvedLanguage ? { language: resolvedLanguage } : {}),
+    },
+  };
+}
+
+interface FencedDiffBlockProps {
+  readonly code: string;
+  readonly language: string;
+  readonly title?: string;
+}
+
+const FencedDiffBlock = React.memo(function FencedDiffBlock({
+  code,
+  language,
+  title,
+}: FencedDiffBlockProps) {
+  const [viewMode, setViewMode] = React.useState<'diff' | 'source'>('diff');
+  const [copied, setCopied] = React.useState(false);
+  const copiedTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  React.useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current) {
+        clearTimeout(copiedTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleCopy = React.useCallback(async () => {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopied(true);
+      if (copiedTimerRef.current) {
+        clearTimeout(copiedTimerRef.current);
+      }
+      copiedTimerRef.current = setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // 剪贴板不可用时静默降级
+    }
+  }, [code]);
+
+  return (
+    <div
+      data-slot="markdown-diff-fence"
+      className="my-3.5 overflow-hidden rounded-xl border border-border bg-card text-foreground [overflow-wrap:normal]"
+    >
+      <div className="flex items-center justify-between gap-2 border-b border-border bg-muted/50 px-3 py-1.5">
+        <div className="flex min-w-0 items-center gap-1.5 text-[12px]">
+          <FileDiff
+            className="size-3.5 shrink-0 text-primary"
+            strokeWidth={1.75}
+            aria-hidden="true"
+          />
+          <span className="truncate font-mono font-medium text-foreground">
+            {title || '变更差异'}
+          </span>
+          <span className="shrink-0 font-mono text-[11px] text-muted-foreground">{language}</span>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setViewMode((prev) => (prev === 'diff' ? 'source' : 'diff'))}
+            className="inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+            aria-pressed={viewMode === 'source'}
+          >
+            <Code2 className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+            <span>{viewMode === 'diff' ? '源码' : '差异'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleCopy()}
+            className="inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+            aria-label="复制补丁"
+          >
+            {copied ? (
+              <>
+                <Check className="size-3.5 text-primary" strokeWidth={1.75} aria-hidden="true" />
+                <span className="text-primary">已复制</span>
+              </>
+            ) : (
+              <>
+                <Copy className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                <span>复制补丁</span>
+              </>
+            )}
+          </button>
+        </div>
+      </div>
+
+      {viewMode === 'diff' ? (
+        <DiffViewer
+          diff={normalizeDiffForViewer(code, title)}
+          filePath={title}
+          hideHeader
+          maxHeight={480}
+          className="rounded-none border-0"
+        />
+      ) : (
+        <CodeBlock
+          code={code}
+          language={language}
+          filename={title}
+          hideFilename
+          defaultExpanded
+          className="rounded-none border-0"
+        />
+      )}
+    </div>
+  );
+});
+
+// ==============================
+// 导出围栏代码块路由组件
+// ==============================
+
+/**
+ * `[Renderer]` 统一接管 Markdown `<pre>` 围栏渲染，按语言与流式状态智能路由至对应富块视图。
+ */
+export function FencedCodeRouter({
+  children,
+  codeBlockMode,
+  routeDiffFences,
+  enableMermaid,
+  onQuoteCodeLines,
+}: FencedCodeRouterProps) {
+  const isFenceIncomplete = useIsCodeFenceIncomplete();
+  const { code, language, meta } = extractCodeFenceData(children);
+
+  if (language && RAW_TEXT_LANGUAGES.has(language)) {
+    return (
+      <pre
+        data-slot="markdown-raw-code-block"
+        className={cn(
+          'my-3.5 overflow-x-auto rounded-xl border border-border bg-muted/40 px-3.5 py-2.5 font-mono text-[12px] leading-[1.65] text-foreground [overflow-wrap:normal]',
+        )}
+      >
+        <code className="whitespace-pre">{code}</code>
+      </pre>
+    );
+  }
+
+  if (enableMermaid && language === 'mermaid') {
+    return (
+      <MermaidDiagram
+        code={code}
+        isStreamingIncomplete={isFenceIncomplete}
+        className="my-3.5"
+      />
+    );
+  }
+
+  if (
+    routeDiffFences &&
+    (language === 'diff' || language === 'patch') &&
+    !isFenceIncomplete &&
+    isUnifiedDiffContent(code)
+  ) {
+    return <FencedDiffBlock code={code} language={language} title={meta.title} />;
+  }
+
+  return (
+    <CodeBlock
+      code={code}
+      language={language}
+      filename={meta.title}
+      startLine={meta.startLine ?? 1}
+      highlightLines={meta.highlightLines}
+      isStreamingIncomplete={isFenceIncomplete}
+      compact={codeBlockMode !== 'full'}
+      collapseThreshold={codeBlockMode === 'full' ? 80 : 32}
+      onQuoteLines={codeBlockMode === 'full' ? onQuoteCodeLines : undefined}
+      className="my-3.5"
+    />
+  );
+}

@@ -20,9 +20,9 @@ import type {
 } from '@/entities/timeline/index';
 import { cn } from '@/lib/utils';
 import { useWorkspaceStore } from '@/stores/workspace.store';
+import { VerdorMarkdown } from '@/components/markdown';
 import { ActivityTimeline, type ActivityTimelineNode } from './ActivityTimeline';
 import { AssistantProse } from './AssistantProse';
-import { renderInlineMarkdown } from './markdownConfig';
 
 // ==============================
 // 导出属性契约与 Turn 渲染组件
@@ -147,9 +147,9 @@ export const MessageTurn = React.memo(function MessageTurn({
             <div key={seg.item.id} className="flex justify-end">
               <div
                 data-slot="user-message"
-                className="max-w-[82%] rounded-2xl bg-secondary px-4 py-2.5 text-[14.5px] leading-[1.6] text-foreground whitespace-pre-wrap break-words"
+                className="max-w-[82%] rounded-2xl bg-secondary px-4 py-2.5 text-[14.5px] leading-[1.6] text-foreground break-words"
               >
-                {renderInlineMarkdown(seg.item.text, 'bg-background/70')}
+                <VerdorMarkdown profile="chat-user" content={seg.item.text} />
               </div>
             </div>
           );
@@ -173,8 +173,8 @@ export const MessageTurn = React.memo(function MessageTurn({
                     </>
                   )}
                 </div>
-                <div className="whitespace-pre-wrap break-words">
-                  {renderInlineMarkdown(seg.item.text, 'bg-background/70')}
+                <div className="break-words">
+                  <VerdorMarkdown profile="chat-user" content={seg.item.text} />
                 </div>
               </div>
             </div>
