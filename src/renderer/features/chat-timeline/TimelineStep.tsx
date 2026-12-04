@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { m, type TargetAndTransition, type Transition } from 'motion/react';
 import {
   AlertCircle,
   ChevronDown,
@@ -24,6 +25,11 @@ import {
 import { LinkHoverCard, classifyLinkTarget } from '@/features/link-preview';
 import { useTerminalTasks } from '@/features/terminal/useTerminalTasks';
 import { formatDurationMs, truncatePath } from '@/lib/format';
+import {
+  cancelElementMotion,
+  clearInlineMotionFilter,
+  createTransientBlurPreset,
+} from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { formatProjectPathDisplay, useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
@@ -87,69 +93,97 @@ export function extractPatchFromToolCall(tool: ToolCallTimelineItem): string | u
 }
 
 /**
- * {@link useTimelineEnterMotion} Hook 的返回状态与动画句柄。
+ * {@link useTimelineEnterMotion} Hook 的返回状态与 `m.div` 动效绑定句柄。
  */
 export interface TimelineEnterMotionResult {
   /** 是否仍处于入场动效激活窗口期。 */
   readonly entering: boolean;
-  /** 入场期间附带的 `.tl-entering` CSS 类名；动画结束后为 `undefined`。 */
-  readonly className: string | undefined;
-  /** 携带 `--tl-delay` 自定义属性的内联样式对象；静止期为 `undefined`。 */
-  readonly style: React.CSSProperties | undefined;
-  /** 必须绑定到动画根元素上的稳定 `onAnimationEnd` 回调，用于主动释放 GPU 合成层。 */
-  readonly onAnimationEnd: (event: React.AnimationEvent<HTMLDivElement>) => void;
+  /** 绑定至 `m.div` 根节点的 Ref，用于动效完成或中止时即时回收内联 `filter` 与 `willChange`。 */
+  readonly ref: React.RefObject<HTMLDivElement | null>;
+  /** 传递给 `m.div` 的初始关键帧；历史静态帧、虚拟滚动复用或关闭动效时为 `false`。 */
+  readonly initial: TargetAndTransition | false;
+  /** 传递给 `m.div` 的目标终态关键帧；不触发入场动画时为 `undefined`。 */
+  readonly animate: TargetAndTransition | undefined;
+  /** 传递给 `m.div` 的过渡参数；不触发入场动画时为 `undefined`。 */
+  readonly transition: Transition | undefined;
+  /** 传递给 `m.div` 的 `onAnimationComplete` 回调，用于主动清理内联滤镜与合成层。 */
+  readonly onAnimationComplete: () => void;
 }
 
 /**
  * `[Renderer]` 管理时间轴条目渐进模糊入场动效与 GPU 合成层释放的自定义 Hook。
+ *
+ * @remarks
+ * 基于 `motion/react` 与 {@link createTransientBlurPreset} 统一驱动：
+ * - 当 `enterDelayMs === null`（历史静态帧或虚拟滚动复用）时直接返回 `initial: false` 与
+ *   `animate: undefined`，零动画调度、零模糊、零位移开销；
+ * - 当 `resolvedMotionMode === 'full'` 且窗口可见时播放 `radiusPx: 2.5`、`yPx: 6`、`durationMs: 240`
+ *   渐进模糊入场，并在 `onAnimationComplete` 立即调用 {@link clearInlineMotionFilter}；
+ * - 当 `resolvedMotionMode === 'reduced'` 时自动降级为 `<= 120ms` 零模糊零位移纯淡入；
+ * - 当 `resolvedMotionMode === 'off'` 或窗口不可见时立即跳过/收敛动画并清理内联滤镜。
  */
 export function useTimelineEnterMotion(enterDelayMs: number | null): TimelineEnterMotionResult {
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const isWindowVisible = useUiStore((s) => s.isWindowVisible);
+  const elementRef = React.useRef<HTMLDivElement | null>(null);
 
-  const shouldStart =
-    enterDelayMs !== null && resolvedMotionMode !== 'off' && isWindowVisible;
-
-  const [entering, setEntering] = React.useState<boolean>(shouldStart);
   const clampedDelay =
     enterDelayMs !== null
       ? Math.min(Math.max(0, Math.round(enterDelayMs)), TIMELINE_MAX_DELAY_MS)
       : 0;
 
+  const preset = React.useMemo(
+    () =>
+      createTransientBlurPreset(resolvedMotionMode, {
+        radiusPx: 2.5,
+        yPx: 6,
+        durationMs: 240,
+        delayMs: clampedDelay,
+        isWindowVisible,
+      }),
+    [resolvedMotionMode, clampedDelay, isWindowVisible],
+  );
+
+  // 记录组件挂载时是否确实启动了入场动画，防止历史静态帧（enterDelayMs === null）产生无谓动画绑定。
+  const animatedOnMountRef = React.useRef<boolean>(enterDelayMs !== null && preset.enabled);
+  const [entering, setEntering] = React.useState<boolean>(animatedOnMountRef.current);
+
   React.useEffect(() => {
-    if (resolvedMotionMode === 'off' || !isWindowVisible) {
+    if (!preset.enabled) {
+      cancelElementMotion(elementRef.current);
       setEntering(false);
     }
-  }, [resolvedMotionMode, isWindowVisible]);
+  }, [preset.enabled]);
 
-  // 安全兜底定时器：防止切后台或样式被中断导致元素长期滞留在透明不可见状态。
   React.useEffect(() => {
-    if (!entering) return;
-    const durationMs = resolvedMotionMode === 'reduced' ? 160 : 280;
-    const timer = window.setTimeout(() => {
-      setEntering(false);
-    }, clampedDelay + durationMs + 80);
-    return () => window.clearTimeout(timer);
-  }, [entering, clampedDelay, resolvedMotionMode]);
+    if (!entering) {
+      clearInlineMotionFilter(elementRef.current);
+    }
+  }, [entering]);
 
-  const onAnimationEnd = React.useCallback((event: React.AnimationEvent<HTMLDivElement>) => {
-    if (event.target !== event.currentTarget) return;
-    event.currentTarget.classList.remove('tl-entering');
-    event.currentTarget.style.willChange = '';
-    event.currentTarget.style.removeProperty('--tl-delay');
+  const onAnimationComplete = React.useCallback(() => {
+    clearInlineMotionFilter(elementRef.current);
     setEntering(false);
   }, []);
 
-  const style = React.useMemo<React.CSSProperties | undefined>(() => {
-    if (!entering) return undefined;
-    return { '--tl-delay': `${clampedDelay}ms` } as React.CSSProperties;
-  }, [entering, clampedDelay]);
+  if (!animatedOnMountRef.current || !preset.enabled) {
+    return {
+      entering: false,
+      ref: elementRef,
+      initial: false,
+      animate: undefined,
+      transition: undefined,
+      onAnimationComplete,
+    };
+  }
 
   return {
     entering,
-    className: entering ? 'tl-entering' : undefined,
-    style,
-    onAnimationEnd,
+    ref: elementRef,
+    initial: preset.initial,
+    animate: preset.animate,
+    transition: preset.transition,
+    onAnimationComplete,
   };
 }
 
@@ -198,7 +232,7 @@ export const TimelineStep = React.memo(function TimelineStep({
   className,
 }: TimelineStepProps) {
   const [expanded, setExpanded] = React.useState(false);
-  const motion = useTimelineEnterMotion(enterDelayMs);
+  const enterMotion = useTimelineEnterMotion(enterDelayMs);
   const currentSession = useSessionStore((s) => s.view.session);
   const projectsById = useProjectStore((s) => s.projectsById);
   const workspaceRoot = useWorkspaceStore((s) => s.workspaceRoot);
@@ -254,13 +288,16 @@ export const TimelineStep = React.memo(function TimelineStep({
     const durationHint = !isActive ? estimateThinkingDurationLabel(item.text) : '';
 
     return (
-      <div
+      <m.div
+        ref={enterMotion.ref}
         role="listitem"
         data-slot="timeline-step"
         data-step-verb="thinking"
-        style={motion.style}
-        onAnimationEnd={motion.onAnimationEnd}
-        className={cn('group flex gap-3', motion.className, className)}
+        initial={enterMotion.initial}
+        animate={enterMotion.animate}
+        transition={enterMotion.transition}
+        onAnimationComplete={enterMotion.onAnimationComplete}
+        className={cn('group flex gap-3', className)}
       >
         <div className="flex w-5 shrink-0 flex-col items-center">
           <div className="mt-[3px] flex size-5 items-center justify-center" aria-hidden="true">
@@ -305,7 +342,7 @@ export const TimelineStep = React.memo(function TimelineStep({
             </div>
           ) : null}
         </div>
-      </div>
+      </m.div>
     );
   }
 
@@ -317,14 +354,17 @@ export const TimelineStep = React.memo(function TimelineStep({
   if (isCompactToolCall(tool)) {
     const compactSummary = deriveCompactSingleLineSummary(tool);
     return (
-      <div
+      <m.div
+        ref={enterMotion.ref}
         role="listitem"
         data-slot="timeline-step"
         data-step-verb="compact"
         data-step-expandable="false"
-        style={motion.style}
-        onAnimationEnd={motion.onAnimationEnd}
-        className={cn('group flex gap-3', motion.className, className)}
+        initial={enterMotion.initial}
+        animate={enterMotion.animate}
+        transition={enterMotion.transition}
+        onAnimationComplete={enterMotion.onAnimationComplete}
+        className={cn('group flex gap-3', className)}
       >
         <div className="flex w-5 shrink-0 flex-col items-center">
           <div className="mt-[3px] flex size-5 items-center justify-center" aria-hidden="true">
@@ -353,7 +393,7 @@ export const TimelineStep = React.memo(function TimelineStep({
             ) : null}
           </div>
         </div>
-      </div>
+      </m.div>
     );
   }
 
@@ -370,14 +410,17 @@ export const TimelineStep = React.memo(function TimelineStep({
   // 分支 3：read 与 edit 节点去展开化，改为右侧优先 LinkHoverCard + 点击直达 Right Side
   if (isReadOrEdit) {
     return (
-      <div
+      <m.div
+        ref={enterMotion.ref}
         role="listitem"
         data-slot="timeline-step"
         data-step-verb={verb}
         data-step-expandable="false"
-        style={motion.style}
-        onAnimationEnd={motion.onAnimationEnd}
-        className={cn('group flex gap-3', motion.className, className)}
+        initial={enterMotion.initial}
+        animate={enterMotion.animate}
+        transition={enterMotion.transition}
+        onAnimationComplete={enterMotion.onAnimationComplete}
+        className={cn('group flex gap-3', className)}
       >
         <div className="flex w-5 shrink-0 flex-col items-center">
           <div className="mt-[3px] flex size-5 items-center justify-center" aria-hidden="true">
@@ -492,7 +535,7 @@ export const TimelineStep = React.memo(function TimelineStep({
             ) : null}
           </div>
         </div>
-      </div>
+      </m.div>
     );
   }
 
@@ -503,13 +546,16 @@ export const TimelineStep = React.memo(function TimelineStep({
   const outputLineCount = outputText ? outputText.split('\n').length : 0;
 
   return (
-    <div
+    <m.div
+      ref={enterMotion.ref}
       role="listitem"
       data-slot="timeline-step"
       data-step-verb={verb}
-      style={motion.style}
-      onAnimationEnd={motion.onAnimationEnd}
-      className={cn('group flex gap-3', motion.className, className)}
+      initial={enterMotion.initial}
+      animate={enterMotion.animate}
+      transition={enterMotion.transition}
+      onAnimationComplete={enterMotion.onAnimationComplete}
+      className={cn('group flex gap-3', className)}
     >
       <div className="flex w-5 shrink-0 flex-col items-center">
         <div className="mt-[3px] flex size-5 items-center justify-center" aria-hidden="true">
@@ -612,7 +658,7 @@ export const TimelineStep = React.memo(function TimelineStep({
           </div>
         ) : null}
       </div>
-    </div>
+    </m.div>
   );
 });
 

@@ -118,7 +118,7 @@ export interface PromptInputActionProps {
   /** 传给内部 `TooltipContent` 或降级 `<span>` 包裹层的样式类名。 */
   className?: string;
 
-  /** 单个可接收 `ref` 的操作按钮元素（当提供 `tooltip` 时作为 `TooltipTrigger asChild`）。 */
+  /** 单个可接收 `ref` 的操作按钮元素（当提供 `tooltip` 时作为 `TooltipTrigger` 的 `render` 目标）。 */
   children: React.ReactNode;
 }
 
@@ -336,7 +336,7 @@ PromptInputActions.displayName = 'PromptInputActions';
  * `[Renderer]` {@link PromptInput} 工具栏单项操作包装器，可选附带 Tooltip 悬停提示。
  *
  * @remarks
- * 当提供 `tooltip` 时会自动创建隔离的 {@link TooltipProvider} 并以 `TooltipTrigger asChild` 包裹 `children`，
+ * 当提供 `tooltip` 时会自动创建隔离的 {@link TooltipProvider} 并通过 `TooltipTrigger render` 组合 `children`，
  * 因此 `children` 必须为单个可接收 `ref` 与 ARIA 事件 props 的 React 元素；未传 `tooltip` 时退化为轻量 `<span>`。
  *
  * @defaultValue `side = 'top'`
@@ -353,7 +353,11 @@ const PromptInputAction = ({
   return (
     <TooltipProvider>
       <Tooltip>
-        <TooltipTrigger asChild>{children}</TooltipTrigger>
+        {React.isValidElement(children) ? (
+          <TooltipTrigger render={children} />
+        ) : (
+          <TooltipTrigger>{children}</TooltipTrigger>
+        )}
         <TooltipContent side={side} className={className}>
           {tooltip}
         </TooltipContent>

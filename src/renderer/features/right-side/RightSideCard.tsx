@@ -1,4 +1,13 @@
 import * as React from 'react';
+import { animate } from 'motion/react';
+import {
+  EASE_OUT_EXPO,
+  REDUCED_FADE_MAX_MS,
+  cancelElementMotion,
+  clampTransientBlurPx,
+  clampTransientDurationMs,
+  resolveEffectiveMotionMode,
+} from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import {
   FLOATING_EDGE_GAP,
@@ -6,6 +15,7 @@ import {
   RIGHT_MIN_WIDTH,
   getEffectiveActiveTab,
   useUiStore,
+  type ResolvedMotionMode,
   type RightSidePluginSlot,
 } from '@/stores/ui.store';
 import { RightFilesPane } from './RightFilesPane';
@@ -58,6 +68,113 @@ export interface RightSideCardProps {
 }
 
 // ==============================
+// 私有命令式瞬态模糊动画控制器
+// ==============================
+
+interface ImperativeBlurSlot {
+  controls: ReturnType<typeof animate> | null; // 当前进行中的 Motion 动画控制器
+  element: HTMLElement | null; // 绑定该控制器的目标 DOM 元素
+  fallbackTimer: ReturnType<typeof setTimeout> | null; // 防止后台挂起吞掉结束回调的兜底计时器
+}
+
+interface ImperativeBlurConfig {
+  radiusPx: number; // full 档模糊半径（将经 clampTransientBlurPx 钳制）
+  yPx: number; // full 档初始垂直位移
+  fromOpacity: number; // full 档起始不透明度
+  durationMs: number; // 动画时长（毫秒，将经 clampTransientDurationMs 钳制）
+}
+
+function resetTransientBlurStyles(el: HTMLElement | null | undefined): void {
+  cancelElementMotion(el);
+}
+
+function stopImperativeBlurSlot(slotRef: React.MutableRefObject<ImperativeBlurSlot>): void {
+  const { controls, element, fallbackTimer } = slotRef.current;
+  slotRef.current = { controls: null, element: null, fallbackTimer: null };
+  if (fallbackTimer !== null) {
+    clearTimeout(fallbackTimer);
+  }
+  if (controls) {
+    if (typeof controls.cancel === 'function') {
+      controls.cancel();
+    } else {
+      controls.stop();
+    }
+  }
+  resetTransientBlurStyles(element);
+}
+
+function startImperativeBlurSlot(
+  slotRef: React.MutableRefObject<ImperativeBlurSlot>,
+  element: HTMLElement | null,
+  effectiveMode: ResolvedMotionMode,
+  config: ImperativeBlurConfig,
+  onSettled?: () => void,
+): boolean {
+  stopImperativeBlurSlot(slotRef);
+  if (!element || effectiveMode === 'off') {
+    resetTransientBlurStyles(element);
+    onSettled?.();
+    return false;
+  }
+
+  const clampedDurationMs = clampTransientDurationMs(config.durationMs);
+  const actualDurationMs =
+    effectiveMode === 'reduced' ? Math.min(REDUCED_FADE_MAX_MS, clampedDurationMs) : clampedDurationMs;
+
+  const controls =
+    effectiveMode === 'reduced'
+      ? animate(
+          element,
+          { opacity: [0.25, 1] },
+          {
+            duration: actualDurationMs / 1000,
+            ease: EASE_OUT_EXPO,
+          },
+        )
+      : animate(
+          element,
+          {
+            opacity: [config.fromOpacity, 1],
+            y: [config.yPx, 0],
+            filter: [`blur(${clampTransientBlurPx(config.radiusPx)}px)`, 'blur(0px)'],
+          },
+          {
+            duration: actualDurationMs / 1000,
+            ease: EASE_OUT_EXPO,
+          },
+        );
+
+  const settle = () => {
+    if (slotRef.current.controls !== controls) return;
+    const timer = slotRef.current.fallbackTimer;
+    slotRef.current = { controls: null, element: null, fallbackTimer: null };
+    if (timer !== null) {
+      clearTimeout(timer);
+    }
+    if (typeof controls.cancel === 'function') {
+      controls.cancel();
+    } else {
+      controls.stop();
+    }
+    resetTransientBlurStyles(element);
+    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+      window.requestAnimationFrame(() => {
+        if (slotRef.current.controls === null) {
+          resetTransientBlurStyles(element);
+        }
+      });
+    }
+    onSettled?.();
+  };
+
+  const fallbackTimer = setTimeout(settle, actualDurationMs + 120);
+  slotRef.current = { controls, element, fallbackTimer };
+  void controls.then(settle, settle);
+  return true;
+}
+
+// ==============================
 // 导出组件实现
 // ==============================
 
@@ -69,10 +186,12 @@ export interface RightSideCardProps {
  * - **双模式左缘 6px 拖拽调宽**：基础态同步缩放主画布安全走廊（`>= 340px`），Sheet 展开态则仅调节自身左缘宽度并记录 `customSheetWidth`（不挤压底层 Left Side）；
  * - **3/4 屏自适应 Sheet**：依据 {@link computeRightCardWidth} 计算内置模块与 `ui.right_side@v1` 插件槽位宽度（钳制 `[0.45, 0.80]`）；
  * - **双向弹簧形变与分栏纵深**：通过 `.tx-sheet` 与 {@link computePaneVerticalGeometry} 在分栏态实现 Sheet 展开时覆盖同侧兄弟面板；
- * - **分层瞬时高斯模糊**：Sheet 开关 / Tab 切换 / `fsViewMode` 切换触发整卡 `<= 3.5px` 模糊（`.right-blur-enter`）；
- *   Sheet 保持展开仅切条目时则保持右侧列表静止，仅对顶栏与左侧详情槽位分别施加 `<= 2.5px` / `<= 3px` 局部模糊；
+ * - **命令式分层瞬时高斯模糊**：借助 `motion/react` 的 `animate()` 原地驱动模糊（不切换 `bodyRef` React `key`，
+ *   确保终端 PTY / 浏览器等有状态子树零销毁重建），Sheet 开关 / Tab 切换 / `fsViewMode` 切换触发整卡 `<= 3.5px` 模糊；
+ *   Sheet 保持展开仅切条目时则保持右侧列表静止，仅对顶栏与左侧详情槽位分别施加 `<= 2.5px` / `<= 3px` 局部模糊，
+ *   并在动画结束或中断时调用 {@link clearInlineMotionFilter} 回收内联 `filter` 与 `willChange`；
  * - **外部点击自动收起**：通过 {@link useOutsideSheetCollapse} 监听卡片外部 `mousedown`（移动 Web `< 768px` 自动禁用）；
- * - **资源清理**：组件卸载时兜底销毁未释放的全局 `mousemove`/`mouseup`/`blur` 拖拽监听并清理 `resizing-col` 与 `rightDragging` 状态。
+ * - **资源清理**：组件卸载时兜底停止所有命令式动画并销毁未释放的全局 `mousemove`/`mouseup`/`blur` 拖拽监听。
  *
  * @param props - 组件属性 {@link RightSideCardProps}
  * @returns 单个右侧面板 `<aside>` 元素
@@ -91,6 +210,7 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
   const sidebarOpen = useUiStore((s) => s.sidebarOpen);
   const sidebarWidth = useUiStore((s) => s.sidebarWidth);
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
+  const isWindowVisible = useUiStore((s) => s.isWindowVisible);
   const rightSidePluginSlots = useUiStore((s) => s.rightSidePluginSlots);
 
   const setRightBaseWidth = useUiStore((s) => s.setRightBaseWidth);
@@ -102,15 +222,14 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
   const headerTitleRef = React.useRef<HTMLDivElement | null>(null);
   const dragCleanupRef = React.useRef<(() => void) | null>(null);
 
+  const wholeBlurSlotRef = React.useRef<ImperativeBlurSlot>({ controls: null, element: null, fallbackTimer: null });
+  const headerBlurSlotRef = React.useRef<ImperativeBlurSlot>({ controls: null, element: null, fallbackTimer: null });
+  const sheetBodyBlurSlotRef = React.useRef<ImperativeBlurSlot>({ controls: null, element: null, fallbackTimer: null });
+
   const [isBlurAnimating, setIsBlurAnimating] = React.useState(false);
-  const isBlurAnimatingRef = React.useRef(false);
-  isBlurAnimatingRef.current = isBlurAnimating;
-
-  const [isSheetHeaderBlurAnimating, setIsSheetHeaderBlurAnimating] = React.useState(false);
   const [isSheetBodyBlurAnimating, setIsSheetBodyBlurAnimating] = React.useState(false);
-  const isSheetHeaderBlurRef = React.useRef(false);
-  isSheetHeaderBlurRef.current = isSheetHeaderBlurAnimating;
 
+  const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
   const effectiveActiveTab = getEffectiveActiveTab(pane);
 
   const registeredPluginSlots = React.useMemo(
@@ -166,7 +285,19 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
     disabled: isMobileViewport,
   });
 
-  // 分层瞬时高斯模糊状态机：区分整卡模式切换模糊与 Sheet 保持展开态的局部切换模糊
+  // 动效切出 full（切至 reduced / off 或窗口不可见）时，立刻停止全部命令式瞬态模糊并清理内联滤镜。
+  React.useEffect(() => {
+    if (effectiveMotionMode === 'full') return;
+    stopImperativeBlurSlot(wholeBlurSlotRef);
+    stopImperativeBlurSlot(headerBlurSlotRef);
+    stopImperativeBlurSlot(sheetBodyBlurSlotRef);
+    resetTransientBlurStyles(bodyRef.current);
+    resetTransientBlurStyles(headerTitleRef.current);
+    setIsBlurAnimating(false);
+    setIsSheetBodyBlurAnimating(false);
+  }, [effectiveMotionMode]);
+
+  // 命令式分层瞬时高斯模糊状态机：区分整卡模式切换模糊与 Sheet 保持展开态的局部切换模糊（绝不切换 bodyRef key）。
   const prevSnapshotRef = React.useRef<RightBlurTransitionSnapshot | null>(null);
 
   React.useEffect(() => {
@@ -184,85 +315,73 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
     );
     prevSnapshotRef.current = currentSnapshot;
 
-    if (resolvedMotionMode === 'off') {
+    if (effectiveMotionMode === 'off') {
       return;
     }
 
     if (shouldWholeBlur) {
-      setIsSheetHeaderBlurAnimating(false);
+      stopImperativeBlurSlot(headerBlurSlotRef);
+      stopImperativeBlurSlot(sheetBodyBlurSlotRef);
       setIsSheetBodyBlurAnimating(false);
 
-      const bodyEl = bodyRef.current;
-      if (bodyEl && isBlurAnimatingRef.current) {
-        bodyEl.classList.remove('right-blur-enter');
-        void bodyEl.offsetWidth;
-        bodyEl.classList.add('right-blur-enter');
-      } else {
+      const started = startImperativeBlurSlot(
+        wholeBlurSlotRef,
+        bodyRef.current,
+        effectiveMotionMode,
+        {
+          radiusPx: 3.5,
+          yPx: 4,
+          fromOpacity: 0.72,
+          durationMs: 240,
+        },
+        () => setIsBlurAnimating(false),
+      );
+      if (started) {
         setIsBlurAnimating(true);
       }
-
-      const fallbackTimer = setTimeout(() => {
-        setIsBlurAnimating(false);
-      }, 360);
-      return () => clearTimeout(fallbackTimer);
+      return;
     }
 
     if (shouldItemBlur) {
-      const headerEl = headerTitleRef.current;
-      if (headerEl && isSheetHeaderBlurRef.current) {
-        headerEl.classList.remove('sheet-header-blur-enter');
-        void headerEl.offsetWidth;
-        headerEl.classList.add('sheet-header-blur-enter');
-      } else {
-        setIsSheetHeaderBlurAnimating(true);
-      }
-      setIsSheetBodyBlurAnimating(true);
+      startImperativeBlurSlot(headerBlurSlotRef, headerTitleRef.current, effectiveMotionMode, {
+        radiusPx: 2.5,
+        yPx: -5,
+        fromOpacity: 0.25,
+        durationMs: 200,
+      });
 
-      const fallbackTimer = setTimeout(() => {
-        setIsSheetHeaderBlurAnimating(false);
-        setIsSheetBodyBlurAnimating(false);
-      }, 300);
-      return () => clearTimeout(fallbackTimer);
+      const detailEl =
+        bodyRef.current?.querySelector<HTMLElement>(
+          '[data-slot="right-git-sheet"], [data-slot="right-files-sheet"], [data-slot="right-plugin-sheet"]',
+        ) ?? null;
+
+      const startedBody = startImperativeBlurSlot(
+        sheetBodyBlurSlotRef,
+        detailEl,
+        effectiveMotionMode,
+        {
+          radiusPx: 3,
+          yPx: 3,
+          fromOpacity: 0.72,
+          durationMs: 220,
+        },
+        () => setIsSheetBodyBlurAnimating(false),
+      );
+      setIsSheetBodyBlurAnimating(startedBody);
     }
   }, [
     pane.sheetOpen,
     effectiveActiveTab,
     pane.fsViewMode,
     pane.selectedItemPath,
-    resolvedMotionMode,
+    effectiveMotionMode,
   ]);
 
-  // 将 `.sheet-body-blur-enter` 精确施加到内置左侧详情 Sheet DOM 节点，保持右侧列表完全不闪烁
-  React.useEffect(() => {
-    if (!isSheetBodyBlurAnimating || resolvedMotionMode === 'off') {
-      return;
-    }
-    const detailEl = bodyRef.current?.querySelector<HTMLElement>(
-      '[data-slot="right-git-sheet"], [data-slot="right-files-sheet"]',
-    );
-    if (!detailEl) {
-      return;
-    }
-
-    detailEl.classList.remove('sheet-body-blur-enter');
-    void detailEl.offsetWidth;
-    detailEl.classList.add('sheet-body-blur-enter');
-
-    const handleAnimEnd = (event: AnimationEvent) => {
-      if (event.target === detailEl) {
-        detailEl.classList.remove('sheet-body-blur-enter');
-        setIsSheetBodyBlurAnimating(false);
-      }
-    };
-    detailEl.addEventListener('animationend', handleAnimEnd);
-    return () => {
-      detailEl.removeEventListener('animationend', handleAnimEnd);
-      detailEl.classList.remove('sheet-body-blur-enter');
-    };
-  }, [isSheetBodyBlurAnimating, pane.selectedItemPath, resolvedMotionMode]);
-
   React.useEffect(() => {
     return () => {
+      stopImperativeBlurSlot(wholeBlurSlotRef);
+      stopImperativeBlurSlot(headerBlurSlotRef);
+      stopImperativeBlurSlot(sheetBodyBlurSlotRef);
       dragCleanupRef.current?.();
     };
   }, []);
@@ -310,24 +429,6 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
     window.addEventListener('mousemove', handleMouseMove);
     window.addEventListener('mouseup', cleanup);
     window.addEventListener('blur', cleanup);
-  };
-
-  const handleBodyAnimationEnd = (event: React.AnimationEvent<HTMLDivElement>) => {
-    if (event.target === event.currentTarget) {
-      setIsBlurAnimating(false);
-    }
-  };
-
-  const handleSheetHeaderAnimationEnd = (event: React.AnimationEvent<HTMLDivElement>) => {
-    if (event.target === event.currentTarget) {
-      setIsSheetHeaderBlurAnimating(false);
-    }
-  };
-
-  const handleSheetBodyAnimationEnd = (event: React.AnimationEvent<HTMLDivElement>) => {
-    if (event.target === event.currentTarget) {
-      setIsSheetBodyBlurAnimating(false);
-    }
   };
 
   const resizeTitle = pane.sheetOpen
@@ -389,19 +490,16 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
         isMobileViewport={isMobileViewport}
         isMobileFullscreenSheet={isMobileFullscreenSheet}
         headerTitleRef={headerTitleRef}
-        isSheetHeaderBlurAnimating={isSheetHeaderBlurAnimating}
-        onSheetHeaderAnimationEnd={handleSheetHeaderAnimationEnd}
       />
 
-      {/* 卡片内容主体：在模式切换时执行整卡模糊，并在移动端全屏 Sheet 下隐藏右侧列表 */}
+      {/* 卡片内容主体：在模式切换时原地命令式执行整卡模糊，并在移动端全屏 Sheet 下隐藏右侧列表 */}
       <div
         ref={bodyRef}
         data-pane-body={paneIdx}
         data-sheet-item-blur={isSheetBodyBlurAnimating ? 'true' : 'false'}
-        onAnimationEnd={handleBodyAnimationEnd}
+        data-motion-settling={isBlurAnimating ? 'true' : undefined}
         className={cn(
           'flex min-h-0 flex-1 flex-col overflow-hidden',
-          isBlurAnimating && 'right-blur-enter',
           isMobileFullscreenSheet &&
             '[&_[data-slot=right-git-list]]:hidden [&_[data-slot=right-files-list]]:hidden',
         )}
@@ -417,8 +515,6 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
             pane={pane}
             slot={activePluginSlot}
             isMobileViewport={isMobileViewport}
-            isSheetBodyBlurAnimating={isSheetBodyBlurAnimating}
-            onSheetBodyAnimationEnd={handleSheetBodyAnimationEnd}
           />
         ) : effectiveActiveTab === 'git' ? (
           <RightGitPane paneIdx={paneIdx} pane={pane} />

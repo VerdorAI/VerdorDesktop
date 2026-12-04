@@ -217,114 +217,6 @@ html[data-motion="reduced"] .tx-sheet {
     box-shadow 120ms ease;
 }
 
-/* Right Side 整体瞬态高斯模糊过渡（半径 <= 3.5px，末帧必归 filter: none，animationend 清理类） */
-@keyframes verdor-right-blur-in {
-  0% {
-    opacity: 0.88;
-    transform: translateY(3px);
-    filter: blur(3.5px);
-  }
-  100% {
-    opacity: 1;
-    transform: translateY(0);
-    filter: none;
-  }
-}
-
-@keyframes verdor-right-reduced-fade {
-  0% {
-    opacity: 0;
-    transform: translateY(2px);
-  }
-  100% {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-@keyframes sheet-detail-spring {
-  0% {
-    opacity: 0;
-    transform: translateX(14px) scale(0.985);
-    filter: blur(3.5px);
-  }
-  100% {
-    opacity: 1;
-    transform: translateX(0) scale(1);
-    filter: none;
-  }
-}
-
-.right-blur-enter {
-  will-change: transform, opacity, filter;
-  animation: verdor-right-blur-in 240ms var(--ease-standard) forwards;
-}
-
-.sheet-detail-enter {
-  will-change: transform, opacity, filter;
-  animation: sheet-detail-spring 300ms var(--ease-sheet-spring) forwards;
-}
-
-/* 已展开 Sheet 切文件时：右侧列表静止零闪虚，仅顶栏标题自上而下 <= 2.5px、左正文区 <= 3px 瞬态切换 */
-@keyframes verdor-sheet-header-blur-down {
-  0% {
-    opacity: 0.25;
-    transform: translateY(-5px);
-    filter: blur(2.5px);
-  }
-  100% {
-    opacity: 1;
-    transform: translateY(0);
-    filter: none;
-  }
-}
-
-@keyframes verdor-sheet-body-blur-in {
-  0% {
-    opacity: 0.72;
-    transform: translateY(3px);
-    filter: blur(3px);
-  }
-  100% {
-    opacity: 1;
-    transform: translateY(0);
-    filter: none;
-  }
-}
-
-@keyframes verdor-sheet-header-reduced {
-  0% {
-    opacity: 0;
-    transform: translateY(-3px);
-  }
-  100% {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-.sheet-header-blur-enter {
-  will-change: transform, opacity, filter;
-  animation: verdor-sheet-header-blur-down 200ms var(--ease-standard) forwards;
-}
-
-.sheet-body-blur-enter {
-  will-change: transform, opacity, filter;
-  animation: verdor-sheet-body-blur-in 220ms var(--ease-standard) forwards;
-}
-
-html[data-motion="reduced"] .right-blur-enter,
-html[data-motion="reduced"] .sheet-detail-enter,
-html[data-motion="reduced"] .sheet-body-blur-enter {
-  will-change: transform, opacity;
-  animation: verdor-right-reduced-fade 120ms var(--ease-standard) forwards;
-}
-
-html[data-motion="reduced"] .sheet-header-blur-enter {
-  will-change: transform, opacity;
-  animation: verdor-sheet-header-reduced 110ms var(--ease-standard) forwards;
-}
-
 /* 拖拽边条期间禁用宽度与高度过渡，确保 1:1 零延迟跟手 */
 body.resizing-col {
   cursor: col-resize !important;
@@ -393,6 +285,98 @@ html[data-motion="off"] .prokit-sub-popup {
   transition: none !important;
 }
 
+/* Base UI 浮层 / 气泡进出场微动效（严格遵守 spec/0008：full 150ms、reduced <= 120ms 纯淡入、off 瞬切） */
+.verdor-baseui-popup {
+  transform-origin: var(--transform-origin);
+  transition:
+    transform 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.verdor-baseui-popup[data-starting-style],
+.verdor-baseui-popup[data-ending-style] {
+  opacity: 0;
+  transform: scale(0.98);
+}
+
+html[data-motion="reduced"] .verdor-baseui-popup {
+  transition: opacity 110ms ease-out;
+}
+
+html[data-motion="reduced"] .verdor-baseui-popup[data-starting-style],
+html[data-motion="reduced"] .verdor-baseui-popup[data-ending-style] {
+  transform: none;
+}
+
+html[data-motion="off"] .verdor-baseui-popup {
+  transition: none !important;
+}
+
+/* Base UI 模态遮罩 / 对话框 / 抽屉进出场过渡（协同 Base UI useTransitionStatus 等待退场完毕再卸载） */
+.verdor-modal-backdrop {
+  transition: opacity 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.verdor-modal-backdrop[data-starting-style],
+.verdor-modal-backdrop[data-ending-style] {
+  opacity: 0;
+}
+
+.verdor-modal-popup {
+  transition:
+    transform 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.verdor-modal-popup[data-starting-style],
+.verdor-modal-popup[data-ending-style] {
+  opacity: 0;
+  transform: translateY(6px) scale(0.97);
+}
+
+.verdor-drawer-popup {
+  transition:
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.verdor-drawer-popup[data-side="right"][data-starting-style],
+.verdor-drawer-popup[data-side="right"][data-ending-style] {
+  opacity: 0;
+  transform: translateX(24px);
+}
+
+.verdor-drawer-popup[data-side="left"][data-starting-style],
+.verdor-drawer-popup[data-side="left"][data-ending-style] {
+  opacity: 0;
+  transform: translateX(-24px);
+}
+
+.verdor-drawer-popup[data-side="bottom"][data-starting-style],
+.verdor-drawer-popup[data-side="bottom"][data-ending-style] {
+  opacity: 0;
+  transform: translateY(24px);
+}
+
+html[data-motion="reduced"] .verdor-modal-backdrop,
+html[data-motion="reduced"] .verdor-modal-popup,
+html[data-motion="reduced"] .verdor-drawer-popup {
+  transition: opacity 110ms ease-out;
+}
+
+html[data-motion="reduced"] .verdor-modal-popup[data-starting-style],
+html[data-motion="reduced"] .verdor-modal-popup[data-ending-style],
+html[data-motion="reduced"] .verdor-drawer-popup[data-starting-style],
+html[data-motion="reduced"] .verdor-drawer-popup[data-ending-style] {
+  transform: none;
+}
+
+html[data-motion="off"] .verdor-modal-backdrop,
+html[data-motion="off"] .verdor-modal-popup,
+html[data-motion="off"] .verdor-drawer-popup {
+  transition: none !important;
+}
+
 @keyframes verdor-pulse {
   0%,
   100% {
@@ -444,161 +428,6 @@ html[data-motion="off"] .prokit-sub-popup {
   animation: verdor-spin 1.15s linear infinite;
 }
 
-/* 弹窗与抽屉合成层动效（严格仅 transform + opacity） */
-@keyframes verdor-fade-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
-@keyframes verdor-fade-out {
-  from {
-    opacity: 1;
-  }
-  to {
-    opacity: 0;
-  }
-}
-
-@keyframes verdor-zoom-in {
-  from {
-    opacity: 0;
-    transform: scale(0.97) translateY(4px);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1) translateY(0);
-  }
-}
-
-@keyframes verdor-zoom-out {
-  from {
-    opacity: 1;
-    transform: scale(1) translateY(0);
-  }
-  to {
-    opacity: 0;
-    transform: scale(0.97) translateY(4px);
-  }
-}
-
-@keyframes verdor-slide-in-right {
-  from {
-    opacity: 0;
-    transform: translateX(100%);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0);
-  }
-}
-
-@keyframes verdor-slide-out-right {
-  from {
-    opacity: 1;
-    transform: translateX(0);
-  }
-  to {
-    opacity: 0;
-    transform: translateX(100%);
-  }
-}
-
-@keyframes verdor-slide-in-left {
-  from {
-    opacity: 0;
-    transform: translateX(-100%);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0);
-  }
-}
-
-@keyframes verdor-slide-out-left {
-  from {
-    opacity: 1;
-    transform: translateX(0);
-  }
-  to {
-    opacity: 0;
-    transform: translateX(-100%);
-  }
-}
-
-@keyframes verdor-slide-in-bottom {
-  from {
-    opacity: 0;
-    transform: translateY(100%);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-@keyframes verdor-slide-out-bottom {
-  from {
-    opacity: 1;
-    transform: translateY(0);
-  }
-  to {
-    opacity: 0;
-    transform: translateY(100%);
-  }
-}
-
-.verdor-overlay[data-state="open"] {
-  animation: verdor-fade-in var(--motion-fast) var(--ease-standard) forwards;
-}
-
-.verdor-overlay[data-state="closed"] {
-  animation: verdor-fade-out var(--motion-fast) var(--ease-standard) forwards;
-}
-
-.verdor-dialog-content[data-state="open"] {
-  animation: verdor-zoom-in var(--motion-panel) var(--ease-panel) forwards;
-}
-
-.verdor-dialog-content[data-state="closed"] {
-  animation: verdor-zoom-out var(--motion-fast) var(--ease-standard) forwards;
-}
-
-.verdor-popover-content[data-state="open"] {
-  animation: verdor-zoom-in var(--motion-fast) var(--ease-standard) forwards;
-}
-
-.verdor-popover-content[data-state="closed"] {
-  animation: verdor-zoom-out var(--motion-instant) var(--ease-standard) forwards;
-}
-
-.verdor-drawer-right[data-state="open"] {
-  animation: verdor-slide-in-right var(--motion-panel) var(--ease-panel) forwards;
-}
-
-.verdor-drawer-right[data-state="closed"] {
-  animation: verdor-slide-out-right var(--motion-fast) var(--ease-standard) forwards;
-}
-
-.verdor-drawer-left[data-state="open"] {
-  animation: verdor-slide-in-left var(--motion-panel) var(--ease-panel) forwards;
-}
-
-.verdor-drawer-left[data-state="closed"] {
-  animation: verdor-slide-out-left var(--motion-fast) var(--ease-standard) forwards;
-}
-
-.verdor-drawer-bottom[data-state="open"] {
-  animation: verdor-slide-in-bottom var(--motion-panel) var(--ease-panel) forwards;
-}
-
-.verdor-drawer-bottom[data-state="closed"] {
-  animation: verdor-slide-out-bottom var(--motion-fast) var(--ease-standard) forwards;
-}
-
 /* DiffFlipCounter：静止态 100% 锐利且无常驻 will-change；仅在数值跳变瞬间触发方向性模糊翻页 */
 .flip-slot {
   position: relative;
@@ -616,182 +445,6 @@ html[data-motion="off"] .prokit-sub-popup {
   line-height: 1.35em;
 }
 
-@keyframes flip-up-out {
-  0% {
-    transform: translateY(0);
-    opacity: 1;
-    filter: none;
-  }
-  100% {
-    transform: translateY(-75%);
-    opacity: 0;
-    filter: blur(2.5px);
-  }
-}
-
-@keyframes flip-up-in {
-  0% {
-    transform: translateY(75%);
-    opacity: 0;
-    filter: blur(2.5px);
-  }
-  100% {
-    transform: translateY(0);
-    opacity: 1;
-    filter: none;
-  }
-}
-
-@keyframes flip-down-out {
-  0% {
-    transform: translateY(0);
-    opacity: 1;
-    filter: none;
-  }
-  100% {
-    transform: translateY(75%);
-    opacity: 0;
-    filter: blur(2.5px);
-  }
-}
-
-@keyframes flip-down-in {
-  0% {
-    transform: translateY(-75%);
-    opacity: 0;
-    filter: blur(2.5px);
-  }
-  100% {
-    transform: translateY(0);
-    opacity: 1;
-    filter: none;
-  }
-}
-
-@keyframes flip-up-out-reduced {
-  0% {
-    transform: translateY(0);
-    opacity: 1;
-  }
-  100% {
-    transform: translateY(-45%);
-    opacity: 0;
-  }
-}
-
-@keyframes flip-up-in-reduced {
-  0% {
-    transform: translateY(45%);
-    opacity: 0;
-  }
-  100% {
-    transform: translateY(0);
-    opacity: 1;
-  }
-}
-
-@keyframes flip-down-out-reduced {
-  0% {
-    transform: translateY(0);
-    opacity: 1;
-  }
-  100% {
-    transform: translateY(45%);
-    opacity: 0;
-  }
-}
-
-@keyframes flip-down-in-reduced {
-  0% {
-    transform: translateY(-45%);
-    opacity: 0;
-  }
-  100% {
-    transform: translateY(0);
-    opacity: 1;
-  }
-}
-
-.anim-up-out {
-  position: absolute;
-  right: 0;
-  will-change: transform, opacity, filter;
-  animation: flip-up-out 240ms var(--ease-flip) forwards;
-}
-
-.anim-up-in {
-  will-change: transform, opacity, filter;
-  animation: flip-up-in 240ms var(--ease-flip) forwards;
-}
-
-.anim-down-out {
-  position: absolute;
-  right: 0;
-  will-change: transform, opacity, filter;
-  animation: flip-down-out 240ms var(--ease-flip) forwards;
-}
-
-.anim-down-in {
-  will-change: transform, opacity, filter;
-  animation: flip-down-in 240ms var(--ease-flip) forwards;
-}
-
-html[data-motion="reduced"] .anim-up-out {
-  will-change: transform, opacity;
-  animation: flip-up-out-reduced 140ms var(--ease-standard) forwards;
-}
-
-html[data-motion="reduced"] .anim-up-in {
-  will-change: transform, opacity;
-  animation: flip-up-in-reduced 140ms var(--ease-standard) forwards;
-}
-
-html[data-motion="reduced"] .anim-down-out {
-  will-change: transform, opacity;
-  animation: flip-down-out-reduced 140ms var(--ease-standard) forwards;
-}
-
-html[data-motion="reduced"] .anim-down-in {
-  will-change: transform, opacity;
-  animation: flip-down-in-reduced 140ms var(--ease-standard) forwards;
-}
-
-/* Timeline 渐进式高斯模糊入场（半径 <=4px、结束态 filter:none、animationend 回收合成层） */
-@keyframes tl-blur-enter {
-  0% {
-    opacity: 0;
-    transform: translateY(6px);
-    filter: blur(4px);
-  }
-  100% {
-    opacity: 1;
-    transform: translateY(0);
-    filter: none;
-  }
-}
-
-@keyframes tl-fade-enter {
-  0% {
-    opacity: 0;
-    transform: translateY(3px);
-  }
-  100% {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-.tl-entering {
-  opacity: 0;
-  will-change: transform, opacity, filter;
-  animation: tl-blur-enter 260ms var(--ease-flip) var(--tl-delay, 0ms) forwards;
-}
-
-html[data-motion="reduced"] .tl-entering {
-  will-change: transform, opacity;
-  animation: tl-fade-enter 140ms var(--ease-standard) var(--tl-delay, 0ms) forwards;
-}
-
 /* 动效关闭与离屏窗口节能规则 */
 html[data-motion="off"] *,
 html[data-motion="off"] *::before,
@@ -801,23 +454,9 @@ html[data-motion="off"] *::after {
 }
 
 html[data-motion="off"] .spin-slow,
-html[data-motion="off"] .tl-entering,
-html[data-motion="off"] .right-blur-enter,
-html[data-motion="off"] .sheet-detail-enter,
-html[data-motion="off"] .sheet-header-blur-enter,
-html[data-motion="off"] .sheet-body-blur-enter,
 html[data-motion="off"] .dot-running {
   animation: none !important;
   will-change: auto !important;
-}
-
-html[data-motion="off"] .tl-entering,
-html[data-motion="off"] .right-blur-enter,
-html[data-motion="off"] .sheet-detail-enter,
-html[data-motion="off"] .sheet-header-blur-enter,
-html[data-motion="off"] .sheet-body-blur-enter {
-  opacity: 1 !important;
-  filter: none !important;
 }
 
 html[data-window-visible="false"] *,
@@ -828,49 +467,12 @@ html[data-window-visible="false"] *::after {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  html:not([data-motion="full"]) .tl-entering {
-    will-change: transform, opacity;
-    animation: tl-fade-enter 140ms var(--ease-standard) var(--tl-delay, 0ms) forwards;
-  }
-
-  html:not([data-motion="full"]) .right-blur-enter,
-  html:not([data-motion="full"]) .sheet-detail-enter,
-  html:not([data-motion="full"]) .sheet-body-blur-enter {
-    will-change: transform, opacity;
-    animation: verdor-right-reduced-fade 120ms var(--ease-standard) forwards;
-  }
-
-  html:not([data-motion="full"]) .sheet-header-blur-enter {
-    will-change: transform, opacity;
-    animation: verdor-sheet-header-reduced 110ms var(--ease-standard) forwards;
-  }
-
   html:not([data-motion="full"]) .tx-sheet {
     transition:
       width 120ms var(--ease-standard),
       top 120ms var(--ease-standard),
       height 120ms var(--ease-standard),
       box-shadow 120ms ease;
-  }
-
-  html:not([data-motion="full"]) .anim-up-out {
-    will-change: transform, opacity;
-    animation: flip-up-out-reduced 140ms var(--ease-standard) forwards;
-  }
-
-  html:not([data-motion="full"]) .anim-up-in {
-    will-change: transform, opacity;
-    animation: flip-up-in-reduced 140ms var(--ease-standard) forwards;
-  }
-
-  html:not([data-motion="full"]) .anim-down-out {
-    will-change: transform, opacity;
-    animation: flip-down-out-reduced 140ms var(--ease-standard) forwards;
-  }
-
-  html:not([data-motion="full"]) .anim-down-in {
-    will-change: transform, opacity;
-    animation: flip-down-in-reduced 140ms var(--ease-standard) forwards;
   }
 }
 

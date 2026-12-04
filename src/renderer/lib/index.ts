@@ -15,7 +15,11 @@
  * - **快捷键与 Escape 栈管理**：{@link registerKeybindings}、{@link matchesKeybinding}、
  *   {@link parseKeyCombo}、{@link dismissTopmostEscapeLayer}、{@link formatKeybindingHint}、
  *   {@link isMacPlatform}、{@link isEditableTarget} 及相关契约类型 {@link KeybindingDefinition}、
- *   {@link ParsedCombo}、{@link EscapeLayer}。
+ *   {@link ParsedCombo}、{@link EscapeLayer}；
+ * - **动效基础设施与预算守卫**：{@link createTransientBlurPreset}、{@link createDiffFlipPreset}、
+ *   {@link createToastMotionPreset}、{@link createOverlayMotionPreset}、{@link clearInlineMotionFilter}、
+ *   {@link resolveEffectiveMotionMode}、{@link resolveMotionConfigReduced}、{@link clampTransientBlurPx}、
+ *   {@link clampTransientDurationMs}、{@link MotionFeatureBoundary} 及动效常量与契约类型。
  *
  * ## 资源与监听清理
  *
@@ -57,3 +61,30 @@ export {
   type KeybindingDefinition,
   type ParsedCombo,
 } from './keybindings';
+export {
+  EASE_OUT_EXPO,
+  EASE_PANEL,
+  MAX_TRANSIENT_BLUR_MS,
+  MAX_TRANSIENT_BLUR_PX,
+  MotionFeatureBoundary,
+  REDUCED_FADE_MAX_MS,
+  SPRING_FLIP,
+  SPRING_PANEL,
+  TRANSITION_FLOAT_ENTER,
+  TRANSITION_INSTANT,
+  cancelElementMotion,
+  clampTransientBlurPx,
+  clampTransientDurationMs,
+  clearInlineMotionFilter,
+  createDiffFlipPreset,
+  createOverlayMotionPreset,
+  createToastMotionPreset,
+  createTransientBlurPreset,
+  resolveEffectiveMotionMode,
+  resolveMotionConfigReduced,
+  type MotionFeatureBoundaryProps,
+  type MotionPresencePreset,
+  type OverlayMotionVariant,
+  type TransientBlurPreset,
+  type TransientBlurPresetOptions,
+} from './motion';

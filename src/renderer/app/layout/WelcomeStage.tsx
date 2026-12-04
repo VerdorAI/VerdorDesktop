@@ -3,6 +3,7 @@
  */
 
 import * as React from 'react';
+import { m } from 'motion/react';
 import { useNavigate } from '@tanstack/react-router';
 import type { HarnessKind } from '@shared/types/index';
 import { VerdorBrandIcon } from '@/components/icons';
@@ -13,11 +14,13 @@ import {
   type ComposerSubmitOutcome,
 } from '@/features/composer/index';
 import { extractProjectName } from '@/lib/format';
+import { clearInlineMotionFilter, createTransientBlurPreset } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { sanitizeWorkspaceRpcRoot, useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
+import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import {
   ManualWorkspacePathDialog,
@@ -118,6 +121,28 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
   const legacyDaemonMode = Boolean(unsupportedByNode[nodeKey]);
 
   const setWorkspaceRoot = useWorkspaceStore((s) => s.setWorkspaceRoot);
+  const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
+  const isWindowVisible = useUiStore((s) => s.isWindowVisible);
+
+  const heroMotionRef = React.useRef<HTMLDivElement | null>(null);
+  const suggestionsMotionRef = React.useRef<HTMLDivElement | null>(null);
+  const welcomeEnterPreset = React.useMemo(
+    () =>
+      createTransientBlurPreset(resolvedMotionMode, {
+        radiusPx: 0,
+        yPx: 8,
+        durationMs: 200,
+        isWindowVisible,
+      }),
+    [resolvedMotionMode, isWindowVisible],
+  );
+
+  React.useEffect(() => {
+    if (!welcomeEnterPreset.enabled) {
+      clearInlineMotionFilter(heroMotionRef.current);
+      clearInlineMotionFilter(suggestionsMotionRef.current);
+    }
+  }, [welcomeEnterPreset.enabled]);
 
   const capabilities = getPlatformCapabilities();
 
@@ -348,14 +373,23 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
       )}
     >
       <div className="flex w-full max-w-[740px] flex-col items-center">
-        <VerdorBrandIcon size={38} className="mb-4" />
+        <m.div
+          ref={heroMotionRef}
+          initial={welcomeEnterPreset.initial}
+          animate={welcomeEnterPreset.animate}
+          transition={welcomeEnterPreset.transition}
+          onAnimationComplete={() => clearInlineMotionFilter(heroMotionRef.current)}
+          className="flex flex-col items-center"
+        >
+          <VerdorBrandIcon size={38} className="mb-4" />
 
-        <h1 className="font-serif text-[32px] font-medium tracking-[-0.01em] text-foreground">
-          {resolveTimeGreeting(greetingName)}
-        </h1>
-        <p className="mt-1.5 text-[14px] text-muted-foreground">
-          隐于数字幽篁之中，以静谧之心破解代码繁局
-        </p>
+          <h1 className="font-serif text-[32px] font-medium tracking-[-0.01em] text-foreground">
+            {resolveTimeGreeting(greetingName)}
+          </h1>
+          <p className="mt-1.5 text-[14px] text-muted-foreground">
+            隐于数字幽篁之中，以静谧之心破解代码繁局
+          </p>
+        </m.div>
 
         {/* 复用独立浮起零 hr 输入舱、AUTH_REQUIRED 纯 GUI 引导卡与下方轻盈上下文底座带 */}
         <ComposerBar
@@ -389,7 +423,15 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
         ) : null}
 
         {/* 快捷起步胶囊（仅展示当前立即可执行的正面建议） */}
-        <div data-slot="welcome-suggestions" className="mt-4 flex flex-wrap justify-center gap-2">
+        <m.div
+          ref={suggestionsMotionRef}
+          data-slot="welcome-suggestions"
+          initial={welcomeEnterPreset.initial}
+          animate={welcomeEnterPreset.animate}
+          transition={welcomeEnterPreset.transition}
+          onAnimationComplete={() => clearInlineMotionFilter(suggestionsMotionRef.current)}
+          className="mt-4 flex flex-wrap justify-center gap-2"
+        >
           <button
             type="button"
             data-slot="welcome-suggestion-primary"
@@ -431,7 +473,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
           >
             连接远端设备
           </button>
-        </div>
+        </m.div>
       </div>
 
       <ManualWorkspacePathDialog

@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { m } from 'motion/react';
 import {
   AlertCircle,
   ArrowLeftRight,
@@ -50,7 +51,7 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
   className,
 }: GitTimelineItemProps) {
   const isRunning = item.status === 'running';
-  const motion = useTimelineEnterMotion(enterDelayMs);
+  const enterMotion = useTimelineEnterMotion(enterDelayMs);
   // 推送节点的提交清单默认展开，提交节点详情默认折叠，以保持时间轴首屏紧凑可读。
   const [expanded, setExpanded] = React.useState(
     gitEvent.kind === 'git_push' && gitEvent.push.commits.length > 0,
@@ -69,13 +70,16 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
     );
 
     return (
-      <div
+      <m.div
+        ref={enterMotion.ref}
         role="listitem"
         data-slot="git-timeline-item"
         data-git-kind="git_commit"
-        style={motion.style}
-        onAnimationEnd={motion.onAnimationEnd}
-        className={cn('flex gap-3', motion.className, className)}
+        initial={enterMotion.initial}
+        animate={enterMotion.animate}
+        transition={enterMotion.transition}
+        onAnimationComplete={enterMotion.onAnimationComplete}
+        className={cn('flex gap-3', className)}
       >
         <div className="flex w-5 shrink-0 flex-col items-center">
           <div className="mt-[3px] flex size-5 items-center justify-center" aria-hidden="true">
@@ -170,7 +174,7 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
             </div>
           ) : null}
         </div>
-      </div>
+      </m.div>
     );
   }
 
@@ -180,13 +184,16 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
     const hasCommits = push.commits.length > 0;
 
     return (
-      <div
+      <m.div
+        ref={enterMotion.ref}
         role="listitem"
         data-slot="git-timeline-item"
         data-git-kind="git_push"
-        style={motion.style}
-        onAnimationEnd={motion.onAnimationEnd}
-        className={cn('flex gap-3', motion.className, className)}
+        initial={enterMotion.initial}
+        animate={enterMotion.animate}
+        transition={enterMotion.transition}
+        onAnimationComplete={enterMotion.onAnimationComplete}
+        className={cn('flex gap-3', className)}
       >
         <div className="flex w-5 shrink-0 flex-col items-center">
           <div className="mt-[3px] flex size-5 items-center justify-center" aria-hidden="true">
@@ -265,7 +272,7 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
             </div>
           ) : null}
         </div>
-      </div>
+      </m.div>
     );
   }
 
@@ -275,13 +282,16 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
   const showArrow = Boolean(switchRepo.fromRepo && switchRepo.fromRepo !== switchRepo.toRepo);
 
   return (
-    <div
+    <m.div
+      ref={enterMotion.ref}
       role="listitem"
       data-slot="git-timeline-item"
       data-git-kind="git_switch_repo"
-      style={motion.style}
-      onAnimationEnd={motion.onAnimationEnd}
-      className={cn('flex gap-3', motion.className, className)}
+      initial={enterMotion.initial}
+      animate={enterMotion.animate}
+      transition={enterMotion.transition}
+      onAnimationComplete={enterMotion.onAnimationComplete}
+      className={cn('flex gap-3', className)}
     >
       <div className="flex w-5 shrink-0 flex-col items-center">
         <div className="mt-[3px] flex size-5 items-center justify-center" aria-hidden="true">
@@ -315,7 +325,7 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
           ) : null}
         </div>
       </div>
-    </div>
+    </m.div>
   );
 });
 

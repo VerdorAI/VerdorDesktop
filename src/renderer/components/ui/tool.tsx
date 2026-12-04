@@ -173,49 +173,51 @@ const ToolTrigger = React.forwardRef<HTMLButtonElement, ToolTriggerProps>(
           : 'text-foreground';
 
     return (
-      <CollapsibleTrigger asChild>
-        <button
-          ref={ref}
-          type="button"
-          data-slot="tool-trigger"
-          className={cn(
-            'flex w-full min-w-0 items-center justify-between gap-2 rounded-md py-0.5 text-left text-[13.5px] tx-fast cursor-pointer hover:text-foreground',
-            className,
-          )}
-          {...props}
-        >
-          <span className="flex min-w-0 flex-1 items-center gap-2">
-            {status === 'running' && !icon ? (
-              <Loader2 className="size-3.5 shrink-0 text-primary spin-slow" strokeWidth={1.75} />
-            ) : icon ? (
-              <span className="inline-flex shrink-0 items-center justify-center">{icon}</span>
-            ) : null}
-            {children ?? (
-              <>
-                {verb ? <span className={cn('shrink-0 font-medium', verbColorClass)}>{verb}</span> : null}
-                {target ? (
-                  <span className="truncate font-mono text-[12.5px] text-muted-foreground">
-                    {target}
-                  </span>
-                ) : null}
-              </>
+      <CollapsibleTrigger
+        render={
+          <button
+            ref={ref}
+            type="button"
+            data-slot="tool-trigger"
+            className={cn(
+              'flex w-full min-w-0 items-center justify-between gap-2 rounded-md py-0.5 text-left text-[13.5px] tx-fast cursor-pointer hover:text-foreground',
+              className,
             )}
-          </span>
-          <span className="flex shrink-0 items-center gap-1.5">
-            {meta ? (
-              <span className="font-mono text-[12px] text-muted-foreground/85 tabular">{meta}</span>
-            ) : null}
-            {!hideChevron ? (
-              <ChevronDown
-                className={cn(
-                  'size-3.5 shrink-0 text-muted-foreground tx-fast',
-                  open && 'rotate-180',
-                )}
-                strokeWidth={1.75}
-              />
-            ) : null}
-          </span>
-        </button>
+            {...props}
+          />
+        }
+      >
+        <span className="flex min-w-0 flex-1 items-center gap-2">
+          {status === 'running' && !icon ? (
+            <Loader2 className="size-3.5 shrink-0 text-primary spin-slow" strokeWidth={1.75} />
+          ) : icon ? (
+            <span className="inline-flex shrink-0 items-center justify-center">{icon}</span>
+          ) : null}
+          {children ?? (
+            <>
+              {verb ? <span className={cn('shrink-0 font-medium', verbColorClass)}>{verb}</span> : null}
+              {target ? (
+                <span className="truncate font-mono text-[12.5px] text-muted-foreground">
+                  {target}
+                </span>
+              ) : null}
+            </>
+          )}
+        </span>
+        <span className="flex shrink-0 items-center gap-1.5">
+          {meta ? (
+            <span className="font-mono text-[12px] text-muted-foreground/85 tabular">{meta}</span>
+          ) : null}
+          {!hideChevron ? (
+            <ChevronDown
+              className={cn(
+                'size-3.5 shrink-0 text-muted-foreground tx-fast',
+                open && 'rotate-180',
+              )}
+              strokeWidth={1.75}
+            />
+          ) : null}
+        </span>
       </CollapsibleTrigger>
     );
   },

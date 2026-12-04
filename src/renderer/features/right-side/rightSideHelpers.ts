@@ -135,7 +135,7 @@ export function isOutsideCollapseExemptTarget(target: EventTarget | null): boole
 }
 
 /**
- * 判断右侧卡片主体是否需要播放 `<= 3.5px` 整卡瞬时高斯模糊过渡（`.right-blur-enter`）。
+ * 判断右侧卡片主体是否需要播放 `<= 3.5px` 整卡瞬时高斯模糊过渡。
  *
  * @remarks
  * 仅在以下状态切换时返回 `true`：
@@ -173,8 +173,8 @@ export function shouldTriggerBlurTransition(
  *
  * @remarks
  * 当 Sheet 维持展开且仅切换选中项（`selectedItemPath` 变化）时触发：
- * - 顶栏文件名/路径播放 `.sheet-header-blur-enter`（自顶向下 `<= 2.5px`）；
- * - 左侧详情主体播放 `.sheet-body-blur-enter`（`<= 3px`）；
+ * - 顶栏文件名/路径播放命令式瞬态模糊（自顶向下 `<= 2.5px`）；
+ * - 左侧详情主体播放命令式瞬态模糊（`<= 3px`）；
  * - 右侧锚定列表保持完全静止，实现零闪烁切换体验。
  *
  * @param prev - 上一次渲染状态快照；首次挂载时为 `null`

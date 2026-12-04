@@ -46,14 +46,8 @@ export interface RightSideCardHeaderProps {
   /** 是否处于移动全屏 Sheet 推进视图态（`isMobileViewport && pane.sheetOpen`）。 */
   isMobileFullscreenSheet: boolean;
 
-  /** 绑定至 Sheet 分层标题区域 DOM 的 Ref，用于重新触发局部模糊动画。 */
+  /** 绑定至 Sheet 分层标题区域 DOM 的 Ref，供 `RightSideCard` 原地驱动命令式局部模糊动效。 */
   headerTitleRef: React.RefObject<HTMLDivElement | null>;
-
-  /** Sheet 分层标题文本当前是否正在播放 `.sheet-header-blur-enter` 过渡动画。 */
-  isSheetHeaderBlurAnimating: boolean;
-
-  /** Sheet 标题栏动画结束回调，用于重置模糊状态标识。 */
-  onSheetHeaderAnimationEnd: (event: React.AnimationEvent<HTMLDivElement>) => void;
 }
 
 // ==============================
@@ -71,8 +65,8 @@ export interface RightSideCardHeaderProps {
  * - **标准桌面/移动列表模式**：渲染包含 `role="tablist"` 可横向滚动标签栏（支持内置模块与插件扩展标签）、
  *   实时宽度徽章 `[data-pane-badge]`、{@link RightModulePickerPopover} 模块选择器、上下分栏切换按钮（仅 `paneIdx === 0`）、
  *   桌面端收起 Sheet 按钮或移动端关闭面板按钮；
- * - **桌面 Sheet 分层副标题栏**：当桌面端展开 Sheet 时追加展示文件基名与父级目录路径条，在切换条目时独立播放
- *   `<= 2.5px` `.sheet-header-blur-enter` 动效。
+ * - **桌面 Sheet 分层副标题栏**：当桌面端展开 Sheet 时追加展示文件基名与父级目录路径条，在切换条目时通过
+ *   `headerTitleRef` 独立播放 `<= 2.5px` 命令式瞬态模糊过渡。
  *
  * @param props - 组件属性 {@link RightSideCardHeaderProps}
  * @returns 头部与可选 Sheet 分层副标题栏片段
@@ -87,8 +81,6 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
   isMobileViewport,
   isMobileFullscreenSheet,
   headerTitleRef,
-  isSheetHeaderBlurAnimating,
-  onSheetHeaderAnimationEnd,
 }) => {
   const rightSplit = useUiStore((s) => s.rightSplit);
   const rightSidePluginSlots = useUiStore((s) => s.rightSidePluginSlots);
@@ -132,11 +124,7 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
           <div
             ref={headerTitleRef}
             data-sheet-header-title={paneIdx}
-            onAnimationEnd={onSheetHeaderAnimationEnd}
-            className={cn(
-              'min-w-0 flex-1 text-center',
-              isSheetHeaderBlurAnimating && 'sheet-header-blur-enter',
-            )}
+            className="min-w-0 flex-1 text-center"
           >
             <div className="truncate font-mono text-[12px] font-medium text-foreground">
               {sheetFileName || sheetTitleFallback}
@@ -333,11 +321,7 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
           <div
             ref={headerTitleRef}
             data-sheet-header-title={paneIdx}
-            onAnimationEnd={onSheetHeaderAnimationEnd}
-            className={cn(
-              'flex min-w-0 items-baseline gap-2',
-              isSheetHeaderBlurAnimating && 'sheet-header-blur-enter',
-            )}
+            className="flex min-w-0 items-baseline gap-2"
           >
             <span className="truncate font-mono font-medium text-foreground">
               {sheetFileName || sheetTitleFallback}

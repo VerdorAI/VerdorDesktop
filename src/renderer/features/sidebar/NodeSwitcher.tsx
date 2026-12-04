@@ -229,33 +229,35 @@ export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
 
   return (
     <Popover open={open} onOpenChange={handleOpenChange}>
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          data-slot="node-switcher-trigger"
-          title={subtitle ? `${displayName} · ${subtitle}` : displayName}
-          aria-label={`当前设备：${displayName}`}
-          className={cn(
-            'flex min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 py-1 text-left tx-fast cursor-pointer hover:bg-sidebar-accent',
-            className,
-          )}
-        >
-          <StatusIndicator status={indicatorStatus} size="sm" className="shrink-0" />
-          <div className="min-w-0 flex-1">
-            <div className="truncate text-[12.5px] font-medium leading-tight text-foreground">
-              {displayName}
-            </div>
-            {subtitle ? (
-              <div className="mt-0.5 truncate text-[10.5px] leading-tight text-muted-foreground">
-                {subtitle}
-              </div>
-            ) : null}
-          </div>
-          <ChevronsUpDown
-            className="size-3 shrink-0 text-muted-foreground"
-            strokeWidth={1.75}
+      <PopoverTrigger
+        render={
+          <button
+            type="button"
+            data-slot="node-switcher-trigger"
+            title={subtitle ? `${displayName} · ${subtitle}` : displayName}
+            aria-label={`当前设备：${displayName}`}
+            className={cn(
+              'flex min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 py-1 text-left tx-fast cursor-pointer hover:bg-sidebar-accent',
+              className,
+            )}
           />
-        </button>
+        }
+      >
+        <StatusIndicator status={indicatorStatus} size="sm" className="shrink-0" />
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-[12.5px] font-medium leading-tight text-foreground">
+            {displayName}
+          </div>
+          {subtitle ? (
+            <div className="mt-0.5 truncate text-[10.5px] leading-tight text-muted-foreground">
+              {subtitle}
+            </div>
+          ) : null}
+        </div>
+        <ChevronsUpDown
+          className="size-3 shrink-0 text-muted-foreground"
+          strokeWidth={1.75}
+        />
       </PopoverTrigger>
 
       <PopoverContent

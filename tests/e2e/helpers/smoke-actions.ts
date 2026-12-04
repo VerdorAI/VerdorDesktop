@@ -238,7 +238,7 @@ export interface VirtualScrollMetrics {
   /** 滚动期间 `PerformanceObserver` 捕获的大于 50ms 的长任务数量。 */
   sustainedLongTasksOver50ms: number;
 
-  /** 滚动过程中错误出现 `.tl-entering` 渐进模糊类的次数（预期为 `0`）。 */
+  /** 滚动过程中错误出现入场模糊或半透明过渡态的次数（预期为 `0`）。 */
   enteringDuringScroll: number;
 
   /** 滚动全程同时挂载在 DOM 中的最大 `[data-slot="message-turn"]` 数量。 */
@@ -285,7 +285,15 @@ export async function measureVirtualScrollSweep(
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       const dt = performance.now() - t0;
       if (dt > maxDelta) maxDelta = dt;
-      enteringSeen += document.querySelectorAll('.tl-entering').length;
+      const timelineItems = document.querySelectorAll(
+        '[data-slot="timeline-step"], [data-slot="git-timeline-item"], [role="listitem"]',
+      );
+      for (const el of timelineItems) {
+        const cs = getComputedStyle(el);
+        if (cs.filter !== 'none' || Number.parseFloat(cs.opacity) < 0.99) {
+          enteringSeen += 1;
+        }
+      }
       const turns = document.querySelectorAll('[data-slot="message-turn"]').length;
       if (turns > maxTurns) maxTurns = turns;
       document.querySelectorAll('[data-index]').forEach((el) => {
@@ -305,38 +313,51 @@ export async function measureVirtualScrollSweep(
 }
 
 /**
- * 在页面内安装 `MutationObserver`，记录 `.tl-entering` 与 `DiffFlipCounter` 瞬态动效类的出现。
+ * 在页面内安装 `MutationObserver`，记录 `motion/react` 驱动的时间轴入场与 `DiffFlipCounter` 瞬态翻页动效。
  *
  * @param page - 目标 CDP 页面客户端
  */
 export async function installE2eMotionObserver(page: CdpPageClient): Promise<void> {
   await page.evalJs(`
     window.__e2eMotionLog = {
-      sawTlEntering: false,
-      sawFlipUpIn: false,
-      sawFlipUpOut: false,
-      sawFlipDownIn: false,
-      sawFlipDownOut: false,
+      sawTimelineEnter: false,
+      sawDiffFlipTransition: false,
     };
-    const scanClasses = (node) => {
+    const scanNode = (node) => {
       if (!(node instanceof Element)) return;
       const all = [node, ...node.querySelectorAll('*')];
       for (const el of all) {
-        const cl = el.classList;
-        if (cl.contains('tl-entering')) window.__e2eMotionLog.sawTlEntering = true;
-        if (cl.contains('anim-up-in')) window.__e2eMotionLog.sawFlipUpIn = true;
-        if (cl.contains('anim-up-out')) window.__e2eMotionLog.sawFlipUpOut = true;
-        if (cl.contains('anim-down-in')) window.__e2eMotionLog.sawFlipDownIn = true;
-        if (cl.contains('anim-down-out')) window.__e2eMotionLog.sawFlipDownOut = true;
+        const slot = el.getAttribute('data-slot');
+        const inlineStyle = el.getAttribute('style') || '';
+        const hasNonZeroBlur = /blur\\((?!0(?:px)?\\))[^)]+\\)/i.test(inlineStyle);
+        const opacityMatch = inlineStyle.match(/opacity\\s*:\\s*([0-9.]+)/i);
+        const hasSubUnityOpacity = opacityMatch ? Number.parseFloat(opacityMatch[1]) < 0.99 : false;
+        const hasNonZeroTranslate = /translate(?:Y|3d)\\((?!0(?:px)?[,)])[^)]+\\)/i.test(inlineStyle);
+
+        if (
+          (slot === 'timeline-step' || slot === 'git-timeline-item') &&
+          (hasNonZeroBlur || hasSubUnityOpacity || hasNonZeroTranslate)
+        ) {
+          window.__e2eMotionLog.sawTimelineEnter = true;
+        }
+        if (el.classList.contains('flip-slot') && el.querySelectorAll('.flip-num').length > 1) {
+          window.__e2eMotionLog.sawDiffFlipTransition = true;
+        }
+        if (
+          el.classList.contains('flip-num') &&
+          (hasNonZeroBlur || hasSubUnityOpacity || hasNonZeroTranslate)
+        ) {
+          window.__e2eMotionLog.sawDiffFlipTransition = true;
+        }
       }
     };
     window.__e2eObserver = new MutationObserver((mutations) => {
       for (const m of mutations) {
         if (m.type === 'attributes' && m.target instanceof Element) {
-          scanClasses(m.target);
+          scanNode(m.target);
         }
         for (const added of m.addedNodes) {
-          scanClasses(added);
+          scanNode(added);
         }
       }
     });
@@ -344,7 +365,7 @@ export async function installE2eMotionObserver(page: CdpPageClient): Promise<voi
       subtree: true,
       childList: true,
       attributes: true,
-      attributeFilter: ['class'],
+      attributeFilter: ['style'],
     });
   `);
 }

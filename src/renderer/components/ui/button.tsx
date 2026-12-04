@@ -1,5 +1,6 @@
 import * as React from 'react';
-import { Slot } from '@radix-ui/react-slot';
+import { mergeProps } from '@base-ui/react/merge-props';
+import { useRender } from '@base-ui/react/use-render';
 import { cva, type VariantProps } from 'class-variance-authority';
 import { cn } from '@/lib/utils';
 
@@ -44,14 +45,20 @@ const buttonVariants = cva(
 );
 
 /**
- * `[Renderer]` {@link Button} 组件属性，继承原生 `<button>` 属性与 {@link buttonVariants} 变体。
+ * `[Renderer]` {@link Button} 组件属性，继承原生 `<button>` 属性、{@link buttonVariants} 变体与 Base UI `render` 组合契约。
  */
 export interface ButtonProps
   extends React.ButtonHTMLAttributes<HTMLButtonElement>,
     VariantProps<typeof buttonVariants> {
   /**
-   * 是否使用 `@radix-ui/react-slot` 将样式与属性合并透传给单个子元素（如路由 `<Link>`）。
-   * 为 `true` 时不会默认注入 `type="button"`，子元素需自身支持接收 `ref` 与交互属性。
+   * 自定义底层渲染元素或渲染回调（基于 `@base-ui/react/use-render`），
+   * 用于将按钮样式与交互属性无嵌套组合至链接（如 `<a />` / `<Link />`）等目标元素。
+   */
+  render?: useRender.RenderProp;
+
+  /**
+   * 向后兼容标记：当为 `true` 且 `children` 为单个有效 React 元素（且未显式传入 `render`）时，
+   * 自动转换为 `render={children}`，不向非 `<button>` 元素注入默认 `type="button"`。
    *
    * @defaultValue false
    */
@@ -66,7 +73,8 @@ export interface ButtonProps
  * `[Renderer]` 幽篁桌面端基础按钮基元组件。
  *
  * @remarks
- * 遵循 shadcn/ui 约定并支持 `ref` 透传至底层 `<button>`（或 `asChild` 指定的唯一子元素）。
+ * 基于 `@base-ui/react/use-render` 与 `@base-ui/react/merge-props` 构建，支持 `render` prop 与
+ * 存量 `asChild` 兼容桥，并透传 `ref` 至底层 `<button>` 或目标元素，避免产生嵌套 `<button><button>`。
  * 原生模式下默认将 `type` 设为 `'button'` 以避免在 `<form>` 内误触发提交；
  * 纯图标按钮（`size="icon"` / `size="icon-sm"`）调用方必须补充 `aria-label`。
  *
@@ -80,17 +88,41 @@ export interface ButtonProps
  * ```
  */
 const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
-  ({ className, variant, size, asChild = false, type = 'button', ...props }, ref) => {
-    const Comp = asChild ? Slot : 'button';
-    return (
-      <Comp
-        ref={ref}
-        data-slot="button"
-        type={asChild ? undefined : type}
-        className={cn(buttonVariants({ variant, size, className }))}
-        {...props}
-      />
+  ({ className, variant, size, render, asChild = false, type, children, ...props }, ref) => {
+    const isAsChildElement = asChild && !render && React.isValidElement(children);
+    const resolvedRender = isAsChildElement ? children : render;
+    const isCustomRender = resolvedRender !== undefined;
+    const isNativeButtonTarget =
+      !isCustomRender ||
+      (React.isValidElement(resolvedRender) && resolvedRender.type === 'button');
+
+    const defaultProps: Record<string, unknown> = {
+      'data-slot': 'button',
+      className: cn(buttonVariants({ variant, size, className })),
+    };
+
+    if (!isCustomRender) {
+      defaultProps.type = type ?? 'button';
+    } else if (type !== undefined && isNativeButtonTarget) {
+      defaultProps.type = type;
+    }
+
+    const externalProps: Record<string, unknown> = { ...props };
+    if (!isAsChildElement && children !== undefined) {
+      externalProps.children = children;
+    }
+
+    const mergedProps = mergeProps(
+      defaultProps as React.ComponentPropsWithoutRef<'button'>,
+      externalProps as React.ComponentPropsWithoutRef<'button'>,
     );
+
+    return useRender({
+      defaultTagName: 'button',
+      render: resolvedRender,
+      ref,
+      props: mergedProps as Record<string, unknown>,
+    });
   },
 );
 Button.displayName = 'Button';

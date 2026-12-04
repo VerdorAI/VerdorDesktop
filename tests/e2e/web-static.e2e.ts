@@ -317,32 +317,35 @@ describe('Wave 4 E2E · Pure Static Web Dual-Mode Deployment (dist/renderer/)', 
     const offCheck = await browser.page.evalJs<{
       dataMotion: string | undefined;
       transitionDuration: string;
-      tlEnteringAnim: string;
-      tlEnteringOpacity: string;
-      tlEnteringFilter: string;
+      animationDuration: string;
+      opacity: string;
+      filter: string;
     }>(`
       const probe = document.createElement('div');
-      probe.className = 'tx-fast tl-entering';
+      probe.className = 'tx-fast';
+      probe.style.animation = 'verdor-spin 1s linear infinite';
       document.body.appendChild(probe);
       const cs = getComputedStyle(probe);
       const result = {
         dataMotion: document.documentElement.dataset.motion,
         transitionDuration: cs.transitionDuration,
-        tlEnteringAnim: cs.animationName,
-        tlEnteringOpacity: cs.opacity,
-        tlEnteringFilter: cs.filter,
+        animationDuration: cs.animationDuration,
+        opacity: cs.opacity,
+        filter: cs.filter,
       };
       probe.remove();
       return result;
     `);
     expect(offCheck.dataMotion).toBe('off');
     const parsedDurationSec = Number.parseFloat(offCheck.transitionDuration);
+    const parsedAnimDurationSec = Number.parseFloat(offCheck.animationDuration);
     expect(Number.isFinite(parsedDurationSec)).toBe(true);
+    expect(Number.isFinite(parsedAnimDurationSec)).toBe(true);
     // 0.01ms 在 Chromium 中计算为 1e-05s
     expect(parsedDurationSec).toBeLessThanOrEqual(0.001);
-    expect(offCheck.tlEnteringAnim).toBe('none');
-    expect(offCheck.tlEnteringOpacity).toBe('1');
-    expect(offCheck.tlEnteringFilter).toBe('none');
+    expect(parsedAnimDurationSec).toBeLessThanOrEqual(0.001);
+    expect(offCheck.opacity).toBe('1');
+    expect(offCheck.filter).toBe('none');
 
     // 5. Hash 路由刷新后由于 Web 内存令牌被重置，应平滑重定向至 #/connect 且不白屏
     await browser.page.reload(false);

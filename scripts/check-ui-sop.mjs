@@ -32,6 +32,10 @@
  * - **规则 D（动效红线防回退）**：
  *   扫描 `src/renderer/**\/*.{ts,tsx,css}`，拦截 `transition-all`（含 CSS `transition: all`）
  *   以及独立的 `ease-in`（放行 `ease-in-out`）。
+ * - **规则 E（依赖原语防回退守护）**：
+ *   扫描 `src/renderer/**\/*.{ts,tsx}` 的静态 `import` / `export ... from` / 动态 `import()` / `require()`，
+ *   全仓零容忍拦截任何 `framer-motion` 与 `@radix-ui/*` 导入（已完成 `@base-ui/react` 与 `motion/react` 全量收敛；
+ *   保留 `--strict-radix` 参数向后兼容，默认即等效严格模式）。
  */
 
 import fs from 'node:fs';
@@ -40,6 +44,7 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
+const SRC_DIR = path.join(ROOT_DIR, 'src');
 const RENDERER_DIR = path.join(ROOT_DIR, 'src/renderer');
 const MAIN_CONNECTION_MANAGER = path.join(ROOT_DIR, 'src/main/connection-manager.ts');
 
@@ -974,12 +979,105 @@ function scanRuleD(allFiles) {
   return violations;
 }
 
+function scanRuleE(allSrcTsFiles) {
+  const violations = [];
+  const importPatterns = [
+    /(?:^|[\s;{}])(?:import|export)\s*(?:type\s+)?(?:[\s\S]*?\s*from\s*)?['"`]([^'"`${}\n]+)['"`]/g,
+    /\bimport\s*\(\s*['"`]([^'"`${}\n]+)['"`]\s*\)/g,
+    /\brequire\s*\(\s*['"`]([^'"`${}\n]+)['"`]\s*\)/g,
+  ];
+  const unclippedMotionImportPattern =
+    /(?:^|[\s;])import\s+(?!type\b)\{([^}]*)\}\s*from\s*['"`]motion\/react['"`]/g;
+
+  for (const absPath of allSrcTsFiles) {
+    const relPath = toPosixRelative(absPath);
+    const raw = fs.readFileSync(absPath, 'utf8');
+    const stripped = stripCommentsPreservingLines(raw, false);
+    const lines = stripped.split('\n');
+    const seenHits = new Set();
+
+    for (const pattern of importPatterns) {
+      pattern.lastIndex = 0;
+      let match;
+      while ((match = pattern.exec(stripped)) !== null) {
+        const specifier = match[1];
+        const isFramerMotion =
+          specifier === 'framer-motion' || specifier.startsWith('framer-motion/');
+        const isRadix = specifier.startsWith('@radix-ui/');
+
+        if (!isFramerMotion && !isRadix) continue;
+
+        const matchOffset = match.index + match[0].lastIndexOf(specifier);
+        const lineNo = stripped.slice(0, matchOffset).split('\n').length;
+        const dedupeKey = `${lineNo}:${specifier}`;
+        if (seenHits.has(dedupeKey)) continue;
+        seenHits.add(dedupeKey);
+
+        const snippet = (lines[lineNo - 1] ?? '').trim();
+
+        if (isFramerMotion) {
+          violations.push({
+            rule: 'E',
+            file: relPath,
+            line: lineNo,
+            detail: `严禁导入旧包名 [${specifier}]，请统一使用 motion/react`,
+            snippet,
+          });
+          continue;
+        }
+
+        if (isRadix) {
+          violations.push({
+            rule: 'E',
+            file: relPath,
+            line: lineNo,
+            detail: `严禁导入 @radix-ui/* [${specifier}]，请使用 @base-ui/react`,
+            snippet,
+          });
+        }
+      }
+    }
+
+    if (relPath.startsWith('src/renderer/')) {
+      unclippedMotionImportPattern.lastIndex = 0;
+      let motionMatch;
+      while ((motionMatch = unclippedMotionImportPattern.exec(stripped)) !== null) {
+        const specifiers = motionMatch[1]
+          .split(',')
+          .map((item) => item.trim())
+          .filter(Boolean);
+        const hasRawMotion = specifiers.some(
+          (item) => !item.startsWith('type ') && /^motion(?:\s+as\b|$)/.test(item),
+        );
+        if (!hasRawMotion) continue;
+        const lineNo = stripped.slice(0, motionMatch.index).split('\n').length;
+        const dedupeKey = `${lineNo}:motion-unclipped`;
+        if (seenHits.has(dedupeKey)) continue;
+        seenHits.add(dedupeKey);
+        violations.push({
+          rule: 'E',
+          file: relPath,
+          line: lineNo,
+          detail: '严禁在渲染层导入未裁剪的 motion 组件，请改用 m 配合 <LazyMotion strict>',
+          snippet: (lines[lineNo - 1] ?? '').trim(),
+        });
+      }
+    }
+  }
+
+  return violations;
+}
+
 // ==============================
 // 主巡检执行与分组报告输出
 // ==============================
 
+// 保留 --strict-radix 参数读取以向后兼容命令行调用（默认即全仓零容忍模式）
+void process.argv.includes('--strict-radix');
+const allSrcTsFiles = walkFiles(SRC_DIR, new Set(['.ts', '.tsx']));
 const tsFiles = walkFiles(RENDERER_DIR, new Set(['.ts', '.tsx']));
 const allRendererFiles = walkFiles(RENDERER_DIR, new Set(['.ts', '.tsx', '.css']));
+const ruleEViolations = scanRuleE(allSrcTsFiles);
 
 const ruleGroups = [
   {
@@ -1001,6 +1099,11 @@ const ruleGroups = [
     id: 'D',
     title: '规则 D · 动效红线守护（禁止 transition-all 与独立 ease-in）',
     items: scanRuleD(allRendererFiles),
+  },
+  {
+    id: 'E',
+    title: '规则 E · 依赖原语防回退守护（全仓零容忍禁止 framer-motion 与 @radix-ui/*）',
+    items: ruleEViolations,
   },
 ];
 
@@ -1024,7 +1127,7 @@ for (const group of ruleGroups) {
 
 console.log('\n============================================================');
 console.log(
-  `汇总: A=${ruleGroups[0].items.length}, B=${ruleGroups[1].items.length}, C=${ruleGroups[2].items.length}, D=${ruleGroups[3].items.length}, 总计=${totalViolations}`,
+  `汇总: A=${ruleGroups[0].items.length}, B=${ruleGroups[1].items.length}, C=${ruleGroups[2].items.length}, D=${ruleGroups[3].items.length}, E=${ruleGroups[4].items.length}, 总计=${totalViolations}`,
 );
 
 if (totalViolations > 0) {

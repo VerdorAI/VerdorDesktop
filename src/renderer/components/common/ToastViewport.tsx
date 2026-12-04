@@ -1,5 +1,11 @@
 import * as React from 'react';
+import { AnimatePresence, m } from 'motion/react';
 import { AlertCircle, AlertTriangle, Info, X } from 'lucide-react';
+import {
+  clearInlineMotionFilter,
+  createToastMotionPreset,
+  type MotionPresencePreset,
+} from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { useUiStore, type UiToast } from '@/stores/ui.store';
 
@@ -36,6 +42,7 @@ export interface ToastViewportProps {
 interface ToastItemProps {
   toast: UiToast;                    // 来自 ui.store 的只读通知条目
   durationMs: number;                // 自动关闭超时时长（毫秒）
+  motionPreset: MotionPresencePreset; // 当前动效档位下的入/离场动效 Preset
   onDismiss: (id: string) => void;   // 关闭通知回调（关联 store.dismissToast）
 }
 
@@ -65,49 +72,64 @@ const LEVEL_STYLES: Record<
   }, // 错误告警信息
 };
 
-// 单条悬浮 Toast 条目：支持鼠标悬停暂停计时，并在卸载时自动清理定时器。
-const ToastItem: React.FC<ToastItemProps> = React.memo(({ toast, durationMs, onDismiss }) => {
-  const [paused, setPaused] = React.useState(false);
+// 单条悬浮 Toast 条目：支持鼠标悬停暂停计时、Motion 入退场过渡，并在卸载时自动清理定时器。
+const ToastItem: React.FC<ToastItemProps> = React.memo(
+  ({ toast, durationMs, motionPreset, onDismiss }) => {
+    const [paused, setPaused] = React.useState(false);
+    const itemRef = React.useRef<HTMLDivElement | null>(null);
 
-  React.useEffect(() => {
-    if (paused || durationMs <= 0) return;
-    const timer = window.setTimeout(() => {
-      onDismiss(toast.id);
-    }, durationMs);
-    return () => {
-      window.clearTimeout(timer);
-    };
-  }, [toast.id, durationMs, paused, onDismiss]);
+    React.useEffect(() => {
+      if (!motionPreset.enabled) {
+        clearInlineMotionFilter(itemRef.current);
+      }
+    }, [motionPreset.enabled]);
 
-  const { icon: Icon, iconClassName, borderClassName } = LEVEL_STYLES[toast.level];
+    React.useEffect(() => {
+      if (paused || durationMs <= 0) return;
+      const timer = window.setTimeout(() => {
+        onDismiss(toast.id);
+      }, durationMs);
+      return () => {
+        window.clearTimeout(timer);
+      };
+    }, [toast.id, durationMs, paused, onDismiss]);
 
-  return (
-    <div
-      data-slot="toast-item"
-      data-level={toast.level}
-      role={toast.level === 'error' ? 'alert' : 'status'}
-      onMouseEnter={() => setPaused(true)}
-      onMouseLeave={() => setPaused(false)}
-      style={{ boxShadow: 'var(--shadow-popover)' }}
-      className={cn(
-        'pointer-events-auto flex max-w-[min(460px,calc(100vw-32px))] items-center gap-2 rounded-xl border bg-card/95 px-3 py-2 text-[12.5px] leading-snug text-foreground backdrop-blur-sm tx-fast',
-        borderClassName,
-      )}
-    >
-      <Icon className={cn('size-4 shrink-0', iconClassName)} strokeWidth={1.75} />
-      <span className="min-w-0 flex-1 break-words">{toast.message}</span>
-      <button
-        type="button"
-        onClick={() => onDismiss(toast.id)}
-        aria-label="关闭通知"
-        title="关闭通知"
-        className="flex size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+    const { icon: Icon, iconClassName, borderClassName } = LEVEL_STYLES[toast.level];
+
+    return (
+      <m.div
+        ref={itemRef}
+        data-slot="toast-item"
+        data-level={toast.level}
+        role={toast.level === 'error' ? 'alert' : 'status'}
+        initial={motionPreset.initial}
+        animate={motionPreset.animate}
+        exit={motionPreset.exit}
+        transition={motionPreset.transition}
+        onAnimationComplete={() => clearInlineMotionFilter(itemRef.current)}
+        onMouseEnter={() => setPaused(true)}
+        onMouseLeave={() => setPaused(false)}
+        style={{ boxShadow: 'var(--shadow-popover)' }}
+        className={cn(
+          'pointer-events-auto flex max-w-[min(460px,calc(100vw-32px))] items-center gap-2 rounded-xl border bg-card/95 px-3 py-2 text-[12.5px] leading-snug text-foreground backdrop-blur-sm',
+          borderClassName,
+        )}
       >
-        <X className="size-3.5" strokeWidth={1.75} />
-      </button>
-    </div>
-  );
-});
+        <Icon className={cn('size-4 shrink-0', iconClassName)} strokeWidth={1.75} />
+        <span className="min-w-0 flex-1 break-words">{toast.message}</span>
+        <button
+          type="button"
+          onClick={() => onDismiss(toast.id)}
+          aria-label="关闭通知"
+          title="关闭通知"
+          className="flex size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+        >
+          <X className="size-3.5" strokeWidth={1.75} />
+        </button>
+      </m.div>
+    );
+  },
+);
 ToastItem.displayName = 'ToastItem';
 
 // ==============================
@@ -138,10 +160,17 @@ export const ToastViewport: React.FC<ToastViewportProps> = ({
 }) => {
   const toasts = useUiStore((s) => s.toasts);
   const dismissToast = useUiStore((s) => s.dismissToast);
+  const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
+  const isWindowVisible = useUiStore((s) => s.isWindowVisible);
 
   const visibleToasts = React.useMemo(
     () => toasts.slice(-MAX_VISIBLE_TOASTS),
     [toasts],
+  );
+
+  const motionPreset = React.useMemo(
+    () => createToastMotionPreset(resolvedMotionMode, isWindowVisible),
+    [resolvedMotionMode, isWindowVisible],
   );
 
   return (
@@ -155,14 +184,17 @@ export const ToastViewport: React.FC<ToastViewportProps> = ({
         className,
       )}
     >
-      {visibleToasts.map((toast) => (
-        <ToastItem
-          key={toast.id}
-          toast={toast}
-          durationMs={durationMs}
-          onDismiss={dismissToast}
-        />
-      ))}
+      <AnimatePresence initial={false}>
+        {visibleToasts.map((toast) => (
+          <ToastItem
+            key={toast.id}
+            toast={toast}
+            durationMs={durationMs}
+            motionPreset={motionPreset}
+            onDismiss={dismissToast}
+          />
+        ))}
+      </AnimatePresence>
     </div>
   );
 };

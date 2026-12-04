@@ -3,6 +3,8 @@
  */
 
 import React, { useEffect } from 'react';
+import { LazyMotion, MotionConfig, domMax } from 'motion/react';
+import { resolveMotionConfigReduced } from '@/lib/motion';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
 import { useBrowserStore } from '@/stores/browser.store';
 import { useConnectionStore } from '@/stores/connection.store';
@@ -45,6 +47,10 @@ export interface ProvidersProps {
  * 所有事件监听与 Store 订阅均在组件卸载时返回幂等清理函数统一注销，杜绝泄漏。
  */
 export const Providers: React.FC<ProvidersProps> = ({ children }) => {
+  const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
+  const isWindowVisible = useUiStore((s) => s.isWindowVisible);
+  const reducedMotion = resolveMotionConfigReduced(resolvedMotionMode, isWindowVisible);
+
   // 在路由器首跳重定向（`/` -> `/connect`）前同步捕获入口 Hash，区分显式深链与正常默认启动。
   const initialHashRef = React.useRef<string>(
     typeof window !== 'undefined' ? window.location.hash : '',
@@ -254,5 +260,11 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
     };
   }, []);
 
-  return <ErrorBoundary>{children}</ErrorBoundary>;
+  return (
+    <ErrorBoundary>
+      <LazyMotion features={domMax} strict>
+        <MotionConfig reducedMotion={reducedMotion}>{children}</MotionConfig>
+      </LazyMotion>
+    </ErrorBoundary>
+  );
 };

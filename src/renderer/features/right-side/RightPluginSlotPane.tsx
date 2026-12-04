@@ -1,6 +1,12 @@
 import * as React from 'react';
+import { m } from 'motion/react';
 import { ChevronsRight } from 'lucide-react';
 import { PluginPaneContent } from '@/features/plugins/PluginPaneContent';
+import {
+  cancelElementMotion,
+  clearInlineMotionFilter,
+  createTransientBlurPreset,
+} from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { usePluginStore } from '@/stores/plugin.store';
 import {
@@ -31,12 +37,6 @@ export interface RightPluginSlotPaneProps {
 
   /** 是否处于移动 Web 视口（`< 768px`），用于在 Sheet 展开时隐藏右侧紧凑列表。 */
   isMobileViewport: boolean;
-
-  /** 是否正在播放切换选中项触发的左侧详情主体模糊动画（`.sheet-body-blur-enter`）。 */
-  isSheetBodyBlurAnimating: boolean;
-
-  /** 左侧详情主体 CSS 动画结束回调，用于重置瞬时模糊状态。 */
-  onSheetBodyAnimationEnd: (event: React.AnimationEvent<HTMLDivElement>) => void;
 }
 
 // ==============================
@@ -53,7 +53,8 @@ export interface RightPluginSlotPaneProps {
  * - **策略约束**：严格区分 `locked-compact`（禁止展开 Sheet）与 `sheet-on-select` / `sheet-on-open`；
  * - **运行时挂载**：当 {@link usePluginStore} 中存在已同步的插件宿主实例时，通过 {@link PluginPaneContent}
  *   按模式挂载声明式 SDUI 视图、沙箱 `<iframe sandbox="allow-scripts">` 或未信任插件审批卡；未连接宿主实例时回退渲染槽位说明卡片；
- * - **分层模糊与移动端适配**：展开 Sheet 时仅左侧详情槽位响应 `.sheet-body-blur-enter`，右侧紧凑列表保持静止；
+ * - **瞬态模糊入场与移动端适配**：展开 Sheet 时左侧详情槽位使用 `m.div` 与 {@link createTransientBlurPreset}
+ *   播放 `<= 3px` 瞬态模糊入场并在完成后调用 {@link clearInlineMotionFilter} 回收滤镜，右侧紧凑列表保持静止；
  *   在移动 Web（`< 768px`）Sheet 全屏展开态下自动隐藏右侧紧凑列表以让出全屏阅读宽度。
  *
  * @param props - 组件属性 {@link RightPluginSlotPaneProps}
@@ -64,14 +65,32 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
   pane,
   slot,
   isMobileViewport,
-  isSheetBodyBlurAnimating,
-  onSheetBodyAnimationEnd,
 }) => {
   const collapsePaneSheet = useUiStore((s) => s.collapsePaneSheet);
   const requestPluginSheetOpen = useUiStore((s) => s.requestPluginSheetOpen);
+  const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
+  const isWindowVisible = useUiStore((s) => s.isWindowVisible);
   const hasLivePlugin = usePluginStore((s) =>
     s.plugins.some((p) => p.pluginId === slot.pluginId),
   );
+
+  const sheetRef = React.useRef<HTMLDivElement | null>(null);
+  const sheetPreset = React.useMemo(
+    () =>
+      createTransientBlurPreset(resolvedMotionMode, {
+        radiusPx: 3,
+        yPx: 4,
+        durationMs: 220,
+        isWindowVisible,
+      }),
+    [resolvedMotionMode, isWindowVisible],
+  );
+
+  React.useEffect(() => {
+    if (!sheetPreset.enabled) {
+      cancelElementMotion(sheetRef.current);
+    }
+  }, [sheetPreset.enabled]);
 
   const allowSheet = slot.sheet.enabled && slot.sheet.policy !== 'locked-compact';
   const showSheet = allowSheet && pane.sheetOpen;
@@ -86,14 +105,15 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
       className="flex min-h-0 flex-1 overflow-hidden"
     >
       {showSheet ? (
-        <div
+        <m.div
+          ref={sheetRef}
           data-slot="right-plugin-sheet"
           data-sheet-detail-pane={paneIdx}
-          onAnimationEnd={onSheetBodyAnimationEnd}
-          className={cn(
-            'flex min-w-0 flex-1 flex-col overflow-hidden bg-background',
-            isSheetBodyBlurAnimating && 'sheet-body-blur-enter',
-          )}
+          initial={sheetPreset.initial}
+          animate={sheetPreset.animate}
+          transition={sheetPreset.transition}
+          onAnimationComplete={() => clearInlineMotionFilter(sheetRef.current)}
+          className="flex min-w-0 flex-1 flex-col overflow-hidden bg-background"
         >
           {!isMobileViewport ? (
             <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border bg-muted/35 px-3 text-[12px]">
@@ -141,7 +161,7 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
               </div>
             )}
           </div>
-        </div>
+        </m.div>
       ) : null}
 
       {!hideCompactList ? (

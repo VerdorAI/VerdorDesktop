@@ -160,42 +160,44 @@ const ReasoningTrigger = React.forwardRef<HTMLButtonElement, ReasoningTriggerPro
     const { open, isStreaming } = React.useContext(ReasoningContext);
 
     return (
-      <CollapsibleTrigger asChild>
-        <button
-          ref={ref}
-          type="button"
-          data-slot="reasoning-trigger"
-          className={cn(
-            'inline-flex items-center gap-1.5 rounded-md py-0.5 text-left text-[13.5px] text-muted-foreground tx-fast cursor-pointer hover:text-foreground',
-            className,
-          )}
-          {...props}
-        >
-          {!hideIcon ? (
-            isStreaming ? (
-              <Loader2 className="size-3.5 shrink-0 text-primary spin-slow" strokeWidth={1.75} />
-            ) : (
-              <Lightbulb className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-            )
-          ) : null}
-          {children ?? (
-            <>
-              <span className={cn('font-medium', isStreaming ? 'text-primary' : 'text-foreground/85')}>
-                {label ?? (isStreaming ? '思考中' : '已思考')}
-              </span>
-              {durationLabel ? (
-                <span className="text-[12.5px] text-muted-foreground tabular">{durationLabel}</span>
-              ) : null}
-            </>
-          )}
-          <ChevronDown
+      <CollapsibleTrigger
+        render={
+          <button
+            ref={ref}
+            type="button"
+            data-slot="reasoning-trigger"
             className={cn(
-              'size-3.5 shrink-0 opacity-70 tx-fast',
-              open && 'rotate-180',
+              'inline-flex items-center gap-1.5 rounded-md py-0.5 text-left text-[13.5px] text-muted-foreground tx-fast cursor-pointer hover:text-foreground',
+              className,
             )}
-            strokeWidth={1.75}
+            {...props}
           />
-        </button>
+        }
+      >
+        {!hideIcon ? (
+          isStreaming ? (
+            <Loader2 className="size-3.5 shrink-0 text-primary spin-slow" strokeWidth={1.75} />
+          ) : (
+            <Lightbulb className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+          )
+        ) : null}
+        {children ?? (
+          <>
+            <span className={cn('font-medium', isStreaming ? 'text-primary' : 'text-foreground/85')}>
+              {label ?? (isStreaming ? '思考中' : '已思考')}
+            </span>
+            {durationLabel ? (
+              <span className="text-[12.5px] text-muted-foreground tabular">{durationLabel}</span>
+            ) : null}
+          </>
+        )}
+        <ChevronDown
+          className={cn(
+            'size-3.5 shrink-0 opacity-70 tx-fast',
+            open && 'rotate-180',
+          )}
+          strokeWidth={1.75}
+        />
       </CollapsibleTrigger>
     );
   },

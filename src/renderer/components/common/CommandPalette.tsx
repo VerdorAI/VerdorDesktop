@@ -1,5 +1,5 @@
 import * as React from 'react';
-import * as DialogPrimitive from '@radix-ui/react-dialog';
+import { Dialog as DialogPrimitive } from '@base-ui/react/dialog';
 import { useLocation, useNavigate } from '@tanstack/react-router';
 import { Check, MessageSquare, Pin, Plus, Search } from 'lucide-react';
 import {
@@ -12,13 +12,14 @@ import {
   CommandSeparator,
   CommandShortcut,
 } from '@/components/ui/command';
+import { ModalLayerContext, ModalOcclusionTracker } from '@/components/ui/modal-layer-context';
 import { useTerminalTasks } from '@/features/terminal/useTerminalTasks';
-import { getPlatformCapabilities } from '@/platform/runtime';
-import { useTerminalStore } from '@/stores/terminal.store';
 import { formatKeybindingHint } from '@/lib/keybindings';
 import { cn } from '@/lib/utils';
+import { getPlatformCapabilities } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useSessionStore } from '@/stores/session.store';
+import { useTerminalStore } from '@/stores/terminal.store';
 import { useUiStore } from '@/stores/ui.store';
 import {
   buildCommandPaletteActionGroups,
@@ -36,7 +37,7 @@ import {
  * `[Renderer]` {@link CommandPalette} 全局命令面板属性。
  */
 export interface CommandPaletteProps {
-  /** 覆盖外层浮动命令面板对话容器（`DialogPrimitive.Content`）的样式类名。 */
+  /** 覆盖外层浮动命令面板对话容器（`DialogPrimitive.Popup`）的样式类名。 */
   className?: string;
 }
 
@@ -53,8 +54,11 @@ export interface CommandPaletteProps {
  * - 状态 Store：订阅 `useUiStore`、`useSessionStore` 与 `useConnectionStore` 读写面板开关、主题、动效、会话与节点。
  *
  * 交互与可访问性约定：
- * - 顶部偏置悬浮弹窗（`top-[16vh]`、`max-w-[560px]`、`z-[var(--z-modal)]`）内建焦点陷阱与 `sr-only` 无障碍标题描述；
- * - `onEscapeKeyDown` 会主动调用 `event.preventDefault()` 消费 `Escape` 按键事件并仅关闭命令面板自身，
+ * - 基于 `@base-ui/react/dialog` 与 `m.div`（`createOverlayMotionPreset`）构建顶部偏置悬浮弹窗
+ *   （`top-[16vh]`、`max-w-[560px]`、`z-[var(--z-modal)]`），内建焦点陷阱与 `sr-only` 无障碍标题描述；
+ * - 打开渲染期间自动挂载 {@link ModalOcclusionTracker} 与 {@link ModalLayerContext}，保证原生
+ *   `WebContentsView` 正确冻结且内部浮层抬升至模态之上；
+ * - 在 `onOpenChange` 拦截 `escape-key` 事件并阻止默认行为与继续冒泡，仅关闭命令面板自身，
  *   防止事件继续传播至外层 `WorkbenchShell` 的全局 Escape 栈导致误关第二层抽屉/Sheet；
  * - 共提供四组内置指令：最近对话与项目（最多前 40 条，置顶优先）、右侧面板动作、工作台与视图动作、节点与连接；
  * - 静态条目构造与会话排序元数据解析拆分于同目录内部辅助模块。
@@ -113,6 +117,18 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
       setSearch('');
     }
   }, [open]);
+
+  const handleOpenChange = React.useCallback(
+    (nextOpen: boolean, eventDetails: DialogPrimitive.Root.ChangeEventDetails) => {
+      if (!nextOpen && eventDetails.reason === 'escape-key') {
+        // 在命令面板内部直接拦截并消费 Escape，防止外层全局 Escape 栈同时关闭其它浮层。
+        eventDetails.event.preventDefault();
+        eventDetails.event.stopPropagation();
+      }
+      setOpen(nextOpen);
+    },
+    [setOpen],
+  );
 
   const effectiveNodeId = activeNodeId ?? extractNodeIdFromPath(location.pathname);
   const isSessionRoute = location.pathname.includes('/sessions/');
@@ -265,133 +281,131 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
   );
 
   return (
-    <DialogPrimitive.Root open={open} onOpenChange={setOpen}>
+    <DialogPrimitive.Root open={open} onOpenChange={handleOpenChange}>
       <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay
+        <ModalOcclusionTracker />
+        <DialogPrimitive.Backdrop
           data-slot="command-palette-overlay"
-          className="verdor-overlay fixed inset-0 z-[var(--z-modal)] bg-black/25 dark:bg-black/45"
+          className="verdor-modal-backdrop fixed inset-0 z-[var(--z-modal)] bg-black/25 dark:bg-black/45"
         />
-        <div
+        <DialogPrimitive.Viewport
           data-slot="command-palette-positioner"
           className="pointer-events-none fixed inset-0 z-[var(--z-modal)] flex items-start justify-center px-4 pt-[16vh]"
         >
-          <DialogPrimitive.Content
+          <DialogPrimitive.Popup
             data-slot="command-palette"
             aria-label="全局命令面板"
-            onEscapeKeyDown={(event) => {
-              // 在命令面板内部直接拦截并消费 Escape，防止外层全局 Escape 栈同时关闭其它浮层。
-              event.preventDefault();
-              setOpen(false);
-            }}
             style={{ boxShadow: 'var(--shadow-float-panel)' }}
             className={cn(
-              'verdor-dialog-content pointer-events-auto w-full max-w-[560px] overflow-hidden rounded-2xl border border-border bg-popover text-popover-foreground focus:outline-none',
+              'verdor-modal-popup pointer-events-auto w-full max-w-[560px] overflow-hidden rounded-2xl border border-border bg-popover text-popover-foreground focus:outline-none',
               className,
             )}
           >
-            <DialogPrimitive.Title className="sr-only">全局命令面板</DialogPrimitive.Title>
-            <DialogPrimitive.Description className="sr-only">
-              搜索最近对话、右侧协作面板模块、工作台视图动作与节点连接
-            </DialogPrimitive.Description>
+            <ModalLayerContext.Provider value={true}>
+              <DialogPrimitive.Title className="sr-only">全局命令面板</DialogPrimitive.Title>
+              <DialogPrimitive.Description className="sr-only">
+                搜索最近对话、右侧协作面板模块、工作台视图动作与节点连接
+              </DialogPrimitive.Description>
 
-            <Command
-              loop
-              className="rounded-2xl bg-popover [&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[11.5px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground [&_[cmdk-group]]:px-1.5 [&_[cmdk-item]]:px-2.5 [&_[cmdk-item]]:py-2"
-            >
-              <div className="relative flex items-center">
-                <div className="w-full">
-                  <CommandInput
-                    value={search}
-                    onValueChange={setSearch}
-                    placeholder="搜索对话、右侧模块（Git / 文件系统 / 看板 / 终端 / 浏览器）或工作台动作…"
-                    className="pr-12"
-                  />
-                </div>
-                <kbd className="pointer-events-none absolute right-3 inline-flex h-5 items-center rounded border border-border bg-muted/80 px-1.5 font-mono text-[10.5px] text-muted-foreground">
-                  Esc
-                </kbd>
-              </div>
-
-              <CommandList className="max-h-[min(380px,56vh)]">
-                <CommandEmpty>
-                  <div className="flex flex-col items-center gap-1.5 py-2">
-                    <Search className="size-4 text-muted-foreground/70" strokeWidth={1.75} />
-                    <span>未找到匹配的对话或命令</span>
+              <Command
+                loop
+                className="rounded-2xl bg-popover [&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[11.5px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground [&_[cmdk-group]]:px-1.5 [&_[cmdk-item]]:px-2.5 [&_[cmdk-item]]:py-2"
+              >
+                <div className="relative flex items-center">
+                  <div className="w-full">
+                    <CommandInput
+                      value={search}
+                      onValueChange={setSearch}
+                      placeholder="搜索对话、右侧模块（Git / 文件系统 / 看板 / 终端 / 浏览器）或工作台动作…"
+                      className="pr-12"
+                    />
                   </div>
-                </CommandEmpty>
+                  <kbd className="pointer-events-none absolute right-3 inline-flex h-5 items-center rounded border border-border bg-muted/80 px-1.5 font-mono text-[10.5px] text-muted-foreground">
+                    Esc
+                  </kbd>
+                </div>
 
-                {/* 第一组：最近对话与项目 */}
-                <CommandGroup heading="最近对话与项目">
-                  <CommandItem value="新建对话 new chat session" onSelect={handleNewSession}>
-                    <Plus className="size-4 text-primary" strokeWidth={1.75} />
-                    <span className="truncate font-medium">新建对话</span>
-                    <CommandShortcut>{shortcutNewChat}</CommandShortcut>
-                  </CommandItem>
+                <CommandList className="max-h-[min(380px,56vh)]">
+                  <CommandEmpty>
+                    <div className="flex flex-col items-center gap-1.5 py-2">
+                      <Search className="size-4 text-muted-foreground/70" strokeWidth={1.75} />
+                      <span>未找到匹配的对话或命令</span>
+                    </div>
+                  </CommandEmpty>
 
-                  {sortedSessions.map((session) => {
-                    const meta = resolveCommandSessionMeta(
-                      session,
-                      localSessionAliases,
-                      pinnedSessionIds,
-                      activeSessionId,
-                    );
-                    return (
-                      <CommandItem
-                        key={meta.sessionId}
-                        value={meta.searchValue}
-                        onSelect={() => handleSelectSession(meta.sessionId)}
-                      >
-                        <MessageSquare
-                          className={cn(
-                            'size-4',
-                            meta.isActive ? 'text-primary' : 'text-muted-foreground',
-                          )}
-                          strokeWidth={1.75}
-                        />
-                        <span className="min-w-0 flex-1 truncate">{meta.title}</span>
-                        <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
-                          {meta.projectName}
-                        </span>
-                        {meta.isPinned ? (
-                          <Pin
-                            className="size-3.5 shrink-0 text-muted-foreground"
+                  {/* 第一组：最近对话与项目 */}
+                  <CommandGroup heading="最近对话与项目">
+                    <CommandItem value="新建对话 new chat session" onSelect={handleNewSession}>
+                      <Plus className="size-4 text-primary" strokeWidth={1.75} />
+                      <span className="truncate font-medium">新建对话</span>
+                      <CommandShortcut>{shortcutNewChat}</CommandShortcut>
+                    </CommandItem>
+
+                    {sortedSessions.map((session) => {
+                      const meta = resolveCommandSessionMeta(
+                        session,
+                        localSessionAliases,
+                        pinnedSessionIds,
+                        activeSessionId,
+                      );
+                      return (
+                        <CommandItem
+                          key={meta.sessionId}
+                          value={meta.searchValue}
+                          onSelect={() => handleSelectSession(meta.sessionId)}
+                        >
+                          <MessageSquare
+                            className={cn(
+                              'size-4',
+                              meta.isActive ? 'text-primary' : 'text-muted-foreground',
+                            )}
                             strokeWidth={1.75}
                           />
-                        ) : null}
-                      </CommandItem>
-                    );
-                  })}
-                </CommandGroup>
+                          <span className="min-w-0 flex-1 truncate">{meta.title}</span>
+                          <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+                            {meta.projectName}
+                          </span>
+                          {meta.isPinned ? (
+                            <Pin
+                              className="size-3.5 shrink-0 text-muted-foreground"
+                              strokeWidth={1.75}
+                            />
+                          ) : null}
+                        </CommandItem>
+                      );
+                    })}
+                  </CommandGroup>
 
-                <CommandSeparator />
+                  <CommandSeparator />
 
-                {/* 第二组：右侧面板动作 */}
-                <CommandGroup heading="右侧面板动作">
-                  {rightSideItems.map(renderActionCommandItem)}
-                </CommandGroup>
+                  {/* 第二组：右侧面板动作 */}
+                  <CommandGroup heading="右侧面板动作">
+                    {rightSideItems.map(renderActionCommandItem)}
+                  </CommandGroup>
 
-                <CommandSeparator />
+                  <CommandSeparator />
 
-                {/* 第三组：工作台与视图动作 */}
-                <CommandGroup heading="工作台与视图动作">
-                  {workbenchItems.map(renderActionCommandItem)}
-                </CommandGroup>
+                  {/* 第三组：工作台与视图动作 */}
+                  <CommandGroup heading="工作台与视图动作">
+                    {workbenchItems.map(renderActionCommandItem)}
+                  </CommandGroup>
 
-                <CommandSeparator />
+                  <CommandSeparator />
 
-                {/* 第四组：节点与连接 */}
-                <CommandGroup heading="节点与连接">
-                  {nodeItems.map(renderActionCommandItem)}
-                </CommandGroup>
-              </CommandList>
+                  {/* 第四组：节点与连接 */}
+                  <CommandGroup heading="节点与连接">
+                    {nodeItems.map(renderActionCommandItem)}
+                  </CommandGroup>
+                </CommandList>
 
-              <div className="flex items-center justify-between border-t border-border px-3 py-1.5 text-[11px] text-muted-foreground">
-                <span>↑↓ 选择 · ↵ 执行 · Esc 关闭</span>
-                <span className="font-mono">Verdor Command</span>
-              </div>
-            </Command>
-          </DialogPrimitive.Content>
-        </div>
+                <div className="flex items-center justify-between border-t border-border px-3 py-1.5 text-[11px] text-muted-foreground">
+                  <span>↑↓ 选择 · ↵ 执行 · Esc 关闭</span>
+                  <span className="font-mono">Verdor Command</span>
+                </div>
+              </Command>
+            </ModalLayerContext.Provider>
+          </DialogPrimitive.Popup>
+        </DialogPrimitive.Viewport>
       </DialogPrimitive.Portal>
     </DialogPrimitive.Root>
   );

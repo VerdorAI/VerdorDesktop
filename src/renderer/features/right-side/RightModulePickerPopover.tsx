@@ -102,24 +102,26 @@ export const RightModulePickerPopover: React.FC<RightModulePickerPopoverProps> =
 
   return (
     <Popover open={pickerOpen} onOpenChange={handlePickerOpenChange}>
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          aria-label="添加或切换模块"
-          aria-haspopup="menu"
-          aria-expanded={pickerOpen}
-          title="打开协作模块"
-          className="flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-        >
-          <Plus className="size-4" strokeWidth={1.75} aria-hidden="true" />
-        </button>
+      <PopoverTrigger
+        render={
+          <button
+            type="button"
+            aria-label="添加或切换模块"
+            aria-haspopup="menu"
+            aria-expanded={pickerOpen}
+            title="打开协作模块"
+            className="flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+          />
+        }
+      >
+        <Plus className="size-4" strokeWidth={1.75} aria-hidden="true" />
       </PopoverTrigger>
       <PopoverContent
         align="end"
         sideOffset={6}
         role="menu"
         aria-label="选择右侧模块"
-        className="popover-glass z-[var(--z-popover)] w-56 rounded-xl border border-border p-1.5"
+        className="popover-glass w-56 rounded-xl border border-border p-1.5"
       >
         <div className="px-2 py-1 text-[11px] font-medium text-muted-foreground">打开协作模块</div>
         <div className="space-y-0.5">

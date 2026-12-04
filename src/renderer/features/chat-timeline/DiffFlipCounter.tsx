@@ -1,6 +1,8 @@
 import * as React from 'react';
+import { AnimatePresence, m } from 'motion/react';
+import { clearInlineMotionFilter, createDiffFlipPreset } from '@/lib/motion';
 import { cn } from '@/lib/utils';
-import { useUiStore } from '@/stores/ui.store';
+import { useUiStore, type ResolvedMotionMode } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 
 // ==============================
@@ -33,10 +35,11 @@ export interface DiffFlipCounterProps {
  * `[Renderer]` 流式代码变更行数翻页计数器（绿色 `+N` 向上翻页，红色 `-M` 向下翻页）。
  *
  * @remarks
- * 结合 `useUiStore` 的 `resolvedMotionMode` 与 `isWindowVisible` 严格遵守低功耗动效预算：
- * - 静止状态下仅保留纯 `<span className="flip-num">`，零常驻 `will-change` 与 `filter`，保证文字 100% 锐利；
- * - 仅在数值变化且开启动效的 240ms 窗口内挂载双节点翻页动画，并在 `animationend` 或安全兜底
- *   定时器（300ms）触发后立即释放过渡节点；
+ * 基于 `motion/react`（`<AnimatePresence mode="popLayout" initial={false}>` + `m.span`）与
+ * {@link createDiffFlipPreset} 统一驱动，严格遵守低功耗动效预算：
+ * - 静止状态下零常驻 `will-change` 与 `filter`，每次翻页完成后经 {@link clearInlineMotionFilter}
+ *   立即清理内联滤镜与合成层，保证文字 100% 锐利；
+ * - `'reduced'` 档降级为 `<= 120ms` 纯淡入淡出，`'off'` 档或窗口不可见时立即跳过动画并回收滤镜；
  * - 点击按钮会阻止冒泡，防止误折叠外层的 `TimelineStep` 详情面板。
  */
 export const DiffFlipCounter = React.memo(function DiffFlipCounter({
@@ -50,7 +53,6 @@ export const DiffFlipCounter = React.memo(function DiffFlipCounter({
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const isWindowVisible = useUiStore((s) => s.isWindowVisible);
 
-  const animateEnabled = resolvedMotionMode !== 'off' && isWindowVisible;
   const safeAdded = Math.max(0, Math.round(added));
   const safeRemoved = Math.max(0, Math.round(removed));
 
@@ -71,13 +73,15 @@ export const DiffFlipCounter = React.memo(function DiffFlipCounter({
       <FlipNumberSlot
         text={`+${safeAdded}`}
         direction="up"
-        animateEnabled={animateEnabled}
+        resolvedMotionMode={resolvedMotionMode}
+        isWindowVisible={isWindowVisible}
         colorClassName="text-primary"
       />
       <FlipNumberSlot
         text={`-${safeRemoved}`}
         direction="down"
-        animateEnabled={animateEnabled}
+        resolvedMotionMode={resolvedMotionMode}
+        isWindowVisible={isWindowVisible}
         colorClassName="text-destructive"
       />
     </>
@@ -120,100 +124,63 @@ export const DiffFlipCounter = React.memo(function DiffFlipCounter({
 });
 
 // ==============================
-// 私有单列数字翻页槽位与内部状态
+// 私有单列数字翻页槽位
 // ==============================
 
 // 单个翻页数字槽位组件属性。
 interface FlipSlotProps {
   text: string; // 待展示的带符号行数文本（如 "+12" / "-3"）
   direction: 'up' | 'down'; // 数值更新时的翻页方向（新增向上、删除向下）
-  animateEnabled: boolean; // 当前动效档位与窗口可见性是否允许播放翻页动画
+  resolvedMotionMode: ResolvedMotionMode; // 当前解析后的动效档位
+  isWindowVisible: boolean; // 当前宿主窗口是否处于可见激活态
   colorClassName: string; // 区分新增/删除语义的前景色类名
 }
 
-// 单数字翻页槽位的内部过渡状态。
-interface FlipState {
-  prev: string | null; // 处于离场阶段的上一帧文本；静止期为 null
-  curr: string; // 当前生效的目标文本
-  seq: number; // 递增序列号，用于区分相邻两次翻页动画的 key
-}
-
-const FLIP_FALLBACK_CLEANUP_MS = 300; // 防止浏览器后台挂起跳过 animationend 导致离场节点残留的兜底超时
-
-// 单个方向性数字翻页槽位：静止态零滤镜零合成层开销，仅在跳变瞬间短暂渲染离场与入场节点。
+// 单个方向性数字翻页槽位：基于 AnimatePresence(popLayout) 驱动，完成后即时清理内联滤镜与合成层。
 const FlipNumberSlot = React.memo(function FlipNumberSlot({
   text,
   direction,
-  animateEnabled,
+  resolvedMotionMode,
+  isWindowVisible,
   colorClassName,
 }: FlipSlotProps) {
-  const [state, setState] = React.useState<FlipState>(() => ({
-    prev: null,
-    curr: text,
-    seq: 0,
-  }));
+  const nodeMapRef = React.useRef<Map<string, HTMLSpanElement>>(new Map());
+  const preset = React.useMemo(
+    () => createDiffFlipPreset(resolvedMotionMode, direction, isWindowVisible),
+    [resolvedMotionMode, direction, isWindowVisible],
+  );
 
+  // 当动效被关闭或窗口不可见时，立刻清理残留的内联 filter 与 willChange，保持文字 100% 锐利。
   React.useEffect(() => {
-    setState((current) => {
-      if (current.curr === text) return current;
-      if (!animateEnabled) {
-        return { prev: null, curr: text, seq: current.seq };
+    if (!preset.enabled) {
+      for (const node of nodeMapRef.current.values()) {
+        clearInlineMotionFilter(node);
       }
-      return {
-        prev: current.curr,
-        curr: text,
-        seq: current.seq + 1,
-      };
-    });
-  }, [text, animateEnabled]);
-
-  // 当动效被关闭或窗口转入后台时，立刻终止进行中的翻页过渡。
-  React.useEffect(() => {
-    if (!animateEnabled) {
-      setState((current) => (current.prev !== null ? { ...current, prev: null } : current));
     }
-  }, [animateEnabled]);
-
-  // 兜底定时器：防止标签页切后台吞掉 animationend 事件造成旧数字卡死在 DOM 中。
-  React.useEffect(() => {
-    if (state.prev === null) return;
-    const timer = window.setTimeout(() => {
-      setState((current) => (current.prev !== null ? { ...current, prev: null } : current));
-    }, FLIP_FALLBACK_CLEANUP_MS);
-    return () => window.clearTimeout(timer);
-  }, [state.prev, state.seq]);
-
-  const handleAnimationEnd = React.useCallback((e: React.AnimationEvent<HTMLSpanElement>) => {
-    if (e.target !== e.currentTarget) return;
-    setState((current) => (current.prev !== null ? { ...current, prev: null } : current));
-  }, []);
-
-  const isFlipping = state.prev !== null && animateEnabled;
-  const outClass = direction === 'up' ? 'anim-up-out' : 'anim-down-out';
-  const inClass = direction === 'up' ? 'anim-up-in' : 'anim-down-in';
+  }, [preset.enabled]);
 
   return (
     <span className={cn('flip-slot tabular', colorClassName)}>
-      {isFlipping ? (
-        <>
-          <span
-            key={`out-${state.seq}`}
-            aria-hidden="true"
-            className={cn('flip-num', outClass)}
-          >
-            {state.prev}
-          </span>
-          <span
-            key={`in-${state.seq}`}
-            onAnimationEnd={handleAnimationEnd}
-            className={cn('flip-num', inClass)}
-          >
-            {state.curr}
-          </span>
-        </>
-      ) : (
-        <span className="flip-num">{state.curr}</span>
-      )}
+      <AnimatePresence mode="popLayout" initial={false}>
+        <m.span
+          key={text}
+          ref={(node) => {
+            if (node) {
+              nodeMapRef.current.set(text, node);
+            } else {
+              nodeMapRef.current.delete(text);
+            }
+          }}
+          initial={preset.initial}
+          animate={preset.animate}
+          exit={preset.exit}
+          transition={preset.transition}
+          onAnimationComplete={() => clearInlineMotionFilter(nodeMapRef.current.get(text))}
+          className="flip-num"
+        >
+          {text}
+        </m.span>
+      </AnimatePresence>
     </span>
   );
 });

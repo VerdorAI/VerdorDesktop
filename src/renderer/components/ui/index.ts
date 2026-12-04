@@ -2,14 +2,15 @@
  * `[Renderer]` 幽篁桌面端基础 UI 原语与 Prompt-Kit 包装组件入口。
  *
  * @remarks
- * 本模块仅运行于渲染进程（`renderer`），整合 shadcn/ui（`new-york` 风格 / `stone` 基色）、
- * Radix UI 原语、`cmdk`、`react-resizable-panels` 以及 Prompt-Kit 风格输入/推理/工具步进包装组件。
+ * 本模块仅运行于渲染进程（`renderer`），整合 `@base-ui/react` 无头交互原语、`motion/react`（`m.*`）动效契约、
+ * `cmdk`、`react-resizable-panels` 以及 Prompt-Kit 风格输入/推理/工具步进包装组件。
  *
  * ## 与业务层的隔离与升级边界
  *
- * - **禁止耦合业务 Store**：本目录所有组件仅接受 Props 与回调驱动，不得引入 `@/stores/*` 或 IPC 调用；
- * - **保留 shadcn/ui CLI 升级能力**：保持各文件的标准 `data-slot` 标记、`forwardRef` / `ref` 签名与
- *   CSS 变量令牌类名（`bg-card`、`border-border`、`verdor-*` 动效类等），以便后续与 `components.json` 同步演化。
+ * - **禁止耦合业务领域 Store**：本目录所有组件仅接受 Props 与回调驱动，不得引入业务领域 Store 或 IPC 调用
+ *   （仅模态遮挡追踪与全局动效档位例外，通过 `modal-layer-context` 与 `useUiStore` 的动效/遮挡切片解耦同步）；
+ * - **统一组件契约**：保持各文件的标准 `data-slot` 标记、`forwardRef` / `ref` 签名、Base UI `render` prop
+ *   （兼容存量 `asChild`）与 CSS 语义变量令牌类名（`bg-card`、`border-border` 等）。
  *
  * ## 核心能力分组
  *
@@ -21,9 +22,9 @@
  *
  * ## 可访问性与 Provider 约定
  *
- * - 使用 {@link Tooltip} 时必须在祖先树中存在 {@link TooltipProvider}（应用根组件已全局挂载）；
+ * - 使用 {@link Tooltip} 时建议在祖先树中挂载 {@link TooltipProvider}（应用根组件已全局挂载）；
  * - {@link DialogContent} 与 {@link DrawerContent} 内部均须包含对应的 `Title` 组件满足屏幕阅读器要求；
- * - {@link Button} 与 {@link TooltipTrigger} 启用 `asChild` 时，仅允许传入单个可接收 `ref` 的 React 元素。
+ * - {@link Button} 与各 Trigger 组件优先使用 Base UI `render` prop 组合元素，同时保留 `asChild` 向后兼容。
  *
  * @packageDocumentation
  */

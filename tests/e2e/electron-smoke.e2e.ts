@@ -476,7 +476,7 @@ describe('Wave 4 E2E · Part B: Real Chromium 1,000-Msg Virtual Scroll, GPU Comp
     }
   });
 
-  it('renders 1,000 history messages via @tanstack/react-virtual (DOM turns << 500), scrolls smoothly without sustained >50ms long tasks, and never replays .tl-entering', async () => {
+  it('renders 1,000 history messages via @tanstack/react-virtual (DOM turns << 500), scrolls smoothly without sustained >50ms long tasks, and never replays entrance blur', async () => {
     await waitFor(
       () =>
         browser.page.evalJs<boolean>(
@@ -526,7 +526,12 @@ describe('Wave 4 E2E · Part B: Real Chromium 1,000-Msg Virtual Scroll, GPU Comp
         renderedTurnCount: document.querySelectorAll('[data-slot="message-turn"]').length,
         composerBottom: composer ? Math.round(composer.getBoundingClientRect().bottom) : 0,
         viewportHeight: window.innerHeight,
-        enteringCountBeforeScroll: document.querySelectorAll('.tl-entering').length,
+        enteringCountBeforeScroll: Array.from(
+          document.querySelectorAll('[data-slot="timeline-step"], [data-slot="git-timeline-item"]'),
+        ).filter((el) => {
+          const cs = getComputedStyle(el);
+          return cs.filter !== 'none' || Number.parseFloat(cs.opacity) < 0.99;
+        }).length,
       };
     `);
 
@@ -611,15 +616,19 @@ describe('Wave 4 E2E · Part B: Real Chromium 1,000-Msg Virtual Scroll, GPU Comp
       const steps = Array.from(document.querySelectorAll('[data-slot="timeline-step"], [data-slot="git-timeline-item"]'));
       const nonNoneFilters = [];
       const nonAutoWillChange = [];
+      let unsettledCount = 0;
       for (const el of steps) {
         const cs = getComputedStyle(el);
         if (cs.filter !== 'none') nonNoneFilters.push(cs.filter);
         if (cs.willChange !== 'auto') nonAutoWillChange.push(cs.willChange);
+        if (cs.filter !== 'none' || cs.willChange !== 'auto' || Number.parseFloat(cs.opacity) < 0.99) {
+          unsettledCount += 1;
+        }
       }
       const flipNums = Array.from(document.querySelectorAll('[data-slot="diff-flip-counter"] .flip-num'));
       return {
         stepCount: steps.length,
-        remainingEntering: document.querySelectorAll('.tl-entering').length,
+        remainingEntering: unsettledCount,
         nonNoneFilters,
         nonAutoWillChange,
         idleDiffFilters: flipNums.map((el) => getComputedStyle(el).filter),
@@ -660,18 +669,19 @@ describe('Wave 4 E2E · Part B: Real Chromium 1,000-Msg Virtual Scroll, GPU Comp
       'updated DiffFlipCounter +18 -5',
     );
 
-    // 等待超过 240ms 翻牌动效周期，确认瞬态类全部清理并释放 GPU 图层
+    // 等待超过 240ms 翻牌动效周期，确认瞬态节点全部卸载并释放 GPU 图层
     await sleep(420);
     const flipAfterSettle = await browser.page.evalJs<{
       motionLog: Record<string, boolean>;
-      activeAnimClasses: number;
+      transientFlipSlots: number;
       settledFilters: string[];
       settledWillChange: string[];
     }>(`
+      const flipSlots = Array.from(document.querySelectorAll('[data-slot="diff-flip-counter"] .flip-slot'));
       const flipNums = Array.from(document.querySelectorAll('[data-slot="diff-flip-counter"] .flip-num'));
       return {
         motionLog: window.__e2eMotionLog,
-        activeAnimClasses: document.querySelectorAll('.anim-up-in, .anim-up-out, .anim-down-in, .anim-down-out').length,
+        transientFlipSlots: flipSlots.filter((slot) => slot.querySelectorAll('.flip-num').length > 1).length,
         settledFilters: flipNums.map((el) => getComputedStyle(el).filter),
         settledWillChange: flipNums.map((el) => getComputedStyle(el).willChange),
       };
@@ -679,12 +689,9 @@ describe('Wave 4 E2E · Part B: Real Chromium 1,000-Msg Virtual Scroll, GPU Comp
 
     console.log('[E2E-motion-log]', JSON.stringify(flipAfterSettle));
 
-    expect(flipAfterSettle.motionLog.sawTlEntering).toBe(true);
-    expect(flipAfterSettle.motionLog.sawFlipUpIn).toBe(true);
-    expect(flipAfterSettle.motionLog.sawFlipUpOut).toBe(true);
-    expect(flipAfterSettle.motionLog.sawFlipDownIn).toBe(true);
-    expect(flipAfterSettle.motionLog.sawFlipDownOut).toBe(true);
-    expect(flipAfterSettle.activeAnimClasses).toBe(0);
+    expect(flipAfterSettle.motionLog.sawTimelineEnter).toBe(true);
+    expect(flipAfterSettle.motionLog.sawDiffFlipTransition).toBe(true);
+    expect(flipAfterSettle.transientFlipSlots).toBe(0);
     expect(flipAfterSettle.settledFilters.every((f) => f === 'none')).toBe(true);
     expect(flipAfterSettle.settledWillChange.every((w) => w === 'auto')).toBe(true);
 
@@ -728,7 +735,7 @@ describe('Wave 4 E2E · Part B: Real Chromium 1,000-Msg Virtual Scroll, GPU Comp
       const items = Array.from(document.querySelectorAll('[data-slot="git-timeline-item"]'));
       return items.every((el) => {
         const cs = getComputedStyle(el);
-        return !el.classList.contains('tl-entering') && cs.filter === 'none' && cs.willChange === 'auto';
+        return cs.filter === 'none' && cs.willChange === 'auto' && Number.parseFloat(cs.opacity) === 1;
       });
     `);
     expect(gitGpuClean).toBe(true);
@@ -871,24 +878,24 @@ describe('Wave 4 E2E · Part B: Real Chromium 1,000-Msg Virtual Scroll, GPU Comp
     expect(Number.parseFloat(sheetOpenInfo.borderRadius)).toBeGreaterThanOrEqual(16);
     expect(sheetOpenInfo.width).toBeGreaterThanOrEqual(340);
 
-    // 等待 <= 3.5px 整卡瞬时高斯模糊结束，确认 filter 回归 'none'
+    // 等待 <= 3.5px 整卡瞬时高斯模糊结束，确认 data-motion-settling 清除且 filter 回归 'none'
     const settledRightBlur = await waitFor(
       async () => {
         const state = await browser.page.evalJs<{
-          hasBlurClass: boolean;
+          isSettling: boolean;
           filter: string;
           cardWidth: number;
         }>(`
           const card = document.querySelector('[data-pane-card="0"]');
           const body = card?.querySelector('[data-pane-body="0"]');
-          if (!card || !body) return { hasBlurClass: true, filter: 'blur(3.5px)', cardWidth: 0 };
+          if (!card || !body) return { isSettling: true, filter: 'blur(3.5px)', cardWidth: 0 };
           return {
-            hasBlurClass: body.classList.contains('right-blur-enter'),
+            isSettling: body.getAttribute('data-motion-settling') === 'true',
             filter: getComputedStyle(body).filter,
             cardWidth: Math.round(card.getBoundingClientRect().width),
           };
         `);
-        return !state.hasBlurClass && state.filter === 'none' ? state : null;
+        return !state.isSettling && state.filter === 'none' ? state : null;
       },
       3_000,
       50,
