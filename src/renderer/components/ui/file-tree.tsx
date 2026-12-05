@@ -2,9 +2,9 @@ import * as React from 'react';
 import { hotkeysCoreFeature, syncDataLoaderFeature } from '@headless-tree/core';
 import { useTree } from '@headless-tree/react';
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual';
-import { ChevronDown, ChevronRight, Folder, FolderOpen } from 'lucide-react';
+import { ChevronDown, ChevronRight } from 'lucide-react';
 import type { DirectoryEntry__Output } from '@shared/types/index';
-import { FileTypeColorIcon } from '@/components/icons';
+import { FileTypeColorIcon, FolderTypeColorIcon } from '@/components/icons';
 import { useUiStore } from '@/stores/ui.store';
 import { isGitConflict } from '@/stores/workspace/helpers';
 import { cn } from '@/lib/utils';
@@ -27,6 +27,33 @@ interface FileTreeProps {
 }
 
 const ROOT = '.';
+
+/** `[Renderer]` 文件树节点前导图标（目录保留 `lucide-react` 折叠箭头 + 彩色语义文件夹，文件走类型彩标）。 */
+export function FileTreeEntryLeading({
+  isFolder,
+  expanded,
+  path,
+}: {
+  readonly isFolder: boolean;
+  readonly expanded: boolean;
+  readonly path: string;
+}) {
+  if (!isFolder) {
+    return (
+      <>
+        <span className="w-3 shrink-0" />
+        <FileTypeColorIcon filePath={path} size={14} className="shrink-0" />
+      </>
+    );
+  }
+  const Chevron = expanded ? ChevronDown : ChevronRight;
+  return (
+    <>
+      <Chevron className="size-3 shrink-0" />
+      <FolderTypeColorIcon folderPath={path} open={expanded} size={14} className="shrink-0" />
+    </>
+  );
+}
 
 export function FileTree({ directories, expanded, selectedPath, revealPath, revealNonce, onExpandedChange, onOpen, renderActions }: FileTreeProps) {
   const scrollRef = React.useRef<HTMLDivElement>(null);
@@ -98,16 +125,13 @@ export function FileTree({ directories, expanded, selectedPath, revealPath, reve
           const entry = item.getItemData();
           const status = entry.gitStatus === '??' ? 'U' : isGitConflict(entry.gitStatus)
             ? 'C' : entry.gitStatus.replace(/^\./, '')[0];
-          const Chevron = item.isExpanded() ? ChevronDown : ChevronRight;
-          const FolderIcon = item.isExpanded() ? FolderOpen : Folder;
           return (
             <div {...item.getProps()} key={item.getKey()} title={entry.path}
               aria-selected={selectedPath === entry.path}
               className={cn('group absolute inset-x-0 flex items-center gap-1.5 pr-2 text-xs outline-none hover:bg-accent/55 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring',
                 selectedPath === entry.path && 'bg-accent', entry.isIgnored && 'text-muted-foreground/65')}
               style={{ height: row.size, transform: `translateY(${row.start}px)`, paddingLeft: 8 + item.getItemMeta().level * 14 }}>
-              {item.isFolder() ? <><Chevron className="size-3 shrink-0" /><FolderIcon className="size-3.5 shrink-0" /></>
-                : <><span className="w-3 shrink-0" /><FileTypeColorIcon filePath={entry.path} size={14} className="shrink-0" /></>}
+              <FileTreeEntryLeading isFolder={item.isFolder()} expanded={item.isExpanded()} path={entry.path} />
               <span data-slot="file-tree-entry-name" className="min-w-0 flex-1 truncate font-mono text-[length:var(--code-font-size)]">{entry.name}</span>
               {renderActions?.(entry)}
               {status && <span className={cn('w-4 shrink-0 text-center font-mono text-[length:var(--code-font-size)]',

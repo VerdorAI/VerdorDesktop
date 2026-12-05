@@ -1,4 +1,5 @@
-import { AtSign, FileCode2, FileText, Image as ImageIcon, X } from 'lucide-react';
+import { AtSign, FileCode2, Image as ImageIcon, X } from 'lucide-react';
+import { FileTypeColorIcon } from '@/components/icons';
 import { cn } from '@/lib/utils';
 import type { ComposerQuote } from '@/stores/workspace.store';
 
@@ -106,7 +107,7 @@ export function ComposerAttachments({
               ) : att.kind === 'image' ? (
                 <ImageIcon className="size-4" strokeWidth={1.75} />
               ) : (
-                <FileText className="size-4" strokeWidth={1.75} />
+                <FileTypeColorIcon filePath={att.name} size={18} />
               )}
             </div>
 

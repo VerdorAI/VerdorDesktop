@@ -10,7 +10,7 @@
  *
  * - **图标容器基座**：{@link IconBase}、{@link IconBaseProps}；
  * - **幽篁品牌徽标**：{@link VerdorBrandIcon}、{@link VerdorBrandIconProps}；
- * - **文件类型多色图标**：{@link FileTypeColorIcon}、{@link resolveFileTypeKind} 及十种语言快捷图标；
+ * - **文件与目录类型多色图标**：{@link FileTypeColorIcon}、{@link FolderTypeColorIcon}、{@link resolveFileTypeKind}、{@link resolveFileTypeSymbolKey}、{@link resolveFolderSymbolKey} 及常用语言快捷图标；
  * - **Agent Harness 品牌图标**：{@link HarnessBrandIcon}、{@link getHarnessBrandIcon} 与各 Harness 独立徽标；
  * - **幽篁灵（Verdor Pet）状态图标**：{@link PetMoodIcon}、{@link PET_MOOD_LABELS}。
  *
@@ -40,6 +40,7 @@
 export * from './IconBase';
 export * from './VerdorBrandIcon';
 export * from './FileTypeColorIcons';
+export * from './fileTypeIconRegistry';
 export * from './HarnessBrandIcons';
 export * from './PetMoodIcons';
 export * from './aiBrandRegistry';

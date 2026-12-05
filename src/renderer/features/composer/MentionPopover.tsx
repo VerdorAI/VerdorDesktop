@@ -1,7 +1,7 @@
 import * as React from 'react';
-import { AtSign, Folder, Image as ImageIcon, Loader2, MessageSquare } from 'lucide-react';
+import { AtSign, Image as ImageIcon, Loader2, MessageSquare } from 'lucide-react';
 import type { MentionCandidate__Output } from '@shared/types/index';
-import { FileTypeColorIcon } from '@/components/icons/index';
+import { FileTypeColorIcon, FolderTypeColorIcon } from '@/components/icons/index';
 import { cn } from '@/lib/utils';
 import { useSessionStore } from '@/stores/session.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
@@ -318,7 +318,11 @@ export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopo
                   {item.group === 'session' ? (
                     <MessageSquare className="size-4 shrink-0 text-amber" strokeWidth={1.75} />
                   ) : item.isDir ? (
-                    <Folder className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+                    <FolderTypeColorIcon
+                      folderPath={item.rawCandidate.path}
+                      size={16}
+                      className="shrink-0"
+                    />
                   ) : item.isImage ? (
                     <ImageIcon className="size-4 shrink-0 text-violet-500" strokeWidth={1.75} />
                   ) : (

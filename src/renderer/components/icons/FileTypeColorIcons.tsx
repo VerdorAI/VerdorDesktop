@@ -1,144 +1,222 @@
-import * as React from 'react';
-import { IconBase, type IconBaseProps } from './IconBase';
-
-// ==============================
-// 导出类型与文件路径解析工具
-// ==============================
-
 /**
- * `[Renderer]` 多色文档图标支持的语言与文件类型枚举。
+ * `[Renderer]` 基于 `@react-symbols/icons`（Symbols）的文件与语义目录类型多色图标组件。
+ *
+ * @remarks
+ * 承接 `design/0029`：
+ * - 100% 向后兼容既有 {@link FileTypeIconKind}、{@link resolveFileTypeKind} 及 9 个语言快捷别名导出；
+ * - 内部全量委托 {@link fileTypeIconResolver}（`O(1)` 哈希查表）与 {@link fileTypeIconRegistry}
+ *   （Tier 1 静态直出 + Tier 2 按需异步分包），杜绝首屏包体膨胀；
+ * - 组件均使用 `React.memo` 包装以保障虚拟滚动文件树高频重排性能，Tier 2 异步加载内置 `cancelled`
+ *   竞态取消守卫，加载期与未知扩展名均无缝展示柔和圆角通用占位图标。
+ *
+ * @packageDocumentation
  */
-export type FileTypeIconKind =
-  | 'ts'
-  | 'tsx'
-  | 'go'
-  | 'rust'
-  | 'json'
-  | 'markdown'
-  | 'css'
-  | 'shell'
-  | 'proto'
-  | 'generic';
+
+import * as React from 'react';
+import { cn } from '@/lib/utils';
+import type { IconBaseProps } from './IconBase';
+import {
+  getFallbackFileSymbol,
+  getFallbackFolderSymbol,
+  getSyncFileSymbol,
+  getSyncFolderSymbol,
+  isTier2FileSymbolKey,
+  isTier2FolderSymbolKey,
+  loadTier2FileSymbol,
+  loadTier2FolderSymbol,
+  type ResolvedSymbolIconEntry,
+} from './fileTypeIconRegistry';
+import {
+  resolveFileTypeKind,
+  resolveFileTypeSymbolKey,
+  resolveFolderSymbolKey,
+  type FileTypeIconKind,
+  type SymbolFileIconKey,
+  type SymbolFolderIconKey,
+} from './fileTypeIconResolver';
+
+export {
+  resolveFileTypeKind,
+  resolveFileTypeSymbolKey,
+  resolveFolderSymbolKey,
+  type FileTypeIconKind,
+  type SymbolFileIconKey,
+  type SymbolFolderIconKey,
+};
+
+// ==============================
+// 导出组件属性契约
+// ==============================
 
 /**
  * `[Renderer]` 多色文件类型图标组件属性。
  */
 export type FileTypeColorIconProps = Omit<IconBaseProps, 'children' | 'viewBox'> & {
-  /** 显式指定文件类型；省略时将结合 {@link FileTypeColorIconProps.filePath | filePath} 自动推断。 */
-  kind?: FileTypeIconKind;
+  /** 显式指定旧版文件类型枚举或 Symbols 规范键名；优先级高于 {@link filePath}。 */
+  readonly kind?: FileTypeIconKind | SymbolFileIconKey;
 
-  /** 可选文件名或路径字符串；仅在未传入 `kind` 时用于推断文件类型徽标。 */
-  filePath?: string;
+  /** 可选文件名、相对路径或绝对路径（兼容 `/` 与 `\` 分隔符）。 */
+  readonly filePath?: string;
 };
 
 /**
- * `[Renderer]` 根据文件名或路径后缀解析对应的 {@link FileTypeIconKind}。
- *
- * @param filePath - 文件名、相对路径或绝对路径（兼容 `/` 与 `\` 分隔符）
- * @returns 匹配到的文件类型标识；空值或未知后缀统一回退为 `'generic'`
+ * `[Renderer]` 圆角彩色语义文件夹图标组件属性。
  */
-export function resolveFileTypeKind(filePath?: string): FileTypeIconKind {
-  if (!filePath) return 'generic';
-  const base = filePath.split(/[\\/]/).pop()?.toLowerCase() ?? '';
-  if (base.endsWith('.tsx') || base.endsWith('.jsx')) return 'tsx';
-  if (base.endsWith('.ts') || base.endsWith('.mts') || base.endsWith('.cts')) return 'ts';
-  if (base.endsWith('.go')) return 'go';
-  if (base.endsWith('.rs')) return 'rust';
-  if (base.endsWith('.json') || base.endsWith('.jsonc')) return 'json';
-  if (base.endsWith('.md') || base.endsWith('.mdx')) return 'markdown';
-  if (base.endsWith('.css') || base.endsWith('.scss') || base.endsWith('.less')) return 'css';
-  if (
-    base.endsWith('.sh') ||
-    base.endsWith('.bash') ||
-    base.endsWith('.zsh') ||
-    base === 'makefile'
-  ) {
-    return 'shell';
-  }
-  if (base.endsWith('.proto')) return 'proto';
-  return 'generic';
-}
+export type FolderTypeColorIconProps = Omit<IconBaseProps, 'children' | 'viewBox'> & {
+  /** 目录名、相对路径或绝对路径（如 `'src/components'`）。 */
+  readonly folderPath?: string;
 
-// ==============================
-// 私有调色板配置
-// ==============================
-
-// 内部文件徽标渲染配色描述。
-interface FileBadgePalette {
-  bg: string;     // 文档主体填充色
-  fold: string;   // 右上折角填充色
-  accent: string; // 语言角标文字或占位横线颜色
-  tag: string;    // 居中语言短标识；空串时渲染双横线占位
-}
-
-// 各文件类型对应的固定多色视觉映射表。
-const FILE_PALETTES: Record<FileTypeIconKind, FileBadgePalette> = {
-  ts: { bg: '#3178c6', fold: '#5c9ce6', accent: '#ffffff', tag: 'TS' },        // TypeScript 源程序
-  tsx: { bg: '#2c8fa8', fold: '#62bdd4', accent: '#ffffff', tag: 'TX' },       // TSX / JSX 组件
-  go: { bg: '#00add8', fold: '#5fd4f0', accent: '#ffffff', tag: 'GO' },        // Go 源码
-  rust: { bg: '#b85c38', fold: '#dc8763', accent: '#fff7f2', tag: 'RS' },      // Rust 源码
-  json: { bg: '#b7791f', fold: '#dfaa52', accent: '#fffbf2', tag: '{}' },      // JSON / JSONC 配置
-  markdown: { bg: '#5a6577', fold: '#8894a8', accent: '#ffffff', tag: 'MD' },  // Markdown 文档
-  css: { bg: '#4e6eb8', fold: '#839ee0', accent: '#ffffff', tag: '#' },        // 样式表文件
-  shell: { bg: '#2d6a4f', fold: '#52b788', accent: '#faf9f5', tag: '>$' },     // Shell 脚本与 Makefile
-  proto: { bg: '#7357a4', fold: '#a287cf', accent: '#fbf9ff', tag: 'PB' },     // Protocol Buffers 契约
-  generic: { bg: '#7b7971', fold: '#a5a39b', accent: '#faf9f5', tag: '' },     // 通用文件兜底
+  /** 目录是否处于展开态。 @defaultValue false */
+  readonly open?: boolean;
 };
+
+/** 浅色主题（「日和竹影」暖白底）下用于增强浅色徽标边缘清晰度的微光学阴影类。 */
+const LIGHT_CONTRAST_CLASS =
+  'drop-shadow-[0_0_0.5px_rgba(0,0,0,0.24)] dark:drop-shadow-none';
 
 // ==============================
 // 导出文件类型多色图标组件
 // ==============================
 
-/**
- * `[Renderer]` 紧凑型多色文档文件图标，带语言类型角标。
- *
- * @remarks
- * 基于 {@link IconBase} 实现，保留固定语言品牌色彩不受 `currentColor` 洗白；
- * `kind` 优先级高于 `filePath`，支持透传 `ref` 至底层 `<svg>`。
- *
- * @defaultValue `size = 16`
- *
- * @example
- * ```tsx
- * <FileTypeColorIcon filePath="src/renderer/app/App.tsx" size={16} />
- * <FileTypeColorIcon kind="proto" label="gRPC 协议文件" />
- * ```
- */
-export const FileTypeColorIcon = React.forwardRef<SVGSVGElement, FileTypeColorIconProps>(
-  ({ kind, filePath, size = 16, ...props }, ref) => {
-    const resolvedKind = kind ?? resolveFileTypeKind(filePath);
-    const palette = FILE_PALETTES[resolvedKind];
+interface LazyEntryState {
+  readonly key: string;
+  readonly entry: ResolvedSymbolIconEntry | null;
+}
+
+const FileTypeColorIconInner = React.forwardRef<SVGSVGElement, FileTypeColorIconProps>(
+  ({ kind, filePath, size = 16, label, className, ...props }, ref) => {
+    const resolvedKey = resolveFileTypeSymbolKey(filePath, kind);
+    const syncEntry = resolvedKey === 'generic' ? null : getSyncFileSymbol(resolvedKey);
+
+    const [lazyState, setLazyState] = React.useState<LazyEntryState | null>(null);
+
+    React.useEffect(() => {
+      if (syncEntry || resolvedKey === 'generic' || !isTier2FileSymbolKey(resolvedKey)) {
+        return;
+      }
+
+      let cancelled = false;
+      void loadTier2FileSymbol(resolvedKey).then((loaded) => {
+        if (cancelled) return;
+        setLazyState({ key: resolvedKey, entry: loaded });
+      });
+
+      return () => {
+        cancelled = true;
+      };
+    }, [resolvedKey, syncEntry]);
+
+    const activeEntry =
+      syncEntry ?? (lazyState && lazyState.key === resolvedKey ? lazyState.entry : null);
+
+    const Glyph = activeEntry?.Component ?? getFallbackFileSymbol();
+    const tier: 'tier1' | 'tier2' | 'fallback' = activeEntry ? activeEntry.tier : 'fallback';
+    const needsLightContrast = Boolean(activeEntry?.needsLightContrast);
 
     return (
-      <IconBase ref={ref} size={size} viewBox="0 0 24 24" {...props}>
-        <path
-          d="M5 3.75C5 2.78 5.78 2 6.75 2H14.5L19 6.5V20.25C19 21.22 18.22 22 17.25 22H6.75C5.78 22 5 21.22 5 20.25V3.75Z"
-          fill={palette.bg}
-        />
-        <path d="M14.5 2V5.75C14.5 6.16 14.84 6.5 15.25 6.5H19L14.5 2Z" fill={palette.fold} />
-        {palette.tag ? (
-          <text
-            x="12"
-            y="16.5"
-            textAnchor="middle"
-            fill={palette.accent}
-            fontSize={palette.tag.length > 1 ? '7.2' : '8.5'}
-            fontWeight="700"
-            fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
-          >
-            {palette.tag}
-          </text>
-        ) : (
-          <>
-            <path d="M8.5 12H15.5" stroke={palette.accent} strokeWidth="1.5" strokeLinecap="round" />
-            <path d="M8.5 15.5H13.5" stroke={palette.accent} strokeWidth="1.5" strokeLinecap="round" />
-          </>
+      <Glyph
+        ref={ref}
+        width={size}
+        height={size}
+        role={label ? 'img' : undefined}
+        aria-label={label}
+        aria-hidden={label ? undefined : true}
+        data-slot="file-type-icon"
+        data-icon-key={resolvedKey}
+        data-icon-tier={tier}
+        className={cn(
+          'inline-block shrink-0 select-none',
+          needsLightContrast && LIGHT_CONTRAST_CLASS,
+          className,
         )}
-      </IconBase>
+        {...props}
+      />
     );
   },
 );
+FileTypeColorIconInner.displayName = 'FileTypeColorIcon';
+
+/**
+ * `[Renderer]` 柔和圆角多色文档文件图标组件（基于 `@react-symbols/icons`）。
+ *
+ * @remarks
+ * 使用 `React.memo` 包装以适配虚拟滚动目录树；`kind` 优先级高于 `filePath`，
+ * 支持透传 `ref` 至底层 `<svg>`，并输出 `data-slot` / `data-icon-key` / `data-icon-tier`。
+ *
+ * @defaultValue `size = 16`
+ */
+export const FileTypeColorIcon = React.memo(FileTypeColorIconInner);
 FileTypeColorIcon.displayName = 'FileTypeColorIcon';
+
+// ==============================
+// 导出圆角彩色语义文件夹图标组件
+// ==============================
+
+const FolderTypeColorIconInner = React.forwardRef<SVGSVGElement, FolderTypeColorIconProps>(
+  ({ folderPath, open = false, size = 14, label, className, ...props }, ref) => {
+    const resolvedKey = resolveFolderSymbolKey(folderPath, open);
+    const syncEntry = getSyncFolderSymbol(resolvedKey);
+
+    const [lazyState, setLazyState] = React.useState<LazyEntryState | null>(null);
+
+    React.useEffect(() => {
+      if (syncEntry || !isTier2FolderSymbolKey(resolvedKey)) {
+        return;
+      }
+
+      let cancelled = false;
+      void loadTier2FolderSymbol(resolvedKey).then((loaded) => {
+        if (cancelled) return;
+        setLazyState({ key: resolvedKey, entry: loaded });
+      });
+
+      return () => {
+        cancelled = true;
+      };
+    }, [resolvedKey, syncEntry]);
+
+    const activeEntry =
+      syncEntry ?? (lazyState && lazyState.key === resolvedKey ? lazyState.entry : null);
+
+    const Glyph = activeEntry?.Component ?? getFallbackFolderSymbol(open);
+    const tier: 'tier1' | 'tier2' | 'fallback' = activeEntry ? activeEntry.tier : 'fallback';
+    const needsLightContrast = Boolean(activeEntry?.needsLightContrast);
+
+    return (
+      <Glyph
+        ref={ref}
+        width={size}
+        height={size}
+        role={label ? 'img' : undefined}
+        aria-label={label}
+        aria-hidden={label ? undefined : true}
+        data-slot="folder-type-icon"
+        data-icon-key={resolvedKey}
+        data-icon-tier={tier}
+        data-folder-open={open ? 'true' : 'false'}
+        className={cn(
+          'inline-block shrink-0 select-none',
+          needsLightContrast && LIGHT_CONTRAST_CLASS,
+          className,
+        )}
+        {...props}
+      />
+    );
+  },
+);
+FolderTypeColorIconInner.displayName = 'FolderTypeColorIcon';
+
+/**
+ * `[Renderer]` 柔和圆角彩色语义文件夹图标组件（支持 `open` 展开/收起态）。
+ *
+ * @defaultValue `size = 14`
+ */
+export const FolderTypeColorIcon = React.memo(FolderTypeColorIconInner);
+FolderTypeColorIcon.displayName = 'FolderTypeColorIcon';
+
+// ==============================
+// 向后兼容的 9 个语言快捷别名导出
+// ==============================
 
 /** `[Renderer]` TypeScript 文件（`.ts` / `.mts` / `.cts`）专用多色图标。 */
 export const TypeScriptFileIcon = React.forwardRef<SVGSVGElement, Omit<FileTypeColorIconProps, 'kind'>>(

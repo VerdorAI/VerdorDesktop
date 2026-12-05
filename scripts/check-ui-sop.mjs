@@ -33,9 +33,10 @@
  *   扫描 `src/renderer/**\/*.{ts,tsx,css}`，拦截 `transition-all`（含 CSS `transition: all`）
  *   以及独立的 `ease-in`（放行 `ease-in-out`）。
  * - **规则 E（依赖原语防回退守护）**：
- *   扫描 `src/renderer/**\/*.{ts,tsx}` 的静态 `import` / `export ... from` / 动态 `import()` / `require()`，
- *   全仓零容忍拦截任何 `framer-motion`、`@radix-ui/*`、`@lobehub/icons`（主包）与 `@lobehub/ui` 导入，
- *   以及 `src/renderer/components/icons/aiBrandRegistry.ts` 之外对 `@lobehub/icons-static-svg` 的越界直导
+ *   扫描 `src/renderer/**\/*.{ts,tsx}`（含全仓 `src/**\/*.{ts,tsx}`）的静态 `import` / `export ... from` / 动态 `import()` / `require()`，
+ *   全仓零容忍拦截任何 `framer-motion`、`@radix-ui/*`、`@lobehub/icons`（主包）、`@lobehub/ui` 与 `@react-symbols/icons/utils` 导入，
+ *   以及 `src/renderer/components/icons/aiBrandRegistry.ts` 之外对 `@lobehub/icons-static-svg` 的越界直导、
+ *   `src/renderer/components/icons/fileTypeIconRegistry.ts` 之外对 `@react-symbols/icons` 的越界直导
  *   （保留 `--strict-radix` 参数向后兼容，默认即等效严格模式）。
  * - **规则 F（桌面原生文本选择基线守护）**：
  *   校验 `src/renderer/styles/globals.css` 根层 `html, body` 默认声明 `user-select: none`（去网页感铁律），
@@ -984,6 +985,7 @@ function scanRuleD(allFiles) {
 }
 
 const AI_BRAND_REGISTRY_FILE = 'src/renderer/components/icons/aiBrandRegistry.ts';
+const FILE_TYPE_ICON_REGISTRY_FILE = 'src/renderer/components/icons/fileTypeIconRegistry.ts';
 
 function scanRuleE(allSrcTsFiles) {
   const violations = [];
@@ -1017,13 +1019,22 @@ function scanRuleE(allSrcTsFiles) {
           (specifier === '@lobehub/icons-static-svg' ||
             specifier.startsWith('@lobehub/icons-static-svg/')) &&
           relPath !== AI_BRAND_REGISTRY_FILE;
+        const isReactSymbolsUtils =
+          specifier === '@react-symbols/icons/utils' ||
+          specifier.startsWith('@react-symbols/icons/utils/');
+        const isReactSymbolsOutOfBounds =
+          (specifier === '@react-symbols/icons' ||
+            specifier.startsWith('@react-symbols/icons/')) &&
+          relPath !== FILE_TYPE_ICON_REGISTRY_FILE;
 
         if (
           !isFramerMotion &&
           !isRadix &&
           !isLobeIconsMain &&
           !isLobeUi &&
-          !isLobeStaticSvgOutOfBounds
+          !isLobeStaticSvgOutOfBounds &&
+          !isReactSymbolsUtils &&
+          !isReactSymbolsOutOfBounds
         ) {
           continue;
         }
@@ -1075,6 +1086,28 @@ function scanRuleE(allSrcTsFiles) {
             file: relPath,
             line: lineNo,
             detail: `严禁在 ${AI_BRAND_REGISTRY_FILE} 之外直接导入 [${specifier}]，请使用 @/components/icons 的 AiBrandIcon`,
+            snippet,
+          });
+          continue;
+        }
+
+        if (isReactSymbolsUtils) {
+          violations.push({
+            rule: 'E',
+            file: relPath,
+            line: lineNo,
+            detail: `严禁导入全量映射子包 [${specifier}]（会破坏 Tier 1/Tier 2 分包），请经 ${FILE_TYPE_ICON_REGISTRY_FILE} 按需加载`,
+            snippet,
+          });
+          continue;
+        }
+
+        if (isReactSymbolsOutOfBounds) {
+          violations.push({
+            rule: 'E',
+            file: relPath,
+            line: lineNo,
+            detail: `严禁在 ${FILE_TYPE_ICON_REGISTRY_FILE} 之外直接导入 [${specifier}]，请使用 @/components/icons 的 FileTypeColorIcon / FolderTypeColorIcon`,
             snippet,
           });
         }
