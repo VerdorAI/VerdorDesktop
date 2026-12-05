@@ -112,6 +112,7 @@ export function FilePreviewSheet({ root, path, paneIdx, mode, hasDiff, staged, o
   }, [isMarkdownRender, docMeta.headings, docKey]);
 
   React.useEffect(() => {
+    setDiffError(null);
     if (!root || currentMode !== 'diff' || diff) return;
     let cancelled = false;
     void useWorkspaceStore.getState().loadFileDiff(root, path, staged).catch((err: unknown) => {
@@ -174,7 +175,7 @@ export function FilePreviewSheet({ root, path, paneIdx, mode, hasDiff, staged, o
         <div title={path} className="min-w-20 flex-1 truncate font-mono text-[length:var(--code-font-size)]">{path.split('/').join(' › ')}</div>
         {([['source', '源码', true], ['diff', 'Diff', hasDiff], ['render', '渲染', canRender]] as const)
           .map(([value, label, enabled]) => (
-            <button key={value} type="button" aria-pressed={currentMode === value} disabled={!enabled}
+            <button key={value} type="button" data-slot="file-preview-mode-btn" data-mode={value} aria-pressed={currentMode === value} disabled={!enabled}
               className={cn(button, currentMode === value && 'bg-accent text-foreground')}
               onClick={() => ui().setPaneFsViewMode(paneIdx, value)}>{label}</button>
           ))}

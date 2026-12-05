@@ -5,8 +5,8 @@ import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import type { DirectoryEntry__Output } from '@shared/types/index';
 import { FileTypeColorIcon, FolderTypeColorIcon } from '@/components/icons';
+import { FileGitStatusBadge } from '@/features/right-side/files/FileGitStatusBadge';
 import { useUiStore } from '@/stores/ui.store';
-import { isGitConflict } from '@/stores/workspace/helpers';
 import { cn } from '@/lib/utils';
 
 export function sortFileTreeEntries<T extends Pick<DirectoryEntry__Output, 'isDir' | 'name'>>(entries: readonly T[]): T[] {
@@ -15,14 +15,16 @@ export function sortFileTreeEntries<T extends Pick<DirectoryEntry__Output, 'isDi
     left.name.localeCompare(right.name));
 }
 
-interface FileTreeProps {
+export interface FileTreeProps {
   directories: Readonly<Record<string, readonly DirectoryEntry__Output[]>>;
   expanded: string[];
   selectedPath?: string | null;
   revealPath?: string | null;
   revealNonce?: number;
+  gitStatusByPath?: ReadonlyMap<string, string>;
   onExpandedChange: (paths: string[]) => void;
   onOpen: (entry: DirectoryEntry__Output) => void;
+  onOpenDiff?: (entry: DirectoryEntry__Output) => void;
   renderActions?: (entry: DirectoryEntry__Output) => React.ReactNode;
 }
 
@@ -55,9 +57,21 @@ export function FileTreeEntryLeading({
   );
 }
 
-export function FileTree({ directories, expanded, selectedPath, revealPath, revealNonce, onExpandedChange, onOpen, renderActions }: FileTreeProps) {
+export function FileTree({
+  directories,
+  expanded,
+  selectedPath,
+  revealPath,
+  revealNonce,
+  gitStatusByPath,
+  onExpandedChange,
+  onOpen,
+  onOpenDiff,
+  renderActions,
+}: FileTreeProps) {
   const scrollRef = React.useRef<HTMLDivElement>(null);
   const lastRevealedKeyRef = React.useRef<string | null>(null);
+  const openedDuringClickRef = React.useRef(false);
   const rowHeight = useUiStore((state) => state.resolvedFonts.fileTreeRowHeightPx);
   const data = React.useMemo(() => {
     const items = new Map<string, DirectoryEntry__Output>();
@@ -83,7 +97,12 @@ export function FileTree({ directories, expanded, selectedPath, revealPath, reve
     },
     getItemName: (item) => item.getItemData().name,
     isItemFolder: (item) => item.getItemData().isDir,
-    onPrimaryAction: (item) => { if (!item.isFolder()) onOpen(item.getItemData()); },
+    onPrimaryAction: (item) => {
+      if (!item.isFolder()) {
+        openedDuringClickRef.current = true;
+        onOpen(item.getItemData());
+      }
+    },
     scrollToItem: (item) => {
       const index = tree.getItems().findIndex((row) => row.getId() === item.getId());
       if (index >= 0) virtualizer.scrollToIndex(index);
@@ -123,20 +142,52 @@ export function FileTree({ directories, expanded, selectedPath, revealPath, reve
         {virtualizer.getVirtualItems().map((row) => {
           const item = items[row.index];
           const entry = item.getItemData();
-          const status = entry.gitStatus === '??' ? 'U' : isGitConflict(entry.gitStatus)
-            ? 'C' : entry.gitStatus.replace(/^\./, '')[0];
+          const isFolder = item.isFolder();
+          const itemProps = item.getProps();
+          const rawGitStatus = !isFolder
+            ? (gitStatusByPath?.get(entry.path) ?? entry.gitStatus)
+            : entry.gitStatus;
           return (
-            <div {...item.getProps()} key={item.getKey()} title={entry.path}
+            <div
+              {...itemProps}
+              key={item.getKey()}
+              data-slot="file-tree-row"
+              data-entry-path={entry.path}
+              data-entry-dir={isFolder ? 'true' : 'false'}
+              title={entry.path}
               aria-selected={selectedPath === entry.path}
-              className={cn('group absolute inset-x-0 flex items-center gap-1.5 pr-2 text-xs outline-none hover:bg-accent/55 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring',
-                selectedPath === entry.path && 'bg-accent', entry.isIgnored && 'text-muted-foreground/65')}
-              style={{ height: row.size, transform: `translateY(${row.start}px)`, paddingLeft: 8 + item.getItemMeta().level * 14 }}>
-              <FileTreeEntryLeading isFolder={item.isFolder()} expanded={item.isExpanded()} path={entry.path} />
+              onClick={(event) => {
+                // 行内独立动作按钮（如 `@` 引用或右侧 Diff Label 胶囊）阻断整行打开。
+                const target = event.target as { closest?: (selector: string) => unknown } | null;
+                if (typeof target?.closest === 'function' && target.closest('button')) {
+                  return;
+                }
+                openedDuringClickRef.current = false;
+                itemProps.onClick?.(event);
+                // 兜底保证左主区单击非目录文件行立即触发预览且不与 primaryAction 重复连发。
+                if (!isFolder && !openedDuringClickRef.current) {
+                  item.setFocused();
+                  onOpen(entry);
+                }
+              }}
+              className={cn(
+                'group absolute inset-x-0 flex cursor-pointer items-center gap-1.5 pr-2 text-xs outline-none hover:bg-accent/55 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring',
+                selectedPath === entry.path && 'bg-accent',
+                entry.isIgnored && 'text-muted-foreground/65',
+              )}
+              style={{ height: row.size, transform: `translateY(${row.start}px)`, paddingLeft: 8 + item.getItemMeta().level * 14 }}
+            >
+              <FileTreeEntryLeading isFolder={isFolder} expanded={item.isExpanded()} path={entry.path} />
               <span data-slot="file-tree-entry-name" className="min-w-0 flex-1 truncate font-mono text-[length:var(--code-font-size)]">{entry.name}</span>
               {renderActions?.(entry)}
-              {status && <span className={cn('w-4 shrink-0 text-center font-mono text-[length:var(--code-font-size)]',
-                status === 'D' ? 'text-destructive' : status === 'A' ? 'text-primary' :
-                  status === 'U' ? 'text-muted-foreground' : 'text-amber')}>{status}</span>}
+              <FileGitStatusBadge
+                status={rawGitStatus}
+                filePath={isFolder ? undefined : entry.path}
+                onClick={!isFolder && onOpenDiff ? () => {
+                  item.setFocused();
+                  onOpenDiff(entry);
+                } : undefined}
+              />
             </div>
           );
         })}

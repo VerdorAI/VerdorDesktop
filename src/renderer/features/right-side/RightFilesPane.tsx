@@ -19,6 +19,7 @@ import {
 } from '@/stores/workspace.store';
 import { splitGitChanges } from '@/stores/workspace/helpers';
 import { cn } from '@/lib/utils';
+import { FileGitStatusBadge, normalizeFileGitStatus } from './files/FileGitStatusBadge';
 import { FilePreviewSheet } from './files/FilePreviewSheet';
 import { getFilePreviewKind } from './files/filePreview';
 import { MountRepoSwitcher, UnmountedWorkspaceEmptyState } from './MountRepoSwitcher';
@@ -136,16 +137,54 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({ paneIdx, pane, c
       .filter(([key]) => key.startsWith(prefix)).map(([key, entries]) => [key.slice(prefix.length), entries]));
   }, [root, directoryCache]);
 
+  const treeEntryGitStatusByPath = React.useMemo(() => {
+    const map = new Map<string, string>();
+    for (const entries of Object.values(directories)) {
+      for (const entry of entries) {
+        if (!entry.isDir && normalizeFileGitStatus(entry.gitStatus)) {
+          map.set(entry.path, entry.gitStatus);
+        }
+      }
+    }
+    return map;
+  }, [directories]);
+
+  const gitStatusByPath = React.useMemo(() => {
+    const map = new Map<string, string>();
+    for (const change of gitStatus?.changes ?? []) {
+      const normalized = normalizeFileGitStatus(change.status);
+      if (!normalized) continue;
+      const existing = map.get(change.path);
+      // 同一文件存在多条最新变更记录时，保留合并冲突最高优先级。
+      if (existing && normalizeFileGitStatus(existing) === 'C') continue;
+      map.set(change.path, change.status);
+    }
+    // 合并目录树条目自带的 gitStatus，确保 gitStatus 尚在静默刷新时仍立即可见。
+    for (const [entryPath, status] of treeEntryGitStatusByPath) {
+      if (!map.has(entryPath)) {
+        map.set(entryPath, status);
+      }
+    }
+    return map;
+  }, [treeEntryGitStatusByPath, gitStatus]);
+
   const quote = (path: string) => {
     ws().enqueueComposerQuote({ filePath: path, label: `@${path}`, kind: 'file' });
     ui().pushToast(`已引用 ${getFileBasename(path)}`);
   };
 
-  const open = (path: string) => {
+  const open = (path: string, targetMode: 'auto' | 'diff' = 'auto') => {
     const kind = getFilePreviewKind(path);
     ws().selectFile(path);
     ui().selectItemForSheet(paneIdx, path);
-    ui().setPaneFsViewMode(paneIdx, kind === 'source' ? 'source' : 'render');
+    ui().setPaneFsViewMode(
+      paneIdx,
+      targetMode === 'diff' ? 'diff' : kind === 'source' ? 'source' : 'render',
+    );
+  };
+
+  const openDiff = (path: string) => {
+    open(path, 'diff');
   };
 
   const locate = (path: string) => {
@@ -155,9 +194,15 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({ paneIdx, pane, c
   };
 
   const selectedChanges = splitGitChanges(gitStatus?.changes.filter((entry) => entry.path === selected) ?? []);
+  const selectedFallbackGitStatus = selected
+    ? normalizeFileGitStatus(treeEntryGitStatusByPath.get(selected))
+    : null;
+  const hasSelectedDiff = selectedChanges.length > 0 || Boolean(selectedFallbackGitStatus);
   const renderQuote = (entry: Pick<DirectoryEntry__Output, 'isDir' | 'path'>) => entry.isDir ? null : (
     <button type="button" className={cn(action, 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100')}
       title={`引用 ${entry.path}`} aria-label={`引用 ${entry.path}`}
+      onPointerDown={(event) => { event.stopPropagation(); }}
+      onMouseDown={(event) => { event.stopPropagation(); }}
       onClick={(event) => { event.stopPropagation(); quote(entry.path); }}>
       <AtSign className="size-3" />
     </button>
@@ -167,7 +212,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({ paneIdx, pane, c
     <div data-slot="right-files-pane" className={cn('flex min-h-0 flex-1 overflow-hidden', className)}>
       {pane.sheetOpen && selected && (
         <FilePreviewSheet key={`${root}::${selected}`} root={root} path={selected} paneIdx={paneIdx}
-          mode={pane.fsViewMode} hasDiff={selectedChanges.length > 0}
+          mode={pane.fsViewMode} hasDiff={hasSelectedDiff}
           staged={selectedChanges.length > 0 && selectedChanges.every((change) => change.staged)}
           onQuote={() => quote(selected)} />
       )}
@@ -205,12 +250,49 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({ paneIdx, pane, c
               : searching || search && query !== pane.fsFilter.trim() ? <p className="p-3 text-xs">正在搜索…</p>
               : !searchPaths.length ? <p className="p-3 text-xs text-muted-foreground">无匹配文件</p>
               : searchPaths.map((path) => (
-                  <div key={path} title={path} style={{ height: rowHeight }} className="group flex items-center gap-1.5 px-2 text-xs hover:bg-accent">
-                    <FileTypeColorIcon filePath={path} size={14} className="shrink-0" />
-                    <button type="button" className="min-w-0 flex-1 truncate text-left font-mono text-[length:var(--code-font-size)]" onClick={() => open(path)}>{path}</button>
-                    {!unsupported && <button type="button" className={action} title="定位到目录树" aria-label={`定位 ${path}`}
-                      onClick={() => { open(path); locate(path); }}><LocateFixed className="size-3.5" /></button>}
+                  <div
+                    key={path}
+                    data-slot="right-files-search-row"
+                    data-entry-path={path}
+                    title={path}
+                    style={{ height: rowHeight }}
+                    className={cn(
+                      'group flex items-center gap-1.5 px-2 text-xs hover:bg-accent/55',
+                      selected === path && 'bg-accent',
+                    )}
+                  >
+                    <button
+                      type="button"
+                      data-slot="right-files-search-open-btn"
+                      className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left"
+                      onClick={() => open(path)}
+                    >
+                      <FileTypeColorIcon filePath={path} size={14} className="shrink-0" />
+                      <span className="min-w-0 flex-1 truncate font-mono text-[length:var(--code-font-size)]">{path}</span>
+                    </button>
+                    {!unsupported && (
+                      <button
+                        type="button"
+                        className={action}
+                        title="定位到目录树"
+                        aria-label={`定位 ${path}`}
+                        onPointerDown={(event) => { event.stopPropagation(); }}
+                        onMouseDown={(event) => { event.stopPropagation(); }}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          open(path);
+                          locate(path);
+                        }}
+                      >
+                        <LocateFixed className="size-3.5" />
+                      </button>
+                    )}
                     {renderQuote({ path, isDir: false })}
+                    <FileGitStatusBadge
+                      status={gitStatusByPath.get(path)}
+                      filePath={path}
+                      onClick={() => openDiff(path)}
+                    />
                   </div>
               ))}
           </div>
@@ -218,10 +300,19 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({ paneIdx, pane, c
           <>
             {treeError && <p role="alert" className="p-3 text-xs text-destructive">{treeError}</p>}
             {directories['']?.length === 0 && <p className="p-3 text-xs text-muted-foreground">工作区没有文件</p>}
-            <FileTree key={root} directories={directories} expanded={expanded} selectedPath={selected}
-              revealPath={revealed} revealNonce={revealNonce}
+            <FileTree
+              key={root}
+              directories={directories}
+              expanded={expanded}
+              selectedPath={selected}
+              revealPath={revealed}
+              revealNonce={revealNonce}
+              gitStatusByPath={gitStatusByPath}
               onExpandedChange={(paths) => ws().setExpandedDirs(root, paths)}
-              onOpen={(entry) => open(entry.path)} renderActions={renderQuote} />
+              onOpen={(entry) => open(entry.path)}
+              onOpenDiff={(entry) => openDiff(entry.path)}
+              renderActions={renderQuote}
+            />
           </>
         )}
           </>
