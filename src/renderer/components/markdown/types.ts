@@ -14,12 +14,13 @@ export type { MarkdownTypographyPreset, MarkdownReadingScale, MarkdownStreamingS
 // 导出业务场景 Profile 与策略矩阵契约
 // ==============================
 
-/** 幽篁五大 Markdown 业务渲染场景标识。 */
+/** 幽篁 Markdown 业务渲染场景标识（含悬浮预览 `file-hover`）。 */
 export type MarkdownProfileId =
   | 'chat-prose'
   | 'chat-thinking'
   | 'chat-user'
   | 'file-reader'
+  | 'file-hover'
   | 'plugin-sdui';
 
 /** GFM 语义提示块（Alerts）五类标准级别。 */

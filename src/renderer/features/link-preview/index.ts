@@ -102,6 +102,7 @@ export {
   FILE_PREVIEW_MAX_LINE_CHARS,
   FileHoverCard,
   FileSnippetCache,
+  closeDanglingMarkdownFences,
   defaultFileSnippetCache,
   defaultSessionFileSnippetSource,
   formatFileReference,
@@ -113,6 +114,7 @@ export {
   type FileSnippetReadParams,
   type FileSnippetResult,
   type FileSnippetSource,
+  type SliceFilePreviewOptions,
   type SlicedFileLine,
 } from './FileHoverCard';
 

@@ -13,6 +13,7 @@ import {
   FILE_PREVIEW_MAX_LINES,
   FILE_PREVIEW_MAX_LINE_CHARS,
   FileSnippetCache,
+  closeDanglingMarkdownFences,
   getFileSnippetSource,
   SmartThreadLink,
   UniversalLinkCard,
@@ -141,8 +142,11 @@ describe('HoverCard / LinkCard (design/0015) rendering & full-stack previewLink'
       }
     });
 
-    it('enforces 400 lines, 120 leading context lines, 2000-char line cap, and 40,000-char total cap', () => {
-      const longFile = Array.from({ length: 700 }, (_, i) => `const line_${i + 1} = ${i + 1};`).join(
+    it('enforces 1000 lines, 120 leading context lines, 2000-char line cap, 100,000-char total cap & MD fence closure', () => {
+      expect(FILE_PREVIEW_MAX_LINES).toBe(1000);
+      expect(FILE_PREVIEW_MAX_CHARS).toBe(100_000);
+
+      const longFile = Array.from({ length: 1400 }, (_, i) => `const line_${i + 1} = ${i + 1};`).join(
         '\n',
       );
       const win = sliceFilePreviewWindow(longFile, 300, 305);
@@ -153,8 +157,23 @@ describe('HoverCard / LinkCard (design/0015) rendering & full-stack previewLink'
         300, 301, 302, 303, 304, 305,
       ]);
 
-      // 验证单行 2000 字符截断与总字符数 40,000 上限
-      const wideLines = Array.from({ length: 60 }, () => 'x'.repeat(2500)).join('\n');
+      // Markdown 首窗保留：targetLine <= 1000 时从第 1 行起截取
+      const mdWin = sliceFilePreviewWindow(longFile, 300, 305, {
+        preserveFromStartWithinMaxLines: true,
+      });
+      expect(mdWin.startLine).toBe(1);
+      expect(mdWin.endLine).toBe(1000);
+
+      // 截断末尾未闭合围栏自动补齐闭合，已闭合内容原样返回
+      expect(closeDanglingMarkdownFences('# 标题\n```ts\nconst a = 1;')).toBe(
+        '# 标题\n```ts\nconst a = 1;\n```',
+      );
+      expect(closeDanglingMarkdownFences('```ts\nconst a = 1;\n```')).toBe(
+        '```ts\nconst a = 1;\n```',
+      );
+
+      // 验证单行 2000 字符截断与总字符数 100,000 上限
+      const wideLines = Array.from({ length: 80 }, () => 'x'.repeat(2500)).join('\n');
       const capped = sliceFilePreviewWindow(wideLines, 1);
       expect(capped.lines[0].text.length).toBe(FILE_PREVIEW_MAX_LINE_CHARS);
       expect(capped.lines[0].truncated).toBe(true);

@@ -1,6 +1,6 @@
 import * as React from 'react';
 import type { SupportedLanguages } from '@pierre/diffs';
-import { Check, Copy, FileCode2, FileDiff, PanelRightOpen, WrapText } from 'lucide-react';
+import { Check, Copy, FileCode2, FileDiff, FileText, PanelRightOpen, WrapText } from 'lucide-react';
 import {
   PierreBoundary,
   PierreFile,
@@ -8,20 +8,25 @@ import {
   canRenderPierre,
   usePierreOptions,
 } from '@/components/common/pierreDiffConfig';
+import { VerdorMarkdown } from '@/components/markdown';
+import { getFilePreviewKind } from '@/features/right-side/files/filePreview';
 import { cn } from '@/lib/utils';
 import { formatProjectPathDisplay, useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import {
+  closeDanglingMarkdownFences,
   defaultFileSnippetCache,
   formatFileReference,
   getFileSnippetSource,
   pathsMatch,
+  resolveSnippetReadTarget,
   sliceFilePreviewWindow,
   type FileSnippetCache,
   type FileSnippetResult,
   type FileSnippetSource,
+  type SliceFilePreviewOptions,
 } from './fileSnippetCache';
 import type { FileLinkTarget } from './linkRouter';
 
@@ -38,6 +43,7 @@ export {
   FILE_PREVIEW_MAX_LINES,
   FILE_PREVIEW_MAX_LINE_CHARS,
   FileSnippetCache,
+  closeDanglingMarkdownFences,
   defaultFileSnippetCache,
   defaultSessionFileSnippetSource,
   formatFileReference,
@@ -48,6 +54,7 @@ export {
   type FileSnippetReadParams,
   type FileSnippetResult,
   type FileSnippetSource,
+  type SliceFilePreviewOptions,
   type SlicedFileLine,
 } from './fileSnippetCache';
 
@@ -140,14 +147,16 @@ function extractFileBaseName(filePath: string): string {
 // ==============================
 
 /**
- * `[Renderer]` 本地工作区代码文件与 Diff 悬浮预览卡片（`w-[min(540px,42vw)] max-h-[min(400px,48vh)]`）。
+ * `[Renderer]` 本地工作区文件、Markdown 文档与 Diff 悬浮预览卡片（`w-[min(540px,42vw)] max-h-[min(400px,48vh)]`）。
  *
  * @remarks
- * - **引擎复用**：严格复用 `@pierre/diffs/react` 的 `<File>` 与 `<PatchDiff>`（通过
+ * - **Markdown 直出渲染**：`.md` / `.mdx` 非 Diff 预览直接复用 {@link VerdorMarkdown}（`file-hover` Profile），
+ *   不展示原始源码，隐藏无意义的换行按钮并禁止内部嵌套二级 HoverCard；
+ * - **引擎复用**：普通代码文件与 Diff 补丁严格复用 `@pierre/diffs/react` 的 `<File>` 与 `<PatchDiff>`（通过
  *   `components/common/pierreDiffConfig.tsx` 注入纸墨双主题），无 ShadowDOM 环境下平滑回退至轻量代码视图；
- * - **实时自动换行**：顶栏提供自动换行切换按钮（`wrap` / `scroll`），默认绑定 `useUiStore.codeWrap` 与
+ * - **实时自动换行**：源码与 Diff 模式顶栏提供自动换行切换按钮（`wrap` / `scroll`），默认绑定 `useUiStore.codeWrap` 与
  *   `toggleCodeWrap`，并支持通过 `syncGlobalWrap={false}` 或 `codeWrap` / `onCodeWrapChange` 局部覆写；
- * - **行号高亮与居中定位**：当 `target.startLine` 存在时保留前置 120 行上下文并高亮目标行区间；
+ * - **行号高亮与居中定位**：预览窗口默认上限 `1,000` 行 / `100,000` 字符；当 `target.startLine` 存在时保留前置 120 行上下文并高亮目标行区间；
  * - **Hook 顺序合规**：全部 React Hook 均声明在组件顶层，无条件执行（遵循 `incidents/0004`）。
  */
 export function FileHoverCard({
@@ -174,9 +183,17 @@ export function FileHoverCard({
   const resolvedRoot = workspaceRoot ?? storeWorkspaceRoot;
   const source = snippetSource ?? getFileSnippetSource();
   const hasPatch = Boolean(patch && patch.trim().length > 0);
+  const isMarkdownRender = !hasPatch && getFilePreviewKind(target.filePath) === 'markdown';
+  const cacheKey = `${resolvedRoot}\n${target.filePath}`;
 
-  const [snippet, setSnippet] = React.useState<FileSnippetResult | null>(null);
-  const [loading, setLoading] = React.useState(!hasPatch);
+  const [snippet, setSnippet] = React.useState<FileSnippetResult | null>(() => {
+    if (hasPatch) return null;
+    return cache.get(cacheKey) ?? null;
+  });
+  const [loading, setLoading] = React.useState(() => {
+    if (hasPatch) return false;
+    return cache.get(cacheKey) === undefined;
+  });
   const [copied, setCopied] = React.useState(false);
   const [localWrapOverride, setLocalWrapOverride] = React.useState<boolean | null>(null);
 
@@ -248,11 +265,33 @@ export function FileHoverCard({
 
   const previewWindow = React.useMemo(() => {
     if (hasPatch || !snippet) return null;
-    return sliceFilePreviewWindow(snippet.content, target.startLine, target.endLine);
-  }, [hasPatch, snippet, target.startLine, target.endLine]);
+    return sliceFilePreviewWindow(
+      snippet.content,
+      target.startLine,
+      target.endLine,
+      isMarkdownRender ? { preserveFromStartWithinMaxLines: true } : undefined,
+    );
+  }, [hasPatch, snippet, target.startLine, target.endLine, isMarkdownRender]);
+
+  const renderedMarkdown = React.useMemo(() => {
+    if (!isMarkdownRender || !previewWindow || previewWindow.lines.length === 0) return '';
+    return closeDanglingMarkdownFences(previewWindow.lines.map((line) => line.text).join('\n'));
+  }, [isMarkdownRender, previewWindow]);
+
+  const markdownPathContext = React.useMemo(() => {
+    if (!isMarkdownRender) return null;
+    const resolved = resolveSnippetReadTarget(resolvedRoot, snippet?.filePath || target.filePath);
+    if (!resolved) return null;
+    const slashIdx = resolved.relativePath.lastIndexOf('/');
+    return {
+      workspaceRoot: resolved.workspaceRoot,
+      baseDir: slashIdx >= 0 ? resolved.relativePath.slice(0, slashIdx) : '',
+    };
+  }, [isMarkdownRender, resolvedRoot, snippet?.filePath, target.filePath]);
 
   // 挂载及窗口更新后，自动将高亮目标行滚动居中（降级表格视图场景）
   React.useEffect(() => {
+    if (isMarkdownRender) return;
     const container = scrollContainerRef.current;
     const row = targetRowRef.current;
     if (!container || !row) return;
@@ -265,7 +304,7 @@ export function FileHoverCard({
     const rowTop = row.offsetTop;
     const rowHeight = row.offsetHeight || 20;
     container.scrollTop = Math.max(0, rowTop - container.clientHeight / 2 + rowHeight / 2);
-  }, [previewWindow?.targetLine, previewWindow?.startLine]);
+  }, [isMarkdownRender, previewWindow?.targetLine, previewWindow?.startLine]);
 
   const gitChange = React.useMemo(() => {
     if (!gitStatus?.changes) return null;
@@ -273,16 +312,18 @@ export function FileHoverCard({
   }, [gitStatus, target.filePath]);
 
   const relativeHighlightStart = React.useMemo(() => {
-    if (!previewWindow || previewWindow.targetLine === undefined) return undefined;
+    if (isMarkdownRender || !previewWindow || previewWindow.targetLine === undefined) {
+      return undefined;
+    }
     return Math.max(1, previewWindow.targetLine - previewWindow.startLine + 1);
-  }, [previewWindow]);
+  }, [isMarkdownRender, previewWindow]);
 
   const relativeHighlightEnd = React.useMemo(() => {
-    if (!previewWindow || previewWindow.highlightEndLine === undefined) {
+    if (isMarkdownRender || !previewWindow || previewWindow.highlightEndLine === undefined) {
       return relativeHighlightStart;
     }
     return Math.max(1, previewWindow.highlightEndLine - previewWindow.startLine + 1);
-  }, [previewWindow, relativeHighlightStart]);
+  }, [isMarkdownRender, previewWindow, relativeHighlightStart]);
 
   const highlightUnsafeCss = React.useMemo(
     () => buildHighlightUnsafeCss(resolvedTheme, relativeHighlightStart, relativeHighlightEnd),
@@ -292,13 +333,13 @@ export function FileHoverCard({
   const basePierreOptions = usePierreOptions(true, highlightUnsafeCss);
 
   const pierreFileModel = React.useMemo(() => {
-    if (!previewWindow || previewWindow.lines.length === 0) return null;
+    if (isMarkdownRender || !previewWindow || previewWindow.lines.length === 0) return null;
     return {
       name: extractFileBaseName(target.filePath),
       contents: previewWindow.lines.map((line) => line.text).join('\n'),
       lang: snippet?.language as SupportedLanguages | undefined,
     };
-  }, [previewWindow, target.filePath, snippet?.language]);
+  }, [isMarkdownRender, previewWindow, target.filePath, snippet?.language]);
 
   const pierreFileOptions = React.useMemo(
     () => ({
@@ -436,8 +477,8 @@ export function FileHoverCard({
   return (
     <div
       data-slot="file-hover-card"
-      data-mode={hasPatch ? 'diff' : 'file'}
-      data-code-wrap={overflowMode}
+      data-mode={hasPatch ? 'diff' : isMarkdownRender ? 'markdown' : 'file'}
+      data-code-wrap={isMarkdownRender ? undefined : overflowMode}
       data-inert={inert ? 'true' : undefined}
       inert={inert || undefined}
       className={cn(
@@ -450,6 +491,8 @@ export function FileHoverCard({
         <div className="flex min-w-0 items-center gap-1.5">
           {hasPatch ? (
             <FileDiff className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
+          ) : isMarkdownRender ? (
+            <FileText className="size-3.5 shrink-0 text-lapis" strokeWidth={1.75} />
           ) : (
             <FileCode2 className="size-3.5 shrink-0 text-lapis" strokeWidth={1.75} />
           )}
@@ -475,28 +518,30 @@ export function FileHoverCard({
         <div className="flex shrink-0 items-center gap-1">
           {!inert ? (
             <>
-              <button
-                type="button"
-                data-slot="file-hover-wrap-toggle"
-                aria-pressed={effectiveWrap}
-                onClick={handleToggleWrap}
-                className={cn(
-                  'inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium tx-fast cursor-pointer',
-                  effectiveWrap
-                    ? hasPatch
-                      ? 'bg-primary/14 text-primary'
-                      : 'bg-lapis/14 text-lapis'
-                    : 'text-muted-foreground hover:bg-accent hover:text-foreground',
-                )}
-                title={
-                  effectiveWrap
-                    ? '当前：自动换行 (wrap)，点击切换横向滚动'
-                    : '当前：横向滚动 (scroll)，点击开启自动换行'
-                }
-              >
-                <WrapText className="size-3" strokeWidth={1.8} />
-                <span>{effectiveWrap ? '换行' : '不换行'}</span>
-              </button>
+              {!isMarkdownRender ? (
+                <button
+                  type="button"
+                  data-slot="file-hover-wrap-toggle"
+                  aria-pressed={effectiveWrap}
+                  onClick={handleToggleWrap}
+                  className={cn(
+                    'inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium tx-fast cursor-pointer',
+                    effectiveWrap
+                      ? hasPatch
+                        ? 'bg-primary/14 text-primary'
+                        : 'bg-lapis/14 text-lapis'
+                      : 'text-muted-foreground hover:bg-accent hover:text-foreground',
+                  )}
+                  title={
+                    effectiveWrap
+                      ? '当前：自动换行 (wrap)，点击切换横向滚动'
+                      : '当前：横向滚动 (scroll)，点击开启自动换行'
+                  }
+                >
+                  <WrapText className="size-3" strokeWidth={1.8} />
+                  <span>{effectiveWrap ? '换行' : '不换行'}</span>
+                </button>
+              ) : null}
               <button
                 type="button"
                 onClick={() => void handleCopyPathRef()}
@@ -528,8 +573,7 @@ export function FileHoverCard({
             </>
           ) : (
             <span className="font-mono text-[10.5px] text-muted-foreground">
-              {overflowMode}
-              {hasPatch ? ' · Unified' : ''}
+              {hasPatch ? `${overflowMode} · Unified` : isMarkdownRender ? 'markdown' : overflowMode}
             </span>
           )}
         </div>
@@ -562,42 +606,71 @@ export function FileHoverCard({
           </div>
         </>
       ) : loading ? (
-        <div className="px-3 py-4 text-[12px] text-muted-foreground">正在读取代码片段…</div>
+        <div className="px-3 py-4 text-[12px] text-muted-foreground">
+          {isMarkdownRender ? '正在读取文档内容…' : '正在读取代码片段…'}
+        </div>
       ) : previewWindow && previewWindow.lines.length > 0 ? (
-        <>
-          {pierreSupported && pierreFileModel ? (
+        isMarkdownRender ? (
+          <>
             <div
-              data-slot="file-hover-pierre-host"
-              data-overflow-mode={overflowMode}
-              className="min-h-0 flex-1 overflow-auto bg-background/80"
+              data-slot="file-hover-markdown-scroll"
+              className={cn(
+                'min-h-0 flex-1 overflow-auto bg-background/80 px-3.5 py-3',
+                !inert && 'select-text',
+              )}
             >
-              <PierreBoundary
-                key={`file-${target.filePath}-${previewWindow.startLine}-${overflowMode}`}
-                fallback={fileFallbackView}
-              >
-                <React.Suspense fallback={fileFallbackView}>
-                  <PierreFile
-                    key={`pierre-file-${resolvedTheme}-${overflowMode}-${previewWindow.startLine}`}
-                    file={pierreFileModel}
-                    options={pierreFileOptions}
-                  />
-                </React.Suspense>
-              </PierreBoundary>
+              <VerdorMarkdown
+                profile="file-hover"
+                content={renderedMarkdown}
+                workspaceRoot={markdownPathContext?.workspaceRoot}
+                baseDir={markdownPathContext?.baseDir}
+              />
             </div>
-          ) : (
-            fileFallbackView
-          )}
-          <div className="flex items-center justify-between gap-2 border-t border-border/70 bg-muted/30 px-3 py-1 text-[11px] text-muted-foreground tabular">
-            <span>
-              第 {previewWindow.startLine}–{previewWindow.endLine} 行 / 共 {previewWindow.totalLines}{' '}
-              行
-            </span>
-            <span className="shrink-0 font-mono">
-              @pierre/diffs · {overflowMode}
-              {snippet?.language ? ` · ${snippet.language}` : ''}
-            </span>
-          </div>
-        </>
+            <div className="flex items-center justify-between gap-2 border-t border-border/70 bg-muted/30 px-3 py-1 text-[11px] text-muted-foreground tabular">
+              <span>
+                {previewWindow.truncatedByLines || previewWindow.truncatedByChars
+                  ? `已渲染第 ${previewWindow.startLine}–${previewWindow.endLine} 行 / 共 ${previewWindow.totalLines} 行`
+                  : `共 ${previewWindow.totalLines} 行`}
+              </span>
+              <span className="shrink-0 font-mono">VerdorMarkdown · markdown</span>
+            </div>
+          </>
+        ) : (
+          <>
+            {pierreSupported && pierreFileModel ? (
+              <div
+                data-slot="file-hover-pierre-host"
+                data-overflow-mode={overflowMode}
+                className="min-h-0 flex-1 overflow-auto bg-background/80"
+              >
+                <PierreBoundary
+                  key={`file-${target.filePath}-${previewWindow.startLine}-${overflowMode}`}
+                  fallback={fileFallbackView}
+                >
+                  <React.Suspense fallback={fileFallbackView}>
+                    <PierreFile
+                      key={`pierre-file-${resolvedTheme}-${overflowMode}-${previewWindow.startLine}`}
+                      file={pierreFileModel}
+                      options={pierreFileOptions}
+                    />
+                  </React.Suspense>
+                </PierreBoundary>
+              </div>
+            ) : (
+              fileFallbackView
+            )}
+            <div className="flex items-center justify-between gap-2 border-t border-border/70 bg-muted/30 px-3 py-1 text-[11px] text-muted-foreground tabular">
+              <span>
+                第 {previewWindow.startLine}–{previewWindow.endLine} 行 / 共 {previewWindow.totalLines}{' '}
+                行
+              </span>
+              <span className="shrink-0 font-mono">
+                @pierre/diffs · {overflowMode}
+                {snippet?.language ? ` · ${snippet.language}` : ''}
+              </span>
+            </div>
+          </>
+        )
       ) : (
         <div className="space-y-1.5 px-3 py-3 text-[12px] text-muted-foreground">
           <p className="text-foreground/90">当前会话缓存中暂无该文件的完整正文快照。</p>

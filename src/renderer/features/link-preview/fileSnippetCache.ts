@@ -13,9 +13,9 @@ import type { FileLinkTarget } from './linkRouter';
 // ==============================
 
 /** 单个文件预览窗口允许渲染的最大行数（`design/0015 §3`）。 */
-export const FILE_PREVIEW_MAX_LINES = 400;
+export const FILE_PREVIEW_MAX_LINES = 1000;
 /** 单个文件预览窗口允许携带的最大总字符数（含换行符）。 */
-export const FILE_PREVIEW_MAX_CHARS = 40_000;
+export const FILE_PREVIEW_MAX_CHARS = 100_000;
 /** 单个代码行展示的最大字符宽度，超出部分以省略号截断。 */
 export const FILE_PREVIEW_MAX_LINE_CHARS = 2_000;
 /** 当链接定位至目标行号时，在目标行上方保留的前置上下文行数。 */
@@ -116,6 +116,17 @@ interface CachedFileSnippetEntry {
   readonly expiresAt: number;            // 绝对过期时间戳（毫秒）
 }
 
+/**
+ * 调用 {@link sliceFilePreviewWindow} 时的窗口定位行为选项。
+ */
+export interface SliceFilePreviewOptions {
+  /**
+   * 当链接未指定行号，或目标行号位于首个 {@link FILE_PREVIEW_MAX_LINES} 行窗口内时，
+   * 强制从第 `1` 行起始截取，以完整保留 Markdown 文档头部 Frontmatter 与章节结构。
+   */
+  readonly preserveFromStartWithinMaxLines?: boolean;
+}
+
 // ==============================
 // 导出窗口切片函数与 LRU 缓存类
 // ==============================
@@ -124,18 +135,21 @@ interface CachedFileSnippetEntry {
  * `[Renderer]` 按 `design/0015 §3` 内存与长度上限约束将文件全文裁剪为预览窗口。
  *
  * @remarks
- * 统一 `\r\n` 并移除末尾空尾行后，保留目标行前 120 行上下文，最多截取 400 行与 40,000 总字符，
- * 单行超出 2,000 字符时截断并附带 `…`（首行即超限则保留首行截断片段）。
+ * 统一 `\r\n` 并移除末尾空尾行后，默认保留目标行前 120 行上下文，最多截取 1,000 行与 100,000 总字符，
+ * 单行超出 2,000 字符时截断并附带 `…`（首行即超限则保留首行截断片段）；
+ * 若传入 `preserveFromStartWithinMaxLines: true` 且目标行号在首个 1,000 行窗口内，则固定从第 1 行起截取。
  *
  * @param content - 原始文件全文字符串
  * @param targetLine - 可选链接定位起始行号（1 基；非正数或 `NaN` 视作无定位）
  * @param endLine - 可选链接定位结束行号（1 基；小于 `targetLine` 时回退等于 `targetLine`）
+ * @param options - 可选窗口起始定位行为选项
  * @returns 裁剪后的只读 {@link FilePreviewWindow} 预览窗口
  */
 export function sliceFilePreviewWindow(
   content: string,
   targetLine?: number,
   endLine?: number,
+  options?: SliceFilePreviewOptions,
 ): FilePreviewWindow {
   const normalized = content.replace(/\r\n/g, '\n');
   const rawLines = normalized.split('\n');
@@ -156,8 +170,11 @@ export function sliceFilePreviewWindow(
       ? Math.min(Math.floor(endLine), Math.max(1, totalLines))
       : validTarget;
 
+  const keepFromTop =
+    Boolean(options?.preserveFromStartWithinMaxLines) &&
+    (validTarget === undefined || validTarget <= FILE_PREVIEW_MAX_LINES);
   const startIndex =
-    validTarget !== undefined
+    !keepFromTop && validTarget !== undefined
       ? Math.max(0, validTarget - 1 - FILE_PREVIEW_CONTEXT_BEFORE_LINES)
       : 0;
   const maxEndIndex = Math.min(totalLines, startIndex + FILE_PREVIEW_MAX_LINES);
@@ -396,7 +413,48 @@ const unsupportedSnippetsByClient = new WeakMap<
   ReturnType<typeof getVerdorClient>, Map<string, Set<string>>
 >();
 
-function resolveSnippetReadTarget(
+/**
+ * `[Renderer]` 为被预览窗口截断的 Markdown 片段补齐末尾未闭合围栏代码块，防止吞噬后续排版结构。
+ *
+ * @param markdown - 经 {@link sliceFilePreviewWindow} 截取的 Markdown 文本片段
+ * @returns 围栏闭合安全的 Markdown 文本；若原文本围栏均已成对闭合则原样返回
+ */
+export function closeDanglingMarkdownFences(markdown: string): string {
+  if (!markdown) return markdown;
+  const lines = markdown.split('\n');
+  let openFence: { char: '`' | '~'; length: number } | null = null;
+
+  for (const line of lines) {
+    const match = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (!match) continue;
+    const fence = match[1];
+    const rest = match[2];
+    const fenceChar = fence[0] as '`' | '~';
+
+    if (openFence === null) {
+      // CommonMark 约定：反引号围栏的 info string 中不允许再包含反引号
+      if (fenceChar === '`' && rest.includes('`')) continue;
+      openFence = { char: fenceChar, length: fence.length };
+      continue;
+    }
+
+    if (fenceChar === openFence.char && fence.length >= openFence.length && rest.trim() === '') {
+      openFence = null;
+    }
+  }
+
+  if (openFence === null) return markdown;
+  return `${markdown}\n${openFence.char.repeat(openFence.length)}`;
+}
+
+/**
+ * `[Renderer]` 将文件预览路径解析为规范化的工作区根路径与工作区相对路径。
+ *
+ * @param workspaceRoot - 当前传入或回退的工作区根路径
+ * @param filePath - 目标文件相对或绝对路径
+ * @returns 解析成功返回 `{ workspaceRoot, relativePath }`，越界或无法定位返回 `null`
+ */
+export function resolveSnippetReadTarget(
   workspaceRoot: string,
   filePath: string,
 ): { workspaceRoot: string; relativePath: string } | null {

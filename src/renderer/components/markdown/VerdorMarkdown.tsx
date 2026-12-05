@@ -221,8 +221,14 @@ export const VerdorMarkdown = React.memo(function VerdorMarkdown({
 
   const effectivePreset = profile.allowUserPresetOverride
     ? (presetOverride ?? storePreset)
-    : 'crisp';
-  const effectiveScale = profile.allowUserPresetOverride ? (scaleOverride ?? storeScale) : 'md';
+    : profile.id === 'file-hover'
+      ? 'compact'
+      : 'crisp';
+  const effectiveScale = profile.allowUserPresetOverride
+    ? (scaleOverride ?? storeScale)
+    : profile.id === 'file-hover'
+      ? 'sm'
+      : 'md';
 
   // 空内容静默不占位
   if (!content.trim()) {

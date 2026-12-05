@@ -138,6 +138,19 @@ describe('VerdorMarkdown 统一渲染引擎与五大场景 Profile', () => {
     expect(sduiHtml).not.toContain('href="file:///etc/passwd"');
     expect(sduiHtml).not.toContain('secret.ts');
     expect(sduiHtml).not.toContain('<img');
+
+    const hoverHtml = renderToStaticMarkup(
+      React.createElement(VerdorMarkdown, {
+        profile: 'file-hover',
+        content: '---\nstatus: rfc\n---\n\n> [!NOTE]\n> 详见 [设计稿](./0015.md) 与 $E = mc^2$。',
+      }),
+    );
+    expect(hoverHtml).toContain('data-md-profile="file-hover"');
+    expect(hoverHtml).toContain('data-md-preset="compact"');
+    expect(hoverHtml).toContain('data-md-scale="sm"');
+    expect(hoverHtml).toContain('data-slot="markdown-frontmatter"');
+    expect(hoverHtml).toContain('data-slot="markdown-alert"');
+    expect(hoverHtml).toContain('class="katex"');
   });
 
   it('file-reader 精确区分同级同名标题 ID，保留 GFM 脚注回跳目标，并正确渲染单 $ 公式且不误判货币', () => {

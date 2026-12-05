@@ -5,6 +5,7 @@ import type { InlineLabelPresentation, LinkCardData } from '@shared/types/index'
 import {
   CUSTOM_CANVAS_IFRAME_TIMEOUT_MS,
   FileHoverCard,
+  FileSnippetCache,
   ImageHoverCard,
   InlineLabel,
   LinkHoverCard,
@@ -125,6 +126,54 @@ describe('LinkPreview v2 (design/0015 rfc)', () => {
       );
       expect(inertHtml).toContain('data-inert="true"');
       expect(inertHtml).not.toContain('data-slot="file-hover-wrap-toggle"');
+    });
+
+    it('Markdown 文件非 Diff 态直出 VerdorMarkdown 排版并隐藏换行按钮，Diff 态仍走 PatchDiff', () => {
+      const mdCache = new FileSnippetCache();
+      const workspaceRoot = '/repo/docs';
+      const filePath = 'engineering/design/0010.md';
+      const mdLines = [
+        '# 设计总览',
+        '',
+        '请参考 [设计 0008](./0008.md) 与 **关键结论**。',
+        '',
+        ...Array.from({ length: 1050 }, (_, idx) => `- 列表项 ${idx + 1}`),
+      ].join('\n');
+      mdCache.set(`${workspaceRoot}\n${filePath}`, {
+        filePath,
+        content: mdLines,
+        language: 'markdown',
+        sourceKind: 'custom',
+      });
+
+      const mdHtml = renderToStaticMarkup(
+        React.createElement(FileHoverCard, {
+          target: { filePath },
+          workspaceRoot,
+          cache: mdCache,
+        }),
+      );
+      expect(mdHtml).toContain('data-mode="markdown"');
+      expect(mdHtml).toContain('data-md-profile="file-hover"');
+      expect(mdHtml).toContain('data-slot="file-hover-markdown-scroll"');
+      expect(mdHtml).toContain('VerdorMarkdown · markdown');
+      expect(mdHtml).toContain('已渲染第 1–1000 行 / 共 1054 行');
+      expect(mdHtml).toContain('设计总览');
+      expect(mdHtml).not.toContain('data-slot="file-hover-wrap-toggle"');
+      expect(mdHtml).not.toContain('data-slot="file-hover-pierre-host"');
+      // 内部链接走 smart-no-prefetch，严禁嵌套二次 HoverCard
+      expect(mdHtml).not.toContain('data-link-hover-card="true"');
+
+      // 同一 .md 文件传入 patch 时仍走 Diff 视图且保留换行切换按钮
+      const mdDiffHtml = renderToStaticMarkup(
+        React.createElement(FileHoverCard, {
+          target: { filePath },
+          workspaceRoot,
+          patch: SAMPLE_PATCH,
+        }),
+      );
+      expect(mdDiffHtml).toContain('data-mode="diff"');
+      expect(mdDiffHtml).toContain('data-slot="file-hover-wrap-toggle"');
     });
   });
 

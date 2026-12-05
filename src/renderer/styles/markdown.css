@@ -194,6 +194,15 @@ html:not([data-prose-font-custom="true"]) .verdor-markdown[data-md-preset="edito
   --md-block-gap: 0.8em;
 }
 
+.verdor-markdown[data-md-profile="file-hover"] {
+  --md-font-size: 13px;
+  --md-line-height: 1.58;
+  --md-block-gap: 0.46em;
+  --md-h1-size: 1.22em;
+  --md-h2-size: 1.12em;
+  --md-h3-size: 1.04em;
+}
+
 .verdor-markdown[data-md-profile="plugin-sdui"] {
   --md-font-size: 13px;
   --md-line-height: 1.6;
