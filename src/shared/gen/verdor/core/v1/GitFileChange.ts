@@ -6,6 +6,14 @@ export interface GitFileChange {
   'status'?: (string);
   'staged'?: (boolean);
   'oldPath'?: (string);
+  'additions'?: (number);
+  'deletions'?: (number);
+  'hasStats'?: (boolean);
+  'isBinary'?: (boolean);
+  'stagedAdditions'?: (number);
+  'stagedDeletions'?: (number);
+  'hasStagedStats'?: (boolean);
+  'stagedIsBinary'?: (boolean);
 }
 
 export interface GitFileChange__Output {
@@ -13,4 +21,12 @@ export interface GitFileChange__Output {
   'status': (string);
   'staged': (boolean);
   'oldPath': (string);
+  'additions': (number);
+  'deletions': (number);
+  'hasStats': (boolean);
+  'isBinary': (boolean);
+  'stagedAdditions': (number);
+  'stagedDeletions': (number);
+  'hasStagedStats': (boolean);
+  'stagedIsBinary': (boolean);
 }

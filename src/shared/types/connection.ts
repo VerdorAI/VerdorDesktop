@@ -11,9 +11,11 @@ import type { ApprovalPendingNotice__Output } from '../gen/verdor/core/v1/Approv
 import type { HandshakeResponse__Output } from '../gen/verdor/core/v1/HandshakeResponse';
 import type { HarnessCapabilities__Output } from '../gen/verdor/core/v1/HarnessCapabilities';
 import type { HarnessInfo__Output } from '../gen/verdor/core/v1/HarnessInfo';
-import type { HarnessKind } from '../gen/verdor/core/v1/HarnessKind';
+import type { HarnessKind, HarnessKind__Output } from '../gen/verdor/core/v1/HarnessKind';
 import type { NoticeFrame__Output } from '../gen/verdor/core/v1/NoticeFrame';
 import type { SubSessionChangedNotice__Output } from '../gen/verdor/core/v1/SubSessionChangedNotice';
+import type { WarmupHarnessRequest } from '../gen/verdor/core/v1/WarmupHarnessRequest';
+import type { WarmupHarnessResponse__Output } from '../gen/verdor/core/v1/WarmupHarnessResponse';
 
 // ==============================
 // Proto 线缆类型重导出
@@ -25,9 +27,19 @@ export type {
   HarnessCapabilities__Output,
   HarnessInfo__Output,
   HarnessKind,
+  HarnessKind__Output,
   NoticeFrame__Output,
   SubSessionChangedNotice__Output,
+  WarmupHarnessRequest,
+  WarmupHarnessResponse__Output,
 };
+
+/** 建会前预热探测请求输入参数。 */
+export interface WarmupHarnessInput {
+  readonly harnessKind: HarnessKind__Output;
+  readonly forceRefresh?: boolean;
+  readonly harnessOptions?: Readonly<Record<string, string>>;
+}
 
 /**
  * 桌面端轻量通知联合事件模型（供 Wave 2 消费 `subSessionChanged` 与联动审批通知）。

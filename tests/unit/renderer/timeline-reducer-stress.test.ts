@@ -162,6 +162,105 @@ describe('entities/timeline activity verb, specialized Git events & diffStats', 
     const editedTool = state.activeTurn?.items[0] as ToolCallTimelineItem;
     expect(editedTool.diffStats).toEqual({ added: 2, removed: 1 });
   });
+
+  it('extracts Antigravity PascalCase Path/Target/Replacement/Content, ACP locations, patch headers, and never falls back to toolName for read/edit (BUG 0021)', () => {
+    const readMeta = classifyActivityStep(
+      'read_file',
+      JSON.stringify({ Path: '/Users/dev/VerdorDocument/bugs/README.md', StartLine: 1, EndLine: 50 }),
+    );
+    expect(readMeta.verb).toBe('read');
+    expect(readMeta.filePath).toBe('/Users/dev/VerdorDocument/bugs/README.md');
+    expect(readMeta.target).toBe('/Users/dev/VerdorDocument/bugs/README.md');
+
+    const editMeta = classifyActivityStep(
+      'edit_file',
+      JSON.stringify({
+        Path: '/Users/dev/VerdorDesktop/src/app.ts',
+        Target: 'const a = 1;\nconst b = 2;',
+        Replacement: 'const a = 1;\nconst b = 20;\nconst c = 3;',
+      }),
+    );
+    expect(editMeta.verb).toBe('edit');
+    expect(editMeta.filePath).toBe('/Users/dev/VerdorDesktop/src/app.ts');
+    expect(editMeta.target).toBe('/Users/dev/VerdorDesktop/src/app.ts');
+    expect(editMeta.diffStats).toEqual({ added: 2, removed: 1 });
+
+    const writeMeta = classifyActivityStep(
+      'write_file',
+      JSON.stringify({
+        Path: '/Users/dev/VerdorDesktop/src/new.ts',
+        Content: 'export const x = 1;\nexport const y = 2;\n',
+      }),
+    );
+    expect(writeMeta.verb).toBe('edit');
+    expect(writeMeta.filePath).toBe('/Users/dev/VerdorDesktop/src/new.ts');
+    expect(writeMeta.diffStats).toEqual({ added: 2, removed: 0 });
+
+    const acpLocMeta = classifyActivityStep(
+      'read_file',
+      JSON.stringify({ locations: [{ path: 'file:///Users/dev/VerdorDaemon/main.go', line: 12 }] }),
+    );
+    expect(acpLocMeta.filePath).toBe('/Users/dev/VerdorDaemon/main.go');
+    expect(acpLocMeta.target).toBe('/Users/dev/VerdorDaemon/main.go');
+
+    const patchMeta = classifyActivityStep(
+      'apply_patch',
+      JSON.stringify({ patch: '*** Begin Patch\n*** Update File: src/renderer/App.tsx\n@@\n-a\n+b\n*** End Patch' }),
+    );
+    expect(patchMeta.verb).toBe('edit');
+    expect(patchMeta.filePath).toBe('src/renderer/App.tsx');
+    expect(patchMeta.target).toBe('src/renderer/App.tsx');
+
+    // 无路径入参时 read / edit 不得把原始工具名当作目标展示
+    const emptyReadMeta = classifyActivityStep('read_file', '{}');
+    expect(emptyReadMeta.verb).toBe('read');
+    expect(emptyReadMeta.filePath).toBeUndefined();
+    expect(emptyReadMeta.target).toBe('');
+
+    const emptyEditMeta = classifyActivityStep('edit_file', '');
+    expect(emptyEditMeta.verb).toBe('edit');
+    expect(emptyEditMeta.filePath).toBeUndefined();
+    expect(emptyEditMeta.target).toBe('');
+
+    // 后续迟到的 toolCallStarted 补齐入参时，应保留已有输出并升级文件路径
+    let state: SessionViewState = {
+      ...createEmptySessionViewState(),
+      session: makeSessionSummary({ latestSeq: '1' }),
+      latestSeq: '1',
+    };
+    state = applySessionFrame(
+      state,
+      makeFrame({
+        seq: '2',
+        event: 'toolCallStarted',
+        toolCallStarted: { toolCallId: 'tc-late', toolName: 'read_file', inputJson: '{}' },
+      }),
+    );
+    state = applySessionFrame(
+      state,
+      makeFrame({
+        seq: '3',
+        event: 'toolCallDelta',
+        toolCallDelta: { toolCallId: 'tc-late', toolName: 'read_file', outputDelta: 'line 1', isStderr: false },
+      }),
+    );
+    state = applySessionFrame(
+      state,
+      makeFrame({
+        seq: '4',
+        event: 'toolCallStarted',
+        toolCallStarted: {
+          toolCallId: 'tc-late',
+          toolName: 'read_file',
+          inputJson: JSON.stringify({ path: '/Users/dev/VerdorDaemon/README.md' }),
+        },
+      }),
+    );
+    const updatedTool = state.activeTurn?.items[0] as ToolCallTimelineItem;
+    expect(updatedTool.output).toBe('line 1');
+    expect(updatedTool.activity.filePath).toBe('/Users/dev/VerdorDaemon/README.md');
+    expect(updatedTool.activity.target).toBe('/Users/dev/VerdorDaemon/README.md');
+  });
 });
 
 describe('500fps textDelta micro-batch stress test (<= 65 flushes/s, 0 lost chars, 0 history mutations)', () => {

@@ -240,12 +240,21 @@ export const TimelineStep = React.memo(function TimelineStep({
 
   const toolItem = step.kind === 'tool_call' ? step.item : null;
   const toolVerb = toolItem?.activity.verb;
-  const rawFilePath = toolItem?.activity.filePath || (toolVerb === 'read' || toolVerb === 'edit' ? toolItem?.activity.target : '') || '';
+  const rawFilePath = React.useMemo(() => {
+    if (!toolItem || (toolVerb !== 'read' && toolVerb !== 'edit')) return '';
+    if (toolItem.activity.filePath) return toolItem.activity.filePath;
+    const candidate = (toolItem.activity.target || '').trim();
+    const rawToolName = (toolItem.toolName || '').trim();
+    if (!candidate || candidate.toLowerCase() === rawToolName.toLowerCase()) {
+      return '';
+    }
+    return candidate;
+  }, [toolItem, toolVerb]);
 
   const formattedTarget = React.useMemo(() => {
-    if (!toolItem || (toolVerb !== 'read' && toolVerb !== 'edit')) return null;
-    return formatProjectPathDisplay(toolItem.activity.target, currentSession, projectsById);
-  }, [toolItem, toolVerb, currentSession, projectsById]);
+    if (!toolItem || (toolVerb !== 'read' && toolVerb !== 'edit') || !rawFilePath) return null;
+    return formatProjectPathDisplay(rawFilePath, currentSession, projectsById);
+  }, [toolItem, toolVerb, rawFilePath, currentSession, projectsById]);
 
   const fileRoute = React.useMemo(() => {
     if (!rawFilePath || (toolVerb !== 'read' && toolVerb !== 'edit')) return null;
@@ -399,14 +408,20 @@ export const TimelineStep = React.memo(function TimelineStep({
   }
 
   const verbText = isRunning ? tool.activity.verbLabel.active : tool.activity.verbLabel.done;
-  const targetText = formattedTarget
-    ? truncatePath(formattedTarget.displayPath, 64)
+  const isReadOrEdit = verb === 'read' || verb === 'edit';
+  const targetText = isReadOrEdit
+    ? formattedTarget
+      ? truncatePath(formattedTarget.displayPath, 64)
+      : ''
     : tool.activity.target;
-  const targetTitle = formattedTarget ? formattedTarget.fullPath : tool.activity.target;
+  const targetTitle = isReadOrEdit
+    ? formattedTarget
+      ? formattedTarget.fullPath
+      : ''
+    : tool.activity.target;
   const durationText = !isRunning ? formatDurationMs(tool.durationMs) : '';
   const diffStats = tool.diffStats ?? tool.activity.diffStats;
   const filePath = tool.activity.filePath;
-  const isReadOrEdit = verb === 'read' || verb === 'edit';
 
   // 分支 3：read 与 edit 节点去展开化，改为右侧优先 LinkHoverCard + 点击直达 Right Side
   if (isReadOrEdit) {

@@ -443,6 +443,15 @@ export class ConnectionManager extends EventEmitter {
   }
 
   /**
+   * 建会前对指定 Harness 执行无副作用预热探测，获取实时可用模型列表与可选 Effort。
+   */
+  public warmupHarness(
+    req: import('../shared/types').WarmupHarnessInput,
+  ): Promise<import('../shared/types').WarmupHarnessResponse__Output> {
+    return this.rpc.warmupHarness(req);
+  }
+
+  /**
    * 获取连接模式的中文可读名称。
    *
    * @param mode - 官方连接模式标识

@@ -5,6 +5,7 @@ import type {
   HarnessKind,
   MentionCandidate__Output,
   SessionConfigOption__Output as ProtoSessionConfigOption__Output,
+  TurnAttachmentInput,
 } from '@shared/types/index';
 import { evaluateHarnessCapabilities } from '@/entities/harness/capabilities';
 import { cn } from '@/lib/utils';
@@ -19,7 +20,7 @@ import {
 } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
-import { useWorkspaceStore } from '@/stores/workspace.store';
+import { tryNormalizeWorkspaceRelativePath, useWorkspaceStore } from '@/stores/workspace.store';
 import {
   ComposerAttachments,
   formatAttachmentBytes,
@@ -47,17 +48,23 @@ import {
   applyPartialConfigOptionChange,
   bindSessionModelToConfigOptions,
   buildProviderCatalog,
+  collectModelMetadataQueries,
+  enrichConfigOptionsWithResolvedMetadata,
   extractDraftCreateOptions,
   loadCachedProviderConfigOptions,
+  mergeWarmedConfigOptions,
   protoConfigOptionsToSessionConfigOptions,
+  resolveActiveModelMetadata,
   saveCachedProviderConfigOptions,
   splitCompositeModelValue,
   type NamedProviderEntry,
   type PartialSessionConfigPatch,
   type SessionConfigOption,
 } from './providerCatalog';
+import { useResolvedModelsMetadata } from './useModelMetadataCatalog';
 import {
   SessionContextStrip,
+  deriveEffectiveContextWindowUsage,
   type ContextWindowUsageInfo,
 } from './SessionContextStrip';
 import {
@@ -131,6 +138,8 @@ export interface ComposerBarProps {
     markup?: string;
     /** 从提示词正文、行内芯片与附着引用中提取去重后的文件路径列表。 */
     mentions: string[];
+    /** 经载体分流后的外部图片/本地路径链接/轻量暂存文件载荷（可选）。 */
+    attachments?: TurnAttachmentInput[];
     /** 提交时当前生效的 Harness 引擎类型。 */
     harnessKind: HarnessKind;
     /** 选定的模型提供方 ID（可选）。 */
@@ -226,6 +235,9 @@ export function ComposerBar({
   const draftWorkspaceRoot = useSessionStore((s) => s.draftWorkspaceRoot);
   const sessionSummary = useSessionStore((s) => s.view.session);
   const sessionCaps = useSessionStore((s) => s.view.capabilities);
+  const sessionUsage = useSessionStore((s) => s.view?.sessionUsage ?? null);
+  const latestTurnUsage = useSessionStore((s) => s.view?.latestTurnUsage ?? null);
+  const contextWindow = useSessionStore((s) => s.view?.contextWindow ?? null);
   const viewConfigOptions = useSessionStore(
     (s) => s.view?.configOptions ?? EMPTY_PROTO_CONFIG_OPTIONS,
   );
@@ -235,7 +247,10 @@ export function ComposerBar({
 
   const harnesses = useConnectionStore((s) => s.connection.harnesses);
   const connectionStatus = useConnectionStore((s) => s.connection.status);
+  const connectionMode = useConnectionStore((s) => s.connection.mode);
+  const connectionEndpointAddress = useConnectionStore((s) => s.connection.endpointAddress);
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
+  const isLocalDaemon = connectionMode !== 'remote';
 
   const storeWorkspaceRoot = useWorkspaceStore((s) => s.workspaceRoot);
   const slashCommands = useWorkspaceStore((s) => s.slashCommands);
@@ -333,6 +348,20 @@ export function ComposerBar({
   const [configOverridesByProvider, setConfigOverridesByProvider] = React.useState<
     Record<string, readonly SessionConfigOption[]>
   >(() => loadCachedProviderConfigOptions());
+  const [warmingProviderId, setWarmingProviderId] = React.useState<string | null>(null);
+  const [warmupAuthRequiredByProvider, setWarmupAuthRequiredByProvider] = React.useState<
+    Record<string, boolean>
+  >({});
+  const warmupGenRef = React.useRef(0);
+  const warmedProviderKeysRef = React.useRef<Set<string>>(new Set());
+  const inflightWarmupKeysRef = React.useRef<Set<string>>(new Set());
+  const mountedRef = React.useRef(true);
+  React.useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const [optimisticChatConfig, setOptimisticChatConfig] = React.useState<{
     readonly sessionId: string;
     readonly options: readonly SessionConfigOption[];
@@ -489,7 +518,7 @@ export function ComposerBar({
   );
 
   // 推导当前活跃具名 Provider（对话态锁定会话绑定，欢迎态支持自由切换）。
-  const activeProvider = React.useMemo<NamedProviderEntry>(() => {
+  const baseActiveProvider = React.useMemo<NamedProviderEntry>(() => {
     if (resolvedMode === 'chat' && sessionSummary?.harnessKind) {
       const byKind = providerCatalog.find((p) => p.harnessKind === sessionSummary.harnessKind);
       if (byKind) return byKind;
@@ -515,6 +544,111 @@ export function ComposerBar({
     resolvedMode,
     sessionSummary?.harnessKind,
   ]);
+
+  const activeProvider = React.useMemo<NamedProviderEntry>(() => {
+    if (warmupAuthRequiredByProvider[baseActiveProvider.providerId]) {
+      return {
+        ...baseActiveProvider,
+        authStatus: 'auth_required',
+      };
+    }
+    return baseActiveProvider;
+  }, [baseActiveProvider, warmupAuthRequiredByProvider]);
+
+  const warmupNodeKey = activeNodeId || connectionEndpointAddress || 'default';
+
+  const triggerProviderWarmup = React.useCallback(
+    (target: NamedProviderEntry, forceRefresh = false) => {
+      if (resolvedMode !== 'welcome' || connectionStatus !== 'connected') return;
+      if (
+        !target.available ||
+        target.usesCoreModelCatalog ||
+        target.authStatus === 'auth_required' ||
+        typeof target.harnessKind !== 'string' ||
+        target.harnessKind === 'HARNESS_KIND_UNSPECIFIED'
+      ) {
+        warmupGenRef.current += 1;
+        setWarmingProviderId(null);
+        return;
+      }
+
+      const client = getVerdorClient();
+      if (typeof client.warmupHarness !== 'function') return;
+
+      const cacheKey = `${warmupNodeKey}::${target.providerId}::${target.harnessKind}`;
+      if (!forceRefresh) {
+        if (warmedProviderKeysRef.current.has(cacheKey)) {
+          warmupGenRef.current += 1;
+          setWarmingProviderId(null);
+          return;
+        }
+        if (inflightWarmupKeysRef.current.has(cacheKey)) {
+          setWarmingProviderId(target.providerId);
+          return;
+        }
+      }
+
+      const gen = ++warmupGenRef.current;
+      inflightWarmupKeysRef.current.add(cacheKey);
+      setWarmingProviderId(target.providerId);
+
+      void client
+        .warmupHarness({
+          harnessKind: target.harnessKind,
+          forceRefresh,
+        })
+        .then((res) => {
+          if (!mountedRef.current || warmupGenRef.current !== gen) return;
+          if (res.authRequired) {
+            setWarmupAuthRequiredByProvider((prev) => ({
+              ...prev,
+              [target.providerId]: true,
+            }));
+            return;
+          }
+          if (res.ready) {
+            warmedProviderKeysRef.current.add(cacheKey);
+            setWarmupAuthRequiredByProvider((prev) => {
+              if (!prev[target.providerId]) return prev;
+              const next = { ...prev };
+              delete next[target.providerId];
+              return next;
+            });
+          }
+          const freshOptions = protoConfigOptionsToSessionConfigOptions(res.configOptions ?? []);
+          if (freshOptions.length > 0) {
+            setConfigOverridesByProvider((prev) => {
+              const merged = mergeWarmedConfigOptions(freshOptions, prev[target.providerId]);
+              saveCachedProviderConfigOptions(target.providerId, merged);
+              return {
+                ...prev,
+                [target.providerId]: merged,
+              };
+            });
+          }
+        })
+        .catch(() => {
+          // 预热失败静默降级至本地缓存/兜底引导，不打断欢迎页输入与发信主流程。
+        })
+        .finally(() => {
+          inflightWarmupKeysRef.current.delete(cacheKey);
+          if (mountedRef.current && warmupGenRef.current === gen) {
+            setWarmingProviderId(null);
+          }
+        });
+    },
+    [connectionStatus, resolvedMode, warmupNodeKey],
+  );
+
+  // 欢迎态初始化默认选中或切换 Provider 时自动触发后台无副作用预热，实时回填模型列表与 Effort 选项。
+  React.useEffect(() => {
+    if (resolvedMode !== 'welcome' || connectionStatus !== 'connected') {
+      warmupGenRef.current += 1;
+      setWarmingProviderId(null);
+      return;
+    }
+    triggerProviderWarmup(baseActiveProvider, false);
+  }, [baseActiveProvider, connectionStatus, resolvedMode, triggerProviderWarmup]);
 
   const effectiveHarnessKind: HarnessKind =
     (resolvedMode === 'chat'
@@ -564,7 +698,7 @@ export function ComposerBar({
   }, [activeProvider.providerId, effectiveSessionId, resolvedMode, sessionConfigOptions]);
 
   // 当前 Provider 生效配置选项（H04：对话态严格优先已有会话绑定的 session.modelId，绝不用节点默认或草稿缓存覆盖）。
-  const activeConfigOptions = React.useMemo<readonly SessionConfigOption[]>(() => {
+  const baseActiveConfigOptions = React.useMemo<readonly SessionConfigOption[]>(() => {
     if (hydratedConfigOptions && hydratedConfigOptions.length > 0) {
       return hydratedConfigOptions;
     }
@@ -627,6 +761,50 @@ export function ComposerBar({
     sessionSummary?.modelId,
     sessionSummary?.modelProvider,
   ]);
+
+  const modelMetadataQueries = React.useMemo(
+    () =>
+      collectModelMetadataQueries(baseActiveConfigOptions, activeProvider.providerId, {
+        providerId: sessionSummary?.modelProvider,
+        modelId: sessionSummary?.modelId,
+      }),
+    [
+      activeProvider.providerId,
+      baseActiveConfigOptions,
+      sessionSummary?.modelId,
+      sessionSummary?.modelProvider,
+    ],
+  );
+  const resolvedModelCatalog = useResolvedModelsMetadata(modelMetadataQueries, {
+    enabled: connectionStatus === 'connected',
+    nodeKey: activeNodeId || 'default',
+  });
+  const activeConfigOptions = React.useMemo<readonly SessionConfigOption[]>(
+    () =>
+      enrichConfigOptionsWithResolvedMetadata(
+        baseActiveConfigOptions,
+        resolvedModelCatalog,
+        activeProvider.providerId,
+      ),
+    [activeProvider.providerId, baseActiveConfigOptions, resolvedModelCatalog],
+  );
+  const activeModelMetadata = React.useMemo(
+    () =>
+      resolveActiveModelMetadata({
+        configOptions: activeConfigOptions,
+        modelProvider: sessionSummary?.modelProvider,
+        modelId: sessionSummary?.modelId,
+        fallbackProviderId: activeProvider.providerId,
+        resolvedByKey: resolvedModelCatalog,
+      }),
+    [
+      activeConfigOptions,
+      activeProvider.providerId,
+      resolvedModelCatalog,
+      sessionSummary?.modelId,
+      sessionSummary?.modelProvider,
+    ],
+  );
 
   const hasExplicitSessionModelOverride =
     resolvedMode === 'chat' &&
@@ -788,6 +966,7 @@ export function ComposerBar({
     (files: readonly File[]) => {
       if (files.length === 0) return;
       const supportsImage = activeProvider.capabilities.supportsMultimodalImage;
+      const client = getVerdorClient();
       const nextItems: ExternalAttachmentItem[] = [];
       let blockedImageCount = 0;
 
@@ -800,6 +979,14 @@ export function ComposerBar({
           isImage && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function'
             ? URL.createObjectURL(file)
             : undefined;
+        const localPath =
+          typeof client.getPathForFile === 'function' ? client.getPathForFile(file).trim() : '';
+        const isWorkspaceFile = Boolean(
+          !isImage &&
+            localPath &&
+            effectiveWorkspaceRoot &&
+            tryNormalizeWorkspaceRelativePath(effectiveWorkspaceRoot, localPath),
+        );
         const ext = file.name.includes('.')
           ? file.name.slice(file.name.lastIndexOf('.') + 1).toUpperCase()
           : undefined;
@@ -810,6 +997,8 @@ export function ComposerBar({
           sizeLabel: formatAttachmentBytes(file.size),
           metaLabel: isImage ? ext || 'IMG' : ext || 'FILE',
           previewUrl,
+          ...(localPath ? { localPath } : {}),
+          ...(isWorkspaceFile ? { isWorkspaceFile: true } : {}),
           file,
         });
       }
@@ -822,7 +1011,12 @@ export function ComposerBar({
         );
       }
     },
-    [activeProvider.capabilities.supportsMultimodalImage, activeProvider.displayName, pushToast],
+    [
+      activeProvider.capabilities.supportsMultimodalImage,
+      activeProvider.displayName,
+      effectiveWorkspaceRoot,
+      pushToast,
+    ],
   );
 
   const handleRemoveExternalFile = React.useCallback((attachmentId: string) => {
@@ -835,8 +1029,7 @@ export function ComposerBar({
     });
   }, []);
 
-  const handleClearDraft = React.useCallback(() => {
-    setDraftWithSync('');
+  const handleClearExternalFiles = React.useCallback(() => {
     setExternalFiles((prev) => {
       for (const item of prev) {
         if (item.previewUrl?.startsWith('blob:')) {
@@ -845,8 +1038,13 @@ export function ComposerBar({
       }
       return [];
     });
+  }, []);
+
+  const handleClearDraft = React.useCallback(() => {
+    setDraftWithSync('');
+    handleClearExternalFiles();
     closePopovers();
-  }, [closePopovers, setDraftWithSync]);
+  }, [closePopovers, handleClearExternalFiles, setDraftWithSync]);
 
   const {
     runningMode,
@@ -872,6 +1070,10 @@ export function ComposerBar({
     isTurnRunning,
     capabilitySummary,
     closePopovers,
+    externalFiles,
+    onClearExternalFiles: handleClearExternalFiles,
+    supportsMultimodalImage: activeProvider.capabilities.supportsMultimodalImage,
+    isLocalDaemon,
     onClearDraft: handleClearDraft,
     onSubmitDraft,
     onLocalQueueEnqueue,
@@ -1027,8 +1229,9 @@ export function ComposerBar({
       setLocalProviderId(nextProvider.providerId);
       onProviderChange?.(nextProvider);
       onHarnessChange?.(nextProvider.harnessKind);
+      triggerProviderWarmup(nextProvider, false);
     },
-    [onHarnessChange, onProviderChange],
+    [onHarnessChange, onProviderChange, triggerProviderWarmup],
   );
 
   const resolveChipMeta = React.useCallback(
@@ -1082,12 +1285,32 @@ export function ComposerBar({
       : effectiveChatStyle === 'editorial-study'
         ? 'max-w-[720px]'
         : 'max-w-[740px]';
+  const effectiveBarContextUsage = React.useMemo<ContextWindowUsageInfo | null>(() => {
+    if (resolvedMode !== 'chat') return null;
+    if (contextUsage) return contextUsage;
+    return deriveEffectiveContextWindowUsage({
+      contextWindow,
+      latestTurnUsage,
+      sessionUsage,
+      resolvedModelMeta: activeModelMetadata,
+    });
+  }, [activeModelMetadata, contextUsage, contextWindow, latestTurnUsage, resolvedMode, sessionUsage]);
+
   const precisionProgressPct =
-    contextUsage &&
-    Number.isFinite(contextUsage.usedTokens) &&
-    Number.isFinite(contextUsage.maxTokens) &&
-    contextUsage.maxTokens > 0
-      ? Math.max(4, Math.min(100, Math.round((contextUsage.usedTokens / contextUsage.maxTokens) * 100)))
+    effectiveBarContextUsage &&
+    Number.isFinite(effectiveBarContextUsage.usedTokens) &&
+    Number.isFinite(effectiveBarContextUsage.maxTokens) &&
+    effectiveBarContextUsage.maxTokens > 0 &&
+    effectiveBarContextUsage.usedTokens > 0
+      ? Math.max(
+          4,
+          Math.min(
+            100,
+            Math.round(
+              (effectiveBarContextUsage.usedTokens / effectiveBarContextUsage.maxTokens) * 100,
+            ),
+          ),
+        )
       : 0;
 
   return (
@@ -1270,6 +1493,7 @@ export function ComposerBar({
               onForkToWelcome={onForkToWelcome}
               onOpenSettings={onOpenSettings}
               configOptions={activeConfigOptions}
+              warmingUp={resolvedMode === 'welcome' && warmingProviderId === activeProvider.providerId}
               fallbackModelLabel={sessionSummary?.modelId || undefined}
               onChangeConfigOption={handleChangeConfigOption}
               onPickExternalFiles={() => fileInputRef.current?.click()}
@@ -1299,6 +1523,7 @@ export function ComposerBar({
             onOpenConnectNodes={onOpenConnectNodes}
             onOpenProjectSettings={onOpenProjectSettings}
             contextUsage={contextUsage}
+            modelMetadata={activeModelMetadata}
             onCompactContext={effectiveSessionId ? handleCompactContext : undefined}
             compactDisabled={isDisconnected || sendingCommand}
             draftSkillNames={draftSkillNames}

@@ -58,6 +58,24 @@ type RightPanesActions = Pick<
 >;
 
 /**
+ * 判断跨右侧页签切换时是否可沿用当前 `selectedItemPath`。
+ *
+ * @remarks
+ * 仅在同一页签内或同属工作区文件路径语义域（`git` ↔ `files`）切换时保留选中路径；
+ * 跨 `browser`（标签 ID）或插件槽位（自定义条目 ID）切换时清空路径，避免跨语义串味，
+ * 但绝不影响目标页签支持 Sheet 时的展开保持（`sheetOpen`）。
+ */
+function preservesSelectedItemAcrossSwitch(
+  prevTab: RightSideTabId | null,
+  nextTab: RightSideTabId | null,
+): boolean {
+  if (!prevTab || !nextTab) return false;
+  if (prevTab === nextTab) return true;
+  const isFileDomain = (tab: RightSideTabId) => tab === 'git' || tab === 'files';
+  return isFileDomain(prevTab) && isFileDomain(nextTab);
+}
+
+/**
  * 构建右侧浮层分栏管理、插件槽位调度及 Sheet 展开互斥逻辑的动作切片。
  *
  * @internal
@@ -142,17 +160,18 @@ export const createRightPanesSlice: StateCreator<
     const openTabs = target.openTabs.includes(moduleId)
       ? target.openTabs
       : [...target.openTabs, moduleId];
+    const prevTab = getEffectiveActiveTab(target);
     const allowSheet = isSheetAllowedModule(moduleId);
-    const switchingAcrossBrowser =
-      (target.activeTab !== moduleId || Boolean(target.activePluginTabId)) &&
-      (moduleId === 'browser' || target.activeTab === 'browser');
+    const keepsSelection = preservesSelectedItemAcrossSwitch(prevTab, moduleId);
     const nextPane: RightPaneState = {
       ...target,
       openTabs,
       activeTab: moduleId,
       activePluginTabId: null,
-      sheetOpen: allowSheet && !switchingAcrossBrowser ? target.sheetOpen : false,
-      selectedItemPath: allowSheet && !switchingAcrossBrowser ? target.selectedItemPath : null,
+      // 已打开 Sheet 时切入支持 Sheet 的模块（git / files / browser）保持展开不收缩；
+      // 切入不支持 Sheet 的模块（board / terminal）立即收缩。
+      sheetOpen: allowSheet ? target.sheetOpen : false,
+      selectedItemPath: allowSheet && keepsSelection ? target.selectedItemPath : null,
     };
     const nextPanes: [RightPaneState, RightPaneState] =
       paneIdx === 0 ? [nextPane, prev.panes[1]] : [prev.panes[0], nextPane];
@@ -186,15 +205,17 @@ export const createRightPanesSlice: StateCreator<
         activePluginTabId = target.openPluginTabs[0] ?? null;
       }
     }
+    const prevTab = getEffectiveActiveTab(target);
     const effectiveTab: RightSideTabId | null = activePluginTabId ?? activeTab;
     const allowSheet = isSheetAllowedTab(effectiveTab, prev.rightSidePluginSlots);
+    const keepsSelection = preservesSelectedItemAcrossSwitch(prevTab, effectiveTab);
     const nextPane: RightPaneState = {
       ...target,
       openTabs,
       activeTab,
       activePluginTabId,
       sheetOpen: allowSheet ? target.sheetOpen : false,
-      selectedItemPath: allowSheet ? target.selectedItemPath : null,
+      selectedItemPath: allowSheet && keepsSelection ? target.selectedItemPath : null,
     };
     const nextPanes: [RightPaneState, RightPaneState] =
       paneIdx === 0 ? [nextPane, prev.panes[1]] : [prev.panes[0], nextPane];
@@ -263,15 +284,17 @@ export const createRightPanesSlice: StateCreator<
       ? target.openPluginTabs
       : [...target.openPluginTabs, tabId];
 
+    const prevTab = getEffectiveActiveTab(target);
     const shouldAutoOpenSheet = slot.sheet.enabled && slot.sheet.policy === 'sheet-on-open';
     const allowSheet = slot.sheet.enabled && slot.sheet.policy !== 'locked-compact';
+    const keepsSelection = preservesSelectedItemAcrossSwitch(prevTab, tabId);
 
     const nextTarget: RightPaneState = {
       ...target,
       openPluginTabs,
       activePluginTabId: tabId,
       sheetOpen: shouldAutoOpenSheet ? true : allowSheet ? target.sheetOpen : false,
-      selectedItemPath: allowSheet ? target.selectedItemPath : null,
+      selectedItemPath: allowSheet && keepsSelection ? target.selectedItemPath : null,
     };
 
     const otherIdx: 0 | 1 = paneIdx === 0 ? 1 : 0;
@@ -310,15 +333,17 @@ export const createRightPanesSlice: StateCreator<
       }
     }
 
+    const prevTab = getEffectiveActiveTab(target);
     const effectiveTab: RightSideTabId | null = activePluginTabId ?? activeTab;
     const allowSheet = isSheetAllowedTab(effectiveTab, prev.rightSidePluginSlots);
+    const keepsSelection = preservesSelectedItemAcrossSwitch(prevTab, effectiveTab);
     const nextPane: RightPaneState = {
       ...target,
       openPluginTabs,
       activePluginTabId,
       activeTab,
       sheetOpen: allowSheet ? target.sheetOpen : false,
-      selectedItemPath: allowSheet ? target.selectedItemPath : null,
+      selectedItemPath: allowSheet && keepsSelection ? target.selectedItemPath : null,
     };
     const nextPanes: [RightPaneState, RightPaneState] =
       paneIdx === 0 ? [nextPane, prev.panes[1]] : [prev.panes[0], nextPane];

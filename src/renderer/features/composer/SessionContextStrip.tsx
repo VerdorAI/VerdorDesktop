@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import type { ProjectMount__Output, WorktreeInfo__Output } from '@shared/types/index';
+import type { ContextWindowSummary, SessionUsageSummary } from '@/entities/timeline';
 import {
   SessionSkillsPopover,
   resolveSkillScopeMeta,
@@ -33,6 +34,14 @@ import {
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
+import {
+  collectModelMetadataQueries,
+  formatContextBadgeText,
+  protoConfigOptionsToSessionConfigOptions,
+  resolveActiveModelMetadata,
+  type ResolvedModelDisplayMeta,
+} from './providerCatalog';
+import { useResolvedModelsMetadata } from './useModelMetadataCatalog';
 
 // ==============================
 // 导出会话上下文底座带属性契约
@@ -58,6 +67,12 @@ export interface ContextWindowUsageInfo {
   readonly cacheWriteTokens?: number;
   /** 累计估算费用（美元）。 */
   readonly costUsd?: number;
+  /** 当前模型显示名称（可选）。 */
+  readonly modelDisplayName?: string;
+  /** 当前上下文上限是否为默认回退估算值（未命中配置或远端模型目录时为 `true`）。 */
+  readonly isEstimatedMax?: boolean;
+  /** 本次水位是否已由自动或手动上下文压缩重置校准。 */
+  readonly compacted?: boolean;
 }
 
 /**
@@ -78,8 +93,10 @@ export interface SessionContextStripProps {
   onOpenConnectNodes?: () => void;
   /** 点击项目菜单中「管理项目库…」的回调（通常跳至设置项目库）。 */
   onOpenProjectSettings?: () => void;
-  /** 可选外部覆盖的上下文窗口用量（未提供时自动从 `useSessionStore.view.sessionUsage` 推导）。 */
+  /** 可选外部覆盖的上下文窗口用量（未提供时自动从 `useSessionStore` 推导）。 */
   contextUsage?: ContextWindowUsageInfo | null;
+  /** 可选由父级传入的已匹配模型元信息（省略时组件自动按当前会话解析）。 */
+  modelMetadata?: ResolvedModelDisplayMeta | null;
   /** 点击「立即触发 `/compact` 压缩上下文」时的回调。 */
   onCompactContext?: () => void;
   /** 是否允许执行 `/compact`（正发送中或断连时置灰）。 */
@@ -102,12 +119,99 @@ export interface SessionContextStripProps {
 export function formatCompactTokenCount(tokens: number): string {
   if (!Number.isFinite(tokens) || tokens <= 0) return '0';
   if (tokens >= 1_000_000) {
-    return `${(tokens / 1_000_000).toFixed(tokens >= 10_000_000 ? 0 : 1)}M`;
+    return `${(tokens / 1_000_000).toFixed(tokens >= 10_000_000 ? 0 : 1).replace(/\.0$/, '')}M`;
   }
   if (tokens >= 1000) {
     return `${(tokens / 1000).toFixed(tokens >= 100_000 ? 0 : 1)}k`;
   }
   return String(Math.round(tokens));
+}
+
+/**
+ * 统一计算当前会话真实生效的上下文窗口占用量（严格与全会话累计计费 `sessionUsage` 解耦）。
+ *
+ * @remarks
+ * - 优先消费后端显式校准的 `contextWindow`（单步上下文水位或自动/手动 Compact 后的重置值）；
+ * - 仅在兼容旧版守护进程未提供 `contextWindow` 时回退至单轮 `latestTurnUsage`，**绝不回退至全会话累计 `sessionUsage`**；
+ * - 对单步已用 Token 施加物理窗口上限夹紧（`<= maxTokens`），避免整轮多步累计突破窗口上限；
+ * - 费用（`costUsd`）独立读取全会话累计费用，与上下文窗口占用互不干扰。
+ */
+export function deriveEffectiveContextWindowUsage(params: {
+  readonly contextWindow?: ContextWindowSummary | null;
+  readonly latestTurnUsage?: SessionUsageSummary | null;
+  readonly sessionUsage?: SessionUsageSummary | null;
+  readonly resolvedModelMeta?: ResolvedModelDisplayMeta | null;
+}): ContextWindowUsageInfo {
+  const { contextWindow, latestTurnUsage, sessionUsage, resolvedModelMeta } = params;
+  const reportedMax =
+    contextWindow && contextWindow.maxTokens > 0 ? contextWindow.maxTokens : 0;
+  const catalogMax =
+    resolvedModelMeta && resolvedModelMeta.contextWindow > 0
+      ? resolvedModelMeta.contextWindow
+      : 0;
+  const matchedMax = reportedMax > 0 ? reportedMax : catalogMax;
+  const maxTokens = matchedMax > 0 ? matchedMax : 200_000;
+  const costUsd = sessionUsage?.costUsd ?? latestTurnUsage?.costUsd;
+
+  if (contextWindow) {
+    const usedTokens = Math.min(Math.max(0, contextWindow.usedTokens), maxTokens);
+    const hasStepBreakdown =
+      contextWindow.inputTokens > 0 ||
+      contextWindow.outputTokens > 0 ||
+      contextWindow.cacheReadTokens > 0 ||
+      contextWindow.cacheWriteTokens > 0;
+    return {
+      usedTokens,
+      maxTokens,
+      ...(hasStepBreakdown
+        ? {
+            inputTokens: contextWindow.inputTokens,
+            outputTokens: contextWindow.outputTokens,
+            thoughtTokens: contextWindow.thoughtTokens,
+            cacheReadTokens: contextWindow.cacheReadTokens,
+            cacheWriteTokens: contextWindow.cacheWriteTokens,
+          }
+        : contextWindow.thoughtTokens > 0
+          ? { thoughtTokens: contextWindow.thoughtTokens }
+          : {}),
+      costUsd,
+      modelDisplayName: resolvedModelMeta?.displayName,
+      isEstimatedMax: matchedMax === 0,
+      compacted: contextWindow.compacted,
+    };
+  }
+
+  // 旧版守护进程降级：仅取单轮 latestTurnUsage（绝不回退到全会话累计 sessionUsage），并夹紧至物理窗口上限。
+  const rawUsed = latestTurnUsage
+    ? Math.max(
+        0,
+        (latestTurnUsage.inputTokens || 0) +
+          (latestTurnUsage.outputTokens || 0) +
+          (latestTurnUsage.cacheReadTokens || 0) +
+          (latestTurnUsage.cacheWriteTokens || 0),
+      )
+    : 0;
+  const usedTokens = Math.min(rawUsed, maxTokens);
+  const clampedOvercount = rawUsed > maxTokens;
+
+  return {
+    usedTokens,
+    maxTokens,
+    ...(!clampedOvercount && latestTurnUsage
+      ? {
+          inputTokens: latestTurnUsage.inputTokens ?? 0,
+          outputTokens: latestTurnUsage.outputTokens ?? 0,
+          thoughtTokens: latestTurnUsage.thoughtTokens ?? 0,
+          cacheReadTokens: latestTurnUsage.cacheReadTokens ?? 0,
+          cacheWriteTokens: latestTurnUsage.cacheWriteTokens ?? 0,
+        }
+      : latestTurnUsage?.thoughtTokens
+        ? { thoughtTokens: latestTurnUsage.thoughtTokens }
+        : {}),
+    costUsd,
+    modelDisplayName: resolvedModelMeta?.displayName,
+    isEstimatedMax: matchedMax === 0,
+  };
 }
 
 // ==============================
@@ -133,6 +237,7 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
   onOpenConnectNodes,
   onOpenProjectSettings,
   contextUsage,
+  modelMetadata: propModelMetadata,
   onCompactContext,
   compactDisabled = false,
   draftSkillNames = [],
@@ -144,7 +249,10 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
   const connection = useConnectionStore((s) => s.connection);
 
   const sessionSummary = useSessionStore((s) => s.view.session);
-  const sessionUsage = useSessionStore((s) => s.view.sessionUsage);
+  const sessionUsage = useSessionStore((s) => s.view?.sessionUsage ?? null);
+  const latestTurnUsage = useSessionStore((s) => s.view?.latestTurnUsage ?? null);
+  const contextWindow = useSessionStore((s) => s.view?.contextWindow ?? null);
+  const viewConfigOptions = useSessionStore((s) => s.view?.configOptions ?? []);
 
   const registeredRepos = useProjectStore((s) => s.registeredRepos);
   const projectsById = useProjectStore((s) => s.projectsById);
@@ -305,28 +413,61 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
     workspaceRoot,
   ]);
 
+  const localConfigOptions = React.useMemo(
+    () =>
+      protoConfigOptionsToSessionConfigOptions(
+        viewConfigOptions.length > 0 ? viewConfigOptions : sessionSummary?.configOptions ?? [],
+      ),
+    [sessionSummary?.configOptions, viewConfigOptions],
+  );
+  const fallbackQueries = React.useMemo(
+    () =>
+      propModelMetadata !== undefined || isWelcome
+        ? []
+        : collectModelMetadataQueries(localConfigOptions, sessionSummary?.modelProvider, {
+            providerId: sessionSummary?.modelProvider,
+            modelId: sessionSummary?.modelId,
+          }),
+    [
+      isWelcome,
+      localConfigOptions,
+      propModelMetadata,
+      sessionSummary?.modelId,
+      sessionSummary?.modelProvider,
+    ],
+  );
+  const fallbackResolvedMap = useResolvedModelsMetadata(fallbackQueries, {
+    enabled: !isWelcome && propModelMetadata === undefined && connection.status === 'connected',
+    nodeKey,
+  });
+  const resolvedModelMeta = React.useMemo<ResolvedModelDisplayMeta | null>(() => {
+    if (propModelMetadata !== undefined) {
+      return propModelMetadata;
+    }
+    return resolveActiveModelMetadata({
+      configOptions: localConfigOptions,
+      modelProvider: sessionSummary?.modelProvider,
+      modelId: sessionSummary?.modelId,
+      resolvedByKey: fallbackResolvedMap,
+    });
+  }, [
+    fallbackResolvedMap,
+    localConfigOptions,
+    propModelMetadata,
+    sessionSummary?.modelId,
+    sessionSummary?.modelProvider,
+  ]);
+
   const effectiveContextUsage = React.useMemo<ContextWindowUsageInfo | null>(() => {
     if (isWelcome) return null;
     if (contextUsage) return contextUsage;
-    const used = sessionUsage
-      ? Math.max(
-          0,
-          (sessionUsage.inputTokens || 0) +
-            (sessionUsage.outputTokens || 0) +
-            (sessionUsage.cacheReadTokens || 0),
-        )
-      : 0;
-    return {
-      usedTokens: used,
-      maxTokens: 200_000,
-      inputTokens: sessionUsage?.inputTokens ?? 0,
-      outputTokens: sessionUsage?.outputTokens ?? 0,
-      thoughtTokens: sessionUsage?.thoughtTokens ?? 0,
-      cacheReadTokens: sessionUsage?.cacheReadTokens ?? 0,
-      cacheWriteTokens: sessionUsage?.cacheWriteTokens ?? 0,
-      costUsd: sessionUsage?.costUsd,
-    };
-  }, [contextUsage, isWelcome, sessionUsage]);
+    return deriveEffectiveContextWindowUsage({
+      contextWindow,
+      latestTurnUsage,
+      sessionUsage,
+      resolvedModelMeta,
+    });
+  }, [contextUsage, contextWindow, isWelcome, latestTurnUsage, resolvedModelMeta, sessionUsage]);
 
   const ctxPct = React.useMemo(() => {
     if (!effectiveContextUsage || effectiveContextUsage.maxTokens <= 0) return 0;
@@ -971,6 +1112,19 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
                       </svg>
                     </span>
                     <span className="text-[12.5px] font-semibold text-foreground">上下文窗口</span>
+                    {effectiveContextUsage.compacted ? (
+                      <span
+                        data-slot="context-strip-compacted-badge"
+                        className="shrink-0 rounded-md border border-primary/25 bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary"
+                      >
+                        已压缩
+                      </span>
+                    ) : null}
+                    {effectiveContextUsage.modelDisplayName ? (
+                      <span className="max-w-[130px] truncate rounded-md border border-[var(--popover-hairline)] bg-background/60 px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground">
+                        {effectiveContextUsage.modelDisplayName}
+                      </span>
+                    ) : null}
                   </div>
                   <span
                     className={cn(
@@ -1000,6 +1154,11 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
                       <span>
                         {effectiveContextUsage.usedTokens.toLocaleString()} /{' '}
                         {effectiveContextUsage.maxTokens.toLocaleString()}
+                        {effectiveContextUsage.isEstimatedMax ? (
+                          <span className="ml-1 font-sans text-[10px] text-muted-foreground/75">
+                            (默认估算)
+                          </span>
+                        ) : null}
                       </span>
                       {typeof effectiveContextUsage.costUsd === 'number' &&
                       effectiveContextUsage.costUsd > 0 ? (
@@ -1009,6 +1168,46 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
                       ) : null}
                     </div>
                   </div>
+
+                  {resolvedModelMeta &&
+                  (resolvedModelMeta.reasoning ||
+                    resolvedModelMeta.attachment ||
+                    resolvedModelMeta.toolCall ||
+                    resolvedModelMeta.inputModalities.length > 0 ||
+                    (resolvedModelMeta.maxOutputTokens ?? 0) > 0) ? (
+                    <div
+                      data-slot="context-strip-model-capabilities"
+                      className="flex flex-wrap items-center gap-1 text-[10.5px] text-muted-foreground"
+                    >
+                      {resolvedModelMeta.reasoning ? (
+                        <span className="rounded-md border border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] px-1.5 py-0.5">
+                          深度推理
+                        </span>
+                      ) : null}
+                      {resolvedModelMeta.inputModalities.some(
+                        (m) => m.toLowerCase() === 'image',
+                      ) ? (
+                        <span className="rounded-md border border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] px-1.5 py-0.5">
+                          视觉输入
+                        </span>
+                      ) : null}
+                      {resolvedModelMeta.attachment ? (
+                        <span className="rounded-md border border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] px-1.5 py-0.5">
+                          附件理解
+                        </span>
+                      ) : null}
+                      {resolvedModelMeta.toolCall ? (
+                        <span className="rounded-md border border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] px-1.5 py-0.5">
+                          工具调用
+                        </span>
+                      ) : null}
+                      {(resolvedModelMeta.maxOutputTokens ?? 0) > 0 ? (
+                        <span className="rounded-md border border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] px-1.5 py-0.5 font-mono tabular">
+                          上限 {formatContextBadgeText(resolvedModelMeta.maxOutputTokens)} 输出
+                        </span>
+                      ) : null}
+                    </div>
+                  ) : null}
 
                   {(effectiveContextUsage.inputTokens !== undefined ||
                     effectiveContextUsage.outputTokens !== undefined ||

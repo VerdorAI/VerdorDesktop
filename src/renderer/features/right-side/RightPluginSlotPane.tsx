@@ -15,6 +15,8 @@ import {
   type RightSidePluginSlot,
 } from '@/stores/ui.store';
 import { RightPluginIcon } from './RightModuleIcon';
+import { SheetContentLoading } from './SheetContentLoading';
+import { useSheetExpandPhaseContext } from './sheetExpandPhase';
 
 // ==============================
 // 导出组件 Props 接口（内部子组件）
@@ -73,6 +75,7 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
   const hasLivePlugin = usePluginStore((s) =>
     s.plugins.some((p) => p.pluginId === slot.pluginId),
   );
+  const { contentReady } = useSheetExpandPhaseContext();
 
   const sheetRef = React.useRef<HTMLDivElement | null>(null);
   const sheetPreset = React.useMemo(
@@ -142,7 +145,9 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
             data-plugin-view-slot="sheet"
             className="min-h-0 flex-1 overflow-y-auto p-4 text-[12.5px]"
           >
-            {hasLivePlugin ? (
+            {!contentReady ? (
+              <SheetContentLoading variant="plugin" label="正在准备扩展视图…" className="p-0" />
+            ) : hasLivePlugin ? (
               <PluginPaneContent
                 pluginId={slot.pluginId}
                 slot="sheet"

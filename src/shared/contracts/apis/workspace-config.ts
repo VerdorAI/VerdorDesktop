@@ -11,8 +11,14 @@ import type {
   CommitWorkspaceChangesResponse__Output,
   ConnectionState,
   CreateWorktreeInput,
+  DeleteModelProviderInput,
+  DeleteModelProviderResponse__Output,
+  DeleteProviderAuthInput,
+  DeleteProviderAuthResponse__Output,
   DiscardWorkspaceFilesInput,
   DiscardWorkspaceFilesResponse__Output,
+  FetchProviderModelsInput,
+  FetchProviderModelsResponse__Output,
   GetConfigSummaryResponse__Output,
   GetDiagnosticsResponse__Output,
   GetFileDiffInput,
@@ -24,21 +30,31 @@ import type {
   ListDirectoryResponse__Output,
   ListSkillsInput,
   MentionCandidate__Output,
+  ModelProviderSummary__Output,
   NoticeFrame__Output,
+  ProviderPreset__Output,
   ReadWorkspaceFileInput,
   ReadWorkspaceFileResult,
   RemoveWorktreeInput,
+  ResolveModelMetadataInput,
+  ResolveModelMetadataResponse__Output,
   SerializedBackgroundFrame,
   SessionServerFrame__Output,
   SessionSnapshotRefreshEvent,
+  SetProviderAuthInput,
+  SetProviderAuthResponse__Output,
   SkillInfo__Output,
   SlashCommandInfo__Output,
   StageWorkspaceFilesInput,
   StageWorkspaceFilesResponse__Output,
   StreamErrorEvent,
+  TestProviderConnectionInput,
+  TestProviderConnectionResponse__Output,
   UpdateHarnessConfigInput,
   UpdateSessionSkillsInput,
   UpdateSessionSkillsResult,
+  UpdateSettingsInput,
+  UpsertModelProviderInput,
   WatchWorkspaceDirsInput,
   WatchWorkspaceDirsResponse__Output,
   WorktreeInfo__Output,
@@ -148,6 +164,14 @@ export interface WorkspaceDirectBridge {
    * 对应通道 {@link IPC_INVOKE.workspaceUpdateSessionSkills}。
    */
   updateSessionSkills(req: UpdateSessionSkillsInput): Promise<UpdateSessionSkillsResult>;
+
+  /**
+   * 同步解析渲染层拖拽或文件选择器产生的本地 `File` 对象对应的真实本机磁盘路径。
+   *
+   * @remarks
+   * 在 Electron 运行时通过 `webUtils.getPathForFile` 返回本机绝对路径；纯 Web 或内存剪贴板图像返回空串 `''`。
+   */
+  getPathForFile?(file: unknown): string;
 }
 
 /**
@@ -188,6 +212,15 @@ export interface ConfigDesktopApi {
   getDiagnostics(): Promise<GetDiagnosticsResponse__Output>;
 
   /**
+   * 批量解析模型上下文窗口、模态与能力元信息（本地配置优先，回退至 models.dev 目录缓存）。
+   *
+   * @remarks 对应通道 {@link IPC_INVOKE.configResolveModelMetadata}；旧版 Preload 或旧版 Daemon 可能缺省。
+   * @param req - 模型元信息批量查询载荷
+   * @returns 匹配结果与目录元信息快照
+   */
+  resolveModelMetadata?(req: ResolveModelMetadataInput): Promise<ResolveModelMetadataResponse__Output>;
+
+  /**
    * 更新指定执行引擎（Harness）的非敏感配置项（含隔离模式切换）。
    *
    * @remarks 对应通道 {@link IPC_INVOKE.configUpdateHarness}；旧版 Preload 可能缺省，由适配器层统一兜底。
@@ -195,14 +228,62 @@ export interface ConfigDesktopApi {
    * @returns 持久化更新后的 Harness 配置摘要
    */
   updateHarnessConfig?(req: UpdateHarnessConfigInput): Promise<HarnessConfigSummary__Output>;
+
+  /** 更新全局默认模型、思考深度与 Bamboo 平台内置高阶能力配置。 */
+  updateSettings?(req: UpdateSettingsInput): Promise<GetConfigSummaryResponse__Output>;
+
+  /** 新增或更新模型服务商端点与模型列表配置。 */
+  upsertModelProvider?(req: UpsertModelProviderInput): Promise<ModelProviderSummary__Output>;
+
+  /** 删除指定模型服务商及其关联凭据。 */
+  deleteModelProvider?(req: DeleteModelProviderInput): Promise<DeleteModelProviderResponse__Output>;
+
+  /** Write-Only 单向写入服务商 API 密钥或环境变量引用（绝不落盘客户端、绝不回传明文）。 */
+  setProviderAuth?(req: SetProviderAuthInput): Promise<SetProviderAuthResponse__Output>;
+
+  /** 清除指定模型服务商已保存的凭据。 */
+  deleteProviderAuth?(req: DeleteProviderAuthInput): Promise<DeleteProviderAuthResponse__Output>;
+
+  /** 按协议方言执行服务商鉴权连通测速（支持草稿内存试测）。 */
+  testProviderConnection?(
+    req: TestProviderConnectionInput,
+  ): Promise<TestProviderConnectionResponse__Output>;
+
+  /** 按协议方言在线拉取服务商可用模型列表并富化元信息。 */
+  fetchProviderModels?(
+    req: FetchProviderModelsInput,
+  ): Promise<FetchProviderModelsResponse__Output>;
+
+  /** 获取守护进程权威内置的预置模型服务商模板清单。 */
+  listProviderPresets?(): Promise<ProviderPreset__Output[]>;
 }
 
 /**
- * 对应 `verdor.core.v1.ConfigService` 的增量非敏感写操作桥接契约。
+ * 对应 `verdor.core.v1.ConfigService` 的增量配置读写与 Write-Only 凭据托管桥接契约。
  */
 export interface ConfigWriteBridge {
   /** 更新指定执行引擎（Harness）的非敏感配置项（含 `isolationMode` 隔离模式切换）。 */
   updateHarnessConfig(req: UpdateHarnessConfigInput): Promise<HarnessConfigSummary__Output>;
+  /** 更新全局默认模型、思考深度与 Bamboo 平台内置高阶能力配置。 */
+  updateSettings(req: UpdateSettingsInput): Promise<GetConfigSummaryResponse__Output>;
+  /** 新增或更新模型服务商端点与模型列表配置。 */
+  upsertModelProvider(req: UpsertModelProviderInput): Promise<ModelProviderSummary__Output>;
+  /** 删除指定模型服务商及其关联凭据。 */
+  deleteModelProvider(req: DeleteModelProviderInput): Promise<DeleteModelProviderResponse__Output>;
+  /** Write-Only 单向写入服务商 API 密钥或环境变量引用（响应仅返回脱敏掩码）。 */
+  setProviderAuth(req: SetProviderAuthInput): Promise<SetProviderAuthResponse__Output>;
+  /** 清除指定模型服务商已保存的凭据。 */
+  deleteProviderAuth(req: DeleteProviderAuthInput): Promise<DeleteProviderAuthResponse__Output>;
+  /** 按协议方言执行服务商鉴权连通测速（支持草稿内存试测）。 */
+  testProviderConnection(
+    req: TestProviderConnectionInput,
+  ): Promise<TestProviderConnectionResponse__Output>;
+  /** 按协议方言在线拉取服务商可用模型列表并富化元信息。 */
+  fetchProviderModels(
+    req: FetchProviderModelsInput,
+  ): Promise<FetchProviderModelsResponse__Output>;
+  /** 获取守护进程权威内置的预置模型服务商模板清单。 */
+  listProviderPresets(): Promise<ProviderPreset__Output[]>;
 }
 
 // ==============================

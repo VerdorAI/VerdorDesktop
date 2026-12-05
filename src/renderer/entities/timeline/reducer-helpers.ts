@@ -8,6 +8,7 @@
  */
 
 import type {
+  ContextWindowSummary,
   RepoContext,
   SessionUsageSummary,
   SessionViewState,
@@ -175,6 +176,44 @@ export function buildUsage(
     cacheWriteTokens: Number.parseInt(raw.cacheWriteTokens || '0', 10) || 0,
     thoughtTokens: Number.parseInt(raw.thoughtTokens || '0', 10) || 0,
     costUsd: raw.costUsd || 0,
+  };
+}
+
+/**
+ * 将服务端 Proto `ContextWindowMetrics` 转换为渲染层数字结构 {@link ContextWindowSummary}。
+ *
+ * @internal
+ */
+export function buildContextWindow(
+  raw:
+    | {
+        usedTokens?: string | number;
+        maxTokens?: string | number;
+        inputTokens?: string | number;
+        outputTokens?: string | number;
+        thoughtTokens?: string | number;
+        cacheReadTokens?: string | number;
+        cacheWriteTokens?: string | number;
+        compacted?: boolean;
+      }
+    | null
+    | undefined,
+): ContextWindowSummary | null {
+  if (!raw) return null;
+  const parseNum = (v: string | number | undefined): number => {
+    if (typeof v === 'number') return Number.isFinite(v) && v > 0 ? Math.round(v) : 0;
+    const parsed = Number.parseInt(v || '0', 10);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  };
+  return {
+    usedTokens: parseNum(raw.usedTokens),
+    maxTokens: parseNum(raw.maxTokens),
+    inputTokens: parseNum(raw.inputTokens),
+    outputTokens: parseNum(raw.outputTokens),
+    thoughtTokens: parseNum(raw.thoughtTokens),
+    cacheReadTokens: parseNum(raw.cacheReadTokens),
+    cacheWriteTokens: parseNum(raw.cacheWriteTokens),
+    compacted: Boolean(raw.compacted),
   };
 }
 

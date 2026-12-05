@@ -8,6 +8,9 @@ export interface UpsertModelProviderRequest {
   'api'?: (string);
   'headers'?: ({[key: string]: string});
   'models'?: (_verdor_core_v1_ModelDefinition)[];
+  'displayName'?: (string);
+  'presetId'?: (string);
+  'authOptional'?: (boolean);
 }
 
 export interface UpsertModelProviderRequest__Output {
@@ -16,4 +19,7 @@ export interface UpsertModelProviderRequest__Output {
   'api': (string);
   'headers': ({[key: string]: string});
   'models': (_verdor_core_v1_ModelDefinition__Output)[];
+  'displayName': (string);
+  'presetId': (string);
+  'authOptional': (boolean);
 }

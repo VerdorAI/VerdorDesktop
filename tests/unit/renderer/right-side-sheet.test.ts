@@ -182,9 +182,10 @@ describe('Right Side v2 container, Sheet adaptive sizing, split exclusivity & bl
     expect(useUiStore.getState().panes[1].sheetOpen).toBe(false);
   });
 
-  it('auto-collapses Sheet and blocks re-expansion when switching into locked-compact modules (board/terminal) while allowing sheet-on-select for browser', () => {
+  it('preserves open Sheet when switching across Sheet-capable tabs (git/files/browser/plugin) and auto-collapses when switching into locked-compact tabs (board/terminal)', () => {
     const store = useUiStore.getState();
 
+    // 1. 已打开 Sheet 时切入不支持 Sheet 的模块（board / terminal）：必须立即收缩并禁止重开
     for (const lockedModule of ['board', 'terminal'] as const) {
       store.openModuleInPane(0, 'git');
       store.selectItemForSheet(0, 'src/renderer/stores/ui.store.ts');
@@ -193,24 +194,57 @@ describe('Right Side v2 container, Sheet adaptive sizing, split exclusivity & bl
       store.openModuleInPane(0, lockedModule);
       expect(useUiStore.getState().panes[0].activeTab).toBe(lockedModule);
       expect(useUiStore.getState().panes[0].sheetOpen).toBe(false);
+      expect(useUiStore.getState().panes[0].selectedItemPath).toBeNull();
 
       // 处于锁定紧凑模块时，强行选中文件不得重新撑开 Sheet
       store.selectItemForSheet(0, 'src/renderer/stores/ui.store.ts');
       expect(useUiStore.getState().panes[0].sheetOpen).toBe(false);
     }
 
-    // 切入 browser 模块时默认合上展示标签列表，选中标签后允许展开 Sheet
+    // 2. 已打开 Sheet 时在支持 Sheet 的模块间切换：保持 Sheet 展开不收缩
+    // 2a. git <-> files（共享工作区文件路径域）：保留 sheetOpen 且沿用 selectedItemPath
     store.openModuleInPane(0, 'git');
     store.selectItemForSheet(0, 'src/renderer/stores/ui.store.ts');
+    store.openModuleInPane(0, 'files');
+    expect(useUiStore.getState().panes[0].activeTab).toBe('files');
+    expect(useUiStore.getState().panes[0].sheetOpen).toBe(true);
+    expect(useUiStore.getState().panes[0].selectedItemPath).toBe('src/renderer/stores/ui.store.ts');
+
+    // 2b. files -> browser（均支持 Sheet，跨语义域）：保持 sheetOpen 为 true，不把文件路径串进 browser
     store.openModuleInPane(0, 'browser');
     expect(useUiStore.getState().panes[0].activeTab).toBe('browser');
-    expect(useUiStore.getState().panes[0].sheetOpen).toBe(false);
+    expect(useUiStore.getState().panes[0].sheetOpen).toBe(true);
+    expect(useUiStore.getState().panes[0].selectedItemPath).toBeNull();
 
+    // 2c. browser -> git（均支持 Sheet，跨语义域）：保持 sheetOpen 为 true，清空 browser tabId
     store.selectItemForSheet(0, 'tab-1');
     expect(useUiStore.getState().panes[0].sheetOpen).toBe(true);
-    expect(useUiStore.getState().panes[0].selectedItemPath).toBe('tab-1');
+    store.openModuleInPane(0, 'git');
+    expect(useUiStore.getState().panes[0].activeTab).toBe('git');
+    expect(useUiStore.getState().panes[0].sheetOpen).toBe(true);
+    expect(useUiStore.getState().panes[0].selectedItemPath).toBeNull();
 
-    // 关闭全部标签页后回到 Launchpad（activeTab === null），Sheet 同步保持关闭
+    // 2d. 切入支持 Sheet 的插件槽位保持展开，切入 locked-compact 插件槽位自动收缩
+    store.registerRightSidePluginSlot({
+      pluginId: 'demo-sheet-plugin',
+      title: '演示详情',
+      register: true,
+      sheet: { enabled: true, policy: 'sheet-on-select' },
+    });
+    store.registerRightSidePluginSlot({
+      pluginId: 'demo-compact-plugin',
+      title: '演示紧凑',
+      register: true,
+      sheet: { enabled: false, policy: 'locked-compact' },
+    });
+    store.openPluginInPane(0, 'demo-sheet-plugin');
+    expect(useUiStore.getState().panes[0].sheetOpen).toBe(true);
+    store.openPluginInPane(0, 'demo-compact-plugin');
+    expect(useUiStore.getState().panes[0].sheetOpen).toBe(false);
+
+    // 3. 关闭全部标签页后回到 Launchpad（activeTab === null），Sheet 同步保持关闭
+    store.closePluginTabInPane(0, 'demo-sheet-plugin');
+    store.closePluginTabInPane(0, 'demo-compact-plugin');
     const openTabs = [...useUiStore.getState().panes[0].openTabs];
     for (const tab of openTabs) {
       store.closeTabInPane(0, tab);

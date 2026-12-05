@@ -7,6 +7,7 @@ export interface SetProviderAuthResponse {
   'authConfigured'?: (boolean);
   'authType'?: (string);
   'authExpiresUnixMs'?: (number | string | Long);
+  'authHint'?: (string);
 }
 
 export interface SetProviderAuthResponse__Output {
@@ -14,4 +15,5 @@ export interface SetProviderAuthResponse__Output {
   'authConfigured': (boolean);
   'authType': (string);
   'authExpiresUnixMs': (string);
+  'authHint': (string);
 }

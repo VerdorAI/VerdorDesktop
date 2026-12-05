@@ -108,6 +108,7 @@ function makeConfigSummary(instructionPath: string): GetConfigSummaryResponse__O
       sha256: 'deadbeef1234567890',
       byteSize: '2048',
     },
+    bambooCapabilities: null,
   };
 }
 

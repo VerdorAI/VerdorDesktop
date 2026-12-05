@@ -1,19 +1,31 @@
 import { ipcMain } from 'electron';
 import { IPC_INVOKE } from '../../shared/contracts/channels';
-import type { UpdateHarnessConfigInput } from '../../shared/types';
+import type {
+  DeleteModelProviderInput,
+  DeleteProviderAuthInput,
+  FetchProviderModelsInput,
+  ResolveModelMetadataInput,
+  SetProviderAuthInput,
+  TestProviderConnectionInput,
+  UpdateHarnessConfigInput,
+  UpdateSettingsInput,
+  UpsertModelProviderInput,
+} from '../../shared/types';
 import type { ConnectionManager } from '../connection-manager';
 
 // ==============================
-// 导出严格脱敏的配置服务 IPC 注册函数
+// 导出 Write-Only 配置服务 IPC 注册函数
 // ==============================
 
 /**
- * `[Main]` 注册严格脱敏后的 `ConfigService` IPC 处理器。
+ * `[Main]` 注册严格遵守 Write-Only 安全边界的 `ConfigService` IPC 处理器。
  *
  * @remarks
- * 安全边界：仅透传由 VerdorDaemon 脱敏后的配置摘要（`getConfigSummary`）、非敏感 Harness
- * 隔离模式配置写回（`updateHarnessConfig`）、节点身份与 TLS 证书指纹（`getIdentity`）及诊断
- * 信息（`getDiagnostics`），**绝不向渲染进程返回或接收任何明文模型密钥、OAuth 凭据或 Bearer Token**。
+ * 安全边界（`design/0030`）：
+ * - 查询通道（`getConfigSummary`、`resolveModelMetadata`、`listProviderPresets`、`getIdentity`、
+ *   `getDiagnostics`）仅返回 VerdorDaemon 脱敏后的摘要与 `authHint` 掩码，**永不向渲染进程返回明文密钥**；
+ * - Write-Only 写入与探活通道（`setProviderAuth`、`testProviderConnection`、`fetchProviderModels` 等）
+ *   仅将渲染层瞬态输入单向透传至受保护 gRPC 通道，主进程绝不持久化至本地存储、绝不记入日志。
  *
  * @param manager - 主进程 {@link ConnectionManager} 实例
  * @returns 本模块注册的所有 `ipcMain.handle` 通道名称列表
@@ -22,6 +34,32 @@ export function registerConfigIpc(manager: ConnectionManager): string[] {
   const bridge = manager.getBridge();
 
   ipcMain.handle(IPC_INVOKE.configGetSummary, () => bridge.getConfigSummary());
+  ipcMain.handle(IPC_INVOKE.configUpdateSettings, (_evt, req: UpdateSettingsInput) =>
+    bridge.updateSettings(req),
+  );
+  ipcMain.handle(IPC_INVOKE.configUpsertModelProvider, (_evt, req: UpsertModelProviderInput) =>
+    bridge.upsertModelProvider(req),
+  );
+  ipcMain.handle(IPC_INVOKE.configDeleteModelProvider, (_evt, req: DeleteModelProviderInput) =>
+    bridge.deleteModelProvider(req),
+  );
+  ipcMain.handle(IPC_INVOKE.configSetProviderAuth, (_evt, req: SetProviderAuthInput) =>
+    bridge.setProviderAuth(req),
+  );
+  ipcMain.handle(IPC_INVOKE.configDeleteProviderAuth, (_evt, req: DeleteProviderAuthInput) =>
+    bridge.deleteProviderAuth(req),
+  );
+  ipcMain.handle(
+    IPC_INVOKE.configTestProviderConnection,
+    (_evt, req: TestProviderConnectionInput) => bridge.testProviderConnection(req),
+  );
+  ipcMain.handle(IPC_INVOKE.configFetchProviderModels, (_evt, req: FetchProviderModelsInput) =>
+    bridge.fetchProviderModels(req),
+  );
+  ipcMain.handle(IPC_INVOKE.configListProviderPresets, () => bridge.listProviderPresets());
+  ipcMain.handle(IPC_INVOKE.configResolveModelMetadata, (_evt, req: ResolveModelMetadataInput) =>
+    bridge.resolveModelMetadata(req),
+  );
   ipcMain.handle(IPC_INVOKE.configUpdateHarness, (_evt, req: UpdateHarnessConfigInput) =>
     bridge.updateHarnessConfig(req),
   );
@@ -30,6 +68,15 @@ export function registerConfigIpc(manager: ConnectionManager): string[] {
 
   return [
     IPC_INVOKE.configGetSummary,
+    IPC_INVOKE.configUpdateSettings,
+    IPC_INVOKE.configUpsertModelProvider,
+    IPC_INVOKE.configDeleteModelProvider,
+    IPC_INVOKE.configSetProviderAuth,
+    IPC_INVOKE.configDeleteProviderAuth,
+    IPC_INVOKE.configTestProviderConnection,
+    IPC_INVOKE.configFetchProviderModels,
+    IPC_INVOKE.configListProviderPresets,
+    IPC_INVOKE.configResolveModelMetadata,
     IPC_INVOKE.configUpdateHarness,
     IPC_INVOKE.configGetIdentity,
     IPC_INVOKE.configGetDiagnostics,

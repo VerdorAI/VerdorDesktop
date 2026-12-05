@@ -32,48 +32,52 @@ export interface FileGitStatusMeta {
   readonly interactiveClassName: string;
 }
 
-/** 六类文件系统 Git 状态的语义 Token 视觉配置表（严禁硬编码 Hex）。 */
+/** 六类文件系统 Git 状态的语义 Token 视觉配置表（严格无外框描边、零硬编码 Hex）。 */
 export const FILE_GIT_STATUS_META: Readonly<Record<FileGitStatusCode, FileGitStatusMeta>> = {
   M: {
     code: 'M',
     label: '已修改',
-    badgeClassName: 'bg-amber/12 text-amber border-amber/25',
-    interactiveClassName: 'hover:bg-amber/20 hover:border-amber/40',
+    badgeClassName: 'bg-amber/14 text-amber',
+    interactiveClassName: 'hover:bg-amber/24',
   },
   A: {
     code: 'A',
     label: '已新增',
-    badgeClassName: 'bg-primary/12 text-primary border-primary/25',
-    interactiveClassName: 'hover:bg-primary/20 hover:border-primary/40',
+    badgeClassName: 'bg-primary/14 text-primary',
+    interactiveClassName: 'hover:bg-primary/24',
   },
   U: {
     code: 'U',
-    label: '未跟踪',
-    badgeClassName: 'bg-muted/75 text-muted-foreground border-border/80',
-    interactiveClassName: 'hover:bg-muted hover:text-foreground hover:border-border',
+    label: '已新增',
+    badgeClassName: 'bg-primary/14 text-primary',
+    interactiveClassName: 'hover:bg-primary/24',
   },
   D: {
     code: 'D',
     label: '已删除',
-    badgeClassName: 'bg-destructive/12 text-destructive border-destructive/25',
-    interactiveClassName: 'hover:bg-destructive/20 hover:border-destructive/40',
+    badgeClassName: 'bg-destructive/14 text-destructive',
+    interactiveClassName: 'hover:bg-destructive/24',
   },
   R: {
     code: 'R',
     label: '已重命名',
-    badgeClassName: 'bg-review/12 text-review border-review/25',
-    interactiveClassName: 'hover:bg-review/20 hover:border-review/40',
+    badgeClassName: 'bg-review/14 text-review',
+    interactiveClassName: 'hover:bg-review/24',
   },
   C: {
     code: 'C',
     label: '合并冲突',
-    badgeClassName: 'bg-amber/18 text-amber border-amber/45 font-semibold',
-    interactiveClassName: 'hover:bg-amber/28 hover:border-amber/60',
+    badgeClassName: 'bg-amber/22 text-amber font-semibold',
+    interactiveClassName: 'hover:bg-amber/32',
   },
 };
 
 /**
- * 将原始 `gitStatus`（如 `"??"`、`"UU"`、`".M"`、`"M."`、`"A"` 等）归一化为六类标准状态码。
+ * 将原始 `gitStatus`（如 `"??"`、`"UU"`、`".M"`、`"M."`、`"A"` 等）归一化为标准状态码。
+ *
+ * @remarks
+ * 工作区新添加的未跟踪文件（`"??"` / `"?"`）与已暂存新增文件统一归一化为 `'A'`，
+ * 避免向用户展示晦涩的 `'U'` 标签。
  *
  * @param rawStatus - 来自目录条目或 `GetGitStatus` 的原始状态字符串
  * @returns 归一化后的状态码；无有效变更时返回 `null`
@@ -81,7 +85,7 @@ export const FILE_GIT_STATUS_META: Readonly<Record<FileGitStatusCode, FileGitSta
 export function normalizeFileGitStatus(rawStatus: string | null | undefined): FileGitStatusCode | null {
   const trimmed = rawStatus?.trim() ?? '';
   if (!trimmed) return null;
-  if (trimmed === '??' || trimmed === '?') return 'U';
+  if (trimmed === '??' || trimmed === '?') return 'A';
   if (isGitConflict(trimmed)) return 'C';
 
   const firstChar = trimmed.replace(/^\.+/, '')[0]?.toUpperCase();
@@ -120,7 +124,7 @@ export interface FileGitStatusBadgeProps {
 }
 
 const BADGE_BASE_CLASS =
-  'inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-[5px] border px-1.5 font-mono text-[10.5px] font-medium leading-none tabular-nums';
+  'inline-flex size-[18px] shrink-0 items-center justify-center rounded-[4px] p-0 font-mono text-[10.5px] font-medium leading-none tabular-nums';
 
 /**
  * `[Renderer]` 文件系统语义 Diff Label 胶囊（纯展示 / 点击直达 Diff 两用）。

@@ -7,12 +7,23 @@
  * 主进程 `DesktopStore` 在写入磁盘前会对字段做白名单过滤与边界钳位。
  */
 
+import type { BambooCapabilitiesConfig__Output } from '../gen/verdor/core/v1/BambooCapabilitiesConfig';
+import type { DeleteModelProviderResponse__Output } from '../gen/verdor/core/v1/DeleteModelProviderResponse';
+import type { DeleteProviderAuthResponse__Output } from '../gen/verdor/core/v1/DeleteProviderAuthResponse';
+import type { FetchProviderModelsResponse__Output } from '../gen/verdor/core/v1/FetchProviderModelsResponse';
 import type { GetConfigSummaryResponse__Output } from '../gen/verdor/core/v1/GetConfigSummaryResponse';
 import type { GetDiagnosticsResponse__Output } from '../gen/verdor/core/v1/GetDiagnosticsResponse';
 import type { GetIdentityResponse__Output } from '../gen/verdor/core/v1/GetIdentityResponse';
 import type { HarnessConfigSummary__Output } from '../gen/verdor/core/v1/HarnessConfigSummary';
 import type { HarnessIsolationMode__Output as ProtoHarnessIsolationMode__Output } from '../gen/verdor/core/v1/HarnessIsolationMode';
 import type { HarnessKind } from '../gen/verdor/core/v1/HarnessKind';
+import type { ModelDefinition__Output } from '../gen/verdor/core/v1/ModelDefinition';
+import type { ModelProviderSummary__Output } from '../gen/verdor/core/v1/ModelProviderSummary';
+import type { ProviderPreset__Output } from '../gen/verdor/core/v1/ProviderPreset';
+import type { ResolvedModelMetadata__Output } from '../gen/verdor/core/v1/ResolvedModelMetadata';
+import type { ResolveModelMetadataResponse__Output } from '../gen/verdor/core/v1/ResolveModelMetadataResponse';
+import type { SetProviderAuthResponse__Output } from '../gen/verdor/core/v1/SetProviderAuthResponse';
+import type { TestProviderConnectionResponse__Output } from '../gen/verdor/core/v1/TestProviderConnectionResponse';
 import type { ConnectionMode, RemoteTransportKind } from './connection';
 
 // ==============================
@@ -20,10 +31,21 @@ import type { ConnectionMode, RemoteTransportKind } from './connection';
 // ==============================
 
 export type {
+  BambooCapabilitiesConfig__Output,
+  DeleteModelProviderResponse__Output,
+  DeleteProviderAuthResponse__Output,
+  FetchProviderModelsResponse__Output,
   GetConfigSummaryResponse__Output,
   GetDiagnosticsResponse__Output,
   GetIdentityResponse__Output,
   HarnessConfigSummary__Output,
+  ModelDefinition__Output,
+  ModelProviderSummary__Output,
+  ProviderPreset__Output,
+  ResolvedModelMetadata__Output,
+  ResolveModelMetadataResponse__Output,
+  SetProviderAuthResponse__Output,
+  TestProviderConnectionResponse__Output,
 };
 
 // ==============================
@@ -111,6 +133,87 @@ export function toProtoHarnessIsolationMode(
 }
 
 /**
+ * 批量查询模型元信息的单条检索条件（`ConfigService.ResolveModelMetadata`）。
+ */
+export interface ModelMetadataQueryInput {
+  /** 可选提供方或执行引擎标识（如 `'anthropic'`、`'bamboo'`、`'codex'`）。 */
+  readonly providerId?: string;
+  /** 模型标识（支持 `'provider/model'`、日期后缀或别名）。 */
+  readonly modelId: string;
+}
+
+/**
+ * 批量解析模型上下文窗、模态与推理能力元信息的请求载荷（`ConfigService.ResolveModelMetadata`）。
+ */
+export interface ResolveModelMetadataInput {
+  /** 待匹配的模型查询列表。 */
+  readonly queries: readonly ModelMetadataQueryInput[];
+  /** 是否在缓存过期或缺失时触发后台刷新（同步仅读本地缓存以避免阻塞首屏）。 */
+  readonly refreshCatalog?: boolean;
+}
+
+/**
+ * 归一化单条 `ModelDefinition`，补齐 Proto3 JSON 省略的空数组、默认值与数值字符串字段。
+ */
+export function normalizeModelDefinition(
+  raw?: Partial<ModelDefinition__Output> | null,
+): ModelDefinition__Output {
+  return {
+    id: raw?.id ?? '',
+    name: raw?.name ?? '',
+    reasoning: Boolean(raw?.reasoning),
+    input: Array.isArray(raw?.input) ? raw.input : [],
+    contextWindow: String(raw?.contextWindow ?? '0'),
+    maxTokens: String(raw?.maxTokens ?? '0'),
+    cost: raw?.cost ?? null,
+    api: raw?.api ?? '',
+    baseUrl: raw?.baseUrl ?? '',
+    output: Array.isArray(raw?.output) ? raw.output : [],
+    attachment: Boolean(raw?.attachment),
+    toolCall: Boolean(raw?.toolCall),
+    structuredOutput: Boolean(raw?.structuredOutput),
+    reasoningEfforts: Array.isArray(raw?.reasoningEfforts) ? raw.reasoningEfforts : [],
+    inputLimit: String(raw?.inputLimit ?? '0'),
+    status: raw?.status ?? '',
+    canonicalId: raw?.canonicalId ?? '',
+  };
+}
+
+/**
+ * 归一化 `ResolveModelMetadataResponse`，补齐 Proto3 JSON 省略的空结果数组与嵌套模型默认值。
+ */
+export function normalizeResolveModelMetadataResponse(
+  raw?: Partial<ResolveModelMetadataResponse__Output> | null,
+): ResolveModelMetadataResponse__Output {
+  return {
+    results: Array.isArray(raw?.results)
+      ? raw.results.map((item) => ({
+          queryProviderId: item?.queryProviderId ?? '',
+          queryModelId: item?.queryModelId ?? '',
+          matched: Boolean(item?.matched),
+          matchedProvider: item?.matchedProvider ?? '',
+          model: item?.model ? normalizeModelDefinition(item.model) : null,
+        }))
+      : [],
+    catalogUpdatedUnixMs: String(raw?.catalogUpdatedUnixMs ?? '0'),
+    catalogModelCount: Number(raw?.catalogModelCount ?? 0) || 0,
+    catalogSource: raw?.catalogSource ?? '',
+  };
+}
+
+/**
+ * 当远端守护进程或预加载尚未实现 `ResolveModelMetadata` 时返回的安全空响应。
+ */
+export function createUnimplementedResolveModelMetadataResponse(): ResolveModelMetadataResponse__Output {
+  return {
+    results: [],
+    catalogUpdatedUnixMs: '0',
+    catalogModelCount: 0,
+    catalogSource: 'unimplemented',
+  };
+}
+
+/**
  * 更新指定执行引擎（Harness）非敏感配置的请求载荷（`ConfigService.UpdateHarnessConfig`）。
  */
 export interface UpdateHarnessConfigInput {
@@ -147,6 +250,433 @@ export interface HarnessConfigEntry {
   /** 外部引擎隔离模式（默认为 `'verdor_managed'`）。 */
   isolationMode?: HarnessIsolationMode;
 }
+
+// ==============================
+// ConfigService Write-Only 配置读写与服务商模型发现契约
+// ==============================
+
+/**
+ * 平台内置高阶 AI 能力配置输入（`ConfigService.UpdateSettings`）。
+ */
+export interface BambooCapabilitiesInput {
+  /** 是否启用平台内置高阶能力。 */
+  readonly enabled?: boolean;
+  /** 专用轻量模型所属服务商 ID（留空则回退对话默认模型）。 */
+  readonly providerId?: string;
+  /** 专用轻量模型 ID。 */
+  readonly modelId?: string;
+  /** 思考深度挡位（`off` / `low` / `medium` / `high`）。 */
+  readonly thinkingLevel?: string;
+  /** 细粒度子能力开关映射（如 `auto_title` / `auto_tag` / `context_summary` / `commit_assist`）。 */
+  readonly features?: Record<string, boolean>;
+}
+
+/**
+ * 更新守护进程全局设置的请求载荷（`ConfigService.UpdateSettings`）。
+ */
+export interface UpdateSettingsInput {
+  readonly defaultProvider?: string;
+  readonly defaultModel?: string;
+  readonly defaultThinkingLevel?: string;
+  readonly directListenAddr?: string;
+  readonly directEnabled?: boolean;
+  readonly hubEndpoint?: string;
+  readonly socketPath?: string;
+  readonly bambooCapabilities?: BambooCapabilitiesInput | null;
+}
+
+/**
+ * 单个模型定义写入载荷（`ConfigService.UpsertModelProvider`）。
+ */
+export interface ModelDefinitionInput {
+  readonly id: string;
+  readonly name?: string;
+  readonly reasoning?: boolean;
+  readonly input?: readonly string[];
+  readonly contextWindow?: number | string;
+  readonly maxTokens?: number | string;
+  readonly cost?: {
+    readonly input?: number;
+    readonly output?: number;
+    readonly cacheRead?: number;
+    readonly cacheWrite?: number;
+  } | null;
+  readonly api?: string;
+  readonly baseUrl?: string;
+  readonly output?: readonly string[];
+  readonly attachment?: boolean;
+  readonly toolCall?: boolean;
+  readonly structuredOutput?: boolean;
+  readonly reasoningEfforts?: readonly string[];
+  readonly inputLimit?: number | string;
+  readonly status?: string;
+  readonly canonicalId?: string;
+}
+
+/**
+ * 新增或更新模型服务商的请求载荷（`ConfigService.UpsertModelProvider`）。
+ */
+export interface UpsertModelProviderInput {
+  readonly providerId: string;
+  readonly baseUrl?: string;
+  readonly api?: string;
+  readonly headers?: Record<string, string>;
+  readonly models?: readonly ModelDefinitionInput[];
+  readonly displayName?: string;
+  readonly presetId?: string;
+  readonly authOptional?: boolean;
+}
+
+/**
+ * 删除模型服务商的请求载荷（`ConfigService.DeleteModelProvider`）。
+ */
+export interface DeleteModelProviderInput {
+  readonly providerId: string;
+  readonly deleteAuth?: boolean;
+}
+
+/**
+ * Write-Only 设置服务商凭据的请求载荷（`ConfigService.SetProviderAuth`）。
+ *
+ * @remarks
+ * 安全边界：本载荷包含明文 API Key 或环境变量表达式，仅经加密通道单向写入 VerdorDaemon，
+ * 绝不持久化到本地存储、绝不记入日志、响应中永不回传明文。
+ */
+export interface SetProviderAuthInput {
+  readonly providerId: string;
+  readonly apiKey?: string;
+  readonly oauth?: {
+    readonly accessToken: string;
+    readonly refreshToken?: string;
+    readonly expiresUnixMs?: number | string;
+    readonly extra?: Record<string, string>;
+  };
+}
+
+/**
+ * 删除指定服务商凭据的请求载荷（`ConfigService.DeleteProviderAuth`）。
+ */
+export interface DeleteProviderAuthInput {
+  readonly providerId: string;
+}
+
+/**
+ * 服务商协议感知连通测速请求载荷（支持已保存服务商或表单草稿临时试测）。
+ */
+export interface TestProviderConnectionInput {
+  readonly providerId?: string;
+  readonly modelId?: string;
+  readonly baseUrl?: string;
+  readonly api?: string;
+  readonly headers?: Record<string, string>;
+  readonly ephemeralApiKey?: string;
+  readonly authOptional?: boolean;
+}
+
+/**
+ * 在线拉取服务商可用模型列表的请求载荷（支持已保存服务商或草稿临时拉取）。
+ */
+export interface FetchProviderModelsInput {
+  readonly providerId?: string;
+  readonly baseUrl?: string;
+  readonly api?: string;
+  readonly headers?: Record<string, string>;
+  readonly ephemeralApiKey?: string;
+  readonly authOptional?: boolean;
+}
+
+/**
+ * 归一化 `BambooCapabilitiesConfig`，防止 Connect-Web Proto3 JSON 省略空 `features` 或布尔默认值。
+ */
+export function normalizeBambooCapabilities(
+  raw?: Partial<BambooCapabilitiesConfig__Output> | null,
+): BambooCapabilitiesConfig__Output | null {
+  if (!raw) return null;
+  const features: Record<string, boolean> = {};
+  if (raw.features && typeof raw.features === 'object') {
+    for (const [k, v] of Object.entries(raw.features)) {
+      features[k] = Boolean(v);
+    }
+  }
+  return {
+    enabled: Boolean(raw.enabled),
+    providerId: raw.providerId ?? '',
+    modelId: raw.modelId ?? '',
+    thinkingLevel: raw.thinkingLevel ?? '',
+    features,
+  };
+}
+
+/**
+ * 归一化单条 `ModelProviderSummary`，补齐 Proto3 JSON 省略的数组与增量元字段。
+ */
+export function normalizeModelProviderSummary(
+  raw?: Partial<ModelProviderSummary__Output> | null,
+): ModelProviderSummary__Output {
+  return {
+    providerId: raw?.providerId ?? '',
+    baseUrl: raw?.baseUrl ?? '',
+    api: raw?.api ?? '',
+    authConfigured: Boolean(raw?.authConfigured),
+    authType: raw?.authType ?? '',
+    authExpiresUnixMs: String(raw?.authExpiresUnixMs ?? '0'),
+    models: Array.isArray(raw?.models) ? raw.models.map((m) => normalizeModelDefinition(m)) : [],
+    displayName: raw?.displayName ?? '',
+    presetId: raw?.presetId ?? '',
+    authOptional: Boolean(raw?.authOptional),
+    authHint: raw?.authHint ?? '',
+    customHeaderKeys: Array.isArray(raw?.customHeaderKeys)
+      ? raw.customHeaderKeys.map((k) => String(k))
+      : [],
+  };
+}
+
+/**
+ * 归一化单条 `HarnessConfigSummary`，保留后端真实确认的 `isolationMode`（含 `UNSPECIFIED`）。
+ */
+export function normalizeHarnessConfigSummary(
+  raw?: Partial<HarnessConfigSummary__Output> | null,
+): HarnessConfigSummary__Output {
+  return {
+    kind: raw?.kind ?? 'HARNESS_KIND_UNSPECIFIED',
+    enabled: Boolean(raw?.enabled),
+    binaryPath: raw?.binaryPath ?? '',
+    defaultPermissionMode: raw?.defaultPermissionMode ?? '',
+    injectVerdorApi: Boolean(raw?.injectVerdorApi),
+    options: raw?.options && typeof raw.options === 'object' ? { ...raw.options } : {},
+    isolationMode: normalizeProtoHarnessIsolationMode(raw?.isolationMode),
+  };
+}
+
+/**
+ * 归一化 `GetConfigSummaryResponse`，完整保留增量字段并防止 Connect-Web 省略空数组或映射。
+ */
+export function normalizeConfigSummaryResponse(
+  raw?: Partial<GetConfigSummaryResponse__Output> | null,
+): GetConfigSummaryResponse__Output {
+  return {
+    defaultProvider: raw?.defaultProvider ?? '',
+    defaultModel: raw?.defaultModel ?? '',
+    defaultThinkingLevel: raw?.defaultThinkingLevel ?? '',
+    directListenAddr: raw?.directListenAddr ?? '',
+    directEnabled: Boolean(raw?.directEnabled),
+    directCertSha256: raw?.directCertSha256 ?? '',
+    directAuthConfigured: Boolean(raw?.directAuthConfigured),
+    hubEndpoint: raw?.hubEndpoint ?? '',
+    hubAuthConfigured: Boolean(raw?.hubAuthConfigured),
+    socketPath: raw?.socketPath ?? '',
+    providers: Array.isArray(raw?.providers)
+      ? raw.providers.map((p) => normalizeModelProviderSummary(p))
+      : [],
+    harnesses: Array.isArray(raw?.harnesses)
+      ? raw.harnesses.map((h) => normalizeHarnessConfigSummary(h))
+      : [],
+    globalInstruction: raw?.globalInstruction ?? null,
+    bambooCapabilities: normalizeBambooCapabilities(raw?.bambooCapabilities),
+  };
+}
+
+/**
+ * 归一化 `SetProviderAuthResponse`（仅含脱敏 `authHint`，绝不含明文）。
+ */
+export function normalizeSetProviderAuthResponse(
+  raw?: Partial<SetProviderAuthResponse__Output> | null,
+): SetProviderAuthResponse__Output {
+  return {
+    providerId: raw?.providerId ?? '',
+    authConfigured: Boolean(raw?.authConfigured),
+    authType: raw?.authType ?? '',
+    authExpiresUnixMs: String(raw?.authExpiresUnixMs ?? '0'),
+    authHint: raw?.authHint ?? '',
+  };
+}
+
+/**
+ * 归一化 `DeleteProviderAuthResponse`。
+ */
+export function normalizeDeleteProviderAuthResponse(
+  raw?: Partial<DeleteProviderAuthResponse__Output> | null,
+): DeleteProviderAuthResponse__Output {
+  return {
+    deleted: Boolean(raw?.deleted),
+  };
+}
+
+/**
+ * 归一化 `DeleteModelProviderResponse`。
+ */
+export function normalizeDeleteModelProviderResponse(
+  raw?: Partial<DeleteModelProviderResponse__Output> | null,
+): DeleteModelProviderResponse__Output {
+  return {
+    deleted: Boolean(raw?.deleted),
+    authDeleted: Boolean(raw?.authDeleted),
+    clearedDefaultChatModel: Boolean(raw?.clearedDefaultChatModel),
+    clearedCapabilityModel: Boolean(raw?.clearedCapabilityModel),
+  };
+}
+
+/**
+ * 归一化 `TestProviderConnectionResponse`。
+ */
+export function normalizeTestProviderConnectionResponse(
+  raw?: Partial<TestProviderConnectionResponse__Output> | null,
+): TestProviderConnectionResponse__Output {
+  return {
+    ok: Boolean(raw?.ok),
+    latencyMs: String(raw?.latencyMs ?? '0'),
+    message: raw?.message ?? '',
+  };
+}
+
+/**
+ * 归一化 `FetchProviderModelsResponse`，确保 `models` 始终为归一化数组。
+ */
+export function normalizeFetchProviderModelsResponse(
+  raw?: Partial<FetchProviderModelsResponse__Output> | null,
+): FetchProviderModelsResponse__Output {
+  return {
+    ok: Boolean(raw?.ok),
+    supportsModelListing: Boolean(raw?.supportsModelListing),
+    message: raw?.message ?? '',
+    models: Array.isArray(raw?.models) ? raw.models.map((m) => normalizeModelDefinition(m)) : [],
+  };
+}
+
+/**
+ * 归一化单条 `ProviderPreset`。
+ */
+export function normalizeProviderPreset(
+  raw?: Partial<ProviderPreset__Output> | null,
+): ProviderPreset__Output {
+  return {
+    presetId: raw?.presetId ?? '',
+    displayName: raw?.displayName ?? '',
+    defaultApi: raw?.defaultApi ?? '',
+    supportedApis: Array.isArray(raw?.supportedApis)
+      ? raw.supportedApis.map((api) => String(api))
+      : [],
+    defaultBaseUrl: raw?.defaultBaseUrl ?? '',
+    suggestedEnvVar: raw?.suggestedEnvVar ?? '',
+    authOptional: Boolean(raw?.authOptional),
+    supportsModelListing: Boolean(raw?.supportsModelListing),
+  };
+}
+
+/**
+ * 归一化 `ProviderPreset[]` 列表。
+ */
+export function normalizeProviderPresetList(
+  raw?: ReadonlyArray<Partial<ProviderPreset__Output>> | null,
+): ProviderPreset__Output[] {
+  return Array.isArray(raw) ? raw.map((item) => normalizeProviderPreset(item)) : [];
+}
+
+/**
+ * 内置兜底预置服务商模板清单（当旧版设备服务未实现 `ListProviderPresets` 时无缝降级使用）。
+ */
+export const DEFAULT_PROVIDER_PRESETS: readonly ProviderPreset__Output[] = Object.freeze([
+  {
+    presetId: 'openai',
+    displayName: 'OpenAI',
+    defaultApi: 'openai-responses',
+    supportedApis: ['openai-responses', 'openai-completions'],
+    defaultBaseUrl: 'https://api.openai.com/v1',
+    suggestedEnvVar: 'OPENAI_API_KEY',
+    authOptional: false,
+    supportsModelListing: true,
+  },
+  {
+    presetId: 'anthropic',
+    displayName: 'Anthropic',
+    defaultApi: 'anthropic-messages',
+    supportedApis: ['anthropic-messages'],
+    defaultBaseUrl: 'https://api.anthropic.com',
+    suggestedEnvVar: 'ANTHROPIC_API_KEY',
+    authOptional: false,
+    supportsModelListing: true,
+  },
+  {
+    presetId: 'google',
+    displayName: 'Google Gemini',
+    defaultApi: 'google-generative-ai',
+    supportedApis: ['google-generative-ai'],
+    defaultBaseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+    suggestedEnvVar: 'GEMINI_API_KEY',
+    authOptional: false,
+    supportsModelListing: true,
+  },
+  {
+    presetId: 'deepseek',
+    displayName: 'DeepSeek',
+    defaultApi: 'openai-completions',
+    supportedApis: ['openai-completions'],
+    defaultBaseUrl: 'https://api.deepseek.com/v1',
+    suggestedEnvVar: 'DEEPSEEK_API_KEY',
+    authOptional: false,
+    supportsModelListing: true,
+  },
+  {
+    presetId: 'openrouter',
+    displayName: 'OpenRouter',
+    defaultApi: 'openai-completions',
+    supportedApis: ['openai-completions'],
+    defaultBaseUrl: 'https://openrouter.ai/api/v1',
+    suggestedEnvVar: 'OPENROUTER_API_KEY',
+    authOptional: false,
+    supportsModelListing: true,
+  },
+  {
+    presetId: 'siliconflow',
+    displayName: 'SiliconFlow（硅基流动）',
+    defaultApi: 'openai-completions',
+    supportedApis: ['openai-completions'],
+    defaultBaseUrl: 'https://api.siliconflow.cn/v1',
+    suggestedEnvVar: 'SILICONFLOW_API_KEY',
+    authOptional: false,
+    supportsModelListing: true,
+  },
+  {
+    presetId: 'ollama',
+    displayName: 'Ollama（本机）',
+    defaultApi: 'openai-completions',
+    supportedApis: ['openai-completions'],
+    defaultBaseUrl: 'http://127.0.0.1:11434/v1',
+    suggestedEnvVar: '',
+    authOptional: true,
+    supportsModelListing: true,
+  },
+  {
+    presetId: 'custom_openai',
+    displayName: '自定义兼容接口（OpenAI 协议）',
+    defaultApi: 'openai-completions',
+    supportedApis: ['openai-completions', 'openai-responses'],
+    defaultBaseUrl: '',
+    suggestedEnvVar: '',
+    authOptional: false,
+    supportsModelListing: true,
+  },
+  {
+    presetId: 'custom_anthropic',
+    displayName: '自定义兼容接口（Anthropic 协议）',
+    defaultApi: 'anthropic-messages',
+    supportedApis: ['anthropic-messages'],
+    defaultBaseUrl: '',
+    suggestedEnvVar: '',
+    authOptional: false,
+    supportsModelListing: true,
+  },
+  {
+    presetId: 'custom_google',
+    displayName: '自定义兼容接口（Gemini 协议）',
+    defaultApi: 'google-generative-ai',
+    supportedApis: ['google-generative-ai'],
+    defaultBaseUrl: '',
+    suggestedEnvVar: '',
+    authOptional: false,
+    supportsModelListing: true,
+  },
+]);
 
 // ==============================
 // 桌面本地 UI 偏好与远程节点档案

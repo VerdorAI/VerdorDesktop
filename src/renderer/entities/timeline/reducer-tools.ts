@@ -39,18 +39,33 @@ export function applyToolCallStarted(
   const existingIdx = nextItems.findIndex(
     (item) => item.kind === 'tool_call' && item.toolCallId === ev.toolCallId,
   );
-  const activity = classifyActivityStep(ev.toolName, ev.inputJson, '', prev.currentRepoContext);
+  const existing = existingIdx >= 0 ? (nextItems[existingIdx] as ToolCallTimelineItem) : null;
+  const effectiveToolName = ev.toolName || existing?.toolName || '';
+  const incomingInput = ev.inputJson || '';
+  const hasMeaningfulIncomingInput =
+    incomingInput.trim().length > 0 && incomingInput.trim() !== '{}';
+  const effectiveInputJson = hasMeaningfulIncomingInput
+    ? incomingInput
+    : existing?.inputJson || incomingInput;
+  const effectiveOutput = existing?.output ?? '';
+  const activity = classifyActivityStep(
+    effectiveToolName,
+    effectiveInputJson,
+    effectiveOutput,
+    prev.currentRepoContext,
+  );
   const nextTool: ToolCallTimelineItem = {
     id: `tool-${ev.toolCallId}`,
     kind: 'tool_call',
     turnId: activeTurn.turnId,
     toolCallId: ev.toolCallId,
-    toolName: ev.toolName,
-    inputJson: ev.inputJson,
-    output: '',
-    isError: false,
-    status: 'running',
-    timestampUnixMs: ts,
+    toolName: effectiveToolName,
+    inputJson: effectiveInputJson,
+    output: effectiveOutput,
+    isError: existing?.isError ?? false,
+    status: existing?.status ?? 'running',
+    ...(existing?.durationMs !== undefined ? { durationMs: existing.durationMs } : {}),
+    timestampUnixMs: existing?.timestampUnixMs ?? ts,
     activity,
     ...(activity.diffStats ? { diffStats: activity.diffStats } : {}),
     ...(activity.git ? { gitEvent: activity.git } : {}),

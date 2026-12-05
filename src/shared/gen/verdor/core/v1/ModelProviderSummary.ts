@@ -11,6 +11,11 @@ export interface ModelProviderSummary {
   'authType'?: (string);
   'authExpiresUnixMs'?: (number | string | Long);
   'models'?: (_verdor_core_v1_ModelDefinition)[];
+  'displayName'?: (string);
+  'presetId'?: (string);
+  'authOptional'?: (boolean);
+  'authHint'?: (string);
+  'customHeaderKeys'?: (string)[];
 }
 
 export interface ModelProviderSummary__Output {
@@ -21,4 +26,9 @@ export interface ModelProviderSummary__Output {
   'authType': (string);
   'authExpiresUnixMs': (string);
   'models': (_verdor_core_v1_ModelDefinition__Output)[];
+  'displayName': (string);
+  'presetId': (string);
+  'authOptional': (boolean);
+  'authHint': (string);
+  'customHeaderKeys': (string)[];
 }

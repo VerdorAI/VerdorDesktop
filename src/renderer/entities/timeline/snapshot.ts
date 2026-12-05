@@ -15,12 +15,14 @@ import {
 } from '@shared/types/index';
 import { classifyActivityStep } from './classifier';
 import { applySessionFrame, compareSeq, flattenTurns, parseTimestamp } from './reducer';
-import type {
-  RepoContext,
-  SessionViewState,
-  TimelineItem,
-  TimelineTurn,
-  ToolCallTimelineItem,
+import { buildContextWindow, buildUsage } from './reducer-helpers';
+import {
+  toTimelineAttachments,
+  type RepoContext,
+  type SessionViewState,
+  type TimelineItem,
+  type TimelineTurn,
+  type ToolCallTimelineItem,
 } from './types';
 
 // ==============================
@@ -92,6 +94,32 @@ function storedMessagesToTurns(
     const role = msg.role;
     const msgTurnId = msg.turnId || `snapshot-msg-${msg.messageId}`;
 
+    // 用户消息可能同时包含文本块与多个附件块（或纯附件无文本块），归并进同一条用户消息气泡中展示。
+    if (role === 'MESSAGE_ROLE_USER') {
+      const textParts: string[] = [];
+      const attachmentBlocks = [];
+      for (const block of msg.blocks ?? []) {
+        if (!block) continue;
+        if (block.block === 'text' && block.text) {
+          textParts.push(block.text.text);
+        } else if (block.block === 'attachment' && block.attachment) {
+          attachmentBlocks.push(block.attachment);
+        }
+      }
+      const attachments = toTimelineAttachments(attachmentBlocks);
+      if (textParts.length > 0 || attachments.length > 0) {
+        flatItems.push({
+          id: textParts.length > 0 ? `${msg.messageId}-text-0` : `${msg.messageId}-attachment-0`,
+          kind: 'user',
+          turnId: msgTurnId,
+          text: textParts.join('\n'),
+          ...(attachments.length > 0 ? { attachments } : {}),
+          timestampUnixMs: ts,
+        });
+      }
+      continue;
+    }
+
     for (let idx = 0; idx < (msg.blocks ?? []).length; idx++) {
       const block = msg.blocks[idx];
       if (!block) continue;
@@ -99,12 +127,7 @@ function storedMessagesToTurns(
       if (block.block === 'text' && block.text) {
         flatItems.push({
           id: `${msg.messageId}-text-${idx}`,
-          kind:
-            role === 'MESSAGE_ROLE_USER'
-              ? 'user'
-              : role === 'MESSAGE_ROLE_SYSTEM'
-                ? 'system'
-                : 'assistant',
+          kind: role === 'MESSAGE_ROLE_SYSTEM' ? 'system' : 'assistant',
           turnId: msgTurnId,
           text: block.text.text,
           timestampUnixMs: ts,
@@ -271,6 +294,8 @@ export function hydrateSessionSnapshot(
     capabilities: snapshot.session?.harnessCapabilities ?? null,
     lastError: null,
     sessionUsage: null,
+    latestTurnUsage: null,
+    contextWindow: null,
     currentRepoContext: repoContext,
     configOptions: snapshot.session?.configOptions ?? [],
     lastFrameReceivedUnixMs: isLiveRunning ? Date.now() : undefined,
@@ -305,6 +330,39 @@ export function hydrateSessionSnapshot(
         if (frameTurnId && persistedTurnIds.has(frameTurnId)) {
           if (frame.event === 'usageUpdated' || frame.event === 'configOptionsUpdated') {
             state = applySessionFrame(state, frame, true);
+          } else if (frame.event === 'turnSettled' && frame.turnSettled) {
+            const settledCW = buildContextWindow(frame.turnSettled.contextWindow);
+            const settledTurnUsage = buildUsage(frame.turnSettled.turnUsage);
+            state = {
+              ...state,
+              latestSeq: compareSeq(frameSeq, state.latestSeq) > 0 ? frameSeq : state.latestSeq,
+              latestTurnUsage: settledTurnUsage ?? state.latestTurnUsage,
+              contextWindow: settledCW ?? state.contextWindow,
+            };
+          } else if (
+            frame.event === 'systemNotice' &&
+            frame.systemNotice &&
+            frame.systemNotice.level !== 'error' &&
+            frame.systemNotice.level !== 'warning' &&
+            (frame.systemNotice.code === 'pi_compaction_end' ||
+              frame.systemNotice.code === 'context_compacted')
+          ) {
+            state = {
+              ...state,
+              latestSeq: compareSeq(frameSeq, state.latestSeq) > 0 ? frameSeq : state.latestSeq,
+              contextWindow: state.contextWindow?.compacted
+                ? state.contextWindow
+                : {
+                    usedTokens: 0,
+                    maxTokens: state.contextWindow?.maxTokens ?? 0,
+                    inputTokens: 0,
+                    outputTokens: 0,
+                    thoughtTokens: 0,
+                    cacheReadTokens: 0,
+                    cacheWriteTokens: 0,
+                    compacted: true,
+                  },
+            };
           } else if (compareSeq(frameSeq, state.latestSeq) > 0) {
             state = { ...state, latestSeq: frameSeq };
           }

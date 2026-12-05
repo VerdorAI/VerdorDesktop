@@ -14,6 +14,8 @@ import type {
   VerdorDesktopApi,
 } from '@shared/contracts/desktop-api';
 import {
+  DEFAULT_PROVIDER_PRESETS,
+  createUnimplementedResolveModelMetadataResponse,
   normalizeSkillList,
   type BackgroundTaskSummary__Output,
   CommitWorkspaceChangesInput,
@@ -24,10 +26,16 @@ import {
   CreateSessionInput,
   CreateSessionStreamEnvelope,
   CreateWorktreeInput,
+  DeleteModelProviderInput,
+  DeleteModelProviderResponse__Output,
+  DeleteProviderAuthInput,
+  DeleteProviderAuthResponse__Output,
   DeleteSessionResponse__Output,
   DesktopPreferences,
   DiscardWorkspaceFilesInput,
   DiscardWorkspaceFilesResponse__Output,
+  FetchProviderModelsInput,
+  FetchProviderModelsResponse__Output,
   GetConfigSummaryResponse__Output,
   type ExternalPluginInspectionDto,
   type InspectExternalPluginInput,
@@ -60,36 +68,46 @@ import {
   ListSkillsInput,
   LocalDaemonProbeResult,
   MentionCandidate__Output,
+  ModelProviderSummary__Output,
   NoticeFrame__Output,
   PluginBoardStatusItemDto,
   PluginInfoDto,
   PreviewLinkInput,
   PreviewLinkResult,
+  ProviderPreset__Output,
   ReadPluginAssetInput,
   ReadPluginAssetResult,
   ReadWorkspaceFileInput,
   ReadWorkspaceFileResult,
   RemoteNodeProfile,
   RemoveWorktreeInput,
+  ResolveModelMetadataInput,
+  ResolveModelMetadataResponse__Output,
   SendSessionCommandInput,
   SendSessionCommandResponse__Output,
   SerializedBackgroundFrame,
   SessionTagDefinition__Output,
   UpdateSessionMetadataInput,
+  UpsertModelProviderInput,
   UpsertTagDefinitionInput,
   SessionServerFrame__Output,
   SessionSnapshotRefreshEvent,
   SessionSummary__Output,
   SetPluginTrustInput,
+  SetProviderAuthInput,
+  SetProviderAuthResponse__Output,
   SkillInfo__Output,
   SlashCommandInfo__Output,
   StageWorkspaceFilesInput,
   StageWorkspaceFilesResponse__Output,
   StreamErrorEvent,
   TaskScope,
+  TestProviderConnectionInput,
+  TestProviderConnectionResponse__Output,
   UpdateHarnessConfigInput,
   UpdateSessionSkillsInput,
   UpdateSessionSkillsResult,
+  UpdateSettingsInput,
   WatchWorkspaceDirsInput,
   WatchWorkspaceDirsResponse__Output,
   WorktreeInfo__Output,
@@ -188,6 +206,23 @@ export class ElectronIpcAdapter implements VerdorClient {
   /** 列出当前节点可用的 Agent Harness；`forceProbe` 为 `true` 时强制重新探测。 */
   listHarnesses(forceProbe?: boolean): Promise<HarnessInfo__Output[]> {
     return this.bridge.listHarnesses(forceProbe);
+  }
+
+  /** 建会前无副作用预热指定 Harness，获取实时可用模型列表与可选 Effort。 */
+  async warmupHarness(
+    req: import('@shared/types/index').WarmupHarnessInput,
+  ): Promise<import('@shared/types/index').WarmupHarnessResponse__Output> {
+    if (typeof this.bridge.warmupHarness === 'function') {
+      return this.bridge.warmupHarness(req);
+    }
+    return {
+      harnessKind: req.harnessKind,
+      ready: false,
+      authRequired: false,
+      errorMessage: '',
+      configOptions: [],
+      fromCache: false,
+    };
   }
 
   /** 在指定工作区创建新的 Agent 会话。 */
@@ -493,9 +528,93 @@ export class ElectronIpcAdapter implements VerdorClient {
     };
   }
 
+  /** 通过 Electron Preload `webUtils.getPathForFile` 解析本地 `File` 对应的真实磁盘路径。 */
+  getPathForFile(file: unknown): string {
+    if (typeof this.bridge.getPathForFile === 'function') {
+      return this.bridge.getPathForFile(file) || '';
+    }
+    return '';
+  }
+
   /** 获取严格脱敏后的守护进程全局配置摘要。 */
   getConfigSummary(): Promise<GetConfigSummaryResponse__Output> {
     return this.bridge.getConfigSummary();
+  }
+
+  /** 更新全局默认模型、思考深度与 Bamboo 平台内置高阶能力配置。 */
+  updateSettings(req: UpdateSettingsInput): Promise<GetConfigSummaryResponse__Output> {
+    if (typeof this.bridge.updateSettings !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: ConfigService.UpdateSettings'));
+    }
+    return this.bridge.updateSettings(req);
+  }
+
+  /** 新增或更新模型服务商端点与模型列表配置。 */
+  upsertModelProvider(req: UpsertModelProviderInput): Promise<ModelProviderSummary__Output> {
+    if (typeof this.bridge.upsertModelProvider !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: ConfigService.UpsertModelProvider'));
+    }
+    return this.bridge.upsertModelProvider(req);
+  }
+
+  /** 删除指定模型服务商及其关联凭据。 */
+  deleteModelProvider(req: DeleteModelProviderInput): Promise<DeleteModelProviderResponse__Output> {
+    if (typeof this.bridge.deleteModelProvider !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: ConfigService.DeleteModelProvider'));
+    }
+    return this.bridge.deleteModelProvider(req);
+  }
+
+  /** Write-Only 单向写入服务商凭据（API Key 或环境变量引用）。 */
+  setProviderAuth(req: SetProviderAuthInput): Promise<SetProviderAuthResponse__Output> {
+    if (typeof this.bridge.setProviderAuth !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: ConfigService.SetProviderAuth'));
+    }
+    return this.bridge.setProviderAuth(req);
+  }
+
+  /** 清除指定服务商已保存凭据。 */
+  deleteProviderAuth(req: DeleteProviderAuthInput): Promise<DeleteProviderAuthResponse__Output> {
+    if (typeof this.bridge.deleteProviderAuth !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: ConfigService.DeleteProviderAuth'));
+    }
+    return this.bridge.deleteProviderAuth(req);
+  }
+
+  /** 协议感知连通测速（支持已保存服务商或草稿内存试测）。 */
+  testProviderConnection(
+    req: TestProviderConnectionInput,
+  ): Promise<TestProviderConnectionResponse__Output> {
+    if (typeof this.bridge.testProviderConnection !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: ConfigService.TestProviderConnection'));
+    }
+    return this.bridge.testProviderConnection(req);
+  }
+
+  /** 在线拉取服务商可用模型列表并自动富化元信息。 */
+  fetchProviderModels(
+    req: FetchProviderModelsInput,
+  ): Promise<FetchProviderModelsResponse__Output> {
+    if (typeof this.bridge.fetchProviderModels !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: ConfigService.FetchProviderModels'));
+    }
+    return this.bridge.fetchProviderModels(req);
+  }
+
+  /** 获取内置预置服务商模板清单；旧版 Preload 缺省时降级返回内置默认列表。 */
+  listProviderPresets(): Promise<ProviderPreset__Output[]> {
+    if (typeof this.bridge.listProviderPresets !== 'function') {
+      return Promise.resolve([...DEFAULT_PROVIDER_PRESETS]);
+    }
+    return this.bridge.listProviderPresets();
+  }
+
+  /** 批量解析模型上下文窗、模态与推理能力元信息；旧版 Preload 缺少该方法时安全降级为空响应。 */
+  resolveModelMetadata(req: ResolveModelMetadataInput): Promise<ResolveModelMetadataResponse__Output> {
+    if (typeof this.bridge.resolveModelMetadata !== 'function') {
+      return Promise.resolve(createUnimplementedResolveModelMetadataResponse());
+    }
+    return this.bridge.resolveModelMetadata(req);
   }
 
   /** 更新指定执行引擎（Harness）的非敏感配置项（含隔离模式切换）。 */

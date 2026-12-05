@@ -1,40 +1,138 @@
+import * as grpc from '@grpc/grpc-js';
+import type { FetchProviderModelsRequest } from '../../../shared/gen/verdor/core/v1/FetchProviderModelsRequest';
+import type { ModelDefinition } from '../../../shared/gen/verdor/core/v1/ModelDefinition';
+import type { SetProviderAuthRequest } from '../../../shared/gen/verdor/core/v1/SetProviderAuthRequest';
+import type { TestProviderConnectionRequest } from '../../../shared/gen/verdor/core/v1/TestProviderConnectionRequest';
 import type { UpdateHarnessConfigRequest } from '../../../shared/gen/verdor/core/v1/UpdateHarnessConfigRequest';
+import type { UpdateSettingsRequest } from '../../../shared/gen/verdor/core/v1/UpdateSettingsRequest';
+import type { UpsertModelProviderRequest } from '../../../shared/gen/verdor/core/v1/UpsertModelProviderRequest';
 import {
-  normalizeProtoHarnessIsolationMode,
+  DEFAULT_PROVIDER_PRESETS,
+  createUnimplementedResolveModelMetadataResponse,
+  normalizeConfigSummaryResponse,
+  normalizeDeleteModelProviderResponse,
+  normalizeDeleteProviderAuthResponse,
+  normalizeFetchProviderModelsResponse,
+  normalizeHarnessConfigSummary,
+  normalizeModelProviderSummary,
+  normalizeProviderPresetList,
+  normalizeResolveModelMetadataResponse,
+  normalizeSetProviderAuthResponse,
+  normalizeTestProviderConnectionResponse,
   toProtoHarnessIsolationMode,
+  type DeleteModelProviderInput,
+  type DeleteModelProviderResponse__Output,
+  type DeleteProviderAuthInput,
+  type DeleteProviderAuthResponse__Output,
+  type FetchProviderModelsInput,
+  type FetchProviderModelsResponse__Output,
   type GetConfigSummaryResponse__Output,
   type GetDiagnosticsResponse__Output,
   type GetIdentityResponse__Output,
   type HarnessConfigSummary__Output,
+  type ModelDefinitionInput,
+  type ModelProviderSummary__Output,
+  type ProviderPreset__Output,
+  type ResolveModelMetadataInput,
+  type ResolveModelMetadataResponse__Output,
+  type SetProviderAuthInput,
+  type SetProviderAuthResponse__Output,
+  type TestProviderConnectionInput,
+  type TestProviderConnectionResponse__Output,
   type UpdateHarnessConfigInput,
+  type UpdateSettingsInput,
+  type UpsertModelProviderInput,
 } from '../../../shared/types';
 import { formatGrpcError, type GrpcClientPool } from '../client-pool';
 
+// ==============================
+// 私有脱敏错误处理与载荷映射辅助
+// ==============================
+
+const ENV_PLACEHOLDER_PATTERN = /^\$\{[A-Za-z_][A-Za-z0-9_]*\}$/;
+
 /**
- * 归一化单条 Harness 配置摘要，保留后端真实确认的 `isolationMode`（含 `UNSPECIFIED`）并补齐 `options`。
+ * 对错误消息执行二次脱敏，确保任何一次性明文密钥或鉴权请求头绝不会经错误对象回流日志或渲染层。
  */
-function normalizeHarnessConfigSummary(
-  harness: HarnessConfigSummary__Output,
-): HarnessConfigSummary__Output {
+function redactGrpcError(
+  err: grpc.ServiceError | Error,
+  secrets: readonly (string | undefined)[] = [],
+): Error {
+  const formatted = formatGrpcError(err);
+  let msg = formatted.message;
+
+  for (const raw of secrets) {
+    const trimmed = raw?.trim();
+    if (!trimmed || trimmed.length < 4 || ENV_PLACEHOLDER_PATTERN.test(trimmed)) {
+      continue;
+    }
+    if (msg.includes(trimmed)) {
+      msg = msg.split(trimmed).join('[REDACTED]');
+    }
+  }
+
+  msg = msg
+    .replace(/(Authorization\s*:\s*Bearer\s+)[^\s,;]+/gi, '$1[REDACTED]')
+    .replace(/((?:x-api-key|x-goog-api-key)\s*:\s*)[^\s,;]+/gi, '$1[REDACTED]');
+
+  if (msg === formatted.message) {
+    return formatted;
+  }
+  const wrapped = new Error(msg);
+  const grpcCode = (formatted as Error & { grpcCode?: number }).grpcCode;
+  if (grpcCode !== undefined) {
+    (wrapped as Error & { grpcCode?: number }).grpcCode = grpcCode;
+  }
+  return wrapped;
+}
+
+function toProtoModelDefinition(model: ModelDefinitionInput): ModelDefinition {
   return {
-    ...harness,
-    enabled: Boolean(harness.enabled),
-    binaryPath: harness.binaryPath ?? '',
-    defaultPermissionMode: harness.defaultPermissionMode ?? '',
-    injectVerdorApi: Boolean(harness.injectVerdorApi),
-    options: harness.options ?? {},
-    isolationMode: normalizeProtoHarnessIsolationMode(harness.isolationMode),
+    id: model.id,
+    name: model.name ?? '',
+    reasoning: Boolean(model.reasoning),
+    input: model.input ? [...model.input] : [],
+    contextWindow: model.contextWindow !== undefined ? String(model.contextWindow) : '0',
+    maxTokens: model.maxTokens !== undefined ? String(model.maxTokens) : '0',
+    ...(model.cost
+      ? {
+          cost: {
+            input: model.cost.input ?? 0,
+            output: model.cost.output ?? 0,
+            cacheRead: model.cost.cacheRead ?? 0,
+            cacheWrite: model.cost.cacheWrite ?? 0,
+          },
+        }
+      : {}),
+    api: model.api ?? '',
+    baseUrl: model.baseUrl ?? '',
+    output: model.output ? [...model.output] : [],
+    attachment: Boolean(model.attachment),
+    toolCall: Boolean(model.toolCall),
+    structuredOutput: Boolean(model.structuredOutput),
+    reasoningEfforts: model.reasoningEfforts ? [...model.reasoningEfforts] : [],
+    inputLimit: model.inputLimit !== undefined ? String(model.inputLimit) : '0',
+    status: model.status ?? '',
+    canonicalId: model.canonicalId ?? '',
   };
 }
 
+// ==============================
+// 导出 ConfigService 主进程 RPC 包装器
+// ==============================
+
 /**
- * `[Main]` 严格脱敏的 `verdor.core.v1.ConfigService` 主进程 RPC 包装器。
+ * `[Main]` 严格遵守 Write-Only 安全边界的 `verdor.core.v1.ConfigService` 主进程 RPC 包装器。
  *
  * @remarks
- * 提供脱敏配置摘要、非敏感 Harness 隔离模式更新、节点身份信息与守护进程诊断数据查询，
- * 绝不读取或透传明文密钥及模型 API Key。
+ * - 查询接口仅返回 VerdorDaemon 脱敏后的配置摘要与 `authHint` 掩码，绝不回传明文密钥；
+ * - 凭据写入（`setProviderAuth`）与草稿探活/拉模型（`testProviderConnection` / `fetchProviderModels`）
+ *   单向透传至受保护 gRPC 通道，主进程不落盘、不记日志，并对异常消息执行二次脱敏。
  */
 export class ConfigRpcService {
+  /** 已确认未实现 `ResolveModelMetadata` 的旧版守护进程端点缓存。 */
+  private readonly unimplementedResolveEndpoints = new Set<string>();
+
   /**
    * 构造配置服务 RPC 包装器。
    *
@@ -43,11 +141,7 @@ export class ConfigRpcService {
   constructor(private readonly pool: GrpcClientPool) {}
 
   /**
-   * 获取远端守护进程的脱敏配置摘要（如提供方可用状态、默认模型、Harness 隔离模式与安全策略）。
-   *
-   * @param nodeId - 目标节点标识，省略时使用连接池当前活跃节点
-   * @returns 脱敏后的配置摘要响应
-   * @throws Error 未连接节点同步抛错；gRPC 失败或响应为空时异步拒绝
+   * 获取远端守护进程的脱敏配置摘要（含服务商元字段、`authHint` 掩码与 `bambooCapabilities`）。
    */
   public getConfigSummary(nodeId?: string): Promise<GetConfigSummaryResponse__Output> {
     const conn = this.pool.require('ConfigService', nodeId);
@@ -65,14 +159,333 @@ export class ConfigRpcService {
             reject(new Error('Empty GetConfigSummaryResponse'));
             return;
           }
-          resolve({
-            ...res,
-            providers: (res.providers ?? []).map((p) => ({
-              ...p,
-              models: p.models ?? [],
-            })),
-            harnesses: (res.harnesses ?? []).map(normalizeHarnessConfigSummary),
-          });
+          resolve(normalizeConfigSummaryResponse(res));
+        },
+      );
+    });
+  }
+
+  /**
+   * 更新全局默认模型、思考深度或 Bamboo 平台内置高阶能力配置。
+   */
+  public updateSettings(
+    req: UpdateSettingsInput,
+    nodeId?: string,
+  ): Promise<GetConfigSummaryResponse__Output> {
+    const conn = this.pool.require('ConfigService', nodeId);
+    const payload: UpdateSettingsRequest = {
+      ...(req.defaultProvider !== undefined ? { defaultProvider: req.defaultProvider } : {}),
+      ...(req.defaultModel !== undefined ? { defaultModel: req.defaultModel } : {}),
+      ...(req.defaultThinkingLevel !== undefined
+        ? { defaultThinkingLevel: req.defaultThinkingLevel }
+        : {}),
+      ...(req.directListenAddr !== undefined ? { directListenAddr: req.directListenAddr } : {}),
+      ...(req.directEnabled !== undefined ? { directEnabled: req.directEnabled } : {}),
+      ...(req.hubEndpoint !== undefined ? { hubEndpoint: req.hubEndpoint } : {}),
+      ...(req.socketPath !== undefined ? { socketPath: req.socketPath } : {}),
+      ...(req.bambooCapabilities !== undefined && req.bambooCapabilities !== null
+        ? {
+            bambooCapabilities: {
+              enabled: Boolean(req.bambooCapabilities.enabled),
+              providerId: req.bambooCapabilities.providerId ?? '',
+              modelId: req.bambooCapabilities.modelId ?? '',
+              thinkingLevel: req.bambooCapabilities.thinkingLevel ?? '',
+              features: req.bambooCapabilities.features
+                ? { ...req.bambooCapabilities.features }
+                : {},
+            },
+          }
+        : {}),
+    };
+
+    return new Promise((resolve, reject) => {
+      conn.config.updateSettings(
+        payload,
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          if (!res?.summary) {
+            reject(new Error('Empty UpdateSettingsResponse'));
+            return;
+          }
+          resolve(normalizeConfigSummaryResponse(res.summary));
+        },
+      );
+    });
+  }
+
+  /**
+   * 新增或更新模型服务商端点与模型列表配置。
+   */
+  public upsertModelProvider(
+    req: UpsertModelProviderInput,
+    nodeId?: string,
+  ): Promise<ModelProviderSummary__Output> {
+    const conn = this.pool.require('ConfigService', nodeId);
+    const payload: UpsertModelProviderRequest = {
+      providerId: req.providerId,
+      baseUrl: req.baseUrl ?? '',
+      api: req.api ?? '',
+      headers: req.headers ? { ...req.headers } : {},
+      models: (req.models ?? []).map(toProtoModelDefinition),
+      displayName: req.displayName ?? '',
+      presetId: req.presetId ?? '',
+      authOptional: Boolean(req.authOptional),
+    };
+
+    return new Promise((resolve, reject) => {
+      conn.config.upsertModelProvider(
+        payload,
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          if (!res?.provider) {
+            reject(new Error('Empty UpsertModelProviderResponse'));
+            return;
+          }
+          resolve(normalizeModelProviderSummary(res.provider));
+        },
+      );
+    });
+  }
+
+  /**
+   * 删除指定模型服务商，默认同步清理关联凭据与悬空默认模型引用。
+   */
+  public deleteModelProvider(
+    req: DeleteModelProviderInput,
+    nodeId?: string,
+  ): Promise<DeleteModelProviderResponse__Output> {
+    const conn = this.pool.require('ConfigService', nodeId);
+    return new Promise((resolve, reject) => {
+      conn.config.deleteModelProvider(
+        {
+          providerId: req.providerId,
+          deleteAuth: req.deleteAuth ?? true,
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve(normalizeDeleteModelProviderResponse(res));
+        },
+      );
+    });
+  }
+
+  /**
+   * Write-Only 单向写入模型服务商凭据（API Key 或环境变量引用），绝不记录明文且仅返回脱敏掩码。
+   */
+  public setProviderAuth(
+    req: SetProviderAuthInput,
+    nodeId?: string,
+  ): Promise<SetProviderAuthResponse__Output> {
+    const conn = this.pool.require('ConfigService', nodeId);
+    const payload: SetProviderAuthRequest = {
+      providerId: req.providerId,
+      ...(req.apiKey !== undefined ? { apiKey: { apiKey: req.apiKey } } : {}),
+      ...(req.oauth !== undefined
+        ? {
+            oauth: {
+              accessToken: req.oauth.accessToken,
+              refreshToken: req.oauth.refreshToken ?? '',
+              expiresUnixMs:
+                req.oauth.expiresUnixMs !== undefined ? String(req.oauth.expiresUnixMs) : '0',
+              extra: req.oauth.extra ? { ...req.oauth.extra } : {},
+            },
+          }
+        : {}),
+    };
+    const secrets = [req.apiKey, req.oauth?.accessToken, req.oauth?.refreshToken];
+
+    return new Promise((resolve, reject) => {
+      conn.config.setProviderAuth(
+        payload,
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) => {
+          if (err) {
+            reject(redactGrpcError(err, secrets));
+            return;
+          }
+          resolve(normalizeSetProviderAuthResponse(res));
+        },
+      );
+    });
+  }
+
+  /**
+   * 清除指定模型服务商在守护进程中保存的凭据。
+   */
+  public deleteProviderAuth(
+    req: DeleteProviderAuthInput,
+    nodeId?: string,
+  ): Promise<DeleteProviderAuthResponse__Output> {
+    const conn = this.pool.require('ConfigService', nodeId);
+    return new Promise((resolve, reject) => {
+      conn.config.deleteProviderAuth(
+        { providerId: req.providerId },
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve(normalizeDeleteProviderAuthResponse(res));
+        },
+      );
+    });
+  }
+
+  /**
+   * 按协议方言发起服务商鉴权连通测速（支持草稿一次性 `ephemeralApiKey` 内存试测）。
+   */
+  public testProviderConnection(
+    req: TestProviderConnectionInput,
+    nodeId?: string,
+  ): Promise<TestProviderConnectionResponse__Output> {
+    const conn = this.pool.require('ConfigService', nodeId);
+    const payload: TestProviderConnectionRequest = {
+      providerId: req.providerId ?? '',
+      modelId: req.modelId ?? '',
+      baseUrl: req.baseUrl ?? '',
+      api: req.api ?? '',
+      headers: req.headers ? { ...req.headers } : {},
+      ephemeralApiKey: req.ephemeralApiKey ?? '',
+      authOptional: Boolean(req.authOptional),
+    };
+    const secrets = [req.ephemeralApiKey];
+
+    return new Promise((resolve, reject) => {
+      conn.config.testProviderConnection(
+        payload,
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) => {
+          if (err) {
+            reject(redactGrpcError(err, secrets));
+            return;
+          }
+          resolve(normalizeTestProviderConnectionResponse(res));
+        },
+      );
+    });
+  }
+
+  /**
+   * 按协议方言在线拉取服务商可用模型列表并经服务端目录自动富化元信息。
+   */
+  public fetchProviderModels(
+    req: FetchProviderModelsInput,
+    nodeId?: string,
+  ): Promise<FetchProviderModelsResponse__Output> {
+    const conn = this.pool.require('ConfigService', nodeId);
+    const payload: FetchProviderModelsRequest = {
+      providerId: req.providerId ?? '',
+      baseUrl: req.baseUrl ?? '',
+      api: req.api ?? '',
+      headers: req.headers ? { ...req.headers } : {},
+      ephemeralApiKey: req.ephemeralApiKey ?? '',
+      authOptional: Boolean(req.authOptional),
+    };
+    const secrets = [req.ephemeralApiKey];
+
+    return new Promise((resolve, reject) => {
+      conn.config.fetchProviderModels(
+        payload,
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) => {
+          if (err) {
+            reject(redactGrpcError(err, secrets));
+            return;
+          }
+          resolve(normalizeFetchProviderModelsResponse(res));
+        },
+      );
+    });
+  }
+
+  /**
+   * 获取守护进程内置预置模型服务商模板清单；旧版守护进程返回 `UNIMPLEMENTED` 时无缝降级至内置默认清单。
+   */
+  public listProviderPresets(nodeId?: string): Promise<ProviderPreset__Output[]> {
+    const conn = this.pool.require('ConfigService', nodeId);
+    return new Promise((resolve, reject) => {
+      conn.config.listProviderPresets(
+        {},
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) => {
+          if (err) {
+            if (err.code === grpc.status.UNIMPLEMENTED) {
+              resolve([...DEFAULT_PROVIDER_PRESETS]);
+              return;
+            }
+            reject(formatGrpcError(err));
+            return;
+          }
+          const list = normalizeProviderPresetList(res?.presets);
+          resolve(list.length > 0 ? list : [...DEFAULT_PROVIDER_PRESETS]);
+        },
+      );
+    });
+  }
+
+  /**
+   * 批量解析模型上下文窗口、模态与能力元信息；旧版守护进程返回 `UNIMPLEMENTED` 时缓存并降级返回空结果。
+   */
+  public resolveModelMetadata(
+    req: ResolveModelMetadataInput,
+    nodeId?: string,
+  ): Promise<ResolveModelMetadataResponse__Output> {
+    const queries = (req?.queries ?? [])
+      .filter((q) => Boolean(q?.modelId?.trim()))
+      .map((q) => ({
+        providerId: q.providerId?.trim() ?? '',
+        modelId: q.modelId.trim(),
+      }));
+    if (queries.length === 0 && !req?.refreshCatalog) {
+      return Promise.resolve(normalizeResolveModelMetadataResponse(undefined));
+    }
+
+    const conn = this.pool.require('ConfigService', nodeId);
+    const endpointKey = conn.nodeId || nodeId || '__default__';
+    if (this.unimplementedResolveEndpoints.has(endpointKey)) {
+      return Promise.resolve(createUnimplementedResolveModelMetadataResponse());
+    }
+
+    return new Promise((resolve, reject) => {
+      conn.config.resolveModelMetadata(
+        {
+          queries,
+          ...(req.refreshCatalog !== undefined ? { refreshCatalog: req.refreshCatalog } : {}),
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) => {
+          if (err) {
+            if (err.code === grpc.status.UNIMPLEMENTED) {
+              this.unimplementedResolveEndpoints.add(endpointKey);
+              resolve(createUnimplementedResolveModelMetadataResponse());
+              return;
+            }
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve(normalizeResolveModelMetadataResponse(res));
         },
       );
     });
@@ -80,11 +493,6 @@ export class ConfigRpcService {
 
   /**
    * 更新指定执行引擎（Harness）的非敏感配置项（含 `isolationMode` 隔离模式切换）。
-   *
-   * @param req - Harness 配置更新请求载荷
-   * @param nodeId - 目标节点标识，省略时使用连接池当前活跃节点
-   * @returns 持久化更新后的 Harness 配置摘要
-   * @throws Error 未连接节点同步抛错；gRPC 失败或响应为空时异步拒绝
    */
   public updateHarnessConfig(
     req: UpdateHarnessConfigInput,
@@ -126,10 +534,6 @@ export class ConfigRpcService {
 
   /**
    * 获取远端守护进程的节点身份信息（如节点标识、主机名与指纹等）。
-   *
-   * @param nodeId - 目标节点标识，省略时使用连接池当前活跃节点
-   * @returns 节点身份响应
-   * @throws Error 未连接节点同步抛错；gRPC 失败或响应为空时异步拒绝
    */
   public getIdentity(nodeId?: string): Promise<GetIdentityResponse__Output> {
     const conn = this.pool.require('ConfigService', nodeId);
@@ -155,10 +559,6 @@ export class ConfigRpcService {
 
   /**
    * 获取远端守护进程的运行期自检与诊断信息。
-   *
-   * @param nodeId - 目标节点标识，省略时使用连接池当前活跃节点
-   * @returns 诊断结果响应
-   * @throws Error 未连接节点同步抛错；gRPC 失败或响应为空时异步拒绝
    */
   public getDiagnostics(nodeId?: string): Promise<GetDiagnosticsResponse__Output> {
     const conn = this.pool.require('ConfigService', nodeId);

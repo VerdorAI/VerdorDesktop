@@ -169,4 +169,46 @@ describe('Right Files workspace contracts', () => {
     ws().invalidateDirectories(root, [], true);
     expect(getGitStatus).not.toHaveBeenCalled();
   });
+
+  it('SWR 静默刷新保留旧快照不闪 loadingGit，合并高频 Git 失效事件，且绑定工作区自动注册监听', async () => {
+    vi.useFakeTimers();
+    const initial = { isGitRepo: true, branch: 'main', headCommit: 'aaa', dirty: false, ahead: 0, behind: 0, changes: [] };
+    const updated = { isGitRepo: true, branch: 'main', headCommit: 'bbb', dirty: true, ahead: 1, behind: 0, changes: [] };
+    let resolveSecond!: (v: typeof updated) => void;
+    const getGitStatus = vi.fn()
+      .mockResolvedValueOnce(initial)
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveSecond = resolve; }));
+    const watchWorkspaceDirs = vi.fn(async ({ workspaceRoot }: { workspaceRoot: string }) => ({
+      watchedCount: 2, truncated: false, workspaceRoot,
+    }));
+    client({ getGitStatus, listWorktrees: async () => [], watchWorkspaceDirs });
+
+    // 设置活跃工作区即自动后台注册监听（不依赖右侧栏展开）
+    ws().setWorkspaceRoot(root);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(watchWorkspaceDirs).toHaveBeenCalledExactlyOnceWith({
+      workspaceRoot: root, relativeDirs: [''], includeGitDir: true,
+    });
+
+    // 首次拉取填充缓存
+    await ws().loadWorkspaceGit(root);
+    expect(ws().gitStatus).toBe(initial);
+    expect(ws().loadingGit).toBe(false);
+
+    // 连续触发 3 次 Git 失效通知应防抖合并为 1 次静默 SWR 刷新，期间保留旧快照且 loadingGit 维持 false
+    ws().invalidateDirectories(root, [], true);
+    ws().invalidateDirectories(root, [], true);
+    ws().invalidateDirectories(root, [], true);
+    await vi.advanceTimersByTimeAsync(260);
+    expect(getGitStatus).toHaveBeenCalledTimes(2);
+    expect(ws().gitStatus).toBe(initial);
+    expect(ws().loadingGit).toBe(false);
+
+    // 新快照就绪后原子替换
+    resolveSecond(updated);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(ws().gitStatus).toBe(updated);
+    expect(ws().loadingGit).toBe(false);
+  });
 });

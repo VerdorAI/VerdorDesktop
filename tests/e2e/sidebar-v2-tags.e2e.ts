@@ -239,7 +239,7 @@ describe('Wave 4 E2E · SOP-5 Real Chromium Sidebar v2, Tags, EditSessionModal &
 
     expect(metrics.brandFontFamily).toContain('Verdor Brand Script');
     expect(metrics.alluraLoaded).toBe(true);
-    expect(metrics.sectionGroups).toEqual(['attention', 'completed_unread', 'pinned']);
+    expect(metrics.sectionGroups).toEqual(['running', 'completed_unread', 'pinned']);
     // 所有项目/自由对话卡片严格等高 54px
     expect(metrics.rowHeights).toEqual([54, 54, 54]);
     expect(metrics.hasMarkAllRead).toBe(true);

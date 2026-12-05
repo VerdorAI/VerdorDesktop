@@ -106,11 +106,13 @@ export const ModelSummaryView: React.FC<ModelSummaryViewProps> = ({ className })
         </AsyncActionButton>
       </div>
 
-      <div className="flex items-start gap-2 rounded-xl border border-border bg-muted/50 px-3.5 py-2.5 text-[12.5px] text-muted-foreground">
+      <div
+        data-slot="model-summary-legacy-notice"
+        className="flex items-start gap-2 rounded-xl border border-border bg-muted/50 px-3.5 py-2.5 text-[12.5px] text-muted-foreground"
+      >
         <ShieldCheck className="mt-0.5 size-4 shrink-0 text-primary" strokeWidth={1.75} />
         <span>
-          为保障密钥安全，客户端不保存明文 API Key，请在设备终端中使用{' '}
-          <span className="font-mono text-foreground">verdor config</span> 管理模型凭据。
+          当前设备服务版本暂不支持在线编辑服务商，升级后即可在设置中直接管理。
         </span>
       </div>
 
@@ -170,10 +172,14 @@ export const ModelSummaryView: React.FC<ModelSummaryViewProps> = ({ className })
                     },
                     {
                       key: 'auth',
-                      label: '鉴权状态（脱敏）',
+                      label: '密钥状态',
                       value: provider.authConfigured
-                        ? `已配置 (${provider.authType || 'redacted'})`
-                        : '未配置',
+                        ? provider.authHint
+                          ? `已保存 · ${provider.authHint}`
+                          : '已保存密钥'
+                        : provider.authOptional
+                          ? '免密钥（本机）'
+                          : '未配置密钥',
                       mono: false,
                     },
                     {
@@ -192,15 +198,17 @@ export const ModelSummaryView: React.FC<ModelSummaryViewProps> = ({ className })
                     },
                   ];
 
+                  const providerTitle = provider.displayName || provider.providerId;
                   return (
                     <div key={provider.providerId} className="space-y-1.5">
-                      <div className="flex items-center gap-2 px-1 font-mono text-[12.5px] font-medium text-foreground">
+                      <div className="flex items-center gap-2 px-1 text-[12.5px] font-medium text-foreground">
                         <AiBrandIcon
+                          brand={provider.presetId || undefined}
                           providerId={provider.providerId}
-                          fallbackName={provider.providerId}
+                          fallbackName={providerTitle}
                           size={16}
                         />
-                        <span className="truncate">{provider.providerId}</span>
+                        <span className="truncate">{providerTitle}</span>
                       </div>
                       <KeyValueTable dense items={providerRows} />
                     </div>
@@ -215,7 +223,7 @@ export const ModelSummaryView: React.FC<ModelSummaryViewProps> = ({ className })
           compact
           bordered
           title="暂未加载配置摘要"
-          description="连接至 VerdorDaemon 后可查看脱敏后的模型目录与端点配置。"
+          description="连接至设备服务后可查看脱敏后的模型目录与端点配置。"
         />
       ) : null}
     </div>

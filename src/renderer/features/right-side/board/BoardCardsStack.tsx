@@ -1,7 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo } from 'react';
 import { useNavigate } from '@tanstack/react-router';
-import type { GetGitStatusResponse__Output } from '@shared/types/index';
-import { getVerdorClient } from '@/platform/runtime';
 import { selectLiveOverviewSnapshot } from '@/entities/live-overview';
 import { useTerminalTasks } from '@/features/terminal/useTerminalTasks';
 import { useConnectionStore } from '@/stores/connection.store';
@@ -45,8 +43,7 @@ export function BoardCardsStack({ paneIdx = 0, embedded = false }: { paneIdx?: 0
   const boardStatusItems = usePluginStore((state) => state.boardStatusItems);
   const connection = useConnectionStore((state) => state.connection);
   const activeNodeId = useConnectionStore((state) => state.activeNodeId);
-  const [localGit, setLocalGit] = useState<{ root: string; status: GetGitStatusResponse__Output } | null>(null);
-  const gitStatus = cachedGitStatus ?? (connection.status === 'connected' && focusWorkspaceRoot && localGit?.root === focusWorkspaceRoot ? localGit.status : null);
+  const gitStatus = cachedGitStatus;
 
   const activeSessionId = view.session?.sessionId || sessionId || '';
   const isTopLevelSession =
@@ -75,12 +72,12 @@ export function BoardCardsStack({ paneIdx = 0, embedded = false }: { paneIdx?: 0
   }, [activeSessionId, connection.status, isTopLevelSession, subSessionsByParentId]);
 
   useEffect(() => {
-    if (connection.status !== 'connected' || !focusWorkspaceRoot || cachedGitStatus) return;
-    let cancelled = false;
-    void getVerdorClient().getGitStatus(focusWorkspaceRoot).then((status) => {
-      if (!cancelled) setLocalGit({ root: focusWorkspaceRoot, status });
-    }).catch(() => {});
-    return () => { cancelled = true; };
+    if (connection.status !== 'connected' || !focusWorkspaceRoot) return;
+    const ws = useWorkspaceStore.getState();
+    ws.ensureWorkspaceWatch(focusWorkspaceRoot);
+    if (!cachedGitStatus) {
+      void ws.loadWorkspaceGit(focusWorkspaceRoot, { silent: true });
+    }
   }, [connection.status, connection.handshake?.daemonEpoch, focusWorkspaceRoot, cachedGitStatus]);
 
   const handleFocusSubSession = useCallback(

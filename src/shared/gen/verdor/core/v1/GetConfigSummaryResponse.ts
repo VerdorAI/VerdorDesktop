@@ -3,6 +3,7 @@
 import type { ModelProviderSummary as _verdor_core_v1_ModelProviderSummary, ModelProviderSummary__Output as _verdor_core_v1_ModelProviderSummary__Output } from '../../../verdor/core/v1/ModelProviderSummary';
 import type { HarnessConfigSummary as _verdor_core_v1_HarnessConfigSummary, HarnessConfigSummary__Output as _verdor_core_v1_HarnessConfigSummary__Output } from '../../../verdor/core/v1/HarnessConfigSummary';
 import type { InstructionSnapshotMeta as _verdor_core_v1_InstructionSnapshotMeta, InstructionSnapshotMeta__Output as _verdor_core_v1_InstructionSnapshotMeta__Output } from '../../../verdor/core/v1/InstructionSnapshotMeta';
+import type { BambooCapabilitiesConfig as _verdor_core_v1_BambooCapabilitiesConfig, BambooCapabilitiesConfig__Output as _verdor_core_v1_BambooCapabilitiesConfig__Output } from '../../../verdor/core/v1/BambooCapabilitiesConfig';
 
 export interface GetConfigSummaryResponse {
   'defaultProvider'?: (string);
@@ -18,6 +19,7 @@ export interface GetConfigSummaryResponse {
   'providers'?: (_verdor_core_v1_ModelProviderSummary)[];
   'harnesses'?: (_verdor_core_v1_HarnessConfigSummary)[];
   'globalInstruction'?: (_verdor_core_v1_InstructionSnapshotMeta | null);
+  'bambooCapabilities'?: (_verdor_core_v1_BambooCapabilitiesConfig | null);
 }
 
 export interface GetConfigSummaryResponse__Output {
@@ -34,4 +36,5 @@ export interface GetConfigSummaryResponse__Output {
   'providers': (_verdor_core_v1_ModelProviderSummary__Output)[];
   'harnesses': (_verdor_core_v1_HarnessConfigSummary__Output)[];
   'globalInstruction': (_verdor_core_v1_InstructionSnapshotMeta__Output | null);
+  'bambooCapabilities': (_verdor_core_v1_BambooCapabilitiesConfig__Output | null);
 }

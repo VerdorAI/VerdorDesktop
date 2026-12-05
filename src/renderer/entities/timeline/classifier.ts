@@ -7,7 +7,7 @@
  * Git 专项事件元数据，并向后兼容重导出 {@link parseDiffStats}。
  */
 
-import { parseDiffStats, readStringField, safeParseJson } from './diff-parser';
+import { type JsonRecord, parseDiffStats, readStringField, safeParseJson } from './diff-parser';
 import { detectGitEvent } from './git-event-parser';
 import {
   ACTIVITY_VERB_LABELS,
@@ -123,6 +123,140 @@ function classifyBaseVerb(normalizedToolName: string): ActivityVerbKind {
   return 'tool';
 }
 
+const FILE_PATH_FIELD_KEYS = [
+  'file_path',
+  'filePath',
+  'FilePath',
+  'filepath',
+  'path',
+  'Path',
+  'TargetFile',
+  'target_file',
+  'targetFile',
+  'AbsolutePath',
+  'absolute_path',
+  'absolutePath',
+  'target_path',
+  'targetPath',
+  'TargetPath',
+  'filename',
+  'fileName',
+  'file',
+  'File',
+  'uri',
+  'URI',
+] as const;
+
+function normalizeExtractedFilePath(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (/^file:\/\//i.test(trimmed)) {
+    const withoutScheme = trimmed.replace(/^file:\/\//i, '');
+    try {
+      return decodeURIComponent(withoutScheme);
+    } catch {
+      return withoutScheme;
+    }
+  }
+  return trimmed;
+}
+
+function extractFilePathFromPatchText(rawText: string): string {
+  if (!rawText) return '';
+  const applyPatchMatch = /^\*\*\*\s+(?:Update|Add|Delete)\s+File:\s+(.+?)\s*$/m.exec(rawText);
+  if (applyPatchMatch?.[1]) {
+    return normalizeExtractedFilePath(applyPatchMatch[1]);
+  }
+  const diffGitMatch = /^diff --git\s+a\/(.+?)\s+b\/(.+?)\s*$/m.exec(rawText);
+  if (diffGitMatch?.[2]) {
+    return normalizeExtractedFilePath(diffGitMatch[2]);
+  }
+  const plusMatch = /^\+\+\+\s+(?:b\/)?(.+?)(?:\t.*)?$/m.exec(rawText);
+  if (plusMatch?.[1] && plusMatch[1] !== '/dev/null') {
+    return normalizeExtractedFilePath(plusMatch[1]);
+  }
+  return '';
+}
+
+function extractFilePathFromRecord(obj: JsonRecord | null, allowNested: boolean): string {
+  if (!obj) return '';
+  const direct = readStringField(obj, FILE_PATH_FIELD_KEYS);
+  if (direct) return normalizeExtractedFilePath(direct);
+
+  const locations = Array.isArray(obj.locations)
+    ? obj.locations
+    : Array.isArray(obj.Locations)
+      ? obj.Locations
+      : null;
+  if (locations) {
+    for (const entry of locations) {
+      if (typeof entry === 'string' && entry.trim()) {
+        return normalizeExtractedFilePath(entry);
+      }
+      if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
+        const locPath = readStringField(entry as JsonRecord, FILE_PATH_FIELD_KEYS);
+        if (locPath) return normalizeExtractedFilePath(locPath);
+      }
+    }
+  }
+
+  const inlinePatch = readStringField(obj, ['patch', 'diff', 'unified_diff', 'unifiedDiff', 'input']);
+  if (inlinePatch) {
+    const fromPatch = extractFilePathFromPatchText(inlinePatch);
+    if (fromPatch) return fromPatch;
+  }
+
+  if (allowNested) {
+    for (const wrapperKey of ['arguments', 'params', 'input', 'args']) {
+      const nestedRaw = obj[wrapperKey];
+      const nestedRecord =
+        typeof nestedRaw === 'string'
+          ? safeParseJson(nestedRaw)
+          : nestedRaw && typeof nestedRaw === 'object' && !Array.isArray(nestedRaw)
+            ? (nestedRaw as JsonRecord)
+            : null;
+      if (nestedRecord) {
+        const nestedPath = extractFilePathFromRecord(nestedRecord, false);
+        if (nestedPath) return nestedPath;
+      }
+    }
+  }
+
+  return '';
+}
+
+function extractFilePathFromToolTitle(toolName: string): string {
+  const trimmed = (toolName || '').trim();
+  if (!trimmed) return '';
+  const match = /^(?:read|view|open|edit|write|update|patch|create|modify)\s+(.+)$/i.exec(trimmed);
+  if (!match?.[1]) return '';
+  const candidate = match[1].trim().replace(/^['"`]|['"`]$/g, '');
+  if (!candidate || /\s/.test(candidate)) return '';
+  if (candidate.includes('/') || candidate.includes('\\') || /\.[a-z0-9]{1,12}$/i.test(candidate)) {
+    return normalizeExtractedFilePath(candidate);
+  }
+  return '';
+}
+
+function extractActivityFilePath(
+  toolName: string,
+  input: JsonRecord | null,
+  output: string,
+  verb: ActivityVerbKind,
+): string {
+  const fromInput = extractFilePathFromRecord(input, true);
+  if (fromInput) return fromInput;
+  if (verb === 'edit' && output) {
+    const fromOutputPatch = extractFilePathFromPatchText(output);
+    if (fromOutputPatch) return fromOutputPatch;
+  }
+  if (verb === 'read' || verb === 'edit') {
+    const fromTitle = extractFilePathFromToolTitle(toolName);
+    if (fromTitle) return fromTitle;
+  }
+  return '';
+}
+
 // ==============================
 // 公开活动步骤分类主入口
 // ==============================
@@ -160,14 +294,6 @@ export function classifyActivityStep(
   const normalizedName = (toolName || '').trim().toLowerCase();
   const input = safeParseJson(inputJson);
   const command = readStringField(input, ['command', 'cmd', 'CommandLine', 'script']);
-  const filePath = readStringField(input, [
-    'file_path',
-    'filePath',
-    'path',
-    'TargetFile',
-    'AbsolutePath',
-    'target_file',
-  ]);
   const query = readStringField(input, ['pattern', 'query', 'Query', 'search', 'glob']);
 
   const gitEvent = detectGitEvent(normalizedName, input, command, output, prevRepoContext);
@@ -215,13 +341,15 @@ export function classifyActivityStep(
   }
 
   const verb = classifyBaseVerb(normalizedName);
+  const filePath = extractActivityFilePath(toolName, input, output, verb);
   const diffStats = verb === 'edit' ? parseDiffStats(inputJson, output) : undefined;
 
   let target = '';
   if (verb === 'question') {
     target = extractQuestionTarget(input) || '向您确认问题';
   } else if (verb === 'read' || verb === 'edit') {
-    target = filePath || toolName;
+    // 前缀动词已明确表达「读取/编辑」动作，禁止回退展示原始工具名（如 `read_file`）。
+    target = filePath;
   } else if (verb === 'search') {
     target = query || filePath || toolName;
   } else if (verb === 'exec') {

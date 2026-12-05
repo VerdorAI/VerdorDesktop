@@ -42,6 +42,10 @@ export function safeParseJson(raw: string): JsonRecord | null {
 /**
  * 按候选键名优先顺序从对象中读取首个非空去除空白的字符串字段。
  *
+ * @remarks
+ * 优先按 `keys` 顺序精确匹配键名（零额外分配）；若均未命中，再按 `keys` 优先级执行
+ * 大小写不敏感回退匹配，兼容不同 Harness 的 snake_case / camelCase / PascalCase 命名差异。
+ *
  * @internal
  * @param obj - 已解析的 JSON 对象（允许为 `null`）
  * @param keys - 候选字段名列表，按优先级依次探测
@@ -55,7 +59,33 @@ export function readStringField(obj: JsonRecord | null, keys: readonly string[])
       return val.trim();
     }
   }
+  const lowerKeyMap = new Map<string, string>();
+  for (const [entryKey, entryVal] of Object.entries(obj)) {
+    if (typeof entryVal !== 'string' || entryVal.trim().length === 0) continue;
+    const lowered = entryKey.toLowerCase();
+    if (!lowerKeyMap.has(lowered)) {
+      lowerKeyMap.set(lowered, entryVal.trim());
+    }
+  }
+  for (const key of keys) {
+    const matched = lowerKeyMap.get(key.toLowerCase());
+    if (matched) return matched;
+  }
   return '';
+}
+
+function readOptionalStringField(
+  obj: JsonRecord | null,
+  keys: readonly string[],
+): string | undefined {
+  if (!obj) return undefined;
+  for (const key of keys) {
+    const val = obj[key];
+    if (typeof val === 'string') {
+      return val;
+    }
+  }
+  return undefined;
 }
 
 /**
@@ -249,28 +279,26 @@ export function parseDiffStats(inputJson: string, output: string): DiffStats | u
     if (parsed) return parsed;
   }
 
-  // 3. 单段或多段新旧文本替换载荷
+  // 3. 单段或多段新旧文本替换载荷（兼容 snake_case / camelCase / Antigravity PascalCase）
   if (input) {
-    const oldStr =
-      typeof input.old_string === 'string'
-        ? input.old_string
-        : typeof input.oldText === 'string'
-          ? input.oldText
-          : typeof input.target === 'string'
-            ? input.target
-            : typeof input.TargetContent === 'string'
-              ? input.TargetContent
-              : undefined;
-    const newStr =
-      typeof input.new_string === 'string'
-        ? input.new_string
-        : typeof input.newText === 'string'
-          ? input.newText
-          : typeof input.replacement === 'string'
-            ? input.replacement
-            : typeof input.ReplacementContent === 'string'
-              ? input.ReplacementContent
-              : undefined;
+    const oldStr = readOptionalStringField(input, [
+      'old_string',
+      'oldText',
+      'old_text',
+      'target',
+      'Target',
+      'TargetContent',
+      'OldString',
+    ]);
+    const newStr = readOptionalStringField(input, [
+      'new_string',
+      'newText',
+      'new_text',
+      'replacement',
+      'Replacement',
+      'ReplacementContent',
+      'NewString',
+    ]);
 
     if (oldStr !== undefined || newStr !== undefined) {
       return computeLineDiffStats(oldStr ?? '', newStr ?? '');
@@ -289,17 +317,16 @@ export function parseDiffStats(inputJson: string, output: string): DiffStats | u
         if (!rawChunk || typeof rawChunk !== 'object') continue;
         const c = rawChunk as JsonRecord;
         const chunkOld =
-          typeof c.old_string === 'string'
-            ? c.old_string
-            : typeof c.TargetContent === 'string'
-              ? c.TargetContent
-              : '';
+          readOptionalStringField(c, ['old_string', 'oldText', 'target', 'Target', 'TargetContent']) ??
+          '';
         const chunkNew =
-          typeof c.new_string === 'string'
-            ? c.new_string
-            : typeof c.ReplacementContent === 'string'
-              ? c.ReplacementContent
-              : '';
+          readOptionalStringField(c, [
+            'new_string',
+            'newText',
+            'replacement',
+            'Replacement',
+            'ReplacementContent',
+          ]) ?? '';
         const stats = computeLineDiffStats(chunkOld, chunkNew);
         totalAdded += stats.added;
         totalRemoved += stats.removed;
@@ -307,13 +334,14 @@ export function parseDiffStats(inputJson: string, output: string): DiffStats | u
       return { added: totalAdded, removed: totalRemoved };
     }
 
-    // 整文件新建或覆写（`content` / `CodeContent`）
-    const content =
-      typeof input.content === 'string'
-        ? input.content
-        : typeof input.CodeContent === 'string'
-          ? input.CodeContent
-          : undefined;
+    // 整文件新建或覆写（`content` / `Content` / `CodeContent`）
+    const content = readOptionalStringField(input, [
+      'content',
+      'Content',
+      'CodeContent',
+      'file_content',
+      'fileContent',
+    ]);
     if (content !== undefined) {
       return { added: countLines(content), removed: 0 };
     }

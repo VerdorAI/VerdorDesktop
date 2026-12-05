@@ -56,10 +56,13 @@
 export {
   ACTIVITY_VERB_LABELS,
   createEmptySessionViewState,
+  toTimelineAttachments,
+  type TimelineAttachment,
   type ActivityStepMeta,
   type ActivityVerbKind,
   type ActivityVerbLabel,
   type ApprovalResolvedBannerItem,
+  type ContextWindowSummary,
   type DiffStats,
   type GitCommitMetadata,
   type GitEventMetadata,

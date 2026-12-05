@@ -36,7 +36,10 @@ import {
   isAskUserQuestionToolName,
   parseAskUserQuestionApproval,
   parseAskUserQuestionInput,
+  parseAskUserQuestionReplyMessage,
+  resolveNextAskQuestionStep,
   stripRecommendationMarker,
+  stripRedundantAskQuestionFallbackText,
 } from '@/features/approval/index';
 import { ApprovalItem } from '@/features/approval/ApprovalItem';
 import { MessageTurn } from '@/features/chat-timeline/index';
@@ -146,28 +149,85 @@ describe('BUG 0012: AskUserQuestion / ask_question 交互问答解析与渲染',
     expect(meta.target).toContain('2 个问题');
   });
 
-  it('AskUserQuestionCard 正确渲染单选、多选、推荐标记与自定义输入区域', () => {
-    const parsed = parseAskUserQuestionInput('AskUserQuestion', claudePayload)!;
-    const html = renderToStaticMarkup(
+  it('AskUserQuestionCard 采用分步向导呈现单题与末页总览，而非一次性摊开全部题目', () => {
+    const parsedMulti = parseAskUserQuestionInput('ask_question', antigravityPayload)!;
+    // 默认仅展示第 1 题（不把第 2 题同步平铺在正文里）
+    const step0Html = renderToStaticMarkup(
       React.createElement(AskUserQuestionCard, {
-        parsed,
+        parsed: parsedMulti,
+        rawInputJson: antigravityPayload,
+        mode: 'turn',
+        onSubmit: async () => undefined,
+      }),
+    );
+
+    expect(step0Html).toContain('data-slot="ask-user-question-card"');
+    expect(step0Html).toContain('data-active-step="0"');
+    expect(step0Html).toContain('data-slot="ask-question-stepper"');
+    expect(step0Html).toContain('第 1 / 2 题');
+    expect(step0Html).toContain('你希望优先采取哪种迭代策略？');
+    expect(step0Html).not.toContain('希望附加哪些验证步骤？');
+    expect(step0Html).toContain('data-slot="ask-question-next"');
+    expect(step0Html).not.toContain('data-slot="ask-question-submit"');
+
+    // 第 2 题为多选，渲染多选提示与「查看总览」按钮
+    const step1Html = renderToStaticMarkup(
+      React.createElement(AskUserQuestionCard, {
+        parsed: parsedMulti,
+        rawInputJson: antigravityPayload,
+        mode: 'turn',
+        initialStep: 1,
+        onSubmit: async () => undefined,
+      }),
+    );
+    expect(step1Html).toContain('第 2 / 2 题');
+    expect(step1Html).toContain('希望附加哪些验证步骤？');
+    expect(step1Html).toContain('多选');
+    expect(step1Html).toContain('查看总览');
+
+    // 最后一页为总览确认页，汇总全部题目并提供提交按钮
+    const reviewHtml = renderToStaticMarkup(
+      React.createElement(AskUserQuestionCard, {
+        parsed: parsedMulti,
+        rawInputJson: antigravityPayload,
+        mode: 'approval',
+        initialStep: 2,
+        onSubmit: async () => undefined,
+        onCancel: async () => undefined,
+      }),
+    );
+    expect(reviewHtml).toContain('data-review-step="true"');
+    expect(reviewHtml).toContain('data-slot="ask-question-review"');
+    expect(reviewHtml).toContain('总览确认');
+    expect(reviewHtml).toContain('你希望优先采取哪种迭代策略？');
+    expect(reviewHtml).toContain('希望附加哪些验证步骤？');
+    expect(reviewHtml).toContain('data-slot="ask-question-submit"');
+    expect(reviewHtml).toContain('提交选择');
+    expect(reviewHtml).toContain('跳过问题');
+
+    // 步骤推进纯函数验证：单选/多选前进与总览页封顶
+    expect(resolveNextAskQuestionStep(0, 2)).toBe(1);
+    expect(resolveNextAskQuestionStep(1, 2)).toBe(2);
+    expect(resolveNextAskQuestionStep(2, 2)).toBe(2);
+
+    // Claude 单题载荷：第 1 题保留 header / description / 推荐标记 / 自定义输入
+    const parsedClaude = parseAskUserQuestionInput('AskUserQuestion', claudePayload)!;
+    const claudeHtml = renderToStaticMarkup(
+      React.createElement(AskUserQuestionCard, {
+        parsed: parsedClaude,
         rawInputJson: claudePayload,
         mode: 'approval',
         onSubmit: async () => undefined,
         onCancel: async () => undefined,
       }),
     );
-
-    expect(html).toContain('data-slot="ask-user-question-card"');
-    expect(html).toContain('认证方式');
-    expect(html).toContain('请选择项目登录鉴权方案？');
-    expect(html).toContain('OAuth 2.0');
-    expect(html).toContain('适合统一身份网关');
-    expect(html).toContain('推荐');
-    expect(html).toContain('一键选推荐');
-    expect(html).toContain('其他（自定义回答）');
-    expect(html).toContain('提交选择');
-    expect(html).toContain('跳过问题');
+    expect(claudeHtml).toContain('认证方式');
+    expect(claudeHtml).toContain('请选择项目登录鉴权方案？');
+    expect(claudeHtml).toContain('OAuth 2.0');
+    expect(claudeHtml).toContain('适合统一身份网关');
+    expect(claudeHtml).toContain('推荐');
+    expect(claudeHtml).toContain('一键选推荐');
+    expect(claudeHtml).toContain('其他（自定义回答）');
   });
 
   it('ApprovalItem 对 AskUserQuestion 审批项渲染交互问答卡片而非普通允许按钮', () => {
@@ -239,7 +299,7 @@ describe('BUG 0012: AskUserQuestion / ask_question 交互问答解析与渲染',
       }),
     );
     expect(latestHtml).toContain('data-slot="ask-user-question-card"');
-    expect(latestHtml).toContain('提交回答');
+    expect(latestHtml).toContain('data-slot="ask-question-next"');
 
     // 非最末轮次不可继续显示可点击问答卡
     const historyHtml = renderToStaticMarkup(
@@ -259,5 +319,115 @@ describe('BUG 0012: AskUserQuestion / ask_question 交互问答解析与渲染',
       }),
     );
     expect(blockedHtml).not.toContain('data-slot="ask-user-question-card"');
+  });
+
+  it('清洗上游 Harness 在卡片上方重复输出的纯文本题目选项，并保留有效前言说明', () => {
+    const parsedAgy = parseAskUserQuestionInput('ask_question', antigravityPayload)!;
+    const pureFallback = [
+      '你希望优先采取哪种迭代策略？',
+      '- [1] (Recommended) 方案 A — 先做核心能力再补细节',
+      '- [2] 方案 B — 全量一次性交付',
+      '',
+      '希望附加哪些验证步骤？',
+      '- [1] 单元测试（推荐）',
+      '- [2] 文档归档',
+      '- [3] 手工冒烟检查',
+    ].join('\n');
+
+    expect(stripRedundantAskQuestionFallbackText(pureFallback, [parsedAgy])).toBe('');
+
+    const withPreface = `我已经排查完三个模块，请确认以下两点：\n\n${pureFallback}`;
+    expect(stripRedundantAskQuestionFallbackText(withPreface, [parsedAgy])).toBe(
+      '我已经排查完三个模块，请确认以下两点：',
+    );
+
+    // MessageTurn 渲染时不应在问答卡上方输出重复的 - [1] 选项文本
+    const turnWithFallback: TimelineTurn = {
+      turnId: 'turn-ask-fallback',
+      status: 'completed',
+      startedUnixMs: 1700000000000,
+      items: [
+        {
+          id: 'tool-ask-1',
+          kind: 'tool_call',
+          turnId: 'turn-ask-fallback',
+          toolCallId: 'tc-ask-100',
+          toolName: 'ask_question',
+          inputJson: antigravityPayload,
+          output: '',
+          isError: false,
+          status: 'running',
+          timestampUnixMs: 1700000001000,
+          activity: classifyActivityStep('ask_question', antigravityPayload, ''),
+        },
+        {
+          id: 'prose-dup',
+          kind: 'assistant',
+          turnId: 'turn-ask-fallback',
+          text: pureFallback,
+          timestampUnixMs: 1700000002000,
+        },
+      ],
+    };
+
+    const html = renderToStaticMarkup(
+      React.createElement(MessageTurn, {
+        turn: turnWithFallback,
+        isLatestTurn: true,
+      }),
+    );
+    expect(html).toContain('data-slot="ask-user-question-card"');
+    expect(html).not.toContain('- [1]');
+    expect(html).not.toContain('data-slot="assistant-prose"');
+  });
+
+  it('AskUserQuestion 提交后的回答作为独立问答确认块展示，而非普通用户输入气泡', () => {
+    const parsedAgy = parseAskUserQuestionInput('ask_question', antigravityPayload)!;
+    const drafts = applyRecommendedSelections(parsedAgy, createInitialAskQuestionDrafts(parsedAgy));
+    const submission = buildAskUserQuestionSubmission(parsedAgy, drafts, antigravityPayload);
+
+    const parsedReply = parseAskUserQuestionReplyMessage(submission.replyPrompt);
+    expect(parsedReply?.items).toEqual([
+      {
+        question: '你希望优先采取哪种迭代策略？',
+        answer: '方案 A — 先做核心能力再补细节',
+      },
+      {
+        question: '希望附加哪些验证步骤？',
+        answer: '单元测试',
+      },
+    ]);
+
+    // 兼容解析历史格式
+    const legacyReply = parseAskUserQuestionReplyMessage(
+      '以下是我的选择：\n1. 认证方式：OAuth 2.0\n2. 范围：全仓',
+    );
+    expect(legacyReply?.items).toHaveLength(2);
+    expect(parseAskUserQuestionReplyMessage('普通的用户聊天提问')).toBeNull();
+
+    const replyTurn: TimelineTurn = {
+      turnId: 'turn-ask-reply',
+      status: 'completed',
+      startedUnixMs: 1700000010000,
+      items: [
+        {
+          id: 'msg-user-ask-reply',
+          kind: 'user',
+          turnId: 'turn-ask-reply',
+          text: submission.replyPrompt,
+          timestampUnixMs: 1700000010000,
+        },
+      ],
+    };
+
+    const replyHtml = renderToStaticMarkup(
+      React.createElement(MessageTurn, {
+        turn: replyTurn,
+      }),
+    );
+    expect(replyHtml).toContain('data-slot="ask-question-reply-card"');
+    expect(replyHtml).toContain('已确认问答');
+    expect(replyHtml).toContain('共 2 项');
+    expect(replyHtml).not.toContain('data-slot="user-message"');
   });
 });

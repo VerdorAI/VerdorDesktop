@@ -1,5 +1,10 @@
 import { VERDOR_PROTOCOL_VERSION } from '../../../shared/proto-types';
-import type { HandshakeResponse__Output, HarnessInfo__Output } from '../../../shared/types';
+import type {
+  HandshakeResponse__Output,
+  HarnessInfo__Output,
+  WarmupHarnessInput,
+  WarmupHarnessResponse__Output,
+} from '../../../shared/types';
 import {
   formatGrpcError,
   HANDSHAKE_TIMEOUT_MS,
@@ -81,6 +86,56 @@ export class NodeRpcService {
             return;
           }
           resolve(res?.harnesses ?? []);
+        },
+      );
+    });
+  }
+
+  /**
+   * 建会前对目标 Harness 执行无副作用预热探测以获取实时模型列表、Effort 与模式选项。
+   *
+   * @remarks 旧版守护进程返回 `UNIMPLEMENTED`（gRPC code 12）时安全降级，不中断主界面交互。
+   */
+  public warmupHarness(
+    req: WarmupHarnessInput,
+    nodeId?: string,
+  ): Promise<WarmupHarnessResponse__Output> {
+    const conn = this.pool.require('NodeService', nodeId);
+    return new Promise((resolve, reject) => {
+      conn.node.warmupHarness(
+        {
+          harnessKind: req.harnessKind,
+          forceRefresh: Boolean(req.forceRefresh),
+          harnessOptions: req.harnessOptions ? { ...req.harnessOptions } : {},
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(22_000),
+        (err, res) => {
+          if (err) {
+            if ((err as { code?: number }).code === 12) {
+              resolve({
+                harnessKind: req.harnessKind,
+                ready: false,
+                authRequired: false,
+                errorMessage: '',
+                configOptions: [],
+                fromCache: false,
+              });
+              return;
+            }
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve(
+            res ?? {
+              harnessKind: req.harnessKind,
+              ready: false,
+              authRequired: false,
+              errorMessage: '',
+              configOptions: [],
+              fromCache: false,
+            },
+          );
         },
       );
     });

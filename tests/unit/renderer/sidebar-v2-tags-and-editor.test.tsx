@@ -27,7 +27,11 @@ import type { SessionSummary__Output } from '@shared/types/index';
 import { createVerdorRouter } from '@/app/routes';
 import type { TimelineTurn } from '@/entities/timeline/index';
 import { MessageTurn, parseContextDeltaPrefix } from '@/features/chat-timeline';
-import { buildSidebarStatusSections, ProjectTree } from '@/features/sidebar';
+import {
+  buildSidebarStatusSections,
+  hasPendingTimelineDecision,
+  ProjectTree,
+} from '@/features/sidebar';
 import {
   resolveTagColorOption,
   resolveTagIcon,
@@ -106,7 +110,7 @@ describe('Sidebar v2 (design/0007 + design/0027): 3-tier grouping, readSeq persi
     });
   });
 
-  it('orders attention tier strictly as approval_needed > running > failed and separates completed_unread & timeline buckets', () => {
+  it('separates attention (approval/decision/failed), running, completed_unread & timeline buckets', () => {
     const nowMs = Date.UTC(2026, 11, 4, 15, 0, 0);
     const sFailed = makeSession({
       sessionId: 's-failed',
@@ -125,6 +129,12 @@ describe('Sidebar v2 (design/0007 + design/0027): 3-tier grouping, readSeq persi
       title: '待审批对话',
       turnStatus: 'TURN_STATUS_RUNNING',
       updatedUnixMs: String(nowMs - 3_000),
+    });
+    const sDecision = makeSession({
+      sessionId: 's-decision',
+      title: '待用户选择问答对话',
+      turnStatus: 'TURN_STATUS_RUNNING',
+      updatedUnixMs: String(nowMs - 2_500),
     });
     const sUnread = makeSession({
       sessionId: 's-unread',
@@ -149,27 +159,73 @@ describe('Sidebar v2 (design/0007 + design/0027): 3-tier grouping, readSeq persi
     });
 
     const sections = buildSidebarStatusSections({
-      sessions: [sFailed, sEarlier, sUnread, sRunning, sWeek, sApproval],
+      sessions: [sFailed, sEarlier, sUnread, sRunning, sDecision, sWeek, sApproval],
       activeSessionId: null,
       pendingApprovalBySession: { 's-approval': 1 },
+      pendingDecisionBySession: { 's-decision': 1 },
       sessionReadSeq: {},
       nowUnixMs: nowMs,
     });
 
     expect(sections.map((s) => s.id)).toEqual([
       'attention',
+      'running',
       'completed_unread',
       'week',
       'earlier',
     ]);
+    expect(sections[0].label).toBe('需处理');
     expect(sections[0].items.map((i) => i.session.sessionId)).toEqual([
+      's-decision',
       's-approval',
-      's-running',
       's-failed',
     ]);
-    expect(sections[1].items.map((i) => i.session.sessionId)).toEqual(['s-unread']);
-    expect(sections[2].items.map((i) => i.session.sessionId)).toEqual(['s-week']);
-    expect(sections[3].items.map((i) => i.session.sessionId)).toEqual(['s-earlier']);
+    expect(sections[1].label).toBe('进行中');
+    expect(sections[1].items.map((i) => i.session.sessionId)).toEqual(['s-running']);
+    expect(sections[2].items.map((i) => i.session.sessionId)).toEqual(['s-unread']);
+    expect(sections[3].items.map((i) => i.session.sessionId)).toEqual(['s-week']);
+    expect(sections[4].items.map((i) => i.session.sessionId)).toEqual(['s-earlier']);
+
+    // 非审批通道时间线未完成 ask_question 工具调用可稳定识别为待决策
+    const askTurn: TimelineTurn = {
+      turnId: 'turn-ask',
+      status: 'running',
+      startedUnixMs: nowMs,
+      items: [
+        {
+          id: 'tool-ask-1',
+          kind: 'tool_call',
+          turnId: 'turn-ask',
+          toolCallId: 'tc-ask-1',
+          toolName: 'ask_question',
+          inputJson: JSON.stringify({
+            questions: [{ question: '是否继续部署？', options: ['继续', '取消'] }],
+          }),
+          output: '',
+          isError: false,
+          status: 'running',
+          timestampUnixMs: nowMs,
+          activity: {
+            verb: 'tool',
+            verbLabel: { active: '等待回答', done: '已回答' },
+            target: 'ask_question',
+          },
+        },
+      ],
+    };
+    expect(hasPendingTimelineDecision([], askTurn)).toBe(true);
+    expect(
+      hasPendingTimelineDecision(
+        [
+          {
+            ...askTurn,
+            status: 'completed',
+            items: [{ ...askTurn.items[0]!, status: 'completed' } as never],
+          },
+        ],
+        null,
+      ),
+    ).toBe(false);
   });
 
   it('keeps read state stable across restarts via remote lastReadSeq and batch mark-all-read', () => {

@@ -6,6 +6,8 @@ import {
   type RegisteredRepo__Output,
   type SessionSummary__Output,
 } from '@shared/types/index';
+import type { TimelineTurn } from '@/entities/timeline';
+import { isAskUserQuestionToolName, parseAskUserQuestionInput } from '@/features/approval/index';
 import { extractProjectName } from '@/lib/format';
 import { resolveSessionMounts } from '@/stores/project.store';
 import type { ProjectSessionGroup } from '@/stores/session.store';
@@ -16,17 +18,19 @@ import {
 } from '@/stores/ui.store';
 
 // ==============================
-// 导出公共配置接口与三级注意力分层视图契约
+// 导出公共配置接口与四级注意力分层视图契约
 // ==============================
 
 /**
- * 左侧边栏三级优先级分组标识：
- * - 优先级 1：`attention`（需处理：待审批 / 进行中 / 已失败）
- * - 优先级 2：`completed_unread`（已完成待查看：后台已完成的新回复，含一键全部已读）
- * - 优先级 3：稳定时间轴 `pinned`（已置顶）→ `today`（今天）→ `week`（近 7 天）→ `earlier`（更早）
+ * 左侧边栏四级优先级分组标识：
+ * - 优先级 1：`attention`（需处理：待审批 / 待用户决策 / 已失败）
+ * - 优先级 2：`running`（进行中：正在流式输出或执行任务的会话）
+ * - 优先级 3：`completed_unread`（已完成待查看：后台已完成的新回复，含一键全部已读）
+ * - 优先级 4：稳定时间轴 `pinned`（已置顶）→ `today`（今天）→ `week`（近 7 天）→ `earlier`（更早）
  */
 export type SidebarStatusGroup =
   | 'attention'
+  | 'running'
   | 'completed_unread'
   | 'pinned'
   | 'today'
@@ -77,6 +81,8 @@ export interface BuildSidebarStatusSectionsOptions {
   readonly isActiveTurnRunning?: boolean;
   /** 各会话待审批数量映射表。 */
   readonly pendingApprovalBySession?: Readonly<Record<string, number>>;
+  /** 各会话非审批通道待用户决策数量映射表（如时间线未作答 `AskUserQuestion` / `ask_question` 卡片）。 */
+  readonly pendingDecisionBySession?: Readonly<Record<string, number>>;
   /** 各会话已读序列号映射表。 */
   readonly sessionReadSeq?: Readonly<Record<string, number>>;
   /** 已置顶对话 ID 列表。 */
@@ -127,7 +133,7 @@ export const SESSION_INDICATOR_META: Readonly<
   approval_needed: {
     className: 'size-1.5 shrink-0 rounded-full bg-[var(--verdor-amber)]',
     spineClassName: 'bg-[var(--verdor-amber)]',
-    label: '待审批',
+    label: '待审批 / 待决策',
   },
   running: {
     className: 'size-1.5 shrink-0 rounded-full bg-primary dot-running',
@@ -148,6 +154,7 @@ export const SESSION_INDICATOR_META: Readonly<
 
 const STATUS_SECTION_LABELS: Readonly<Record<SidebarStatusGroup, string>> = {
   attention: '需处理',
+  running: '进行中',
   completed_unread: '已完成待查看',
   pinned: '已置顶',
   today: '今天',
@@ -157,8 +164,8 @@ const STATUS_SECTION_LABELS: Readonly<Record<SidebarStatusGroup, string>> = {
 
 const ATTENTION_PRIORITY: Readonly<Record<SidebarSessionIndicator, number>> = {
   approval_needed: 0,
-  running: 1,
-  failed: 2,
+  failed: 1,
+  running: 2,
   unread: 3,
   idle: 4,
 };
@@ -240,15 +247,55 @@ export function formatCompactModelLabel(modelId?: string | null, provider?: stri
 }
 
 /**
- * 将单条会话的互斥指示器映射为三级优先级分组标识。
+ * 检测会话最新回合中是否存在尚未完成的 `AskUserQuestion` / `ask_question` 交互式问答工具调用。
+ *
+ * @remarks
+ * 用于补齐非审批通道下直接通过时间线工具调用下发的待决策卡片，确保这类会话能稳定进入侧边栏「需处理」分组。
+ */
+export function hasPendingTimelineDecision(
+  committedTurns: readonly TimelineTurn[],
+  activeTurn: TimelineTurn | null,
+  pendingApprovals?: readonly PendingApproval__Output[],
+): boolean {
+  const latestTurn = activeTurn ?? committedTurns[committedTurns.length - 1] ?? null;
+  if (!latestTurn) return false;
+  for (let i = latestTurn.items.length - 1; i >= 0; i--) {
+    const item = latestTurn.items[i];
+    if (!item || item.kind !== 'tool_call') continue;
+    if (item.status === 'completed') continue;
+    if (!isAskUserQuestionToolName(item.toolName)) continue;
+    if (
+      pendingApprovals?.some(
+        (approval) =>
+          approval.toolCallId === item.toolCallId || isAskUserQuestionToolName(approval.toolName),
+      )
+    ) {
+      return true;
+    }
+    if (parseAskUserQuestionInput(item.toolName, item.inputJson)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * 将单条会话的互斥指示器映射为四级优先级分组标识：
+ * - `approval_needed` / `failed` → `attention`（需处理）
+ * - `running` → `running`（进行中）
+ * - `unread` → `completed_unread`（已完成待查看）
+ * - 其余已读空闲 → `pinned` 或时间分桶（`today` / `week` / `earlier`）
  */
 export function deriveSidebarStatusGroup(
   indicator: SidebarSessionIndicator,
   isPinned = false,
   timeBucket: 'today' | 'week' | 'earlier' = 'today',
 ): SidebarStatusGroup {
-  if (indicator === 'approval_needed' || indicator === 'running' || indicator === 'failed') {
+  if (indicator === 'approval_needed' || indicator === 'failed') {
     return 'attention';
+  }
+  if (indicator === 'running') {
+    return 'running';
   }
   if (indicator === 'unread') {
     return 'completed_unread';
@@ -396,10 +443,11 @@ export function sortSessionsWithPins<
 }
 
 /**
- * 按三级优先级构建 Sidebar 分组视图：
- * 1. `需处理`（待审批 / 进行中 / 已失败）
- * 2. `已完成待查看`（后台新完成且尚未查看）
- * 3. 稳定时间轴（`已置顶` → `今天` → `近 7 天` → `更早`）
+ * 按四级优先级构建 Sidebar 分组视图：
+ * 1. `需处理`（待审批 / 待用户决策 / 已失败）
+ * 2. `进行中`（正在流式输出或执行任务的会话）
+ * 3. `已完成待查看`（后台新完成且尚未查看）
+ * 4. 稳定时间轴（`已置顶` → `今天` → `近 7 天` → `更早`）
  */
 export function buildSidebarStatusSections(
   options: BuildSidebarStatusSectionsOptions,
@@ -409,6 +457,7 @@ export function buildSidebarStatusSections(
     activeSessionId,
     isActiveTurnRunning = false,
     pendingApprovalBySession = {},
+    pendingDecisionBySession = {},
     sessionReadSeq = {},
     pinnedSessionIds = [],
     localSessionAliases = {},
@@ -424,6 +473,7 @@ export function buildSidebarStatusSections(
   const normalizedQuery = query.trim().toLowerCase();
   const buckets: Record<SidebarStatusGroup, SidebarStatusSessionItem[]> = {
     attention: [],
+    running: [],
     completed_unread: [],
     pinned: [],
     today: [],
@@ -500,6 +550,7 @@ export function buildSidebarStatusSections(
       sessionId: session.sessionId,
       activeSessionId,
       pendingApprovalCount: effectivePendingApprovalCount,
+      pendingDecisionCount: pendingDecisionBySession[session.sessionId] ?? 0,
       isStreaming,
       isFailed,
       latestSeq: parseLatestSeq(session),
@@ -525,7 +576,7 @@ export function buildSidebarStatusSections(
     });
   }
 
-  // 1. 需处理：按 待审批 > 进行中 > 已失败，再按更新时间倒序
+  // 1. 需处理：按 待审批/待决策 > 已失败，再按更新时间倒序
   buckets.attention.sort((a, b) => {
     if (a.indicator !== b.indicator) {
       return ATTENTION_PRIORITY[a.indicator] - ATTENTION_PRIORITY[b.indicator];
@@ -533,12 +584,17 @@ export function buildSidebarStatusSections(
     return parseSessionTimestamp(b.session) - parseSessionTimestamp(a.session);
   });
 
-  // 2. 已完成待查看：按更新时间倒序
+  // 2. 进行中：按更新时间倒序
+  buckets.running.sort(
+    (a, b) => parseSessionTimestamp(b.session) - parseSessionTimestamp(a.session),
+  );
+
+  // 3. 已完成待查看：按更新时间倒序
   buckets.completed_unread.sort(
     (a, b) => parseSessionTimestamp(b.session) - parseSessionTimestamp(a.session),
   );
 
-  // 3. 已置顶：按 pinnedSessionIds 顺序，其余按更新时间倒序
+  // 4. 已置顶：按 pinnedSessionIds 顺序，其余按更新时间倒序
   const orderedPinned = sortSessionsWithPins(
     buckets.pinned.map((item) => item.session),
     pinnedSessionIds,
@@ -548,7 +604,7 @@ export function buildSidebarStatusSections(
     .map((s) => pinnedMap.get(s.sessionId))
     .filter((item): item is SidebarStatusSessionItem => Boolean(item));
 
-  // 4. 今天 / 近 7 天 / 更早：各自按更新时间倒序
+  // 5. 今天 / 近 7 天 / 更早：各自按更新时间倒序
   for (const key of ['today', 'week', 'earlier'] as const) {
     buckets[key].sort(
       (a, b) => parseSessionTimestamp(b.session) - parseSessionTimestamp(a.session),
@@ -556,7 +612,15 @@ export function buildSidebarStatusSections(
   }
 
   const sections: SidebarStatusSection[] = [];
-  for (const id of ['attention', 'completed_unread', 'pinned', 'today', 'week', 'earlier'] as const) {
+  for (const id of [
+    'attention',
+    'running',
+    'completed_unread',
+    'pinned',
+    'today',
+    'week',
+    'earlier',
+  ] as const) {
     if (buckets[id].length > 0) {
       sections.push({
         id,

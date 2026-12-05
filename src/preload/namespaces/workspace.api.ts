@@ -7,7 +7,7 @@
  * 不包含持久化事件订阅或裸 `ipcRenderer` 透传。
  */
 
-import { ipcRenderer } from 'electron';
+import { ipcRenderer, webUtils } from 'electron';
 import type { WorkspaceDirectBridge } from '../../shared/contracts/apis/workspace-config';
 import { IPC_INVOKE } from '../../shared/contracts/channels';
 import type { VerdorDesktopApi } from '../../shared/contracts/desktop-api';
@@ -49,4 +49,12 @@ export const workspaceApi: WorkspacePreloadApi = {
   readWorkspaceFile: (req) => ipcRenderer.invoke(IPC_INVOKE.workspaceReadFile, req),
   watchWorkspaceDirs: (req) => ipcRenderer.invoke(IPC_INVOKE.workspaceWatchDirs, req),
   updateSessionSkills: (req) => ipcRenderer.invoke(IPC_INVOKE.workspaceUpdateSessionSkills, req),
+  getPathForFile: (file: unknown): string => {
+    try {
+      if (!file || typeof file !== 'object') return '';
+      return webUtils.getPathForFile(file as File) || '';
+    } catch {
+      return '';
+    }
+  },
 };

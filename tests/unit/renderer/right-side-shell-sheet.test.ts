@@ -24,15 +24,30 @@ vi.mock('zustand', async () => {
 
 import {
   OUTSIDE_COLLAPSE_EXEMPT_SELECTORS,
+  RightSideBrowserTab,
   RightSideCard,
   RightSideStack,
+  SHEET_EXPAND_MOBILE_PAINT_MS,
+  SHEET_EXPAND_REDUCED_MS,
+  SHEET_EXPAND_SETTLE_BUFFER_MS,
+  SHEET_EXPAND_TRANSITION_MS,
+  SheetExpandContext,
   computeRightCardWidth,
   isOutsideCollapseExemptTarget,
+  isSheetGeometryTransitionProperty,
+  resolveSheetExpandSettleTimeoutMs,
+  shouldDeferSheetContentOnExpand,
   shouldTriggerBlurTransition,
   shouldTriggerSheetItemContentBlur,
   splitSheetItemPath,
   type RightBlurTransitionSnapshot,
 } from '@/features/right-side';
+import { FilePreviewSheet } from '@/features/right-side/files/FilePreviewSheet';
+import { GitDiffSheet } from '@/features/right-side/git/GitDiffSheet';
+import { RightPluginSlotPane } from '@/features/right-side/RightPluginSlotPane';
+import { MotionFeatureBoundary } from '@/lib/motion';
+import { useBrowserStore } from '@/stores/browser.store';
+import { useWorkspaceStore, workspaceCacheKey } from '@/stores/workspace.store';
 import {
   MOBILE_BREAKPOINT_PX,
   PLUGIN_SHEET_WIDTH_RATIO_MAX,
@@ -330,6 +345,209 @@ describe('Right Side shell Sheet geometry, blur & mobile (plan/0004 Wave 1)', ()
       expect(sheetHtml).toContain('data-mobile-sheet-close="true"');
       expect(sheetHtml).toContain('aria-label="关闭回对话"');
       expect(sheetHtml).toContain('WorkbenchShell.tsx');
+    });
+  });
+
+  describe('4. BUG 0022: Sheet expand animation priority & lazy content decoupling', () => {
+    afterEach(() => {
+      useWorkspaceStore.getState().reset();
+      useBrowserStore.getState().reset();
+    });
+
+    it('defers heavy content only on closed->open expand transitions and computes accurate settle timeouts', () => {
+      expect(
+        shouldDeferSheetContentOnExpand({
+          prevSheetOpen: false,
+          nextSheetOpen: true,
+          effectiveMotionMode: 'full',
+        }),
+      ).toBe(true);
+      expect(
+        shouldDeferSheetContentOnExpand({
+          prevSheetOpen: false,
+          nextSheetOpen: true,
+          effectiveMotionMode: 'reduced',
+        }),
+      ).toBe(true);
+      // 动效关闭、已展开切文件、收起 Sheet 均不退回展开占位
+      expect(
+        shouldDeferSheetContentOnExpand({
+          prevSheetOpen: false,
+          nextSheetOpen: true,
+          effectiveMotionMode: 'off',
+        }),
+      ).toBe(false);
+      expect(
+        shouldDeferSheetContentOnExpand({
+          prevSheetOpen: true,
+          nextSheetOpen: true,
+          effectiveMotionMode: 'full',
+        }),
+      ).toBe(false);
+      expect(
+        shouldDeferSheetContentOnExpand({
+          prevSheetOpen: true,
+          nextSheetOpen: false,
+          effectiveMotionMode: 'full',
+        }),
+      ).toBe(false);
+
+      expect(resolveSheetExpandSettleTimeoutMs('full', false)).toBe(
+        SHEET_EXPAND_TRANSITION_MS + SHEET_EXPAND_SETTLE_BUFFER_MS,
+      );
+      expect(resolveSheetExpandSettleTimeoutMs('reduced', false)).toBe(
+        SHEET_EXPAND_REDUCED_MS + SHEET_EXPAND_SETTLE_BUFFER_MS,
+      );
+      expect(resolveSheetExpandSettleTimeoutMs('full', true)).toBe(SHEET_EXPAND_MOBILE_PAINT_MS);
+      expect(resolveSheetExpandSettleTimeoutMs('off', false)).toBe(0);
+
+      expect(isSheetGeometryTransitionProperty('width')).toBe(true);
+      expect(isSheetGeometryTransitionProperty('height')).toBe(true);
+      expect(isSheetGeometryTransitionProperty('top')).toBe(true);
+      expect(isSheetGeometryTransitionProperty('opacity')).toBe(false);
+      expect(isSheetGeometryTransitionProperty('box-shadow')).toBe(false);
+    });
+
+    it('gates FilePreviewSheet, GitDiffSheet, Browser, and Plugin heavy bodies behind lightweight loading during expanding phase', () => {
+      const root = '/fixture/lazy-sheet';
+      const filePath = 'src/heavy.ts';
+      const expandingCtx = { phase: 'expanding' as const, contentReady: false, isExpanding: true };
+      const readyCtx = { phase: 'ready' as const, contentReady: true, isExpanding: false };
+
+      // 1. Files：即使文件缓存已命中，展开动画期间也仅渲染轻量 Loading 骨架，落位后呈现源码
+      useWorkspaceStore.setState((prev) => ({
+        ...prev,
+        filePreviewCache: {
+          [workspaceCacheKey(root, filePath)]: {
+            path: filePath,
+            textContent: 'export const HEAVY_SENTINEL = 42;\n',
+            detectedMime: 'text/typescript',
+            totalBytes: 34,
+            truncated: false,
+            isBinary: false,
+            sha256: 'sha-heavy',
+            nextOffsetBytes: 34,
+            fetchedUnixMs: 1_700_000_000_000,
+          },
+        },
+      }));
+      const renderFileSheet = (ctx: typeof expandingCtx | typeof readyCtx) =>
+        renderToStaticMarkup(
+          React.createElement(
+            SheetExpandContext.Provider,
+            { value: ctx },
+            React.createElement(FilePreviewSheet, {
+              root,
+              path: filePath,
+              paneIdx: 0,
+              mode: 'source',
+              hasDiff: false,
+              staged: false,
+              onQuote: () => {},
+            }),
+          ),
+        );
+      const filesExpandingHtml = renderFileSheet(expandingCtx);
+      expect(filesExpandingHtml).toContain('data-slot="right-files-sheet"');
+      expect(filesExpandingHtml).toContain('data-slot="right-sheet-loading"');
+      expect(filesExpandingHtml).toContain('data-loading-variant="code"');
+      expect(filesExpandingHtml).not.toContain('HEAVY_SENTINEL');
+
+      const filesReadyHtml = renderFileSheet(readyCtx);
+      expect(filesReadyHtml).not.toContain('data-slot="right-sheet-loading"');
+      expect(filesReadyHtml).toContain('HEAVY_SENTINEL');
+
+      // 2. Git：展开动画期间零 GitDiffSection 挂载，落位后按锚点窗口挂载
+      const gitFiles = [
+        { path: 'src/a.ts', status: 'M', staged: false },
+        { path: 'src/b.ts', status: 'M', staged: false },
+      ];
+      const renderGitSheet = (ctx: typeof expandingCtx | typeof readyCtx) =>
+        renderToStaticMarkup(
+          React.createElement(
+            SheetExpandContext.Provider,
+            { value: ctx },
+            React.createElement(GitDiffSheet, {
+              root,
+              files: gitFiles,
+              active: 'unstaged::src/a.ts',
+              comments: [],
+              moveTo: null,
+              onActive: () => {},
+              onNavigate: () => {},
+              onComment: () => {},
+              onClose: () => {},
+              onStage: () => {},
+              writable: true,
+              pendingReview: null,
+            }),
+          ),
+        );
+      const gitExpandingHtml = renderGitSheet(expandingCtx);
+      expect(gitExpandingHtml).toContain('data-slot="right-git-sheet"');
+      expect(gitExpandingHtml).toContain('data-slot="right-sheet-loading"');
+      expect(gitExpandingHtml).toContain('data-loading-variant="diff"');
+      expect(gitExpandingHtml).not.toContain('data-slot="git-diff-section"');
+
+      const gitReadyHtml = renderGitSheet(readyCtx);
+      expect(gitReadyHtml).not.toContain('data-slot="right-sheet-loading"');
+      expect(gitReadyHtml).toContain('data-slot="git-diff-section"');
+
+      // 3. Browser：展开动画期间延迟首次创建 iframe 并展示轻量骨架，落位后挂载 iframe
+      useUiStore.getState().setRightOpen(true);
+      useBrowserStore.getState().openUrlInRightBrowser('http://localhost:5173/demo', 'pane-0', {
+        openSheet: true,
+      });
+      const renderBrowserTab = (ctx: typeof expandingCtx | typeof readyCtx) =>
+        renderToStaticMarkup(
+          React.createElement(
+            SheetExpandContext.Provider,
+            { value: ctx },
+            React.createElement(RightSideBrowserTab, { paneIdx: 0, visible: true }),
+          ),
+        );
+      const browserExpandingHtml = renderBrowserTab(expandingCtx);
+      expect(browserExpandingHtml).toContain('data-slot="right-sheet-loading"');
+      expect(browserExpandingHtml).toContain('data-loading-variant="browser"');
+      expect(browserExpandingHtml).not.toContain('data-slot="right-browser-iframe"');
+
+      const browserReadyHtml = renderBrowserTab(readyCtx);
+      expect(browserReadyHtml).not.toContain('data-slot="right-sheet-loading"');
+      expect(browserReadyHtml).toContain('data-slot="right-browser-iframe"');
+
+      // 4. Plugin：展开动画期间在 sheet 槽位展示轻量骨架，落位后展示插件详情内容
+      const pluginSlot = normalizePluginSlot({
+        pluginId: 'demo-plugin',
+        register: true,
+        title: '演示插件',
+        description: 'PLUGIN_DETAIL_SENTINEL',
+        sheet: { enabled: true, policy: 'sheet-on-select', defaultWidthRatio: 0.6 },
+      });
+      const paneState = { ...useUiStore.getState().panes[0], sheetOpen: true, selectedItemPath: 'item/1' };
+      const renderPluginPane = (ctx: typeof expandingCtx | typeof readyCtx) =>
+        renderToStaticMarkup(
+          React.createElement(
+            MotionFeatureBoundary,
+            null,
+            React.createElement(
+              SheetExpandContext.Provider,
+              { value: ctx },
+              React.createElement(RightPluginSlotPane, {
+                paneIdx: 0,
+                pane: paneState,
+                slot: pluginSlot,
+                isMobileViewport: false,
+              }),
+            ),
+          ),
+        );
+      const pluginExpandingHtml = renderPluginPane(expandingCtx);
+      expect(pluginExpandingHtml).toContain('data-slot="right-sheet-loading"');
+      expect(pluginExpandingHtml).toContain('data-loading-variant="plugin"');
+
+      const pluginReadyHtml = renderPluginPane(readyCtx);
+      expect(pluginReadyHtml).not.toContain('data-slot="right-sheet-loading"');
+      expect(pluginReadyHtml).toContain('PLUGIN_DETAIL_SENTINEL');
     });
   });
 });

@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { AtSign, ChevronsDownUp, LocateFixed } from 'lucide-react';
+import { AtSign, ChevronsDownUp, ChevronsRight, LocateFixed } from 'lucide-react';
 import type { DirectoryEntry__Output, MentionCandidate__Output } from '@shared/types/index';
 import { SearchFilterInput } from '@/components/common/SearchFilterInput';
 import { FileTypeColorIcon } from '@/components/icons';
@@ -85,9 +85,10 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({ paneIdx, pane, c
   }, [pane.fsFilter, query]);
 
   React.useEffect(() => {
-    if (!root || !rightOpen) return;
-    ws().setExpandedDirs(root, ws().expandedDirs[root] ?? []);
-    void ws().loadWorkspaceGit(root);
+    if (!root) return;
+    ws().ensureWorkspaceWatch(root);
+    if (!rightOpen) return;
+    void ws().loadWorkspaceGit(root, { silent: Boolean(ws().gitStatusByRoot[root]) });
   }, [root, rightOpen, ws]);
 
   React.useEffect(() => {
@@ -210,11 +211,25 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({ paneIdx, pane, c
 
   return (
     <div data-slot="right-files-pane" className={cn('flex min-h-0 flex-1 overflow-hidden', className)}>
-      {pane.sheetOpen && selected && (
-        <FilePreviewSheet key={`${root}::${selected}`} root={root} path={selected} paneIdx={paneIdx}
-          mode={pane.fsViewMode} hasDiff={hasSelectedDiff}
-          staged={selectedChanges.length > 0 && selectedChanges.every((change) => change.staged)}
-          onQuote={() => quote(selected)} />
+      {pane.sheetOpen && (
+        selected ? (
+          <FilePreviewSheet key={`${root}::${selected}`} root={root} path={selected} paneIdx={paneIdx}
+            mode={pane.fsViewMode} hasDiff={hasSelectedDiff}
+            staged={selectedChanges.length > 0 && selectedChanges.every((change) => change.staged)}
+            onQuote={() => quote(selected)} />
+        ) : (
+          <div data-slot="right-files-sheet-empty" className="flex min-w-0 flex-1 flex-col overflow-hidden bg-background">
+            <div className="flex h-10 shrink-0 items-center justify-end border-b border-border px-2">
+              <button type="button" className={action} title="收起预览" aria-label="收起预览"
+                onClick={() => ui().collapsePaneSheet(paneIdx)}>
+                <ChevronsRight className="size-4" />
+              </button>
+            </div>
+            <div className="flex min-h-0 flex-1 items-center justify-center p-6 text-center text-sm text-muted-foreground">
+              在右侧选择文件即可查看内容
+            </div>
+          </div>
+        )
       )}
       <div data-slot="right-files-list" className={cn('flex min-w-0 flex-col overflow-hidden',
         pane.sheetOpen ? 'w-[280px] shrink-0 border-l border-border' : 'flex-1')}>

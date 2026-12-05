@@ -193,6 +193,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
           clientId: 'c1',
           clientCmdId: 'cmd-1',
           mentions: [],
+          attachments: [],
         },
       }),
     );
@@ -225,6 +226,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
           errorMessage: '',
           undoCount: 2,
           turnUsage: null,
+          contextWindow: null,
         },
       }),
     );
@@ -408,6 +410,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
         event: 'usageUpdated',
         usageUpdated: {
           sessionTotal: null,
+          contextWindow: null,
           turnUsage: {
             inputTokens: '1200',
             outputTokens: '350',
@@ -605,6 +608,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
             errorMessage: '',
             undoCount: 0,
             turnUsage: null,
+            contextWindow: null,
           },
         }),
         // 活跃轮次 turn-2 的 userTurnCommitted（m3 已在 messages 中，不可重复插入 user 气泡）
@@ -618,6 +622,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
             clientId: 'cli-1',
             prompt: '开始执行第二轮循环',
             mentions: [],
+            attachments: [],
           },
         }),
         // 活跃轮次已执行完成的工具与正在执行的工具（切换回来必须完整可见）

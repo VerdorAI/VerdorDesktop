@@ -16,9 +16,11 @@ import { useUiStore } from '@/stores/ui.store';
 import { ProviderBrandBadge } from './ProviderSelectorPopover';
 import {
   filterVisibleProviders,
+  formatContextBadgeText,
   formatEffortTriggerLabel,
   formatModelTriggerSummary,
   partitionProvidersByReadiness,
+  resolveEffectiveEffortOption,
   splitCompositeModelValue,
   type NamedProviderEntry,
   type PartialSessionConfigPatch,
@@ -59,6 +61,8 @@ export interface ModelConfigPopoverProps {
   onChangeOption?: (patch: PartialSessionConfigPatch) => Promise<void> | void;
   /** 受控初始展开状态（单测用）。 */
   defaultOpen?: boolean;
+  /** 当前所选智能体是否正在后台预热探测模型列表与思考深度（欢迎态）。 */
+  warmingUp?: boolean;
   /** 是否禁用交互。 */
   disabled?: boolean;
   /** 追加至触发胶囊的类名。 */
@@ -124,6 +128,7 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
   fallbackModelLabel,
   onChangeOption,
   defaultOpen = false,
+  warmingUp = false,
   disabled = false,
   className,
 }) => {
@@ -200,7 +205,7 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
     [configOptions],
   );
   const effortOpt = React.useMemo(
-    () => configOptions.find((o) => o.category === 'thought_level') ?? null,
+    () => resolveEffectiveEffortOption(configOptions),
     [configOptions],
   );
   const speedOpt = React.useMemo(
@@ -372,8 +377,16 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
             title="需要完成登录"
           />
         ) : null}
-        <span className="truncate font-medium text-foreground">{triggerSummary.model}</span>
-        {triggerSummary.meta ? (
+        <span className="truncate font-medium text-foreground">
+          {warmingUp && !triggerSummary.hydrated ? '正在获取模型…' : triggerSummary.model}
+        </span>
+        {warmingUp && !triggerSummary.hydrated ? (
+          <Loader2
+            data-slot="model-config-warmup-spinner"
+            className="size-3 shrink-0 spin-slow text-primary"
+            aria-label="正在获取可用模型"
+          />
+        ) : triggerSummary.meta ? (
           <span
             data-slot="model-config-meta-badge"
             className="hidden shrink-0 text-[11px] font-medium text-muted-foreground sm:inline"
@@ -412,9 +425,11 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
             )}
           >
             <div
+              data-slot="model-config-layout"
               className={cn(
-                'grid max-h-[min(468px,76vh)]',
-                hasProviderRail ? 'grid-cols-1 sm:grid-cols-[170px_minmax(0,1fr)]' : 'grid-cols-1',
+                'flex max-h-[min(468px,76vh)] flex-col overflow-hidden',
+                hasProviderRail &&
+                  'sm:grid sm:grid-cols-[170px_minmax(0,1fr)] sm:grid-rows-[minmax(0,1fr)]',
               )}
             >
               {/* 左栏 Master：170px 磁吸单行智能体轨道 */}
@@ -423,7 +438,7 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                   data-slot="unified-provider-section"
                   aria-label="智能体列表"
                   onMouseEnter={() => setActivePane('providers')}
-                  className="flex max-h-[184px] flex-col border-b border-[var(--popover-hairline)] bg-[var(--popover-rail)] sm:max-h-[min(468px,76vh)] sm:border-r sm:border-b-0"
+                  className="flex max-h-[184px] min-h-0 shrink-0 flex-col overflow-hidden border-b border-[var(--popover-hairline)] bg-[var(--popover-rail)] sm:max-h-[min(468px,76vh)] sm:border-r sm:border-b-0"
                 >
                   <div className="flex shrink-0 items-center justify-between px-3 pt-2.5 pb-1.5 text-[11px] font-medium text-muted-foreground">
                     <span>智能体</span>
@@ -563,8 +578,9 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
 
               {/* 右栏 Detail：极清单行头部 + 宽裕模型列表 + Effort 单行轨与独立闪电 Fast */}
               <div
+                data-slot="model-config-detail-pane"
                 onMouseEnter={() => setActivePane('models')}
-                className="flex min-h-0 min-w-0 flex-col bg-popover/65"
+                className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-popover/65 sm:max-h-[min(468px,76vh)]"
               >
                 {/* 顶栏：单行极简智能体名 + 版本号 */}
                 <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--popover-hairline)] px-3.5 py-2.5">
@@ -590,6 +606,14 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                     <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-amber">
                       <span aria-hidden="true" className="size-1.5 rounded-full bg-amber" />
                       需登录
+                    </span>
+                  ) : warmingUp && !isPreviewingOtherInChat && configOptions.length > 0 ? (
+                    <span
+                      data-slot="model-config-refreshing-badge"
+                      className="inline-flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground"
+                    >
+                      <Loader2 className="size-3 spin-slow text-primary" />
+                      <span>刷新中</span>
                     </span>
                   ) : isProviderReadOnly && !isPreviewingOtherInChat ? (
                     <span className="shrink-0 text-[11px] text-muted-foreground/80">
@@ -673,6 +697,29 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                           <span>前往设置查看配置</span>
                         </button>
                       ) : null}
+                    </div>
+                  ) : warmingUp && configOptions.length === 0 ? (
+                    <div
+                      data-slot="model-config-warming-up"
+                      className="space-y-3 rounded-xl border border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] p-3.5"
+                    >
+                      <div className="flex items-start gap-2.5">
+                        <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg bg-primary/12 text-primary">
+                          <Loader2 className="size-3.5 spin-slow" strokeWidth={1.75} />
+                        </span>
+                        <div className="min-w-0 space-y-1">
+                          <div className="text-[12.5px] font-semibold text-foreground">
+                            正在获取可用模型…
+                          </div>
+                          <p className="text-[11.5px] leading-relaxed text-muted-foreground">
+                            正在从 {provider.displayName} 读取模型列表与思考深度选项
+                          </p>
+                        </div>
+                      </div>
+                      <div className="space-y-1.5 pt-0.5" aria-hidden="true">
+                        <div className="h-7 w-full rounded-lg bg-muted/60" />
+                        <div className="h-7 w-4/5 rounded-lg bg-muted/45" />
+                      </div>
                     </div>
                   ) : configOptions.length === 0 ? (
                     <div
@@ -779,6 +826,43 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                           })}
                         </div>
                       ) : null}
+                      {(() => {
+                        const activeChoice = modelOpt?.choices?.find(
+                          (c) => c.value === modelOpt.currentValue,
+                        );
+                        if (!activeChoice) return null;
+                        const capTags: string[] = [];
+                        if (activeChoice.contextWindow && activeChoice.contextWindow > 0) {
+                          capTags.push(`${formatContextBadgeText(activeChoice.contextWindow)} 上下文`);
+                        }
+                        if (activeChoice.maxOutputTokens && activeChoice.maxOutputTokens > 0) {
+                          capTags.push(`${formatContextBadgeText(activeChoice.maxOutputTokens)} 输出`);
+                        }
+                        if (activeChoice.reasoning) capTags.push('推理');
+                        if (
+                          activeChoice.inputModalities?.some((m) => m.toLowerCase() === 'image')
+                        ) {
+                          capTags.push('视觉');
+                        }
+                        if (activeChoice.attachment) capTags.push('附件');
+                        if (activeChoice.toolCall) capTags.push('工具调用');
+                        if (capTags.length === 0) return null;
+                        return (
+                          <div
+                            data-slot="selected-model-capabilities"
+                            className="mt-2 flex flex-wrap gap-1 border-t border-[var(--popover-hairline)] px-1 pt-2"
+                          >
+                            {capTags.map((tag) => (
+                              <span
+                                key={tag}
+                                className="rounded-md border border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] px-1.5 py-0.5 text-[10.5px] text-muted-foreground"
+                              >
+                                {tag}
+                              </span>
+                            ))}
+                          </div>
+                        );
+                      })()}
                     </div>
                   )}
                 </div>

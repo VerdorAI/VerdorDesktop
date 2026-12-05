@@ -732,9 +732,15 @@ export const InlineRichEditor = React.forwardRef<InlineRichEditorHandle, InlineR
     const handlePaste = React.useCallback(
       (event: React.ClipboardEvent<HTMLDivElement>) => {
         if (disabled) return;
-        const files = event.clipboardData?.files
+        let files = event.clipboardData?.files
           ? Array.from(event.clipboardData.files)
           : [];
+        if (files.length === 0 && event.clipboardData?.items) {
+          files = Array.from(event.clipboardData.items)
+            .filter((item) => item.kind === 'file')
+            .map((item) => item.getAsFile())
+            .filter((f): f is File => Boolean(f));
+        }
         if (files.length > 0 && onExternalFiles) {
           event.preventDefault();
           onExternalFiles(files);

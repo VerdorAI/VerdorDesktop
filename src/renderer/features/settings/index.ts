@@ -40,6 +40,18 @@ export { AppearanceSection, type AppearanceSectionProps } from './sections/Appea
 export { FontsSection, type FontsSectionProps } from './sections/FontsSection';
 export { ProjectsSection, type ProjectsSectionProps } from './sections/ProjectsSection';
 export {
+  BambooControlCard,
+  type BambooControlCardProps,
+} from './components/BambooControlCard';
+export {
+  ModelProvidersCard,
+  type ModelProvidersCardProps,
+} from './components/ModelProvidersCard';
+export {
+  ProviderEditorPanel,
+  type ProviderEditorPanelProps,
+} from './components/ProviderEditorPanel';
+export {
   HarnessesModelsSection,
   type HarnessesModelsSectionProps,
 } from './sections/HarnessesModelsSection';

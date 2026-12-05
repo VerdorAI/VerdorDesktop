@@ -8,13 +8,24 @@
  */
 
 import {
+  DEFAULT_PROVIDER_PRESETS,
+  createUnimplementedResolveModelMetadataResponse,
+  normalizeConfigSummaryResponse,
+  normalizeDeleteModelProviderResponse,
+  normalizeDeleteProviderAuthResponse,
+  normalizeFetchProviderModelsResponse,
+  normalizeHarnessConfigSummary,
   normalizeHarnessIsolationMode,
+  normalizeModelProviderSummary,
   normalizePendingApproval,
-  normalizeProtoHarnessIsolationMode,
+  normalizeProviderPresetList,
+  normalizeResolveModelMetadataResponse,
   normalizeSessionSummary,
   normalizeSessionTagDefinition,
+  normalizeSetProviderAuthResponse,
   normalizeSkillInfo,
   normalizeSkillList,
+  normalizeTestProviderConnectionResponse,
   toProtoHarnessIsolationMode,
   type AttachProjectMountInput,
   type AttachProjectMountResult,
@@ -25,11 +36,17 @@ import {
   type CreateProjectInput,
   type CreateSessionInput,
   type CreateWorktreeInput,
+  type DeleteModelProviderInput,
+  type DeleteModelProviderResponse__Output,
   type DeleteProjectInput,
+  type DeleteProviderAuthInput,
+  type DeleteProviderAuthResponse__Output,
   type DeleteSessionResponse__Output,
   type DetachProjectMountInput,
   type DiscardWorkspaceFilesInput,
   type DiscardWorkspaceFilesResponse__Output,
+  type FetchProviderModelsInput,
+  type FetchProviderModelsResponse__Output,
   type GetConfigSummaryResponse__Output,
   type GetDiagnosticsResponse__Output,
   type GetFileDiffInput,
@@ -49,21 +66,28 @@ import {
   type ListSessionsInput,
   type ListSkillsInput,
   type MentionCandidate__Output,
+  type ModelDefinitionInput,
+  type ModelProviderSummary__Output,
   type PendingApproval,
   type PendingApproval__Output,
   type ProjectMount__Output,
   type ProjectSummary__Output,
+  type ProviderPreset__Output,
   type ReadWorkspaceFileInput,
   type ReadWorkspaceFileResult,
   type RegisteredRepo__Output,
   type RegisterRepoInput,
   type RemoveWorktreeInput,
+  type ResolveModelMetadataInput,
+  type ResolveModelMetadataResponse__Output,
   type SendSessionCommandInput,
   type SendSessionCommandResponse__Output,
   type SessionSummary,
   type SessionSummary__Output,
   type SessionTagDefinition,
   type SessionTagDefinition__Output,
+  type SetProviderAuthInput,
+  type SetProviderAuthResponse__Output,
   type SkillInfo,
   type SkillInfo__Output,
   type SlashCommandInfo__Output,
@@ -72,6 +96,8 @@ import {
   type SwitchMountWorktreeInput,
   type SwitchMountWorktreeResult,
   type TaskScope,
+  type TestProviderConnectionInput,
+  type TestProviderConnectionResponse__Output,
   type TranslatedPathEntry__Output,
   type TranslateProjectPathsInput,
   type UpdateHarnessConfigInput,
@@ -79,6 +105,8 @@ import {
   type UpdateSessionMetadataInput,
   type UpdateSessionSkillsInput,
   type UpdateSessionSkillsResult,
+  type UpdateSettingsInput,
+  type UpsertModelProviderInput,
   type UpsertTagDefinitionInput,
   type WatchWorkspaceDirsInput,
   type WatchWorkspaceDirsResponse__Output,
@@ -167,50 +195,21 @@ export function decodeHarnessIsolationModeFromProto(
 }
 
 /**
- * 归一化 Connect-Web `HarnessConfigSummary`，诚实保留后端返回的 `isolationMode`（含 `UNSPECIFIED`）并补齐 `options`。
+ * 归一化 Connect-Web `HarnessConfigSummary`，保留后端返回的 `isolationMode`（含 `UNSPECIFIED`）并补齐 `options`。
  */
 export function normalizeConnectHarnessConfigSummary(
   raw: Partial<HarnessConfigSummary__Output>,
 ): HarnessConfigSummary__Output {
-  return {
-    kind: raw.kind ?? 'HARNESS_KIND_UNSPECIFIED',
-    enabled: Boolean(raw.enabled),
-    binaryPath: raw.binaryPath ?? '',
-    defaultPermissionMode: raw.defaultPermissionMode ?? '',
-    injectVerdorApi: Boolean(raw.injectVerdorApi),
-    options: raw.options && typeof raw.options === 'object' ? { ...raw.options } : {},
-    isolationMode: normalizeProtoHarnessIsolationMode(raw.isolationMode),
-  };
+  return normalizeHarnessConfigSummary(raw);
 }
 
 /**
- * 归一化 Connect-Web `GetConfigSummaryResponse`，防止 Proto3 JSON 省略空 `providers` / `harnesses` / `models`。
+ * 归一化 Connect-Web `GetConfigSummaryResponse`，补齐 Proto3 JSON 省略的空数组、映射与增量字段。
  */
 export function normalizeConnectConfigSummary(
   raw: Partial<GetConfigSummaryResponse__Output>,
 ): GetConfigSummaryResponse__Output {
-  return {
-    defaultProvider: raw.defaultProvider ?? '',
-    defaultModel: raw.defaultModel ?? '',
-    defaultThinkingLevel: raw.defaultThinkingLevel ?? '',
-    directListenAddr: raw.directListenAddr ?? '',
-    directEnabled: Boolean(raw.directEnabled),
-    directCertSha256: raw.directCertSha256 ?? '',
-    directAuthConfigured: Boolean(raw.directAuthConfigured),
-    hubEndpoint: raw.hubEndpoint ?? '',
-    hubAuthConfigured: Boolean(raw.hubAuthConfigured),
-    socketPath: raw.socketPath ?? '',
-    providers: Array.isArray(raw.providers)
-      ? raw.providers.map((p) => ({
-          ...p,
-          models: Array.isArray(p.models) ? p.models : [],
-        }))
-      : [],
-    harnesses: Array.isArray(raw.harnesses)
-      ? raw.harnesses.map((h) => normalizeConnectHarnessConfigSummary(h))
-      : [],
-    globalInstruction: raw.globalInstruction ?? null,
-  };
+  return normalizeConfigSummaryResponse(raw);
 }
 
 /**
@@ -270,6 +269,52 @@ export async function listHarnessesViaConnect(
   return Array.isArray(res.harnesses)
     ? res.harnesses.map((item) => normalizeConnectHarnessInfo(item))
     : [];
+}
+
+/** 建会前对远端节点指定 Harness 触发无副作用预热探测；旧版节点返回未实现时静默降级。 @internal */
+export async function warmupHarnessViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: import('@shared/types/index').WarmupHarnessInput,
+): Promise<import('@shared/types/index').WarmupHarnessResponse__Output> {
+  try {
+    const res = await invokeConnectUnary<
+      {
+        harnessKind: string;
+        forceRefresh: boolean;
+        harnessOptions: Record<string, string>;
+      },
+      Partial<import('@shared/types/index').WarmupHarnessResponse__Output>
+    >(endpoint, 'verdor.core.v1.NodeService', 'WarmupHarness', {
+      harnessKind: String(req.harnessKind),
+      forceRefresh: Boolean(req.forceRefresh),
+      harnessOptions: req.harnessOptions ? { ...req.harnessOptions } : {},
+    });
+    return {
+      harnessKind: res.harnessKind ?? req.harnessKind,
+      ready: Boolean(res.ready),
+      authRequired: Boolean(res.authRequired),
+      errorMessage: res.errorMessage ?? '',
+      configOptions: Array.isArray(res.configOptions) ? res.configOptions : [],
+      fromCache: Boolean(res.fromCache),
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (
+      msg.includes('404') ||
+      msg.includes('501') ||
+      msg.toLowerCase().includes('unimplemented')
+    ) {
+      return {
+        harnessKind: req.harnessKind,
+        ready: false,
+        authRequired: false,
+        errorMessage: '',
+        configOptions: [],
+        fromCache: false,
+      };
+    }
+    throw err;
+  }
 }
 
 /** 在远端工作区创建新会话（支持 `parentSessionId` 与 `spawnPurpose`）。 @internal */
@@ -384,15 +429,42 @@ export async function deleteSessionViaConnect(
 }
 
 /** 向远端会话发送控制或对话指令。 @internal */
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+/** 向远端会话投递控制指令（支持将附件二进制载荷按 Proto3 JSON 规范编码为 Base64）。 @internal */
 export async function sendSessionCommandViaConnect(
   endpoint: ConnectEndpointConfig,
   req: SendSessionCommandInput,
 ): Promise<SendSessionCommandResponse__Output> {
+  const payload: Record<string, unknown> = { ...req };
+  if (req.submitTurn?.attachments && req.submitTurn.attachments.length > 0) {
+    payload.submitTurn = {
+      ...req.submitTurn,
+      attachments: req.submitTurn.attachments.map((att) => ({
+        name: att.name,
+        mimeType: att.mimeType ?? '',
+        kind: att.kind,
+        ...(att.data && att.data.byteLength > 0 ? { data: bytesToBase64(att.data) } : {}),
+        localPath: att.localPath ?? '',
+        sizeBytes: String(att.sizeBytes ?? att.data?.byteLength ?? 0),
+        ...(att.thumbnailData && att.thumbnailData.byteLength > 0
+          ? { thumbnailData: bytesToBase64(att.thumbnailData) }
+          : {}),
+      })),
+    };
+  }
   return invokeConnectUnary(
     endpoint,
     'verdor.core.v1.SessionService',
     'SendSessionCommand',
-    req,
+    payload,
   );
 }
 
@@ -805,6 +877,252 @@ export async function getConfigSummaryViaConnect(
     Partial<GetConfigSummaryResponse__Output>
   >(endpoint, 'verdor.core.v1.ConfigService', 'GetConfigSummary', {});
   return normalizeConnectConfigSummary(res);
+}
+
+function serializeConnectModelDefinition(model: ModelDefinitionInput): Record<string, unknown> {
+  return {
+    id: model.id,
+    name: model.name ?? '',
+    reasoning: Boolean(model.reasoning),
+    input: model.input ? [...model.input] : [],
+    contextWindow: model.contextWindow !== undefined ? String(model.contextWindow) : '0',
+    maxTokens: model.maxTokens !== undefined ? String(model.maxTokens) : '0',
+    ...(model.cost
+      ? {
+          cost: {
+            input: model.cost.input ?? 0,
+            output: model.cost.output ?? 0,
+            cacheRead: model.cost.cacheRead ?? 0,
+            cacheWrite: model.cost.cacheWrite ?? 0,
+          },
+        }
+      : {}),
+    api: model.api ?? '',
+    baseUrl: model.baseUrl ?? '',
+    output: model.output ? [...model.output] : [],
+    attachment: Boolean(model.attachment),
+    toolCall: Boolean(model.toolCall),
+    structuredOutput: Boolean(model.structuredOutput),
+    reasoningEfforts: model.reasoningEfforts ? [...model.reasoningEfforts] : [],
+    inputLimit: model.inputLimit !== undefined ? String(model.inputLimit) : '0',
+    status: model.status ?? '',
+    canonicalId: model.canonicalId ?? '',
+  };
+}
+
+/** 更新远端全局默认模型、思考深度与 Bamboo 平台内置高阶能力配置。 @internal */
+export async function updateSettingsViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: UpdateSettingsInput,
+): Promise<GetConfigSummaryResponse__Output> {
+  const payload: Record<string, unknown> = {
+    ...(req.defaultProvider !== undefined ? { defaultProvider: req.defaultProvider } : {}),
+    ...(req.defaultModel !== undefined ? { defaultModel: req.defaultModel } : {}),
+    ...(req.defaultThinkingLevel !== undefined
+      ? { defaultThinkingLevel: req.defaultThinkingLevel }
+      : {}),
+    ...(req.directListenAddr !== undefined ? { directListenAddr: req.directListenAddr } : {}),
+    ...(req.directEnabled !== undefined ? { directEnabled: req.directEnabled } : {}),
+    ...(req.hubEndpoint !== undefined ? { hubEndpoint: req.hubEndpoint } : {}),
+    ...(req.socketPath !== undefined ? { socketPath: req.socketPath } : {}),
+    ...(req.bambooCapabilities !== undefined && req.bambooCapabilities !== null
+      ? {
+          bambooCapabilities: {
+            enabled: Boolean(req.bambooCapabilities.enabled),
+            providerId: req.bambooCapabilities.providerId ?? '',
+            modelId: req.bambooCapabilities.modelId ?? '',
+            thinkingLevel: req.bambooCapabilities.thinkingLevel ?? '',
+            features: req.bambooCapabilities.features ? { ...req.bambooCapabilities.features } : {},
+          },
+        }
+      : {}),
+  };
+  const res = await invokeConnectUnary<
+    Record<string, unknown>,
+    { summary?: Partial<GetConfigSummaryResponse__Output> }
+  >(endpoint, 'verdor.core.v1.ConfigService', 'UpdateSettings', payload);
+  if (!res.summary) {
+    throw new Error('UpdateSettings 返回空配置摘要');
+  }
+  return normalizeConnectConfigSummary(res.summary);
+}
+
+/** 新增或更新远端模型服务商端点与模型列表配置。 @internal */
+export async function upsertModelProviderViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: UpsertModelProviderInput,
+): Promise<ModelProviderSummary__Output> {
+  const payload: Record<string, unknown> = {
+    providerId: req.providerId,
+    baseUrl: req.baseUrl ?? '',
+    api: req.api ?? '',
+    headers: req.headers ? { ...req.headers } : {},
+    models: (req.models ?? []).map(serializeConnectModelDefinition),
+    displayName: req.displayName ?? '',
+    presetId: req.presetId ?? '',
+    authOptional: Boolean(req.authOptional),
+  };
+  const res = await invokeConnectUnary<
+    Record<string, unknown>,
+    { provider?: Partial<ModelProviderSummary__Output> }
+  >(endpoint, 'verdor.core.v1.ConfigService', 'UpsertModelProvider', payload);
+  if (!res.provider) {
+    throw new Error('UpsertModelProvider 返回空服务商摘要');
+  }
+  return normalizeModelProviderSummary(res.provider);
+}
+
+/** 删除远端指定模型服务商及其关联凭据。 @internal */
+export async function deleteModelProviderViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: DeleteModelProviderInput,
+): Promise<DeleteModelProviderResponse__Output> {
+  const res = await invokeConnectUnary<
+    { providerId: string; deleteAuth: boolean },
+    Partial<DeleteModelProviderResponse__Output>
+  >(endpoint, 'verdor.core.v1.ConfigService', 'DeleteModelProvider', {
+    providerId: req.providerId,
+    deleteAuth: req.deleteAuth ?? true,
+  });
+  return normalizeDeleteModelProviderResponse(res);
+}
+
+/** Write-Only 单向写入远端模型服务商凭据（不落盘浏览器存储、仅返回脱敏掩码）。 @internal */
+export async function setProviderAuthViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: SetProviderAuthInput,
+): Promise<SetProviderAuthResponse__Output> {
+  const payload: Record<string, unknown> = {
+    providerId: req.providerId,
+    ...(req.apiKey !== undefined ? { apiKey: { apiKey: req.apiKey } } : {}),
+    ...(req.oauth !== undefined
+      ? {
+          oauth: {
+            accessToken: req.oauth.accessToken,
+            refreshToken: req.oauth.refreshToken ?? '',
+            expiresUnixMs:
+              req.oauth.expiresUnixMs !== undefined ? String(req.oauth.expiresUnixMs) : '0',
+            extra: req.oauth.extra ? { ...req.oauth.extra } : {},
+          },
+        }
+      : {}),
+  };
+  const res = await invokeConnectUnary<
+    Record<string, unknown>,
+    Partial<SetProviderAuthResponse__Output>
+  >(endpoint, 'verdor.core.v1.ConfigService', 'SetProviderAuth', payload);
+  return normalizeSetProviderAuthResponse(res);
+}
+
+/** 清除远端指定模型服务商已保存凭据。 @internal */
+export async function deleteProviderAuthViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: DeleteProviderAuthInput,
+): Promise<DeleteProviderAuthResponse__Output> {
+  const res = await invokeConnectUnary<
+    { providerId: string },
+    Partial<DeleteProviderAuthResponse__Output>
+  >(endpoint, 'verdor.core.v1.ConfigService', 'DeleteProviderAuth', {
+    providerId: req.providerId,
+  });
+  return normalizeDeleteProviderAuthResponse(res);
+}
+
+/** 按协议方言发起远端服务商连通测速（支持草稿一次性试测）。 @internal */
+export async function testProviderConnectionViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: TestProviderConnectionInput,
+): Promise<TestProviderConnectionResponse__Output> {
+  const res = await invokeConnectUnary<
+    Record<string, unknown>,
+    Partial<TestProviderConnectionResponse__Output>
+  >(endpoint, 'verdor.core.v1.ConfigService', 'TestProviderConnection', {
+    providerId: req.providerId ?? '',
+    modelId: req.modelId ?? '',
+    baseUrl: req.baseUrl ?? '',
+    api: req.api ?? '',
+    headers: req.headers ? { ...req.headers } : {},
+    ephemeralApiKey: req.ephemeralApiKey ?? '',
+    authOptional: Boolean(req.authOptional),
+  });
+  return normalizeTestProviderConnectionResponse(res);
+}
+
+/** 按协议方言在线拉取远端服务商可用模型列表。 @internal */
+export async function fetchProviderModelsViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: FetchProviderModelsInput,
+): Promise<FetchProviderModelsResponse__Output> {
+  const res = await invokeConnectUnary<
+    Record<string, unknown>,
+    Partial<FetchProviderModelsResponse__Output>
+  >(endpoint, 'verdor.core.v1.ConfigService', 'FetchProviderModels', {
+    providerId: req.providerId ?? '',
+    baseUrl: req.baseUrl ?? '',
+    api: req.api ?? '',
+    headers: req.headers ? { ...req.headers } : {},
+    ephemeralApiKey: req.ephemeralApiKey ?? '',
+    authOptional: Boolean(req.authOptional),
+  });
+  return normalizeFetchProviderModelsResponse(res);
+}
+
+/** 获取远端内置预置模型服务商模板清单；旧版服务未实现时自动回退内置默认模板。 @internal */
+export async function listProviderPresetsViaConnect(
+  endpoint: ConnectEndpointConfig,
+): Promise<ProviderPreset__Output[]> {
+  try {
+    const res = await invokeConnectUnary<
+      Record<string, never>,
+      { presets?: Partial<ProviderPreset__Output>[] }
+    >(endpoint, 'verdor.core.v1.ConfigService', 'ListProviderPresets', {});
+    const list = normalizeProviderPresetList(res.presets);
+    return list.length > 0 ? list : [...DEFAULT_PROVIDER_PRESETS];
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    if (/\bHTTP\s*(404|501)\b/i.test(message) || /unimplemented/i.test(message)) {
+      return [...DEFAULT_PROVIDER_PRESETS];
+    }
+    throw err;
+  }
+}
+
+/** 批量解析模型元信息；旧版守护进程返回 HTTP 404/501 或 `unimplemented` 时按主机缓存并安全降级。 @internal */
+export async function resolveModelMetadataViaConnect(
+  endpoint: ConnectEndpointConfig,
+  unimplementedHosts: Set<string>,
+  req: ResolveModelMetadataInput,
+): Promise<ResolveModelMetadataResponse__Output> {
+  const queries = (req?.queries ?? [])
+    .filter((q) => Boolean(q?.modelId?.trim()))
+    .map((q) => ({
+      providerId: q.providerId?.trim() ?? '',
+      modelId: q.modelId.trim(),
+    }));
+  if (queries.length === 0 && !req?.refreshCatalog) {
+    return normalizeResolveModelMetadataResponse(undefined);
+  }
+  const hostKey = endpoint.baseUrl ?? '__default__';
+  if (unimplementedHosts.has(hostKey)) {
+    return createUnimplementedResolveModelMetadataResponse();
+  }
+  try {
+    const res = await invokeConnectUnary<
+      Record<string, unknown>,
+      Partial<ResolveModelMetadataResponse__Output>
+    >(endpoint, 'verdor.core.v1.ConfigService', 'ResolveModelMetadata', {
+      queries,
+      ...(req.refreshCatalog !== undefined ? { refreshCatalog: req.refreshCatalog } : {}),
+    });
+    return normalizeResolveModelMetadataResponse(res);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    if (/\bHTTP\s*(404|501)\b/i.test(message) || /unimplemented/i.test(message)) {
+      unimplementedHosts.add(hostKey);
+      return createUnimplementedResolveModelMetadataResponse();
+    }
+    throw err;
+  }
 }
 
 /** 更新远端节点指定执行引擎（Harness）的非敏感配置项（含隔离模式切换）。 @internal */

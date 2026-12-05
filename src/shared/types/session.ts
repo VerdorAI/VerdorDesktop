@@ -8,6 +8,8 @@
 
 import type { ApprovalDecisionKind } from '../gen/verdor/core/v1/ApprovalDecisionKind';
 import type { ApprovalPendingNotice, ApprovalPendingNotice__Output } from '../gen/verdor/core/v1/ApprovalPendingNotice';
+import type { AttachmentContentBlock, AttachmentContentBlock__Output } from '../gen/verdor/core/v1/AttachmentContentBlock';
+import type { AttachmentKind, AttachmentKind__Output } from '../gen/verdor/core/v1/AttachmentKind';
 import type { BootstrapAuthRequiredEvent, BootstrapAuthRequiredEvent__Output } from '../gen/verdor/core/v1/BootstrapAuthRequiredEvent';
 import type { BootstrapReadyEvent, BootstrapReadyEvent__Output } from '../gen/verdor/core/v1/BootstrapReadyEvent';
 import type { BootstrapStepEvent, BootstrapStepEvent__Output } from '../gen/verdor/core/v1/BootstrapStepEvent';
@@ -41,6 +43,10 @@ export type {
   ApprovalDecisionKind,
   ApprovalPendingNotice,
   ApprovalPendingNotice__Output,
+  AttachmentContentBlock,
+  AttachmentContentBlock__Output,
+  AttachmentKind,
+  AttachmentKind__Output,
   BootstrapAuthRequiredEvent,
   BootstrapAuthRequiredEvent__Output,
   BootstrapReadyEvent,
@@ -157,6 +163,26 @@ export interface ListSessionsInput {
 }
 
 /**
+ * 随单轮用户提示词附带的外部多模态图片、本地文件路径链接或轻量暂存文档载荷。
+ */
+export interface TurnAttachmentInput {
+  /** 原始文件名（如 `screenshot.png`、`archive.zip`）。 */
+  readonly name: string;
+  /** MIME 类型（如 `image/png`、`application/zip`）。 */
+  readonly mimeType?: string;
+  /** 载体分流类别（多模态图片 / 本机路径链接 / 轻量内联文档）。 */
+  readonly kind: AttachmentKind;
+  /** 内联二进制载荷（仅图片或轻量内联文档填充；本地文件链接必须省略）。 */
+  readonly data?: Uint8Array;
+  /** 本机磁盘绝对路径（本地文件链接或本地图片溯源时填充）。 */
+  readonly localPath?: string;
+  /** 原始文件体积（字节）。 */
+  readonly sizeBytes?: number;
+  /** 可选轻量缩略图二进制载荷（仅图片且 <= 256 KiB 时保留供历史消息气泡展示）。 */
+  readonly thumbnailData?: Uint8Array;
+}
+
+/**
  * 向运行中或空闲会话投递控制/交互指令的请求载荷。
  *
  * @remarks
@@ -170,7 +196,7 @@ export interface SendSessionCommandInput {
   clientCmdId?: string;
   /** 提交新的一轮用户对话提示词。 */
   submitTurn?: {
-    /** 用户输入的提示词正文。 */
+    /** 用户输入的提示词正文（附带外部附件时可为空串）。 */
     prompt: string;
     /** `@` 引用的工作区相对路径或实体标识列表。 */
     mentions?: string[];
@@ -178,6 +204,8 @@ export interface SendSessionCommandInput {
     modelProvider?: string;
     /** 覆盖本轮对话使用的模型 ID。 */
     modelId?: string;
+    /** 随本轮附带的外部多模态图片、本地文件链接或轻量暂存文件列表。 */
+    attachments?: TurnAttachmentInput[];
   };
   /** 在当前轮次运行中注入纠偏引导文本（需 Harness 支持 `supportsSteer`）。 */
   steer?: {

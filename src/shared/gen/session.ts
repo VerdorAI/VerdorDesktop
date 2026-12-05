@@ -17,6 +17,8 @@ export interface ProtoGrpcType {
         ApprovalResolvedEvent: MessageTypeDefinition
         AttachProjectMountRequest: MessageTypeDefinition
         AttachProjectMountResponse: MessageTypeDefinition
+        AttachmentContentBlock: MessageTypeDefinition
+        AttachmentKind: EnumTypeDefinition
         BootstrapAuthRequiredEvent: MessageTypeDefinition
         BootstrapReadyEvent: MessageTypeDefinition
         BootstrapStepEvent: MessageTypeDefinition
@@ -24,6 +26,7 @@ export interface ProtoGrpcType {
         CommandAckStatus: EnumTypeDefinition
         ConfigOptionsUpdatedEvent: MessageTypeDefinition
         ContentBlock: MessageTypeDefinition
+        ContextWindowMetrics: MessageTypeDefinition
         CreateProjectRequest: MessageTypeDefinition
         CreateProjectResponse: MessageTypeDefinition
         CreateSessionRequest: MessageTypeDefinition
@@ -107,6 +110,7 @@ export interface ProtoGrpcType {
         TranslateProjectPathsResponse: MessageTypeDefinition
         TranslatedPathEntry: MessageTypeDefinition
         TurnAbortedEvent: MessageTypeDefinition
+        TurnAttachment: MessageTypeDefinition
         TurnSettledEvent: MessageTypeDefinition
         TurnStatus: EnumTypeDefinition
         UnregisterRepoRequest: MessageTypeDefinition

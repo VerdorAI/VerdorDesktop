@@ -27,6 +27,8 @@ import { useWorkspaceStore } from '@/stores/workspace.store';
 import { validateBrowserInputUrl } from './browser/browserHelpers';
 import { getNativeBrowserBridge } from './browser/browserSurface';
 import { useBrowserOcclusion } from './browser/useBrowserOcclusion';
+import { SheetContentLoading } from './SheetContentLoading';
+import { useSheetExpandPhaseContext } from './sheetExpandPhase';
 
 const recoveryButton =
   'rounded-lg border border-border bg-card px-2.5 py-1 text-[11px] tx-fast cursor-pointer hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring';
@@ -77,11 +79,34 @@ export const RightSideBrowserTab: React.FC<{ paneIdx: 0 | 1; visible?: boolean }
   const activeSurfaceKey = activeTab?.surfaceKey ?? paneKey;
 
   const bridge = getNativeBrowserBridge();
-  const { hostRef, isOccluded, viewport } = useBrowserOcclusion(paneIdx, bridge);
+  const { contentReady, isExpanding } = useSheetExpandPhaseContext();
+  const { hostRef, isOccluded, viewport } = useBrowserOcclusion(paneIdx, bridge, {
+    isSheetExpanding: isExpanding,
+  });
 
   // 记录已加载完成的 Web iframe 键（仅用于加载态微标，绝不作为卸载或重置依据）。
   const [loadedFrames, setLoadedFrames] = React.useState<Record<string, boolean>>({});
+  // 记录已创建并保活的 Web iframe 键：展开动画期间推迟新 iframe 首次挂载，但已存在的 iframe 仅切 hidden 绝不卸载刷新。
+  const mountedFramesRef = React.useRef<Set<string>>(new Set());
+  if (!bridge) {
+    const liveKeys = new Set<string>();
+    for (const tab of paneRecord.tabs) {
+      if (!tab.url) continue;
+      const key = `${tab.id}::${tab.reloadToken}`;
+      liveKeys.add(key);
+      if (contentReady) {
+        mountedFramesRef.current.add(key);
+      }
+    }
+    for (const existingKey of mountedFramesRef.current) {
+      if (!liveKeys.has(existingKey)) {
+        mountedFramesRef.current.delete(existingKey);
+      }
+    }
+  }
   const activeFrameKey = activeTab ? `${activeTab.id}::${activeTab.reloadToken}` : '';
+  const showExpandingLoading =
+    sheetOpen && isExpanding && Boolean(url) && !navState?.lastError && !(bridge && snapshotDataUrl);
   const issueCount =
     (navState?.recentConsoleErrors.length ?? 0) + Number(Boolean(navState?.lastError));
   const isLoading = bridge
@@ -415,12 +440,25 @@ export const RightSideBrowserTab: React.FC<{ paneIdx: 0 | 1; visible?: boolean }
               </div>
             ) : null}
 
-            {/* 纯 Web 运行时多标签保活 iframe 池：切换标签或折叠 Sheet 时仅切 hidden，绝不卸载刷新 */}
+            {/* 展开动画期轻量占位（原生层无静帧快照或纯 Web 运行时使用，避免首帧同步加载拖慢 Sheet 展开） */}
+            {showExpandingLoading ? (
+              <SheetContentLoading
+                variant="browser"
+                label="正在准备页面…"
+                className="h-full w-full"
+              />
+            ) : null}
+
+            {/* 纯 Web 运行时多标签保活 iframe 池：展开动画期延迟首次创建并将已保活帧暂切 hidden，绝不卸载刷新 */}
             {!bridge
               ? paneRecord.tabs.map((tab) => {
                   if (!tab.url) return null;
                   const isActiveTab = tab.id === activeTab?.id;
                   const frameKey = `${tab.id}::${tab.reloadToken}`;
+                  if (!contentReady && !mountedFramesRef.current.has(frameKey)) {
+                    return null;
+                  }
+                  const showFrame = isActiveTab && contentReady;
                   let sameOrigin = false;
                   if (typeof window !== 'undefined') {
                     try {
@@ -447,12 +485,12 @@ export const RightSideBrowserTab: React.FC<{ paneIdx: 0 | 1; visible?: boolean }
                         )
                       }
                       style={
-                        isActiveTab && preset === 'mobile_390' && viewport
+                        showFrame && preset === 'mobile_390' && viewport
                           ? { width: viewport.width, height: viewport.height }
                           : undefined
                       }
                       className={cn(
-                        isActiveTab
+                        showFrame
                           ? preset === 'fill'
                             ? 'h-full w-full border-0 bg-white'
                             : 'rounded-lg border border-border bg-white shadow-xs'

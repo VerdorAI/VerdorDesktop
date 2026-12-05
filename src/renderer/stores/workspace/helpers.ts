@@ -112,17 +112,46 @@ interface GitChange {
   oldPath: string;
   staged: boolean;
   status: string;
+  additions?: number;
+  deletions?: number;
+  hasStats?: boolean;
+  isBinary?: boolean;
+  stagedAdditions?: number;
+  stagedDeletions?: number;
+  hasStagedStats?: boolean;
+  stagedIsBinary?: boolean;
 }
 
-/** Porcelain v2 的 XY 分别描述索引区与工作区，两列都修改时都应可审阅。 */
+/** Porcelain v2 的 XY 分别描述索引区与工作区，两列都修改时都应可审阅，并分别保留对应侧行数统计。 */
 export function splitGitChanges(changes: readonly GitChange[]): GitChange[] {
   return changes.flatMap((change) => {
     if (isGitConflict(change.status)) return [{ ...change, staged: false }];
     if (!/^[.MADRCT]{2}$/.test(change.status) || change.status === '..') return [change];
     const [index, working] = change.status;
-    return [
-      ...(index === '.' ? [] : [{ ...change, staged: true, status: index }]),
-      ...(working === '.' ? [] : [{ ...change, staged: false, status: working }]),
-    ];
+    const stagedItem: GitChange[] =
+      index === '.'
+        ? []
+        : [
+            {
+              ...change,
+              staged: true,
+              status: index,
+              additions: change.hasStagedStats ? change.stagedAdditions : change.additions,
+              deletions: change.hasStagedStats ? change.stagedDeletions : change.deletions,
+              hasStats: change.hasStagedStats ?? change.hasStats,
+              isBinary: change.hasStagedStats ? change.stagedIsBinary : change.isBinary,
+            },
+          ];
+    const workingItem: GitChange[] =
+      working === '.'
+        ? []
+        : [
+            {
+              ...change,
+              staged: false,
+              status: working,
+            },
+          ];
+    return [...stagedItem, ...workingItem];
   });
 }

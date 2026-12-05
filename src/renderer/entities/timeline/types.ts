@@ -8,6 +8,8 @@
 
 import type {
   ApprovalDecisionKind,
+  AttachmentContentBlock__Output,
+  AttachmentKind,
   HarnessCapabilities__Output,
   PendingApproval__Output,
   SessionConfigOption__Output,
@@ -223,6 +225,66 @@ export interface ToolCallTimelineItem {
 }
 
 /**
+ * 用户消息气泡中持久展示的结构化附件条目（支持图片缩略图与本地文件/文档链接）。
+ */
+export interface TimelineAttachment {
+  /** 原始文件名。 */
+  readonly name: string;
+  /** MIME 类型。 */
+  readonly mimeType: string;
+  /** 载体类别（图片 / 本地文件链接 / 轻量内联文档）。 */
+  readonly kind: AttachmentKind | string;
+  /** 本地绝对路径或服务端暂存路径（可选）。 */
+  readonly localPath?: string;
+  /** 原始文件体积（字节）。 */
+  readonly sizeBytes: number;
+  /** 图片缩略图 Data URL（仅当存在受控缩略图载荷时生成）。 */
+  readonly thumbnailDataUrl?: string;
+}
+
+/**
+ * 将后端返回的 `AttachmentContentBlock` 列表归一化为前端时间线可安全渲染的 {@link TimelineAttachment} 数组。
+ */
+export function toTimelineAttachments(
+  blocks?: readonly AttachmentContentBlock__Output[] | null,
+): TimelineAttachment[] {
+  if (!blocks || blocks.length === 0) return [];
+  const out: TimelineAttachment[] = [];
+  for (const block of blocks) {
+    if (!block) continue;
+    const mimeType = block.mimeType || 'application/octet-stream';
+    const rawThumb = block.thumbnailData as unknown;
+    let thumbnailDataUrl: string | undefined;
+    if (mimeType.toLowerCase().startsWith('image/') && rawThumb) {
+      if (typeof rawThumb === 'string' && rawThumb.length > 0) {
+        thumbnailDataUrl = rawThumb.startsWith('data:')
+          ? rawThumb
+          : `data:${mimeType};base64,${rawThumb}`;
+      } else if (rawThumb instanceof Uint8Array && rawThumb.byteLength > 0) {
+        let binary = '';
+        const chunk = 0x8000;
+        for (let i = 0; i < rawThumb.length; i += chunk) {
+          binary += String.fromCharCode(...rawThumb.subarray(i, i + chunk));
+        }
+        if (typeof btoa === 'function') {
+          thumbnailDataUrl = `data:${mimeType};base64,${btoa(binary)}`;
+        }
+      }
+    }
+    const sizeNum = Number(block.sizeBytes ?? 0);
+    out.push({
+      name: block.name || '附件',
+      mimeType,
+      kind: block.kind || 'ATTACHMENT_KIND_UNSPECIFIED',
+      ...(block.localPath ? { localPath: block.localPath } : {}),
+      sizeBytes: Number.isFinite(sizeNum) && sizeNum > 0 ? sizeNum : 0,
+      ...(thumbnailDataUrl ? { thumbnailDataUrl } : {}),
+    });
+  }
+  return out;
+}
+
+/**
  * 时间线中的文本消息类条目，覆盖用户、助手、思考、插队与系统提示等角色。
  */
 export interface MessageTimelineItem {
@@ -238,6 +300,8 @@ export interface MessageTimelineItem {
   readonly clientId?: string;
   /** 用户消息中通过 `@` 引用的上下文路径列表（可选）。 */
   readonly mentions?: readonly string[];
+  /** 用户消息附带的外部图片与文件链接列表（可选）。 */
+  readonly attachments?: readonly TimelineAttachment[];
   /** 是否为错误提示（常用于 `system` 或 `slash` 失败输出）。 */
   readonly isError?: boolean;
   /** 当 `kind === 'slash'` 时记录对应的斜杠命令名称（可选）。 */
@@ -331,6 +395,28 @@ export interface SessionUsageSummary {
 }
 
 /**
+ * 当前单步或 Compact 校准后的真实上下文窗口占用快照（严格与会话累计计费解耦）。
+ */
+export interface ContextWindowSummary {
+  /** 当前生效上下文窗口已用 Token 数。 */
+  readonly usedTokens: number;
+  /** 引擎实时上报的上下文窗口上限（0 表示未上报，由前端按模型目录解析）。 */
+  readonly maxTokens: number;
+  /** 最近单步未命中缓存输入 Token。 */
+  readonly inputTokens: number;
+  /** 最近单步输出 Token。 */
+  readonly outputTokens: number;
+  /** 最近单步推理思考 Token。 */
+  readonly thoughtTokens: number;
+  /** 最近单步缓存命中读取 Token。 */
+  readonly cacheReadTokens: number;
+  /** 最近单步缓存写入 Token。 */
+  readonly cacheWriteTokens: number;
+  /** 本次快照是否由自动或手动 Compact 触发重置校准。 */
+  readonly compacted: boolean;
+}
+
+/**
  * 单个会话在渲染层 Store 中维护的完整不可变视图状态快照。
  */
 export interface SessionViewState {
@@ -354,8 +440,12 @@ export interface SessionViewState {
   readonly capabilities: HarnessCapabilities__Output | null;
   /** 最近一次回合失败或运行时错误信息；无错误时为 `null`。 */
   readonly lastError: string | null;
-  /** 会话或本轮累计 Token 与费用摘要；尚无上报时为 `null`。 */
+  /** 会话累计 Token 与费用摘要；尚无上报时为 `null`。 */
   readonly sessionUsage: SessionUsageSummary | null;
+  /** 最近单个回合的计费 Token 用量摘要（兼容旧版守护进程）。 */
+  readonly latestTurnUsage: SessionUsageSummary | null;
+  /** 当前真实生效的上下文窗口占用水位（与全会话累计计费严格解耦，响应自动/手动 Compact 重置）。 */
+  readonly contextWindow: ContextWindowSummary | null;
   /** 当前跟踪的 Git 仓库与分支上下文，随工具切换实时更新。 */
   readonly currentRepoContext: RepoContext | null;
   /** 当前会话的动态配置选项列表（如 ACP/Bamboo 暴露的 `model` / `thought_level` / `mode` 等）。 */
@@ -386,6 +476,8 @@ export function createEmptySessionViewState(): SessionViewState {
     capabilities: null,
     lastError: null,
     sessionUsage: null,
+    latestTurnUsage: null,
+    contextWindow: null,
     currentRepoContext: null,
     configOptions: [],
     lastFrameReceivedUnixMs: undefined,

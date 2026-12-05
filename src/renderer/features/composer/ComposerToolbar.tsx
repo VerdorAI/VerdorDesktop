@@ -74,6 +74,8 @@ export interface ComposerToolbarProps {
   onOpenSettings?: () => void;
   /** 当前生效的三段式模型/Effort/速度/权限配置项。 */
   configOptions: readonly SessionConfigOption[];
+  /** 当前所选智能体是否正在后台预热模型列表与思考深度。 */
+  warmingUp?: boolean;
   /** 可选兜底模型显示名。 */
   fallbackModelLabel?: string;
   /** 单项局部配置更新回调（遵循 `incidents/0008`）。 */
@@ -136,6 +138,7 @@ export function ComposerToolbar({
   onForkToWelcome,
   onOpenSettings,
   configOptions,
+  warmingUp = false,
   fallbackModelLabel,
   onChangeConfigOption,
   onPickExternalFiles,
@@ -586,6 +589,7 @@ export function ComposerToolbar({
           onForkToWelcome={onForkToWelcome}
           onOpenSettings={onOpenSettings}
           configOptions={configOptions}
+          warmingUp={warmingUp}
           fallbackModelLabel={fallbackModelLabel}
           onChangeOption={onChangeConfigOption}
           disabled={isDisconnected}

@@ -67,6 +67,7 @@ export {
   deriveSidebarStatusGroup,
   filterProjectGroups,
   formatSessionMountBadge,
+  hasPendingTimelineDecision,
   matchesRepoFilter,
   resolveSessionDisplayTitle,
   sortSessionsWithPins,

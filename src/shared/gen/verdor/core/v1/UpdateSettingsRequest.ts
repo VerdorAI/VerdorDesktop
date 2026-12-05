@@ -1,5 +1,6 @@
 // Original file: proto/verdor/core/v1/config.proto
 
+import type { BambooCapabilitiesConfig as _verdor_core_v1_BambooCapabilitiesConfig, BambooCapabilitiesConfig__Output as _verdor_core_v1_BambooCapabilitiesConfig__Output } from '../../../verdor/core/v1/BambooCapabilitiesConfig';
 
 export interface UpdateSettingsRequest {
   'defaultProvider'?: (string);
@@ -9,6 +10,7 @@ export interface UpdateSettingsRequest {
   'directEnabled'?: (boolean);
   'hubEndpoint'?: (string);
   'socketPath'?: (string);
+  'bambooCapabilities'?: (_verdor_core_v1_BambooCapabilitiesConfig | null);
   '_defaultProvider'?: "defaultProvider";
   '_defaultModel'?: "defaultModel";
   '_defaultThinkingLevel'?: "defaultThinkingLevel";
@@ -26,6 +28,7 @@ export interface UpdateSettingsRequest__Output {
   'directEnabled'?: (boolean);
   'hubEndpoint'?: (string);
   'socketPath'?: (string);
+  'bambooCapabilities': (_verdor_core_v1_BambooCapabilitiesConfig__Output | null);
   '_defaultProvider'?: "defaultProvider";
   '_defaultModel'?: "defaultModel";
   '_defaultThinkingLevel'?: "defaultThinkingLevel";

@@ -25,12 +25,27 @@ function isPaneOccluded(state: UiStoreState, paneIdx: 0 | 1): boolean {
 }
 
 /**
- * 将右侧分栏、Sheet 展开态与浮层信号合并为视图遮挡状态，并为原生及 Web 预览测量同一个宿主槽位。
+ * 将右侧分栏、Sheet 展开动画过渡态与浮层信号合并为视图遮挡状态，并为原生及 Web 预览测量同一个宿主槽位。
+ *
+ * @remarks
+ * 当 `options.isSheetExpanding` 为 `true`（`.tx-sheet` 正在执行展开动画）时，临时将原生 `WebContentsView`
+ * 保持在遮挡/静帧冻结态并跳过帧内 `ResizeObserver` 同步，杜绝展开期高频 `syncBounds` IPC 造成卡顿与画面抖动；
+ * 展开动画落位后自动恢复实活视口并一次性同步最终边界。
  */
-export function useBrowserOcclusion(paneIdx: 0 | 1, bridge?: DesktopBrowserBridge) {
+export function useBrowserOcclusion(
+  paneIdx: 0 | 1,
+  bridge?: DesktopBrowserBridge,
+  options?: { readonly isSheetExpanding?: boolean },
+) {
   const paneKey = paneIdx === 0 ? 'pane-0' : 'pane-1';
+  const isSheetExpanding = Boolean(options?.isSheetExpanding);
+  const isExpandingRef = React.useRef(isSheetExpanding);
+  isExpandingRef.current = isSheetExpanding;
+  const syncOcclusionRef = React.useRef<(() => void) | null>(null);
   const hostRef = React.useRef<HTMLDivElement>(null);
-  const [isOccluded, setIsOccluded] = React.useState(() => isPaneOccluded(useUiStore.getState(), paneIdx));
+  const [isOccluded, setIsOccluded] = React.useState(
+    () => isSheetExpanding || isPaneOccluded(useUiStore.getState(), paneIdx),
+  );
   const [viewport, setViewport] = React.useState<{ width: number; height: number }>();
 
   React.useLayoutEffect(() => {
@@ -38,7 +53,8 @@ export function useBrowserOcclusion(paneIdx: 0 | 1, bridge?: DesktopBrowserBridg
     if (!host) return;
     let eventOccluded = false;
     let rafId: number | null = null;
-    const readOcclusion = () => eventOccluded || isPaneOccluded(useUiStore.getState(), paneIdx);
+    const readOcclusion = () =>
+      isExpandingRef.current || eventOccluded || isPaneOccluded(useUiStore.getState(), paneIdx);
     const readRect = () => {
       const rect = host.getBoundingClientRect();
       const { preset } = useBrowserStore.getState().byPane[paneKey];
@@ -52,6 +68,7 @@ export function useBrowserOcclusion(paneIdx: 0 | 1, bridge?: DesktopBrowserBridg
     });
 
     const sync = () => {
+      if (isExpandingRef.current) return;
       const { width, height } = readRect();
       setViewport((current) => current?.width === width && current.height === height
         ? current
@@ -59,6 +76,7 @@ export function useBrowserOcclusion(paneIdx: 0 | 1, bridge?: DesktopBrowserBridg
       surface?.refresh();
     };
     const scheduleSync = () => {
+      if (isExpandingRef.current) return;
       sync();
       if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
         if (rafId !== null) window.cancelAnimationFrame(rafId);
@@ -74,6 +92,7 @@ export function useBrowserOcclusion(paneIdx: 0 | 1, bridge?: DesktopBrowserBridg
       setIsOccluded(occluded);
       if (!occluded) scheduleSync();
     };
+    syncOcclusionRef.current = syncOcclusion;
     const onOcclusionEvent = (event: Event) => {
       const { detail } = event as CustomEvent<RightSideOcclusionEventDetail>;
       if (!detail) return;
@@ -106,6 +125,7 @@ export function useBrowserOcclusion(paneIdx: 0 | 1, bridge?: DesktopBrowserBridg
     sync();
 
     return () => {
+      syncOcclusionRef.current = null;
       if (rafId !== null && typeof window !== 'undefined') window.cancelAnimationFrame(rafId);
       observer.disconnect();
       unsubscribeUi();
@@ -117,6 +137,11 @@ export function useBrowserOcclusion(paneIdx: 0 | 1, bridge?: DesktopBrowserBridg
       surface?.dispose();
     };
   }, [bridge, paneIdx, paneKey]);
+
+  React.useLayoutEffect(() => {
+    isExpandingRef.current = isSheetExpanding;
+    syncOcclusionRef.current?.();
+  }, [isSheetExpanding]);
 
   return { hostRef, isOccluded, viewport };
 }

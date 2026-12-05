@@ -33,6 +33,7 @@ import {
   shouldTriggerSheetItemContentBlur,
   type RightBlurTransitionSnapshot,
 } from './rightSideHelpers';
+import { SheetExpandContext, useSheetExpandPhase } from './sheetExpandPhase';
 import { useOutsideSheetCollapse } from './useOutsideSheetCollapse';
 
 // ==============================
@@ -231,6 +232,12 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
 
   const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
   const effectiveActiveTab = getEffectiveActiveTab(pane);
+  const sheetExpand = useSheetExpandPhase({
+    cardRef,
+    sheetOpen: pane.sheetOpen,
+    effectiveMotionMode,
+    isMobileViewport,
+  });
 
   const registeredPluginSlots = React.useMemo(
     () => Object.values(rightSidePluginSlots).filter((slot) => slot.register),
@@ -443,6 +450,7 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
       data-slot="right-side-card"
       data-pane-card={paneIdx}
       data-sheet-open={pane.sheetOpen ? 'true' : 'false'}
+      data-sheet-phase={sheetExpand.phase}
       data-mobile-viewport={isMobileViewport ? 'true' : 'false'}
       data-mobile-sheet-fullscreen={isMobileFullscreenSheet ? 'true' : 'false'}
       className={cn(
@@ -492,41 +500,43 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
         headerTitleRef={headerTitleRef}
       />
 
-      {/* 卡片内容主体：在模式切换时原地命令式执行整卡模糊，并在移动端全屏 Sheet 下隐藏右侧列表 */}
-      <div
-        ref={bodyRef}
-        data-pane-body={paneIdx}
-        data-sheet-item-blur={isSheetBodyBlurAnimating ? 'true' : 'false'}
-        data-motion-settling={isBlurAnimating ? 'true' : undefined}
-        className={cn(
-          'flex min-h-0 flex-1 flex-col overflow-hidden',
-          isMobileFullscreenSheet &&
-            '[&_[data-slot=right-git-list]]:hidden [&_[data-slot=right-files-list]]:hidden [&_[data-slot=right-browser-list]]:hidden',
-        )}
-      >
-        {pane.openTabs.includes('terminal') ? (
-          <RightSideTerminalTab paneIdx={paneIdx} visible={effectiveActiveTab === 'terminal'} />
-        ) : null}
-        {pane.openTabs.includes('browser') ? (
-          <RightSideBrowserTab paneIdx={paneIdx} visible={effectiveActiveTab === 'browser'} />
-        ) : null}
-        {effectiveActiveTab === null ? (
-          <RightModuleLaunchpad paneIdx={paneIdx} />
-        ) : activePluginSlot ? (
-          <RightPluginSlotPane
-            paneIdx={paneIdx}
-            pane={pane}
-            slot={activePluginSlot}
-            isMobileViewport={isMobileViewport}
-          />
-        ) : effectiveActiveTab === 'git' ? (
-          <RightGitPane paneIdx={paneIdx} pane={pane} />
-        ) : effectiveActiveTab === 'files' ? (
-          <RightFilesPane paneIdx={paneIdx} pane={pane} />
-        ) : effectiveActiveTab === 'board' ? (
-          <RightSideBoardTab paneIdx={paneIdx} />
-        ) : null}
-      </div>
+      {/* 卡片内容主体：在模式切换时原地命令式执行整卡模糊，并通过 SheetExpandContext 解耦展开动画与重型正文渲染 */}
+      <SheetExpandContext.Provider value={sheetExpand}>
+        <div
+          ref={bodyRef}
+          data-pane-body={paneIdx}
+          data-sheet-item-blur={isSheetBodyBlurAnimating ? 'true' : 'false'}
+          data-motion-settling={isBlurAnimating ? 'true' : undefined}
+          className={cn(
+            'flex min-h-0 flex-1 flex-col overflow-hidden',
+            isMobileFullscreenSheet &&
+              '[&_[data-slot=right-git-list]]:hidden [&_[data-slot=right-files-list]]:hidden [&_[data-slot=right-browser-list]]:hidden',
+          )}
+        >
+          {pane.openTabs.includes('terminal') ? (
+            <RightSideTerminalTab paneIdx={paneIdx} visible={effectiveActiveTab === 'terminal'} />
+          ) : null}
+          {pane.openTabs.includes('browser') ? (
+            <RightSideBrowserTab paneIdx={paneIdx} visible={effectiveActiveTab === 'browser'} />
+          ) : null}
+          {effectiveActiveTab === null ? (
+            <RightModuleLaunchpad paneIdx={paneIdx} />
+          ) : activePluginSlot ? (
+            <RightPluginSlotPane
+              paneIdx={paneIdx}
+              pane={pane}
+              slot={activePluginSlot}
+              isMobileViewport={isMobileViewport}
+            />
+          ) : effectiveActiveTab === 'git' ? (
+            <RightGitPane paneIdx={paneIdx} pane={pane} />
+          ) : effectiveActiveTab === 'files' ? (
+            <RightFilesPane paneIdx={paneIdx} pane={pane} />
+          ) : effectiveActiveTab === 'board' ? (
+            <RightSideBoardTab paneIdx={paneIdx} />
+          ) : null}
+        </div>
+      </SheetExpandContext.Provider>
     </aside>
   );
 };

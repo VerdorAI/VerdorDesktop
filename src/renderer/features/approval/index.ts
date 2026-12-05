@@ -28,12 +28,17 @@ export {
   isAskUserQuestionToolName,
   parseAskUserQuestionApproval,
   parseAskUserQuestionInput,
+  parseAskUserQuestionReplyMessage,
+  resolveNextAskQuestionStep,
   resolveSingleQuestionAnswer,
   stripRecommendationMarker,
+  stripRedundantAskQuestionFallbackText,
   type AskQuestionAnswerDraft,
   type AskQuestionItem,
   type AskQuestionOption,
   type AskUserQuestionSubmission,
+  type ParsedAskQuestionReply,
+  type ParsedAskQuestionReplyItem,
   type ParsedAskUserQuestion,
 } from './askQuestion';
 export {

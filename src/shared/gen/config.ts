@@ -13,11 +13,16 @@ export interface ProtoGrpcType {
       v1: {
         ApiKeyAuthInput: MessageTypeDefinition
         ApprovalDecisionKind: EnumTypeDefinition
+        BambooCapabilitiesConfig: MessageTypeDefinition
         CommandAckStatus: EnumTypeDefinition
         ConfigService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_ConfigServiceClient> & { service: _verdor_core_v1_ConfigServiceDefinition }
+        DeleteModelProviderRequest: MessageTypeDefinition
+        DeleteModelProviderResponse: MessageTypeDefinition
         DeleteProviderAuthRequest: MessageTypeDefinition
         DeleteProviderAuthResponse: MessageTypeDefinition
         DiagnosticCheck: MessageTypeDefinition
+        FetchProviderModelsRequest: MessageTypeDefinition
+        FetchProviderModelsResponse: MessageTypeDefinition
         GetConfigSummaryRequest: MessageTypeDefinition
         GetConfigSummaryResponse: MessageTypeDefinition
         GetDiagnosticsRequest: MessageTypeDefinition
@@ -33,11 +38,18 @@ export interface ProtoGrpcType {
         InstructionSource: EnumTypeDefinition
         ListMcpServersRequest: MessageTypeDefinition
         ListMcpServersResponse: MessageTypeDefinition
+        ListProviderPresetsRequest: MessageTypeDefinition
+        ListProviderPresetsResponse: MessageTypeDefinition
         McpServerSummary: MessageTypeDefinition
         ModelCostConfig: MessageTypeDefinition
         ModelDefinition: MessageTypeDefinition
+        ModelMetadataQuery: MessageTypeDefinition
         ModelProviderSummary: MessageTypeDefinition
         OAuthAuthInput: MessageTypeDefinition
+        ProviderPreset: MessageTypeDefinition
+        ResolveModelMetadataRequest: MessageTypeDefinition
+        ResolveModelMetadataResponse: MessageTypeDefinition
+        ResolvedModelMetadata: MessageTypeDefinition
         SessionConfigChoice: MessageTypeDefinition
         SessionConfigOption: MessageTypeDefinition
         SetProviderAuthRequest: MessageTypeDefinition

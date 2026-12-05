@@ -13,6 +13,8 @@ import type {
   HarnessInfo__Output,
   LocalDaemonProbeResult,
   RemoteNodeProfile,
+  WarmupHarnessInput,
+  WarmupHarnessResponse__Output,
 } from '../../types/index';
 
 // ==============================
@@ -128,4 +130,11 @@ export interface ConnectionDesktopApi {
    * @returns Harness 详情与能力矩阵列表
    */
   listHarnesses(forceProbe?: boolean): Promise<HarnessInfo__Output[]>;
+
+  /**
+   * 建会前对指定 Harness 执行无副作用预热探测，获取真实可用模型列表、Effort 与运行模式选项。
+   *
+   * @remarks 对应通道 {@link IPC_INVOKE.nodeWarmupHarness}；旧版守护进程未实现时安全降级为空列表。
+   */
+  warmupHarness?(req: WarmupHarnessInput): Promise<WarmupHarnessResponse__Output>;
 }

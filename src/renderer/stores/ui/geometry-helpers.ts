@@ -159,12 +159,15 @@ export function deriveSidebarSessionIndicator(params: {
   sessionId: string;
   activeSessionId: string | null;
   pendingApprovalCount: number;
+  pendingDecisionCount?: number;
   isStreaming: boolean;
   isFailed?: boolean;
   latestSeq: number;
   lastReadSeq: number;
 }): SidebarSessionIndicator {
-  if (params.pendingApprovalCount > 0) return 'approval_needed';
+  if (params.pendingApprovalCount > 0 || (params.pendingDecisionCount ?? 0) > 0) {
+    return 'approval_needed';
+  }
   if (params.isStreaming) return 'running';
   if (params.isFailed) return 'failed';
   if (params.sessionId !== params.activeSessionId && params.latestSeq > params.lastReadSeq) {

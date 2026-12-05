@@ -1,11 +1,13 @@
 import * as React from 'react';
-import type { HarnessKind } from '@shared/types/index';
+import type { HarnessKind, TurnAttachmentInput } from '@shared/types/index';
 import type { HarnessCapabilitySummary } from '@/entities/harness/capabilities';
 import { getVerdorClient } from '@/platform/runtime';
 import { useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
+import type { ExternalAttachmentItem } from './ComposerAttachments';
+import { prepareExternalAttachmentsForSubmit } from './attachmentTransfer';
 import {
   buildPromptWithQuotes,
   extractMentionsFromMarkup,
@@ -73,6 +75,14 @@ export interface UseComposerSubmitOptions {
   capabilitySummary: HarnessCapabilitySummary;
   /** 关闭所有补全浮层的稳定回调。 */
   closePopovers: () => void;
+  /** 输入栏上方托盘中待随本轮发送的外部图片与文件列表。 */
+  externalFiles?: readonly ExternalAttachmentItem[];
+  /** 发送成功后清空外部附件托盘并释放预览 URL 的回调。 */
+  onClearExternalFiles?: () => void;
+  /** 当前所选 Provider 是否声明支持多模态图像输入，默认 `true`。 */
+  supportsMultimodalImage?: boolean;
+  /** 当前连接是否为本机守护进程（决定外部文件是否可直接传递本机路径链接），默认 `true`。 */
+  isLocalDaemon?: boolean;
   /** 执行 `/clear-draft` 时清空外部附件与草稿的回调。 */
   onClearDraft?: () => void;
   /** 可选自定义草稿提交处理器（例如欢迎空态页拦截首条消息创建会话并跳转）。 */
@@ -83,6 +93,8 @@ export interface UseComposerSubmitOptions {
     markup: string;
     /** 去重后的 `@mention` 路径列表。 */
     mentions: string[];
+    /** 经载体分流后的外部图片/本地路径链接/轻量暂存文件载荷（可选）。 */
+    attachments?: TurnAttachmentInput[];
     /** 提交时当前生效的 Harness 引擎类型。 */
     harnessKind: HarnessKind;
     /** 选定的模型提供方 ID（可选）。 */
@@ -186,6 +198,10 @@ export function useComposerSubmit({
   isTurnRunning,
   capabilitySummary,
   closePopovers,
+  externalFiles = [],
+  onClearExternalFiles,
+  supportsMultimodalImage = true,
+  isLocalDaemon = true,
   onClearDraft,
   onSubmitDraft,
   onLocalQueueEnqueue,
@@ -271,8 +287,9 @@ export function useComposerSubmit({
   const handleSubmit = React.useCallback(async (): Promise<ComposerSubmitOutcome> => {
     const rawMarkup = draftMarkup.trim();
     const plainText = markupToPlainPrompt(rawMarkup).trim();
-    // H08：空内容或命中提交并发锁时立即返回 'skipped'，严禁清空草稿！
-    if (!plainText || sendingCommand || submittingLockRef.current) {
+    const hasExternalFiles = externalFiles.length > 0;
+    // H08：文字与外部附件均为空，或命中提交并发锁时立即返回 'skipped'，严禁清空草稿！
+    if ((!plainText && !hasExternalFiles) || sendingCommand || submittingLockRef.current) {
       return 'skipped';
     }
 
@@ -288,20 +305,58 @@ export function useComposerSubmit({
 
     try {
       // 0. 本机内建指令 `/clear-draft`：无需发往后端，直接清空草稿与附件。
-      const parsedSlash = parseSlashCommandInput(plainText);
+      const parsedSlash = plainText ? parseSlashCommandInput(plainText) : null;
       if (parsedSlash?.name === 'clear-draft') {
         if (onClearDraft) {
           onClearDraft();
         } else {
           setDraftWithSync('', submitSessionId);
+          onClearExternalFiles?.();
         }
         pushToast('已清空当前草稿与附件');
         return 'sent';
       }
 
+      // 0.5 外部附件载体分流与能力校验（不合规或不可达类型诚实拦截，绝不静默丢弃）。
+      let preparedAttachments: TurnAttachmentInput[] = [];
+      let extraWorkspaceMentions: string[] = [];
+      if (hasExternalFiles) {
+        // 运行中 Steer/FollowUp 与本机队列尚不支持持久化/下发外部二进制附件，发送前诚实阻断并保留托盘。
+        if (effectiveSessionId && isTurnRunning) {
+          pushToast('当前轮次运行中暂不支持附带图片或外部文件，请等待本轮完成或移除附件后再发送', 'warning');
+          return 'skipped';
+        }
+        if (parsedSlash) {
+          pushToast('斜杠命令暂不支持同时附带外部图片或文件，请移除附件或直接发送消息', 'warning');
+          return 'skipped';
+        }
+        const prepared = await prepareExternalAttachmentsForSubmit({
+          externalFiles,
+          workspaceRoot: effectiveWorkspaceRoot,
+          supportsMultimodalImage,
+          isLocalDaemon,
+        });
+        if (prepared.error) {
+          pushToast(prepared.error, 'warning');
+          return 'failed';
+        }
+        for (const warning of prepared.warnings) {
+          pushToast(warning, 'warning');
+        }
+        preparedAttachments = prepared.attachments;
+        extraWorkspaceMentions = prepared.mentions;
+      }
+
       const { finalPrompt, mergeMentions } = buildPromptWithQuotes(plainText, composerQuotes);
-      const mentions = mergeMentions(extractMentionsFromMarkup(rawMarkup));
+      const mentions = Array.from(
+        new Set([...mergeMentions(extractMentionsFromMarkup(rawMarkup)), ...extraWorkspaceMentions]),
+      );
       const removeSentQuotes = () => composerQuotes.forEach(({ id }) => removeComposerQuote(id));
+      const clearSentExternalFiles = () => {
+        if (hasExternalFiles) {
+          onClearExternalFiles?.();
+        }
+      };
 
       // 1. 草稿 / 欢迎态提交分支：尚无绑定会话时创建新会话或委托 onSubmitDraft 处理。
       if (!effectiveSessionId) {
@@ -313,6 +368,7 @@ export function useComposerSubmit({
               prompt: finalPrompt,
               markup: rawMarkup,
               mentions,
+              ...(preparedAttachments.length > 0 ? { attachments: preparedAttachments } : {}),
               harnessKind: effectiveHarnessKind,
               modelProvider: selectedModelProvider,
               modelId: selectedModelId,
@@ -324,12 +380,13 @@ export function useComposerSubmit({
                   }
                 : {}),
             });
-            // H08：并发命中提交锁返回 'skipped' 或 'failed' 时严禁清空草稿！
+            // H08：并发命中提交锁返回 'skipped' 或 'failed' 时严禁清空草稿与附件！
             if (outcome === 'skipped' || outcome === 'failed') {
               return outcome;
             }
             setDraftWithSync('', submitSessionId);
             removeSentQuotes();
+            clearSentExternalFiles();
             return outcome ?? 'sent';
           } catch (err) {
             if (isAuthRequiredError(err)) {
@@ -349,6 +406,10 @@ export function useComposerSubmit({
         }
 
         try {
+          const fallbackTitle =
+            plainText.slice(0, 48) ||
+            externalFiles[0]?.name?.slice(0, 48) ||
+            '附件对话';
           const created = await createSession({
             workspaceRoot: legacyDaemonMode ? effectiveWorkspaceRoot : '',
             ...(legacyDaemonMode ? {} : { repoIds: [...projectState.draftRepoIds] }),
@@ -356,7 +417,7 @@ export function useComposerSubmit({
             ...(selectedModelProvider ? { modelProvider: selectedModelProvider } : {}),
             ...(selectedModelId ? { modelId: selectedModelId } : {}),
             ...(hasHarnessOptions ? { harnessOptions: selectedHarnessOptions } : {}),
-            title: plainText.slice(0, 48),
+            title: fallbackTitle,
           });
           await applyDraftSkillSelection(
             created.sessionId,
@@ -368,6 +429,7 @@ export function useComposerSubmit({
             submitTurn: {
               prompt: finalPrompt,
               mentions,
+              ...(preparedAttachments.length > 0 ? { attachments: preparedAttachments } : {}),
               ...(selectedModelProvider ? { modelProvider: selectedModelProvider } : {}),
               ...(selectedModelId ? { modelId: selectedModelId } : {}),
             },
@@ -377,9 +439,10 @@ export function useComposerSubmit({
             projectState.setDraftRepoIds([]);
           }
           removeSentQuotes();
+          clearSentExternalFiles();
           return 'sent';
         } catch (err) {
-          // AUTH_REQUIRED 或建会失败时严格保留草稿与行内引用芯片，绝不清空！
+          // AUTH_REQUIRED 或建会失败时严格保留草稿、行内引用芯片与外部附件，绝不清空！
           if (isAuthRequiredError(err)) {
             onAuthRequired?.(err);
           }
@@ -500,6 +563,7 @@ export function useComposerSubmit({
           submitTurn: {
             prompt: finalPrompt,
             mentions,
+            ...(preparedAttachments.length > 0 ? { attachments: preparedAttachments } : {}),
             ...(includeModelOverrideInTurn && selectedModelProvider
               ? { modelProvider: selectedModelProvider }
               : {}),
@@ -509,6 +573,7 @@ export function useComposerSubmit({
           },
         });
         removeSentQuotes();
+        clearSentExternalFiles();
         return 'sent';
       } catch (err) {
         restoreDraftIfSameSession();
@@ -523,6 +588,10 @@ export function useComposerSubmit({
     }
   }, [
     draftMarkup,
+    externalFiles,
+    onClearExternalFiles,
+    supportsMultimodalImage,
+    isLocalDaemon,
     sendingCommand,
     closePopovers,
     composerQuotes,

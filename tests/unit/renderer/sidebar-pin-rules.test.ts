@@ -313,7 +313,7 @@ describe('Sidebar conversation pinning, filtering, indicator priority, and sourc
     });
 
     expect(deriveSidebarStatusGroup('approval_needed')).toBe('attention');
-    expect(deriveSidebarStatusGroup('running')).toBe('attention');
+    expect(deriveSidebarStatusGroup('running')).toBe('running');
     expect(deriveSidebarStatusGroup('failed')).toBe('attention');
     expect(deriveSidebarStatusGroup('unread')).toBe('completed_unread');
     expect(deriveSidebarStatusGroup('idle')).toBe('today');
@@ -334,19 +334,21 @@ describe('Sidebar conversation pinning, filtering, indicator priority, and sourc
 
     expect(sections.map((sec) => sec.id)).toEqual([
       'attention',
+      'running',
       'completed_unread',
       'pinned',
       'today',
     ]);
     expect(sections[0].label).toBe('需处理');
-    // 需处理内按 approval_needed > running > failed 排序
-    expect(sections[0].items.map((i) => i.session.sessionId)).toEqual(['s-approval', 's-running']);
-    expect(sections[1].label).toBe('已完成待查看');
-    expect(sections[1].items.map((i) => i.session.sessionId)).toEqual(['s-unread']);
-    expect(sections[2].label).toBe('已置顶');
-    expect(sections[2].items.map((i) => i.session.sessionId)).toEqual(['s-idle-pin']);
-    expect(sections[3].label).toBe('今天');
-    expect(sections[3].items.map((i) => i.session.sessionId)).toEqual(['s-idle-new']);
+    expect(sections[0].items.map((i) => i.session.sessionId)).toEqual(['s-approval']);
+    expect(sections[1].label).toBe('进行中');
+    expect(sections[1].items.map((i) => i.session.sessionId)).toEqual(['s-running']);
+    expect(sections[2].label).toBe('已完成待查看');
+    expect(sections[2].items.map((i) => i.session.sessionId)).toEqual(['s-unread']);
+    expect(sections[3].label).toBe('已置顶');
+    expect(sections[3].items.map((i) => i.session.sessionId)).toEqual(['s-idle-pin']);
+    expect(sections[4].label).toBe('今天');
+    expect(sections[4].items.map((i) => i.session.sessionId)).toEqual(['s-idle-new']);
 
     // 空态分组自动隐藏（仅常规对话时直接进入时间轴）
     const idleOnly = buildSidebarStatusSections({

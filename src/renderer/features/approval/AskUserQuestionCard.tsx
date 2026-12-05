@@ -1,5 +1,13 @@
 import * as React from 'react';
-import { Check, MessageCircleQuestion, Sparkles, X } from 'lucide-react';
+import {
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  CornerDownLeft,
+  MessageCircleQuestion,
+  Sparkles,
+  X,
+} from 'lucide-react';
 import { AsyncActionButton } from '@/components/common/AsyncActionButton';
 import { cn } from '@/lib/utils';
 import {
@@ -7,6 +15,7 @@ import {
   buildAskUserQuestionSubmission,
   createInitialAskQuestionDrafts,
   hasAnyRecommendedOption,
+  resolveNextAskQuestionStep,
   resolveSingleQuestionAnswer,
   type AskQuestionAnswerDraft,
   type AskUserQuestionSubmission,
@@ -14,7 +23,7 @@ import {
 } from './askQuestion';
 
 // ==============================
-// 导出组件属性与交互问答卡
+// 导出组件属性与交互问答向导卡
 // ==============================
 
 /**
@@ -33,6 +42,8 @@ export interface AskUserQuestionCardProps {
   readonly busy?: boolean;
   /** 可选外部错误提示信息。 */
   readonly errorMessage?: string | null;
+  /** 初始展示的步骤下标（`0..N-1` 为题目页，`N` 为总览页；默认 `0`）。 */
+  readonly initialStep?: number;
   /** 提交回答时触发，返回构造完成的 {@link AskUserQuestionSubmission}。 */
   readonly onSubmit: (submission: AskUserQuestionSubmission) => Promise<void> | void;
   /** 可选取消/跳过问题回调（仅在存在跳过动作时展示按钮）。 */
@@ -41,12 +52,21 @@ export interface AskUserQuestionCardProps {
   readonly className?: string;
 }
 
+function isEditableElement(el: Element | null): boolean {
+  if (!el || !(el instanceof HTMLElement)) return false;
+  const tag = el.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  return el.isContentEditable || Boolean(el.closest('[contenteditable="true"]'));
+}
+
 /**
- * `[Renderer]` 交互式问答选择卡片组件（`AskUserQuestion` / `ask_question`）。
+ * `[Renderer]` 分步向导式交互问答卡片组件（`AskUserQuestion` / `ask_question`）。
  *
  * @remarks
- * 同时支持单选、多选、推荐标记高亮、「一键选推荐」快捷填充以及「其他自定义输入」，
- * 确保用户在审批阻塞或非阻塞问答停顿时无需切回手动输入数字或自然语言回复。
+ * 采用逐题聚焦流转而非一次性平铺全部问题：
+ * - 单选题点击预设选项后自动进入下一题（最后一题自动进入总览页）；
+ * - 多选题支持勾选多项后按 `Enter` 或点击按钮进入下一题；
+ * - 最后一页展示完整问答总览（点击任意条目可回跳修改），确认无误后按 `Enter` 或点击按钮提交。
  */
 export function AskUserQuestionCard({
   parsed,
@@ -55,29 +75,44 @@ export function AskUserQuestionCard({
   disabled = false,
   busy = false,
   errorMessage = null,
+  initialStep = 0,
   onSubmit,
   onCancel,
   className,
 }: AskUserQuestionCardProps) {
+  const totalQuestions = parsed.questions.length;
+  const reviewStep = totalQuestions;
+
+  const clampStep = React.useCallback(
+    (rawStep: number) => Math.max(0, Math.min(reviewStep, rawStep)),
+    [reviewStep],
+  );
+
   const [drafts, setDrafts] = React.useState<Record<string, AskQuestionAnswerDraft>>(() =>
     createInitialAskQuestionDrafts(parsed),
   );
+  const [activeStep, setActiveStep] = React.useState<number>(() => clampStep(initialStep));
   const [localError, setLocalError] = React.useState<string | null>(null);
   const [internalBusy, setInternalBusy] = React.useState(false);
+  const cardRef = React.useRef<HTMLDivElement>(null);
+  const customInputRef = React.useRef<HTMLInputElement>(null);
 
-  // 当题目集合发生变化时重新初始化草稿映射，避免跨回合残留旧选择。
+  // 当题目集合发生变化时重新初始化草稿映射与步骤，避免跨回合残留旧选择。
   const signature = React.useMemo(
     () => parsed.questions.map((q) => `${q.id}:${q.question}`).join('|'),
     [parsed.questions],
   );
   React.useEffect(() => {
     setDrafts(createInitialAskQuestionDrafts(parsed));
+    setActiveStep(clampStep(initialStep));
     setLocalError(null);
-  }, [parsed, signature]);
+  }, [clampStep, initialStep, parsed, signature]);
 
   const isSubmitting = busy || internalBusy;
   const isLocked = disabled || isSubmitting;
   const hasRecommended = React.useMemo(() => hasAnyRecommendedOption(parsed), [parsed]);
+  const isReviewStep = activeStep >= reviewStep;
+  const currentQuestion = !isReviewStep ? parsed.questions[activeStep] : undefined;
 
   const answeredCount = React.useMemo(() => {
     let count = 0;
@@ -89,7 +124,21 @@ export function AskUserQuestionCard({
     return count;
   }, [drafts, parsed.questions]);
 
-  const allAnswered = answeredCount === parsed.questions.length && parsed.questions.length > 0;
+  const allAnswered = answeredCount === totalQuestions && totalQuestions > 0;
+  const currentDraft = currentQuestion
+    ? drafts[currentQuestion.id] ?? {
+        selectedOptionIds: [],
+        customEnabled: currentQuestion.options.length === 0,
+        customText: '',
+      }
+    : undefined;
+  const isCurrentAnswered = currentQuestion
+    ? Boolean(resolveSingleQuestionAnswer(currentQuestion, currentDraft))
+    : false;
+
+  const advanceStep = React.useCallback(() => {
+    setActiveStep((prev) => resolveNextAskQuestionStep(prev, totalQuestions));
+  }, [totalQuestions]);
 
   const handleToggleOption = React.useCallback(
     (questionId: string, optionId: string, multiSelect: boolean) => {
@@ -123,14 +172,19 @@ export function AskUserQuestionCard({
           },
         };
       });
+      // 单选选择预设选项后自动进入下一题（最后一题自动进入总览页）。
+      if (!multiSelect) {
+        setActiveStep((prev) => resolveNextAskQuestionStep(prev, totalQuestions));
+      }
     },
-    [isLocked],
+    [isLocked, totalQuestions],
   );
 
   const handleToggleCustom = React.useCallback(
     (questionId: string, multiSelect: boolean) => {
       if (isLocked) return;
       setLocalError(null);
+      let enabling = true;
       setDrafts((prev) => {
         const current = prev[questionId] ?? {
           selectedOptionIds: [],
@@ -138,14 +192,16 @@ export function AskUserQuestionCard({
           customText: '',
         };
         if (multiSelect) {
+          enabling = !current.customEnabled;
           return {
             ...prev,
             [questionId]: {
               ...current,
-              customEnabled: !current.customEnabled,
+              customEnabled: enabling,
             },
           };
         }
+        enabling = true;
         return {
           ...prev,
           [questionId]: {
@@ -155,6 +211,9 @@ export function AskUserQuestionCard({
           },
         };
       });
+      if (enabling) {
+        requestAnimationFrame(() => customInputRef.current?.focus());
+      }
     },
     [isLocked],
   );
@@ -185,8 +244,13 @@ export function AskUserQuestionCard({
   const handleFillRecommended = React.useCallback(() => {
     if (isLocked) return;
     setLocalError(null);
-    setDrafts((prev) => applyRecommendedSelections(parsed, prev));
-  }, [isLocked, parsed]);
+    const nextDrafts = applyRecommendedSelections(parsed, drafts);
+    setDrafts(nextDrafts);
+    const firstUnanswered = parsed.questions.findIndex(
+      (q) => !resolveSingleQuestionAnswer(q, nextDrafts[q.id]),
+    );
+    setActiveStep(firstUnanswered === -1 ? reviewStep : firstUnanswered);
+  }, [drafts, isLocked, parsed, reviewStep]);
 
   const handleSubmit = React.useCallback(async () => {
     if (isLocked || !allAnswered) return;
@@ -202,18 +266,84 @@ export function AskUserQuestionCard({
     }
   }, [allAnswered, drafts, isLocked, onSubmit, parsed, rawInputJson]);
 
+  // 全局安全键盘快捷键：不拦截外部输入框与弹窗，支持多选 Enter 下一题、总览 Enter 提交与数字键快选。
+  React.useEffect(() => {
+    if (isLocked || typeof window === 'undefined') return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing) return;
+      const activeEl = document.activeElement;
+      const insideCard = Boolean(cardRef.current && activeEl && cardRef.current.contains(activeEl));
+
+      // 若焦点位于卡片外部的输入/编辑区域或全局模态框/命令面板中，绝不抢占按键。
+      if (!insideCard) {
+        if (isEditableElement(activeEl)) return;
+        if (activeEl?.closest?.('[role="dialog"], [data-slot="command-palette"]')) return;
+      }
+
+      if (event.key === 'Enter' && !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey) {
+        if (isReviewStep) {
+          if (allAnswered) {
+            event.preventDefault();
+            void handleSubmit();
+          }
+          return;
+        }
+        if (isCurrentAnswered) {
+          event.preventDefault();
+          advanceStep();
+        }
+        return;
+      }
+
+      // 焦点不在文本输入域内时支持数字键 1-9 快捷点选当前题目选项。
+      if (
+        !isReviewStep &&
+        currentQuestion &&
+        !isEditableElement(activeEl) &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        /^[1-9]$/.test(event.key)
+      ) {
+        const idx = Number(event.key) - 1;
+        const opt = currentQuestion.options[idx];
+        if (opt) {
+          event.preventDefault();
+          handleToggleOption(currentQuestion.id, opt.id, currentQuestion.multiSelect);
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    advanceStep,
+    allAnswered,
+    currentQuestion,
+    handleSubmit,
+    handleToggleOption,
+    isCurrentAnswered,
+    isLocked,
+    isReviewStep,
+  ]);
+
   const displayedError = errorMessage || localError;
 
   return (
     <div
+      ref={cardRef}
+      tabIndex={-1}
       data-slot="ask-user-question-card"
       data-question-mode={mode}
+      data-active-step={String(activeStep)}
+      data-review-step={isReviewStep ? 'true' : 'false'}
       className={cn(
-        'rounded-xl border border-border bg-card p-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.03)]',
+        'rounded-xl border border-border bg-card p-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.03)] outline-none',
         className,
       )}
     >
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2.5">
+      {/* 顶栏：标题、当前步骤徽标与一键选推荐 */}
+      <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2.5">
         <div className="flex min-w-0 items-center gap-2">
           <MessageCircleQuestion
             className="size-4 shrink-0 text-primary"
@@ -224,9 +354,9 @@ export function AskUserQuestionCard({
             需要您的确认
           </span>
           <span className="rounded-full bg-secondary px-2 py-0.5 text-[11px] font-medium text-muted-foreground tabular">
-            {parsed.questions.length > 1
-              ? `已答 ${answeredCount} / ${parsed.questions.length} 题`
-              : '1 个问题'}
+            {isReviewStep
+              ? '总览确认'
+              : `第 ${activeStep + 1} / ${totalQuestions} 题`}
           </span>
         </div>
 
@@ -249,182 +379,300 @@ export function AskUserQuestionCard({
         ) : null}
       </div>
 
-      <div className="space-y-4">
+      {/* 步骤导航条：逐题进度胶囊 + 末页总览 */}
+      <nav
+        aria-label="问答步骤导航"
+        data-slot="ask-question-stepper"
+        className="mb-3 flex flex-wrap items-center gap-1.5"
+      >
         {parsed.questions.map((question, qIdx) => {
-          const draft = drafts[question.id] ?? {
-            selectedOptionIds: [],
-            customEnabled: question.options.length === 0,
-            customText: '',
-          };
-          const isQuestionAnswered = Boolean(resolveSingleQuestionAnswer(question, draft));
-
+          const answered = Boolean(resolveSingleQuestionAnswer(question, drafts[question.id]));
+          const isCurrent = !isReviewStep && activeStep === qIdx;
+          const pillLabel = question.header
+            ? `${qIdx + 1} · ${question.header}`
+            : `第 ${qIdx + 1} 题`;
           return (
-            <section
+            <button
               key={question.id}
-              data-slot="ask-question-item"
-              data-question-id={question.id}
-              className="space-y-2"
+              type="button"
+              disabled={isLocked}
+              data-slot="ask-question-step-pill"
+              data-step-index={String(qIdx)}
+              aria-current={isCurrent ? 'step' : undefined}
+              onClick={() => setActiveStep(qIdx)}
+              className={cn(
+                'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11.5px] font-medium tx-fast tabular',
+                isCurrent
+                  ? 'border-primary/60 bg-primary/12 text-primary'
+                  : answered
+                    ? 'border-border/80 bg-secondary/70 text-foreground hover:bg-accent'
+                    : 'border-border/60 bg-background/60 text-muted-foreground hover:bg-accent/60 hover:text-foreground',
+                isLocked ? 'cursor-not-allowed opacity-60' : 'cursor-pointer',
+              )}
             >
-              <div className="flex flex-wrap items-baseline gap-2">
-                {parsed.questions.length > 1 ? (
+              {answered ? (
+                <Check className="size-3 shrink-0 text-primary" strokeWidth={2.25} aria-hidden="true" />
+              ) : null}
+              <span className="max-w-[140px] truncate">{pillLabel}</span>
+            </button>
+          );
+        })}
+
+        <button
+          type="button"
+          disabled={isLocked}
+          data-slot="ask-question-step-pill"
+          data-step-index="review"
+          aria-current={isReviewStep ? 'step' : undefined}
+          onClick={() => setActiveStep(reviewStep)}
+          className={cn(
+            'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11.5px] font-medium tx-fast',
+            isReviewStep
+              ? 'border-primary/60 bg-primary/12 text-primary'
+              : allAnswered
+                ? 'border-primary/30 bg-primary/8 text-primary hover:bg-primary/14'
+                : 'border-border/60 bg-background/60 text-muted-foreground hover:bg-accent/60 hover:text-foreground',
+            isLocked ? 'cursor-not-allowed opacity-60' : 'cursor-pointer',
+          )}
+        >
+          <span>总览</span>
+        </button>
+      </nav>
+
+      {/* 主体：单题聚焦视图 OR 末页总览确认视图 */}
+      {isReviewStep ? (
+        <section data-slot="ask-question-review" className="space-y-2">
+          <p className="text-[12.5px] text-muted-foreground">
+            {allAnswered
+              ? '请核对以下选择，确认无误后按 Enter 提交；点击任意条目可返回修改。'
+              : `尚有 ${totalQuestions - answeredCount} 题未选择，请点击待选条目补全后再提交。`}
+          </p>
+
+          <div className="space-y-1.5">
+            {parsed.questions.map((question, qIdx) => {
+              const answer = resolveSingleQuestionAnswer(question, drafts[question.id]);
+              return (
+                <button
+                  key={question.id}
+                  type="button"
+                  disabled={isLocked}
+                  data-slot="ask-question-review-item"
+                  data-question-id={question.id}
+                  onClick={() => setActiveStep(qIdx)}
+                  className={cn(
+                    'flex w-full items-start gap-2.5 rounded-lg border px-3 py-2 text-left tx-fast',
+                    answer
+                      ? 'border-border/80 bg-background/70 hover:border-primary/45 hover:bg-accent/45'
+                      : 'border-amber/50 bg-amber/8 hover:bg-amber/12',
+                    isLocked ? 'cursor-not-allowed opacity-60' : 'cursor-pointer',
+                  )}
+                >
                   <span
                     className={cn(
-                      'inline-flex size-5 shrink-0 items-center justify-center rounded-full text-[11px] font-medium tabular',
-                      isQuestionAnswered
-                        ? 'bg-primary text-primary-foreground'
-                        : 'bg-secondary text-muted-foreground',
+                      'mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-full text-[11px] font-medium tabular',
+                      answer
+                        ? 'bg-primary/15 text-primary'
+                        : 'bg-amber/20 text-amber',
                     )}
                   >
                     {qIdx + 1}
                   </span>
-                ) : null}
-
-                {question.header ? (
-                  <span className="rounded bg-secondary px-1.5 py-0.5 text-[11px] font-medium text-foreground/85">
-                    {question.header}
-                  </span>
-                ) : null}
-
-                <span className="rounded border border-border/75 px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
-                  {question.multiSelect ? '多选' : '单选'}
-                </span>
-              </div>
-
-              <p className="select-text text-[13.5px] font-medium leading-[1.55] text-foreground">
-                {question.question}
-              </p>
-
-              <div
-                role={question.multiSelect ? 'group' : 'radiogroup'}
-                aria-label={question.question}
-                className="space-y-1.5"
-              >
-                {question.options.map((option) => {
-                  const selected = draft.selectedOptionIds.includes(option.id);
-                  return (
-                    <button
-                      key={option.id}
-                      type="button"
-                      role={question.multiSelect ? 'checkbox' : 'radio'}
-                      aria-checked={selected}
-                      disabled={isLocked}
-                      data-slot="ask-question-option"
-                      data-selected={selected ? 'true' : 'false'}
-                      onClick={() =>
-                        handleToggleOption(question.id, option.id, question.multiSelect)
-                      }
+                  <span className="min-w-0 flex-1 space-y-0.5">
+                    <span className="block text-[12px] text-muted-foreground">
+                      {question.header ? `${question.header} · ` : ''}
+                      {question.question}
+                    </span>
+                    <span
                       className={cn(
-                        'flex w-full items-start gap-2.5 rounded-lg border px-3 py-2 text-left tx-fast',
-                        selected
-                          ? 'border-primary/60 bg-primary/10 text-foreground'
-                          : 'border-border/80 bg-background/60 text-foreground hover:border-border hover:bg-accent/55',
-                        isLocked ? 'cursor-not-allowed opacity-60' : 'cursor-pointer',
+                        'block select-text text-[13px] font-medium leading-snug',
+                        answer ? 'text-foreground' : 'text-amber',
                       )}
                     >
-                      <span
-                        aria-hidden="true"
-                        className={cn(
-                          'mt-[2px] flex size-4 shrink-0 items-center justify-center border tx-fast',
-                          question.multiSelect ? 'rounded-[4px]' : 'rounded-full',
-                          selected
-                            ? 'border-primary bg-primary text-primary-foreground'
-                            : 'border-muted-foreground/45 bg-background',
-                        )}
-                      >
-                        {selected ? (
-                          question.multiSelect ? (
-                            <Check className="size-2.5" strokeWidth={2.5} />
-                          ) : (
-                            <span className="size-1.5 rounded-full bg-primary-foreground" />
-                          )
-                        ) : null}
-                      </span>
+                      {answer || '待选择（点击补选）'}
+                    </span>
+                  </span>
+                  <span className="shrink-0 self-center text-[11px] text-muted-foreground">
+                    修改
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      ) : currentQuestion && currentDraft ? (
+        <section
+          key={currentQuestion.id}
+          data-slot="ask-question-item"
+          data-question-id={currentQuestion.id}
+          className="space-y-2.5"
+        >
+          <div className="flex flex-wrap items-center gap-1.5">
+            {currentQuestion.header ? (
+              <span className="rounded bg-secondary px-1.5 py-0.5 text-[11px] font-medium text-foreground/85">
+                {currentQuestion.header}
+              </span>
+            ) : null}
 
-                      <span className="min-w-0 flex-1 space-y-0.5">
-                        <span className="flex flex-wrap items-center gap-1.5 text-[13px] leading-snug">
-                          <span className="font-medium text-foreground">{option.label}</span>
-                          {option.recommended ? (
-                            <span className="rounded-full bg-primary/15 px-1.5 py-0.5 text-[10.5px] font-medium text-primary">
-                              推荐
-                            </span>
-                          ) : null}
-                        </span>
-                        {option.description ? (
-                          <span className="block text-[12px] leading-relaxed text-muted-foreground">
-                            {option.description}
-                          </span>
-                        ) : null}
-                      </span>
-                    </button>
-                  );
-                })}
+            <span className="rounded border border-border/75 px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
+              {currentQuestion.multiSelect ? '多选' : '单选'}
+            </span>
 
-                <div
+            <span className="text-[11px] text-muted-foreground">
+              {currentQuestion.multiSelect
+                ? '可选择多项，完成后按 Enter 继续'
+                : '点击选项后自动进入下一步'}
+            </span>
+          </div>
+
+          <p className="select-text text-[13.5px] font-medium leading-[1.55] text-foreground">
+            {currentQuestion.question}
+          </p>
+
+          <div
+            role={currentQuestion.multiSelect ? 'group' : 'radiogroup'}
+            aria-label={currentQuestion.question}
+            className="space-y-1.5"
+          >
+            {currentQuestion.options.map((option, optIdx) => {
+              const selected = currentDraft.selectedOptionIds.includes(option.id);
+              return (
+                <button
+                  key={option.id}
+                  type="button"
+                  role={currentQuestion.multiSelect ? 'checkbox' : 'radio'}
+                  aria-checked={selected}
+                  disabled={isLocked}
+                  data-slot="ask-question-option"
+                  data-selected={selected ? 'true' : 'false'}
+                  onClick={() =>
+                    handleToggleOption(currentQuestion.id, option.id, currentQuestion.multiSelect)
+                  }
                   className={cn(
-                    'rounded-lg border px-3 py-2 tx-fast',
-                    draft.customEnabled
-                      ? 'border-primary/60 bg-primary/5'
-                      : 'border-border/80 bg-background/60 hover:bg-accent/40',
+                    'flex w-full items-start gap-2.5 rounded-lg border px-3 py-2 text-left tx-fast',
+                    selected
+                      ? 'border-primary/60 bg-primary/10 text-foreground'
+                      : 'border-border/80 bg-background/60 text-foreground hover:border-border hover:bg-accent/55',
+                    isLocked ? 'cursor-not-allowed opacity-60' : 'cursor-pointer',
                   )}
                 >
-                  <button
-                    type="button"
-                    role={question.multiSelect ? 'checkbox' : 'radio'}
-                    aria-checked={draft.customEnabled}
-                    disabled={isLocked}
-                    data-slot="ask-question-custom-toggle"
-                    onClick={() => handleToggleCustom(question.id, question.multiSelect)}
+                  <span
+                    aria-hidden="true"
                     className={cn(
-                      'flex w-full items-center gap-2.5 text-left text-[13px]',
-                      isLocked ? 'cursor-not-allowed opacity-60' : 'cursor-pointer',
+                      'mt-[2px] flex size-4 shrink-0 items-center justify-center border tx-fast',
+                      currentQuestion.multiSelect ? 'rounded-[4px]' : 'rounded-full',
+                      selected
+                        ? 'border-primary bg-primary text-primary-foreground'
+                        : 'border-muted-foreground/45 bg-background',
                     )}
                   >
-                    <span
-                      aria-hidden="true"
-                      className={cn(
-                        'flex size-4 shrink-0 items-center justify-center border tx-fast',
-                        question.multiSelect ? 'rounded-[4px]' : 'rounded-full',
-                        draft.customEnabled
-                          ? 'border-primary bg-primary text-primary-foreground'
-                          : 'border-muted-foreground/45 bg-background',
-                      )}
-                    >
-                      {draft.customEnabled ? (
-                        question.multiSelect ? (
-                          <Check className="size-2.5" strokeWidth={2.5} />
-                        ) : (
-                          <span className="size-1.5 rounded-full bg-primary-foreground" />
-                        )
+                    {selected ? (
+                      currentQuestion.multiSelect ? (
+                        <Check className="size-2.5" strokeWidth={2.5} />
+                      ) : (
+                        <span className="size-1.5 rounded-full bg-primary-foreground" />
+                      )
+                    ) : null}
+                  </span>
+
+                  <span className="min-w-0 flex-1 space-y-0.5">
+                    <span className="flex flex-wrap items-center gap-1.5 text-[13px] leading-snug">
+                      <span className="font-medium text-foreground">{option.label}</span>
+                      {option.recommended ? (
+                        <span className="rounded-full bg-primary/15 px-1.5 py-0.5 text-[10.5px] font-medium text-primary">
+                          推荐
+                        </span>
                       ) : null}
                     </span>
-                    <span className="font-medium text-foreground">其他（自定义回答）</span>
-                  </button>
+                    {option.description ? (
+                      <span className="block text-[12px] leading-relaxed text-muted-foreground">
+                        {option.description}
+                      </span>
+                    ) : null}
+                  </span>
 
-                  {draft.customEnabled ? (
-                    <input
-                      type="text"
-                      value={draft.customText}
-                      disabled={isLocked}
-                      placeholder="请输入您的补充说明或具体要求…"
-                      data-slot="ask-question-custom-input"
-                      onChange={(e) =>
-                        handleCustomTextChange(question.id, question.multiSelect, e.target.value)
-                      }
-                      onKeyDown={(e) => {
-                        if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && allAnswered) {
-                          e.preventDefault();
-                          void handleSubmit();
-                        }
-                      }}
-                      className="mt-2 h-8 w-full rounded-md border border-border bg-background px-2.5 text-[12.5px] text-foreground placeholder:text-muted-foreground/70 focus:border-primary focus:outline-none"
-                    />
+                  {optIdx < 9 ? (
+                    <span
+                      aria-hidden="true"
+                      className="mt-0.5 shrink-0 rounded bg-secondary/80 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground tabular"
+                    >
+                      {optIdx + 1}
+                    </span>
                   ) : null}
-                </div>
-              </div>
-            </section>
-          );
-        })}
-      </div>
+                </button>
+              );
+            })}
+
+            <div
+              className={cn(
+                'rounded-lg border px-3 py-2 tx-fast',
+                currentDraft.customEnabled
+                  ? 'border-primary/60 bg-primary/5'
+                  : 'border-border/80 bg-background/60 hover:bg-accent/40',
+              )}
+            >
+              <button
+                type="button"
+                role={currentQuestion.multiSelect ? 'checkbox' : 'radio'}
+                aria-checked={currentDraft.customEnabled}
+                disabled={isLocked}
+                data-slot="ask-question-custom-toggle"
+                onClick={() => handleToggleCustom(currentQuestion.id, currentQuestion.multiSelect)}
+                className={cn(
+                  'flex w-full items-center gap-2.5 text-left text-[13px]',
+                  isLocked ? 'cursor-not-allowed opacity-60' : 'cursor-pointer',
+                )}
+              >
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    'flex size-4 shrink-0 items-center justify-center border tx-fast',
+                    currentQuestion.multiSelect ? 'rounded-[4px]' : 'rounded-full',
+                    currentDraft.customEnabled
+                      ? 'border-primary bg-primary text-primary-foreground'
+                      : 'border-muted-foreground/45 bg-background',
+                  )}
+                >
+                  {currentDraft.customEnabled ? (
+                    currentQuestion.multiSelect ? (
+                      <Check className="size-2.5" strokeWidth={2.5} />
+                    ) : (
+                      <span className="size-1.5 rounded-full bg-primary-foreground" />
+                    )
+                  ) : null}
+                </span>
+                <span className="font-medium text-foreground">其他（自定义回答）</span>
+              </button>
+
+              {currentDraft.customEnabled ? (
+                <input
+                  ref={customInputRef}
+                  type="text"
+                  value={currentDraft.customText}
+                  disabled={isLocked}
+                  placeholder="请输入您的补充说明，按 Enter 继续…"
+                  data-slot="ask-question-custom-input"
+                  onChange={(e) =>
+                    handleCustomTextChange(
+                      currentQuestion.id,
+                      currentQuestion.multiSelect,
+                      e.target.value,
+                    )
+                  }
+                  onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing) return;
+                    if (e.key === 'Enter' && !e.shiftKey && isCurrentAnswered) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      advanceStep();
+                    }
+                  }}
+                  className="mt-2 h-8 w-full rounded-md border border-border bg-background px-2.5 text-[12.5px] text-foreground placeholder:text-muted-foreground/70 focus:border-primary focus:outline-none"
+                />
+              ) : null}
+            </div>
+          </div>
+        </section>
+      ) : null}
 
       {displayedError ? (
         <p className="mt-2.5 text-[12px] text-destructive" role="alert">
@@ -432,14 +680,25 @@ export function AskUserQuestionCard({
         </p>
       ) : null}
 
+      {/* 底栏：上一步 / 跳过 + 下一步或确认提交 */}
       <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2.5">
-        <span className="text-[11.5px] text-muted-foreground">
-          {allAnswered
-            ? '所有问题已选择完毕，可直接提交'
-            : `请先完成全部选择（${answeredCount}/${parsed.questions.length}）`}
-        </span>
-
         <div className="flex items-center gap-2">
+          {activeStep > 0 ? (
+            <button
+              type="button"
+              disabled={isLocked}
+              data-slot="ask-question-prev"
+              onClick={() => setActiveStep((prev) => Math.max(0, prev - 1))}
+              className={cn(
+                'inline-flex h-8 items-center gap-1 rounded-md border border-border bg-background px-2.5 text-[12.5px] text-foreground tx-fast',
+                isLocked ? 'cursor-not-allowed opacity-50' : 'cursor-pointer hover:bg-accent',
+              )}
+            >
+              <ChevronLeft className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+              <span>上一题</span>
+            </button>
+          ) : null}
+
           {onCancel ? (
             <AsyncActionButton
               size="sm"
@@ -452,19 +711,45 @@ export function AskUserQuestionCard({
               <span>跳过问题</span>
             </AsyncActionButton>
           ) : null}
+        </div>
 
-          <AsyncActionButton
-            size="sm"
-            variant="default"
-            loading={isSubmitting}
-            disabled={isLocked || !allAnswered}
-            onClick={handleSubmit}
-            data-slot="ask-question-submit"
-            className="h-8 px-3.5 text-[13px]"
-          >
-            <Check className="size-3.5" strokeWidth={1.75} />
-            <span>{mode === 'approval' ? '提交选择' : '提交回答'}</span>
-          </AsyncActionButton>
+        <div className="flex items-center gap-2">
+          {isReviewStep ? (
+            <AsyncActionButton
+              size="sm"
+              variant="default"
+              loading={isSubmitting}
+              disabled={isLocked || !allAnswered}
+              onClick={handleSubmit}
+              data-slot="ask-question-submit"
+              className="h-8 gap-1.5 px-3.5 text-[13px]"
+            >
+              <Check className="size-3.5" strokeWidth={1.75} />
+              <span>{mode === 'approval' ? '提交选择' : '提交回答'}</span>
+              <span className="inline-flex items-center gap-0.5 rounded bg-primary-foreground/15 px-1 py-0.5 font-mono text-[10px]">
+                <CornerDownLeft className="size-2.5" strokeWidth={2} aria-hidden="true" />
+              </span>
+            </AsyncActionButton>
+          ) : (
+            <button
+              type="button"
+              disabled={isLocked || !isCurrentAnswered}
+              data-slot="ask-question-next"
+              onClick={advanceStep}
+              className={cn(
+                'inline-flex h-8 items-center gap-1.5 rounded-md px-3.5 text-[12.5px] font-medium tx-fast',
+                isLocked || !isCurrentAnswered
+                  ? 'cursor-not-allowed bg-secondary text-muted-foreground opacity-60'
+                  : 'cursor-pointer bg-primary text-primary-foreground hover:bg-primary/90',
+              )}
+            >
+              <span>{activeStep === totalQuestions - 1 ? '查看总览' : '下一题'}</span>
+              <ChevronRight className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+              <span className="inline-flex items-center rounded bg-current/15 px-1 py-0.5 font-mono text-[10px]">
+                <CornerDownLeft className="size-2.5" strokeWidth={2} aria-hidden="true" />
+              </span>
+            </button>
+          )}
         </div>
       </div>
     </div>

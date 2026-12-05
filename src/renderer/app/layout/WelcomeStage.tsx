@@ -9,6 +9,7 @@ import type {
   BootstrapAuthRequiredEvent__Output,
   HarnessKind,
   SessionSummary__Output,
+  TurnAttachmentInput,
 } from '@shared/types/index';
 import { VerdorBrandIcon } from '@/components/icons';
 import { AuthGuideCard, PendingFirstTurnDock } from '@/features/approval';
@@ -61,6 +62,7 @@ interface WelcomeDraftSubmitPayload {
   readonly prompt: string;
   readonly markup?: string;
   readonly mentions: string[];
+  readonly attachments?: TurnAttachmentInput[];
   readonly harnessKind: HarnessKind;
   readonly modelProvider?: string;
   readonly modelId?: string;
@@ -601,6 +603,9 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                   submitTurn: {
                     prompt: frozen.payload.prompt,
                     mentions: [...frozen.payload.mentions],
+                    ...(frozen.payload.attachments && frozen.payload.attachments.length > 0
+                      ? { attachments: [...frozen.payload.attachments] }
+                      : {}),
                     ...(frozen.payload.modelProvider
                       ? { modelProvider: frozen.payload.modelProvider }
                       : {}),
@@ -678,7 +683,8 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
   const handleSubmitDraft = React.useCallback(
     async (payload: WelcomeDraftSubmitPayload): Promise<ComposerSubmitOutcome> => {
       const text = payload.prompt.trim();
-      if (!text || submittingRef.current || bootstrapPhaseRef.current !== 'idle') {
+      const hasAttachments = Boolean(payload.attachments && payload.attachments.length > 0);
+      if ((!text && !hasAttachments) || submittingRef.current || bootstrapPhaseRef.current !== 'idle') {
         return 'skipped';
       }
 
@@ -709,7 +715,8 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
       pendingFlipFromTopRef.current =
         composerDockRef.current?.getBoundingClientRect().top ?? null;
 
-      const title = text.length > 36 ? `${text.slice(0, 36)}…` : text;
+      const rawTitle = text || payload.attachments?.[0]?.name || '附件对话';
+      const title = rawTitle.length > 36 ? `${rawTitle.slice(0, 36)}…` : rawTitle;
       const providerName = resolveHarnessDisplayName(payload.harnessKind, harnesses);
       const frozen: FrozenPendingTurn = {
         payload,

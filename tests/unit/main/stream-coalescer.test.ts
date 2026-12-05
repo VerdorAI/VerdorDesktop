@@ -176,6 +176,7 @@ describe('main/rpc/stream-hub SessionStreamCoalescer', () => {
         errorMessage: '',
         turnUsage: null,
         undoCount: 0,
+        contextWindow: null,
       },
     };
     coalescer.push(settledFrame);

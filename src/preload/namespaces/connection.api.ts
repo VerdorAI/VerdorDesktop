@@ -19,6 +19,7 @@ import type {
   NoticeFrame__Output,
   RemoteNodeProfile,
   StreamErrorEvent,
+  WarmupHarnessInput,
 } from '../../shared/types';
 
 // ==============================
@@ -68,6 +69,7 @@ export type ConnectionPreloadApi = Pick<
   | 'updatePreferences'
   | 'selectDirectory'
   | 'listHarnesses'
+  | 'warmupHarness'
   | 'onConnectionState'
   | 'onNotice'
   | 'onStreamError'
@@ -98,6 +100,8 @@ export const connectionApi: ConnectionPreloadApi = {
 
   listHarnesses: (forceProbe?: boolean) =>
     ipcRenderer.invoke(IPC_INVOKE.nodeListHarnesses, forceProbe),
+  warmupHarness: (req: WarmupHarnessInput) =>
+    ipcRenderer.invoke(IPC_INVOKE.nodeWarmupHarness, req),
 
   onConnectionState: (cb) => subscribeIpcEvent<ConnectionState>(IPC_EVENTS.connectionState, cb),
   onNotice: (cb) => subscribeIpcEvent<NoticeFrame__Output>(IPC_EVENTS.noticeFrame, cb),

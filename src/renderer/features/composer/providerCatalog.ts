@@ -3,9 +3,12 @@ import type {
   HarnessCapabilities__Output,
   HarnessInfo__Output,
   HarnessKind,
+  ModelDefinition__Output,
+  ModelMetadataQueryInput,
   ProviderAuthStatus,
   ProviderCapabilityFlags,
   ProviderDisplayMeta,
+  ResolvedModelMetadata__Output,
   SessionConfigChoice__Output as ProtoSessionConfigChoice__Output,
   SessionConfigOption__Output as ProtoSessionConfigOption__Output,
 } from '@shared/types/index';
@@ -38,6 +41,62 @@ export interface SessionConfigChoice {
   readonly providerId?: string;
   /** 可选模型上下文窗口大小（tokens）。 */
   readonly contextWindow?: number;
+  /** 单次响应最大输出 Token 数。 */
+  readonly maxOutputTokens?: number;
+  /** 单次最大输入 Token 限制。 */
+  readonly inputLimit?: number;
+  /** 是否支持深度推理思考。 */
+  readonly reasoning?: boolean;
+  /** 支持的推理强度挡位列表（如 `low` / `medium` / `high`）。 */
+  readonly reasoningEfforts?: readonly string[];
+  /** 是否支持文件或图片附件输入。 */
+  readonly attachment?: boolean;
+  /** 是否支持工具调用。 */
+  readonly toolCall?: boolean;
+  /** 是否支持结构化 JSON 输出。 */
+  readonly structuredOutput?: boolean;
+  /** 支持的输入模态列表（如 `text` / `image` / `pdf`）。 */
+  readonly inputModalities?: readonly string[];
+  /** 支持的输出模态列表。 */
+  readonly outputModalities?: readonly string[];
+  /** models.dev 标准规范模型标识。 */
+  readonly canonicalId?: string;
+}
+
+/**
+ * 解析并合并后的当前模型展示与上下文窗口元信息。
+ */
+export interface ResolvedModelDisplayMeta {
+  /** 模型标识符。 */
+  readonly modelId: string;
+  /** 关联提供方标识。 */
+  readonly providerId?: string;
+  /** 面向界面的可读名称。 */
+  readonly displayName: string;
+  /** 上下文窗口上限（Tokens；未知时为 `0`）。 */
+  readonly contextWindow: number;
+  /** 单次最大输出 Token 上限。 */
+  readonly maxOutputTokens?: number;
+  /** 单次最大输入 Token 上限。 */
+  readonly inputLimit?: number;
+  /** 是否支持深度推理思考。 */
+  readonly reasoning: boolean;
+  /** 支持的推理强度挡位列表。 */
+  readonly reasoningEfforts: readonly string[];
+  /** 是否支持附件理解。 */
+  readonly attachment: boolean;
+  /** 是否支持工具调用。 */
+  readonly toolCall: boolean;
+  /** 是否支持结构化输出。 */
+  readonly structuredOutput: boolean;
+  /** 输入模态列表。 */
+  readonly inputModalities: readonly string[];
+  /** 输出模态列表。 */
+  readonly outputModalities: readonly string[];
+  /** 规范模型标识。 */
+  readonly canonicalId?: string;
+  /** 实际命中的目录提供方键。 */
+  readonly matchedProvider?: string;
 }
 
 /**
@@ -540,22 +599,22 @@ export function buildBambooConfigOptionsFromSummary(
   const choices: SessionConfigChoice[] = [];
   if (summary?.providers && summary.providers.length > 0) {
     for (const provider of summary.providers) {
+      // 仅向 Bamboo 对话模型目录暴露已具备有效凭据或声明本机免鉴权的服务商模型
+      if (!provider.authConfigured && !provider.authOptional) {
+        continue;
+      }
+      const providerDisplay = (provider.displayName || '').trim() || provider.providerId;
       for (const model of provider.models ?? []) {
         const value = `${provider.providerId}::${model.id}`;
-        const ctxNum = Number.parseInt(model.contextWindow || '0', 10) || 0;
-        const ctxLabel = ctxNum >= 1000 ? `${Math.round(ctxNum / 1000)}K 上下文` : '';
-        const metaParts = [
-          ctxLabel,
-          provider.providerId,
-          model.reasoning ? '支持推理思考' : '',
-        ].filter(Boolean);
-        choices.push({
-          value,
-          label: model.name || model.id,
-          meta: metaParts.join(' · ') || undefined,
-          providerId: provider.providerId,
-          contextWindow: ctxNum > 0 ? ctxNum : undefined,
-        });
+        choices.push(
+          buildChoiceFromModelDef({
+            value,
+            label: model.name || model.id,
+            providerId: provider.providerId,
+            providerDisplayName: providerDisplay,
+            model,
+          }),
+        );
       }
     }
   }
@@ -1286,4 +1345,433 @@ function normalizeThinkingLevel(raw?: string): string {
   if (lower === 'medium' || lower === 'standard' || lower === 'balanced') return 'medium';
   if (lower === 'high' || lower === 'deep' || lower === 'max' || lower === 'xhigh') return 'high';
   return lower;
+}
+
+// ==============================
+// 模型上下文与能力元信息解析助手（对接 ConfigService.ResolveModelMetadata）
+// ==============================
+
+/**
+ * 安全解析正整数 Token 数值（支持 Proto3 `int64/uint64` 字符串与数字）。
+ */
+export function parseModelTokenCount(raw?: string | number | null): number {
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 0;
+  }
+  const n = Number.parseInt(String(raw ?? '').trim(), 10);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+/**
+ * 将上下文窗口 Token 上限格式化为简洁徽标文本（如 `'1M'`、`'200K'`、`'128K'`）。
+ */
+export function formatContextBadgeText(tokens?: number): string {
+  if (!tokens || !Number.isFinite(tokens) || tokens <= 0) return '';
+  if (tokens >= 1_000_000) {
+    const millions = tokens / 1_000_000;
+    const rounded = Number(millions.toFixed(1));
+    return `${rounded}M`;
+  }
+  if (tokens >= 1000) {
+    return `${Math.round(tokens / 1000)}K`;
+  }
+  return String(Math.round(tokens));
+}
+
+function buildCapabilitySummaryTags(model: {
+  readonly inputModalities?: readonly string[];
+  readonly attachment?: boolean;
+  readonly reasoning?: boolean;
+}): string[] {
+  const tags: string[] = [];
+  if (model.reasoning) {
+    tags.push('推理');
+  }
+  const inputs = model.inputModalities ?? [];
+  if (inputs.some((m) => m.toLowerCase() === 'image')) {
+    tags.push('视觉');
+  }
+  if (model.attachment || inputs.some((m) => m.toLowerCase() === 'pdf')) {
+    tags.push('附件');
+  }
+  return tags;
+}
+
+function buildChoiceFromModelDef(params: {
+  readonly value: string;
+  readonly label: string;
+  readonly providerId?: string;
+  readonly providerDisplayName?: string;
+  readonly existingMeta?: string;
+  readonly model: ModelDefinition__Output;
+}): SessionConfigChoice {
+  const { value, label, providerId, providerDisplayName, existingMeta, model } = params;
+  const ctxNum = parseModelTokenCount(model.contextWindow);
+  const maxOut = parseModelTokenCount(model.maxTokens);
+  const inputLimit = parseModelTokenCount(model.inputLimit);
+  const badge = formatContextBadgeText(ctxNum);
+  const ctxLabel = badge ? `${badge} 上下文` : '';
+  const inputModalities = model.input ?? [];
+  const outputModalities = model.output ?? [];
+  const capTags = buildCapabilitySummaryTags({
+    inputModalities,
+    attachment: Boolean(model.attachment),
+    reasoning: Boolean(model.reasoning),
+  });
+  const providerLabel = (providerDisplayName || '').trim() || providerId;
+  const baseSubtitle =
+    existingMeta && !/^\s*\d+(?:\.\d+)?\s*[KM]\b/i.test(existingMeta)
+      ? existingMeta
+      : [providerLabel, ...capTags].filter(Boolean).join(' · ');
+  const metaParts = [ctxLabel, baseSubtitle].filter(Boolean);
+
+  return {
+    value,
+    label: label || model.name || value,
+    meta: metaParts.join(' · ') || existingMeta || undefined,
+    ...(providerId ? { providerId } : {}),
+    ...(ctxNum > 0 ? { contextWindow: ctxNum } : {}),
+    ...(maxOut > 0 ? { maxOutputTokens: maxOut } : {}),
+    ...(inputLimit > 0 ? { inputLimit } : {}),
+    ...(model.reasoning ? { reasoning: true } : {}),
+    ...(model.reasoningEfforts?.length ? { reasoningEfforts: model.reasoningEfforts } : {}),
+    ...(model.attachment ? { attachment: true } : {}),
+    ...(model.toolCall ? { toolCall: true } : {}),
+    ...(model.structuredOutput ? { structuredOutput: true } : {}),
+    ...(inputModalities.length > 0 ? { inputModalities } : {}),
+    ...(outputModalities.length > 0 ? { outputModalities } : {}),
+    ...(model.canonicalId ? { canonicalId: model.canonicalId } : {}),
+  };
+}
+
+/**
+ * 构建统一的模型元信息缓存查找键（`provider::model` 小写形式；缺省 provider 时为 `::model`）。
+ */
+export function buildModelLookupKey(
+  providerId?: string | null,
+  modelId?: string | null,
+): string {
+  const rawModel = (modelId ?? '').trim();
+  if (!rawModel) return '';
+  const split = splitCompositeModelValue(rawModel);
+  const cleanProvider = (providerId || split.modelProvider || '').trim().toLowerCase();
+  const cleanModel = (split.modelId ?? '').trim().toLowerCase();
+  if (!cleanModel) return '';
+  return `${cleanProvider}::${cleanModel}`;
+}
+
+function lookupResolvedMetadata(
+  resolvedByKey: ReadonlyMap<string, ResolvedModelMetadata__Output> | undefined,
+  providerId?: string | null,
+  modelId?: string | null,
+): ResolvedModelMetadata__Output | undefined {
+  if (!resolvedByKey || resolvedByKey.size === 0 || !modelId?.trim()) {
+    return undefined;
+  }
+  const exactKey = buildModelLookupKey(providerId, modelId);
+  if (exactKey && resolvedByKey.has(exactKey)) {
+    const exact = resolvedByKey.get(exactKey);
+    if (exact?.matched && exact.model) return exact;
+  }
+  const bareKey = buildModelLookupKey('', modelId);
+  if (bareKey && resolvedByKey.has(bareKey)) {
+    const bare = resolvedByKey.get(bareKey);
+    if (bare?.matched && bare.model) return bare;
+  }
+  for (const item of resolvedByKey.values()) {
+    if (!item.matched || !item.model) continue;
+    const itemModelBare = (splitCompositeModelValue(item.queryModelId).modelId ?? '')
+      .trim()
+      .toLowerCase();
+    const targetBare = (splitCompositeModelValue(modelId).modelId ?? '').trim().toLowerCase();
+    if (itemModelBare && itemModelBare === targetBare) {
+      return item;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * 从当前配置项与会话模型标识中收集需要向服务端目录批量查询的模型清单。
+ */
+export function collectModelMetadataQueries(
+  options: readonly SessionConfigOption[],
+  fallbackProviderId?: string | null,
+  extra?: { readonly providerId?: string | null; readonly modelId?: string | null } | null,
+): ModelMetadataQueryInput[] {
+  const seen = new Set<string>();
+  const queries: ModelMetadataQueryInput[] = [];
+
+  const pushQuery = (providerId?: string | null, modelId?: string | null) => {
+    const rawModel = (modelId ?? '').trim();
+    if (!rawModel) return;
+    const split = splitCompositeModelValue(rawModel);
+    const resolvedProvider = (providerId || split.modelProvider || fallbackProviderId || '').trim();
+    const resolvedModel = (split.modelId ?? '').trim();
+    if (!resolvedModel) return;
+    const dedupeKey = `${resolvedProvider.toLowerCase()}::${resolvedModel.toLowerCase()}`;
+    if (seen.has(dedupeKey)) return;
+    seen.add(dedupeKey);
+    queries.push({
+      ...(resolvedProvider ? { providerId: resolvedProvider } : {}),
+      modelId: resolvedModel,
+    });
+  };
+
+  for (const opt of options) {
+    if (opt.category !== 'model') continue;
+    if (opt.currentValue) {
+      pushQuery(undefined, opt.currentValue);
+    }
+    for (const choice of opt.choices ?? []) {
+      pushQuery(choice.providerId, choice.value);
+    }
+  }
+  if (extra?.modelId) {
+    pushQuery(extra.providerId, extra.modelId);
+  }
+  return queries;
+}
+
+/**
+ * 将建会前预热探测返回的最新配置项与本地已有草稿选择无损合并。
+ *
+ * @remarks
+ * - 始终采用 `freshOptions` 的最新候选项列表（模型列表、可用 Effort 与模式）；
+ * - 若 `previousOptions` 中某个同类别/同 ID 选项的当前值依然在 `freshOptions` 合法候选中，
+ *   保留用户的历史偏好值，避免后台刷新把用户已选好的模型或思考深度重置跳回默认。
+ */
+export function mergeWarmedConfigOptions(
+  freshOptions: readonly SessionConfigOption[],
+  previousOptions?: readonly SessionConfigOption[] | null,
+): SessionConfigOption[] {
+  if (!previousOptions || previousOptions.length === 0) {
+    return [...freshOptions];
+  }
+  return freshOptions.map((fresh) => {
+    const prev =
+      previousOptions.find((item) => item.id === fresh.id) ??
+      previousOptions.find((item) => item.category === fresh.category);
+    if (!prev) return fresh;
+    if (fresh.kind === 'boolean') {
+      return { ...fresh, currentBool: prev.currentBool ?? fresh.currentBool };
+    }
+    const prevVal = (prev.currentValue ?? '').trim();
+    if (!prevVal) return fresh;
+    if (!fresh.choices || fresh.choices.length === 0) {
+      return fresh;
+    }
+    if (fresh.choices.some((choice) => choice.value === prevVal)) {
+      return { ...fresh, currentValue: prevVal };
+    }
+    return fresh;
+  });
+}
+
+/**
+ * 解析当前生效的 `thought_level`（Effort）配置项并在候选列表缺失时进行一致性兜底。
+ *
+ * @remarks
+ * - 若 `thought_level` 项存在但 `choices` 为空，优先采用当前选中模型经服务端目录解析出的
+ *   `reasoningEfforts` 补齐选项；若仍为空且存在 `currentValue`，至少保留当前值项，
+ *   确保触发胶囊与弹出面板底栏 Effort 栏语义一致；
+ * - 若 `choices` 非空但未包含当前生效值 `currentValue`，自动补入该值以避免选中态缺失。
+ */
+export function resolveEffectiveEffortOption(
+  options: readonly SessionConfigOption[],
+): SessionConfigOption | null {
+  const effortOpt = options.find((o) => o.category === 'thought_level') ?? null;
+  if (!effortOpt) return null;
+
+  const currentVal = (effortOpt.currentValue ?? '').trim();
+  const existingChoices = effortOpt.choices ?? [];
+
+  if (existingChoices.length > 0) {
+    if (!currentVal || existingChoices.some((c) => c.value === currentVal)) {
+      return effortOpt;
+    }
+    return {
+      ...effortOpt,
+      choices: [
+        ...existingChoices,
+        {
+          value: currentVal,
+          label: formatEffortTriggerLabel(currentVal) || currentVal,
+        },
+      ],
+    };
+  }
+
+  const modelOpt = options.find((o) => o.category === 'model');
+  const activeModelChoice =
+    modelOpt?.choices?.find((c) => c.value === modelOpt.currentValue) ?? modelOpt?.choices?.[0];
+  const rawEfforts = (activeModelChoice?.reasoningEfforts ?? [])
+    .map((item) => item.trim())
+    .filter(Boolean);
+
+  const fallbackValues: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of rawEfforts) {
+    if (!seen.has(raw)) {
+      seen.add(raw);
+      fallbackValues.push(raw);
+    }
+  }
+  if (currentVal && !seen.has(currentVal)) {
+    seen.add(currentVal);
+    fallbackValues.push(currentVal);
+  }
+  if (fallbackValues.length === 0) {
+    return effortOpt;
+  }
+
+  return {
+    ...effortOpt,
+    choices: fallbackValues.map((value) => ({
+      value,
+      label: formatEffortTriggerLabel(value) || value,
+    })),
+  };
+}
+
+/**
+ * 使用守护进程返回的 `ResolveModelMetadata` 结果非破坏性补全配置项中的上下文窗与能力字段。
+ */
+export function enrichConfigOptionsWithResolvedMetadata(
+  options: readonly SessionConfigOption[],
+  resolvedByKey: ReadonlyMap<string, ResolvedModelMetadata__Output>,
+  fallbackProviderId?: string | null,
+): SessionConfigOption[] {
+  if (options.length === 0 || resolvedByKey.size === 0) {
+    return [...options];
+  }
+  let changed = false;
+  const nextOptions = options.map((opt) => {
+    if (opt.category !== 'model' || !opt.choices || opt.choices.length === 0) {
+      return opt;
+    }
+    let optChanged = false;
+    const nextChoices = opt.choices.map((choice) => {
+      const split = splitCompositeModelValue(choice.value);
+      const prov = choice.providerId || split.modelProvider || fallbackProviderId || '';
+      const resolved = lookupResolvedMetadata(resolvedByKey, prov, split.modelId || choice.value);
+      if (!resolved?.model) return choice;
+
+      const enriched = buildChoiceFromModelDef({
+        value: choice.value,
+        label: choice.label,
+        providerId: choice.providerId || resolved.matchedProvider || undefined,
+        existingMeta: choice.meta,
+        model: resolved.model,
+      });
+
+      const mergedCtx = choice.contextWindow ?? enriched.contextWindow;
+      const mergedMeta = choice.contextWindow ? choice.meta : enriched.meta ?? choice.meta;
+      if (
+        mergedCtx === choice.contextWindow &&
+        mergedMeta === choice.meta &&
+        choice.reasoningEfforts?.length
+      ) {
+        return choice;
+      }
+      optChanged = true;
+      return {
+        ...enriched,
+        ...choice,
+        contextWindow: mergedCtx,
+        meta: mergedMeta,
+        maxOutputTokens: choice.maxOutputTokens ?? enriched.maxOutputTokens,
+        inputLimit: choice.inputLimit ?? enriched.inputLimit,
+        reasoning: choice.reasoning ?? enriched.reasoning,
+        reasoningEfforts: choice.reasoningEfforts ?? enriched.reasoningEfforts,
+        attachment: choice.attachment ?? enriched.attachment,
+        toolCall: choice.toolCall ?? enriched.toolCall,
+        structuredOutput: choice.structuredOutput ?? enriched.structuredOutput,
+        inputModalities: choice.inputModalities ?? enriched.inputModalities,
+        outputModalities: choice.outputModalities ?? enriched.outputModalities,
+        canonicalId: choice.canonicalId ?? enriched.canonicalId,
+      };
+    });
+    if (!optChanged) return opt;
+    changed = true;
+    return {
+      ...opt,
+      choices: nextChoices,
+    };
+  });
+
+  // 若配置项中已存在 thought_level 但其 choices 为空，利用刚刚补全的模型 reasoningEfforts 同步兜底。
+  const resolvedEffort = resolveEffectiveEffortOption(nextOptions);
+  if (resolvedEffort) {
+    const effortIdx = nextOptions.findIndex((o) => o.category === 'thought_level');
+    if (effortIdx >= 0 && nextOptions[effortIdx] !== resolvedEffort) {
+      nextOptions[effortIdx] = resolvedEffort;
+      changed = true;
+    }
+  }
+
+  return changed ? nextOptions : [...options];
+}
+
+/**
+ * 解析当前生效模型的上下文窗口上限与能力元信息（优先本地配置项选择，其次服务端目录匹配）。
+ */
+export function resolveActiveModelMetadata(params: {
+  readonly configOptions?: readonly SessionConfigOption[];
+  readonly modelProvider?: string | null;
+  readonly modelId?: string | null;
+  readonly fallbackProviderId?: string | null;
+  readonly resolvedByKey?: ReadonlyMap<string, ResolvedModelMetadata__Output>;
+}): ResolvedModelDisplayMeta | null {
+  const modelOpt = params.configOptions?.find((o) => o.category === 'model');
+  const activeChoice =
+    modelOpt?.choices?.find((c) => c.value === modelOpt.currentValue) ?? modelOpt?.choices?.[0];
+  const rawModelValue = activeChoice?.value || modelOpt?.currentValue || params.modelId || '';
+  if (!rawModelValue.trim()) {
+    return null;
+  }
+
+  const split = splitCompositeModelValue(rawModelValue);
+  const providerId =
+    activeChoice?.providerId ||
+    split.modelProvider ||
+    params.modelProvider ||
+    params.fallbackProviderId ||
+    undefined;
+  const bareModelId = split.modelId || rawModelValue.trim();
+
+  const resolved = lookupResolvedMetadata(params.resolvedByKey, providerId, bareModelId);
+  const resolvedDef = resolved?.model ?? null;
+  const resolvedCtx = parseModelTokenCount(resolvedDef?.contextWindow);
+  const contextWindow = activeChoice?.contextWindow ?? resolvedCtx;
+  const maxOutputTokens =
+    activeChoice?.maxOutputTokens ?? (parseModelTokenCount(resolvedDef?.maxTokens) || undefined);
+  const inputLimit =
+    activeChoice?.inputLimit ?? (parseModelTokenCount(resolvedDef?.inputLimit) || undefined);
+
+  if (
+    contextWindow <= 0 &&
+    !activeChoice &&
+    !resolvedDef
+  ) {
+    return null;
+  }
+
+  return {
+    modelId: bareModelId,
+    providerId,
+    displayName: activeChoice?.label || resolvedDef?.name || bareModelId,
+    contextWindow,
+    maxOutputTokens,
+    inputLimit,
+    reasoning: Boolean(activeChoice?.reasoning ?? resolvedDef?.reasoning),
+    reasoningEfforts: activeChoice?.reasoningEfforts ?? resolvedDef?.reasoningEfforts ?? [],
+    attachment: Boolean(activeChoice?.attachment ?? resolvedDef?.attachment),
+    toolCall: Boolean(activeChoice?.toolCall ?? resolvedDef?.toolCall),
+    structuredOutput: Boolean(activeChoice?.structuredOutput ?? resolvedDef?.structuredOutput),
+    inputModalities: activeChoice?.inputModalities ?? resolvedDef?.input ?? [],
+    outputModalities: activeChoice?.outputModalities ?? resolvedDef?.output ?? [],
+    canonicalId: activeChoice?.canonicalId || resolvedDef?.canonicalId || undefined,
+    matchedProvider: resolved?.matchedProvider || providerId,
+  };
 }

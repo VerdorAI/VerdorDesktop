@@ -87,3 +87,23 @@ export {
   type ComputeRightCardWidthParams,
   type PaneVerticalGeometry,
 } from './rightSideHelpers';
+export {
+  SHEET_EXPAND_TRANSITION_MS,
+  SHEET_EXPAND_REDUCED_MS,
+  SHEET_EXPAND_MOBILE_PAINT_MS,
+  SHEET_EXPAND_SETTLE_BUFFER_MS,
+  SheetExpandContext,
+  useSheetExpandPhase,
+  useSheetExpandPhaseContext,
+  shouldDeferSheetContentOnExpand,
+  resolveSheetExpandSettleTimeoutMs,
+  isSheetGeometryTransitionProperty,
+  type SheetExpandPhase,
+  type SheetExpandContextValue,
+  type UseSheetExpandPhaseParams,
+} from './sheetExpandPhase';
+export {
+  SheetContentLoading,
+  type SheetContentLoadingProps,
+  type SheetLoadingVariant,
+} from './SheetContentLoading';

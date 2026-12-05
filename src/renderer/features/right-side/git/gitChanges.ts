@@ -16,7 +16,13 @@ export const gitGroup = (file: EnrichedGitFile): GitGroup =>
   isGitConflict(file.status) ? 'conflicts' : file.staged ? 'staged' : 'unstaged';
 
 export function gitStatusLetter(status: string): string {
-  return isGitConflict(status) ? 'C' : status === '??' ? 'U' : /^[MADR]/.test(status) ? status[0] : 'M';
+  return isGitConflict(status)
+    ? 'C'
+    : status === '??' || status === '?'
+      ? 'A'
+      : /^[MADR]/.test(status)
+        ? status[0]
+        : 'M';
 }
 
 export const gitFileId = (file: Pick<EnrichedGitFile, 'path' | 'staged'>) =>

@@ -12,6 +12,7 @@ import {
   type SessionServerFrame__Output,
 } from '@shared/types/index';
 import {
+  buildContextWindow,
   buildUsage,
   compareSeq,
   ensureActiveTurn,
@@ -24,10 +25,11 @@ import {
   applyToolCallDelta,
   applyToolCallStarted,
 } from './reducer-tools';
-import type {
-  ApprovalResolvedBannerItem,
-  MessageTimelineItem,
-  SessionViewState,
+import {
+  toTimelineAttachments,
+  type ApprovalResolvedBannerItem,
+  type MessageTimelineItem,
+  type SessionViewState,
   TimelineItem,
   TimelineTurn,
 } from './types';
@@ -116,6 +118,7 @@ export function dispatchSessionFrameEvent(
       if (!ev) return prev;
       const targetTurnId = frame.turnId || `turn-${seq}`;
       const { committedTurns, activeTurn } = ensureActiveTurn(prev, targetTurnId, ts);
+      const attachments = toTimelineAttachments(ev.attachments);
       const nextActive: TimelineTurn = {
         ...activeTurn,
         status: 'running',
@@ -128,6 +131,7 @@ export function dispatchSessionFrameEvent(
             text: ev.prompt,
             clientId: ev.clientId,
             mentions: ev.mentions,
+            ...(attachments.length > 0 ? { attachments } : {}),
             timestampUnixMs: ts,
           },
         ],
@@ -284,12 +288,19 @@ export function dispatchSessionFrameEvent(
     }
 
     case 'usageUpdated': {
-      const total = frame.usageUpdated?.sessionTotal ?? frame.usageUpdated?.turnUsage;
-      if (!total) return { ...prev, latestSeq: nextLatestSeq };
+      const sessionTotal = buildUsage(frame.usageUpdated?.sessionTotal);
+      // 严格只取显式 turnUsage，绝不把全会话累计 sessionTotal 回退充当单轮 latestTurnUsage。
+      const turnOnly = buildUsage(frame.usageUpdated?.turnUsage);
+      const nextContextWindow = buildContextWindow(frame.usageUpdated?.contextWindow);
+      if (!sessionTotal && !turnOnly && !nextContextWindow) {
+        return { ...prev, latestSeq: nextLatestSeq };
+      }
       return {
         ...prev,
         latestSeq: nextLatestSeq,
-        sessionUsage: buildUsage(total),
+        sessionUsage: sessionTotal ?? prev.sessionUsage ?? turnOnly,
+        latestTurnUsage: turnOnly ?? prev.latestTurnUsage,
+        contextWindow: nextContextWindow ?? prev.contextWindow,
       };
     }
 
@@ -315,20 +326,42 @@ export function dispatchSessionFrameEvent(
         committedTurns = [...prev.committedTurns, settledTurn];
       }
 
+      const settledTurnUsage = buildUsage(ev.turnUsage);
+      const settledContextWindow = buildContextWindow(ev.contextWindow);
       return withUpdatedActiveTurn(prev, committedTurns, null, {
         latestSeq: nextLatestSeq,
         session: nextSession,
         activeTurnId: '',
         turnStatus: ev.status,
         lastError: ev.errorMessage || null,
-        sessionUsage: buildUsage(ev.turnUsage) ?? prev.sessionUsage,
+        sessionUsage: prev.sessionUsage ?? settledTurnUsage,
+        latestTurnUsage: settledTurnUsage ?? prev.latestTurnUsage,
+        contextWindow: settledContextWindow ?? prev.contextWindow,
       });
     }
 
     case 'slashCommandOutput': {
       const ev = frame.slashCommandOutput;
       if (!ev) return prev;
-      return appendActiveTurnItem(prev, turnId, ts, nextLatestSeq, (resolvedTurnId) => ({
+      const isCompactSucceeded =
+        !ev.isError && (ev.command || '').trim().toLowerCase() === '/compact';
+      const nextBase =
+        isCompactSucceeded && !prev.contextWindow?.compacted
+          ? {
+              ...prev,
+              contextWindow: {
+                usedTokens: 0,
+                maxTokens: prev.contextWindow?.maxTokens ?? 0,
+                inputTokens: 0,
+                outputTokens: 0,
+                thoughtTokens: 0,
+                cacheReadTokens: 0,
+                cacheWriteTokens: 0,
+                compacted: true,
+              },
+            }
+          : prev;
+      return appendActiveTurnItem(nextBase, turnId, ts, nextLatestSeq, (resolvedTurnId) => ({
         id: `slash-${seq}`,
         kind: 'slash',
         turnId: resolvedTurnId,
@@ -343,31 +376,51 @@ export function dispatchSessionFrameEvent(
       const ev = frame.systemNotice;
       if (!ev) return prev;
       const code = (ev.code || '').trim();
+      const isCompactionCompletedNotice =
+        ev.level !== 'error' &&
+        ev.level !== 'warning' &&
+        (code === 'pi_compaction_end' || code === 'context_compacted');
+      const baseState =
+        isCompactionCompletedNotice && !prev.contextWindow?.compacted
+          ? {
+              ...prev,
+              contextWindow: {
+                usedTokens: 0,
+                maxTokens: prev.contextWindow?.maxTokens ?? 0,
+                inputTokens: 0,
+                outputTokens: 0,
+                thoughtTokens: 0,
+                cacheReadTokens: 0,
+                cacheWriteTokens: 0,
+                compacted: true,
+              },
+            }
+          : prev;
       if (SUPPRESSED_TIMELINE_NOTICE_CODES.has(code)) {
-        return { ...prev, latestSeq: nextLatestSeq };
+        return { ...baseState, latestSeq: nextLatestSeq };
       }
 
       const noticeItem: MessageTimelineItem = {
         id: `notice-${seq}`,
         kind: 'system',
-        turnId: turnId || prev.activeTurn?.turnId || `notice-turn-${seq}`,
+        turnId: turnId || baseState.activeTurn?.turnId || `notice-turn-${seq}`,
         text: `[${ev.level || 'info'}] ${ev.message}`,
         isError: ev.level === 'error',
         timestampUnixMs: ts,
       };
 
       // 正在进行中的活跃轮次：直接挂载到当前 activeTurn，不改变轮次状态。
-      if (prev.activeTurn && (!turnId || prev.activeTurn.turnId === turnId)) {
+      if (baseState.activeTurn && (!turnId || baseState.activeTurn.turnId === turnId)) {
         return withUpdatedActiveTurn(
-          prev,
-          prev.committedTurns,
-          { ...prev.activeTurn, items: [...prev.activeTurn.items, noticeItem] },
+          baseState,
+          baseState.committedTurns,
+          { ...baseState.activeTurn, items: [...baseState.activeTurn.items, noticeItem] },
           { latestSeq: nextLatestSeq },
         );
       }
 
       // 空闲态（prev.activeTurn === null 且 turnId 为空）：严禁调用 ensureActiveTurn 伪造 status: 'running' 幽灵轮次。
-      if (!turnId && !prev.activeTurn) {
+      if (!turnId && !baseState.activeTurn) {
         const settledNoticeTurn: TimelineTurn = {
           turnId: noticeItem.turnId,
           status: 'completed',
@@ -375,20 +428,29 @@ export function dispatchSessionFrameEvent(
           startedUnixMs: ts,
           settledUnixMs: ts,
         };
-        return withUpdatedActiveTurn(prev, [...prev.committedTurns, settledNoticeTurn], null, {
-          latestSeq: nextLatestSeq,
-        });
+        return withUpdatedActiveTurn(
+          baseState,
+          [...baseState.committedTurns, settledNoticeTurn],
+          null,
+          {
+            latestSeq: nextLatestSeq,
+          },
+        );
       }
 
       // 已结算的历史回合补录通知：直接归入对应历史回合，绝不重新拉起运行态。
-      if (turnId && !prev.activeTurn && prev.committedTurns.some((t) => t.turnId === turnId)) {
-        const nextCommitted = prev.committedTurns.map((t) =>
+      if (
+        turnId &&
+        !baseState.activeTurn &&
+        baseState.committedTurns.some((t) => t.turnId === turnId)
+      ) {
+        const nextCommitted = baseState.committedTurns.map((t) =>
           t.turnId === turnId ? { ...t, items: [...t.items, noticeItem] } : t,
         );
-        return withUpdatedActiveTurn(prev, nextCommitted, null, { latestSeq: nextLatestSeq });
+        return withUpdatedActiveTurn(baseState, nextCommitted, null, { latestSeq: nextLatestSeq });
       }
 
-      return appendActiveTurnItem(prev, turnId, ts, nextLatestSeq, () => noticeItem);
+      return appendActiveTurnItem(baseState, turnId, ts, nextLatestSeq, () => noticeItem);
     }
 
     case 'configOptionsUpdated': {

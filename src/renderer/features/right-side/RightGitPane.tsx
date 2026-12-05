@@ -21,6 +21,7 @@ import { MountRepoSwitcher, UnmountedWorkspaceEmptyState } from './MountRepoSwit
 import { GitChangeRow, GitChangesEmptyState } from './git/GitChangeRow';
 import { GitDiffSheet } from './git/GitDiffSheet';
 import { gitFileId, gitGroup, gitGroups, isGitConflict, orderedGitFiles } from './git/gitChanges';
+import { shouldPrefetchGitListDiffs } from './git/gitDiffWindow';
 import { GitWorktrees } from './git/GitWorktrees';
 import { PendingReview } from './git/PendingReview';
 import { useGitDrag } from './git/useGitDrag';
@@ -36,13 +37,36 @@ const action = 'rounded px-1.5 py-1 text-muted-foreground hover:bg-accent hover:
 const tabs: readonly [GitSubView, string][] = [['changes', '变更'], ['worktrees', '独立工作目录'], ['checkpoints', '检查点']];
 const filters: readonly [GitDiffFilter, string][] = [['all', '全部'], ['staged', '已暂存'], ['unstaged', '未暂存']];
 
+/** 单行细粒度订阅自身 Diff 统计，消除整表订阅 `fileDiffCache` 导致的 N 次全量重渲染。 */
+const GitRowDiffBadge = React.memo(function GitRowDiffBadge({
+  root,
+  file,
+  onOpenDiff,
+}: {
+  root: string;
+  file: EnrichedGitFile;
+  onOpenDiff: () => void;
+}) {
+  const key = fileDiffKey(root, file.path, file.staged);
+  const diff = useWorkspaceStore((state) => state.fileDiffCache[key]);
+  if (diff?.isBinary || (!diff && file.isBinary)) return null;
+  if (!diff && file.added === undefined && file.removed === undefined) return null;
+  return (
+    <DiffFlipCounter
+      className="text-[10px]"
+      added={diff?.additions ?? file.added ?? 0}
+      removed={diff?.deletions ?? file.removed ?? 0}
+      onOpenDiff={onOpenDiff}
+    />
+  );
+});
+
 export const RightGitPane: React.FC<RightGitPaneProps> = ({ paneIdx, pane, className }) => {
   const gitTarget = useWorkspaceStore((state) => state.gitTargetRoot);
   const subView = useWorkspaceStore((state) => state.gitSubView);
   const filter = useWorkspaceStore((state) => state.diffFilter);
   const reviewQueue = useWorkspaceStore((state) => state.pendingReviewComments);
   const writable = useWorkspaceStore((state) => state.gitCapabilities.supportsStageCommitRpc !== false);
-  const diffCache = useWorkspaceStore((state) => state.fileDiffCache);
   const rightOpen = useUiStore((state) => state.rightOpen);
   const session = useSessionStore((state) => state.view.session);
   const timeline = useSessionStore((state) => state.view.items);
@@ -71,6 +95,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({ paneIdx, pane, class
   const [selected, setSelected] = React.useState<Set<string>>(() => new Set());
   const [multi, setMulti] = React.useState(false);
   const anchor = React.useRef<string | null>(null);
+  const listScrollRef = React.useRef<HTMLDivElement | null>(null);
   const rows = React.useRef(new Map<string, HTMLDivElement>());
   const lastSheetTarget = React.useRef<string | null>(null);
   const [active, setActive] = React.useState<string | null>(null);
@@ -87,14 +112,15 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({ paneIdx, pane, class
   const drag = useGitDrag(root);
   const sheetOpen = pane.sheetOpen && subView === 'changes';
 
+  const deferredTimeline = React.useDeferredValue(timeline);
   const comments = React.useMemo(() => reviewQueue.filter((item) => !item.workspaceRoot || item.workspaceRoot === root), [reviewQueue, root]);
   const allFiles = React.useMemo(() => {
     if (!gitStatus?.isGitRepo) return [];
-    const edits = root === home ? buildSessionEditMap(timeline) : new Map();
+    const edits = root === home ? buildSessionEditMap(deferredTimeline) : new Map();
     // Git 状态决定实际条目，时间线仅提供计数与旧 Daemon 补丁。
     const changes = splitGitChanges(gitStatus.changes);
     return mergeGitChangeFiles(changes, edits).slice(0, changes.length);
-  }, [gitStatus, timeline, root, home]);
+  }, [gitStatus, deferredTimeline, root, home]);
 
   const visible = React.useMemo(() => orderedGitFiles(allFiles, filter), [allFiles, filter]);
   const currentPath = pane.selectedItemPath && workspaceRelativePath(root, pane.selectedItemPath);
@@ -105,12 +131,91 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({ paneIdx, pane, class
   const stagedCount = allFiles.filter((file) => file.staged).length;
 
   React.useEffect(() => {
-    if (!root || !rightOpen) return;
+    if (!root) return;
+    ws().ensureWorkspaceWatch(root);
+    if (!rightOpen) return;
     setSelected(new Set()); setMulti(false); setConfirmDiscard(null); setActive(null);
     setMessage(''); setAmend(false); setFeedback(null);
-    ws().setExpandedDirs(root, ws().expandedDirs[root] ?? []);
-    void ws().loadWorkspaceGit(root);
+    void ws().loadWorkspaceGit(root, { silent: Boolean(ws().gitStatusByRoot[root]) });
   }, [root, rightOpen, ws]);
+
+  // BUG 0020：严格遵循 `sheet-on-select`（用户未点击文件时绝不自动打开 Sheet），
+  // 点开 Git 列表后仅对当前滚动视口内实际可见的文件行做 2 路并发步进预拉（行尾自动显示 `+N/-M` 且点开秒出），
+  // 滑出视口或展开 Sheet 时立即取消未发出的列表排队请求，避免大批量改动一次性加载并把通道让给目标 Diff。
+  React.useEffect(() => {
+    const canPrefetch = shouldPrefetchGitListDiffs({
+      rightOpen,
+      root,
+      subView,
+      sheetOpen,
+      isGitRepo: Boolean(gitStatus?.isGitRepo),
+      fileCount: visible.length,
+    });
+    if (!canPrefetch || typeof IntersectionObserver === 'undefined' || !listScrollRef.current) {
+      return;
+    }
+
+    const fileByNode = new Map<Element, EnrichedGitFile>();
+    const queued = new Map<string, { path: string; staged: boolean }>();
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const store = ws();
+        for (const entry of entries) {
+          const file = fileByNode.get(entry.target);
+          if (!file) continue;
+          const id = gitFileId(file);
+          if (entry.isIntersecting) {
+            // 新版 Daemon 已在 GetGitStatus 一次性并发算出全部文件的 numstat 行数统计，无需在列表拉取重型完整补丁；
+            // 仅对旧版 Daemon（无服务端统计）才按列表视口可见行 2 路并发降级补拉。
+            if (file.added !== undefined || file.removed !== undefined || file.isBinary) continue;
+            const key = fileDiffKey(root, file.path, file.staged);
+            if (store.fileDiffCache[key]?.source === 'daemon_rpc') continue;
+            queued.set(id, { path: file.path, staged: file.staged });
+            void store
+              .loadFileDiff(root, file.path, file.staged, { priority: 'normal' })
+              .catch(() => {})
+              .finally(() => {
+                queued.delete(id);
+              });
+          } else if (queued.has(id)) {
+            queued.delete(id);
+            store.cancelQueuedFileDiff(root, file.path, file.staged);
+          }
+        }
+      },
+      { root: listScrollRef.current, rootMargin: '0px' },
+    );
+
+    for (const file of visible) {
+      const node = rows.current.get(gitFileId(file));
+      if (node) {
+        fileByNode.set(node, file);
+        observer.observe(node);
+      }
+    }
+
+    return () => {
+      observer.disconnect();
+      const store = ws();
+      const selectedPath = store.selectedFilePath;
+      const selectedStaged = store.selectedDiffStaged;
+      for (const item of queued.values()) {
+        // 若用户刚点击该文件展开 Sheet，保留其高优请求不被列表 cleanup 误取消。
+        if (selectedPath === item.path && selectedStaged === item.staged) continue;
+        store.cancelQueuedFileDiff(root, item.path, item.staged);
+      }
+      queued.clear();
+    };
+  }, [gitStatus?.isGitRepo, rightOpen, root, sheetOpen, subView, visible, ws]);
+
+  // 若从其他支持展开详情的标签页保持展开态切回 Git，而上次停留在「独立工作目录 / 检查点」，
+  // 自动切回「变更」子视图以无缝承接详情区域（在 Git 内主动切离变更时 changeTab 已先收起详情，互不冲突）。
+  React.useEffect(() => {
+    if (pane.sheetOpen && subView !== 'changes') {
+      ws().setGitSubView('changes');
+    }
+  }, [pane.sheetOpen, subView, ws]);
 
   React.useEffect(() => {
     if (!sheetOpen || !currentPath) {
@@ -137,6 +242,9 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({ paneIdx, pane, class
     const id = gitFileId(file);
     ws().selectFile(file.path);
     useWorkspaceStore.setState({ selectedDiffStaged: file.staged });
+    if (root) {
+      void ws().loadFileDiff(root, file.path, file.staged, { priority: 'high' }).catch(() => {});
+    }
     ui().selectItemForSheet(paneIdx, file.path);
     activate(id);
     setMoveTo((prev) => ({ id, sequence: (prev?.sequence ?? 0) + 1, comment }));
@@ -150,8 +258,8 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({ paneIdx, pane, class
   };
 
   const changeTab = (tab: GitSubView) => {
-    ws().setGitSubView(tab);
     if (tab !== 'changes') ui().collapsePaneSheet(paneIdx);
+    ws().setGitSubView(tab);
   };
 
   const endSelection = () => { setMulti(false); setSelected(new Set()); anchor.current = null; };
@@ -291,7 +399,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({ paneIdx, pane, class
                 <X className="size-3" strokeWidth={1.75} />
               </button>
             </div>}
-            <div className="min-h-0 flex-1 overflow-auto" aria-label="Git 变更文件列表">
+            <div ref={listScrollRef} className="min-h-0 flex-1 overflow-auto" aria-label="Git 变更文件列表">
               {!visible.length && <GitChangesEmptyState status={
                 !root ? 'no-root' : gitStatus?.isGitRepo === false ? 'non-repo' :
                   loading ? 'loading' : allFiles.length ? 'filtered' : gitError ? 'failed' : 'clean'
@@ -313,7 +421,6 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({ paneIdx, pane, class
                     </div>
                     {group.map((file) => {
                       const fileId = gitFileId(file);
-                      const diff = diffCache[fileDiffKey(root, file.path, file.staged)];
                       const fileComments = comments.filter((item) => item.filePath === file.path && (item.staged === undefined || item.staged === file.staged));
                       return (
                         <GitChangeRow key={fileId} file={file} draggable
@@ -324,8 +431,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({ paneIdx, pane, class
                           onDragEnd={drag.finish}>
                           {fileComments.length > 0 && <button type="button" className="rounded bg-review/15 px-1 text-review"
                             title="跳到文件批注" onClick={() => jumpReview(fileComments[0])}>{fileComments.length}</button>}
-                          {!diff?.isBinary && (diff || file.added !== undefined || file.removed !== undefined) && <DiffFlipCounter
-                            className="text-[10px]" added={diff?.additions ?? file.added ?? 0} removed={diff?.deletions ?? file.removed ?? 0} onOpenDiff={() => jump(file)} />}
+                          <GitRowDiffBadge root={root} file={file} onOpenDiff={() => jump(file)} />
                           {writable && !conflict && <div className={cn('flex shrink-0 items-center gap-0.5', confirmDiscard !== fileId && 'hidden group-hover:flex group-focus-within:flex')}>
                             <button type="button" disabled={busy} className={action} aria-label={file.staged ? '移出暂存' : '暂存'}
                               title={file.staged ? '移出暂存' : '暂存'} onClick={() => stage([file.path], file.staged)}>

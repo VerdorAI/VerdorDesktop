@@ -19,10 +19,16 @@ import type {
   CreateSessionInput,
   CreateSessionStreamEnvelope,
   CreateWorktreeInput,
+  DeleteModelProviderInput,
+  DeleteModelProviderResponse__Output,
+  DeleteProviderAuthInput,
+  DeleteProviderAuthResponse__Output,
   DeleteSessionResponse__Output,
   DesktopPreferences,
   DiscardWorkspaceFilesInput,
   DiscardWorkspaceFilesResponse__Output,
+  FetchProviderModelsInput,
+  FetchProviderModelsResponse__Output,
   GetConfigSummaryResponse__Output,
   ExternalPluginInspectionDto,
   InspectExternalPluginInput,
@@ -57,17 +63,21 @@ import type {
   ListSkillsInput,
   LocalDaemonProbeResult,
   MentionCandidate__Output,
+  ModelProviderSummary__Output,
   NoticeFrame__Output,
   PluginBoardStatusItemDto,
   PluginInfoDto,
   PreviewLinkInput,
   PreviewLinkResult,
+  ProviderPreset__Output,
   ReadPluginAssetInput,
   ReadPluginAssetResult,
   ReadWorkspaceFileInput,
   ReadWorkspaceFileResult,
   RemoteNodeProfile,
   RemoveWorktreeInput,
+  ResolveModelMetadataInput,
+  ResolveModelMetadataResponse__Output,
   SendSessionCommandInput,
   SendSessionCommandResponse__Output,
   SerializedBackgroundFrame,
@@ -76,17 +86,23 @@ import type {
   SessionSummary__Output,
   SessionTagDefinition__Output,
   UpdateSessionMetadataInput,
+  UpsertModelProviderInput,
   UpsertTagDefinitionInput,
   SetPluginTrustInput,
+  SetProviderAuthInput,
+  SetProviderAuthResponse__Output,
   SkillInfo__Output,
   SlashCommandInfo__Output,
   StageWorkspaceFilesInput,
   StageWorkspaceFilesResponse__Output,
   StreamErrorEvent,
   TaskScope,
+  TestProviderConnectionInput,
+  TestProviderConnectionResponse__Output,
   UpdateHarnessConfigInput,
   UpdateSessionSkillsInput,
   UpdateSessionSkillsResult,
+  UpdateSettingsInput,
   WatchWorkspaceDirsInput,
   WatchWorkspaceDirsResponse__Output,
   WorktreeInfo__Output,
@@ -141,6 +157,7 @@ export class WebConnectAdapter implements VerdorClient {
   private readonly hubZkRelayConnector?: WebAdapterOptions['hubZkRelayConnector'];
   private readonly streamHub: WebStreamHub;
   private readonly unimplementedPreviewHosts = new Set<string>();
+  private readonly unimplementedResolveMetadataHosts = new Set<string>();
 
   /** 虚拟项目空间与项目库 Connect-Web 桥接（实现全部 12 个 RPC 能力）。 */
   readonly project: DesktopProjectBridge;
@@ -323,6 +340,13 @@ export class WebConnectAdapter implements VerdorClient {
   /** 查询远端节点的可用 Agent Harness 列表。 */
   listHarnesses(forceProbe = false): Promise<HarnessInfo__Output[]> {
     return serviceRpc.listHarnessesViaConnect(this.getEndpointConfig(), forceProbe);
+  }
+
+  /** 建会前无副作用预热远端指定 Harness，获取实时模型列表与可选 Effort。 */
+  warmupHarness(
+    req: import('@shared/types/index').WarmupHarnessInput,
+  ): Promise<import('@shared/types/index').WarmupHarnessResponse__Output> {
+    return serviceRpc.warmupHarnessViaConnect(this.getEndpointConfig(), req);
   }
 
   /** 在远端工作区创建新会话。 */
@@ -542,9 +566,67 @@ export class WebConnectAdapter implements VerdorClient {
     return serviceRpc.updateSessionSkillsViaConnect(this.getEndpointConfig(), req);
   }
 
+  /** 纯 Web 运行时受浏览器沙盒限制无法获取本地磁盘绝对路径，始终返回空串。 */
+  getPathForFile(_file: unknown): string {
+    return '';
+  }
+
   /** 获取脱敏后的远端守护进程配置摘要。 */
   getConfigSummary(): Promise<GetConfigSummaryResponse__Output> {
     return serviceRpc.getConfigSummaryViaConnect(this.getEndpointConfig());
+  }
+
+  /** 更新远端全局默认模型、思考深度与 Bamboo 平台内置高阶能力配置。 */
+  updateSettings(req: UpdateSettingsInput): Promise<GetConfigSummaryResponse__Output> {
+    return serviceRpc.updateSettingsViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 新增或更新远端模型服务商端点与模型列表配置。 */
+  upsertModelProvider(req: UpsertModelProviderInput): Promise<ModelProviderSummary__Output> {
+    return serviceRpc.upsertModelProviderViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 删除远端指定模型服务商及其关联凭据。 */
+  deleteModelProvider(req: DeleteModelProviderInput): Promise<DeleteModelProviderResponse__Output> {
+    return serviceRpc.deleteModelProviderViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** Write-Only 单向写入远端模型服务商凭据。 */
+  setProviderAuth(req: SetProviderAuthInput): Promise<SetProviderAuthResponse__Output> {
+    return serviceRpc.setProviderAuthViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 清除远端指定模型服务商已保存凭据。 */
+  deleteProviderAuth(req: DeleteProviderAuthInput): Promise<DeleteProviderAuthResponse__Output> {
+    return serviceRpc.deleteProviderAuthViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 按协议方言发起远端服务商连通测速（支持草稿内存试测）。 */
+  testProviderConnection(
+    req: TestProviderConnectionInput,
+  ): Promise<TestProviderConnectionResponse__Output> {
+    return serviceRpc.testProviderConnectionViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 按协议方言在线拉取远端服务商可用模型列表。 */
+  fetchProviderModels(
+    req: FetchProviderModelsInput,
+  ): Promise<FetchProviderModelsResponse__Output> {
+    return serviceRpc.fetchProviderModelsViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 获取远端内置预置服务商模板清单。 */
+  listProviderPresets(): Promise<ProviderPreset__Output[]> {
+    return serviceRpc.listProviderPresetsViaConnect(this.getEndpointConfig());
+  }
+
+  /** 批量解析模型上下文窗、模态与能力元信息；旧版守护进程不支持时安全降级为空结果。 */
+  resolveModelMetadata(req: ResolveModelMetadataInput): Promise<ResolveModelMetadataResponse__Output> {
+    return serviceRpc.resolveModelMetadataViaConnect(
+      this.getEndpointConfig(),
+      this.unimplementedResolveMetadataHosts,
+      req,
+    );
   }
 
   /** 更新远端节点指定执行引擎（Harness）的非敏感配置项（含隔离模式切换）。 */

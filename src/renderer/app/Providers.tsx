@@ -96,9 +96,12 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
           void useProjectStore.getState().loadRegisteredRepos();
           void useSessionStore.getState().refreshSessions();
           void useTerminalStore.getState().refreshTasks();
-          void usePluginStore
-            .getState()
-            .refreshPlugins(useWorkspaceStore.getState().workspaceRoot);
+          const activeWsRoot = useWorkspaceStore.getState().workspaceRoot;
+          void usePluginStore.getState().refreshPlugins(activeWsRoot);
+          if (activeWsRoot) {
+            useWorkspaceStore.getState().ensureWorkspaceWatch(activeWsRoot);
+            void useWorkspaceStore.getState().loadWorkspaceGit(activeWsRoot, { silent: true });
+          }
         }
         usePetStore.getState().syncPetMoodFromAppState();
         return state;
@@ -140,9 +143,12 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
         void useProjectStore.getState().loadRegisteredRepos();
         void useSessionStore.getState().refreshSessions();
         void useTerminalStore.getState().refreshTasks();
-        void usePluginStore
-          .getState()
-          .refreshPlugins(useWorkspaceStore.getState().workspaceRoot);
+        const activeWsRoot = useWorkspaceStore.getState().workspaceRoot;
+        void usePluginStore.getState().refreshPlugins(activeWsRoot);
+        if (activeWsRoot) {
+          useWorkspaceStore.getState().ensureWorkspaceWatch(activeWsRoot);
+          void useWorkspaceStore.getState().loadWorkspaceGit(activeWsRoot, { silent: true });
+        }
       } else if (state.status === 'disconnected' && previousStatus !== 'disconnected') {
         useSessionStore.getState().reset();
         useProjectStore.getState().reset();
@@ -156,6 +162,14 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
 
     const unsubSessionFrame = client.onSessionFrame((frame) => {
       useSessionStore.getState().enqueueSessionFrame(frame);
+      // Agent 工具调用完成或回合结算后，后台防抖静默刷新 Git 状态，即使右侧栏收起或改动位于未展开深层子目录也能保持新鲜。
+      if (frame.event === 'turnSettled' || frame.event === 'toolCallCompleted') {
+        const wsState = useWorkspaceStore.getState();
+        const targetRoot = wsState.gitTargetRoot || wsState.workspaceRoot;
+        if (targetRoot) {
+          wsState.scheduleWorkspaceGitRefresh(targetRoot, frame.event === 'turnSettled' ? 220 : 480);
+        }
+      }
     });
 
     const unsubSnapshotRefresh = client.onSessionSnapshotRefresh((payload) => {

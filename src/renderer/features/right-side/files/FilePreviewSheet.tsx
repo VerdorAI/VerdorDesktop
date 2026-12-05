@@ -15,6 +15,8 @@ import {
 import { cn } from '@/lib/utils';
 import { useUiStore, type RightPaneState } from '@/stores/ui.store';
 import { fileDiffKey, useWorkspaceStore } from '@/stores/workspace.store';
+import { SheetContentLoading } from '../SheetContentLoading';
+import { useSheetExpandPhaseContext } from '../sheetExpandPhase';
 import { getFilePreviewKind, useWorkspaceFile } from './filePreview';
 
 const button = 'rounded px-1.5 py-1 hover:bg-accent disabled:opacity-40';
@@ -30,11 +32,13 @@ interface FilePreviewSheetProps {
 }
 
 export function FilePreviewSheet({ root, path, paneIdx, mode, hasDiff, staged, onQuote }: FilePreviewSheetProps) {
+  const { contentReady } = useSheetExpandPhaseContext();
   const kind = getFilePreviewKind(path);
   const canRender = kind !== 'source';
   const currentMode = (mode === 'diff' && !hasDiff) || (mode === 'render' && !canRender) ? 'source' : mode;
   const image = kind === 'image' || kind === 'svg';
   const isMarkdownRender = currentMode === 'render' && kind === 'markdown';
+  const loadingVariant = currentMode === 'diff' ? 'diff' : isMarkdownRender ? 'document' : 'code';
 
   const { preview, unsupported, error, appending, loadNext } = useWorkspaceFile(
     root,
@@ -72,9 +76,9 @@ export function FilePreviewSheet({ root, path, paneIdx, mode, hasDiff, staged, o
     [docKey],
   );
 
-  // 长文精读滚动时同步高亮当前阅读章节（rAF 节流）
+  // 长文精读滚动时同步高亮当前阅读章节（rAF 节流）；Sheet 展开动画期间暂缓绑定避免无谓 DOM 查询
   React.useEffect(() => {
-    if (!isMarkdownRender || docMeta.headings.length === 0) return;
+    if (!contentReady || !isMarkdownRender || docMeta.headings.length === 0) return;
     const container = scrollContainerRef.current;
     if (!container) return;
 
@@ -109,7 +113,7 @@ export function FilePreviewSheet({ root, path, paneIdx, mode, hasDiff, staged, o
         window.cancelAnimationFrame(rafId);
       }
     };
-  }, [isMarkdownRender, docMeta.headings, docKey]);
+  }, [contentReady, isMarkdownRender, docMeta.headings, docKey]);
 
   React.useEffect(() => {
     setDiffError(null);
@@ -196,18 +200,29 @@ export function FilePreviewSheet({ root, path, paneIdx, mode, hasDiff, staged, o
           onClick={() => ui().collapsePaneSheet(paneIdx)}><ChevronsRight className="size-4" /></button>
       </div>
       <div ref={scrollContainerRef} className="min-h-0 flex-1 overflow-auto select-text">
-        {currentMode === 'diff' ? (
+        {!contentReady ? (
+          <SheetContentLoading
+            variant={loadingVariant}
+            label={currentMode === 'diff' ? '正在读取差异…' : '正在读取文件…'}
+          />
+        ) : currentMode === 'diff' ? (
           diffError ? <p role="alert" className="p-3 text-sm text-destructive">{diffError}</p>
-            : !diff ? <p className="p-3 text-sm text-muted-foreground">正在读取差异…</p>
+            : !diff ? <SheetContentLoading variant="diff" label="正在读取差异…" />
             : diff.isBinary ? <p className="p-3 text-sm">不支持的文件属性 · 二进制文件</p>
             : <><DiffViewer filePath={path} diff={diff.unifiedDiff} hideHeader />
               {diff.truncated && <p className="p-3 text-xs text-muted-foreground">差异已截断</p>}</>
         ) : (
           <>
             {error && <p role="alert" className="p-3 text-sm text-destructive">{error}</p>}
-            {!preview && !error && <p className="p-3 text-sm text-muted-foreground">
-              {unsupported ? '当前服务版本仅支持路径补全，升级后可预览文件。' : '正在读取文件…'}
-            </p>}
+            {!preview && !error && (
+              unsupported ? (
+                <p className="p-3 text-sm text-muted-foreground">
+                  当前服务版本仅支持路径补全，升级后可预览文件。
+                </p>
+              ) : (
+                <SheetContentLoading variant={loadingVariant} label="正在读取文件…" />
+              )
+            )}
             {preview && (image && currentMode === 'render' && preview.binaryObjectUrl ? (
               <div className="flex min-h-full flex-col">
                 <div className="flex items-center justify-end gap-2 px-3 py-2 text-xs text-muted-foreground">

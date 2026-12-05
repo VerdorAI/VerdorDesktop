@@ -142,6 +142,20 @@ export function formatProjectPathDisplay(
   const normalizedInput = normalizeSlash(trimmed);
   const mounts = resolveSessionMounts(session, projectsById);
   if (mounts.length === 0) {
+    // 兼容无 projectId 的存量单仓旧会话：若路径命中物理工作区前缀，仍优先展示相对路径；0 挂载或仓外路径保持绝对路径。
+    if (!session?.projectId) {
+      const legacyRoot = sanitizeWorkspaceRpcRoot(session?.effectiveCwd || session?.workspaceRoot);
+      if (legacyRoot) {
+        const normalizedLegacyRoot = normalizeSlash(legacyRoot).replace(/\/+$/, '');
+        if (normalizedInput.startsWith(`${normalizedLegacyRoot}/`)) {
+          const rel = normalizedInput.slice(normalizedLegacyRoot.length + 1);
+          return {
+            displayPath: rel,
+            fullPath: `${legacyRoot.replace(/[\\/]+$/, '')}/${rel}`,
+          };
+        }
+      }
+    }
     return { displayPath: trimmed, fullPath: trimmed };
   }
 
@@ -441,13 +455,13 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
       ws.setWorkspaceRoot(focusRoot);
       ws.setGitTargetRoot(null);
       if (focusRoot) {
-        void ws.loadWorkspaceGit(focusRoot);
+        void ws.loadWorkspaceGit(focusRoot, { silent: Boolean(ws.gitStatusByRoot[focusRoot]) });
       } else {
         void ws.loadWorkspaceGit('');
       }
     } else if (refreshGit && focusRoot) {
+      // invalidateDirectories 内部已对前台活跃工作区做防抖 SWR 刷新，不再重复并发调用 loadWorkspaceGit。
       ws.invalidateDirectories(focusRoot, [], true);
-      void ws.loadWorkspaceGit(focusRoot);
     }
   };
 

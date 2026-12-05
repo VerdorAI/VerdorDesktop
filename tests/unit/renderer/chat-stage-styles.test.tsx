@@ -22,22 +22,27 @@ vi.mock('zustand', async () => {
 });
 
 import type { HarnessInfo__Output } from '@shared/types/index';
-import type { TimelineTurn } from '@/entities/timeline';
+import { classifyActivityStep, type TimelineTurn } from '@/entities/timeline';
 import {
   ActivityTimeline,
   LiveActivitySvg,
   LivingHeartbeatCard,
   MessageTurn,
   TelemetryCapsule,
+  TimelineStep,
   WorkRimBar,
 } from '@/features/chat-timeline';
 import { ModelConfigPopover } from '@/features/composer/ModelConfigPopover';
 import { PermissionModePopover } from '@/features/composer/PermissionModePopover';
 import {
   buildProviderCatalog,
+  enrichConfigOptionsWithResolvedMetadata,
+  mergeWarmedConfigOptions,
+  resolveEffectiveEffortOption,
   type SessionConfigOption,
 } from '@/features/composer/providerCatalog';
 import { AppearanceSection } from '@/features/settings/sections/AppearanceSection';
+import { useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { sanitizePreferences } from '../../../src/main/storage/store-sanitize';
@@ -303,5 +308,340 @@ describe('0019 Chat Stage Styles, LiveActivitySvg & Magnetic Rail Provider Popov
     expect(useUiStore.getState().chatStageStyle).toBe('editorial-study');
     useUiStore.getState().setChatStageStyle('precision-workbench');
     expect(useUiStore.getState().chatStageStyle).toBe('precision-workbench');
+  });
+
+  it('BUG 0019: constrains ModelConfigPopover detail pane height and backfills missing effort choices', () => {
+    const resolvedFromModel = resolveEffectiveEffortOption([
+      {
+        id: 'model',
+        name: '模型',
+        category: 'model',
+        kind: 'select',
+        currentValue: 'gemini-4-hydrogen',
+        choices: [
+          {
+            value: 'gemini-4-hydrogen',
+            label: 'Gemini 4 Hydrogen',
+            reasoning: true,
+            reasoningEfforts: ['low', 'medium', 'high', 'max'],
+          },
+        ],
+      },
+      {
+        id: 'thought_level',
+        name: '思考深度',
+        category: 'thought_level',
+        kind: 'select',
+        currentValue: 'high',
+        choices: [],
+      },
+    ]);
+    expect(resolvedFromModel?.choices?.map((c) => c.value)).toEqual([
+      'low',
+      'medium',
+      'high',
+      'max',
+    ]);
+
+    const resolvedFromCurrent = resolveEffectiveEffortOption([
+      {
+        id: 'thought_level',
+        name: '思考深度',
+        category: 'thought_level',
+        kind: 'select',
+        currentValue: 'high',
+        choices: [],
+      },
+    ]);
+    expect(resolvedFromCurrent?.choices?.map((c) => c.value)).toEqual(['high']);
+
+    const resolvedMap = new Map([
+      [
+        'google::gemini-4-hydrogen',
+        {
+          matched: true,
+          matchedProvider: 'google',
+          queryModelId: 'gemini-4-hydrogen',
+          model: {
+            id: 'gemini-4-hydrogen',
+            name: 'Gemini 4 Hydrogen',
+            contextWindow: 1_048_576,
+            maxOutputTokens: 65_536,
+            reasoning: true,
+            reasoningEfforts: ['low', 'medium', 'high'],
+          },
+        },
+      ],
+    ]);
+    const enriched = enrichConfigOptionsWithResolvedMetadata(
+      [
+        {
+          id: 'model',
+          name: '模型',
+          category: 'model',
+          kind: 'select',
+          currentValue: 'gemini-4-hydrogen',
+          choices: [{ value: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', providerId: 'google' }],
+        },
+        {
+          id: 'thought_level',
+          name: '思考深度',
+          category: 'thought_level',
+          kind: 'select',
+          currentValue: 'high',
+          choices: [],
+        },
+      ],
+      resolvedMap as never,
+      'google',
+    );
+    const enrichedEffort = enriched.find((o) => o.category === 'thought_level');
+    expect(enrichedEffort?.choices?.map((c) => c.value)).toEqual(['low', 'medium', 'high']);
+  });
+
+  it('BUG 0018: renders warmup indicator on ModelConfigPopover and merges warmed options cleanly', () => {
+    const providers = buildProviderCatalog(SAMPLE_HARNESSES);
+    const claude = providers.find((p) => p.harnessKind === 'HARNESS_KIND_CLAUDE_CODE')!;
+
+    const warmingTriggerHtml = renderToStaticMarkup(
+      <ModelConfigPopover
+        mode="welcome"
+        provider={claude}
+        providers={providers}
+        configOptions={[]}
+        warmingUp
+      />,
+    );
+    expect(warmingTriggerHtml).toContain('正在获取模型…');
+    expect(warmingTriggerHtml).toContain('data-slot="model-config-warmup-spinner"');
+
+    const fresh: SessionConfigOption[] = [
+      {
+        id: 'model',
+        name: '模型',
+        category: 'model',
+        kind: 'select',
+        currentValue: 'model-new-default',
+        choices: [
+          { value: 'model-new-default', label: 'New Default' },
+          { value: 'model-kept', label: 'Kept Model' },
+        ],
+      },
+      {
+        id: 'thought_level',
+        name: '思考深度',
+        category: 'thought_level',
+        kind: 'select',
+        currentValue: 'medium',
+        choices: [
+          { value: 'low', label: 'Low' },
+          { value: 'medium', label: 'Medium' },
+          { value: 'high', label: 'High' },
+        ],
+      },
+    ];
+    const prev: SessionConfigOption[] = [
+      {
+        id: 'model',
+        name: '模型',
+        category: 'model',
+        kind: 'select',
+        currentValue: 'model-kept',
+        choices: [{ value: 'model-kept', label: 'Kept Model' }],
+      },
+      {
+        id: 'thought_level',
+        name: '思考深度',
+        category: 'thought_level',
+        kind: 'select',
+        currentValue: 'removed-level',
+        choices: [{ value: 'removed-level', label: 'Removed' }],
+      },
+    ];
+    const merged = mergeWarmedConfigOptions(fresh, prev);
+    expect(merged.find((o) => o.id === 'model')?.currentValue).toBe('model-kept');
+    expect(merged.find((o) => o.id === 'thought_level')?.currentValue).toBe('medium');
+  });
+
+  it('renders relative/absolute file path instead of raw tool name for read/edit TimelineStep (BUG 0021)', () => {
+    const mountDoc = {
+      mountId: 'm-doc',
+      repoId: 'r-doc',
+      mountAlias: 'VerdorDocument',
+      originRootPath: '/Users/dev/VerdorDocument',
+      activeTargetPath: '/Users/dev/VerdorDocument',
+      activeWorktreeBranch: 'main',
+      status: 'active',
+    };
+    const mountDesktop = {
+      mountId: 'm-desk',
+      repoId: 'r-desk',
+      mountAlias: 'VerdorDesktop',
+      originRootPath: '/Users/dev/VerdorDesktop',
+      activeTargetPath: '/Users/dev/VerdorDesktop',
+      activeWorktreeBranch: 'main',
+      status: 'active',
+    };
+
+    // 1. 单挂载会话：显示相对路径，绝不显示 read_file
+    useProjectStore.setState({
+      projectsById: {
+        'proj-single': {
+          projectId: 'proj-single',
+          displayName: 'VerdorDocument',
+          projectionDir: '/Users/dev/.verdor/daemon/p/aaaa1111',
+          layoutMode: 'single',
+          mounts: [mountDoc],
+        } as never,
+      },
+    });
+    useSessionStore.setState({
+      view: {
+        ...useSessionStore.getState().view,
+        session: {
+          sessionId: 'sess-doc',
+          projectId: 'proj-single',
+          mountedRepos: [mountDoc],
+          effectiveCwd: '/Users/dev/.verdor/daemon/p/aaaa1111',
+          workspaceRoot: '/Users/dev/VerdorDocument',
+        } as never,
+      },
+    });
+
+    const readInput = JSON.stringify({ Path: '/Users/dev/VerdorDocument/bugs/README.md' });
+    const singleHtml = renderToStaticMarkup(
+      <TimelineStep
+        step={{
+          kind: 'tool_call',
+          item: {
+            id: 'tool-read-1',
+            kind: 'tool_call',
+            turnId: 't-1',
+            toolCallId: 'tc-read-1',
+            toolName: 'read_file',
+            inputJson: readInput,
+            output: '',
+            isError: false,
+            status: 'completed',
+            durationMs: 3,
+            timestampUnixMs: Date.now(),
+            activity: classifyActivityStep('read_file', readInput),
+          },
+        }}
+        showConnector={false}
+        enterDelayMs={null}
+      />,
+    );
+    expect(singleHtml).toContain('已读取');
+    expect(singleHtml).toContain('bugs/README.md');
+    expect(singleHtml).not.toContain('>read_file<');
+
+    // 2. 多挂载会话：显示 [VerdorDocument] bugs/README.md；仓外文件显示绝对路径
+    useProjectStore.setState({
+      projectsById: {
+        'proj-multi': {
+          projectId: 'proj-multi',
+          displayName: 'Multi',
+          projectionDir: '/Users/dev/.verdor/daemon/p/bbbb2222',
+          layoutMode: 'multi',
+          mounts: [mountDoc, mountDesktop],
+        } as never,
+      },
+    });
+    useSessionStore.setState({
+      view: {
+        ...useSessionStore.getState().view,
+        session: {
+          sessionId: 'sess-multi',
+          projectId: 'proj-multi',
+          mountedRepos: [mountDoc, mountDesktop],
+          effectiveCwd: '/Users/dev/.verdor/daemon/p/bbbb2222',
+          workspaceRoot: '/Users/dev/VerdorDocument',
+        } as never,
+      },
+    });
+
+    const multiHtml = renderToStaticMarkup(
+      <TimelineStep
+        step={{
+          kind: 'tool_call',
+          item: {
+            id: 'tool-read-2',
+            kind: 'tool_call',
+            turnId: 't-1',
+            toolCallId: 'tc-read-2',
+            toolName: 'read_file',
+            inputJson: readInput,
+            output: '',
+            isError: false,
+            status: 'completed',
+            durationMs: 4,
+            timestampUnixMs: Date.now(),
+            activity: classifyActivityStep('read_file', readInput),
+          },
+        }}
+        showConnector={false}
+        enterDelayMs={null}
+      />,
+    );
+    expect(multiHtml).toContain('[VerdorDocument] bugs/README.md');
+
+    const externalInput = JSON.stringify({ Path: '/tmp/outside/report.md' });
+    const externalHtml = renderToStaticMarkup(
+      <TimelineStep
+        step={{
+          kind: 'tool_call',
+          item: {
+            id: 'tool-edit-ext',
+            kind: 'tool_call',
+            turnId: 't-1',
+            toolCallId: 'tc-edit-ext',
+            toolName: 'edit_file',
+            inputJson: externalInput,
+            output: '',
+            isError: false,
+            status: 'completed',
+            durationMs: 5,
+            timestampUnixMs: Date.now(),
+            activity: classifyActivityStep('edit_file', externalInput),
+          },
+        }}
+        showConnector={false}
+        enterDelayMs={null}
+      />,
+    );
+    expect(externalHtml).toContain('已编辑');
+    expect(externalHtml).toContain('/tmp/outside/report.md');
+    expect(externalHtml).not.toContain('>edit_file<');
+
+    // 3. 空入参回退场景：绝不展示原始工具名 read_file，也不渲染无效的右侧预览按钮
+    const emptyHtml = renderToStaticMarkup(
+      <TimelineStep
+        step={{
+          kind: 'tool_call',
+          item: {
+            id: 'tool-read-empty',
+            kind: 'tool_call',
+            turnId: 't-1',
+            toolCallId: 'tc-read-empty',
+            toolName: 'read_file',
+            inputJson: '{}',
+            output: '',
+            isError: false,
+            status: 'completed',
+            durationMs: 2,
+            timestampUnixMs: Date.now(),
+            activity: classifyActivityStep('read_file', '{}'),
+          },
+        }}
+        showConnector={false}
+        enterDelayMs={null}
+      />,
+    );
+    expect(emptyHtml).toContain('已读取');
+    expect(emptyHtml).not.toContain('read_file');
+    expect(emptyHtml).not.toContain('data-open-file="true"');
+
+    useProjectStore.setState({ projectsById: {} });
   });
 });

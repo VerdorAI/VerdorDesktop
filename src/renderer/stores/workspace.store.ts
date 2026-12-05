@@ -28,6 +28,14 @@ import { useUiStore } from './ui.store';
 import { useSessionStore } from './session.store';
 import { buildSessionEditMap } from '@/features/right-side/rightPaneUtils';
 import {
+  DEFAULT_MAX_CONCURRENT_DIFF_LOADS,
+  DiffLoadCancelledError,
+  DiffLoadScheduler,
+  FILE_DIFF_CACHE_MAX_ENTRIES,
+  putWithLruLimit,
+  type DiffLoadPriority,
+} from './workspace/diffScheduler';
+import {
   createPreviewUrl, FILE_PAGE_BYTES, FILE_PREVIEW_LIMIT, fileDiffKey, formatPendingReviewForComposer,
   isUnimplemented, mentionDirectoryEntries, parentDirectory, sanitizeWorkspaceRpcRoot, splitGitChanges,
   workspaceCacheKey, workspaceRelativePath,
@@ -41,6 +49,13 @@ import {
   tryNormalizeWorkspaceRelativePath,
   type WorkspacePathResolution,
 } from './workspace/pathResolver';
+
+export {
+  DiffLoadCancelledError,
+  FILE_DIFF_CACHE_MAX_ENTRIES,
+  DEFAULT_MAX_CONCURRENT_DIFF_LOADS,
+  type DiffLoadPriority,
+} from './workspace/diffScheduler';
 
 export {
   fileDiffKey,
@@ -218,12 +233,21 @@ export interface WorkspaceStoreState {
   canonicalRoots: Record<string, string>;
   rememberCanonicalRoot: (root: string, canonicalRoot: string) => void;
   /**
-   * 并行拉取指定（或当前）工作区的 Git 状态与 Worktree 列表。
+   * 并行拉取指定（或当前）工作区的 Git 状态与 Worktree 列表（默认启用 SWR 旧值兜底平滑替换）。
    *
    * @remarks
-   * 目标根路径为空时直接清空 `gitStatus` 与 `worktrees` 而不发起远端请求。
+   * 目标根路径为空时直接清空 `gitStatus` 与 `worktrees` 而不发起远端请求；
+   * 若已有旧快照或传入 `silent: true`，则后台静默刷新不触发 `loadingGit` 闪屏。
    */
-  loadWorkspaceGit: (workspaceRoot?: string) => Promise<void>;
+  loadWorkspaceGit: (workspaceRoot?: string, options?: { silent?: boolean }) => Promise<void>;
+  /**
+   * 防抖合并调度指定工作区的后台静默 Git 刷新（用于高频文件改动与回合结算）。
+   */
+  scheduleWorkspaceGitRefresh: (workspaceRoot?: string, delayMs?: number) => void;
+  /**
+   * 为指定工作区注册轻量化基础目录与 Git 元数据监听（独立于右侧栏是否展开）。
+   */
+  ensureWorkspaceWatch: (workspaceRoot: string) => void;
   /**
    * 查询指定前缀的 `@` 引用候选文件列表并命中本地缓存。
    *
@@ -306,14 +330,22 @@ export interface WorkspaceStoreState {
   removePendingReviewComment: (id: string) => void;
   /** 清空全部 Pending Review 批注。 */
   clearPendingReviewComments: () => void;
-  loadFileDiff: (workspaceRoot: string, filePath: string, staged: boolean) => Promise<FileDiffData>;
+  /** 按并发限流与优先级队列加载单文件差异（高优目标文件插队执行，结果按 LRU 上限缓存）。 */
+  loadFileDiff: (
+    workspaceRoot: string,
+    filePath: string,
+    staged: boolean,
+    options?: { readonly priority?: DiffLoadPriority },
+  ) => Promise<FileDiffData>;
+  /** 取消仍在队列中尚未发出的单文件差异请求（用于快速滚离视口时跳过无效拉取）。 */
+  cancelQueuedFileDiff: (workspaceRoot: string, filePath: string, staged: boolean) => void;
   createWorktree: (input: CreateWorktreeInput) => Promise<WorktreeInfo__Output>;
   removeWorktree: (input: RemoveWorktreeInput) => Promise<boolean>;
   stageFiles: (workspaceRoot: string, paths: readonly string[], unstage?: boolean) => Promise<StageWorkspaceFilesResponse__Output>;
   discardFiles: (workspaceRoot: string, paths: readonly string[]) => Promise<DiscardWorkspaceFilesResponse__Output>;
   commitChanges: (workspaceRoot: string, message: string, amend?: boolean) => Promise<CommitWorkspaceChangesResponse__Output>;
   formatPendingReviewForComposer: () => string;
-  loadDirectory: (workspaceRoot: string, relativeDir?: string, includeIgnored?: boolean) => Promise<DirectoryEntry__Output[]>;
+  loadDirectory: (workspaceRoot: string, relativeDir?: string, includeIgnored?: boolean, options?: { force?: boolean }) => Promise<DirectoryEntry__Output[]>;
   setExpandedDirs: (workspaceRoot: string, dirs: readonly string[]) => void;
   toggleExpandedDir: (workspaceRoot: string, dir: string) => void;
   invalidateDirectories: (workspaceRoot: string, changedDirs: readonly string[], gitChanged?: boolean) => void;
@@ -339,13 +371,81 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
   const gitReads = new Map<string, number>();
   const readVersions = new Map<string, number>();
   const watches = new Map<string, ReturnType<typeof setTimeout>>();
+  const gitRefreshTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  const gitInflight = new Map<string, Promise<void>>();
   const activeWatchedRoots = new Set<string>();
   const unsupportedWatchRoots = new Set<string>();
   const filteredDirectories = new Set<string>();
   const directoryLoads = new Map<string, Promise<DirectoryEntry__Output[]>>();
   const diffRequests = new Map<string, Promise<FileDiffData>>();
+  const diffScheduler = new DiffLoadScheduler(DEFAULT_MAX_CONCURRENT_DIFF_LOADS);
   let skillsRequestSeq = 0;
   let revealNonce = 0;
+
+  const isSameGitStatus = (
+    a: GetGitStatusResponse__Output | null | undefined,
+    b: GetGitStatusResponse__Output | null | undefined,
+  ): boolean => {
+    if (a === b) return true;
+    if (!a || !b) return false;
+    if (
+      a.isGitRepo !== b.isGitRepo ||
+      a.branch !== b.branch ||
+      a.headCommit !== b.headCommit ||
+      a.ahead !== b.ahead ||
+      a.behind !== b.behind ||
+      a.dirty !== b.dirty ||
+      a.changes.length !== b.changes.length
+    ) {
+      return false;
+    }
+    for (let i = 0; i < a.changes.length; i += 1) {
+      const ca = a.changes[i];
+      const cb = b.changes[i];
+      if (
+        ca.path !== cb.path ||
+        ca.status !== cb.status ||
+        ca.staged !== cb.staged ||
+        ca.oldPath !== cb.oldPath ||
+        ca.additions !== cb.additions ||
+        ca.deletions !== cb.deletions ||
+        ca.hasStats !== cb.hasStats ||
+        ca.isBinary !== cb.isBinary ||
+        ca.stagedAdditions !== cb.stagedAdditions ||
+        ca.stagedDeletions !== cb.stagedDeletions ||
+        ca.hasStagedStats !== cb.hasStagedStats ||
+        ca.stagedIsBinary !== cb.stagedIsBinary
+      ) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  const scheduleWatchRegistration = (safeRoot: string, dirs: readonly string[]) => {
+    clearTimeout(watches.get(safeRoot));
+    if (unsupportedWatchRoots.has(safeRoot)) return;
+    const epoch = generation;
+    const relativeDirs = [...new Set(dirs.filter(Boolean))];
+    watches.set(safeRoot, setTimeout(() => {
+      watches.delete(safeRoot);
+      const client = getVerdorClient();
+      if (typeof client.watchWorkspaceDirs !== 'function') return;
+      void client.watchWorkspaceDirs({
+        workspaceRoot: safeRoot, relativeDirs: ['', ...relativeDirs], includeGitDir: true,
+      }).then(({ workspaceRoot }) => {
+        if (generation === epoch) {
+          activeWatchedRoots.add(safeRoot);
+          if (workspaceRoot) activeWatchedRoots.add(workspaceRoot);
+          get().rememberCanonicalRoot(safeRoot, workspaceRoot);
+        }
+      }).catch((error: unknown) => {
+        if (generation !== epoch) return;
+        if (isUnimplemented(error)) unsupportedWatchRoots.add(safeRoot);
+        else console.warn('工作区目录监听注册失败', error);
+      });
+    }, 180));
+  };
 
   const isLexicalDirTarget = (rawPath: string): boolean => {
     const clean = rawPath.trim().split('#')[0].split('?')[0].trim();
@@ -441,6 +541,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       if (paths && !paths.includes(path)) continue;
       delete cache[key];
       diffRequests.delete(key);
+      diffScheduler.cancel(key);
     }
     set({ fileDiffCache: cache });
   };
@@ -563,6 +664,16 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         if (gitTarget) keep.add(gitTarget);
         releaseInactiveWatches(keep);
       }
+      if (safeRoot) {
+        get().ensureWorkspaceWatch(safeRoot);
+      }
+    },
+
+    ensureWorkspaceWatch: (workspaceRoot) => {
+      const safeRoot = sanitizeWorkspaceRpcRoot(workspaceRoot);
+      if (!safeRoot || unsupportedWatchRoots.has(safeRoot)) return;
+      if (activeWatchedRoots.has(safeRoot) || watches.has(safeRoot)) return;
+      scheduleWatchRegistration(safeRoot, get().expandedDirs[safeRoot] ?? []);
     },
 
     rememberCanonicalRoot: (root, canonicalRoot) => {
@@ -571,47 +682,97 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       }
     },
 
-    loadWorkspaceGit: async (workspaceRoot) => {
+    loadWorkspaceGit: async (workspaceRoot, options) => {
       const state = get();
       const targetRoot = sanitizeWorkspaceRpcRoot(workspaceRoot ?? state.gitTargetRoot ?? state.workspaceRoot);
       const foreground = !state.gitTargetRoot || state.gitTargetRoot === targetRoot;
-      const request = foreground ? ++gitRequest : gitRequest;
-      const epoch = generation;
-      const revision = version(gitVersions, targetRoot);
       if (!targetRoot) {
         set({ gitStatusRoot: '', gitStatus: null, worktrees: [], loadingGit: false, lastError: null });
         return;
       }
 
+      // 若同一工作区已有一条在飞的刷新请求且非强刷，直接复用避免并发风暴。
+      const existingFlight = gitInflight.get(targetRoot);
+      if (existingFlight && options?.silent) {
+        return existingFlight;
+      }
+
+      const request = foreground ? ++gitRequest : gitRequest;
+      const epoch = generation;
+      const revision = version(gitVersions, targetRoot);
+
       bump(gitReads, targetRoot);
       const read = version(gitReads, targetRoot);
+      const hasCachedStatus = Boolean(state.gitStatusByRoot[targetRoot]);
+      const showLoading = !options?.silent && !hasCachedStatus;
+
       if (foreground) set((prev) => ({
         workspaceRoot: prev.gitTargetRoot ? prev.workspaceRoot || targetRoot : targetRoot,
         gitStatusRoot: targetRoot,
-        gitStatus: prev.gitStatusByRoot[targetRoot] ?? null,
+        // SWR 旧值兜底：已有快照时保留展示平滑替换，杜绝面板切换与刷新时的加载闪烁。
+        gitStatus: prev.gitStatusByRoot[targetRoot] ?? (prev.gitStatusRoot === targetRoot ? prev.gitStatus : null),
         worktrees: prev.gitStatusRoot === targetRoot ? prev.worktrees : [],
-        loadingGit: true,
+        loadingGit: showLoading,
         lastError: null,
       }));
-      const client = getVerdorClient();
-      const [status, worktrees] = await Promise.allSettled([
-        client.getGitStatus(targetRoot),
-        foreground ? client.listWorktrees(targetRoot) : Promise.resolve(undefined),
-      ]);
-      if (generation !== epoch) return;
-      const statusCurrent = revision === version(gitVersions, targetRoot) && read === version(gitReads, targetRoot);
-      const show = foreground && request === gitRequest;
-      set((prev) => ({
-        ...(statusCurrent && status.status === 'fulfilled' && {
-          ...(prev.gitStatusRoot === targetRoot && { gitStatus: status.value }),
-          gitStatusByRoot: { ...prev.gitStatusByRoot, [targetRoot]: status.value },
-        }),
-        ...(show && {
-          worktrees: worktrees.status === 'fulfilled' && worktrees.value ? worktrees.value : prev.worktrees,
-          loadingGit: false,
-          lastError: statusCurrent && status.status === 'rejected' ? String(status.reason) : null,
-        }),
-      }));
+
+      const task = (async () => {
+        const client = getVerdorClient();
+        const [status, worktrees] = await Promise.allSettled([
+          client.getGitStatus(targetRoot),
+          foreground && typeof client.listWorktrees === 'function'
+            ? client.listWorktrees(targetRoot)
+            : Promise.resolve(undefined),
+        ]);
+        if (generation !== epoch) return;
+        const statusCurrent = revision === version(gitVersions, targetRoot) && read === version(gitReads, targetRoot);
+        const show = foreground && request === gitRequest;
+        set((prev) => {
+          const prevCached = prev.gitStatusByRoot[targetRoot];
+          const nextStatus =
+            statusCurrent && status.status === 'fulfilled'
+              ? isSameGitStatus(prevCached, status.value)
+                ? prevCached
+                : status.value
+              : undefined;
+          return {
+            ...(nextStatus !== undefined && {
+              ...(prev.gitStatusRoot === targetRoot && { gitStatus: nextStatus }),
+              gitStatusByRoot:
+                nextStatus === prevCached
+                  ? prev.gitStatusByRoot
+                  : { ...prev.gitStatusByRoot, [targetRoot]: nextStatus },
+            }),
+            ...(show && {
+              worktrees: worktrees.status === 'fulfilled' && worktrees.value ? worktrees.value : prev.worktrees,
+              loadingGit: false,
+              lastError: statusCurrent && status.status === 'rejected' ? String(status.reason) : null,
+            }),
+          };
+        });
+      })().finally(() => {
+        if (gitInflight.get(targetRoot) === task) gitInflight.delete(targetRoot);
+      });
+      gitInflight.set(targetRoot, task);
+      return task;
+    },
+
+    scheduleWorkspaceGitRefresh: (workspaceRoot, delayMs = 240) => {
+      const state = get();
+      const targetRoot = sanitizeWorkspaceRpcRoot(workspaceRoot ?? state.gitTargetRoot ?? state.workspaceRoot);
+      if (!targetRoot) return;
+      const existing = gitRefreshTimers.get(targetRoot);
+      if (existing) clearTimeout(existing);
+      const epoch = generation;
+      const timer = setTimeout(() => {
+        if (gitRefreshTimers.get(targetRoot) === timer) gitRefreshTimers.delete(targetRoot);
+        if (generation !== epoch) return;
+        const current = get();
+        const activeRoot = current.gitTargetRoot || current.gitStatusRoot || current.workspaceRoot;
+        if (activeRoot && activeRoot !== targetRoot) return;
+        void current.loadWorkspaceGit(targetRoot, { silent: true });
+      }, delayMs);
+      gitRefreshTimers.set(targetRoot, timer);
     },
 
     completeMention: async (workspaceRoot, query, limit = 20) => {
@@ -967,60 +1128,90 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
 
     formatPendingReviewForComposer: () => formatPendingReviewForComposer(get().pendingReviewComments),
 
-    loadFileDiff: (root, inputPath, staged) => {
+    loadFileDiff: (root, inputPath, staged, options) => {
       const normalizedPath = tryNormalizeWorkspaceRelativePath(root, inputPath);
       if (!normalizedPath) {
         return Promise.reject(new Error('该路径不在当前工作区或已挂载仓库范围内，暂无法读取差异'));
       }
       const path = normalizedPath;
       const key = fileDiffKey(root, path, staged);
+      const priority: DiffLoadPriority = options?.priority ?? 'normal';
       const cached = get().fileDiffCache[key];
       const git = get().gitStatusByRoot[root] ?? (get().gitStatusRoot === root ? get().gitStatus : null);
       const oldPath = git?.changes.find((item) => item.path === path)?.oldPath || undefined;
       if (cached?.source === 'daemon_rpc') return Promise.resolve(cached);
       const pending = diffRequests.get(key);
-      if (pending) return pending;
+      if (pending) {
+        if (priority === 'high') {
+          diffScheduler.prioritize(key);
+        }
+        return pending;
+      }
 
-      const request: Promise<FileDiffData> = Promise.resolve().then(async () => {
-        let result: FileDiffData | undefined;
-        if (get().gitCapabilities.supportsFileDiffRpc !== false) {
-          try {
-            const response = await getVerdorClient().getFileDiff({ workspaceRoot: root, relativePath: path, staged });
-            result = { ...response, filePath: path, oldPath, staged, source: 'daemon_rpc' };
-          } catch (error) {
-            if (!isUnimplemented(error)) throw error;
-            if (diffRequests.get(key) === request) {
-              set((prev) => ({ gitCapabilities: { ...prev.gitCapabilities, supportsFileDiffRpc: false } }));
+      const request: Promise<FileDiffData> = diffScheduler
+        .schedule(
+          key,
+          async () => {
+            let result: FileDiffData | undefined;
+            let unsupportedRpc = false;
+            if (get().gitCapabilities.supportsFileDiffRpc !== false) {
+              try {
+                const response = await getVerdorClient().getFileDiff({ workspaceRoot: root, relativePath: path, staged });
+                result = { ...response, filePath: path, oldPath, staged, source: 'daemon_rpc' };
+              } catch (error) {
+                if (!isUnimplemented(error)) throw error;
+                unsupportedRpc = true;
+              }
             }
+            if (!result) {
+              const session = useSessionStore.getState().view;
+              const sessionRoot = session.session?.effectiveCwd || session.session?.workspaceRoot;
+              const edits = !sessionRoot || sessionRoot === root ? buildSessionEditMap(session.items) : new Map();
+              const edit = edits.get(path) ?? edits.get(`${root}/${path}`);
+              const unifiedDiff: string = edit?.patch ?? '';
+              result = {
+                filePath: path, oldPath, staged, unifiedDiff, additions: edit?.added ?? 0, deletions: edit?.removed ?? 0,
+                hunkCount: unifiedDiff.match(/^@@ /gm)?.length ?? 0, isBinary: false, truncated: false,
+                source: 'session_fallback',
+              };
+            }
+            return { data: result, unsupportedRpc };
+          },
+          priority,
+        )
+        .then(({ data, unsupportedRpc }) => {
+          if (diffRequests.get(key) === request) {
+            set((prev) => ({
+              fileDiffCache: putWithLruLimit(
+                prev.fileDiffCache,
+                key,
+                data,
+                FILE_DIFF_CACHE_MAX_ENTRIES,
+              ),
+              ...(unsupportedRpc && {
+                gitCapabilities: { ...prev.gitCapabilities, supportsFileDiffRpc: false },
+              }),
+              ...(data.source === 'daemon_rpc' && {
+                gitCapabilities: { ...prev.gitCapabilities, supportsFileDiffRpc: true },
+              }),
+            }));
           }
-        }
-        if (!result) {
-          const session = useSessionStore.getState().view;
-          const sessionRoot = session.session?.effectiveCwd || session.session?.workspaceRoot;
-          const edits = !sessionRoot || sessionRoot === root ? buildSessionEditMap(session.items) : new Map();
-          const edit = edits.get(path) ?? edits.get(`${root}/${path}`);
-          const unifiedDiff: string = edit?.patch ?? '';
-          result = {
-            filePath: path, oldPath, staged, unifiedDiff, additions: edit?.added ?? 0, deletions: edit?.removed ?? 0,
-            hunkCount: unifiedDiff.match(/^@@ /gm)?.length ?? 0, isBinary: false, truncated: false,
-            source: 'session_fallback',
-          };
-        }
-        const data = result;
-        if (diffRequests.get(key) === request) {
-          set((prev) => ({
-            fileDiffCache: { ...prev.fileDiffCache, [key]: data },
-            ...(data.source === 'daemon_rpc' && {
-              gitCapabilities: { ...prev.gitCapabilities, supportsFileDiffRpc: true },
-            }),
-          }));
-        }
-        return data;
-      }).finally(() => {
-        if (diffRequests.get(key) === request) diffRequests.delete(key);
-      });
+          return data;
+        })
+        .finally(() => {
+          if (diffRequests.get(key) === request) diffRequests.delete(key);
+        });
       diffRequests.set(key, request);
       return request;
+    },
+
+    cancelQueuedFileDiff: (root, inputPath, staged) => {
+      const normalizedPath = tryNormalizeWorkspaceRelativePath(root, inputPath);
+      if (!normalizedPath) return;
+      const key = fileDiffKey(root, normalizedPath, staged);
+      if (diffScheduler.cancel(key)) {
+        diffRequests.delete(key);
+      }
     },
 
     createWorktree: async (input) => {
@@ -1058,15 +1249,15 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       );
     },
 
-    loadDirectory: async (root, dir = '', includeIgnored = true) => {
+    loadDirectory: async (root, dir = '', includeIgnored = true, options) => {
       const safeRoot = sanitizeWorkspaceRpcRoot(root);
       if (!safeRoot) return [];
       const key = workspaceCacheKey(safeRoot, dir);
       const cached = get().directoryCache[key];
-      if (cached && (!includeIgnored || !filteredDirectories.has(key))) {
+      if (!options?.force && cached && (!includeIgnored || !filteredDirectories.has(key))) {
         return includeIgnored ? cached : cached.filter((entry) => !entry.isIgnored);
       }
-      const loadKey = `${key}::${includeIgnored ? 'all' : 'visible'}`;
+      const loadKey = `${key}::${includeIgnored ? 'all' : 'visible'}${options?.force ? '::force' : ''}`;
       const existingLoad = directoryLoads.get(loadKey);
       if (existingLoad) return existingLoad;
 
@@ -1085,7 +1276,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
           }
         }
         entries ??= mentionDirectoryEntries(safeRoot, dir, await get().completeMention(safeRoot, '', 300));
-        if (current() && (includeIgnored || !get().directoryCache[key] || filteredDirectories.has(key))) {
+        if (current() && (options?.force || includeIgnored || !get().directoryCache[key] || filteredDirectories.has(key))) {
           if (includeIgnored) filteredDirectories.delete(key);
           else filteredDirectories.add(key);
           set((prev) => ({ directoryCache: { ...prev.directoryCache, [key]: entries } }));
@@ -1104,25 +1295,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       if (!safeRoot) return;
       const relativeDirs = [...new Set(dirs.filter(Boolean))];
       set((prev) => ({ expandedDirs: { ...prev.expandedDirs, [safeRoot]: relativeDirs } }));
-      clearTimeout(watches.get(safeRoot));
-      if (unsupportedWatchRoots.has(safeRoot)) return;
-      const epoch = generation;
-      watches.set(safeRoot, setTimeout(() => {
-        watches.delete(safeRoot);
-        void getVerdorClient().watchWorkspaceDirs({
-          workspaceRoot: safeRoot, relativeDirs: ['', ...relativeDirs], includeGitDir: true,
-        }).then(({ workspaceRoot }) => {
-          if (generation === epoch) {
-            activeWatchedRoots.add(safeRoot);
-            if (workspaceRoot) activeWatchedRoots.add(workspaceRoot);
-            get().rememberCanonicalRoot(safeRoot, workspaceRoot);
-          }
-        }).catch((error: unknown) => {
-          if (generation !== epoch) return;
-          if (isUnimplemented(error)) unsupportedWatchRoots.add(safeRoot);
-          else console.warn('工作区目录监听注册失败', error);
-        });
-      }, 180));
+      scheduleWatchRegistration(safeRoot, relativeDirs);
     },
 
     toggleExpandedDir: (root, dir) => {
@@ -1134,8 +1307,9 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       const aliases = Object.entries(get().canonicalRoots)
         .filter(([alias, canonical]) => alias !== changedRoot && canonical === changedRoot)
         .map(([alias]) => alias);
-      const foreground = get().gitStatusRoot || get().workspaceRoot || aliases[0] || changedRoot;
+      const foreground = get().gitTargetRoot || get().gitStatusRoot || get().workspaceRoot || aliases[0] || changedRoot;
       const changed = new Set(changedDirs.map((dir) => dir === '.' ? '' : dir));
+      const hasExplicitDirs = changed.size > 0;
       const affected = (dir: string) => {
         if (changed.has(dir)) return true;
         while (dir.includes('/')) {
@@ -1150,9 +1324,12 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         for (const key of filteredDirectories) {
           if (inRoot(key) && (gitChanged || affected(key.slice(root.length + 2)))) filteredDirectories.delete(key);
         }
+        // 纯 Git 状态变动（无明确目录结构增删）时保留 directoryCache 做 SWR 后台平滑刷新，避免整棵文件树闪烁清空。
         set((prev) => ({
-          directoryCache: Object.fromEntries(Object.entries(prev.directoryCache)
-            .filter(([key]) => !inRoot(key) || (!gitChanged && !affected(key.slice(root.length + 2))))),
+          ...(hasExplicitDirs && {
+            directoryCache: Object.fromEntries(Object.entries(prev.directoryCache)
+              .filter(([key]) => !inRoot(key) || !affected(key.slice(root.length + 2)))),
+          }),
           filePreviewCache: Object.fromEntries(Object.entries(prev.filePreviewCache).filter(([key, entry]) => {
             if (!inRoot(key) || !affected(parentDirectory(entry.path))) return true;
             if (entry.binaryObjectUrl) URL.revokeObjectURL(entry.binaryObjectUrl);
@@ -1162,9 +1339,20 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         }));
         if (gitChanged) {
           invalidateDiffs(root);
-          // 仅前台活跃工作区立即重拉 Git 状态；非活跃工作区切回时按需加载，避免后台无谓 RPC。
+          // 仅前台活跃工作区走防抖 SWR 静默刷新；非活跃工作区失效旧缓存，切回时按需拉取。
           if (foreground === root) {
-            void get().loadWorkspaceGit(root);
+            get().scheduleWorkspaceGitRefresh(root, 240);
+            // 纯 Git 变更时静默后台刷新已加载的目录条目以同步文件树上的 Git 徽标。
+            if (!hasExplicitDirs) {
+              const cachedDirs = Object.keys(get().directoryCache)
+                .filter((key) => inRoot(key))
+                .map((key) => key.slice(root.length + 2));
+              if (cachedDirs.length > 0 && typeof getVerdorClient().listDirectory === 'function') {
+                for (const dir of cachedDirs) {
+                  void get().loadDirectory(root, dir, true, { force: true }).catch(() => {});
+                }
+              }
+            }
           } else {
             bump(gitVersions, root);
             set((prev) => {
@@ -1174,6 +1362,9 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
               return { gitStatusByRoot: nextByRoot };
             });
           }
+        } else if (hasExplicitDirs && foreground === root && get().gitStatusByRoot[root]?.isGitRepo) {
+          // 兼容旧版 Daemon 或纯目录变动事件：不误删无关文件 Diff 缓存，仅防抖静默刷新 Git 状态。
+          get().scheduleWorkspaceGitRefresh(root, 320);
         }
       }
     },
@@ -1235,10 +1426,14 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       gitWrites.clear();
       gitReads.clear();
       readVersions.clear();
+      diffScheduler.clearQueued();
       diffRequests.clear();
       skillsRequestSeq += 1;
       for (const timer of watches.values()) clearTimeout(timer);
       watches.clear();
+      for (const timer of gitRefreshTimers.values()) clearTimeout(timer);
+      gitRefreshTimers.clear();
+      gitInflight.clear();
       activeWatchedRoots.clear();
       unsupportedWatchRoots.clear();
       filteredDirectories.clear();

@@ -45,6 +45,8 @@ export const IPC_INVOKE = {
 
   /** NodeService：列出或强制重新探测当前节点可用的 Agent Harness 列表。 */
   nodeListHarnesses: 'verdor:node:list-harnesses',
+  /** NodeService：对指定外部 Harness 执行建会前无副作用预热，获取实时模型列表与可选 Effort。 */
+  nodeWarmupHarness: 'verdor:node:warmup-harness',
 
   /** SessionService：在指定工作区创建新的 Agent 会话。 */
   sessionCreate: 'verdor:session:create',
@@ -142,6 +144,24 @@ export const IPC_INVOKE = {
 
   /** ConfigService：读取脱敏后的全局配置摘要（不含任何明文凭证）。 */
   configGetSummary: 'verdor:config:get-summary',
+  /** ConfigService：更新全局默认模型、思考深度与 Bamboo 平台高阶能力配置。 */
+  configUpdateSettings: 'verdor:config:update-settings',
+  /** ConfigService：新增或更新模型服务商端点与模型列表配置。 */
+  configUpsertModelProvider: 'verdor:config:upsert-model-provider',
+  /** ConfigService：删除指定模型服务商及其关联凭据。 */
+  configDeleteModelProvider: 'verdor:config:delete-model-provider',
+  /** ConfigService：Write-Only 单向写入模型服务商 API 密钥或环境变量引用（绝不回传明文）。 */
+  configSetProviderAuth: 'verdor:config:set-provider-auth',
+  /** ConfigService：清除指定模型服务商已保存的凭据。 */
+  configDeleteProviderAuth: 'verdor:config:delete-provider-auth',
+  /** ConfigService：按协议方言执行服务商鉴权连通测速（支持草稿内存试测）。 */
+  configTestProviderConnection: 'verdor:config:test-provider-connection',
+  /** ConfigService：按协议方言在线拉取服务商可用模型列表并富化元信息。 */
+  configFetchProviderModels: 'verdor:config:fetch-provider-models',
+  /** ConfigService：获取守护进程权威内置的预置模型服务商模板清单。 */
+  configListProviderPresets: 'verdor:config:list-provider-presets',
+  /** ConfigService：批量解析模型上下文窗口、模态与能力元信息（本地配置 + models.dev 缓存）。 */
+  configResolveModelMetadata: 'verdor:config:resolve-model-metadata',
   /** ConfigService：更新指定执行引擎（Harness）的非敏感配置项（含隔离模式切换）。 */
   configUpdateHarness: 'verdor:config:update-harness',
   /** ConfigService：读取当前守护进程节点身份标识与指纹摘要。 */

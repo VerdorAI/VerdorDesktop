@@ -4,6 +4,7 @@ import type {
   ConnectionConfig,
   DesktopPreferences,
   RemoteNodeProfile,
+  WarmupHarnessInput,
 } from '../../shared/types';
 import type { ConnectionManager } from '../connection-manager';
 
@@ -62,9 +63,12 @@ export function registerConnectionIpc(manager: ConnectionManager): string[] {
     return res.filePaths[0];
   });
 
-  // NodeService 能力探测
+  // NodeService 能力探测与建会前预热
   ipcMain.handle(IPC_INVOKE.nodeListHarnesses, (_evt, forceProbe?: boolean) =>
     manager.refreshHarnesses(Boolean(forceProbe)),
+  );
+  ipcMain.handle(IPC_INVOKE.nodeWarmupHarness, (_evt, req: WarmupHarnessInput) =>
+    manager.warmupHarness(req),
   );
 
   return [
@@ -79,5 +83,6 @@ export function registerConnectionIpc(manager: ConnectionManager): string[] {
     IPC_INVOKE.preferencesUpdate,
     IPC_INVOKE.dialogSelectDirectory,
     IPC_INVOKE.nodeListHarnesses,
+    IPC_INVOKE.nodeWarmupHarness,
   ];
 }

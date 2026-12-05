@@ -85,6 +85,21 @@ export interface AskUserQuestionSubmission {
   readonly updatedInputJson: string;
 }
 
+/**
+ * 从用户消息中解析出的已确认问答回执结构（用于替代普通用户气泡进行独特渲染）。
+ */
+export interface ParsedAskQuestionReplyItem {
+  /** 问题标题或题干摘要。 */
+  readonly question: string;
+  /** 用户最终选定或填写的回答文本。 */
+  readonly answer: string;
+}
+
+export interface ParsedAskQuestionReply {
+  /** 结构化问答确认条目列表（至少包含 1 项）。 */
+  readonly items: readonly ParsedAskQuestionReplyItem[];
+}
+
 // ==============================
 // 导出工具识别与解析函数
 // ==============================
@@ -445,12 +460,7 @@ export function buildAskUserQuestionSubmission(
     answers,
   });
 
-  const replyPrompt =
-    lines.length === 1 && parsed.questions.length === 1
-      ? `关于「${parsed.questions[0].header || parsed.questions[0].question}」，我的选择是：${
-          Object.values(answers)[0] ?? ''
-        }`
-      : ['以下是我的选择：', ...lines].join('\n');
+  const replyPrompt = ['【问答确认】', ...lines].join('\n');
 
   const rawSummary = lines.join('；');
   const summaryText =
@@ -462,4 +472,235 @@ export function buildAskUserQuestionSubmission(
     replyPrompt,
     updatedInputJson,
   };
+}
+
+// ==============================
+// 导出冗余文本清洗与回执解析辅助
+// ==============================
+
+const ASK_REPLY_HEADER_RE = /^(?:【问答确认】|以下是我的选择[：:])\s*$/;
+const ASK_REPLY_SINGLE_LEGACY_RE = /^关于「(.+?)」[，,]?\s*我的选择是[：:]\s*([\s\S]+)$/;
+const ASK_REPLY_NUMBERED_LINE_RE = /^(?:\d+[.、)）]\s*|[-*•]\s*)(.+)$/;
+
+function splitQuestionAnswerLine(line: string): ParsedAskQuestionReplyItem | null {
+  const trimmed = line.trim();
+  if (!trimmed) return null;
+  const numMatch = ASK_REPLY_NUMBERED_LINE_RE.exec(trimmed);
+  const content = (numMatch ? numMatch[1] : trimmed).trim();
+  if (!content) return null;
+
+  // 优先匹配全角冒号，其次匹配半角冒号（跳过 URL 中的 ://）。
+  const cnColonIdx = content.indexOf('：');
+  let splitIdx = cnColonIdx;
+  if (splitIdx < 0) {
+    const enMatch = /:/.exec(content);
+    if (enMatch && !content.slice(enMatch.index).startsWith('://')) {
+      splitIdx = enMatch.index;
+    }
+  }
+  if (splitIdx <= 0) return null;
+
+  const question = content.slice(0, splitIdx).trim();
+  const answer = content.slice(splitIdx + 1).trim();
+  if (!question || !answer) return null;
+  return { question, answer };
+}
+
+/**
+ * 解析由 `AskUserQuestionCard` 提交生成的结构化问答确认消息。
+ *
+ * @remarks
+ * 同时兼容新版标准格式（`【问答确认】\n1. 问题：答案`）与既有历史格式
+ * （`以下是我的选择：\n1. 问题：答案` 及 `关于「问题」，我的选择是：答案`），
+ * 使对话时间线将其作为独特决策确认块而非普通用户输入气泡展示。
+ */
+export function parseAskUserQuestionReplyMessage(text: string): ParsedAskQuestionReply | null {
+  const trimmed = (text || '').trim();
+  if (!trimmed) return null;
+
+  const legacySingle = ASK_REPLY_SINGLE_LEGACY_RE.exec(trimmed);
+  if (legacySingle) {
+    const question = legacySingle[1].trim();
+    const answer = legacySingle[2].trim();
+    if (question && answer) {
+      return { items: [{ question, answer }] };
+    }
+  }
+
+  const rawLines = trimmed.split(/\r?\n/);
+  if (rawLines.length < 2 || !ASK_REPLY_HEADER_RE.test(rawLines[0]!.trim())) {
+    return null;
+  }
+
+  const items: ParsedAskQuestionReplyItem[] = [];
+  for (let i = 1; i < rawLines.length; i++) {
+    const line = rawLines[i]!.trim();
+    if (!line) continue;
+    const parsedLine = splitQuestionAnswerLine(line);
+    if (parsedLine) {
+      items.push(parsedLine);
+    } else if (items.length > 0) {
+      // 续行附加到上一条答案
+      const last = items[items.length - 1]!;
+      items[items.length - 1] = {
+        question: last.question,
+        answer: `${last.answer}\n${line}`,
+      };
+    } else {
+      return null;
+    }
+  }
+
+  return items.length > 0 ? { items } : null;
+}
+
+function normalizeQuestionLineForMatch(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^#+\s*/, '')
+    .replace(/^(?:[-*•]\s*)?(?:\[\s*(?:\d+|[xX ]?)\s*\]\s*|\d+[.、)）]\s*|[A-Za-z][.、)）]\s*)?/, '')
+    .replace(/[*_`~]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+const OPTION_LIST_PREFIX_RE = /^\s*(?:[-*•]\s*(?:\[\s*(?:\d+|[xX ]?)\s*\]\s*)?|\[\s*\d+\s*\]\s*|\d+[.、)）]\s*)/;
+const TRAILING_QUESTION_HINT_RE =
+  /^(?:请(?:直接)?(?:回复|选择|输入|确认).*|可多选.*|支持多选.*|\(?select all that apply\)?\.?)$/i;
+
+/**
+ * 清洗上游 Harness 在 `ask_question` / `AskUserQuestion` 工具调用后重复回吐的纯文本题目与编号选项列表。
+ *
+ * @remarks
+ * - 精准匹配并移除与 `parsedList` 题干及选项重合的回退文本块，避免卡片上方重复输出一模一样的纯文本列表；
+ * - 若模型在提问前还附带了有价值的调研说明或背景铺垫，完整保留该说明段落；
+ * - 若整段正文全部由重复的题目与选项构成，则返回空字符串以便上层跳过渲染。
+ */
+export function stripRedundantAskQuestionFallbackText(
+  assistantText: string,
+  parsedList: readonly ParsedAskUserQuestion[],
+): string {
+  const source = assistantText || '';
+  if (!source.trim() || parsedList.length === 0) {
+    return source;
+  }
+
+  const questionNorms: string[] = [];
+  const optionNorms: string[] = [];
+
+  for (const parsed of parsedList) {
+    for (const q of parsed.questions) {
+      const qNorm = normalizeQuestionLineForMatch(q.question);
+      if (qNorm.length >= 4) {
+        questionNorms.push(qNorm);
+      }
+      for (const opt of q.options) {
+        const labelNorm = normalizeQuestionLineForMatch(opt.label);
+        const rawNorm = normalizeQuestionLineForMatch(opt.rawValue);
+        if (labelNorm.length >= 2) optionNorms.push(labelNorm);
+        if (rawNorm.length >= 2 && rawNorm !== labelNorm) optionNorms.push(rawNorm);
+      }
+    }
+  }
+
+  if (questionNorms.length === 0) {
+    return source;
+  }
+
+  const isMatchedQuestionLine = (norm: string): boolean =>
+    norm.length >= 4 &&
+    questionNorms.some((qNorm) => norm === qNorm || norm.includes(qNorm) || qNorm.includes(norm));
+
+  const isMatchedOptionLine = (rawLine: string, norm: string): boolean => {
+    if (!norm) return false;
+    if (
+      optionNorms.some(
+        (optNorm) =>
+          norm === optNorm ||
+          (OPTION_LIST_PREFIX_RE.test(rawLine) &&
+            (norm.includes(optNorm) || optNorm.includes(norm))),
+      )
+    ) {
+      return true;
+    }
+    if (OPTION_LIST_PREFIX_RE.test(rawLine) && /^(?:other|其他|自定义)/i.test(norm)) {
+      return true;
+    }
+    return false;
+  };
+
+  const lines = source.split(/\r?\n/);
+  const kept: string[] = [];
+  let inMatchedQuestionBlock = false;
+  let strippedAnyQuestion = false;
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    const norm = normalizeQuestionLineForMatch(trimmed);
+
+    if (!trimmed) {
+      if (inMatchedQuestionBlock) {
+        inMatchedQuestionBlock = false;
+        continue;
+      }
+      kept.push(line);
+      continue;
+    }
+
+    if (isMatchedQuestionLine(norm)) {
+      inMatchedQuestionBlock = true;
+      strippedAnyQuestion = true;
+      continue;
+    }
+
+    if (inMatchedQuestionBlock) {
+      if (isMatchedOptionLine(trimmed, norm) || TRAILING_QUESTION_HINT_RE.test(trimmed)) {
+        continue;
+      }
+      inMatchedQuestionBlock = false;
+    }
+
+    if (OPTION_LIST_PREFIX_RE.test(trimmed) && isMatchedOptionLine(trimmed, norm)) {
+      strippedAnyQuestion = true;
+      continue;
+    }
+
+    kept.push(line);
+  }
+
+  if (!strippedAnyQuestion) {
+    return source;
+  }
+
+  const cleanedLines = kept
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+
+  if (!cleanedLines) {
+    return '';
+  }
+
+  // 若移除所有题目块后仅剩一句纯引导语（如「请确认上述问题后继续。」），一并收敛。
+  const nonEmptyRemaining = cleanedLines
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (
+    nonEmptyRemaining.length === 1 &&
+    TRAILING_QUESTION_HINT_RE.test(nonEmptyRemaining[0]!)
+  ) {
+    return '';
+  }
+
+  return cleanedLines;
+}
+
+/**
+ * 计算问答分步向导的下一步索引（支持单选自动前进、多选回车前进及总览页封顶）。
+ */
+export function resolveNextAskQuestionStep(currentStep: number, totalQuestions: number): number {
+  if (totalQuestions <= 0) return 0;
+  return Math.min(totalQuestions, Math.max(0, currentStep + 1));
 }

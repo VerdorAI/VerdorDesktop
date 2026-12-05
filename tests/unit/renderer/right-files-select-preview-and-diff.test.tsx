@@ -317,12 +317,12 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('FileGitStatusBadge · 语义状态胶囊与事件隔离', () => {
-  it('准确归一化 M/A/??(U)/D/R/C 并输出对应语义 Token 类与自然语言文案', () => {
+describe('FileGitStatusBadge · 无边框正方形语义状态标签与事件隔离', () => {
+  it('准确归一化 M/A/??(A)/D/R/C，渲染严格正方形无外圈边框的语义底色块', () => {
     expect(normalizeFileGitStatus('M')).toBe('M');
     expect(normalizeFileGitStatus('.M')).toBe('M');
     expect(normalizeFileGitStatus('A.')).toBe('A');
-    expect(normalizeFileGitStatus('??')).toBe('U');
+    expect(normalizeFileGitStatus('??')).toBe('A');
     expect(normalizeFileGitStatus('D')).toBe('D');
     expect(normalizeFileGitStatus('R.')).toBe('R');
     expect(normalizeFileGitStatus('UU')).toBe('C');
@@ -330,12 +330,12 @@ describe('FileGitStatusBadge · 语义状态胶囊与事件隔离', () => {
     expect(normalizeFileGitStatus('')).toBeNull();
 
     const cases: Array<[string, keyof typeof FILE_GIT_STATUS_META, string]> = [
-      ['M', 'M', 'bg-amber/12 text-amber border-amber/25'],
-      ['A.', 'A', 'bg-primary/12 text-primary border-primary/25'],
-      ['??', 'U', 'bg-muted/75 text-muted-foreground border-border/80'],
-      ['D', 'D', 'bg-destructive/12 text-destructive border-destructive/25'],
-      ['R', 'R', 'bg-review/12 text-review border-review/25'],
-      ['UU', 'C', 'bg-amber/18 text-amber border-amber/45 font-semibold'],
+      ['M', 'M', 'bg-amber/14 text-amber'],
+      ['A.', 'A', 'bg-primary/14 text-primary'],
+      ['??', 'A', 'bg-primary/14 text-primary'],
+      ['D', 'D', 'bg-destructive/14 text-destructive'],
+      ['R', 'R', 'bg-review/14 text-review'],
+      ['UU', 'C', 'bg-amber/22 text-amber font-semibold'],
     ];
 
     for (const [raw, code, expectedTokens] of cases) {
@@ -345,6 +345,8 @@ describe('FileGitStatusBadge · 语义状态胶囊与事件隔离', () => {
       expect(interactiveHtml).toContain('<button');
       expect(interactiveHtml).toContain('data-slot="file-git-status-diff-btn"');
       expect(interactiveHtml).toContain(`data-git-status="${code}"`);
+      expect(interactiveHtml).toContain('size-[18px]');
+      expect(interactiveHtml).not.toContain('border');
       expect(interactiveHtml).toContain(expectedTokens);
       expect(interactiveHtml).toContain(`查看变更对比（${FILE_GIT_STATUS_META[code].label}）`);
       expect(interactiveHtml).not.toContain('??');
@@ -352,6 +354,8 @@ describe('FileGitStatusBadge · 语义状态胶囊与事件隔离', () => {
       const readonlyHtml = renderToStaticMarkup(<FileGitStatusBadge status={raw} />);
       expect(readonlyHtml).toContain('<span');
       expect(readonlyHtml).toContain('data-slot="file-git-status-badge"');
+      expect(readonlyHtml).toContain('size-[18px]');
+      expect(readonlyHtml).not.toContain('border');
       expect(readonlyHtml).toContain('aria-hidden="true"');
       expect(readonlyHtml).not.toContain('<button');
       expect(readonlyHtml).not.toContain('cursor-pointer');
@@ -517,7 +521,11 @@ describe('RightFilesPane · 双通路预览路由、hasDiff 兜底与搜索扁�
           dirty: true,
           ahead: 0,
           behind: 0,
-          changes: [{ path: 'staged-only.ts', oldPath: '', status: 'A.', staged: true }],
+          changes: [{
+            path: 'staged-only.ts', oldPath: '', status: 'A.', staged: true,
+            additions: 0, deletions: 0, hasStats: false, isBinary: false,
+            stagedAdditions: 0, stagedDeletions: 0, hasStagedStats: false, stagedIsBinary: false,
+          }],
         },
       },
     }));
@@ -548,7 +556,11 @@ describe('RightFilesPane · 双通路预览路由、hasDiff 兜底与搜索扁�
           dirty: true,
           ahead: 0,
           behind: 0,
-          changes: [{ path: 'docs/guide.md', oldPath: '', status: '.M', staged: false }],
+          changes: [{
+            path: 'docs/guide.md', oldPath: '', status: '.M', staged: false,
+            additions: 0, deletions: 0, hasStats: false, isBinary: false,
+            stagedAdditions: 0, stagedDeletions: 0, hasStagedStats: false, stagedIsBinary: false,
+          }],
         },
       },
       mentionsCache: {

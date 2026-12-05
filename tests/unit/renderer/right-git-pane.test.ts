@@ -5,6 +5,19 @@ import type { VerdorClient } from '@shared/contracts/desktop-api';
 import type { GetGitStatusResponse__Output } from '@shared/types/index';
 import { ACTIVITY_VERB_LABELS } from '@/entities/timeline';
 import { GitChangeRow, GitChangesEmptyState } from '@/features/right-side/git/GitChangeRow';
+import { GitDiffSheet } from '@/features/right-side/git/GitDiffSheet';
+import {
+  buildAnchorDiffWindow,
+  DIFF_WINDOW_MAX_MOUNTED,
+  isIndexInDiffWindow,
+  shouldPrefetchGitListDiffs,
+  stepDiffWindow,
+} from '@/features/right-side/git/gitDiffWindow';
+import {
+  DiffLoadCancelledError,
+  DiffLoadScheduler,
+  putWithLruLimit,
+} from '@/stores/workspace/diffScheduler';
 import { splitGitChanges } from '@/stores/workspace/helpers';
 import { gitStatusLetter, orderedGitFiles } from '@/features/right-side/git/gitChanges';
 import { setVerdorClientForTests } from '@/platform/runtime';
@@ -16,7 +29,20 @@ const root = '/fixture/project';
 const path = 'src/source.ts';
 const patch = 'diff --git a/src/source.ts b/src/source.ts\n--- a/src/source.ts\n+++ b/src/source.ts\n@@ -9 +9,2 @@\n-old\n+new\n+next\n';
 const rpcDiff = { unifiedDiff: patch, additions: 2, deletions: 1, hunkCount: 1, isBinary: false, truncated: false };
-const change = (path: string, status: string, staged = false) => ({ path, status, staged, oldPath: '' });
+const change = (path: string, status: string, staged = false) => ({
+  path,
+  status,
+  staged,
+  oldPath: '',
+  additions: 0,
+  deletions: 0,
+  hasStats: false,
+  isBinary: false,
+  stagedAdditions: 0,
+  stagedDeletions: 0,
+  hasStagedStats: false,
+  stagedIsBinary: false,
+});
 const gitStatus = (changes: GetGitStatusResponse__Output['changes'] = []): GetGitStatusResponse__Output => ({
   isGitRepo: true, branch: 'topic', ahead: 2, behind: 1, headCommit: 'abc456', dirty: changes.length > 0, changes,
 });
@@ -114,18 +140,165 @@ describe('Right Git workspace contracts', () => {
     expect(ws().formatPendingReviewForComposer()).toBe('');
   });
 
-  it('按冲突、暂存、未暂存排序，渲染紧凑单字母尾标与非 Git 空态', () => {
-    const changes = splitGitChanges([change('z/new.txt', '??'), change(path, 'MM', true), change('a/conflict.txt', 'UU', true)]);
+  it('按冲突、暂存、未暂存排序，将新增未跟踪文件统一展示为无边框正方形 A 标签，并透传服务端 numstat 行数统计', () => {
+    const changes = splitGitChanges([
+      { ...change('z/new.txt', '??'), additions: 12, deletions: 0, hasStats: true },
+      {
+        ...change(path, 'MM', true),
+        additions: 3,
+        deletions: 1,
+        hasStats: true,
+        stagedAdditions: 5,
+        stagedDeletions: 2,
+        hasStagedStats: true,
+      },
+      change('a/conflict.txt', 'UU', true),
+    ]);
     const sorted = orderedGitFiles(changes, 'all');
     expect(sorted.map(({ status, staged }) => [gitStatusLetter(status), staged])).toEqual([
-      ['C', false], ['M', true], ['M', false], ['U', false],
+      ['C', false], ['M', true], ['M', false], ['A', false],
     ]);
+    // 双向变更（MM）拆行后分别精准保留暂存侧与工作区侧 numstat 统计
+    expect(changes.find((item) => item.path === path && item.staged)?.additions).toBe(5);
+    expect(changes.find((item) => item.path === path && !item.staged)?.additions).toBe(3);
+    expect(changes.find((item) => item.path === 'z/new.txt')?.additions).toBe(12);
+
     const html = renderToStaticMarkup(React.createElement(React.Fragment, null, ...sorted.map((file) =>
       React.createElement(GitChangeRow, { key: `${file.path}:${file.staged}`, file, active: false, onSelect: () => {} }),
     )));
-    expect(html.match(/data-slot="git-file-status"[^>]*>([CMU])</g)?.map((tag) => tag.slice(-2, -1))).toEqual(['C', 'M', 'M', 'U']);
+    expect(html.match(/data-slot="git-file-status"[^>]*>([CMA])</g)?.map((tag) => tag.slice(-2, -1))).toEqual(['C', 'M', 'M', 'A']);
+    expect(html).toContain('size-[18px]');
     expect(html).not.toContain('>src/source.ts<');
     expect(html.match(/data-slot="git-file-row"[^>]*>/g)?.every((tag) => !tag.includes('border'))).toBe(true);
+    expect(html.match(/data-slot="git-file-status"[^>]*>/g)?.every((tag) => !tag.includes('border'))).toBe(true);
     expect(renderToStaticMarkup(React.createElement(GitChangesEmptyState, { status: 'non-repo' }))).toContain('当前目录不是 Git 仓库');
+  });
+
+  it('BUG 0020: 并发调度器限流至 2 路、支持高优目标抢占、滚离取消与 LRU 淘汰上限', async () => {
+    const scheduler = new DiffLoadScheduler(2);
+    const resolvers = new Map<string, (v: string) => void>();
+    const started: string[] = [];
+
+    const enqueue = (key: string, priority: 'high' | 'normal' = 'normal') =>
+      scheduler.schedule(
+        key,
+        () => {
+          started.push(key);
+          return new Promise<string>((resolve) => {
+            resolvers.set(key, resolve);
+          });
+        },
+        priority,
+      );
+
+    const p1 = enqueue('f1', 'normal');
+    const p2 = enqueue('f2', 'normal');
+    const p3 = enqueue('f3', 'normal');
+    const p4 = enqueue('f4', 'normal');
+    const pHigh = enqueue('f-target', 'high');
+
+    // 最大并发 2：仅 f1 与 f2 处于在飞，其余在队
+    expect(started).toEqual(['f1', 'f2']);
+    expect(scheduler.stats()).toEqual({ active: 2, queued: 3 });
+
+    // 滑出视口的 f3 可直接取消而不发出 RPC
+    expect(scheduler.cancel('f3')).toBe(true);
+    await expect(p3).rejects.toBeInstanceOf(DiffLoadCancelledError);
+
+    // f1 完成后，高优目标 f-target 必须先于普通排队项 f4 执行
+    resolvers.get('f1')!('ok-1');
+    await expect(p1).resolves.toBe('ok-1');
+    expect(started).toEqual(['f1', 'f2', 'f-target']);
+
+    resolvers.get('f2')!('ok-2');
+    resolvers.get('f-target')!('ok-target');
+    await expect(p2).resolves.toBe('ok-2');
+    await expect(pHigh).resolves.toBe('ok-target');
+    expect(started).toEqual(['f1', 'f2', 'f-target', 'f4']);
+
+    resolvers.get('f4')!('ok-4');
+    await expect(p4).resolves.toBe('ok-4');
+
+    // LRU 淘汰上限：超出 maxEntries 自动剔除最旧条目
+    let lru: Record<string, number> = {};
+    for (let i = 1; i <= 5; i++) {
+      lru = putWithLruLimit(lru, `k${i}`, i, 3);
+    }
+    expect(Object.keys(lru)).toEqual(['k3', 'k4', 'k5']);
+  });
+
+  it('BUG 0020: 大批量变更下 GitDiffSheet 仅挂载极小锚点窗口并按滚动步进扩窗与滑动卸载', () => {
+    // 1. 锚点窗口纯计算：50 个文件点击第 25 个时仅激活 [24, 26]
+    const anchorWin = buildAnchorDiffWindow(50, 25);
+    expect(anchorWin).toEqual({ start: 24, end: 26 });
+    expect(isIndexInDiffWindow(25, anchorWin)).toBe(true);
+    expect(isIndexInDiffWindow(0, anchorWin)).toBe(false);
+
+    // 2. 向下步进扩展 +3，持续步进后总挂载数严格不超过 DIFF_WINDOW_MAX_MOUNTED (8)
+    let win = buildAnchorDiffWindow(50, 0);
+    expect(win).toEqual({ start: 0, end: 1 });
+    win = stepDiffWindow(win, 50, 'down');
+    expect(win).toEqual({ start: 0, end: 4 });
+    win = stepDiffWindow(win, 50, 'down');
+    expect(win).toEqual({ start: 0, end: 7 });
+    win = stepDiffWindow(win, 50, 'down');
+    expect(win).toEqual({ start: 3, end: 10 });
+    expect(win.end - win.start + 1).toBeLessThanOrEqual(DIFF_WINDOW_MAX_MOUNTED);
+
+    // 3. 向上回滚时同步向头部步进并卸载尾部
+    win = stepDiffWindow(win, 50, 'up');
+    expect(win).toEqual({ start: 0, end: 7 });
+
+    // 4. 50 文件渲染检验：仅锚点附近极少数段为 data-mounted="true"，其余渲染离屏占位盒
+    const fiftyFiles = Array.from({ length: 50 }, (_, idx) => ({
+      path: `src/file-${idx}.ts`,
+      status: 'M',
+      staged: false,
+    }));
+    const sheetHtml = renderToStaticMarkup(
+      React.createElement(GitDiffSheet, {
+        root,
+        files: fiftyFiles,
+        active: `unstaged::${fiftyFiles[20]!.path}`,
+        comments: [],
+        moveTo: null,
+        onActive: () => {},
+        onNavigate: () => {},
+        onComment: () => {},
+        onClose: () => {},
+        onStage: () => {},
+        writable: true,
+        pendingReview: null,
+      }),
+    );
+    const mountedCount = (sheetHtml.match(/data-mounted="true"/g) ?? []).length;
+    const offscreenPlaceholderCount = (
+      sheetHtml.match(/data-slot="git-diff-offscreen-placeholder"/g) ?? []
+    ).length;
+    expect(mountedCount).toBe(3); // [19, 20, 21]
+    expect(offscreenPlaceholderCount).toBe(47);
+  });
+
+  it('BUG 0020 契约防线: 严格遵循 sheet-on-select（未点击绝不自动弹 Sheet），仅在列表合上态按视口步进预拉并在 Sheet 展开后立即让路', () => {
+    const base = {
+      rightOpen: true,
+      root,
+      subView: 'changes' as const,
+      sheetOpen: false,
+      isGitRepo: true,
+      fileCount: 12,
+    };
+
+    // 1. 点开 Git 列表且 Sheet 合上时：允许列表视口步进预拉（不触碰 sheetOpen）
+    expect(shouldPrefetchGitListDiffs(base)).toBe(true);
+
+    // 2. 用户主动点击文件展开 Sheet 后：列表背景预拉立刻让路给高优目标 Diff 与步进窗口
+    expect(shouldPrefetchGitListDiffs({ ...base, sheetOpen: true })).toBe(false);
+
+    // 3. 收起右侧栏、切去 Worktree/检查点、非 Git 仓或无变更时均不触发预拉
+    expect(shouldPrefetchGitListDiffs({ ...base, rightOpen: false })).toBe(false);
+    expect(shouldPrefetchGitListDiffs({ ...base, subView: 'worktrees' })).toBe(false);
+    expect(shouldPrefetchGitListDiffs({ ...base, isGitRepo: false })).toBe(false);
+    expect(shouldPrefetchGitListDiffs({ ...base, fileCount: 0 })).toBe(false);
   });
 });

@@ -7,10 +7,16 @@ import type {
   CreateProjectInput,
   CreateSessionInput,
   CreateSessionStreamEnvelope,
+  DeleteModelProviderInput,
+  DeleteModelProviderResponse__Output,
   DeleteProjectInput,
+  DeleteProviderAuthInput,
+  DeleteProviderAuthResponse__Output,
   DeleteSessionResponse__Output,
   DetachProjectMountInput,
   ExternalPluginInspectionDto,
+  FetchProviderModelsInput,
+  FetchProviderModelsResponse__Output,
   GetConfigSummaryResponse__Output,
   GetDiagnosticsResponse__Output,
   GetGitStatusResponse__Output,
@@ -21,6 +27,8 @@ import type {
   HandshakeResponse__Output,
   HarnessConfigSummary__Output,
   HarnessInfo__Output,
+  WarmupHarnessInput,
+  WarmupHarnessResponse__Output,
   InspectExternalPluginInput,
   InstallExternalPluginInput,
   InstallExternalPluginResult,
@@ -34,16 +42,20 @@ import type {
   ListSessionsInput,
   ListSkillsInput,
   MentionCandidate__Output,
+  ModelProviderSummary__Output,
   NoticeFrame__Output,
   PluginBoardStatusItemDto,
   PluginInfoDto,
   PreviewLinkInput,
   PreviewLinkResult,
   ProjectSummary__Output,
+  ProviderPreset__Output,
   ReadPluginAssetInput,
   ReadPluginAssetResult,
   RegisteredRepo__Output,
   RegisterRepoInput,
+  ResolveModelMetadataInput,
+  ResolveModelMetadataResponse__Output,
   ScanLocalExternalPluginsInput,
   ScanLocalExternalPluginsResult,
   SendSessionCommandInput,
@@ -54,11 +66,15 @@ import type {
   SessionSummary__Output,
   SessionTagDefinition__Output,
   SetPluginTrustInput,
+  SetProviderAuthInput,
+  SetProviderAuthResponse__Output,
   SkillInfo__Output,
   SlashCommandInfo__Output,
   SwitchMountWorktreeInput,
   SwitchMountWorktreeResult,
   TaskScope,
+  TestProviderConnectionInput,
+  TestProviderConnectionResponse__Output,
   TranslatedPathEntry__Output,
   UninstallPluginInput,
   UninstallPluginResult,
@@ -66,6 +82,8 @@ import type {
   UpdateImportedPluginResult,
   TranslateProjectPathsInput,
   UpdateSessionMetadataInput,
+  UpdateSettingsInput,
+  UpsertModelProviderInput,
   UpsertTagDefinitionInput,
   UpdateHarnessConfigInput,
   UpdateRegisteredRepoInput,
@@ -308,6 +326,14 @@ export class VerdorRpcFacade extends EventEmitter {
   /** 查询或强制探测可用 AI Harness 列表（`forceProbe` 默认 `false`），详见 {@link NodeRpcService.listHarnesses}。 */
   public listHarnesses(forceProbe = false, nodeId?: string): Promise<HarnessInfo__Output[]> {
     return this.nodeService.listHarnesses(forceProbe, nodeId);
+  }
+
+  /** 建会前对指定 Harness 执行无副作用预热探测，详见 {@link NodeRpcService.warmupHarness}。 */
+  public warmupHarness(
+    req: WarmupHarnessInput,
+    nodeId?: string,
+  ): Promise<WarmupHarnessResponse__Output> {
+    return this.nodeService.warmupHarness(req, nodeId);
   }
 
   /** 启动全局通知流订阅（`afterNoticeId` 默认 `0`），详见 {@link RpcStreamHub.startWatchNotices}。 */
@@ -582,6 +608,75 @@ export class VerdorRpcFacade extends EventEmitter {
   /** 获取脱敏配置摘要，详见 {@link ConfigRpcService.getConfigSummary}。 */
   public getConfigSummary(nodeId?: string): Promise<GetConfigSummaryResponse__Output> {
     return this.configService.getConfigSummary(nodeId);
+  }
+
+  /** 更新全局默认模型、思考深度与 Bamboo 内置高阶能力，详见 {@link ConfigRpcService.updateSettings}。 */
+  public updateSettings(
+    req: UpdateSettingsInput,
+    nodeId?: string,
+  ): Promise<GetConfigSummaryResponse__Output> {
+    return this.configService.updateSettings(req, nodeId);
+  }
+
+  /** 新增或更新模型服务商，详见 {@link ConfigRpcService.upsertModelProvider}。 */
+  public upsertModelProvider(
+    req: UpsertModelProviderInput,
+    nodeId?: string,
+  ): Promise<ModelProviderSummary__Output> {
+    return this.configService.upsertModelProvider(req, nodeId);
+  }
+
+  /** 删除指定模型服务商及其关联凭据，详见 {@link ConfigRpcService.deleteModelProvider}。 */
+  public deleteModelProvider(
+    req: DeleteModelProviderInput,
+    nodeId?: string,
+  ): Promise<DeleteModelProviderResponse__Output> {
+    return this.configService.deleteModelProvider(req, nodeId);
+  }
+
+  /** Write-Only 写入服务商凭据，详见 {@link ConfigRpcService.setProviderAuth}。 */
+  public setProviderAuth(
+    req: SetProviderAuthInput,
+    nodeId?: string,
+  ): Promise<SetProviderAuthResponse__Output> {
+    return this.configService.setProviderAuth(req, nodeId);
+  }
+
+  /** 清除指定服务商凭据，详见 {@link ConfigRpcService.deleteProviderAuth}。 */
+  public deleteProviderAuth(
+    req: DeleteProviderAuthInput,
+    nodeId?: string,
+  ): Promise<DeleteProviderAuthResponse__Output> {
+    return this.configService.deleteProviderAuth(req, nodeId);
+  }
+
+  /** 协议感知连通测速，详见 {@link ConfigRpcService.testProviderConnection}。 */
+  public testProviderConnection(
+    req: TestProviderConnectionInput,
+    nodeId?: string,
+  ): Promise<TestProviderConnectionResponse__Output> {
+    return this.configService.testProviderConnection(req, nodeId);
+  }
+
+  /** 在线拉取服务商可用模型列表，详见 {@link ConfigRpcService.fetchProviderModels}。 */
+  public fetchProviderModels(
+    req: FetchProviderModelsInput,
+    nodeId?: string,
+  ): Promise<FetchProviderModelsResponse__Output> {
+    return this.configService.fetchProviderModels(req, nodeId);
+  }
+
+  /** 获取内置预置服务商模板清单，详见 {@link ConfigRpcService.listProviderPresets}。 */
+  public listProviderPresets(nodeId?: string): Promise<ProviderPreset__Output[]> {
+    return this.configService.listProviderPresets(nodeId);
+  }
+
+  /** 批量解析模型元信息，详见 {@link ConfigRpcService.resolveModelMetadata}。 */
+  public resolveModelMetadata(
+    req: ResolveModelMetadataInput,
+    nodeId?: string,
+  ): Promise<ResolveModelMetadataResponse__Output> {
+    return this.configService.resolveModelMetadata(req, nodeId);
   }
 
   /** 更新指定执行引擎（Harness）的非敏感配置项（含隔离模式），详见 {@link ConfigRpcService.updateHarnessConfig}。 */

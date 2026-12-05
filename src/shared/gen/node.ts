@@ -30,6 +30,8 @@ export interface ProtoGrpcType {
         TaskStatus: EnumTypeDefinition
         TurnStatus: EnumTypeDefinition
         UsageMetrics: MessageTypeDefinition
+        WarmupHarnessRequest: MessageTypeDefinition
+        WarmupHarnessResponse: MessageTypeDefinition
         WorktreeMode: EnumTypeDefinition
       }
     }

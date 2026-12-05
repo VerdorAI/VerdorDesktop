@@ -5,8 +5,11 @@ import {
   ChevronRight,
   Copy,
   CornerDownRight,
+  FileText,
   History,
+  Image as ImageIcon,
   Layers,
+  MessageCircleQuestion,
   Terminal,
   Zap,
 } from 'lucide-react';
@@ -18,6 +21,7 @@ import { evaluateHarnessFeature } from '@/entities/harness/capabilities';
 import type {
   LiveActivityPhase,
   MessageTimelineItem,
+  TimelineAttachment,
   TimelineItem,
   TimelineTurn,
   ToolCallTimelineItem,
@@ -25,8 +29,13 @@ import type {
 import {
   AskUserQuestionCard,
   isAskUserQuestionToolName,
+  parseAskUserQuestionApproval,
   parseAskUserQuestionInput,
+  parseAskUserQuestionReplyMessage,
+  stripRedundantAskQuestionFallbackText,
   type AskUserQuestionSubmission,
+  type ParsedAskQuestionReply,
+  type ParsedAskUserQuestion,
 } from '@/features/approval/index';
 import { cn } from '@/lib/utils';
 import { useSessionStore } from '@/stores/session.store';
@@ -171,13 +180,34 @@ export const MessageTurn = React.memo(function MessageTurn({
     return -1;
   }, [segments]);
 
+  const turnAskQuestions = React.useMemo<readonly ParsedAskUserQuestion[]>(() => {
+    const list: ParsedAskUserQuestion[] = [];
+    for (const item of turn.items) {
+      if (item.kind !== 'tool_call') continue;
+      const parsed = parseAskUserQuestionInput(item.toolName, item.inputJson);
+      if (parsed) list.push(parsed);
+    }
+    if (pendingApprovals) {
+      for (const approval of pendingApprovals) {
+        const parsed = parseAskUserQuestionApproval(approval);
+        if (parsed) list.push(parsed);
+      }
+    }
+    return list;
+  }, [pendingApprovals, turn.items]);
+
   const assistantPlainText = React.useMemo(() => {
     return turn.items
       .filter((item): item is MessageTimelineItem => item.kind === 'assistant')
-      .map((item) => item.text)
+      .map((item) =>
+        turnAskQuestions.length > 0
+          ? stripRedundantAskQuestionFallbackText(item.text, turnAskQuestions)
+          : item.text,
+      )
+      .filter((text) => text.trim().length > 0)
       .join('\n\n')
       .trim();
-  }, [turn.items]);
+  }, [turn.items, turnAskQuestions]);
 
   const checkpointEval = React.useMemo(
     () => evaluateHarnessFeature(capabilities ?? null, 'checkpointUndo'),
@@ -349,6 +379,24 @@ export const MessageTurn = React.memo(function MessageTurn({
     >
       {segments.map((seg, idx) => {
         if (seg.kind === 'user') {
+          const deltaPrefix = parseContextDeltaPrefix(seg.item.text);
+          const askReply =
+            !seg.item.attachments?.length
+              ? parseAskUserQuestionReplyMessage(deltaPrefix ? deltaPrefix.body : seg.item.text)
+              : null;
+
+          // AskUserQuestion 提交完毕后的答复属于独立语义的问答确认块，不作为普通用户输入气泡呈现。
+          if (askReply) {
+            const receiptNode = (
+              <AskQuestionReplyReceipt
+                key={seg.item.id}
+                reply={askReply}
+                contextDelta={deltaPrefix}
+              />
+            );
+            return isPrecision ? renderPrecisionRow(seg.item.id, 'DONE', receiptNode) : receiptNode;
+          }
+
           if (isPrecision) {
             return renderPrecisionRow(
               seg.item.id,
@@ -357,7 +405,7 @@ export const MessageTurn = React.memo(function MessageTurn({
                 data-slot="user-message"
                 className="rounded-xl border border-border/75 bg-secondary/75 px-3.5 py-2.5 text-[14px] leading-[1.6] text-foreground break-words"
               >
-                <UserMessageContent text={seg.item.text} />
+                <UserMessageContent text={seg.item.text} attachments={seg.item.attachments} />
               </div>,
             );
           }
@@ -368,7 +416,7 @@ export const MessageTurn = React.memo(function MessageTurn({
                   data-slot="user-message"
                   className="w-full rounded-r-xl border-l-2 border-primary/55 bg-secondary/55 px-4 py-2.5 text-[14.5px] leading-[1.68] text-foreground break-words"
                 >
-                  <UserMessageContent text={seg.item.text} />
+                  <UserMessageContent text={seg.item.text} attachments={seg.item.attachments} />
                 </div>
               </div>
             );
@@ -379,13 +427,18 @@ export const MessageTurn = React.memo(function MessageTurn({
                 data-slot="user-message"
                 className="max-w-[82%] rounded-2xl border border-border/60 bg-secondary px-4 py-2.5 text-[14.5px] leading-[1.6] text-foreground break-words"
               >
-                <UserMessageContent text={seg.item.text} />
+                <UserMessageContent text={seg.item.text} attachments={seg.item.attachments} />
               </div>
             </div>
           );
         }
 
         if (seg.kind === 'steer' || seg.kind === 'follow_up') {
+          const askReply = parseAskUserQuestionReplyMessage(seg.item.text);
+          if (askReply) {
+            const receiptNode = <AskQuestionReplyReceipt key={seg.item.id} reply={askReply} />;
+            return isPrecision ? renderPrecisionRow(seg.item.id, 'DONE', receiptNode) : receiptNode;
+          }
           const isSteer = seg.kind === 'steer';
           const node = (
             <div className="max-w-[78%] rounded-2xl border border-border/80 bg-secondary/75 px-3.5 py-2 text-[13.5px] leading-[1.55] text-foreground">
@@ -418,10 +471,17 @@ export const MessageTurn = React.memo(function MessageTurn({
         }
 
         if (seg.kind === 'assistant') {
+          const cleanedText =
+            turnAskQuestions.length > 0
+              ? stripRedundantAskQuestionFallbackText(seg.item.text, turnAskQuestions)
+              : seg.item.text;
+          if (!cleanedText.trim()) {
+            return null;
+          }
           const prose = (
             <AssistantProse
               key={seg.item.id}
-              text={seg.item.text}
+              text={cleanedText}
               isStreaming={isActiveTurn && idx === segments.length - 1}
             />
           );
@@ -592,16 +652,81 @@ function formatTurnShortClock(unixMs: number): string {
 // 私有用户消息前置变更折叠条与分段归并辅助
 // ==============================
 
-const UserMessageContent: React.FC<{ readonly text: string }> = ({ text }) => {
+function formatUserAttachmentSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '';
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10240 ? 1 : 0)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+const UserMessageAttachments: React.FC<{ readonly attachments: readonly TimelineAttachment[] }> = ({
+  attachments,
+}) => {
+  if (attachments.length === 0) return null;
+  return (
+    <div data-slot="user-message-attachments" className="flex flex-wrap items-center gap-2 select-none">
+      {attachments.map((att, idx) => {
+        const isImage =
+          att.kind === 'ATTACHMENT_KIND_IMAGE' ||
+          att.mimeType.toLowerCase().startsWith('image/');
+        const sizeLabel = formatUserAttachmentSize(att.sizeBytes);
+        return (
+          <div
+            key={`${att.name}-${idx}`}
+            data-slot="user-message-attachment"
+            title={att.localPath || att.name}
+            className="flex max-w-full items-center gap-2 rounded-xl border border-border/75 bg-background/65 py-1.5 pr-2.5 pl-1.5 text-[11.5px]"
+          >
+            {isImage && att.thumbnailDataUrl ? (
+              <img
+                src={att.thumbnailDataUrl}
+                alt={att.name}
+                className="size-10 shrink-0 rounded-lg border border-border/70 object-cover"
+              />
+            ) : (
+              <div className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-card text-muted-foreground">
+                {isImage ? (
+                  <ImageIcon className="size-4 text-primary" strokeWidth={1.75} />
+                ) : (
+                  <FileText className="size-4" strokeWidth={1.75} />
+                )}
+              </div>
+            )}
+            <div className="min-w-0 leading-tight">
+              <div className="max-w-[180px] truncate font-medium text-foreground">{att.name}</div>
+              <div className="font-mono text-[10px] text-muted-foreground">
+                {[att.kind === 'ATTACHMENT_KIND_FILE_LINK' ? '本地路径' : isImage ? '图片' : '文件', sizeLabel]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </div>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+};
+
+const UserMessageContent: React.FC<{
+  readonly text: string;
+  readonly attachments?: readonly TimelineAttachment[];
+}> = ({ text, attachments }) => {
   const [expanded, setExpanded] = React.useState(false);
   const parsed = React.useMemo(() => parseContextDeltaPrefix(text), [text]);
+  const hasAttachments = Boolean(attachments && attachments.length > 0);
 
   if (!parsed) {
-    return <VerdorMarkdown profile="chat-user" content={text} />;
+    return (
+      <div className={hasAttachments && text.trim() ? 'space-y-2' : undefined}>
+        {hasAttachments && attachments ? <UserMessageAttachments attachments={attachments} /> : null}
+        {text.trim() ? <VerdorMarkdown profile="chat-user" content={text} /> : null}
+      </div>
+    );
   }
 
   return (
     <div className="space-y-2">
+      {hasAttachments && attachments ? <UserMessageAttachments attachments={attachments} /> : null}
       <div data-slot="user-context-delta" className="space-y-1.5">
         <button
           type="button"
@@ -655,6 +780,59 @@ function isActivityItem(item: TimelineItem): item is ActivityTimelineNode {
     item.kind === 'approval_resolved'
   );
 }
+
+// 问答确认提交后的独立回执块：区别于普通用户输入气泡，以左对齐幽篁确认卡样式紧凑展示每题选择。
+const AskQuestionReplyReceipt = React.memo(function AskQuestionReplyReceipt({
+  reply,
+  contextDelta,
+}: {
+  reply: ParsedAskQuestionReply;
+  contextDelta?: ParsedContextDeltaPrefix | null;
+}) {
+  return (
+    <div
+      data-slot="ask-question-reply-card"
+      className="rounded-xl border border-border/75 border-l-2 border-l-primary/70 bg-muted/30 px-3.5 py-2.5"
+    >
+      <div className="mb-2 flex flex-wrap items-center gap-1.5 text-[12px]">
+        <MessageCircleQuestion
+          className="size-3.5 shrink-0 text-primary"
+          strokeWidth={1.75}
+          aria-hidden="true"
+        />
+        <span className="font-medium text-foreground">已确认问答</span>
+        <span className="rounded-full bg-secondary px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground tabular">
+          共 {reply.items.length} 项
+        </span>
+        {contextDelta ? (
+          <span className="ml-auto truncate text-[11px] text-muted-foreground" title={contextDelta.summary}>
+            上下文变更 · {contextDelta.count} 项
+          </span>
+        ) : null}
+      </div>
+
+      <dl className="space-y-1.5">
+        {reply.items.map((entry, idx) => (
+          <div
+            key={`${idx}-${entry.question}`}
+            data-slot="ask-question-reply-item"
+            className="flex items-start gap-2 text-[12.5px] leading-snug"
+          >
+            <span className="mt-0.5 inline-flex size-4 shrink-0 items-center justify-center rounded-full bg-primary/12 text-[10px] font-medium text-primary tabular">
+              {idx + 1}
+            </span>
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <dt className="text-[11.5px] text-muted-foreground">{entry.question}</dt>
+              <dd className="select-text font-medium text-foreground whitespace-pre-wrap break-words">
+                {entry.answer}
+              </dd>
+            </div>
+          </div>
+        ))}
+      </dl>
+    </div>
+  );
+});
 
 // 将扁平的 Turn 条目列表按连续性聚合成渲染片段，保证相邻活动节点共享同一条纵向引线。
 function groupTurnSegments(items: readonly TimelineItem[]): TurnSegment[] {

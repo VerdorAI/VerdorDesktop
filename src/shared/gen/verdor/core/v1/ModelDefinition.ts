@@ -13,6 +13,14 @@ export interface ModelDefinition {
   'cost'?: (_verdor_core_v1_ModelCostConfig | null);
   'api'?: (string);
   'baseUrl'?: (string);
+  'output'?: (string)[];
+  'attachment'?: (boolean);
+  'toolCall'?: (boolean);
+  'structuredOutput'?: (boolean);
+  'reasoningEfforts'?: (string)[];
+  'inputLimit'?: (number | string | Long);
+  'status'?: (string);
+  'canonicalId'?: (string);
 }
 
 export interface ModelDefinition__Output {
@@ -25,4 +33,12 @@ export interface ModelDefinition__Output {
   'cost': (_verdor_core_v1_ModelCostConfig__Output | null);
   'api': (string);
   'baseUrl': (string);
+  'output': (string)[];
+  'attachment': (boolean);
+  'toolCall': (boolean);
+  'structuredOutput': (boolean);
+  'reasoningEfforts': (string)[];
+  'inputLimit': (string);
+  'status': (string);
+  'canonicalId': (string);
 }

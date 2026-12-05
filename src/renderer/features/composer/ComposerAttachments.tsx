@@ -23,7 +23,11 @@ export interface ExternalAttachmentItem {
   readonly metaLabel?: string;
   /** 可选本地预览 Data URL / Object URL（图片缩略图用）。 */
   readonly previewUrl?: string;
-  /** 原始浏览器 `File` 对象引用（供后续上传通道消费）。 */
+  /** 可选本机磁盘绝对路径（由 Electron `webUtils.getPathForFile` 提取，供压缩包/大文件走路径链接）。 */
+  readonly localPath?: string;
+  /** 标识该外部文件位于当前工作区/已挂载仓内（发送时自动归一化并入 `@mention` 零拷贝引用）。 */
+  readonly isWorkspaceFile?: boolean;
+  /** 原始浏览器 `File` 对象引用（供多模态图片或轻量文档编码消费）。 */
   readonly file?: File;
 }
 
@@ -117,8 +121,19 @@ export function ComposerAttachments({
               </div>
               <div className="font-mono text-[10px] text-muted-foreground">
                 {imageUnsupported
-                  ? '当前引擎不支持图片'
-                  : [att.metaLabel, att.sizeLabel].filter(Boolean).join(' · ')}
+                  ? att.localPath
+                    ? '引擎不支持图片 · 将传路径'
+                    : '当前引擎不支持图片'
+                  : [
+                      att.isWorkspaceFile
+                        ? '项目内引用'
+                        : att.kind === 'file' && att.localPath
+                          ? '本地路径'
+                          : att.metaLabel,
+                      att.sizeLabel,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
               </div>
             </div>
 

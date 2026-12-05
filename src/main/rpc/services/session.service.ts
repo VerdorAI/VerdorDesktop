@@ -368,6 +368,21 @@ export class SessionRpcService {
         mentions: req.submitTurn.mentions ?? [],
         modelProvider: req.submitTurn.modelProvider ?? '',
         modelId: req.submitTurn.modelId ?? '',
+        ...(req.submitTurn.attachments && req.submitTurn.attachments.length > 0
+          ? {
+              attachments: req.submitTurn.attachments.map((att) => ({
+                name: att.name,
+                mimeType: att.mimeType ?? '',
+                kind: att.kind,
+                ...(att.data && att.data.byteLength > 0 ? { data: Buffer.from(att.data) } : {}),
+                localPath: att.localPath ?? '',
+                sizeBytes: att.sizeBytes ?? att.data?.byteLength ?? 0,
+                ...(att.thumbnailData && att.thumbnailData.byteLength > 0
+                  ? { thumbnailData: Buffer.from(att.thumbnailData) }
+                  : {}),
+              })),
+            }
+          : {}),
       };
     } else if (req.steer) {
       payload.steer = { text: req.steer.text };

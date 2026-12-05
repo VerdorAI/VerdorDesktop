@@ -25,6 +25,7 @@ import {
   formatCompactModelLabel,
   formatRelativeSessionTime,
   formatSessionMountBadge,
+  hasPendingTimelineDecision,
   matchesRepoFilter,
   parseLastReadSeq,
   parseLatestSeq,
@@ -52,6 +53,7 @@ export {
   formatCompactModelLabel,
   formatRelativeSessionTime,
   formatSessionMountBadge,
+  hasPendingTimelineDecision,
   matchesRepoFilter,
   resolveSessionDisplayTitle,
   sortSessionsWithPins,
@@ -105,6 +107,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
   const sessions = useSessionStore((s) => s.sessions);
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
   const activeTurn = useSessionStore((s) => s.activeTurn);
+  const committedTurns = useSessionStore((s) => s.view.committedTurns);
   const pendingApprovalBySession = useSessionStore((s) => s.pendingApprovalBySession);
   const subSessionsByParentId = useSessionStore((s) => s.subSessionsByParentId);
   const activeSessionPendingApprovals = useSessionStore((s) => s.view.pendingApprovals);
@@ -151,6 +154,14 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
     [registeredRepos, selectedFilterRepoId],
   );
 
+  const pendingDecisionBySession = React.useMemo<Readonly<Record<string, number>>>(() => {
+    if (!activeSessionId) return {};
+    if (hasPendingTimelineDecision(committedTurns, activeTurn, activeSessionPendingApprovals)) {
+      return { [activeSessionId]: 1 };
+    }
+    return {};
+  }, [activeSessionId, activeSessionPendingApprovals, activeTurn, committedTurns]);
+
   const sections = React.useMemo(
     () =>
       buildSidebarStatusSections({
@@ -158,6 +169,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
         activeSessionId,
         isActiveTurnRunning: activeTurn?.status === 'running',
         pendingApprovalBySession,
+        pendingDecisionBySession,
         sessionReadSeq,
         pinnedSessionIds,
         localSessionAliases,
@@ -174,6 +186,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
       activeTurn?.status,
       localSessionAliases,
       pendingApprovalBySession,
+      pendingDecisionBySession,
       pinnedSessionIds,
       projectsById,
       selectedFilterRepo,
@@ -335,12 +348,12 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
           {sections.map((section) => {
             const collapsible =
               section.id === 'attention' ||
+              section.id === 'running' ||
               section.id === 'completed_unread' ||
               section.id === 'earlier';
             const isCollapsed = Boolean(collapsedGroups[section.id]);
 
             const hasApproval = section.items.some((i) => i.indicator === 'approval_needed');
-            const hasRunning = section.items.some((i) => i.indicator === 'running');
             const hasFailed = section.items.some((i) => i.indicator === 'failed');
 
             return (
@@ -393,13 +406,25 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                             {hasApproval ? (
                               <span className="size-1.5 rounded-full bg-[var(--verdor-amber)]" />
                             ) : null}
-                            {hasRunning ? (
-                              <span className="size-1.5 rounded-full bg-primary dot-running" />
-                            ) : null}
                             {hasFailed ? (
                               <span className="size-1.5 rounded-full bg-destructive" />
                             ) : null}
                           </span>
+                          <span className="font-mono text-[10.5px] tabular opacity-80">
+                            {section.items.length}
+                          </span>
+                        </span>
+                      </StatusColorLegendHoverCard>
+                    ) : section.id === 'running' ? (
+                      <StatusColorLegendHoverCard scope="running" counts={statusCounts}>
+                        <span
+                          data-slot="sidebar-status-legend-trigger"
+                          className="inline-flex items-center gap-1 rounded px-1 py-0.5 cursor-help tx-fast hover:bg-sidebar-accent hover:text-foreground"
+                        >
+                          <span
+                            className="size-1.5 rounded-full bg-primary dot-running"
+                            aria-hidden="true"
+                          />
                           <span className="font-mono text-[10.5px] tabular opacity-80">
                             {section.items.length}
                           </span>

@@ -22,8 +22,8 @@ import { useUiStore } from '@/stores/ui.store';
  * {@link StatusColorLegendHoverCard} 组件属性。
  */
 export interface StatusColorLegendHoverCardProps {
-  /** 图例作用域：`'attention'` 展示四态书脊完整图例，`'unread'` 展示藏蓝未读专项图例。 */
-  scope: 'attention' | 'unread';
+  /** 图例作用域：`'attention'` 展示需处理（待审批/决策、已失败），`'running'` 展示进行中，`'unread'` 展示藏蓝未读专项图例。 */
+  scope: 'attention' | 'running' | 'unread';
   /** 各状态当前实时会话计数。 */
   counts: { approval: number; running: number; failed: number; unread: number };
   /** 触发悬停说明浮卡的组头色点或计数元素。 */
@@ -112,34 +112,31 @@ export const StatusColorLegendHoverCard: React.FC<StatusColorLegendHoverCardProp
         },
       ];
     }
+    if (scope === 'running') {
+      return [
+        {
+          key: 'running',
+          label: '进行中',
+          description: '智能体正在执行当前回合任务，无需立即介入',
+          barClassName: 'bg-primary verdor-spine-running',
+          count: counts.running,
+        },
+      ];
+    }
     return [
       {
         key: 'approval',
-        label: '待审批',
-        description: '存在需要你确认后才能继续的操作',
+        label: '待审批 / 待决策',
+        description: '存在需要你审批授权或回答选择后才能继续的操作',
         barClassName: 'bg-[var(--verdor-amber)]',
         count: counts.approval,
       },
       {
-        key: 'running',
-        label: '进行中',
-        description: '智能体正在执行当前回合任务',
-        barClassName: 'bg-primary verdor-spine-running',
-        count: counts.running,
-      },
-      {
         key: 'failed',
         label: '已失败',
-        description: '上一轮执行出现异常并已停止',
+        description: '上一轮执行出现异常并已停止，需要排查或重试',
         barClassName: 'bg-destructive',
         count: counts.failed,
-      },
-      {
-        key: 'unread',
-        label: '已完成待查看',
-        description: '后台已结束并有尚未查阅的新回复',
-        barClassName: 'bg-[var(--verdor-lapis)]',
-        count: counts.unread,
       },
     ];
   }, [counts.approval, counts.failed, counts.running, counts.unread, scope]);
@@ -180,7 +177,11 @@ export const StatusColorLegendHoverCard: React.FC<StatusColorLegendHoverCardProp
           >
             <div className="mb-2 flex items-center justify-between">
               <span className="text-[11.5px] font-medium text-foreground">
-                {scope === 'unread' ? '待查看状态说明' : '状态色条说明'}
+                {scope === 'unread'
+                  ? '待查看状态说明'
+                  : scope === 'running'
+                    ? '进行中状态说明'
+                    : '需处理状态说明'}
               </span>
               <span className="text-[10.5px] text-muted-foreground">按优先级排列</span>
             </div>
