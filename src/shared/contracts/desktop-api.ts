@@ -13,6 +13,13 @@ import type { ConnectionDesktopApi } from './apis/connection';
 import type { PluginPreviewBridge } from './apis/plugin';
 import type { DesktopProjectBridge } from './apis/project.api';
 import type {
+  DesktopQuitGuardBridge,
+  QuitGuardConfirmReason,
+  QuitGuardPhase,
+  QuitGuardPlatform,
+  QuitGuardState,
+} from './apis/quit-guard';
+import type {
   DesktopPackageUpdateStatus,
   DesktopSelfUpdateInfo,
   DesktopUpdaterBridge,
@@ -47,12 +54,17 @@ export type {
   DesktopEventSubscriptions,
   DesktopPackageUpdateStatus,
   DesktopProjectBridge,
+  DesktopQuitGuardBridge,
   DesktopSelfUpdateInfo,
   DesktopUpdaterBridge,
   DesktopUpdaterSnapshot,
   DesktopWorkspaceBridge,
   LinkedServiceUpdateInfo,
   PluginPreviewBridge,
+  QuitGuardConfirmReason,
+  QuitGuardPhase,
+  QuitGuardPlatform,
+  QuitGuardState,
   SessionBootstrapBridge,
   SessionDesktopApi,
   SessionForkBridge,
@@ -81,6 +93,7 @@ export interface VerdorDesktopApi
     Partial<WorkspaceDirectBridge>,
     Partial<SessionBootstrapBridge>,
     Partial<SessionForkBridge>,
+    Partial<DesktopQuitGuardBridge>,
     ConnectionDesktopApi,
     SessionDesktopApi,
     BackgroundDesktopApi,

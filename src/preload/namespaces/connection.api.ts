@@ -11,7 +11,7 @@
 
 import { ipcRenderer, type IpcRendererEvent } from 'electron';
 import { IPC_EVENTS, IPC_INVOKE } from '../../shared/contracts/channels';
-import type { VerdorDesktopApi } from '../../shared/contracts/desktop-api';
+import type { QuitGuardState, VerdorDesktopApi } from '../../shared/contracts/desktop-api';
 import type {
   ConnectionConfig,
   ConnectionState,
@@ -73,6 +73,7 @@ export type ConnectionPreloadApi = Pick<
   | 'onConnectionState'
   | 'onNotice'
   | 'onStreamError'
+  | 'onQuitGuardState'
 >;
 
 /**
@@ -106,4 +107,5 @@ export const connectionApi: ConnectionPreloadApi = {
   onConnectionState: (cb) => subscribeIpcEvent<ConnectionState>(IPC_EVENTS.connectionState, cb),
   onNotice: (cb) => subscribeIpcEvent<NoticeFrame__Output>(IPC_EVENTS.noticeFrame, cb),
   onStreamError: (cb) => subscribeIpcEvent<StreamErrorEvent>(IPC_EVENTS.streamError, cb),
+  onQuitGuardState: (cb) => subscribeIpcEvent<QuitGuardState>(IPC_EVENTS.quitGuardState, cb),
 };

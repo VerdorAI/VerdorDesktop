@@ -11,6 +11,7 @@ import type {
   DesktopBrowserBridge,
   DesktopProjectBridge,
   DesktopUpdaterBridge,
+  QuitGuardState,
   VerdorClient,
   VerdorDesktopApi,
 } from '@shared/contracts/desktop-api';
@@ -813,6 +814,14 @@ export class ElectronIpcAdapter implements VerdorClient {
   onStreamError(cb: (info: StreamErrorEvent) => void): () => void {
     if (typeof this.bridge.onStreamError === 'function') {
       return this.bridge.onStreamError(cb);
+    }
+    return () => {};
+  }
+
+  /** 订阅主进程键盘退出防误触状态快照，返回幂等注销函数。 */
+  onQuitGuardState(cb: (state: QuitGuardState) => void): () => void {
+    if (typeof this.bridge.onQuitGuardState === 'function') {
+      return this.bridge.onQuitGuardState(cb);
     }
     return () => {};
   }

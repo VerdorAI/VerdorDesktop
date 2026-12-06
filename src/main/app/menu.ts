@@ -11,6 +11,16 @@ import type { WindowManager } from './window-manager';
 export interface ApplicationMenuOptions {
   /** 主进程窗口管理器，用于响应菜单项及全局快捷键对主窗口的聚焦或重建。 */
   windowManager: WindowManager;
+  /**
+   * 键盘快捷键（`Command+Q` / `Ctrl+Q`）经原生菜单触发时的防误触兜底回调；
+   * 未提供时回退为直接调用 `app.quit()`。
+   */
+  onQuitAccelerator?: () => void;
+  /**
+   * 用户通过鼠标显式点击菜单「退出」项时的直接退出回调；
+   * 未提供时默认调用 `app.quit()`。
+   */
+  onDirectQuit?: () => void;
 }
 
 /**
@@ -29,12 +39,31 @@ export interface ApplicationMenuOptions {
 export function setupApplicationMenu(options: ApplicationMenuOptions): void {
   // macOS 强制将首个菜单作为系统级应用菜单，且文件关闭与窗口角色语义与 Win/Linux 不同
   const isMac = process.platform === 'darwin';
+  const appName = app.name || '幽篁 · Verdor';
+  const triggerDirectQuit = () => {
+    if (options.onDirectQuit) {
+      options.onDirectQuit();
+      return;
+    }
+    app.quit();
+  };
+  const quitMenuItem: MenuItemConstructorOptions = {
+    label: isMac ? `退出 ${appName}` : '退出',
+    accelerator: isMac ? 'Command+Q' : 'Ctrl+Q',
+    click: (_menuItem, _focusedWindow, event) => {
+      if (event?.triggeredByAccelerator && options.onQuitAccelerator) {
+        options.onQuitAccelerator();
+        return;
+      }
+      triggerDirectQuit();
+    },
+  };
 
   const template: MenuItemConstructorOptions[] = [];
 
   if (isMac) {
     template.push({
-      label: app.name || '幽篁 · Verdor',
+      label: appName,
       submenu: [
         { role: 'about' },
         { type: 'separator' },
@@ -44,7 +73,7 @@ export function setupApplicationMenu(options: ApplicationMenuOptions): void {
         { role: 'hideOthers' },
         { role: 'unhide' },
         { type: 'separator' },
-        { role: 'quit' },
+        quitMenuItem,
       ],
     });
   }
@@ -61,7 +90,7 @@ export function setupApplicationMenu(options: ApplicationMenuOptions): void {
           },
         },
         { type: 'separator' },
-        isMac ? { role: 'close' } : { role: 'quit' },
+        isMac ? { role: 'close' } : quitMenuItem,
       ],
     },
     {

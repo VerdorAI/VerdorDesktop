@@ -78,6 +78,12 @@ const HIGH_FREQUENCY_SHORTCUTS: readonly ShortcutEntry[] = Object.freeze([
     description: '按优先级依次关闭弹窗、确认框、设置卡片与侧滑层',
     combo: 'escape',
   },
+  {
+    id: 'quit-app',
+    label: '安全退出应用',
+    description: '连按两次或持续长按确认退出，防止编码时误触关闭',
+    combo: 'mod+q',
+  },
 ]);
 
 // ==============================

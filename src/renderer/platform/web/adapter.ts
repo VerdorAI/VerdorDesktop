@@ -754,6 +754,11 @@ export class WebConnectAdapter implements VerdorClient {
     return this.streamHub.onStreamError(cb);
   }
 
+  /** 纯 Web 运行时不存在桌面级进程退出快捷键，返回幂等空注销函数。 */
+  onQuitGuardState(): () => void {
+    return () => {};
+  }
+
   /** 释放微批定时器并中止全部活动会话与后台流订阅（幂等可重复调用）。 */
   dispose(): void {
     this.streamHub.dispose();

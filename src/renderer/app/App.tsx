@@ -4,6 +4,7 @@
 
 import React from 'react';
 import { RouterProvider } from '@tanstack/react-router';
+import { QuitGuardHud } from '@/components/common/QuitGuardHud';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { ErrorBoundary } from '@/app/ErrorBoundary';
 import { Providers } from '@/app/Providers';
@@ -34,6 +35,7 @@ export const App: React.FC = () => (
     <TooltipProvider>
       <Providers>
         <AppRouterHost />
+        <QuitGuardHud />
       </Providers>
     </TooltipProvider>
   </ErrorBoundary>

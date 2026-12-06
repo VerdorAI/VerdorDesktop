@@ -263,4 +263,6 @@ export const IPC_EVENTS = {
   browserNavigationState: 'verdor:event:browser-navigation-state',
   /** 桌面与外部服务联合更新状态变化推送事件。 */
   updaterStateChanged: 'verdor:event:updater-state-changed',
+  /** 快捷键退出防误触（双击或长按确认）状态变化推送事件。 */
+  quitGuardState: 'verdor:event:quit-guard-state',
 } as const;

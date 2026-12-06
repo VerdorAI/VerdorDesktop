@@ -33,6 +33,8 @@ import { app, nativeImage } from 'electron';
 import {
   acquireSingleInstanceLock,
   installAppSessionPermissions,
+  installQuitGuardHandlers,
+  QuitGuardController,
   registerAppLifecycle,
   resolveAppResourceIconPath,
   setupApplicationMenu,
@@ -118,12 +120,31 @@ if (hasSingleInstanceLock) {
       trayManager.setStatus(state.status);
     });
 
-    setupApplicationMenu({ windowManager });
+    const quitGuard = new QuitGuardController({
+      hasVisibleWindow: () => {
+        const win = windowManager?.getMainWindow();
+        return Boolean(win && !win.isDestroyed() && win.isVisible() && !win.isMinimized());
+      },
+      onStateChange: (state) => {
+        broadcastToWindows(IPC_EVENTS.quitGuardState, state);
+      },
+      onConfirmQuit: () => {
+        app.quit();
+      },
+    });
+    const uninstallQuitGuard = installQuitGuardHandlers(quitGuard);
+
+    setupApplicationMenu({
+      windowManager,
+      onQuitAccelerator: () => quitGuard.handleMenuAccelerator(),
+      onDirectQuit: () => app.quit(),
+    });
     registerAppLifecycle({
       connectionManager,
       windowManager,
       trayManager,
       unregisterIpc: () => {
+        uninstallQuitGuard();
         uninstallSessionPermissions();
         unregisterPluginProtocol();
         unregisterIpc();

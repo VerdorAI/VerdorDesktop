@@ -39,6 +39,23 @@ export {
   type PermissionSessionLike,
   type PermissionWebContentsLike,
 } from './permissions';
+export {
+  DEFAULT_MAC_REPEAT_GRACE_MS,
+  DEFAULT_MAC_REPEAT_HEARTBEAT_TIMEOUT_MS,
+  DEFAULT_MENU_ACCELERATOR_DEDUPE_MS,
+  DEFAULT_MIN_DOUBLE_TAP_GAP_MS,
+  DEFAULT_QUIT_CONFIRM_ANIMATION_MS,
+  DEFAULT_QUIT_DOUBLE_TAP_WINDOW_MS,
+  DEFAULT_QUIT_HOLD_DURATION_MS,
+  installQuitGuardHandlers,
+  isQuitCancelEscapeInput,
+  isQuitReleaseInput,
+  isQuitShortcutInput,
+  normalizeQuitGuardPlatform,
+  QuitGuardController,
+  type QuitGuardControllerOptions,
+  type QuitGuardInputLike,
+} from './quit-guard';
 export { resolveAppResourceIconPath } from './resource-icons';
 export { setupApplicationMenu, type ApplicationMenuOptions } from './menu';
 export {
