@@ -1,6 +1,8 @@
 import {
   isSubSessionActive,
   isSubSessionSummary,
+  type HarnessInfo__Output,
+  type HarnessKind,
   type PendingApproval__Output,
   type ProjectSummary__Output,
   type RegisteredRepo__Output,
@@ -208,7 +210,7 @@ export function formatRelativeSessionTime(tsMs: number, nowMs: number = Date.now
   return `${date.getMonth() + 1}/${date.getDate()}`;
 }
 
-/** 将模型 ID 规整为侧栏右下角紧凑可读短名。 */
+/** 将模型 ID 规整为侧栏搜索与详情展示的紧凑可读短名。 */
 export function formatCompactModelLabel(modelId?: string | null, provider?: string | null): string {
   const raw = (modelId ?? '').trim();
   if (!raw) {
@@ -244,6 +246,38 @@ export function formatCompactModelLabel(modelId?: string | null, provider?: stri
   }
 
   return tail.length > 16 ? `${tail.slice(0, 15)}…` : tail;
+}
+
+/** 将会话底层 Agent 类型解析为人类可读短名（用于侧栏前置图标提示，严禁暴露裸 `ACP` 或枚举前缀）。 */
+export function formatAgentDisplayLabel(
+  harnessKind?: HarnessKind | string | null,
+  harnesses: readonly HarnessInfo__Output[] = [],
+): string {
+  const kind = String(harnessKind ?? '').trim();
+  if (kind && kind !== 'HARNESS_KIND_ACP' && kind !== '2' && kind !== 'HARNESS_KIND_UNSPECIFIED' && kind !== '0') {
+    const matched = harnesses.find((h) => String(h.kind) === kind);
+    const displayName = matched?.displayName?.trim();
+    if (displayName) return displayName;
+  }
+  switch (kind) {
+    case 'HARNESS_KIND_BAMBOO':
+    case '1':
+      return 'Bamboo';
+    case 'HARNESS_KIND_ANTIGRAVITY':
+    case '3':
+      return 'Antigravity';
+    case 'HARNESS_KIND_PI':
+    case '4':
+      return 'Pi';
+    case 'HARNESS_KIND_CLAUDE_CODE':
+    case '5':
+      return 'Claude Code';
+    case 'HARNESS_KIND_CODEX':
+    case '6':
+      return 'Codex';
+    default:
+      return '智能体';
+  }
 }
 
 /**

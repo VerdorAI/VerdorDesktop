@@ -614,4 +614,93 @@ describe('RightFilesPane · 双通路预览路由、hasDiff 兜底与搜索扁�
       fsViewMode: 'diff',
     });
   });
+
+  it('FileTree 支持双击固定（onPin），且多文件标签栏实现单击预览替换、双击固定与关闭回退', async () => {
+    seedActiveSession();
+    const { RightSideCardHeader } = await import('@/features/right-side/RightSideCardHeader');
+
+    // 1. FileTree 双击文件行触发 onPin，且按钮区域双击不误触发
+    const onOpen = vi.fn();
+    const onPin = vi.fn();
+    const treeHarness = mountSimpleComponent(FileTree, {
+      directories: {
+        '': [
+          makeEntry('a/index.ts'),
+          makeEntry('b/index.ts'),
+          makeEntry('README.md'),
+        ],
+      },
+      expanded: [],
+      selectedPath: null,
+      onExpandedChange: vi.fn(),
+      onOpen,
+      onPin,
+    });
+    const treeEl = treeHarness.render();
+    const readmeRow = findAllElements(treeEl, (el) => el.props['data-slot'] === 'file-tree-row')
+      .find((row) => row.props['data-entry-path'] === 'README.md')!;
+    (readmeRow.props.onDoubleClick as (e: unknown) => void)(makeFakeMouseEvent());
+    expect(onPin).toHaveBeenCalledOnce();
+    expect(onPin).toHaveBeenLastCalledWith(expect.objectContaining({ path: 'README.md' }));
+
+    // 2. 单击打开临时预览标签 -> 再次单击另一个未固定文件时原地替换预览槽位
+    const ui = useUiStore.getState();
+    ui.openFileTabInPane(0, ROOT, 'a/index.ts', { mode: 'source' });
+    expect(useUiStore.getState().panes[0].openFileTabs).toEqual([
+      { root: ROOT, path: 'a/index.ts', pinned: false, mode: 'source' },
+    ]);
+
+    ui.openFileTabInPane(0, ROOT, 'README.md', { mode: 'render' });
+    expect(useUiStore.getState().panes[0].openFileTabs).toEqual([
+      { root: ROOT, path: 'README.md', pinned: false, mode: 'render' },
+    ]);
+
+    // 3. 双击固定后不再被后续单击替换，形成多文件并排标签并记住各自视图模式
+    ui.pinFileTabInPane(0, ROOT, 'README.md');
+    ui.openFileTabInPane(0, ROOT, 'a/index.ts', { pinned: true, mode: 'diff' });
+    ui.openFileTabInPane(0, ROOT, 'b/index.ts', { pinned: false, mode: 'source' });
+    expect(useUiStore.getState().panes[0].openFileTabs).toEqual([
+      { root: ROOT, path: 'README.md', pinned: true, mode: 'render' },
+      { root: ROOT, path: 'a/index.ts', pinned: true, mode: 'diff' },
+      { root: ROOT, path: 'b/index.ts', pinned: false, mode: 'source' },
+    ]);
+
+    // 4. RightSideCardHeader 在红框处渲染多文件标签栏：固定态正体、预览态斜体，且同名 index.ts 显示目录消歧
+    const headerHtml = renderToStaticMarkup(
+      React.createElement(RightSideCardHeader, {
+        paneIdx: 0,
+        pane: useUiStore.getState().panes[0],
+        effectiveActiveTab: 'files',
+        registeredPluginSlots: [],
+        activePluginSlot: null,
+        isMobileViewport: false,
+        isMobileFullscreenSheet: false,
+        headerTitleRef: React.createRef<HTMLDivElement | null>(),
+      }),
+    );
+    expect(headerHtml).toContain('data-slot="files-open-tabs-bar"');
+    expect(headerHtml).toContain('data-file-path="README.md" data-pinned="true"');
+    expect(headerHtml).toContain('data-file-path="b/index.ts" data-pinned="false"');
+    expect(headerHtml).toContain('italic');
+
+    // 5. 切回已固定标签自动恢复各自模式，关闭当前标签切至相邻标签，全部关闭自动合拢 Sheet
+    ui.activateFileTabInPane(0, ROOT, 'a/index.ts');
+    expect(useUiStore.getState().panes[0]).toMatchObject({
+      selectedItemPath: 'a/index.ts',
+      fsViewMode: 'diff',
+    });
+    ui.closeFileTabInPane(0, ROOT, 'a/index.ts');
+    expect(useUiStore.getState().panes[0]).toMatchObject({
+      sheetOpen: true,
+      selectedItemPath: 'b/index.ts',
+      fsViewMode: 'source',
+    });
+    ui.closeFileTabInPane(0, ROOT, 'b/index.ts');
+    ui.closeFileTabInPane(0, ROOT, 'README.md');
+    expect(useUiStore.getState().panes[0]).toMatchObject({
+      sheetOpen: false,
+      selectedItemPath: null,
+      openFileTabs: [],
+    });
+  });
 });

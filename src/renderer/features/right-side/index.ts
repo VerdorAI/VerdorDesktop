@@ -83,9 +83,14 @@ export {
   computeRightCardWidth,
   computeKeepAliveKeys,
   computePaneVerticalGeometry,
+  resolveRightTabDropTarget,
   type RightBlurTransitionSnapshot,
   type ComputeRightCardWidthParams,
   type PaneVerticalGeometry,
+  type RightTabDropTarget,
+  type RightTabRectSnapshot,
+  type RightBoxRect,
+  type ResolveRightTabDropTargetParams,
 } from './rightSideHelpers';
 export {
   SHEET_EXPAND_TRANSITION_MS,

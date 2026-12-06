@@ -13,6 +13,13 @@ import type { ConnectionDesktopApi } from './apis/connection';
 import type { PluginPreviewBridge } from './apis/plugin';
 import type { DesktopProjectBridge } from './apis/project.api';
 import type {
+  DesktopPackageUpdateStatus,
+  DesktopSelfUpdateInfo,
+  DesktopUpdaterBridge,
+  DesktopUpdaterSnapshot,
+  LinkedServiceUpdateInfo,
+} from './apis/updater';
+import type {
   BackgroundDesktopApi,
   SessionBootstrapBridge,
   SessionDesktopApi,
@@ -38,8 +45,13 @@ export type {
   ConnectionDesktopApi,
   DesktopBrowserBridge,
   DesktopEventSubscriptions,
+  DesktopPackageUpdateStatus,
   DesktopProjectBridge,
+  DesktopSelfUpdateInfo,
+  DesktopUpdaterBridge,
+  DesktopUpdaterSnapshot,
   DesktopWorkspaceBridge,
+  LinkedServiceUpdateInfo,
   PluginPreviewBridge,
   SessionBootstrapBridge,
   SessionDesktopApi,
@@ -79,6 +91,8 @@ export interface VerdorDesktopApi
   readonly browser?: DesktopBrowserBridge;
   /** 虚拟项目空间与项目库桥接（Wave 2 接入前或连接旧版守护进程时可缺省）。 */
   readonly project?: DesktopProjectBridge;
+  /** 桌面端与外部/远端服务联合检查更新及安装包增量升级桥接（纯静态 Web 运行时缺省）。 */
+  readonly updater?: DesktopUpdaterBridge;
 }
 
 /**

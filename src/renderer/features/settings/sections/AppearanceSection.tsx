@@ -10,6 +10,7 @@ import { getPlatformCapabilities } from '@/platform/runtime';
 import { usePetStore, type PetPlacement } from '@/stores/pet.store';
 import {
   useUiStore,
+  type BoardPlacement,
   type ChatStageStyle,
   type MarkdownReadingScale,
   type MarkdownStreamingStyle,
@@ -83,6 +84,11 @@ const CHAT_STAGE_STYLE_OPTIONS: readonly SettingsSegmentOption<ChatStageStyle>[]
   },
 ]);
 
+const BOARD_PLACEMENT_OPTIONS: readonly SettingsSegmentOption<BoardPlacement>[] = Object.freeze([
+  { value: 'embedded', label: '内部看板', dataSlot: 'settings-board-embedded-option' },
+  { value: 'floating', label: '悬浮看板', dataSlot: 'settings-board-floating-option' },
+]);
+
 /**
  * `[Renderer]` 设置大卡片「通用与外观」分区。
  *
@@ -107,6 +113,8 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({ focusRowId
   const setMarkdownStreamingStyle = useUiStore((s) => s.setMarkdownStreamingStyle);
   const chatStageStyle = useUiStore((s) => s.chatStageStyle);
   const setChatStageStyle = useUiStore((s) => s.setChatStageStyle);
+  const boardPlacement = useUiStore((s) => s.boardPlacement);
+  const setBoardPlacement = useUiStore((s) => s.setBoardPlacement);
 
   const petPlacement = usePetStore((s) => s.placement);
   const setPetPlacement = usePetStore((s) => s.setPlacement);
@@ -217,6 +225,21 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({ focusRowId
               </Button>
             ) : null}
           </div>
+        </SettingsRow>
+
+        <SettingsRow
+          rowId="settings-row-board-placement"
+          focused={focusRowId === 'settings-row-board-placement'}
+          dataSlot="settings-board-placement"
+          title="实况看板形态"
+          description="新对话启动完成后默认按此形态展开实况看板，可停靠右侧面板或悬浮于对话区"
+        >
+          <SettingsSegmentedControl
+            value={boardPlacement}
+            options={BOARD_PLACEMENT_OPTIONS}
+            onChange={setBoardPlacement}
+            ariaLabel="实况看板形态"
+          />
         </SettingsRow>
 
         <SettingsRow

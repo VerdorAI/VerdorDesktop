@@ -8,6 +8,7 @@ import { AnimatePresence, m, type Transition } from 'motion/react';
 import { CommandPalette } from '@/components/common/CommandPalette';
 import { ToastViewport } from '@/components/common/ToastViewport';
 import { Drawer, DrawerContent, DrawerTitle } from '@/components/ui/drawer';
+import { serializeEditorToMarkup } from '@/features/composer';
 import { DiagnosticsModal } from '@/features/harness-config';
 import { FloatingBoardOverlay, RightSideStack } from '@/features/right-side';
 import { SettingsModal } from '@/features/settings';
@@ -186,9 +187,29 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
         id: 'workbench.newSession',
         combo: 'mod+n',
         description: '新建对话',
-        allowInInput: false,
-        handler: () => {
-          useSessionStore.getState().openNewSessionDraft('');
+        allowInInput: true,
+        handler: (event) => {
+          const ui = useUiStore.getState();
+          if (ui.commandPaletteOpen) ui.setCommandPaletteOpen(false);
+          if (ui.settingsModalOpen) ui.closeSettingsModal();
+          if (ui.editSessionModalId) ui.closeEditSessionModal();
+          if (ui.diagnosticsModalOpen) ui.setDiagnosticsModalOpen(false);
+
+          const focusedDraft = extractFocusedComposerDraft(event.target, pathnameRef.current);
+          const sessionStore = useSessionStore.getState();
+          const alreadyOnWelcome =
+            !sessionStore.activeSessionId &&
+            /^\/nodes\/[^/]+\/?$/.test(pathnameRef.current);
+
+          if (focusedDraft?.mode === 'welcome' && alreadyOnWelcome) {
+            focusedDraft.editorEl.focus?.();
+            return;
+          }
+
+          sessionStore.openNewSessionDraft('');
+          if (focusedDraft && focusedDraft.markup.trim().length > 0) {
+            sessionStore.setWelcomeDraftMarkup(focusedDraft.markup);
+          }
           useProjectStore.getState().setDraftRepoIds([]);
           const nodeId =
             useConnectionStore.getState().activeNodeId ??
@@ -448,4 +469,44 @@ function readViewportWidth(): number {
 function extractNodeIdFromPath(pathname: string): string | null {
   const match = /^\/nodes\/([^/]+)/.exec(pathname);
   return match ? decodeURIComponent(match[1]) : null;
+}
+
+// 若触发全局新建快捷键时焦点正位于对话输入框内，则提取其当前实时排版的 markup 与所处模式。
+function extractFocusedComposerDraft(
+  target: EventTarget | null,
+  pathname: string,
+): { editorEl: HTMLElement; mode: 'welcome' | 'chat'; markup: string } | null {
+  const candidate =
+    (target && typeof target === 'object' ? target : null) ??
+    (typeof document !== 'undefined' ? document.activeElement : null);
+  if (!candidate || typeof candidate !== 'object') {
+    return null;
+  }
+  const el = candidate as {
+    closest?: (selector: string) => Element | null;
+  };
+  if (typeof el.closest !== 'function') {
+    return null;
+  }
+
+  const directEditor = el.closest('[data-slot="composer-inline-editor"]') as HTMLElement | null;
+  const cardEditor = directEditor
+    ? null
+    : ((el.closest('[data-slot="composer-floating-card"]')?.querySelector?.(
+        '[data-slot="composer-inline-editor"]',
+      ) as HTMLElement | null) ?? null);
+  const editorEl = directEditor ?? cardEditor;
+  if (!editorEl) {
+    return null;
+  }
+
+  const rawMode = editorEl.dataset?.composerMode;
+  const mode: 'welcome' | 'chat' =
+    rawMode === 'welcome' || rawMode === 'chat'
+      ? rawMode
+      : pathname.includes('/sessions/') || Boolean(useSessionStore.getState().activeSessionId)
+        ? 'chat'
+        : 'welcome';
+  const markup = serializeEditorToMarkup(editorEl);
+  return { editorEl, mode, markup };
 }

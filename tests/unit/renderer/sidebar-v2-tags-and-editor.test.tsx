@@ -352,14 +352,85 @@ describe('Sidebar v2 (design/0007 + design/0027): 3-tier grouping, readSeq persi
       }),
     );
 
-    // 侧栏渲染主标签名称与 +1 折叠计数
-    expect(html).toContain('data-slot="session-sidebar-tag"');
+    // 第一行最前面渲染 Agent 品牌标（优先于对话标题），且不渲染模型名称
+    const agentBadgeIdx = html.indexOf('data-slot="session-agent-badge"');
+    const titleIdx = html.indexOf('排查内存泄漏问题');
+    const freeBadgeIdx = html.indexOf('data-slot="session-free-badge"');
+    const tagBadgeIdx = html.indexOf('data-slot="session-sidebar-tag"');
+    expect(agentBadgeIdx).toBeGreaterThan(-1);
+    expect(titleIdx).toBeGreaterThan(agentBadgeIdx);
+    expect(html).not.toContain('data-slot="session-model-badge"');
+    expect(html).not.toContain('Sonnet 4.6');
+
+    // 侧栏第二行右下角渲染主标签名称与 +1 折叠计数
+    expect(tagBadgeIdx).toBeGreaterThan(freeBadgeIdx);
     expect(html).toContain('紧急排查');
     expect(html).toContain('+1');
     // 硬红线：Sidebar 行内严禁展示 AI 字样或星光符号
     expect(html).not.toContain('AI 标注');
     expect(html).not.toContain('✦');
     expect(html).not.toMatch(/>AI</);
+  });
+
+  it('shows Agent icon (not model icon) before title for Bamboo/Antigravity sessions with mount badge', async () => {
+    const bambooSession = makeSession({
+      sessionId: 's-bamboo-gemini',
+      title: '层级覆盖问题排查',
+      harnessKind: 'HARNESS_KIND_BAMBOO',
+      modelProvider: 'google',
+      modelId: 'gemini-4-pro',
+      lastReadSeq: '10',
+      updatedUnixMs: String(Date.now() - 5_000),
+      mountedRepos: [
+        {
+          mountId: 'm-1',
+          repoId: 'repo-1',
+          mountAlias: 'VerdorDesktop',
+          originRootPath: '/work/VerdorDesktop',
+          activeTargetPath: '/work/VerdorDesktop',
+          activeWorktreeBranch: 'main',
+          status: 'active',
+          isWorktree: false,
+          sortOrder: 0,
+        },
+      ],
+      tags: [
+        {
+          tagId: 'tag-bug',
+          name: '紧急排查',
+          icon: 'bug',
+          colorToken: 'red',
+          origin: 'TAG_ORIGIN_USER',
+          taggedByModel: '',
+          reason: '',
+          createdUnixMs: String(Date.now()),
+        },
+      ],
+    });
+
+    useSessionStore.setState({
+      sessions: [bambooSession],
+      activeSessionId: null,
+    });
+
+    const router = await createRouterAt('/nodes/local-node/sessions/s-bamboo-gemini');
+    const html = renderToStaticMarkup(
+      React.createElement(RouterContextProvider, {
+        router,
+        children: React.createElement(ProjectTree),
+      }),
+    );
+
+    expect(html).toContain('data-slot="session-agent-badge"');
+    expect(html).toContain('data-brand-id="bamboo"');
+    expect(html).not.toContain('data-brand-id="gemini"');
+    expect(html).not.toContain('Gemini 4');
+    expect(html).not.toContain('data-slot="session-model-badge"');
+
+    const mountBadgeIdx = html.indexOf('data-slot="session-mount-badge"');
+    const tagBadgeIdx = html.indexOf('data-slot="session-sidebar-tag"');
+    expect(mountBadgeIdx).toBeGreaterThan(-1);
+    expect(tagBadgeIdx).toBeGreaterThan(mountBadgeIdx);
   });
 
   it('parses context delta prefix cleanly and renders collapsible prefix bar in MessageTurn', () => {

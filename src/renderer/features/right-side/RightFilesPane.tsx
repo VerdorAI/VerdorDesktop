@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { AtSign, ChevronsDownUp, ChevronsRight, LocateFixed } from 'lucide-react';
+import { AtSign, ChevronsDownUp, ChevronsRight, LocateFixed, RefreshCw } from 'lucide-react';
 import type { DirectoryEntry__Output, MentionCandidate__Output } from '@shared/types/index';
 import { SearchFilterInput } from '@/components/common/SearchFilterInput';
 import { FileTypeColorIcon } from '@/components/icons';
@@ -61,6 +61,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({ paneIdx, pane, c
   const [query, setQuery] = React.useState(pane.fsFilter.trim());
   const [found, setFound] = React.useState<MentionCandidate__Output[]>([]);
   const [searching, setSearching] = React.useState(false);
+  const [refreshing, setRefreshing] = React.useState(false);
   const [searchError, setSearchError] = React.useState<string | null>(null);
   const [treeError, setTreeError] = React.useState<string | null>(null);
   const requests = React.useRef(new Set<string>());
@@ -84,12 +85,23 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({ paneIdx, pane, c
     }
   }, [pane.fsFilter, query]);
 
+  const openPathsForRoot = React.useMemo(() => {
+    const paths = pane.openFileTabs
+      .filter((tab) => !tab.root || tab.root === root)
+      .map((tab) => tab.path);
+    if (selected && !paths.includes(selected)) {
+      paths.push(selected);
+    }
+    return paths;
+  }, [pane.openFileTabs, root, selected]);
+
   React.useEffect(() => {
     if (!root) return;
     ws().ensureWorkspaceWatch(root);
     if (!rightOpen) return;
     void ws().loadWorkspaceGit(root, { silent: Boolean(ws().gitStatusByRoot[root]) });
-  }, [root, rightOpen, ws]);
+    void ws().revalidateWorkspaceFiles(root, openPathsForRoot);
+  }, [root, rightOpen, ws]); // eslint-disable-line react-hooks/exhaustive-deps
 
   React.useEffect(() => {
     if (!root || !rightOpen || flat) return;
@@ -174,18 +186,28 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({ paneIdx, pane, c
     ui().pushToast(`已引用 ${getFileBasename(path)}`);
   };
 
-  const open = (path: string, targetMode: 'auto' | 'diff' = 'auto') => {
+  const open = (path: string, targetMode: 'auto' | 'diff' = 'auto', pinned = false) => {
     const kind = getFilePreviewKind(path);
+    const resolvedMode =
+      targetMode === 'diff' ? 'diff' : kind === 'source' ? 'source' : 'render';
     ws().selectFile(path);
-    ui().selectItemForSheet(paneIdx, path);
-    ui().setPaneFsViewMode(
-      paneIdx,
-      targetMode === 'diff' ? 'diff' : kind === 'source' ? 'source' : 'render',
-    );
+    ui().openFileTabInPane(paneIdx, root, path, { pinned, mode: resolvedMode });
+    if (root) {
+      ws().ensureWorkspaceWatch(root, { force: true });
+    }
   };
 
   const openDiff = (path: string) => {
-    open(path, 'diff');
+    open(path, 'diff', false);
+  };
+
+  const refreshFiles = () => {
+    if (!root || refreshing) return;
+    setRefreshing(true);
+    void Promise.allSettled([
+      ws().revalidateWorkspaceFiles(root, openPathsForRoot),
+      ws().loadWorkspaceGit(root, { silent: true }),
+    ]).finally(() => setRefreshing(false));
   };
 
   const locate = (path: string) => {
@@ -246,8 +268,21 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({ paneIdx, pane, c
           <span className="truncate font-mono text-[length:var(--code-font-size)]" title={root}>
             {activeMount?.mountAlias || getFileBasename(root) || '未关联项目'}
           </span>
-          <button type="button" className={action} title="折叠全部" aria-label="折叠全部" disabled={!root || !expanded.length}
-            onClick={() => ws().setExpandedDirs(root, [])}><ChevronsDownUp className="size-4" strokeWidth={1.75} /></button>
+          <div className="flex shrink-0 items-center gap-0.5">
+            <button
+              type="button"
+              data-slot="files-refresh-btn"
+              className={action}
+              title="刷新文件列表"
+              aria-label="刷新文件列表"
+              disabled={!root || refreshing}
+              onClick={refreshFiles}
+            >
+              <RefreshCw className={cn('size-3.5', refreshing && 'animate-spin')} strokeWidth={1.75} />
+            </button>
+            <button type="button" className={action} title="折叠全部" aria-label="折叠全部" disabled={!root || !expanded.length}
+              onClick={() => ws().setExpandedDirs(root, [])}><ChevronsDownUp className="size-4" strokeWidth={1.75} /></button>
+          </div>
         </div>
         {!root ? (
           <UnmountedWorkspaceEmptyState moduleLabel="工作区文件树与源码预览" />
@@ -281,6 +316,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({ paneIdx, pane, c
                       data-slot="right-files-search-open-btn"
                       className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left"
                       onClick={() => open(path)}
+                      onDoubleClick={() => open(path, 'auto', true)}
                     >
                       <FileTypeColorIcon filePath={path} size={14} className="shrink-0" />
                       <span className="min-w-0 flex-1 truncate font-mono text-[length:var(--code-font-size)]">{path}</span>
@@ -325,6 +361,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({ paneIdx, pane, c
               gitStatusByPath={gitStatusByPath}
               onExpandedChange={(paths) => ws().setExpandedDirs(root, paths)}
               onOpen={(entry) => open(entry.path)}
+              onPin={(entry) => open(entry.path, 'auto', true)}
               onOpenDiff={(entry) => openDiff(entry.path)}
               renderActions={renderQuote}
             />

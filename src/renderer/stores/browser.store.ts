@@ -127,6 +127,8 @@ export interface BrowserStoreState {
     targetPane?: BrowserPaneKey,
     options?: OpenRightBrowserOptions,
   ) => void;
+  /** 跨分栏迁移全部浏览器标签页与视口偏好（Tab 拖拽上下分栏或合并时调用）。 */
+  transferPane: (fromPaneKey: BrowserPaneKey, toPaneKey: BrowserPaneKey) => void;
   /** 清空指定分栏的全部标签页与导航静帧状态（关闭浏览器模块或切换工作区时调用）。 */
   clearPane: (paneKey: BrowserPaneKey) => void;
   /** 重置全部浏览器槽位与探测地址记录。 */
@@ -722,6 +724,38 @@ export const useBrowserStore = create<BrowserStoreState>((set, get) => ({
     }
   },
 
+  transferPane: (fromPaneKey, toPaneKey) => {
+    if (fromPaneKey === toPaneKey) return;
+    clearIssuesForPane(fromPaneKey);
+    set((prev) => {
+      const fromPane = prev.byPane[fromPaneKey];
+      const toPane = prev.byPane[toPaneKey];
+      if (!fromPane.tabs.length && !fromPane.url && !fromPane.inputValue) {
+        return prev;
+      }
+      const reboundTabs = fromPane.tabs.map((tab) => ({
+        ...tab,
+        surfaceKey: makeBrowserTabSurfaceKey(toPaneKey, tab.id),
+        snapshotDataUrl: null,
+      }));
+      const mergedTabs = [...toPane.tabs];
+      for (const tab of reboundTabs) {
+        if (!mergedTabs.some((existing) => existing.id === tab.id)) {
+          mergedTabs.push(tab);
+        }
+      }
+      const nextActiveId = toPane.activeTabId ?? fromPane.activeTabId ?? mergedTabs[0]?.id ?? null;
+      const nextPreset = toPane.tabs.length > 0 ? toPane.preset : fromPane.preset;
+      return {
+        byPane: {
+          ...prev.byPane,
+          [fromPaneKey]: createEmptyPaneRecord(),
+          [toPaneKey]: buildPaneRecord(mergedTabs, nextActiveId, nextPreset),
+        },
+      };
+    });
+  },
+
   clearPane: (paneKey) => {
     clearIssuesForPane(paneKey);
     set((prev) => ({
@@ -745,8 +779,49 @@ export const useBrowserStore = create<BrowserStoreState>((set, get) => ({
   },
 }));
 
-// 关闭浏览器标签页模块时清理该分栏下的全部子标签与导航记录。
+// 关闭或跨栏迁移浏览器标签页模块时同步维护对应分栏的标签与表面状态。
 useUiStore.subscribe((state, previous) => {
+  const transfer =
+    state.lastTabTransfer && state.lastTabTransfer !== previous.lastTabTransfer
+      ? state.lastTabTransfer
+      : null;
+
+  if (transfer) {
+    if (transfer.kind === 'close-collapse') {
+      if (previous.panes[0].openTabs.includes('browser')) {
+        useBrowserStore.getState().clearPane('pane-0');
+      }
+      if (previous.panes[1].openTabs.includes('browser') && state.panes[0].openTabs.includes('browser')) {
+        useBrowserStore.getState().transferPane('pane-1', 'pane-0');
+      }
+      return;
+    }
+
+    if (transfer.tabId === 'browser') {
+      const effectiveToIdx: 0 | 1 = transfer.promotedFromSplit ? 0 : transfer.to;
+      if (transfer.from !== effectiveToIdx) {
+        useBrowserStore
+          .getState()
+          .transferPane(
+            transfer.from === 0 ? 'pane-0' : 'pane-1',
+            effectiveToIdx === 0 ? 'pane-0' : 'pane-1',
+          );
+      }
+      return;
+    }
+
+    // 若因拖走 pane 0 的最后一个非浏览器页签而将原 pane 1 提升为 pane 0，需迁移原 pane 1 的浏览器状态。
+    if (
+      transfer.promotedFromSplit &&
+      previous.panes[1].openTabs.includes('browser') &&
+      !state.panes[1].openTabs.includes('browser') &&
+      state.panes[0].openTabs.includes('browser')
+    ) {
+      useBrowserStore.getState().transferPane('pane-1', 'pane-0');
+      return;
+    }
+  }
+
   for (const paneIdx of [0, 1] as const) {
     if (previous.panes[paneIdx].openTabs.includes('browser')
       && !state.panes[paneIdx].openTabs.includes('browser')) {

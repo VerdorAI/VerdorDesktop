@@ -247,7 +247,11 @@ export interface WorkspaceStoreState {
   /**
    * 为指定工作区注册轻量化基础目录与 Git 元数据监听（独立于右侧栏是否展开）。
    */
-  ensureWorkspaceWatch: (workspaceRoot: string) => void;
+  ensureWorkspaceWatch: (workspaceRoot: string, options?: { readonly force?: boolean }) => void;
+  /** 连接恢复或重连时清空已缓存监听标记并重新向 Daemon 订阅当前工作区及展开目录。 */
+  rearmWorkspaceWatches: () => void;
+  /** 对已展开目录与已打开文件执行无闪烁静默 SWR 校对刷新（用于切回窗口/切页签/手动刷新）。 */
+  revalidateWorkspaceFiles: (workspaceRoot: string, activePaths?: readonly string[]) => Promise<void>;
   /**
    * 查询指定前缀的 `@` 引用候选文件列表并命中本地缓存。
    *
@@ -358,6 +362,7 @@ export interface ReadFileOptions {
   allowImage?: boolean;
   offsetBytes?: number;
   append?: boolean;
+  force?: boolean;
 }
 
 /**
@@ -422,11 +427,32 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
     return true;
   };
 
+  const collectOpenFileWatchDirs = (safeRoot: string): string[] => {
+    const dirs: string[] = [];
+    for (const pane of useUiStore.getState().panes) {
+      for (const tab of pane.openFileTabs) {
+        if (tab.root && sanitizeWorkspaceRpcRoot(tab.root) !== safeRoot) continue;
+        const parent = parentDirectory(tab.path);
+        if (parent) dirs.push(parent);
+      }
+      if (pane.selectedItemPath && pane.activeTab === 'files' && !pane.activePluginTabId) {
+        const norm = tryNormalizeWorkspaceRelativePath(safeRoot, pane.selectedItemPath);
+        if (norm) {
+          const parent = parentDirectory(norm);
+          if (parent) dirs.push(parent);
+        }
+      }
+    }
+    return dirs;
+  };
+
   const scheduleWatchRegistration = (safeRoot: string, dirs: readonly string[]) => {
     clearTimeout(watches.get(safeRoot));
     if (unsupportedWatchRoots.has(safeRoot)) return;
     const epoch = generation;
-    const relativeDirs = [...new Set(dirs.filter(Boolean))];
+    const relativeDirs = [
+      ...new Set([...dirs, ...collectOpenFileWatchDirs(safeRoot)].filter(Boolean)),
+    ];
     watches.set(safeRoot, setTimeout(() => {
       watches.delete(safeRoot);
       const client = getVerdorClient();
@@ -444,7 +470,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         if (isUnimplemented(error)) unsupportedWatchRoots.add(safeRoot);
         else console.warn('工作区目录监听注册失败', error);
       });
-    }, 180));
+    }, 50));
   };
 
   const isLexicalDirTarget = (rawPath: string): boolean => {
@@ -669,11 +695,87 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       }
     },
 
-    ensureWorkspaceWatch: (workspaceRoot) => {
+    ensureWorkspaceWatch: (workspaceRoot, options) => {
       const safeRoot = sanitizeWorkspaceRpcRoot(workspaceRoot);
       if (!safeRoot || unsupportedWatchRoots.has(safeRoot)) return;
-      if (activeWatchedRoots.has(safeRoot) || watches.has(safeRoot)) return;
+      if (!options?.force && (activeWatchedRoots.has(safeRoot) || watches.has(safeRoot))) return;
       scheduleWatchRegistration(safeRoot, get().expandedDirs[safeRoot] ?? []);
+    },
+
+    rearmWorkspaceWatches: () => {
+      const roots = new Set<string>([...activeWatchedRoots]);
+      const currentRoot = sanitizeWorkspaceRpcRoot(get().workspaceRoot);
+      if (currentRoot) roots.add(currentRoot);
+      const gitTarget = sanitizeWorkspaceRpcRoot(get().gitTargetRoot);
+      if (gitTarget) roots.add(gitTarget);
+      for (const pane of useUiStore.getState().panes) {
+        for (const tab of pane.openFileTabs) {
+          const tabRoot = sanitizeWorkspaceRpcRoot(tab.root);
+          if (tabRoot) roots.add(tabRoot);
+        }
+      }
+      activeWatchedRoots.clear();
+      for (const root of roots) {
+        scheduleWatchRegistration(root, get().expandedDirs[root] ?? []);
+      }
+    },
+
+    revalidateWorkspaceFiles: async (workspaceRoot, activePaths = []) => {
+      const safeRoot = sanitizeWorkspaceRpcRoot(workspaceRoot);
+      if (!safeRoot) return;
+      get().ensureWorkspaceWatch(safeRoot);
+
+      const expanded = get().expandedDirs[safeRoot] ?? [];
+      const dirsToRefresh = new Set<string>(['', ...expanded]);
+      for (const filePath of activePaths) {
+        const norm = tryNormalizeWorkspaceRelativePath(safeRoot, filePath);
+        if (!norm) continue;
+        const parent = parentDirectory(norm);
+        if (parent) dirsToRefresh.add(parent);
+      }
+
+      // 清理本工作区补全检索缓存，确保搜索视图同步拿到最新文件集合。
+      const rootPrefix = `${safeRoot}::`;
+      set((prev) => {
+        const hasMentions = Object.keys(prev.mentionsCache).some((k) => k.startsWith(rootPrefix));
+        if (!hasMentions) return prev;
+        return {
+          mentionsCache: Object.fromEntries(
+            Object.entries(prev.mentionsCache).filter(([k]) => !k.startsWith(rootPrefix)),
+          ),
+        };
+      });
+
+      const tasks: Promise<unknown>[] = [];
+      if (typeof getVerdorClient().listDirectory === 'function') {
+        for (const dir of dirsToRefresh) {
+          if (dir === '' || expanded.includes(dir) || get().directoryCache[workspaceCacheKey(safeRoot, dir)]) {
+            tasks.push(get().loadDirectory(safeRoot, dir, true, { force: true }).catch(() => []));
+          }
+        }
+      }
+
+      const uniqueFiles = new Set<string>();
+      for (const filePath of activePaths) {
+        const norm = tryNormalizeWorkspaceRelativePath(safeRoot, filePath);
+        if (norm) uniqueFiles.add(norm);
+      }
+      if (typeof getVerdorClient().readWorkspaceFile === 'function') {
+        for (const filePath of uniqueFiles) {
+          const cached = get().filePreviewCache[workspaceCacheKey(safeRoot, filePath)];
+          const isImage = /\.(?:svg|png|jpe?g|gif|webp|ico)$/i.test(filePath);
+          tasks.push(
+            get()
+              .readWorkspaceFile(safeRoot, filePath, {
+                allowImage: cached?.requestedImage ?? isImage,
+                force: true,
+              })
+              .catch(() => null),
+          );
+        }
+      }
+
+      await Promise.allSettled(tasks);
     },
 
     rememberCanonicalRoot: (root, canonicalRoot) => {
@@ -980,9 +1082,8 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
           !effectiveRoot &&
           isValidWorkspaceRelativePath(trimmedRel)
         ) {
-          ui.openModuleInPane(paneIdx, 'files');
           set({ selectedFilePath: trimmedRel });
-          ui.selectItemForSheet(paneIdx, trimmedRel);
+          ui.openFileTabInPane(paneIdx, '', trimmedRel);
           return;
         }
         ui.pushToast(formatOutsideWorkspaceMessage(resolution), 'error');
@@ -998,9 +1099,9 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         if (resolution.switchedMount && resolution.mountId && session?.sessionId) {
           switchSessionActiveMount(session.sessionId, resolution.mountId);
         }
-        ui.openModuleInPane(paneIdx, 'files');
         set({ selectedFilePath: resolution.relativePath });
-        ui.selectItemForSheet(paneIdx, resolution.relativePath);
+        ui.openFileTabInPane(paneIdx, resolution.workspaceRoot, resolution.relativePath);
+        get().ensureWorkspaceWatch(resolution.workspaceRoot, { force: true });
       };
 
       const parentDir = parentDirectory(resolution.relativePath);
@@ -1366,10 +1467,33 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
           // 兼容旧版 Daemon 或纯目录变动事件：不误删无关文件 Diff 缓存，仅防抖静默刷新 Git 状态。
           get().scheduleWorkspaceGitRefresh(root, 320);
         }
+
+        // 若前台活跃工作区收到目录变更通知且命中当前已展开目录，立即后台拉取目录与已打开预览，消除二次渲染等待。
+        if (
+          hasExplicitDirs &&
+          (foreground === root || activeWatchedRoots.has(root)) &&
+          typeof getVerdorClient().listDirectory === 'function'
+        ) {
+          const expandedSet = new Set(['', ...(get().expandedDirs[root] ?? [])]);
+          for (const dir of expandedSet) {
+            if (affected(dir)) {
+              void get().loadDirectory(root, dir, true, { force: true }).catch(() => {});
+            }
+          }
+          for (const pane of useUiStore.getState().panes) {
+            if (pane.sheetOpen && pane.activeTab === 'files' && pane.selectedItemPath) {
+              const norm = tryNormalizeWorkspaceRelativePath(root, pane.selectedItemPath);
+              if (norm && affected(parentDirectory(norm))) {
+                const isImage = /\.(?:svg|png|jpe?g|gif|webp|ico)$/i.test(norm);
+                void get().readWorkspaceFile(root, norm, { allowImage: isImage, force: true }).catch(() => {});
+              }
+            }
+          }
+        }
       }
     },
 
-    readWorkspaceFile: async (root, inputPath, { allowImage = false, offsetBytes, append = false } = {}) => {
+    readWorkspaceFile: async (root, inputPath, { allowImage = false, offsetBytes, append = false, force = false } = {}) => {
       const safeRoot = sanitizeWorkspaceRpcRoot(root);
       if (!safeRoot || get().supportsFsRpc === false) return null;
       const path = tryNormalizeWorkspaceRelativePath(safeRoot, inputPath);
@@ -1378,7 +1502,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       }
       const key = workspaceCacheKey(safeRoot, path);
       const cached = get().filePreviewCache[key];
-      if (!append && !offsetBytes && cached && (!allowImage || cached.requestedImage)) return usePreview(key, cached);
+      if (!force && !append && !offsetBytes && cached && (!allowImage || cached.requestedImage)) return usePreview(key, cached);
       const epoch = generation;
       const revision = version(readVersions, safeRoot);
       const current = () => generation === epoch && version(readVersions, safeRoot) === revision;
@@ -1405,6 +1529,18 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         if (cached.binaryObjectUrl) URL.revokeObjectURL(cached.binaryObjectUrl);
         set({ filePreviewCache: cache });
         return get().readWorkspaceFile(root, path, { allowImage });
+      }
+      if (
+        force &&
+        !append &&
+        !offset &&
+        cached &&
+        cached.sha256 === data.sha256 &&
+        cached.totalBytes === data.totalBytes &&
+        Boolean(cached.requestedImage) === allowImage
+      ) {
+        set({ supportsFsRpc: true });
+        return cached;
       }
       const textContent = (append && offset === cached?.nextOffsetBytes ? cached.textContent : '') + data.textContent;
       const binaryObjectUrl = allowImage && (!offset || append) ? createPreviewUrl(

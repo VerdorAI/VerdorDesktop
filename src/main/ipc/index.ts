@@ -49,7 +49,9 @@ import { registerHubIpc } from './hub.ipc';
 import { registerPluginIpc } from './plugin.ipc';
 import { registerProjectIpc } from './project.ipc';
 import { registerSessionIpc } from './session.ipc';
+import { registerUpdaterIpc } from './updater.ipc';
 import { registerWorkspaceIpc } from './workspace.ipc';
+import type { DesktopUpdaterService } from '../updater';
 
 // ==============================
 // 导出广播与全量 IPC 注册入口
@@ -89,6 +91,7 @@ export function registerVerdorIpc(
   manager: ConnectionManager,
   browserSurfaces: BrowserSurfaceManager,
   windows: WindowManager,
+  updater?: DesktopUpdaterService,
 ): () => void {
   const onStateChanged = (state: unknown) => broadcastToWindows(IPC_EVENTS.connectionState, state);
   const onNotice = (frame: unknown) => broadcastToWindows(IPC_EVENTS.noticeFrame, frame);
@@ -98,6 +101,8 @@ export function registerVerdorIpc(
   const onBackgroundFrame = (frame: unknown) =>
     broadcastToWindows(IPC_EVENTS.backgroundFrame, frame);
   const onStreamError = (info: unknown) => broadcastToWindows(IPC_EVENTS.streamError, info);
+  const onUpdaterStateChanged = (snapshot: unknown) =>
+    broadcastToWindows(IPC_EVENTS.updaterStateChanged, snapshot);
 
   manager.on('stateChanged', onStateChanged);
   manager.on('notice', onNotice);
@@ -105,6 +110,7 @@ export function registerVerdorIpc(
   manager.on('sessionSnapshotRefresh', onSessionSnapshotRefresh);
   manager.on('backgroundFrame', onBackgroundFrame);
   manager.on('streamError', onStreamError);
+  updater?.on('stateChanged', onUpdaterStateChanged);
 
   const registeredChannels = [
     ...registerConnectionIpc(manager),
@@ -116,6 +122,7 @@ export function registerVerdorIpc(
     ...registerHubIpc(manager),
     ...registerPluginIpc(manager),
     ...registerProjectIpc(manager),
+    ...(updater ? registerUpdaterIpc(updater) : []),
   ];
 
   let disposed = false;
@@ -130,6 +137,7 @@ export function registerVerdorIpc(
     manager.off('sessionSnapshotRefresh', onSessionSnapshotRefresh);
     manager.off('backgroundFrame', onBackgroundFrame);
     manager.off('streamError', onStreamError);
+    updater?.off('stateChanged', onUpdaterStateChanged);
     for (const channel of registeredChannels) {
       ipcMain.removeHandler(channel);
     }

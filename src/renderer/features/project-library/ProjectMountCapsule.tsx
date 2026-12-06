@@ -20,6 +20,10 @@ import {
 } from 'lucide-react';
 import type { ProjectMount__Output, WorktreeInfo__Output } from '@shared/types/index';
 import { cn } from '@/lib/utils';
+import {
+  renderAnchoredPortal,
+  useAnchoredPortalPosition,
+} from '@/components/ui/anchored-portal';
 import { ProjectCommandPopoverBody } from './ProjectCommandPopoverBody';
 import { getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
@@ -148,9 +152,17 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
   const [loadingWtMountId, setLoadingWtMountId] = React.useState<string | null>(null);
 
   const containerRef = React.useRef<HTMLDivElement | null>(null);
+  const popupRef = React.useRef<HTMLDivElement | null>(null);
   const lastRequestIdRef = React.useRef(mountPopoverRequestId);
   const expandedMountIdRef = React.useRef<string | null>(expandedMountId);
   expandedMountIdRef.current = expandedMountId;
+  const { isPortaled, portalStyle } = useAnchoredPortalPosition({
+    open,
+    anchorRef: containerRef,
+    popupRef,
+    placement: align === 'end' ? 'bottom-end' : 'bottom-start',
+    offset: 6,
+  });
 
   React.useEffect(() => {
     if (!open) {
@@ -186,9 +198,13 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
       if (target?.closest?.('[data-slot="project-branch-popover"]')) {
         return;
       }
-      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
-        setOpen(false);
+      if (
+        target &&
+        (containerRef.current?.contains(target) || popupRef.current?.contains(target))
+      ) {
+        return;
       }
+      setOpen(false);
     };
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !event.defaultPrevented) {
@@ -480,41 +496,46 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
         />
       </button>
 
-      {open ? (
-        <div
-          role="dialog"
-          aria-label="关联项目文件夹"
-          data-slot="project-mount-popover"
-          className={cn(
-            'popover-glass absolute top-[calc(100%+6px)] z-[var(--z-popover)] w-[min(432px,calc(100vw-24px))] overflow-hidden rounded-xl border border-[var(--popover-border)] p-0 text-[12.5px] text-popover-foreground',
-            align === 'end' ? 'right-0' : 'left-0',
-          )}
-        >
-          <ProjectCommandPopoverBody
-            isSessionMode={isSessionMode}
-            registeredRepos={registeredRepos}
-            mounts={mounts}
-            draftRepoIds={draftRepoIds}
-            busyKey={busyKey}
-            expandedMountId={expandedMountId}
-            loadingWtMountId={loadingWtMountId}
-            worktreesByMountId={worktreesByMountId}
-            onToggleRepo={handleToggleRepoMount}
-            onClearAll={handleClearAllMounts}
-            onToggleWorktree={handleToggleWorktreeDrawer}
-            onCloseWorktree={handleCloseWorktreeDrawer}
-            onSwitchWorktree={handleSwitchWorktree}
-            allowCreateBranch={isSessionMode}
-            missingMounts={missingMounts}
-            forceConflict={forceConflict}
-            onCancelForceConflict={() => setForceConflict(null)}
-            onConfirmForceConflict={handleForceConfirm}
-            errorText={errorText}
-            onOpenProjectSettings={handleOpenSettingsLibrary}
-            onClose={() => setOpen(false)}
-          />
-        </div>
-      ) : null}
+      {open
+        ? renderAnchoredPortal(
+            <div
+              ref={popupRef}
+              role="dialog"
+              aria-label="关联项目文件夹"
+              data-slot="project-mount-popover"
+              style={portalStyle}
+              className={cn(
+                'popover-glass z-[var(--z-popover)] w-[min(432px,calc(100vw-24px))] overflow-hidden rounded-xl border border-[var(--popover-border)] p-0 text-[12.5px] text-popover-foreground',
+                !isPortaled && 'absolute top-[calc(100%+6px)]',
+                !isPortaled && (align === 'end' ? 'right-0' : 'left-0'),
+              )}
+            >
+              <ProjectCommandPopoverBody
+                isSessionMode={isSessionMode}
+                registeredRepos={registeredRepos}
+                mounts={mounts}
+                draftRepoIds={draftRepoIds}
+                busyKey={busyKey}
+                expandedMountId={expandedMountId}
+                loadingWtMountId={loadingWtMountId}
+                worktreesByMountId={worktreesByMountId}
+                onToggleRepo={handleToggleRepoMount}
+                onClearAll={handleClearAllMounts}
+                onToggleWorktree={handleToggleWorktreeDrawer}
+                onCloseWorktree={handleCloseWorktreeDrawer}
+                onSwitchWorktree={handleSwitchWorktree}
+                allowCreateBranch={isSessionMode}
+                missingMounts={missingMounts}
+                forceConflict={forceConflict}
+                onCancelForceConflict={() => setForceConflict(null)}
+                onConfirmForceConflict={handleForceConfirm}
+                errorText={errorText}
+                onOpenProjectSettings={handleOpenSettingsLibrary}
+                onClose={() => setOpen(false)}
+              />
+            </div>,
+          )
+        : null}
     </div>
   );
 };

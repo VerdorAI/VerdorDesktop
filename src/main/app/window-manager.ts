@@ -141,6 +141,8 @@ export class WindowManager {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      // 关闭后台节流，确保窗口失焦或处于后台时动画、流式文本与定时器仍持续流畅推进
+      backgroundThrottling: false,
     };
   }
 

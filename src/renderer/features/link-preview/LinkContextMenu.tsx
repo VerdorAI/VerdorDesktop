@@ -11,6 +11,7 @@ import {
   PanelRightOpen,
 } from 'lucide-react';
 import type { LinkCardData, PreviewLinkSourceKind } from '@shared/types/index';
+import { useIsInsideModal } from '@/components/ui/modal-layer-context';
 import { cn } from '@/lib/utils';
 import { useBrowserStore } from '@/stores/browser.store';
 import { useUiStore } from '@/stores/ui.store';
@@ -120,6 +121,7 @@ export function LinkContextMenu({
   children,
 }: LinkContextMenuProps) {
   const isOpenRef = React.useRef(false);
+  const insideModal = useIsInsideModal();
 
   const handleOpenChange = React.useCallback(
     (open: boolean) => {
@@ -172,7 +174,7 @@ export function LinkContextMenu({
         <ContextMenu.Positioner
           sideOffset={6}
           collisionPadding={12}
-          className="z-[var(--z-popover)] outline-none"
+          className={insideModal ? 'z-[calc(var(--z-modal)+1)] outline-none' : 'z-[var(--z-popover)] outline-none'}
         >
           <ContextMenu.Popup
             data-link-context-menu="true"

@@ -10,6 +10,7 @@
 import type {
   DesktopBrowserBridge,
   DesktopProjectBridge,
+  DesktopUpdaterBridge,
   VerdorClient,
   VerdorDesktopApi,
 } from '@shared/contracts/desktop-api';
@@ -154,6 +155,11 @@ export class ElectronIpcAdapter implements VerdorClient {
   /** 虚拟项目空间与项目库桥接（透传 `window.verdor.project`）。 */
   get project(): DesktopProjectBridge | undefined {
     return this.bridge.project;
+  }
+
+  /** 桌面与外部服务联合更新桥接（透传 `window.verdor.updater`）。 */
+  get updater(): DesktopUpdaterBridge | undefined {
+    return this.bridge.updater;
   }
 
   /** 获取当前守护进程连接状态快照。 */

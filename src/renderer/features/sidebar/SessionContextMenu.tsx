@@ -15,6 +15,7 @@ import { createPortal } from 'react-dom';
 import { CheckCheck, Pencil, Pin, Tag, Trash2 } from 'lucide-react';
 import type { SessionSummary__Output } from '@shared/types/index';
 import { Button } from '@/components/ui/button';
+import { useIsInsideModal } from '@/components/ui/modal-layer-context';
 import {
   Dialog,
   DialogContent,
@@ -194,6 +195,7 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
   }, [anchor, onClose]);
 
   const activeSession = anchor?.session ?? null;
+  const insideModal = useIsInsideModal();
 
   const isActivePinned = React.useMemo(() => {
     if (!activeSession) return false;
@@ -342,7 +344,11 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
         role="menu"
         aria-label="对话操作菜单"
         data-slot="session-context-menu"
-        className="popover-glass fixed z-[var(--z-popover)] w-[204px] rounded-xl border border-border p-1 text-[12.5px] text-popover-foreground"
+        className={
+          insideModal
+            ? 'popover-glass fixed z-[calc(var(--z-modal)+1)] w-[204px] rounded-xl border border-border p-1 text-[12.5px] text-popover-foreground'
+            : 'popover-glass fixed z-[var(--z-popover)] w-[204px] rounded-xl border border-border p-1 text-[12.5px] text-popover-foreground'
+        }
         style={{ left: menuPosition.left, top: menuPosition.top }}
         onContextMenu={(event) => event.preventDefault()}
       >

@@ -11,6 +11,7 @@
 
 import * as React from 'react';
 import { PreviewCard } from '@base-ui/react/preview-card';
+import { useIsInsideModal } from '@/components/ui/modal-layer-context';
 import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/ui.store';
 
@@ -59,6 +60,7 @@ export const StatusColorLegendHoverCard: React.FC<StatusColorLegendHoverCardProp
 }) => {
   const [open, setOpen] = React.useState(false);
   const wasOpenRef = React.useRef(false);
+  const insideModal = useIsInsideModal();
 
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const editSessionModalId = useUiStore((s) => s.editSessionModalId);
@@ -165,7 +167,7 @@ export const StatusColorLegendHoverCard: React.FC<StatusColorLegendHoverCardProp
           align="start"
           sideOffset={10}
           collisionPadding={12}
-          className="z-[var(--z-popover)] outline-none"
+          className={insideModal ? 'z-[calc(var(--z-modal)+1)] outline-none' : 'z-[var(--z-popover)] outline-none'}
         >
           <PreviewCard.Popup
             data-slot="status-color-legend-hover-card"

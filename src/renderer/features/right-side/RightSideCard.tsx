@@ -26,6 +26,7 @@ import { RightSideBoardTab } from './RightSideBoardTab';
 import { RightSideBrowserTab } from './RightSideBrowserTab';
 import { RightSideCardHeader } from './RightSideCardHeader';
 import { RightSideTerminalTab } from './RightSideTerminalTab';
+import { useRightTabDragContext } from './RightTabDragContext';
 import {
   computePaneVerticalGeometry,
   computeRightCardWidth,
@@ -443,6 +444,9 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
     : `拖拽同步缩放 Left Side 与 Right Side 基础宽度（最小锁定 ${RIGHT_MIN_WIDTH}px）`;
 
   const isMobileFullscreenSheet = isMobileViewport && pane.sheetOpen;
+  const { dropTarget } = useRightTabDragContext();
+  const isCrossPaneDropHighlight =
+    dropTarget?.kind === 'move-pane' && dropTarget.targetPaneIdx === paneIdx;
 
   return (
     <aside
@@ -453,11 +457,13 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
       data-sheet-phase={sheetExpand.phase}
       data-mobile-viewport={isMobileViewport ? 'true' : 'false'}
       data-mobile-sheet-fullscreen={isMobileFullscreenSheet ? 'true' : 'false'}
+      data-drop-target={isCrossPaneDropHighlight ? 'true' : undefined}
       className={cn(
         'contain-panel tx-sheet absolute right-0 flex flex-col overflow-hidden bg-card text-card-foreground',
         isMobileViewport
           ? 'inset-0 rounded-none border-0'
           : 'rounded-2xl border border-border',
+        isCrossPaneDropHighlight && 'ring-2 ring-primary/70 ring-inset',
         className,
       )}
       style={{
@@ -494,7 +500,6 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
         effectiveActiveTab={effectiveActiveTab}
         registeredPluginSlots={registeredPluginSlots}
         activePluginSlot={activePluginSlot}
-        cardWidth={cardWidth}
         isMobileViewport={isMobileViewport}
         isMobileFullscreenSheet={isMobileFullscreenSheet}
         headerTitleRef={headerTitleRef}

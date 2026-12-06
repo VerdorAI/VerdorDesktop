@@ -1,5 +1,9 @@
 import * as React from 'react';
 import { GitPullRequest, Globe, Hash, Layers, Loader2, Puzzle } from 'lucide-react';
+import {
+  renderAnchoredPortal,
+  useAnchoredPortalPosition,
+} from '@/components/ui/anchored-portal';
 import { cn } from '@/lib/utils';
 import { queryPluginMentionItems, type PluginMentionItem } from './composerTriggers';
 
@@ -56,6 +60,15 @@ export const HashMentionPopover = React.forwardRef<
   const [activeIndex, setActiveIndex] = React.useState(0);
   const requestSeqRef = React.useRef(0);
   const listRef = React.useRef<HTMLDivElement | null>(null);
+  const beaconRef = React.useRef<HTMLSpanElement | null>(null);
+  const popupRef = React.useRef<HTMLDivElement | null>(null);
+  const { isPortaled, portalStyle } = useAnchoredPortalPosition({
+    open,
+    beaconRef,
+    popupRef,
+    placement: 'top-start',
+    offset: 8,
+  });
 
   React.useEffect(() => {
     if (!open) {
@@ -132,15 +145,21 @@ export const HashMentionPopover = React.forwardRef<
   if (!open) return null;
 
   return (
-    <div
-      role="listbox"
-      aria-label="扩展引用 (#)"
-      data-slot="hash-mention-popover"
-      className={cn(
-        'popover-glass absolute bottom-[calc(100%+8px)] left-0 z-[var(--z-popover)] w-[min(392px,calc(100vw-24px))] overflow-hidden rounded-xl border border-border p-1.5 text-popover-foreground',
-        className,
-      )}
-    >
+    <>
+      <span ref={beaconRef} aria-hidden="true" className="hidden" />
+      {renderAnchoredPortal(
+        <div
+          ref={popupRef}
+          role="listbox"
+          aria-label="扩展引用 (#)"
+          data-slot="hash-mention-popover"
+          style={portalStyle}
+          className={cn(
+            'popover-glass z-[var(--z-popover)] w-[min(392px,calc(100vw-24px))] overflow-hidden rounded-xl border border-border p-1.5 text-popover-foreground',
+            !isPortaled && 'absolute bottom-[calc(100%+8px)] left-0',
+            className,
+          )}
+        >
       <div className="flex items-center justify-between px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
         <span className="flex items-center gap-1.5 text-foreground">
           <Hash className="size-3.5 text-primary" strokeWidth={1.85} />
@@ -210,7 +229,9 @@ export const HashMentionPopover = React.forwardRef<
         <span>↑↓ 选择 · Enter / Tab 插入光标后</span>
         <span>Esc 关闭</span>
       </div>
-    </div>
+    </div>,
+      )}
+    </>
   );
 });
 

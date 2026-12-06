@@ -60,19 +60,62 @@ export function readEndpointRecord(endpointFile: string): EndpointRecord | null 
 }
 
 /**
+ * `[Main]` `findVerdorDaemonBinary` 的可选定位参数。
+ */
+export interface FindDaemonBinaryOptions {
+  /** 显式覆盖 Electron 打包资源目录（默认为 `process.resourcesPath`）。 */
+  readonly resourcesPath?: string;
+}
+
+/**
+ * `[Main]` 从打包资源目录 `resources/bin` 安全定位随桌面包默认内嵌的 `verdor` 二进制。
+ *
+ * @remarks
+ * 安全边界（`design/0021` & `plan/0027`）：
+ * 使用 `fs.lstatSync` 严格拒绝符号链接与非常规文件，防止局部目录替换劫持。
+ *
+ * @param resourcesPath - 可选资源根目录，默认取 `process.resourcesPath`
+ * @returns 校验为可执行常规文件的内嵌二进制绝对路径；不存在或不安全时返回 `null`
+ */
+export function resolveBundledDaemonBinary(
+  resourcesPath = typeof process.resourcesPath === 'string' ? process.resourcesPath : '',
+): string | null {
+  if (!resourcesPath || !resourcesPath.trim()) {
+    return null;
+  }
+  const binName = process.platform === 'win32' ? 'verdor.exe' : 'verdor';
+  const binDir = path.join(path.resolve(resourcesPath.trim()), 'bin');
+  try {
+    const dirStat = fs.lstatSync(binDir);
+    if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
+      return null;
+    }
+  } catch {
+    return null;
+  }
+  const candidate = path.join(binDir, binName);
+  return isRegularExecutableFile(candidate) ? candidate : null;
+}
+
+/**
  * `[Main]` 按固定优先级定位本地 `verdor` 守护进程可执行文件。
  *
  * @remarks
  * 查找优先级依次为：
  * 1. 环境变量 `VERDOR_DAEMON_BIN`；
  * 2. 调用方显式传入的 `extraCandidates`；
- * 3. 基于当前工作目录与源码/打包目录相对定位的同级仓库 `VerdorDaemon/bin`；
- * 4. 系统 `PATH` 环境变量目录（在 `win32` 下自动匹配 `verdor.exe`，其余平台校验 `X_OK` 执行权限）。
+ * 3. 桌面安装包默认内嵌的同版本资源二进制 `process.resourcesPath/bin/verdor(.exe)`（经 `lstatSync` 拒绝符号链接）；
+ * 4. 基于当前工作目录与源码/打包目录相对定位的同级仓库 `VerdorDaemon/bin`；
+ * 5. 系统 `PATH` 环境变量目录（在 `win32` 下自动匹配 `verdor.exe`，其余平台校验 `X_OK` 执行权限）。
  *
  * @param extraCandidates - 可选额外候选可执行文件路径列表，默认空数组
+ * @param options - 可选资源目录覆写参数（用于打包与单元测试注入）
  * @returns 首个校验为可执行常规文件的绝对路径；全部未命中时返回 `null`
  */
-export function findVerdorDaemonBinary(extraCandidates: string[] = []): string | null {
+export function findVerdorDaemonBinary(
+  extraCandidates: string[] = [],
+  options: FindDaemonBinaryOptions = {},
+): string | null {
   const binName = process.platform === 'win32' ? 'verdor.exe' : 'verdor';
   const candidates: string[] = [];
 
@@ -84,6 +127,11 @@ export function findVerdorDaemonBinary(extraCandidates: string[] = []): string |
     if (extra.trim()) {
       candidates.push(path.resolve(extra.trim()));
     }
+  }
+
+  const bundled = resolveBundledDaemonBinary(options.resourcesPath);
+  if (bundled) {
+    candidates.push(bundled);
   }
 
   // 兼顾未打包源码态（src/main/daemon）与打包产物态（dist/main）的同级仓库二进制探测目录
@@ -163,6 +211,22 @@ export function resolveProtoRootDir(explicitDir?: string): string {
 // ==============================
 // 私有可执行权限检查辅助
 // ==============================
+
+function isRegularExecutableFile(candidate: string): boolean {
+  try {
+    const stat = fs.lstatSync(candidate);
+    if (stat.isSymbolicLink() || !stat.isFile()) {
+      return false;
+    }
+    if (process.platform === 'win32') {
+      return true;
+    }
+    fs.accessSync(candidate, fs.constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function isExecutableFile(candidate: string): boolean {
   try {

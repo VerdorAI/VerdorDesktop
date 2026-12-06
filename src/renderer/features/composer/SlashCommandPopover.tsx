@@ -7,6 +7,10 @@ import type {
   SlashCommandInfo__Output,
 } from '@shared/types/index';
 import { evaluateHarnessFeature } from '@/entities/harness/capabilities';
+import {
+  renderAnchoredPortal,
+  useAnchoredPortalPosition,
+} from '@/components/ui/anchored-portal';
 import { cn } from '@/lib/utils';
 
 // ==============================
@@ -386,6 +390,15 @@ export const SlashCommandPopover = React.forwardRef<
 ) {
   const [activeIndex, setActiveIndex] = React.useState(0);
   const listRef = React.useRef<HTMLDivElement | null>(null);
+  const beaconRef = React.useRef<HTMLSpanElement | null>(null);
+  const popupRef = React.useRef<HTMLDivElement | null>(null);
+  const { isPortaled, portalStyle } = useAnchoredPortalPosition({
+    open,
+    beaconRef,
+    popupRef,
+    placement: 'top-start',
+    offset: 8,
+  });
 
   const merged = React.useMemo(
     () => buildMergedSlashCommands(commands, harness, capabilities, skills),
@@ -464,15 +477,21 @@ export const SlashCommandPopover = React.forwardRef<
   const cleanQuery = normalizeCommandName(query);
 
   return (
-    <div
-      role="listbox"
-      aria-label="快捷指令与技能 (/)"
-      data-slot="slash-command-popover"
-      className={cn(
-        'popover-glass absolute bottom-[calc(100%+8px)] left-0 z-[var(--z-popover)] w-[min(420px,calc(100vw-24px))] overflow-hidden rounded-xl border border-[var(--popover-border)] p-0 text-[12px] text-popover-foreground',
-        className,
-      )}
-    >
+    <>
+      <span ref={beaconRef} aria-hidden="true" className="hidden" />
+      {renderAnchoredPortal(
+        <div
+          ref={popupRef}
+          role="listbox"
+          aria-label="快捷指令与技能 (/)"
+          data-slot="slash-command-popover"
+          style={portalStyle}
+          className={cn(
+            'popover-glass z-[var(--z-popover)] w-[min(420px,calc(100vw-24px))] overflow-hidden rounded-xl border border-[var(--popover-border)] p-0 text-[12px] text-popover-foreground',
+            !isPortaled && 'absolute bottom-[calc(100%+8px)] left-0',
+            className,
+          )}
+        >
       {/* 1. 微沉页眉 */}
       <div className="flex items-center justify-between gap-2 border-b border-[var(--popover-hairline)] bg-[var(--popover-rail)] px-3.5 py-2.5">
         <div className="flex min-w-0 items-center gap-2">
@@ -525,7 +544,9 @@ export const SlashCommandPopover = React.forwardRef<
         </span>
         <span className="opacity-80">Esc 关闭</span>
       </div>
-    </div>
+    </div>,
+      )}
+    </>
   );
 });
 

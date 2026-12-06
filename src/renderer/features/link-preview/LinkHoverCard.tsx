@@ -2,6 +2,7 @@ import * as React from 'react';
 import { PreviewCard } from '@base-ui/react/preview-card';
 import { Folder, Globe, PanelRightOpen } from 'lucide-react';
 import type { LinkCardData, PreviewLinkSourceKind } from '@shared/types/index';
+import { useIsInsideModal } from '@/components/ui/modal-layer-context';
 import { cn } from '@/lib/utils';
 import { useBrowserStore } from '@/stores/browser.store';
 import { formatProjectPathDisplay, useProjectStore } from '@/stores/project.store';
@@ -222,6 +223,7 @@ export function LinkHoverCard({
 
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const hoverDisabled = useHoverCardDisabled();
+  const insideModal = useIsInsideModal();
 
   const virtualAnchor = React.useMemo(
     () =>
@@ -417,7 +419,7 @@ export function LinkHoverCard({
             align={defaultAlign}
             sideOffset={8}
             collisionPadding={12}
-            className="z-[var(--z-popover)] outline-none"
+            className={insideModal ? 'z-[calc(var(--z-modal)+1)] outline-none' : 'z-[var(--z-popover)] outline-none'}
           >
             <PreviewCard.Popup
               data-link-hover-card="true"

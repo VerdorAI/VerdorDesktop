@@ -1,7 +1,13 @@
 import * as React from 'react';
-import { ArrowLeft, ChevronsRight, Rows2, X } from 'lucide-react';
+import { ArrowLeft, ChevronsRight, PanelRightClose, X } from 'lucide-react';
+import { FileTypeColorIcon } from '@/components/icons';
 import { cn } from '@/lib/utils';
 import { useBrowserStore } from '@/stores/browser.store';
+import {
+  resolveSessionFocusWorkspaceRoot,
+  useProjectStore,
+} from '@/stores/project.store';
+import { useSessionStore } from '@/stores/session.store';
 import {
   getRightSideModuleMeta,
   useUiStore,
@@ -11,6 +17,7 @@ import {
 } from '@/stores/ui.store';
 import { RightModuleIcon, RightPluginIcon } from './RightModuleIcon';
 import { RightModulePickerPopover } from './RightModulePickerPopover';
+import { useRightTabDragContext } from './RightTabDragContext';
 import { splitSheetItemPath } from './rightSideHelpers';
 
 // ==============================
@@ -38,9 +45,6 @@ export interface RightSideCardHeaderProps {
   /** 当前激活标签对应的插件槽位信息；若当前为内置模块或启动台则为 `null`。 */
   activePluginSlot: RightSidePluginSlot | null;
 
-  /** 当前右侧卡片的实时计算宽度（像素），用于桌面端宽度徽章显示。 */
-  cardWidth: number;
-
   /** 是否处于移动 Web 小屏模式（`< 768px`）。 */
   isMobileViewport: boolean;
 
@@ -63,9 +67,8 @@ export interface RightSideCardHeaderProps {
  * @remarks
  * 根据运行视口与 Sheet 展开状态渲染两套标题结构：
  * - **移动全屏 Sheet 模式**：渲染含「返回列表」、文件名/目录双行标题及「关闭回对话」按钮的推进式顶栏；
- * - **标准桌面/移动列表模式**：渲染包含 `role="tablist"` 可横向滚动标签栏（支持内置模块与插件扩展标签）、
- *   实时宽度徽章 `[data-pane-badge]`、{@link RightModulePickerPopover} 模块选择器、上下分栏切换按钮（仅 `paneIdx === 0`）、
- *   桌面端收起 Sheet 按钮或移动端关闭面板按钮；
+ * - **标准桌面/移动列表模式**：渲染包含 `role="tablist"` 可横向滚动且支持桌面拖拽分栏/重排的标签栏（支持内置模块与插件扩展标签）、
+ *   {@link RightModulePickerPopover} 模块选择器、桌面端收起 Sheet 按钮与右上角关闭右侧面板按钮（`PanelRightClose`），或移动端关闭面板按钮；
  * - **桌面 Sheet 分层副标题栏**：当桌面端展开 Sheet 时追加展示文件基名与父级目录路径条，在切换条目时通过
  *   `headerTitleRef` 独立播放 `<= 2.5px` 命令式瞬态模糊过渡。
  *
@@ -78,20 +81,49 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
   effectiveActiveTab,
   registeredPluginSlots,
   activePluginSlot,
-  cardWidth,
   isMobileViewport,
   isMobileFullscreenSheet,
   headerTitleRef,
 }) => {
-  const rightSplit = useUiStore((s) => s.rightSplit);
   const rightSidePluginSlots = useUiStore((s) => s.rightSidePluginSlots);
   const setRightOpen = useUiStore((s) => s.setRightOpen);
   const openModuleInPane = useUiStore((s) => s.openModuleInPane);
   const closeTabInPane = useUiStore((s) => s.closeTabInPane);
   const openPluginInPane = useUiStore((s) => s.openPluginInPane);
   const closePluginTabInPane = useUiStore((s) => s.closePluginTabInPane);
+  const activateFileTabInPane = useUiStore((s) => s.activateFileTabInPane);
+  const pinFileTabInPane = useUiStore((s) => s.pinFileTabInPane);
+  const closeFileTabInPane = useUiStore((s) => s.closeFileTabInPane);
   const collapsePaneSheet = useUiStore((s) => s.collapsePaneSheet);
-  const toggleRightSplit = useUiStore((s) => s.toggleRightSplit);
+  const { activeDrag, dropTarget, startTabPointerDown } = useRightTabDragContext();
+
+  const session = useSessionStore((s) => s.view.session);
+  const projectsById = useProjectStore((s) => s.projectsById);
+  const activeMountIdBySession = useProjectStore((s) => s.activeMountIdBySession);
+  const activeFilesRoot = React.useMemo(
+    () =>
+      session
+        ? resolveSessionFocusWorkspaceRoot(session, projectsById, activeMountIdBySession)
+        : '',
+    [activeMountIdBySession, projectsById, session],
+  );
+
+  const visibleFileTabs = React.useMemo(() => {
+    if (activePluginSlot || effectiveActiveTab !== 'files') return [];
+    const matching = activeFilesRoot
+      ? pane.openFileTabs.filter((tab) => tab.root === activeFilesRoot)
+      : pane.openFileTabs;
+    return matching;
+  }, [activeFilesRoot, activePluginSlot, effectiveActiveTab, pane.openFileTabs]);
+
+  const duplicateFileBasenames = React.useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const tab of visibleFileTabs) {
+      const { fileName } = splitSheetItemPath(tab.path);
+      counts.set(fileName, (counts.get(fileName) ?? 0) + 1);
+    }
+    return counts;
+  }, [visibleFileTabs]);
 
   const paneKey = paneIdx === 0 ? 'pane-0' : 'pane-1';
   const browserActiveTab = useBrowserStore((s) => {
@@ -166,25 +198,55 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
           data-pane-header={paneIdx}
           className="relative flex h-11 shrink-0 items-center justify-between gap-1.5 border-b border-border px-2.5"
         >
-          {/* 可横向滚动的可关闭模块与插件标签列表 */}
+          {/* 可横向滚动的可关闭与可拖拽分栏模块/插件标签列表 */}
           <div
             role="tablist"
+            data-pane-tablist={paneIdx}
             aria-label={`右侧面板 ${paneIdx + 1} 标签栏`}
             className="no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
           >
-            {pane.openTabs.map((tabId) => {
+            {pane.openTabs.map((tabId, tabIdx) => {
               const meta = getRightSideModuleMeta(tabId);
               const isActive = effectiveActiveTab === tabId;
+              const isDraggingThis =
+                activeDrag?.fromPaneIdx === paneIdx && activeDrag.tabId === tabId;
+              const showInsertBefore =
+                dropTarget?.kind === 'reorder' &&
+                dropTarget.paneIdx === paneIdx &&
+                dropTarget.insertIndex === tabIdx;
+              const showInsertAfter =
+                dropTarget?.kind === 'reorder' &&
+                dropTarget.paneIdx === paneIdx &&
+                pane.openPluginTabs.length === 0 &&
+                tabIdx === pane.openTabs.length - 1 &&
+                dropTarget.insertIndex === pane.openTabs.length;
               return (
                 <div
                   key={tabId}
+                  data-tab-id={tabId}
+                  onPointerDown={
+                    isMobileViewport ? undefined : (e) => startTabPointerDown(e, paneIdx, tabId)
+                  }
                   className={cn(
-                    'group inline-flex h-7 shrink-0 items-center gap-1 rounded-md border px-2 text-[12.5px] tx-fast',
+                    'group relative inline-flex h-7 shrink-0 items-center gap-1 rounded-md border px-2 text-[12.5px] tx-fast',
                     isActive
                       ? 'border-border bg-accent/85 font-medium text-foreground'
                       : 'border-transparent text-muted-foreground hover:bg-accent/50 hover:text-foreground',
+                    isDraggingThis && 'opacity-45',
                   )}
                 >
+                  {showInsertBefore ? (
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute -left-0.5 top-1 bottom-1 w-0.5 rounded-full bg-primary"
+                    />
+                  ) : null}
+                  {showInsertAfter ? (
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute -right-0.5 top-1 bottom-1 w-0.5 rounded-full bg-primary"
+                    />
+                  ) : null}
                   <button
                     type="button"
                     role="tab"
@@ -200,6 +262,7 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
                   </button>
                   <button
                     type="button"
+                    data-tab-close="true"
                     onClick={(e) => {
                       e.stopPropagation();
                       closeTabInPane(paneIdx, tabId);
@@ -214,21 +277,53 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
               );
             })}
 
-            {pane.openPluginTabs.map((pluginTabId) => {
+            {pane.openPluginTabs.map((pluginTabId, pluginIdx) => {
               const slot = rightSidePluginSlots[pluginTabId];
               if (!slot || !slot.register) return null;
               const isActive = effectiveActiveTab === pluginTabId;
+              const combinedIdx = pane.openTabs.length + pluginIdx;
+              const totalCombined = pane.openTabs.length + pane.openPluginTabs.length;
+              const isDraggingThis =
+                activeDrag?.fromPaneIdx === paneIdx && activeDrag.tabId === pluginTabId;
+              const showInsertBefore =
+                dropTarget?.kind === 'reorder' &&
+                dropTarget.paneIdx === paneIdx &&
+                dropTarget.insertIndex === combinedIdx;
+              const showInsertAfter =
+                dropTarget?.kind === 'reorder' &&
+                dropTarget.paneIdx === paneIdx &&
+                combinedIdx === totalCombined - 1 &&
+                dropTarget.insertIndex === totalCombined;
               return (
                 <div
                   key={pluginTabId}
+                  data-tab-id={pluginTabId}
                   data-plugin-tab={slot.pluginId}
+                  onPointerDown={
+                    isMobileViewport
+                      ? undefined
+                      : (e) => startTabPointerDown(e, paneIdx, pluginTabId)
+                  }
                   className={cn(
-                    'group inline-flex h-7 shrink-0 items-center gap-1 rounded-md border px-2 text-[12.5px] tx-fast',
+                    'group relative inline-flex h-7 shrink-0 items-center gap-1 rounded-md border px-2 text-[12.5px] tx-fast',
                     isActive
                       ? 'border-border bg-accent/85 font-medium text-foreground'
                       : 'border-transparent text-muted-foreground hover:bg-accent/50 hover:text-foreground',
+                    isDraggingThis && 'opacity-45',
                   )}
                 >
+                  {showInsertBefore ? (
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute -left-0.5 top-1 bottom-1 w-0.5 rounded-full bg-primary"
+                    />
+                  ) : null}
+                  {showInsertAfter ? (
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute -right-0.5 top-1 bottom-1 w-0.5 rounded-full bg-primary"
+                    />
+                  ) : null}
                   <button
                     type="button"
                     role="tab"
@@ -244,6 +339,7 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
                   </button>
                   <button
                     type="button"
+                    data-tab-close="true"
                     onClick={(e) => {
                       e.stopPropagation();
                       closePluginTabInPane(paneIdx, pluginTabId);
@@ -259,44 +355,14 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
             })}
           </div>
 
-          {/* 右侧控制按钮组：宽度徽章 + 添加模块弹出菜单 + 分栏按钮 + 收起 Sheet / 移动端关闭 */}
+          {/* 右侧控制按钮组：添加模块弹出菜单 + 收起 Sheet + 关闭右侧面板 / 移动端关闭 */}
           <div className="flex shrink-0 items-center gap-0.5">
-            {!isMobileViewport ? (
-              <span
-                data-pane-badge="true"
-                className={cn(
-                  'px-1 font-mono text-[10.5px] tabular',
-                  pane.sheetOpen ? 'font-medium text-primary' : 'text-muted-foreground/80',
-                )}
-              >
-                {Math.round(cardWidth)}px
-              </span>
-            ) : null}
-
             <RightModulePickerPopover
               paneIdx={paneIdx}
               pane={pane}
               effectiveActiveTab={effectiveActiveTab}
               registeredPluginSlots={registeredPluginSlots}
             />
-
-            {paneIdx === 0 && !isMobileViewport ? (
-              <button
-                type="button"
-                onClick={() => toggleRightSplit()}
-                aria-pressed={rightSplit}
-                aria-label="上下一分二"
-                title="上下一分二"
-                className={cn(
-                  'flex size-7 items-center justify-center rounded-md tx-fast cursor-pointer',
-                  rightSplit
-                    ? 'bg-accent text-primary'
-                    : 'text-muted-foreground hover:bg-accent hover:text-foreground',
-                )}
-              >
-                <Rows2 className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-              </button>
-            ) : null}
 
             {!isMobileViewport && pane.sheetOpen ? (
               <button
@@ -307,6 +373,19 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
                 className="flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
               >
                 <ChevronsRight className="size-4" strokeWidth={1.75} aria-hidden="true" />
+              </button>
+            ) : null}
+
+            {!isMobileViewport && (paneIdx === 0 || pane.sheetOpen) ? (
+              <button
+                type="button"
+                data-right-close="true"
+                onClick={() => setRightOpen(false)}
+                aria-label="关闭右侧面板"
+                title="关闭右侧面板 (⌘.)"
+                className="flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+              >
+                <PanelRightClose className="size-4" strokeWidth={1.75} aria-hidden="true" />
               </button>
             ) : null}
 
@@ -326,27 +405,103 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
         </header>
       )}
 
-      {/* 桌面端 Sheet 展开后的分层文件名与父级目录路径条（切换条目时独立播放 <= 2.5px 模糊过渡） */}
+      {/* 桌面端 Sheet 展开后的多文件标签栏（文件系统）或分层文件名路径条 */}
       {!isMobileViewport && pane.sheetOpen ? (
-        <div
-          data-sheet-header-bar={paneIdx}
-          className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-border/70 bg-muted/25 px-3 text-[11.5px]"
-        >
+        !activePluginSlot && effectiveActiveTab === 'files' && visibleFileTabs.length > 0 ? (
           <div
             ref={headerTitleRef}
+            data-sheet-header-bar={paneIdx}
             data-sheet-header-title={paneIdx}
-            className="flex min-w-0 items-baseline gap-2"
+            data-slot="files-open-tabs-bar"
+            role="tablist"
+            aria-label="已打开文件标签"
+            className="no-scrollbar flex h-9 shrink-0 items-center gap-1 overflow-x-auto border-b border-border/70 bg-muted/25 px-2 text-[11.5px]"
           >
-            <span className="truncate font-mono font-medium text-foreground">
-              {sheetFileName || sheetTitleFallback}
-            </span>
-            {sheetDirPath ? (
-              <span className="truncate font-mono text-[10.5px] text-muted-foreground">
-                {sheetDirPath}
-              </span>
-            ) : null}
+            {visibleFileTabs.map((fileTab) => {
+              const { fileName, dirPath } = splitSheetItemPath(fileTab.path);
+              const isActive = pane.selectedItemPath === fileTab.path;
+              const hasDuplicateName = (duplicateFileBasenames.get(fileName) ?? 0) > 1;
+              return (
+                <div
+                  key={`${fileTab.root}::${fileTab.path}`}
+                  data-slot="files-open-tab"
+                  data-file-path={fileTab.path}
+                  data-pinned={fileTab.pinned ? 'true' : 'false'}
+                  title={`${fileTab.path}${fileTab.pinned ? '（已固定）' : '（预览，双击固定）'}`}
+                  onMouseDown={(e) => {
+                    if (e.button === 1) {
+                      e.preventDefault();
+                      closeFileTabInPane(paneIdx, fileTab.root, fileTab.path);
+                    }
+                  }}
+                  className={cn(
+                    'group inline-flex h-7 max-w-[220px] shrink-0 items-center gap-1.5 rounded-md border px-2 tx-fast',
+                    isActive
+                      ? 'border-border bg-card text-foreground shadow-xs'
+                      : 'border-transparent text-muted-foreground hover:bg-accent/55 hover:text-foreground',
+                  )}
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    onClick={() => activateFileTabInPane(paneIdx, fileTab.root, fileTab.path)}
+                    onDoubleClick={() => pinFileTabInPane(paneIdx, fileTab.root, fileTab.path)}
+                    className="inline-flex min-w-0 items-center gap-1.5 cursor-pointer focus:outline-none"
+                  >
+                    <FileTypeColorIcon filePath={fileTab.path} size={13} className="shrink-0" />
+                    <span
+                      className={cn(
+                        'truncate font-mono text-[11.5px]',
+                        fileTab.pinned ? 'font-medium not-italic' : 'italic',
+                      )}
+                    >
+                      {fileName || fileTab.path}
+                    </span>
+                    {hasDuplicateName && dirPath ? (
+                      <span className="max-w-[76px] truncate font-mono text-[10px] text-muted-foreground/75">
+                        {dirPath}
+                      </span>
+                    ) : null}
+                  </button>
+                  <button
+                    type="button"
+                    data-file-tab-close="true"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      closeFileTabInPane(paneIdx, fileTab.root, fileTab.path);
+                    }}
+                    aria-label={`关闭 ${fileName || fileTab.path}`}
+                    title={`关闭 ${fileName || fileTab.path}`}
+                    className="ml-0.5 flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground/80 tx-fast cursor-pointer hover:bg-background/80 hover:text-foreground"
+                  >
+                    <X className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                  </button>
+                </div>
+              );
+            })}
           </div>
-        </div>
+        ) : (
+          <div
+            data-sheet-header-bar={paneIdx}
+            className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-border/70 bg-muted/25 px-3 text-[11.5px]"
+          >
+            <div
+              ref={headerTitleRef}
+              data-sheet-header-title={paneIdx}
+              className="flex min-w-0 items-baseline gap-2"
+            >
+              <span className="truncate font-mono font-medium text-foreground">
+                {sheetFileName || sheetTitleFallback}
+              </span>
+              {sheetDirPath ? (
+                <span className="truncate font-mono text-[10.5px] text-muted-foreground">
+                  {sheetDirPath}
+                </span>
+              ) : null}
+            </div>
+          </div>
+        )
       ) : null}
     </>
   );

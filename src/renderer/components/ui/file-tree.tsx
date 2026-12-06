@@ -24,6 +24,8 @@ export interface FileTreeProps {
   gitStatusByPath?: ReadonlyMap<string, string>;
   onExpandedChange: (paths: string[]) => void;
   onOpen: (entry: DirectoryEntry__Output) => void;
+  /** 双击文件条目时固定该文件为常驻预览标签页。 */
+  onPin?: (entry: DirectoryEntry__Output) => void;
   onOpenDiff?: (entry: DirectoryEntry__Output) => void;
   renderActions?: (entry: DirectoryEntry__Output) => React.ReactNode;
 }
@@ -66,6 +68,7 @@ export function FileTree({
   gitStatusByPath,
   onExpandedChange,
   onOpen,
+  onPin,
   onOpenDiff,
   renderActions,
 }: FileTreeProps) {
@@ -168,6 +171,16 @@ export function FileTree({
                 if (!isFolder && !openedDuringClickRef.current) {
                   item.setFocused();
                   onOpen(entry);
+                }
+              }}
+              onDoubleClick={(event) => {
+                const target = event.target as { closest?: (selector: string) => unknown } | null;
+                if (typeof target?.closest === 'function' && target.closest('button')) {
+                  return;
+                }
+                if (!isFolder && onPin) {
+                  item.setFocused();
+                  onPin(entry);
                 }
               }}
               className={cn(

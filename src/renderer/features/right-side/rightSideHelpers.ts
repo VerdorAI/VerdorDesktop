@@ -92,6 +92,59 @@ export interface PaneVerticalGeometry {
   readonly zIndex: number;
 }
 
+/**
+ * 右侧面板页签拖拽时的目标落区判定结果。
+ *
+ * @internal
+ */
+export type RightTabDropTarget =
+  | { readonly kind: 'split-bottom' }
+  | { readonly kind: 'move-pane'; readonly targetPaneIdx: 0 | 1; readonly insertIndex?: number }
+  | { readonly kind: 'reorder'; readonly paneIdx: 0 | 1; readonly insertIndex: number };
+
+/**
+ * 单个页签元素的横向边界快照，用于计算同栏拖拽重排插入位置。
+ *
+ * @internal
+ */
+export interface RightTabRectSnapshot {
+  readonly index: number;
+  readonly left: number;
+  readonly right: number;
+  readonly tabId: RightSideTabId;
+}
+
+/**
+ * 矩形几何快照，用于无 DOM 依赖地测试拖拽命中逻辑。
+ *
+ * @internal
+ */
+export interface RightBoxRect {
+  readonly left: number;
+  readonly right: number;
+  readonly top: number;
+  readonly bottom: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+/**
+ * {@link resolveRightTabDropTarget} 的输入几何上下文。
+ *
+ * @internal
+ */
+export interface ResolveRightTabDropTargetParams {
+  readonly clientX: number;
+  readonly clientY: number;
+  readonly fromPaneIdx: 0 | 1;
+  readonly sourceTabCount: number;
+  readonly rightSplit: boolean;
+  readonly stackRect: RightBoxRect | null;
+  readonly paneRects: readonly [RightBoxRect | null, RightBoxRect | null];
+  readonly tablistRects: readonly [RightBoxRect | null, RightBoxRect | null];
+  readonly tabsByPane: readonly [readonly RightTabRectSnapshot[], readonly RightTabRectSnapshot[]];
+}
+
 // ==============================
 // 私有类型与内部辅助结构
 // ==============================
@@ -357,4 +410,90 @@ export function computePaneVerticalGeometry(params: {
     height: `calc(${bottomPercent}% - 5px)`,
     zIndex: 20,
   };
+}
+
+function isPointInsideRect(
+  x: number,
+  y: number,
+  rect: RightBoxRect | null,
+  padX = 0,
+  padY = 0,
+): boolean {
+  if (!rect) return false;
+  return (
+    x >= rect.left - padX &&
+    x <= rect.right + padX &&
+    y >= rect.top - padY &&
+    y <= rect.bottom + padY
+  );
+}
+
+function computeTabInsertIndex(
+  clientX: number,
+  tabs: readonly RightTabRectSnapshot[],
+): number {
+  for (let i = 0; i < tabs.length; i += 1) {
+    const tab = tabs[i];
+    const midX = (tab.left + tab.right) / 2;
+    if (clientX < midX) {
+      return i;
+    }
+  }
+  return tabs.length;
+}
+
+/**
+ * 根据指针坐标与当前分栏布局解析页签拖拽落区（下半区拆分为上下双栏、跨分栏迁移或同栏重排）。
+ *
+ * @internal
+ */
+export function resolveRightTabDropTarget(
+  params: ResolveRightTabDropTargetParams,
+): RightTabDropTarget | null {
+  const {
+    clientX,
+    clientY,
+    fromPaneIdx,
+    sourceTabCount,
+    rightSplit,
+    stackRect,
+    paneRects,
+    tablistRects,
+    tabsByPane,
+  } = params;
+
+  if (!stackRect || !isPointInsideRect(clientX, clientY, stackRect, 32, 32)) {
+    return null;
+  }
+
+  const candidatePanes: ReadonlyArray<0 | 1> = rightSplit ? [0, 1] : [0];
+  for (const paneIdx of candidatePanes) {
+    const listRect = tablistRects[paneIdx];
+    if (isPointInsideRect(clientX, clientY, listRect, 12, 10)) {
+      const tabs = tabsByPane[paneIdx];
+      const insertIndex = computeTabInsertIndex(clientX, tabs);
+      if (paneIdx === fromPaneIdx) {
+        return tabs.length > 1 ? { kind: 'reorder', paneIdx, insertIndex } : null;
+      }
+      return { kind: 'move-pane', targetPaneIdx: paneIdx, insertIndex };
+    }
+  }
+
+  if (!rightSplit) {
+    if (fromPaneIdx !== 0 || sourceTabCount < 2 || stackRect.height <= 0) {
+      return null;
+    }
+    const splitThresholdY = stackRect.top + stackRect.height * 0.45;
+    if (clientY >= splitThresholdY && clientY <= stackRect.bottom + 32) {
+      return { kind: 'split-bottom' };
+    }
+    return null;
+  }
+
+  const otherPaneIdx: 0 | 1 = fromPaneIdx === 0 ? 1 : 0;
+  if (isPointInsideRect(clientX, clientY, paneRects[otherPaneIdx], 16, 8)) {
+    return { kind: 'move-pane', targetPaneIdx: otherPaneIdx };
+  }
+
+  return null;
 }

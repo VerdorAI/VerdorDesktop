@@ -471,5 +471,38 @@ describe('Model Catalog Resolution & Context Window Accuracy', () => {
     });
     expect(clampedLegacy.usedTokens).toBe(1_048_576);
     expect(clampedLegacy.usedTokens).toBeLessThanOrEqual(clampedLegacy.maxTokens);
+
+    // 5. 当实时 contextWindow 仅有总水位与思考 Token（缺失输入/输出/缓存明细）且未压缩时，
+    // 若存在 latestTurnUsage，按实时水位等比推导四维明细而非全部显示为 0。
+    const derivedBreakdown = deriveEffectiveContextWindowUsage({
+      contextWindow: {
+        usedTokens: 277_698,
+        maxTokens: 1_048_576,
+        inputTokens: 0,
+        outputTokens: 0,
+        thoughtTokens: 42_281,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        compacted: false,
+      },
+      latestTurnUsage: {
+        inputTokens: 50_000,
+        outputTokens: 10_000,
+        cacheReadTokens: 2_000_000,
+        cacheWriteTokens: 0,
+        thoughtTokens: 42_281,
+        costUsd: 0.45,
+      },
+    });
+    expect(derivedBreakdown.usedTokens).toBe(277_698);
+    expect(derivedBreakdown.thoughtTokens).toBe(42_281);
+    expect(derivedBreakdown.inputTokens).toBeGreaterThan(0);
+    expect(derivedBreakdown.outputTokens).toBeGreaterThan(0);
+    expect(derivedBreakdown.cacheReadTokens).toBeGreaterThan(0);
+    expect(
+      (derivedBreakdown.inputTokens ?? 0) +
+        (derivedBreakdown.outputTokens ?? 0) +
+        (derivedBreakdown.cacheReadTokens ?? 0),
+    ).toBeLessThanOrEqual(277_699);
   });
 });

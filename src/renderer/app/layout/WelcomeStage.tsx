@@ -626,6 +626,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                 const targetNodeId =
                   activeNodeId || useConnectionStore.getState().activeNodeId;
                 if (targetNodeId) {
+                  useUiStore.getState().applySessionStartBoard();
                   void navigate({
                     to: '/nodes/$nodeId/sessions/$sessionId',
                     params: { nodeId: targetNodeId, sessionId: created.sessionId },
@@ -878,6 +879,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
             onSubmitDraft={handleSubmitDraft}
             topDockSlot={topDockNode}
             submitting={isBootstrappingLayout}
+            autoFocus={!isBootstrappingLayout}
             placeholder={welcomePlaceholder}
             onChooseLegacyWorkspace={() => void handleChooseWorkspace()}
             legacyWorkspaceRoot={effectiveWorkspaceRoot}

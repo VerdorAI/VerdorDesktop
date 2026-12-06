@@ -32,7 +32,7 @@ await Promise.all([
     format: 'cjs',
     target: 'node22',
     sourcemap: true,
-    external: ['electron', '@grpc/grpc-js', '@grpc/proto-loader'],
+    external: ['electron', 'electron-updater', '@grpc/grpc-js', '@grpc/proto-loader'],
   }),
   build({
     entryPoints: [path.join(rootDir, 'src/preload/index.ts')],

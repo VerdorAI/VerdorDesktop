@@ -1,16 +1,33 @@
 import * as React from 'react';
 import { m, type Transition } from 'motion/react';
+import { Rows2 } from 'lucide-react';
+import { renderAnchoredPortal } from '@/components/ui/anchored-portal';
 import { cn } from '@/lib/utils';
 import {
   RIGHT_MIN_WIDTH,
   SPLIT_RATIO_MAX,
   SPLIT_RATIO_MIN,
+  getRightSideModuleMeta,
+  isPluginTabId,
   selectGlobalOverlayOccluded,
   selectPaneOccludedForBrowser,
   useUiStore,
+  type RightSideTabId,
 } from '@/stores/ui.store';
+import { RightModuleIcon, RightPluginIcon } from './RightModuleIcon';
 import { RightSideCard } from './RightSideCard';
-import { computeKeepAliveKeys } from './rightSideHelpers';
+import {
+  RightTabDragContext,
+  type ActiveRightTabDrag,
+  type RightTabDragContextValue,
+} from './RightTabDragContext';
+import {
+  computeKeepAliveKeys,
+  resolveRightTabDropTarget,
+  type RightBoxRect,
+  type RightTabDropTarget,
+  type RightTabRectSnapshot,
+} from './rightSideHelpers';
 
 export { computeKeepAliveKeys };
 
@@ -141,6 +158,10 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
 
   const mountRef = React.useRef<HTMLDivElement | null>(null);
   const splitDragCleanupRef = React.useRef<(() => void) | null>(null);
+  const tabDragCleanupRef = React.useRef<(() => void) | null>(null);
+
+  const [activeTabDrag, setActiveTabDrag] = React.useState<ActiveRightTabDrag | null>(null);
+  const [tabDropTarget, setTabDropTarget] = React.useState<RightTabDropTarget | null>(null);
 
   const effectiveRightSplit = rightSplit && !isMobileViewport;
   const pane0SheetOpen = panes[0].sheetOpen;
@@ -229,8 +250,205 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
   React.useEffect(() => {
     return () => {
       splitDragCleanupRef.current?.();
+      tabDragCleanupRef.current?.();
     };
   }, []);
+
+  const startTabPointerDown = React.useCallback(
+    (event: React.PointerEvent<HTMLElement>, fromPaneIdx: 0 | 1, tabId: RightSideTabId) => {
+      if (event.button !== 0 || isMobileViewport) return;
+      const targetEl = event.target as HTMLElement | null;
+      if (targetEl?.closest('button[data-tab-close="true"]')) return;
+
+      tabDragCleanupRef.current?.();
+
+      const startX = event.clientX;
+      const startY = event.clientY;
+      let draggingStarted = false;
+      let latestDropTarget: RightTabDropTarget | null = null;
+
+      const toBoxRect = (rect: DOMRect | undefined): RightBoxRect | null =>
+        rect
+          ? {
+              left: rect.left,
+              right: rect.right,
+              top: rect.top,
+              bottom: rect.bottom,
+              width: rect.width,
+              height: rect.height,
+            }
+          : null;
+
+      const readPaneTabs = (paneIdx: 0 | 1): RightTabRectSnapshot[] => {
+        const listEl = mountRef.current?.querySelector<HTMLElement>(
+          `[data-pane-tablist="${paneIdx}"]`,
+        );
+        if (!listEl) return [];
+        const items = listEl.querySelectorAll<HTMLElement>('[data-tab-id]');
+        const snapshots: RightTabRectSnapshot[] = [];
+        items.forEach((el, index) => {
+          const id = el.getAttribute('data-tab-id') as RightSideTabId | null;
+          if (!id) return;
+          const r = el.getBoundingClientRect();
+          snapshots.push({ index, left: r.left, right: r.right, tabId: id });
+        });
+        return snapshots;
+      };
+
+      const computeCurrentDrop = (clientX: number, clientY: number): RightTabDropTarget | null => {
+        const mountEl = mountRef.current;
+        if (!mountEl) return null;
+        const ui = useUiStore.getState();
+        const sourcePane = ui.panes[fromPaneIdx];
+        const sourceTabCount = sourcePane.openTabs.length + sourcePane.openPluginTabs.length;
+        const splitActive = ui.rightSplit && !isMobileViewport;
+        const pane0El = mountEl.querySelector<HTMLElement>('[data-pane-card="0"]');
+        const pane1El = mountEl.querySelector<HTMLElement>('[data-pane-card="1"]');
+        const list0El = mountEl.querySelector<HTMLElement>('[data-pane-tablist="0"]');
+        const list1El = mountEl.querySelector<HTMLElement>('[data-pane-tablist="1"]');
+
+        return resolveRightTabDropTarget({
+          clientX,
+          clientY,
+          fromPaneIdx,
+          sourceTabCount,
+          rightSplit: splitActive,
+          stackRect: toBoxRect(mountEl.getBoundingClientRect()),
+          paneRects: [
+            toBoxRect(pane0El?.getBoundingClientRect()),
+            toBoxRect(pane1El?.getBoundingClientRect()),
+          ],
+          tablistRects: [
+            toBoxRect(list0El?.getBoundingClientRect()),
+            toBoxRect(list1El?.getBoundingClientRect()),
+          ],
+          tabsByPane: [readPaneTabs(0), readPaneTabs(1)],
+        });
+      };
+
+      const handlePointerMove = (moveEvent: PointerEvent) => {
+        const dx = moveEvent.clientX - startX;
+        const dy = moveEvent.clientY - startY;
+        if (!draggingStarted) {
+          if (Math.hypot(dx, dy) < 6) return;
+          draggingStarted = true;
+          useUiStore.getState().setRightDragging(true);
+        }
+
+        const nextTarget = computeCurrentDrop(moveEvent.clientX, moveEvent.clientY);
+        latestDropTarget = nextTarget;
+        setActiveTabDrag({
+          fromPaneIdx,
+          tabId,
+          clientX: moveEvent.clientX,
+          clientY: moveEvent.clientY,
+        });
+        setTabDropTarget(nextTarget);
+      };
+
+      const cleanup = () => {
+        window.removeEventListener('pointermove', handlePointerMove);
+        window.removeEventListener('pointerup', handlePointerUp);
+        window.removeEventListener('pointercancel', handleCancel);
+        window.removeEventListener('blur', handleCancel);
+        window.removeEventListener('keydown', handleKeyDown);
+        tabDragCleanupRef.current = null;
+        if (draggingStarted) {
+          useUiStore.getState().setRightDragging(false);
+        }
+        setActiveTabDrag(null);
+        setTabDropTarget(null);
+      };
+
+      const handleCancel = () => {
+        latestDropTarget = null;
+        cleanup();
+      };
+
+      const handleKeyDown = (keyEvent: KeyboardEvent) => {
+        if (keyEvent.key === 'Escape') {
+          keyEvent.preventDefault();
+          handleCancel();
+        }
+      };
+
+      const handlePointerUp = (upEvent: PointerEvent) => {
+        const wasDragging = draggingStarted;
+        const resolvedTarget = wasDragging
+          ? (computeCurrentDrop(upEvent.clientX, upEvent.clientY) ?? latestDropTarget)
+          : null;
+        cleanup();
+
+        if (!wasDragging) return;
+
+        // 抑制拖拽松手后紧随其后的合成 click 事件，避免误点标签或卡片按钮。
+        const suppressClick = (clickEvent: MouseEvent) => {
+          clickEvent.preventDefault();
+          clickEvent.stopPropagation();
+        };
+        window.addEventListener('click', suppressClick, true);
+        setTimeout(() => {
+          window.removeEventListener('click', suppressClick, true);
+        }, 0);
+
+        if (!resolvedTarget) return;
+        const ui = useUiStore.getState();
+        if (resolvedTarget.kind === 'split-bottom') {
+          ui.moveTabToPane(fromPaneIdx, 1, tabId, { splitIfNeeded: true });
+        } else if (resolvedTarget.kind === 'move-pane') {
+          ui.moveTabToPane(fromPaneIdx, resolvedTarget.targetPaneIdx, tabId, {
+            targetIndex: resolvedTarget.insertIndex,
+          });
+        } else if (resolvedTarget.kind === 'reorder') {
+          const pane = ui.panes[resolvedTarget.paneIdx];
+          const allTabs: RightSideTabId[] = [...pane.openTabs, ...pane.openPluginTabs];
+          const currentIndex = allTabs.indexOf(tabId);
+          if (currentIndex !== -1) {
+            const finalIndex =
+              resolvedTarget.insertIndex > currentIndex
+                ? resolvedTarget.insertIndex - 1
+                : resolvedTarget.insertIndex;
+            ui.reorderTabInPane(resolvedTarget.paneIdx, tabId, finalIndex);
+          }
+        }
+      };
+
+      tabDragCleanupRef.current = cleanup;
+      window.addEventListener('pointermove', handlePointerMove);
+      window.addEventListener('pointerup', handlePointerUp);
+      window.addEventListener('pointercancel', handleCancel);
+      window.addEventListener('blur', handleCancel);
+      window.addEventListener('keydown', handleKeyDown);
+    },
+    [isMobileViewport],
+  );
+
+  const tabDragContextValue = React.useMemo<RightTabDragContextValue>(
+    () => ({
+      activeDrag: activeTabDrag,
+      dropTarget: tabDropTarget,
+      startTabPointerDown,
+    }),
+    [activeTabDrag, tabDropTarget, startTabPointerDown],
+  );
+
+  const rightSidePluginSlots = useUiStore((s) => s.rightSidePluginSlots);
+  const draggingGhostInfo = React.useMemo(() => {
+    if (!activeTabDrag) return null;
+    if (isPluginTabId(activeTabDrag.tabId)) {
+      const slot = rightSidePluginSlots[activeTabDrag.tabId];
+      return {
+        isPlugin: true as const,
+        icon: slot?.icon,
+        label: slot?.title ?? activeTabDrag.tabId,
+      };
+    }
+    return {
+      isPlugin: false as const,
+      moduleId: activeTabDrag.tabId,
+      label: getRightSideModuleMeta(activeTabDrag.tabId).label,
+    };
+  }, [activeTabDrag, rightSidePluginSlots]);
 
   if (!visible) {
     return null;
@@ -336,38 +554,73 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
       </div>
 
       {/* 故意保留可见溢出边界，使子卡片可以同时向左并向全高平滑展开 Sheet */}
-      <div ref={mountRef} className="relative flex min-h-0 flex-1 flex-col">
-        <RightSideCard
-          paneIdx={0}
-          viewportWidth={viewportWidth}
-          isNarrowViewport={isNarrowViewport}
-          isMobileViewport={isMobileViewport}
-        />
-
-        {effectiveRightSplit && !anySheetOpen ? (
-          <div
-            data-split-divider="true"
-            role="separator"
-            aria-orientation="horizontal"
-            aria-label="拖拽调整上下分栏高度比例"
-            title="拖拽调整上下两个 Right Side 高度比例"
-            onMouseDown={handleSplitDividerMouseDown}
-            className="group absolute right-0 left-0 z-[calc(var(--z-side-float)+1)] flex h-[10px] cursor-row-resize items-center justify-center"
-            style={{ top: `calc(${splitPercent}% - 5px)` }}
-          >
-            <div className="h-1 w-12 rounded-full bg-border tx-fast group-hover:bg-primary/60" />
-          </div>
-        ) : null}
-
-        {effectiveRightSplit ? (
+      <RightTabDragContext.Provider value={tabDragContextValue}>
+        <div ref={mountRef} className="relative flex min-h-0 flex-1 flex-col">
           <RightSideCard
-            paneIdx={1}
+            paneIdx={0}
             viewportWidth={viewportWidth}
             isNarrowViewport={isNarrowViewport}
             isMobileViewport={isMobileViewport}
           />
-        ) : null}
-      </div>
+
+          {effectiveRightSplit && !anySheetOpen ? (
+            <div
+              data-split-divider="true"
+              role="separator"
+              aria-orientation="horizontal"
+              aria-label="拖拽调整上下分栏高度比例"
+              title="拖拽调整上下两个 Right Side 高度比例"
+              onMouseDown={handleSplitDividerMouseDown}
+              className="group absolute right-0 left-0 z-[calc(var(--z-side-float)+1)] flex h-[10px] cursor-row-resize items-center justify-center"
+              style={{ top: `calc(${splitPercent}% - 5px)` }}
+            >
+              <div className="h-1 w-12 rounded-full bg-border tx-fast group-hover:bg-primary/60" />
+            </div>
+          ) : null}
+
+          {effectiveRightSplit ? (
+            <RightSideCard
+              paneIdx={1}
+              viewportWidth={viewportWidth}
+              isNarrowViewport={isNarrowViewport}
+              isMobileViewport={isMobileViewport}
+            />
+          ) : null}
+
+          {tabDropTarget?.kind === 'split-bottom' ? (
+            <div
+              data-slot="right-split-drop-zone"
+              aria-hidden="true"
+              className="pointer-events-none absolute right-0 bottom-0 left-0 z-[var(--z-sheet-float)] flex flex-col items-center justify-center gap-1.5 rounded-2xl border-2 border-dashed border-primary/70 bg-primary/10 backdrop-blur-[2px]"
+              style={{ top: 'calc(52% + 5px)' }}
+            >
+              <Rows2 className="size-5 text-primary" strokeWidth={1.75} />
+              <span className="text-[12px] font-medium text-primary">拖放到此处分栏显示</span>
+            </div>
+          ) : null}
+        </div>
+      </RightTabDragContext.Provider>
+
+      {activeTabDrag && draggingGhostInfo
+        ? renderAnchoredPortal(
+            <div
+              data-slot="right-tab-drag-ghost"
+              aria-hidden="true"
+              className="popover-glass pointer-events-none fixed z-[var(--z-popover)] inline-flex h-7 items-center gap-1.5 rounded-md border border-border px-2.5 text-[12px] font-medium text-foreground shadow-[var(--shadow-popover)]"
+              style={{
+                left: `${activeTabDrag.clientX + 12}px`,
+                top: `${activeTabDrag.clientY - 14}px`,
+              }}
+            >
+              {draggingGhostInfo.isPlugin ? (
+                <RightPluginIcon icon={draggingGhostInfo.icon} className="size-3.5 text-primary" />
+              ) : (
+                <RightModuleIcon moduleId={draggingGhostInfo.moduleId} className="size-3.5 text-primary" />
+              )}
+              <span className="whitespace-nowrap">{draggingGhostInfo.label}</span>
+            </div>,
+          )
+        : null}
     </m.div>
   );
 };

@@ -10,7 +10,7 @@ import {
   Pin,
 } from 'lucide-react';
 import type { SessionSummary__Output } from '@shared/types/index';
-import { AiBrandIcon } from '@/components/icons';
+import { HarnessBrandIcon } from '@/components/icons';
 import { cn } from '@/lib/utils';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useProjectStore } from '@/stores/project.store';
@@ -22,6 +22,7 @@ import {
   countSidebarSessionKinds,
   deriveSidebarStatusGroup,
   filterProjectGroups,
+  formatAgentDisplayLabel,
   formatCompactModelLabel,
   formatRelativeSessionTime,
   formatSessionMountBadge,
@@ -93,8 +94,8 @@ export interface ProjectTreeProps {
  * 严格遵循 `design/0007`、`design/0026`、`design/0027` 与 `spec/0007` / `spec/0008`：
  * - **54px 四角恒高**：无论是否关联项目，单条会话卡片统一锁定 `h-[54px]`，零高度抖动；
  * - **左侧语义书脊色**：琥珀（待审批）、竹青脉搏（进行中）、朱红（已失败）、青金石藏蓝（已完成待查看），行内不重复冗余状态文字；
- * - **纯净自选图标 Tag**：右上角仅呈现用户自选 Lucide 图标 + 标签名，严禁在 Sidebar 行内直显 AI 标识（AI 来源退至 {@link SessionDetailHoverCard} 与编辑弹窗）；
- * - **右下 Lobe Icon**：模型图标复用项目内 {@link AiBrandIcon}；
+ * - **第一行前置 Agent 品牌标**：使用 {@link HarnessBrandIcon} 在对话标题最前方标识会话所属 Agent，行内不再展示模型名称（模型详情保留于 {@link SessionDetailHoverCard}）；
+ * - **右下角纯净自选图标 Tag**：右下角仅呈现用户自选 Lucide 图标 + 标签名（超出以 `+N` 折叠），严禁在 Sidebar 行内直显 AI 标识（AI 来源退至 {@link SessionDetailHoverCard} 与编辑弹窗）；
  * - **重启零漂移**：自动同步合并后端 `lastReadSeq` 与本地持久化 `sessionReadSeq`。
  */
 export const ProjectTree: React.FC<ProjectTreeProps> = ({
@@ -113,6 +114,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
   const activeSessionPendingApprovals = useSessionStore((s) => s.view.pendingApprovals);
 
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
+  const harnesses = useConnectionStore((s) => s.connection.harnesses);
   const registeredRepos = useProjectStore((s) => s.registeredRepos);
   const projectsById = useProjectStore((s) => s.projectsById);
   const selectedFilterRepoId = useProjectStore((s) => s.selectedFilterRepoId);
@@ -463,7 +465,6 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                         isPinned,
                         mountBadge,
                         activeSubSessionCount,
-                        modelLabel,
                         relativeTimeLabel,
                       } = item;
                       const isActive = session.sessionId === activeSessionId;
@@ -477,6 +478,13 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                       const primaryTagColor = primaryTag
                         ? resolveTagColorOption(primaryTag.colorToken)
                         : null;
+                      const matchedHarness =
+                        session.harnessKind &&
+                        session.harnessKind !== 'HARNESS_KIND_ACP' &&
+                        session.harnessKind !== 'HARNESS_KIND_UNSPECIFIED'
+                          ? harnesses.find((h) => h.kind === session.harnessKind) ?? null
+                          : null;
+                      const agentLabel = formatAgentDisplayLabel(session.harnessKind, harnesses);
                       const isEmphasized =
                         isActive ||
                         indicator === 'approval_needed' ||
@@ -522,43 +530,35 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                                 )}
                               />
 
-                              {/* 第 1 行：左上标题 | 右上纯净自选图标 Tag + 置顶 Pin + 静默相对时间 */}
-                              <div className="flex h-[19px] w-full items-center justify-between gap-1.5">
-                                <span
-                                  className={cn(
-                                    'min-w-0 flex-1 truncate text-[13px] leading-[19px]',
-                                    isEmphasized
-                                      ? 'font-medium text-foreground'
-                                      : 'font-normal text-sidebar-foreground',
-                                  )}
-                                >
-                                  {displayTitle}
-                                </span>
+                              {/* 第 1 行：左上 Agent 品牌标 + 对话标题 | 右上 置顶 Pin + 静默相对时间 */}
+                              <div className="flex h-[19px] w-full items-center justify-between gap-1.5 group-hover/s:pr-11">
+                                <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                                  <span
+                                    data-slot="session-agent-badge"
+                                    data-harness-kind={session.harnessKind}
+                                    title={agentLabel}
+                                    className="inline-flex shrink-0 items-center justify-center text-muted-foreground"
+                                  >
+                                    <HarnessBrandIcon
+                                      kind={session.harnessKind}
+                                      providerId={matchedHarness?.id}
+                                      size={14}
+                                      variant="color"
+                                    />
+                                  </span>
+                                  <span
+                                    className={cn(
+                                      'min-w-0 flex-1 truncate text-[13px] leading-[19px]',
+                                      isEmphasized
+                                        ? 'font-medium text-foreground'
+                                        : 'font-normal text-sidebar-foreground',
+                                    )}
+                                  >
+                                    {displayTitle}
+                                  </span>
+                                </div>
 
                                 <span className="flex shrink-0 items-center gap-1 group-hover/s:hidden">
-                                  {primaryTag && PrimaryTagIcon && primaryTagColor ? (
-                                    <>
-                                      <span
-                                        data-slot="session-sidebar-tag"
-                                        className={cn(
-                                          'inline-flex h-[17px] max-w-[74px] items-center gap-1 truncate rounded-sm px-1.5 text-[10.5px] leading-none',
-                                          primaryTagColor.pillClassName,
-                                        )}
-                                      >
-                                        <PrimaryTagIcon
-                                          className="size-[10px] shrink-0 opacity-90"
-                                          strokeWidth={1.85}
-                                        />
-                                        <span className="truncate">{primaryTag.name}</span>
-                                      </span>
-                                      {tags.length > 1 ? (
-                                        <span className="font-mono text-[9.5px] text-muted-foreground/80 tabular">
-                                          +{tags.length - 1}
-                                        </span>
-                                      ) : null}
-                                    </>
-                                  ) : null}
-
                                   {isPinned ? (
                                     <span
                                       data-slot="session-pin-indicator"
@@ -576,13 +576,13 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                                 </span>
                               </div>
 
-                              {/* 第 2 行：左下项目胶囊或无底色自由对话（+ 子任务）| 右下 Lobe Icon + 模型短名 */}
+                              {/* 第 2 行：左下项目胶囊或无底色自由对话（+ 子任务）| 右下纯净自选图标 Tag */}
                               <div className="flex h-[18px] w-full items-center justify-between gap-2">
                                 <div className="flex min-w-0 flex-1 items-center gap-1.5">
                                   {mountBadge ? (
                                     <span
                                       data-slot="session-mount-badge"
-                                      className="inline-flex h-[18px] max-w-[138px] items-center gap-1 truncate rounded-sm border border-sidebar-border/80 bg-foreground/[0.045] px-1.5 font-mono text-[10.5px] text-sidebar-foreground"
+                                      className="inline-flex h-[18px] min-w-0 max-w-[138px] items-center gap-1 truncate rounded-sm border border-sidebar-border/80 bg-foreground/[0.045] px-1.5 font-mono text-[10.5px] text-sidebar-foreground"
                                     >
                                       <FolderGit2
                                         className="size-[11px] shrink-0 text-primary/90"
@@ -617,30 +617,28 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                                   ) : null}
                                 </div>
 
-                                <span
-                                  data-slot="session-model-badge"
-                                  className={cn(
-                                    'inline-flex max-w-[112px] shrink-0 items-center gap-1 truncate font-mono text-[10.5px]',
-                                    isActive
-                                      ? 'text-sidebar-foreground/95'
-                                      : 'text-muted-foreground/85',
-                                  )}
-                                  title={
-                                    session.modelId
-                                      ? `${session.modelProvider ? `${session.modelProvider} · ` : ''}${session.modelId}`
-                                      : modelLabel
-                                  }
-                                >
-                                  <AiBrandIcon
-                                    providerId={session.modelProvider}
-                                    harnessKind={session.harnessKind}
-                                    modelId={session.modelId}
-                                    variant="mono"
-                                    size={11}
-                                    className="shrink-0 opacity-85"
-                                  />
-                                  <span className="truncate">{modelLabel}</span>
-                                </span>
+                                {primaryTag && PrimaryTagIcon && primaryTagColor ? (
+                                  <span className="flex shrink-0 items-center gap-1">
+                                    <span
+                                      data-slot="session-sidebar-tag"
+                                      className={cn(
+                                        'inline-flex h-[17px] max-w-[88px] items-center gap-1 truncate rounded-sm px-1.5 text-[10.5px] leading-none',
+                                        primaryTagColor.pillClassName,
+                                      )}
+                                    >
+                                      <PrimaryTagIcon
+                                        className="size-[10px] shrink-0 opacity-90"
+                                        strokeWidth={1.85}
+                                      />
+                                      <span className="truncate">{primaryTag.name}</span>
+                                    </span>
+                                    {tags.length > 1 ? (
+                                      <span className="font-mono text-[9.5px] text-muted-foreground/80 tabular">
+                                        +{tags.length - 1}
+                                      </span>
+                                    ) : null}
+                                  </span>
+                                ) : null}
                               </div>
                             </button>
 

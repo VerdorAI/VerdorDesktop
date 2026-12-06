@@ -197,8 +197,12 @@ describe('main/app icons, WindowManager & TrayManager', () => {
     wm.createMainWindow();
 
     expect(mockBrowserWindowCtor).toHaveBeenCalledTimes(1);
-    const ctorOptions = mockBrowserWindowCtor.mock.calls[0]?.[0] as { icon?: string };
+    const ctorOptions = mockBrowserWindowCtor.mock.calls[0]?.[0] as {
+      icon?: string;
+      webPreferences?: { backgroundThrottling?: boolean };
+    };
     expect(ctorOptions.icon).toBeTruthy();
     expect(ctorOptions.icon?.endsWith(path.join('resources', 'icons', 'icon.png'))).toBe(true);
+    expect(ctorOptions.webPreferences?.backgroundThrottling).toBe(false);
   });
 });

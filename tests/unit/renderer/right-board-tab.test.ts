@@ -1,9 +1,16 @@
+import * as React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { RouterContextProvider, createMemoryHistory } from '@tanstack/react-router';
 import { describe, expect, it } from 'vitest';
+import { createVerdorRouter } from '@/app/routes';
 import { extractPreviewPortFromCommand, selectLiveOverviewSnapshot } from '@/entities/live-overview';
 import { classifyActivityStep } from '@/entities/timeline/classifier';
 import { createEmptySessionViewState, type ToolCallTimelineItem } from '@/entities/timeline/types';
 import { resolveBoardLayout } from '@/features/right-side/board/boardPlacement';
+import { AppearanceSection } from '@/features/settings/sections/AppearanceSection';
+import { SETTINGS_SEARCH_INDEX } from '@/features/settings/searchIndex';
 import { usePluginStore } from '@/stores/plugin.store';
+import { useUiStore } from '@/stores/ui.store';
 import type { PluginBoardStatusItemDto } from '@shared/types/plugin';
 
 function completedTool(toolName: string, args: object, isError = false): ToolCallTimelineItem {
@@ -127,5 +134,66 @@ describe('实况看板聚合与布局', () => {
       totalCount: 2, hasLiveOrApproval: true,
       subAgents: [{ status: 'approval' }], watchers: [{ active: true }],
     });
+  });
+
+  it('会话启动完成后按 boardPlacement 弹出内部看板或收起右侧文件系统保持悬浮看板', () => {
+    const ui = useUiStore.getState();
+    ui.reset();
+
+    // 1. 若历史残留了文件系统面板且设置为内部看板，启动完成后切换并展开实况看板而非文件系统
+    ui.openModuleInPane(0, 'files');
+    ui.openFileTabInPane(0, '/repo', 'README.md');
+    expect(useUiStore.getState().rightOpen).toBe(true);
+    expect(useUiStore.getState().panes[0].activeTab).toBe('files');
+    expect(useUiStore.getState().panes[0].sheetOpen).toBe(true);
+
+    ui.setBoardPlacement('embedded');
+    ui.applySessionStartBoard();
+    let state = useUiStore.getState();
+    expect(state.rightOpen).toBe(true);
+    expect(state.panes[0].activeTab).toBe('board');
+    expect(state.panes[0].sheetOpen).toBe(false);
+
+    // 2. 若设置为悬浮看板，启动完成后收起残留右侧文件系统面板，仅由 FloatingBoardOverlay 呈现悬浮看板
+    ui.openModuleInPane(0, 'files');
+    ui.setBoardPlacement('floating');
+    ui.applySessionStartBoard();
+    state = useUiStore.getState();
+    expect(state.rightOpen).toBe(false);
+
+    // 3. 若分栏模式下看板已停靠在下分栏且设为内部看板，则保持在分栏中展开看板
+    ui.reset();
+    ui.setRightSplit(true);
+    ui.openModuleInPane(1, 'board');
+    ui.setRightOpen(false);
+    ui.setBoardPlacement('embedded');
+    ui.applySessionStartBoard();
+    state = useUiStore.getState();
+    expect(state.rightOpen).toBe(true);
+    expect(state.panes[1].activeTab).toBe('board');
+
+    ui.reset();
+  });
+
+  it('AppearanceSection 与设置索引暴露内部看板 / 悬浮看板配置项', () => {
+    useUiStore.getState().reset();
+    const router = createVerdorRouter(undefined, {
+      history: createMemoryHistory({ initialEntries: ['/nodes/local'] }),
+    });
+    const html = renderToStaticMarkup(
+      React.createElement(RouterContextProvider, {
+        router,
+        children: React.createElement(AppearanceSection),
+      }),
+    );
+    expect(html).toContain('data-slot="settings-board-placement"');
+    expect(html).toContain('data-slot="settings-board-embedded-option"');
+    expect(html).toContain('data-slot="settings-board-floating-option"');
+    expect(html).toContain('内部看板');
+    expect(html).toContain('悬浮看板');
+
+    const indexItem = SETTINGS_SEARCH_INDEX.find((item) => item.id === 'appearance-board-placement');
+    expect(indexItem).toBeDefined();
+    expect(indexItem?.rowId).toBe('settings-row-board-placement');
   });
 });

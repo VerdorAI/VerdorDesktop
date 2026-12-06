@@ -41,8 +41,8 @@ export interface ProvidersProps {
  *    与纯 Web Connect-Web 的差异；当连接迁至 `'disconnected'` 时级联调用会话/工作区/终端/插件 Store 的 `reset()`。
  * 3. **零轮询桌宠心情同步**：订阅 {@link useConnectionStore} 与 {@link useSessionStore} 的变更回调，
  *    通过 `usePetStore.getState().syncPetMoodFromAppState()` 即时推导 6 态心情。
- * 4. **离屏节能与系统媒体监听**：注册 `document.visibilitychange`、`window.blur`/`focus` 触发
- *    `setWindowVisible` 降频动画（`design/0006 §5.4`），并监听系统浅/暗色主题与减弱动效偏好切换。
+ * 4. **窗口回焦校对与系统媒体监听**：注册 `document.visibilitychange`、`window.focus` 触发
+ *    工作区文件与 Git 状态 SWR 校对，保持离开窗口期间动画与流式输出持续运行，并监听系统浅/暗色主题与减弱动效偏好切换。
  *
  * 所有事件监听与 Store 订阅均在组件卸载时返回幂等清理函数统一注销，杜绝泄漏。
  */
@@ -98,8 +98,9 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
           void useTerminalStore.getState().refreshTasks();
           const activeWsRoot = useWorkspaceStore.getState().workspaceRoot;
           void usePluginStore.getState().refreshPlugins(activeWsRoot);
+          useWorkspaceStore.getState().rearmWorkspaceWatches();
           if (activeWsRoot) {
-            useWorkspaceStore.getState().ensureWorkspaceWatch(activeWsRoot);
+            useWorkspaceStore.getState().ensureWorkspaceWatch(activeWsRoot, { force: true });
             void useWorkspaceStore.getState().loadWorkspaceGit(activeWsRoot, { silent: true });
           }
         }
@@ -145,8 +146,9 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
         void useTerminalStore.getState().refreshTasks();
         const activeWsRoot = useWorkspaceStore.getState().workspaceRoot;
         void usePluginStore.getState().refreshPlugins(activeWsRoot);
+        useWorkspaceStore.getState().rearmWorkspaceWatches();
         if (activeWsRoot) {
-          useWorkspaceStore.getState().ensureWorkspaceWatch(activeWsRoot);
+          useWorkspaceStore.getState().ensureWorkspaceWatch(activeWsRoot, { force: true });
           void useWorkspaceStore.getState().loadWorkspaceGit(activeWsRoot, { silent: true });
         }
       } else if (state.status === 'disconnected' && previousStatus !== 'disconnected') {
@@ -217,29 +219,56 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
       }
     });
 
-    // 4. 注册离屏降频节能（visibilitychange + blur/focus）与系统媒体查询变更监听。
-    const updateVisibility = () => {
-      if (typeof document === 'undefined') return;
-      const isVisible = document.visibilityState === 'visible';
-      useUiStore.getState().setWindowVisible(isVisible);
+    // 4. 注册窗口回焦 SWR 校对与系统媒体查询变更监听（失焦/离开界面不暂停动画与流式输出，确保画面持续流畅）。
+    let focusRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleFocusFileRevalidation = () => {
+      if (focusRefreshTimer !== null) clearTimeout(focusRefreshTimer);
+      focusRefreshTimer = setTimeout(() => {
+        focusRefreshTimer = null;
+        if (cancelled || useConnectionStore.getState().connection.status !== 'connected') return;
+        const ws = useWorkspaceStore.getState();
+        const ui = useUiStore.getState();
+        const session = useSessionStore.getState().view.session;
+        const proj = useProjectStore.getState();
+        const activeMount =
+          session && session.mountedRepos?.length
+            ? proj.projectsById[session.projectId ?? '']?.mounts?.find(
+                (m) => m.mountId === proj.activeMountIdBySession[session.sessionId],
+              ) ?? session.mountedRepos.find((m) => m.mountId === proj.activeMountIdBySession[session.sessionId])
+            : undefined;
+        const focusRoot =
+          activeMount?.activeTargetPath ||
+          activeMount?.originRootPath ||
+          ws.gitTargetRoot ||
+          ws.workspaceRoot;
+        if (!focusRoot) return;
+        const openPaths = ui.panes.flatMap((p) =>
+          p.openFileTabs.map((t) => t.path).concat(p.selectedItemPath ? [p.selectedItemPath] : []),
+        );
+        void ws.revalidateWorkspaceFiles(focusRoot, openPaths);
+        void ws.loadWorkspaceGit(focusRoot, { silent: true });
+      }, 100);
     };
 
-    const handleBlur = () => {
-      useUiStore.getState().setWindowVisible(false);
+    const handleVisibilityChange = () => {
+      if (typeof document === 'undefined') return;
+      if (document.visibilityState === 'visible') {
+        scheduleFocusFileRevalidation();
+      }
     };
 
     const handleFocus = () => {
       const isDocVisible =
         typeof document === 'undefined' ? true : document.visibilityState === 'visible';
-      useUiStore.getState().setWindowVisible(isDocVisible);
+      if (isDocVisible) scheduleFocusFileRevalidation();
     };
 
+    useUiStore.getState().setWindowVisible(true);
+
     if (typeof document !== 'undefined') {
-      document.addEventListener('visibilitychange', updateVisibility);
-      updateVisibility();
+      document.addEventListener('visibilitychange', handleVisibilityChange);
     }
     if (typeof window !== 'undefined') {
-      window.addEventListener('blur', handleBlur);
       window.addEventListener('focus', handleFocus);
     }
 
@@ -268,11 +297,13 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
       unsubPetFromConn();
       unsubPetFromSession();
 
+      if (focusRefreshTimer !== null) {
+        clearTimeout(focusRefreshTimer);
+      }
       if (typeof document !== 'undefined') {
-        document.removeEventListener('visibilitychange', updateVisibility);
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
       }
       if (typeof window !== 'undefined') {
-        window.removeEventListener('blur', handleBlur);
         window.removeEventListener('focus', handleFocus);
       }
       darkMedia?.removeEventListener?.('change', handleMediaChange);

@@ -817,6 +817,7 @@ export const InlineRichEditor = React.forwardRef<InlineRichEditorHandle, InlineR
       <div
         ref={editorRef}
         data-slot="composer-inline-editor"
+        data-composer-mode={mode}
         contentEditable={!disabled}
         suppressContentEditableWarning
         role="textbox"

@@ -12,10 +12,12 @@
  */
 
 import * as React from 'react';
-import { Activity, Info, Keyboard } from 'lucide-react';
+import { Activity, Download, Info, Keyboard, RefreshCw } from 'lucide-react';
+import type { DesktopUpdaterSnapshot } from '@shared/contracts/desktop-api';
 import { VerdorBrandIcon } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { formatKeybindingHint, isMacPlatform } from '@/lib/keybindings';
+import { getVerdorClient } from '@/platform';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useUiStore } from '@/stores/ui.store';
 import { SettingsGroupCard } from '../components/SettingRow';
@@ -89,9 +91,51 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
   const handshake = useConnectionStore((s) => s.connection.handshake);
   const connectionStatus = useConnectionStore((s) => s.connection.status);
   const setDiagnosticsModalOpen = useUiStore((s) => s.setDiagnosticsModalOpen);
+  const [updateSnapshot, setUpdateSnapshot] = React.useState<DesktopUpdaterSnapshot | null>(null);
+
+  const client = React.useMemo(() => {
+    try {
+      return getVerdorClient();
+    } catch {
+      return null;
+    }
+  }, []);
+  const updater = client?.updater;
+
+  React.useEffect(() => {
+    if (!updater) {
+      return;
+    }
+    let mounted = true;
+    void updater
+      .getUpdateState()
+      .then((snap) => {
+        if (mounted) {
+          setUpdateSnapshot(snap);
+        }
+      })
+      .catch(() => {
+        // 静默回退只读版本展示
+      });
+    const unsub = updater.onUpdateStateChanged((snap) => {
+      if (mounted) {
+        setUpdateSnapshot(snap);
+      }
+    });
+    return () => {
+      mounted = false;
+      unsub();
+    };
+  }, [updater]);
 
   const mac = isMacPlatform();
   const paletteShortcutText = mac ? 'Command + K' : 'Ctrl + K';
+  const displayDesktopVer = updateSnapshot?.desktopVersion
+    ? `v${updateSnapshot.desktopVersion}`
+    : DESKTOP_APP_VERSION;
+  const checking = Boolean(updateSnapshot?.checking);
+  const desktopUpdate = updateSnapshot?.desktop;
+  const serviceUpdate = updateSnapshot?.service;
 
   return (
     <div data-slot="settings-section-about" className="space-y-4">
@@ -136,7 +180,7 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
         </div>
       </SettingsGroupCard>
 
-      {/* 2. 应用版本与关于（首期严格只读展示，不渲染无后端支撑的假更新按钮） */}
+      {/* 2. 应用版本与关于（支持连接真实后端后协同检测桌面端与已连设备服务更新） */}
       <SettingsGroupCard
         rowId="settings-row-about-version"
         focused={focusRowId === 'settings-row-about-version'}
@@ -161,7 +205,7 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
                     data-slot="settings-about-desktop-version"
                     className="rounded-sm bg-muted px-1.5 py-0.5 font-mono text-[11.5px] tabular text-foreground"
                   >
-                    {DESKTOP_APP_VERSION}
+                    {displayDesktopVer}
                   </span>
                 </div>
                 <div className="mt-0.5 text-[12px] text-muted-foreground">
@@ -169,7 +213,107 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
                 </div>
               </div>
             </div>
+
+            {updater ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={checking}
+                data-slot="settings-about-check-update-btn"
+                onClick={() => void updater.checkForUpdates()}
+                className="h-8 gap-1.5 text-[12px]"
+              >
+                <RefreshCw
+                  className={checking ? 'size-3.5 animate-spin' : 'size-3.5'}
+                  strokeWidth={1.75}
+                />
+                <span>{checking ? '正在检查…' : '检查更新'}</span>
+              </Button>
+            ) : null}
           </div>
+
+          {desktopUpdate &&
+          (desktopUpdate.status === 'available' ||
+            desktopUpdate.status === 'downloading' ||
+            desktopUpdate.status === 'downloaded' ||
+            desktopUpdate.status === 'up-to-date' ||
+            desktopUpdate.status === 'error') ? (
+            <div
+              data-slot="settings-about-update-status"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-muted/40 px-3.5 py-2.5"
+            >
+              <div className="min-w-0 flex-1 text-[12.5px]">
+                {desktopUpdate.status === 'up-to-date' ? (
+                  <span className="text-muted-foreground">
+                    当前桌面端已是最新版本（v{desktopUpdate.latestVersion}）。
+                  </span>
+                ) : desktopUpdate.status === 'error' ? (
+                  <span className="text-muted-foreground">
+                    暂未获取到更新信息，请检查网络连通性后重试。
+                  </span>
+                ) : desktopUpdate.status === 'downloading' ? (
+                  <span className="text-foreground">
+                    正在下载新版本 v{desktopUpdate.latestVersion}（{desktopUpdate.progressPercent}%）
+                  </span>
+                ) : desktopUpdate.status === 'downloaded' ? (
+                  <span className="font-medium text-primary">
+                    新版本 v{desktopUpdate.latestVersion} 已就绪，重启应用即可生效。
+                  </span>
+                ) : (
+                  <span className="font-medium text-primary">
+                    发现新版本 v{desktopUpdate.latestVersion}
+                    {desktopUpdate.mandatory ? '（建议尽快升级）' : ''}
+                  </span>
+                )}
+              </div>
+
+              {desktopUpdate.status === 'available' && updater ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  data-slot="settings-about-download-update-btn"
+                  onClick={() => void updater.downloadDesktopUpdate()}
+                  className="h-7 gap-1.5 px-2.5 text-[12px]"
+                >
+                  <Download className="size-3.5" strokeWidth={1.75} />
+                  <span>获取更新</span>
+                </Button>
+              ) : desktopUpdate.status === 'error' && updater ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  data-slot="settings-about-retry-update-btn"
+                  onClick={() => void updater.checkForUpdates()}
+                  className="h-7 px-2.5 text-[12px]"
+                >
+                  重试检查
+                </Button>
+              ) : desktopUpdate.status === 'downloaded' && updater ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  data-slot="settings-about-install-update-btn"
+                  onClick={() => void updater.quitAndInstallUpdate()}
+                  className="h-7 px-2.5 text-[12px]"
+                >
+                  重启并安装
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
+
+          {serviceUpdate?.hasUpdate && serviceUpdate.isExternalNode ? (
+            <div
+              data-slot="settings-about-service-update-banner"
+              className="rounded-lg border border-border bg-muted/30 px-3.5 py-2 text-[12px] text-muted-foreground"
+            >
+              当前连接的设备服务版本（{serviceUpdate.currentVersion}）可升级至{' '}
+              <span className="font-mono text-foreground">v{serviceUpdate.latestVersion}</span>
+              ，建议在空闲时更新对应主机上的服务进程。
+            </div>
+          ) : null}
 
           <div className="grid gap-2.5 rounded-lg border border-border bg-background/50 p-3 sm:grid-cols-2">
             <div className="space-y-0.5">
@@ -197,7 +341,7 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
           </div>
 
           <p className="text-[12px] leading-relaxed text-muted-foreground">
-            已连设备的服务版本与通信协议版本随连接状态实时同步。
+            已连设备的服务版本与通信协议版本随连接状态实时同步；安装包默认内置匹配版本服务内核。
           </p>
         </div>
       </SettingsGroupCard>

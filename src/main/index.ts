@@ -47,6 +47,7 @@ import {
   registerPluginProtocolHandler,
   registerPluginProtocolScheme,
 } from './protocol';
+import { DesktopUpdaterService } from './updater';
 
 // ==============================
 // 协议预注册与主进程引导启动逻辑
@@ -54,6 +55,11 @@ import {
 
 // 必须在 app.whenReady() 之前注册自定义协议特权配置，否则 Electron 会抛出生命周期异常
 registerPluginProtocolScheme();
+
+// 禁止 Chromium 在窗口失焦、被遮挡或切到后台时节流定时器与 rAF/帧绘制，确保离开界面仍保持流畅持续更新
+app.commandLine.appendSwitch('disable-background-timer-throttling');
+app.commandLine.appendSwitch('disable-renderer-backgrounding');
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 
 // 保留主窗口管理器引用，供单实例二次拉起（second-instance）回调聚焦窗口
 let windowManager: WindowManager | null = null;
@@ -83,6 +89,7 @@ if (hasSingleInstanceLock) {
     }
 
     const connectionManager = new ConnectionManager();
+    const updaterService = new DesktopUpdaterService(connectionManager);
     const browserSurfaces = new BrowserSurfaceManager(
       () => windowManager?.getMainWindow() ?? null,
       (state) => broadcastToWindows(IPC_EVENTS.browserNavigationState, state),
@@ -94,7 +101,12 @@ if (hasSingleInstanceLock) {
     const uninstallSessionPermissions = installAppSessionPermissions({
       getMainWebContents: () => windowManager?.getMainWindow()?.webContents ?? null,
     });
-    const unregisterIpc = registerVerdorIpc(connectionManager, browserSurfaces, windowManager);
+    const unregisterIpc = registerVerdorIpc(
+      connectionManager,
+      browserSurfaces,
+      windowManager,
+      updaterService,
+    );
     const unregisterPluginProtocol = registerPluginProtocolHandler(connectionManager);
 
     const trayManager = new TrayManager({

@@ -182,6 +182,18 @@ export type CanonicalRightSideFsViewMode = 'source' | 'diff' | 'render';
 /** 实况看板的双栖承载形态（`design/0011`）。 */
 export type BoardPlacement = 'embedded' | 'floating';
 
+/** 右侧文件系统多文件预览标签项（支持单击预览替换与双击固定常驻）。 */
+export interface RightFileTabEntry {
+  /** 归属工作区物理根路径（多挂载场景下按根路径隔离）。 */
+  readonly root: string;
+  /** 相对工作区根的规范 POSIX 文件路径。 */
+  readonly path: string;
+  /** 是否已固定为常驻标签（`false` 为单击触发的临时预览槽位）。 */
+  readonly pinned: boolean;
+  /** 该文件标签记忆的预览模式（源码 / Diff / 渲染）。 */
+  readonly mode: CanonicalRightSideFsViewMode;
+}
+
 /**
  * 右侧浮层单张卡片分栏的运行时状态（上/左主卡片为 `panes[0]`，分屏副卡片为 `panes[1]`）。
  */
@@ -194,6 +206,8 @@ export interface RightPaneState {
   openPluginTabs: PluginTabId[];
   /** 当前激活的插件页签标识；与内置 `activeTab` 渲染互斥。 */
   activePluginTabId: PluginTabId | null;
+  /** 文件系统模块当前已打开的多文件标签列表（支持预览替换与双击固定）。 */
+  openFileTabs: RightFileTabEntry[];
   /** 是否已弹出全高自适应 Sheet 覆盖层。 */
   sheetOpen: boolean;
   /** 用户拖拽 Sheet 左缘后记录的自定义宽度；为 `null` 时按视口自适应占满默认宽（内置 3/4 屏或插件 `defaultWidthRatio`）。 */
@@ -276,6 +290,15 @@ export interface UiStoreState {
   floatingOverlayHeightPct: number;
   /** 右侧双分栏状态数组 `[pane0, pane1]`。 */
   panes: [RightPaneState, RightPaneState];
+  /** 最近一次跨分栏页签迁移信号（供 `useBrowserStore` 等订阅者区分关闭与跨栏转移）。 */
+  lastTabTransfer: {
+    readonly from: 0 | 1;
+    readonly to: 0 | 1;
+    readonly tabId: RightSideTabId;
+    readonly promotedFromSplit: boolean;
+    readonly kind?: 'move' | 'close-collapse';
+    readonly seq: number;
+  } | null;
 
   /** 已注册的 `ui.right_side@v1` 插件槽位字典，键为 `plugin:<plugin-id>`。 */
   rightSidePluginSlots: Record<string, RightSidePluginSlot>;
@@ -415,12 +438,29 @@ export interface UiStoreState {
   toggleRightSplit: () => void;
   /** 显式开启或关闭右侧分栏模式（切换时自动折叠两侧 Sheet）并异步持久化。 */
   setRightSplit: (split: boolean) => void;
+  /**
+   * 跨分栏迁移或拖动拆分内置/插件页签。
+   *
+   * @remarks
+   * 单卡模式下仅当源面板至少存在 2 个已打开页签且传入 `splitIfNeeded: true` 时才允许拆分至下方副面板；
+   * 分栏模式下若移出后某侧无剩余页签则自动合并回单卡模式。
+   */
+  moveTabToPane: (
+    fromPaneIdx: 0 | 1,
+    toPaneIdx: 0 | 1,
+    tabId: RightSideTabId,
+    options?: { readonly splitIfNeeded?: boolean; readonly targetIndex?: number },
+  ) => boolean;
+  /** 在单个右侧分栏内重排已打开内置模块或插件页签顺序。 */
+  reorderTabInPane: (paneIdx: 0 | 1, tabId: RightSideTabId, targetIndex: number) => void;
   /** 调整右侧分栏上下高度分割比例（限幅 `[0.28, 0.72]`）并异步持久化。 */
   setSplitRatio: (ratio: number) => void;
   /** 切换实况看板的内嵌右侧或外部悬浮形态并异步持久化。 */
   setBoardPlacement: (placement: BoardPlacement) => void;
   /** 调节实况看板外部覆盖悬浮高度百分比（限幅 `[20, 85]`）并异步持久化。 */
   setFloatingOverlayHeightPct: (pct: number) => void;
+  /** 对话冷启动完成进入会话时，按 `boardPlacement` 设置默认展开内部看板或保持悬浮看板并收起残留右侧文件系统。 */
+  applySessionStartBoard: () => void;
 
   /** 在指定分栏打开并激活内置模块页签，自动确保右侧栏可见并强制约束 Sheet 策略。 */
   openModuleInPane: (paneIdx: 0 | 1, moduleId: RightSideModuleId) => void;
@@ -445,6 +485,19 @@ export interface UiStoreState {
   selectItemForSheet: (paneIdx: 0 | 1, itemPath: string) => void;
   /** 在右侧栏目标分栏激活 `'files'` 模块并选中目标文件夹（不打开文件内容预览 Sheet，同时清空过滤词以展示目录树）。 */
   selectFolderInFilesPane: (paneIdx: 0 | 1, folderPath: string | null) => void;
+  /** 在指定分栏的文件系统中打开或激活文件标签（默认以预览态打开，双击或传 `pinned: true` 固定）。 */
+  openFileTabInPane: (
+    paneIdx: 0 | 1,
+    root: string,
+    path: string,
+    options?: { readonly pinned?: boolean; readonly mode?: RightSideFsViewMode },
+  ) => void;
+  /** 将指定分栏中已打开的预览文件标签固定为常驻标签。 */
+  pinFileTabInPane: (paneIdx: 0 | 1, root: string, path: string) => void;
+  /** 激活指定分栏中已打开的某个文件标签并恢复其记忆的视图模式。 */
+  activateFileTabInPane: (paneIdx: 0 | 1, root: string, path: string) => void;
+  /** 关闭指定分栏中的某个文件标签；若关闭当前激活标签则自动切至相邻标签，全部关闭后折叠预览。 */
+  closeFileTabInPane: (paneIdx: 0 | 1, root: string, path: string) => void;
   /** 更新用户手动拖拽后的自定义 Sheet 宽度（`null` 表示恢复视口自适应），最小不低于 `340`。 */
   setPaneSheetWidth: (paneIdx: 0 | 1, width: number | null) => void;
   /** 折叠指定分栏当前展开的 Sheet。 */

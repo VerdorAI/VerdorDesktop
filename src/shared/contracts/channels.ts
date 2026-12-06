@@ -222,6 +222,15 @@ export const IPC_INVOKE = {
   projectSwitchWorktree: 'verdor:project:switch-worktree',
   /** ProjectService：批量执行虚拟/真实路径双向转义。 */
   projectTranslatePaths: 'verdor:project:translate-paths',
+
+  /** UpdaterService：获取当前桌面与已连服务联合更新状态快照。 */
+  updaterGetState: 'verdor:updater:get-state',
+  /** UpdaterService：向 VerdorIndex `/update/api/v1/check-batch` 发起联合更新检查。 */
+  updaterCheckAll: 'verdor:updater:check-all',
+  /** UpdaterService：触发桌面端安装包下载或跳转官方发版页。 */
+  updaterDownloadDesktop: 'verdor:updater:download-desktop',
+  /** UpdaterService：安装包就绪后退出并执行升级替换。 */
+  updaterQuitAndInstall: 'verdor:updater:quit-and-install',
 } as const;
 
 // ==============================
@@ -252,4 +261,6 @@ export const IPC_EVENTS = {
   streamError: 'verdor:event:stream-error',
   /** 内嵌原生浏览器导航状态与控制台报错推送事件。 */
   browserNavigationState: 'verdor:event:browser-navigation-state',
+  /** 桌面与外部服务联合更新状态变化推送事件。 */
+  updaterStateChanged: 'verdor:event:updater-state-changed',
 } as const;

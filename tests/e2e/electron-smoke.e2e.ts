@@ -1045,11 +1045,29 @@ describe('Wave 4 E2E · Part B: Real Chromium 1,000-Msg Virtual Scroll, GPU Comp
     expect(collapsedSheet.sheetOpen).toBe(false);
     expect(collapsedSheet.styleWidth).toBeGreaterThanOrEqual(340);
 
-    // 切换上下一分二，校验双卡片渲染、下窗格展开全高及顶栏收起
+    // 校验顶栏已移除 px 宽度角标与一分二点击按钮，直接展示关闭 RSide 按钮，并通过向下拖拽 Tab 触发上下分栏
     await browser.page.evalJs(`
-      const splitBtn = document.querySelector('[data-pane-card="0"] button[title*="一分二"], [data-pane-card="0"] button[aria-label*="一分二"]');
-      if (!splitBtn) throw new Error('Missing Rows2 split toggle button');
-      splitBtn.click();
+      if (document.querySelector('[data-pane-card="0"] [data-pane-badge]')) {
+        throw new Error('Unexpected data-pane-badge in RSide header');
+      }
+      if (document.querySelector('[data-pane-card="0"] button[aria-label="上下一分二"]')) {
+        throw new Error('Unexpected Rows2 split toggle button in RSide header');
+      }
+      if (!document.querySelector('[data-pane-card="0"] [data-right-close="true"]')) {
+        throw new Error('Missing top-right close RSide button');
+      }
+      const stack = document.querySelector('[data-slot="right-side-stack"]');
+      const tab = document.querySelector('[data-pane-card="0"] [data-tab-id="files"]');
+      if (!stack || !tab) throw new Error('Missing RSide stack or draggable files tab');
+      const tabRect = tab.getBoundingClientRect();
+      const stackRect = stack.getBoundingClientRect();
+      const startX = tabRect.left + tabRect.width / 2;
+      const startY = tabRect.top + tabRect.height / 2;
+      const dropX = stackRect.left + stackRect.width / 2;
+      const dropY = stackRect.top + stackRect.height * 0.72;
+      tab.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, clientX: startX, clientY: startY }));
+      window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: dropX, clientY: dropY }));
+      window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, clientX: dropX, clientY: dropY }));
     `);
     const splitReady = await waitFor(
       async () => {

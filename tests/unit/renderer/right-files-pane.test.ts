@@ -4,6 +4,7 @@ import type { DirectoryEntry__Output, ReadWorkspaceFileResult } from '@shared/ty
 import { sortFileTreeEntries } from '@/components/ui/file-tree';
 import { getFilePreviewKind } from '@/features/right-side/files/filePreview';
 import { setVerdorClientForTests } from '@/platform/runtime';
+import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore, workspaceCacheKey } from '@/stores/workspace.store';
 
 const root = '/fixture/project';
@@ -19,6 +20,7 @@ const client = (methods: Partial<VerdorClient>) => setVerdorClientForTests(metho
 
 afterEach(() => {
   ws().reset();
+  useUiStore.getState().reset();
   setVerdorClientForTests(null);
   vi.useRealTimers();
   vi.restoreAllMocks();
@@ -210,5 +212,50 @@ describe('Right Files workspace contracts', () => {
     await Promise.resolve();
     expect(ws().gitStatus).toBe(updated);
     expect(ws().loadingGit).toBe(false);
+  });
+
+  it('已打开文件标签父目录自动纳入监听、重连强制重武装监听，且 SWR 校对按 sha256 静默更新', async () => {
+    vi.useFakeTimers();
+    const watchWorkspaceDirs = vi.fn(async ({ workspaceRoot }: { workspaceRoot: string }) => ({
+      watchedCount: 2, truncated: false, workspaceRoot,
+    }));
+    let fileBody = 'v1';
+    let fileHash = 'sha-v1';
+    let dirEntries = [{ name: 'note.md', path: 'deep/sub/note.md', isDir: false, sizeBytes: '2', modTimeUnixMs: '1', isIgnored: false, gitStatus: '' }];
+    const listDirectory = vi.fn(async () => ({ entries: dirEntries, truncated: false }));
+    const readWorkspaceFile = vi.fn(async () => file({ textContent: fileBody, sha256: fileHash }));
+    client({ watchWorkspaceDirs, listDirectory, readWorkspaceFile });
+
+    // 即使 deep/sub 未在目录树展开，只要作为文件标签打开就应纳入监听目录
+    useUiStore.getState().openFileTabInPane(0, root, 'deep/sub/note.md');
+    ws().ensureWorkspaceWatch(root, { force: true });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(watchWorkspaceDirs).toHaveBeenCalledWith({
+      workspaceRoot: root, relativeDirs: ['', 'deep/sub'], includeGitDir: true,
+    });
+
+    // 重连时调用 rearmWorkspaceWatches 即使工作区曾登记过也必须重新订阅
+    watchWorkspaceDirs.mockClear();
+    ws().rearmWorkspaceWatches();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(watchWorkspaceDirs).toHaveBeenCalledWith({
+      workspaceRoot: root, relativeDirs: ['', 'deep/sub'], includeGitDir: true,
+    });
+
+    // 先加载目录与文件，sha256 未变时 SWR 校对保持缓存引用不变；外部变更后原子更新
+    await ws().loadDirectory(root, '');
+    const firstPreview = await ws().readWorkspaceFile(root, 'deep/sub/note.md');
+    await ws().revalidateWorkspaceFiles(root, ['deep/sub/note.md']);
+    expect(ws().filePreviewCache[workspaceCacheKey(root, 'deep/sub/note.md')]).toBe(firstPreview);
+
+    fileBody = 'v2-external';
+    fileHash = 'sha-v2';
+    dirEntries = [
+      ...dirEntries,
+      { name: 'added.md', path: 'deep/sub/added.md', isDir: false, sizeBytes: '5', modTimeUnixMs: '2', isIgnored: false, gitStatus: '??' },
+    ];
+    await ws().revalidateWorkspaceFiles(root, ['deep/sub/note.md']);
+    expect(ws().filePreviewCache[workspaceCacheKey(root, 'deep/sub/note.md')]?.textContent).toBe('v2-external');
+    expect(ws().directoryCache[workspaceCacheKey(root, '')]).toHaveLength(2);
   });
 });

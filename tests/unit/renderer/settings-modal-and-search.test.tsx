@@ -67,10 +67,16 @@ import { isMacPlatform } from '@/lib/keybindings';
 import { createPlatformCapabilities } from '@/platform/capabilities';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useProjectStore } from '@/stores/project.store';
+import { useSessionStore } from '@/stores/session.store';
 import { selectGlobalOverlayOccluded, useUiStore } from '@/stores/ui.store';
 import { mountHookHarness } from './helpers/settings-test-harness';
 
-function makeKeyboardEvent(init: { key: string; metaKey?: boolean; ctrlKey?: boolean }) {
+function makeKeyboardEvent(init: {
+  key: string;
+  metaKey?: boolean;
+  ctrlKey?: boolean;
+  target?: unknown;
+}) {
   const event = new Event('keydown', { cancelable: true }) as Event & {
     key: string;
     metaKey: boolean;
@@ -85,6 +91,12 @@ function makeKeyboardEvent(init: { key: string; metaKey?: boolean; ctrlKey?: boo
   event.altKey = false;
   event.shiftKey = false;
   event.isComposing = false;
+  if (init.target !== undefined) {
+    Object.defineProperty(event, 'target', {
+      get: () => init.target,
+      configurable: true,
+    });
+  }
   return event;
 }
 
@@ -98,6 +110,7 @@ afterEach(() => {
   useUiStore.getState().reset();
   useConnectionStore.getState().reset();
   useProjectStore.getState().reset();
+  useSessionStore.getState().reset();
 });
 
 describe('Settings Modal 状态流转、快捷键与跨 7 域搜索', () => {
@@ -171,6 +184,114 @@ describe('Settings Modal 状态流转、快捷键与跨 7 域搜索', () => {
     shell.unmount();
     fakeWindow.dispatchEvent(makeKeyboardEvent({ key: ',', metaKey: mac, ctrlKey: !mac }));
     expect(useUiStore.getState().settingsModalOpen).toBe(false);
+  });
+
+  it('WorkbenchShell 支持在输入框内按 mod+n 新建对话，并将对话输入框内已输入的文本与引用芯片转移至新对话准备页', () => {
+    const fakeWindow = Object.assign(new EventTarget(), { innerWidth: 1440 });
+    vi.stubGlobal('window', fakeWindow);
+
+    routerState.pathname = '/nodes/node-1/sessions/sess-1';
+    useConnectionStore.setState((prev) => ({ ...prev, activeNodeId: 'node-1' }));
+    useSessionStore.setState({ activeSessionId: 'sess-1', welcomeDraftMarkup: '' });
+    useProjectStore.getState().setDraftRepoIds(['repo-old']);
+
+    const shell = mountHookHarness(hookBridge, WorkbenchShell, {});
+    const mac = isMacPlatform();
+
+    // 1. 焦点位于会话对话输入框（InlineRichEditor）中且已输入内容：触发 mod+n 后转移草稿并切往新对话准备页。
+    const fakeChatEditor = {
+      tagName: 'DIV',
+      isContentEditable: true,
+      dataset: { composerMode: 'chat' },
+      closest: (selector: string) =>
+        selector === '[data-slot="composer-inline-editor"]' ? fakeChatEditor : null,
+      childNodes: [
+        { nodeType: 3, textContent: '帮我重构 ' },
+        {
+          nodeType: 1,
+          tagName: 'SPAN',
+          dataset: { refKey: 'file:src/App.tsx', refLabel: 'App.tsx' },
+          childNodes: [],
+        },
+      ],
+      focus: vi.fn(),
+    };
+
+    fakeWindow.dispatchEvent(
+      makeKeyboardEvent({
+        key: 'n',
+        metaKey: mac,
+        ctrlKey: !mac,
+        target: fakeChatEditor,
+      }),
+    );
+
+    expect(useSessionStore.getState().activeSessionId).toBeNull();
+    expect(useSessionStore.getState().welcomeDraftMarkup).toBe(
+      '帮我重构 {{ref:file:src/App.tsx|App.tsx}}',
+    );
+    expect(useProjectStore.getState().draftRepoIds).toEqual([]);
+    expect(routerState.navigate).toHaveBeenCalledWith({
+      to: '/nodes/$nodeId',
+      params: { nodeId: 'node-1' },
+    });
+
+    // 2. 已处于欢迎态新对话准备页且焦点仍在欢迎态输入框时：保留已输入的草稿与预选项目，不清空重置。
+    routerState.pathname = '/nodes/node-1';
+    shell.rerender({});
+    routerState.navigate.mockClear();
+    useProjectStore.getState().setDraftRepoIds(['repo-keep']);
+    const fakeWelcomeEditor = {
+      tagName: 'DIV',
+      isContentEditable: true,
+      dataset: { composerMode: 'welcome' },
+      closest: (selector: string) =>
+        selector === '[data-slot="composer-inline-editor"]' ? fakeWelcomeEditor : null,
+      childNodes: [{ nodeType: 3, textContent: '帮我重构 {{ref:file:src/App.tsx|App.tsx}}' }],
+      focus: vi.fn(),
+    };
+
+    fakeWindow.dispatchEvent(
+      makeKeyboardEvent({
+        key: 'n',
+        metaKey: mac,
+        ctrlKey: !mac,
+        target: fakeWelcomeEditor,
+      }),
+    );
+    expect(useSessionStore.getState().welcomeDraftMarkup).toBe(
+      '帮我重构 {{ref:file:src/App.tsx|App.tsx}}',
+    );
+    expect(useProjectStore.getState().draftRepoIds).toEqual(['repo-keep']);
+    expect(fakeWelcomeEditor.focus).toHaveBeenCalledTimes(1);
+
+    // 3. 焦点位于侧边栏等非对话输入控件（如搜索 <input>）时：mod+n 依然生效，且绝不把搜索词误注入欢迎态草稿。
+    routerState.pathname = '/nodes/node-1/sessions/sess-2';
+    shell.rerender({});
+    useSessionStore.setState({ activeSessionId: 'sess-2', welcomeDraftMarkup: '' });
+    const fakeSearchInput = {
+      tagName: 'INPUT',
+      isContentEditable: false,
+      value: 'sidebar-search-query',
+      closest: () => null,
+    };
+
+    fakeWindow.dispatchEvent(
+      makeKeyboardEvent({
+        key: 'n',
+        metaKey: mac,
+        ctrlKey: !mac,
+        target: fakeSearchInput,
+      }),
+    );
+    expect(useSessionStore.getState().activeSessionId).toBeNull();
+    expect(useSessionStore.getState().welcomeDraftMarkup).toBe('');
+    expect(routerState.navigate).toHaveBeenCalledWith({
+      to: '/nodes/$nodeId',
+      params: { nodeId: 'node-1' },
+    });
+
+    shell.unmount();
   });
 
   it.each([

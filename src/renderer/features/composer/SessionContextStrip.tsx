@@ -160,6 +160,28 @@ export function deriveEffectiveContextWindowUsage(params: {
       contextWindow.outputTokens > 0 ||
       contextWindow.cacheReadTokens > 0 ||
       contextWindow.cacheWriteTokens > 0;
+    const turnRaw = latestTurnUsage
+      ? Math.max(
+          0,
+          (latestTurnUsage.inputTokens || 0) +
+            (latestTurnUsage.outputTokens || 0) +
+            (latestTurnUsage.cacheReadTokens || 0) +
+            (latestTurnUsage.cacheWriteTokens || 0),
+        )
+      : 0;
+    const canDeriveFromTurn = !hasStepBreakdown && !contextWindow.compacted && turnRaw > 0;
+    const fallbackBreakdown = canDeriveFromTurn
+      ? (() => {
+          const scale = usedTokens > 0 && turnRaw > usedTokens ? usedTokens / turnRaw : 1;
+          return {
+            inputTokens: Math.round((latestTurnUsage?.inputTokens || 0) * scale),
+            outputTokens: Math.round((latestTurnUsage?.outputTokens || 0) * scale),
+            thoughtTokens: contextWindow.thoughtTokens || latestTurnUsage?.thoughtTokens || 0,
+            cacheReadTokens: Math.round((latestTurnUsage?.cacheReadTokens || 0) * scale),
+            cacheWriteTokens: Math.round((latestTurnUsage?.cacheWriteTokens || 0) * scale),
+          };
+        })()
+      : null;
     return {
       usedTokens,
       maxTokens,
@@ -171,9 +193,11 @@ export function deriveEffectiveContextWindowUsage(params: {
             cacheReadTokens: contextWindow.cacheReadTokens,
             cacheWriteTokens: contextWindow.cacheWriteTokens,
           }
-        : contextWindow.thoughtTokens > 0
-          ? { thoughtTokens: contextWindow.thoughtTokens }
-          : {}),
+        : fallbackBreakdown
+          ? fallbackBreakdown
+          : contextWindow.thoughtTokens > 0
+            ? { thoughtTokens: contextWindow.thoughtTokens }
+            : {}),
       costUsd,
       modelDisplayName: resolvedModelMeta?.displayName,
       isEstimatedMax: matchedMax === 0,

@@ -20,7 +20,6 @@ export function RightSideTerminalTab({ paneIdx = 0, visible }: RightSideTerminal
   const { workspaceRoot, canonicalRoot, sessionId } = useTerminalTasks();
   const panelVisible = useUiStore((state) =>
     state.rightOpen && state.panes[paneIdx].activeTab === 'terminal' && (paneIdx === 0 || state.rightSplit));
-  const windowVisible = useUiStore((state) => state.isWindowVisible);
   const connected = useConnectionStore((state) => state.connection.status === 'connected');
   const allTasks = useTerminalStore((state) => state.tasks);
   const activeTaskId = useTerminalStore((state) => state.activeTaskId);
@@ -35,7 +34,7 @@ export function RightSideTerminalTab({ paneIdx = 0, visible }: RightSideTerminal
   const searchOpen = useTerminalStore((state) => Boolean(selectedId && state.searchOpenByTaskId[selectedId]));
   const canAttachPty = getPlatformCapabilities().canAttachPty;
   const canAttach = connected && canAttachPty;
-  const shown = panelVisible && visible !== false && windowVisible;
+  const shown = panelVisible && visible !== false;
   const [creating, setCreating] = useState(false);
   const [forceAvailable, setForceAvailable] = useState<ReadonlySet<string>>(() => new Set());
   const stopTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());

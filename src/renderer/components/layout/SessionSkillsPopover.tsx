@@ -13,6 +13,10 @@ import * as React from 'react';
 import { BookOpen, Loader2, RefreshCw, Search, Sparkles, X } from 'lucide-react';
 import { normalizeSkillList, type SkillInfo__Output } from '@shared/types/index';
 import { cn } from '@/lib/utils';
+import {
+  renderAnchoredPortal,
+  useAnchoredPortalPosition,
+} from '@/components/ui/anchored-portal';
 import { getVerdorClient } from '@/platform/runtime';
 import { sanitizeWorkspaceRpcRoot } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
@@ -221,10 +225,18 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
   const [skillQuery, setSkillQuery] = React.useState('');
 
   const containerRef = React.useRef<HTMLDivElement | null>(null);
+  const popupRef = React.useRef<HTMLDivElement | null>(null);
   const mountedRef = React.useRef(true);
   const activeSessionIdRef = React.useRef(effectiveSessionId);
   const requestGenRef = React.useRef(0);
   const busyRef = React.useRef(false);
+  const { isPortaled, portalStyle } = useAnchoredPortalPosition({
+    open,
+    anchorRef: containerRef,
+    popupRef,
+    placement: align === 'end' ? 'bottom-end' : 'bottom-start',
+    offset: 6,
+  });
 
   if (activeSessionIdRef.current !== effectiveSessionId) {
     activeSessionIdRef.current = effectiveSessionId;
@@ -329,9 +341,14 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
   React.useEffect(() => {
     if (!open || typeof window === 'undefined') return;
     const handlePointerDown = (event: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
-        setOpen(false);
+      const target = event.target as Node | null;
+      if (
+        target &&
+        (containerRef.current?.contains(target) || popupRef.current?.contains(target))
+      ) {
+        return;
       }
+      setOpen(false);
     };
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !event.defaultPrevented) {
@@ -477,16 +494,20 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
         ) : null}
       </button>
 
-      {open ? (
-        <div
-          role="dialog"
-          aria-label="会话动态技能"
-          data-slot="session-skills-dialog"
-          className={cn(
-            'popover-glass absolute top-[calc(100%+6px)] z-[var(--z-popover)] w-[min(364px,calc(100vw-24px))] overflow-hidden rounded-xl border border-[var(--popover-border)] p-0 text-[12px] text-popover-foreground',
-            align === 'end' ? 'right-0' : 'left-0',
-          )}
-        >
+      {open
+        ? renderAnchoredPortal(
+            <div
+              ref={popupRef}
+              role="dialog"
+              aria-label="会话动态技能"
+              data-slot="session-skills-dialog"
+              style={portalStyle}
+              className={cn(
+                'popover-glass z-[var(--z-popover)] w-[min(364px,calc(100vw-24px))] overflow-hidden rounded-xl border border-[var(--popover-border)] p-0 text-[12px] text-popover-foreground',
+                !isPortaled && 'absolute top-[calc(100%+6px)]',
+                !isPortaled && (align === 'end' ? 'right-0' : 'left-0'),
+              )}
+            >
           {/* 1. 微沉页眉 */}
           <div className="flex items-center justify-between gap-2 border-b border-[var(--popover-hairline)] bg-[var(--popover-rail)] px-3.5 py-2.5">
             <div className="flex items-center gap-2">
@@ -702,8 +723,9 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
               ? '升级后台服务后即可在对话中途实时开关技能。'
               : '切换后立即生效，按需加载，不改动项目目录。'}
           </div>
-        </div>
-      ) : null}
+        </div>,
+          )
+        : null}
     </div>
   );
 };

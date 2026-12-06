@@ -5,6 +5,7 @@
 import type { StateCreator } from 'zustand';
 import { getVerdorClient } from '@/platform/runtime';
 import {
+  MOBILE_BREAKPOINT_PX,
   RIGHT_BASE_WIDTH_MAX,
   RIGHT_MIN_WIDTH,
   SPLIT_RATIO_MAX,
@@ -12,7 +13,9 @@ import {
 } from './constants';
 import { clamp, clampRatio } from './geometry-helpers';
 import {
+  createDefaultPane,
   getEffectiveActiveTab,
+  isBuiltInRightSideModule,
   isPluginTabId,
   isSheetAllowedModule,
   isSheetAllowedTab,
@@ -21,7 +24,14 @@ import {
   toPersistedRightPanes,
   toPluginTabId,
 } from './pane-helpers';
-import type { PluginTabId, RightPaneState, RightSideTabId, UiStoreState } from './types';
+import type {
+  PluginTabId,
+  RightFileTabEntry,
+  RightPaneState,
+  RightSidePluginSlot,
+  RightSideTabId,
+  UiStoreState,
+} from './types';
 
 // ==============================
 // 内部切片类型与构造工厂
@@ -35,9 +45,12 @@ type RightPanesActions = Pick<
   | 'setRightBaseWidth'
   | 'setRightSplit'
   | 'toggleRightSplit'
+  | 'moveTabToPane'
+  | 'reorderTabInPane'
   | 'setSplitRatio'
   | 'setBoardPlacement'
   | 'setFloatingOverlayHeightPct'
+  | 'applySessionStartBoard'
   | 'openModuleInPane'
   | 'closeTabInPane'
   | 'registerRightSidePluginSlot'
@@ -47,6 +60,10 @@ type RightPanesActions = Pick<
   | 'requestPluginSheetOpen'
   | 'selectItemForSheet'
   | 'selectFolderInFilesPane'
+  | 'openFileTabInPane'
+  | 'pinFileTabInPane'
+  | 'activateFileTabInPane'
+  | 'closeFileTabInPane'
   | 'setPaneSheetWidth'
   | 'collapsePaneSheet'
   | 'collapseAllSheets'
@@ -73,6 +90,164 @@ function preservesSelectedItemAcrossSwitch(
   if (prevTab === nextTab) return true;
   const isFileDomain = (tab: RightSideTabId) => tab === 'git' || tab === 'files';
   return isFileDomain(prevTab) && isFileDomain(nextTab);
+}
+
+let nextTabTransferSeq = 1;
+
+function inferDefaultFileTabMode(filePath: string): 'source' | 'render' {
+  return /\.(?:mdx?|svg|png|jpe?g|gif|webp|ico)$/i.test(filePath) ? 'render' : 'source';
+}
+
+// 统计分栏内已打开页签总数（内置模块 + 插件槽位）。
+function countPaneTabs(pane: RightPaneState): number {
+  return pane.openTabs.length + pane.openPluginTabs.length;
+}
+
+// 检查指定页签是否存在于目标分栏。
+function hasTabInPane(pane: RightPaneState, tabId: RightSideTabId): boolean {
+  if (isPluginTabId(tabId)) {
+    return pane.openPluginTabs.includes(tabId);
+  }
+  return pane.openTabs.includes(tabId);
+}
+
+// 从分栏中移除指定页签并回退计算下一个激活页签。
+function removeTabFromPane(
+  pane: RightPaneState,
+  tabId: RightSideTabId,
+  pluginSlots: Readonly<Record<string, RightSidePluginSlot>>,
+): RightPaneState {
+  const prevTab = getEffectiveActiveTab(pane);
+  let openTabs = pane.openTabs;
+  let openPluginTabs = pane.openPluginTabs;
+  let activeTab = pane.activeTab;
+  let activePluginTabId = pane.activePluginTabId;
+
+  if (isPluginTabId(tabId)) {
+    const idx = pane.openPluginTabs.indexOf(tabId);
+    if (idx === -1) return pane;
+    openPluginTabs = pane.openPluginTabs.filter((t) => t !== tabId);
+    if (activePluginTabId === tabId) {
+      activePluginTabId = openPluginTabs[Math.min(idx, openPluginTabs.length - 1)] ?? null;
+      if (!activePluginTabId && activeTab === null) {
+        activeTab = openTabs[0] ?? null;
+      }
+    }
+  } else if (isBuiltInRightSideModule(tabId)) {
+    const idx = pane.openTabs.indexOf(tabId);
+    if (idx === -1) return pane;
+    openTabs = pane.openTabs.filter((t) => t !== tabId);
+    if (activeTab === tabId && !activePluginTabId) {
+      activeTab = openTabs[Math.min(idx, openTabs.length - 1)] ?? null;
+      if (activeTab === null && openPluginTabs.length > 0) {
+        activePluginTabId = openPluginTabs[0] ?? null;
+      }
+    }
+  }
+
+  const effectiveTab: RightSideTabId | null = activePluginTabId ?? activeTab;
+  const allowSheet = isSheetAllowedTab(effectiveTab, pluginSlots);
+  const keepsSelection = preservesSelectedItemAcrossSwitch(prevTab, effectiveTab);
+  return {
+    ...pane,
+    openTabs,
+    openPluginTabs,
+    activeTab,
+    activePluginTabId,
+    sheetOpen: allowSheet ? pane.sheetOpen : false,
+    selectedItemPath: allowSheet && keepsSelection ? pane.selectedItemPath : null,
+  };
+}
+
+// 当处于上下分栏态且关闭后某一面板已无任何页签时，自动结束分栏（若主卡清空则将副卡提升为主卡）。
+function resolveCloseTabOutcome(
+  prev: UiStoreState,
+  paneIdx: 0 | 1,
+  nextPane: RightPaneState,
+): {
+  readonly rightSplit: boolean;
+  readonly panes: [RightPaneState, RightPaneState];
+  readonly lastTabTransfer?: UiStoreState['lastTabTransfer'];
+} {
+  if (!prev.rightSplit || countPaneTabs(nextPane) > 0) {
+    return {
+      rightSplit: prev.rightSplit,
+      panes: paneIdx === 0 ? [nextPane, prev.panes[1]] : [prev.panes[0], nextPane],
+    };
+  }
+
+  const otherIdx: 0 | 1 = paneIdx === 0 ? 1 : 0;
+  const otherPane = prev.panes[otherIdx];
+  const collapsedPanes: [RightPaneState, RightPaneState] = [
+    otherPane,
+    createDefaultPane([], null, otherPane.fsViewMode),
+  ];
+
+  if (paneIdx === 0) {
+    const seq = nextTabTransferSeq;
+    nextTabTransferSeq += 1;
+    return {
+      rightSplit: false,
+      panes: collapsedPanes,
+      lastTabTransfer: {
+        from: 1,
+        to: 0,
+        tabId: getEffectiveActiveTab(otherPane) ?? 'git',
+        promotedFromSplit: true,
+        kind: 'close-collapse',
+        seq,
+      },
+    };
+  }
+
+  return {
+    rightSplit: false,
+    panes: collapsedPanes,
+  };
+}
+
+// 向目标分栏插入或激活指定页签（迁移期间收敛 Sheet 避免双分栏相互遮挡）。
+function insertTabIntoPane(
+  pane: RightPaneState,
+  tabId: RightSideTabId,
+  targetIndex?: number,
+): RightPaneState {
+  if (isPluginTabId(tabId)) {
+    let openPluginTabs = pane.openPluginTabs;
+    if (!openPluginTabs.includes(tabId)) {
+      const localIndex =
+        targetIndex === undefined
+          ? openPluginTabs.length
+          : clamp(targetIndex - pane.openTabs.length, 0, openPluginTabs.length);
+      openPluginTabs = [
+        ...openPluginTabs.slice(0, localIndex),
+        tabId,
+        ...openPluginTabs.slice(localIndex),
+      ];
+    }
+    return {
+      ...pane,
+      openPluginTabs,
+      activePluginTabId: tabId,
+      sheetOpen: false,
+      selectedItemPath: null,
+    };
+  }
+
+  let openTabs = pane.openTabs;
+  if (!openTabs.includes(tabId)) {
+    const insertAt =
+      targetIndex === undefined ? openTabs.length : clamp(targetIndex, 0, openTabs.length);
+    openTabs = [...openTabs.slice(0, insertAt), tabId, ...openTabs.slice(insertAt)];
+  }
+  return {
+    ...pane,
+    openTabs,
+    activeTab: tabId,
+    activePluginTabId: null,
+    sheetOpen: false,
+    selectedItemPath: null,
+  };
 }
 
 /**
@@ -131,6 +306,170 @@ export const createRightPanesSlice: StateCreator<
     get().setRightSplit(!get().rightSplit);
   },
 
+  moveTabToPane: (fromPaneIdx, toPaneIdx, tabId, options) => {
+    const prev = get();
+    const source = prev.panes[fromPaneIdx];
+    if (!hasTabInPane(source, tabId)) {
+      return false;
+    }
+
+    if (fromPaneIdx === toPaneIdx) {
+      if (options?.targetIndex !== undefined) {
+        get().reorderTabInPane(fromPaneIdx, tabId, options.targetIndex);
+        return true;
+      }
+      return false;
+    }
+
+    const transferSeq = nextTabTransferSeq;
+    nextTabTransferSeq += 1;
+
+    // 单面板状态下仅允许在源面板至少有 2 个已打开页签时向下拖出分栏。
+    if (!prev.rightSplit) {
+      if (!options?.splitIfNeeded || fromPaneIdx !== 0 || toPaneIdx !== 1) {
+        return false;
+      }
+      if (countPaneTabs(source) < 2) {
+        return false;
+      }
+      const movedFileTabs = tabId === 'files' ? source.openFileTabs : [];
+      const nextSource: RightPaneState = {
+        ...removeTabFromPane(source, tabId, prev.rightSidePluginSlots),
+        ...(tabId === 'files' ? { openFileTabs: [] } : {}),
+        sheetOpen: false,
+      };
+      const freshTarget: RightPaneState = {
+        ...insertTabIntoPane(
+          createDefaultPane([], null, source.fsViewMode),
+          tabId,
+          options.targetIndex,
+        ),
+        ...(tabId === 'files' ? { openFileTabs: movedFileTabs } : {}),
+      };
+      const nextPanes: [RightPaneState, RightPaneState] = [nextSource, freshTarget];
+
+      set({
+        rightOpen: true,
+        inspectorOpen: true,
+        rightSplit: true,
+        panes: nextPanes,
+        lastTabTransfer: {
+          from: 0,
+          to: 1,
+          tabId,
+          promotedFromSplit: false,
+          seq: transferSeq,
+        },
+      });
+      void getVerdorClient()
+        .updatePreferences({
+          rightOpen: true,
+          inspectorOpen: true,
+          rightSplit: true,
+          rightPanes: toPersistedRightPanes(nextPanes),
+        })
+        .catch(() => {});
+      return true;
+    }
+
+    const target = prev.panes[toPaneIdx];
+    const movedFileTabs = tabId === 'files' ? source.openFileTabs : [];
+    const nextSource: RightPaneState = {
+      ...removeTabFromPane(source, tabId, prev.rightSidePluginSlots),
+      ...(tabId === 'files' ? { openFileTabs: [] } : {}),
+      sheetOpen: false,
+    };
+    const insertedTarget = insertTabIntoPane(target, tabId, options?.targetIndex);
+    const nextTarget: RightPaneState =
+      tabId === 'files' && movedFileTabs.length > 0
+        ? {
+            ...insertedTarget,
+            openFileTabs: [
+              ...insertedTarget.openFileTabs,
+              ...movedFileTabs.filter(
+                (item) =>
+                  !insertedTarget.openFileTabs.some(
+                    (existing) => existing.root === item.root && existing.path === item.path,
+                  ),
+              ),
+            ],
+          }
+        : insertedTarget;
+
+    let nextRightSplit = true;
+    let promotedFromSplit = false;
+    let nextPanes: [RightPaneState, RightPaneState];
+
+    if (countPaneTabs(nextSource) === 0) {
+      nextRightSplit = false;
+      promotedFromSplit = fromPaneIdx === 0;
+      nextPanes = [nextTarget, createDefaultPane([], null, nextTarget.fsViewMode)];
+    } else {
+      nextPanes = fromPaneIdx === 0 ? [nextSource, nextTarget] : [nextTarget, nextSource];
+    }
+
+    set({
+      rightOpen: true,
+      inspectorOpen: true,
+      rightSplit: nextRightSplit,
+      panes: nextPanes,
+      lastTabTransfer: {
+        from: fromPaneIdx,
+        to: toPaneIdx,
+        tabId,
+        promotedFromSplit,
+        seq: transferSeq,
+      },
+    });
+    void getVerdorClient()
+      .updatePreferences({
+        rightOpen: true,
+        inspectorOpen: true,
+        rightSplit: nextRightSplit,
+        rightPanes: toPersistedRightPanes(nextPanes),
+      })
+      .catch(() => {});
+    return true;
+  },
+
+  reorderTabInPane: (paneIdx, tabId, targetIndex) => {
+    const prev = get();
+    const target = prev.panes[paneIdx];
+    let nextPane: RightPaneState | null = null;
+
+    if (isPluginTabId(tabId)) {
+      const currentIdx = target.openPluginTabs.indexOf(tabId);
+      if (currentIdx === -1 || target.openPluginTabs.length <= 1) return;
+      const localTarget = clamp(
+        targetIndex - target.openTabs.length,
+        0,
+        target.openPluginTabs.length - 1,
+      );
+      if (localTarget === currentIdx) return;
+      const reordered = [...target.openPluginTabs];
+      reordered.splice(currentIdx, 1);
+      reordered.splice(localTarget, 0, tabId);
+      nextPane = { ...target, openPluginTabs: reordered };
+    } else if (isBuiltInRightSideModule(tabId)) {
+      const currentIdx = target.openTabs.indexOf(tabId);
+      if (currentIdx === -1 || target.openTabs.length <= 1) return;
+      const clampedTarget = clamp(targetIndex, 0, target.openTabs.length - 1);
+      if (clampedTarget === currentIdx) return;
+      const reordered = [...target.openTabs];
+      reordered.splice(currentIdx, 1);
+      reordered.splice(clampedTarget, 0, tabId);
+      nextPane = { ...target, openTabs: reordered };
+    }
+
+    if (!nextPane) return;
+    const nextPanes: [RightPaneState, RightPaneState] =
+      paneIdx === 0 ? [nextPane, prev.panes[1]] : [prev.panes[0], nextPane];
+    set({ panes: nextPanes });
+    void getVerdorClient()
+      .updatePreferences({ rightPanes: toPersistedRightPanes(nextPanes) })
+      .catch(() => {});
+  },
+
   setSplitRatio: (ratio) => {
     const splitRatio = clampRatio(ratio, SPLIT_RATIO_MIN, SPLIT_RATIO_MAX);
     set({ splitRatio });
@@ -152,6 +491,33 @@ export const createRightPanesSlice: StateCreator<
     void getVerdorClient()
       .updatePreferences({ floatingOverlayHeightPct })
       .catch(() => {});
+  },
+
+  applySessionStartBoard: () => {
+    const prev = get();
+    if (prev.boardPlacement === 'floating') {
+      // 悬浮看板由 FloatingBoardOverlay 独立呈现，收起右侧面板避免旧的「文件系统/Git」在会话启动后自动弹出。
+      if (prev.rightOpen) {
+        prev.setRightOpen(false);
+      }
+      return;
+    }
+
+    const isMobile =
+      typeof window !== 'undefined' &&
+      window.innerWidth > 0 &&
+      window.innerWidth < MOBILE_BREAKPOINT_PX;
+    if (isMobile) {
+      return;
+    }
+
+    const paneIdx: 0 | 1 =
+      prev.rightSplit &&
+      prev.panes[1].activeTab === 'board' &&
+      !prev.panes[1].activePluginTabId
+        ? 1
+        : 0;
+    prev.openModuleInPane(paneIdx, 'board');
   },
 
   openModuleInPane: (paneIdx, moduleId) => {
@@ -214,16 +580,23 @@ export const createRightPanesSlice: StateCreator<
       openTabs,
       activeTab,
       activePluginTabId,
+      ...(moduleId === 'files' ? { openFileTabs: [] } : {}),
       sheetOpen: allowSheet ? target.sheetOpen : false,
       selectedItemPath: allowSheet && keepsSelection ? target.selectedItemPath : null,
     };
-    const nextPanes: [RightPaneState, RightPaneState] =
-      paneIdx === 0 ? [nextPane, prev.panes[1]] : [prev.panes[0], nextPane];
+    const outcome = resolveCloseTabOutcome(prev, paneIdx, nextPane);
 
-    set({ panes: nextPanes });
+    set({
+      rightSplit: outcome.rightSplit,
+      panes: outcome.panes,
+      ...(outcome.lastTabTransfer ? { lastTabTransfer: outcome.lastTabTransfer } : {}),
+    });
     void getVerdorClient()
-      .updatePreferences({ rightPanes: toPersistedRightPanes(nextPanes) })
-      .catch(() => {});
+      .updatePreferences?.({
+        rightSplit: outcome.rightSplit,
+        rightPanes: toPersistedRightPanes(outcome.panes),
+      })
+      ?.catch(() => {});
   },
 
   registerRightSidePluginSlot: (input) => {
@@ -345,10 +718,21 @@ export const createRightPanesSlice: StateCreator<
       sheetOpen: allowSheet ? target.sheetOpen : false,
       selectedItemPath: allowSheet && keepsSelection ? target.selectedItemPath : null,
     };
-    const nextPanes: [RightPaneState, RightPaneState] =
-      paneIdx === 0 ? [nextPane, prev.panes[1]] : [prev.panes[0], nextPane];
+    const outcome = resolveCloseTabOutcome(prev, paneIdx, nextPane);
 
-    set({ panes: nextPanes });
+    set({
+      rightSplit: outcome.rightSplit,
+      panes: outcome.panes,
+      ...(outcome.lastTabTransfer ? { lastTabTransfer: outcome.lastTabTransfer } : {}),
+    });
+    if (outcome.rightSplit !== prev.rightSplit) {
+      void getVerdorClient()
+        .updatePreferences?.({
+          rightSplit: outcome.rightSplit,
+          rightPanes: toPersistedRightPanes(outcome.panes),
+        })
+        ?.catch(() => {});
+    }
   },
 
   requestPluginSheetOpen: (paneIdx, pluginIdOrTabId, itemPath = null) => {
@@ -447,6 +831,202 @@ export const createRightPanesSlice: StateCreator<
       .catch(() => {});
   },
 
+  openFileTabInPane: (paneIdx, root, path, options) => {
+    const cleanRoot = root.trim();
+    const cleanPath = path.trim();
+    if (!cleanPath) return;
+
+    const prev = get();
+    const target = prev.panes[paneIdx];
+    const existingIdx = target.openFileTabs.findIndex(
+      (tab) => tab.root === cleanRoot && tab.path === cleanPath,
+    );
+    const resolvedMode =
+      options?.mode !== undefined
+        ? normalizeFsViewMode(options.mode)
+        : existingIdx !== -1
+          ? target.openFileTabs[existingIdx].mode
+          : inferDefaultFileTabMode(cleanPath);
+
+    let nextFileTabs: RightFileTabEntry[];
+    if (existingIdx !== -1) {
+      nextFileTabs = target.openFileTabs.map((tab, idx) =>
+        idx === existingIdx
+          ? {
+              ...tab,
+              pinned: tab.pinned || Boolean(options?.pinned),
+              mode: resolvedMode,
+            }
+          : tab,
+      );
+    } else {
+      const nextEntry: RightFileTabEntry = {
+        root: cleanRoot,
+        path: cleanPath,
+        pinned: Boolean(options?.pinned),
+        mode: resolvedMode,
+      };
+      const previewIdx = target.openFileTabs.findIndex(
+        (tab) => tab.root === cleanRoot && !tab.pinned,
+      );
+      if (previewIdx !== -1) {
+        nextFileTabs = target.openFileTabs.map((tab, idx) =>
+          idx === previewIdx ? nextEntry : tab,
+        );
+      } else {
+        nextFileTabs = [...target.openFileTabs, nextEntry];
+      }
+    }
+
+    const openTabs = target.openTabs.includes('files')
+      ? target.openTabs
+      : [...target.openTabs, 'files' as const];
+    const nextTarget: RightPaneState = {
+      ...target,
+      openTabs,
+      activeTab: 'files',
+      activePluginTabId: null,
+      openFileTabs: nextFileTabs,
+      sheetOpen: true,
+      selectedItemPath: cleanPath,
+      fsViewMode: resolvedMode,
+    };
+    const otherIdx: 0 | 1 = paneIdx === 0 ? 1 : 0;
+    const other = prev.panes[otherIdx];
+    const nextOther: RightPaneState = other.sheetOpen ? { ...other, sheetOpen: false } : other;
+    const nextPanes: [RightPaneState, RightPaneState] =
+      paneIdx === 0 ? [nextTarget, nextOther] : [nextOther, nextTarget];
+
+    const needsPersist =
+      !prev.rightOpen ||
+      !target.openTabs.includes('files') ||
+      target.activeTab !== 'files' ||
+      target.activePluginTabId !== null ||
+      target.fsViewMode !== resolvedMode;
+
+    set({
+      rightOpen: true,
+      inspectorOpen: true,
+      panes: nextPanes,
+    });
+    if (needsPersist) {
+      void getVerdorClient()
+        .updatePreferences?.({
+          rightOpen: true,
+          inspectorOpen: true,
+          rightPanes: toPersistedRightPanes(nextPanes),
+        })
+        ?.catch(() => {});
+    }
+  },
+
+  pinFileTabInPane: (paneIdx, root, path) => {
+    const cleanRoot = root.trim();
+    const cleanPath = path.trim();
+    if (!cleanPath) return;
+    set((prev) => {
+      const target = prev.panes[paneIdx];
+      let changed = false;
+      const openFileTabs = target.openFileTabs.map((tab) => {
+        if (tab.root === cleanRoot && tab.path === cleanPath && !tab.pinned) {
+          changed = true;
+          return { ...tab, pinned: true };
+        }
+        return tab;
+      });
+      if (!changed) return prev;
+      const nextPane: RightPaneState = { ...target, openFileTabs };
+      const panes: [RightPaneState, RightPaneState] =
+        paneIdx === 0 ? [nextPane, prev.panes[1]] : [prev.panes[0], nextPane];
+      return { panes };
+    });
+  },
+
+  activateFileTabInPane: (paneIdx, root, path) => {
+    const cleanRoot = root.trim();
+    const cleanPath = path.trim();
+    if (!cleanPath) return;
+    const prev = get();
+    const target = prev.panes[paneIdx];
+    const found = target.openFileTabs.find(
+      (tab) => tab.root === cleanRoot && tab.path === cleanPath,
+    );
+    if (!found) {
+      get().openFileTabInPane(paneIdx, cleanRoot, cleanPath);
+      return;
+    }
+    const openTabs = target.openTabs.includes('files')
+      ? target.openTabs
+      : [...target.openTabs, 'files' as const];
+    const nextTarget: RightPaneState = {
+      ...target,
+      openTabs,
+      activeTab: 'files',
+      activePluginTabId: null,
+      sheetOpen: true,
+      selectedItemPath: found.path,
+      fsViewMode: found.mode,
+    };
+    const otherIdx: 0 | 1 = paneIdx === 0 ? 1 : 0;
+    const other = prev.panes[otherIdx];
+    const nextOther: RightPaneState = other.sheetOpen ? { ...other, sheetOpen: false } : other;
+    const nextPanes: [RightPaneState, RightPaneState] =
+      paneIdx === 0 ? [nextTarget, nextOther] : [nextOther, nextTarget];
+
+    set({
+      rightOpen: true,
+      inspectorOpen: true,
+      panes: nextPanes,
+    });
+  },
+
+  closeFileTabInPane: (paneIdx, root, path) => {
+    const cleanRoot = root.trim();
+    const cleanPath = path.trim();
+    if (!cleanPath) return;
+    set((prev) => {
+      const target = prev.panes[paneIdx];
+      const idx = target.openFileTabs.findIndex(
+        (tab) => tab.root === cleanRoot && tab.path === cleanPath,
+      );
+      if (idx === -1) return prev;
+
+      const priorInRootCount = target.openFileTabs
+        .slice(0, idx)
+        .filter((tab) => tab.root === cleanRoot).length;
+      const openFileTabs = target.openFileTabs.filter((_, i) => i !== idx);
+      const remainingInRoot = openFileTabs.filter((tab) => tab.root === cleanRoot);
+
+      let selectedItemPath = target.selectedItemPath;
+      let fsViewMode = target.fsViewMode;
+      let sheetOpen = target.sheetOpen;
+
+      if (target.selectedItemPath === cleanPath) {
+        if (remainingInRoot.length > 0) {
+          const nextTab =
+            remainingInRoot[Math.min(priorInRootCount, remainingInRoot.length - 1)];
+          selectedItemPath = nextTab.path;
+          fsViewMode = nextTab.mode;
+          sheetOpen = true;
+        } else {
+          selectedItemPath = null;
+          sheetOpen = false;
+        }
+      }
+
+      const nextPane: RightPaneState = {
+        ...target,
+        openFileTabs,
+        selectedItemPath,
+        fsViewMode,
+        sheetOpen,
+      };
+      const panes: [RightPaneState, RightPaneState] =
+        paneIdx === 0 ? [nextPane, prev.panes[1]] : [prev.panes[0], nextPane];
+      return { panes };
+    });
+  },
+
   setPaneSheetWidth: (paneIdx, width) => {
     set((prev) => {
       const target = prev.panes[paneIdx];
@@ -485,7 +1065,19 @@ export const createRightPanesSlice: StateCreator<
   setPaneFsViewMode: (paneIdx, mode) => {
     const prev = get();
     const target = prev.panes[paneIdx];
-    const nextPane: RightPaneState = { ...target, fsViewMode: normalizeFsViewMode(mode) };
+    const normalizedMode = normalizeFsViewMode(mode);
+    const activeTab = getEffectiveActiveTab(target);
+    const openFileTabs =
+      activeTab === 'files' && target.selectedItemPath
+        ? target.openFileTabs.map((tab) =>
+            tab.path === target.selectedItemPath ? { ...tab, mode: normalizedMode } : tab,
+          )
+        : target.openFileTabs;
+    const nextPane: RightPaneState = {
+      ...target,
+      fsViewMode: normalizedMode,
+      openFileTabs,
+    };
     const nextPanes: [RightPaneState, RightPaneState] =
       paneIdx === 0 ? [nextPane, prev.panes[1]] : [prev.panes[0], nextPane];
     set({ panes: nextPanes });

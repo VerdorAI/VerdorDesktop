@@ -30,6 +30,7 @@ export type {
   ResolvedFontState,
   ResolvedMotionMode,
   ResolvedTheme,
+  RightFileTabEntry,
   RightModuleSheetPolicy,
   RightPaneState,
   RightSideFsViewMode,

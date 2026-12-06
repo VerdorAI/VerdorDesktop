@@ -13,6 +13,7 @@ import * as React from 'react';
 import { PreviewCard } from '@base-ui/react/preview-card';
 import { Cpu, FolderGit2, GitBranch, MessageSquare, Pencil } from 'lucide-react';
 import type { SessionSummary__Output } from '@shared/types/index';
+import { useIsInsideModal } from '@/components/ui/modal-layer-context';
 import { extractProjectName, formatRelativeTime } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { resolveSessionMounts, useProjectStore } from '@/stores/project.store';
@@ -116,6 +117,7 @@ export const SessionDetailHoverCard: React.FC<SessionDetailHoverCardProps> = ({
 }) => {
   const [open, setOpen] = React.useState(false);
   const wasOpenRef = React.useRef(false);
+  const insideModal = useIsInsideModal();
 
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const editSessionModalId = useUiStore((s) => s.editSessionModalId);
@@ -218,7 +220,7 @@ export const SessionDetailHoverCard: React.FC<SessionDetailHoverCardProps> = ({
           align="start"
           sideOffset={10}
           collisionPadding={12}
-          className="z-[var(--z-popover)] outline-none"
+          className={insideModal ? 'z-[calc(var(--z-modal)+1)] outline-none' : 'z-[var(--z-popover)] outline-none'}
         >
           <PreviewCard.Popup
             data-slot="session-detail-hover-card"

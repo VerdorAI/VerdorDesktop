@@ -224,8 +224,9 @@ describe('Right Side shell Keep-Alive, occlusion & plugin tabs (plan/0004 Wave 1
       expect(desktopPluginHtml).toContain('data-slot="right-plugin-pane"');
       expect(desktopPluginHtml).toContain('data-slot="right-plugin-sheet"');
       expect(desktopPluginHtml).toContain('data-slot="right-plugin-list"');
-      // 宽度角标映射自 0.65 * 1440 = 936px
-      expect(desktopPluginHtml).toContain('936px');
+      // 卡片宽度按 0.65 * 1440 = 936px 应用到容器样式，且顶栏不渲染像素角标
+      expect(desktopPluginHtml).toContain('width:936px');
+      expect(desktopPluginHtml).not.toContain('data-pane-badge');
 
       // 移动端全屏 Sheet 下隐藏插件紧凑列表，仅展示详情区
       const mobilePluginHtml = renderToStaticMarkup(

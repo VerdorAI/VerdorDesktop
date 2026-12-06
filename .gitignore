@@ -3,6 +3,7 @@ node_modules/
 dist/
 out/
 release/
+resources/bin/
 
 # Local IDE & OS files
 .DS_Store
