@@ -14,12 +14,15 @@ import {
   normalizeDeleteModelProviderResponse,
   normalizeDeleteProviderAuthResponse,
   normalizeFetchProviderModelsResponse,
+  normalizeHarnessCapabilities,
   normalizeHarnessConfigSummary,
   normalizeHarnessIsolationMode,
   normalizeModelProviderSummary,
   normalizePendingApproval,
   normalizeProviderPresetList,
   normalizeResolveModelMetadataResponse,
+  normalizeSendSessionCommandResponse,
+  normalizeSessionForkPoint,
   normalizeSessionSummary,
   normalizeSessionTagDefinition,
   normalizeSetProviderAuthResponse,
@@ -47,6 +50,8 @@ import {
   type DiscardWorkspaceFilesResponse__Output,
   type FetchProviderModelsInput,
   type FetchProviderModelsResponse__Output,
+  type ForkSessionInput,
+  type ForkSessionResponse__Output,
   type GetConfigSummaryResponse__Output,
   type GetDiagnosticsResponse__Output,
   type GetFileDiffInput,
@@ -62,6 +67,7 @@ import {
   type ListDirectoryResponse__Output,
   type ListProjectsInput,
   type ListProjectsResult,
+  type ListSessionForkPointsResponse__Output,
   type ListSessionMessagesResponse__Output,
   type ListSessionsInput,
   type ListSkillsInput,
@@ -143,19 +149,7 @@ export function normalizeConnectSkillList(
 export function normalizeConnectHarnessCapabilities(
   raw: Partial<HarnessCapabilities__Output> | null | undefined,
 ): HarnessCapabilities__Output | null {
-  if (!raw) return null;
-  return {
-    supportsSteer: Boolean(raw.supportsSteer),
-    supportsFollowUp: Boolean(raw.supportsFollowUp),
-    supportsApprovalRewrite: Boolean(raw.supportsApprovalRewrite),
-    supportsCheckpointUndo: Boolean(raw.supportsCheckpointUndo),
-    usesCoreModelCatalog: Boolean(raw.usesCoreModelCatalog),
-    supportsSessionResume: Boolean(raw.supportsSessionResume),
-    supportsStreaming: Boolean(raw.supportsStreaming),
-    supportsToolApproval: Boolean(raw.supportsToolApproval),
-    supportsSkillIsolation: Boolean(raw.supportsSkillIsolation),
-    supportsMcpOverride: Boolean(raw.supportsMcpOverride),
-  };
+  return normalizeHarnessCapabilities(raw);
 }
 
 /**
@@ -460,12 +454,13 @@ export async function sendSessionCommandViaConnect(
       })),
     };
   }
-  return invokeConnectUnary(
+  const res = await invokeConnectUnary<typeof payload, Partial<SendSessionCommandResponse__Output>>(
     endpoint,
     'verdor.core.v1.SessionService',
     'SendSessionCommand',
     payload,
   );
+  return normalizeSendSessionCommandResponse(res);
 }
 
 /** 更新远端会话元数据（标题、多选关联项目、标签、置顶态与已读位点）。 @internal */
@@ -531,6 +526,40 @@ export async function deleteTagDefinitionViaConnect(
   await invokeConnectUnary(endpoint, 'verdor.core.v1.SessionService', 'DeleteTagDefinition', {
     tagId,
   });
+}
+
+/** 查询远端会话当前可分叉的历史消息锚点列表。 @internal */
+export async function listSessionForkPointsViaConnect(
+  endpoint: ConnectEndpointConfig,
+  sessionId: string,
+): Promise<ListSessionForkPointsResponse__Output> {
+  const res = await invokeConnectUnary<
+    { sessionId: string },
+    { points?: Array<Record<string, unknown>>; activeLeafId?: string; active_leaf_id?: string }
+  >(endpoint, 'verdor.core.v1.SessionService', 'ListSessionForkPoints', { sessionId });
+  return {
+    points: Array.isArray(res.points) ? res.points.map((pt) => normalizeSessionForkPoint(pt)) : [],
+    activeLeafId: String(res.activeLeafId ?? res.active_leaf_id ?? ''),
+  };
+}
+
+/** 从指定历史锚点或分支末梢创建平行顶层分叉会话。 @internal */
+export async function forkSessionViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: ForkSessionInput,
+): Promise<ForkSessionResponse__Output> {
+  const res = await invokeConnectUnary<
+    { sessionId: string; entryId: string; title: string },
+    { session?: Partial<SessionSummary>; forkedPromptText?: string; forked_prompt_text?: string }
+  >(endpoint, 'verdor.core.v1.SessionService', 'ForkSession', {
+    sessionId: req.sessionId,
+    entryId: req.entryId ?? '',
+    title: req.title ?? '',
+  });
+  return {
+    session: res.session ? normalizeSessionSummary(res.session) : null,
+    forkedPromptText: String(res.forkedPromptText ?? res.forked_prompt_text ?? ''),
+  };
 }
 
 // ==============================
@@ -709,9 +738,18 @@ export async function listCommandsViaConnect(
 ): Promise<SlashCommandInfo__Output[]> {
   const res = await invokeConnectUnary<
     { sessionId: string },
-    { commands?: SlashCommandInfo__Output[] }
+    { commands?: Partial<SlashCommandInfo__Output>[] }
   >(endpoint, 'verdor.core.v1.WorkspaceService', 'ListCommands', { sessionId });
-  return res.commands ?? [];
+  return Array.isArray(res.commands)
+    ? res.commands.map((c) => ({
+        name: String(c?.name ?? ''),
+        description: String(c?.description ?? ''),
+        usage: String(c?.usage ?? ''),
+        available: Boolean(c?.available),
+        unavailableReason: String(c?.unavailableReason ?? (c as Record<string, unknown>)?.unavailable_reason ?? ''),
+        source: String(c?.source ?? ''),
+      }))
+    : [];
 }
 
 /** 创建隔离 Git Worktree。 @internal */

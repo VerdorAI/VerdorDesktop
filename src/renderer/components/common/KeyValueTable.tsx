@@ -107,7 +107,7 @@ export function KeyValueTable({
       <div
         data-slot="key-value-table"
         className={cn(
-          'rounded-xl border border-border bg-card px-4 py-6 text-center text-[13px] text-muted-foreground',
+          'rounded-lg border border-border bg-card px-4 py-6 text-center text-[13px] text-muted-foreground',
           className,
         )}
       >
@@ -120,7 +120,7 @@ export function KeyValueTable({
     <div
       data-slot="key-value-table"
       className={cn(
-        'overflow-hidden rounded-xl border border-border bg-card divide-y divide-border',
+        'overflow-hidden rounded-lg border border-border bg-card divide-y divide-border',
         className,
       )}
     >

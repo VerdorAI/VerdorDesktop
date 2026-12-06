@@ -135,7 +135,7 @@ export const RightModulePickerPopover: React.FC<RightModulePickerPopoverProps> =
                 role="menuitem"
                 onClick={() => handleOpenModuleFromMenu(mod.id)}
                 className={cn(
-                  'flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[12.5px] tx-fast cursor-pointer',
+                  'flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-[12.5px] tx-fast cursor-pointer',
                   isActive
                     ? 'bg-accent font-medium text-foreground'
                     : 'text-foreground/90 hover:bg-accent/65',
@@ -180,7 +180,7 @@ export const RightModulePickerPopover: React.FC<RightModulePickerPopoverProps> =
                     data-menu-plugin-id={slot.pluginId}
                     onClick={() => handleOpenPluginFromMenu(slot.tabId)}
                     className={cn(
-                      'flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[12.5px] tx-fast cursor-pointer',
+                      'flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-[12.5px] tx-fast cursor-pointer',
                       isActive
                         ? 'bg-accent font-medium text-foreground'
                         : 'text-foreground/90 hover:bg-accent/65',

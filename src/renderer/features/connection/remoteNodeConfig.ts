@@ -29,7 +29,7 @@ export const TRANSPORT_LABEL: Record<RemoteTransportKind, string> = {
  * @internal
  */
 export const REMOTE_INPUT_CLASS =
-  'flex h-9 w-full rounded-lg border border-input bg-background px-3 text-[13px] text-foreground placeholder:text-muted-foreground/70 focus-visible:outline-none';
+  'flex h-9 w-full rounded-md border border-input bg-background px-3 text-[13px] text-foreground placeholder:text-muted-foreground/70 focus-visible:outline-none';
 
 /**
  * 远端节点直连表单的受控字段值集合。

@@ -193,6 +193,9 @@ export function SessionChatPage({
   const turnStatus = useSessionStore((s) => s.view.turnStatus);
   const activeTurnStatus = useSessionStore((s) => s.activeTurn?.status ?? null);
   const lastError = useSessionStore((s) => s.view.lastError);
+  const remoteQueue = useSessionStore((s) => s.view.remoteQueue);
+  const clearRemoteQueue = useSessionStore((s) => s.clearRemoteQueue);
+  const consumeForkDraftPrompt = useSessionStore((s) => s.consumeForkDraftPrompt);
   const harnesses = useConnectionStore((s) => s.connection.harnesses);
   const projectsById = useProjectStore((s) => s.projectsById);
   const activeMountIdBySession = useProjectStore((s) => s.activeMountIdBySession);
@@ -220,6 +223,11 @@ export function SessionChatPage({
 
   const activeSessionIdRef = React.useRef(effectiveSessionId);
   const resumeGenRef = React.useRef(0);
+  const remoteQueueClearGenRef = React.useRef(0);
+  const mountedRef = React.useRef(true);
+  const onDraftMarkupChangeRef = React.useRef(composerProps?.onDraftMarkupChange);
+  onDraftMarkupChangeRef.current = composerProps?.onDraftMarkupChange;
+  const [clearingRemoteQueue, setClearingRemoteQueue] = React.useState(false);
 
   const isControlledDraft = composerProps?.draftMarkup !== undefined;
   const draftMarkup = isControlledDraft ? (composerProps?.draftMarkup ?? '') : localDraftMarkup;
@@ -228,7 +236,16 @@ export function SessionChatPage({
 
   latestLocalDraftRef.current = draftMarkup;
 
-  // 切换会话时：保存旧会话草稿、恢复目标会话草稿并递增 syncVersion，同时重置瞬态授权引导与代次（H13 & incidents/0008）
+  React.useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      resumeGenRef.current += 1;
+      remoteQueueClearGenRef.current += 1;
+    };
+  }, []);
+
+  // 切换会话时：保存旧会话草稿、恢复目标会话草稿（若有分叉预填则注入并递增 syncVersion），同时重置瞬态授权引导与代次（H13 & incidents/0008）
   React.useEffect(() => {
     const prevKey = prevSessionKeyRef.current;
     if (prevKey !== sessionKey) {
@@ -236,19 +253,45 @@ export function SessionChatPage({
         draftBySessionRef.current.set(prevKey, latestLocalDraftRef.current);
       }
       prevSessionKeyRef.current = sessionKey;
-      if (!isControlledDraft) {
+      const forkPrefill = sessionKey ? consumeForkDraftPrompt(sessionKey) : undefined;
+      if (forkPrefill !== undefined) {
+        if (sessionKey && !isControlledDraft) {
+          draftBySessionRef.current.set(sessionKey, forkPrefill);
+        }
+        if (!isControlledDraft) {
+          setLocalDraftMarkup(forkPrefill);
+          latestLocalDraftRef.current = forkPrefill;
+          setLocalSyncVersion((v) => v + 1);
+        } else {
+          onDraftMarkupChangeRef.current?.(forkPrefill);
+        }
+      } else if (!isControlledDraft) {
         const restored = sessionKey ? (draftBySessionRef.current.get(sessionKey) ?? '') : '';
         setLocalDraftMarkup(restored);
         latestLocalDraftRef.current = restored;
         setLocalSyncVersion((v) => v + 1);
       }
+    } else if (sessionKey) {
+      const forkPrefill = consumeForkDraftPrompt(sessionKey);
+      if (forkPrefill !== undefined) {
+        if (!isControlledDraft) {
+          draftBySessionRef.current.set(sessionKey, forkPrefill);
+          setLocalDraftMarkup(forkPrefill);
+          latestLocalDraftRef.current = forkPrefill;
+          setLocalSyncVersion((v) => v + 1);
+        } else {
+          onDraftMarkupChangeRef.current?.(forkPrefill);
+        }
+      }
     }
 
     activeSessionIdRef.current = effectiveSessionId;
     resumeGenRef.current += 1;
+    remoteQueueClearGenRef.current += 1;
+    setClearingRemoteQueue(false);
     setLocalAuthPrompt(null);
     setResumingAuth(false);
-  }, [effectiveSessionId, sessionKey, isControlledDraft]);
+  }, [effectiveSessionId, sessionKey, isControlledDraft, consumeForkDraftPrompt]);
 
   // 直接通过 URL 导航至指定会话时，保持路由参数与 SessionStore 同步。
   React.useEffect(() => {
@@ -377,6 +420,54 @@ export function SessionChatPage({
     [localQueue, sessionKey, isControlledDraft, composerProps],
   );
 
+  const handleClearRemoteQueue = React.useCallback(async () => {
+    const targetSessionId = activeSessionIdRef.current;
+    if (!targetSessionId || clearingRemoteQueue) return;
+    const myGen = ++remoteQueueClearGenRef.current;
+    setClearingRemoteQueue(true);
+    try {
+      const cleared = await clearRemoteQueue(targetSessionId);
+      if (
+        !mountedRef.current ||
+        activeSessionIdRef.current !== targetSessionId ||
+        remoteQueueClearGenRef.current !== myGen ||
+        !cleared
+      ) {
+        return;
+      }
+      const combinedCleared = [...cleared.steering, ...cleared.followUp]
+        .map((item) => item.trim())
+        .filter(Boolean)
+        .join('\n\n');
+      if (combinedCleared) {
+        const existingDraft = latestLocalDraftRef.current.trim();
+        const nextDraft = existingDraft ? `${existingDraft}\n\n${combinedCleared}` : combinedCleared;
+        if (sessionKey && !isControlledDraft) {
+          draftBySessionRef.current.set(sessionKey, nextDraft);
+        }
+        if (!isControlledDraft) {
+          latestLocalDraftRef.current = nextDraft;
+          setLocalDraftMarkup(nextDraft);
+          setLocalSyncVersion((v) => v + 1);
+        }
+        onDraftMarkupChangeRef.current?.(nextDraft);
+      }
+      pushToast('已清空待发队列并回填至输入框');
+    } catch (err) {
+      if (
+        mountedRef.current &&
+        activeSessionIdRef.current === targetSessionId &&
+        remoteQueueClearGenRef.current === myGen
+      ) {
+        pushToast(err instanceof Error ? err.message : '清空队列失败', 'error');
+      }
+    } finally {
+      if (mountedRef.current && remoteQueueClearGenRef.current === myGen) {
+        setClearingRemoteQueue(false);
+      }
+    }
+  }, [clearingRemoteQueue, clearRemoteQueue, sessionKey, isControlledDraft, pushToast]);
+
   const handleAuthRequired = React.useCallback(
     (error: unknown) => {
       const targetSessionId = activeSessionIdRef.current || '';
@@ -422,7 +513,11 @@ export function SessionChatPage({
             mentions: [...snapshot.mentions],
           },
         });
-        if (activeSessionIdRef.current !== targetSessionId || resumeGenRef.current !== myGen) {
+        if (
+          !mountedRef.current ||
+          activeSessionIdRef.current !== targetSessionId ||
+          resumeGenRef.current !== myGen
+        ) {
           return;
         }
         // 仅当当前编辑区草稿仍与已成功续发的快照一致时才清稿，不误删用户新编写的文本
@@ -435,23 +530,31 @@ export function SessionChatPage({
             setLocalDraftMarkup('');
             setLocalSyncVersion((v) => v + 1);
           }
-          composerProps?.onDraftMarkupChange?.('');
+          onDraftMarkupChangeRef.current?.('');
         }
       }
-      if (activeSessionIdRef.current === targetSessionId && resumeGenRef.current === myGen) {
+      if (
+        mountedRef.current &&
+        activeSessionIdRef.current === targetSessionId &&
+        resumeGenRef.current === myGen
+      ) {
         setLocalAuthPrompt(null);
         pushToast('已完成授权并续发消息');
       }
     } catch (err) {
-      if (activeSessionIdRef.current === targetSessionId && resumeGenRef.current === myGen) {
+      if (
+        mountedRef.current &&
+        activeSessionIdRef.current === targetSessionId &&
+        resumeGenRef.current === myGen
+      ) {
         pushToast(err instanceof Error ? err.message : '授权续发失败，草稿已保留', 'error');
       }
     } finally {
-      if (resumeGenRef.current === myGen) {
+      if (mountedRef.current && resumeGenRef.current === myGen) {
         setResumingAuth(false);
       }
     }
-  }, [activeAuthPrompt, sendCommand, sessionKey, isControlledDraft, composerProps, pushToast]);
+  }, [activeAuthPrompt, sendCommand, sessionKey, isControlledDraft, pushToast]);
 
   const handleDismissAuth = React.useCallback(() => {
     setLocalAuthPrompt(null);
@@ -496,10 +599,55 @@ export function SessionChatPage({
   );
 
   const hasLocalQueue = localQueue.items.length > 0;
+  const remoteSteering = remoteQueue?.steering ?? [];
+  const remoteFollowUp = remoteQueue?.followUp ?? [];
+  const hasRemoteQueue = remoteSteering.length > 0 || remoteFollowUp.length > 0;
   const combinedTopDockSlot =
-    topBlockingCard || hasLocalQueue ? (
+    topBlockingCard || hasLocalQueue || hasRemoteQueue ? (
       <div data-slot="session-top-dock-stack" className="space-y-2">
         {topBlockingCard}
+        {hasRemoteQueue ? (
+          <div
+            data-slot="remote-queue-bar"
+            className="mx-auto flex w-full max-w-[740px] flex-col gap-1.5 rounded-lg border border-border/80 bg-card/92 px-3 py-2 text-[12px] shadow-xs"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 font-medium text-foreground">
+                <span>等待发送</span>
+                <span className="font-mono text-[11px] text-muted-foreground tabular">
+                  {remoteSteering.length + remoteFollowUp.length} 条
+                </span>
+              </div>
+              <button
+                type="button"
+                data-slot="remote-queue-clear-btn"
+                disabled={clearingRemoteQueue}
+                onClick={() => void handleClearRemoteQueue()}
+                className="rounded-sm px-2 py-0.5 text-[11px] font-medium text-primary tx-fast select-none hover:bg-primary/10 disabled:opacity-55 cursor-pointer"
+              >
+                {clearingRemoteQueue ? '清空中…' : '清空并编辑'}
+              </button>
+            </div>
+            <div className="space-y-1 text-[11.5px] text-muted-foreground">
+              {remoteSteering.map((text, idx) => (
+                <div key={`steer-${idx}`} className="flex items-baseline gap-1.5 truncate">
+                  <span className="shrink-0 rounded bg-amber/12 px-1 py-0.5 text-[10px] font-medium text-amber">
+                    引导
+                  </span>
+                  <span className="truncate text-foreground/85">{text}</span>
+                </div>
+              ))}
+              {remoteFollowUp.map((text, idx) => (
+                <div key={`follow-${idx}`} className="flex items-baseline gap-1.5 truncate">
+                  <span className="shrink-0 rounded bg-primary/12 px-1 py-0.5 text-[10px] font-medium text-primary">
+                    追问
+                  </span>
+                  <span className="truncate text-foreground/85">{text}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : null}
         {hasLocalQueue ? (
           <LocalQueueBar
             items={localQueue.items}

@@ -41,6 +41,11 @@
  * - **规则 F（桌面原生文本选择基线守护）**：
  *   校验 `src/renderer/styles/globals.css` 根层 `html, body` 默认声明 `user-select: none`（去网页感铁律），
  *   且显式对输入编辑域（`input` / `textarea` / `[contenteditable]`）放行 `user-select: text`。
+ * - **规则 G（圆角尺度阶梯守护，对齐 `spec/0015` 条款 20）**：
+ *   扫描 `src/renderer/**\/*.{ts,tsx,css}`，拦截超出七档的档位（`rounded-3xl` / `rounded-4xl`）、非白名单裸值圆角
+ *   （`rounded-[Npx]`，仅放行 `rounded-[1px]` 独立导引条、`rounded-[inherit]` 与品牌图标光学百分比 `rounded-[N%]`）、
+ *   组件内局部覆写 `--radius` / `--radius-*`（如 `[--radius:8px]`），以及渲染层反向依赖插件兼容锚点
+ *   `var(--radius)` / `var(--radius-*)`（必须改用 `--verdor-radius-*` 七档阶梯唯一源）。
  */
 
 import fs from 'node:fs';
@@ -1194,6 +1199,82 @@ function scanRuleF() {
 }
 
 // ==============================
+// 规则 G：圆角尺度阶梯守护（spec/0015 条款 20 · research/0021）
+// ==============================
+
+/** 规则 G 允许的裸值圆角白名单（独立导引条 / 继承） */
+const RULE_G_ALLOWED_ARBITRARY = new Set(['1px', 'inherit']);
+
+function scanRuleG(allFiles) {
+  const violations = [];
+  const oversizedClassRegex = /(?<![a-zA-Z0-9-])rounded-(?:3xl|4xl)(?![a-zA-Z0-9-])/;
+  const arbitraryRadiusRegex = /(?<![a-zA-Z0-9-])rounded(?:-[trblse])?-\[([^\]\n]+)\]/g;
+  const localRadiusOverrideRegex = /\[--radius(?:-[a-z0-9]+)?\s*:/;
+  const legacyRadiusVarRegex = /\bvar\(\s*--radius(?:\s*\)|-(?:xs|sm|md|lg|xl|2xl|3xl|4xl)\s*\))/;
+
+  for (const absPath of allFiles) {
+    const relPath = toPosixRelative(absPath);
+    const isCss = path.extname(absPath) === '.css';
+    const raw = fs.readFileSync(absPath, 'utf8');
+    const stripped = stripCommentsPreservingLines(raw, isCss);
+    const lines = stripped.split('\n');
+
+    for (let idx = 0; idx < lines.length; idx += 1) {
+      const lineNo = idx + 1;
+      const lineText = lines[idx];
+
+      if (oversizedClassRegex.test(lineText)) {
+        violations.push({
+          rule: 'G',
+          file: relPath,
+          line: lineNo,
+          detail: '圆角超出七档阶梯上限（禁止 rounded-3xl / rounded-4xl，spec/0015 条款 1）',
+          snippet: lineText.trim(),
+        });
+      }
+
+      arbitraryRadiusRegex.lastIndex = 0;
+      let match;
+      while ((match = arbitraryRadiusRegex.exec(lineText)) !== null) {
+        const value = match[1].trim();
+        const isAllowed = RULE_G_ALLOWED_ARBITRARY.has(value) || value.endsWith('%');
+        if (!isAllowed) {
+          violations.push({
+            rule: 'G',
+            file: relPath,
+            line: lineNo,
+            detail: `禁止裸值圆角 [${match[0]}]，请改用 rounded-xs/sm/md/lg/xl/2xl 阶梯（白名单：rounded-[1px]、rounded-[inherit]、rounded-[N%]）`,
+            snippet: lineText.trim(),
+          });
+        }
+      }
+
+      if (localRadiusOverrideRegex.test(lineText)) {
+        violations.push({
+          rule: 'G',
+          file: relPath,
+          line: lineNo,
+          detail: '禁止在组件内局部覆写 --radius / --radius-*（圆角阶梯必须全局唯一源）',
+          snippet: lineText.trim(),
+        });
+      }
+
+      if (legacyRadiusVarRegex.test(lineText)) {
+        violations.push({
+          rule: 'G',
+          file: relPath,
+          line: lineNo,
+          detail: '渲染层禁止直接消费 var(--radius) / var(--radius-*)（--radius 仅作插件兼容锚点），请改用 var(--verdor-radius-*)',
+          snippet: lineText.trim(),
+        });
+      }
+    }
+  }
+
+  return violations;
+}
+
+// ==============================
 // 主巡检执行与分组报告输出
 // ==============================
 
@@ -1236,6 +1317,11 @@ const ruleGroups = [
     title: '规则 F · 桌面原生文本选择基线守护（全局 user-select: none + 输入域放行）',
     items: ruleFViolations,
   },
+  {
+    id: 'G',
+    title: '规则 G · 圆角尺度阶梯守护（禁止 rounded-3xl/4xl、裸像素圆角与局部 --radius 覆写）',
+    items: scanRuleG(allRendererFiles),
+  },
 ];
 
 let totalViolations = 0;
@@ -1258,7 +1344,7 @@ for (const group of ruleGroups) {
 
 console.log('\n============================================================');
 console.log(
-  `汇总: A=${ruleGroups[0].items.length}, B=${ruleGroups[1].items.length}, C=${ruleGroups[2].items.length}, D=${ruleGroups[3].items.length}, E=${ruleGroups[4].items.length}, F=${ruleGroups[5].items.length}, 总计=${totalViolations}`,
+  `汇总: A=${ruleGroups[0].items.length}, B=${ruleGroups[1].items.length}, C=${ruleGroups[2].items.length}, D=${ruleGroups[3].items.length}, E=${ruleGroups[4].items.length}, F=${ruleGroups[5].items.length}, G=${ruleGroups[6].items.length}, 总计=${totalViolations}`,
 );
 
 if (totalViolations > 0) {

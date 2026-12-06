@@ -360,6 +360,10 @@ describe('VerdorDesktop v1 real VerdorDaemon 3-mode integration', () => {
           originSessionId: '',
           syncProjectIds: [],
           expandsParentScope: false,
+          interactionKind: '',
+          options: [],
+          placeholder: '',
+          prefill: '',
         },
       },
     });

@@ -76,6 +76,10 @@ export const IPC_INVOKE = {
   sessionUpsertTagDefinition: 'verdor:session:upsert-tag-definition',
   /** SessionService：删除全局会话标签定义并级联解绑。 */
   sessionDeleteTagDefinition: 'verdor:session:delete-tag-definition',
+  /** SessionService：查询指定会话在底层引擎中的可分叉历史消息锚点列表。 */
+  sessionListForkPoints: 'verdor:session:list-fork-points',
+  /** SessionService：从指定历史锚点或分支末梢分叉出平行顶层新会话。 */
+  sessionFork: 'verdor:session:fork',
 
   /** BackgroundService：在工作区创建用户交互式 PTY 终端任务。 */
   backgroundCreateTerminal: 'verdor:background:create-terminal',

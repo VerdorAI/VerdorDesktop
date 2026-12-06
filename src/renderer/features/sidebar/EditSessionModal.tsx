@@ -375,7 +375,7 @@ export function EditSessionModal(): React.JSX.Element | null {
                   aria-label="关闭编辑对话弹窗"
                   data-slot="edit-session-modal-close"
                   disabled={saving}
-                  className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:opacity-50"
+                  className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:opacity-50"
                 >
                   <X className="size-4" strokeWidth={1.75} aria-hidden="true" />
                 </DialogPrimitive.Close>
@@ -401,7 +401,7 @@ export function EditSessionModal(): React.JSX.Element | null {
                       placeholder="输入对话名称…"
                       maxLength={MAX_TITLE_LENGTH}
                       disabled={saving}
-                      className="flex h-9 w-full rounded-lg border border-input bg-background px-3 text-[13px] text-foreground placeholder:text-muted-foreground/70 focus:border-primary focus-visible:outline-none disabled:opacity-60"
+                      className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-[13px] text-foreground placeholder:text-muted-foreground/70 focus:border-primary focus-visible:outline-none disabled:opacity-60"
                     />
                   </section>
 
@@ -429,7 +429,7 @@ export function EditSessionModal(): React.JSX.Element | null {
                               data-slot="edit-session-repo-option"
                               data-checked={checked ? 'true' : 'false'}
                               className={cn(
-                                'flex items-center gap-2.5 rounded-[10px] border px-3 py-2 text-left tx-fast cursor-pointer',
+                                'flex items-center gap-2.5 rounded-md border px-3 py-2 text-left tx-fast cursor-pointer',
                                 checked
                                   ? 'border-primary/45 bg-primary/10 text-foreground'
                                   : 'border-border bg-background/60 text-foreground hover:bg-accent/55',
@@ -445,7 +445,7 @@ export function EditSessionModal(): React.JSX.Element | null {
                               <span
                                 aria-hidden="true"
                                 className={cn(
-                                  'flex size-4 shrink-0 items-center justify-center rounded-[5px] border tx-fast',
+                                  'flex size-4 shrink-0 items-center justify-center rounded-sm border tx-fast',
                                   checked
                                     ? 'border-primary bg-primary text-primary-foreground'
                                     : 'border-input bg-background',
@@ -479,7 +479,7 @@ export function EditSessionModal(): React.JSX.Element | null {
                         })}
                       </div>
                     ) : (
-                      <div className="flex items-center justify-between gap-2 rounded-[10px] border border-border bg-muted/35 px-3 py-2.5 text-[12px] text-muted-foreground">
+                      <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-muted/35 px-3 py-2.5 text-[12px] text-muted-foreground">
                         <span>
                           {loadingRepos ? '正在加载项目库…' : '项目库暂无已登记项目，可前往设置添加。'}
                         </span>
@@ -490,7 +490,7 @@ export function EditSessionModal(): React.JSX.Element | null {
                               closeEditSessionModal();
                               openSettingsModal('projects');
                             }}
-                            className="shrink-0 rounded-lg px-2 py-1 text-[11.5px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/10"
+                            className="shrink-0 rounded-md px-2 py-1 text-[11.5px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/10"
                           >
                             管理项目库
                           </button>
@@ -501,7 +501,7 @@ export function EditSessionModal(): React.JSX.Element | null {
                     {selectedRepoIds.length === 0 ? (
                       <div
                         data-slot="edit-session-free-chat-hint"
-                        className="flex items-center gap-1.5 rounded-[10px] border border-border/80 bg-muted/40 px-3 py-2 text-[11.5px] text-muted-foreground"
+                        className="flex items-center gap-1.5 rounded-md border border-border/80 bg-muted/40 px-3 py-2 text-[11.5px] text-muted-foreground"
                       >
                         <MessageSquare className="size-3.5 shrink-0 opacity-80" strokeWidth={1.75} />
                         <span>未选项目 · 将作为自由对话运行</span>
@@ -527,7 +527,7 @@ export function EditSessionModal(): React.JSX.Element | null {
                           setCreateTagOpen((prev) => !prev);
                           setCreateTagError(null);
                         }}
-                        className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11.5px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/10"
+                        className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11.5px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/10"
                       >
                         <Plus className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
                         <span>{createTagOpen ? '收起新建' : '新建标签'}</span>
@@ -560,7 +560,7 @@ export function EditSessionModal(): React.JSX.Element | null {
                               disabled={saving}
                               onClick={() => toggleTag(tag.tagId)}
                               className={cn(
-                                'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[12px] font-medium tx-fast cursor-pointer',
+                                'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[12px] font-medium tx-fast cursor-pointer',
                                 selected
                                   ? cn(colorOpt.pillClassName, 'ring-1 ring-inset ring-current/25')
                                   : 'border border-border bg-background/70 text-muted-foreground hover:bg-accent/60 hover:text-foreground',
@@ -584,7 +584,7 @@ export function EditSessionModal(): React.JSX.Element | null {
                         })}
                       </div>
                     ) : (
-                      <div className="rounded-[10px] border border-border/80 bg-muted/30 px-3 py-2 text-[12px] text-muted-foreground">
+                      <div className="rounded-lg border border-border/80 bg-muted/30 px-3 py-2 text-[12px] text-muted-foreground">
                         {loadingTagDefinitions
                           ? '正在加载标签库…'
                           : '暂无可用标签，点击右上角「+ 新建标签」即可快速创建。'}
@@ -596,7 +596,7 @@ export function EditSessionModal(): React.JSX.Element | null {
                       <div
                         ref={createTagSectionRef}
                         data-slot="edit-session-create-tag-panel"
-                        className="space-y-3 rounded-[10px] border border-border bg-muted/35 p-3"
+                        className="space-y-3 rounded-lg border border-border bg-muted/35 p-3"
                       >
                         <div className="flex items-center justify-between gap-2">
                           <span className="flex items-center gap-1.5 text-[12px] font-medium text-foreground">
@@ -607,7 +607,7 @@ export function EditSessionModal(): React.JSX.Element | null {
                           <span
                             data-slot="create-tag-preview"
                             className={cn(
-                              'inline-flex max-w-[160px] items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium',
+                              'inline-flex max-w-[160px] items-center gap-1 rounded-sm px-2 py-0.5 text-[11px] font-medium',
                               previewColorOpt.pillClassName,
                             )}
                           >
@@ -635,7 +635,7 @@ export function EditSessionModal(): React.JSX.Element | null {
                           placeholder="输入标签名称（1–16 字）…"
                           maxLength={MAX_TAG_NAME_LENGTH}
                           disabled={creatingTag}
-                          className="flex h-8 w-full rounded-lg border border-input bg-background px-2.5 text-[12.5px] text-foreground placeholder:text-muted-foreground/70 focus:border-primary focus-visible:outline-none"
+                          className="flex h-8 w-full rounded-md border border-input bg-background px-2.5 text-[12.5px] text-foreground placeholder:text-muted-foreground/70 focus:border-primary focus-visible:outline-none"
                         />
 
                         {/* 12 枚精选图标网格 */}
@@ -654,7 +654,7 @@ export function EditSessionModal(): React.JSX.Element | null {
                                   aria-pressed={active}
                                   onClick={() => setNewTagIcon(opt.id)}
                                   className={cn(
-                                    'flex h-8 items-center justify-center rounded-lg border tx-fast cursor-pointer',
+                                    'flex h-8 items-center justify-center rounded-md border tx-fast cursor-pointer',
                                     active
                                       ? 'border-primary bg-primary/12 text-primary'
                                       : 'border-border bg-background/75 text-muted-foreground hover:bg-accent hover:text-foreground',

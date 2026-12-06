@@ -15,6 +15,7 @@ import type { VerdorDesktopApi } from '../../shared/contracts/desktop-api';
 import type {
   CreateSessionInput,
   CreateSessionStreamEnvelope,
+  ForkSessionInput,
   ListSessionsInput,
   SendSessionCommandInput,
   SessionServerFrame__Output,
@@ -47,6 +48,8 @@ export type SessionPreloadApi = Pick<
   | 'listTagDefinitions'
   | 'upsertTagDefinition'
   | 'deleteTagDefinition'
+  | 'listSessionForkPoints'
+  | 'forkSession'
   | 'onSessionFrame'
   | 'onSessionBootstrapFrame'
   | 'onSessionSnapshotRefresh'
@@ -90,6 +93,10 @@ export const sessionApi: SessionPreloadApi = {
     ipcRenderer.invoke(IPC_INVOKE.sessionUpsertTagDefinition, req),
   deleteTagDefinition: (tagId: string) =>
     ipcRenderer.invoke(IPC_INVOKE.sessionDeleteTagDefinition, tagId),
+  listSessionForkPoints: (sessionId: string) =>
+    ipcRenderer.invoke(IPC_INVOKE.sessionListForkPoints, sessionId),
+  forkSession: (req: ForkSessionInput) =>
+    ipcRenderer.invoke(IPC_INVOKE.sessionFork, req),
 
   onSessionFrame: (cb) =>
     subscribeIpcEvent<SessionServerFrame__Output>(IPC_EVENTS.sessionFrame, cb),

@@ -90,13 +90,13 @@ export function ComposerAttachments({
             data-slot="composer-external-attachment"
             data-attachment-kind={att.kind}
             className={cn(
-              'group flex max-w-full items-center gap-2 rounded-xl border bg-muted/45 py-1.5 pr-2 pl-1.5 text-[11.5px]',
+              'group flex max-w-full items-center gap-2 rounded-md border bg-muted/45 py-1.5 pr-2 pl-1.5 text-[11.5px]',
               imageUnsupported ? 'border-amber/40 bg-amber-soft' : 'border-border/80',
             )}
           >
             <div
               className={cn(
-                'flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-border/70',
+                'flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-md border border-border/70',
                 att.kind === 'image'
                   ? 'bg-gradient-to-br from-primary/20 via-card to-primary/10 text-primary'
                   : 'bg-card text-muted-foreground',
@@ -143,7 +143,7 @@ export function ComposerAttachments({
                 onClick={() => onRemoveExternalFile(att.id)}
                 aria-label={`移除外部附件 ${att.name}`}
                 title="移除外部附件"
-                className="ml-0.5 flex size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                className="ml-0.5 flex size-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
               >
                 <X className="size-3" strokeWidth={1.75} />
               </button>

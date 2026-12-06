@@ -392,7 +392,7 @@ export const ModelProvidersCard: React.FC<ModelProvidersCardProps> = ({
                   type="button"
                   data-slot={`empty-quick-preset-${preset.presetId}`}
                   onClick={() => openCreateEditor(preset.presetId)}
-                  className="inline-flex items-center gap-1.5 rounded-[8px] border border-border bg-background px-2.5 py-1 text-[12px] text-foreground tx-fast cursor-pointer hover:border-primary/45 hover:bg-primary/8"
+                  className="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1 text-[12px] text-foreground tx-fast cursor-pointer hover:border-primary/45 hover:bg-primary/8"
                 >
                   <AiBrandIcon
                     brand={preset.presetId}

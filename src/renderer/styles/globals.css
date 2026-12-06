@@ -54,14 +54,27 @@
   --font-serif: "Instrument Serif", "Noto Serif SC", Georgia, "Songti SC", serif;
   --font-mono: var(--font-code);
 
-  --radius-sm: calc(var(--radius) - 4px);
-  --radius-md: calc(var(--radius) - 2px);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) + 4px);
-  --radius-2xl: calc(var(--radius) + 8px);
+  /* 圆角七档显式阶梯（spec/0015 adr · research/0021）：大圆角只给大容器。
+     刻意不再用 calc(var(--radius) ± N) 派生——基线漂移会让 rounded-sm/md 比名称承诺大 4px，
+     直接导致按钮、输入框、列表行等小控件整体发圆润。 */
+  --radius-xs: var(--verdor-radius-xs);
+  --radius-sm: var(--verdor-radius-sm);
+  --radius-md: var(--verdor-radius-md);
+  --radius-lg: var(--verdor-radius-lg);
+  --radius-xl: var(--verdor-radius-xl);
+  --radius-2xl: var(--verdor-radius-2xl);
 }
 
 :root {
+  /* 圆角七档阶梯唯一源（spec/0015 adr · research/0021）：
+     微倒角 2 / 微元件 4 / 控件 6 / 表面 8 / 浮层 12 / 外壳 16，Tailwind 工具类与 CSS 直写共用本组变量 */
+  --verdor-radius-xs: 2px;
+  --verdor-radius-sm: 4px;
+  --verdor-radius-md: 6px;
+  --verdor-radius-lg: 8px;
+  --verdor-radius-xl: 12px;
+  --verdor-radius-2xl: 16px;
+
   /* 三域字体语义 Token 与代码排版尺度（design/0024，由字体适配层实时同步） */
   --font-ui: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI",
     "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei UI", "Microsoft YaHei",

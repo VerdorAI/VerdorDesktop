@@ -1,9 +1,18 @@
-import * as React from 'react';
-import type { LineAnnotation, SelectedLineRange, SupportedLanguages } from '@pierre/diffs';
-import { Check, ChevronDown, ChevronUp, Copy, WrapText } from 'lucide-react';
-import { cn } from '@/lib/utils';
-import { useUiStore } from '@/stores/ui.store';
-import { canRenderPierre, PierreBoundary, PierreFile, usePierreOptions } from './pierreDiffConfig';
+import * as React from "react";
+import type {
+  LineAnnotation,
+  SelectedLineRange,
+  SupportedLanguages,
+} from "@pierre/diffs";
+import { Check, ChevronDown, ChevronUp, Copy, WrapText } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { useUiStore } from "@/stores/ui.store";
+import {
+  canRenderPierre,
+  PierreBoundary,
+  PierreFile,
+  usePierreOptions,
+} from "./pierreDiffConfig";
 
 // ==============================
 // 导出 Props 类型定义
@@ -124,13 +133,18 @@ export function CodeBlock({
   const [range, setRange] = React.useState<SelectedLineRange | null>(null);
   const [expanded, setExpanded] = React.useState(defaultExpanded);
   const [copied, setCopied] = React.useState(false);
-  const copiedTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const copiedTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
 
   const onSelect = React.useCallback(
     (next: SelectedLineRange | null) => {
       setRange(next);
       onLineSelectionEnd?.(
-        next && { start: next.start + startLine - 1, end: next.end + startLine - 1 },
+        next && {
+          start: next.start + startLine - 1,
+          end: next.end + startLine - 1,
+        },
       );
     },
     [onLineSelectionEnd, startLine],
@@ -147,9 +161,9 @@ export function CodeBlock({
   }, []);
 
   const lines = React.useMemo(() => {
-    const normalized = code.replace(/\r\n/g, '\n');
-    const split = normalized.split('\n');
-    if (split.length > 1 && split[split.length - 1] === '') {
+    const normalized = code.replace(/\r\n/g, "\n");
+    const split = normalized.split("\n");
+    if (split.length > 1 && split[split.length - 1] === "") {
       split.pop();
     }
     return split;
@@ -161,10 +175,13 @@ export function CodeBlock({
   }, [highlightLines]);
 
   const hasHighlightLines = Boolean(highlightSet && highlightSet.size > 0);
-  const shouldOfferCollapse = !isStreamingIncomplete && lines.length > collapseThreshold;
+  const shouldOfferCollapse =
+    !isStreamingIncomplete && lines.length > collapseThreshold;
 
   const visibleLines =
-    shouldOfferCollapse && !expanded ? lines.slice(0, collapsedPreviewLines) : lines;
+    shouldOfferCollapse && !expanded
+      ? lines.slice(0, collapsedPreviewLines)
+      : lines;
   const hiddenLineCount = lines.length - visibleLines.length;
 
   const handleToggleWrap = React.useCallback(() => {
@@ -186,8 +203,8 @@ export function CodeBlock({
 
   const file = React.useMemo(
     () => ({
-      name: filename ?? `代码.${language ?? 'txt'}`,
-      contents: visibleLines.join('\n'),
+      name: filename ?? `代码.${language ?? "txt"}`,
+      contents: visibleLines.join("\n"),
       lang: language as SupportedLanguages | undefined,
     }),
     [filename, language, visibleLines],
@@ -196,7 +213,7 @@ export function CodeBlock({
   const fileOptions = React.useMemo(
     () => ({
       ...options,
-      overflow: (effectiveWrap ? 'wrap' : 'scroll') as 'wrap' | 'scroll',
+      overflow: (effectiveWrap ? "wrap" : "scroll") as "wrap" | "scroll",
       enableLineSelection: Boolean(onLineSelectionEnd || onQuoteLines),
       onLineSelectionEnd: onSelect,
     }),
@@ -209,13 +226,16 @@ export function CodeBlock({
       : [];
 
   const usePierreRenderer =
-    !isStreamingIncomplete && canRenderPierre() && startLine === 1 && !hasHighlightLines;
+    !isStreamingIncomplete &&
+    canRenderPierre() &&
+    startLine === 1 &&
+    !hasHighlightLines;
 
   const fallback = (
     <div
       className={cn(
-        'overflow-x-auto verdor-code-surface [overflow-wrap:normal]',
-        compact ? 'py-1.5' : 'py-2',
+        "overflow-x-auto verdor-code-surface [overflow-wrap:normal]",
+        compact ? "py-1.5" : "py-2",
       )}
     >
       <table className="w-full border-collapse">
@@ -223,30 +243,40 @@ export function CodeBlock({
           {visibleLines.map((line, idx) => {
             const lineNumber = startLine + idx;
             const isHighlighted = Boolean(highlightSet?.has(lineNumber));
+            // 反例已修（spec/0008）：禁止用 inset box-shadow 画导引条（表格行上会弯成弧），改独立 2px 直条元素
+            const highlightBar = isHighlighted
+              ? "relative before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:content-[''] before:bg-[var(--primary)]"
+              : undefined;
             return (
               <tr
                 key={lineNumber}
-                data-highlighted={isHighlighted ? 'true' : undefined}
+                data-highlighted={isHighlighted ? "true" : undefined}
                 className={cn(
-                  'hover:bg-muted/40',
-                  isHighlighted && 'bg-primary/10 shadow-[inset_2px_0_0_var(--primary)]',
+                  "hover:bg-muted/40",
+                  isHighlighted && "bg-primary/10",
                 )}
               >
                 {showLineNumbers ? (
                   <td
                     aria-hidden="true"
-                    className="w-[1%] min-w-[3.2ch] select-none whitespace-nowrap px-3 text-right align-top text-[11.5px] text-muted-foreground/65 tabular"
+                    className={cn(
+                      "w-[1%] min-w-[3.2ch] select-none whitespace-nowrap px-3 text-right align-top text-[11.5px] text-muted-foreground/65 tabular",
+                      highlightBar,
+                    )}
                   >
                     {lineNumber}
                   </td>
                 ) : null}
                 <td
                   className={cn(
-                    'px-3 align-top text-foreground',
-                    effectiveWrap ? 'whitespace-pre-wrap break-words' : 'whitespace-pre',
+                    "px-3 align-top text-foreground",
+                    effectiveWrap
+                      ? "whitespace-pre-wrap break-words"
+                      : "whitespace-pre",
+                    showLineNumbers ? undefined : highlightBar,
                   )}
                 >
-                  {line.length > 0 ? line : ' '}
+                  {line.length > 0 ? line : " "}
                 </td>
               </tr>
             );
@@ -256,27 +286,29 @@ export function CodeBlock({
     </div>
   );
 
-  const actionBtnHeight = compact ? 'h-6' : 'h-7';
+  const actionBtnHeight = compact ? "h-6" : "h-7";
 
   return (
     <div
       data-slot="code-block"
-      data-streaming-incomplete={isStreamingIncomplete ? 'true' : undefined}
-      data-code-wrap={effectiveWrap ? 'true' : 'false'}
+      data-streaming-incomplete={isStreamingIncomplete ? "true" : undefined}
+      data-code-wrap={effectiveWrap ? "true" : "false"}
       className={cn(
-        'overflow-hidden rounded-xl border border-border bg-card text-foreground [overflow-wrap:normal]',
+        "overflow-hidden rounded-lg border border-border bg-card text-foreground [overflow-wrap:normal]",
         className,
       )}
     >
       <div
         className={cn(
-          'flex items-center justify-between gap-2 border-b border-border bg-muted/50 select-none',
-          compact ? 'px-2.5 py-1' : 'px-3 py-1.5',
+          "flex items-center justify-between gap-2 border-b border-border bg-muted/50 select-none",
+          compact ? "px-2.5 py-1" : "px-3 py-1.5",
         )}
       >
         <div className="flex min-w-0 items-center gap-2 text-[12px]">
           {filename && !hideFilename ? (
-            <span className="truncate font-mono font-medium text-foreground">{filename}</span>
+            <span className="truncate font-mono font-medium text-foreground">
+              {filename}
+            </span>
           ) : null}
           {language ? (
             <span className="shrink-0 font-mono text-[11.5px] text-muted-foreground">
@@ -304,37 +336,49 @@ export function CodeBlock({
           <button
             type="button"
             onClick={handleToggleWrap}
-            aria-label={effectiveWrap ? '取消自动换行' : '开启自动换行'}
-            title={effectiveWrap ? '取消自动换行' : '开启自动换行'}
+            aria-label={effectiveWrap ? "取消自动换行" : "开启自动换行"}
+            title={effectiveWrap ? "取消自动换行" : "开启自动换行"}
             aria-pressed={effectiveWrap}
             className={cn(
-              'inline-flex items-center gap-1 rounded-md px-1.5 text-[11.5px] tx-fast cursor-pointer',
+              "inline-flex items-center gap-1 rounded-md px-1.5 text-[11.5px] tx-fast cursor-pointer",
               actionBtnHeight,
               effectiveWrap
-                ? 'bg-accent text-foreground'
-                : 'text-muted-foreground hover:bg-accent hover:text-foreground',
+                ? "bg-accent text-foreground"
+                : "text-muted-foreground hover:bg-accent hover:text-foreground",
             )}
           >
-            <WrapText className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+            <WrapText
+              className="size-3.5"
+              strokeWidth={1.75}
+              aria-hidden="true"
+            />
           </button>
 
           <button
             type="button"
             onClick={() => void handleCopy()}
             className={cn(
-              'inline-flex items-center gap-1 rounded-md px-2 text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground',
+              "inline-flex items-center gap-1 rounded-md px-2 text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground",
               actionBtnHeight,
             )}
             aria-label="复制代码"
           >
             {copied ? (
               <>
-                <Check className="size-3.5 text-primary" strokeWidth={1.75} aria-hidden="true" />
+                <Check
+                  className="size-3.5 text-primary"
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
                 <span className="text-primary">已复制</span>
               </>
             ) : (
               <>
-                <Copy className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                <Copy
+                  className="size-3.5"
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
                 <span>复制</span>
               </>
             )}
@@ -343,7 +387,10 @@ export function CodeBlock({
       </div>
 
       {usePierreRenderer ? (
-        <PierreBoundary key={`${filename ?? ''}-${effectiveWrap ? 'wrap' : 'scroll'}`} fallback={fallback}>
+        <PierreBoundary
+          key={`${filename ?? ""}-${effectiveWrap ? "wrap" : "scroll"}`}
+          fallback={fallback}
+        >
           <React.Suspense fallback={fallback}>
             <PierreFile
               file={file}
@@ -358,7 +405,11 @@ export function CodeBlock({
                     type="button"
                     className="m-1 rounded bg-accent px-2 py-1 font-sans text-xs text-primary"
                     onClick={() => {
-                      onQuoteLines(start, end, lines.slice(start - 1, end).join('\n'));
+                      onQuoteLines(
+                        start,
+                        end,
+                        lines.slice(start - 1, end).join("\n"),
+                      );
                       onSelect(null);
                     }}
                   >
@@ -382,12 +433,20 @@ export function CodeBlock({
           >
             {expanded ? (
               <>
-                <ChevronUp className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                <ChevronUp
+                  className="size-3.5"
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
                 <span>收起长代码块</span>
               </>
             ) : (
               <>
-                <ChevronDown className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                <ChevronDown
+                  className="size-3.5"
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
                 <span className="tabular">
                   展开剩余 {hiddenLineCount} 行（共 {lines.length} 行）
                 </span>

@@ -173,6 +173,10 @@ describe('Virtual Project Workspace UI components & route guards', () => {
       originSessionId: '',
       syncProjectIds: [],
       expandsParentScope: false,
+      interactionKind: '',
+      options: [],
+      placeholder: '',
+      prefill: '',
     };
 
     const meta = parseProjectMountApproval(attachApproval, sampleRepos, sampleMounts);
@@ -329,6 +333,7 @@ describe('Virtual Project Workspace UI components & route guards', () => {
           lastReadSeq: '0',
           pendingContextDeltaCount: 0,
           pinned: false,
+          forkedFromSessionId: '',
         },
       },
     });

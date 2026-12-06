@@ -157,7 +157,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
           <button
             type="button"
             onClick={onOpenSidebar ?? toggleSidebar}
-            className="flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+            className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
             aria-label="展开侧边栏"
             title="展开侧边栏 (⌘\)"
           >
@@ -244,7 +244,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
               aria-label="打开文件系统"
               title={rightActionsDisabled ? '开启对话后可用' : '打开文件系统'}
               className={cn(
-                'flex size-8 items-center justify-center rounded-lg text-muted-foreground tx-fast',
+                'flex size-8 items-center justify-center rounded-md text-muted-foreground tx-fast',
                 rightActionsDisabled
                   ? 'cursor-not-allowed opacity-40'
                   : 'cursor-pointer hover:bg-accent hover:text-foreground',
@@ -268,7 +268,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
                     : '展开右侧面板 (⌘.)'
               }
               className={cn(
-                'flex size-8 items-center justify-center rounded-lg tx-fast',
+                'flex size-8 items-center justify-center rounded-md tx-fast',
                 rightActionsDisabled
                   ? 'cursor-not-allowed text-muted-foreground opacity-40'
                   : rightOpen

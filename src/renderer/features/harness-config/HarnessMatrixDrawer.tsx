@@ -93,7 +93,7 @@ export const HarnessMatrixView: React.FC<HarnessMatrixViewProps> = ({
         />
       ) : (
         <>
-          <div className="overflow-x-auto rounded-xl border border-border bg-card">
+          <div className="overflow-x-auto rounded-lg border border-border bg-card">
             <table className="w-full border-collapse text-left text-[12.5px]">
               <thead>
                 <tr className="border-b border-border bg-muted/45">
@@ -163,7 +163,7 @@ export const HarnessMatrixView: React.FC<HarnessMatrixViewProps> = ({
           </div>
 
           {degradationSummary.length > 0 ? (
-            <div className="space-y-2 rounded-xl border border-border bg-muted/40 p-3.5">
+            <div className="space-y-2 rounded-lg border border-border bg-muted/40 p-3.5">
               <div className="text-[12px] font-medium text-foreground">能力差异说明</div>
               <div className="space-y-1.5 text-[12px] leading-relaxed text-muted-foreground">
                 {degradationSummary.map((item) => (

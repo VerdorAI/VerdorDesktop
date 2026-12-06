@@ -40,6 +40,7 @@ export interface SessionSummary {
   'lastReadSeq'?: (number | string | Long);
   'pendingContextDeltaCount'?: (number);
   'pinned'?: (boolean);
+  'forkedFromSessionId'?: (string);
 }
 
 export interface SessionSummary__Output {
@@ -73,4 +74,5 @@ export interface SessionSummary__Output {
   'lastReadSeq': (string);
   'pendingContextDeltaCount': (number);
   'pinned': (boolean);
+  'forkedFromSessionId': (string);
 }

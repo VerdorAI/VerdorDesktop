@@ -152,7 +152,7 @@ export const LocalDaemonCard: React.FC<LocalDaemonCardProps> = ({
         <div
           data-slot="local-daemon-persistent-card"
           className={cn(
-            'rounded-xl border bg-card p-4 tx-fast',
+            'rounded-lg border bg-card p-4 tx-fast',
             isPersistentConnected ? 'border-primary/45' : 'border-border',
           )}
         >
@@ -237,7 +237,7 @@ export const LocalDaemonCard: React.FC<LocalDaemonCardProps> = ({
         <div
           data-slot="local-daemon-ephemeral-card"
           className={cn(
-            'rounded-xl border bg-card p-4 tx-fast',
+            'rounded-lg border bg-card p-4 tx-fast',
             isEphemeralConnected ? 'border-amber/50' : 'border-border',
           )}
         >
@@ -284,7 +284,7 @@ export const LocalDaemonCard: React.FC<LocalDaemonCardProps> = ({
         <div
           role="alert"
           data-slot="local-daemon-error"
-          className="space-y-2.5 rounded-xl border border-destructive/30 bg-destructive/8 px-3.5 py-3 text-[12.5px] text-foreground"
+          className="space-y-2.5 rounded-lg border border-destructive/30 bg-destructive/8 px-3.5 py-3 text-[12.5px] text-foreground"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-medium text-destructive">无法连接本机服务</span>

@@ -81,6 +81,12 @@ const INJECTED_CSS_TOKENS = [
   '--input',
   '--ring',
   '--radius',
+  '--verdor-radius-xs',
+  '--verdor-radius-sm',
+  '--verdor-radius-md',
+  '--verdor-radius-lg',
+  '--verdor-radius-xl',
+  '--verdor-radius-2xl',
   '--verdor-amber',
   '--verdor-lapis',
   '--verdor-lapis-foreground',
@@ -334,7 +340,7 @@ export const PluginIframeHost: React.FC<PluginIframeHostProps> = ({
       src={src}
       sandbox="allow-scripts"
       onLoad={pushThemeTokens}
-      className={className || 'h-full min-h-[260px] w-full rounded-xl border border-border bg-background'}
+      className={className || 'h-full min-h-[260px] w-full rounded-lg border border-border bg-background'}
     />
   );
 };

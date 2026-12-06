@@ -86,7 +86,7 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({ onConnected, cla
     <div
       data-slot="hub-account-card"
       className={cn(
-        'rounded-xl border bg-card p-4 tx-fast',
+        'rounded-lg border bg-card p-4 tx-fast',
         isHubConnected ? 'border-primary/45' : 'border-border',
         className,
       )}
@@ -224,4 +224,4 @@ HubAccountCard.displayName = 'HubAccountCard';
 // ==============================
 
 const INPUT_CLASS =
-  'flex h-9 w-full rounded-lg border border-input bg-background px-3 font-mono text-[12.5px] text-foreground placeholder:text-muted-foreground/70 focus-visible:outline-none'; // Hub 表单字段共用的等宽单行输入框样式
+  'flex h-9 w-full rounded-md border border-input bg-background px-3 font-mono text-[12.5px] text-foreground placeholder:text-muted-foreground/70 focus-visible:outline-none'; // Hub 表单字段共用的等宽单行输入框样式

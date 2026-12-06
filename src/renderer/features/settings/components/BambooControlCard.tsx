@@ -374,7 +374,7 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
           className="flex flex-wrap items-center justify-between gap-3 px-4 py-4"
         >
           <div className="flex min-w-0 flex-1 items-start gap-2.5">
-            <span className="mt-0.5 inline-flex size-7 shrink-0 items-center justify-center rounded-lg bg-amber/12 text-amber">
+            <span className="mt-0.5 inline-flex size-7 shrink-0 items-center justify-center rounded-md bg-amber/12 text-amber">
               <Sparkles className="size-4" strokeWidth={1.75} />
             </span>
             <div className="min-w-0">
@@ -436,7 +436,7 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
                   disabled={savingChatDefaults}
                   value={chatModelInvalid ? '' : chatCompositeValue}
                   onChange={(e) => void handleSelectChatModel(e.target.value)}
-                  className="h-8.5 w-full rounded-[8px] border border-border bg-card px-2.5 text-[12.5px] text-foreground tx-fast focus:border-primary focus:outline-none disabled:opacity-50"
+                  className="h-8.5 w-full rounded-md border border-border bg-card px-2.5 text-[12.5px] text-foreground tx-fast focus:border-primary focus:outline-none disabled:opacity-50"
                 >
                   {!chatCompositeValue || chatModelInvalid ? (
                     <option value="">请选择对话默认模型</option>
@@ -521,7 +521,7 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
                 disabled={savingCapabilities}
                 value={capModelInvalid ? '' : capCompositeValue}
                 onChange={(e) => handleSelectCapModel(e.target.value)}
-                className="h-8.5 w-full rounded-[8px] border border-border bg-card px-2.5 text-[12.5px] text-foreground tx-fast focus:border-primary focus:outline-none disabled:opacity-50"
+                className="h-8.5 w-full rounded-md border border-border bg-card px-2.5 text-[12.5px] text-foreground tx-fast focus:border-primary focus:outline-none disabled:opacity-50"
               >
                 <option value="">跟随对话默认模型</option>
                 {readyProviders.map((provider) => (
@@ -551,7 +551,7 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
                     <label
                       key={feature.key}
                       data-slot={`bamboo-capability-feature-${feature.key}`}
-                      className="flex cursor-pointer items-start gap-2.5 rounded-[8px] border border-border bg-card px-3 py-2 tx-fast hover:border-primary/40"
+                      className="flex cursor-pointer items-start gap-2.5 rounded-md border border-border bg-card px-3 py-2 tx-fast hover:border-primary/40"
                     >
                       <input
                         type="checkbox"

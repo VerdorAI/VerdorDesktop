@@ -7,6 +7,7 @@ import type { InterruptCommand as _verdor_core_v1_InterruptCommand, InterruptCom
 import type { ResolveApprovalCommand as _verdor_core_v1_ResolveApprovalCommand, ResolveApprovalCommand__Output as _verdor_core_v1_ResolveApprovalCommand__Output } from '../../../verdor/core/v1/ResolveApprovalCommand';
 import type { SlashCommand as _verdor_core_v1_SlashCommand, SlashCommand__Output as _verdor_core_v1_SlashCommand__Output } from '../../../verdor/core/v1/SlashCommand';
 import type { SetSessionConfigOptionCommand as _verdor_core_v1_SetSessionConfigOptionCommand, SetSessionConfigOptionCommand__Output as _verdor_core_v1_SetSessionConfigOptionCommand__Output } from '../../../verdor/core/v1/SetSessionConfigOptionCommand';
+import type { ClearQueueCommand as _verdor_core_v1_ClearQueueCommand, ClearQueueCommand__Output as _verdor_core_v1_ClearQueueCommand__Output } from '../../../verdor/core/v1/ClearQueueCommand';
 
 export interface SendSessionCommandRequest {
   'sessionId'?: (string);
@@ -18,7 +19,8 @@ export interface SendSessionCommandRequest {
   'resolveApproval'?: (_verdor_core_v1_ResolveApprovalCommand | null);
   'slashCommand'?: (_verdor_core_v1_SlashCommand | null);
   'setConfigOption'?: (_verdor_core_v1_SetSessionConfigOptionCommand | null);
-  'command'?: "submitTurn"|"steer"|"followUp"|"interrupt"|"resolveApproval"|"slashCommand"|"setConfigOption";
+  'clearQueue'?: (_verdor_core_v1_ClearQueueCommand | null);
+  'command'?: "submitTurn"|"steer"|"followUp"|"interrupt"|"resolveApproval"|"slashCommand"|"setConfigOption"|"clearQueue";
 }
 
 export interface SendSessionCommandRequest__Output {
@@ -31,5 +33,6 @@ export interface SendSessionCommandRequest__Output {
   'resolveApproval'?: (_verdor_core_v1_ResolveApprovalCommand__Output | null);
   'slashCommand'?: (_verdor_core_v1_SlashCommand__Output | null);
   'setConfigOption'?: (_verdor_core_v1_SetSessionConfigOptionCommand__Output | null);
-  'command'?: "submitTurn"|"steer"|"followUp"|"interrupt"|"resolveApproval"|"slashCommand"|"setConfigOption";
+  'clearQueue'?: (_verdor_core_v1_ClearQueueCommand__Output | null);
+  'command'?: "submitTurn"|"steer"|"followUp"|"interrupt"|"resolveApproval"|"slashCommand"|"setConfigOption"|"clearQueue";
 }

@@ -651,7 +651,7 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
             <Puzzle className="size-4 text-primary" strokeWidth={1.75} />
             <span>插件与权限信任</span>
             {untrustedPlugins.length > 0 ? (
-              <span className="inline-flex items-center gap-1 rounded-md border border-amber/40 bg-amber/10 px-1.5 py-0.5 text-[11px] font-medium text-amber">
+              <span className="inline-flex items-center gap-1 rounded-sm border border-amber/40 bg-amber/10 px-1.5 py-0.5 text-[11px] font-medium text-amber">
                 <ShieldAlert className="size-3" strokeWidth={1.75} />
                 <span>{untrustedPlugins.length} 项待确认信任</span>
               </span>
@@ -1090,7 +1090,7 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
           <span className="inline-flex items-center gap-2">
             <Sparkles className="size-4 text-primary" strokeWidth={1.75} />
             <span>托管技能总览</span>
-            <span className="rounded-md bg-muted px-1.5 py-0.5 text-[11px] font-normal text-muted-foreground">
+            <span className="rounded-sm bg-muted px-1.5 py-0.5 text-[11px] font-normal text-muted-foreground">
               只读总览
             </span>
           </span>

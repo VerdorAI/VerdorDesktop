@@ -44,7 +44,7 @@ export interface ApprovalDockProps {
   onResolve?: (
     approvalId: string,
     decision: ApprovalDecisionKind,
-    options?: { updatedInputJson?: string; reason?: string },
+    options?: { updatedInputJson?: string; reason?: string; selectedValue?: string },
   ) => Promise<unknown>;
   /** 附加到最外层容器的自定义样式类名。 */
   className?: string;
@@ -179,7 +179,7 @@ export function ApprovalDock({
     async (
       approval: PendingApproval__Output,
       decision: ApprovalDecisionKind,
-      options?: { updatedInputJson?: string; reason?: string },
+      options?: { updatedInputJson?: string; reason?: string; selectedValue?: string },
     ) => {
       if (onResolve) {
         await onResolve(approval.approvalId, decision, options);
@@ -219,7 +219,13 @@ export function ApprovalDock({
           target.isContentEditable);
       if (isEditable) return;
 
-      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+      const interactionKind = (primary.interactionKind || '').trim().toLowerCase();
+      const requiresStructuredValue =
+        interactionKind === 'select' ||
+        interactionKind === 'input' ||
+        interactionKind === 'editor';
+
+      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !requiresStructuredValue) {
         e.preventDefault();
         void handleDecide(primary, 'APPROVAL_DECISION_KIND_ALLOW');
       } else if (e.key === 'Escape') {

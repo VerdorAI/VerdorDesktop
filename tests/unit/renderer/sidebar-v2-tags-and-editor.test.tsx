@@ -74,6 +74,7 @@ function makeSession(overrides: Partial<SessionSummary__Output> = {}): SessionSu
     lastReadSeq: '0',
     pendingContextDeltaCount: 0,
     pinned: false,
+    forkedFromSessionId: '',
     ...overrides,
   };
 }

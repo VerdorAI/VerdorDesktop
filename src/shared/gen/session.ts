@@ -23,6 +23,7 @@ export interface ProtoGrpcType {
         BootstrapReadyEvent: MessageTypeDefinition
         BootstrapStepEvent: MessageTypeDefinition
         BootstrapStepStatus: EnumTypeDefinition
+        ClearQueueCommand: MessageTypeDefinition
         CommandAckStatus: EnumTypeDefinition
         ConfigOptionsUpdatedEvent: MessageTypeDefinition
         ContentBlock: MessageTypeDefinition
@@ -42,6 +43,8 @@ export interface ProtoGrpcType {
         DetachProjectMountResponse: MessageTypeDefinition
         FollowUpCommand: MessageTypeDefinition
         FollowUpCommittedEvent: MessageTypeDefinition
+        ForkSessionRequest: MessageTypeDefinition
+        ForkSessionResponse: MessageTypeDefinition
         GetProjectRequest: MessageTypeDefinition
         GetProjectResponse: MessageTypeDefinition
         GetSessionSnapshotRequest: MessageTypeDefinition
@@ -57,6 +60,8 @@ export interface ProtoGrpcType {
         ListProjectsResponse: MessageTypeDefinition
         ListRegisteredReposRequest: MessageTypeDefinition
         ListRegisteredReposResponse: MessageTypeDefinition
+        ListSessionForkPointsRequest: MessageTypeDefinition
+        ListSessionForkPointsResponse: MessageTypeDefinition
         ListSessionMessagesRequest: MessageTypeDefinition
         ListSessionMessagesResponse: MessageTypeDefinition
         ListSessionsRequest: MessageTypeDefinition
@@ -69,6 +74,7 @@ export interface ProtoGrpcType {
         ProjectMount: MessageTypeDefinition
         ProjectService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_ProjectServiceClient> & { service: _verdor_core_v1_ProjectServiceDefinition }
         ProjectSummary: MessageTypeDefinition
+        QueueUpdatedEvent: MessageTypeDefinition
         RegisterRepoRequest: MessageTypeDefinition
         RegisterRepoResponse: MessageTypeDefinition
         RegisteredRepo: MessageTypeDefinition
@@ -77,6 +83,7 @@ export interface ProtoGrpcType {
         SendSessionCommandResponse: MessageTypeDefinition
         SessionConfigChoice: MessageTypeDefinition
         SessionConfigOption: MessageTypeDefinition
+        SessionForkPoint: MessageTypeDefinition
         SessionHeartbeatEvent: MessageTypeDefinition
         SessionServerFrame: MessageTypeDefinition
         SessionService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_SessionServiceClient> & { service: _verdor_core_v1_SessionServiceDefinition }

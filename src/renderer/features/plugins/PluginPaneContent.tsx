@@ -138,7 +138,7 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
 
   if (!plugin) {
     return (
-      <div className="rounded-xl border border-dashed border-border p-3 text-[12px] text-muted-foreground">
+      <div className="rounded-lg border border-dashed border-border p-3 text-[12px] text-muted-foreground">
         已挂载插件槽位（{pluginId}），正在等待宿主清单同步…
       </div>
     );
@@ -150,7 +150,7 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
 
   if (!plugin.enabled) {
     return (
-      <div className="rounded-xl border border-border bg-muted/40 p-3 text-[12px] text-muted-foreground">
+      <div className="rounded-lg border border-border bg-muted/40 p-3 text-[12px] text-muted-foreground">
         插件 {plugin.displayName} 当前已禁用{plugin.lastError ? `：${plugin.lastError}` : ''}。
       </div>
     );
@@ -182,7 +182,7 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
   }
 
   return (
-    <div className="flex items-center justify-between gap-2 rounded-xl border border-border bg-card p-3 text-[12px] text-muted-foreground">
+    <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-card p-3 text-[12px] text-muted-foreground">
       <span>{error ? `加载失败：${error}` : loading ? '正在加载插件视图…' : '暂无视图数据'}</span>
       <button
         type="button"

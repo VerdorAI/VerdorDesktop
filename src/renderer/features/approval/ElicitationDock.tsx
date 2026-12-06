@@ -332,7 +332,7 @@ export const ElicitationDock = React.memo(function ElicitationDock({
       data-elicitation-id={primary.elicitationId}
       style={{ boxShadow: 'var(--shadow-float-composer)' }}
       className={cn(
-        'space-y-3 rounded-2xl border border-amber-soft bg-card p-3.5 text-foreground transition-[opacity,transform] duration-150',
+        'space-y-3 rounded-lg border border-amber-soft bg-card p-3.5 text-foreground transition-[opacity,transform] duration-150',
         isFading && 'pointer-events-none scale-[0.985] opacity-0',
         className,
       )}
@@ -341,7 +341,7 @@ export const ElicitationDock = React.memo(function ElicitationDock({
         <div className="flex min-w-0 items-center gap-2 text-[13px] font-medium text-foreground">
           <span
             aria-hidden="true"
-            className="flex size-6 shrink-0 items-center justify-center rounded-lg bg-amber-soft text-amber"
+            className="flex size-6 shrink-0 items-center justify-center rounded-md bg-amber-soft text-amber"
           >
             {primary.kind === 'form' ? (
               <FileText className="size-3.5" strokeWidth={1.75} />
@@ -444,7 +444,7 @@ export const ElicitationDock = React.memo(function ElicitationDock({
                       onChange={(e) =>
                         setFormValues((prev) => ({ ...prev, [field.name]: e.target.value }))
                       }
-                      className="h-8 w-full rounded-lg border border-border bg-background px-2 text-foreground focus:border-primary focus:outline-none"
+                      className="h-8 w-full rounded-md border border-border bg-background px-2 text-foreground focus:border-primary focus:outline-none"
                     >
                       {options.map((opt) => (
                         <option key={opt.value} value={opt.value}>
@@ -471,7 +471,7 @@ export const ElicitationDock = React.memo(function ElicitationDock({
                     onChange={(e) =>
                       setFormValues((prev) => ({ ...prev, [field.name]: e.target.value }))
                     }
-                    className="h-8 w-full rounded-lg border border-border bg-background px-2.5 text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
+                    className="h-8 w-full rounded-md border border-border bg-background px-2.5 text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
                   />
                 </label>
               );
@@ -495,7 +495,7 @@ export const ElicitationDock = React.memo(function ElicitationDock({
               data-slot="elicitation-cancel"
               disabled={isBusy}
               onClick={() => void submitDecision('cancel')}
-              className="h-7 rounded-lg px-2.5 text-[12px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:opacity-50"
+              className="h-7 rounded-md px-2.5 text-[12px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:opacity-50"
             >
               取消
             </button>
@@ -504,7 +504,7 @@ export const ElicitationDock = React.memo(function ElicitationDock({
               data-slot="elicitation-decline"
               disabled={isBusy}
               onClick={() => void submitDecision('decline')}
-              className="h-7 rounded-lg border border-border px-2.5 text-[12px] text-destructive tx-fast cursor-pointer hover:bg-destructive/10 disabled:opacity-50"
+              className="h-7 rounded-md border border-border px-2.5 text-[12px] text-destructive tx-fast cursor-pointer hover:bg-destructive/10 disabled:opacity-50"
             >
               拒绝
             </button>
@@ -513,7 +513,7 @@ export const ElicitationDock = React.memo(function ElicitationDock({
               data-slot="elicitation-submit"
               disabled={isBusy}
               onClick={() => void submitDecision('accept', formValues)}
-              className="h-7 rounded-lg bg-primary px-3 text-[12px] font-medium text-primary-foreground tx-fast cursor-pointer hover:opacity-90 disabled:opacity-50"
+              className="h-7 rounded-md bg-primary px-3 text-[12px] font-medium text-primary-foreground tx-fast cursor-pointer hover:opacity-90 disabled:opacity-50"
             >
               提交
             </button>
@@ -557,7 +557,7 @@ export const ElicitationDock = React.memo(function ElicitationDock({
               data-slot="elicitation-cancel"
               disabled={isBusy}
               onClick={() => void submitDecision('cancel')}
-              className="h-7 rounded-lg border border-border px-2.5 text-[12px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:opacity-50"
+              className="h-7 rounded-md border border-border px-2.5 text-[12px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:opacity-50"
             >
               取消
             </button>
@@ -566,7 +566,7 @@ export const ElicitationDock = React.memo(function ElicitationDock({
               data-slot="elicitation-open-url"
               disabled={isBusy || !parsedUrl?.isValidHttp}
               onClick={() => void handleOpenUrlAndAccept()}
-              className="inline-flex h-7 items-center gap-1.5 rounded-lg bg-primary px-3 text-[12px] font-medium text-primary-foreground tx-fast cursor-pointer hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex h-7 items-center gap-1.5 rounded-md bg-primary px-3 text-[12px] font-medium text-primary-foreground tx-fast cursor-pointer hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <ExternalLink className="size-3.5" strokeWidth={1.75} />
               <span>打开系统浏览器授权并继续</span>
@@ -584,7 +584,7 @@ export const ElicitationDock = React.memo(function ElicitationDock({
               data-slot="elicitation-cancel"
               disabled={isBusy}
               onClick={() => void submitDecision('cancel')}
-              className="h-7 rounded-lg border border-border px-2.5 text-[12px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+              className="h-7 rounded-md border border-border px-2.5 text-[12px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
             >
               取消
             </button>

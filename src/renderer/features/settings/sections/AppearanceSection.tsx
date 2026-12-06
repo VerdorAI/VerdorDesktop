@@ -210,7 +210,7 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({ focusRowId
                 size="sm"
                 data-slot="settings-pet-open-overlay-btn"
                 onClick={handleOpenPetOverlay}
-                className="h-7 rounded-[8px] px-2.5 text-[12px]"
+                className="h-7 rounded-md px-2.5 text-[12px]"
               >
                 <ExternalLink className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
                 <span>打开浮窗</span>
@@ -309,7 +309,7 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({ focusRowId
             type="button"
             data-slot="settings-go-fonts-btn"
             onClick={() => useUiStore.getState().setSettingsSection('fonts')}
-            className="inline-flex h-7 items-center gap-1 rounded-[8px] border border-border bg-background px-2.5 text-[12px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
+            className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-background px-2.5 text-[12px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
           >
             <span>前往字体设置</span>
             <ArrowRight className="size-3.5 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />

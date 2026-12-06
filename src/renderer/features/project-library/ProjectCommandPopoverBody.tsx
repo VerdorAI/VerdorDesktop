@@ -199,7 +199,7 @@ const CommandRepoRowItem: React.FC<CommandRepoRowItemProps> = ({
       data-slot={row.matchedMount ? 'mounted-repo-item' : undefined}
       onMouseEnter={() => onHover(flatIndex)}
       className={cn(
-        'group flex items-center gap-2 rounded-[10px] px-2.5 py-2 tx-fast',
+        'group flex items-center gap-2 rounded-md px-2.5 py-2 tx-fast',
         isExpanded
           ? 'bg-accent/90 ring-1 ring-border/70'
           : isFocused
@@ -226,7 +226,7 @@ const CommandRepoRowItem: React.FC<CommandRepoRowItemProps> = ({
       >
         <span
           className={cn(
-            'flex size-4 shrink-0 items-center justify-center rounded-[5px] border tx-fast',
+            'flex size-4 shrink-0 items-center justify-center rounded-sm border tx-fast',
             row.checked
               ? 'border-primary bg-primary text-primary-foreground'
               : 'border-input bg-background/70 group-hover:border-muted-foreground/60',
@@ -295,7 +295,7 @@ const CommandRepoRowItem: React.FC<CommandRepoRowItemProps> = ({
               aria-expanded={isExpanded}
               title="选择分支或独立工作目录"
               className={cn(
-                'inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[11px] font-medium tx-fast cursor-pointer disabled:opacity-60',
+                'inline-flex shrink-0 items-center gap-1 rounded-sm border px-2 py-0.5 font-mono text-[11px] font-medium tx-fast cursor-pointer disabled:opacity-60',
                 isExpanded
                   ? 'border-[color-mix(in_srgb,var(--verdor-lapis)_55%,transparent)] bg-[color-mix(in_srgb,var(--verdor-lapis)_24%,transparent)] text-[var(--label-file)] shadow-xs'
                   : 'border-[color-mix(in_srgb,var(--verdor-lapis)_34%,transparent)] bg-[color-mix(in_srgb,var(--verdor-lapis)_13%,transparent)] text-[var(--label-file)] hover:bg-[color-mix(in_srgb,var(--verdor-lapis)_21%,transparent)]',
@@ -325,7 +325,7 @@ const CommandRepoRowItem: React.FC<CommandRepoRowItemProps> = ({
                 <Popover.Popup
                   data-slot="project-branch-popover"
                   aria-label={`${row.displayName} 分支与独立工作目录`}
-                  className="prokit-sub-popup popover-glass w-[min(280px,calc(100vw-24px))] overflow-hidden rounded-2xl border border-[var(--popover-border)] p-0 text-[12px] text-popover-foreground outline-none"
+                  className="prokit-sub-popup popover-glass w-[min(280px,calc(100vw-24px))] overflow-hidden rounded-xl border border-[var(--popover-border)] p-0 text-[12px] text-popover-foreground outline-none"
                 >
                   <ProjectBranchPopoverCard
                     mount={row.matchedMount}
@@ -385,7 +385,7 @@ export const ProjectBranchPopoverCard: React.FC<ProjectBranchPopoverCardProps> =
       {/* 1. 顶部精简页眉（微沉底色与主卡片视觉呼应） */}
       <div className="flex items-center justify-between gap-2 border-b border-[var(--popover-hairline)] bg-[var(--popover-rail)] px-3 py-2.5">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="flex size-6 shrink-0 items-center justify-center rounded-lg border border-[color-mix(in_srgb,var(--verdor-lapis)_32%,transparent)] bg-[color-mix(in_srgb,var(--verdor-lapis)_14%,transparent)] text-[var(--label-file)]">
+          <span className="flex size-6 shrink-0 items-center justify-center rounded-md border border-[color-mix(in_srgb,var(--verdor-lapis)_32%,transparent)] bg-[color-mix(in_srgb,var(--verdor-lapis)_14%,transparent)] text-[var(--label-file)]">
             <GitBranch className="size-3.5" strokeWidth={1.85} />
           </span>
           <div className="min-w-0">
@@ -462,7 +462,7 @@ export const ProjectBranchPopoverCard: React.FC<ProjectBranchPopoverCardProps> =
             <span>读取分支与工作目录…</span>
           </div>
         ) : worktrees.length === 0 ? (
-          <div className="rounded-xl border border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] px-3 py-4 text-center text-[11.5px] text-muted-foreground">
+          <div className="rounded-lg border border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] px-3 py-4 text-center text-[11.5px] text-muted-foreground">
             当前目录暂无其他分支工作目录，可在下方新建。
           </div>
         ) : filteredWorktrees.length === 0 ? (
@@ -487,7 +487,7 @@ export const ProjectBranchPopoverCard: React.FC<ProjectBranchPopoverCardProps> =
                     onClose?.();
                   }}
                   className={cn(
-                    'group flex w-full items-center justify-between gap-2 rounded-[10px] px-2.5 py-2 text-left tx-fast cursor-pointer disabled:cursor-default',
+                    'group flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left tx-fast cursor-pointer disabled:cursor-default',
                     isCurrent
                       ? 'bg-primary/12 text-primary ring-1 ring-primary/25'
                       : 'text-foreground/90 hover:bg-accent/75',
@@ -552,13 +552,13 @@ export const ProjectBranchPopoverCard: React.FC<ProjectBranchPopoverCardProps> =
             placeholder="新建分支名，如 feat/ui"
             aria-label="新建分支名"
             disabled={busy}
-            className="h-7 min-w-0 flex-1 rounded-lg border border-input bg-background px-2 font-mono text-[11px] text-foreground placeholder:text-muted-foreground/70 focus:border-primary focus-visible:outline-none"
+            className="h-7 min-w-0 flex-1 rounded-md border border-input bg-background px-2 font-mono text-[11px] text-foreground placeholder:text-muted-foreground/70 focus:border-primary focus-visible:outline-none"
           />
           <Button
             type="submit"
             size="sm"
             variant="secondary"
-            className="h-7 shrink-0 gap-1 rounded-lg px-2.5 text-[11px]"
+            className="h-7 shrink-0 gap-1 rounded-md px-2.5 text-[11px]"
             disabled={busy || !newBranchName.trim()}
           >
             {busy ? (
@@ -888,7 +888,7 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
       {/* 2. 中段双分组列表：「已关联」与「项目库」 */}
       <div className="max-h-[316px] space-y-3 overflow-y-auto px-2 py-2.5">
         {allRows.length === 0 ? (
-          <div className="rounded-xl border border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] px-3.5 py-4 text-center">
+          <div className="rounded-lg border border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] px-3.5 py-4 text-center">
             <div className="text-[12.5px] font-medium text-foreground">尚未添加项目文件夹</div>
             <p className="mt-1 text-[11.5px] leading-relaxed text-muted-foreground">
               可直接开始对话，或点击下方「添加本地文件夹」将代码仓库加入项目库。

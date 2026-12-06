@@ -29,6 +29,8 @@ import type {
   DiscardWorkspaceFilesResponse__Output,
   FetchProviderModelsInput,
   FetchProviderModelsResponse__Output,
+  ForkSessionInput,
+  ForkSessionResponse__Output,
   GetConfigSummaryResponse__Output,
   ExternalPluginInspectionDto,
   InspectExternalPluginInput,
@@ -58,6 +60,7 @@ import type {
   ListDirectoryResponse__Output,
   ListPluginsInput,
   ListPluginsResult,
+  ListSessionForkPointsResponse__Output,
   ListSessionMessagesResponse__Output,
   ListSessionsInput,
   ListSkillsInput,
@@ -445,6 +448,16 @@ export class WebConnectAdapter implements VerdorClient {
   /** 删除远端全局会话标签定义。 */
   deleteTagDefinition(tagId: string): Promise<void> {
     return serviceRpc.deleteTagDefinitionViaConnect(this.getEndpointConfig(), tagId);
+  }
+
+  /** 查询远端会话当前可分叉的历史消息锚点列表。 */
+  listSessionForkPoints(sessionId: string): Promise<ListSessionForkPointsResponse__Output> {
+    return serviceRpc.listSessionForkPointsViaConnect(this.getEndpointConfig(), sessionId);
+  }
+
+  /** 从指定历史锚点或分支末梢创建平行顶层分叉会话。 */
+  forkSession(req: ForkSessionInput): Promise<ForkSessionResponse__Output> {
+    return serviceRpc.forkSessionViaConnect(this.getEndpointConfig(), req);
   }
 
   /** 在远端工作区创建交互式 PTY 终端后台任务。 */

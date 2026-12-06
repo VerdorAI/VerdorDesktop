@@ -41,7 +41,7 @@ export const PendingFirstTurnDock: React.FC<PendingFirstTurnDockProps> = ({
     data-slot="pending-first-turn-dock"
     data-dispatching={dispatching ? 'true' : undefined}
     className={cn(
-      'space-y-1.5 rounded-xl border border-border bg-card/92 px-3 py-2 text-[12px] text-foreground',
+      'space-y-1.5 rounded-lg border border-border bg-card/92 px-3 py-2 text-[12px] text-foreground',
       className,
     )}
   >
@@ -66,7 +66,7 @@ export const PendingFirstTurnDock: React.FC<PendingFirstTurnDockProps> = ({
           type="button"
           data-slot="pending-first-turn-cancel"
           onClick={onCancelAndRestore}
-          className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+          className="inline-flex items-center gap-1 rounded-sm px-2 py-0.5 text-[11px] font-medium text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
         >
           <Undo2 className="size-3" strokeWidth={1.75} />
           <span>取消并退回编辑</span>

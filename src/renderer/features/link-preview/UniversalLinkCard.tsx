@@ -379,14 +379,14 @@ function ReferenceDiffBlock({ diffStats }: { readonly diffStats: LinkCardDiffSta
               <span
                 key={`add-${i}`}
                 style={{ backgroundColor: 'var(--diff-add-fg)' }}
-                className="size-1.5 rounded-[2px] bg-emerald-500/90"
+                className="size-1.5 rounded-xs bg-emerald-500/90"
               />
             ))}
             {Array.from({ length: delBlocks }).map((_, i) => (
               <span
                 key={`del-${i}`}
                 style={{ backgroundColor: 'var(--diff-del-fg)' }}
-                className="size-1.5 rounded-[2px] bg-rose-500/90"
+                className="size-1.5 rounded-xs bg-rose-500/90"
               />
             ))}
           </div>
@@ -539,7 +539,7 @@ function CustomCanvasCard({
       data-canvas-track="fallback"
       className="flex min-h-[120px] flex-col items-center justify-center gap-1.5 px-4 py-5 text-center"
     >
-      <div className="flex size-7 items-center justify-center rounded-lg border border-dashed border-border bg-card/85 text-muted-foreground">
+      <div className="flex size-7 items-center justify-center rounded-md border border-dashed border-border bg-card/85 text-muted-foreground">
         <Puzzle className="size-3.5" strokeWidth={1.65} />
       </div>
       {card.title ? (
@@ -695,7 +695,7 @@ function CardFooter({
             data-slot="link-card-open-right-side"
             data-open-browser="true"
             onClick={onOpenInRightSide}
-            className="inline-flex h-5 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/12"
+            className="inline-flex h-5 items-center gap-1 rounded-sm px-1.5 text-[11px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/12"
             title="在右侧浏览器打开"
           >
             <PanelRightOpen className="size-3" strokeWidth={1.75} aria-hidden="true" />

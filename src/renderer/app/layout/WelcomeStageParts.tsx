@@ -146,7 +146,7 @@ export const ManualWorkspacePathDialog: React.FC<ManualWorkspacePathDialogProps>
           onChange={(e) => onManualPathChange(e.target.value)}
           placeholder="/Users/name/Projects/VerdorDesktop"
           autoFocus
-          className="flex h-9 w-full rounded-lg border border-input bg-background px-3 font-mono text-[12.5px] text-foreground placeholder:text-muted-foreground/70 focus-visible:outline-none"
+          className="flex h-9 w-full rounded-md border border-input bg-background px-3 font-mono text-[12.5px] text-foreground placeholder:text-muted-foreground/70 focus-visible:outline-none"
         />
         <DialogFooter>
           <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>

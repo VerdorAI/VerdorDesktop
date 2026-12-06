@@ -114,6 +114,7 @@ export {
   resolvePermissionModeOption,
   saveCachedProviderConfigOptions,
   splitCompositeModelValue,
+  stripDuplicateModelProviderPrefix,
   type ModelTriggerSummary,
   type NamedProviderEntry,
   type PartialSessionConfigPatch,

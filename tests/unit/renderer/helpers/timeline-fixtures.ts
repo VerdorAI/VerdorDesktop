@@ -58,6 +58,7 @@ export function makeSessionSummary(
     lastReadSeq: overrides.lastReadSeq ?? '0',
     pendingContextDeltaCount: overrides.pendingContextDeltaCount ?? 0,
     pinned: overrides.pinned ?? false,
+    forkedFromSessionId: overrides.forkedFromSessionId ?? '',
     ...overrides,
   };
 }

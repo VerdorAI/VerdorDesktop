@@ -57,6 +57,7 @@ import {
   resolveActiveModelMetadata,
   saveCachedProviderConfigOptions,
   splitCompositeModelValue,
+  stripDuplicateModelProviderPrefix,
   type NamedProviderEntry,
   type PartialSessionConfigPatch,
   type SessionConfigOption,
@@ -859,10 +860,15 @@ export function ComposerBar({
         typeof patch.value === 'string'
       ) {
         const split = splitCompositeModelValue(patch.value);
+        const explicitProvider = patch.modelProvider ?? split.modelProvider;
+        const explicitModelId = stripDuplicateModelProviderPrefix(
+          split.modelId,
+          explicitProvider,
+        );
         setExplicitModelBySession({
           sessionId: effectiveSessionId,
-          modelProvider: patch.modelProvider ?? split.modelProvider,
-          modelId: split.modelId,
+          modelProvider: explicitProvider,
+          modelId: explicitModelId,
         });
       }
 
@@ -1335,7 +1341,7 @@ export function ComposerBar({
         <div
           className={cn(
             effectiveChatStyle === 'editorial-study' &&
-              'rounded-[24px] bg-muted/40 p-1.5 ring-1 ring-border/70',
+              'rounded-2xl bg-muted/40 p-1.5 ring-1 ring-border/70',
           )}
         >
           {workRimSlot ? (
@@ -1357,10 +1363,10 @@ export function ComposerBar({
             className={cn(
               'relative border border-border/90 bg-card transition-colors focus-within:border-primary/50',
               effectiveChatStyle === 'editorial-study'
-                ? 'rounded-[18px]'
+                ? 'rounded-xl'
                 : effectiveChatStyle === 'precision-workbench'
-                  ? 'rounded-[16px]'
-                  : 'rounded-[22px]',
+                  ? 'rounded-lg'
+                  : 'rounded-xl',
               isDisconnected && 'opacity-70',
             )}
           >

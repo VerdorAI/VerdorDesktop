@@ -309,7 +309,7 @@ export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopo
                     commitItem(item);
                   }}
                   className={cn(
-                    'flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] tx-fast cursor-pointer',
+                    'flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[12.5px] tx-fast cursor-pointer',
                     isActive
                       ? 'bg-accent text-accent-foreground'
                       : 'text-foreground hover:bg-accent/70',

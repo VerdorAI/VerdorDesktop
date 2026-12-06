@@ -386,7 +386,7 @@ export const SafeMarkdownImage = React.memo(function SafeMarkdownImage({
           <button
             type="button"
             onClick={() => setRemoteAllowedByUser(true)}
-            className="rounded-md border border-border bg-card px-2 py-0.5 text-[11.5px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
+            className="rounded-sm border border-border bg-card px-2 py-0.5 text-[11.5px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
           >
             显示图片
           </button>
@@ -538,7 +538,7 @@ function RenderImageWithLightbox({
         type="button"
         data-slot="markdown-image-trigger"
         onClick={onOpenLightbox}
-        className="group my-2 inline-block max-w-full overflow-hidden rounded-xl border border-border/80 bg-muted/20 p-0 text-left tx-fast cursor-zoom-in hover:border-primary/45"
+        className="group my-2 inline-block max-w-full overflow-hidden rounded-md border border-border/80 bg-muted/20 p-0 text-left tx-fast cursor-zoom-in hover:border-primary/45"
         aria-label={`放大查看图片：${caption}`}
       >
         <img

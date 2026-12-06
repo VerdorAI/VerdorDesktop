@@ -17,14 +17,20 @@ import type { BootstrapStepStatus, BootstrapStepStatus__Output } from '../gen/ve
 import type { ConfigOptionsUpdatedEvent, ConfigOptionsUpdatedEvent__Output } from '../gen/verdor/core/v1/ConfigOptionsUpdatedEvent';
 import type { CreateSessionStreamFrame, CreateSessionStreamFrame__Output } from '../gen/verdor/core/v1/CreateSessionStreamFrame';
 import type { DeleteSessionResponse__Output } from '../gen/verdor/core/v1/DeleteSessionResponse';
+import type { ForkSessionRequest } from '../gen/verdor/core/v1/ForkSessionRequest';
+import type { ForkSessionResponse, ForkSessionResponse__Output } from '../gen/verdor/core/v1/ForkSessionResponse';
 import type { GetSessionSnapshotResponse__Output } from '../gen/verdor/core/v1/GetSessionSnapshotResponse';
+import type { HarnessCapabilities, HarnessCapabilities__Output } from '../gen/verdor/core/v1/HarnessCapabilities';
 import type { HarnessKind } from '../gen/verdor/core/v1/HarnessKind';
+import type { ListSessionForkPointsResponse, ListSessionForkPointsResponse__Output } from '../gen/verdor/core/v1/ListSessionForkPointsResponse';
 import type { ListSessionMessagesResponse__Output } from '../gen/verdor/core/v1/ListSessionMessagesResponse';
 import type { PendingApproval, PendingApproval__Output } from '../gen/verdor/core/v1/PendingApproval';
+import type { QueueUpdatedEvent, QueueUpdatedEvent__Output } from '../gen/verdor/core/v1/QueueUpdatedEvent';
 import type { SendSessionCommandRequest } from '../gen/verdor/core/v1/SendSessionCommandRequest';
-import type { SendSessionCommandResponse__Output } from '../gen/verdor/core/v1/SendSessionCommandResponse';
+import type { SendSessionCommandResponse, SendSessionCommandResponse__Output } from '../gen/verdor/core/v1/SendSessionCommandResponse';
 import type { SessionConfigChoice, SessionConfigChoice__Output } from '../gen/verdor/core/v1/SessionConfigChoice';
 import type { SessionConfigOption, SessionConfigOption__Output } from '../gen/verdor/core/v1/SessionConfigOption';
+import type { SessionForkPoint, SessionForkPoint__Output } from '../gen/verdor/core/v1/SessionForkPoint';
 import type { SessionServerFrame__Output } from '../gen/verdor/core/v1/SessionServerFrame';
 import type { SessionSummary, SessionSummary__Output } from '../gen/verdor/core/v1/SessionSummary';
 import type { SessionTagBinding, SessionTagBinding__Output } from '../gen/verdor/core/v1/SessionTagBinding';
@@ -66,12 +72,24 @@ export type {
   SessionConfigOption,
   SessionConfigOption__Output,
   DeleteSessionResponse__Output,
+  ForkSessionRequest,
+  ForkSessionResponse,
+  ForkSessionResponse__Output,
   GetSessionSnapshotResponse__Output,
+  HarnessCapabilities,
+  HarnessCapabilities__Output,
+  ListSessionForkPointsResponse,
+  ListSessionForkPointsResponse__Output,
   ListSessionMessagesResponse__Output,
   PendingApproval,
   PendingApproval__Output,
+  QueueUpdatedEvent,
+  QueueUpdatedEvent__Output,
   SendSessionCommandRequest,
+  SendSessionCommandResponse,
   SendSessionCommandResponse__Output,
+  SessionForkPoint,
+  SessionForkPoint__Output,
   SessionServerFrame__Output,
   SessionSummary,
   SessionSummary__Output,
@@ -108,6 +126,15 @@ export interface UpsertTagDefinitionInput {
   name: string;
   icon?: string;
   colorToken?: string;
+}
+
+/**
+ * 从指定历史锚点或分支末梢分叉出平行顶层会话的请求载荷。
+ */
+export interface ForkSessionInput {
+  readonly sessionId: string;
+  readonly entryId?: string;
+  readonly title?: string;
 }
 
 // ==============================
@@ -234,7 +261,11 @@ export interface SendSessionCommandInput {
     updatedInputJson?: string;
     /** 审批附带的说明或拒绝理由。 */
     reason?: string;
+    /** 结构化交互 UI 精确回传值（如 `select` 选中项或 `input`/`editor` 输入文本）。 */
+    selectedValue?: string;
   };
+  /** 清空执行引擎远端待投递排队（`steering` / `followUp`）。 */
+  clearQueue?: Record<string, never>;
   /** 执行内置或 Harness 注册的斜杠命令。 */
   slashCommand?: {
     /** 斜杠命令名称（不含前导 `/` 或遵循服务端约定）。 */
@@ -300,11 +331,34 @@ export interface CreateSessionStreamEnvelope {
  * 严格补齐 `originSessionId`、`syncProjectIds ?? []` 与 `expandsParentScope: Boolean(...)`，
  * 防止纯静态 Web 端消费空数组字段时出现 `undefined` 崩溃。
  */
+export function normalizeHarnessCapabilities(
+  raw: Partial<HarnessCapabilities> | Partial<HarnessCapabilities__Output> | null | undefined,
+): HarnessCapabilities__Output | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const rec = raw as Record<string, unknown>;
+  return {
+    supportsSteer: Boolean(rec.supportsSteer ?? rec.supports_steer),
+    supportsFollowUp: Boolean(rec.supportsFollowUp ?? rec.supports_follow_up),
+    supportsApprovalRewrite: Boolean(rec.supportsApprovalRewrite ?? rec.supports_approval_rewrite),
+    supportsCheckpointUndo: Boolean(rec.supportsCheckpointUndo ?? rec.supports_checkpoint_undo),
+    usesCoreModelCatalog: Boolean(rec.usesCoreModelCatalog ?? rec.uses_core_model_catalog),
+    supportsSessionResume: Boolean(rec.supportsSessionResume ?? rec.supports_session_resume),
+    supportsStreaming: Boolean(rec.supportsStreaming ?? rec.supports_streaming),
+    supportsToolApproval: Boolean(rec.supportsToolApproval ?? rec.supports_tool_approval),
+    supportsSkillIsolation: Boolean(rec.supportsSkillIsolation ?? rec.supports_skill_isolation),
+    supportsMcpOverride: Boolean(rec.supportsMcpOverride ?? rec.supports_mcp_override),
+    supportsSessionFork: Boolean(rec.supportsSessionFork ?? rec.supports_session_fork),
+    supportsQueueControl: Boolean(rec.supportsQueueControl ?? rec.supports_queue_control),
+    supportsStructuredUiPrompt: Boolean(rec.supportsStructuredUiPrompt ?? rec.supports_structured_ui_prompt),
+  };
+}
+
 export function normalizePendingApproval(
   raw: Partial<PendingApproval> | Partial<PendingApproval__Output> | null | undefined,
 ): PendingApproval__Output {
   const rec = (raw ?? {}) as Record<string, unknown>;
   const rawSyncIds = rec.syncProjectIds ?? rec.sync_project_ids;
+  const rawOptions = rec.options;
   return {
     approvalId: String(rec.approvalId ?? rec.approval_id ?? ''),
     sessionId: String(rec.sessionId ?? rec.session_id ?? ''),
@@ -320,11 +374,17 @@ export function normalizePendingApproval(
       ? rawSyncIds.filter((id): id is string => typeof id === 'string' && id.length > 0)
       : [],
     expandsParentScope: Boolean(rec.expandsParentScope ?? rec.expands_parent_scope),
+    interactionKind: String(rec.interactionKind ?? rec.interaction_kind ?? ''),
+    options: Array.isArray(rawOptions)
+      ? rawOptions.filter((opt): opt is string => typeof opt === 'string')
+      : [],
+    placeholder: String(rec.placeholder ?? ''),
+    prefill: String(rec.prefill ?? ''),
   };
 }
 
 /**
- * 归一化单条 `SessionSummary`（补齐 `mountedRepos ?? []` 及单层 `SubSession` 谱系扩展字段）。
+ * 归一化单条 `SessionSummary`（补齐 `mountedRepos ?? []` 及单层 `SubSession` 谱系与 `forkedFromSessionId` 扩展字段）。
  */
 export function normalizeSessionSummary(
   raw: Partial<SessionSummary> | Partial<SessionSummary__Output> | null | undefined,
@@ -343,7 +403,9 @@ export function normalizeSessionSummary(
     worktreePath: String(rec.worktreePath ?? rec.worktree_path ?? ''),
     worktreeBranch: String(rec.worktreeBranch ?? rec.worktree_branch ?? ''),
     harnessKind: (rec.harnessKind ?? rec.harness_kind ?? 'HARNESS_KIND_UNSPECIFIED') as SessionSummary__Output['harnessKind'],
-    harnessCapabilities: (rec.harnessCapabilities ?? rec.harness_capabilities ?? null) as SessionSummary__Output['harnessCapabilities'],
+    harnessCapabilities: normalizeHarnessCapabilities(
+      (rec.harnessCapabilities ?? rec.harness_capabilities ?? null) as Partial<HarnessCapabilities__Output> | null,
+    ),
     externalSessionId: String(rec.externalSessionId ?? rec.external_session_id ?? ''),
     instructionMeta: (rec.instructionMeta ?? rec.instruction_meta ?? null) as SessionSummary__Output['instructionMeta'],
     latestSeq: String(rec.latestSeq ?? rec.latest_seq ?? '0'),
@@ -358,6 +420,7 @@ export function normalizeSessionSummary(
     projectHash: String(rec.projectHash ?? rec.project_hash ?? ''),
     mountedRepos: Array.isArray(rawMounts) ? (rawMounts as SessionSummary__Output['mountedRepos']) : [],
     parentSessionId,
+    forkedFromSessionId: String(rec.forkedFromSessionId ?? rec.forked_from_session_id ?? ''),
     subsessionDepth: parsedDepth > 0 ? parsedDepth : parentSessionId ? 1 : 0,
     subsessionState: String(rec.subsessionState ?? rec.subsession_state ?? ''),
     spawnPurpose: String(rec.spawnPurpose ?? rec.spawn_purpose ?? ''),
@@ -369,6 +432,38 @@ export function normalizeSessionSummary(
         ? rec.pendingContextDeltaCount
         : Number(rec.pending_context_delta_count ?? 0) || 0,
     pinned: Boolean(rec.pinned),
+  };
+}
+
+/** 归一化可分叉历史消息锚点结构。 */
+export function normalizeSessionForkPoint(
+  raw: Partial<SessionForkPoint> | Partial<SessionForkPoint__Output> | Record<string, unknown> | null | undefined,
+): SessionForkPoint__Output {
+  const rec = (raw ?? {}) as Record<string, unknown>;
+  return {
+    entryId: String(rec.entryId ?? rec.entry_id ?? ''),
+    parentId: String(rec.parentId ?? rec.parent_id ?? ''),
+    text: String(rec.text ?? ''),
+    timestampUnixMs: String(rec.timestampUnixMs ?? rec.timestamp_unix_ms ?? '0'),
+    isActiveLeaf: Boolean(rec.isActiveLeaf ?? rec.is_active_leaf),
+  };
+}
+
+/** 归一化 `SendSessionCommandResponse`（确保 `clearedSteering` 与 `clearedFollowUp` 始终为字符串数组）。 */
+export function normalizeSendSessionCommandResponse(
+  raw: Partial<SendSessionCommandResponse> | Partial<SendSessionCommandResponse__Output> | Record<string, unknown> | null | undefined,
+): SendSessionCommandResponse__Output {
+  const rec = (raw ?? {}) as Record<string, unknown>;
+  const rawSteer = rec.clearedSteering ?? rec.cleared_steering;
+  const rawFollow = rec.clearedFollowUp ?? rec.cleared_follow_up;
+  return {
+    status: (rec.status ?? 'COMMAND_ACK_STATUS_UNSPECIFIED') as SendSessionCommandResponse__Output['status'],
+    seq: String(rec.seq ?? '0'),
+    turnId: String(rec.turnId ?? rec.turn_id ?? ''),
+    message: String(rec.message ?? ''),
+    resolvedByClientId: String(rec.resolvedByClientId ?? rec.resolved_by_client_id ?? ''),
+    clearedSteering: Array.isArray(rawSteer) ? rawSteer.filter((v): v is string => typeof v === 'string') : [],
+    clearedFollowUp: Array.isArray(rawFollow) ? rawFollow.filter((v): v is string => typeof v === 'string') : [],
   };
 }
 

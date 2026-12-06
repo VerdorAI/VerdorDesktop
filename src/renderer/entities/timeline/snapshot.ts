@@ -298,6 +298,7 @@ export function hydrateSessionSnapshot(
     contextWindow: null,
     currentRepoContext: repoContext,
     configOptions: snapshot.session?.configOptions ?? [],
+    remoteQueue: { steering: [], followUp: [] },
     lastFrameReceivedUnixMs: isLiveRunning ? Date.now() : undefined,
     hasMoreMessages: Boolean(snapshot.hasMoreMessages),
     oldestMessageSeq,

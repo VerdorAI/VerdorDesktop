@@ -55,8 +55,8 @@ export const PetOverlayPage: React.FC<PetOverlayPageProps> = ({ onReturnToWorkbe
         data-slot="pet-overlay-unavailable"
         className="contain-panel flex h-screen w-screen items-center justify-center bg-background p-6 text-foreground"
       >
-        <div className="w-full max-w-sm rounded-2xl border border-border bg-card p-5 text-center shadow-sm">
-          <div className="mx-auto mb-3 flex size-12 items-center justify-center rounded-2xl bg-muted/70">
+        <div className="w-full max-w-sm rounded-lg border border-border bg-card p-5 text-center shadow-sm">
+          <div className="mx-auto mb-3 flex size-12 items-center justify-center rounded-lg bg-muted/70">
             <PetMoodIcon mood={mood} size={32} />
           </div>
           <h1 className="text-[15px] font-medium text-foreground">独立桌面浮窗暂不可用</h1>
@@ -85,7 +85,7 @@ export const PetOverlayPage: React.FC<PetOverlayPageProps> = ({ onReturnToWorkbe
       className="contain-panel flex h-screen w-screen select-none flex-col items-center justify-center bg-transparent p-3 text-foreground"
       style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
     >
-      <div className="flex w-full max-w-[260px] flex-col items-center rounded-2xl border border-border bg-card/95 p-4 text-center shadow-lg">
+      <div className="flex w-full max-w-[260px] flex-col items-center rounded-lg border border-border bg-card/95 p-4 text-center shadow-lg">
         <div className="flex w-full items-center justify-between text-[11px] text-muted-foreground">
           <span className="font-medium text-foreground/85">幽篁灵</span>
         </div>

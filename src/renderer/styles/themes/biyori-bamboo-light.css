@@ -40,7 +40,7 @@ html[data-theme="light"] {
   --border: #e4e1d8;
   --input: #dad7cd;
   --ring: #1e4d3b;
-  --radius: 0.75rem;
+  --radius: 0.5rem; /* 开放插件兼容锚点（spec/0005）；渲染层圆角一律走 --verdor-radius-* 七档阶梯 */
 
   --verdor-amber: #a96e1a;
   --verdor-lapis: #1d3c6e;

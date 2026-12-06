@@ -303,7 +303,7 @@ export const MermaidDiagram = React.memo(function MermaidDiagram({
       data-diagram-type={diagramTypeLabel}
       data-streaming-incomplete={isStreamingIncomplete ? 'true' : undefined}
       className={cn(
-        'overflow-hidden rounded-xl border border-border bg-card text-foreground',
+        'overflow-hidden rounded-lg border border-border bg-card text-foreground',
         className,
       )}
     >

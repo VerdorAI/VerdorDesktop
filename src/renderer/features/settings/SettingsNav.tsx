@@ -220,7 +220,7 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
         data-slot="settings-nav-device-head"
         onClick={handleDeviceHeadClick}
         className={cn(
-          'group flex w-full items-center justify-between gap-2 rounded-[8px] border border-border bg-card px-2.5 py-2 text-left tx-fast cursor-pointer',
+          'group flex w-full items-center justify-between gap-2 rounded-md border border-border bg-card px-2.5 py-2 text-left tx-fast cursor-pointer',
           'hover:border-input hover:bg-accent/70',
           !hasSearchQuery && activeSection === 'devices' && 'border-primary/45 bg-accent/60',
         )}
@@ -228,7 +228,7 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
         <div className="flex min-w-0 items-center gap-2.5">
           <span
             aria-hidden="true"
-            className="inline-flex size-7 shrink-0 items-center justify-center rounded-[8px] border border-primary/25 bg-primary/12 text-primary"
+            className="inline-flex size-7 shrink-0 items-center justify-center rounded-md border border-primary/25 bg-primary/12 text-primary"
           >
             <Laptop className="size-3.5" strokeWidth={1.75} />
           </span>
@@ -268,7 +268,7 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
           aria-label="搜索设置项"
           data-slot="settings-nav-search"
           className={cn(
-            'h-8 w-full rounded-[8px] border border-border bg-background/85 pr-7 pl-8 text-[12.5px] text-foreground placeholder:text-muted-foreground tx-fast',
+            'h-8 w-full rounded-md border border-border bg-background/85 pr-7 pl-8 text-[12.5px] text-foreground placeholder:text-muted-foreground tx-fast',
             'focus:border-primary/70 focus:bg-card focus:outline-none',
           )}
         />
@@ -281,7 +281,7 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
               onSearchQueryChange('');
               searchInputRef?.current?.focus();
             }}
-            className="absolute right-1.5 inline-flex size-5 items-center justify-center rounded-[5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+            className="absolute right-1.5 inline-flex size-5 items-center justify-center rounded-sm text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
           >
             <X className="size-3" strokeWidth={1.75} aria-hidden="true" />
           </button>
@@ -290,7 +290,7 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
 
       {/* 3 组 7 大一级分类导览或窄屏搜索结果面板 */}
       {mobileSearchResultsNode ? (
-        <div className="min-h-0 flex-1 overflow-y-auto rounded-[8px] bg-background p-2.5">
+        <div className="min-h-0 flex-1 overflow-y-auto rounded-lg bg-background p-2.5">
           {mobileSearchResultsNode}
         </div>
       ) : (
@@ -310,7 +310,7 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
                     aria-current={isActive ? 'page' : undefined}
                     onClick={() => handleSelectNavItem(item.id)}
                     className={cn(
-                      'flex h-[34px] w-full items-center justify-between gap-2 rounded-[8px] px-2.5 text-left text-[13px] tx-fast cursor-pointer',
+                      'flex h-[34px] w-full items-center justify-between gap-2 rounded-md px-2.5 text-left text-[13px] tx-fast cursor-pointer',
                       isActive
                         ? 'bg-accent font-medium text-foreground shadow-[inset_0_0_0_1px_var(--border)]'
                         : 'font-normal text-muted-foreground hover:bg-secondary/80 hover:text-foreground',
@@ -377,7 +377,7 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
       <div className="flex items-center justify-between gap-2 border-t border-border px-1.5 pt-2.5 text-[11.5px] text-muted-foreground">
         <span className="inline-flex items-center gap-1.5">
           <span>按</span>
-          <kbd className="inline-flex h-[19px] min-w-[24px] items-center justify-center rounded-[5px] border border-border bg-secondary px-1.5 font-mono text-[10.5px] font-medium text-foreground">
+          <kbd className="inline-flex h-[19px] min-w-[24px] items-center justify-center rounded-sm border border-border bg-secondary px-1.5 font-mono text-[10.5px] font-medium text-foreground">
             {escHint}
           </kbd>
           <span>返回对话</span>

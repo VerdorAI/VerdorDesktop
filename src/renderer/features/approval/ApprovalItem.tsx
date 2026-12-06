@@ -72,7 +72,7 @@ export interface ApprovalItemProps {
   onDecide: (
     approval: PendingApproval__Output,
     decision: ApprovalDecisionKind,
-    options?: { updatedInputJson?: string; reason?: string },
+    options?: { updatedInputJson?: string; reason?: string; selectedValue?: string },
   ) => Promise<void>;
 }
 
@@ -95,6 +95,10 @@ export function ApprovalItem({
   onDecide,
 }: ApprovalItemProps) {
   const [showRawInput, setShowRawInput] = React.useState(false);
+  const [rewriteOpen, setRewriteOpen] = React.useState(false);
+  const [rewriteDraft, setRewriteDraft] = React.useState(() => approval.inputJson || '');
+  const [rewriteError, setRewriteError] = React.useState<string | null>(null);
+  const [structuredValue, setStructuredValue] = React.useState(() => approval.prefill || '');
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
   const [submittingDecision, setSubmittingDecision] = React.useState<ApprovalDecisionKind | null>(
     null,
@@ -217,22 +221,62 @@ export function ApprovalItem({
       ? askQuestionMeta.questions[0]?.header || `共 ${askQuestionMeta.questions.length} 个问题`
       : preview.commandOrTarget;
 
+  const interactionKind = (approval.interactionKind || '').trim().toLowerCase();
+  const promptOptions = approval.options ?? [];
+  const promptPlaceholder = approval.placeholder || '';
+  const promptPrefill = approval.prefill || '';
+  const isStructuredSelect = !mountApproval && !askQuestionMeta && interactionKind === 'select' && promptOptions.length > 0;
+  const isStructuredInput = !mountApproval && !askQuestionMeta && interactionKind === 'input';
+  const isStructuredEditor = !mountApproval && !askQuestionMeta && interactionKind === 'editor';
+  const isStructuredConfirm = !mountApproval && !askQuestionMeta && interactionKind === 'confirm';
+
+  React.useEffect(() => {
+    setRewriteOpen(false);
+    setRewriteError(null);
+    setRewriteDraft(prettyInputToDisplay || approval.inputJson || '');
+    setStructuredValue(promptPrefill);
+  }, [approval.approvalId, approval.inputJson, prettyInputToDisplay, promptPrefill]);
+
   const handleAction = React.useCallback(
     async (
       decision: ApprovalDecisionKind,
-      options?: { updatedInputJson?: string; reason?: string },
+      options?: { updatedInputJson?: string; reason?: string; selectedValue?: string },
     ) => {
       if (submittingDecision) return;
+      let nextOptions = options;
+      if (
+        rewriteOpen &&
+        approval.supportsRewrite &&
+        (decision === 'APPROVAL_DECISION_KIND_ALLOW' ||
+          decision === 'APPROVAL_DECISION_KIND_ALLOW_ALWAYS') &&
+        nextOptions?.updatedInputJson === undefined
+      ) {
+        try {
+          const parsed = JSON.parse(rewriteDraft);
+          if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+            setRewriteError('参数必须是有效的 JSON 对象');
+            return;
+          }
+          setRewriteError(null);
+          nextOptions = {
+            ...nextOptions,
+            updatedInputJson: JSON.stringify(parsed),
+          };
+        } catch {
+          setRewriteError('JSON 格式无效，请检查后重试');
+          return;
+        }
+      }
       setErrorMsg(null);
       setSubmittingDecision(decision);
       try {
-        await onDecide(approval, decision, options);
+        await onDecide(approval, decision, nextOptions);
       } catch (err) {
         setErrorMsg(err instanceof Error ? err.message : String(err));
         setSubmittingDecision(null);
       }
     },
-    [approval, onDecide, submittingDecision],
+    [approval, onDecide, rewriteDraft, rewriteOpen, submittingDecision],
   );
 
   const handleSubmitQuestion = React.useCallback(
@@ -290,7 +334,7 @@ export function ApprovalItem({
       }
       data-expands-parent-scope={expandsParentScope ? 'true' : 'false'}
       className={cn(
-        'mt-2.5 rounded-xl border bg-card p-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.03)]',
+        'mt-2.5 rounded-lg border bg-card p-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.03)]',
         expandsParentScope ? 'border-amber/55' : 'border-border',
         'transition-[opacity,transform] duration-150 ease-[cubic-bezier(0.2,0,0,1)]',
         isCollapsing ? 'pointer-events-none scale-[0.985] opacity-0' : 'scale-100 opacity-100',
@@ -394,19 +438,57 @@ export function ApprovalItem({
                 </p>
               )}
             </div>
-            {prettyInputToDisplay ? (
-              <button
-                type="button"
-                onClick={() => setShowRawInput((prev) => !prev)}
-                className="shrink-0 rounded-md px-1.5 py-0.5 text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-              >
-                {showRawInput ? '收起参数' : '查看参数'}
-              </button>
+            {prettyInputToDisplay || approval.supportsRewrite ? (
+              <div className="flex shrink-0 items-center gap-1">
+                {approval.supportsRewrite && !mountApproval && !askQuestionMeta ? (
+                  <button
+                    type="button"
+                    data-slot="approval-rewrite-toggle"
+                    onClick={() => {
+                      setRewriteError(null);
+                      setRewriteOpen((prev) => !prev);
+                    }}
+                    className="shrink-0 rounded-sm px-1.5 py-0.5 text-[11.5px] text-primary tx-fast select-none cursor-pointer hover:bg-primary/10"
+                  >
+                    {rewriteOpen ? '取消编辑' : '编辑参数'}
+                  </button>
+                ) : null}
+                {prettyInputToDisplay ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowRawInput((prev) => !prev)}
+                    className="shrink-0 rounded-sm px-1.5 py-0.5 text-[11.5px] text-muted-foreground tx-fast select-none cursor-pointer hover:bg-accent hover:text-foreground"
+                  >
+                    {showRawInput ? '收起参数' : '查看参数'}
+                  </button>
+                ) : null}
+              </div>
             ) : null}
           </div>
 
+          {rewriteOpen && approval.supportsRewrite && !mountApproval && !askQuestionMeta ? (
+            <div data-slot="approval-rewrite-panel" className="mt-2 space-y-1.5">
+              <textarea
+                rows={4}
+                data-slot="approval-rewrite-textarea"
+                value={rewriteDraft}
+                onChange={(e) => {
+                  setRewriteDraft(e.target.value);
+                  if (rewriteError) setRewriteError(null);
+                }}
+                aria-label="修改工具调用参数（JSON 对象）"
+                className="w-full rounded-lg border border-border bg-background px-2.5 py-2 font-mono text-[11.5px] leading-[1.55] text-foreground select-text focus:outline-none focus:ring-1 focus:ring-primary/40"
+              />
+              {rewriteError ? (
+                <p data-slot="approval-rewrite-error" className="text-[11.5px] text-destructive" role="alert">
+                  {rewriteError}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+
           {showRawInput && prettyInputToDisplay ? (
-            <pre className="mt-2 max-h-40 overflow-auto rounded-lg bg-muted/60 px-3 py-2 font-mono text-[11.5px] leading-[1.55] text-foreground">
+            <pre className="mt-2 max-h-40 overflow-auto rounded-lg bg-muted/60 px-3 py-2 font-mono text-[11.5px] leading-[1.55] text-foreground select-text">
               {prettyInputToDisplay}
             </pre>
           ) : null}
@@ -417,57 +499,171 @@ export function ApprovalItem({
             </p>
           ) : null}
 
-          <div className="mt-3 flex flex-wrap items-center gap-2">
-            <AsyncActionButton
-              size="sm"
-              variant="default"
-              loading={submittingDecision === 'APPROVAL_DECISION_KIND_ALLOW'}
-              disabled={Boolean(submittingDecision) || isCollapsing}
-              onClick={() => handleAction('APPROVAL_DECISION_KIND_ALLOW')}
-              className="h-8 px-3.5 text-[13px]"
-            >
-              <Check className="size-3.5" strokeWidth={1.75} />
-              <span>
-                {expandsParentScope
-                  ? '允许（父子同开）'
-                  : mountApproval
-                    ? '允许挂载变更'
-                    : '允许执行'}
-              </span>
-              {isPrimaryShortcutTarget ? (
-                <ShortcutBadge
-                  keys="Mod+Enter"
-                  className="ml-0.5 opacity-80 [&>kbd]:border-primary-foreground/25 [&>kbd]:bg-primary-foreground/15 [&>kbd]:text-primary-foreground"
-                />
-              ) : null}
-            </AsyncActionButton>
-
-            <AsyncActionButton
-              size="sm"
-              variant="outline"
-              loading={submittingDecision === 'APPROVAL_DECISION_KIND_DENY'}
-              disabled={Boolean(submittingDecision) || isCollapsing}
-              onClick={() => handleAction('APPROVAL_DECISION_KIND_DENY')}
-              className="h-8 px-3.5 text-[13px]"
-            >
-              <X className="size-3.5" strokeWidth={1.75} />
-              <span>拒绝</span>
-              {isPrimaryShortcutTarget ? <ShortcutBadge keys="Esc" className="ml-0.5" /> : null}
-            </AsyncActionButton>
-
-            {!mountApproval ? (
+          {isStructuredSelect ? (
+            <div className="mt-3 space-y-2">
+              <div data-slot="approval-prompt-options" className="flex flex-wrap gap-1.5">
+                {promptOptions.map((opt) => (
+                  <button
+                    key={opt}
+                    type="button"
+                    data-slot="approval-prompt-option-btn"
+                    disabled={Boolean(submittingDecision) || isCollapsing}
+                    onClick={() =>
+                      void handleAction('APPROVAL_DECISION_KIND_ALLOW', { selectedValue: opt })
+                    }
+                    className="inline-flex h-8 items-center rounded-md border border-border bg-card px-3 text-[12.5px] font-medium text-foreground tx-fast select-none hover:border-primary/40 hover:bg-primary/8 disabled:opacity-55 cursor-pointer"
+                  >
+                    {opt}
+                  </button>
+                ))}
+              </div>
+              <div className="flex items-center">
+                <AsyncActionButton
+                  size="sm"
+                  variant="outline"
+                  loading={submittingDecision === 'APPROVAL_DECISION_KIND_DENY'}
+                  disabled={Boolean(submittingDecision) || isCollapsing}
+                  onClick={() => handleAction('APPROVAL_DECISION_KIND_DENY')}
+                  className="h-8 px-3.5 text-[13px]"
+                >
+                  <X className="size-3.5" strokeWidth={1.75} />
+                  <span>取消</span>
+                </AsyncActionButton>
+              </div>
+            </div>
+          ) : isStructuredInput ? (
+            <div className="mt-3 space-y-2">
+              <input
+                type="text"
+                data-slot="approval-prompt-input"
+                value={structuredValue}
+                placeholder={promptPlaceholder || '请输入内容…'}
+                onChange={(e) => setStructuredValue(e.target.value)}
+                className="h-8 w-full rounded-md border border-border bg-background px-2.5 text-[12.5px] text-foreground select-text focus:outline-none focus:ring-1 focus:ring-primary/40"
+              />
+              <div className="flex flex-wrap items-center gap-2">
+                <AsyncActionButton
+                  size="sm"
+                  variant="default"
+                  loading={submittingDecision === 'APPROVAL_DECISION_KIND_ALLOW'}
+                  disabled={Boolean(submittingDecision) || isCollapsing}
+                  onClick={() =>
+                    handleAction('APPROVAL_DECISION_KIND_ALLOW', {
+                      selectedValue: structuredValue,
+                    })
+                  }
+                  className="h-8 px-3.5 text-[13px]"
+                >
+                  <Check className="size-3.5" strokeWidth={1.75} />
+                  <span>确认提交</span>
+                </AsyncActionButton>
+                <AsyncActionButton
+                  size="sm"
+                  variant="outline"
+                  loading={submittingDecision === 'APPROVAL_DECISION_KIND_DENY'}
+                  disabled={Boolean(submittingDecision) || isCollapsing}
+                  onClick={() => handleAction('APPROVAL_DECISION_KIND_DENY')}
+                  className="h-8 px-3.5 text-[13px]"
+                >
+                  <X className="size-3.5" strokeWidth={1.75} />
+                  <span>取消</span>
+                </AsyncActionButton>
+              </div>
+            </div>
+          ) : isStructuredEditor ? (
+            <div className="mt-3 space-y-2">
+              <textarea
+                rows={4}
+                data-slot="approval-prompt-editor"
+                value={structuredValue}
+                placeholder={promptPlaceholder || '请输入详细内容…'}
+                onChange={(e) => setStructuredValue(e.target.value)}
+                className="w-full rounded-lg border border-border bg-background px-2.5 py-2 text-[12.5px] leading-[1.55] text-foreground select-text focus:outline-none focus:ring-1 focus:ring-primary/40"
+              />
+              <div className="flex flex-wrap items-center gap-2">
+                <AsyncActionButton
+                  size="sm"
+                  variant="default"
+                  loading={submittingDecision === 'APPROVAL_DECISION_KIND_ALLOW'}
+                  disabled={Boolean(submittingDecision) || isCollapsing}
+                  onClick={() =>
+                    handleAction('APPROVAL_DECISION_KIND_ALLOW', {
+                      selectedValue: structuredValue,
+                    })
+                  }
+                  className="h-8 px-3.5 text-[13px]"
+                >
+                  <Check className="size-3.5" strokeWidth={1.75} />
+                  <span>确认提交</span>
+                </AsyncActionButton>
+                <AsyncActionButton
+                  size="sm"
+                  variant="outline"
+                  loading={submittingDecision === 'APPROVAL_DECISION_KIND_DENY'}
+                  disabled={Boolean(submittingDecision) || isCollapsing}
+                  onClick={() => handleAction('APPROVAL_DECISION_KIND_DENY')}
+                  className="h-8 px-3.5 text-[13px]"
+                >
+                  <X className="size-3.5" strokeWidth={1.75} />
+                  <span>取消</span>
+                </AsyncActionButton>
+              </div>
+            </div>
+          ) : (
+            <div className="mt-3 flex flex-wrap items-center gap-2">
               <AsyncActionButton
                 size="sm"
-                variant="ghost"
-                loading={submittingDecision === 'APPROVAL_DECISION_KIND_ALLOW_ALWAYS'}
+                variant="default"
+                loading={submittingDecision === 'APPROVAL_DECISION_KIND_ALLOW'}
                 disabled={Boolean(submittingDecision) || isCollapsing}
-                onClick={() => handleAction('APPROVAL_DECISION_KIND_ALLOW_ALWAYS')}
-                className="ml-auto h-8 px-2.5 text-[12.5px] text-muted-foreground"
+                onClick={() => handleAction('APPROVAL_DECISION_KIND_ALLOW')}
+                className="h-8 px-3.5 text-[13px]"
               >
-                本会话始终允许
+                <Check className="size-3.5" strokeWidth={1.75} />
+                <span>
+                  {expandsParentScope
+                    ? '允许（父子同开）'
+                    : mountApproval
+                      ? '允许挂载变更'
+                      : isStructuredConfirm
+                        ? '确认'
+                        : '允许执行'}
+                </span>
+                {isPrimaryShortcutTarget ? (
+                  <ShortcutBadge
+                    keys="Mod+Enter"
+                    className="ml-0.5 opacity-80 [&>kbd]:border-primary-foreground/25 [&>kbd]:bg-primary-foreground/15 [&>kbd]:text-primary-foreground"
+                  />
+                ) : null}
               </AsyncActionButton>
-            ) : null}
-          </div>
+
+              <AsyncActionButton
+                size="sm"
+                variant="outline"
+                loading={submittingDecision === 'APPROVAL_DECISION_KIND_DENY'}
+                disabled={Boolean(submittingDecision) || isCollapsing}
+                onClick={() => handleAction('APPROVAL_DECISION_KIND_DENY')}
+                className="h-8 px-3.5 text-[13px]"
+              >
+                <X className="size-3.5" strokeWidth={1.75} />
+                <span>{isStructuredConfirm ? '取消' : '拒绝'}</span>
+                {isPrimaryShortcutTarget ? <ShortcutBadge keys="Esc" className="ml-0.5" /> : null}
+              </AsyncActionButton>
+
+              {!mountApproval && !isStructuredConfirm ? (
+                <AsyncActionButton
+                  size="sm"
+                  variant="ghost"
+                  loading={submittingDecision === 'APPROVAL_DECISION_KIND_ALLOW_ALWAYS'}
+                  disabled={Boolean(submittingDecision) || isCollapsing}
+                  onClick={() => handleAction('APPROVAL_DECISION_KIND_ALLOW_ALWAYS')}
+                  className="ml-auto h-8 px-2.5 text-[12.5px] text-muted-foreground"
+                >
+                  本会话始终允许
+                </AsyncActionButton>
+              ) : null}
+            </div>
+          )}
         </>
       )}
     </div>

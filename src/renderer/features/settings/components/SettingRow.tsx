@@ -48,7 +48,7 @@ export const SettingsGroupCard: React.FC<SettingsGroupCardProps> = ({
       data-slot={dataSlot}
       data-settings-row-id={rowId}
       className={cn(
-        'overflow-hidden rounded-[12px] border border-border bg-card divide-y divide-border',
+        'overflow-hidden rounded-lg border border-border bg-card divide-y divide-border',
         focused && 'settings-row-focus-pulse',
         className,
       )}
@@ -113,7 +113,7 @@ export const SettingsRow: React.FC<SettingsRowProps> = ({
       vertical
         ? 'space-y-3'
         : 'flex flex-wrap items-center justify-between gap-3',
-      focused && 'settings-row-focus-pulse rounded-[8px]',
+      focused && 'settings-row-focus-pulse rounded-lg',
       className,
     )}
   >
@@ -171,7 +171,7 @@ export function SettingsSegmentedControl<T extends string>({
     <div
       role="group"
       aria-label={ariaLabel}
-      className={cn('inline-flex flex-wrap rounded-[8px] bg-muted p-0.5', className)}
+      className={cn('inline-flex flex-wrap rounded-lg bg-muted p-0.5', className)}
     >
       {options.map((opt) => {
         const active = value === opt.value;
@@ -183,7 +183,7 @@ export function SettingsSegmentedControl<T extends string>({
             aria-pressed={active}
             onClick={() => onChange(opt.value)}
             className={cn(
-              'rounded-[6px] px-2.5 py-1 text-[12px] tx-fast cursor-pointer',
+              'rounded-md px-2.5 py-1 text-[12px] tx-fast cursor-pointer',
               active
                 ? 'bg-card font-medium text-foreground shadow-xs'
                 : 'text-muted-foreground hover:text-foreground',

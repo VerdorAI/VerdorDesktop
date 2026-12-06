@@ -486,7 +486,7 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
           aria-label="关联项目文件夹"
           data-slot="project-mount-popover"
           className={cn(
-            'popover-glass absolute top-[calc(100%+6px)] z-[var(--z-popover)] w-[min(432px,calc(100vw-24px))] overflow-hidden rounded-2xl border border-[var(--popover-border)] p-0 text-[12.5px] text-popover-foreground',
+            'popover-glass absolute top-[calc(100%+6px)] z-[var(--z-popover)] w-[min(432px,calc(100vw-24px))] overflow-hidden rounded-xl border border-[var(--popover-border)] p-0 text-[12.5px] text-popover-foreground',
             align === 'end' ? 'right-0' : 'left-0',
           )}
         >

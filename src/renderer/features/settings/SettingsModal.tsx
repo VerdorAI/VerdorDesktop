@@ -436,7 +436,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ className }) => {
               <span>{section.title}</span>
               <span className="tabular text-[11px]">{items.length} 项</span>
             </div>
-            <div className="divide-y divide-border overflow-hidden rounded-[12px] border border-border bg-card">
+            <div className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-card">
               {items.map((item) => (
                 <button
                   key={item.id}
@@ -454,7 +454,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ className }) => {
                     </div>
                   </div>
                   <div className="flex shrink-0 items-center gap-1.5">
-                    <span className="rounded-[6px] border border-border bg-secondary px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                    <span className="rounded-sm border border-border bg-secondary px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
                       {section.title}
                     </span>
                     <ChevronRight
@@ -471,7 +471,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ className }) => {
       ) : (
         <div
           data-slot="settings-search-empty"
-          className="flex flex-col items-center justify-center rounded-[12px] border border-border bg-card px-6 py-12 text-center"
+          className="flex flex-col items-center justify-center rounded-lg border border-border bg-card px-6 py-12 text-center"
         >
           <span
             aria-hidden="true"
@@ -492,7 +492,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ className }) => {
                 type="button"
                 data-slot={`settings-search-chip-${keyword}`}
                 onClick={() => setSearchQuery(keyword)}
-                className="rounded-[6px] border border-border bg-background px-2.5 py-1 text-[12px] font-medium text-foreground tx-fast cursor-pointer hover:border-primary/45 hover:bg-primary/10 hover:text-primary"
+                className="rounded-md border border-border bg-background px-2.5 py-1 text-[12px] font-medium text-foreground tx-fast cursor-pointer hover:border-primary/45 hover:bg-primary/10 hover:text-primary"
               >
                 {keyword}
               </button>
@@ -525,7 +525,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ className }) => {
               'verdor-modal-popup pointer-events-auto relative overflow-hidden bg-background text-foreground focus:outline-none',
               isMobile
                 ? 'fixed inset-0 flex h-[100dvh] w-screen flex-col rounded-none border-0'
-                : 'settings-modal-surface flex h-[min(86vh,720px)] w-[min(92vw,1040px)] rounded-[18px] border border-border',
+                : 'settings-modal-surface flex h-[min(86vh,720px)] w-[min(92vw,1040px)] rounded-2xl border border-border',
               className,
             )}
           >
@@ -548,7 +548,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ className }) => {
                         <DialogPrimitive.Close
                           aria-label="关闭设置"
                           data-slot="settings-modal-close"
-                          className="inline-flex size-8 items-center justify-center rounded-[8px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                          className="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
                         >
                           <X className="size-4" strokeWidth={1.75} aria-hidden="true" />
                         </DialogPrimitive.Close>
@@ -574,7 +574,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ className }) => {
                           type="button"
                           data-slot="settings-mobile-back"
                           onClick={() => setMobileStep('nav')}
-                          className="inline-flex h-8 items-center gap-1 rounded-[8px] px-2 text-[13px] font-medium text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                          className="inline-flex h-8 items-center gap-1 rounded-md px-2 text-[13px] font-medium text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
                         >
                           <ArrowLeft className="size-4" strokeWidth={1.75} aria-hidden="true" />
                           <span>返回分类</span>
@@ -585,7 +585,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ className }) => {
                         <DialogPrimitive.Close
                           aria-label="关闭设置"
                           data-slot="settings-modal-close"
-                          className="inline-flex size-8 shrink-0 items-center justify-center rounded-[8px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                          className="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
                         >
                           <X className="size-4" strokeWidth={1.75} aria-hidden="true" />
                         </DialogPrimitive.Close>
@@ -635,7 +635,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ className }) => {
                           <DialogPrimitive.Close
                             aria-label="关闭设置"
                             data-slot="settings-modal-close"
-                            className="inline-flex size-7 items-center justify-center rounded-[8px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                            className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
                           >
                             <X className="size-4" strokeWidth={1.75} aria-hidden="true" />
                           </DialogPrimitive.Close>

@@ -458,7 +458,7 @@ export function LinkHoverCard({
                     data-slot="link-fallback-open-browser"
                     data-open-browser="true"
                     onClick={handleOpenInRightSideResolved}
-                    className="flex max-w-[300px] items-center gap-2 rounded-lg border border-border bg-popover px-2.5 py-1.5 text-left text-[12px] text-popover-foreground shadow-[var(--shadow-popover)] tx-fast cursor-pointer hover:bg-accent/60"
+                    className="flex max-w-[300px] items-center gap-2 rounded-md border border-border bg-popover px-2.5 py-1.5 text-left text-[12px] text-popover-foreground shadow-[var(--shadow-popover)] tx-fast cursor-pointer hover:bg-accent/60"
                   >
                     <Globe className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
                     <div className="min-w-0 flex-1">

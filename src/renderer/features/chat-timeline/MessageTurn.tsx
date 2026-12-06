@@ -6,6 +6,7 @@ import {
   Copy,
   CornerDownRight,
   FileText,
+  GitFork,
   History,
   Image as ImageIcon,
   Layers,
@@ -133,6 +134,10 @@ export interface MessageTurnProps {
   onOpenDiff?: (filePath?: string) => void;
   /** 点击底部「检查点」操作按钮时触发的自定义回调；未传入时默认打开右侧工作区检查器。 */
   onOpenCheckpoints?: () => void;
+  /** 是否允许从该轮次的用户消息处分叉开启新对话。 */
+  canFork?: boolean;
+  /** 点击「从此处分叉新对话」时触发的回调（传入所在轮次与候选用户消息正文）。 */
+  onForkFromTurn?: (turn: TimelineTurn, userText?: string) => void;
   /** 纯对话主区当前生效的视觉风格（`design/0019`）。 */
   chatStageStyle?: ChatStageStyle;
   /** 活跃轮次当前推导出的实时工作阶段（仅精密手账左时间码列使用）。 */
@@ -146,7 +151,7 @@ export interface MessageTurnProps {
  *
  * @remarks
  * 遵循「无气泡画布」排版设计：
- * - 用户提示词置于暖色圆角底块（`bg-secondary rounded-2xl`）并内联渲染轻量化 Markdown 链接；
+ * - 用户提示词置于暖色圆角底块（`bg-secondary rounded-lg`）并内联渲染轻量化 Markdown 链接；
  * - 助手正文通过 {@link AssistantProse} 直接铺陈在画布上，无额外卡片边框；
  * - 连续的思考（`thinking`）、工具调用（`tool_call`）与已裁决审批（`approval_resolved`）条目
  *   自动归并为一个统一的 {@link ActivityTimeline} 垂直时间轴；
@@ -165,6 +170,8 @@ export const MessageTurn = React.memo(function MessageTurn({
   capabilities,
   onOpenDiff,
   onOpenCheckpoints,
+  canFork = false,
+  onForkFromTurn,
   chatStageStyle = 'quiet-tactile',
   livePhase,
   className,
@@ -397,38 +404,60 @@ export const MessageTurn = React.memo(function MessageTurn({
             return isPrecision ? renderPrecisionRow(seg.item.id, 'DONE', receiptNode) : receiptNode;
           }
 
+          const forkCandidateText = deltaPrefix ? deltaPrefix.body : seg.item.text;
+          const renderForkButton = (alignClassName: string) =>
+            canFork && onForkFromTurn ? (
+              <div className={cn('mt-1 flex', alignClassName)}>
+                <button
+                  type="button"
+                  data-slot="user-turn-fork-btn"
+                  onClick={() => onForkFromTurn(turn, forkCandidateText)}
+                  title="从该条用户消息分叉开启新对话"
+                  className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-muted-foreground opacity-0 transition-opacity duration-150 select-none group-hover:opacity-100 focus-visible:opacity-100 hover:bg-accent hover:text-foreground cursor-pointer"
+                >
+                  <GitFork className="size-3" strokeWidth={1.75} />
+                  <span>从此处分叉新对话</span>
+                </button>
+              </div>
+            ) : null;
+
           if (isPrecision) {
             return renderPrecisionRow(
               seg.item.id,
               'USER',
-              <div
-                data-slot="user-message"
-                className="rounded-xl border border-border/75 bg-secondary/75 px-3.5 py-2.5 text-[14px] leading-[1.6] text-foreground break-words"
-              >
-                <UserMessageContent text={seg.item.text} attachments={seg.item.attachments} />
+              <div className="group">
+                <div
+                  data-slot="user-message"
+                  className="rounded-lg border border-border/75 bg-secondary/75 px-3.5 py-2.5 text-[14px] leading-[1.6] text-foreground break-words"
+                >
+                  <UserMessageContent text={seg.item.text} attachments={seg.item.attachments} />
+                </div>
+                {renderForkButton('justify-start')}
               </div>,
             );
           }
           if (isEditorial) {
             return (
-              <div key={seg.item.id} className="flex justify-start">
+              <div key={seg.item.id} className="group flex flex-col items-stretch">
                 <div
                   data-slot="user-message"
-                  className="w-full rounded-r-xl border-l-2 border-primary/55 bg-secondary/55 px-4 py-2.5 text-[14.5px] leading-[1.68] text-foreground break-words"
+                  className="w-full rounded-r-lg border-l-2 border-primary/55 bg-secondary/55 px-4 py-2.5 text-[14.5px] leading-[1.68] text-foreground break-words"
                 >
                   <UserMessageContent text={seg.item.text} attachments={seg.item.attachments} />
                 </div>
+                {renderForkButton('justify-end')}
               </div>
             );
           }
           return (
-            <div key={seg.item.id} className="flex justify-end">
+            <div key={seg.item.id} className="group flex flex-col items-end">
               <div
                 data-slot="user-message"
-                className="max-w-[82%] rounded-2xl border border-border/60 bg-secondary px-4 py-2.5 text-[14.5px] leading-[1.6] text-foreground break-words"
+                className="max-w-[82%] rounded-lg border border-border/60 bg-secondary px-4 py-2.5 text-[14.5px] leading-[1.6] text-foreground break-words"
               >
                 <UserMessageContent text={seg.item.text} attachments={seg.item.attachments} />
               </div>
+              {renderForkButton('justify-end')}
             </div>
           );
         }
@@ -441,7 +470,7 @@ export const MessageTurn = React.memo(function MessageTurn({
           }
           const isSteer = seg.kind === 'steer';
           const node = (
-            <div className="max-w-[78%] rounded-2xl border border-border/80 bg-secondary/75 px-3.5 py-2 text-[13.5px] leading-[1.55] text-foreground">
+            <div className="max-w-[78%] rounded-lg border border-border/80 bg-secondary/75 px-3.5 py-2 text-[13.5px] leading-[1.55] text-foreground">
               <div className="mb-1 flex items-center gap-1 text-[11.5px] font-medium text-primary">
                 {isSteer ? (
                   <>
@@ -510,7 +539,7 @@ export const MessageTurn = React.memo(function MessageTurn({
             <div
               key={seg.item.id}
               data-slot="slash-output"
-              className="space-y-1.5 rounded-xl border border-border/80 bg-muted/45 px-3.5 py-2.5 text-[13px]"
+              className="space-y-1.5 rounded-lg border border-border/80 bg-muted/45 px-3.5 py-2.5 text-[13px]"
             >
               <div className="flex items-center gap-1.5 font-mono text-[12px] font-medium text-foreground">
                 <Terminal className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
@@ -675,7 +704,7 @@ const UserMessageAttachments: React.FC<{ readonly attachments: readonly Timeline
             key={`${att.name}-${idx}`}
             data-slot="user-message-attachment"
             title={att.localPath || att.name}
-            className="flex max-w-full items-center gap-2 rounded-xl border border-border/75 bg-background/65 py-1.5 pr-2.5 pl-1.5 text-[11.5px]"
+            className="flex max-w-full items-center gap-2 rounded-md border border-border/75 bg-background/65 py-1.5 pr-2.5 pl-1.5 text-[11.5px]"
           >
             {isImage && att.thumbnailDataUrl ? (
               <img
@@ -684,7 +713,7 @@ const UserMessageAttachments: React.FC<{ readonly attachments: readonly Timeline
                 className="size-10 shrink-0 rounded-lg border border-border/70 object-cover"
               />
             ) : (
-              <div className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-card text-muted-foreground">
+              <div className="flex size-8 shrink-0 items-center justify-center rounded-md border border-border/70 bg-card text-muted-foreground">
                 {isImage ? (
                   <ImageIcon className="size-4 text-primary" strokeWidth={1.75} />
                 ) : (
@@ -733,7 +762,7 @@ const UserMessageContent: React.FC<{
           aria-expanded={expanded}
           data-slot="user-context-delta-toggle"
           onClick={() => setExpanded((prev) => !prev)}
-          className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-border/70 bg-background/55 px-2.5 py-1 text-left text-[11.5px] leading-tight text-muted-foreground tx-fast cursor-pointer hover:bg-background/85 hover:text-foreground"
+          className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-border/70 bg-background/55 px-2.5 py-1 text-left text-[11.5px] leading-tight text-muted-foreground tx-fast cursor-pointer hover:bg-background/85 hover:text-foreground"
         >
           <Layers className="size-3 shrink-0 opacity-75" strokeWidth={1.75} aria-hidden="true" />
           <span className="truncate tabular">已随本轮同步 {parsed.count} 项上下文变更</span>
@@ -792,7 +821,7 @@ const AskQuestionReplyReceipt = React.memo(function AskQuestionReplyReceipt({
   return (
     <div
       data-slot="ask-question-reply-card"
-      className="rounded-xl border border-border/75 border-l-2 border-l-primary/70 bg-muted/30 px-3.5 py-2.5"
+      className="rounded-lg border border-border/75 border-l-2 border-l-primary/70 bg-muted/30 px-3.5 py-2.5"
     >
       <div className="mb-2 flex flex-wrap items-center gap-1.5 text-[12px]">
         <MessageCircleQuestion

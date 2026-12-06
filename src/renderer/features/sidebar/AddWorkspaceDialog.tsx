@@ -80,7 +80,7 @@ export const AddWorkspaceDialog: React.FC<AddWorkspaceDialogProps> = ({
             onChange={(event) => onManualPathChange(event.target.value)}
             placeholder="/Users/name/Projects/my-repo"
             autoFocus
-            className="flex h-9 w-full rounded-lg border border-input bg-background px-3 font-mono text-[12.5px] text-foreground placeholder:text-muted-foreground/70 focus:border-primary focus-visible:outline-none"
+            className="flex h-9 w-full rounded-md border border-input bg-background px-3 font-mono text-[12.5px] text-foreground placeholder:text-muted-foreground/70 focus:border-primary focus-visible:outline-none"
           />
         </div>
         <DialogFooter>

@@ -159,14 +159,14 @@ export const AuthGuideCard = React.memo(function AuthGuideCard({
       data-draft-preserved="true"
       style={{ boxShadow: 'var(--shadow-float-composer)' }}
       className={cn(
-        'space-y-3 rounded-2xl border border-amber-soft bg-card p-3.5 text-foreground',
+        'space-y-3 rounded-lg border border-amber-soft bg-card p-3.5 text-foreground',
         className,
       )}
     >
       <div className="flex items-start gap-2.5">
         <span
           aria-hidden="true"
-          className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg bg-amber-soft text-amber"
+          className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md bg-amber-soft text-amber"
         >
           <Lock className="size-4" strokeWidth={1.75} />
         </span>
@@ -207,7 +207,7 @@ export const AuthGuideCard = React.memo(function AuthGuideCard({
           data-slot="auth-guide-dismiss"
           onClick={onDismiss}
           disabled={isWorking}
-          className="h-7 rounded-lg border border-border px-2.5 text-[12px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+          className="h-7 rounded-md border border-border px-2.5 text-[12px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
         >
           暂缓
         </button>
@@ -218,7 +218,7 @@ export const AuthGuideCard = React.memo(function AuthGuideCard({
             data-slot="auth-guide-open-browser"
             onClick={handleOpenBrowserAuth}
             disabled={isWorking}
-            className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-primary/40 bg-primary/10 px-2.5 text-[12px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/16 disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex h-7 items-center gap-1.5 rounded-md border border-primary/40 bg-primary/10 px-2.5 text-[12px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/16 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <ExternalLink className="size-3.5" strokeWidth={1.75} />
             <span>{browserOpened ? '重新打开浏览器授权' : '前往系统浏览器授权'}</span>
@@ -230,7 +230,7 @@ export const AuthGuideCard = React.memo(function AuthGuideCard({
           data-slot="auth-guide-resume"
           onClick={() => void handleResume()}
           disabled={isWorking}
-          className="inline-flex h-7 items-center gap-1.5 rounded-lg bg-primary px-3 text-[12px] font-medium text-primary-foreground tx-fast cursor-pointer hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-55"
+          className="inline-flex h-7 items-center gap-1.5 rounded-md bg-primary px-3 text-[12px] font-medium text-primary-foreground tx-fast cursor-pointer hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-55"
         >
           {isWorking ? <RefreshCw className="size-3.5 spin-slow" strokeWidth={1.75} /> : null}
           <span>{isWorking ? '正在续发…' : '已完成授权，立即续发'}</span>

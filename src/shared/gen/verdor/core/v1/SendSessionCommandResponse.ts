@@ -9,6 +9,8 @@ export interface SendSessionCommandResponse {
   'turnId'?: (string);
   'message'?: (string);
   'resolvedByClientId'?: (string);
+  'clearedSteering'?: (string)[];
+  'clearedFollowUp'?: (string)[];
 }
 
 export interface SendSessionCommandResponse__Output {
@@ -17,4 +19,6 @@ export interface SendSessionCommandResponse__Output {
   'turnId': (string);
   'message': (string);
   'resolvedByClientId': (string);
+  'clearedSteering': (string)[];
+  'clearedFollowUp': (string)[];
 }

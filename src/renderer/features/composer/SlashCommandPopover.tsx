@@ -27,8 +27,8 @@ export interface SlashCommandEntry {
   readonly available: boolean;
   /** 当 `available` 为 `false` 时的诚实降级/不可用原因说明；可用时为 `null`。 */
   readonly unavailableReason: string | null;
-  /** 命令来源分类：`'builtin'` 内建 / `'remote'` 远端动态 / `'skill'` Skill 兼容层。 */
-  readonly sourceGroup?: 'builtin' | 'remote' | 'skill';
+  /** 命令来源分类：`'builtin'` 内建 / `'verdor'` 常用 / `'remote'` 远端动态 / `'skill'` 技能 / `'prompt'` 模板 / `'extension'` 扩展。 */
+  readonly sourceGroup?: 'builtin' | 'verdor' | 'remote' | 'skill' | 'prompt' | 'extension';
   /** 面向 UI 展示的来源微标文本。 */
   readonly sourceLabel?: string;
 }
@@ -127,14 +127,25 @@ export function buildMergedSlashCommands(
       unavailableReason = slashEval.reason || '当前智能体不支持该指令';
     }
 
+    const normalizedSource = (remote.source || '').trim().toLowerCase();
+    const mappedSource: Pick<SlashCommandEntry, 'sourceGroup' | 'sourceLabel'> =
+      normalizedSource === 'verdor'
+        ? { sourceGroup: 'verdor', sourceLabel: '常用' }
+        : normalizedSource === 'skill'
+          ? { sourceGroup: 'skill', sourceLabel: '技能' }
+          : normalizedSource === 'prompt'
+            ? { sourceGroup: 'prompt', sourceLabel: '模板' }
+            : normalizedSource === 'extension'
+              ? { sourceGroup: 'extension', sourceLabel: '扩展' }
+              : { sourceGroup: 'remote', sourceLabel: '引擎' };
+
     map.set(cleanName, {
       name: cleanName,
       description: remote.description || map.get(cleanName)?.description || '会话快捷指令',
       usage: remote.usage || `/${cleanName}`,
       available,
       unavailableReason,
-      sourceGroup: 'remote',
-      sourceLabel: '引擎',
+      ...mappedSource,
     });
   }
 
@@ -157,32 +168,45 @@ export function buildMergedSlashCommands(
 }
 
 /**
- * 按「会话指令 / 技能快捷调用」分组并保持键盘上下导航与视觉顺序一致。
+ * 按「常用指令 / 技能 / 模板 / 扩展」分组并保持键盘上下导航与视觉顺序一致。
  */
 export function groupSlashCommands(commands: readonly SlashCommandEntry[]): {
   readonly sections: ReadonlyArray<{
-    readonly key: 'commands' | 'skills';
+    readonly key: 'commands' | 'skills' | 'prompts' | 'extensions';
     readonly title: string;
     readonly items: readonly SlashCommandEntry[];
   }>;
   readonly ordered: readonly SlashCommandEntry[];
 } {
-  const commandItems = commands.filter((cmd) => cmd.sourceGroup !== 'skill');
+  const commandItems = commands.filter(
+    (cmd) =>
+      cmd.sourceGroup !== 'skill' &&
+      cmd.sourceGroup !== 'prompt' &&
+      cmd.sourceGroup !== 'extension',
+  );
   const skillItems = commands.filter((cmd) => cmd.sourceGroup === 'skill');
+  const promptItems = commands.filter((cmd) => cmd.sourceGroup === 'prompt');
+  const extensionItems = commands.filter((cmd) => cmd.sourceGroup === 'extension');
   const sections: Array<{
-    readonly key: 'commands' | 'skills';
+    readonly key: 'commands' | 'skills' | 'prompts' | 'extensions';
     readonly title: string;
     readonly items: readonly SlashCommandEntry[];
   }> = [];
   if (commandItems.length > 0) {
-    sections.push({ key: 'commands', title: '会话指令', items: commandItems });
+    sections.push({ key: 'commands', title: '常用 · 会话指令', items: commandItems });
   }
   if (skillItems.length > 0) {
     sections.push({ key: 'skills', title: '技能快捷调用', items: skillItems });
   }
+  if (promptItems.length > 0) {
+    sections.push({ key: 'prompts', title: '模板', items: promptItems });
+  }
+  if (extensionItems.length > 0) {
+    sections.push({ key: 'extensions', title: '扩展', items: extensionItems });
+  }
   return {
     sections,
-    ordered: [...commandItems, ...skillItems],
+    ordered: [...commandItems, ...skillItems, ...promptItems, ...extensionItems],
   };
 }
 
@@ -210,7 +234,7 @@ export const SlashCommandListContent: React.FC<{
 
   if (commands.length === 0) {
     return (
-      <div className="rounded-xl border border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] px-3.5 py-4 text-center">
+      <div className="rounded-lg border border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] px-3.5 py-4 text-center">
         <div className="text-[12.5px] font-medium text-foreground">{emptyTitle}</div>
         {emptyDescription ? (
           <p className="mt-1 text-[11.5px] leading-relaxed text-muted-foreground">
@@ -265,7 +289,7 @@ export const SlashCommandListContent: React.FC<{
                 }
                 title={cmd.unavailableReason ?? cmd.usage}
                 className={cn(
-                  'group flex w-full items-start gap-2.5 rounded-[10px] px-2.5 py-2 text-left tx-fast',
+                  'group flex w-full items-start gap-2.5 rounded-md px-2.5 py-2 text-left tx-fast',
                   cmd.available
                     ? cn(
                         'cursor-pointer',
@@ -281,7 +305,7 @@ export const SlashCommandListContent: React.FC<{
               >
                 <span
                   className={cn(
-                    'mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg border',
+                    'mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md border',
                     !cmd.available
                       ? 'border-border/70 bg-muted/60 text-muted-foreground'
                       : isSkill
@@ -445,21 +469,21 @@ export const SlashCommandPopover = React.forwardRef<
       aria-label="快捷指令与技能 (/)"
       data-slot="slash-command-popover"
       className={cn(
-        'popover-glass absolute bottom-[calc(100%+8px)] left-0 z-[var(--z-popover)] w-[min(420px,calc(100vw-24px))] overflow-hidden rounded-2xl border border-[var(--popover-border)] p-0 text-[12px] text-popover-foreground',
+        'popover-glass absolute bottom-[calc(100%+8px)] left-0 z-[var(--z-popover)] w-[min(420px,calc(100vw-24px))] overflow-hidden rounded-xl border border-[var(--popover-border)] p-0 text-[12px] text-popover-foreground',
         className,
       )}
     >
       {/* 1. 微沉页眉 */}
       <div className="flex items-center justify-between gap-2 border-b border-[var(--popover-hairline)] bg-[var(--popover-rail)] px-3.5 py-2.5">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="flex size-6 shrink-0 items-center justify-center rounded-lg border border-primary/25 bg-primary/12 text-primary">
+          <span className="flex size-6 shrink-0 items-center justify-center rounded-md border border-primary/25 bg-primary/12 text-primary">
             <Slash className="size-3.5" strokeWidth={1.85} />
           </span>
           <span className="truncate text-[12.5px] font-semibold text-foreground">
             快捷指令与技能
           </span>
           {cleanQuery ? (
-            <span className="truncate rounded-md bg-muted/90 px-1.5 py-0.5 font-mono text-[10.5px] text-foreground/85">
+            <span className="truncate rounded-sm bg-muted/90 px-1.5 py-0.5 font-mono text-[10.5px] text-foreground/85">
               /{cleanQuery}
             </span>
           ) : null}

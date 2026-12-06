@@ -66,7 +66,7 @@ export const STREAMDOWN_COMPONENTS: StreamdownComponents = {
       );
     }
     return (
-      <pre className="my-3.5 overflow-x-auto rounded-xl border border-border bg-card p-3 font-mono text-[12px] leading-[1.65] text-foreground">
+      <pre className="my-3.5 overflow-x-auto rounded-lg border border-border bg-card p-3 font-mono text-[12px] leading-[1.65] text-foreground">
         {children}
       </pre>
     );

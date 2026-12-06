@@ -452,7 +452,7 @@ export const LocalQueueBar = React.memo(function LocalQueueBar({
       data-paused={isPaused ? 'true' : 'false'}
       data-paused-reason={pausedReason ?? undefined}
       className={cn(
-        'space-y-1.5 rounded-xl border bg-card/92 px-3 py-2 text-[12px] text-foreground',
+        'space-y-1.5 rounded-lg border bg-card/92 px-3 py-2 text-[12px] text-foreground',
         isPaused ? 'border-amber-soft' : 'border-border',
         className,
       )}

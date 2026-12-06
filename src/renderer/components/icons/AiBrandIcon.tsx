@@ -142,7 +142,7 @@ function renderFallbackNode(
         fontSize: Math.max(9, Math.round(size * 0.56)),
       }}
       className={cn(
-        'inline-flex shrink-0 select-none items-center justify-center rounded-[5px] border border-border/80 bg-muted font-mono font-semibold leading-none text-foreground/85',
+        'inline-flex shrink-0 select-none items-center justify-center rounded-sm border border-border/80 bg-muted font-mono font-semibold leading-none text-foreground/85',
         className,
       )}
     >
@@ -420,7 +420,7 @@ const AiBrandIconCore: React.FC<AiBrandIconCoreProps> = ({
       data-render-mode={resolvedAsset.mode}
       style={{ width: size, height: size }}
       className={cn(
-        'inline-flex shrink-0 select-none items-center justify-center rounded-[5px] border border-border/65 bg-muted/45 text-foreground',
+        'inline-flex shrink-0 select-none items-center justify-center rounded-sm border border-border/65 bg-muted/45 text-foreground',
         className,
       )}
     >

@@ -5,6 +5,8 @@
 import type {
   ApprovalDecisionKind,
   CreateSessionInput,
+  ForkSessionInput,
+  ForkSessionResponse__Output,
   NoticeFrame__Output,
   SendSessionCommandInput,
   SendSessionCommandResponse__Output,
@@ -166,6 +168,8 @@ export interface SessionStoreState {
   activeBootstrapHeader: ActiveBootstrapHeader | null;
   /** 欢迎页尚未正式发出的草稿缓存（用于切往历史会话后再返回时无损恢复）。 */
   welcomeDraftMarkup: string;
+  /** 由对话分叉带出的新会话初始草稿（按目标会话 ID 暂存，进入编辑器后一次性消费）。 */
+  pendingForkDraftBySession: Record<string, string>;
 
   /**
    * 刷新顶层会话列表（默认 `includeSubsessions: false`，防御性过滤子会话）；请求失败时保留当前 `sessions` 不抛出异常。
@@ -262,8 +266,16 @@ export interface SessionStoreState {
   resolveApproval: (
     approvalId: string,
     decision: ApprovalDecisionKind,
-    options?: { updatedInputJson?: string; reason?: string },
+    options?: { updatedInputJson?: string; reason?: string; selectedValue?: string },
   ) => Promise<SendSessionCommandResponse__Output | null>;
+  /** 清空执行引擎远端待投递排队，同步清理当前视图 `remoteQueue` 并返回被移除的文本条目。 */
+  clearRemoteQueue: (
+    sessionId?: string,
+  ) => Promise<{ steering: string[]; followUp: string[] } | null>;
+  /** 从指定历史位置分叉平行顶层对话，并自动切换激活至新分叉会话。 */
+  forkFromSession: (req: ForkSessionInput) => Promise<ForkSessionResponse__Output>;
+  /** 读取并一次性清除指定分叉新会话的预填草稿文本。 */
+  consumeForkDraftPrompt: (sessionId: string) => string | undefined;
   /**
    * 将流式下行帧写入 20ms 合流批处理器；非当前激活会话的帧将被自动丢弃。
    */

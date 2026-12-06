@@ -146,7 +146,7 @@ export const SearchFilterInput = React.forwardRef<HTMLInputElement, SearchFilter
       <div
         data-slot="search-filter-input"
         className={cn(
-          'relative flex h-8 items-center rounded-lg border border-input bg-card px-2.5 text-foreground tx-fast focus-within:border-ring/70',
+          'relative flex h-8 items-center rounded-md border border-input bg-card px-2.5 text-foreground tx-fast focus-within:border-ring/70',
           disabled && 'opacity-55',
           className,
         )}

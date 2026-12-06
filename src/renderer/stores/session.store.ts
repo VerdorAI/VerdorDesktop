@@ -260,6 +260,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   bootstrapRecordBySessionId: {},
   activeBootstrapHeader: null,
   welcomeDraftMarkup: '',
+  pendingForkDraftBySession: {},
 
   refreshSessions: async (workspaceRoot = '', projectId = '') => {
     const gen = ++refreshSessionsGen;
@@ -810,8 +811,73 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         decision,
         ...(options?.updatedInputJson ? { updatedInputJson: options.updatedInputJson } : {}),
         ...(options?.reason ? { reason: options.reason } : {}),
+        ...(options?.selectedValue !== undefined ? { selectedValue: options.selectedValue } : {}),
       },
     });
+  },
+
+  clearRemoteQueue: async (targetSessionId) => {
+    const sessionId = targetSessionId ?? get().activeSessionId;
+    if (!sessionId) return null;
+    const res = await getVerdorClient().sendSessionCommand({
+      sessionId,
+      clearQueue: {},
+    });
+    const steering = Array.isArray(res.clearedSteering) ? [...res.clearedSteering] : [];
+    const followUp = Array.isArray(res.clearedFollowUp) ? [...res.clearedFollowUp] : [];
+    set((prev) => {
+      if (prev.activeSessionId !== sessionId) return prev;
+      return {
+        view: {
+          ...prev.view,
+          remoteQueue: { steering: [], followUp: [] },
+        },
+      };
+    });
+    return { steering, followUp };
+  },
+
+  forkFromSession: async (req) => {
+    const originSessionId = get().activeSessionId;
+    const client = getVerdorClient();
+    const res = await client.forkSession(req);
+    const created = res.session;
+    if (created?.sessionId) {
+      const normalized = normalizeSessionSummary(created);
+      const promptText = String(res.forkedPromptText ?? '').trim();
+      if (promptText) {
+        set((prev) => ({
+          pendingForkDraftBySession: {
+            ...prev.pendingForkDraftBySession,
+            [normalized.sessionId]: promptText,
+          },
+        }));
+      }
+      if (get().activeSessionId === originSessionId) {
+        await get().finalizeCreatedSession(normalized, normalized.workspaceRoot);
+      } else {
+        set((prev) => ({
+          sessions: [
+            normalized,
+            ...prev.sessions.filter((item) => item.sessionId !== normalized.sessionId),
+          ],
+        }));
+        void get().refreshSessions();
+      }
+    }
+    return res;
+  },
+
+  consumeForkDraftPrompt: (sessionId) => {
+    const current = get().pendingForkDraftBySession[sessionId];
+    if (current === undefined) return undefined;
+    set((prev) => {
+      if (!(sessionId in prev.pendingForkDraftBySession)) return prev;
+      const next = { ...prev.pendingForkDraftBySession };
+      delete next[sessionId];
+      return { pendingForkDraftBySession: next };
+    });
+    return current;
   },
 
   enqueueSessionFrame: (frame) => {
@@ -1239,6 +1305,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       bootstrapRecordBySessionId: {},
       activeBootstrapHeader: null,
       welcomeDraftMarkup: '',
+      pendingForkDraftBySession: {},
     });
   },
 }));

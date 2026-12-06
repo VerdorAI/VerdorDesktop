@@ -276,7 +276,7 @@ export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
               type="button"
               data-slot="node-switcher-local-persistent"
               onClick={() => void handleConnectLocalPersistent()}
-              className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left tx-fast cursor-pointer hover:bg-accent"
+              className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left tx-fast cursor-pointer hover:bg-accent"
             >
               <span className="flex min-w-0 items-center gap-2">
                 <Laptop className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
@@ -298,7 +298,7 @@ export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
               type="button"
               data-slot="node-switcher-local-ephemeral"
               onClick={() => void handleConnectLocalEphemeral()}
-              className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left tx-fast cursor-pointer hover:bg-accent"
+              className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left tx-fast cursor-pointer hover:bg-accent"
             >
               <span className="flex min-w-0 items-center gap-2">
                 <Sparkles className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
@@ -322,7 +322,7 @@ export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
                 key={node.nodeId}
                 type="button"
                 onClick={() => handleSelectExistingNode(node.nodeId)}
-                className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left tx-fast cursor-pointer hover:bg-accent"
+                className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left tx-fast cursor-pointer hover:bg-accent"
               >
                 <span className="flex min-w-0 items-center gap-2">
                   <Server className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
@@ -347,7 +347,7 @@ export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
                 key={profile.id}
                 type="button"
                 onClick={() => void handleSelectProfile(profile.id)}
-                className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left tx-fast cursor-pointer hover:bg-accent"
+                className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left tx-fast cursor-pointer hover:bg-accent"
               >
                 <span className="flex min-w-0 items-center gap-2">
                   <Server className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
@@ -373,7 +373,7 @@ export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
         <button
           type="button"
           onClick={handleManageNodes}
-          className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+          className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
         >
           <Settings2 className="size-3.5 shrink-0" strokeWidth={1.75} />
           <span>管理设备与连接…</span>

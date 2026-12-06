@@ -4,12 +4,17 @@ import type { SendSessionCommandRequest } from '../../../shared/proto-types';
 import {
   normalizeCreateSessionStreamFrame,
   normalizePendingApproval,
+  normalizeSendSessionCommandResponse,
+  normalizeSessionForkPoint,
   normalizeSessionSummary,
   normalizeSessionTagDefinition,
   type CreateSessionInput,
   type CreateSessionStreamEnvelope,
   type DeleteSessionResponse__Output,
+  type ForkSessionInput,
+  type ForkSessionResponse__Output,
   type GetSessionSnapshotResponse__Output,
+  type ListSessionForkPointsResponse__Output,
   type ListSessionMessagesResponse__Output,
   type ListSessionsInput,
   type SendSessionCommandInput,
@@ -399,7 +404,10 @@ export class SessionRpcService {
         decision: req.resolveApproval.decision,
         updatedInputJson: req.resolveApproval.updatedInputJson ?? '',
         reason: req.resolveApproval.reason ?? '',
+        selectedValue: req.resolveApproval.selectedValue ?? '',
       };
+    } else if (req.clearQueue) {
+      payload.clearQueue = {};
     } else if (req.slashCommand) {
       payload.slashCommand = {
         name: req.slashCommand.name,
@@ -429,7 +437,7 @@ export class SessionRpcService {
             reject(new Error('Empty SendSessionCommandResponse'));
             return;
           }
-          resolve(res);
+          resolve(normalizeSendSessionCommandResponse(res));
         },
       );
     });
@@ -547,6 +555,70 @@ export class SessionRpcService {
             return;
           }
           resolve();
+        },
+      );
+    });
+  }
+
+  /**
+   * 查询指定会话当前可分叉的历史消息锚点列表。
+   */
+  public listSessionForkPoints(
+    sessionId: string,
+    nodeId?: string,
+  ): Promise<ListSessionForkPointsResponse__Output> {
+    const conn = this.pool.require('SessionService', nodeId);
+    return new Promise((resolve, reject) => {
+      conn.session.listSessionForkPoints(
+        { sessionId },
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve({
+            points: Array.isArray(res?.points)
+              ? res.points.map((pt) => normalizeSessionForkPoint(pt))
+              : [],
+            activeLeafId: String(res?.activeLeafId ?? ''),
+          });
+        },
+      );
+    });
+  }
+
+  /**
+   * 从指定历史锚点或分支末梢分叉出平行顶层新会话。
+   */
+  public forkSession(
+    req: ForkSessionInput,
+    nodeId?: string,
+  ): Promise<ForkSessionResponse__Output> {
+    const conn = this.pool.require('SessionService', nodeId);
+    return new Promise((resolve, reject) => {
+      conn.session.forkSession(
+        {
+          sessionId: req.sessionId,
+          entryId: req.entryId ?? '',
+          title: req.title ?? '',
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          if (!res?.session) {
+            reject(new Error('Empty ForkSessionResponse'));
+            return;
+          }
+          resolve({
+            session: normalizeSessionSummary(res.session),
+            forkedPromptText: String(res.forkedPromptText ?? ''),
+          });
         },
       );
     });

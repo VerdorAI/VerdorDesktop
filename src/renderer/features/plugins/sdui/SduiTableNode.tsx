@@ -78,7 +78,7 @@ export const SduiTableNode: React.FC<SduiTableNodeProps> = ({
             value={filterText}
             onChange={(e) => setFilterText(e.target.value)}
             placeholder="本地过滤表格…"
-            className="h-7 w-full rounded-lg border border-input bg-background pl-7 pr-2 text-[12px] text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
+            className="h-7 w-full rounded-md border border-input bg-background pl-7 pr-2 text-[12px] text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
           />
         </div>
         <span className="font-mono text-[11px] text-muted-foreground">{filteredRows.length} 行</span>
@@ -151,7 +151,7 @@ export const SduiTableNode: React.FC<SduiTableNodeProps> = ({
               cursor: nextCursor,
             })
           }
-          className="inline-flex h-7 items-center rounded-lg border border-border bg-card px-2.5 text-[11.5px] font-medium text-foreground cursor-pointer hover:border-primary/50 hover:text-primary"
+          className="inline-flex h-7 items-center rounded-md border border-border bg-card px-2.5 text-[11.5px] font-medium text-foreground cursor-pointer hover:border-primary/50 hover:text-primary"
         >
           加载更多
         </button>

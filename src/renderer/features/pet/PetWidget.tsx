@@ -93,7 +93,7 @@ export const PetWidget: React.FC<PetWidgetProps> = ({
       title={tooltip}
       aria-label={`幽篁灵 · ${label}`}
       className={cn(
-        'flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left tx-fast cursor-pointer hover:bg-sidebar-accent',
+        'flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left tx-fast cursor-pointer hover:bg-sidebar-accent',
         className,
       )}
     >

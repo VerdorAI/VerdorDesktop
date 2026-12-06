@@ -99,7 +99,7 @@ const ResizableHandle = ({ withHandle, className, ...props }: ResizableHandlePro
     {...props}
   >
     {withHandle ? (
-      <div className="z-10 flex h-5 w-3 items-center justify-center rounded-sm border border-border bg-card text-muted-foreground">
+      <div className="z-10 flex h-5 w-3 items-center justify-center rounded-xs border border-border bg-card text-muted-foreground">
         <GripVertical className="size-2.5" strokeWidth={1.75} />
       </div>
     ) : null}

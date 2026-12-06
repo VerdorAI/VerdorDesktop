@@ -59,6 +59,7 @@ import {
   resolveInlineChipPresentation,
   resolvePermissionModeOption,
   serializeEditorToMarkup,
+  stripDuplicateModelProviderPrefix,
   toHarnessIconKind,
   useComposerSubmit,
   type ComposerSubmitOutcome,
@@ -742,6 +743,7 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
             lastReadSeq: '0',
             pendingContextDeltaCount: 0,
             pinned: false,
+            forkedFromSessionId: '',
           },
           turnStatus: 'TURN_STATUS_RUNNING',
           contextWindow: {
@@ -1409,6 +1411,43 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
       );
       expect(modelPopoverHtml).not.toContain('data-slot="model-config-section-permissions"');
       expect(modelPopoverHtml).not.toContain('data-slot="permission-mode-btn"');
+    });
+
+    it('BUG 0023：stripDuplicateModelProviderPrefix 与 bindSessionModelToConfigOptions 兼容 Pi 复合模型格式', () => {
+      expect(stripDuplicateModelProviderPrefix('xlf-minimax/minimax-m4', 'xlf-minimax')).toBe(
+        'minimax-m4',
+      );
+      expect(
+        stripDuplicateModelProviderPrefix('xlf-minimax/xlf-minimax/minimax-m4', 'XLF-MiniMax'),
+      ).toBe('minimax-m4');
+      // 保留跨供应方模型的内置路径段（如 OpenRouter 下的 anthropic/claude-3.5-sonnet）
+      expect(
+        stripDuplicateModelProviderPrefix('anthropic/claude-3.5-sonnet', 'openrouter'),
+      ).toBe('anthropic/claude-3.5-sonnet');
+      expect(
+        stripDuplicateModelProviderPrefix(
+          'openrouter/anthropic/claude-3.5-sonnet',
+          'openrouter',
+        ),
+      ).toBe('anthropic/claude-3.5-sonnet');
+
+      const piOptions: SessionConfigOption[] = [
+        {
+          id: 'model',
+          name: '模型',
+          category: 'model',
+          kind: 'select',
+          currentValue: 'anthropic/claude-sonnet-4-5',
+          choices: [
+            { value: 'anthropic/claude-sonnet-4-5', label: 'Claude Sonnet 4.5' },
+            { value: 'xlf-minimax/minimax-m4', label: 'MiniMax M4' },
+          ],
+        },
+      ];
+      const bound = bindSessionModelToConfigOptions(piOptions, 'xlf-minimax', 'minimax-m4');
+      expect(bound[0]?.currentValue).toBe('xlf-minimax/minimax-m4');
+      expect(bound[0]?.choices).toHaveLength(2);
+      expect(bound[0]?.choices?.some((c) => c.value === 'xlf-minimax::minimax-m4')).toBe(false);
     });
   });
 });

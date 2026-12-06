@@ -149,6 +149,10 @@ describe('main/rpc/stream-hub SessionStreamCoalescer', () => {
           originSessionId: '',
           syncProjectIds: [],
           expandsParentScope: false,
+          interactionKind: '',
+          options: [],
+          placeholder: '',
+          prefill: '',
         },
       },
     };

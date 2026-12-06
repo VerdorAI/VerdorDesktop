@@ -351,7 +351,7 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
           role="menuitem"
           data-slot="session-menu-edit"
           onClick={handleOpenEditSession}
-          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left tx-fast cursor-pointer hover:bg-accent"
+          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left tx-fast cursor-pointer hover:bg-accent"
         >
           <Pencil className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
           <span>编辑对话…</span>
@@ -362,7 +362,7 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
           role="menuitem"
           data-slot="session-menu-manage-tags"
           onClick={handleOpenManageTags}
-          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left tx-fast cursor-pointer hover:bg-accent"
+          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left tx-fast cursor-pointer hover:bg-accent"
         >
           <Tag className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
           <span>管理与新建标签…</span>
@@ -375,7 +375,7 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
           role="menuitem"
           data-slot="session-menu-toggle-pin"
           onClick={handleTogglePin}
-          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left tx-fast cursor-pointer hover:bg-accent"
+          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left tx-fast cursor-pointer hover:bg-accent"
         >
           <Pin
             className={
@@ -392,7 +392,7 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
             role="menuitem"
             data-slot="session-menu-mark-read"
             onClick={handleMarkRead}
-            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left tx-fast cursor-pointer hover:bg-accent"
+            className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left tx-fast cursor-pointer hover:bg-accent"
           >
             <CheckCheck className="size-3.5 text-[var(--verdor-lapis)]" strokeWidth={1.75} />
             <span>标记为已读</span>
@@ -406,7 +406,7 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
           role="menuitem"
           data-slot="session-menu-delete"
           onClick={handleOpenDelete}
-          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-destructive tx-fast cursor-pointer hover:bg-destructive/10"
+          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-destructive tx-fast cursor-pointer hover:bg-destructive/10"
         >
           <Trash2 className="size-3.5" strokeWidth={1.75} />
           <span>删除对话…</span>
@@ -436,7 +436,7 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
           </DialogHeader>
 
           {deleteHasWorktree ? (
-            <label className="flex items-start gap-2.5 rounded-lg bg-muted/60 px-3 py-2.5 text-[12.5px] text-foreground cursor-pointer">
+            <label className="flex items-start gap-2.5 rounded-md bg-muted/60 px-3 py-2.5 text-[12.5px] text-foreground cursor-pointer">
               <input
                 type="checkbox"
                 checked={cleanupWorktree}

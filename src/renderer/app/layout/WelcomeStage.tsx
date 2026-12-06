@@ -891,7 +891,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
         {error && !isBootstrappingLayout ? (
           <div
             role="alert"
-            className="mt-3 w-full rounded-xl border border-destructive/30 bg-destructive/8 px-3.5 py-2 text-[12.5px] text-destructive"
+            className="mt-3 w-full rounded-lg border border-destructive/30 bg-destructive/8 px-3.5 py-2 text-[12.5px] text-destructive"
           >
             {error}
           </div>

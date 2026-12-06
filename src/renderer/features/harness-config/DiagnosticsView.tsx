@@ -191,7 +191,7 @@ export const DiagnosticsView: React.FC<DiagnosticsViewProps> = ({ className }) =
       </div>
 
       {error ? (
-        <div className="rounded-xl border border-destructive/35 bg-destructive/8 px-3.5 py-2.5 text-[12.5px] text-destructive">
+        <div className="rounded-lg border border-destructive/35 bg-destructive/8 px-3.5 py-2.5 text-[12.5px] text-destructive">
           获取诊断信息失败：{error}
         </div>
       ) : null}
@@ -203,7 +203,7 @@ export const DiagnosticsView: React.FC<DiagnosticsViewProps> = ({ className }) =
           <div className="text-[12.5px] font-medium text-muted-foreground">
             健康检查项（<span className="font-mono tabular">{diagnostics.checks.length}</span>）
           </div>
-          <div className="divide-y divide-border rounded-xl border border-border bg-card">
+          <div className="divide-y divide-border rounded-lg border border-border bg-card">
             {diagnostics.checks.map((check) => {
               const ok =
                 check.status.toLowerCase() === 'ok' ||

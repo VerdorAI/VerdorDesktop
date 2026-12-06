@@ -56,7 +56,7 @@ function ConnectionErrorBanner({ detail }: ConnectionErrorBannerProps) {
     <div
       role="alert"
       data-slot="connection-error-banner"
-      className="space-y-2.5 rounded-xl border border-destructive/35 bg-destructive/8 px-4 py-3 text-[13px] text-foreground"
+      className="space-y-2.5 rounded-lg border border-destructive/35 bg-destructive/8 px-4 py-3 text-[13px] text-foreground"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="font-medium text-destructive">无法连接目标设备</span>
@@ -281,7 +281,7 @@ export const ConnectionPage: React.FC<ConnectionPageProps> = ({ onConnected, cla
           className="flex flex-1 flex-col items-center justify-center px-6 py-12"
         >
           <div className="flex w-full max-w-[440px] flex-col items-center rounded-2xl border border-border bg-card p-7 text-center shadow-sm">
-            <div className="mb-4 flex size-12 items-center justify-center rounded-2xl bg-primary/10 text-primary">
+            <div className="mb-4 flex size-12 items-center justify-center rounded-lg bg-primary/10 text-primary">
               <Loader2 className="size-6 animate-spin" strokeWidth={1.75} />
             </div>
             <h1 className="text-[17px] font-medium text-foreground">正在准备 Verdor 服务…</h1>
@@ -367,7 +367,7 @@ export const ConnectionPage: React.FC<ConnectionPageProps> = ({ onConnected, cla
             {isConnected ? (
               <div
                 data-slot="connected-node-summary"
-                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/35 bg-card px-4 py-3"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-primary/35 bg-card px-4 py-3"
               >
                 <div className="flex min-w-0 items-center gap-2.5">
                   <StatusIndicator status="connected" />
@@ -392,7 +392,7 @@ export const ConnectionPage: React.FC<ConnectionPageProps> = ({ onConnected, cla
               <div
                 role="status"
                 data-slot="web-runtime-notice"
-                className="flex items-start gap-2.5 rounded-xl border border-border bg-muted/60 px-4 py-3 text-[13px] leading-relaxed text-muted-foreground"
+                className="flex items-start gap-2.5 rounded-lg border border-border bg-muted/60 px-4 py-3 text-[13px] leading-relaxed text-muted-foreground"
               >
                 <Info className="mt-0.5 size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} />
                 <span>网页端暂不支持直接启动本机服务，请连接远端设备或使用桌面端应用。</span>

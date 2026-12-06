@@ -243,7 +243,7 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
         data-slot="activity-timeline"
         data-editorial-journal="true"
         className={cn(
-          'rounded-xl border border-border/75 bg-card/55 px-3 py-2',
+          'rounded-lg border border-border/75 bg-card/55 px-3 py-2',
           className,
         )}
       >

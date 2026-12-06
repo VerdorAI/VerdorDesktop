@@ -122,7 +122,7 @@ const ToastItem: React.FC<ToastItemProps> = React.memo(
           onClick={() => onDismiss(toast.id)}
           aria-label="关闭通知"
           title="关闭通知"
-          className="flex size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+          className="flex size-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
         >
           <X className="size-3.5" strokeWidth={1.75} />
         </button>

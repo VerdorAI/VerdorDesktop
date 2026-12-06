@@ -32,7 +32,7 @@ export function FontSettingsSection() {
     <section
       aria-label="字体设置"
       data-slot="settings-fonts-section"
-      className="divide-y divide-border rounded-xl border border-border bg-card"
+      className="divide-y divide-border rounded-lg border border-border bg-card"
     >
       {/* 卡片标题栏与一键恢复默认 */}
       <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
@@ -190,7 +190,7 @@ export function FontSettingsSection() {
               style={{ fontFamily: 'var(--font-ui)' }}
             >
               <span className="font-medium text-foreground">工作台 · 界面示例</span>
-              <span className="rounded-md bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
+              <span className="rounded-sm bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
                 对话进行中
               </span>
             </div>

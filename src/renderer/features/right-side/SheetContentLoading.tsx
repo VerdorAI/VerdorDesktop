@@ -88,8 +88,8 @@ export const SheetContentLoading: React.FC<SheetContentLoadingProps> = ({
       </div>
 
       {variant === 'browser' ? (
-        <div className="flex min-h-32 flex-1 flex-col gap-3 rounded-xl border border-border/60 bg-muted/20 p-4">
-          <div className={cn('h-4 w-2/5 rounded-md bg-muted/70', pulse)} />
+        <div className="flex min-h-32 flex-1 flex-col gap-3 rounded-lg border border-border/60 bg-muted/20 p-4">
+          <div className={cn('h-4 w-2/5 rounded-sm bg-muted/70', pulse)} />
           <div className={cn('h-24 w-full rounded-lg bg-muted/45', pulse)} />
           <div className="space-y-2 pt-1">
             <div className={cn('h-3 w-5/6 rounded bg-muted/60', pulse)} />
@@ -117,14 +117,14 @@ export const SheetContentLoading: React.FC<SheetContentLoadingProps> = ({
         </div>
       ) : variant === 'document' ? (
         <div className="max-w-2xl space-y-3">
-          <div className={cn('h-5 w-2/5 rounded-md bg-muted/75', pulse)} />
+          <div className={cn('h-5 w-2/5 rounded-sm bg-muted/75', pulse)} />
           {DOC_BAR_WIDTHS.map((widthClass, idx) => (
             <div key={idx} className={cn('h-3 rounded bg-muted/55', widthClass, pulse)} />
           ))}
           <div className={cn('mt-2 h-20 w-full rounded-lg bg-muted/35', pulse)} />
         </div>
       ) : variant === 'plugin' ? (
-        <div className="space-y-3 rounded-xl border border-border/60 bg-muted/20 p-4">
+        <div className="space-y-3 rounded-lg border border-border/60 bg-muted/20 p-4">
           <div className={cn('h-4 w-1/3 rounded bg-muted/75', pulse)} />
           <div className={cn('h-3 w-5/6 rounded bg-muted/55', pulse)} />
           <div className={cn('h-3 w-2/3 rounded bg-muted/45', pulse)} />

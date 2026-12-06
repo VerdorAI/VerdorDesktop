@@ -667,12 +667,12 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
               >
                 <Popover.Popup
                   data-slot="context-strip-host-popover"
-                  className="composer-baseui-popup popover-glass w-[min(304px,calc(100vw-24px))] overflow-hidden rounded-2xl border border-[var(--popover-border)] p-0 text-[12px] text-popover-foreground outline-none"
+                  className="composer-baseui-popup popover-glass w-[min(304px,calc(100vw-24px))] overflow-hidden rounded-xl border border-[var(--popover-border)] p-0 text-[12px] text-popover-foreground outline-none"
                 >
                   {/* 微沉页眉 */}
                   <div className="flex items-center justify-between gap-2 border-b border-[var(--popover-hairline)] bg-[var(--popover-rail)] px-3.5 py-2.5">
                     <div className="flex items-center gap-2">
-                      <span className="flex size-6 shrink-0 items-center justify-center rounded-lg border border-border/80 bg-background/70 text-foreground/85">
+                      <span className="flex size-6 shrink-0 items-center justify-center rounded-md border border-border/80 bg-background/70 text-foreground/85">
                         <Laptop className="size-3.5" strokeWidth={1.8} />
                       </span>
                       <span className="text-[12.5px] font-semibold text-foreground">
@@ -701,7 +701,7 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
                   <div className="p-2.5">
                     <div
                       data-slot="context-strip-active-host-card"
-                      className="flex items-center justify-between gap-2.5 rounded-[10px] border border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] px-3 py-2.5"
+                      className="flex items-center justify-between gap-2.5 rounded-lg border border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] px-3 py-2.5"
                     >
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-[12.5px] font-medium text-foreground">
@@ -712,7 +712,7 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
                             (connection.mode === 'remote' ? '远端设备' : '本机服务')}
                         </span>
                       </span>
-                      <span className="shrink-0 rounded-md border border-[var(--popover-hairline)] bg-background/70 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                      <span className="shrink-0 rounded-sm border border-[var(--popover-hairline)] bg-background/70 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
                         {connection.mode === 'remote' ? '远端' : '本机'}
                       </span>
                     </div>
@@ -728,7 +728,7 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
                           setHostOpen(false);
                           onOpenConnectNodes();
                         }}
-                        className="flex w-full items-center justify-between rounded-lg px-2 py-1 text-[11.5px] font-medium text-foreground/90 tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                        className="flex w-full items-center justify-between rounded-md px-2 py-1 text-[11.5px] font-medium text-foreground/90 tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
                       >
                         <span>切换其他设备</span>
                         <ArrowRight className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
@@ -800,7 +800,7 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
               >
                 <Popover.Popup
                   data-slot="context-strip-project-popover"
-                  className="composer-baseui-popup popover-glass w-[min(432px,calc(100vw-24px))] overflow-hidden rounded-2xl border border-[var(--popover-border)] p-0 text-[12px] text-popover-foreground outline-none"
+                  className="composer-baseui-popup popover-glass w-[min(432px,calc(100vw-24px))] overflow-hidden rounded-xl border border-[var(--popover-border)] p-0 text-[12px] text-popover-foreground outline-none"
                 >
                   <ProjectCommandPopoverBody
                     isSessionMode={isSessionProjectMode}
@@ -869,12 +869,12 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
               >
                 <Popover.Popup
                   data-slot="context-strip-draft-skills-popover"
-                  className="composer-baseui-popup popover-glass w-[min(340px,calc(100vw-24px))] overflow-hidden rounded-2xl border border-[var(--popover-border)] p-0 text-[12px] text-popover-foreground outline-none"
+                  className="composer-baseui-popup popover-glass w-[min(340px,calc(100vw-24px))] overflow-hidden rounded-xl border border-[var(--popover-border)] p-0 text-[12px] text-popover-foreground outline-none"
                 >
                   {/* 微沉页眉 */}
                   <div className="flex items-center justify-between gap-2 border-b border-[var(--popover-hairline)] bg-[var(--popover-rail)] px-3.5 py-2.5">
                     <div className="flex items-center gap-2">
-                      <span className="flex size-6 shrink-0 items-center justify-center rounded-lg border border-primary/25 bg-primary/12 text-primary">
+                      <span className="flex size-6 shrink-0 items-center justify-center rounded-md border border-primary/25 bg-primary/12 text-primary">
                         <Sparkles className="size-3.5" strokeWidth={1.8} />
                       </span>
                       <span className="text-[12.5px] font-semibold text-foreground">对话技能</span>
@@ -944,7 +944,7 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
                         <span>正在加载可用技能…</span>
                       </div>
                     ) : workspaceSkills.length === 0 ? (
-                      <div className="rounded-xl border border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] px-3.5 py-4 text-center">
+                      <div className="rounded-lg border border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] px-3.5 py-4 text-center">
                         <div className="text-[12.5px] font-medium text-foreground">
                           暂未发现可用技能
                         </div>
@@ -967,7 +967,7 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
                               type="button"
                               onClick={() => onToggleDraftSkill?.(sk.name)}
                               className={cn(
-                                'flex w-full items-start gap-2.5 rounded-[10px] px-2.5 py-2 text-left tx-fast cursor-pointer',
+                                'flex w-full items-start gap-2.5 rounded-md px-2.5 py-2 text-left tx-fast cursor-pointer',
                                 active
                                   ? 'bg-primary/8 ring-1 ring-primary/20'
                                   : 'hover:bg-accent/65',
@@ -975,7 +975,7 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
                             >
                               <span
                                 className={cn(
-                                  'mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-[5px] border tx-fast',
+                                  'mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-sm border tx-fast',
                                   active
                                     ? 'border-primary bg-primary text-primary-foreground'
                                     : 'border-input bg-background/70',
@@ -1078,12 +1078,12 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
             >
               <Popover.Popup
                 data-slot="context-strip-window-popover"
-                className="composer-baseui-popup popover-glass w-[min(308px,calc(100vw-24px))] overflow-hidden rounded-2xl border border-[var(--popover-border)] p-0 text-[12px] text-popover-foreground outline-none"
+                className="composer-baseui-popup popover-glass w-[min(308px,calc(100vw-24px))] overflow-hidden rounded-xl border border-[var(--popover-border)] p-0 text-[12px] text-popover-foreground outline-none"
               >
                 {/* 微沉页眉 */}
                 <div className="flex items-center justify-between gap-2 border-b border-[var(--popover-hairline)] bg-[var(--popover-rail)] px-3.5 py-2.5">
                   <div className="flex items-center gap-2">
-                    <span className="flex size-6 shrink-0 items-center justify-center rounded-lg border border-border/80 bg-background/70">
+                    <span className="flex size-6 shrink-0 items-center justify-center rounded-md border border-border/80 bg-background/70">
                       <svg
                         className="size-3.5 -rotate-90"
                         viewBox="0 0 20 20"
@@ -1115,13 +1115,13 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
                     {effectiveContextUsage.compacted ? (
                       <span
                         data-slot="context-strip-compacted-badge"
-                        className="shrink-0 rounded-md border border-primary/25 bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary"
+                        className="shrink-0 rounded-sm border border-primary/25 bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary"
                       >
                         已压缩
                       </span>
                     ) : null}
                     {effectiveContextUsage.modelDisplayName ? (
-                      <span className="max-w-[130px] truncate rounded-md border border-[var(--popover-hairline)] bg-background/60 px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground">
+                      <span className="max-w-[130px] truncate rounded-sm border border-[var(--popover-hairline)] bg-background/60 px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground">
                         {effectiveContextUsage.modelDisplayName}
                       </span>
                     ) : null}
@@ -1217,19 +1217,19 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
                       data-slot="context-strip-token-breakdown"
                       className="grid grid-cols-2 gap-1.5 tabular"
                     >
-                      <div className="rounded-[10px] border border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] px-2.5 py-2">
+                      <div className="rounded-lg border border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] px-2.5 py-2">
                         <div className="text-[10.5px] text-muted-foreground">输入</div>
                         <div className="mt-0.5 font-mono text-[12px] font-medium text-foreground">
                           {(effectiveContextUsage.inputTokens ?? 0).toLocaleString()}
                         </div>
                       </div>
-                      <div className="rounded-[10px] border border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] px-2.5 py-2">
+                      <div className="rounded-lg border border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] px-2.5 py-2">
                         <div className="text-[10.5px] text-muted-foreground">输出</div>
                         <div className="mt-0.5 font-mono text-[12px] font-medium text-foreground">
                           {(effectiveContextUsage.outputTokens ?? 0).toLocaleString()}
                         </div>
                       </div>
-                      <div className="rounded-[10px] border border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] px-2.5 py-2">
+                      <div className="rounded-lg border border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] px-2.5 py-2">
                         <div className="text-[10.5px] text-muted-foreground">思考</div>
                         <div
                           data-slot="context-strip-thought-tokens"
@@ -1243,7 +1243,7 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
                           {(effectiveContextUsage.thoughtTokens ?? 0).toLocaleString()}
                         </div>
                       </div>
-                      <div className="rounded-[10px] border border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] px-2.5 py-2">
+                      <div className="rounded-lg border border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] px-2.5 py-2">
                         <div className="text-[10.5px] text-muted-foreground">缓存命中</div>
                         <div className="mt-0.5 font-mono text-[12px] font-medium text-foreground">
                           {(effectiveContextUsage.cacheReadTokens ?? 0).toLocaleString()}
@@ -1264,7 +1264,7 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
                         setCtxOpen(false);
                         onCompactContext();
                       }}
-                      className="flex w-full items-center justify-between rounded-lg px-2 py-1 text-[11.5px] font-medium text-foreground/90 tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-45"
+                      className="flex w-full items-center justify-between rounded-md px-2 py-1 text-[11.5px] font-medium text-foreground/90 tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-45"
                     >
                       <span className="inline-flex items-center gap-1.5">
                         <Minimize2 className="size-3.5 text-primary" strokeWidth={1.8} />

@@ -75,7 +75,7 @@ export const ProjectsSection: React.FC<ProjectsSectionProps> = ({ focusRowId }) 
             <span className="inline-flex items-center gap-2">
               <FolderPlus className="size-4 text-primary" strokeWidth={1.75} />
               <span>添加项目文件夹</span>
-              <span className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-[11px] tabular text-muted-foreground">
+              <span className="rounded-sm bg-muted px-1.5 py-0.5 font-mono text-[11px] tabular text-muted-foreground">
                 {registeredCount} 个已授权
               </span>
             </span>

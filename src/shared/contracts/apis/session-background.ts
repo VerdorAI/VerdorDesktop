@@ -12,7 +12,10 @@ import type {
   CreateSessionInput,
   CreateSessionStreamEnvelope,
   DeleteSessionResponse__Output,
+  ForkSessionInput,
+  ForkSessionResponse__Output,
   GetSessionSnapshotResponse__Output,
+  ListSessionForkPointsResponse__Output,
   ListSessionMessagesResponse__Output,
   ListSessionsInput,
   SendSessionCommandInput,
@@ -177,6 +180,17 @@ export interface SessionBootstrapBridge {
 
   /** 订阅流式建会冷启动事件帧。 */
   onSessionBootstrapFrame(cb: (envelope: CreateSessionStreamEnvelope) => void): () => void;
+}
+
+/**
+ * `verdor.core.v1.SessionService` 增量扩展的会话历史分叉桥接契约。
+ */
+export interface SessionForkBridge {
+  /** 查询指定会话当前可分叉的历史消息锚点列表。 */
+  listSessionForkPoints(sessionId: string): Promise<ListSessionForkPointsResponse__Output>;
+
+  /** 从指定历史锚点或分支末梢创建平行顶层分叉会话。 */
+  forkSession(req: ForkSessionInput): Promise<ForkSessionResponse__Output>;
 }
 
 // ==============================

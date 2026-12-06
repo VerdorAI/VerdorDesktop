@@ -108,7 +108,7 @@ export const ModelSummaryView: React.FC<ModelSummaryViewProps> = ({ className })
 
       <div
         data-slot="model-summary-legacy-notice"
-        className="flex items-start gap-2 rounded-xl border border-border bg-muted/50 px-3.5 py-2.5 text-[12.5px] text-muted-foreground"
+        className="flex items-start gap-2 rounded-lg border border-border bg-muted/50 px-3.5 py-2.5 text-[12.5px] text-muted-foreground"
       >
         <ShieldCheck className="mt-0.5 size-4 shrink-0 text-primary" strokeWidth={1.75} />
         <span>
@@ -119,14 +119,14 @@ export const ModelSummaryView: React.FC<ModelSummaryViewProps> = ({ className })
       {error ? (
         <div
           role="alert"
-          className="space-y-2 rounded-xl border border-destructive/35 bg-destructive/8 px-3.5 py-2.5 text-[12.5px] text-foreground"
+          className="space-y-2 rounded-lg border border-destructive/35 bg-destructive/8 px-3.5 py-2.5 text-[12.5px] text-foreground"
         >
           <div className="flex items-center justify-between gap-2">
             <span className="font-medium text-destructive">暂时无法获取模型配置摘要</span>
             <button
               type="button"
               onClick={() => void loadSummary()}
-              className="rounded-md border border-border bg-card px-2 py-0.5 text-[11.5px] text-foreground hover:bg-accent"
+              className="rounded-sm border border-border bg-card px-2 py-0.5 text-[11.5px] text-foreground hover:bg-accent"
             >
               重试
             </button>

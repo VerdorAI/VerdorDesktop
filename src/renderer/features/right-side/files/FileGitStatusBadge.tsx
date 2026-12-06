@@ -124,7 +124,7 @@ export interface FileGitStatusBadgeProps {
 }
 
 const BADGE_BASE_CLASS =
-  'inline-flex size-[18px] shrink-0 items-center justify-center rounded-[4px] p-0 font-mono text-[10.5px] font-medium leading-none tabular-nums';
+  'inline-flex size-[18px] shrink-0 items-center justify-center rounded-sm p-0 font-mono text-[10.5px] font-medium leading-none tabular-nums';
 
 /**
  * `[Renderer]` 文件系统语义 Diff Label 胶囊（纯展示 / 点击直达 Diff 两用）。

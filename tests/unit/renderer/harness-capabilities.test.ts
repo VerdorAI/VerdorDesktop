@@ -26,6 +26,9 @@ const BAMBOO_HARNESS: HarnessInfo__Output = {
     supportsToolApproval: true,
     supportsSkillIsolation: false,
     supportsMcpOverride: false,
+    supportsSessionFork: true,
+    supportsQueueControl: true,
+    supportsStructuredUiPrompt: true,
   },
 };
 
@@ -48,6 +51,9 @@ const CLAUDE_CODE_HARNESS: HarnessInfo__Output = {
     supportsToolApproval: true,
     supportsSkillIsolation: false,
     supportsMcpOverride: false,
+    supportsSessionFork: false,
+    supportsQueueControl: false,
+    supportsStructuredUiPrompt: false,
   },
 };
 
@@ -70,6 +76,9 @@ const CODEX_HARNESS: HarnessInfo__Output = {
     supportsToolApproval: true,
     supportsSkillIsolation: false,
     supportsMcpOverride: false,
+    supportsSessionFork: false,
+    supportsQueueControl: false,
+    supportsStructuredUiPrompt: false,
   },
 };
 
@@ -92,6 +101,9 @@ const PI_UNAVAILABLE_HARNESS: HarnessInfo__Output = {
     supportsToolApproval: false,
     supportsSkillIsolation: false,
     supportsMcpOverride: false,
+    supportsSessionFork: false,
+    supportsQueueControl: false,
+    supportsStructuredUiPrompt: false,
   },
 };
 
@@ -148,6 +160,9 @@ describe('entities/harness/capabilities honest degradation & matrix', () => {
         supportsToolApproval: true,
         supportsSkillIsolation: false,
         supportsMcpOverride: false,
+        supportsSessionFork: false,
+        supportsQueueControl: false,
+        supportsStructuredUiPrompt: false,
       },
       'followUp',
     );
@@ -172,7 +187,7 @@ describe('entities/harness/capabilities honest degradation & matrix', () => {
     ]);
 
     expect(matrix.harnesses).toHaveLength(4);
-    expect(matrix.rows.length).toBe(11);
+    expect(matrix.rows.length).toBe(12);
 
     const undoRow = matrix.rows.find((r) => r.feature === 'checkpointUndo');
     expect(undoRow?.cells.map((c) => c.supported)).toEqual([true, false, false, false]);

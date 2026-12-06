@@ -91,6 +91,7 @@ function makeVirtualSession(
     lastReadSeq: '0',
     pendingContextDeltaCount: 0,
     pinned: false,
+    forkedFromSessionId: '',
     ...overrides,
   };
 }

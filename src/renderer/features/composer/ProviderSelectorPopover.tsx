@@ -189,7 +189,7 @@ export const ProviderPickerContent: React.FC<ProviderPickerContentProps> = ({
               onRequestClose?.();
               onForkToWelcome();
             }}
-            className="w-full rounded-lg border border-border bg-muted/45 px-2.5 py-1.5 text-[12px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
+            className="w-full rounded-md border border-border bg-muted/45 px-2.5 py-1.5 text-[12px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
           >
             换用其他智能体新建对话 →
           </button>
@@ -230,7 +230,7 @@ export const ProviderPickerContent: React.FC<ProviderPickerContentProps> = ({
                       if (closeOnSelect) onRequestClose?.();
                     }}
                     className={cn(
-                      'flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left tx-fast cursor-pointer',
+                      'flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left tx-fast cursor-pointer',
                       isSelected
                         ? 'bg-accent text-foreground'
                         : 'text-foreground hover:bg-accent/70',
@@ -287,7 +287,7 @@ export const ProviderPickerContent: React.FC<ProviderPickerContentProps> = ({
                       if (closeOnSelect) onRequestClose?.();
                     }}
                     className={cn(
-                      'flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left tx-fast cursor-pointer',
+                      'flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left tx-fast cursor-pointer',
                       isSelected
                         ? 'bg-accent text-foreground'
                         : 'text-foreground hover:bg-accent/70',
@@ -330,7 +330,7 @@ export const ProviderPickerContent: React.FC<ProviderPickerContentProps> = ({
               data-slot="provider-unavailable-toggle"
               aria-expanded={showUnavailable}
               onClick={() => setShowUnavailable((prev) => !prev)}
-              className="flex w-full items-center justify-between rounded-lg px-2 py-1 text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent/60"
+              className="flex w-full items-center justify-between rounded-md px-2 py-1 text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent/60"
             >
               <span>更多智能体 ({partitioned.unavailable.length})</span>
               <ChevronDown
@@ -350,7 +350,7 @@ export const ProviderPickerContent: React.FC<ProviderPickerContentProps> = ({
                     data-slot="provider-option-unavailable"
                     data-provider-id={item.providerId}
                     onMouseEnter={() => setHoveredProviderId(item.providerId)}
-                    className="rounded-lg px-2.5 py-1.5 opacity-60 hover:bg-accent/40"
+                    className="rounded-md px-2.5 py-1.5 opacity-60 hover:bg-accent/40"
                   >
                     <div className="flex items-center justify-between gap-2 text-[12.5px]">
                       <span className="flex min-w-0 items-center gap-2">
@@ -449,7 +449,7 @@ export const ProviderSelectorPopover: React.FC<ProviderSelectorPopoverProps> = (
             : `选择智能体：当前 ${activeProvider.displayName}`
         }
         className={cn(
-          'inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-lg border border-border/85 bg-muted/35 px-2 text-[12px] text-foreground tx-fast cursor-pointer hover:bg-accent',
+          'inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-md border border-border/85 bg-muted/35 px-2 text-[12px] text-foreground tx-fast cursor-pointer hover:bg-accent',
           open && 'border-primary/50 bg-accent/80',
           className,
         )}

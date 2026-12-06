@@ -233,7 +233,7 @@ export const PermissionModePopover: React.FC<PermissionModePopoverProps> = ({
         data-permission-mode={modeOpt.currentValue || 'default'}
         data-permission-tone={activeTone}
         className={cn(
-          'inline-flex h-7 items-center gap-0.5 rounded-lg border border-border/80 bg-muted/45 p-0.5 text-[11px]',
+          'inline-flex h-7 items-center gap-0.5 rounded-md border border-border/80 bg-muted/45 p-0.5 text-[11px]',
           className,
         )}
       >
@@ -284,7 +284,7 @@ export const PermissionModePopover: React.FC<PermissionModePopoverProps> = ({
         aria-label={`执行权限：${activeLabel}`}
         title={activeHint ?? `执行权限：${activeLabel}`}
         className={cn(
-          'inline-flex h-7 max-w-[148px] items-center gap-1.5 whitespace-nowrap rounded-lg border px-2 text-[11.5px] tx-fast cursor-pointer disabled:pointer-events-none disabled:opacity-45',
+          'inline-flex h-7 max-w-[148px] items-center gap-1.5 whitespace-nowrap rounded-md border px-2 text-[11.5px] tx-fast cursor-pointer disabled:pointer-events-none disabled:opacity-45',
           activeTone === 'yolo'
             ? 'border-amber-soft bg-amber-soft font-medium text-foreground hover:opacity-90'
             : 'border-border/80 bg-muted/40 text-foreground/85 hover:bg-accent hover:text-foreground',
@@ -343,7 +343,7 @@ export const PermissionModePopover: React.FC<PermissionModePopoverProps> = ({
                     data-mode-value={choice.value}
                     onClick={() => void handleSelectMode(choice.value)}
                     className={cn(
-                      'flex w-full items-start justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left tx-fast cursor-pointer disabled:opacity-60',
+                      'flex w-full items-start justify-between gap-2 rounded-md px-2.5 py-1.5 text-left tx-fast cursor-pointer disabled:opacity-60',
                       selected
                         ? choiceTone === 'yolo'
                           ? 'bg-amber-soft text-foreground ring-1 border-amber-soft'

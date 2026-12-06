@@ -432,7 +432,7 @@ export const FloatingPlanPill = React.memo(function FloatingPlanPill({
           >
             <Popover.Popup
               data-slot="floating-plan-popover"
-              className="popover-glass w-[min(440px,calc(100vw-24px))] rounded-2xl border border-border p-3.5 text-[12.5px] text-popover-foreground outline-none"
+              className="popover-glass w-[min(440px,calc(100vw-24px))] rounded-xl border border-border p-3.5 text-[12.5px] text-popover-foreground outline-none"
             >
               <FloatingPlanListContent
                 entries={entries}

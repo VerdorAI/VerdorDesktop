@@ -15,6 +15,10 @@ export interface PendingApproval {
   'originSessionId'?: (string);
   'syncProjectIds'?: (string)[];
   'expandsParentScope'?: (boolean);
+  'interactionKind'?: (string);
+  'options'?: (string)[];
+  'placeholder'?: (string);
+  'prefill'?: (string);
 }
 
 export interface PendingApproval__Output {
@@ -30,4 +34,8 @@ export interface PendingApproval__Output {
   'originSessionId': (string);
   'syncProjectIds': (string)[];
   'expandsParentScope': (boolean);
+  'interactionKind': (string);
+  'options': (string)[];
+  'placeholder': (string);
+  'prefill': (string);
 }

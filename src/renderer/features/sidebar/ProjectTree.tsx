@@ -505,7 +505,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                               data-pinned={isPinned ? 'true' : 'false'}
                               data-active-subsessions={activeSubSessionCount}
                               className={cn(
-                                'relative flex h-[54px] w-full flex-col justify-between rounded-[10px] border px-2.5 py-2 pl-[11px] text-left tx-fast cursor-pointer',
+                                'relative flex h-[54px] w-full flex-col justify-between rounded-lg border px-2.5 py-2 pl-[11px] text-left tx-fast cursor-pointer',
                                 isActive
                                   ? 'border-sidebar-border bg-sidebar-accent text-foreground'
                                   : 'border-transparent text-sidebar-foreground hover:bg-sidebar-accent/55 hover:text-foreground',
@@ -541,7 +541,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                                       <span
                                         data-slot="session-sidebar-tag"
                                         className={cn(
-                                          'inline-flex h-[17px] max-w-[74px] items-center gap-1 truncate rounded-[5px] px-1.5 text-[10.5px] leading-none',
+                                          'inline-flex h-[17px] max-w-[74px] items-center gap-1 truncate rounded-sm px-1.5 text-[10.5px] leading-none',
                                           primaryTagColor.pillClassName,
                                         )}
                                       >
@@ -582,7 +582,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                                   {mountBadge ? (
                                     <span
                                       data-slot="session-mount-badge"
-                                      className="inline-flex h-[18px] max-w-[138px] items-center gap-1 truncate rounded-[5px] border border-sidebar-border/80 bg-foreground/[0.045] px-1.5 font-mono text-[10.5px] text-sidebar-foreground"
+                                      className="inline-flex h-[18px] max-w-[138px] items-center gap-1 truncate rounded-sm border border-sidebar-border/80 bg-foreground/[0.045] px-1.5 font-mono text-[10.5px] text-sidebar-foreground"
                                     >
                                       <FolderGit2
                                         className="size-[11px] shrink-0 text-primary/90"

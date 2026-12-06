@@ -347,7 +347,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
             }}
             placeholder="搜索对话、标签或模型…"
             aria-label="搜索对话、标签或模型"
-            className="h-8 w-full rounded-lg border border-sidebar-border bg-background pl-8 pr-[86px] text-[12.5px] text-foreground placeholder:text-muted-foreground tx-fast focus:border-primary focus-visible:outline-none"
+            className="h-8 w-full rounded-md border border-sidebar-border bg-background pl-8 pr-[86px] text-[12.5px] text-foreground placeholder:text-muted-foreground tx-fast focus:border-primary focus-visible:outline-none"
           />
           <button
             type="button"
@@ -364,7 +364,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
           type="button"
           data-slot="sidebar-new-chat"
           onClick={handleOpenNewChat}
-          className="flex h-8 w-full items-center justify-between rounded-lg bg-sidebar-accent/70 px-2.5 text-[13px] font-medium text-foreground tx-fast cursor-pointer hover:bg-sidebar-accent"
+          className="flex h-8 w-full items-center justify-between rounded-md bg-sidebar-accent/70 px-2.5 text-[13px] font-medium text-foreground tx-fast cursor-pointer hover:bg-sidebar-accent"
         >
           <span className="flex min-w-0 items-center gap-2">
             <Plus className="size-4 shrink-0 text-primary" strokeWidth={1.75} />
@@ -416,7 +416,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
                   }
                 }}
                 className={cn(
-                  'inline-flex h-6 items-center justify-center gap-1 rounded-[6px] text-[11.5px] tx-fast cursor-pointer whitespace-nowrap',
+                  'inline-flex h-6 items-center justify-center gap-1 rounded-md text-[11.5px] tx-fast cursor-pointer whitespace-nowrap',
                   active
                     ? 'bg-sidebar-accent font-medium text-foreground'
                     : 'text-muted-foreground hover:text-foreground',
@@ -441,7 +441,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
               aria-pressed={selectedFilterRepoId === null}
               onClick={() => setSelectedFilterRepoId(null)}
               className={cn(
-                'shrink-0 rounded-md px-2 py-0.5 text-[11px] tx-fast cursor-pointer',
+                'shrink-0 rounded-sm px-2 py-0.5 text-[11px] tx-fast cursor-pointer',
                 selectedFilterRepoId === null
                   ? 'bg-primary/15 font-medium text-primary'
                   : 'text-muted-foreground hover:bg-sidebar-accent/70 hover:text-foreground',
@@ -466,7 +466,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
                     }
                   }}
                   className={cn(
-                    'inline-flex max-w-[124px] shrink-0 items-center gap-1 truncate rounded-md px-2 py-0.5 font-mono text-[11px] tx-fast cursor-pointer',
+                    'inline-flex max-w-[124px] shrink-0 items-center gap-1 truncate rounded-sm px-2 py-0.5 font-mono text-[11px] tx-fast cursor-pointer',
                     active
                       ? 'bg-primary/15 font-medium text-primary'
                       : 'text-muted-foreground hover:bg-sidebar-accent/70 hover:text-foreground',

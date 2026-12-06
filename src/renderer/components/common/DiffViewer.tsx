@@ -337,7 +337,7 @@ export function DiffViewer({
     <div
       data-slot="diff-viewer"
       className={cn(
-        hideHeader ? 'min-w-0 text-foreground' : 'overflow-hidden rounded-xl border border-border bg-card text-foreground',
+        hideHeader ? 'min-w-0 text-foreground' : 'overflow-hidden rounded-lg border border-border bg-card text-foreground',
         className,
       )}
     >

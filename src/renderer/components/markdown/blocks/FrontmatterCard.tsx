@@ -84,7 +84,7 @@ export const FrontmatterCard = React.memo(function FrontmatterCard({
       data-slot="markdown-frontmatter"
       data-expanded={expanded ? 'true' : 'false'}
       className={cn(
-        'mb-4 overflow-hidden rounded-xl border border-border/80 bg-muted/35 text-foreground',
+        'mb-4 overflow-hidden rounded-lg border border-border/80 bg-muted/35 text-foreground',
         className,
       )}
     >

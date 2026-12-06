@@ -129,7 +129,7 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
             onClick={() => collapsePaneSheet(paneIdx)}
             aria-label="返回列表"
             title="返回列表"
-            className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg px-2 text-[12.5px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
+            className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md px-2 text-[12.5px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
           >
             <ArrowLeft className="size-4" strokeWidth={1.75} aria-hidden="true" />
             <span>返回列表</span>
@@ -156,7 +156,7 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
             onClick={() => setRightOpen(false)}
             aria-label="关闭回对话"
             title="关闭回对话"
-            className="flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+            className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
           >
             <X className="size-4" strokeWidth={1.75} aria-hidden="true" />
           </button>
@@ -179,7 +179,7 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
                 <div
                   key={tabId}
                   className={cn(
-                    'group inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border px-2 text-[12.5px] tx-fast',
+                    'group inline-flex h-7 shrink-0 items-center gap-1 rounded-md border px-2 text-[12.5px] tx-fast',
                     isActive
                       ? 'border-border bg-accent/85 font-medium text-foreground'
                       : 'border-transparent text-muted-foreground hover:bg-accent/50 hover:text-foreground',
@@ -223,7 +223,7 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
                   key={pluginTabId}
                   data-plugin-tab={slot.pluginId}
                   className={cn(
-                    'group inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border px-2 text-[12.5px] tx-fast',
+                    'group inline-flex h-7 shrink-0 items-center gap-1 rounded-md border px-2 text-[12.5px] tx-fast',
                     isActive
                       ? 'border-border bg-accent/85 font-medium text-foreground'
                       : 'border-transparent text-muted-foreground hover:bg-accent/50 hover:text-foreground',

@@ -16,6 +16,7 @@ import type { SessionSummary__Output } from '@shared/types/index';
 import { extractProjectName, formatRelativeTime } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { resolveSessionMounts, useProjectStore } from '@/stores/project.store';
+import { useSessionStore } from '@/stores/session.store';
 import { type SidebarSessionIndicator, useUiStore } from '@/stores/ui.store';
 import { parseSessionTimestamp } from './projectTreeHelpers';
 import { resolveTagColorOption, resolveTagIcon } from './tagRegistry';
@@ -119,6 +120,14 @@ export const SessionDetailHoverCard: React.FC<SessionDetailHoverCardProps> = ({
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const editSessionModalId = useUiStore((s) => s.editSessionModalId);
   const projectsById = useProjectStore((s) => s.projectsById);
+  const sessions = useSessionStore((s) => s.sessions);
+
+  const forkedFromTitle = React.useMemo(() => {
+    const sourceId = (session.forkedFromSessionId || '').trim();
+    if (!sourceId) return '';
+    const parent = sessions.find((item) => item.sessionId === sourceId);
+    return parent?.title?.trim() || sourceId;
+  }, [session.forkedFromSessionId, sessions]);
 
   const isBlocked = Boolean(disabled || editSessionModalId);
 
@@ -241,6 +250,16 @@ export const SessionDetailHoverCard: React.FC<SessionDetailHoverCardProps> = ({
                   {relativeTime}
                 </span>
               </div>
+
+              {forkedFromTitle ? (
+                <div
+                  data-slot="session-detail-forked-from"
+                  className="truncate text-[11px] text-muted-foreground"
+                  title={`分叉自 ${forkedFromTitle}`}
+                >
+                  分叉自 <span className="text-foreground/85">{forkedFromTitle}</span>
+                </div>
+              ) : null}
             </div>
 
             {/* 关联项目完整列表 */}
@@ -322,7 +341,7 @@ export const SessionDetailHoverCard: React.FC<SessionDetailHoverCardProps> = ({
                         data-tag-origin={isAi ? 'ai' : 'user'}
                         title={aiTooltip ?? binding.name}
                         className={cn(
-                          'inline-flex max-w-full items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium leading-tight',
+                          'inline-flex max-w-full items-center gap-1 rounded-sm px-2 py-0.5 text-[11px] font-medium leading-tight',
                           colorOpt.pillClassName,
                         )}
                       >
@@ -358,7 +377,7 @@ export const SessionDetailHoverCard: React.FC<SessionDetailHoverCardProps> = ({
                 type="button"
                 data-slot="session-detail-edit-button"
                 onClick={handleOpenEditModal}
-                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-border bg-secondary/75 px-2.5 py-1 text-[11.5px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
+                className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border bg-secondary/75 px-2.5 py-1 text-[11.5px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
               >
                 <Pencil className="size-3 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
                 <span>编辑对话…</span>

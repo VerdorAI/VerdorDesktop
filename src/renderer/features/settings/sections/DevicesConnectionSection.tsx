@@ -445,7 +445,7 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
                     data-slot={`settings-launch-mode-${opt.value}`}
                     onClick={() => handleSelectLaunchMode(opt.value)}
                     className={cn(
-                      'flex flex-col items-start gap-1.5 rounded-[8px] border p-3.5 text-left tx-fast cursor-pointer',
+                      'flex flex-col items-start gap-1.5 rounded-lg border p-3.5 text-left tx-fast cursor-pointer',
                       active
                         ? 'border-primary/60 bg-primary/6'
                         : 'border-border bg-background/60 hover:border-border hover:bg-muted/40',

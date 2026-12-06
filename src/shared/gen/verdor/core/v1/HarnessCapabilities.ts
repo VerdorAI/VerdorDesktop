@@ -12,6 +12,9 @@ export interface HarnessCapabilities {
   'supportsToolApproval'?: (boolean);
   'supportsSkillIsolation'?: (boolean);
   'supportsMcpOverride'?: (boolean);
+  'supportsSessionFork'?: (boolean);
+  'supportsQueueControl'?: (boolean);
+  'supportsStructuredUiPrompt'?: (boolean);
 }
 
 export interface HarnessCapabilities__Output {
@@ -25,4 +28,7 @@ export interface HarnessCapabilities__Output {
   'supportsToolApproval': (boolean);
   'supportsSkillIsolation': (boolean);
   'supportsMcpOverride': (boolean);
+  'supportsSessionFork': (boolean);
+  'supportsQueueControl': (boolean);
+  'supportsStructuredUiPrompt': (boolean);
 }

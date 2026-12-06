@@ -151,7 +151,7 @@ const TooltipContent = React.forwardRef<
             ref={ref}
             data-slot="tooltip-content"
             className={cn(
-              'verdor-baseui-popup overflow-hidden rounded-lg border border-border bg-popover px-2.5 py-1 text-[12px] text-popover-foreground shadow-md',
+              'verdor-baseui-popup overflow-hidden rounded-md border border-border bg-popover px-2.5 py-1 text-[12px] text-popover-foreground shadow-md',
               className,
             )}
             {...props}

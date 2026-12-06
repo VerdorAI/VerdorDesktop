@@ -243,7 +243,7 @@ export const ImageHoverCard = React.memo(function ImageHoverCard({
               type="button"
               data-slot="image-hover-open"
               onClick={handleOpen}
-              className="inline-flex shrink-0 items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/12"
+              className="inline-flex shrink-0 items-center gap-0.5 rounded-sm px-1.5 py-0.5 text-[11px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/12"
               title="在 Right Side 打开图片"
             >
               <span>打开</span>

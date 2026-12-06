@@ -312,7 +312,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
 
               <Command
                 loop
-                className="rounded-2xl bg-popover [&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[11.5px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground [&_[cmdk-group]]:px-1.5 [&_[cmdk-item]]:px-2.5 [&_[cmdk-item]]:py-2"
+                className="rounded-[inherit] bg-popover [&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[11.5px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground [&_[cmdk-group]]:px-1.5 [&_[cmdk-item]]:px-2.5 [&_[cmdk-item]]:py-2"
               >
                 <div className="relative flex items-center">
                   <div className="w-full">

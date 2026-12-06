@@ -127,7 +127,7 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
                     {item.description}
                   </div>
                 </div>
-                <kbd className="inline-flex shrink-0 items-center rounded-[6px] border border-border bg-muted px-2 py-1 font-mono text-[12px] font-medium text-foreground shadow-xs">
+                <kbd className="inline-flex shrink-0 items-center rounded-md border border-border bg-muted px-2 py-1 font-mono text-[12px] font-medium text-foreground shadow-xs">
                   {keyHint}
                 </kbd>
               </div>
@@ -151,7 +151,7 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
         <div className="space-y-4 p-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3">
-              <div className="flex size-11 shrink-0 items-center justify-center rounded-[10px] border border-border bg-background">
+              <div className="flex size-11 shrink-0 items-center justify-center rounded-lg border border-border bg-background">
                 <VerdorBrandIcon size={28} label="幽篁桌面端" />
               </div>
               <div>
@@ -159,7 +159,7 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
                   <span className="text-[15px] font-medium text-foreground">幽篁桌面端</span>
                   <span
                     data-slot="settings-about-desktop-version"
-                    className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-[11.5px] tabular text-foreground"
+                    className="rounded-sm bg-muted px-1.5 py-0.5 font-mono text-[11.5px] tabular text-foreground"
                   >
                     {DESKTOP_APP_VERSION}
                   </span>

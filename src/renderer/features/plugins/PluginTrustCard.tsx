@@ -56,7 +56,7 @@ export const PluginTrustCard: React.FC<PluginTrustCardProps> = ({ plugin }) => {
     <div
       data-slot="plugin-trust-card"
       data-plugin-id={plugin.pluginId}
-      className="space-y-3 rounded-xl border border-[var(--verdor-amber)]/40 bg-card p-3.5 text-[12px]"
+      className="space-y-3 rounded-lg border border-[var(--verdor-amber)]/40 bg-card p-3.5 text-[12px]"
     >
       <div className="flex items-start gap-2">
         <ShieldAlert className="mt-0.5 size-4 shrink-0 text-[var(--verdor-amber)]" aria-hidden="true" />
@@ -101,7 +101,7 @@ export const PluginTrustCard: React.FC<PluginTrustCardProps> = ({ plugin }) => {
           type="button"
           disabled={submitting}
           onClick={() => void handleDecision(false)}
-          className="inline-flex h-7 items-center rounded-lg border border-border bg-background px-2.5 text-[11.5px] text-muted-foreground cursor-pointer hover:text-foreground disabled:opacity-50"
+          className="inline-flex h-7 items-center rounded-md border border-border bg-background px-2.5 text-[11.5px] text-muted-foreground cursor-pointer hover:text-foreground disabled:opacity-50"
         >
           保持锁定
         </button>
@@ -110,7 +110,7 @@ export const PluginTrustCard: React.FC<PluginTrustCardProps> = ({ plugin }) => {
           data-plugin-approve-btn={plugin.pluginId}
           disabled={submitting}
           onClick={() => void handleDecision(true)}
-          className="inline-flex h-7 items-center gap-1 rounded-lg border border-primary bg-primary px-2.5 text-[11.5px] font-medium text-primary-foreground cursor-pointer hover:opacity-90 disabled:opacity-50"
+          className="inline-flex h-7 items-center gap-1 rounded-md border border-primary bg-primary px-2.5 text-[11.5px] font-medium text-primary-foreground cursor-pointer hover:opacity-90 disabled:opacity-50"
         >
           <ShieldCheck className="size-3.5" aria-hidden="true" />
           <span>信任并启用</span>

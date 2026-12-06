@@ -144,7 +144,7 @@ export const DocumentTocPopover = React.memo(function DocumentTocPopover({
                         onClick={() => handleSelect(heading)}
                         aria-current={isActive ? 'location' : undefined}
                         className={cn(
-                          'flex w-full items-center rounded-lg py-1.5 pr-2.5 text-left text-[12.5px] leading-snug tx-fast cursor-pointer',
+                          'flex w-full items-center rounded-md py-1.5 pr-2.5 text-left text-[12.5px] leading-snug tx-fast cursor-pointer',
                           HEADING_INDENT_CLASS[heading.level],
                           isActive
                             ? 'bg-accent/70 font-medium text-primary'

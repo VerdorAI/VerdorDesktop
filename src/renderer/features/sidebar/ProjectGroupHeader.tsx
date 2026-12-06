@@ -69,7 +69,7 @@ export const ProjectGroupHeader: React.FC<ProjectGroupHeaderProps> = ({
 }) => (
   <div
     className={cn(
-      'group flex h-8 items-center justify-between rounded-lg px-2 text-[13px] font-medium tx-fast hover:bg-sidebar-accent/70 hover:text-foreground',
+      'group flex h-8 items-center justify-between rounded-md px-2 text-[13px] font-medium tx-fast hover:bg-sidebar-accent/70 hover:text-foreground',
       hasActiveChild ? 'text-foreground' : 'text-sidebar-foreground',
     )}
   >

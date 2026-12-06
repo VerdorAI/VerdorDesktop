@@ -321,7 +321,7 @@ html:not([data-prose-font-custom="true"]) .verdor-markdown[data-md-preset="edito
   justify-content: center;
   width: 1.15em;
   height: 1.15em;
-  border-radius: 0.25rem;
+  border-radius: var(--verdor-radius-sm);
   font-family: var(--font-mono);
   font-size: 0.78em;
   font-weight: 500;
@@ -351,7 +351,7 @@ html:not([data-prose-font-custom="true"]) .verdor-markdown[data-md-preset="edito
 }
 
 .verdor-markdown .verdor-md-heading-highlight {
-  border-radius: 0.375rem;
+  border-radius: var(--verdor-radius-md);
   animation: verdor-md-heading-flash 1200ms ease-out;
 }
 
@@ -552,7 +552,7 @@ html:not([data-prose-font-custom="true"]) .verdor-markdown[data-md-preset="edito
   height: 15px;
   flex-shrink: 0;
   border: 1.25px solid color-mix(in srgb, var(--muted-foreground) 55%, var(--border));
-  border-radius: 4px;
+  border-radius: var(--verdor-radius-sm);
   background: var(--card);
   cursor: default;
   transition: background-color 140ms ease-out, border-color 140ms ease-out;
@@ -588,7 +588,7 @@ html:not([data-prose-font-custom="true"]) .verdor-markdown[data-md-preset="edito
   margin: 0.9em 0;
   padding: 0.56em 1em;
   border-inline-start: 3px solid color-mix(in srgb, var(--primary) 54%, var(--border));
-  border-radius: 0 0.5rem 0.5rem 0;
+  border-radius: 0 var(--verdor-radius-lg) var(--verdor-radius-lg) 0;
   background: color-mix(in srgb, var(--muted) 42%, transparent);
   font-family: var(--md-quote-font);
   color: color-mix(in srgb, var(--foreground) 82%, var(--muted-foreground));
@@ -640,7 +640,7 @@ html:not([data-prose-font-custom="true"]) .verdor-markdown[data-md-preset="edito
 }
 
 .verdor-markdown mark {
-  border-radius: 0.25rem;
+  border-radius: var(--verdor-radius-sm);
   background: color-mix(in srgb, var(--verdor-amber) 18%, transparent);
   padding: 0.04em 0.28em;
   color: var(--foreground);
@@ -672,7 +672,7 @@ html:not([data-prose-font-custom="true"]) .verdor-markdown[data-md-preset="edito
 .verdor-markdown [data-streamdown="inline-code"],
 .verdor-markdown :not(pre) > code:not([class*="language-"]) {
   border: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
-  border-radius: 0.375rem;
+  border-radius: var(--verdor-radius-md);
   background: color-mix(in srgb, var(--muted) 82%, transparent);
   padding: var(--md-code-pad-y) var(--md-code-pad-x);
   font-family: var(--font-mono);
@@ -694,7 +694,7 @@ html:not([data-prose-font-custom="true"]) .verdor-markdown[data-md-preset="edito
   align-items: center;
   border: 1px solid var(--border);
   border-bottom-width: 2px;
-  border-radius: 0.35rem;
+  border-radius: var(--verdor-radius-sm);
   background: var(--muted);
   padding: 0.05em 0.38em;
   font-family: var(--font-mono);
@@ -714,7 +714,7 @@ html:not([data-prose-font-custom="true"]) .verdor-markdown[data-md-preset="edito
   min-width: 1.35em;
   padding: 0.08em 0.32em;
   margin-inline: 0.1em;
-  border-radius: 0.3rem;
+  border-radius: var(--verdor-radius-sm);
   background: color-mix(in srgb, var(--verdor-lapis) 12%, transparent);
   color: var(--label-file);
   font-family: var(--font-mono);
@@ -772,7 +772,7 @@ html:not([data-prose-font-custom="true"]) .verdor-markdown[data-md-preset="edito
 .verdor-markdown details {
   margin: 0.85em 0;
   border: 1px solid var(--border);
-  border-radius: 0.625rem;
+  border-radius: var(--verdor-radius-lg);
   background: color-mix(in srgb, var(--card) 75%, transparent);
   overflow: hidden;
 }
@@ -835,7 +835,7 @@ html:not([data-prose-font-custom="true"]) .verdor-markdown[data-md-preset="edito
   margin: 0.95em 0;
   padding: 0;
   overflow: hidden;
-  border-radius: 0.75rem;
+  border-radius: var(--verdor-radius-lg);
   border: 1px solid var(--border);
   background: var(--card);
 }
@@ -919,6 +919,6 @@ html:not([data-prose-font-custom="true"]) .verdor-markdown[data-md-preset="edito
 
 .verdor-markdown img {
   max-width: 100%;
-  border-radius: 0.625rem;
+  border-radius: var(--verdor-radius-lg);
   border: 1px solid var(--border);
 }

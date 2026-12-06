@@ -145,7 +145,7 @@ export const CheckpointsTab: React.FC<CheckpointsTabProps> = ({ className }) => 
       {!undoEval.supported ? (
         <div
           role="status"
-          className="flex items-start gap-2 rounded-xl border border-border bg-muted/55 px-3 py-2.5 text-[12.5px] leading-relaxed text-muted-foreground"
+          className="flex items-start gap-2 rounded-lg border border-border bg-muted/55 px-3 py-2.5 text-[12.5px] leading-relaxed text-muted-foreground"
         >
           <AlertCircle className="mt-0.5 size-4 shrink-0 text-amber" strokeWidth={1.75} />
           <span>
@@ -155,7 +155,7 @@ export const CheckpointsTab: React.FC<CheckpointsTabProps> = ({ className }) => 
       ) : null}
 
       {/* 快捷 /undo 与 /redo 操作栏 */}
-      <div className="flex items-center justify-between gap-2 rounded-xl border border-border bg-muted/40 px-3 py-2">
+      <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2">
         <div className="text-[12.5px] text-muted-foreground">
           可回退点：<span className="font-mono font-medium text-foreground tabular">{undoCount}</span>
         </div>
@@ -215,7 +215,7 @@ export const CheckpointsTab: React.FC<CheckpointsTabProps> = ({ className }) => 
           {checkpoints.map((cp, idx) => (
             <div
               key={cp.id}
-              className="rounded-xl border border-border bg-card p-3.5"
+              className="rounded-lg border border-border bg-card p-3.5"
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="truncate font-mono text-[12.5px] font-medium text-foreground">

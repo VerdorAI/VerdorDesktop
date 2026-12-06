@@ -2,9 +2,11 @@ import * as React from 'react';
 import { AlertTriangle, ArrowDown, Loader2, RefreshCw, X } from 'lucide-react';
 import { VirtualList, type VirtualListHandle } from '@/components/common/VirtualList';
 import { VerdorBrandIcon } from '@/components/icons/index';
+import { evaluateHarnessFeature } from '@/entities/harness/capabilities';
 import type { TimelineTurn } from '@/entities/timeline/index';
 import { cn } from '@/lib/utils';
 import { isAskUserQuestionToolName } from '@/features/approval/index';
+import { getVerdorClient } from '@/platform';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
@@ -76,6 +78,78 @@ export function ChatTimeline({
   );
   const harnesses = useConnectionStore((s) => s.connection.harnesses);
   const chatStageStyle = useUiStore((s) => s.chatStageStyle);
+  const pushToast = useUiStore((s) => s.pushToast);
+
+  const mountedRef = React.useRef(true);
+  const activeSessionIdRef = React.useRef(activeSessionId);
+  const forkGenRef = React.useRef(0);
+
+  React.useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      forkGenRef.current += 1;
+    };
+  }, []);
+
+  React.useEffect(() => {
+    activeSessionIdRef.current = activeSessionId;
+    forkGenRef.current += 1;
+  }, [activeSessionId]);
+
+  const canForkSession = React.useMemo(() => {
+    if (!activeSessionId || hasActiveTurn) return false;
+    const matchedHarness = harnesses.find((h) => h.kind === sessionSummary?.harnessKind);
+    const target =
+      matchedHarness && capabilities
+        ? { ...matchedHarness, capabilities }
+        : (capabilities ?? matchedHarness ?? null);
+    return evaluateHarnessFeature(target, 'sessionFork').supported;
+  }, [activeSessionId, capabilities, harnesses, hasActiveTurn, sessionSummary?.harnessKind]);
+
+  const handleForkFromTurn = React.useCallback(
+    async (turn: TimelineTurn, userText?: string) => {
+      const targetSessionId = activeSessionIdRef.current;
+      if (!targetSessionId || hasActiveTurn) return;
+      const myGen = ++forkGenRef.current;
+      const isStale = () =>
+        !mountedRef.current ||
+        activeSessionIdRef.current !== targetSessionId ||
+        forkGenRef.current !== myGen;
+      const firstUser = turn.items.find((item) => item.kind === 'user');
+      const rawCandidate = (userText ?? (firstUser?.kind === 'user' ? firstUser.text : '')).trim();
+      const normalize = (value: string) => value.replace(/\s+/g, ' ').trim();
+      const normalizedTarget = normalize(rawCandidate);
+      try {
+        const resp = await getVerdorClient().listSessionForkPoints(targetSessionId);
+        if (isStale()) return;
+        const points = resp.points ?? [];
+        if (points.length === 0) {
+          pushToast('当前会话暂无可分叉节点', 'error');
+          return;
+        }
+        const matched =
+          points.find((p) => p.text.trim() === rawCandidate) ??
+          points.find((p) => normalize(p.text) === normalizedTarget) ??
+          (points.length === 1 ? points[0] : undefined);
+        if (!matched) {
+          pushToast('未能匹配对应的可分叉对话节点', 'error');
+          return;
+        }
+        await useSessionStore.getState().forkFromSession({
+          sessionId: targetSessionId,
+          entryId: matched.entryId,
+        });
+        if (isStale()) return;
+        pushToast('已分叉创建新对话');
+      } catch (err) {
+        if (!isStale()) {
+          pushToast(err instanceof Error ? err.message : '分叉对话失败', 'error');
+        }
+      }
+    },
+    [hasActiveTurn, pushToast],
+  );
 
   const stageMaxWidthClass =
     chatStageStyle === 'precision-workbench'
@@ -249,6 +323,8 @@ export function ChatTimeline({
             chatStageStyle={chatStageStyle}
             animatedStepIds={animatedStepIdsRef.current}
             capabilities={capabilities}
+            canFork={canForkSession}
+            onForkFromTurn={handleForkFromTurn}
             onOpenDiff={onOpenDiff}
             onOpenCheckpoints={onOpenCheckpoints}
           />
@@ -257,8 +333,10 @@ export function ChatTimeline({
     },
     [
       blockedQuestionToolIds,
+      canForkSession,
       capabilities,
       chatStageStyle,
+      handleForkFromTurn,
       hasActiveTurn,
       lastCommittedTurnId,
       onOpenCheckpoints,
@@ -281,7 +359,7 @@ export function ChatTimeline({
     <div
       role="status"
       data-slot="stream-gap-notice"
-      className="mx-auto mb-3 flex w-full max-w-[740px] items-center justify-between gap-2 rounded-xl border border-amber/30 bg-card px-3.5 py-2 text-[12.5px] text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.03)]"
+      className="mx-auto mb-3 flex w-full max-w-[740px] items-center justify-between gap-2 rounded-lg border border-amber/30 bg-card px-3.5 py-2 text-[12.5px] text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.03)]"
     >
       <div className="flex min-w-0 items-center gap-2">
         <RefreshCw className="size-3.5 shrink-0 text-amber" strokeWidth={1.75} />
@@ -302,7 +380,7 @@ export function ChatTimeline({
     <div
       role="alert"
       data-slot="timeline-error-notice"
-      className="mx-auto mb-3 flex w-full max-w-[740px] items-center gap-2 rounded-xl border border-destructive/30 bg-card px-3.5 py-2 text-[12.5px] text-destructive"
+      className="mx-auto mb-3 flex w-full max-w-[740px] items-center gap-2 rounded-lg border border-destructive/30 bg-card px-3.5 py-2 text-[12.5px] text-destructive"
     >
       <AlertTriangle className="size-3.5 shrink-0" strokeWidth={1.75} />
       <span className="min-w-0 break-words">{lastError}</span>
@@ -451,6 +529,8 @@ export function ChatTimeline({
                   isHydrated={turn.turnId !== firstScreenAnimatedTurnId}
                   animatedStepIds={animatedStepIdsRef.current}
                   capabilities={capabilities}
+                  canFork={canForkSession}
+                  onForkFromTurn={handleForkFromTurn}
                   onOpenDiff={onOpenDiff}
                   onOpenCheckpoints={onOpenCheckpoints}
                 />

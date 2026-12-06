@@ -161,7 +161,7 @@ export const GitChangesTab: React.FC<GitChangesTabProps> = ({ className }) => {
   return (
     <div className={cn('space-y-3.5', className)}>
       {/* 仓库分支与提交摘要顶栏 */}
-      <div className="flex items-center justify-between gap-2 rounded-xl border border-border bg-muted/40 px-3 py-2">
+      <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2">
         <div className="flex min-w-0 items-center gap-2 text-[12.5px]">
           <GitBranch className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
           <span className="truncate font-mono font-medium text-foreground">
@@ -217,7 +217,7 @@ export const GitChangesTab: React.FC<GitChangesTabProps> = ({ className }) => {
           <div
             role="listbox"
             aria-label="变更文件列表"
-            className="max-h-56 divide-y divide-border overflow-y-auto rounded-xl border border-border bg-background/50"
+            className="max-h-56 divide-y divide-border overflow-y-auto rounded-lg border border-border bg-background/50"
           >
             {files.map((file) => {
               const selected = activeFile?.path === file.path;

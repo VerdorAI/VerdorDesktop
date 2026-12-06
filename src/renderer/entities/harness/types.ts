@@ -26,7 +26,8 @@ export type HarnessFeatureKey =
   | 'streaming'
   | 'coreModelCatalog'
   | 'slashCommands'
-  | 'multimodal';
+  | 'multimodal'
+  | 'sessionFork';
 
 /**
  * 单项能力的 UI 诚实降级状态徽章标识。

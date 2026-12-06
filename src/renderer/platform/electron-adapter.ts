@@ -36,6 +36,8 @@ import {
   DiscardWorkspaceFilesResponse__Output,
   FetchProviderModelsInput,
   FetchProviderModelsResponse__Output,
+  ForkSessionInput,
+  ForkSessionResponse__Output,
   GetConfigSummaryResponse__Output,
   type ExternalPluginInspectionDto,
   type InspectExternalPluginInput,
@@ -63,6 +65,7 @@ import {
   ListDirectoryResponse__Output,
   ListPluginsInput,
   ListPluginsResult,
+  ListSessionForkPointsResponse__Output,
   ListSessionMessagesResponse__Output,
   ListSessionsInput,
   ListSkillsInput,
@@ -345,6 +348,22 @@ export class ElectronIpcAdapter implements VerdorClient {
       return this.bridge.deleteTagDefinition(tagId);
     }
     return Promise.resolve();
+  }
+
+  /** 查询指定会话当前可分叉的历史消息锚点列表。 */
+  listSessionForkPoints(sessionId: string): Promise<ListSessionForkPointsResponse__Output> {
+    if (typeof this.bridge.listSessionForkPoints === 'function') {
+      return this.bridge.listSessionForkPoints(sessionId);
+    }
+    return Promise.reject(new Error('当前连接暂不支持查询对话分叉点'));
+  }
+
+  /** 从指定历史锚点或分支末梢创建平行顶层分叉会话。 */
+  forkSession(req: ForkSessionInput): Promise<ForkSessionResponse__Output> {
+    if (typeof this.bridge.forkSession === 'function') {
+      return this.bridge.forkSession(req);
+    }
+    return Promise.reject(new Error('当前连接暂不支持从历史位置分叉对话'));
   }
 
   /** 在指定工作区下创建交互式 PTY 用户终端任务。 */

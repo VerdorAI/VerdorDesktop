@@ -1,35 +1,73 @@
-import * as React from 'react';
-import { FileTypeColorIcon } from '@/components/icons';
-import { cn } from '@/lib/utils';
-import { useUiStore } from '@/stores/ui.store';
-import { FILE_GIT_STATUS_META, normalizeFileGitStatus } from '../files/FileGitStatusBadge';
-import { gitStatusLetter, isGitConflict } from './gitChanges';
-import { getFileBasename, type EnrichedGitFile } from '../rightPaneUtils';
+import * as React from "react";
+import { FileTypeColorIcon } from "@/components/icons";
+import { cn } from "@/lib/utils";
+import { useUiStore } from "@/stores/ui.store";
+import {
+  FILE_GIT_STATUS_META,
+  normalizeFileGitStatus,
+} from "../files/FileGitStatusBadge";
+import { gitStatusLetter, isGitConflict } from "./gitChanges";
+import { getFileBasename, type EnrichedGitFile } from "../rightPaneUtils";
 
-export function GitChangeRow({ file, active, onSelect, children, className, style, ...props }: {
+export function GitChangeRow({
+  file,
+  active,
+  onSelect,
+  children,
+  className,
+  style,
+  ...props
+}: {
   file: EnrichedGitFile;
   active: boolean;
   onSelect: (event: React.MouseEvent<HTMLButtonElement>) => void;
-} & Omit<React.ComponentPropsWithRef<'div'>, 'onSelect'>) {
-  const rowHeight = useUiStore((state) => state.resolvedFonts.fileTreeRowHeightPx);
+} & Omit<React.ComponentPropsWithRef<"div">, "onSelect">) {
+  const rowHeight = useUiStore(
+    (state) => state.resolvedFonts.fileTreeRowHeightPx,
+  );
   const conflict = isGitConflict(file.status);
   const statusCode = normalizeFileGitStatus(file.status);
-  const statusTone = statusCode ? FILE_GIT_STATUS_META[statusCode].badgeClassName : 'bg-muted/60 text-muted-foreground';
+  const statusTone = statusCode
+    ? FILE_GIT_STATUS_META[statusCode].badgeClassName
+    : "bg-muted/60 text-muted-foreground";
   return (
-    <div {...props} title={file.path} data-slot="git-file-row" style={{ height: rowHeight, ...style }} className={cn(
-      'group flex items-center gap-1 px-2 text-xs hover:bg-accent/60',
-      active && 'bg-accent', conflict && 'shadow-[inset_2px_0_var(--verdor-amber)]', className,
-    )}>
-      <button type="button" className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
-        aria-pressed={active} onClick={onSelect}>
-        <FileTypeColorIcon filePath={file.path} size={14} className="shrink-0 grayscale" />
-        <span data-slot="git-file-name" className="truncate font-mono text-[length:var(--code-font-size)]">{getFileBasename(file.path)}</span>
+    <div
+      {...props}
+      title={file.path}
+      data-slot="git-file-row"
+      style={{ height: rowHeight, ...style }}
+      className={cn(
+        "group flex items-center gap-1 px-2 text-xs hover:bg-accent/60",
+        active && "bg-accent",
+        // 反例已修（spec/0008）：禁止用 inset box-shadow 画导引条（圆角行上会弯成弧），改独立 2px 直条元素
+        conflict &&
+          "relative before:absolute before:inset-y-0 before:left-0 before:my-auto before:h-4 before:w-0.5 before:content-[''] before:rounded-[1px] before:bg-[var(--verdor-amber)]",
+        className,
+      )}
+    >
+      <button
+        type="button"
+        className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+        aria-pressed={active}
+        onClick={onSelect}
+      >
+        <FileTypeColorIcon
+          filePath={file.path}
+          size={14}
+          className="shrink-0 grayscale"
+        />
+        <span
+          data-slot="git-file-name"
+          className="truncate font-mono text-[length:var(--code-font-size)]"
+        >
+          {getFileBasename(file.path)}
+        </span>
       </button>
       {children}
       <span
         data-slot="git-file-status"
         className={cn(
-          'inline-flex size-[18px] shrink-0 items-center justify-center rounded-[4px] p-0 font-mono text-[10.5px] font-medium leading-none tabular-nums',
+          "inline-flex size-[18px] shrink-0 items-center justify-center rounded-sm p-0 font-mono text-[10.5px] font-medium leading-none tabular-nums",
           statusTone,
         )}
       >
@@ -39,14 +77,18 @@ export function GitChangeRow({ file, active, onSelect, children, className, styl
   );
 }
 
-export function GitChangesEmptyState({ status }: { status: 'no-root' | 'non-repo' | 'loading' | 'filtered' | 'failed' | 'clean' }) {
+export function GitChangesEmptyState({
+  status,
+}: {
+  status: "no-root" | "non-repo" | "loading" | "filtered" | "failed" | "clean";
+}) {
   const text = {
-    'no-root': '请先选择工作区',
-    'non-repo': '当前目录不是 Git 仓库',
-    loading: '正在读取变更…',
-    filtered: '当前筛选没有匹配文件',
-    failed: 'Git 状态不可用',
-    clean: '暂无未提交变更',
+    "no-root": "请先选择工作区",
+    "non-repo": "当前目录不是 Git 仓库",
+    loading: "正在读取变更…",
+    filtered: "当前筛选没有匹配文件",
+    failed: "Git 状态不可用",
+    clean: "暂无未提交变更",
   };
   return <p className="p-3 text-xs text-muted-foreground">{text[status]}</p>;
 }

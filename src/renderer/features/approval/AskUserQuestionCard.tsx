@@ -338,7 +338,7 @@ export function AskUserQuestionCard({
       data-active-step={String(activeStep)}
       data-review-step={isReviewStep ? 'true' : 'false'}
       className={cn(
-        'rounded-xl border border-border bg-card p-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.03)] outline-none',
+        'rounded-lg border border-border bg-card p-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.03)] outline-none',
         className,
       )}
     >
@@ -559,7 +559,7 @@ export function AskUserQuestionCard({
                     aria-hidden="true"
                     className={cn(
                       'mt-[2px] flex size-4 shrink-0 items-center justify-center border tx-fast',
-                      currentQuestion.multiSelect ? 'rounded-[4px]' : 'rounded-full',
+                      currentQuestion.multiSelect ? 'rounded-sm' : 'rounded-full',
                       selected
                         ? 'border-primary bg-primary text-primary-foreground'
                         : 'border-muted-foreground/45 bg-background',
@@ -626,7 +626,7 @@ export function AskUserQuestionCard({
                   aria-hidden="true"
                   className={cn(
                     'flex size-4 shrink-0 items-center justify-center border tx-fast',
-                    currentQuestion.multiSelect ? 'rounded-[4px]' : 'rounded-full',
+                    currentQuestion.multiSelect ? 'rounded-sm' : 'rounded-full',
                     currentDraft.customEnabled
                       ? 'border-primary bg-primary text-primary-foreground'
                       : 'border-muted-foreground/45 bg-background',

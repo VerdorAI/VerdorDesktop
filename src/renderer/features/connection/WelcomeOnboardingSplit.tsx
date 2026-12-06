@@ -129,7 +129,7 @@ export const WelcomeOnboardingSplit: React.FC<WelcomeOnboardingSplitProps> = ({
           {/* 本机服务检测状态条 */}
           <div
             data-slot="onboarding-probe-status"
-            className="flex items-center gap-2.5 rounded-[11px] border border-border bg-muted/65 px-3.5 py-2.5 text-[12.5px] text-foreground"
+            className="flex items-center gap-2.5 rounded-lg border border-border bg-muted/65 px-3.5 py-2.5 text-[12.5px] text-foreground"
           >
             <StatusIndicator
               status={probeAlive ? 'connected' : probingLocal ? 'connecting' : 'idle'}
@@ -168,7 +168,7 @@ export const WelcomeOnboardingSplit: React.FC<WelcomeOnboardingSplitProps> = ({
             <div
               role="alert"
               data-slot="onboarding-error-banner"
-              className="space-y-2.5 rounded-xl border border-destructive/35 bg-destructive/8 px-3.5 py-3 text-[12.5px] text-foreground"
+              className="space-y-2.5 rounded-lg border border-destructive/35 bg-destructive/8 px-3.5 py-3 text-[12.5px] text-foreground"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-medium text-destructive">无法启动本机服务</span>
@@ -238,7 +238,7 @@ export const WelcomeOnboardingSplit: React.FC<WelcomeOnboardingSplitProps> = ({
               data-action="onboarding-start-btn"
               loadingText="正在连接…"
               onClick={onSaveAndEnter}
-              className="h-11 rounded-[10px] bg-primary px-6 text-[14px] font-semibold text-primary-foreground shadow-sm hover:bg-primary/90 active:scale-[0.988]"
+              className="h-11 rounded-lg bg-primary px-6 text-[14px] font-semibold text-primary-foreground shadow-sm hover:bg-primary/90 active:scale-[0.988]"
             >
               <span>保存并进入工作台</span>
               <ArrowRight className="size-4" strokeWidth={1.8} />
@@ -248,7 +248,7 @@ export const WelcomeOnboardingSplit: React.FC<WelcomeOnboardingSplitProps> = ({
               type="button"
               data-slot="onboarding-other-nodes-btn"
               onClick={onExploreManualNodes}
-              className="inline-flex items-center gap-1 rounded-lg px-2.5 py-2 text-[13px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-primary"
+              className="inline-flex items-center gap-1 rounded-md px-2.5 py-2 text-[13px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-primary"
             >
               <span>连接其他设备</span>
               <ChevronDown className="size-3.5" strokeWidth={1.75} />
@@ -265,7 +265,7 @@ export const WelcomeOnboardingSplit: React.FC<WelcomeOnboardingSplitProps> = ({
       {/* 右侧 56%：日和竹影障子门画屏 */}
       <aside
         aria-label="日和竹影障子门"
-        className="relative m-1.5 mb-5 mr-5 hidden min-h-[560px] flex-col justify-between overflow-hidden rounded-[20px] border border-border p-7 shadow-[var(--shadow-float-panel)] md:mx-7 md:mb-6 md:flex lg:m-1 lg:mb-5 lg:mr-5"
+        className="relative m-1.5 mb-5 mr-5 hidden min-h-[560px] flex-col justify-between overflow-hidden rounded-2xl border border-border p-7 shadow-[var(--shadow-float-panel)] md:mx-7 md:mb-6 md:flex lg:m-1 lg:mb-5 lg:mr-5"
         style={{
           background: [
             'linear-gradient(132deg, rgba(255, 253, 244, 0.76) 0%, rgba(250, 246, 233, 0.34) 40%, rgba(226, 220, 204, 0.46) 78%, rgba(213, 207, 190, 0.68) 100%)',
@@ -290,7 +290,7 @@ export const WelcomeOnboardingSplit: React.FC<WelcomeOnboardingSplitProps> = ({
         {/* @sop-exempt-hex: shoji-illustration-end */}
 
         {/* 左下角实时启动方式状态浮笺（采用语义变量，双主题下均保持清晰对比度） */}
-        <div className="relative z-[2] flex max-w-[390px] items-stretch gap-3 self-start rounded-[12px] border border-border bg-card/92 px-3.5 py-2.5 shadow-[var(--shadow-popover)] backdrop-blur-md">
+        <div className="relative z-[2] flex max-w-[390px] items-stretch gap-3 self-start rounded-xl border border-border bg-card/92 px-3.5 py-2.5 shadow-[var(--shadow-popover)] backdrop-blur-md">
           <span
             aria-hidden="true"
             className={cn(
@@ -307,7 +307,7 @@ export const WelcomeOnboardingSplit: React.FC<WelcomeOnboardingSplitProps> = ({
               <span className="truncate text-[12.5px] font-semibold text-card-foreground">
                 {runtimeTitle}
               </span>
-              <span className="shrink-0 rounded-md border border-primary/20 bg-primary/10 px-1.5 py-0.5 text-[10.5px] font-medium text-primary">
+              <span className="shrink-0 rounded-sm border border-primary/20 bg-primary/10 px-1.5 py-0.5 text-[10.5px] font-medium text-primary">
                 {runtimeBadge}
               </span>
             </div>
@@ -354,9 +354,9 @@ function LaunchModePaperOption({
       data-mode-option={modeKey}
       onClick={onClick}
       className={cn(
-        'group relative flex w-full items-start justify-between gap-3.5 rounded-[13px] border px-4.5 py-4 text-left tx-fast cursor-pointer',
+        'group relative flex w-full items-start justify-between gap-3.5 rounded-lg border px-4.5 py-4 text-left tx-fast cursor-pointer',
         active
-          ? 'border-primary bg-card ring-1 ring-primary/60 shadow-sm'
+          ? 'border-primary bg-card ring-1 ring-primary/60'
           : 'border-border bg-card/85 hover:-translate-y-[1px] hover:border-primary/45 hover:bg-card hover:shadow-sm',
       )}
     >

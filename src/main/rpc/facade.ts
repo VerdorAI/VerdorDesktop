@@ -17,6 +17,8 @@ import type {
   ExternalPluginInspectionDto,
   FetchProviderModelsInput,
   FetchProviderModelsResponse__Output,
+  ForkSessionInput,
+  ForkSessionResponse__Output,
   GetConfigSummaryResponse__Output,
   GetDiagnosticsResponse__Output,
   GetGitStatusResponse__Output,
@@ -38,6 +40,7 @@ import type {
   ListPluginsResult,
   ListProjectsInput,
   ListProjectsResult,
+  ListSessionForkPointsResponse__Output,
   ListSessionMessagesResponse__Output,
   ListSessionsInput,
   ListSkillsInput,
@@ -443,6 +446,22 @@ export class VerdorRpcFacade extends EventEmitter {
   /** 删除全局会话标签定义，详见 {@link SessionRpcService.deleteTagDefinition}。 */
   public deleteTagDefinition(tagId: string, nodeId?: string): Promise<void> {
     return this.sessionService.deleteTagDefinition(tagId, nodeId);
+  }
+
+  /** 查询可分叉历史消息锚点列表，详见 {@link SessionRpcService.listSessionForkPoints}。 */
+  public listSessionForkPoints(
+    sessionId: string,
+    nodeId?: string,
+  ): Promise<ListSessionForkPointsResponse__Output> {
+    return this.sessionService.listSessionForkPoints(sessionId, nodeId);
+  }
+
+  /** 分叉出平行顶层新会话，详见 {@link SessionRpcService.forkSession}。 */
+  public forkSession(
+    req: ForkSessionInput,
+    nodeId?: string,
+  ): Promise<ForkSessionResponse__Output> {
+    return this.sessionService.forkSession(req, nodeId);
   }
 
   /** 创建用户交互式 PTY 终端任务，详见 {@link BackgroundRpcService.createUserTerminal}。 */

@@ -94,6 +94,6 @@ export const TONE_BADGE_CLASS: Record<PluginSemanticTone, string> = {
  */
 export const SURFACE_CLASS: Record<PluginSemanticSurface, string> = {
   base: 'bg-background',                                      // 基础画布背景
-  card: 'rounded-xl border border-border bg-card p-3',        // 标准卡片容器
-  elevated: 'rounded-xl border border-border bg-popover p-3 shadow-sm', // 浮层阴影卡片容器
+  card: 'rounded-lg border border-border bg-card p-3',        // 标准卡片容器
+  elevated: 'rounded-lg border border-border bg-popover p-3 shadow-sm', // 浮层阴影卡片容器
 };

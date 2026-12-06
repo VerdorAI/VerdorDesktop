@@ -86,6 +86,10 @@ const FEATURE_META: Readonly<
     label: '多模态附件',
     description: '支持图像等非纯文本上下文输入',
   },
+  sessionFork: {
+    label: '对话分叉',
+    description: '支持从任意历史发言位置分叉出平行新对话',
+  },
 });
 
 // 对比矩阵与摘要汇总使用的固定特性遍历顺序。
@@ -101,6 +105,7 @@ const ORDERED_FEATURES: readonly HarnessFeatureKey[] = Object.freeze([
   'coreModelCatalog',
   'slashCommands',
   'multimodal',
+  'sessionFork',
 ]);
 
 function resolveDisplayName(harness?: HarnessInfo__Output | null): string {
@@ -137,6 +142,9 @@ function defaultCapabilitiesForKind(kind?: HarnessKind | string): HarnessCapabil
       supportsToolApproval: true,
       supportsSkillIsolation: false,
       supportsMcpOverride: false,
+      supportsSessionFork: false,
+      supportsQueueControl: false,
+      supportsStructuredUiPrompt: false,
     };
   }
   return {
@@ -150,6 +158,9 @@ function defaultCapabilitiesForKind(kind?: HarnessKind | string): HarnessCapabil
     supportsToolApproval: false,
     supportsSkillIsolation: false,
     supportsMcpOverride: false,
+    supportsSessionFork: false,
+    supportsQueueControl: false,
+    supportsStructuredUiPrompt: false,
   };
 }
 
@@ -349,6 +360,7 @@ export function evaluateHarnessFeature(
         kind === 'HARNESS_KIND_BAMBOO' ||
         kind === 'HARNESS_KIND_CLAUDE_CODE' ||
         kind === 'HARNESS_KIND_ANTIGRAVITY' ||
+        kind === 'HARNESS_KIND_PI' ||
         caps.usesCoreModelCatalog;
       return supported
         ? { feature, label: meta.label, supported: true, badge: 'supported', reason: null }
@@ -360,6 +372,17 @@ export function evaluateHarnessFeature(
             reason: `${displayName} 当前仅支持纯文本与代码引用，不支持多模态图像附件`,
           };
     }
+
+    case 'sessionFork':
+      return caps.supportsSessionFork
+        ? { feature, label: meta.label, supported: true, badge: 'supported', reason: null }
+        : {
+            feature,
+            label: meta.label,
+            supported: false,
+            badge: 'degraded',
+            reason: `${displayName} 暂不支持从历史发言位置原生分叉对话`,
+          };
   }
 }
 

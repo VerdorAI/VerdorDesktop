@@ -154,7 +154,7 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
                 viewId={pane.selectedItemPath || 'main'}
               />
             ) : (
-              <div className="space-y-3 rounded-xl border border-border bg-card p-4">
+              <div className="space-y-3 rounded-lg border border-border bg-card p-4">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-mono text-[12px] font-medium text-foreground">
                     {pane.selectedItemPath || `${slot.title}详情`}
@@ -177,7 +177,7 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
             showSheet ? 'w-[280px] shrink-0 border-l border-border' : 'w-full flex-1',
           )}
         >
-          <div className="flex shrink-0 items-center justify-between gap-2 rounded-xl border border-border bg-muted/45 px-3 py-2 text-[12px]">
+          <div className="flex shrink-0 items-center justify-between gap-2 rounded-lg border border-border bg-muted/45 px-3 py-2 text-[12px]">
             <span className="flex min-w-0 items-center gap-1.5 font-medium text-foreground">
               <RightPluginIcon icon={slot.icon} className="size-3.5 shrink-0 text-primary" />
               <span className="truncate">{slot.title}</span>
@@ -186,7 +186,7 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
 
           <div
             data-plugin-view-slot="compact"
-            className="space-y-2.5 rounded-xl border border-dashed border-border bg-background/50 p-3.5 text-[12px]"
+            className="space-y-2.5 rounded-lg border border-dashed border-border bg-background/50 p-3.5 text-[12px]"
           >
             {hasLivePlugin ? (
               <PluginPaneContent pluginId={slot.pluginId} slot="compact" />
@@ -207,7 +207,7 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
                       pane.selectedItemPath || `${slot.pluginId}/overview`,
                     )
                   }
-                  className="inline-flex h-7 items-center rounded-lg border border-border bg-card px-2.5 text-[11.5px] font-medium text-foreground tx-fast cursor-pointer hover:border-primary/50 hover:text-primary"
+                  className="inline-flex h-7 items-center rounded-md border border-border bg-card px-2.5 text-[11.5px] font-medium text-foreground tx-fast cursor-pointer hover:border-primary/50 hover:text-primary"
                 >
                   {showSheet ? '刷新详情视图' : '展开详情'}
                 </button>

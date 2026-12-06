@@ -222,7 +222,7 @@ export function ComposerToolbar({
             aria-label="添加文件、引用或指令"
             title="添加图片或文件、引用文件与对话 (@)、扩展引用 (#) 或使用指令 (/)"
             className={cn(
-              'flex size-7 items-center justify-center rounded-lg border border-border/80 bg-muted/40 text-foreground/85 tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-45',
+              'flex size-7 items-center justify-center rounded-md border border-border/80 bg-muted/40 text-foreground/85 tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-45',
               plusOpen && 'border-primary/45 bg-accent text-foreground',
             )}
           >
@@ -246,7 +246,7 @@ export function ComposerToolbar({
               <Popover.Popup
                 data-slot="composer-plus-popover"
                 className={cn(
-                  'composer-baseui-popup popover-glass overflow-hidden rounded-2xl border border-[var(--popover-border)] text-[12.5px] text-popover-foreground outline-none',
+                  'composer-baseui-popup popover-glass overflow-hidden rounded-xl border border-[var(--popover-border)] text-[12.5px] text-popover-foreground outline-none',
                   plusView === 'slash'
                     ? 'w-[min(380px,calc(100vw-24px))] p-0 text-[12px]'
                     : plusView === 'root'
@@ -264,7 +264,7 @@ export function ComposerToolbar({
                         onPickExternalFiles();
                       }}
                       className={cn(
-                        'flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left tx-fast cursor-pointer hover:bg-accent',
+                        'flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left tx-fast cursor-pointer hover:bg-accent',
                         !supportsImage && 'opacity-70',
                       )}
                     >
@@ -292,7 +292,7 @@ export function ComposerToolbar({
                           onTriggerShortcut('mention');
                         }
                       }}
-                      className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left tx-fast cursor-pointer hover:bg-accent"
+                      className="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left tx-fast cursor-pointer hover:bg-accent"
                     >
                       <span className="flex min-w-0 items-center gap-2.5">
                         <AtSign className="size-4 shrink-0 text-lapis" strokeWidth={1.75} />
@@ -321,7 +321,7 @@ export function ComposerToolbar({
                           onTriggerShortcut('hash');
                         }
                       }}
-                      className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left tx-fast cursor-pointer hover:bg-accent"
+                      className="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left tx-fast cursor-pointer hover:bg-accent"
                     >
                       <span className="flex min-w-0 items-center gap-2.5">
                         <Hash className="size-4 shrink-0 text-primary" strokeWidth={1.75} />
@@ -348,7 +348,7 @@ export function ComposerToolbar({
                           onTriggerShortcut('slash');
                         }
                       }}
-                      className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left tx-fast cursor-pointer hover:bg-accent"
+                      className="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left tx-fast cursor-pointer hover:bg-accent"
                     >
                       <span className="flex min-w-0 items-center gap-2.5">
                         <SlashSquare
@@ -392,7 +392,7 @@ export function ComposerToolbar({
                             handlePlusOpenChange(false);
                             onQuickSelectMention?.(candidate);
                           }}
-                          className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left tx-fast cursor-pointer hover:bg-accent"
+                          className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left tx-fast cursor-pointer hover:bg-accent"
                         >
                           <span className="min-w-0 truncate font-mono text-[11.5px] text-foreground">
                             {candidate.label || candidate.path}
@@ -409,7 +409,7 @@ export function ComposerToolbar({
                         handlePlusOpenChange(false);
                         onTriggerShortcut('mention');
                       }}
-                      className="mt-1 w-full rounded-lg border border-border/70 px-2 py-1 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
+                      className="mt-1 w-full rounded-md border border-border/70 px-2 py-1 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
                     >
                       在输入框中键入 @ 实时检索全部文件…
                     </button>
@@ -437,7 +437,7 @@ export function ComposerToolbar({
                             handlePlusOpenChange(false);
                             onQuickSelectPluginItem?.(item);
                           }}
-                          className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left tx-fast cursor-pointer hover:bg-accent"
+                          className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left tx-fast cursor-pointer hover:bg-accent"
                         >
                           <span className="min-w-0">
                             <span className="block truncate text-[12px] font-medium text-foreground">
@@ -470,11 +470,11 @@ export function ComposerToolbar({
                             setSlashQuery('');
                           }}
                           aria-label="返回上一级菜单"
-                          className="flex size-6 items-center justify-center rounded-lg border border-border/70 bg-background/60 text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                          className="flex size-6 items-center justify-center rounded-md border border-border/70 bg-background/60 text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
                         >
                           <ArrowLeft className="size-3.5" strokeWidth={1.85} />
                         </button>
-                        <span className="flex size-6 shrink-0 items-center justify-center rounded-lg border border-primary/25 bg-primary/12 text-primary">
+                        <span className="flex size-6 shrink-0 items-center justify-center rounded-md border border-primary/25 bg-primary/12 text-primary">
                           <Slash className="size-3.5" strokeWidth={1.85} />
                         </span>
                         <span className="text-[12.5px] font-semibold text-foreground">
@@ -546,7 +546,7 @@ export function ComposerToolbar({
                           handlePlusOpenChange(false);
                           onTriggerShortcut('slash');
                         }}
-                        className="flex w-full items-center justify-between rounded-lg px-2 py-1 text-[11.5px] font-medium text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                        className="flex w-full items-center justify-between rounded-md px-2 py-1 text-[11.5px] font-medium text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
                       >
                         <span>在输入框中键入 / 实时补全…</span>
                         <span className="rounded border border-border/80 bg-background/70 px-1.5 py-0.2 font-mono text-[10px]">
@@ -644,7 +644,7 @@ export function ComposerToolbar({
             <span
               data-slot="composer-local-queue-badge"
               title="运行中发送的消息将排队，待本轮完成后自动发出"
-              className="hidden items-center gap-1 rounded-md bg-muted/60 px-2 py-0.5 text-[11px] text-muted-foreground sm:inline-flex"
+              className="hidden items-center gap-1 rounded-sm bg-muted/60 px-2 py-0.5 text-[11px] text-muted-foreground sm:inline-flex"
             >
               <span className="size-1.5 rounded-full bg-primary/70" />
               <span>自动排队</span>
@@ -660,7 +660,7 @@ export function ComposerToolbar({
               disabled={interrupting || isDisconnected}
               aria-label="中断当前轮次"
               data-slot="composer-interrupt-btn"
-              className="flex size-8 shrink-0 items-center justify-center rounded-xl border border-border bg-secondary text-foreground tx-fast cursor-pointer hover:bg-destructive/15 hover:text-destructive active:scale-95 disabled:pointer-events-none disabled:opacity-50"
+              className="flex size-8 shrink-0 items-center justify-center rounded-md border border-border bg-secondary text-foreground tx-fast cursor-pointer hover:bg-destructive/15 hover:text-destructive active:scale-95 disabled:pointer-events-none disabled:opacity-50"
             >
               <Square className="size-3.5 fill-current" strokeWidth={1.75} />
             </button>
@@ -673,7 +673,7 @@ export function ComposerToolbar({
               disabled={submitDisabled}
               aria-label="发送"
               data-slot="composer-send-btn"
-              className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground tx-fast cursor-pointer hover:opacity-90 active:scale-95 disabled:pointer-events-none disabled:opacity-40"
+              className="flex size-8 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground tx-fast cursor-pointer hover:opacity-90 active:scale-95 disabled:pointer-events-none disabled:opacity-40"
             >
               {isSubmitting ? (
                 <Loader2 className="size-4 spin-slow" strokeWidth={2} />

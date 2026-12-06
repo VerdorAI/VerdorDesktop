@@ -474,6 +474,17 @@ export function dispatchSessionFrameEvent(
       };
     }
 
+    case 'queueUpdated': {
+      const ev = frame.queueUpdated;
+      const steering = Array.isArray(ev?.steering) ? [...ev.steering] : [];
+      const followUp = Array.isArray(ev?.followUp) ? [...ev.followUp] : [];
+      return {
+        ...prev,
+        latestSeq: nextLatestSeq,
+        remoteQueue: { steering, followUp },
+      };
+    }
+
     default:
       // 安全忽略未来扩展的未知 oneof 事件分支（遵守 design/0001 演进规范）
       return { ...prev, latestSeq: nextLatestSeq };
@@ -518,6 +529,10 @@ export function mergePendingApprovals(
       syncProjectIds:
         item.syncProjectIds.length > 0 ? item.syncProjectIds : prev.syncProjectIds,
       expandsParentScope: item.expandsParentScope || prev.expandsParentScope,
+      interactionKind: item.interactionKind || prev.interactionKind,
+      options: item.options && item.options.length > 0 ? item.options : prev.options,
+      placeholder: item.placeholder || prev.placeholder,
+      prefill: item.prefill || prev.prefill,
     });
   };
 

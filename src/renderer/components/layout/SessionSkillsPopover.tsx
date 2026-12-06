@@ -483,14 +483,14 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
           aria-label="会话动态技能"
           data-slot="session-skills-dialog"
           className={cn(
-            'popover-glass absolute top-[calc(100%+6px)] z-[var(--z-popover)] w-[min(364px,calc(100vw-24px))] overflow-hidden rounded-2xl border border-[var(--popover-border)] p-0 text-[12px] text-popover-foreground',
+            'popover-glass absolute top-[calc(100%+6px)] z-[var(--z-popover)] w-[min(364px,calc(100vw-24px))] overflow-hidden rounded-xl border border-[var(--popover-border)] p-0 text-[12px] text-popover-foreground',
             align === 'end' ? 'right-0' : 'left-0',
           )}
         >
           {/* 1. 微沉页眉 */}
           <div className="flex items-center justify-between gap-2 border-b border-[var(--popover-hairline)] bg-[var(--popover-rail)] px-3.5 py-2.5">
             <div className="flex items-center gap-2">
-              <span className="flex size-6 shrink-0 items-center justify-center rounded-lg border border-primary/25 bg-primary/12 text-primary">
+              <span className="flex size-6 shrink-0 items-center justify-center rounded-md border border-primary/25 bg-primary/12 text-primary">
                 <Sparkles className="size-3.5" strokeWidth={1.8} />
               </span>
               <span className="text-[12.5px] font-semibold text-foreground">对话技能</span>
@@ -590,7 +590,7 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
             ) : skills.length === 0 ? (
               <div
                 data-slot="session-skills-empty"
-                className="rounded-xl border border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] px-3.5 py-4 text-center"
+                className="rounded-lg border border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] px-3.5 py-4 text-center"
               >
                 <div className="text-[12.5px] font-medium text-foreground">暂未发现可用技能</div>
                 <p className="mt-1 text-[11.5px] leading-relaxed text-muted-foreground">
@@ -615,7 +615,7 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
                       data-slot="session-skill-item"
                       data-skill-name={skill.name}
                       className={cn(
-                        'flex items-center justify-between gap-2.5 rounded-[10px] px-2.5 py-2 tx-fast',
+                        'flex items-center justify-between gap-2.5 rounded-md px-2.5 py-2 tx-fast',
                         skill.enabled
                           ? 'bg-primary/8 ring-1 ring-primary/20'
                           : 'hover:bg-accent/60',

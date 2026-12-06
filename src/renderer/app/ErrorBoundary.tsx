@@ -110,7 +110,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
         role="alert"
         className="flex min-h-screen w-full items-center justify-center bg-[var(--background,#141518)] p-6 text-[var(--foreground,#ecece9)]"
       >
-        <div className="w-full max-w-lg rounded-xl border border-[var(--border,#2a2d34)] bg-[var(--card,#1b1d21)] p-6 shadow-sm">
+        <div className="w-full max-w-lg rounded-lg border border-[var(--border,#2a2d34)] bg-[var(--card,#1b1d21)] p-6 shadow-sm">
           <div className="mb-2 text-base font-medium">界面渲染发生意外中断</div>
           <p className="mb-4 text-sm text-[var(--muted-foreground,#93969e)]">
             幽篁工作台捕获到未处理的渲染异常。您可以尝试恢复当前视图，或复制脱敏诊断摘要以供排查。

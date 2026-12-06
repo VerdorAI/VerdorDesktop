@@ -15,7 +15,7 @@ import { cn } from '@/lib/utils';
  * @defaultValue `variant = 'secondary'`
  */
 const badgeVariants = cva(
-  'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11.5px] font-medium leading-tight tx-fast [&_svg]:pointer-events-none [&_svg]:shrink-0',
+  'inline-flex items-center gap-1 rounded-sm border px-2 py-0.5 text-[11.5px] font-medium leading-tight tx-fast [&_svg]:pointer-events-none [&_svg]:shrink-0',
   {
     variants: {
       variant: {

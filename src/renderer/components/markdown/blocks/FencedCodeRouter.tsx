@@ -359,7 +359,7 @@ const FencedDiffBlock = React.memo(function FencedDiffBlock({
   return (
     <div
       data-slot="markdown-diff-fence"
-      className="my-3.5 overflow-hidden rounded-xl border border-border bg-card text-foreground [overflow-wrap:normal]"
+      className="my-3.5 overflow-hidden rounded-lg border border-border bg-card text-foreground [overflow-wrap:normal]"
     >
       <div className="flex items-center justify-between gap-2 border-b border-border bg-muted/50 px-3 py-1.5">
         <div className="flex min-w-0 items-center gap-1.5 text-[12px]">
@@ -450,7 +450,7 @@ export function FencedCodeRouter({
       <pre
         data-slot="markdown-raw-code-block"
         className={cn(
-          'my-3.5 overflow-x-auto rounded-xl border border-border bg-muted/40 px-3.5 py-2.5 verdor-code-surface text-foreground [overflow-wrap:normal]',
+          'my-3.5 overflow-x-auto rounded-lg border border-border bg-muted/40 px-3.5 py-2.5 verdor-code-surface text-foreground [overflow-wrap:normal]',
         )}
       >
         <code className="whitespace-pre">{code}</code>

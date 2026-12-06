@@ -460,7 +460,7 @@ export const BootstrapTimeline: React.FC<BootstrapTimelineProps> = ({
                   type="button"
                   data-slot="bootstrap-retry-btn"
                   onClick={onRetry}
-                  className="inline-flex h-7 items-center gap-1.5 rounded-lg bg-primary px-3 text-[12px] font-medium text-primary-foreground tx-fast cursor-pointer hover:opacity-90"
+                  className="inline-flex h-7 items-center gap-1.5 rounded-md bg-primary px-3 text-[12px] font-medium text-primary-foreground tx-fast cursor-pointer hover:opacity-90"
                 >
                   <RotateCcw className="size-3" strokeWidth={1.85} />
                   <span>重试激活</span>
@@ -471,7 +471,7 @@ export const BootstrapTimeline: React.FC<BootstrapTimelineProps> = ({
                   type="button"
                   data-slot="bootstrap-back-edit-btn"
                   onClick={onBackToEdit}
-                  className="inline-flex h-7 items-center rounded-lg border border-border bg-card px-3 text-[12px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
+                  className="inline-flex h-7 items-center rounded-md border border-border bg-card px-3 text-[12px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
                 >
                   <span>退回调整配置</span>
                 </button>

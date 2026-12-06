@@ -209,7 +209,7 @@ const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(
             }
           }}
           className={cn(
-            'rounded-[22px] border border-input bg-card px-4 pt-3.5 pb-2.5 shadow-[0_2px_10px_rgba(0,0,0,0.03)] tx-fast focus-within:border-ring/60',
+            'rounded-xl border border-input bg-card px-4 pt-3.5 pb-2.5 shadow-[0_2px_10px_rgba(0,0,0,0.03)] tx-fast focus-within:border-ring/60',
             disabled && 'opacity-65',
             className,
           )}

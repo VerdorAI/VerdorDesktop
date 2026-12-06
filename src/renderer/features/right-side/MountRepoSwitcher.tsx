@@ -137,7 +137,7 @@ export const UnmountedWorkspaceEmptyState: React.FC<UnmountedWorkspaceEmptyState
         className,
       )}
     >
-      <div className="flex size-9 items-center justify-center rounded-xl bg-muted text-muted-foreground">
+      <div className="flex size-9 items-center justify-center rounded-md bg-muted text-muted-foreground">
         <FolderPlus className="size-4" strokeWidth={1.75} />
       </div>
       <div className="space-y-1">
@@ -150,7 +150,7 @@ export const UnmountedWorkspaceEmptyState: React.FC<UnmountedWorkspaceEmptyState
         <button
           type="button"
           onClick={() => requestOpenMountPopover()}
-          className="inline-flex h-7 items-center gap-1.5 rounded-lg bg-primary px-2.5 text-[12px] font-medium text-primary-foreground tx-fast cursor-pointer hover:opacity-90"
+          className="inline-flex h-7 items-center gap-1.5 rounded-md bg-primary px-2.5 text-[12px] font-medium text-primary-foreground tx-fast cursor-pointer hover:opacity-90"
         >
           <FolderPlus className="size-3.5" strokeWidth={1.75} />
           <span>关联项目</span>
@@ -158,7 +158,7 @@ export const UnmountedWorkspaceEmptyState: React.FC<UnmountedWorkspaceEmptyState
         <button
           type="button"
           onClick={handleOpenLibrary}
-          className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 text-[12px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+          className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border bg-card px-2.5 text-[12px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
         >
           <Settings className="size-3.5" strokeWidth={1.75} />
           <span>前往项目库</span>

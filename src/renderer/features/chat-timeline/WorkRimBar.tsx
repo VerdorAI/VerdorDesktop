@@ -90,7 +90,7 @@ export const WorkRimBar: React.FC<WorkRimBarProps> = React.memo(function WorkRim
       data-slot="work-rim-bar"
       data-phase={snapshot.phase}
       className={cn(
-        'mx-2 flex items-center justify-between gap-2.5 rounded-t-[14px] border border-b-0 px-3.5 py-2 text-[12px] transition-colors',
+        'mx-2 flex items-center justify-between gap-2.5 rounded-t-xl border border-b-0 px-3.5 py-2 text-[12px] transition-colors',
         snapshot.phase === 'stalled'
           ? 'border-destructive/35 bg-destructive/8 text-destructive'
           : snapshot.phase === 'approval'
@@ -126,7 +126,7 @@ export const WorkRimBar: React.FC<WorkRimBarProps> = React.memo(function WorkRim
             onClick={() => void handleAbort()}
             aria-label="中止本轮执行"
             data-slot="work-rim-abort-btn"
-            className="inline-flex h-5 items-center gap-1 rounded-md border border-border/80 bg-background/70 px-1.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:border-destructive/35 hover:text-destructive disabled:opacity-50"
+            className="inline-flex h-5 items-center gap-1 rounded-sm border border-border/80 bg-background/70 px-1.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:border-destructive/35 hover:text-destructive disabled:opacity-50"
           >
             <Square className="size-2.5 fill-current" strokeWidth={1.75} aria-hidden="true" />
             <span>中止</span>

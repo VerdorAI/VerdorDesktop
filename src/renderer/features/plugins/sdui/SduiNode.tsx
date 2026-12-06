@@ -109,7 +109,7 @@ export const SduiNode: React.FC<SduiNodeProps> = ({ node, state, onStateChange, 
                   data-sdui-tab={tab.id}
                   onClick={() => onStateChange(stateKey, tab.id)}
                   className={cn(
-                    'rounded-lg px-2.5 py-1 text-[12px] cursor-pointer tx-fast',
+                    'rounded-md px-2.5 py-1 text-[12px] cursor-pointer tx-fast',
                     selected
                       ? 'bg-accent font-medium text-foreground'
                       : 'text-muted-foreground hover:bg-accent/50 hover:text-foreground',
@@ -161,7 +161,7 @@ export const SduiNode: React.FC<SduiNodeProps> = ({ node, state, onStateChange, 
         }
       };
       return (
-        <div data-sdui-node={node.id} data-sdui-kind="collapsible" className={cn('rounded-xl border border-border bg-card', surfaceCls)}>
+        <div data-sdui-node={node.id} data-sdui-kind="collapsible" className={cn('rounded-lg border border-border bg-card', surfaceCls)}>
           <button
             type="button"
             onClick={toggle}
@@ -202,7 +202,7 @@ export const SduiNode: React.FC<SduiNodeProps> = ({ node, state, onStateChange, 
           data-sdui-node={node.id}
           data-sdui-tone={tone}
           className={cn(
-            'inline-flex items-center rounded-md border px-1.5 py-0.5 text-[11px] font-medium',
+            'inline-flex items-center rounded-sm border px-1.5 py-0.5 text-[11px] font-medium',
             TONE_BADGE_CLASS[tone],
           )}
         >
@@ -212,7 +212,7 @@ export const SduiNode: React.FC<SduiNodeProps> = ({ node, state, onStateChange, 
 
     case 'stat':
       return (
-        <div data-sdui-node={node.id} className="rounded-xl border border-border bg-card p-3">
+        <div data-sdui-node={node.id} className="rounded-lg border border-border bg-card p-3">
           <div className="text-[11px] text-muted-foreground">{label}</div>
           <div className={cn('mt-1 font-mono text-[18px] font-semibold', TONE_TEXT_CLASS[tone])}>
             {text || String(props.value ?? '')}
@@ -266,7 +266,7 @@ export const SduiNode: React.FC<SduiNodeProps> = ({ node, state, onStateChange, 
                   });
                 }
               }}
-              className="flex w-full items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2 text-left text-[12px] tx-fast cursor-pointer hover:border-primary/45 hover:bg-accent/40"
+              className="flex w-full items-center justify-between gap-2 rounded-md border border-border bg-card px-3 py-2 text-left text-[12px] tx-fast cursor-pointer hover:border-primary/45 hover:bg-accent/40"
             >
               <span className="truncate font-medium text-foreground">
                 {String(item.title ?? item.label ?? item[rowKey] ?? '')}
@@ -289,7 +289,7 @@ export const SduiNode: React.FC<SduiNodeProps> = ({ node, state, onStateChange, 
                   cursor: nextCursor,
                 })
               }
-              className="inline-flex h-7 items-center rounded-lg border border-border bg-card px-2.5 text-[11.5px] text-foreground cursor-pointer hover:text-primary"
+              className="inline-flex h-7 items-center rounded-md border border-border bg-card px-2.5 text-[11.5px] text-foreground cursor-pointer hover:text-primary"
             >
               加载下一页
             </button>
@@ -343,7 +343,7 @@ export const SduiNode: React.FC<SduiNodeProps> = ({ node, state, onStateChange, 
 
     case 'empty':
       return (
-        <div data-sdui-node={node.id} className="rounded-xl border border-dashed border-border p-4 text-center text-[12px] text-muted-foreground">
+        <div data-sdui-node={node.id} className="rounded-lg border border-dashed border-border p-4 text-center text-[12px] text-muted-foreground">
           {text || label || '暂无数据'}
         </div>
       );
@@ -362,7 +362,7 @@ export const SduiNode: React.FC<SduiNodeProps> = ({ node, state, onStateChange, 
             })
           }
           className={cn(
-            'inline-flex h-7 items-center justify-center rounded-lg border px-2.5 text-[12px] font-medium tx-fast cursor-pointer disabled:cursor-not-allowed disabled:opacity-50',
+            'inline-flex h-7 items-center justify-center rounded-md border px-2.5 text-[12px] font-medium tx-fast cursor-pointer disabled:cursor-not-allowed disabled:opacity-50',
             tone === 'primary'
               ? 'border-primary bg-primary text-primary-foreground hover:opacity-90'
               : tone === 'destructive'
@@ -387,7 +387,7 @@ export const SduiNode: React.FC<SduiNodeProps> = ({ node, state, onStateChange, 
             value={val}
             placeholder={typeof props.placeholder === 'string' ? props.placeholder : ''}
             onChange={(e) => onStateChange(stateKey, e.target.value)}
-            className="h-8 w-full rounded-lg border border-input bg-background px-2.5 text-[12px] text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
+            className="h-8 w-full rounded-md border border-input bg-background px-2.5 text-[12px] text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
           />
         </label>
       );
@@ -406,7 +406,7 @@ export const SduiNode: React.FC<SduiNodeProps> = ({ node, state, onStateChange, 
             disabled={disabled}
             value={val}
             onChange={(e) => onStateChange(stateKey, e.target.value)}
-            className="h-8 w-full rounded-lg border border-input bg-background px-2 text-[12px] text-foreground focus:border-primary focus:outline-none"
+            className="h-8 w-full rounded-md border border-input bg-background px-2 text-[12px] text-foreground focus:border-primary focus:outline-none"
           >
             {options.map((opt) => (
               <option key={opt.value} value={opt.value}>

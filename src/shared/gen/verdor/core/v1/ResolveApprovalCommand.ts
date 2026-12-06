@@ -7,6 +7,7 @@ export interface ResolveApprovalCommand {
   'decision'?: (_verdor_core_v1_ApprovalDecisionKind);
   'updatedInputJson'?: (string);
   'reason'?: (string);
+  'selectedValue'?: (string);
 }
 
 export interface ResolveApprovalCommand__Output {
@@ -14,4 +15,5 @@ export interface ResolveApprovalCommand__Output {
   'decision': (_verdor_core_v1_ApprovalDecisionKind__Output);
   'updatedInputJson': (string);
   'reason': (string);
+  'selectedValue': (string);
 }

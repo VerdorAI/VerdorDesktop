@@ -244,6 +244,10 @@ describe('BUG 0012: AskUserQuestion / ask_question 交互问答解析与渲染',
       originSessionId: '',
       expandsParentScope: false,
       syncProjectIds: [],
+      interactionKind: '',
+      options: [],
+      placeholder: '',
+      prefill: '',
     };
     expect(parseAskUserQuestionApproval(approval)).not.toBeNull();
 

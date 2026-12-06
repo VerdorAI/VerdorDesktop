@@ -255,6 +255,10 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
       originSessionId: '',
       syncProjectIds: [],
       expandsParentScope: false,
+      interactionKind: '',
+      options: [],
+      placeholder: '',
+      prefill: '',
     };
 
     state = applySessionFrame(

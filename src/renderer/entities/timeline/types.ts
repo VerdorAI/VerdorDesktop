@@ -450,6 +450,11 @@ export interface SessionViewState {
   readonly currentRepoContext: RepoContext | null;
   /** 当前会话的动态配置选项列表（如 ACP/Bamboo 暴露的 `model` / `thought_level` / `mode` 等）。 */
   readonly configOptions: readonly SessionConfigOption__Output[];
+  /** 引擎侧挂起等待投递的远端队列摘要（`steering` / `followUp`）。 */
+  readonly remoteQueue: {
+    readonly steering: readonly string[];
+    readonly followUp: readonly string[];
+  };
   /** 当前活跃回合最近一次收到实时事件或心跳帧的客户端接收时间（Unix 毫秒，用于 >30s 无帧停滞检测）。 */
   readonly lastFrameReceivedUnixMs?: number;
   /** 是否仍存在比当前时间线更早的持久化历史消息可供向上懒加载。 */
@@ -480,6 +485,7 @@ export function createEmptySessionViewState(): SessionViewState {
     contextWindow: null,
     currentRepoContext: null,
     configOptions: [],
+    remoteQueue: { steering: [], followUp: [] },
     lastFrameReceivedUnixMs: undefined,
     hasMoreMessages: false,
     oldestMessageSeq: '0',

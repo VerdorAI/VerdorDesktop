@@ -173,6 +173,32 @@ export const HarnessIsolationPanel: React.FC<HarnessIsolationPanelProps> = ({
     };
   }, []);
 
+  const [optionsByKind, setOptionsByKind] = React.useState<Record<string, Record<string, string>>>(() => {
+    const initial: Record<string, Record<string, string>> = {};
+    for (const cfg of initialHarnessConfigs ?? []) {
+      initial[String(cfg.kind)] = { ...(cfg.options ?? {}) };
+    }
+    return initial;
+  });
+  const [allowExtensionsOpenByKind, setAllowExtensionsOpenByKind] = React.useState<
+    Record<string, boolean>
+  >({});
+  const [allowExtensionsDraftByKind, setAllowExtensionsDraftByKind] = React.useState<
+    Record<string, string>
+  >(() => {
+    const initial: Record<string, string> = {};
+    for (const cfg of initialHarnessConfigs ?? []) {
+      const ext = cfg.options?.allow_extensions;
+      if (typeof ext === 'string') {
+        initial[String(cfg.kind)] = ext;
+      }
+    }
+    return initial;
+  });
+  const [savingAllowExtensionsKind, setSavingAllowExtensionsKind] = React.useState<string | null>(
+    null,
+  );
+
   React.useEffect(() => {
     if (initialHarnessConfigs !== undefined) return;
     let cancelled = false;
@@ -182,10 +208,19 @@ export const HarnessIsolationPanel: React.FC<HarnessIsolationPanelProps> = ({
         if (cancelled || !mountedRef.current) return;
         const list = Array.isArray(summary?.harnesses) ? summary.harnesses : [];
         const nextMap: Record<string, HarnessIsolationMode> = {};
+        const nextOpts: Record<string, Record<string, string>> = {};
+        const nextDrafts: Record<string, string> = {};
         for (const cfg of list) {
-          nextMap[String(cfg.kind)] = normalizeHarnessIsolationMode(cfg.isolationMode);
+          const kindKey = String(cfg.kind);
+          nextMap[kindKey] = normalizeHarnessIsolationMode(cfg.isolationMode);
+          nextOpts[kindKey] = { ...(cfg.options ?? {}) };
+          if (typeof cfg.options?.allow_extensions === 'string') {
+            nextDrafts[kindKey] = cfg.options.allow_extensions;
+          }
         }
         setModeByKind(nextMap);
+        setOptionsByKind(nextOpts);
+        setAllowExtensionsDraftByKind((prev) => ({ ...nextDrafts, ...prev }));
         setConfigOnlyKinds(list);
       })
       .catch(() => {
@@ -296,6 +331,54 @@ export const HarnessIsolationPanel: React.FC<HarnessIsolationPanelProps> = ({
     [pushToast, savingKind, writeUnsupported],
   );
 
+  const handleSaveAllowExtensions = React.useCallback(
+    async (item: MergedHarnessItem) => {
+      const kindKey = String(item.kind);
+      if (savingAllowExtensionsKind !== null || writeUnsupported) return;
+      const rawDraft =
+        allowExtensionsDraftByKind[kindKey] ?? optionsByKind[kindKey]?.allow_extensions ?? '';
+      const normalized = rawDraft
+        .split(/[\n,]+/)
+        .map((part) => part.trim())
+        .filter(Boolean)
+        .join(',');
+
+      setSavingAllowExtensionsKind(kindKey);
+      setErrorText(null);
+      try {
+        const nextOptions: Record<string, string> = {
+          ...(optionsByKind[kindKey] ?? {}),
+          allow_extensions: normalized,
+        };
+        const updated = await getVerdorClient().updateHarnessConfig({
+          kind: item.kind,
+          isolationMode: item.isolationMode,
+          options: nextOptions,
+        });
+        if (!mountedRef.current) return;
+        const confirmedOptions = { ...(updated?.options ?? nextOptions) };
+        const confirmedExt = confirmedOptions.allow_extensions ?? normalized;
+        setOptionsByKind((prev) => ({ ...prev, [kindKey]: confirmedOptions }));
+        setAllowExtensionsDraftByKind((prev) => ({ ...prev, [kindKey]: confirmedExt }));
+        pushToast('已保存本机扩展白名单');
+      } catch (err) {
+        if (!mountedRef.current) return;
+        setErrorText(err instanceof Error ? err.message : String(err));
+      } finally {
+        if (mountedRef.current) {
+          setSavingAllowExtensionsKind(null);
+        }
+      }
+    },
+    [
+      allowExtensionsDraftByKind,
+      optionsByKind,
+      pushToast,
+      savingAllowExtensionsKind,
+      writeUnsupported,
+    ],
+  );
+
   return (
     <section
       aria-label="Harness 配置模式与隔离能力"
@@ -315,7 +398,7 @@ export const HarnessIsolationPanel: React.FC<HarnessIsolationPanelProps> = ({
         <div
           role="status"
           data-slot="harness-isolation-unsupported"
-          className="rounded-xl border border-amber/35 bg-amber/10 px-3.5 py-2.5 text-[12px] text-foreground"
+          className="rounded-lg border border-amber/35 bg-amber/10 px-3.5 py-2.5 text-[12px] text-foreground"
         >
           {unsupportedNotice}
         </div>
@@ -325,7 +408,7 @@ export const HarnessIsolationPanel: React.FC<HarnessIsolationPanelProps> = ({
         <div
           role="alert"
           data-slot="harness-isolation-error"
-          className="rounded-xl border border-destructive/35 bg-destructive/8 px-3.5 py-2.5 text-[12px] text-destructive"
+          className="rounded-lg border border-destructive/35 bg-destructive/8 px-3.5 py-2.5 text-[12px] text-destructive"
         >
           保存隔离模式失败：{errorText}
         </div>
@@ -339,7 +422,7 @@ export const HarnessIsolationPanel: React.FC<HarnessIsolationPanelProps> = ({
           description="连接到 VerdorDaemon 后，将自动展示各引擎的配置隔离模式与探测能力。"
         />
       ) : (
-        <div className="divide-y divide-border rounded-xl border border-border bg-card">
+        <div className="divide-y divide-border rounded-lg border border-border bg-card">
           {mergedItems.map((item) => {
             const kindKey = String(item.kind);
             const isSaving = savingKind === kindKey;
@@ -389,7 +472,7 @@ export const HarnessIsolationPanel: React.FC<HarnessIsolationPanelProps> = ({
                         data-slot="capability-skill-isolation"
                         data-supported={item.supportsSkillIsolation ? 'true' : 'false'}
                         className={cn(
-                          'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px]',
+                          'inline-flex items-center gap-1 rounded-sm border px-2 py-0.5 text-[11px]',
                           item.supportsSkillIsolation
                             ? 'border-primary/30 bg-primary/8 text-primary'
                             : 'border-amber/35 bg-amber/10 text-amber',
@@ -411,7 +494,7 @@ export const HarnessIsolationPanel: React.FC<HarnessIsolationPanelProps> = ({
                         data-slot="capability-mcp-override"
                         data-supported={item.supportsMcpOverride ? 'true' : 'false'}
                         className={cn(
-                          'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px]',
+                          'inline-flex items-center gap-1 rounded-sm border px-2 py-0.5 text-[11px]',
                           item.supportsMcpOverride
                             ? 'border-primary/30 bg-primary/8 text-primary'
                             : 'border-border bg-muted/60 text-muted-foreground',
@@ -482,6 +565,70 @@ export const HarnessIsolationPanel: React.FC<HarnessIsolationPanelProps> = ({
                   <p className="text-[12px] text-muted-foreground">
                     配置模式：{currentOption.description}
                   </p>
+                ) : null}
+
+                {/* Pi 托管隔离模式下可选扩展白名单 */}
+                {!item.isNative &&
+                item.kind === 'HARNESS_KIND_PI' &&
+                item.isolationMode === 'verdor_managed' ? (
+                  <div className="space-y-2 border-t border-border/60 pt-2">
+                    <button
+                      type="button"
+                      data-slot="pi-allow-extensions-toggle"
+                      aria-expanded={Boolean(allowExtensionsOpenByKind[String(item.kind)])}
+                      onClick={() => {
+                        const key = String(item.kind);
+                        setAllowExtensionsOpenByKind((prev) => ({
+                          ...prev,
+                          [key]: !prev[key],
+                        }));
+                      }}
+                      className="inline-flex items-center gap-1.5 text-[12px] font-medium text-muted-foreground tx-fast select-none hover:text-foreground cursor-pointer"
+                    >
+                      <span>允许加载的本机扩展</span>
+                    </button>
+
+                    {allowExtensionsOpenByKind[String(item.kind)] ? (
+                      <div
+                        data-slot="pi-allow-extensions-panel"
+                        className="space-y-2 rounded-lg border border-border/75 bg-muted/35 p-2.5"
+                      >
+                        <textarea
+                          rows={2}
+                          data-slot="pi-allow-extensions-input"
+                          value={
+                            allowExtensionsDraftByKind[String(item.kind)] ??
+                            optionsByKind[String(item.kind)]?.allow_extensions ??
+                            ''
+                          }
+                          onChange={(e) => {
+                            const key = String(item.kind);
+                            const nextVal = e.target.value;
+                            setAllowExtensionsDraftByKind((prev) => ({
+                              ...prev,
+                              [key]: nextVal,
+                            }));
+                          }}
+                          placeholder="输入允许加载的本机扩展名称（逗号或换行分隔，留空表示全部屏蔽）"
+                          className="w-full rounded-md border border-border bg-background px-2.5 py-1.5 font-mono text-[11.5px] text-foreground select-text focus:outline-none focus:ring-1 focus:ring-primary/40"
+                        />
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] text-muted-foreground">
+                            受管模式下仅放行清单内扩展，留空则不加载本机扩展。
+                          </span>
+                          <button
+                            type="button"
+                            data-slot="pi-allow-extensions-save"
+                            disabled={savingAllowExtensionsKind !== null || writeUnsupported}
+                            onClick={() => void handleSaveAllowExtensions(item)}
+                            className="inline-flex h-7 shrink-0 items-center rounded-md border border-border bg-card px-2.5 text-[11.5px] font-medium text-foreground tx-fast select-none hover:bg-accent disabled:opacity-55 cursor-pointer"
+                          >
+                            {savingAllowExtensionsKind === String(item.kind) ? '保存中…' : '保存白名单'}
+                          </button>
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
                 ) : null}
               </div>
             );

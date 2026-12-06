@@ -32,7 +32,7 @@ export interface EmptyStateProps extends Omit<React.HTMLAttributes<HTMLDivElemen
   compact?: boolean;
 
   /**
-   * 是否渲染卡片外框（`rounded-xl border border-border bg-card`）。
+   * 是否渲染卡片外框（`rounded-lg border border-border bg-card`）。
    *
    * @defaultValue false
    */
@@ -80,7 +80,7 @@ export function EmptyState({
       className={cn(
         'flex flex-col items-center justify-center text-center',
         compact ? 'gap-2 px-4 py-6' : 'gap-3 px-6 py-10',
-        bordered && 'rounded-xl border border-border bg-card',
+        bordered && 'rounded-lg border border-border bg-card',
         className,
       )}
       {...props}
@@ -89,7 +89,7 @@ export function EmptyState({
         <div
           aria-hidden="true"
           className={cn(
-            'flex items-center justify-center rounded-xl bg-muted/75 text-muted-foreground',
+            'flex items-center justify-center rounded-lg bg-muted/75 text-muted-foreground',
             compact ? 'size-9' : 'size-11',
           )}
         >

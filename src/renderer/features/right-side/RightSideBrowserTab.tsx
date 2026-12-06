@@ -31,7 +31,7 @@ import { SheetContentLoading } from './SheetContentLoading';
 import { useSheetExpandPhaseContext } from './sheetExpandPhase';
 
 const recoveryButton =
-  'rounded-lg border border-border bg-card px-2.5 py-1 text-[11px] tx-fast cursor-pointer hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring';
+  'rounded-md border border-border bg-card px-2.5 py-1 text-[11px] tx-fast cursor-pointer hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring';
 
 const toolbarIconButton =
   'flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:opacity-40 disabled:cursor-not-allowed';
@@ -268,7 +268,7 @@ export const RightSideBrowserTab: React.FC<{ paneIdx: 0 | 1; visible?: boolean }
             placeholder="输入网页地址（如 https://... 或 http://localhost:5173）"
             aria-label="浏览器地址"
             data-slot="right-browser-url-input"
-            className="h-7 min-w-0 flex-1 rounded-lg border border-border bg-background/80 px-2.5 font-mono text-[11.5px] text-foreground placeholder:text-muted-foreground/70 focus:border-ring focus:outline-none"
+            className="h-7 min-w-0 flex-1 rounded-md border border-border bg-background/80 px-2.5 font-mono text-[11.5px] text-foreground placeholder:text-muted-foreground/70 focus:border-ring focus:outline-none"
           />
 
           <button
@@ -351,7 +351,7 @@ export const RightSideBrowserTab: React.FC<{ paneIdx: 0 | 1; visible?: boolean }
             ref={hostRef}
             data-slot="right-browser-viewport-host"
             data-preset={preset}
-            className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-xl border border-border/70 bg-muted/20"
+            className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-lg border border-border/70 bg-muted/20"
           >
             {/* 无 URL 时的空标签页快捷入口 */}
             {!url ? (
@@ -359,7 +359,7 @@ export const RightSideBrowserTab: React.FC<{ paneIdx: 0 | 1; visible?: boolean }
                 data-slot="right-browser-empty"
                 className="flex max-w-sm flex-col items-center gap-3 px-5 text-center"
               >
-                <div className="flex size-10 items-center justify-center rounded-xl bg-accent/70 text-foreground">
+                <div className="flex size-10 items-center justify-center rounded-md bg-accent/70 text-foreground">
                   <Globe className="size-5" strokeWidth={1.6} aria-hidden="true" />
                 </div>
                 <div className="space-y-1">
@@ -387,7 +387,7 @@ export const RightSideBrowserTab: React.FC<{ paneIdx: 0 | 1; visible?: boolean }
             {url && navState?.lastError ? (
               <div
                 data-slot="right-browser-error-card"
-                className="z-10 flex max-w-sm flex-col items-center gap-3 rounded-xl border border-border bg-card/95 p-5 text-center shadow-sm"
+                className="z-10 flex max-w-sm flex-col items-center gap-3 rounded-lg border border-border bg-card/95 p-5 text-center shadow-sm"
               >
                 <ShieldAlert className="size-6 text-destructive" strokeWidth={1.6} aria-hidden="true" />
                 <div className="space-y-1">
@@ -434,7 +434,7 @@ export const RightSideBrowserTab: React.FC<{ paneIdx: 0 | 1; visible?: boolean }
                     preset === 'fill' ? 'h-full w-full' : 'rounded-lg border border-border shadow-xs',
                   )}
                 />
-                <span className="pointer-events-none absolute right-2 bottom-2 rounded-md bg-card/90 px-2 py-0.5 text-[10px] text-muted-foreground shadow-xs">
+                <span className="pointer-events-none absolute right-2 bottom-2 rounded-sm bg-card/90 px-2 py-0.5 text-[10px] text-muted-foreground shadow-xs">
                   已切换静态预览快照
                 </span>
               </div>
@@ -540,9 +540,9 @@ export const RightSideBrowserTab: React.FC<{ paneIdx: 0 | 1; visible?: boolean }
           {paneRecord.tabs.length === 0 ? (
             <div
               data-slot="right-browser-list-empty"
-              className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-border/80 bg-background/40 px-4 py-6 text-center"
+              className="flex flex-col items-center gap-3 rounded-lg border border-dashed border-border/80 bg-background/40 px-4 py-6 text-center"
             >
-              <div className="flex size-9 items-center justify-center rounded-xl bg-accent/60 text-muted-foreground">
+              <div className="flex size-9 items-center justify-center rounded-md bg-accent/60 text-muted-foreground">
                 <Globe className="size-4" strokeWidth={1.75} aria-hidden="true" />
               </div>
               <div className="space-y-1">
@@ -586,7 +586,7 @@ export const RightSideBrowserTab: React.FC<{ paneIdx: 0 | 1; visible?: boolean }
                     }}
                     tabIndex={0}
                     className={cn(
-                      'group flex items-start gap-2 rounded-xl border px-2.5 py-2 text-left tx-fast cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                      'group flex items-start gap-2 rounded-md border px-2.5 py-2 text-left tx-fast cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                       isSelected && sheetOpen
                         ? 'border-primary/40 bg-primary/8 text-foreground'
                         : isSelected
@@ -627,7 +627,7 @@ export const RightSideBrowserTab: React.FC<{ paneIdx: 0 | 1; visible?: boolean }
                       title="关闭标签页"
                       data-slot="right-browser-close-tab"
                       onClick={(event) => handleCloseTab(event, tab.id)}
-                      className="flex size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-65 tx-fast cursor-pointer hover:bg-accent hover:text-foreground group-hover:opacity-100"
+                      className="flex size-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground opacity-65 tx-fast cursor-pointer hover:bg-accent hover:text-foreground group-hover:opacity-100"
                     >
                       <X className="size-3" strokeWidth={1.8} aria-hidden="true" />
                     </button>

@@ -7,6 +7,7 @@ export interface SlashCommandInfo {
   'usage'?: (string);
   'available'?: (boolean);
   'unavailableReason'?: (string);
+  'source'?: (string);
 }
 
 export interface SlashCommandInfo__Output {
@@ -15,4 +16,5 @@ export interface SlashCommandInfo__Output {
   'usage': (string);
   'available': (boolean);
   'unavailableReason': (string);
+  'source': (string);
 }

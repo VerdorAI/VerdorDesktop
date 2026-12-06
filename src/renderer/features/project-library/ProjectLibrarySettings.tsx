@@ -227,7 +227,7 @@ export const ProjectLibrarySettings: React.FC<ProjectLibrarySettingsProps> = ({ 
   return (
     <div data-slot="project-library-settings" className={cn('space-y-4', className)}>
       {/* 顶部说明与刷新操作 */}
-      <div className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-border bg-card p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-border bg-card p-4">
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex items-center gap-2 text-[14px] font-medium text-foreground">
             <FolderGit2 className="size-4 text-primary" strokeWidth={1.75} />
@@ -257,7 +257,7 @@ export const ProjectLibrarySettings: React.FC<ProjectLibrarySettingsProps> = ({ 
         <div
           role="status"
           data-slot="project-library-unsupported"
-          className="flex items-start gap-2.5 rounded-xl border border-amber/35 bg-amber/8 p-4 text-[13px] text-foreground"
+          className="flex items-start gap-2.5 rounded-lg border border-amber/35 bg-amber/8 p-4 text-[13px] text-foreground"
         >
           <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber" strokeWidth={1.75} />
           <div className="space-y-1">
@@ -272,7 +272,7 @@ export const ProjectLibrarySettings: React.FC<ProjectLibrarySettingsProps> = ({ 
           {/* 添加新项目表单 */}
           <form
             onSubmit={(e) => void handleAddSubmit(e)}
-            className="space-y-3 rounded-xl border border-border bg-card p-4"
+            className="space-y-3 rounded-lg border border-border bg-card p-4"
             aria-label="添加项目文件夹"
           >
             <div className="flex items-center justify-between gap-2">
@@ -306,7 +306,7 @@ export const ProjectLibrarySettings: React.FC<ProjectLibrarySettingsProps> = ({ 
                     }}
                     placeholder="/Users/you/Projects/MyRepo"
                     disabled={submitting}
-                    className="flex h-9 min-w-0 flex-1 rounded-lg border border-input bg-background px-3 font-mono text-[12.5px] text-foreground placeholder:text-muted-foreground/70 focus:border-primary focus-visible:outline-none"
+                    className="flex h-9 min-w-0 flex-1 rounded-md border border-input bg-background px-3 font-mono text-[12.5px] text-foreground placeholder:text-muted-foreground/70 focus:border-primary focus-visible:outline-none"
                   />
                   {capabilities.canSelectLocalDir ? (
                     <Button
@@ -337,7 +337,7 @@ export const ProjectLibrarySettings: React.FC<ProjectLibrarySettingsProps> = ({ 
                   onChange={(e) => setDisplayName(e.target.value)}
                   placeholder="留空默认取末段目录名"
                   disabled={submitting}
-                  className="flex h-9 w-full rounded-lg border border-input bg-background px-3 text-[12.5px] text-foreground placeholder:text-muted-foreground/70 focus:border-primary focus-visible:outline-none"
+                  className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-[12.5px] text-foreground placeholder:text-muted-foreground/70 focus:border-primary focus-visible:outline-none"
                 />
               </div>
 
@@ -355,7 +355,7 @@ export const ProjectLibrarySettings: React.FC<ProjectLibrarySettingsProps> = ({ 
                   onChange={(e) => setTagsText(e.target.value)}
                   placeholder="backend, go, web"
                   disabled={submitting}
-                  className="flex h-9 w-full rounded-lg border border-input bg-background px-3 text-[12.5px] text-foreground placeholder:text-muted-foreground/70 focus:border-primary focus-visible:outline-none"
+                  className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-[12.5px] text-foreground placeholder:text-muted-foreground/70 focus:border-primary focus-visible:outline-none"
                 />
               </div>
 
@@ -373,7 +373,7 @@ export const ProjectLibrarySettings: React.FC<ProjectLibrarySettingsProps> = ({ 
                   onChange={(e) => setDescription(e.target.value)}
                   placeholder="例如：核心后端服务与接口层"
                   disabled={submitting}
-                  className="flex h-9 w-full rounded-lg border border-input bg-background px-3 text-[12.5px] text-foreground placeholder:text-muted-foreground/70 focus:border-primary focus-visible:outline-none"
+                  className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-[12.5px] text-foreground placeholder:text-muted-foreground/70 focus:border-primary focus-visible:outline-none"
                 />
               </div>
             </div>
@@ -404,7 +404,7 @@ export const ProjectLibrarySettings: React.FC<ProjectLibrarySettingsProps> = ({ 
           {/* 已登记项目列表 */}
           <section
             aria-label="已登记项目库清单"
-            className="divide-y divide-border rounded-xl border border-border bg-card"
+            className="divide-y divide-border rounded-lg border border-border bg-card"
           >
             <div className="flex items-center justify-between px-4 py-2.5 text-[12.5px] text-muted-foreground">
               <span>
@@ -436,7 +436,7 @@ export const ProjectLibrarySettings: React.FC<ProjectLibrarySettingsProps> = ({ 
                       {(repo.tags ?? []).map((tag) => (
                         <span
                           key={tag}
-                          className="inline-flex items-center gap-1 rounded-md bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground"
+                          className="inline-flex items-center gap-1 rounded-sm bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground"
                         >
                           <Tag className="size-2.5" strokeWidth={1.75} />
                           <span>{tag}</span>
@@ -518,7 +518,7 @@ export const ProjectLibrarySettings: React.FC<ProjectLibrarySettingsProps> = ({ 
                 value={editName}
                 onChange={(e) => setEditName(e.target.value)}
                 disabled={editSaving}
-                className="flex h-9 w-full rounded-lg border border-input bg-background px-3 text-[12.5px] text-foreground focus:border-primary focus-visible:outline-none"
+                className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-[12.5px] text-foreground focus:border-primary focus-visible:outline-none"
               />
             </div>
 
@@ -539,7 +539,7 @@ export const ProjectLibrarySettings: React.FC<ProjectLibrarySettingsProps> = ({ 
                     if (editError) setEditError(null);
                   }}
                   disabled={editSaving}
-                  className="flex h-9 min-w-0 flex-1 rounded-lg border border-input bg-background px-3 font-mono text-[12.5px] text-foreground focus:border-primary focus-visible:outline-none"
+                  className="flex h-9 min-w-0 flex-1 rounded-md border border-input bg-background px-3 font-mono text-[12.5px] text-foreground focus:border-primary focus-visible:outline-none"
                 />
                 {capabilities.canSelectLocalDir ? (
                   <Button
@@ -569,7 +569,7 @@ export const ProjectLibrarySettings: React.FC<ProjectLibrarySettingsProps> = ({ 
                 value={editDesc}
                 onChange={(e) => setEditDesc(e.target.value)}
                 disabled={editSaving}
-                className="flex h-9 w-full rounded-lg border border-input bg-background px-3 text-[12.5px] text-foreground focus:border-primary focus-visible:outline-none"
+                className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-[12.5px] text-foreground focus:border-primary focus-visible:outline-none"
               />
             </div>
 
@@ -586,7 +586,7 @@ export const ProjectLibrarySettings: React.FC<ProjectLibrarySettingsProps> = ({ 
                 value={editTagsText}
                 onChange={(e) => setEditTagsText(e.target.value)}
                 disabled={editSaving}
-                className="flex h-9 w-full rounded-lg border border-input bg-background px-3 text-[12.5px] text-foreground focus:border-primary focus-visible:outline-none"
+                className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-[12.5px] text-foreground focus:border-primary focus-visible:outline-none"
               />
             </div>
 

@@ -155,7 +155,7 @@ export const TelemetryCapsule: React.FC<TelemetryCapsuleProps> = React.memo(
             >
               <Popover.Popup
                 data-slot="telemetry-capsule-popover"
-                className="composer-baseui-popup popover-glass w-[min(380px,calc(100vw-24px))] rounded-2xl border p-3.5 text-[12px] text-popover-foreground outline-none"
+                className="composer-baseui-popup popover-glass w-[min(380px,calc(100vw-24px))] rounded-xl border p-3.5 text-[12px] text-popover-foreground outline-none"
               >
                 <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-[var(--popover-hairline)]">
                   <div className="flex items-center gap-2">
@@ -167,7 +167,7 @@ export const TelemetryCapsule: React.FC<TelemetryCapsuleProps> = React.memo(
                       type="button"
                       disabled={aborting}
                       onClick={() => void handleAbort()}
-                      className="inline-flex h-6 items-center gap-1 rounded-lg border border-border bg-background/75 px-2 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:border-destructive/40 hover:text-destructive disabled:opacity-50"
+                      className="inline-flex h-6 items-center gap-1 rounded-md border border-border bg-background/75 px-2 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:border-destructive/40 hover:text-destructive disabled:opacity-50"
                     >
                       <Square className="size-2.5 fill-current" strokeWidth={1.75} aria-hidden="true" />
                       <span>中止本轮</span>
@@ -179,7 +179,7 @@ export const TelemetryCapsule: React.FC<TelemetryCapsuleProps> = React.memo(
                   {snapshot.detail}
                 </p>
 
-                <div className="mt-3 grid grid-cols-3 gap-2 rounded-xl border border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] px-2.5 py-2 font-mono text-[11px] tabular">
+                <div className="mt-3 grid grid-cols-3 gap-2 rounded-lg border border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] px-2.5 py-2 font-mono text-[11px] tabular">
                   <div>
                     <div className="font-sans text-[10px] text-muted-foreground">本轮耗时</div>
                     <div className="mt-0.5 text-foreground">

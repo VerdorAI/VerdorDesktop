@@ -777,6 +777,24 @@ export function normalizeSessionServerFrame(
       },
     };
   }
+  const rawQueueUpdated = rec.queueUpdated ?? rec.queue_updated;
+  if (
+    (raw.event === 'queueUpdated' || (!raw.event && rawQueueUpdated)) &&
+    rawQueueUpdated &&
+    typeof rawQueueUpdated === 'object'
+  ) {
+    const qObj = rawQueueUpdated as Record<string, unknown>;
+    const rawSteer = qObj.steering;
+    const rawFollow = qObj.followUp ?? qObj.follow_up;
+    return {
+      ...raw,
+      event: 'queueUpdated',
+      queueUpdated: {
+        steering: Array.isArray(rawSteer) ? rawSteer.filter((v): v is string => typeof v === 'string') : [],
+        followUp: Array.isArray(rawFollow) ? rawFollow.filter((v): v is string => typeof v === 'string') : [],
+      },
+    };
+  }
   return raw;
 }
 

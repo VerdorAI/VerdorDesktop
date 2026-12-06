@@ -241,6 +241,9 @@ const SAMPLE_HARNESSES: HarnessInfo__Output[] = [
       supportsToolApproval: true,
       supportsSkillIsolation: true,
       supportsMcpOverride: true,
+      supportsSessionFork: true,
+      supportsQueueControl: true,
+      supportsStructuredUiPrompt: true,
     },
   },
   {
@@ -262,6 +265,9 @@ const SAMPLE_HARNESSES: HarnessInfo__Output[] = [
       supportsToolApproval: true,
       supportsSkillIsolation: true,
       supportsMcpOverride: true,
+      supportsSessionFork: false,
+      supportsQueueControl: false,
+      supportsStructuredUiPrompt: false,
     },
   },
   {
@@ -283,6 +289,9 @@ const SAMPLE_HARNESSES: HarnessInfo__Output[] = [
       supportsToolApproval: true,
       supportsSkillIsolation: false,
       supportsMcpOverride: true,
+      supportsSessionFork: false,
+      supportsQueueControl: false,
+      supportsStructuredUiPrompt: false,
     },
   },
 ];

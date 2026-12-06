@@ -249,7 +249,7 @@ export function LinkContextMenu({
             <div className="space-y-0.5 text-[12.5px]">
               <ContextMenu.Item
                 onClick={handleOpenRightSide}
-                className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-foreground outline-none data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground"
+                className="flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-foreground outline-none data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground"
               >
                 <PanelRightOpen className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
                 <span>
@@ -264,7 +264,7 @@ export function LinkContextMenu({
               {isHttpLink ? (
                 <ContextMenu.Item
                   onClick={() => openExternalUrlSafe(href)}
-                  className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-foreground outline-none data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground"
+                  className="flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-foreground outline-none data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground"
                 >
                   <ExternalLink className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
                   <span>在外部浏览器打开</span>
@@ -275,7 +275,7 @@ export function LinkContextMenu({
 
               <ContextMenu.Item
                 onClick={() => void copyTextSafe(href)}
-                className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-foreground outline-none data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground"
+                className="flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-foreground outline-none data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground"
               >
                 <Copy className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
                 <span>复制链接</span>
@@ -283,7 +283,7 @@ export function LinkContextMenu({
 
               <ContextMenu.Item
                 onClick={() => void copyTextSafe(`[${markdownLabel}](${href})`)}
-                className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-foreground outline-none data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground"
+                className="flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-foreground outline-none data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground"
               >
                 <FileText className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
                 <span>复制 Markdown</span>
@@ -291,7 +291,7 @@ export function LinkContextMenu({
 
               <ContextMenu.Item
                 onClick={() => void copyTextSafe(citationText)}
-                className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-foreground outline-none data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground"
+                className="flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-foreground outline-none data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground"
               >
                 <Hash className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
                 <span className="truncate">复制引用编号</span>

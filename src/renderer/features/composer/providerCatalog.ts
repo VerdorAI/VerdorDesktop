@@ -238,7 +238,7 @@ const KNOWN_PROVIDER_PRESETS: readonly KnownProviderPreset[] = [
     transportLabel: 'pi-rpc',
     harnessKind: 'HARNESS_KIND_PI',
     usesCoreModelCatalog: false,
-    summary: 'Pi 编程智能体 · 支持运行中即时纠偏与任务排队',
+    summary: 'Pi 编程智能体 · 支持运行中即时纠偏、队列控制与会话分叉',
     defaults: {
       supportsDynamicConfig: true,
       supportsMultimodalImage: true,
@@ -246,6 +246,10 @@ const KNOWN_PROVIDER_PRESETS: readonly KnownProviderPreset[] = [
       supportsSteer: true,
       supportsFollowUp: true,
       supportsStreaming: true,
+      supportsToolApproval: true,
+      supportsSessionResume: true,
+      supportsSkillIsolation: true,
+      supportsMcpOverride: true,
     },
   },
   {
@@ -784,6 +788,7 @@ export function bindSessionModelToConfigOptions(
   }
   const cleanProvider = (sessionModelProvider || '').trim();
   const compositeTarget = cleanProvider ? `${cleanProvider}::${cleanModelId}` : '';
+  const slashCompositeTarget = cleanProvider ? `${cleanProvider}/${cleanModelId}` : '';
 
   return options.map((opt) => {
     if (opt.category !== 'model' || opt.kind !== 'select') {
@@ -793,6 +798,9 @@ export function bindSessionModelToConfigOptions(
     const exactMatch =
       (compositeTarget
         ? choices.find((c) => c.value === compositeTarget)
+        : undefined) ??
+      (slashCompositeTarget
+        ? choices.find((c) => c.value === slashCompositeTarget)
         : undefined) ??
       choices.find((c) => c.value === cleanModelId) ??
       choices.find((c) => {
@@ -872,9 +880,11 @@ export function formatEffortTriggerLabel(value?: string | null, label?: string |
   ) {
     return 'Medium';
   }
+  if (rawValue === 'minimal' || key.includes('微思')) {
+    return 'Minimal';
+  }
   if (
     rawValue === 'low' ||
-    rawValue === 'minimal' ||
     rawValue === 'fast' ||
     rawValue === 'light' ||
     key.includes('轻度') ||
@@ -1041,6 +1051,29 @@ export function splitCompositeModelValue(
     };
   }
   return { modelId: trimmed };
+}
+
+/**
+ * 当模型 ID 携带与 `modelProvider` 同名的 `provider/` 前缀时（例如 `'xlf-minimax/minimax-m4'`），
+ * 仅剥离重复的供应方前缀并保留跨供应方模型 ID 自带的路径段（如 `openrouter` 下的 `'anthropic/claude-3.5-sonnet'`）。
+ */
+export function stripDuplicateModelProviderPrefix(
+  modelId?: string,
+  modelProvider?: string,
+): string | undefined {
+  let cleanModel = (modelId ?? '').trim();
+  if (!cleanModel) return undefined;
+  const cleanProvider = (modelProvider ?? '').trim().toLowerCase();
+  if (!cleanProvider) return cleanModel;
+  while (true) {
+    const slashIdx = cleanModel.indexOf('/');
+    if (slashIdx <= 0) break;
+    const prefix = cleanModel.slice(0, slashIdx).trim().toLowerCase();
+    const suffix = cleanModel.slice(slashIdx + 1).trim();
+    if (prefix !== cleanProvider || !suffix) break;
+    cleanModel = suffix;
+  }
+  return cleanModel;
 }
 
 const PROVIDER_CONFIG_CACHE_KEY = 'verdor.composer.providerConfigSnapshot.v1';
@@ -1337,13 +1370,17 @@ function normalizeCapabilities(
   };
 }
 
-function normalizeThinkingLevel(raw?: string): string {
+/** 将思考深度别名归一化并完整保留 7 档原值（`off` / `minimal` / `low` / `medium` / `high` / `xhigh` / `max`）。 */
+export function normalizeThinkingLevel(raw?: string): string {
   const lower = (raw || '').trim().toLowerCase();
   if (!lower) return '';
   if (lower === 'none' || lower === 'off') return 'off';
-  if (lower === 'low' || lower === 'minimal') return 'low';
-  if (lower === 'medium' || lower === 'standard' || lower === 'balanced') return 'medium';
-  if (lower === 'high' || lower === 'deep' || lower === 'max' || lower === 'xhigh') return 'high';
+  if (lower === 'minimal' || lower === 'low' || lower === 'medium' || lower === 'high' || lower === 'xhigh' || lower === 'max') {
+    return lower;
+  }
+  if (lower === 'standard' || lower === 'balanced') return 'medium';
+  if (lower === 'deep') return 'high';
+  if (lower === 'maximum' || lower === 'extra_high' || lower === 'extra-high') return 'xhigh';
   return lower;
 }
 

@@ -636,7 +636,7 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
                   aria-pressed={active}
                   onClick={() => handleSelectPreset(preset)}
                   className={cn(
-                    'inline-flex items-center gap-1.5 rounded-[8px] border px-2.5 py-1 text-[12px] tx-fast cursor-pointer',
+                    'inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[12px] tx-fast cursor-pointer',
                     active
                       ? 'border-primary/60 bg-primary/10 font-medium text-foreground'
                       : 'border-border bg-card text-muted-foreground hover:border-border/90 hover:text-foreground',
@@ -666,7 +666,7 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
             value={displayName}
             onChange={(e) => setDisplayName(e.target.value)}
             placeholder="例如 OpenAI、公司内网网关"
-            className="h-8.5 w-full select-text rounded-[8px] border border-border bg-card px-2.5 text-[12.5px] text-foreground placeholder:text-muted-foreground/70 tx-fast focus:border-primary focus:outline-none"
+            className="h-8.5 w-full select-text rounded-md border border-border bg-card px-2.5 text-[12.5px] text-foreground placeholder:text-muted-foreground/70 tx-fast focus:border-primary focus:outline-none"
           />
         </label>
 
@@ -676,7 +676,7 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
             data-slot="provider-api-select"
             value={api}
             onChange={(e) => setApi(e.target.value)}
-            className="h-8.5 w-full rounded-[8px] border border-border bg-card px-2.5 text-[12.5px] text-foreground tx-fast focus:border-primary focus:outline-none"
+            className="h-8.5 w-full rounded-md border border-border bg-card px-2.5 text-[12.5px] text-foreground tx-fast focus:border-primary focus:outline-none"
           >
             {PROVIDER_API_PROTOCOL_OPTIONS.map((opt) => (
               <option key={opt.value} value={opt.value}>
@@ -697,14 +697,14 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
             value={baseUrl}
             onChange={(e) => setBaseUrl(e.target.value)}
             placeholder="https://api.example.com/v1"
-            className="h-8.5 w-full select-text rounded-[8px] border border-border bg-card px-2.5 font-mono text-[12px] text-foreground placeholder:text-muted-foreground/70 tx-fast focus:border-primary focus:outline-none"
+            className="h-8.5 w-full select-text rounded-md border border-border bg-card px-2.5 font-mono text-[12px] text-foreground placeholder:text-muted-foreground/70 tx-fast focus:border-primary focus:outline-none"
           />
         </label>
         {showInsecureHttpWarning ? (
           <div
             role="status"
             data-slot="insecure-http-warning"
-            className="flex items-center gap-1.5 rounded-[8px] border border-amber/35 bg-amber/10 px-2.5 py-1.5 text-[11.5px] text-foreground"
+            className="flex items-center gap-1.5 rounded-lg border border-amber/35 bg-amber/10 px-2.5 py-1.5 text-[11.5px] text-foreground"
           >
             <ShieldAlert className="size-3.5 shrink-0 text-amber" strokeWidth={1.75} />
             <span>该接口未使用加密连接，密钥在网络传输中存在泄露风险</span>
@@ -746,7 +746,7 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
                         : '已保存，留空保持不变'
                       : '请输入 API 密钥'
                   }
-                  className="h-8.5 w-full select-text rounded-[8px] border border-border bg-card pr-9 pl-2.5 font-mono text-[12px] text-foreground placeholder:font-sans placeholder:text-muted-foreground/70 tx-fast focus:border-primary focus:outline-none"
+                  className="h-8.5 w-full select-text rounded-md border border-border bg-card pr-9 pl-2.5 font-mono text-[12px] text-foreground placeholder:font-sans placeholder:text-muted-foreground/70 tx-fast focus:border-primary focus:outline-none"
                 />
                 <button
                   type="button"
@@ -796,7 +796,7 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
                     ? `例如 ${activePreset.suggestedEnvVar}`
                     : '例如 OPENAI_API_KEY'
                 }
-                className="h-8.5 flex-1 select-text rounded-[8px] border border-border bg-card px-2.5 font-mono text-[12px] text-foreground placeholder:font-sans placeholder:text-muted-foreground/70 tx-fast focus:border-primary focus:outline-none"
+                className="h-8.5 flex-1 select-text rounded-md border border-border bg-card px-2.5 font-mono text-[12px] text-foreground placeholder:font-sans placeholder:text-muted-foreground/70 tx-fast focus:border-primary focus:outline-none"
               />
               {isEditMode && hasSavedAuth ? (
                 <AsyncActionButton
@@ -816,14 +816,14 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
             </div>
           </div>
         ) : (
-          <div className="rounded-[8px] border border-border bg-card px-3 py-2 text-[12px] text-muted-foreground">
+          <div className="rounded-lg border border-border bg-card px-3 py-2 text-[12px] text-muted-foreground">
             本机服务无需密钥，将直接访问指定接口地址。
           </div>
         )}
       </div>
 
       {/* 字段 5：可用模型（在线获取 + 搜索勾选 + 手动添加） */}
-      <div className="space-y-2.5 rounded-[10px] border border-border bg-card p-3">
+      <div className="space-y-2.5 rounded-lg border border-border bg-card p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <span className="text-[12.5px] font-medium text-foreground">可用模型</span>
@@ -849,7 +849,7 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
             role="status"
             data-slot="fetch-models-feedback"
             className={cn(
-              'rounded-[8px] border px-2.5 py-1.5 text-[11.5px]',
+              'rounded-lg border px-2.5 py-1.5 text-[11.5px]',
               fetchFeedback.tone === 'error'
                 ? 'border-destructive/35 bg-destructive/8 text-destructive'
                 : fetchFeedback.tone === 'warning'
@@ -874,13 +874,13 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
                 value={modelFilter}
                 onChange={(e) => setModelFilter(e.target.value)}
                 placeholder="筛选模型…"
-                className="h-8 w-full select-text rounded-[8px] border border-border bg-background pr-2.5 pl-8 text-[12px] text-foreground placeholder:text-muted-foreground/70 tx-fast focus:border-primary focus:outline-none"
+                className="h-8 w-full select-text rounded-md border border-border bg-background pr-2.5 pl-8 text-[12px] text-foreground placeholder:text-muted-foreground/70 tx-fast focus:border-primary focus:outline-none"
               />
             </div>
 
             <div
               data-slot="model-candidates-list"
-              className="max-h-48 divide-y divide-border overflow-y-auto rounded-[8px] border border-border bg-background/60"
+              className="max-h-48 divide-y divide-border overflow-y-auto rounded-lg border border-border bg-background/60"
             >
               {visibleModelCandidates.length === 0 ? (
                 <div className="px-3 py-4 text-center text-[12px] text-muted-foreground">
@@ -948,7 +948,7 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
                 }
               }}
               placeholder="输入模型 ID（如 gpt-4o-mini）"
-              className="h-8 min-w-[180px] flex-1 select-text rounded-[8px] border border-border bg-background px-2.5 font-mono text-[12px] text-foreground placeholder:font-sans placeholder:text-muted-foreground/70 tx-fast focus:border-primary focus:outline-none"
+              className="h-8 min-w-[180px] flex-1 select-text rounded-md border border-border bg-background px-2.5 font-mono text-[12px] text-foreground placeholder:font-sans placeholder:text-muted-foreground/70 tx-fast focus:border-primary focus:outline-none"
             />
             <input
               type="text"
@@ -962,7 +962,7 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
                 }
               }}
               placeholder="可选显示名"
-              className="h-8 w-36 select-text rounded-[8px] border border-border bg-background px-2.5 text-[12px] text-foreground placeholder:text-muted-foreground/70 tx-fast focus:border-primary focus:outline-none"
+              className="h-8 w-36 select-text rounded-md border border-border bg-background px-2.5 text-[12px] text-foreground placeholder:text-muted-foreground/70 tx-fast focus:border-primary focus:outline-none"
             />
             <Button
               variant="outline"
@@ -983,7 +983,7 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
         <div
           role="status"
           data-slot="editor-probe-ok"
-          className="flex items-center gap-2 rounded-[8px] border border-primary/30 bg-primary/8 px-3 py-2 text-[12px] text-primary"
+          className="flex items-center gap-2 rounded-lg border border-primary/30 bg-primary/8 px-3 py-2 text-[12px] text-primary"
         >
           <CheckCircle2 className="size-3.5 shrink-0" strokeWidth={1.75} />
           <span className="font-mono tabular">连通正常 · {probeResult.latencyMs ?? 0}ms</span>
@@ -992,7 +992,7 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
         <div
           role="alert"
           data-slot="editor-probe-error"
-          className="space-y-1.5 rounded-[8px] border border-destructive/35 bg-destructive/8 px-3 py-2 text-[12px] text-foreground"
+          className="space-y-1.5 rounded-lg border border-destructive/35 bg-destructive/8 px-3 py-2 text-[12px] text-foreground"
         >
           <div className="flex items-center gap-1.5 font-medium text-destructive">
             <AlertTriangle className="size-3.5 shrink-0" strokeWidth={1.75} />
@@ -1014,7 +1014,7 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
         <div
           role="alert"
           data-slot="editor-submit-error"
-          className="space-y-1.5 rounded-[8px] border border-destructive/35 bg-destructive/8 px-3 py-2 text-[12px] text-foreground"
+          className="space-y-1.5 rounded-lg border border-destructive/35 bg-destructive/8 px-3 py-2 text-[12px] text-foreground"
         >
           <div className="flex items-center gap-1.5 font-medium text-destructive">
             <AlertTriangle className="size-3.5 shrink-0" strokeWidth={1.75} />

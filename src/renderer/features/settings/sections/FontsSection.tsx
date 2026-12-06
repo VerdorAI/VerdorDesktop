@@ -112,7 +112,7 @@ export const FontsSection: React.FC<FontsSectionProps> = ({ focusRowId }) => {
               type="button"
               data-slot="settings-font-reset"
               onClick={() => resetFontPreferences()}
-              className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-[8px] border border-border bg-background px-2.5 text-[12px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+              className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-[12px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
             >
               <RotateCcw className="size-3" strokeWidth={1.75} aria-hidden="true" />
               <span>恢复全部默认</span>

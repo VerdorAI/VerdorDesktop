@@ -45,7 +45,7 @@ export function PendingReview({ comments, onJump, open, setOpen, sending, setSen
 
   return (
     <aside data-outside-collapse-exempt="true" aria-label="Pending Review"
-      className="mx-auto w-full max-w-xl rounded-xl border border-review/40 bg-card p-2 text-xs shadow-md">
+      className="mx-auto w-full max-w-xl rounded-lg border border-review/40 bg-card p-2 text-xs shadow-md">
       {open && <ul className="mb-2 max-h-48 space-y-1 overflow-auto">
         {comments.map((item) => (
           <li key={item.id} className="flex items-start gap-1 rounded px-1 hover:bg-review/10">

@@ -4,6 +4,7 @@ import { IPC_EVENTS, IPC_INVOKE } from '../../shared/contracts/channels';
 import type {
   CreateSessionInput,
   CreateSessionStreamEnvelope,
+  ForkSessionInput,
   ListSessionsInput,
   SendSessionCommandInput,
   UpdateSessionMetadataInput,
@@ -133,6 +134,12 @@ export function registerSessionIpc(manager: ConnectionManager): string[] {
   ipcMain.handle(IPC_INVOKE.sessionDeleteTagDefinition, (_evt, tagId: string) =>
     bridge.deleteTagDefinition(tagId),
   );
+  ipcMain.handle(IPC_INVOKE.sessionListForkPoints, (_evt, sessionId: string) =>
+    bridge.listSessionForkPoints(sessionId),
+  );
+  ipcMain.handle(IPC_INVOKE.sessionFork, (_evt, req: ForkSessionInput) =>
+    bridge.forkSession(req),
+  );
 
   return [
     IPC_INVOKE.sessionCreate,
@@ -148,5 +155,7 @@ export function registerSessionIpc(manager: ConnectionManager): string[] {
     IPC_INVOKE.sessionListTagDefinitions,
     IPC_INVOKE.sessionUpsertTagDefinition,
     IPC_INVOKE.sessionDeleteTagDefinition,
+    IPC_INVOKE.sessionListForkPoints,
+    IPC_INVOKE.sessionFork,
   ];
 }

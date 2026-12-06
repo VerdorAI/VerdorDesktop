@@ -155,7 +155,7 @@ export const LiveAtelierDeskPreview: React.FC<LiveAtelierDeskPreviewProps> = ({
       data-slot="live-atelier-desk-preview"
       data-host={host}
       className={cn(
-        'flex flex-col overflow-hidden rounded-[12px] border border-border bg-card',
+        'flex flex-col overflow-hidden rounded-lg border border-border bg-card',
         className,
       )}
     >
@@ -183,7 +183,7 @@ export const LiveAtelierDeskPreview: React.FC<LiveAtelierDeskPreviewProps> = ({
           data-slot="atelier-replay-btn"
           onClick={handleReplay}
           className={cn(
-            'inline-flex h-6 shrink-0 items-center gap-1.5 rounded-[6px] border border-primary/30 bg-primary/12 px-2.5 text-[11.5px] font-medium text-primary tx-fast cursor-pointer',
+            'inline-flex h-6 shrink-0 items-center gap-1.5 rounded-md border border-primary/30 bg-primary/12 px-2.5 text-[11.5px] font-medium text-primary tx-fast cursor-pointer',
             'hover:bg-primary hover:text-primary-foreground',
           )}
         >
@@ -212,10 +212,10 @@ export const LiveAtelierDeskPreview: React.FC<LiveAtelierDeskPreviewProps> = ({
           style={{ fontFamily: 'var(--font-ui)' }}
         >
           <div className="px-1.5 pb-1 text-[10.5px] font-medium text-muted-foreground">工作台</div>
-          <div className="truncate rounded-[6px] bg-primary/14 px-2 py-1 text-[11.5px] font-medium text-foreground">
+          <div className="truncate rounded-md bg-primary/14 px-2 py-1 text-[11.5px] font-medium text-foreground">
             当前对话
           </div>
-          <div className="flex items-center justify-between gap-1 rounded-[6px] px-2 py-1 text-[11.5px] text-muted-foreground">
+          <div className="flex items-center justify-between gap-1 rounded-md px-2 py-1 text-[11.5px] text-muted-foreground">
             <span className="truncate">项目库</span>
             <span
               data-slot="atelier-project-count"
@@ -224,10 +224,10 @@ export const LiveAtelierDeskPreview: React.FC<LiveAtelierDeskPreviewProps> = ({
               {registeredRepoCount}
             </span>
           </div>
-          <div className="truncate rounded-[6px] px-2 py-1 text-[11.5px] text-muted-foreground">
+          <div className="truncate rounded-md px-2 py-1 text-[11.5px] text-muted-foreground">
             智能体与模型
           </div>
-          <div className="truncate rounded-[6px] px-2 py-1 text-[11.5px] text-muted-foreground">
+          <div className="truncate rounded-md px-2 py-1 text-[11.5px] text-muted-foreground">
             全局指令
           </div>
         </div>
@@ -272,7 +272,7 @@ export const LiveAtelierDeskPreview: React.FC<LiveAtelierDeskPreviewProps> = ({
               {isReplaying ? (
                 <span
                   aria-hidden="true"
-                  className="ml-0.5 inline-block h-[12px] w-[4px] rounded-[2px] bg-primary align-[-1px] dot-running"
+                  className="ml-0.5 inline-block h-[12px] w-[4px] rounded-xs bg-primary align-[-1px] dot-running"
                 />
               ) : null}
             </p>
@@ -281,7 +281,7 @@ export const LiveAtelierDeskPreview: React.FC<LiveAtelierDeskPreviewProps> = ({
             {webPreviewEnabled ? (
               <div
                 data-slot="atelier-link-preview-card"
-                className="mt-2 inline-flex max-w-full items-center gap-1.5 rounded-[6px] border border-lapis-soft bg-lapis-soft px-2 py-0.5 text-[11px] text-lapis"
+                className="mt-2 inline-flex max-w-full items-center gap-1.5 rounded-sm border border-lapis-soft bg-lapis-soft px-2 py-0.5 text-[11px] text-lapis"
                 style={{ fontFamily: 'var(--font-ui)' }}
               >
                 <Globe className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
@@ -290,7 +290,7 @@ export const LiveAtelierDeskPreview: React.FC<LiveAtelierDeskPreviewProps> = ({
             ) : (
               <div
                 data-slot="atelier-link-preview-minimal"
-                className="mt-2 inline-flex max-w-full items-center gap-1.5 rounded-[6px] border border-border/80 bg-card px-2 py-0.5 text-[11px] text-muted-foreground"
+                className="mt-2 inline-flex max-w-full items-center gap-1.5 rounded-sm border border-border/80 bg-card px-2 py-0.5 text-[11px] text-muted-foreground"
                 style={{ fontFamily: 'var(--font-ui)' }}
               >
                 <Link2 className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
@@ -302,7 +302,7 @@ export const LiveAtelierDeskPreview: React.FC<LiveAtelierDeskPreviewProps> = ({
           {/* 围栏代码块（显式绑定 --font-code / --code-font-size / --code-font-features） */}
           <div
             data-slot="atelier-code-preview"
-            className="overflow-x-auto rounded-[8px] border border-border bg-muted/55 px-2.5 py-2 text-foreground"
+            className="overflow-x-auto rounded-lg border border-border bg-muted/55 px-2.5 py-2 text-foreground"
           >
             <pre
               className="verdor-code-surface m-0 whitespace-pre"
@@ -343,7 +343,7 @@ export const LiveAtelierDeskPreview: React.FC<LiveAtelierDeskPreviewProps> = ({
             {SAMPLE_GIT_FILES.map((file) => (
               <div
                 key={file.name}
-                className="flex min-w-0 items-center justify-between gap-1.5 rounded-[6px] px-1.5 py-0.5 leading-snug"
+                className="flex min-w-0 items-center justify-between gap-1.5 rounded-md px-1.5 py-0.5 leading-snug"
               >
                 <span className="min-w-0 flex-1 truncate text-foreground">{file.name}</span>
                 <span className="flex shrink-0 items-center gap-1 text-[10.5px]">

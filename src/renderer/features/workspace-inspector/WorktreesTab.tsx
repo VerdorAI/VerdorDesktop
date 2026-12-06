@@ -122,7 +122,7 @@ export const WorktreesTab: React.FC<WorktreesTabProps> = ({ className }) => {
       {!worktreeEval.supported && worktreeEval.reason ? (
         <div
           role="status"
-          className="flex items-start gap-2 rounded-xl border border-border bg-muted/55 px-3 py-2.5 text-[12px] leading-relaxed text-muted-foreground"
+          className="flex items-start gap-2 rounded-lg border border-border bg-muted/55 px-3 py-2.5 text-[12px] leading-relaxed text-muted-foreground"
         >
           <AlertCircle className="mt-0.5 size-3.5 shrink-0 text-amber" strokeWidth={1.75} />
           <span>{worktreeEval.reason}</span>
@@ -159,7 +159,7 @@ export const WorktreesTab: React.FC<WorktreesTabProps> = ({ className }) => {
               <div
                 key={wt.path}
                 className={cn(
-                  'rounded-xl border p-3.5 tx-fast',
+                  'rounded-lg border p-3.5 tx-fast',
                   isCurrentSessionWt
                     ? 'border-primary/40 bg-background/70'
                     : 'border-border bg-card',

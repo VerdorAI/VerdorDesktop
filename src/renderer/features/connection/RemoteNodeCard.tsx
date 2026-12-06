@@ -188,7 +188,7 @@ export const RemoteNodeCard: React.FC<RemoteNodeCardProps> = ({
 
   return (
     <div className={cn('space-y-2.5', className)}>
-      <div className="rounded-xl border border-border bg-card p-4">
+      <div className="rounded-lg border border-border bg-card p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="space-y-0.5">
             <div className="flex items-center gap-2">

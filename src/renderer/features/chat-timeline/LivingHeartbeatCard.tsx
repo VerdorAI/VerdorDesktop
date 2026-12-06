@@ -97,7 +97,7 @@ export const LivingHeartbeatCard: React.FC<LivingHeartbeatCardProps> = React.mem
         data-slot="living-heartbeat-card"
         data-phase={snapshot.phase}
         className={cn(
-          'rounded-2xl border px-4 py-3 text-[12.5px] transition-colors',
+          'rounded-lg border px-4 py-3 text-[12.5px] transition-colors',
           snapshot.phase === 'stalled'
             ? 'border-destructive/35 bg-destructive/8'
             : snapshot.phase === 'approval'
@@ -125,7 +125,7 @@ export const LivingHeartbeatCard: React.FC<LivingHeartbeatCardProps> = React.mem
                 disabled={aborting}
                 onClick={() => void handleAbort()}
                 data-slot="heartbeat-abort-btn"
-                className="inline-flex h-6 items-center gap-1 rounded-lg border border-border bg-background/80 px-2 text-[11px] font-medium text-foreground/85 tx-fast cursor-pointer hover:border-destructive/40 hover:text-destructive disabled:opacity-50"
+                className="inline-flex h-6 items-center gap-1 rounded-md border border-border bg-background/80 px-2 text-[11px] font-medium text-foreground/85 tx-fast cursor-pointer hover:border-destructive/40 hover:text-destructive disabled:opacity-50"
               >
                 <Square className="size-2.5 fill-current" strokeWidth={1.75} aria-hidden="true" />
                 <span>中止</span>
