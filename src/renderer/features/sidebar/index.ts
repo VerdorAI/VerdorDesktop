@@ -64,6 +64,7 @@ export { EditSessionModal } from './EditSessionModal';
 export {
   ProjectTree,
   buildSidebarStatusSections,
+  computeStableNameHash,
   deriveSidebarStatusGroup,
   filterProjectGroups,
   formatSessionMountBadge,

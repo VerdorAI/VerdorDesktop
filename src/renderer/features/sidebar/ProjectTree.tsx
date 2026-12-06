@@ -19,6 +19,7 @@ import { useUiStore } from '@/stores/ui.store';
 import {
   SESSION_INDICATOR_META,
   buildSidebarStatusSections,
+  computeStableNameHash,
   countSidebarSessionKinds,
   deriveSidebarStatusGroup,
   filterProjectGroups,
@@ -48,6 +49,7 @@ import { resolveTagColorOption, resolveTagIcon } from './tagRegistry';
 
 export {
   buildSidebarStatusSections,
+  computeStableNameHash,
   countSidebarSessionKinds,
   deriveSidebarStatusGroup,
   filterProjectGroups,
@@ -147,6 +149,17 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
       mergeRemoteReadSeqs(entries);
     }
   }, [mergeRemoteReadSeqs, sessions]);
+
+  // 当前一直处于打开状态的活跃对话默认已读：随摘要最新序号推进同步刷新已读位点，避免切换后误标「已完成待查看」
+  React.useEffect(() => {
+    if (!activeSessionId || !sessions.length) return;
+    const activeSummary = sessions.find((item) => item.sessionId === activeSessionId);
+    if (!activeSummary) return;
+    const latestSeq = parseLatestSeq(activeSummary);
+    if (latestSeq > (sessionReadSeq[activeSessionId] ?? 0)) {
+      markSessionRead(activeSessionId, latestSeq);
+    }
+  }, [activeSessionId, markSessionRead, sessionReadSeq, sessions]);
 
   const selectedFilterRepo = React.useMemo(
     () =>

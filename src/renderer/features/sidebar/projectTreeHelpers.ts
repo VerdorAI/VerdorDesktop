@@ -172,6 +172,35 @@ const ATTENTION_PRIORITY: Readonly<Record<SidebarSessionIndicator, number>> = {
   idle: 4,
 };
 
+/**
+ * 计算字符串的确定性 32 位无符号 FNV-1a 哈希值，供侧边栏活跃状态分组做稳定排序。
+ *
+ * @remarks
+ * 避免「需处理 / 进行中 / 已完成待查看」分组随 `updatedUnixMs` 高频刷新而上下跳动。
+ */
+export function computeStableNameHash(input: string): number {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return hash >>> 0;
+}
+
+// 活跃状态分组内按展示名称的确定性 hash 排序；同名或碰撞时回退至 sessionId hash 与字典序以保证严格全序。
+function compareByStableNameHash(
+  a: Pick<SidebarStatusSessionItem, 'displayTitle' | 'session'>,
+  b: Pick<SidebarStatusSessionItem, 'displayTitle' | 'session'>,
+): number {
+  const titleHashDiff =
+    computeStableNameHash(a.displayTitle) - computeStableNameHash(b.displayTitle);
+  if (titleHashDiff !== 0) return titleHashDiff;
+  const idHashDiff =
+    computeStableNameHash(a.session.sessionId) - computeStableNameHash(b.session.sessionId);
+  if (idHashDiff !== 0) return idHashDiff;
+  return a.session.sessionId.localeCompare(b.session.sessionId);
+}
+
 // ==============================
 // 导出纯函数与内部解析辅助
 // ==============================
@@ -610,23 +639,19 @@ export function buildSidebarStatusSections(
     });
   }
 
-  // 1. 需处理：按 待审批/待决策 > 已失败，再按更新时间倒序
+  // 1. 需处理：按 待审批/待决策 > 已失败，同级按名称确定性 hash 排序（避免随时间戳跳动）
   buckets.attention.sort((a, b) => {
     if (a.indicator !== b.indicator) {
       return ATTENTION_PRIORITY[a.indicator] - ATTENTION_PRIORITY[b.indicator];
     }
-    return parseSessionTimestamp(b.session) - parseSessionTimestamp(a.session);
+    return compareByStableNameHash(a, b);
   });
 
-  // 2. 进行中：按更新时间倒序
-  buckets.running.sort(
-    (a, b) => parseSessionTimestamp(b.session) - parseSessionTimestamp(a.session),
-  );
+  // 2. 进行中：按名称确定性 hash 排序（避免多任务并发流式更新时顺序来回跳动）
+  buckets.running.sort(compareByStableNameHash);
 
-  // 3. 已完成待查看：按更新时间倒序
-  buckets.completed_unread.sort(
-    (a, b) => parseSessionTimestamp(b.session) - parseSessionTimestamp(a.session),
-  );
+  // 3. 已完成待查看：按名称确定性 hash 排序（保持稳定顺序）
+  buckets.completed_unread.sort(compareByStableNameHash);
 
   // 4. 已置顶：按 pinnedSessionIds 顺序，其余按更新时间倒序
   const orderedPinned = sortSessionsWithPins(

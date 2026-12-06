@@ -227,6 +227,51 @@ function findSessionSummaryInStore(
   return null;
 }
 
+function parseSeqNumber(seq?: string | number | null): number {
+  if (typeof seq === 'number') {
+    return Number.isFinite(seq) && seq > 0 ? Math.floor(seq) : 0;
+  }
+  if (typeof seq === 'string' && seq.trim()) {
+    const parsed = Number.parseInt(seq, 10);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  }
+  return 0;
+}
+
+function resolveSessionKnownLatestSeq(
+  sessionId: string,
+  state: Pick<SessionStoreState, 'sessions' | 'subSessionsByParentId' | 'view'>,
+): number {
+  if (!sessionId) return 0;
+  let maxSeq = 0;
+  if (state.view.session?.sessionId === sessionId) {
+    maxSeq = Math.max(
+      maxSeq,
+      parseSeqNumber(state.view.latestSeq),
+      parseSeqNumber(state.view.session.latestSeq),
+    );
+  }
+  const topLevel = state.sessions.find((s) => s.sessionId === sessionId);
+  if (topLevel) {
+    maxSeq = Math.max(maxSeq, parseSeqNumber(topLevel.latestSeq));
+  }
+  for (const children of Object.values(state.subSessionsByParentId)) {
+    const child = children.find((s) => s.sessionId === sessionId);
+    if (child) {
+      maxSeq = Math.max(maxSeq, parseSeqNumber(child.latestSeq));
+    }
+  }
+  return maxSeq;
+}
+
+function markSessionReadIfNeeded(sessionId: string | null | undefined, seq: number): void {
+  if (!sessionId || !Number.isFinite(seq) || seq <= 0) return;
+  const normalized = Math.floor(seq);
+  const ui = useUiStore.getState();
+  if (normalized <= (ui.sessionReadSeq[sessionId] ?? 0)) return;
+  ui.markSessionRead(sessionId, normalized);
+}
+
 // ==============================
 // 导出 Store 实例
 // ==============================
@@ -340,6 +385,14 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         });
       } else {
         set({ sessions: topLevel, loadingSessions: false });
+      }
+      // 当前一直打开的活跃对话随列表刷新自动推进已读位点，避免切换对话后误入「已完成待查看」。
+      const activeId = get().activeSessionId;
+      if (activeId) {
+        const activeSummary = topLevel.find((item) => item.sessionId === activeId);
+        if (activeSummary) {
+          markSessionReadIfNeeded(activeId, parseSeqNumber(activeSummary.latestSeq));
+        }
       }
       return topLevel;
     } catch {
@@ -557,6 +610,9 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     get().flushPendingFrames();
 
     if (prevId && prevId !== sessionId) {
+      // 用户一直打开着上一对话，切换离开前将其可见最高位点标记为已读，
+      // 防止离开后在侧边栏被误判为「已完成待查看」。
+      markSessionReadIfNeeded(prevId, resolveSessionKnownLatestSeq(prevId, get()));
       void client.unwatchSession(prevId).catch(() => {});
     }
 
@@ -566,6 +622,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       loadingOlderMessages: false,
       streamGapNotice: null,
     });
+    markSessionReadIfNeeded(sessionId, resolveSessionKnownLatestSeq(sessionId, get()));
 
     try {
       const snapshot = await client.getSessionSnapshot(sessionId, 200);
@@ -593,6 +650,14 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
           pendingApprovalBySession: nextPending,
         };
       });
+
+      markSessionReadIfNeeded(
+        sessionId,
+        Math.max(
+          parseSeqNumber(hydrated.latestSeq),
+          parseSeqNumber(hydrated.session?.latestSeq),
+        ),
+      );
 
       if (hydrated.session) {
         if (isSubSessionSummary(hydrated.session)) {
@@ -673,6 +738,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     selectSessionGen += 1;
     get().flushPendingFrames();
     if (prevId) {
+      markSessionReadIfNeeded(prevId, resolveSessionKnownLatestSeq(prevId, get()));
       void getVerdorClient().unwatchSession(prevId).catch(() => {});
     }
     const empty = createEmptySessionViewState();
@@ -894,6 +960,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   applyBatchedFrames: (frames) => {
     if (frames.length === 0) return;
     const pendingToasts: Array<{ message: string; level: 'info' | 'warning' | 'error' }> = [];
+    let settledReadTarget: { sessionId: string; seq: number } | null = null;
     set((prev) => {
       const activeId = prev.activeSessionId;
       if (!activeId) return prev;
@@ -931,6 +998,19 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       const nextView = applySessionFrames(prev.view, relevant);
       if (nextView === prev.view) return prev;
 
+      const isNowStreaming =
+        nextView.activeTurn?.status === 'running' ||
+        nextView.session?.turnStatus === 'TURN_STATUS_RUNNING';
+      if (!isNowStreaming) {
+        const nextSeq = Math.max(
+          parseSeqNumber(nextView.latestSeq),
+          parseSeqNumber(nextView.session?.latestSeq),
+        );
+        if (nextSeq > 0) {
+          settledReadTarget = { sessionId: activeId, seq: nextSeq };
+        }
+      }
+
       const parentId = nextView.session?.parentSessionId?.trim() ?? '';
       const nextIdsMap = syncSessionApprovalsInMap(
         prev.pendingApprovalIdsBySession,
@@ -948,6 +1028,10 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         pendingApprovalBySession: nextPendingMap,
       };
     });
+    if (settledReadTarget !== null) {
+      const target: { sessionId: string; seq: number } = settledReadTarget;
+      markSessionReadIfNeeded(target.sessionId, target.seq);
+    }
     if (pendingToasts.length > 0) {
       const ui = useUiStore.getState();
       for (const item of pendingToasts) {
@@ -990,6 +1074,13 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         pendingApprovalBySession: derivePendingCounts(nextIdsMap, prev.pendingApprovalBySession),
       };
     });
+    markSessionReadIfNeeded(
+      payload.sessionId,
+      Math.max(
+        parseSeqNumber(hydrated.latestSeq),
+        parseSeqNumber(hydrated.session?.latestSeq),
+      ),
+    );
   },
 
   dismissStreamGapNotice: () => {

@@ -495,11 +495,13 @@ export const createPreferencesSidebarSlice: StateCreator<
     };
     set({ sessionReadSeq: nextMap });
     const client = getVerdorClient();
-    void client.updatePreferences({ sessionReadSeq: nextMap }).catch(() => {});
+    if (typeof client.updatePreferences === 'function') {
+      void Promise.resolve(client.updatePreferences({ sessionReadSeq: nextMap })).catch(() => {});
+    }
     if (typeof client.updateSessionMetadata === 'function') {
-      void client
-        .updateSessionMetadata({ sessionId, lastReadSeq: normalized })
-        .catch(() => {});
+      void Promise.resolve(
+        client.updateSessionMetadata({ sessionId, lastReadSeq: normalized }),
+      ).catch(() => {});
     }
   },
 
@@ -521,12 +523,14 @@ export const createPreferencesSidebarSlice: StateCreator<
     if (!changed) return;
     set({ sessionReadSeq: nextMap });
     const client = getVerdorClient();
-    void client.updatePreferences({ sessionReadSeq: nextMap }).catch(() => {});
+    if (typeof client.updatePreferences === 'function') {
+      void Promise.resolve(client.updatePreferences({ sessionReadSeq: nextMap })).catch(() => {});
+    }
     if (typeof client.updateSessionMetadata === 'function') {
       for (const item of changedItems) {
-        void client
-          .updateSessionMetadata({ sessionId: item.sessionId, lastReadSeq: item.seq })
-          .catch(() => {});
+        void Promise.resolve(
+          client.updateSessionMetadata({ sessionId: item.sessionId, lastReadSeq: item.seq }),
+        ).catch(() => {});
       }
     }
   },

@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createMemoryHistory, RouterContextProvider } from '@tanstack/react-router';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Node 环境下无 DOM 订阅触发重渲染，代理 zustand.create 令 SSR 期间直接读取最新 store.getState()
 vi.mock('zustand', async () => {
@@ -29,9 +29,12 @@ import type { TimelineTurn } from '@/entities/timeline/index';
 import { MessageTurn, parseContextDeltaPrefix } from '@/features/chat-timeline';
 import {
   buildSidebarStatusSections,
+  computeStableNameHash,
   hasPendingTimelineDecision,
   ProjectTree,
 } from '@/features/sidebar';
+import { resetVerdorClientForTests, setVerdorClientForTests } from '@/platform/runtime';
+import type { VerdorClient } from '@shared/contracts/desktop-api';
 import {
   resolveTagColorOption,
   resolveTagIcon,
@@ -109,6 +112,10 @@ describe('Sidebar v2 (design/0007 + design/0027): 3-tier grouping, readSeq persi
       editSessionModalId: null,
       editSessionModalFocusCreateTag: false,
     });
+  });
+
+  afterEach(() => {
+    resetVerdorClientForTests();
   });
 
   it('separates attention (approval/decision/failed), running, completed_unread & timeline buckets', () => {
@@ -474,5 +481,225 @@ describe('Sidebar v2 (design/0007 + design/0027): 3-tier grouping, readSeq persi
 
     const fallbackColor = resolveTagColorOption('unknown-color');
     expect(fallbackColor.id).toBe('neutral');
+  });
+
+  it('keeps attention, running, and completed_unread stably ordered by display title hash regardless of updatedUnixMs jitter', () => {
+    const nowMs = new Date(2026, 11, 6, 16, 0, 0).getTime();
+    const buildSet = (flipTimestamps: boolean) => {
+      const ts = (early: number, late: number) => String(nowMs - (flipTimestamps ? early : late));
+      const sessions: SessionSummary__Output[] = [
+        // 需处理（待审批）
+        makeSession({
+          sessionId: 'att-1',
+          title: '架构评审',
+          updatedUnixMs: ts(1_000, 9_000),
+        }),
+        makeSession({
+          sessionId: 'att-2',
+          title: '发布审批',
+          updatedUnixMs: ts(9_000, 1_000),
+        }),
+        // 进行中（含重名碰撞回退验证）
+        makeSession({
+          sessionId: 'run-alpha',
+          title: '新对话',
+          turnStatus: 'TURN_STATUS_RUNNING',
+          updatedUnixMs: ts(2_000, 8_000),
+        }),
+        makeSession({
+          sessionId: 'run-beta',
+          title: '新对话',
+          turnStatus: 'TURN_STATUS_RUNNING',
+          updatedUnixMs: ts(8_000, 2_000),
+        }),
+        makeSession({
+          sessionId: 'run-gamma',
+          title: '前端重构任务',
+          turnStatus: 'TURN_STATUS_RUNNING',
+          updatedUnixMs: ts(5_000, 4_000),
+        }),
+        // 已完成待查看
+        makeSession({
+          sessionId: 'done-1',
+          title: '日志分析报告',
+          latestSeq: '15',
+          lastReadSeq: '3',
+          updatedUnixMs: ts(3_000, 7_000),
+        }),
+        makeSession({
+          sessionId: 'done-2',
+          title: '接口联调总结',
+          latestSeq: '18',
+          lastReadSeq: '3',
+          updatedUnixMs: ts(7_000, 3_000),
+        }),
+        // 时间轴（今天）仍按更新时间倒序
+        makeSession({
+          sessionId: 'today-1',
+          title: '常规对话一',
+          latestSeq: '5',
+          lastReadSeq: '5',
+          updatedUnixMs: ts(1_000, 9_000),
+        }),
+        makeSession({
+          sessionId: 'today-2',
+          title: '常规对话二',
+          latestSeq: '5',
+          lastReadSeq: '5',
+          updatedUnixMs: ts(9_000, 1_000),
+        }),
+      ];
+      return buildSidebarStatusSections({
+        sessions: flipTimestamps ? [...sessions].reverse() : sessions,
+        activeSessionId: null,
+        pendingApprovalBySession: { 'att-1': 1, 'att-2': 1 },
+        nowUnixMs: nowMs,
+      });
+    };
+
+    const first = buildSet(false);
+    const flipped = buildSet(true);
+
+    const byId = (sections: ReturnType<typeof buildSet>, id: string) =>
+      sections.find((s) => s.id === id)?.items.map((i) => i.session.sessionId) ?? [];
+
+    // 1. 三个活跃状态分组的顺序在反转时间戳与反转输入数组后完全保持一致
+    expect(byId(first, 'attention')).toEqual(byId(flipped, 'attention'));
+    expect(byId(first, 'running')).toEqual(byId(flipped, 'running'));
+    expect(byId(first, 'completed_unread')).toEqual(byId(flipped, 'completed_unread'));
+
+    // 2. 验证精确符合名称 hash（同名回退 sessionId hash）升序
+    const expectedRunning = [
+      { id: 'run-alpha', title: '新对话' },
+      { id: 'run-beta', title: '新对话' },
+      { id: 'run-gamma', title: '前端重构任务' },
+    ]
+      .sort(
+        (a, b) =>
+          computeStableNameHash(a.title) - computeStableNameHash(b.title) ||
+          computeStableNameHash(a.id) - computeStableNameHash(b.id) ||
+          a.id.localeCompare(b.id),
+      )
+      .map((x) => x.id);
+    expect(byId(first, 'running')).toEqual(expectedRunning);
+
+    const expectedUnread = [
+      { id: 'done-1', title: '日志分析报告' },
+      { id: 'done-2', title: '接口联调总结' },
+    ]
+      .sort((a, b) => computeStableNameHash(a.title) - computeStableNameHash(b.title))
+      .map((x) => x.id);
+    expect(byId(first, 'completed_unread')).toEqual(expectedUnread);
+
+    // 3. 时间轴分组（今天）仍按更新时间倒序
+    expect(byId(first, 'today')).toEqual(['today-2', 'today-1']);
+    expect(byId(flipped, 'today')).toEqual(['today-1', 'today-2']);
+  });
+
+  it('marks an actively open session as read before switching away or opening a new draft so it never becomes completed_unread', async () => {
+    const nowMs = new Date(2026, 11, 6, 16, 5, 0).getTime();
+    let sessionALatestSeq = '5';
+    const sessionB = makeSession({
+      sessionId: 's-b',
+      title: '目标对话 B',
+      latestSeq: '8',
+      lastReadSeq: '8',
+      updatedUnixMs: String(nowMs - 20_000),
+    });
+    const sessionC = makeSession({
+      sessionId: 's-c',
+      title: '后台完成未打开的对话 C',
+      latestSeq: '20',
+      lastReadSeq: '4',
+      updatedUnixMs: String(nowMs - 10_000),
+    });
+    const makeSessionA = () =>
+      makeSession({
+        sessionId: 's-a',
+        title: '一直打开的对话 A',
+        latestSeq: sessionALatestSeq,
+        lastReadSeq: '0',
+        updatedUnixMs: String(nowMs - 5_000),
+      });
+
+    const updateSessionMetadata = vi.fn().mockResolvedValue({});
+    const updatePreferences = vi.fn().mockResolvedValue({});
+    setVerdorClientForTests({
+      listSessions: vi.fn().mockImplementation(async () => [makeSessionA(), sessionB, sessionC]),
+      getSessionSnapshot: vi.fn().mockImplementation(async (sid: string) => ({
+        session: sid === 's-a' ? makeSessionA() : sessionB,
+        latestSeq: sid === 's-a' ? sessionALatestSeq : sessionB.latestSeq,
+        messages: [],
+        pendingApprovals: [],
+      })),
+      watchSession: vi.fn().mockResolvedValue(undefined),
+      unwatchSession: vi.fn().mockResolvedValue(undefined),
+      updatePreferences,
+      updateSessionMetadata,
+    } as unknown as VerdorClient);
+
+    // 1. 打开对话 A，初始 latestSeq = 5 自动同步已读
+    await useSessionStore.getState().selectSession('s-a');
+    expect(useUiStore.getState().sessionReadSeq['s-a']).toBe(5);
+
+    // 2. 用户一直停留在对话 A，期间收到流式完结帧（seq = 12），自动推进已读位点
+    useSessionStore.getState().applyBatchedFrames([
+      {
+        sessionId: 's-a',
+        seq: '12',
+        turnId: 'turn-a-1',
+        timestampUnixMs: String(nowMs - 6_000),
+        event: 'turnCompleted',
+        turnCompleted: {
+          turnId: 'turn-a-1',
+          status: 'TURN_STATUS_COMPLETED',
+        },
+      } as never,
+    ]);
+    expect(useUiStore.getState().sessionReadSeq['s-a']).toBe(12);
+
+    // 3. 停留在对话 A 期间服务端刷新返回更高 latestSeq = 15，同样自动同步已读
+    sessionALatestSeq = '15';
+    await useSessionStore.getState().refreshSessions();
+    expect(useUiStore.getState().sessionReadSeq['s-a']).toBe(15);
+
+    // 4. 哪怕对话 A 在切走前本地 view 又收到了更新帧（seq = 18）并直接切换到对话 B
+    useSessionStore.setState((prev) => ({
+      sessions: prev.sessions.map((s) => (s.sessionId === 's-a' ? { ...s, latestSeq: '18' } : s)),
+      view: {
+        ...prev.view,
+        latestSeq: '18',
+        session: prev.view.session ? { ...prev.view.session, latestSeq: '18' } : null,
+      },
+    }));
+    await useSessionStore.getState().selectSession('s-b');
+
+    // 对话 A 离开前已同步已读至 18，切换到 B 后不会进入 completed_unread
+    expect(useUiStore.getState().sessionReadSeq['s-a']).toBe(18);
+    expect(updateSessionMetadata).toHaveBeenCalledWith({ sessionId: 's-a', lastReadSeq: 18 });
+
+    const sectionsAfterSwitch = buildSidebarStatusSections({
+      sessions: useSessionStore.getState().sessions,
+      activeSessionId: useSessionStore.getState().activeSessionId,
+      sessionReadSeq: useUiStore.getState().sessionReadSeq,
+      nowUnixMs: nowMs,
+    });
+    const unreadIds =
+      sectionsAfterSwitch.find((sec) => sec.id === 'completed_unread')?.items.map((i) => i.session.sessionId) ??
+      [];
+    expect(unreadIds).not.toContain('s-a');
+    expect(unreadIds).toEqual(['s-c']);
+
+    // 4. 在对话 B 推进后点击新建对话草稿，离开 B 时同样自动标记 B 已读
+    useSessionStore.setState((prev) => ({
+      sessions: prev.sessions.map((s) => (s.sessionId === 's-b' ? { ...s, latestSeq: '24' } : s)),
+      view: {
+        ...prev.view,
+        latestSeq: '24',
+        session: prev.view.session ? { ...prev.view.session, latestSeq: '24' } : null,
+      },
+    }));
+    useSessionStore.getState().openNewSessionDraft();
+    expect(useUiStore.getState().sessionReadSeq['s-b']).toBe(24);
   });
 });
