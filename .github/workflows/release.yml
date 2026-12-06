@@ -1,0 +1,268 @@
+name: "VerdorDesktop Release"
+
+on:
+  push:
+    tags:
+      - "desktop-v[0-9]*.[0-9]*.[0-9]*"
+      - "v[0-9]*.[0-9]*.[0-9]*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "SemVer version without leading v (e.g. 0.2.0)"
+        required: true
+        type: string
+      daemon_ref:
+        description: "VerdorDaemon Git ref to compile and embed as bundled sidecar"
+        required: false
+        default: "master"
+        type: string
+      target_repo:
+        description: "Target GitHub release repository"
+        required: false
+        default: "VerdorAI/Verdor"
+        type: string
+      target_tag:
+        description: "Target release tag in target_repo (e.g. v0.2.0 or desktop-v0.2.0)"
+        required: false
+        default: ""
+        type: string
+      prerelease:
+        description: "Mark GitHub release as prerelease"
+        required: false
+        default: false
+        type: boolean
+      keep_draft:
+        description: "Keep release in draft state for orchestrator publishing"
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: release-verdor-desktop-${{ github.ref_name }}-${{ inputs.target_tag }}
+  cancel-in-progress: false
+
+jobs:
+  resolve-metadata:
+    runs-on: self-hosted
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      daemon_ref: ${{ steps.meta.outputs.daemon_ref }}
+      target_repo: ${{ steps.meta.outputs.target_repo }}
+      target_tag: ${{ steps.meta.outputs.target_tag }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+      keep_draft: ${{ steps.meta.outputs.keep_draft }}
+    steps:
+      - name: Resolve release coordinates
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            RAW_VER="${{ inputs.version }}"
+            VER="${RAW_VER#v}"
+            DAEMON_REF="${{ inputs.daemon_ref }}"
+            REPO="${{ inputs.target_repo }}"
+            TAG="${{ inputs.target_tag }}"
+            if [ -z "$TAG" ]; then
+              TAG="desktop-v${VER}"
+            fi
+            PRE="${{ inputs.prerelease }}"
+            DRAFT="${{ inputs.keep_draft }}"
+          else
+            TAG="${{ github.ref_name }}"
+            REPO="VerdorAI/Verdor"
+            VER="${TAG#desktop-v}"
+            VER="${VER#v}"
+            DAEMON_REF="master"
+            PRE="false"
+            case "$VER" in *-*) PRE="true" ;; esac
+            DRAFT="false"
+          fi
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "daemon_ref=$DAEMON_REF" >> "$GITHUB_OUTPUT"
+          echo "target_repo=$REPO" >> "$GITHUB_OUTPUT"
+          echo "target_tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$PRE" >> "$GITHUB_OUTPUT"
+          echo "keep_draft=$DRAFT" >> "$GITHUB_OUTPUT"
+
+  ensure-release:
+    needs: resolve-metadata
+    runs-on: self-hosted
+    steps:
+      - name: Ensure draft release exists in target repository
+        env:
+          GH_TOKEN: ${{ secrets.VERDOR_RELEASE_REPO_TOKEN }}
+        run: |
+          REPO="${{ needs.resolve-metadata.outputs.target_repo }}"
+          TAG="${{ needs.resolve-metadata.outputs.target_tag }}"
+          PRE_FLAG=""
+          if [ "${{ needs.resolve-metadata.outputs.prerelease }}" = "true" ]; then
+            PRE_FLAG="--prerelease"
+          fi
+          if ! gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
+            gh release create "$TAG" -R "$REPO" --draft $PRE_FLAG --title "Verdor ${TAG}" --notes "Automated release assets for ${TAG}."
+          fi
+
+  build-matrix:
+    needs: [resolve-metadata, ensure-release]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-latest
+            eb_platform: mac
+            eb_arch: arm64
+            go_os: darwin
+            go_arch: arm64
+          - runner: macos-latest
+            eb_platform: mac
+            eb_arch: x64
+            go_os: darwin
+            go_arch: amd64
+          - runner: windows-latest
+            eb_platform: win
+            eb_arch: x64
+            go_os: windows
+            go_arch: amd64
+          - runner: self-hosted
+            eb_platform: linux
+            eb_arch: x64
+            go_os: linux
+            go_arch: amd64
+          - runner: ubuntu-24.04-arm
+            eb_platform: linux
+            eb_arch: arm64
+            go_os: linux
+            go_arch: arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Checkout VerdorDesktop
+        uses: actions/checkout@v4
+        with:
+          path: VerdorDesktop
+
+      - name: Checkout sibling VerdorDaemon for embedded sidecar
+        uses: actions/checkout@v4
+        with:
+          repository: VerdorAI/VerdorDaemon
+          ref: ${{ needs.resolve-metadata.outputs.daemon_ref }}
+          token: ${{ secrets.VERDOR_RELEASE_REPO_TOKEN }}
+          path: VerdorDaemon
+
+      - name: Verify VerdorDaemon go.mod has no local replace
+        shell: bash
+        run: |
+          if grep -qE '=>[[:space:]]+\.\./\.\./bamboo-service' VerdorDaemon/go.mod; then
+            echo "::error::VerdorDaemon/go.mod still contains local replace; release bamboo-base-go and update go.mod first."
+            exit 1
+          fi
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+          cache-dependency-path: VerdorDaemon/go.sum
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+          cache-dependency-path: VerdorDesktop/pnpm-lock.yaml
+
+      - name: Install VerdorDesktop dependencies
+        working-directory: VerdorDesktop
+        run: pnpm install --frozen-lockfile
+
+      - name: Prepare matching-arch bundled VerdorDaemon sidecar & build Desktop
+        working-directory: VerdorDesktop
+        shell: bash
+        env:
+          VERDOR_TARGET_OS: ${{ matrix.go_os }}
+          VERDOR_TARGET_ARCH: ${{ matrix.go_arch }}
+          VERDOR_DAEMON_VERSION: ${{ needs.resolve-metadata.outputs.version }}
+          VERDOR_RELEASE_ED25519_PUBKEY_B64: ${{ secrets.VERDOR_RELEASE_ED25519_PUBKEY_B64 }}
+        run: |
+          rm -rf release dist-release resources/bin
+          pnpm run check:ui-sop
+          pnpm run typecheck
+          pnpm run build
+          pnpm run prepare:daemon
+
+      - name: Package Desktop installer/archive (${{ matrix.eb_platform }}/${{ matrix.eb_arch }})
+        working-directory: VerdorDesktop
+        shell: bash
+        env:
+          VER: ${{ needs.resolve-metadata.outputs.version }}
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: |
+          pnpm exec electron-builder "--${{ matrix.eb_platform }}" "--${{ matrix.eb_arch }}" --publish never "-c.extraMetadata.version=${VER}"
+
+      - name: Collect, hash, and Ed25519-sign distributable artifacts
+        working-directory: VerdorDesktop
+        shell: bash
+        env:
+          PRIV_KEY: ${{ secrets.VERDOR_RELEASE_ED25519_PRIVATE_KEY }}
+        run: |
+          node - <<'JS'
+          const crypto = require('node:crypto');
+          const fs = require('node:fs');
+          const path = require('node:path');
+
+          fs.mkdirSync('dist-release', { recursive: true });
+          const exts = ['.dmg', '.zip', '.exe', '.AppImage', '.blockmap'];
+          const privKey =
+            process.env.PRIV_KEY && process.env.PRIV_KEY.trim()
+              ? crypto.createPrivateKey(process.env.PRIV_KEY)
+              : null;
+
+          for (const entry of fs.readdirSync('release', { withFileTypes: true })) {
+            if (!entry.isFile()) continue;
+            if (!exts.some((ext) => entry.name.endsWith(ext))) continue;
+            const src = path.join('release', entry.name);
+            const dst = path.join('dist-release', entry.name);
+            fs.copyFileSync(src, dst);
+
+            if (entry.name.endsWith('.blockmap')) continue;
+            const bytes = fs.readFileSync(dst);
+            const sha256 = crypto.createHash('sha256').update(bytes).digest('hex');
+            fs.writeFileSync(`${dst}.sha256`, `${sha256}  ${entry.name}\n`);
+            if (privKey) {
+              const sig = crypto.sign(null, bytes, privKey).toString('base64');
+              fs.writeFileSync(`${dst}.sig`, `${sig}\n`);
+            }
+          }
+          JS
+
+      - name: Upload packaged artifacts for consolidation
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.eb_platform }}-${{ matrix.eb_arch }}
+          path: VerdorDesktop/dist-release/*
+
+  publish-assets:
+    needs: [resolve-metadata, build-matrix]
+    runs-on: self-hosted
+    steps:
+      - name: Download all Desktop packages
+        uses: actions/download-artifact@v4
+        with:
+          path: collected
+          merge-multiple: true
+
+      - name: Generate desktop-checksums.txt and upload to release
+        env:
+          GH_TOKEN: ${{ secrets.VERDOR_RELEASE_REPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          cd collected
+          cat *.sha256 | sort -k2 > desktop-checksums.txt
+          REPO="${{ needs.resolve-metadata.outputs.target_repo }}"
+          TAG="${{ needs.resolve-metadata.outputs.target_tag }}"
+          gh release upload "$TAG" * --repo "$REPO" --clobber
+          if [ "${{ needs.resolve-metadata.outputs.keep_draft }}" != "true" ]; then
+            gh release edit "$TAG" --repo "$REPO" --draft=false
+          fi

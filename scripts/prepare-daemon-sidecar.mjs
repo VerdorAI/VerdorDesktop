@@ -28,16 +28,29 @@ if (!fs.existsSync(goModFile)) {
 }
 
 console.log(`[verdor-desktop] Building bundled VerdorDaemon (${targetOs}/${targetArch}) -> ${outFile}`);
-execFileSync('go', ['build', '-trimpath', '-o', outFile, './cmd/verdor'], {
-  cwd: daemonRoot,
-  stdio: 'inherit',
-  env: {
-    ...process.env,
-    CGO_ENABLED: '0',
-    GOOS: targetOs,
-    GOARCH: targetArch,
+const ldflagsParts = ['-s', '-w'];
+if (process.env.VERDOR_DAEMON_VERSION?.trim()) {
+  ldflagsParts.push(`-X main.daemonVersion=${process.env.VERDOR_DAEMON_VERSION.trim()}`);
+}
+if (process.env.VERDOR_RELEASE_ED25519_PUBKEY_B64?.trim()) {
+  ldflagsParts.push(
+    `-X github.com/VerdorAI/VerdorDaemon/internal/updater.DefaultEd25519PublicKeyBase64=${process.env.VERDOR_RELEASE_ED25519_PUBKEY_B64.trim()}`,
+  );
+}
+execFileSync(
+  'go',
+  ['build', '-trimpath', '-ldflags', ldflagsParts.join(' '), '-o', outFile, './cmd/verdor'],
+  {
+    cwd: daemonRoot,
+    stdio: 'inherit',
+    env: {
+      ...process.env,
+      CGO_ENABLED: '0',
+      GOOS: targetOs,
+      GOARCH: targetArch,
+    },
   },
-});
+);
 
 const stat = fs.lstatSync(outFile);
 if (stat.isSymbolicLink() || !stat.isFile()) {

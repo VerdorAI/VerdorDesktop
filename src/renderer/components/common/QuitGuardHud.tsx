@@ -119,19 +119,19 @@ function computeLiveRatios(
 }
 
 // ==============================
-// 导出纸墨轩风格退出确认灵动胶囊 HUD
+// 导出纸墨轩风格统一红色退出确认灵动胶囊 HUD
 // ==============================
 
 /**
  * `[Renderer]` 幽篁桌面端顶部居中键盘退出确认灵动胶囊 HUD（层叠位于 `Toast` 之上）。
  *
  * @remarks
- * - **双模式实时动效反馈**：
- *   - `holding`（长按蓄力）：宣纸/玄墨高透胶囊浮现，左侧朱砂进度环与底层微光同步平滑蓄满，
- *     右侧 `⌘ Q` / `Ctrl Q` 键帽呈拟真下沉按压态；
- *   - `armed`（待二次确认）：键帽回弹抬起，文案提示再次按键或长按完成退出，底部纤细进度条
- *     平滑收缩展示剩余确认窗口；
- *   - `quitting`（确认退出）：圆环闭合满格并切换确认图标，胶囊轻盈收拢后交由主进程安全关闭。
+ * - **单一统一朱砂红视觉语言**：全程保持克制的朱砂红（`destructive`）视觉体系，消除短按与长按切换时的
+ *   色彩跳变与文案闪烁：
+ *   - 首次按下 `⌘Q` / `Ctrl+Q` 即浮现红色灵动胶囊；
+ *   - **持续长按（`holding`）**：红色环形进度、底层红光与底部红色细条同步从 `0% → 100%` 蓄满即退出；
+ *   - **短按松手（`armed`）**：维持同一红色胶囊与柔和红色倒计时，窗口内再短按一次或长按即可退出；
+ *   - **确认退出（`quitting`）**：红色满格并切换为确认图标，轻盈收尾后交由主进程安全关闭。
  * - **零重排与节能护栏**：全部进度动画采用 `transform: scaleX(...)` 与 SVG `strokeDashoffset`，
  *   仅在胶囊激活态运行 `requestAnimationFrame`，收起或切至 `'off'` 动效档位时立即零功耗停止；
  * - **桌宠透明窗口豁免**：`#/overlay/pet` 路由下不挂载，避免小尺寸透明浮层出现裁切。
@@ -242,18 +242,8 @@ export const QuitGuardHud: React.FC<QuitGuardHudProps> = ({ stateOverride, class
       ? ratios.holdRatio
       : ratios.armedRemainingRatio;
 
-  const titleText = isQuitting
-    ? '正在退出幽篁…'
-    : isHolding
-      ? '继续按住退出幽篁'
-      : '再按一次退出幽篁';
-
-  const subtitleText = isQuitting
-    ? '即将安全关闭'
-    : isHolding
-      ? '或松开后再按一次'
-      : '也可长按完成退出 · Esc 取消';
-
+  const titleText = isQuitting ? '正在退出幽篁…' : '再次按下或长按退出幽篁';
+  const subtitleText = isQuitting ? '即将安全关闭' : '长按蓄满或再按一次确认 · Esc 取消';
   const modKeyLabel = isMac ? '⌘' : 'Ctrl';
 
   return (
@@ -286,15 +276,11 @@ export const QuitGuardHud: React.FC<QuitGuardHudProps> = ({ stateOverride, class
             onAnimationComplete={() => clearInlineMotionFilter(capsuleRef.current)}
             style={{ boxShadow: 'var(--shadow-popover)' }}
             className={cn(
-              'relative flex min-w-[276px] max-w-[min(360px,calc(100vw-32px))] items-center gap-3 overflow-hidden rounded-2xl border bg-popover/95 px-3.5 py-2.5 text-popover-foreground backdrop-blur-md transition-colors duration-150',
-              isQuitting
-                ? 'border-destructive/65'
-                : isHolding
-                  ? 'border-destructive/45'
-                  : 'border-border',
+              'relative flex min-w-[288px] max-w-[min(372px,calc(100vw-32px))] items-center gap-3 overflow-hidden rounded-2xl border bg-popover/95 px-3.5 py-2.5 text-popover-foreground backdrop-blur-md transition-colors duration-150',
+              isQuitting ? 'border-destructive/70' : 'border-destructive/45',
             )}
           >
-            {/* 长按蓄力底层朱砂柔光（纯 transform 合成层，零重排） */}
+            {/* 统一朱砂红蓄力底层柔光（纯 transform 合成层，零重排） */}
             <div
               aria-hidden="true"
               data-slot="quit-guard-charge-fill"
@@ -305,7 +291,7 @@ export const QuitGuardHud: React.FC<QuitGuardHudProps> = ({ stateOverride, class
               }}
             />
 
-            {/* 左侧环形进度与电源/确认微标 */}
+            {/* 左侧统一朱砂红环形进度与电源/确认微标 */}
             <div className="relative z-[1] flex size-7 shrink-0 items-center justify-center">
               <svg
                 width={RING_SIZE}
@@ -320,7 +306,7 @@ export const QuitGuardHud: React.FC<QuitGuardHudProps> = ({ stateOverride, class
                   r={RING_RADIUS}
                   fill="none"
                   strokeWidth={RING_STROKE}
-                  className="stroke-border"
+                  className="stroke-destructive/20"
                 />
                 <circle
                   data-slot="quit-guard-ring"
@@ -333,8 +319,8 @@ export const QuitGuardHud: React.FC<QuitGuardHudProps> = ({ stateOverride, class
                   strokeDasharray={RING_CIRCUMFERENCE}
                   strokeDashoffset={ringDashOffset}
                   className={cn(
-                    'transition-colors duration-150',
-                    isArmed ? 'stroke-primary/70' : 'stroke-destructive',
+                    'transition-opacity duration-150 stroke-destructive',
+                    isArmed ? 'opacity-80' : 'opacity-100',
                   )}
                 />
               </svg>
@@ -352,10 +338,7 @@ export const QuitGuardHud: React.FC<QuitGuardHudProps> = ({ stateOverride, class
                     ? { duration: 0.14, ease: EASE_OUT_EXPO }
                     : TRANSITION_INSTANT
                 }
-                className={cn(
-                  'absolute inset-0 flex items-center justify-center transition-colors duration-150',
-                  isQuitting || isHolding ? 'text-destructive' : 'text-foreground',
-                )}
+                className="absolute inset-0 flex items-center justify-center text-destructive"
               >
                 {isQuitting ? (
                   <Check className="size-3.5" strokeWidth={2.25} />
@@ -365,7 +348,7 @@ export const QuitGuardHud: React.FC<QuitGuardHudProps> = ({ stateOverride, class
               </m.span>
             </div>
 
-            {/* 中段双行清晰文案 */}
+            {/* 中段稳定双行文案（短按与长按间不闪跳） */}
             <div className="relative z-[1] min-w-0 flex-1">
               <div
                 data-slot="quit-guard-title"
@@ -381,7 +364,7 @@ export const QuitGuardHud: React.FC<QuitGuardHudProps> = ({ stateOverride, class
               </div>
             </div>
 
-            {/* 右侧拟真按压键帽组（⌘ Q / Ctrl Q） */}
+            {/* 右侧统一朱砂红按压键帽组（⌘ Q / Ctrl Q） */}
             <m.div
               data-slot="quit-guard-keys"
               animate={
@@ -405,10 +388,8 @@ export const QuitGuardHud: React.FC<QuitGuardHudProps> = ({ stateOverride, class
                   className={cn(
                     'inline-flex h-6 min-w-6 items-center justify-center rounded-md border px-1.5 font-mono text-[11px] font-medium leading-none transition-colors duration-150 tabular',
                     isQuitting
-                      ? 'border-destructive/70 bg-destructive text-destructive-foreground'
-                      : isHolding
-                        ? 'border-destructive/50 bg-destructive/15 text-destructive'
-                        : 'border-border bg-muted/80 text-foreground',
+                      ? 'border-destructive/75 bg-destructive text-destructive-foreground'
+                      : 'border-destructive/45 bg-destructive/12 text-destructive',
                   )}
                 >
                   {keyLabel}
@@ -416,13 +397,13 @@ export const QuitGuardHud: React.FC<QuitGuardHudProps> = ({ stateOverride, class
               ))}
             </m.div>
 
-            {/* 底部边缘超纤细合成层进度条（蓄力正向增长 / 待命窗口倒计时收缩） */}
+            {/* 底部边缘统一朱砂红超纤细合成层进度条（长按蓄满 / 待命窗口倒计时） */}
             <div
               aria-hidden="true"
               data-slot="quit-guard-progress-bar"
               className={cn(
-                'pointer-events-none absolute right-0 bottom-0 left-0 h-[2px] origin-left transition-colors duration-150',
-                isArmed ? 'bg-primary/65' : 'bg-destructive',
+                'pointer-events-none absolute right-0 bottom-0 left-0 h-[2px] origin-left transition-opacity duration-150 bg-destructive',
+                isArmed ? 'opacity-75' : 'opacity-100',
               )}
               style={{
                 transform: `scaleX(${clamp01(bottomBarScaleX)})`,

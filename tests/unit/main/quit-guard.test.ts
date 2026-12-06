@@ -247,19 +247,11 @@ describe('Main · 键盘退出快捷键防误触状态机（QuitGuardController�
       controller.dispose();
     });
 
-    it('macOS 持续长按 ⌘Q（收到系统 isAutoRepeat 心跳）满 900ms 蓄力确认退出', () => {
+    it('macOS 持续长按 ⌘Q（无论是否收到系统 isAutoRepeat）满 900ms 均稳定蓄力退出', () => {
       const { controller, states, onConfirmQuit } = createHarness({ platform: 'darwin' });
 
       controller.handleKeyDown(false);
-      // 模拟 macOS 320ms 后开始键盘自动重复，每 80ms 一次心跳
-      vi.advanceTimersByTime(320);
-      controller.handleKeyDown(true);
-      for (let t = 320; t < DEFAULT_QUIT_HOLD_DURATION_MS; t += 80) {
-        vi.advanceTimersByTime(80);
-        if (controller.getPhase() === 'holding') {
-          controller.handleKeyDown(true);
-        }
-      }
+      vi.advanceTimersByTime(DEFAULT_QUIT_HOLD_DURATION_MS);
 
       expect(controller.getPhase()).toBe('quitting');
       expect(states.at(-1)).toMatchObject({
@@ -274,18 +266,16 @@ describe('Main · 键盘退出快捷键防误触状态机（QuitGuardController�
       controller.dispose();
     });
 
-    it('macOS 按住 ⌘ 轻点 Q 后松开 Q（无 keyUp 且无 repeat 心跳）绝不误退，安全降级到 armed', () => {
+    it('原生菜单加速键兜底单次触发（无 keyUp 与连续触发）安全降级到 armed，绝不误退', () => {
       const { controller, onConfirmQuit } = createHarness({ platform: 'darwin' });
 
-      controller.handleKeyDown(false);
+      controller.handleMenuAccelerator();
       expect(controller.getPhase()).toBe('holding');
 
-      // 始终没有收到 isAutoRepeat 心跳，到达 650ms 宽限期自动回落到 armed
       vi.advanceTimersByTime(700);
       expect(controller.getPhase()).toBe('armed');
       expect(onConfirmQuit).not.toHaveBeenCalled();
 
-      // 继续推进超过 900ms 与 1800ms 确认窗口后安全回到 idle
       vi.advanceTimersByTime(DEFAULT_QUIT_DOUBLE_TAP_WINDOW_MS + 200);
       expect(controller.getPhase()).toBe('idle');
       expect(onConfirmQuit).not.toHaveBeenCalled();

@@ -33,7 +33,7 @@ describe('Renderer · QuitGuardHud 纸墨轩顶部居中灵动胶囊', () => {
     expect(htmlIdle).not.toContain('data-slot="quit-guard-hud"');
   });
 
-  it('holding 状态展示长按蓄力提示、⌘ Q 键帽、环形进度与底层柔光', () => {
+  it('holding 状态展示统一朱砂红蓄力提示、⌘ Q 键帽、环形进度与底层柔光', () => {
     const now = Date.now();
     const html = renderHud({
       phase: 'holding',
@@ -49,17 +49,18 @@ describe('Renderer · QuitGuardHud 纸墨轩顶部居中灵动胶囊', () => {
 
     expect(html).toContain('data-slot="quit-guard-hud"');
     expect(html).toContain('data-phase="holding"');
-    expect(html).toContain('继续按住退出幽篁');
-    expect(html).toContain('或松开后再按一次');
+    expect(html).toContain('再次按下或长按退出幽篁');
+    expect(html).toContain('长按蓄满或再按一次确认 · Esc 取消');
     expect(html).toContain('>⌘</kbd>');
     expect(html).toContain('>Q</kbd>');
     expect(html).toContain('data-slot="quit-guard-ring"');
+    expect(html).toContain('stroke-destructive');
     expect(html).toContain('data-slot="quit-guard-charge-fill"');
     expect(html).toContain('data-slot="quit-guard-progress-bar"');
     expect(html).toContain('z-[calc(var(--z-toast)+1)]');
   });
 
-  it('armed 状态展示再按一次提示与跨平台 Ctrl Q 键帽', () => {
+  it('armed 状态保持同一红色动画体系与稳定文案（不切绿色）并支持跨平台 Ctrl Q 键帽', () => {
     const now = Date.now();
     const html = renderHud({
       phase: 'armed',
@@ -74,8 +75,12 @@ describe('Renderer · QuitGuardHud 纸墨轩顶部居中灵动胶囊', () => {
     });
 
     expect(html).toContain('data-phase="armed"');
-    expect(html).toContain('再按一次退出幽篁');
-    expect(html).toContain('也可长按完成退出 · Esc 取消');
+    expect(html).toContain('再次按下或长按退出幽篁');
+    expect(html).toContain('长按蓄满或再按一次确认 · Esc 取消');
+    expect(html).toContain('stroke-destructive');
+    expect(html).toContain('bg-destructive');
+    expect(html).not.toContain('stroke-primary');
+    expect(html).not.toContain('bg-primary');
     expect(html).toContain('>Ctrl</kbd>');
     expect(html).toContain('>Q</kbd>');
   });

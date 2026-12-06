@@ -12,10 +12,14 @@
  * - 仅拦截键盘快捷键触发的退出；鼠标点击顶部菜单栏、系统托盘「退出」、Dock 右键及自动更新
  *   `quitAndInstall` 均直接走标准优雅退出链路，不受本模块阻塞；
  * - 当没有任何可见主窗口时（例如 macOS 关闭全部窗口后驻留 Dock），按 `⌘Q` 直接执行退出；
- * - 针对 macOS AppKit 在按住 `Command (⌘)` 时吞掉字母键 `keyUp` 的系统特性，本状态机在 `darwin`
- *   下引入 `isAutoRepeat` 心跳看门狗：若用户在按住 `⌘` 时仅轻点 `Q` 随即松开 `Q`，不会在 `900ms` 后
- *   误判为长按退出，而是安全回落到待二次确认态；若用户按住 `⌘` 连续轻点两次 `Q`，第二次非重复
- *   `keyDown` 会被精确识别为 `'double-tap'` 并立即确认退出。
+ * - 针对 macOS AppKit 在按住 `Command (⌘)` 时可能不派发普通字母键 `keyUp` 或 `isAutoRepeat`
+ *   的系统特性：
+ *   - 只要持续按住 `⌘Q` 满 `900ms` 且未松开 `Q`/`⌘`、未失焦或按 `Esc`，无论系统是否派发
+ *     `isAutoRepeat` 均稳定蓄满确认退出；
+ *   - 若系统派发了 `isAutoRepeat` 心跳，则在心跳断流超过 `240ms` 时主动判定已松开 `Q` 并回落
+ *     至待二次确认态；
+ *   - 若用户按住 `⌘` 连续轻点两次 `Q`，第二次非重复 `keyDown` 会被精确识别为 `'double-tap'`
+ *     并立即确认退出。
  */
 
 import { app, webContents as electronWebContents, type Input, type WebContents } from 'electron';
@@ -379,16 +383,18 @@ export class QuitGuardController {
       if (this.disposed || this.phase !== 'holding') {
         return;
       }
-      // macOS 上必须确认确实收到过键盘 repeat 心跳才允许长按蓄满，杜绝「按住 ⌘ 轻点 Q 后松 Q」误退
-      if (this.platform === 'darwin' && !this.receivedRepeat) {
+      // 仅当由原生菜单加速键兜底触发（无 keyUp 通道）且未收到连续触发时回落至待确认态；
+      // 通过 WebContents before-input-event 触发时，持续按住满 holdDurationMs 无论系统是否派发
+      // isAutoRepeat 均直接蓄满退出，保证 macOS 长按 ⌘Q 100% 可靠生效。
+      if (this.holdSource === 'menu' && !this.receivedRepeat) {
         this.transitionToArmed();
         return;
       }
       this.confirmQuitWithAnimation('hold');
     }, this.holdDurationMs);
 
-    // macOS 或菜单兜底路径：若在宽限期内始终未收到 repeat 心跳，提前安全回落至待二次确认态
-    if (this.platform === 'darwin' || source === 'menu') {
+    // 菜单加速键兜底路径无 keyUp 通知，若宽限期内未收到连续触发则自动切入待二次确认态
+    if (source === 'menu') {
       const graceMs = Math.min(this.macRepeatGraceMs, Math.max(120, this.holdDurationMs - 80));
       this.repeatGraceTimer = setTimeout(() => {
         this.repeatGraceTimer = null;
