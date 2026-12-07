@@ -440,6 +440,34 @@ describe('main/storage/hub-session safeStorage persistence', () => {
     expect(store.load()).toBeNull();
   });
 
+  it('preserves optional grantId and clientName fields in encrypted session envelope', () => {
+    const dir = makeTempDir();
+    const filePath = path.join(dir, 'desktop', 'hub_session.enc.json');
+    const store = new HubSessionStore(filePath, makeMockSafeStorage(true));
+
+    store.save({
+      hubUrl: 'https://hub.example.com/',
+      userId: 'u-1',
+      username: 'owner',
+      role: 'owner',
+      grantId: 'grant-xyz',
+      clientName: 'Studio-MacBook',
+      refreshToken: 'rt_grant_secret',
+      refreshExpiresMs: 9_999_999_999,
+    });
+
+    expect(store.load()).toEqual({
+      hubUrl: 'https://hub.example.com',
+      userId: 'u-1',
+      username: 'owner',
+      role: 'owner',
+      grantId: 'grant-xyz',
+      clientName: 'Studio-MacBook',
+      refreshToken: 'rt_grant_secret',
+      refreshExpiresMs: 9_999_999_999,
+    });
+  });
+
   it('falls back to in-memory storage without writing plaintext when safeStorage is unavailable', () => {
     const dir = makeTempDir();
     const filePath = path.join(dir, 'desktop', 'hub_session.enc.json');
@@ -475,11 +503,11 @@ describe('main/storage/hub-session safeStorage persistence', () => {
 });
 
 // ==============================
-// 3. HubRpcService 三态登录、MFA 晋升与自动 Refresh 轮换测试
+// 3. HubRpcService 一次性配对链接兑换、自动 Refresh 轮换与 Grant 吊销检测测试
 // ==============================
 
-describe('main/rpc/services/hub.service three-state login and token refresh', () => {
-  it('supports direct login, mfa_verify -> verifyTotp, and mfa_enroll -> confirmTotpEnroll', async () => {
+describe('main/rpc/services/hub.service pairing link, token refresh, and grant revocation', () => {
+  it('pairs via ExchangePairingKey, persists grantId/clientName, and unpairs cleanly', async () => {
     const dir = makeTempDir();
     const sessionStore = new HubSessionStore(
       path.join(dir, 'hub_session.enc.json'),
@@ -487,7 +515,7 @@ describe('main/rpc/services/hub.service three-state login and token refresh', ()
     );
     const knownDaemons = new KnownDaemonsStore(path.join(dir, 'known_daemons.json'));
 
-    let currentNow = 1_000_000;
+    const currentNow = 1_000_000;
     const calls: Array<{ url: string; auth: string | null; body: Record<string, unknown> }> = [];
 
     const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
@@ -496,76 +524,28 @@ describe('main/rpc/services/hub.service three-state login and token refresh', ()
       const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
       calls.push({ url, auth: headers.Authorization ?? null, body });
 
-      if (url.endsWith('/verdor.hub.v1.AuthService/Login')) {
-        if (body.username === 'direct-user') {
-          return makeJsonResponse({
-            tokens: {
-              accessToken: 'jwt-direct-1',
-              accessExpiresMs: String(currentNow + 120_000),
-              refreshToken: 'rt-direct-1',
-              refreshExpiresMs: String(currentNow + 86_400_000),
-              user: { userId: 'u-direct', username: 'direct-user', role: 'owner' },
-            },
-          });
-        }
-        if (body.username === 'verify-user') {
-          return makeJsonResponse({
-            mfaRequired: true,
-            mfaToken: 'mfa-verify-ticket-1',
-            mfaExpiresMs: String(currentNow + 300_000),
-            availableMethods: ['MFA_METHOD_TOTP', 'MFA_METHOD_RECOVERY_CODE'],
-          });
-        }
-        if (body.username === 'enroll-user') {
-          return makeJsonResponse({
-            mfaSetupRequired: true,
-            mfaToken: 'mfa-enroll-ticket-1',
-            mfaExpiresMs: String(currentNow + 600_000),
-            availableMethods: ['MFA_METHOD_TOTP'],
-          });
-        }
-      }
-
-      if (url.endsWith('/verdor.hub.v1.MfaService/VerifyTotp')) {
-        expect(headers.Authorization).toBe('Bearer mfa-verify-ticket-1');
-        expect(body.code).toBe('123456');
+      if (url.endsWith('/verdor.hub.v1.ClientPairingService/ExchangePairingKey')) {
+        expect(body.pairingCode).toBe('vhubp_once_123');
+        expect(body.clientName).toBe('My-MacBook');
         return makeJsonResponse({
           tokens: {
-            accessToken: 'jwt-verified-1',
+            accessToken: 'jwt-client-1',
             accessExpiresMs: String(currentNow + 120_000),
-            refreshToken: 'rt-verified-1',
+            refreshToken: 'rt-client-1',
             refreshExpiresMs: String(currentNow + 86_400_000),
-            user: { userId: 'u-verify', username: 'verify-user', role: 'owner' },
+            user: { userId: 'u-1', username: 'owner', role: 'owner' },
           },
-        });
-      }
-
-      if (url.endsWith('/verdor.hub.v1.MfaService/BeginTotpEnroll')) {
-        expect(headers.Authorization).toBe('Bearer mfa-enroll-ticket-1');
-        return makeJsonResponse({
-          secretBase32: 'JBSWY3DPEHPK3PXP',
-          otpauthUri: 'otpauth://totp/VerdorHub:enroll-user?secret=JBSWY3DPEHPK3PXP',
-          issuer: 'VerdorHub',
-          accountName: 'enroll-user',
-        });
-      }
-
-      if (url.endsWith('/verdor.hub.v1.MfaService/ConfirmTotpEnroll')) {
-        expect(headers.Authorization).toBe('Bearer mfa-enroll-ticket-1');
-        expect(body.code).toBe('654321');
-        return makeJsonResponse({
-          recoveryCodes: ['AAAA-BBBB', 'CCCC-DDDD'],
-          tokens: {
-            accessToken: 'jwt-enrolled-1',
-            accessExpiresMs: String(currentNow + 120_000),
-            refreshToken: 'rt-enrolled-1',
-            refreshExpiresMs: String(currentNow + 86_400_000),
-            user: { userId: 'u-enroll', username: 'enroll-user', role: 'owner' },
+          grant: {
+            grantId: 'grant-1',
+            clientName: 'My-MacBook',
+            platform: 'darwin/arm64',
           },
+          hubVersion: '0.2.0',
         });
       }
 
       if (url.endsWith('/verdor.hub.v1.AuthService/Logout')) {
+        expect(body.refreshToken).toBe('rt-client-1');
         return makeJsonResponse({});
       }
 
@@ -579,45 +559,29 @@ describe('main/rpc/services/hub.service three-state login and token refresh', ()
       now: () => currentNow,
     });
 
-    // 场景 A：直接免 MFA 登录
-    const directRes = await service.login('https://hub.example.com/', 'direct-user', 'pw-1');
-    expect(directRes.status).toBe('authenticated');
-    expect(directRes.profile?.username).toBe('direct-user');
-    const summaryA = await service.getSession();
-    expect(summaryA.authenticated).toBe(true);
-    expect(summaryA.persistedInSecureStorage).toBe(true);
-    // 绝不向渲染层暴露任何 token 明文
-    expect(JSON.stringify(summaryA)).not.toContain('jwt-direct-1');
-    expect(JSON.stringify(summaryA)).not.toContain('rt-direct-1');
+    const paired = await service.pairWithLink(
+      'https://Hub.Example.COM/#vhubp_once_123',
+      'My-MacBook',
+    );
+    expect(paired.paired).toBe(true);
+    expect(paired.status).toBe('paired');
+    expect(paired.hubUrl).toBe('https://hub.example.com');
+    expect(paired.grantId).toBe('grant-1');
+    expect(paired.clientName).toBe('My-MacBook');
+    expect(paired.profile?.username).toBe('owner');
+    expect(paired.persistedInSecureStorage).toBe(true);
+    expect(JSON.stringify(paired)).not.toContain('jwt-client-1');
+    expect(JSON.stringify(paired)).not.toContain('rt-client-1');
 
-    // 场景 B：已绑定 MFA -> mfa_verify -> verifyTotp 晋升正式会话
-    const verifyRes = await service.login('https://hub.example.com', 'verify-user', 'pw-2');
-    expect(verifyRes.status).toBe('mfa_verify');
-    expect(verifyRes.availableMethods).toEqual(['totp', 'recovery_code']);
-    const pendingVerifySession = await service.getSession();
-    expect(pendingVerifySession.authenticated).toBe(false);
-    expect(pendingVerifySession.status).toBe('mfa_verify');
-    expect(JSON.stringify(pendingVerifySession)).not.toContain('mfa-verify-ticket-1');
+    const persisted = sessionStore.load();
+    expect(persisted?.grantId).toBe('grant-1');
+    expect(persisted?.clientName).toBe('My-MacBook');
+    expect(persisted?.refreshToken).toBe('rt-client-1');
 
-    const verifiedSession = await service.verifyTotp('123-456');
-    expect(verifiedSession.authenticated).toBe(true);
-    expect(verifiedSession.profile?.username).toBe('verify-user');
-
-    // 场景 C：强制首次绑定 -> mfa_enroll -> BeginTotpEnroll -> ConfirmTotpEnroll
-    const enrollRes = await service.login('https://hub.example.com', 'enroll-user', 'pw-3');
-    expect(enrollRes.status).toBe('mfa_enroll');
-    const enrollInfo = await service.beginTotpEnroll();
-    expect(enrollInfo.secretBase32).toBe('JBSWY3DPEHPK3PXP');
-
-    const confirmed = await service.confirmTotpEnroll('654 321');
-    expect(confirmed.recoveryCodes).toEqual(['AAAA-BBBB', 'CCCC-DDDD']);
-    expect(confirmed.session.authenticated).toBe(true);
-    expect(confirmed.session.profile?.username).toBe('enroll-user');
-    expect(sessionStore.load()?.refreshToken).toBe('rt-enrolled-1');
-
-    // 登出清理
-    await service.logout();
-    expect((await service.getSession()).status).toBe('unauthenticated');
+    await service.unpair();
+    const afterUnpair = await service.getSession();
+    expect(afterUnpair.paired).toBe(false);
+    expect(afterUnpair.status).toBe('unauthenticated');
     expect(sessionStore.load()).toBeNull();
     expect(calls.some((c) => c.url.endsWith('/verdor.hub.v1.AuthService/Logout'))).toBe(true);
   });
@@ -632,15 +596,16 @@ describe('main/rpc/services/hub.service three-state login and token refresh', ()
     const nodeKey = x25519.keygen().publicKey;
     knownDaemons.trustPubKey('https://hub.example.com', 'daemon-1', bytesToBase64(nodeKey));
 
-    let currentNow = 2_000_000;
+    const currentNow = 2_000_000;
     let refreshCount = 0;
 
-    // 预置已持久化旧 refreshToken（模拟重启后内存中尚无 accessToken）
     sessionStore.save({
       hubUrl: 'https://hub.example.com',
       userId: 'u-1',
       username: 'owner',
       role: 'owner',
+      grantId: 'grant-2',
+      clientName: 'Desktop-1',
       refreshToken: 'rt-old-1',
       refreshExpiresMs: currentNow + 86_400_000,
     });
@@ -692,7 +657,6 @@ describe('main/rpc/services/hub.service three-state login and token refresh', ()
       now: () => currentNow,
     });
 
-    // 并发两次 ListMyNodes，验证 single-flight 仅执行一次 RefreshToken 轮换
     const [nodesA, nodesB] = await Promise.all([service.listMyNodes(), service.listMyNodes()]);
     expect(refreshCount).toBe(1);
     expect(nodesA).toHaveLength(1);
@@ -700,9 +664,10 @@ describe('main/rpc/services/hub.service three-state login and token refresh', ()
     expect(nodesA[0].trustStatus).toBe('trusted');
     expect(nodesA[0].trustedFingerprint).toBe(formatPubKeyFingerprint(nodeKey));
     expect(sessionStore.load()?.refreshToken).toBe('rt-rotated-2');
+    expect(sessionStore.load()?.grantId).toBe('grant-2');
   });
 
-  it('drops late RefreshToken responses arriving after logout via sessionGeneration (P1.5)', async () => {
+  it('drops late RefreshToken responses arriving after unpair via sessionGeneration', async () => {
     const dir = makeTempDir();
     const sessionStore = new HubSessionStore(
       path.join(dir, 'hub_session.enc.json'),
@@ -716,7 +681,9 @@ describe('main/rpc/services/hub.service three-state login and token refresh', ()
       userId: 'u-1',
       username: 'owner',
       role: 'owner',
-      refreshToken: 'rt-before-logout',
+      grantId: 'grant-3',
+      clientName: 'Desktop-1',
+      refreshToken: 'rt-before-unpair',
       refreshExpiresMs: currentNow + 86_400_000,
     });
 
@@ -743,17 +710,14 @@ describe('main/rpc/services/hub.service three-state login and token refresh', ()
       now: () => currentNow,
     });
 
-    // 发起依赖 RefreshToken 的请求，并保持 RefreshToken 在途
     const inflightNodesPromise = service.listMyNodes();
     await Promise.resolve();
     await Promise.resolve();
 
-    // 在 RefreshToken 尚未返回前执行 logout()
-    await service.logout();
+    await service.unpair();
     expect((await service.getSession()).status).toBe('unauthenticated');
     expect(sessionStore.load()).toBeNull();
 
-    // 此时迟到的 RefreshToken 成功返回新令牌：必须被丢弃且绝不可写回内存或磁盘
     releaseRefresh(
       makeJsonResponse({
         tokens: {
@@ -771,68 +735,73 @@ describe('main/rpc/services/hub.service three-state login and token refresh', ()
     expect(sessionStore.load()).toBeNull();
   });
 
-  it('rejects non-loopback http:// Hub URLs before sending credentials and allows http://127.0.0.1 & https:// (P1.7)', async () => {
-    const fetchMock = vi.fn(async (input: string | URL | Request) => {
-      const url = String(input);
-      if (url.endsWith('/verdor.hub.v1.AuthService/GetServerPolicy')) {
-        return makeJsonResponse({
-          registrationMode: 'REGISTRATION_MODE_OPEN',
-          ownerInitialized: true,
-          hubVersion: '0.1.0',
-          mfaPolicy: 'MFA_POLICY_REQUIRED',
-        });
-      }
-      return makeJsonResponse({}, 404);
-    });
-
-    const service = new HubRpcService({
-      fetchImpl: fetchMock as unknown as typeof globalThis.fetch,
-    });
-
-    await expect(service.login('http://hub.example.com', 'alice', 'secret123')).rejects.toMatchObject({
-      code: 'INSECURE_HUB_URL',
-    });
-    await expect(
-      service.getServerPolicy('http://192.168.1.50:8080'),
-    ).rejects.toMatchObject({ code: 'INSECURE_HUB_URL' });
-    expect(fetchMock).not.toHaveBeenCalled();
-
-    // 本地回环 127.0.0.1 与 https:// 正常放行
-    const loopbackPolicy = await service.getServerPolicy('http://127.0.0.1:8080');
-    expect(loopbackPolicy.mfaPolicy).toBe('required');
-    const httpsPolicy = await service.getServerPolicy('https://hub.example.com');
-    expect(httpsPolicy.registrationMode).toBe('open');
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-  });
-
-  it('chains Register with empty tokens into Login and returns mfa_enroll seamlessly (P0.1)', async () => {
+  it('rejects non-loopback http:// pairing links before network calls and marks session expired on RevokeClientGrant', async () => {
+    const dir = makeTempDir();
+    const sessionStore = new HubSessionStore(
+      path.join(dir, 'hub_session.enc.json'),
+      makeMockSafeStorage(true),
+    );
+    const knownDaemons = new KnownDaemonsStore(path.join(dir, 'known_daemons.json'));
     const currentNow = 4_000_000;
+    let grantRevoked = false;
+
     const fetchMock = vi.fn(async (input: string | URL | Request) => {
       const url = String(input);
-      if (url.endsWith('/verdor.hub.v1.AuthService/Register')) {
-        // 服务端强制 MFA 时 Register 成功但不签发 full tokens
-        return makeJsonResponse({});
-      }
-      if (url.endsWith('/verdor.hub.v1.AuthService/Login')) {
+      if (url.endsWith('/verdor.hub.v1.ClientPairingService/ExchangePairingKey')) {
         return makeJsonResponse({
-          mfaSetupRequired: true,
-          mfaToken: 'mfa-enroll-after-register',
-          mfaExpiresMs: String(currentNow + 600_000),
-          availableMethods: ['MFA_METHOD_TOTP'],
+          tokens: {
+            accessToken: 'jwt-active-1',
+            accessExpiresMs: String(currentNow + 900_000),
+            refreshToken: 'rt-active-1',
+            refreshExpiresMs: String(currentNow + 86_400_000),
+            user: { userId: 'u-1', username: 'owner', role: 'owner' },
+          },
+          grant: { grantId: 'grant-rev-1', clientName: 'MacBook', platform: 'darwin/arm64' },
         });
+      }
+      if (url.endsWith('/verdor.hub.v1.NodeDirectoryService/ListMyNodes')) {
+        if (grantRevoked) {
+          return makeJsonResponse(
+            { code: 'unauthenticated', message: 'verdor hub: token revoked' },
+            401,
+          );
+        }
+        return makeJsonResponse({ nodes: [] });
+      }
+      if (url.endsWith('/verdor.hub.v1.AuthService/RefreshToken')) {
+        return makeJsonResponse(
+          { code: 'unauthenticated', message: 'verdor hub: token revoked' },
+          401,
+        );
       }
       return makeJsonResponse({}, 404);
     });
 
     const service = new HubRpcService({
+      sessionStore,
+      knownDaemons,
       fetchImpl: fetchMock as unknown as typeof globalThis.fetch,
       now: () => currentNow,
     });
 
-    const res = await service.register('https://hub.example.com', 'new-owner', 'strong-pass-1');
-    expect(res.status).toBe('mfa_enroll');
-    expect(res.availableMethods).toEqual(['totp']);
-    expect((await service.getSession()).status).toBe('mfa_enroll');
+    await expect(
+      service.pairWithLink('http://hub.example.com/#vhubp_secret_1'),
+    ).rejects.toMatchObject({ code: 'INSECURE_HUB_URL' });
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    // 使用本地回环 http://127.0.0.1 配对放行
+    await service.pairWithLink('http://127.0.0.1:8787/#vhubp_loopback_1', 'MacBook');
+    expect((await service.getSession()).paired).toBe(true);
+
+    // 模拟管理员在 Hub 网页吊销 client_grant -> ListMyNodes 与 RefreshToken 返回 401
+    grantRevoked = true;
+    await expect(service.listMyNodes()).rejects.toMatchObject({ code: 'unauthenticated' });
+
+    const expiredSummary = await service.getSession();
+    expect(expiredSummary.paired).toBe(false);
+    expect(expiredSummary.status).toBe('expired');
+    expect(expiredSummary.expiredReason).toContain('重新生成配对链接');
+    expect(sessionStore.load()).toBeNull();
   });
 });
 

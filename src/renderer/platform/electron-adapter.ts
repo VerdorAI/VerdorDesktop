@@ -166,7 +166,7 @@ export class ElectronIpcAdapter implements VerdorClient {
     return this.bridge.updater;
   }
 
-  /** VerdorHub 账号认证、强制 MFA、中继令牌与零知识中继节点连接桥接（透传 `window.verdor.hub`）。 */
+  /** VerdorHub 客户端配对、设备目录与零知识中继节点连接桥接（透传 `window.verdor.hub`）。 */
   get hub(): HubApi {
     return this.bridge.hub ?? FALLBACK_UNAVAILABLE_HUB_API;
   }
@@ -871,49 +871,24 @@ const rejectHubUnavailable = (method: string): Promise<never> =>
 const FALLBACK_UNAVAILABLE_HUB_API: HubApi = {
   getSession: () =>
     Promise.resolve({
-      authenticated: false,
+      paired: false,
       status: 'unauthenticated',
       hubUrl: '',
+      grantId: '',
+      clientName: '',
       profile: null,
-      availableMethods: [],
-      mfaExpiresMs: null,
-      mfaStatus: null,
+      expiredReason: null,
       persistedInSecureStorage: false,
     }),
-  getServerPolicy: () => rejectHubUnavailable('getServerPolicy'),
-  login: () => rejectHubUnavailable('login'),
-  register: () => rejectHubUnavailable('register'),
-  logout: () => Promise.resolve(),
-  changePassword: () => rejectHubUnavailable('changePassword'),
-  getMfaStatus: () => rejectHubUnavailable('getMfaStatus'),
-  beginTotpEnroll: () => rejectHubUnavailable('beginTotpEnroll'),
-  confirmTotpEnroll: () => rejectHubUnavailable('confirmTotpEnroll'),
-  disableTotp: () => rejectHubUnavailable('disableTotp'),
-  verifyTotp: () => rejectHubUnavailable('verifyTotp'),
-  verifyRecoveryCode: () => rejectHubUnavailable('verifyRecoveryCode'),
-  regenerateRecoveryCodes: () => rejectHubUnavailable('regenerateRecoveryCodes'),
-  beginPasskeyRegister: () => rejectHubUnavailable('beginPasskeyRegister'),
-  finishPasskeyRegister: () => rejectHubUnavailable('finishPasskeyRegister'),
-  beginPasskeyLogin: () => rejectHubUnavailable('beginPasskeyLogin'),
-  finishPasskeyLogin: () => rejectHubUnavailable('finishPasskeyLogin'),
-  deletePasskey: () => rejectHubUnavailable('deletePasskey'),
-  listRelayTokens: () => rejectHubUnavailable('listRelayTokens'),
-  createRelayToken: () => rejectHubUnavailable('createRelayToken'),
-  revokeRelayToken: () => rejectHubUnavailable('revokeRelayToken'),
+  pairWithLink: () => rejectHubUnavailable('pairWithLink'),
+  unpair: () => Promise.resolve(),
   listMyNodes: () => rejectHubUnavailable('listMyNodes'),
-  removeMyNode: () => rejectHubUnavailable('removeMyNode'),
   connectNode: () =>
     Promise.resolve({
       ok: false,
-      error: '当前桌面预加载桥接未提供 Hub 中继连接能力',
+      error: '当前桌面预加载桥接未提供中继连接能力',
     }),
   getKnownDaemonTrust: () => Promise.resolve(null),
   trustDaemonPubKey: () => rejectHubUnavailable('trustDaemonPubKey'),
   forgetDaemonTrust: () => Promise.resolve(false),
-  getRuntimeHubConfig: () =>
-    Promise.resolve({
-      defaultHubUrl: '',
-      allowCustomHubUrl: true,
-      passkeySupported: false,
-    }),
 };

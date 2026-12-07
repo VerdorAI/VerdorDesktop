@@ -36,17 +36,21 @@ export interface SafeStorageAdapter {
 }
 
 /**
- * 持久化至 `safeStorage` 的 VerdorHub 正式登录凭证载荷（严禁用于存储受限 MFA 票据）。
+ * 持久化至 `safeStorage` 的 VerdorHub 客户端配对授权凭证载荷（严禁用于存储明文访问令牌）。
  */
 export interface PersistedHubSession {
   /** 归一化后的 VerdorHub 服务地址。 */
   readonly hubUrl: string;
   /** 账号唯一标识。 */
   readonly userId: string;
-  /** 登录用户名。 */
+  /** 所属用户名。 */
   readonly username: string;
   /** 账号角色。 */
   readonly role: string;
+  /** 客户端配对授权 ID（`client_grants.id`）；兼容旧版记录缺省为空。 */
+  readonly grantId?: string;
+  /** 用户设定的客户端设备别名（`client_name`）；兼容旧版记录缺省为空。 */
+  readonly clientName?: string;
   /** 可轮换的长期刷新令牌（仅允许经 `safeStorage` 加密后落盘）。 */
   readonly refreshToken: string;
   /** 刷新令牌过期时间戳（Unix 毫秒）。 */
@@ -279,6 +283,8 @@ function validatePersistedSession(
   }
   const userId = typeof input.userId === 'string' ? input.userId.trim() : '';
   const role = typeof input.role === 'string' ? input.role.trim() : '';
+  const grantId = typeof input.grantId === 'string' ? input.grantId.trim() : '';
+  const clientName = typeof input.clientName === 'string' ? input.clientName.trim() : '';
   const refreshExpiresMs =
     typeof input.refreshExpiresMs === 'number' && Number.isFinite(input.refreshExpiresMs)
       ? Math.floor(input.refreshExpiresMs)
@@ -289,6 +295,8 @@ function validatePersistedSession(
     userId,
     username,
     role,
+    ...(grantId ? { grantId } : {}),
+    ...(clientName ? { clientName } : {}),
     refreshToken,
     refreshExpiresMs,
   };

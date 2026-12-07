@@ -658,12 +658,11 @@ export class ConnectionManager extends EventEmitter {
   }
 
   /**
-   * 退出 VerdorHub 登录：立即推进代际、清空本地凭证并断开活跃或建连中的中继隧道，
+   * 解除 VerdorHub 客户端配对：立即推进代际、清空本地凭证并断开活跃或建连中的中继隧道，
    * 随后以有界短超时尽力吊销远端刷新令牌（绝不被无响应 Hub 阻塞本地断链）。
    */
-  public async logoutHub(): Promise<void> {
-    // hubService.logout() 同步递增其 sessionGeneration 并立即清空本地凭证，再异步调用有界超时远端 Logout
-    const remoteRevokePromise = this.hubService.logout();
+  public async unpairHub(): Promise<void> {
+    const remoteRevokePromise = this.hubService.unpair();
     const shouldDisconnectTunnel =
       this.activeRemoteTransport === 'hub_zk_relay' || this.pendingHubDial;
     this.sessionGeneration += 1;

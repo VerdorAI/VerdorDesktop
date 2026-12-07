@@ -20,7 +20,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { copyHubText } from './hub-passkey-browser';
+import { copyHubText } from './hubHelpers';
 
 // ==============================
 // 导出属性契约与组件实现

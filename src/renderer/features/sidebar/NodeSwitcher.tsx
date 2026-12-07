@@ -17,8 +17,7 @@ import type {
 } from '@shared/contracts/desktop-api';
 import { StatusIndicator, type StatusKind } from '@/components/common';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { PubKeyMismatchDialog } from '@/features/hub/PubKeyMismatchDialog';
-import { formatHubErrorMessage } from '@/features/hub/hub-passkey-browser';
+import { PubKeyMismatchDialog, formatHubErrorMessage } from '@/features/hub';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
@@ -99,8 +98,8 @@ function formatProfileTransportLabel(transport: string): string {
  * 依赖 TanStack Router（`useNavigate`）及 `connectionStore` / `uiStore`：
  * - **运行态能力裁剪**：依据 `getPlatformCapabilities` 在纯 Web 降级模式下自动隐藏本机常驻探活与临时启动入口，
  *   并按 `supportedTransports` 过滤远端配置文件列表；
- * - **VerdorHub 同账号多设备热切换**：已登录 Hub 时自动展示账号名下其他在线设备，
- *   支持一键切换并受 {@link PubKeyMismatchDialog} 公钥防篡改保护，同时提供直达 `/hub` 的快捷入口；
+ * - **VerdorHub 已配对设备热切换**：已完成配对时自动展示名下其他在线设备，
+ *   支持一键切换并受 {@link PubKeyMismatchDialog} 设备指纹防篡改保护，同时提供直达「设备与连接」的快捷入口；
  * - **浮层锁与卸载清理**：Popover 开关状态通过 `onOpenChange` 同步外传，并在组件卸载时兜底上报 `false`。
  *
  * @param props - 组件属性 {@link NodeSwitcherProps}
@@ -151,7 +150,7 @@ export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
       .then(async (session) => {
         if (hubLoadGenRef.current !== gen) return;
         setHubSession(session);
-        if (session.authenticated) {
+        if (session.paired) {
           const list = await hub.listMyNodes().catch(() => []);
           if (hubLoadGenRef.current !== gen) return;
           setHubNodes(list);
@@ -241,7 +240,15 @@ export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
 
   const handleOpenHubManagement = () => {
     handleOpenChange(false);
-    void navigate({ to: '/hub' });
+    if (onOpenNodes) {
+      onOpenNodes();
+      return;
+    }
+    if (connection.status === 'connected' && activeNodeId) {
+      useUiStore.getState().openSettingsModal('devices', 'settings-row-verdorhub');
+      return;
+    }
+    void navigate({ to: '/connect', search: { mode: 'hub' } });
   };
 
   const handleConnectLocalPersistent = async () => {
@@ -384,7 +391,7 @@ export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
     }
   };
 
-  const isHubAuthenticated = Boolean(hubSession?.authenticated);
+  const isHubPaired = Boolean(hubSession?.paired);
 
   return (
     <>
@@ -530,14 +537,16 @@ export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
             })}
           </div>
 
-          {/* 同账号 VerdorHub 在线设备一键热切换区 */}
-          {isHubAuthenticated ? (
+          {/* 已配对 VerdorHub 在线设备一键热切换区 */}
+          {isHubPaired ? (
             <div data-slot="node-switcher-hub-section">
               <div className="my-1.5 h-px bg-border" />
               <div className="flex items-center justify-between px-2 py-1 text-[11px] font-medium text-muted-foreground">
                 <span>VerdorHub 在线设备</span>
-                {hubSession?.profile?.username ? (
-                  <span className="truncate max-w-[110px]">{hubSession.profile.username}</span>
+                {hubSession?.clientName || hubSession?.profile?.username ? (
+                  <span className="truncate max-w-[110px]">
+                    {hubSession.clientName || hubSession.profile?.username}
+                  </span>
                 ) : null}
               </div>
 
@@ -596,7 +605,7 @@ export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
             className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
           >
             <Radio className="size-3.5 shrink-0" strokeWidth={1.75} />
-            <span>{isHubAuthenticated ? '返回 Hub 设备管理' : 'VerdorHub 账号中心'}</span>
+            <span>{isHubPaired ? '管理 Hub 配对与设备…' : '粘贴 Hub 配对链接…'}</span>
           </button>
 
           <button

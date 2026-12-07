@@ -26,21 +26,15 @@ import {
   createBrowserTofuStore,
   createHubRelayFetch,
   createMemoryTofuStore,
-  createPasskeyCredential,
   createWebAdapter,
-  getPasskeyAssertion,
   IndexedDbTofuStore,
   invokeConnectUnary,
   makeKnownDaemonKey,
   normalizeSessionServerFrame,
-  parseCreationOptionsFromJson,
-  parseRequestOptionsFromJson,
   TOFU_IDB_NAME,
   TOFU_IDB_STORE_NAME,
   trustDaemonPubKeyInStore,
   WEB_HUB_SESSION_STORAGE_KEY,
-  bytesToBase64Url,
-  base64UrlToBytes,
 } from '@/platform/web';
 
 const UTF8_ENC = new TextEncoder();
@@ -932,173 +926,7 @@ describe('hub-tofu-idb（浏览器 TOFU 信任库）', () => {
 });
 
 // ==============================
-// 3. webauthn.ts：Base64URL、Options 转换与 Credential JSON 序列化
-// ==============================
-
-describe('webauthn.ts（纯浏览器 WebAuthn Passkey 封装）', () => {
-  it('Base64URL 编解码正确处理 + / = 及任意字节长度', () => {
-    const samples = [
-      new Uint8Array([]),
-      new Uint8Array([0xff]),
-      new Uint8Array([0xfb, 0xff]),
-      new Uint8Array([0xfb, 0xef, 0xff, 0x00, 0x01, 0xfe, 0x7f]),
-    ];
-    for (const sample of samples) {
-      const encoded = bytesToBase64Url(sample);
-      expect(encoded).not.toMatch(/[+/=]/);
-      expect(Array.from(base64UrlToBytes(encoded))).toEqual(Array.from(sample));
-    }
-  });
-
-  it('parseCreationOptionsFromJson 与 createPasskeyCredential 完整双向转换（兼容 publicKey 包装层）', async () => {
-    const challengeBytes = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]);
-    const userIdBytes = UTF8_ENC.encode('user-uuid-1');
-    const excludedIdBytes = new Uint8Array([0xaa, 0xbb, 0xcc]);
-
-    const optionsJson = JSON.stringify({
-      publicKey: {
-        rp: { name: 'VerdorHub', id: 'hub.example.com' },
-        user: {
-          id: bytesToBase64Url(userIdBytes),
-          name: 'admin',
-          displayName: 'Admin',
-        },
-        challenge: bytesToBase64Url(challengeBytes),
-        pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
-        timeout: 180000,
-        excludeCredentials: [
-          {
-            type: 'public-key',
-            id: bytesToBase64Url(excludedIdBytes),
-            transports: ['internal'],
-          },
-        ],
-        authenticatorSelection: {
-          residentKey: 'preferred',
-          userVerification: 'preferred',
-        },
-      },
-    });
-
-    const parsed = parseCreationOptionsFromJson(optionsJson);
-    expect(new Uint8Array(parsed.publicKey!.challenge as ArrayBuffer)).toEqual(challengeBytes);
-    expect(new Uint8Array(parsed.publicKey!.user.id as ArrayBuffer)).toEqual(userIdBytes);
-    expect(
-      new Uint8Array(parsed.publicKey!.excludeCredentials![0].id as ArrayBuffer),
-    ).toEqual(excludedIdBytes);
-
-    const rawIdBytes = new Uint8Array([9, 8, 7, 6]);
-    const clientDataBytes = UTF8_ENC.encode('{"type":"webauthn.create"}');
-    const attestationBytes = new Uint8Array([0xa1, 0xa2, 0xa3]);
-
-    const mockCreate = vi.fn(async () => ({
-      id: bytesToBase64Url(rawIdBytes),
-      rawId: rawIdBytes.buffer,
-      type: 'public-key',
-      authenticatorAttachment: 'platform',
-      getClientExtensionResults: () => ({ credProps: { rk: true } }),
-      response: {
-        clientDataJSON: clientDataBytes.buffer,
-        attestationObject: attestationBytes.buffer,
-        getTransports: () => ['internal', 'hybrid'],
-      },
-    }) as unknown as Credential);
-
-    const serialized = await createPasskeyCredential(optionsJson, { create: mockCreate });
-    const out = JSON.parse(serialized) as {
-      id: string;
-      rawId: string;
-      type: string;
-      authenticatorAttachment: string;
-      response: {
-        clientDataJSON: string;
-        attestationObject: string;
-        transports: string[];
-      };
-    };
-
-    expect(out.type).toBe('public-key');
-    expect(out.rawId).toBe(bytesToBase64Url(rawIdBytes));
-    expect(out.authenticatorAttachment).toBe('platform');
-    expect(Array.from(base64UrlToBytes(out.response.clientDataJSON))).toEqual(
-      Array.from(clientDataBytes),
-    );
-    expect(Array.from(base64UrlToBytes(out.response.attestationObject))).toEqual(
-      Array.from(attestationBytes),
-    );
-    expect(out.response.transports).toEqual(['internal', 'hybrid']);
-  });
-
-  it('parseRequestOptionsFromJson 与 getPasskeyAssertion 完整双向转换并映射用户取消错误', async () => {
-    const challengeBytes = new Uint8Array([10, 20, 30, 40]);
-    const allowIdBytes = new Uint8Array([0xde, 0xad, 0xbe, 0xef]);
-
-    const optionsJson = JSON.stringify({
-      publicKey: {
-        challenge: bytesToBase64Url(challengeBytes),
-        rpId: 'hub.example.com',
-        allowCredentials: [
-          { type: 'public-key', id: bytesToBase64Url(allowIdBytes), transports: ['internal'] },
-        ],
-        userVerification: 'preferred',
-      },
-    });
-
-    const parsed = parseRequestOptionsFromJson(optionsJson);
-    expect(new Uint8Array(parsed.publicKey!.challenge as ArrayBuffer)).toEqual(challengeBytes);
-    expect(new Uint8Array(parsed.publicKey!.allowCredentials![0].id as ArrayBuffer)).toEqual(
-      allowIdBytes,
-    );
-
-    const authData = new Uint8Array([1, 1, 1, 1]);
-    const clientData = UTF8_ENC.encode('{"type":"webauthn.get"}');
-    const sig = new Uint8Array([5, 6, 7]);
-    const userHandle = UTF8_ENC.encode('uid-9');
-
-    const serialized = await getPasskeyAssertion(optionsJson, {
-      get: async () =>
-        ({
-          id: bytesToBase64Url(allowIdBytes),
-          rawId: allowIdBytes.buffer,
-          type: 'public-key',
-          getClientExtensionResults: () => ({}),
-          response: {
-            authenticatorData: authData.buffer,
-            clientDataJSON: clientData.buffer,
-            signature: sig.buffer,
-            userHandle: userHandle.buffer,
-          },
-        }) as unknown as Credential,
-    });
-
-    const out = JSON.parse(serialized) as {
-      rawId: string;
-      response: {
-        authenticatorData: string;
-        clientDataJSON: string;
-        signature: string;
-        userHandle: string;
-      };
-    };
-    expect(out.rawId).toBe(bytesToBase64Url(allowIdBytes));
-    expect(Array.from(base64UrlToBytes(out.response.signature))).toEqual([5, 6, 7]);
-    expect(UTF8_DEC.decode(base64UrlToBytes(out.response.userHandle))).toBe('uid-9');
-
-    // 用户取消时抛出友好中文错误
-    await expect(
-      getPasskeyAssertion(optionsJson, {
-        get: async () => {
-          const domErr = new Error('user aborted');
-          domErr.name = 'NotAllowedError';
-          throw domErr;
-        },
-      }),
-    ).rejects.toThrow('已取消生物识别验证或操作已超时');
-  });
-});
-
-// ==============================
-// 4. streams.ts：Proto3 JSON oneof 归一化兼容
+// 3. streams.ts：Proto3 JSON oneof 归一化兼容
 // ==============================
 
 describe('streams.ts（Proto3 JSON oneof 帧归一化兼容）', () => {
@@ -1173,7 +1001,7 @@ describe('WebHubClient + WebConnectAdapter 浏览器端全链路闭环', () => {
     }
   });
 
-  it('登录 MFA → 自动刷新 → TOFU 校验与篡改阻断 → Noise NK + Yamux 隧道直通业务 RPC → 登出断链', async () => {
+  it('配对链接兑换 → 自动刷新 → TOFU 校验与篡改阻断 → Noise NK + Yamux 隧道直通业务 RPC → 解除配对断链', async () => {
     const daemonA = x25519.keygen();
     const daemonB = x25519.keygen();
     let activeDaemonPubKey = daemonA.publicKey;
@@ -1190,21 +1018,10 @@ describe('WebHubClient + WebConnectAdapter 浏览器端全链路闭环', () => {
       const headers = (init?.headers ?? {}) as Record<string, string>;
       const body = init?.body ? JSON.parse(String(init.body)) : {};
 
-      if (url.endsWith('/verdor.hub.v1.AuthService/Login')) {
-        return new Response(
-          JSON.stringify({
-            mfaRequired: true,
-            mfaToken: 'mfa-temp-ticket',
-            mfaExpiresMs: String(currentNowMs + 300_000),
-            availableMethods: ['MFA_METHOD_TOTP', 'MFA_METHOD_PASSKEY'],
-          }),
-          { status: 200, headers: { 'Content-Type': 'application/json' } },
-        );
-      }
-
-      if (url.endsWith('/verdor.hub.v1.MfaService/VerifyTotp')) {
-        expect(headers.Authorization).toBe('Bearer mfa-temp-ticket');
-        expect(body.code).toBe('123456');
+      if (url.endsWith('/verdor.hub.v1.ClientPairingService/ExchangePairingKey')) {
+        expect(body.pairingCode).toBe('vhubp_web_pair_1');
+        expect(body.clientName).toBe('Browser-Mac');
+        expect(body.platform).toBe('web');
         return new Response(
           JSON.stringify({
             tokens: {
@@ -1213,6 +1030,11 @@ describe('WebHubClient + WebConnectAdapter 浏览器端全链路闭环', () => {
               refreshToken: 'refresh-v1',
               refreshExpiresMs: String(currentNowMs + 86_400_000),
               user: { userId: 'u-1', username: 'owner', role: 'owner' },
+            },
+            grant: {
+              grantId: 'grant-web-1',
+              clientName: 'Browser-Mac',
+              platform: 'web',
             },
           }),
           { status: 200, headers: { 'Content-Type': 'application/json' } },
@@ -1263,7 +1085,6 @@ describe('WebHubClient + WebConnectAdapter 浏览器端全链路闭环', () => {
       tofuStore,
       hubSessionStorage: sessionStorageMock,
       now: () => currentNowMs,
-      probeHubConfigJson: false,
       yamuxOptions: { keepAliveIntervalMs: 0 },
       createRelayBinaryTransport: async () => {
         const daemon = createNoiseNKMockDaemonTransport(activeDaemonPrivKey, async (stream) => {
@@ -1315,20 +1136,20 @@ describe('WebHubClient + WebConnectAdapter 浏览器端全链路闭环', () => {
     });
 
     try {
-      // 1. 密码登录进入 mfa_verify，且不写任何 token 到 sessionStorage
-      const loginRes = await adapter.hub.login('https://hub.example.com', 'owner', 'secret-pass');
-      expect(loginRes.status).toBe('mfa_verify');
-      expect(sessionStorageMock.getItem(WEB_HUB_SESSION_STORAGE_KEY)).toBeNull();
-
-      // 2. TOTP 验证成功：仅 refreshToken 写入 sessionStorage，accessToken 绝不持久化
-      const verified = await adapter.hub.verifyTotp('123 456');
-      expect(verified.authenticated).toBe(true);
-      expect(verified.profile?.username).toBe('owner');
+      // 1. 一次性配对链接兑换：仅 refreshToken 写入 sessionStorage，accessToken 绝不持久化
+      const paired = await adapter.hub.pairWithLink(
+        'https://hub.example.com/#vhubp_web_pair_1',
+        'Browser-Mac',
+      );
+      expect(paired.paired).toBe(true);
+      expect(paired.grantId).toBe('grant-web-1');
+      expect(paired.clientName).toBe('Browser-Mac');
+      expect(paired.profile?.username).toBe('owner');
       const persistedRaw = sessionStorageMock.getItem(WEB_HUB_SESSION_STORAGE_KEY) ?? '';
       expect(persistedRaw).toContain('refresh-v1');
       expect(persistedRaw).not.toContain('access-v1');
 
-      // 3. 推进时钟触发提前 30s 自动单飞 Refresh，并完成首次 TOFU 钉扎 + Noise NK 建连
+      // 2. 推进时钟触发提前 30s 自动单飞 Refresh，并完成首次 TOFU 钉扎 + Noise NK 建连
       currentNowMs += 40_000;
       const conn1 = await adapter.hub.connectNode('daemon-home-mac');
       expect(refreshCount).toBe(1);
@@ -1340,12 +1161,12 @@ describe('WebHubClient + WebConnectAdapter 浏览器端全链路闭环', () => {
         expect(conn1.connectionState.handshake?.daemonId).toBe('daemon-home-mac');
       }
 
-      // 4. 现有工作台业务 RPC 零改动直接走 Noise NK + Yamux 隧道
+      // 3. 现有工作台业务 RPC 零改动直接走 Noise NK + Yamux 隧道
       const identity = await adapter.getIdentity();
       expect(identity.daemonId).toBe('daemon-home-mac');
       expect(identity.hostname).toBe('home-mac');
 
-      // 5. 模拟远端公钥篡改：TOFU 立即硬阻断并返回结构化 mismatch
+      // 4. 模拟远端公钥篡改：TOFU 立即硬阻断并返回结构化 mismatch
       activeDaemonPubKey = daemonB.publicKey;
       activeDaemonPrivKey = daemonB.secretKey;
       const mismatchRes = await adapter.hub.connectNode('daemon-home-mac');
@@ -1360,94 +1181,40 @@ describe('WebHubClient + WebConnectAdapter 浏览器端全链路闭环', () => {
         );
       }
 
-      // 6. TOCTOU 保护：trustNewPubKey 但 expectedPubKeyB64 与实际不符时拒绝覆盖
+      // 5. TOCTOU 保护：trustNewPubKey 但 expectedPubKeyB64 与实际不符时拒绝覆盖
       const wrongConfirm = await adapter.hub.connectNode('daemon-home-mac', {
         trustNewPubKey: true,
         expectedPubKeyB64: bytesToBase64(daemonA.publicKey),
       });
       expect(wrongConfirm.ok).toBe(false);
 
-      // 7. 传入匹配的 expectedPubKeyB64 完成二次确认，成功覆盖信任并切入新隧道
+      // 6. 传入匹配的 expectedPubKeyB64 完成二次确认，成功覆盖信任并切入新隧道
       const trustedRes = await adapter.hub.connectNode('daemon-home-mac', {
         trustNewPubKey: true,
         expectedPubKeyB64: bytesToBase64(daemonB.publicKey),
       });
       expect(trustedRes.ok).toBe(true);
 
-      // 8. 退出登录立即断开隧道并清除 sessionStorage
-      await adapter.hub.logout();
+      // 7. 解除配对立即断开隧道并清除 sessionStorage
+      await adapter.hub.unpair();
       expect(sessionStorageMock.getItem(WEB_HUB_SESSION_STORAGE_KEY)).toBeNull();
-      const afterLogoutState = await adapter.getConnectionState();
-      expect(afterLogoutState.status).toBe('disconnected');
+      const afterUnpairState = await adapter.getConnectionState();
+      expect(afterUnpairState.status).toBe('disconnected');
     } finally {
       adapter.dispose();
       for (const fn of cleanups) fn();
     }
   });
 
-  it('getRuntimeHubConfig 按 __VERDOR_HUB_CONFIG__ → /hub-config.json → 同源 origin 顺序解析', async () => {
-    const fetchMock = vi.fn<typeof globalThis.fetch>(async (input) => {
-      if (String(input) === 'https://spa.example.com/hub-config.json') {
-        return new Response(
-          JSON.stringify({
-            defaultHubUrl: 'https://hub.example.com/',
-            allowCustomHubUrl: false,
-          }),
-          { status: 200, headers: { 'Content-Type': 'application/json' } },
-        );
-      }
-      return new Response('not found', { status: 404 });
-    });
-
-    (globalThis as { window?: unknown }).window = {
-      location: { origin: 'https://spa.example.com' },
-      isSecureContext: false,
-    };
-
-    const adapter1 = createWebAdapter({ fetchImpl: fetchMock, hubSessionStorage: null });
-    const cfgFromFile = await adapter1.hub.getRuntimeHubConfig();
-    expect(cfgFromFile).toEqual({
-      defaultHubUrl: 'https://hub.example.com',
-      allowCustomHubUrl: false,
-      passkeySupported: false,
-    });
-    // 第二次调用命中缓存，不再重复请求 /hub-config.json
-    await adapter1.hub.getRuntimeHubConfig();
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    adapter1.dispose();
-
-    // 优先使用 window.__VERDOR_HUB_CONFIG__
-    (globalThis as { window?: unknown }).window = {
-      location: { origin: 'https://spa.example.com' },
-      __VERDOR_HUB_CONFIG__: { defaultHubUrl: 'https://override.example.com/' },
-      isSecureContext: false,
-    };
-    const adapter2 = createWebAdapter({ fetchImpl: fetchMock, hubSessionStorage: null });
-    const cfgFromWindow = await adapter2.hub.getRuntimeHubConfig();
-    expect(cfgFromWindow.defaultHubUrl).toBe('https://override.example.com');
-    expect(cfgFromWindow.allowCustomHubUrl).toBe(true);
-    adapter2.dispose();
-
-    // 404 时静默回退至同源 window.location.origin
-    (globalThis as { window?: unknown }).window = {
-      location: { origin: 'https://same-origin.example.com' },
-      isSecureContext: false,
-    };
-    const fetch404 = vi.fn<typeof globalThis.fetch>(async () => new Response('404', { status: 404 }));
-    const adapter3 = createWebAdapter({ fetchImpl: fetch404, hubSessionStorage: null });
-    const cfgFallback = await adapter3.hub.getRuntimeHubConfig();
-    expect(cfgFallback.defaultHubUrl).toBe('https://same-origin.example.com');
-    expect(cfgFallback.allowCustomHubUrl).toBe(true);
-    adapter3.dispose();
-  });
-
-  it('logout 同步推进代际拦截迟到 RefreshToken，拒绝非回环 http://，且 Register 空 tokens 自动衔接 mfa_enroll (P0.1 / P1.5 / P1.7)', async () => {
+  it('unpair 同步推进代际拦截迟到 RefreshToken，拒绝非回环 http://，且 RevokeClientGrant 立即置为 expired', async () => {
     const currentNowMs = 1_700_000_000_000;
     const sessionStorageMock = createMemoryStorage();
     sessionStorageMock.setItem(
       WEB_HUB_SESSION_STORAGE_KEY,
       JSON.stringify({
         hubUrl: 'https://hub.example.com',
+        grantId: 'grant-1',
+        clientName: 'Browser-1',
         userId: 'u-1',
         username: 'owner',
         role: 'owner',
@@ -1460,27 +1227,41 @@ describe('WebHubClient + WebConnectAdapter 浏览器端全链路闭环', () => {
     const pendingRefresh = new Promise<Response>((resolve) => {
       releaseRefresh = resolve;
     });
+    let failRevoked = false;
 
     const mockFetch = vi.fn<typeof globalThis.fetch>(async (input) => {
       const url = String(input);
       if (url.endsWith('/verdor.hub.v1.AuthService/RefreshToken')) {
+        if (failRevoked) {
+          return new Response(
+            JSON.stringify({ code: 'unauthenticated', message: 'verdor hub: token revoked' }),
+            { status: 401, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
         return pendingRefresh;
       }
       if (url.endsWith('/verdor.hub.v1.AuthService/Logout')) {
         return new Response('{}', { status: 200 });
       }
-      if (url.endsWith('/verdor.hub.v1.AuthService/Register')) {
-        return new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } });
-      }
-      if (url.endsWith('/verdor.hub.v1.AuthService/Login')) {
+      if (url.endsWith('/verdor.hub.v1.ClientPairingService/ExchangePairingKey')) {
         return new Response(
           JSON.stringify({
-            mfaSetupRequired: true,
-            mfaToken: 'mfa-enroll-web-1',
-            mfaExpiresMs: String(currentNowMs + 600_000),
-            availableMethods: ['MFA_METHOD_TOTP'],
+            tokens: {
+              accessToken: 'access-new',
+              accessExpiresMs: String(currentNowMs + 900_000),
+              refreshToken: 'refresh-new',
+              refreshExpiresMs: String(currentNowMs + 86_400_000),
+              user: { userId: 'u-1', username: 'owner', role: 'owner' },
+            },
+            grant: { grantId: 'grant-2', clientName: 'Browser-2', platform: 'web' },
           }),
           { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.endsWith('/verdor.hub.v1.NodeDirectoryService/ListMyNodes')) {
+        return new Response(
+          JSON.stringify({ code: 'unauthenticated', message: 'verdor hub: token revoked' }),
+          { status: 401, headers: { 'Content-Type': 'application/json' } },
         );
       }
       return new Response('{}', { status: 404 });
@@ -1490,16 +1271,15 @@ describe('WebHubClient + WebConnectAdapter 浏览器端全链路闭环', () => {
       fetchImpl: mockFetch,
       hubSessionStorage: sessionStorageMock,
       now: () => currentNowMs,
-      probeHubConfigJson: false,
     });
 
     try {
-      // P1.5：发起依赖 RefreshToken 的请求，在 RefreshToken 返回前执行 logout()
+      // 发起依赖 RefreshToken 的请求，在 RefreshToken 返回前执行 unpair()
       const inflightList = adapter.hub.listMyNodes();
       await Promise.resolve();
       await Promise.resolve();
 
-      await adapter.hub.logout();
+      await adapter.hub.unpair();
       expect((await adapter.hub.getSession()).status).toBe('unauthenticated');
       expect(sessionStorageMock.getItem(WEB_HUB_SESSION_STORAGE_KEY)).toBeNull();
 
@@ -1523,18 +1303,21 @@ describe('WebHubClient + WebConnectAdapter 浏览器端全链路闭环', () => {
       expect((await adapter.hub.getSession()).status).toBe('unauthenticated');
       expect(sessionStorageMock.getItem(WEB_HUB_SESSION_STORAGE_KEY)).toBeNull();
 
-      // P1.7：拒绝非回环明文 http:// 控制面地址（发包前阻断）
+      // 拒绝非回环明文 http:// 配对链接（发包前阻断）
       const callsBeforeInsecure = mockFetch.mock.calls.length;
       await expect(
-        adapter.hub.login('http://hub.example.com', 'owner', 'secret123'),
+        adapter.hub.pairWithLink('http://hub.example.com/#vhubp_secret_1'),
       ).rejects.toMatchObject({ code: 'INSECURE_HUB_URL' });
       expect(mockFetch.mock.calls.length).toBe(callsBeforeInsecure);
 
-      // P0.1：Register 成功但返回空 tokens 时自动衔接 Login 返回 mfa_enroll
-      const regRes = await adapter.hub.register('https://hub.example.com', 'owner', 'secret123');
-      expect(regRes.status).toBe('mfa_enroll');
-      expect(regRes.availableMethods).toEqual(['totp']);
-      expect((await adapter.hub.getSession()).status).toBe('mfa_enroll');
+      // 正常配对后遭遇 RevokeClientGrant -> 清理凭证并进入 expired 状态
+      await adapter.hub.pairWithLink('https://hub.example.com/#vhubp_valid_2', 'Browser-2');
+      failRevoked = true;
+      await expect(adapter.hub.listMyNodes()).rejects.toThrow();
+      const expired = await adapter.hub.getSession();
+      expect(expired.paired).toBe(false);
+      expect(expired.status).toBe('expired');
+      expect(sessionStorageMock.getItem(WEB_HUB_SESSION_STORAGE_KEY)).toBeNull();
     } finally {
       adapter.dispose();
     }
@@ -1674,7 +1457,6 @@ describe('WebHubClient + WebConnectAdapter 浏览器端全链路闭环', () => {
     const adapter = createWebAdapter({
       fetchImpl: mockFetch,
       hubSessionStorage: null,
-      probeHubConfigJson: false,
       streamBatchWindowMs: 16,
     });
 

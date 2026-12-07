@@ -473,9 +473,9 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchItem[] = Object.freez
     id: 'devices-verdorhub',
     sectionId: 'devices',
     rowId: 'settings-row-verdorhub',
-    title: 'VerdorHub 账号中继',
-    description: '查看 VerdorHub 登录账号与端到端加密中继连通状态',
-    keywords: ['verdorhub', 'hub', '中继', '账号', 'relay', 'account'],
+    title: 'VerdorHub 加密中继',
+    description: '粘贴一次性配对链接接入远端设备，查看在线节点与指纹状态',
+    keywords: ['verdorhub', 'hub', '中继', '配对', '链接', '密钥', 'relay', 'pairing'],
   },
 
   // 7. 快捷键与关于

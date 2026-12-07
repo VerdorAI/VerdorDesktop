@@ -158,8 +158,6 @@ export interface WebAdapterOptions {
   yamuxOptions?: YamuxClientOptions;
   /** 可选时钟函数（用于测试 Hub 令牌过期与 TOFU 时间戳）。 */
   now?: () => number;
-  /** 是否允许在未设置 `window.__VERDOR_HUB_CONFIG__` 时按需探测同目录 `/hub-config.json`（默认 `true`）。 */
-  probeHubConfigJson?: boolean;
 }
 
 /**
@@ -189,7 +187,7 @@ export class WebConnectAdapter implements VerdorClient {
   /** 虚拟项目空间与项目库 Connect-Web 桥接（实现全部 12 个 RPC 能力）。 */
   readonly project: DesktopProjectBridge;
 
-  /** 纯浏览器 VerdorHub 账号认证、Passkey/TOTP MFA、IndexedDB TOFU 与 E2EE 零知识中继客户端。 */
+  /** 纯浏览器 VerdorHub 客户端配对、IndexedDB TOFU 与 E2EE 零知识中继客户端。 */
   readonly hub: HubApi;
 
   private connectionState: ConnectionState;
@@ -254,7 +252,6 @@ export class WebConnectAdapter implements VerdorClient {
       fetchImpl: options.fetchImpl,
       now: options.now,
       sessionStorageImpl: options.hubSessionStorage,
-      probeHubConfigJson: options.probeHubConfigJson,
       connectViaRelay: (config) => this.connect(config),
       onDisconnectTunnel: async () => {
         if (

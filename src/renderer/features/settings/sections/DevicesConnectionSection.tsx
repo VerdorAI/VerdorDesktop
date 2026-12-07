@@ -719,7 +719,7 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
         )}
       </SettingsGroupCard>
 
-      {/* 4. VerdorHub 账号中继 */}
+      {/* 4. VerdorHub 加密中继 */}
       <SettingsGroupCard
         rowId="settings-row-verdorhub"
         focused={focusRowId === 'settings-row-verdorhub'}
@@ -727,10 +727,10 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
         title={
           <span className="inline-flex items-center gap-2">
             <Radio className="size-4 text-primary" strokeWidth={1.75} />
-            <span>VerdorHub 账号中继</span>
+            <span>VerdorHub 加密中继</span>
           </span>
         }
-        description="通过端到端加密中继安全访问其他在线设备，中继节点不解密对话正文。"
+        description="粘贴来自 Hub 管理网页的一次性配对链接接入在线设备，中继节点不解密对话正文。"
         headerRight={
           <AsyncActionButton
             variant="outline"

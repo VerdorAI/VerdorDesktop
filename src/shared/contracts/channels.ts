@@ -236,52 +236,14 @@ export const IPC_INVOKE = {
   /** UpdaterService：安装包就绪后退出并执行升级替换。 */
   updaterQuitAndInstall: 'verdor:updater:quit-and-install',
 
-  /** HubService：读取当前脱敏 VerdorHub 会话摘要。 */
+  /** HubService：读取当前脱敏 VerdorHub 客户端配对会话摘要。 */
   hubGetSession: 'verdor:hub:get-session',
-  /** HubService：查询指定 VerdorHub 实例的注册与 MFA 策略。 */
-  hubGetServerPolicy: 'verdor:hub:get-server-policy',
-  /** HubService：使用账号密码登录 VerdorHub（支持三态 MFA 流转）。 */
-  hubLogin: 'verdor:hub:login',
-  /** HubService：在开放注册模式下注册新 VerdorHub 账号。 */
-  hubRegister: 'verdor:hub:register',
-  /** HubService：登出当前 Hub 账号、清理安全凭证并断开中继隧道。 */
-  hubLogout: 'verdor:hub:logout',
-  /** HubService：修改当前已登录 Hub 账号密码。 */
-  hubChangePassword: 'verdor:hub:change-password',
-  /** HubService：查询当前账号 MFA 状态、已绑 Passkey 与剩余恢复码数。 */
-  hubGetMfaStatus: 'verdor:hub:get-mfa-status',
-  /** HubService：启动 TOTP 验证器绑定并获取 Base32 密钥与 otpauth URI。 */
-  hubBeginTotpEnroll: 'verdor:hub:begin-totp-enroll',
-  /** HubService：提交 6 位动态码确认 TOTP 绑定。 */
-  hubConfirmTotpEnroll: 'verdor:hub:confirm-totp-enroll',
-  /** HubService：关闭 TOTP 二次验证。 */
-  hubDisableTotp: 'verdor:hub:disable-totp',
-  /** HubService：登录二步验证校验 6 位 TOTP 动态码。 */
-  hubVerifyTotp: 'verdor:hub:verify-totp',
-  /** HubService：登录二步验证消费 8 位一次性恢复码。 */
-  hubVerifyRecoveryCode: 'verdor:hub:verify-recovery-code',
-  /** HubService：重新生成 10 组一次性恢复码。 */
-  hubRegenerateRecoveryCodes: 'verdor:hub:regenerate-recovery-codes',
-  /** HubService：启动 WebAuthn Passkey 注册。 */
-  hubBeginPasskeyRegister: 'verdor:hub:begin-passkey-register',
-  /** HubService：完成 WebAuthn Passkey 注册。 */
-  hubFinishPasskeyRegister: 'verdor:hub:finish-passkey-register',
-  /** HubService：启动 WebAuthn Passkey 登录验证。 */
-  hubBeginPasskeyLogin: 'verdor:hub:begin-passkey-login',
-  /** HubService：完成 WebAuthn Passkey 登录验证。 */
-  hubFinishPasskeyLogin: 'verdor:hub:finish-passkey-login',
-  /** HubService：删除指定已绑定 Passkey。 */
-  hubDeletePasskey: 'verdor:hub:delete-passkey',
-  /** HubService：列出当前账号名下全部 `vhub_` 中继令牌元数据。 */
-  hubListRelayTokens: 'verdor:hub:list-relay-tokens',
-  /** HubService：创建新的 `vhub_` 中继令牌（明文仅返回一次）。 */
-  hubCreateRelayToken: 'verdor:hub:create-relay-token',
-  /** HubService：吊销指定 `vhub_` 中继令牌并踢下线关联守护进程。 */
-  hubRevokeRelayToken: 'verdor:hub:revoke-relay-token',
-  /** HubService：列出当前账号名下全部已登记设备节点及在线与 TOFU 状态。 */
+  /** HubService：解析一次性配对链接并兑换客户端授权会话。 */
+  hubPairWithLink: 'verdor:hub:pair-with-link',
+  /** HubService：解除当前 Hub 配对授权、清理安全凭证并断开中继隧道。 */
+  hubUnpair: 'verdor:hub:unpair',
+  /** HubService：列出当前授权名下全部已登记设备节点及在线与 TOFU 状态。 */
   hubListMyNodes: 'verdor:hub:list-my-nodes',
-  /** HubService：解绑并移除指定设备节点。 */
-  hubRemoveMyNode: 'verdor:hub:remove-my-node',
   /** HubService：执行 TOFU 校验、建立 E2EE 中继隧道并切换工作台至目标远端节点。 */
   hubConnectNode: 'verdor:hub:connect-node',
   /** HubService：查询本地 `known_daemons.json` 指定设备的公钥钉扎记录。 */
@@ -290,8 +252,6 @@ export const IPC_INVOKE = {
   hubTrustDaemonPubKey: 'verdor:hub:trust-daemon-pubkey',
   /** HubService：从本地 TOFU 信任库移除指定设备记录。 */
   hubForgetDaemonTrust: 'verdor:hub:forget-daemon-trust',
-  /** HubService：读取运行期默认 Hub 地址与环境配置。 */
-  hubGetRuntimeConfig: 'verdor:hub:get-runtime-config',
 } as const;
 
 // ==============================

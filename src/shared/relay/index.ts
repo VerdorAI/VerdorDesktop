@@ -19,7 +19,9 @@
  *   {@link encodeYamuxHeader}、{@link decodeYamuxHeader}、{@link YamuxFrameType}、{@link YamuxFlag}、
  *   {@link YamuxGoAwayCode}；
  * - **共享协议类型与错误（`./types`）**：{@link BinaryTransport}、{@link ByteStream}、{@link TofuStore}、
- *   {@link KnownDaemonRecord}、{@link RelayProtocolError}。
+ *   {@link KnownDaemonRecord}、{@link RelayProtocolError}；
+ * - **一次性配对链接解析（`./pairing`）**：{@link parseHubPairingInput}、
+ *   {@link HUB_PAIRING_CODE_PREFIX}、{@link ParsedHubPairingInput}。
  *
  * ## 生命周期与资源清理
  *
@@ -42,6 +44,12 @@ export {
   type TofuVerificationResult,
   type YamuxClientOptions,
 } from './types';
+
+export {
+  HUB_PAIRING_CODE_PREFIX,
+  parseHubPairingInput,
+  type ParsedHubPairingInput,
+} from './pairing';
 
 export {
   CURVE25519_PUBKEY_BYTES,
