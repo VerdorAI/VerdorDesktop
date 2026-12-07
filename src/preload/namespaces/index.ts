@@ -15,7 +15,7 @@
  * - 工作区查询（`./workspace.api`）：{@link workspaceApi}（纯 `invoke` 请求-响应）；
  * - 脱敏配置与诊断（`./config.api`）：{@link configApi}（纯 `invoke` 请求-响应）；
  * - 链接预览与插件系统（`./plugin.api`）：{@link pluginApi}（纯 `invoke` 请求-响应）；
- * - 预留 Hub 占位（`./hub.api`）：{@link hubApi}（Phase 1 空实现）。
+ * - VerdorHub 账号与零知识中继（`./hub.api`）：{@link hubApi}（挂载至 `window.verdor.hub`，纯 `invoke` 请求-响应）。
  *
  * ## 订阅与资源清理契约
  *

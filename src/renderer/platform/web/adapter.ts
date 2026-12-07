@@ -8,7 +8,7 @@
  */
 
 import type { Transport } from '@connectrpc/connect';
-import type { DesktopProjectBridge, VerdorClient } from '@shared/contracts/desktop-api';
+import type { DesktopProjectBridge, HubApi, VerdorClient } from '@shared/contracts/desktop-api';
 import type {
   BackgroundTaskSummary__Output,
   CommitWorkspaceChangesInput,
@@ -112,10 +112,13 @@ import type {
   WatchWorkspaceDirsResponse__Output,
   WorktreeInfo__Output,
 } from '@shared/types/index';
+import type { BinaryTransport, TofuStore, YamuxClientOptions } from '@shared/relay';
 import { UnsupportedInWebRuntimeError } from '../capabilities';
 import { establishWebConnection } from './connection';
+import { WebHubClient } from './hub-client';
+import type { BrowserHubRelaySession, BrowserWebSocketFactory } from './hub-relay-fetch';
 import * as pluginRpc from './plugin-rpc';
-import type { ConnectEndpointConfig } from './rpc';
+import { isVirtualRelayUrl, type ConnectEndpointConfig } from './rpc';
 import * as serviceRpc from './service-rpc';
 import {
   patchPreferencesInStorage,
@@ -141,8 +144,22 @@ export interface WebAdapterOptions {
    * @defaultValue 20
    */
   streamBatchWindowMs?: number;
-  /** 预留给 `design/0004` 浏览器端 `hub_zk_relay`（Noise NK + yamux）E2EE 中继隧道的连接钩子。 */
+  /** 可选外部覆写的 `hub_zk_relay` 中继隧道连接钩子（缺省使用内置浏览器 Noise NK + yamux 闭环）。 */
   hubZkRelayConnector?: (config: HubZkRelayRemoteConfig) => Promise<HandshakeResponse__Output>;
+  /** 可选自定义浏览器端 TOFU 公钥信任库（缺省使用同源 `IndexedDB` + 内存回退）。 */
+  tofuStore?: TofuStore;
+  /** 可选自定义 `sessionStorage` 存储实现（仅用于 Hub 刷新凭据，缺省读取浏览器 `sessionStorage`）。 */
+  hubSessionStorage?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null;
+  /** 可选自定义浏览器 `WebSocket` 构造工厂（用于测试注入中继数据面连接）。 */
+  webSocketFactory?: BrowserWebSocketFactory;
+  /** 可选自定义 `BinaryTransport` 创建器（用于离线单元测试直接注入内存双工管道）。 */
+  createRelayBinaryTransport?: (wsUrl: string, timeoutMs: number) => Promise<BinaryTransport>;
+  /** 可选 `YamuxClient` 参数覆盖（例如测试调整保活间隔）。 */
+  yamuxOptions?: YamuxClientOptions;
+  /** 可选时钟函数（用于测试 Hub 令牌过期与 TOFU 时间戳）。 */
+  now?: () => number;
+  /** 是否允许在未设置 `window.__VERDOR_HUB_CONFIG__` 时按需探测同目录 `/hub-config.json`（默认 `true`）。 */
+  probeHubConfigJson?: boolean;
 }
 
 /**
@@ -152,25 +169,37 @@ export interface WebAdapterOptions {
  * - **桌面独占能力诚实拒绝**：`probeLocalDaemon`、`selectDirectory` 与
  *   `persistent` / `ephemeral` / `ssh_tunnel` / `direct_tcp` 连接均显式抛出
  *   {@link UnsupportedInWebRuntimeError}；
- * - **Connect-Web HTTPS 通信**：通过 JSON over HTTP/2（Connect Protocol v1）与远端守护进程交互；
+ * - **双远端传输通道**：同时支持 Connect-Web HTTPS 直连与纯浏览器端 `VerdorHub` 零知识中继
+ *   （`WSS → Noise NK → yamux → HTTP/1.1 fetchImpl`）；
  * - **微批帧合并**：内部集成 16–32ms / 64KB 微批合并器聚合 `textDelta` 与 `thinkingDelta`，
  *   审批与回合结束帧则零延迟同步直通；
- * - **资源释放**：组件或宿主会话销毁时应调用 {@link WebConnectAdapter.dispose} 中止流并释放定时器。
+ * - **资源释放**：组件或宿主会话销毁时应调用 {@link WebConnectAdapter.dispose} 中止流、关闭中继隧道并释放定时器。
  */
 export class WebConnectAdapter implements VerdorClient {
   private readonly fetchImpl?: typeof globalThis.fetch;
   private readonly hubZkRelayConnector?: WebAdapterOptions['hubZkRelayConnector'];
+  private readonly webSocketFactory?: BrowserWebSocketFactory;
+  private readonly createRelayBinaryTransport?: WebAdapterOptions['createRelayBinaryTransport'];
+  private readonly yamuxOptions?: YamuxClientOptions;
   private readonly streamHub: WebStreamHub;
+  private readonly hubClient: WebHubClient;
   private readonly unimplementedPreviewHosts = new Set<string>();
   private readonly unimplementedResolveMetadataHosts = new Set<string>();
 
   /** 虚拟项目空间与项目库 Connect-Web 桥接（实现全部 12 个 RPC 能力）。 */
   readonly project: DesktopProjectBridge;
 
+  /** 纯浏览器 VerdorHub 账号认证、Passkey/TOTP MFA、IndexedDB TOFU 与 E2EE 零知识中继客户端。 */
+  readonly hub: HubApi;
+
   private connectionState: ConnectionState;
   private connectTransport: Transport | null = null;
   private connectBaseUrl: string | null = null;
   private bearerToken: string | null = null;
+  private activeFetchImpl: typeof globalThis.fetch | null = null;
+  private activeRelaySession: BrowserHubRelaySession | null = null;
+  private connectGeneration = 0;
+  private hubRelayDialInFlight = false;
   private memoryProfiles: RemoteNodeProfile[] = [];
   private memoryPreferences: DesktopPreferences;
 
@@ -182,6 +211,9 @@ export class WebConnectAdapter implements VerdorClient {
   constructor(options: WebAdapterOptions = {}) {
     this.fetchImpl = options.fetchImpl;
     this.hubZkRelayConnector = options.hubZkRelayConnector;
+    this.webSocketFactory = options.webSocketFactory;
+    this.createRelayBinaryTransport = options.createRelayBinaryTransport;
+    this.yamuxOptions = options.yamuxOptions;
     this.memoryPreferences = readPreferencesFromStorage();
     this.memoryProfiles = readProfilesFromStorage([]);
     this.streamHub = new WebStreamHub(options.streamBatchWindowMs ?? 20);
@@ -217,6 +249,24 @@ export class WebConnectAdapter implements VerdorClient {
       translateProjectPaths: (req) =>
         serviceRpc.translateProjectPathsViaConnect(this.getEndpointConfig(), req),
     };
+    this.hubClient = new WebHubClient({
+      tofuStore: options.tofuStore,
+      fetchImpl: options.fetchImpl,
+      now: options.now,
+      sessionStorageImpl: options.hubSessionStorage,
+      probeHubConfigJson: options.probeHubConfigJson,
+      connectViaRelay: (config) => this.connect(config),
+      onDisconnectTunnel: async () => {
+        if (
+          this.activeRelaySession ||
+          this.hubRelayDialInFlight ||
+          isVirtualRelayUrl(this.connectBaseUrl)
+        ) {
+          await this.disconnect();
+        }
+      },
+    });
+    this.hub = this.hubClient;
   }
 
   /** 将一条通知帧喂入内置通知分发器（便于测试或手动桥接）。 */
@@ -254,39 +304,102 @@ export class WebConnectAdapter implements VerdorClient {
 
   /** 建立与远程 Connect HTTPS 或 Hub ZK Relay 守护进程节点的连接并完成握手。 */
   async connect(config: ConnectionConfig): Promise<ConnectionState> {
-    const state = await establishWebConnection(config, {
-      clientId: this.memoryPreferences.clientId,
-      fetchImpl: this.fetchImpl,
-      hubZkRelayConnector: this.hubZkRelayConnector,
-      getConnectionState: () => this.connectionState,
-      emitConnectionState: (next) => this.emitConnectionState(next),
-      onTransportReady: ({ connectBaseUrl, bearerToken, connectTransport }) => {
-        this.connectBaseUrl = connectBaseUrl;
-        this.bearerToken = bearerToken;
-        this.connectTransport = connectTransport;
-      },
-      onTransportCleared: () => {
-        this.connectTransport = null;
-        this.connectBaseUrl = null;
-        this.bearerToken = null;
-      },
-    });
-    if (
-      state.status === 'connected' &&
-      this.connectBaseUrl &&
-      this.streamHub.hasNoticeListeners()
-    ) {
-      this.streamHub.startWatchNotices(this.getEndpointConfig(), 0);
+    const gen = ++this.connectGeneration;
+    const isHubRelay = config.mode === 'remote' && config.remote.transport === 'hub_zk_relay';
+    if (isHubRelay) {
+      this.hubRelayDialInFlight = true;
     }
-    return state;
+
+    // 切换目标节点前原子清空全部活动端点与加密 fetchImpl，严防切换窗口回落至明网 globalThis.fetch
+    const previousRelay = this.clearActiveEndpointState();
+    this.streamHub.abortAllStreamsAndFlush();
+    if (previousRelay) {
+      await previousRelay.close().catch(() => undefined);
+    }
+
+    if (gen !== this.connectGeneration) {
+      return this.connectionState;
+    }
+
+    try {
+      const state = await establishWebConnection(config, {
+        clientId: this.memoryPreferences.clientId,
+        fetchImpl: this.fetchImpl,
+        hubZkRelayConnector: this.hubZkRelayConnector,
+        hubRelayDeps: {
+          tofuStore: this.hubClient.getTofuStore(),
+          openRelaySession: (daemonId) => this.hubClient.openRelaySession(daemonId),
+          webSocketFactory: this.webSocketFactory,
+          createBinaryTransport: this.createRelayBinaryTransport,
+          yamuxOptions: this.yamuxOptions,
+          onRelaySessionClosed: (session, err) => this.handleRelaySessionClosed(session, err),
+        },
+        getConnectionState: () => this.connectionState,
+        emitConnectionState: (next) => {
+          if (gen !== this.connectGeneration) {
+            return;
+          }
+          this.emitConnectionState(next);
+        },
+        onTransportReady: ({
+          connectBaseUrl,
+          bearerToken,
+          connectTransport,
+          activeFetchImpl,
+          relaySession,
+        }) => {
+          if (gen !== this.connectGeneration) {
+            if (relaySession) {
+              void relaySession.close().catch(() => undefined);
+            }
+            throw new Error('连接已取消：会话代际已变更');
+          }
+          this.connectBaseUrl = connectBaseUrl;
+          this.bearerToken = bearerToken;
+          this.connectTransport = connectTransport;
+          this.activeFetchImpl = activeFetchImpl ?? null;
+          this.activeRelaySession = relaySession ?? null;
+        },
+        onTransportCleared: () => {
+          if (gen !== this.connectGeneration) {
+            return;
+          }
+          this.clearActiveEndpointState();
+        },
+      });
+      if (gen !== this.connectGeneration) {
+        return this.connectionState;
+      }
+      if (
+        state.status === 'connected' &&
+        this.connectBaseUrl &&
+        this.streamHub.hasNoticeListeners()
+      ) {
+        this.streamHub.startWatchNotices(this.getEndpointConfig(), 0);
+      }
+      return state;
+    } catch (err) {
+      if (gen !== this.connectGeneration) {
+        return this.connectionState;
+      }
+      throw err;
+    } finally {
+      if (isHubRelay && gen === this.connectGeneration) {
+        this.hubRelayDialInFlight = false;
+      }
+    }
   }
 
-  /** 断开当前远端节点连接、中止活动流并清空内存态 Bearer 令牌。 */
+  /** 断开当前远端节点连接、关闭中继加密隧道、中止活动流并清空内存态 Bearer 令牌。 */
   async disconnect(): Promise<ConnectionState> {
+    this.connectGeneration += 1;
+    this.hubRelayDialInFlight = false;
+    const previousRelay = this.clearActiveEndpointState();
     this.streamHub.abortAllStreamsAndFlush();
-    this.connectTransport = null;
-    this.connectBaseUrl = null;
-    this.bearerToken = null;
+
+    if (previousRelay) {
+      await previousRelay.close().catch(() => undefined);
+    }
 
     const nextState: ConnectionState = {
       status: 'disconnected',
@@ -774,17 +887,59 @@ export class WebConnectAdapter implements VerdorClient {
     return () => {};
   }
 
-  /** 释放微批定时器并中止全部活动会话与后台流订阅（幂等可重复调用）。 */
+  /** 释放微批定时器、关闭中继加密隧道、清理 Hub 监听器并中止全部活动会话与后台流订阅（幂等）。 */
   dispose(): void {
+    this.connectGeneration += 1;
+    this.hubRelayDialInFlight = false;
+    const activeRelay = this.clearActiveEndpointState();
+    if (activeRelay) {
+      void activeRelay.close().catch(() => undefined);
+    }
+    this.hubClient.dispose();
     this.streamHub.dispose();
   }
 
+  private clearActiveEndpointState(): BrowserHubRelaySession | null {
+    const previousRelay = this.activeRelaySession;
+    this.activeRelaySession = null;
+    this.activeFetchImpl = null;
+    this.connectTransport = null;
+    this.connectBaseUrl = null;
+    this.bearerToken = null;
+    return previousRelay;
+  }
+
   private getEndpointConfig(): ConnectEndpointConfig {
+    const baseUrl = this.connectBaseUrl;
     return {
-      baseUrl: this.connectBaseUrl,
+      baseUrl,
       bearerToken: this.bearerToken,
-      fetchImpl: this.fetchImpl,
+      // 虚拟中继主机严禁回落至普通明网 fetchImpl（仅允许使用当前隧道专属 activeFetchImpl）
+      fetchImpl: isVirtualRelayUrl(baseUrl)
+        ? (this.activeFetchImpl ?? undefined)
+        : (this.activeFetchImpl ?? this.fetchImpl),
     };
+  }
+
+  private handleRelaySessionClosed(session: BrowserHubRelaySession, err?: Error): void {
+    if (this.activeRelaySession !== session) {
+      return;
+    }
+    this.clearActiveEndpointState();
+    this.streamHub.abortAllStreamsAndFlush();
+
+    const message = err
+      ? `中继加密隧道已断开：${err.message}`
+      : '中继加密隧道已断开，请重新连接目标设备';
+
+    this.emitConnectionState({
+      ...this.connectionState,
+      status: 'error',
+      handshake: null,
+      harnesses: [],
+      error: message,
+      connectedAtUnixMs: null,
+    });
   }
 
   private emitConnectionState(next: ConnectionState): void {

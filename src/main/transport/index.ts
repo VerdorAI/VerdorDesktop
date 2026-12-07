@@ -15,8 +15,9 @@
  *   {@link parseHostPort} 实现 TLS 1.3 + 常量时间 SHA-256 叶证书钉扎与 Bearer Token 认证；
  * - **受管 SSH 隧道**：{@link ManagedSshTunnel} 与 {@link dialSshTunnelTransport} 管理
  *   `ssh -N -L` 本地 UDS 转发与子进程退出回收；
- * - **远端中继占位**：{@link dialHubE2eeTransport}、{@link HubE2eeNotImplementedError} 与
- *   {@link HUB_E2EE_NOT_IMPLEMENTED} 预留后续 VerdorHub 零知识 E2EE 中继边界。
+ * - **VerdorHub 零知识中继**：{@link dialHubE2eeTransport}、{@link HubE2eeTunnel}、
+ *   {@link WebSocketBinaryTransport}、{@link cleanupStaleRelaySockets} 与
+ *   {@link resolveRelaySocketBaseDir} 提供 `WSS → Noise NK → yamux → 本机 0600 UDS` 隧道。
  *
  * ## 资源与安全边界
  *
@@ -47,9 +48,15 @@ export {
 } from './direct-tls';
 export { dialSshTunnelTransport, ManagedSshTunnel } from './ssh-tunnel';
 export {
+  cleanupStaleRelaySockets,
+  DEFAULT_HUB_RELAY_CONNECT_TIMEOUT_MS,
+  DEFAULT_HUB_RELAY_WS_PATH,
   dialHubE2eeTransport,
-  HUB_E2EE_NOT_IMPLEMENTED,
-  HubE2eeNotImplementedError,
-  type HubE2eeDialOptions,
+  HubE2eeTunnel,
+  resolveRelaySocketBaseDir,
+  WebSocketBinaryTransport,
+  type HubE2eeDialDeps,
   type HubE2eeTransportHandle,
+  type WebSocketFactory,
+  type WebSocketLike,
 } from './hub-e2ee';

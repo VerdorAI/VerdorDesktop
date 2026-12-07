@@ -6,7 +6,7 @@ import type {
   TaskStateChangedEvent__Output,
   ViewportOwnerChangedEvent__Output,
 } from '@shared/types/index';
-import type { ConnectEndpointConfig } from './rpc';
+import { resolveEndpointFetcher, type ConnectEndpointConfig } from './rpc';
 
 // ==============================
 // 内部订阅传输与 PTY 输出微批
@@ -76,10 +76,10 @@ async function openBackgroundStream(
   endpoint: ConnectEndpointConfig,
   signal: AbortSignal,
 ): Promise<Response | undefined> {
-  const fetcher = endpoint.fetchImpl ?? globalThis.fetch;
-  if (!endpoint.baseUrl || typeof fetcher !== 'function') return undefined;
-
+  if (!endpoint.baseUrl) return undefined;
   const url = `${endpoint.baseUrl}/verdor.core.v1.BackgroundService/WatchBackground`;
+  const fetcher = resolveEndpointFetcher(endpoint, url);
+
   const payload = JSON.stringify({ taskId, afterOffset });
   const headers: Record<string, string> = { 'Connect-Protocol-Version': '1' };
   if (endpoint.bearerToken) headers.Authorization = `Bearer ${endpoint.bearerToken}`;

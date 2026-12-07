@@ -47,9 +47,9 @@ const verdorApi: VerdorDesktopApi = {
   browser: browserApi,
   project: projectApi,
   updater: updaterApi,
+  hub: hubApi,
   ...workspaceApi,
   ...configApi,
-  ...hubApi,
   ...pluginApi,
 };
 

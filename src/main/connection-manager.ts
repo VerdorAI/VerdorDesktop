@@ -8,7 +8,7 @@
  * 2. **`ephemeral`**：启动隔离的 `verdor daemon --ephemeral --socket <tmp.sock>` 临时边车，
  *    不触碰 `daemon.lock` 与 `endpoint.json`，并在断开或退出时自动回收进程与临时目录；
  * 3. **`remote`**：支持 Direct TLS 1.3 + SHA-256 指纹钉扎 TCP、受管 SSH UDS 转发隧道，以及
- *    预留的 Hub E2EE 中继（抛出 `HUB_E2EE_NOT_IMPLEMENTED`）。
+ *    VerdorHub 零知识 E2EE 中继（`WSS → Noise NK → yamux → 本机 0600 UDS`）。
  *
  * ## 核心导出
  *
@@ -25,7 +25,19 @@
  */
 
 import { EventEmitter } from 'node:events';
+import path from 'node:path';
 
+import type {
+  HubConnectNodeOptions,
+  HubConnectNodeResult,
+} from '../shared/contracts/apis/hub';
+import {
+  base64ToBytes,
+  bytesToBase64,
+  CURVE25519_PUBKEY_BYTES,
+  PubKeyMismatchError,
+  verifyTofuPubKey,
+} from '../shared/relay';
 import type {
   ConnectionConfig,
   ConnectionMode,
@@ -43,8 +55,14 @@ import {
 import { findVerdorDaemonBinary, readEndpointRecord } from './daemon/locator';
 import { resolveVerdorPaths, type ResolvedVerdorPaths } from './daemon/paths';
 import { EphemeralSidecar } from './daemon/sidecar';
-import { VerdorRpcFacade } from './rpc';
-import { DesktopStore } from './storage/desktop-store';
+import { HubRpcService, VerdorRpcFacade } from './rpc';
+import {
+  DesktopStore,
+  HubSessionStore,
+  KnownDaemonsStore,
+  type SafeStorageAdapter,
+} from './storage';
+import type { HubE2eeDialDeps } from './transport';
 
 // ==============================
 // 导出配置接口与主进程连接管理器
@@ -98,6 +116,21 @@ export interface ConnectionManagerOptions {
    * @defaultValue 由底层 `RpcStreamHub` 默认配置决定
    */
   coalesceMaxBytes?: number;
+
+  /**
+   * 可选注入的 Electron `safeStorage` 适配器，用于加密持久化 VerdorHub 刷新凭证。
+   */
+  hubSafeStorage?: SafeStorageAdapter;
+
+  /**
+   * 可选注入的 `fetch` 实现，供 VerdorHub 控制面单元测试使用。
+   */
+  hubFetchImpl?: typeof globalThis.fetch;
+
+  /**
+   * 可选注入的 VerdorHub E2EE 隧道拨号附加依赖（如测试用 WebSocket/BinaryTransport 工厂）。
+   */
+  hubDialDeps?: Omit<HubE2eeDialDeps, 'hubService' | 'tofuStore'>;
 }
 
 /**
@@ -112,12 +145,18 @@ export interface ConnectionManagerOptions {
 export class ConnectionManager extends EventEmitter {
   private readonly paths: ResolvedVerdorPaths;
   private readonly store: DesktopStore;
+  private readonly knownDaemons: KnownDaemonsStore;
+  private readonly hubSessionStore: HubSessionStore;
+  private readonly hubService: HubRpcService;
   private readonly rpc: VerdorRpcFacade;
   private readonly sidecar: EphemeralSidecar;
   private readonly explicitDaemonBinary?: string;
   private readonly protoRootDir?: string;
 
   private state: ConnectionState;
+  private activeRemoteTransport: string | null = null;
+  private sessionGeneration = 0;
+  private pendingHubDial = false;
 
   /**
    * 创建主进程连接管理器并绑定 RPC 流事件转发。
@@ -131,6 +170,18 @@ export class ConnectionManager extends EventEmitter {
       machineId: options.machineId,
     });
     this.store = new DesktopStore(this.paths);
+    this.knownDaemons = new KnownDaemonsStore(
+      path.join(this.paths.desktopDir, 'known_daemons.json'),
+    );
+    this.hubSessionStore = new HubSessionStore(
+      path.join(this.paths.desktopDir, 'hub_session.enc.json'),
+      options.hubSafeStorage,
+    );
+    this.hubService = new HubRpcService({
+      sessionStore: this.hubSessionStore,
+      knownDaemons: this.knownDaemons,
+      fetchImpl: options.hubFetchImpl,
+    });
     this.sidecar = new EphemeralSidecar();
     this.explicitDaemonBinary = options.daemonBinaryPath;
     this.protoRootDir = options.protoRootDir;
@@ -141,6 +192,12 @@ export class ConnectionManager extends EventEmitter {
       protoRootDir: options.protoRootDir,
       coalesceWindowMs: options.coalesceWindowMs,
       coalesceMaxBytes: options.coalesceMaxBytes,
+      hubService: this.hubService,
+      hubDialDeps: {
+        hubService: this.hubService,
+        tofuStore: this.knownDaemons,
+        ...options.hubDialDeps,
+      },
     });
 
     this.state = {
@@ -181,6 +238,20 @@ export class ConnectionManager extends EventEmitter {
    */
   public getStore(): DesktopStore {
     return this.store;
+  }
+
+  /**
+   * 获取主进程 VerdorHub 控制面 RPC 与会话服务单例。
+   */
+  public getHubService(): HubRpcService {
+    return this.hubService;
+  }
+
+  /**
+   * 获取主进程本地 `0600` TOFU 公钥信任库存储实例。
+   */
+  public getKnownDaemonsStore(): KnownDaemonsStore {
+    return this.knownDaemons;
   }
 
   /**
@@ -325,8 +396,18 @@ export class ConnectionManager extends EventEmitter {
    * @returns 更新后的最新 {@link ConnectionState}（`status` 为 `'connected'` 或 `'error'`）
    */
   public async connect(config: ConnectionConfig): Promise<ConnectionState> {
+    const dialGen = ++this.sessionGeneration;
+    const isHubRelay = config.mode === 'remote' && config.remote.transport === 'hub_zk_relay';
+    if (isHubRelay) {
+      this.pendingHubDial = true;
+    }
+
     // 切换任何连接前先彻底断开旧传输、停止流监听并回收既有临时边车
-    await this.disconnect();
+    await this.teardownActiveTransport();
+
+    if (dialGen !== this.sessionGeneration) {
+      return this.getState();
+    }
 
     this.updateState({
       status: 'connecting',
@@ -344,11 +425,14 @@ export class ConnectionManager extends EventEmitter {
       if (config.mode === 'persistent') {
         handshake = await dialPersistentDaemon(ctx, config);
         transportLabel = '本机后台运行';
+        this.activeRemoteTransport = null;
       } else if (config.mode === 'ephemeral') {
         handshake = await dialEphemeralSidecar(ctx, config);
         transportLabel = '本机随应用运行';
+        this.activeRemoteTransport = null;
       } else {
         handshake = await dialRemoteNode(ctx, config);
+        this.activeRemoteTransport = config.remote.transport;
         transportLabel =
           config.remote.transport === 'direct_tcp'
             ? 'TLS 直连'
@@ -359,11 +443,21 @@ export class ConnectionManager extends EventEmitter {
                 : '中继加密连接';
       }
 
+      if (dialGen !== this.sessionGeneration) {
+        await this.teardownActiveTransport();
+        return this.getState();
+      }
+
       let harnesses: HarnessInfo__Output[] = [];
       try {
         harnesses = await this.rpc.listHarnesses(false);
       } catch {
         harnesses = [];
+      }
+
+      if (dialGen !== this.sessionGeneration) {
+        await this.teardownActiveTransport();
+        return this.getState();
       }
 
       // 打开守护进程级全局公告流
@@ -387,8 +481,10 @@ export class ConnectionManager extends EventEmitter {
         connectedAtUnixMs: Date.now(),
       });
     } catch (err) {
-      await this.rpc.disconnect();
-      await this.sidecar.stop();
+      await this.teardownActiveTransport();
+      if (dialGen !== this.sessionGeneration) {
+        return this.getState();
+      }
       return this.updateState({
         status: 'error',
         mode: config.mode,
@@ -399,17 +495,196 @@ export class ConnectionManager extends EventEmitter {
         error: (err as Error).message,
         connectedAtUnixMs: null,
       });
+    } finally {
+      if (isHubRelay && dialGen === this.sessionGeneration) {
+        this.pendingHubDial = false;
+      }
     }
   }
 
   /**
-   * 断开当前 gRPC 通道、停止全部流订阅与受管边车/SSH 隧道，并重置状态为 `'disconnected'`。
+   * 通过 VerdorHub 零知识中继连接指定远端设备，并在 TOFU 校验通过后将工作台切换至该设备。
+   *
+   * @remarks
+   * 安全编排流程：
+   * 1. 调用 {@link HubRpcService.openRelaySession} 申请一次性 `client_ticket` 与目标 32 字节静态公钥；
+   * 2. 若用户已二次确认更换信任（`options.trustNewPubKey === true`），必须同时核对
+   *    `options.expectedPubKeyB64` 与本次实际下发公钥一致后才覆盖本地信任记录（防 TOCTOU）；
+   * 3. 执行 {@link verifyTofuPubKey}：若遇 {@link PubKeyMismatchError} 绝不绕过，立即返回包含
+   *    `mismatch` 详情的结构化阻断结果；
+   * 4. TOFU 通过后经 {@link ConnectionManager.connect} 建立 `WSS → Noise NK → yamux → 0600 UDS` 隧道并握手。
+   *
+   * @param daemonId - 目标守护进程节点 ID
+   * @param options - 可选的二次确认更新公钥参数
+   * @returns 结构化的连接结果或 TOFU 公钥不匹配告警详情
+   */
+  public async connectHubNode(
+    daemonId: string,
+    options?: HubConnectNodeOptions,
+  ): Promise<HubConnectNodeResult> {
+    const trimmedDaemonId = daemonId.trim();
+    if (!trimmedDaemonId) {
+      return { ok: false, error: '目标设备 ID 不能为空' };
+    }
+
+    const hubGen = this.hubService.getSessionGeneration();
+    const dialSeq = ++this.sessionGeneration;
+    this.pendingHubDial = true;
+
+    try {
+      let ticket;
+      try {
+        ticket = await this.hubService.openRelaySession(trimmedDaemonId);
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        };
+      }
+
+      if (hubGen !== this.hubService.getSessionGeneration() || dialSeq !== this.sessionGeneration) {
+        return {
+          ok: false,
+          error: '连接已取消：账号已退出或会话已切换',
+        };
+      }
+
+      // 仅在用户二次确认且提供的期望公钥与本次远端实际公钥完全一致时才覆盖本地信任
+      if (options?.trustNewPubKey) {
+        const expectedRaw = options.expectedPubKeyB64?.trim() ?? '';
+        let canonicalExpected = '';
+        if (expectedRaw) {
+          try {
+            const bytes = base64ToBytes(expectedRaw);
+            if (bytes.length === CURVE25519_PUBKEY_BYTES) {
+              canonicalExpected = bytesToBase64(bytes);
+            }
+          } catch {
+            canonicalExpected = '';
+          }
+        }
+        if (!canonicalExpected || canonicalExpected !== ticket.daemonStaticPubKeyB64) {
+          return {
+            ok: false,
+            error: '确认信任的公钥与本次设备实际返回的公钥不一致，已中止操作，请重新核对指纹。',
+          };
+        }
+        this.knownDaemons.trustPubKey(
+          ticket.hubUrl,
+          trimmedDaemonId,
+          ticket.daemonStaticPubKeyB64,
+        );
+      }
+
+      let tofuResult;
+      try {
+        tofuResult = await verifyTofuPubKey(
+          this.knownDaemons,
+          ticket.hubUrl,
+          trimmedDaemonId,
+          ticket.daemonStaticPubKeyBytes,
+        );
+      } catch (err) {
+        if (err instanceof PubKeyMismatchError) {
+          return {
+            ok: false,
+            mismatch: {
+              code: 'PUBKEY_MISMATCH',
+              daemonId: err.daemonId,
+              hubUrl: ticket.hubUrl,
+              expectedFingerprint: err.expectedFingerprint,
+              actualFingerprint: err.actualFingerprint,
+              expectedPubKeyB64: err.expectedPubKeyB64,
+              actualPubKeyB64: err.actualPubKeyB64,
+              message: err.message,
+            },
+            error: err.message,
+          };
+        }
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        };
+      }
+
+      if (hubGen !== this.hubService.getSessionGeneration() || dialSeq !== this.sessionGeneration) {
+        return {
+          ok: false,
+          error: '连接已取消：账号已退出或会话已切换',
+        };
+      }
+
+      const connectionState = await this.connect({
+        mode: 'remote',
+        profileName: trimmedDaemonId,
+        remote: {
+          transport: 'hub_zk_relay',
+          hubUrl: ticket.hubUrl,
+          nodeId: trimmedDaemonId,
+          relayToken: ticket.clientTicket,
+          daemonStaticPubKey: ticket.daemonStaticPubKeyB64,
+          relayWsPath: ticket.relayWsPath,
+        },
+      });
+
+      if (hubGen !== this.hubService.getSessionGeneration()) {
+        await this.disconnect();
+        return {
+          ok: false,
+          error: '连接已中止：账号状态在建连期间已变更',
+        };
+      }
+
+      if (connectionState.status !== 'connected') {
+        return {
+          ok: false,
+          error: connectionState.error || '无法通过中继加密隧道连接到目标设备',
+        };
+      }
+
+      return {
+        ok: true,
+        daemonId: trimmedDaemonId,
+        hubUrl: ticket.hubUrl,
+        pubKeyFingerprint: ticket.pubKeyFingerprint,
+        firstTimePinned: tofuResult.firstTimePinned,
+        connectionState,
+      };
+    } finally {
+      if (dialSeq === this.sessionGeneration) {
+        this.pendingHubDial = false;
+      }
+    }
+  }
+
+  /**
+   * 退出 VerdorHub 登录：立即推进代际、清空本地凭证并断开活跃或建连中的中继隧道，
+   * 随后以有界短超时尽力吊销远端刷新令牌（绝不被无响应 Hub 阻塞本地断链）。
+   */
+  public async logoutHub(): Promise<void> {
+    // hubService.logout() 同步递增其 sessionGeneration 并立即清空本地凭证，再异步调用有界超时远端 Logout
+    const remoteRevokePromise = this.hubService.logout();
+    const shouldDisconnectTunnel =
+      this.activeRemoteTransport === 'hub_zk_relay' || this.pendingHubDial;
+    this.sessionGeneration += 1;
+    this.pendingHubDial = false;
+
+    if (shouldDisconnectTunnel) {
+      await this.disconnect();
+    }
+
+    await remoteRevokePromise;
+  }
+
+  /**
+   * 断开当前 gRPC 通道、停止全部流订阅与受管边车/SSH/Hub 中继隧道，并重置状态为 `'disconnected'`。
    *
    * @returns 重置为断开状态的最新 {@link ConnectionState} 快照
    */
   public async disconnect(): Promise<ConnectionState> {
-    await this.rpc.disconnect();
-    await this.sidecar.stop();
+    this.sessionGeneration += 1;
+    this.pendingHubDial = false;
+    await this.teardownActiveTransport();
     return this.updateState({
       status: 'disconnected',
       mode: null,
@@ -420,6 +695,12 @@ export class ConnectionManager extends EventEmitter {
       error: null,
       connectedAtUnixMs: null,
     });
+  }
+
+  private async teardownActiveTransport(): Promise<void> {
+    this.activeRemoteTransport = null;
+    await this.rpc.disconnect();
+    await this.sidecar.stop();
   }
 
   /**

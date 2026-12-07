@@ -10,6 +10,32 @@
 
 import type { DesktopBrowserBridge } from './apis/browser';
 import type { ConnectionDesktopApi } from './apis/connection';
+import type {
+  DesktopHubBridge,
+  HubApi,
+  HubAuthStatus,
+  HubConnectNodeOptions,
+  HubConnectNodeResult,
+  HubCreateRelayTokenResult,
+  HubDaemonTrustStatus,
+  HubLoginResult,
+  HubMfaMethod,
+  HubMfaPolicy,
+  HubMfaStatus,
+  HubNodeInfo,
+  HubPasskeyChallenge,
+  HubPasskeyInfo,
+  HubPasskeyRegisterResult,
+  HubPubKeyMismatchDetail,
+  HubRegistrationMode,
+  HubRelayTokenInfo,
+  HubRuntimeConfig,
+  HubServerPolicy,
+  HubSessionSummary,
+  HubTotpEnrollConfirmed,
+  HubTotpEnrollInfo,
+  HubUserProfile,
+} from './apis/hub';
 import type { PluginPreviewBridge } from './apis/plugin';
 import type { DesktopProjectBridge } from './apis/project.api';
 import type {
@@ -52,6 +78,7 @@ export type {
   ConnectionDesktopApi,
   DesktopBrowserBridge,
   DesktopEventSubscriptions,
+  DesktopHubBridge,
   DesktopPackageUpdateStatus,
   DesktopProjectBridge,
   DesktopQuitGuardBridge,
@@ -59,6 +86,29 @@ export type {
   DesktopUpdaterBridge,
   DesktopUpdaterSnapshot,
   DesktopWorkspaceBridge,
+  HubApi,
+  HubAuthStatus,
+  HubConnectNodeOptions,
+  HubConnectNodeResult,
+  HubCreateRelayTokenResult,
+  HubDaemonTrustStatus,
+  HubLoginResult,
+  HubMfaMethod,
+  HubMfaPolicy,
+  HubMfaStatus,
+  HubNodeInfo,
+  HubPasskeyChallenge,
+  HubPasskeyInfo,
+  HubPasskeyRegisterResult,
+  HubPubKeyMismatchDetail,
+  HubRegistrationMode,
+  HubRelayTokenInfo,
+  HubRuntimeConfig,
+  HubServerPolicy,
+  HubSessionSummary,
+  HubTotpEnrollConfirmed,
+  HubTotpEnrollInfo,
+  HubUserProfile,
   LinkedServiceUpdateInfo,
   PluginPreviewBridge,
   QuitGuardConfirmReason,
@@ -106,6 +156,8 @@ export interface VerdorDesktopApi
   readonly project?: DesktopProjectBridge;
   /** 桌面端与外部/远端服务联合检查更新及安装包增量升级桥接（纯静态 Web 运行时缺省）。 */
   readonly updater?: DesktopUpdaterBridge;
+  /** VerdorHub 账号认证、强制二次验证、中继令牌、设备目录与 E2EE 连接双栖桥接。 */
+  readonly hub?: HubApi;
 }
 
 /**
@@ -116,4 +168,11 @@ export interface VerdorDesktopApi
  * `WebConnectAdapter` 通过 Connect-Web 协议实现；上层 Store 与 Feature 统一依赖此契约。
  */
 export type VerdorClient =
-  VerdorDesktopApi & WorkspaceDirectBridge & ConfigWriteBridge & SessionBootstrapBridge & SessionForkBridge;
+  VerdorDesktopApi &
+    WorkspaceDirectBridge &
+    ConfigWriteBridge &
+    SessionBootstrapBridge &
+    SessionForkBridge & {
+      /** VerdorHub 账号认证、MFA、中继令牌与零知识中继节点连接双栖接口。 */
+      readonly hub: HubApi;
+    };

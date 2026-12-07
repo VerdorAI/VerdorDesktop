@@ -11,6 +11,7 @@ import type {
   DesktopBrowserBridge,
   DesktopProjectBridge,
   DesktopUpdaterBridge,
+  HubApi,
   QuitGuardState,
   VerdorClient,
   VerdorDesktopApi,
@@ -163,6 +164,11 @@ export class ElectronIpcAdapter implements VerdorClient {
   /** 桌面与外部服务联合更新桥接（透传 `window.verdor.updater`）。 */
   get updater(): DesktopUpdaterBridge | undefined {
     return this.bridge.updater;
+  }
+
+  /** VerdorHub 账号认证、强制 MFA、中继令牌与零知识中继节点连接桥接（透传 `window.verdor.hub`）。 */
+  get hub(): HubApi {
+    return this.bridge.hub ?? FALLBACK_UNAVAILABLE_HUB_API;
   }
 
   /** 获取当前守护进程连接状态快照。 */
@@ -854,3 +860,60 @@ export class ElectronIpcAdapter implements VerdorClient {
 export function createElectronAdapter(bridge: VerdorDesktopApi): VerdorClient {
   return new ElectronIpcAdapter(bridge);
 }
+
+// ==============================
+// 私有旧版 Preload 缺省 Hub 降级桩
+// ==============================
+
+const rejectHubUnavailable = (method: string): Promise<never> =>
+  Promise.reject(new Error(`UNIMPLEMENTED: HubApi.${method}（当前桌面预加载桥接未提供 Hub 能力）`));
+
+const FALLBACK_UNAVAILABLE_HUB_API: HubApi = {
+  getSession: () =>
+    Promise.resolve({
+      authenticated: false,
+      status: 'unauthenticated',
+      hubUrl: '',
+      profile: null,
+      availableMethods: [],
+      mfaExpiresMs: null,
+      mfaStatus: null,
+      persistedInSecureStorage: false,
+    }),
+  getServerPolicy: () => rejectHubUnavailable('getServerPolicy'),
+  login: () => rejectHubUnavailable('login'),
+  register: () => rejectHubUnavailable('register'),
+  logout: () => Promise.resolve(),
+  changePassword: () => rejectHubUnavailable('changePassword'),
+  getMfaStatus: () => rejectHubUnavailable('getMfaStatus'),
+  beginTotpEnroll: () => rejectHubUnavailable('beginTotpEnroll'),
+  confirmTotpEnroll: () => rejectHubUnavailable('confirmTotpEnroll'),
+  disableTotp: () => rejectHubUnavailable('disableTotp'),
+  verifyTotp: () => rejectHubUnavailable('verifyTotp'),
+  verifyRecoveryCode: () => rejectHubUnavailable('verifyRecoveryCode'),
+  regenerateRecoveryCodes: () => rejectHubUnavailable('regenerateRecoveryCodes'),
+  beginPasskeyRegister: () => rejectHubUnavailable('beginPasskeyRegister'),
+  finishPasskeyRegister: () => rejectHubUnavailable('finishPasskeyRegister'),
+  beginPasskeyLogin: () => rejectHubUnavailable('beginPasskeyLogin'),
+  finishPasskeyLogin: () => rejectHubUnavailable('finishPasskeyLogin'),
+  deletePasskey: () => rejectHubUnavailable('deletePasskey'),
+  listRelayTokens: () => rejectHubUnavailable('listRelayTokens'),
+  createRelayToken: () => rejectHubUnavailable('createRelayToken'),
+  revokeRelayToken: () => rejectHubUnavailable('revokeRelayToken'),
+  listMyNodes: () => rejectHubUnavailable('listMyNodes'),
+  removeMyNode: () => rejectHubUnavailable('removeMyNode'),
+  connectNode: () =>
+    Promise.resolve({
+      ok: false,
+      error: '当前桌面预加载桥接未提供 Hub 中继连接能力',
+    }),
+  getKnownDaemonTrust: () => Promise.resolve(null),
+  trustDaemonPubKey: () => rejectHubUnavailable('trustDaemonPubKey'),
+  forgetDaemonTrust: () => Promise.resolve(false),
+  getRuntimeHubConfig: () =>
+    Promise.resolve({
+      defaultHubUrl: '',
+      allowCustomHubUrl: true,
+      passkeySupported: false,
+    }),
+};

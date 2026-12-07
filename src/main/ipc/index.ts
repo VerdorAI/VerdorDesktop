@@ -15,7 +15,7 @@
  *   - {@link registerWorkspaceIpc}：`@` 引用补全、Git 状态、Worktree、Skills 与斜杠命令；
  *   - {@link registerConfigIpc}：严格脱敏后的配置摘要、身份指纹与诊断信息；
  *   - {@link registerPluginIpc}：链接预览、插件列表/授权、资产读取与 SDUI 视图动作；
- *   - {@link registerHubIpc}：预留的 `verdor.hub.v1` 账号与节点目录占位通道。
+ *   - {@link registerHubIpc}：`verdor.hub.v1` 账号认证、MFA、中继令牌、设备目录与 E2EE 节点建连通道。
  *
  * ## 安全、校验与错误透传边界
  *

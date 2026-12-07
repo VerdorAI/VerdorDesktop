@@ -1,44 +1,32 @@
 name: "VerdorDesktop Release"
 
+permissions:
+  contents: write
+
 on:
   push:
     tags:
-      - "desktop-v[0-9]*.[0-9]*.[0-9]*"
       - "v[0-9]*.[0-9]*.[0-9]*"
+      - "desktop-v[0-9]*.[0-9]*.[0-9]*"
   workflow_dispatch:
     inputs:
       version:
         description: "SemVer version without leading v (e.g. 0.2.0)"
         required: true
         type: string
-      daemon_ref:
-        description: "VerdorDaemon Git ref to compile and embed as bundled sidecar"
-        required: false
-        default: "master"
-        type: string
-      target_repo:
-        description: "Target GitHub release repository"
-        required: false
-        default: "VerdorAI/Verdor"
-        type: string
-      target_tag:
-        description: "Target release tag in target_repo (e.g. v0.2.0 or desktop-v0.2.0)"
+      daemon_version:
+        description: "Optional VerdorDaemon SemVer version to download & verify (defaults to package.json verdor.daemonVersion)"
         required: false
         default: ""
         type: string
-      prerelease:
-        description: "Mark GitHub release as prerelease"
+      daemon_ref:
+        description: "Optional VerdorDaemon Git ref (branch/SHA) to build sidecar from source fallback"
         required: false
-        default: false
-        type: boolean
-      keep_draft:
-        description: "Keep release in draft state for orchestrator publishing"
-        required: false
-        default: false
-        type: boolean
+        default: ""
+        type: string
 
 concurrency:
-  group: release-verdor-desktop-${{ github.ref_name }}-${{ inputs.target_tag }}
+  group: release-verdor-desktop-${{ github.ref_name }}-${{ inputs.version }}
   cancel-in-progress: false
 
 jobs:
@@ -46,63 +34,77 @@ jobs:
     runs-on: self-hosted
     outputs:
       version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      daemon_version: ${{ steps.meta.outputs.daemon_version }}
       daemon_ref: ${{ steps.meta.outputs.daemon_ref }}
-      target_repo: ${{ steps.meta.outputs.target_repo }}
-      target_tag: ${{ steps.meta.outputs.target_tag }}
-      prerelease: ${{ steps.meta.outputs.prerelease }}
-      keep_draft: ${{ steps.meta.outputs.keep_draft }}
+      daemon_source_build: ${{ steps.meta.outputs.daemon_source_build }}
     steps:
       - name: Resolve release coordinates
         id: meta
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          GIT_REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+          INPUT_DAEMON_VERSION: ${{ github.event.inputs.daemon_version }}
+          INPUT_DAEMON_REF: ${{ github.event.inputs.daemon_ref }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            RAW_VER="${{ inputs.version }}"
-            VER="${RAW_VER#v}"
-            DAEMON_REF="${{ inputs.daemon_ref }}"
-            REPO="${{ inputs.target_repo }}"
-            TAG="${{ inputs.target_tag }}"
-            if [ -z "$TAG" ]; then
-              TAG="desktop-v${VER}"
+          set -euo pipefail
+
+          validate_safe_token() {
+            local label="$1"
+            local value="$2"
+            if [[ "$value" == *$'\n'* || "$value" == *$'\r'* ]]; then
+              echo "::error::${label} must be a single line."
+              exit 1
             fi
-            PRE="${{ inputs.prerelease }}"
-            DRAFT="${{ inputs.keep_draft }}"
+            if [[ ! "$value" =~ ^[0-9A-Za-z._/-]+$ ]]; then
+              echo "::error::${label} contains unsafe characters: ${value}"
+              exit 1
+            fi
+          }
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            RAW_VER="$INPUT_VERSION"
+            validate_safe_token "version" "$RAW_VER"
+            VER="${RAW_VER#v}"
+            TAG="v${VER}"
+            RAW_DAEMON_VER="$INPUT_DAEMON_VERSION"
+            if [ -n "$RAW_DAEMON_VER" ]; then
+              validate_safe_token "daemon_version" "$RAW_DAEMON_VER"
+            fi
+            DAEMON_VER="${RAW_DAEMON_VER#v}"
+            DAEMON_REF="$INPUT_DAEMON_REF"
+            if [ -n "$DAEMON_REF" ]; then
+              validate_safe_token "daemon_ref" "$DAEMON_REF"
+            fi
           else
-            TAG="${{ github.ref_name }}"
-            REPO="VerdorAI/Verdor"
+            TAG="$GIT_REF_NAME"
+            validate_safe_token "tag" "$TAG"
             VER="${TAG#desktop-v}"
             VER="${VER#v}"
-            DAEMON_REF="master"
-            PRE="false"
-            case "$VER" in *-*) PRE="true" ;; esac
-            DRAFT="false"
+            DAEMON_VER=""
+            DAEMON_REF=""
           fi
-          echo "version=$VER" >> "$GITHUB_OUTPUT"
-          echo "daemon_ref=$DAEMON_REF" >> "$GITHUB_OUTPUT"
-          echo "target_repo=$REPO" >> "$GITHUB_OUTPUT"
-          echo "target_tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "prerelease=$PRE" >> "$GITHUB_OUTPUT"
-          echo "keep_draft=$DRAFT" >> "$GITHUB_OUTPUT"
 
-  ensure-release:
-    needs: resolve-metadata
-    runs-on: self-hosted
-    steps:
-      - name: Ensure draft release exists in target repository
-        env:
-          GH_TOKEN: ${{ secrets.VERDOR_RELEASE_REPO_TOKEN }}
-        run: |
-          REPO="${{ needs.resolve-metadata.outputs.target_repo }}"
-          TAG="${{ needs.resolve-metadata.outputs.target_tag }}"
-          PRE_FLAG=""
-          if [ "${{ needs.resolve-metadata.outputs.prerelease }}" = "true" ]; then
-            PRE_FLAG="--prerelease"
+          validate_safe_token "resolved version" "$VER"
+          validate_safe_token "resolved tag" "$TAG"
+
+          DAEMON_SOURCE_BUILD="0"
+          if [ -n "$DAEMON_REF" ]; then
+            DAEMON_SOURCE_BUILD="1"
           fi
-          if ! gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
-            gh release create "$TAG" -R "$REPO" --draft $PRE_FLAG --title "Verdor ${TAG}" --notes "Automated release assets for ${TAG}."
-          fi
+
+          {
+            echo "version=${VER}"
+            echo "tag=${TAG}"
+            echo "daemon_version=${DAEMON_VER}"
+            echo "daemon_ref=${DAEMON_REF}"
+            echo "daemon_source_build=${DAEMON_SOURCE_BUILD}"
+          } >> "$GITHUB_OUTPUT"
 
   build-matrix:
-    needs: [resolve-metadata, ensure-release]
+    needs: [resolve-metadata]
     strategy:
       fail-fast: false
       matrix:
@@ -144,15 +146,16 @@ jobs:
         with:
           path: VerdorDesktop
 
-      - name: Checkout sibling VerdorDaemon for embedded sidecar
+      - name: Checkout sibling VerdorDaemon for source sidecar fallback
+        if: needs.resolve-metadata.outputs.daemon_source_build == '1'
         uses: actions/checkout@v4
         with:
           repository: VerdorAI/VerdorDaemon
           ref: ${{ needs.resolve-metadata.outputs.daemon_ref }}
-          token: ${{ secrets.VERDOR_RELEASE_REPO_TOKEN }}
           path: VerdorDaemon
 
       - name: Verify VerdorDaemon go.mod has no local replace
+        if: needs.resolve-metadata.outputs.daemon_source_build == '1'
         shell: bash
         run: |
           if grep -qE '=>[[:space:]]+\.\./\.\./bamboo-service' VerdorDaemon/go.mod; then
@@ -160,14 +163,15 @@ jobs:
             exit 1
           fi
 
-      - name: Setup Go
+      - name: Setup Go (source sidecar fallback)
+        if: needs.resolve-metadata.outputs.daemon_source_build == '1'
         uses: actions/setup-go@v5
         with:
           go-version: "1.26.x"
           cache-dependency-path: VerdorDaemon/go.sum
 
       - name: Ensure Go PATH and GOROOT
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && needs.resolve-metadata.outputs.daemon_source_build == '1'
         shell: bash
         run: |
           if [ -d "${RUNNER_TOOL_CACHE}/go" ]; then
@@ -183,6 +187,22 @@ jobs:
           if [ -x /usr/local/go/bin/go ]; then
             echo "/usr/local/go/bin" >> "$GITHUB_PATH"
             echo "GOROOT=/usr/local/go" >> "$GITHUB_ENV"
+          fi
+
+      - name: Install rpm packaging toolchain on ubuntu-24.04-arm
+        if: matrix.runner == 'ubuntu-24.04-arm'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y rpm
+
+      - name: Verify rpmbuild toolchain on Linux
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          if ! command -v rpmbuild >/dev/null 2>&1; then
+            echo "::error::rpmbuild is required on Linux runners to package .rpm installers."
+            exit 1
           fi
 
       - name: Setup pnpm
@@ -207,8 +227,11 @@ jobs:
         env:
           VERDOR_TARGET_OS: ${{ matrix.go_os }}
           VERDOR_TARGET_ARCH: ${{ matrix.go_arch }}
-          VERDOR_DAEMON_VERSION: ${{ needs.resolve-metadata.outputs.version }}
+          VERDOR_DAEMON_VERSION: ${{ needs.resolve-metadata.outputs.daemon_version }}
+          VERDOR_DAEMON_REF: ${{ needs.resolve-metadata.outputs.daemon_ref }}
+          VERDOR_DAEMON_SOURCE_BUILD: ${{ needs.resolve-metadata.outputs.daemon_source_build }}
           VERDOR_RELEASE_ED25519_PUBKEY_B64: ${{ secrets.VERDOR_RELEASE_ED25519_PUBKEY_B64 }}
+          NODE_OPTIONS: "--max-old-space-size=1536"
         run: |
           rm -rf release dist-release resources/bin
           pnpm run check:ui-sop
@@ -221,9 +244,11 @@ jobs:
         shell: bash
         env:
           VER: ${{ needs.resolve-metadata.outputs.version }}
+          EB_PLATFORM: ${{ matrix.eb_platform }}
+          EB_ARCH: ${{ matrix.eb_arch }}
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
         run: |
-          pnpm exec electron-builder "--${{ matrix.eb_platform }}" "--${{ matrix.eb_arch }}" --publish never "-c.extraMetadata.version=${VER}"
+          pnpm exec electron-builder "--${EB_PLATFORM}" "--${EB_ARCH}" --publish never "-c.extraMetadata.version=${VER}"
 
       - name: Collect, hash, and Ed25519-sign distributable artifacts
         working-directory: VerdorDesktop
@@ -231,18 +256,25 @@ jobs:
         env:
           PRIV_KEY: ${{ secrets.VERDOR_RELEASE_ED25519_PRIVATE_KEY }}
         run: |
+          set -euo pipefail
+          if [ -z "${PRIV_KEY:-}" ] || [ -z "$(printf '%s' "$PRIV_KEY" | tr -d '[:space:]')" ]; then
+            echo "::error::VERDOR_RELEASE_ED25519_PRIVATE_KEY secret is required and must not be empty."
+            exit 1
+          fi
           node - <<'JS'
           const crypto = require('node:crypto');
           const fs = require('node:fs');
           const path = require('node:path');
 
           fs.mkdirSync('dist-release', { recursive: true });
-          const exts = ['.dmg', '.zip', '.exe', '.AppImage', '.blockmap'];
-          const privKey =
-            process.env.PRIV_KEY && process.env.PRIV_KEY.trim()
-              ? crypto.createPrivateKey(process.env.PRIV_KEY)
-              : null;
+          const exts = ['.dmg', '.zip', '.exe', '.AppImage', '.deb', '.rpm', '.tar.gz', '.blockmap'];
+          const rawKey = (process.env.PRIV_KEY || '').trim();
+          if (!rawKey) {
+            throw new Error('VERDOR_RELEASE_ED25519_PRIVATE_KEY secret is missing or empty.');
+          }
+          const privKey = crypto.createPrivateKey(rawKey);
 
+          let distributableCount = 0;
           for (const entry of fs.readdirSync('release', { withFileTypes: true })) {
             if (!entry.isFile()) continue;
             if (!exts.some((ext) => entry.name.endsWith(ext))) continue;
@@ -251,13 +283,18 @@ jobs:
             fs.copyFileSync(src, dst);
 
             if (entry.name.endsWith('.blockmap')) continue;
+            distributableCount += 1;
             const bytes = fs.readFileSync(dst);
             const sha256 = crypto.createHash('sha256').update(bytes).digest('hex');
+            const sha512 = crypto.createHash('sha512').update(bytes).digest('base64');
+            const sig = crypto.sign(null, bytes, privKey).toString('base64');
             fs.writeFileSync(`${dst}.sha256`, `${sha256}  ${entry.name}\n`);
-            if (privKey) {
-              const sig = crypto.sign(null, bytes, privKey).toString('base64');
-              fs.writeFileSync(`${dst}.sig`, `${sig}\n`);
-            }
+            fs.writeFileSync(`${dst}.sha512`, `${sha512}  ${entry.name}\n`);
+            fs.writeFileSync(`${dst}.sig`, `${sig}\n`);
+          }
+
+          if (distributableCount === 0) {
+            throw new Error('No distributable Desktop artifacts were produced in release/.');
           }
           JS
 
@@ -267,26 +304,107 @@ jobs:
           name: desktop-${{ matrix.eb_platform }}-${{ matrix.eb_arch }}
           path: VerdorDesktop/dist-release/*
 
-  publish-assets:
+  publish:
     needs: [resolve-metadata, build-matrix]
     runs-on: self-hosted
     steps:
+      - name: Checkout full git history for release notes
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
       - name: Download all Desktop packages
         uses: actions/download-artifact@v4
         with:
           path: collected
           merge-multiple: true
 
-      - name: Generate desktop-checksums.txt and upload to release
-        env:
-          GH_TOKEN: ${{ secrets.VERDOR_RELEASE_REPO_TOKEN }}
+      - name: Generate checksums manifests and verify release integrity
+        shell: bash
         run: |
           set -euo pipefail
+          shopt -s nullglob
           cd collected
-          cat *.sha256 | sort -k2 > desktop-checksums.txt
-          REPO="${{ needs.resolve-metadata.outputs.target_repo }}"
-          TAG="${{ needs.resolve-metadata.outputs.target_tag }}"
-          gh release upload "$TAG" * --repo "$REPO" --clobber
-          if [ "${{ needs.resolve-metadata.outputs.keep_draft }}" != "true" ]; then
-            gh release edit "$TAG" --repo "$REPO" --draft=false
+
+          sha256_files=( *.sha256 )
+          sha512_files=( *.sha512 )
+          if [ "${#sha256_files[@]}" -eq 0 ] || [ "${#sha512_files[@]}" -eq 0 ]; then
+            echo "::error::Missing .sha256 or .sha512 sidecar files in collected/."
+            exit 1
           fi
+
+          cat "${sha256_files[@]}" | sort -k2 > checksums.txt
+          cat "${sha512_files[@]}" | sort -k2 > checksums-sha512.txt
+
+          if [ ! -s checksums.txt ] || [ ! -s checksums-sha512.txt ]; then
+            echo "::error::Generated checksums.txt or checksums-sha512.txt is empty."
+            exit 1
+          fi
+
+          has_manifest_entry() {
+            local manifest="$1"
+            local target="$2"
+            awk -v target="$target" '
+              {
+                idx = index($0, "  ")
+                if (idx > 0 && substr($0, idx + 2) == target) {
+                  found = 1
+                }
+              }
+              END { exit !found }
+            ' "$manifest"
+          }
+
+          checked=0
+          for f in *; do
+            [ -f "$f" ] || continue
+            case "$f" in
+              *.blockmap|*.sha256|*.sha512|*.sig|checksums.txt|checksums-sha512.txt)
+                continue
+                ;;
+              *.dmg|*.zip|*.exe|*.AppImage|*.deb|*.rpm|*.tar.gz)
+                if [ ! -s "${f}.sha256" ]; then
+                  echo "::error::Missing or empty .sha256 for distributable asset: ${f}"
+                  exit 1
+                fi
+                if [ ! -s "${f}.sha512" ]; then
+                  echo "::error::Missing or empty .sha512 for distributable asset: ${f}"
+                  exit 1
+                fi
+                if [ ! -s "${f}.sig" ]; then
+                  echo "::error::Missing or empty .sig for distributable asset: ${f}"
+                  exit 1
+                fi
+                if ! has_manifest_entry checksums.txt "$f"; then
+                  echo "::error::Asset missing from checksums.txt: ${f}"
+                  exit 1
+                fi
+                if ! has_manifest_entry checksums-sha512.txt "$f"; then
+                  echo "::error::Asset missing from checksums-sha512.txt: ${f}"
+                  exit 1
+                fi
+                checked=$((checked + 1))
+                ;;
+            esac
+          done
+
+          if [ "$checked" -eq 0 ]; then
+            echo "::error::No distributable Desktop assets found in collected/."
+            exit 1
+          fi
+          echo "Verified ${checked} distributable Desktop assets with .sha256, .sha512, .sig, checksums.txt, and checksums-sha512.txt."
+
+      - name: Publish Release with Kataribe
+        uses: bamboo-services/kataribe-action@v0.1.0-rc.1
+        with:
+          llm_api_key: ${{ secrets.BAMBOO_LLM_API_KEY }}
+          llm_base_url: ${{ vars.BAMBOO_LLM_BASE_URL }}
+          llm_model: ${{ vars.BAMBOO_LLM_MODEL }}
+          target_mode: release
+          language: zh-CN
+          tag_name: ${{ needs.resolve-metadata.outputs.tag }}
+          prerelease: auto
+          draft: "false"
+          files: collected/*
+          github_token: ${{ secrets.GITHUB_TOKEN }}

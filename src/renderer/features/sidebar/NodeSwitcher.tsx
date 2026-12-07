@@ -1,10 +1,26 @@
 import * as React from 'react';
 import { useNavigate } from '@tanstack/react-router';
-import { Check, ChevronsUpDown, Laptop, Server, Settings2, Sparkles } from 'lucide-react';
+import {
+  Check,
+  ChevronsUpDown,
+  Laptop,
+  Loader2,
+  Radio,
+  Server,
+  Settings2,
+  Sparkles,
+} from 'lucide-react';
+import type {
+  HubNodeInfo,
+  HubPubKeyMismatchDetail,
+  HubSessionSummary,
+} from '@shared/contracts/desktop-api';
 import { StatusIndicator, type StatusKind } from '@/components/common';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { PubKeyMismatchDialog } from '@/features/hub/PubKeyMismatchDialog';
+import { formatHubErrorMessage } from '@/features/hub/hub-passkey-browser';
 import { cn } from '@/lib/utils';
-import { getPlatformCapabilities } from '@/platform/runtime';
+import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useUiStore } from '@/stores/ui.store';
 
@@ -16,7 +32,7 @@ import { useUiStore } from '@/stores/ui.store';
  * {@link NodeSwitcher} 组件属性。
  */
 export interface NodeSwitcherProps {
-  /** 点击「管理节点与连接…」时的自定义跳转回调；未传入时默认导航至 `/connect` 路由。 */
+  /** 点击「管理设备与连接…」时的自定义跳转回调；未传入时默认导航至 `/connect` 路由。 */
   onOpenNodes?: () => void;
 
   /**
@@ -81,9 +97,10 @@ function formatProfileTransportLabel(transport: string): string {
  *
  * @remarks
  * 依赖 TanStack Router（`useNavigate`）及 `connectionStore` / `uiStore`：
- * - **运行态能力裁剪**：依据 `getPlatformCapabilities` 在纯 Web 降级模式下自动隐藏本机 UDS 常驻探活与临时边车启动入口，
+ * - **运行态能力裁剪**：依据 `getPlatformCapabilities` 在纯 Web 降级模式下自动隐藏本机常驻探活与临时启动入口，
  *   并按 `supportedTransports` 过滤远端配置文件列表；
- * - **安全跳转策略**：`ssh_tunnel` 远端配置支持原地发起连接，而直连 TCP / HTTPS / Hub 中继由于需要交互式会话凭据，会引导跳转至 `/connect`；
+ * - **VerdorHub 同账号多设备热切换**：已登录 Hub 时自动展示账号名下其他在线设备，
+ *   支持一键切换并受 {@link PubKeyMismatchDialog} 公钥防篡改保护，同时提供直达 `/hub` 的快捷入口；
  * - **浮层锁与卸载清理**：Popover 开关状态通过 `onOpenChange` 同步外传，并在组件卸载时兜底上报 `false`。
  *
  * @param props - 组件属性 {@link NodeSwitcherProps}
@@ -102,11 +119,65 @@ export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
   const profiles = useConnectionStore((s) => s.profiles);
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const connect = useConnectionStore((s) => s.connect);
+  const applyConnectionState = useConnectionStore((s) => s.applyConnectionState);
   const setActiveNode = useConnectionStore((s) => s.setActiveNode);
 
   const pushToast = useUiStore((s) => s.pushToast);
 
   const capabilities = getPlatformCapabilities();
+
+  // VerdorHub 同账号在线设备与公钥变更高危阻断状态
+  const [hubSession, setHubSession] = React.useState<HubSessionSummary | null>(null);
+  const [hubNodes, setHubNodes] = React.useState<HubNodeInfo[]>([]);
+  const [switchingHubDaemonId, setSwitchingHubDaemonId] = React.useState<string | null>(null);
+  const [mismatchState, setMismatchState] = React.useState<{
+    readonly mismatch: HubPubKeyMismatchDetail;
+    readonly deviceName: string;
+  } | null>(null);
+  const [mismatchReconnecting, setMismatchReconnecting] = React.useState(false);
+  const [mismatchError, setMismatchError] = React.useState<string | null>(null);
+  const hubLoadGenRef = React.useRef(0);
+
+  const refreshHubNodes = React.useCallback(() => {
+    const hub = getVerdorClient().hub;
+    if (!hub) {
+      setHubSession(null);
+      setHubNodes([]);
+      return;
+    }
+    const gen = ++hubLoadGenRef.current;
+    void hub
+      .getSession()
+      .then(async (session) => {
+        if (hubLoadGenRef.current !== gen) return;
+        setHubSession(session);
+        if (session.authenticated) {
+          const list = await hub.listMyNodes().catch(() => []);
+          if (hubLoadGenRef.current !== gen) return;
+          setHubNodes(list);
+        } else {
+          setHubNodes([]);
+        }
+      })
+      .catch(() => {
+        if (hubLoadGenRef.current !== gen) return;
+        setHubSession(null);
+        setHubNodes([]);
+      });
+  }, []);
+
+  React.useEffect(() => {
+    refreshHubNodes();
+    return () => {
+      hubLoadGenRef.current += 1;
+    };
+  }, [refreshHubNodes]);
+
+  React.useEffect(() => {
+    if (open) {
+      refreshHubNodes();
+    }
+  }, [open, refreshHubNodes]);
 
   const activeNode = React.useMemo(
     () => nodes.find((n) => n.nodeId === activeNodeId) ?? null,
@@ -114,8 +185,17 @@ export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
   );
 
   const visibleProfiles = React.useMemo(
-    () => profiles.filter((p) => capabilities.supportedTransports.includes(p.transport)),
+    () =>
+      profiles.filter(
+        (p) =>
+          p.transport !== 'hub_zk_relay' && capabilities.supportedTransports.includes(p.transport),
+      ),
     [capabilities.supportedTransports, profiles],
+  );
+
+  const onlineHubNodes = React.useMemo(
+    () => hubNodes.filter((item) => item.online),
+    [hubNodes],
   );
 
   const displayName =
@@ -124,7 +204,10 @@ export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
     (connection.status === 'connected' ? '本机' : '未连接设备');
 
   const showConnectedSubtitle =
-    connection.mode === 'remote' || nodes.length > 1 || visibleProfiles.length > 0;
+    connection.mode === 'remote' ||
+    nodes.length > 1 ||
+    visibleProfiles.length > 0 ||
+    onlineHubNodes.length > 0;
 
   const subtitle = resolveNodeSubtitle(connection.status, showConnectedSubtitle);
 
@@ -154,6 +237,11 @@ export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
       return;
     }
     void navigate({ to: '/connect' });
+  };
+
+  const handleOpenHubManagement = () => {
+    handleOpenChange(false);
+    void navigate({ to: '/hub' });
   };
 
   const handleConnectLocalPersistent = async () => {
@@ -217,7 +305,6 @@ export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
       return;
     }
 
-    // 直连 TCP / Connect HTTPS / Hub 端到端加密中继需在 /connect 页面补充或校验会话凭据
     handleManageNodes();
   };
 
@@ -227,159 +314,316 @@ export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
     void navigate({ to: '/nodes/$nodeId', params: { nodeId } });
   };
 
+  // 同账号 Hub 在线设备一键热切换（受 TOFU 公钥变更高危弹窗保护）
+  const handleSelectHubNode = async (node: HubNodeInfo) => {
+    const hub = getVerdorClient().hub;
+    if (!hub || switchingHubDaemonId) return;
+    setSwitchingHubDaemonId(node.daemonId);
+    try {
+      const result = await hub.connectNode(node.daemonId);
+      if (result.ok) {
+        handleOpenChange(false);
+        applyConnectionState(result.connectionState);
+        const targetNodeId = useConnectionStore.getState().activeNodeId || result.daemonId;
+        pushToast(`已切换至设备「${node.hostname || node.daemonId}」`);
+        void navigate({ to: '/nodes/$nodeId', params: { nodeId: targetNodeId } });
+        return;
+      }
+      if (result.mismatch) {
+        handleOpenChange(false);
+        setMismatchError(null);
+        setMismatchState({
+          mismatch: result.mismatch,
+          deviceName: node.hostname || node.daemonId,
+        });
+        return;
+      }
+      pushToast(result.error || `无法切换至设备「${node.hostname || node.daemonId}」`, 'error');
+    } catch (err) {
+      pushToast(
+        formatHubErrorMessage(err, `无法切换至设备「${node.hostname || node.daemonId}」`),
+        'error',
+      );
+    } finally {
+      setSwitchingHubDaemonId(null);
+    }
+  };
+
+  const handleConfirmTrustMismatch = async (mismatch: HubPubKeyMismatchDetail) => {
+    const hub = getVerdorClient().hub;
+    if (!hub) return;
+    setMismatchReconnecting(true);
+    setMismatchError(null);
+    try {
+      const result = await hub.connectNode(mismatch.daemonId, {
+        trustNewPubKey: true,
+        expectedPubKeyB64: mismatch.actualPubKeyB64,
+      });
+      if (result.ok) {
+        const label = mismatchState?.deviceName || mismatch.daemonId;
+        setMismatchState(null);
+        applyConnectionState(result.connectionState);
+        const targetNodeId = useConnectionStore.getState().activeNodeId || result.daemonId;
+        pushToast(`已更新设备「${label}」身份信任并完成切换`);
+        void navigate({ to: '/nodes/$nodeId', params: { nodeId: targetNodeId } });
+        return;
+      }
+      if (result.mismatch) {
+        setMismatchState((prev) => ({
+          mismatch: result.mismatch!,
+          deviceName: prev?.deviceName || mismatch.daemonId,
+        }));
+        setMismatchError('目标设备指纹再次变更，请重新核对。');
+        return;
+      }
+      setMismatchError(result.error || '更新信任后连接失败，请重试。');
+    } catch (err) {
+      setMismatchError(formatHubErrorMessage(err, '更新信任并连接失败，请重试。'));
+    } finally {
+      setMismatchReconnecting(false);
+    }
+  };
+
+  const isHubAuthenticated = Boolean(hubSession?.authenticated);
+
   return (
-    <Popover open={open} onOpenChange={handleOpenChange}>
-      <PopoverTrigger
-        render={
-          <button
-            type="button"
-            data-slot="node-switcher-trigger"
-            title={subtitle ? `${displayName} · ${subtitle}` : displayName}
-            aria-label={`当前设备：${displayName}`}
-            className={cn(
-              'flex min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 py-1 text-left tx-fast cursor-pointer hover:bg-sidebar-accent',
-              className,
-            )}
-          />
-        }
-      >
-        <StatusIndicator status={indicatorStatus} size="sm" className="shrink-0" />
-        <div className="min-w-0 flex-1">
-          <div className="truncate text-[12.5px] font-medium leading-tight text-foreground">
-            {displayName}
+    <>
+      <Popover open={open} onOpenChange={handleOpenChange}>
+        <PopoverTrigger
+          render={
+            <button
+              type="button"
+              data-slot="node-switcher-trigger"
+              title={subtitle ? `${displayName} · ${subtitle}` : displayName}
+              aria-label={`当前设备：${displayName}`}
+              className={cn(
+                'flex min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 py-1 text-left tx-fast cursor-pointer hover:bg-sidebar-accent',
+                className,
+              )}
+            />
+          }
+        >
+          <StatusIndicator status={indicatorStatus} size="sm" className="shrink-0" />
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-[12.5px] font-medium leading-tight text-foreground">
+              {displayName}
+            </div>
+            {subtitle ? (
+              <div className="mt-0.5 truncate text-[10.5px] leading-tight text-muted-foreground">
+                {subtitle}
+              </div>
+            ) : null}
           </div>
-          {subtitle ? (
-            <div className="mt-0.5 truncate text-[10.5px] leading-tight text-muted-foreground">
-              {subtitle}
+          <ChevronsUpDown
+            className="size-3 shrink-0 text-muted-foreground"
+            strokeWidth={1.75}
+          />
+        </PopoverTrigger>
+
+        <PopoverContent
+          side="top"
+          align="start"
+          sideOffset={8}
+          className="popover-glass w-68 p-1.5 text-[12.5px] select-none"
+        >
+          <div className="px-2 py-1 text-[11px] font-medium text-muted-foreground">
+            切换运行设备
+          </div>
+
+          <div className="space-y-0.5">
+            {capabilities.canProbeLocalDaemon ? (
+              <button
+                type="button"
+                data-slot="node-switcher-local-persistent"
+                onClick={() => void handleConnectLocalPersistent()}
+                className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left tx-fast cursor-pointer hover:bg-accent"
+              >
+                <span className="flex min-w-0 items-center gap-2">
+                  <Laptop className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+                  <span className="min-w-0">
+                    <span className="block truncate font-medium text-foreground">本机后台运行</span>
+                    <span className="block truncate text-[11px] text-muted-foreground">
+                      关闭窗口后保持后台运行
+                    </span>
+                  </span>
+                </span>
+                {connection.status === 'connected' && connection.mode === 'persistent' ? (
+                  <Check className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
+                ) : null}
+              </button>
+            ) : null}
+
+            {capabilities.canSpawnSidecar ? (
+              <button
+                type="button"
+                data-slot="node-switcher-local-ephemeral"
+                onClick={() => void handleConnectLocalEphemeral()}
+                className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left tx-fast cursor-pointer hover:bg-accent"
+              >
+                <span className="flex min-w-0 items-center gap-2">
+                  <Sparkles className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+                  <span className="min-w-0">
+                    <span className="block truncate font-medium text-foreground">本机随应用运行</span>
+                    <span className="block truncate text-[11px] text-muted-foreground">
+                      随应用启动与退出
+                    </span>
+                  </span>
+                </span>
+                {connection.status === 'connected' && connection.mode === 'ephemeral' ? (
+                  <Check className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
+                ) : null}
+              </button>
+            ) : null}
+
+            {nodes
+              .filter((node) => node.mode === 'remote' && node.status === 'connected')
+              .map((node) => (
+                <button
+                  key={node.nodeId}
+                  type="button"
+                  onClick={() => handleSelectExistingNode(node.nodeId)}
+                  className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left tx-fast cursor-pointer hover:bg-accent"
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    <Server className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+                    <span className="min-w-0">
+                      <span className="block truncate font-medium text-foreground">{node.label}</span>
+                      <span className="block truncate text-[11px] text-muted-foreground">
+                        {node.transportLabel || '已连接'}
+                      </span>
+                    </span>
+                  </span>
+                  {node.nodeId === activeNodeId ? (
+                    <Check className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
+                  ) : null}
+                </button>
+              ))}
+
+            {visibleProfiles.map((profile) => {
+              const isActive =
+                connection.status === 'connected' && activeNodeId === profile.id;
+              return (
+                <button
+                  key={profile.id}
+                  type="button"
+                  onClick={() => void handleSelectProfile(profile.id)}
+                  className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left tx-fast cursor-pointer hover:bg-accent"
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    <Server className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+                    <span className="min-w-0">
+                      <span className="block truncate font-medium text-foreground">
+                        {profile.name}
+                      </span>
+                      <span className="block truncate text-[11px] text-muted-foreground">
+                        {profile.address ||
+                          profile.sshTarget ||
+                          formatProfileTransportLabel(profile.transport)}
+                      </span>
+                    </span>
+                  </span>
+                  {isActive ? (
+                    <Check className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* 同账号 VerdorHub 在线设备一键热切换区 */}
+          {isHubAuthenticated ? (
+            <div data-slot="node-switcher-hub-section">
+              <div className="my-1.5 h-px bg-border" />
+              <div className="flex items-center justify-between px-2 py-1 text-[11px] font-medium text-muted-foreground">
+                <span>VerdorHub 在线设备</span>
+                {hubSession?.profile?.username ? (
+                  <span className="truncate max-w-[110px]">{hubSession.profile.username}</span>
+                ) : null}
+              </div>
+
+              {onlineHubNodes.length === 0 ? (
+                <div className="px-2 py-1.5 text-[11.5px] text-muted-foreground">
+                  当前账号暂无在线设备
+                </div>
+              ) : (
+                <div className="space-y-0.5">
+                  {onlineHubNodes.map((hubNode) => {
+                    const isCurrent =
+                      connection.status === 'connected' && activeNodeId === hubNode.daemonId;
+                    const isSwitching = switchingHubDaemonId === hubNode.daemonId;
+                    return (
+                      <button
+                        key={hubNode.daemonId}
+                        type="button"
+                        data-slot={`node-switcher-hub-node-${hubNode.daemonId}`}
+                        disabled={Boolean(switchingHubDaemonId)}
+                        onClick={() => void handleSelectHubNode(hubNode)}
+                        className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left tx-fast cursor-pointer hover:bg-accent disabled:opacity-60"
+                      >
+                        <span className="flex min-w-0 items-center gap-2">
+                          <StatusIndicator status="connected" size="sm" className="shrink-0" />
+                          <span className="min-w-0">
+                            <span className="block truncate font-medium text-foreground">
+                              {hubNode.hostname || hubNode.daemonId}
+                            </span>
+                            <span className="block truncate font-mono text-[10.5px] text-muted-foreground">
+                              {hubNode.pubKeyFingerprint || '中继在线'}
+                            </span>
+                          </span>
+                        </span>
+                        {isSwitching ? (
+                          <Loader2
+                            className="size-3.5 shrink-0 animate-spin text-primary"
+                            strokeWidth={1.75}
+                          />
+                        ) : isCurrent ? (
+                          <Check className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
+                        ) : null}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           ) : null}
-        </div>
-        <ChevronsUpDown
-          className="size-3 shrink-0 text-muted-foreground"
-          strokeWidth={1.75}
-        />
-      </PopoverTrigger>
 
-      <PopoverContent
-        side="top"
-        align="start"
-        sideOffset={8}
-        className="popover-glass w-64 p-1.5 text-[12.5px]"
-      >
-        <div className="px-2 py-1 text-[11px] font-medium text-muted-foreground">
-          切换运行设备
-        </div>
+          <div className="my-1.5 h-px bg-border" />
 
-        <div className="space-y-0.5">
-          {capabilities.canProbeLocalDaemon ? (
-            <button
-              type="button"
-              data-slot="node-switcher-local-persistent"
-              onClick={() => void handleConnectLocalPersistent()}
-              className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left tx-fast cursor-pointer hover:bg-accent"
-            >
-              <span className="flex min-w-0 items-center gap-2">
-                <Laptop className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-                <span className="min-w-0">
-                  <span className="block truncate font-medium text-foreground">本机后台运行</span>
-                  <span className="block truncate text-[11px] text-muted-foreground">
-                    关闭窗口后保持后台运行
-                  </span>
-                </span>
-              </span>
-              {connection.status === 'connected' && connection.mode === 'persistent' ? (
-                <Check className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
-              ) : null}
-            </button>
-          ) : null}
+          <button
+            type="button"
+            data-slot="node-switcher-hub-manage"
+            onClick={handleOpenHubManagement}
+            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+          >
+            <Radio className="size-3.5 shrink-0" strokeWidth={1.75} />
+            <span>{isHubAuthenticated ? '返回 Hub 设备管理' : 'VerdorHub 账号中心'}</span>
+          </button>
 
-          {capabilities.canSpawnSidecar ? (
-            <button
-              type="button"
-              data-slot="node-switcher-local-ephemeral"
-              onClick={() => void handleConnectLocalEphemeral()}
-              className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left tx-fast cursor-pointer hover:bg-accent"
-            >
-              <span className="flex min-w-0 items-center gap-2">
-                <Sparkles className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-                <span className="min-w-0">
-                  <span className="block truncate font-medium text-foreground">本机随应用运行</span>
-                  <span className="block truncate text-[11px] text-muted-foreground">
-                    随应用启动与退出
-                  </span>
-                </span>
-              </span>
-              {connection.status === 'connected' && connection.mode === 'ephemeral' ? (
-                <Check className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
-              ) : null}
-            </button>
-          ) : null}
+          <button
+            type="button"
+            onClick={handleManageNodes}
+            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+          >
+            <Settings2 className="size-3.5 shrink-0" strokeWidth={1.75} />
+            <span>管理设备与连接…</span>
+          </button>
+        </PopoverContent>
+      </Popover>
 
-          {nodes
-            .filter((node) => node.mode === 'remote' && node.status === 'connected')
-            .map((node) => (
-              <button
-                key={node.nodeId}
-                type="button"
-                onClick={() => handleSelectExistingNode(node.nodeId)}
-                className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left tx-fast cursor-pointer hover:bg-accent"
-              >
-                <span className="flex min-w-0 items-center gap-2">
-                  <Server className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-                  <span className="min-w-0">
-                    <span className="block truncate font-medium text-foreground">{node.label}</span>
-                    <span className="block truncate text-[11px] text-muted-foreground">
-                      {node.transportLabel || '已连接'}
-                    </span>
-                  </span>
-                </span>
-                {node.nodeId === activeNodeId ? (
-                  <Check className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
-                ) : null}
-              </button>
-            ))}
-
-          {visibleProfiles.map((profile) => {
-            const isActive =
-              connection.status === 'connected' && activeNodeId === profile.id;
-            return (
-              <button
-                key={profile.id}
-                type="button"
-                onClick={() => void handleSelectProfile(profile.id)}
-                className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left tx-fast cursor-pointer hover:bg-accent"
-              >
-                <span className="flex min-w-0 items-center gap-2">
-                  <Server className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-                  <span className="min-w-0">
-                    <span className="block truncate font-medium text-foreground">
-                      {profile.name}
-                    </span>
-                    <span className="block truncate text-[11px] text-muted-foreground">
-                      {profile.address || profile.sshTarget || formatProfileTransportLabel(profile.transport)}
-                    </span>
-                  </span>
-                </span>
-                {isActive ? (
-                  <Check className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
-                ) : null}
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="my-1.5 h-px bg-border" />
-
-        <button
-          type="button"
-          onClick={handleManageNodes}
-          className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-        >
-          <Settings2 className="size-3.5 shrink-0" strokeWidth={1.75} />
-          <span>管理设备与连接…</span>
-        </button>
-      </PopoverContent>
-    </Popover>
+      {/* TOFU 公钥变更高危阻断弹窗（热切换 Hub 设备时保护） */}
+      <PubKeyMismatchDialog
+        open={Boolean(mismatchState)}
+        mismatch={mismatchState?.mismatch ?? null}
+        deviceName={mismatchState?.deviceName}
+        reconnecting={mismatchReconnecting}
+        error={mismatchError}
+        onCancel={() => {
+          setMismatchState(null);
+          setMismatchError(null);
+        }}
+        onConfirmTrust={handleConfirmTrustMismatch}
+      />
+    </>
   );
 };
 NodeSwitcher.displayName = 'NodeSwitcher';

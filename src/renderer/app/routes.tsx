@@ -26,6 +26,15 @@ import { useWorkspaceStore, type InspectorTab } from '@/stores/workspace.store';
 /** `/connect` 路由允许的连接引导页签模式。 */
 export type ConnectRouteMode = 'local' | 'remote' | 'hub';
 
+/** `/hub` 账号中心路由允许的默认分区标识。 */
+export type HubRouteSection = 'devices' | 'tokens' | 'security';
+
+/** `/hub` 路由的 URL Search 参数结构。 */
+export interface HubSearch {
+  /** 指定进入 `/hub` 后默认定位的管理分区页签。 */
+  section?: HubRouteSection;
+}
+
 /** 节点布局路由通过 Search 参数打开的辅助抽屉类型。 */
 export type NodeDrawerKind = 'harnesses' | 'config';
 
@@ -77,6 +86,17 @@ export function validateConnectSearch(search: Record<string, unknown>): ConnectS
   const mode = search.mode;
   if (mode === 'local' || mode === 'remote' || mode === 'hub') {
     return { mode };
+  }
+  return {};
+}
+
+/**
+ * 校验并清洗 `/hub` 路由的原始 URL Search 参数，非法取值将被静默剔除。
+ */
+export function validateHubSearch(search: Record<string, unknown>): HubSearch {
+  const section = search.section;
+  if (section === 'devices' || section === 'tokens' || section === 'security') {
+    return { section };
   }
   return {};
 }
@@ -148,6 +168,8 @@ export interface VerdorRouteViews {
   RootLayout: React.ComponentType;
   /** `/connect` 节点连接向导视图。 */
   ConnectView: React.ComponentType;
+  /** `/hub` VerdorHub 账号中心、二次验证与设备管理视图。 */
+  HubView: React.ComponentType<{ readonly initialSection?: HubRouteSection }>;
   /** `/nodes/$nodeId` 主工作台布局壳层，需包含 `<Outlet />`。 */
   WorkbenchLayout: React.ComponentType;
   /** `/nodes/$nodeId` 无选中会话时的居中欢迎空态视图。 */
@@ -163,11 +185,12 @@ export interface VerdorRouteViews {
 }
 
 /**
- * 默认路由视图槽位映射（主要供无 UI 路由守卫测试使用）。
+ * 默认路由视图槽位映射（`/hub` 默认采用懒加载真实视图，其余供测试覆写）。
  */
 export const DEFAULT_ROUTE_VIEWS: VerdorRouteViews = {
   RootLayout: DefaultRootLayout,
   ConnectView: createPlaceholderSlot('connect'),
+  HubView: DefaultLazyHubView,
   WorkbenchLayout: DefaultWorkbenchLayout,
   SessionEmptyView: createPlaceholderSlot('session-empty'),
   SessionView: createPlaceholderSlot('session'),
@@ -218,7 +241,7 @@ export function createVerdorRouter(
     },
   });
 
-  // 1. `/` — 入口重定向：已连接节点进入 `/nodes/$nodeId`，否则落回 `/connect`
+  // 1. `/` — 入口重定向：已连接节点进入 `/nodes/$nodeId`，纯 Web 未连节点默认落地 `/hub`，桌面端回退 `/connect`
   const indexRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: '/',
@@ -231,6 +254,13 @@ export function createVerdorRouter(
           replace: true,
         });
       }
+      const caps = getPlatformCapabilities();
+      if (caps.runtime === 'web') {
+        throw redirect({
+          to: '/hub',
+          replace: true,
+        });
+      }
       throw redirect({
         to: '/connect',
         replace: true,
@@ -239,7 +269,19 @@ export function createVerdorRouter(
     component: () => null,
   });
 
-  // 2. `/connect` — 节点连接向导（纯 Web 运行时将 local 能力探测重定向至 remote）
+  // 2. `/hub` — 统一 VerdorHub 账号中心、强制二次验证、设备目录与令牌管理视图
+  const hubRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/hub',
+    validateSearch: validateHubSearch,
+    component: function HubRouteComponent() {
+      const search = hubRoute.useSearch();
+      const HubComponent = views.HubView;
+      return <HubComponent initialSection={search.section} />;
+    },
+  });
+
+  // 3. `/connect` — 节点连接向导（纯 Web 运行时将 local 能力探测重定向至 remote）
   const connectRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: '/connect',
@@ -349,7 +391,7 @@ export function createVerdorRouter(
     },
   });
 
-  // 7. `/overlay/pet` — 独立透明桌面桌宠悬浮窗路由（仅 Electron 环境可用）
+  // 8. `/overlay/pet` — 独立透明桌面桌宠悬浮窗路由（仅 Electron 环境可用）
   const petOverlayRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: '/overlay/pet',
@@ -357,7 +399,7 @@ export function createVerdorRouter(
       const caps = getPlatformCapabilities();
       if (!caps.canFloatPetWindow) {
         throw redirect({
-          to: '/',
+          to: '/connect',
           replace: true,
         });
       }
@@ -370,6 +412,7 @@ export function createVerdorRouter(
 
   const routeTree = rootRoute.addChildren([
     indexRoute,
+    hubRoute,
     connectRoute,
     nodeLayoutRoute.addChildren([
       nodeIndexRoute,
@@ -432,6 +475,33 @@ function DefaultWorkbenchLayout(): React.ReactElement {
     <div data-verdor-slot="workbench-shell">
       <Outlet />
     </div>
+  );
+}
+
+// 默认 `/hub` 懒加载真实视图：无需修改调用方即可在 Electron 与纯 Web 中直接呈现完整账号中心。
+const LazyHubPageComponent = React.lazy(() =>
+  import('@/features/hub').then((mod) => ({ default: mod.HubPage })),
+);
+
+function DefaultLazyHubView({
+  initialSection,
+}: {
+  readonly initialSection?: HubRouteSection;
+}): React.ReactElement {
+  return (
+    <React.Suspense
+      fallback={
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex h-full min-h-[200px] w-full items-center justify-center bg-background text-[13px] text-muted-foreground"
+        >
+          正在载入账号中心…
+        </div>
+      }
+    >
+      <LazyHubPageComponent initialSection={initialSection} />
+    </React.Suspense>
   );
 }
 

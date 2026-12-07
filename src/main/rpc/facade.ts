@@ -149,6 +149,11 @@ export interface VerdorRpcFacadeOptions extends GrpcClientPoolOptions {
    * @defaultValue 65536 (64 KiB)
    */
   coalesceMaxBytes?: number;
+
+  /**
+   * 可选注入的主进程 {@link HubRpcService} 单例（与 `ConnectionManager` 共享凭证与 TOFU 状态）。
+   */
+  hubService?: HubRpcService;
 }
 
 /**
@@ -206,7 +211,7 @@ export class VerdorRpcFacade extends EventEmitter {
   /** `ConfigService` 领域服务实例。 */
   public readonly configService: ConfigRpcService;
 
-  /** 预留 `HubService` 领域门面实例。 */
+  /** `HubService` 领域服务实例（支持 `verdor.hub.v1` 控制面认证、MFA、令牌与节点目录）。 */
   public readonly hubService: HubRpcService;
 
   /** `PluginService` 领域服务实例。 */
@@ -231,7 +236,7 @@ export class VerdorRpcFacade extends EventEmitter {
     this.nodeService = new NodeRpcService(this.pool);
     this.workspaceService = new WorkspaceRpcService(this.pool);
     this.configService = new ConfigRpcService(this.pool);
-    this.hubService = new HubRpcService();
+    this.hubService = options.hubService ?? new HubRpcService();
     this.pluginService = new PluginRpcService(this.pool);
     this.projectService = new ProjectRpcService(this.pool);
 

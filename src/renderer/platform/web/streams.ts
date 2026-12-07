@@ -13,6 +13,7 @@ import { encodeEnvelope, transformSplitEnvelope } from '@connectrpc/connect/prot
 import { endStreamFlag } from '@connectrpc/connect/protocol-connect';
 import {
   normalizeCreateSessionStreamFrame,
+  normalizeHarnessCapabilities,
   normalizePendingApproval,
   normalizeSessionConfigOptions,
   type ConnectionState,
@@ -29,7 +30,7 @@ import {
   type RendererStreamBatcher,
 } from '@/entities/timeline/batcher';
 import { consumeBackgroundStream } from './background-stream';
-import type { ConnectEndpointConfig } from './rpc';
+import { resolveEndpointFetcher, type ConnectEndpointConfig } from './rpc';
 
 // ==============================
 // 内部流管理中心类（@internal）
@@ -349,8 +350,7 @@ export class WebStreamHub {
     endpoint: ConnectEndpointConfig,
     signal: AbortSignal,
   ): Promise<void> {
-    const fetcher = endpoint.fetchImpl ?? globalThis.fetch;
-    if (!endpoint.baseUrl || typeof fetcher !== 'function') {
+    if (!endpoint.baseUrl) {
       this.emitBootstrapEnvelope({
         requestId,
         done: true,
@@ -361,6 +361,18 @@ export class WebStreamHub {
     }
 
     const url = `${endpoint.baseUrl}/verdor.core.v1.SessionService/CreateSessionStream`;
+    let fetcher: typeof globalThis.fetch;
+    try {
+      fetcher = resolveEndpointFetcher(endpoint, url);
+    } catch (err) {
+      this.emitBootstrapEnvelope({
+        requestId,
+        done: true,
+        errorCode: 'UNAVAILABLE',
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return;
+    }
     const bodyJson = JSON.stringify({
       workspaceRoot: req.workspaceRoot ?? '',
       harnessKind: req.harnessKind,
@@ -572,27 +584,39 @@ export class WebStreamHub {
     endpoint: ConnectEndpointConfig,
     signal: AbortSignal,
   ): Promise<void> {
-    const fetcher = endpoint.fetchImpl ?? globalThis.fetch;
-    if (!endpoint.baseUrl || typeof fetcher !== 'function') return;
+    if (!endpoint.baseUrl) return;
+
+    const url = `${endpoint.baseUrl}/verdor.core.v1.NoticeService/WatchNotices`;
+    const bodyJson = JSON.stringify({ afterNoticeId });
 
     try {
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
+      const fetcher = resolveEndpointFetcher(endpoint, url);
+      const baseHeaders: Record<string, string> = {
         'Connect-Protocol-Version': '1',
       };
       if (endpoint.bearerToken) {
-        headers.Authorization = `Bearer ${endpoint.bearerToken}`;
+        baseHeaders.Authorization = `Bearer ${endpoint.bearerToken}`;
       }
 
-      const response = await fetcher(
-        `${endpoint.baseUrl}/verdor.core.v1.NoticeService/WatchNotices`,
-        {
+      // 优先使用标准 Connect 5 字节 Envelope（application/connect+json），确保首帧后的 EndStream.error 可被精准感知
+      const reqEnvelope = encodeEnvelope(0, new TextEncoder().encode(bodyJson));
+      let response = await fetcher(url, {
+        method: 'POST',
+        headers: { ...baseHeaders, 'Content-Type': 'application/connect+json' },
+        body: new Uint8Array(reqEnvelope),
+        signal,
+      });
+
+      // 兼容仅接受裸 JSON 请求体的旧版/模拟服务端（HTTP 415/400 自动回退）
+      if ((response.status === 415 || response.status === 400) && !signal.aborted) {
+        await response.body?.cancel().catch(() => undefined);
+        response = await fetcher(url, {
           method: 'POST',
-          headers,
-          body: JSON.stringify({ afterNoticeId }),
+          headers: { ...baseHeaders, 'Content-Type': 'application/json' },
+          body: bodyJson,
           signal,
-        },
-      );
+        });
+      }
 
       if (!response.ok || !response.body) {
         if (!signal.aborted) {
@@ -605,29 +629,99 @@ export class WebStreamHub {
       }
 
       const reader = response.body.getReader();
+      const cancelReader = () => {
+        void reader.cancel().catch(() => undefined);
+      };
+      signal.addEventListener('abort', cancelReader, { once: true });
+
       const decoder = new TextDecoder();
-      let buffer = '';
+      const contentType = response.headers.get('Content-Type');
+      try {
+        let first = await reader.read();
+        while (!first.done && first.value.length === 0) {
+          first = await reader.read();
+        }
+        if (!first.done && !signal.aborted) {
+          const firstChunk = first.value;
+          const isFramed =
+            contentType?.toLowerCase().includes('application/connect+json') || firstChunk[0] <= 3;
 
-      while (!signal.aborted) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-
-        const lines = buffer.split('\n');
-        buffer = lines.pop() ?? '';
-        for (const rawLine of lines) {
-          const trimmed = rawLine.trim();
-          if (!trimmed) continue;
-          try {
-            const parsed = JSON.parse(trimmed) as Record<string, unknown>;
-            this.ingestNoticeFrame(parsed);
-          } catch {
-            // 跳过半包或 Connect 结尾封装帧
+          if (isFramed) {
+            async function* framedChunks(): AsyncGenerator<Uint8Array> {
+              yield firstChunk;
+              while (!signal.aborted) {
+                const next = await reader.read();
+                if (next.done) break;
+                yield next.value;
+              }
+            }
+            const envelopes = transformSplitEnvelope(64 * 1024 * 1024)(framedChunks());
+            for await (const env of envelopes) {
+              if (signal.aborted) break;
+              if ((env.flags & endStreamFlag) !== 0) {
+                const endErr = parseConnectEndStreamError(
+                  decoder.decode(env.data),
+                  'WatchNotices 流异常结束',
+                );
+                if (endErr) {
+                  throw endErr;
+                }
+                break;
+              }
+              if (env.flags !== 0) continue;
+              const jsonLine = decoder.decode(env.data).trim();
+              if (!jsonLine) continue;
+              try {
+                const parsed = JSON.parse(jsonLine) as Record<string, unknown>;
+                this.ingestNoticeFrame(parsed);
+              } catch {
+                // 跳过不可解析分帧
+              }
+            }
+          } else {
+            let buffer = decoder.decode(firstChunk, { stream: true });
+            const flushLines = () => {
+              const lines = buffer.split('\n');
+              buffer = lines.pop() ?? '';
+              for (const rawLine of lines) {
+                const trimmed = rawLine.trim();
+                if (!trimmed) continue;
+                try {
+                  const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+                  this.ingestNoticeFrame(parsed);
+                } catch {
+                  // 跳过半包或 Connect 结尾封装帧
+                }
+              }
+            };
+            flushLines();
+            while (!signal.aborted) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              buffer += decoder.decode(value, { stream: true });
+              flushLines();
+            }
+            buffer += decoder.decode();
+            if (buffer.trim() && !signal.aborted) {
+              try {
+                const parsed = JSON.parse(buffer.trim()) as Record<string, unknown>;
+                this.ingestNoticeFrame(parsed);
+              } catch {
+                // 忽略末尾不完整切片
+              }
+            }
           }
         }
+      } finally {
+        signal.removeEventListener('abort', cancelReader);
       }
-    } catch {
-      // 主动中止或断流时安全退出
+    } catch (err) {
+      if (!signal.aborted) {
+        this.emitStreamError({
+          stream: 'notices',
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
     }
   }
 
@@ -637,27 +731,39 @@ export class WebStreamHub {
     endpoint: ConnectEndpointConfig,
     signal: AbortSignal,
   ): Promise<void> {
-    const fetcher = endpoint.fetchImpl ?? globalThis.fetch;
-    if (!endpoint.baseUrl || typeof fetcher !== 'function') return;
+    if (!endpoint.baseUrl) return;
+
+    const url = `${endpoint.baseUrl}/verdor.core.v1.SessionService/WatchSession`;
+    const bodyJson = JSON.stringify({ sessionId, afterSeq });
 
     try {
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
+      const fetcher = resolveEndpointFetcher(endpoint, url);
+      const baseHeaders: Record<string, string> = {
         'Connect-Protocol-Version': '1',
       };
       if (endpoint.bearerToken) {
-        headers.Authorization = `Bearer ${endpoint.bearerToken}`;
+        baseHeaders.Authorization = `Bearer ${endpoint.bearerToken}`;
       }
 
-      const response = await fetcher(
-        `${endpoint.baseUrl}/verdor.core.v1.SessionService/WatchSession`,
-        {
+      // 优先使用标准 Connect 5 字节 Envelope（application/connect+json），确保首帧后的 EndStream.error 可被精准感知
+      const reqEnvelope = encodeEnvelope(0, new TextEncoder().encode(bodyJson));
+      let response = await fetcher(url, {
+        method: 'POST',
+        headers: { ...baseHeaders, 'Content-Type': 'application/connect+json' },
+        body: new Uint8Array(reqEnvelope),
+        signal,
+      });
+
+      // 兼容仅接受裸 JSON 请求体的旧版/模拟服务端（HTTP 415/400 自动回退）
+      if ((response.status === 415 || response.status === 400) && !signal.aborted) {
+        await response.body?.cancel().catch(() => undefined);
+        response = await fetcher(url, {
           method: 'POST',
-          headers,
-          body: JSON.stringify({ sessionId, afterSeq }),
+          headers: { ...baseHeaders, 'Content-Type': 'application/json' },
+          body: bodyJson,
           signal,
-        },
-      );
+        });
+      }
 
       if (!response.ok || !response.body) {
         if (!signal.aborted) {
@@ -671,28 +777,93 @@ export class WebStreamHub {
       }
 
       const reader = response.body.getReader();
+      const cancelReader = () => {
+        void reader.cancel().catch(() => undefined);
+      };
+      signal.addEventListener('abort', cancelReader, { once: true });
+
       const decoder = new TextDecoder();
-      let buffer = '';
+      const contentType = response.headers.get('Content-Type');
+      try {
+        let first = await reader.read();
+        while (!first.done && first.value.length === 0) {
+          first = await reader.read();
+        }
+        if (!first.done && !signal.aborted) {
+          const firstChunk = first.value;
+          const isFramed =
+            contentType?.toLowerCase().includes('application/connect+json') || firstChunk[0] <= 3;
 
-      while (!signal.aborted) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-
-        const lines = buffer.split('\n');
-        buffer = lines.pop() ?? '';
-        for (const rawLine of lines) {
-          const trimmed = rawLine.trim();
-          if (!trimmed) continue;
-          try {
-            const frame = JSON.parse(trimmed) as SessionServerFrame__Output;
-            this.ingestSessionFrame(frame);
-          } catch {
-            // 跳过半包或保活心跳封包
+          if (isFramed) {
+            async function* framedChunks(): AsyncGenerator<Uint8Array> {
+              yield firstChunk;
+              while (!signal.aborted) {
+                const next = await reader.read();
+                if (next.done) break;
+                yield next.value;
+              }
+            }
+            const envelopes = transformSplitEnvelope(64 * 1024 * 1024)(framedChunks());
+            for await (const env of envelopes) {
+              if (signal.aborted) break;
+              if ((env.flags & endStreamFlag) !== 0) {
+                const endErr = parseConnectEndStreamError(
+                  decoder.decode(env.data),
+                  'WatchSession failed',
+                );
+                if (endErr) {
+                  throw endErr;
+                }
+                break;
+              }
+              if (env.flags !== 0) continue;
+              const jsonLine = decoder.decode(env.data).trim();
+              if (!jsonLine) continue;
+              try {
+                const frame = JSON.parse(jsonLine) as SessionServerFrame__Output;
+                this.ingestSessionFrame(frame);
+              } catch {
+                // 跳过不可解析分帧
+              }
+            }
+          } else {
+            let buffer = decoder.decode(firstChunk, { stream: true });
+            const flushLines = () => {
+              const lines = buffer.split('\n');
+              buffer = lines.pop() ?? '';
+              for (const rawLine of lines) {
+                const trimmed = rawLine.trim();
+                if (!trimmed) continue;
+                try {
+                  const frame = JSON.parse(trimmed) as SessionServerFrame__Output;
+                  this.ingestSessionFrame(frame);
+                } catch {
+                  // 跳过半包或保活心跳封包
+                }
+              }
+            };
+            flushLines();
+            while (!signal.aborted) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              buffer += decoder.decode(value, { stream: true });
+              flushLines();
+            }
+            buffer += decoder.decode();
+            if (buffer.trim() && !signal.aborted) {
+              try {
+                const frame = JSON.parse(buffer.trim()) as SessionServerFrame__Output;
+                this.ingestSessionFrame(frame);
+              } catch {
+                // 忽略末尾不完整切片
+              }
+            }
           }
         }
+      } finally {
+        signal.removeEventListener('abort', cancelReader);
+        this.frameBatcher.flush();
       }
-      this.frameBatcher.flush();
     } catch (err) {
       if (!signal.aborted) {
         this.emitStreamError({
@@ -715,6 +886,36 @@ export class WebStreamHub {
 // 内部与导出通知/会话帧归一化辅助
 // ==============================
 
+/**
+ * 解析 Connect 流式协议 `EndStream`（`flags=0x02`）帧体中的结构化业务错误对象。
+ *
+ * @internal
+ */
+export function parseConnectEndStreamError(endRaw: string, fallbackMessage: string): Error | null {
+  const trimmed = endRaw.trim();
+  if (!trimmed) {
+    return null;
+  }
+  let parsed: { error?: { code?: unknown; message?: unknown } } | null = null;
+  try {
+    parsed = JSON.parse(trimmed) as { error?: { code?: unknown; message?: unknown } } | null;
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== 'object' || !parsed.error || typeof parsed.error !== 'object') {
+    return null;
+  }
+  const code =
+    typeof parsed.error.code === 'string' && parsed.error.code.trim()
+      ? parsed.error.code.trim()
+      : '';
+  const message =
+    typeof parsed.error.message === 'string' && parsed.error.message.trim()
+      ? parsed.error.message.trim()
+      : fallbackMessage;
+  return new Error(code ? `[${code}] ${message}` : message);
+}
+
 const NOTICE_PAYLOAD_MAPPINGS: ReadonlyArray<
   readonly [NonNullable<NoticeFrame__Output['payload']>, string]
 > = [
@@ -732,70 +933,138 @@ const NOTICE_PAYLOAD_MAPPINGS: ReadonlyArray<
   ['subSessionChanged', 'sub_session_changed'],
 ];
 
+const SESSION_EVENT_MAPPINGS: ReadonlyArray<
+  readonly [NonNullable<SessionServerFrame__Output['event']>, string]
+> = [
+  ['watchAttached', 'watch_attached'],
+  ['heartbeat', 'heartbeat'],
+  ['streamGap', 'stream_gap'],
+  ['userTurnCommitted', 'user_turn_committed'],
+  ['steerCommitted', 'steer_committed'],
+  ['followUpCommitted', 'follow_up_committed'],
+  ['turnAborted', 'turn_aborted'],
+  ['textDelta', 'text_delta'],
+  ['thinkingDelta', 'thinking_delta'],
+  ['toolCallStarted', 'tool_call_started'],
+  ['toolCallDelta', 'tool_call_delta'],
+  ['toolCallCompleted', 'tool_call_completed'],
+  ['approvalRequested', 'approval_requested'],
+  ['approvalResolved', 'approval_resolved'],
+  ['usageUpdated', 'usage_updated'],
+  ['turnSettled', 'turn_settled'],
+  ['slashCommandOutput', 'slash_command_output'],
+  ['systemNotice', 'system_notice'],
+  ['configOptionsUpdated', 'config_options_updated'],
+  ['queueUpdated', 'queue_updated'],
+];
+
 /**
- * 归一化 Connect-Web `SessionServerFrame` 中的 `PendingApproval`（补齐 `syncProjectIds ?? []` 等字段）。
+ * 归一化 Connect-Web / Proto3 JSON `SessionServerFrame`（兼容 camelCase 与 snake_case 载荷，
+ * 自动补齐 `oneof` 判别字段 `event` 及 `watchAttached` / `approvalRequested` 等嵌套默认数组字段）。
  */
 export function normalizeSessionServerFrame(
-  raw: SessionServerFrame__Output,
+  raw: SessionServerFrame__Output | Record<string, unknown>,
 ): SessionServerFrame__Output {
-  if (raw.event === 'approvalRequested' && raw.approvalRequested?.approval) {
-    return {
-      ...raw,
-      approvalRequested: {
-        ...raw.approvalRequested,
-        approval: normalizePendingApproval(raw.approvalRequested.approval),
-      },
-    };
+  const rec = raw as Record<string, unknown>;
+  const normalized: Record<string, unknown> = {
+    ...rec,
+    sessionId: String(rec.sessionId ?? rec.session_id ?? ''),
+    seq: String(rec.seq ?? '0'),
+    timestampUnixMs: String(rec.timestampUnixMs ?? rec.timestamp_unix_ms ?? '0'),
+    turnId: String(rec.turnId ?? rec.turn_id ?? ''),
+  };
+
+  let detectedEvent =
+    typeof rec.event === 'string' && rec.event.length > 0
+      ? (rec.event as NonNullable<SessionServerFrame__Output['event']>)
+      : undefined;
+
+  for (const [camelKey, snakeKey] of SESSION_EVENT_MAPPINGS) {
+    const val = rec[camelKey] ?? rec[snakeKey];
+    if (val && typeof val === 'object') {
+      if (camelKey === 'approvalRequested') {
+        const reqObj = val as Record<string, unknown>;
+        const rawApproval = reqObj.approval;
+        normalized.approvalRequested = rawApproval
+          ? {
+              ...reqObj,
+              approval: normalizePendingApproval(
+                rawApproval as Parameters<typeof normalizePendingApproval>[0],
+              ),
+            }
+          : reqObj;
+      } else if (camelKey === 'watchAttached') {
+        const wa = val as Record<string, unknown>;
+        const rawApprovals = wa.pendingApprovals ?? wa.pending_approvals;
+        const rawCaps = wa.harnessCapabilities ?? wa.harness_capabilities;
+        normalized.watchAttached = {
+          ...wa,
+          daemonEpoch: String(wa.daemonEpoch ?? wa.daemon_epoch ?? ''),
+          latestSeq: String(wa.latestSeq ?? wa.latest_seq ?? '0'),
+          replayFromSeq: String(wa.replayFromSeq ?? wa.replay_from_seq ?? '0'),
+          harnessKind: wa.harnessKind ?? wa.harness_kind ?? 'HARNESS_KIND_UNSPECIFIED',
+          harnessCapabilities:
+            rawCaps !== undefined
+              ? normalizeHarnessCapabilities(
+                  rawCaps as Parameters<typeof normalizeHarnessCapabilities>[0],
+                )
+              : null,
+          activeTurnId: String(wa.activeTurnId ?? wa.active_turn_id ?? ''),
+          turnStatus: wa.turnStatus ?? wa.turn_status ?? 'TURN_STATUS_UNSPECIFIED',
+          pendingApprovals: Array.isArray(rawApprovals)
+            ? rawApprovals.map((item) =>
+                normalizePendingApproval(item as Parameters<typeof normalizePendingApproval>[0]),
+              )
+            : [],
+          configOptions: normalizeSessionConfigOptions(wa.configOptions ?? wa.config_options),
+        };
+      } else if (camelKey === 'configOptionsUpdated') {
+        const updatedObj = val as Record<string, unknown>;
+        normalized.configOptionsUpdated = {
+          configOptions: normalizeSessionConfigOptions(
+            updatedObj.configOptions ?? updatedObj.config_options,
+          ),
+        };
+      } else if (camelKey === 'queueUpdated') {
+        const qObj = val as Record<string, unknown>;
+        const rawSteer = qObj.steering;
+        const rawFollow = qObj.followUp ?? qObj.follow_up;
+        normalized.queueUpdated = {
+          steering: Array.isArray(rawSteer)
+            ? rawSteer.filter((v): v is string => typeof v === 'string')
+            : [],
+          followUp: Array.isArray(rawFollow)
+            ? rawFollow.filter((v): v is string => typeof v === 'string')
+            : [],
+        };
+      } else if (camelKey === 'userTurnCommitted') {
+        const utc = val as Record<string, unknown>;
+        normalized.userTurnCommitted = {
+          ...utc,
+          messageId: String(utc.messageId ?? utc.message_id ?? ''),
+          clientCmdId: String(utc.clientCmdId ?? utc.client_cmd_id ?? ''),
+          clientId: String(utc.clientId ?? utc.client_id ?? ''),
+          prompt: String(utc.prompt ?? ''),
+          mentions: Array.isArray(utc.mentions)
+            ? utc.mentions.filter((v): v is string => typeof v === 'string')
+            : [],
+          attachments: Array.isArray(utc.attachments) ? utc.attachments : [],
+        };
+      } else {
+        normalized[camelKey] = val;
+      }
+
+      if (!detectedEvent) {
+        detectedEvent = camelKey;
+      }
+    }
   }
-  if (raw.event === 'watchAttached' && raw.watchAttached) {
-    return {
-      ...raw,
-      watchAttached: {
-        ...raw.watchAttached,
-        pendingApprovals: Array.isArray(raw.watchAttached.pendingApprovals)
-          ? raw.watchAttached.pendingApprovals.map((item) => normalizePendingApproval(item))
-          : [],
-        configOptions: normalizeSessionConfigOptions(raw.watchAttached.configOptions),
-      },
-    };
+
+  if (detectedEvent) {
+    normalized.event = detectedEvent;
   }
-  const rec = raw as unknown as Record<string, unknown>;
-  const rawConfigUpdated = rec.configOptionsUpdated ?? rec.config_options_updated;
-  if (
-    (raw.event === 'configOptionsUpdated' || (!raw.event && rawConfigUpdated)) &&
-    rawConfigUpdated &&
-    typeof rawConfigUpdated === 'object'
-  ) {
-    const updatedObj = rawConfigUpdated as Record<string, unknown>;
-    return {
-      ...raw,
-      event: 'configOptionsUpdated',
-      configOptionsUpdated: {
-        configOptions: normalizeSessionConfigOptions(
-          updatedObj.configOptions ?? updatedObj.config_options,
-        ),
-      },
-    };
-  }
-  const rawQueueUpdated = rec.queueUpdated ?? rec.queue_updated;
-  if (
-    (raw.event === 'queueUpdated' || (!raw.event && rawQueueUpdated)) &&
-    rawQueueUpdated &&
-    typeof rawQueueUpdated === 'object'
-  ) {
-    const qObj = rawQueueUpdated as Record<string, unknown>;
-    const rawSteer = qObj.steering;
-    const rawFollow = qObj.followUp ?? qObj.follow_up;
-    return {
-      ...raw,
-      event: 'queueUpdated',
-      queueUpdated: {
-        steering: Array.isArray(rawSteer) ? rawSteer.filter((v): v is string => typeof v === 'string') : [],
-        followUp: Array.isArray(rawFollow) ? rawFollow.filter((v): v is string => typeof v === 'string') : [],
-      },
-    };
-  }
-  return raw;
+
+  return normalized as unknown as SessionServerFrame__Output;
 }
 
 /**

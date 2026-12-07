@@ -5,10 +5,20 @@
  * 本模块仅作为 `platform/web` 子系统的内部连接流程辅助（`@internal`）：
  * - 对浏览器不可用的模式（`persistent`、`ephemeral`、`ssh_tunnel`、`direct_tcp`）
  *   同步/异步抛出 {@link UnsupportedInWebRuntimeError}；
- * - 处理 `hub_zk_relay` 预留中继扩展点与 `connect_https` 握手 + Harness 列表探测。
+ * - 完整实现浏览器端 `hub_zk_relay`（TOFU 校验 → WSS → Noise NK → YamuxClient → HTTP/1.1 `fetchImpl`）
+ *   与 `connect_https` 两种远端传输通道的握手与 Harness 列表探测。
  */
 
 import type { Transport } from '@connectrpc/connect';
+import {
+  assertSafeHubControlUrl,
+  base64ToBytes,
+  CURVE25519_PUBKEY_BYTES,
+  verifyTofuPubKey,
+  type BinaryTransport,
+  type TofuStore,
+  type YamuxClientOptions,
+} from '@shared/relay';
 import type {
   ConnectionConfig,
   ConnectionState,
@@ -17,6 +27,14 @@ import type {
   HubZkRelayRemoteConfig,
 } from '@shared/types/index';
 import { UnsupportedInWebRuntimeError } from '../capabilities';
+import type { WebHubOpenRelaySessionTicket } from './hub-client';
+import {
+  buildBrowserRelayWsUrl,
+  HUB_RELAY_VIRTUAL_BASE_URL,
+  openBrowserHubRelaySession,
+  type BrowserHubRelaySession,
+  type BrowserWebSocketFactory,
+} from './hub-relay-fetch';
 import {
   createAuthTransport,
   invokeConnectUnary,
@@ -24,8 +42,30 @@ import {
 } from './rpc';
 
 // ==============================
-// 内部连接建立上下文与结果接口（@internal）
+// 内部连接建立上下文与中继依赖接口（@internal）
 // ==============================
+
+/**
+ * 浏览器端 `hub_zk_relay` 零知识隧道建连依赖集合。
+ *
+ * @internal
+ */
+export interface WebHubRelayConnectDeps {
+  /** 浏览器本地 TOFU 公钥信任库（防御性二次核验，阻止公钥篡改）。 */
+  readonly tofuStore?: TofuStore;
+  /** 当连接配置未自带一次性票据或静态公钥时，通过已登录 Hub 客户端申请票据。 */
+  readonly openRelaySession?: (daemonId: string) => Promise<WebHubOpenRelaySessionTicket>;
+  /** 可选自定义浏览器 `WebSocket` 构造工厂（测试注入用）。 */
+  readonly webSocketFactory?: BrowserWebSocketFactory;
+  /** 可选自定义 `BinaryTransport` 创建器（离线单元测试注入用）。 */
+  readonly createBinaryTransport?: (wsUrl: string, timeoutMs: number) => Promise<BinaryTransport>;
+  /** 可选 `YamuxClient` 参数覆盖。 */
+  readonly yamuxOptions?: YamuxClientOptions;
+  /** 可选建连与握手超时毫秒数。 */
+  readonly connectTimeoutMs?: number;
+  /** 当活跃中继隧道意外断开或收到 `GoAway` 时的清理与状态通知回调。 */
+  readonly onRelaySessionClosed?: (session: BrowserHubRelaySession, error?: Error) => void;
+}
 
 /**
  * 执行 Web 连接握手时由 `WebConnectAdapter` 注入的状态与钩子上下文。
@@ -37,21 +77,25 @@ export interface EstablishWebConnectionContext {
   readonly clientId: string;
   /** 可选自定义 `fetch` 实现。 */
   readonly fetchImpl?: typeof globalThis.fetch;
-  /** 可选 VerdorHub 零知识中继连接扩展钩子。 */
+  /** 可选外部覆写的 VerdorHub 零知识中继连接扩展钩子（优先于内置浏览器隧道，供测试定制）。 */
   readonly hubZkRelayConnector?: (
     config: HubZkRelayRemoteConfig,
   ) => Promise<HandshakeResponse__Output>;
+  /** 内置纯浏览器 `hub_zk_relay` 隧道建连依赖。 */
+  readonly hubRelayDeps?: WebHubRelayConnectDeps;
   /** 读取适配器当前持有的连接状态快照。 */
   readonly getConnectionState: () => ConnectionState;
   /** 发射最新连接状态给所有订阅者。 */
   readonly emitConnectionState: (next: ConnectionState) => void;
-  /** 在发起 Connect HTTPS 握手前写入激活传输配置。 */
+  /** 在发起 Connect 握手前写入激活传输配置（含可选隧道专属 `activeFetchImpl` 与会话句柄）。 */
   readonly onTransportReady: (info: {
     connectBaseUrl: string;
     bearerToken: string | null;
     connectTransport: Transport;
+    activeFetchImpl?: typeof globalThis.fetch | null;
+    relaySession?: BrowserHubRelaySession | null;
   }) => void;
-  /** 当 Connect HTTPS 握手失败时清空已创建的传输配置。 */
+  /** 当握手失败时清空已创建的传输配置。 */
   readonly onTransportCleared: () => void;
 }
 
@@ -102,50 +146,7 @@ export async function establishWebConnection(
   }
 
   if (remote.transport === 'hub_zk_relay') {
-    ctx.emitConnectionState({
-      ...ctx.getConnectionState(),
-      status: 'connecting',
-      mode: 'remote',
-      transportLabel: '中继加密连接',
-      endpointAddress: `${remote.hubUrl}#${remote.nodeId}`,
-      error: null,
-    });
-
-    if (!ctx.hubZkRelayConnector) {
-      const message =
-        '中继加密连接服务暂未启用，请改用 HTTPS 直连或稍后再试';
-      ctx.emitConnectionState({
-        ...ctx.getConnectionState(),
-        status: 'error',
-        error: message,
-      });
-      throw new Error(message);
-    }
-
-    try {
-      const handshake = await ctx.hubZkRelayConnector(remote);
-      const connected: ConnectionState = {
-        status: 'connected',
-        mode: 'remote',
-        transportLabel: 'VerdorHub ZK Relay',
-        endpointAddress: `${remote.hubUrl}#${remote.nodeId}`,
-        clientId: ctx.clientId,
-        handshake,
-        harnesses: [],
-        error: null,
-        connectedAtUnixMs: Date.now(),
-      };
-      ctx.emitConnectionState(connected);
-      return connected;
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      ctx.emitConnectionState({
-        ...ctx.getConnectionState(),
-        status: 'error',
-        error: message,
-      });
-      throw err;
-    }
+    return establishHubZkRelayConnection(remote, ctx);
   }
 
   // connect_https 直连分支
@@ -159,6 +160,8 @@ export async function establishWebConnection(
     connectBaseUrl: baseUrl,
     bearerToken: remote.bearerToken,
     connectTransport: transport,
+    activeFetchImpl: null,
+    relaySession: null,
   });
 
   ctx.emitConnectionState({
@@ -177,25 +180,18 @@ export async function establishWebConnection(
   };
 
   try {
-    const handshake = await invokeConnectUnary<
-      { clientId: string; clientName: string; protocolVersion: number },
+    const rawHandshake = await invokeConnectUnary<
+      { clientKind: string; clientId: string; clientName: string; protocolVersion: number },
       HandshakeResponse__Output
     >(endpoint, 'verdor.core.v1.NodeService', 'Handshake', {
+      clientKind: 'web',
       clientId: ctx.clientId,
       clientName: 'VerdorWeb',
       protocolVersion: 1,
     });
+    const handshake = normalizeHandshakeResponse(rawHandshake);
 
-    let harnesses: HarnessInfo__Output[] = [];
-    try {
-      const res = await invokeConnectUnary<
-        { forceProbe: boolean },
-        { harnesses?: HarnessInfo__Output[] }
-      >(endpoint, 'verdor.core.v1.NodeService', 'ListHarnesses', { forceProbe: false });
-      harnesses = res.harnesses ?? [];
-    } catch {
-      harnesses = [];
-    }
+    const harnesses = await probeHarnesses(endpoint);
 
     const nextState: ConnectionState = {
       status: 'connected',
@@ -219,5 +215,244 @@ export async function establishWebConnection(
       error: message,
     });
     throw err;
+  }
+}
+
+// ==============================
+// 私有 Hub ZK Relay 浏览器隧道建立与握手辅助
+// ==============================
+
+const DEFAULT_HUB_RELAY_WS_PATH = '/bridge/v1/relay/client';
+
+async function establishHubZkRelayConnection(
+  remote: HubZkRelayRemoteConfig,
+  ctx: EstablishWebConnectionContext,
+): Promise<ConnectionState> {
+  const daemonId = remote.nodeId?.trim() ?? '';
+  const initialAddress = remote.hubUrl
+    ? `hub://${safeExtractHost(remote.hubUrl)}/${daemonId}`
+    : daemonId;
+
+  ctx.emitConnectionState({
+    ...ctx.getConnectionState(),
+    status: 'connecting',
+    mode: 'remote',
+    transportLabel: '中继加密连接',
+    endpointAddress: initialAddress,
+    error: null,
+  });
+
+  // 兼容外部显式注入的自定义 hubZkRelayConnector 钩子（如单元测试自定义桩）
+  if (ctx.hubZkRelayConnector) {
+    try {
+      const handshake = normalizeHandshakeResponse(await ctx.hubZkRelayConnector(remote));
+      const connected: ConnectionState = {
+        status: 'connected',
+        mode: 'remote',
+        transportLabel: '中继加密连接',
+        endpointAddress: initialAddress,
+        clientId: ctx.clientId,
+        handshake,
+        harnesses: [],
+        error: null,
+        connectedAtUnixMs: Date.now(),
+      };
+      ctx.emitConnectionState(connected);
+      return connected;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      ctx.emitConnectionState({
+        ...ctx.getConnectionState(),
+        status: 'error',
+        error: message,
+      });
+      throw err;
+    }
+  }
+
+  let relaySession: BrowserHubRelaySession | null = null;
+  try {
+    if (!daemonId) {
+      throw new Error('中继加密连接缺少目标设备 ID（nodeId）');
+    }
+
+    let normalizedHubUrl = remote.hubUrl?.trim() ? assertSafeHubControlUrl(remote.hubUrl) : '';
+    let clientTicket = remote.relayToken?.trim() ?? '';
+    let relayWsPath = remote.relayWsPath?.trim() || DEFAULT_HUB_RELAY_WS_PATH;
+    let daemonPubKeyBytes: Uint8Array | null = null;
+
+    if (remote.daemonStaticPubKey?.trim()) {
+      daemonPubKeyBytes = decodeDaemonStaticPubKey(remote.daemonStaticPubKey.trim());
+    }
+
+    if (!clientTicket || !daemonPubKeyBytes) {
+      if (!ctx.hubRelayDeps?.openRelaySession) {
+        throw new Error('中继加密连接缺少一次性会话票据或目标设备公钥，请先登录 VerdorHub 账号');
+      }
+      const ticket = await ctx.hubRelayDeps.openRelaySession(daemonId);
+      normalizedHubUrl = assertSafeHubControlUrl(ticket.hubUrl);
+      clientTicket = ticket.clientTicket;
+      daemonPubKeyBytes = ticket.daemonStaticPubKeyBytes;
+      relayWsPath = ticket.relayWsPath || DEFAULT_HUB_RELAY_WS_PATH;
+    }
+
+    if (!normalizedHubUrl) {
+      throw new Error('中继加密连接缺少有效的 VerdorHub 服务地址');
+    }
+    normalizedHubUrl = assertSafeHubControlUrl(normalizedHubUrl);
+
+    // 防御性 TOFU 校验：即使绕过 connectNode 直接调用 adapter.connect 也绝不跳过公钥钉扎防线
+    if (ctx.hubRelayDeps?.tofuStore) {
+      await verifyTofuPubKey(
+        ctx.hubRelayDeps.tofuStore,
+        normalizedHubUrl,
+        daemonId,
+        daemonPubKeyBytes,
+      );
+    }
+
+    const wsUrl = buildBrowserRelayWsUrl(normalizedHubUrl, relayWsPath, clientTicket);
+    let sessionRef: BrowserHubRelaySession | null = null;
+    let earlyDisconnect: { fired: boolean; error?: Error } | null = null;
+
+    relaySession = await openBrowserHubRelaySession({
+      wsUrl,
+      remoteStaticPubKey: daemonPubKeyBytes,
+      connectTimeoutMs: ctx.hubRelayDeps?.connectTimeoutMs,
+      webSocketFactory: ctx.hubRelayDeps?.webSocketFactory,
+      createBinaryTransport: ctx.hubRelayDeps?.createBinaryTransport,
+      yamuxOptions: ctx.hubRelayDeps?.yamuxOptions,
+      onDisconnect: (err) => {
+        if (sessionRef) {
+          ctx.hubRelayDeps?.onRelaySessionClosed?.(sessionRef, err);
+        } else {
+          earlyDisconnect = { fired: true, error: err };
+        }
+      },
+    });
+    sessionRef = relaySession;
+
+    const connectTransport = createAuthTransport(
+      {
+        transport: 'connect_https',
+        baseUrl: HUB_RELAY_VIRTUAL_BASE_URL,
+        bearerToken: '',
+      },
+      relaySession.fetch,
+    );
+
+    ctx.onTransportReady({
+      connectBaseUrl: HUB_RELAY_VIRTUAL_BASE_URL,
+      bearerToken: null,
+      connectTransport,
+      activeFetchImpl: relaySession.fetch,
+      relaySession,
+    });
+
+    if (earlyDisconnect) {
+      const captured: { fired: boolean; error?: Error } = earlyDisconnect;
+      ctx.hubRelayDeps?.onRelaySessionClosed?.(sessionRef, captured.error);
+      throw captured.error ?? new Error('中继加密隧道在初始化阶段意外断开');
+    }
+
+    const endpoint = {
+      baseUrl: HUB_RELAY_VIRTUAL_BASE_URL,
+      bearerToken: null,
+      fetchImpl: relaySession.fetch,
+    };
+
+    const rawHandshake = await invokeConnectUnary<
+      { clientKind: string; clientId: string; clientVersion: string; protocolVersion: number },
+      HandshakeResponse__Output
+    >(endpoint, 'verdor.core.v1.NodeService', 'Handshake', {
+      clientKind: 'web',
+      clientId: ctx.clientId,
+      clientVersion: 'web',
+      protocolVersion: 1,
+    });
+    const handshake = normalizeHandshakeResponse(rawHandshake);
+    const harnesses = await probeHarnesses(endpoint);
+
+    const endpointAddress = `hub://${safeExtractHost(normalizedHubUrl)}/${daemonId}`;
+    const connected: ConnectionState = {
+      status: 'connected',
+      mode: 'remote',
+      transportLabel: '中继加密连接',
+      endpointAddress,
+      clientId: ctx.clientId,
+      handshake,
+      harnesses,
+      error: null,
+      connectedAtUnixMs: Date.now(),
+    };
+    ctx.emitConnectionState(connected);
+    return connected;
+  } catch (err) {
+    if (relaySession) {
+      await relaySession.close().catch(() => undefined);
+    }
+    ctx.onTransportCleared();
+    const message = err instanceof Error ? err.message : String(err);
+    ctx.emitConnectionState({
+      ...ctx.getConnectionState(),
+      status: 'error',
+      error: message,
+    });
+    throw err;
+  }
+}
+
+async function probeHarnesses(endpoint: {
+  baseUrl: string;
+  bearerToken: string | null;
+  fetchImpl?: typeof globalThis.fetch;
+}): Promise<HarnessInfo__Output[]> {
+  try {
+    const res = await invokeConnectUnary<
+      { forceProbe: boolean },
+      { harnesses?: HarnessInfo__Output[] }
+    >(endpoint, 'verdor.core.v1.NodeService', 'ListHarnesses', { forceProbe: false });
+    return Array.isArray(res.harnesses) ? res.harnesses : [];
+  } catch {
+    return [];
+  }
+}
+
+function normalizeHandshakeResponse(
+  raw: Partial<HandshakeResponse__Output>,
+): HandshakeResponse__Output {
+  return {
+    protocolVersion: typeof raw.protocolVersion === 'number' ? raw.protocolVersion : 1,
+    daemonId: typeof raw.daemonId === 'string' ? raw.daemonId : '',
+    daemonEpoch: typeof raw.daemonEpoch === 'string' ? raw.daemonEpoch : '',
+    hostname: typeof raw.hostname === 'string' ? raw.hostname : '',
+    capabilities: Array.isArray(raw.capabilities) ? raw.capabilities : [],
+    ephemeral: Boolean(raw.ephemeral),
+    daemonVersion: typeof raw.daemonVersion === 'string' ? raw.daemonVersion : '',
+  };
+}
+
+function decodeDaemonStaticPubKey(raw: string): Uint8Array {
+  if (/^[0-9a-fA-F]{64}$/.test(raw)) {
+    const out = new Uint8Array(CURVE25519_PUBKEY_BYTES);
+    for (let i = 0; i < CURVE25519_PUBKEY_BYTES; i++) {
+      out[i] = Number.parseInt(raw.slice(i * 2, i * 2 + 2), 16);
+    }
+    return out;
+  }
+  const bytes = base64ToBytes(raw);
+  if (bytes.length !== CURVE25519_PUBKEY_BYTES) {
+    throw new Error(
+      `目标设备静态公钥长度非法（期望 ${CURVE25519_PUBKEY_BYTES} 字节，实际 ${bytes.length} 字节）`,
+    );
+  }
+  return bytes;
+}
+
+function safeExtractHost(urlStr: string): string {
+  try {
+    return new URL(urlStr).host || urlStr;
+  } catch {
+    return urlStr;
   }
 }

@@ -43,11 +43,20 @@ win:
   icon: resources/icons/icon.ico
   target:
     - nsis
-  artifactName: Verdor-Setup-${version}-${arch}.${ext}
+    - zip
+  artifactName: Verdor-${version}-win-${arch}.${ext}
+
+nsis:
+  artifactName: Verdor-Setup-${version}-win-${arch}.${ext}
+  oneClick: false
+  allowToChangeInstallationDirectory: true
 
 linux:
   icon: resources/icons/icon.png
   category: Development
   target:
     - AppImage
-  artifactName: Verdor-${version}-${arch}.${ext}
+    - deb
+    - rpm
+    - tar.gz
+  artifactName: Verdor-${version}-linux-${arch}.${ext}

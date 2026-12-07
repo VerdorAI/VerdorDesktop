@@ -29,7 +29,7 @@
  * @packageDocumentation
  */
 
-import { app, nativeImage } from 'electron';
+import { app, nativeImage, safeStorage } from 'electron';
 import {
   acquireSingleInstanceLock,
   installAppSessionPermissions,
@@ -49,6 +49,7 @@ import {
   registerPluginProtocolHandler,
   registerPluginProtocolScheme,
 } from './protocol';
+import { cleanupStaleRelaySockets } from './transport';
 import { DesktopUpdaterService } from './updater';
 
 // ==============================
@@ -90,7 +91,10 @@ if (hasSingleInstanceLock) {
       }
     }
 
-    const connectionManager = new ConnectionManager();
+    // 清扫上次异常退出可能残留的孤儿 Hub 中继本地桥接套接字
+    cleanupStaleRelaySockets();
+
+    const connectionManager = new ConnectionManager({ hubSafeStorage: safeStorage });
     const updaterService = new DesktopUpdaterService(connectionManager);
     const browserSurfaces = new BrowserSurfaceManager(
       () => windowManager?.getMainWindow() ?? null,

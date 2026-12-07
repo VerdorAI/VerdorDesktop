@@ -170,6 +170,8 @@ export interface HubZkRelayRemoteConfig {
   relayToken?: string;
   /** 预期匹配的远端守护进程 Noise NK 静态公钥（十六进制或 Base64 编码）。 */
   daemonStaticPubKey?: string;
+  /** 可选的中继数据面 WebSocket 路径（如 `/bridge/v1/relay/client`，由 `OpenRelaySession` 下发）。 */
+  relayWsPath?: string;
 }
 
 /**

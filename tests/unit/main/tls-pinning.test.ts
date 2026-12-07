@@ -9,8 +9,6 @@ import {
 } from '../../../src/main/transport/direct-tls';
 import {
   dialHubE2eeTransport,
-  HUB_E2EE_NOT_IMPLEMENTED,
-  HubE2eeNotImplementedError,
 } from '../../../src/main/transport/hub-e2ee';
 
 function makeMockCert(raw: Buffer): tls.PeerCertificate {
@@ -92,19 +90,13 @@ describe('main/transport/direct-tls certificate SHA-256 pinning', () => {
     expect(() => parseHostPort('[::1]7443')).toThrow();
   });
 
-  it('exposes reserved Hub E2EE transport with explicit HUB_E2EE_NOT_IMPLEMENTED error code', async () => {
+  it('validates required ticket/pubkey when dialing Hub E2EE transport without HubRpcService', async () => {
     await expect(
       dialHubE2eeTransport({
         transport: 'hub_zk_relay',
         hubUrl: 'wss://hub.example.com',
         nodeId: 'node-studio-01',
       }),
-    ).rejects.toMatchObject({
-      name: 'HubE2eeNotImplementedError',
-      code: HUB_E2EE_NOT_IMPLEMENTED,
-    });
-
-    const err = new HubE2eeNotImplementedError('node-1');
-    expect(err.code).toBe(HUB_E2EE_NOT_IMPLEMENTED);
+    ).rejects.toThrow(/缺少一次性会话票据或目标节点静态公钥/);
   });
 });

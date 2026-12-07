@@ -123,6 +123,7 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
   // 节点切换 / 档案连接 / 中继刷新单调代次守卫与错误反馈
   const [remoteActionError, setRemoteActionError] = React.useState<string | null>(null);
   const [refreshingHub, setRefreshingHub] = React.useState(false);
+  const [hubRefreshSignal, setHubRefreshSignal] = React.useState(0);
   const actionGenRef = React.useRef(0);
   const activeNodeKeyRef = React.useRef(nodeKey);
   activeNodeKeyRef.current = nodeKey;
@@ -391,6 +392,7 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
     const expectedNodeKey = activeNodeKeyRef.current;
     setRefreshingHub(true);
     setRemoteActionError(null);
+    setHubRefreshSignal((prev) => prev + 1);
     try {
       await hydrateConnectionState();
       if (actionGenRef.current !== gen || activeNodeKeyRef.current !== expectedNodeKey) return;
@@ -398,7 +400,7 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
       if (storeErr) {
         setRemoteActionError(storeErr);
       } else {
-        pushToast('已刷新设备与中继连接状态');
+        pushToast('已刷新设备与 VerdorHub 账号状态');
       }
     } catch (err) {
       if (actionGenRef.current !== gen || activeNodeKeyRef.current !== expectedNodeKey) return;
@@ -751,6 +753,7 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
             </span>
           </div>
           <HubAccountCard
+            refreshSignal={hubRefreshSignal}
             onConnected={() => pushToast('已通过 VerdorHub 端到端加密中继连接远端设备')}
           />
         </div>

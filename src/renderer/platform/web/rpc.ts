@@ -10,6 +10,7 @@
 import type { Interceptor, Transport } from '@connectrpc/connect';
 import { createConnectTransport } from '@connectrpc/connect-web';
 import type { ConnectHttpsRemoteConfig } from '@shared/types/index';
+import { HUB_RELAY_VIRTUAL_HOST } from './hub-relay-fetch';
 
 // ==============================
 // 内部连接端点配置接口（@internal）
@@ -45,6 +46,58 @@ export function normalizeBaseUrl(rawUrl: string): string {
 }
 
 /**
+ * 判断目标 URL 是否指向仅存在于 Noise 加密隧道内部的虚拟中继主机 `verdor-relay.internal`。
+ *
+ * @internal
+ */
+export function isVirtualRelayUrl(rawUrl: string | null | undefined): boolean {
+  if (!rawUrl) {
+    return false;
+  }
+  try {
+    const hostname = new URL(rawUrl).hostname.toLowerCase();
+    return (
+      hostname === HUB_RELAY_VIRTUAL_HOST ||
+      hostname.endsWith(`.${HUB_RELAY_VIRTUAL_HOST}`)
+    );
+  } catch {
+    return rawUrl.toLowerCase().includes(HUB_RELAY_VIRTUAL_HOST);
+  }
+}
+
+/**
+ * 安全解析给定端点应使用的 `fetch` 函数，严防虚拟中继地址回落至普通明网 `globalThis.fetch`。
+ *
+ * @internal
+ * @throws `Error` 当端点未连接、虚拟中继地址缺少专属加密 `fetchImpl` 或环境缺失 `fetch` 时立即抛出
+ */
+export function resolveEndpointFetcher(
+  endpoint: ConnectEndpointConfig,
+  targetUrl?: string,
+): typeof globalThis.fetch {
+  if (!endpoint.baseUrl) {
+    throw new Error('当前 Web 客户端尚未连接至远端节点');
+  }
+
+  const effectiveUrl = targetUrl ?? endpoint.baseUrl;
+  if (isVirtualRelayUrl(effectiveUrl)) {
+    if (
+      typeof endpoint.fetchImpl !== 'function' ||
+      endpoint.fetchImpl === globalThis.fetch
+    ) {
+      throw new Error('连接已关闭：加密中继通道不可用，已阻止向普通网络回落请求');
+    }
+    return endpoint.fetchImpl;
+  }
+
+  const fetcher = endpoint.fetchImpl ?? globalThis.fetch;
+  if (typeof fetcher !== 'function') {
+    throw new Error('当前运行环境缺少 fetch API，无法发起 Connect-Web RPC 请求');
+  }
+  return fetcher;
+}
+
+/**
  * 创建携带 Bearer Authorization 拦截器的 Connect-Web 传输实例。
  *
  * @internal
@@ -57,6 +110,12 @@ export function createAuthTransport(
   fetchImpl?: typeof globalThis.fetch,
 ): Transport {
   const baseUrl = normalizeBaseUrl(config.baseUrl);
+  if (
+    isVirtualRelayUrl(baseUrl) &&
+    (typeof fetchImpl !== 'function' || fetchImpl === globalThis.fetch)
+  ) {
+    throw new Error('连接已关闭：加密中继通道不可用，已阻止向普通网络回落请求');
+  }
   const token = config.bearerToken;
 
   const authInterceptor: Interceptor = (next) => async (req) => {
@@ -78,8 +137,8 @@ export function createAuthTransport(
  * 发起单次 Connect Protocol v1 JSON 一元（Unary）RPC 请求。
  *
  * @remarks
- * 当 `endpoint.baseUrl` 为空（尚未连接）、运行环境缺失 `fetch` 函数或服务端返回非 2xx HTTP
- * 状态码时，抛出带上下文说明的 `Error` 并附带响应正文摘要。
+ * 当 `endpoint.baseUrl` 为空（尚未连接）、虚拟中继端点缺少加密 `fetchImpl`、
+ * 运行环境缺失 `fetch` 函数或服务端返回非 2xx HTTP 状态码时，抛出带上下文说明的 `Error`。
  *
  * @internal
  * @typeParam TReq - 请求体对象类型
@@ -100,10 +159,8 @@ export async function invokeConnectUnary<TReq extends object, TRes>(
     throw new Error('当前 Web 客户端尚未连接至远端 Connect HTTPS Daemon 节点');
   }
 
-  const fetcher = endpoint.fetchImpl ?? globalThis.fetch;
-  if (typeof fetcher !== 'function') {
-    throw new Error('当前运行环境缺少 fetch API，无法发起 Connect-Web RPC 请求');
-  }
+  const targetUrl = `${endpoint.baseUrl}/${service}/${method}`;
+  const fetcher = resolveEndpointFetcher(endpoint, targetUrl);
 
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -113,7 +170,7 @@ export async function invokeConnectUnary<TReq extends object, TRes>(
     headers.Authorization = `Bearer ${endpoint.bearerToken}`;
   }
 
-  const response = await fetcher(`${endpoint.baseUrl}/${service}/${method}`, {
+  const response = await fetcher(targetUrl, {
     method: 'POST',
     headers,
     body: JSON.stringify(payload),

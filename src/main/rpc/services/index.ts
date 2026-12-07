@@ -13,7 +13,7 @@
  * - {@link BackgroundRpcService}：用户终端创建、后台任务列表与 PTY 交互控制（终止任务时联动 {@link ../stream-hub#RpcStreamHub.unwatchBackground | RpcStreamHub.unwatchBackground}）；
  * - {@link WorkspaceRpcService}：工作区 `@` 引用补全、Git 状态、Worktree、Skills 与斜杠命令查询；
  * - {@link ConfigRpcService}：严格脱敏的配置摘要、节点身份与运行诊断查询（不接触明文密钥）；
- * - {@link HubRpcService}：面向未来 `verdor.hub.v1` 云端账号（{@link HubAccountSession}）、节点目录（{@link HubNodeDirectoryEntry}）与中继票据（{@link HubRelayTicket}）的预留门面（Phase 1 显式抛出 `HUB_E2EE_NOT_IMPLEMENTED`）；
+ * - {@link HubRpcService}：面向 `verdor.hub.v1` 云端账号认证、强制 MFA、中继令牌、设备目录与中继票据（{@link HubOpenRelaySessionTicket}）的主进程服务；
  * - {@link PluginRpcService}：插件列表、信任授权、静态资产读取、声明式 UI 与链接悬停预览（按端点缓存 `UNIMPLEMENTED` 状态码并优雅降级）。
  *
  * ## 错误与降级契约
@@ -28,10 +28,11 @@
 export { BackgroundRpcService } from './background.service';
 export { ConfigRpcService } from './config.service';
 export {
+  ACCESS_TOKEN_REFRESH_LEAD_MS,
+  HubRpcError,
   HubRpcService,
-  type HubAccountSession,
-  type HubNodeDirectoryEntry,
-  type HubRelayTicket,
+  type HubOpenRelaySessionTicket,
+  type HubRpcServiceOptions,
 } from './hub.service';
 export { NodeRpcService } from './node.service';
 export { PluginRpcService } from './plugin.service';

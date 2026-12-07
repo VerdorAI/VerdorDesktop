@@ -21,3 +21,16 @@
  */
 
 export { DesktopStore, type WindowBoundsState } from './desktop-store';
+export {
+  HubSessionSecurityError,
+  HubSessionStore,
+  type HubSessionSaveResult,
+  type PersistedHubSession,
+  type SafeStorageAdapter,
+} from './hub-session';
+export {
+  KNOWN_DAEMONS_SCHEMA_VERSION,
+  KnownDaemonsCorruptedError,
+  KnownDaemonsSecurityError,
+  KnownDaemonsStore,
+} from './known-daemons';

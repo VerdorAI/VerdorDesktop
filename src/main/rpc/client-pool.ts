@@ -12,7 +12,7 @@ import {
 } from '../../shared/proto-types';
 import { resolveProtoRootDir } from '../daemon/locator';
 import { dialDirectTlsTransport } from '../transport/direct-tls';
-import { dialHubE2eeTransport } from '../transport/hub-e2ee';
+import { dialHubE2eeTransport, type HubE2eeDialDeps } from '../transport/hub-e2ee';
 import { dialSshTunnelTransport } from '../transport/ssh-tunnel';
 import type { DialedTransport, TransportTarget } from '../transport/types';
 import { dialUdsTransport } from '../transport/uds';
@@ -125,14 +125,22 @@ export interface GrpcClientPoolOptions {
    * 包含 `verdor/core/v1/*.proto` 的目录路径；未传时由 `resolveProtoRootDir` 自动探测。
    */
   protoRootDir?: string;
+
+  /**
+   * 拨号 `hub_zk_relay` 零知识中继隧道时注入的 Hub 服务与本地 TOFU 信任库依赖。
+   */
+  hubDialDeps?: HubE2eeDialDeps;
 }
 
 // ==============================
 // 私有传输拨号辅助
 // ==============================
 
-// 根据目标传输类型分派对应的主进程传输层实现（UDS / 直连 TLS / SSH 隧道 / 预留 Hub 中继）。
-async function dialTransport(target: TransportTarget): Promise<DialedTransport> {
+// 根据目标传输类型分派对应的主进程传输层实现（UDS / 直连 TLS / SSH 隧道 / Hub 零知识中继）。
+async function dialTransport(
+  target: TransportTarget,
+  hubDialDeps?: HubE2eeDialDeps,
+): Promise<DialedTransport> {
   switch (target.kind) {
     case 'uds':
       return dialUdsTransport(target.socketPath);
@@ -141,7 +149,7 @@ async function dialTransport(target: TransportTarget): Promise<DialedTransport> 
     case 'ssh_tunnel':
       return dialSshTunnelTransport(target.config);
     case 'hub_zk_relay':
-      return dialHubE2eeTransport(target.config);
+      return dialHubE2eeTransport(target.config, hubDialDeps);
   }
 }
 
@@ -161,6 +169,7 @@ export class GrpcClientPool {
   private readonly clientId: string;
   private readonly clientVersion: string;
   private readonly pkg: VerdorCoreGrpcPackage;
+  private readonly hubDialDeps?: HubE2eeDialDeps;
   private readonly connections = new Map<string, NodeRpcConnection>();
   private readonly pendingOps = new Map<string, Promise<unknown>>();
   private activeNodeId: string = DEFAULT_NODE_ID;
@@ -174,6 +183,7 @@ export class GrpcClientPool {
   constructor(options: GrpcClientPoolOptions) {
     this.clientId = options.clientId;
     this.clientVersion = options.clientVersion ?? '0.1.0';
+    this.hubDialDeps = options.hubDialDeps;
     const protoRoot = resolveProtoRootDir(options.protoRootDir);
     this.pkg = loadVerdorCorePackage(protoRoot);
   }
@@ -273,7 +283,7 @@ export class GrpcClientPool {
     return this.runSerialized(nodeId, async () => {
       await this.closeNodeInternal(nodeId);
 
-      const dialed = await dialTransport(target);
+      const dialed = await dialTransport(target, this.hubDialDeps);
       try {
         const v1 = this.pkg.verdor.core.v1;
         const { dialTarget, credentials, channelOptions } = dialed;
