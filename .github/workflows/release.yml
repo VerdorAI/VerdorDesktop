@@ -122,6 +122,11 @@ jobs:
             eb_arch: x64
             go_os: windows
             go_arch: amd64
+          - runner: windows-latest
+            eb_platform: win
+            eb_arch: arm64
+            go_os: windows
+            go_arch: arm64
           - runner: self-hosted
             eb_platform: linux
             eb_arch: x64

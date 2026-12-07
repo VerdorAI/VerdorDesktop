@@ -16,41 +16,38 @@ extraResources:
     to: bin
     filter:
       - "**/*"
+  - from: resources/icons
+    to: icons
+    filter:
+      - "**/*"
   - from: proto
     to: proto
     filter:
       - "**/*.proto"
+
+afterPack: scripts/after-pack.cjs
 
 publish:
   - provider: generic
     url: https://verdor.dev/update/api/v1/dl/desktop/stable
 
 mac:
+  icon: resources/icons/icon.icns
   category: public.app-category.developer-tools
   target:
-    - target: dmg
-      arch:
-        - arm64
-        - x64
-    - target: zip
-      arch:
-        - arm64
-        - x64
+    - dmg
+    - zip
   artifactName: Verdor-${version}-mac-${arch}.${ext}
 
 win:
+  icon: resources/icons/icon.ico
   target:
-    - target: nsis
-      arch:
-        - x64
-        - arm64
+    - nsis
   artifactName: Verdor-Setup-${version}-${arch}.${ext}
 
 linux:
+  icon: resources/icons/icon.png
   category: Development
   target:
-    - target: AppImage
-      arch:
-        - x64
-        - arm64
+    - AppImage
   artifactName: Verdor-${version}-${arch}.${ext}
