@@ -129,7 +129,7 @@ jobs:
             eb_arch: arm64
             go_os: windows
             go_arch: arm64
-          - runner: self-hosted
+          - runner: ubuntu-24.04
             eb_platform: linux
             eb_arch: x64
             go_os: linux
@@ -189,8 +189,8 @@ jobs:
             echo "GOROOT=/usr/local/go" >> "$GITHUB_ENV"
           fi
 
-      - name: Install rpm packaging toolchain on ubuntu-24.04-arm
-        if: matrix.runner == 'ubuntu-24.04-arm'
+      - name: Install rpm packaging toolchain on Ubuntu runners
+        if: matrix.runner == 'ubuntu-24.04' || matrix.runner == 'ubuntu-24.04-arm'
         shell: bash
         run: |
           sudo apt-get update

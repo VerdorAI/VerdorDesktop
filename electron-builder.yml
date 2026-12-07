@@ -54,6 +54,7 @@ nsis:
 linux:
   icon: resources/icons/icon.png
   category: Development
+  maintainer: VerdorAI <release@verdor.dev>
   target:
     - AppImage
     - deb
