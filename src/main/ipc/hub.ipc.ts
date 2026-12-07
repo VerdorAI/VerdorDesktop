@@ -38,6 +38,14 @@ export function registerHubIpc(manager: ConnectionManager): string[] {
     );
   });
 
+  ipcMain.handle(IPC_INVOKE.hubLoginWithOAuth, (_evt, req: unknown) => {
+    const obj = requireRecord(req, 'loginWithOAuth');
+    return hub.loginWithOAuth(
+      requireString(obj.hubUrl, 'hubUrl'),
+      optionalString(obj.deviceName) || undefined,
+    );
+  });
+
   ipcMain.handle(IPC_INVOKE.hubUnpair, () => manager.unpairHub());
 
   ipcMain.handle(IPC_INVOKE.hubListMyNodes, () => hub.listMyNodes());
@@ -85,6 +93,7 @@ export function registerHubIpc(manager: ConnectionManager): string[] {
   return [
     IPC_INVOKE.hubGetSession,
     IPC_INVOKE.hubPairWithLink,
+    IPC_INVOKE.hubLoginWithOAuth,
     IPC_INVOKE.hubUnpair,
     IPC_INVOKE.hubListMyNodes,
     IPC_INVOKE.hubConnectNode,

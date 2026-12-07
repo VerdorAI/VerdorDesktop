@@ -39,6 +39,8 @@ export interface SafeStorageAdapter {
  * 持久化至 `safeStorage` 的 VerdorHub 客户端配对授权凭证载荷（严禁用于存储明文访问令牌）。
  */
 export interface PersistedHubSession {
+  /** 凭证模式：`'daemon_token'` 为宿主机共用长期 `vhub_` 节点令牌；`'oauth'`（含省略兼容旧记录）为 OAuth2 刷新令牌。 */
+  readonly authMode?: 'daemon_token' | 'oauth';
   /** 归一化后的 VerdorHub 服务地址。 */
   readonly hubUrl: string;
   /** 账号唯一标识。 */
@@ -47,14 +49,16 @@ export interface PersistedHubSession {
   readonly username: string;
   /** 账号角色。 */
   readonly role: string;
-  /** 客户端配对授权 ID（`client_grants.id`）；兼容旧版记录缺省为空。 */
+  /** 长期节点令牌 ID（`relay_tokens.id`）或 OAuth2 授权 ID（`oauth_grants.id`）；兼容旧版记录缺省为空。 */
   readonly grantId?: string;
-  /** 用户设定的客户端设备别名（`client_name`）；兼容旧版记录缺省为空。 */
+  /** 用户设定的设备显示别名；兼容旧版记录缺省为空。 */
   readonly clientName?: string;
-  /** 可轮换的长期刷新令牌（仅允许经 `safeStorage` 加密后落盘）。 */
+  /** OAuth2 模式下的可轮换刷新令牌（仅允许经 `safeStorage` 加密后落盘）。 */
   readonly refreshToken: string;
-  /** 刷新令牌过期时间戳（Unix 毫秒）。 */
+  /** 刷新令牌过期时间戳（Unix 毫秒，daemon_token 永不过期时为 `0`）。 */
   readonly refreshExpiresMs: number;
+  /** 宿主机共用长期节点令牌明文（`vhub_...`，仅允许经 `safeStorage` 加密落盘，绝不回传渲染层）。 */
+  readonly relayToken?: string;
 }
 
 /**
@@ -272,9 +276,24 @@ function validatePersistedSession(
   const rawHubUrl = typeof input.hubUrl === 'string' ? input.hubUrl.trim() : '';
   const username = typeof input.username === 'string' ? input.username.trim() : '';
   const refreshToken = typeof input.refreshToken === 'string' ? input.refreshToken.trim() : '';
-  if (!rawHubUrl || !username || !refreshToken) {
+  const relayToken = typeof input.relayToken === 'string' ? input.relayToken.trim() : '';
+  const requestedMode = input.authMode;
+  if (requestedMode !== undefined && requestedMode !== 'daemon_token' && requestedMode !== 'oauth') {
     return null;
   }
+  const authMode = requestedMode ?? (relayToken ? 'daemon_token' : 'oauth');
+
+  if (!rawHubUrl || !username) {
+    return null;
+  }
+  if (authMode === 'daemon_token') {
+    if (!relayToken || !relayToken.startsWith('vhub_')) {
+      return null;
+    }
+  } else if (!refreshToken) {
+    return null;
+  }
+
   let hubUrl: string;
   try {
     hubUrl = normalizeHubUrl(rawHubUrl);
@@ -291,6 +310,7 @@ function validatePersistedSession(
       : 0;
 
   return {
+    ...(requestedMode ? { authMode: requestedMode } : {}),
     hubUrl,
     userId,
     username,
@@ -299,6 +319,7 @@ function validatePersistedSession(
     ...(clientName ? { clientName } : {}),
     refreshToken,
     refreshExpiresMs,
+    ...(relayToken ? { relayToken } : {}),
   };
 }
 

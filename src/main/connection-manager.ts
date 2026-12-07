@@ -128,6 +128,11 @@ export interface ConnectionManagerOptions {
   hubFetchImpl?: typeof globalThis.fetch;
 
   /**
+   * 可选注入的外部系统浏览器跳转回调，供 OAuth2 PKCE 授权（默认使用 `shell.openExternal`）。
+   */
+  hubOpenExternalUrl?: (url: string) => Promise<void> | void;
+
+  /**
    * 可选注入的 VerdorHub E2EE 隧道拨号附加依赖（如测试用 WebSocket/BinaryTransport 工厂）。
    */
   hubDialDeps?: Omit<HubE2eeDialDeps, 'hubService' | 'tofuStore'>;
@@ -181,6 +186,11 @@ export class ConnectionManager extends EventEmitter {
       sessionStore: this.hubSessionStore,
       knownDaemons: this.knownDaemons,
       fetchImpl: options.hubFetchImpl,
+      openExternalUrl: options.hubOpenExternalUrl,
+      localDaemon: {
+        probePersistentIdentity: () => this.probePersistentLocalDaemonIdentity(),
+        setHubRelayConfig: (cfg) => this.applyLocalDaemonHubRelayConfig(cfg),
+      },
     });
     this.sidecar = new EphemeralSidecar();
     this.explicitDaemonBinary = options.daemonBinaryPath;
@@ -700,6 +710,112 @@ export class ConnectionManager extends EventEmitter {
     this.activeRemoteTransport = null;
     await this.rpc.disconnect();
     await this.sidecar.stop();
+  }
+
+  /**
+   * 探查本机持久化后台服务的节点身份信息（严格排除 `--ephemeral` 临时随用进程）。
+   */
+  private async probePersistentLocalDaemonIdentity(): Promise<{
+    daemonId: string;
+    hostname: string;
+    osArch: string;
+  } | null> {
+    if (
+      this.state.mode === 'persistent' &&
+      this.state.status === 'connected' &&
+      this.state.handshake &&
+      !this.state.handshake.ephemeral
+    ) {
+      const identity = await this.rpc.configService.getIdentity().catch(() => null);
+      return {
+        daemonId: identity?.daemonId || this.state.handshake.daemonId,
+        hostname: identity?.hostname || this.state.handshake.hostname,
+        osArch: `${process.platform}/${process.arch}`,
+      };
+    }
+
+    let endpoint;
+    try {
+      endpoint = readEndpointRecord(this.paths.endpointFile);
+    } catch {
+      return null;
+    }
+    if (!endpoint) {
+      return null;
+    }
+
+    const probeRpc = new VerdorRpcFacade({
+      clientId: `${this.state.clientId}-hub-pair-probe`,
+      protoRootDir: this.protoRootDir,
+    });
+    try {
+      const hs = await probeRpc.connect({
+        kind: 'uds',
+        socketPath: endpoint.address,
+      });
+      if (hs.ephemeral) {
+        return null;
+      }
+      const identity = await probeRpc.configService.getIdentity().catch(() => null);
+      return {
+        daemonId: identity?.daemonId || hs.daemonId,
+        hostname: identity?.hostname || hs.hostname,
+        osArch: `${process.platform}/${process.arch}`,
+      };
+    } catch {
+      return null;
+    } finally {
+      await probeRpc.disconnect();
+    }
+  }
+
+  /**
+   * 将长期 `vhub_` 节点令牌或清理指令通过受保护本机 UDS 写入持久化后台并热重载中继连接。
+   */
+  private async applyLocalDaemonHubRelayConfig(cfg: {
+    hubEndpoint: string;
+    relayToken: string;
+    clear?: boolean;
+  }): Promise<void> {
+    if (
+      this.state.mode === 'persistent' &&
+      this.state.status === 'connected' &&
+      this.state.handshake &&
+      !this.state.handshake.ephemeral
+    ) {
+      await this.rpc.configService.setHubRelayConfig({
+        hubEndpoint: cfg.hubEndpoint,
+        relayToken: cfg.relayToken,
+        clear: Boolean(cfg.clear),
+      });
+      return;
+    }
+
+    const endpoint = readEndpointRecord(this.paths.endpointFile);
+    if (!endpoint) {
+      throw new Error('未找到本机后台服务通信端点文件（endpoint.json）');
+    }
+
+    const tmpRpc = new VerdorRpcFacade({
+      clientId: `${this.state.clientId}-hub-pair-apply`,
+      protoRootDir: this.protoRootDir,
+    });
+    try {
+      const hs = await tmpRpc.connect({
+        kind: 'uds',
+        socketPath: endpoint.address,
+      });
+      if (hs.ephemeral) {
+        throw new Error('临时随用进程不支持绑定长期 Hub 节点配置');
+      }
+      await tmpRpc.configService.setHubRelayConfig({
+        hubEndpoint: cfg.hubEndpoint,
+        relayToken: cfg.relayToken,
+        clear: Boolean(cfg.clear),
+      });
+    } finally {
+      await tmpRpc.disconnect();
+    }
   }
 
   /**

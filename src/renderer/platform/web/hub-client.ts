@@ -12,6 +12,7 @@
 
 import type {
   HubApi,
+  HubAuthMode,
   HubConnectNodeOptions,
   HubConnectNodeResult,
   HubDaemonTrustStatus,
@@ -26,7 +27,6 @@ import {
   CURVE25519_PUBKEY_BYTES,
   formatPubKeyFingerprint,
   normalizeHubUrl,
-  parseHubPairingInput,
   PubKeyMismatchError,
   verifyTofuPubKey,
   type KnownDaemonRecord,
@@ -42,14 +42,17 @@ import { createBrowserTofuStore, trustDaemonPubKeyInStore } from './hub-tofu-idb
 /** `access_token` 距过期不足 30 秒时提前触发 `RefreshToken` 单飞轮换。 */
 export const WEB_HUB_ACCESS_TOKEN_REFRESH_LEAD_MS = 30_000;
 
-/** 仅用于 `sessionStorage` 持久化刷新凭据的键名（绝不写入 `localStorage`）。 */
+/** 仅用于 `sessionStorage` 持久化 OAuth2 刷新凭据的键名（绝不写入 `localStorage`）。 */
 export const WEB_HUB_SESSION_STORAGE_KEY = 'verdor.web.hub.session.v1';
 
-/** 解除配对时尽力调用远端 `Logout` 吊销 Refresh Token 的有界超时（3 秒），避免阻塞本地断链。 */
+/** 暂存网页端 OAuth2 PKCE 重定向前校验态的 `sessionStorage` 键名（兑换后立即清除）。 */
+export const WEB_HUB_OAUTH_PENDING_KEY = 'verdor.web.hub.oauth.pending.v1';
+
+/** 解除控制端授权时尽力调用远端 `/oauth/revoke` 的有界超时（3 秒），避免阻塞本地清理。 */
 export const WEB_HUB_LOGOUT_REVOKE_TIMEOUT_MS = 3_000;
 
 const WEB_EXPIRED_GRANT_MESSAGE =
-  '当前设备的 Hub 配对授权已失效或已被吊销，请前往 Hub 管理网页重新生成配对链接并重新配对。';
+  '当前网页控制端的 Hub OAuth2 授权已失效或已被吊销，请重新登录 VerdorHub 账号。';
 
 /**
  * `NodeDirectoryService.OpenRelaySession` 返回的一次性中继票据与目标守护进程公钥。
@@ -107,8 +110,12 @@ export interface WebHubClientOptions {
   readonly sessionStorageImpl?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null;
   /** 通过 `WebConnectAdapter` 建立 `hub_zk_relay` 零知识工作台连接的回调。 */
   readonly connectViaRelay?: (config: ConnectionConfig) => Promise<ConnectionState>;
-  /** 当主动解除配对或页面卸载时清理活跃中继隧道与工作台连接的回调。 */
+  /** 当主动退出授权或页面卸载时清理活跃中继隧道与工作台连接的回调。 */
   readonly onDisconnectTunnel?: () => Promise<void> | void;
+  /** 可选覆盖网页 OAuth2 跳转行为（默认使用 `window.location.assign`，便于单元测试拦截断言）。 */
+  readonly openAuthorizeUrl?: (authorizeUrl: string) => void;
+  /** 可选覆盖网页 OAuth2 回调地址（默认 `${window.location.origin}/oauth/callback`）。 */
+  readonly oauthRedirectUri?: string;
 }
 
 // ==============================
@@ -125,8 +132,11 @@ export class WebHubClient implements HubApi {
   private readonly sessionStorageImpl: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null;
   private readonly connectViaRelay?: (config: ConnectionConfig) => Promise<ConnectionState>;
   private readonly onDisconnectTunnel?: () => Promise<void> | void;
+  private readonly openAuthorizeUrl?: (authorizeUrl: string) => void;
+  private readonly oauthRedirectUri?: string;
 
   private loadedFromSessionStorage = false;
+  private authMode: HubAuthMode = 'none';
   private hubUrl = '';
   private grantId = '';
   private clientName = '';
@@ -137,6 +147,7 @@ export class WebHubClient implements HubApi {
   private refreshExpiresMs = 0;
   private expiredReason: string | null = null;
   private refreshInFlight: Promise<string> | null = null;
+  private callbackHandled = false;
   private sessionGeneration = 0;
   private disposed = false;
 
@@ -165,6 +176,8 @@ export class WebHubClient implements HubApi {
         : resolveBrowserSessionStorage();
     this.connectViaRelay = options.connectViaRelay;
     this.onDisconnectTunnel = options.onDisconnectTunnel;
+    this.openAuthorizeUrl = options.openAuthorizeUrl;
+    this.oauthRedirectUri = options.oauthRedirectUri;
 
     if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
       window.addEventListener('pagehide', this.handlePageUnload);
@@ -200,79 +213,129 @@ export class WebHubClient implements HubApi {
   // 客户端配对与会话管理
   // ==============================
 
-  /** 读取当前脱敏的 Hub 客户端配对会话摘要（绝不返回明文令牌）。 */
+  /**
+   * 读取当前脱敏的 Hub 控制端 OAuth2 会话摘要（绝不返回明文令牌）；
+   * 若当前浏览器正从 `/oauth/callback?code=...` 重定向回来，则自动完成 PKCE 授权码兑换。
+   */
   public async getSession(): Promise<HubSessionSummary> {
     this.ensureLoadedFromSessionStorage();
-    return this.buildSessionSummary();
-  }
-
-  /** 解析一次性配对链接并调用 `ExchangePairingKey` 完成客户端授权接入。 */
-  public async pairWithLink(
-    input: string,
-    clientName?: string,
-    fallbackHubUrl?: string,
-  ): Promise<HubSessionSummary> {
-    this.ensureLoadedFromSessionStorage();
-    const parsed = parseHubPairingInput(input, fallbackHubUrl);
-    const resolvedClientName = (clientName ?? '').trim() || 'VerdorWeb';
-
-    const gen = this.advanceSessionGeneration();
-    let raw: RawExchangePairingKeyResponse;
-    try {
-      raw = await this.invokeConnect<
-        { pairingCode: string; clientName: string; platform: string },
-        RawExchangePairingKeyResponse
-      >(parsed.hubUrl, 'verdor.hub.v1.ClientPairingService', 'ExchangePairingKey', {
-        pairingCode: parsed.pairingCode,
-        clientName: resolvedClientName,
-        platform: 'web',
-      });
-    } catch (err) {
-      if (err instanceof WebHubRpcError) {
-        if (err.code === 'unauthenticated') {
-          throw new WebHubRpcError(
-            'unauthenticated',
-            '配对密钥无效或格式不受支持，请在 Hub 网页重新生成配对链接',
-            err.httpStatus,
-          );
-        }
-        if (err.code === 'failed_precondition') {
-          throw new WebHubRpcError(
-            'failed_precondition',
-            '配对链接已过期、已被使用或已作废，请在 Hub 网页重新生成配对链接',
-            err.httpStatus,
-          );
-        }
-        if (err.code === 'resource_exhausted') {
-          throw new WebHubRpcError(
-            'resource_exhausted',
-            '配对请求过于频繁，请稍后再试',
-            err.httpStatus,
-          );
-        }
-      }
-      throw err;
+    if (
+      !this.callbackHandled &&
+      typeof window !== 'undefined' &&
+      window.location?.pathname?.replace(/\/+$/, '') === '/oauth/callback' &&
+      window.location.search
+    ) {
+      this.callbackHandled = true;
+      await this.completeOAuthCallback(window.location.search);
     }
-
-    if (gen !== this.sessionGeneration) {
-      throw new WebHubRpcError('cancelled', '配对会话状态已变更，本次配对结果已忽略');
-    }
-    if (!raw.tokens) {
-      throw new WebHubRpcError('internal', '配对响应缺少有效会话令牌');
-    }
-
-    const grantId = typeof raw.grant?.grantId === 'string' ? raw.grant.grantId.trim() : '';
-    const effectiveClientName =
-      (typeof raw.grant?.clientName === 'string' ? raw.grant.clientName.trim() : '') ||
-      resolvedClientName;
-
-    this.applyFullTokens(parsed.hubUrl, raw.tokens, grantId, effectiveClientName);
     return this.buildSessionSummary();
   }
 
   /**
-   * 解除当前客户端配对：同步推进代际、清空内存与 `sessionStorage` 凭证并断开活跃中继隧道，
-   * 随后在 3 秒有界超时内尽力通知服务端吊销 Refresh Token。
+   * 纯浏览器端不存在本机后台节点服务，明确拒绝节点配对链接并引导使用 OAuth2 登录。
+   */
+  public async pairWithLink(): Promise<HubSessionSummary> {
+    throw new WebHubRpcError(
+      'failed_precondition',
+      '纯网页端不运行本机后台服务，请使用 OAuth2 登录 VerdorHub 控制远端节点。',
+    );
+  }
+
+  /**
+   * 纯网页控制端：发起 Hub 内置 OAuth2 + PKCE（`S256`）授权跳转，待跳回 `/oauth/callback` 后完成兑换。
+   */
+  public async loginWithOAuth(hubUrl: string, deviceName?: string): Promise<HubSessionSummary> {
+    this.ensureLoadedFromSessionStorage();
+    const safeHubUrl = assertSafeHubControlUrl(hubUrl);
+    const resolvedDevice = (deviceName ?? '').trim() || 'VerdorWeb 控制端';
+    const redirectUri = this.resolveOAuthRedirectUri();
+
+    const codeVerifier = generateRandomBase64Url(32);
+    const codeChallenge = await computePkceS256Challenge(codeVerifier);
+    const state = generateRandomBase64Url(16);
+
+    const pending: PendingWebOAuthState = {
+      hubUrl: safeHubUrl,
+      codeVerifier,
+      state,
+      redirectUri,
+      deviceName: resolvedDevice,
+      createdAtMs: this.now(),
+    };
+    this.savePendingOAuthState(pending);
+
+    const authUrl = new URL(`${safeHubUrl}/oauth/authorize`);
+    authUrl.searchParams.set('response_type', 'code');
+    authUrl.searchParams.set('client_id', 'verdor-web');
+    authUrl.searchParams.set('redirect_uri', redirectUri);
+    authUrl.searchParams.set('code_challenge', codeChallenge);
+    authUrl.searchParams.set('code_challenge_method', 'S256');
+    authUrl.searchParams.set('state', state);
+    authUrl.searchParams.set('scope', 'relay');
+    authUrl.searchParams.set('device_name', resolvedDevice);
+
+    if (typeof this.openAuthorizeUrl === 'function') {
+      this.openAuthorizeUrl(authUrl.toString());
+    } else if (typeof window !== 'undefined' && window.location) {
+      window.location.assign(authUrl.toString());
+    } else {
+      throw new WebHubRpcError('failed_precondition', '当前运行时不支持 OAuth2 浏览器跳转');
+    }
+
+    return this.buildSessionSummary();
+  }
+
+  /**
+   * 在浏览器从 `/oauth/authorize` 重定向回 `/oauth/callback?code=...&state=...` 时完成 PKCE 兑换。
+   */
+  public async completeOAuthCallback(search: string): Promise<HubSessionSummary> {
+    const qs = new URLSearchParams(search);
+    const oauthErr = (qs.get('error') ?? '').trim();
+    const code = (qs.get('code') ?? '').trim();
+    const state = (qs.get('state') ?? '').trim();
+    const pending = this.consumePendingOAuthState();
+
+    if (typeof window !== 'undefined' && window.history?.replaceState) {
+      try {
+        window.history.replaceState(null, '', '/#/connect?mode=hub');
+      } catch {
+        // 忽略 history 清理异常
+      }
+    }
+
+    if (oauthErr) {
+      throw new WebHubRpcError('permission_denied', 'VerdorHub OAuth2 授权已被取消或拒绝');
+    }
+    if (!pending) {
+      throw new WebHubRpcError('failed_precondition', 'OAuth2 登录状态已过期或丢失，请重新点击登录');
+    }
+    if (this.now() - pending.createdAtMs > 600_000) {
+      throw new WebHubRpcError('deadline_exceeded', 'OAuth2 登录会话已超时，请重新点击登录');
+    }
+    if (!state || !constantTimeStringEqual(state, pending.state) || !code) {
+      throw new WebHubRpcError('unauthenticated', 'OAuth2 状态校验失败（state 不匹配或缺少授权码）');
+    }
+
+    const gen = this.advanceSessionGeneration();
+    const tokenResp = await this.postOAuthForm<RawOAuthTokenResponse>(pending.hubUrl, '/oauth/token', {
+      grant_type: 'authorization_code',
+      client_id: 'verdor-web',
+      code,
+      redirect_uri: pending.redirectUri,
+      code_verifier: pending.codeVerifier,
+      platform: 'web',
+    });
+
+    if (gen !== this.sessionGeneration) {
+      throw new WebHubRpcError('cancelled', '登录状态已变更，本次 OAuth2 结果已忽略');
+    }
+    this.applyOAuthTokenResponse(pending.hubUrl, tokenResp, pending.deviceName);
+    return this.buildSessionSummary();
+  }
+
+  /**
+   * 解除当前控制端 OAuth2 授权：推进代际、清空内存与 `sessionStorage` 凭证并断开活跃隧道，
+   * 随后在 3 秒有界超时内尽力通知服务端吊销 Refresh Token（`POST /oauth/revoke`）。
    */
   public async unpair(): Promise<void> {
     this.ensureLoadedFromSessionStorage();
@@ -281,6 +344,7 @@ export class WebHubClient implements HubApi {
 
     this.advanceSessionGeneration();
     this.clearAllAuthState();
+    this.clearPendingOAuthState();
 
     if (this.onDisconnectTunnel) {
       await Promise.resolve(this.onDisconnectTunnel()).catch(() => undefined);
@@ -288,12 +352,10 @@ export class WebHubClient implements HubApi {
 
     if (targetUrl && tokenToRevoke) {
       try {
-        await this.invokeConnect<{ refreshToken: string }, Record<string, never>>(
+        await this.postOAuthForm<Record<string, unknown>>(
           targetUrl,
-          'verdor.hub.v1.AuthService',
-          'Logout',
-          { refreshToken: tokenToRevoke },
-          undefined,
+          '/oauth/revoke',
+          { token: tokenToRevoke },
           WEB_HUB_LOGOUT_REVOKE_TIMEOUT_MS,
         );
       } catch {
@@ -626,6 +688,7 @@ export class WebHubClient implements HubApi {
       const parsed = JSON.parse(raw) as Partial<PersistedWebHubSession>;
       const validated = validatePersistedWebSession(parsed);
       if (validated) {
+        this.authMode = 'oauth';
         this.hubUrl = validated.hubUrl;
         this.grantId = validated.grantId;
         this.clientName = validated.clientName;
@@ -681,6 +744,7 @@ export class WebHubClient implements HubApi {
       return {
         paired: true,
         status: 'paired',
+        authMode: this.authMode === 'none' ? 'oauth' : this.authMode,
         hubUrl: this.hubUrl,
         grantId: this.grantId,
         clientName: this.clientName,
@@ -694,6 +758,7 @@ export class WebHubClient implements HubApi {
       return {
         paired: false,
         status: 'expired',
+        authMode: 'none',
         hubUrl: this.hubUrl,
         grantId: '',
         clientName: this.clientName,
@@ -706,6 +771,7 @@ export class WebHubClient implements HubApi {
     return {
       paired: false,
       status: 'unauthenticated',
+      authMode: 'none',
       hubUrl: '',
       grantId: '',
       clientName: '',
@@ -715,35 +781,35 @@ export class WebHubClient implements HubApi {
     };
   }
 
-  private applyFullTokens(
+  private applyOAuthTokenResponse(
     normalizedHubUrl: string,
-    tokens: RawAuthTokens,
-    grantId: string,
+    resp: RawOAuthTokenResponse,
     clientName: string,
   ): void {
-    const accessToken = typeof tokens.accessToken === 'string' ? tokens.accessToken.trim() : '';
-    const refreshToken = typeof tokens.refreshToken === 'string' ? tokens.refreshToken.trim() : '';
+    const accessToken = typeof resp.access_token === 'string' ? resp.access_token.trim() : '';
+    const refreshToken = typeof resp.refresh_token === 'string' ? resp.refresh_token.trim() : '';
     if (!accessToken) {
-      throw new WebHubRpcError('internal', '服务端返回的会话令牌缺少访问凭据');
+      throw new WebHubRpcError('internal', 'OAuth2 响应缺少 access_token');
     }
 
     const user: HubUserProfile = {
-      userId: typeof tokens.user?.userId === 'string' ? tokens.user.userId : this.profile?.userId ?? '',
+      userId: typeof resp.user_id === 'string' ? resp.user_id : this.profile?.userId ?? '',
       username:
-        typeof tokens.user?.username === 'string' && tokens.user.username.trim()
-          ? tokens.user.username.trim()
-          : this.profile?.username || '',
-      role: typeof tokens.user?.role === 'string' ? tokens.user.role : this.profile?.role ?? '',
+        typeof resp.username === 'string' && resp.username.trim()
+          ? resp.username.trim()
+          : this.profile?.username || 'owner',
+      role: typeof resp.role === 'string' ? resp.role : this.profile?.role ?? 'owner',
     };
 
+    this.authMode = 'oauth';
     this.hubUrl = normalizedHubUrl;
-    this.grantId = grantId || this.grantId;
+    this.grantId = (typeof resp.grant_id === 'string' ? resp.grant_id.trim() : '') || this.grantId;
     this.clientName = clientName || this.clientName;
     this.profile = user;
     this.accessToken = accessToken;
-    this.accessExpiresMs = parseInt64(tokens.accessExpiresMs);
+    this.accessExpiresMs = parseInt64(resp.access_expires_ms);
     this.refreshToken = refreshToken;
-    this.refreshExpiresMs = parseInt64(tokens.refreshExpiresMs);
+    this.refreshExpiresMs = parseInt64(resp.refresh_expires_ms);
     this.expiredReason = null;
 
     if (refreshToken) {
@@ -766,6 +832,7 @@ export class WebHubClient implements HubApi {
   }
 
   private clearAllAuthState(): void {
+    this.authMode = 'none';
     this.hubUrl = '';
     this.grantId = '';
     this.clientName = '';
@@ -778,12 +845,75 @@ export class WebHubClient implements HubApi {
     this.clearSessionStorageOnly();
   }
 
+  private resolveOAuthRedirectUri(): string {
+    if (this.oauthRedirectUri) {
+      return this.oauthRedirectUri;
+    }
+    if (typeof window !== 'undefined' && window.location?.origin) {
+      return `${window.location.origin}/oauth/callback`;
+    }
+    throw new WebHubRpcError('failed_precondition', '无法确定网页端 OAuth2 回调地址');
+  }
+
+  private savePendingOAuthState(pending: PendingWebOAuthState): void {
+    if (!this.sessionStorageImpl) {
+      return;
+    }
+    try {
+      this.sessionStorageImpl.setItem(WEB_HUB_OAUTH_PENDING_KEY, JSON.stringify(pending));
+    } catch {
+      // sessionStorage 写入受限时静默忽略
+    }
+  }
+
+  private consumePendingOAuthState(): PendingWebOAuthState | null {
+    if (!this.sessionStorageImpl) {
+      return null;
+    }
+    try {
+      const raw = this.sessionStorageImpl.getItem(WEB_HUB_OAUTH_PENDING_KEY);
+      this.sessionStorageImpl.removeItem(WEB_HUB_OAUTH_PENDING_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as Partial<PendingWebOAuthState>;
+      if (
+        !parsed ||
+        typeof parsed.hubUrl !== 'string' ||
+        typeof parsed.codeVerifier !== 'string' ||
+        typeof parsed.state !== 'string' ||
+        typeof parsed.redirectUri !== 'string'
+      ) {
+        return null;
+      }
+      return {
+        hubUrl: assertSafeHubControlUrl(parsed.hubUrl),
+        codeVerifier: parsed.codeVerifier,
+        state: parsed.state,
+        redirectUri: parsed.redirectUri,
+        deviceName: typeof parsed.deviceName === 'string' ? parsed.deviceName : 'VerdorWeb 控制端',
+        createdAtMs: parseInt64(parsed.createdAtMs),
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  private clearPendingOAuthState(): void {
+    if (!this.sessionStorageImpl) {
+      return;
+    }
+    try {
+      this.sessionStorageImpl.removeItem(WEB_HUB_OAUTH_PENDING_KEY);
+    } catch {
+      // 忽略清理异常
+    }
+  }
+
   private async ensureFreshAccessToken(forceRefresh = false): Promise<string> {
     this.ensureLoadedFromSessionStorage();
     if (!this.hubUrl || (!this.accessToken && !this.refreshToken)) {
       throw new WebHubRpcError(
         'unauthenticated',
-        this.expiredReason || '尚未配对 VerdorHub，请先粘贴配对链接完成配对',
+        this.expiredReason || '尚未登录 VerdorHub，请先完成 OAuth2 授权登录',
       );
     }
 
@@ -812,35 +942,36 @@ export class WebHubClient implements HubApi {
 
     const hubUrl = this.hubUrl;
     const currentRefreshToken = this.refreshToken;
-    const preservedGrantId = this.grantId;
     const preservedClientName = this.clientName;
     const gen = this.sessionGeneration;
 
     let task: Promise<string> | null = null;
     task = (async () => {
       try {
-        const raw = await this.invokeConnect<
-          { refreshToken: string },
-          { tokens?: RawAuthTokens }
-        >(hubUrl, 'verdor.hub.v1.AuthService', 'RefreshToken', {
-          refreshToken: currentRefreshToken,
+        const raw = await this.postOAuthForm<RawOAuthTokenResponse>(hubUrl, '/oauth/token', {
+          grant_type: 'refresh_token',
+          refresh_token: currentRefreshToken,
         });
         if (gen !== this.sessionGeneration) {
-          throw new WebHubRpcError('unauthenticated', '配对会话已退出或切换，已丢弃过期的令牌刷新结果');
+          throw new WebHubRpcError('unauthenticated', '授权会话已退出或切换，已丢弃过期的令牌刷新结果');
         }
-        if (!raw.tokens) {
+        if (!raw.access_token) {
           this.markSessionExpired(WEB_EXPIRED_GRANT_MESSAGE);
           throw new WebHubRpcError('unauthenticated', WEB_EXPIRED_GRANT_MESSAGE);
         }
-        this.applyFullTokens(hubUrl, raw.tokens, preservedGrantId, preservedClientName);
+        this.applyOAuthTokenResponse(hubUrl, raw, preservedClientName);
         return this.accessToken;
       } catch (err) {
         if (gen !== this.sessionGeneration) {
-          throw new WebHubRpcError('unauthenticated', '配对会话已退出或切换，已丢弃过期的令牌刷新结果');
+          throw new WebHubRpcError('unauthenticated', '授权会话已退出或切换，已丢弃过期的令牌刷新结果');
         }
         if (
           err instanceof WebHubRpcError &&
-          (err.code === 'unauthenticated' || err.code === 'permission_denied' || err.httpStatus === 401)
+          (err.code === 'unauthenticated' ||
+            err.code === 'permission_denied' ||
+            err.code === 'invalid_grant' ||
+            err.httpStatus === 401 ||
+            err.httpStatus === 400)
         ) {
           this.markSessionExpired(WEB_EXPIRED_GRANT_MESSAGE);
           throw new WebHubRpcError('unauthenticated', WEB_EXPIRED_GRANT_MESSAGE, err.httpStatus);
@@ -909,6 +1040,72 @@ export class WebHubClient implements HubApi {
         throw new WebHubRpcError('unauthenticated', WEB_EXPIRED_GRANT_MESSAGE, err.httpStatus);
       }
       throw err;
+    }
+  }
+
+  private async postOAuthForm<TRes>(
+    hubUrl: string,
+    path: string,
+    params: Record<string, string>,
+    timeoutMs?: number,
+  ): Promise<TRes> {
+    const fetcher = this.fetchImpl ?? (typeof globalThis.fetch === 'function' ? globalThis.fetch : null);
+    if (!fetcher) {
+      throw new WebHubRpcError('internal', '当前浏览器运行时缺少 fetch API，无法访问 VerdorHub');
+    }
+    const safeHubUrl = assertSafeHubControlUrl(hubUrl);
+    const controller =
+      typeof timeoutMs === 'number' && timeoutMs > 0 && typeof AbortController === 'function'
+        ? new AbortController()
+        : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+
+    let response: Response;
+    try {
+      response = await fetcher(`${safeHubUrl}${path}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams(params).toString(),
+        ...(controller ? { signal: controller.signal } : {}),
+      });
+    } catch (err) {
+      throw new WebHubRpcError(
+        'unavailable',
+        `无法连接到 VerdorHub（${safeHubUrl}）：${err instanceof Error ? err.message : String(err)}`,
+      );
+    } finally {
+      if (timer !== null) {
+        clearTimeout(timer);
+      }
+    }
+
+    const rawText = await response.text().catch(() => '');
+    if (!response.ok) {
+      let errCode = mapHttpStatusToConnectCode(response.status);
+      let errMsg = `VerdorHub OAuth2 请求失败（HTTP ${response.status}）`;
+      if (rawText) {
+        try {
+          const errJson = JSON.parse(rawText) as { error?: unknown; error_description?: unknown };
+          if (typeof errJson.error === 'string' && errJson.error.trim()) {
+            errCode = errJson.error.trim().toLowerCase();
+          }
+          if (typeof errJson.error_description === 'string' && errJson.error_description.trim()) {
+            errMsg = errJson.error_description.trim();
+          }
+        } catch {
+          errMsg = rawText.slice(0, 300);
+        }
+      }
+      throw new WebHubRpcError(errCode, errMsg, response.status);
+    }
+
+    if (!rawText.trim()) {
+      return {} as TRes;
+    }
+    try {
+      return JSON.parse(rawText) as TRes;
+    } catch {
+      throw new WebHubRpcError('internal', `VerdorHub OAuth2 响应 JSON 解析失败（${path}）`);
     }
   }
 
@@ -1006,28 +1203,24 @@ interface PersistedWebHubSession {
   refreshExpiresMs: number;
 }
 
-interface RawUserProfile {
-  userId?: unknown;
+interface PendingWebOAuthState {
+  hubUrl: string;
+  codeVerifier: string;
+  state: string;
+  redirectUri: string;
+  deviceName: string;
+  createdAtMs: number;
+}
+
+interface RawOAuthTokenResponse {
+  access_token?: unknown;
+  access_expires_ms?: unknown;
+  refresh_token?: unknown;
+  refresh_expires_ms?: unknown;
+  grant_id?: unknown;
+  user_id?: unknown;
   username?: unknown;
   role?: unknown;
-}
-
-interface RawAuthTokens {
-  accessToken?: unknown;
-  accessExpiresMs?: unknown;
-  refreshToken?: unknown;
-  refreshExpiresMs?: unknown;
-  user?: RawUserProfile;
-}
-
-interface RawExchangePairingKeyResponse {
-  tokens?: RawAuthTokens;
-  grant?: {
-    grantId?: unknown;
-    clientName?: unknown;
-    platform?: unknown;
-  };
-  hubVersion?: unknown;
 }
 
 interface RawNodeInfo {
@@ -1124,4 +1317,41 @@ function mapHttpStatusToConnectCode(status: number): string {
     default:
       return 'unknown';
   }
+}
+
+function encodeBytesBase64Url(bytes: Uint8Array): string {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    bin += String.fromCharCode(bytes[i]);
+  }
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function generateRandomBase64Url(byteLen: number): string {
+  const buf = new Uint8Array(byteLen);
+  if (typeof globalThis.crypto?.getRandomValues !== 'function') {
+    throw new WebHubRpcError('internal', '当前运行时缺少安全随机数生成器');
+  }
+  globalThis.crypto.getRandomValues(buf);
+  return encodeBytesBase64Url(buf);
+}
+
+async function computePkceS256Challenge(verifier: string): Promise<string> {
+  if (!globalThis.crypto?.subtle) {
+    throw new WebHubRpcError('internal', '当前浏览器上下文不支持 WebCrypto PKCE 摘要运算（需 HTTPS 或 localhost）');
+  }
+  const encoded = new TextEncoder().encode(verifier);
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', encoded);
+  return encodeBytesBase64Url(new Uint8Array(digest));
+}
+
+function constantTimeStringEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) {
+    return false;
+  }
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
 }

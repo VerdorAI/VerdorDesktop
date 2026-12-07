@@ -873,6 +873,7 @@ const FALLBACK_UNAVAILABLE_HUB_API: HubApi = {
     Promise.resolve({
       paired: false,
       status: 'unauthenticated',
+      authMode: 'none',
       hubUrl: '',
       grantId: '',
       clientName: '',
@@ -881,6 +882,7 @@ const FALLBACK_UNAVAILABLE_HUB_API: HubApi = {
       persistedInSecureStorage: false,
     }),
   pairWithLink: () => rejectHubUnavailable('pairWithLink'),
+  loginWithOAuth: () => rejectHubUnavailable('loginWithOAuth'),
   unpair: () => Promise.resolve(),
   listMyNodes: () => rejectHubUnavailable('listMyNodes'),
   connectNode: () =>

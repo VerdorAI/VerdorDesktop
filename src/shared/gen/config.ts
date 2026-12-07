@@ -27,6 +27,8 @@ export interface ProtoGrpcType {
         GetConfigSummaryResponse: MessageTypeDefinition
         GetDiagnosticsRequest: MessageTypeDefinition
         GetDiagnosticsResponse: MessageTypeDefinition
+        GetHubRelayStatusRequest: MessageTypeDefinition
+        GetHubRelayStatusResponse: MessageTypeDefinition
         GetIdentityRequest: MessageTypeDefinition
         GetIdentityResponse: MessageTypeDefinition
         HarnessCapabilities: MessageTypeDefinition
@@ -52,6 +54,8 @@ export interface ProtoGrpcType {
         ResolvedModelMetadata: MessageTypeDefinition
         SessionConfigChoice: MessageTypeDefinition
         SessionConfigOption: MessageTypeDefinition
+        SetHubRelayConfigRequest: MessageTypeDefinition
+        SetHubRelayConfigResponse: MessageTypeDefinition
         SetProviderAuthRequest: MessageTypeDefinition
         SetProviderAuthResponse: MessageTypeDefinition
         TaskScope: EnumTypeDefinition

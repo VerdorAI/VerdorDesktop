@@ -1,6 +1,8 @@
 import * as grpc from '@grpc/grpc-js';
 import type { FetchProviderModelsRequest } from '../../../shared/gen/verdor/core/v1/FetchProviderModelsRequest';
+import type { GetHubRelayStatusResponse__Output } from '../../../shared/gen/verdor/core/v1/GetHubRelayStatusResponse';
 import type { ModelDefinition } from '../../../shared/gen/verdor/core/v1/ModelDefinition';
+import type { SetHubRelayConfigRequest } from '../../../shared/gen/verdor/core/v1/SetHubRelayConfigRequest';
 import type { SetProviderAuthRequest } from '../../../shared/gen/verdor/core/v1/SetProviderAuthRequest';
 import type { TestProviderConnectionRequest } from '../../../shared/gen/verdor/core/v1/TestProviderConnectionRequest';
 import type { UpdateHarnessConfigRequest } from '../../../shared/gen/verdor/core/v1/UpdateHarnessConfigRequest';
@@ -577,6 +579,69 @@ export class ConfigRpcService {
             return;
           }
           resolve(res);
+        },
+      );
+    });
+  }
+
+  /**
+   * 查询本地常驻守护进程当前配置的 VerdorHub 中继连接与运行态（脱敏仅返回令牌前缀）。
+   */
+  public getHubRelayStatus(nodeId?: string): Promise<GetHubRelayStatusResponse__Output> {
+    const conn = this.pool.require('ConfigService', nodeId);
+    return new Promise((resolve, reject) => {
+      conn.config.getHubRelayStatus(
+        {},
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          if (!res) {
+            reject(new Error('Empty GetHubRelayStatusResponse'));
+            return;
+          }
+          resolve(res);
+        },
+      );
+    });
+  }
+
+  /**
+   * 原子更新（或清除）本地常驻守护进程的 VerdorHub 长期节点令牌与中继端点，并触发热重连。
+   * 仅单向透传凭据，错误消息经二次脱敏绝不回显明文令牌。
+   */
+  public setHubRelayConfig(
+    req: SetHubRelayConfigRequest,
+    nodeId?: string,
+  ): Promise<GetHubRelayStatusResponse__Output> {
+    const conn = this.pool.require('ConfigService', nodeId);
+    const payload: SetHubRelayConfigRequest = {
+      hubEndpoint: req.hubEndpoint ?? '',
+      relayToken: req.relayToken ?? '',
+      clear: Boolean(req.clear),
+    };
+    return new Promise((resolve, reject) => {
+      conn.config.setHubRelayConfig(
+        payload,
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) => {
+          if (err) {
+            reject(redactGrpcError(err, [req.relayToken]));
+            return;
+          }
+          resolve(
+            res?.status ?? {
+              configured: !payload.clear,
+              hubEndpoint: payload.clear ? '' : (payload.hubEndpoint ?? ''),
+              state: '',
+              lastReason: '',
+              tokenPrefix: '',
+            },
+          );
         },
       );
     });

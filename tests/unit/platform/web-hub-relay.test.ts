@@ -34,6 +34,7 @@ import {
   TOFU_IDB_NAME,
   TOFU_IDB_STORE_NAME,
   trustDaemonPubKeyInStore,
+  WEB_HUB_OAUTH_PENDING_KEY,
   WEB_HUB_SESSION_STORAGE_KEY,
 } from '@/platform/web';
 
@@ -1001,7 +1002,7 @@ describe('WebHubClient + WebConnectAdapter 浏览器端全链路闭环', () => {
     }
   });
 
-  it('配对链接兑换 → 自动刷新 → TOFU 校验与篡改阻断 → Noise NK + Yamux 隧道直通业务 RPC → 解除配对断链', async () => {
+  it('OAuth2 PKCE 重定向兑换 → 自动刷新 → TOFU 校验与篡改阻断 → Noise NK + Yamux 隧道直通业务 RPC → 退出吊销', async () => {
     const daemonA = x25519.keygen();
     const daemonB = x25519.keygen();
     let activeDaemonPubKey = daemonA.publicKey;
@@ -1009,6 +1010,7 @@ describe('WebHubClient + WebConnectAdapter 浏览器端全链路闭环', () => {
 
     let currentNowMs = 1_700_000_000_000;
     let refreshCount = 0;
+    let redirectedAuthUrl = '';
     const sessionStorageMock = createMemoryStorage();
     const tofuStore = createMemoryTofuStore();
     const cleanups: Array<() => void> = [];
@@ -1016,46 +1018,48 @@ describe('WebHubClient + WebConnectAdapter 浏览器端全链路闭环', () => {
     const mockHubFetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
       const url = String(input);
       const headers = (init?.headers ?? {}) as Record<string, string>;
-      const body = init?.body ? JSON.parse(String(init.body)) : {};
 
-      if (url.endsWith('/verdor.hub.v1.ClientPairingService/ExchangePairingKey')) {
-        expect(body.pairingCode).toBe('vhubp_web_pair_1');
-        expect(body.clientName).toBe('Browser-Mac');
-        expect(body.platform).toBe('web');
-        return new Response(
-          JSON.stringify({
-            tokens: {
-              accessToken: 'access-v1',
-              accessExpiresMs: String(currentNowMs + 60_000),
-              refreshToken: 'refresh-v1',
-              refreshExpiresMs: String(currentNowMs + 86_400_000),
-              user: { userId: 'u-1', username: 'owner', role: 'owner' },
-            },
-            grant: {
-              grantId: 'grant-web-1',
-              clientName: 'Browser-Mac',
-              platform: 'web',
-            },
-          }),
-          { status: 200, headers: { 'Content-Type': 'application/json' } },
-        );
+      if (url.endsWith('/oauth/token')) {
+        const params = new URLSearchParams(String(init?.body ?? ''));
+        if (params.get('grant_type') === 'authorization_code') {
+          expect(params.get('client_id')).toBe('verdor-web');
+          expect(params.get('code')).toBe('vhuba_web_code_1');
+          expect(params.get('code_verifier')?.length).toBeGreaterThanOrEqual(43);
+          return new Response(
+            JSON.stringify({
+              access_token: 'access-v1',
+              access_expires_ms: String(currentNowMs + 60_000),
+              refresh_token: 'refresh-v1',
+              refresh_expires_ms: String(currentNowMs + 86_400_000),
+              grant_id: 'oauth-grant-web-1',
+              user_id: 'u-1',
+              username: 'owner',
+              role: 'owner',
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        if (params.get('grant_type') === 'refresh_token') {
+          refreshCount += 1;
+          expect(params.get('refresh_token')).toBe('refresh-v1');
+          return new Response(
+            JSON.stringify({
+              access_token: 'access-v2',
+              access_expires_ms: String(currentNowMs + 900_000),
+              refresh_token: 'refresh-v2',
+              refresh_expires_ms: String(currentNowMs + 86_400_000),
+              grant_id: 'oauth-grant-web-1',
+              user_id: 'u-1',
+              username: 'owner',
+              role: 'owner',
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
       }
 
-      if (url.endsWith('/verdor.hub.v1.AuthService/RefreshToken')) {
-        refreshCount += 1;
-        expect(body.refreshToken).toBe('refresh-v1');
-        return new Response(
-          JSON.stringify({
-            tokens: {
-              accessToken: 'access-v2',
-              accessExpiresMs: String(currentNowMs + 900_000),
-              refreshToken: 'refresh-v2',
-              refreshExpiresMs: String(currentNowMs + 86_400_000),
-              user: { userId: 'u-1', username: 'owner', role: 'owner' },
-            },
-          }),
-          { status: 200, headers: { 'Content-Type': 'application/json' } },
-        );
+      if (url.endsWith('/oauth/revoke')) {
+        return new Response('{"revoked":true}', { status: 200 });
       }
 
       if (url.endsWith('/verdor.hub.v1.NodeDirectoryService/OpenRelaySession')) {
@@ -1073,10 +1077,6 @@ describe('WebHubClient + WebConnectAdapter 浏览器端全链路闭环', () => {
         );
       }
 
-      if (url.endsWith('/verdor.hub.v1.AuthService/Logout')) {
-        return new Response('{}', { status: 200 });
-      }
-
       return new Response('{}', { status: 404 });
     });
 
@@ -1084,6 +1084,10 @@ describe('WebHubClient + WebConnectAdapter 浏览器端全链路闭环', () => {
       fetchImpl: mockHubFetch,
       tofuStore,
       hubSessionStorage: sessionStorageMock,
+      hubOAuthRedirectUri: 'https://app.example.com/oauth/callback',
+      hubOpenAuthorizeUrl: (authorizeUrl) => {
+        redirectedAuthUrl = authorizeUrl;
+      },
       now: () => currentNowMs,
       yamuxOptions: { keepAliveIntervalMs: 0 },
       createRelayBinaryTransport: async () => {
@@ -1136,15 +1140,36 @@ describe('WebHubClient + WebConnectAdapter 浏览器端全链路闭环', () => {
     });
 
     try {
-      // 1. 一次性配对链接兑换：仅 refreshToken 写入 sessionStorage，accessToken 绝不持久化
-      const paired = await adapter.hub.pairWithLink(
-        'https://hub.example.com/#vhubp_web_pair_1',
-        'Browser-Mac',
-      );
+      // 0. 纯网页端明确拒绝节点配对链接
+      await expect(
+        adapter.hub.pairWithLink('https://hub.example.com/#vhubn_1', 'Browser-Mac'),
+      ).rejects.toMatchObject({ code: 'failed_precondition' });
+
+      // 1. 发起网页端 OAuth2 PKCE 跳转并保存待回调校验状态；模拟浏览器从 /oauth/callback 回跳后自动完成兑换
+      await adapter.hub.loginWithOAuth('https://hub.example.com', 'Browser-Mac');
+      const authUrl = new URL(redirectedAuthUrl);
+      expect(authUrl.pathname).toBe('/oauth/authorize');
+      expect(authUrl.searchParams.get('code_challenge_method')).toBe('S256');
+      expect(sessionStorageMock.getItem(WEB_HUB_OAUTH_PENDING_KEY)).not.toBeNull();
+
+      (globalThis as { window?: unknown }).window = {
+        location: {
+          pathname: '/oauth/callback',
+          search: `?code=vhuba_web_code_1&state=${encodeURIComponent(authUrl.searchParams.get('state')!)}`,
+          origin: 'https://app.example.com',
+        },
+        history: { replaceState: vi.fn() },
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      };
+
+      const paired = await adapter.hub.getSession();
       expect(paired.paired).toBe(true);
-      expect(paired.grantId).toBe('grant-web-1');
+      expect(paired.authMode).toBe('oauth');
+      expect(paired.grantId).toBe('oauth-grant-web-1');
       expect(paired.clientName).toBe('Browser-Mac');
       expect(paired.profile?.username).toBe('owner');
+      expect(sessionStorageMock.getItem(WEB_HUB_OAUTH_PENDING_KEY)).toBeNull();
       const persistedRaw = sessionStorageMock.getItem(WEB_HUB_SESSION_STORAGE_KEY) ?? '';
       expect(persistedRaw).toContain('refresh-v1');
       expect(persistedRaw).not.toContain('access-v1');
@@ -1206,7 +1231,7 @@ describe('WebHubClient + WebConnectAdapter 浏览器端全链路闭环', () => {
     }
   });
 
-  it('unpair 同步推进代际拦截迟到 RefreshToken，拒绝非回环 http://，且 RevokeClientGrant 立即置为 expired', async () => {
+  it('unpair 同步推进代际拦截迟到 OAuth 刷新，拒绝非回环 http:// 登录地址，且 RevokeOAuthGrant 立即置为 expired', async () => {
     const currentNowMs = 1_700_000_000_000;
     const sessionStorageMock = createMemoryStorage();
     sessionStorageMock.setItem(
@@ -1228,35 +1253,37 @@ describe('WebHubClient + WebConnectAdapter 浏览器端全链路闭环', () => {
       releaseRefresh = resolve;
     });
     let failRevoked = false;
+    let authUrl2 = '';
 
-    const mockFetch = vi.fn<typeof globalThis.fetch>(async (input) => {
+    const mockFetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
       const url = String(input);
-      if (url.endsWith('/verdor.hub.v1.AuthService/RefreshToken')) {
+      if (url.endsWith('/oauth/token')) {
+        const params = new URLSearchParams(String(init?.body ?? ''));
+        if (params.get('grant_type') === 'authorization_code') {
+          return new Response(
+            JSON.stringify({
+              access_token: 'access-new',
+              access_expires_ms: String(currentNowMs + 900_000),
+              refresh_token: 'refresh-new',
+              refresh_expires_ms: String(currentNowMs + 86_400_000),
+              grant_id: 'grant-2',
+              user_id: 'u-1',
+              username: 'owner',
+              role: 'owner',
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
         if (failRevoked) {
           return new Response(
-            JSON.stringify({ code: 'unauthenticated', message: 'verdor hub: token revoked' }),
-            { status: 401, headers: { 'Content-Type': 'application/json' } },
+            JSON.stringify({ error: 'invalid_grant', error_description: 'revoked' }),
+            { status: 400, headers: { 'Content-Type': 'application/json' } },
           );
         }
         return pendingRefresh;
       }
-      if (url.endsWith('/verdor.hub.v1.AuthService/Logout')) {
-        return new Response('{}', { status: 200 });
-      }
-      if (url.endsWith('/verdor.hub.v1.ClientPairingService/ExchangePairingKey')) {
-        return new Response(
-          JSON.stringify({
-            tokens: {
-              accessToken: 'access-new',
-              accessExpiresMs: String(currentNowMs + 900_000),
-              refreshToken: 'refresh-new',
-              refreshExpiresMs: String(currentNowMs + 86_400_000),
-              user: { userId: 'u-1', username: 'owner', role: 'owner' },
-            },
-            grant: { grantId: 'grant-2', clientName: 'Browser-2', platform: 'web' },
-          }),
-          { status: 200, headers: { 'Content-Type': 'application/json' } },
-        );
+      if (url.endsWith('/oauth/revoke')) {
+        return new Response('{"revoked":true}', { status: 200 });
       }
       if (url.endsWith('/verdor.hub.v1.NodeDirectoryService/ListMyNodes')) {
         return new Response(
@@ -1270,11 +1297,15 @@ describe('WebHubClient + WebConnectAdapter 浏览器端全链路闭环', () => {
     const adapter = createWebAdapter({
       fetchImpl: mockFetch,
       hubSessionStorage: sessionStorageMock,
+      hubOAuthRedirectUri: 'https://app.example.com/oauth/callback',
+      hubOpenAuthorizeUrl: (u) => {
+        authUrl2 = u;
+      },
       now: () => currentNowMs,
     });
 
     try {
-      // 发起依赖 RefreshToken 的请求，在 RefreshToken 返回前执行 unpair()
+      // 发起依赖 /oauth/token refresh 的请求，在返回前执行 unpair()
       const inflightList = adapter.hub.listMyNodes();
       await Promise.resolve();
       await Promise.resolve();
@@ -1283,17 +1314,17 @@ describe('WebHubClient + WebConnectAdapter 浏览器端全链路闭环', () => {
       expect((await adapter.hub.getSession()).status).toBe('unauthenticated');
       expect(sessionStorageMock.getItem(WEB_HUB_SESSION_STORAGE_KEY)).toBeNull();
 
-      // 迟到的 RefreshToken 返回后必须被丢弃，绝不可写回内存或 sessionStorage
+      // 迟到的 OAuth 刷新返回后必须被丢弃，绝不可写回内存或 sessionStorage
       releaseRefresh(
         new Response(
           JSON.stringify({
-            tokens: {
-              accessToken: 'stale-access',
-              accessExpiresMs: String(currentNowMs + 900_000),
-              refreshToken: 'stale-refresh',
-              refreshExpiresMs: String(currentNowMs + 86_400_000),
-              user: { userId: 'u-1', username: 'owner', role: 'owner' },
-            },
+            access_token: 'stale-access',
+            access_expires_ms: String(currentNowMs + 900_000),
+            refresh_token: 'stale-refresh',
+            refresh_expires_ms: String(currentNowMs + 86_400_000),
+            user_id: 'u-1',
+            username: 'owner',
+            role: 'owner',
           }),
           { status: 200, headers: { 'Content-Type': 'application/json' } },
         ),
@@ -1303,21 +1334,43 @@ describe('WebHubClient + WebConnectAdapter 浏览器端全链路闭环', () => {
       expect((await adapter.hub.getSession()).status).toBe('unauthenticated');
       expect(sessionStorageMock.getItem(WEB_HUB_SESSION_STORAGE_KEY)).toBeNull();
 
-      // 拒绝非回环明文 http:// 配对链接（发包前阻断）
+      // 拒绝非回环明文 http:// OAuth2 登录地址（发包前阻断）
       const callsBeforeInsecure = mockFetch.mock.calls.length;
       await expect(
-        adapter.hub.pairWithLink('http://hub.example.com/#vhubp_secret_1'),
+        adapter.hub.loginWithOAuth('http://hub.example.com'),
       ).rejects.toMatchObject({ code: 'INSECURE_HUB_URL' });
       expect(mockFetch.mock.calls.length).toBe(callsBeforeInsecure);
 
-      // 正常配对后遭遇 RevokeClientGrant -> 清理凭证并进入 expired 状态
-      await adapter.hub.pairWithLink('https://hub.example.com/#vhubp_valid_2', 'Browser-2');
-      failRevoked = true;
-      await expect(adapter.hub.listMyNodes()).rejects.toThrow();
-      const expired = await adapter.hub.getSession();
-      expect(expired.paired).toBe(false);
-      expect(expired.status).toBe('expired');
-      expect(sessionStorageMock.getItem(WEB_HUB_SESSION_STORAGE_KEY)).toBeNull();
+      // 正常 OAuth2 回调登录后遭遇 RevokeOAuthGrant -> 清理凭证并进入 expired 状态
+      await adapter.hub.loginWithOAuth('https://hub.example.com', 'Browser-2');
+      const state2 = new URL(authUrl2).searchParams.get('state')!;
+      (globalThis as { window?: unknown }).window = {
+        location: {
+          pathname: '/oauth/callback',
+          search: `?code=vhuba_web_2&state=${encodeURIComponent(state2)}`,
+          origin: 'https://app.example.com',
+        },
+        history: { replaceState: vi.fn() },
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      };
+      // 新建 WebHubClient 实例以验证真实浏览器重定向加载时通过 getSession() 自动完成 OAuth2 兑换
+      const adapterAfterRedirect = createWebAdapter({
+        fetchImpl: mockFetch,
+        hubSessionStorage: sessionStorageMock,
+        now: () => currentNowMs,
+      });
+      try {
+        expect((await adapterAfterRedirect.hub.getSession()).paired).toBe(true);
+        failRevoked = true;
+        await expect(adapterAfterRedirect.hub.listMyNodes()).rejects.toThrow();
+        const expired = await adapterAfterRedirect.hub.getSession();
+        expect(expired.paired).toBe(false);
+        expect(expired.status).toBe('expired');
+        expect(sessionStorageMock.getItem(WEB_HUB_SESSION_STORAGE_KEY)).toBeNull();
+      } finally {
+        adapterAfterRedirect.dispose();
+      }
     } finally {
       adapter.dispose();
     }

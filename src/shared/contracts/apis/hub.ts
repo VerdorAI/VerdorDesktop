@@ -23,8 +23,11 @@ import type { ConnectionState } from '../../types/connection';
 // 导出 Hub 客户端配对枚举与状态模型
 // ==============================
 
-/** 客户端配对授权会话的三态标识。 */
+/** Hub 会话的三态标识。 */
 export type HubSessionStatus = 'unauthenticated' | 'paired' | 'expired';
+
+/** Hub 客户端鉴权凭证模式（宿主机共用长期 `vhub_` 节点令牌 vs 纯控制端 OAuth2）。 */
+export type HubAuthMode = 'none' | 'daemon_token' | 'oauth';
 
 /** 设备节点在本地 TOFU 信任库中的比对状态。 */
 export type HubDaemonTrustStatus = 'unknown' | 'trusted' | 'mismatch';
@@ -47,21 +50,23 @@ export interface HubUserProfile {
  * 主进程或适配器内部安全托管。
  */
 export interface HubSessionSummary {
-  /** 是否已完成配对并持有有效客户端授权会话。 */
+  /** 是否已完成接入或 OAuth2 登录并持有有效凭证。 */
   readonly paired: boolean;
-  /** 当前配对状态（未配对、已配对、授权已失效/被吊销）。 */
+  /** 当前接入状态（未接入、已就绪、授权/节点令牌已失效或被吊销）。 */
   readonly status: HubSessionStatus;
-  /** 归一化后的 VerdorHub 服务地址；未配对时为空字符串。 */
+  /** 当前鉴权模式（`'daemon_token'` 为宿主机长期 `vhub_`；`'oauth'` 为纯控制端 OAuth2）。 */
+  readonly authMode: HubAuthMode;
+  /** 归一化后的 VerdorHub 服务地址；未接入时为空字符串。 */
   readonly hubUrl: string;
-  /** 服务端签发的客户端授权 ID（`client_grants.id`）；未配对时为空字符串。 */
+  /** 长期节点令牌 ID（`relay_tokens.id`）或 OAuth 授权 ID（`oauth_grants.id`）；未接入时为空字符串。 */
   readonly grantId: string;
-  /** 客户端设备显示别名（如 `"MacBook Pro"`）；未配对时为空字符串。 */
+  /** 本机节点或控制端设备显示别名（如 `"Mac Studio"`）；未接入时为空字符串。 */
   readonly clientName: string;
-  /** 所属账号公开资料；未配对或失效时为 `null`。 */
+  /** 所属账号公开资料；未接入或失效时为 `null`。 */
   readonly profile: HubUserProfile | null;
-  /** 当 `status === 'expired'` 时面向用户展示的中文原因与重配对指引；其余状态为 `null`。 */
+  /** 当 `status === 'expired'` 时面向用户展示的中文原因与重新接入/登录指引；其余状态为 `null`。 */
   readonly expiredReason: string | null;
-  /** Electron 侧刷新凭证是否已通过系统安全存储加密落盘（内存降级或未配对时为 `false`）。 */
+  /** Electron 侧敏感凭据是否已通过系统安全存储加密落盘（内存降级或未接入时为 `false`）。 */
   readonly persistedInSecureStorage: boolean;
 }
 
@@ -168,16 +173,22 @@ export type HubConnectNodeResult =
  * Hub 管理员职责（账号登录/MFA/Passkey/`vhub_` 令牌签发与节点解绑）已全部回归 VerdorHub 内嵌网页前端。
  */
 export interface HubApi {
-  /** 读取当前脱敏的 Hub 客户端配对会话摘要（绝不返回明文令牌）。 */
+  /** 读取当前脱敏的 Hub 会话摘要（绝不返回明文 `vhub_` 或 OAuth 令牌）。 */
   getSession(): Promise<HubSessionSummary>;
 
   /**
-   * 解析一次性配对链接（`https://host/#vhubp_...`）或裸配对密钥并完成兑换接入，
-   * 将受限客户端刷新凭证加密保存至本地安全存储。
+   * 宿主机模式：解析节点一次性配对链接（`https://host/#vhubn_...`）或裸密钥并兑换唯一长期 `vhub_` 节点令牌，
+   * 下发至本机后台服务上线 Hub，同时安全保管 `vhub_` 供本桌面端直连其他在线节点。
    */
   pairWithLink(input: string, clientName?: string, fallbackHubUrl?: string): Promise<HubSessionSummary>;
 
-  /** 解除当前客户端与 VerdorHub 的配对授权、吊销远端刷新令牌、清空本地凭证并断开活跃中继隧道。 */
+  /**
+   * 纯控制端模式：发起 Hub 内置 OAuth2 + PKCE（`S256`）浏览器登录授权流程。
+   * Electron 主进程拉起本地回环接收端并用系统浏览器打开 `/oauth/authorize`；纯 Web 端执行重定向流程。
+   */
+  loginWithOAuth(hubUrl: string, deviceName?: string): Promise<HubSessionSummary>;
+
+  /** 解除当前节点或控制端接入：清理本地安全凭证、按需清退本地后台 Hub 配置或吊销远端 OAuth 会话并断开中继隧道。 */
   unpair(): Promise<void>;
 
   /** 列出当前授权名下全部已登记设备节点及其在线态与本地 TOFU 校验状态。 */

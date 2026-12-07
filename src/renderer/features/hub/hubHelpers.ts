@@ -53,7 +53,7 @@ export function formatHubErrorMessage(err: unknown, fallback: string): string {
     return '无法连接到中继服务，请检查服务地址和网络连接后重试。';
   }
   if (/permission_denied|unauthenticated/i.test(cleaned)) {
-    return '当前配对授权已失效或已被吊销，请前往 Hub 管理网页重新生成配对链接。';
+    return '当前节点令牌或 OAuth2 授权已失效或已被吊销，请重新接入或登录。';
   }
   return cleaned;
 }

@@ -12,6 +12,8 @@ import type { GetConfigSummaryRequest as _verdor_core_v1_GetConfigSummaryRequest
 import type { GetConfigSummaryResponse as _verdor_core_v1_GetConfigSummaryResponse, GetConfigSummaryResponse__Output as _verdor_core_v1_GetConfigSummaryResponse__Output } from '../../../verdor/core/v1/GetConfigSummaryResponse';
 import type { GetDiagnosticsRequest as _verdor_core_v1_GetDiagnosticsRequest, GetDiagnosticsRequest__Output as _verdor_core_v1_GetDiagnosticsRequest__Output } from '../../../verdor/core/v1/GetDiagnosticsRequest';
 import type { GetDiagnosticsResponse as _verdor_core_v1_GetDiagnosticsResponse, GetDiagnosticsResponse__Output as _verdor_core_v1_GetDiagnosticsResponse__Output } from '../../../verdor/core/v1/GetDiagnosticsResponse';
+import type { GetHubRelayStatusRequest as _verdor_core_v1_GetHubRelayStatusRequest, GetHubRelayStatusRequest__Output as _verdor_core_v1_GetHubRelayStatusRequest__Output } from '../../../verdor/core/v1/GetHubRelayStatusRequest';
+import type { GetHubRelayStatusResponse as _verdor_core_v1_GetHubRelayStatusResponse, GetHubRelayStatusResponse__Output as _verdor_core_v1_GetHubRelayStatusResponse__Output } from '../../../verdor/core/v1/GetHubRelayStatusResponse';
 import type { GetIdentityRequest as _verdor_core_v1_GetIdentityRequest, GetIdentityRequest__Output as _verdor_core_v1_GetIdentityRequest__Output } from '../../../verdor/core/v1/GetIdentityRequest';
 import type { GetIdentityResponse as _verdor_core_v1_GetIdentityResponse, GetIdentityResponse__Output as _verdor_core_v1_GetIdentityResponse__Output } from '../../../verdor/core/v1/GetIdentityResponse';
 import type { ListMcpServersRequest as _verdor_core_v1_ListMcpServersRequest, ListMcpServersRequest__Output as _verdor_core_v1_ListMcpServersRequest__Output } from '../../../verdor/core/v1/ListMcpServersRequest';
@@ -20,6 +22,8 @@ import type { ListProviderPresetsRequest as _verdor_core_v1_ListProviderPresetsR
 import type { ListProviderPresetsResponse as _verdor_core_v1_ListProviderPresetsResponse, ListProviderPresetsResponse__Output as _verdor_core_v1_ListProviderPresetsResponse__Output } from '../../../verdor/core/v1/ListProviderPresetsResponse';
 import type { ResolveModelMetadataRequest as _verdor_core_v1_ResolveModelMetadataRequest, ResolveModelMetadataRequest__Output as _verdor_core_v1_ResolveModelMetadataRequest__Output } from '../../../verdor/core/v1/ResolveModelMetadataRequest';
 import type { ResolveModelMetadataResponse as _verdor_core_v1_ResolveModelMetadataResponse, ResolveModelMetadataResponse__Output as _verdor_core_v1_ResolveModelMetadataResponse__Output } from '../../../verdor/core/v1/ResolveModelMetadataResponse';
+import type { SetHubRelayConfigRequest as _verdor_core_v1_SetHubRelayConfigRequest, SetHubRelayConfigRequest__Output as _verdor_core_v1_SetHubRelayConfigRequest__Output } from '../../../verdor/core/v1/SetHubRelayConfigRequest';
+import type { SetHubRelayConfigResponse as _verdor_core_v1_SetHubRelayConfigResponse, SetHubRelayConfigResponse__Output as _verdor_core_v1_SetHubRelayConfigResponse__Output } from '../../../verdor/core/v1/SetHubRelayConfigResponse';
 import type { SetProviderAuthRequest as _verdor_core_v1_SetProviderAuthRequest, SetProviderAuthRequest__Output as _verdor_core_v1_SetProviderAuthRequest__Output } from '../../../verdor/core/v1/SetProviderAuthRequest';
 import type { SetProviderAuthResponse as _verdor_core_v1_SetProviderAuthResponse, SetProviderAuthResponse__Output as _verdor_core_v1_SetProviderAuthResponse__Output } from '../../../verdor/core/v1/SetProviderAuthResponse';
 import type { TestProviderConnectionRequest as _verdor_core_v1_TestProviderConnectionRequest, TestProviderConnectionRequest__Output as _verdor_core_v1_TestProviderConnectionRequest__Output } from '../../../verdor/core/v1/TestProviderConnectionRequest';
@@ -77,6 +81,15 @@ export interface ConfigServiceClient extends grpc.Client {
   getDiagnostics(argument: _verdor_core_v1_GetDiagnosticsRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetDiagnosticsResponse__Output>): grpc.ClientUnaryCall;
   getDiagnostics(argument: _verdor_core_v1_GetDiagnosticsRequest, callback: grpc.requestCallback<_verdor_core_v1_GetDiagnosticsResponse__Output>): grpc.ClientUnaryCall;
   
+  GetHubRelayStatus(argument: _verdor_core_v1_GetHubRelayStatusRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetHubRelayStatusResponse__Output>): grpc.ClientUnaryCall;
+  GetHubRelayStatus(argument: _verdor_core_v1_GetHubRelayStatusRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_GetHubRelayStatusResponse__Output>): grpc.ClientUnaryCall;
+  GetHubRelayStatus(argument: _verdor_core_v1_GetHubRelayStatusRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetHubRelayStatusResponse__Output>): grpc.ClientUnaryCall;
+  GetHubRelayStatus(argument: _verdor_core_v1_GetHubRelayStatusRequest, callback: grpc.requestCallback<_verdor_core_v1_GetHubRelayStatusResponse__Output>): grpc.ClientUnaryCall;
+  getHubRelayStatus(argument: _verdor_core_v1_GetHubRelayStatusRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetHubRelayStatusResponse__Output>): grpc.ClientUnaryCall;
+  getHubRelayStatus(argument: _verdor_core_v1_GetHubRelayStatusRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_GetHubRelayStatusResponse__Output>): grpc.ClientUnaryCall;
+  getHubRelayStatus(argument: _verdor_core_v1_GetHubRelayStatusRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetHubRelayStatusResponse__Output>): grpc.ClientUnaryCall;
+  getHubRelayStatus(argument: _verdor_core_v1_GetHubRelayStatusRequest, callback: grpc.requestCallback<_verdor_core_v1_GetHubRelayStatusResponse__Output>): grpc.ClientUnaryCall;
+  
   GetIdentity(argument: _verdor_core_v1_GetIdentityRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetIdentityResponse__Output>): grpc.ClientUnaryCall;
   GetIdentity(argument: _verdor_core_v1_GetIdentityRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_GetIdentityResponse__Output>): grpc.ClientUnaryCall;
   GetIdentity(argument: _verdor_core_v1_GetIdentityRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetIdentityResponse__Output>): grpc.ClientUnaryCall;
@@ -112,6 +125,15 @@ export interface ConfigServiceClient extends grpc.Client {
   resolveModelMetadata(argument: _verdor_core_v1_ResolveModelMetadataRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_ResolveModelMetadataResponse__Output>): grpc.ClientUnaryCall;
   resolveModelMetadata(argument: _verdor_core_v1_ResolveModelMetadataRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ResolveModelMetadataResponse__Output>): grpc.ClientUnaryCall;
   resolveModelMetadata(argument: _verdor_core_v1_ResolveModelMetadataRequest, callback: grpc.requestCallback<_verdor_core_v1_ResolveModelMetadataResponse__Output>): grpc.ClientUnaryCall;
+  
+  SetHubRelayConfig(argument: _verdor_core_v1_SetHubRelayConfigRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_SetHubRelayConfigResponse__Output>): grpc.ClientUnaryCall;
+  SetHubRelayConfig(argument: _verdor_core_v1_SetHubRelayConfigRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_SetHubRelayConfigResponse__Output>): grpc.ClientUnaryCall;
+  SetHubRelayConfig(argument: _verdor_core_v1_SetHubRelayConfigRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_SetHubRelayConfigResponse__Output>): grpc.ClientUnaryCall;
+  SetHubRelayConfig(argument: _verdor_core_v1_SetHubRelayConfigRequest, callback: grpc.requestCallback<_verdor_core_v1_SetHubRelayConfigResponse__Output>): grpc.ClientUnaryCall;
+  setHubRelayConfig(argument: _verdor_core_v1_SetHubRelayConfigRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_SetHubRelayConfigResponse__Output>): grpc.ClientUnaryCall;
+  setHubRelayConfig(argument: _verdor_core_v1_SetHubRelayConfigRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_SetHubRelayConfigResponse__Output>): grpc.ClientUnaryCall;
+  setHubRelayConfig(argument: _verdor_core_v1_SetHubRelayConfigRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_SetHubRelayConfigResponse__Output>): grpc.ClientUnaryCall;
+  setHubRelayConfig(argument: _verdor_core_v1_SetHubRelayConfigRequest, callback: grpc.requestCallback<_verdor_core_v1_SetHubRelayConfigResponse__Output>): grpc.ClientUnaryCall;
   
   SetProviderAuth(argument: _verdor_core_v1_SetProviderAuthRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_SetProviderAuthResponse__Output>): grpc.ClientUnaryCall;
   SetProviderAuth(argument: _verdor_core_v1_SetProviderAuthRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_SetProviderAuthResponse__Output>): grpc.ClientUnaryCall;
@@ -171,6 +193,8 @@ export interface ConfigServiceHandlers extends grpc.UntypedServiceImplementation
   
   GetDiagnostics: grpc.handleUnaryCall<_verdor_core_v1_GetDiagnosticsRequest__Output, _verdor_core_v1_GetDiagnosticsResponse>;
   
+  GetHubRelayStatus: grpc.handleUnaryCall<_verdor_core_v1_GetHubRelayStatusRequest__Output, _verdor_core_v1_GetHubRelayStatusResponse>;
+  
   GetIdentity: grpc.handleUnaryCall<_verdor_core_v1_GetIdentityRequest__Output, _verdor_core_v1_GetIdentityResponse>;
   
   ListMcpServers: grpc.handleUnaryCall<_verdor_core_v1_ListMcpServersRequest__Output, _verdor_core_v1_ListMcpServersResponse>;
@@ -178,6 +202,8 @@ export interface ConfigServiceHandlers extends grpc.UntypedServiceImplementation
   ListProviderPresets: grpc.handleUnaryCall<_verdor_core_v1_ListProviderPresetsRequest__Output, _verdor_core_v1_ListProviderPresetsResponse>;
   
   ResolveModelMetadata: grpc.handleUnaryCall<_verdor_core_v1_ResolveModelMetadataRequest__Output, _verdor_core_v1_ResolveModelMetadataResponse>;
+  
+  SetHubRelayConfig: grpc.handleUnaryCall<_verdor_core_v1_SetHubRelayConfigRequest__Output, _verdor_core_v1_SetHubRelayConfigResponse>;
   
   SetProviderAuth: grpc.handleUnaryCall<_verdor_core_v1_SetProviderAuthRequest__Output, _verdor_core_v1_SetProviderAuthResponse>;
   
@@ -197,10 +223,12 @@ export interface ConfigServiceDefinition extends grpc.ServiceDefinition {
   FetchProviderModels: MethodDefinition<_verdor_core_v1_FetchProviderModelsRequest, _verdor_core_v1_FetchProviderModelsResponse, _verdor_core_v1_FetchProviderModelsRequest__Output, _verdor_core_v1_FetchProviderModelsResponse__Output>
   GetConfigSummary: MethodDefinition<_verdor_core_v1_GetConfigSummaryRequest, _verdor_core_v1_GetConfigSummaryResponse, _verdor_core_v1_GetConfigSummaryRequest__Output, _verdor_core_v1_GetConfigSummaryResponse__Output>
   GetDiagnostics: MethodDefinition<_verdor_core_v1_GetDiagnosticsRequest, _verdor_core_v1_GetDiagnosticsResponse, _verdor_core_v1_GetDiagnosticsRequest__Output, _verdor_core_v1_GetDiagnosticsResponse__Output>
+  GetHubRelayStatus: MethodDefinition<_verdor_core_v1_GetHubRelayStatusRequest, _verdor_core_v1_GetHubRelayStatusResponse, _verdor_core_v1_GetHubRelayStatusRequest__Output, _verdor_core_v1_GetHubRelayStatusResponse__Output>
   GetIdentity: MethodDefinition<_verdor_core_v1_GetIdentityRequest, _verdor_core_v1_GetIdentityResponse, _verdor_core_v1_GetIdentityRequest__Output, _verdor_core_v1_GetIdentityResponse__Output>
   ListMcpServers: MethodDefinition<_verdor_core_v1_ListMcpServersRequest, _verdor_core_v1_ListMcpServersResponse, _verdor_core_v1_ListMcpServersRequest__Output, _verdor_core_v1_ListMcpServersResponse__Output>
   ListProviderPresets: MethodDefinition<_verdor_core_v1_ListProviderPresetsRequest, _verdor_core_v1_ListProviderPresetsResponse, _verdor_core_v1_ListProviderPresetsRequest__Output, _verdor_core_v1_ListProviderPresetsResponse__Output>
   ResolveModelMetadata: MethodDefinition<_verdor_core_v1_ResolveModelMetadataRequest, _verdor_core_v1_ResolveModelMetadataResponse, _verdor_core_v1_ResolveModelMetadataRequest__Output, _verdor_core_v1_ResolveModelMetadataResponse__Output>
+  SetHubRelayConfig: MethodDefinition<_verdor_core_v1_SetHubRelayConfigRequest, _verdor_core_v1_SetHubRelayConfigResponse, _verdor_core_v1_SetHubRelayConfigRequest__Output, _verdor_core_v1_SetHubRelayConfigResponse__Output>
   SetProviderAuth: MethodDefinition<_verdor_core_v1_SetProviderAuthRequest, _verdor_core_v1_SetProviderAuthResponse, _verdor_core_v1_SetProviderAuthRequest__Output, _verdor_core_v1_SetProviderAuthResponse__Output>
   TestProviderConnection: MethodDefinition<_verdor_core_v1_TestProviderConnectionRequest, _verdor_core_v1_TestProviderConnectionResponse, _verdor_core_v1_TestProviderConnectionRequest__Output, _verdor_core_v1_TestProviderConnectionResponse__Output>
   UpdateHarnessConfig: MethodDefinition<_verdor_core_v1_UpdateHarnessConfigRequest, _verdor_core_v1_UpdateHarnessConfigResponse, _verdor_core_v1_UpdateHarnessConfigRequest__Output, _verdor_core_v1_UpdateHarnessConfigResponse__Output>

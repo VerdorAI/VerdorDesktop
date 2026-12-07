@@ -236,10 +236,12 @@ export const IPC_INVOKE = {
   /** UpdaterService：安装包就绪后退出并执行升级替换。 */
   updaterQuitAndInstall: 'verdor:updater:quit-and-install',
 
-  /** HubService：读取当前脱敏 VerdorHub 客户端配对会话摘要。 */
+  /** HubService：读取当前脱敏 VerdorHub 会话摘要。 */
   hubGetSession: 'verdor:hub:get-session',
-  /** HubService：解析一次性配对链接并兑换客户端授权会话。 */
+  /** HubService：宿主机模式解析节点一次性配对链接兑换长期 `vhub_` 令牌并下发本机后台服务。 */
   hubPairWithLink: 'verdor:hub:pair-with-link',
+  /** HubService：纯控制端模式发起 OAuth2 + PKCE 浏览器授权登录。 */
+  hubLoginWithOAuth: 'verdor:hub:login-with-oauth',
   /** HubService：解除当前 Hub 配对授权、清理安全凭证并断开中继隧道。 */
   hubUnpair: 'verdor:hub:unpair',
   /** HubService：列出当前授权名下全部已登记设备节点及在线与 TOFU 状态。 */

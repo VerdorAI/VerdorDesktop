@@ -29,7 +29,7 @@
  * @packageDocumentation
  */
 
-import { app, nativeImage, safeStorage } from 'electron';
+import { app, nativeImage, safeStorage, shell } from 'electron';
 import {
   acquireSingleInstanceLock,
   installAppSessionPermissions,
@@ -94,7 +94,10 @@ if (hasSingleInstanceLock) {
     // 清扫上次异常退出可能残留的孤儿 Hub 中继本地桥接套接字
     cleanupStaleRelaySockets();
 
-    const connectionManager = new ConnectionManager({ hubSafeStorage: safeStorage });
+    const connectionManager = new ConnectionManager({
+      hubSafeStorage: safeStorage,
+      hubOpenExternalUrl: (url) => shell.openExternal(url),
+    });
     const updaterService = new DesktopUpdaterService(connectionManager);
     const browserSurfaces = new BrowserSurfaceManager(
       () => windowManager?.getMainWindow() ?? null,

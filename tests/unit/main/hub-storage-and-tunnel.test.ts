@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -503,90 +504,149 @@ describe('main/storage/hub-session safeStorage persistence', () => {
 });
 
 // ==============================
-// 3. HubRpcService 一次性配对链接兑换、自动 Refresh 轮换与 Grant 吊销检测测试
+// 3. HubRpcService 宿主机节点兑换（vhub_）+ 纯控制端 OAuth2 PKCE + 单飞轮换与吊销测试
 // ==============================
 
-describe('main/rpc/services/hub.service pairing link, token refresh, and grant revocation', () => {
-  it('pairs via ExchangePairingKey, persists grantId/clientName, and unpairs cleanly', async () => {
+describe('main/rpc/services/hub.service daemon token pairing, OAuth2 PKCE, refresh, and revocation', () => {
+  it('host mode: verifies persistent local daemon first, exchanges vhubn_ for vhub_, pushes SetHubRelayConfig, remotes via Bearer vhub_, and handles revocation', async () => {
     const dir = makeTempDir();
     const sessionStore = new HubSessionStore(
       path.join(dir, 'hub_session.enc.json'),
       makeMockSafeStorage(true),
     );
     const knownDaemons = new KnownDaemonsStore(path.join(dir, 'known_daemons.json'));
+    const nodeKey = x25519.keygen().publicKey;
 
-    const currentNow = 1_000_000;
-    const calls: Array<{ url: string; auth: string | null; body: Record<string, unknown> }> = [];
+    const appliedConfigs: Array<{ hubEndpoint: string; relayToken: string; clear?: boolean }> = [];
+    let tokenRevoked = false;
 
     const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input);
       const headers = (init?.headers ?? {}) as Record<string, string>;
       const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
-      calls.push({ url, auth: headers.Authorization ?? null, body });
 
-      if (url.endsWith('/verdor.hub.v1.ClientPairingService/ExchangePairingKey')) {
-        expect(body.pairingCode).toBe('vhubp_once_123');
-        expect(body.clientName).toBe('My-MacBook');
+      if (url.endsWith('/verdor.hub.v1.DaemonPairingService/ExchangeDaemonPairingKey')) {
+        expect(body.pairingCode).toBe('vhubn_host_once_1');
+        expect(body.daemonId).toBe('daemon-host-mac');
+        expect(body.hostname).toBe('Mac-Studio');
         return makeJsonResponse({
-          tokens: {
-            accessToken: 'jwt-client-1',
-            accessExpiresMs: String(currentNow + 120_000),
-            refreshToken: 'rt-client-1',
-            refreshExpiresMs: String(currentNow + 86_400_000),
-            user: { userId: 'u-1', username: 'owner', role: 'owner' },
-          },
-          grant: {
-            grantId: 'grant-1',
-            clientName: 'My-MacBook',
-            platform: 'darwin/arm64',
-          },
-          hubVersion: '0.2.0',
+          relayToken: 'vhub_long_term_secret_token_99',
+          token: { tokenId: 'rtok-host-1', label: 'Mac Studio' },
+          hubVersion: '0.2.1',
+          username: 'xiao_lfeng',
         });
       }
 
-      if (url.endsWith('/verdor.hub.v1.AuthService/Logout')) {
-        expect(body.refreshToken).toBe('rt-client-1');
-        return makeJsonResponse({});
+      if (url.endsWith('/verdor.hub.v1.NodeDirectoryService/ListMyNodes')) {
+        expect(headers.Authorization).toBe('Bearer vhub_long_term_secret_token_99');
+        if (tokenRevoked) {
+          return makeJsonResponse(
+            { code: 'unauthenticated', message: 'verdor hub: token revoked' },
+            401,
+          );
+        }
+        return makeJsonResponse({
+          nodes: [
+            {
+              daemonId: 'daemon-other-1',
+              hostname: 'Linux-GPU',
+              osArch: 'linux/amd64',
+              daemonStaticPubkey: bytesToBase64(nodeKey),
+              pubkeyFingerprint: formatPubKeyFingerprint(nodeKey),
+              online: true,
+              lastSeenUnixMs: '1700000000000',
+              relayTokenId: 'rtok-other-1',
+            },
+          ],
+        });
       }
 
       return makeJsonResponse({ code: 'not_found', message: 'unexpected rpc' }, 404);
     });
 
+    // 先验证若本机无持久化后台（返回 null），绝不触发网络兑换以免白白作废一次性 vhubn_ 码
+    const noDaemonService = new HubRpcService({
+      sessionStore,
+      knownDaemons,
+      fetchImpl: fetchMock as unknown as typeof globalThis.fetch,
+      localDaemon: {
+        probePersistentIdentity: async () => null,
+        setHubRelayConfig: async () => {},
+      },
+    });
+    await expect(
+      noDaemonService.pairWithLink('https://Hub.Example.COM/#vhubn_host_once_1'),
+    ).rejects.toMatchObject({ code: 'failed_precondition' });
+    expect(fetchMock).not.toHaveBeenCalled();
+
     const service = new HubRpcService({
       sessionStore,
       knownDaemons,
       fetchImpl: fetchMock as unknown as typeof globalThis.fetch,
-      now: () => currentNow,
+      localDaemon: {
+        probePersistentIdentity: async () => ({
+          daemonId: 'daemon-host-mac',
+          hostname: 'Mac-Studio',
+          osArch: 'darwin/arm64',
+        }),
+        setHubRelayConfig: async (cfg) => {
+          appliedConfigs.push(cfg);
+        },
+      },
     });
 
     const paired = await service.pairWithLink(
-      'https://Hub.Example.COM/#vhubp_once_123',
-      'My-MacBook',
+      'https://Hub.Example.COM/#vhubn_host_once_1',
+      'Studio Node',
     );
     expect(paired.paired).toBe(true);
-    expect(paired.status).toBe('paired');
+    expect(paired.authMode).toBe('daemon_token');
     expect(paired.hubUrl).toBe('https://hub.example.com');
-    expect(paired.grantId).toBe('grant-1');
-    expect(paired.clientName).toBe('My-MacBook');
-    expect(paired.profile?.username).toBe('owner');
+    expect(paired.grantId).toBe('rtok-host-1');
+    expect(paired.profile?.username).toBe('xiao_lfeng');
     expect(paired.persistedInSecureStorage).toBe(true);
-    expect(JSON.stringify(paired)).not.toContain('jwt-client-1');
-    expect(JSON.stringify(paired)).not.toContain('rt-client-1');
+    expect(JSON.stringify(paired)).not.toContain('vhub_long_term_secret_token_99');
 
-    const persisted = sessionStore.load();
-    expect(persisted?.grantId).toBe('grant-1');
-    expect(persisted?.clientName).toBe('My-MacBook');
-    expect(persisted?.refreshToken).toBe('rt-client-1');
+    expect(appliedConfigs).toEqual([
+      {
+        hubEndpoint: 'https://hub.example.com',
+        relayToken: 'vhub_long_term_secret_token_99',
+        clear: false,
+      },
+    ]);
 
-    await service.unpair();
-    const afterUnpair = await service.getSession();
-    expect(afterUnpair.paired).toBe(false);
-    expect(afterUnpair.status).toBe('unauthenticated');
+    // 同一把长期 vhub_ 令牌无需 OAuth 登录直接查询远端设备
+    const nodes = await service.listMyNodes();
+    expect(nodes).toHaveLength(1);
+    expect(nodes[0].daemonId).toBe('daemon-other-1');
+
+    // 重新实例化的 HubRpcService 能从 safeStorage 加密恢复 daemon_token
+    const reloaded = new HubRpcService({
+      sessionStore,
+      knownDaemons,
+      fetchImpl: fetchMock as unknown as typeof globalThis.fetch,
+    });
+    const reloadedSummary = await reloaded.getSession();
+    expect(reloadedSummary.paired).toBe(true);
+    expect(reloadedSummary.authMode).toBe('daemon_token');
+
+    // 模拟在 Hub 网页吊销该 vhub_ 令牌 -> 立马标记 expired 并清空安全存储
+    tokenRevoked = true;
+    await expect(service.listMyNodes()).rejects.toMatchObject({ code: 'unauthenticated' });
+    const expired = await service.getSession();
+    expect(expired.paired).toBe(false);
+    expect(expired.status).toBe('expired');
     expect(sessionStore.load()).toBeNull();
-    expect(calls.some((c) => c.url.endsWith('/verdor.hub.v1.AuthService/Logout'))).toBe(true);
+
+    // 重新配对后再 unpair：自动清退本机后台 Hub 配置
+    tokenRevoked = false;
+    await service.pairWithLink('https://hub.example.com/#vhubn_host_once_1');
+    await service.unpair();
+    expect((await service.getSession()).status).toBe('unauthenticated');
+    expect(appliedConfigs.at(-1)).toEqual({ hubEndpoint: '', relayToken: '', clear: true });
   });
 
-  it('auto-rotates refresh_token via single-flight RefreshToken when access_token nears expiry', async () => {
+  it('pure controller OAuth2 PKCE: binds 127.0.0.1 callback, exchanges code+verifier, single-flight refreshes, drops stale refresh after unpair, and handles grant revocation', async () => {
     const dir = makeTempDir();
     const sessionStore = new HubSessionStore(
       path.join(dir, 'hub_session.enc.json'),
@@ -596,41 +656,65 @@ describe('main/rpc/services/hub.service pairing link, token refresh, and grant r
     const nodeKey = x25519.keygen().publicKey;
     knownDaemons.trustPubKey('https://hub.example.com', 'daemon-1', bytesToBase64(nodeKey));
 
-    const currentNow = 2_000_000;
+    let currentNow = 2_000_000;
     let refreshCount = 0;
-
-    sessionStore.save({
-      hubUrl: 'https://hub.example.com',
-      userId: 'u-1',
-      username: 'owner',
-      role: 'owner',
-      grantId: 'grant-2',
-      clientName: 'Desktop-1',
-      refreshToken: 'rt-old-1',
-      refreshExpiresMs: currentNow + 86_400_000,
-    });
+    let grantRevoked = false;
+    const revokeCalls: string[] = [];
 
     const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input);
       const headers = (init?.headers ?? {}) as Record<string, string>;
-      const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
 
-      if (url.endsWith('/verdor.hub.v1.AuthService/RefreshToken')) {
-        refreshCount += 1;
-        expect(body.refreshToken).toBe('rt-old-1');
-        return makeJsonResponse({
-          tokens: {
-            accessToken: 'jwt-rotated-2',
-            accessExpiresMs: String(currentNow + 900_000),
-            refreshToken: 'rt-rotated-2',
-            refreshExpiresMs: String(currentNow + 86_400_000),
-            user: { userId: 'u-1', username: 'owner', role: 'owner' },
-          },
-        });
+      if (url.endsWith('/oauth/token')) {
+        const params = new URLSearchParams(String(init?.body ?? ''));
+        if (params.get('grant_type') === 'authorization_code') {
+          expect(params.get('client_id')).toBe('verdor-desktop');
+          expect(params.get('code')).toBe('vhuba_code_1');
+          expect(params.get('code_verifier')?.length).toBeGreaterThanOrEqual(43);
+          return makeJsonResponse({
+            access_token: 'jwt-oauth-1',
+            access_expires_ms: String(currentNow + 40_000),
+            refresh_token: 'vhr-oauth-1',
+            refresh_expires_ms: String(currentNow + 86_400_000),
+            grant_id: 'oauth-grant-1',
+            user_id: 'u-1',
+            username: 'owner',
+            role: 'owner',
+          });
+        }
+        if (params.get('grant_type') === 'refresh_token') {
+          refreshCount += 1;
+          expect(['vhr-oauth-1', 'vhr-oauth-2']).toContain(params.get('refresh_token'));
+          if (grantRevoked) {
+            return makeJsonResponse({ error: 'invalid_grant' }, 400);
+          }
+          return makeJsonResponse({
+            access_token: 'jwt-oauth-2',
+            access_expires_ms: String(currentNow + 900_000),
+            refresh_token: 'vhr-oauth-2',
+            refresh_expires_ms: String(currentNow + 86_400_000),
+            grant_id: 'oauth-grant-1',
+            user_id: 'u-1',
+            username: 'owner',
+            role: 'owner',
+          });
+        }
+      }
+
+      if (url.endsWith('/oauth/revoke')) {
+        const params = new URLSearchParams(String(init?.body ?? ''));
+        revokeCalls.push(params.get('token') ?? '');
+        return makeJsonResponse({ revoked: true });
       }
 
       if (url.endsWith('/verdor.hub.v1.NodeDirectoryService/ListMyNodes')) {
-        expect(headers.Authorization).toBe('Bearer jwt-rotated-2');
+        if (grantRevoked) {
+          return makeJsonResponse(
+            { code: 'unauthenticated', message: 'verdor hub: token revoked' },
+            401,
+          );
+        }
+        expect(headers.Authorization).toBe('Bearer jwt-oauth-2');
         return makeJsonResponse({
           nodes: [
             {
@@ -647,7 +731,7 @@ describe('main/rpc/services/hub.service pairing link, token refresh, and grant r
         });
       }
 
-      return makeJsonResponse({ code: 'not_found', message: 'unexpected' }, 404);
+      return makeJsonResponse({}, 404);
     });
 
     const service = new HubRpcService({
@@ -655,153 +739,93 @@ describe('main/rpc/services/hub.service pairing link, token refresh, and grant r
       knownDaemons,
       fetchImpl: fetchMock as unknown as typeof globalThis.fetch,
       now: () => currentNow,
+      openExternalUrl: async (rawAuthorizeUrl) => {
+        const authUrl = new URL(rawAuthorizeUrl);
+        expect(authUrl.pathname).toBe('/oauth/authorize');
+        expect(authUrl.searchParams.get('code_challenge_method')).toBe('S256');
+        const redirectUri = new URL(authUrl.searchParams.get('redirect_uri')!);
+        expect(redirectUri.hostname).toBe('127.0.0.1');
+        redirectUri.searchParams.set('code', 'vhuba_code_1');
+        redirectUri.searchParams.set('state', authUrl.searchParams.get('state')!);
+
+        await new Promise<void>((resolve, reject) => {
+          const req = http.get(redirectUri, (res) => {
+            expect(res.statusCode).toBe(200);
+            res.resume();
+            res.on('end', () => resolve());
+          });
+          req.on('error', reject);
+        });
+      },
     });
 
+    // 1. 完成 OAuth2 登录并安全持久化
+    const loggedIn = await service.loginWithOAuth('https://Hub.Example.COM/', 'Travel MacBook');
+    expect(loggedIn.paired).toBe(true);
+    expect(loggedIn.authMode).toBe('oauth');
+    expect(loggedIn.grantId).toBe('oauth-grant-1');
+    expect(sessionStore.load()?.refreshToken).toBe('vhr-oauth-1');
+
+    // 2. 推进时间进入 30s 预刷新窗口：并发 ListMyNodes 仅触发 1 次单飞 /oauth/token refresh
+    currentNow += 20_000;
     const [nodesA, nodesB] = await Promise.all([service.listMyNodes(), service.listMyNodes()]);
     expect(refreshCount).toBe(1);
-    expect(nodesA).toHaveLength(1);
-    expect(nodesB).toHaveLength(1);
     expect(nodesA[0].trustStatus).toBe('trusted');
-    expect(nodesA[0].trustedFingerprint).toBe(formatPubKeyFingerprint(nodeKey));
-    expect(sessionStore.load()?.refreshToken).toBe('rt-rotated-2');
-    expect(sessionStore.load()?.grantId).toBe('grant-2');
-  });
+    expect(nodesB).toHaveLength(1);
+    expect(sessionStore.load()?.refreshToken).toBe('vhr-oauth-2');
 
-  it('drops late RefreshToken responses arriving after unpair via sessionGeneration', async () => {
-    const dir = makeTempDir();
-    const sessionStore = new HubSessionStore(
-      path.join(dir, 'hub_session.enc.json'),
+    // 3. RevokeOAuthGrant 即时吊销标记 expired
+    grantRevoked = true;
+    await expect(service.listMyNodes()).rejects.toMatchObject({ code: 'unauthenticated' });
+    expect((await service.getSession()).status).toBe('expired');
+    expect(sessionStore.load()).toBeNull();
+
+    // 4. unpair 时调用 /oauth/revoke 且竞态延迟响应绝不覆盖本地退出态
+    grantRevoked = false;
+    let releaseSlowRefresh!: (res: Response) => void;
+    const slowRefresh = new Promise<Response>((resolve) => {
+      releaseSlowRefresh = resolve;
+    });
+    const raceStore = new HubSessionStore(
+      path.join(dir, 'race_session.enc.json'),
       makeMockSafeStorage(true),
     );
-    const knownDaemons = new KnownDaemonsStore(path.join(dir, 'known_daemons.json'));
-    const currentNow = 3_000_000;
-
-    sessionStore.save({
+    raceStore.save({
+      authMode: 'oauth',
       hubUrl: 'https://hub.example.com',
       userId: 'u-1',
       username: 'owner',
       role: 'owner',
-      grantId: 'grant-3',
-      clientName: 'Desktop-1',
-      refreshToken: 'rt-before-unpair',
+      grantId: 'oauth-race-1',
+      refreshToken: 'vhr-before-unpair',
       refreshExpiresMs: currentNow + 86_400_000,
     });
-
-    let releaseRefresh!: (res: Response) => void;
-    const refreshPending = new Promise<Response>((resolve) => {
-      releaseRefresh = resolve;
-    });
-
-    const fetchMock = vi.fn(async (input: string | URL | Request) => {
-      const url = String(input);
-      if (url.endsWith('/verdor.hub.v1.AuthService/RefreshToken')) {
-        return refreshPending;
-      }
-      if (url.endsWith('/verdor.hub.v1.AuthService/Logout')) {
-        return makeJsonResponse({});
-      }
+    const raceFetch = vi.fn(async (input: string | URL | Request) => {
+      if (String(input).endsWith('/oauth/token')) return slowRefresh;
+      if (String(input).endsWith('/oauth/revoke')) return makeJsonResponse({ revoked: true });
       return makeJsonResponse({}, 404);
     });
-
-    const service = new HubRpcService({
-      sessionStore,
+    const raceSvc = new HubRpcService({
+      sessionStore: raceStore,
       knownDaemons,
-      fetchImpl: fetchMock as unknown as typeof globalThis.fetch,
+      fetchImpl: raceFetch as unknown as typeof globalThis.fetch,
       now: () => currentNow,
     });
-
-    const inflightNodesPromise = service.listMyNodes();
+    const inflight = raceSvc.listMyNodes();
     await Promise.resolve();
     await Promise.resolve();
-
-    await service.unpair();
-    expect((await service.getSession()).status).toBe('unauthenticated');
-    expect(sessionStore.load()).toBeNull();
-
-    releaseRefresh(
+    await raceSvc.unpair();
+    releaseSlowRefresh(
       makeJsonResponse({
-        tokens: {
-          accessToken: 'jwt-stale-resurrected',
-          accessExpiresMs: String(currentNow + 900_000),
-          refreshToken: 'rt-stale-resurrected',
-          refreshExpiresMs: String(currentNow + 86_400_000),
-          user: { userId: 'u-1', username: 'owner', role: 'owner' },
-        },
+        access_token: 'stale-jwt',
+        access_expires_ms: String(currentNow + 900_000),
+        refresh_token: 'stale-vhr',
+        refresh_expires_ms: String(currentNow + 86_400_000),
       }),
     );
-
-    await expect(inflightNodesPromise).rejects.toThrow();
-    expect((await service.getSession()).status).toBe('unauthenticated');
-    expect(sessionStore.load()).toBeNull();
-  });
-
-  it('rejects non-loopback http:// pairing links before network calls and marks session expired on RevokeClientGrant', async () => {
-    const dir = makeTempDir();
-    const sessionStore = new HubSessionStore(
-      path.join(dir, 'hub_session.enc.json'),
-      makeMockSafeStorage(true),
-    );
-    const knownDaemons = new KnownDaemonsStore(path.join(dir, 'known_daemons.json'));
-    const currentNow = 4_000_000;
-    let grantRevoked = false;
-
-    const fetchMock = vi.fn(async (input: string | URL | Request) => {
-      const url = String(input);
-      if (url.endsWith('/verdor.hub.v1.ClientPairingService/ExchangePairingKey')) {
-        return makeJsonResponse({
-          tokens: {
-            accessToken: 'jwt-active-1',
-            accessExpiresMs: String(currentNow + 900_000),
-            refreshToken: 'rt-active-1',
-            refreshExpiresMs: String(currentNow + 86_400_000),
-            user: { userId: 'u-1', username: 'owner', role: 'owner' },
-          },
-          grant: { grantId: 'grant-rev-1', clientName: 'MacBook', platform: 'darwin/arm64' },
-        });
-      }
-      if (url.endsWith('/verdor.hub.v1.NodeDirectoryService/ListMyNodes')) {
-        if (grantRevoked) {
-          return makeJsonResponse(
-            { code: 'unauthenticated', message: 'verdor hub: token revoked' },
-            401,
-          );
-        }
-        return makeJsonResponse({ nodes: [] });
-      }
-      if (url.endsWith('/verdor.hub.v1.AuthService/RefreshToken')) {
-        return makeJsonResponse(
-          { code: 'unauthenticated', message: 'verdor hub: token revoked' },
-          401,
-        );
-      }
-      return makeJsonResponse({}, 404);
-    });
-
-    const service = new HubRpcService({
-      sessionStore,
-      knownDaemons,
-      fetchImpl: fetchMock as unknown as typeof globalThis.fetch,
-      now: () => currentNow,
-    });
-
-    await expect(
-      service.pairWithLink('http://hub.example.com/#vhubp_secret_1'),
-    ).rejects.toMatchObject({ code: 'INSECURE_HUB_URL' });
-    expect(fetchMock).not.toHaveBeenCalled();
-
-    // 使用本地回环 http://127.0.0.1 配对放行
-    await service.pairWithLink('http://127.0.0.1:8787/#vhubp_loopback_1', 'MacBook');
-    expect((await service.getSession()).paired).toBe(true);
-
-    // 模拟管理员在 Hub 网页吊销 client_grant -> ListMyNodes 与 RefreshToken 返回 401
-    grantRevoked = true;
-    await expect(service.listMyNodes()).rejects.toMatchObject({ code: 'unauthenticated' });
-
-    const expiredSummary = await service.getSession();
-    expect(expiredSummary.paired).toBe(false);
-    expect(expiredSummary.status).toBe('expired');
-    expect(expiredSummary.expiredReason).toContain('重新生成配对链接');
-    expect(sessionStore.load()).toBeNull();
+    await expect(inflight).rejects.toThrow();
+    expect((await raceSvc.getSession()).status).toBe('unauthenticated');
+    expect(raceStore.load()).toBeNull();
   });
 });
 

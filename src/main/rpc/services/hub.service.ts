@@ -1,21 +1,26 @@
 /**
- * `[Main]` VerdorHub（`verdor.hub.v1`）主进程 Connect Protocol JSON 客户端、一次性配对兑换与令牌轮换服务。
+ * `[Main]` VerdorHub（`verdor.hub.v1`）主进程双路径接入与中继客户端服务。
  *
  * @remarks
- * 本模块运行于 Electron `main` 主进程，使用 Node 22 原生 `fetch` 调用 `VerdorHub` 控制面
- * （`POST {hubUrl}/verdor.hub.v1.<Service>/<Method>`，零额外第三方 HTTP 客户端依赖）：
- * - 仅承接客户端最小闭环：`ClientPairingService.ExchangePairingKey`、`AuthService.RefreshToken`、
- *   `AuthService.Logout` 与 `NodeDirectoryService.{ListMyNodes,OpenRelaySession}`；
- * - 通过 {@link HubSessionStore}（Electron `safeStorage`）安全持久化 `hubUrl`、`grantId`、
- *   `clientName`、`user` 与加密 `refreshToken`，拒绝明文写盘；
- * - 内置单飞（Single-Flight）`RefreshToken` 自动轮换与 `unauthenticated` 自动续期重试一次机制；
- * - 当服务端吊销 `client_grant`（返回 HTTP 401 / `unauthenticated` / `ErrTokenRevoked`）时，
- *   立即清理本地凭证并标记会话为 `'expired'`，附带清晰的中文重配对提示；
- * - 结合 {@link KnownDaemonsStore} 在 `listMyNodes()` 中标注每台设备的本地 TOFU 公钥信任态。
+ * 本模块运行于 Electron `main` 主进程，严格对齐单节点令牌 + OAuth2 PKCE 架构契约（`plan/0036`）：
+ * 1. **宿主机接入（唯一长期 `vhub_` 节点令牌）**：
+ *    - `pairWithLink()` 先通过 {@link LocalDaemonHubBridge} 确认本机持久化后台服务在线并采集 `daemonId`，
+ *      再调用 `DaemonPairingService.ExchangeDaemonPairingKey` 将 `vhubn_` 临时配对码原子兑换为唯一长期 `vhub_`；
+ *    - 同步调用本机 `ConfigService.SetHubRelayConfig` 使后台守护上线 Hub，同时由主进程 `safeStorage`
+ *      安全加密托管同一把 `vhub_` 凭证供本机桌面端直接调用 `NodeDirectoryService.{ListMyNodes,OpenRelaySession}`；
+ * 2. **纯控制机接入（Built-in OAuth2 + PKCE `S256`）**：
+ *    - `loginWithOAuth()` 仅绑定本机 `127.0.0.1:0` 临时回调端口，打开系统浏览器完成 Hub 登录与 MFA 确认后，
+ *      通过 `POST /oauth/token` 换取 `scope=oauth` 双令牌；支持单飞（Single-Flight）`refresh_token` 轮换；
+ * 3. **即时吊销同步失效**：
+ *    - 当 Hub 吊销该 `vhub_` 节点令牌或 `oauth_grant` 时，`ListMyNodes` / `OpenRelaySession` 返回 `401 / unauthenticated`，
+ *      主进程立即清理本地安全凭据并将会话标记为 `'expired'`。
  */
 
+import crypto from 'node:crypto';
+import http from 'node:http';
 import os from 'node:os';
 import type {
+  HubAuthMode,
   HubDaemonTrustStatus,
   HubNodeInfo,
   HubSessionSummary,
@@ -34,17 +39,40 @@ import { HubSessionStore, type PersistedHubSession } from '../../storage/hub-ses
 import { KnownDaemonsStore } from '../../storage/known-daemons';
 
 // ==============================
-// 导出常量、内部中继票据模型与错误类
+// 导出常量、桥接契约、中继票据与错误类
 // ==============================
 
-/** `access_token` 距离过期不足该阈值（30 秒）时提前触发 `RefreshToken` 轮换。 */
+/** `access_token` 距离过期不足该阈值（30 秒）时提前触发 OAuth2 `refresh_token` 轮换。 */
 export const ACCESS_TOKEN_REFRESH_LEAD_MS = 30_000;
 
-/** 解除配对时尽力调用远端 `Logout` 吊销 Refresh Token 的有界超时（3 秒），避免阻塞本地断链。 */
+/** 解除配对时尽力调用远端 `/oauth/revoke` 吊销 OAuth Refresh Token 的有界超时（3 秒），避免阻塞本地断链。 */
 export const HUB_LOGOUT_REVOKE_TIMEOUT_MS = 3_000;
 
-const EXPIRED_GRANT_MESSAGE =
-  '当前设备的 Hub 配对授权已失效或已被吊销，请前往 Hub 管理网页重新生成配对链接并重新配对。';
+/** Electron 主进程等待浏览器 OAuth2 回调完成的最长等待窗口（5 分钟）。 */
+export const DEFAULT_OAUTH_CALLBACK_TIMEOUT_MS = 300_000;
+
+const EXPIRED_OAUTH_MESSAGE =
+  '当前控制端的 Hub OAuth2 授权已失效或已被吊销，请重新登录 VerdorHub 账号。';
+const EXPIRED_DAEMON_TOKEN_MESSAGE =
+  '当前主机的 Hub 节点令牌已失效或已被吊销，请在 Hub 管理网页重新生成节点配对链接并重新接入。';
+
+/**
+ * `[Main]` 宿主机本地持久化后台服务（`ConfigService`）适配桥接，供节点配对兑牌前后联动。
+ */
+export interface LocalDaemonHubBridge {
+  /** 探测本机持久化后台节点身份信息（不可用或处于 `--ephemeral` 临时运行时返回 `null`）。 */
+  probePersistentIdentity(): Promise<{
+    daemonId: string;
+    hostname: string;
+    osArch: string;
+  } | null>;
+  /** 向本机持久化后台下发（或清除）Hub 地址与长期 `vhub_` 节点令牌并触发热重连。 */
+  setHubRelayConfig(config: {
+    hubEndpoint: string;
+    relayToken: string;
+    clear?: boolean;
+  }): Promise<void>;
+}
 
 /**
  * `[Main]` `NodeDirectoryService.OpenRelaySession` 返回的一次性零知识中继会话票据与目标公钥。
@@ -74,10 +102,16 @@ export interface HubOpenRelaySessionTicket {
  * `[Main]` {@link HubRpcService} 初始化依赖配置。
  */
 export interface HubRpcServiceOptions {
-  /** 刷新凭证安全存储实例（Electron `safeStorage` 封装）。 */
+  /** 敏感凭据安全存储实例（Electron `safeStorage` 封装）。 */
   sessionStore?: HubSessionStore;
   /** 本地 `0600` `known_daemons.json` TOFU 信任库实例。 */
   knownDaemons?: KnownDaemonsStore;
+  /** 本机持久化后台服务桥接（用于宿主机 `vhubn_` -> `vhub_` 节点接入与配置下发）。 */
+  localDaemon?: LocalDaemonHubBridge;
+  /** 打开外部系统浏览器承接 OAuth2 授权页的注入回调（默认尝试解析 Electron `shell.openExternal`）。 */
+  openExternalUrl?: (url: string) => Promise<void> | void;
+  /** OAuth2 浏览器授权等待超时（毫秒，默认 5 分钟；单元测试可调小）。 */
+  oauthCallbackTimeoutMs?: number;
   /** 可选自定义 `fetch` 实现（用于单元测试注入，默认使用 Node 22 原生 `globalThis.fetch`）。 */
   fetchImpl?: typeof globalThis.fetch;
   /** 可选时钟函数（用于单元测试控制令牌过期与刷新判定，默认 `Date.now`）。 */
@@ -85,10 +119,10 @@ export interface HubRpcServiceOptions {
 }
 
 /**
- * `[Main]` 标识 `verdor.hub.v1` Connect Protocol RPC 失败的结构化异常（严格脱敏，绝不含凭证原文）。
+ * `[Main]` 标识 `verdor.hub.v1` 控制面与 OAuth2 RPC 失败的结构化异常（严格脱敏，绝不含凭证原文）。
  */
 export class HubRpcError extends Error {
-  /** Connect Protocol 规范化小写错误码（如 `'unauthenticated'`、`'permission_denied'`）。 */
+  /** 规范化小写错误码（如 `'unauthenticated'`、`'permission_denied'`）。 */
   public readonly code: string;
   /** 对应的 HTTP 响应状态码（网络异常时为 `0`）。 */
   public readonly httpStatus: number;
@@ -107,15 +141,19 @@ export class HubRpcError extends Error {
 // ==============================
 
 /**
- * `[Main]` 管理 VerdorHub 客户端一次性配对接入、设备目录、令牌轮换与 TOFU 信任库的核心服务。
+ * `[Main]` 管理 VerdorHub 宿主机长期 `vhub_` 节点配对、纯控制机 OAuth2 登录、设备目录与 TOFU 信任库的核心服务。
  */
 export class HubRpcService {
   private readonly sessionStore: HubSessionStore | null;
   private readonly knownDaemons: KnownDaemonsStore | null;
+  private readonly localDaemon: LocalDaemonHubBridge | null;
+  private readonly openExternalUrlFn?: (url: string) => Promise<void> | void;
+  private readonly oauthCallbackTimeoutMs: number;
   private readonly fetchImpl: typeof globalThis.fetch;
   private readonly now: () => number;
 
   private loadedFromDisk = false;
+  private authMode: HubAuthMode = 'none';
   private hubUrl = '';
   private grantId = '';
   private clientName = '';
@@ -124,19 +162,27 @@ export class HubRpcService {
   private accessExpiresMs = 0;
   private refreshToken = '';
   private refreshExpiresMs = 0;
+  private relayToken = '';
   private persistedInSecureStorage = false;
   private expiredReason: string | null = null;
   private refreshInFlight: Promise<string> | null = null;
+  private cancelPendingOAuth: (() => void) | null = null;
   private sessionGeneration = 0;
 
   /**
    * 构造 VerdorHub RPC 服务实例。
    *
-   * @param options - 可选凭证存储、TOFU 存储、`fetch` 与时钟依赖
+   * @param options - 可选凭证存储、TOFU 存储、本地后台桥接、`fetch` 与时钟依赖
    */
   constructor(options: HubRpcServiceOptions = {}) {
     this.sessionStore = options.sessionStore ?? null;
     this.knownDaemons = options.knownDaemons ?? null;
+    this.localDaemon = options.localDaemon ?? null;
+    this.openExternalUrlFn = options.openExternalUrl;
+    this.oauthCallbackTimeoutMs =
+      options.oauthCallbackTimeoutMs && options.oauthCallbackTimeoutMs > 0
+        ? options.oauthCallbackTimeoutMs
+        : DEFAULT_OAUTH_CALLBACK_TIMEOUT_MS;
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
     this.now = options.now ?? (() => Date.now());
   }
@@ -151,18 +197,18 @@ export class HubRpcService {
     return this.knownDaemons;
   }
 
-  /** 返回当前已配对会话对应的归一化 Hub 地址。 */
+  /** 返回当前已接入会话对应的归一化 Hub 地址。 */
   public getActiveHubUrl(): string {
     this.ensureLoadedFromDisk();
-    return this.accessToken || this.refreshToken ? this.hubUrl : '';
+    return this.relayToken || this.accessToken || this.refreshToken ? this.hubUrl : '';
   }
 
   // ==============================
-  // 客户端配对与会话管理（ClientPairingService / AuthService）
+  // 宿主机节点配对、OAuth2 PKCE 与会话管理
   // ==============================
 
   /**
-   * 读取当前脱敏的 Hub 客户端配对会话摘要（绝不向渲染层暴露明文令牌）。
+   * 读取当前脱敏的 Hub 会话摘要（绝不向渲染层暴露明文 `vhub_` 或 OAuth 令牌）。
    */
   public async getSession(): Promise<HubSessionSummary> {
     this.ensureLoadedFromDisk();
@@ -170,7 +216,9 @@ export class HubRpcService {
   }
 
   /**
-   * 解析一次性配对链接（`https://host/#vhubp_...`）或裸配对密钥并调用 `ExchangePairingKey` 完成兑换接入。
+   * 宿主机模式：解析节点一次性配对链接（`https://host/#vhubn_...`）或裸密钥，
+   * 核验本机持久化后台服务在线后调用 `ExchangeDaemonPairingKey` 获取唯一长期 `vhub_` 节点令牌，
+   * 同步配置本机后台上线 Hub，并在本主进程加密托管同一 `vhub_` 供直接远程连接其他节点。
    */
   public async pairWithLink(
     input: string,
@@ -179,33 +227,58 @@ export class HubRpcService {
   ): Promise<HubSessionSummary> {
     this.ensureLoadedFromDisk();
     const parsed = parseHubPairingInput(input, fallbackHubUrl);
-    const resolvedClientName = (clientName ?? '').trim() || os.hostname() || 'VerdorDesktop';
-    const platform = `${process.platform}/${process.arch}`;
+
+    if (!this.localDaemon) {
+      throw new HubRpcError(
+        'failed_precondition',
+        '未检测到本机后台服务控制通道，无法执行节点配对；纯控制端请使用 OAuth2 登录。',
+      );
+    }
+
+    const identity = await this.localDaemon.probePersistentIdentity();
+    if (!identity || !identity.daemonId.trim()) {
+      throw new HubRpcError(
+        'failed_precondition',
+        '未检测到正在运行的本机后台服务（或当前为临时随用模式）。请先启动本机后台服务，或改用 OAuth2 登录。',
+      );
+    }
+
+    const resolvedLabel =
+      (clientName ?? '').trim() || identity.hostname.trim() || os.hostname() || 'VerdorDesktop';
+    const osArch = identity.osArch.trim() || `${process.platform}/${process.arch}`;
 
     const gen = this.advanceSessionGeneration();
-    let raw: RawExchangePairingKeyResponse;
+    let raw: RawExchangeDaemonPairingKeyResponse;
     try {
       raw = await this.invokeConnect<
-        { pairingCode: string; clientName: string; platform: string },
-        RawExchangePairingKeyResponse
-      >(parsed.hubUrl, 'verdor.hub.v1.ClientPairingService', 'ExchangePairingKey', {
+        {
+          pairingCode: string;
+          daemonId: string;
+          hostname: string;
+          osArch: string;
+          label: string;
+        },
+        RawExchangeDaemonPairingKeyResponse
+      >(parsed.hubUrl, 'verdor.hub.v1.DaemonPairingService', 'ExchangeDaemonPairingKey', {
         pairingCode: parsed.pairingCode,
-        clientName: resolvedClientName,
-        platform,
+        daemonId: identity.daemonId.trim(),
+        hostname: identity.hostname.trim() || os.hostname() || 'localhost',
+        osArch,
+        label: resolvedLabel,
       });
     } catch (err) {
       if (err instanceof HubRpcError) {
         if (err.code === 'unauthenticated') {
           throw new HubRpcError(
             'unauthenticated',
-            '配对密钥无效或格式不受支持，请在 Hub 网页重新生成配对链接',
+            '节点配对密钥无效或格式不受支持，请在 Hub 管理网页重新生成节点配对链接',
             err.httpStatus,
           );
         }
         if (err.code === 'failed_precondition') {
           throw new HubRpcError(
             'failed_precondition',
-            '配对链接已过期、已被使用或已作废，请在 Hub 网页重新生成配对链接',
+            '节点配对链接已过期、已被兑换或已作废，请在 Hub 管理网页重新生成',
             err.httpStatus,
           );
         }
@@ -221,45 +294,146 @@ export class HubRpcService {
     }
 
     if (gen !== this.sessionGeneration) {
-      throw new HubRpcError('cancelled', '配对会话状态已变更，本次配对结果已忽略');
+      throw new HubRpcError('cancelled', '接入会话状态已变更，本次节点配对结果已忽略');
     }
 
-    if (!raw.tokens) {
-      throw new HubRpcError('internal', '配对响应缺少有效会话令牌');
+    const relayToken = typeof raw.relayToken === 'string' ? raw.relayToken.trim() : '';
+    if (!relayToken || !relayToken.startsWith('vhub_')) {
+      throw new HubRpcError('internal', '节点配对响应缺少有效的长期 vhub_ 节点令牌');
     }
 
-    const grantId = typeof raw.grant?.grantId === 'string' ? raw.grant.grantId.trim() : '';
-    const effectiveClientName =
-      (typeof raw.grant?.clientName === 'string' ? raw.grant.clientName.trim() : '') ||
-      resolvedClientName;
+    try {
+      await this.localDaemon.setHubRelayConfig({
+        hubEndpoint: parsed.hubUrl,
+        relayToken,
+        clear: false,
+      });
+    } catch (err) {
+      const sanitized = redactTokenFromText(
+        err instanceof Error ? err.message : String(err),
+        relayToken,
+      );
+      throw new HubRpcError(
+        'internal',
+        `已获取节点长期令牌，但写入本机后台配置失败：${sanitized}`,
+      );
+    }
 
-    this.applyFullTokens(parsed.hubUrl, raw.tokens, grantId, effectiveClientName);
+    if (gen !== this.sessionGeneration) {
+      throw new HubRpcError('cancelled', '接入会话状态已变更，本次节点配对结果已忽略');
+    }
+
+    const tokenId = typeof raw.token?.tokenId === 'string' ? raw.token.tokenId.trim() : '';
+    const effectiveLabel =
+      (typeof raw.token?.label === 'string' ? raw.token.label.trim() : '') || resolvedLabel;
+    const username =
+      (typeof raw.username === 'string' ? raw.username.trim() : '') || 'owner';
+
+    this.applyDaemonTokenSession(parsed.hubUrl, relayToken, tokenId, effectiveLabel, {
+      userId: '',
+      username,
+      role: 'owner',
+    });
     return this.buildSessionSummary();
   }
 
   /**
-   * 解除当前客户端配对：同步推进代际并彻底清空内存与本地安全存储凭证，随后在有界短超时内尽力吊销远端 `refresh_token`。
+   * 纯控制端模式：发起 Hub 内置 OAuth2 + PKCE（`S256`）授权流程。
+   * 仅绑定 `127.0.0.1:0` 临时回调监听，打开系统浏览器 `/oauth/authorize` 完成登录与 MFA，
+   * 随后经 `POST /oauth/token` 换取 `scope=oauth` 双令牌。
+   */
+  public async loginWithOAuth(hubUrl: string, deviceName?: string): Promise<HubSessionSummary> {
+    this.ensureLoadedFromDisk();
+    const safeHubUrl = assertSafeHubControlUrl(hubUrl);
+    const resolvedDevice = (deviceName ?? '').trim() || os.hostname() || 'VerdorDesktop（纯控制端）';
+    const openExternal = this.resolveOpenExternalUrl();
+
+    const gen = this.advanceSessionGeneration();
+    const codeVerifier = crypto.randomBytes(32).toString('base64url');
+    const codeChallenge = crypto.createHash('sha256').update(codeVerifier).digest('base64url');
+    const state = crypto.randomBytes(16).toString('base64url');
+
+    const callbackSession = await this.startLoopbackOAuthCallbackServer(state, gen);
+    const redirectUri = callbackSession.redirectUri;
+
+    const authUrl = new URL(`${safeHubUrl}/oauth/authorize`);
+    authUrl.searchParams.set('response_type', 'code');
+    authUrl.searchParams.set('client_id', 'verdor-desktop');
+    authUrl.searchParams.set('redirect_uri', redirectUri);
+    authUrl.searchParams.set('code_challenge', codeChallenge);
+    authUrl.searchParams.set('code_challenge_method', 'S256');
+    authUrl.searchParams.set('state', state);
+    authUrl.searchParams.set('scope', 'relay');
+    authUrl.searchParams.set('device_name', resolvedDevice);
+
+    try {
+      await Promise.resolve(openExternal(authUrl.toString()));
+    } catch (err) {
+      callbackSession.cancel('无法打开系统浏览器前往 VerdorHub 授权页面');
+      throw new HubRpcError(
+        'unavailable',
+        `无法启动系统浏览器完成 OAuth2 登录：${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+
+    const code = await callbackSession.waitForCode;
+    if (gen !== this.sessionGeneration) {
+      throw new HubRpcError('cancelled', '登录会话状态已变更，已取消 OAuth2 登录');
+    }
+
+    const tokenResp = await this.postOAuthForm<RawOAuthTokenResponse>(safeHubUrl, '/oauth/token', {
+      grant_type: 'authorization_code',
+      client_id: 'verdor-desktop',
+      code,
+      redirect_uri: redirectUri,
+      code_verifier: codeVerifier,
+      platform: `${process.platform}/${process.arch}`,
+    });
+
+    if (gen !== this.sessionGeneration) {
+      throw new HubRpcError('cancelled', '登录会话状态已变更，本次 OAuth2 令牌已丢弃');
+    }
+
+    this.applyOAuthTokenResponse(safeHubUrl, tokenResp, resolvedDevice);
+    return this.buildSessionSummary();
+  }
+
+  /**
+   * 解除当前节点或控制端接入：同步推进代际并彻底清空内存与安全存储凭证，
+   * 若为 `oauth` 则尽力调用 `/oauth/revoke`；若为 `daemon_token` 则尽力清理本机后台服务 Hub 配置。
    */
   public async unpair(): Promise<void> {
     this.ensureLoadedFromDisk();
+    const prevMode = this.authMode;
     const targetUrl = this.hubUrl;
     const tokenToRevoke = this.refreshToken;
 
     this.advanceSessionGeneration();
     this.clearAllAuthState();
 
-    if (targetUrl && tokenToRevoke) {
+    if (prevMode === 'oauth' && targetUrl && tokenToRevoke) {
       try {
-        await this.invokeConnect<{ refreshToken: string }, Record<string, never>>(
+        await this.postOAuthForm<Record<string, unknown>>(
           targetUrl,
-          'verdor.hub.v1.AuthService',
-          'Logout',
-          { refreshToken: tokenToRevoke },
-          undefined,
+          '/oauth/revoke',
+          { token: tokenToRevoke },
           HUB_LOGOUT_REVOKE_TIMEOUT_MS,
         );
       } catch {
         // 即使网络离线、超时或令牌已被吊销，也确保本地已完成清理且绝不阻塞
+      }
+      return;
+    }
+
+    if (prevMode === 'daemon_token' && this.localDaemon) {
+      try {
+        await this.localDaemon.setHubRelayConfig({
+          hubEndpoint: '',
+          relayToken: '',
+          clear: true,
+        });
+      } catch {
+        // 本机后台未运行或已停止时忽略远端清理异常，绝不阻塞本地凭证清除
       }
     }
   }
@@ -349,7 +523,7 @@ export class HubRpcService {
       daemonId: trimmed,
     });
     if (gen !== this.sessionGeneration) {
-      throw new HubRpcError('cancelled', '配对会话已变更，已取消中继连接票据申请');
+      throw new HubRpcError('cancelled', '接入会话已变更，已取消中继连接票据申请');
     }
 
     const clientTicket = typeof raw.clientTicket === 'string' ? raw.clientTicket.trim() : '';
@@ -423,12 +597,17 @@ export class HubRpcService {
   }
 
   // ==============================
-  // 私有会话状态机、自动刷新与 Connect 传输
+  // 私有会话状态机、OAuth2 回调与传输助手
   // ==============================
 
   private advanceSessionGeneration(): number {
     this.sessionGeneration += 1;
     this.refreshInFlight = null;
+    if (this.cancelPendingOAuth) {
+      const abortFn = this.cancelPendingOAuth;
+      this.cancelPendingOAuth = null;
+      abortFn();
+    }
     return this.sessionGeneration;
   }
 
@@ -444,6 +623,9 @@ export class HubRpcService {
       const persisted = this.sessionStore.load();
       if (persisted) {
         const safeHubUrl = assertSafeHubControlUrl(persisted.hubUrl);
+        const mode: HubAuthMode =
+          persisted.authMode ?? (persisted.relayToken ? 'daemon_token' : 'oauth');
+        this.authMode = mode;
         this.hubUrl = safeHubUrl;
         this.grantId = persisted.grantId ?? '';
         this.clientName = persisted.clientName ?? '';
@@ -454,20 +636,26 @@ export class HubRpcService {
         };
         this.refreshToken = persisted.refreshToken;
         this.refreshExpiresMs = persisted.refreshExpiresMs;
+        this.relayToken = persisted.relayToken ?? '';
         this.persistedInSecureStorage = this.sessionStore.isSecureStorageAvailable();
         this.expiredReason = null;
       }
     } catch {
-      // 安全检查异常（如符号链接或非安全地址）不静默放行，后续由显式配对重建会话
+      // 安全检查异常（如符号链接或非安全地址）不静默放行，后续由显式接入/登录重建会话
     }
   }
 
   private buildSessionSummary(): HubSessionSummary {
-    const isPaired = Boolean(this.hubUrl && (this.accessToken || this.refreshToken));
+    const isPaired = Boolean(
+      this.hubUrl &&
+        ((this.authMode === 'daemon_token' && this.relayToken) ||
+          (this.authMode === 'oauth' && (this.accessToken || this.refreshToken))),
+    );
     if (isPaired) {
       return {
         paired: true,
         status: 'paired',
+        authMode: this.authMode,
         hubUrl: this.hubUrl,
         grantId: this.grantId,
         clientName: this.clientName,
@@ -481,6 +669,7 @@ export class HubRpcService {
       return {
         paired: false,
         status: 'expired',
+        authMode: 'none',
         hubUrl: this.hubUrl,
         grantId: '',
         clientName: this.clientName,
@@ -493,6 +682,7 @@ export class HubRpcService {
     return {
       paired: false,
       status: 'unauthenticated',
+      authMode: 'none',
       hubUrl: '',
       grantId: '',
       clientName: '',
@@ -502,48 +692,90 @@ export class HubRpcService {
     };
   }
 
-  private applyFullTokens(
+  private applyDaemonTokenSession(
     normalizedHubUrl: string,
-    tokens: RawAuthTokens,
-    grantId: string,
+    relayToken: string,
+    tokenId: string,
     clientName: string,
+    profile: HubUserProfile,
   ): void {
-    const accessToken = typeof tokens.accessToken === 'string' ? tokens.accessToken.trim() : '';
-    const refreshToken = typeof tokens.refreshToken === 'string' ? tokens.refreshToken.trim() : '';
+    this.authMode = 'daemon_token';
+    this.hubUrl = normalizedHubUrl;
+    this.grantId = tokenId;
+    this.clientName = clientName;
+    this.profile = profile;
+    this.relayToken = relayToken;
+    this.accessToken = '';
+    this.accessExpiresMs = 0;
+    this.refreshToken = '';
+    this.refreshExpiresMs = 0;
+    this.expiredReason = null;
+
+    if (this.sessionStore) {
+      const record: PersistedHubSession = {
+        authMode: 'daemon_token',
+        hubUrl: normalizedHubUrl,
+        userId: profile.userId,
+        username: profile.username,
+        role: profile.role,
+        ...(tokenId ? { grantId: tokenId } : {}),
+        ...(clientName ? { clientName } : {}),
+        refreshToken: '',
+        refreshExpiresMs: 0,
+        relayToken,
+      };
+      const saved = this.sessionStore.save(record);
+      this.persistedInSecureStorage = saved.persisted;
+    } else {
+      this.persistedInSecureStorage = false;
+    }
+  }
+
+  private applyOAuthTokenResponse(
+    normalizedHubUrl: string,
+    resp: RawOAuthTokenResponse,
+    deviceName: string,
+  ): void {
+    const accessToken = typeof resp.access_token === 'string' ? resp.access_token.trim() : '';
+    const refreshToken = typeof resp.refresh_token === 'string' ? resp.refresh_token.trim() : '';
     if (!accessToken) {
-      throw new HubRpcError('internal', '服务端返回的会话令牌缺少访问凭据');
+      throw new HubRpcError('internal', 'OAuth2 令牌响应缺少 access_token');
     }
 
     const user: HubUserProfile = {
-      userId: typeof tokens.user?.userId === 'string' ? tokens.user.userId : this.profile?.userId ?? '',
+      userId: typeof resp.user_id === 'string' ? resp.user_id : this.profile?.userId ?? '',
       username:
-        typeof tokens.user?.username === 'string' && tokens.user.username.trim()
-          ? tokens.user.username.trim()
-          : this.profile?.username || '',
-      role: typeof tokens.user?.role === 'string' ? tokens.user.role : this.profile?.role ?? '',
+        typeof resp.username === 'string' && resp.username.trim()
+          ? resp.username.trim()
+          : this.profile?.username || 'owner',
+      role: typeof resp.role === 'string' ? resp.role : this.profile?.role ?? 'owner',
     };
 
-    const resolvedGrantId = grantId || this.grantId;
-    const resolvedClientName = clientName || this.clientName;
+    const resolvedGrantId =
+      (typeof resp.grant_id === 'string' ? resp.grant_id.trim() : '') || this.grantId;
+    const resolvedDevice = deviceName || this.clientName;
 
+    this.authMode = 'oauth';
     this.hubUrl = normalizedHubUrl;
     this.grantId = resolvedGrantId;
-    this.clientName = resolvedClientName;
+    this.clientName = resolvedDevice;
     this.profile = user;
+    this.relayToken = '';
     this.accessToken = accessToken;
-    this.accessExpiresMs = parseInt64(tokens.accessExpiresMs);
+    this.accessExpiresMs = parseInt64(resp.access_expires_ms);
     this.refreshToken = refreshToken;
-    this.refreshExpiresMs = parseInt64(tokens.refreshExpiresMs);
+    this.refreshExpiresMs = parseInt64(resp.refresh_expires_ms);
     this.expiredReason = null;
 
     if (this.sessionStore && refreshToken) {
       const record: PersistedHubSession = {
+        authMode: 'oauth',
         hubUrl: normalizedHubUrl,
         userId: user.userId,
         username: user.username,
         role: user.role,
         ...(resolvedGrantId ? { grantId: resolvedGrantId } : {}),
-        ...(resolvedClientName ? { clientName: resolvedClientName } : {}),
+        ...(resolvedDevice ? { clientName: resolvedDevice } : {}),
         refreshToken,
         refreshExpiresMs: this.refreshExpiresMs,
       };
@@ -564,10 +796,12 @@ export class HubRpcService {
   }
 
   private clearAllAuthState(): void {
+    this.authMode = 'none';
     this.hubUrl = '';
     this.grantId = '';
     this.clientName = '';
     this.profile = null;
+    this.relayToken = '';
     this.accessToken = '';
     this.accessExpiresMs = 0;
     this.refreshToken = '';
@@ -581,12 +815,25 @@ export class HubRpcService {
     }
   }
 
+  private expiredMessageForCurrentMode(): string {
+    return this.authMode === 'daemon_token'
+      ? EXPIRED_DAEMON_TOKEN_MESSAGE
+      : EXPIRED_OAUTH_MESSAGE;
+  }
+
   private async ensureFreshAccessToken(forceRefresh = false): Promise<string> {
     this.ensureLoadedFromDisk();
+    if (this.authMode === 'daemon_token') {
+      if (!this.hubUrl || !this.relayToken) {
+        throw new HubRpcError('unauthenticated', this.expiredReason || EXPIRED_DAEMON_TOKEN_MESSAGE);
+      }
+      return this.relayToken;
+    }
+
     if (!this.hubUrl || (!this.accessToken && !this.refreshToken)) {
       throw new HubRpcError(
         'unauthenticated',
-        this.expiredReason || '尚未配对 VerdorHub，请先粘贴配对链接完成配对',
+        this.expiredReason || '尚未连接 VerdorHub，请先完成接入或登录',
       );
     }
 
@@ -604,8 +851,8 @@ export class HubRpcService {
       if (!forceRefresh && this.accessToken) {
         return this.accessToken;
       }
-      this.markSessionExpired(EXPIRED_GRANT_MESSAGE);
-      throw new HubRpcError('unauthenticated', EXPIRED_GRANT_MESSAGE);
+      this.markSessionExpired(EXPIRED_OAUTH_MESSAGE);
+      throw new HubRpcError('unauthenticated', EXPIRED_OAUTH_MESSAGE);
     }
 
     if (this.refreshInFlight) {
@@ -614,38 +861,39 @@ export class HubRpcService {
 
     const hubUrl = this.hubUrl;
     const currentRefreshToken = this.refreshToken;
-    const preservedGrantId = this.grantId;
-    const preservedClientName = this.clientName;
+    const preservedDevice = this.clientName;
     const gen = this.sessionGeneration;
 
     let task: Promise<string> | null = null;
     task = (async () => {
       try {
-        const raw = await this.invokeConnect<
-          { refreshToken: string },
-          { tokens?: RawAuthTokens }
-        >(hubUrl, 'verdor.hub.v1.AuthService', 'RefreshToken', {
-          refreshToken: currentRefreshToken,
+        const raw = await this.postOAuthForm<RawOAuthTokenResponse>(hubUrl, '/oauth/token', {
+          grant_type: 'refresh_token',
+          refresh_token: currentRefreshToken,
         });
         if (gen !== this.sessionGeneration) {
-          throw new HubRpcError('unauthenticated', '配对会话已退出或切换，已丢弃过期的令牌刷新结果');
+          throw new HubRpcError('unauthenticated', '接入会话已退出或切换，已丢弃过期的令牌刷新结果');
         }
-        if (!raw.tokens) {
-          this.markSessionExpired(EXPIRED_GRANT_MESSAGE);
-          throw new HubRpcError('unauthenticated', EXPIRED_GRANT_MESSAGE);
+        if (!raw.access_token) {
+          this.markSessionExpired(EXPIRED_OAUTH_MESSAGE);
+          throw new HubRpcError('unauthenticated', EXPIRED_OAUTH_MESSAGE);
         }
-        this.applyFullTokens(hubUrl, raw.tokens, preservedGrantId, preservedClientName);
+        this.applyOAuthTokenResponse(hubUrl, raw, preservedDevice);
         return this.accessToken;
       } catch (err) {
         if (gen !== this.sessionGeneration) {
-          throw new HubRpcError('unauthenticated', '配对会话已退出或切换，已丢弃过期的令牌刷新结果');
+          throw new HubRpcError('unauthenticated', '接入会话已退出或切换，已丢弃过期的令牌刷新结果');
         }
         if (
           err instanceof HubRpcError &&
-          (err.code === 'unauthenticated' || err.code === 'permission_denied' || err.httpStatus === 401)
+          (err.code === 'unauthenticated' ||
+            err.code === 'permission_denied' ||
+            err.code === 'invalid_grant' ||
+            err.httpStatus === 401 ||
+            err.httpStatus === 400)
         ) {
-          this.markSessionExpired(EXPIRED_GRANT_MESSAGE);
-          throw new HubRpcError('unauthenticated', EXPIRED_GRANT_MESSAGE, err.httpStatus);
+          this.markSessionExpired(EXPIRED_OAUTH_MESSAGE);
+          throw new HubRpcError('unauthenticated', EXPIRED_OAUTH_MESSAGE, err.httpStatus);
         }
         throw err;
       } finally {
@@ -665,9 +913,10 @@ export class HubRpcService {
     payload: TReq,
   ): Promise<TRes> {
     const gen = this.sessionGeneration;
+    const modeAtCall = this.authMode;
     const token = await this.ensureFreshAccessToken(false);
     if (gen !== this.sessionGeneration) {
-      throw new HubRpcError('unauthenticated', '配对会话已退出或切换');
+      throw new HubRpcError('unauthenticated', '接入会话已退出或切换');
     }
     const hubUrl = this.hubUrl;
     try {
@@ -678,10 +927,16 @@ export class HubRpcService {
         err instanceof HubRpcError &&
         (err.code === 'unauthenticated' || err.httpStatus === 401)
       ) {
+        if (modeAtCall === 'daemon_token') {
+          const reason = EXPIRED_DAEMON_TOKEN_MESSAGE;
+          this.markSessionExpired(reason);
+          throw new HubRpcError('unauthenticated', reason, err.httpStatus);
+        }
+
         if (this.refreshToken) {
           const refreshed = await this.ensureFreshAccessToken(true);
           if (gen !== this.sessionGeneration) {
-            throw new HubRpcError('unauthenticated', '配对会话已退出或切换');
+            throw new HubRpcError('unauthenticated', '接入会话已退出或切换');
           }
           try {
             return await this.invokeConnect<TReq, TRes>(
@@ -697,16 +952,248 @@ export class HubRpcService {
               retryErr instanceof HubRpcError &&
               (retryErr.code === 'unauthenticated' || retryErr.httpStatus === 401)
             ) {
-              this.markSessionExpired(EXPIRED_GRANT_MESSAGE);
-              throw new HubRpcError('unauthenticated', EXPIRED_GRANT_MESSAGE, retryErr.httpStatus);
+              this.markSessionExpired(EXPIRED_OAUTH_MESSAGE);
+              throw new HubRpcError('unauthenticated', EXPIRED_OAUTH_MESSAGE, retryErr.httpStatus);
             }
             throw retryErr;
           }
         }
-        this.markSessionExpired(EXPIRED_GRANT_MESSAGE);
-        throw new HubRpcError('unauthenticated', EXPIRED_GRANT_MESSAGE, err.httpStatus);
+        const reason = this.expiredMessageForCurrentMode();
+        this.markSessionExpired(reason);
+        throw new HubRpcError('unauthenticated', reason, err.httpStatus);
       }
       throw err;
+    }
+  }
+
+  private resolveOpenExternalUrl(): (url: string) => Promise<void> | void {
+    if (typeof this.openExternalUrlFn === 'function') {
+      return this.openExternalUrlFn;
+    }
+    if (process.versions?.electron) {
+      try {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const electronMod = require('electron') as {
+          shell?: { openExternal?: (url: string) => Promise<void> };
+        };
+        if (electronMod?.shell?.openExternal) {
+          const fn = electronMod.shell.openExternal.bind(electronMod.shell);
+          return (url) => fn(url);
+        }
+      } catch {
+        // Ignore resolution failure
+      }
+    }
+    throw new HubRpcError('failed_precondition', '当前环境不支持打开外部系统浏览器完成 OAuth2 登录');
+  }
+
+  private startLoopbackOAuthCallbackServer(
+    expectedState: string,
+    generation: number,
+  ): Promise<{
+    redirectUri: string;
+    waitForCode: Promise<string>;
+    cancel: (reason?: string) => void;
+  }> {
+    return new Promise((resolveStart, rejectStart) => {
+      let settled = false;
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      let resolveCode!: (code: string) => void;
+      let rejectCode!: (err: Error) => void;
+
+      const waitForCode = new Promise<string>((resolve, reject) => {
+        resolveCode = resolve;
+        rejectCode = reject;
+      });
+
+      const server = http.createServer((req, res) => {
+        const rawUrl = req.url ?? '/';
+        let parsed: URL;
+        try {
+          parsed = new URL(rawUrl, 'http://127.0.0.1');
+        } catch {
+          res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Invalid callback request');
+          return;
+        }
+
+        if (parsed.pathname !== '/oauth/callback') {
+          res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Not found');
+          return;
+        }
+
+        const oauthError = (parsed.searchParams.get('error') ?? '').trim();
+        if (oauthError) {
+          res.writeHead(400, {
+            'Content-Type': 'text/html; charset=utf-8',
+            Connection: 'close',
+          });
+          res.end(OAUTH_CANCELLED_HTML);
+          cleanup();
+          finishErr(new HubRpcError('permission_denied', 'OAuth2 登录未完成或已被取消'));
+          return;
+        }
+
+        const gotState = (parsed.searchParams.get('state') ?? '').trim();
+        const code = (parsed.searchParams.get('code') ?? '').trim();
+        if (!gotState || !constantTimeAsciiEqual(gotState, expectedState) || !code) {
+          res.writeHead(400, {
+            'Content-Type': 'text/html; charset=utf-8',
+            Connection: 'close',
+          });
+          res.end(OAUTH_INVALID_STATE_HTML);
+          cleanup();
+          finishErr(new HubRpcError('unauthenticated', 'OAuth2 回调校验失败（state 不匹配或缺少 code）'));
+          return;
+        }
+
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          Connection: 'close',
+        });
+        res.end(OAUTH_SUCCESS_HTML);
+        cleanup();
+        finishOk(code);
+      });
+
+      const cleanup = () => {
+        if (timer !== null) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        if (this.cancelPendingOAuth === cancelHandler) {
+          this.cancelPendingOAuth = null;
+        }
+        try {
+          server.closeAllConnections?.();
+          server.close();
+        } catch {
+          // Ignore server close error
+        }
+      };
+
+      const finishOk = (code: string) => {
+        if (settled) return;
+        settled = true;
+        resolveCode(code);
+      };
+
+      const finishErr = (err: Error) => {
+        if (settled) return;
+        settled = true;
+        rejectCode(err);
+      };
+
+      const cancelHandler = (reason = 'OAuth2 登录已取消') => {
+        cleanup();
+        finishErr(new HubRpcError('cancelled', reason));
+      };
+
+      server.once('error', (err) => {
+        cleanup();
+        rejectStart(
+          new HubRpcError(
+            'unavailable',
+            `无法启动本机 OAuth2 回调监听：${err instanceof Error ? err.message : String(err)}`,
+          ),
+        );
+      });
+
+      server.listen(0, '127.0.0.1', () => {
+        if (generation !== this.sessionGeneration) {
+          cleanup();
+          rejectStart(new HubRpcError('cancelled', '登录状态已变更'));
+          return;
+        }
+        const addr = server.address();
+        if (!addr || typeof addr === 'string' || addr.port <= 0) {
+          cleanup();
+          rejectStart(new HubRpcError('unavailable', '无法获取本机 OAuth2 回调监听端口'));
+          return;
+        }
+        this.cancelPendingOAuth = cancelHandler;
+        timer = setTimeout(() => {
+          cleanup();
+          finishErr(new HubRpcError('deadline_exceeded', '等待浏览器 OAuth2 登录授权超时，请重试'));
+        }, this.oauthCallbackTimeoutMs);
+
+        resolveStart({
+          redirectUri: `http://127.0.0.1:${addr.port}/oauth/callback`,
+          waitForCode,
+          cancel: cancelHandler,
+        });
+      });
+    });
+  }
+
+  private async postOAuthForm<TRes>(
+    hubUrl: string,
+    path: string,
+    params: Record<string, string>,
+    timeoutMs?: number,
+  ): Promise<TRes> {
+    if (typeof this.fetchImpl !== 'function') {
+      throw new HubRpcError('internal', '当前运行时缺少 fetch 实现，无法访问 VerdorHub');
+    }
+    const safeHubUrl = assertSafeHubControlUrl(hubUrl);
+    const controller =
+      typeof timeoutMs === 'number' && timeoutMs > 0 && typeof AbortController === 'function'
+        ? new AbortController()
+        : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+
+    let response: Response;
+    try {
+      response = await this.fetchImpl(`${safeHubUrl}${path}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: new URLSearchParams(params).toString(),
+        ...(controller ? { signal: controller.signal } : {}),
+      });
+    } catch (err) {
+      throw new HubRpcError(
+        'unavailable',
+        `无法连接到 VerdorHub（${safeHubUrl}）：${err instanceof Error ? err.message : String(err)}`,
+      );
+    } finally {
+      if (timer !== null) {
+        clearTimeout(timer);
+      }
+    }
+
+    const rawText = await response.text().catch(() => '');
+    if (!response.ok) {
+      let errCode = mapHttpStatusToConnectCode(response.status);
+      let errMsg = `VerdorHub OAuth2 请求失败（HTTP ${response.status}）`;
+      if (rawText) {
+        try {
+          const errJson = JSON.parse(rawText) as {
+            error?: unknown;
+            error_description?: unknown;
+          };
+          if (typeof errJson.error === 'string' && errJson.error.trim()) {
+            errCode = errJson.error.trim().toLowerCase();
+          }
+          if (typeof errJson.error_description === 'string' && errJson.error_description.trim()) {
+            errMsg = errJson.error_description.trim();
+          }
+        } catch {
+          errMsg = rawText.slice(0, 300);
+        }
+      }
+      throw new HubRpcError(errCode, errMsg, response.status);
+    }
+
+    if (!rawText.trim()) {
+      return {} as TRes;
+    }
+    try {
+      return JSON.parse(rawText) as TRes;
+    } catch {
+      throw new HubRpcError('internal', `VerdorHub OAuth2 响应 JSON 解析失败（${path}）`);
     }
   }
 
@@ -789,33 +1276,34 @@ export class HubRpcService {
 }
 
 // ==============================
-// 私有响应载荷接口与解析辅助
+// 私有响应载荷、常量时间校验与回调页面常量
 // ==============================
 
-interface RawUserProfile {
-  userId?: unknown;
+const OAUTH_SUCCESS_HTML = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><title>授权成功</title><style>body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;background:#f7f8f6;color:#1f2421}main{max-width:420px;padding:28px;border-radius:16px;background:#fff;border:1px solid #e1e5e0;text-align:center}h1{font-size:18px;margin:0 0 8px}p{font-size:13px;color:#5a645d;margin:0}</style></head><body><main><h1>VerdorHub OAuth2 授权已完成</h1><p>凭证已安全传回 幽篁桌面端，您可以直接关闭此浏览器标签页。</p></main></body></html>`;
+const OAUTH_INVALID_STATE_HTML = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><title>授权校验失败</title></head><body><p>授权状态校验失败，请返回 幽篁桌面端 重新发起登录。</p></body></html>`;
+const OAUTH_CANCELLED_HTML = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><title>授权已取消</title></head><body><p>本次 VerdorHub OAuth2 登录已取消，您可以关闭此页面。</p></body></html>`;
+
+interface RawRelayTokenInfo {
+  tokenId?: unknown;
+  label?: unknown;
+}
+
+interface RawExchangeDaemonPairingKeyResponse {
+  relayToken?: unknown;
+  token?: RawRelayTokenInfo;
+  hubVersion?: unknown;
+  username?: unknown;
+}
+
+interface RawOAuthTokenResponse {
+  access_token?: unknown;
+  access_expires_ms?: unknown;
+  refresh_token?: unknown;
+  refresh_expires_ms?: unknown;
+  grant_id?: unknown;
+  user_id?: unknown;
   username?: unknown;
   role?: unknown;
-}
-
-interface RawAuthTokens {
-  accessToken?: unknown;
-  accessExpiresMs?: unknown;
-  refreshToken?: unknown;
-  refreshExpiresMs?: unknown;
-  user?: RawUserProfile;
-}
-
-interface RawClientGrantInfo {
-  grantId?: unknown;
-  clientName?: unknown;
-  platform?: unknown;
-}
-
-interface RawExchangePairingKeyResponse {
-  tokens?: RawAuthTokens;
-  grant?: RawClientGrantInfo;
-  hubVersion?: unknown;
 }
 
 interface RawNodeInfo {
@@ -849,6 +1337,22 @@ function parseInt64(value: unknown): number {
     }
   }
   return 0;
+}
+
+function constantTimeAsciiEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) {
+    return false;
+  }
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function redactTokenFromText(raw: string, token: string): string {
+  if (!token) {
+    return raw;
+  }
+  return raw.split(token).join('***');
 }
 
 function mapHttpStatusToConnectCode(status: number): string {

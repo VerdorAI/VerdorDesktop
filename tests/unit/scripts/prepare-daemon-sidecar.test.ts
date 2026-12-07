@@ -35,6 +35,8 @@ interface PrepareOutcome {
 
 interface PrepareDaemonSidecarModule {
   DEFAULT_ED25519_PUBKEY_B64: string;
+  normalizeVersion: (raw: string | undefined) => string;
+  isStrictSemver: (value: string) => boolean;
   parseEd25519PublicKey: (rawKey: string) => crypto.KeyObject;
   resolveDaemonSidecarPlan: (options?: {
     env?: NodeJS.ProcessEnv;
@@ -312,8 +314,33 @@ describe('prepare-daemon-sidecar', () => {
   });
 
   it('resolves version priority, source-build fallback triggers, and embedded official public key', () => {
+    const pkgRaw = fs.readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf8');
+    const pkgDaemonVersion = sidecarMod.normalizeVersion(
+      (JSON.parse(pkgRaw) as { verdor?: { daemonVersion?: string } }).verdor?.daemonVersion,
+    );
+    expect(sidecarMod.isStrictSemver(pkgDaemonVersion)).toBe(true);
+
+    const repoDefaultPlan = sidecarMod.resolveDaemonSidecarPlan({
+      env: {},
+      platform: 'win32',
+      arch: 'x64',
+    });
+    expect(repoDefaultPlan.mode).toBe('release');
+    expect(repoDefaultPlan.version).toBe(pkgDaemonVersion);
+    expect(repoDefaultPlan.assetName).toBe(`verdor-daemon-${pkgDaemonVersion}-windows-amd64.exe`);
+    expect(repoDefaultPlan.binName).toBe('verdor.exe');
+    expect(repoDefaultPlan.releaseBaseUrl).toBe(
+      `https://github.com/VerdorAI/VerdorDaemon/releases/download/v${pkgDaemonVersion}`,
+    );
+
+    const customRoot = path.dirname(path.dirname(makeTempOutDir()));
+    fs.writeFileSync(
+      path.join(customRoot, 'package.json'),
+      JSON.stringify({ name: 'fixture-desktop', version: '0.1.0', verdor: { daemonVersion: '0.1.0' } }),
+    );
     const defaultPlan = sidecarMod.resolveDaemonSidecarPlan({
       env: {},
+      desktopRoot: customRoot,
       platform: 'win32',
       arch: 'x64',
     });

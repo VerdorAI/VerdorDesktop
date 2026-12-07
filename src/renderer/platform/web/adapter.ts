@@ -150,6 +150,10 @@ export interface WebAdapterOptions {
   tofuStore?: TofuStore;
   /** 可选自定义 `sessionStorage` 存储实现（仅用于 Hub 刷新凭据，缺省读取浏览器 `sessionStorage`）。 */
   hubSessionStorage?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null;
+  /** 可选覆盖网页 OAuth2 跳转行为（默认使用 `window.location.assign`，便于测试拦截）。 */
+  hubOpenAuthorizeUrl?: (authorizeUrl: string) => void;
+  /** 可选覆盖网页 OAuth2 回调地址。 */
+  hubOAuthRedirectUri?: string;
   /** 可选自定义浏览器 `WebSocket` 构造工厂（用于测试注入中继数据面连接）。 */
   webSocketFactory?: BrowserWebSocketFactory;
   /** 可选自定义 `BinaryTransport` 创建器（用于离线单元测试直接注入内存双工管道）。 */
@@ -252,6 +256,8 @@ export class WebConnectAdapter implements VerdorClient {
       fetchImpl: options.fetchImpl,
       now: options.now,
       sessionStorageImpl: options.hubSessionStorage,
+      openAuthorizeUrl: options.hubOpenAuthorizeUrl,
+      oauthRedirectUri: options.hubOAuthRedirectUri,
       connectViaRelay: (config) => this.connect(config),
       onDisconnectTunnel: async () => {
         if (

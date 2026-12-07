@@ -13,6 +13,7 @@ export { WebConnectAdapter, createWebAdapter, type WebAdapterOptions } from './a
 export {
   WEB_HUB_ACCESS_TOKEN_REFRESH_LEAD_MS,
   WEB_HUB_LOGOUT_REVOKE_TIMEOUT_MS,
+  WEB_HUB_OAUTH_PENDING_KEY,
   WEB_HUB_SESSION_STORAGE_KEY,
   WebHubClient,
   WebHubRpcError,

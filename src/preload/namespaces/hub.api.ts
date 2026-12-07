@@ -29,6 +29,9 @@ export const hubApi: HubPreloadApi = {
   pairWithLink: (input: string, clientName?: string, fallbackHubUrl?: string) =>
     ipcRenderer.invoke(IPC_INVOKE.hubPairWithLink, { input, clientName, fallbackHubUrl }),
 
+  loginWithOAuth: (hubUrl: string, deviceName?: string) =>
+    ipcRenderer.invoke(IPC_INVOKE.hubLoginWithOAuth, { hubUrl, deviceName }),
+
   unpair: () => ipcRenderer.invoke(IPC_INVOKE.hubUnpair),
 
   listMyNodes: () => ipcRenderer.invoke(IPC_INVOKE.hubListMyNodes),

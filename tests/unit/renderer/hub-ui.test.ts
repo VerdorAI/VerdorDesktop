@@ -78,6 +78,7 @@ function makeUnpairedSession(hubUrl = ''): HubSessionSummary {
   return {
     paired: false,
     status: 'unauthenticated',
+    authMode: 'none',
     hubUrl,
     grantId: '',
     clientName: '',
@@ -91,6 +92,7 @@ function makePairedSession(overrides?: Partial<HubSessionSummary>): HubSessionSu
   return {
     paired: true,
     status: 'paired',
+    authMode: 'daemon_token',
     hubUrl: 'https://hub.example.com',
     grantId: 'grant-1',
     clientName: 'My-MacBook',
@@ -105,11 +107,12 @@ function makeExpiredSession(overrides?: Partial<HubSessionSummary>): HubSessionS
   return {
     paired: false,
     status: 'expired',
+    authMode: 'none',
     hubUrl: 'https://hub.example.com',
     grantId: '',
     clientName: 'My-MacBook',
     profile: null,
-    expiredReason: '当前设备的 Hub 配对授权已失效或已被吊销，请前往 Hub 管理网页重新生成配对链接并重新配对。',
+    expiredReason: '当前主机的 Hub 节点令牌已失效或已被吊销，请重新生成节点配对链接并重新接入。',
     persistedInSecureStorage: false,
     ...overrides,
   };
@@ -149,6 +152,7 @@ function makeMockHubApi(overrides?: Partial<HubApi>): HubApi {
   return {
     getSession: vi.fn(async () => makeUnpairedSession()),
     pairWithLink: vi.fn(async () => makePairedSession()),
+    loginWithOAuth: vi.fn(async () => makePairedSession({ authMode: 'oauth' })),
     unpair: vi.fn(async () => {}),
     listMyNodes: vi.fn(async () => [makeNode()]),
     connectNode: vi.fn(async (daemonId: string) => ({
@@ -278,14 +282,39 @@ describe('PubKeyMismatchDialog', () => {
 // 2. HubAccountCard 极简配对接入与设备连接
 // ==============================
 
-describe('HubAccountCard 极简配对接入卡片', () => {
-  it('未配对态支持粘贴配对链接实时预览 Hub 地址并提交 pairWithLink 接入，绝不含旧版管理表单', async () => {
+describe('HubAccountCard 宿主机节点接入与纯控制机 OAuth2 登录卡片', () => {
+  it('宿主机模式（本机持久后台在线）：仅展示节点配对链接表单（vhubn_），绝不展示 OAuth2 表单', async () => {
+    setSimulatedRuntimeOverride('electron');
+    useConnectionStore.setState({
+      probeResult: {
+        hostHash: 'host-1',
+        endpointFile: '/tmp/endpoint.json',
+        endpointFound: true,
+        endpoint: null,
+        daemonBinaryPath: '/usr/local/bin/verdor',
+        alive: true,
+        handshake: {
+          daemonId: 'daemon-local-1',
+          daemonEpoch: 'ep-local',
+          hostname: 'Studio',
+          ephemeral: false,
+          protocolVersion: 1,
+          daemonVersion: '0.2.1',
+          capabilities: [],
+        },
+        error: null,
+      },
+    });
+
     const hub = makeMockHubApi({
       getSession: vi.fn(async () => makeUnpairedSession()),
       pairWithLink: vi.fn(async () => makePairedSession({ clientName: '书房 Mac' })),
       listMyNodes: vi.fn(async () => [makeNode()]),
     });
-    setVerdorClientForTests({ hub } as unknown as VerdorClient);
+    setVerdorClientForTests({
+      hub,
+      probeLocalDaemon: vi.fn(async () => useConnectionStore.getState().probeResult),
+    } as unknown as VerdorClient);
 
     const harness = mountHookHarness(hookBridge, HubAccountCard, {});
     await flushMicrotasks();
@@ -293,8 +322,7 @@ describe('HubAccountCard 极简配对接入卡片', () => {
     const initialTree = harness.rerender();
     const initialHtml = renderToStaticMarkup(initialTree as React.ReactElement);
     expect(initialHtml).toContain('data-slot="hub-pairing-input"');
-    expect(initialHtml).not.toContain('登录 VerdorHub 账号');
-    expect(initialHtml).not.toContain('管理验证器与通行密钥');
+    expect(initialHtml).not.toContain('data-slot="hub-oauth-form"');
 
     const linkInput = findElement(
       initialTree,
@@ -309,7 +337,7 @@ describe('HubAccountCard 极简配对接入卡片', () => {
 
     // 输入非回环 http:// 时实时展示拦截提示且提交按钮禁用
     (linkInput!.props.onChange as (e: { target: { value: string } }) => void)({
-      target: { value: 'http://hub.example.com/#vhubp_insecure_1' },
+      target: { value: 'http://hub.example.com/#vhubn_insecure_1' },
     });
     const invalidTree = harness.rerender();
     const invalidHtml = renderToStaticMarkup(invalidTree as React.ReactElement);
@@ -320,9 +348,9 @@ describe('HubAccountCard 极简配对接入卡片', () => {
     );
     expect(disabledSubmitBtn!.props.disabled).toBe(true);
 
-    // 粘贴合法 https:// 配对链接与备注后预览归一化地址并提交配对
+    // 粘贴合法 https://#vhubn_ 配对链接与备注后预览归一化地址并提交配对
     (linkInput!.props.onChange as (e: { target: { value: string } }) => void)({
-      target: { value: 'https://Hub.Example.COM/#vhubp_demo_key_1' },
+      target: { value: 'https://Hub.Example.COM/#vhubn_demo_key_1' },
     });
     (nameInput!.props.onChange as (e: { target: { value: string } }) => void)({
       target: { value: '书房 Mac' },
@@ -342,7 +370,7 @@ describe('HubAccountCard 极简配对接入卡片', () => {
     await flushMicrotasks();
 
     expect(hub.pairWithLink).toHaveBeenCalledWith(
-      'https://Hub.Example.COM/#vhubp_demo_key_1',
+      'https://Hub.Example.COM/#vhubn_demo_key_1',
       '书房 Mac',
       undefined,
     );
@@ -356,7 +384,73 @@ describe('HubAccountCard 极简配对接入卡片', () => {
     harness.unmount();
   });
 
+  it('纯控制端模式（无本地后台服务 / Web SPA）：仅展示 OAuth2 登录表单并隐藏节点配对链路', async () => {
+    setSimulatedRuntimeOverride('web');
+
+    const hub = makeMockHubApi({
+      getSession: vi.fn(async () => makeUnpairedSession()),
+      loginWithOAuth: vi.fn(async () => makePairedSession({ authMode: 'oauth', clientName: '轻薄本' })),
+      listMyNodes: vi.fn(async () => [makeNode()]),
+    });
+    setVerdorClientForTests({ hub } as unknown as VerdorClient);
+
+    const harness = mountHookHarness(hookBridge, HubAccountCard, {});
+    await flushMicrotasks();
+
+    const tree = harness.rerender();
+    const html = renderToStaticMarkup(tree as React.ReactElement);
+    expect(html).toContain('data-slot="hub-oauth-form"');
+    expect(html).not.toContain('data-slot="hub-pairing-input"');
+
+    const urlInput = findElement(
+      tree,
+      (el) => el.props['data-slot'] === 'hub-oauth-url-input',
+    );
+    const devInput = findElement(
+      tree,
+      (el) => el.props['data-slot'] === 'hub-oauth-device-name-input',
+    );
+    (urlInput!.props.onChange as (e: { target: { value: string } }) => void)({
+      target: { value: 'https://Verdor-Hub.X-Lf.Com/' },
+    });
+    (devInput!.props.onChange as (e: { target: { value: string } }) => void)({
+      target: { value: '轻薄本' },
+    });
+
+    const readyTree = harness.rerender();
+    const readyHtml = renderToStaticMarkup(readyTree as React.ReactElement);
+    expect(readyHtml).toContain('data-slot="hub-oauth-preview"');
+    expect(readyHtml).toContain('https://verdor-hub.x-lf.com');
+
+    const loginBtn = findElement(
+      readyTree,
+      (el) => el.props['data-slot'] === 'hub-oauth-login-btn',
+    );
+    await (loginBtn!.props.onClick as () => Promise<void>)();
+    await flushMicrotasks();
+
+    expect(hub.loginWithOAuth).toHaveBeenCalledWith('https://verdor-hub.x-lf.com', '轻薄本');
+    const authedHtml = renderToStaticMarkup(harness.rerender() as React.ReactElement);
+    expect(authedHtml).toContain('OAuth2 授权');
+    expect(authedHtml).toContain('MacStudio-Pro');
+
+    harness.unmount();
+  });
+
   it('已配对态支持连接工作台、弹出指纹变更阻断弹窗与解除配对', async () => {
+    setSimulatedRuntimeOverride('electron');
+    useConnectionStore.setState({
+      probeResult: {
+        hostHash: 'host-1',
+        endpointFile: '/tmp/endpoint.json',
+        endpointFound: true,
+        endpoint: null,
+        daemonBinaryPath: '/usr/local/bin/verdor',
+        alive: true,
+        handshake: null,
+        error: null,
+      },
+    });
     const mismatch = makeMismatch({ daemonId: 'daemon-1' });
     const onConnected = vi.fn();
     let currentSession: HubSessionSummary = makePairedSession();
@@ -399,7 +493,10 @@ describe('HubAccountCard 极简配对接入卡片', () => {
         currentSession = makeUnpairedSession();
       }),
     });
-    setVerdorClientForTests({ hub } as unknown as VerdorClient);
+    setVerdorClientForTests({
+      hub,
+      probeLocalDaemon: vi.fn(async () => useConnectionStore.getState().probeResult),
+    } as unknown as VerdorClient);
 
     const harness = mountHookHarness(hookBridge, HubAccountCard, { onConnected });
     await flushMicrotasks();
@@ -448,18 +545,34 @@ describe('HubAccountCard 极简配对接入卡片', () => {
     harness.unmount();
   });
 
-  it('授权失效（expired）态展示重配对引导横幅', async () => {
+  it('授权失效（expired）态展示重连提示横幅', async () => {
+    setSimulatedRuntimeOverride('electron');
+    useConnectionStore.setState({
+      probeResult: {
+        hostHash: 'host-1',
+        endpointFile: '/tmp/endpoint.json',
+        endpointFound: true,
+        endpoint: null,
+        daemonBinaryPath: '/usr/local/bin/verdor',
+        alive: true,
+        handshake: null,
+        error: null,
+      },
+    });
     const hub = makeMockHubApi({
       getSession: vi.fn(async () => makeExpiredSession()),
     });
-    setVerdorClientForTests({ hub } as unknown as VerdorClient);
+    setVerdorClientForTests({
+      hub,
+      probeLocalDaemon: vi.fn(async () => useConnectionStore.getState().probeResult),
+    } as unknown as VerdorClient);
 
     const harness = mountHookHarness(hookBridge, HubAccountCard, {});
     await flushMicrotasks();
 
     const html = renderToStaticMarkup(harness.rerender() as React.ReactElement);
     expect(html).toContain('data-slot="hub-card-expired-banner"');
-    expect(html).toContain('重新生成配对链接');
+    expect(html).toContain('节点配对链接');
     expect(html).toContain('data-slot="hub-pairing-input"');
 
     harness.unmount();

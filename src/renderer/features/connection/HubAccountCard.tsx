@@ -14,6 +14,7 @@ import * as React from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  ExternalLink,
   KeyRound,
   Laptop,
   Link2,
@@ -27,7 +28,7 @@ import type {
   HubPubKeyMismatchDetail,
   HubSessionSummary,
 } from '@shared/contracts/desktop-api';
-import { parseHubPairingInput } from '@shared/relay';
+import { assertSafeHubControlUrl, parseHubPairingInput } from '@shared/relay';
 import { AsyncActionButton, StatusIndicator } from '@/components/common';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -37,7 +38,7 @@ import {
   formatHubTimestamp,
 } from '@/features/hub';
 import { cn } from '@/lib/utils';
-import { getVerdorClient } from '@/platform/runtime';
+import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { REMOTE_INPUT_CLASS } from './remoteNodeConfig';
 
@@ -67,19 +68,28 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
 }) => {
   const connection = useConnectionStore((s) => s.connection);
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
+  const probeResult = useConnectionStore((s) => s.probeResult);
+  const probingLocal = useConnectionStore((s) => s.probingLocal);
+  const probeLocalDaemon = useConnectionStore((s) => s.probeLocalDaemon);
   const applyConnectionState = useConnectionStore((s) => s.applyConnectionState);
+  const capabilities = getPlatformCapabilities();
 
   const [session, setSession] = React.useState<HubSessionSummary | null>(null);
   const [nodes, setNodes] = React.useState<HubNodeInfo[]>([]);
   const [loading, setLoading] = React.useState(false);
 
-  // 未配对表单状态
+  // 宿主机节点配对链接表单状态
   const [manualMode, setManualMode] = React.useState(false);
   const [pairingLinkInput, setPairingLinkInput] = React.useState('');
   const [manualHubUrl, setManualHubUrl] = React.useState('');
   const [manualPairingKey, setManualPairingKey] = React.useState('');
   const [clientName, setClientName] = React.useState('');
   const [pairing, setPairing] = React.useState(false);
+
+  // 纯控制机 OAuth2 登录表单状态
+  const [oauthHubUrl, setOAuthHubUrl] = React.useState('');
+  const [oauthDeviceName, setOAuthDeviceName] = React.useState('');
+  const [oauthLoggingIn, setOAuthLoggingIn] = React.useState(false);
 
   // 已配对列表与建连状态
   const [connectingDaemonId, setConnectingDaemonId] = React.useState<string | null>(null);
@@ -145,7 +155,23 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
     };
   }, [loadHubState, refreshSignal]);
 
-  // 实时预校验配对链接或手工输入，提供清晰的归一化 Hub 地址预览
+  React.useEffect(() => {
+    if (capabilities.canProbeLocalDaemon && probeResult === null && !probingLocal) {
+      void probeLocalDaemon().catch(() => {});
+    }
+  }, [capabilities.canProbeLocalDaemon, probeLocalDaemon, probeResult, probingLocal]);
+
+  // 检测当前是否运行了可绑定长期节点令牌的本机持久化后台服务
+  const hasPersistentLocalDaemon =
+    capabilities.canProbeLocalDaemon &&
+    Boolean(
+      (probeResult?.alive && !probeResult.handshake?.ephemeral) ||
+        (connection.mode === 'persistent' &&
+          connection.status === 'connected' &&
+          !connection.handshake?.ephemeral),
+    );
+
+  // 宿主机节点配对链接实时校验预览
   const parsedPreview = React.useMemo(() => {
     const raw = manualMode ? manualPairingKey.trim() : pairingLinkInput.trim();
     if (!raw) {
@@ -169,6 +195,57 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
       };
     }
   }, [manualHubUrl, manualMode, manualPairingKey, pairingLinkInput]);
+
+  // 纯控制机 OAuth2 服务地址实时安全校验预览
+  const oauthUrlPreview = React.useMemo(() => {
+    const raw = oauthHubUrl.trim();
+    if (!raw) {
+      return { ok: false as const, empty: true as const };
+    }
+    try {
+      const safeUrl = assertSafeHubControlUrl(raw);
+      return { ok: true as const, hubUrl: safeUrl };
+    } catch (err) {
+      return {
+        ok: false as const,
+        empty: false as const,
+        error: formatHubErrorMessage(err, '请输入以 https:// 开头的 Hub 服务地址。'),
+      };
+    }
+  }, [oauthHubUrl]);
+
+  const handleOAuthLogin = async () => {
+    const hub = getVerdorClient().hub;
+    if (!hub || oauthLoggingIn || !oauthUrlPreview.ok) return;
+
+    setOAuthLoggingIn(true);
+    setActionError(null);
+    const gen = ++loadGenRef.current;
+
+    try {
+      const nextSession = await hub.loginWithOAuth(
+        oauthUrlPreview.hubUrl,
+        oauthDeviceName.trim() || undefined,
+      );
+      if (loadGenRef.current !== gen) return;
+      setSession(nextSession);
+
+      if (nextSession.paired) {
+        setOAuthHubUrl('');
+        setOAuthDeviceName('');
+        const nextNodes = await hub.listMyNodes().catch(() => []);
+        if (loadGenRef.current !== gen) return;
+        setNodes(nextNodes);
+      }
+    } catch (err) {
+      if (loadGenRef.current !== gen) return;
+      setActionError(formatHubErrorMessage(err, 'OAuth2 登录未完成或授权失败，请重试。'));
+    } finally {
+      if (loadGenRef.current === gen) {
+        setOAuthLoggingIn(false);
+      }
+    }
+  };
 
   const handlePairSubmit = async () => {
     const hub = getVerdorClient().hub;
@@ -345,20 +422,23 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
               />
               <span className="text-[14px] font-medium text-foreground">
                 {isPaired
-                  ? `VerdorHub · ${session?.clientName || session?.profile?.username || '已配对'}`
+                  ? `VerdorHub · ${session?.clientName || session?.profile?.username || '已接入'}`
                   : isExpired
-                    ? 'VerdorHub 配对授权已失效'
+                    ? 'VerdorHub 接入凭据已失效'
                     : 'VerdorHub 加密中继'}
               </span>
               {isPaired && session?.profile?.username ? (
                 <Badge data-slot="hub-card-paired-badge" variant="default">
                   <ShieldCheck className="size-3" strokeWidth={1.75} />
-                  <span>{session.profile.username}</span>
+                  <span>
+                    {session.profile.username} ·{' '}
+                    {session.authMode === 'daemon_token' ? '节点令牌' : 'OAuth2 授权'}
+                  </span>
                 </Badge>
               ) : isExpired ? (
                 <Badge data-slot="hub-card-expired-badge" variant="amber">
                   <AlertTriangle className="size-3" strokeWidth={1.75} />
-                  <span>需重新配对</span>
+                  <span>需重新授权</span>
                 </Badge>
               ) : null}
             </div>
@@ -381,8 +461,10 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
             ) : (
               <p className="text-[12px] leading-relaxed text-muted-foreground">
                 {loading
-                  ? '正在检查 VerdorHub 配对状态…'
-                  : '在 Hub 管理网页生成一次性配对链接并粘贴到此处，即可端到端加密接入名下在线设备，中继不解密对话正文。'}
+                  ? '正在检查 VerdorHub 接入状态…'
+                  : hasPersistentLocalDaemon
+                    ? '检测到本机后台服务在线。粘贴 Hub 节点配对链接完成绑定后，本机将持有长期节点令牌，并可直接远程控制名下其他设备，无需重复 OAuth2 登录。'
+                    : '当前为纯控制端模式（未运行本机长期后台服务）。请使用 VerdorHub 账号 OAuth2 登录后加密访问您的在线节点。'}
               </p>
             )}
           </div>
@@ -447,129 +529,195 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
           </div>
         ) : null}
 
-        {/* 主体区：未配对表单 OR 已配对设备列表 */}
+        {/* 主体区：未接入表单（宿主机节点配对 OR 纯控制端 OAuth2） / 已接入设备列表 */}
         {!isPaired ? (
-          <div data-slot="hub-pairing-form" className="mt-3.5 space-y-3 border-t border-border pt-3.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-[12px] font-medium text-foreground">
-                {manualMode ? '手动填写 Hub 地址与配对密钥' : '粘贴一次性配对链接'}
-              </span>
-              <button
-                type="button"
-                data-slot="hub-manual-toggle"
-                onClick={() => {
-                  setManualMode((prev) => !prev);
-                  setActionError(null);
-                }}
-                className="inline-flex items-center gap-1 text-[11.5px] text-primary tx-fast cursor-pointer hover:underline"
-              >
-                <KeyRound className="size-3" strokeWidth={1.75} />
-                <span>{manualMode ? '改用粘贴完整配对链接' : '分别填写地址与密钥'}</span>
-              </button>
-            </div>
-
-            {manualMode ? (
-              <div className="grid gap-2.5 sm:grid-cols-2">
-                <div className="space-y-1">
-                  <label className="text-[11.5px] text-muted-foreground">Hub 服务地址</label>
-                  <input
-                    type="url"
-                    data-slot="hub-manual-url-input"
-                    value={manualHubUrl}
-                    onChange={(e) => {
-                      setManualHubUrl(e.target.value);
-                      setActionError(null);
-                    }}
-                    placeholder="https://hub.example.com"
-                    className={cn(REMOTE_INPUT_CLASS, 'select-text font-mono text-[12.5px]')}
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-[11.5px] text-muted-foreground">配对密钥</label>
-                  <input
-                    type="text"
-                    data-slot="hub-manual-key-input"
-                    value={manualPairingKey}
-                    onChange={(e) => {
-                      setManualPairingKey(e.target.value);
-                      setActionError(null);
-                    }}
-                    placeholder="vhubp_..."
-                    className={cn(REMOTE_INPUT_CLASS, 'select-text font-mono text-[12.5px]')}
-                  />
-                </div>
-              </div>
-            ) : (
-              <div className="space-y-1.5">
-                <div className="relative">
-                  <Link2
-                    className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-muted-foreground"
-                    strokeWidth={1.75}
-                  />
-                  <input
-                    type="text"
-                    data-slot="hub-pairing-input"
-                    value={pairingLinkInput}
-                    onChange={(e) => {
-                      setPairingLinkInput(e.target.value);
-                      setActionError(null);
-                    }}
-                    placeholder="粘贴配对链接，例如 https://hub.example.com/#vhubp_..."
-                    aria-label="VerdorHub 一次性配对链接"
-                    className={cn(REMOTE_INPUT_CLASS, 'select-text pl-8 font-mono text-[12.5px]')}
-                  />
-                </div>
-              </div>
-            )}
-
-            {/* 链接解析预览或格式提示 */}
-            {!parsedPreview.empty ? (
-              parsedPreview.ok ? (
-                <div
-                  data-slot="hub-pairing-preview"
-                  className="flex items-center gap-1.5 rounded-md border border-primary/30 bg-primary/8 px-2.5 py-1.5 text-[11.5px] text-foreground"
+          hasPersistentLocalDaemon ? (
+            <div data-slot="hub-pairing-form" className="mt-3.5 space-y-3 border-t border-border pt-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[12px] font-medium text-foreground">
+                  {manualMode ? '手动填写 Hub 地址与节点配对密钥' : '粘贴节点一次性配对链接'}
+                </span>
+                <button
+                  type="button"
+                  data-slot="hub-manual-toggle"
+                  onClick={() => {
+                    setManualMode((prev) => !prev);
+                    setActionError(null);
+                  }}
+                  className="inline-flex items-center gap-1 text-[11.5px] text-primary tx-fast cursor-pointer hover:underline"
                 >
-                  <CheckCircle2 className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
-                  <span className="truncate">
-                    已识别服务地址：
-                    <code className="select-text font-mono">{parsedPreview.parsed.hubUrl}</code>
-                  </span>
+                  <KeyRound className="size-3" strokeWidth={1.75} />
+                  <span>{manualMode ? '改用粘贴完整配对链接' : '分别填写地址与密钥'}</span>
+                </button>
+              </div>
+
+              {manualMode ? (
+                <div className="grid gap-2.5 sm:grid-cols-2">
+                  <div className="space-y-1">
+                    <label className="text-[11.5px] text-muted-foreground">Hub 服务地址</label>
+                    <input
+                      type="url"
+                      data-slot="hub-manual-url-input"
+                      value={manualHubUrl}
+                      onChange={(e) => {
+                        setManualHubUrl(e.target.value);
+                        setActionError(null);
+                      }}
+                      placeholder="https://hub.example.com"
+                      className={cn(REMOTE_INPUT_CLASS, 'select-text font-mono text-[12.5px]')}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11.5px] text-muted-foreground">节点配对密钥</label>
+                    <input
+                      type="text"
+                      data-slot="hub-manual-key-input"
+                      value={manualPairingKey}
+                      onChange={(e) => {
+                        setManualPairingKey(e.target.value);
+                        setActionError(null);
+                      }}
+                      placeholder="vhubn_..."
+                      className={cn(REMOTE_INPUT_CLASS, 'select-text font-mono text-[12.5px]')}
+                    />
+                  </div>
                 </div>
               ) : (
-                <div
-                  data-slot="hub-pairing-hint"
-                  className="text-[11.5px] text-destructive"
-                >
-                  {parsedPreview.error}
+                <div className="space-y-1.5">
+                  <div className="relative">
+                    <Link2
+                      className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-muted-foreground"
+                      strokeWidth={1.75}
+                    />
+                    <input
+                      type="text"
+                      data-slot="hub-pairing-input"
+                      value={pairingLinkInput}
+                      onChange={(e) => {
+                        setPairingLinkInput(e.target.value);
+                        setActionError(null);
+                      }}
+                      placeholder="粘贴节点配对链接，例如 https://hub.example.com/#vhubn_..."
+                      aria-label="VerdorHub 节点一次性配对链接"
+                      className={cn(REMOTE_INPUT_CLASS, 'select-text pl-8 font-mono text-[12.5px]')}
+                    />
+                  </div>
                 </div>
-              )
-            ) : null}
+              )}
 
-            {/* 可选设备备注 + 匹配并接入按钮 */}
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-              <input
-                type="text"
-                data-slot="hub-client-name-input"
-                value={clientName}
-                onChange={(e) => setClientName(e.target.value)}
-                placeholder="本机备注名称（可选，如：我的 MacBook）"
-                aria-label="本机设备备注名称"
-                className={cn(REMOTE_INPUT_CLASS, 'select-text flex-1')}
-              />
-              <AsyncActionButton
-                variant="default"
-                size="sm"
-                data-slot="hub-pair-submit-btn"
-                disabled={!parsedPreview.ok || pairing}
-                loading={pairing}
-                loadingText="配对接入中…"
-                onClick={handlePairSubmit}
-                className="h-9 shrink-0 px-4"
-              >
-                <span>匹配并接入 Hub</span>
-              </AsyncActionButton>
+              {/* 链接解析预览或格式提示 */}
+              {!parsedPreview.empty ? (
+                parsedPreview.ok ? (
+                  <div
+                    data-slot="hub-pairing-preview"
+                    className="flex items-center gap-1.5 rounded-md border border-primary/30 bg-primary/8 px-2.5 py-1.5 text-[11.5px] text-foreground"
+                  >
+                    <CheckCircle2 className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
+                    <span className="truncate">
+                      已识别服务地址：
+                      <code className="select-text font-mono">{parsedPreview.parsed.hubUrl}</code>
+                    </span>
+                  </div>
+                ) : (
+                  <div
+                    data-slot="hub-pairing-hint"
+                    className="text-[11.5px] text-destructive"
+                  >
+                    {parsedPreview.error}
+                  </div>
+                )
+              ) : null}
+
+              {/* 可选节点备注 + 兑换并接入按钮 */}
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                <input
+                  type="text"
+                  data-slot="hub-client-name-input"
+                  value={clientName}
+                  onChange={(e) => setClientName(e.target.value)}
+                  placeholder="本机节点名称（可选，如：家里 Mac Studio）"
+                  aria-label="本机节点名称"
+                  className={cn(REMOTE_INPUT_CLASS, 'select-text flex-1')}
+                />
+                <AsyncActionButton
+                  variant="default"
+                  size="sm"
+                  data-slot="hub-pair-submit-btn"
+                  disabled={!parsedPreview.ok || pairing}
+                  loading={pairing}
+                  loadingText="兑换令牌并接入中…"
+                  onClick={handlePairSubmit}
+                  className="h-9 shrink-0 px-4"
+                >
+                  <span>接入节点并启用远程</span>
+                </AsyncActionButton>
+              </div>
             </div>
-          </div>
+          ) : (
+            <div data-slot="hub-oauth-form" className="mt-3.5 space-y-3 border-t border-border pt-3.5">
+              <div className="text-[12px] font-medium text-foreground">
+                OAuth2 账号登录（纯控制端）
+              </div>
+              <div className="space-y-2">
+                <input
+                  type="url"
+                  data-slot="hub-oauth-url-input"
+                  value={oauthHubUrl}
+                  onChange={(e) => {
+                    setOAuthHubUrl(e.target.value);
+                    setActionError(null);
+                  }}
+                  placeholder="填写 Hub 服务地址，例如 https://hub.example.com"
+                  aria-label="VerdorHub 服务地址"
+                  className={cn(REMOTE_INPUT_CLASS, 'select-text font-mono text-[12.5px]')}
+                />
+
+                {!oauthUrlPreview.empty ? (
+                  oauthUrlPreview.ok ? (
+                    <div
+                      data-slot="hub-oauth-preview"
+                      className="flex items-center gap-1.5 rounded-md border border-primary/30 bg-primary/8 px-2.5 py-1.5 text-[11.5px] text-foreground"
+                    >
+                      <CheckCircle2 className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
+                      <span className="truncate">
+                        将前往授权中心：
+                        <code className="select-text font-mono">{oauthUrlPreview.hubUrl}</code>
+                      </span>
+                    </div>
+                  ) : (
+                    <div data-slot="hub-oauth-hint" className="text-[11.5px] text-destructive">
+                      {oauthUrlPreview.error}
+                    </div>
+                  )
+                ) : null}
+
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                  <input
+                    type="text"
+                    data-slot="hub-oauth-device-name-input"
+                    value={oauthDeviceName}
+                    onChange={(e) => setOAuthDeviceName(e.target.value)}
+                    placeholder="当前控制端备注（可选，如：出差轻薄本）"
+                    aria-label="控制端设备备注"
+                    className={cn(REMOTE_INPUT_CLASS, 'select-text flex-1')}
+                  />
+                  <AsyncActionButton
+                    variant="default"
+                    size="sm"
+                    data-slot="hub-oauth-login-btn"
+                    disabled={!oauthUrlPreview.ok || oauthLoggingIn}
+                    loading={oauthLoggingIn}
+                    loadingText="等待浏览器授权…"
+                    onClick={handleOAuthLogin}
+                    className="h-9 shrink-0 px-4"
+                  >
+                    <ExternalLink className="size-3.5" strokeWidth={1.75} />
+                    <span>通过 OAuth2 登录</span>
+                  </AsyncActionButton>
+                </div>
+              </div>
+            </div>
+          )
         ) : (
           <div data-slot="hub-nodes-list" className="mt-3.5 space-y-2 border-t border-border pt-3.5">
             {nodes.length === 0 ? (
