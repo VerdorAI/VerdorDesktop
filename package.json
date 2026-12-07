@@ -2,7 +2,7 @@
   "name": "verdor-desktop",
   "version": "0.2.1-rc.2",
   "verdor": {
-    "daemonVersion": "0.2.1-rc.3"
+    "daemonVersion": "0.2.1-rc.4"
   },
   "private": true,
   "main": "dist/main/index.cjs",
