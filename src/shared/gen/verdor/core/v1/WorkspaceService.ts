@@ -22,6 +22,8 @@ import type { ListSkillsRequest as _verdor_core_v1_ListSkillsRequest, ListSkills
 import type { ListSkillsResponse as _verdor_core_v1_ListSkillsResponse, ListSkillsResponse__Output as _verdor_core_v1_ListSkillsResponse__Output } from '../../../verdor/core/v1/ListSkillsResponse';
 import type { ListWorktreesRequest as _verdor_core_v1_ListWorktreesRequest, ListWorktreesRequest__Output as _verdor_core_v1_ListWorktreesRequest__Output } from '../../../verdor/core/v1/ListWorktreesRequest';
 import type { ListWorktreesResponse as _verdor_core_v1_ListWorktreesResponse, ListWorktreesResponse__Output as _verdor_core_v1_ListWorktreesResponse__Output } from '../../../verdor/core/v1/ListWorktreesResponse';
+import type { ReadExternalFileRequest as _verdor_core_v1_ReadExternalFileRequest, ReadExternalFileRequest__Output as _verdor_core_v1_ReadExternalFileRequest__Output } from '../../../verdor/core/v1/ReadExternalFileRequest';
+import type { ReadExternalFileResponse as _verdor_core_v1_ReadExternalFileResponse, ReadExternalFileResponse__Output as _verdor_core_v1_ReadExternalFileResponse__Output } from '../../../verdor/core/v1/ReadExternalFileResponse';
 import type { ReadWorkspaceFileRequest as _verdor_core_v1_ReadWorkspaceFileRequest, ReadWorkspaceFileRequest__Output as _verdor_core_v1_ReadWorkspaceFileRequest__Output } from '../../../verdor/core/v1/ReadWorkspaceFileRequest';
 import type { ReadWorkspaceFileResponse as _verdor_core_v1_ReadWorkspaceFileResponse, ReadWorkspaceFileResponse__Output as _verdor_core_v1_ReadWorkspaceFileResponse__Output } from '../../../verdor/core/v1/ReadWorkspaceFileResponse';
 import type { RemoveWorktreeRequest as _verdor_core_v1_RemoveWorktreeRequest, RemoveWorktreeRequest__Output as _verdor_core_v1_RemoveWorktreeRequest__Output } from '../../../verdor/core/v1/RemoveWorktreeRequest';
@@ -124,6 +126,15 @@ export interface WorkspaceServiceClient extends grpc.Client {
   listWorktrees(argument: _verdor_core_v1_ListWorktreesRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ListWorktreesResponse__Output>): grpc.ClientUnaryCall;
   listWorktrees(argument: _verdor_core_v1_ListWorktreesRequest, callback: grpc.requestCallback<_verdor_core_v1_ListWorktreesResponse__Output>): grpc.ClientUnaryCall;
   
+  ReadExternalFile(argument: _verdor_core_v1_ReadExternalFileRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ReadExternalFileResponse__Output>): grpc.ClientUnaryCall;
+  ReadExternalFile(argument: _verdor_core_v1_ReadExternalFileRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_ReadExternalFileResponse__Output>): grpc.ClientUnaryCall;
+  ReadExternalFile(argument: _verdor_core_v1_ReadExternalFileRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ReadExternalFileResponse__Output>): grpc.ClientUnaryCall;
+  ReadExternalFile(argument: _verdor_core_v1_ReadExternalFileRequest, callback: grpc.requestCallback<_verdor_core_v1_ReadExternalFileResponse__Output>): grpc.ClientUnaryCall;
+  readExternalFile(argument: _verdor_core_v1_ReadExternalFileRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ReadExternalFileResponse__Output>): grpc.ClientUnaryCall;
+  readExternalFile(argument: _verdor_core_v1_ReadExternalFileRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_ReadExternalFileResponse__Output>): grpc.ClientUnaryCall;
+  readExternalFile(argument: _verdor_core_v1_ReadExternalFileRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ReadExternalFileResponse__Output>): grpc.ClientUnaryCall;
+  readExternalFile(argument: _verdor_core_v1_ReadExternalFileRequest, callback: grpc.requestCallback<_verdor_core_v1_ReadExternalFileResponse__Output>): grpc.ClientUnaryCall;
+  
   ReadWorkspaceFile(argument: _verdor_core_v1_ReadWorkspaceFileRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ReadWorkspaceFileResponse__Output>): grpc.ClientUnaryCall;
   ReadWorkspaceFile(argument: _verdor_core_v1_ReadWorkspaceFileRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_ReadWorkspaceFileResponse__Output>): grpc.ClientUnaryCall;
   ReadWorkspaceFile(argument: _verdor_core_v1_ReadWorkspaceFileRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ReadWorkspaceFileResponse__Output>): grpc.ClientUnaryCall;
@@ -192,6 +203,8 @@ export interface WorkspaceServiceHandlers extends grpc.UntypedServiceImplementat
   
   ListWorktrees: grpc.handleUnaryCall<_verdor_core_v1_ListWorktreesRequest__Output, _verdor_core_v1_ListWorktreesResponse>;
   
+  ReadExternalFile: grpc.handleUnaryCall<_verdor_core_v1_ReadExternalFileRequest__Output, _verdor_core_v1_ReadExternalFileResponse>;
+  
   ReadWorkspaceFile: grpc.handleUnaryCall<_verdor_core_v1_ReadWorkspaceFileRequest__Output, _verdor_core_v1_ReadWorkspaceFileResponse>;
   
   RemoveWorktree: grpc.handleUnaryCall<_verdor_core_v1_RemoveWorktreeRequest__Output, _verdor_core_v1_RemoveWorktreeResponse>;
@@ -215,6 +228,7 @@ export interface WorkspaceServiceDefinition extends grpc.ServiceDefinition {
   ListDirectory: MethodDefinition<_verdor_core_v1_ListDirectoryRequest, _verdor_core_v1_ListDirectoryResponse, _verdor_core_v1_ListDirectoryRequest__Output, _verdor_core_v1_ListDirectoryResponse__Output>
   ListSkills: MethodDefinition<_verdor_core_v1_ListSkillsRequest, _verdor_core_v1_ListSkillsResponse, _verdor_core_v1_ListSkillsRequest__Output, _verdor_core_v1_ListSkillsResponse__Output>
   ListWorktrees: MethodDefinition<_verdor_core_v1_ListWorktreesRequest, _verdor_core_v1_ListWorktreesResponse, _verdor_core_v1_ListWorktreesRequest__Output, _verdor_core_v1_ListWorktreesResponse__Output>
+  ReadExternalFile: MethodDefinition<_verdor_core_v1_ReadExternalFileRequest, _verdor_core_v1_ReadExternalFileResponse, _verdor_core_v1_ReadExternalFileRequest__Output, _verdor_core_v1_ReadExternalFileResponse__Output>
   ReadWorkspaceFile: MethodDefinition<_verdor_core_v1_ReadWorkspaceFileRequest, _verdor_core_v1_ReadWorkspaceFileResponse, _verdor_core_v1_ReadWorkspaceFileRequest__Output, _verdor_core_v1_ReadWorkspaceFileResponse__Output>
   RemoveWorktree: MethodDefinition<_verdor_core_v1_RemoveWorktreeRequest, _verdor_core_v1_RemoveWorktreeResponse, _verdor_core_v1_RemoveWorktreeRequest__Output, _verdor_core_v1_RemoveWorktreeResponse__Output>
   StageWorkspaceFiles: MethodDefinition<_verdor_core_v1_StageWorkspaceFilesRequest, _verdor_core_v1_StageWorkspaceFilesResponse, _verdor_core_v1_StageWorkspaceFilesRequest__Output, _verdor_core_v1_StageWorkspaceFilesResponse__Output>

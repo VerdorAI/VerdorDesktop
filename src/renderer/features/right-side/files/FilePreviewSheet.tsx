@@ -15,15 +15,21 @@ import {
 import { cn } from '@/lib/utils';
 import { useUiStore, type RightPaneState } from '@/stores/ui.store';
 import { fileDiffKey, useWorkspaceStore } from '@/stores/workspace.store';
+import { dirnameExternalPath } from '@/stores/workspace/pathResolver';
 import { SheetContentLoading } from '../SheetContentLoading';
 import { useSheetExpandPhaseContext } from '../sheetExpandPhase';
 import { getFilePreviewKind, useWorkspaceFile } from './filePreview';
 
 const button = 'rounded px-1.5 py-1 hover:bg-accent disabled:opacity-40';
 
+/** {@link FilePreviewSheet} 右侧文件精读浮层属性契约。 */
 interface FilePreviewSheetProps {
+  /** 工作区物理根目录；外部只读文件固定传 `EXTERNAL_WORKSPACE_ROOT`。 */
   root: string;
+  /** 相对工作区根路径或规范化外部文件路径。 */
   path: string;
+  /** 是否为仓库外外部临时只读文件（禁用 Diff、展示外部只读标记并隔离目录监听）。 */
+  isExternal?: boolean;
   paneIdx: 0 | 1;
   mode: RightPaneState['fsViewMode'];
   hasDiff: boolean;
@@ -31,11 +37,22 @@ interface FilePreviewSheetProps {
   onQuote: () => void;
 }
 
-export function FilePreviewSheet({ root, path, paneIdx, mode, hasDiff, staged, onQuote }: FilePreviewSheetProps) {
+/** `[Renderer]` 右侧栏多模态文件精读 Sheet（支持源码高亮、Git Diff、Markdown 与安全图片预览）。 */
+export function FilePreviewSheet({
+  root,
+  path,
+  isExternal = false,
+  paneIdx,
+  mode,
+  hasDiff,
+  staged,
+  onQuote,
+}: FilePreviewSheetProps) {
   const { contentReady } = useSheetExpandPhaseContext();
   const kind = getFilePreviewKind(path);
   const canRender = kind !== 'source';
-  const currentMode = (mode === 'diff' && !hasDiff) || (mode === 'render' && !canRender) ? 'source' : mode;
+  const effectiveHasDiff = !isExternal && hasDiff;
+  const currentMode = (mode === 'diff' && !effectiveHasDiff) || (mode === 'render' && !canRender) ? 'source' : mode;
   const image = kind === 'image' || kind === 'svg';
   const isMarkdownRender = currentMode === 'render' && kind === 'markdown';
   const loadingVariant = currentMode === 'diff' ? 'diff' : isMarkdownRender ? 'document' : 'code';
@@ -44,8 +61,11 @@ export function FilePreviewSheet({ root, path, paneIdx, mode, hasDiff, staged, o
     root,
     currentMode !== 'diff' ? path : null,
     image,
+    isExternal,
   );
-  const diff = useWorkspaceStore((state) => state.fileDiffCache[fileDiffKey(root, path, staged)]);
+  const diff = useWorkspaceStore((state) =>
+    isExternal ? undefined : state.fileDiffCache[fileDiffKey(root, path, staged)],
+  );
   const [diffError, setDiffError] = React.useState<string | null>(null);
   const [actualSize, setActualSize] = React.useState(false);
   const [dimensions, setDimensions] = React.useState('');
@@ -117,13 +137,13 @@ export function FilePreviewSheet({ root, path, paneIdx, mode, hasDiff, staged, o
 
   React.useEffect(() => {
     setDiffError(null);
-    if (!root || currentMode !== 'diff' || diff) return;
+    if (!root || isExternal || currentMode !== 'diff' || diff) return;
     let cancelled = false;
     void useWorkspaceStore.getState().loadFileDiff(root, path, staged).catch((err: unknown) => {
       if (!cancelled) setDiffError(String(err));
     });
     return () => { cancelled = true; };
-  }, [root, path, staged, currentMode, diff]);
+  }, [root, path, staged, isExternal, currentMode, diff]);
 
   const handleSelectHeading = React.useCallback((heading: TocHeading) => {
     setActiveHeadingState({ key: docKey, id: heading.id });
@@ -170,14 +190,32 @@ export function FilePreviewSheet({ root, path, paneIdx, mode, hasDiff, staged, o
     [path, ui],
   );
 
-  const baseDir = React.useMemo(() => dirnamePosix(path), [path]);
+  const displayPath = isExternal ? preview?.resolvedPath || path : path;
+  const baseDir = React.useMemo(
+    () => (isExternal ? dirnameExternalPath(displayPath) : dirnamePosix(path)),
+    [displayPath, isExternal, path],
+  );
+  const pathTitle =
+    isExternal && preview?.resolvedPath && preview.resolvedPath !== path
+      ? `${preview.resolvedPath}（源路径：${path}）`
+      : displayPath;
 
   return (
     <div data-slot="right-files-sheet" className="flex min-w-0 flex-1 flex-col overflow-hidden bg-background">
       <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-1 border-b border-border px-2 text-xs">
         <FileTypeColorIcon filePath={path} size={15} className="shrink-0" />
-        <div title={path} className="min-w-20 flex-1 truncate font-mono text-[length:var(--code-font-size)]">{path.split('/').join(' › ')}</div>
-        {([['source', '源码', true], ['diff', 'Diff', hasDiff], ['render', '渲染', canRender]] as const)
+        {isExternal ? (
+          <span
+            data-slot="file-preview-external-badge"
+            className="shrink-0 rounded border border-border/80 bg-muted px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground"
+          >
+            外部 · 只读
+          </span>
+        ) : null}
+        <div title={pathTitle} className="min-w-20 flex-1 truncate font-mono text-[length:var(--code-font-size)]">
+          {isExternal ? displayPath : path.split('/').join(' › ')}
+        </div>
+        {([['source', '源码', true], ['diff', 'Diff', effectiveHasDiff], ['render', '渲染', canRender]] as const)
           .map(([value, label, enabled]) => (
             <button key={value} type="button" data-slot="file-preview-mode-btn" data-mode={value} aria-pressed={currentMode === value} disabled={!enabled}
               className={cn(button, currentMode === value && 'bg-accent text-foreground')}
@@ -195,7 +233,7 @@ export function FilePreviewSheet({ root, path, paneIdx, mode, hasDiff, staged, o
         ) : null}
         <button type="button" className={button} title="@引用" aria-label="@引用" onClick={onQuote}><AtSign className="size-3.5" /></button>
         <button type="button" className={button} title="复制路径" aria-label="复制路径"
-          onClick={() => void navigator.clipboard.writeText(path).then(() => ui().pushToast('已复制路径'), () => ui().pushToast('复制路径失败', 'error'))}><Copy className="size-3.5" /></button>
+          onClick={() => void navigator.clipboard.writeText(displayPath).then(() => ui().pushToast('已复制路径'), () => ui().pushToast('复制路径失败', 'error'))}><Copy className="size-3.5" /></button>
         <button type="button" className={button} title="收起预览" aria-label="收起预览"
           onClick={() => ui().collapsePaneSheet(paneIdx)}><ChevronsRight className="size-4" /></button>
       </div>
@@ -249,7 +287,7 @@ export function FilePreviewSheet({ root, path, paneIdx, mode, hasDiff, staged, o
                 key={docKey}
                 profile="file-reader"
                 content={preview.textContent}
-                workspaceRoot={root}
+                workspaceRoot={isExternal ? undefined : root}
                 baseDir={baseDir}
                 onDocumentMetaChange={handleDocumentMetaChange}
                 onQuoteCodeLines={handleQuoteMarkdownCodeLines}

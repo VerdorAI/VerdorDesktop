@@ -15,6 +15,7 @@ import {
   type RightSidePluginSlot,
   type RightSideTabId,
 } from '@/stores/ui.store';
+import { EXTERNAL_WORKSPACE_ROOT } from '@/stores/workspace/helpers';
 import { RightModuleIcon, RightPluginIcon } from './RightModuleIcon';
 import { RightModulePickerPopover } from './RightModulePickerPopover';
 import { useRightTabDragContext } from './RightTabDragContext';
@@ -110,10 +111,13 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
 
   const visibleFileTabs = React.useMemo(() => {
     if (activePluginSlot || effectiveActiveTab !== 'files') return [];
-    const matching = activeFilesRoot
-      ? pane.openFileTabs.filter((tab) => tab.root === activeFilesRoot)
-      : pane.openFileTabs;
-    return matching;
+    return pane.openFileTabs.filter(
+      (tab) =>
+        tab.isExternal ||
+        tab.root === EXTERNAL_WORKSPACE_ROOT ||
+        !activeFilesRoot ||
+        tab.root === activeFilesRoot,
+    );
   }, [activeFilesRoot, activePluginSlot, effectiveActiveTab, pane.openFileTabs]);
 
   const duplicateFileBasenames = React.useMemo(() => {
@@ -132,6 +136,9 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
     return rec.tabs.find((t) => t.id === rec.activeTabId) ?? null;
   });
   const isBrowserTabActive = !activePluginSlot && pane.activeTab === 'browser';
+  const activeFileTab = !activePluginSlot && effectiveActiveTab === 'files' && pane.selectedItemPath
+    ? visibleFileTabs.find((tab) => tab.path === pane.selectedItemPath) ?? null
+    : null;
   const splitItem = splitSheetItemPath(pane.selectedItemPath);
   const sheetFileName = isBrowserTabActive
     ? browserActiveTab?.navState?.title || browserActiveTab?.title || browserActiveTab?.url || '新标签页'
@@ -140,7 +147,9 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
     ? browserActiveTab?.url && browserActiveTab.url !== sheetFileName
       ? browserActiveTab.url
       : ''
-    : splitItem.dirPath;
+    : activeFileTab?.isExternal
+      ? splitItem.dirPath ? `外部只读 · ${splitItem.dirPath}` : '外部只读'
+      : splitItem.dirPath;
   const sheetTitleFallback = activePluginSlot
     ? activePluginSlot.title
     : pane.activeTab
@@ -426,16 +435,19 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
                   key={`${fileTab.root}::${fileTab.path}`}
                   data-slot="files-open-tab"
                   data-file-path={fileTab.path}
+                  data-external={fileTab.isExternal ? 'true' : undefined}
                   data-pinned={fileTab.pinned ? 'true' : 'false'}
-                  title={`${fileTab.path}${fileTab.pinned ? '（已固定）' : '（预览，双击固定）'}`}
+                  title={`${fileTab.path}${fileTab.isExternal ? '（外部只读）' : ''}${fileTab.pinned ? '（已固定）' : '（预览，双击固定）'}`}
                   onMouseDown={(e) => {
                     if (e.button === 1) {
                       e.preventDefault();
-                      closeFileTabInPane(paneIdx, fileTab.root, fileTab.path);
+                      closeFileTabInPane(paneIdx, fileTab.root, fileTab.path, {
+                        activeRoot: activeFilesRoot,
+                      });
                     }
                   }}
                   className={cn(
-                    'group inline-flex h-7 max-w-[220px] shrink-0 items-center gap-1.5 rounded-md border px-2 tx-fast',
+                    'group inline-flex h-7 max-w-[240px] shrink-0 items-center gap-1.5 rounded-md border px-2 tx-fast',
                     isActive
                       ? 'border-border bg-card text-foreground shadow-xs'
                       : 'border-transparent text-muted-foreground hover:bg-accent/55 hover:text-foreground',
@@ -453,11 +465,19 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
                     <span
                       className={cn(
                         'truncate font-mono text-[11.5px]',
-                        fileTab.pinned ? 'font-medium not-italic' : 'italic',
+                        fileTab.pinned ? 'font-medium not-italic' : 'italic pr-0.5',
                       )}
                     >
                       {fileName || fileTab.path}
                     </span>
+                    {fileTab.isExternal ? (
+                      <span
+                        data-slot="files-open-tab-external-badge"
+                        className="shrink-0 rounded bg-accent px-1 py-px text-[9.5px] font-medium text-muted-foreground"
+                      >
+                        外部
+                      </span>
+                    ) : null}
                     {hasDuplicateName && dirPath ? (
                       <span className="max-w-[76px] truncate font-mono text-[10px] text-muted-foreground/75">
                         {dirPath}
@@ -469,7 +489,9 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
                     data-file-tab-close="true"
                     onClick={(e) => {
                       e.stopPropagation();
-                      closeFileTabInPane(paneIdx, fileTab.root, fileTab.path);
+                      closeFileTabInPane(paneIdx, fileTab.root, fileTab.path, {
+                        activeRoot: activeFilesRoot,
+                      });
                     }}
                     aria-label={`关闭 ${fileName || fileTab.path}`}
                     title={`关闭 ${fileName || fileTab.path}`}

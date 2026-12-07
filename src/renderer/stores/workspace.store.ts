@@ -36,7 +36,7 @@ import {
   type DiffLoadPriority,
 } from './workspace/diffScheduler';
 import {
-  createPreviewUrl, FILE_PAGE_BYTES, FILE_PREVIEW_LIMIT, fileDiffKey, formatPendingReviewForComposer,
+  createPreviewUrl, EXTERNAL_WORKSPACE_ROOT, externalFileCacheKey, FILE_PAGE_BYTES, FILE_PREVIEW_LIMIT, fileDiffKey, formatPendingReviewForComposer,
   isUnimplemented, mentionDirectoryEntries, parentDirectory, sanitizeWorkspaceRpcRoot, splitGitChanges,
   workspaceCacheKey, workspaceRelativePath,
 } from './workspace/helpers';
@@ -58,6 +58,8 @@ export {
 } from './workspace/diffScheduler';
 
 export {
+  EXTERNAL_WORKSPACE_ROOT,
+  externalFileCacheKey,
   fileDiffKey,
   formatPendingReviewForComposer,
   tryNormalizeWorkspaceRelativePath,
@@ -137,6 +139,7 @@ export interface PendingReviewComment {
 /** 文件系统预览只读内容缓存条目（`design/0010`，LRU 上限 40 份）。 */
 export interface CachedFilePreview {
   readonly path: string;
+  readonly resolvedPath?: string;
   readonly textContent: string;
   readonly binaryObjectUrl?: string;
   readonly totalBytes: number;
@@ -354,6 +357,8 @@ export interface WorkspaceStoreState {
   toggleExpandedDir: (workspaceRoot: string, dir: string) => void;
   invalidateDirectories: (workspaceRoot: string, changedDirs: readonly string[], gitChanged?: boolean) => void;
   readWorkspaceFile: (workspaceRoot: string, relativePath: string, opts?: ReadFileOptions) => Promise<CachedFilePreview | null>;
+  /** 按只读权限临时读取选中工作区之外的外部文件（不纳入目录监听与 Git 状态）。 */
+  readExternalFile: (externalPath: string, opts?: ReadFileOptions) => Promise<CachedFilePreview | null>;
   /** 重置工作区路径、Git 缓存、引用队列及错误信息至初始空状态。 */
   reset: () => void;
 }
@@ -384,6 +389,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
   const directoryLoads = new Map<string, Promise<DirectoryEntry__Output[]>>();
   const diffRequests = new Map<string, Promise<FileDiffData>>();
   const diffScheduler = new DiffLoadScheduler(DEFAULT_MAX_CONCURRENT_DIFF_LOADS);
+  const externalPathAliases = new Map<string, string>();
   let skillsRequestSeq = 0;
   let revealNonce = 0;
 
@@ -431,11 +437,24 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
     const dirs: string[] = [];
     for (const pane of useUiStore.getState().panes) {
       for (const tab of pane.openFileTabs) {
+        if (tab.isExternal || tab.root === EXTERNAL_WORKSPACE_ROOT) continue;
         if (tab.root && sanitizeWorkspaceRpcRoot(tab.root) !== safeRoot) continue;
         const parent = parentDirectory(tab.path);
         if (parent) dirs.push(parent);
       }
-      if (pane.selectedItemPath && pane.activeTab === 'files' && !pane.activePluginTabId) {
+      const selectedIsExternal =
+        Boolean(pane.selectedItemPath) &&
+        pane.openFileTabs.some(
+          (tab) =>
+            (tab.isExternal || tab.root === EXTERNAL_WORKSPACE_ROOT) &&
+            tab.path === pane.selectedItemPath,
+        );
+      if (
+        pane.selectedItemPath &&
+        !selectedIsExternal &&
+        pane.activeTab === 'files' &&
+        !pane.activePluginTabId
+      ) {
         const norm = tryNormalizeWorkspaceRelativePath(safeRoot, pane.selectedItemPath);
         if (norm) {
           const parent = parentDirectory(norm);
@@ -646,6 +665,140 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
     return preview;
   };
 
+  const readCachedFilePage = async (params: {
+    readonly versionScope: string;
+    readonly cacheKey: string;
+    readonly previewPath: string;
+    readonly allowImage: boolean;
+    readonly offsetBytes?: number;
+    readonly append: boolean;
+    readonly force: boolean;
+    readonly markWorkspaceFsRpc: boolean;
+    readonly rpcCall: (offsetBytes: number) => Promise<{
+      readonly textContent: string;
+      readonly binaryData?: Uint8Array;
+      readonly totalBytes: number;
+      readonly truncated: boolean;
+      readonly isBinary: boolean;
+      readonly detectedMime: string;
+      readonly sha256: string;
+      readonly resolvedPath?: string;
+    }>;
+    readonly resolveCanonicalTarget?: (resolvedPath?: string) => {
+      readonly canonicalPath: string;
+      readonly cacheKey: string;
+    };
+    readonly onCanonicalResolved?: (canonicalPath: string) => void;
+    readonly retryFn: () => Promise<CachedFilePreview | null>;
+  }): Promise<CachedFilePreview | null> => {
+    const {
+      versionScope,
+      cacheKey,
+      previewPath,
+      allowImage,
+      offsetBytes,
+      append,
+      force,
+      markWorkspaceFsRpc,
+      rpcCall,
+      resolveCanonicalTarget,
+      onCanonicalResolved,
+      retryFn,
+    } = params;
+    const cached = get().filePreviewCache[cacheKey];
+    if (!force && !append && !offsetBytes && cached && (!allowImage || cached.requestedImage)) {
+      return usePreview(cacheKey, cached);
+    }
+    const epoch = generation;
+    const revision = version(readVersions, versionScope);
+    const current = () => generation === epoch && version(readVersions, versionScope) === revision;
+    const offset = append && cached ? offsetBytes ?? cached.nextOffsetBytes ?? 0 : offsetBytes ?? 0;
+    if (append && cached && cached.nextOffsetBytes !== undefined && offset !== cached.nextOffsetBytes) {
+      throw new Error('文件预览分段偏移已失效');
+    }
+    let data;
+    try {
+      data = await rpcCall(offset);
+    } catch (error) {
+      if (isUnimplemented(error)) {
+        if (markWorkspaceFsRpc) {
+          if (current()) set({ supportsFsRpc: false });
+          return null;
+        }
+        throw new Error('当前后台服务版本暂不支持读取外部文件，请升级并重启后台服务后重试');
+      }
+      throw error;
+    }
+    if (!current()) return null;
+    if (append && cached && get().filePreviewCache[cacheKey] !== cached) {
+      return get().filePreviewCache[cacheKey] ?? null;
+    }
+    if (append && cached && (cached.sha256 !== data.sha256 || data.isBinary)) {
+      const cache = { ...get().filePreviewCache };
+      delete cache[cacheKey];
+      if (cached.binaryObjectUrl) URL.revokeObjectURL(cached.binaryObjectUrl);
+      set({ filePreviewCache: cache });
+      return retryFn();
+    }
+    const nextResolvedPath = data.resolvedPath || cached?.resolvedPath;
+    if (
+      force &&
+      !append &&
+      !offset &&
+      cached &&
+      cached.sha256 === data.sha256 &&
+      cached.totalBytes === data.totalBytes &&
+      Boolean(cached.requestedImage) === allowImage &&
+      cached.resolvedPath === nextResolvedPath
+    ) {
+      if (markWorkspaceFsRpc) set({ supportsFsRpc: true });
+      return cached;
+    }
+    const textContent = (append && offset === cached?.nextOffsetBytes ? cached.textContent : '') + data.textContent;
+    const binaryObjectUrl =
+      allowImage && (!offset || append)
+        ? createPreviewUrl(
+            data.detectedMime,
+            data.binaryData ?? new Uint8Array(),
+            offset === 0 || append ? textContent : '',
+            data.truncated,
+          )
+        : undefined;
+    const canonicalTarget = resolveCanonicalTarget?.(nextResolvedPath);
+    const canonicalPath = canonicalTarget?.canonicalPath ?? previewPath;
+    const finalCacheKey = canonicalTarget?.cacheKey ?? cacheKey;
+    const preview: CachedFilePreview = {
+      path: canonicalPath,
+      ...(nextResolvedPath ? { resolvedPath: nextResolvedPath } : {}),
+      textContent,
+      binaryObjectUrl,
+      totalBytes: data.totalBytes,
+      detectedMime: data.detectedMime,
+      isBinary: data.isBinary,
+      truncated: data.truncated,
+      sha256: data.sha256,
+      fetchedUnixMs: Date.now(),
+      nextOffsetBytes: offset + new TextEncoder().encode(data.textContent).byteLength,
+      requestedImage: allowImage,
+    };
+    if (markWorkspaceFsRpc) set({ supportsFsRpc: true });
+    if (offset && !append) return preview;
+    if (finalCacheKey !== cacheKey) {
+      const stale = get().filePreviewCache[cacheKey];
+      if (stale) {
+        const nextCache = { ...get().filePreviewCache };
+        if (stale.binaryObjectUrl && stale.binaryObjectUrl !== binaryObjectUrl) {
+          URL.revokeObjectURL(stale.binaryObjectUrl);
+        }
+        delete nextCache[cacheKey];
+        set({ filePreviewCache: nextCache });
+      }
+    }
+    const stored = usePreview(finalCacheKey, preview);
+    onCanonicalResolved?.(canonicalPath);
+    return stored;
+  };
+
   return {
     workspaceRoot: '',
     gitStatus: null,
@@ -710,6 +863,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       if (gitTarget) roots.add(gitTarget);
       for (const pane of useUiStore.getState().panes) {
         for (const tab of pane.openFileTabs) {
+          if (tab.isExternal || tab.root === EXTERNAL_WORKSPACE_ROOT) continue;
           const tabRoot = sanitizeWorkspaceRpcRoot(tab.root);
           if (tabRoot) roots.add(tabRoot);
         }
@@ -1074,6 +1228,19 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       const { resolution, session, effectiveRoot } = resolveRightSideTarget(filePath, options, true);
 
       if (resolution.kind === 'outside_workspace') {
+        if (resolution.externalPath) {
+          if (resolution.matchedRegisteredRepoIsRoot) {
+            get().openRightSideForFolder(filePath, paneIdx, { ...options, isDir: true });
+            return;
+          }
+          const canonicalExternal =
+            externalPathAliases.get(resolution.externalPath) ?? resolution.externalPath;
+          set({ selectedFilePath: canonicalExternal });
+          ui.openFileTabInPane(paneIdx, EXTERNAL_WORKSPACE_ROOT, canonicalExternal, {
+            isExternal: true,
+          });
+          return;
+        }
         // 兼容无会话/无工作区上下文下的离线相对路径调用（如独立 UI 测试），其余越界/未挂载路径一律前置拦截
         const trimmedRel = filePath.trim().replace(/\\/g, '/').replace(/^\.\//, '');
         if (
@@ -1167,6 +1334,17 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
             ui.selectFolderInFilesPane(paneIdx, trimmedRel);
             return;
           }
+        }
+        if (resolution.matchedRegisteredRepoName) {
+          ui.pushToast(formatOutsideWorkspaceMessage(resolution, { isFolder: true }), 'info');
+          return;
+        }
+        if (resolution.externalPath) {
+          ui.pushToast(
+            '暂不支持直接浏览仓库外文件夹，请先在项目中挂载该仓库或打开具体文件',
+            'info',
+          );
+          return;
         }
         ui.pushToast(formatOutsideWorkspaceMessage(resolution, { isFolder: true }), 'error');
         return;
@@ -1481,7 +1659,19 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
             }
           }
           for (const pane of useUiStore.getState().panes) {
-            if (pane.sheetOpen && pane.activeTab === 'files' && pane.selectedItemPath) {
+            const selectedIsExternal =
+              Boolean(pane.selectedItemPath) &&
+              pane.openFileTabs.some(
+                (tab) =>
+                  (tab.isExternal || tab.root === EXTERNAL_WORKSPACE_ROOT) &&
+                  tab.path === pane.selectedItemPath,
+              );
+            if (
+              pane.sheetOpen &&
+              pane.activeTab === 'files' &&
+              pane.selectedItemPath &&
+              !selectedIsExternal
+            ) {
               const norm = tryNormalizeWorkspaceRelativePath(root, pane.selectedItemPath);
               if (norm && affected(parentDirectory(norm))) {
                 const isImage = /\.(?:svg|png|jpe?g|gif|webp|ico)$/i.test(norm);
@@ -1501,59 +1691,76 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         throw new Error('该路径不在当前工作区或已挂载仓库范围内，暂无法直接预览');
       }
       const key = workspaceCacheKey(safeRoot, path);
-      const cached = get().filePreviewCache[key];
-      if (!force && !append && !offsetBytes && cached && (!allowImage || cached.requestedImage)) return usePreview(key, cached);
-      const epoch = generation;
-      const revision = version(readVersions, safeRoot);
-      const current = () => generation === epoch && version(readVersions, safeRoot) === revision;
-      const offset = append && cached ? offsetBytes ?? cached.nextOffsetBytes ?? 0 : offsetBytes ?? 0;
-      if (append && cached && cached.nextOffsetBytes !== undefined && offset !== cached.nextOffsetBytes) {
-        throw new Error('文件预览分段偏移已失效');
+      return readCachedFilePage({
+        versionScope: safeRoot,
+        cacheKey: key,
+        previewPath: path,
+        allowImage,
+        offsetBytes,
+        append,
+        force,
+        markWorkspaceFsRpc: true,
+        rpcCall: (offset) =>
+          getVerdorClient().readWorkspaceFile({
+            workspaceRoot: safeRoot,
+            relativePath: path,
+            offsetBytes: offset,
+            maxBytes: FILE_PAGE_BYTES,
+            allowBinaryImage: allowImage,
+          }),
+        retryFn: () => get().readWorkspaceFile(root, path, { allowImage }),
+      });
+    },
+
+    readExternalFile: async (externalPath, { allowImage = false, offsetBytes, append = false, force = false } = {}) => {
+      const cleanInput = (externalPath || '').trim();
+      if (!cleanInput || cleanInput.includes('\0')) {
+        throw new Error('外部文件路径无效');
       }
-      let data;
-      try {
-        data = await getVerdorClient().readWorkspaceFile({
-          workspaceRoot: safeRoot, relativePath: path, offsetBytes: offset, maxBytes: FILE_PAGE_BYTES,
-          allowBinaryImage: allowImage,
-        });
-      } catch (error) {
-        if (!isUnimplemented(error)) throw error;
-        if (current()) set({ supportsFsRpc: false });
-        return null;
+      const cleanPath = externalPathAliases.get(cleanInput) ?? cleanInput;
+      const client = getVerdorClient();
+      if (typeof client.readExternalFile !== 'function') {
+        throw new Error('当前后台服务版本暂不支持读取外部文件，请升级并重启后台服务后重试');
       }
-      if (!current()) return null;
-      if (append && cached && get().filePreviewCache[key] !== cached) return get().filePreviewCache[key] ?? null;
-      if (append && cached && (cached.sha256 !== data.sha256 || data.isBinary)) {
-        const cache = { ...get().filePreviewCache };
-        delete cache[key];
-        if (cached.binaryObjectUrl) URL.revokeObjectURL(cached.binaryObjectUrl);
-        set({ filePreviewCache: cache });
-        return get().readWorkspaceFile(root, path, { allowImage });
-      }
-      if (
-        force &&
-        !append &&
-        !offset &&
-        cached &&
-        cached.sha256 === data.sha256 &&
-        cached.totalBytes === data.totalBytes &&
-        Boolean(cached.requestedImage) === allowImage
-      ) {
-        set({ supportsFsRpc: true });
-        return cached;
-      }
-      const textContent = (append && offset === cached?.nextOffsetBytes ? cached.textContent : '') + data.textContent;
-      const binaryObjectUrl = allowImage && (!offset || append) ? createPreviewUrl(
-        data.detectedMime, data.binaryData, offset === 0 || append ? textContent : '', data.truncated,
-      ) : undefined;
-      const preview = {
-        path, textContent, binaryObjectUrl, totalBytes: data.totalBytes, detectedMime: data.detectedMime,
-        isBinary: data.isBinary, truncated: data.truncated, sha256: data.sha256, fetchedUnixMs: Date.now(),
-        nextOffsetBytes: offset + new TextEncoder().encode(data.textContent).byteLength, requestedImage: allowImage,
-      };
-      set({ supportsFsRpc: true });
-      if (offset && !append) return preview;
-      return usePreview(key, preview);
+      const key = externalFileCacheKey(cleanPath);
+      return readCachedFilePage({
+        versionScope: EXTERNAL_WORKSPACE_ROOT,
+        cacheKey: key,
+        previewPath: cleanPath,
+        allowImage,
+        offsetBytes,
+        append,
+        force,
+        markWorkspaceFsRpc: false,
+        resolveCanonicalTarget: (resolved) => {
+          const canonical = (resolved || '').trim() || cleanPath;
+          externalPathAliases.set(cleanInput, canonical);
+          externalPathAliases.set(cleanPath, canonical);
+          return {
+            canonicalPath: canonical,
+            cacheKey: externalFileCacheKey(canonical),
+          };
+        },
+        onCanonicalResolved: (canonical) => {
+          if (canonical !== cleanPath) {
+            if (get().selectedFilePath === cleanPath) {
+              set({ selectedFilePath: canonical });
+            }
+            useUiStore.getState().resolveExternalFileTabPath(cleanPath, canonical);
+          }
+        },
+        rpcCall: (offset) => {
+          const cached = get().filePreviewCache[key];
+          const targetPath = append && cached?.resolvedPath ? cached.resolvedPath : cleanPath;
+          return client.readExternalFile!({
+            path: targetPath,
+            offsetBytes: offset,
+            maxBytes: FILE_PAGE_BYTES,
+            allowBinaryImage: allowImage,
+          });
+        },
+        retryFn: () => get().readExternalFile(cleanPath, { allowImage }),
+      });
     },
 
     reset: () => {
@@ -1564,6 +1771,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       readVersions.clear();
       diffScheduler.clearQueued();
       diffRequests.clear();
+      externalPathAliases.clear();
       skillsRequestSeq += 1;
       for (const timer of watches.values()) clearTimeout(timer);
       watches.clear();

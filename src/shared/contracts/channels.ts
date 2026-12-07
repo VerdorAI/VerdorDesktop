@@ -42,6 +42,8 @@ export const IPC_INVOKE = {
   preferencesUpdate: 'verdor:preferences:update',
   /** 桌面配置与档案：打开原生系统目录选择对话框并返回所选路径。 */
   dialogSelectDirectory: 'verdor:dialog:select-directory',
+  /** 桌面配置与档案：打开原生系统单文件选择对话框并返回所选文件路径（用于临时查看外部文件）。 */
+  dialogSelectFile: 'verdor:dialog:select-file',
 
   /** NodeService：列出或强制重新探测当前节点可用的 Agent Harness 列表。 */
   nodeListHarnesses: 'verdor:node:list-harnesses',
@@ -126,6 +128,8 @@ export const IPC_INVOKE = {
   workspaceListDirectory: 'verdor:workspace:list-directory',
   /** WorkspaceService：安全直读工作区文件正文或白名单图片。 */
   workspaceReadFile: 'verdor:workspace:read-file',
+  /** WorkspaceService：在受控只读预览语义下读取工作区之外的常规外部文件。 */
+  workspaceReadExternalFile: 'verdor:workspace:read-external-file',
   /** WorkspaceService：注册当前活跃展开目录的 `fsnotify` 变更监听。 */
   workspaceWatchDirs: 'verdor:workspace:watch-dirs',
 

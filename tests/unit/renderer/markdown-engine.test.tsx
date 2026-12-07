@@ -27,6 +27,7 @@ import {
   VerdorMarkdown,
   isUnifiedDiffContent,
   parseCodeFenceMeta,
+  resolveSafeMarkdownImageTarget,
   resolveSafeWorkspaceImagePath,
 } from '@/components/markdown';
 import { SduiNode } from '@/features/plugins/sdui/SduiNode';
@@ -240,6 +241,42 @@ describe('VerdorMarkdown 统一渲染引擎与五大场景 Profile', () => {
     // 卷根工作区兼容
     expect(resolveSafeWorkspaceImagePath('/docs/a.png', '', '/')).toBe('docs/a.png');
     expect(resolveSafeWorkspaceImagePath('C:/docs/a.png', '', 'C:/')).toBe('docs/a.png');
+
+    // BUG 0026 · 受控外部 Markdown 本地图片解析（支持绝对、file://、~/ 与外部 baseDir 相对路径），仍严格阻断危险协议
+    expect(resolveSafeMarkdownImageTarget('/tmp/diagram.png', '', '/repo')).toEqual({
+      kind: 'external',
+      externalPath: '/tmp/diagram.png',
+    });
+    expect(resolveSafeMarkdownImageTarget('file:///tmp/screenshot.webp#w=400', '', '/repo')).toEqual({
+      kind: 'external',
+      externalPath: '/tmp/screenshot.webp',
+    });
+    expect(resolveSafeMarkdownImageTarget('file:///tmp/a%2520b.png', '', '/repo')).toEqual({
+      kind: 'external',
+      externalPath: '/tmp/a%20b.png',
+    });
+    expect(resolveSafeMarkdownImageTarget('file://attacker.com/share/a.png', '', '/repo')).toBeNull();
+    expect(resolveSafeMarkdownImageTarget('~/Pictures/shot.png', '', '')).toEqual({
+      kind: 'external',
+      externalPath: '~/Pictures/shot.png',
+    });
+    expect(resolveSafeMarkdownImageTarget('./assets/chart.svg', '/Users/demo/notes', '')).toEqual({
+      kind: 'external',
+      externalPath: '/Users/demo/notes/assets/chart.svg',
+    });
+    expect(resolveSafeMarkdownImageTarget('javascript:alert(1)', '/Users/demo/notes', '')).toBeNull();
+    expect(resolveSafeMarkdownImageTarget('data:image/svg+xml,<svg/>', '/Users/demo/notes', '')).toBeNull();
+    expect(resolveSafeMarkdownImageTarget('//evil.example/x.png', '/Users/demo/notes', '')).toBeNull();
+
+    // Streamdown rehype-sanitize 允许 file:// img src 抵达 SafeMarkdownImage（不静默被 strip 成空地址）
+    const fileUriImgMdHtml = renderToStaticMarkup(
+      React.createElement(VerdorMarkdown, {
+        profile: 'file-reader',
+        content: '![外部截图](file:///tmp/ext-badge.png)',
+      }),
+    );
+    expect(fileUriImgMdHtml).toContain('data-slot="markdown-image-loading"');
+    expect(fileUriImgMdHtml).not.toContain('data-slot="markdown-image-fallback"');
   });
 
   it('正确解析 CodeFenceMeta（防御超大整数死循环）、识别 Unified Diff，并保证三项阅读偏好通过主进程白名单清洗', () => {

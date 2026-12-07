@@ -56,6 +56,10 @@ export interface LinkHoverCardProps {
   readonly linkText?: string;
   /** 可选覆盖工作区根目录，透传给 {@link FileHoverCard}。 */
   readonly workspaceRoot?: string;
+  /** 可选当前文档所在目录（用于相对外部路径拼接与嵌套链接解析），透传给 {@link FileHoverCard}。 */
+  readonly baseDir?: string;
+  /** 目标路径是否为当前仓库之外的外部文件夹。 */
+  readonly isExternalFolder?: boolean;
   /** 可选覆盖文件片段数据源，透传给 {@link FileHoverCard}。 */
   readonly fileSnippetSource?: FileSnippetSource;
   /** 可选 Unified Diff 补丁内容；传入时 {@link FileHoverCard} 切换至 `<PatchDiff>` 模式。 */
@@ -129,9 +133,11 @@ function getFallbackTooltipLabel(route: ClassifiedLinkTarget): {
 
 function FolderHoverCard({
   folderPath,
+  isExternalFolder = false,
   onOpenInRightSide,
 }: {
   readonly folderPath: string;
+  readonly isExternalFolder?: boolean;
   readonly onOpenInRightSide?: () => void;
 }) {
   const currentSession = useSessionStore((s) => s.view.session);
@@ -156,15 +162,15 @@ function FolderHoverCard({
           {shownPath}
         </div>
         <div className="truncate text-[11px] text-muted-foreground">
-          项目文件夹 · 点击在文件树中选中
+          {isExternalFolder ? '外部文件夹 · 暂不支持浏览目录树' : '项目文件夹 · 点击在文件树中选中'}
         </div>
       </div>
       {onOpenInRightSide ? (
         <button
           type="button"
           data-slot="folder-hover-open"
-          title="在文件系统树中选中"
-          aria-label="在文件系统树中选中"
+          title={isExternalFolder ? '查看外部目录说明' : '在文件系统树中选中'}
+          aria-label={isExternalFolder ? '查看外部目录说明' : '在文件系统树中选中'}
           onClick={onOpenInRightSide}
           className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast hover:bg-accent hover:text-foreground cursor-pointer"
         >
@@ -198,6 +204,8 @@ export function LinkHoverCard({
   pluginId,
   linkText,
   workspaceRoot,
+  baseDir,
+  isExternalFolder = false,
   fileSnippetSource,
   patch,
   imagePreview,
@@ -385,6 +393,7 @@ export function LinkHoverCard({
       card={card}
       source={source}
       pluginId={pluginId}
+      isExternalFolder={isExternalFolder}
       onOpenChange={handleContextMenuOpenChange}
       onOpenInRightSide={handleOpenInRightSideResolved}
     >
@@ -435,6 +444,7 @@ export function LinkHoverCard({
               ) : isFolderLink ? (
                 <FolderHoverCard
                   folderPath={route.folder.folderPath}
+                  isExternalFolder={isExternalFolder}
                   onOpenInRightSide={handleOpenInRightSideResolved}
                 />
               ) : isFileLink ? (
@@ -442,6 +452,7 @@ export function LinkHoverCard({
                   target={route.file}
                   patch={patch}
                   workspaceRoot={workspaceRoot}
+                  baseDir={baseDir}
                   snippetSource={fileSnippetSource}
                   onOpenInRightSide={handleOpenInRightSideResolved}
                 />

@@ -1,14 +1,12 @@
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import {
-  applySessionFrame,
-  createEmptySessionViewState,
-  hydrateSessionSnapshot,
-} from '@/entities/timeline';
+import { applySessionFrame, createEmptySessionViewState, hydrateSessionSnapshot } from '@/entities/timeline';
 import { MessageTurn } from '@/features/chat-timeline/MessageTurn';
 import { prepareExternalAttachmentsForSubmit } from '@/features/composer/attachmentTransfer';
 import type { ExternalAttachmentItem } from '@/features/composer/ComposerAttachments';
+import { useUiStore } from '@/stores/ui.store';
+import { EXTERNAL_WORKSPACE_ROOT, useWorkspaceStore } from '@/stores/workspace.store';
 
 function makeFile(name: string, content: Uint8Array | string, type: string): File {
   const part: BlobPart =
@@ -240,6 +238,63 @@ describe('BUG 0014 · 外部附件分流与用户消息气泡渲染', () => {
     if (firstItem.kind === 'user') {
       expect(firstItem.attachments).toHaveLength(1);
       expect(firstItem.attachments?.[0].name).toBe('paste.png');
+    }
+  });
+
+  it('BUG 0026 · 用户消息 FILE_LINK 附件可点击并在右侧打开外部临时只读文件', () => {
+    useUiStore.getState().reset();
+    useWorkspaceStore.getState().reset();
+    try {
+      const turnHtml = renderToStaticMarkup(
+        React.createElement(MessageTurn, {
+          turn: {
+            turnId: 'turn-file-link',
+            status: 'completed',
+            startedUnixMs: 1,
+            items: [
+              {
+                id: 'msg-file-link',
+                kind: 'user',
+                turnId: 'turn-file-link',
+                text: '请看这个外部日志',
+                timestampUnixMs: 1,
+                attachments: [
+                  {
+                    name: 'app.log',
+                    mimeType: 'text/plain',
+                    kind: 'ATTACHMENT_KIND_FILE_LINK',
+                    localPath: '/tmp/external/app.log',
+                    sizeBytes: 128,
+                  },
+                ],
+              },
+            ],
+          },
+          isActiveTurn: false,
+        }),
+      );
+      expect(turnHtml).toContain('<button');
+      expect(turnHtml).toContain('data-slot="user-message-attachment"');
+      expect(turnHtml).toContain('data-open-file="true"');
+      expect(turnHtml).toContain('data-attachment-kind="ATTACHMENT_KIND_FILE_LINK"');
+
+      useWorkspaceStore.getState().openRightSideForFile('/tmp/external/app.log', 0);
+      expect(useUiStore.getState().panes[0]).toMatchObject({
+        sheetOpen: true,
+        selectedItemPath: '/tmp/external/app.log',
+        openFileTabs: [
+          {
+            root: EXTERNAL_WORKSPACE_ROOT,
+            path: '/tmp/external/app.log',
+            pinned: false,
+            mode: 'source',
+            isExternal: true,
+          },
+        ],
+      });
+    } finally {
+      useUiStore.getState().reset();
+      useWorkspaceStore.getState().reset();
     }
   });
 });

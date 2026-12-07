@@ -13,6 +13,7 @@ import type { GetFileDiffResponse__Output } from '../gen/verdor/core/v1/GetFileD
 import type { GetGitStatusResponse__Output } from '../gen/verdor/core/v1/GetGitStatusResponse';
 import type { ListDirectoryResponse__Output } from '../gen/verdor/core/v1/ListDirectoryResponse';
 import type { MentionCandidate__Output } from '../gen/verdor/core/v1/MentionCandidate';
+import type { ReadExternalFileResponse__Output } from '../gen/verdor/core/v1/ReadExternalFileResponse';
 import type { ReadWorkspaceFileResponse__Output } from '../gen/verdor/core/v1/ReadWorkspaceFileResponse';
 import type { SkillInfo, SkillInfo__Output } from '../gen/verdor/core/v1/SkillInfo';
 import type { SlashCommandInfo__Output } from '../gen/verdor/core/v1/SlashCommandInfo';
@@ -35,6 +36,7 @@ export type {
   GetGitStatusResponse__Output,
   ListDirectoryResponse__Output,
   MentionCandidate__Output,
+  ReadExternalFileResponse__Output,
   ReadWorkspaceFileResponse__Output,
   SkillInfo,
   SkillInfo__Output,
@@ -157,6 +159,26 @@ export interface ReadWorkspaceFileResult {
   readonly totalBytes: number;
   /** 文件内容 SHA-256 十六进制摘要。 */
   readonly sha256: string;
+}
+
+/** 读取仓库之外受控外部常规文件的请求参数（`bugs/0026`）。 */
+export interface ReadExternalFileInput {
+  /** 外部文件绝对路径或宿主机 `~/` 路径。 */
+  readonly path: string;
+  /** 文本分段读取字节偏移，默认 `0`。 */
+  readonly offsetBytes?: number;
+  /** 单次读取字节上限（文本硬上限 256 KiB，白名单位图硬上限 2 MiB）。 */
+  readonly maxBytes?: number;
+  /** 是否允许在命中安全图像 MIME 时回传 `binaryData`。 */
+  readonly allowBinaryImage?: boolean;
+}
+
+/**
+ * 读取仓库之外受控外部常规文件的安全响应，附带服务端规范解析路径。
+ */
+export interface ReadExternalFileResult extends ReadWorkspaceFileResult {
+  /** 经 `~/` 展开与符号链接解析后的规范绝对路径。 */
+  readonly resolvedPath: string;
 }
 
 /** 注册工作区活跃展开目录 `fsnotify` 监听的请求参数。 */

@@ -68,6 +68,7 @@ export type ConnectionPreloadApi = Pick<
   | 'getPreferences'
   | 'updatePreferences'
   | 'selectDirectory'
+  | 'selectFile'
   | 'listHarnesses'
   | 'warmupHarness'
   | 'onConnectionState'
@@ -98,6 +99,7 @@ export const connectionApi: ConnectionPreloadApi = {
   updatePreferences: (patch: Partial<DesktopPreferences>) =>
     ipcRenderer.invoke(IPC_INVOKE.preferencesUpdate, patch),
   selectDirectory: () => ipcRenderer.invoke(IPC_INVOKE.dialogSelectDirectory),
+  selectFile: () => ipcRenderer.invoke(IPC_INVOKE.dialogSelectFile),
 
   listHarnesses: (forceProbe?: boolean) =>
     ipcRenderer.invoke(IPC_INVOKE.nodeListHarnesses, forceProbe),

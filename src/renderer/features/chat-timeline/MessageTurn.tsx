@@ -699,13 +699,10 @@ const UserMessageAttachments: React.FC<{ readonly attachments: readonly Timeline
           att.kind === 'ATTACHMENT_KIND_IMAGE' ||
           att.mimeType.toLowerCase().startsWith('image/');
         const sizeLabel = formatUserAttachmentSize(att.sizeBytes);
-        return (
-          <div
-            key={`${att.name}-${idx}`}
-            data-slot="user-message-attachment"
-            title={att.localPath || att.name}
-            className="flex max-w-full items-center gap-2 rounded-md border border-border/75 bg-background/65 py-1.5 pr-2.5 pl-1.5 text-[11.5px]"
-          >
+        const localPath = (att.localPath ?? '').trim();
+        const isInteractiveFile = Boolean(localPath);
+        const cardBody = (
+          <>
             {isImage && att.thumbnailDataUrl ? (
               <img
                 src={att.thumbnailDataUrl}
@@ -729,6 +726,33 @@ const UserMessageAttachments: React.FC<{ readonly attachments: readonly Timeline
                   .join(' · ')}
               </div>
             </div>
+          </>
+        );
+        if (isInteractiveFile) {
+          return (
+            <button
+              key={`${att.name}-${idx}`}
+              type="button"
+              data-slot="user-message-attachment"
+              data-open-file="true"
+              data-attachment-kind={att.kind}
+              title={`在右侧预览 ${localPath}`}
+              aria-label={`在右侧预览 ${localPath}`}
+              onClick={() => useWorkspaceStore.getState().openRightSideForFile(localPath, 0)}
+              className="flex max-w-full cursor-pointer items-center gap-2 rounded-md border border-border/75 bg-background/65 py-1.5 pr-2.5 pl-1.5 text-left text-[11.5px] tx-fast hover:border-border hover:bg-accent/65"
+            >
+              {cardBody}
+            </button>
+          );
+        }
+        return (
+          <div
+            key={`${att.name}-${idx}`}
+            data-slot="user-message-attachment"
+            title={att.localPath || att.name}
+            className="flex max-w-full items-center gap-2 rounded-md border border-border/75 bg-background/65 py-1.5 pr-2.5 pl-1.5 text-[11.5px]"
+          >
+            {cardBody}
           </div>
         );
       })}

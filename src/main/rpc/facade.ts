@@ -102,6 +102,8 @@ import type {
   GetFileDiffResponse__Output,
   ListDirectoryInput,
   ListDirectoryResponse__Output,
+  ReadExternalFileInput,
+  ReadExternalFileResult,
   ReadWorkspaceFileInput,
   ReadWorkspaceFileResult,
   RemoveWorktreeInput,
@@ -596,6 +598,11 @@ export class VerdorRpcFacade extends EventEmitter {
   /** 读取工作区文本或白名单图像，详见 {@link WorkspaceRpcService.readWorkspaceFile}。 */
   public readWorkspaceFile(req: ReadWorkspaceFileInput, nodeId?: string): Promise<ReadWorkspaceFileResult> {
     return this.workspaceService.readWorkspaceFile(req, nodeId);
+  }
+
+  /** 读取工作区之外常规外部文件的受控只读预览，详见 {@link WorkspaceRpcService.readExternalFile}。 */
+  public readExternalFile(req: ReadExternalFileInput, nodeId?: string): Promise<ReadExternalFileResult> {
+    return this.workspaceService.readExternalFile(req, nodeId);
   }
 
   /** 注册工作区展开目录的变更监听，详见 {@link WorkspaceRpcService.watchWorkspaceDirs}。 */

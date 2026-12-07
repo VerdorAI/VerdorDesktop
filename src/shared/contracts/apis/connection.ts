@@ -123,6 +123,17 @@ export interface ConnectionDesktopApi {
   selectDirectory(): Promise<string | null>;
 
   /**
+   * 打开系统原生单文件选择对话框以临时查看仓库之外的外部文件。
+   *
+   * @remarks
+   * 对应通道 {@link IPC_INVOKE.dialogSelectFile}；纯 Web 运行时不可用，
+   * 用户取消选择时返回 `null`。
+   *
+   * @returns 选定的绝对文件路径；取消时返回 `null`
+   */
+  selectFile?(): Promise<string | null>;
+
+  /**
    * 列出当前连接的守护进程节点可用 Agent Harness 列表。
    *
    * @remarks 对应通道 {@link IPC_INVOKE.nodeListHarnesses}。

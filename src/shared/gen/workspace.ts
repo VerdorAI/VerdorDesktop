@@ -34,6 +34,8 @@ export interface ProtoGrpcType {
         ListWorktreesRequest: MessageTypeDefinition
         ListWorktreesResponse: MessageTypeDefinition
         MentionCandidate: MessageTypeDefinition
+        ReadExternalFileRequest: MessageTypeDefinition
+        ReadExternalFileResponse: MessageTypeDefinition
         ReadWorkspaceFileRequest: MessageTypeDefinition
         ReadWorkspaceFileResponse: MessageTypeDefinition
         RemoveWorktreeRequest: MessageTypeDefinition

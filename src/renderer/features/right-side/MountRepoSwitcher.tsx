@@ -8,7 +8,7 @@
  */
 
 import * as React from 'react';
-import { AlertTriangle, FolderGit2, FolderPlus, GitBranch, Settings } from 'lucide-react';
+import { AlertTriangle, FilePlus2, FolderGit2, FolderPlus, GitBranch, Settings } from 'lucide-react';
 import type { ProjectMount__Output } from '@shared/types/index';
 import { cn } from '@/lib/utils';
 import { useProjectStore } from '@/stores/project.store';
@@ -107,6 +107,10 @@ export interface UnmountedWorkspaceEmptyStateProps {
   readonly moduleLabel: string;
   /** 可选自定义前往项目库回调（便于在无 Router 上下文的单测中覆盖）。 */
   readonly onOpenProjectLibrary?: () => void;
+  /** 可选打开外部本地文件回调（仅桌面应用原生选择器可用时展示）。 */
+  readonly onOpenExternalFile?: () => void;
+  /** 可选已打开外部临时文件快捷列表插槽。 */
+  readonly externalTabsSlot?: React.ReactNode;
   /** 可选附加类名。 */
   readonly className?: string;
 }
@@ -117,6 +121,8 @@ export interface UnmountedWorkspaceEmptyStateProps {
 export const UnmountedWorkspaceEmptyState: React.FC<UnmountedWorkspaceEmptyStateProps> = ({
   moduleLabel,
   onOpenProjectLibrary,
+  onOpenExternalFile,
+  externalTabsSlot,
   className,
 }) => {
   const requestOpenMountPopover = useProjectStore((s) => s.requestOpenMountPopover);
@@ -163,7 +169,19 @@ export const UnmountedWorkspaceEmptyState: React.FC<UnmountedWorkspaceEmptyState
           <Settings className="size-3.5" strokeWidth={1.75} />
           <span>前往项目库</span>
         </button>
+        {onOpenExternalFile ? (
+          <button
+            type="button"
+            data-slot="unmounted-open-external-file-btn"
+            onClick={onOpenExternalFile}
+            className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border bg-card px-2.5 text-[12px] text-foreground tx-fast cursor-pointer hover:bg-accent"
+          >
+            <FilePlus2 className="size-3.5" strokeWidth={1.75} />
+            <span>打开外部文件</span>
+          </button>
+        ) : null}
       </div>
+      {externalTabsSlot}
     </div>
   );
 };

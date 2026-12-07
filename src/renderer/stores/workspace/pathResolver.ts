@@ -33,15 +33,37 @@ export interface OutsideWorkspacePathResult {
   readonly kind: 'outside_workspace';
   /** 原始输入路径。 */
   readonly rawPath: string;
-  /** 尽力归一化后的路径（用于日志或提示，不发起读取）。 */
+  /** 尽力归一化后的路径（用于日志或提示，不发起工作区读取）。 */
   readonly normalizedPath: string;
   /** 拦截原因分类。 */
   readonly reason: 'outside_root' | 'escapes_root' | 'no_workspace' | 'invalid_path';
+  /** 若该路径为可直接尝试外部只读预览的合法绝对或 `~/` 文件路径，保留规范外部目标路径。 */
+  readonly externalPath?: string;
   /** 若该路径恰好命中项目库中已登记但尚未挂载的仓库，附带其 `repoId`。 */
   readonly matchedRegisteredRepoId?: string;
   /** 若命中未挂载已登记仓库，附带其展示名。 */
   readonly matchedRegisteredRepoName?: string;
+  /** 若该路径恰好命中未挂载已登记仓库的根目录本身（目录而非仓内文件），置为 `true`。 */
+  readonly matchedRegisteredRepoIsRoot?: boolean;
 }
+
+/**
+ * 统一「仓内工作区 / 外部临时只读 / 不可读拦截」三级解析结果（`bugs/0026`）。
+ */
+export type WorkspaceOrExternalPathResolution =
+  | (Omit<ResolvedWorkspacePathTarget, 'kind'> & { readonly kind: 'workspace' })
+  | {
+      readonly kind: 'external';
+      readonly rawPath: string;
+      readonly externalPath: string;
+      readonly matchedRegisteredRepoId?: string;
+      readonly matchedRegisteredRepoName?: string;
+      readonly matchedRegisteredRepoIsRoot?: boolean;
+    }
+  | {
+      readonly kind: 'outside_unreadable';
+      readonly resolution: OutsideWorkspacePathResult;
+    };
 
 /**
  * {@link resolveWorkspacePathTarget} 返回的辨析联合类型结果。
@@ -85,6 +107,44 @@ function isWindowsPath(p: string): boolean {
   return WINDOWS_DRIVE_RE.test(p) || p.startsWith('//');
 }
 
+/** 判断路径是否以宿主家目录波浪号（`~` 或 `~/`）开头。 */
+export function isTildePath(p: string): boolean {
+  return p === '~' || p.startsWith('~/');
+}
+
+/** 判断归一化路径是否为可作为外部文件读取目标的非根绝对或 `~/` 路径。 */
+export function isReadableExternalFilePath(p: string | null | undefined): p is string {
+  if (!p) return false;
+  if (p === '/' || p === '~' || /^[a-zA-Z]:\/$/.test(p)) return false;
+  return p.startsWith('/') || WINDOWS_DRIVE_RE.test(p) || p.startsWith('~/');
+}
+
+/**
+ * 词法归一化 `~` / `~/` 路径；若向上 `..` 越出家目录本身则返回 `null`。
+ */
+export function normalizeTildePath(raw: string): string | null {
+  const replaced = raw.trim().replace(/\\/g, '/');
+  if (replaced === '~') return '~';
+  if (!replaced.startsWith('~/')) return null;
+  const { segments, escapedLevels } = normalizeRelativeSegments([], replaced.slice(2));
+  if (escapedLevels > 0) return null;
+  return segments.length === 0 ? '~' : `~/${segments.join('/')}`;
+}
+
+/**
+ * 提取外部文件绝对路径或 `~/` 路径的父级目录（兼容 POSIX 与 Windows 盘符）。
+ */
+export function dirnameExternalPath(filePath: string): string {
+  const clean = filePath.trim().replace(/\\/g, '/').replace(/\/+$/, '');
+  if (!clean || clean === '/' || clean === '~') return clean;
+  if (/^[a-zA-Z]:$/.test(clean)) return `${clean}/`;
+  const lastSlash = clean.lastIndexOf('/');
+  if (lastSlash < 0) return '';
+  if (lastSlash === 0) return '/';
+  const dir = clean.slice(0, lastSlash);
+  return /^[a-zA-Z]:$/.test(dir) ? `${dir}/` : dir;
+}
+
 function normalizeRootForCompare(rawRoot: string | null | undefined): string | null {
   const safe = sanitizeWorkspaceRpcRoot(rawRoot);
   if (!safe) return null;
@@ -115,7 +175,19 @@ function decodeAndCleanInputPath(rawPath: string): string | null {
   if (!trimmed || trimmed.includes('\0')) return null;
 
   if (/^file:\/\//i.test(trimmed)) {
-    trimmed = trimmed.replace(/^file:\/\/(?:localhost)?/i, '');
+    // 仅允许本机 file:///、file://localhost/... 及 Windows 盘符 file://C:/...，严格拒绝远端主机 URI（如 file://host/share）
+    const localhostMatch = /^file:\/\/localhost(\/.*)$/i.exec(trimmed);
+    const localPosixMatch = /^file:\/\/(\/.*)$/i.exec(trimmed);
+    const localWinMatch = /^file:\/\/([A-Za-z]:[\\/].*)$/i.exec(trimmed);
+    if (localhostMatch) {
+      trimmed = localhostMatch[1];
+    } else if (localPosixMatch) {
+      trimmed = localPosixMatch[1];
+    } else if (localWinMatch) {
+      trimmed = localWinMatch[1];
+    } else {
+      return null;
+    }
   } else if (trimmed.startsWith('//') || trimmed.startsWith('\\\\') || FORBIDDEN_SCHEME_RE.test(trimmed)) {
     return null;
   }
@@ -255,7 +327,7 @@ function matchMountByAliasPath(
 function matchRegisteredRepoByAbsolutePath(
   normalizedAbs: string | null,
   registeredRepos: readonly RegisteredRepo__Output[] | undefined,
-): { repoId: string; displayName: string } | null {
+): { repoId: string; displayName: string; isRoot: boolean } | null {
   if (!normalizedAbs || !registeredRepos?.length) return null;
   const candidates = registeredRepos
     .map((repo) => ({
@@ -271,6 +343,7 @@ function matchRegisteredRepoByAbsolutePath(
       return {
         repoId: repo.repoId,
         displayName: repo.displayName || repo.repoId,
+        isRoot: rel === '',
       };
     }
   }
@@ -370,7 +443,7 @@ export function tryNormalizeWorkspaceRelativePath(
   baseDir?: string,
 ): string | null {
   const normalized = decodeAndCleanInputPath(rawPath);
-  if (!normalized) return null;
+  if (!normalized || isTildePath(normalized)) return null;
 
   const normalizedRoot = normalizeRootForCompare(workspaceRoot);
 
@@ -428,18 +501,9 @@ export function resolveWorkspacePathTarget({
   );
   const currentNormRoot = normalizeRootForCompare(currentSafeRoot);
 
-  // 分支 A：输入为绝对路径（含 file:// 解码后的绝对路径）
-  if (normalized.startsWith('/') || WINDOWS_DRIVE_RE.test(normalized)) {
-    const normalizedAbs = normalizePosixAbsolutePath(normalized);
-    if (!normalizedAbs) {
-      return {
-        kind: 'outside_workspace',
-        rawPath: trimmedRaw,
-        normalizedPath: normalized,
-        reason: 'invalid_path',
-      };
-    }
-
+  const resolveAbsoluteTarget = (
+    normalizedAbs: string,
+  ): WorkspacePathResolution => {
     // A1. 识别虚拟项目投影路径 `.../.verdor/daemon/p/<hash>/<alias>/...` 或 `<projectionDir>/<alias>/...`
     if (activeMounts.length > 0) {
       let aliasRelCandidate: string | null = null;
@@ -507,16 +571,102 @@ export function resolveWorkspacePathTarget({
       }
     }
 
-    // A4. 未落在任何已授权工作区或挂载内 -> 安全拦截并反查项目库以提供友好引导
+    // A4. 未落在任何已授权工作区或挂载内 -> 标注可外部只读读取的目标路径并反查项目库提示
     const matchedReg = matchRegisteredRepoByAbsolutePath(normalizedAbs, registeredRepos);
     return {
       kind: 'outside_workspace',
       rawPath: trimmedRaw,
       normalizedPath: normalizedAbs,
       reason: !currentNormRoot && activeMounts.length === 0 ? 'no_workspace' : 'outside_root',
+      ...(isReadableExternalFilePath(normalizedAbs) ? { externalPath: normalizedAbs } : {}),
       matchedRegisteredRepoId: matchedReg?.repoId,
       matchedRegisteredRepoName: matchedReg?.displayName,
+      matchedRegisteredRepoIsRoot: matchedReg?.isRoot,
     };
+  };
+
+  // 分支 A0：输入为宿主家目录波浪号路径（`~` / `~/...`），绝不误拼进工作区相对路径
+  if (isTildePath(normalized)) {
+    const normTilde = normalizeTildePath(normalized);
+    if (!normTilde) {
+      return {
+        kind: 'outside_workspace',
+        rawPath: trimmedRaw,
+        normalizedPath: normalized,
+        reason: 'invalid_path',
+      };
+    }
+    return {
+      kind: 'outside_workspace',
+      rawPath: trimmedRaw,
+      normalizedPath: normTilde,
+      reason: !currentNormRoot && activeMounts.length === 0 ? 'no_workspace' : 'outside_root',
+      ...(isReadableExternalFilePath(normTilde) ? { externalPath: normTilde } : {}),
+    };
+  }
+
+  // 分支 A：输入为绝对路径（含 file:// 解码后的绝对路径）
+  if (normalized.startsWith('/') || WINDOWS_DRIVE_RE.test(normalized)) {
+    const normalizedAbs = normalizePosixAbsolutePath(normalized);
+    if (!normalizedAbs) {
+      return {
+        kind: 'outside_workspace',
+        rawPath: trimmedRaw,
+        normalizedPath: normalized,
+        reason: 'invalid_path',
+      };
+    }
+    return resolveAbsoluteTarget(normalizedAbs);
+  }
+
+  // 分支 B0：若基准目录 baseDir 本身指向仓库外部绝对路径或 ~/ 路径（如外部 Markdown 文档精读），基于外部基准消解
+  const cleanExternalBase = (baseDir || '').trim().replace(/\\/g, '/').replace(/^\/([a-zA-Z]:\/)/, '$1');
+  if (
+    cleanExternalBase &&
+    (cleanExternalBase.startsWith('/') || WINDOWS_DRIVE_RE.test(cleanExternalBase) || isTildePath(cleanExternalBase))
+  ) {
+    const inCurrentRoot =
+      currentNormRoot &&
+      (cleanExternalBase.startsWith('/') || WINDOWS_DRIVE_RE.test(cleanExternalBase)) &&
+      (() => {
+        const absBase = normalizePosixAbsolutePath(cleanExternalBase);
+        return absBase ? stripAbsoluteRootPrefix(absBase, currentNormRoot) !== null : false;
+      })();
+
+    if (!inCurrentRoot) {
+      if (isTildePath(cleanExternalBase)) {
+        const normBase = normalizeTildePath(cleanExternalBase);
+        const combined = normBase ? normalizeTildePath(`${normBase.replace(/\/+$/, '')}/${normalized}`) : null;
+        if (!combined) {
+          return {
+            kind: 'outside_workspace',
+            rawPath: trimmedRaw,
+            normalizedPath: normalized,
+            reason: 'invalid_path',
+          };
+        }
+        return {
+          kind: 'outside_workspace',
+          rawPath: trimmedRaw,
+          normalizedPath: combined,
+          reason: !currentNormRoot && activeMounts.length === 0 ? 'no_workspace' : 'outside_root',
+          ...(isReadableExternalFilePath(combined) ? { externalPath: combined } : {}),
+        };
+      }
+      const absBase = normalizePosixAbsolutePath(cleanExternalBase);
+      const combinedAbs = absBase
+        ? normalizePosixAbsolutePath(`${absBase.replace(/\/+$/, '')}/${normalized}`)
+        : null;
+      if (!combinedAbs) {
+        return {
+          kind: 'outside_workspace',
+          rawPath: trimmedRaw,
+          normalizedPath: normalized,
+          reason: 'invalid_path',
+        };
+      }
+      return resolveAbsoluteTarget(combinedAbs);
+    }
   }
 
   // 分支 B：输入为相对路径（含 `./...`、`../...`、`<alias>/...` 或纯相对路径）
@@ -661,9 +811,39 @@ export function resolveWorkspacePathTarget({
     rawPath: trimmedRaw,
     normalizedPath: resolvedEscapedAbs ?? normalized,
     reason: 'escapes_root',
+    ...(isReadableExternalFilePath(resolvedEscapedAbs) ? { externalPath: resolvedEscapedAbs } : {}),
     matchedRegisteredRepoId: matchedReg?.repoId,
     matchedRegisteredRepoName: matchedReg?.displayName,
+    matchedRegisteredRepoIsRoot: matchedReg?.isRoot,
   };
+}
+
+/**
+ * 统一解析工作区仓内目标与仓库外外部临时只读目标（`bugs/0026`）。
+ *
+ * @remarks
+ * 在完整保留 {@link resolveWorkspacePathTarget} 工作区越界语义的同时，为文件快捷渲染、
+ * 本地图片与右侧临时预览面板输出统一的 `'workspace' | 'external' | 'outside_unreadable'` 分流结果。
+ */
+export function resolveWorkspaceOrExternalTarget(
+  params: ResolveWorkspacePathParams,
+): WorkspaceOrExternalPathResolution {
+  const res = resolveWorkspacePathTarget(params);
+  if (res.kind === 'resolved') {
+    const { kind: _kind, ...rest } = res;
+    return { kind: 'workspace', ...rest };
+  }
+  if (res.externalPath) {
+    return {
+      kind: 'external',
+      rawPath: res.rawPath,
+      externalPath: res.externalPath,
+      matchedRegisteredRepoId: res.matchedRegisteredRepoId,
+      matchedRegisteredRepoName: res.matchedRegisteredRepoName,
+      matchedRegisteredRepoIsRoot: res.matchedRegisteredRepoIsRoot,
+    };
+  }
+  return { kind: 'outside_unreadable', resolution: res };
 }
 
 /**

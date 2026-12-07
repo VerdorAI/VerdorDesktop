@@ -61,6 +61,8 @@ export {
 export { FrontmatterCard, type FrontmatterCardProps } from './blocks/FrontmatterCard';
 export {
   SafeMarkdownImage,
+  resolveSafeMarkdownImageTarget,
   resolveSafeWorkspaceImagePath,
   type SafeMarkdownImageProps,
+  type SafeMarkdownImageTarget,
 } from './blocks/SafeMarkdownImage';

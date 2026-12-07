@@ -37,6 +37,10 @@ import { useSessionStore } from '@/stores/session.store';
 import { useTerminalStore } from '@/stores/terminal.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
+import {
+  getProjectPathContextSnapshot,
+  resolveWorkspacePathTarget,
+} from '@/stores/workspace/pathResolver';
 import { DiffFlipCounter } from './DiffFlipCounter';
 
 // ==============================
@@ -268,6 +272,34 @@ export const TimelineStep = React.memo(function TimelineStep({
     return extractPatchFromToolCall(toolItem);
   }, [toolItem, toolVerb]);
 
+  const openRightSideForEditedOrExternal = React.useCallback(
+    (targetPath?: string) => {
+      const cleanTarget = targetPath ?? rawFilePath;
+      if (!cleanTarget) return;
+      const wsState = useWorkspaceStore.getState();
+      const projectCtx = getProjectPathContextSnapshot(currentSession, wsState.workspaceRoot);
+      const resolved = resolveWorkspacePathTarget({
+        rawPath: cleanTarget,
+        workspaceRoot: projectCtx.focusWorkspaceRoot || wsState.workspaceRoot,
+        mounts: projectCtx.mounts,
+        activeMount: projectCtx.activeMount,
+        projectionDirs: projectCtx.projectionDirs,
+        registeredRepos: projectCtx.registeredRepos,
+        allowRoot: false,
+      });
+      if (resolved.kind === 'resolved') {
+        if (onOpenDiff) {
+          onOpenDiff(cleanTarget);
+        } else {
+          wsState.openRightSideForDiff(cleanTarget, 0);
+        }
+        return;
+      }
+      wsState.openRightSideForFile(cleanTarget, 0);
+    },
+    [currentSession, onOpenDiff, rawFilePath],
+  );
+
   const handleOpenRightSideFileOrDiff = React.useCallback(
     (e?: React.MouseEvent<HTMLElement>) => {
       if (e) {
@@ -276,16 +308,12 @@ export const TimelineStep = React.memo(function TimelineStep({
       }
       if (!rawFilePath) return;
       if (toolVerb === 'edit') {
-        if (onOpenDiff) {
-          onOpenDiff(rawFilePath);
-        } else {
-          useWorkspaceStore.getState().openRightSideForDiff(rawFilePath, 0);
-        }
+        openRightSideForEditedOrExternal(rawFilePath);
         return;
       }
       useWorkspaceStore.getState().openRightSideForFile(rawFilePath, 0);
     },
-    [rawFilePath, toolVerb, onOpenDiff],
+    [rawFilePath, toolVerb, openRightSideForEditedOrExternal],
   );
 
   // 分支 1：深度推理 / 思考步骤（保留轻量折叠）
@@ -520,7 +548,7 @@ export const TimelineStep = React.memo(function TimelineStep({
                     added={diffStats.added}
                     removed={diffStats.removed}
                     filePath={filePath || rawFilePath}
-                    onOpenDiff={onOpenDiff}
+                    onOpenDiff={openRightSideForEditedOrExternal}
                     asSpan
                   />
                 </LinkHoverCard>
@@ -529,7 +557,7 @@ export const TimelineStep = React.memo(function TimelineStep({
                   added={diffStats.added}
                   removed={diffStats.removed}
                   filePath={filePath}
-                  onOpenDiff={onOpenDiff}
+                  onOpenDiff={openRightSideForEditedOrExternal}
                 />
               )
             ) : rawFilePath ? (

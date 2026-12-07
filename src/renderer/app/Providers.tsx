@@ -14,7 +14,7 @@ import { sanitizeWorkspaceRpcRoot, useProjectStore } from '@/stores/project.stor
 import { useSessionStore } from '@/stores/session.store';
 import { useTerminalStore } from '@/stores/terminal.store';
 import { useUiStore } from '@/stores/ui.store';
-import { useWorkspaceStore } from '@/stores/workspace.store';
+import { EXTERNAL_WORKSPACE_ROOT, useWorkspaceStore } from '@/stores/workspace.store';
 import { ErrorBoundary } from './ErrorBoundary';
 
 // ==============================
@@ -242,9 +242,18 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
           ws.gitTargetRoot ||
           ws.workspaceRoot;
         if (!focusRoot) return;
-        const openPaths = ui.panes.flatMap((p) =>
-          p.openFileTabs.map((t) => t.path).concat(p.selectedItemPath ? [p.selectedItemPath] : []),
-        );
+        const openPaths = ui.panes.flatMap((p) => {
+          const isExt = (t: (typeof p.openFileTabs)[number]) =>
+            t.isExternal || t.root === EXTERNAL_WORKSPACE_ROOT;
+          const paths = p.openFileTabs.filter((t) => !isExt(t)).map((t) => t.path);
+          const selectedIsExternal = p.openFileTabs.some(
+            (t) => isExt(t) && t.path === p.selectedItemPath,
+          );
+          if (p.selectedItemPath && !selectedIsExternal) {
+            paths.push(p.selectedItemPath);
+          }
+          return paths;
+        });
         void ws.revalidateWorkspaceFiles(focusRoot, openPaths);
         void ws.loadWorkspaceGit(focusRoot, { silent: true });
       }, 100);

@@ -4,6 +4,7 @@
 
 import type { StateCreator } from 'zustand';
 import { getVerdorClient } from '@/platform/runtime';
+import { EXTERNAL_WORKSPACE_ROOT } from '@/stores/workspace/helpers';
 import {
   MOBILE_BREAKPOINT_PX,
   RIGHT_BASE_WIDTH_MAX,
@@ -64,6 +65,7 @@ type RightPanesActions = Pick<
   | 'pinFileTabInPane'
   | 'activateFileTabInPane'
   | 'closeFileTabInPane'
+  | 'resolveExternalFileTabPath'
   | 'setPaneSheetWidth'
   | 'collapsePaneSheet'
   | 'collapseAllSheets'
@@ -74,20 +76,34 @@ type RightPanesActions = Pick<
   | 'setInspectorWidth'
 >;
 
+function isExternalSelectedItem(
+  pane: Pick<RightPaneState, 'selectedItemPath' | 'openFileTabs'>,
+): boolean {
+  if (!pane.selectedItemPath) return false;
+  return pane.openFileTabs.some(
+    (tab) =>
+      (tab.isExternal || tab.root === EXTERNAL_WORKSPACE_ROOT) &&
+      tab.path === pane.selectedItemPath,
+  );
+}
+
 /**
  * 判断跨右侧页签切换时是否可沿用当前 `selectedItemPath`。
  *
  * @remarks
  * 仅在同一页签内或同属工作区文件路径语义域（`git` ↔ `files`）切换时保留选中路径；
- * 跨 `browser`（标签 ID）或插件槽位（自定义条目 ID）切换时清空路径，避免跨语义串味，
- * 但绝不影响目标页签支持 Sheet 时的展开保持（`sheetOpen`）。
+ * 若当前选中的是仓库外外部临时文件，跨模块切出 `'files'`（包括切向 `'git'`）必须清空路径防污染 Git 面板。
  */
 function preservesSelectedItemAcrossSwitch(
   prevTab: RightSideTabId | null,
   nextTab: RightSideTabId | null,
+  pane?: Pick<RightPaneState, 'selectedItemPath' | 'openFileTabs'>,
 ): boolean {
   if (!prevTab || !nextTab) return false;
   if (prevTab === nextTab) return true;
+  if (pane && isExternalSelectedItem(pane)) {
+    return false;
+  }
   const isFileDomain = (tab: RightSideTabId) => tab === 'git' || tab === 'files';
   return isFileDomain(prevTab) && isFileDomain(nextTab);
 }
@@ -147,14 +163,15 @@ function removeTabFromPane(
 
   const effectiveTab: RightSideTabId | null = activePluginTabId ?? activeTab;
   const allowSheet = isSheetAllowedTab(effectiveTab, pluginSlots);
-  const keepsSelection = preservesSelectedItemAcrossSwitch(prevTab, effectiveTab);
+  const keepsSelection = preservesSelectedItemAcrossSwitch(prevTab, effectiveTab, pane);
+  const leavingExternalFiles = prevTab === 'files' && effectiveTab !== 'files' && isExternalSelectedItem(pane);
   return {
     ...pane,
     openTabs,
     openPluginTabs,
     activeTab,
     activePluginTabId,
-    sheetOpen: allowSheet ? pane.sheetOpen : false,
+    sheetOpen: allowSheet && !leavingExternalFiles ? pane.sheetOpen : false,
     selectedItemPath: allowSheet && keepsSelection ? pane.selectedItemPath : null,
   };
 }
@@ -528,15 +545,17 @@ export const createRightPanesSlice: StateCreator<
       : [...target.openTabs, moduleId];
     const prevTab = getEffectiveActiveTab(target);
     const allowSheet = isSheetAllowedModule(moduleId);
-    const keepsSelection = preservesSelectedItemAcrossSwitch(prevTab, moduleId);
+    const keepsSelection = preservesSelectedItemAcrossSwitch(prevTab, moduleId, target);
+    const leavingExternalFiles =
+      prevTab === 'files' && moduleId !== 'files' && isExternalSelectedItem(target);
     const nextPane: RightPaneState = {
       ...target,
       openTabs,
       activeTab: moduleId,
       activePluginTabId: null,
       // 已打开 Sheet 时切入支持 Sheet 的模块（git / files / browser）保持展开不收缩；
-      // 切入不支持 Sheet 的模块（board / terminal）立即收缩。
-      sheetOpen: allowSheet ? target.sheetOpen : false,
+      // 若从外部只读文件预览切离 files 或切入不支持 Sheet 的模块则收缩清理。
+      sheetOpen: allowSheet && !leavingExternalFiles ? target.sheetOpen : false,
       selectedItemPath: allowSheet && keepsSelection ? target.selectedItemPath : null,
     };
     const nextPanes: [RightPaneState, RightPaneState] =
@@ -574,14 +593,16 @@ export const createRightPanesSlice: StateCreator<
     const prevTab = getEffectiveActiveTab(target);
     const effectiveTab: RightSideTabId | null = activePluginTabId ?? activeTab;
     const allowSheet = isSheetAllowedTab(effectiveTab, prev.rightSidePluginSlots);
-    const keepsSelection = preservesSelectedItemAcrossSwitch(prevTab, effectiveTab);
+    const keepsSelection = preservesSelectedItemAcrossSwitch(prevTab, effectiveTab, target);
+    const leavingExternalFiles =
+      prevTab === 'files' && effectiveTab !== 'files' && isExternalSelectedItem(target);
     const nextPane: RightPaneState = {
       ...target,
       openTabs,
       activeTab,
       activePluginTabId,
       ...(moduleId === 'files' ? { openFileTabs: [] } : {}),
-      sheetOpen: allowSheet ? target.sheetOpen : false,
+      sheetOpen: allowSheet && !leavingExternalFiles ? target.sheetOpen : false,
       selectedItemPath: allowSheet && keepsSelection ? target.selectedItemPath : null,
     };
     const outcome = resolveCloseTabOutcome(prev, paneIdx, nextPane);
@@ -660,13 +681,18 @@ export const createRightPanesSlice: StateCreator<
     const prevTab = getEffectiveActiveTab(target);
     const shouldAutoOpenSheet = slot.sheet.enabled && slot.sheet.policy === 'sheet-on-open';
     const allowSheet = slot.sheet.enabled && slot.sheet.policy !== 'locked-compact';
-    const keepsSelection = preservesSelectedItemAcrossSwitch(prevTab, tabId);
+    const keepsSelection = preservesSelectedItemAcrossSwitch(prevTab, tabId, target);
+    const leavingExternalFiles = prevTab === 'files' && isExternalSelectedItem(target);
 
     const nextTarget: RightPaneState = {
       ...target,
       openPluginTabs,
       activePluginTabId: tabId,
-      sheetOpen: shouldAutoOpenSheet ? true : allowSheet ? target.sheetOpen : false,
+      sheetOpen: shouldAutoOpenSheet
+        ? true
+        : allowSheet && !leavingExternalFiles
+          ? target.sheetOpen
+          : false,
       selectedItemPath: allowSheet && keepsSelection ? target.selectedItemPath : null,
     };
 
@@ -709,13 +735,15 @@ export const createRightPanesSlice: StateCreator<
     const prevTab = getEffectiveActiveTab(target);
     const effectiveTab: RightSideTabId | null = activePluginTabId ?? activeTab;
     const allowSheet = isSheetAllowedTab(effectiveTab, prev.rightSidePluginSlots);
-    const keepsSelection = preservesSelectedItemAcrossSwitch(prevTab, effectiveTab);
+    const keepsSelection = preservesSelectedItemAcrossSwitch(prevTab, effectiveTab, target);
+    const leavingExternalFiles =
+      prevTab === 'files' && effectiveTab !== 'files' && isExternalSelectedItem(target);
     const nextPane: RightPaneState = {
       ...target,
       openPluginTabs,
       activePluginTabId,
       activeTab,
-      sheetOpen: allowSheet ? target.sheetOpen : false,
+      sheetOpen: allowSheet && !leavingExternalFiles ? target.sheetOpen : false,
       selectedItemPath: allowSheet && keepsSelection ? target.selectedItemPath : null,
     };
     const outcome = resolveCloseTabOutcome(prev, paneIdx, nextPane);
@@ -832,7 +860,8 @@ export const createRightPanesSlice: StateCreator<
   },
 
   openFileTabInPane: (paneIdx, root, path, options) => {
-    const cleanRoot = root.trim();
+    const isExternal = Boolean(options?.isExternal) || root.trim() === EXTERNAL_WORKSPACE_ROOT;
+    const cleanRoot = isExternal ? EXTERNAL_WORKSPACE_ROOT : root.trim();
     const cleanPath = path.trim();
     if (!cleanPath) return;
 
@@ -856,6 +885,7 @@ export const createRightPanesSlice: StateCreator<
               ...tab,
               pinned: tab.pinned || Boolean(options?.pinned),
               mode: resolvedMode,
+              ...(isExternal || tab.isExternal ? { isExternal: true } : {}),
             }
           : tab,
       );
@@ -865,6 +895,7 @@ export const createRightPanesSlice: StateCreator<
         path: cleanPath,
         pinned: Boolean(options?.pinned),
         mode: resolvedMode,
+        ...(isExternal ? { isExternal: true } : {}),
       };
       const previewIdx = target.openFileTabs.findIndex(
         (tab) => tab.root === cleanRoot && !tab.pinned,
@@ -980,7 +1011,7 @@ export const createRightPanesSlice: StateCreator<
     });
   },
 
-  closeFileTabInPane: (paneIdx, root, path) => {
+  closeFileTabInPane: (paneIdx, root, path, options) => {
     const cleanRoot = root.trim();
     const cleanPath = path.trim();
     if (!cleanPath) return;
@@ -991,20 +1022,39 @@ export const createRightPanesSlice: StateCreator<
       );
       if (idx === -1) return prev;
 
-      const priorInRootCount = target.openFileTabs
-        .slice(0, idx)
-        .filter((tab) => tab.root === cleanRoot).length;
+      const isVisibleTab = (tab: RightFileTabEntry): boolean => {
+        if (tab.isExternal || tab.root === EXTERNAL_WORKSPACE_ROOT) return true;
+        if (options?.activeRoot !== undefined) {
+          return options.activeRoot ? tab.root === options.activeRoot : false;
+        }
+        if (cleanRoot !== EXTERNAL_WORKSPACE_ROOT) {
+          return tab.root === cleanRoot;
+        }
+        // 未传入 activeRoot 时（单测直接调 Store），仅在工作区仅剩唯一根目录时回退该根，避免误切至非活跃挂载旧标签
+        const distinctRoots = new Set(
+          target.openFileTabs
+            .filter((entry) => !entry.isExternal && entry.root !== EXTERNAL_WORKSPACE_ROOT)
+            .map((entry) => entry.root),
+        );
+        return distinctRoots.size <= 1;
+      };
+
       const openFileTabs = target.openFileTabs.filter((_, i) => i !== idx);
       const remainingInRoot = openFileTabs.filter((tab) => tab.root === cleanRoot);
+      const remainingVisible =
+        remainingInRoot.length > 0 ? remainingInRoot : openFileTabs.filter(isVisibleTab);
 
       let selectedItemPath = target.selectedItemPath;
       let fsViewMode = target.fsViewMode;
       let sheetOpen = target.sheetOpen;
 
       if (target.selectedItemPath === cleanPath) {
-        if (remainingInRoot.length > 0) {
-          const nextTab =
-            remainingInRoot[Math.min(priorInRootCount, remainingInRoot.length - 1)];
+        if (remainingVisible.length > 0) {
+          const priorCount =
+            remainingInRoot.length > 0
+              ? target.openFileTabs.slice(0, idx).filter((tab) => tab.root === cleanRoot).length
+              : target.openFileTabs.slice(0, idx).filter(isVisibleTab).length;
+          const nextTab = remainingVisible[Math.min(priorCount, remainingVisible.length - 1)];
           selectedItemPath = nextTab.path;
           fsViewMode = nextTab.mode;
           sheetOpen = true;
@@ -1024,6 +1074,56 @@ export const createRightPanesSlice: StateCreator<
       const panes: [RightPaneState, RightPaneState] =
         paneIdx === 0 ? [nextPane, prev.panes[1]] : [prev.panes[0], nextPane];
       return { panes };
+    });
+  },
+
+  resolveExternalFileTabPath: (oldPath, canonicalPath) => {
+    const cleanOld = oldPath.trim();
+    const cleanCanonical = canonicalPath.trim();
+    if (!cleanOld || !cleanCanonical || cleanOld === cleanCanonical) return;
+    set((prev) => {
+      let changed = false;
+      const nextPanes = prev.panes.map((pane) => {
+        const isExtTab = (tab: RightFileTabEntry) =>
+          (tab.isExternal || tab.root === EXTERNAL_WORKSPACE_ROOT) && tab.root === EXTERNAL_WORKSPACE_ROOT;
+        const oldIdx = pane.openFileTabs.findIndex((tab) => isExtTab(tab) && tab.path === cleanOld);
+        const needSelectedUpdate = pane.selectedItemPath === cleanOld;
+        if (oldIdx === -1 && !needSelectedUpdate) {
+          return pane;
+        }
+        changed = true;
+        let nextTabs = pane.openFileTabs;
+        if (oldIdx !== -1) {
+          const oldTab = pane.openFileTabs[oldIdx];
+          const canonicalIdx = pane.openFileTabs.findIndex(
+            (tab) => isExtTab(tab) && tab.path === cleanCanonical,
+          );
+          if (canonicalIdx !== -1) {
+            nextTabs = pane.openFileTabs
+              .map((tab, i) =>
+                i === canonicalIdx
+                  ? {
+                      ...tab,
+                      pinned: tab.pinned || oldTab.pinned,
+                      mode: needSelectedUpdate ? oldTab.mode : tab.mode,
+                      isExternal: true,
+                    }
+                  : tab,
+              )
+              .filter((_, i) => i !== oldIdx);
+          } else {
+            nextTabs = pane.openFileTabs.map((tab, i) =>
+              i === oldIdx ? { ...tab, path: cleanCanonical, isExternal: true } : tab,
+            );
+          }
+        }
+        return {
+          ...pane,
+          openFileTabs: nextTabs,
+          selectedItemPath: needSelectedUpdate ? cleanCanonical : pane.selectedItemPath,
+        };
+      }) as [RightPaneState, RightPaneState];
+      return changed ? { panes: nextPanes } : prev;
     });
   },
 

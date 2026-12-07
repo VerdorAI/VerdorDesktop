@@ -184,14 +184,16 @@ export type BoardPlacement = 'embedded' | 'floating';
 
 /** 右侧文件系统多文件预览标签项（支持单击预览替换与双击固定常驻）。 */
 export interface RightFileTabEntry {
-  /** 归属工作区物理根路径（多挂载场景下按根路径隔离）。 */
+  /** 归属工作区物理根路径（多挂载场景下按根路径隔离，外部临时文件固定使用 `EXTERNAL_WORKSPACE_ROOT`）。 */
   readonly root: string;
-  /** 相对工作区根的规范 POSIX 文件路径。 */
+  /** 相对工作区根的规范 POSIX 文件路径；外部临时文件为规范绝对或 `~/` 路径。 */
   readonly path: string;
   /** 是否已固定为常驻标签（`false` 为单击触发的临时预览槽位）。 */
   readonly pinned: boolean;
   /** 该文件标签记忆的预览模式（源码 / Diff / 渲染）。 */
   readonly mode: CanonicalRightSideFsViewMode;
+  /** 是否为当前选中仓库之外的外部临时只读文件标签。 */
+  readonly isExternal?: boolean;
 }
 
 /**
@@ -490,14 +492,25 @@ export interface UiStoreState {
     paneIdx: 0 | 1,
     root: string,
     path: string,
-    options?: { readonly pinned?: boolean; readonly mode?: RightSideFsViewMode },
+    options?: {
+      readonly pinned?: boolean;
+      readonly mode?: RightSideFsViewMode;
+      readonly isExternal?: boolean;
+    },
   ) => void;
   /** 将指定分栏中已打开的预览文件标签固定为常驻标签。 */
   pinFileTabInPane: (paneIdx: 0 | 1, root: string, path: string) => void;
   /** 激活指定分栏中已打开的某个文件标签并恢复其记忆的视图模式。 */
   activateFileTabInPane: (paneIdx: 0 | 1, root: string, path: string) => void;
-  /** 关闭指定分栏中的某个文件标签；若关闭当前激活标签则自动切至相邻标签，全部关闭后折叠预览。 */
-  closeFileTabInPane: (paneIdx: 0 | 1, root: string, path: string) => void;
+  /** 关闭指定分栏中的某个文件标签；若关闭当前激活标签则自动切至相邻可见标签，全部关闭后折叠预览。 */
+  closeFileTabInPane: (
+    paneIdx: 0 | 1,
+    root: string,
+    path: string,
+    options?: { readonly activeRoot?: string },
+  ) => void;
+  /** 将外部临时文件标签路径与激活态就地归一化为服务端返回的真实规范路径，并合并重复标签。 */
+  resolveExternalFileTabPath: (oldPath: string, canonicalPath: string) => void;
   /** 更新用户手动拖拽后的自定义 Sheet 宽度（`null` 表示恢复视口自适应），最小不低于 `340`。 */
   setPaneSheetWidth: (paneIdx: 0 | 1, width: number | null) => void;
   /** 折叠指定分栏当前展开的 Sheet。 */

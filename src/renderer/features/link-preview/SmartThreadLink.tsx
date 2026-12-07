@@ -90,6 +90,7 @@ interface ResolvedSmartThreadLinkProps {
   readonly route: Exclude<ReturnType<typeof classifyLinkTarget>, { kind: 'incomplete' }>;
   readonly rawFilePath?: string;
   readonly baseDir?: string;
+  readonly isExternalFolder?: boolean;
   readonly originWorkspaceRoot?: string;
   readonly hostId: string;
   readonly workspaceRoot: string;
@@ -111,6 +112,7 @@ function ResolvedSmartThreadLink({
   route,
   rawFilePath,
   baseDir,
+  isExternalFolder = false,
   originWorkspaceRoot,
   hostId,
   workspaceRoot,
@@ -275,6 +277,8 @@ function ResolvedSmartThreadLink({
       pluginId={resolvedPluginId}
       linkText={linkText}
       workspaceRoot={workspaceRoot}
+      baseDir={baseDir}
+      isExternalFolder={isExternalFolder}
       fileSnippetSource={fileSnippetSource}
       defaultSide={defaultSide}
       defaultAlign={defaultAlign}
@@ -370,6 +374,11 @@ export function SmartThreadLink({
       route={resolvedFileContext.route}
       rawFilePath={resolvedFileContext.rawTargetPath}
       baseDir={baseDir}
+      isExternalFolder={
+        !resolvedFileContext.isResolvedInWorkspace &&
+        Boolean(resolvedFileContext.isExternalTarget) &&
+        resolvedFileContext.route.kind === 'folder'
+      }
       originWorkspaceRoot={resolvedFileContext.originWorkspaceRoot}
       hostId={activeNodeId}
       workspaceRoot={resolvedFileContext.workspaceRoot}

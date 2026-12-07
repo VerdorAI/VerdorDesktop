@@ -44,6 +44,8 @@ export interface LinkContextMenuProps {
   readonly onOpenChange?: (open: boolean) => void;
   /** 自定义「在 Right Side 打开」操作处理器；省略时默认打开文件面板或内置浏览器面板。 */
   readonly onOpenInRightSide?: () => void;
+  /** 目标路径是否为当前仓库之外的外部文件夹（用于显示准确的非工作区提示）。 */
+  readonly isExternalFolder?: boolean;
   /** 被菜单触发器包裹的链接节点（通常为 `PreviewCard.Trigger`）。 */
   readonly children: React.ReactNode;
 }
@@ -118,6 +120,7 @@ export function LinkContextMenu({
   pluginId,
   onOpenChange,
   onOpenInRightSide,
+  isExternalFolder = false,
   children,
 }: LinkContextMenuProps) {
   const isOpenRef = React.useRef(false);
@@ -207,7 +210,7 @@ export function LinkContextMenu({
                       {route.folder.folderPath}
                     </div>
                     <div className="truncate text-[11px] text-muted-foreground">
-                      项目文件夹
+                      {isExternalFolder ? '外部文件夹 · 暂不支持浏览目录' : '项目文件夹'}
                     </div>
                   </div>
                 </div>

@@ -10,9 +10,12 @@ import { getVerdorClient } from '@/platform/runtime';
 import { useUiStore } from '@/stores/ui.store';
 import { createPreviewUrl } from '@/stores/workspace/helpers';
 import {
+  getProjectPathContextSnapshot,
   normalizePosixAbsolutePath,
   normalizeRelativeSegments,
+  resolveWorkspaceOrExternalTarget,
 } from '@/stores/workspace/pathResolver';
+import { useSessionStore } from '@/stores/session.store';
 import type { MarkdownProfileConfig } from '../types';
 
 // ==============================
@@ -39,9 +42,72 @@ export interface SafeMarkdownImageProps {
 
 const MAX_WORKSPACE_IMAGE_BYTES = 4 * 1024 * 1024;
 const REMOTE_HTTP_URL_RE = /^https?:\/\//i;
-const FORBIDDEN_SCHEME_RE = /^(?:javascript|data|file|vbscript|blob|about):/i;
+const FORBIDDEN_SCHEME_RE = /^(?:javascript|data|vbscript|blob|about):/i;
 const GENERIC_SCHEME_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
 const WINDOWS_DRIVE_RE = /^[a-zA-Z]:\//;
+
+/**
+ * 解析后的安全本地图片加载目标（区分工作区内与受控外部文件）。
+ */
+export type SafeMarkdownImageTarget =
+  | { readonly kind: 'workspace'; readonly workspaceRoot: string; readonly relativePath: string }
+  | { readonly kind: 'external'; readonly externalPath: string };
+
+/**
+ * 纯词法校验并解析本地 Markdown 图片路径（兼容工作区相对路径与受控外部 `file://` / 绝对 / `~/` 路径）。
+ *
+ * @remarks
+ * 严格拦截 `javascript:` / `data:` / `vbscript:` / `blob:` / `about:` / 协议相对 `//` 及远程 URL。
+ */
+export function resolveSafeMarkdownImageTarget(
+  rawSrc: string,
+  baseDir?: string,
+  workspaceRoot?: string,
+): SafeMarkdownImageTarget | null {
+  if (!rawSrc || rawSrc.includes('\0')) return null;
+  const trimmed = rawSrc.trim();
+  if (!trimmed || trimmed.includes('\0')) return null;
+
+  if (
+    trimmed.startsWith('//') ||
+    trimmed.startsWith('\\\\') ||
+    FORBIDDEN_SCHEME_RE.test(trimmed) ||
+    REMOTE_HTTP_URL_RE.test(trimmed)
+  ) {
+    return null;
+  }
+
+  const stripped = trimmed.split(/[?#]/, 1)[0] ?? '';
+  if (!stripped) return null;
+
+  const session = useSessionStore.getState().view.session;
+  const projectCtx = getProjectPathContextSnapshot(session, workspaceRoot);
+  const effectiveRoot = workspaceRoot?.trim() || projectCtx.focusWorkspaceRoot;
+  const resolution = resolveWorkspaceOrExternalTarget({
+    rawPath: stripped,
+    workspaceRoot: effectiveRoot,
+    baseDir,
+    mounts: projectCtx.mounts,
+    activeMount: projectCtx.activeMount,
+    projectionDirs: projectCtx.projectionDirs,
+    registeredRepos: projectCtx.registeredRepos,
+  });
+
+  if (resolution.kind === 'workspace') {
+    return {
+      kind: 'workspace',
+      workspaceRoot: resolution.workspaceRoot,
+      relativePath: resolution.relativePath,
+    };
+  }
+  if (resolution.kind === 'external' && !resolution.matchedRegisteredRepoIsRoot) {
+    return {
+      kind: 'external',
+      externalPath: resolution.externalPath,
+    };
+  }
+  return null;
+}
 
 function normalizeRelativeStack(baseSegments: readonly string[], relPath: string): string | null {
   const { segments, escapedLevels } = normalizeRelativeSegments(baseSegments, relPath);
@@ -67,10 +133,11 @@ export function resolveSafeWorkspaceImagePath(
   const trimmed = rawSrc.trim();
   if (!trimmed || trimmed.includes('\0')) return null;
 
-  // 拒绝协议相对 `//` 及任何明确危险协议或远程 URL
+  // 拒绝协议相对 `//` 及任何明确危险协议、file: 或远程 URL（纯工作区校验器保持严格隔离）
   if (
     trimmed.startsWith('//') ||
     trimmed.startsWith('\\\\') ||
+    /^file:/i.test(trimmed) ||
     FORBIDDEN_SCHEME_RE.test(trimmed) ||
     REMOTE_HTTP_URL_RE.test(trimmed)
   ) {
@@ -202,15 +269,18 @@ export const SafeMarkdownImage = React.memo(function SafeMarkdownImage({
 
   const trimmedSrc = (src ?? '').trim();
   const isRemoteHttp = REMOTE_HTTP_URL_RE.test(trimmedSrc);
+  const isFileUri = /^file:\/\//i.test(trimmedSrc);
   const isForbiddenProtocol =
     !isRemoteHttp &&
     (trimmedSrc.startsWith('//') ||
       FORBIDDEN_SCHEME_RE.test(trimmedSrc) ||
-      (GENERIC_SCHEME_RE.test(trimmedSrc) && !WINDOWS_DRIVE_RE.test(trimmedSrc.replace(/\\/g, '/'))));
+      (GENERIC_SCHEME_RE.test(trimmedSrc) &&
+        !isFileUri &&
+        !WINDOWS_DRIVE_RE.test(trimmedSrc.replace(/\\/g, '/'))));
 
-  const safeRelativePath = React.useMemo(() => {
+  const safeImageTarget = React.useMemo(() => {
     if (!trimmedSrc || isRemoteHttp || isForbiddenProtocol) return null;
-    return resolveSafeWorkspaceImagePath(trimmedSrc, baseDir, workspaceRoot);
+    return resolveSafeMarkdownImageTarget(trimmedSrc, baseDir, workspaceRoot);
   }, [trimmedSrc, isRemoteHttp, isForbiddenProtocol, baseDir, workspaceRoot]);
 
   const syncModalOcclusion = React.useCallback((nextOpen: boolean) => {
@@ -260,8 +330,7 @@ export const SafeMarkdownImage = React.memo(function SafeMarkdownImage({
     Boolean(trimmedSrc) &&
     !isForbiddenProtocol &&
     !isRemoteHttp &&
-    Boolean(workspaceRoot) &&
-    Boolean(safeRelativePath) &&
+    Boolean(safeImageTarget) &&
     workspaceStatus === 'loaded' &&
     Boolean(workspaceUrl);
   const canRenderLightbox = canRenderRemoteLightbox || canRenderWorkspaceLightbox;
@@ -273,14 +342,13 @@ export const SafeMarkdownImage = React.memo(function SafeMarkdownImage({
     }
   }, [canRenderLightbox, lightboxOpen, handleLightboxChange]);
 
-  // 工作区相对路径图片异步读取与 blob: URL 生命周期托管（卸载/切换必 revokeObjectURL）
+  // 工作区相对路径或受控外部本地图片异步读取与 blob: URL 生命周期托管（卸载/切换必 revokeObjectURL）
   React.useEffect(() => {
     if (
       imagePolicy !== 'workspace-and-guarded-remote' ||
       isRemoteHttp ||
       isForbiddenProtocol ||
-      !workspaceRoot ||
-      !safeRelativePath
+      !safeImageTarget
     ) {
       setWorkspaceUrl(null);
       setWorkspaceStatus('idle');
@@ -292,14 +360,26 @@ export const SafeMarkdownImage = React.memo(function SafeMarkdownImage({
     setWorkspaceStatus('loading');
     setWorkspaceUrl(null);
 
-    void getVerdorClient()
-      .readWorkspaceFile({
-        workspaceRoot,
-        relativePath: safeRelativePath,
-        offsetBytes: 0,
-        maxBytes: MAX_WORKSPACE_IMAGE_BYTES,
-        allowBinaryImage: true,
-      })
+    const client = getVerdorClient();
+    const readPromise =
+      safeImageTarget.kind === 'workspace'
+        ? client.readWorkspaceFile({
+            workspaceRoot: safeImageTarget.workspaceRoot,
+            relativePath: safeImageTarget.relativePath,
+            offsetBytes: 0,
+            maxBytes: MAX_WORKSPACE_IMAGE_BYTES,
+            allowBinaryImage: true,
+          })
+        : typeof client.readExternalFile === 'function'
+          ? client.readExternalFile({
+              path: safeImageTarget.externalPath,
+              offsetBytes: 0,
+              maxBytes: MAX_WORKSPACE_IMAGE_BYTES,
+              allowBinaryImage: true,
+            })
+          : Promise.reject(new Error('UNIMPLEMENTED: WorkspaceService.ReadExternalFile'));
+
+    void readPromise
       .then((res) => {
         const url = createPreviewUrl(
           res.detectedMime,
@@ -333,7 +413,7 @@ export const SafeMarkdownImage = React.memo(function SafeMarkdownImage({
         URL.revokeObjectURL(createdObjectUrl);
       }
     };
-  }, [imagePolicy, isRemoteHttp, isForbiddenProtocol, workspaceRoot, safeRelativePath]);
+  }, [imagePolicy, isRemoteHttp, isForbiddenProtocol, safeImageTarget]);
 
   const handleImageLoad = React.useCallback((event: React.SyntheticEvent<HTMLImageElement>) => {
     const img = event.currentTarget;
@@ -427,8 +507,8 @@ export const SafeMarkdownImage = React.memo(function SafeMarkdownImage({
     );
   }
 
-  // 4. 工作区相对路径图片
-  if (imagePolicy !== 'workspace-and-guarded-remote' || !workspaceRoot) {
+  // 4. 工作区相对路径或受控外部本地图片
+  if (imagePolicy !== 'workspace-and-guarded-remote') {
     return (
       <span
         data-slot="markdown-image-fallback"
@@ -440,14 +520,25 @@ export const SafeMarkdownImage = React.memo(function SafeMarkdownImage({
     );
   }
 
-  if (!safeRelativePath) {
+  if (!safeImageTarget) {
+    if (!workspaceRoot && !baseDir) {
+      return (
+        <span
+          data-slot="markdown-image-fallback"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-border/80 bg-muted/40 px-2.5 py-1 text-[12px] text-muted-foreground"
+        >
+          <ImageOff className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+          <span>图片不可用{alt?.trim() ? `（${alt.trim()}）` : ''}</span>
+        </span>
+      );
+    }
     return (
       <span
         data-slot="markdown-image-out-of-bounds"
         className="inline-flex items-center gap-1.5 rounded-lg border border-border/80 bg-muted/40 px-2.5 py-1 text-[12px] text-muted-foreground"
       >
         <ImageOff className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-        <span>图片路径超出工作区范围</span>
+        <span>图片路径超出可用范围</span>
       </span>
     );
   }

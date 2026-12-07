@@ -1,6 +1,7 @@
 import type { CallOptions, ClientUnaryCall, Metadata, requestCallback } from '@grpc/grpc-js';
 import type { CreateWorktreeResponse__Output } from '../../../shared/gen/verdor/core/v1/CreateWorktreeResponse';
 import type { RemoveWorktreeResponse__Output } from '../../../shared/gen/verdor/core/v1/RemoveWorktreeResponse';
+import type { ReadExternalFileResponse__Output } from '../../../shared/gen/verdor/core/v1/ReadExternalFileResponse';
 import type { ReadWorkspaceFileResponse__Output } from '../../../shared/gen/verdor/core/v1/ReadWorkspaceFileResponse';
 import type { StageWorkspaceFilesRequest } from '../../../shared/gen/verdor/core/v1/StageWorkspaceFilesRequest';
 import type { DiscardWorkspaceFilesRequest } from '../../../shared/gen/verdor/core/v1/DiscardWorkspaceFilesRequest';
@@ -20,6 +21,8 @@ import {
   type ListDirectoryInput,
   type ListDirectoryResponse__Output,
   type ListSkillsInput,
+  type ReadExternalFileInput,
+  type ReadExternalFileResult,
   type ReadWorkspaceFileInput,
   type ReadWorkspaceFileResult,
   type RemoveWorktreeInput,
@@ -36,6 +39,14 @@ import {
   type WorktreeInfo__Output,
 } from '../../../shared/types';
 import { formatGrpcError, type GrpcClientPool } from '../client-pool';
+
+function toReadWorkspaceFileResult(response: ReadWorkspaceFileResponse__Output): ReadWorkspaceFileResult {
+  return {
+    ...response,
+    binaryData: new Uint8Array(response.binaryData),
+    totalBytes: Number(response.totalBytes),
+  };
+}
 
 /**
  * `[Main]` `verdor.core.v1.WorkspaceService` 主进程 RPC 包装器。
@@ -280,10 +291,17 @@ export class WorkspaceRpcService {
     const response = await this.invoke<ReadWorkspaceFileInput, ReadWorkspaceFileResponse__Output>(
       (workspace) => workspace.readWorkspaceFile, req, nodeId,
     );
+    return toReadWorkspaceFileResult(response);
+  }
+
+  /** 在受控只读预览语义下读取工作区之外的常规外部文件。 */
+  public async readExternalFile(req: ReadExternalFileInput, nodeId?: string): Promise<ReadExternalFileResult> {
+    const response = await this.invoke<ReadExternalFileInput, ReadExternalFileResponse__Output>(
+      (workspace) => workspace.readExternalFile, req, nodeId,
+    );
     return {
-      ...response,
-      binaryData: new Uint8Array(response.binaryData),
-      totalBytes: Number(response.totalBytes),
+      ...toReadWorkspaceFileResult(response),
+      resolvedPath: response.resolvedPath ?? '',
     };
   }
 

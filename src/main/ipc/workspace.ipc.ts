@@ -7,6 +7,7 @@ import type {
   GetFileDiffInput,
   ListDirectoryInput,
   ListSkillsInput,
+  ReadExternalFileInput,
   ReadWorkspaceFileInput,
   RemoveWorktreeInput,
   StageWorkspaceFilesInput,
@@ -80,6 +81,9 @@ export function registerWorkspaceIpc(manager: ConnectionManager): string[] {
   ipcMain.handle(IPC_INVOKE.workspaceReadFile, (_evt, req: ReadWorkspaceFileInput) =>
     bridge.readWorkspaceFile(req),
   );
+  ipcMain.handle(IPC_INVOKE.workspaceReadExternalFile, (_evt, req: ReadExternalFileInput) =>
+    bridge.readExternalFile(req),
+  );
   ipcMain.handle(IPC_INVOKE.workspaceWatchDirs, (_evt, req: WatchWorkspaceDirsInput) =>
     bridge.watchWorkspaceDirs(req),
   );
@@ -99,6 +103,7 @@ export function registerWorkspaceIpc(manager: ConnectionManager): string[] {
     IPC_INVOKE.workspaceCommitChanges,
     IPC_INVOKE.workspaceListDirectory,
     IPC_INVOKE.workspaceReadFile,
+    IPC_INVOKE.workspaceReadExternalFile,
     IPC_INVOKE.workspaceWatchDirs,
   ];
 }

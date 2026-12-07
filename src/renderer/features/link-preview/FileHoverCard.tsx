@@ -15,6 +15,7 @@ import { formatProjectPathDisplay, useProjectStore } from '@/stores/project.stor
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
+import { dirnameExternalPath } from '@/stores/workspace/pathResolver';
 import {
   closeDanglingMarkdownFences,
   defaultFileSnippetCache,
@@ -72,6 +73,8 @@ export interface FileHoverCardProps {
   readonly patch?: string;
   /** 可选覆盖当前工作区根目录；省略时从 {@link useWorkspaceStore} 读取。 */
   readonly workspaceRoot?: string;
+  /** 可选当前文档所在基准目录（用于消解相对外部或工作区文件路径）。 */
+  readonly baseDir?: string;
   /** 可选自定义文件片段数据源；省略时使用 {@link getFileSnippetSource} 全局活跃源。 */
   readonly snippetSource?: FileSnippetSource;
   /**
@@ -163,6 +166,7 @@ export function FileHoverCard({
   target,
   patch,
   workspaceRoot,
+  baseDir,
   snippetSource,
   cache = defaultFileSnippetCache,
   codeWrap: controlledWrap,
@@ -184,7 +188,20 @@ export function FileHoverCard({
   const source = snippetSource ?? getFileSnippetSource();
   const hasPatch = Boolean(patch && patch.trim().length > 0);
   const isMarkdownRender = !hasPatch && getFilePreviewKind(target.filePath) === 'markdown';
-  const cacheKey = `${resolvedRoot}\n${target.filePath}`;
+  const resolvedSnippetTarget = React.useMemo(
+    () => resolveSnippetReadTarget(resolvedRoot, target.filePath, baseDir),
+    [resolvedRoot, target.filePath, baseDir],
+  );
+  const isExternalTarget = resolvedSnippetTarget?.kind === 'external';
+  const cacheKey = React.useMemo(() => {
+    if (resolvedSnippetTarget?.kind === 'workspace') {
+      return `${resolvedSnippetTarget.workspaceRoot}\n${resolvedSnippetTarget.relativePath}`;
+    }
+    if (resolvedSnippetTarget?.kind === 'external') {
+      return `external\n${resolvedSnippetTarget.externalPath}`;
+    }
+    return `${resolvedRoot}\n${target.filePath}`;
+  }, [resolvedRoot, resolvedSnippetTarget, target.filePath]);
 
   const [snippet, setSnippet] = React.useState<FileSnippetResult | null>(() => {
     if (hasPatch) return null;
@@ -214,13 +231,16 @@ export function FileHoverCard({
 
   const overflowMode: 'wrap' | 'scroll' = effectiveWrap ? 'wrap' : 'scroll';
 
+  const effectiveDisplayTarget =
+    snippet?.resolvedPath ||
+    (resolvedSnippetTarget?.kind === 'external' ? resolvedSnippetTarget.externalPath : target.filePath);
   const pathDisplay = React.useMemo(
-    () => formatProjectPathDisplay(target.filePath, currentSession, projectsById),
-    [currentSession, projectsById, target.filePath],
+    () => formatProjectPathDisplay(effectiveDisplayTarget, currentSession, projectsById),
+    [currentSession, projectsById, effectiveDisplayTarget],
   );
   const fileRefText = formatFileReference({
     ...target,
-    filePath: pathDisplay.fullPath || target.filePath,
+    filePath: pathDisplay.fullPath || effectiveDisplayTarget,
   });
 
   React.useEffect(() => {
@@ -230,7 +250,6 @@ export function FileHoverCard({
     }
 
     let cancelled = false;
-    const cacheKey = `${resolvedRoot}\n${target.filePath}`;
     const cached = cache.get(cacheKey);
     if (cached !== undefined) {
       setSnippet(cached);
@@ -243,6 +262,7 @@ export function FileHoverCard({
       .readFileSnippet({
         workspaceRoot: resolvedRoot,
         filePath: target.filePath,
+        baseDir,
         startLine: target.startLine,
         endLine: target.endLine,
       })
@@ -261,7 +281,7 @@ export function FileHoverCard({
     return () => {
       cancelled = true;
     };
-  }, [hasPatch, resolvedRoot, target.filePath, target.startLine, target.endLine, source, cache]);
+  }, [hasPatch, cacheKey, resolvedRoot, target.filePath, baseDir, target.startLine, target.endLine, source, cache]);
 
   const previewWindow = React.useMemo(() => {
     if (hasPatch || !snippet) return null;
@@ -280,14 +300,24 @@ export function FileHoverCard({
 
   const markdownPathContext = React.useMemo(() => {
     if (!isMarkdownRender) return null;
-    const resolved = resolveSnippetReadTarget(resolvedRoot, snippet?.filePath || target.filePath);
+    const resolved = resolveSnippetReadTarget(
+      resolvedRoot,
+      snippet?.resolvedPath || snippet?.filePath || target.filePath,
+      baseDir,
+    );
     if (!resolved) return null;
+    if (resolved.kind === 'external') {
+      return {
+        workspaceRoot: undefined,
+        baseDir: dirnameExternalPath(snippet?.resolvedPath || resolved.externalPath),
+      };
+    }
     const slashIdx = resolved.relativePath.lastIndexOf('/');
     return {
       workspaceRoot: resolved.workspaceRoot,
       baseDir: slashIdx >= 0 ? resolved.relativePath.slice(0, slashIdx) : '',
     };
-  }, [isMarkdownRender, resolvedRoot, snippet?.filePath, target.filePath]);
+  }, [isMarkdownRender, resolvedRoot, snippet?.resolvedPath, snippet?.filePath, target.filePath, baseDir]);
 
   // 挂载及窗口更新后，自动将高亮目标行滚动居中（降级表格视图场景）
   React.useEffect(() => {
@@ -388,8 +418,11 @@ export function FileHoverCard({
       onOpenInRightSide(target.filePath);
       return;
     }
-    useWorkspaceStore.getState().openRightSideForFile(target.filePath);
-  }, [onOpenInRightSide, target.filePath]);
+    useWorkspaceStore.getState().openRightSideForFile(target.filePath, 0, {
+      baseDir,
+      workspaceRoot: resolvedRoot,
+    });
+  }, [onOpenInRightSide, target.filePath, baseDir, resolvedRoot]);
 
   const handleCopyPathRef = React.useCallback(async () => {
     try {
@@ -506,6 +539,14 @@ export function FileHoverCard({
             <span className="shrink-0 rounded bg-secondary px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground tabular">
               L{target.startLine}
               {target.endLine && target.endLine !== target.startLine ? `-L${target.endLine}` : ''}
+            </span>
+          ) : null}
+          {isExternalTarget || snippet?.sourceKind === 'external_rpc' ? (
+            <span
+              data-slot="file-hover-external-badge"
+              className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground"
+            >
+              外部
             </span>
           ) : null}
           {gitChange ? (
@@ -673,10 +714,21 @@ export function FileHoverCard({
         )
       ) : (
         <div className="space-y-1.5 px-3 py-3 text-[12px] text-muted-foreground">
-          <p className="text-foreground/90">当前会话缓存中暂无该文件的完整正文快照。</p>
-          <p className="text-[11.5px] text-muted-foreground">
-            点击右上角「在 Right Side 打开」可在工作区文件面板直接浏览与高亮定位。
-          </p>
+          {isExternalTarget ? (
+            <>
+              <p className="text-foreground/90">暂无法预览该外部文件内容。</p>
+              <p className="text-[11.5px] text-muted-foreground">
+                该文件可能不存在、为二进制文件或当前服务版本暂不支持外部读取；可点击右上角在右侧面板查看详情。
+              </p>
+            </>
+          ) : (
+            <>
+              <p className="text-foreground/90">当前会话缓存中暂无该文件的完整正文快照。</p>
+              <p className="text-[11.5px] text-muted-foreground">
+                点击右上角「在 Right Side 打开」可在工作区文件面板直接浏览与高亮定位。
+              </p>
+            </>
+          )}
         </div>
       )}
     </div>

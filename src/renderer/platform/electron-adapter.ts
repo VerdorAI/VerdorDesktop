@@ -82,6 +82,8 @@ import {
   ProviderPreset__Output,
   ReadPluginAssetInput,
   ReadPluginAssetResult,
+  ReadExternalFileInput,
+  ReadExternalFileResult,
   ReadWorkspaceFileInput,
   ReadWorkspaceFileResult,
   RemoteNodeProfile,
@@ -211,6 +213,14 @@ export class ElectronIpcAdapter implements VerdorClient {
   /** 打开系统原生目录选择对话框；用户取消时返回 `null`。 */
   selectDirectory(): Promise<string | null> {
     return this.bridge.selectDirectory();
+  }
+
+  /** 打开系统原生单文件选择对话框以临时查看外部文件；用户取消时返回 `null`，旧版桥接缺口时抛出 `UNIMPLEMENTED` 错误。 */
+  selectFile(): Promise<string | null> {
+    if (typeof this.bridge.selectFile !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: dialogSelectFile'));
+    }
+    return this.bridge.selectFile();
   }
 
   /** 列出当前节点可用的 Agent Harness；`forceProbe` 为 `true` 时强制重新探测。 */
@@ -533,6 +543,14 @@ export class ElectronIpcAdapter implements VerdorClient {
       return Promise.reject(new Error('UNIMPLEMENTED: WorkspaceService.ReadWorkspaceFile'));
     }
     return this.bridge.readWorkspaceFile(req);
+  }
+
+  /** 在受控只读预览语义下读取工作区之外的常规外部文件。 */
+  readExternalFile(req: ReadExternalFileInput): Promise<ReadExternalFileResult> {
+    if (typeof this.bridge.readExternalFile !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: WorkspaceService.ReadExternalFile'));
+    }
+    return this.bridge.readExternalFile(req);
   }
 
   /** 注册工作区已展开目录的 `fsnotify` 变更监听。 */

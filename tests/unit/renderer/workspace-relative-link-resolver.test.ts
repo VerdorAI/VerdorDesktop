@@ -34,9 +34,10 @@ import * as runtimeModule from '@/platform/runtime';
 import { useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
-import { useWorkspaceStore, workspaceCacheKey } from '@/stores/workspace.store';
+import { EXTERNAL_WORKSPACE_ROOT, useWorkspaceStore, workspaceCacheKey } from '@/stores/workspace.store';
 import {
   formatOutsideWorkspaceMessage,
+  resolveWorkspaceOrExternalTarget,
   resolveWorkspacePathTarget,
   tryNormalizeWorkspaceRelativePath,
 } from '@/stores/workspace/pathResolver';
@@ -439,5 +440,173 @@ describe('BUG 0008 · 工作区相对连接、跨挂载路径解析与虚拟文�
     // 6. 项目外目录 -> 友好提示，不覆盖当前选中状态
     useWorkspaceStore.getState().openRightSideForFolder('/Users/xiaolfeng/project-worktree/', 0);
     expect(useUiStore.getState().toasts.some((t) => t.message.includes('base-core-sdk'))).toBe(true);
+  });
+
+  it('BUG 0026 · 外部临时只读路径解析、0 挂载打开、外部 Markdown 相对跳转与 snippet/folder 分流', async () => {
+    // 1. resolveWorkspaceOrExternalTarget 覆盖外部绝对路径、~/ 路径、file:// 与外部 baseDir 相对消解
+    const extAbs = resolveWorkspaceOrExternalTarget({
+      rawPath: '/Users/xiaolfeng/.zshrc',
+      workspaceRoot: mountDoc.activeTargetPath,
+      mounts: [mountDoc],
+      activeMount: mountDoc,
+      registeredRepos: [unmountedRegisteredRepo],
+    });
+    expect(extAbs).toMatchObject({ kind: 'external', externalPath: '/Users/xiaolfeng/.zshrc' });
+
+    const extTilde = resolveWorkspaceOrExternalTarget({
+      rawPath: '~/.config/verdor.toml',
+      workspaceRoot: mountDoc.activeTargetPath,
+      mounts: [mountDoc],
+      activeMount: mountDoc,
+    });
+    expect(extTilde).toMatchObject({ kind: 'external', externalPath: '~/.config/verdor.toml' });
+    // 安全硬边界：tryNormalizeWorkspaceRelativePath 严拒 ~/，且 file://远端主机被严格阻断，不二次解码 %
+    expect(tryNormalizeWorkspaceRelativePath(mountDoc.activeTargetPath, '~/notes/todo.md')).toBeNull();
+    expect(
+      resolveWorkspaceOrExternalTarget({
+        rawPath: 'file://attacker.com/share/a.png',
+        workspaceRoot: mountDoc.activeTargetPath,
+      }).kind,
+    ).toBe('outside_unreadable');
+    expect(
+      resolveWorkspaceOrExternalTarget({
+        rawPath: 'file:///tmp/100%2520a.png',
+        workspaceRoot: mountDoc.activeTargetPath,
+      }),
+    ).toMatchObject({ kind: 'external', externalPath: '/tmp/100%20a.png' });
+
+    const extRel = resolveWorkspaceOrExternalTarget({
+      rawPath: '../img/diagram.png',
+      baseDir: '/Users/xiaolfeng/notes/daily',
+      workspaceRoot: '',
+    });
+    expect(extRel).toMatchObject({ kind: 'external', externalPath: '/Users/xiaolfeng/notes/img/diagram.png' });
+
+    const extTildeRel = resolveWorkspaceOrExternalTarget({
+      rawPath: './init.lua',
+      baseDir: '~/.config',
+      workspaceRoot: '',
+    });
+    expect(extTildeRel).toMatchObject({ kind: 'external', externalPath: '~/.config/init.lua' });
+
+    // 未挂载已登记仓库根保留 isRoot 标记，其子文件允许外部只读预览
+    const regRoot = resolveWorkspaceOrExternalTarget({
+      rawPath: '/Users/xiaolfeng/project-worktree',
+      workspaceRoot: mountDoc.activeTargetPath,
+      mounts: [mountDoc],
+      activeMount: mountDoc,
+      registeredRepos: [unmountedRegisteredRepo],
+    });
+    expect(regRoot).toMatchObject({ kind: 'external', matchedRegisteredRepoIsRoot: true });
+
+    const regSubfile = resolveWorkspaceOrExternalTarget({
+      rawPath: '/Users/xiaolfeng/project-worktree/foo.ts',
+      workspaceRoot: mountDoc.activeTargetPath,
+      mounts: [mountDoc],
+      activeMount: mountDoc,
+      registeredRepos: [unmountedRegisteredRepo],
+    });
+    expect(regSubfile).toMatchObject({
+      kind: 'external',
+      externalPath: '/Users/xiaolfeng/project-worktree/foo.ts',
+      matchedRegisteredRepoIsRoot: false,
+    });
+
+    // 2. 0 挂载状态 + 工作区挂载混合态下 openRightSideForFile 均可打开外部临时只读标签且不触发目录监听
+    const watchSpy = vi.fn();
+    const readExternalSpy = vi.fn(async ({ path }: { path: string }) => ({
+      textContent: `content:${path}`,
+      binaryData: new Uint8Array(),
+      detectedMime: 'text/markdown',
+      totalBytes: 20,
+      truncated: false,
+      isBinary: false,
+      sha256: 'sha-ext-1',
+      resolvedPath: '/Users/xiaolfeng/notes/todo.md',
+    }));
+    const readWorkspaceSpy = vi.fn();
+    vi.spyOn(runtimeModule, 'getVerdorClient').mockReturnValue({
+      readExternalFile: readExternalSpy,
+      readWorkspaceFile: readWorkspaceSpy,
+      watchWorkspaceDirs: watchSpy,
+      updatePreferences: vi.fn().mockResolvedValue(undefined),
+    } as never);
+
+    useSessionStore.setState({
+      activeSessionId: 'sess-zero-mount',
+      view: {
+        ...useSessionStore.getState().view,
+        session: makeVirtualSession([], {
+          sessionId: 'sess-zero-mount',
+          projectId: '',
+          workspaceRoot: '',
+          effectiveCwd: '',
+        }),
+      },
+    });
+    useWorkspaceStore.setState({ workspaceRoot: '' });
+    useWorkspaceStore.getState().openRightSideForFile('~/notes/todo.md', 0);
+
+    const zeroMountPane = useUiStore.getState().panes[0];
+    expect(zeroMountPane.sheetOpen).toBe(true);
+    expect(zeroMountPane.selectedItemPath).toBe('~/notes/todo.md');
+    expect(zeroMountPane.openFileTabs).toEqual([
+      {
+        root: EXTERNAL_WORKSPACE_ROOT,
+        path: '~/notes/todo.md',
+        pinned: false,
+        mode: 'render',
+        isExternal: true,
+      },
+    ]);
+    expect(watchSpy).not.toHaveBeenCalled();
+
+    // 外部文件夹链接 -> 友好 info Toast 引导，不覆盖当前已打开外部文件标签
+    useWorkspaceStore.getState().openRightSideForFolder('/tmp/outside-folder/', 0);
+    expect(
+      useUiStore.getState().toasts.some(
+        (t) => t.level === 'info' && t.message.includes('暂不支持直接浏览仓库外文件夹'),
+      ),
+    ).toBe(true);
+    expect(useUiStore.getState().panes[0].selectedItemPath).toBe('~/notes/todo.md');
+
+    // 3. defaultSessionFileSnippetSource 对外部文件直通 readExternalFile，零 readWorkspaceFile RPC，按 nodeId 记忆 UNIMPLEMENTED
+    const extSnippet = await defaultSessionFileSnippetSource.readFileSnippet({
+      workspaceRoot: '',
+      filePath: '~/notes/todo.md',
+    });
+    expect(extSnippet).toMatchObject({
+      sourceKind: 'external_rpc',
+      resolvedPath: '/Users/xiaolfeng/notes/todo.md',
+      content: 'content:~/notes/todo.md',
+    });
+    expect(readWorkspaceSpy).not.toHaveBeenCalled();
+
+    readExternalSpy.mockRejectedValueOnce(new Error('UNIMPLEMENTED: ReadExternalFile'));
+    const unsupportedFirst = await defaultSessionFileSnippetSource.readFileSnippet({
+      workspaceRoot: '',
+      filePath: '/Users/xiaolfeng/.zshrc',
+    });
+    expect(unsupportedFirst).toBeNull();
+    const callCountAfterUnimpl = readExternalSpy.mock.calls.length;
+    const unsupportedSecond = await defaultSessionFileSnippetSource.readFileSnippet({
+      workspaceRoot: '',
+      filePath: '/Users/xiaolfeng/.bashrc',
+    });
+    expect(unsupportedSecond).toBeNull();
+    expect(readExternalSpy.mock.calls.length).toBe(callCountAfterUnimpl);
+
+    // 4. 即使当前选中外部 ~/notes/todo.md，工作区目录变动通知 (invalidateDirectories) 绝不误读工作区文件
+    useUiStore.getState().openFileTabInPane(0, EXTERNAL_WORKSPACE_ROOT, '~/notes/todo.md', {
+      isExternal: true,
+    });
+    useWorkspaceStore.setState({ workspaceRoot: mountDoc.activeTargetPath });
+    const listDirSpy = vi.fn().mockResolvedValue({ entries: [] });
+    vi.spyOn(runtimeModule, 'getVerdorClient').mockReturnValue({
+      listDirectory: listDirSpy,
+      readWorkspaceFile: readWorkspaceSpy,
+    } as never);
+    useWorkspaceStore.getState().invalidateDirectories(mountDoc.activeTargetPath, ['notes', '~']);
+    expect(readWorkspaceSpy).not.toHaveBeenCalled();
   });
 });

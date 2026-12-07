@@ -33,6 +33,8 @@ import type {
   ModelProviderSummary__Output,
   NoticeFrame__Output,
   ProviderPreset__Output,
+  ReadExternalFileInput,
+  ReadExternalFileResult,
   ReadWorkspaceFileInput,
   ReadWorkspaceFileResult,
   RemoveWorktreeInput,
@@ -155,6 +157,9 @@ export interface WorkspaceDirectBridge {
 
   /** 安全读取工作区文本文件（硬上限 256 KiB）或白名单图像内容（上限 2 MiB）。 */
   readWorkspaceFile(req: ReadWorkspaceFileInput): Promise<ReadWorkspaceFileResult>;
+
+  /** 读取工作区之外受控常规外部文件的只读正文或白名单图像内容。 */
+  readExternalFile?(req: ReadExternalFileInput): Promise<ReadExternalFileResult>;
 
   /** 向守护进程注册当前展开目录的 `fsnotify` 变更监听（上限 256 目录）。 */
   watchWorkspaceDirs(req: WatchWorkspaceDirsInput): Promise<WatchWorkspaceDirsResponse__Output>;

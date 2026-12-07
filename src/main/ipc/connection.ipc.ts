@@ -48,20 +48,23 @@ export function registerConnectionIpc(manager: ConnectionManager): string[] {
   ipcMain.handle(IPC_INVOKE.preferencesUpdate, (_evt, patch: Partial<DesktopPreferences>) =>
     store.updatePreferences(patch),
   );
-  ipcMain.handle(IPC_INVOKE.dialogSelectDirectory, async () => {
+  const openSinglePathDialog = async (
+    properties: Array<'openDirectory' | 'createDirectory' | 'openFile'>,
+  ): Promise<string | null> => {
     const focused = BrowserWindow.getFocusedWindow();
     const res = focused
-      ? await dialog.showOpenDialog(focused, {
-          properties: ['openDirectory', 'createDirectory'],
-        })
-      : await dialog.showOpenDialog({
-          properties: ['openDirectory', 'createDirectory'],
-        });
+      ? await dialog.showOpenDialog(focused, { properties })
+      : await dialog.showOpenDialog({ properties });
     if (res.canceled || res.filePaths.length === 0) {
       return null;
     }
     return res.filePaths[0];
-  });
+  };
+
+  ipcMain.handle(IPC_INVOKE.dialogSelectDirectory, () =>
+    openSinglePathDialog(['openDirectory', 'createDirectory']),
+  );
+  ipcMain.handle(IPC_INVOKE.dialogSelectFile, () => openSinglePathDialog(['openFile']));
 
   // NodeService 能力探测与建会前预热
   ipcMain.handle(IPC_INVOKE.nodeListHarnesses, (_evt, forceProbe?: boolean) =>
@@ -82,6 +85,7 @@ export function registerConnectionIpc(manager: ConnectionManager): string[] {
     IPC_INVOKE.preferencesGet,
     IPC_INVOKE.preferencesUpdate,
     IPC_INVOKE.dialogSelectDirectory,
+    IPC_INVOKE.dialogSelectFile,
     IPC_INVOKE.nodeListHarnesses,
     IPC_INVOKE.nodeWarmupHarness,
   ];

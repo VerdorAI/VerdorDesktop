@@ -47,6 +47,7 @@ export const workspaceApi: WorkspacePreloadApi = {
   commitWorkspaceChanges: (req) => ipcRenderer.invoke(IPC_INVOKE.workspaceCommitChanges, req),
   listDirectory: (req) => ipcRenderer.invoke(IPC_INVOKE.workspaceListDirectory, req),
   readWorkspaceFile: (req) => ipcRenderer.invoke(IPC_INVOKE.workspaceReadFile, req),
+  readExternalFile: (req) => ipcRenderer.invoke(IPC_INVOKE.workspaceReadExternalFile, req),
   watchWorkspaceDirs: (req) => ipcRenderer.invoke(IPC_INVOKE.workspaceWatchDirs, req),
   updateSessionSkills: (req) => ipcRenderer.invoke(IPC_INVOKE.workspaceUpdateSessionSkills, req),
   getPathForFile: (file: unknown): string => {

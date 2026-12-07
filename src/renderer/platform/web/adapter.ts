@@ -75,6 +75,8 @@ import type {
   ProviderPreset__Output,
   ReadPluginAssetInput,
   ReadPluginAssetResult,
+  ReadExternalFileInput,
+  ReadExternalFileResult,
   ReadWorkspaceFileInput,
   ReadWorkspaceFileResult,
   RemoteNodeProfile,
@@ -340,6 +342,14 @@ export class WebConnectAdapter implements VerdorClient {
     );
   }
 
+  /** 纯浏览器环境无法调起系统单文件选择器，恒抛出 {@link UnsupportedInWebRuntimeError}。 */
+  async selectFile(): Promise<string | null> {
+    throw new UnsupportedInWebRuntimeError(
+      'selectFile',
+      '纯浏览器环境无法打开原生文件选择器',
+    );
+  }
+
   /** 查询远端节点的可用 Agent Harness 列表。 */
   listHarnesses(forceProbe = false): Promise<HarnessInfo__Output[]> {
     return serviceRpc.listHarnessesViaConnect(this.getEndpointConfig(), forceProbe);
@@ -567,6 +577,11 @@ export class WebConnectAdapter implements VerdorClient {
   /** 安全读取远端工作区文件正文或白名单图片内容。 */
   readWorkspaceFile(req: ReadWorkspaceFileInput): Promise<ReadWorkspaceFileResult> {
     return serviceRpc.readWorkspaceFileViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 在受控只读预览语义下读取远端工作区之外的常规外部文件。 */
+  readExternalFile(req: ReadExternalFileInput): Promise<ReadExternalFileResult> {
+    return serviceRpc.readExternalFileViaConnect(this.getEndpointConfig(), req);
   }
 
   /** 注册远端工作区展开目录变更监听。 */

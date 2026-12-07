@@ -3,7 +3,7 @@ import { deriveNodeIdFromConnection, useConnectionStore } from '@/stores/connect
 import { useSessionStore } from '@/stores/session.store';
 import {
   getProjectPathContextSnapshot,
-  resolveWorkspacePathTarget,
+  resolveWorkspaceOrExternalTarget,
   tryNormalizeWorkspaceRelativePath,
 } from '@/stores/workspace/pathResolver';
 import type { FileLinkTarget } from './linkRouter';
@@ -77,11 +77,20 @@ export interface FileSnippetReadParams {
   readonly workspaceRoot: string;
   /** 目标文件的相对或绝对路径。 */
   readonly filePath: string;
+  /** 可选当前文档所在目录（用于基于工作区或外部目录消解相对路径）。 */
+  readonly baseDir?: string;
   /** 可选目标起始行号（1 基）。 */
   readonly startLine?: number;
   /** 可选目标结束行号（1 基）。 */
   readonly endLine?: number;
 }
+
+/**
+ * 解析后的文件片段读取目标（区分工作区内路径与仓库外受控外部路径）。
+ */
+export type SnippetReadTarget =
+  | { readonly kind: 'workspace'; readonly workspaceRoot: string; readonly relativePath: string }
+  | { readonly kind: 'external'; readonly externalPath: string };
 
 /**
  * 文件片段读取结果载荷。
@@ -93,8 +102,10 @@ export interface FileSnippetResult {
   readonly content: string;
   /** 推断或显式声明的编程语言标识（如 `'typescript'`、`'go'`）。 */
   readonly language?: string;
-  /** 片段来源渠道标识（工作区 RPC、会话工具上下文或自定义测试注入）。 */
-  readonly sourceKind: 'workspace_rpc' | 'session_context' | 'custom';
+  /** 片段来源渠道标识（工作区 RPC、受控外部只读 RPC、会话工具上下文或自定义测试注入）。 */
+  readonly sourceKind: 'workspace_rpc' | 'external_rpc' | 'session_context' | 'custom';
+  /** 外部读取时由守护进程展开并解析符号链接后的规范磁盘路径。 */
+  readonly resolvedPath?: string;
 }
 
 /**
@@ -412,6 +423,9 @@ export function pathsMatch(candidatePath: string, targetPath: string): boolean {
 const unsupportedSnippetsByClient = new WeakMap<
   ReturnType<typeof getVerdorClient>, Map<string, Set<string>>
 >();
+const unsupportedExternalByClient = new WeakMap<
+  ReturnType<typeof getVerdorClient>, Set<string>
+>();
 
 /**
  * `[Renderer]` 为被预览窗口截断的 Markdown 片段补齐末尾未闭合围栏代码块，防止吞噬后续排版结构。
@@ -448,36 +462,49 @@ export function closeDanglingMarkdownFences(markdown: string): string {
 }
 
 /**
- * `[Renderer]` 将文件预览路径解析为规范化的工作区根路径与工作区相对路径。
+ * `[Renderer]` 将文件预览路径解析为工作区内目标或仓库外外部只读目标。
  *
  * @param workspaceRoot - 当前传入或回退的工作区根路径
- * @param filePath - 目标文件相对或绝对路径
- * @returns 解析成功返回 `{ workspaceRoot, relativePath }`，越界或无法定位返回 `null`
+ * @param filePath - 目标文件相对、绝对或 `~/` 路径
+ * @param baseDir - 可选所在基准目录（支持外部文档内相对路径解析）
+ * @returns 解析成功返回 {@link SnippetReadTarget}，无效或不可达路径返回 `null`
  */
 export function resolveSnippetReadTarget(
   workspaceRoot: string,
   filePath: string,
-): { workspaceRoot: string; relativePath: string } | null {
+  baseDir?: string,
+): SnippetReadTarget | null {
   const session = useSessionStore.getState().view.session;
   const projectCtx = getProjectPathContextSnapshot(session, workspaceRoot);
   const effectiveRoot = workspaceRoot.trim() || projectCtx.focusWorkspaceRoot;
-  if (projectCtx.mounts.length > 0) {
-    const res = resolveWorkspacePathTarget({
-      rawPath: filePath,
-      workspaceRoot: effectiveRoot,
-      mounts: projectCtx.mounts,
-      activeMount: projectCtx.activeMount,
-      projectionDirs: projectCtx.projectionDirs,
-      registeredRepos: projectCtx.registeredRepos,
-    });
-    if (res.kind === 'resolved') {
-      return { workspaceRoot: res.workspaceRoot, relativePath: res.relativePath };
+  const resolved = resolveWorkspaceOrExternalTarget({
+    rawPath: filePath,
+    workspaceRoot: effectiveRoot,
+    baseDir,
+    mounts: projectCtx.mounts,
+    activeMount: projectCtx.activeMount,
+    projectionDirs: projectCtx.projectionDirs,
+    registeredRepos: projectCtx.registeredRepos,
+  });
+  if (resolved.kind === 'workspace') {
+    return {
+      kind: 'workspace',
+      workspaceRoot: resolved.workspaceRoot,
+      relativePath: resolved.relativePath,
+    };
+  }
+  if (resolved.kind === 'external') {
+    if (resolved.matchedRegisteredRepoIsRoot) {
+      return null;
     }
-    return null;
+    return {
+      kind: 'external',
+      externalPath: resolved.externalPath,
+    };
   }
   if (!effectiveRoot) return null;
-  const rel = tryNormalizeWorkspaceRelativePath(effectiveRoot, filePath);
-  return rel ? { workspaceRoot: effectiveRoot, relativePath: rel } : null;
+  const rel = tryNormalizeWorkspaceRelativePath(effectiveRoot, filePath, baseDir);
+  return rel ? { kind: 'workspace', workspaceRoot: effectiveRoot, relativePath: rel } : null;
 }
 
 function isReadWorkspaceFileUnimplemented(error: unknown): boolean {
@@ -540,46 +567,78 @@ function readSnippetFromSessionContext(filePath: string): FileSnippetResult | nu
 // ==============================
 
 /**
- * 默认优先直读工作区文本，按节点与工作区记住旧守护进程的 UNIMPLEMENTED。
+ * 默认优先直读工作区或受控外部只读文本，按节点记住旧守护进程的 UNIMPLEMENTED。
  *
  * @remarks 二进制文件、连接中断与 RPC 失败均回退至最近的会话工具记录。
  */
 export const defaultSessionFileSnippetSource: FileSnippetSource = {
-  async readFileSnippet({ workspaceRoot, filePath }) {
-    const resolvedTarget = resolveSnippetReadTarget(workspaceRoot, filePath);
+  async readFileSnippet({ workspaceRoot, filePath, baseDir }) {
+    const resolvedTarget = resolveSnippetReadTarget(workspaceRoot, filePath, baseDir);
     if (resolvedTarget) {
       const client = getVerdorClient();
       const { activeNodeId, connection } = useConnectionStore.getState();
       const nodeId = activeNodeId ?? deriveNodeIdFromConnection(connection);
-      const unsupportedByNode = unsupportedSnippetsByClient.get(client);
-      if (!unsupportedByNode?.get(nodeId)?.has(resolvedTarget.workspaceRoot)) {
-        try {
-          const response = await client.readWorkspaceFile({
-            workspaceRoot: resolvedTarget.workspaceRoot,
-            relativePath: resolvedTarget.relativePath,
-            maxBytes: 262144,
-            allowBinaryImage: false,
-          });
-          if (!response.isBinary) {
-            return {
-              filePath,
-              content: response.textContent,
-              language: inferLanguageFromPath(filePath),
-              sourceKind: 'workspace_rpc',
-            };
+
+      if (resolvedTarget.kind === 'workspace') {
+        const unsupportedByNode = unsupportedSnippetsByClient.get(client);
+        if (!unsupportedByNode?.get(nodeId)?.has(resolvedTarget.workspaceRoot)) {
+          try {
+            const response = await client.readWorkspaceFile({
+              workspaceRoot: resolvedTarget.workspaceRoot,
+              relativePath: resolvedTarget.relativePath,
+              maxBytes: 262144,
+              allowBinaryImage: false,
+            });
+            if (!response.isBinary) {
+              return {
+                filePath,
+                content: response.textContent,
+                language: inferLanguageFromPath(filePath),
+                sourceKind: 'workspace_rpc',
+              };
+            }
+          } catch (error) {
+            if (isReadWorkspaceFileUnimplemented(error)) {
+              const nodes = unsupportedSnippetsByClient.get(client) ?? new Map<string, Set<string>>();
+              const roots = nodes.get(nodeId) ?? new Set<string>();
+              roots.add(resolvedTarget.workspaceRoot);
+              nodes.set(nodeId, roots);
+              unsupportedSnippetsByClient.set(client, nodes);
+            }
           }
-        } catch (error) {
-          if (isReadWorkspaceFileUnimplemented(error)) {
-            const nodes = unsupportedSnippetsByClient.get(client) ?? new Map<string, Set<string>>();
-            const roots = nodes.get(nodeId) ?? new Set<string>();
-            roots.add(resolvedTarget.workspaceRoot);
-            nodes.set(nodeId, roots);
-            unsupportedSnippetsByClient.set(client, nodes);
+        }
+      } else if (typeof client.readExternalFile === 'function') {
+        const unsupportedNodes = unsupportedExternalByClient.get(client);
+        if (!unsupportedNodes?.has(nodeId)) {
+          try {
+            const response = await client.readExternalFile({
+              path: resolvedTarget.externalPath,
+              maxBytes: 262144,
+              allowBinaryImage: false,
+            });
+            if (!response.isBinary) {
+              const resolvedPath = response.resolvedPath || resolvedTarget.externalPath;
+              return {
+                filePath: resolvedPath,
+                resolvedPath,
+                content: response.textContent,
+                language: inferLanguageFromPath(resolvedPath),
+                sourceKind: 'external_rpc',
+              };
+            }
+          } catch (error) {
+            if (isReadWorkspaceFileUnimplemented(error)) {
+              const nodes = unsupportedExternalByClient.get(client) ?? new Set<string>();
+              nodes.add(nodeId);
+              unsupportedExternalByClient.set(client, nodes);
+            }
           }
         }
       }
     }
-    return readSnippetFromSessionContext(filePath);
+    return readSnippetFromSessionContext(
+      resolvedTarget?.kind === 'external' ? resolvedTarget.externalPath : filePath,
+    );
   },
 };
 

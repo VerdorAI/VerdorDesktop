@@ -43,6 +43,8 @@ export interface ResolvedWorkspaceLinkResult {
   readonly rawTargetPath?: string;
   /** 目标路径是否成功解析并落在当前项目/工作区已授权范围内。 */
   readonly isResolvedInWorkspace: boolean;
+  /** 目标路径是否指向当前选中仓库之外的外部本地路径。 */
+  readonly isExternalTarget?: boolean;
 }
 
 // ==============================
@@ -130,12 +132,55 @@ export function useResolvedWorkspaceLink({
     });
 
     if (resolution.kind !== 'resolved') {
+      if (resolution.externalPath && (route.kind === 'file' || route.kind === 'folder')) {
+        if (route.kind === 'folder' || forceFolder) {
+          return {
+            route: {
+              kind: 'folder' as const,
+              href: route.href,
+              normalizedUrl: resolution.externalPath,
+              displayHost: resolution.externalPath,
+              folder: { folderPath: resolution.externalPath },
+            },
+            workspaceRoot: originRoot,
+            originWorkspaceRoot: originRoot,
+            rawTargetPath,
+            isResolvedInWorkspace: false,
+            isExternalTarget: true,
+            probeTarget: null,
+          };
+        }
+        const lineSuffix =
+          route.file.startLine !== undefined
+            ? route.file.endLine !== undefined &&
+              route.file.endLine !== route.file.startLine
+              ? `#L${route.file.startLine}-L${route.file.endLine}`
+              : `#L${route.file.startLine}`
+            : '';
+        return {
+          route: {
+            ...route,
+            normalizedUrl: `${resolution.externalPath}${lineSuffix}`,
+            file: {
+              ...route.file,
+              filePath: resolution.externalPath,
+            },
+          },
+          workspaceRoot: originRoot,
+          originWorkspaceRoot: originRoot,
+          rawTargetPath,
+          isResolvedInWorkspace: false,
+          isExternalTarget: true,
+          probeTarget: null,
+        };
+      }
       return {
         route,
         workspaceRoot: originRoot,
         originWorkspaceRoot: originRoot,
         rawTargetPath: route.kind === 'fallback_tooltip' ? undefined : rawTargetPath,
         isResolvedInWorkspace: false,
+        isExternalTarget: false,
         probeTarget: null,
       };
     }
@@ -255,6 +300,7 @@ export function useResolvedWorkspaceLink({
       originWorkspaceRoot: originRoot,
       rawTargetPath,
       isResolvedInWorkspace: true,
+      isExternalTarget: false,
       probeTarget: canProbeParent
         ? { workspaceRoot: resolution.workspaceRoot, parentDir }
         : null,
@@ -292,5 +338,6 @@ export function useResolvedWorkspaceLink({
     originWorkspaceRoot: computed.originWorkspaceRoot,
     rawTargetPath: computed.rawTargetPath,
     isResolvedInWorkspace: computed.isResolvedInWorkspace,
+    isExternalTarget: Boolean(computed.isExternalTarget),
   };
 }

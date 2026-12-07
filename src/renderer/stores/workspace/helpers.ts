@@ -3,6 +3,8 @@ import type { PendingReviewComment } from '../workspace.store';
 
 export const FILE_PAGE_BYTES = 256 * 1024;
 export const FILE_PREVIEW_LIMIT = 40;
+/** 外部临时只读文件标签与预览缓存使用的虚拟隔离根键名（绝不传入 Workspace RPC）。 */
+export const EXTERNAL_WORKSPACE_ROOT = '__verdor_external__';
 
 const VIRTUAL_PROJECT_PROJECTION_ROOT_RE = /(?:^|[\\/])\.verdor[\\/]daemon[\\/]p[\\/][a-f0-9]+$/i;
 
@@ -25,7 +27,7 @@ export function isVirtualProjectProjectionRoot(rawPath: string | null | undefine
  */
 export function sanitizeWorkspaceRpcRoot(rawPath: string | null | undefined): string {
   const trimmed = (rawPath || '').trim();
-  if (!trimmed || isVirtualProjectProjectionRoot(trimmed)) {
+  if (!trimmed || trimmed === EXTERNAL_WORKSPACE_ROOT || isVirtualProjectProjectionRoot(trimmed)) {
     return '';
   }
   return trimmed;
@@ -39,6 +41,10 @@ export function isUnimplemented(error: unknown): boolean {
 
 export function workspaceCacheKey(root: string, path: string): string {
   return `${root}::${path}`;
+}
+
+export function externalFileCacheKey(path: string): string {
+  return workspaceCacheKey(EXTERNAL_WORKSPACE_ROOT, path);
 }
 
 export function fileDiffKey(root: string, path: string, staged: boolean): string {

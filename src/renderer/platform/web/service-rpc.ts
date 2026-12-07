@@ -79,6 +79,8 @@ import {
   type ProjectMount__Output,
   type ProjectSummary__Output,
   type ProviderPreset__Output,
+  type ReadExternalFileInput,
+  type ReadExternalFileResult,
   type ReadWorkspaceFileInput,
   type ReadWorkspaceFileResult,
   type RegisteredRepo__Output,
@@ -849,24 +851,18 @@ export async function listDirectoryViaConnect(
   };
 }
 
-/** 读取工作区文件正文或白名单图像内容。 @internal */
-export async function readWorkspaceFileViaConnect(
-  endpoint: ConnectEndpointConfig,
-  req: ReadWorkspaceFileInput,
-): Promise<ReadWorkspaceFileResult> {
-  const res = await invokeConnectUnary<
-    ReadWorkspaceFileInput,
-    {
-      textContent?: string;
-      binaryData?: string | Uint8Array;
-      truncated?: boolean;
-      isBinary?: boolean;
-      detectedMime?: string;
-      totalBytes?: string | number;
-      sha256?: string;
-    }
-  >(endpoint, 'verdor.core.v1.WorkspaceService', 'ReadWorkspaceFile', req);
+interface ConnectReadFilePayload {
+  textContent?: string;
+  binaryData?: string | Uint8Array;
+  truncated?: boolean;
+  isBinary?: boolean;
+  detectedMime?: string;
+  totalBytes?: string | number;
+  sha256?: string;
+  resolvedPath?: string;
+}
 
+function normalizeConnectReadFilePayload(res: ConnectReadFilePayload): ReadWorkspaceFileResult {
   let binaryData: Uint8Array = new Uint8Array(0);
   if (res.binaryData instanceof Uint8Array) {
     binaryData = res.binaryData;
@@ -887,6 +883,37 @@ export async function readWorkspaceFileViaConnect(
     detectedMime: res.detectedMime ?? '',
     totalBytes: Number(res.totalBytes ?? 0) || 0,
     sha256: res.sha256 ?? '',
+  };
+}
+
+/** 读取工作区文件正文或白名单图像内容。 @internal */
+export async function readWorkspaceFileViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: ReadWorkspaceFileInput,
+): Promise<ReadWorkspaceFileResult> {
+  const res = await invokeConnectUnary<ReadWorkspaceFileInput, ConnectReadFilePayload>(
+    endpoint,
+    'verdor.core.v1.WorkspaceService',
+    'ReadWorkspaceFile',
+    req,
+  );
+  return normalizeConnectReadFilePayload(res);
+}
+
+/** 读取工作区之外受控常规外部文件的只读正文或白名单图像内容。 @internal */
+export async function readExternalFileViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: ReadExternalFileInput,
+): Promise<ReadExternalFileResult> {
+  const res = await invokeConnectUnary<ReadExternalFileInput, ConnectReadFilePayload>(
+    endpoint,
+    'verdor.core.v1.WorkspaceService',
+    'ReadExternalFile',
+    req,
+  );
+  return {
+    ...normalizeConnectReadFilePayload(res),
+    resolvedPath: res.resolvedPath ?? '',
   };
 }
 

@@ -331,6 +331,12 @@ export function InlineRefChipLink({
       route={resolved.route}
       linkText={presentation.displayName}
       workspaceRoot={resolved.workspaceRoot}
+      baseDir={baseDir}
+      isExternalFolder={
+        !resolved.isResolvedInWorkspace &&
+        Boolean(resolved.isExternalTarget) &&
+        resolved.route.kind === 'folder'
+      }
       bareTrigger
       onLinkClick={handleClick}
       onOpenInRightSide={handleOpenInRightSide}
@@ -740,7 +746,7 @@ function buildVerdorRehypePlugins({
     const opts = (rawOpts ?? {}) as {
       tagNames?: string[];
       attributes?: Record<string, unknown[]>;
-      protocols?: { href?: string[]; [key: string]: unknown };
+      protocols?: { href?: string[]; src?: string[]; [key: string]: unknown };
       [key: string]: unknown;
     };
     const existingHrefProtocols = Array.isArray(opts.protocols?.href)
@@ -749,6 +755,10 @@ function buildVerdorRehypePlugins({
     const mergedHrefProtocols = Array.from(
       new Set([...existingHrefProtocols, 'file', 'verdor', 'streamdown']),
     );
+    const existingSrcProtocols = Array.isArray(opts.protocols?.src)
+      ? opts.protocols.src
+      : ['http', 'https'];
+    const mergedSrcProtocols = Array.from(new Set([...existingSrcProtocols, 'file']));
     const existingTags = Array.isArray(opts.tagNames) ? opts.tagNames : [];
     const extraTags = [
       ...Object.keys(BASE_ALLOWED_TAGS),
@@ -777,6 +787,7 @@ function buildVerdorRehypePlugins({
         protocols: {
           ...opts.protocols,
           href: mergedHrefProtocols,
+          src: mergedSrcProtocols,
         },
       },
     ]);

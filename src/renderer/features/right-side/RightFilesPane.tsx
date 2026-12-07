@@ -1,9 +1,10 @@
 import * as React from 'react';
-import { AtSign, ChevronsDownUp, ChevronsRight, LocateFixed, RefreshCw } from 'lucide-react';
+import { AtSign, ChevronsDownUp, ChevronsRight, FilePlus2, LocateFixed, RefreshCw } from 'lucide-react';
 import type { DirectoryEntry__Output, MentionCandidate__Output } from '@shared/types/index';
 import { SearchFilterInput } from '@/components/common/SearchFilterInput';
 import { FileTypeColorIcon } from '@/components/icons';
 import { FileTree } from '@/components/ui/file-tree';
+import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
 import { useSessionStore } from '@/stores/session.store';
 import {
   resolveActiveMountForSession,
@@ -13,6 +14,7 @@ import {
 } from '@/stores/project.store';
 import { useUiStore, type RightPaneState } from '@/stores/ui.store';
 import {
+  EXTERNAL_WORKSPACE_ROOT,
   tryNormalizeWorkspaceRelativePath,
   useWorkspaceStore,
   workspaceRelativePath,
@@ -67,10 +69,31 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({ paneIdx, pane, c
   const requests = React.useRef(new Set<string>());
   const revealed = revealFileRequest && revealFileRequest.root === root ? revealFileRequest.path : null;
   const revealNonce = revealFileRequest && revealFileRequest.root === root ? revealFileRequest.nonce : undefined;
+  const activeExternalTab = React.useMemo(
+    () =>
+      pane.selectedItemPath
+        ? pane.openFileTabs.find(
+            (tab) =>
+              (tab.isExternal || tab.root === EXTERNAL_WORKSPACE_ROOT) &&
+              tab.path === pane.selectedItemPath,
+          ) ?? null
+        : null,
+    [pane.openFileTabs, pane.selectedItemPath],
+  );
+  const externalTabs = React.useMemo(
+    () =>
+      pane.openFileTabs.filter(
+        (tab) => tab.isExternal || tab.root === EXTERNAL_WORKSPACE_ROOT,
+      ),
+    [pane.openFileTabs],
+  );
+  const isExternalSheet = Boolean(activeExternalTab);
   const selected =
-    pane.selectedItemPath && root
+    !isExternalSheet && pane.selectedItemPath && root
       ? tryNormalizeWorkspaceRelativePath(root, pane.selectedItemPath)
       : null;
+  const activeSheetRoot = isExternalSheet ? EXTERNAL_WORKSPACE_ROOT : root;
+  const activeSheetPath = isExternalSheet ? activeExternalTab!.path : selected;
   const search = Boolean(pane.fsFilter.trim());
   const flat = search || unsupported;
   const term = search ? query : '';
@@ -78,6 +101,10 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({ paneIdx, pane, c
   const searchCached = useWorkspaceStore((state) => state.mentionsCache[`${root}::${term}::${limit}`]);
   const ws = useWorkspaceStore.getState;
   const ui = useUiStore.getState;
+  const canPickLocalFile =
+    getPlatformCapabilities().runtime === 'electron' &&
+    typeof getVerdorClient().selectFile === 'function';
+  const [isExternalDragOver, setIsExternalDragOver] = React.useState(false);
 
   React.useEffect(() => {
     if (!pane.fsFilter.trim() && query) {
@@ -87,7 +114,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({ paneIdx, pane, c
 
   const openPathsForRoot = React.useMemo(() => {
     const paths = pane.openFileTabs
-      .filter((tab) => !tab.root || tab.root === root)
+      .filter((tab) => !tab.isExternal && tab.root !== EXTERNAL_WORKSPACE_ROOT && (!tab.root || tab.root === root))
       .map((tab) => tab.path);
     if (selected && !paths.includes(selected)) {
       paths.push(selected);
@@ -221,6 +248,55 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({ paneIdx, pane, c
     ? normalizeFileGitStatus(treeEntryGitStatusByPath.get(selected))
     : null;
   const hasSelectedDiff = selectedChanges.length > 0 || Boolean(selectedFallbackGitStatus);
+  const handlePickExternalFile = React.useCallback(async () => {
+    const client = getVerdorClient();
+    if (typeof client.selectFile !== 'function') return;
+    try {
+      const picked = await client.selectFile();
+      if (picked && picked.trim()) {
+        ws().openRightSideForFile(picked.trim(), paneIdx);
+      }
+    } catch {
+      ui().pushToast('打开本地文件选择器失败，请重试', 'error');
+    }
+  }, [paneIdx, ui, ws]);
+
+  const hasDroppedFiles = (event: React.DragEvent): boolean =>
+    Array.from(event.dataTransfer?.types ?? []).includes('Files') ||
+    (event.dataTransfer?.files?.length ?? 0) > 0;
+
+  const handleDragOver = (event: React.DragEvent<HTMLDivElement>) => {
+    if (!hasDroppedFiles(event)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+    if (!isExternalDragOver) setIsExternalDragOver(true);
+  };
+
+  const handleDragLeave = (event: React.DragEvent<HTMLDivElement>) => {
+    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+      setIsExternalDragOver(false);
+    }
+  };
+
+  const handleDrop = (event: React.DragEvent<HTMLDivElement>) => {
+    setIsExternalDragOver(false);
+    const files = event.dataTransfer?.files;
+    if (!files || files.length === 0) return;
+    event.preventDefault();
+    const client = getVerdorClient();
+    let opened = 0;
+    for (const file of Array.from(files)) {
+      const localPath = typeof client.getPathForFile === 'function' ? client.getPathForFile(file).trim() : '';
+      if (localPath) {
+        ws().openRightSideForFile(localPath, paneIdx);
+        opened += 1;
+      }
+    }
+    if (opened === 0) {
+      ui().pushToast('当前浏览器环境暂不支持直接读取拖拽文件的本机路径', 'info');
+    }
+  };
+
   const renderQuote = (entry: Pick<DirectoryEntry__Output, 'isDir' | 'path'>) => entry.isDir ? null : (
     <button type="button" className={cn(action, 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100')}
       title={`引用 ${entry.path}`} aria-label={`引用 ${entry.path}`}
@@ -232,13 +308,30 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({ paneIdx, pane, c
   );
 
   return (
-    <div data-slot="right-files-pane" className={cn('flex min-h-0 flex-1 overflow-hidden', className)}>
+    <div
+      data-slot="right-files-pane"
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+      className={cn(
+        'flex min-h-0 flex-1 overflow-hidden',
+        isExternalDragOver && 'ring-2 ring-inset ring-primary/50 bg-accent/15',
+        className,
+      )}
+    >
       {pane.sheetOpen && (
-        selected ? (
-          <FilePreviewSheet key={`${root}::${selected}`} root={root} path={selected} paneIdx={paneIdx}
-            mode={pane.fsViewMode} hasDiff={hasSelectedDiff}
-            staged={selectedChanges.length > 0 && selectedChanges.every((change) => change.staged)}
-            onQuote={() => quote(selected)} />
+        activeSheetPath ? (
+          <FilePreviewSheet
+            key={`${activeSheetRoot}::${activeSheetPath}`}
+            root={activeSheetRoot}
+            path={activeSheetPath}
+            isExternal={isExternalSheet}
+            paneIdx={paneIdx}
+            mode={pane.fsViewMode}
+            hasDiff={isExternalSheet ? false : hasSelectedDiff}
+            staged={!isExternalSheet && selectedChanges.length > 0 && selectedChanges.every((change) => change.staged)}
+            onQuote={() => quote(activeSheetPath)}
+          />
         ) : (
           <div data-slot="right-files-sheet-empty" className="flex min-w-0 flex-1 flex-col overflow-hidden bg-background">
             <div className="flex h-10 shrink-0 items-center justify-end border-b border-border px-2">
@@ -269,6 +362,18 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({ paneIdx, pane, c
             {activeMount?.mountAlias || getFileBasename(root) || '未关联项目'}
           </span>
           <div className="flex shrink-0 items-center gap-0.5">
+            {canPickLocalFile ? (
+              <button
+                type="button"
+                data-slot="files-open-external-btn"
+                className={action}
+                title="打开外部文件"
+                aria-label="打开外部文件"
+                onClick={() => void handlePickExternalFile()}
+              >
+                <FilePlus2 className="size-3.5" strokeWidth={1.75} />
+              </button>
+            ) : null}
             <button
               type="button"
               data-slot="files-refresh-btn"
@@ -285,7 +390,34 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({ paneIdx, pane, c
           </div>
         </div>
         {!root ? (
-          <UnmountedWorkspaceEmptyState moduleLabel="工作区文件树与源码预览" />
+          <UnmountedWorkspaceEmptyState
+            moduleLabel="工作区文件树与源码预览"
+            onOpenExternalFile={canPickLocalFile ? () => void handlePickExternalFile() : undefined}
+            externalTabsSlot={
+              externalTabs.length > 0 ? (
+                <div
+                  data-slot="external-tabs-quick-list"
+                  className="mt-2 w-full max-w-[260px] space-y-1 text-left"
+                >
+                  <div className="px-1 text-[11px] font-medium text-muted-foreground">
+                    已打开外部文件
+                  </div>
+                  {externalTabs.map((tab) => (
+                    <button
+                      key={tab.path}
+                      type="button"
+                      title={tab.path}
+                      onClick={() => ui().activateFileTabInPane(paneIdx, tab.root, tab.path)}
+                      className="flex w-full items-center gap-1.5 rounded-md border border-border/70 bg-card px-2 py-1 text-left text-[11.5px] text-foreground tx-fast cursor-pointer hover:bg-accent"
+                    >
+                      <FileTypeColorIcon filePath={tab.path} size={13} className="shrink-0" />
+                      <span className="min-w-0 flex-1 truncate font-mono">{getFileBasename(tab.path)}</span>
+                    </button>
+                  ))}
+                </div>
+              ) : null
+            }
+          />
         ) : (
           <>
         <div className="px-2 pb-2">
