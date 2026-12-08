@@ -12,6 +12,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { ModelBrandIcon } from '@/components/icons/index';
+import { StatusMicroBadge, StatusSpine } from '@/components/ui/status-badge';
 import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/ui.store';
 import { ProviderBrandBadge } from './ProviderSelectorPopover';
@@ -577,7 +578,7 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
             data-layout="icon-rail-list-detail"
             onKeyDown={handlePopupKeyDown}
             className={cn(
-              'composer-baseui-popup popover-glass overflow-hidden rounded-xl border text-[12.5px] text-popover-foreground outline-none',
+              'composer-baseui-popup popover-glass overflow-hidden rounded-xl border text-[12.5px] text-popover-foreground outline-none select-none',
               hasProviderRail
                 ? 'w-[min(640px,calc(100vw-24px))]'
                 : 'w-[min(420px,calc(100vw-24px))]',
@@ -629,12 +630,9 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                             : 'text-foreground/80 hover:bg-accent/50 hover:text-foreground',
                         )}
                       >
-                        <span
-                          aria-hidden="true"
-                          className={cn(
-                            'absolute top-1/2 left-0.5 h-4 w-[2px] -translate-y-1/2 rounded-full bg-primary transition-opacity duration-150',
-                            isInspected ? 'opacity-100' : 'opacity-0',
-                          )}
+                        <StatusSpine
+                          tone={isInspected ? (itemNeedsAuth ? 'amber' : 'primary') : 'none'}
+                          className="top-1.5 bottom-1.5"
                         />
                         <ProviderBrandBadge
                           providerId={item.providerId}
@@ -713,23 +711,30 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                                     ) : null}
                                   </div>
                                   {inspectedProvider.authStatus === 'auth_required' ? (
-                                    <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-amber">
-                                      <span aria-hidden="true" className="size-1.5 rounded-full bg-amber" />
-                                      需登录
-                                    </span>
-                                  ) : warmingUp && !isPreviewingOtherInChat && configOptions.length > 0 ? (
-                                    <span
-                                      data-slot="model-config-refreshing-badge"
-                                      className="inline-flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground"
+                                    <StatusMicroBadge
+                                      tone="amber"
+                                      icon={<KeyRound className="size-[10px]" strokeWidth={2} />}
                                     >
-                                      <Loader2 className="size-3 spin-slow text-primary" />
-                                      <span>刷新中</span>
-                                    </span>
+                                      需登录
+                                    </StatusMicroBadge>
+                                  ) : warmingUp && !isPreviewingOtherInChat && configOptions.length > 0 ? (
+                                    <StatusMicroBadge
+                                      data-slot="model-config-refreshing-badge"
+                                      tone="primary"
+                                      icon={<Loader2 className="size-[10px] spin-slow" />}
+                                    >
+                                      刷新中
+                                    </StatusMicroBadge>
                                   ) : isProviderReadOnly && !isPreviewingOtherInChat ? (
-                                    <span className="shrink-0 text-[11px] text-muted-foreground/80">
-                                      当前会话
-                                    </span>
-                                  ) : null}
+                                    <StatusMicroBadge tone="muted">当前会话</StatusMicroBadge>
+                                  ) : (
+                                    <StatusMicroBadge
+                                      tone="primary"
+                                      icon={<Check className="size-[10px]" strokeWidth={2.4} />}
+                                    >
+                                      已就绪
+                                    </StatusMicroBadge>
+                                  )}
                                 </div>
 
                 
@@ -847,12 +852,9 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                                     selected ? 'text-foreground' : 'text-foreground/90',
                                   )}
                                 >
-                                  <span
-                                    aria-hidden="true"
-                                    className={cn(
-                                      'absolute top-1/2 left-0.5 h-4 w-[2px] -translate-y-1/2 rounded-full bg-primary transition-opacity duration-150',
-                                      selected ? 'opacity-100' : 'opacity-0',
-                                    )}
+                                  <StatusSpine
+                                    tone={selected ? 'primary' : 'none'}
+                                    className="top-2 bottom-2"
                                   />
                                   <ModelBrandIcon
                                     modelId={choice.value}
@@ -1280,9 +1282,9 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                                                     )
                                                   }
                                                   className={cn(
-                                                    'inline-flex h-6 shrink-0 items-center gap-1 rounded-md border px-2 text-[11px] font-medium tx-fast cursor-pointer disabled:opacity-55',
+                                                    'inline-flex h-6 shrink-0 items-center gap-1.5 rounded-md border px-2 text-[11px] font-medium tx-fast cursor-pointer disabled:opacity-55',
                                                     isFastActive
-                                                      ? 'border-amber/45 bg-amber/14 text-amber'
+                                                      ? 'border-amber/45 bg-amber/12 text-amber'
                                                       : 'border-[var(--popover-hairline)] bg-background/70 text-muted-foreground hover:text-foreground',
                                                   )}
                                                 >
@@ -1295,6 +1297,16 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                                                     aria-hidden="true"
                                                   />
                                                   <span>Fast</span>
+                                                  <span
+                                                    aria-hidden="true"
+                                                    data-slot="speed-switch-track"
+                                                    className={cn(
+                                                      'inline-flex h-3.5 w-6 shrink-0 items-center rounded-full p-0.5 transition-colors',
+                                                      isFastActive ? 'justify-end bg-amber' : 'justify-start bg-muted',
+                                                    )}
+                                                  >
+                                                    <span className="size-2.5 rounded-full bg-card shadow-2xs" />
+                                                  </span>
                                                 </button>
                                               );
                                             }

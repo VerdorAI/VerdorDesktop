@@ -5,13 +5,13 @@
 import * as React from 'react';
 import { AnimatePresence, m } from 'motion/react';
 import { useNavigate } from '@tanstack/react-router';
+import { Compass, History, Laptop, Sparkles, Wrench } from 'lucide-react';
 import type {
   BootstrapAuthRequiredEvent__Output,
   HarnessKind,
   SessionSummary__Output,
   TurnAttachmentInput,
 } from '@shared/types/index';
-import { VerdorBrandIcon } from '@/components/icons';
 import { AuthGuideCard, PendingFirstTurnDock } from '@/features/approval';
 import { BootstrapTimeline, sanitizeBootstrapCopyText } from '@/features/chat-timeline';
 import {
@@ -129,6 +129,9 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
   const navigate = useNavigate();
 
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
+  const nodes = useConnectionStore((s) => s.nodes);
+  const connectionStatus = useConnectionStore((s) => s.connection.status);
+  const connectionMode = useConnectionStore((s) => s.connection.mode);
   const endpointAddress = useConnectionStore((s) => s.connection.endpointAddress);
   const harnesses = useConnectionStore((s) => s.connection.harnesses);
   const sessions = useSessionStore((s) => s.sessions);
@@ -776,6 +779,37 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
   }, [activeNodeId, navigate]);
 
   const latestSession = sessions[0] ?? null;
+  const activeNode = React.useMemo(
+    () => (activeNodeId ? nodes.find((n) => n.nodeId === activeNodeId) ?? null : null),
+    [activeNodeId, nodes],
+  );
+  const welcomeDeviceLabel =
+    activeNode?.label?.trim() || (connectionMode === 'remote' ? '远端设备' : '本机设备');
+  const welcomeReadinessMeta = React.useMemo(() => {
+    if (connectionStatus === 'connected') {
+      return {
+        label: '已就绪',
+        dotClass: 'bg-primary ring-2 ring-primary/20',
+      };
+    }
+    if (connectionStatus === 'connecting') {
+      return {
+        label: '正在连接',
+        dotClass: 'bg-amber dot-running',
+      };
+    }
+    if (connectionStatus === 'error') {
+      return {
+        label: '连接异常',
+        dotClass: 'bg-destructive',
+      };
+    }
+    return {
+      label: '未连接',
+      dotClass: 'bg-muted-foreground/65',
+    };
+  }, [connectionStatus]);
+
   const activeProviderDisplayName =
     frozenTurn?.providerName || resolveHarnessDisplayName(selectedHarness, harnesses);
 
@@ -796,13 +830,20 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
       onResumeSubmit={handleResumeAuthSubmit}
       onDismiss={handleCancelAndRestoreDraft}
     />
-  ) : isBootstrappingLayout && frozenTurn ? (
-    <PendingFirstTurnDock
-      promptPreview={frozenTurn.payload.prompt}
-      dispatching={bootstrapPhase === 'dispatching'}
-      onCancelAndRestore={handleCancelAndRestoreDraft}
-    />
   ) : null;
+
+  const workRimNode =
+    !authGuide && isBootstrappingLayout && frozenTurn ? (
+      <PendingFirstTurnDock
+        promptPreview={frozenTurn.payload.prompt}
+        dispatching={bootstrapPhase === 'dispatching'}
+        tone={bootstrapPhase === 'failed' ? 'destructive' : 'default'}
+        statusText={
+          bootstrapPhase === 'failed' ? '激活失败 · 首条消息尚未发出，草稿已保留' : undefined
+        }
+        onCancelAndRestore={handleCancelAndRestoreDraft}
+      />
+    ) : null;
 
   return (
     <section
@@ -847,11 +888,28 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
               exit={heroExitAnim}
               transition={welcomeEnterPreset.transition}
               onAnimationComplete={() => clearInlineMotionFilter(heroMotionRef.current)}
-              className="flex flex-col items-center"
+              className="flex flex-col items-center select-none"
             >
-              <VerdorBrandIcon size={38} className="mb-4" />
+              <div
+                data-slot="welcome-status-pill"
+                className="mb-4 inline-flex items-center gap-2 rounded-full border border-border/80 bg-card/85 px-3 py-1 text-[11.5px] text-muted-foreground shadow-2xs"
+              >
+                <span
+                  aria-hidden="true"
+                  className={cn('size-1.5 shrink-0 rounded-full', welcomeReadinessMeta.dotClass)}
+                />
+                <span className="font-serif text-[12.5px] italic text-primary">Verdor</span>
+                <span aria-hidden="true" className="text-border">
+                  ·
+                </span>
+                <span className="font-medium text-foreground/85">{welcomeReadinessMeta.label}</span>
+                <span aria-hidden="true" className="text-border">
+                  ·
+                </span>
+                <span className="max-w-[180px] truncate">{welcomeDeviceLabel}</span>
+              </div>
 
-              <h1 className="font-serif text-[32px] font-medium tracking-[-0.01em] text-foreground">
+              <h1 className="font-serif text-[32px] font-medium tracking-[-0.015em] text-foreground">
                 {resolveTimeGreeting(greetingName)}
               </h1>
               <p className="mt-1.5 text-[14px] text-muted-foreground">
@@ -878,6 +936,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
             onHarnessChange={setSelectedHarness}
             onSubmitDraft={handleSubmitDraft}
             topDockSlot={topDockNode}
+            workRimSlot={workRimNode}
             submitting={isBootstrappingLayout}
             autoFocus={!isBootstrappingLayout}
             placeholder={welcomePlaceholder}
@@ -911,7 +970,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
               exit={heroExitAnim}
               transition={welcomeEnterPreset.transition}
               onAnimationComplete={() => clearInlineMotionFilter(suggestionsMotionRef.current)}
-              className="mt-4 flex flex-wrap justify-center gap-2"
+              className="mt-4 flex flex-wrap justify-center gap-2 select-none"
             >
               <button
                 type="button"
@@ -927,11 +986,27 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                     setSyncVersion((v) => v + 1);
                   }
                 }}
-                className="rounded-full border border-border bg-card px-3.5 py-1.5 text-[13px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                className={cn(
+                  'inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-[12.5px] font-medium tx-fast cursor-pointer',
+                  latestSession
+                    ? 'border-primary/25 bg-primary/10 text-primary hover:bg-primary/15'
+                    : 'border-border bg-card text-muted-foreground hover:bg-accent hover:text-foreground',
+                )}
               >
-                {latestSession
-                  ? `继续「${(latestSession.title || '最近对话').slice(0, 18)}」`
-                  : '梳理项目目录与模块职责'}
+                {latestSession ? (
+                  <History className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                ) : (
+                  <Compass
+                    className="size-3.5 shrink-0 text-primary"
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                  />
+                )}
+                <span>
+                  {latestSession
+                    ? `继续「${(latestSession.title || '最近对话').slice(0, 18)}」`
+                    : '梳理项目目录与模块职责'}
+                </span>
               </button>
 
               <button
@@ -941,18 +1016,45 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                   setDraftMarkup('帮我排查最近的构建或测试报错，定位根因并给出修复方案。');
                   setSyncVersion((v) => v + 1);
                 }}
-                className="rounded-full border border-border bg-card px-3.5 py-1.5 text-[13px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-3.5 py-1.5 text-[12.5px] font-medium text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
               >
-                排查构建或测试报错
+                <Wrench
+                  className="size-3.5 shrink-0 text-muted-foreground"
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
+                <span>排查构建或测试报错</span>
+              </button>
+
+              <button
+                type="button"
+                data-slot="welcome-suggestion-refactor"
+                onClick={() => {
+                  setDraftMarkup('帮我评审近期改动，排查潜在边界问题并给出结构优化建议。');
+                  setSyncVersion((v) => v + 1);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-3.5 py-1.5 text-[12.5px] font-medium text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+              >
+                <Sparkles
+                  className="size-3.5 shrink-0 text-muted-foreground"
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
+                <span>评审与重构近期改动</span>
               </button>
 
               <button
                 type="button"
                 data-slot="welcome-suggestion-connect-remote"
                 onClick={handleOpenConnectNodes}
-                className="rounded-full border border-border bg-card px-3.5 py-1.5 text-[13px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-3.5 py-1.5 text-[12.5px] font-medium text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
               >
-                连接远端设备
+                <Laptop
+                  className="size-3.5 shrink-0 text-muted-foreground"
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
+                <span>连接远端设备</span>
               </button>
             </m.div>
           ) : null}

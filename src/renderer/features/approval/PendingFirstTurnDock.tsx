@@ -1,13 +1,17 @@
 /**
- * `[Renderer]` 冷启动期间停靠于输入舱正上方的首条待发消息暂存卡（`design/0022`）。
+ * `[Renderer]` 冷启动期间贴合于输入舱顶沿的首条待发消息暂存轨（`design/0022`）。
  *
  * @remarks
- * 视觉复用 {@link LocalQueueBar} 的轻盈停靠风格，诚实表达首条消息尚未发往服务端、
- * 正等待工作区与智能体确认就绪，并提供即时「取消并退回编辑」无损保稿恢复入口。
+ * 复用 {@link DockedRim} 顶沿轨原语（`rounded-t-xl border border-b-0`），与
+ * {@link DockedPlanRimBar}、{@link WorkRimBar} 统一为同一套附着家族语言：
+ * 诚实表达首条消息尚未发往服务端、正等待工作区与智能体确认就绪，
+ * 支持 `default`（激活中）、`amber`（待授权）与 `destructive`（激活失败）三种语义色调，
+ * 并提供即时「取消并退回编辑」无损保稿恢复入口。
  */
 
 import * as React from 'react';
 import { Undo2 } from 'lucide-react';
+import { DockedRim, DockedRimRow } from '@/components/ui/docked-rim';
 import { cn } from '@/lib/utils';
 
 // ==============================
@@ -22,65 +26,81 @@ export interface PendingFirstTurnDockProps {
   readonly promptPreview: string;
   /** 是否正处于 `BootstrapReadyEvent` 抵达后的正式发出阶段。 */
   readonly dispatching?: boolean;
+  /** 顶沿轨语义色调（默认 `default`，授权阻塞时可用 `amber`，失败态用 `destructive`）。 */
+  readonly tone?: 'default' | 'amber' | 'destructive';
+  /** 可选自定义顶部状态摘要文案；省略时按 `dispatching` 自动推导。 */
+  readonly statusText?: string;
   /** 点击「取消并退回编辑」恢复草稿的回调。 */
   readonly onCancelAndRestore?: () => void;
   /** 附加样式类名。 */
   readonly className?: string;
 }
 
+const DOT_TONE_CLASS: Readonly<Record<NonNullable<PendingFirstTurnDockProps['tone']>, string>> = {
+  default: 'bg-primary',
+  amber: 'bg-amber',
+  destructive: 'bg-destructive',
+};
+
 /**
- * `[Renderer]` 停靠于冷启动输入舱正上方的首条待发消息卡片。
+ * `[Renderer]` 贴合于冷启动输入舱顶沿的首条待发消息暂存轨（复用 {@link DockedRim}）。
  */
 export const PendingFirstTurnDock: React.FC<PendingFirstTurnDockProps> = ({
   promptPreview,
   dispatching = false,
+  tone = 'default',
+  statusText,
   onCancelAndRestore,
   className,
-}) => (
-  <div
-    data-slot="pending-first-turn-dock"
-    data-dispatching={dispatching ? 'true' : undefined}
-    className={cn(
-      'space-y-1.5 rounded-lg border border-border bg-card/92 px-3 py-2 text-[12px] text-foreground',
-      className,
-    )}
-  >
-    <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
-      <span className="flex min-w-0 items-center gap-2 font-medium text-foreground">
-        <span
-          aria-hidden="true"
-          className={cn(
-            'size-1.5 shrink-0 rounded-full bg-primary',
-            !dispatching && 'dot-running',
-          )}
-        />
-        <span className="truncate">
-          {dispatching
-            ? '环境已就绪 · 正在发出首条消息…'
-            : '待发送 · 等待会话准备就绪后自动发出'}
-        </span>
-      </span>
+}) => {
+  const resolvedStatusText =
+    statusText ??
+    (dispatching
+      ? '环境已就绪 · 正在发出首条消息…'
+      : '待发送 · 等待会话准备就绪后自动发出');
 
-      {onCancelAndRestore && !dispatching ? (
-        <button
-          type="button"
-          data-slot="pending-first-turn-cancel"
-          onClick={onCancelAndRestore}
-          className="inline-flex items-center gap-1 rounded-sm px-2 py-0.5 text-[11px] font-medium text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-        >
-          <Undo2 className="size-3" strokeWidth={1.75} />
-          <span>取消并退回编辑</span>
-        </button>
-      ) : null}
-    </div>
-
-    <div
-      data-slot="pending-first-turn-preview"
-      className="rounded-lg bg-muted/50 px-2.5 py-1.5 text-[12px] text-foreground/90"
-      title={promptPreview}
+  return (
+    <DockedRim
+      tone={tone}
+      data-slot="pending-first-turn-dock"
+      data-dispatching={dispatching ? 'true' : undefined}
+      data-tone={tone}
+      className={className}
     >
-      <p className="line-clamp-2 break-words">{promptPreview}</p>
-    </div>
-  </div>
-);
+      <DockedRimRow className="py-1.5 text-[11.5px]">
+        <span className="flex min-w-0 items-center gap-2 font-medium">
+          <span
+            aria-hidden="true"
+            className={cn(
+              'size-1.5 shrink-0 rounded-full',
+              DOT_TONE_CLASS[tone],
+              !dispatching && tone === 'default' && 'dot-running',
+            )}
+          />
+          <span className="truncate">{resolvedStatusText}</span>
+        </span>
+
+        {onCancelAndRestore && !dispatching ? (
+          <button
+            type="button"
+            data-slot="pending-first-turn-cancel"
+            onClick={onCancelAndRestore}
+            className="inline-flex shrink-0 items-center gap-1 rounded-sm px-2 py-0.5 text-[11px] font-medium text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+          >
+            <Undo2 className="size-3" strokeWidth={1.75} aria-hidden="true" />
+            <span>取消并退回编辑</span>
+          </button>
+        ) : null}
+      </DockedRimRow>
+
+      <div
+        data-slot="pending-first-turn-preview"
+        className="border-t border-border/60 bg-card/75 px-3.5 py-2 text-[12px] text-foreground/90 select-text"
+        title={promptPreview}
+      >
+        <p className="line-clamp-2 break-words">{promptPreview}</p>
+      </div>
+    </DockedRim>
+  );
+};
 PendingFirstTurnDock.displayName = 'PendingFirstTurnDock';

@@ -27,6 +27,8 @@ import {
   Sparkles,
   Terminal,
 } from 'lucide-react';
+import { StatusMicroBadge } from '@/components/ui/status-badge';
+import { TimelineRailLayout } from '@/components/ui/timeline-rail';
 import { formatDurationMs } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import type { BootstrapStepItem } from '@/stores/session/types';
@@ -253,14 +255,13 @@ const BootstrapStepRow: React.FC<BootstrapStepRowProps> = ({
       animate={enterMotion.animate}
       transition={enterMotion.transition}
       onAnimationComplete={enterMotion.onAnimationComplete}
-      className="relative flex gap-2.5 text-[13px]"
+      className="relative flex gap-3 text-[13px]"
     >
-      <div className="flex w-5 shrink-0 flex-col items-center">
-        <span className="flex h-6 items-center justify-center">{renderPhaseIcon(step)}</span>
-        {showConnector ? <span className="mt-0.5 w-px flex-1 bg-border" aria-hidden="true" /> : null}
-      </div>
-
-      <div className={cn('min-w-0 flex-1', showConnector ? 'pb-2.5' : 'pb-0.5')}>
+      <TimelineRailLayout
+        icon={renderPhaseIcon(step)}
+        showConnector={showConnector}
+        connectorSpacing="compact"
+      >
         <div className="flex min-h-6 items-center justify-between gap-2">
           <div className="flex min-w-0 items-baseline gap-2">
             <span
@@ -290,9 +291,11 @@ const BootstrapStepRow: React.FC<BootstrapStepRowProps> = ({
         </div>
 
         {safeErr && step.status === 'failed' ? (
-          <p className="mt-1 text-[12px] leading-relaxed text-destructive/90">{safeErr}</p>
+          <p className="mt-1 text-[12px] leading-relaxed text-destructive/90 select-text">
+            {safeErr}
+          </p>
         ) : null}
-      </div>
+      </TimelineRailLayout>
     </m.div>
   );
 };
@@ -420,16 +423,29 @@ export const BootstrapTimeline: React.FC<BootstrapTimelineProps> = ({
           ) : null}
         </div>
       ) : (
-        <div className="space-y-2.5">
+        <div className="space-y-2.5 select-none">
           <div className="flex items-center justify-between gap-2 text-[12.5px] text-muted-foreground">
-            <span className="truncate">
-              {hasAuthRequired
-                ? `${providerName || '会话'} 等待完成授权`
-                : hasFailure
-                  ? `${providerName || '会话'} 环境激活未完成`
-                  : isBootstrapping
-                    ? `正在激活 ${providerName || '会话'} 会话环境…`
-                    : `${providerName || '会话'} 会话环境已就绪`}
+            <span className="flex min-w-0 items-center gap-2">
+              {hasAuthRequired ? (
+                <StatusMicroBadge tone="amber">需授权</StatusMicroBadge>
+              ) : hasFailure ? (
+                <StatusMicroBadge tone="destructive">未完成</StatusMicroBadge>
+              ) : isBootstrapping ? (
+                <StatusMicroBadge tone="primary" pulseDot>
+                  激活中
+                </StatusMicroBadge>
+              ) : (
+                <StatusMicroBadge tone="primary">已就绪</StatusMicroBadge>
+              )}
+              <span className="truncate">
+                {hasAuthRequired
+                  ? `${providerName || '会话'} 等待完成授权`
+                  : hasFailure
+                    ? `${providerName || '会话'} 环境激活未完成`
+                    : isBootstrapping
+                      ? `正在激活 ${providerName || '会话'} 会话环境…`
+                      : `${providerName || '会话'} 会话环境已就绪`}
+              </span>
             </span>
             {computedTotalMs > 0 ? (
               <span className="shrink-0 font-mono text-[11.5px] tabular">

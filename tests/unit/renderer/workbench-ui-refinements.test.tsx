@@ -9,6 +9,46 @@ import {
 } from '@tanstack/react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+vi.mock('@base-ui/react/popover', async () => {
+  const ReactMod = await vi.importActual<typeof import('react')>('react');
+  const OpenCtx = ReactMod.createContext(false);
+  return {
+    Popover: {
+      Root: ({
+        children,
+        open,
+        defaultOpen,
+      }: {
+        children?: React.ReactNode;
+        open?: boolean;
+        defaultOpen?: boolean;
+      }) =>
+        ReactMod.createElement(
+          OpenCtx.Provider,
+          { value: Boolean(open ?? defaultOpen) },
+          children,
+        ),
+      Trigger: ({
+        children,
+        render: _render,
+        ...rest
+      }: { children?: React.ReactNode; render?: React.ReactNode } & Record<string, unknown>) =>
+        ReactMod.createElement('button', rest, children),
+      Portal: ({ children }: { children?: React.ReactNode }) => {
+        const isOpen = ReactMod.useContext(OpenCtx);
+        return isOpen ? ReactMod.createElement(ReactMod.Fragment, null, children) : null;
+      },
+      Positioner: ({ children }: { children?: React.ReactNode }) =>
+        ReactMod.createElement(ReactMod.Fragment, null, children),
+      Popup: ({
+        children,
+        ...rest
+      }: { children?: React.ReactNode } & Record<string, unknown>) =>
+        ReactMod.createElement('div', rest, children),
+    },
+  };
+});
+
 vi.mock('zustand', async () => {
   const actual = await vi.importActual<typeof import('zustand')>('zustand');
   const createLive: typeof actual.create = ((initializer?: unknown) => {
@@ -48,8 +88,11 @@ import {
   type TimelineTurn,
   type ToolCallTimelineItem,
 } from '@/entities/timeline';
+import { WelcomeStage } from '@/app/layout/WelcomeStage';
+import { PendingFirstTurnDock } from '@/features/approval';
 import {
   ActivityTimeline,
+  BootstrapTimeline,
   DiffFlipCounter,
   DockedPlanRimBar,
   GitTimelineItem,
@@ -59,6 +102,11 @@ import {
   type FloatingPlanEntry,
   type ThinkingTimelineItem,
 } from '@/features/chat-timeline';
+import { ModelConfigPopover } from '@/features/composer/ModelConfigPopover';
+import {
+  type NamedProviderEntry,
+  type SessionConfigOption,
+} from '@/features/composer/providerCatalog';
 import { ProjectTree, SidebarPanel } from '@/features/sidebar';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useProjectStore } from '@/stores/project.store';
@@ -521,5 +569,186 @@ describe('DESIGN.md §8 workbench UI refinements', () => {
     expect(badgeHtml).toContain('animate-pulse');
     expect(badgeHtml).toContain('data-slot="floating-shell"');
     expect(floatingShellVariants({ surface: 'card' })).toContain('rounded-xl');
+  });
+
+  it('§9.1: WelcomeStage renders lightweight readiness status pill and 4 icon-prefixed starter pills', async () => {
+    useConnectionStore.setState((prev) => ({
+      ...prev,
+      activeNodeId: 'local-node',
+      nodes: [
+        {
+          nodeId: 'local-node',
+          label: 'MacBook Pro 本机',
+          mode: 'persistent',
+          transportLabel: 'UDS',
+          endpointAddress: '/tmp/verdor.sock',
+          status: 'connected',
+          connectedAtUnixMs: Date.now(),
+        },
+      ],
+      connection: {
+        ...prev.connection,
+        status: 'connected',
+        mode: 'persistent',
+      },
+    }));
+    useSessionStore.setState((prev) => ({
+      ...prev,
+      sessions: [makeSession({ sessionId: 'sess-recent', title: '打磨工作台设计' })],
+    }));
+
+    const router = await createRouterAt('/nodes/local-node');
+    const html = renderToStaticMarkup(
+      React.createElement(RouterContextProvider, {
+        router,
+        children: React.createElement(WelcomeStage),
+      }),
+    );
+
+    expect(html).toContain('data-slot="welcome-status-pill"');
+    expect(html).toContain('Verdor');
+    expect(html).toContain('已就绪');
+    expect(html).toContain('MacBook Pro 本机');
+    expect(html).toContain('data-slot="welcome-suggestion-primary"');
+    expect(html).toContain('继续「打磨工作台设计」');
+    expect(html).toContain('data-slot="welcome-suggestion-troubleshoot"');
+    expect(html).toContain('data-slot="welcome-suggestion-refactor"');
+    expect(html).toContain('data-slot="welcome-suggestion-connect-remote"');
+  });
+
+  it('§9.2: ModelConfigPopover reuses StatusSpine, StatusMicroBadge, and tactile Fast switch track', () => {
+    const provider: NamedProviderEntry = {
+      providerId: 'claude-code',
+      displayName: 'Claude Code',
+      transportLabel: 'acp',
+      harnessKind: 'HARNESS_KIND_CLAUDE_CODE',
+      available: true,
+      authStatus: 'ready',
+      usesCoreModelCatalog: false,
+      summary: 'Claude Code',
+      capabilities: {
+        supportsDynamicConfig: true,
+        supportsPlan: true,
+        supportsElicitation: true,
+        supportsMultimodalImage: true,
+        supportsSlashCommands: true,
+        supportsSteer: true,
+        supportsFollowUp: true,
+        supportsCheckpointUndo: true,
+        supportsSessionResume: true,
+        supportsStreaming: true,
+        supportsToolApproval: true,
+        supportsModelCatalog: true,
+        supportsSkillIsolation: true,
+        supportsMcpOverride: true,
+      },
+      configOptions: [],
+    };
+    const configOptions: SessionConfigOption[] = [
+      {
+        id: 'model',
+        name: '模型',
+        category: 'model',
+        kind: 'select',
+        currentValue: 'claude-sonnet-4-6',
+        choices: [
+          {
+            value: 'claude-sonnet-4-6',
+            label: 'Claude Sonnet 4.6',
+            providerId: 'anthropic',
+            meta: '200K · 日常编码与评审',
+            reasoning: true,
+          },
+        ],
+      },
+      {
+        id: 'thought_level',
+        name: '思考深度',
+        category: 'thought_level',
+        kind: 'select',
+        currentValue: 'high',
+        choices: [
+          { value: 'low', label: 'Low' },
+          { value: 'medium', label: 'Medium' },
+          { value: 'high', label: 'High' },
+        ],
+      },
+      {
+        id: 'speed',
+        name: '响应速度',
+        category: 'speed',
+        kind: 'select',
+        currentValue: 'fast',
+        choices: [
+          { value: 'standard', label: '标准' },
+          { value: 'fast', label: '极速' },
+        ],
+      },
+    ];
+
+    const html = renderToStaticMarkup(
+      <ModelConfigPopover
+        mode="welcome"
+        provider={provider}
+        providers={[provider]}
+        configOptions={configOptions}
+        defaultOpen
+      />,
+    );
+
+    expect(html).toContain('data-slot="status-spine"');
+    expect(html).toContain('data-slot="status-micro-badge"');
+    expect(html).toContain('已就绪');
+    expect(html).toContain('data-slot="speed-choice-btn"');
+    expect(html).toContain('data-slot="speed-switch-track"');
+    expect(html).toContain('data-fast-active="true"');
+  });
+
+  it('§9.3: PendingFirstTurnDock reuses DockedRim tones and BootstrapTimeline reuses TimelineRailLayout + StatusMicroBadge', () => {
+    const failedDockHtml = renderToStaticMarkup(
+      <PendingFirstTurnDock
+        promptPreview="帮我排查冷启动失败原因"
+        tone="destructive"
+        statusText="激活失败 · 首条消息尚未发出，草稿已保留"
+        onCancelAndRestore={() => {}}
+      />,
+    );
+    expect(failedDockHtml).toContain('data-slot="pending-first-turn-dock"');
+    expect(failedDockHtml).toContain('data-tone="destructive"');
+    expect(failedDockHtml).toContain('rounded-t-xl');
+    expect(failedDockHtml).toContain('border-b-0');
+    expect(failedDockHtml).toContain('data-slot="docked-rim-row"');
+    expect(failedDockHtml).toContain('激活失败 · 首条消息尚未发出，草稿已保留');
+
+    const timelineHtml = renderToStaticMarkup(
+      <BootstrapTimeline
+        providerName="Claude Code"
+        isBootstrapping
+        steps={[
+          {
+            id: 'bs-1',
+            phase: 'project_projection',
+            status: 'completed',
+            target: 'VerdorDesktop',
+            detail: '',
+            durationMs: 36,
+            startedAtMs: 1000,
+          },
+          {
+            id: 'bs-2',
+            phase: 'harness_launch',
+            status: 'running',
+            target: 'Claude Code',
+            detail: '',
+            durationMs: 0,
+            startedAtMs: 1040,
+          },
+        ]}
+      />,
+    );
+    expect(timelineHtml).toContain('data-slot="status-micro-badge"');
+    expect(timelineHtml).toContain('激活中');
+    expect(timelineHtml).toContain('data-slot="bootstrap-step"');
+    expect(timelineHtml).toContain('bg-border');
   });
 });
