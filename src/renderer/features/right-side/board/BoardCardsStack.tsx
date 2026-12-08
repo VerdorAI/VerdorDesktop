@@ -1,3 +1,4 @@
+import type * as React from 'react';
 import { useCallback, useEffect, useMemo } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { selectLiveOverviewSnapshot } from '@/entities/live-overview';
@@ -19,8 +20,34 @@ import { PluginStatusCard } from './PluginStatusCard';
 import { ProjectContextCard } from './ProjectContextCard';
 import { TerminalsCard } from './TerminalsCard';
 
-/** 在内嵌与悬浮看板之间复用同一组语义卡片。 */
-export function BoardCardsStack({ paneIdx = 0, embedded = false }: { paneIdx?: 0 | 1; embedded?: boolean }) {
+export interface BoardCardsStackProps {
+  paneIdx?: 0 | 1;
+  embedded?: boolean;
+  overlay?: boolean;
+  floatingWidthPx?: number;
+  draggingWidth?: boolean;
+  onDockToRight?: () => void;
+  onResetFloatingWidth?: () => void;
+  onFloatingWidthPointerDown?: (edge: 'left' | 'right', event: React.PointerEvent<HTMLDivElement>) => void;
+  onFloatingWidthPointerMove?: (event: React.PointerEvent<HTMLDivElement>) => void;
+  onFloatingWidthPointerUp?: (event: React.PointerEvent<HTMLDivElement>) => void;
+  onFloatingWidthPointerCancel?: () => void;
+}
+
+/** 在内嵌平铺看板与外部裸浮看板之间复用同一组语义卡片。 */
+export function BoardCardsStack({
+  paneIdx = 0,
+  embedded = false,
+  overlay = false,
+  floatingWidthPx,
+  draggingWidth = false,
+  onDockToRight,
+  onResetFloatingWidth,
+  onFloatingWidthPointerDown,
+  onFloatingWidthPointerMove,
+  onFloatingWidthPointerUp,
+  onFloatingWidthPointerCancel,
+}: BoardCardsStackProps) {
   const navigate = useNavigate();
   const { workspaceRoot, canonicalRoot, sessionId } = useTerminalTasks();
   const view = useSessionStore((state) => state.view);
@@ -94,34 +121,125 @@ export function BoardCardsStack({ paneIdx = 0, embedded = false }: { paneIdx?: 0
     [activeNodeId, navigate],
   );
 
-  const snapshot = useMemo(() => selectLiveOverviewSnapshot({
-    view,
-    workspaceRoot,
-    taskWorkspaceRoot: canonicalRoot,
-    gitStatus,
-    sessions,
-    subSessions: activeSubSessions,
-    tasks,
-    pendingApprovalBySession,
-    boardStatusItems,
-    detectedLocalUrls,
-    now: Date.now(),
-    nodeLabel: connection.handshake?.hostname || (connection.status === 'connected' ? connection.transportLabel || '已连接节点' : undefined),
-  }), [view, workspaceRoot, canonicalRoot, gitStatus, sessions, activeSubSessions, tasks, pendingApprovalBySession, boardStatusItems,
-    detectedLocalUrls, connection.handshake?.hostname, connection.status, connection.transportLabel]);
+  const snapshot = useMemo(
+    () =>
+      selectLiveOverviewSnapshot({
+        view,
+        workspaceRoot,
+        taskWorkspaceRoot: canonicalRoot,
+        gitStatus,
+        sessions,
+        subSessions: activeSubSessions,
+        tasks,
+        pendingApprovalBySession,
+        boardStatusItems,
+        detectedLocalUrls,
+        now: Date.now(),
+        nodeLabel:
+          connection.handshake?.hostname ||
+          (connection.status === 'connected' ? connection.transportLabel || '已连接节点' : undefined),
+      }),
+    [
+      view,
+      workspaceRoot,
+      canonicalRoot,
+      gitStatus,
+      sessions,
+      activeSubSessions,
+      tasks,
+      pendingApprovalBySession,
+      boardStatusItems,
+      detectedLocalUrls,
+      connection.handshake?.hostname,
+      connection.status,
+      connection.transportLabel,
+    ],
+  );
+
+  const projectNode = (
+    <ProjectContextCard
+      project={snapshot.project}
+      embedded={embedded}
+      overlay={overlay}
+      floatingWidthPx={floatingWidthPx}
+      draggingWidth={draggingWidth}
+      onDockToRight={onDockToRight}
+      onResetFloatingWidth={onResetFloatingWidth}
+      onFloatingWidthPointerDown={onFloatingWidthPointerDown}
+      onFloatingWidthPointerMove={onFloatingWidthPointerMove}
+      onFloatingWidthPointerUp={onFloatingWidthPointerUp}
+      onFloatingWidthPointerCancel={onFloatingWidthPointerCancel}
+    />
+  );
+
+  const gitNode = (
+    <GitStatusCard
+      git={snapshot.git}
+      paneIdx={paneIdx}
+      workspaceRoot={focusWorkspaceRoot}
+      firstChange={gitStatus?.changes[0]?.path}
+      embedded={embedded}
+      overlay={overlay}
+    />
+  );
+
+  const agentsNode = (
+    <AgentsCard
+      key={sessionId}
+      agents={snapshot.agentsAndWatchers}
+      onFocusSession={handleFocusSubSession}
+      embedded={embedded}
+      overlay={overlay}
+    />
+  );
+
+  const terminalsNode = (
+    <TerminalsCard terminals={snapshot.terminals} paneIdx={paneIdx} embedded={embedded} overlay={overlay} />
+  );
+
+  const deliverablesNode = (
+    <DeliverablesCard items={snapshot.deliverables} paneIdx={paneIdx} embedded={embedded} overlay={overlay} />
+  );
+
+  const statusNode = (
+    <PluginStatusCard
+      items={snapshot.pluginStatuses}
+      workspaceRoot={workspaceRoot}
+      sessionId={sessionId ?? undefined}
+      embedded={embedded}
+      overlay={overlay}
+    />
+  );
+
+  if (embedded) {
+    return (
+      <div
+        data-slot="board-cards-stack"
+        data-board-embedded="true"
+        className="grid min-w-0 grid-cols-1 @min-[600px]:grid-cols-2"
+      >
+        <div className="relative flex min-w-0 flex-col @min-[600px]:after:pointer-events-none @min-[600px]:after:absolute @min-[600px]:after:top-3 @min-[600px]:after:right-0 @min-[600px]:after:bottom-3 @min-[600px]:after:w-px @min-[600px]:after:bg-border/60 @min-[600px]:after:content-[''] @min-[600px]:[&>section:last-child]:after:hidden">
+          {projectNode}
+          {gitNode}
+          {terminalsNode}
+        </div>
+        <div className="flex min-w-0 flex-col [&>section:last-child]:after:hidden">
+          {agentsNode}
+          {deliverablesNode}
+          {statusNode}
+        </div>
+      </div>
+    );
+  }
 
   return (
-    <div className={`grid min-w-0 grid-cols-1 gap-2 ${embedded ? '@min-[600px]:grid-cols-2' : ''}`}>
-      <ProjectContextCard project={snapshot.project} />
-      <GitStatusCard git={snapshot.git} paneIdx={paneIdx} firstChange={gitStatus?.changes[0]?.path} />
-      <AgentsCard
-        key={sessionId}
-        agents={snapshot.agentsAndWatchers}
-        onFocusSession={handleFocusSubSession}
-      />
-      <TerminalsCard terminals={snapshot.terminals} paneIdx={paneIdx} />
-      <DeliverablesCard items={snapshot.deliverables} paneIdx={paneIdx} />
-      <PluginStatusCard items={snapshot.pluginStatuses} workspaceRoot={workspaceRoot} sessionId={sessionId ?? undefined} />
+    <div data-slot="board-cards-stack" data-board-embedded="false" className="flex min-w-0 flex-col gap-2.5">
+      {projectNode}
+      {gitNode}
+      {agentsNode}
+      {terminalsNode}
+      {deliverablesNode}
+      {statusNode}
     </div>
   );
 }

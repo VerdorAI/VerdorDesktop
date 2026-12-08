@@ -257,6 +257,7 @@ export const createPreferencesSidebarSlice: StateCreator<
             ? prefs.boardPlacement
             : 'embedded',
         floatingOverlayHeightPct: clamp(prefs.floatingOverlayHeightPct ?? 30, 20, 85),
+        floatingBoardWidthPx: Math.round(clamp(prefs.floatingBoardWidthPx ?? 356, 300, 520)),
         panes,
         inspectorOpen: rightOpen,
         inspectorWidth: rightBaseWidth,

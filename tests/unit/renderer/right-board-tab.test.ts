@@ -7,6 +7,11 @@ import { extractPreviewPortFromCommand, selectLiveOverviewSnapshot } from '@/ent
 import { classifyActivityStep } from '@/entities/timeline/classifier';
 import { createEmptySessionViewState, type ToolCallTimelineItem } from '@/entities/timeline/types';
 import { resolveBoardLayout } from '@/features/right-side/board/boardPlacement';
+import { GitStatusCard } from '@/features/right-side/board/GitStatusCard';
+import { PluginStatusCard } from '@/features/right-side/board/PluginStatusCard';
+import { ProjectContextCard } from '@/features/right-side/board/ProjectContextCard';
+import { TerminalsCard } from '@/features/right-side/board/TerminalsCard';
+import { RightSideBoardTab } from '@/features/right-side/RightSideBoardTab';
 import { AppearanceSection } from '@/features/settings/sections/AppearanceSection';
 import { SETTINGS_SEARCH_INDEX } from '@/features/settings/searchIndex';
 import { usePluginStore } from '@/stores/plugin.store';
@@ -195,5 +200,126 @@ describe('实况看板聚合与布局', () => {
     const indexItem = SETTINGS_SEARCH_INDEX.find((item) => item.id === 'appearance-board-placement');
     expect(indexItem).toBeDefined();
     expect(indexItem?.rowId).toBe('settings-row-board-placement');
+  });
+
+  it('floatingBoardWidthPx 限幅 [300, 520]，且设置页在悬浮形态下暴露高度滑块与列宽控制', () => {
+    const ui = useUiStore.getState();
+    ui.reset();
+    expect(useUiStore.getState().floatingBoardWidthPx).toBe(356);
+
+    ui.setFloatingBoardWidthPx(220);
+    expect(useUiStore.getState().floatingBoardWidthPx).toBe(300);
+    ui.setFloatingBoardWidthPx(680);
+    expect(useUiStore.getState().floatingBoardWidthPx).toBe(520);
+    ui.setFloatingBoardWidthPx(412);
+    expect(useUiStore.getState().floatingBoardWidthPx).toBe(412);
+
+    ui.setBoardPlacement('floating');
+    const router = createVerdorRouter(undefined, {
+      history: createMemoryHistory({ initialEntries: ['/nodes/local'] }),
+    });
+    const html = renderToStaticMarkup(
+      React.createElement(RouterContextProvider, {
+        router,
+        children: React.createElement(AppearanceSection),
+      }),
+    );
+    expect(html).toContain('data-slot="settings-board-floating-sizing"');
+    expect(html).toContain('data-slot="settings-board-height-range"');
+    expect(html).toContain('data-slot="settings-board-width-value"');
+    expect(html).toContain('356px');
+
+    ui.reset();
+    expect(useUiStore.getState().floatingBoardWidthPx).toBe(356);
+  });
+
+  it('实况看板 v4：内嵌无套娃平铺隐藏滚动条、悬浮首卡可左右调宽、窄宽 Git 纯图标且零工程黑话', () => {
+    useUiStore.getState().reset();
+    const router = createVerdorRouter(undefined, {
+      history: createMemoryHistory({ initialEntries: ['/nodes/local'] }),
+    });
+
+    const embeddedTabHtml = renderToStaticMarkup(
+      React.createElement(RouterContextProvider, {
+        router,
+        children: React.createElement(RightSideBoardTab),
+      }),
+    );
+    expect(embeddedTabHtml).toContain('no-scrollbar');
+    expect(embeddedTabHtml).toContain('data-board-surface="embedded"');
+
+    const floatingProjectHtml = renderToStaticMarkup(
+      React.createElement(ProjectContextCard, {
+        project: {
+          name: 'VerdorDesktop',
+          nodeLabel: '本机',
+          workspaceRoleLabel: '独立工作区',
+          branch: 'feat/live-board-v2',
+          effectiveCwd: '/repo/VerdorDesktop',
+          contextPercent: 42,
+          harnessLabel: 'Claude',
+          modelLabel: 'Sonnet 4.5',
+          instructionFiles: ['AGENTS.md'],
+          tokensLabel: '84k / 200k',
+          costLabel: '$0.38',
+          pendingApprovalCount: 0,
+        },
+        embedded: false,
+        floatingWidthPx: 380,
+      }),
+    );
+    expect(floatingProjectHtml).toContain('data-slot="floating-board-width-handle-left"');
+    expect(floatingProjectHtml).toContain('data-slot="floating-board-width-handle-right"');
+    expect(floatingProjectHtml).not.toContain('Harness');
+
+    const gitHtml = renderToStaticMarkup(
+      React.createElement(GitStatusCard, {
+        git: {
+          isGitRepo: true,
+          branch: 'feat/live-board-v2',
+          summary: '4 个文件待提交',
+          ahead: 2,
+          behind: 1,
+          dirtyCount: 4,
+          workspaceRoleLabel: '特性分支',
+        },
+        paneIdx: 0,
+        embedded: true,
+      }),
+    );
+    expect(gitHtml).toContain('data-slot="board-git-actions"');
+    expect(gitHtml).toContain('@[360px]:inline');
+    expect(gitHtml).not.toContain('> Diff<');
+
+    const terminalsHtml = renderToStaticMarkup(
+      React.createElement(TerminalsCard, {
+        terminals: [
+          {
+            taskId: 't1',
+            title: 'pnpm dev',
+            command: 'pnpm dev',
+            scope: 'agent',
+            previewUrl: 'http://127.0.0.1:5173',
+            previewPort: '5173',
+            uptimeLabel: '5m',
+            running: true,
+          },
+        ],
+        paneIdx: 0,
+        embedded: true,
+      }),
+    );
+    expect(terminalsHtml).toContain(':5173');
+    expect(terminalsHtml).not.toContain('Agent PTY');
+    expect(terminalsHtml).not.toContain('User PTY');
+
+    const statusHtml = renderToStaticMarkup(
+      React.createElement(PluginStatusCard, {
+        items: [],
+        workspaceRoot: '/repo',
+        embedded: true,
+      }),
+    );
+    expect(statusHtml).not.toContain('board.status@v1');
   });
 });

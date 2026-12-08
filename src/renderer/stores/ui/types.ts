@@ -291,6 +291,8 @@ export interface UiStoreState {
   boardPlacement: BoardPlacement;
   /** 实况看板窄屏覆盖悬浮高度百分比（限幅 `[20, 85]`，默认 `30`）。 */
   floatingOverlayHeightPct: number;
+  /** 实况看板外部悬浮宽度像素值（限幅 `[300, 520]`，默认 `356`）。 */
+  floatingBoardWidthPx: number;
   /** 右侧双分栏状态数组 `[pane0, pane1]`。 */
   panes: [RightPaneState, RightPaneState];
   /** 最近一次跨分栏页签迁移信号（供 `useBrowserStore` 等订阅者区分关闭与跨栏转移）。 */
@@ -462,6 +464,8 @@ export interface UiStoreState {
   setBoardPlacement: (placement: BoardPlacement) => void;
   /** 调节实况看板外部覆盖悬浮高度百分比（限幅 `[20, 85]`）并异步持久化。 */
   setFloatingOverlayHeightPct: (pct: number) => void;
+  /** 调节实况看板外部悬浮宽度像素值（限幅 `[300, 520]`）并异步持久化。 */
+  setFloatingBoardWidthPx: (widthPx: number) => void;
   /** 对话冷启动完成进入会话时，按 `boardPlacement` 设置默认展开内部看板或保持悬浮看板并收起残留右侧文件系统。 */
   applySessionStartBoard: () => void;
 

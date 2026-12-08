@@ -69,6 +69,7 @@ export const useUiStore = create<UiStoreState>((set, get, api) => ({
   splitRatio: SPLIT_RATIO_DEFAULT,
   boardPlacement: 'embedded',
   floatingOverlayHeightPct: 30,
+  floatingBoardWidthPx: 356,
   panes: createInitialRightPanes(),
   lastTabTransfer: null,
 
@@ -134,6 +135,7 @@ export const useUiStore = create<UiStoreState>((set, get, api) => ({
       splitRatio: SPLIT_RATIO_DEFAULT,
       boardPlacement: 'embedded',
       floatingOverlayHeightPct: 30,
+      floatingBoardWidthPx: 356,
       panes: createInitialRightPanes(),
       lastTabTransfer: null,
       rightSidePluginSlots: {},

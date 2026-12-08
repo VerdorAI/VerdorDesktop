@@ -254,6 +254,15 @@ export function sanitizePreferences(
       Math.min(85, Math.round(input.floatingOverlayHeightPct)),
     );
   }
+  if (
+    typeof input.floatingBoardWidthPx === 'number' &&
+    Number.isFinite(input.floatingBoardWidthPx)
+  ) {
+    sanitized.floatingBoardWidthPx = Math.max(
+      300,
+      Math.min(520, Math.round(input.floatingBoardWidthPx)),
+    );
+  }
   if (input.markdownPreset !== undefined && VALID_MARKDOWN_PRESETS.has(input.markdownPreset)) {
     sanitized.markdownPreset = input.markdownPreset;
   }

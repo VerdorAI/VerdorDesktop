@@ -51,6 +51,7 @@ type RightPanesActions = Pick<
   | 'setSplitRatio'
   | 'setBoardPlacement'
   | 'setFloatingOverlayHeightPct'
+  | 'setFloatingBoardWidthPx'
   | 'applySessionStartBoard'
   | 'openModuleInPane'
   | 'closeTabInPane'
@@ -507,6 +508,14 @@ export const createRightPanesSlice: StateCreator<
     set({ floatingOverlayHeightPct });
     void getVerdorClient()
       .updatePreferences({ floatingOverlayHeightPct })
+      .catch(() => {});
+  },
+
+  setFloatingBoardWidthPx: (widthPx) => {
+    const floatingBoardWidthPx = Math.round(clamp(widthPx, 300, 520));
+    set({ floatingBoardWidthPx });
+    void getVerdorClient()
+      .updatePreferences({ floatingBoardWidthPx })
       .catch(() => {});
   },
 

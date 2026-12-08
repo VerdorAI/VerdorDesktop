@@ -876,6 +876,8 @@ export interface DesktopPreferences {
   boardPlacement?: 'embedded' | 'floating';
   /** 实况看板在窄对话宽度下外部覆盖悬浮的默认高度百分比（`20`–`85`，默认 `30`）。 */
   floatingOverlayHeightPct?: number;
+  /** 实况看板外部悬浮态宽度像素值（`300`–`520`，默认 `356`，可拖动首张项目卡左右调节）。 */
+  floatingBoardWidthPx?: number;
   /** Markdown 排版风格预设（`design/0023`，默认 `'crisp'`）。 */
   markdownPreset?: MarkdownTypographyPreset;
   /** Markdown 阅读字号尺度（`design/0023`，默认 `'md'`）。 */

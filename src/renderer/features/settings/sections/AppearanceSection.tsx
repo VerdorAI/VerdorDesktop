@@ -115,6 +115,10 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({ focusRowId
   const setChatStageStyle = useUiStore((s) => s.setChatStageStyle);
   const boardPlacement = useUiStore((s) => s.boardPlacement);
   const setBoardPlacement = useUiStore((s) => s.setBoardPlacement);
+  const floatingOverlayHeightPct = useUiStore((s) => s.floatingOverlayHeightPct);
+  const setFloatingOverlayHeightPct = useUiStore((s) => s.setFloatingOverlayHeightPct);
+  const floatingBoardWidthPx = useUiStore((s) => s.floatingBoardWidthPx);
+  const setFloatingBoardWidthPx = useUiStore((s) => s.setFloatingBoardWidthPx);
 
   const petPlacement = usePetStore((s) => s.placement);
   const setPetPlacement = usePetStore((s) => s.setPlacement);
@@ -232,7 +236,7 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({ focusRowId
           focused={focusRowId === 'settings-row-board-placement'}
           dataSlot="settings-board-placement"
           title="实况看板形态"
-          description="新对话启动完成后默认按此形态展开实况看板，可停靠右侧面板或悬浮于对话区"
+          description="可停靠于右侧面板（纯净平铺）或以悬浮卡片组呈现在对话区；悬浮尺寸与高度均在此统一调节"
         >
           <SettingsSegmentedControl
             value={boardPlacement}
@@ -240,6 +244,62 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({ focusRowId
             onChange={setBoardPlacement}
             ariaLabel="实况看板形态"
           />
+        </SettingsRow>
+
+        <SettingsRow
+          rowId="settings-row-board-floating-sizing"
+          focused={focusRowId === 'settings-row-board-floating-sizing'}
+          dataSlot="settings-board-floating-sizing"
+          title="悬浮看板尺寸"
+          description={
+            boardPlacement === 'floating'
+              ? '调节窄屏覆盖悬浮高度与卡片列宽；悬浮态也可直接左右拖拽首张「项目」卡片调宽'
+              : '切换为悬浮看板后生效；调节窄屏覆盖悬浮高度与卡片列宽，也可拖动首张「项目」卡片调宽'
+          }
+        >
+          <div
+            className={`flex flex-wrap items-center justify-end gap-2 transition-opacity duration-150 ${
+              boardPlacement === 'floating' ? 'opacity-100' : 'opacity-65'
+            }`}
+          >
+            <div className="flex items-center gap-1.5 rounded-md border border-border/70 bg-muted/40 px-2 py-1">
+              <span className="text-[11px] text-muted-foreground">覆盖高度</span>
+              <input
+                type="range"
+                min={20}
+                max={85}
+                step={5}
+                value={floatingOverlayHeightPct}
+                aria-label="悬浮看板覆盖高度"
+                data-slot="settings-board-height-range"
+                onChange={(event) => setFloatingOverlayHeightPct(Number(event.target.value))}
+                className="h-1.5 w-20 cursor-pointer accent-primary"
+              />
+              <span className="w-8 text-right font-mono text-[11px] tabular-nums text-primary">
+                {floatingOverlayHeightPct}%
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1.5 rounded-md border border-border/70 bg-muted/40 px-2 py-1">
+              <span className="text-[11px] text-muted-foreground">列宽</span>
+              <span
+                data-slot="settings-board-width-value"
+                className="font-mono text-[11px] tabular-nums text-foreground"
+              >
+                {floatingBoardWidthPx}px
+              </span>
+              {floatingBoardWidthPx !== 356 ? (
+                <button
+                  type="button"
+                  data-slot="settings-board-width-reset"
+                  onClick={() => setFloatingBoardWidthPx(356)}
+                  className="rounded px-1 py-0.5 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
+                >
+                  复位
+                </button>
+              ) : null}
+            </div>
+          </div>
         </SettingsRow>
 
         <SettingsRow

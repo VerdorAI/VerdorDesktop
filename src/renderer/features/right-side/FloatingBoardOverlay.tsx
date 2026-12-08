@@ -1,80 +1,183 @@
-import { useRef, useState } from 'react';
-import { PanelRight } from 'lucide-react';
+import { useCallback, useRef, useState } from 'react';
 import { useUiStore } from '@/stores/ui.store';
 import { BoardCardsStack } from './board/BoardCardsStack';
-import { boardActionClass } from './board/BoardCard';
 import { resolveBoardLayout, useDesktopBoardLayout } from './board/boardPlacement';
 
 function clampHeight(value: number) {
   return Math.round(Math.max(20, Math.min(85, value)));
 }
 
+function clampWidth(value: number, maxWidth: number) {
+  return Math.round(Math.max(300, Math.min(maxWidth, value)));
+}
+
 /**
- * 对话区实况看板。宿主需提供定位上下文与可用高度，并允许宽屏态在 flex 行中占列。
+ * 对话区外部悬浮实况看板。
+ * 宽屏独立占列、窄屏 30% 覆盖悬浮；彻底隐藏右侧 y 轴滚动条，并支持直接左右拖拽第一张「项目」卡片调宽。
  */
 export function FloatingBoardOverlay({ chatAvailWidth }: { chatAvailWidth: number }) {
   const placement = useUiStore((state) => state.boardPlacement);
   const heightPct = useUiStore((state) => state.floatingOverlayHeightPct);
+  const widthPx = useUiStore((state) => state.floatingBoardWidthPx);
   const desktop = useDesktopBoardLayout();
   const layout = resolveBoardLayout(placement, chatAvailWidth, desktop);
-  const overlay = useRef<HTMLElement>(null);
-  const drag = useRef<{ pointer: number; startY: number; pct: number; height: number } | null>(null);
+  const overlayRef = useRef<HTMLElement>(null);
+  const heightDragRef = useRef<{ pointer: number; startY: number; pct: number; height: number } | null>(null);
+  const widthDragRef = useRef<{
+    pointer: number;
+    edge: 'left' | 'right';
+    startX: number;
+    startWidth: number;
+    maxWidth: number;
+  } | null>(null);
+
   const [draftPct, setDraftPct] = useState<number | null>(null);
-  if (layout === 'embedded') return null;
+  const [draftWidthPx, setDraftWidthPx] = useState<number | null>(null);
 
   const covered = layout === 'overlay';
-  const pct = draftPct ?? heightPct;
-  const dock = () => {
+  const maxWidth = covered ? 460 : 520;
+  const activePct = draftPct ?? heightPct;
+  const activeWidthPx = clampWidth(draftWidthPx ?? widthPx, maxWidth);
+
+  const handleDock = useCallback(() => {
     const ui = useUiStore.getState();
     ui.setBoardPlacement('embedded');
     const paneIdx = ui.rightSplit && ui.panes[1].activeTab === 'board' ? 1 : 0;
     ui.openModuleInPane(paneIdx, 'board');
-  };
+  }, []);
+
+  const handleResetWidth = useCallback(() => {
+    setDraftWidthPx(null);
+    useUiStore.getState().setFloatingBoardWidthPx(356);
+  }, []);
+
+  const handleWidthPointerDown = useCallback(
+    (edge: 'left' | 'right', event: React.PointerEvent<HTMLDivElement>) => {
+      if (event.button !== 0 || widthDragRef.current) return;
+      event.preventDefault();
+      event.currentTarget.setPointerCapture(event.pointerId);
+      widthDragRef.current = {
+        pointer: event.pointerId,
+        edge,
+        startX: event.clientX,
+        startWidth: activeWidthPx,
+        maxWidth,
+      };
+      setDraftWidthPx(activeWidthPx);
+    },
+    [activeWidthPx, maxWidth],
+  );
+
+  const handleWidthPointerMove = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    const drag = widthDragRef.current;
+    if (!drag || drag.pointer !== event.pointerId) return;
+    const dx = drag.edge === 'right' ? event.clientX - drag.startX : drag.startX - event.clientX;
+    setDraftWidthPx(clampWidth(drag.startWidth + dx, drag.maxWidth));
+  }, []);
+
+  const handleWidthPointerUp = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    const drag = widthDragRef.current;
+    if (!drag || drag.pointer !== event.pointerId) return;
+    const dx = drag.edge === 'right' ? event.clientX - drag.startX : drag.startX - event.clientX;
+    const finalWidth = clampWidth(drag.startWidth + dx, drag.maxWidth);
+    widthDragRef.current = null;
+    setDraftWidthPx(null);
+    useUiStore.getState().setFloatingBoardWidthPx(finalWidth);
+  }, []);
+
+  const handleWidthPointerCancel = useCallback(() => {
+    widthDragRef.current = null;
+    setDraftWidthPx(null);
+  }, []);
+
+  if (layout === 'embedded') return null;
+
   const dragHeight = (clientY: number) => {
-    const start = drag.current;
-    return start ? clampHeight(start.pct + (clientY - start.startY) * 100 / start.height) : pct;
+    const start = heightDragRef.current;
+    return start ? clampHeight(start.pct + ((clientY - start.startY) * 100) / start.height) : activePct;
   };
 
   return (
-    <aside ref={overlay} aria-label="悬浮实况看板"
-      className={`group/board z-20 flex min-h-0 w-[348px] max-w-[calc(100%_-_1rem)] flex-col ${covered ? 'absolute right-2 top-2' : 'relative shrink-0'}`}
-      style={covered ? { height: `${pct}%` } : undefined}>
-      <button type="button" title="停靠右侧" aria-label="停靠右侧" onClick={dock}
-        className={`${boardActionClass} absolute right-3 top-1 z-10 bg-card opacity-0 group-hover/board:opacity-100 focus-visible:opacity-100`}>
-        <PanelRight className="size-3.5" />
-      </button>
-      <div className={`min-h-0 flex-1 overflow-y-auto ${covered ? 'pb-6 [mask-image:linear-gradient(to_bottom,black_calc(100%_-_24px),transparent)]' : 'pb-2'}`}>
-        <BoardCardsStack />
+    <aside
+      ref={overlayRef}
+      data-slot="floating-board-overlay"
+      data-board-layout={layout}
+      aria-label="悬浮实况看板"
+      className={`z-[var(--z-side-float)] flex min-h-0 max-w-[calc(100%_-_1rem)] select-none flex-col ${
+        covered ? 'absolute right-2.5 top-1' : 'relative shrink-0 pr-3 pl-2 pt-3 pb-4'
+      }`}
+      style={{
+        width: `${activeWidthPx}px`,
+        ...(covered ? { height: `${activePct}%`, minHeight: '172px', maxHeight: 'calc(100% - 140px)' } : {}),
+      }}
+    >
+      <div
+        data-slot="floating-board-scroll"
+        className={`no-scrollbar min-h-0 flex-1 overflow-y-auto ${
+          covered
+            ? 'px-1.5 pt-3 pb-6 [mask-image:linear-gradient(to_bottom,black_calc(100%_-_28px),transparent)]'
+            : 'px-0.5 pb-2'
+        }`}
+      >
+        <BoardCardsStack
+          embedded={false}
+          overlay={covered}
+          floatingWidthPx={activeWidthPx}
+          draggingWidth={draftWidthPx !== null}
+          onDockToRight={handleDock}
+          onResetFloatingWidth={handleResetWidth}
+          onFloatingWidthPointerDown={handleWidthPointerDown}
+          onFloatingWidthPointerMove={handleWidthPointerMove}
+          onFloatingWidthPointerUp={handleWidthPointerUp}
+          onFloatingWidthPointerCancel={handleWidthPointerCancel}
+        />
       </div>
-      {covered && (
-        <div role="slider" aria-label="悬浮看板高度" aria-orientation="vertical"
-          aria-valuemin={20} aria-valuemax={85} aria-valuenow={pct} aria-valuetext={`${pct}%`} tabIndex={0}
-          className="group flex h-3 shrink-0 cursor-row-resize touch-none items-center justify-center rounded-md focus-visible:outline-2 focus-visible:outline-primary"
+
+      {covered ? (
+        <div
+          role="slider"
+          aria-label="悬浮看板高度"
+          aria-orientation="vertical"
+          aria-valuemin={20}
+          aria-valuemax={85}
+          aria-valuenow={activePct}
+          aria-valuetext={`${activePct}%`}
+          tabIndex={0}
+          title="上下拖拽调节覆盖高度（双击切换 36% / 70%）"
+          className="group relative flex h-4 shrink-0 cursor-row-resize touch-none items-center justify-center rounded-md focus-visible:outline-2 focus-visible:outline-primary"
+          onDoubleClick={() => useUiStore.getState().setFloatingOverlayHeightPct(activePct <= 48 ? 70 : 36)}
           onPointerDown={(event) => {
-            const height = overlay.current?.parentElement?.clientHeight ?? 0;
-            if (event.button !== 0 || !height || drag.current) return;
+            const height = overlayRef.current?.parentElement?.clientHeight ?? 0;
+            if (event.button !== 0 || !height || heightDragRef.current) return;
             event.currentTarget.setPointerCapture(event.pointerId);
-            drag.current = { pointer: event.pointerId, startY: event.clientY, pct, height };
+            heightDragRef.current = { pointer: event.pointerId, startY: event.clientY, pct: activePct, height };
           }}
           onPointerMove={(event) => {
-            if (drag.current?.pointer === event.pointerId) setDraftPct(dragHeight(event.clientY));
+            if (heightDragRef.current?.pointer === event.pointerId) setDraftPct(dragHeight(event.clientY));
           }}
           onPointerUp={(event) => {
-            if (drag.current?.pointer !== event.pointerId) return;
+            if (heightDragRef.current?.pointer !== event.pointerId) return;
             useUiStore.getState().setFloatingOverlayHeightPct(dragHeight(event.clientY));
-            drag.current = null;
+            heightDragRef.current = null;
             setDraftPct(null);
           }}
-          onLostPointerCapture={() => { drag.current = null; setDraftPct(null); }}
+          onLostPointerCapture={() => {
+            heightDragRef.current = null;
+            setDraftPct(null);
+          }}
           onKeyDown={(event) => {
-            const next = { ArrowDown: pct - 2, ArrowUp: pct + 2, Home: 20, End: 85 }[event.key];
+            const next = { ArrowDown: activePct - 2, ArrowUp: activePct + 2, Home: 20, End: 85 }[event.key];
             if (next === undefined) return;
             event.preventDefault();
             useUiStore.getState().setFloatingOverlayHeightPct(clampHeight(next));
-          }}>
-          <span className="h-0.5 w-8 rounded-full bg-border group-hover:bg-primary" aria-hidden="true" />
+          }}
+        >
+          <span
+            className="h-[3px] w-10 rounded-full bg-muted-foreground/40 transition-[width,background-color] duration-150 group-hover:w-14 group-hover:bg-primary"
+            aria-hidden="true"
+          />
         </div>
-      )}
+      ) : null}
     </aside>
   );
 }
