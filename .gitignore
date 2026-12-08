@@ -5,7 +5,8 @@ out/
 release/
 resources/bin/
 
-# Local IDE & OS files
+# Local IDE, design scratch & OS files
+.stitch/
 .DS_Store
 .idea/
 .vscode/
