@@ -1,7 +1,9 @@
 import { VERDOR_PROTOCOL_VERSION } from '../../../shared/proto-types';
 import type {
+  CheckDaemonUpdateResponse__Output,
   HandshakeResponse__Output,
   HarnessInfo__Output,
+  UpdateDaemonResponse__Output,
   WarmupHarnessInput,
   WarmupHarnessResponse__Output,
 } from '../../../shared/types';
@@ -138,6 +140,94 @@ export class NodeRpcService {
           );
         },
       );
+    });
+  }
+
+  /**
+   * 经由已连 Daemon 代查自身可用更新（供公网受限或浏览器 CORS 兜底）。
+   */
+  public checkDaemonUpdate(
+    channel?: string,
+    nodeId?: string,
+  ): Promise<CheckDaemonUpdateResponse__Output> {
+    const conn = this.pool.require('NodeService', nodeId);
+    return new Promise((resolve, reject) => {
+      conn.node.checkDaemonUpdate(
+        { channel: channel ?? '' },
+        conn.buildMetadata(),
+        conn.buildCallOptions(10_000),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          if (!res) {
+            reject(new Error('Empty CheckDaemonUpdateResponse from VerdorDaemon'));
+            return;
+          }
+          resolve(res);
+        },
+      );
+    });
+  }
+
+  /**
+   * 经由 `NodeService.UpdateDaemon` Server-Streaming 触发已连 Daemon 自主验签升级与锁接力重启。
+   */
+  public updateDaemon(
+    req: { readonly channel?: string; readonly forceWhenBusy?: boolean; readonly restart?: boolean },
+    onProgress: (frame: UpdateDaemonResponse__Output) => void,
+    nodeId?: string,
+  ): Promise<UpdateDaemonResponse__Output | null> {
+    const conn = this.pool.require('NodeService', nodeId);
+    return new Promise((resolve, reject) => {
+      const stream = conn.node.updateDaemon(
+        {
+          channel: req.channel ?? '',
+          forceWhenBusy: Boolean(req.forceWhenBusy),
+          restart: req.restart ?? true,
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(5 * 60_000),
+      );
+
+      let lastFrame: UpdateDaemonResponse__Output | null = null;
+      let restartObserved = false;
+      let settled = false;
+
+      const finish = (err?: Error) => {
+        if (settled) return;
+        settled = true;
+        if (err) {
+          reject(err);
+        } else {
+          resolve(lastFrame);
+        }
+      };
+
+      stream.on('data', (frame: UpdateDaemonResponse__Output) => {
+        lastFrame = frame;
+        if (
+          frame.stage === 'DAEMON_UPDATE_STAGE_RESTARTING' ||
+          Boolean(frame.restartScheduled)
+        ) {
+          restartObserved = true;
+        }
+        onProgress(frame);
+      });
+
+      stream.on('end', () => {
+        finish();
+      });
+
+      stream.on('error', (err: Error & { code?: number }) => {
+        // 服务端在发出 RESTARTING 后优雅关机可能导致流提前断连，此时视为预期重启完成
+        if (restartObserved) {
+          finish();
+          return;
+        }
+        finish(formatGrpcError(err));
+      });
     });
   }
 }

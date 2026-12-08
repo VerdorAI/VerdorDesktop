@@ -20,6 +20,8 @@ export interface GetConfigSummaryResponse {
   'harnesses'?: (_verdor_core_v1_HarnessConfigSummary)[];
   'globalInstruction'?: (_verdor_core_v1_InstructionSnapshotMeta | null);
   'bambooCapabilities'?: (_verdor_core_v1_BambooCapabilitiesConfig | null);
+  'updateChannel'?: (string);
+  'allowRemoteUpdate'?: (boolean);
 }
 
 export interface GetConfigSummaryResponse__Output {
@@ -37,4 +39,6 @@ export interface GetConfigSummaryResponse__Output {
   'harnesses': (_verdor_core_v1_HarnessConfigSummary__Output)[];
   'globalInstruction': (_verdor_core_v1_InstructionSnapshotMeta__Output | null);
   'bambooCapabilities': (_verdor_core_v1_BambooCapabilitiesConfig__Output | null);
+  'updateChannel': (string);
+  'allowRemoteUpdate': (boolean);
 }

@@ -83,6 +83,7 @@ export class EphemeralSidecar {
   private proc: ChildProcess | null = null;
   private tmpDir: string | null = null;
   private socketPath: string | null = null;
+  private binaryPath: string | null = null;
   private pid: number | null = null;
 
   /**
@@ -92,6 +93,15 @@ export class EphemeralSidecar {
    */
   public getPid(): number | null {
     return this.pid;
+  }
+
+  /**
+   * 获取本次临时边车实际启动所使用的可执行文件绝对路径。
+   *
+   * @returns 当前运行中边车的二进制路径；未启动或已停止时返回 `null`
+   */
+  public getBinaryPath(): string | null {
+    return this.binaryPath;
   }
 
   /**
@@ -168,6 +178,7 @@ export class EphemeralSidecar {
     this.proc = child;
     this.tmpDir = tmpDir;
     this.socketPath = socketPath;
+    this.binaryPath = path.resolve(options.binaryPath);
     this.pid = child.pid ?? null;
 
     let stderrTail = '';
@@ -278,6 +289,7 @@ export class EphemeralSidecar {
     }
 
     this.pid = null;
+    this.binaryPath = null;
 
     const sockPath = this.socketPath;
     this.socketPath = null;

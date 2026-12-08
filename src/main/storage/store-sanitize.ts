@@ -56,11 +56,22 @@ export function writeJsonAtomically(filePath: string, payload: unknown): void {
     `.verdor-tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`,
   );
   const serialized = `${JSON.stringify(payload, null, 2)}\n`;
-  fs.writeFileSync(tmpPath, serialized, { encoding: 'utf8', mode: 0o600 });
-  if (process.platform !== 'win32') {
-    fs.chmodSync(tmpPath, 0o600);
+  try {
+    fs.writeFileSync(tmpPath, serialized, { encoding: 'utf8', mode: 0o600 });
+    if (process.platform !== 'win32') {
+      fs.chmodSync(tmpPath, 0o600);
+    }
+    fs.renameSync(tmpPath, filePath);
+  } catch (err) {
+    try {
+      if (fs.existsSync(tmpPath)) {
+        fs.rmSync(tmpPath, { force: true });
+      }
+    } catch {
+      // 忽略清理临时文件时的次生异常，保留原始写入错误
+    }
+    throw err;
   }
-  fs.renameSync(tmpPath, filePath);
 }
 
 /**
@@ -261,6 +272,19 @@ export function sanitizePreferences(
   const sanitizedFonts = sanitizeFontPreferences(input.fonts);
   if (sanitizedFonts) {
     sanitized.fonts = sanitizedFonts;
+  }
+  if (
+    input.updateChannel === 'stable' ||
+    input.updateChannel === 'beta' ||
+    input.updateChannel === 'nightly'
+  ) {
+    sanitized.updateChannel = input.updateChannel;
+  }
+  if (typeof input.customDaemonBinPath === 'string') {
+    const trimmedBin = input.customDaemonBinPath.trim();
+    if (trimmedBin.length > 0 && trimmedBin.length <= 1024 && !/[\r\n\0]/.test(trimmedBin)) {
+      sanitized.customDaemonBinPath = trimmedBin;
+    }
   }
 
   return sanitized;

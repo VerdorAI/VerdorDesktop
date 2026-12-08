@@ -60,6 +60,7 @@ export class WebStreamHub {
   private readonly bootstrapStreams = new Map<string, AbortController>();
   private readonly backgroundStreams = new Map<string, AbortController>();
   private noticeStream: AbortController | null = null;
+  private internalNoticeObserver: ((frame: NoticeFrame__Output) => void) | null = null;
   private readonly frameBatcher: RendererStreamBatcher;
 
   /**
@@ -87,9 +88,15 @@ export class WebStreamHub {
     }
   }
 
+  /** 设置内部通知观察者（不计入外部监听器计数，用于更新桥接等内部子系统消费归一化公告帧）。 */
+  setInternalNoticeObserver(observer: ((frame: NoticeFrame__Output) => void) | null): void {
+    this.internalNoticeObserver = observer;
+  }
+
   /** 将守护进程通知帧归一化后分发给全部通知监听器（兼容 camelCase 与 snake_case 载荷）。 */
   ingestNoticeFrame(raw: NoticeFrame__Output | Record<string, unknown>): void {
     const normalized = normalizeNoticeFrame(raw);
+    this.internalNoticeObserver?.(normalized);
     for (const listener of this.noticeListeners) {
       listener(normalized);
     }
@@ -931,6 +938,7 @@ const NOTICE_PAYLOAD_MAPPINGS: ReadonlyArray<
   ['workspaceFsChanged', 'workspace_fs_changed'],
   ['projectTopologyChanged', 'project_topology_changed'],
   ['subSessionChanged', 'sub_session_changed'],
+  ['daemonUpdate', 'daemon_update'],
 ];
 
 const SESSION_EVENT_MAPPINGS: ReadonlyArray<
@@ -1129,6 +1137,15 @@ export function normalizeNoticeFrame(
           approvalId: String(ar.approvalId ?? ar.approval_id ?? ''),
           decision: ar.decision ?? 'APPROVAL_DECISION_KIND_UNSPECIFIED',
           resolvedByClientId: String(ar.resolvedByClientId ?? ar.resolved_by_client_id ?? ''),
+        };
+      } else if (camelKey === 'daemonUpdate') {
+        const du = val as Record<string, unknown>;
+        normalized.daemonUpdate = {
+          daemonEpoch: String(du.daemonEpoch ?? du.daemon_epoch ?? ''),
+          stage: du.stage ?? 'DAEMON_UPDATE_STAGE_UNSPECIFIED',
+          targetVersion: String(du.targetVersion ?? du.target_version ?? ''),
+          triggeredByClientId: String(du.triggeredByClientId ?? du.triggered_by_client_id ?? ''),
+          message: String(du.message ?? ''),
         };
       } else {
         normalized[camelKey] = val;

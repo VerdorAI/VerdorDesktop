@@ -12,7 +12,11 @@ export interface ProtoGrpcType {
     core: {
       v1: {
         ApprovalDecisionKind: EnumTypeDefinition
+        CheckDaemonUpdateRequest: MessageTypeDefinition
+        CheckDaemonUpdateResponse: MessageTypeDefinition
         CommandAckStatus: EnumTypeDefinition
+        DaemonInstallKind: EnumTypeDefinition
+        DaemonUpdateStage: EnumTypeDefinition
         HandshakeRequest: MessageTypeDefinition
         HandshakeResponse: MessageTypeDefinition
         HarnessCapabilities: MessageTypeDefinition
@@ -29,6 +33,8 @@ export interface ProtoGrpcType {
         TaskScope: EnumTypeDefinition
         TaskStatus: EnumTypeDefinition
         TurnStatus: EnumTypeDefinition
+        UpdateDaemonRequest: MessageTypeDefinition
+        UpdateDaemonResponse: MessageTypeDefinition
         UsageMetrics: MessageTypeDefinition
         WarmupHarnessRequest: MessageTypeDefinition
         WarmupHarnessResponse: MessageTypeDefinition

@@ -10,6 +10,7 @@
  */
 
 export { WebConnectAdapter, createWebAdapter, type WebAdapterOptions } from './adapter';
+export { WebUpdaterBridge, type WebUpdaterBridgeDeps } from './updater';
 export {
   WEB_HUB_ACCESS_TOKEN_REFRESH_LEAD_MS,
   WEB_HUB_LOGOUT_REVOKE_TIMEOUT_MS,

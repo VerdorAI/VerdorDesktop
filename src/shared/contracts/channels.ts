@@ -231,10 +231,18 @@ export const IPC_INVOKE = {
   updaterGetState: 'verdor:updater:get-state',
   /** UpdaterService：向 VerdorIndex `/update/api/v1/check-batch` 发起联合更新检查。 */
   updaterCheckAll: 'verdor:updater:check-all',
+  /** UpdaterService：切换并持久化更新频道，随后重新执行联合更新检查。 */
+  updaterSetChannel: 'verdor:updater:set-channel',
   /** UpdaterService：触发桌面端安装包下载或跳转官方发版页。 */
   updaterDownloadDesktop: 'verdor:updater:download-desktop',
   /** UpdaterService：安装包就绪后退出并执行升级替换。 */
   updaterQuitAndInstall: 'verdor:updater:quit-and-install',
+  /** UpdaterService：按当前连接拓扑触发已连设备服务的安全更新与重启。 */
+  updaterUpdateService: 'verdor:updater:update-service',
+  /** UpdaterService：首次启动缺少本地内核时按平台下载、验签并落盘至 `~/.verdor/bin/`。 */
+  updaterBootstrapDaemon: 'verdor:updater:bootstrap-daemon',
+  /** UpdaterService：打开系统文件选择器以手动指定本地已有服务可执行文件。 */
+  updaterSelectDaemonBinary: 'verdor:updater:select-daemon-binary',
 
   /** HubService：读取当前脱敏 VerdorHub 会话摘要。 */
   hubGetSession: 'verdor:hub:get-session',

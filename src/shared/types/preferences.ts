@@ -24,6 +24,7 @@ import type { ResolvedModelMetadata__Output } from '../gen/verdor/core/v1/Resolv
 import type { ResolveModelMetadataResponse__Output } from '../gen/verdor/core/v1/ResolveModelMetadataResponse';
 import type { SetProviderAuthResponse__Output } from '../gen/verdor/core/v1/SetProviderAuthResponse';
 import type { TestProviderConnectionResponse__Output } from '../gen/verdor/core/v1/TestProviderConnectionResponse';
+import type { UpdateChannel } from '../contracts/apis/updater';
 import type { ConnectionMode, RemoteTransportKind } from './connection';
 
 // ==============================
@@ -283,6 +284,7 @@ export interface UpdateSettingsInput {
   readonly hubEndpoint?: string;
   readonly socketPath?: string;
   readonly bambooCapabilities?: BambooCapabilitiesInput | null;
+  readonly updateChannel?: string;
 }
 
 /**
@@ -473,6 +475,8 @@ export function normalizeConfigSummaryResponse(
       : [],
     globalInstruction: raw?.globalInstruction ?? null,
     bambooCapabilities: normalizeBambooCapabilities(raw?.bambooCapabilities),
+    updateChannel: raw?.updateChannel ?? '',
+    allowRemoteUpdate: Boolean(raw?.allowRemoteUpdate),
   };
 }
 
@@ -882,4 +886,8 @@ export interface DesktopPreferences {
   chatStageStyle?: ChatStageStyle;
   /** 三域字体适配与代码排版偏好（`design/0024`，缺省时全部回退至各域默认值）。 */
   fonts?: DesktopFontPreferences;
+  /** 持久化更新频道偏好（`'stable' | 'beta' | 'nightly'`；未保存时按版本号预发布段推导默认值）。 */
+  updateChannel?: UpdateChannel;
+  /** 用户通过首次引导手动选择的本机服务可执行文件绝对路径（非敏感路径元数据）。 */
+  customDaemonBinPath?: string;
 }

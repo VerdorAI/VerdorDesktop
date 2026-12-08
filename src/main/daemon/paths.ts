@@ -28,6 +28,15 @@ export interface ResolvedVerdorPaths {
   /** `~/.verdor` 根配置目录路径。 */
   verdorRootDir: string;
 
+  /** `~/.verdor/bin` 本机统一托管的可执行内核目录路径（`0700`）。 */
+  binDir: string;
+
+  /** `~/.verdor/bin/verdor`（Windows 为 `verdor.exe`）托管本地内核二进制路径。 */
+  managedDaemonBinFile: string;
+
+  /** `~/.verdor/bin/daemon-manifest.json` 托管本地内核辅助元数据文件路径（`0600`）。 */
+  managedDaemonManifestFile: string;
+
   /** `~/.verdor/daemon` 守护进程运行目录路径。 */
   daemonDir: string;
 
@@ -174,6 +183,12 @@ export function resolveVerdorPaths(options?: {
   const homeDir = path.resolve(options?.homeDir?.trim() || os.homedir());
   const hostHash = computeHostHash(options?.machineId);
   const verdorRootDir = path.join(homeDir, '.verdor');
+  const binDir = path.join(verdorRootDir, 'bin');
+  const managedDaemonBinFile = path.join(
+    binDir,
+    process.platform === 'win32' ? 'verdor.exe' : 'verdor',
+  );
+  const managedDaemonManifestFile = path.join(binDir, 'daemon-manifest.json');
   const daemonDir = path.join(verdorRootDir, 'daemon');
   const hostDir = path.join(daemonDir, 'hosts', hostHash);
   const desktopDir = path.join(verdorRootDir, 'desktop');
@@ -181,6 +196,9 @@ export function resolveVerdorPaths(options?: {
   return {
     homeDir,
     verdorRootDir,
+    binDir,
+    managedDaemonBinFile,
+    managedDaemonManifestFile,
     daemonDir,
     hostHash,
     hostDir,

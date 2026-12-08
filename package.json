@@ -1,9 +1,6 @@
 {
   "name": "verdor-desktop",
   "version": "0.2.1-rc.2",
-  "verdor": {
-    "daemonVersion": "0.2.1-rc.4"
-  },
   "private": true,
   "main": "dist/main/index.cjs",
   "description": "Verdor (幽篁) Electron desktop shell communicating with VerdorDaemon over verdor.core.v1 gRPC",
@@ -15,8 +12,7 @@
     "build:electron": "node scripts/build-electron.mjs",
     "build:renderer": "vite build",
     "build": "pnpm run build:electron && pnpm run build:renderer",
-    "prepare:daemon": "node scripts/prepare-daemon-sidecar.mjs",
-    "pack:dir": "pnpm run build && pnpm run prepare:daemon && electron-builder --dir",
+    "pack:dir": "pnpm run build && electron-builder --dir",
     "dev:renderer": "vite",
     "start": "pnpm run build && electron .",
     "test": "vitest run",

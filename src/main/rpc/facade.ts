@@ -3,6 +3,7 @@ import type {
   AttachProjectMountInput,
   AttachProjectMountResult,
   BackgroundTaskSummary__Output,
+  CheckDaemonUpdateResponse__Output,
   ControlBackgroundResponse__Output,
   CreateProjectInput,
   CreateSessionInput,
@@ -84,6 +85,7 @@ import type {
   UpdateImportedPluginInput,
   UpdateImportedPluginResult,
   TranslateProjectPathsInput,
+  UpdateDaemonResponse__Output,
   UpdateSessionMetadataInput,
   UpdateSettingsInput,
   UpsertModelProviderInput,
@@ -344,6 +346,23 @@ export class VerdorRpcFacade extends EventEmitter {
     nodeId?: string,
   ): Promise<WarmupHarnessResponse__Output> {
     return this.nodeService.warmupHarness(req, nodeId);
+  }
+
+  /** 经由已连 Daemon 查询其自身可用版本更新，详见 {@link NodeRpcService.checkDaemonUpdate}。 */
+  public checkDaemonUpdate(
+    channel?: string,
+    nodeId?: string,
+  ): Promise<CheckDaemonUpdateResponse__Output> {
+    return this.nodeService.checkDaemonUpdate(channel, nodeId);
+  }
+
+  /** 经由流式 RPC 触发已连 Daemon 自主验签升级与锁接力重启，详见 {@link NodeRpcService.updateDaemon}。 */
+  public updateDaemon(
+    req: { readonly channel?: string; readonly forceWhenBusy?: boolean; readonly restart?: boolean },
+    onProgress: (frame: UpdateDaemonResponse__Output) => void,
+    nodeId?: string,
+  ): Promise<UpdateDaemonResponse__Output | null> {
+    return this.nodeService.updateDaemon(req, onProgress, nodeId);
   }
 
   /** 启动全局通知流订阅（`afterNoticeId` 默认 `0`），详见 {@link RpcStreamHub.startWatchNotices}。 */

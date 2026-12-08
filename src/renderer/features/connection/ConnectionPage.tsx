@@ -1,11 +1,13 @@
 import * as React from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { ArrowLeft, Check, Copy, Info, Loader2, Unplug } from 'lucide-react';
+import type { DaemonBootstrapState } from '@shared/contracts/desktop-api';
 import type { LocalRuntimeLaunchMode } from '@shared/types/index';
 import { AsyncActionButton, StatusIndicator } from '@/components/common';
 import { VerdorBrandIcon } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
+import { getVerdorClient } from '@/platform';
 import { getPlatformCapabilities } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useUiStore } from '@/stores/ui.store';
@@ -134,8 +136,43 @@ export const ConnectionPage: React.FC<ConnectionPageProps> = ({ onConnected, cla
     React.useState<LocalRuntimeLaunchMode>(storedLaunchMode);
   const [onboardingError, setOnboardingError] = React.useState<string | null>(null);
   const [manualSelectOpen, setManualSelectOpen] = React.useState(false);
+  const [bootstrapState, setBootstrapState] = React.useState<DaemonBootstrapState | null>(null);
+  const [selectBinaryError, setSelectBinaryError] = React.useState<string | null>(null);
   const manualNodesRef = React.useRef<HTMLElement | null>(null);
   const autoProbedRef = React.useRef(false);
+  const autoBootstrapAttemptedRef = React.useRef(false);
+
+  const updater = React.useMemo(() => {
+    try {
+      return getVerdorClient().updater;
+    } catch {
+      return undefined;
+    }
+  }, []);
+
+  React.useEffect(() => {
+    if (!updater) {
+      return;
+    }
+    let mounted = true;
+    void updater
+      .getUpdateState()
+      .then((snap) => {
+        if (mounted) {
+          setBootstrapState(snap.bootstrap);
+        }
+      })
+      .catch(() => {});
+    const unsub = updater.onUpdateStateChanged((snap) => {
+      if (mounted) {
+        setBootstrapState(snap.bootstrap);
+      }
+    });
+    return () => {
+      mounted = false;
+      unsub();
+    };
+  }, [updater]);
 
   React.useEffect(() => {
     setSelectedLaunchMode(storedLaunchMode);
@@ -155,6 +192,70 @@ export const ConnectionPage: React.FC<ConnectionPageProps> = ({ onConnected, cla
       void probeLocalDaemon().catch(() => {});
     }
   }, [capabilities.canProbeLocalDaemon, probeLocalDaemon, probeResult, probingLocal]);
+
+  // 首次引导且探测确认本机既无运行中服务也无可用程序时，自动触发一次按需下载准备
+  React.useEffect(() => {
+    if (
+      !updater ||
+      onboardingCompleted ||
+      !capabilities.canSpawnSidecar ||
+      !probeResult ||
+      probeResult.alive ||
+      probeResult.daemonBinaryPath ||
+      autoBootstrapAttemptedRef.current
+    ) {
+      return;
+    }
+    autoBootstrapAttemptedRef.current = true;
+    void updater
+      .bootstrapLocalDaemon()
+      .then((res) => {
+        setBootstrapState(res);
+        if (res.status === 'ready') {
+          void probeLocalDaemon().catch(() => {});
+        }
+      })
+      .catch(() => {});
+  }, [
+    capabilities.canSpawnSidecar,
+    onboardingCompleted,
+    probeLocalDaemon,
+    probeResult,
+    updater,
+  ]);
+
+  const handleRetryBootstrap = React.useCallback(() => {
+    if (!updater) return;
+    setSelectBinaryError(null);
+    setOnboardingError(null);
+    void updater
+      .bootstrapLocalDaemon()
+      .then((res) => {
+        setBootstrapState(res);
+        if (res.status === 'ready') {
+          void probeLocalDaemon().catch(() => {});
+        }
+      })
+      .catch(() => {});
+  }, [probeLocalDaemon, updater]);
+
+  const handleSelectLocalBinary = React.useCallback(() => {
+    if (!updater) return;
+    setSelectBinaryError(null);
+    setOnboardingError(null);
+    void updater
+      .selectLocalDaemonBinary()
+      .then((res) => {
+        if (res.selected) {
+          void probeLocalDaemon().catch(() => {});
+        } else if (res.error) {
+          setSelectBinaryError(res.error);
+        }
+      })
+      .catch((err) => {
+        setSelectBinaryError(err instanceof Error ? err.message : String(err));
+      });
+  }, [probeLocalDaemon, updater]);
 
   const handleConnected = React.useCallback(
     (nodeId: string, options?: { syncLaunchMode?: LocalRuntimeLaunchMode }) => {
@@ -194,6 +295,20 @@ export const ConnectionPage: React.FC<ConnectionPageProps> = ({ onConnected, cla
     setOnboardingError(null);
     setLocalLaunchMode(selectedLaunchMode);
     try {
+      if (
+        updater &&
+        probeResult &&
+        !probeResult.alive &&
+        !probeResult.daemonBinaryPath &&
+        bootstrapState?.status !== 'ready'
+      ) {
+        const prepared = await updater.bootstrapLocalDaemon();
+        setBootstrapState(prepared);
+        if (prepared.status !== 'ready') {
+          return;
+        }
+        await probeLocalDaemon().catch(() => {});
+      }
       const next = await connectLocalByPreference(selectedLaunchMode);
       if (next.status === 'connected') {
         const nodeId = useConnectionStore.getState().activeNodeId;
@@ -307,6 +422,10 @@ export const ConnectionPage: React.FC<ConnectionPageProps> = ({ onConnected, cla
             error={onboardingError}
             onSaveAndEnter={handleSaveAndEnter}
             onExploreManualNodes={handleExploreManualNodes}
+            bootstrapState={bootstrapState}
+            selectBinaryError={selectBinaryError}
+            onRetryBootstrap={handleRetryBootstrap}
+            onSelectLocalBinary={handleSelectLocalBinary}
           />
 
           <section

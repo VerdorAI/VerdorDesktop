@@ -11,6 +11,7 @@ export interface UpdateSettingsRequest {
   'hubEndpoint'?: (string);
   'socketPath'?: (string);
   'bambooCapabilities'?: (_verdor_core_v1_BambooCapabilitiesConfig | null);
+  'updateChannel'?: (string);
   '_defaultProvider'?: "defaultProvider";
   '_defaultModel'?: "defaultModel";
   '_defaultThinkingLevel'?: "defaultThinkingLevel";
@@ -18,6 +19,7 @@ export interface UpdateSettingsRequest {
   '_directEnabled'?: "directEnabled";
   '_hubEndpoint'?: "hubEndpoint";
   '_socketPath'?: "socketPath";
+  '_updateChannel'?: "updateChannel";
 }
 
 export interface UpdateSettingsRequest__Output {
@@ -29,6 +31,7 @@ export interface UpdateSettingsRequest__Output {
   'hubEndpoint'?: (string);
   'socketPath'?: (string);
   'bambooCapabilities': (_verdor_core_v1_BambooCapabilitiesConfig__Output | null);
+  'updateChannel'?: (string);
   '_defaultProvider'?: "defaultProvider";
   '_defaultModel'?: "defaultModel";
   '_defaultThinkingLevel'?: "defaultThinkingLevel";
@@ -36,4 +39,5 @@ export interface UpdateSettingsRequest__Output {
   '_directEnabled'?: "directEnabled";
   '_hubEndpoint'?: "hubEndpoint";
   '_socketPath'?: "socketPath";
+  '_updateChannel'?: "updateChannel";
 }

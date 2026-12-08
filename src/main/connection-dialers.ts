@@ -93,7 +93,7 @@ export async function dialPersistentDaemon(
   const bin = ctx.resolveDaemonBinary();
   if (!bin) {
     throw new Error(
-      '未找到 verdor 可执行文件。请设置 VERDOR_DAEMON_BIN 或将 verdor 加入 PATH。',
+      '[DAEMON_BINARY_MISSING] 尚未准备本机运行服务程序，可自动下载安装或手动选择本地程序。',
     );
   }
 
@@ -146,7 +146,7 @@ export async function dialEphemeralSidecar(
   const bin = ctx.resolveDaemonBinary();
   if (!bin) {
     throw new Error(
-      '未找到 verdor 可执行文件，无法启动临时边车模式。请设置 VERDOR_DAEMON_BIN 或将 verdor 加入 PATH。',
+      '[DAEMON_BINARY_MISSING] 尚未准备本机运行服务程序，可自动下载安装或手动选择本地程序。',
     );
   }
 

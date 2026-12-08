@@ -1,6 +1,8 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import type { EndpointRecord } from '../../shared/types';
+import { resolveVerdorPaths } from './paths';
 
 // ==============================
 // 导出端点读取、二进制定位与 Proto 路径解析
@@ -60,102 +62,146 @@ export function readEndpointRecord(endpointFile: string): EndpointRecord | null 
 }
 
 /**
- * `[Main]` `findVerdorDaemonBinary` 的可选定位参数。
+ * `[Main]` {@link findVerdorDaemonBinary} 的可选定位参数。
  */
 export interface FindDaemonBinaryOptions {
-  /** 显式覆盖 Electron 打包资源目录（默认为 `process.resourcesPath`）。 */
-  readonly resourcesPath?: string;
+  /** 覆盖用户主目录（用于定位 `~/.verdor/bin/verdor(.exe)`，缺省取 `os.homedir()`）。 */
+  readonly homeDir?: string;
+  /** 显式覆盖是否为打包运行态（打包态下不探测开发期同级仓 `../VerdorDaemon/bin`）。 */
+  readonly isPackaged?: boolean;
+  /** 覆盖环境变量（便于单元测试隔离 `VERDOR_DAEMON_BIN` 与 `PATH`）。 */
+  readonly env?: NodeJS.ProcessEnv;
 }
 
 /**
- * `[Main]` 从打包资源目录 `resources/bin` 安全定位随桌面包默认内嵌的 `verdor` 二进制。
+ * `[Main]` 安全定位统一托管在 `~/.verdor/bin/verdor(.exe)` 的本地内核二进制。
  *
  * @remarks
- * 安全边界（`design/0021` & `plan/0027`）：
- * 使用 `fs.lstatSync` 严格拒绝符号链接与非常规文件，防止局部目录替换劫持。
+ * 安全边界（`design/0036`）：
+ * 依次对 `~/.verdor`、`~/.verdor/bin` 与目标文件执行 `fs.lstatSync`，**严格拒绝符号链接与非常规文件**，
+ * 并在 Unix 平台校验 `X_OK` 执行权限位。
  *
- * @param resourcesPath - 可选资源根目录，默认取 `process.resourcesPath`
- * @returns 校验为可执行常规文件的内嵌二进制绝对路径；不存在或不安全时返回 `null`
+ * @param homeDir - 可选主目录覆写，默认取 `os.homedir()`
+ * @returns 校验为可执行常规文件的绝对路径；不存在或不安全时返回 `null`
  */
-export function resolveBundledDaemonBinary(
-  resourcesPath = typeof process.resourcesPath === 'string' ? process.resourcesPath : '',
-): string | null {
-  if (!resourcesPath || !resourcesPath.trim()) {
-    return null;
-  }
-  const binName = process.platform === 'win32' ? 'verdor.exe' : 'verdor';
-  const binDir = path.join(path.resolve(resourcesPath.trim()), 'bin');
+export function resolveManagedDaemonBinary(homeDir?: string): string | null {
+  const paths = resolveVerdorPaths({ homeDir: homeDir?.trim() || os.homedir() });
   try {
-    const dirStat = fs.lstatSync(binDir);
+    const rootStat = fs.lstatSync(paths.verdorRootDir);
+    if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
+      return null;
+    }
+    const dirStat = fs.lstatSync(paths.binDir);
     if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
       return null;
     }
   } catch {
     return null;
   }
-  const candidate = path.join(binDir, binName);
-  return isRegularExecutableFile(candidate) ? candidate : null;
+  return isRegularExecutableFile(paths.managedDaemonBinFile) ? paths.managedDaemonBinFile : null;
+}
+
+/**
+ * `[Main]` 严格校验指定路径是否为非符号链接的可执行常规文件。
+ */
+export function isRegularExecutableFile(candidate: string): boolean {
+  try {
+    const stat = fs.lstatSync(candidate);
+    if (stat.isSymbolicLink() || !stat.isFile()) {
+      return false;
+    }
+    if (process.platform === 'win32') {
+      return true;
+    }
+    fs.accessSync(candidate, fs.constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
  * `[Main]` 按固定优先级定位本地 `verdor` 守护进程可执行文件。
  *
  * @remarks
- * 查找优先级依次为：
+ * 查找优先级依次为（`design/0036`）：
  * 1. 环境变量 `VERDOR_DAEMON_BIN`；
- * 2. 调用方显式传入的 `extraCandidates`；
- * 3. 桌面安装包默认内嵌的同版本资源二进制 `process.resourcesPath/bin/verdor(.exe)`（经 `lstatSync` 拒绝符号链接）；
- * 4. 基于当前工作目录与源码/打包目录相对定位的同级仓库 `VerdorDaemon/bin`；
- * 5. 系统 `PATH` 环境变量目录（在 `win32` 下自动匹配 `verdor.exe`，其余平台校验 `X_OK` 执行权限）。
+ * 2. 调用方显式传入的 `extraCandidates`（如用户通过首次引导手选的本地程序）；
+ * 3. 统一托管路径 `~/.verdor/bin/verdor(.exe)`（经 `fs.lstatSync` 严格拒绝符号链接与非常规文件）；
+ * 4. 系统 `PATH` 环境变量目录（在 `win32` 下自动匹配 `verdor.exe`，其余平台校验 `X_OK` 执行权限）；
+ * 5. 非打包开发态下的同级源码仓库 `../VerdorDaemon/bin/verdor(.exe)`。
  *
  * @param extraCandidates - 可选额外候选可执行文件路径列表，默认空数组
- * @param options - 可选资源目录覆写参数（用于打包与单元测试注入）
+ * @param options - 可选主目录、打包态与环境变量覆写参数
  * @returns 首个校验为可执行常规文件的绝对路径；全部未命中时返回 `null`
  */
 export function findVerdorDaemonBinary(
   extraCandidates: string[] = [],
   options: FindDaemonBinaryOptions = {},
 ): string | null {
+  const env = options.env ?? process.env;
   const binName = process.platform === 'win32' ? 'verdor.exe' : 'verdor';
-  const candidates: string[] = [];
+  const strictCandidates: string[] = [];
+  const relaxedCandidates: string[] = [];
 
-  if (process.env.VERDOR_DAEMON_BIN?.trim()) {
-    candidates.push(path.resolve(process.env.VERDOR_DAEMON_BIN.trim()));
+  if (env.VERDOR_DAEMON_BIN?.trim()) {
+    relaxedCandidates.push(path.resolve(env.VERDOR_DAEMON_BIN.trim()));
   }
 
   for (const extra of extraCandidates) {
     if (extra.trim()) {
-      candidates.push(path.resolve(extra.trim()));
+      strictCandidates.push(path.resolve(extra.trim()));
     }
   }
 
-  const bundled = resolveBundledDaemonBinary(options.resourcesPath);
-  if (bundled) {
-    candidates.push(bundled);
+  // 1. 最高优先级：显式环境变量 VERDOR_DAEMON_BIN
+  for (const candidate of relaxedCandidates) {
+    if (isExecutableFile(candidate)) {
+      return candidate;
+    }
   }
 
-  // 兼顾未打包源码态（src/main/daemon）与打包产物态（dist/main）的同级仓库二进制探测目录
-  const baseDirs = [
-    process.cwd(),
-    path.resolve(__dirname, '../..'),
-    path.resolve(__dirname, '../../..'),
-    path.resolve(__dirname, '../../../..'),
-  ];
-  for (const base of baseDirs) {
-    candidates.push(path.resolve(base, '../VerdorDaemon/bin', binName));
-    candidates.push(path.resolve(base, 'VerdorDaemon/bin', binName));
+  // 2. 调用方显式候选（如用户手选文件，严格拒绝符号链接）
+  const seen = new Set<string>(relaxedCandidates);
+  for (const candidate of strictCandidates) {
+    if (seen.has(candidate)) continue;
+    seen.add(candidate);
+    if (isRegularExecutableFile(candidate)) {
+      return candidate;
+    }
   }
 
-  // 遍历系统 PATH 环境变量中的可执行目录
-  const pathEnv = process.env.PATH || '';
+  // 3. 统一托管路径 ~/.verdor/bin/verdor(.exe)（严格拒绝符号链接与非常规文件）
+  const managed = resolveManagedDaemonBinary(options.homeDir);
+  if (managed) {
+    return managed;
+  }
+
+  // 4. 系统 PATH 环境变量目录
+  const fallbackCandidates: string[] = [];
+  const pathEnv = env.PATH || '';
   for (const segment of pathEnv.split(path.delimiter)) {
     if (segment.trim()) {
-      candidates.push(path.join(segment.trim(), binName));
+      fallbackCandidates.push(path.join(segment.trim(), binName));
     }
   }
 
-  const seen = new Set<string>();
-  for (const candidate of candidates) {
+  // 5. 仅在非打包开发态下探测同级源码仓库 VerdorDaemon/bin
+  const packaged = options.isPackaged ?? detectElectronPackaged();
+  if (!packaged) {
+    const baseDirs = [
+      process.cwd(),
+      path.resolve(__dirname, '../..'),
+      path.resolve(__dirname, '../../..'),
+      path.resolve(__dirname, '../../../..'),
+    ];
+    for (const base of baseDirs) {
+      fallbackCandidates.push(path.resolve(base, '../VerdorDaemon/bin', binName));
+      fallbackCandidates.push(path.resolve(base, 'VerdorDaemon/bin', binName));
+    }
+  }
+
+  for (const candidate of fallbackCandidates) {
     if (seen.has(candidate)) {
       continue;
     }
@@ -209,23 +255,16 @@ export function resolveProtoRootDir(explicitDir?: string): string {
 }
 
 // ==============================
-// 私有可执行权限检查辅助
+// 私有可执行权限与打包态判定辅助
 // ==============================
 
-function isRegularExecutableFile(candidate: string): boolean {
-  try {
-    const stat = fs.lstatSync(candidate);
-    if (stat.isSymbolicLink() || !stat.isFile()) {
-      return false;
-    }
-    if (process.platform === 'win32') {
-      return true;
-    }
-    fs.accessSync(candidate, fs.constants.X_OK);
-    return true;
-  } catch {
+function detectElectronPackaged(): boolean {
+  const proc = process as NodeJS.Process & { defaultApp?: boolean };
+  if (proc.defaultApp) {
     return false;
   }
+  const resPath = typeof process.resourcesPath === 'string' ? process.resourcesPath : '';
+  return resPath.length > 0 && fs.existsSync(path.join(resPath, 'app.asar'));
 }
 
 function isExecutableFile(candidate: string): boolean {

@@ -1,10 +1,13 @@
 import * as React from 'react';
 import { Check, Copy, RefreshCw, TerminalSquare, Zap } from 'lucide-react';
+import type { DaemonBootstrapState } from '@shared/contracts/desktop-api';
 import { AsyncActionButton, StatusIndicator } from '@/components/common';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
+import { getVerdorClient } from '@/platform';
 import type { PlatformCapabilities } from '@/platform/capabilities';
 import { useConnectionStore } from '@/stores/connection.store';
+import { DaemonBootstrapBanner } from './DaemonBootstrapBanner';
 
 // ==============================
 // 导出属性契约与本机守护卡片组件
@@ -48,7 +51,41 @@ export const LocalDaemonCard: React.FC<LocalDaemonCardProps> = ({
     'probe' | 'persistent' | 'ephemeral' | null
   >(null);
   const [copyState, setCopyState] = React.useState<'idle' | 'copied' | 'failed'>('idle');
+  const [bootstrapState, setBootstrapState] = React.useState<DaemonBootstrapState | null>(null);
+  const [selectBinaryError, setSelectBinaryError] = React.useState<string | null>(null);
   const autoProbedRef = React.useRef(false);
+
+  const updater = React.useMemo(() => {
+    try {
+      return getVerdorClient().updater;
+    } catch {
+      return undefined;
+    }
+  }, []);
+
+  React.useEffect(() => {
+    if (!updater) {
+      return;
+    }
+    let mounted = true;
+    void updater
+      .getUpdateState()
+      .then((snap) => {
+        if (mounted) {
+          setBootstrapState(snap.bootstrap);
+        }
+      })
+      .catch(() => {});
+    const unsub = updater.onUpdateStateChanged((snap) => {
+      if (mounted) {
+        setBootstrapState(snap.bootstrap);
+      }
+    });
+    return () => {
+      mounted = false;
+      unsub();
+    };
+  }, [updater]);
 
   React.useEffect(() => {
     if (!capabilities.canProbeLocalDaemon) {
@@ -146,8 +183,78 @@ export const LocalDaemonCard: React.FC<LocalDaemonCardProps> = ({
   const localHostName =
     probeResult?.handshake?.hostname || connection.handshake?.hostname || '';
 
+  const effectiveBootstrap: DaemonBootstrapState | null = React.useMemo(() => {
+    if (
+      bootstrapState &&
+      (bootstrapState.status === 'checking' ||
+        bootstrapState.status === 'downloading' ||
+        bootstrapState.status === 'verifying' ||
+        bootstrapState.status === 'error' ||
+        bootstrapState.status === 'missing')
+    ) {
+      return bootstrapState;
+    }
+    if (
+      updater &&
+      probeResult &&
+      !probeResult.alive &&
+      !probeResult.daemonBinaryPath &&
+      bootstrapState?.status !== 'ready'
+    ) {
+      return {
+        status: 'missing',
+        progressPercent: 0,
+        targetVersion: '',
+        binaryPath: '',
+        error: '',
+      };
+    }
+    return null;
+  }, [bootstrapState, probeResult, updater]);
+
+  const handleBootstrapDownload = () => {
+    if (!updater) return;
+    setSelectBinaryError(null);
+    setLocalError(null);
+    void updater
+      .bootstrapLocalDaemon()
+      .then((res) => {
+        setBootstrapState(res);
+        if (res.status === 'ready') {
+          void probeLocalDaemon().catch(() => {});
+        }
+      })
+      .catch(() => {});
+  };
+
+  const handleSelectLocalBinary = () => {
+    if (!updater) return;
+    setSelectBinaryError(null);
+    setLocalError(null);
+    void updater
+      .selectLocalDaemonBinary()
+      .then((res) => {
+        if (res.selected) {
+          void probeLocalDaemon().catch(() => {});
+        } else if (res.error) {
+          setSelectBinaryError(res.error);
+        }
+      })
+      .catch((err) => {
+        setSelectBinaryError(err instanceof Error ? err.message : String(err));
+      });
+  };
+
   return (
     <div data-slot="local-daemon-card" className={cn('space-y-2.5', className)}>
+      {effectiveBootstrap && updater ? (
+        <DaemonBootstrapBanner
+          bootstrap={effectiveBootstrap}
+          selectError={selectBinaryError}
+          onRetryDownload={handleBootstrapDownload}
+          onSelectLocalBinary={handleSelectLocalBinary}
+        />
+      ) : null}
       {capabilities.canProbeLocalDaemon ? (
         <div
           data-slot="local-daemon-persistent-card"

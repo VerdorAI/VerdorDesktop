@@ -8,7 +8,13 @@
  */
 
 import type { Transport } from '@connectrpc/connect';
-import type { DesktopProjectBridge, HubApi, VerdorClient } from '@shared/contracts/desktop-api';
+import { normalizeUpdateChannel } from '@shared/contracts/apis/updater';
+import type {
+  DesktopProjectBridge,
+  DesktopUpdaterBridge,
+  HubApi,
+  VerdorClient,
+} from '@shared/contracts/desktop-api';
 import type {
   BackgroundTaskSummary__Output,
   CommitWorkspaceChangesInput,
@@ -128,6 +134,7 @@ import {
   upsertProfileInStorage,
 } from './storage';
 import { WebStreamHub } from './streams';
+import { WebUpdaterBridge } from './updater';
 
 // ==============================
 // 导出配置接口、Web 适配器类与工厂函数
@@ -162,6 +169,8 @@ export interface WebAdapterOptions {
   yamuxOptions?: YamuxClientOptions;
   /** 可选时钟函数（用于测试 Hub 令牌过期与 TOFU 时间戳）。 */
   now?: () => number;
+  /** 可选覆盖更新检查服务基地址（测试用）。 */
+  updateOrigin?: string;
 }
 
 /**
@@ -194,6 +203,11 @@ export class WebConnectAdapter implements VerdorClient {
   /** 纯浏览器 VerdorHub 客户端配对、IndexedDB TOFU 与 E2EE 零知识中继客户端。 */
   readonly hub: HubApi;
 
+  /** 纯 Web SPA 已连设备服务版本检测、频道持久化与已授权远端升级桥接。 */
+  readonly updater: DesktopUpdaterBridge;
+
+  private readonly updaterBridge: WebUpdaterBridge;
+  private lastConnectConfig: ConnectionConfig | null = null;
   private connectionState: ConnectionState;
   private connectTransport: Transport | null = null;
   private connectBaseUrl: string | null = null;
@@ -270,6 +284,43 @@ export class WebConnectAdapter implements VerdorClient {
       },
     });
     this.hub = this.hubClient;
+    this.updaterBridge = new WebUpdaterBridge({
+      getConnectionState: () => this.connectionState,
+      getEndpointConfig: () => this.getEndpointConfig(),
+      readChannel: () =>
+        normalizeUpdateChannel(readPreferencesFromStorage().updateChannel) ??
+        normalizeUpdateChannel(this.memoryPreferences.updateChannel) ??
+        'stable',
+      writeChannel: (channel) => {
+        const next = patchPreferencesInStorage({ updateChannel: channel });
+        this.memoryPreferences = { ...next, updateChannel: channel };
+      },
+      syncRemoteChannel: async (channel) => {
+        const summary = await this.updateSettings({ updateChannel: channel });
+        const effective = normalizeUpdateChannel(summary?.updateChannel) ?? channel;
+        if (this.connectionState.status === 'connected' && this.connectionState.handshake) {
+          this.connectionState = {
+            ...this.connectionState,
+            handshake: {
+              ...this.connectionState.handshake,
+              releaseChannel: effective,
+            },
+          };
+          this.streamHub.emitConnectionState(this.connectionState);
+        }
+        return effective;
+      },
+      reconnectLastNode: async () => this.reconnectLastConfig(),
+      publicFetchImpl: options.fetchImpl,
+      updateOrigin: options.updateOrigin,
+      now: options.now,
+    });
+    this.updater = this.updaterBridge;
+    this.streamHub.setInternalNoticeObserver((frame) => {
+      if (frame.daemonUpdate) {
+        this.updaterBridge.handleNoticeFrame(frame);
+      }
+    });
   }
 
   /** 将一条通知帧喂入内置通知分发器（便于测试或手动桥接）。 */
@@ -372,6 +423,9 @@ export class WebConnectAdapter implements VerdorClient {
       });
       if (gen !== this.connectGeneration) {
         return this.connectionState;
+      }
+      if (state.status === 'connected') {
+        this.lastConnectConfig = config;
       }
       if (
         state.status === 'connected' &&
@@ -898,8 +952,27 @@ export class WebConnectAdapter implements VerdorClient {
     if (activeRelay) {
       void activeRelay.close().catch(() => undefined);
     }
+    this.updaterBridge.dispose();
     this.hubClient.dispose();
     this.streamHub.dispose();
+  }
+
+  private async reconnectLastConfig(): Promise<ConnectionState> {
+    if (!this.lastConnectConfig) {
+      return this.connectionState;
+    }
+    const cfg = this.lastConnectConfig;
+    if (cfg.mode === 'remote' && cfg.remote.transport === 'hub_zk_relay') {
+      // 清除已消费的一次性 relayToken，由 openRelaySession 重新申请
+      return this.connect({
+        ...cfg,
+        remote: {
+          ...cfg.remote,
+          relayToken: undefined,
+        },
+      });
+    }
+    return this.connect(cfg);
   }
 
   private clearActiveEndpointState(): BrowserHubRelaySession | null {
@@ -948,6 +1021,7 @@ export class WebConnectAdapter implements VerdorClient {
   private emitConnectionState(next: ConnectionState): void {
     this.connectionState = next;
     this.streamHub.emitConnectionState(next);
+    this.updaterBridge.handleConnectionStateChanged(next);
   }
 }
 

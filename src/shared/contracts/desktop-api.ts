@@ -35,11 +35,18 @@ import type {
   QuitGuardState,
 } from './apis/quit-guard';
 import type {
+  DaemonBootstrapState,
+  DaemonBootstrapStatus,
+  DaemonInstallKind,
   DesktopPackageUpdateStatus,
   DesktopSelfUpdateInfo,
   DesktopUpdaterBridge,
   DesktopUpdaterSnapshot,
   LinkedServiceUpdateInfo,
+  LinkedServiceUpdateStatus,
+  LinkedServiceUpdateStrategy,
+  SelectLocalDaemonBinaryResult,
+  UpdateChannel,
 } from './apis/updater';
 import type {
   BackgroundDesktopApi,
@@ -65,6 +72,9 @@ export type {
   ConfigDesktopApi,
   ConfigWriteBridge,
   ConnectionDesktopApi,
+  DaemonBootstrapState,
+  DaemonBootstrapStatus,
+  DaemonInstallKind,
   DesktopBrowserBridge,
   DesktopEventSubscriptions,
   DesktopHubBridge,
@@ -88,14 +98,18 @@ export type {
   HubSessionSummary,
   HubUserProfile,
   LinkedServiceUpdateInfo,
+  LinkedServiceUpdateStatus,
+  LinkedServiceUpdateStrategy,
   PluginPreviewBridge,
   QuitGuardConfirmReason,
   QuitGuardPhase,
   QuitGuardPlatform,
   QuitGuardState,
+  SelectLocalDaemonBinaryResult,
   SessionBootstrapBridge,
   SessionDesktopApi,
   SessionForkBridge,
+  UpdateChannel,
   WorkspaceDesktopApi,
   WorkspaceDirectBridge,
 };
@@ -132,7 +146,7 @@ export interface VerdorDesktopApi
   readonly browser?: DesktopBrowserBridge;
   /** 虚拟项目空间与项目库桥接（Wave 2 接入前或连接旧版守护进程时可缺省）。 */
   readonly project?: DesktopProjectBridge;
-  /** 桌面端与外部/远端服务联合检查更新及安装包增量升级桥接（纯静态 Web 运行时缺省）。 */
+  /** 桌面端与已连服务联合检查更新、频道持久化、升级与首次引导双栖桥接。 */
   readonly updater?: DesktopUpdaterBridge;
   /** VerdorHub 账号认证、强制二次验证、中继令牌、设备目录与 E2EE 连接双栖桥接。 */
   readonly hub?: HubApi;

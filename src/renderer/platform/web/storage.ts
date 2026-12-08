@@ -206,6 +206,15 @@ export function readPreferencesFromStorage(): DesktopPreferences {
     } else {
       delete result.fonts;
     }
+    if (
+      candidate.updateChannel === 'stable' ||
+      candidate.updateChannel === 'beta' ||
+      candidate.updateChannel === 'nightly'
+    ) {
+      result.updateChannel = candidate.updateChannel;
+    } else {
+      delete result.updateChannel;
+    }
     return result;
   } catch {
     return fallback;

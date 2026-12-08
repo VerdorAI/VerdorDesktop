@@ -185,6 +185,7 @@ export class ConfigRpcService {
       ...(req.directEnabled !== undefined ? { directEnabled: req.directEnabled } : {}),
       ...(req.hubEndpoint !== undefined ? { hubEndpoint: req.hubEndpoint } : {}),
       ...(req.socketPath !== undefined ? { socketPath: req.socketPath } : {}),
+      ...(req.updateChannel !== undefined ? { updateChannel: req.updateChannel } : {}),
       ...(req.bambooCapabilities !== undefined && req.bambooCapabilities !== null
         ? {
             bambooCapabilities: {

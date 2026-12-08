@@ -14,16 +14,6 @@ on:
         description: "SemVer version without leading v (e.g. 0.2.0)"
         required: true
         type: string
-      daemon_version:
-        description: "Optional VerdorDaemon SemVer version to download & verify (defaults to package.json verdor.daemonVersion)"
-        required: false
-        default: ""
-        type: string
-      daemon_ref:
-        description: "Optional VerdorDaemon Git ref (branch/SHA) to build sidecar from source fallback"
-        required: false
-        default: ""
-        type: string
 
 concurrency:
   group: release-verdor-desktop-${{ github.ref_name }}-${{ inputs.version }}
@@ -35,9 +25,6 @@ jobs:
     outputs:
       version: ${{ steps.meta.outputs.version }}
       tag: ${{ steps.meta.outputs.tag }}
-      daemon_version: ${{ steps.meta.outputs.daemon_version }}
-      daemon_ref: ${{ steps.meta.outputs.daemon_ref }}
-      daemon_source_build: ${{ steps.meta.outputs.daemon_source_build }}
     steps:
       - name: Resolve release coordinates
         id: meta
@@ -46,8 +33,6 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           GIT_REF_NAME: ${{ github.ref_name }}
           INPUT_VERSION: ${{ github.event.inputs.version }}
-          INPUT_DAEMON_VERSION: ${{ github.event.inputs.daemon_version }}
-          INPUT_DAEMON_REF: ${{ github.event.inputs.daemon_ref }}
         run: |
           set -euo pipefail
 
@@ -69,38 +54,19 @@ jobs:
             validate_safe_token "version" "$RAW_VER"
             VER="${RAW_VER#v}"
             TAG="v${VER}"
-            RAW_DAEMON_VER="$INPUT_DAEMON_VERSION"
-            if [ -n "$RAW_DAEMON_VER" ]; then
-              validate_safe_token "daemon_version" "$RAW_DAEMON_VER"
-            fi
-            DAEMON_VER="${RAW_DAEMON_VER#v}"
-            DAEMON_REF="$INPUT_DAEMON_REF"
-            if [ -n "$DAEMON_REF" ]; then
-              validate_safe_token "daemon_ref" "$DAEMON_REF"
-            fi
           else
             TAG="$GIT_REF_NAME"
             validate_safe_token "tag" "$TAG"
             VER="${TAG#desktop-v}"
             VER="${VER#v}"
-            DAEMON_VER=""
-            DAEMON_REF=""
           fi
 
           validate_safe_token "resolved version" "$VER"
           validate_safe_token "resolved tag" "$TAG"
 
-          DAEMON_SOURCE_BUILD="0"
-          if [ -n "$DAEMON_REF" ]; then
-            DAEMON_SOURCE_BUILD="1"
-          fi
-
           {
             echo "version=${VER}"
             echo "tag=${TAG}"
-            echo "daemon_version=${DAEMON_VER}"
-            echo "daemon_ref=${DAEMON_REF}"
-            echo "daemon_source_build=${DAEMON_SOURCE_BUILD}"
           } >> "$GITHUB_OUTPUT"
 
   build-matrix:
@@ -112,82 +78,27 @@ jobs:
           - runner: macos-latest
             eb_platform: mac
             eb_arch: arm64
-            go_os: darwin
-            go_arch: arm64
           - runner: macos-latest
             eb_platform: mac
             eb_arch: x64
-            go_os: darwin
-            go_arch: amd64
           - runner: windows-latest
             eb_platform: win
             eb_arch: x64
-            go_os: windows
-            go_arch: amd64
           - runner: windows-latest
             eb_platform: win
             eb_arch: arm64
-            go_os: windows
-            go_arch: arm64
           - runner: ubuntu-24.04
             eb_platform: linux
             eb_arch: x64
-            go_os: linux
-            go_arch: amd64
           - runner: ubuntu-24.04-arm
             eb_platform: linux
             eb_arch: arm64
-            go_os: linux
-            go_arch: arm64
     runs-on: ${{ matrix.runner }}
     steps:
       - name: Checkout VerdorDesktop
         uses: actions/checkout@v4
         with:
           path: VerdorDesktop
-
-      - name: Checkout sibling VerdorDaemon for source sidecar fallback
-        if: needs.resolve-metadata.outputs.daemon_source_build == '1'
-        uses: actions/checkout@v4
-        with:
-          repository: VerdorAI/VerdorDaemon
-          ref: ${{ needs.resolve-metadata.outputs.daemon_ref }}
-          path: VerdorDaemon
-
-      - name: Verify VerdorDaemon go.mod has no local replace
-        if: needs.resolve-metadata.outputs.daemon_source_build == '1'
-        shell: bash
-        run: |
-          if grep -qE '=>[[:space:]]+\.\./\.\./bamboo-service' VerdorDaemon/go.mod; then
-            echo "::error::VerdorDaemon/go.mod still contains local replace; release bamboo-base-go and update go.mod first."
-            exit 1
-          fi
-
-      - name: Setup Go (source sidecar fallback)
-        if: needs.resolve-metadata.outputs.daemon_source_build == '1'
-        uses: actions/setup-go@v5
-        with:
-          go-version: "1.26.x"
-          cache-dependency-path: VerdorDaemon/go.sum
-
-      - name: Ensure Go PATH and GOROOT
-        if: runner.os == 'Linux' && needs.resolve-metadata.outputs.daemon_source_build == '1'
-        shell: bash
-        run: |
-          if [ -d "${RUNNER_TOOL_CACHE}/go" ]; then
-            TC_GO="$(find "${RUNNER_TOOL_CACHE}/go" -maxdepth 4 -type f -name go -path "*/bin/go" | sort -V | tail -n 1 || true)"
-            if [ -n "$TC_GO" ]; then
-              GO_BIN_DIR="$(dirname "$TC_GO")"
-              GO_ROOT_DIR="$(dirname "$GO_BIN_DIR")"
-              echo "$GO_BIN_DIR" >> "$GITHUB_PATH"
-              echo "GOROOT=$GO_ROOT_DIR" >> "$GITHUB_ENV"
-              exit 0
-            fi
-          fi
-          if [ -x /usr/local/go/bin/go ]; then
-            echo "/usr/local/go/bin" >> "$GITHUB_PATH"
-            echo "GOROOT=/usr/local/go" >> "$GITHUB_ENV"
-          fi
 
       - name: Install rpm packaging toolchain on Ubuntu runners
         if: matrix.runner == 'ubuntu-24.04' || matrix.runner == 'ubuntu-24.04-arm'
@@ -221,23 +132,16 @@ jobs:
         working-directory: VerdorDesktop
         run: pnpm install --frozen-lockfile
 
-      - name: Prepare matching-arch bundled VerdorDaemon sidecar & build Desktop
+      - name: Verify UI SOP, typecheck & build Desktop
         working-directory: VerdorDesktop
         shell: bash
         env:
-          VERDOR_TARGET_OS: ${{ matrix.go_os }}
-          VERDOR_TARGET_ARCH: ${{ matrix.go_arch }}
-          VERDOR_DAEMON_VERSION: ${{ needs.resolve-metadata.outputs.daemon_version }}
-          VERDOR_DAEMON_REF: ${{ needs.resolve-metadata.outputs.daemon_ref }}
-          VERDOR_DAEMON_SOURCE_BUILD: ${{ needs.resolve-metadata.outputs.daemon_source_build }}
-          VERDOR_RELEASE_ED25519_PUBKEY_B64: ${{ secrets.VERDOR_RELEASE_ED25519_PUBKEY_B64 }}
           NODE_OPTIONS: "--max-old-space-size=1536"
         run: |
-          rm -rf release dist-release resources/bin
+          rm -rf release dist-release
           pnpm run check:ui-sop
           pnpm run typecheck
           pnpm run build
-          pnpm run prepare:daemon
 
       - name: Package Desktop installer/archive (${{ matrix.eb_platform }}/${{ matrix.eb_arch }})
         working-directory: VerdorDesktop

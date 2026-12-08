@@ -575,6 +575,8 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
         socketPath: '',
         globalInstruction: null,
         bambooCapabilities: null,
+        updateChannel: '',
+        allowRemoteUpdate: false,
         harnesses: [],
         providers: [
           {
@@ -651,6 +653,15 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
             ephemeral: false,
             capabilities: [],
             protocolVersion: 1,
+            daemonOs: '',
+            daemonArch: '',
+            releaseChannel: '',
+            installKind: 'DAEMON_INSTALL_KIND_UNSPECIFIED',
+            updatable: false,
+            updateBlockedReason: '',
+            remoteUpdateAllowed: false,
+            activeTurnCount: 0,
+            runningTaskCount: 0,
           },
           harnesses: [
             {
@@ -1005,6 +1016,15 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
             ephemeral: false,
             capabilities: [],
             protocolVersion: 1,
+            daemonOs: '',
+            daemonArch: '',
+            releaseChannel: '',
+            installKind: 'DAEMON_INSTALL_KIND_UNSPECIFIED',
+            updatable: false,
+            updateBlockedReason: '',
+            remoteUpdateAllowed: false,
+            activeTurnCount: 0,
+            runningTaskCount: 0,
           },
           harnesses: [],
           error: null,
@@ -1051,6 +1071,8 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
         socketPath: '',
         globalInstruction: null,
         bambooCapabilities: null,
+        updateChannel: '',
+        allowRemoteUpdate: false,
         harnesses: [],
         providers: [
           {

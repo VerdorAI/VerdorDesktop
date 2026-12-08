@@ -8,12 +8,17 @@
  */
 
 import type { ApprovalPendingNotice__Output } from '../gen/verdor/core/v1/ApprovalPendingNotice';
+import type { CheckDaemonUpdateResponse__Output } from '../gen/verdor/core/v1/CheckDaemonUpdateResponse';
+import type { DaemonInstallKind__Output } from '../gen/verdor/core/v1/DaemonInstallKind';
+import type { DaemonUpdateNotice__Output } from '../gen/verdor/core/v1/DaemonUpdateNotice';
+import type { DaemonUpdateStage__Output } from '../gen/verdor/core/v1/DaemonUpdateStage';
 import type { HandshakeResponse__Output } from '../gen/verdor/core/v1/HandshakeResponse';
 import type { HarnessCapabilities__Output } from '../gen/verdor/core/v1/HarnessCapabilities';
 import type { HarnessInfo__Output } from '../gen/verdor/core/v1/HarnessInfo';
 import type { HarnessKind, HarnessKind__Output } from '../gen/verdor/core/v1/HarnessKind';
 import type { NoticeFrame__Output } from '../gen/verdor/core/v1/NoticeFrame';
 import type { SubSessionChangedNotice__Output } from '../gen/verdor/core/v1/SubSessionChangedNotice';
+import type { UpdateDaemonResponse__Output } from '../gen/verdor/core/v1/UpdateDaemonResponse';
 import type { WarmupHarnessRequest } from '../gen/verdor/core/v1/WarmupHarnessRequest';
 import type { WarmupHarnessResponse__Output } from '../gen/verdor/core/v1/WarmupHarnessResponse';
 
@@ -23,6 +28,10 @@ import type { WarmupHarnessResponse__Output } from '../gen/verdor/core/v1/Warmup
 
 export type {
   ApprovalPendingNotice__Output,
+  CheckDaemonUpdateResponse__Output,
+  DaemonInstallKind__Output,
+  DaemonUpdateNotice__Output,
+  DaemonUpdateStage__Output,
   HandshakeResponse__Output,
   HarnessCapabilities__Output,
   HarnessInfo__Output,
@@ -30,6 +39,7 @@ export type {
   HarnessKind__Output,
   NoticeFrame__Output,
   SubSessionChangedNotice__Output,
+  UpdateDaemonResponse__Output,
   WarmupHarnessRequest,
   WarmupHarnessResponse__Output,
 };

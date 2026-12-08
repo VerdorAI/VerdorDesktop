@@ -131,6 +131,8 @@ function makeSummary(
         commit_assist: false,
       },
     },
+    updateChannel: overrides.updateChannel ?? '',
+    allowRemoteUpdate: overrides.allowRemoteUpdate ?? false,
   };
 }
 

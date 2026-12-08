@@ -1,6 +1,7 @@
 import type * as grpc from '@grpc/grpc-js';
 import type { EnumTypeDefinition, MessageTypeDefinition } from '@grpc/proto-loader';
 
+import type { NodeServiceClient as _verdor_core_v1_NodeServiceClient, NodeServiceDefinition as _verdor_core_v1_NodeServiceDefinition } from './verdor/core/v1/NodeService';
 import type { NoticeServiceClient as _verdor_core_v1_NoticeServiceClient, NoticeServiceDefinition as _verdor_core_v1_NoticeServiceDefinition } from './verdor/core/v1/NoticeService';
 import type { PluginServiceClient as _verdor_core_v1_PluginServiceClient, PluginServiceDefinition as _verdor_core_v1_PluginServiceDefinition } from './verdor/core/v1/PluginService';
 
@@ -16,8 +17,13 @@ export interface ProtoGrpcType {
         ApprovalPendingNotice: MessageTypeDefinition
         ApprovalResolvedNotice: MessageTypeDefinition
         BackgroundTaskNotice: MessageTypeDefinition
+        CheckDaemonUpdateRequest: MessageTypeDefinition
+        CheckDaemonUpdateResponse: MessageTypeDefinition
         CommandAckStatus: EnumTypeDefinition
+        DaemonInstallKind: EnumTypeDefinition
         DaemonStatusNotice: MessageTypeDefinition
+        DaemonUpdateNotice: MessageTypeDefinition
+        DaemonUpdateStage: EnumTypeDefinition
         ExternalMcpServerPreview: MessageTypeDefinition
         ExternalPluginCandidate: MessageTypeDefinition
         ExternalPluginEcosystem: EnumTypeDefinition
@@ -25,6 +31,8 @@ export interface ProtoGrpcType {
         ExternalPluginSourceKind: EnumTypeDefinition
         GetPluginViewRequest: MessageTypeDefinition
         GetPluginViewResponse: MessageTypeDefinition
+        HandshakeRequest: MessageTypeDefinition
+        HandshakeResponse: MessageTypeDefinition
         HarnessCapabilities: MessageTypeDefinition
         HarnessInfo: MessageTypeDefinition
         HarnessIsolationMode: EnumTypeDefinition
@@ -49,10 +57,13 @@ export interface ProtoGrpcType {
         LinkCardField: MessageTypeDefinition
         LinkCardTemplate: EnumTypeDefinition
         LinkCardTone: EnumTypeDefinition
+        ListHarnessesRequest: MessageTypeDefinition
+        ListHarnessesResponse: MessageTypeDefinition
         ListPluginBoardStatusRequest: MessageTypeDefinition
         ListPluginBoardStatusResponse: MessageTypeDefinition
         ListPluginsRequest: MessageTypeDefinition
         ListPluginsResponse: MessageTypeDefinition
+        NodeService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_NodeServiceClient> & { service: _verdor_core_v1_NodeServiceDefinition }
         NoticeFrame: MessageTypeDefinition
         NoticeHeartbeat: MessageTypeDefinition
         NoticeService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_NoticeServiceClient> & { service: _verdor_core_v1_NoticeServiceDefinition }
@@ -93,9 +104,13 @@ export interface ProtoGrpcType {
         TurnStatus: EnumTypeDefinition
         UninstallPluginRequest: MessageTypeDefinition
         UninstallPluginResponse: MessageTypeDefinition
+        UpdateDaemonRequest: MessageTypeDefinition
+        UpdateDaemonResponse: MessageTypeDefinition
         UpdateImportedPluginRequest: MessageTypeDefinition
         UpdateImportedPluginResponse: MessageTypeDefinition
         UsageMetrics: MessageTypeDefinition
+        WarmupHarnessRequest: MessageTypeDefinition
+        WarmupHarnessResponse: MessageTypeDefinition
         WatchNoticesRequest: MessageTypeDefinition
         WorkspaceFsChangedNotice: MessageTypeDefinition
         WorktreeMode: EnumTypeDefinition

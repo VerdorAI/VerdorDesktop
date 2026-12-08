@@ -25,6 +25,7 @@ import {
   Shield,
   Zap,
 } from 'lucide-react';
+import type { DesktopUpdaterSnapshot } from '@shared/contracts/desktop-api';
 import type { LocalRuntimeLaunchMode, RemoteNodeProfile } from '@shared/types/index';
 import { AsyncActionButton, StatusIndicator } from '@/components/common';
 import { Button } from '@/components/ui/button';
@@ -38,11 +39,13 @@ import {
 import { RemoteNodeForms } from '@/features/connection/RemoteNodeForms';
 import { SavedProfilesSection } from '@/features/connection/SavedProfilesSection';
 import { cn } from '@/lib/utils';
+import { getVerdorClient } from '@/platform';
 import { supportsTransport } from '@/platform/capabilities';
 import { getPlatformCapabilities } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useSettingsInnerEscape } from '../SettingsModal';
+import { LinkedServiceUpdatePanel } from '../components/LinkedServiceUpdatePanel';
 import { SettingsGroupCard } from '../components/SettingRow';
 
 // ==============================
@@ -111,6 +114,40 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
   const capabilities = getPlatformCapabilities();
   const canUseLocalRuntime = capabilities.canProbeLocalDaemon || capabilities.canSpawnSidecar;
   const nodeKey = activeNodeId || connection.endpointAddress || 'default';
+  const [updateSnapshot, setUpdateSnapshot] = React.useState<DesktopUpdaterSnapshot | null>(null);
+
+  const client = React.useMemo(() => {
+    try {
+      return getVerdorClient();
+    } catch {
+      return null;
+    }
+  }, []);
+  const updater = client?.updater;
+
+  React.useEffect(() => {
+    if (!updater) {
+      return;
+    }
+    let mounted = true;
+    void updater
+      .getUpdateState()
+      .then((snap) => {
+        if (mounted) {
+          setUpdateSnapshot(snap);
+        }
+      })
+      .catch(() => {});
+    const unsub = updater.onUpdateStateChanged((snap) => {
+      if (mounted) {
+        setUpdateSnapshot(snap);
+      }
+    });
+    return () => {
+      mounted = false;
+      unsub();
+    };
+  }, [updater]);
 
   // 本机启动方式即时切换状态 + 单调代次守卫
   const [pendingSwitchMode, setPendingSwitchMode] =
@@ -597,11 +634,41 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
                 {connection.transportLabel ? (
                   <div className="truncate text-[11.5px] text-muted-foreground">
                     {connection.transportLabel}
+                    {connection.handshake?.daemonVersion
+                      ? ` · v${connection.handshake.daemonVersion.replace(/^v/i, '')}`
+                      : ''}
                   </div>
                 ) : null}
               </div>
             </div>
+
+            {connection.status === 'connected' && updater ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={Boolean(updateSnapshot?.checking)}
+                data-slot="settings-devices-check-update-btn"
+                onClick={() => void updater.checkForUpdates()}
+                className="h-7 shrink-0 gap-1.5 px-2.5 text-[12px] text-muted-foreground hover:text-foreground"
+              >
+                <RefreshCw
+                  className={updateSnapshot?.checking ? 'size-3.5 animate-spin' : 'size-3.5'}
+                  strokeWidth={1.75}
+                />
+                <span>{updateSnapshot?.checking ? '检查中…' : '检查服务更新'}</span>
+              </Button>
+            ) : null}
           </div>
+
+          {connection.status === 'connected' ? (
+            <LinkedServiceUpdatePanel
+              compact
+              service={updateSnapshot?.service ?? null}
+              updater={updater}
+              checking={Boolean(updateSnapshot?.checking)}
+            />
+          ) : null}
 
           {/* 本机服务卡片（纯 Web 下 LocalDaemonCard 自动返回 null） */}
           {canUseLocalRuntime ? (

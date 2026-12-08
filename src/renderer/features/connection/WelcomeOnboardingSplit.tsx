@@ -1,9 +1,11 @@
 import * as React from 'react';
 import { ArrowRight, Check, ChevronDown, Copy } from 'lucide-react';
+import type { DaemonBootstrapState } from '@shared/contracts/desktop-api';
 import type { LocalDaemonProbeResult, LocalRuntimeLaunchMode } from '@shared/types/index';
 import { AsyncActionButton, StatusIndicator } from '@/components/common';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
+import { DaemonBootstrapBanner } from './DaemonBootstrapBanner';
 
 // ==============================
 // 导出属性契约与日和竹影欢迎分栏组件
@@ -27,6 +29,14 @@ export interface WelcomeOnboardingSplitProps {
   onSaveAndEnter: () => Promise<void>;
   /** 点击「连接其他设备」时滚动展开下方全部接入卡片的回调。 */
   onExploreManualNodes: () => void;
+  /** 可选：首次启动缺少本机服务程序时的自动下载准备状态。 */
+  bootstrapState?: DaemonBootstrapState | null;
+  /** 可选：手动选择本地程序失败时的提示。 */
+  selectBinaryError?: string | null;
+  /** 可选：触发或重试下载本地服务程序的回调。 */
+  onRetryBootstrap?: () => void;
+  /** 可选：打开系统选择器手动指定本地服务程序的回调。 */
+  onSelectLocalBinary?: () => void;
 }
 
 /**
@@ -45,6 +55,10 @@ export const WelcomeOnboardingSplit: React.FC<WelcomeOnboardingSplitProps> = ({
   error,
   onSaveAndEnter,
   onExploreManualNodes,
+  bootstrapState,
+  selectBinaryError,
+  onRetryBootstrap,
+  onSelectLocalBinary,
 }) => {
   const [copyState, setCopyState] = React.useState<'idle' | 'copied' | 'failed'>('idle');
 
@@ -136,6 +150,17 @@ export const WelcomeOnboardingSplit: React.FC<WelcomeOnboardingSplitProps> = ({
             />
             <span className="min-w-0 flex-1 leading-snug">{probeStatusText}</span>
           </div>
+
+          {/* 首次启动缺少本机运行服务时的按需下载与三路出口引导卡片 */}
+          {bootstrapState && onRetryBootstrap && onSelectLocalBinary ? (
+            <DaemonBootstrapBanner
+              bootstrap={bootstrapState}
+              selectError={selectBinaryError}
+              onRetryDownload={onRetryBootstrap}
+              onSelectLocalBinary={onSelectLocalBinary}
+              onSkipToRemote={onExploreManualNodes}
+            />
+          ) : null}
 
           {/* 双行法则单选卡片 */}
           <div

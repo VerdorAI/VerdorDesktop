@@ -42,6 +42,11 @@ describe('main/daemon/paths & storage/desktop-store', () => {
     expect(paths.hostHash).toBe(expectedHash);
     expect(paths.homeDir).toBe(path.resolve(fakeHome));
     expect(paths.verdorRootDir).toBe(path.join(path.resolve(fakeHome), '.verdor'));
+    expect(paths.binDir).toBe(path.join(paths.verdorRootDir, 'bin'));
+    expect(paths.managedDaemonBinFile).toBe(
+      path.join(paths.binDir, process.platform === 'win32' ? 'verdor.exe' : 'verdor'),
+    );
+    expect(paths.managedDaemonManifestFile).toBe(path.join(paths.binDir, 'daemon-manifest.json'));
     expect(paths.daemonDir).toBe(path.join(paths.verdorRootDir, 'daemon'));
     expect(paths.hostDir).toBe(path.join(paths.daemonDir, 'hosts', expectedHash));
     expect(paths.endpointFile).toBe(path.join(paths.hostDir, 'endpoint.json'));
@@ -111,6 +116,8 @@ describe('main/daemon/paths & storage/desktop-store', () => {
       petPlacement: 'docked',
       onboardingCompleted: true,
       localLaunchMode: 'persistent',
+      updateChannel: 'beta',
+      customDaemonBinPath: '/opt/verdor/bin/verdor',
       // 模拟通过非安全类型转换强行注入密钥字段，验证落盘剥离边界
       ...({ apiKey: 'sk-forbidden', oauthToken: 'oauth-forbidden' } as Record<string, unknown>),
     });
@@ -123,6 +130,8 @@ describe('main/daemon/paths & storage/desktop-store', () => {
     expect(updated.petPlacement).toBe('docked');
     expect(updated.onboardingCompleted).toBe(true);
     expect(updated.localLaunchMode).toBe('persistent');
+    expect(updated.updateChannel).toBe('beta');
+    expect(updated.customDaemonBinPath).toBe('/opt/verdor/bin/verdor');
     expect(updated.clientId).toBe(initial.clientId);
 
     const reloaded = store.loadPreferences();

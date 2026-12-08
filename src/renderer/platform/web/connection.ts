@@ -429,6 +429,15 @@ function normalizeHandshakeResponse(
     capabilities: Array.isArray(raw.capabilities) ? raw.capabilities : [],
     ephemeral: Boolean(raw.ephemeral),
     daemonVersion: typeof raw.daemonVersion === 'string' ? raw.daemonVersion : '',
+    daemonOs: typeof raw.daemonOs === 'string' ? raw.daemonOs : '',
+    daemonArch: typeof raw.daemonArch === 'string' ? raw.daemonArch : '',
+    releaseChannel: typeof raw.releaseChannel === 'string' ? raw.releaseChannel : '',
+    installKind: raw.installKind ?? 'DAEMON_INSTALL_KIND_UNSPECIFIED',
+    updatable: Boolean(raw.updatable),
+    updateBlockedReason: typeof raw.updateBlockedReason === 'string' ? raw.updateBlockedReason : '',
+    remoteUpdateAllowed: Boolean(raw.remoteUpdateAllowed),
+    activeTurnCount: typeof raw.activeTurnCount === 'number' ? raw.activeTurnCount : 0,
+    runningTaskCount: typeof raw.runningTaskCount === 'number' ? raw.runningTaskCount : 0,
   };
 }
 

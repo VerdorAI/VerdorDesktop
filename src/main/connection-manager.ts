@@ -43,12 +43,16 @@ import {
   verifyTofuPubKey,
 } from '../shared/relay';
 import type {
+  CheckDaemonUpdateResponse__Output,
   ConnectionConfig,
   ConnectionMode,
   ConnectionState,
+  HandshakeResponse__Output,
   HarnessInfo__Output,
   LocalDaemonProbeResult,
+  UpdateDaemonResponse__Output,
 } from '../shared/types';
+import { normalizeUpdateChannel, type UpdateChannel } from '../shared/contracts/apis/updater';
 import {
   dialEphemeralSidecar,
   dialPersistentDaemon,
@@ -166,6 +170,9 @@ export class ConnectionManager extends EventEmitter {
   private activeRemoteTransport: string | null = null;
   private activeHubRelayUrl: string | null = null;
   private pendingHubRelayUrl: string | null = null;
+  private resolvedDaemonBinPath: string | null = null;
+  private lastConnectConfig: ConnectionConfig | null = null;
+  private lastHubNodeTarget: { readonly daemonId: string; readonly hubUrl?: string } | null = null;
   private sessionGeneration = 0;
   private pendingHubDial = false;
 
@@ -301,6 +308,15 @@ export class ConnectionManager extends EventEmitter {
     return this.sidecar.getPid();
   }
 
+  /**
+   * 获取本次 `ephemeral` 临时边车实际启动所使用的可执行文件绝对路径。
+   *
+   * @returns 当前为 `ephemeral` 边车连接时返回实际启动路径，否则返回 `null`
+   */
+  public getResolvedDaemonBinPath(): string | null {
+    return this.resolvedDaemonBinPath ?? this.sidecar.getBinaryPath();
+  }
+
   private updateState(patch: Partial<ConnectionState>): ConnectionState {
     this.state = {
       ...this.state,
@@ -321,14 +337,24 @@ export class ConnectionManager extends EventEmitter {
   }
 
   /**
-   * 按构造选项与系统环境定位本地 `verdor` 守护进程可执行文件。
+   * 按构造选项、用户偏好手选路径、`~/.verdor/bin/verdor(.exe)` 与系统环境定位本地 `verdor` 可执行文件。
    *
    * @returns 找到时返回可执行文件绝对路径，未找到时返回 `null`
    */
   public resolveDaemonBinary(): string | null {
-    return findVerdorDaemonBinary(
-      this.explicitDaemonBinary ? [this.explicitDaemonBinary] : [],
-    );
+    const extras: string[] = [];
+    if (this.explicitDaemonBinary) {
+      extras.push(this.explicitDaemonBinary);
+    }
+    try {
+      const customBin = this.store.loadPreferences().customDaemonBinPath;
+      if (customBin) {
+        extras.push(customBin);
+      }
+    } catch {
+      // 忽略偏好读取异常，继续默认发现链
+    }
+    return findVerdorDaemonBinary(extras, { homeDir: this.paths.homeDir });
   }
 
   /**
@@ -444,13 +470,16 @@ export class ConnectionManager extends EventEmitter {
         handshake = await dialPersistentDaemon(ctx, config);
         transportLabel = '本机后台运行';
         this.activeRemoteTransport = null;
+        this.resolvedDaemonBinPath = null;
       } else if (config.mode === 'ephemeral') {
         handshake = await dialEphemeralSidecar(ctx, config);
         transportLabel = '本机随应用运行';
         this.activeRemoteTransport = null;
+        this.resolvedDaemonBinPath = this.sidecar.getBinaryPath();
       } else {
         handshake = await dialRemoteNode(ctx, config);
         this.activeRemoteTransport = config.remote.transport;
+        this.resolvedDaemonBinPath = null;
         this.activeHubRelayUrl =
           config.remote.transport === 'hub_zk_relay'
             ? safeNormalizeHubUrl(config.remote.hubUrl)
@@ -485,6 +514,8 @@ export class ConnectionManager extends EventEmitter {
       // 打开守护进程级全局公告流
       this.rpc.startWatchNotices(0);
 
+      const normalizedHandshake = normalizeMainHandshakeResponse(handshake);
+
       // 仅记录非密 UI 偏好 lastMode（失败不阻断正常连接流）
       try {
         this.store.updatePreferences({ lastMode: config.mode });
@@ -492,12 +523,17 @@ export class ConnectionManager extends EventEmitter {
         // 忽略非致命的偏好写入错误
       }
 
+      this.lastConnectConfig = config;
+      if (config.mode !== 'remote' || config.remote.transport !== 'hub_zk_relay') {
+        this.lastHubNodeTarget = null;
+      }
+
       return this.updateState({
         status: 'connected',
         mode: config.mode,
         transportLabel,
         endpointAddress: this.rpc.currentEndpoint,
-        handshake,
+        handshake: normalizedHandshake,
         harnesses,
         error: null,
         connectedAtUnixMs: Date.now(),
@@ -651,6 +687,9 @@ export class ConnectionManager extends EventEmitter {
           relayWsPath: ticket.relayWsPath,
         },
       });
+      if (connectionState.status === 'connected') {
+        this.lastHubNodeTarget = { daemonId: trimmedDaemonId, hubUrl: ticket.hubUrl };
+      }
 
       if (hubGen !== this.hubService.getSessionGeneration()) {
         await this.disconnect();
@@ -733,6 +772,7 @@ export class ConnectionManager extends EventEmitter {
   private async teardownActiveTransport(): Promise<void> {
     this.activeRemoteTransport = null;
     this.activeHubRelayUrl = null;
+    this.resolvedDaemonBinPath = null;
     await this.rpc.disconnect();
     await this.sidecar.stop();
   }
@@ -945,6 +985,77 @@ export class ConnectionManager extends EventEmitter {
   }
 
   /**
+   * 经由已连节点调用 `NodeService.CheckDaemonUpdate` 查询服务自身更新状态。
+   */
+  public checkDaemonUpdate(channel?: string): Promise<CheckDaemonUpdateResponse__Output> {
+    return this.rpc.checkDaemonUpdate(channel);
+  }
+
+  /**
+   * 经由已连节点调用 `NodeService.UpdateDaemon` 流式升级并触发锁接力重启。
+   */
+  public updateDaemon(
+    req: { readonly channel?: string; readonly forceWhenBusy?: boolean; readonly restart?: boolean },
+    onProgress: (frame: UpdateDaemonResponse__Output) => void,
+  ): Promise<UpdateDaemonResponse__Output | null> {
+    return this.rpc.updateDaemon(req, onProgress);
+  }
+
+  /**
+   * 通过 `ConfigService.UpdateSettings` 同步已连守护服务的持久化更新频道，
+   * 并在成功后立即使用服务端返回的生效频道刷新内存连接快照中的 `handshake.releaseChannel`。
+   */
+  public async updateDaemonChannel(channel: UpdateChannel): Promise<UpdateChannel> {
+    const summary = await this.rpc.updateSettings({ updateChannel: channel });
+    const effective = normalizeUpdateChannel(summary?.updateChannel) ?? channel;
+    if (this.state.status === 'connected' && this.state.handshake) {
+      this.updateState({
+        handshake: {
+          ...this.state.handshake,
+          releaseChannel: effective,
+        },
+      });
+    }
+    return effective;
+  }
+
+  /**
+   * 仅停止当前活跃的临时边车与 RPC 通道（供主进程原子替换 `~/.verdor/bin/verdor(.exe)` 前释放句柄），
+   * 并同步将连接状态置为 `disconnected`，绝不保留已停止边车的陈旧 `connected` 状态。
+   */
+  public async stopEphemeralSidecarForUpgrade(): Promise<void> {
+    await this.teardownActiveTransport();
+    this.updateState({
+      status: 'disconnected',
+      mode: null,
+      transportLabel: '',
+      endpointAddress: '',
+      handshake: null,
+      harnesses: [],
+      error: null,
+      connectedAtUnixMs: null,
+    });
+  }
+
+  /**
+   * 复用最近一次连接配置尝试重连当前节点（用于服务升级重启后自动重新握手刷新版本号）。
+   */
+  public async reconnectLastNode(): Promise<ConnectionState> {
+    if (this.lastHubNodeTarget) {
+      const target = this.lastHubNodeTarget;
+      const res = await this.connectHubNode(target.daemonId, { hubUrl: target.hubUrl });
+      if (res.ok && res.connectionState) {
+        return res.connectionState;
+      }
+      return this.getState();
+    }
+    if (!this.lastConnectConfig) {
+      return this.getState();
+    }
+    return this.connect(this.lastConnectConfig);
+  }
+
+  /**
    * 获取连接模式的中文可读名称。
    *
    * @param mode - 官方连接模式标识
@@ -953,6 +1064,29 @@ export class ConnectionManager extends EventEmitter {
   public static getModeDisplayName(mode: ConnectionMode): string {
     return getConnectionModeDisplayName(mode);
   }
+}
+
+function normalizeMainHandshakeResponse(
+  raw: HandshakeResponse__Output,
+): HandshakeResponse__Output {
+  return {
+    protocolVersion: typeof raw.protocolVersion === 'number' ? raw.protocolVersion : 1,
+    daemonId: raw.daemonId ?? '',
+    daemonEpoch: raw.daemonEpoch ?? '',
+    hostname: raw.hostname ?? '',
+    capabilities: Array.isArray(raw.capabilities) ? raw.capabilities : [],
+    ephemeral: Boolean(raw.ephemeral),
+    daemonVersion: raw.daemonVersion ?? '',
+    daemonOs: raw.daemonOs ?? '',
+    daemonArch: raw.daemonArch ?? '',
+    releaseChannel: raw.releaseChannel ?? '',
+    installKind: raw.installKind ?? 'DAEMON_INSTALL_KIND_UNSPECIFIED',
+    updatable: Boolean(raw.updatable),
+    updateBlockedReason: raw.updateBlockedReason ?? '',
+    remoteUpdateAllowed: Boolean(raw.remoteUpdateAllowed),
+    activeTurnCount: typeof raw.activeTurnCount === 'number' ? raw.activeTurnCount : 0,
+    runningTaskCount: typeof raw.runningTaskCount === 'number' ? raw.runningTaskCount : 0,
+  };
 }
 
 function safeNormalizeHubUrl(raw: string): string {

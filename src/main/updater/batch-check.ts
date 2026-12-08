@@ -1,21 +1,43 @@
 /**
- * `[Main]` 对接 VerdorIndex `/update/api/v1/check-batch` 的联合更新探测纯函数模块。
+ * `[Main]` 对接 VerdorIndex `/update/api/v1/check-batch` 的跨平台联合更新探测纯函数模块。
  *
  * @remarks
- * 所有网络请求强制配置 `5s` 超时且失败静默降级，绝不阻塞桌面端启动与核心对话链路。
+ * - 支持按项独立声明平台与频道参数：`apps=desktop:<ver>@<os>/<arch>#<channel>,daemon:<ver>@<os>/<arch>#<channel>`；
+ * - 所有网络请求强制配置超时（默认 `5s`）且失败静默降级，绝不阻塞桌面端启动与核心对话链路。
  */
 
-import type {
-  DesktopSelfUpdateInfo,
-  LinkedServiceUpdateInfo,
+import {
+  compareSemver,
+  DEFAULT_VERDOR_UPDATE_ORIGIN,
+  normalizeUpdateChannel,
+  resolveSafeUpdateOrigin,
+  stripLeadingV,
+  type DaemonInstallKind,
+  type DesktopSelfUpdateInfo,
+  type LinkedServiceUpdateInfo,
+  type LinkedServiceUpdateStrategy,
+  type UpdateChannel,
 } from '../../shared/contracts/apis/updater';
 
 // ==============================
 // 导出常量、类型与联合检查函数
 // ==============================
 
-/** 默认官方更新服务基地址（可通过 `VERDOR_UPDATE_BASE_URL` 覆盖，用于本地测试）。 */
-export const DEFAULT_VERDOR_UPDATE_ORIGIN = 'https://verdor.dev';
+export { compareSemver, DEFAULT_VERDOR_UPDATE_ORIGIN, resolveSafeUpdateOrigin };
+
+/** 已连服务的宿主自省附加元数据（供联合检查结果合并保留）。 */
+export interface LinkedServiceCheckMeta {
+  readonly os?: string;
+  readonly arch?: string;
+  readonly channel?: UpdateChannel;
+  readonly installKind?: DaemonInstallKind;
+  readonly updatable?: boolean;
+  readonly remoteUpdateAllowed?: boolean;
+  readonly updateStrategy?: LinkedServiceUpdateStrategy;
+  readonly blockedReason?: string;
+  readonly activeTurnCount?: number;
+  readonly runningTaskCount?: number;
+}
 
 /** 联合检查输入参数。 */
 export interface BatchCheckRequestOptions {
@@ -23,9 +45,20 @@ export interface BatchCheckRequestOptions {
   readonly serviceVersion?: string;
   readonly isExternalService: boolean;
   readonly coreProtocolVersion?: number;
-  readonly channel?: 'stable' | 'beta' | 'nightly';
+  /** 桌面端更新频道（同时作为 `/check-batch` 默认 `channel` 查询参数）。 */
+  readonly channel?: UpdateChannel;
+  /** 桌面端操作系统标识（默认自动映射当前 `process.platform`）。 */
   readonly os?: string;
+  /** 桌面端 CPU 架构标识（默认自动映射当前 `process.arch`）。 */
   readonly arch?: string;
+  /** 已连 Daemon 的真实操作系统标识（跨架构异构节点场景必传）。 */
+  readonly serviceOs?: string;
+  /** 已连 Daemon 的真实 CPU 架构标识（跨架构异构节点场景必传）。 */
+  readonly serviceArch?: string;
+  /** 已连 Daemon 追踪的更新频道（缺省回退桌面端 `channel`）。 */
+  readonly serviceChannel?: UpdateChannel;
+  /** 已连 Daemon 的宿主自省附加信息（写入返回的 {@link LinkedServiceUpdateInfo}）。 */
+  readonly serviceMeta?: LinkedServiceCheckMeta;
   readonly updateOrigin?: string;
   readonly fetcher?: typeof fetch;
   readonly timeoutMs?: number;
@@ -41,6 +74,9 @@ export interface BatchCheckOutcome {
 
 interface RemoteCheckItem {
   readonly app?: string;
+  readonly channel?: string;
+  readonly os?: string;
+  readonly arch?: string;
   readonly has_update?: boolean;
   readonly latest_version?: string;
   readonly mandatory?: boolean;
@@ -57,6 +93,8 @@ interface RemoteBatchPayload {
  * `[Main]` 发起 `/update/api/v1/check-batch` 一次 RTT 联合检测桌面端与已连守护服务更新。
  *
  * @remarks
+ * 严格按每项真实平台与频道拼接 `apps=desktop:${desktopVer}@${desktopOs}/${desktopArch}#${desktopChannel}`
+ * 与 `,daemon:${daemonVer}@${daemonOs}/${daemonArch}#${daemonChannel}`，彻底修复异构平台误判；
  * 任何网络超时（默认 `5000ms`）或非 `200` 响应均安全捕获并返回 `ok: false`，不向上抛异常。
  */
 export async function fetchBatchUpdateCheck(
@@ -65,22 +103,26 @@ export async function fetchBatchUpdateCheck(
   const origin = resolveSafeUpdateOrigin(opts.updateOrigin || process.env.VERDOR_UPDATE_BASE_URL);
   const desktopVer = stripLeadingV(opts.desktopVersion);
   const serviceVer = opts.serviceVersion ? stripLeadingV(opts.serviceVersion) : '';
-  const channel = opts.channel ?? 'stable';
-  const osName = opts.os ?? mapNodeOs(process.platform);
-  const archName = opts.arch ?? mapNodeArch(process.arch);
+  const desktopChannel: UpdateChannel = normalizeUpdateChannel(opts.channel) ?? 'stable';
+  const desktopOs = normalizeOsParam(opts.os ?? mapNodeOs(process.platform));
+  const desktopArch = normalizeArchParam(opts.arch ?? mapNodeArch(process.arch));
+  const serviceOs = normalizeOsParam(opts.serviceOs || opts.serviceMeta?.os || desktopOs);
+  const serviceArch = normalizeArchParam(opts.serviceArch || opts.serviceMeta?.arch || desktopArch);
+  const serviceChannel: UpdateChannel =
+    normalizeUpdateChannel(opts.serviceChannel ?? opts.serviceMeta?.channel) ?? desktopChannel;
   const doFetch = opts.fetcher ?? fetch;
   const timeoutMs = opts.timeoutMs ?? 5000;
 
-  const appsList = [`desktop:${desktopVer}`];
+  const appsList = [`desktop:${desktopVer}@${desktopOs}/${desktopArch}#${desktopChannel}`];
   if (serviceVer) {
-    appsList.push(`daemon:${serviceVer}`);
+    appsList.push(`daemon:${serviceVer}@${serviceOs}/${serviceArch}#${serviceChannel}`);
   }
 
   const url = new URL(`${origin}/update/api/v1/check-batch`);
   url.searchParams.set('apps', appsList.join(','));
-  url.searchParams.set('channel', channel);
-  url.searchParams.set('os', osName);
-  url.searchParams.set('arch', archName);
+  url.searchParams.set('channel', desktopChannel);
+  url.searchParams.set('os', desktopOs);
+  url.searchParams.set('arch', desktopArch);
   if (typeof opts.coreProtocolVersion === 'number' && opts.coreProtocolVersion > 0) {
     url.searchParams.set('core_protocol', String(opts.coreProtocolVersion));
   }
@@ -95,7 +137,15 @@ export async function fetchBatchUpdateCheck(
     });
 
     if (!resp.ok) {
-      return buildFallbackOutcome(nowIso, desktopVer, opts, `HTTP ${resp.status}`);
+      return buildFallbackOutcome(
+        nowIso,
+        desktopVer,
+        opts,
+        serviceOs,
+        serviceArch,
+        serviceChannel,
+        `HTTP ${resp.status}`,
+      );
     }
 
     const payload = (await resp.json()) as RemoteBatchPayload;
@@ -123,6 +173,7 @@ export async function fetchBatchUpdateCheck(
           error: '',
         };
 
+    const meta = opts.serviceMeta;
     const serviceInfo: LinkedServiceUpdateInfo | null =
       serviceVer && daemonItem
         ? {
@@ -132,6 +183,20 @@ export async function fetchBatchUpdateCheck(
             mandatory: Boolean(daemonItem.mandatory),
             isExternalNode: opts.isExternalService,
             releaseUrl: daemonItem.html_url || `${origin}/update`,
+            os: normalizeOsParam(daemonItem.os || serviceOs),
+            arch: normalizeArchParam(daemonItem.arch || serviceArch),
+            channel: normalizeUpdateChannel(daemonItem.channel) ?? serviceChannel,
+            installKind: meta?.installKind ?? 'unspecified',
+            updatable: Boolean(meta?.updatable),
+            remoteUpdateAllowed: Boolean(meta?.remoteUpdateAllowed),
+            updateStrategy: meta?.updateStrategy ?? 'external_guide',
+            blockedReason: meta?.blockedReason ?? '',
+            status: daemonItem.has_update ? 'available' : 'up-to-date',
+            progressPercent: 0,
+            releaseNotes: daemonItem.release_notes ?? '',
+            activeTurnCount: meta?.activeTurnCount ?? 0,
+            runningTaskCount: meta?.runningTaskCount ?? 0,
+            error: '',
           }
         : null;
 
@@ -143,59 +208,21 @@ export async function fetchBatchUpdateCheck(
     };
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Network error';
-    return buildFallbackOutcome(nowIso, desktopVer, opts, msg);
+    return buildFallbackOutcome(
+      nowIso,
+      desktopVer,
+      opts,
+      serviceOs,
+      serviceArch,
+      serviceChannel,
+      msg,
+    );
   }
 }
 
 // ==============================
-// 导出与私有版本号、安全基址与平台映射辅助函数
+// 私有平台名映射与错误回退构造辅助
 // ==============================
-
-/**
- * 解析并校验更新服务基地址：仅允许 `https://`（本地测试允许 loopback `http://`）。
- */
-export function resolveSafeUpdateOrigin(raw?: string): string {
-  const candidate = (raw || '').trim().replace(/\/+$/, '');
-  if (!candidate) {
-    return DEFAULT_VERDOR_UPDATE_ORIGIN;
-  }
-  try {
-    const parsed = new URL(candidate);
-    const host = parsed.hostname.toLowerCase();
-    const isLoopback = host === '127.0.0.1' || host === 'localhost' || host === '[::1]';
-    if (parsed.protocol === 'https:' || (parsed.protocol === 'http:' && isLoopback)) {
-      return candidate;
-    }
-  } catch {
-    // 非法 URL 一律回退至默认官方基地址
-  }
-  return DEFAULT_VERDOR_UPDATE_ORIGIN;
-}
-
-/**
- * 比较两个 SemVer 版本号大小：返回 `1` 表示 `a > b`，`-1` 表示 `a < b`，`0` 表示相等。
- */
-export function compareSemver(a: string, b: string): number {
-  const clean = (v: string) => stripLeadingV(v).split('+')[0] ?? '';
-  const [aMain = '0.0.0', aPre = ''] = clean(a).split('-', 2);
-  const [bMain = '0.0.0', bPre = ''] = clean(b).split('-', 2);
-  const aNums = aMain.split('.').map((n) => Number.parseInt(n, 10) || 0);
-  const bNums = bMain.split('.').map((n) => Number.parseInt(n, 10) || 0);
-  for (let i = 0; i < 3; i += 1) {
-    const da = aNums[i] ?? 0;
-    const db = bNums[i] ?? 0;
-    if (da > db) return 1;
-    if (da < db) return -1;
-  }
-  if (!aPre && bPre) return 1;
-  if (aPre && !bPre) return -1;
-  if (aPre === bPre) return 0;
-  return aPre > bPre ? 1 : -1;
-}
-
-function stripLeadingV(ver: string): string {
-  return ver.trim().replace(/^v/i, '');
-}
 
 function mapNodeOs(p: string): string {
   if (p === 'win32') return 'windows';
@@ -206,15 +233,34 @@ function mapNodeOs(p: string): string {
 function mapNodeArch(a: string): string {
   if (a === 'arm64') return 'arm64';
   if (a === 'x64') return 'amd64';
-  return 'universal';
+  return 'amd64';
+}
+
+function normalizeOsParam(raw: string): string {
+  const clean = (raw ?? '').trim().toLowerCase();
+  if (clean === 'win32' || clean === 'windows') return 'windows';
+  if (clean === 'darwin' || clean === 'macos') return 'darwin';
+  if (clean === 'linux') return 'linux';
+  return clean || 'linux';
+}
+
+function normalizeArchParam(raw: string): string {
+  const clean = (raw ?? '').trim().toLowerCase();
+  if (clean === 'arm64' || clean === 'aarch64') return 'arm64';
+  if (clean === 'x64' || clean === 'amd64' || clean === 'x86_64') return 'amd64';
+  return clean || 'amd64';
 }
 
 function buildFallbackOutcome(
   checkedAt: string,
   desktopVer: string,
   opts: BatchCheckRequestOptions,
+  serviceOs: string,
+  serviceArch: string,
+  serviceChannel: UpdateChannel,
   errMsg: string,
 ): BatchCheckOutcome {
+  const meta = opts.serviceMeta;
   return {
     ok: false,
     checkedAt,
@@ -235,6 +281,20 @@ function buildFallbackOutcome(
           mandatory: false,
           isExternalNode: opts.isExternalService,
           releaseUrl: 'https://verdor.dev/update',
+          os: serviceOs,
+          arch: serviceArch,
+          channel: serviceChannel,
+          installKind: meta?.installKind ?? 'unspecified',
+          updatable: Boolean(meta?.updatable),
+          remoteUpdateAllowed: Boolean(meta?.remoteUpdateAllowed),
+          updateStrategy: meta?.updateStrategy ?? 'external_guide',
+          blockedReason: meta?.blockedReason ?? '',
+          status: 'error',
+          progressPercent: 0,
+          releaseNotes: '',
+          activeTurnCount: meta?.activeTurnCount ?? 0,
+          runningTaskCount: meta?.runningTaskCount ?? 0,
+          error: errMsg,
         }
       : null,
   };
