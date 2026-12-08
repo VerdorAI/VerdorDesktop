@@ -121,9 +121,9 @@ export const RightModulePickerPopover: React.FC<RightModulePickerPopoverProps> =
         sideOffset={6}
         role="menu"
         aria-label="选择右侧模块"
-        className="popover-glass w-56 rounded-xl border border-border p-1.5"
+        className="popover-glass w-60 rounded-xl border border-border p-1.5 select-none"
       >
-        <div className="px-2 py-1 text-[11px] font-medium text-muted-foreground">打开协作模块</div>
+        <div className="px-2 py-1 text-[11px] font-medium text-muted-foreground">协作模块</div>
         <div className="space-y-0.5">
           {RIGHT_SIDE_MODULES.map((mod) => {
             const isOpen = pane.openTabs.includes(mod.id);

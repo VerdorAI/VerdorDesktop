@@ -1,8 +1,17 @@
 import * as React from 'react';
 import { ChevronRight } from 'lucide-react';
+import { StatusMicroBadge } from '@/components/ui/status-badge';
 import { cn } from '@/lib/utils';
-import { RIGHT_SIDE_MODULES, useUiStore } from '@/stores/ui.store';
+import { RIGHT_SIDE_MODULES, useUiStore, type RightSideModuleId } from '@/stores/ui.store';
 import { RightModuleIcon, RightPluginIcon } from './RightModuleIcon';
+
+const MODULE_ICON_TONE: Readonly<Record<RightSideModuleId, string>> = {
+  git: 'bg-primary/12 text-primary',
+  files: 'bg-[var(--verdor-lapis)]/12 text-lapis',
+  board: 'bg-[var(--verdor-amber)]/12 text-[var(--verdor-amber)]',
+  terminal: 'bg-muted text-muted-foreground',
+  browser: 'bg-[var(--verdor-plum)]/12 text-[var(--verdor-plum)]',
+};
 
 // ==============================
 // 导出组件 Props 接口
@@ -51,19 +60,19 @@ export const RightModuleLaunchpad: React.FC<RightModuleLaunchpadProps> = ({
     <div
       data-slot="right-module-launchpad"
       className={cn(
-        'flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto p-5',
+        'flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto p-5 select-none',
         className,
       )}
     >
-      <div className="w-full max-w-[300px] space-y-3">
+      <div className="w-full max-w-[316px] space-y-3.5">
         <div className="space-y-1 text-center">
-          <div className="text-[13.5px] font-medium text-foreground">打开协作模块</div>
+          <div className="text-[14px] font-semibold text-foreground">打开协作模块</div>
           <p className="text-[11.5px] leading-relaxed text-muted-foreground">
-            当前标签已全部关闭，点击任一模块重新打开
+            选择任一工具在右侧展开，可按需同时开启多项
           </p>
         </div>
 
-        <div className="space-y-1.5">
+        <div className="space-y-2">
           {RIGHT_SIDE_MODULES.map((mod) => {
             const isSheetCapable = mod.policy === 'sheet-on-select';
             return (
@@ -72,25 +81,23 @@ export const RightModuleLaunchpad: React.FC<RightModuleLaunchpadProps> = ({
                 type="button"
                 data-pane-open-mod={mod.id}
                 onClick={() => openModuleInPane(paneIdx, mod.id)}
-                className="flex w-full items-center justify-between gap-2 rounded-md border border-border bg-background/60 px-3 py-2 text-left tx-fast cursor-pointer hover:border-primary/45 hover:bg-accent/55"
+                className="flex w-full items-center justify-between gap-2.5 rounded-xl border border-border bg-background/60 px-3 py-2.5 text-left tx-fast cursor-pointer hover:border-primary/45 hover:bg-accent/55"
               >
                 <div className="flex min-w-0 items-center gap-2.5">
-                  <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-muted/75 text-foreground/85">
+                  <span
+                    className={cn(
+                      'flex size-7 shrink-0 items-center justify-center rounded-lg',
+                      MODULE_ICON_TONE[mod.id],
+                    )}
+                  >
                     <RightModuleIcon moduleId={mod.id} className="size-4" />
                   </span>
                   <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-1.5 text-[12.5px] font-medium text-foreground">
+                    <div className="flex flex-wrap items-center gap-1.5 text-[12.5px] font-semibold text-foreground">
                       <span>{mod.label}</span>
-                      <span
-                        className={cn(
-                          'rounded px-1.5 py-0.5 text-[10px] font-normal',
-                          isSheetCapable
-                            ? 'bg-primary/12 text-primary'
-                            : 'bg-muted/80 text-muted-foreground',
-                        )}
-                      >
-                        {isSheetCapable ? '弹出 Sheet' : '锁定紧凑'}
-                      </span>
+                      <StatusMicroBadge tone={isSheetCapable ? 'primary' : 'muted'}>
+                        {isSheetCapable ? '可展详情' : '紧凑常驻'}
+                      </StatusMicroBadge>
                     </div>
                     <div className="truncate text-[11px] text-muted-foreground">
                       {mod.description}
@@ -108,9 +115,9 @@ export const RightModuleLaunchpad: React.FC<RightModuleLaunchpadProps> = ({
         </div>
 
         {registeredPlugins.length > 0 ? (
-          <div data-slot="right-launchpad-extensions" className="space-y-1.5 pt-1">
-            <div className="px-1 text-[11px] font-medium text-muted-foreground">扩展</div>
-            <div className="space-y-1.5">
+          <div data-slot="right-launchpad-extensions" className="space-y-2 pt-1">
+            <div className="px-1 text-[11px] font-medium text-muted-foreground">扩展模块</div>
+            <div className="space-y-2">
               {registeredPlugins.map((slot) => {
                 const isSheetCapable =
                   slot.sheet.enabled && slot.sheet.policy !== 'locked-compact';
@@ -120,25 +127,18 @@ export const RightModuleLaunchpad: React.FC<RightModuleLaunchpadProps> = ({
                     type="button"
                     data-pane-open-plugin={slot.pluginId}
                     onClick={() => openPluginInPane(paneIdx, slot.tabId)}
-                    className="flex w-full items-center justify-between gap-2 rounded-md border border-border bg-background/60 px-3 py-2 text-left tx-fast cursor-pointer hover:border-primary/45 hover:bg-accent/55"
+                    className="flex w-full items-center justify-between gap-2.5 rounded-xl border border-border bg-background/60 px-3 py-2.5 text-left tx-fast cursor-pointer hover:border-primary/45 hover:bg-accent/55"
                   >
                     <div className="flex min-w-0 items-center gap-2.5">
-                      <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-muted/75 text-foreground/85">
+                      <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-primary/12 text-primary">
                         <RightPluginIcon icon={slot.icon} className="size-4" />
                       </span>
                       <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-1.5 text-[12.5px] font-medium text-foreground">
+                        <div className="flex flex-wrap items-center gap-1.5 text-[12.5px] font-semibold text-foreground">
                           <span>{slot.title}</span>
-                          <span
-                            className={cn(
-                              'rounded px-1.5 py-0.5 text-[10px] font-normal',
-                              isSheetCapable
-                                ? 'bg-primary/12 text-primary'
-                                : 'bg-muted/80 text-muted-foreground',
-                            )}
-                          >
-                            {isSheetCapable ? '弹出 Sheet' : '锁定紧凑'}
-                          </span>
+                          <StatusMicroBadge tone={isSheetCapable ? 'primary' : 'muted'}>
+                            {isSheetCapable ? '可展详情' : '紧凑常驻'}
+                          </StatusMicroBadge>
                         </div>
                         <div className="truncate text-[11px] text-muted-foreground">
                           {slot.description || `插件扩展 · ${slot.pluginId}`}

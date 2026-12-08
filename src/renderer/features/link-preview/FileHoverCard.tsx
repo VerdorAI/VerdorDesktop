@@ -9,6 +9,7 @@ import {
   usePierreOptions,
 } from '@/components/common/pierreDiffConfig';
 import { VerdorMarkdown } from '@/components/markdown';
+import { StatusMicroBadge } from '@/components/ui/status-badge';
 import { getFilePreviewKind } from '@/features/right-side/files/filePreview';
 import { cn } from '@/lib/utils';
 import { formatProjectPathDisplay, useProjectStore } from '@/stores/project.store';
@@ -442,7 +443,10 @@ export function FileHoverCard({
       ref={scrollContainerRef}
       data-slot="file-hover-scroll"
       data-overflow-mode={overflowMode}
-      className="min-h-0 flex-1 overflow-auto py-1.5 font-mono text-[12px] leading-[1.6]"
+      className={cn(
+        'min-h-0 flex-1 overflow-auto py-1.5 font-mono text-[12px] leading-[1.6]',
+        !inert && 'select-text',
+      )}
     >
       <table className="w-full border-collapse">
         <tbody>
@@ -482,7 +486,10 @@ export function FileHoverCard({
     <div
       data-slot="file-hover-patch-scroll"
       data-overflow-mode={overflowMode}
-      className="min-h-0 flex-1 overflow-auto py-1.5 font-mono text-[11.5px] leading-[1.6]"
+      className={cn(
+        'min-h-0 flex-1 overflow-auto py-1.5 font-mono text-[11.5px] leading-[1.6]',
+        !inert && 'select-text',
+      )}
     >
       {patchLines.map((line, idx) => {
         const isAdd = line.startsWith('+') && !line.startsWith('+++');
@@ -507,6 +514,8 @@ export function FileHoverCard({
     </div>
   );
 
+  const wrapModeLabel = effectiveWrap ? '自动换行' : '横向滚动';
+
   return (
     <div
       data-slot="file-hover-card"
@@ -515,20 +524,28 @@ export function FileHoverCard({
       data-inert={inert ? 'true' : undefined}
       inert={inert || undefined}
       className={cn(
-        'flex w-[min(540px,42vw)] max-h-[min(400px,48vh)] flex-col overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-[var(--shadow-menu)]',
+        'popover-glass flex w-[min(540px,42vw)] max-h-[min(400px,48vh)] flex-col overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-[var(--shadow-menu)] select-none',
         inert && 'pointer-events-none select-none',
         className,
       )}
     >
       <div className="flex items-center justify-between gap-2 border-b border-border bg-muted/45 px-3 py-2">
-        <div className="flex min-w-0 items-center gap-1.5">
-          {hasPatch ? (
-            <FileDiff className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
-          ) : isMarkdownRender ? (
-            <FileText className="size-3.5 shrink-0 text-lapis" strokeWidth={1.75} />
-          ) : (
-            <FileCode2 className="size-3.5 shrink-0 text-lapis" strokeWidth={1.75} />
-          )}
+        <div className="flex min-w-0 items-center gap-2">
+          <span
+            aria-hidden="true"
+            className={cn(
+              'inline-flex size-6 shrink-0 items-center justify-center rounded-md',
+              hasPatch ? 'bg-primary/12 text-primary' : 'bg-[var(--verdor-lapis)]/12 text-lapis',
+            )}
+          >
+            {hasPatch ? (
+              <FileDiff className="size-3.5" strokeWidth={1.75} />
+            ) : isMarkdownRender ? (
+              <FileText className="size-3.5" strokeWidth={1.75} />
+            ) : (
+              <FileCode2 className="size-3.5" strokeWidth={1.75} />
+            )}
+          </span>
           <span
             className="truncate font-mono text-[12px] font-medium text-foreground"
             title={fileRefText}
@@ -536,23 +553,20 @@ export function FileHoverCard({
             {pathDisplay.displayPath || target.filePath}
           </span>
           {target.startLine !== undefined ? (
-            <span className="shrink-0 rounded bg-secondary px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground tabular">
+            <StatusMicroBadge tone="lapis" className="font-mono tabular">
               L{target.startLine}
-              {target.endLine && target.endLine !== target.startLine ? `-L${target.endLine}` : ''}
-            </span>
+              {target.endLine && target.endLine !== target.startLine ? `–L${target.endLine}` : ''}
+            </StatusMicroBadge>
           ) : null}
           {isExternalTarget || snippet?.sourceKind === 'external_rpc' ? (
-            <span
-              data-slot="file-hover-external-badge"
-              className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground"
-            >
+            <StatusMicroBadge tone="muted" data-slot="file-hover-external-badge">
               外部
-            </span>
+            </StatusMicroBadge>
           ) : null}
           {gitChange ? (
-            <span className="shrink-0 rounded border border-border bg-card px-1.5 py-0.5 font-mono text-[10px] text-primary">
+            <StatusMicroBadge tone="primary" className="font-mono">
               {gitChange.status}
-            </span>
+            </StatusMicroBadge>
           ) : null}
         </div>
 
@@ -575,8 +589,8 @@ export function FileHoverCard({
                   )}
                   title={
                     effectiveWrap
-                      ? '当前：自动换行 (wrap)，点击切换横向滚动'
-                      : '当前：横向滚动 (scroll)，点击开启自动换行'
+                      ? '当前：自动换行，点击切换横向滚动'
+                      : '当前：横向滚动，点击开启自动换行'
                   }
                 >
                   <WrapText className="size-3" strokeWidth={1.8} />
@@ -605,16 +619,16 @@ export function FileHoverCard({
                 type="button"
                 onClick={handleOpenRightSide}
                 data-open-diff="true"
-                className="inline-flex h-6 items-center gap-1 rounded-md bg-secondary px-2 text-[11px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
-                title={hasPatch ? '在 Right Side 审阅 Diff' : '在 Right Side 打开'}
+                className="inline-flex h-6 items-center gap-1 rounded-md border border-border/75 bg-secondary px-2 text-[11px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
+                title={hasPatch ? '在侧栏审阅变更' : '在侧栏打开'}
               >
                 <PanelRightOpen className="size-3" strokeWidth={1.75} />
-                <span>{hasPatch ? '审阅 Diff' : '在 Right Side 打开'}</span>
+                <span>{hasPatch ? '审阅变更' : '在侧栏打开'}</span>
               </button>
             </>
           ) : (
-            <span className="font-mono text-[10.5px] text-muted-foreground">
-              {hasPatch ? `${overflowMode} · Unified` : isMarkdownRender ? 'markdown' : overflowMode}
+            <span className="text-[10.5px] text-muted-foreground">
+              {hasPatch ? '代码变更' : isMarkdownRender ? 'Markdown' : wrapModeLabel}
             </span>
           )}
         </div>
@@ -641,9 +655,9 @@ export function FileHoverCard({
           ) : (
             patchFallbackView
           )}
-          <div className="flex items-center justify-between gap-2 border-t border-border/70 bg-muted/30 px-3 py-1 text-[11px] text-muted-foreground tabular">
-            <span className="truncate font-mono">Unified Diff</span>
-            <span className="shrink-0 font-mono">@pierre/diffs · {overflowMode}</span>
+          <div className="flex items-center justify-between gap-2 border-t border-border/70 bg-muted/30 px-3 py-1.5 text-[11px] text-muted-foreground tabular">
+            <span className="truncate">代码变更</span>
+            <span className="shrink-0">{wrapModeLabel}</span>
           </div>
         </>
       ) : loading ? (
@@ -667,13 +681,13 @@ export function FileHoverCard({
                 baseDir={markdownPathContext?.baseDir}
               />
             </div>
-            <div className="flex items-center justify-between gap-2 border-t border-border/70 bg-muted/30 px-3 py-1 text-[11px] text-muted-foreground tabular">
+            <div className="flex items-center justify-between gap-2 border-t border-border/70 bg-muted/30 px-3 py-1.5 text-[11px] text-muted-foreground tabular">
               <span>
                 {previewWindow.truncatedByLines || previewWindow.truncatedByChars
                   ? `已渲染第 ${previewWindow.startLine}–${previewWindow.endLine} 行 / 共 ${previewWindow.totalLines} 行`
-                  : `共 ${previewWindow.totalLines} 行`}
+                  : `共 ${previewWindow.totalLines} 行 · 已直出排版`}
               </span>
-              <span className="shrink-0 font-mono">VerdorMarkdown · markdown</span>
+              <span className="shrink-0">Markdown 文档</span>
             </div>
           </>
         ) : (
@@ -700,14 +714,14 @@ export function FileHoverCard({
             ) : (
               fileFallbackView
             )}
-            <div className="flex items-center justify-between gap-2 border-t border-border/70 bg-muted/30 px-3 py-1 text-[11px] text-muted-foreground tabular">
+            <div className="flex items-center justify-between gap-2 border-t border-border/70 bg-muted/30 px-3 py-1.5 text-[11px] text-muted-foreground tabular">
               <span>
                 第 {previewWindow.startLine}–{previewWindow.endLine} 行 / 共 {previewWindow.totalLines}{' '}
                 行
               </span>
-              <span className="shrink-0 font-mono">
-                @pierre/diffs · {overflowMode}
-                {snippet?.language ? ` · ${snippet.language}` : ''}
+              <span className="shrink-0">
+                {snippet?.language ? `${snippet.language} · ` : ''}
+                {wrapModeLabel}
               </span>
             </div>
           </>
@@ -718,14 +732,14 @@ export function FileHoverCard({
             <>
               <p className="text-foreground/90">暂无法预览该外部文件内容。</p>
               <p className="text-[11.5px] text-muted-foreground">
-                该文件可能不存在、为二进制文件或当前服务版本暂不支持外部读取；可点击右上角在右侧面板查看详情。
+                该文件可能不存在、为二进制文件或当前服务版本暂不支持外部读取；可点击右上角在侧栏查看详情。
               </p>
             </>
           ) : (
             <>
               <p className="text-foreground/90">当前会话缓存中暂无该文件的完整正文快照。</p>
               <p className="text-[11.5px] text-muted-foreground">
-                点击右上角「在 Right Side 打开」可在工作区文件面板直接浏览与高亮定位。
+                点击右上角「在侧栏打开」可在工作区文件面板直接浏览与高亮定位。
               </p>
             </>
           )}

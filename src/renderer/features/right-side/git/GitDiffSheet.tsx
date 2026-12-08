@@ -1,7 +1,8 @@
 import * as React from 'react';
-import { ChevronDown, ChevronLeft, ChevronRight, ChevronsRight, MessageSquarePlus } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronsRight, MessageSquarePlus, MessageSquareQuote } from 'lucide-react';
 import type { DiffLineAnnotation, SelectedLineRange } from '@pierre/diffs';
 import { DiffViewer } from '@/components/common/DiffViewer';
+import { StatusMicroBadge } from '@/components/ui/status-badge';
 import { DiffFlipCounter } from '@/features/chat-timeline/DiffFlipCounter';
 import {
   DiffLoadCancelledError,
@@ -245,8 +246,8 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
           onClick={() => onNavigate(files[index + 1])}><ChevronRight className="size-3.5" /></button>
         {(['unified', 'split'] as const).map((option) => (
           <button key={option} type="button" aria-pressed={mode === option}
-            className={cn(iconButton, mode === option && 'bg-accent text-foreground')}
-            onClick={() => useWorkspaceStore.getState().setDiffViewMode(option)}>{option === 'unified' ? 'Unified' : 'Split'}</button>
+            className={cn(iconButton, mode === option && 'bg-accent text-foreground font-medium')}
+            onClick={() => useWorkspaceStore.getState().setDiffViewMode(option)}>{option === 'unified' ? '行内对比' : '双栏对比'}</button>
         ))}
         <button type="button" className={iconButton}
           onClick={() => setCollapsed(allFolded ? new Set() : new Set(files.map(gitFileId)))}>
@@ -450,11 +451,45 @@ function GitDiffSection({ id, root, file, mode, collapsed, mountedInWindow, isAn
                     renderAnnotation={({ metadata }) => {
                       const item = metadata as PendingReviewComment;
                       return (
-                        <div className="flex items-start gap-2 border-l-2 border-review bg-review/15 px-3 py-1 text-xs text-review">
-                          <button type="button" className="whitespace-nowrap font-mono text-[length:var(--code-font-size)]" onClick={() => onComment(item)}>L{item.startLine}–L{item.endLine}</button>
-                          <span className="min-w-0 flex-1 break-words whitespace-pre-wrap">{item.comment}</span>
-                          <button type="button" aria-label="删除批注" className="px-1 hover:text-destructive"
-                            onClick={() => useWorkspaceStore.getState().removePendingReviewComment(item.id)}>×</button>
+                        <div
+                          data-slot="git-inline-comment-slot"
+                          className="flex items-start gap-2.5 border-y border-border bg-muted/35 px-3 py-2 text-xs select-none"
+                        >
+                          <span
+                            aria-hidden="true"
+                            className="mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-md border border-[var(--verdor-lapis)]/35 bg-[var(--verdor-lapis)]/12 text-[var(--verdor-lapis)]"
+                          >
+                            <MessageSquareQuote className="size-3" strokeWidth={1.75} />
+                          </span>
+                          <div
+                            data-slot="git-inline-comment-card"
+                            className="min-w-0 flex-1 rounded-lg border border-[var(--verdor-lapis)]/40 bg-card px-3 py-2 shadow-xs"
+                          >
+                            <div className="mb-1 flex items-center justify-between gap-2">
+                              <button
+                                type="button"
+                                className="inline-flex min-w-0 items-center gap-1.5 text-left cursor-pointer"
+                                onClick={() => onComment(item)}
+                              >
+                                <span className="text-[11.5px] font-semibold text-foreground">审阅批注</span>
+                                <StatusMicroBadge tone="lapis" className="font-mono tabular">
+                                  L{item.startLine}–L{item.endLine}
+                                </StatusMicroBadge>
+                                <StatusMicroBadge tone="primary">待发送</StatusMicroBadge>
+                              </button>
+                              <button
+                                type="button"
+                                aria-label="删除批注"
+                                className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-destructive/10 hover:text-destructive"
+                                onClick={() => useWorkspaceStore.getState().removePendingReviewComment(item.id)}
+                              >
+                                移除
+                              </button>
+                            </div>
+                            <p className="select-text whitespace-pre-wrap break-words text-[12px] leading-relaxed text-foreground/90">
+                              {item.comment}
+                            </p>
+                          </div>
                         </div>
                       );
                     }} />
@@ -529,8 +564,8 @@ function ReviewDraft({ selection, sheet, scroll, findSection, reserve, onClose, 
         <button className={iconButton} type="button" aria-label="关闭评论" onClick={onClose}>×</button>
       </div>
       <textarea id="git-review-comment" autoFocus value={text} rows={3} onChange={(event) => setText(event.target.value)}
-        placeholder="写下审阅意见…" className="w-full resize-none rounded border border-border bg-background p-2 outline-none focus:border-review" />
-      <button type="submit" disabled={!text.trim()} className="mt-1 rounded bg-review/15 px-2 py-1 text-review disabled:opacity-40">加入 Pending Review</button>
+        placeholder="写下审阅意见…" className="w-full resize-none rounded-md border border-border bg-background p-2 outline-none select-text focus:border-review" />
+      <button type="submit" disabled={!text.trim()} className="mt-1.5 rounded-md bg-primary px-2.5 py-1 text-primary-foreground tx-fast cursor-pointer hover:opacity-90 disabled:opacity-40">加入待发批注</button>
     </form>
   );
 }

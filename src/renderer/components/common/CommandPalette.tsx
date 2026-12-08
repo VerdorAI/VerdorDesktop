@@ -212,9 +212,20 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
     [effectiveNodeId, navigate, runAndClose, selectSession],
   );
 
-  const shortcutNewChat = React.useMemo(() => formatKeybindingHint('mod+n'), []);
-  const shortcutSidebar = React.useMemo(() => formatKeybindingHint('mod+\\'), []);
-  const shortcutRight = React.useMemo(() => formatKeybindingHint('mod+.'), []);
+  const customKeybindings = useUiStore((s) => s.customKeybindings);
+
+  const shortcutNewChat = React.useMemo(
+    () => formatKeybindingHint(customKeybindings['new-session'] || 'mod+n'),
+    [customKeybindings],
+  );
+  const shortcutSidebar = React.useMemo(
+    () => formatKeybindingHint(customKeybindings['toggle-sidebar'] || 'mod+\\'),
+    [customKeybindings],
+  );
+  const shortcutRight = React.useMemo(
+    () => formatKeybindingHint(customKeybindings['toggle-right-panel'] || 'mod+.'),
+    [customKeybindings],
+  );
 
   const openDiagnosticsModal = React.useCallback(() => {
     setDiagnosticsModalOpen(true);
@@ -300,7 +311,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
             aria-label="全局命令面板"
             style={{ boxShadow: 'var(--shadow-float-panel)' }}
             className={cn(
-              'verdor-modal-popup pointer-events-auto w-full max-w-[560px] overflow-hidden rounded-2xl border border-border bg-popover text-popover-foreground focus:outline-none',
+              'verdor-modal-popup pointer-events-auto w-full max-w-[560px] overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground select-none focus:outline-none',
               className,
             )}
           >
@@ -312,7 +323,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
 
               <Command
                 loop
-                className="rounded-[inherit] bg-popover [&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[11.5px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground [&_[cmdk-group]]:px-1.5 [&_[cmdk-item]]:px-2.5 [&_[cmdk-item]]:py-2"
+                className="rounded-[inherit] bg-popover [&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground [&_[cmdk-group]]:px-1.5 [&_[cmdk-item]]:relative [&_[cmdk-item]]:pl-3 [&_[cmdk-item]]:pr-2.5 [&_[cmdk-item]]:py-2 [&_[cmdk-item]]:before:pointer-events-none [&_[cmdk-item]]:before:absolute [&_[cmdk-item]]:before:top-1.5 [&_[cmdk-item]]:before:bottom-1.5 [&_[cmdk-item]]:before:left-[2px] [&_[cmdk-item]]:before:w-[2.5px] [&_[cmdk-item]]:before:rounded-full [&_[cmdk-item]]:before:content-[''] [&_[cmdk-item][data-selected=true]]:before:bg-primary"
               >
                 <div className="relative flex items-center">
                   <div className="w-full">
@@ -401,9 +412,22 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
                   </CommandGroup>
                 </CommandList>
 
-                <div className="flex items-center justify-between border-t border-border px-3 py-1.5 text-[11px] text-muted-foreground">
-                  <span>↑↓ 选择 · ↵ 执行 · Esc 关闭</span>
-                  <span className="font-mono">Verdor Command</span>
+                <div className="flex items-center justify-between border-t border-border bg-[var(--sidebar)] px-3.5 py-2 text-[11px] text-muted-foreground">
+                  <span className="inline-flex items-center gap-1.5">
+                    <kbd className="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded border border-border bg-card px-1 font-mono text-[10px] text-foreground">
+                      ↑↓
+                    </kbd>
+                    <span>选择</span>
+                    <kbd className="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded border border-border bg-card px-1 font-mono text-[10px] text-foreground">
+                      ↵
+                    </kbd>
+                    <span>执行</span>
+                    <kbd className="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded border border-border bg-card px-1 font-mono text-[10px] text-foreground">
+                      Esc
+                    </kbd>
+                    <span>关闭</span>
+                  </span>
+                  <span className="font-serif text-[12.5px] italic text-primary">Verdor</span>
                 </div>
               </Command>
             </ModalLayerContext.Provider>

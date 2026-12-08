@@ -9,6 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import { AsyncActionButton } from '@/components/common/AsyncActionButton';
+import { StatusMicroBadge } from '@/components/ui/status-badge';
 import { cn } from '@/lib/utils';
 import {
   applyRecommendedSelections,
@@ -338,26 +339,27 @@ export function AskUserQuestionCard({
       data-active-step={String(activeStep)}
       data-review-step={isReviewStep ? 'true' : 'false'}
       className={cn(
-        'rounded-lg border border-border bg-card p-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.03)] outline-none',
+        'rounded-xl border border-primary/30 bg-card p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03)] select-none outline-none',
         className,
       )}
     >
       {/* 顶栏：标题、当前步骤徽标与一键选推荐 */}
       <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2.5">
         <div className="flex min-w-0 items-center gap-2">
-          <MessageCircleQuestion
-            className="size-4 shrink-0 text-primary"
-            strokeWidth={1.75}
+          <span
             aria-hidden="true"
-          />
-          <span className="text-[13px] font-medium text-foreground">
+            className="inline-flex size-6 shrink-0 items-center justify-center rounded-md bg-primary/12 text-primary"
+          >
+            <MessageCircleQuestion className="size-3.5" strokeWidth={1.75} />
+          </span>
+          <span className="text-[13.5px] font-semibold text-foreground">
             需要您的确认
           </span>
-          <span className="rounded-full bg-secondary px-2 py-0.5 text-[11px] font-medium text-muted-foreground tabular">
+          <StatusMicroBadge tone="muted" className="tabular">
             {isReviewStep
               ? '总览确认'
               : `第 ${activeStep + 1} / ${totalQuestions} 题`}
-          </span>
+          </StatusMicroBadge>
         </div>
 
         {hasRecommended ? (

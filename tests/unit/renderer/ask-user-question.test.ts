@@ -262,7 +262,8 @@ describe('BUG 0012: AskUserQuestion / ask_question 交互问答解析与渲染',
     );
 
     expect(html).toContain('data-approval-kind="ask_question"');
-    expect(html).toContain('等待回答问题');
+    expect(html).toContain('需要您的确认');
+    expect(html).not.toContain('等待回答问题');
     expect(html).toContain('data-slot="ask-user-question-card"');
     expect(html).not.toContain('允许执行');
   });

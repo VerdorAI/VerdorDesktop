@@ -139,11 +139,11 @@ export const UnmountedWorkspaceEmptyState: React.FC<UnmountedWorkspaceEmptyState
     <div
       data-slot="unmounted-workspace-empty"
       className={cn(
-        'flex flex-1 flex-col items-center justify-center gap-3 px-4 py-8 text-center',
+        'flex flex-1 flex-col items-center justify-center gap-3 px-4 py-8 text-center select-none',
         className,
       )}
     >
-      <div className="flex size-9 items-center justify-center rounded-md bg-muted text-muted-foreground">
+      <div className="flex size-10 items-center justify-center rounded-xl bg-primary/10 text-primary">
         <FolderPlus className="size-4" strokeWidth={1.75} />
       </div>
       <div className="space-y-1">

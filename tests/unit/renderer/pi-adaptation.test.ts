@@ -360,8 +360,8 @@ describe('Pi 1.7.0 full adaptation (Wave 2A)', () => {
     expect(html).toContain('/audit');
   });
 
-  it('renders collapsed rewrite toggle by default and structured select/input/editor/confirm cards', () => {
-    const rewriteHtml = renderToStaticMarkup(
+  it('renders streamlined approval card without raw JSON parameter buttons and supports structured select/input/editor cards', () => {
+    const cleanApprovalHtml = renderToStaticMarkup(
       React.createElement(ApprovalItem, {
         approval: makeApproval({ supportsRewrite: true }),
         variant: 'dock',
@@ -370,9 +370,11 @@ describe('Pi 1.7.0 full adaptation (Wave 2A)', () => {
         onDecide: async () => undefined,
       }),
     );
-    expect(rewriteHtml).toContain('data-slot="approval-rewrite-toggle"');
-    expect(rewriteHtml).toContain('编辑参数');
-    expect(rewriteHtml).not.toContain('data-slot="approval-rewrite-textarea"');
+    expect(cleanApprovalHtml).toContain('data-slot="approval-panel"');
+    expect(cleanApprovalHtml).toContain('rounded-xl');
+    expect(cleanApprovalHtml).not.toContain('data-slot="approval-rewrite-toggle"');
+    expect(cleanApprovalHtml).not.toContain('编辑参数');
+    expect(cleanApprovalHtml).not.toContain('查看参数');
 
     const selectHtml = renderToStaticMarkup(
       React.createElement(ApprovalItem, {

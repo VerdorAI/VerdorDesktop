@@ -14,6 +14,7 @@ import { PreviewCard } from '@base-ui/react/preview-card';
 import { Cpu, FolderGit2, GitBranch, MessageSquare, Pencil } from 'lucide-react';
 import type { SessionSummary__Output } from '@shared/types/index';
 import { useIsInsideModal } from '@/components/ui/modal-layer-context';
+import { StatusMicroBadge, type StatusMicroBadgeProps } from '@/components/ui/status-badge';
 import { extractProjectName, formatRelativeTime } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { resolveSessionMounts, useProjectStore } from '@/stores/project.store';
@@ -51,35 +52,35 @@ const DETAIL_CLOSE_DELAY_MS = 160;
 
 interface IndicatorDetailMeta {
   readonly label: string;
+  readonly tone: NonNullable<StatusMicroBadgeProps['tone']>;
   readonly dotClassName: string;
-  readonly textClassName: string;
 }
 
 const INDICATOR_DETAIL_META: Readonly<Record<SidebarSessionIndicator, IndicatorDetailMeta>> = {
   approval_needed: {
     label: '待审批',
+    tone: 'amber',
     dotClassName: 'bg-[var(--verdor-amber)]',
-    textClassName: 'text-[var(--verdor-amber)]',
   },
   running: {
     label: '进行中',
+    tone: 'primary',
     dotClassName: 'bg-primary verdor-spine-running',
-    textClassName: 'text-primary',
   },
   failed: {
     label: '已失败',
+    tone: 'destructive',
     dotClassName: 'bg-destructive',
-    textClassName: 'text-destructive',
   },
   unread: {
     label: '已完成待查看',
+    tone: 'lapis',
     dotClassName: 'bg-[var(--verdor-lapis)]',
-    textClassName: 'text-[var(--verdor-lapis)]',
   },
   idle: {
     label: '等待中',
+    tone: 'muted',
     dotClassName: 'bg-muted-foreground/45',
-    textClassName: 'text-muted-foreground',
   },
 };
 
@@ -226,7 +227,7 @@ export const SessionDetailHoverCard: React.FC<SessionDetailHoverCardProps> = ({
             data-slot="session-detail-hover-card"
             data-session-id={session.sessionId}
             className={cn(
-              'popover-glass w-[300px] max-w-[320px] rounded-xl border border-border p-3.5 text-popover-foreground outline-none',
+              'popover-glass w-[312px] max-w-[320px] rounded-xl border border-border p-3.5 text-popover-foreground outline-none select-none',
               popupMotionClass,
             )}
           >
@@ -234,20 +235,20 @@ export const SessionDetailHoverCard: React.FC<SessionDetailHoverCardProps> = ({
             <div className="space-y-1.5">
               <div
                 data-slot="session-detail-title"
-                className="line-clamp-3 break-words text-[13.5px] font-medium leading-snug text-foreground"
+                className="line-clamp-3 break-words text-[13.5px] font-semibold leading-snug text-foreground"
               >
                 {displayTitle}
               </div>
 
-              {/* 状态圆点 + 中文释义 + 相对时间 */}
+              {/* 语义状态微徽章 + 相对时间 */}
               <div className="flex items-center justify-between gap-2 text-[11.5px]">
-                <span className={cn('inline-flex items-center gap-1.5 font-medium', statusMeta.textClassName)}>
+                <StatusMicroBadge tone={statusMeta.tone} className="gap-1.5">
                   <span
                     aria-hidden="true"
-                    className={cn('size-[7px] shrink-0 rounded-full', statusMeta.dotClassName)}
+                    className={cn('size-[6px] shrink-0 rounded-full', statusMeta.dotClassName)}
                   />
                   <span>{statusMeta.label}</span>
-                </span>
+                </StatusMicroBadge>
                 <span className="shrink-0 text-[11px] text-muted-foreground tabular">
                   {relativeTime}
                 </span>
@@ -300,7 +301,7 @@ export const SessionDetailHoverCard: React.FC<SessionDetailHoverCardProps> = ({
                           <span className="truncate font-medium">{label}</span>
                         </span>
                         {mount.activeWorktreeBranch ? (
-                          <span className="inline-flex max-w-[110px] shrink-0 items-center gap-0.5 truncate rounded bg-background/70 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                          <span className="inline-flex max-w-[110px] shrink-0 items-center gap-0.5 truncate rounded-sm border border-border/70 bg-background/75 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
                             <GitBranch className="size-2.5 shrink-0" strokeWidth={1.75} />
                             <span className="truncate">{mount.activeWorktreeBranch}</span>
                           </span>

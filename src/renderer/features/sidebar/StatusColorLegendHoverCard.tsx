@@ -173,12 +173,12 @@ export const StatusColorLegendHoverCard: React.FC<StatusColorLegendHoverCardProp
             data-slot="status-color-legend-hover-card"
             data-scope={scope}
             className={cn(
-              'popover-glass w-[248px] rounded-xl border border-border p-3 text-popover-foreground outline-none',
+              'popover-glass w-[268px] rounded-xl border border-border p-3 text-popover-foreground outline-none select-none',
               popupMotionClass,
             )}
           >
-            <div className="mb-2 flex items-center justify-between">
-              <span className="text-[11.5px] font-medium text-foreground">
+            <div className="mb-2.5 flex items-center justify-between">
+              <span className="text-[12px] font-semibold text-foreground">
                 {scope === 'unread'
                   ? '待查看状态说明'
                   : scope === 'running'

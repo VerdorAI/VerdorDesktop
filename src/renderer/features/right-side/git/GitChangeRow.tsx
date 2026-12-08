@@ -37,11 +37,14 @@ export function GitChangeRow({
       data-slot="git-file-row"
       style={{ height: rowHeight, ...style }}
       className={cn(
-        "group flex items-center gap-1 px-2 text-xs hover:bg-accent/60",
+        "group relative flex items-center gap-1 px-2 text-xs select-none hover:bg-accent/60",
         active && "bg-accent",
         // 反例已修（spec/0008）：禁止用 inset box-shadow 画导引条（圆角行上会弯成弧），改独立 2px 直条元素
         conflict &&
-          "relative before:absolute before:inset-y-0 before:left-0 before:my-auto before:h-4 before:w-0.5 before:content-[''] before:rounded-[1px] before:bg-[var(--verdor-amber)]",
+          "before:absolute before:inset-y-0 before:left-0 before:my-auto before:h-4 before:w-0.5 before:content-[''] before:rounded-[1px] before:bg-[var(--verdor-amber)]",
+        !conflict &&
+          active &&
+          "before:absolute before:inset-y-0 before:left-0 before:my-auto before:h-4 before:w-[2.5px] before:content-[''] before:rounded-full before:bg-primary",
         className,
       )}
     >

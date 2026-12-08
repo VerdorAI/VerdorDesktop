@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Pause, Play, Plus, Search, Square, SquareTerminal } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { StatusMicroBadge } from '@/components/ui/status-badge';
 import { XtermViewport } from '@/features/terminal/XtermViewport';
 import { useTerminalTasks } from '@/features/terminal/useTerminalTasks';
 import { getPlatformCapabilities } from '@/platform/runtime';
@@ -84,23 +85,38 @@ export function RightSideTerminalTab({ paneIdx = 0, visible }: RightSideTerminal
   };
 
   return (
-    <section aria-label="终端" className="h-full min-h-0 min-w-0 flex-col" style={{ display: shown ? 'flex' : 'none' }}>
-      <header className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border p-1.5">
-        <select aria-label="选择终端" value={selectedId ?? ''} disabled={!tasks.length}
-          className="h-7 min-w-24 flex-1 truncate rounded-md border border-border bg-card px-1.5 text-xs"
-          onChange={(event) => useTerminalStore.getState().setActiveTask(event.target.value)}>
-          {!tasks.length && <option value="">选择终端</option>}
-          {groups.map(([label, entries]) => entries.length > 0 && (
-              <optgroup key={label} label={label}>
-                {entries.map((task) => (
-                  <option key={task.taskId} value={task.taskId}>
-                    {task.status === 'TASK_STATUS_RUNNING' ? '●' : '○'} {task.title || task.command || 'Shell'}
-                    {task.status !== 'TASK_STATUS_RUNNING' ? ` · 退出码 ${task.exitCode}` : ''}
-                  </option>
-                ))}
-              </optgroup>
-          ))}
-        </select>
+    <section aria-label="终端" className="h-full min-h-0 min-w-0 flex-col select-none" style={{ display: shown ? 'flex' : 'none' }}>
+      <header className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border px-2 py-1.5">
+        <div className="relative flex h-7 min-w-28 flex-1 items-center gap-1.5 rounded-md border border-border bg-background/80 px-2">
+          <span
+            aria-hidden="true"
+            className={
+              running
+                ? 'size-1.5 shrink-0 rounded-full bg-primary'
+                : 'size-1.5 shrink-0 rounded-full bg-muted-foreground/45'
+            }
+          />
+          <select aria-label="选择终端" value={selectedId ?? ''} disabled={!tasks.length}
+            className="h-full min-w-0 flex-1 truncate bg-transparent font-mono text-[11.5px] text-foreground outline-none"
+            onChange={(event) => useTerminalStore.getState().setActiveTask(event.target.value)}>
+            {!tasks.length && <option value="">选择终端</option>}
+            {groups.map(([label, entries]) => entries.length > 0 && (
+                <optgroup key={label} label={label}>
+                  {entries.map((task) => (
+                    <option key={task.taskId} value={task.taskId}>
+                      {task.title || task.command || 'Shell'}
+                      {task.status !== 'TASK_STATUS_RUNNING' ? ` · 退出码 ${task.exitCode}` : ''}
+                    </option>
+                  ))}
+                </optgroup>
+            ))}
+          </select>
+          {selected ? (
+            <StatusMicroBadge tone={running ? 'primary' : 'muted'}>
+              {running ? '运行中' : `退出 ${selected.exitCode}`}
+            </StatusMicroBadge>
+          ) : null}
+        </div>
         <Button variant="ghost" size="icon-sm" aria-label="新建用户终端" title="新建用户终端"
           disabled={!canAttach || !workspaceRoot || creating} onClick={() => void create()}><Plus /></Button>
         <Button variant="ghost" size="icon-sm" aria-label="查找" title="查找（⌘F）" aria-pressed={searchOpen} disabled={!selectedId}
@@ -117,13 +133,15 @@ export function RightSideTerminalTab({ paneIdx = 0, visible }: RightSideTerminal
             onClick={() => void stop(selectedId, true)}>强制终止</Button>
         )}
       </header>
-      {!canAttachPty && <p className="border-b border-border bg-muted px-2 py-1 text-xs text-muted-foreground">当前 Web 连接不支持附着 PTY，终端输入不可用。</p>}
-      {canAttachPty && !connected && <p className="border-b border-border px-2 py-1 text-xs text-muted-foreground">连接守护进程后可使用终端。</p>}
-      {error && <p role="alert" className="border-b border-border px-2 py-1 text-xs text-destructive">{error}</p>}
-      <div className="relative min-h-0 flex-1">
+      {!canAttachPty && <p className="border-b border-border bg-muted/45 px-2.5 py-1.5 text-[11.5px] text-muted-foreground">网页端暂不支持交互式终端输入，仅可查看实时输出。</p>}
+      {canAttachPty && !connected && <p className="border-b border-border bg-muted/45 px-2.5 py-1.5 text-[11.5px] text-muted-foreground">连接服务后可使用工作区终端。</p>}
+      {error && <p role="alert" className="border-b border-border bg-destructive/10 px-2.5 py-1.5 text-[11.5px] text-destructive">{error}</p>}
+      <div className="relative min-h-0 flex-1 select-text">
         {!tasks.length && (
-          <div className="flex h-full flex-col items-center justify-center gap-2 text-xs text-muted-foreground">
-            <SquareTerminal className="size-5" aria-hidden="true" />
+          <div className="flex h-full flex-col items-center justify-center gap-2.5 px-4 text-center text-xs text-muted-foreground select-none">
+            <span className="flex size-9 items-center justify-center rounded-xl bg-muted text-muted-foreground">
+              <SquareTerminal className="size-4" aria-hidden="true" />
+            </span>
             <p>{workspaceRoot ? '暂无终端或会话后台任务' : '尚未关联项目文件夹，关联后可新建工作区终端'}</p>
           </div>
         )}
@@ -131,6 +149,14 @@ export function RightSideTerminalTab({ paneIdx = 0, visible }: RightSideTerminal
           <XtermViewport key={task.taskId} task={task} canAttach={canAttach} visible={shown && task.taskId === selectedId} />
         ))}
       </div>
+      {tasks.length > 0 && (
+        <footer className="flex shrink-0 items-center justify-between gap-2 border-t border-border/70 bg-muted/30 px-2.5 py-1 text-[10.5px] text-muted-foreground">
+          <span className="truncate font-mono tabular">
+            {selected?.scope === 'TASK_SCOPE_SESSION' ? '智能体后台' : '用户终端'} · {tasks.filter((t) => t.status === 'TASK_STATUS_RUNNING').length} 个活跃进程
+          </span>
+          <span className="shrink-0">切标签页保持运行不中断</span>
+        </footer>
+      )}
     </section>
   );
 }

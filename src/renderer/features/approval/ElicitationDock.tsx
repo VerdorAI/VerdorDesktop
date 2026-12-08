@@ -6,6 +6,7 @@ import {
   Link2,
   ShieldAlert,
 } from 'lucide-react';
+import { StatusMicroBadge } from '@/components/ui/status-badge';
 import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/ui.store';
 import { openExternalBrowserUrl } from './AuthGuideCard';
@@ -332,13 +333,13 @@ export const ElicitationDock = React.memo(function ElicitationDock({
       data-elicitation-id={primary.elicitationId}
       style={{ boxShadow: 'var(--shadow-float-composer)' }}
       className={cn(
-        'space-y-3 rounded-lg border border-amber-soft bg-card p-3.5 text-foreground transition-[opacity,transform] duration-150',
+        'space-y-3 rounded-xl border border-amber-soft bg-card p-4 text-foreground select-none transition-[opacity,transform] duration-150',
         isFading && 'pointer-events-none scale-[0.985] opacity-0',
         className,
       )}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2 text-[13px] font-medium text-foreground">
+        <div className="flex min-w-0 items-center gap-2 text-[13.5px] font-semibold text-foreground">
           <span
             aria-hidden="true"
             className="flex size-6 shrink-0 items-center justify-center rounded-md bg-amber-soft text-amber"
@@ -359,13 +360,17 @@ export const ElicitationDock = React.memo(function ElicitationDock({
                   ? '需要补充信息'
                   : '暂不支持的确认请求')}
           </span>
+          <StatusMicroBadge tone="amber">
+            {primary.kind === 'url'
+              ? '需核对域名'
+              : primary.kind === 'form'
+                ? '补充确认'
+                : '已拦截'}
+          </StatusMicroBadge>
           {queueBadge ? (
-            <span
-              data-slot="elicitation-queue-count"
-              className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground tabular"
-            >
+            <StatusMicroBadge tone="muted" data-slot="elicitation-queue-count" className="font-mono tabular">
               {queueBadge}
-            </span>
+            </StatusMicroBadge>
           ) : null}
         </div>
 

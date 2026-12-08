@@ -93,7 +93,9 @@ describe('LinkPreview v2 (design/0015 rfc)', () => {
       expect(defaultWrapHtml).toContain('data-slot="file-hover-wrap-toggle"');
       expect(defaultWrapHtml).toContain('aria-pressed="true"');
       expect(defaultWrapHtml).toContain('换行');
-      expect(defaultWrapHtml).toContain('@pierre/diffs · wrap');
+      expect(defaultWrapHtml).toContain('代码变更');
+      expect(defaultWrapHtml).toContain('自动换行');
+      expect(defaultWrapHtml).not.toContain('@pierre/diffs');
 
       // 切换全局 toggleCodeWrap -> false，验证状态同步与受控渲染切换至 scroll
       useUiStore.getState().toggleCodeWrap();
@@ -108,7 +110,8 @@ describe('LinkPreview v2 (design/0015 rfc)', () => {
       expect(scrollHtml).toContain('data-code-wrap="scroll"');
       expect(scrollHtml).toContain('aria-pressed="false"');
       expect(scrollHtml).toContain('不换行');
-      expect(scrollHtml).toContain('@pierre/diffs · scroll');
+      expect(scrollHtml).toContain('横向滚动');
+      expect(scrollHtml).not.toContain('@pierre/diffs');
       expect(scrollHtml).toContain('whitespace-pre ');
 
       // 再次切换回 true 并验证局部覆写 codeWrap={false}
@@ -156,7 +159,8 @@ describe('LinkPreview v2 (design/0015 rfc)', () => {
       expect(mdHtml).toContain('data-mode="markdown"');
       expect(mdHtml).toContain('data-md-profile="file-hover"');
       expect(mdHtml).toContain('data-slot="file-hover-markdown-scroll"');
-      expect(mdHtml).toContain('VerdorMarkdown · markdown');
+      expect(mdHtml).toContain('Markdown 文档');
+      expect(mdHtml).not.toContain('VerdorMarkdown');
       expect(mdHtml).toContain('已渲染第 1–1000 行 / 共 1054 行');
       expect(mdHtml).toContain('设计总览');
       expect(mdHtml).not.toContain('data-slot="file-hover-wrap-toggle"');

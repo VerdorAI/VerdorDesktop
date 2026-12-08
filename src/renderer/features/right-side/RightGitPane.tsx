@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { GitBranch, Minus, Plus, RefreshCw, RotateCcw, X } from 'lucide-react';
 import { DiffFlipStat } from '@/components/ui/diff-flip-counter';
+import { StatusMicroBadge } from '@/components/ui/status-badge';
 import { CheckpointsTab } from '@/features/workspace-inspector/CheckpointsTab';
 import { splitGitChanges } from '@/stores/workspace/helpers';
 import { cn } from '@/lib/utils';
@@ -111,10 +112,68 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({ paneIdx, pane, class
   const [message, setMessage] = React.useState('');
   const [amend, setAmend] = React.useState(false);
   const [feedback, setFeedback] = React.useState<{ text: string; undo?: () => void } | null>(null);
+  const [localCommits, setLocalCommits] = React.useState<
+    readonly {
+      readonly hash: string;
+      readonly summary: string;
+      readonly branch: string;
+      readonly filesChanged?: number;
+      readonly insertions?: number;
+      readonly deletions?: number;
+    }[]
+  >([]);
   const drag = useGitDrag(root);
   const sheetOpen = pane.sheetOpen && subView === 'changes';
 
   const deferredTimeline = React.useDeferredValue(timeline);
+  const unpushedCommits = React.useMemo(() => {
+    const aheadCount = gitStatus?.ahead ?? 0;
+    if (!gitStatus?.isGitRepo || aheadCount <= 0) return [];
+    const currentBranch = (gitStatus.branch || '').trim();
+    const repoName = getFileBasename(root);
+    const seen = new Set<string>();
+    const list: {
+      hash: string;
+      summary: string;
+      filesChanged?: number;
+      insertions?: number;
+      deletions?: number;
+    }[] = [];
+
+    for (const item of localCommits) {
+      if (currentBranch && item.branch && item.branch !== currentBranch) continue;
+      const short = item.hash.slice(0, 7);
+      if (seen.has(short)) continue;
+      seen.add(short);
+      list.push({
+        hash: short,
+        summary: item.summary,
+        filesChanged: item.filesChanged,
+        insertions: item.insertions,
+        deletions: item.deletions,
+      });
+    }
+
+    for (let i = deferredTimeline.length - 1; i >= 0; i--) {
+      const node = deferredTimeline[i];
+      if (node.kind !== 'tool_call' || node.gitEvent?.kind !== 'git_commit') continue;
+      const commit = node.gitEvent.commit;
+      if (currentBranch && commit.branch && commit.branch !== currentBranch) continue;
+      if (repoName && commit.repo && commit.repo !== repoName) continue;
+      const short = (commit.shortHash || commit.hash).slice(0, 7);
+      if (!short || seen.has(short)) continue;
+      seen.add(short);
+      list.push({
+        hash: short,
+        summary: commit.summary,
+        filesChanged: commit.filesChanged,
+        insertions: commit.insertions,
+        deletions: commit.deletions,
+      });
+    }
+
+    return list.slice(0, aheadCount);
+  }, [deferredTimeline, gitStatus?.ahead, gitStatus?.branch, gitStatus?.isGitRepo, localCommits, root]);
   const comments = React.useMemo(() => reviewQueue.filter((item) => !item.workspaceRoot || item.workspaceRoot === root), [reviewQueue, root]);
   const allFiles = React.useMemo(() => {
     if (!gitStatus?.isGitRepo) return [];
@@ -316,8 +375,20 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({ paneIdx, pane, class
 
   const submit = () => {
     if (!message.trim() || (!stagedCount && !amend)) return;
+    const summaryLine = message.trim().split('\n')[0] || message.trim();
+    const committedFiles = stagedCount;
+    const currentBranch = gitStatus?.branch || '';
     void run(async () => {
       const result = await ws().commitChanges(root, message, amend);
+      setLocalCommits((prev) => [
+        {
+          hash: result.commitHash,
+          summary: summaryLine,
+          branch: currentBranch,
+          filesChanged: committedFiles > 0 ? committedFiles : undefined,
+        },
+        ...prev.filter((item) => item.hash !== result.commitHash),
+      ]);
       setMessage(''); setAmend(false); setCommitOpen(false);
       ui().pushToast(`已提交 ${result.commitHash.slice(0, 8)}`);
     });
@@ -348,30 +419,34 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({ paneIdx, pane, class
             setActiveMountForSession(session.sessionId, mountId);
           }}
         />
-        <div className="flex h-9 shrink-0 items-center gap-1.5 px-2 text-xs">
+        <div className="flex h-9 shrink-0 items-center gap-1.5 px-2 text-xs select-none">
           <GitBranch className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
           <span className="min-w-0 flex-1 truncate font-mono text-[length:var(--code-font-size)]" title={root}>
             {!root
               ? '未关联项目'
               : gitStatus?.branch || (gitStatus?.isGitRepo === false ? '非 Git 仓库' : loading ? '正在读取分支…' : '未加载分支')}
           </span>
-          {gitStatus && (gitStatus.ahead > 0 || gitStatus.behind > 0) && <span className="shrink-0 font-mono text-[length:var(--code-font-size)] tabular text-muted-foreground">
-            ↑{gitStatus.ahead} ↓{gitStatus.behind}
-          </span>}
+          {gitStatus && (gitStatus.ahead > 0 || gitStatus.behind > 0) && (
+            <StatusMicroBadge tone={gitStatus.ahead > 0 ? 'primary' : 'amber'} className="font-mono tabular">
+              {gitStatus.ahead > 0 ? `↑${gitStatus.ahead}` : ''}
+              {gitStatus.ahead > 0 && gitStatus.behind > 0 ? ' ' : ''}
+              {gitStatus.behind > 0 ? `↓${gitStatus.behind}` : ''}
+            </StatusMicroBadge>
+          )}
           <button type="button" className={action} disabled={!root || loading} aria-label="刷新 Git 状态" title="刷新 Git 状态"
             onClick={() => { ws().invalidateDirectories(root, [], true); }}><RefreshCw className="size-3.5" strokeWidth={1.75} /></button>
         </div>
         {!root ? (
-          <UnmountedWorkspaceEmptyState moduleLabel="Git 变更与独立工作目录" />
+          <UnmountedWorkspaceEmptyState moduleLabel="Git 变更与分支提交" />
         ) : (
           <>
-        {gitTarget && <div className="flex items-center gap-1 px-2 pb-1 text-xs text-muted-foreground">
+        {gitTarget && <div className="flex items-center gap-1 px-2 pb-1 text-xs text-muted-foreground select-none">
           <span className="flex-1 truncate" title={gitTarget}>独立工作目录 · {getFileBasename(gitTarget)}</span>
           <button type="button" className={action} onClick={() => { ui().collapsePaneSheet(paneIdx); ws().setGitTargetRoot(null); }}>返回主仓</button>
         </div>}
-        <nav aria-label="Git 子视图" className="flex shrink-0 border-y border-border text-xs">
-          {tabs.map(([id, label]) => <button key={id} type="button" className={cn('flex-1 border-b-2 border-transparent py-1.5 hover:bg-accent/60',
-            subView === id && 'border-primary text-primary')} aria-pressed={subView === id} onClick={() => changeTab(id)}>{label}</button>)}
+        <nav aria-label="Git 子视图" className="mx-2 my-1.5 grid shrink-0 grid-cols-3 gap-0.5 rounded-lg bg-muted/60 p-0.5 text-xs select-none">
+          {tabs.map(([id, label]) => <button key={id} type="button" className={cn('h-6 rounded-md px-1.5 text-[11.5px] font-medium text-muted-foreground tx-fast cursor-pointer hover:text-foreground',
+            subView === id && 'bg-card text-foreground shadow-xs')} aria-pressed={subView === id} onClick={() => changeTab(id)}>{label}</button>)}
         </nav>
         {gitError && <p role="alert" className="px-2 py-1 text-xs text-destructive">{gitError}</p>}
         {subView === 'worktrees' && (gitStatus?.isGitRepo ? <GitWorktrees root={root} onInspect={(path) => {
@@ -453,6 +528,68 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({ paneIdx, pane, class
                 );
               })}
             </div>
+            {gitStatus?.isGitRepo && gitStatus.ahead > 0 && (
+              <section
+                data-slot="git-unpushed-section"
+                aria-label="待推送提交"
+                className="shrink-0 border-t border-border bg-muted/30 px-2.5 py-2 text-xs select-none"
+              >
+                <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-foreground">
+                    <span>待推送提交</span>
+                    <StatusMicroBadge tone="primary" className="font-mono tabular">
+                      ↑ {gitStatus.ahead}
+                    </StatusMicroBadge>
+                  </span>
+                  {gitStatus.behind > 0 ? (
+                    <StatusMicroBadge tone="amber" className="font-mono tabular">
+                      落后 ↓ {gitStatus.behind}
+                    </StatusMicroBadge>
+                  ) : (
+                    <span className="text-[10.5px] text-muted-foreground">未推送至远端</span>
+                  )}
+                </div>
+                {unpushedCommits.length > 0 ? (
+                  <ul className="space-y-1">
+                    {unpushedCommits.map((commit) => (
+                      <li
+                        key={commit.hash}
+                        className="flex items-start gap-2 rounded-md px-1.5 py-1 hover:bg-accent/60"
+                      >
+                        <span
+                          aria-hidden="true"
+                          className="mt-1.5 size-1.5 shrink-0 rounded-full bg-primary"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-[11.5px] font-medium text-foreground" title={commit.summary}>
+                            {commit.summary}
+                          </div>
+                          <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-muted-foreground tabular">
+                            <span className="font-mono text-foreground/75">{commit.hash}</span>
+                            {commit.filesChanged !== undefined ? (
+                              <span>{commit.filesChanged} 文件</span>
+                            ) : null}
+                            {commit.insertions !== undefined || commit.deletions !== undefined ? (
+                              <span className="font-mono">
+                                <span style={{ color: 'var(--diff-add-fg)' }}>+{commit.insertions ?? 0}</span>{' '}
+                                <span style={{ color: 'var(--diff-del-fg)' }}>−{commit.deletions ?? 0}</span>
+                              </span>
+                            ) : null}
+                          </div>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+                {gitStatus.ahead > unpushedCommits.length ? (
+                  <p className="mt-1 px-1.5 text-[11px] text-muted-foreground tabular">
+                    {unpushedCommits.length > 0
+                      ? `另有 ${gitStatus.ahead - unpushedCommits.length} 笔本地提交待推送至远端`
+                      : `当前分支领先远端 ${gitStatus.ahead} 笔提交，尚未推送`}
+                  </p>
+                ) : null}
+              </section>
+            )}
           </>
         )}
         {!sheetOpen && review && <div className="px-2 pb-2">{review}</div>}

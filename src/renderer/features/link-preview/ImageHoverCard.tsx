@@ -188,7 +188,7 @@ export const ImageHoverCard = React.memo(function ImageHoverCard({
       data-inert={inert ? 'true' : undefined}
       inert={inert || undefined}
       className={cn(
-        'w-[min(340px,calc(100vw-24px))] max-w-[340px] overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-[var(--shadow-menu)]',
+        'popover-glass w-[min(340px,calc(100vw-24px))] max-w-[340px] overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-[var(--shadow-menu)] select-none',
         inert && 'pointer-events-none select-none',
         className,
       )}
@@ -244,7 +244,7 @@ export const ImageHoverCard = React.memo(function ImageHoverCard({
               data-slot="image-hover-open"
               onClick={handleOpen}
               className="inline-flex shrink-0 items-center gap-0.5 rounded-sm px-1.5 py-0.5 text-[11px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/12"
-              title="在 Right Side 打开图片"
+              title="在侧栏打开图片"
             >
               <span>打开</span>
               <ArrowUpRight className="size-3" strokeWidth={1.75} />

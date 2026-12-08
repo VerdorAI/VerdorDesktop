@@ -89,7 +89,7 @@ import {
   type ToolCallTimelineItem,
 } from '@/entities/timeline';
 import { WelcomeStage } from '@/app/layout/WelcomeStage';
-import { PendingFirstTurnDock } from '@/features/approval';
+import { ApprovalDock, ElicitationDock, PendingFirstTurnDock } from '@/features/approval';
 import {
   ActivityTimeline,
   BootstrapTimeline,
@@ -103,6 +103,13 @@ import {
   type ThinkingTimelineItem,
 } from '@/features/chat-timeline';
 import { ModelConfigPopover } from '@/features/composer/ModelConfigPopover';
+import {
+  FileHoverCard,
+  ImageHoverCard,
+  UniversalLinkCard,
+} from '@/features/link-preview';
+import { RightModuleLaunchpad } from '@/features/right-side/RightModuleLaunchpad';
+import { PendingReview } from '@/features/right-side/git/PendingReview';
 import {
   type NamedProviderEntry,
   type SessionConfigOption,
@@ -812,5 +819,170 @@ describe('DESIGN.md §8 workbench UI refinements', () => {
     expect(devicesHtml).toContain('>VerdorHub<');
     expect(devicesHtml).not.toContain('VerdorHub 加密中继');
     expect(devicesHtml).not.toContain('中继节点不解密对话正文');
+  });
+
+  it('§11: ApprovalItem keeps bordered card spine-free, moves icon inside header, removes raw param buttons, and expands only long commands', () => {
+    const shortApproval: PendingApproval__Output = {
+      approvalId: 'ap-short-1',
+      sessionId: 'sess-1',
+      turnId: 'turn-1',
+      toolCallId: 'tc-1',
+      toolName: 'bash',
+      inputJson: JSON.stringify({ command: 'git status -s' }),
+      reason: '检查当前工作区状态',
+      createdUnixMs: String(Date.now()),
+      supportsRewrite: true,
+      interactionKind: '',
+      options: [],
+      placeholder: '',
+      prefill: '',
+      originSessionId: '',
+      expandsParentScope: false,
+      syncProjectIds: [],
+    };
+    const shortHtml = renderToStaticMarkup(
+      <ApprovalDock approvals={[shortApproval]} variant="timeline" enableShortcuts={false} />,
+    );
+    expect(shortHtml).toContain('data-slot="approval-panel"');
+    expect(shortHtml).toContain('rounded-xl');
+    expect(shortHtml).toContain('申请执行终端命令');
+    expect(shortHtml).toContain('data-slot="status-micro-badge"');
+    expect(shortHtml).not.toContain('data-slot="status-spine"');
+    expect(shortHtml).not.toContain('编辑参数');
+    expect(shortHtml).not.toContain('查看参数');
+    expect(shortHtml).not.toContain('data-slot="approval-cmd-expand-toggle"');
+
+    const longApproval: PendingApproval__Output = {
+      ...shortApproval,
+      approvalId: 'ap-long-1',
+      inputJson: JSON.stringify({
+        command: 'cd VerdorDesktop\npnpm run check:ui-sop\npnpm run typecheck\npnpm test\npnpm run build',
+      }),
+    };
+    const longHtml = renderToStaticMarkup(
+      <ApprovalDock approvals={[longApproval]} variant="timeline" enableShortcuts={false} />,
+    );
+    expect(longHtml).toContain('data-slot="approval-cmd-expand-toggle"');
+    expect(longHtml).toContain('展开完整指令（共 5 行）');
+
+    const elicitHtml = renderToStaticMarkup(
+      <ElicitationDock
+        requests={[
+          {
+            elicitationId: 'el-1',
+            kind: 'form',
+            title: '发布预检参数',
+            description: '请确认发布频道',
+            fields: [
+              {
+                name: 'channel',
+                title: '发布频道',
+                type: 'string',
+                required: true,
+              },
+            ],
+          },
+        ]}
+        onRespond={async () => {}}
+      />,
+    );
+    expect(elicitHtml).toContain('data-slot="elicitation-dock"');
+    expect(elicitHtml).toContain('rounded-xl');
+    expect(elicitHtml).toContain('data-slot="status-micro-badge"');
+    expect(elicitHtml).not.toContain('data-slot="status-spine"');
+  });
+
+  it('§12: HoverCard family enforces rounded-xl shell, select-none chrome, StatusMicroBadge, and zero spec-speak jargon', () => {
+    const fileHtml = renderToStaticMarkup(
+      <FileHoverCard
+        target={{ filePath: 'src/renderer/features/approval/ApprovalItem.tsx', startLine: 214, endLine: 216 }}
+        patch={`diff --git a/a.ts b/a.ts\n@@ -1,2 +1,2 @@\n-old\n+new\n`}
+      />,
+    );
+    expect(fileHtml).toContain('data-slot="file-hover-card"');
+    expect(fileHtml).toContain('rounded-xl');
+    expect(fileHtml).toContain('select-none');
+    expect(fileHtml).toContain('data-slot="status-micro-badge"');
+    expect(fileHtml).toContain('审阅变更');
+    expect(fileHtml).toContain('代码变更');
+    expect(fileHtml).not.toContain('@pierre/diffs');
+    expect(fileHtml).not.toContain('Right Side');
+    expect(fileHtml).not.toContain('Unified Diff');
+
+    const linkHtml = renderToStaticMarkup(
+      <UniversalLinkCard
+        card={{
+          template: 'custom-canvas',
+          label: 'Sentry',
+          title: '桌面渲染层异常',
+          subtitle: '',
+          body: '3 条未解决异常',
+          end: '3 条',
+          canonicalUrl: 'https://sentry.io/issues/1',
+          badges: [{ text: '异常', tone: 'destructive' }],
+          fields: [],
+          footerText: 'Sentry 异常追踪',
+          canvasSlot: {
+            maxHeightPx: 220,
+            fallbackSummary: '最近堆栈：ResizeObserver loop',
+          },
+        }}
+        pluginId="verdor.sentry"
+      />,
+    );
+    expect(linkHtml).toContain('data-slot="universal-link-card"');
+    expect(linkHtml).toContain('rounded-xl');
+    expect(linkHtml).toContain('select-none');
+    expect(linkHtml).toContain('插件视图');
+    expect(linkHtml).not.toContain('custom-canvas ·');
+
+    const imgHtml = renderToStaticMarkup(
+      <ImageHoverCard
+        src="data:image/png;base64,iVBORw0KGgo="
+        name="verdor-atelier-v4.png"
+        filePath="assets/verdor-atelier-v4.png"
+        width={1440}
+        height={900}
+        formatLabel="png"
+      />,
+    );
+    expect(imgHtml).toContain('data-slot="image-hover-card"');
+    expect(imgHtml).toContain('rounded-xl');
+    expect(imgHtml).toContain('select-none');
+    expect(imgHtml).not.toContain('Right Side');
+  });
+
+  it('§13: RightSide Launchpad and PendingReview enforce zero spec-speak, rounded-xl cards, and StatusMicroBadge', () => {
+    const launchpadHtml = renderToStaticMarkup(<RightModuleLaunchpad paneIdx={0} />);
+    expect(launchpadHtml).toContain('data-slot="right-module-launchpad"');
+    expect(launchpadHtml).toContain('rounded-xl');
+    expect(launchpadHtml).toContain('可展详情');
+    expect(launchpadHtml).toContain('紧凑常驻');
+    expect(launchpadHtml).not.toContain('弹出 Sheet');
+    expect(launchpadHtml).not.toContain('锁定紧凑');
+
+    const reviewHtml = renderToStaticMarkup(
+      <PendingReview
+        comments={[
+          {
+            id: 'rev-1',
+            filePath: 'src/renderer/features/link-preview/FileHoverCard.tsx',
+            startLine: 524,
+            endLine: 526,
+            comment: '语义底块图标与审批卡保持一致',
+          },
+        ]}
+        onJump={() => {}}
+        open
+        setOpen={() => {}}
+        sending={false}
+        setSending={() => {}}
+      />,
+    );
+    expect(reviewHtml).toContain('data-slot="pending-review-dock"');
+    expect(reviewHtml).toContain('rounded-xl');
+    expect(reviewHtml).toContain('待发送审阅批注');
+    expect(reviewHtml).toContain('1 条');
+    expect(reviewHtml).not.toContain('Pending Review');
   });
 });

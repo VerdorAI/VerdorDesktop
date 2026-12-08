@@ -205,7 +205,7 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
       ) : (
         <header
           data-pane-header={paneIdx}
-          className="relative flex h-11 shrink-0 items-center justify-between gap-1.5 border-b border-border px-2.5"
+          className="relative flex h-11 shrink-0 items-center justify-between gap-1.5 border-b border-border px-2.5 select-none"
         >
           {/* 可横向滚动的可关闭与可拖拽分栏模块/插件标签列表 */}
           <div

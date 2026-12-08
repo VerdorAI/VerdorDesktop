@@ -269,8 +269,8 @@ function ToneBadge({ badge }: { readonly badge: LinkCardBadgeData }) {
     <span
       data-slot="link-card-badge"
       data-tone={badge.tone}
-      style={toneStyle}
-      className="inline-flex max-w-full items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium leading-tight"
+      style={{ color: toneStyle.color, backgroundColor: toneStyle.backgroundColor }}
+      className="inline-flex h-[18px] max-w-full items-center gap-1 rounded-sm px-1.5 text-[10.5px] font-medium leading-none select-none"
     >
       <span className="truncate">{badge.text}</span>
     </span>
@@ -358,18 +358,10 @@ function ReferenceDiffBlock({ diffStats }: { readonly diffStats: LinkCardDiffSta
       <div className="text-[10px] font-medium text-muted-foreground">代码变更</div>
       <div className="flex items-center justify-between gap-1.5">
         <div className="flex items-center gap-1.5 font-mono text-[11.5px] font-semibold tabular">
-          <span
-            data-slot="diff-additions"
-            style={{ color: 'var(--diff-add-fg)' }}
-            className="text-emerald-600 dark:text-emerald-400"
-          >
+          <span data-slot="diff-additions" style={{ color: 'var(--diff-add-fg)' }}>
             +{diffStats.additions}
           </span>
-          <span
-            data-slot="diff-deletions"
-            style={{ color: 'var(--diff-del-fg)' }}
-            className="text-rose-600 dark:text-rose-400"
-          >
+          <span data-slot="diff-deletions" style={{ color: 'var(--diff-del-fg)' }}>
             -{diffStats.deletions}
           </span>
         </div>
@@ -379,14 +371,14 @@ function ReferenceDiffBlock({ diffStats }: { readonly diffStats: LinkCardDiffSta
               <span
                 key={`add-${i}`}
                 style={{ backgroundColor: 'var(--diff-add-fg)' }}
-                className="size-1.5 rounded-xs bg-emerald-500/90"
+                className="size-1.5 rounded-xs"
               />
             ))}
             {Array.from({ length: delBlocks }).map((_, i) => (
               <span
                 key={`del-${i}`}
                 style={{ backgroundColor: 'var(--diff-del-fg)' }}
-                className="size-1.5 rounded-xs bg-rose-500/90"
+                className="size-1.5 rounded-xs"
               />
             ))}
           </div>
@@ -562,23 +554,28 @@ function CustomCanvasCard({
         data-slot="custom-canvas-header"
         className="flex items-center justify-between gap-2 border-b border-border bg-muted/45 px-3 py-2"
       >
-        <div className="flex min-w-0 items-center gap-1.5">
-          {card.footerIconDataUrl ? (
-            <img
-              src={card.footerIconDataUrl}
-              alt=""
-              referrerPolicy="no-referrer"
-              draggable={false}
-              className="size-3.5 shrink-0 rounded-sm object-cover"
-            />
-          ) : (
-            <Puzzle className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
-          )}
+        <div className="flex min-w-0 items-center gap-2">
+          <span
+            aria-hidden="true"
+            className="inline-flex size-6 shrink-0 items-center justify-center rounded-md bg-primary/12 text-primary"
+          >
+            {card.footerIconDataUrl ? (
+              <img
+                src={card.footerIconDataUrl}
+                alt=""
+                referrerPolicy="no-referrer"
+                draggable={false}
+                className="size-3.5 shrink-0 rounded-sm object-cover"
+              />
+            ) : (
+              <Puzzle className="size-3.5 shrink-0" strokeWidth={1.75} />
+            )}
+          </span>
           <span className="truncate font-mono text-[11.5px] font-medium text-foreground">
             {headerTitle}
           </span>
           {card.end ? (
-            <span className="shrink-0 rounded bg-secondary px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground tabular">
+            <span className="shrink-0 rounded-sm bg-secondary px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground tabular">
               {card.end}
             </span>
           ) : null}
@@ -597,7 +594,7 @@ function CustomCanvasCard({
               <ArrowUpRight className="size-3" strokeWidth={1.75} />
             </button>
           ) : (
-            <span className="shrink-0 font-mono text-[10px] text-muted-foreground">canvas</span>
+            <span className="shrink-0 text-[10px] text-muted-foreground">插件视图</span>
           )}
         </div>
       </div>
@@ -642,10 +639,11 @@ function CustomCanvasCard({
       {/* 宿主统一底栏（与 FileHoverCard 壳层保持视觉同构） */}
       <div
         data-slot="custom-canvas-footer"
+        data-canvas-track={activeTrack}
         className="flex items-center justify-between gap-2 border-t border-border/70 bg-muted/30 px-3 py-1.5 text-[11px] text-muted-foreground"
       >
-        <span className="truncate font-mono">{card.footerText || pluginId || card.label}</span>
-        <span className="shrink-0 font-mono">custom-canvas · {activeTrack}</span>
+        <span className="truncate">{card.footerText || pluginId || card.label}</span>
+        <span className="shrink-0">插件视图</span>
       </div>
     </div>
   );
@@ -669,7 +667,7 @@ function CardFooter({
   return (
     <div
       data-slot="link-card-footer"
-      className="flex items-center justify-between gap-2 border-t border-border/70 px-3 py-2 text-[11.5px] text-muted-foreground"
+      className="flex items-center justify-between gap-2 border-t border-border/70 bg-muted/30 px-3 py-2 text-[11.5px] text-muted-foreground"
     >
       <div className="flex min-w-0 items-center gap-1.5">
         {card.footerIconDataUrl ? (
@@ -787,7 +785,7 @@ export const UniversalLinkCard = React.memo(function UniversalLinkCard({
         isCustomCanvas
           ? 'w-[min(400px,calc(100vw-24px))] max-w-[400px]'
           : 'w-[min(340px,calc(100vw-24px))] max-w-[340px]',
-        'overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-[var(--shadow-menu)]',
+        'popover-glass overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-[var(--shadow-menu)] select-none',
         inert && 'pointer-events-none select-none',
         className,
       )}
