@@ -1,6 +1,11 @@
 import * as React from 'react';
 import { Popover } from '@base-ui/react/popover';
-import { Check, ChevronDown, ListChecks } from 'lucide-react';
+import { Check, ChevronDown, ChevronUp, ListChecks } from 'lucide-react';
+import {
+  DockedRim,
+  DockedRimBody,
+  DockedRimTrigger,
+} from '@/components/ui/docked-rim';
 import type { TimelineItem } from '@/entities/timeline/index';
 import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/ui.store';
@@ -38,6 +43,43 @@ export interface FloatingPlanPillProps {
   readonly onOpenChange?: (open: boolean) => void;
   /** 附加到顶部居中悬浮外层容器的样式类名。 */
   readonly className?: string;
+}
+
+/**
+ * {@link DockedPlanRimBar} 附着于输入卡片顶沿的向上展开式计划轨属性。
+ */
+export interface DockedPlanRimBarProps {
+  /** 待展示的有序执行计划步骤列表；空数组时组件不渲染。 */
+  readonly entries: readonly FloatingPlanEntry[];
+  /** 可选受控展开状态（便于单测或外部联动）。 */
+  readonly open?: boolean;
+  /** 展开/收起状态变更回调。 */
+  readonly onOpenChange?: (open: boolean) => void;
+  /** 附加到顶沿计划轨容器的样式类名。 */
+  readonly className?: string;
+}
+
+function summarizePlanEntries(entries: readonly FloatingPlanEntry[]) {
+  const total = entries.length;
+  let done = 0;
+  let activeStep: FloatingPlanEntry | undefined;
+  for (const entry of entries) {
+    if (entry.status === 'completed') {
+      done += 1;
+    } else if (!activeStep && entry.status === 'in_progress') {
+      activeStep = entry;
+    }
+  }
+  const fallbackStep =
+    activeStep ??
+    entries.find((e) => e.status === 'pending') ??
+    entries[entries.length - 1];
+  return {
+    doneCount: done,
+    totalCount: total,
+    allDone: total > 0 && done >= total,
+    currentStep: fallbackStep,
+  };
 }
 
 const PLAN_TOOL_NAME_RE =
@@ -339,28 +381,10 @@ export const FloatingPlanPill = React.memo(function FloatingPlanPill({
     [isControlled, onOpenChange, syncPopoverOcclusion],
   );
 
-  const { doneCount, totalCount, allDone, currentStep } = React.useMemo(() => {
-    const total = entries.length;
-    let done = 0;
-    let activeStep: FloatingPlanEntry | undefined;
-    for (const entry of entries) {
-      if (entry.status === 'completed') {
-        done += 1;
-      } else if (!activeStep && entry.status === 'in_progress') {
-        activeStep = entry;
-      }
-    }
-    const fallbackStep =
-      activeStep ??
-      entries.find((e) => e.status === 'pending') ??
-      entries[entries.length - 1];
-    return {
-      doneCount: done,
-      totalCount: total,
-      allDone: total > 0 && done >= total,
-      currentStep: fallbackStep,
-    };
-  }, [entries]);
+  const { doneCount, totalCount, allDone, currentStep } = React.useMemo(
+    () => summarizePlanEntries(entries),
+    [entries],
+  );
 
   if (totalCount === 0) {
     return null;
@@ -445,5 +469,128 @@ export const FloatingPlanPill = React.memo(function FloatingPlanPill({
         </Popover.Portal>
       </Popover.Root>
     </div>
+  );
+});
+
+/**
+ * `[Renderer]` 停靠于输入卡片顶沿的向上展开式执行计划轨。
+ *
+ * @remarks
+ * 承接会话执行计划展示，避免再在顶沿与时间轴内嵌审批卡重复堆叠状态条：
+ * - 收起态仅占单行紧凑高度，展示「计划 · 当前步摘要 | done/total」；
+ * - 点击顶沿条或触发器时在输入卡片正上方平滑展开完整编号清单（复用 {@link FloatingPlanListContent}），支持按 `Escape` 收起；
+ * - 无计划条目时零高度隐藏。
+ */
+export const DockedPlanRimBar = React.memo(function DockedPlanRimBar({
+  entries,
+  open: controlledOpen,
+  onOpenChange,
+  className,
+}: DockedPlanRimBarProps) {
+  const [uncontrolledOpen, setUncontrolledOpen] = React.useState(false);
+  const isControlled = controlledOpen !== undefined;
+  const open = isControlled ? controlledOpen : uncontrolledOpen;
+
+  const handleOpenChange = React.useCallback(
+    (nextOpen: boolean) => {
+      if (!isControlled) {
+        setUncontrolledOpen(nextOpen);
+      }
+      onOpenChange?.(nextOpen);
+    },
+    [isControlled, onOpenChange],
+  );
+
+  React.useEffect(() => {
+    if (!open || typeof window === 'undefined') return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        handleOpenChange(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [handleOpenChange, open]);
+
+  const { doneCount, totalCount, allDone, currentStep } = React.useMemo(
+    () => summarizePlanEntries(entries),
+    [entries],
+  );
+
+  if (totalCount === 0) {
+    return null;
+  }
+
+  return (
+    <DockedRim
+      data-slot="docked-plan-rim-bar"
+      data-plan-open={open ? 'true' : 'false'}
+      data-plan-completed={allDone ? 'true' : 'false'}
+      className={className}
+    >
+      {open ? (
+        <DockedRimBody data-slot="docked-plan-body">
+          <FloatingPlanListContent
+            entries={entries}
+            doneCount={doneCount}
+            totalCount={totalCount}
+            allDone={allDone}
+          />
+        </DockedRimBody>
+      ) : null}
+
+      <DockedRimTrigger
+        data-slot="docked-plan-trigger"
+        aria-expanded={open}
+        onClick={() => handleOpenChange(!open)}
+      >
+        <span className="flex min-w-0 items-center gap-2">
+          {allDone ? (
+            <Check
+              data-slot="docked-plan-all-done-icon"
+              className="size-3.5 shrink-0 text-primary"
+              strokeWidth={2.2}
+              aria-hidden="true"
+            />
+          ) : (
+            <span
+              data-slot="docked-plan-running-dot"
+              aria-hidden="true"
+              className="size-1.5 shrink-0 rounded-full bg-primary dot-running"
+            />
+          )}
+          <span className="shrink-0 font-medium text-foreground/90">计划</span>
+          <span className="text-muted-foreground/55" aria-hidden="true">
+            ·
+          </span>
+          <span
+            data-slot="docked-plan-current-summary"
+            className="min-w-0 truncate text-muted-foreground"
+            title={currentStep?.content}
+          >
+            {currentStep?.content || '执行中'}
+          </span>
+        </span>
+
+        <span className="flex shrink-0 items-center gap-2">
+          <span
+            data-slot="docked-plan-progress-count"
+            className="rounded-full bg-background/80 px-1.5 py-0.5 font-mono text-[10.5px] leading-none text-foreground/85 tabular"
+          >
+            {doneCount}/{totalCount}
+          </span>
+          <ChevronUp
+            className={cn(
+              'size-3.5 shrink-0 text-muted-foreground transition-transform duration-150',
+              open && 'rotate-180',
+            )}
+            strokeWidth={1.75}
+            aria-hidden="true"
+          />
+        </span>
+      </DockedRimTrigger>
+    </DockedRim>
   );
 });

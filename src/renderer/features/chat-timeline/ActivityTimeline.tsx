@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { ChevronRight } from 'lucide-react';
+import { TimelineCollapsibleGroup } from '@/components/ui/timeline-rail';
 import type { PendingApproval__Output } from '@shared/types/index';
 import type {
   ApprovalResolvedBannerItem,
@@ -11,7 +12,11 @@ import { cn } from '@/lib/utils';
 import type { ChatStageStyle } from '@/stores/ui.store';
 import { DiffFlipCounter } from './DiffFlipCounter';
 import { GitTimelineItem } from './GitTimelineItem';
-import { TIMELINE_MAX_DELAY_MS, TimelineStep } from './TimelineStep';
+import {
+  TIMELINE_MAX_DELAY_MS,
+  TimelineStep,
+  isCompactToolCall,
+} from './TimelineStep';
 
 // ==============================
 // 导出类型、动画常量与时间轴组件
@@ -26,11 +31,161 @@ export type ActivityTimelineNode =
   | ToolCallTimelineItem
   | ApprovalResolvedBannerItem;
 
+/** 连续常规思考/工具调用聚合成的可折叠时间轴段落。 */
+export interface ActivityTimelineToolGroupSegment {
+  readonly kind: 'tool_group';
+  readonly id: string;
+  readonly nodes: readonly (ThinkingTimelineItem | ToolCallTimelineItem)[];
+  readonly summary: string;
+  readonly diffStats: { readonly added: number; readonly removed: number };
+  readonly hasError: boolean;
+  readonly hasRunning: boolean;
+}
+
+/** 单个不可归组或独立的活动时间轴段落（`milestone` 恒不可折叠，如 Git / 压缩 / 已裁决审批）。 */
+export interface ActivityTimelineSingleSegment {
+  readonly kind: 'node' | 'milestone';
+  readonly id: string;
+  readonly node: ActivityTimelineNode;
+}
+
+/** {@link partitionActivityTimelineNodes} 输出的分段联合类型。 */
+export type ActivityTimelineSegment =
+  | ActivityTimelineToolGroupSegment
+  | ActivityTimelineSingleSegment;
+
 /** 单批允许并发调度渐进模糊入场动画的最多步骤数上限。 */
 export const MAX_ANIMATED_STEPS_PER_BATCH = 10;
 
 /** 同批连续入场节点之间的交错递增延迟步长（毫秒）。 */
 export const TIMELINE_STAGGER_STEP_MS = 55;
+
+function isRoutineFoldableNode(
+  node: ActivityTimelineNode,
+): node is ThinkingTimelineItem | ToolCallTimelineItem {
+  if (node.kind === 'thinking') return true;
+  if (node.kind === 'tool_call') {
+    if (node.gitEvent || isCompactToolCall(node)) return false;
+    const verb = node.activity.verb;
+    if (
+      verb === 'git_commit' ||
+      verb === 'git_push' ||
+      verb === 'git_switch_repo' ||
+      verb === 'approval' ||
+      verb === 'question'
+    ) {
+      return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+function buildToolGroupSummary(
+  groupNodes: readonly (ThinkingTimelineItem | ToolCallTimelineItem)[],
+): string {
+  let thinking = 0;
+  let read = 0;
+  let search = 0;
+  let edit = 0;
+  let exec = 0;
+  let other = 0;
+
+  for (const node of groupNodes) {
+    if (node.kind === 'thinking') {
+      thinking += 1;
+      continue;
+    }
+    switch (node.activity.verb) {
+      case 'read':
+        read += 1;
+        break;
+      case 'search':
+        search += 1;
+        break;
+      case 'edit':
+        edit += 1;
+        break;
+      case 'exec':
+        exec += 1;
+        break;
+      default:
+        other += 1;
+        break;
+    }
+  }
+
+  const parts: string[] = [];
+  if (thinking > 0) parts.push(thinking > 1 ? `思考 ${thinking}` : '思考');
+  if (read > 0) parts.push(read > 1 ? `读取 ${read}` : '读取');
+  if (search > 0) parts.push(search > 1 ? `检索 ${search}` : '检索');
+  if (edit > 0) parts.push(edit > 1 ? `编辑 ${edit}` : '编辑');
+  if (exec > 0) parts.push(exec > 1 ? `命令 ${exec}` : '命令');
+  if (other > 0) parts.push(other > 1 ? `调用 ${other}` : '调用');
+  return parts.join(' · ');
+}
+
+/**
+ * 将线性的 {@link ActivityTimelineNode} 序列切分为「可折叠常规工具调用组」与「不可折叠里程碑」段落。
+ *
+ * @remarks
+ * - 连续 `>= 2` 个常规节点（思考、读取、检索、编辑、普通命令/工具调用）合并为一个 `tool_group`；
+ * - 单个孤立常规节点保留为独立 `node`，避免为单步强套折叠壳；
+ * - Git 语义事件（`git_commit` / `git_push` / `git_switch_repo`）、上下文压缩（`isCompactToolCall`）、
+ *   已裁决审批横幅（`approval_resolved`）及提问/审批类工具调用恒为不可折叠 `milestone`，且会自然截断前后常规组。
+ */
+export function partitionActivityTimelineNodes(
+  nodes: readonly ActivityTimelineNode[],
+): ActivityTimelineSegment[] {
+  const segments: ActivityTimelineSegment[] = [];
+  let routineBuffer: (ThinkingTimelineItem | ToolCallTimelineItem)[] = [];
+
+  const flushRoutine = () => {
+    if (routineBuffer.length === 0) return;
+    if (routineBuffer.length === 1) {
+      const only = routineBuffer[0];
+      segments.push({ kind: 'node', id: only.id, node: only });
+    } else {
+      let added = 0;
+      let removed = 0;
+      let hasError = false;
+      let hasRunning = false;
+      for (const item of routineBuffer) {
+        if (item.kind === 'tool_call') {
+          const stats = item.diffStats ?? item.activity.diffStats;
+          if (stats) {
+            added += stats.added;
+            removed += stats.removed;
+          }
+          if (item.isError) hasError = true;
+          if (item.status === 'running') hasRunning = true;
+        }
+      }
+      segments.push({
+        kind: 'tool_group',
+        id: `tool-group:${routineBuffer[0].id}`,
+        nodes: routineBuffer,
+        summary: buildToolGroupSummary(routineBuffer),
+        diffStats: { added, removed },
+        hasError,
+        hasRunning,
+      });
+    }
+    routineBuffer = [];
+  };
+
+  for (const node of nodes) {
+    if (isRoutineFoldableNode(node)) {
+      routineBuffer.push(node);
+    } else {
+      flushRoutine();
+      segments.push({ kind: 'milestone', id: node.id, node });
+    }
+  }
+  flushRoutine();
+
+  return segments;
+}
 
 /**
  * {@link ActivityTimeline} 组件的输入属性。
@@ -95,12 +250,38 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
   const [editorialExpanded, setEditorialExpanded] = React.useState(
     isTurnActive || hasPendingApprovals,
   );
+  // 常规连续工具调用折叠组状态表（默认展开以保证首屏信息直达与可检索性，用户可一键收起/展开）。
+  const [collapsedGroups, setCollapsedGroups] = React.useState<Record<string, boolean>>({});
 
   React.useEffect(() => {
     if (isTurnActive || hasPendingApprovals) {
       setEditorialExpanded(true);
     }
   }, [hasPendingApprovals, isTurnActive]);
+
+  const segments = React.useMemo(() => partitionActivityTimelineNodes(nodes), [nodes]);
+
+  // 折叠组内若出现错误节点，自动展开保障异常可见。
+  React.useEffect(() => {
+    setCollapsedGroups((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const seg of segments) {
+        if (seg.kind === 'tool_group' && seg.hasError && next[seg.id]) {
+          next[seg.id] = false;
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [segments]);
+
+  const toggleGroupCollapsed = React.useCallback((groupId: string) => {
+    setCollapsedGroups((prev) => ({
+      ...prev,
+      [groupId]: !prev[groupId],
+    }));
+  }, []);
 
   const aggregatedDiff = React.useMemo(() => {
     let added = 0;
@@ -165,14 +346,17 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
   const isEditorial = chatStageStyle === 'editorial-study' && nodes.length > 0;
   const isPrecision = chatStageStyle === 'precision-workbench';
 
-  const renderedNodes = nodes.map((node, idx) => {
-    const isLastNode = idx === nodes.length - 1;
-    const showConnector = !isPrecision && (!isLastNode || hasPendingApprovals);
-    const enterDelayMs = stepDelays.get(node.id) ?? null;
+  const lastNodeId = nodes.length > 0 ? nodes[nodes.length - 1].id : null;
 
-    let inner: React.ReactNode = null;
+  const renderTimelineNode = (
+    node: ActivityTimelineNode,
+    showConnector: boolean,
+  ): React.ReactNode => {
+    const enterDelayMs = stepDelays.get(node.id) ?? null;
+    const isLastOverallNode = node.id === lastNodeId;
+
     if (node.kind === 'approval_resolved') {
-      inner = (
+      return (
         <ApprovalResolvedBanner
           key={node.id}
           item={node}
@@ -180,9 +364,10 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
           showConnector={showConnector}
         />
       );
-    } else if (node.kind === 'tool_call') {
+    }
+    if (node.kind === 'tool_call') {
       if (node.gitEvent) {
-        inner = (
+        return (
           <GitTimelineItem
             key={node.id}
             item={node}
@@ -191,20 +376,20 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
             enterDelayMs={enterDelayMs}
           />
         );
-      } else {
-        inner = (
-          <TimelineStep
-            key={node.id}
-            step={{ kind: 'tool_call', item: node }}
-            showConnector={showConnector}
-            enterDelayMs={enterDelayMs}
-            onOpenDiff={onOpenDiff}
-          />
-        );
       }
-    } else if (node.kind === 'thinking') {
-      const isThinkingActive = isTurnActive && isLastNode && !hasPendingApprovals;
-      inner = (
+      return (
+        <TimelineStep
+          key={node.id}
+          step={{ kind: 'tool_call', item: node }}
+          showConnector={showConnector}
+          enterDelayMs={enterDelayMs}
+          onOpenDiff={onOpenDiff}
+        />
+      );
+    }
+    if (node.kind === 'thinking') {
+      const isThinkingActive = isTurnActive && isLastOverallNode && !hasPendingApprovals;
+      return (
         <TimelineStep
           key={node.id}
           step={{ kind: 'thinking', item: node, isActive: isThinkingActive }}
@@ -214,7 +399,13 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
         />
       );
     }
+    return null;
+  };
 
+  const renderedFlatNodes = nodes.map((node, idx) => {
+    const isLastNode = idx === nodes.length - 1;
+    const showConnector = !isPrecision && (!isLastNode || hasPendingApprovals);
+    const inner = renderTimelineNode(node, showConnector);
     if (!inner) return null;
 
     if (isPrecision) {
@@ -233,6 +424,46 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
     }
 
     return inner;
+  });
+
+  const renderedQuietSegments = segments.map((segment, segIdx) => {
+    const isLastSegment = segIdx === segments.length - 1;
+    const hasTrailingAfterSegment = !isLastSegment || hasPendingApprovals;
+
+    if (segment.kind !== 'tool_group') {
+      return renderTimelineNode(segment.node, hasTrailingAfterSegment);
+    }
+
+    const isCollapsed = Boolean(collapsedGroups[segment.id]) && !segment.hasError;
+    const hasGroupDiff = segment.diffStats.added > 0 || segment.diffStats.removed > 0;
+
+    return (
+      <TimelineCollapsibleGroup
+        key={segment.id}
+        groupId={segment.id}
+        collapsed={isCollapsed}
+        onToggle={() => toggleGroupCollapsed(segment.id)}
+        showTrailingConnector={hasTrailingAfterSegment}
+        title="过程步骤"
+        countLabel={`${segment.nodes.length} 项`}
+        summary={segment.summary}
+        collapsedMeta={
+          hasGroupDiff ? (
+            <DiffFlipCounter
+              added={segment.diffStats.added}
+              removed={segment.diffStats.removed}
+              hideZero
+            />
+          ) : null
+        }
+      >
+        {segment.nodes.map((childNode, childIdx) => {
+          const isLastChild = childIdx === segment.nodes.length - 1;
+          const showChildConnector = !isLastChild || hasTrailingAfterSegment;
+          return renderTimelineNode(childNode, showChildConnector);
+        })}
+      </TimelineCollapsibleGroup>
+    );
   });
 
   if (isEditorial) {
@@ -274,7 +505,7 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
 
         {editorialExpanded ? (
           <div className="mt-2 flex flex-col border-t border-border/55 pt-2">
-            {renderedNodes}
+            {renderedFlatNodes}
             {hasPendingApprovals && pendingApprovals ? (
               <ApprovalDock approvals={pendingApprovals} variant="timeline" />
             ) : null}
@@ -295,7 +526,7 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
       data-slot="activity-timeline"
       className={cn('flex flex-col', isPrecision && 'gap-1.5', className)}
     >
-      {renderedNodes}
+      {isPrecision ? renderedFlatNodes : renderedQuietSegments}
 
       {hasPendingApprovals && pendingApprovals ? (
         <ApprovalDock approvals={pendingApprovals} variant="timeline" />

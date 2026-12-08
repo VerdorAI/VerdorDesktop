@@ -1,6 +1,8 @@
 import * as React from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import {
+  AlertCircle,
+  Check,
   ChevronDown,
   ChevronRight,
   Ellipsis,
@@ -8,16 +10,17 @@ import {
   GitBranch,
   MessageSquare,
   Pin,
+  ShieldAlert,
 } from 'lucide-react';
 import type { SessionSummary__Output } from '@shared/types/index';
 import { HarnessBrandIcon } from '@/components/icons';
+import { StatusMicroBadge, StatusSpine } from '@/components/ui/status-badge';
 import { cn } from '@/lib/utils';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import {
-  SESSION_INDICATOR_META,
   buildSidebarStatusSections,
   computeStableNameHash,
   countSidebarSessionKinds,
@@ -282,6 +285,15 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
     [pinnedSessionIds, pushToast, togglePinSession],
   );
 
+  const handleQuickMarkRead = React.useCallback(
+    (event: React.MouseEvent, session: SessionSummary__Output) => {
+      event.stopPropagation();
+      markSessionRead(session.sessionId, Math.max(parseLatestSeq(session), 1));
+      pushToast('已标记为已读');
+    },
+    [markSessionRead, pushToast],
+  );
+
   const handleMarkAllUnreadRead = React.useCallback(
     (event: React.MouseEvent, items: readonly SidebarStatusSessionItem[]) => {
       event.stopPropagation();
@@ -481,10 +493,16 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                         relativeTimeLabel,
                       } = item;
                       const isActive = session.sessionId === activeSessionId;
-                      const spineClass =
-                        indicator === 'idle'
-                          ? 'bg-transparent'
-                          : SESSION_INDICATOR_META[indicator].spineClassName;
+                      const spineTone =
+                        indicator === 'approval_needed'
+                          ? 'amber'
+                          : indicator === 'failed'
+                            ? 'destructive'
+                            : indicator === 'running'
+                              ? 'primary'
+                              : indicator === 'unread'
+                                ? 'lapis'
+                                : 'none';
                       const tags = session.tags ?? [];
                       const primaryTag = tags[0] ?? null;
                       const PrimaryTagIcon = primaryTag ? resolveTagIcon(primaryTag.icon) : null;
@@ -526,25 +544,33 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                               data-pinned={isPinned ? 'true' : 'false'}
                               data-active-subsessions={activeSubSessionCount}
                               className={cn(
-                                'relative flex h-[54px] w-full flex-col justify-between rounded-lg border px-2.5 py-2 pl-[11px] text-left tx-fast cursor-pointer',
+                                'relative flex h-[54px] w-full flex-col justify-between rounded-lg border py-2 pl-2.5 pr-2 text-left tx-fast cursor-pointer',
                                 isActive
-                                  ? 'border-sidebar-border bg-sidebar-accent text-foreground'
-                                  : 'border-transparent text-sidebar-foreground hover:bg-sidebar-accent/55 hover:text-foreground',
+                                  ? 'border-border bg-card text-foreground shadow-xs'
+                                  : indicator === 'approval_needed'
+                                    ? 'border-[var(--verdor-amber)]/25 bg-[var(--verdor-amber)]/[0.06] text-foreground hover:bg-[var(--verdor-amber)]/[0.11]'
+                                    : indicator === 'failed'
+                                      ? 'border-destructive/25 bg-destructive/[0.06] text-foreground hover:bg-destructive/[0.10]'
+                                      : 'border-transparent text-sidebar-foreground hover:bg-sidebar-accent/55 hover:text-foreground',
                               )}
                             >
-                              {/* 左侧 2.5px 语义书脊色直表状态（不再行内重复冗余状态文字） */}
-                              <span
+                              {/* 左侧 2.5px 绝对定位语义书脊色（零布局挤压，左右视觉留白均衡） */}
+                              <StatusSpine
                                 data-slot="session-status-spine"
                                 data-indicator={indicator}
-                                aria-hidden="true"
-                                className={cn(
-                                  'pointer-events-none absolute left-[2px] top-2.5 bottom-2.5 w-[2.5px] rounded-full',
-                                  spineClass,
-                                )}
+                                tone={spineTone}
+                                pulse={indicator === 'running'}
                               />
 
                               {/* 第 1 行：左上 Agent 品牌标 + 对话标题 | 右上 置顶 Pin + 静默相对时间 */}
-                              <div className="flex h-[19px] w-full items-center justify-between gap-1.5 group-hover/s:pr-11">
+                              <div
+                                className={cn(
+                                  'flex h-[19px] w-full items-center justify-between gap-1.5',
+                                  indicator === 'unread'
+                                    ? 'group-hover/s:pr-16'
+                                    : 'group-hover/s:pr-11',
+                                )}
+                              >
                                 <div className="flex min-w-0 flex-1 items-center gap-1.5">
                                   <span
                                     data-slot="session-agent-badge"
@@ -630,7 +656,35 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                                   ) : null}
                                 </div>
 
-                                {primaryTag && PrimaryTagIcon && primaryTagColor ? (
+                                {indicator === 'approval_needed' ? (
+                                  <StatusMicroBadge
+                                    data-slot="session-status-badge"
+                                    data-status="approval_needed"
+                                    tone="amber"
+                                    icon={<ShieldAlert className="size-[10px]" strokeWidth={1.85} />}
+                                  >
+                                    待审批
+                                  </StatusMicroBadge>
+                                ) : indicator === 'failed' ? (
+                                  <StatusMicroBadge
+                                    data-slot="session-status-badge"
+                                    data-status="failed"
+                                    tone="destructive"
+                                    icon={<AlertCircle className="size-[10px]" strokeWidth={1.85} />}
+                                  >
+                                    已失败
+                                  </StatusMicroBadge>
+                                ) : indicator === 'running' ? (
+                                  <StatusMicroBadge
+                                    data-slot="session-status-badge"
+                                    data-status="running"
+                                    tone="primary"
+                                    appearance="ghost"
+                                    pulseDot
+                                  >
+                                    执行中
+                                  </StatusMicroBadge>
+                                ) : primaryTag && PrimaryTagIcon && primaryTagColor ? (
                                   <span className="flex shrink-0 items-center gap-1">
                                     <span
                                       data-slot="session-sidebar-tag"
@@ -655,8 +709,20 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                               </div>
                             </button>
 
-                            {/* Hover 态右上角快捷置顶与更多按钮 */}
+                            {/* Hover 态右上角快捷已读（未读态）、置顶与更多按钮 */}
                             <div className="absolute right-2 top-[7px] hidden items-center gap-0.5 group-hover/s:flex">
+                              {indicator === 'unread' ? (
+                                <button
+                                  type="button"
+                                  data-slot="session-quick-read"
+                                  onClick={(event) => handleQuickMarkRead(event, session)}
+                                  className="flex size-5 items-center justify-center rounded text-muted-foreground tx-fast cursor-pointer hover:bg-background/85 hover:text-primary"
+                                  title="标记为已读"
+                                  aria-label="标记为已读"
+                                >
+                                  <Check className="size-3" strokeWidth={1.85} />
+                                </button>
+                              ) : null}
                               <button
                                 type="button"
                                 onClick={(event) => handleQuickPinToggle(event, session.sessionId)}

@@ -1,0 +1,139 @@
+import * as React from 'react';
+import { cva, type VariantProps } from 'class-variance-authority';
+import { cn } from '@/lib/utils';
+
+// ==============================
+// 变体样式定义与导出类型
+// ==============================
+
+/**
+ * `[Renderer]` {@link DockedRim} 附着于悬浮卡片顶沿的同心圆角轨变体集合。
+ *
+ * @remarks
+ * 统一承载“贴合悬浮卡片顶沿（`rounded-t-xl border border-b-0`）”的计划轨、状态脉搏条与上展抽屉，
+ * 支持 `default`（静谧灰）、`destructive`（停滞/异常）与 `amber`（警示）三种语义色调。
+ *
+ * @defaultValue `tone = 'default'`
+ */
+const dockedRimVariants = cva(
+  'mx-2.5 overflow-hidden rounded-t-xl border border-b-0 text-[12px] select-none transition-colors',
+  {
+    variants: {
+      tone: {
+        default: 'border-border/80 bg-muted/45 text-foreground',
+        destructive: 'border-destructive/35 bg-destructive/8 text-destructive',
+        amber: 'border-amber/35 bg-amber/10 text-foreground',
+      },
+    },
+    defaultVariants: {
+      tone: 'default',
+    },
+  },
+);
+
+/**
+ * `[Renderer]` {@link DockedRim} 顶沿轨根容器属性。
+ */
+export interface DockedRimProps
+  extends React.HTMLAttributes<HTMLDivElement>,
+    VariantProps<typeof dockedRimVariants> {}
+
+/**
+ * `[Renderer]` {@link DockedRimBody} 向上展开内容区属性。
+ */
+export interface DockedRimBodyProps extends React.HTMLAttributes<HTMLDivElement> {}
+
+/**
+ * `[Renderer]` {@link DockedRimRow} 非折叠态单行状态轨属性。
+ */
+export interface DockedRimRowProps extends React.HTMLAttributes<HTMLDivElement> {}
+
+/**
+ * `[Renderer]` {@link DockedRimTrigger} 可点击展开/收起的顶沿轨触发按钮属性。
+ */
+export interface DockedRimTriggerProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {}
+
+// ==============================
+// 导出复合顶沿轨原语组件
+// ==============================
+
+/**
+ * `[Renderer]` 附着于悬浮输入卡片顶沿的复合顶沿轨根容器。
+ *
+ * @remarks
+ * 组合 {@link DockedRimBody}（可选上展内容区）与 {@link DockedRimTrigger} / {@link DockedRimRow}
+ * （底部单行常驻条）使用；默认附带 `data-slot="docked-rim"`，可通过 props 透传覆盖具体业务 slot。
+ *
+ * @example
+ * ```tsx
+ * <DockedRim>
+ *   {open ? <DockedRimBody>...</DockedRimBody> : null}
+ *   <DockedRimTrigger aria-expanded={open} onClick={toggle}>...</DockedRimTrigger>
+ * </DockedRim>
+ * ```
+ */
+const DockedRim = React.forwardRef<HTMLDivElement, DockedRimProps>(
+  ({ className, tone, ...props }, ref) => (
+    <div
+      ref={ref}
+      data-slot="docked-rim"
+      {...props}
+      className={cn(dockedRimVariants({ tone }), className)}
+    />
+  ),
+);
+DockedRim.displayName = 'DockedRim';
+
+/**
+ * `[Renderer]` {@link DockedRim} 的向上展开式滚动内容区域（带底部细分割线，限高 `260px`）。
+ */
+const DockedRimBody = React.forwardRef<HTMLDivElement, DockedRimBodyProps>(
+  ({ className, ...props }, ref) => (
+    <div
+      ref={ref}
+      data-slot="docked-rim-body"
+      className={cn(
+        'max-h-[260px] overflow-y-auto border-b border-border/70 bg-card/85 px-3.5 pt-3 pb-2.5 text-[12.5px]',
+        className,
+      )}
+      {...props}
+    />
+  ),
+);
+DockedRimBody.displayName = 'DockedRimBody';
+
+/**
+ * `[Renderer]` {@link DockedRim} 的单行静态状态内容条（供无展开面板的实时脉搏条复用）。
+ */
+const DockedRimRow = React.forwardRef<HTMLDivElement, DockedRimRowProps>(
+  ({ className, ...props }, ref) => (
+    <div
+      ref={ref}
+      data-slot="docked-rim-row"
+      className={cn('flex w-full items-center justify-between gap-2.5 px-3.5 py-2', className)}
+      {...props}
+    />
+  ),
+);
+DockedRimRow.displayName = 'DockedRimRow';
+
+/**
+ * `[Renderer]` {@link DockedRim} 的单行可点击触发条按钮（点击向上展开或收起 {@link DockedRimBody}）。
+ */
+const DockedRimTrigger = React.forwardRef<HTMLButtonElement, DockedRimTriggerProps>(
+  ({ className, type = 'button', ...props }, ref) => (
+    <button
+      ref={ref}
+      type={type}
+      data-slot="docked-rim-trigger"
+      className={cn(
+        'flex w-full items-center justify-between gap-2.5 px-3.5 py-2 text-left text-[12px] tx-fast cursor-pointer hover:bg-muted/75',
+        className,
+      )}
+      {...props}
+    />
+  ),
+);
+DockedRimTrigger.displayName = 'DockedRimTrigger';
+
+export { DockedRim, DockedRimBody, DockedRimRow, DockedRimTrigger, dockedRimVariants };

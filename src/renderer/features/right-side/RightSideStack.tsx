@@ -2,6 +2,7 @@ import * as React from 'react';
 import { m, type Transition } from 'motion/react';
 import { Rows2 } from 'lucide-react';
 import { renderAnchoredPortal } from '@/components/ui/anchored-portal';
+import { floatingShellVariants } from '@/components/ui/floating-panel';
 import { cn } from '@/lib/utils';
 import {
   RIGHT_MIN_WIDTH,
@@ -591,7 +592,10 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
             <div
               data-slot="right-split-drop-zone"
               aria-hidden="true"
-              className="pointer-events-none absolute right-0 bottom-0 left-0 z-[var(--z-sheet-float)] flex flex-col items-center justify-center gap-1.5 rounded-2xl border-2 border-dashed border-primary/70 bg-primary/10 backdrop-blur-[2px]"
+              className={cn(
+                floatingShellVariants({ surface: 'dropzone' }),
+                'pointer-events-none absolute right-0 bottom-0 left-0 z-[var(--z-sheet-float)] flex flex-col items-center justify-center gap-1.5',
+              )}
               style={{ top: 'calc(52% + 5px)' }}
             >
               <Rows2 className="size-5 text-primary" strokeWidth={1.75} />

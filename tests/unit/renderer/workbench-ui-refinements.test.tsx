@@ -1,0 +1,525 @@
+import * as React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import {
+  RouterContextProvider,
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+} from '@tanstack/react-router';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('zustand', async () => {
+  const actual = await vi.importActual<typeof import('zustand')>('zustand');
+  const createLive: typeof actual.create = ((initializer?: unknown) => {
+    if (typeof initializer !== 'function') {
+      return (innerInitializer: unknown) => createLive(innerInitializer as never);
+    }
+    const store = actual.create(initializer as never);
+    const useLiveStore = (selector?: (state: unknown) => unknown) => {
+      const state = store.getState();
+      return selector ? selector(state) : state;
+    };
+    return Object.assign(useLiveStore, store);
+  }) as typeof actual.create;
+  return {
+    ...actual,
+    create: createLive,
+  };
+});
+
+import type { PendingApproval__Output, SessionSummary__Output } from '@shared/types/index';
+import {
+  DiffFlipStat,
+  DockedRim,
+  DockedRimBody,
+  DockedRimRow,
+  DockedRimTrigger,
+  FloatingShell,
+  StatusMicroBadge,
+  StatusSpine,
+  TimelineCollapsibleGroup,
+  TimelineRailItem,
+  floatingShellVariants,
+} from '@/components/ui';
+import {
+  classifyActivityStep,
+  type ApprovalResolvedBannerItem,
+  type TimelineTurn,
+  type ToolCallTimelineItem,
+} from '@/entities/timeline';
+import {
+  ActivityTimeline,
+  DiffFlipCounter,
+  DockedPlanRimBar,
+  GitTimelineItem,
+  WorkRimBar,
+  partitionActivityTimelineNodes,
+  type ActivityTimelineNode,
+  type FloatingPlanEntry,
+  type ThinkingTimelineItem,
+} from '@/features/chat-timeline';
+import { ProjectTree, SidebarPanel } from '@/features/sidebar';
+import { useConnectionStore } from '@/stores/connection.store';
+import { useProjectStore } from '@/stores/project.store';
+import { useSessionStore } from '@/stores/session.store';
+import { useUiStore } from '@/stores/ui.store';
+
+async function createRouterAt(initialPath: string) {
+  const rootRoute = createRootRoute({ component: () => null });
+  const connectRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/connect',
+    component: () => null,
+  });
+  const nodeRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/nodes/$nodeId',
+    component: () => null,
+  });
+  const sessionRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/nodes/$nodeId/sessions/$sessionId',
+    component: () => null,
+  });
+
+  const router = createRouter({
+    routeTree: rootRoute.addChildren([connectRoute, nodeRoute, sessionRoute]),
+    history: createMemoryHistory({ initialEntries: [initialPath] }),
+  });
+  await router.load();
+  return router;
+}
+
+function makeSession(overrides: Partial<SessionSummary__Output> = {}): SessionSummary__Output {
+  return {
+    sessionId: 'sess-default',
+    title: '默认测试会话',
+    workspaceRoot: '',
+    effectiveCwd: '',
+    worktreePath: '',
+    worktreeBranch: '',
+    harnessKind: 'HARNESS_KIND_CLAUDE_CODE',
+    harnessCapabilities: null,
+    externalSessionId: '',
+    instructionMeta: null,
+    latestSeq: '10',
+    activeTurnId: '',
+    turnStatus: 'TURN_STATUS_COMPLETED',
+    createdUnixMs: String(Date.now() - 10_000),
+    updatedUnixMs: String(Date.now() - 2_000),
+    modelProvider: 'anthropic',
+    modelId: 'claude-sonnet-4-6',
+    undoCount: 0,
+    projectId: '',
+    projectHash: '',
+    mountedRepos: [],
+    parentSessionId: '',
+    subsessionDepth: 0,
+    subsessionState: '',
+    spawnPurpose: '',
+    configOptions: [],
+    tags: [],
+    lastReadSeq: '10',
+    pendingContextDeltaCount: 0,
+    pinned: false,
+    forkedFromSessionId: '',
+    ...overrides,
+  };
+}
+
+function makeThinkingNode(id: string, text = '分析权限流转路径'): ThinkingTimelineItem {
+  return {
+    id,
+    kind: 'thinking',
+    turnId: 'turn-1',
+    timestampUnixMs: Date.now() - 4_000,
+    text,
+  };
+}
+
+function makeToolNode(
+  id: string,
+  toolName: string,
+  overrides: Partial<ToolCallTimelineItem> = {},
+): ToolCallTimelineItem {
+  const inputJson = overrides.inputJson ?? '{}';
+  const output = overrides.output ?? '';
+  const activity = overrides.activity ?? classifyActivityStep(toolName, inputJson, output);
+  return {
+    id,
+    kind: 'tool_call',
+    turnId: 'turn-1',
+    timestampUnixMs: Date.now() - 3_000,
+    toolCallId: id,
+    toolName,
+    inputJson,
+    output,
+    isError: overrides.isError ?? false,
+    status: overrides.status ?? 'completed',
+    activity,
+    diffStats: overrides.diffStats,
+    gitEvent: overrides.gitEvent,
+  };
+}
+
+describe('DESIGN.md §8 workbench UI refinements', () => {
+  beforeEach(() => {
+    useUiStore.setState({
+      sidebarQuery: '',
+      sidebarKindFilter: 'all',
+      pinnedSessionIds: [],
+      localSessionAliases: {},
+      sessionReadSeq: {},
+      resolvedMotionMode: 'off',
+      isWindowVisible: true,
+    });
+    useConnectionStore.setState({ activeNodeId: 'local-node' });
+    useProjectStore.setState({
+      registeredRepos: [],
+      projectsById: {},
+      selectedFilterRepoId: null,
+    });
+    useSessionStore.setState((prev) => ({
+      ...prev,
+      sessions: [],
+      activeSessionId: null,
+      activeTurn: null,
+      pendingApprovalBySession: {},
+      subSessionsByParentId: {},
+      view: {
+        ...prev.view,
+        activeTurn: null,
+        committedTurns: [],
+        pendingApprovals: [],
+      },
+    }));
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('§8.1 + §8.5: SidebarPanel removes brand SVG icon, compacts shortcut hint, and uses rounded-xl floating shell', async () => {
+    const router = await createRouterAt('/nodes/local-node');
+    const html = renderToStaticMarkup(
+      React.createElement(RouterContextProvider, {
+        router,
+        children: React.createElement(SidebarPanel, { floating: true }),
+      }),
+    );
+
+    expect(html).toContain('data-slot="sidebar-brand"');
+    expect(html).toContain('data-slot="sidebar-brand-title"');
+    expect(html).toContain('Verdor');
+
+    const brandMatch = html.match(/data-slot="sidebar-brand"[\s\S]*?<\/div><\/div>/);
+    expect(brandMatch?.[0] ?? '').not.toContain('<svg');
+
+    expect(html).not.toContain('Command + K');
+    expect(html).not.toContain('Ctrl + K');
+    expect(html.includes('⌘K') || html.includes('Ctrl+K')).toBe(true);
+
+    expect(html).toContain('rounded-xl');
+    expect(html).not.toContain('rounded-2xl');
+  });
+
+  it('§8.1: ProjectTree renders status micro-badges on approval/failed/running and quick-read button on unread rows', async () => {
+    const approvalSess = makeSession({
+      sessionId: 's-approval',
+      title: '重构权限审批仲裁',
+      turnStatus: 'TURN_STATUS_COMPLETED',
+    });
+    const failedSess = makeSession({
+      sessionId: 's-failed',
+      title: '修复编译失败',
+      turnStatus: 'TURN_STATUS_FAILED',
+    });
+    const runningSess = makeSession({
+      sessionId: 's-running',
+      title: '实现工作台微调',
+      turnStatus: 'TURN_STATUS_RUNNING',
+      activeTurnId: 'turn-running-1',
+    });
+    const unreadSess = makeSession({
+      sessionId: 's-unread',
+      title: '整理设计文档',
+      turnStatus: 'TURN_STATUS_COMPLETED',
+      latestSeq: '15',
+      lastReadSeq: '5',
+      tags: [
+        {
+          tagId: 'tag-doc',
+          name: '文档',
+          icon: 'book',
+          colorToken: 'blue',
+          origin: 'TAG_ORIGIN_USER',
+          taggedByModel: '',
+          reason: '',
+          createdUnixMs: String(Date.now()),
+        },
+      ],
+    });
+
+    useSessionStore.setState((prev) => ({
+      ...prev,
+      sessions: [approvalSess, failedSess, runningSess, unreadSess],
+      activeSessionId: null,
+      pendingApprovalBySession: { 's-approval': 1 },
+    }));
+
+    const router = await createRouterAt('/nodes/local-node');
+    const html = renderToStaticMarkup(
+      React.createElement(RouterContextProvider, {
+        router,
+        children: React.createElement(ProjectTree),
+      }),
+    );
+
+    expect(html).toContain('data-slot="session-status-badge" data-status="approval_needed"');
+    expect(html).toContain('待审批');
+    expect(html).toContain('data-slot="session-status-badge" data-status="failed"');
+    expect(html).toContain('已失败');
+    expect(html).toContain('data-slot="session-status-badge" data-status="running"');
+    expect(html).toContain('执行中');
+    expect(html).toContain('data-slot="session-quick-read"');
+    expect(html).toContain('data-slot="session-sidebar-tag"');
+    expect(html).toContain('文档');
+  });
+
+  it('§8.2: partitionActivityTimelineNodes folds >=2 routine steps and NEVER folds Git, compact, or approval_resolved milestones', () => {
+    const think = makeThinkingNode('n-think');
+    const read1 = makeToolNode('n-read', 'read_file', {
+      inputJson: '{"path":"SidebarPanel.tsx"}',
+    });
+    const edit1 = makeToolNode('n-edit', 'edit_file', {
+      inputJson: '{"path":"SidebarPanel.tsx"}',
+      diffStats: { added: 18, removed: 4 },
+    });
+    const gitCommit = makeToolNode('n-git', 'bash', {
+      inputJson: '{"command":"git commit -m \\"feat: polish sidebar\\""}',
+      gitEvent: {
+        kind: 'git_commit',
+        commit: {
+          hash: 'a1b2c3d4e5f60708090a0b0c0d0e0f1011121314',
+          shortHash: 'a1b2c3d',
+          summary: 'feat: polish sidebar',
+          repo: 'VerdorDesktop',
+          branch: 'main',
+          filesChanged: 2,
+          insertions: 18,
+          deletions: 4,
+        },
+      },
+    });
+    const approvalBanner: ApprovalResolvedBannerItem = {
+      id: 'n-approved',
+      kind: 'approval_resolved',
+      turnId: 'turn-1',
+      timestampUnixMs: Date.now() - 1_000,
+      approvalId: 'ap-1',
+      toolCallId: 'tc-ap-1',
+      resolvedByClientId: 'desktop-local',
+      decision: 'APPROVAL_DECISION_ALLOW_ONCE',
+      reason: '已允许修改',
+    };
+    const loneRead = makeToolNode('n-lone', 'read_file');
+
+    const nodes: ActivityTimelineNode[] = [
+      think,
+      read1,
+      edit1,
+      gitCommit,
+      approvalBanner,
+      loneRead,
+    ];
+
+    const segments = partitionActivityTimelineNodes(nodes);
+    expect(segments.map((s) => s.kind)).toEqual(['tool_group', 'milestone', 'milestone', 'node']);
+    expect(segments[0]?.kind === 'tool_group' ? segments[0].nodes.length : 0).toBe(3);
+    expect(segments[0]?.kind === 'tool_group' ? segments[0].diffStats : null).toEqual({
+      added: 18,
+      removed: 4,
+    });
+    expect(segments[1]?.id).toBe('n-git');
+    expect(segments[2]?.id).toBe('n-approved');
+    expect(segments[3]?.id).toBe('n-lone');
+
+    const timelineHtml = renderToStaticMarkup(
+      <ActivityTimeline nodes={nodes} chatStageStyle="quiet-tactile" />,
+    );
+    expect(timelineHtml).toContain('data-slot="timeline-tool-group"');
+    expect(timelineHtml).toContain('过程步骤');
+    expect(timelineHtml).toContain('3 项');
+    expect(timelineHtml).toContain('data-slot="git-timeline-item"');
+    expect(timelineHtml).toContain('data-collapsible="false"');
+    expect(timelineHtml).toContain('a1b2c3d');
+    expect(timelineHtml).toContain('VerdorDesktop');
+  });
+
+  it('§8.2: GitTimelineItem renders commit metadata always-visible with zero collapse toggles', () => {
+    const commitItem = makeToolNode('git-1', 'bash', {
+      gitEvent: {
+        kind: 'git_commit',
+        commit: {
+          hash: '1234567890abcdef1234567890abcdef12345678',
+          shortHash: '1234567',
+          summary: 'refine workbench layout',
+          repo: 'VerdorDesktop',
+          branch: 'feat/ui',
+          filesChanged: 3,
+          insertions: 48,
+          deletions: 12,
+        },
+      },
+    });
+
+    const html = renderToStaticMarkup(
+      <GitTimelineItem
+        item={commitItem}
+        gitEvent={commitItem.gitEvent!}
+        showConnector={false}
+        enterDelayMs={null}
+      />,
+    );
+
+    expect(html).toContain('data-collapsible="false"');
+    expect(html).not.toContain('aria-expanded=');
+    expect(html).toContain('refine workbench layout');
+    expect(html).toContain('1234567');
+    expect(html).toContain('VerdorDesktop');
+    expect(html).toContain('feat/ui');
+    expect(html).toContain('3 个文件');
+    expect(html).toContain('+48');
+    expect(html).toContain('-12');
+  });
+
+  it('§8.3: DockedPlanRimBar expands upward when open and WorkRimBar hides during pending approval to prevent duplication', () => {
+    expect(renderToStaticMarkup(<DockedPlanRimBar entries={[]} />)).toBe('');
+
+    const planEntries: FloatingPlanEntry[] = [
+      { id: 'p1', content: '调整 Sidebar 品牌与圆角', status: 'completed' },
+      { id: 'p2', content: '落地时间轴工具折叠组', status: 'in_progress' },
+      { id: 'p3', content: '补齐单测并校验构建', status: 'pending' },
+    ];
+
+    const collapsedHtml = renderToStaticMarkup(<DockedPlanRimBar entries={planEntries} />);
+    expect(collapsedHtml).toContain('data-slot="docked-plan-rim-bar"');
+    expect(collapsedHtml).toContain('data-plan-open="false"');
+    expect(collapsedHtml).toContain('计划');
+    expect(collapsedHtml).toContain('落地时间轴工具折叠组');
+    expect(collapsedHtml).toContain('1/3');
+    expect(collapsedHtml).not.toContain('data-slot="docked-plan-body"');
+
+    const expandedHtml = renderToStaticMarkup(<DockedPlanRimBar entries={planEntries} open />);
+    expect(expandedHtml).toContain('data-plan-open="true"');
+    expect(expandedHtml).toContain('data-slot="docked-plan-body"');
+    expect(expandedHtml).toContain('data-slot="floating-plan-list-content"');
+
+    const runningTurn: TimelineTurn = {
+      turnId: 'turn-live',
+      status: 'running',
+      startedUnixMs: Date.now() - 2_000,
+      items: [],
+    };
+    const pendingApproval = {
+      approvalId: 'ap-dup',
+      sessionId: 'sess-1',
+      turnId: 'turn-live',
+      toolName: 'edit_file',
+      title: '修改组件',
+      summary: '写入 switch.tsx',
+      inputJson: '{}',
+      createdUnixMs: String(Date.now()),
+    } as unknown as PendingApproval__Output;
+
+    useSessionStore.setState((prev) => ({
+      ...prev,
+      activeSessionId: 'sess-1',
+      activeTurn: runningTurn,
+      view: {
+        ...prev.view,
+        activeTurn: runningTurn,
+        pendingApprovals: [pendingApproval],
+        lastFrameReceivedUnixMs: Date.now() - 500,
+      },
+    }));
+
+    expect(renderToStaticMarkup(<WorkRimBar />)).toBe('');
+  });
+
+  it('§8.4: DiffFlipCounter hideZero suppresses zero-side slots while keeping non-zero sides intact', () => {
+    const addedOnly = renderToStaticMarkup(<DiffFlipCounter added={32} removed={0} hideZero />);
+    expect(addedOnly).toContain('>+32<');
+    expect(addedOnly).not.toContain('>-0<');
+
+    const removedOnly = renderToStaticMarkup(<DiffFlipCounter added={0} removed={12} hideZero />);
+    expect(removedOnly).toContain('>-12<');
+    expect(removedOnly).not.toContain('>+0<');
+
+    const bothZero = renderToStaticMarkup(<DiffFlipCounter added={0} removed={0} hideZero />);
+    expect(bothZero).toBe('');
+
+    const defaultZero = renderToStaticMarkup(<DiffFlipCounter added={32} removed={0} />);
+    expect(defaultZero).toContain('>+32<');
+    expect(defaultZero).toContain('>-0<');
+  });
+
+  it('components/ui: extracted primitives (DiffFlipStat, DockedRim, TimelineRail, StatusMicroBadge, StatusSpine, FloatingShell) render cleanly standalone', () => {
+    const statHtml = renderToStaticMarkup(
+      <DiffFlipStat added={14} removed={0} hideZero asSpan />,
+    );
+    expect(statHtml).toContain('<span');
+    expect(statHtml).toContain('>+14<');
+    expect(statHtml).not.toContain('>-0<');
+
+    const rimHtml = renderToStaticMarkup(
+      <DockedRim tone="amber">
+        <DockedRimBody>展开内容</DockedRimBody>
+        <DockedRimTrigger aria-expanded="true">触发条</DockedRimTrigger>
+        <DockedRimRow>状态行</DockedRimRow>
+      </DockedRim>,
+    );
+    expect(rimHtml).toContain('data-slot="docked-rim"');
+    expect(rimHtml).toContain('data-slot="docked-rim-body"');
+    expect(rimHtml).toContain('data-slot="docked-rim-trigger"');
+    expect(rimHtml).toContain('data-slot="docked-rim-row"');
+    expect(rimHtml).toContain('rounded-t-xl');
+
+    const railHtml = renderToStaticMarkup(
+      <TimelineCollapsibleGroup
+        collapsed
+        onToggle={() => {}}
+        showTrailingConnector
+        title="过程步骤"
+        countLabel="2 项"
+        summary="读取 · 编辑"
+        collapsedMeta={<span>+5</span>}
+      >
+        <TimelineRailItem icon={<span>•</span>} showConnector>
+          子步骤
+        </TimelineRailItem>
+      </TimelineCollapsibleGroup>,
+    );
+    expect(railHtml).toContain('data-slot="timeline-tool-group"');
+    expect(railHtml).toContain('data-collapsed="true"');
+    expect(railHtml).toContain('展开');
+    expect(railHtml).toContain('+5');
+    expect(railHtml).not.toContain('子步骤');
+
+    const badgeHtml = renderToStaticMarkup(
+      <>
+        <StatusSpine tone="amber" />
+        <StatusMicroBadge tone="primary" appearance="ghost" pulseDot>
+          执行中
+        </StatusMicroBadge>
+        <FloatingShell surface="sidebar">壳体</FloatingShell>
+      </>,
+    );
+    expect(badgeHtml).toContain('data-slot="status-spine"');
+    expect(badgeHtml).toContain('data-slot="status-micro-badge"');
+    expect(badgeHtml).toContain('animate-pulse');
+    expect(badgeHtml).toContain('data-slot="floating-shell"');
+    expect(floatingShellVariants({ surface: 'card' })).toContain('rounded-xl');
+  });
+});

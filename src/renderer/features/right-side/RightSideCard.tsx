@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { animate } from 'motion/react';
+import { floatingShellVariants } from '@/components/ui/floating-panel';
 import {
   EASE_OUT_EXPO,
   REDUCED_FADE_MAX_MS,
@@ -462,7 +463,7 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
         'contain-panel tx-sheet absolute right-0 flex flex-col overflow-hidden bg-card text-card-foreground',
         isMobileViewport
           ? 'inset-0 rounded-none border-0'
-          : 'rounded-2xl border border-border',
+          : floatingShellVariants({ surface: 'card' }),
         isCrossPaneDropHighlight && 'ring-2 ring-primary/70 ring-inset',
         className,
       )}

@@ -12,8 +12,12 @@ export {
   ActivityTimeline,
   MAX_ANIMATED_STEPS_PER_BATCH,
   TIMELINE_STAGGER_STEP_MS,
+  partitionActivityTimelineNodes,
   type ActivityTimelineNode,
   type ActivityTimelineProps,
+  type ActivityTimelineSegment,
+  type ActivityTimelineSingleSegment,
+  type ActivityTimelineToolGroupSegment,
   type ThinkingTimelineItem,
 } from './ActivityTimeline';
 export {
@@ -36,9 +40,11 @@ export {
   type DiffFlipCounterProps,
 } from './DiffFlipCounter';
 export {
+  DockedPlanRimBar,
   FloatingPlanListContent,
   FloatingPlanPill,
   extractSessionPlanEntries,
+  type DockedPlanRimBarProps,
   type FloatingPlanEntry,
   type FloatingPlanEntryStatus,
   type FloatingPlanListContentProps,

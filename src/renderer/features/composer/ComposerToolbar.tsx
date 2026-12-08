@@ -228,10 +228,10 @@ export function ComposerToolbar({
           >
             <Plus
               className={cn(
-                'size-4 transition-transform duration-150',
+                'size-3.5 transition-transform duration-150',
                 plusOpen && 'rotate-45',
               )}
-              strokeWidth={1.85}
+              strokeWidth={1.75}
             />
           </Popover.Trigger>
 

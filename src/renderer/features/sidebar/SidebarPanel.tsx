@@ -10,7 +10,7 @@ import {
   Settings,
   Sun,
 } from 'lucide-react';
-import { VerdorBrandIcon } from '@/components/icons';
+import { floatingShellVariants } from '@/components/ui/floating-panel';
 import { isMacPlatform } from '@/lib/keybindings';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities } from '@/platform/runtime';
@@ -160,7 +160,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
   const capabilities = getPlatformCapabilities();
   const isElectron = capabilities.runtime === 'electron';
   const commandPaletteHint = React.useMemo(
-    () => (isMacPlatform() ? 'Command + K' : 'Ctrl + K'),
+    () => (isMacPlatform() ? '⌘K' : 'Ctrl+K'),
     [],
   );
   // Electron macOS 红绿灯固定位于窗口左上角 (x=20, y=24，垂直中心 y≈31px)，无论是常驻浮动、Hover Peek 还是窄屏 Drawer 都需让位
@@ -261,7 +261,10 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
       className={cn(
         'contain-panel flex flex-col overflow-hidden bg-sidebar text-sidebar-foreground',
         isFloatingCard
-          ? 'fixed top-2.5 left-2.5 bottom-2.5 z-[var(--z-side-float)] rounded-2xl border border-sidebar-border shadow-[var(--shadow-float-panel)] tx-panel'
+          ? cn(
+              floatingShellVariants({ surface: 'sidebar' }),
+              'fixed top-2.5 left-2.5 bottom-2.5 z-[var(--z-side-float)] tx-panel',
+            )
           : inDrawer
             ? 'h-full w-full'
             : 'h-full shrink-0 border-r border-sidebar-border',
@@ -289,8 +292,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
           )}
           style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
         >
-          <div className="flex items-center gap-2 px-1 py-1 select-none">
-            <VerdorBrandIcon size={20} />
+          <div className="flex items-center px-1 py-1 select-none">
             <span
               data-slot="sidebar-brand-title"
               className="verdor-brand-script text-foreground"
@@ -347,12 +349,12 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
             }}
             placeholder="搜索对话、标签或模型…"
             aria-label="搜索对话、标签或模型"
-            className="h-8 w-full rounded-md border border-sidebar-border bg-background pl-8 pr-[86px] text-[12.5px] text-foreground placeholder:text-muted-foreground tx-fast focus:border-primary focus-visible:outline-none"
+            className="h-8 w-full rounded-md border border-sidebar-border bg-background pl-8 pr-12 text-[12.5px] text-foreground placeholder:text-muted-foreground tx-fast focus:border-primary focus-visible:outline-none"
           />
           <button
             type="button"
             onClick={() => setCommandPaletteOpen(true)}
-            className="absolute right-2.5 text-[11px] font-normal text-muted-foreground/75 tx-fast cursor-pointer hover:text-foreground select-none"
+            className="absolute right-2.5 font-mono text-[10.5px] font-medium text-muted-foreground/80 tx-fast cursor-pointer hover:text-foreground select-none"
             title={`打开全局命令面板 (${commandPaletteHint})`}
             aria-label="打开全局命令面板"
           >

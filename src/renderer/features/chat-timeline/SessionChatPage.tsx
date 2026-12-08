@@ -29,7 +29,7 @@ import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { ChatTimeline } from './ChatTimeline';
 import {
-  FloatingPlanPill,
+  DockedPlanRimBar,
   extractSessionPlanEntries,
   type FloatingPlanEntry,
 } from './FloatingPlanPill';
@@ -309,7 +309,7 @@ export function SessionChatPage({
     return extractSessionPlanEntries(sessionItems);
   }, [propPlanEntries, sessionItems]);
 
-  const hasFloatingPlan = resolvedPlanEntries.length > 0;
+  const hasPlanEntries = resolvedPlanEntries.length > 0;
   const activeAuthPrompt = propAuthPrompt !== undefined ? propAuthPrompt : localAuthPrompt;
   const isTurnRunning =
     activeTurnStatus === 'running' || turnStatus === 'TURN_STATUS_RUNNING';
@@ -673,12 +673,10 @@ export function SessionChatPage({
     >
       {chatStageStyle === 'precision-workbench' ? (
         <TelemetryCapsule planEntries={resolvedPlanEntries} />
-      ) : (
-        <FloatingPlanPill entries={resolvedPlanEntries} />
-      )}
+      ) : null}
 
       <ChatTimeline
-        hasFloatingPlan={hasFloatingPlan || chatStageStyle === 'precision-workbench'}
+        hasFloatingPlan={chatStageStyle === 'precision-workbench'}
         onOpenDiff={onOpenDiff}
         onOpenCheckpoints={onOpenCheckpoints}
       />
@@ -693,7 +691,13 @@ export function SessionChatPage({
         onLocalQueueEnqueue={handleLocalQueueEnqueue}
         onAuthRequired={handleAuthRequired}
         topDockSlot={combinedTopDockSlot}
-        workRimSlot={chatStageStyle === 'quiet-tactile' ? <WorkRimBar /> : undefined}
+        workRimSlot={
+          chatStageStyle !== 'precision-workbench' && hasPlanEntries ? (
+            <DockedPlanRimBar entries={resolvedPlanEntries} />
+          ) : chatStageStyle === 'quiet-tactile' ? (
+            <WorkRimBar />
+          ) : undefined
+        }
       />
     </section>
   );

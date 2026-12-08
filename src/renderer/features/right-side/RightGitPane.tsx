@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { GitBranch, Minus, Plus, RefreshCw, RotateCcw, X } from 'lucide-react';
-import { DiffFlipCounter } from '@/features/chat-timeline/DiffFlipCounter';
+import { DiffFlipStat } from '@/components/ui/diff-flip-counter';
 import { CheckpointsTab } from '@/features/workspace-inspector/CheckpointsTab';
 import { splitGitChanges } from '@/stores/workspace/helpers';
 import { cn } from '@/lib/utils';
@@ -52,11 +52,13 @@ const GitRowDiffBadge = React.memo(function GitRowDiffBadge({
   if (diff?.isBinary || (!diff && file.isBinary)) return null;
   if (!diff && file.added === undefined && file.removed === undefined) return null;
   return (
-    <DiffFlipCounter
+    <DiffFlipStat
       className="text-[10px]"
       added={diff?.additions ?? file.added ?? 0}
       removed={diff?.deletions ?? file.removed ?? 0}
-      onOpenDiff={onOpenDiff}
+      hideZero
+      title={`点击查看 ${file.path} 完整 Diff`}
+      onClick={onOpenDiff}
     />
   );
 });

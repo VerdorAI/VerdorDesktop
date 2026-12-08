@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { Check, ShieldCheck, X } from 'lucide-react';
+import { TimelineRailItem } from '@/components/ui/timeline-rail';
 import type { ApprovalResolvedBannerItem } from '@/entities/timeline/index';
 import { useConnectionStore } from '@/stores/connection.store';
 import { cn } from '@/lib/utils';
@@ -203,37 +204,26 @@ export const ApprovalResolvedBanner = React.memo(function ApprovalResolvedBanner
   }
 
   return (
-    <div
-      role="listitem"
+    <TimelineRailItem
       data-slot="approval-resolved-node"
       data-approval-id={item.approvalId}
-      className={cn('flex gap-3', className)}
+      icon={iconNode}
+      showConnector={showConnector}
+      className={className}
     >
-      <div className="flex w-5 shrink-0 flex-col items-center">
-        <div
-          className="mt-[3px] flex size-5 items-center justify-center"
-          aria-hidden="true"
-        >
-          {iconNode}
-        </div>
-        {showConnector ? <div className="my-1 w-px flex-1 bg-border" /> : null}
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13.5px]">
+        <span className="font-medium text-foreground">{verdict.verb}</span>
+        {detailText ? (
+          <span className="truncate font-mono text-[12.5px] text-muted-foreground">
+            {detailText}
+          </span>
+        ) : null}
+        {verdict.isRemote && verdict.clientTag && detailText !== `仲裁端 ${verdict.clientTag}` ? (
+          <span className="font-mono text-[11.5px] text-muted-foreground/75">
+            ({verdict.clientTag})
+          </span>
+        ) : null}
       </div>
-
-      <div className={cn('min-w-0 flex-1', showConnector ? 'pb-3.5' : 'pb-0.5')}>
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13.5px]">
-          <span className="font-medium text-foreground">{verdict.verb}</span>
-          {detailText ? (
-            <span className="truncate font-mono text-[12.5px] text-muted-foreground">
-              {detailText}
-            </span>
-          ) : null}
-          {verdict.isRemote && verdict.clientTag && detailText !== `仲裁端 ${verdict.clientTag}` ? (
-            <span className="font-mono text-[11.5px] text-muted-foreground/75">
-              ({verdict.clientTag})
-            </span>
-          ) : null}
-        </div>
-      </div>
-    </div>
+    </TimelineRailItem>
   );
 });
