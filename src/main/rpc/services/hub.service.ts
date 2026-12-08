@@ -1,19 +1,23 @@
 /**
- * `[Main]` VerdorHub（`verdor.hub.v1`）主进程双路径接入与中继客户端服务。
+ * `[Main]` VerdorHub（`verdor.hub.v1`）主进程多 Hub 并行接入与中继客户端服务。
  *
  * @remarks
- * 本模块运行于 Electron `main` 主进程，严格对齐单节点令牌 + OAuth2 PKCE 架构契约（`plan/0036`）：
- * 1. **宿主机接入（唯一长期 `vhub_` 节点令牌）**：
- *    - `pairWithLink()` 先通过 {@link LocalDaemonHubBridge} 确认本机持久化后台服务在线并采集 `daemonId`，
- *      再调用 `DaemonPairingService.ExchangeDaemonPairingKey` 将 `vhubn_` 临时配对码原子兑换为唯一长期 `vhub_`；
- *    - 同步调用本机 `ConfigService.SetHubRelayConfig` 使后台守护上线 Hub，同时由主进程 `safeStorage`
- *      安全加密托管同一把 `vhub_` 凭证供本机桌面端直接调用 `NodeDirectoryService.{ListMyNodes,OpenRelaySession}`；
+ * 本模块运行于 Electron `main` 主进程，支持多 VerdorHub 并行接入、单 Hub 原子替换、
+ * 独立精准解绑以及 Desktop ↔ Daemon 实时中继状态融合：
+ * 1. **宿主机接入（长期 `vhub_` 节点令牌）**：
+ *    - `pairWithLink()` 先通过 {@link LocalDaemonHubBridge} 确认本机持久化后台服务在线、采集 `daemonId`
+ *      并验证 `getHubRelayStatus()` 配置通道可达，再调用 `DaemonPairingService.ExchangeDaemonPairingKey`
+ *      将 `vhubn_` 临时配对码原子兑换为唯一长期 `vhub_`；
+ *    - 同步调用本机 `ConfigService.SetHubRelayConfig`（支持 `replaceHubEndpoint` 原子替换）使后台守护上线 Hub，
+ *      同时由主进程 `safeStorage` 安全加密托管全部 Hub 凭证；
  * 2. **纯控制机接入（Built-in OAuth2 + PKCE `S256`）**：
- *    - `loginWithOAuth()` 仅绑定本机 `127.0.0.1:0` 临时回调端口，打开系统浏览器完成 Hub 登录与 MFA 确认后，
- *      通过 `POST /oauth/token` 换取 `scope=oauth` 双令牌；支持单飞（Single-Flight）`refresh_token` 轮换；
- * 3. **即时吊销同步失效**：
- *    - 当 Hub 吊销该 `vhub_` 节点令牌或 `oauth_grant` 时，`ListMyNodes` / `OpenRelaySession` 返回 `401 / unauthenticated`，
- *      主进程立即清理本地安全凭据并将会话标记为 `'expired'`。
+ *    - `loginWithOAuth()` 仅绑定本机 `127.0.0.1:0` 临时回调端口，打开系统浏览器完成授权后通过
+ *      `POST /oauth/token` 换取 `scope=oauth` 双令牌；支持按 Hub 独立单飞 `refresh_token` 轮换；
+ * 3. **状态融合与精准清除**：
+ *    - 当某一 Hub 的 `vhub_` 节点令牌或 `oauth_grant` 在服务端被吊销（401 / `unauthenticated`）时，
+ *      仅对该 Hub 槽位标为 `'expired'`，保留其他健康 Hub，且若为 `daemon_token` 立即异步清理本机后台对应配置；
+ *    - `listSessions()` / `getSession()` 自动融合本机后台 `GetHubRelayStatus` 实时状态（含 `revoked` 同步标失效及
+ *      仅后台已配置的孤立条目），使用户可一键重新配对替换或彻底解绑。
  */
 
 import crypto from 'node:crypto';
@@ -21,6 +25,7 @@ import http from 'node:http';
 import os from 'node:os';
 import type {
   HubAuthMode,
+  HubDaemonRelayEntry,
   HubDaemonTrustStatus,
   HubNodeInfo,
   HubSessionSummary,
@@ -32,6 +37,7 @@ import {
   bytesToBase64,
   CURVE25519_PUBKEY_BYTES,
   formatPubKeyFingerprint,
+  normalizeHubUrl,
   parseHubPairingInput,
   type KnownDaemonRecord,
 } from '../../../shared/relay';
@@ -51,13 +57,16 @@ export const HUB_LOGOUT_REVOKE_TIMEOUT_MS = 3_000;
 /** Electron 主进程等待浏览器 OAuth2 回调完成的最长等待窗口（5 分钟）。 */
 export const DEFAULT_OAUTH_CALLBACK_TIMEOUT_MS = 300_000;
 
+/** 本机后台服务写入中继配置偶发瞬时失败后的默认重试等待时长（毫秒）。 */
+export const DEFAULT_DAEMON_CONFIG_RETRY_DELAY_MS = 250;
+
 const EXPIRED_OAUTH_MESSAGE =
   '当前控制端的 Hub OAuth2 授权已失效或已被吊销，请重新登录 VerdorHub 账号。';
 const EXPIRED_DAEMON_TOKEN_MESSAGE =
   '当前主机的 Hub 节点令牌已失效或已被吊销，请在 Hub 管理网页重新生成节点配对链接并重新接入。';
 
 /**
- * `[Main]` 宿主机本地持久化后台服务（`ConfigService`）适配桥接，供节点配对兑牌前后联动。
+ * `[Main]` 宿主机本地持久化后台服务（`ConfigService`）适配桥接，供节点配对兑牌前后联动及状态对齐。
  */
 export interface LocalDaemonHubBridge {
   /** 探测本机持久化后台节点身份信息（不可用或处于 `--ephemeral` 临时运行时返回 `null`）。 */
@@ -66,12 +75,15 @@ export interface LocalDaemonHubBridge {
     hostname: string;
     osArch: string;
   } | null>;
-  /** 向本机持久化后台下发（或清除）Hub 地址与长期 `vhub_` 节点令牌并触发热重连。 */
+  /** 向本机持久化后台下发（或替换/清除）Hub 地址与长期 `vhub_` 节点令牌并触发热重连。 */
   setHubRelayConfig(config: {
     hubEndpoint: string;
     relayToken: string;
     clear?: boolean;
+    replaceHubEndpoint?: string;
   }): Promise<void>;
+  /** 查询本机持久化后台当前全部已配置的 Hub 中继实时状态（`strict: true` 时通道不可达直接抛出错误）。 */
+  getHubRelayStatus?(options?: { strict?: boolean }): Promise<HubDaemonRelayEntry[]>;
 }
 
 /**
@@ -112,6 +124,8 @@ export interface HubRpcServiceOptions {
   openExternalUrl?: (url: string) => Promise<void> | void;
   /** OAuth2 浏览器授权等待超时（毫秒，默认 5 分钟；单元测试可调小）。 */
   oauthCallbackTimeoutMs?: number;
+  /** 本机后台写入中继配置瞬时失败后的单次重试退避时长（毫秒，默认 250；单元测试可传 `0` 避免慢测）。 */
+  daemonConfigRetryDelayMs?: number;
   /** 可选自定义 `fetch` 实现（用于单元测试注入，默认使用 Node 22 原生 `globalThis.fetch`）。 */
   fetchImpl?: typeof globalThis.fetch;
   /** 可选时钟函数（用于单元测试控制令牌过期与刷新判定，默认 `Date.now`）。 */
@@ -136,12 +150,30 @@ export class HubRpcError extends Error {
   }
 }
 
+interface HubSessionSlot {
+  hubUrl: string;
+  authMode: HubAuthMode;
+  lastKnownAuthMode: HubAuthMode;
+  grantId: string;
+  clientName: string;
+  profile: HubUserProfile | null;
+  accessToken: string;
+  accessExpiresMs: number;
+  refreshToken: string;
+  refreshExpiresMs: number;
+  relayToken: string;
+  persistedInSecureStorage: boolean;
+  expiredReason: string | null;
+  refreshInFlight: Promise<string> | null;
+  generation: number;
+}
+
 // ==============================
 // 导出 VerdorHub 主进程 RPC 服务类
 // ==============================
 
 /**
- * `[Main]` 管理 VerdorHub 宿主机长期 `vhub_` 节点配对、纯控制机 OAuth2 登录、设备目录与 TOFU 信任库的核心服务。
+ * `[Main]` 管理多 VerdorHub 宿主机长期 `vhub_` 节点配对、纯控制机 OAuth2 登录、设备目录与 TOFU 信任库的核心服务。
  */
 export class HubRpcService {
   private readonly sessionStore: HubSessionStore | null;
@@ -149,23 +181,12 @@ export class HubRpcService {
   private readonly localDaemon: LocalDaemonHubBridge | null;
   private readonly openExternalUrlFn?: (url: string) => Promise<void> | void;
   private readonly oauthCallbackTimeoutMs: number;
+  private readonly daemonConfigRetryDelayMs: number;
   private readonly fetchImpl: typeof globalThis.fetch;
   private readonly now: () => number;
 
   private loadedFromDisk = false;
-  private authMode: HubAuthMode = 'none';
-  private hubUrl = '';
-  private grantId = '';
-  private clientName = '';
-  private profile: HubUserProfile | null = null;
-  private accessToken = '';
-  private accessExpiresMs = 0;
-  private refreshToken = '';
-  private refreshExpiresMs = 0;
-  private relayToken = '';
-  private persistedInSecureStorage = false;
-  private expiredReason: string | null = null;
-  private refreshInFlight: Promise<string> | null = null;
+  private readonly slots = new Map<string, HubSessionSlot>();
   private cancelPendingOAuth: (() => void) | null = null;
   private sessionGeneration = 0;
 
@@ -183,11 +204,17 @@ export class HubRpcService {
       options.oauthCallbackTimeoutMs && options.oauthCallbackTimeoutMs > 0
         ? options.oauthCallbackTimeoutMs
         : DEFAULT_OAUTH_CALLBACK_TIMEOUT_MS;
+    this.daemonConfigRetryDelayMs =
+      typeof options.daemonConfigRetryDelayMs === 'number' &&
+      Number.isFinite(options.daemonConfigRetryDelayMs) &&
+      options.daemonConfigRetryDelayMs >= 0
+        ? options.daemonConfigRetryDelayMs
+        : DEFAULT_DAEMON_CONFIG_RETRY_DELAY_MS;
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
     this.now = options.now ?? (() => Date.now());
   }
 
-  /** 返回当前单调递增的会话代际编号（用于隔离解除配对/重配对后的迟到异步结果）。 */
+  /** 返回当前单调递增的会话代际编号（用于隔离全部解除配对后的迟到异步结果）。 */
   public getSessionGeneration(): number {
     return this.sessionGeneration;
   }
@@ -197,36 +224,113 @@ export class HubRpcService {
     return this.knownDaemons;
   }
 
-  /** 返回当前已接入会话对应的归一化 Hub 地址。 */
+  /** 返回当前首个有效已接入会话对应的归一化 Hub 地址。 */
   public getActiveHubUrl(): string {
     this.ensureLoadedFromDisk();
-    return this.relayToken || this.accessToken || this.refreshToken ? this.hubUrl : '';
+    for (const slot of this.slots.values()) {
+      if (this.isSlotPaired(slot)) {
+        return slot.hubUrl;
+      }
+    }
+    return '';
   }
 
   // ==============================
-  // 宿主机节点配对、OAuth2 PKCE 与会话管理
+  // 宿主机节点配对、OAuth2 PKCE 与多 Hub 会话管理
   // ==============================
 
   /**
-   * 读取当前脱敏的 Hub 会话摘要（绝不向渲染层暴露明文 `vhub_` 或 OAuth 令牌）。
+   * 列出全部已接入（或失效/仅后台配置）的 Hub 会话明细，自动融合本机后台实时中继状态。
+   */
+  public async listSessions(): Promise<HubSessionSummary[]> {
+    this.ensureLoadedFromDisk();
+    const daemonEntries = await this.safeFetchDaemonRelayStatus();
+    const daemonMap = new Map<string, HubDaemonRelayEntry>();
+    for (const entry of daemonEntries) {
+      const normalized = safeNormalizeHubUrl(entry.hubEndpoint);
+      if (normalized) {
+        daemonMap.set(normalized, { ...entry, hubEndpoint: normalized });
+      }
+    }
+
+    const result: HubSessionSummary[] = [];
+    for (const slot of this.slots.values()) {
+      const daemonEntry = daemonMap.get(slot.hubUrl);
+      if (daemonEntry) {
+        daemonMap.delete(slot.hubUrl);
+      }
+      result.push(this.buildSlotSummary(slot, daemonEntry));
+    }
+
+    // 合并仅本机后台存在配置（如命令行绑定或旧版残留）的孤立 Hub 条目，确保界面可见且可直接替换或解绑
+    for (const orphan of daemonMap.values()) {
+      if (!orphan.configured && orphan.state !== 'revoked') {
+        continue;
+      }
+      const isRevoked = orphan.state === 'revoked';
+      result.push({
+        paired: !isRevoked,
+        status: isRevoked ? 'expired' : 'paired',
+        authMode: 'daemon_token',
+        hubUrl: orphan.hubEndpoint,
+        grantId: '',
+        clientName: '',
+        profile: null,
+        expiredReason: isRevoked
+          ? '本机后台节点的 Hub 令牌已失效或已被吊销，请重新生成节点配对链接并替换接入。'
+          : null,
+        persistedInSecureStorage: false,
+        daemonRelayState: orphan.state,
+        daemonRelayReason: orphan.lastReason || null,
+        daemonTokenPrefix: orphan.tokenPrefix,
+        daemonOnly: true,
+      });
+    }
+
+    return result;
+  }
+
+  /**
+   * 读取当前脱敏的 Hub 聚合会话摘要（在 `sessions` 中附带完整多 Hub 明细，绝不向渲染层暴露明文令牌）。
    */
   public async getSession(): Promise<HubSessionSummary> {
-    this.ensureLoadedFromDisk();
-    return this.buildSessionSummary();
+    const all = await this.listSessions();
+    const representative =
+      all.find((item) => item.paired) ??
+      all.find((item) => item.status === 'expired') ?? {
+        paired: false,
+        status: 'unauthenticated' as const,
+        authMode: 'none' as const,
+        hubUrl: '',
+        grantId: '',
+        clientName: '',
+        profile: null,
+        expiredReason: null,
+        persistedInSecureStorage: false,
+      };
+
+    return {
+      ...representative,
+      sessions: all,
+    };
   }
 
   /**
    * 宿主机模式：解析节点一次性配对链接（`https://host/#vhubn_...`）或裸密钥，
-   * 核验本机持久化后台服务在线后调用 `ExchangeDaemonPairingKey` 获取唯一长期 `vhub_` 节点令牌，
-   * 同步配置本机后台上线 Hub，并在本主进程加密托管同一 `vhub_` 供直接远程连接其他节点。
+   * 先确认本机持久化后台服务在线、身份有效且配置管理通道可达后再兑换唯一长期 `vhub_` 节点令牌，
+   * 同步下发至本机后台（支持 `replaceHubUrl` 原位或跨地址替换），并在主进程加密托管全部 Hub 凭证。
    */
   public async pairWithLink(
     input: string,
     clientName?: string,
     fallbackHubUrl?: string,
+    replaceHubUrl?: string,
   ): Promise<HubSessionSummary> {
     this.ensureLoadedFromDisk();
     const parsed = parseHubPairingInput(input, fallbackHubUrl);
+    const normalizedReplaceUrl = replaceHubUrl?.trim()
+      ? assertSafeHubControlUrl(replaceHubUrl)
+      : undefined;
 
     if (!this.localDaemon) {
       throw new HubRpcError(
@@ -243,11 +347,22 @@ export class HubRpcService {
       );
     }
 
+    if (typeof this.localDaemon.getHubRelayStatus === 'function') {
+      try {
+        await this.localDaemon.getHubRelayStatus({ strict: true });
+      } catch (err) {
+        throw new HubRpcError(
+          'failed_precondition',
+          `无法访问本机后台服务中继配置通道：${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+
     const resolvedLabel =
       (clientName ?? '').trim() || identity.hostname.trim() || os.hostname() || 'VerdorDesktop';
     const osArch = identity.osArch.trim() || `${process.platform}/${process.arch}`;
 
-    const gen = this.advanceSessionGeneration();
+    const gen = this.sessionGeneration;
     let raw: RawExchangeDaemonPairingKeyResponse;
     try {
       raw = await this.invokeConnect<
@@ -302,22 +417,16 @@ export class HubRpcService {
       throw new HubRpcError('internal', '节点配对响应缺少有效的长期 vhub_ 节点令牌');
     }
 
-    try {
-      await this.localDaemon.setHubRelayConfig({
+    await this.applyDaemonHubRelayConfigWithRetry(
+      {
         hubEndpoint: parsed.hubUrl,
         relayToken,
         clear: false,
-      });
-    } catch (err) {
-      const sanitized = redactTokenFromText(
-        err instanceof Error ? err.message : String(err),
-        relayToken,
-      );
-      throw new HubRpcError(
-        'internal',
-        `已获取节点长期令牌，但写入本机后台配置失败：${sanitized}`,
-      );
-    }
+        ...(normalizedReplaceUrl ? { replaceHubEndpoint: normalizedReplaceUrl } : {}),
+      },
+      relayToken,
+      gen,
+    );
 
     if (gen !== this.sessionGeneration) {
       throw new HubRpcError('cancelled', '接入会话状态已变更，本次节点配对结果已忽略');
@@ -329,26 +438,48 @@ export class HubRpcService {
     const username =
       (typeof raw.username === 'string' ? raw.username.trim() : '') || 'owner';
 
-    this.applyDaemonTokenSession(parsed.hubUrl, relayToken, tokenId, effectiveLabel, {
-      userId: '',
-      username,
-      role: 'owner',
-    });
-    return this.buildSessionSummary();
+    const newSlot = this.applyDaemonTokenSession(
+      parsed.hubUrl,
+      relayToken,
+      tokenId,
+      effectiveLabel,
+      {
+        userId: '',
+        username,
+        role: 'owner',
+      },
+      normalizedReplaceUrl,
+    );
+
+    const allSessions = await this.listSessions();
+    const matched =
+      allSessions.find((item) => item.hubUrl === newSlot.hubUrl) ??
+      this.buildSlotSummary(newSlot);
+    return {
+      ...matched,
+      sessions: allSessions,
+    };
   }
 
   /**
    * 纯控制端模式：发起 Hub 内置 OAuth2 + PKCE（`S256`）授权流程。
-   * 仅绑定 `127.0.0.1:0` 临时回调监听，打开系统浏览器 `/oauth/authorize` 完成登录与 MFA，
-   * 随后经 `POST /oauth/token` 换取 `scope=oauth` 双令牌。
+   * 支持传入 `replaceHubUrl` 执行指定 Hub 原位或跨地址替换，保留其余已接入 Hub。
    */
-  public async loginWithOAuth(hubUrl: string, deviceName?: string): Promise<HubSessionSummary> {
+  public async loginWithOAuth(
+    hubUrl: string,
+    deviceName?: string,
+    replaceHubUrl?: string,
+  ): Promise<HubSessionSummary> {
     this.ensureLoadedFromDisk();
     const safeHubUrl = assertSafeHubControlUrl(hubUrl);
+    const normalizedReplaceUrl = replaceHubUrl?.trim()
+      ? assertSafeHubControlUrl(replaceHubUrl)
+      : undefined;
     const resolvedDevice = (deviceName ?? '').trim() || os.hostname() || 'VerdorDesktop（纯控制端）';
     const openExternal = this.resolveOpenExternalUrl();
 
-    const gen = this.advanceSessionGeneration();
+    this.cancelInFlightOAuth();
+    const gen = this.sessionGeneration;
     const codeVerifier = crypto.randomBytes(32).toString('base64url');
     const codeChallenge = crypto.createHash('sha256').update(codeVerifier).digest('base64url');
     const state = crypto.randomBytes(16).toString('base64url');
@@ -394,38 +525,92 @@ export class HubRpcService {
       throw new HubRpcError('cancelled', '登录会话状态已变更，本次 OAuth2 令牌已丢弃');
     }
 
-    this.applyOAuthTokenResponse(safeHubUrl, tokenResp, resolvedDevice);
-    return this.buildSessionSummary();
+    const newSlot = this.applyOAuthTokenResponse(
+      safeHubUrl,
+      tokenResp,
+      resolvedDevice,
+      normalizedReplaceUrl,
+    );
+    const allSessions = await this.listSessions();
+    const matched =
+      allSessions.find((item) => item.hubUrl === newSlot.hubUrl) ??
+      this.buildSlotSummary(newSlot);
+    return {
+      ...matched,
+      sessions: allSessions,
+    };
   }
 
   /**
-   * 解除当前节点或控制端接入：同步推进代际并彻底清空内存与安全存储凭证，
-   * 若为 `oauth` 则尽力调用 `/oauth/revoke`；若为 `daemon_token` 则尽力清理本机后台服务 Hub 配置。
+   * 解除指定或全部 Hub 接入：
+   * - 传入 `hubUrl` 时仅移除该 Hub 槽位，保留其余 Hub；若原为 `oauth` 尽力吊销；
+   *   若为 `daemon_token`、曾为 `daemon_token`、或存在本机后台且并非纯 `oauth`（含已过期残留态），
+   *   均无条件尽力清理本机后台对应 `hubEndpoint`；
+   * - 不传 `hubUrl` 时清空全部槽位与本地存储，尽力吊销所有 OAuth 并清理本机后台全部 Hub 配置。
    */
-  public async unpair(): Promise<void> {
+  public async unpair(hubUrl?: string): Promise<void> {
     this.ensureLoadedFromDisk();
-    const prevMode = this.authMode;
-    const targetUrl = this.hubUrl;
-    const tokenToRevoke = this.refreshToken;
 
-    this.advanceSessionGeneration();
-    this.clearAllAuthState();
+    if (hubUrl?.trim()) {
+      const normalized = safeNormalizeHubUrl(hubUrl);
+      const targetSlot = this.slots.get(normalized);
+      const prevMode = targetSlot?.authMode ?? 'none';
+      const lastKnownMode = targetSlot?.lastKnownAuthMode ?? 'none';
+      const tokenToRevoke = targetSlot?.refreshToken ?? '';
 
-    if (prevMode === 'oauth' && targetUrl && tokenToRevoke) {
-      try {
-        await this.postOAuthForm<Record<string, unknown>>(
-          targetUrl,
-          '/oauth/revoke',
-          { token: tokenToRevoke },
-          HUB_LOGOUT_REVOKE_TIMEOUT_MS,
-        );
-      } catch {
-        // 即使网络离线、超时或令牌已被吊销，也确保本地已完成清理且绝不阻塞
+      if (targetSlot) {
+        targetSlot.generation += 1;
+        targetSlot.refreshInFlight = null;
+        this.slots.delete(normalized);
+      }
+      this.persistSlotsToStore();
+
+      if (prevMode === 'oauth' && tokenToRevoke) {
+        await this.tryRevokeOAuthToken(normalized, tokenToRevoke);
+        return;
+      }
+
+      const shouldClearLocalDaemon =
+        prevMode === 'daemon_token' ||
+        lastKnownMode === 'daemon_token' ||
+        (Boolean(this.localDaemon) && prevMode !== 'oauth');
+
+      if (shouldClearLocalDaemon && this.localDaemon) {
+        try {
+          await this.localDaemon.setHubRelayConfig({
+            hubEndpoint: normalized,
+            relayToken: '',
+            clear: true,
+          });
+        } catch {
+          // 本机后台未运行或已停止时忽略远端清理异常，绝不阻塞本地凭证清除
+        }
       }
       return;
     }
 
-    if (prevMode === 'daemon_token' && this.localDaemon) {
+    const oauthTokensToRevoke: Array<{ hubUrl: string; token: string }> = [];
+    for (const slot of this.slots.values()) {
+      slot.generation += 1;
+      slot.refreshInFlight = null;
+      if (slot.authMode === 'oauth' && slot.hubUrl && slot.refreshToken) {
+        oauthTokensToRevoke.push({ hubUrl: slot.hubUrl, token: slot.refreshToken });
+      }
+    }
+
+    this.advanceSessionGeneration();
+    this.slots.clear();
+    try {
+      this.sessionStore?.clear();
+    } catch {
+      // 忽略清理异常
+    }
+
+    await Promise.allSettled(
+      oauthTokensToRevoke.map((item) => this.tryRevokeOAuthToken(item.hubUrl, item.token)),
+    );
+
+    if (this.localDaemon) {
       try {
         await this.localDaemon.setHubRelayConfig({
           hubEndpoint: '',
@@ -443,15 +628,549 @@ export class HubRpcService {
   // ==============================
 
   /**
-   * 列出当前授权账号名下全部已登记设备，并结合本地 `known_daemons.json` 计算每台设备的 TOFU 信任态。
+   * 列出指定或全部已授权 Hub 名下的设备节点，并结合本地 `known_daemons.json` 计算每台设备的 TOFU 信任态。
    */
-  public async listMyNodes(): Promise<HubNodeInfo[]> {
-    const raw = await this.invokeAuthenticated<
+  public async listMyNodes(hubUrl?: string): Promise<HubNodeInfo[]> {
+    this.ensureLoadedFromDisk();
+
+    if (hubUrl?.trim()) {
+      const normalized = safeNormalizeHubUrl(hubUrl);
+      const slot = this.slots.get(normalized);
+      if (!slot) {
+        throw new HubRpcError(
+          'unauthenticated',
+          '尚未连接该 VerdorHub，请先完成接入或登录',
+        );
+      }
+      return this.listNodesForSlot(slot);
+    }
+
+    const pairedSlots = Array.from(this.slots.values()).filter((s) => this.isSlotPaired(s));
+    if (pairedSlots.length === 0) {
+      const firstSlot = this.slots.values().next().value;
+      if (firstSlot) {
+        return this.listNodesForSlot(firstSlot);
+      }
+      throw new HubRpcError('unauthenticated', '尚未连接 VerdorHub，请先完成接入或登录');
+    }
+
+    if (pairedSlots.length === 1) {
+      return this.listNodesForSlot(pairedSlots[0]);
+    }
+
+    const results = await Promise.allSettled(
+      pairedSlots.map((slot) => this.listNodesForSlot(slot)),
+    );
+    const merged: HubNodeInfo[] = [];
+    let firstError: unknown = null;
+    for (const res of results) {
+      if (res.status === 'fulfilled') {
+        merged.push(...res.value);
+      } else if (!firstError) {
+        firstError = res.reason;
+      }
+    }
+    if (merged.length === 0 && firstError) {
+      throw firstError;
+    }
+    return merged;
+  }
+
+  /**
+   * 向指定（或默认可用的）VerdorHub 申请接入在线节点的一次性 `client_ticket` 与目标守护进程 32 字节静态公钥。
+   */
+  public async openRelaySession(
+    daemonId: string,
+    hubUrl?: string,
+  ): Promise<HubOpenRelaySessionTicket> {
+    this.ensureLoadedFromDisk();
+    const trimmed = daemonId.trim();
+    if (!trimmed) {
+      throw new HubRpcError('invalid_argument', '目标设备 ID（daemonId）不能为空');
+    }
+
+    if (hubUrl?.trim()) {
+      const normalized = safeNormalizeHubUrl(hubUrl);
+      const slot = this.slots.get(normalized);
+      if (!slot) {
+        throw new HubRpcError('unauthenticated', '尚未连接该 VerdorHub，请先完成接入或登录');
+      }
+      return this.openRelaySessionForSlot(slot, trimmed);
+    }
+
+    const pairedSlots = Array.from(this.slots.values()).filter((s) => this.isSlotPaired(s));
+    if (pairedSlots.length === 0) {
+      const firstSlot = this.slots.values().next().value;
+      if (firstSlot) {
+        return this.openRelaySessionForSlot(firstSlot, trimmed);
+      }
+      throw new HubRpcError('unauthenticated', '尚未连接 VerdorHub，请先完成接入或登录');
+    }
+
+    if (pairedSlots.length === 1) {
+      return this.openRelaySessionForSlot(pairedSlots[0], trimmed);
+    }
+
+    // 多 Hub 未显式传 hubUrl 时，优先尝试已知 TOFU 记录归属的 Hub，再依次回退其他已配对 Hub
+    const preferred: HubSessionSlot[] = [];
+    const fallback: HubSessionSlot[] = [];
+    for (const slot of pairedSlots) {
+      const known = this.knownDaemons?.get(slot.hubUrl, trimmed) ?? null;
+      if (known) {
+        preferred.push(slot);
+      } else {
+        fallback.push(slot);
+      }
+    }
+    const candidates = [...preferred, ...fallback];
+    let lastError: unknown = null;
+    for (const candidate of candidates) {
+      try {
+        return await this.openRelaySessionForSlot(candidate, trimmed);
+      } catch (err) {
+        lastError = err;
+      }
+    }
+    throw lastError ?? new HubRpcError('not_found', '在已接入的 VerdorHub 中均未找到目标在线节点');
+  }
+
+  // ==============================
+  // 本地 TOFU 信任库管理
+  // ==============================
+
+  /** 查询本地 `known_daemons.json` 指定设备的公钥钉扎记录。 */
+  public async getKnownDaemonTrust(
+    hubUrl: string,
+    daemonId: string,
+  ): Promise<KnownDaemonRecord | null> {
+    if (!this.knownDaemons) {
+      return null;
+    }
+    return this.knownDaemons.get(hubUrl, daemonId);
+  }
+
+  /** 在用户核对并二次确认后，显式写入或更新指定设备的本地 TOFU 信任记录。 */
+  public async trustDaemonPubKey(
+    hubUrl: string,
+    daemonId: string,
+    pubKeyB64: string,
+  ): Promise<KnownDaemonRecord> {
+    if (!this.knownDaemons) {
+      throw new HubRpcError('failed_precondition', '本地 TOFU 信任库未初始化');
+    }
+    return this.knownDaemons.trustPubKey(hubUrl, daemonId, pubKeyB64, this.now());
+  }
+
+  /** 从本地 TOFU 信任库移除指定设备的已钉扎记录。 */
+  public async forgetDaemonTrust(hubUrl: string, daemonId: string): Promise<boolean> {
+    if (!this.knownDaemons) {
+      return false;
+    }
+    return this.knownDaemons.delete(hubUrl, daemonId);
+  }
+
+  // ==============================
+  // 私有会话状态机、多 Hub 槽位管理与传输助手
+  // ==============================
+
+  private cancelInFlightOAuth(): void {
+    if (this.cancelPendingOAuth) {
+      const abortFn = this.cancelPendingOAuth;
+      this.cancelPendingOAuth = null;
+      abortFn();
+    }
+  }
+
+  private advanceSessionGeneration(): number {
+    this.sessionGeneration += 1;
+    for (const slot of this.slots.values()) {
+      slot.generation += 1;
+      slot.refreshInFlight = null;
+    }
+    this.cancelInFlightOAuth();
+    return this.sessionGeneration;
+  }
+
+  private ensureLoadedFromDisk(): void {
+    if (this.loadedFromDisk) {
+      return;
+    }
+    this.loadedFromDisk = true;
+    if (!this.sessionStore) {
+      return;
+    }
+    try {
+      const persistedList = this.sessionStore.loadAll();
+      const persistedInStore = this.sessionStore.isSecureStorageAvailable();
+      for (const persisted of persistedList) {
+        const safeHubUrl = assertSafeHubControlUrl(persisted.hubUrl);
+        const mode: HubAuthMode =
+          persisted.authMode ?? (persisted.relayToken ? 'daemon_token' : 'oauth');
+        this.slots.set(safeHubUrl, {
+          hubUrl: safeHubUrl,
+          authMode: mode,
+          lastKnownAuthMode: mode,
+          grantId: persisted.grantId ?? '',
+          clientName: persisted.clientName ?? '',
+          profile: {
+            userId: persisted.userId,
+            username: persisted.username,
+            role: persisted.role,
+          },
+          accessToken: '',
+          accessExpiresMs: 0,
+          refreshToken: persisted.refreshToken,
+          refreshExpiresMs: persisted.refreshExpiresMs,
+          relayToken: persisted.relayToken ?? '',
+          persistedInSecureStorage: persistedInStore,
+          expiredReason: null,
+          refreshInFlight: null,
+          generation: 0,
+        });
+      }
+    } catch {
+      // 安全检查异常（如符号链接或非安全地址）不静默放行，后续由显式接入/登录重建会话
+    }
+  }
+
+  private async safeFetchDaemonRelayStatus(): Promise<HubDaemonRelayEntry[]> {
+    if (!this.localDaemon || typeof this.localDaemon.getHubRelayStatus !== 'function') {
+      return [];
+    }
+    try {
+      const entries = await this.localDaemon.getHubRelayStatus();
+      return Array.isArray(entries) ? entries : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private isSlotPaired(slot: HubSessionSlot): boolean {
+    return Boolean(
+      slot.hubUrl &&
+        ((slot.authMode === 'daemon_token' && slot.relayToken) ||
+          (slot.authMode === 'oauth' && (slot.accessToken || slot.refreshToken))),
+    );
+  }
+
+  private buildSlotSummary(
+    slot: HubSessionSlot,
+    daemonEntry?: HubDaemonRelayEntry,
+  ): HubSessionSummary {
+    const relayMetadata = daemonEntry
+      ? {
+          daemonRelayState: daemonEntry.state,
+          daemonRelayReason: daemonEntry.lastReason || null,
+          daemonTokenPrefix: daemonEntry.tokenPrefix,
+        }
+      : {};
+
+    const daemonReportedRevoked =
+      daemonEntry?.state === 'revoked' &&
+      (slot.authMode === 'daemon_token' || slot.lastKnownAuthMode === 'daemon_token');
+
+    if (daemonReportedRevoked) {
+      return {
+        paired: false,
+        status: 'expired',
+        authMode: slot.authMode,
+        hubUrl: slot.hubUrl,
+        grantId: slot.grantId,
+        clientName: slot.clientName,
+        profile: slot.profile ? { ...slot.profile } : null,
+        expiredReason: EXPIRED_DAEMON_TOKEN_MESSAGE,
+        persistedInSecureStorage: slot.persistedInSecureStorage,
+        ...relayMetadata,
+      };
+    }
+
+    if (this.isSlotPaired(slot)) {
+      return {
+        paired: true,
+        status: 'paired',
+        authMode: slot.authMode,
+        hubUrl: slot.hubUrl,
+        grantId: slot.grantId,
+        clientName: slot.clientName,
+        profile: slot.profile ? { ...slot.profile } : null,
+        expiredReason: null,
+        persistedInSecureStorage: slot.persistedInSecureStorage,
+        ...relayMetadata,
+      };
+    }
+
+    if (slot.expiredReason) {
+      return {
+        paired: false,
+        status: 'expired',
+        authMode: 'none',
+        hubUrl: slot.hubUrl,
+        grantId: '',
+        clientName: slot.clientName,
+        profile: null,
+        expiredReason: slot.expiredReason,
+        persistedInSecureStorage: false,
+        ...relayMetadata,
+      };
+    }
+
+    return {
+      paired: false,
+      status: 'unauthenticated',
+      authMode: 'none',
+      hubUrl: slot.hubUrl,
+      grantId: '',
+      clientName: slot.clientName,
+      profile: null,
+      expiredReason: null,
+      persistedInSecureStorage: false,
+      ...relayMetadata,
+    };
+  }
+
+  private upsertSlotInOrder(nextSlot: HubSessionSlot, replaceHubUrl?: string): void {
+    const targetReplace = replaceHubUrl ? safeNormalizeHubUrl(replaceHubUrl) : '';
+    const existingKeys = Array.from(this.slots.keys());
+    const anchor =
+      targetReplace && existingKeys.includes(targetReplace)
+        ? targetReplace
+        : existingKeys.includes(nextSlot.hubUrl)
+          ? nextSlot.hubUrl
+          : '';
+
+    if (!anchor) {
+      this.slots.set(nextSlot.hubUrl, nextSlot);
+      return;
+    }
+
+    const rebuilt = new Map<string, HubSessionSlot>();
+    for (const [key, val] of this.slots.entries()) {
+      if (key === anchor) {
+        rebuilt.set(nextSlot.hubUrl, nextSlot);
+      } else if (key !== nextSlot.hubUrl) {
+        rebuilt.set(key, val);
+      }
+    }
+    this.slots.clear();
+    for (const [k, v] of rebuilt.entries()) {
+      this.slots.set(k, v);
+    }
+  }
+
+  private persistSlotsToStore(): boolean {
+    if (!this.sessionStore) {
+      return false;
+    }
+    const persistable: PersistedHubSession[] = [];
+    for (const slot of this.slots.values()) {
+      if (slot.authMode === 'daemon_token' && slot.hubUrl && slot.relayToken) {
+        persistable.push({
+          authMode: 'daemon_token',
+          hubUrl: slot.hubUrl,
+          userId: slot.profile?.userId ?? '',
+          username: slot.profile?.username || 'owner',
+          role: slot.profile?.role ?? 'owner',
+          ...(slot.grantId ? { grantId: slot.grantId } : {}),
+          ...(slot.clientName ? { clientName: slot.clientName } : {}),
+          refreshToken: '',
+          refreshExpiresMs: 0,
+          relayToken: slot.relayToken,
+        });
+      } else if (slot.authMode === 'oauth' && slot.hubUrl && slot.refreshToken) {
+        persistable.push({
+          authMode: 'oauth',
+          hubUrl: slot.hubUrl,
+          userId: slot.profile?.userId ?? '',
+          username: slot.profile?.username || 'owner',
+          role: slot.profile?.role ?? 'owner',
+          ...(slot.grantId ? { grantId: slot.grantId } : {}),
+          ...(slot.clientName ? { clientName: slot.clientName } : {}),
+          refreshToken: slot.refreshToken,
+          refreshExpiresMs: slot.refreshExpiresMs,
+        });
+      }
+    }
+
+    const saved = this.sessionStore.saveAll(persistable);
+    for (const slot of this.slots.values()) {
+      if (this.isSlotPaired(slot)) {
+        slot.persistedInSecureStorage = saved.persisted;
+      }
+    }
+    return saved.persisted;
+  }
+
+  private applyDaemonTokenSession(
+    normalizedHubUrl: string,
+    relayToken: string,
+    tokenId: string,
+    clientName: string,
+    profile: HubUserProfile,
+    replaceHubUrl?: string,
+  ): HubSessionSlot {
+    const prev =
+      this.slots.get(normalizedHubUrl) ??
+      (replaceHubUrl ? this.slots.get(safeNormalizeHubUrl(replaceHubUrl)) : undefined);
+    if (prev) {
+      prev.generation += 1;
+      prev.refreshInFlight = null;
+    }
+
+    const nextSlot: HubSessionSlot = {
+      hubUrl: normalizedHubUrl,
+      authMode: 'daemon_token',
+      lastKnownAuthMode: 'daemon_token',
+      grantId: tokenId,
+      clientName,
+      profile,
+      accessToken: '',
+      accessExpiresMs: 0,
+      refreshToken: '',
+      refreshExpiresMs: 0,
+      relayToken,
+      persistedInSecureStorage: false,
+      expiredReason: null,
+      refreshInFlight: null,
+      generation: (prev?.generation ?? 0) + 1,
+    };
+
+    this.upsertSlotInOrder(nextSlot, replaceHubUrl);
+    this.persistSlotsToStore();
+    return nextSlot;
+  }
+
+  private applyOAuthTokenResponse(
+    normalizedHubUrl: string,
+    resp: RawOAuthTokenResponse,
+    deviceName: string,
+    replaceHubUrl?: string,
+  ): HubSessionSlot {
+    const accessToken = typeof resp.access_token === 'string' ? resp.access_token.trim() : '';
+    const refreshToken = typeof resp.refresh_token === 'string' ? resp.refresh_token.trim() : '';
+    if (!accessToken) {
+      throw new HubRpcError('internal', 'OAuth2 令牌响应缺少 access_token');
+    }
+
+    const prev =
+      this.slots.get(normalizedHubUrl) ??
+      (replaceHubUrl ? this.slots.get(safeNormalizeHubUrl(replaceHubUrl)) : undefined);
+    if (prev) {
+      prev.generation += 1;
+      prev.refreshInFlight = null;
+    }
+
+    const user: HubUserProfile = {
+      userId: typeof resp.user_id === 'string' ? resp.user_id : prev?.profile?.userId ?? '',
+      username:
+        typeof resp.username === 'string' && resp.username.trim()
+          ? resp.username.trim()
+          : prev?.profile?.username || 'owner',
+      role: typeof resp.role === 'string' ? resp.role : prev?.profile?.role ?? 'owner',
+    };
+
+    const resolvedGrantId =
+      (typeof resp.grant_id === 'string' ? resp.grant_id.trim() : '') || prev?.grantId || '';
+    const resolvedDevice = deviceName || prev?.clientName || '';
+
+    const nextSlot: HubSessionSlot = {
+      hubUrl: normalizedHubUrl,
+      authMode: 'oauth',
+      lastKnownAuthMode: 'oauth',
+      grantId: resolvedGrantId,
+      clientName: resolvedDevice,
+      profile: user,
+      relayToken: '',
+      accessToken,
+      accessExpiresMs: parseInt64(resp.access_expires_ms),
+      refreshToken,
+      refreshExpiresMs: parseInt64(resp.refresh_expires_ms),
+      persistedInSecureStorage: false,
+      expiredReason: null,
+      refreshInFlight: null,
+      generation: (prev?.generation ?? 0) + 1,
+    };
+
+    this.upsertSlotInOrder(nextSlot, replaceHubUrl);
+    if (refreshToken || replaceHubUrl) {
+      this.persistSlotsToStore();
+    }
+    return nextSlot;
+  }
+
+  private applyRefreshedOAuthTokenToSlot(
+    slot: HubSessionSlot,
+    resp: RawOAuthTokenResponse,
+  ): void {
+    const accessToken = typeof resp.access_token === 'string' ? resp.access_token.trim() : '';
+    const refreshToken = typeof resp.refresh_token === 'string' ? resp.refresh_token.trim() : '';
+    if (!accessToken) {
+      throw new HubRpcError('internal', 'OAuth2 令牌响应缺少 access_token');
+    }
+
+    slot.authMode = 'oauth';
+    slot.lastKnownAuthMode = 'oauth';
+    slot.accessToken = accessToken;
+    slot.accessExpiresMs = parseInt64(resp.access_expires_ms);
+    if (refreshToken) {
+      slot.refreshToken = refreshToken;
+      slot.refreshExpiresMs = parseInt64(resp.refresh_expires_ms);
+    }
+    if (typeof resp.grant_id === 'string' && resp.grant_id.trim()) {
+      slot.grantId = resp.grant_id.trim();
+    }
+    slot.profile = {
+      userId: typeof resp.user_id === 'string' ? resp.user_id : slot.profile?.userId ?? '',
+      username:
+        typeof resp.username === 'string' && resp.username.trim()
+          ? resp.username.trim()
+          : slot.profile?.username || 'owner',
+      role: typeof resp.role === 'string' ? resp.role : slot.profile?.role ?? 'owner',
+    };
+    slot.expiredReason = null;
+    if (refreshToken) {
+      this.persistSlotsToStore();
+    }
+  }
+
+  private markSessionExpired(slot: HubSessionSlot, reason: string): void {
+    const wasDaemonToken =
+      slot.authMode === 'daemon_token' || slot.lastKnownAuthMode === 'daemon_token';
+    slot.authMode = 'none';
+    slot.lastKnownAuthMode = wasDaemonToken ? 'daemon_token' : 'oauth';
+    slot.grantId = '';
+    slot.profile = null;
+    slot.relayToken = '';
+    slot.accessToken = '';
+    slot.accessExpiresMs = 0;
+    slot.refreshToken = '';
+    slot.refreshExpiresMs = 0;
+    slot.persistedInSecureStorage = false;
+    slot.expiredReason = reason;
+    slot.refreshInFlight = null;
+    slot.generation += 1;
+
+    this.persistSlotsToStore();
+
+    if (wasDaemonToken && this.localDaemon && slot.hubUrl) {
+      void this.localDaemon
+        .setHubRelayConfig({
+          hubEndpoint: slot.hubUrl,
+          relayToken: '',
+          clear: true,
+        })
+        .catch(() => {
+          // 忽略后台未启动或清理失败，确保状态流转不中断
+        });
+    }
+  }
+
+  private async listNodesForSlot(slot: HubSessionSlot): Promise<HubNodeInfo[]> {
+    const raw = await this.invokeAuthenticatedForSlot<
       Record<string, never>,
       { nodes?: RawNodeInfo[] }
-    >('verdor.hub.v1.NodeDirectoryService', 'ListMyNodes', {});
+    >(slot, 'verdor.hub.v1.NodeDirectoryService', 'ListMyNodes', {});
 
-    const currentHub = this.hubUrl;
+    const currentHub = slot.hubUrl;
     const nodes = Array.isArray(raw.nodes) ? raw.nodes : [];
     return nodes.map((item) => {
       const daemonId = typeof item.daemonId === 'string' ? item.daemonId : '';
@@ -493,6 +1212,7 @@ export class HubRpcService {
       }
 
       return {
+        hubUrl: currentHub,
         daemonId,
         hostname: typeof item.hostname === 'string' ? item.hostname : '',
         osArch: typeof item.osArch === 'string' ? item.osArch : '',
@@ -507,22 +1227,19 @@ export class HubRpcService {
     });
   }
 
-  /**
-   * 向 VerdorHub 申请接入指定在线节点的一次性 `client_ticket` 与目标守护进程 32 字节静态公钥。
-   */
-  public async openRelaySession(daemonId: string): Promise<HubOpenRelaySessionTicket> {
-    const trimmed = daemonId.trim();
-    if (!trimmed) {
-      throw new HubRpcError('invalid_argument', '目标设备 ID（daemonId）不能为空');
-    }
-    const gen = this.sessionGeneration;
-    const raw = await this.invokeAuthenticated<
+  private async openRelaySessionForSlot(
+    slot: HubSessionSlot,
+    trimmedDaemonId: string,
+  ): Promise<HubOpenRelaySessionTicket> {
+    const globalGen = this.sessionGeneration;
+    const slotGen = slot.generation;
+    const raw = await this.invokeAuthenticatedForSlot<
       { daemonId: string },
       RawOpenRelaySessionResponse
-    >('verdor.hub.v1.NodeDirectoryService', 'OpenRelaySession', {
-      daemonId: trimmed,
+    >(slot, 'verdor.hub.v1.NodeDirectoryService', 'OpenRelaySession', {
+      daemonId: trimmedDaemonId,
     });
-    if (gen !== this.sessionGeneration) {
+    if (globalGen !== this.sessionGeneration || slotGen !== slot.generation) {
       throw new HubRpcError('cancelled', '接入会话已变更，已取消中继连接票据申请');
     }
 
@@ -549,8 +1266,8 @@ export class HubRpcService {
         : '/bridge/v1/relay/client';
 
     return {
-      hubUrl: this.hubUrl,
-      daemonId: trimmed,
+      hubUrl: slot.hubUrl,
+      daemonId: trimmedDaemonId,
       sessionId: typeof raw.sessionId === 'string' ? raw.sessionId : '',
       clientTicket,
       daemonStaticPubKeyBytes: pubKeyBytes,
@@ -561,308 +1278,64 @@ export class HubRpcService {
     };
   }
 
-  // ==============================
-  // 本地 TOFU 信任库管理
-  // ==============================
-
-  /** 查询本地 `known_daemons.json` 指定设备的公钥钉扎记录。 */
-  public async getKnownDaemonTrust(
-    hubUrl: string,
-    daemonId: string,
-  ): Promise<KnownDaemonRecord | null> {
-    if (!this.knownDaemons) {
-      return null;
-    }
-    return this.knownDaemons.get(hubUrl, daemonId);
-  }
-
-  /** 在用户核对并二次确认后，显式写入或更新指定设备的本地 TOFU 信任记录。 */
-  public async trustDaemonPubKey(
-    hubUrl: string,
-    daemonId: string,
-    pubKeyB64: string,
-  ): Promise<KnownDaemonRecord> {
-    if (!this.knownDaemons) {
-      throw new HubRpcError('failed_precondition', '本地 TOFU 信任库未初始化');
-    }
-    return this.knownDaemons.trustPubKey(hubUrl, daemonId, pubKeyB64, this.now());
-  }
-
-  /** 从本地 TOFU 信任库移除指定设备的已钉扎记录。 */
-  public async forgetDaemonTrust(hubUrl: string, daemonId: string): Promise<boolean> {
-    if (!this.knownDaemons) {
-      return false;
-    }
-    return this.knownDaemons.delete(hubUrl, daemonId);
-  }
-
-  // ==============================
-  // 私有会话状态机、OAuth2 回调与传输助手
-  // ==============================
-
-  private advanceSessionGeneration(): number {
-    this.sessionGeneration += 1;
-    this.refreshInFlight = null;
-    if (this.cancelPendingOAuth) {
-      const abortFn = this.cancelPendingOAuth;
-      this.cancelPendingOAuth = null;
-      abortFn();
-    }
-    return this.sessionGeneration;
-  }
-
-  private ensureLoadedFromDisk(): void {
-    if (this.loadedFromDisk) {
-      return;
-    }
-    this.loadedFromDisk = true;
-    if (!this.sessionStore) {
-      return;
-    }
+  private async tryRevokeOAuthToken(hubUrl: string, token: string): Promise<void> {
     try {
-      const persisted = this.sessionStore.load();
-      if (persisted) {
-        const safeHubUrl = assertSafeHubControlUrl(persisted.hubUrl);
-        const mode: HubAuthMode =
-          persisted.authMode ?? (persisted.relayToken ? 'daemon_token' : 'oauth');
-        this.authMode = mode;
-        this.hubUrl = safeHubUrl;
-        this.grantId = persisted.grantId ?? '';
-        this.clientName = persisted.clientName ?? '';
-        this.profile = {
-          userId: persisted.userId,
-          username: persisted.username,
-          role: persisted.role,
-        };
-        this.refreshToken = persisted.refreshToken;
-        this.refreshExpiresMs = persisted.refreshExpiresMs;
-        this.relayToken = persisted.relayToken ?? '';
-        this.persistedInSecureStorage = this.sessionStore.isSecureStorageAvailable();
-        this.expiredReason = null;
-      }
+      await this.postOAuthForm<Record<string, unknown>>(
+        hubUrl,
+        '/oauth/revoke',
+        { token },
+        HUB_LOGOUT_REVOKE_TIMEOUT_MS,
+      );
     } catch {
-      // 安全检查异常（如符号链接或非安全地址）不静默放行，后续由显式接入/登录重建会话
+      // 即使网络离线、超时或令牌已被吊销，也确保本地已完成清理且绝不阻塞
     }
   }
 
-  private buildSessionSummary(): HubSessionSummary {
-    const isPaired = Boolean(
-      this.hubUrl &&
-        ((this.authMode === 'daemon_token' && this.relayToken) ||
-          (this.authMode === 'oauth' && (this.accessToken || this.refreshToken))),
-    );
-    if (isPaired) {
-      return {
-        paired: true,
-        status: 'paired',
-        authMode: this.authMode,
-        hubUrl: this.hubUrl,
-        grantId: this.grantId,
-        clientName: this.clientName,
-        profile: this.profile ? { ...this.profile } : null,
-        expiredReason: null,
-        persistedInSecureStorage: this.persistedInSecureStorage,
-      };
-    }
-
-    if (this.expiredReason) {
-      return {
-        paired: false,
-        status: 'expired',
-        authMode: 'none',
-        hubUrl: this.hubUrl,
-        grantId: '',
-        clientName: this.clientName,
-        profile: null,
-        expiredReason: this.expiredReason,
-        persistedInSecureStorage: false,
-      };
-    }
-
-    return {
-      paired: false,
-      status: 'unauthenticated',
-      authMode: 'none',
-      hubUrl: '',
-      grantId: '',
-      clientName: '',
-      profile: null,
-      expiredReason: null,
-      persistedInSecureStorage: false,
-    };
-  }
-
-  private applyDaemonTokenSession(
-    normalizedHubUrl: string,
-    relayToken: string,
-    tokenId: string,
-    clientName: string,
-    profile: HubUserProfile,
-  ): void {
-    this.authMode = 'daemon_token';
-    this.hubUrl = normalizedHubUrl;
-    this.grantId = tokenId;
-    this.clientName = clientName;
-    this.profile = profile;
-    this.relayToken = relayToken;
-    this.accessToken = '';
-    this.accessExpiresMs = 0;
-    this.refreshToken = '';
-    this.refreshExpiresMs = 0;
-    this.expiredReason = null;
-
-    if (this.sessionStore) {
-      const record: PersistedHubSession = {
-        authMode: 'daemon_token',
-        hubUrl: normalizedHubUrl,
-        userId: profile.userId,
-        username: profile.username,
-        role: profile.role,
-        ...(tokenId ? { grantId: tokenId } : {}),
-        ...(clientName ? { clientName } : {}),
-        refreshToken: '',
-        refreshExpiresMs: 0,
-        relayToken,
-      };
-      const saved = this.sessionStore.save(record);
-      this.persistedInSecureStorage = saved.persisted;
-    } else {
-      this.persistedInSecureStorage = false;
-    }
-  }
-
-  private applyOAuthTokenResponse(
-    normalizedHubUrl: string,
-    resp: RawOAuthTokenResponse,
-    deviceName: string,
-  ): void {
-    const accessToken = typeof resp.access_token === 'string' ? resp.access_token.trim() : '';
-    const refreshToken = typeof resp.refresh_token === 'string' ? resp.refresh_token.trim() : '';
-    if (!accessToken) {
-      throw new HubRpcError('internal', 'OAuth2 令牌响应缺少 access_token');
-    }
-
-    const user: HubUserProfile = {
-      userId: typeof resp.user_id === 'string' ? resp.user_id : this.profile?.userId ?? '',
-      username:
-        typeof resp.username === 'string' && resp.username.trim()
-          ? resp.username.trim()
-          : this.profile?.username || 'owner',
-      role: typeof resp.role === 'string' ? resp.role : this.profile?.role ?? 'owner',
-    };
-
-    const resolvedGrantId =
-      (typeof resp.grant_id === 'string' ? resp.grant_id.trim() : '') || this.grantId;
-    const resolvedDevice = deviceName || this.clientName;
-
-    this.authMode = 'oauth';
-    this.hubUrl = normalizedHubUrl;
-    this.grantId = resolvedGrantId;
-    this.clientName = resolvedDevice;
-    this.profile = user;
-    this.relayToken = '';
-    this.accessToken = accessToken;
-    this.accessExpiresMs = parseInt64(resp.access_expires_ms);
-    this.refreshToken = refreshToken;
-    this.refreshExpiresMs = parseInt64(resp.refresh_expires_ms);
-    this.expiredReason = null;
-
-    if (this.sessionStore && refreshToken) {
-      const record: PersistedHubSession = {
-        authMode: 'oauth',
-        hubUrl: normalizedHubUrl,
-        userId: user.userId,
-        username: user.username,
-        role: user.role,
-        ...(resolvedGrantId ? { grantId: resolvedGrantId } : {}),
-        ...(resolvedDevice ? { clientName: resolvedDevice } : {}),
-        refreshToken,
-        refreshExpiresMs: this.refreshExpiresMs,
-      };
-      const saved = this.sessionStore.save(record);
-      this.persistedInSecureStorage = saved.persisted;
-    } else {
-      this.persistedInSecureStorage = false;
-    }
-  }
-
-  private markSessionExpired(reason: string): void {
-    const lastHubUrl = this.hubUrl;
-    const lastClientName = this.clientName;
-    this.clearAllAuthState();
-    this.hubUrl = lastHubUrl;
-    this.clientName = lastClientName;
-    this.expiredReason = reason;
-  }
-
-  private clearAllAuthState(): void {
-    this.authMode = 'none';
-    this.hubUrl = '';
-    this.grantId = '';
-    this.clientName = '';
-    this.profile = null;
-    this.relayToken = '';
-    this.accessToken = '';
-    this.accessExpiresMs = 0;
-    this.refreshToken = '';
-    this.refreshExpiresMs = 0;
-    this.persistedInSecureStorage = false;
-    this.expiredReason = null;
-    try {
-      this.sessionStore?.clear();
-    } catch {
-      // 忽略清理异常
-    }
-  }
-
-  private expiredMessageForCurrentMode(): string {
-    return this.authMode === 'daemon_token'
-      ? EXPIRED_DAEMON_TOKEN_MESSAGE
-      : EXPIRED_OAUTH_MESSAGE;
-  }
-
-  private async ensureFreshAccessToken(forceRefresh = false): Promise<string> {
-    this.ensureLoadedFromDisk();
-    if (this.authMode === 'daemon_token') {
-      if (!this.hubUrl || !this.relayToken) {
-        throw new HubRpcError('unauthenticated', this.expiredReason || EXPIRED_DAEMON_TOKEN_MESSAGE);
+  private async ensureFreshAccessToken(
+    slot: HubSessionSlot,
+    forceRefresh = false,
+  ): Promise<string> {
+    if (slot.authMode === 'daemon_token') {
+      if (!slot.hubUrl || !slot.relayToken) {
+        throw new HubRpcError('unauthenticated', slot.expiredReason || EXPIRED_DAEMON_TOKEN_MESSAGE);
       }
-      return this.relayToken;
+      return slot.relayToken;
     }
 
-    if (!this.hubUrl || (!this.accessToken && !this.refreshToken)) {
+    if (!slot.hubUrl || (!slot.accessToken && !slot.refreshToken)) {
       throw new HubRpcError(
         'unauthenticated',
-        this.expiredReason || '尚未连接 VerdorHub，请先完成接入或登录',
+        slot.expiredReason || '尚未连接 VerdorHub，请先完成接入或登录',
       );
     }
 
     const nowMs = this.now();
     const accessValid =
       !forceRefresh &&
-      Boolean(this.accessToken) &&
-      (this.accessExpiresMs === 0 || nowMs + ACCESS_TOKEN_REFRESH_LEAD_MS < this.accessExpiresMs);
+      Boolean(slot.accessToken) &&
+      (slot.accessExpiresMs === 0 || nowMs + ACCESS_TOKEN_REFRESH_LEAD_MS < slot.accessExpiresMs);
 
     if (accessValid) {
-      return this.accessToken;
+      return slot.accessToken;
     }
 
-    if (!this.refreshToken) {
-      if (!forceRefresh && this.accessToken) {
-        return this.accessToken;
+    if (!slot.refreshToken) {
+      if (!forceRefresh && slot.accessToken) {
+        return slot.accessToken;
       }
-      this.markSessionExpired(EXPIRED_OAUTH_MESSAGE);
+      this.markSessionExpired(slot, EXPIRED_OAUTH_MESSAGE);
       throw new HubRpcError('unauthenticated', EXPIRED_OAUTH_MESSAGE);
     }
 
-    if (this.refreshInFlight) {
-      return this.refreshInFlight;
+    if (slot.refreshInFlight) {
+      return slot.refreshInFlight;
     }
 
-    const hubUrl = this.hubUrl;
-    const currentRefreshToken = this.refreshToken;
-    const preservedDevice = this.clientName;
-    const gen = this.sessionGeneration;
+    const hubUrl = slot.hubUrl;
+    const currentRefreshToken = slot.refreshToken;
+    const preservedDevice = slot.clientName;
+    const globalGen = this.sessionGeneration;
+    const slotGen = slot.generation;
 
     let task: Promise<string> | null = null;
     task = (async () => {
@@ -871,17 +1344,17 @@ export class HubRpcService {
           grant_type: 'refresh_token',
           refresh_token: currentRefreshToken,
         });
-        if (gen !== this.sessionGeneration) {
+        if (globalGen !== this.sessionGeneration || slotGen !== slot.generation) {
           throw new HubRpcError('unauthenticated', '接入会话已退出或切换，已丢弃过期的令牌刷新结果');
         }
         if (!raw.access_token) {
-          this.markSessionExpired(EXPIRED_OAUTH_MESSAGE);
+          this.markSessionExpired(slot, EXPIRED_OAUTH_MESSAGE);
           throw new HubRpcError('unauthenticated', EXPIRED_OAUTH_MESSAGE);
         }
-        this.applyOAuthTokenResponse(hubUrl, raw, preservedDevice);
-        return this.accessToken;
+        this.applyRefreshedOAuthTokenToSlot(slot, raw);
+        return slot.accessToken;
       } catch (err) {
-        if (gen !== this.sessionGeneration) {
+        if (globalGen !== this.sessionGeneration || slotGen !== slot.generation) {
           throw new HubRpcError('unauthenticated', '接入会话已退出或切换，已丢弃过期的令牌刷新结果');
         }
         if (
@@ -892,55 +1365,60 @@ export class HubRpcService {
             err.httpStatus === 401 ||
             err.httpStatus === 400)
         ) {
-          this.markSessionExpired(EXPIRED_OAUTH_MESSAGE);
+          this.markSessionExpired(slot, EXPIRED_OAUTH_MESSAGE);
           throw new HubRpcError('unauthenticated', EXPIRED_OAUTH_MESSAGE, err.httpStatus);
         }
         throw err;
       } finally {
-        if (this.refreshInFlight === task) {
-          this.refreshInFlight = null;
+        if (slot.refreshInFlight === task) {
+          slot.refreshInFlight = null;
         }
       }
     })();
 
-    this.refreshInFlight = task;
+    slot.refreshInFlight = task;
     return task;
   }
 
-  private async invokeAuthenticated<TReq extends object, TRes>(
+  private async invokeAuthenticatedForSlot<TReq extends object, TRes>(
+    slot: HubSessionSlot,
     service: string,
     method: string,
     payload: TReq,
   ): Promise<TRes> {
-    const gen = this.sessionGeneration;
-    const modeAtCall = this.authMode;
-    const token = await this.ensureFreshAccessToken(false);
-    if (gen !== this.sessionGeneration) {
+    const globalGen = this.sessionGeneration;
+    const slotGen = slot.generation;
+    const modeAtCall = slot.authMode;
+    const token = await this.ensureFreshAccessToken(slot, false);
+    if (globalGen !== this.sessionGeneration || slotGen !== slot.generation) {
       throw new HubRpcError('unauthenticated', '接入会话已退出或切换');
     }
-    const hubUrl = this.hubUrl;
+    const hubUrl = slot.hubUrl;
     try {
       return await this.invokeConnect<TReq, TRes>(hubUrl, service, method, payload, token);
     } catch (err) {
       if (
-        gen === this.sessionGeneration &&
+        globalGen === this.sessionGeneration &&
+        slotGen === slot.generation &&
         err instanceof HubRpcError &&
         (err.code === 'unauthenticated' || err.httpStatus === 401)
       ) {
         if (modeAtCall === 'daemon_token') {
           const reason = EXPIRED_DAEMON_TOKEN_MESSAGE;
-          this.markSessionExpired(reason);
+          this.markSessionExpired(slot, reason);
           throw new HubRpcError('unauthenticated', reason, err.httpStatus);
         }
 
-        if (this.refreshToken) {
-          const refreshed = await this.ensureFreshAccessToken(true);
-          if (gen !== this.sessionGeneration) {
+        const currentSlot = this.slots.get(hubUrl);
+        if (currentSlot && currentSlot.refreshToken) {
+          const refreshed = await this.ensureFreshAccessToken(currentSlot, true);
+          const reloadedSlot = this.slots.get(hubUrl);
+          if (globalGen !== this.sessionGeneration || !reloadedSlot) {
             throw new HubRpcError('unauthenticated', '接入会话已退出或切换');
           }
           try {
             return await this.invokeConnect<TReq, TRes>(
-              this.hubUrl,
+              hubUrl,
               service,
               method,
               payload,
@@ -948,18 +1426,21 @@ export class HubRpcService {
             );
           } catch (retryErr) {
             if (
-              gen === this.sessionGeneration &&
+              globalGen === this.sessionGeneration &&
               retryErr instanceof HubRpcError &&
               (retryErr.code === 'unauthenticated' || retryErr.httpStatus === 401)
             ) {
-              this.markSessionExpired(EXPIRED_OAUTH_MESSAGE);
+              this.markSessionExpired(reloadedSlot, EXPIRED_OAUTH_MESSAGE);
               throw new HubRpcError('unauthenticated', EXPIRED_OAUTH_MESSAGE, retryErr.httpStatus);
             }
             throw retryErr;
           }
         }
-        const reason = this.expiredMessageForCurrentMode();
-        this.markSessionExpired(reason);
+        const reason =
+          modeAtCall === 'none' && slot.lastKnownAuthMode === 'daemon_token'
+            ? EXPIRED_DAEMON_TOKEN_MESSAGE
+            : EXPIRED_OAUTH_MESSAGE;
+        this.markSessionExpired(slot, reason);
         throw new HubRpcError('unauthenticated', reason, err.httpStatus);
       }
       throw err;
@@ -1273,6 +1754,52 @@ export class HubRpcService {
       throw new HubRpcError('internal', `VerdorHub 响应 JSON 解析失败（${service}/${method}）`);
     }
   }
+
+  /**
+   * 写入本机持久化后台服务中继配置；首次因瞬时故障失败且会话代际未变时，等待后自动重试 1 次，
+   * 避免已兑换的 `vhub_` 令牌因本机服务重连或锁竞争遗留为孤立未上线令牌。
+   */
+  private async applyDaemonHubRelayConfigWithRetry(
+    config: Parameters<LocalDaemonHubBridge['setHubRelayConfig']>[0],
+    relayToken: string,
+    generation: number,
+  ): Promise<void> {
+    if (!this.localDaemon) {
+      throw new HubRpcError(
+        'failed_precondition',
+        '未检测到本机后台服务控制通道，无法写入节点令牌配置。',
+      );
+    }
+
+    try {
+      await this.localDaemon.setHubRelayConfig(config);
+      return;
+    } catch (firstErr) {
+      if (generation !== this.sessionGeneration) {
+        throw new HubRpcError('cancelled', '接入会话状态已变更，本次节点配对结果已忽略');
+      }
+      if (isPermanentDaemonConfigError(firstErr)) {
+        throw buildDaemonConfigApplyError(firstErr, relayToken);
+      }
+    }
+
+    if (this.daemonConfigRetryDelayMs > 0) {
+      await delayMs(this.daemonConfigRetryDelayMs);
+    }
+
+    if (generation !== this.sessionGeneration) {
+      throw new HubRpcError('cancelled', '接入会话状态已变更，本次节点配对结果已忽略');
+    }
+
+    try {
+      await this.localDaemon.setHubRelayConfig(config);
+    } catch (retryErr) {
+      if (generation !== this.sessionGeneration) {
+        throw new HubRpcError('cancelled', '接入会话状态已变更，本次节点配对结果已忽略');
+      }
+      throw buildDaemonConfigApplyError(retryErr, relayToken);
+    }
+  }
 }
 
 // ==============================
@@ -1326,6 +1853,14 @@ interface RawOpenRelaySessionResponse {
   expiresAtUnixMs?: unknown;
 }
 
+function safeNormalizeHubUrl(raw: string): string {
+  try {
+    return normalizeHubUrl(raw);
+  } catch {
+    return raw.trim().replace(/\/+$/, '').toLowerCase();
+  }
+}
+
 function parseInt64(value: unknown): number {
   if (typeof value === 'number' && Number.isFinite(value)) {
     return Math.trunc(value);
@@ -1348,11 +1883,54 @@ function constantTimeAsciiEqual(a: string, b: string): boolean {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
-function redactTokenFromText(raw: string, token: string): string {
-  if (!token) {
-    return raw;
+const PERMANENT_GRPC_STATUS_CODES = new Set<number>([
+  3, // INVALID_ARGUMENT
+  7, // PERMISSION_DENIED
+  9, // FAILED_PRECONDITION
+  12, // UNIMPLEMENTED
+]);
+
+const PERMANENT_HUB_ERROR_CODES = new Set<string>([
+  'invalid_argument',
+  'permission_denied',
+  'failed_precondition',
+  'unimplemented',
+  'cancelled',
+]);
+
+function isPermanentDaemonConfigError(err: unknown): boolean {
+  if (err instanceof HubRpcError && PERMANENT_HUB_ERROR_CODES.has(err.code)) {
+    return true;
   }
-  return raw.split(token).join('***');
+  if (typeof err === 'object' && err !== null) {
+    const grpcCode = (err as { grpcCode?: unknown }).grpcCode;
+    if (typeof grpcCode === 'number' && PERMANENT_GRPC_STATUS_CODES.has(grpcCode)) {
+      return true;
+    }
+  }
+  const msg = err instanceof Error ? err.message : String(err);
+  return msg.includes('临时随用进程不支持绑定长期 Hub 节点配置');
+}
+
+function buildDaemonConfigApplyError(err: unknown, relayToken: string): HubRpcError {
+  const rawDetail = err instanceof Error ? err.message : String(err);
+  const sanitized = redactTokenFromText(rawDetail, relayToken).trim() || '本机后台服务暂不可用';
+  return new HubRpcError(
+    'internal',
+    `已从 Hub 兑换新节点令牌，但写入本机后台服务配置失败（${sanitized}）。当前配对链接已失效，请前往 Hub 管理网页对该待上线令牌点击“作废并重新生成链接”后重试。`,
+  );
+}
+
+function delayMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function redactTokenFromText(raw: string, token: string): string {
+  let masked = token ? raw.split(token).join('***') : raw;
+  masked = masked.replace(/\bvhubn?_[A-Za-z0-9_-]+(?:\.\.\.)?/g, (match) =>
+    match.endsWith('...') ? match : '***',
+  );
+  return masked;
 }
 
 function mapHttpStatusToConnectCode(status: number): string {

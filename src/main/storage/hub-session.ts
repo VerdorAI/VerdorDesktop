@@ -83,12 +83,12 @@ export class HubSessionSecurityError extends Error {
 }
 
 /**
- * `[Main]` 基于 Electron `safeStorage` 的 VerdorHub 会话凭证存储管理器。
+ * `[Main]` 基于 Electron `safeStorage` 的 VerdorHub 会话凭证存储管理器（支持多 Hub 凭证与 v1 单记录向后兼容）。
  */
 export class HubSessionStore {
   private readonly filePath: string;
   private readonly safeStorage?: SafeStorageAdapter;
-  private memoryFallback: PersistedHubSession | null = null;
+  private memoryFallback: PersistedHubSession[] | null = null;
 
   /**
    * 构造 Hub 凭证持久化存储实例。
@@ -123,24 +123,25 @@ export class HubSessionStore {
   }
 
   /**
-   * 读取已保存的 VerdorHub 凭证（优先内存降级缓存，其次解密磁盘密文信封）。
+   * 读取全部已保存的 VerdorHub 凭证（优先内存降级缓存，其次解密磁盘密文信封；
+   * 100% 兼容读取旧版 v1 单对象载荷与新版 v2 多 Hub 数组载荷，并按 `hubUrl` 去重）。
    *
-   * @returns 合法的 {@link PersistedHubSession}；不存在、密钥链不可用或密文损坏时返回 `null`
+   * @returns 合法的 {@link PersistedHubSession} 数组；不存在、密钥链不可用或密文损坏时返回空数组
    * @throws {@link HubSessionSecurityError} 当磁盘路径为符号链接或非法文件类型时抛出
    */
-  public load(): PersistedHubSession | null {
+  public loadAll(): PersistedHubSession[] {
     if (this.memoryFallback) {
-      return { ...this.memoryFallback };
+      return this.memoryFallback.map((item) => ({ ...item }));
     }
 
     assertNotSymlinkIfExists(path.dirname(this.filePath), 'directory');
     assertNotSymlinkIfExists(this.filePath, 'file');
 
     if (!fs.existsSync(this.filePath)) {
-      return null;
+      return [];
     }
     if (!this.isSecureStorageAvailable() || !this.safeStorage) {
-      return null;
+      return [];
     }
 
     try {
@@ -153,36 +154,76 @@ export class HubSessionStore {
         typeof envelope.ciphertextB64 !== 'string' ||
         !envelope.ciphertextB64.trim()
       ) {
-        return null;
+        return [];
       }
 
       const encryptedBuf = Buffer.from(envelope.ciphertextB64, 'base64');
       const plainJson = this.safeStorage.decryptString(encryptedBuf);
-      const parsed = JSON.parse(plainJson) as Partial<PersistedHubSession>;
-      return validatePersistedSession(parsed);
+      const parsed = JSON.parse(plainJson) as unknown;
+
+      if (
+        parsed &&
+        typeof parsed === 'object' &&
+        (parsed as { version?: unknown }).version === BUNDLE_PAYLOAD_VERSION &&
+        Array.isArray((parsed as { sessions?: unknown }).sessions)
+      ) {
+        return deduplicateValidatedSessions(
+          (parsed as { sessions: Partial<PersistedHubSession>[] }).sessions,
+        );
+      }
+
+      const legacySingle = validatePersistedSession(parsed as Partial<PersistedHubSession>);
+      return legacySingle ? [legacySingle] : [];
     } catch (err) {
       if (err instanceof HubSessionSecurityError) {
         throw err;
       }
-      return null;
+      return [];
     }
   }
 
   /**
-   * 安全保存 VerdorHub 刷新凭证。
+   * 读取已保存的首条 VerdorHub 凭证（向后兼容旧单会话调用方）。
+   *
+   * @returns 合法的 {@link PersistedHubSession}；不存在、密钥链不可用或密文损坏时返回 `null`
+   * @throws {@link HubSessionSecurityError} 当磁盘路径为符号链接或非法文件类型时抛出
+   */
+  public load(): PersistedHubSession | null {
+    const all = this.loadAll();
+    return all.length > 0 ? all[0] : null;
+  }
+
+  /**
+   * 原子保存多条 VerdorHub 刷新/节点凭证（v2 加密信封）；传入空数组时自动清理磁盘密文信封。
    *
    * @remarks
    * 当系统 `safeStorage` 可用时加密后原子落盘（`0600`）；若不可用，**绝不写入明文磁盘**，
    * 而是显式降级存入当前进程内存并返回 `{ persisted: false }`。
    *
-   * @param session - 待保存的正式登录凭证
+   * @param sessions - 待保存的凭证列表（将按归一化 `hubUrl` 自动去重）
    * @returns 是否已加密落盘的状态摘要
    * @throws {@link HubSessionSecurityError} 当磁盘目标或父目录为符号链接时抛出
    */
-  public save(session: PersistedHubSession): HubSessionSaveResult {
-    const validated = validatePersistedSession(session);
-    if (!validated) {
-      throw new Error('待保存的 VerdorHub 凭证缺少必要字段');
+  public saveAll(sessions: readonly PersistedHubSession[]): HubSessionSaveResult {
+    if (sessions.length === 0) {
+      this.clear();
+      return { persisted: false };
+    }
+
+    const validated: PersistedHubSession[] = [];
+    const seenIndex = new Map<string, number>();
+    for (const item of sessions) {
+      const next = validatePersistedSession(item);
+      if (!next) {
+        throw new Error('待保存的 VerdorHub 凭证缺少必要字段');
+      }
+      const existingIdx = seenIndex.get(next.hubUrl);
+      if (existingIdx !== undefined) {
+        validated[existingIdx] = next;
+      } else {
+        seenIndex.set(next.hubUrl, validated.length);
+        validated.push(next);
+      }
     }
 
     if (!this.isSecureStorageAvailable() || !this.safeStorage) {
@@ -191,7 +232,11 @@ export class HubSessionStore {
       return { persisted: false };
     }
 
-    const encrypted = this.safeStorage.encryptString(JSON.stringify(validated));
+    const payload: PersistedHubSessionBundleV2 = {
+      version: BUNDLE_PAYLOAD_VERSION,
+      sessions: validated,
+    };
+    const encrypted = this.safeStorage.encryptString(JSON.stringify(payload));
     const envelope: EncryptedHubSessionEnvelope = {
       version: ENVELOPE_VERSION,
       cipher: ENVELOPE_CIPHER,
@@ -200,6 +245,17 @@ export class HubSessionStore {
     this.writeEnvelopeAtomically(envelope);
     this.memoryFallback = null;
     return { persisted: true };
+  }
+
+  /**
+   * 安全保存单条 VerdorHub 刷新凭证（向后兼容旧单会话调用方）。
+   *
+   * @param session - 待保存的正式登录凭证
+   * @returns 是否已加密落盘的状态摘要
+   * @throws {@link HubSessionSecurityError} 当磁盘目标或父目录为符号链接时抛出
+   */
+  public save(session: PersistedHubSession): HubSessionSaveResult {
+    return this.saveAll([session]);
   }
 
   /**
@@ -259,12 +315,39 @@ export class HubSessionStore {
 // ==============================
 
 const ENVELOPE_VERSION = 1;
+const BUNDLE_PAYLOAD_VERSION = 2;
 const ENVELOPE_CIPHER = 'electron-safeStorage';
 
 interface EncryptedHubSessionEnvelope {
   version: number;
   cipher: typeof ENVELOPE_CIPHER;
   ciphertextB64: string;
+}
+
+interface PersistedHubSessionBundleV2 {
+  version: typeof BUNDLE_PAYLOAD_VERSION;
+  sessions: PersistedHubSession[];
+}
+
+function deduplicateValidatedSessions(
+  rawList: readonly Partial<PersistedHubSession>[],
+): PersistedHubSession[] {
+  const result: PersistedHubSession[] = [];
+  const seenIndex = new Map<string, number>();
+  for (const item of rawList) {
+    const validated = validatePersistedSession(item);
+    if (!validated) {
+      continue;
+    }
+    const existingIdx = seenIndex.get(validated.hubUrl);
+    if (existingIdx !== undefined) {
+      result[existingIdx] = validated;
+    } else {
+      seenIndex.set(validated.hubUrl, result.length);
+      result.push(validated);
+    }
+  }
+  return result;
 }
 
 function validatePersistedSession(

@@ -1376,6 +1376,165 @@ describe('WebHubClient + WebConnectAdapter 浏览器端全链路闭环', () => {
     }
   });
 
+  it('WebHubClient 支持多 Hub 并行 OAuth2 会话、replaceHubUrl 替换与精准 unpair(hubUrl)', async () => {
+    const nowMs = 1_700_000_000_000;
+    const sessionStorageMock = createMemoryStorage();
+    // 预置 v2 多 Hub 会话（hub-a 与 hub-b）
+    sessionStorageMock.setItem(
+      WEB_HUB_SESSION_STORAGE_KEY,
+      JSON.stringify({
+        version: 2,
+        sessions: [
+          {
+            hubUrl: 'https://hub-a.example.com',
+            grantId: 'grant-a',
+            clientName: 'Web-A',
+            userId: 'u-a',
+            username: 'alice',
+            role: 'owner',
+            refreshToken: 'rt-a',
+            refreshExpiresMs: nowMs + 86_400_000,
+          },
+          {
+            hubUrl: 'https://hub-b.example.com',
+            grantId: 'grant-b',
+            clientName: 'Web-B',
+            userId: 'u-b',
+            username: 'bob',
+            role: 'owner',
+            refreshToken: 'rt-b',
+            refreshExpiresMs: nowMs + 86_400_000,
+          },
+        ],
+      }),
+    );
+
+    const revokedTokens: string[] = [];
+    let authUrlCapture = '';
+    const mockFetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith('/oauth/token')) {
+        const params = new URLSearchParams(String(init?.body ?? ''));
+        if (params.get('grant_type') === 'refresh_token') {
+          const rt = params.get('refresh_token');
+          const tag = rt === 'rt-a' ? 'a' : 'b';
+          return new Response(
+            JSON.stringify({
+              access_token: `access-${tag}`,
+              access_expires_ms: String(nowMs + 900_000),
+              refresh_token: `rt-${tag}-2`,
+              refresh_expires_ms: String(nowMs + 86_400_000),
+              grant_id: `grant-${tag}`,
+              user_id: `u-${tag}`,
+              username: tag === 'a' ? 'alice' : 'bob',
+              role: 'owner',
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            access_token: 'access-c',
+            access_expires_ms: String(nowMs + 900_000),
+            refresh_token: 'rt-c',
+            refresh_expires_ms: String(nowMs + 86_400_000),
+            grant_id: 'grant-c',
+            user_id: 'u-c',
+            username: 'carol',
+            role: 'owner',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.endsWith('/oauth/revoke')) {
+        const params = new URLSearchParams(String(init?.body ?? ''));
+        revokedTokens.push(params.get('token') ?? '');
+        return new Response('{"revoked":true}', { status: 200 });
+      }
+      if (url.endsWith('/verdor.hub.v1.NodeDirectoryService/ListMyNodes')) {
+        const prefix = url.startsWith('https://hub-a.example.com') ? 'a' : 'b';
+        return new Response(
+          JSON.stringify({
+            nodes: [
+              {
+                daemonId: `daemon-${prefix}`,
+                hostname: `Host-${prefix.toUpperCase()}`,
+                osArch: 'linux/amd64',
+                daemonStaticPubkey: bytesToBase64(x25519.keygen().publicKey),
+                online: true,
+                lastSeenUnixMs: String(nowMs),
+                relayTokenId: `tok-${prefix}`,
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    const adapter = createWebAdapter({
+      fetchImpl: mockFetch,
+      hubSessionStorage: sessionStorageMock,
+      hubOAuthRedirectUri: 'https://app.example.com/oauth/callback',
+      hubOpenAuthorizeUrl: (u) => {
+        authUrlCapture = u;
+      },
+      now: () => nowMs,
+    });
+
+    try {
+      const sessions = await adapter.hub.listSessions();
+      expect(sessions.map((s) => s.hubUrl)).toEqual([
+        'https://hub-a.example.com',
+        'https://hub-b.example.com',
+      ]);
+
+      const aggregatedNodes = await adapter.hub.listMyNodes();
+      expect(aggregatedNodes.map((n) => [n.hubUrl, n.daemonId])).toEqual([
+        ['https://hub-a.example.com', 'daemon-a'],
+        ['https://hub-b.example.com', 'daemon-b'],
+      ]);
+
+      const onlyB = await adapter.hub.listMyNodes('https://hub-b.example.com');
+      expect(onlyB).toHaveLength(1);
+      expect(onlyB[0].daemonId).toBe('daemon-b');
+
+      // 精准解绑 hub-a，hub-b 必须保留
+      await adapter.hub.unpair('https://hub-a.example.com');
+      expect(revokedTokens).toContain('rt-a-2');
+      const remaining = await adapter.hub.listSessions();
+      expect(remaining.map((s) => s.hubUrl)).toEqual(['https://hub-b.example.com']);
+
+      // 使用 replaceHubUrl 替换 hub-b -> hub-c
+      await adapter.hub.loginWithOAuth('https://hub-c.example.com', 'Web-C', 'https://hub-b.example.com');
+      const stateC = new URL(authUrlCapture).searchParams.get('state')!;
+      (globalThis as { window?: unknown }).window = {
+        location: {
+          pathname: '/oauth/callback',
+          search: `?code=vhuba_c&state=${encodeURIComponent(stateC)}`,
+          origin: 'https://app.example.com',
+        },
+        history: { replaceState: vi.fn() },
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      };
+      const replacedAdapter = createWebAdapter({
+        fetchImpl: mockFetch,
+        hubSessionStorage: sessionStorageMock,
+        now: () => nowMs,
+      });
+      try {
+        const afterReplace = await replacedAdapter.hub.listSessions();
+        expect(afterReplace.map((s) => s.hubUrl)).toEqual(['https://hub-c.example.com']);
+      } finally {
+        replacedAdapter.dispose();
+      }
+    } finally {
+      adapter.dispose();
+    }
+  });
+
   it('verdor-relay.internal 缺失专属加密 fetchImpl 时立即抛错拒绝回落明网 globalThis.fetch (P1.6)', async () => {
     const globalFetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
       throw new Error('should never hit globalThis.fetch');

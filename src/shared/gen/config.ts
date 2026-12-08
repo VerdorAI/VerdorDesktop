@@ -36,6 +36,7 @@ export interface ProtoGrpcType {
         HarnessInfo: MessageTypeDefinition
         HarnessIsolationMode: EnumTypeDefinition
         HarnessKind: EnumTypeDefinition
+        HubRelayEndpointStatus: MessageTypeDefinition
         InstructionSnapshotMeta: MessageTypeDefinition
         InstructionSource: EnumTypeDefinition
         ListMcpServersRequest: MessageTypeDefinition

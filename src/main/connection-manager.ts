@@ -27,14 +27,18 @@
 import { EventEmitter } from 'node:events';
 import path from 'node:path';
 
+import type { GetHubRelayStatusResponse__Output } from '../shared/gen/verdor/core/v1/GetHubRelayStatusResponse';
 import type {
   HubConnectNodeOptions,
   HubConnectNodeResult,
+  HubDaemonRelayEntry,
+  HubDaemonRelayState,
 } from '../shared/contracts/apis/hub';
 import {
   base64ToBytes,
   bytesToBase64,
   CURVE25519_PUBKEY_BYTES,
+  normalizeHubUrl,
   PubKeyMismatchError,
   verifyTofuPubKey,
 } from '../shared/relay';
@@ -160,6 +164,8 @@ export class ConnectionManager extends EventEmitter {
 
   private state: ConnectionState;
   private activeRemoteTransport: string | null = null;
+  private activeHubRelayUrl: string | null = null;
+  private pendingHubRelayUrl: string | null = null;
   private sessionGeneration = 0;
   private pendingHubDial = false;
 
@@ -190,6 +196,7 @@ export class ConnectionManager extends EventEmitter {
       localDaemon: {
         probePersistentIdentity: () => this.probePersistentLocalDaemonIdentity(),
         setHubRelayConfig: (cfg) => this.applyLocalDaemonHubRelayConfig(cfg),
+        getHubRelayStatus: (opts) => this.fetchLocalDaemonHubRelayStatus(opts),
       },
     });
     this.sidecar = new EphemeralSidecar();
@@ -408,8 +415,9 @@ export class ConnectionManager extends EventEmitter {
   public async connect(config: ConnectionConfig): Promise<ConnectionState> {
     const dialGen = ++this.sessionGeneration;
     const isHubRelay = config.mode === 'remote' && config.remote.transport === 'hub_zk_relay';
-    if (isHubRelay) {
+    if (config.mode === 'remote' && config.remote.transport === 'hub_zk_relay') {
       this.pendingHubDial = true;
+      this.pendingHubRelayUrl = safeNormalizeHubUrl(config.remote.hubUrl);
     }
 
     // 切换任何连接前先彻底断开旧传输、停止流监听并回收既有临时边车
@@ -443,6 +451,10 @@ export class ConnectionManager extends EventEmitter {
       } else {
         handshake = await dialRemoteNode(ctx, config);
         this.activeRemoteTransport = config.remote.transport;
+        this.activeHubRelayUrl =
+          config.remote.transport === 'hub_zk_relay'
+            ? safeNormalizeHubUrl(config.remote.hubUrl)
+            : null;
         transportLabel =
           config.remote.transport === 'direct_tcp'
             ? 'TLS 直连'
@@ -508,6 +520,7 @@ export class ConnectionManager extends EventEmitter {
     } finally {
       if (isHubRelay && dialGen === this.sessionGeneration) {
         this.pendingHubDial = false;
+        this.pendingHubRelayUrl = null;
       }
     }
   }
@@ -540,17 +553,19 @@ export class ConnectionManager extends EventEmitter {
     const hubGen = this.hubService.getSessionGeneration();
     const dialSeq = ++this.sessionGeneration;
     this.pendingHubDial = true;
+    this.pendingHubRelayUrl = options?.hubUrl?.trim() ? safeNormalizeHubUrl(options.hubUrl) : null;
 
     try {
       let ticket;
       try {
-        ticket = await this.hubService.openRelaySession(trimmedDaemonId);
+        ticket = await this.hubService.openRelaySession(trimmedDaemonId, options?.hubUrl);
       } catch (err) {
         return {
           ok: false,
           error: err instanceof Error ? err.message : String(err),
         };
       }
+      this.pendingHubRelayUrl = safeNormalizeHubUrl(ticket.hubUrl);
 
       if (hubGen !== this.hubService.getSessionGeneration() || dialSeq !== this.sessionGeneration) {
         return {
@@ -663,22 +678,30 @@ export class ConnectionManager extends EventEmitter {
     } finally {
       if (dialSeq === this.sessionGeneration) {
         this.pendingHubDial = false;
+        this.pendingHubRelayUrl = null;
       }
     }
   }
 
   /**
-   * 解除 VerdorHub 客户端配对：立即推进代际、清空本地凭证并断开活跃或建连中的中继隧道，
-   * 随后以有界短超时尽力吊销远端刷新令牌（绝不被无响应 Hub 阻塞本地断链）。
+   * 解除指定或全部 VerdorHub 客户端配对：立即推进代际、清空本地凭证，仅在清空全部或
+   * 当前活跃/建连中隧道归属该 Hub 时断开工作台隧道，随后以有界短超时尽力吊销或清理后台配置。
    */
-  public async unpairHub(): Promise<void> {
-    const remoteRevokePromise = this.hubService.unpair();
+  public async unpairHub(hubUrl?: string): Promise<void> {
+    const normalizedTarget = hubUrl?.trim() ? safeNormalizeHubUrl(hubUrl) : '';
+    const remoteRevokePromise = this.hubService.unpair(hubUrl);
+    const activeMatches =
+      !normalizedTarget ||
+      this.activeHubRelayUrl === normalizedTarget ||
+      this.pendingHubRelayUrl === normalizedTarget ||
+      (!this.activeHubRelayUrl && !this.pendingHubRelayUrl);
     const shouldDisconnectTunnel =
-      this.activeRemoteTransport === 'hub_zk_relay' || this.pendingHubDial;
-    this.sessionGeneration += 1;
-    this.pendingHubDial = false;
+      (this.activeRemoteTransport === 'hub_zk_relay' || this.pendingHubDial) && activeMatches;
 
     if (shouldDisconnectTunnel) {
+      this.sessionGeneration += 1;
+      this.pendingHubDial = false;
+      this.pendingHubRelayUrl = null;
       await this.disconnect();
     }
 
@@ -693,6 +716,7 @@ export class ConnectionManager extends EventEmitter {
   public async disconnect(): Promise<ConnectionState> {
     this.sessionGeneration += 1;
     this.pendingHubDial = false;
+    this.pendingHubRelayUrl = null;
     await this.teardownActiveTransport();
     return this.updateState({
       status: 'disconnected',
@@ -708,6 +732,7 @@ export class ConnectionManager extends EventEmitter {
 
   private async teardownActiveTransport(): Promise<void> {
     this.activeRemoteTransport = null;
+    this.activeHubRelayUrl = null;
     await this.rpc.disconnect();
     await this.sidecar.stop();
   }
@@ -776,6 +801,7 @@ export class ConnectionManager extends EventEmitter {
     hubEndpoint: string;
     relayToken: string;
     clear?: boolean;
+    replaceHubEndpoint?: string;
   }): Promise<void> {
     if (
       this.state.mode === 'persistent' &&
@@ -787,6 +813,7 @@ export class ConnectionManager extends EventEmitter {
         hubEndpoint: cfg.hubEndpoint,
         relayToken: cfg.relayToken,
         clear: Boolean(cfg.clear),
+        replaceHubEndpoint: cfg.replaceHubEndpoint ?? '',
       });
       return;
     }
@@ -812,7 +839,77 @@ export class ConnectionManager extends EventEmitter {
         hubEndpoint: cfg.hubEndpoint,
         relayToken: cfg.relayToken,
         clear: Boolean(cfg.clear),
+        replaceHubEndpoint: cfg.replaceHubEndpoint ?? '',
       });
+    } finally {
+      await tmpRpc.disconnect();
+    }
+  }
+
+  /**
+   * 查询本机持久化后台服务中全部已配置的 VerdorHub 中继实时状态；
+   * `strict` 为 `true` 时不吞异常并直接向外抛出，默认容错返回空数组。
+   */
+  private async fetchLocalDaemonHubRelayStatus(
+    options?: { strict?: boolean },
+  ): Promise<HubDaemonRelayEntry[]> {
+    const strict = options?.strict === true;
+
+    if (
+      this.state.mode === 'persistent' &&
+      this.state.status === 'connected' &&
+      this.state.handshake &&
+      !this.state.handshake.ephemeral
+    ) {
+      try {
+        const res = await this.rpc.configService.getHubRelayStatus();
+        return mapHubRelayStatusResponse(res);
+      } catch (err) {
+        if (strict) {
+          throw err;
+        }
+        return [];
+      }
+    }
+
+    let endpoint;
+    try {
+      endpoint = readEndpointRecord(this.paths.endpointFile);
+    } catch (err) {
+      if (strict) {
+        throw err;
+      }
+      return [];
+    }
+    if (!endpoint) {
+      if (strict) {
+        throw new Error('未找到本机后台服务通信端点文件（endpoint.json）');
+      }
+      return [];
+    }
+
+    const tmpRpc = new VerdorRpcFacade({
+      clientId: `${this.state.clientId}-hub-status-probe`,
+      protoRootDir: this.protoRootDir,
+    });
+    try {
+      const hs = await tmpRpc.connect({
+        kind: 'uds',
+        socketPath: endpoint.address,
+      });
+      if (hs.ephemeral) {
+        if (strict) {
+          throw new Error('临时随用进程不支持绑定长期 Hub 节点配置');
+        }
+        return [];
+      }
+      const res = await tmpRpc.configService.getHubRelayStatus();
+      return mapHubRelayStatusResponse(res);
+    } catch (err) {
+      if (strict) {
+        throw err;
+      }
+      return [];
     } finally {
       await tmpRpc.disconnect();
     }
@@ -856,4 +953,58 @@ export class ConnectionManager extends EventEmitter {
   public static getModeDisplayName(mode: ConnectionMode): string {
     return getConnectionModeDisplayName(mode);
   }
+}
+
+function safeNormalizeHubUrl(raw: string): string {
+  try {
+    return normalizeHubUrl(raw);
+  } catch {
+    return raw.trim().replace(/\/+$/, '').toLowerCase();
+  }
+}
+
+function normalizeDaemonRelayState(raw: string): HubDaemonRelayState {
+  const lower = (raw ?? '').trim().toLowerCase();
+  switch (lower) {
+    case 'disconnected':
+    case 'connecting':
+    case 'connected':
+    case 'revoked':
+    case 'stopped':
+      return lower;
+    default:
+      return 'unknown';
+  }
+}
+
+function mapHubRelayStatusResponse(
+  res: GetHubRelayStatusResponse__Output | null | undefined,
+): HubDaemonRelayEntry[] {
+  if (!res) {
+    return [];
+  }
+  const items = Array.isArray(res.hubs) ? res.hubs : [];
+  if (items.length > 0) {
+    return items
+      .filter((item) => Boolean(item?.hubEndpoint?.trim()))
+      .map((item) => ({
+        hubEndpoint: safeNormalizeHubUrl(item.hubEndpoint),
+        configured: Boolean(item.configured),
+        state: normalizeDaemonRelayState(item.state),
+        lastReason: item.lastReason ?? '',
+        tokenPrefix: item.tokenPrefix ?? '',
+      }));
+  }
+  if (res.configured && res.hubEndpoint?.trim()) {
+    return [
+      {
+        hubEndpoint: safeNormalizeHubUrl(res.hubEndpoint),
+        configured: true,
+        state: normalizeDaemonRelayState(res.state),
+        lastReason: res.lastReason ?? '',
+        tokenPrefix: res.tokenPrefix ?? '',
+      },
+    ];
+  }
+  return [];
 }

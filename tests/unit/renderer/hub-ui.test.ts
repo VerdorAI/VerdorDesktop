@@ -151,6 +151,7 @@ function makeMismatch(overrides?: Partial<HubPubKeyMismatchDetail>): HubPubKeyMi
 function makeMockHubApi(overrides?: Partial<HubApi>): HubApi {
   return {
     getSession: vi.fn(async () => makeUnpairedSession()),
+    listSessions: vi.fn(async () => []),
     pairWithLink: vi.fn(async () => makePairedSession()),
     loginWithOAuth: vi.fn(async () => makePairedSession({ authMode: 'oauth' })),
     unpair: vi.fn(async () => {}),
@@ -526,6 +527,7 @@ describe('HubAccountCard 宿主机节点接入与纯控制机 OAuth2 登录卡�
       mismatch,
     );
     expect(hub.connectNode).toHaveBeenNthCalledWith(2, 'daemon-1', {
+      hubUrl: 'https://hub.example.com',
       trustNewPubKey: true,
       expectedPubKeyB64: mismatch.actualPubKeyB64,
     });
@@ -574,6 +576,319 @@ describe('HubAccountCard 宿主机节点接入与纯控制机 OAuth2 登录卡�
     expect(html).toContain('data-slot="hub-card-expired-banner"');
     expect(html).toContain('节点配对链接');
     expect(html).toContain('data-slot="hub-pairing-input"');
+
+    harness.unmount();
+  });
+
+  it('多 Hub 并行渲染：支持单 Hub 非 401 异常/吊销态下常驻「重新配对替换」与「添加 Hub」、提交携带 replaceHubUrl、独立解绑携带 hubUrl', async () => {
+    setSimulatedRuntimeOverride('electron');
+    useConnectionStore.setState({
+      probeResult: {
+        hostHash: 'host-1',
+        endpointFile: '/tmp/endpoint.json',
+        endpointFound: true,
+        endpoint: null,
+        daemonBinaryPath: '/usr/local/bin/verdor',
+        alive: true,
+        handshake: {
+          daemonId: 'daemon-local-1',
+          daemonEpoch: 'ep-local',
+          hostname: 'Studio',
+          ephemeral: false,
+          protocolVersion: 1,
+          daemonVersion: '0.2.1',
+          capabilities: [],
+        },
+        error: null,
+      },
+    });
+
+    const sessionsState: HubSessionSummary[] = [
+      makePairedSession({
+        hubUrl: 'https://hub-a.example.com',
+        clientName: '节点 A',
+        daemonRelayState: 'connected',
+      }),
+      makePairedSession({
+        hubUrl: 'https://hub-b.example.com',
+        clientName: '节点 B',
+        paired: false,
+        status: 'expired',
+        daemonRelayState: 'revoked',
+        expiredReason: '节点 B 令牌已被吊销，请重新配对替换。',
+      }),
+    ];
+
+    const hub = makeMockHubApi({
+      listSessions: vi.fn(async () => [...sessionsState]),
+      getSession: vi.fn(async () => ({ ...sessionsState[0], sessions: [...sessionsState] })),
+      listMyNodes: vi.fn(async (hubUrl?: string) => {
+        if (hubUrl === 'https://hub-a.example.com') {
+          throw new Error('503 服务暂时不可用');
+        }
+        return [
+          makeNode({
+            hubUrl: 'https://hub-b.example.com',
+            daemonId: 'daemon-b-1',
+            hostname: 'Host-B',
+          }),
+        ];
+      }),
+      pairWithLink: vi.fn(async () => {
+        const replaced = makePairedSession({
+          hubUrl: 'https://hub-new.example.com',
+          clientName: '新节点',
+        });
+        sessionsState[1] = replaced;
+        return { ...replaced, sessions: [...sessionsState] };
+      }),
+      unpair: vi.fn(async () => {}),
+    });
+    setVerdorClientForTests({
+      hub,
+      probeLocalDaemon: vi.fn(async () => useConnectionStore.getState().probeResult),
+    } as unknown as VerdorClient);
+
+    const harness = mountHookHarness(hookBridge, HubAccountCard, {});
+    await flushMicrotasks();
+
+    const tree = harness.rerender();
+    const html = renderToStaticMarkup(tree as React.ReactElement);
+    expect(html).toContain('https://hub-a.example.com');
+    expect(html).toContain('https://hub-b.example.com');
+    expect(html).toContain('本机后台：已连接');
+    expect(html).toContain('本机后台：令牌已被吊销');
+    expect(html).toContain('data-slot="hub-entry-error"');
+    expect(html).toContain('data-slot="hub-card-add-btn"');
+    expect(html).toContain('data-slot="hub-entry-rebind-btn"');
+
+    // 点击第二个条目（hub-b）的「重新配对替换」展开内联替换表单并提交，验证携带 replaceHubUrl
+    const rebindButtons: Array<React.ReactElement<Record<string, unknown>>> = [];
+    const collectBySlot = (
+      node: unknown,
+      slot: string,
+      out: Array<React.ReactElement<Record<string, unknown>>>,
+    ) => {
+      if (!node || typeof node !== 'object') return;
+      if (Array.isArray(node)) {
+        for (const item of node) collectBySlot(item, slot, out);
+        return;
+      }
+      const el = node as React.ReactElement<Record<string, unknown>>;
+      if (el.props?.['data-slot'] === slot) out.push(el);
+      if (el.props?.children) collectBySlot(el.props.children, slot, out);
+    };
+    collectBySlot(tree, 'hub-entry-rebind-btn', rebindButtons);
+    expect(rebindButtons).toHaveLength(2);
+    (rebindButtons[1].props.onClick as () => void)();
+
+    const rebindTree = harness.rerender();
+    const rebindHtml = renderToStaticMarkup(rebindTree as React.ReactElement);
+    expect(rebindHtml).toContain('data-slot="hub-rebind-form"');
+
+    const linkInput = findElement(
+      rebindTree,
+      (el) => el.props['data-slot'] === 'hub-pairing-input',
+    );
+    (linkInput!.props.onChange as (e: { target: { value: string } }) => void)({
+      target: { value: 'https://hub-new.example.com/#vhubn_replace_1' },
+    });
+
+    const readyRebindTree = harness.rerender();
+    const submitBtn = findElement(
+      readyRebindTree,
+      (el) => el.props['data-slot'] === 'hub-pair-submit-btn',
+    );
+    await (submitBtn!.props.onClick as () => Promise<void>)();
+    await flushMicrotasks();
+
+    expect(hub.pairWithLink).toHaveBeenCalledWith(
+      'https://hub-new.example.com/#vhubn_replace_1',
+      '节点 B',
+      undefined,
+      'https://hub-b.example.com',
+    );
+
+    // 点击第一个条目（hub-a）的独立「解除绑定」，验证携带精准 hubUrl
+    const unpairButtons: Array<React.ReactElement<Record<string, unknown>>> = [];
+    collectBySlot(harness.rerender(), 'hub-entry-unpair-btn', unpairButtons);
+    expect(unpairButtons.length).toBeGreaterThanOrEqual(1);
+    await (unpairButtons[0].props.onClick as () => Promise<void>)();
+    await flushMicrotasks();
+
+    expect(hub.unpair).toHaveBeenCalledWith('https://hub-a.example.com');
+    harness.unmount();
+  });
+
+  it('本机后台探测失败后在挂载/刷新/点击「重新检测本机服务」时自动重试，不再永久锁死', async () => {
+    setSimulatedRuntimeOverride('electron');
+    const failedProbe = {
+      hostHash: 'host-1',
+      endpointFile: '/tmp/endpoint.json',
+      endpointFound: false,
+      endpoint: null,
+      daemonBinaryPath: '/usr/local/bin/verdor',
+      alive: false,
+      handshake: null,
+      error: null,
+    };
+    const recoveredProbe = {
+      ...failedProbe,
+      endpointFound: true,
+      alive: true,
+      handshake: {
+        daemonId: 'daemon-local-1',
+        daemonEpoch: 'ep-1',
+        hostname: 'MacStudio',
+        ephemeral: false,
+        protocolVersion: 1,
+        daemonVersion: '0.2.1',
+        capabilities: [],
+      },
+    };
+    useConnectionStore.setState({ probeResult: failedProbe });
+
+    const probeSpy = vi
+      .fn()
+      .mockResolvedValueOnce(failedProbe)
+      .mockResolvedValueOnce(recoveredProbe);
+    const hub = makeMockHubApi({
+      listSessions: vi.fn(async () => []),
+      getSession: vi.fn(async () => makeUnpairedSession()),
+    });
+    setVerdorClientForTests({
+      hub,
+      probeLocalDaemon: probeSpy,
+    } as unknown as VerdorClient);
+
+    const harness = mountHookHarness(hookBridge, HubAccountCard, {});
+    await flushMicrotasks();
+    expect(probeSpy).toHaveBeenCalledTimes(1);
+
+    const tree = harness.rerender();
+    const reprobeBtn = findElement(
+      tree,
+      (el) => el.props['data-slot'] === 'hub-reprobe-local-btn',
+    );
+    expect(reprobeBtn).not.toBeNull();
+    await (reprobeBtn!.props.onClick as () => Promise<void>)();
+    await flushMicrotasks();
+
+    expect(probeSpy).toHaveBeenCalledTimes(2);
+    const recoveredHtml = renderToStaticMarkup(harness.rerender() as React.ReactElement);
+    expect(recoveredHtml).toContain('data-slot="hub-pairing-input"');
+
+    harness.unmount();
+  });
+
+  it('daemonOnly 孤立条目跳过 listMyNodes 避免误报错，且切换不同 Hub「重新配对替换」时重置输入并预填目标地址', async () => {
+    setSimulatedRuntimeOverride('electron');
+    useConnectionStore.setState({
+      probeResult: {
+        hostHash: 'host-1',
+        endpointFile: '/tmp/endpoint.json',
+        endpointFound: true,
+        endpoint: null,
+        daemonBinaryPath: '/usr/local/bin/verdor',
+        alive: true,
+        handshake: {
+          daemonId: 'daemon-local-1',
+          daemonEpoch: 'ep-local',
+          hostname: 'Studio',
+          ephemeral: false,
+          protocolVersion: 1,
+          daemonVersion: '0.2.1',
+          capabilities: [],
+        },
+        error: null,
+      },
+    });
+
+    const listMyNodesSpy = vi.fn(async () => [
+      makeNode({ hubUrl: 'https://hub-a.example.com', daemonId: 'd-a', hostname: 'Node-A' }),
+    ]);
+
+    const sessionsState: HubSessionSummary[] = [
+      makePairedSession({
+        hubUrl: 'https://hub-a.example.com',
+        clientName: '主机 A',
+        daemonRelayState: 'connected',
+      }),
+      makePairedSession({
+        hubUrl: 'https://hub-orphan.example.com',
+        clientName: '',
+        profile: null,
+        daemonRelayState: 'connected',
+        daemonOnly: true,
+      }),
+    ];
+
+    const hub = makeMockHubApi({
+      listSessions: vi.fn(async () => [...sessionsState]),
+      getSession: vi.fn(async () => ({ ...sessionsState[0], sessions: [...sessionsState] })),
+      listMyNodes: listMyNodesSpy,
+    });
+    setVerdorClientForTests({
+      hub,
+      probeLocalDaemon: vi.fn(async () => useConnectionStore.getState().probeResult),
+    } as unknown as VerdorClient);
+
+    const harness = mountHookHarness(hookBridge, HubAccountCard, {});
+    await flushMicrotasks();
+
+    // 1. daemonOnly 孤立条目不得触发 listMyNodes，且不产生红框报错，展示温和提示
+    expect(listMyNodesSpy).toHaveBeenCalledTimes(1);
+    expect(listMyNodesSpy).toHaveBeenCalledWith('https://hub-a.example.com');
+    const tree = harness.rerender();
+    const html = renderToStaticMarkup(tree as React.ReactElement);
+    expect(html).toContain('data-slot="hub-entry-daemon-only-hint"');
+    expect(html).not.toContain('data-slot="hub-entry-error"');
+
+    // 2. 先点击 Hub A 的「重新配对替换」并输入草稿，再切到 Hub B（orphan）时必须清空草稿并预填目标别名
+    const collectBySlot = (
+      node: unknown,
+      slot: string,
+      out: Array<React.ReactElement<Record<string, unknown>>>,
+    ) => {
+      if (!node || typeof node !== 'object') return;
+      if (Array.isArray(node)) {
+        for (const item of node) collectBySlot(item, slot, out);
+        return;
+      }
+      const el = node as React.ReactElement<Record<string, unknown>>;
+      if (el.props?.['data-slot'] === slot) out.push(el);
+      if (el.props?.children) collectBySlot(el.props.children, slot, out);
+    };
+
+    const rebindButtons: Array<React.ReactElement<Record<string, unknown>>> = [];
+    collectBySlot(tree, 'hub-entry-rebind-btn', rebindButtons);
+    expect(rebindButtons).toHaveLength(2);
+
+    (rebindButtons[0].props.onClick as () => void)();
+    const treeA = harness.rerender();
+    const linkInputA = findElement(treeA, (el) => el.props['data-slot'] === 'hub-pairing-input');
+    const nameInputA = findElement(
+      treeA,
+      (el) => el.props['data-slot'] === 'hub-client-name-input',
+    );
+    expect(nameInputA!.props.value).toBe('主机 A');
+    (linkInputA!.props.onChange as (e: { target: { value: string } }) => void)({
+      target: { value: 'https://hub-a.example.com/#vhubn_draft_a' },
+    });
+
+    // 切换到第二个条目（clientName 为空），草稿链接与上次 clientName 均应重置
+    const rebindButtonsAfterA: Array<React.ReactElement<Record<string, unknown>>> = [];
+    collectBySlot(harness.rerender(), 'hub-entry-rebind-btn', rebindButtonsAfterA);
+    (rebindButtonsAfterA[1].props.onClick as () => void)();
+
+    const treeB = harness.rerender();
+    const linkInputB = findElement(treeB, (el) => el.props['data-slot'] === 'hub-pairing-input');
+    const nameInputB = findElement(
+      treeB,
+      (el) => el.props['data-slot'] === 'hub-client-name-input',
+    );
+    expect(linkInputB!.props.value).toBe('');
+    expect(nameInputB!.props.value).toBe('');
 
     harness.unmount();
   });
@@ -678,6 +993,44 @@ describe('NodeSwitcher 与路由收敛校验', () => {
     expect(useUiStore.getState().settingsActiveSection).toBe('devices');
     expect(useUiStore.getState().settingsFocusRowId).toBe('settings-row-verdorhub');
 
+    harness.unmount();
+  });
+
+  it('NodeSwitcher 在多 Hub 并行时展示设备所属 Hub 域名并透传 hubUrl 连接', async () => {
+    const hub = makeMockHubApi({
+      listSessions: vi.fn(async () => [
+        makePairedSession({ hubUrl: 'https://alpha.hub.dev', clientName: 'Alpha' }),
+        makePairedSession({ hubUrl: 'https://beta.hub.dev', clientName: 'Beta' }),
+      ]),
+      listMyNodes: vi.fn(async (hubUrl?: string) => {
+        if (hubUrl === 'https://alpha.hub.dev') {
+          return [makeNode({ hubUrl, daemonId: 'd-alpha', hostname: 'Alpha-Box' })];
+        }
+        return [makeNode({ hubUrl: 'https://beta.hub.dev', daemonId: 'd-beta', hostname: 'Beta-Box' })];
+      }),
+    });
+    setVerdorClientForTests({ hub } as unknown as VerdorClient);
+
+    const harness = mountHookHarness(hookBridge, NodeSwitcher, {});
+    await flushMicrotasks();
+    const tree = harness.rerender();
+
+    const alphaBtn = findElement(
+      tree,
+      (el) => el.props['data-slot'] === 'node-switcher-hub-node-d-alpha',
+    );
+    const betaBtn = findElement(
+      tree,
+      (el) => el.props['data-slot'] === 'node-switcher-hub-node-d-beta',
+    );
+    expect(alphaBtn).not.toBeNull();
+    expect(betaBtn).not.toBeNull();
+    expect(renderToStaticMarkup(alphaBtn!)).toContain('alpha.hub.dev');
+    expect(renderToStaticMarkup(betaBtn!)).toContain('beta.hub.dev');
+
+    await (betaBtn!.props.onClick as () => Promise<void>)();
+
+    expect(hub.connectNode).toHaveBeenCalledWith('d-beta', { hubUrl: 'https://beta.hub.dev' });
     harness.unmount();
   });
 

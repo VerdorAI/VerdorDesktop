@@ -238,6 +238,8 @@ export const IPC_INVOKE = {
 
   /** HubService：读取当前脱敏 VerdorHub 会话摘要。 */
   hubGetSession: 'verdor:hub:get-session',
+  /** HubService：列出全部已接入或本机后台已配置的 VerdorHub 会话明细。 */
+  hubListSessions: 'verdor:hub:list-sessions',
   /** HubService：宿主机模式解析节点一次性配对链接兑换长期 `vhub_` 令牌并下发本机后台服务。 */
   hubPairWithLink: 'verdor:hub:pair-with-link',
   /** HubService：纯控制端模式发起 OAuth2 + PKCE 浏览器授权登录。 */

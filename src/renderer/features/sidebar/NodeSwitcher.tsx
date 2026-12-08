@@ -87,6 +87,15 @@ function formatProfileTransportLabel(transport: string): string {
   }
 }
 
+// 提取 Hub 服务地址的域名与端口用于多 Hub 设备区隔显示
+function formatHubHost(hubUrl: string): string {
+  try {
+    return new URL(hubUrl).host;
+  } catch {
+    return hubUrl;
+  }
+}
+
 // ==============================
 // 导出组件实现
 // ==============================
@@ -125,13 +134,14 @@ export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
 
   const capabilities = getPlatformCapabilities();
 
-  // VerdorHub 同账号在线设备与公钥变更高危阻断状态
-  const [hubSession, setHubSession] = React.useState<HubSessionSummary | null>(null);
+  // VerdorHub 多服务在线设备与公钥变更高危阻断状态
+  const [hubSessions, setHubSessions] = React.useState<HubSessionSummary[]>([]);
   const [hubNodes, setHubNodes] = React.useState<HubNodeInfo[]>([]);
-  const [switchingHubDaemonId, setSwitchingHubDaemonId] = React.useState<string | null>(null);
+  const [switchingHubKey, setSwitchingHubKey] = React.useState<string | null>(null);
   const [mismatchState, setMismatchState] = React.useState<{
     readonly mismatch: HubPubKeyMismatchDetail;
     readonly deviceName: string;
+    readonly hubUrl?: string;
   } | null>(null);
   const [mismatchReconnecting, setMismatchReconnecting] = React.useState(false);
   const [mismatchError, setMismatchError] = React.useState<string | null>(null);
@@ -140,27 +150,54 @@ export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
   const refreshHubNodes = React.useCallback(() => {
     const hub = getVerdorClient().hub;
     if (!hub) {
-      setHubSession(null);
+      setHubSessions([]);
       setHubNodes([]);
       return;
     }
     const gen = ++hubLoadGenRef.current;
-    void hub
-      .getSession()
-      .then(async (session) => {
-        if (hubLoadGenRef.current !== gen) return;
-        setHubSession(session);
-        if (session.paired) {
-          const list = await hub.listMyNodes().catch(() => []);
-          if (hubLoadGenRef.current !== gen) return;
-          setHubNodes(list);
-        } else {
-          setHubNodes([]);
+    const loadSessions = async (): Promise<HubSessionSummary[]> => {
+      let list: HubSessionSummary[] = [];
+      if (typeof hub.listSessions === 'function') {
+        list = await hub.listSessions();
+      }
+      if (list.length === 0) {
+        const single = await hub.getSession();
+        if (Array.isArray(single.sessions) && single.sessions.length > 0) {
+          list = [...single.sessions];
+        } else if (single.status !== 'unauthenticated') {
+          list = [single];
         }
+      }
+      return list;
+    };
+
+    void loadSessions()
+      .then(async (sessions) => {
+        if (hubLoadGenRef.current !== gen) return;
+        setHubSessions(sessions);
+        const paired = sessions.filter((item) => item.paired && !item.daemonOnly);
+        if (paired.length === 0) {
+          setHubNodes([]);
+          return;
+        }
+        const results = await Promise.allSettled(
+          paired.map(async (entry) => {
+            const list = await hub.listMyNodes(entry.hubUrl);
+            return list.map((node) => ({ ...node, hubUrl: node.hubUrl || entry.hubUrl }));
+          }),
+        );
+        if (hubLoadGenRef.current !== gen) return;
+        const merged: HubNodeInfo[] = [];
+        for (const res of results) {
+          if (res.status === 'fulfilled') {
+            merged.push(...res.value);
+          }
+        }
+        setHubNodes(merged);
       })
       .catch(() => {
         if (hubLoadGenRef.current !== gen) return;
-        setHubSession(null);
+        setHubSessions([]);
         setHubNodes([]);
       });
   }, []);
@@ -324,10 +361,14 @@ export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
   // 同账号 Hub 在线设备一键热切换（受 TOFU 公钥变更高危弹窗保护）
   const handleSelectHubNode = async (node: HubNodeInfo) => {
     const hub = getVerdorClient().hub;
-    if (!hub || switchingHubDaemonId) return;
-    setSwitchingHubDaemonId(node.daemonId);
+    if (!hub || switchingHubKey) return;
+    const nodeKey = `${node.hubUrl ?? ''}::${node.daemonId}`;
+    setSwitchingHubKey(nodeKey);
     try {
-      const result = await hub.connectNode(node.daemonId);
+      const result = await hub.connectNode(
+        node.daemonId,
+        node.hubUrl ? { hubUrl: node.hubUrl } : undefined,
+      );
       if (result.ok) {
         handleOpenChange(false);
         applyConnectionState(result.connectionState);
@@ -342,6 +383,7 @@ export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
         setMismatchState({
           mismatch: result.mismatch,
           deviceName: node.hostname || node.daemonId,
+          hubUrl: node.hubUrl,
         });
         return;
       }
@@ -352,7 +394,7 @@ export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
         'error',
       );
     } finally {
-      setSwitchingHubDaemonId(null);
+      setSwitchingHubKey(null);
     }
   };
 
@@ -361,8 +403,10 @@ export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
     if (!hub) return;
     setMismatchReconnecting(true);
     setMismatchError(null);
+    const targetHubUrl = mismatch.hubUrl || mismatchState?.hubUrl;
     try {
       const result = await hub.connectNode(mismatch.daemonId, {
+        ...(targetHubUrl ? { hubUrl: targetHubUrl } : {}),
         trustNewPubKey: true,
         expectedPubKeyB64: mismatch.actualPubKeyB64,
       });
@@ -379,6 +423,7 @@ export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
         setMismatchState((prev) => ({
           mismatch: result.mismatch!,
           deviceName: prev?.deviceName || mismatch.daemonId,
+          hubUrl: prev?.hubUrl || targetHubUrl,
         }));
         setMismatchError('目标设备指纹再次变更，请重新核对。');
         return;
@@ -391,7 +436,13 @@ export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
     }
   };
 
-  const isHubPaired = Boolean(hubSession?.paired);
+  const pairedHubSessions = React.useMemo(
+    () => hubSessions.filter((item) => item.paired && !item.daemonOnly),
+    [hubSessions],
+  );
+  const isHubPaired = pairedHubSessions.length > 0;
+  const primaryHubSession = pairedHubSessions[0] ?? hubSessions[0] ?? null;
+  const hasMultipleHubs = pairedHubSessions.length > 1;
 
   return (
     <>
@@ -543,9 +594,13 @@ export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
               <div className="my-1.5 h-px bg-border" />
               <div className="flex items-center justify-between px-2 py-1 text-[11px] font-medium text-muted-foreground">
                 <span>VerdorHub 在线设备</span>
-                {hubSession?.clientName || hubSession?.profile?.username ? (
+                {hasMultipleHubs ? (
                   <span className="truncate max-w-[110px]">
-                    {hubSession.clientName || hubSession.profile?.username}
+                    {pairedHubSessions.length} 个服务
+                  </span>
+                ) : primaryHubSession?.clientName || primaryHubSession?.profile?.username ? (
+                  <span className="truncate max-w-[110px]">
+                    {primaryHubSession.clientName || primaryHubSession.profile?.username}
                   </span>
                 ) : null}
               </div>
@@ -557,15 +612,20 @@ export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
               ) : (
                 <div className="space-y-0.5">
                   {onlineHubNodes.map((hubNode) => {
+                    const nodeKey = `${hubNode.hubUrl ?? ''}::${hubNode.daemonId}`;
                     const isCurrent =
                       connection.status === 'connected' && activeNodeId === hubNode.daemonId;
-                    const isSwitching = switchingHubDaemonId === hubNode.daemonId;
+                    const isSwitching = switchingHubKey === nodeKey;
+                    const subLabel =
+                      hasMultipleHubs && hubNode.hubUrl
+                        ? `${formatHubHost(hubNode.hubUrl)} · ${hubNode.pubKeyFingerprint || '中继在线'}`
+                        : hubNode.pubKeyFingerprint || '中继在线';
                     return (
                       <button
-                        key={hubNode.daemonId}
+                        key={nodeKey}
                         type="button"
                         data-slot={`node-switcher-hub-node-${hubNode.daemonId}`}
-                        disabled={Boolean(switchingHubDaemonId)}
+                        disabled={Boolean(switchingHubKey)}
                         onClick={() => void handleSelectHubNode(hubNode)}
                         className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left tx-fast cursor-pointer hover:bg-accent disabled:opacity-60"
                       >
@@ -576,7 +636,7 @@ export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
                               {hubNode.hostname || hubNode.daemonId}
                             </span>
                             <span className="block truncate font-mono text-[10.5px] text-muted-foreground">
-                              {hubNode.pubKeyFingerprint || '中继在线'}
+                              {subLabel}
                             </span>
                           </span>
                         </span>

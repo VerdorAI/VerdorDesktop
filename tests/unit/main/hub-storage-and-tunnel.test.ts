@@ -24,7 +24,7 @@ import {
   YamuxFrameType,
   type BinaryTransport,
 } from '../../../src/shared/relay';
-import { HubRpcService } from '../../../src/main/rpc/services/hub.service';
+import { HubRpcError, HubRpcService } from '../../../src/main/rpc/services/hub.service';
 import {
   HubSessionSecurityError,
   HubSessionStore,
@@ -501,6 +501,74 @@ describe('main/storage/hub-session safeStorage persistence', () => {
     const store = new HubSessionStore(linkPath, makeMockSafeStorage(true));
     expect(() => store.load()).toThrow(HubSessionSecurityError);
   });
+
+  it('migrates legacy v1 single-session payload transparently and supports multi-Hub saveAll/loadAll without cross-Hub interference', () => {
+    const dir = makeTempDir();
+    const filePath = path.join(dir, 'desktop', 'hub_session.enc.json');
+    const safe = makeMockSafeStorage(true);
+    const store = new HubSessionStore(filePath, safe);
+
+    // 1. 写入旧版 v1 单对象加密载荷，验证 loadAll() 可无缝兼容读取
+    const v1Plain = JSON.stringify({
+      authMode: 'daemon_token',
+      hubUrl: 'https://hub-a.example.com',
+      userId: 'u-a',
+      username: 'alice',
+      role: 'owner',
+      grantId: 'tok-a',
+      clientName: 'Mac-A',
+      refreshToken: '',
+      refreshExpiresMs: 0,
+      relayToken: 'vhub_secret_a',
+    });
+    fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(
+      filePath,
+      JSON.stringify({
+        version: 1,
+        cipher: 'electron-safeStorage',
+        ciphertextB64: safe.encryptString(v1Plain).toString('base64'),
+      }),
+      { mode: 0o600 },
+    );
+
+    const migrated = store.loadAll();
+    expect(migrated).toHaveLength(1);
+    expect(migrated[0].hubUrl).toBe('https://hub-a.example.com');
+    expect(migrated[0].relayToken).toBe('vhub_secret_a');
+
+    // 2. 保存多 Hub（Hub A + Hub B），增删单个 Hub 不影响其余 Hub
+    const resMulti = store.saveAll([
+      migrated[0],
+      {
+        authMode: 'oauth',
+        hubUrl: 'https://hub-b.example.com',
+        userId: 'u-b',
+        username: 'bob',
+        role: 'member',
+        grantId: 'oauth-b',
+        clientName: 'Mac-B',
+        refreshToken: 'vhr_secret_b',
+        refreshExpiresMs: 9_999_999_999,
+      },
+    ]);
+    expect(resMulti.persisted).toBe(true);
+    const loadedAll = store.loadAll();
+    expect(loadedAll.map((item) => item.hubUrl)).toEqual([
+      'https://hub-a.example.com',
+      'https://hub-b.example.com',
+    ]);
+
+    // 3. 移除 Hub A 仅保留 Hub B
+    store.saveAll([loadedAll[1]]);
+    expect(store.loadAll().map((item) => item.hubUrl)).toEqual(['https://hub-b.example.com']);
+    expect(store.load()?.hubUrl).toBe('https://hub-b.example.com');
+
+    // 4. 清空最后一条时自动删除磁盘密文信封文件
+    store.saveAll([]);
+    expect(fs.existsSync(filePath)).toBe(false);
+    expect(store.loadAll()).toEqual([]);
+  });
 });
 
 // ==============================
@@ -826,6 +894,390 @@ describe('main/rpc/services/hub.service daemon token pairing, OAuth2 PKCE, refre
     await expect(inflight).rejects.toThrow();
     expect((await raceSvc.getSession()).status).toBe('unauthenticated');
     expect(raceStore.load()).toBeNull();
+  });
+
+  it('supports multi-Hub parallel pairing, atomic replaceHubUrl, isolated 401 cleanup, forced expired unpair daemon cleanup, and daemon status fusion', async () => {
+    const dir = makeTempDir();
+    const sessionStore = new HubSessionStore(
+      path.join(dir, 'hub_session.enc.json'),
+      makeMockSafeStorage(true),
+    );
+    const knownDaemons = new KnownDaemonsStore(path.join(dir, 'known_daemons.json'));
+    const keyA = x25519.keygen().publicKey;
+    const keyB = x25519.keygen().publicKey;
+    const keyC = x25519.keygen().publicKey;
+
+    const appliedConfigs: Array<{
+      hubEndpoint: string;
+      relayToken: string;
+      clear?: boolean;
+      replaceHubEndpoint?: string;
+    }> = [];
+    let daemonStatusEntries: Array<{
+      hubEndpoint: string;
+      configured: boolean;
+      state: 'disconnected' | 'connecting' | 'connected' | 'revoked' | 'stopped' | 'unknown';
+      lastReason: string;
+      tokenPrefix: string;
+    }> = [];
+    let failStatusCheck = false;
+    let hubARevokedAtRpc = false;
+
+    const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+
+      if (url.startsWith('https://hub-a.example.com/verdor.hub.v1.DaemonPairingService/ExchangeDaemonPairingKey')) {
+        return makeJsonResponse({
+          relayToken: 'vhub_token_a_1',
+          token: { tokenId: 'tok-a-1', label: 'Node-A' },
+          username: 'alice',
+        });
+      }
+      if (url.startsWith('https://hub-b.example.com/verdor.hub.v1.DaemonPairingService/ExchangeDaemonPairingKey')) {
+        return makeJsonResponse({
+          relayToken: 'vhub_token_b_1',
+          token: { tokenId: 'tok-b-1', label: 'Node-B' },
+          username: 'bob',
+        });
+      }
+      if (url.startsWith('https://hub-c.example.com/verdor.hub.v1.DaemonPairingService/ExchangeDaemonPairingKey')) {
+        expect(body.pairingCode).toBe('vhubn_c_replace');
+        return makeJsonResponse({
+          relayToken: 'vhub_token_c_1',
+          token: { tokenId: 'tok-c-1', label: 'Node-C' },
+          username: 'carol',
+        });
+      }
+
+      if (url.startsWith('https://hub-a.example.com/verdor.hub.v1.NodeDirectoryService/ListMyNodes')) {
+        if (hubARevokedAtRpc) {
+          return makeJsonResponse({ code: 'unauthenticated', message: 'revoked' }, 401);
+        }
+        expect(headers.Authorization).toBe('Bearer vhub_token_a_1');
+        return makeJsonResponse({
+          nodes: [
+            {
+              daemonId: 'daemon-a',
+              hostname: 'Host-A',
+              osArch: 'darwin/arm64',
+              daemonStaticPubkey: bytesToBase64(keyA),
+              pubkeyFingerprint: formatPubKeyFingerprint(keyA),
+              online: true,
+              lastSeenUnixMs: '1700000000000',
+              relayTokenId: 'tok-a-1',
+            },
+          ],
+        });
+      }
+
+      if (url.startsWith('https://hub-b.example.com/verdor.hub.v1.NodeDirectoryService/ListMyNodes')) {
+        expect(headers.Authorization).toBe('Bearer vhub_token_b_1');
+        return makeJsonResponse({
+          nodes: [
+            {
+              daemonId: 'daemon-b',
+              hostname: 'Host-B',
+              osArch: 'linux/amd64',
+              daemonStaticPubkey: bytesToBase64(keyB),
+              pubkeyFingerprint: formatPubKeyFingerprint(keyB),
+              online: true,
+              lastSeenUnixMs: '1700000000000',
+              relayTokenId: 'tok-b-1',
+            },
+          ],
+        });
+      }
+
+      if (url.startsWith('https://hub-c.example.com/verdor.hub.v1.NodeDirectoryService/ListMyNodes')) {
+        expect(headers.Authorization).toBe('Bearer vhub_token_c_1');
+        return makeJsonResponse({
+          nodes: [
+            {
+              daemonId: 'daemon-c',
+              hostname: 'Host-C',
+              osArch: 'linux/arm64',
+              daemonStaticPubkey: bytesToBase64(keyC),
+              pubkeyFingerprint: formatPubKeyFingerprint(keyC),
+              online: true,
+              lastSeenUnixMs: '1700000000000',
+              relayTokenId: 'tok-c-1',
+            },
+          ],
+        });
+      }
+
+      if (url.startsWith('https://hub-b.example.com/verdor.hub.v1.NodeDirectoryService/OpenRelaySession')) {
+        return makeJsonResponse({
+          sessionId: 'sess-b',
+          clientTicket: 'ticket-b-1',
+          daemonStaticPubkey: bytesToBase64(keyB),
+          relayWsPath: '/bridge/v1/relay/client',
+          expiresAtUnixMs: '1700000030000',
+        });
+      }
+
+      return makeJsonResponse({ code: 'not_found', message: 'unexpected rpc' }, 404);
+    });
+
+    const getHubRelayStatusSpy = vi.fn(async (options?: { strict?: boolean }) => {
+      if (options?.strict && failStatusCheck) {
+        throw new Error('daemon config channel unavailable');
+      }
+      return daemonStatusEntries;
+    });
+
+    const service = new HubRpcService({
+      sessionStore,
+      knownDaemons,
+      fetchImpl: fetchMock as unknown as typeof globalThis.fetch,
+      localDaemon: {
+        probePersistentIdentity: async () => ({
+          daemonId: 'local-mac',
+          hostname: 'Local-Mac',
+          osArch: 'darwin/arm64',
+        }),
+        setHubRelayConfig: async (cfg) => {
+          appliedConfigs.push(cfg);
+        },
+        getHubRelayStatus: getHubRelayStatusSpy,
+      },
+    });
+
+    // 0. 前置严格模式通道探测（strict: true）失败时绝不消耗一次性配对链接
+    failStatusCheck = true;
+    await expect(
+      service.pairWithLink('https://hub-a.example.com/#vhubn_a_never_spent'),
+    ).rejects.toMatchObject({ code: 'failed_precondition' });
+    expect(getHubRelayStatusSpy).toHaveBeenCalledWith({ strict: true });
+    expect(fetchMock).not.toHaveBeenCalled();
+    failStatusCheck = false;
+
+    // 1. 并行接入 Hub A 与 Hub B
+    await service.pairWithLink('https://hub-a.example.com/#vhubn_a_1', 'Node-A');
+    await service.pairWithLink('https://hub-b.example.com/#vhubn_b_1', 'Node-B');
+    expect(sessionStore.loadAll().map((s) => s.hubUrl)).toEqual([
+      'https://hub-a.example.com',
+      'https://hub-b.example.com',
+    ]);
+
+    const allNodes = await service.listMyNodes();
+    expect(allNodes).toHaveLength(2);
+    expect(allNodes.map((n) => [n.hubUrl, n.daemonId])).toEqual([
+      ['https://hub-a.example.com', 'daemon-a'],
+      ['https://hub-b.example.com', 'daemon-b'],
+    ]);
+
+    const onlyB = await service.listMyNodes('https://hub-b.example.com');
+    expect(onlyB).toHaveLength(1);
+    expect(onlyB[0].daemonId).toBe('daemon-b');
+
+    const ticketB = await service.openRelaySession('daemon-b', 'https://hub-b.example.com');
+    expect(ticketB.hubUrl).toBe('https://hub-b.example.com');
+    expect(ticketB.clientTicket).toBe('ticket-b-1');
+
+    // 2. 跨地址原子替换 Hub A -> Hub C（保留 Hub B，且透传 replaceHubEndpoint）
+    const replacedC = await service.pairWithLink(
+      'https://hub-c.example.com/#vhubn_c_replace',
+      'Node-C',
+      undefined,
+      'https://hub-a.example.com',
+    );
+    expect(replacedC.hubUrl).toBe('https://hub-c.example.com');
+    expect(appliedConfigs.at(-1)).toEqual({
+      hubEndpoint: 'https://hub-c.example.com',
+      relayToken: 'vhub_token_c_1',
+      clear: false,
+      replaceHubEndpoint: 'https://hub-a.example.com',
+    });
+    expect(sessionStore.loadAll().map((s) => s.hubUrl)).toEqual([
+      'https://hub-c.example.com',
+      'https://hub-b.example.com',
+    ]);
+
+    // 3. 重新接回 Hub A 并验证单 Hub 401 失效：仅清理 Hub A 与本机后台 Hub A，不污染 Hub B / Hub C
+    await service.pairWithLink('https://hub-a.example.com/#vhubn_a_2', 'Node-A');
+    hubARevokedAtRpc = true;
+    await expect(service.listMyNodes('https://hub-a.example.com')).rejects.toMatchObject({
+      code: 'unauthenticated',
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(appliedConfigs).toContainEqual({
+      hubEndpoint: 'https://hub-a.example.com',
+      relayToken: '',
+      clear: true,
+    });
+    expect(sessionStore.loadAll().map((s) => s.hubUrl)).toEqual([
+      'https://hub-c.example.com',
+      'https://hub-b.example.com',
+    ]);
+
+    // 4. 对已过期（authMode === 'none'）的 Hub A 调用 unpair(hubA) 仍强制清退本机后台
+    const clearsBefore = appliedConfigs.length;
+    await service.unpair('https://hub-a.example.com');
+    expect(appliedConfigs.slice(clearsBefore)).toEqual([
+      {
+        hubEndpoint: 'https://hub-a.example.com',
+        relayToken: '',
+        clear: true,
+      },
+    ]);
+
+    // 5. listSessions() 融合本机 Daemon GetHubRelayStatus：revoked 标失效并曝光孤立后台条目
+    daemonStatusEntries = [
+      {
+        hubEndpoint: 'https://hub-c.example.com',
+        configured: true,
+        state: 'revoked',
+        lastReason: 'token revoked by admin',
+        tokenPrefix: 'vhub_tok...',
+      },
+      {
+        hubEndpoint: 'https://hub-orphan.example.com',
+        configured: true,
+        state: 'connected',
+        lastReason: '',
+        tokenPrefix: 'vhub_orp...',
+      },
+    ];
+    const fused = await service.listSessions();
+    const hubC = fused.find((item) => item.hubUrl === 'https://hub-c.example.com');
+    const hubB = fused.find((item) => item.hubUrl === 'https://hub-b.example.com');
+    const hubOrphan = fused.find((item) => item.hubUrl === 'https://hub-orphan.example.com');
+
+    expect(hubC?.status).toBe('expired');
+    expect(hubC?.paired).toBe(false);
+    expect(hubC?.daemonRelayState).toBe('revoked');
+    expect(hubC?.daemonTokenPrefix).toBe('vhub_tok...');
+    expect(hubB?.paired).toBe(true);
+    expect(hubB?.daemonOnly).toBeUndefined();
+    expect(hubOrphan?.paired).toBe(true);
+    expect(hubOrphan?.daemonOnly).toBe(true);
+    expect(hubOrphan?.daemonRelayState).toBe('connected');
+    expect(hubOrphan?.daemonTokenPrefix).toBe('vhub_orp...');
+  });
+
+  it('pairWithLink retries setHubRelayConfig once on transient failure without re-exchanging vhubn_', async () => {
+    const dir = makeTempDir();
+    const sessionStore = new HubSessionStore(
+      path.join(dir, 'hub_session.enc.json'),
+      makeMockSafeStorage(true),
+    );
+    const knownDaemons = new KnownDaemonsStore(path.join(dir, 'known_daemons.json'));
+
+    let exchangeCalls = 0;
+    let setConfigCalls = 0;
+
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.endsWith('/verdor.hub.v1.DaemonPairingService/ExchangeDaemonPairingKey')) {
+        exchangeCalls += 1;
+        return makeJsonResponse({
+          relayToken: 'vhub_retry_secret_token_1',
+          token: { tokenId: 'rtok-retry-1', label: 'Retry Node' },
+          hubVersion: '0.3.0',
+          username: 'alice',
+        });
+      }
+      return makeJsonResponse({ code: 'not_found', message: 'unexpected rpc' }, 404);
+    });
+
+    const service = new HubRpcService({
+      sessionStore,
+      knownDaemons,
+      daemonConfigRetryDelayMs: 0,
+      fetchImpl: fetchMock as unknown as typeof globalThis.fetch,
+      localDaemon: {
+        probePersistentIdentity: async () => ({
+          daemonId: 'daemon-retry-1',
+          hostname: 'Retry-Mac',
+          osArch: 'darwin/arm64',
+        }),
+        getHubRelayStatus: async () => [],
+        setHubRelayConfig: async () => {
+          setConfigCalls += 1;
+          if (setConfigCalls === 1) {
+            throw new Error('transient daemon socket reconnect');
+          }
+        },
+      },
+    });
+
+    const paired = await service.pairWithLink('https://hub.example.com/#vhubn_retry_once_1');
+    expect(paired.paired).toBe(true);
+    expect(paired.hubUrl).toBe('https://hub.example.com');
+    expect(paired.grantId).toBe('rtok-retry-1');
+    expect(exchangeCalls).toBe(1);
+    expect(setConfigCalls).toBe(2);
+    expect(sessionStore.loadAll()).toHaveLength(1);
+  });
+
+  it('pairWithLink returns sanitized recovery guidance without leaking vhub_ token when setHubRelayConfig fails twice', async () => {
+    const dir = makeTempDir();
+    const sessionStore = new HubSessionStore(
+      path.join(dir, 'hub_session.enc.json'),
+      makeMockSafeStorage(true),
+    );
+    const knownDaemons = new KnownDaemonsStore(path.join(dir, 'known_daemons.json'));
+
+    let setConfigCalls = 0;
+
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.endsWith('/verdor.hub.v1.DaemonPairingService/ExchangeDaemonPairingKey')) {
+        return makeJsonResponse({
+          relayToken: 'vhub_double_fail_secret_99',
+          token: { tokenId: 'rtok-fail-1', label: 'Fail Node' },
+          hubVersion: '0.3.0',
+          username: 'alice',
+        });
+      }
+      return makeJsonResponse({ code: 'not_found', message: 'unexpected rpc' }, 404);
+    });
+
+    const service = new HubRpcService({
+      sessionStore,
+      knownDaemons,
+      daemonConfigRetryDelayMs: 0,
+      fetchImpl: fetchMock as unknown as typeof globalThis.fetch,
+      localDaemon: {
+        probePersistentIdentity: async () => ({
+          daemonId: 'daemon-fail-1',
+          hostname: 'Fail-Mac',
+          osArch: 'darwin/arm64',
+        }),
+        getHubRelayStatus: async () => [],
+        setHubRelayConfig: async () => {
+          setConfigCalls += 1;
+          throw new Error(
+            'write lock conflict for vhub_double_fail_secret_99 and vhubn_pairing_leak_99',
+          );
+        },
+      },
+    });
+
+    let caught: unknown;
+    try {
+      await service.pairWithLink('https://hub.example.com/#vhubn_pairing_leak_99');
+    } catch (err) {
+      caught = err;
+    }
+
+    expect(caught).toBeInstanceOf(HubRpcError);
+    const err = caught as HubRpcError;
+    expect(err.code).toBe('internal');
+    expect(err.message).toContain('已从 Hub 兑换新节点令牌，但写入本机后台服务配置失败');
+    expect(err.message).toContain('当前配对链接已失效');
+    expect(err.message).toContain('作废并重新生成链接');
+    expect(err.message).toContain('***');
+    expect(err.message).not.toContain('vhub_double_fail_secret_99');
+    expect(err.message).not.toContain('vhubn_pairing_leak_99');
+    expect(err.message).not.toContain('vhub_');
+    expect(setConfigCalls).toBe(2);
+    expect(sessionStore.loadAll()).toEqual([]);
   });
 });
 

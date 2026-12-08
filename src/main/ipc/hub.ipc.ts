@@ -29,12 +29,15 @@ export function registerHubIpc(manager: ConnectionManager): string[] {
 
   ipcMain.handle(IPC_INVOKE.hubGetSession, () => hub.getSession());
 
+  ipcMain.handle(IPC_INVOKE.hubListSessions, () => hub.listSessions());
+
   ipcMain.handle(IPC_INVOKE.hubPairWithLink, (_evt, req: unknown) => {
     const obj = requireRecord(req, 'pairWithLink');
     return hub.pairWithLink(
       requireString(obj.input, 'input'),
       optionalString(obj.clientName) || undefined,
       optionalString(obj.fallbackHubUrl) || undefined,
+      optionalString(obj.replaceHubUrl) || undefined,
     );
   });
 
@@ -43,12 +46,19 @@ export function registerHubIpc(manager: ConnectionManager): string[] {
     return hub.loginWithOAuth(
       requireString(obj.hubUrl, 'hubUrl'),
       optionalString(obj.deviceName) || undefined,
+      optionalString(obj.replaceHubUrl) || undefined,
     );
   });
 
-  ipcMain.handle(IPC_INVOKE.hubUnpair, () => manager.unpairHub());
+  ipcMain.handle(IPC_INVOKE.hubUnpair, (_evt, req?: unknown) => {
+    const hubUrl = extractOptionalHubUrl(req);
+    return manager.unpairHub(hubUrl);
+  });
 
-  ipcMain.handle(IPC_INVOKE.hubListMyNodes, () => hub.listMyNodes());
+  ipcMain.handle(IPC_INVOKE.hubListMyNodes, (_evt, req?: unknown) => {
+    const hubUrl = extractOptionalHubUrl(req);
+    return hub.listMyNodes(hubUrl);
+  });
 
   ipcMain.handle(IPC_INVOKE.hubConnectNode, (_evt, req: unknown) => {
     const obj = requireRecord(req, 'connectNode');
@@ -57,6 +67,7 @@ export function registerHubIpc(manager: ConnectionManager): string[] {
     if (obj.options && typeof obj.options === 'object' && !Array.isArray(obj.options)) {
       const rawOpt = obj.options as Record<string, unknown>;
       options = {
+        hubUrl: typeof rawOpt.hubUrl === 'string' && rawOpt.hubUrl.trim() ? rawOpt.hubUrl : undefined,
         trustNewPubKey: rawOpt.trustNewPubKey === true,
         expectedPubKeyB64:
           typeof rawOpt.expectedPubKeyB64 === 'string' ? rawOpt.expectedPubKeyB64 : undefined,
@@ -92,6 +103,7 @@ export function registerHubIpc(manager: ConnectionManager): string[] {
 
   return [
     IPC_INVOKE.hubGetSession,
+    IPC_INVOKE.hubListSessions,
     IPC_INVOKE.hubPairWithLink,
     IPC_INVOKE.hubLoginWithOAuth,
     IPC_INVOKE.hubUnpair,
@@ -106,6 +118,14 @@ export function registerHubIpc(manager: ConnectionManager): string[] {
 // ==============================
 // 私有入参类型守卫辅助
 // ==============================
+
+function extractOptionalHubUrl(req: unknown): string | undefined {
+  if (!req || typeof req !== 'object' || Array.isArray(req)) {
+    return undefined;
+  }
+  const raw = (req as Record<string, unknown>).hubUrl;
+  return typeof raw === 'string' && raw.trim() ? raw.trim() : undefined;
+}
 
 function requireRecord(value: unknown, action: string): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {

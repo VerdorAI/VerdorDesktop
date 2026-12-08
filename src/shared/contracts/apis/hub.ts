@@ -29,6 +29,29 @@ export type HubSessionStatus = 'unauthenticated' | 'paired' | 'expired';
 /** Hub 客户端鉴权凭证模式（宿主机共用长期 `vhub_` 节点令牌 vs 纯控制端 OAuth2）。 */
 export type HubAuthMode = 'none' | 'daemon_token' | 'oauth';
 
+/** 本机后台守护进程向 VerdorHub 建连的中继通道实时运行态。 */
+export type HubDaemonRelayState =
+  | 'disconnected'
+  | 'connecting'
+  | 'connected'
+  | 'revoked'
+  | 'stopped'
+  | 'unknown';
+
+/** 本机后台守护进程上报的单个 Hub 中继端点状态快照（仅含脱敏前缀）。 */
+export interface HubDaemonRelayEntry {
+  /** 归一化后的 VerdorHub 服务地址。 */
+  readonly hubEndpoint: string;
+  /** 本机后台是否已配置该 Hub 节点令牌。 */
+  readonly configured: boolean;
+  /** 本机后台当前中继通道实时状态。 */
+  readonly state: HubDaemonRelayState;
+  /** 最近一次断链或吊销原因文本。 */
+  readonly lastReason: string;
+  /** 已配置长期 `vhub_` 令牌的脱敏前缀。 */
+  readonly tokenPrefix: string;
+}
+
 /** 设备节点在本地 TOFU 信任库中的比对状态。 */
 export type HubDaemonTrustStatus = 'unknown' | 'trusted' | 'mismatch';
 
@@ -68,6 +91,16 @@ export interface HubSessionSummary {
   readonly expiredReason: string | null;
   /** Electron 侧敏感凭据是否已通过系统安全存储加密落盘（内存降级或未接入时为 `false`）。 */
   readonly persistedInSecureStorage: boolean;
+  /** 融合本机后台守护进程实时回报的中继状态（仅宿主机模式或后台已配置时存在）。 */
+  readonly daemonRelayState?: HubDaemonRelayState;
+  /** 本机后台守护进程上报的最近断链或吊销原因（无异常时为 `null` 或空）。 */
+  readonly daemonRelayReason?: string | null;
+  /** 本机后台配置中长期 `vhub_` 令牌的脱敏前缀。 */
+  readonly daemonTokenPrefix?: string;
+  /** 是否仅由本机后台服务配置、当前桌面端尚未托管用于查询设备目录的凭证。 */
+  readonly daemonOnly?: boolean;
+  /** 聚合后的完整多 Hub 会话明细列表（仅在顶层摘要中按需附带）。 */
+  readonly sessions?: readonly HubSessionSummary[];
 }
 
 // ==============================
@@ -76,6 +109,8 @@ export interface HubSessionSummary {
 
 /** 账号名下已登记的远端守护进程设备节点元数据（融合在线态与本地 TOFU 状态）。 */
 export interface HubNodeInfo {
+  /** 该设备所属的归一化 VerdorHub 服务地址（多 Hub 并行时用于区分归属）。 */
+  readonly hubUrl?: string;
   /** 目标守护进程唯一标识（`daemon_id`）。 */
   readonly daemonId: string;
   /** 设备上报的主机名。 */
@@ -123,8 +158,12 @@ export interface HubPubKeyMismatchDetail {
   readonly message: string;
 }
 
-/** 连接指定 VerdorHub 远端节点时的可选 TOFU 覆盖确认参数。 */
+/** 连接指定 VerdorHub 远端节点时的可选 TOFU 覆盖确认与目标 Hub 指定参数。 */
 export interface HubConnectNodeOptions {
+  /**
+   * 精准指定要通过哪个已配对 VerdorHub 申请一次性中继票据（多 Hub 并行接入时必选）。
+   */
+  readonly hubUrl?: string;
   /**
    * 当且仅当用户核对宿主机指纹并二次确认设备已重装时设为 `true`，
    * 必须同时提供与本次远端下发公钥一致的 {@link expectedPubKeyB64} 才允许更新本地信任记录。
@@ -173,26 +212,46 @@ export type HubConnectNodeResult =
  * Hub 管理员职责（账号登录/MFA/Passkey/`vhub_` 令牌签发与节点解绑）已全部回归 VerdorHub 内嵌网页前端。
  */
 export interface HubApi {
-  /** 读取当前脱敏的 Hub 会话摘要（绝不返回明文 `vhub_` 或 OAuth 令牌）。 */
+  /** 读取当前脱敏的 Hub 聚合会话摘要（并在 `sessions` 中附带完整多 Hub 明细，绝不返回明文令牌）。 */
   getSession(): Promise<HubSessionSummary>;
+
+  /** 列出全部已登记或本机后台已配置的 Hub 会话明细（按配置顺序排列）。 */
+  listSessions(): Promise<HubSessionSummary[]>;
 
   /**
    * 宿主机模式：解析节点一次性配对链接（`https://host/#vhubn_...`）或裸密钥并兑换唯一长期 `vhub_` 节点令牌，
-   * 下发至本机后台服务上线 Hub，同时安全保管 `vhub_` 供本桌面端直连其他在线节点。
+   * 下发至本机后台服务上线 Hub，同时安全保管 `vhub_` 供本桌面端直连其他在线节点；
+   * 传入 `replaceHubUrl` 时执行原位或跨地址原子替换。
    */
-  pairWithLink(input: string, clientName?: string, fallbackHubUrl?: string): Promise<HubSessionSummary>;
+  pairWithLink(
+    input: string,
+    clientName?: string,
+    fallbackHubUrl?: string,
+    replaceHubUrl?: string,
+  ): Promise<HubSessionSummary>;
 
   /**
    * 纯控制端模式：发起 Hub 内置 OAuth2 + PKCE（`S256`）浏览器登录授权流程。
-   * Electron 主进程拉起本地回环接收端并用系统浏览器打开 `/oauth/authorize`；纯 Web 端执行重定向流程。
+   * Electron 主进程拉起本地回环接收端并用系统浏览器打开 `/oauth/authorize`；纯 Web 端执行重定向流程；
+   * 传入 `replaceHubUrl` 时执行原位或跨地址替换。
    */
-  loginWithOAuth(hubUrl: string, deviceName?: string): Promise<HubSessionSummary>;
+  loginWithOAuth(
+    hubUrl: string,
+    deviceName?: string,
+    replaceHubUrl?: string,
+  ): Promise<HubSessionSummary>;
 
-  /** 解除当前节点或控制端接入：清理本地安全凭证、按需清退本地后台 Hub 配置或吊销远端 OAuth 会话并断开中继隧道。 */
-  unpair(): Promise<void>;
+  /**
+   * 解除指定或全部 Hub 接入：传入 `hubUrl` 仅精准解绑该 Hub 并清理本机后台对应配置；
+   * 不传则清空全部已接入 Hub 会话与后台配置并断开中继隧道。
+   */
+  unpair(hubUrl?: string): Promise<void>;
 
-  /** 列出当前授权名下全部已登记设备节点及其在线态与本地 TOFU 校验状态。 */
-  listMyNodes(): Promise<HubNodeInfo[]>;
+  /**
+   * 列出当前授权名下全部已登记设备节点及其在线态与本地 TOFU 校验状态；
+   * 传入 `hubUrl` 时仅查询指定 Hub，不传时聚合查询全部已配对 Hub。
+   */
+  listMyNodes(hubUrl?: string): Promise<HubNodeInfo[]>;
 
   /**
    * 申请一次性零知识中继会话、执行本地 TOFU 校验、建立 `WSS → Noise NK → yamux` 加密隧道

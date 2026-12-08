@@ -26,15 +26,27 @@ export type HubPreloadApi = HubApi;
 export const hubApi: HubPreloadApi = {
   getSession: () => ipcRenderer.invoke(IPC_INVOKE.hubGetSession),
 
-  pairWithLink: (input: string, clientName?: string, fallbackHubUrl?: string) =>
-    ipcRenderer.invoke(IPC_INVOKE.hubPairWithLink, { input, clientName, fallbackHubUrl }),
+  listSessions: () => ipcRenderer.invoke(IPC_INVOKE.hubListSessions),
 
-  loginWithOAuth: (hubUrl: string, deviceName?: string) =>
-    ipcRenderer.invoke(IPC_INVOKE.hubLoginWithOAuth, { hubUrl, deviceName }),
+  pairWithLink: (
+    input: string,
+    clientName?: string,
+    fallbackHubUrl?: string,
+    replaceHubUrl?: string,
+  ) =>
+    ipcRenderer.invoke(IPC_INVOKE.hubPairWithLink, {
+      input,
+      clientName,
+      fallbackHubUrl,
+      replaceHubUrl,
+    }),
 
-  unpair: () => ipcRenderer.invoke(IPC_INVOKE.hubUnpair),
+  loginWithOAuth: (hubUrl: string, deviceName?: string, replaceHubUrl?: string) =>
+    ipcRenderer.invoke(IPC_INVOKE.hubLoginWithOAuth, { hubUrl, deviceName, replaceHubUrl }),
 
-  listMyNodes: () => ipcRenderer.invoke(IPC_INVOKE.hubListMyNodes),
+  unpair: (hubUrl?: string) => ipcRenderer.invoke(IPC_INVOKE.hubUnpair, { hubUrl }),
+
+  listMyNodes: (hubUrl?: string) => ipcRenderer.invoke(IPC_INVOKE.hubListMyNodes, { hubUrl }),
 
   connectNode: (daemonId: string, options?: HubConnectNodeOptions) =>
     ipcRenderer.invoke(IPC_INVOKE.hubConnectNode, { daemonId, options }),

@@ -622,6 +622,7 @@ export class ConfigRpcService {
       hubEndpoint: req.hubEndpoint ?? '',
       relayToken: req.relayToken ?? '',
       clear: Boolean(req.clear),
+      replaceHubEndpoint: req.replaceHubEndpoint ?? '',
     };
     return new Promise((resolve, reject) => {
       conn.config.setHubRelayConfig(
@@ -640,6 +641,7 @@ export class ConfigRpcService {
               state: '',
               lastReason: '',
               tokenPrefix: '',
+              hubs: [],
             },
           );
         },
