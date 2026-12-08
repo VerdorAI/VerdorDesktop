@@ -490,7 +490,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
         onOverlayLockChange={setTreeOverlayLocked}
       />
 
-      {/* 5. 固定底部收口区（strict shrink-0；PetWidget 暂不在侧栏底部展示） */}
+      {/* 5. 固定底部收口区（strict shrink-0） */}
       <div
         data-slot="sidebar-footer"
         className="shrink-0 space-y-1.5 border-t border-sidebar-border p-2.5"

@@ -37,7 +37,6 @@ import {
 } from '@/features/chat-timeline';
 import { resetVerdorClientForTests, setVerdorClientForTests } from '@/platform/runtime';
 import { createWebAdapter } from '@/platform/web/adapter';
-import { derivePetMoodFromAppState } from '@/stores/pet.store';
 import { runSessionBootstrapStream, useSessionStore } from '@/stores/session.store';
 import type { BootstrapStepItem } from '@/stores/session/types';
 import { useUiStore } from '@/stores/ui.store';
@@ -574,23 +573,5 @@ describe('0022 新建对话冷启动流式引导与转场组件单元测试', ()
     expect(dockHtml).toContain('待发送 · 等待会话准备就绪后自动发出');
     expect(dockHtml).toContain('取消并退回编辑');
     expect(dockHtml).toContain('帮我重构冷启动转场动效');
-  });
-
-  it('Pet 心情状态机正确响应冷启动三态联动', () => {
-    const base = {
-      connectionStatus: 'connected' as const,
-      connectionError: null,
-      hasActiveSession: false,
-      pendingApprovalCount: 0,
-      turnStatus: 'TURN_STATUS_UNSPECIFIED',
-      hasRunningTool: false,
-      sessionError: null,
-      composerFocused: false,
-    };
-    expect(derivePetMoodFromAppState({ ...base, bootstrapStatus: 'bootstrapping' })).toBe('running');
-    expect(derivePetMoodFromAppState({ ...base, bootstrapStatus: 'auth_required' })).toBe(
-      'approval_needed',
-    );
-    expect(derivePetMoodFromAppState({ ...base, bootstrapStatus: 'failed' })).toBe('error');
   });
 });

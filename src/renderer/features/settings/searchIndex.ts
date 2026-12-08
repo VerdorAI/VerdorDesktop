@@ -17,7 +17,7 @@ export const SETTINGS_NAV_SECTIONS: readonly SettingsNavSectionMeta[] = Object.f
     group: 'preferences',
     groupLabel: '偏好与视觉',
     title: '通用与外观',
-    subtitle: '界面主题、动效节奏、幽篁灵形态与对话阅读排版',
+    subtitle: '界面主题、动效节奏、实况看板形态与对话阅读排版',
     icon: 'palette',
   },
   {
@@ -100,32 +100,6 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchItem[] = Object.freez
     title: '动效档位',
     description: '标准 / 精简 / 关闭 / 跟随系统',
     keywords: ['动效', '动画', '过渡', '减弱', '关闭', 'motion', 'reduced', 'animation'],
-  },
-  {
-    id: 'appearance-pet-placement',
-    sectionId: 'appearance',
-    rowId: 'settings-row-pet-placement',
-    title: '幽篁灵位置',
-    description: '侧栏停靠 / 隐藏',
-    keywords: ['幽篁灵', '桌宠', '侧栏停靠', '隐藏', 'pet', 'spirit', 'docked'],
-  },
-  {
-    id: 'appearance-pet-floating-window',
-    sectionId: 'appearance',
-    rowId: 'settings-row-pet-placement',
-    title: '独立桌面浮窗（幽篁灵）',
-    description: '将幽篁灵显示为独立桌面浮窗并快捷打开',
-    keywords: [
-      '独立桌面浮窗',
-      '桌宠浮窗',
-      '独立浮窗',
-      '桌面浮窗',
-      '悬浮窗',
-      'float',
-      'overlay',
-      'pet window',
-    ],
-    requiresCapability: 'floatPetWindow',
   },
   {
     id: 'appearance-board-placement',
@@ -543,8 +517,6 @@ export function isSettingsItemSupported(
       return capabilities.canProbeLocalDaemon || capabilities.canSpawnSidecar;
     case 'sshTunnel':
       return capabilities.canUseSshTunnel;
-    case 'floatPetWindow':
-      return capabilities.canFloatPetWindow;
     default:
       return true;
   }

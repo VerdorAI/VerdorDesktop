@@ -142,7 +142,7 @@ export function validateSettingsSearch(search: Record<string, unknown>): Setting
  *
  * @remarks
  * 允许业务壳层与功能页（如 `WorkbenchShell`、`ConnectionPage`、`SessionChatPage`、
- * `InspectorPanel`、`SettingsPage`、`PetOverlayPage`）以依赖反转方式接入集中式 Hash 路由树，
+ * `InspectorPanel`、`SettingsPage`）以依赖反转方式接入集中式 Hash 路由树，
  * 同时让单元测试能基于占位槽位直接验证守卫行为而不强依赖全部 UI 渲染。
  */
 export interface VerdorRouteViews {
@@ -160,8 +160,6 @@ export interface VerdorRouteViews {
   WorkspaceView: React.ComponentType;
   /** `/nodes/$nodeId/settings` 设置、Harness 矩阵与脱敏诊断视图。 */
   SettingsView: React.ComponentType;
-  /** `/overlay/pet` 独立透明桌宠悬浮窗视图（仅 Electron 可访问）。 */
-  PetOverlayView: React.ComponentType;
 }
 
 /**
@@ -175,7 +173,6 @@ export const DEFAULT_ROUTE_VIEWS: VerdorRouteViews = {
   SessionView: createPlaceholderSlot('session'),
   WorkspaceView: createPlaceholderSlot('workspace'),
   SettingsView: createPlaceholderSlot('settings'),
-  PetOverlayView: createPlaceholderSlot('pet-overlay'),
 };
 
 /**
@@ -198,7 +195,6 @@ export interface CreateVerdorRouterOptions {
  * 5. `/nodes/$nodeId/sessions/$sessionId`：若目标会话非当前活跃会话，自动触发 `selectSession`；
  * 6. `/nodes/$nodeId/workspace`：同步工作区检查器页签并异步拉取当前工作区 Git 与 Worktree 状态；
  * 7. `/nodes/$nodeId/settings`：渲染设置与诊断页；
- * 8. `/overlay/pet`：受 `canFloatPetWindow` 能力保护，纯 Web 运行时直接重定向回 `/`（进而落入 `/connect`）。
  *
  * @param customViews - 按需覆盖默认占位槽位的真实组件视图映射
  * @param options - 路由器构造选项（如自定义历史实现）
@@ -351,25 +347,6 @@ export function createVerdorRouter(
     },
   });
 
-  // 8. `/overlay/pet` — 独立透明桌面桌宠悬浮窗路由（仅 Electron 环境可用）
-  const petOverlayRoute = createRoute({
-    getParentRoute: () => rootRoute,
-    path: '/overlay/pet',
-    beforeLoad: () => {
-      const caps = getPlatformCapabilities();
-      if (!caps.canFloatPetWindow) {
-        throw redirect({
-          to: '/connect',
-          replace: true,
-        });
-      }
-    },
-    component: () => {
-      const PetOverlayComponent = views.PetOverlayView;
-      return <PetOverlayComponent />;
-    },
-  });
-
   const routeTree = rootRoute.addChildren([
     indexRoute,
     connectRoute,
@@ -379,7 +356,6 @@ export function createVerdorRouter(
       workspaceRoute,
       settingsRoute,
     ]),
-    petOverlayRoute,
   ]);
 
   const history =

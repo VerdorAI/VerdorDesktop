@@ -28,7 +28,6 @@ describe('platform/capabilities Electron vs Web matrix', () => {
     expect(caps.canSpawnSidecar).toBe(true);
     expect(caps.canUseSshTunnel).toBe(true);
     expect(caps.canSelectLocalDir).toBe(true);
-    expect(caps.canFloatPetWindow).toBe(true);
     expect(caps.canEmbedNativeBrowser).toBe(true);
     expect(caps.canAttachPty).toBe(true);
     expect(caps.canAutoEnumerateLocalFonts).toBe(true);
@@ -50,7 +49,6 @@ describe('platform/capabilities Electron vs Web matrix', () => {
     expect(caps.canSpawnSidecar).toBe(false);
     expect(caps.canUseSshTunnel).toBe(false);
     expect(caps.canSelectLocalDir).toBe(false);
-    expect(caps.canFloatPetWindow).toBe(false);
     expect(caps.canEmbedNativeBrowser).toBe(false);
     expect(caps.canAttachPty).toBe(true);
     expect(caps.canAutoEnumerateLocalFonts).toBe(false);
@@ -66,7 +64,7 @@ describe('platform/capabilities Electron vs Web matrix', () => {
 
     setSimulatedRuntimeOverride('electron');
     expect(detectRuntime()).toBe('electron');
-    expect(getPlatformCapabilities().canFloatPetWindow).toBe(true);
+    expect(getPlatformCapabilities().canEmbedNativeBrowser).toBe(true);
   });
 });
 
@@ -191,14 +189,6 @@ describe('app/routes capability & connection guards', () => {
 
     expect(router.state.location.pathname).toBe('/connect');
     expect(router.state.location.search).toEqual({ mode: 'remote' });
-  });
-
-  it('redirects /overlay/pet back to /connect when canFloatPetWindow is false in Web runtime', async () => {
-    const history = createMemoryHistory({ initialEntries: ['/overlay/pet'] });
-    const router = createVerdorRouter(undefined, { history });
-    await router.load();
-
-    expect(router.state.location.pathname).toBe('/connect');
   });
 
   it('redirects disconnected /nodes/$nodeId to /connect and allows connected node', async () => {

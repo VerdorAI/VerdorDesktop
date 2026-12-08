@@ -5,7 +5,6 @@ import {
   evaluateHarnessCapabilities,
   evaluateHarnessFeature,
 } from '@/entities/harness/capabilities';
-import { derivePetMoodFromAppState } from '@/stores/pet.store';
 
 const BAMBOO_HARNESS: HarnessInfo__Output = {
   kind: 'HARNESS_KIND_BAMBOO',
@@ -194,85 +193,5 @@ describe('entities/harness/capabilities honest degradation & matrix', () => {
 
     const steerRow = matrix.rows.find((r) => r.feature === 'steer');
     expect(steerRow?.cells.map((c) => c.supported)).toEqual([true, false, true, false]);
-  });
-});
-
-describe('stores/pet 6-state event-driven mood machine', () => {
-  it('derives all 6 moods with strict priority: approval_needed > error > thinking/running > listening > idle', () => {
-    expect(
-      derivePetMoodFromAppState({
-        connectionStatus: 'connected',
-        connectionError: null,
-        hasActiveSession: true,
-        pendingApprovalCount: 1,
-        turnStatus: 'TURN_STATUS_FAILED',
-        hasRunningTool: true,
-        sessionError: 'boom',
-      }),
-    ).toBe('approval_needed');
-
-    expect(
-      derivePetMoodFromAppState({
-        connectionStatus: 'error',
-        connectionError: 'network down',
-        hasActiveSession: false,
-        pendingApprovalCount: 0,
-        turnStatus: 'TURN_STATUS_UNSPECIFIED',
-        hasRunningTool: false,
-        sessionError: null,
-      }),
-    ).toBe('error');
-
-    expect(
-      derivePetMoodFromAppState({
-        connectionStatus: 'connected',
-        connectionError: null,
-        hasActiveSession: true,
-        pendingApprovalCount: 0,
-        turnStatus: 'TURN_STATUS_RUNNING',
-        lastItemKind: 'thinking',
-        hasRunningTool: false,
-        sessionError: null,
-      }),
-    ).toBe('thinking');
-
-    expect(
-      derivePetMoodFromAppState({
-        connectionStatus: 'connected',
-        connectionError: null,
-        hasActiveSession: true,
-        pendingApprovalCount: 0,
-        turnStatus: 'TURN_STATUS_RUNNING',
-        lastItemKind: 'assistant',
-        hasRunningTool: true,
-        sessionError: null,
-      }),
-    ).toBe('running');
-
-    expect(
-      derivePetMoodFromAppState({
-        connectionStatus: 'connected',
-        connectionError: null,
-        hasActiveSession: true,
-        pendingApprovalCount: 0,
-        turnStatus: 'TURN_STATUS_COMPLETED',
-        hasRunningTool: false,
-        sessionError: null,
-        composerFocused: true,
-      }),
-    ).toBe('listening');
-
-    expect(
-      derivePetMoodFromAppState({
-        connectionStatus: 'connected',
-        connectionError: null,
-        hasActiveSession: false,
-        pendingApprovalCount: 0,
-        turnStatus: 'TURN_STATUS_COMPLETED',
-        hasRunningTool: false,
-        sessionError: null,
-        composerFocused: false,
-      }),
-    ).toBe('idle');
   });
 });

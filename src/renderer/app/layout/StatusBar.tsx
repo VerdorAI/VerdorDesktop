@@ -5,7 +5,6 @@
 import * as React from 'react';
 import { StatusIndicator, type StatusKind } from '@/components/common';
 import { HarnessBrandIcon } from '@/components/icons';
-import { PetWidget } from '@/features/pet';
 import { cn } from '@/lib/utils';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useSessionStore } from '@/stores/session.store';
@@ -18,12 +17,6 @@ import { useSessionStore } from '@/stores/session.store';
  * {@link StatusBar} 的组件属性接口。
  */
 export interface StatusBarProps {
-  /**
-   * 是否在状态栏右侧停靠展示 0fps 紧凑型桌宠组件（`PetWidget`）。
-   *
-   * @defaultValue true
-   */
-  showPet?: boolean;
   /** 可选追加至底部栏容器的自定义样式类名。 */
   className?: string;
 }
@@ -33,10 +26,10 @@ export interface StatusBarProps {
  *
  * @remarks
  * 采用语义化 `<footer>` 元素（`data-slot="status-bar"`），左侧显示节点连接状态、主机名或传输标签
- * 与守护进程 `daemonEpoch` 短标识；右侧显示当前会话绑定的执行引擎（Harness）品牌图标，并可选停靠
- * 紧凑形态的 `PetWidget`。仅依赖全局 Store 与内部 `React.useMemo`，无需额外注入专用 Context。
+ * 与守护进程 `daemonEpoch` 短标识；右侧显示当前会话绑定的执行引擎（Harness）品牌图标。
+ * 仅依赖全局 Store 与内部 `React.useMemo`，无需额外注入专用 Context。
  */
-export const StatusBar: React.FC<StatusBarProps> = ({ showPet = true, className }) => {
+export const StatusBar: React.FC<StatusBarProps> = ({ className }) => {
   const connection = useConnectionStore((s) => s.connection);
   const session = useSessionStore((s) => s.view.session);
 
@@ -83,8 +76,6 @@ export const StatusBar: React.FC<StatusBarProps> = ({ showPet = true, className 
             </span>
           </span>
         ) : null}
-
-        {showPet ? <PetWidget variant="compact" /> : null}
       </div>
     </footer>
   );

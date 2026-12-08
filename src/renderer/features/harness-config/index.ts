@@ -3,7 +3,7 @@
  *
  * @remarks
  * 本模块运行于浏览器/渲染进程，承载应用的集中设置面板及引擎/节点可观测性视图。
- * 依赖 `useUiStore`（主题、动效档位、按需诊断弹窗开关）、`usePetStore`（幽篁灵停靠/浮窗切换）、
+ * 依赖 `useUiStore`（主题、动效档位、按需诊断弹窗开关）、
  * `useConnectionStore`（读取当前节点探测到的 Harness 列表与连接握手信息）以及统一运行时能力
  * 入口 `getVerdorClient` / `getPlatformCapabilities`。
  *

@@ -17,8 +17,6 @@
  *   管理后台任务与交互式 PTY 终端实例、抽屉尺寸及视口占用同步；
  * - 壳层界面域（`./ui.store`）：{@link useUiStore}、{@link computeCorridorInsets}、
  *   {@link selectPaneOccludedForBrowser}，维护主题/动效、左侧边栏、右侧双分栏、Sheet 几何与全局浮层遮挡；
- * - 桌宠域（`./pet.store`）：{@link usePetStore}、{@link derivePetMoodFromAppState}，
- *   以零轮询事件驱动方式推导桌宠六态心情与气泡提示；
  * - 插件域（`./plugin.store`）：{@link usePluginStore}，
  *   管理插件清单、信任审批、SDUI 视图缓存增量协商与 `ui.right_side@v1` 槽位同步。
  *
@@ -44,7 +42,6 @@ export * from './session.store';
 export * from './workspace.store';
 export * from './terminal.store';
 export * from './ui.store';
-export * from './pet.store';
 export * from './plugin.store';
 export * from './project.store';
 export * from './browser.store';

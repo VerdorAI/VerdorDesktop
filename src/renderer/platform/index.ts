@@ -37,7 +37,7 @@
  * const caps = getPlatformCapabilities(runtime);
  * const client = getVerdorClient();
  * const unsub = client.onConnectionState((state) => {
- *   console.info(runtime, caps.canFloatPetWindow, state.status);
+ *   console.info(runtime, caps.canEmbedNativeBrowser, state.status);
  * });
  * unsub();
  * ```

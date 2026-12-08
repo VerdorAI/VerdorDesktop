@@ -22,7 +22,6 @@ src/renderer/features/
 ├── plugins/              # 插件视图（SDUI / Iframe）与授权管理 UI
 ├── workspace-inspector/  # 全屏工作区检查器（变更 diff / Worktree / 检查点）
 ├── harness-config/       # SettingsPage（项目、Harness 开关、模型与诊断）
-└── pet/                  # 桌面宠物特性面板（受能力矩阵 canFloatPetWindow 门控）
 ```
 
 ## 导航指南

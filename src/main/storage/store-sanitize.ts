@@ -148,9 +148,6 @@ export function sanitizePreferences(
   if (typeof input.sidebarOpen === 'boolean') {
     sanitized.sidebarOpen = input.sidebarOpen;
   }
-  if (input.petPlacement !== undefined && VALID_PET_PLACEMENTS.has(input.petPlacement)) {
-    sanitized.petPlacement = input.petPlacement;
-  }
 
   // v2 浮动工作台右栏偏好（严格白名单校验，禁止携带密钥）
   if (typeof input.rightOpen === 'boolean') {
@@ -313,11 +310,6 @@ const VALID_MOTION_MODES = new Set<NonNullable<DesktopPreferences['motionMode']>
   'full',
   'reduced',
   'off',
-]);
-const VALID_PET_PLACEMENTS = new Set<NonNullable<DesktopPreferences['petPlacement']>>([
-  'docked',
-  'overlay',
-  'hidden',
 ]);
 const VALID_RIGHT_MODULES = new Set<RightSideModuleId>([
   'git',

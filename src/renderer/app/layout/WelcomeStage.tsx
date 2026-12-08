@@ -29,7 +29,6 @@ import {
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
-import { usePetStore } from '@/stores/pet.store';
 import { sanitizeWorkspaceRpcRoot, useProjectStore } from '@/stores/project.store';
 import {
   runSessionBootstrapStream,
@@ -345,7 +344,6 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
         settleSubmitOutcome('skipped');
       }
       setActiveBootstrapHeader(null);
-      usePetStore.getState().syncPetMoodFromAppState();
     };
   }, [setActiveBootstrapHeader, setWelcomeDraftMarkup, settleSubmitOutcome]);
 
@@ -422,7 +420,6 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
         providerName: frozen.providerName,
         status: 'bootstrapping',
       });
-      usePetStore.getState().syncPetMoodFromAppState();
 
       let latestSteps: readonly BootstrapStepItem[] = [];
       let latestFallback = false;
@@ -474,7 +471,6 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
               providerName: frozen.providerName,
               status: 'auth_required',
             });
-            usePetStore.getState().syncPetMoodFromAppState();
           },
           onError: (err) => {
             if (activeTokenRef.current !== token) return;
@@ -499,7 +495,6 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                 providerName: frozen.providerName,
                 status: 'auth_required',
               });
-              usePetStore.getState().syncPetMoodFromAppState();
               return;
             }
             const errMsg = sanitizeBootstrapCopyText(err.message) || '激活会话环境失败';
@@ -534,7 +529,6 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
               providerName: frozen.providerName,
               status: 'failed',
             });
-            usePetStore.getState().syncPetMoodFromAppState();
           },
           onReady: (created: SessionSummary__Output, isFallback: boolean) => {
             if (activeTokenRef.current !== token) return;
@@ -622,7 +616,6 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                 }
                 completedDispatchedRef.current = true;
                 setActiveBootstrapHeader(null);
-                usePetStore.getState().syncPetMoodFromAppState();
                 submittingRef.current = false;
                 settleSubmitOutcome('sent');
 
@@ -640,7 +633,6 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                 if (activeTokenRef.current !== token) return;
                 submittingRef.current = false;
                 setActiveBootstrapHeader(null);
-                usePetStore.getState().syncPetMoodFromAppState();
                 settleSubmitOutcome('failed');
                 setError(
                   dispatchErr instanceof Error ? dispatchErr.message : String(dispatchErr),
@@ -680,7 +672,6 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
     setError(null);
     setBootstrapPhase('idle');
     setActiveBootstrapHeader(null);
-    usePetStore.getState().syncPetMoodFromAppState();
     settleSubmitOutcome('skipped');
   }, [frozenTurn, restoreFrozenTurnToEditor, setActiveBootstrapHeader, settleSubmitOutcome]);
 

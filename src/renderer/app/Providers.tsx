@@ -8,7 +8,6 @@ import { resolveMotionConfigReduced } from '@/lib/motion';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
 import { useBrowserStore } from '@/stores/browser.store';
 import { useConnectionStore } from '@/stores/connection.store';
-import { usePetStore } from '@/stores/pet.store';
 import { usePluginStore } from '@/stores/plugin.store';
 import { sanitizeWorkspaceRpcRoot, useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
@@ -39,8 +38,6 @@ export interface ProvidersProps {
  * 2. **底层推送流桥接**：订阅 {@link getVerdorClient} 的 5 条单向事件流（`onConnectionState`、
  *    `onSessionFrame`、`onSessionSnapshotRefresh`、`onBackgroundFrame`、`onNotice`），统一抹平 Electron IPC
  *    与纯 Web Connect-Web 的差异；当连接迁至 `'disconnected'` 时级联调用会话/工作区/终端/插件 Store 的 `reset()`。
- * 3. **零轮询桌宠心情同步**：订阅 {@link useConnectionStore} 与 {@link useSessionStore} 的变更回调，
- *    通过 `usePetStore.getState().syncPetMoodFromAppState()` 即时推导 6 态心情。
  * 4. **窗口回焦校对与系统媒体监听**：注册 `document.visibilitychange`、`window.focus` 触发
  *    工作区文件与 Git 状态 SWR 校对，保持离开窗口期间动画与流式输出持续运行，并监听系统浅/暗色主题与减弱动效偏好切换。
  *
@@ -77,9 +74,6 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
         if (typeof prefs.terminalHeight === 'number' && prefs.terminalHeight > 0) {
           useTerminalStore.setState({ drawerHeight: prefs.terminalHeight });
         }
-        if (prefs.petPlacement) {
-          usePetStore.getState().setPlacement(prefs.petPlacement);
-        }
         return prefs;
       });
 
@@ -104,7 +98,6 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
             void useWorkspaceStore.getState().loadWorkspaceGit(activeWsRoot, { silent: true });
           }
         }
-        usePetStore.getState().syncPetMoodFromAppState();
         return state;
       });
 
@@ -112,7 +105,7 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
     void Promise.all([prefsPromise, connPromise]).then(([prefs, state]) => {
       if (cancelled) return;
       const initialHash = initialHashRef.current;
-      if (initialHash.startsWith('#/connect') || initialHash.startsWith('#/overlay/pet')) {
+      if (initialHash.startsWith('#/connect')) {
         return;
       }
       const caps = getPlatformCapabilities();
@@ -159,7 +152,6 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
         usePluginStore.getState().reset();
         useBrowserStore.getState().reset();
       }
-      usePetStore.getState().syncPetMoodFromAppState();
     });
 
     const unsubSessionFrame = client.onSessionFrame((frame) => {
@@ -176,7 +168,6 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
 
     const unsubSnapshotRefresh = client.onSessionSnapshotRefresh((payload) => {
       useSessionStore.getState().applySnapshotRefresh(payload);
-      usePetStore.getState().syncPetMoodFromAppState();
     });
 
     const unsubBackgroundFrame = client.onBackgroundFrame((frame) => {
@@ -185,7 +176,6 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
 
     const unsubStreamError = client.onStreamError((info) => {
       useSessionStore.getState().handleStreamError(info);
-      usePetStore.getState().syncPetMoodFromAppState();
     });
 
     const unsubNotice = client.onNotice((frame) => {
@@ -198,16 +188,11 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
         const { workspaceRoot, changedDirs, gitChanged } = frame.workspaceFsChanged;
         void useWorkspaceStore.getState().invalidateDirectories(workspaceRoot, changedDirs, gitChanged);
       }
-      usePetStore.getState().syncPetMoodFromAppState();
     });
 
-    // 3. 事件驱动（零轮询定时器）同步 6 态桌宠心情状态机与活跃会话虚拟项目聚焦。
-    const unsubPetFromConn = useConnectionStore.subscribe(() => {
-      usePetStore.getState().syncPetMoodFromAppState();
-    });
+    // 3. 事件驱动同步活跃会话虚拟项目聚焦。
     let lastSyncedSessionKey = '';
-    const unsubPetFromSession = useSessionStore.subscribe((state) => {
-      usePetStore.getState().syncPetMoodFromAppState();
+    const unsubSessionFocus = useSessionStore.subscribe((state) => {
       const session = state.view.session;
       const key = session ? `${session.sessionId}::${session.projectId || ''}::${session.workspaceRoot || ''}` : '';
       if (key !== lastSyncedSessionKey) {
@@ -303,8 +288,7 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
       unsubBackgroundFrame();
       unsubStreamError();
       unsubNotice();
-      unsubPetFromConn();
-      unsubPetFromSession();
+      unsubSessionFocus();
 
       if (focusRefreshTimer !== null) {
         clearTimeout(focusRefreshTimer);

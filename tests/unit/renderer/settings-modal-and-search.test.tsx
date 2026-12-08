@@ -311,14 +311,9 @@ describe('Settings Modal 状态流转、快捷键与跨 7 域搜索', () => {
     },
   );
 
-  it('searchSettingsItems 在纯 Web 能力下自动剔除 floatPetWindow / localDaemonControl / sshTunnel 条目', () => {
+  it('searchSettingsItems 在纯 Web 能力下自动剔除 localDaemonControl / sshTunnel 条目', () => {
     const electronCaps = createPlatformCapabilities('electron');
     const webCaps = createPlatformCapabilities('web');
-
-    expect(searchSettingsItems('独立桌面浮窗', electronCaps).map((i) => i.id)).toContain(
-      'appearance-pet-floating-window',
-    );
-    expect(searchSettingsItems('独立桌面浮窗', webCaps)).toEqual([]);
 
     expect(searchSettingsItems('本机服务启动方式', electronCaps).map((i) => i.id)).toContain(
       'devices-local-launch-mode',

@@ -10,8 +10,7 @@
  * - **生命周期与单实例锁**：{@link acquireSingleInstanceLock}、{@link registerAppLifecycle}、
  *   {@link AppLifecycleDependencies}；
  * - **窗口与沙盒隔离**：{@link WindowManager}、{@link WindowManagerOptions}、
- *   {@link PetOverlayOptions}；
- * - **原生应用菜单**：{@link setupApplicationMenu}、{@link ApplicationMenuOptions}；
+ *  * - **原生应用菜单**：{@link setupApplicationMenu}、{@link ApplicationMenuOptions}；
  * - **系统托盘骨架**：{@link TrayManager}、{@link TrayManagerOptions}、
  *   {@link TrayConnectionStatus}。
  *
@@ -65,6 +64,5 @@ export {
 } from './tray';
 export {
   WindowManager,
-  type PetOverlayOptions,
   type WindowManagerOptions,
 } from './window-manager';

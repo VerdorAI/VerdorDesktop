@@ -23,7 +23,7 @@ src/renderer/platform/
 | 任务 | 位置 | 说明 |
 | --- | --- | --- |
 | 获取统一客户端或能力矩阵 | `index.ts` | 唯一推荐入口：`getVerdorClient` / `getPlatformCapabilities` |
-| 调整桌面与 Web 能力差异 | `capabilities.ts` | 严格区分 `canFloatPetWindow`、本地目录选择、传输模式 |
+| 调整桌面与 Web 能力差异 | `capabilities.ts` | 严格区分本机服务探测、本地目录选择、原生浏览器嵌入与传输模式 |
 | 修改 Electron IPC 适配实现 | `electron-adapter.ts` | 消费 `window.verdor`（契约见 `../../shared/contracts/desktop-api.ts`） |
 | 修改纯 Web 传输或流微批 | `web-adapter.ts` | `textDelta`/`thinkingDelta` 16–32ms 微批合并，销毁调用 `dispose()` |
 

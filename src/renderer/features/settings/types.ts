@@ -12,7 +12,7 @@ import type { SettingsSectionId } from '@/stores/ui.store';
 export type SettingsCategoryGroupId = 'preferences' | 'workspace' | 'system';
 
 /** 设置项按平台运行时裁剪的能力门控键名。 */
-export type SettingsCapabilityGate = 'localDaemonControl' | 'sshTunnel' | 'floatPetWindow';
+export type SettingsCapabilityGate = 'localDaemonControl' | 'sshTunnel';
 
 // ==============================
 // 导出导览元数据与检索条目接口

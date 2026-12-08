@@ -142,11 +142,8 @@ export const QuitGuardHud: React.FC<QuitGuardHudProps> = ({ stateOverride, class
   const isWindowVisible = useUiStore((s) => s.isWindowVisible);
   const capsuleRef = React.useRef<HTMLDivElement | null>(null);
 
-  const isPetOverlayRoute =
-    typeof window !== 'undefined' && window.location.hash.startsWith('#/overlay/pet');
-
   React.useEffect(() => {
-    if (stateOverride !== undefined || isPetOverlayRoute) {
+    if (stateOverride !== undefined) {
       return;
     }
     let unsub: (() => void) | undefined;
@@ -161,10 +158,10 @@ export const QuitGuardHud: React.FC<QuitGuardHudProps> = ({ stateOverride, class
     return () => {
       unsub?.();
     };
-  }, [stateOverride, isPetOverlayRoute]);
+  }, [stateOverride]);
 
   const activeState = stateOverride !== undefined ? stateOverride : subscribedState;
-  const visible = Boolean(activeState && activeState.phase !== 'idle') && !isPetOverlayRoute;
+  const visible = Boolean(activeState && activeState.phase !== 'idle');
   const effectiveMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
 
   const [ratios, setRatios] = React.useState(() =>
@@ -218,10 +215,6 @@ export const QuitGuardHud: React.FC<QuitGuardHudProps> = ({ stateOverride, class
       clearInlineMotionFilter(capsuleRef.current);
     }
   }, [motionPreset.enabled]);
-
-  if (isPetOverlayRoute) {
-    return null;
-  }
 
   const phase = activeState?.phase ?? 'idle';
   const isMac = (activeState?.platform ?? 'darwin') === 'darwin';

@@ -77,10 +77,6 @@ const LazySettingsView = createLazyRouteView(() =>
   import('@/features/harness-config').then((mod) => ({ default: mod.SettingsPage })),
 );
 
-const LazyPetOverlayView = createLazyRouteView(() =>
-  import('@/features/pet/PetOverlayPage').then((mod) => ({ default: mod.PetOverlayPage })),
-);
-
 const SessionRouteView: React.FC = () => {
   const handleOpenProjectSettings = React.useCallback(() => {
     useUiStore.getState().openSettingsModal('projects');
@@ -101,7 +97,6 @@ const appRouter = createVerdorRouter({
   SessionView: SessionRouteView,
   WorkspaceView: WorkspacePage,
   SettingsView: LazySettingsView,
-  PetOverlayView: LazyPetOverlayView,
 });
 
 // 挂载集中式路由器，并在应用首屏连接态水合完成后执行一次性的默认入口自动导航。
@@ -119,7 +114,7 @@ const AppRouterHost: React.FC = () => {
     if (startupSyncDoneRef.current) return;
 
     const initialHash = initialHashRef.current;
-    if (initialHash.startsWith('#/connect') || initialHash.startsWith('#/overlay/pet')) {
+    if (initialHash.startsWith('#/connect')) {
       startupSyncDoneRef.current = true;
       return;
     }

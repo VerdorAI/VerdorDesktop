@@ -848,8 +848,6 @@ export interface DesktopPreferences {
   inspectorOpen?: boolean;
   /** 左侧边栏是否处于展开状态。 */
   sidebarOpen?: boolean;
-  /** 桌面端看板伴侣（Pet）的停靠或浮窗显示位置。 */
-  petPlacement?: 'docked' | 'overlay' | 'hidden';
   /** v2 工作台右侧扩展面板（Right Side）展开状态开关。 */
   rightOpen?: boolean;
   /** v2 工作台右侧面板基准宽度（像素），主进程会钳位至 `>= 340`（上限 `960`）。 */

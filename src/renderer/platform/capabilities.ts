@@ -50,8 +50,6 @@ export interface PlatformCapabilities {
   readonly canUseSshTunnel: boolean;
   /** 是否允许调起系统原生目录选择对话框。 */
   readonly canSelectLocalDir: boolean;
-  /** 是否允许打开独立悬浮桌宠（Floating Pet）桌面窗口。 */
-  readonly canFloatPetWindow: boolean;
   /** 是否支持嵌入 Electron 主进程原生 `WebContentsView` 浏览器预览视图。 */
   readonly canEmbedNativeBrowser: boolean;
   /** 是否支持附着到守护进程交互式 PTY 终端并接收流式输出。 */
@@ -150,7 +148,6 @@ export function createPlatformCapabilities(runtime: RuntimeKind): PlatformCapabi
       canSpawnSidecar: true,
       canUseSshTunnel: true,
       canSelectLocalDir: true,
-      canFloatPetWindow: true,
       canEmbedNativeBrowser: true,
       canAttachPty: true,
       canAutoEnumerateLocalFonts: true,
@@ -164,7 +161,6 @@ export function createPlatformCapabilities(runtime: RuntimeKind): PlatformCapabi
     canSpawnSidecar: false,
     canUseSshTunnel: false,
     canSelectLocalDir: false,
-    canFloatPetWindow: false,
     canEmbedNativeBrowser: false,
     canAttachPty: true,
     canAutoEnumerateLocalFonts: false,

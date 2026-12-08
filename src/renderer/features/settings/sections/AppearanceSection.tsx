@@ -3,11 +3,7 @@
  */
 
 import * as React from 'react';
-import { useRouter } from '@tanstack/react-router';
-import { ArrowRight, ExternalLink } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { getPlatformCapabilities } from '@/platform/runtime';
-import { usePetStore, type PetPlacement } from '@/stores/pet.store';
+import { ArrowRight } from 'lucide-react';
 import {
   useUiStore,
   type BoardPlacement,
@@ -94,11 +90,9 @@ const BOARD_PLACEMENT_OPTIONS: readonly SettingsSegmentOption<BoardPlacement>[] 
  *
  * @remarks
  * 顶部嵌入 {@link LiveAtelierDeskPreview}，下方依次收敛「视觉与交互节奏」与「对话阅读与排版」
- * 两大同心圆角分组卡片，并在纯 Web 宿主下自动裁剪桌面独占的幽篁灵独立浮窗选项。
+ * 两大同心圆角分组卡片。
  */
 export const AppearanceSection: React.FC<AppearanceSectionProps> = ({ focusRowId }) => {
-  const router = useRouter({ warn: false });
-
   const theme = useUiStore((s) => s.theme);
   const setTheme = useUiStore((s) => s.setTheme);
   const motionMode = useUiStore((s) => s.motionMode);
@@ -120,39 +114,6 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({ focusRowId
   const floatingBoardWidthPx = useUiStore((s) => s.floatingBoardWidthPx);
   const setFloatingBoardWidthPx = useUiStore((s) => s.setFloatingBoardWidthPx);
 
-  const petPlacement = usePetStore((s) => s.placement);
-  const setPetPlacement = usePetStore((s) => s.setPlacement);
-
-  const capabilities = getPlatformCapabilities();
-
-  const petOptions = React.useMemo<readonly SettingsSegmentOption<PetPlacement>[]>(
-    () =>
-      capabilities.canFloatPetWindow
-        ? [
-            { value: 'docked', label: '侧栏停靠', dataSlot: 'settings-pet-docked-option' },
-            {
-              value: 'overlay',
-              label: '独立桌面浮窗',
-              dataSlot: 'settings-pet-overlay-option',
-            },
-            { value: 'hidden', label: '隐藏', dataSlot: 'settings-pet-hidden-option' },
-          ]
-        : [
-            { value: 'docked', label: '侧栏停靠', dataSlot: 'settings-pet-docked-option' },
-            { value: 'hidden', label: '隐藏', dataSlot: 'settings-pet-hidden-option' },
-          ],
-    [capabilities.canFloatPetWindow],
-  );
-
-  const handleOpenPetOverlay = () => {
-    useUiStore.getState().closeSettingsModal();
-    if (router) {
-      void router.navigate({ to: '/overlay/pet' });
-    } else if (typeof window !== 'undefined') {
-      window.location.hash = '#/overlay/pet';
-    }
-  };
-
   return (
     <div
       data-slot="settings-appearance-section"
@@ -168,7 +129,7 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({ focusRowId
       {/* 视觉与交互节奏 */}
       <SettingsGroupCard
         title="视觉与交互节奏"
-        description="即时联动工作台明暗主题、动效舒适度与幽篁灵静伴形态"
+        description="即时联动工作台明暗主题、动效舒适度与实况看板形态"
         dataSlot="settings-appearance-visual-card"
       >
         <SettingsRow
@@ -199,36 +160,6 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({ focusRowId
             onChange={setMotionMode}
             ariaLabel="动效档位"
           />
-        </SettingsRow>
-
-        <SettingsRow
-          rowId="settings-row-pet-placement"
-          focused={focusRowId === 'settings-row-pet-placement'}
-          dataSlot="settings-pet-placement"
-          title="幽篁灵位置"
-          description="默认停靠在侧栏底部，安静陪伴你的工作流"
-        >
-          <div className="flex flex-wrap items-center gap-2">
-            <SettingsSegmentedControl
-              value={petPlacement}
-              options={petOptions}
-              onChange={setPetPlacement}
-              ariaLabel="幽篁灵位置"
-            />
-            {capabilities.canFloatPetWindow && petPlacement === 'overlay' ? (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                data-slot="settings-pet-open-overlay-btn"
-                onClick={handleOpenPetOverlay}
-                className="h-7 rounded-md px-2.5 text-[12px]"
-              >
-                <ExternalLink className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                <span>打开浮窗</span>
-              </Button>
-            ) : null}
-          </div>
         </SettingsRow>
 
         <SettingsRow

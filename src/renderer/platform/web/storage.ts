@@ -68,7 +68,6 @@ function createDefaultPreferences(): DesktopPreferences {
     pinnedSessionIds: [],
     localSessionAliases: {},
     sidebarOpen: true,
-    petPlacement: 'docked',
     markdownPreset: 'crisp',
     markdownScale: 'md',
     markdownStreamingStyle: 'smooth',

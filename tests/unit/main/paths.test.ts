@@ -113,7 +113,6 @@ describe('main/daemon/paths & storage/desktop-store', () => {
       inspectorWidth: 420,
       inspectorOpen: true,
       sidebarOpen: false,
-      petPlacement: 'docked',
       onboardingCompleted: true,
       localLaunchMode: 'persistent',
       updateChannel: 'beta',
@@ -127,7 +126,6 @@ describe('main/daemon/paths & storage/desktop-store', () => {
     expect(updated.inspectorWidth).toBe(420);
     expect(updated.inspectorOpen).toBe(true);
     expect(updated.sidebarOpen).toBe(false);
-    expect(updated.petPlacement).toBe('docked');
     expect(updated.onboardingCompleted).toBe(true);
     expect(updated.localLaunchMode).toBe('persistent');
     expect(updated.updateChannel).toBe('beta');

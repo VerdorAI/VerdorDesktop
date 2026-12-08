@@ -46,33 +46,7 @@ export interface WindowManagerOptions {
 }
 
 /**
- * `[Main]` 预留的桌面桌宠浮层窗口（`#/overlay/pet`）创建选项。
- */
-export interface PetOverlayOptions {
-  /**
-   * 浮层窗口初始宽度（像素）。
-   *
-   * @defaultValue 220
-   */
-  width?: number;
-
-  /**
-   * 浮层窗口初始高度（像素）。
-   *
-   * @defaultValue 220
-   */
-  height?: number;
-
-  /**
-   * 浮层窗口是否始终置顶显示。
-   *
-   * @defaultValue true
-   */
-  alwaysOnTop?: boolean;
-}
-
-/**
- * `[Main]` 管理 Electron 主工作台窗口与预留桌宠透明浮层窗口的生命周期与安全边界。
+ * `[Main]` 管理 Electron 主工作台窗口的生命周期与安全边界。
  *
  * @remarks
  * 安全与平台行为契约：
@@ -95,7 +69,6 @@ export class WindowManager {
 
   private readonly browserSurfaces?: BrowserSurfaceManager;
   private mainWindow: BrowserWindow | null = null;
-  private petOverlayWindow: BrowserWindow | null = null;
   private saveBoundsTimer: ReturnType<typeof setTimeout> | null = null;
 
   /**
@@ -122,17 +95,6 @@ export class WindowManager {
    */
   public getMainWindow(): BrowserWindow | null {
     return this.mainWindow && !this.mainWindow.isDestroyed() ? this.mainWindow : null;
-  }
-
-  /**
-   * 获取当前存活的桌宠透明浮层窗口实例。
-   *
-   * @returns 浮层窗口存在且未销毁时返回该 {@link BrowserWindow}，否则返回 `null`
-   */
-  public getPetOverlayWindow(): BrowserWindow | null {
-    return this.petOverlayWindow && !this.petOverlayWindow.isDestroyed()
-      ? this.petOverlayWindow
-      : null;
   }
 
   private createStrictWebPreferences(): NonNullable<BrowserWindowConstructorOptions['webPreferences']> {
@@ -290,65 +252,13 @@ export class WindowManager {
     return this.createMainWindow();
   }
 
-  /**
-   * 打开预留的可选透明桌宠浮层窗口（加载共享 Hash 路由 `#/overlay/pet`）。
-   *
-   * @remarks
-   * 若浮层窗口已存活，直接显示并返回既有实例；新建窗口固定采用无边框透明置顶样式，
-   * 同样受严格沙盒 `webPreferences` 约束。
-   *
-   * @param options - 浮层尺寸与置顶行为可选配置
-   * @returns 浮层 {@link BrowserWindow} 实例
-   */
-  public openPetOverlayWindow(options: PetOverlayOptions = {}): BrowserWindow {
-    const existing = this.getPetOverlayWindow();
-    if (existing) {
-      existing.show();
-      return existing;
-    }
-
-    const overlay = new BrowserWindow({
-      width: options.width ?? DEFAULT_PET_WIDTH,
-      height: options.height ?? DEFAULT_PET_HEIGHT,
-      frame: false,
-      transparent: true,
-      resizable: false,
-      hasShadow: false,
-      skipTaskbar: true,
-      alwaysOnTop: options.alwaysOnTop ?? true,
-      webPreferences: this.createStrictWebPreferences(),
-    });
-
-    this.loadRouteIntoWindow(overlay, '#/overlay/pet');
-
-    overlay.on('closed', () => {
-      if (this.petOverlayWindow === overlay) {
-        this.petOverlayWindow = null;
-      }
-    });
-
-    this.petOverlayWindow = overlay;
-    return overlay;
-  }
-
-  /**
-   * 幂等关闭桌宠浮层窗口并清空内部引用。
-   */
-  public closePetOverlayWindow(): void {
-    const overlay = this.getPetOverlayWindow();
-    if (overlay) {
-      overlay.close();
-      this.petOverlayWindow = null;
-    }
-  }
-
   /** 释放主窗口的原生浏览器视图，重复调用安全。 */
   public disposeBrowserSurfaces(): void {
     this.browserSurfaces?.disposeAll();
   }
 
   /**
-   * 清除待落盘的几何防抖定时器，并依次关闭桌宠浮层窗口与主工作台窗口。
+   * 清除待落盘的几何防抖定时器，并关闭主工作台窗口。
    */
   public closeAllWindows(): void {
     this.disposeBrowserSurfaces();
@@ -356,7 +266,6 @@ export class WindowManager {
       clearTimeout(this.saveBoundsTimer);
       this.saveBoundsTimer = null;
     }
-    this.closePetOverlayWindow();
     const main = this.getMainWindow();
     if (main) {
       main.close();
@@ -373,8 +282,6 @@ const DEFAULT_MAIN_WIDTH = 1440;
 const DEFAULT_MAIN_HEIGHT = 920;
 const MIN_MAIN_WIDTH = 1024;
 const MIN_MAIN_HEIGHT = 680;
-const DEFAULT_PET_WIDTH = 220;
-const DEFAULT_PET_HEIGHT = 220;
 
 function isBoundsVisibleOnAnyDisplay(bounds: WindowBoundsState): boolean {
   if (bounds.x === undefined || bounds.y === undefined) {

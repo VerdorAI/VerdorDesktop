@@ -23,7 +23,6 @@ src/renderer/stores/
 ├── plugin/              # 插件视图与实况状态子模块
 ├── browser.store.ts     # 主窗口原生 WebContentsView 槽位与导航态同步
 ├── terminal.store.ts    # xterm 交互终端会话与背景任务绑定
-└── pet.store.ts         # 桌面宠物浮窗状态
 ```
 
 ## 导航指南
