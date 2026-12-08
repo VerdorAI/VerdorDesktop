@@ -28,6 +28,7 @@ import { FontsSection } from './sections/FontsSection';
 import { HarnessesModelsSection } from './sections/HarnessesModelsSection';
 import { ProjectsSection } from './sections/ProjectsSection';
 import { ShortcutsAboutSection } from './sections/ShortcutsAboutSection';
+import { ShortcutsSection } from './sections/ShortcutsSection';
 import type { SettingsNavSectionMeta, SettingsSearchItem } from './types';
 
 // ==============================
@@ -420,6 +421,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ className }) => {
         return <ExtensionsSection focusRowId={highlightedRowId} />;
       case 'devices':
         return <DevicesConnectionSection focusRowId={highlightedRowId} />;
+      case 'shortcuts':
+        return <ShortcutsSection focusRowId={highlightedRowId} />;
       case 'about':
         return <ShortcutsAboutSection focusRowId={highlightedRowId} />;
       default:
@@ -522,10 +525,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ className }) => {
             data-slot="settings-modal"
             aria-label="设置"
             className={cn(
-              'verdor-modal-popup pointer-events-auto relative overflow-hidden bg-background text-foreground focus:outline-none',
+              'verdor-modal-popup pointer-events-auto relative overflow-hidden bg-background text-foreground select-none focus:outline-none',
               isMobile
                 ? 'fixed inset-0 flex h-[100dvh] w-screen flex-col rounded-none border-0'
-                : 'settings-modal-surface flex h-[min(86vh,720px)] w-[min(92vw,1040px)] rounded-2xl border border-border',
+                : 'settings-modal-surface flex h-[min(86vh,720px)] w-[min(92vw,1040px)] rounded-xl border border-border',
               className,
             )}
           >

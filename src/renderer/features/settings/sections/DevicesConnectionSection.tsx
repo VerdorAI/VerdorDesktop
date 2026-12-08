@@ -22,13 +22,13 @@ import {
   Radio,
   RefreshCw,
   Server,
-  Shield,
   Zap,
 } from 'lucide-react';
 import type { DesktopUpdaterSnapshot } from '@shared/contracts/desktop-api';
 import type { LocalRuntimeLaunchMode, RemoteNodeProfile } from '@shared/types/index';
 import { AsyncActionButton, StatusIndicator } from '@/components/common';
 import { Button } from '@/components/ui/button';
+import { StatusMicroBadge, StatusSpine } from '@/components/ui/status-badge';
 import { HubAccountCard, LocalDaemonCard } from '@/features/connection';
 import {
   buildProfileOnlyPayload,
@@ -484,12 +484,13 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
                     data-slot={`settings-launch-mode-${opt.value}`}
                     onClick={() => handleSelectLaunchMode(opt.value)}
                     className={cn(
-                      'flex flex-col items-start gap-1.5 rounded-lg border p-3.5 text-left tx-fast cursor-pointer',
+                      'relative flex flex-col items-start gap-1.5 rounded-lg border p-3.5 pl-4 text-left tx-fast cursor-pointer',
                       active
-                        ? 'border-primary/60 bg-primary/6'
-                        : 'border-border bg-background/60 hover:border-border hover:bg-muted/40',
+                        ? 'border-primary/45 bg-primary/8'
+                        : 'border-border bg-background/60 hover:border-input hover:bg-muted/40',
                     )}
                   >
+                    <StatusSpine tone={active ? 'primary' : 'none'} />
                     <div className="flex w-full items-center justify-between gap-2">
                       <span className="text-[13.5px] font-medium text-foreground">
                         {opt.title}
@@ -589,156 +590,30 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
         </SettingsGroupCard>
       ) : null}
 
-      {/* 2. 本机与远端设备 */}
-      <SettingsGroupCard
-        rowId="settings-row-device-nodes"
-        focused={focusRowId === 'settings-row-device-nodes'}
-        dataSlot="settings-device-nodes-card"
-        title={
-          <span className="inline-flex items-center gap-2">
-            <Laptop className="size-4 text-primary" strokeWidth={1.75} />
-            <span>本机与远端设备</span>
-          </span>
-        }
-        description="查看当前活跃连接设备、切换本机或已保存的远端设备。"
+      {/* 2. 重绘执行设备板块：活跃设备焦点卡 + 本机与远端设备名册 */}
+      <section
+        data-slot="settings-device-nodes-card"
+        data-settings-row-id="settings-row-device-nodes"
+        className={cn(
+          'space-y-3 select-none',
+          focusRowId === 'settings-row-device-nodes' && 'settings-row-focus-pulse rounded-lg',
+        )}
       >
-        <div className="space-y-3.5 p-4">
-          {/* 当前活跃连接状态条 */}
-          <div
-            data-slot="settings-active-device-banner"
-            className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-muted/40 px-3.5 py-2.5"
-          >
-            <div className="flex min-w-0 items-center gap-2.5">
-              <StatusIndicator
-                status={
-                  connection.status === 'connected'
-                    ? 'connected'
-                    : connection.status === 'connecting'
-                      ? 'connecting'
-                      : 'idle'
-                }
-              />
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <span className="truncate text-[13px] font-medium text-foreground">
-                    {currentDeviceName}
-                  </span>
-                  <span className="rounded bg-card px-1.5 py-0.5 text-[11px] text-muted-foreground">
-                    {connection.status === 'connected'
-                      ? '当前活跃'
-                      : connection.status === 'connecting'
-                        ? '连接中'
-                        : '未连接'}
-                  </span>
-                </div>
-                {connection.transportLabel ? (
-                  <div className="truncate text-[11.5px] text-muted-foreground">
-                    {connection.transportLabel}
-                    {connection.handshake?.daemonVersion
-                      ? ` · v${connection.handshake.daemonVersion.replace(/^v/i, '')}`
-                      : ''}
-                  </div>
-                ) : null}
-              </div>
-            </div>
-
-            {connection.status === 'connected' && updater ? (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                disabled={Boolean(updateSnapshot?.checking)}
-                data-slot="settings-devices-check-update-btn"
-                onClick={() => void updater.checkForUpdates()}
-                className="h-7 shrink-0 gap-1.5 px-2.5 text-[12px] text-muted-foreground hover:text-foreground"
-              >
-                <RefreshCw
-                  className={updateSnapshot?.checking ? 'size-3.5 animate-spin' : 'size-3.5'}
-                  strokeWidth={1.75}
-                />
-                <span>{updateSnapshot?.checking ? '检查中…' : '检查服务更新'}</span>
-              </Button>
-            ) : null}
+        <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
+          <div className="flex items-center gap-2">
+            <span className="text-[13.5px] font-semibold text-foreground">执行设备</span>
+            <StatusMicroBadge tone={connection.status === 'connected' ? 'primary' : 'muted'}>
+              {connection.status === 'connected'
+                ? '已连接'
+                : connection.status === 'connecting'
+                  ? '连接中'
+                  : '未连接'}
+            </StatusMicroBadge>
+            <StatusMicroBadge tone="muted" className="tabular">
+              {directProfiles.length + (canUseLocalRuntime ? 1 : 0)} 台可用
+            </StatusMicroBadge>
           </div>
 
-          {connection.status === 'connected' ? (
-            <LinkedServiceUpdatePanel
-              compact
-              service={updateSnapshot?.service ?? null}
-              updater={updater}
-              checking={Boolean(updateSnapshot?.checking)}
-            />
-          ) : null}
-
-          {/* 本机服务卡片（纯 Web 下 LocalDaemonCard 自动返回 null） */}
-          {canUseLocalRuntime ? (
-            <LocalDaemonCard
-              capabilities={capabilities}
-              onConnected={() => pushToast('已连接至本机设备')}
-            />
-          ) : null}
-
-          {/* 已保存远端设备列表 */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between text-[12px] text-muted-foreground">
-              <span className="inline-flex items-center gap-1.5 font-medium">
-                <Server className="size-3.5" strokeWidth={1.75} />
-                <span>已保存远端设备（{directProfiles.length}）</span>
-              </span>
-            </div>
-
-            {directProfiles.length === 0 ? (
-              <div className="rounded-lg border border-dashed border-border bg-background/40 px-3.5 py-4 text-center text-[12.5px] text-muted-foreground">
-                暂无已保存的远端设备，点击下方「添加远端设备」即可接入远程主机。
-              </div>
-            ) : (
-              <SavedProfilesSection
-                profiles={directProfiles}
-                capabilities={capabilities}
-                connection={connection}
-                onQuickConnect={handleQuickConnectProfile}
-                onDelete={(id) => void handleDeleteProfile(id)}
-              />
-            )}
-          </div>
-
-          {remoteActionError ? (
-            <div
-              role="alert"
-              data-slot="settings-remote-action-error"
-              className="space-y-1.5 rounded-lg border border-destructive/30 bg-destructive/8 px-3 py-2.5 text-[12.5px] text-foreground"
-            >
-              <div className="font-medium text-destructive">远端设备操作未完成</div>
-              <details className="text-[11.5px] text-muted-foreground">
-                <summary className="cursor-pointer select-none hover:text-foreground">
-                  查看详情
-                </summary>
-                <pre className="mt-1.5 max-h-20 select-all overflow-auto whitespace-pre-wrap break-all rounded-md border border-border bg-background/80 p-2 font-mono text-[11px]">
-                  {remoteActionError}
-                </pre>
-              </details>
-            </div>
-          ) : null}
-        </div>
-      </SettingsGroupCard>
-
-      {/* 3. 添加远端设备（可折叠内联表单，支持 Esc 优先收起） */}
-      <SettingsGroupCard
-        rowId="settings-row-add-device"
-        focused={focusRowId === 'settings-row-add-device'}
-        dataSlot="settings-add-device-card"
-        title={
-          <span className="inline-flex items-center gap-2">
-            <Globe className="size-4 text-primary" strokeWidth={1.75} />
-            <span>添加远端设备</span>
-          </span>
-        }
-        description={
-          capabilities.canUseSshTunnel
-            ? '支持 HTTPS 直连、证书指纹钉扎 TLS 直连及 SSH 隧道接入远程主机。'
-            : '网页端支持通过 HTTPS 地址与访问令牌直连远端设备。'
-        }
-        headerRight={
           <Button
             type="button"
             variant={addFormOpen ? 'secondary' : 'outline'}
@@ -752,41 +627,204 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
                 setAddFormOpen(true);
               }
             }}
+            className="h-7 gap-1.5 px-2.5 text-[12px]"
           >
             <Plus className="size-3.5" strokeWidth={1.75} />
-            <span>{addFormOpen ? '收起表单' : '添加远端设备'}</span>
+            <span>{addFormOpen ? '收起添加' : '添加远端设备'}</span>
           </Button>
-        }
-      >
-        {addFormOpen ? (
-          <div
-            data-slot="settings-add-device-form-container"
-            data-settings-inner-escape="true"
-            className="px-4 pb-4"
-          >
-            <RemoteNodeForms
-              availableTabs={availableTabs}
-              transport={transport}
-              onTransportChange={(tab) => {
-                setTransport(tab);
-                setFormError(null);
-              }}
-              values={formValues}
-              onFieldChange={handleFieldChange}
-              formError={formError}
-              onReset={resetRemoteForm}
-              onSaveOnly={handleSaveOnly}
-              onConnectSubmit={handleConnectSubmit}
-            />
-          </div>
-        ) : (
-          <div className="px-4 py-3 text-[12px] text-muted-foreground">
-            展开表单填写远端地址与凭据；访问令牌仅在当前会话内存中持有，不会落盘保存。
-          </div>
-        )}
-      </SettingsGroupCard>
+        </div>
 
-      {/* 4. VerdorHub 加密中继 */}
+        {/* 活跃设备焦点卡 */}
+        <div
+          data-slot="settings-active-device-banner"
+          className={cn(
+            'relative flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card px-4 py-3.5 pl-4.5 shadow-2xs',
+            connection.status === 'connected' ? 'border-primary/35' : 'border-border',
+          )}
+        >
+          <StatusSpine tone={connection.status === 'connected' ? 'primary' : 'none'} />
+          <div className="flex min-w-0 items-center gap-3">
+            <span
+              aria-hidden="true"
+              className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-primary/25 bg-primary/10 text-primary"
+            >
+              {connection.mode === 'remote' ? (
+                <Server className="size-4" strokeWidth={1.75} />
+              ) : (
+                <Laptop className="size-4" strokeWidth={1.75} />
+              )}
+            </span>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="truncate text-[13.5px] font-semibold text-foreground">
+                  {currentDeviceName}
+                </span>
+                <StatusIndicator
+                  status={
+                    connection.status === 'connected'
+                      ? 'connected'
+                      : connection.status === 'connecting'
+                        ? 'connecting'
+                        : 'idle'
+                  }
+                />
+                <StatusMicroBadge
+                  tone={
+                    connection.status === 'connected'
+                      ? 'primary'
+                      : connection.status === 'connecting'
+                        ? 'amber'
+                        : 'muted'
+                  }
+                >
+                  {connection.status === 'connected'
+                    ? '当前活跃'
+                    : connection.status === 'connecting'
+                      ? '连接中'
+                      : '未连接'}
+                </StatusMicroBadge>
+                {connection.handshake?.daemonVersion ? (
+                  <StatusMicroBadge tone="muted" className="font-mono tabular">
+                    v{connection.handshake.daemonVersion.replace(/^v/i, '')}
+                  </StatusMicroBadge>
+                ) : null}
+              </div>
+              {connection.transportLabel ? (
+                <div className="mt-0.5 truncate font-mono text-[11.5px] text-muted-foreground">
+                  {connection.transportLabel}
+                </div>
+              ) : null}
+            </div>
+          </div>
+
+          {connection.status === 'connected' && updater ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={Boolean(updateSnapshot?.checking)}
+              data-slot="settings-devices-check-update-btn"
+              onClick={() => void updater.checkForUpdates()}
+              className="h-7 shrink-0 gap-1.5 px-2.5 text-[12px]"
+            >
+              <RefreshCw
+                className={updateSnapshot?.checking ? 'size-3.5 animate-spin' : 'size-3.5'}
+                strokeWidth={1.75}
+              />
+              <span>{updateSnapshot?.checking ? '检查中…' : '检查服务更新'}</span>
+            </Button>
+          ) : null}
+        </div>
+
+        {connection.status === 'connected' ? (
+          <LinkedServiceUpdatePanel
+            compact
+            service={updateSnapshot?.service ?? null}
+            updater={updater}
+            checking={Boolean(updateSnapshot?.checking)}
+          />
+        ) : null}
+
+        {/* 本机服务卡片（纯 Web 下 LocalDaemonCard 自动返回 null） */}
+        {canUseLocalRuntime ? (
+          <LocalDaemonCard
+            capabilities={capabilities}
+            onConnected={() => pushToast('已连接至本机设备')}
+          />
+        ) : null}
+
+        {/* 已保存远端设备名册 */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between px-0.5 text-[11.5px] text-muted-foreground">
+            <span className="inline-flex items-center gap-1.5 font-medium">
+              <Server className="size-3.5" strokeWidth={1.75} />
+              <span>远端设备（{directProfiles.length}）</span>
+            </span>
+          </div>
+
+          {directProfiles.length === 0 ? (
+            <button
+              type="button"
+              onClick={() => setAddFormOpen(true)}
+              className="flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-input bg-card/40 px-4 py-5 text-[12px] font-medium text-muted-foreground tx-fast cursor-pointer hover:border-primary/50 hover:bg-primary/6 hover:text-primary"
+            >
+              <Plus className="size-3.5" strokeWidth={1.85} />
+              <span>添加远端设备</span>
+            </button>
+          ) : (
+            <SavedProfilesSection
+              profiles={directProfiles}
+              capabilities={capabilities}
+              connection={connection}
+              onQuickConnect={handleQuickConnectProfile}
+              onDelete={(id) => void handleDeleteProfile(id)}
+            />
+          )}
+        </div>
+
+        {remoteActionError ? (
+          <div
+            role="alert"
+            data-slot="settings-remote-action-error"
+            className="space-y-1.5 rounded-lg border border-destructive/30 bg-destructive/8 px-3 py-2.5 text-[12.5px] text-foreground"
+          >
+            <div className="font-medium text-destructive">远端设备操作未完成</div>
+            <details className="text-[11.5px] text-muted-foreground">
+              <summary className="cursor-pointer select-none hover:text-foreground">
+                查看详情
+              </summary>
+              <pre className="mt-1.5 max-h-20 select-all overflow-auto whitespace-pre-wrap break-all rounded-md border border-border bg-background/80 p-2 font-mono text-[11px]">
+                {remoteActionError}
+              </pre>
+            </details>
+          </div>
+        ) : null}
+
+        {/* 可折叠新增远端设备内联面板（支持 Esc 优先收起） */}
+        {addFormOpen ? (
+          <SettingsGroupCard
+            rowId="settings-row-add-device"
+            focused={focusRowId === 'settings-row-add-device'}
+            dataSlot="settings-add-device-card"
+            title={
+              <span className="inline-flex items-center gap-2 text-[13px]">
+                <Globe className="size-3.5 text-primary" strokeWidth={1.75} />
+                <span>新增远端设备</span>
+              </span>
+            }
+          >
+            <div
+              data-slot="settings-add-device-form-container"
+              data-settings-inner-escape="true"
+              className="p-4"
+            >
+              <RemoteNodeForms
+                availableTabs={availableTabs}
+                transport={transport}
+                onTransportChange={(tab) => {
+                  setTransport(tab);
+                  setFormError(null);
+                }}
+                values={formValues}
+                onFieldChange={handleFieldChange}
+                formError={formError}
+                onReset={resetRemoteForm}
+                onSaveOnly={handleSaveOnly}
+                onConnectSubmit={handleConnectSubmit}
+              />
+            </div>
+          </SettingsGroupCard>
+        ) : (
+          <div
+            data-slot="settings-add-device-card"
+            data-settings-row-id="settings-row-add-device"
+            className="hidden"
+            aria-hidden="true"
+          />
+        )}
+      </section>
+
+      {/* 3. 极简无解释 VerdorHub */}
       <SettingsGroupCard
         rowId="settings-row-verdorhub"
         focused={focusRowId === 'settings-row-verdorhub'}
@@ -794,10 +832,9 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
         title={
           <span className="inline-flex items-center gap-2">
             <Radio className="size-4 text-primary" strokeWidth={1.75} />
-            <span>VerdorHub 加密中继</span>
+            <span>VerdorHub</span>
           </span>
         }
-        description="粘贴来自 Hub 管理网页的一次性配对链接接入在线设备，中继节点不解密对话正文。"
         headerRight={
           <AsyncActionButton
             variant="outline"
@@ -808,20 +845,14 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
             onClick={handleRefreshHubStatus}
           >
             <RefreshCw className="size-3.5" strokeWidth={1.75} />
-            <span>刷新中继状态</span>
+            <span>刷新</span>
           </AsyncActionButton>
         }
       >
-        <div className="space-y-3 p-4">
-          <div className="flex items-start gap-2 rounded-lg bg-muted/45 px-3 py-2 text-[12px] text-muted-foreground">
-            <Shield className="mt-0.5 size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
-            <span>
-              所有代码与会话数据均在本地客户端与远端设备间端到端加密传输，适用于跨网络无缝访问。
-            </span>
-          </div>
+        <div className="p-4">
           <HubAccountCard
             refreshSignal={hubRefreshSignal}
-            onConnected={() => pushToast('已通过 VerdorHub 端到端加密中继连接远端设备')}
+            onConnected={() => pushToast('已通过 VerdorHub 连接远端设备')}
           />
         </div>
       </SettingsGroupCard>

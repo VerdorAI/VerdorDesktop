@@ -107,6 +107,13 @@ import {
   type NamedProviderEntry,
   type SessionConfigOption,
 } from '@/features/composer/providerCatalog';
+import {
+  DevicesConnectionSection,
+  SettingsNav,
+  ShortcutsAboutSection,
+  ShortcutsSection,
+} from '@/features/settings';
+import { formatKeybindingTokens, serializeKeyboardEventCombo } from '@/lib/keybindings';
 import { ProjectTree, SidebarPanel } from '@/features/sidebar';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useProjectStore } from '@/stores/project.store';
@@ -750,5 +757,60 @@ describe('DESIGN.md §8 workbench UI refinements', () => {
     expect(timelineHtml).toContain('激活中');
     expect(timelineHtml).toContain('data-slot="bootstrap-step"');
     expect(timelineHtml).toContain('bg-border');
+  });
+
+  it('§10: Settings splits editable ShortcutsSection, refines AboutUpdates & Devices roster, and strips VerdorHub explanations', () => {
+    // 1. Keybinding helpers + live customKeybindings persistence in ui.store
+    expect(formatKeybindingTokens('mod+shift+p', true)).toEqual(['⇧', '⌘', 'P']);
+    expect(
+      serializeKeyboardEventCombo(
+        { key: 'p', metaKey: true, ctrlKey: false, altKey: false, shiftKey: true },
+        true,
+      ),
+    ).toBe('mod+shift+p');
+
+    useUiStore.getState().setCustomKeybinding('command-palette', 'mod+shift+p');
+    expect(useUiStore.getState().customKeybindings['command-palette']).toBe('mod+shift+p');
+
+    // 2. SettingsNav renders 8 sections with StatusSpine on active item
+    const navHtml = renderToStaticMarkup(
+      <SettingsNav
+        activeSection="shortcuts"
+        onSelectSection={() => {}}
+        searchQuery=""
+        onSearchQueryChange={() => {}}
+      />,
+    );
+    expect(navHtml).toContain('data-slot="settings-nav-item-shortcuts"');
+    expect(navHtml).toContain('data-slot="settings-nav-item-about"');
+    expect(navHtml).toContain('关于与更新');
+    expect(navHtml).toContain('data-slot="status-spine"');
+
+    // 3. ShortcutsSection renders editable recorder, modified count, and conflict badge
+    useUiStore.getState().setCustomKeybinding('open-settings', 'mod+shift+p');
+    const shortcutsHtml = renderToStaticMarkup(<ShortcutsSection />);
+    expect(shortcutsHtml).toContain('data-slot="settings-section-shortcuts"');
+    expect(shortcutsHtml).toContain('data-slot="settings-shortcuts-modified-count"');
+    expect(shortcutsHtml).toContain('data-slot="settings-shortcut-conflict"');
+    expect(shortcutsHtml).toContain('data-slot="settings-shortcut-record-command-palette"');
+    expect(shortcutsHtml).toContain('恢复全部默认');
+    useUiStore.getState().resetAllCustomKeybindings();
+    expect(useUiStore.getState().customKeybindings).toEqual({});
+
+    // 4. Redesigned AboutUpdates section (Hero + dual track + 3-col utility strip)
+    const aboutHtml = renderToStaticMarkup(<ShortcutsAboutSection />);
+    expect(aboutHtml).toContain('data-slot="settings-about-version-card"');
+    expect(aboutHtml).toContain('data-slot="settings-copy-env-btn"');
+    expect(aboutHtml).toContain('data-slot="settings-jump-shortcuts-btn"');
+    expect(aboutHtml).toContain('data-slot="settings-open-diagnostics-btn"');
+
+    // 5. Redesigned DevicesConnectionSection & explanation-free VerdorHub
+    const devicesHtml = renderToStaticMarkup(<DevicesConnectionSection />);
+    expect(devicesHtml).toContain('data-slot="settings-device-nodes-card"');
+    expect(devicesHtml).toContain('执行设备');
+    expect(devicesHtml).toContain('data-slot="settings-verdorhub-card"');
+    expect(devicesHtml).toContain('>VerdorHub<');
+    expect(devicesHtml).not.toContain('VerdorHub 加密中继');
+    expect(devicesHtml).not.toContain('中继节点不解密对话正文');
   });
 });

@@ -802,7 +802,7 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
   const singleSession = sessions.length === 1 ? sessions[0] : null;
   const headerTitle =
     sessions.length === 0
-      ? 'VerdorHub 加密中继'
+      ? 'VerdorHub'
       : sessions.length > 1
         ? `VerdorHub · 已接入 ${sessions.length} 个服务`
         : !isHubEntryInvalid(singleSession!)

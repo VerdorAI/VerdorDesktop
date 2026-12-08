@@ -7,6 +7,7 @@ import {
   Bot,
   ChevronRight,
   FolderOpen,
+  Info,
   Keyboard,
   Laptop,
   Palette,
@@ -15,6 +16,7 @@ import {
   Type,
   X,
 } from 'lucide-react';
+import { StatusSpine } from '@/components/ui/status-badge';
 import { formatKeybindingHint } from '@/lib/keybindings';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities } from '@/platform/runtime';
@@ -310,12 +312,16 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
                     aria-current={isActive ? 'page' : undefined}
                     onClick={() => handleSelectNavItem(item.id)}
                     className={cn(
-                      'flex h-[34px] w-full items-center justify-between gap-2 rounded-md px-2.5 text-left text-[13px] tx-fast cursor-pointer',
+                      'relative flex h-[34px] w-full items-center justify-between gap-2 rounded-md pl-3 pr-2.5 text-left text-[13px] tx-fast cursor-pointer',
                       isActive
-                        ? 'bg-accent font-medium text-foreground shadow-[inset_0_0_0_1px_var(--border)]'
+                        ? 'bg-card font-medium text-foreground shadow-2xs'
                         : 'font-normal text-muted-foreground hover:bg-secondary/80 hover:text-foreground',
                     )}
                   >
+                    <StatusSpine
+                      tone={isActive ? 'primary' : 'none'}
+                      className="top-1.5 bottom-1.5"
+                    />
                     <span className="flex min-w-0 items-center gap-2.5">
                       <span
                         aria-hidden="true"
@@ -413,6 +419,8 @@ function renderNavIcon(iconName: string): React.ReactNode {
       return <Laptop className={cls} strokeWidth={1.75} />;
     case 'keyboard':
       return <Keyboard className={cls} strokeWidth={1.75} />;
+    case 'info':
+      return <Info className={cls} strokeWidth={1.75} />;
     default:
       return <Palette className={cls} strokeWidth={1.75} />;
   }

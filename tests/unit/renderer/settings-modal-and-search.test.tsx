@@ -298,7 +298,7 @@ describe('Settings Modal 状态流转、快捷键与跨 7 域搜索', () => {
     { query: '连字', expectedId: 'fonts-code-ligatures', expectedSection: 'fonts' },
     { query: 'SSH', expectedId: 'devices-add-ssh', expectedSection: 'devices' },
     { query: '主题', expectedId: 'appearance-theme', expectedSection: 'appearance' },
-    { query: '快捷键', expectedId: 'about-shortcuts', expectedSection: 'about' },
+    { query: '快捷键', expectedId: 'about-shortcuts', expectedSection: 'shortcuts' },
     { query: '版本', expectedId: 'about-version', expectedSection: 'about' },
   ])(
     'searchSettingsItems 支持跨 7 域检索词「$query」命中 $expectedId',

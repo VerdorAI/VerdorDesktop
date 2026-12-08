@@ -1,33 +1,41 @@
 /**
- * `[Renderer]` 设置悬浮大卡片「快捷键与关于」分组面板。
+ * `[Renderer]` 设置悬浮大卡片「关于与更新」定制独立分区。
  *
  * @remarks
- * 收口三大信息与更新模块并严守 `spec/0007` L0–L3 分层红线：
- * 1. `settings-row-shortcuts`：高频桌面快捷键速查表（基于 {@link isMacPlatform} 与
- *    {@link formatKeybindingHint} 按宿主操作系统自动映射）；
- * 2. `settings-row-about-version`：官方 {@link VerdorBrandIcon}、更新频道持久化切换器
- *    （稳定版 / 预览版 / 每日构建）、桌面端更新状态（Electron 态）与已连设备服务更新闭环
- *    （Electron 桌面端与纯网页端全模式统一开放，绝不隐藏本机随应用或远端节点更新）；
- * 3. `settings-row-diagnostics-hint`：底部 L3 克制轻指引，引导通过全局命令面板或一键按钮按需
- *    呼出 `DiagnosticsModal`。
+ * 快捷键已拆分为独立可编辑分页 {@link ShortcutsSection}，本分区专注于品牌身份、更新频道、
+ * 桌面端与已连设备服务双栖升级闭环，以及 L3 系统诊断轻入口：
+ * 1. `settings-row-about-version`：书斋竹影品牌 Hero 卡（`Verdor` 衬线字标、版本与平台微标、
+ *    一键检查更新与嵌入式更新频道切换条）；
+ * 2. 双轨更新卡片：左卡呈现桌面端应用版本与安装包更新态，右卡承载 {@link LinkedServiceUpdatePanel}
+ *    与已连设备服务/通信协议实时版本；
+ * 3. `settings-row-diagnostics-hint`：底部三格静谧工具条（系统诊断与连接自检、复制环境摘要、快捷键入口）。
  */
 
 import * as React from 'react';
-import { Activity, Download, Info, Keyboard, RefreshCw } from 'lucide-react';
+import {
+  Activity,
+  Check,
+  ChevronRight,
+  Copy,
+  Download,
+  Keyboard,
+  Monitor,
+  RefreshCw,
+  Server,
+} from 'lucide-react';
 import type { DesktopUpdaterSnapshot, UpdateChannel } from '@shared/contracts/desktop-api';
 import { VerdorBrandIcon } from '@/components/icons';
 import { Button } from '@/components/ui/button';
-import { formatKeybindingHint, isMacPlatform } from '@/lib/keybindings';
+import { StatusMicroBadge, StatusSpine } from '@/components/ui/status-badge';
 import { cn } from '@/lib/utils';
 import { getVerdorClient } from '@/platform';
 import { getPlatformCapabilities } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useUiStore } from '@/stores/ui.store';
 import { LinkedServiceUpdatePanel } from '../components/LinkedServiceUpdatePanel';
-import { SettingsGroupCard } from '../components/SettingRow';
 
 // ==============================
-// 导出属性契约与常量定义
+// 导出属性契约与更新频道常量
 // ==============================
 
 /** {@link ShortcutsAboutSection} 组件输入属性。 */
@@ -38,13 +46,6 @@ export interface ShortcutsAboutSectionProps {
 
 const DESKTOP_APP_VERSION = 'v0.1.0';
 
-interface ShortcutEntry {
-  readonly id: string;
-  readonly label: string;
-  readonly description: string;
-  readonly combo: string;
-}
-
 const UPDATE_CHANNEL_OPTIONS: ReadonlyArray<{
   readonly value: UpdateChannel;
   readonly label: string;
@@ -53,79 +54,37 @@ const UPDATE_CHANNEL_OPTIONS: ReadonlyArray<{
   {
     value: 'stable',
     label: '稳定版',
-    hint: '仅接收经过完整验证的正式发行版本，适合日常主力使用。',
+    hint: '仅接收经过完整验证的正式发行版本',
   },
   {
     value: 'beta',
     label: '预览版',
-    hint: '包含 Beta 与 RC 候选版本，可提前体验新特性与改进。',
+    hint: '含 Beta 与 RC 候选版，提前体验新特性',
   },
   {
     value: 'nightly',
     label: '每日构建',
-    hint: '跟随最新开发进度构建，可能包含尚在演进中的功能。',
-  },
-]);
-
-const HIGH_FREQUENCY_SHORTCUTS: readonly ShortcutEntry[] = Object.freeze([
-  {
-    id: 'command-palette',
-    label: '打开全局命令面板',
-    description: '快速检索指令、切换会话或按需打开系统诊断',
-    combo: 'mod+k',
-  },
-  {
-    id: 'open-settings',
-    label: '打开设置',
-    description: '在当前工作台之上呼出居中设置大卡片',
-    combo: 'mod+,',
-  },
-  {
-    id: 'new-session',
-    label: '新建对话',
-    description: '进入新对话草稿并选择关联项目文件夹',
-    combo: 'mod+n',
-  },
-  {
-    id: 'toggle-sidebar',
-    label: '切换左侧边栏',
-    description: '展开或收起左侧对话导航栏，专注主阅读区',
-    combo: 'mod+\\',
-  },
-  {
-    id: 'toggle-right-panel',
-    label: '切换右侧协作面板',
-    description: '展开或收起右侧文件、Git、终端与浏览器协作区',
-    combo: 'mod+.',
-  },
-  {
-    id: 'dismiss-overlay',
-    label: '逐层关闭浮层',
-    description: '按优先级依次关闭弹窗、确认框、设置卡片与侧滑层',
-    combo: 'escape',
-  },
-  {
-    id: 'quit-app',
-    label: '安全退出应用',
-    description: '连按两次或持续长按确认退出，防止编码时误触关闭',
-    combo: 'mod+q',
+    hint: '跟随最新开发进度，每日自动构建',
   },
 ]);
 
 // ==============================
-// 导出快捷键与关于设置分区组件
+// 导出关于与更新独立分区组件
 // ==============================
 
 /**
- * `[Renderer]` 设置大卡片「快捷键与关于」分组内容面板。
+ * `[Renderer]` 设置大卡片「关于与更新」定制独立分区。
  */
 export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ focusRowId }) => {
   const handshake = useConnectionStore((s) => s.connection.handshake);
   const connectionStatus = useConnectionStore((s) => s.connection.status);
   const setDiagnosticsModalOpen = useUiStore((s) => s.setDiagnosticsModalOpen);
+  const setSettingsSection = useUiStore((s) => s.setSettingsSection);
   const pushToast = useUiStore((s) => s.pushToast);
+
   const [updateSnapshot, setUpdateSnapshot] = React.useState<DesktopUpdaterSnapshot | null>(null);
   const [switchingChannel, setSwitchingChannel] = React.useState(false);
+  const [copiedEnv, setCopiedEnv] = React.useState(false);
 
   const capabilities = getPlatformCapabilities();
   const isElectronRuntime = capabilities.runtime === 'electron';
@@ -165,8 +124,6 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
     };
   }, [updater]);
 
-  const mac = isMacPlatform();
-  const paletteShortcutText = mac ? 'Command + K' : 'Ctrl + K';
   const displayDesktopVer = updateSnapshot?.desktopVersion
     ? `v${updateSnapshot.desktopVersion}`
     : DESKTOP_APP_VERSION;
@@ -177,6 +134,24 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
   const activeChannelMeta =
     UPDATE_CHANNEL_OPTIONS.find((item) => item.value === activeChannel) ??
     UPDATE_CHANNEL_OPTIONS[0]!;
+
+  const daemonVersionText =
+    connectionStatus === 'connected' && handshake?.daemonVersion
+      ? handshake.daemonVersion
+      : '未连接';
+  const protocolVersionText =
+    connectionStatus === 'connected' && handshake?.protocolVersion
+      ? handshake.protocolVersion
+      : '—';
+
+  const hasDesktopUpdate =
+    isElectronRuntime &&
+    desktopUpdate &&
+    (desktopUpdate.status === 'available' ||
+      desktopUpdate.status === 'downloading' ||
+      desktopUpdate.status === 'downloaded');
+
+  const hasServiceUpdate = Boolean(serviceUpdate?.hasUpdate);
 
   const handleSelectChannel = async (nextChannel: UpdateChannel) => {
     if (!updater || switchingChannel || nextChannel === activeChannel) {
@@ -196,151 +171,172 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
     }
   };
 
-  return (
-    <div data-slot="settings-section-about" className="space-y-4">
-      {/* 1. 高频快捷键速查表 */}
-      <SettingsGroupCard
-        rowId="settings-row-shortcuts"
-        focused={focusRowId === 'settings-row-shortcuts'}
-        dataSlot="settings-shortcuts-card"
-        title={
-          <span className="inline-flex items-center gap-2">
-            <Keyboard className="size-4 text-primary" strokeWidth={1.75} />
-            <span>高频快捷键</span>
-          </span>
-        }
-        description={
-          mac
-            ? '已自动适配 macOS 键位映射（Command / Esc）。'
-            : '已自动适配当前系统键位映射（Ctrl / Esc）。'
-        }
-      >
-        <div className="divide-y divide-border">
-          {HIGH_FREQUENCY_SHORTCUTS.map((item) => {
-            const keyHint = formatKeybindingHint(item.combo, mac);
-            return (
-              <div
-                key={item.id}
-                data-slot={`settings-shortcut-${item.id}`}
-                className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="text-[13.5px] font-medium text-foreground">{item.label}</div>
-                  <div className="mt-0.5 text-[12px] text-muted-foreground">
-                    {item.description}
-                  </div>
-                </div>
-                <kbd className="inline-flex shrink-0 items-center rounded-md border border-border bg-muted px-2 py-1 font-mono text-[12px] font-medium text-foreground shadow-xs">
-                  {keyHint}
-                </kbd>
-              </div>
-            );
-          })}
-        </div>
-      </SettingsGroupCard>
+  const handleCopyEnvSummary = () => {
+    const summary = [
+      `Verdor ${isElectronRuntime ? 'Desktop' : 'Web'} ${displayDesktopVer}`,
+      `Channel: ${activeChannel}`,
+      `Service: ${daemonVersionText}`,
+      `Protocol: ${protocolVersionText}`,
+    ].join('\n');
+    if (typeof navigator !== 'undefined' && navigator.clipboard) {
+      void navigator.clipboard
+        .writeText(summary)
+        .then(() => {
+          setCopiedEnv(true);
+          pushToast('已复制环境摘要');
+          window.setTimeout(() => setCopiedEnv(false), 1600);
+        })
+        .catch(() => {});
+    }
+  };
 
-      {/* 2. 应用版本、更新频道与已连设备服务更新 */}
-      <SettingsGroupCard
-        rowId="settings-row-about-version"
-        focused={focusRowId === 'settings-row-about-version'}
-        dataSlot="settings-about-version-card"
-        title={
-          <span className="inline-flex items-center gap-2">
-            <Info className="size-4 text-primary" strokeWidth={1.75} />
-            <span>应用版本与关于</span>
-          </span>
-        }
+  return (
+    <div data-slot="settings-section-about" className="space-y-4 select-none">
+      {/* 1. 书斋竹影品牌与更新频道 Hero 卡片 */}
+      <section
+        data-slot="settings-about-version-card"
+        data-settings-row-id="settings-row-about-version"
+        className={cn(
+          'relative overflow-hidden rounded-xl border border-border bg-card shadow-2xs',
+          focusRowId === 'settings-row-about-version' && 'settings-row-focus-pulse',
+        )}
       >
-        <div className="space-y-4 p-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <div className="flex size-11 shrink-0 items-center justify-center rounded-lg border border-border bg-background">
-                <VerdorBrandIcon size={28} label="幽篁" />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-0 h-28 bg-[radial-gradient(62%_120%_at_16%_0%,color-mix(in_srgb,var(--primary)_11%,transparent)_0%,transparent_72%)]"
+        />
+
+        <div className="relative flex flex-wrap items-center justify-between gap-4 px-5 py-5">
+          <div className="flex min-w-0 items-center gap-3.5">
+            <div className="flex size-12 shrink-0 items-center justify-center rounded-lg border border-primary/25 bg-primary/10">
+              <VerdorBrandIcon size={28} label="幽篁" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-baseline gap-2">
+                <span className="font-serif text-[21px] font-semibold italic tracking-[-0.02em] text-primary">
+                  Verdor
+                </span>
+                <span className="text-[14.5px] font-semibold text-foreground">
+                  {isElectronRuntime ? '幽篁桌面端' : '幽篁网页端'}
+                </span>
+                {isElectronRuntime ? (
+                  <StatusMicroBadge
+                    tone="muted"
+                    data-slot="settings-about-desktop-version"
+                    className="font-mono tabular select-text"
+                  >
+                    {displayDesktopVer}
+                  </StatusMicroBadge>
+                ) : null}
               </div>
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="text-[15px] font-medium text-foreground">
-                    {isElectronRuntime ? '幽篁桌面端' : '幽篁网页端'}
-                  </span>
-                  {isElectronRuntime ? (
-                    <span
-                      data-slot="settings-about-desktop-version"
-                      className="rounded-sm bg-muted px-1.5 py-0.5 font-mono text-[11.5px] tabular text-foreground"
+              <p className="mt-1 text-[12px] text-muted-foreground">
+                隐于数字幽篁之中，以静谧之心破解代码繁局
+              </p>
+            </div>
+          </div>
+
+          {updater ? (
+            <Button
+              type="button"
+              size="sm"
+              disabled={checking || switchingChannel}
+              data-slot="settings-about-check-update-btn"
+              onClick={() => void updater.checkForUpdates()}
+              className="h-8 gap-1.5 px-3 text-[12px]"
+            >
+              <RefreshCw
+                className={checking ? 'size-3.5 animate-spin' : 'size-3.5'}
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
+              <span>{checking ? '正在检查…' : '检查更新'}</span>
+            </Button>
+          ) : null}
+        </div>
+
+        {/* 嵌入式更新频道底条 */}
+        {updater ? (
+          <div
+            data-slot="settings-about-update-channel"
+            className="flex flex-wrap items-center justify-between gap-3 border-t border-border bg-[var(--sidebar)] px-5 py-3"
+          >
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="text-[12px] font-medium text-foreground">更新频道</span>
+              <div
+                role="radiogroup"
+                aria-label="更新频道"
+                className="inline-flex items-center gap-0.5 rounded-lg bg-muted p-0.5"
+              >
+                {UPDATE_CHANNEL_OPTIONS.map((opt) => {
+                  const selected = activeChannel === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      disabled={switchingChannel || checking}
+                      data-slot={`settings-about-channel-${opt.value}`}
+                      onClick={() => void handleSelectChannel(opt.value)}
+                      className={cn(
+                        'rounded-md px-2.5 py-1 text-[11.5px] font-medium tx-fast cursor-pointer',
+                        selected
+                          ? 'bg-card text-foreground shadow-2xs ring-1 ring-border/70'
+                          : 'text-muted-foreground hover:text-foreground',
+                        (switchingChannel || checking) && 'opacity-70',
+                      )}
                     >
-                      {displayDesktopVer}
-                    </span>
-                  ) : null}
-                </div>
-                <div className="mt-0.5 text-[12px] text-muted-foreground">
-                  Verdor · 清净高效的智能体协作工作台
-                </div>
+                      {opt.label}
+                    </button>
+                  );
+                })}
               </div>
             </div>
+            <span className="text-[11.5px] text-muted-foreground">{activeChannelMeta.hint}</span>
+          </div>
+        ) : null}
+      </section>
 
-            {updater ? (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={checking || switchingChannel}
-                data-slot="settings-about-check-update-btn"
-                onClick={() => void updater.checkForUpdates()}
-                className="h-8 gap-1.5 text-[12px]"
-              >
-                <RefreshCw
-                  className={checking ? 'size-3.5 animate-spin' : 'size-3.5'}
-                  strokeWidth={1.75}
-                />
-                <span>{checking ? '正在检查…' : '检查更新'}</span>
-              </Button>
+      {/* 2. 双栖更新轨道卡（桌面端应用 × 已连设备服务并列） */}
+      <div className="grid gap-3 md:grid-cols-2">
+        {/* 左卡：桌面端 / 网页端应用 */}
+        <section
+          className={cn(
+            'relative flex flex-col gap-3 rounded-lg border bg-card p-4 pl-4.5 shadow-2xs',
+            hasDesktopUpdate ? 'border-primary/35' : 'border-border',
+          )}
+        >
+          <StatusSpine tone={hasDesktopUpdate ? 'primary' : 'none'} />
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-2 text-[13px] font-semibold text-foreground">
+              <Monitor className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
+              <span>{isElectronRuntime ? '桌面端应用' : '网页端运行时'}</span>
+            </span>
+            {desktopUpdate?.status === 'available' || desktopUpdate?.status === 'downloaded' ? (
+              <StatusMicroBadge tone="primary">有新版本</StatusMicroBadge>
+            ) : desktopUpdate?.status === 'downloading' ? (
+              <StatusMicroBadge tone="lapis">下载中</StatusMicroBadge>
+            ) : desktopUpdate?.status === 'error' ? (
+              <StatusMicroBadge tone="amber">检查异常</StatusMicroBadge>
+            ) : (
+              <StatusMicroBadge tone="primary">已是最新</StatusMicroBadge>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-baseline gap-2">
+            <span className="font-mono text-[18px] font-semibold tracking-[-0.02em] text-foreground tabular select-text">
+              {displayDesktopVer}
+            </span>
+            {hasDesktopUpdate && desktopUpdate?.latestVersion ? (
+              <>
+                <span className="text-[12px] text-muted-foreground">→</span>
+                <span className="font-mono text-[14.5px] font-semibold text-primary tabular select-text">
+                  v{desktopUpdate.latestVersion}
+                </span>
+              </>
             ) : null}
           </div>
 
-          {/* 更新频道持久化分段切换器 */}
-          {updater ? (
-            <div
-              data-slot="settings-about-update-channel"
-              className="space-y-2 rounded-lg bg-muted/40 px-3.5 py-3"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2.5">
-                <span className="text-[13px] font-medium text-foreground">更新频道</span>
-                <div
-                  role="radiogroup"
-                  aria-label="更新频道"
-                  className="inline-flex items-center gap-1 rounded-md border border-border bg-background p-0.5"
-                >
-                  {UPDATE_CHANNEL_OPTIONS.map((opt) => {
-                    const selected = activeChannel === opt.value;
-                    return (
-                      <button
-                        key={opt.value}
-                        type="button"
-                        role="radio"
-                        aria-checked={selected}
-                        disabled={switchingChannel || checking}
-                        data-slot={`settings-about-channel-${opt.value}`}
-                        onClick={() => void handleSelectChannel(opt.value)}
-                        className={cn(
-                          'rounded-sm px-2.5 py-1 text-[12px] font-medium tx-fast cursor-pointer',
-                          selected
-                            ? 'bg-primary text-primary-foreground shadow-xs'
-                            : 'text-muted-foreground hover:bg-accent hover:text-foreground',
-                          (switchingChannel || checking) && 'opacity-70',
-                        )}
-                      >
-                        {opt.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-              <p className="text-[11.5px] leading-relaxed text-muted-foreground">
-                {activeChannelMeta.hint} 仅在发现新版本时提醒告知，不会未经确认自动更新。
-              </p>
-            </div>
-          ) : null}
-
-          {/* 桌面端自身安装包更新状态（仅 Electron 桌面端展示） */}
           {isElectronRuntime &&
           desktopUpdate &&
           (desktopUpdate.status === 'available' ||
@@ -350,134 +346,183 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
             desktopUpdate.status === 'error') ? (
             <div
               data-slot="settings-about-update-status"
-              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-muted/40 px-3.5 py-2.5"
+              className="mt-auto space-y-2 border-t border-border pt-2.5 text-[12px]"
             >
-              <div className="min-w-0 flex-1 text-[12.5px]">
-                {desktopUpdate.status === 'up-to-date' ? (
-                  <span className="text-muted-foreground">
-                    当前桌面端已是最新版本（v{desktopUpdate.latestVersion}）。
-                  </span>
-                ) : desktopUpdate.status === 'error' ? (
-                  <span className="text-muted-foreground">
-                    暂未获取到更新信息，请检查网络连通性后重试。
-                  </span>
-                ) : desktopUpdate.status === 'downloading' ? (
-                  <span className="text-foreground">
-                    正在下载新版本 v{desktopUpdate.latestVersion}（{desktopUpdate.progressPercent}%）
-                  </span>
-                ) : desktopUpdate.status === 'downloaded' ? (
-                  <span className="font-medium text-primary">
-                    新版本 v{desktopUpdate.latestVersion} 已就绪，重启应用即可生效。
-                  </span>
-                ) : (
-                  <span className="font-medium text-primary">
-                    发现新版本 v{desktopUpdate.latestVersion}
-                    {desktopUpdate.mandatory ? '（建议尽快升级）' : ''}
-                  </span>
-                )}
+              <div className="text-muted-foreground">
+                {desktopUpdate.status === 'up-to-date'
+                  ? `当前桌面端已是最新版本（v${desktopUpdate.latestVersion}）`
+                  : desktopUpdate.status === 'error'
+                    ? '暂未获取到更新信息，请检查网络连通性后重试'
+                    : desktopUpdate.status === 'downloading'
+                      ? `正在下载新版本 v${desktopUpdate.latestVersion}（${desktopUpdate.progressPercent}%）`
+                      : desktopUpdate.status === 'downloaded'
+                        ? `新版本 v${desktopUpdate.latestVersion} 已就绪，重启应用即可生效`
+                        : `发现新版本 v${desktopUpdate.latestVersion}${desktopUpdate.mandatory ? '（建议尽快升级）' : ''}`}
               </div>
 
-              {desktopUpdate.status === 'available' && updater ? (
-                <Button
-                  type="button"
-                  size="sm"
-                  data-slot="settings-about-download-update-btn"
-                  onClick={() => void updater.downloadDesktopUpdate()}
-                  className="h-7 gap-1.5 px-2.5 text-[12px]"
-                >
-                  <Download className="size-3.5" strokeWidth={1.75} />
-                  <span>获取更新</span>
-                </Button>
-              ) : desktopUpdate.status === 'error' && updater ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  data-slot="settings-about-retry-update-btn"
-                  onClick={() => void updater.checkForUpdates()}
-                  className="h-7 px-2.5 text-[12px]"
-                >
-                  重试检查
-                </Button>
-              ) : desktopUpdate.status === 'downloaded' && updater ? (
-                <Button
-                  type="button"
-                  size="sm"
-                  data-slot="settings-about-install-update-btn"
-                  onClick={() => void updater.quitAndInstallUpdate()}
-                  className="h-7 px-2.5 text-[12px]"
-                >
-                  重启并安装
-                </Button>
+              {desktopUpdate.status === 'downloading' ? (
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                  <div
+                    className="h-full rounded-full bg-primary transition-[width] duration-200"
+                    style={{ width: `${Math.min(100, Math.max(4, desktopUpdate.progressPercent))}%` }}
+                  />
+                </div>
               ) : null}
-            </div>
-          ) : null}
 
-          {/* 已连设备服务更新卡片（全模式统一展示，包含本机随应用、后台常驻、远端与网页端） */}
-          <LinkedServiceUpdatePanel
-            service={serviceUpdate}
-            updater={updater}
-            checking={checking}
-          />
-
-          <div className="grid gap-2.5 rounded-lg border border-border bg-background/50 p-3 sm:grid-cols-2">
-            <div className="space-y-0.5">
-              <div className="text-[11.5px] text-muted-foreground">已连设备服务版本</div>
-              <div
-                data-slot="settings-about-daemon-version"
-                className="font-mono text-[12.5px] font-medium text-foreground tabular"
-              >
-                {connectionStatus === 'connected' && handshake?.daemonVersion
-                  ? handshake.daemonVersion
-                  : '未连接'}
+              <div className="flex items-center justify-end gap-1.5">
+                {desktopUpdate.status === 'available' && updater ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    data-slot="settings-about-download-update-btn"
+                    onClick={() => void updater.downloadDesktopUpdate()}
+                    className="h-7 gap-1.5 px-2.5 text-[11.5px]"
+                  >
+                    <Download className="size-3" strokeWidth={1.75} />
+                    <span>获取更新</span>
+                  </Button>
+                ) : desktopUpdate.status === 'error' && updater ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    data-slot="settings-about-retry-update-btn"
+                    onClick={() => void updater.checkForUpdates()}
+                    className="h-7 px-2.5 text-[11.5px]"
+                  >
+                    重试检查
+                  </Button>
+                ) : desktopUpdate.status === 'downloaded' && updater ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    data-slot="settings-about-install-update-btn"
+                    onClick={() => void updater.quitAndInstallUpdate()}
+                    className="h-7 px-2.5 text-[11.5px]"
+                  >
+                    重启并安装
+                  </Button>
+                ) : null}
               </div>
             </div>
-            <div className="space-y-0.5">
-              <div className="text-[11.5px] text-muted-foreground">通信协议版本</div>
-              <div
-                data-slot="settings-about-protocol-version"
-                className="font-mono text-[12.5px] font-medium text-foreground tabular"
-              >
-                {connectionStatus === 'connected' && handshake?.protocolVersion
-                  ? handshake.protocolVersion
-                  : '—'}
-              </div>
+          ) : (
+            <div className="mt-auto border-t border-border pt-2.5 text-[11.5px] text-muted-foreground">
+              仅在发现新版本时提醒告知，不会未经确认自动重启
             </div>
+          )}
+        </section>
+
+        {/* 右卡：已连设备服务版本与升级闭环 */}
+        <section
+          className={cn(
+            'relative flex flex-col gap-3 rounded-lg border bg-card p-4 pl-4.5 shadow-2xs',
+            hasServiceUpdate ? 'border-primary/35' : 'border-border',
+          )}
+        >
+          <StatusSpine tone={hasServiceUpdate ? 'primary' : 'none'} />
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-2 text-[13px] font-semibold text-foreground">
+              <Server className="size-3.5 text-primary" strokeWidth={1.75} />
+              <span>已连设备服务</span>
+            </span>
+            {hasServiceUpdate ? (
+              <StatusMicroBadge tone="primary">有新版本</StatusMicroBadge>
+            ) : connectionStatus === 'connected' ? (
+              <StatusMicroBadge tone="primary">运行中</StatusMicroBadge>
+            ) : (
+              <StatusMicroBadge tone="muted">未连接</StatusMicroBadge>
+            )}
           </div>
 
-          <p className="text-[12px] leading-relaxed text-muted-foreground">
-            已连设备的服务版本与通信协议版本随连接状态实时同步；本地运行服务支持按需准备与独立升级。
-          </p>
-        </div>
-      </SettingsGroupCard>
-
-      {/* 3. 底部 L3 按需系统诊断轻指引 */}
-      <SettingsGroupCard
-        rowId="settings-row-diagnostics-hint"
-        focused={focusRowId === 'settings-row-diagnostics-hint'}
-        dataSlot="settings-diagnostics-hint-card"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-          <div className="flex min-w-0 flex-1 items-center gap-2 text-[12.5px] text-muted-foreground">
-            <Activity className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-            <span>
-              需要查看进程状态或导出排障日志？随时按{' '}
-              <span className="font-mono text-foreground">{paletteShortcutText}</span>{' '}
-              搜索「系统诊断」。
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <span
+              data-slot="settings-about-daemon-version"
+              className="font-mono text-[18px] font-semibold tracking-[-0.02em] text-foreground tabular select-text"
+            >
+              {daemonVersionText}
+            </span>
+            <span className="inline-flex items-center gap-1.5 text-[11.5px] text-muted-foreground">
+              <span>协议</span>
+              <span
+                data-slot="settings-about-protocol-version"
+                className="font-mono font-medium text-foreground tabular select-text"
+              >
+                {protocolVersionText}
+              </span>
             </span>
           </div>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            data-slot="settings-open-diagnostics-btn"
-            className="h-7 shrink-0 px-2.5 text-[12px] text-muted-foreground hover:text-foreground"
-            onClick={() => setDiagnosticsModalOpen(true)}
-          >
-            打开系统诊断
-          </Button>
-        </div>
-      </SettingsGroupCard>
+
+          {serviceUpdate ? (
+            <LinkedServiceUpdatePanel
+              service={serviceUpdate}
+              updater={updater}
+              checking={checking}
+              className="mt-auto"
+            />
+          ) : (
+            <div className="mt-auto border-t border-border pt-2.5 text-[11.5px] text-muted-foreground">
+              已连设备服务版本随活跃节点连接状态实时同步
+            </div>
+          )}
+        </section>
+      </div>
+
+      {/* 3. 底部三格静谧工具条 */}
+      <div
+        data-slot="settings-diagnostics-hint-card"
+        data-settings-row-id="settings-row-diagnostics-hint"
+        className={cn(
+          'grid gap-2.5 sm:grid-cols-3',
+          focusRowId === 'settings-row-diagnostics-hint' && 'settings-row-focus-pulse rounded-lg',
+        )}
+      >
+        <button
+          type="button"
+          data-slot="settings-open-diagnostics-btn"
+          onClick={() => setDiagnosticsModalOpen(true)}
+          className="flex items-center justify-between gap-2 rounded-lg border border-border bg-card px-3.5 py-2.5 text-left tx-fast cursor-pointer hover:border-input hover:bg-accent/60"
+        >
+          <span className="flex min-w-0 items-center gap-2">
+            <Activity className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
+            <span className="truncate text-[12px] font-medium text-foreground">
+              系统诊断与连接自检
+            </span>
+          </span>
+          <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+        </button>
+
+        <button
+          type="button"
+          data-slot="settings-copy-env-btn"
+          onClick={handleCopyEnvSummary}
+          className="flex items-center justify-between gap-2 rounded-lg border border-border bg-card px-3.5 py-2.5 text-left tx-fast cursor-pointer hover:border-input hover:bg-accent/60"
+        >
+          <span className="flex min-w-0 items-center gap-2">
+            {copiedEnv ? (
+              <Check className="size-3.5 shrink-0 text-primary" strokeWidth={2} />
+            ) : (
+              <Copy className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+            )}
+            <span className="truncate text-[12px] font-medium text-foreground">
+              {copiedEnv ? '已复制环境摘要' : '复制环境摘要'}
+            </span>
+          </span>
+          <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+        </button>
+
+        <button
+          type="button"
+          data-slot="settings-jump-shortcuts-btn"
+          onClick={() => setSettingsSection('shortcuts')}
+          className="flex items-center justify-between gap-2 rounded-lg border border-border bg-card px-3.5 py-2.5 text-left tx-fast cursor-pointer hover:border-input hover:bg-accent/60"
+        >
+          <span className="flex min-w-0 items-center gap-2">
+            <Keyboard className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+            <span className="truncate text-[12px] font-medium text-foreground">自定义快捷键</span>
+          </span>
+          <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+        </button>
+      </div>
     </div>
   );
 };

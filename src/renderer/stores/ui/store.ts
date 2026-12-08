@@ -26,7 +26,10 @@ import {
   syncDocumentThemeAndMotion,
 } from './geometry-helpers';
 import { createInitialRightPanes } from './pane-helpers';
-import { createPreferencesSidebarSlice } from './preferences-sidebar.slice';
+import {
+  createPreferencesSidebarSlice,
+  loadPersistedCustomKeybindings,
+} from './preferences-sidebar.slice';
 import { createRightPanesSlice } from './right-panes.slice';
 import type { UiStoreState } from './types';
 
@@ -76,6 +79,7 @@ export const useUiStore = create<UiStoreState>((set, get, api) => ({
   settingsModalOpen: false,
   settingsActiveSection: 'appearance',
   settingsFocusRowId: null,
+  customKeybindings: loadPersistedCustomKeybindings(),
   editSessionModalId: null,
   editSessionModalFocusCreateTag: false,
   popoverOpenCount: 0,
@@ -140,6 +144,7 @@ export const useUiStore = create<UiStoreState>((set, get, api) => ({
       settingsModalOpen: false,
       settingsActiveSection: 'appearance',
       settingsFocusRowId: null,
+      customKeybindings: {},
       editSessionModalId: null,
       editSessionModalFocusCreateTag: false,
       popoverOpenCount: 0,

@@ -99,6 +99,7 @@ const SETTINGS_SECTION_SET: ReadonlySet<string> = new Set<SettingsSectionId>([
   'harnesses',
   'extensions',
   'devices',
+  'shortcuts',
   'about',
 ]);
 

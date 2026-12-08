@@ -80,6 +80,7 @@ export type SettingsSectionId =
   | 'harnesses'
   | 'extensions'
   | 'devices'
+  | 'shortcuts'
   | 'about';
 
 // ==============================
@@ -528,12 +529,21 @@ export interface UiStoreState {
   toggleCommandPalette: () => void;
   /** 设置 L3 按需系统诊断弹窗开关状态（不持久化）。 */
   setDiagnosticsModalOpen: (open: boolean) => void;
+  /** 用户自定义快捷键覆盖映射（键为快捷键动作 ID，值为标准化组合键字符串如 `mod+shift+k`）。 */
+  customKeybindings: Record<string, string>;
+
   /** 打开设置悬浮大卡片，可选指定目标分类与滚动定位行标识。 */
   openSettingsModal: (section?: SettingsSectionId, focusRowId?: string | null) => void;
   /** 切换设置悬浮大卡片当前分类并清除残留定位行。 */
   setSettingsSection: (section: SettingsSectionId) => void;
   /** 关闭设置悬浮大卡片并清除定位行。 */
   closeSettingsModal: () => void;
+  /** 写入或更新单条自定义快捷键绑定并持久化到本地存储。 */
+  setCustomKeybinding: (id: string, combo: string) => void;
+  /** 还原单条快捷键为默认组合键。 */
+  resetCustomKeybinding: (id: string) => void;
+  /** 一键还原全部自定义快捷键为默认方案。 */
+  resetAllCustomKeybindings: () => void;
   /** 按增量增减活跃 Popover 计数（下限钳位为 `0`）。 */
   adjustPopoverOpenCount: (delta: number) => void;
   /** 以布尔开关形式步进活跃 Popover 计数（`true` 加 1，`false` 减 1）。 */

@@ -57,16 +57,24 @@ export const SETTINGS_NAV_SECTIONS: readonly SettingsNavSectionMeta[] = Object.f
     group: 'system',
     groupLabel: '系统与连接',
     title: '设备与连接',
-    subtitle: '本机服务运行方式、本机与远端节点切换及 VerdorHub 中继',
+    subtitle: '本机服务运行方式、执行设备切换与 VerdorHub',
     icon: 'laptop',
+  },
+  {
+    id: 'shortcuts',
+    group: 'system',
+    groupLabel: '系统与连接',
+    title: '快捷键',
+    subtitle: '点击任意键帽录制自定义组合键，自动检测冲突并支持一键还原',
+    icon: 'keyboard',
   },
   {
     id: 'about',
     group: 'system',
     groupLabel: '系统与连接',
-    title: '快捷键与关于',
-    subtitle: '高频桌面快捷键速查、版本信息与系统诊断指引',
-    icon: 'keyboard',
+    title: '关于与更新',
+    subtitle: '应用版本、更新频道、双栖服务升级与系统诊断',
+    icon: 'info',
   },
 ]);
 
@@ -473,27 +481,29 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchItem[] = Object.freez
     id: 'devices-verdorhub',
     sectionId: 'devices',
     rowId: 'settings-row-verdorhub',
-    title: 'VerdorHub 加密中继',
-    description: '粘贴一次性配对链接接入远端设备，查看在线节点与指纹状态',
+    title: 'VerdorHub',
+    description: '管理已接入的 VerdorHub 账号与在线设备配对',
     keywords: ['verdorhub', 'hub', '中继', '配对', '链接', '密钥', 'relay', 'pairing'],
   },
 
-  // 7. 快捷键与关于
+  // 7. 快捷键
   {
     id: 'about-shortcuts',
-    sectionId: 'about',
+    sectionId: 'shortcuts',
     rowId: 'settings-row-shortcuts',
-    title: '高频快捷键',
-    description: '查看命令面板、打开设置、新建对话与面板切换快捷键速查',
-    keywords: ['快捷键', '键盘', 'shortcut', 'shortcuts', 'hotkey', 'command', 'ctrl', 'esc'],
+    title: '自定义快捷键',
+    description: '查看并自定义命令面板、打开设置、新建对话与面板切换快捷键',
+    keywords: ['快捷键', '键盘', '自定义', '修改', 'shortcut', 'shortcuts', 'hotkey', 'command', 'ctrl', 'esc'],
   },
+
+  // 8. 关于与更新
   {
     id: 'about-version',
     sectionId: 'about',
     rowId: 'settings-row-about-version',
-    title: '应用版本与关于',
-    description: '查看桌面端与已连设备服务版本号及基础构建信息',
-    keywords: ['版本', '关于', '更新', 'version', 'about', 'update'],
+    title: '关于与双栖更新',
+    description: '查看桌面端与已连设备服务版本号、切换更新频道并一键升级',
+    keywords: ['版本', '关于', '更新', '频道', 'version', 'about', 'update', 'channel'],
   },
   {
     id: 'about-diagnostics-hint',

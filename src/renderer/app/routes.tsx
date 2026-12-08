@@ -41,6 +41,7 @@ export type SettingsRouteSection =
   | 'models'
   | 'extensions'
   | 'devices'
+  | 'shortcuts'
   | 'about'
   | 'diagnostics';
 
@@ -116,6 +117,7 @@ const VALID_SETTINGS_ROUTE_SECTIONS: ReadonlySet<string> = new Set<SettingsRoute
   'models',
   'extensions',
   'devices',
+  'shortcuts',
   'about',
   'diagnostics',
 ]);

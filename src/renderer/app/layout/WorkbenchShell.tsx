@@ -136,12 +136,14 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   const pathnameRef = React.useRef(location.pathname);
   pathnameRef.current = location.pathname;
 
-  // 注册工作台全局快捷键与单层 Escape 逐层退出栈（design/0007 §2）。
+  const customKeybindings = useUiStore((s) => s.customKeybindings);
+
+  // 注册工作台全局快捷键与单层 Escape 逐层退出栈（design/0007 §2，实时响应自定义键位覆盖）。
   React.useEffect(() => {
     return registerKeybindings([
       {
         id: 'workbench.commandPalette',
-        combo: 'mod+k',
+        combo: customKeybindings['command-palette'] || 'mod+k',
         description: '打开 / 关闭全局命令面板',
         allowInInput: true,
         handler: () => {
@@ -150,7 +152,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
       },
       {
         id: 'workbench.openSettings',
-        combo: 'mod+,',
+        combo: customKeybindings['open-settings'] || 'mod+,',
         description: '打开设置',
         allowInInput: true,
         handler: () => {
@@ -159,7 +161,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
       },
       {
         id: 'workbench.toggleRightSide',
-        combo: 'mod+.',
+        combo: customKeybindings['toggle-right-panel'] || 'mod+.',
         description: '展开 / 收起右侧面板',
         allowInInput: true,
         handler: () => {
@@ -172,7 +174,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
       },
       {
         id: 'workbench.toggleSidebar',
-        combo: 'mod+\\',
+        combo: customKeybindings['toggle-sidebar'] || 'mod+\\',
         description: '展开 / 收起左侧边栏',
         allowInInput: true,
         handler: () => {
@@ -185,7 +187,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
       },
       {
         id: 'workbench.newSession',
-        combo: 'mod+n',
+        combo: customKeybindings['new-session'] || 'mod+n',
         description: '新建对话',
         allowInInput: true,
         handler: (event) => {
@@ -275,7 +277,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
         },
       },
     ]);
-  }, [navigate]);
+  }, [customKeybindings, navigate]);
 
   const isFullWorkspaceRoute = location.pathname.endsWith('/workspace');
   const isSettingsRoute = location.pathname.endsWith('/settings');

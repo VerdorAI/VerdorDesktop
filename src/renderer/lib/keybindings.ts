@@ -300,22 +300,11 @@ export function dismissTopmostEscapeLayer(layers: readonly EscapeLayer[]): strin
 }
 
 /**
- * 将组合键字符串格式化为适配当前操作系统的紧凑提示标签。
- *
- * @param combo - 组合键字符串，如 `'mod+\\'`、`'mod+.'`、`'mod+k'`
- * @param mac - 是否使用 macOS 符号风格（`⌘`/`⌥`/`⇧`/`⌃`）
- * @defaultValue `mac` 默认取 {@link isMacPlatform} 的返回值
- * @returns macOS 下形如 `'⌘\\'`、Windows/Linux 下形如 `'Ctrl+\\'` 的标签；无效组合键返回 `''`
- *
- * @example
- * ```ts
- * formatKeybindingHint('mod+k', true);  // '⌘K'
- * formatKeybindingHint('mod+k', false); // 'Ctrl+K'
- * ```
+ * 将组合键字符串拆分为适配当前操作系统的分立键帽符号数组（如 `['⌘', 'K']` 或 `['Ctrl', 'K']`）。
  */
-export function formatKeybindingHint(combo: string, mac = isMacPlatform()): string {
+export function formatKeybindingTokens(combo: string, mac = isMacPlatform()): string[] {
   const parsed = parseKeyCombo(combo);
-  if (!parsed.key) return '';
+  if (!parsed.key) return [];
 
   const tokens: string[] = [];
   if (parsed.ctrl || (parsed.mod && !mac)) {
@@ -334,10 +323,70 @@ export function formatKeybindingHint(combo: string, mac = isMacPlatform()): stri
   const keyLabel =
     parsed.key === 'escape'
       ? 'Esc'
-      : parsed.key.length === 1
-        ? parsed.key.toUpperCase()
-        : parsed.key;
+      : parsed.key === 'enter'
+        ? '↵'
+        : parsed.key === ' ' || parsed.key === 'space'
+          ? 'Space'
+          : parsed.key.length === 1
+            ? parsed.key.toUpperCase()
+            : parsed.key;
   tokens.push(keyLabel);
 
+  return tokens;
+}
+
+/**
+ * 将一次实时键盘按下事件序列化为跨平台标准组合键字符串（如 `'mod+shift+p'`）；纯修饰键返回 `null`。
+ */
+export function serializeKeyboardEventCombo(
+  event: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'>,
+  mac = isMacPlatform(),
+): string | null {
+  const rawKey = (event.key || '').trim();
+  const lower = rawKey.toLowerCase();
+  if (!lower || lower === 'meta' || lower === 'control' || lower === 'alt' || lower === 'shift') {
+    return null;
+  }
+
+  const parts: string[] = [];
+  const hasMod = mac ? Boolean(event.metaKey) : Boolean(event.ctrlKey);
+  if (hasMod) {
+    parts.push('mod');
+  }
+  if (mac && event.ctrlKey) {
+    parts.push('ctrl');
+  }
+  if (!mac && event.metaKey) {
+    parts.push('meta');
+  }
+  if (event.altKey) {
+    parts.push('alt');
+  }
+  if (event.shiftKey) {
+    parts.push('shift');
+  }
+
+  const normalizedKey = lower === 'esc' ? 'escape' : lower === ' ' ? 'space' : lower;
+  parts.push(normalizedKey);
+  return parts.join('+');
+}
+
+/**
+ * 将组合键字符串格式化为适配当前操作系统的紧凑提示标签。
+ *
+ * @param combo - 组合键字符串，如 `'mod+\\'`、`'mod+.'`、`'mod+k'`
+ * @param mac - 是否使用 macOS 符号风格（`⌘`/`⌥`/`⇧`/`⌃`）
+ * @defaultValue `mac` 默认取 {@link isMacPlatform} 的返回值
+ * @returns macOS 下形如 `'⌘\\'`、Windows/Linux 下形如 `'Ctrl+\\'` 的标签；无效组合键返回 `''`
+ *
+ * @example
+ * ```ts
+ * formatKeybindingHint('mod+k', true);  // '⌘K'
+ * formatKeybindingHint('mod+k', false); // 'Ctrl+K'
+ * ```
+ */
+export function formatKeybindingHint(combo: string, mac = isMacPlatform()): string {
+  const tokens = formatKeybindingTokens(combo, mac);
+  if (tokens.length === 0) return '';
   return mac ? tokens.join('') : tokens.join('+');
 }

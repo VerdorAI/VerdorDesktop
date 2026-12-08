@@ -61,6 +61,13 @@ export {
   type DevicesConnectionSectionProps,
 } from './sections/DevicesConnectionSection';
 export {
+  ShortcutsSection,
+  DEFAULT_EDITABLE_SHORTCUTS,
+  type EditableShortcutItem,
+  type ShortcutGroupId,
+  type ShortcutsSectionProps,
+} from './sections/ShortcutsSection';
+export {
   ShortcutsAboutSection,
   type ShortcutsAboutSectionProps,
 } from './sections/ShortcutsAboutSection';

@@ -50,6 +50,49 @@ import type {
 // 内部切片类型与构造工厂
 // ==============================
 
+const CUSTOM_KEYBINDINGS_STORAGE_KEY = 'verdor.customKeybindings.v1';
+
+/**
+ * 从浏览器 `localStorage` 读取已持久化的自定义快捷键覆盖映射（SSR 或无存储环境返回空对象）。
+ *
+ * @internal
+ */
+export function loadPersistedCustomKeybindings(): Record<string, string> {
+  if (typeof window === 'undefined' || typeof window.localStorage === 'undefined') {
+    return {};
+  }
+  try {
+    const raw = window.localStorage.getItem(CUSTOM_KEYBINDINGS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof k === 'string' && typeof v === 'string' && v.trim()) {
+        out[k] = v.trim();
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function savePersistedCustomKeybindings(next: Record<string, string>): void {
+  if (typeof window === 'undefined' || typeof window.localStorage === 'undefined') {
+    return;
+  }
+  try {
+    if (Object.keys(next).length === 0) {
+      window.localStorage.removeItem(CUSTOM_KEYBINDINGS_STORAGE_KEY);
+    } else {
+      window.localStorage.setItem(CUSTOM_KEYBINDINGS_STORAGE_KEY, JSON.stringify(next));
+    }
+  } catch {
+    // 隐私模式或存储受限时静默忽略
+  }
+}
+
 const VALID_SETTINGS_SECTIONS = new Set<SettingsSectionId>([
   'appearance',
   'fonts',
@@ -57,6 +100,7 @@ const VALID_SETTINGS_SECTIONS = new Set<SettingsSectionId>([
   'harnesses',
   'extensions',
   'devices',
+  'shortcuts',
   'about',
 ]);
 
@@ -101,6 +145,9 @@ type PreferencesSidebarActions = Pick<
   | 'openSettingsModal'
   | 'setSettingsSection'
   | 'closeSettingsModal'
+  | 'setCustomKeybinding'
+  | 'resetCustomKeybinding'
+  | 'resetAllCustomKeybindings'
   | 'adjustPopoverOpenCount'
   | 'setPopoverOpen'
   | 'adjustModalOpenCount'
@@ -603,6 +650,31 @@ export const createPreferencesSidebarSlice: StateCreator<
       settingsModalOpen: false,
       settingsFocusRowId: null,
     });
+  },
+
+  setCustomKeybinding: (id, combo) => {
+    const trimmed = combo.trim();
+    if (!id || !trimmed) return;
+    set((prev) => {
+      const next = { ...prev.customKeybindings, [id]: trimmed };
+      savePersistedCustomKeybindings(next);
+      return { customKeybindings: next };
+    });
+  },
+
+  resetCustomKeybinding: (id) => {
+    set((prev) => {
+      if (!(id in prev.customKeybindings)) return prev;
+      const next = { ...prev.customKeybindings };
+      delete next[id];
+      savePersistedCustomKeybindings(next);
+      return { customKeybindings: next };
+    });
+  },
+
+  resetAllCustomKeybindings: () => {
+    savePersistedCustomKeybindings({});
+    set({ customKeybindings: {} });
   },
 
   adjustPopoverOpenCount: (delta) => {
