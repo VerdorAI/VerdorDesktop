@@ -36,6 +36,7 @@ export interface ProtoGrpcType {
         ResizePtyAction: MessageTypeDefinition
         SessionConfigChoice: MessageTypeDefinition
         SessionConfigOption: MessageTypeDefinition
+        SlashCommandInfo: MessageTypeDefinition
         TaskScope: EnumTypeDefinition
         TaskStateChangedEvent: MessageTypeDefinition
         TaskStatus: EnumTypeDefinition

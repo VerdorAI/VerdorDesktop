@@ -13,6 +13,7 @@ import {
   normalizeConfigSummaryResponse,
   normalizeDeleteModelProviderResponse,
   normalizeDeleteProviderAuthResponse,
+  normalizeExternalSubagentSnapshots,
   normalizeFetchProviderModelsResponse,
   normalizeHarnessCapabilities,
   normalizeHarnessConfigSummary,
@@ -28,6 +29,7 @@ import {
   normalizeSetProviderAuthResponse,
   normalizeSkillInfo,
   normalizeSkillList,
+  normalizeSlashCommands,
   normalizeTestProviderConnectionResponse,
   toProtoHarnessIsolationMode,
   type AttachProjectMountInput,
@@ -246,6 +248,14 @@ export function normalizeConnectSessionSnapshot(
     latestSeq: String(res.latestSeq ?? '0'),
     hasMoreMessages: Boolean(res.hasMoreMessages),
     oldestMessageSeq: String(res.oldestMessageSeq ?? '0'),
+    externalSubagents: normalizeExternalSubagentSnapshots(
+      (res as Record<string, unknown>).externalSubagents ??
+        (res as Record<string, unknown>).external_subagents,
+    ),
+    availableCommands: normalizeSlashCommands(
+      (res as Record<string, unknown>).availableCommands ??
+        (res as Record<string, unknown>).available_commands,
+    ),
   };
 }
 
@@ -454,6 +464,11 @@ export async function sendSessionCommandViaConnect(
           ? { thumbnailData: bytesToBase64(att.thumbnailData) }
           : {}),
       })),
+    };
+  }
+  if (req.cancelSubagent) {
+    payload.cancelSubagent = {
+      subagentId: req.cancelSubagent.subagentId,
     };
   }
   const res = await invokeConnectUnary<typeof payload, Partial<SendSessionCommandResponse__Output>>(

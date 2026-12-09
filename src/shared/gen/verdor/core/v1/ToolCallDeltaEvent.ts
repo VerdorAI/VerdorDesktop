@@ -6,6 +6,7 @@ export interface ToolCallDeltaEvent {
   'toolName'?: (string);
   'outputDelta'?: (string);
   'isStderr'?: (boolean);
+  'subagentId'?: (string);
 }
 
 export interface ToolCallDeltaEvent__Output {
@@ -13,4 +14,5 @@ export interface ToolCallDeltaEvent__Output {
   'toolName': (string);
   'outputDelta': (string);
   'isStderr': (boolean);
+  'subagentId': (string);
 }

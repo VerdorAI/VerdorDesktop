@@ -255,6 +255,8 @@ export class SessionRpcService {
             ),
             hasMoreMessages: Boolean(res.hasMoreMessages),
             oldestMessageSeq: res.oldestMessageSeq || '0',
+            externalSubagents: res.externalSubagents ?? [],
+            availableCommands: res.availableCommands ?? [],
           });
         },
       );
@@ -420,6 +422,10 @@ export class SessionRpcService {
         value: req.setConfigOption.value ?? '',
         boolValue: Boolean(req.setConfigOption.boolValue),
         isBool: Boolean(req.setConfigOption.isBool),
+      };
+    } else if (req.cancelSubagent) {
+      payload.cancelSubagent = {
+        subagentId: req.cancelSubagent.subagentId,
       };
     }
 

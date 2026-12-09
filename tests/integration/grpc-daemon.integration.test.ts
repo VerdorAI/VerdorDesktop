@@ -364,6 +364,10 @@ describe('VerdorDesktop v1 real VerdorDaemon 3-mode integration', () => {
           options: [],
           placeholder: '',
           prefill: '',
+          subagentId: '',
+          subagentTitle: '',
+          elicitationId: '',
+          elicitationUrl: '',
         },
       },
     });

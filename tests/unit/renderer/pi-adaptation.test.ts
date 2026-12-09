@@ -149,6 +149,10 @@ function makeApproval(
     options: [],
     placeholder: '',
     prefill: '',
+    subagentId: '',
+    subagentTitle: '',
+    elicitationId: '',
+    elicitationUrl: '',
     ...overrides,
   };
 }

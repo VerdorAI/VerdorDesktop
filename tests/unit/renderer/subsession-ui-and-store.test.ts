@@ -109,6 +109,8 @@ function makeSnapshot(
     latestSeq: session.latestSeq || '1',
     hasMoreMessages: false,
     oldestMessageSeq: '0',
+    externalSubagents: [],
+    availableCommands: [],
   };
 }
 
@@ -436,6 +438,9 @@ describe('Plan 0009 Wave 2A: SessionStore subsession lineage & parent-child appr
         originSessionId: 'sub-b',
         parentSessionId: 'parent-1',
         expandsParentScope: true,
+        subagentId: '',
+        subagentTitle: '',
+        interactionKind: '',
       },
     });
     useSessionStore.getState().handleNotice({
@@ -451,6 +456,9 @@ describe('Plan 0009 Wave 2A: SessionStore subsession lineage & parent-child appr
         originSessionId: 'sub-b',
         parentSessionId: 'parent-1',
         expandsParentScope: true,
+        subagentId: '',
+        subagentTitle: '',
+        interactionKind: '',
       },
     });
     expect(useSessionStore.getState().pendingApprovalBySession['parent-1']).toBe(1);
@@ -639,6 +647,10 @@ describe('Plan 0009 Wave 2A: Quiet Sidebar, Parent-Child Approval Card, Live Boa
       options: [],
       placeholder: '',
       prefill: '',
+      subagentId: '',
+      subagentTitle: '',
+      elicitationId: '',
+      elicitationUrl: '',
     };
 
     const html = renderToStaticMarkup(
@@ -832,6 +844,10 @@ describe('Plan 0009 Neon Audit Fixes: P1-A / P1-B / P2-A / P2-B regressions', ()
       options: [],
       placeholder: '',
       prefill: '',
+      subagentId: '',
+      subagentTitle: '',
+      elicitationId: '',
+      elicitationUrl: '',
     };
     const subApproval: PendingApproval__Output = {
       approvalId: 'appr-sub-1',
@@ -854,6 +870,10 @@ describe('Plan 0009 Neon Audit Fixes: P1-A / P1-B / P2-A / P2-B regressions', ()
       options: [],
       placeholder: '',
       prefill: '',
+      subagentId: '',
+      subagentTitle: '',
+      elicitationId: '',
+      elicitationUrl: '',
     };
 
     // 1. Reducer: watchAttached 不应丢弃既有未决审批，且应幂等合并新审批
@@ -879,6 +899,8 @@ describe('Plan 0009 Neon Audit Fixes: P1-A / P1-B / P2-A / P2-B regressions', ()
         harnessCapabilities: null,
         pendingApprovals: [],
         configOptions: [],
+        externalSubagents: [],
+        availableCommands: [],
       },
     });
     expect(view.pendingApprovals.map((a) => a.approvalId)).toEqual(['appr-parent-1']);
@@ -952,6 +974,9 @@ describe('Plan 0009 Neon Audit Fixes: P1-A / P1-B / P2-A / P2-B regressions', ()
         originSessionId: 'sub-1',
         parentSessionId: 'parent-1',
         expandsParentScope: true,
+        subagentId: '',
+        subagentTitle: '',
+        interactionKind: '',
       },
     });
 
@@ -1184,6 +1209,10 @@ describe('Plan 0009 Neon Audit Fixes: P1-A / P1-B / P2-A / P2-B regressions', ()
       options: [],
       placeholder: '',
       prefill: '',
+      subagentId: '',
+      subagentTitle: '',
+      elicitationId: '',
+      elicitationUrl: '',
     };
 
     // 聚焦在子会话时间线，且父会话在 sessions 列表中

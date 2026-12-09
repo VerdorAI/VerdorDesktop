@@ -13,9 +13,12 @@ import { encodeEnvelope, transformSplitEnvelope } from '@connectrpc/connect/prot
 import { endStreamFlag } from '@connectrpc/connect/protocol-connect';
 import {
   normalizeCreateSessionStreamFrame,
+  normalizeExternalSubagentSnapshot,
+  normalizeExternalSubagentSnapshots,
   normalizeHarnessCapabilities,
   normalizePendingApproval,
   normalizeSessionConfigOptions,
+  normalizeSlashCommands,
   type ConnectionState,
   type CreateSessionInput,
   type CreateSessionStreamEnvelope,
@@ -964,6 +967,10 @@ const SESSION_EVENT_MAPPINGS: ReadonlyArray<
   ['systemNotice', 'system_notice'],
   ['configOptionsUpdated', 'config_options_updated'],
   ['queueUpdated', 'queue_updated'],
+  ['subagentUpdated', 'subagent_updated'],
+  ['subagentMessage', 'subagent_message'],
+  ['compactionUpdated', 'compaction_updated'],
+  ['availableCommandsUpdated', 'available_commands_updated'],
 ];
 
 /**
@@ -1025,6 +1032,39 @@ export function normalizeSessionServerFrame(
               )
             : [],
           configOptions: normalizeSessionConfigOptions(wa.configOptions ?? wa.config_options),
+          externalSubagents: normalizeExternalSubagentSnapshots(
+            wa.externalSubagents ?? wa.external_subagents,
+          ),
+          availableCommands: normalizeSlashCommands(
+            wa.availableCommands ?? wa.available_commands,
+          ),
+        };
+      } else if (camelKey === 'subagentUpdated') {
+        const su = val as Record<string, unknown>;
+        normalized.subagentUpdated = {
+          subagent: su.subagent ? normalizeExternalSubagentSnapshot(su.subagent as Record<string, unknown>) : null,
+        };
+      } else if (camelKey === 'subagentMessage') {
+        const sm = val as Record<string, unknown>;
+        normalized.subagentMessage = {
+          messageId: String(sm.messageId ?? sm.message_id ?? ''),
+          senderSubagentId: String(sm.senderSubagentId ?? sm.sender_subagent_id ?? ''),
+          recipientSubagentId: String(sm.recipientSubagentId ?? sm.recipient_subagent_id ?? ''),
+          content: String(sm.content ?? ''),
+          isChunk: Boolean(sm.isChunk ?? sm.is_chunk),
+        };
+      } else if (camelKey === 'compactionUpdated') {
+        const cu = val as Record<string, unknown>;
+        normalized.compactionUpdated = {
+          compactionId: String(cu.compactionId ?? cu.compaction_id ?? ''),
+          status: String(cu.status ?? ''),
+          summary: String(cu.summary ?? ''),
+          errorMessage: String(cu.errorMessage ?? cu.error_message ?? ''),
+        };
+      } else if (camelKey === 'availableCommandsUpdated') {
+        const acu = val as Record<string, unknown>;
+        normalized.availableCommandsUpdated = {
+          commands: normalizeSlashCommands(acu.commands),
         };
       } else if (camelKey === 'configOptionsUpdated') {
         const updatedObj = val as Record<string, unknown>;
@@ -1057,6 +1097,48 @@ export function normalizeSessionServerFrame(
             ? utc.mentions.filter((v): v is string => typeof v === 'string')
             : [],
           attachments: Array.isArray(utc.attachments) ? utc.attachments : [],
+        };
+      } else if (camelKey === 'textDelta' || camelKey === 'thinkingDelta') {
+        const d = val as Record<string, unknown>;
+        normalized[camelKey] = {
+          ...d,
+          itemId: String(d.itemId ?? d.item_id ?? ''),
+          delta: String(d.delta ?? ''),
+          subagentId: String(d.subagentId ?? d.subagent_id ?? ''),
+        };
+      } else if (camelKey === 'toolCallStarted') {
+        const tc = val as Record<string, unknown>;
+        normalized.toolCallStarted = {
+          ...tc,
+          toolCallId: String(tc.toolCallId ?? tc.tool_call_id ?? ''),
+          toolName: String(tc.toolName ?? tc.tool_name ?? ''),
+          inputJson: String(tc.inputJson ?? tc.input_json ?? ''),
+          subagentId: String(tc.subagentId ?? tc.subagent_id ?? ''),
+          parentToolCallId: String(tc.parentToolCallId ?? tc.parent_tool_call_id ?? ''),
+          linkedSubagentId: String(tc.linkedSubagentId ?? tc.linked_subagent_id ?? ''),
+          recognitionTier: String(tc.recognitionTier ?? tc.recognition_tier ?? ''),
+        };
+      } else if (camelKey === 'toolCallDelta') {
+        const tc = val as Record<string, unknown>;
+        normalized.toolCallDelta = {
+          ...tc,
+          toolCallId: String(tc.toolCallId ?? tc.tool_call_id ?? ''),
+          toolName: String(tc.toolName ?? tc.tool_name ?? ''),
+          outputDelta: String(tc.outputDelta ?? tc.output_delta ?? ''),
+          isStderr: Boolean(tc.isStderr ?? tc.is_stderr),
+          subagentId: String(tc.subagentId ?? tc.subagent_id ?? ''),
+        };
+      } else if (camelKey === 'toolCallCompleted') {
+        const tc = val as Record<string, unknown>;
+        normalized.toolCallCompleted = {
+          ...tc,
+          toolCallId: String(tc.toolCallId ?? tc.tool_call_id ?? ''),
+          toolName: String(tc.toolName ?? tc.tool_name ?? ''),
+          output: String(tc.output ?? ''),
+          isError: Boolean(tc.isError ?? tc.is_error),
+          durationMs: String(tc.durationMs ?? tc.duration_ms ?? '0'),
+          subagentId: String(tc.subagentId ?? tc.subagent_id ?? ''),
+          linkedSubagentId: String(tc.linkedSubagentId ?? tc.linked_subagent_id ?? ''),
         };
       } else {
         normalized[camelKey] = val;
@@ -1129,6 +1211,9 @@ export function normalizeNoticeFrame(
           originSessionId: String(ap.originSessionId ?? ap.origin_session_id ?? ''),
           parentSessionId: String(ap.parentSessionId ?? ap.parent_session_id ?? ''),
           expandsParentScope: Boolean(ap.expandsParentScope ?? ap.expands_parent_scope),
+          subagentId: String(ap.subagentId ?? ap.subagent_id ?? ''),
+          subagentTitle: String(ap.subagentTitle ?? ap.subagent_title ?? ''),
+          interactionKind: String(ap.interactionKind ?? ap.interaction_kind ?? ''),
         };
       } else if (camelKey === 'approvalResolved') {
         const ar = val as Record<string, unknown>;

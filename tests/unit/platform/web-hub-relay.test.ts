@@ -985,6 +985,102 @@ describe('streams.ts（Proto3 JSON oneof 帧归一化兼容）', () => {
     expect(queue.event).toBe('queueUpdated');
     expect(queue.queueUpdated).toEqual({ steering: ['steer-1'], followUp: [] });
   });
+
+  it('归一化 4 个新增 ACP snake_case 帧（subagent_updated / subagent_message / compaction_updated / available_commands_updated）', () => {
+    const subUpd = normalizeSessionServerFrame({
+      session_id: 'sess-1',
+      seq: '6',
+      subagent_updated: {
+        subagent: {
+          subagent_id: 'sub-1',
+          parent_subagent_id: 'sub-root',
+          parent_tool_call_id: 'tc-1',
+          recognition_tier: 'acp_native',
+          title: 'Explorer',
+          state: 'running',
+          can_cancel: true,
+          updated_unix_ms: '1700000000',
+        },
+      },
+    });
+    expect(subUpd.event).toBe('subagentUpdated');
+    expect(subUpd.subagentUpdated?.subagent).toMatchObject({
+      subagentId: 'sub-1',
+      parentSubagentId: 'sub-root',
+      parentToolCallId: 'tc-1',
+      recognitionTier: 'acp_native',
+      title: 'Explorer',
+      state: 'running',
+      canCancel: true,
+      updatedUnixMs: '1700000000',
+    });
+
+    const subMsg = normalizeSessionServerFrame({
+      session_id: 'sess-1',
+      seq: '7',
+      subagent_message: {
+        message_id: 'msg-1',
+        sender_subagent_id: 'sub-1',
+        recipient_subagent_id: 'sub-2',
+        content: 'hello child',
+        is_chunk: true,
+      },
+    });
+    expect(subMsg.event).toBe('subagentMessage');
+    expect(subMsg.subagentMessage).toEqual({
+      messageId: 'msg-1',
+      senderSubagentId: 'sub-1',
+      recipientSubagentId: 'sub-2',
+      content: 'hello child',
+      isChunk: true,
+    });
+
+    const cmp = normalizeSessionServerFrame({
+      session_id: 'sess-1',
+      seq: '8',
+      compaction_updated: {
+        compaction_id: 'cmp-1',
+        status: 'completed',
+        summary: 'retained summary',
+        error_message: '',
+      },
+    });
+    expect(cmp.event).toBe('compactionUpdated');
+    expect(cmp.compactionUpdated).toEqual({
+      compactionId: 'cmp-1',
+      status: 'completed',
+      summary: 'retained summary',
+      errorMessage: '',
+    });
+
+    const cmds = normalizeSessionServerFrame({
+      session_id: 'sess-1',
+      seq: '9',
+      available_commands_updated: {
+        commands: [
+          {
+            name: '/review',
+            description: 'Review code',
+            usage: '/review <target>',
+            available: true,
+            unavailable_reason: '',
+            source: 'acp_agent',
+          },
+        ],
+      },
+    });
+    expect(cmds.event).toBe('availableCommandsUpdated');
+    expect(cmds.availableCommandsUpdated?.commands).toEqual([
+      {
+        name: '/review',
+        description: 'Review code',
+        usage: '/review <target>',
+        available: true,
+        unavailableReason: '',
+        source: 'acp_agent',
+      },
+    ]);
+  });
 });
 
 // ==============================

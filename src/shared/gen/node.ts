@@ -30,6 +30,7 @@ export interface ProtoGrpcType {
         NodeService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_NodeServiceClient> & { service: _verdor_core_v1_NodeServiceDefinition }
         SessionConfigChoice: MessageTypeDefinition
         SessionConfigOption: MessageTypeDefinition
+        SlashCommandInfo: MessageTypeDefinition
         TaskScope: EnumTypeDefinition
         TaskStatus: EnumTypeDefinition
         TurnStatus: EnumTypeDefinition

@@ -5,6 +5,8 @@ import type { HarnessCapabilities as _verdor_core_v1_HarnessCapabilities, Harnes
 import type { TurnStatus as _verdor_core_v1_TurnStatus, TurnStatus__Output as _verdor_core_v1_TurnStatus__Output } from '../../../verdor/core/v1/TurnStatus';
 import type { PendingApproval as _verdor_core_v1_PendingApproval, PendingApproval__Output as _verdor_core_v1_PendingApproval__Output } from '../../../verdor/core/v1/PendingApproval';
 import type { SessionConfigOption as _verdor_core_v1_SessionConfigOption, SessionConfigOption__Output as _verdor_core_v1_SessionConfigOption__Output } from '../../../verdor/core/v1/SessionConfigOption';
+import type { ExternalSubagentSnapshot as _verdor_core_v1_ExternalSubagentSnapshot, ExternalSubagentSnapshot__Output as _verdor_core_v1_ExternalSubagentSnapshot__Output } from '../../../verdor/core/v1/ExternalSubagentSnapshot';
+import type { SlashCommandInfo as _verdor_core_v1_SlashCommandInfo, SlashCommandInfo__Output as _verdor_core_v1_SlashCommandInfo__Output } from '../../../verdor/core/v1/SlashCommandInfo';
 import type { Long } from '@grpc/proto-loader';
 
 export interface WatchAttachedEvent {
@@ -17,6 +19,8 @@ export interface WatchAttachedEvent {
   'turnStatus'?: (_verdor_core_v1_TurnStatus);
   'pendingApprovals'?: (_verdor_core_v1_PendingApproval)[];
   'configOptions'?: (_verdor_core_v1_SessionConfigOption)[];
+  'externalSubagents'?: (_verdor_core_v1_ExternalSubagentSnapshot)[];
+  'availableCommands'?: (_verdor_core_v1_SlashCommandInfo)[];
 }
 
 export interface WatchAttachedEvent__Output {
@@ -29,4 +33,6 @@ export interface WatchAttachedEvent__Output {
   'turnStatus': (_verdor_core_v1_TurnStatus__Output);
   'pendingApprovals': (_verdor_core_v1_PendingApproval__Output)[];
   'configOptions': (_verdor_core_v1_SessionConfigOption__Output)[];
+  'externalSubagents': (_verdor_core_v1_ExternalSubagentSnapshot__Output)[];
+  'availableCommands': (_verdor_core_v1_SlashCommandInfo__Output)[];
 }

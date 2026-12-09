@@ -38,6 +38,8 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
       recentEvents: [],
       hasMoreMessages: false,
       oldestMessageSeq: '1',
+      externalSubagents: [],
+      availableCommands: [],
       messages: [
         {
           messageId: 'm1',
@@ -112,18 +114,20 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
       pendingApprovals: [],
       hasMoreMessages: false,
       oldestMessageSeq: '0',
+      externalSubagents: [],
+      availableCommands: [],
       recentEvents: [
         makeFrame({
           seq: '10',
           turnId: 'turn-1',
           event: 'textDelta',
-          textDelta: { itemId: 'a', delta: 'World' },
+          textDelta: { itemId: 'a', delta: 'World', subagentId: '' },
         }),
         makeFrame({
           seq: '2',
           turnId: 'turn-1',
           event: 'textDelta',
-          textDelta: { itemId: 'a', delta: 'Hello ' },
+          textDelta: { itemId: 'a', delta: 'Hello ', subagentId: '' },
         }),
       ],
     };
@@ -142,7 +146,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
         seq: '9',
         turnId: 'turn-1',
         event: 'textDelta',
-        textDelta: { itemId: 'a', delta: 'STALE' },
+        textDelta: { itemId: 'a', delta: 'STALE', subagentId: '' },
       }),
     );
     expect(afterStale).toBe(hydrated);
@@ -156,6 +160,8 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
       recentEvents: [],
       hasMoreMessages: false,
       oldestMessageSeq: '1',
+      externalSubagents: [],
+      availableCommands: [],
       messages: [
         {
           messageId: 'm1',
@@ -207,7 +213,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
           seq: String(7 + i),
           turnId: 'turn-2',
           event: 'textDelta',
-          textDelta: { itemId: 'stream-1', delta: `chunk-${i} ` },
+          textDelta: { itemId: 'stream-1', delta: `chunk-${i} `, subagentId: '' },
         }),
       );
       expect(state.committedTurns).toBe(frozenTurnsRef);
@@ -259,6 +265,10 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
       options: [],
       placeholder: '',
       prefill: '',
+      subagentId: '',
+      subagentTitle: '',
+      elicitationId: '',
+      elicitationUrl: '',
     };
 
     state = applySessionFrame(
@@ -382,6 +392,8 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
           turnStatus: 'TURN_STATUS_COMPLETED',
           pendingApprovals: [],
           configOptions: initialConfig,
+          externalSubagents: [],
+          availableCommands: [],
         },
       }),
     );
@@ -572,6 +584,8 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
       pendingApprovals: [],
       hasMoreMessages: false,
       oldestMessageSeq: '1',
+      externalSubagents: [],
+      availableCommands: [],
       messages: [
         {
           messageId: 'm1',
@@ -638,6 +652,10 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
             toolCallId: 'tc-done',
             toolName: 'read_file',
             inputJson: '{"file_path":"src/main.ts"}',
+            subagentId: '',
+            parentToolCallId: '',
+            linkedSubagentId: '',
+            recognitionTier: '',
           },
         }),
         makeFrame({
@@ -650,6 +668,8 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
             output: 'export const ok = true;',
             isError: false,
             durationMs: '18',
+            subagentId: '',
+            linkedSubagentId: '',
           },
         }),
         makeFrame({
@@ -660,13 +680,17 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
             toolCallId: 'tc-running',
             toolName: 'run_command',
             inputJson: '{"command":"pnpm test"}',
+            subagentId: '',
+            parentToolCallId: '',
+            linkedSubagentId: '',
+            recognitionTier: '',
           },
         }),
         makeFrame({
           seq: '14',
           turnId: 'turn-2',
           event: 'thinkingDelta',
-          thinkingDelta: { itemId: 'th-2', delta: '分析测试结果中…' },
+          thinkingDelta: { itemId: 'th-2', delta: '分析测试结果中…', subagentId: '' },
         }),
       ],
     };
@@ -712,6 +736,8 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
       recentEvents: [],
       hasMoreMessages: true,
       oldestMessageSeq: '6',
+      externalSubagents: [],
+      availableCommands: [],
       messages: [
         {
           messageId: 'm-split-assistant',

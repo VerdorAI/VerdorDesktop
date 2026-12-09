@@ -98,6 +98,7 @@ export interface ProtoGrpcType {
         SessionConfigOption: MessageTypeDefinition
         SetPluginTrustRequest: MessageTypeDefinition
         SetPluginTrustResponse: MessageTypeDefinition
+        SlashCommandInfo: MessageTypeDefinition
         SubSessionChangedNotice: MessageTypeDefinition
         TaskScope: EnumTypeDefinition
         TaskStatus: EnumTypeDefinition

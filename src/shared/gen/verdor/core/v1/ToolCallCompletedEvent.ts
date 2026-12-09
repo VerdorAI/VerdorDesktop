@@ -8,6 +8,8 @@ export interface ToolCallCompletedEvent {
   'output'?: (string);
   'isError'?: (boolean);
   'durationMs'?: (number | string | Long);
+  'subagentId'?: (string);
+  'linkedSubagentId'?: (string);
 }
 
 export interface ToolCallCompletedEvent__Output {
@@ -16,4 +18,6 @@ export interface ToolCallCompletedEvent__Output {
   'output': (string);
   'isError': (boolean);
   'durationMs': (string);
+  'subagentId': (string);
+  'linkedSubagentId': (string);
 }

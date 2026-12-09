@@ -19,12 +19,15 @@ export interface ProtoGrpcType {
         AttachProjectMountResponse: MessageTypeDefinition
         AttachmentContentBlock: MessageTypeDefinition
         AttachmentKind: EnumTypeDefinition
+        AvailableCommandsUpdatedEvent: MessageTypeDefinition
         BootstrapAuthRequiredEvent: MessageTypeDefinition
         BootstrapReadyEvent: MessageTypeDefinition
         BootstrapStepEvent: MessageTypeDefinition
         BootstrapStepStatus: EnumTypeDefinition
+        CancelSubagentCommand: MessageTypeDefinition
         ClearQueueCommand: MessageTypeDefinition
         CommandAckStatus: EnumTypeDefinition
+        CompactionUpdatedEvent: MessageTypeDefinition
         ConfigOptionsUpdatedEvent: MessageTypeDefinition
         ContentBlock: MessageTypeDefinition
         ContextWindowMetrics: MessageTypeDefinition
@@ -41,6 +44,7 @@ export interface ProtoGrpcType {
         DeleteTagDefinitionResponse: MessageTypeDefinition
         DetachProjectMountRequest: MessageTypeDefinition
         DetachProjectMountResponse: MessageTypeDefinition
+        ExternalSubagentSnapshot: MessageTypeDefinition
         FollowUpCommand: MessageTypeDefinition
         FollowUpCommittedEvent: MessageTypeDefinition
         ForkSessionRequest: MessageTypeDefinition
@@ -92,11 +96,14 @@ export interface ProtoGrpcType {
         SessionTagDefinition: MessageTypeDefinition
         SetSessionConfigOptionCommand: MessageTypeDefinition
         SlashCommand: MessageTypeDefinition
+        SlashCommandInfo: MessageTypeDefinition
         SlashCommandOutputEvent: MessageTypeDefinition
         SteerCommand: MessageTypeDefinition
         SteerCommittedEvent: MessageTypeDefinition
         StoredMessage: MessageTypeDefinition
         StreamGapEvent: MessageTypeDefinition
+        SubagentMessageEvent: MessageTypeDefinition
+        SubagentUpdatedEvent: MessageTypeDefinition
         SubmitTurnCommand: MessageTypeDefinition
         SwitchMountWorktreeRequest: MessageTypeDefinition
         SwitchMountWorktreeResponse: MessageTypeDefinition

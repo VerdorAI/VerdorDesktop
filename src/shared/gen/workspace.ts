@@ -1,5 +1,5 @@
 import type * as grpc from '@grpc/grpc-js';
-import type { MessageTypeDefinition } from '@grpc/proto-loader';
+import type { EnumTypeDefinition, MessageTypeDefinition } from '@grpc/proto-loader';
 
 import type { WorkspaceServiceClient as _verdor_core_v1_WorkspaceServiceClient, WorkspaceServiceDefinition as _verdor_core_v1_WorkspaceServiceDefinition } from './verdor/core/v1/WorkspaceService';
 
@@ -11,6 +11,8 @@ export interface ProtoGrpcType {
   verdor: {
     core: {
       v1: {
+        ApprovalDecisionKind: EnumTypeDefinition
+        CommandAckStatus: EnumTypeDefinition
         CommitWorkspaceChangesRequest: MessageTypeDefinition
         CommitWorkspaceChangesResponse: MessageTypeDefinition
         CompleteMentionRequest: MessageTypeDefinition
@@ -25,6 +27,12 @@ export interface ProtoGrpcType {
         GetGitStatusRequest: MessageTypeDefinition
         GetGitStatusResponse: MessageTypeDefinition
         GitFileChange: MessageTypeDefinition
+        HarnessCapabilities: MessageTypeDefinition
+        HarnessInfo: MessageTypeDefinition
+        HarnessIsolationMode: EnumTypeDefinition
+        HarnessKind: EnumTypeDefinition
+        InstructionSnapshotMeta: MessageTypeDefinition
+        InstructionSource: EnumTypeDefinition
         ListCommandsRequest: MessageTypeDefinition
         ListCommandsResponse: MessageTypeDefinition
         ListDirectoryRequest: MessageTypeDefinition
@@ -40,16 +48,23 @@ export interface ProtoGrpcType {
         ReadWorkspaceFileResponse: MessageTypeDefinition
         RemoveWorktreeRequest: MessageTypeDefinition
         RemoveWorktreeResponse: MessageTypeDefinition
+        SessionConfigChoice: MessageTypeDefinition
+        SessionConfigOption: MessageTypeDefinition
         SkillInfo: MessageTypeDefinition
         SlashCommandInfo: MessageTypeDefinition
         StageWorkspaceFilesRequest: MessageTypeDefinition
         StageWorkspaceFilesResponse: MessageTypeDefinition
+        TaskScope: EnumTypeDefinition
+        TaskStatus: EnumTypeDefinition
+        TurnStatus: EnumTypeDefinition
         UpdateSessionSkillsRequest: MessageTypeDefinition
         UpdateSessionSkillsResponse: MessageTypeDefinition
+        UsageMetrics: MessageTypeDefinition
         WatchWorkspaceDirsRequest: MessageTypeDefinition
         WatchWorkspaceDirsResponse: MessageTypeDefinition
         WorkspaceService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_WorkspaceServiceClient> & { service: _verdor_core_v1_WorkspaceServiceDefinition }
         WorktreeInfo: MessageTypeDefinition
+        WorktreeMode: EnumTypeDefinition
       }
     }
   }

@@ -20,6 +20,7 @@ function makeTextDelta(
     textDelta: {
       itemId: opts.itemId ?? 'item-text-1',
       delta,
+      subagentId: '',
     },
   };
 }
@@ -38,6 +39,7 @@ function makeThinkingDelta(
     thinkingDelta: {
       itemId: opts.itemId ?? 'item-think-1',
       delta,
+      subagentId: '',
     },
   };
 }
@@ -153,6 +155,10 @@ describe('main/rpc/stream-hub SessionStreamCoalescer', () => {
           options: [],
           placeholder: '',
           prefill: '',
+          subagentId: '',
+          subagentTitle: '',
+          elicitationId: '',
+          elicitationUrl: '',
         },
       },
     };

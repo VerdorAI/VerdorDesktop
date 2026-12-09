@@ -177,6 +177,10 @@ describe('Virtual Project Workspace UI components & route guards', () => {
       options: [],
       placeholder: '',
       prefill: '',
+      subagentId: '',
+      subagentTitle: '',
+      elicitationId: '',
+      elicitationUrl: '',
     };
 
     const meta = parseProjectMountApproval(attachApproval, sampleRepos, sampleMounts);

@@ -80,10 +80,16 @@ function canMergeAdjacentFrames(
   if (prev.event !== next.event) return false;
 
   if (prev.event === 'textDelta' && prev.textDelta && next.textDelta) {
-    return (prev.textDelta.itemId || '') === (next.textDelta.itemId || '');
+    return (
+      (prev.textDelta.itemId || '') === (next.textDelta.itemId || '') &&
+      (prev.textDelta.subagentId || '') === (next.textDelta.subagentId || '')
+    );
   }
   if (prev.event === 'thinkingDelta' && prev.thinkingDelta && next.thinkingDelta) {
-    return (prev.thinkingDelta.itemId || '') === (next.thinkingDelta.itemId || '');
+    return (
+      (prev.thinkingDelta.itemId || '') === (next.thinkingDelta.itemId || '') &&
+      (prev.thinkingDelta.subagentId || '') === (next.thinkingDelta.subagentId || '')
+    );
   }
   return false;
 }

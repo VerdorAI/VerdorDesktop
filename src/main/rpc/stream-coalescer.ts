@@ -47,6 +47,7 @@ type CoalescableEventKind = 'textDelta' | 'thinkingDelta';
 interface PendingDeltaBucket {
   sessionId: string;                     // 所属会话 ID
   turnId: string;                        // 所属轮次 ID
+  subagentId: string;                    // 所属外部子代理 ID（空表示父会话）
   event: CoalescableEventKind;           // 增量事件种类（textDelta 或 thinkingDelta）
   itemId: string;                        // 目标输出条目 ID
   frame: SessionServerFrame__Output;     // 累积更新后的最新输出帧快照
@@ -57,10 +58,11 @@ interface PendingDeltaBucket {
 // 提取可合并的增量载荷；非 textDelta / thinkingDelta 帧返回 null。
 function extractCoalescableDelta(
   frame: SessionServerFrame__Output,
-): { event: CoalescableEventKind; itemId: string; delta: string } | null {
+): { event: CoalescableEventKind; subagentId: string; itemId: string; delta: string } | null {
   if (frame.event === 'textDelta' && frame.textDelta) {
     return {
       event: 'textDelta',
+      subagentId: frame.textDelta.subagentId ?? '',
       itemId: frame.textDelta.itemId ?? '',
       delta: frame.textDelta.delta ?? '',
     };
@@ -68,6 +70,7 @@ function extractCoalescableDelta(
   if (frame.event === 'thinkingDelta' && frame.thinkingDelta) {
     return {
       event: 'thinkingDelta',
+      subagentId: frame.thinkingDelta.subagentId ?? '',
       itemId: frame.thinkingDelta.itemId ?? '',
       delta: frame.thinkingDelta.delta ?? '',
     };
@@ -79,6 +82,7 @@ function extractCoalescableDelta(
 function cloneDeltaFrame(
   frame: SessionServerFrame__Output,
   event: CoalescableEventKind,
+  subagentId: string,
   itemId: string,
   delta: string,
 ): SessionServerFrame__Output {
@@ -86,13 +90,13 @@ function cloneDeltaFrame(
     return {
       ...frame,
       event: 'textDelta',
-      textDelta: { itemId, delta },
+      textDelta: { itemId, delta, subagentId },
     };
   }
   return {
     ...frame,
     event: 'thinkingDelta',
-    thinkingDelta: { itemId, delta },
+    thinkingDelta: { itemId, delta, subagentId },
   };
 }
 
@@ -179,6 +183,7 @@ export class SessionStreamCoalescer {
     if (existing) {
       const sameStreamBlock =
         existing.turnId === frame.turnId &&
+        existing.subagentId === deltaInfo.subagentId &&
         existing.event === deltaInfo.event &&
         existing.itemId === deltaInfo.itemId;
 
@@ -195,6 +200,7 @@ export class SessionStreamCoalescer {
             timestampUnixMs: frame.timestampUnixMs,
           },
           existing.event,
+          existing.subagentId,
           existing.itemId,
           mergedDelta,
         );
@@ -206,12 +212,18 @@ export class SessionStreamCoalescer {
         return;
       }
 
-      // turnId、event 或 itemId 发生变化时先同步冲刷前序桶，避免跨内容块乱序。
+      // turnId、subagentId、event 或 itemId 发生变化时先同步冲刷前序桶，避免跨内容块乱序。
       this.flush(sessionId);
     }
 
     // 单个分片本身已达到字节阈值时无需创建定时器，直接同步发出。
-    const cloned = cloneDeltaFrame(frame, deltaInfo.event, deltaInfo.itemId, deltaInfo.delta);
+    const cloned = cloneDeltaFrame(
+      frame,
+      deltaInfo.event,
+      deltaInfo.subagentId,
+      deltaInfo.itemId,
+      deltaInfo.delta,
+    );
     if (deltaBytes >= this.maxBytes) {
       this.onEmit(cloned);
       return;
@@ -220,6 +232,7 @@ export class SessionStreamCoalescer {
     const bucket: PendingDeltaBucket = {
       sessionId,
       turnId: frame.turnId,
+      subagentId: deltaInfo.subagentId,
       event: deltaInfo.event,
       itemId: deltaInfo.itemId,
       frame: cloned,

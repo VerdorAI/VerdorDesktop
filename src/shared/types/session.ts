@@ -17,6 +17,7 @@ import type { BootstrapStepStatus, BootstrapStepStatus__Output } from '../gen/ve
 import type { ConfigOptionsUpdatedEvent, ConfigOptionsUpdatedEvent__Output } from '../gen/verdor/core/v1/ConfigOptionsUpdatedEvent';
 import type { CreateSessionStreamFrame, CreateSessionStreamFrame__Output } from '../gen/verdor/core/v1/CreateSessionStreamFrame';
 import type { DeleteSessionResponse__Output } from '../gen/verdor/core/v1/DeleteSessionResponse';
+import type { ExternalSubagentSnapshot, ExternalSubagentSnapshot__Output } from '../gen/verdor/core/v1/ExternalSubagentSnapshot';
 import type { ForkSessionRequest } from '../gen/verdor/core/v1/ForkSessionRequest';
 import type { ForkSessionResponse, ForkSessionResponse__Output } from '../gen/verdor/core/v1/ForkSessionResponse';
 import type { GetSessionSnapshotResponse__Output } from '../gen/verdor/core/v1/GetSessionSnapshotResponse';
@@ -36,6 +37,7 @@ import type { SessionSummary, SessionSummary__Output } from '../gen/verdor/core/
 import type { SessionTagBinding, SessionTagBinding__Output } from '../gen/verdor/core/v1/SessionTagBinding';
 import type { SessionTagDefinition, SessionTagDefinition__Output } from '../gen/verdor/core/v1/SessionTagDefinition';
 import type { SetSessionConfigOptionCommand, SetSessionConfigOptionCommand__Output } from '../gen/verdor/core/v1/SetSessionConfigOptionCommand';
+import type { SlashCommandInfo__Output } from '../gen/verdor/core/v1/SlashCommandInfo';
 import type { StoredMessage__Output } from '../gen/verdor/core/v1/StoredMessage';
 import type { SubSessionChangedNotice, SubSessionChangedNotice__Output } from '../gen/verdor/core/v1/SubSessionChangedNotice';
 import type { TagOrigin, TagOrigin__Output } from '../gen/verdor/core/v1/TagOrigin';
@@ -72,6 +74,8 @@ export type {
   SessionConfigOption,
   SessionConfigOption__Output,
   DeleteSessionResponse__Output,
+  ExternalSubagentSnapshot,
+  ExternalSubagentSnapshot__Output,
   ForkSessionRequest,
   ForkSessionResponse,
   ForkSessionResponse__Output,
@@ -286,6 +290,11 @@ export interface SendSessionCommandInput {
     /** 是否为布尔类型配置项。 */
     isBool?: boolean;
   };
+  /** 独立中断指定外部子代理的当前前台工作。 */
+  cancelSubagent?: {
+    /** 目标外部子代理标识（L1 `childSessionID` 或 L2 虚拟 ID）。 */
+    subagentId: string;
+  };
 }
 
 /**
@@ -380,6 +389,10 @@ export function normalizePendingApproval(
       : [],
     placeholder: String(rec.placeholder ?? ''),
     prefill: String(rec.prefill ?? ''),
+    subagentId: String(rec.subagentId ?? rec.subagent_id ?? ''),
+    subagentTitle: String(rec.subagentTitle ?? rec.subagent_title ?? ''),
+    elicitationId: String(rec.elicitationId ?? rec.elicitation_id ?? ''),
+    elicitationUrl: String(rec.elicitationUrl ?? rec.elicitation_url ?? ''),
   };
 }
 
@@ -552,6 +565,64 @@ export function normalizeSessionConfigOptions(
       currentValue: String(item.currentValue ?? item.current_value ?? ''),
       choices,
       currentBool: Boolean(item.currentBool ?? item.current_bool),
+    });
+  }
+  return result;
+}
+
+/**
+ * 归一化单条 `ExternalSubagentSnapshot`（兼容 camelCase 与 snake_case 载荷）。
+ */
+export function normalizeExternalSubagentSnapshot(
+  raw: Partial<ExternalSubagentSnapshot> | Partial<ExternalSubagentSnapshot__Output> | null | undefined,
+): ExternalSubagentSnapshot__Output {
+  const rec = (raw ?? {}) as Record<string, unknown>;
+  return {
+    subagentId: String(rec.subagentId ?? rec.subagent_id ?? ''),
+    parentSubagentId: String(rec.parentSubagentId ?? rec.parent_subagent_id ?? ''),
+    parentToolCallId: String(rec.parentToolCallId ?? rec.parent_tool_call_id ?? ''),
+    recognitionTier: String(rec.recognitionTier ?? rec.recognition_tier ?? ''),
+    title: String(rec.title ?? ''),
+    description: String(rec.description ?? ''),
+    state: String(rec.state ?? ''),
+    canCancel: Boolean(rec.canCancel ?? rec.can_cancel),
+    cwd: String(rec.cwd ?? ''),
+    updatedUnixMs: String(rec.updatedUnixMs ?? rec.updated_unix_ms ?? '0'),
+  };
+}
+
+/**
+ * 归一化外部子代理快照数组（兼容 Connect-Web 省略空 `repeated` 与 camelCase/snake_case 字段）。
+ */
+export function normalizeExternalSubagentSnapshots(
+  raw: unknown,
+): ExternalSubagentSnapshot__Output[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  return raw
+    .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === 'object'))
+    .map((entry) => normalizeExternalSubagentSnapshot(entry));
+}
+
+/**
+ * 归一化动态斜杠命令列表（兼容 Connect-Web 省略空 `repeated` 与 camelCase/snake_case 字段）。
+ */
+export function normalizeSlashCommands(raw: unknown): SlashCommandInfo__Output[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const result: SlashCommandInfo__Output[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue;
+    const item = entry as Record<string, unknown>;
+    result.push({
+      name: String(item.name ?? ''),
+      description: String(item.description ?? ''),
+      usage: String(item.usage ?? ''),
+      available: Boolean(item.available),
+      unavailableReason: String(item.unavailableReason ?? item.unavailable_reason ?? ''),
+      source: String(item.source ?? ''),
     });
   }
   return result;

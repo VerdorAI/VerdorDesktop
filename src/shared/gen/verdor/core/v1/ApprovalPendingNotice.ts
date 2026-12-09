@@ -10,6 +10,9 @@ export interface ApprovalPendingNotice {
   'originSessionId'?: (string);
   'parentSessionId'?: (string);
   'expandsParentScope'?: (boolean);
+  'subagentId'?: (string);
+  'subagentTitle'?: (string);
+  'interactionKind'?: (string);
 }
 
 export interface ApprovalPendingNotice__Output {
@@ -21,4 +24,7 @@ export interface ApprovalPendingNotice__Output {
   'originSessionId': (string);
   'parentSessionId': (string);
   'expandsParentScope': (boolean);
+  'subagentId': (string);
+  'subagentTitle': (string);
+  'interactionKind': (string);
 }

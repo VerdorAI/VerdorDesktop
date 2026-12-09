@@ -19,6 +19,10 @@ export interface PendingApproval {
   'options'?: (string)[];
   'placeholder'?: (string);
   'prefill'?: (string);
+  'subagentId'?: (string);
+  'subagentTitle'?: (string);
+  'elicitationId'?: (string);
+  'elicitationUrl'?: (string);
 }
 
 export interface PendingApproval__Output {
@@ -38,4 +42,8 @@ export interface PendingApproval__Output {
   'options': (string)[];
   'placeholder': (string);
   'prefill': (string);
+  'subagentId': (string);
+  'subagentTitle': (string);
+  'elicitationId': (string);
+  'elicitationUrl': (string);
 }

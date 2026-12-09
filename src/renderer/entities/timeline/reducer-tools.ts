@@ -33,7 +33,7 @@ export function applyToolCallStarted(
   turnId: string,
 ): SessionViewState {
   const ev = frame.toolCallStarted;
-  if (!ev) return prev;
+  if (!ev || ev.subagentId) return { ...prev, latestSeq: nextLatestSeq };
   const { committedTurns, activeTurn } = ensureActiveTurn(prev, turnId, ts);
   const nextItems = [...activeTurn.items];
   const existingIdx = nextItems.findIndex(
@@ -99,7 +99,7 @@ export function applyToolCallDelta(
   turnId: string,
 ): SessionViewState {
   const ev = frame.toolCallDelta;
-  if (!ev) return prev;
+  if (!ev || ev.subagentId) return { ...prev, latestSeq: nextLatestSeq };
   const { committedTurns, activeTurn } = ensureActiveTurn(prev, turnId, ts);
   const nextItems = [...activeTurn.items];
   const existingIdx = nextItems.findIndex(
@@ -171,7 +171,7 @@ export function applyToolCallCompleted(
   turnId: string,
 ): SessionViewState {
   const ev = frame.toolCallCompleted;
-  if (!ev) return prev;
+  if (!ev || ev.subagentId) return { ...prev, latestSeq: nextLatestSeq };
   const { committedTurns, activeTurn } = ensureActiveTurn(prev, turnId, ts);
   const nextItems = [...activeTurn.items];
   const existingIdx = nextItems.findIndex(

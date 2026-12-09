@@ -132,6 +132,7 @@ describe('实况看板聚合与布局', () => {
         reason: '运行子代理', supportsRewrite: false, createdUnixMs: '1765000000000',
         originSessionId: '', syncProjectIds: [], expandsParentScope: false,
         interactionKind: '', options: [], placeholder: '', prefill: '',
+        subagentId: '', subagentTitle: '', elicitationId: '', elicitationUrl: '',
       }],
     };
     const snapshot = selectLiveOverviewSnapshot({ view, now: 1_765_000_025_000 });

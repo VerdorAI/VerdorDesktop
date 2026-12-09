@@ -1,4 +1,4 @@
-// Original file: proto/verdor/core/v1/workspace.proto
+// Original file: proto/verdor/core/v1/common.proto
 
 
 export interface SlashCommandInfo {

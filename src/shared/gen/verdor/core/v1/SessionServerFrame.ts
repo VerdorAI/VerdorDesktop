@@ -20,6 +20,10 @@ import type { SlashCommandOutputEvent as _verdor_core_v1_SlashCommandOutputEvent
 import type { SystemNoticeEvent as _verdor_core_v1_SystemNoticeEvent, SystemNoticeEvent__Output as _verdor_core_v1_SystemNoticeEvent__Output } from '../../../verdor/core/v1/SystemNoticeEvent';
 import type { ConfigOptionsUpdatedEvent as _verdor_core_v1_ConfigOptionsUpdatedEvent, ConfigOptionsUpdatedEvent__Output as _verdor_core_v1_ConfigOptionsUpdatedEvent__Output } from '../../../verdor/core/v1/ConfigOptionsUpdatedEvent';
 import type { QueueUpdatedEvent as _verdor_core_v1_QueueUpdatedEvent, QueueUpdatedEvent__Output as _verdor_core_v1_QueueUpdatedEvent__Output } from '../../../verdor/core/v1/QueueUpdatedEvent';
+import type { SubagentUpdatedEvent as _verdor_core_v1_SubagentUpdatedEvent, SubagentUpdatedEvent__Output as _verdor_core_v1_SubagentUpdatedEvent__Output } from '../../../verdor/core/v1/SubagentUpdatedEvent';
+import type { SubagentMessageEvent as _verdor_core_v1_SubagentMessageEvent, SubagentMessageEvent__Output as _verdor_core_v1_SubagentMessageEvent__Output } from '../../../verdor/core/v1/SubagentMessageEvent';
+import type { CompactionUpdatedEvent as _verdor_core_v1_CompactionUpdatedEvent, CompactionUpdatedEvent__Output as _verdor_core_v1_CompactionUpdatedEvent__Output } from '../../../verdor/core/v1/CompactionUpdatedEvent';
+import type { AvailableCommandsUpdatedEvent as _verdor_core_v1_AvailableCommandsUpdatedEvent, AvailableCommandsUpdatedEvent__Output as _verdor_core_v1_AvailableCommandsUpdatedEvent__Output } from '../../../verdor/core/v1/AvailableCommandsUpdatedEvent';
 import type { Long } from '@grpc/proto-loader';
 
 export interface SessionServerFrame {
@@ -47,7 +51,11 @@ export interface SessionServerFrame {
   'systemNotice'?: (_verdor_core_v1_SystemNoticeEvent | null);
   'configOptionsUpdated'?: (_verdor_core_v1_ConfigOptionsUpdatedEvent | null);
   'queueUpdated'?: (_verdor_core_v1_QueueUpdatedEvent | null);
-  'event'?: "watchAttached"|"heartbeat"|"streamGap"|"userTurnCommitted"|"steerCommitted"|"followUpCommitted"|"turnAborted"|"textDelta"|"thinkingDelta"|"toolCallStarted"|"toolCallDelta"|"toolCallCompleted"|"approvalRequested"|"approvalResolved"|"usageUpdated"|"turnSettled"|"slashCommandOutput"|"systemNotice"|"configOptionsUpdated"|"queueUpdated";
+  'subagentUpdated'?: (_verdor_core_v1_SubagentUpdatedEvent | null);
+  'subagentMessage'?: (_verdor_core_v1_SubagentMessageEvent | null);
+  'compactionUpdated'?: (_verdor_core_v1_CompactionUpdatedEvent | null);
+  'availableCommandsUpdated'?: (_verdor_core_v1_AvailableCommandsUpdatedEvent | null);
+  'event'?: "watchAttached"|"heartbeat"|"streamGap"|"userTurnCommitted"|"steerCommitted"|"followUpCommitted"|"turnAborted"|"textDelta"|"thinkingDelta"|"toolCallStarted"|"toolCallDelta"|"toolCallCompleted"|"approvalRequested"|"approvalResolved"|"usageUpdated"|"turnSettled"|"slashCommandOutput"|"systemNotice"|"configOptionsUpdated"|"queueUpdated"|"subagentUpdated"|"subagentMessage"|"compactionUpdated"|"availableCommandsUpdated";
 }
 
 export interface SessionServerFrame__Output {
@@ -75,5 +83,9 @@ export interface SessionServerFrame__Output {
   'systemNotice'?: (_verdor_core_v1_SystemNoticeEvent__Output | null);
   'configOptionsUpdated'?: (_verdor_core_v1_ConfigOptionsUpdatedEvent__Output | null);
   'queueUpdated'?: (_verdor_core_v1_QueueUpdatedEvent__Output | null);
-  'event'?: "watchAttached"|"heartbeat"|"streamGap"|"userTurnCommitted"|"steerCommitted"|"followUpCommitted"|"turnAborted"|"textDelta"|"thinkingDelta"|"toolCallStarted"|"toolCallDelta"|"toolCallCompleted"|"approvalRequested"|"approvalResolved"|"usageUpdated"|"turnSettled"|"slashCommandOutput"|"systemNotice"|"configOptionsUpdated"|"queueUpdated";
+  'subagentUpdated'?: (_verdor_core_v1_SubagentUpdatedEvent__Output | null);
+  'subagentMessage'?: (_verdor_core_v1_SubagentMessageEvent__Output | null);
+  'compactionUpdated'?: (_verdor_core_v1_CompactionUpdatedEvent__Output | null);
+  'availableCommandsUpdated'?: (_verdor_core_v1_AvailableCommandsUpdatedEvent__Output | null);
+  'event'?: "watchAttached"|"heartbeat"|"streamGap"|"userTurnCommitted"|"steerCommitted"|"followUpCommitted"|"turnAborted"|"textDelta"|"thinkingDelta"|"toolCallStarted"|"toolCallDelta"|"toolCallCompleted"|"approvalRequested"|"approvalResolved"|"usageUpdated"|"turnSettled"|"slashCommandOutput"|"systemNotice"|"configOptionsUpdated"|"queueUpdated"|"subagentUpdated"|"subagentMessage"|"compactionUpdated"|"availableCommandsUpdated";
 }

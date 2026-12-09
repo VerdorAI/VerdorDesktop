@@ -199,7 +199,7 @@ export function dispatchSessionFrameEvent(
 
     case 'thinkingDelta': {
       const ev = frame.thinkingDelta;
-      if (!ev) return prev;
+      if (!ev || ev.subagentId) return { ...prev, latestSeq: nextLatestSeq };
       return appendStreamDeltaItem(
         prev,
         turnId,
@@ -214,7 +214,7 @@ export function dispatchSessionFrameEvent(
 
     case 'textDelta': {
       const ev = frame.textDelta;
-      if (!ev) return prev;
+      if (!ev || ev.subagentId) return { ...prev, latestSeq: nextLatestSeq };
       return appendStreamDeltaItem(
         prev,
         turnId,

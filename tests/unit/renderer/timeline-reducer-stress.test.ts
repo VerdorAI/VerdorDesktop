@@ -92,6 +92,10 @@ describe('entities/timeline activity verb, specialized Git events & diffStats', 
             toBranch: 'docs/v2',
             worktreePath: '/Users/dev/VerdorDocument',
           }),
+          subagentId: '',
+          parentToolCallId: '',
+          linkedSubagentId: '',
+          recognitionTier: '',
         },
       }),
     );
@@ -143,6 +147,10 @@ describe('entities/timeline activity verb, specialized Git events & diffStats', 
           toolCallId: 'tc-edit',
           toolName: 'apply_patch',
           inputJson: JSON.stringify({ file_path: 'src/a.ts' }),
+          subagentId: '',
+          parentToolCallId: '',
+          linkedSubagentId: '',
+          recognitionTier: '',
         },
       }),
     );
@@ -156,6 +164,7 @@ describe('entities/timeline activity verb, specialized Git events & diffStats', 
           toolName: 'apply_patch',
           outputDelta: '@@ -1,2 +1,3 @@\n-old1\n+new1\n+new2\n',
           isStderr: false,
+          subagentId: '',
         },
       }),
     );
@@ -233,7 +242,15 @@ describe('entities/timeline activity verb, specialized Git events & diffStats', 
       makeFrame({
         seq: '2',
         event: 'toolCallStarted',
-        toolCallStarted: { toolCallId: 'tc-late', toolName: 'read_file', inputJson: '{}' },
+        toolCallStarted: {
+          toolCallId: 'tc-late',
+          toolName: 'read_file',
+          inputJson: '{}',
+          subagentId: '',
+          parentToolCallId: '',
+          linkedSubagentId: '',
+          recognitionTier: '',
+        },
       }),
     );
     state = applySessionFrame(
@@ -241,7 +258,13 @@ describe('entities/timeline activity verb, specialized Git events & diffStats', 
       makeFrame({
         seq: '3',
         event: 'toolCallDelta',
-        toolCallDelta: { toolCallId: 'tc-late', toolName: 'read_file', outputDelta: 'line 1', isStderr: false },
+        toolCallDelta: {
+          toolCallId: 'tc-late',
+          toolName: 'read_file',
+          outputDelta: 'line 1',
+          isStderr: false,
+          subagentId: '',
+        },
       }),
     );
     state = applySessionFrame(
@@ -253,6 +276,10 @@ describe('entities/timeline activity verb, specialized Git events & diffStats', 
           toolCallId: 'tc-late',
           toolName: 'read_file',
           inputJson: JSON.stringify({ path: '/Users/dev/VerdorDaemon/README.md' }),
+          subagentId: '',
+          parentToolCallId: '',
+          linkedSubagentId: '',
+          recognitionTier: '',
         },
       }),
     );
@@ -280,6 +307,8 @@ describe('500fps textDelta micro-batch stress test (<= 65 flushes/s, 0 lost char
       recentEvents: [],
       hasMoreMessages: false,
       oldestMessageSeq: '1',
+      externalSubagents: [],
+      availableCommands: [],
       messages: [
         {
           messageId: 'hist-1',
@@ -326,7 +355,7 @@ describe('500fps textDelta micro-batch stress test (<= 65 flushes/s, 0 lost char
         timestampUnixMs: String(1700000030000 + i * 2),
         turnId: 'turn-live',
         event: 'textDelta',
-        textDelta: { itemId: 'main', delta: token },
+        textDelta: { itemId: 'main', delta: token, subagentId: '' },
       });
       vi.advanceTimersByTime(2);
     }
@@ -361,14 +390,14 @@ describe('500fps textDelta micro-batch stress test (<= 65 flushes/s, 0 lost char
       makeFrame({
         seq: '1',
         event: 'textDelta',
-        textDelta: { itemId: 'a', delta: 'part1-' },
+        textDelta: { itemId: 'a', delta: 'part1-', subagentId: '' },
       }),
     );
     batcher.push(
       makeFrame({
         seq: '2',
         event: 'textDelta',
-        textDelta: { itemId: 'a', delta: 'part2' },
+        textDelta: { itemId: 'a', delta: 'part2', subagentId: '' },
       }),
     );
     expect(flushes).toHaveLength(0);
@@ -396,6 +425,10 @@ describe('500fps textDelta micro-batch stress test (<= 65 flushes/s, 0 lost char
             options: [],
             placeholder: '',
             prefill: '',
+            subagentId: '',
+            subagentTitle: '',
+            elicitationId: '',
+            elicitationUrl: '',
           },
         },
       }),

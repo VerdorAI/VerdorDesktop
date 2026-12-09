@@ -59,6 +59,7 @@ export interface ProtoGrpcType {
         SetHubRelayConfigResponse: MessageTypeDefinition
         SetProviderAuthRequest: MessageTypeDefinition
         SetProviderAuthResponse: MessageTypeDefinition
+        SlashCommandInfo: MessageTypeDefinition
         TaskScope: EnumTypeDefinition
         TaskStatus: EnumTypeDefinition
         TestProviderConnectionRequest: MessageTypeDefinition

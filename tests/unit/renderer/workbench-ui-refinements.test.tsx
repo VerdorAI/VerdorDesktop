@@ -839,6 +839,10 @@ describe('DESIGN.md §8 workbench UI refinements', () => {
       originSessionId: '',
       expandsParentScope: false,
       syncProjectIds: [],
+      subagentId: '',
+      subagentTitle: '',
+      elicitationId: '',
+      elicitationUrl: '',
     };
     const shortHtml = renderToStaticMarkup(
       <ApprovalDock approvals={[shortApproval]} variant="timeline" enableShortcuts={false} />,
