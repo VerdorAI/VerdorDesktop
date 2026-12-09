@@ -2,7 +2,6 @@ import * as React from 'react';
 import { Dialog } from '@base-ui/react/dialog';
 import {
   Check,
-  Code2,
   Copy,
   Download,
   GitFork,
@@ -303,19 +302,21 @@ export const MermaidDiagram = React.memo(function MermaidDiagram({
       data-diagram-type={diagramTypeLabel}
       data-streaming-incomplete={isStreamingIncomplete ? 'true' : undefined}
       className={cn(
-        'overflow-hidden rounded-lg border border-border bg-card text-foreground',
+        'relative overflow-hidden rounded-lg border border-border bg-card text-foreground',
         className,
       )}
     >
-      <div className="flex items-center justify-between gap-2 border-b border-border bg-muted/50 px-3 py-1.5">
-        <div className="flex min-w-0 items-center gap-1.5 text-[12px]">
-          <GitFork className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} aria-hidden="true" />
-          <span className="truncate font-mono font-medium text-foreground">Mermaid</span>
-          <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
-            {diagramTypeLabel}
-          </span>
+      {/* 无顶栏开放画布（对齐 Artifact 04 小节）：左上角淡墨水印 + 右上角绝对浮动透明微控件 */}
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-[var(--z-base)] flex items-center justify-between gap-2 px-3.5 pt-2.5 select-none">
+        <div className="flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground/75">
+          <span className="truncate font-mono">Mermaid</span>
+          {diagramTypeLabel !== 'mermaid' ? (
+            <span className="shrink-0 font-mono text-muted-foreground/60">
+              · {diagramTypeLabel}
+            </span>
+          ) : null}
           {isStreamingIncomplete ? (
-            <span className="inline-flex shrink-0 items-center gap-1.5 text-[11px] text-muted-foreground">
+            <span className="inline-flex shrink-0 items-center gap-1.5 text-[11px] text-primary">
               <span aria-hidden="true" className="size-1.5 rounded-full bg-primary dot-running" />
               <span>绘制中…</span>
             </span>
@@ -324,24 +325,44 @@ export const MermaidDiagram = React.memo(function MermaidDiagram({
           ) : null}
         </div>
 
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="pointer-events-auto flex shrink-0 items-center gap-0.5">
           {canToggleSource ? (
-            <button
-              type="button"
-              onClick={() => setViewMode((prev) => (prev === 'diagram' ? 'source' : 'diagram'))}
-              className="inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-              aria-pressed={viewMode === 'source'}
-            >
-              <Code2 className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-              <span>{viewMode === 'source' ? '图表' : '源码'}</span>
-            </button>
+            <div className="mr-1 inline-flex items-center gap-1 text-[11px]">
+              <button
+                type="button"
+                onClick={() => setViewMode('diagram')}
+                className={cn(
+                  'rounded px-1 py-0.5 tx-fast cursor-pointer',
+                  viewMode === 'diagram'
+                    ? 'font-medium text-primary'
+                    : 'text-muted-foreground hover:text-foreground',
+                )}
+                aria-pressed={viewMode === 'diagram'}
+              >
+                图表
+              </button>
+              <span className="text-border" aria-hidden="true">/</span>
+              <button
+                type="button"
+                onClick={() => setViewMode('source')}
+                className={cn(
+                  'rounded px-1 py-0.5 tx-fast cursor-pointer',
+                  viewMode === 'source'
+                    ? 'font-medium text-primary'
+                    : 'text-muted-foreground hover:text-foreground',
+                )}
+                aria-pressed={viewMode === 'source'}
+              >
+                源码
+              </button>
+            </div>
           ) : null}
 
           {rendered ? (
             <button
               type="button"
               onClick={() => handleFullscreenChange(true)}
-              className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+              className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-muted/70 hover:text-foreground"
               aria-label="全屏查看图表"
               title="全屏查看"
             >
@@ -353,7 +374,7 @@ export const MermaidDiagram = React.memo(function MermaidDiagram({
             <button
               type="button"
               onClick={handleExportSvg}
-              className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+              className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-muted/70 hover:text-foreground"
               aria-label="导出 SVG"
               title="导出 SVG"
             >
@@ -364,55 +385,51 @@ export const MermaidDiagram = React.memo(function MermaidDiagram({
           <button
             type="button"
             onClick={() => void handleCopy()}
-            className="inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+            className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-muted/70 hover:text-foreground"
             aria-label="复制 Mermaid 源码"
+            title={copied ? '已复制' : '复制源码'}
           >
             {copied ? (
-              <>
-                <Check className="size-3.5 text-primary" strokeWidth={1.75} aria-hidden="true" />
-                <span className="text-primary">已复制</span>
-              </>
+              <Check className="size-3.5 text-primary" strokeWidth={1.75} aria-hidden="true" />
             ) : (
-              <>
-                <Copy className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                <span>复制</span>
-              </>
+              <Copy className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
             )}
           </button>
         </div>
       </div>
 
       {showSource ? (
-        <div>
+        <div className="pt-8">
           {!isStreamingIncomplete && errorMessage && !rendered ? (
-            <p className="border-b border-border/60 bg-muted/25 px-3 py-1.5 text-[11.5px] text-muted-foreground">
+            <p className="mx-3.5 mb-2 rounded-md bg-muted/45 px-2.5 py-1.5 text-[11.5px] text-muted-foreground">
               Mermaid 图表暂无法解析，已回退展示源码：{errorMessage}
             </p>
           ) : null}
           <CodeBlock
             code={code}
             language="mermaid"
+            hideHeader
             defaultExpanded
             isStreamingIncomplete={isStreamingIncomplete}
-            className="rounded-none border-0"
+            className="rounded-none border-0 bg-transparent"
           />
         </div>
       ) : rendered ? (
         <div
           data-slot="mermaid-svg-host"
-          className="pele overflow-x-auto p-4 [&>svg]:mx-auto [&>svg]:block [&>svg]:h-auto [&>svg]:max-w-full"
+          className="pele overflow-x-auto px-4 pt-9 pb-4 [&>svg]:mx-auto [&>svg]:block [&>svg]:h-auto [&>svg]:max-w-full"
           dangerouslySetInnerHTML={{ __html: rendered.svg }}
         />
       ) : isStreamingIncomplete ? (
         <div
           data-slot="mermaid-streaming-skeleton"
-          className="flex items-center gap-2.5 px-4 py-6 text-[12px] text-muted-foreground"
+          className="flex items-center gap-2.5 px-4 pt-9 pb-6 text-[12px] text-muted-foreground"
         >
           <span aria-hidden="true" className="size-2 rounded-full bg-primary/70 dot-running" />
           <span>正在绘制图表…</span>
         </div>
       ) : (
-        <div className="px-3 py-4 text-[12px] text-muted-foreground">正在离线渲染图表…</div>
+        <div className="px-4 pt-9 pb-5 text-[12px] text-muted-foreground">正在离线渲染图表…</div>
       )}
 
       {rendered ? (

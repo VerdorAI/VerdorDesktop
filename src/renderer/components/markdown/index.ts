@@ -50,6 +50,15 @@ export {
   VERDOR_STREAMDOWN_TRANSLATIONS,
   buildMarkdownComponents,
 } from './streamdownConfig';
+export {
+  AdaptiveMarkdownTable,
+  STACKED_TABLE_CELL_CHAR_THRESHOLD,
+  STACKED_TABLE_ROW_CHAR_THRESHOLD,
+  measureTableVisualWidth,
+  resolveDefaultTableMode,
+  type AdaptiveMarkdownTableProps,
+  type MarkdownTableDisplayMode,
+} from './blocks/AdaptiveMarkdownTable';
 export { AlertBlock, type AlertBlockProps } from './blocks/AlertBlock';
 export { DocumentTocPopover, type DocumentTocPopoverProps } from './blocks/DocumentTocPopover';
 export {

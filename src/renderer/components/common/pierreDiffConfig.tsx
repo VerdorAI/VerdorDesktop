@@ -15,8 +15,8 @@ const loadPierre = async () => {
     },
   });
   const palettes = {
-    dark: { fg: '#ecece9', bg: '#141518', comment: '#8b95a3', keyword: '#96b3e0', string: '#8fc9a8', number: '#dfb579', function: '#78bc9c' },
-    light: { fg: '#1e1d1a', bg: '#faf9f5', comment: '#6b6962', keyword: '#1d3c6e', string: '#1e4d3b', number: '#955823', function: '#266963' },
+    dark: { fg: '#ecece9', bg: '#1b1d21', comment: '#8b95a3', keyword: '#96b3e0', string: '#8fc9a8', number: '#dfb579', function: '#78bc9c' },
+    light: { fg: '#1e1d1a', bg: '#ffffff', comment: '#6b6962', keyword: '#1d3c6e', string: '#1e4d3b', number: '#955823', function: '#266963' },
   } as const;
   for (const type of ['dark', 'light'] as const) {
     const p = palettes[type];
@@ -56,12 +56,16 @@ export function usePierreOptions(showLineNumbers: boolean, unsafeCSS = ''): Base
     unsafeCSS: `
       /* verdor-code-font-rev:${codeRevision} */
       :host {
+        --diffs-bg: var(--card);
+        --diffs-light-bg: var(--card);
+        --diffs-dark-bg: var(--card);
         --diffs-font-family: var(--font-code);
         --diffs-header-font-family: var(--font-ui);
         --diffs-font-size: var(--code-font-size);
         --diffs-line-height: var(--code-line-height);
         --diffs-font-features: var(--code-font-features);
       }
+      pre, [data-diffs] { background-color: transparent !important; }
       [data-selected-line] { box-shadow: inset 3px 0 var(--review, #5b84c4); }
       ${unsafeCSS}
     `,

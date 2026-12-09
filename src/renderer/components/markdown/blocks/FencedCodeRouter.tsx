@@ -3,14 +3,15 @@
  */
 
 import * as React from 'react';
-import { Check, Code2, Copy, FileDiff } from 'lucide-react';
+import { Check, Copy, FileDiff } from 'lucide-react';
 import { useIsCodeFenceIncomplete } from 'streamdown';
 import { CodeBlock } from '@/components/common/CodeBlock';
-import { DiffViewer } from '@/components/common/DiffViewer';
+import { DiffViewer, parseUnifiedDiff } from '@/components/common/DiffViewer';
 import { MermaidDiagram } from '@/components/common/MermaidDiagram';
+import { FileTypeColorIcon } from '@/components/icons/FileTypeColorIcons';
 import { cn } from '@/lib/utils';
 import { decodeFenceMetaPayload, VERDOR_FENCE_META_DELIMITER } from '../preprocessor';
-import type { CodeFenceMeta, MarkdownProfileConfig } from '../types';
+import type { CodeFenceMeta, MarkdownProfileConfig, MarkdownProfileId } from '../types';
 
 // ==============================
 // 导出 Props 类型与元信息/差异解析辅助函数
@@ -24,6 +25,8 @@ export interface FencedCodeRouterProps {
   readonly children?: React.ReactNode;
   /** 代码块渲染密度与能力等级。 */
   readonly codeBlockMode: MarkdownProfileConfig['codeBlockMode'];
+  /** 当前业务场景 Profile（区分流式对话限高可滚 vs 文件精读零内部滚动）。 */
+  readonly profileId?: MarkdownProfileId;
   /** 是否将合法 `diff` / `patch` 围栏自动路由至 `<DiffViewer>`。 */
   readonly routeDiffFences: boolean;
   /** 是否将 `mermaid` 围栏自动路由至 `<MermaidDiagram>`。 */
@@ -324,12 +327,14 @@ interface FencedDiffBlockProps {
   readonly code: string;
   readonly language: string;
   readonly title?: string;
+  readonly unboundedHeight?: boolean;
 }
 
 const FencedDiffBlock = React.memo(function FencedDiffBlock({
   code,
   language,
   title,
+  unboundedHeight = false,
 }: FencedDiffBlockProps) {
   const [viewMode, setViewMode] = React.useState<'diff' | 'source'>('diff');
   const [copied, setCopied] = React.useState(false);
@@ -356,51 +361,82 @@ const FencedDiffBlock = React.memo(function FencedDiffBlock({
     }
   }, [code]);
 
+  const diffStats = React.useMemo(() => parseUnifiedDiff(code), [code]);
+
   return (
     <div
       data-slot="markdown-diff-fence"
       className="my-3.5 overflow-hidden rounded-lg border border-border bg-card text-foreground [overflow-wrap:normal]"
     >
-      <div className="flex items-center justify-between gap-2 border-b border-border bg-muted/50 px-3 py-1.5">
-        <div className="flex min-w-0 items-center gap-1.5 text-[12px]">
-          <FileDiff
-            className="size-3.5 shrink-0 text-primary"
-            strokeWidth={1.75}
-            aria-hidden="true"
-          />
-          <span className="truncate font-mono font-medium text-foreground">
-            {title || '变更差异'}
+      {/* 一体化无缝透明微栏（对齐 Artifact 04 小节）：与差异正文共享同一 bg-card 表面，零色差、零厚重按钮 */}
+      <div className="flex items-center justify-between gap-2 px-3.5 pt-2.5 pb-1 select-none">
+        <div className="flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground/85">
+          {title ? (
+            <FileTypeColorIcon filePath={title} size={14} className="shrink-0" aria-hidden="true" />
+          ) : (
+            <FileDiff
+              className="size-3.5 shrink-0 text-primary/80"
+              strokeWidth={1.75}
+              aria-hidden="true"
+            />
+          )}
+          <span className="truncate font-mono text-muted-foreground">
+            {title || '代码差异'}
           </span>
-          <span className="shrink-0 font-mono text-[11px] text-muted-foreground">{language}</span>
+          {diffStats.additions > 0 ? (
+            <span className="shrink-0 font-mono font-medium text-primary tabular">
+              +{diffStats.additions}
+            </span>
+          ) : null}
+          {diffStats.deletions > 0 ? (
+            <span className="shrink-0 font-mono font-medium text-destructive tabular">
+              -{diffStats.deletions}
+            </span>
+          ) : null}
         </div>
 
-        <div className="flex shrink-0 items-center gap-1">
-          <button
-            type="button"
-            onClick={() => setViewMode((prev) => (prev === 'diff' ? 'source' : 'diff'))}
-            className="inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-            aria-pressed={viewMode === 'source'}
-          >
-            <Code2 className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-            <span>{viewMode === 'diff' ? '源码' : '差异'}</span>
-          </button>
+        <div className="flex shrink-0 items-center gap-0.5">
+          <div className="mr-1 inline-flex items-center gap-1 text-[11px]">
+            <button
+              type="button"
+              onClick={() => setViewMode('diff')}
+              className={cn(
+                'rounded px-1 py-0.5 tx-fast cursor-pointer',
+                viewMode === 'diff'
+                  ? 'font-medium text-primary'
+                  : 'text-muted-foreground hover:text-foreground',
+              )}
+              aria-pressed={viewMode === 'diff'}
+            >
+              差异
+            </button>
+            <span className="text-border" aria-hidden="true">/</span>
+            <button
+              type="button"
+              onClick={() => setViewMode('source')}
+              className={cn(
+                'rounded px-1 py-0.5 tx-fast cursor-pointer',
+                viewMode === 'source'
+                  ? 'font-medium text-primary'
+                  : 'text-muted-foreground hover:text-foreground',
+              )}
+              aria-pressed={viewMode === 'source'}
+            >
+              源码
+            </button>
+          </div>
 
           <button
             type="button"
             onClick={() => void handleCopy()}
-            className="inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+            className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-muted/70 hover:text-foreground"
             aria-label="复制补丁"
+            title={copied ? '已复制' : '复制补丁'}
           >
             {copied ? (
-              <>
-                <Check className="size-3.5 text-primary" strokeWidth={1.75} aria-hidden="true" />
-                <span className="text-primary">已复制</span>
-              </>
+              <Check className="size-3.5 text-primary" strokeWidth={1.75} aria-hidden="true" />
             ) : (
-              <>
-                <Copy className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                <span>复制补丁</span>
-              </>
+              <Copy className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
             )}
           </button>
         </div>
@@ -411,8 +447,8 @@ const FencedDiffBlock = React.memo(function FencedDiffBlock({
           diff={normalizeDiffForViewer(code, title)}
           filePath={title}
           hideHeader
-          maxHeight={480}
-          className="rounded-none border-0"
+          maxHeight={unboundedHeight ? undefined : 480}
+          className="rounded-none border-0 bg-transparent"
         />
       ) : (
         <CodeBlock
@@ -420,8 +456,9 @@ const FencedDiffBlock = React.memo(function FencedDiffBlock({
           language={language}
           filename={title}
           hideFilename
+          hideHeader
           defaultExpanded
-          className="rounded-none border-0"
+          className="rounded-none border-0 bg-transparent"
         />
       )}
     </div>
@@ -438,12 +475,15 @@ const FencedDiffBlock = React.memo(function FencedDiffBlock({
 export function FencedCodeRouter({
   children,
   codeBlockMode,
+  profileId,
   routeDiffFences,
   enableMermaid,
   onQuoteCodeLines,
 }: FencedCodeRouterProps) {
   const isFenceIncomplete = useIsCodeFenceIncomplete();
   const { code, language, meta } = extractCodeFenceData(children);
+  const isFileReader = profileId === 'file-reader';
+  const isChatProse = profileId === 'chat-prose';
 
   if (language && RAW_TEXT_LANGUAGES.has(language)) {
     return (
@@ -474,7 +514,14 @@ export function FencedCodeRouter({
     !isFenceIncomplete &&
     isUnifiedDiffContent(code)
   ) {
-    return <FencedDiffBlock code={code} language={language} title={meta.title} />;
+    return (
+      <FencedDiffBlock
+        code={code}
+        language={language}
+        title={meta.title}
+        unboundedHeight={isFileReader}
+      />
+    );
   }
 
   return (
@@ -486,7 +533,9 @@ export function FencedCodeRouter({
       highlightLines={meta.highlightLines}
       isStreamingIncomplete={isFenceIncomplete}
       compact={codeBlockMode !== 'full'}
-      collapseThreshold={codeBlockMode === 'full' ? 80 : 32}
+      scrollableMaxHeight={isChatProse ? 240 : undefined}
+      scrollableLineThreshold={12}
+      collapseThreshold={isFileReader ? Number.POSITIVE_INFINITY : codeBlockMode === 'full' ? 80 : 32}
       onQuoteLines={codeBlockMode === 'full' ? onQuoteCodeLines : undefined}
       className="my-3.5"
     />

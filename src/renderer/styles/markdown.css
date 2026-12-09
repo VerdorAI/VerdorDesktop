@@ -494,12 +494,12 @@ html:not([data-prose-font-custom="true"]) .verdor-markdown[data-md-preset="edito
   list-style-type: square;
 }
 
-/* 二级及以上嵌套列表：左缘 1px 淡导引线 */
+/* 二级及以上嵌套列表：纯阶梯缩进与柔和留白，彻底去除垂直竖线（design/0023 2026-12-10 定稿） */
 .verdor-markdown :is(ul, ol) :is(ul, ol) {
   position: relative;
   margin: 0.28em 0 0.34em;
   padding-inline-start: 1.45em;
-  border-inline-start: 1px solid color-mix(in srgb, var(--border) 58%, transparent);
+  border-inline-start: 0;
 }
 
 .verdor-markdown [data-streamdown="list-item"],
@@ -580,36 +580,35 @@ html:not([data-prose-font-custom="true"]) .verdor-markdown[data-md-preset="edito
 }
 
 /* --------------------------------------------------------------------------
- * 8. 引用块（blockquote）与双层嵌套降噪
+ * 8. 引用块（blockquote）与无竖线嵌套降噪（design/0023 2026-12-10 定稿）
  * -------------------------------------------------------------------------- */
 
 .verdor-markdown [data-streamdown="blockquote"],
 .verdor-markdown blockquote {
   margin: 0.9em 0;
-  padding: 0.56em 1em;
-  border-inline-start: 3px solid color-mix(in srgb, var(--primary) 54%, var(--border));
-  border-radius: 0 var(--verdor-radius-lg) var(--verdor-radius-lg) 0;
-  background: color-mix(in srgb, var(--muted) 42%, transparent);
+  padding: 0.72em 1.05em;
+  border-inline-start: 0;
+  border-radius: var(--verdor-radius-lg);
+  background: color-mix(in srgb, var(--muted) 48%, transparent);
   font-family: var(--md-quote-font);
-  color: color-mix(in srgb, var(--foreground) 82%, var(--muted-foreground));
+  color: color-mix(in srgb, var(--foreground) 88%, var(--muted-foreground));
   font-style: normal;
 }
 
 .verdor-markdown[data-md-preset="editorial"] blockquote {
-  padding: 0.68em 1.12em;
-  border-inline-start-color: color-mix(in srgb, var(--primary) 68%, var(--border));
-  background: color-mix(in srgb, var(--muted) 32%, transparent);
+  padding: 0.82em 1.18em;
+  background: color-mix(in srgb, var(--muted) 38%, transparent);
 }
 
-/* 二层及以上嵌套引用：退化为 2px 细线 + 透明底，防叠黑发脏 */
+/* 二层及以上嵌套引用：纯左缩进 + 透明底色 + 淡墨字色，彻底杜绝双竖线与叠黑发脏 */
 .verdor-markdown blockquote blockquote {
-  margin: 0.55em 0 0.25em;
-  padding: 0.28em 0.85em;
-  border-inline-start-width: 2px;
-  border-inline-start-color: color-mix(in srgb, var(--border) 95%, transparent);
+  margin: 0.55em 0 0.15em;
+  padding: 0.18em 0 0 1.05em;
+  border-inline-start: 0;
   border-radius: 0;
   background: transparent;
   color: var(--muted-foreground);
+  font-size: 0.95em;
 }
 
 .verdor-markdown blockquote > :first-child {
@@ -671,22 +670,43 @@ html:not([data-prose-font-custom="true"]) .verdor-markdown[data-md-preset="edito
 
 .verdor-markdown [data-streamdown="inline-code"],
 .verdor-markdown :not(pre) > code:not([class*="language-"]) {
-  border: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
-  border-radius: var(--verdor-radius-md);
-  background: color-mix(in srgb, var(--muted) 82%, transparent);
+  border: 0;
+  border-radius: var(--verdor-radius-sm);
+  background: color-mix(in srgb, var(--muted) 92%, transparent);
   padding: var(--md-code-pad-y) var(--md-code-pad-x);
   font-family: var(--font-mono);
   font-size: 0.86em;
   font-variant-ligatures: var(--code-font-ligatures);
   font-feature-settings: var(--code-font-features);
-  color: var(--foreground);
+  color: var(--primary);
 }
 
-/* 链接内嵌行内代码协调继承配色，不破坏 design/0015 InlineLabel 语义色 */
-.verdor-markdown a > code {
+/* InlineLabel 内部嵌套反引号（如 [`scope-manage.md`](./scope-manage.md)）：彻底扁平透明，杜绝双重胶囊套娃与串色 */
+.verdor-markdown .verdor-inline-label [data-streamdown="inline-code"],
+.verdor-markdown .verdor-inline-label code {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   color: inherit;
-  border-color: color-mix(in srgb, currentColor 26%, transparent);
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+}
+
+/* 非 InlineLabel 裸链接内嵌行内代码协调继承配色 */
+.verdor-markdown a:not(:has(.verdor-inline-label)) [data-streamdown="inline-code"],
+.verdor-markdown a:not(:has(.verdor-inline-label)) code {
+  color: inherit;
+  border: 0;
   background: color-mix(in srgb, currentColor 9%, transparent);
+}
+
+/* 语义提示卡内部行内代码柔和融合背景 */
+.verdor-markdown [data-slot="markdown-alert"] [data-streamdown="inline-code"],
+.verdor-markdown [data-slot="markdown-alert"] :not(pre) > code:not([class*="language-"]) {
+  background: color-mix(in srgb, var(--foreground) 7%, transparent);
+  color: var(--foreground);
 }
 
 .verdor-markdown kbd {
@@ -828,27 +848,27 @@ html:not([data-prose-font-custom="true"]) .verdor-markdown[data-md-preset="edito
 }
 
 /* --------------------------------------------------------------------------
- * 12. 表格工艺（三向对齐、数字等宽、宽表滚动容器）
+ * 12. 双模式自适应表格工艺（短文本精简表 vs 长文本建筑账本分块表 · 无冗余双层顶栏）
  * -------------------------------------------------------------------------- */
 
-.verdor-markdown [data-streamdown="table-wrapper"] {
+.verdor-markdown [data-slot="markdown-table"] {
+  margin: 0.95em 0;
+}
+
+.verdor-markdown [data-slot="markdown-table"] [data-slot="markdown-table-card"] {
+  overflow-x: auto;
+  border-radius: var(--verdor-radius-lg);
+  border: 1px solid var(--border);
+  background: var(--card);
+}
+
+.verdor-markdown [data-streamdown="table-wrapper"]:not([data-slot="markdown-table"]) {
   margin: 0.95em 0;
   padding: 0;
   overflow: hidden;
   border-radius: var(--verdor-radius-lg);
   border: 1px solid var(--border);
   background: var(--card);
-}
-
-.verdor-markdown [data-streamdown="table-wrapper"] > :first-child:has(button) {
-  padding: 0.35rem 0.5rem 0;
-}
-
-.verdor-markdown [data-streamdown="table-wrapper"] > div:last-child {
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  overflow-x: auto;
 }
 
 .verdor-markdown [data-streamdown="table"],
@@ -860,24 +880,24 @@ html:not([data-prose-font-custom="true"]) .verdor-markdown[data-md-preset="edito
 
 .verdor-markdown [data-streamdown="table-header"],
 .verdor-markdown thead {
-  background: color-mix(in srgb, var(--muted) 72%, transparent);
+  background: color-mix(in srgb, var(--muted) 64%, transparent);
 }
 
 .verdor-markdown [data-streamdown="table-header-cell"],
 .verdor-markdown th {
   padding: 0.55rem 0.85rem;
-  font-size: 0.85em;
-  font-weight: 600;
-  color: var(--foreground);
+  font-size: 0.84em;
+  font-weight: 500;
+  color: var(--muted-foreground);
   border-bottom: 1px solid var(--border);
 }
 
 .verdor-markdown [data-streamdown="table-cell"],
 .verdor-markdown td {
-  padding: 0.5rem 0.85rem;
+  padding: 0.52rem 0.85rem;
   font-size: 0.88em;
   vertical-align: top;
-  color: color-mix(in srgb, var(--foreground) 92%, transparent);
+  color: color-mix(in srgb, var(--foreground) 94%, transparent);
   border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
 }
 
@@ -891,7 +911,144 @@ html:not([data-prose-font-custom="true"]) .verdor-markdown[data-md-preset="edito
 
 .verdor-markdown [data-streamdown="table-body"] [data-streamdown="table-row"]:hover,
 .verdor-markdown tbody tr:hover {
-  background: color-mix(in srgb, var(--muted) 34%, transparent);
+  background: color-mix(in srgb, var(--muted) 32%, transparent);
+}
+
+/* 模式 B · 长文本建筑账本分块表（开放宣纸上下框线 + 01/02/03 序槽 + 单根垂直中轴 + 块间 2px 粗横线） */
+.verdor-markdown [data-slot="markdown-table"][data-table-mode="stacked"] [data-slot="markdown-table-card"] {
+  overflow-x: visible;
+  border: 0;
+  border-radius: 0;
+  border-top: 1.5px solid color-mix(in srgb, var(--foreground) 54%, transparent);
+  border-bottom: 1.5px solid color-mix(in srgb, var(--foreground) 54%, transparent);
+  background: transparent;
+}
+
+.verdor-markdown [data-slot="markdown-table"][data-table-mode="stacked"] table,
+.verdor-markdown [data-slot="markdown-table"][data-table-mode="stacked"] tbody {
+  display: block;
+  width: 100%;
+  counter-reset: verdor-ledger-rec;
+}
+
+.verdor-markdown [data-slot="markdown-table"][data-table-mode="stacked"] thead {
+  display: none;
+}
+
+.verdor-markdown [data-slot="markdown-table"][data-table-mode="stacked"] tbody tr {
+  display: block;
+  counter-increment: verdor-ledger-rec;
+  padding: 0.62rem 0;
+  border-bottom: 2px solid color-mix(in srgb, var(--border) 88%, var(--muted-foreground) 22%);
+}
+
+.verdor-markdown [data-slot="markdown-table"][data-table-mode="stacked"] tbody tr:last-child {
+  border-bottom: 0;
+}
+
+.verdor-markdown [data-slot="markdown-table"][data-table-mode="stacked"] tbody tr:hover {
+  background: transparent;
+}
+
+.verdor-markdown [data-slot="markdown-table"][data-table-mode="stacked"] tbody td {
+  position: relative;
+  display: grid;
+  grid-template-columns: 10.5rem minmax(0, 1fr);
+  align-items: stretch;
+  border-bottom: 0;
+  padding: 0;
+  text-align: left !important;
+}
+
+.verdor-markdown [data-slot="markdown-table"][data-table-mode="stacked"] tbody td::before {
+  content: attr(data-label);
+  padding: 0.16rem 0.9rem 0.16rem 1.85rem;
+  font-size: 0.78em;
+  font-weight: 500;
+  line-height: 1.58;
+  letter-spacing: 0.01em;
+  color: var(--muted-foreground);
+  border-inline-end: 1px solid var(--border);
+  display: flex;
+  align-items: baseline;
+  background: transparent;
+}
+
+/* 01/02/03 序槽独立绝对定位于左缘固定槽位，确保全部列标题严格沿同一垂直基准线对齐 */
+.verdor-markdown [data-slot="markdown-table"][data-table-mode="stacked"] tbody td:first-child::after {
+  content: counter(verdor-ledger-rec, decimal-leading-zero);
+  position: absolute;
+  inset-inline-start: 0.05rem;
+  top: 0.16rem;
+  font-family: var(--font-mono);
+  font-size: 0.78em;
+  font-weight: 500;
+  line-height: 1.58;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-foreground);
+  pointer-events: none;
+  user-select: none;
+}
+
+.verdor-markdown [data-slot="markdown-table"][data-table-mode="stacked"] tbody td:last-child::before {
+  padding-bottom: 0.08rem;
+}
+
+.verdor-markdown [data-slot="markdown-table"][data-table-mode="stacked"] tbody td > .verdor-table-cell-body {
+  display: block;
+  padding: 0.14rem 0.2rem 0.26rem 1.15rem;
+  font-size: 0.91em;
+  line-height: 1.58;
+  color: var(--foreground);
+  max-width: 72ch;
+  text-wrap: pretty;
+}
+
+.verdor-markdown [data-slot="markdown-table"][data-table-mode="stacked"] tbody td > .verdor-table-cell-body > p {
+  margin: 0.18em 0;
+}
+
+.verdor-markdown [data-slot="markdown-table"][data-table-mode="stacked"] tbody td > .verdor-table-cell-body > p:first-child {
+  margin-top: 0;
+}
+
+.verdor-markdown [data-slot="markdown-table"][data-table-mode="stacked"] tbody td > .verdor-table-cell-body > p:last-child {
+  margin-bottom: 0;
+}
+
+.verdor-markdown [data-slot="markdown-table"][data-table-mode="stacked"] tbody td:first-child > .verdor-table-cell-body {
+  padding-top: 0.08rem;
+  padding-bottom: 0.3rem;
+  font-size: 0.96em;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--foreground);
+}
+
+.verdor-markdown [data-slot="markdown-table"][data-table-mode="stacked"] tbody td:nth-child(n + 3) > .verdor-table-cell-body {
+  color: var(--muted-foreground);
+  font-size: 0.87em;
+}
+
+.verdor-markdown [data-slot="markdown-table"][data-table-mode="stacked"] tbody td:last-child > .verdor-table-cell-body {
+  padding-bottom: 0;
+}
+
+@media (max-width: 640px) {
+  .verdor-markdown [data-slot="markdown-table"][data-table-mode="stacked"] tbody td {
+    grid-template-columns: 7.75rem minmax(0, 1fr);
+  }
+  .verdor-markdown [data-slot="markdown-table"][data-table-mode="stacked"] tbody td::before {
+    padding-inline: 1.65rem 0.7rem;
+  }
+  .verdor-markdown [data-slot="markdown-table"][data-table-mode="stacked"] tbody td > .verdor-table-cell-body {
+    padding-inline-start: 0.95rem;
+  }
+}
+
+/* 流式对话超长代码块限高滚动：显式 overscroll-behavior: auto 保证滚动链自然接续外部容器 */
+.verdor-code-scroll-cap {
+  overscroll-behavior: auto;
 }
 
 /* --------------------------------------------------------------------------

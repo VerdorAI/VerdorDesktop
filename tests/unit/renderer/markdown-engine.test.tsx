@@ -26,7 +26,9 @@ import type { DesktopPreferences } from '@shared/types/index';
 import {
   VerdorMarkdown,
   isUnifiedDiffContent,
+  measureTableVisualWidth,
   parseCodeFenceMeta,
+  resolveDefaultTableMode,
   resolveSafeMarkdownImageTarget,
   resolveSafeWorkspaceImagePath,
 } from '@/components/markdown';
@@ -327,5 +329,69 @@ describe('VerdorMarkdown 统一渲染引擎与五大场景 Profile', () => {
     expect(invalidPrefs.markdownPreset).toBeUndefined();
     expect(invalidPrefs.markdownScale).toBeUndefined();
     expect(invalidPrefs.markdownStreamingStyle).toBeUndefined();
+  });
+
+  it('支持双模式自适应表格（短文本精简表 vs 长文本建筑账本分块表）与分场景代码块限高滚动边界', () => {
+    expect(measureTableVisualWidth('src/markdown/pacer.ts')).toBe(21);
+    expect(measureTableVisualWidth('中文说明')).toBe(8);
+    // 常规短表与含英文文件路径的对照表保持 compact，不被误切长文分块
+    expect(resolveDefaultTableMode(10, 24, 3, 0)).toBe('compact');
+    expect(resolveDefaultTableMode(38, 72, 2, 0)).toBe('compact');
+    // 真正长段落单元格或宽行多长格才自动进入 stacked 建筑账本分块
+    expect(resolveDefaultTableMode(82, 110, 3, 1)).toBe('stacked');
+    expect(resolveDefaultTableMode(56, 146, 3, 2)).toBe('stacked');
+
+    const tablesMd = [
+      '| 场景 | 读什么 |',
+      '| :--- | :--- |',
+      '| 找某篇文档在哪 | `engineering/design/0023-desktop-markdown.md` |',
+      '| 推进实施计划 | `plan/INITDEEP.md` |',
+      '',
+      '| 渲染机制 | 核心策略说明 | 降级与边界保障 |',
+      '| :--- | :--- | :--- |',
+      '| 自适应流速缓冲 | 当上游大模型突发输出百余汉字时，按积压字符数动态调整每帧释放步长，确保视觉滞后始终封顶在 320ms 以内。 | 回合结束或中止时立即同步落字，绝不残留尾字。 |',
+    ].join('\n');
+
+    const tablesHtml = renderToStaticMarkup(
+      React.createElement(VerdorMarkdown, {
+        profile: 'chat-prose',
+        content: tablesMd,
+      }),
+    );
+    expect(tablesHtml).toContain('data-slot="markdown-table"');
+    expect(tablesHtml).toContain('data-table-mode="compact"');
+    expect(tablesHtml).toContain('data-table-mode="stacked"');
+    expect(tablesHtml).toContain('data-label="核心策略说明"');
+    expect(tablesHtml).toContain('verdor-table-cell-body');
+    expect(tablesHtml).toContain('精简表');
+    expect(tablesHtml).toContain('长文分块');
+
+    const longCode = Array.from({ length: 18 }, (_, i) => `const line${i + 1} = ${i + 1};`).join('\n');
+    const codeMd = `\`\`\`ts title="src/markdown/pacer.ts"\n${longCode}\n\`\`\``;
+
+    // chat-prose 下超长代码默认开启自动换行、限高可滚动并提供底部显眼展开胶囊
+    const chatCodeHtml = renderToStaticMarkup(
+      React.createElement(VerdorMarkdown, {
+        profile: 'chat-prose',
+        content: codeMd,
+      }),
+    );
+    expect(chatCodeHtml).toContain('data-code-wrap="true"');
+    expect(chatCodeHtml).toContain('data-bounded-scroll="true"');
+    expect(chatCodeHtml).toContain('data-slot="code-block-scroll-viewport"');
+    expect(chatCodeHtml).toContain('verdor-code-scroll-cap');
+    expect(chatCodeHtml).toContain('data-slot="code-block-expand-toggle"');
+    expect(chatCodeHtml).toContain('展开全部（共 18 行）');
+
+    // file-reader 下代码块零内部滚动、完整摊开
+    const readerCodeHtml = renderToStaticMarkup(
+      React.createElement(VerdorMarkdown, {
+        profile: 'file-reader',
+        content: codeMd,
+      }),
+    );
+    expect(readerCodeHtml).toContain('data-code-wrap="true"');
+    expect(readerCodeHtml).not.toContain('data-bounded-scroll="true"');
+    expect(readerCodeHtml).not.toContain('data-slot="code-block-scroll-viewport"');
   });
 });

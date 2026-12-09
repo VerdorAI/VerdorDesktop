@@ -21,6 +21,7 @@ import {
   X,
 } from 'lucide-react';
 import type { InlineLabelPresentation, InlineLabelTone } from '@shared/types/index';
+import { FileTypeColorIcon, FolderTypeColorIcon } from '@/components/icons/FileTypeColorIcons';
 import { cn } from '@/lib/utils';
 import { enforceInlineLabelTrailingPolicy } from './resolveLabelPresentation';
 import { getLinkCardToneStyle } from './UniversalLinkCard';
@@ -113,6 +114,34 @@ function renderIconByName(iconName: string, className: string): React.ReactNode 
   }
 }
 
+function extractInlineSymbolPath(presentation: InlineLabelPresentation): string {
+  const raw = (presentation.targetKey || presentation.displayName || '').trim();
+  // 剔除 file:/img:/image:/diff:/folder:/dir: 前缀与 :line / #anchor 后缀，便于准确匹配 Symbols 文件后缀图标
+  const withoutScheme = raw.replace(/^(?:file|img|image|diff|folder|dir):/i, '');
+  const withoutAnchor = withoutScheme.split('#')[0] ?? withoutScheme;
+  const withoutLine = withoutAnchor.replace(/:\d+(?::\d+)?(?:-\d+)?$/, '');
+  return withoutLine.trim() || presentation.displayName;
+}
+
+function renderLeadingIcon(presentation: InlineLabelPresentation): React.ReactNode {
+  if (presentation.kind === 'folder') {
+    return (
+      <FolderTypeColorIcon
+        folderPath={extractInlineSymbolPath(presentation)}
+        size={13}
+        className="shrink-0"
+      />
+    );
+  }
+  if (presentation.kind === 'file' || presentation.kind === 'image') {
+    const filePath = extractInlineSymbolPath(presentation);
+    if (filePath && (/\.[a-z0-9]{1,10}$/i.test(filePath) || filePath.includes('/'))) {
+      return <FileTypeColorIcon filePath={filePath} size={13} className="shrink-0" />;
+    }
+  }
+  return renderIconByName(presentation.leadingIcon, 'size-3 shrink-0');
+}
+
 // ==============================
 // 导出可插拔三段式行内 Label 组件
 // ==============================
@@ -162,7 +191,7 @@ export const InlineLabel = React.memo(function InlineLabel({
       )}
     >
       <span data-slot="inline-label-leading" className="verdor-inline-label__leading" aria-hidden="true">
-        {renderIconByName(presentation.leadingIcon, 'size-3 shrink-0')}
+        {renderLeadingIcon(presentation)}
       </span>
 
       <span data-slot="inline-label-name" className="verdor-inline-label__name">

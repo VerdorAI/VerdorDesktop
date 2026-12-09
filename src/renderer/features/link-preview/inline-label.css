@@ -1,20 +1,18 @@
-/* 可插拔三段式行内 Label 独立色系与芯片样式（design/0015 §3 & design/0019 §4.3） */
+/* 可插拔三段式行内 Label 独立色系与芯片样式（无外框柔和语义色胶囊 · design/0015 & design/0023 定稿） */
 
 .verdor-inline-label {
   --label-fg: var(--primary);
-  --label-bg: color-mix(in srgb, var(--primary) 10%, transparent);
-  --label-bg-hover: color-mix(in srgb, var(--primary) 16%, transparent);
-  --label-border: color-mix(in srgb, var(--primary) 26%, transparent);
-  --label-border-hover: color-mix(in srgb, var(--primary) 46%, transparent);
+  --label-bg: color-mix(in srgb, var(--primary) 11%, transparent);
+  --label-bg-hover: color-mix(in srgb, var(--primary) 19%, transparent);
 
   display: inline-flex;
   align-items: center;
   gap: 5px;
   max-width: 100%;
-  padding: 1px 7px 1px 5px;
-  margin: 0 1px;
+  padding: 1px 7px 1px 6px;
+  margin: 0 2px;
   border-radius: 6px;
-  border: 1px solid var(--label-border);
+  border: 0;
   background-color: var(--label-bg);
   color: var(--label-fg);
   font-size: 12.5px;
@@ -24,129 +22,127 @@
   text-decoration: none;
   transition:
     background-color var(--motion-fast, 140ms) var(--ease-standard, ease),
-    border-color var(--motion-fast, 140ms) var(--ease-standard, ease),
     color var(--motion-fast, 140ms) var(--ease-standard, ease);
 }
 
 .verdor-inline-label:hover,
 a:hover > .verdor-inline-label {
   background-color: var(--label-bg-hover);
-  border-color: var(--label-border-hover);
 }
 
 .verdor-inline-label--compact {
-  padding: 0 6px 0 4px;
+  padding: 1px 6px 1px 5px;
   font-size: 12px;
   gap: 4px;
 }
 
-/* 1. 本地文件 / Diff：青金石藏蓝副色 + 等宽字体 */
+/* 1. 本地文件 / Diff：青金石藏蓝无框柔底 + 等宽字体 */
 .verdor-inline-label--file {
   --label-fg: var(--label-file);
-  --label-bg: color-mix(in srgb, var(--label-file) 10%, transparent);
-  --label-bg-hover: color-mix(in srgb, var(--label-file) 18%, transparent);
-  --label-border: color-mix(in srgb, var(--label-file) 28%, transparent);
-  --label-border-hover: color-mix(in srgb, var(--label-file) 48%, transparent);
+  --label-bg: color-mix(in srgb, var(--label-file) 11%, transparent);
+  --label-bg-hover: color-mix(in srgb, var(--label-file) 19%, transparent);
+  --label-border: transparent;
+  --label-border-hover: color-mix(in srgb, var(--label-file) 28%, transparent);
   font-family: var(--font-mono, 'JetBrains Mono', ui-monospace, monospace);
   font-size: 12px;
 }
 
 .dark .verdor-inline-label--file,
 html[data-theme="dark"] .verdor-inline-label--file {
-  --label-bg: color-mix(in srgb, var(--label-file) 13%, transparent);
-  --label-bg-hover: color-mix(in srgb, var(--label-file) 21%, transparent);
-  --label-border: color-mix(in srgb, var(--label-file) 30%, transparent);
-  --label-border-hover: color-mix(in srgb, var(--label-file) 50%, transparent);
+  --label-bg: color-mix(in srgb, var(--label-file) 16%, transparent);
+  --label-bg-hover: color-mix(in srgb, var(--label-file) 24%, transparent);
+  --label-border: transparent;
+  --label-border-hover: color-mix(in srgb, var(--label-file) 32%, transparent);
 }
 
-/* 1.5 本地文件夹：苍青松石色 + 等宽字体 */
+/* 1.5 本地文件夹：苍青松石无框柔底 + 等宽字体 */
 .verdor-inline-label--folder {
   --label-fg: var(--label-folder, var(--verdor-lapis));
-  --label-bg: color-mix(in srgb, var(--label-folder, var(--verdor-lapis)) 10%, transparent);
-  --label-bg-hover: color-mix(in srgb, var(--label-folder, var(--verdor-lapis)) 18%, transparent);
-  --label-border: color-mix(in srgb, var(--label-folder, var(--verdor-lapis)) 28%, transparent);
-  --label-border-hover: color-mix(in srgb, var(--label-folder, var(--verdor-lapis)) 48%, transparent);
+  --label-bg: color-mix(in srgb, var(--label-folder, var(--verdor-lapis)) 11%, transparent);
+  --label-bg-hover: color-mix(in srgb, var(--label-folder, var(--verdor-lapis)) 19%, transparent);
+  --label-border: transparent;
+  --label-border-hover: color-mix(in srgb, var(--label-folder, var(--verdor-lapis)) 28%, transparent);
   font-family: var(--font-mono, 'JetBrains Mono', ui-monospace, monospace);
   font-size: 12px;
 }
 
 .dark .verdor-inline-label--folder,
 html[data-theme="dark"] .verdor-inline-label--folder {
-  --label-bg: color-mix(in srgb, var(--label-folder, var(--verdor-lapis)) 13%, transparent);
-  --label-bg-hover: color-mix(in srgb, var(--label-folder, var(--verdor-lapis)) 21%, transparent);
-  --label-border: color-mix(in srgb, var(--label-folder, var(--verdor-lapis)) 30%, transparent);
-  --label-border-hover: color-mix(in srgb, var(--label-folder, var(--verdor-lapis)) 50%, transparent);
+  --label-bg: color-mix(in srgb, var(--label-folder, var(--verdor-lapis)) 16%, transparent);
+  --label-bg-hover: color-mix(in srgb, var(--label-folder, var(--verdor-lapis)) 24%, transparent);
+  --label-border: transparent;
+  --label-border-hover: color-mix(in srgb, var(--label-folder, var(--verdor-lapis)) 32%, transparent);
 }
 
-/* 2. 本地图片：柔和鸢尾紫 + 等宽字体 */
+/* 2. 本地图片：柔和鸢尾紫无框柔底 + 等宽字体 */
 .verdor-inline-label--image {
   --label-fg: var(--label-image);
-  --label-bg: color-mix(in srgb, var(--label-image) 9%, transparent);
-  --label-bg-hover: color-mix(in srgb, var(--label-image) 16%, transparent);
-  --label-border: color-mix(in srgb, var(--label-image) 24%, transparent);
-  --label-border-hover: color-mix(in srgb, var(--label-image) 44%, transparent);
+  --label-bg: color-mix(in srgb, var(--label-image) 11%, transparent);
+  --label-bg-hover: color-mix(in srgb, var(--label-image) 19%, transparent);
+  --label-border: transparent;
+  --label-border-hover: color-mix(in srgb, var(--label-image) 28%, transparent);
   font-family: var(--font-mono, 'JetBrains Mono', ui-monospace, monospace);
   font-size: 12px;
 }
 
 .dark .verdor-inline-label--image,
 html[data-theme="dark"] .verdor-inline-label--image {
-  --label-bg: color-mix(in srgb, var(--label-image) 13%, transparent);
-  --label-bg-hover: color-mix(in srgb, var(--label-image) 21%, transparent);
-  --label-border: color-mix(in srgb, var(--label-image) 30%, transparent);
-  --label-border-hover: color-mix(in srgb, var(--label-image) 50%, transparent);
+  --label-bg: color-mix(in srgb, var(--label-image) 16%, transparent);
+  --label-bg-hover: color-mix(in srgb, var(--label-image) 24%, transparent);
+  --label-border: transparent;
+  --label-border-hover: color-mix(in srgb, var(--label-image) 32%, transparent);
 }
 
-/* 3. Daemon 跨会话引用：温润琥珀砂 */
+/* 3. Daemon 跨会话引用：温润琥珀砂无框柔底 */
 .verdor-inline-label--session {
   --label-fg: var(--label-session);
-  --label-bg: color-mix(in srgb, var(--label-session) 11%, transparent);
-  --label-bg-hover: color-mix(in srgb, var(--label-session) 18%, transparent);
-  --label-border: color-mix(in srgb, var(--label-session) 30%, transparent);
-  --label-border-hover: color-mix(in srgb, var(--label-session) 52%, transparent);
+  --label-bg: color-mix(in srgb, var(--label-session) 12%, transparent);
+  --label-bg-hover: color-mix(in srgb, var(--label-session) 20%, transparent);
+  --label-border: transparent;
+  --label-border-hover: color-mix(in srgb, var(--label-session) 30%, transparent);
 }
 
-/* 4. 公网普通链接：幽篁竹绿主调 */
+/* 4. 公网普通链接：幽篁竹绿主调无框柔底 */
 .verdor-inline-label--link {
   --label-fg: var(--label-link);
-  --label-bg: color-mix(in srgb, var(--label-link) 10%, transparent);
-  --label-bg-hover: color-mix(in srgb, var(--label-link) 17%, transparent);
-  --label-border: color-mix(in srgb, var(--label-link) 28%, transparent);
-  --label-border-hover: color-mix(in srgb, var(--label-link) 48%, transparent);
+  --label-bg: color-mix(in srgb, var(--label-link) 11%, transparent);
+  --label-bg-hover: color-mix(in srgb, var(--label-link) 19%, transparent);
+  --label-border: transparent;
+  --label-border-hover: color-mix(in srgb, var(--label-link) 28%, transparent);
 }
 
-/* 5. 插件实体（纸墨轩墨绿主色） */
+/* 5. 插件实体（纸墨轩墨绿主色无框柔底） */
 .verdor-inline-label--plugin {
   --label-fg: var(--label-plugin);
-  --label-bg: color-mix(in srgb, var(--label-plugin) 10%, transparent);
-  --label-bg-hover: color-mix(in srgb, var(--label-plugin) 17%, transparent);
-  --label-border: color-mix(in srgb, var(--label-plugin) 28%, transparent);
-  --label-border-hover: color-mix(in srgb, var(--label-plugin) 48%, transparent);
+  --label-bg: color-mix(in srgb, var(--label-plugin) 11%, transparent);
+  --label-bg-hover: color-mix(in srgb, var(--label-plugin) 19%, transparent);
+  --label-border: transparent;
+  --label-border-hover: color-mix(in srgb, var(--label-plugin) 28%, transparent);
 }
 
 .dark .verdor-inline-label--plugin,
 html[data-theme="dark"] .verdor-inline-label--plugin {
-  --label-bg: color-mix(in srgb, var(--label-plugin) 13%, transparent);
-  --label-bg-hover: color-mix(in srgb, var(--label-plugin) 21%, transparent);
-  --label-border: color-mix(in srgb, var(--label-plugin) 30%, transparent);
-  --label-border-hover: color-mix(in srgb, var(--label-plugin) 50%, transparent);
+  --label-bg: color-mix(in srgb, var(--label-plugin) 16%, transparent);
+  --label-bg-hover: color-mix(in srgb, var(--label-plugin) 24%, transparent);
+  --label-border: transparent;
+  --label-border-hover: color-mix(in srgb, var(--label-plugin) 32%, transparent);
 }
 
-/* 6. 插件实体（青金石藏蓝扩展色） */
+/* 6. 插件实体（青金石藏蓝扩展色无框柔底） */
 .verdor-inline-label--plugin-indigo {
   --label-fg: var(--label-plugin-indigo);
-  --label-bg: color-mix(in srgb, var(--label-plugin-indigo) 10%, transparent);
-  --label-bg-hover: color-mix(in srgb, var(--label-plugin-indigo) 17%, transparent);
-  --label-border: color-mix(in srgb, var(--label-plugin-indigo) 28%, transparent);
-  --label-border-hover: color-mix(in srgb, var(--label-plugin-indigo) 48%, transparent);
+  --label-bg: color-mix(in srgb, var(--label-plugin-indigo) 11%, transparent);
+  --label-bg-hover: color-mix(in srgb, var(--label-plugin-indigo) 19%, transparent);
+  --label-border: transparent;
+  --label-border-hover: color-mix(in srgb, var(--label-plugin-indigo) 28%, transparent);
 }
 
 .dark .verdor-inline-label--plugin-indigo,
 html[data-theme="dark"] .verdor-inline-label--plugin-indigo {
-  --label-bg: color-mix(in srgb, var(--label-plugin-indigo) 13%, transparent);
-  --label-bg-hover: color-mix(in srgb, var(--label-plugin-indigo) 21%, transparent);
-  --label-border: color-mix(in srgb, var(--label-plugin-indigo) 30%, transparent);
-  --label-border-hover: color-mix(in srgb, var(--label-plugin-indigo) 50%, transparent);
+  --label-bg: color-mix(in srgb, var(--label-plugin-indigo) 16%, transparent);
+  --label-bg-hover: color-mix(in srgb, var(--label-plugin-indigo) 24%, transparent);
+  --label-border: transparent;
+  --label-border-hover: color-mix(in srgb, var(--label-plugin-indigo) 32%, transparent);
 }
 
 .verdor-inline-label__leading {

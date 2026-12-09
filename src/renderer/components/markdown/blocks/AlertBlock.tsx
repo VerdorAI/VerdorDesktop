@@ -56,7 +56,7 @@ const ALERT_VISUAL_MAP: Record<MarkdownAlertKind, AlertKindVisualConfig> = {
   important: {
     defaultTitle: '重要',
     Icon: BookmarkCheck,
-    colorToken: 'var(--verdor-lapis)',
+    colorToken: 'var(--label-image)',
   },
   warning: {
     defaultTitle: '注意',
@@ -79,7 +79,7 @@ function normalizeAlertKind(kind: MarkdownAlertKind): MarkdownAlertKind {
 // ==============================
 
 /**
- * `[Renderer]` 左缘 3px 语义竖条 + 柔和底色混合的 GFM 语义提示块（无外层粗框，零硬编码 Hex）。
+ * `[Renderer]` 无外框柔和全圆角语义柔色底 GFM 提示块（零左粗竖条、零生硬边框、零硬编码 Hex）。
  */
 export const AlertBlock = React.memo(function AlertBlock({
   kind,
@@ -96,22 +96,26 @@ export const AlertBlock = React.memo(function AlertBlock({
       data-slot="markdown-alert"
       data-alert-kind={safeKind}
       style={{
-        borderInlineStartWidth: '3px',
-        borderInlineStartStyle: 'solid',
-        borderInlineStartColor: colorToken,
-        backgroundColor: `color-mix(in srgb, ${colorToken} 8%, var(--card))`,
+        backgroundColor: `color-mix(in srgb, ${colorToken} 10%, transparent)`,
       }}
-      className={cn('my-3.5 rounded-r-lg px-3.5 py-2.5 text-foreground', className)}
+      className={cn('my-3.5 flex items-start gap-2.5 rounded-lg px-3.5 py-2.5 text-foreground', className)}
     >
-      <div
-        className="mb-1 flex items-center gap-1.5 text-[12.5px] font-semibold"
+      <Icon
+        className="mt-0.5 size-4 shrink-0"
         style={{ color: colorToken }}
-      >
-        <Icon className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-        <span>{displayTitle}</span>
-      </div>
-      <div className="text-[0.94em] leading-relaxed [&>*:first-child]:mt-0 [&>*:last-child]:mb-0">
-        {children}
+        strokeWidth={1.75}
+        aria-hidden="true"
+      />
+      <div className="min-w-0 flex-1">
+        <div
+          className="mb-0.5 text-[12.5px] font-semibold"
+          style={{ color: colorToken }}
+        >
+          {displayTitle}
+        </div>
+        <div className="text-[0.94em] leading-relaxed text-muted-foreground [&>*:first-child]:mt-0 [&>*:last-child]:mb-0">
+          {children}
+        </div>
       </div>
     </aside>
   );

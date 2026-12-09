@@ -39,6 +39,7 @@ import {
 import { useResolvedWorkspaceLink } from '@/features/link-preview/useResolvedWorkspaceLink';
 import { cn } from '@/lib/utils';
 import { useWorkspaceStore } from '@/stores/workspace.store';
+import { AdaptiveMarkdownTable } from './blocks/AdaptiveMarkdownTable';
 import { AlertBlock } from './blocks/AlertBlock';
 import { FencedCodeRouter } from './blocks/FencedCodeRouter';
 import { SafeMarkdownImage } from './blocks/SafeMarkdownImage';
@@ -132,9 +133,9 @@ export const VERDOR_PLUGINS_CJK_ONLY: PluginConfig = {
   cjk,
 };
 
-/** 幽篁 Streamdown 控件配置（保留表格复制/导出/全屏，代码/图表/图片由自有容器承接）。 */
+/** 幽篁 Streamdown 控件配置（表格/代码/图表/图片均由幽篁自有无顶栏容器统一承接）。 */
 export const VERDOR_CONTROLS_WITH_TABLE: ControlsConfig = {
-  table: true,
+  table: false,
   code: false,
   mermaid: false,
   image: false,
@@ -380,9 +381,18 @@ export function buildMarkdownComponents({
         workspaceRoot={workspaceRoot}
       />
     ),
+    table: ({ children, className }) => (
+      <AdaptiveMarkdownTable
+        showControls={profile.id === 'chat-prose' || profile.id === 'file-reader'}
+        className={className}
+      >
+        {children}
+      </AdaptiveMarkdownTable>
+    ),
     pre: ({ children }) => (
       <FencedCodeRouter
         codeBlockMode={profile.codeBlockMode}
+        profileId={profile.id}
         routeDiffFences={profile.routeDiffFences}
         enableMermaid={profile.enableMermaid}
         onQuoteCodeLines={onQuoteCodeLines}
@@ -402,10 +412,7 @@ export function buildMarkdownComponents({
       return (
         <code
           data-streamdown="inline-code"
-          className={cn(
-            'rounded-md border border-border/75 bg-muted/80 px-1.5 py-0.5 font-mono text-[0.86em] text-foreground',
-            className,
-          )}
+          className={cn('font-mono', className)}
           {...rest}
         >
           {children}

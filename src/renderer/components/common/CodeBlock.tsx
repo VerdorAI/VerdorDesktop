@@ -5,6 +5,7 @@ import type {
   SupportedLanguages,
 } from "@pierre/diffs";
 import { Check, ChevronDown, ChevronUp, Copy, WrapText } from "lucide-react";
+import { FileTypeColorIcon } from "@/components/icons/FileTypeColorIcons";
 import { cn } from "@/lib/utils";
 import { useUiStore } from "@/stores/ui.store";
 import {
@@ -33,6 +34,9 @@ export interface CodeBlockProps {
 
   /** 外层已有面包屑时隐藏标题，文件名仍用于识别语法。 */
   hideFilename?: boolean;
+
+  /** 外层容器（如 Mermaid / Diff 源码切换态）已自带微控顶栏时隐藏内置顶栏，避免双层套娃。 */
+  hideHeader?: boolean;
 
   /**
    * 是否在左侧渲染不可选中的行号列。
@@ -88,6 +92,23 @@ export interface CodeBlockProps {
    */
   compact?: boolean;
 
+  /**
+   * 可选流式对话限高可滚动模式的最大可视高度（像素）。
+   *
+   * @remarks
+   * - 仅在流式对话（`chat-prose`）等场景传入（如 `240`），使超长代码块默认限高可纵向滚动
+   *   （`overscroll-behavior: auto` 保证到达边缘时接续外部滚动）并在底部展示显眼展开胶囊；
+   * - 文件精读（`file-reader`）不传本字段，整块代码完整铺展、零内部滚动条。
+   */
+  scrollableMaxHeight?: number;
+
+  /**
+   * 启用 {@link scrollableMaxHeight} 限高滚动与底部展开按钮的最小行数阈值。
+   *
+   * @defaultValue 12
+   */
+  scrollableLineThreshold?: number;
+
   /** 覆盖外层卡片容器的额外样式类名。 */
   className?: string;
   onLineSelectionEnd?: (range: SelectedLineRange | null) => void;
@@ -113,6 +134,7 @@ export function CodeBlock({
   language,
   filename,
   hideFilename = false,
+  hideHeader = false,
   showLineNumbers = true,
   collapseThreshold = 80,
   collapsedPreviewLines = 24,
@@ -121,6 +143,8 @@ export function CodeBlock({
   isStreamingIncomplete = false,
   highlightLines,
   compact = false,
+  scrollableMaxHeight,
+  scrollableLineThreshold = 12,
   className,
   onLineSelectionEnd,
   onQuoteLines,
@@ -133,6 +157,7 @@ export function CodeBlock({
   const [range, setRange] = React.useState<SelectedLineRange | null>(null);
   const [expanded, setExpanded] = React.useState(defaultExpanded);
   const [copied, setCopied] = React.useState(false);
+  const scrollContainerRef = React.useRef<HTMLDivElement | null>(null);
   const copiedTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(
     null,
   );
@@ -175,14 +200,29 @@ export function CodeBlock({
   }, [highlightLines]);
 
   const hasHighlightLines = Boolean(highlightSet && highlightSet.size > 0);
+  const useBoundedScroll =
+    typeof scrollableMaxHeight === "number" &&
+    scrollableMaxHeight > 0 &&
+    lines.length > scrollableLineThreshold;
   const shouldOfferCollapse =
-    !isStreamingIncomplete && lines.length > collapseThreshold;
+    !useBoundedScroll &&
+    !isStreamingIncomplete &&
+    lines.length > collapseThreshold;
 
   const visibleLines =
     shouldOfferCollapse && !expanded
       ? lines.slice(0, collapsedPreviewLines)
       : lines;
   const hiddenLineCount = lines.length - visibleLines.length;
+
+  // 流式限高滚动态下未主动展开时，随代码行增量自动贴底跟随最新一行
+  React.useEffect(() => {
+    if (!isStreamingIncomplete || !useBoundedScroll || expanded) return;
+    const el = scrollContainerRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [isStreamingIncomplete, useBoundedScroll, expanded, lines.length]);
 
   const handleToggleWrap = React.useCallback(() => {
     setLocalWrap((prev) => !(prev ?? globalCodeWrap));
@@ -234,7 +274,8 @@ export function CodeBlock({
   const fallback = (
     <div
       className={cn(
-        "overflow-x-auto verdor-code-surface [overflow-wrap:normal]",
+        "verdor-code-surface [overflow-wrap:normal]",
+        effectiveWrap ? "overflow-x-hidden" : "overflow-x-auto",
         compact ? "py-1.5" : "py-2",
       )}
     >
@@ -286,42 +327,92 @@ export function CodeBlock({
     </div>
   );
 
-  const actionBtnHeight = compact ? "h-6" : "h-7";
+  const actionBtnHeight = compact ? "h-6" : "h-6";
+  const resolvedIconPath = filename || (language ? `snippet.${language}` : undefined);
+
+  const codeBody = usePierreRenderer ? (
+    <PierreBoundary
+      key={`${filename ?? ""}-${effectiveWrap ? "wrap" : "scroll"}`}
+      fallback={fallback}
+    >
+      <React.Suspense fallback={fallback}>
+        <PierreFile
+          file={file}
+          options={fileOptions}
+          lineAnnotations={annotations}
+          renderAnnotation={() => {
+            if (!range || !onQuoteLines) return null;
+            const start = Math.min(range.start, range.end);
+            const end = Math.max(range.start, range.end);
+            return (
+              <button
+                type="button"
+                className="m-1 rounded bg-accent px-2 py-1 font-sans text-xs text-primary"
+                onClick={() => {
+                  onQuoteLines(
+                    start,
+                    end,
+                    lines.slice(start - 1, end).join("\n"),
+                  );
+                  onSelect(null);
+                }}
+              >
+                引用 L{start}–L{end} 到对话
+              </button>
+            );
+          }}
+        />
+      </React.Suspense>
+    </PierreBoundary>
+  ) : (
+    fallback
+  );
 
   return (
     <div
       data-slot="code-block"
       data-streaming-incomplete={isStreamingIncomplete ? "true" : undefined}
       data-code-wrap={effectiveWrap ? "true" : "false"}
+      data-bounded-scroll={useBoundedScroll ? "true" : undefined}
       className={cn(
         "overflow-hidden rounded-lg border border-border bg-card text-foreground [overflow-wrap:normal]",
         className,
       )}
     >
+      {/* 一体化无缝透明微栏：与代码正文共享同一 bg-card 纸面，零色差、零分割线、零厚重按钮底色 */}
+      {!hideHeader ? (
       <div
         className={cn(
-          "flex items-center justify-between gap-2 border-b border-border bg-muted/50 select-none",
-          compact ? "px-2.5 py-1" : "px-3 py-1.5",
+          "flex items-center justify-between gap-2 select-none",
+          compact ? "px-3 pt-2 pb-0.5" : "px-3.5 pt-2.5 pb-1",
         )}
       >
-        <div className="flex min-w-0 items-center gap-2 text-[12px]">
+        <div className="flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground/85">
+          {resolvedIconPath ? (
+            <FileTypeColorIcon
+              filePath={resolvedIconPath}
+              size={14}
+              className="shrink-0"
+              aria-hidden="true"
+            />
+          ) : null}
           {filename && !hideFilename ? (
-            <span className="truncate font-mono font-medium text-foreground">
+            <span className="truncate font-mono text-muted-foreground">
               {filename}
             </span>
           ) : null}
-          {language ? (
-            <span className="shrink-0 font-mono text-[11.5px] text-muted-foreground">
+          {language && (!filename || hideFilename) ? (
+            <span className="shrink-0 font-mono text-muted-foreground">
               {language}
             </span>
           ) : null}
-          <span className="shrink-0 font-mono text-[11px] text-muted-foreground/80 tabular">
-            {lines.length} 行
+          <span className="shrink-0 font-mono text-muted-foreground/65 tabular">
+            · {lines.length} 行
           </span>
           {isStreamingIncomplete ? (
             <span
               data-slot="code-block-streaming-badge"
-              className="inline-flex shrink-0 items-center gap-1.5 text-[11px] text-muted-foreground"
+              className="inline-flex shrink-0 items-center gap-1.5 text-[11px] text-primary"
             >
               <span
                 aria-hidden="true"
@@ -332,7 +423,24 @@ export function CodeBlock({
           ) : null}
         </div>
 
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex shrink-0 items-center gap-0.5">
+          {useBoundedScroll ? (
+            <button
+              type="button"
+              onClick={() => setExpanded((prev) => !prev)}
+              aria-expanded={expanded}
+              className={cn(
+                "inline-flex items-center gap-1 rounded px-1.5 text-[11px] tx-fast cursor-pointer",
+                actionBtnHeight,
+                expanded
+                  ? "font-medium text-primary hover:bg-muted/60"
+                  : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+              )}
+            >
+              <span>{expanded ? "收起" : "展开全部"}</span>
+            </button>
+          ) : null}
+
           <button
             type="button"
             onClick={handleToggleWrap}
@@ -340,11 +448,11 @@ export function CodeBlock({
             title={effectiveWrap ? "取消自动换行" : "开启自动换行"}
             aria-pressed={effectiveWrap}
             className={cn(
-              "inline-flex items-center gap-1 rounded-md px-1.5 text-[11.5px] tx-fast cursor-pointer",
+              "inline-flex items-center gap-1 rounded px-1.5 text-[11px] tx-fast cursor-pointer hover:bg-muted/60",
               actionBtnHeight,
               effectiveWrap
-                ? "bg-accent text-foreground"
-                : "text-muted-foreground hover:bg-accent hover:text-foreground",
+                ? "font-medium text-primary"
+                : "text-muted-foreground hover:text-foreground",
             )}
           >
             <WrapText
@@ -352,13 +460,14 @@ export function CodeBlock({
               strokeWidth={1.75}
               aria-hidden="true"
             />
+            <span className="hidden sm:inline">自动换行</span>
           </button>
 
           <button
             type="button"
             onClick={() => void handleCopy()}
             className={cn(
-              "inline-flex items-center gap-1 rounded-md px-2 text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground",
+              "inline-flex items-center gap-1 rounded px-1.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-muted/60 hover:text-foreground",
               actionBtnHeight,
             )}
             aria-label="复制代码"
@@ -385,51 +494,70 @@ export function CodeBlock({
           </button>
         </div>
       </div>
+      ) : null}
 
-      {usePierreRenderer ? (
-        <PierreBoundary
-          key={`${filename ?? ""}-${effectiveWrap ? "wrap" : "scroll"}`}
-          fallback={fallback}
-        >
-          <React.Suspense fallback={fallback}>
-            <PierreFile
-              file={file}
-              options={fileOptions}
-              lineAnnotations={annotations}
-              renderAnnotation={() => {
-                if (!range || !onQuoteLines) return null;
-                const start = Math.min(range.start, range.end);
-                const end = Math.max(range.start, range.end);
-                return (
-                  <button
-                    type="button"
-                    className="m-1 rounded bg-accent px-2 py-1 font-sans text-xs text-primary"
-                    onClick={() => {
-                      onQuoteLines(
-                        start,
-                        end,
-                        lines.slice(start - 1, end).join("\n"),
-                      );
-                      onSelect(null);
-                    }}
-                  >
-                    引用 L{start}–L{end} 到对话
-                  </button>
-                );
-              }}
+      {useBoundedScroll ? (
+        <div className="relative">
+          <div
+            ref={scrollContainerRef}
+            data-slot="code-block-scroll-viewport"
+            style={expanded ? undefined : { maxHeight: `${scrollableMaxHeight}px` }}
+            className={cn(
+              "verdor-code-scroll-cap",
+              expanded ? "overflow-visible" : "overflow-y-auto",
+            )}
+          >
+            {codeBody}
+          </div>
+          {!expanded ? (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-card to-transparent"
             />
-          </React.Suspense>
-        </PierreBoundary>
+          ) : null}
+        </div>
       ) : (
-        fallback
+        codeBody
       )}
 
-      {shouldOfferCollapse ? (
-        <div className="border-t border-border bg-muted/35 px-3 py-1.5">
+      {useBoundedScroll ? (
+        <div className="flex justify-center bg-card px-3 pt-1.5 pb-2 select-none">
           <button
             type="button"
+            data-slot="code-block-expand-toggle"
             onClick={() => setExpanded((prev) => !prev)}
-            className="inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-[12px] font-medium text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+            aria-expanded={expanded}
+            className="inline-flex items-center gap-1.5 rounded-full border border-border bg-muted/60 px-3 py-0.5 text-[11.5px] font-medium text-foreground tx-fast cursor-pointer hover:border-primary/35 hover:bg-primary/10 hover:text-primary"
+          >
+            {expanded ? (
+              <>
+                <ChevronUp
+                  className="size-3.5"
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
+                <span>收起代码（恢复滚动）</span>
+              </>
+            ) : (
+              <>
+                <ChevronDown
+                  className="size-3.5"
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
+                <span className="tabular">展开全部（共 {lines.length} 行）</span>
+              </>
+            )}
+          </button>
+        </div>
+      ) : shouldOfferCollapse ? (
+        <div className="flex justify-center bg-card px-3 pt-1.5 pb-2 select-none">
+          <button
+            type="button"
+            data-slot="code-block-expand-toggle"
+            onClick={() => setExpanded((prev) => !prev)}
+            aria-expanded={expanded}
+            className="inline-flex items-center gap-1.5 rounded-full border border-border bg-muted/60 px-3 py-0.5 text-[11.5px] font-medium text-foreground tx-fast cursor-pointer hover:border-primary/35 hover:bg-primary/10 hover:text-primary"
           >
             {expanded ? (
               <>

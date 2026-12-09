@@ -3,7 +3,7 @@
  */
 
 import * as React from 'react';
-import { ChevronDown, FileText } from 'lucide-react';
+import { ChevronRight } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { FrontmatterEntry, ParsedFrontmatter } from '../types';
 
@@ -62,7 +62,7 @@ function formatEntrySummaryValue(value: FrontmatterEntry['value']): string {
 // ==============================
 
 /**
- * `[Renderer]` 默认折叠为单行关键标签摘要、点击展开完整键值表的 YAML Frontmatter 元数据卡片。
+ * `[Renderer]` 书卷题记式 YAML Frontmatter 元数据条：无外框仅上下发丝线收束，点击展开清透两列属性清单。
  */
 export const FrontmatterCard = React.memo(function FrontmatterCard({
   frontmatter,
@@ -84,60 +84,62 @@ export const FrontmatterCard = React.memo(function FrontmatterCard({
       data-slot="markdown-frontmatter"
       data-expanded={expanded ? 'true' : 'false'}
       className={cn(
-        'mb-4 overflow-hidden rounded-lg border border-border/80 bg-muted/35 text-foreground',
+        'mb-4 border-y border-border/80 py-1.5 text-foreground select-none',
         className,
       )}
     >
-      <button
-        type="button"
-        onClick={() => setExpanded((prev) => !prev)}
-        aria-expanded={expanded}
-        className="flex w-full items-center justify-between gap-2.5 px-3 py-2 text-left text-[12px] tx-fast cursor-pointer hover:bg-muted/60"
-      >
-        <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
-          <FileText
-            className="size-3.5 shrink-0 text-muted-foreground"
-            strokeWidth={1.75}
-            aria-hidden="true"
-          />
-          <span className="shrink-0 font-medium text-foreground/85">文档信息</span>
-          <div className="flex min-w-0 items-center gap-1.5 overflow-hidden">
-            {summaryEntries.map((entry) => (
-              <span
-                key={entry.key}
-                className="inline-flex max-w-[180px] items-center gap-1 truncate rounded-full border border-border/70 bg-card/80 px-2 py-0.5 text-[11px] text-muted-foreground"
-              >
-                <span className="shrink-0 font-mono text-muted-foreground/80">{entry.key}</span>
-                <span className="truncate font-medium text-foreground/85">
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] text-muted-foreground">
+          {summaryEntries.map((entry, idx) => (
+            <React.Fragment key={entry.key}>
+              {idx > 0 ? (
+                <span className="text-muted-foreground/45" aria-hidden="true">
+                  ·
+                </span>
+              ) : null}
+              <span className="inline-flex max-w-[200px] items-baseline gap-1 truncate">
+                <span className="shrink-0 text-muted-foreground/85">{entry.key}：</span>
+                <span className="truncate font-medium text-foreground/90">
                   {formatEntrySummaryValue(entry.value)}
                 </span>
               </span>
-            ))}
-          </div>
+            </React.Fragment>
+          ))}
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5 text-[11px] text-muted-foreground">
-          <span className="tabular">{frontmatter.entries.length} 项</span>
-          <ChevronDown
+        <button
+          type="button"
+          onClick={() => setExpanded((prev) => !prev)}
+          aria-expanded={expanded}
+          className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-muted/70 hover:text-foreground"
+        >
+          <span>{expanded ? '收起属性' : '全部属性'}</span>
+          <span className="tabular text-[11px] text-muted-foreground/75">
+            ({frontmatter.entries.length})
+          </span>
+          <ChevronRight
             className={cn(
-              'size-3.5 transition-transform duration-150 ease-out',
-              expanded && 'rotate-180',
+              'size-3 transition-transform duration-150 ease-out',
+              expanded && 'rotate-90',
             )}
             strokeWidth={1.75}
             aria-hidden="true"
           />
-        </div>
-      </button>
+        </button>
+      </div>
 
       {expanded ? (
         <div
           data-slot="markdown-frontmatter-body"
-          className="border-t border-border/70 bg-card/65 px-3 py-2.5"
+          className="mt-2 border-t border-dashed border-border/75 pt-2 select-text"
         >
-          <dl className="grid grid-cols-[minmax(88px,auto)_1fr] gap-x-4 gap-y-2 text-[12px]">
+          <dl className="flex flex-col gap-1.5 text-[12.5px]">
             {frontmatter.entries.map((entry) => (
-              <React.Fragment key={entry.key}>
-                <dt className="font-mono text-[11.5px] text-muted-foreground">{entry.key}</dt>
+              <div
+                key={entry.key}
+                className="grid grid-cols-[minmax(80px,auto)_minmax(0,1fr)] items-baseline gap-x-3.5"
+              >
+                <dt className="text-[11.5px] text-muted-foreground">{entry.key}</dt>
                 <dd className="min-w-0 break-words text-foreground">
                   {typeof entry.value === 'string' ? (
                     <span>{entry.value.trim() || '—'}</span>
@@ -146,7 +148,7 @@ export const FrontmatterCard = React.memo(function FrontmatterCard({
                       {entry.value.map((item, idx) => (
                         <span
                           key={`${entry.key}-${idx}-${item}`}
-                          className="inline-flex items-center rounded-full border border-border/75 bg-muted/50 px-2 py-0.5 text-[11px] text-foreground/90"
+                          className="inline-flex items-center rounded bg-muted/70 px-1.5 py-0.5 text-[11px] text-muted-foreground"
                         >
                           {item}
                         </span>
@@ -156,7 +158,7 @@ export const FrontmatterCard = React.memo(function FrontmatterCard({
                     <span className="text-muted-foreground">—</span>
                   )}
                 </dd>
-              </React.Fragment>
+              </div>
             ))}
           </dl>
         </div>
