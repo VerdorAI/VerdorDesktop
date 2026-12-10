@@ -14,8 +14,6 @@ export interface UpdateSettingsRequest {
   'updateChannel'?: (string);
   'maxRollbackCheckpoints'?: (number);
   'allowBrowserInternalCookies'?: (boolean);
-  'browserExecutablePath'?: (string);
-  'browserPersistenceMode'?: (string);
   '_defaultProvider'?: "defaultProvider";
   '_defaultModel'?: "defaultModel";
   '_defaultThinkingLevel'?: "defaultThinkingLevel";
@@ -26,8 +24,6 @@ export interface UpdateSettingsRequest {
   '_updateChannel'?: "updateChannel";
   '_maxRollbackCheckpoints'?: "maxRollbackCheckpoints";
   '_allowBrowserInternalCookies'?: "allowBrowserInternalCookies";
-  '_browserExecutablePath'?: "browserExecutablePath";
-  '_browserPersistenceMode'?: "browserPersistenceMode";
 }
 
 export interface UpdateSettingsRequest__Output {
@@ -42,8 +38,6 @@ export interface UpdateSettingsRequest__Output {
   'updateChannel'?: (string);
   'maxRollbackCheckpoints'?: (number);
   'allowBrowserInternalCookies'?: (boolean);
-  'browserExecutablePath'?: (string);
-  'browserPersistenceMode'?: (string);
   '_defaultProvider'?: "defaultProvider";
   '_defaultModel'?: "defaultModel";
   '_defaultThinkingLevel'?: "defaultThinkingLevel";
@@ -54,6 +48,4 @@ export interface UpdateSettingsRequest__Output {
   '_updateChannel'?: "updateChannel";
   '_maxRollbackCheckpoints'?: "maxRollbackCheckpoints";
   '_allowBrowserInternalCookies'?: "allowBrowserInternalCookies";
-  '_browserExecutablePath'?: "browserExecutablePath";
-  '_browserPersistenceMode'?: "browserPersistenceMode";
 }

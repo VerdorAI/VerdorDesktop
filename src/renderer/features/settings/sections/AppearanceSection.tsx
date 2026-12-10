@@ -3,12 +3,9 @@
  */
 
 import * as React from 'react';
-import { ArrowRight, Download, FolderOpen, RotateCcw } from 'lucide-react';
-import type {
-  DaemonBrowserInstallProgress,
-  GetConfigSummaryResponse__Output,
-} from '@shared/types/index';
-import { getPlatformCapabilities, getVerdorClient } from '@/platform';
+import { ArrowRight } from 'lucide-react';
+import { notifyBrowserInternalCookiesChanged } from '@/app/Providers';
+import { getVerdorClient } from '@/platform';
 import { useConnectionStore } from '@/stores/connection.store';
 import {
   useUiStore,
@@ -133,52 +130,22 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({ focusRowId
   const isConnected = connectionStatus === 'connected';
 
   const [allowInternalCookies, setAllowInternalCookies] = React.useState(false);
-  const [browserExecPath, setBrowserExecPath] = React.useState('');
-  const [browserRuntime, setBrowserRuntime] = React.useState<
-    GetConfigSummaryResponse__Output['browserRuntime']
-  >(null);
   const [browserSupported, setBrowserSupported] = React.useState(false);
   const [browserSaving, setBrowserSaving] = React.useState(false);
-  const [editingCustomPath, setEditingCustomPath] = React.useState(false);
-  const [customPathDraft, setCustomPathDraft] = React.useState('');
-  const [installProgress, setInstallProgress] = React.useState<DaemonBrowserInstallProgress | null>(
-    null,
-  );
-  const [installingKernel, setInstallingKernel] = React.useState(false);
   const requestGenRef = React.useRef(0);
 
   const syncDaemonBrowserConfig = React.useCallback(async () => {
     if (!isConnected) {
       setBrowserSupported(false);
-      setBrowserRuntime(null);
       return;
     }
     const gen = ++requestGenRef.current;
     const client = getVerdorClient();
     try {
-      const [summary, rtStatus] = await Promise.all([
-        client.getConfigSummary(),
-        client.getBrowserRuntimeStatus?.().catch(() => null) ?? Promise.resolve(null),
-      ]);
+      const summary = await client.getConfigSummary();
       if (gen !== requestGenRef.current) return;
-      const supported = Boolean(summary.browserRuntime || (rtStatus && !rtStatus.unimplemented));
-      setBrowserSupported(supported);
+      setBrowserSupported(typeof summary.allowBrowserInternalCookies === 'boolean');
       setAllowInternalCookies(Boolean(summary.allowBrowserInternalCookies));
-      setBrowserExecPath(summary.browserExecutablePath ?? '');
-      setCustomPathDraft(summary.browserExecutablePath ?? '');
-      setBrowserRuntime(
-        summary.browserRuntime ??
-          (rtStatus && !rtStatus.unimplemented
-            ? {
-                available: rtStatus.available,
-                source: rtStatus.source,
-                browserName: rtStatus.browserName,
-                executablePath: rtStatus.executablePath,
-                managedRevision: rtStatus.managedRevision,
-                errorMessage: rtStatus.errorMessage,
-              }
-            : null),
-      );
     } catch {
       if (gen !== requestGenRef.current) return;
       setBrowserSupported(false);
@@ -189,27 +156,6 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({ focusRowId
     void syncDaemonBrowserConfig();
   }, [activeNodeKey, syncDaemonBrowserConfig]);
 
-  React.useEffect(() => {
-    const client = getVerdorClient();
-    if (typeof client.onBrowserInstallProgress !== 'function') return undefined;
-    return client.onBrowserInstallProgress((progress) => {
-      setInstallProgress(progress);
-      if (progress.done) {
-        setInstallingKernel(false);
-        if (progress.runtime) {
-          setBrowserRuntime({
-            available: progress.runtime.available,
-            source: progress.runtime.source,
-            browserName: progress.runtime.browserName,
-            executablePath: progress.runtime.executablePath,
-            managedRevision: progress.runtime.managedRevision,
-            errorMessage: progress.runtime.errorMessage,
-          });
-        }
-      }
-    });
-  }, []);
-
   const handleToggleInternalCookies = async (next: boolean) => {
     if (!isConnected || browserSaving) return;
     const prev = allowInternalCookies;
@@ -219,10 +165,9 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({ focusRowId
       const updated = await getVerdorClient().updateSettings({
         allowBrowserInternalCookies: next,
       });
-      setAllowInternalCookies(Boolean(updated.allowBrowserInternalCookies));
-      if (updated.browserRuntime) {
-        setBrowserRuntime(updated.browserRuntime);
-      }
+      const resolved = Boolean(updated.allowBrowserInternalCookies);
+      setAllowInternalCookies(resolved);
+      notifyBrowserInternalCookiesChanged(resolved);
     } catch (error) {
       setAllowInternalCookies(prev);
       pushToast(
@@ -233,104 +178,6 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({ focusRowId
       setBrowserSaving(false);
     }
   };
-
-  const handleSaveCustomBrowserPath = async (nextPath: string) => {
-    if (!isConnected || browserSaving) return;
-    setBrowserSaving(true);
-    try {
-      const trimmed = nextPath.trim();
-      const updated = await getVerdorClient().updateSettings({
-        browserExecutablePath: trimmed,
-      });
-      setBrowserExecPath(updated.browserExecutablePath ?? trimmed);
-      setCustomPathDraft(updated.browserExecutablePath ?? trimmed);
-      if (updated.browserRuntime) {
-        setBrowserRuntime(updated.browserRuntime);
-      }
-      setEditingCustomPath(false);
-      pushToast(trimmed ? '已更新浏览器内核路径' : '已恢复自动检测浏览器内核', 'info');
-    } catch (error) {
-      pushToast(
-        `更新浏览器路径失败：${error instanceof Error ? error.message : String(error)}`,
-        'error',
-      );
-    } finally {
-      setBrowserSaving(false);
-    }
-  };
-
-  const handlePickBrowserExecutable = async () => {
-    const caps = getPlatformCapabilities();
-    const client = getVerdorClient();
-    if (caps.canSelectLocalDir && typeof client.selectFile === 'function') {
-      const picked = await client.selectFile();
-      if (picked) {
-        await handleSaveCustomBrowserPath(picked);
-      }
-      return;
-    }
-    setEditingCustomPath((prev) => !prev);
-  };
-
-  const handleInstallManagedKernel = async () => {
-    const client = getVerdorClient();
-    if (!isConnected || installingKernel || typeof client.installManagedBrowserRuntime !== 'function') {
-      return;
-    }
-    setInstallingKernel(true);
-    setInstallProgress({
-      stage: 'resolving',
-      percent: 2,
-      downloadedBytes: 0,
-      totalBytes: 0,
-      message: '正在准备下载内置浏览器内核…',
-      done: false,
-    });
-    try {
-      const rt = await client.installManagedBrowserRuntime(false);
-      setBrowserRuntime({
-        available: rt.available,
-        source: rt.source,
-        browserName: rt.browserName,
-        executablePath: rt.executablePath,
-        managedRevision: rt.managedRevision,
-        errorMessage: rt.errorMessage,
-      });
-      pushToast('内置浏览器内核已下载并校验就绪', 'info');
-    } catch (error) {
-      pushToast(
-        `下载内置浏览器内核失败：${error instanceof Error ? error.message : String(error)}`,
-        'error',
-      );
-    } finally {
-      setInstallingKernel(false);
-    }
-  };
-
-  const browserRuntimeDescription = React.useMemo(() => {
-    if (!isConnected) {
-      return '连接设备服务后可查看或管理当前设备的浏览器内核状态';
-    }
-    if (!browserSupported) {
-      return '当前设备服务暂不支持统一浏览器管理，升级后即可启用';
-    }
-    if (installingKernel && installProgress) {
-      return `${installProgress.message || '正在下载内置浏览器内核…'}（${installProgress.percent}%）`;
-    }
-    if (browserRuntime?.available) {
-      if (browserRuntime.source === 'managed') {
-        return '已启用幽篁内置轻量浏览器内核，全端共享统一浏览会话';
-      }
-      if (browserRuntime.source === 'custom') {
-        return `已使用指定浏览器：${browserRuntime.browserName || '自定义浏览器'}`;
-      }
-      return `已自动匹配本机 ${browserRuntime.browserName || '兼容浏览器'}，无需额外下载`;
-    }
-    if (browserRuntime?.source === 'custom' && browserRuntime.errorMessage) {
-      return '指定的浏览器路径不可用，请重新选择有效路径或恢复自动检测';
-    }
-    return '未检测到兼容的浏览器内核，可一键下载内置轻量内核或手动指定路径';
-  }, [browserRuntime, browserSupported, installProgress, installingKernel, isConnected]);
 
   return (
     <div
@@ -487,86 +334,6 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({ focusRowId
             dataSlot="settings-browser-internal-cookies-switch"
           />
         </SettingsRow>
-
-        <SettingsRow
-          rowId="settings-row-browser-runtime"
-          focused={focusRowId === 'settings-row-browser-runtime'}
-          dataSlot="settings-browser-runtime"
-          title="内置浏览器内核"
-          description={browserRuntimeDescription}
-        >
-          <div className="flex flex-wrap items-center justify-end gap-1.5">
-            {isConnected && browserSupported && !browserRuntime?.available ? (
-              <button
-                type="button"
-                disabled={installingKernel || browserSaving}
-                data-slot="settings-browser-install-btn"
-                onClick={() => void handleInstallManagedKernel()}
-                className="inline-flex h-7 items-center gap-1 rounded-md border border-primary/40 bg-primary/10 px-2.5 text-[12px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/15 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <Download className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                <span>{installingKernel ? '下载中…' : '一键下载内置内核'}</span>
-              </button>
-            ) : null}
-
-            {isConnected && browserSupported ? (
-              <button
-                type="button"
-                disabled={installingKernel || browserSaving}
-                data-slot="settings-browser-custom-path-btn"
-                onClick={() => void handlePickBrowserExecutable()}
-                className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-background px-2.5 text-[12px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <FolderOpen className="size-3.5 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-                <span>指定路径</span>
-              </button>
-            ) : null}
-
-            {isConnected && browserSupported && browserExecPath ? (
-              <button
-                type="button"
-                disabled={installingKernel || browserSaving}
-                data-slot="settings-browser-reset-path-btn"
-                onClick={() => void handleSaveCustomBrowserPath('')}
-                className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-background px-2 text-[12px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <RotateCcw className="size-3" strokeWidth={1.75} aria-hidden="true" />
-                <span>恢复自动检测</span>
-              </button>
-            ) : null}
-          </div>
-        </SettingsRow>
-
-        {editingCustomPath && isConnected && browserSupported ? (
-          <div
-            data-slot="settings-browser-custom-path-form"
-            className="flex items-center gap-2 border-t border-border/60 bg-muted/25 px-4 py-2.5"
-          >
-            <input
-              type="text"
-              value={customPathDraft}
-              onChange={(event) => setCustomPathDraft(event.target.value)}
-              placeholder="输入浏览器可执行文件绝对路径"
-              aria-label="浏览器可执行文件路径"
-              className="h-7 min-w-0 flex-1 select-text rounded-md border border-border bg-background px-2.5 font-mono text-[12px] text-foreground placeholder:text-muted-foreground/70 focus:border-ring focus:outline-none"
-            />
-            <button
-              type="button"
-              disabled={browserSaving}
-              onClick={() => void handleSaveCustomBrowserPath(customPathDraft)}
-              className="inline-flex h-7 items-center rounded-md bg-primary px-2.5 text-[12px] font-medium text-primary-foreground tx-fast cursor-pointer hover:bg-primary/90 disabled:opacity-50"
-            >
-              保存路径
-            </button>
-            <button
-              type="button"
-              onClick={() => setEditingCustomPath(false)}
-              className="inline-flex h-7 items-center rounded-md border border-border bg-background px-2 text-[12px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-            >
-              取消
-            </button>
-          </div>
-        ) : null}
       </SettingsGroupCard>
 
       {/* 对话阅读与排版 */}

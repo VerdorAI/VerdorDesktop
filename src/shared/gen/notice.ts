@@ -17,24 +17,9 @@ export interface ProtoGrpcType {
         ApprovalPendingNotice: MessageTypeDefinition
         ApprovalResolvedNotice: MessageTypeDefinition
         BackgroundTaskNotice: MessageTypeDefinition
-        BrowserConsoleIssueInfo: MessageTypeDefinition
-        BrowserControlRequest: MessageTypeDefinition
-        BrowserControlResponse: MessageTypeDefinition
         BrowserCookieEntry: MessageTypeDefinition
-        BrowserDispatchInputRequest: MessageTypeDefinition
-        BrowserDispatchInputResponse: MessageTypeDefinition
         BrowserImportCookiesRequest: MessageTypeDefinition
         BrowserImportCookiesResponse: MessageTypeDefinition
-        BrowserListTabsRequest: MessageTypeDefinition
-        BrowserListTabsResponse: MessageTypeDefinition
-        BrowserNavigateRequest: MessageTypeDefinition
-        BrowserNavigateResponse: MessageTypeDefinition
-        BrowserOpenTabRequest: MessageTypeDefinition
-        BrowserOpenTabResponse: MessageTypeDefinition
-        BrowserRuntimeInfo: MessageTypeDefinition
-        BrowserTabInfo: MessageTypeDefinition
-        BrowserWatchTabRequest: MessageTypeDefinition
-        BrowserWatchTabResponse: MessageTypeDefinition
         CheckDaemonUpdateRequest: MessageTypeDefinition
         CheckDaemonUpdateResponse: MessageTypeDefinition
         CommandAckStatus: EnumTypeDefinition
@@ -47,8 +32,6 @@ export interface ProtoGrpcType {
         ExternalPluginEcosystem: EnumTypeDefinition
         ExternalPluginInspection: MessageTypeDefinition
         ExternalPluginSourceKind: EnumTypeDefinition
-        GetBrowserRuntimeStatusRequest: MessageTypeDefinition
-        GetBrowserRuntimeStatusResponse: MessageTypeDefinition
         GetPluginViewRequest: MessageTypeDefinition
         GetPluginViewResponse: MessageTypeDefinition
         HandshakeRequest: MessageTypeDefinition
@@ -65,8 +48,6 @@ export interface ProtoGrpcType {
         InspectExternalPluginResponse: MessageTypeDefinition
         InstallExternalPluginRequest: MessageTypeDefinition
         InstallExternalPluginResponse: MessageTypeDefinition
-        InstallManagedBrowserRuntimeRequest: MessageTypeDefinition
-        InstallManagedBrowserRuntimeResponse: MessageTypeDefinition
         InstructionSnapshotMeta: MessageTypeDefinition
         InstructionSource: EnumTypeDefinition
         InvokePluginActionRequest: MessageTypeDefinition

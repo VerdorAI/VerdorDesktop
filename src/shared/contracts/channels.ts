@@ -214,25 +214,7 @@ export const IPC_INVOKE = {
   pluginUpdateImported: 'verdor:plugin:update-imported',
   /** PluginService：停止并卸载已安装的全局插件。 */
   pluginUninstall: 'verdor:plugin:uninstall',
-  /** PluginService：查询 Daemon 统一内置浏览器四级内核探测状态。 */
-  pluginBrowserRuntimeStatus: 'verdor:plugin:browser-runtime-status',
-  /** PluginService：流式按需下载并校验托管轻量浏览器内核。 */
-  pluginBrowserInstallRuntime: 'verdor:plugin:browser-install-runtime',
-  /** PluginService：在 Daemon 统一内置浏览器中打开或复用标签页。 */
-  pluginBrowserOpenTab: 'verdor:plugin:browser-open-tab',
-  /** PluginService：导航 Daemon 统一内置浏览器标签页至目标 URL。 */
-  pluginBrowserNavigate: 'verdor:plugin:browser-navigate',
-  /** PluginService：控制 Daemon 统一内置浏览器（后退/前进/刷新/视口/关闭/清 Cookie）。 */
-  pluginBrowserControl: 'verdor:plugin:browser-control',
-  /** PluginService：转发前端交互输入事件至 Daemon 统一内置浏览器标签页。 */
-  pluginBrowserDispatchInput: 'verdor:plugin:browser-dispatch-input',
-  /** PluginService：订阅 Daemon 统一内置浏览器标签页实时画面帧与状态流。 */
-  pluginBrowserWatchTab: 'verdor:plugin:browser-watch-tab',
-  /** PluginService：取消订阅 Daemon 统一内置浏览器标签页画面流。 */
-  pluginBrowserUnwatchTab: 'verdor:plugin:browser-unwatch-tab',
-  /** PluginService：列出当前 Daemon 统一内置浏览器全部打开标签页。 */
-  pluginBrowserListTabs: 'verdor:plugin:browser-list-tabs',
-  /** PluginService：一次性导入旧版分区 Cookie 至 Daemon 唯一 Cookie Store。 */
+  /** PluginService：同步桌面原生内置浏览器 Cookie 快照至 Daemon 共享 Cookie Store。 */
   pluginBrowserImportCookies: 'verdor:plugin:browser-import-cookies',
 
   /** ProjectService：向「设置 → 项目库」登记合法本地仓库目录。 */
@@ -327,12 +309,10 @@ export const IPC_EVENTS = {
   streamError: 'verdor:event:stream-error',
   /** 内嵌原生浏览器导航状态与控制台报错推送事件。 */
   browserNavigationState: 'verdor:event:browser-navigation-state',
+  /** 内嵌原生浏览器 `persist:verdor-preview` 分区 Cookie 变更通知（主进程防抖推送）。 */
+  browserCookiesChanged: 'verdor:event:browser-cookies-changed',
   /** 桌面与外部服务联合更新状态变化推送事件。 */
   updaterStateChanged: 'verdor:event:updater-state-changed',
   /** 快捷键退出防误触（双击或长按确认）状态变化推送事件。 */
   quitGuardState: 'verdor:event:quit-guard-state',
-  /** Daemon 统一内置浏览器实时画面帧与导航态推送事件。 */
-  pluginBrowserFrame: 'verdor:event:plugin-browser-frame',
-  /** Daemon 托管轻量浏览器内核按需下载与校验进度推送事件。 */
-  pluginBrowserInstallProgress: 'verdor:event:plugin-browser-install-progress',
 } as const;

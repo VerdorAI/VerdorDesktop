@@ -20,4 +20,5 @@ export const browserApi: DesktopBrowserBridge = {
   onNavigationState: (cb) => subscribeIpcEvent(IPC_EVENTS.browserNavigationState, cb),
   exportLegacyCookies: () => ipcRenderer.invoke(IPC_INVOKE.browserExportLegacyCookies),
   clearLegacyCookies: () => ipcRenderer.invoke(IPC_INVOKE.browserClearLegacyCookies),
+  onCookiesChanged: (cb) => subscribeIpcEvent(IPC_EVENTS.browserCookiesChanged, () => cb()),
 };

@@ -126,6 +126,8 @@ if (hasSingleInstanceLock) {
     const browserSurfaces = new BrowserSurfaceManager(
       () => windowManager?.getMainWindow() ?? null,
       (state) => broadcastToWindows(IPC_EVENTS.browserNavigationState, state),
+      undefined,
+      () => broadcastToWindows(IPC_EVENTS.browserCookiesChanged, undefined),
     );
     windowManager = new WindowManager({
       store: connectionManager.getStore(),

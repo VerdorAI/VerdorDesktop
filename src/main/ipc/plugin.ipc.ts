@@ -1,8 +1,7 @@
 import { ipcMain } from 'electron';
-import { IPC_EVENTS, IPC_INVOKE } from '../../shared/contracts/channels';
+import { IPC_INVOKE } from '../../shared/contracts/channels';
 import type {
   DaemonBrowserCookieEntry,
-  DaemonBrowserInputPayload,
   GetPluginViewInput,
   InspectExternalPluginInput,
   InstallExternalPluginInput,
@@ -16,19 +15,13 @@ import type {
   UpdateImportedPluginInput,
 } from '../../shared/types';
 import type { ConnectionManager } from '../connection-manager';
-import { broadcastToWindows } from './index';
 
 // ==============================
 // 导出插件与链接预览 IPC 注册函数
 // ==============================
 
 /**
- * `[Main]` 注册 `PluginService` 相关的链接预览与开放插件能力 IPC 处理器。
- *
- * @remarks
- * 包含链接卡片预览（`pluginPreviewLink` 在未连接或旧版 Daemon 返回 `UNIMPLEMENTED` 时于 RPC 层
- * 降级为结构化 `PreviewLinkResult`）、插件清单查询、信任与权限授予、资产字节读取、
- * 声明式 SDUI 视图拉取、动作回调及插件面板状态项查询。
+ * `[Main]` 注册 `PluginService` 相关的链接预览、开放插件能力与受控共享 Cookie 同步 IPC 处理器。
  *
  * @param manager - 主进程 {@link ConnectionManager} 实例
  * @returns 本模块注册的所有 `ipcMain.handle` 通道名称列表
@@ -72,66 +65,6 @@ export function registerPluginIpc(manager: ConnectionManager): string[] {
   ipcMain.handle(IPC_INVOKE.pluginUninstall, (_evt, req: UninstallPluginInput) =>
     bridge.uninstallPlugin(req),
   );
-  ipcMain.handle(IPC_INVOKE.pluginBrowserRuntimeStatus, () =>
-    bridge.getBrowserRuntimeStatus(),
-  );
-  ipcMain.handle(IPC_INVOKE.pluginBrowserInstallRuntime, (_evt, forceReinstall?: boolean) =>
-    bridge.installManagedBrowserRuntime(Boolean(forceReinstall), (progress) => {
-      broadcastToWindows(IPC_EVENTS.pluginBrowserInstallProgress, progress);
-    }),
-  );
-  ipcMain.handle(
-    IPC_INVOKE.pluginBrowserOpenTab,
-    (
-      _evt,
-      req: {
-        readonly tabId?: string;
-        readonly url?: string;
-        readonly viewportWidth?: number;
-        readonly viewportHeight?: number;
-        readonly viewportPreset?: string;
-      },
-    ) => bridge.browserOpenTab(req),
-  );
-  ipcMain.handle(
-    IPC_INVOKE.pluginBrowserNavigate,
-    (
-      _evt,
-      req: {
-        readonly tabId: string;
-        readonly url: string;
-        readonly viewportWidth?: number;
-        readonly viewportHeight?: number;
-      },
-    ) => bridge.browserNavigate(req),
-  );
-  ipcMain.handle(
-    IPC_INVOKE.pluginBrowserControl,
-    (
-      _evt,
-      req: {
-        readonly tabId?: string;
-        readonly action: 'back' | 'forward' | 'reload' | 'set_viewport' | 'close' | 'clear_cookies';
-        readonly viewportWidth?: number;
-        readonly viewportHeight?: number;
-        readonly viewportPreset?: string;
-      },
-    ) => bridge.browserControl(req),
-  );
-  ipcMain.handle(IPC_INVOKE.pluginBrowserDispatchInput, (_evt, req: DaemonBrowserInputPayload) =>
-    bridge.browserDispatchInput(req),
-  );
-  ipcMain.handle(
-    IPC_INVOKE.pluginBrowserWatchTab,
-    (_evt, req: { readonly tabId: string; readonly maxFps?: number; readonly quality?: number }) =>
-      bridge.browserWatchTab(req, (frame) => {
-        broadcastToWindows(IPC_EVENTS.pluginBrowserFrame, frame);
-      }),
-  );
-  ipcMain.handle(IPC_INVOKE.pluginBrowserUnwatchTab, (_evt, tabId: string) =>
-    bridge.browserUnwatchTab(tabId),
-  );
-  ipcMain.handle(IPC_INVOKE.pluginBrowserListTabs, () => bridge.browserListTabs());
   ipcMain.handle(
     IPC_INVOKE.pluginBrowserImportCookies,
     (_evt, cookies: readonly DaemonBrowserCookieEntry[], source?: string) =>
@@ -151,15 +84,6 @@ export function registerPluginIpc(manager: ConnectionManager): string[] {
     IPC_INVOKE.pluginInstallExternal,
     IPC_INVOKE.pluginUpdateImported,
     IPC_INVOKE.pluginUninstall,
-    IPC_INVOKE.pluginBrowserRuntimeStatus,
-    IPC_INVOKE.pluginBrowserInstallRuntime,
-    IPC_INVOKE.pluginBrowserOpenTab,
-    IPC_INVOKE.pluginBrowserNavigate,
-    IPC_INVOKE.pluginBrowserControl,
-    IPC_INVOKE.pluginBrowserDispatchInput,
-    IPC_INVOKE.pluginBrowserWatchTab,
-    IPC_INVOKE.pluginBrowserUnwatchTab,
-    IPC_INVOKE.pluginBrowserListTabs,
     IPC_INVOKE.pluginBrowserImportCookies,
   ];
 }

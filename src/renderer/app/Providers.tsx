@@ -20,6 +20,20 @@ import { ErrorBoundary } from './ErrorBoundary';
 // 导出 Props 契约与全局协调器
 // ==============================
 
+const BROWSER_COOKIE_SHARE_TOGGLE_EVENT = 'verdor:browser-cookie-share-toggle';
+
+/**
+ * 通知全局同步协调器当前活跃节点的「允许使用内置浏览器 Cookie」开关已变更：
+ * - 开启时立即推送一份最新 `persist:verdor-preview` Cookie 快照至 Daemon；
+ * - 关闭时暂停后续同步（Daemon 侧已同步清空持久化 Cookie 与鉴权预览缓存）。
+ */
+export function notifyBrowserInternalCookiesChanged(enabled: boolean): void {
+  if (typeof window === 'undefined' || typeof CustomEvent === 'undefined') return;
+  window.dispatchEvent(
+    new CustomEvent<boolean>(BROWSER_COOKIE_SHARE_TOGGLE_EVENT, { detail: Boolean(enabled) }),
+  );
+}
+
 /**
  * {@link Providers} 的组件属性接口。
  */
@@ -51,6 +65,95 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const isWindowVisible = useUiStore((s) => s.isWindowVisible);
   const reducedMotion = resolveMotionConfigReduced(resolvedMotionMode, isWindowVisible);
+  const connectionStatus = useConnectionStore((s) => s.connection.status);
+  const activeNodeKey = useConnectionStore(
+    (s) =>
+      s.activeNodeId ||
+      s.connection.handshake?.daemonId ||
+      s.connection.endpointAddress ||
+      s.connection.mode ||
+      '',
+  );
+
+  // Electron 桌面端采用原生 WebContentsView（60/120fps 硬件加速），
+  // 仅当用户在设置中显式开启「允许使用内置浏览器 Cookie」时，将 persist:verdor-preview Cookie
+  // 实时快照同步至 Daemon 共享 Cookie Store；关闭开关后立刻停止同步并由 Daemon 清空留存。
+  useEffect(() => {
+    if (connectionStatus !== 'connected') return undefined;
+    if (!getPlatformCapabilities().canEmbedNativeBrowser) return undefined;
+    const client = getVerdorClient();
+    const nativeBrowser = client.browser;
+    if (
+      !nativeBrowser ||
+      typeof nativeBrowser.exportLegacyCookies !== 'function' ||
+      typeof client.browserImportCookies !== 'function'
+    ) {
+      return undefined;
+    }
+
+    let cancelled = false;
+    let enabled = false;
+    let inFlight = false;
+    let pendingAgain = false;
+
+    const syncSnapshotToDaemon = async () => {
+      if (cancelled || !enabled) return;
+      if (inFlight) {
+        pendingAgain = true;
+        return;
+      }
+      inFlight = true;
+      try {
+        do {
+          pendingAgain = false;
+          if (!enabled || cancelled) return;
+          const cookies = await nativeBrowser.exportLegacyCookies?.();
+          if (cancelled || !enabled || !cookies) return;
+          await client.browserImportCookies?.(cookies, 'electron-sync-snapshot');
+        } while (pendingAgain && !cancelled && enabled);
+      } catch {
+        // 连接旧版 Daemon 或节点短暂波动时静默跳过，不打扰桌面原生浏览体验
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    void client
+      .getConfigSummary()
+      .then((summary) => {
+        if (cancelled) return;
+        enabled = Boolean(summary.allowBrowserInternalCookies);
+        if (enabled) {
+          void syncSnapshotToDaemon();
+        }
+      })
+      .catch(() => {});
+
+    const unsubCookies = nativeBrowser.onCookiesChanged?.(() => {
+      if (enabled) {
+        void syncSnapshotToDaemon();
+      }
+    });
+
+    const handleToggleEvent = (event: Event) => {
+      const next = Boolean((event as CustomEvent<boolean>).detail);
+      enabled = next;
+      if (enabled) {
+        void syncSnapshotToDaemon();
+      }
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener(BROWSER_COOKIE_SHARE_TOGGLE_EVENT, handleToggleEvent);
+    }
+
+    return () => {
+      cancelled = true;
+      unsubCookies?.();
+      if (typeof window !== 'undefined') {
+        window.removeEventListener(BROWSER_COOKIE_SHARE_TOGGLE_EVENT, handleToggleEvent);
+      }
+    };
+  }, [activeNodeKey, connectionStatus]);
 
   // 在路由器首跳重定向（`/` -> `/connect`）前同步捕获入口 Hash，区分显式深链与正常默认启动。
   const initialHashRef = React.useRef<string>(

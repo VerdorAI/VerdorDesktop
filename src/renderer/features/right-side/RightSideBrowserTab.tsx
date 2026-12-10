@@ -10,9 +10,7 @@ import {
   ArrowLeft,
   ArrowRight,
   ChevronsRight,
-  Download,
   ExternalLink,
-  FolderOpen,
   Globe,
   Loader2,
   MessageSquareQuote,
@@ -36,7 +34,6 @@ import { useWorkspaceStore } from '@/stores/workspace.store';
 import { validateBrowserInputUrl } from './browser/browserHelpers';
 import { getNativeBrowserBridge } from './browser/browserSurface';
 import { useBrowserOcclusion } from './browser/useBrowserOcclusion';
-import { useDaemonBrowser } from './browser/useDaemonBrowser';
 import { SheetContentLoading } from './SheetContentLoading';
 import { useSheetExpandPhaseContext } from './sheetExpandPhase';
 
@@ -88,18 +85,7 @@ export const RightSideBrowserTab: React.FC<{ paneIdx: 0 | 1; visible?: boolean }
   const snapshotDataUrl = activeTab?.snapshotDataUrl ?? paneRecord.snapshotDataUrl;
   const activeSurfaceKey = activeTab?.surfaceKey ?? paneKey;
 
-  const legacyBridge = getNativeBrowserBridge();
-  const daemonBrowser = useDaemonBrowser({
-    visible,
-    sheetOpen,
-    activeSurfaceKey,
-    activeUrl: url,
-    activePreset: preset,
-    reloadToken: activeTab?.reloadToken ?? 0,
-    legacyBridge,
-  });
-  // 当活跃节点已切换为 Daemon 统一浏览器时，停用 Electron 原生 WebContentsView，确保仅存在唯一一套浏览器与 Cookie。
-  const bridge = daemonBrowser.daemonMode ? undefined : legacyBridge;
+  const bridge = getNativeBrowserBridge();
   const { contentReady, isExpanding } = useSheetExpandPhaseContext();
   const { hostRef, isOccluded, viewport } = useBrowserOcclusion(paneIdx, bridge, {
     isSheetExpanding: isExpanding,
@@ -109,7 +95,7 @@ export const RightSideBrowserTab: React.FC<{ paneIdx: 0 | 1; visible?: boolean }
   const [loadedFrames, setLoadedFrames] = React.useState<Record<string, boolean>>({});
   // 记录已创建并保活的 Web iframe 键：展开动画期间推迟新 iframe 首次挂载，但已存在的 iframe 仅切 hidden 绝不卸载刷新。
   const mountedFramesRef = React.useRef<Set<string>>(new Set());
-  if (!bridge && !daemonBrowser.daemonMode) {
+  if (!bridge) {
     const liveKeys = new Set<string>();
     for (const tab of paneRecord.tabs) {
       if (!tab.url) continue;
@@ -131,15 +117,12 @@ export const RightSideBrowserTab: React.FC<{ paneIdx: 0 | 1; visible?: boolean }
     isExpanding &&
     Boolean(url) &&
     !navState?.lastError &&
-    !(bridge && snapshotDataUrl) &&
-    !(daemonBrowser.daemonMode && daemonBrowser.frameDataUrl);
+    !(bridge && snapshotDataUrl);
   const issueCount =
     (navState?.recentConsoleErrors.length ?? 0) + Number(Boolean(navState?.lastError));
-  const isLoading = daemonBrowser.daemonMode
-    ? Boolean(navState?.isLoading) || (Boolean(url) && !daemonBrowser.frameDataUrl && !daemonBrowser.runtimeMissing && !navState?.lastError)
-    : bridge
-      ? Boolean(navState?.isLoading)
-      : Boolean(url) && !loadedFrames[activeFrameKey];
+  const isLoading = bridge
+    ? Boolean(navState?.isLoading)
+    : Boolean(url) && !loadedFrames[activeFrameKey];
 
   const quickUrls = React.useMemo(() => {
     const merged = [...detectedLocalUrls, ...BROWSER_LOCAL_URL_PRESETS];
@@ -155,9 +138,7 @@ export const RightSideBrowserTab: React.FC<{ paneIdx: 0 | 1; visible?: boolean }
 
   function reloadCurrent() {
     if (!activeTab) return;
-    if (daemonBrowser.daemonMode) {
-      void daemonBrowser.reload();
-    } else if (bridge && navState?.lastError && url) {
+    if (bridge && navState?.lastError && url) {
       useBrowserStore.getState().setPaneUrl(paneKey, url);
     } else if (bridge) {
       runNative(() => bridge.reload(activeSurfaceKey));
@@ -208,10 +189,6 @@ export const RightSideBrowserTab: React.FC<{ paneIdx: 0 | 1; visible?: boolean }
 
   function handleCloseTab(event: React.MouseEvent, tabId: string) {
     event.stopPropagation();
-    const targetTab = paneRecord.tabs.find((t) => t.id === tabId);
-    if (daemonBrowser.daemonMode && targetTab) {
-      void daemonBrowser.closeTab(targetTab.surfaceKey);
-    }
     useBrowserStore.getState().closeTab(paneKey, tabId);
   }
 
@@ -263,14 +240,8 @@ export const RightSideBrowserTab: React.FC<{ paneIdx: 0 | 1; visible?: boolean }
             type="button"
             aria-label="后退"
             title="后退"
-            disabled={(!bridge && !daemonBrowser.daemonMode) || !navState?.canGoBack}
-            onClick={() => {
-              if (daemonBrowser.daemonMode) {
-                void daemonBrowser.goBack();
-              } else if (bridge) {
-                runNative(() => bridge.goBack(activeSurfaceKey));
-              }
-            }}
+            disabled={!bridge || !navState?.canGoBack}
+            onClick={() => bridge && runNative(() => bridge.goBack(activeSurfaceKey))}
             className={toolbarIconButton}
           >
             <ArrowLeft className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
@@ -279,14 +250,8 @@ export const RightSideBrowserTab: React.FC<{ paneIdx: 0 | 1; visible?: boolean }
             type="button"
             aria-label="前进"
             title="前进"
-            disabled={(!bridge && !daemonBrowser.daemonMode) || !navState?.canGoForward}
-            onClick={() => {
-              if (daemonBrowser.daemonMode) {
-                void daemonBrowser.goForward();
-              } else if (bridge) {
-                runNative(() => bridge.goForward(activeSurfaceKey));
-              }
-            }}
+            disabled={!bridge || !navState?.canGoForward}
+            onClick={() => bridge && runNative(() => bridge.goForward(activeSurfaceKey))}
             className={toolbarIconButton}
           >
             <ArrowRight className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
@@ -400,7 +365,7 @@ export const RightSideBrowserTab: React.FC<{ paneIdx: 0 | 1; visible?: boolean }
             className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-lg border border-border/70 bg-muted/20"
           >
             {/* 无 URL 时的空标签页快捷入口 */}
-            {!url && !daemonBrowser.runtimeMissing ? (
+            {!url ? (
               <div
                 data-slot="right-browser-empty"
                 className="flex max-w-sm flex-col items-center gap-3 px-5 text-center"
@@ -495,131 +460,8 @@ export const RightSideBrowserTab: React.FC<{ paneIdx: 0 | 1; visible?: boolean }
               />
             ) : null}
 
-            {/* 宿主机未检测到兼容浏览器内核时的三段式引导卡片（design/0013 §5 · spec/0007） */}
-            {daemonBrowser.runtimeMissing ? (
-              <div
-                data-slot="right-browser-missing-runtime"
-                className="z-10 flex max-w-sm flex-col items-center gap-3 rounded-lg border border-border bg-card/95 p-5 text-center shadow-sm"
-              >
-                <div className="flex size-10 items-center justify-center rounded-md bg-primary/10 text-primary">
-                  <Globe className="size-5" strokeWidth={1.6} aria-hidden="true" />
-                </div>
-                <div className="space-y-1">
-                  <div className="text-[13px] font-medium text-foreground">未检测到兼容的浏览器内核</div>
-                  <div className="text-[11.5px] leading-relaxed text-muted-foreground">
-                    内置浏览器需要 Chrome、Edge 等兼容内核，你也可以直接下载轻量内置内核（无需额外安装桌面浏览器）。
-                  </div>
-                </div>
-                {daemonBrowser.installing && daemonBrowser.installProgress ? (
-                  <div className="w-full space-y-1.5">
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-                      <div
-                        className="h-full rounded-full bg-primary transition-[width] duration-200"
-                        style={{ width: `${Math.min(100, Math.max(4, daemonBrowser.installProgress.percent))}%` }}
-                      />
-                    </div>
-                    <div className="text-[11px] text-muted-foreground">
-                      {daemonBrowser.installProgress.message || '正在下载内置浏览器内核…'}（{daemonBrowser.installProgress.percent}%）
-                    </div>
-                  </div>
-                ) : null}
-                <div className="flex flex-wrap justify-center gap-2">
-                  <button
-                    type="button"
-                    disabled={daemonBrowser.installing}
-                    data-slot="right-browser-install-runtime-btn"
-                    onClick={() => void daemonBrowser.installManagedKernel()}
-                    className="inline-flex h-7 items-center gap-1.5 rounded-md bg-primary px-3 text-[11.5px] font-medium text-primary-foreground tx-fast cursor-pointer hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    <Download className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                    <span>{daemonBrowser.installing ? '正在下载…' : '一键下载内置浏览器内核'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    data-slot="right-browser-configure-path-btn"
-                    onClick={() =>
-                      useUiStore
-                        .getState()
-                        .openSettingsModal('appearance', 'settings-row-browser-runtime')
-                    }
-                    className={cn(recoveryButton, 'inline-flex h-7 items-center gap-1')}
-                  >
-                    <FolderOpen className="size-3.5 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-                    <span>手动指定浏览器路径</span>
-                  </button>
-                </div>
-              </div>
-            ) : null}
-
-            {/* Daemon 统一内置浏览器纯 DOM 画面流视口（零原生层置顶穿透） */}
-            {daemonBrowser.daemonMode && !daemonBrowser.runtimeMissing && url && !navState?.lastError ? (
-              daemonBrowser.frameDataUrl ? (
-                <div
-                  data-slot="right-browser-daemon-viewport"
-                  tabIndex={0}
-                  onClick={(event) => {
-                    const rect = event.currentTarget.getBoundingClientRect();
-                    const scaleX = (preset === 'mobile_390' ? 390 : 1024) / Math.max(1, rect.width);
-                    const scaleY = (preset === 'mobile_390' ? 844 : 720) / Math.max(1, rect.height);
-                    daemonBrowser.dispatchInput({
-                      kind: 'click',
-                      x: Math.round((event.clientX - rect.left) * scaleX),
-                      y: Math.round((event.clientY - rect.top) * scaleY),
-                      button: 'left',
-                      clickCount: 1,
-                    });
-                  }}
-                  onWheel={(event) => {
-                    const rect = event.currentTarget.getBoundingClientRect();
-                    const scaleX = (preset === 'mobile_390' ? 390 : 1024) / Math.max(1, rect.width);
-                    const scaleY = (preset === 'mobile_390' ? 844 : 720) / Math.max(1, rect.height);
-                    daemonBrowser.dispatchInput({
-                      kind: 'wheel',
-                      x: Math.round((event.clientX - rect.left) * scaleX),
-                      y: Math.round((event.clientY - rect.top) * scaleY),
-                      deltaX: event.deltaX,
-                      deltaY: event.deltaY,
-                    });
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
-                      daemonBrowser.dispatchInput({ kind: 'insert_text', text: event.key });
-                    } else {
-                      daemonBrowser.dispatchInput({
-                        kind: 'key_down',
-                        key: event.key,
-                        code: event.code,
-                      });
-                    }
-                  }}
-                  style={
-                    preset === 'mobile_390' && viewport
-                      ? { width: viewport.width, height: viewport.height }
-                      : undefined
-                  }
-                  className={cn(
-                    'relative flex items-center justify-center overflow-hidden outline-none focus-visible:ring-1 focus-visible:ring-ring',
-                    preset === 'fill' ? 'h-full w-full' : 'rounded-lg border border-border shadow-xs',
-                  )}
-                >
-                  <img
-                    src={daemonBrowser.frameDataUrl}
-                    alt={activeTab?.title || url}
-                    draggable={false}
-                    className="h-full w-full object-contain select-none"
-                  />
-                </div>
-              ) : (
-                <SheetContentLoading
-                  variant="browser"
-                  label="正在加载页面…"
-                  className="h-full w-full"
-                />
-              )
-            ) : null}
-
-            {/* 纯 Web 运行时多标签保活 iframe 池：仅在未接入 Daemon 统一浏览器时启用 */}
-            {!bridge && !daemonBrowser.daemonMode
+            {/* 纯 Web 运行时多标签保活 iframe 池 */}
+            {!bridge
               ? paneRecord.tabs.map((tab) => {
                   if (!tab.url) return null;
                   const isActiveTab = tab.id === activeTab?.id;

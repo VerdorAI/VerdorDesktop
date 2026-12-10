@@ -140,14 +140,6 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchItem[] = Object.freez
     keywords: ['cookie', 'cookies', '登录态', '浏览器', '预览', '凭据', 'browser', 'auth'],
   },
   {
-    id: 'appearance-browser-runtime',
-    sectionId: 'appearance',
-    rowId: 'settings-row-browser-runtime',
-    title: '内置浏览器内核',
-    description: '自动匹配本机兼容浏览器、一键下载内置轻量内核或手动指定路径',
-    keywords: ['浏览器', '内核', 'chrome', 'edge', 'chromium', '路径', '下载', 'browser', 'runtime'],
-  },
-  {
     id: 'appearance-chat-stage-style',
     sectionId: 'appearance',
     rowId: 'settings-row-chat-stage-style',

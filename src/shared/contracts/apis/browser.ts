@@ -55,9 +55,12 @@ export interface DesktopBrowserBridge {
   /** 订阅主进程广播的浏览器导航与控制台报错状态快照，返回幂等注销函数。 */
   onNavigationState(cb: (state: BrowserNavigationState) => void): () => void;
 
-  /** 导出旧版 Electron `persist:verdor-preview` 分区 Cookie，供迁移至 Daemon 唯一 Cookie Store。 */
+  /** 导出 Electron `persist:verdor-preview` 分区全部 HTTP/HTTPS Cookie，供实时同步至 Daemon 统一 Cookie Store。 */
   exportLegacyCookies?(): Promise<DaemonBrowserCookieEntry[]>;
 
-  /** 迁移确认完成后清理旧版 `persist:verdor-preview` 分区 Cookie，避免两套 Cookie 并存。 */
+  /** 清理 Electron `persist:verdor-preview` 分区 Cookie（按需清空站点登录态）。 */
   clearLegacyCookies?(): Promise<void>;
+
+  /** 订阅 Electron 原生浏览器 `persist:verdor-preview` 分区 Cookie 变更通知，返回幂等注销函数。 */
+  onCookiesChanged?(cb: () => void): () => void;
 }

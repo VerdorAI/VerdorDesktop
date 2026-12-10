@@ -579,9 +579,6 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
         allowRemoteUpdate: false,
         maxRollbackCheckpoints: 20,
         allowBrowserInternalCookies: false,
-        browserPersistenceMode: 'isolated',
-        browserExecutablePath: '',
-        browserRuntime: null,
         harnesses: [],
         providers: [
           {
@@ -1081,9 +1078,6 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
         allowRemoteUpdate: false,
         maxRollbackCheckpoints: 20,
         allowBrowserInternalCookies: false,
-        browserPersistenceMode: 'isolated',
-        browserExecutablePath: '',
-        browserRuntime: null,
         harnesses: [],
         providers: [
           {

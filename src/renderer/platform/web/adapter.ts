@@ -18,12 +18,7 @@ import type {
 import type {
   BackgroundTaskSummary__Output,
   DaemonBrowserCookieEntry,
-  DaemonBrowserFrameEvent,
   DaemonBrowserImportCookiesResult,
-  DaemonBrowserInputPayload,
-  DaemonBrowserInstallProgress,
-  DaemonBrowserRuntimeInfo,
-  DaemonBrowserTabInfo,
   CommitWorkspaceChangesInput,
   CommitWorkspaceChangesResponse__Output,
   ConnectionConfig,
@@ -936,117 +931,11 @@ export class WebConnectAdapter implements VerdorClient {
     return pluginRpc.uninstallPluginViaConnect(this.getEndpointConfig(), req);
   }
 
-  private readonly browserWatchControllers = new Map<string, AbortController>();
-  private readonly browserFrameListeners = new Set<(frame: DaemonBrowserFrameEvent) => void>();
-  private readonly browserInstallListeners = new Set<
-    (progress: DaemonBrowserInstallProgress) => void
-  >();
-
-  getBrowserRuntimeStatus(): Promise<DaemonBrowserRuntimeInfo> {
-    return pluginRpc.getBrowserRuntimeStatusViaConnect(this.getEndpointConfig());
-  }
-
-  installManagedBrowserRuntime(forceReinstall?: boolean): Promise<DaemonBrowserRuntimeInfo> {
-    return pluginRpc.installManagedBrowserRuntimeViaConnect(
-      this.getEndpointConfig(),
-      Boolean(forceReinstall),
-      (progress) => {
-        for (const listener of this.browserInstallListeners) {
-          listener(progress);
-        }
-      },
-    );
-  }
-
-  browserOpenTab(req: {
-    readonly tabId?: string;
-    readonly url?: string;
-    readonly viewportWidth?: number;
-    readonly viewportHeight?: number;
-    readonly viewportPreset?: string;
-  }): Promise<DaemonBrowserTabInfo> {
-    return pluginRpc.browserOpenTabViaConnect(this.getEndpointConfig(), req);
-  }
-
-  browserNavigate(req: {
-    readonly tabId: string;
-    readonly url: string;
-    readonly viewportWidth?: number;
-    readonly viewportHeight?: number;
-  }): Promise<DaemonBrowserTabInfo> {
-    return pluginRpc.browserNavigateViaConnect(this.getEndpointConfig(), req);
-  }
-
-  browserControl(req: {
-    readonly tabId?: string;
-    readonly action: 'back' | 'forward' | 'reload' | 'set_viewport' | 'close' | 'clear_cookies';
-    readonly viewportWidth?: number;
-    readonly viewportHeight?: number;
-    readonly viewportPreset?: string;
-  }): Promise<{ readonly ok: boolean; readonly tab?: DaemonBrowserTabInfo | null }> {
-    if (req.action === 'close' && req.tabId) {
-      void this.browserUnwatchTab(req.tabId);
-    }
-    return pluginRpc.browserControlViaConnect(this.getEndpointConfig(), req);
-  }
-
-  browserDispatchInput(req: DaemonBrowserInputPayload): Promise<boolean> {
-    return pluginRpc.browserDispatchInputViaConnect(this.getEndpointConfig(), req);
-  }
-
-  browserWatchTab(req: {
-    readonly tabId: string;
-    readonly maxFps?: number;
-    readonly quality?: number;
-  }): Promise<void> {
-    const key = req.tabId.trim();
-    void this.browserUnwatchTab(key);
-    const controller = pluginRpc.startBrowserWatchTabViaConnect(
-      this.getEndpointConfig(),
-      req,
-      (frame) => {
-        for (const listener of this.browserFrameListeners) {
-          listener(frame);
-        }
-      },
-    );
-    this.browserWatchControllers.set(key, controller);
-    return Promise.resolve();
-  }
-
-  browserUnwatchTab(tabId: string): Promise<void> {
-    const key = tabId.trim();
-    const existing = this.browserWatchControllers.get(key);
-    if (existing) {
-      this.browserWatchControllers.delete(key);
-      existing.abort();
-    }
-    return Promise.resolve();
-  }
-
-  browserListTabs(): Promise<DaemonBrowserTabInfo[]> {
-    return pluginRpc.browserListTabsViaConnect(this.getEndpointConfig());
-  }
-
   browserImportCookies(
     cookies: readonly DaemonBrowserCookieEntry[],
     source?: string,
   ): Promise<DaemonBrowserImportCookiesResult> {
     return pluginRpc.browserImportCookiesViaConnect(this.getEndpointConfig(), cookies, source);
-  }
-
-  onBrowserFrame(cb: (frame: DaemonBrowserFrameEvent) => void): () => void {
-    this.browserFrameListeners.add(cb);
-    return () => {
-      this.browserFrameListeners.delete(cb);
-    };
-  }
-
-  onBrowserInstallProgress(cb: (progress: DaemonBrowserInstallProgress) => void): () => void {
-    this.browserInstallListeners.add(cb);
-    return () => {
-      this.browserInstallListeners.delete(cb);
-    };
   }
 
   /** 订阅连接状态变更通知，返回幂等注销函数。 */

@@ -65,12 +65,17 @@ const MAX_BROWSER_SURFACES = 16;
 export class BrowserSurfaceManager {
   private readonly surfaces = new Map<BrowserSurfaceKey, BrowserSurface>();
   private readonly occludedPanes = new Set<BrowserSurfaceKey>();
+  private cookieChangeTimer: ReturnType<typeof setTimeout> | null = null;
+  private disposeCookieWatcher: (() => void) | null = null;
 
   constructor(
     private readonly getWindow: () => BrowserWindow | null,
     private readonly onNavigationState: (state: BrowserNavigationState) => void,
     private readonly host: BrowserSurfaceHost = electronHost,
-  ) {}
+    private readonly onCookiesChanged?: () => void,
+  ) {
+    this.installCookieChangeWatcher();
+  }
 
   /** 校验 URL 后创建或复用表面，并等待页面加载。 */
   public async navigate(
@@ -167,10 +172,39 @@ export class BrowserSurfaceManager {
     if (!contents.isDestroyed()) contents.close({ waitForBeforeUnload: false });
   }
 
-  /** 回收全部表面，供主窗口关闭和应用退出时调用。 */
+  /** 回收全部表面并注销 Cookie 变更监听器，供主窗口关闭和应用退出时调用。 */
   public disposeAll(): void {
     for (const paneKey of [...this.surfaces.keys()]) this.disposeView(paneKey);
     this.occludedPanes.clear();
+    if (this.cookieChangeTimer !== null) {
+      clearTimeout(this.cookieChangeTimer);
+      this.cookieChangeTimer = null;
+    }
+    this.disposeCookieWatcher?.();
+    this.disposeCookieWatcher = null;
+  }
+
+  private installCookieChangeWatcher(): void {
+    if (!this.onCookiesChanged) return;
+    if (typeof session?.fromPartition !== 'function') return;
+    try {
+      const previewSession = session.fromPartition('persist:verdor-preview');
+      const handleChanged = () => {
+        if (this.cookieChangeTimer !== null) {
+          clearTimeout(this.cookieChangeTimer);
+        }
+        this.cookieChangeTimer = setTimeout(() => {
+          this.cookieChangeTimer = null;
+          this.onCookiesChanged?.();
+        }, 250);
+      };
+      previewSession.cookies.on('changed', handleChanged);
+      this.disposeCookieWatcher = () => {
+        previewSession.cookies.removeListener('changed', handleChanged);
+      };
+    } catch {
+      // 忽略测试环境或非标准 Electron 会话下无法挂载监听器的异常
+    }
   }
 
   /**

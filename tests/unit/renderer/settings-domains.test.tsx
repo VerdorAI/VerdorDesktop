@@ -113,9 +113,6 @@ function makeConfigSummary(instructionPath: string): GetConfigSummaryResponse__O
     allowRemoteUpdate: false,
     maxRollbackCheckpoints: 20,
     allowBrowserInternalCookies: false,
-    browserPersistenceMode: 'isolated',
-    browserExecutablePath: '',
-    browserRuntime: null,
   };
 }
 

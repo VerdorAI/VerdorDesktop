@@ -4,17 +4,13 @@
  * @remarks
  * 本模块运行于 Electron `preload` 受限隔离层，所有方法均为 `invoke` 方向请求-响应调用，
  * 通过白名单 {@link IPC_INVOKE} 通道由主进程 `plugin.ipc.ts` 委托 `PluginRpcService` 处理。
- * 插件生命周期及 UI 副作用推送通知复用 `connectionApi.onNotice` 的全局通知帧通道，
- * 本命名空间不单独注册事件监听，无需额外订阅清理句柄。
  */
 
 import { ipcRenderer } from 'electron';
-import { IPC_EVENTS, IPC_INVOKE } from '../../shared/contracts/channels';
+import { IPC_INVOKE } from '../../shared/contracts/channels';
 import type { PluginPreviewBridge } from '../../shared/contracts/desktop-api';
-import { subscribeIpcEvent } from './connection.api';
 import type {
   DaemonBrowserCookieEntry,
-  DaemonBrowserInputPayload,
   GetPluginViewInput,
   InspectExternalPluginInput,
   InstallExternalPluginInput,
@@ -65,27 +61,6 @@ export const pluginApi: PluginPreloadApi = {
     ipcRenderer.invoke(IPC_INVOKE.pluginUpdateImported, req),
   uninstallPlugin: (req: UninstallPluginInput) =>
     ipcRenderer.invoke(IPC_INVOKE.pluginUninstall, req),
-  getBrowserRuntimeStatus: () =>
-    ipcRenderer.invoke(IPC_INVOKE.pluginBrowserRuntimeStatus),
-  installManagedBrowserRuntime: (forceReinstall?: boolean) =>
-    ipcRenderer.invoke(IPC_INVOKE.pluginBrowserInstallRuntime, forceReinstall),
-  browserOpenTab: (req) =>
-    ipcRenderer.invoke(IPC_INVOKE.pluginBrowserOpenTab, req),
-  browserNavigate: (req) =>
-    ipcRenderer.invoke(IPC_INVOKE.pluginBrowserNavigate, req),
-  browserControl: (req) =>
-    ipcRenderer.invoke(IPC_INVOKE.pluginBrowserControl, req),
-  browserDispatchInput: (req: DaemonBrowserInputPayload) =>
-    ipcRenderer.invoke(IPC_INVOKE.pluginBrowserDispatchInput, req),
-  browserWatchTab: (req) =>
-    ipcRenderer.invoke(IPC_INVOKE.pluginBrowserWatchTab, req),
-  browserUnwatchTab: (tabId: string) =>
-    ipcRenderer.invoke(IPC_INVOKE.pluginBrowserUnwatchTab, tabId),
-  browserListTabs: () =>
-    ipcRenderer.invoke(IPC_INVOKE.pluginBrowserListTabs),
   browserImportCookies: (cookies: readonly DaemonBrowserCookieEntry[], source?: string) =>
     ipcRenderer.invoke(IPC_INVOKE.pluginBrowserImportCookies, cookies, source),
-  onBrowserFrame: (cb) => subscribeIpcEvent(IPC_EVENTS.pluginBrowserFrame, cb),
-  onBrowserInstallProgress: (cb) =>
-    subscribeIpcEvent(IPC_EVENTS.pluginBrowserInstallProgress, cb),
 };

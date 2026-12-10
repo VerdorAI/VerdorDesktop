@@ -83,79 +83,10 @@ export interface BrowserOccludedResult {
 }
 
 // ==============================
-// Daemon 统一内置浏览器（verdor-browser）与 Cookie 迁移类型
+// 内置浏览器共享 Cookie 同步类型
 // ==============================
 
-/** Daemon 四级浏览器内核探测来源标识。 */
-export type DaemonBrowserRuntimeSource = 'custom' | 'system' | 'managed' | 'missing';
-
-/** Daemon 统一内置浏览器的内核探测状态与策略摘要。 */
-export interface DaemonBrowserRuntimeInfo {
-  readonly available: boolean;
-  readonly source: DaemonBrowserRuntimeSource | string;
-  readonly browserName: string;
-  readonly executablePath: string;
-  readonly managedRevision: string;
-  readonly persistenceMode: string;
-  readonly allowInternalCookies: boolean;
-  readonly errorMessage: string;
-  /** 连接旧版不支持统一浏览器的 Daemon 时为 `true`。 */
-  readonly unimplemented?: boolean;
-}
-
-/** 流式下载并校验托管轻量浏览器内核的进度快照。 */
-export interface DaemonBrowserInstallProgress {
-  readonly stage: string;
-  readonly percent: number;
-  readonly downloadedBytes: number;
-  readonly totalBytes: number;
-  readonly message: string;
-  readonly done: boolean;
-  readonly runtime?: DaemonBrowserRuntimeInfo | null;
-  readonly error?: string;
-}
-
-/** Daemon 统一内置浏览器的单个标签页状态快照。 */
-export interface DaemonBrowserTabInfo {
-  readonly tabId: string;
-  readonly url: string;
-  readonly title: string;
-  readonly isLoading: boolean;
-  readonly canGoBack: boolean;
-  readonly canGoForward: boolean;
-  readonly viewportPreset: BrowserViewportPreset | string;
-  readonly viewportWidth: number;
-  readonly viewportHeight: number;
-  readonly lastError: string;
-  readonly recentConsoleErrors: readonly BrowserConsoleIssue[];
-}
-
-/** Daemon 推送的统一浏览器单帧画面与标签页状态包。 */
-export interface DaemonBrowserFrameEvent {
-  readonly tab: DaemonBrowserTabInfo;
-  readonly frameDataUrl: string;
-  readonly frameWidth: number;
-  readonly frameHeight: number;
-  readonly timestampUnixMs: number;
-}
-
-/** 前端向 Daemon 统一浏览器转发的指针、滚轮或键盘事件载荷。 */
-export interface DaemonBrowserInputPayload {
-  readonly tabId: string;
-  readonly kind: 'click' | 'mouse_down' | 'mouse_up' | 'mouse_move' | 'wheel' | 'key_down' | 'key_up' | 'insert_text';
-  readonly x?: number;
-  readonly y?: number;
-  readonly deltaX?: number;
-  readonly deltaY?: number;
-  readonly button?: 'left' | 'right' | 'middle' | 'none';
-  readonly clickCount?: number;
-  readonly key?: string;
-  readonly code?: string;
-  readonly text?: string;
-  readonly modifiers?: number;
-}
-
-/** 一次性迁移旧版 Electron 分区 Cookie 至 Daemon 唯一 Cookie Store 的单条记录。 */
+/** 桌面原生内置浏览器同步至 Daemon 共享 Cookie Store 的单条记录。 */
 export interface DaemonBrowserCookieEntry {
   readonly name: string;
   readonly value: string;

@@ -289,10 +289,6 @@ export interface UpdateSettingsInput {
   readonly maxRollbackCheckpoints?: number;
   /** 是否允许网页预览按精确域名复用内置浏览器 Cookie（默认 `false`）。 */
   readonly allowBrowserInternalCookies?: boolean;
-  /** 手动覆盖的兼容浏览器可执行文件路径（传空串恢复四级自动探测）。 */
-  readonly browserExecutablePath?: string;
-  /** 内置浏览器持久化档位（`'isolated' | 'ephemeral' | 'scoped-import' | 'attached-host'`）。 */
-  readonly browserPersistenceMode?: string;
 }
 
 /**
@@ -465,10 +461,6 @@ export function normalizeConfigSummaryResponse(
   raw?: Partial<GetConfigSummaryResponse__Output> | null,
 ): GetConfigSummaryResponse__Output {
   const rawRecord = raw as Record<string, unknown> | undefined;
-  const rawRuntime = (raw?.browserRuntime ?? rawRecord?.browser_runtime) as
-    | Record<string, unknown>
-    | null
-    | undefined;
   return {
     defaultProvider: raw?.defaultProvider ?? '',
     defaultModel: raw?.defaultModel ?? '',
@@ -497,22 +489,6 @@ export function normalizeConfigSummaryResponse(
     allowBrowserInternalCookies: Boolean(
       raw?.allowBrowserInternalCookies ?? rawRecord?.allow_browser_internal_cookies,
     ),
-    browserPersistenceMode: String(
-      raw?.browserPersistenceMode ?? rawRecord?.browser_persistence_mode ?? 'isolated',
-    ),
-    browserExecutablePath: String(
-      raw?.browserExecutablePath ?? rawRecord?.browser_executable_path ?? '',
-    ),
-    browserRuntime: rawRuntime
-      ? {
-          available: Boolean(rawRuntime.available),
-          source: String(rawRuntime.source ?? 'missing'),
-          browserName: String(rawRuntime.browserName ?? rawRuntime.browser_name ?? ''),
-          executablePath: String(rawRuntime.executablePath ?? rawRuntime.executable_path ?? ''),
-          managedRevision: String(rawRuntime.managedRevision ?? rawRuntime.managed_revision ?? ''),
-          errorMessage: String(rawRuntime.errorMessage ?? rawRuntime.error_message ?? ''),
-        }
-      : null,
   };
 }
 

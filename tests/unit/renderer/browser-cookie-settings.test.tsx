@@ -48,7 +48,7 @@ import type { VerdorClient } from '@shared/contracts/desktop-api';
 import type { GetConfigSummaryResponse__Output } from '@shared/types/index';
 import { AppearanceSection } from '@/features/settings/sections/AppearanceSection';
 import { RightSideBrowserTab } from '@/features/right-side/RightSideBrowserTab';
-import { resetVerdorClientForTests, setVerdorClientForTests } from '@/platform';
+import { resetVerdorClientForTests, setSimulatedRuntimeOverride, setVerdorClientForTests } from '@/platform';
 import { useBrowserStore } from '@/stores/browser.store';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useUiStore } from '@/stores/ui.store';
@@ -76,19 +76,6 @@ function makeSummary(
     allowRemoteUpdate: false,
     maxRollbackCheckpoints: 20,
     allowBrowserInternalCookies: overrides.allowBrowserInternalCookies ?? false,
-    browserPersistenceMode: overrides.browserPersistenceMode ?? 'isolated',
-    browserExecutablePath: overrides.browserExecutablePath ?? '',
-    browserRuntime:
-      overrides.browserRuntime !== undefined
-        ? overrides.browserRuntime
-        : {
-            available: true,
-            source: 'system',
-            browserName: 'Google Chrome',
-            executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-            managedRevision: '',
-            errorMessage: '',
-          },
   };
 }
 
@@ -99,6 +86,7 @@ async function flushMicrotasks(): Promise<void> {
 
 afterEach(() => {
   hookBridge.current = null;
+  setSimulatedRuntimeOverride(null);
   resetVerdorClientForTests();
   useUiStore.getState().reset();
   useBrowserStore.getState().reset();
@@ -106,25 +94,14 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('统一内置浏览器内核与 Cookie 授权设置', () => {
-  it('AppearanceSection 默认关闭内部 Cookie 复用，切换开关调用 updateSettings，且随公网预览总开关联动禁用', async () => {
+describe('内置浏览器共享 Cookie 可开关设置与原生视图', () => {
+  it('AppearanceSection 默认关闭内部 Cookie 复用，切换开关调用 updateSettings，关闭公网预览时联动禁用', async () => {
     const updateSettings = vi.fn(async (req: { allowBrowserInternalCookies?: boolean }) =>
       makeSummary({ allowBrowserInternalCookies: Boolean(req.allowBrowserInternalCookies) }),
     );
     const mockClient = {
       getConfigSummary: vi.fn(async () => makeSummary()),
       updateSettings,
-      getBrowserRuntimeStatus: vi.fn(async () => ({
-        available: true,
-        source: 'system',
-        browserName: 'Google Chrome',
-        executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-        managedRevision: '',
-        persistenceMode: 'isolated',
-        allowInternalCookies: false,
-        errorMessage: '',
-      })),
-      onBrowserInstallProgress: vi.fn(() => () => {}),
     } as unknown as VerdorClient;
 
     setVerdorClientForTests(mockClient);
@@ -144,8 +121,7 @@ describe('统一内置浏览器内核与 Cookie 授权设置', () => {
 
     const html = renderToStaticMarkup(harness.getTree() as React.ReactElement);
     expect(html).toContain('允许使用内置浏览器 Cookie');
-    expect(html).toContain('内置浏览器内核');
-    expect(html).toContain('Google Chrome');
+    expect(html).not.toContain('内置浏览器内核');
 
     const cookieSwitch = findElement(
       harness.getTree(),
@@ -167,6 +143,12 @@ describe('统一内置浏览器内核与 Cookie 授权设置', () => {
     );
     expect(updatedSwitch?.props.checked).toBe(true);
 
+    // 切回关闭
+    (updatedSwitch!.props.onCheckedChange as (checked: boolean) => void)(false);
+    await flushMicrotasks();
+    harness.rerender();
+    expect(updateSettings).toHaveBeenCalledWith({ allowBrowserInternalCookies: false });
+
     // 关闭「公网链接自动预览」总开关后，内部 Cookie 开关应联动禁用
     useUiStore.setState({ webPreviewEnabled: false });
     harness.rerender();
@@ -179,33 +161,25 @@ describe('统一内置浏览器内核与 Cookie 授权设置', () => {
     harness.unmount();
   });
 
-  it('RightSideBrowserTab 在宿主机缺失兼容内核时展示三段式引导卡且绝不自动静默下载', async () => {
-    const installManagedBrowserRuntime = vi.fn();
+  it('RightSideBrowserTab 在 Electron 下直接使用原生 WebContentsView，不含远程截屏或内核下载卡片', async () => {
     const mockClient = {
-      getBrowserRuntimeStatus: vi.fn(async () => ({
-        available: false,
-        source: 'missing',
-        browserName: '',
-        executablePath: '',
-        managedRevision: '',
-        persistenceMode: 'isolated',
-        allowInternalCookies: false,
-        errorMessage: '',
-      })),
-      installManagedBrowserRuntime,
-      onBrowserFrame: vi.fn(() => () => {}),
-      onBrowserInstallProgress: vi.fn(() => () => {}),
+      browser: {
+        navigate: vi.fn(async () => {}),
+        goBack: vi.fn(async () => {}),
+        goForward: vi.fn(async () => {}),
+        reload: vi.fn(async () => {}),
+        openDevTools: vi.fn(async () => {}),
+        syncBounds: vi.fn(async () => {}),
+        setOccluded: vi.fn(async () => ({})),
+        disposeView: vi.fn(async () => {}),
+        onNavigationState: vi.fn(() => () => {}),
+        exportLegacyCookies: vi.fn(async () => []),
+        onCookiesChanged: vi.fn(() => () => {}),
+      },
     } as unknown as VerdorClient;
 
+    setSimulatedRuntimeOverride('electron');
     setVerdorClientForTests(mockClient);
-    useConnectionStore.setState({
-      activeNodeId: 'linux-vps',
-      connection: {
-        ...useConnectionStore.getState().connection,
-        status: 'connected',
-        mode: 'remote',
-      },
-    });
     useUiStore.setState({
       rightOpen: true,
       panes: [
@@ -220,11 +194,9 @@ describe('统一内置浏览器内核与 Cookie 授权设置', () => {
     harness.rerender();
 
     const html = renderToStaticMarkup(harness.getTree() as React.ReactElement);
-    expect(html).toContain('data-slot="right-browser-missing-runtime"');
-    expect(html).toContain('未检测到兼容的浏览器内核');
-    expect(html).toContain('一键下载内置浏览器内核');
-    expect(html).toContain('手动指定浏览器路径');
-    expect(installManagedBrowserRuntime).not.toHaveBeenCalled();
+    expect(html).toContain('data-slot="right-side-browser-tab"');
+    expect(html).not.toContain('right-browser-daemon-viewport');
+    expect(html).not.toContain('right-browser-missing-runtime');
 
     harness.unmount();
   });

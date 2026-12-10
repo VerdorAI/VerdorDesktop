@@ -14,7 +14,6 @@ export interface ProtoGrpcType {
         ApiKeyAuthInput: MessageTypeDefinition
         ApprovalDecisionKind: EnumTypeDefinition
         BambooCapabilitiesConfig: MessageTypeDefinition
-        BrowserRuntimeSummary: MessageTypeDefinition
         CommandAckStatus: EnumTypeDefinition
         ConfigService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_ConfigServiceClient> & { service: _verdor_core_v1_ConfigServiceDefinition }
         DeleteModelProviderRequest: MessageTypeDefinition

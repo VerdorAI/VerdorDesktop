@@ -11,31 +11,14 @@ export interface ProtoGrpcType {
   verdor: {
     core: {
       v1: {
-        BrowserConsoleIssueInfo: MessageTypeDefinition
-        BrowserControlRequest: MessageTypeDefinition
-        BrowserControlResponse: MessageTypeDefinition
         BrowserCookieEntry: MessageTypeDefinition
-        BrowserDispatchInputRequest: MessageTypeDefinition
-        BrowserDispatchInputResponse: MessageTypeDefinition
         BrowserImportCookiesRequest: MessageTypeDefinition
         BrowserImportCookiesResponse: MessageTypeDefinition
-        BrowserListTabsRequest: MessageTypeDefinition
-        BrowserListTabsResponse: MessageTypeDefinition
-        BrowserNavigateRequest: MessageTypeDefinition
-        BrowserNavigateResponse: MessageTypeDefinition
-        BrowserOpenTabRequest: MessageTypeDefinition
-        BrowserOpenTabResponse: MessageTypeDefinition
-        BrowserRuntimeInfo: MessageTypeDefinition
-        BrowserTabInfo: MessageTypeDefinition
-        BrowserWatchTabRequest: MessageTypeDefinition
-        BrowserWatchTabResponse: MessageTypeDefinition
         ExternalMcpServerPreview: MessageTypeDefinition
         ExternalPluginCandidate: MessageTypeDefinition
         ExternalPluginEcosystem: EnumTypeDefinition
         ExternalPluginInspection: MessageTypeDefinition
         ExternalPluginSourceKind: EnumTypeDefinition
-        GetBrowserRuntimeStatusRequest: MessageTypeDefinition
-        GetBrowserRuntimeStatusResponse: MessageTypeDefinition
         GetPluginViewRequest: MessageTypeDefinition
         GetPluginViewResponse: MessageTypeDefinition
         ImportCompatibilityItem: MessageTypeDefinition
@@ -46,8 +29,6 @@ export interface ProtoGrpcType {
         InspectExternalPluginResponse: MessageTypeDefinition
         InstallExternalPluginRequest: MessageTypeDefinition
         InstallExternalPluginResponse: MessageTypeDefinition
-        InstallManagedBrowserRuntimeRequest: MessageTypeDefinition
-        InstallManagedBrowserRuntimeResponse: MessageTypeDefinition
         InvokePluginActionRequest: MessageTypeDefinition
         InvokePluginActionResponse: MessageTypeDefinition
         LinkCard: MessageTypeDefinition

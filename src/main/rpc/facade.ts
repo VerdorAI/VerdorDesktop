@@ -9,12 +9,7 @@ import type {
   CreateSessionInput,
   CreateSessionStreamEnvelope,
   DaemonBrowserCookieEntry,
-  DaemonBrowserFrameEvent,
   DaemonBrowserImportCookiesResult,
-  DaemonBrowserInputPayload,
-  DaemonBrowserInstallProgress,
-  DaemonBrowserRuntimeInfo,
-  DaemonBrowserTabInfo,
   DeleteModelProviderInput,
   DeleteModelProviderResponse__Output,
   DeleteProjectInput,
@@ -936,79 +931,7 @@ export class VerdorRpcFacade extends EventEmitter {
     return this.pluginService.uninstallPlugin(req, nodeId);
   }
 
-  public getBrowserRuntimeStatus(nodeId?: string): Promise<DaemonBrowserRuntimeInfo> {
-    return this.pluginService.getBrowserRuntimeStatus(nodeId);
-  }
-
-  public installManagedBrowserRuntime(
-    forceReinstall: boolean,
-    onProgress: (progress: DaemonBrowserInstallProgress) => void,
-    nodeId?: string,
-  ): Promise<DaemonBrowserRuntimeInfo> {
-    return this.pluginService.installManagedBrowserRuntime(forceReinstall, onProgress, nodeId);
-  }
-
-  public browserOpenTab(
-    req: {
-      readonly tabId?: string;
-      readonly url?: string;
-      readonly viewportWidth?: number;
-      readonly viewportHeight?: number;
-      readonly viewportPreset?: string;
-    },
-    nodeId?: string,
-  ): Promise<DaemonBrowserTabInfo> {
-    return this.pluginService.browserOpenTab(req, nodeId);
-  }
-
-  public browserNavigate(
-    req: {
-      readonly tabId: string;
-      readonly url: string;
-      readonly viewportWidth?: number;
-      readonly viewportHeight?: number;
-    },
-    nodeId?: string,
-  ): Promise<DaemonBrowserTabInfo> {
-    return this.pluginService.browserNavigate(req, nodeId);
-  }
-
-  public browserControl(
-    req: {
-      readonly tabId?: string;
-      readonly action: 'back' | 'forward' | 'reload' | 'set_viewport' | 'close' | 'clear_cookies';
-      readonly viewportWidth?: number;
-      readonly viewportHeight?: number;
-      readonly viewportPreset?: string;
-    },
-    nodeId?: string,
-  ): Promise<{ readonly ok: boolean; readonly tab?: DaemonBrowserTabInfo | null }> {
-    return this.pluginService.browserControl(req, nodeId);
-  }
-
-  public browserDispatchInput(
-    req: DaemonBrowserInputPayload,
-    nodeId?: string,
-  ): Promise<boolean> {
-    return this.pluginService.browserDispatchInput(req, nodeId);
-  }
-
-  public browserWatchTab(
-    req: { readonly tabId: string; readonly maxFps?: number; readonly quality?: number },
-    onFrame: (frame: DaemonBrowserFrameEvent) => void,
-    nodeId?: string,
-  ): Promise<void> {
-    return this.pluginService.browserWatchTab(req, onFrame, nodeId);
-  }
-
-  public browserUnwatchTab(tabId: string): Promise<void> {
-    return this.pluginService.browserUnwatchTab(tabId);
-  }
-
-  public browserListTabs(nodeId?: string): Promise<DaemonBrowserTabInfo[]> {
-    return this.pluginService.browserListTabs(nodeId);
-  }
-
+  /** 同步桌面原生内置浏览器 Cookie 快照至 Daemon 共享 Cookie Store。 */
   public browserImportCookies(
     cookies: readonly DaemonBrowserCookieEntry[],
     source?: string,
