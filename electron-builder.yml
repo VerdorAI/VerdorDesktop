@@ -32,14 +32,12 @@ mac:
   category: public.app-category.developer-tools
   target:
     - dmg
-    - zip
   artifactName: Verdor-${version}-mac-${arch}.${ext}
 
 win:
   icon: resources/icons/icon.ico
   target:
     - nsis
-    - zip
   artifactName: Verdor-${version}-win-${arch}.${ext}
 
 nsis:
@@ -53,7 +51,4 @@ linux:
   maintainer: VerdorAI <release@verdor.dev>
   target:
     - AppImage
-    - deb
-    - rpm
-    - tar.gz
   artifactName: Verdor-${version}-linux-${arch}.${ext}
