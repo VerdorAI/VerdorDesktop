@@ -1,3 +1,10 @@
+/**
+ * `[Main]` 会话下行流 16–32ms Delta 帧微批合并器（64 KiB 阈值与非增量帧保序刷盘）。
+ *
+ * @remarks
+ * 对应设计与故障复盘见 `design/0006`（§5.1 帧合并）、`design/0001` 与 `incidents/0008`。
+ */
+
 import type { SessionServerFrame__Output } from '../../shared/proto-types';
 
 // ==============================

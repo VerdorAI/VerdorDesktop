@@ -2,7 +2,8 @@
  * `[Main]` VerdorHub 远端守护进程静态公钥本地 TOFU（Trust On First Use）信任库持久化模块。
  *
  * @remarks
- * 本模块运行于 Electron `main` 主进程，实现跨运行时共享接口 {@link TofuStore}，将已钉扎的
+ * 本模块运行于 Electron `main` 主进程，对应设计与规范见 `design/0004`、`design/0033` 与 `spec/0004`，
+ * 实现跨运行时共享接口 {@link TofuStore}，将已钉扎的
  * 32 字节 Curve25519 公钥记录以 JSON 格式持久化至 `~/.verdor/desktop/known_daemons.json`。
  *
  * ## 安全与文件权限红线

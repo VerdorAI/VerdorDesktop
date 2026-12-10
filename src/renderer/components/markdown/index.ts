@@ -1,5 +1,19 @@
 /**
- * `[Renderer]` 幽篁统一 Markdown 渲染引擎公共导出入口（`design/0023`）。
+ * `[Renderer]` 幽篁全仓统一 Markdown 渲染引擎公共导出入口。
+ *
+ * @remarks
+ * 本模块运行于 `[Renderer]` 渲染进程，集成 Streamdown、GFM、CJK 标点微调、代码差异路由与
+ * 路径安全校验，零 Node 与 Electron 主进程依赖。
+ * 对应设计与规范见 `design/0023`、`design/0024`、`spec/0008` 与 `spec/0011`。
+ *
+ * ## 核心能力分组
+ *
+ * - **主渲染组件与场景策略**：{@link VerdorMarkdown}、{@link MARKDOWN_PROFILES}、{@link getMarkdownProfileConfig}；
+ * - **流式节奏与语义预处理**：{@link createStreamPacer}、{@link preprocessMarkdown}、{@link decodeFenceMetaPayload}；
+ * - **独立富块渲染器**：{@link AdaptiveMarkdownTable}、{@link AlertBlock}、{@link DocumentTocPopover}、
+ *   {@link FencedCodeRouter}、{@link FrontmatterCard}、{@link SafeMarkdownImage}。
+ *
+ * @packageDocumentation
  */
 
 // ==============================

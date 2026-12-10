@@ -1,5 +1,12 @@
 /**
- * `[Renderer]` 幽篁桌面端居中悬浮设置大卡片、跨 7 域即时检索与七大设置分组模块导出入口。
+ * `[Renderer]` 幽篁桌面端居中悬浮设置大卡片、跨 8 域即时检索与 3 组八大设置分类模块导出入口。
+ *
+ * @remarks
+ * 本模块运行于 `[Renderer]` 渲染进程，统一承载全球化设置弹窗、能力裁剪搜索索引、Write-Only
+ * 模型服务商配置（`design/0030`）、字体与外观定制（`design/0024` / `design/0025`）及联合检查更新。
+ * 对应设计与规范见 `design/0024`、`design/0025`、`design/0030`、`design/0036`、`spec/0007` 与 `spec/0008`。
+ *
+ * @packageDocumentation
  */
 
 export {

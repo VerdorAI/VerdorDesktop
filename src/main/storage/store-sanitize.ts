@@ -1,3 +1,10 @@
+/**
+ * `[Main]` 桌面非密持久化存储的白名单字段清洗、`0700`/`0600` 权限收紧与原子写入辅助模块。
+ *
+ * @remarks
+ * 对应设计与规范见 `design/0001`、`design/0024`、`spec/0004` 与 `incidents/0008`。
+ */
+
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';

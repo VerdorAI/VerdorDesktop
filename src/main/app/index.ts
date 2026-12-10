@@ -1,16 +1,22 @@
 /**
- * `[Main]` 管理 Electron 原生窗口、应用菜单、系统托盘与单实例生命周期的核心壳层模块。
+ * `[Main]` 管理 Electron 原生窗口、应用菜单、系统托盘、权限隔离与退出保护的核心壳层模块。
  *
  * @remarks
- * 本模块运行于 Electron `main` 主进程，直接操控 `app`、`BrowserWindow`、`Menu` 与 `screen`，
- * 严禁在 `preload` 或 `renderer` 进程引入。
+ * 本模块运行于 Electron `main` 主进程，直接操控 `app`、`BrowserWindow`、`Menu`、`session` 与 `screen`，
+ * 严禁在 `preload` 或 `renderer` 进程引入。对应设计与规范见 `design/0001`、
+ * `design/0007`、`design/0034` 与 `spec/0004`。
  *
  * ## 核心能力分组
  *
  * - **生命周期与单实例锁**：{@link acquireSingleInstanceLock}、{@link registerAppLifecycle}、
  *   {@link AppLifecycleDependencies}；
  * - **窗口与沙盒隔离**：{@link WindowManager}、{@link WindowManagerOptions}、
- *  * - **原生应用菜单**：{@link setupApplicationMenu}、{@link ApplicationMenuOptions}；
+ *   {@link resolveAppResourceIconPath}；
+ * - **会话权限与导航守卫**：{@link installAppSessionPermissions}、{@link isTrustedAppOrigin}、
+ *   {@link PREVIEW_BROWSER_PARTITION}；
+ * - **快捷键退出保护（QuitGuard）**：{@link QuitGuardController}、{@link installQuitGuardHandlers}、
+ *   {@link DEFAULT_QUIT_HOLD_DURATION_MS}、{@link DEFAULT_QUIT_DOUBLE_TAP_WINDOW_MS}；
+ * - **原生应用菜单**：{@link setupApplicationMenu}、{@link ApplicationMenuOptions}；
  * - **系统托盘骨架**：{@link TrayManager}、{@link TrayManagerOptions}、
  *   {@link TrayConnectionStatus}。
  *

@@ -1,3 +1,10 @@
+/**
+ * `[Renderer]` 插件隔离渲染宿主机（`ui.iframe@v1`），通过 `verdor-plugin://` 协议与校验后 `postMessage` 桥接运行。
+ *
+ * @remarks
+ * 对应规范与设计见 `spec/0005`、`spec/0008`、`design/0001` 与 `design/0005`。
+ */
+
 import * as React from 'react';
 import { detectRuntime } from '@/platform/runtime';
 import { usePluginStore } from '@/stores/plugin.store';

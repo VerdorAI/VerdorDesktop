@@ -2,7 +2,8 @@
  * `[Main]` VerdorHub 零知识端到端中继（`WSS → Noise NK → yamux → 本机 0600 UDS / Named Pipe`）传输层实现。
  *
  * @remarks
- * 本模块运行于 Electron `main` 主进程，直接复用 `src/shared/relay/` 中与 Go `VerdorDaemon` 及
+ * 本模块运行于 Electron `main` 主进程，对应设计与规范见 `design/0004`、`design/0033` 与 `spec/0004`，
+ * 直接复用 `src/shared/relay/` 中与 Go `VerdorDaemon` 及
  * Rust `VerdorCLI` 字节级互通的 {@link NoiseNKInitiator}、{@link YamuxClient} 与 {@link verifyTofuPubKey}：
  * 1. 先执行 TOFU 32 字节静态公钥校验（遇 {@link PubKeyMismatchError} 立即阻断，绝不建立隧道）；
  * 2. 通过 Node 22 / Electron 45 原生 `WebSocket` 接入 `{wsOrigin}{relayWsPath}?ticket={clientTicket}`；

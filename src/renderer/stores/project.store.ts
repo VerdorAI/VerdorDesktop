@@ -2,7 +2,7 @@
  * `[Renderer]` 虚拟项目空间（`p/<hash>` 投影）、设置项目库（`registered_repos`）与多挂载聚焦状态库。
  *
  * @remarks
- * 本模块运行于 `[Renderer]` 渲染进程，统一管理：
+ * 本模块运行于 `[Renderer]` 渲染进程，对应设计与故障复盘见 `design/0016`、`design/0017` 与 `incidents/0004`，统一管理：
  * - 「设置 → 项目库」已登记授权仓库列表（`registeredRepos`）；
  * - 虚拟项目摘要与挂载点缓存（`projectsById`）；
  * - 多挂载会话在 `Right Side`（Git / 文件系统）中聚焦的活跃挂载 ID（`activeMountIdBySession`）；

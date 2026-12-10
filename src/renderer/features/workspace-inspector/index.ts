@@ -4,6 +4,7 @@
  * @remarks
  * 本模块运行于 Electron `renderer` 进程或纯 Web 降级环境，依赖 TanStack Router 路由上下文与
  * `@/stores/workspace.store`、`@/stores/session.store`、`@/stores/connection.store`、`@/stores/ui.store`。
+ * 对应设计与规范见 `design/0006`、`design/0007`、`design/0010`、`spec/0007` 与 `spec/0008`。
  *
  * ## 职责定位与布局边界
  *

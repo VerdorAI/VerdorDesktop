@@ -1,3 +1,10 @@
+/**
+ * `[Main]` 本地 VerdorDaemon 端点记录读取（拒绝符号链接）与二进制/Proto 路径探测模块。
+ *
+ * @remarks
+ * 对应设计与规范见 `design/0001`、`design/0034` 与 `spec/0004`。
+ */
+
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

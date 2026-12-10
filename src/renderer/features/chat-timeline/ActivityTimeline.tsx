@@ -1,3 +1,10 @@
+/**
+ * `[Renderer]` 对话时间轴中的思考、工具调用折叠组与里程碑渲染组件。
+ *
+ * @remarks
+ * 对应设计与规范见 `design/0006`（§5.2 动效与模糊预算）、`design/0007`、`spec/0007` 与 `spec/0008`。
+ */
+
 import * as React from 'react';
 import { ChevronRight } from 'lucide-react';
 import { TimelineCollapsibleGroup } from '@/components/ui/timeline-rail';

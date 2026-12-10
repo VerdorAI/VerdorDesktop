@@ -1,4 +1,7 @@
-/* 墨竹夜露 · 纸墨轩 (Ink Bamboo Dark · 玄墨深黑 × 青黛墨翠 × 青金石藏蓝) */
+/*
+ * 墨竹夜露 · 纸墨轩 (Ink Bamboo Dark · 玄墨深黑 × 青黛墨翠 × 青金石藏蓝)
+ * 规范与设计溯源：spec/0005（插件主题兼容锚点 --radius）、spec/0008、design/0006、research/0021
+ */
 .dark,
 html[data-theme="dark"] {
   color-scheme: dark;

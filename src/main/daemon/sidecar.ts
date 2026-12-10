@@ -1,3 +1,10 @@
+/**
+ * `[Main]` `--ephemeral` 隔离临时边车（Ephemeral Sidecar）子进程与短 UDS 目录管理器。
+ *
+ * @remarks
+ * 对应设计与规范见 `design/0001`、`design/0034`、`design/0036` 与 `spec/0004`。
+ */
+
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';

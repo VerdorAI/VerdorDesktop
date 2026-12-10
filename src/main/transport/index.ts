@@ -1,9 +1,10 @@
 /**
- * `[Main]` 提供主进程 gRPC 传输层拨号、TLS 证书指纹钉扎、SSH 本地 UDS 转发与通道策略入口。
+ * `[Main]` 提供主进程 gRPC 传输层拨号、TLS 1.3 指纹钉扎、SSH 本地 UDS 转发与 Hub 零知识中继隧道入口。
  *
  * @remarks
  * 本模块运行于 Electron `main` 主进程，依赖 Node.js 原生网络与子进程能力（`node:tls`、
  * `node:crypto`、`node:child_process`），严禁在 `preload` 或 `renderer` 进程导入。
+ * 对应设计与规范见 `design/0001`、`design/0004`、`design/0033` 与 `spec/0004`。
  *
  * ## 核心能力分组
  *

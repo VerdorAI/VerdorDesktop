@@ -1,5 +1,8 @@
 /**
- * `[Renderer]` 设置悬浮大卡片 3 组 7 大分类元数据目录与跨分组即时搜索索引。
+ * `[Renderer]` 设置悬浮大卡片 3 组 8 大分类元数据目录与跨分组即时搜索索引。
+ *
+ * @remarks
+ * 对应设计与规范见 `design/0024`、`design/0025`、`design/0030`、`design/0036` 与 `spec/0007`。
  */
 
 import type { PlatformCapabilities } from '@/platform/capabilities';
@@ -7,10 +10,10 @@ import type { SettingsSectionId } from '@/stores/ui.store';
 import type { SettingsNavSectionMeta, SettingsSearchItem } from './types';
 
 // ==============================
-// 导出 3 组 7 大分类元数据目录
+// 导出 3 组 8 大分类元数据目录
 // ==============================
 
-/** 设置悬浮大卡片左侧导览的 3 组 7 大一级分类有序清单（严格对齐 `design/0025`）。 */
+/** 设置悬浮大卡片左侧导览的 3 组 8 大一级分类有序清单（基于 `design/0025` 并按 `design/0024` 独立拆出字体设置）。 */
 export const SETTINGS_NAV_SECTIONS: readonly SettingsNavSectionMeta[] = Object.freeze([
   {
     id: 'appearance',
@@ -79,10 +82,10 @@ export const SETTINGS_NAV_SECTIONS: readonly SettingsNavSectionMeta[] = Object.f
 ]);
 
 // ==============================
-// 导出跨 7 域声明式检索索引
+// 导出跨 8 域声明式检索索引
 // ==============================
 
-/** 覆盖全 7 大设置域的声明式搜索条目索引，按运行时能力动态裁剪后供即时检索。 */
+/** 覆盖全 8 大设置域的声明式搜索条目索引，按运行时能力动态裁剪后供即时检索。 */
 export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchItem[] = Object.freeze([
   // 1. 通用与外观
   {

@@ -3,6 +3,8 @@
  *
  * @remarks
  * 本模块仅包含 TypeScript 接口聚合与重导出，不依赖 Node、Electron 或 DOM 运行时。
+ * 对应设计与规范见 `spec/0004`、`design/0001`、`design/0013`、`design/0016`、`design/0030`、
+ * `design/0033` 与 `design/0036`。
  * Electron 预加载脚本通过 `contextBridge.exposeInMainWorld('verdor', ...)` 暴露实现
  * {@link VerdorDesktopApi} 的白名单对象；渲染层平台适配（Electron IPC 与纯 Web
  * Connect-Web 适配器）共同实现 {@link VerdorClient}。

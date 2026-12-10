@@ -84,7 +84,7 @@ export interface CommandDialogProps extends React.ComponentPropsWithoutRef<typeo
  * `[Renderer]` 基于 {@link Dialog} 封装的模态命令面板快捷容器。
  *
  * @remarks
- * 自动补齐 Radix Dialog 必需的隐藏标题与描述以符合无障碍标准，隐藏右上角关闭按钮并透传 `open`/`onOpenChange`。
+ * 自动补齐 Base UI Dialog 必需的隐藏标题与描述以符合无障碍标准，隐藏右上角关闭按钮并透传 `open`/`onOpenChange`。
  *
  * @defaultValue `title = '命令面板'`、`description = '搜索会话、文件或快捷命令'`
  */

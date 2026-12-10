@@ -2,7 +2,7 @@
  * `[Shared]` 对话输入舱、可插拔三段式行内 Label、具名 Provider 目录与本机暂存队列共享契约。
  *
  * @remarks
- * 本模块仅包含纯 TypeScript 类型与无宿主副作用的纯函数/浏览器安全存储封装，
+ * 本模块仅包含纯 TypeScript 类型与无宿主副作用的纯函数/浏览器安全存储封装（对齐 `design/0015` 与 `design/0019`），
  * 严禁引入 Electron、Node 原生模块或 `@grpc/*` 运行时依赖，供 `main` / `renderer` / `tests` 共用。
  *
  * @packageDocumentation
@@ -135,7 +135,7 @@ export interface ProviderDisplayMeta {
 }
 
 /**
- * 与 `plan/0010` 对齐的具名 Provider 目录条目别名。
+ * 与 `design/0019` 对齐的具名 Provider 目录条目别名。
  */
 export type ProviderCatalogEntry = ProviderDisplayMeta;
 

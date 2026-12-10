@@ -1,3 +1,10 @@
+/**
+ * `[Renderer]` 右侧协作面板内置浏览器标签页，协同主进程原生 `WebContentsView` 与遮挡协调信号渲染网页视图。
+ *
+ * @remarks
+ * 对应设计见 `design/0013`、`design/0008` 与 `spec/0008`。
+ */
+
 import * as React from 'react';
 import {
   ArrowLeft,

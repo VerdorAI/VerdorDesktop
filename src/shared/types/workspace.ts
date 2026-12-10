@@ -2,7 +2,8 @@
  * `[Shared]` 工作区文件补全、直接 FS/Git 读写、Worktree 与斜杠命令共享类型。
  *
  * @remarks
- * 本模块仅从生成的 `verdor.core.v1` 类型定义重导出工作区领域输出模型并声明纯请求输入 DTO，
+ * 本模块仅从生成的 `verdor.core.v1` 类型定义重导出工作区领域输出模型并声明纯请求输入 DTO
+ * （承接 `design/0009`、`design/0010`、`design/0015` 与 `design/0017`），
  * 不包含任何运行时依赖，供主进程 `WorkspaceRpcService`、Preload 与渲染层共同引用。
  */
 
@@ -204,7 +205,7 @@ export interface ListSkillsInput {
 }
 
 /**
- * 更新指定会话动态技能启用/禁用名单的请求参数（`plan/0008`）。
+ * 更新指定会话动态技能启用/禁用名单的请求参数（`design/0017`）。
  */
 export interface UpdateSessionSkillsInput {
   /** 目标受管会话 ID。 */

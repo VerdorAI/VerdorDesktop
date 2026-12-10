@@ -16,7 +16,7 @@ export interface RightSideTerminalTabProps {
   visible?: boolean;
 }
 
-/** Right Side 紧凑终端页。宿主保持组件挂载，仅改变可见性。 */
+/** Right Side 紧凑终端页。宿主保持组件挂载，仅改变可见性（`design/0007`、`design/0008`）。 */
 export function RightSideTerminalTab({ paneIdx = 0, visible }: RightSideTerminalTabProps = {}) {
   const { workspaceRoot, canonicalRoot, sessionId } = useTerminalTasks();
   const panelVisible = useUiStore((state) =>

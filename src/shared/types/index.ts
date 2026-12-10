@@ -6,6 +6,7 @@
  * 严禁引入 Node 原生模块、Electron 主进程/预加载运行时 API、DOM 全局对象或 `@grpc/*`
  * 运行时依赖。`main`、`preload` 与 `renderer` 均应通过本入口（或 `@shared/index`）
  * 获取领域模型，避免直接穿透引用 `src/shared/gen/` 下自动生成的内部文件路径。
+ * 对应设计与规范见 `design/0001`、`design/0005`、`design/0013`、`design/0016`、`design/0019`、`spec/0002` 与 `spec/0005`。
  *
  * ## 核心领域分组
  *
@@ -13,6 +14,7 @@
  * - 会话与指令（`./session`）：{@link CreateSessionInput}、{@link SendSessionCommandInput}、{@link SessionSnapshotRefreshEvent}；
  * - 工作区与 Git（`./workspace`）：{@link GetGitStatusResponse__Output}、{@link WorktreeInfo__Output}、{@link MentionCandidate__Output}；
  * - 虚拟项目与项目库（`./project`）：{@link RegisteredRepo__Output}、{@link ProjectSummary__Output}、{@link ProjectMount__Output}；
+ * - 内置浏览器桥接（`./browser`）：{@link BrowserTabDto}、{@link BrowserStateSnapshot}、{@link BrowserBoundsRect}（`design/0013`）；
  * - 后台任务与 PTY（`./background`）：{@link SerializedBackgroundFrame}、{@link BackgroundTaskSummary__Output}；
  * - 本地偏好与脱敏配置（`./preferences`）：{@link DesktopPreferences}、{@link RemoteNodeProfile}、{@link GetConfigSummaryResponse__Output}；
  * - 链接预览卡片（`./link-card`）：{@link LinkCardData}、{@link LINK_CARD_LIMITS}、{@link normalizePreviewLinkResponse}；

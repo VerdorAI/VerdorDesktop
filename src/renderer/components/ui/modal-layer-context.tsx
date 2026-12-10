@@ -9,7 +9,7 @@ import { useUiStore } from '@/stores/ui.store';
  * 标记当前 React 子树是否位于全屏模态容器（{@link Dialog} / {@link Drawer}）内部。
  *
  * @remarks
- * 当 `Popover` 或 `Tooltip` 在 `Dialog` / `Drawer` 内部打开时，其 Radix Portal 默认挂载于
+ * 当 `Popover` 或 `Tooltip` 在 `Dialog` / `Drawer` 内部打开时，其 Base UI Portal 默认挂载于
  * `document.body`；若仍使用 `--z-popover (30)`，会被 `--z-modal (40)` 遮罩覆盖。
  * 借助本上下文，模态内浮层自动抬升至 `calc(var(--z-modal) + 1)`，既避免被模态 `overflow-hidden`
  * 裁剪，又严格低于 `--z-toast (50)`。

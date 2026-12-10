@@ -2,16 +2,23 @@
  * `[Main]` `VerdorDesktop` 主进程联合检查更新、持久化频道、本地引导下载与分拓扑升级协调器。
  *
  * @remarks
+ * 本模块运行于 Electron `main` 主进程，严禁在 `preload` 或 `renderer` 进程引入。
+ * 对应设计与调研见 `design/0034`、`design/0036`、`research/0024` 与 `spec/0004`。
+ *
  * 核心铁律（`design/0036`）：
  * 1. **绝不自动更新**：`autoUpdater.autoDownload = false`，连接进入 `connected` 后仅做非阻塞静默检测与告知
  *    （同节点 30 分钟冷却，手动 `checkAll({ force: true })` 绕过冷却），发现新版本绝不自动下载或重启；
- * 2. **频道持久化与多端同步（BUG 0032）**：优先读取 `DesktopStore` 中的 `updateChannel`，未保存时按应用版本号
+ * 2. **频道持久化与多端同步**：优先读取 `DesktopStore` 中的 `updateChannel`，未保存时按应用版本号
  *    是否含预发布段推导初始值；切换频道后持久化、同步配置 `electron-updater.allowPrerelease` 与 Feed URL，
  *    并在连有本机可写 Daemon 时尽力同步 `ConfigService.UpdateSettings({ updateChannel })`；
  * 3. **分拓扑受控升级**：
  *    - 本机 `ephemeral`（位于 `~/.verdor/bin/`）：Busy 检查 → 预下载验签 → 停边车 → 原子替换 → 自动重连；
  *    - 本机 `persistent` 或已授权远端：调用 `NodeService.UpdateDaemon` 流式升级 → 收到 `RESTARTING` 后等待最多 20s 重连刷新；
  *    - 未授权远端或只读托管节点：绝不越权执行，返回明确说明。
+ *
+ * 释放时必须调用 {@link DesktopUpdaterService.dispose} 停止定时器并移除事件监听。
+ *
+ * @packageDocumentation
  */
 
 import { app, dialog, shell } from 'electron';

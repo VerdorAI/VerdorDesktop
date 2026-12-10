@@ -32,7 +32,7 @@ import {
 } from '@/features/right-side';
 import { RIGHT_SIDE_MODULES, useUiStore } from '@/stores/ui.store';
 
-describe('Right Side shell Keep-Alive, occlusion & plugin tabs (plan/0004 Wave 1)', () => {
+describe('Right Side shell Keep-Alive, occlusion & plugin tabs (design/0008)', () => {
   afterEach(() => {
     useUiStore.getState().reset();
   });

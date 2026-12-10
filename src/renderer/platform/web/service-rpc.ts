@@ -4,7 +4,7 @@
  * @remarks
  * 本模块仅作为 `platform/web` 子系统的内部一元 RPC 辅助层（`@internal`），
  * 供 `WebConnectAdapter` 委托调用各核心 Protobuf 服务，确保适配器主类聚焦于
- * 状态管理与跨平台契约编排。
+ * 状态管理与跨平台契约编排。对应设计见 `design/0001`、`design/0016`、`design/0030` 与 `design/0033`。
  */
 
 import {

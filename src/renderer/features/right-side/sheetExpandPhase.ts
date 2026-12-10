@@ -1,3 +1,10 @@
+/**
+ * `[Renderer]` Right Side 自适应 Sheet 展开阶段协调 Hook 与常量定义。
+ *
+ * @remarks
+ * 对应设计与规范见 `design/0008`、`design/0006`（§5.2 动效时长）与 `spec/0008`。
+ */
+
 import * as React from 'react';
 import type { ResolvedMotionMode } from '@/stores/ui.store';
 

@@ -1,3 +1,10 @@
+/**
+ * `[Main]` Direct TLS 1.3 + SHA-256 证书指纹钉扎与 Bearer Token gRPC 拨号模块。
+ *
+ * @remarks
+ * 对应设计与规范见 `design/0001` 与 `spec/0004`。
+ */
+
 import crypto from 'node:crypto';
 import net from 'node:net';
 import tls from 'node:tls';

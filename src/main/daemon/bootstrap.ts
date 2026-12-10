@@ -2,7 +2,7 @@
  * `[Main]` 首次按需下载、SHA-256 + Ed25519 双重验签并原子落盘 `~/.verdor/bin/verdor(.exe)` 模块。
  *
  * @remarks
- * 本模块同时服务两个场景：
+ * 本模块对应设计与调研见 `design/0034`、`design/0036`、`research/0024` 与 `spec/0004`，同时服务两个场景：
  * 1. **首次启动缺失本机内核引导**：自动归一化宿主 `(os, arch)`，请求 `VerdorIndex`
  *    `/update/api/v1/check?app=daemon&current=0.0.0`，按优先级多源流式下载、严格验签后原子落盘；
  * 2. **本机 `ephemeral` 托管内核手动升级**：先下载验签至同目录临时文件，待 `EphemeralSidecar.stop()`

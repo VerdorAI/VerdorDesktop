@@ -2,8 +2,8 @@
  * 严格遵循 Noise Protocol Framework Rev 34 实现 `Noise_NK_25519_ChaChaPoly_SHA256` 发起方与加密会话。
  *
  * @remarks
- * 本模块运行于 `[Shared]` 共享层，与 `VerdorDaemon`（Go `github.com/flynn/noise`）及
- * `VerdorCLI`（Rust `snow`）保持 100% 字节级互通：
+ * 本模块运行于 `[Shared]` 共享层，对应设计见 `design/0004` 与 `design/0033`，与 `VerdorDaemon`
+ * （Go `github.com/flynn/noise`）及 `VerdorCLI`（Rust `snow`）保持 100% 字节级互通：
  * - 固定协议名：`Noise_NK_25519_ChaChaPoly_SHA256`（32 字节）；
  * - 固定 Prologue：`verdor-relay-v1`（15 字节 UTF-8）；
  * - 握手严格 2 条 WebSocket Binary 帧（无额外长度前缀）：Msg 1（`-> e, es`，48 字节）与

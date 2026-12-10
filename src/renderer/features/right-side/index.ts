@@ -4,6 +4,8 @@
  * @remarks
  * 本模块完全运行于 Electron `renderer` 进程或降级 Web 浏览器渲染环境，状态由 `@/stores/ui.store`
  * 驱动；禁止绕过本入口直接依赖内部子组件或辅助实现文件（如 `RightSideCardHeader`、`rightPaneUtils`）。
+ * 对应设计与规范见 `design/0006`、`design/0007`、`design/0008`、`design/0011`、`design/0012`、
+ * `design/0013`、`spec/0007`、`spec/0008` 与 `spec/0015`。
  *
  * ## 核心布局与自适应 Sheet 契约
  *
@@ -14,8 +16,9 @@
  * - **移动端（`< 768px`）**：自动切换为全屏推进式 Sheet，禁用左缘拖拽调宽、分栏与外部点击收起；
  * - **指针外部自动收起**：{@link useOutsideSheetCollapse} 监听捕获阶段 `mousedown` 并豁免 {@link OUTSIDE_COLLAPSE_EXEMPT_SELECTORS}
  *   白名单浮层（拖拽手柄、命令面板、弹窗、菜单、Popover、HoverCard、Base UI Portal 与 Toast）；
- * - **Keep-Alive 与锁定紧凑**：{@link computeKeepAliveKeys} 为 `terminal` 与已打开插件标签维护离屏宿主保活；
- *   内置 `board` / `terminal` / `browser` 及声明 `locked-compact` 的插件切入时强制缩回基础宽并禁止弹出 Sheet。
+ * - **Keep-Alive 与策略分流**：{@link computeKeepAliveKeys} 为 `terminal`、`browser` 与已打开插件标签维护离屏宿主保活；
+ *   内置 `board` / `terminal` 及声明 `locked-compact` 的插件切入时强制缩回基础宽并禁止弹出 Sheet，而 `browser` 与
+ *   `git` / `files` 一样遵循 `sheet-on-select` 策略（可展开自适应宽屏 Sheet，并联动主进程原生 `WebContentsView` 裁切同步）。
  *
  * ## 核心导出分组
  *

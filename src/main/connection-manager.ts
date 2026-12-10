@@ -3,7 +3,8 @@
  *
  * @remarks
  * 本模块运行于 Electron `main` 主进程，编排 `daemon/`、`storage/`、`transport/` 与 `rpc/`
- * 四层子系统，支撑 VerdorDesktop 三种官方连接模式：
+ * 四层子系统，对应设计与规范见 `design/0001`、`design/0004`、`design/0033`、`design/0034` 与 `spec/0004`，
+ * 支撑 VerdorDesktop 三种官方连接模式：
  * 1. **`persistent`**：发现并握手本地常驻 VerdorDaemon（支持可选 `detached` 自动拉起，桌面退出不连带终止）；
  * 2. **`ephemeral`**：启动隔离的 `verdor daemon --ephemeral --socket <tmp.sock>` 临时边车，
  *    不触碰 `daemon.lock` 与 `endpoint.json`，并在断开或退出时自动回收进程与临时目录；

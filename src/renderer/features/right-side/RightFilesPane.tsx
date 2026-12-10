@@ -1,3 +1,10 @@
+/**
+ * `[Renderer]` 右侧协作面板工作区文件树与预览抽屉入口组件。
+ *
+ * @remarks
+ * 对应设计与规范见 `design/0008`、`design/0016`、`design/0024`、`spec/0007` 与 `spec/0008`。
+ */
+
 import * as React from 'react';
 import { AtSign, ChevronsDownUp, ChevronsRight, FilePlus2, LocateFixed, RefreshCw } from 'lucide-react';
 import type { DirectoryEntry__Output, MentionCandidate__Output } from '@shared/types/index';

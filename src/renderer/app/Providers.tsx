@@ -32,14 +32,18 @@ export interface ProvidersProps {
  * `[Renderer]` 渲染进程全局运行时编排器，作为最外层服务容器包裹路由树并内嵌 {@link ErrorBoundary}。
  *
  * @remarks
+ * 本组件对应设计与规范见 `design/0005`、`design/0006`（§5.4 窗口可见性保持与帧调度）、
+ * `design/0007`、`design/0016`、`spec/0008` 与 `incidents/0004`。
  * 在首次挂载的 `useEffect` 中按四阶段完成全链路初始化（兼容 React 19 `StrictMode` 双次挂载与清理重放）：
- * 1. **偏好与初始状态水合**：依次拉取桌面偏好（主题、动效、侧栏/右侧双分栏宽度、最近工作区、终端与桌宠停靠偏好）、
- *    已保存远程节点档案以及宿主连接状态；当初始处于 `'connected'` 时自动拉取会话列表、后台任务与插件清单。
- * 2. **底层推送流桥接**：订阅 {@link getVerdorClient} 的 5 条单向事件流（`onConnectionState`、
- *    `onSessionFrame`、`onSessionSnapshotRefresh`、`onBackgroundFrame`、`onNotice`），统一抹平 Electron IPC
- *    与纯 Web Connect-Web 的差异；当连接迁至 `'disconnected'` 时级联调用会话/工作区/终端/插件 Store 的 `reset()`。
+ * 1. **偏好与初始状态水合**：依次拉取桌面偏好（主题、动效、字体、侧栏/右侧双分栏宽度、最近工作区、终端偏好）、
+ *    已保存远程节点档案以及宿主连接状态；当初始处于 `'connected'` 时自动拉取项目库、会话列表、后台任务与插件清单；
+ * 2. **底层推送流桥接**：订阅 {@link getVerdorClient} 的 6 条单向事件流（`onConnectionState`、
+ *    `onSessionFrame`、`onSessionSnapshotRefresh`、`onBackgroundFrame`、`onStreamError`、`onNotice`），
+ *    统一抹平 Electron IPC 与纯 Web Connect-Web 的差异；当连接迁至 `'disconnected'` 时级联调用
+ *    会话/项目库/工作区/终端/插件/浏览器 Store 的 `reset()`；
+ * 3. **活跃会话虚拟项目同步**：监听 `useSessionStore` 活跃会话变更，按需加载虚拟项目元信息并同步聚焦；
  * 4. **窗口回焦校对与系统媒体监听**：注册 `document.visibilitychange`、`window.focus` 触发
- *    工作区文件与 Git 状态 SWR 校对，保持离开窗口期间动画与流式输出持续运行，并监听系统浅/暗色主题与减弱动效偏好切换。
+ *    工作区文件与 Git 状态 SWR 校对（保持 `isWindowVisible` 激活以持续运行动画与流式输出），并监听系统浅/暗色主题与减弱动效偏好切换。
  *
  * 所有事件监听与 Store 订阅均在组件卸载时返回幂等清理函数统一注销，杜绝泄漏。
  */

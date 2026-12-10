@@ -62,7 +62,7 @@ import {
 } from '@/stores/ui.store';
 import { createMockElement } from './helpers/right-side-fixtures';
 
-describe('Right Side shell Sheet geometry, blur & mobile (plan/0004 Wave 1)', () => {
+describe('Right Side shell Sheet geometry, blur & mobile (design/0008)', () => {
   afterEach(() => {
     useUiStore.getState().reset();
   });

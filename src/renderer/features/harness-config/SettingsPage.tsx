@@ -21,7 +21,7 @@ import { useUiStore, type SettingsSectionId } from '@/stores/ui.store';
 // ==============================
 
 /**
- * 设置深链兼容支持的全量分区标识（涵盖七大悬浮设置分组以及兼容映射的 `'models'` / `'diagnostics'`）。
+ * 设置深链兼容支持的全量分区标识（涵盖八大悬浮设置分组以及兼容映射的 `'models'` / `'diagnostics'`）。
  */
 export type SettingsTabKey = SettingsSectionId | 'models' | 'diagnostics';
 

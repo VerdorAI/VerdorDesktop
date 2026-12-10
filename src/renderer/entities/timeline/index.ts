@@ -5,22 +5,28 @@
  * 本模块运行于 `[Renderer]` 渲染进程，除微批器默认定时器回退外无强制 DOM 依赖。
  * 上层 Store（如 `session.store`）、适配器（`WebConnectAdapter`）与时间线渲染组件均应
  * 从本入口导入模型与纯逻辑函数。
+ * 对应设计与规范见 `design/0006`（§5.1 帧合并）、`design/0022`、`design/0038`、`spec/0005`、
+ * `spec/0007` 与 `incidents/0011`。
  *
  * ## 核心能力分组
  *
  * - **领域模型与空状态**：{@link ACTIVITY_VERB_LABELS}、{@link createEmptySessionViewState}、
- *   {@link SessionViewState}、{@link TimelineTurn}、{@link TimelineTurnStatus}、
+ *   {@link toTimelineAttachments}、{@link SessionViewState}、{@link TimelineTurn}、{@link TimelineTurnStatus}、
  *   {@link TimelineItem}、{@link ToolCallTimelineItem}、{@link MessageTimelineItem}、
- *   {@link ApprovalResolvedBannerItem}、{@link ActivityStepMeta}、{@link ActivityVerbKind}、
- *   {@link ActivityVerbLabel}、{@link GitEventMetadata}、{@link GitCommitMetadata}、
- *   {@link GitPushCommitEntry}、{@link GitPushMetadata}、{@link GitSwitchRepoMetadata}、
- *   {@link DiffStats}、{@link RepoContext}、{@link SessionUsageSummary}；
+ *   {@link ApprovalResolvedBannerItem}、{@link TimelineAttachment}、{@link ActivityStepMeta}、
+ *   {@link ActivityVerbKind}、{@link ActivityVerbLabel}、{@link GitEventMetadata}、
+ *   {@link GitCommitMetadata}、{@link GitPushCommitEntry}、{@link GitPushMetadata}、
+ *   {@link GitSwitchRepoMetadata}、{@link ContextWindowSummary}、{@link DiffStats}、
+ *   {@link RepoContext}、{@link SessionUsageSummary}；
  * - **活动动词与 Diff 解析**：{@link classifyActivityStep}、{@link parseDiffStats}；
  * - **60fps 微批帧节流器**：{@link createRendererStreamBatcher}、{@link RendererStreamBatcherOptions}、
  *   {@link RendererStreamBatcher}；
  * - **不可变状态归约与工具**：{@link applySessionFrame}、{@link applySessionFrames}、
- *   {@link parseTimestamp}、{@link compareSeq}、{@link flattenTurns}；
- * - **全量快照水合**：{@link hydrateSessionSnapshot}。
+ *   {@link mergePendingApprovals}、{@link parseTimestamp}、{@link compareSeq}、{@link flattenTurns}；
+ * - **全量快照水合与增量翻页**：{@link hydrateSessionSnapshot}、{@link prependOlderSessionMessages}；
+ * - **实时活动心跳与卡顿检测**：{@link deriveLiveActivitySnapshot}、{@link formatElapsedClock}、
+ *   {@link LIVE_STALL_THRESHOLD_MS}、{@link DeriveLiveActivityInput}、
+ *   {@link LiveActivityPhase}、{@link LiveActivitySnapshot}。
  *
  * ## 性能与资源清理契约
  *

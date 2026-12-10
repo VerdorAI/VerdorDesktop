@@ -1,9 +1,30 @@
+/**
+ * `[Renderer]` 会话实时总览快照派生选择器与纯计算辅助。
+ *
+ * @remarks
+ * 对应设计见 `design/0011`、`design/0019`、`design/0022`、`design/0038` 与 `incidents/0011`。
+ */
+
 import type {
   BackgroundTaskSummary__Output,
   GetGitStatusResponse__Output,
   SessionSummary__Output,
 } from '@shared/types/index';
+/**
+ * `[Renderer]` 会话实时总览快照派生选择器与纯计算辅助。
+ *
+ * @remarks
+ * 对应设计见 `design/0011`、`design/0019`、`design/0022`、`design/0038` 与 `incidents/0011`。
+ */
+
 import type { PluginBoardStatusItemDto } from '@shared/types/plugin';
+/**
+ * `[Renderer]` 会话实时总览快照派生选择器与纯计算辅助。
+ *
+ * @remarks
+ * 对应设计见 `design/0011`、`design/0019`、`design/0022`、`design/0038` 与 `incidents/0011`。
+ */
+
 import type { SessionViewState, ToolCallTimelineItem } from '@/entities/timeline/types';
 import { extractProjectName } from '@/lib/format';
 

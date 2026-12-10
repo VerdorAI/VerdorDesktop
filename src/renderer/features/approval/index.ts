@@ -2,8 +2,10 @@
  * `[Renderer]` 幽篁桌面端工具权限审批、纯 GUI 授权引导、ACP 问询停靠卡与本机持久化队列模块。
  *
  * @remarks
- * 本模块运行于浏览器/渲染进程，统一承载 `design/0019` 输入舱正上方的阻塞停靠与排队交互：
- * - 工具权限审批停靠与跨端 `First-Decision-Wins` 收敛：{@link ApprovalDock}、{@link ApprovalResolvedBanner}；
+ * 本模块运行于浏览器/渲染进程，对应设计见 `design/0019`、`design/0020` 与 `design/0038`，
+ * 统一承载输入舱正上方的阻塞停靠与排队交互：
+ * - 工具权限审批停靠与跨端 `First-Decision-Wins` 收敛（含子代理权限透传隔离）：{@link ApprovalDock}、{@link ApprovalResolvedBanner}；
+ * - 交互式提问卡片（`AskUserQuestion`）：{@link AskUserQuestionCard} 与参数解析辅助；
  * - 纯 GUI `AUTH_REQUIRED` 授权引导（保留草稿零丢失、默认系统浏览器 OAuth）：{@link AuthGuideCard}；
  * - ACP `CreateElicitation` 表单与防钓鱼主机名高亮 URL 问询：{@link ElicitationDock}；
  * - 按 `sessionId` 落盘本机持久化（刷新重开默认强制安全暂停）的待发队列：{@link LocalQueueBar}、{@link useSessionLocalQueue}。

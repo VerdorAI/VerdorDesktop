@@ -38,6 +38,7 @@ export interface DiffFlipCounterProps {
  * `[Renderer]` 绑定工作区 Diff 跳转动作的流式代码变更行数翻页计数器。
  *
  * @remarks
+ * 对应设计与规范见 `design/0006`、`spec/0008` 与 `spec/0011`。
  * 底层双向高斯模糊翻页动效与低功耗滤镜回收复用基础 UI 原语 {@link DiffFlipStat}，
  * 本组件仅补充默认点击打开右侧检查器 Diff 视图的业务联动。
  */

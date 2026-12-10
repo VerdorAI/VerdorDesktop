@@ -1,3 +1,10 @@
+/**
+ * `[Renderer]` 对话与欢迎态复用的双栏模型与思考档位配置 Popover 组件。
+ *
+ * @remarks
+ * 对应设计与故障复盘见 `design/0019`、`design/0026`、`design/0030`、`spec/0008` 与 `incidents/0008`。
+ */
+
 import * as React from 'react';
 import { Popover } from '@base-ui/react/popover';
 import {

@@ -1,3 +1,10 @@
+/**
+ * `[Main]` 桌面主窗口创建、几何恢复、沙盒隔离与防抖落盘控制器。
+ *
+ * @remarks
+ * 对应设计与规范见 `spec/0004`、`design/0001`、`design/0007` 与 `design/0013`。
+ */
+
 import { BrowserWindow, screen, shell, type BrowserWindowConstructorOptions } from 'electron';
 import path from 'node:path';
 import type { BrowserSurfaceManager } from '../browser';

@@ -3,15 +3,17 @@
  *
  * @remarks
  * 本入口统筹暴露渲染进程（`renderer`）的三层组件体系，各层严格遵循单向依赖与职责边界，
- * 避免原子原语、高阶复用组件与多色矢量图形互相污染：
+ * 避免原子原语、高阶复用组件与多色矢量图形互相污染。
+ * 对应设计与规范见 `spec/0008`、`spec/0011`、`spec/0015`、`spec/0018`、`design/0006`、
+ * `design/0007`、`design/0009` 与 `design/0023`。
  *
  * ## 三层架构边界与选型原则
  *
  * 1. **基础 UI 原语层（`@/components/ui`）**：
- *    基于 shadcn/ui（`new-york` / `stone`）、Radix UI、`cmdk`、`react-resizable-panels`
+ *    基于 shadcn/ui 风格、`@base-ui/react` 无头交互原语、`motion/react`（`m.*`）、`cmdk`、`react-resizable-panels`
  *    与 Prompt-Kit 封装的原子和复合 UI 原语（如 {@link Button}、{@link Dialog}、{@link Tabs}、
  *    {@link PromptInput}、{@link Tool}）。**严禁引入业务 Store 或 Electron IPC**，并保留
- *    标准 `data-slot`、CSS 变量令牌及 `ref` 透传签名，以确保后续 `shadcn` CLI 升级兼容性。
+ *    标准 `data-slot`、CSS 变量令牌及 `ref` 透传签名。
  * 2. **通用业务复用层（`@/components/common`）**：
  *    组合 `ui/` 原语实现高频通用工程交互（如 {@link AsyncActionButton}、{@link CodeBlock}、
  *    {@link DiffViewer}、{@link VirtualList}、{@link SearchFilterInput}）及全局工作台级浮层
@@ -31,7 +33,7 @@
  * @packageDocumentation
  */
 
-// 原子与复合 UI 基元（shadcn/ui · Radix · cmdk · Prompt-Kit）
+// 原子与复合 UI 基元（@base-ui/react · motion/react · cmdk · Prompt-Kit）
 export * from './ui';
 
 // 通用高阶复用组件与全局工作台浮层

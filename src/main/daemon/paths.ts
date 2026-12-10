@@ -1,3 +1,10 @@
+/**
+ * `[Main]` `~/.verdor` 路径解析、主机哈希计算与 UDS `sun_path` 安全上限校验模块。
+ *
+ * @remarks
+ * 对应设计与规范见 `design/0001`、`design/0034` 与 `spec/0004`。
+ */
+
 import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';

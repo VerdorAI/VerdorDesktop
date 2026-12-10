@@ -6,6 +6,7 @@
  * 仅依赖 ECMAScript 标准类型与审计级 `@noble/{curves,ciphers,hashes}` 原语，供 Electron 主进程
  * 与纯静态 Web SPA 共用同一套与 Go `VerdorDaemon`（`flynn/noise` + `hashicorp/yamux`）及
  * Rust `VerdorCLI`（`snow` + `yamux`）100% 字节级一致的端到端加密隧道实现。
+ * 对应设计与规范见 `design/0004`、`design/0033` 与 `spec/0004`。
  *
  * ## 核心能力分组
  *

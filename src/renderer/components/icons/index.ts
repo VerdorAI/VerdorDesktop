@@ -2,15 +2,17 @@
  * `[Renderer]` 幽篁桌面端多色自定义 SVG 图标库统一出口。
  *
  * @remarks
- * 本模块仅运行于渲染进程（`renderer`），承载品牌徽标、文件类型徽标、Agent Harness 品牌图标
- * {@link IconBase} 保留显式多色填充、渐变与 CSS 主题令牌，不得覆写为单一 `currentColor`。
+ * 本模块仅运行于渲染进程（`renderer`），承载品牌徽标、文件类型徽标、Agent Harness 品牌图标与
+ * 第三方 AI 品牌徽标。{@link IconBase} 保留显式多色填充、渐变与 CSS 主题令牌，不得覆写为单一
+ * `currentColor`。对应设计与规范见 `spec/0008`、`design/0007` 与 `design/0026`。
  *
  * ## 核心能力分组
  *
  * - **图标容器基座**：{@link IconBase}、{@link IconBaseProps}；
  * - **幽篁品牌徽标**：{@link VerdorBrandIcon}、{@link VerdorBrandIconProps}；
  * - **文件与目录类型多色图标**：{@link FileTypeColorIcon}、{@link FolderTypeColorIcon}、{@link resolveFileTypeKind}、{@link resolveFileTypeSymbolKey}、{@link resolveFolderSymbolKey} 及常用语言快捷图标；
- * - **Agent Harness 品牌图标**：{@link HarnessBrandIcon}、{@link getHarnessBrandIcon} 与各 Harness 独立徽标；
+ * - **Agent Harness 与 AI 品牌图标**：{@link HarnessBrandIcon}、{@link getHarnessBrandIcon}、
+ *   {@link AiBrandIcon}、{@link resolveAiBrand} 及 AI 品牌注册表（`design/0026`）；
  *
  * ## 可访问性与使用约定
  *

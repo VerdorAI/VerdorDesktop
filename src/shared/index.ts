@@ -6,11 +6,13 @@
  * 严禁引入 Node 原生模块（`node:fs` / `node:child_process`）、Electron 运行时（`ipcMain` /
  * `ipcRenderer` / `BrowserWindow`）、DOM 全局对象或 `@grpc/*` 运行时实现，以确保 `main`、
  * `preload` 与 `renderer` 均可安全引用并消除跨进程耦合。
+ * 对应设计与规范见 `design/0001`、`design/0024`、`spec/0002` 与 `spec/0004`。
  *
  * ## 核心能力分组
  *
  * - 跨进程契约与通道（`./contracts/index`）：{@link IPC_INVOKE}、{@link IPC_EVENTS}、{@link VerdorDesktopApi}、{@link PluginPreviewBridge}、{@link VerdorClient}；
  * - 全领域 DTO 与归一化工具（`./types/index`）：{@link ConnectionConfig}、{@link ConnectionState}、{@link CreateSessionInput}、{@link DesktopPreferences}、{@link LinkCardData}、{@link PluginInfoDto}、{@link normalizeProtoLinkCard}、{@link normalizePluginInfo}；
+ * - 字体名安全清洗与引号转义（`./font-sanitize`）：{@link sanitizeCustomFontFamily} 与相关字体白名单校验（`design/0024`）；
  * - 协议加载常量与核心服务类型（`./proto-loader`）：{@link VERDOR_PROTOCOL_VERSION}、{@link VERDOR_METADATA_KEYS}、{@link PROTO_LOADER_OPTIONS}、{@link SessionServiceClient}。
  *
  * ## 兼容性边界

@@ -1,3 +1,10 @@
+/**
+ * `[Renderer]` 单个会话的完整聊天工作台页面容器（时间轴、顶栏、审批停靠与输入舱编排）。
+ *
+ * @remarks
+ * 对应设计与规范见 `design/0007`、`design/0016`、`design/0019`、`design/0020`、`design/0022`、`design/0038` 与 `spec/0007`。
+ */
+
 import * as React from 'react';
 import type { PersistedLocalQueueItem } from '@shared/types/index';
 import type { TimelineTurnStatus } from '@/entities/timeline/index';

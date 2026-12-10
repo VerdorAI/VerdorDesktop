@@ -1,5 +1,9 @@
 /**
  * `[Renderer]` 桌面壳层布局几何尺寸常量、Sheet 比例边界与右侧内置模块元信息目录。
+ *
+ * @remarks
+ * 本模块运行于 `[Renderer]` 渲染进程，对应设计见 `design/0007`、`design/0008`、
+ * `design/0011`、`design/0012`、`design/0013`、`design/0024` 与 `design/0025`。
  */
 
 import { DEFAULT_FONT_PREFERENCES } from '@shared/font-sanitize';

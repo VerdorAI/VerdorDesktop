@@ -3,7 +3,8 @@
  *
  * @remarks
  * 本文件运行于 Electron `preload` 受限沙盒层（`contextIsolation: true`），作为主进程与
- * 沙盒渲染进程（`renderer`）之间唯一受控通信桥梁。
+ * 沙盒渲染进程（`renderer`）之间唯一受控通信桥梁。对应规范与设计见 `spec/0004`、`design/0001`、
+ * `design/0013`、`design/0016` 与 `design/0036`。
  *
  * ## 安全边界与实现约束
  *
@@ -11,7 +12,8 @@
  *   {@link VerdorDesktopApi} 契约的语义化方法，严禁将裸 `ipcRenderer`、`ipcRenderer.send`
  *   或动态通道字符串转发函数挂入全局对象；
  * - **命名空间聚合**：按职责组合 {@link connectionApi}、{@link sessionApi}、{@link backgroundApi}、
- *   {@link workspaceApi}、{@link configApi}、{@link hubApi} 与 {@link pluginApi}；
+ *   {@link browserApi}、{@link projectApi}、{@link updaterApi}、{@link workspaceApi}、
+ *   {@link configApi}、{@link hubApi} 与 {@link pluginApi}；
  * - **错误序列化注意**：主进程 `ipcMain.handle` 抛出的异常在经 Electron 结构化克隆传回渲染层时
  *   通常仅保留 `Error.message`，不会透传自定义错误属性；
  * - **订阅清理契约**：所有 `on*` 事件订阅均返回幂等注销函数 `() => void`，需在渲染层视图卸载或

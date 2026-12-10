@@ -2,6 +2,7 @@
  * `[Renderer]` 会话列表、流式帧批处理合流、历史快照水合与审批裁决状态库。
  *
  * @remarks
+ * 对应设计与故障复盘见 `design/0006`（§5.1 帧合并）、`design/0020`、`design/0038` 与 `incidents/0011`。
  * 本模块通过 20ms 窗口的 `createRendererStreamBatcher` 合并高频流式事件，
  * 并将 `committedTurns`（已冻结历史回合）与 `activeTurn`（正在流式生成的当前回合）分离暴露，
  * 使上层时间线列表得以借助 `React.memo` 避免在每次增量字符到达时重渲染历史回合。

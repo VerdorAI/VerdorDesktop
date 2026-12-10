@@ -1,3 +1,10 @@
+/**
+ * `[Renderer]` 幽篁对话输入舱主组件（光标处行内富文本编辑、三路触发器与上下文底座带）。
+ *
+ * @remarks
+ * 对应设计与故障复盘见 `design/0019`、`design/0016`、`design/0030`、`spec/0008` 与 `incidents/0008`。
+ */
+
 import * as React from 'react';
 import type {
   GetConfigSummaryResponse__Output,

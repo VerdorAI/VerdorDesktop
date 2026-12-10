@@ -2,6 +2,7 @@
  * `[Renderer]` 顶栏与欢迎舞台通用的动态挂载项目胶囊与 Popover 控制面板。
  *
  * @remarks
+ * 对应设计与故障复盘见 `design/0016`、`design/0017` 与 `incidents/0004`：
  * - 0 挂载态展示轻量 `FolderPlus` +「挂载项目」胶囊；
  * - 1..N 挂载态展示当前聚焦/主挂载仓名、Worktree 分支及 `+N` 克制计数；
  * - 遇 `status === 'missing'` 悬空挂载时展示琥珀告警标记与重定位直达入口；

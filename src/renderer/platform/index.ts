@@ -6,6 +6,8 @@
  * 静态 Web SPA）并分发至对应的 {@link ElectronIpcAdapter} 或 {@link WebConnectAdapter} 实现。
  * 上层 Store、Hook 与业务 Feature 严禁直接访问 `window.verdor` 原始全局对象，必须统一通过
  * 本入口暴露的 {@link getVerdorClient} 与 {@link getPlatformCapabilities} 获取宿主能力。
+ * 对应设计与规范见 `spec/0002`、`spec/0004`、`design/0001`、`design/0006`（§5.1 帧合并）、
+ * `design/0033` 与 `incidents/0008`。
  *
  * ## 核心导出分组
  *

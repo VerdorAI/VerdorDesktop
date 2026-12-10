@@ -22,11 +22,12 @@ export interface ModelSummaryViewProps {
  * `[Renderer]` 只读脱敏的模型与 Provider 配置摘要视图（对接 `ConfigService.GetConfigSummary`）。
  *
  * @remarks
- * ## 安全红线契约
+ * ## 安全红线契约（历史只读摘要视图）
  *
  * 本视图严格禁止在桌面端或纯静态 Web 端提供任何明文 API Key 输入框、明文展示或本地持久化存储；
- * 所有凭据均由宿主机侧 `verdor config` 与远端 Daemon 本地保管，前端仅呈现脱敏后的 `authConfigured`
- * 布尔状态与 `authType` 类别提示。挂载后自动发起摘要拉取，拉取异常时在顶部呈现错误横幅而不崩溃。
+ * 仅呈现脱敏后的 `authConfigured` 布尔状态与 `authType` 类别提示（Write-Only 凭据编辑已由
+ * `design/0030` 统一收口至全局设置模态窗 `HarnessesModelsSection`）。挂载后自动发起摘要拉取，
+ * 拉取异常时在顶部呈现错误横幅而不崩溃。
  */
 export const ModelSummaryView: React.FC<ModelSummaryViewProps> = ({ className }) => {
   const [summary, setSummary] = React.useState<GetConfigSummaryResponse__Output | null>(null);

@@ -1,3 +1,10 @@
+/**
+ * `[Main]` 主窗口内嵌原生浏览器（`WebContentsView`）视图池、视口裁切与生命周期管理器。
+ *
+ * @remarks
+ * 对应设计与规范见 `design/0013` 与 `spec/0004`。
+ */
+
 import { shell, WebContentsView, type BrowserWindow, type WebContentsViewConstructorOptions } from 'electron';
 import contextMenu from 'electron-context-menu';
 import type {

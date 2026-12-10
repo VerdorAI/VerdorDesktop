@@ -2,7 +2,8 @@
  * 实现 HashiCorp Yamux v0 多路复用客户端会话（{@link YamuxClient}）与逻辑流（{@link YamuxStream}）。
  *
  * @remarks
- * 本模块运行于 `[Shared]` 共享层，严格对齐 Go `github.com/hashicorp/yamux@v0.1.2` 线协议：
+ * 本模块运行于 `[Shared]` 共享层，对应设计见 `design/0004` 与 `design/0033`，严格对齐 Go
+ * `github.com/hashicorp/yamux@v0.1.2` 线协议：
  * - 固定 Version `0` 与 12 字节大端帧头 `[ver:1][type:1][flags:2][streamID:4][length:4]`；
  * - 客户端主动分配奇数 Stream ID（`1, 3, 5, ...`）；
  * - 每条新建流严格以协议初始窗口 `256 KiB` 初始化发送/接收窗口，并在首条 `WindowUpdate(SYN)` 帧中

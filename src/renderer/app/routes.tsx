@@ -32,7 +32,7 @@ export type NodeDrawerKind = 'harnesses' | 'config';
 /** 全屏工作区检查器路由的子视图页签标识。 */
 export type WorkspaceRouteTab = 'changes' | 'worktrees' | 'checkpoints';
 
-/** 设置路由的子分区标识（覆盖全局设置大卡片七大分类，并向后兼容 `models` 与 `diagnostics` 深链）。 */
+/** 设置路由的子分区标识（覆盖全局设置模态窗八大分类，并向后兼容 `models` 与 `diagnostics` 深链）。 */
 export type SettingsRouteSection =
   | 'appearance'
   | 'fonts'

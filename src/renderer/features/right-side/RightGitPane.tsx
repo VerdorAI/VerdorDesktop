@@ -1,3 +1,10 @@
+/**
+ * `[Renderer]` 右侧协作面板 Git 变更、Worktree 与检查点子视图容器。
+ *
+ * @remarks
+ * 对应设计与规范见 `design/0008`、`design/0010`、`design/0016`、`spec/0007` 与 `spec/0008`。
+ */
+
 import * as React from 'react';
 import { GitBranch, Minus, Plus, RefreshCw, RotateCcw, X } from 'lucide-react';
 import { DiffFlipStat } from '@/components/ui/diff-flip-counter';

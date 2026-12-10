@@ -1,3 +1,8 @@
+/*
+ * 幽篁（Verdor）桌面端全局样式与语义 Token 总入口。
+ * 规范与设计溯源：spec/0008（UI/UX 动效与设计哲学）、spec/0015（圆角与形状系统）、
+ * design/0006（视觉系统）、design/0023（Markdown 排版）、design/0024（字体设置）与 research/0021。
+ */
 @import "tailwindcss";
 @source "../../../node_modules/streamdown/dist/*.js";
 @import "./fonts.css";

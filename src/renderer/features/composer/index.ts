@@ -3,7 +3,7 @@
  * 具名 Provider 选择器、三段式模型配置面板与会话上下文底座带模块。
  *
  * @remarks
- * 本模块运行于渲染进程（`[Renderer]`），落实 `design/0019` 输入舱与选择器高保真设计：
+ * 本模块运行于渲染进程（`[Renderer]`），落实 `design/0019`、`design/0030` 与 `spec/0008` 输入舱与选择器设计：
  * - 独立浮起的纯净圆角输入卡片（内部严禁 `<hr>` 与横向分割线）+ 正下方轻盈会话上下文底座带；
  * - 基于 `contentEditable` + `selectionchange` 实时 `Range` 记忆 + 中文 IME 保护的
  *   {@link InlineRichEditor}，支持 `@`（Daemon 内置文件/图片/历史对话）、`#`（插件开放扩展

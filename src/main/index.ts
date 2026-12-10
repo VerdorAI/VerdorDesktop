@@ -4,6 +4,7 @@
  * @remarks
  * 本模块运行于 Electron `main` 主进程（构建产物 `dist/main/index.cjs`），负责编排从协议注册、
  * 单实例锁定到窗口与后端连接建立的完整初始化链路，严禁在 `preload` 或 `renderer` 进程引入。
+ * 架构与安全基线见 `design/0001`、`design/0007`、`design/0013`、`design/0034`、`design/0036` 与 `spec/0004`。
  *
  * ## 启动与初始化顺序
  *
@@ -13,9 +14,12 @@
  * 3. 调用 {@link acquireSingleInstanceLock} 抢占系统级单实例锁（失败时立即退出）；
  * 4. 在 `app.whenReady()` 回调内依次装配：
  *    - {@link ConnectionManager}（管理本地/远端 gRPC 通道与临时边车）；
+ *    - {@link BrowserSurfaceManager}（管理主窗口内嵌原生 `WebContentsView` 浏览器实例）；
+ *    - {@link DesktopUpdaterService}（管理桌面端联合检查更新与受控升级协调）；
  *    - {@link registerVerdorIpc}（挂载全部领域 `ipcMain.handle` 与向渲染层广播的事件总线）；
  *    - {@link registerPluginProtocolHandler}（挂载代理 `verdor-plugin://` 资产读取处理器）；
- *    - {@link WindowManager}、{@link TrayManager} 与 {@link setupApplicationMenu}；
+ *    - {@link WindowManager}、{@link TrayManager}、{@link setupApplicationMenu}、
+ *      {@link installAppSessionPermissions} 与 {@link installQuitGuardHandlers}；
  *    - {@link registerAppLifecycle} 挂载跨平台窗口激活与 `before-quit` 优雅退出链；
  *    - 拉起首个主工作台窗口。
  *
@@ -24,7 +28,7 @@
  * - 全部受管窗口在 {@link WindowManager} 中强制启用 `contextIsolation: true`、
  *   `nodeIntegration: false` 与 `sandbox: true`；
  * - 退出时通过 {@link registerAppLifecycle} 异步逆序释放协议处理器、IPC 通道、托盘实例、
- *   gRPC 通道、受管 SSH 隧道与临时边车进程。
+ *   原生浏览器视图、更新定时器、gRPC 通道、受管 SSH 隧道与临时边车进程。
  *
  * @packageDocumentation
  */

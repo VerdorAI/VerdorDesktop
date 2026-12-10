@@ -1,3 +1,10 @@
+/**
+ * `[Renderer]` 具名 AI Provider 与引擎能力矩阵选择器 Popover 组件。
+ *
+ * @remarks
+ * 对应设计与规范见 `design/0019`、`design/0026`、`spec/0007` 与 `spec/0008`。
+ */
+
 import * as React from 'react';
 import { Popover } from '@base-ui/react/popover';
 import { Check, ChevronDown, Settings } from 'lucide-react';

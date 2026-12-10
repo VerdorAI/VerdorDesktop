@@ -4,6 +4,7 @@
  * @remarks
  * 本模块仅包含纯字符串常量字面量，不引入 Node、Electron 或 DOM 运行时依赖，
  * 可安全被 `main`、`preload`、`renderer` 及单测同时引用。
+ * 对应设计与规范见 `spec/0004`、`design/0001`、`design/0013`、`design/0016`、`design/0030` 与 `design/0036`。
  * 新增或变更通道名时，必须同步核对 `src/main/ipc/` 注册器与
  * `src/preload/namespaces/` 白名单映射。
  */

@@ -4,6 +4,7 @@
  * @remarks
  * 本模块仅包含 TypeScript 类型定义与 Proto 类型重导出，运行于 `[Shared]` 共享层，
  * 不依赖 Node、Electron 或 DOM 运行时。
+ * 对应设计与故障复盘见 `spec/0002`、`design/0001`、`design/0020`、`design/0038` 与 `incidents/0011`。
  */
 
 import type { ApprovalDecisionKind } from '../gen/verdor/core/v1/ApprovalDecisionKind';

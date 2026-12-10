@@ -4,6 +4,7 @@
  * @remarks
  * 本模块运行于 Electron `main` 主进程，负责连接 `ipcMain.handle` 与 `webContents.send`
  * 双通道通信，严禁在 `preload` 或 `renderer` 进程导入。
+ * 对应架构见 `design/0001`、`design/0013`、`design/0016`、`design/0030`、`design/0036` 与 `spec/0004`。
  *
  * ## 核心能力分组
  *
@@ -13,8 +14,11 @@
  *   - {@link registerSessionIpc}：会话创建、列表、快照、删除、流式订阅与指令下发；
  *   - {@link registerBackgroundIpc}：用户 PTY 终端、后台任务列表、输入输出流、视口与终止；
  *   - {@link registerWorkspaceIpc}：`@` 引用补全、Git 状态、Worktree、Skills 与斜杠命令；
- *   - {@link registerConfigIpc}：严格脱敏后的配置摘要、身份指纹与诊断信息；
+ *   - {@link registerProjectIpc}：全局项目库列表、注册、移除与挂载校验（`design/0016`）；
+ *   - {@link registerConfigIpc}：严格脱敏后的配置摘要、Write-Only 凭据更新与诊断信息（`design/0030`）；
  *   - {@link registerPluginIpc}：链接预览、插件列表/授权、资产读取与 SDUI 视图动作；
+ *   - {@link registerBrowserIpc}：内置原生浏览器标签、导航与视口裁切桥接（`design/0013`）；
+ *   - {@link registerUpdaterIpc}：联合检查更新、频道持久化与受控升级调度（`design/0036`）；
  *   - {@link registerHubIpc}：`verdor.hub.v1` 账号认证、MFA、中继令牌、设备目录与 E2EE 节点建连通道。
  *
  * ## 安全、校验与错误透传边界

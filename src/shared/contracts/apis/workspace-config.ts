@@ -3,6 +3,8 @@
  *
  * @remarks
  * 本模块仅包含 TypeScript 接口定义，运行于 `[Shared]` 共享层。
+ * 对应设计与规范见 `spec/0002`、`spec/0004`、`design/0001`、`design/0010` 与 `design/0030`
+ * （Write-Only 凭据更新与严格脱敏摘要边界）。
  */
 
 import type { IPC_EVENTS, IPC_INVOKE } from '../channels';

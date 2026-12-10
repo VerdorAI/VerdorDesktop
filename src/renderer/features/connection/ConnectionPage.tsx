@@ -1,3 +1,10 @@
+/**
+ * `[Renderer]` 幽篁多模式节点接入向导页面（本机发现 / 远端直连 / VerdorHub 中继）。
+ *
+ * @remarks
+ * 对应设计与规范见 `design/0001`、`design/0004`、`design/0033`、`design/0034`、`spec/0002` 与 `spec/0007`。
+ */
+
 import * as React from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { ArrowLeft, Check, Copy, Info, Loader2, Unplug } from 'lucide-react';

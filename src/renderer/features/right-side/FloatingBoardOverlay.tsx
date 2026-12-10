@@ -12,7 +12,7 @@ function clampWidth(value: number, maxWidth: number) {
 }
 
 /**
- * 对话区外部悬浮实况看板。
+ * 对话区外部悬浮实况看板（`design/0011`、`design/0008`）。
  * 宽屏独立占列、窄屏 30% 覆盖悬浮；彻底隐藏右侧 y 轴滚动条，并支持直接左右拖拽第一张「项目」卡片调宽。
  */
 export function FloatingBoardOverlay({ chatAvailWidth }: { chatAvailWidth: number }) {

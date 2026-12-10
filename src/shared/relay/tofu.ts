@@ -2,8 +2,9 @@
  * 提供守护进程 32 字节 Curve25519 静态公钥的 8 位短指纹计算、Base64 编解码与 TOFU 校验状态机。
  *
  * @remarks
- * 本模块运行于 `[Shared]` 共享层，与 `VerdorDaemon`（Go `FormatShortPubKeyFingerprint`）及
- * `VerdorCLI`（Rust `format_pubkey_fingerprint` / `verify_or_pin_tofu`）保持 100% 字节级一致：
+ * 本模块运行于 `[Shared]` 共享层，对应设计与规范见 `design/0004`、`design/0033` 与 `spec/0004`，
+ * 与 `VerdorDaemon`（Go `FormatShortPubKeyFingerprint`）及 `VerdorCLI`
+ * （Rust `format_pubkey_fingerprint` / `verify_or_pin_tofu`）保持 100% 字节级一致：
  * - 短指纹取 `SHA-256(pubkey32)` 摘要前 4 字节大写十六进制编码，格式 `XXXX-XXXX`；
  * - TOFU 比对不仅核验短指纹，更以恒定时间逐字节比对完整 32 字节公钥；
  * - 一旦发生公钥变更，绝不覆写本地可信记录，立即抛出 {@link PubKeyMismatchError} 阻断建连。

@@ -2,7 +2,7 @@
  * `[Renderer]` 文件系统行尾 Git 状态语义 Diff Label 胶囊组件。
  *
  * @remarks
- * 承接 `design/0010`（2026-12-05 交互与视觉细化）与 `plan/0023` Wave 0：
+ * 承接 `design/0010`（2026-12-05 交互与视觉细化）与 `spec/0008` / `spec/0015`：
  * 统一将 `DirectoryEntry.gitStatus` 及 Git Porcelain v2 状态码归一化为
  * `M` / `A` / `U` / `D` / `R` / `C` 六类紧凑语义胶囊。
  * - 传入 `onClick` 时（文件行）渲染为独立可点击 `<button>`，阻断向树行主体冒泡并一步直达 Diff；

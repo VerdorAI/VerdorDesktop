@@ -2,7 +2,7 @@
  * `[Main]` Electron 主进程同源 `'local-fonts'` 权限隔离模块（`design/0024`）。
  *
  * @remarks
- * 本模块仅运行于 Electron 主进程，同时覆盖两类 Chromium 会话分区：
+ * 本模块仅运行于 Electron 主进程，对应设计与规范见 `design/0024`、`design/0013` 与 `spec/0004`，同时覆盖两类 Chromium 会话分区：
  * 1. **默认会话（`session.defaultSession`）**：
  *    - 仅放行主窗口顶层帧同源页面的 `'local-fonts'`（静默枚举本机字体）与
  *      `'clipboard-sanitized-write'`（保障代码/消息/路径复制按钮正常工作）；

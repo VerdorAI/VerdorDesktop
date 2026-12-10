@@ -37,7 +37,7 @@ const CODE_SCALE_OPTIONS: readonly SettingsSegmentOption<CodeFontScale>[] = Obje
  * `[Renderer]` 设置大卡片「字体设置」独立分区。
  *
  * @remarks
- * - 完整承接 `plan/0015` 三域字体配置能力，复用 {@link FontFamilyCombobox} 与 `useUiStore` 字体动作，
+ * - 完整承接 `design/0024` 三域字体配置能力，复用 {@link FontFamilyCombobox} 与 `useUiStore` 字体动作，
  *   并保留全部既有 `data-slot` 稳定定位标记；
  * - 顶部挂载共享的 {@link LiveAtelierDeskPreview}，实时联动三域字形、代码字号与编程连字；
  * - 当渲染于设置模态层内部且字体下拉 Popover 打开时，自动将对应 `Positioner` 抬升至

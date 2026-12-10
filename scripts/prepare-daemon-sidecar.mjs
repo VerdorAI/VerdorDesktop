@@ -2,7 +2,7 @@
  * `[Deprecated]` 桌面安装包内嵌 `VerdorDaemon` 边车预备脚本已按 `design/0036` 正式弃用。
  *
  * @remarks
- * 自 `plan/0034` 起，`VerdorDesktop` 安装包不再内嵌 `resources/bin/verdor(.exe)`。
+ * 自 `design/0034` 与 `design/0036` 起，`VerdorDesktop` 安装包不再内嵌 `resources/bin/verdor(.exe)`。
  * 本机运行时二进制已统一由主进程 `src/main/daemon/bootstrap.ts` 在首次启动缺失本地内核时
  * 按当前宿主 `(os, arch)` 自动从 `VerdorIndex` 拉取、强制执行 SHA-256 + Ed25519 双重验签，
  * 并原子落盘至 `~/.verdor/bin/verdor(.exe)`，与 `install.sh` / `install.ps1` 及 `VerdorCLI`

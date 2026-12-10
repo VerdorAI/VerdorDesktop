@@ -2,7 +2,8 @@
  * `[Main]` VerdorHub 账号刷新凭证的 Electron `safeStorage` 加密持久化存储模块。
  *
  * @remarks
- * 本模块运行于 Electron `main` 主进程，负责安全保存 `{ hubUrl, userId, username, role, refreshToken }`。
+ * 本模块运行于 Electron `main` 主进程，对应设计与规范见 `design/0004`、`design/0033` 与 `spec/0004`，
+ * 负责安全保存 `{ hubUrl, userId, username, role, refreshToken }`。
  *
  * ## 安全红线与降级策略
  *

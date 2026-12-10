@@ -4,7 +4,7 @@
  * @remarks
  * 四层协同架构：
  * 1. **Layer 1 场景策略（`profiles.ts`）**：依据 `profile` 声明式决定流式、预处理、富块与安全策略；
- * 2. **Layer 2 自适应流式节奏（`streamPacer.ts`）**：流式平滑档按人眼舒适节奏推进（任意突发 <= 320ms 追平），离屏自动停帧，结束同步 flush；
+ * 2. **Layer 2 自适应流式节奏（`streamPacer.ts`）**：流式平滑档按人眼舒适节奏推进（任意突发 <= 320ms 追平），`isWindowVisible === false` 时可暂停推进（当前主壳层依 `design/0006` §5.4 默认保持激活运行），结束同步 flush；
  * 3. **Layer 3 语义预处理（`preprocessor.ts`）**：纯 TS 确定性剥离 Frontmatter、转译 GFM Alerts / `{{ref:...}}` / 围栏 meta、保护金额 `$` 与抽取 H1–H4 TOC；
  * 4. **Layer 4 Streamdown 渲染与富块呈现**：激活 `AnimateTimeline` 逐词柔焦、前置已完成块 `React.memo` 冻结（超 60 块长回复对全部已完成历史块启用 `content-visibility: auto`）与 Lucide `1.75px` 图标统一。
  */

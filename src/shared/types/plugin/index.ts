@@ -3,7 +3,8 @@
  *
  * @remarks
  * 本模块运行于 `[Shared]` 共享层，仅包含纯类型声明与无副作用的数据归一化函数，
- * 不引入 Node、Electron 或 DOM 运行时依赖。建议通过上层 `@shared/types/index`
+ * 不引入 Node、Electron 或 DOM 运行时依赖。对应设计与规范见 `spec/0005`、`design/0005`、
+ * `design/0011` 与 `design/0012`。建议通过上层 `@shared/types/index`
  * 或 `@shared/index` 统一导入，或经由兼容路径 `src/shared/types/plugin` 引用。
  *
  * ## 核心能力分组

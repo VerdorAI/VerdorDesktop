@@ -4,7 +4,9 @@ import { BoardCardsStack } from './board/BoardCardsStack';
 import { boardActionClass } from './board/BoardCard';
 import { useDesktopBoardLayout } from './board/boardPlacement';
 
-/** 右侧实况看板标签页：内嵌态采用纯净无框平铺分区并隐藏 y 轴滚动条；形态切换统一归口设置中心。 */
+/**
+ * 右侧实况看板标签页：内嵌态采用纯净无框平铺分区并隐藏 y 轴滚动条；形态切换统一归口设置中心（`design/0011`、`design/0025`）。
+ */
 export function RightSideBoardTab({ paneIdx = 0 }: { paneIdx?: 0 | 1 } = {}) {
   const placement = useUiStore((state) => state.boardPlacement);
   const setPlacement = useUiStore((state) => state.setBoardPlacement);

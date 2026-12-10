@@ -5,6 +5,8 @@
  * 本模块运行于 `[Renderer]` 渲染进程，零 Node 或 Electron 原生依赖。除
  * {@link registerKeybindings} 需挂接浏览器 DOM 事件外，其余格式化、类名合并与组合键解析
  * 能力均为纯函数，可在无 DOM 的 Vitest 单测与选择器中安全调用。
+ * 对应设计与规范见 `spec/0008`、`spec/0011`、`design/0006`（§5.2–5.4 动效与降级预算）、
+ * `design/0007` 与 `design/0025`。
  *
  * ## 核心能力分组
  *
