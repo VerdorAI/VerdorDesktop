@@ -41,6 +41,7 @@ export interface SessionSummary {
   'pendingContextDeltaCount'?: (number);
   'pinned'?: (boolean);
   'forkedFromSessionId'?: (string);
+  'redoCount'?: (number);
 }
 
 export interface SessionSummary__Output {
@@ -75,4 +76,5 @@ export interface SessionSummary__Output {
   'pendingContextDeltaCount': (number);
   'pinned': (boolean);
   'forkedFromSessionId': (string);
+  'redoCount': (number);
 }

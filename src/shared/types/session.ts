@@ -16,23 +16,35 @@ import type { BootstrapReadyEvent, BootstrapReadyEvent__Output } from '../gen/ve
 import type { BootstrapStepEvent, BootstrapStepEvent__Output } from '../gen/verdor/core/v1/BootstrapStepEvent';
 import type { BootstrapStepStatus, BootstrapStepStatus__Output } from '../gen/verdor/core/v1/BootstrapStepStatus';
 import type { ConfigOptionsUpdatedEvent, ConfigOptionsUpdatedEvent__Output } from '../gen/verdor/core/v1/ConfigOptionsUpdatedEvent';
+import type { CheckpointFileChange, CheckpointFileChange__Output } from '../gen/verdor/core/v1/CheckpointFileChange';
 import type { CreateSessionStreamFrame, CreateSessionStreamFrame__Output } from '../gen/verdor/core/v1/CreateSessionStreamFrame';
 import type { DeleteSessionResponse__Output } from '../gen/verdor/core/v1/DeleteSessionResponse';
 import type { ExternalSubagentSnapshot, ExternalSubagentSnapshot__Output } from '../gen/verdor/core/v1/ExternalSubagentSnapshot';
 import type { ForkSessionRequest } from '../gen/verdor/core/v1/ForkSessionRequest';
 import type { ForkSessionResponse, ForkSessionResponse__Output } from '../gen/verdor/core/v1/ForkSessionResponse';
 import type { GetSessionSnapshotResponse__Output } from '../gen/verdor/core/v1/GetSessionSnapshotResponse';
+import type { GetTurnCheckpointDiffRequest } from '../gen/verdor/core/v1/GetTurnCheckpointDiffRequest';
+import type { GetTurnCheckpointDiffResponse, GetTurnCheckpointDiffResponse__Output } from '../gen/verdor/core/v1/GetTurnCheckpointDiffResponse';
 import type { HarnessCapabilities, HarnessCapabilities__Output } from '../gen/verdor/core/v1/HarnessCapabilities';
 import type { HarnessKind } from '../gen/verdor/core/v1/HarnessKind';
 import type { ListSessionForkPointsResponse, ListSessionForkPointsResponse__Output } from '../gen/verdor/core/v1/ListSessionForkPointsResponse';
 import type { ListSessionMessagesResponse__Output } from '../gen/verdor/core/v1/ListSessionMessagesResponse';
+import type { ListTurnCheckpointsRequest } from '../gen/verdor/core/v1/ListTurnCheckpointsRequest';
+import type { ListTurnCheckpointsResponse, ListTurnCheckpointsResponse__Output } from '../gen/verdor/core/v1/ListTurnCheckpointsResponse';
 import type { PendingApproval, PendingApproval__Output } from '../gen/verdor/core/v1/PendingApproval';
 import type { QueueUpdatedEvent, QueueUpdatedEvent__Output } from '../gen/verdor/core/v1/QueueUpdatedEvent';
+import type { RedoSessionRequest } from '../gen/verdor/core/v1/RedoSessionRequest';
+import type { RedoSessionResponse, RedoSessionResponse__Output } from '../gen/verdor/core/v1/RedoSessionResponse';
+import type { RollbackMode } from '../gen/verdor/core/v1/RollbackMode';
+import type { RollbackSessionRequest } from '../gen/verdor/core/v1/RollbackSessionRequest';
+import type { RollbackSessionResponse, RollbackSessionResponse__Output } from '../gen/verdor/core/v1/RollbackSessionResponse';
 import type { SendSessionCommandRequest } from '../gen/verdor/core/v1/SendSessionCommandRequest';
 import type { SendSessionCommandResponse, SendSessionCommandResponse__Output } from '../gen/verdor/core/v1/SendSessionCommandResponse';
 import type { SessionConfigChoice, SessionConfigChoice__Output } from '../gen/verdor/core/v1/SessionConfigChoice';
 import type { SessionConfigOption, SessionConfigOption__Output } from '../gen/verdor/core/v1/SessionConfigOption';
 import type { SessionForkPoint, SessionForkPoint__Output } from '../gen/verdor/core/v1/SessionForkPoint';
+import type { SessionRedoneEvent, SessionRedoneEvent__Output } from '../gen/verdor/core/v1/SessionRedoneEvent';
+import type { SessionRolledBackEvent, SessionRolledBackEvent__Output } from '../gen/verdor/core/v1/SessionRolledBackEvent';
 import type { SessionServerFrame__Output } from '../gen/verdor/core/v1/SessionServerFrame';
 import type { SessionSummary, SessionSummary__Output } from '../gen/verdor/core/v1/SessionSummary';
 import type { SessionTagBinding, SessionTagBinding__Output } from '../gen/verdor/core/v1/SessionTagBinding';
@@ -42,6 +54,7 @@ import type { SlashCommandInfo__Output } from '../gen/verdor/core/v1/SlashComman
 import type { StoredMessage__Output } from '../gen/verdor/core/v1/StoredMessage';
 import type { SubSessionChangedNotice, SubSessionChangedNotice__Output } from '../gen/verdor/core/v1/SubSessionChangedNotice';
 import type { TagOrigin, TagOrigin__Output } from '../gen/verdor/core/v1/TagOrigin';
+import type { TurnCheckpointSummary, TurnCheckpointSummary__Output } from '../gen/verdor/core/v1/TurnCheckpointSummary';
 import type { WorktreeMode } from '../gen/verdor/core/v1/WorktreeMode';
 
 // ==============================
@@ -66,8 +79,18 @@ export type {
   BootstrapStepStatus__Output,
   ConfigOptionsUpdatedEvent,
   ConfigOptionsUpdatedEvent__Output,
+  CheckpointFileChange,
+  CheckpointFileChange__Output,
   CreateSessionStreamFrame,
   CreateSessionStreamFrame__Output,
+  GetTurnCheckpointDiffRequest,
+  GetTurnCheckpointDiffResponse,
+  GetTurnCheckpointDiffResponse__Output,
+  ListTurnCheckpointsRequest,
+  ListTurnCheckpointsResponse,
+  ListTurnCheckpointsResponse__Output,
+  TurnCheckpointSummary,
+  TurnCheckpointSummary__Output,
   SetSessionConfigOptionCommand,
   SetSessionConfigOptionCommand__Output,
   SessionConfigChoice,
@@ -78,6 +101,17 @@ export type {
   ExternalSubagentSnapshot,
   ExternalSubagentSnapshot__Output,
   ForkSessionRequest,
+  RedoSessionRequest,
+  RedoSessionResponse,
+  RedoSessionResponse__Output,
+  RollbackMode,
+  RollbackSessionRequest,
+  RollbackSessionResponse,
+  RollbackSessionResponse__Output,
+  SessionRedoneEvent,
+  SessionRedoneEvent__Output,
+  SessionRolledBackEvent,
+  SessionRolledBackEvent__Output,
   ForkSessionResponse,
   ForkSessionResponse__Output,
   GetSessionSnapshotResponse__Output,
@@ -360,6 +394,9 @@ export function normalizeHarnessCapabilities(
     supportsSessionFork: Boolean(rec.supportsSessionFork ?? rec.supports_session_fork),
     supportsQueueControl: Boolean(rec.supportsQueueControl ?? rec.supports_queue_control),
     supportsStructuredUiPrompt: Boolean(rec.supportsStructuredUiPrompt ?? rec.supports_structured_ui_prompt),
+    supportsConversationRollback: Boolean(
+      rec.supportsConversationRollback ?? rec.supports_conversation_rollback,
+    ),
   };
 }
 
@@ -398,6 +435,106 @@ export function normalizePendingApproval(
 }
 
 /**
+ * 原位三模态回退请求载荷（`SessionService.RollbackSession`，对应 `design/0040` 与 `design/0043`）。
+ *
+ * @remarks
+ * 采用 Inclusive 锚点语义：指定 `targetTurnId` 时撤回该轮及之后全部轮次，或将工作区文件还原至该轮执行前检查点。
+ */
+export interface RollbackSessionInput {
+  /** 目标受管会话 ID。 */
+  readonly sessionId: string;
+  /** 可选目标回合 ID（Inclusive 起点）；为空时按 `steps` 撤回末尾若干轮。 */
+  readonly targetTurnId?: string;
+  /** 未指定 `targetTurnId` 时撤回的末尾轮次数（默认 1）。 */
+  readonly steps?: number;
+  /** 回退模式（省略时由守护进程按当前会话能力协商最优模式）。 */
+  readonly mode?: RollbackMode;
+  /** 是否跳过对话结束后的外部手动修改保护，强制还原文件（覆盖前的磁盘状态仍会存入重做栈）。 */
+  readonly force?: boolean;
+}
+
+/**
+ * 原位对称重做请求载荷（`SessionService.RedoSession`，对应 `design/0040` 与 `design/0043`）。
+ */
+export interface RedoSessionInput {
+  /** 目标受管会话 ID。 */
+  readonly sessionId: string;
+  /** 恢复最近回退的步数（0 或省略视为 1）。 */
+  readonly steps?: number;
+}
+
+/**
+ * 查询会话轮次检查点摘要请求载荷（`SessionService.ListTurnCheckpoints`，对应 `design/0043`）。
+ */
+export interface ListTurnCheckpointsInput {
+  /** 目标受管会话 ID。 */
+  readonly sessionId: string;
+  /** 是否同时返回每轮检查点影响的明细文件列表。 */
+  readonly includeFileList?: boolean;
+}
+
+/**
+ * 查询轮次检查点相对当前实时工作区 Unified Diff 请求载荷（`SessionService.GetTurnCheckpointDiff`，对应 `design/0043`）。
+ */
+export interface GetTurnCheckpointDiffInput {
+  /** 目标受管会话 ID。 */
+  readonly sessionId: string;
+  /** 目标轮次 ID。 */
+  readonly turnId: string;
+  /** 可选挂载标识（多挂载虚拟项目下过滤单仓）。 */
+  readonly mountKey?: string;
+  /** 可选单文件相对路径（省略时返回整轮合并 Diff）。 */
+  readonly relativePath?: string;
+  /** 上下文行数（默认 3）。 */
+  readonly contextLines?: number;
+  /** 最大字节上限（0 采用服务端默认）。 */
+  readonly maxBytes?: number;
+}
+
+/**
+ * 归一化单条检查点文件变更摘要（`CheckpointFileChange`）。
+ */
+export function normalizeCheckpointFileChange(raw: unknown): CheckpointFileChange__Output {
+  const rec = (raw ?? {}) as Record<string, unknown>;
+  return {
+    mountKey: String(rec.mountKey ?? rec.mount_key ?? ''),
+    mountAlias: String(rec.mountAlias ?? rec.mount_alias ?? ''),
+    path: String(rec.path ?? ''),
+    oldPath: String(rec.oldPath ?? rec.old_path ?? ''),
+    status: String(rec.status ?? ''),
+    additions: Number(rec.additions ?? 0) || 0,
+    deletions: Number(rec.deletions ?? 0) || 0,
+    isBinary: Boolean(rec.isBinary ?? rec.is_binary ?? false),
+  };
+}
+
+/**
+ * 归一化单轮检查点汇总（`TurnCheckpointSummary`）。
+ */
+export function normalizeTurnCheckpointSummary(raw: unknown): TurnCheckpointSummary__Output {
+  const rec = (raw ?? {}) as Record<string, unknown>;
+  const rawSkipped = rec.skippedLargeFiles ?? rec.skipped_large_files;
+  const rawFiles = rec.files;
+  return {
+    turnId: String(rec.turnId ?? rec.turn_id ?? ''),
+    turnSeq: String(rec.turnSeq ?? rec.turn_seq ?? '0'),
+    createdUnixMs: String(rec.createdUnixMs ?? rec.created_unix_ms ?? '0'),
+    canRollbackConversation: Boolean(
+      rec.canRollbackConversation ?? rec.can_rollback_conversation ?? false,
+    ),
+    canRollbackFiles: Boolean(rec.canRollbackFiles ?? rec.can_rollback_files ?? false),
+    cumulativeFilesChanged:
+      Number(rec.cumulativeFilesChanged ?? rec.cumulative_files_changed ?? 0) || 0,
+    cumulativeAdditions: Number(rec.cumulativeAdditions ?? rec.cumulative_additions ?? 0) || 0,
+    cumulativeDeletions: Number(rec.cumulativeDeletions ?? rec.cumulative_deletions ?? 0) || 0,
+    skippedLargeFiles: Array.isArray(rawSkipped)
+      ? rawSkipped.filter((v): v is string => typeof v === 'string')
+      : [],
+    files: Array.isArray(rawFiles) ? rawFiles.map(normalizeCheckpointFileChange) : [],
+  };
+}
+
+/**
  * 归一化单条 `SessionSummary`（补齐 `mountedRepos ?? []` 及单层 `SubSession` 谱系与 `forkedFromSessionId` 扩展字段）。
  */
 export function normalizeSessionSummary(
@@ -430,6 +567,7 @@ export function normalizeSessionSummary(
     modelProvider: String(rec.modelProvider ?? rec.model_provider ?? ''),
     modelId: String(rec.modelId ?? rec.model_id ?? ''),
     undoCount: typeof rec.undoCount === 'number' ? rec.undoCount : Number(rec.undo_count ?? 0) || 0,
+    redoCount: typeof rec.redoCount === 'number' ? rec.redoCount : Number(rec.redo_count ?? 0) || 0,
     projectId: String(rec.projectId ?? rec.project_id ?? ''),
     projectHash: String(rec.projectHash ?? rec.project_hash ?? ''),
     mountedRepos: Array.isArray(rawMounts) ? (rawMounts as SessionSummary__Output['mountedRepos']) : [],

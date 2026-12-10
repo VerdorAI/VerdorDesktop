@@ -30,6 +30,7 @@ import {
 } from '@/entities/timeline/index';
 import { getVerdorClient } from '@/platform/runtime';
 import { useUiStore } from './ui.store';
+import { useWorkspaceStore } from './workspace.store';
 import {
   flushSessionBatcher,
   getOrCreateSessionBatcher,
@@ -935,6 +936,68 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     return res;
   },
 
+  rollbackSession: async (req) => {
+    const client = getVerdorClient();
+    const res = await client.rollbackSession(req);
+    const updated = res.session ? normalizeSessionSummary(res.session) : null;
+    const restoredPrompt = String(res.restoredPrompt ?? '');
+    const isFilesOnly = req.mode === 'ROLLBACK_MODE_FILES_ONLY';
+    set((prev) => {
+      const nextSessions = updated
+        ? prev.sessions.map((item) => (item.sessionId === updated.sessionId ? updated : item))
+        : prev.sessions;
+      const nextView =
+        updated && prev.activeSessionId === updated.sessionId
+          ? {
+              ...prev.view,
+              session: updated,
+            }
+          : prev.view;
+      const nextDrafts =
+        !isFilesOnly && restoredPrompt.length > 0
+          ? {
+              ...prev.pendingForkDraftBySession,
+              [req.sessionId]: restoredPrompt,
+            }
+          : prev.pendingForkDraftBySession;
+      return {
+        sessions: nextSessions,
+        view: nextView,
+        pendingForkDraftBySession: nextDrafts,
+      };
+    });
+    const ws = useWorkspaceStore.getState();
+    ws.bumpCheckpointRevision();
+    if ((res.restoredFilesCount ?? 0) > 0) {
+      void ws.loadWorkspaceGit(undefined, { silent: true });
+    }
+    return res;
+  },
+
+  redoSession: async (req) => {
+    const client = getVerdorClient();
+    const res = await client.redoSession(req);
+    const updated = res.session ? normalizeSessionSummary(res.session) : null;
+    if (updated) {
+      set((prev) => ({
+        sessions: prev.sessions.map((item) => (item.sessionId === updated.sessionId ? updated : item)),
+        view:
+          prev.activeSessionId === updated.sessionId
+            ? {
+                ...prev.view,
+                session: updated,
+              }
+            : prev.view,
+      }));
+    }
+    const ws = useWorkspaceStore.getState();
+    ws.bumpCheckpointRevision();
+    if ((res.restoredFilesCount ?? 0) > 0) {
+      void ws.loadWorkspaceGit(undefined, { silent: true });
+    }
+    return res;
+  },
+
   consumeForkDraftPrompt: (sessionId) => {
     const current = get().pendingForkDraftBySession[sessionId];
     if (current === undefined) return undefined;
@@ -999,6 +1062,32 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       const nextView = applySessionFrames(prev.view, relevant);
       if (nextView === prev.view) return prev;
 
+      let nextDrafts = prev.pendingForkDraftBySession;
+      for (const frame of relevant) {
+        if (frame.event === 'sessionRolledBack' && frame.sessionRolledBack) {
+          const rb = frame.sessionRolledBack;
+          const isFilesOnly =
+            rb.mode === 'ROLLBACK_MODE_FILES_ONLY' || (rb.mode as unknown) === 3;
+          const prompt = String(rb.restoredPrompt ?? '');
+          if (!isFilesOnly && prompt.length > 0) {
+            nextDrafts = { ...nextDrafts, [activeId]: prompt };
+          }
+        }
+      }
+
+      const nextSessions = nextView.session
+        ? prev.sessions.map((item) =>
+            item.sessionId === nextView.session?.sessionId
+              ? {
+                  ...item,
+                  latestSeq: nextView.session.latestSeq,
+                  undoCount: nextView.session.undoCount,
+                  redoCount: nextView.session.redoCount,
+                }
+              : item,
+          )
+        : prev.sessions;
+
       const isNowStreaming =
         nextView.activeTurn?.status === 'running' ||
         nextView.session?.turnStatus === 'TURN_STATUS_RUNNING';
@@ -1022,13 +1111,36 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       const nextPendingMap = derivePendingCounts(nextIdsMap, prev.pendingApprovalBySession);
 
       return {
+        sessions: nextSessions,
         view: nextView,
         committedTurns: nextView.committedTurns,
         activeTurn: nextView.activeTurn,
         pendingApprovalIdsBySession: nextIdsMap,
         pendingApprovalBySession: nextPendingMap,
+        pendingForkDraftBySession: nextDrafts,
       };
     });
+    if (
+      frames.some(
+        (f) =>
+          f.event === 'turnSettled' ||
+          f.event === 'sessionRolledBack' ||
+          f.event === 'sessionRedone',
+      )
+    ) {
+      const ws = useWorkspaceStore.getState();
+      ws.bumpCheckpointRevision();
+      if (
+        frames.some(
+          (f) =>
+            (f.event === 'sessionRolledBack' &&
+              (f.sessionRolledBack?.restoredFilesCount ?? 0) > 0) ||
+            (f.event === 'sessionRedone' && (f.sessionRedone?.restoredFilesCount ?? 0) > 0),
+        )
+      ) {
+        void ws.loadWorkspaceGit(undefined, { silent: true });
+      }
+    }
     if (settledReadTarget !== null) {
       const target: { sessionId: string; seq: number } = settledReadTarget;
       markSessionReadIfNeeded(target.sessionId, target.seq);

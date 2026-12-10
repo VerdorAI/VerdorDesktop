@@ -971,6 +971,8 @@ const SESSION_EVENT_MAPPINGS: ReadonlyArray<
   ['subagentMessage', 'subagent_message'],
   ['compactionUpdated', 'compaction_updated'],
   ['availableCommandsUpdated', 'available_commands_updated'],
+  ['sessionRolledBack', 'session_rolled_back'],
+  ['sessionRedone', 'session_redone'],
 ];
 
 /**
@@ -1065,6 +1067,40 @@ export function normalizeSessionServerFrame(
         const acu = val as Record<string, unknown>;
         normalized.availableCommandsUpdated = {
           commands: normalizeSlashCommands(acu.commands),
+        };
+      } else if (camelKey === 'sessionRolledBack') {
+        const rb = val as Record<string, unknown>;
+        const rawTurns = rb.rolledBackTurnIds ?? rb.rolled_back_turn_ids;
+        const rawMentions = rb.restoredMentions ?? rb.restored_mentions;
+        const rawAttachments = rb.restoredAttachments ?? rb.restored_attachments;
+        const rawSkipped = rb.skippedLargeFiles ?? rb.skipped_large_files;
+        normalized.sessionRolledBack = {
+          mode: rb.mode ?? 'ROLLBACK_MODE_CONVERSATION_ONLY',
+          targetTurnId: String(rb.targetTurnId ?? rb.target_turn_id ?? ''),
+          rolledBackTurnIds: Array.isArray(rawTurns)
+            ? rawTurns.filter((v): v is string => typeof v === 'string')
+            : [],
+          undoCount: Number(rb.undoCount ?? rb.undo_count ?? 0) || 0,
+          redoCount: Number(rb.redoCount ?? rb.redo_count ?? 0) || 0,
+          restoredPrompt: String(rb.restoredPrompt ?? rb.restored_prompt ?? ''),
+          restoredMentions: Array.isArray(rawMentions)
+            ? rawMentions.filter((v): v is string => typeof v === 'string')
+            : [],
+          restoredAttachments: Array.isArray(rawAttachments) ? rawAttachments : [],
+          restoredFilesCount: Number(rb.restoredFilesCount ?? rb.restored_files_count ?? 0) || 0,
+          skippedLargeFiles: Array.isArray(rawSkipped)
+            ? rawSkipped.filter((v): v is string => typeof v === 'string')
+            : [],
+        };
+      } else if (camelKey === 'sessionRedone') {
+        const rd = val as Record<string, unknown>;
+        const rawMsgs = rd.restoredMessages ?? rd.restored_messages;
+        normalized.sessionRedone = {
+          restoredMessages: Array.isArray(rawMsgs) ? rawMsgs : [],
+          undoCount: Number(rd.undoCount ?? rd.undo_count ?? 0) || 0,
+          redoCount: Number(rd.redoCount ?? rd.redo_count ?? 0) || 0,
+          mode: rd.mode ?? 'ROLLBACK_MODE_UNSPECIFIED',
+          restoredFilesCount: Number(rd.restoredFilesCount ?? rd.restored_files_count ?? 0) || 0,
         };
       } else if (camelKey === 'configOptionsUpdated') {
         const updatedObj = val as Record<string, unknown>;

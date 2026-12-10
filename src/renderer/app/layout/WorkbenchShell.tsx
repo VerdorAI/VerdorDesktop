@@ -11,6 +11,10 @@ import { Drawer, DrawerContent, DrawerTitle } from '@/components/ui/drawer';
 import { serializeEditorToMarkup } from '@/features/composer';
 import { DiagnosticsModal } from '@/features/harness-config';
 import { FloatingBoardOverlay, RightSideStack } from '@/features/right-side';
+import {
+  resolveFloatingBoardMetrics,
+  useDesktopBoardLayout,
+} from '@/features/right-side/board/boardPlacement';
 import { SettingsModal } from '@/features/settings';
 import { EditSessionModal, SidebarHoverPeek, SidebarPanel } from '@/features/sidebar';
 import { dismissTopmostEscapeLayer, registerKeybindings } from '@/lib/keybindings';
@@ -26,6 +30,7 @@ import {
 } from '@/stores/ui.store';
 import { StatusBar } from './StatusBar';
 import { TitleBar } from './TitleBar';
+import { WorkbenchCorridorContext } from './corridorContext';
 
 // 双侧悬浮面板真实二阶物理弹簧配置（design/0007 · 1:1 刚体推拉滑移、零穿模、可随时打断）
 const SPRING_PANEL_OPEN: Transition = { type: 'spring', stiffness: 360, damping: 28, mass: 0.9 };
@@ -86,6 +91,12 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   const rightBaseWidth = useUiStore((s) => s.rightBaseWidth);
   const rightDragging = useUiStore((s) => s.rightDragging);
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
+  const boardPlacement = useUiStore((s) => s.boardPlacement);
+  const floatingBoardWidthPx = useUiStore((s) => s.floatingBoardWidthPx);
+  const desktopBoardLayout = useDesktopBoardLayout();
+  const [floatingBoardDraftWidthPx, setFloatingBoardDraftWidthPx] = React.useState<number | null>(
+    null,
+  );
 
   const [viewportWidth, setViewportWidth] = React.useState<number>(readViewportWidth);
   const [mobileSidebarOpen, setMobileSidebarOpen] = React.useState(false);
@@ -301,6 +312,33 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   );
 
   const chatAvailWidth = Math.max(0, viewportWidth - insets.left - insets.right);
+  const floatingBoardMetrics = React.useMemo(
+    () =>
+      resolveFloatingBoardMetrics({
+        placement: boardPlacement,
+        chatAvailWidth,
+        desktop: desktopBoardLayout,
+        widthPx: floatingBoardWidthPx,
+        draftWidthPx: floatingBoardDraftWidthPx,
+        rightSideRouteVisible,
+      }),
+    [
+      boardPlacement,
+      chatAvailWidth,
+      desktopBoardLayout,
+      floatingBoardDraftWidthPx,
+      floatingBoardWidthPx,
+      rightSideRouteVisible,
+    ],
+  );
+  const corridorContextValue = React.useMemo(
+    () => ({
+      chatAvailWidth,
+      rightSideRouteVisible,
+      floatingBoardColumnReservePx: floatingBoardMetrics.columnReservePx,
+    }),
+    [chatAvailWidth, floatingBoardMetrics.columnReservePx, rightSideRouteVisible],
+  );
 
   const handleOpenSidebar = React.useCallback(() => {
     if (isNarrowViewport) {
@@ -375,10 +413,17 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
         />
 
         <div className="relative flex min-h-0 flex-1 overflow-hidden">
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-            {children ?? <Outlet />}
-          </div>
-          {rightSideRouteVisible ? <FloatingBoardOverlay chatAvailWidth={chatAvailWidth} /> : null}
+          <WorkbenchCorridorContext.Provider value={corridorContextValue}>
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+              {children ?? <Outlet />}
+            </div>
+            {rightSideRouteVisible ? (
+              <FloatingBoardOverlay
+                chatAvailWidth={chatAvailWidth}
+                onDraftWidthChange={setFloatingBoardDraftWidthPx}
+              />
+            ) : null}
+          </WorkbenchCorridorContext.Provider>
         </div>
 
         {showStatusBar ? <StatusBar /> : null}

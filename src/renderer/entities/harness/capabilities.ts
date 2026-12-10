@@ -145,6 +145,7 @@ function defaultCapabilitiesForKind(kind?: HarnessKind | string): HarnessCapabil
       supportsSessionFork: false,
       supportsQueueControl: false,
       supportsStructuredUiPrompt: false,
+      supportsConversationRollback: true,
     };
   }
   return {
@@ -161,6 +162,7 @@ function defaultCapabilitiesForKind(kind?: HarnessKind | string): HarnessCapabil
     supportsSessionFork: false,
     supportsQueueControl: false,
     supportsStructuredUiPrompt: false,
+    supportsConversationRollback: false,
   };
 }
 

@@ -189,6 +189,8 @@ export interface ComposerBarProps {
   autoFocus?: boolean;
   /** 附加到最外层浮动输入容器的自定义样式类名。 */
   className?: string;
+  /** 附加到最外层浮动输入容器的内联样式（如悬浮看板独立占列时的右侧避让）。 */
+  style?: React.CSSProperties;
 }
 
 const IMAGE_MIME_OR_EXT = /^image\/|\.(?:png|jpe?g|gif|webp|svg|bmp|ico|avif)$/i;
@@ -238,6 +240,7 @@ export function ComposerBar({
   placeholder,
   autoFocus = false,
   className,
+  style,
 }: ComposerBarProps) {
   const storeActiveSessionId = useSessionStore((s) => s.activeSessionId);
   const draftWorkspaceRoot = useSessionStore((s) => s.draftWorkspaceRoot);
@@ -1331,6 +1334,7 @@ export function ComposerBar({
       data-slot="composer-bar"
       data-mode={resolvedMode}
       data-chat-style={effectiveChatStyle}
+      style={style}
       className={cn(
         resolvedMode === 'chat'
           ? 'composer-fade-mask relative z-[var(--z-local-float)] shrink-0 px-6 pt-2 pb-4'

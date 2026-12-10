@@ -41,6 +41,14 @@ import {
   FetchProviderModelsResponse__Output,
   ForkSessionInput,
   ForkSessionResponse__Output,
+  GetTurnCheckpointDiffInput,
+  GetTurnCheckpointDiffResponse__Output,
+  ListTurnCheckpointsInput,
+  ListTurnCheckpointsResponse__Output,
+  RedoSessionInput,
+  RedoSessionResponse__Output,
+  RollbackSessionInput,
+  RollbackSessionResponse__Output,
   GetConfigSummaryResponse__Output,
   type ExternalPluginInspectionDto,
   type InspectExternalPluginInput,
@@ -387,6 +395,44 @@ export class ElectronIpcAdapter implements VerdorClient {
       return this.bridge.forkSession(req);
     }
     return Promise.reject(new Error('当前连接暂不支持从历史位置分叉对话'));
+  }
+
+  /** 原位无损回退指定会话轮次（Inclusive）并返回重编辑预填载荷。 */
+  rollbackSession(req: RollbackSessionInput): Promise<RollbackSessionResponse__Output> {
+    if (typeof this.bridge.rollbackSession === 'function') {
+      return this.bridge.rollbackSession(req);
+    }
+    return Promise.reject(new Error('当前连接暂不支持原位回退对话'));
+  }
+
+  /** 原位对称恢复最近一次回退的对话轮次与/或工作区文件。 */
+  redoSession(req: RedoSessionInput): Promise<RedoSessionResponse__Output> {
+    if (typeof this.bridge.redoSession === 'function') {
+      return this.bridge.redoSession(req);
+    }
+    return Promise.reject(new Error('当前连接暂不支持恢复已回退的对话'));
+  }
+
+  /** 查询指定会话各轮次检查点摘要、累计文件变更统计与外部手改状态。 */
+  listTurnCheckpoints(req: ListTurnCheckpointsInput): Promise<ListTurnCheckpointsResponse__Output> {
+    if (typeof this.bridge.listTurnCheckpoints === 'function') {
+      return this.bridge.listTurnCheckpoints(req);
+    }
+    return Promise.resolve({
+      checkpoints: [],
+      hasExternalUncommittedDrift: false,
+      externalDriftFiles: [],
+    });
+  }
+
+  /** 查询指定轮次检查点相对当前实时工作区文件的 Unified Diff 对比。 */
+  getTurnCheckpointDiff(
+    req: GetTurnCheckpointDiffInput,
+  ): Promise<GetTurnCheckpointDiffResponse__Output> {
+    if (typeof this.bridge.getTurnCheckpointDiff === 'function') {
+      return this.bridge.getTurnCheckpointDiff(req);
+    }
+    return Promise.reject(new Error('当前连接暂不支持查看检查点变更对比'));
   }
 
   /** 在指定工作区下创建交互式 PTY 用户终端任务。 */

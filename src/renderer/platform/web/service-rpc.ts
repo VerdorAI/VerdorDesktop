@@ -31,9 +31,11 @@ import {
   normalizeSkillList,
   normalizeSlashCommands,
   normalizeTestProviderConnectionResponse,
+  normalizeTurnCheckpointSummary,
   toProtoHarnessIsolationMode,
   type AttachProjectMountInput,
   type AttachProjectMountResult,
+  type AttachmentContentBlock__Output,
   type BackgroundTaskSummary__Output,
   type CommitWorkspaceChangesInput,
   type CommitWorkspaceChangesResponse__Output,
@@ -54,6 +56,10 @@ import {
   type FetchProviderModelsResponse__Output,
   type ForkSessionInput,
   type ForkSessionResponse__Output,
+  type RedoSessionInput,
+  type RedoSessionResponse__Output,
+  type RollbackSessionInput,
+  type RollbackSessionResponse__Output,
   type GetConfigSummaryResponse__Output,
   type GetDiagnosticsResponse__Output,
   type GetFileDiffInput,
@@ -61,6 +67,8 @@ import {
   type GetGitStatusResponse__Output,
   type GetIdentityResponse__Output,
   type GetSessionSnapshotResponse__Output,
+  type GetTurnCheckpointDiffInput,
+  type GetTurnCheckpointDiffResponse__Output,
   type HarnessCapabilities__Output,
   type HarnessConfigSummary__Output,
   type HarnessInfo__Output,
@@ -73,6 +81,8 @@ import {
   type ListSessionMessagesResponse__Output,
   type ListSessionsInput,
   type ListSkillsInput,
+  type ListTurnCheckpointsInput,
+  type ListTurnCheckpointsResponse__Output,
   type MentionCandidate__Output,
   type ModelDefinitionInput,
   type ModelProviderSummary__Output,
@@ -579,6 +589,158 @@ export async function forkSessionViaConnect(
   };
 }
 
+/** 原位三模态回退指定会话轮次（对话 / 文件 / 对话与文件）并返回重编辑预填载荷。 @internal */
+export async function rollbackSessionViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: RollbackSessionInput,
+): Promise<RollbackSessionResponse__Output> {
+  const res = await invokeConnectUnary<
+    { sessionId: string; targetTurnId: string; steps: number; mode: string; force: boolean },
+    {
+      session?: Partial<SessionSummary>;
+      seq?: string | number;
+      rolledBackTurns?: number;
+      rolled_back_turns?: number;
+      restoredPrompt?: string;
+      restored_prompt?: string;
+      restoredMentions?: string[];
+      restored_mentions?: string[];
+      restoredAttachments?: AttachmentContentBlock__Output[];
+      restored_attachments?: AttachmentContentBlock__Output[];
+      restoredFilesCount?: number;
+      restored_files_count?: number;
+      skippedLargeFiles?: string[];
+      skipped_large_files?: string[];
+    }
+  >(endpoint, 'verdor.core.v1.SessionService', 'RollbackSession', {
+    sessionId: req.sessionId,
+    targetTurnId: req.targetTurnId ?? '',
+    steps: req.steps ?? 0,
+    mode: String(req.mode ?? 'ROLLBACK_MODE_UNSPECIFIED'),
+    force: Boolean(req.force),
+  });
+  return {
+    session: res.session ? normalizeSessionSummary(res.session) : null,
+    seq: String(res.seq ?? '0'),
+    rolledBackTurns: Number(res.rolledBackTurns ?? res.rolled_back_turns ?? 0),
+    restoredPrompt: String(res.restoredPrompt ?? res.restored_prompt ?? ''),
+    restoredMentions: Array.isArray(res.restoredMentions ?? res.restored_mentions)
+      ? ((res.restoredMentions ?? res.restored_mentions) as string[])
+      : [],
+    restoredAttachments: Array.isArray(res.restoredAttachments ?? res.restored_attachments)
+      ? ((res.restoredAttachments ?? res.restored_attachments) as AttachmentContentBlock__Output[])
+      : [],
+    restoredFilesCount: Number(res.restoredFilesCount ?? res.restored_files_count ?? 0) || 0,
+    skippedLargeFiles: Array.isArray(res.skippedLargeFiles ?? res.skipped_large_files)
+      ? ((res.skippedLargeFiles ?? res.skipped_large_files) as string[])
+      : [],
+  };
+}
+
+/** 原位对称恢复最近回退的会话轮次与/或工作区文件。 @internal */
+export async function redoSessionViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: RedoSessionInput,
+): Promise<RedoSessionResponse__Output> {
+  const res = await invokeConnectUnary<
+    { sessionId: string; steps: number },
+    {
+      session?: Partial<SessionSummary>;
+      seq?: string | number;
+      redoneTurns?: number;
+      redone_turns?: number;
+      restoredFilesCount?: number;
+      restored_files_count?: number;
+      redoneMode?: RedoSessionResponse__Output['redoneMode'];
+      redone_mode?: RedoSessionResponse__Output['redoneMode'];
+    }
+  >(endpoint, 'verdor.core.v1.SessionService', 'RedoSession', {
+    sessionId: req.sessionId,
+    steps: req.steps ?? 1,
+  });
+  return {
+    session: res.session ? normalizeSessionSummary(res.session) : null,
+    seq: String(res.seq ?? '0'),
+    redoneTurns: Number(res.redoneTurns ?? res.redone_turns ?? 0),
+    restoredFilesCount: Number(res.restoredFilesCount ?? res.restored_files_count ?? 0) || 0,
+    redoneMode: (res.redoneMode ?? res.redone_mode ?? 'ROLLBACK_MODE_UNSPECIFIED') as RedoSessionResponse__Output['redoneMode'],
+  };
+}
+
+/** 查询会话各轮次检查点摘要与外部手改漂移状态。 @internal */
+export async function listTurnCheckpointsViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: ListTurnCheckpointsInput,
+): Promise<ListTurnCheckpointsResponse__Output> {
+  const res = await invokeConnectUnary<
+    { sessionId: string; includeFileList: boolean },
+    {
+      checkpoints?: unknown[];
+      hasExternalUncommittedDrift?: boolean;
+      has_external_uncommitted_drift?: boolean;
+      externalDriftFiles?: string[];
+      external_drift_files?: string[];
+    }
+  >(endpoint, 'verdor.core.v1.SessionService', 'ListTurnCheckpoints', {
+    sessionId: req.sessionId,
+    includeFileList: Boolean(req.includeFileList),
+  });
+  const rawDrift = res.externalDriftFiles ?? res.external_drift_files;
+  return {
+    checkpoints: Array.isArray(res.checkpoints)
+      ? res.checkpoints.map(normalizeTurnCheckpointSummary)
+      : [],
+    hasExternalUncommittedDrift: Boolean(
+      res.hasExternalUncommittedDrift ?? res.has_external_uncommitted_drift ?? false,
+    ),
+    externalDriftFiles: Array.isArray(rawDrift)
+      ? rawDrift.filter((v): v is string => typeof v === 'string')
+      : [],
+  };
+}
+
+/** 查询指定轮次检查点相对当前实时工作区文件的 Unified Diff 对比。 @internal */
+export async function getTurnCheckpointDiffViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: GetTurnCheckpointDiffInput,
+): Promise<GetTurnCheckpointDiffResponse__Output> {
+  const res = await invokeConnectUnary<
+    {
+      sessionId: string;
+      turnId: string;
+      mountKey: string;
+      relativePath: string;
+      contextLines: number;
+      maxBytes: number;
+    },
+    {
+      unifiedDiff?: string;
+      unified_diff?: string;
+      truncated?: boolean;
+      isBinary?: boolean;
+      is_binary?: boolean;
+      oldContent?: string;
+      old_content?: string;
+      newContent?: string;
+      new_content?: string;
+    }
+  >(endpoint, 'verdor.core.v1.SessionService', 'GetTurnCheckpointDiff', {
+    sessionId: req.sessionId,
+    turnId: req.turnId,
+    mountKey: req.mountKey ?? '',
+    relativePath: req.relativePath ?? '',
+    contextLines: req.contextLines ?? 3,
+    maxBytes: req.maxBytes ?? 0,
+  });
+  return {
+    unifiedDiff: String(res.unifiedDiff ?? res.unified_diff ?? ''),
+    truncated: Boolean(res.truncated),
+    isBinary: Boolean(res.isBinary ?? res.is_binary ?? false),
+    oldContent: String(res.oldContent ?? res.old_content ?? ''),
+    newContent: String(res.newContent ?? res.new_content ?? ''),
+  };
+}
+
 // ==============================
 // BackgroundService 一元 RPC（@internal）
 // ==============================
@@ -1006,6 +1168,9 @@ export async function updateSettingsViaConnect(
     ...(req.hubEndpoint !== undefined ? { hubEndpoint: req.hubEndpoint } : {}),
     ...(req.socketPath !== undefined ? { socketPath: req.socketPath } : {}),
     ...(req.updateChannel !== undefined ? { updateChannel: req.updateChannel } : {}),
+    ...(req.maxRollbackCheckpoints !== undefined
+      ? { maxRollbackCheckpoints: req.maxRollbackCheckpoints }
+      : {}),
     ...(req.bambooCapabilities !== undefined && req.bambooCapabilities !== null
       ? {
           bambooCapabilities: {

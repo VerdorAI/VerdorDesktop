@@ -84,6 +84,7 @@ function makeSession(
     modelProvider: overrides.modelProvider ?? '',
     modelId: overrides.modelId ?? '',
     undoCount: overrides.undoCount ?? 0,
+    redoCount: 0,
     projectId: overrides.projectId ?? 'proj-1',
     projectHash: overrides.projectHash ?? 'a1b2c3d4e5f60708',
     mountedRepos: overrides.mountedRepos ?? [],

@@ -5,7 +5,11 @@ import type {
   CreateSessionInput,
   CreateSessionStreamEnvelope,
   ForkSessionInput,
+  GetTurnCheckpointDiffInput,
   ListSessionsInput,
+  ListTurnCheckpointsInput,
+  RedoSessionInput,
+  RollbackSessionInput,
   SendSessionCommandInput,
   UpdateSessionMetadataInput,
   UpsertTagDefinitionInput,
@@ -140,6 +144,18 @@ export function registerSessionIpc(manager: ConnectionManager): string[] {
   ipcMain.handle(IPC_INVOKE.sessionFork, (_evt, req: ForkSessionInput) =>
     bridge.forkSession(req),
   );
+  ipcMain.handle(IPC_INVOKE.sessionRollback, (_evt, req: RollbackSessionInput) =>
+    bridge.rollbackSession(req),
+  );
+  ipcMain.handle(IPC_INVOKE.sessionRedo, (_evt, req: RedoSessionInput) =>
+    bridge.redoSession(req),
+  );
+  ipcMain.handle(IPC_INVOKE.sessionListTurnCheckpoints, (_evt, req: ListTurnCheckpointsInput) =>
+    bridge.listTurnCheckpoints(req),
+  );
+  ipcMain.handle(IPC_INVOKE.sessionGetTurnCheckpointDiff, (_evt, req: GetTurnCheckpointDiffInput) =>
+    bridge.getTurnCheckpointDiff(req),
+  );
 
   return [
     IPC_INVOKE.sessionCreate,
@@ -157,5 +173,9 @@ export function registerSessionIpc(manager: ConnectionManager): string[] {
     IPC_INVOKE.sessionDeleteTagDefinition,
     IPC_INVOKE.sessionListForkPoints,
     IPC_INVOKE.sessionFork,
+    IPC_INVOKE.sessionRollback,
+    IPC_INVOKE.sessionRedo,
+    IPC_INVOKE.sessionListTurnCheckpoints,
+    IPC_INVOKE.sessionGetTurnCheckpointDiff,
   ];
 }

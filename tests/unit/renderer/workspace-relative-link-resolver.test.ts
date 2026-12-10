@@ -80,6 +80,7 @@ function makeVirtualSession(
     modelProvider: '',
     modelId: '',
     undoCount: 0,
+    redoCount: 0,
     projectId: 'proj-1',
     projectHash: '310178367b5f5653',
     mountedRepos: mounts,

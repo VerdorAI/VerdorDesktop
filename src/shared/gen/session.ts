@@ -25,6 +25,7 @@ export interface ProtoGrpcType {
         BootstrapStepEvent: MessageTypeDefinition
         BootstrapStepStatus: EnumTypeDefinition
         CancelSubagentCommand: MessageTypeDefinition
+        CheckpointFileChange: MessageTypeDefinition
         ClearQueueCommand: MessageTypeDefinition
         CommandAckStatus: EnumTypeDefinition
         CompactionUpdatedEvent: MessageTypeDefinition
@@ -53,6 +54,8 @@ export interface ProtoGrpcType {
         GetProjectResponse: MessageTypeDefinition
         GetSessionSnapshotRequest: MessageTypeDefinition
         GetSessionSnapshotResponse: MessageTypeDefinition
+        GetTurnCheckpointDiffRequest: MessageTypeDefinition
+        GetTurnCheckpointDiffResponse: MessageTypeDefinition
         HarnessCapabilities: MessageTypeDefinition
         HarnessInfo: MessageTypeDefinition
         HarnessIsolationMode: EnumTypeDefinition
@@ -72,6 +75,8 @@ export interface ProtoGrpcType {
         ListSessionsResponse: MessageTypeDefinition
         ListTagDefinitionsRequest: MessageTypeDefinition
         ListTagDefinitionsResponse: MessageTypeDefinition
+        ListTurnCheckpointsRequest: MessageTypeDefinition
+        ListTurnCheckpointsResponse: MessageTypeDefinition
         MessageRole: EnumTypeDefinition
         PathTranslateDirection: EnumTypeDefinition
         PendingApproval: MessageTypeDefinition
@@ -79,16 +84,23 @@ export interface ProtoGrpcType {
         ProjectService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_ProjectServiceClient> & { service: _verdor_core_v1_ProjectServiceDefinition }
         ProjectSummary: MessageTypeDefinition
         QueueUpdatedEvent: MessageTypeDefinition
+        RedoSessionRequest: MessageTypeDefinition
+        RedoSessionResponse: MessageTypeDefinition
         RegisterRepoRequest: MessageTypeDefinition
         RegisterRepoResponse: MessageTypeDefinition
         RegisteredRepo: MessageTypeDefinition
         ResolveApprovalCommand: MessageTypeDefinition
+        RollbackMode: EnumTypeDefinition
+        RollbackSessionRequest: MessageTypeDefinition
+        RollbackSessionResponse: MessageTypeDefinition
         SendSessionCommandRequest: MessageTypeDefinition
         SendSessionCommandResponse: MessageTypeDefinition
         SessionConfigChoice: MessageTypeDefinition
         SessionConfigOption: MessageTypeDefinition
         SessionForkPoint: MessageTypeDefinition
         SessionHeartbeatEvent: MessageTypeDefinition
+        SessionRedoneEvent: MessageTypeDefinition
+        SessionRolledBackEvent: MessageTypeDefinition
         SessionServerFrame: MessageTypeDefinition
         SessionService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_SessionServiceClient> & { service: _verdor_core_v1_SessionServiceDefinition }
         SessionSummary: MessageTypeDefinition
@@ -125,6 +137,7 @@ export interface ProtoGrpcType {
         TranslatedPathEntry: MessageTypeDefinition
         TurnAbortedEvent: MessageTypeDefinition
         TurnAttachment: MessageTypeDefinition
+        TurnCheckpointSummary: MessageTypeDefinition
         TurnSettledEvent: MessageTypeDefinition
         TurnStatus: EnumTypeDefinition
         UnregisterRepoRequest: MessageTypeDefinition

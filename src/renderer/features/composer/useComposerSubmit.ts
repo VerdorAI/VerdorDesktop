@@ -208,6 +208,9 @@ export function useComposerSubmit({
   onAuthRequired,
 }: UseComposerSubmitOptions): UseComposerSubmitResult {
   const activeTurnId = useSessionStore((s) => s.view.activeTurnId);
+  const sessionCaps = useSessionStore(
+    (s) => s.view.capabilities ?? s.view.session?.harnessCapabilities ?? null,
+  );
   const sendingCommand = useSessionStore((s) => s.sendingCommand);
   const sendCommand = useSessionStore((s) => s.sendCommand);
   const createSession = useSessionStore((s) => s.createSession);
@@ -451,17 +454,14 @@ export function useComposerSubmit({
         }
       }
 
-      // 2. 斜杠命令路由分支：执行前按能力位图核查检查点类命令权限。
+      // 2. 斜杠命令路由分支：执行前按能力位图对称核查 /undo 与 /redo 可用性。
       if (parsedSlash) {
-        if (
-          (parsedSlash.name === 'undo' || parsedSlash.name === 'redo') &&
-          !capabilitySummary.features.checkpointUndo.supported
-        ) {
-          pushToast(
-            capabilitySummary.features.checkpointUndo.reason ||
-              '当前 Harness 不支持检查点回滚',
-            'warning',
-          );
+        const undoRedoSupported =
+          capabilitySummary.features.checkpointUndo.supported ||
+          Boolean(sessionCaps?.supportsCheckpointUndo) ||
+          Boolean(sessionCaps?.supportsConversationRollback);
+        if ((parsedSlash.name === 'undo' || parsedSlash.name === 'redo') && !undoRedoSupported) {
+          pushToast('当前对话暂不支持撤销与重做', 'warning');
           return 'skipped';
         }
         try {

@@ -186,6 +186,9 @@ export class ConfigRpcService {
       ...(req.hubEndpoint !== undefined ? { hubEndpoint: req.hubEndpoint } : {}),
       ...(req.socketPath !== undefined ? { socketPath: req.socketPath } : {}),
       ...(req.updateChannel !== undefined ? { updateChannel: req.updateChannel } : {}),
+      ...(req.maxRollbackCheckpoints !== undefined
+        ? { maxRollbackCheckpoints: req.maxRollbackCheckpoints }
+        : {}),
       ...(req.bambooCapabilities !== undefined && req.bambooCapabilities !== null
         ? {
             bambooCapabilities: {

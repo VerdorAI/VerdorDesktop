@@ -6,6 +6,7 @@
  */
 
 import * as React from 'react';
+import { RotateCw } from 'lucide-react';
 import type { PersistedLocalQueueItem } from '@shared/types/index';
 import type { TimelineTurnStatus } from '@/entities/timeline/index';
 import {
@@ -25,6 +26,7 @@ import {
   type LocalQueueEnqueuePayload,
 } from '@/features/composer/index';
 import { cn } from '@/lib/utils';
+import { useWorkbenchCorridor } from '@/app/layout/corridorContext';
 import { useConnectionStore } from '@/stores/connection.store';
 import {
   resolveSessionFocusWorkspaceRoot,
@@ -203,15 +205,21 @@ export function SessionChatPage({
   const remoteQueue = useSessionStore((s) => s.view.remoteQueue);
   const clearRemoteQueue = useSessionStore((s) => s.clearRemoteQueue);
   const consumeForkDraftPrompt = useSessionStore((s) => s.consumeForkDraftPrompt);
+  const redoSessionAction = useSessionStore((s) => s.redoSession);
+  const [redoingRollback, setRedoingRollback] = React.useState(false);
   const harnesses = useConnectionStore((s) => s.connection.harnesses);
   const projectsById = useProjectStore((s) => s.projectsById);
   const activeMountIdBySession = useProjectStore((s) => s.activeMountIdBySession);
   const setWorkspaceRoot = useWorkspaceStore((s) => s.setWorkspaceRoot);
   const pushToast = useUiStore((s) => s.pushToast);
   const chatStageStyle = useUiStore((s) => s.chatStageStyle);
+  const { floatingBoardColumnReservePx } = useWorkbenchCorridor();
 
   const effectiveSessionId = sessionId ?? activeSessionId;
   const sessionKey = (effectiveSessionId || '').trim();
+  const pendingDraftPrompt = useSessionStore((s) =>
+    sessionKey ? s.pendingForkDraftBySession[sessionKey] : undefined,
+  );
   const sessionFocusRoot = React.useMemo(
     () => resolveSessionFocusWorkspaceRoot(sessionSummary, projectsById, activeMountIdBySession),
     [activeMountIdBySession, projectsById, sessionSummary],
@@ -298,7 +306,7 @@ export function SessionChatPage({
     setClearingRemoteQueue(false);
     setLocalAuthPrompt(null);
     setResumingAuth(false);
-  }, [effectiveSessionId, sessionKey, isControlledDraft, consumeForkDraftPrompt]);
+  }, [effectiveSessionId, sessionKey, isControlledDraft, consumeForkDraftPrompt, pendingDraftPrompt]);
 
   // 直接通过 URL 导航至指定会话时，保持路由参数与 SessionStore 同步。
   React.useEffect(() => {
@@ -609,10 +617,69 @@ export function SessionChatPage({
   const remoteSteering = remoteQueue?.steering ?? [];
   const remoteFollowUp = remoteQueue?.followUp ?? [];
   const hasRemoteQueue = remoteSteering.length > 0 || remoteFollowUp.length > 0;
+  const sessionRedoCount = Number(sessionSummary?.redoCount ?? 0) || 0;
+  const supportsAnyRollback = Boolean(
+    sessionSummary?.harnessCapabilities?.supportsConversationRollback ||
+      sessionSummary?.harnessCapabilities?.supportsCheckpointUndo,
+  );
+  const showRedoBanner =
+    Boolean(effectiveSessionId) &&
+    sessionRedoCount > 0 &&
+    !isTurnRunning &&
+    pendingApprovals.length === 0 &&
+    supportsAnyRollback;
+
+  const handleRedoRollback = React.useCallback(async () => {
+    if (!effectiveSessionId || redoingRollback) return;
+    setRedoingRollback(true);
+    try {
+      const res = await redoSessionAction({ sessionId: effectiveSessionId, steps: 1 });
+      const count = Math.max(1, res.redoneTurns || 1);
+      const filesCount = res.restoredFilesCount ?? 0;
+      const toastMsg =
+        res.redoneMode === 'ROLLBACK_MODE_FILES_ONLY'
+          ? `已恢复回退前的 ${filesCount} 个工作区文件`
+          : res.redoneMode === 'ROLLBACK_MODE_CONVERSATION_AND_FILES'
+            ? `已恢复 ${count} 轮对话与 ${filesCount} 个工作区文件`
+            : `已恢复最近回退的 ${count} 轮对话`;
+      useUiStore.getState().pushToast(toastMsg);
+    } catch (err) {
+      useUiStore
+        .getState()
+        .pushToast(err instanceof Error ? err.message : '恢复回退内容失败', 'error');
+    } finally {
+      setRedoingRollback(false);
+    }
+  }, [effectiveSessionId, redoSessionAction, redoingRollback]);
+
   const combinedTopDockSlot =
-    topBlockingCard || hasLocalQueue || hasRemoteQueue ? (
+    topBlockingCard || hasLocalQueue || hasRemoteQueue || showRedoBanner ? (
       <div data-slot="session-top-dock-stack" className="space-y-2">
         {topBlockingCard}
+        {showRedoBanner ? (
+          <div
+            role="status"
+            data-slot="rollback-redo-bar"
+            className="mx-auto flex w-full max-w-[740px] items-center justify-between gap-2 rounded-lg border border-border/80 bg-card/95 px-3 py-2 text-[12px] text-foreground shadow-xs select-none"
+          >
+            <div className="flex min-w-0 items-center gap-2">
+              <RotateCw className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
+              <span className="truncate font-medium">存在可恢复的回退</span>
+              <span className="font-mono text-[11px] text-muted-foreground tabular">
+                可恢复 {sessionRedoCount} 步
+              </span>
+            </div>
+            <button
+              type="button"
+              data-slot="rollback-redo-btn"
+              disabled={redoingRollback}
+              onClick={() => void handleRedoRollback()}
+              className="rounded-md bg-primary/10 px-2.5 py-1 text-[11.5px] font-medium text-primary tx-fast select-none hover:bg-primary/18 disabled:opacity-55 cursor-pointer"
+            >
+              {redoingRollback ? '恢复中…' : '恢复回退'}
+            </button>
+          </div>
+        ) : null}
         {hasRemoteQueue ? (
           <div
             data-slot="remote-queue-bar"
@@ -668,6 +735,24 @@ export function SessionChatPage({
       </div>
     ) : null;
 
+  const composerReserveStyle = React.useMemo<React.CSSProperties | undefined>(
+    () =>
+      floatingBoardColumnReservePx > 0
+        ? {
+            ...composerProps?.style,
+            paddingRight: `${floatingBoardColumnReservePx + 24}px`,
+          }
+        : composerProps?.style,
+    [composerProps?.style, floatingBoardColumnReservePx],
+  );
+  const telemetryReserveStyle = React.useMemo<React.CSSProperties | undefined>(
+    () =>
+      floatingBoardColumnReservePx > 0
+        ? { paddingRight: `${floatingBoardColumnReservePx + 16}px` }
+        : undefined,
+    [floatingBoardColumnReservePx],
+  );
+
   return (
     <section
       data-slot="session-chat-page"
@@ -679,17 +764,19 @@ export function SessionChatPage({
       )}
     >
       {chatStageStyle === 'precision-workbench' ? (
-        <TelemetryCapsule planEntries={resolvedPlanEntries} />
+        <TelemetryCapsule planEntries={resolvedPlanEntries} style={telemetryReserveStyle} />
       ) : null}
 
       <ChatTimeline
         hasFloatingPlan={chatStageStyle === 'precision-workbench'}
+        columnBoardReservePx={floatingBoardColumnReservePx}
         onOpenDiff={onOpenDiff}
         onOpenCheckpoints={onOpenCheckpoints}
       />
 
       <ComposerBar
         {...composerProps}
+        style={composerReserveStyle}
         sessionId={effectiveSessionId}
         workspaceRoot={effectiveWorkspaceRoot}
         draftMarkup={draftMarkup}

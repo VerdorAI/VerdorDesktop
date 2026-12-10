@@ -111,6 +111,7 @@ function makeConfigSummary(instructionPath: string): GetConfigSummaryResponse__O
     bambooCapabilities: null,
     updateChannel: '',
     allowRemoteUpdate: false,
+    maxRollbackCheckpoints: 20,
   };
 }
 

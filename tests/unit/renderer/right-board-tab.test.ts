@@ -6,7 +6,13 @@ import { createVerdorRouter } from '@/app/routes';
 import { extractPreviewPortFromCommand, selectLiveOverviewSnapshot } from '@/entities/live-overview';
 import { classifyActivityStep } from '@/entities/timeline/classifier';
 import { createEmptySessionViewState, type ToolCallTimelineItem } from '@/entities/timeline/types';
-import { resolveBoardLayout } from '@/features/right-side/board/boardPlacement';
+import {
+  FLOATING_BOARD_RIGHT_GUTTER_PX,
+  resolveBoardLayout,
+  resolveFloatingBoardMetrics,
+} from '@/features/right-side/board/boardPlacement';
+import { ChatTimeline } from '@/features/chat-timeline/ChatTimeline';
+import { FloatingBoardOverlay } from '@/features/right-side/FloatingBoardOverlay';
 import { GitStatusCard } from '@/features/right-side/board/GitStatusCard';
 import { PluginStatusCard } from '@/features/right-side/board/PluginStatusCard';
 import { ProjectContextCard } from '@/features/right-side/board/ProjectContextCard';
@@ -322,5 +328,76 @@ describe('实况看板聚合与布局', () => {
       }),
     );
     expect(statusHtml).not.toContain('board.status@v1');
+  });
+
+  it('悬浮看板独立占列与覆盖态均位于滚动条内侧，且时间轴滚动条保留防贴边右间隙', () => {
+    expect(
+      resolveFloatingBoardMetrics({
+        placement: 'floating',
+        chatAvailWidth: 1120,
+        desktop: true,
+        widthPx: 356,
+        draftWidthPx: 400,
+        rightSideRouteVisible: true,
+      }),
+    ).toEqual({
+      layout: 'column',
+      activeWidthPx: 400,
+      columnReservePx: 400 + FLOATING_BOARD_RIGHT_GUTTER_PX,
+    });
+
+    expect(
+      resolveFloatingBoardMetrics({
+        placement: 'floating',
+        chatAvailWidth: 820,
+        desktop: true,
+        widthPx: 500,
+        rightSideRouteVisible: true,
+      }),
+    ).toEqual({
+      layout: 'overlay',
+      activeWidthPx: 460,
+      columnReservePx: 0,
+    });
+
+    const ui = useUiStore.getState();
+    ui.reset();
+    ui.setBoardPlacement('floating');
+
+    const router = createVerdorRouter(undefined, {
+      history: createMemoryHistory({ initialEntries: ['/nodes/local'] }),
+    });
+
+    if (typeof window !== 'undefined' && typeof window.matchMedia !== 'function') {
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        value: () => ({
+          matches: true,
+          media: '(min-width: 768px)',
+          addEventListener: () => {},
+          removeEventListener: () => {},
+        }),
+      });
+    }
+
+    const overlayHtml = renderToStaticMarkup(
+      React.createElement(RouterContextProvider, {
+        router,
+        children: React.createElement(FloatingBoardOverlay, { chatAvailWidth: 1100 }),
+      }),
+    );
+    expect(overlayHtml).toContain('data-board-layout="column"');
+    expect(overlayHtml).toContain('right-6');
+
+    const timelineHtml = renderToStaticMarkup(
+      React.createElement(ChatTimeline, {
+        columnBoardReservePx: 380,
+      }),
+    );
+    expect(timelineHtml).toContain('pr-2');
+    expect(timelineHtml).toContain('verdor-floating-scrollbar');
+    expect(timelineHtml).toContain('padding-right:396px');
+
+    ui.reset();
   });
 });

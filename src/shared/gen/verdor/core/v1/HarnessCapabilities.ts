@@ -15,6 +15,7 @@ export interface HarnessCapabilities {
   'supportsSessionFork'?: (boolean);
   'supportsQueueControl'?: (boolean);
   'supportsStructuredUiPrompt'?: (boolean);
+  'supportsConversationRollback'?: (boolean);
 }
 
 export interface HarnessCapabilities__Output {
@@ -31,4 +32,5 @@ export interface HarnessCapabilities__Output {
   'supportsSessionFork': (boolean);
   'supportsQueueControl': (boolean);
   'supportsStructuredUiPrompt': (boolean);
+  'supportsConversationRollback': (boolean);
 }

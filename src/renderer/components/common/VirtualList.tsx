@@ -93,6 +93,9 @@ export interface VirtualListProps<T> {
   /** 覆盖外层滚动容器 `<div>` 的样式类名（容器须具备显式高度约束如 `h-full` 或 `flex-1`）。 */
   className?: string;
 
+  /** 覆盖外层滚动容器 `<div>` 的内联样式（如动态预留右侧悬浮列安全内边距）。 */
+  style?: React.CSSProperties;
+
   /** 覆盖内部全宽包装层的样式类名。 */
   innerClassName?: string;
 
@@ -156,6 +159,7 @@ export function VirtualList<T>({
   footer,
   listRef,
   className,
+  style,
   innerClassName,
   itemClassName,
   role = 'list',
@@ -226,6 +230,7 @@ export function VirtualList<T>({
       ref={scrollRef}
       data-slot="virtual-list"
       onScroll={handleScroll}
+      style={style}
       className={cn('contain-panel overflow-y-auto', className)}
     >
       <div className={cn('w-full', innerClassName)}>

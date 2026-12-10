@@ -15,9 +15,17 @@ import type {
   ForkSessionInput,
   ForkSessionResponse__Output,
   GetSessionSnapshotResponse__Output,
+  GetTurnCheckpointDiffInput,
+  GetTurnCheckpointDiffResponse__Output,
   ListSessionForkPointsResponse__Output,
   ListSessionMessagesResponse__Output,
   ListSessionsInput,
+  ListTurnCheckpointsInput,
+  ListTurnCheckpointsResponse__Output,
+  RedoSessionInput,
+  RedoSessionResponse__Output,
+  RollbackSessionInput,
+  RollbackSessionResponse__Output,
   SendSessionCommandInput,
   SendSessionCommandResponse__Output,
   SessionSummary__Output,
@@ -191,6 +199,20 @@ export interface SessionForkBridge {
 
   /** 从指定历史锚点或分支末梢创建平行顶层分叉会话。 */
   forkSession(req: ForkSessionInput): Promise<ForkSessionResponse__Output>;
+
+  /** 执行原位三模态回退（对话 / 文件 / 对话与文件，Inclusive 含目标轮次并按需返还重编辑输入）。 */
+  rollbackSession(req: RollbackSessionInput): Promise<RollbackSessionResponse__Output>;
+
+  /** 对称恢复最近回退的对话轮次与/或工作区文件（原位重做）。 */
+  redoSession(req: RedoSessionInput): Promise<RedoSessionResponse__Output>;
+
+  /** 查询指定会话各轮次的可回退检查点摘要、累计变更文件统计与外部手改状态。 */
+  listTurnCheckpoints(req: ListTurnCheckpointsInput): Promise<ListTurnCheckpointsResponse__Output>;
+
+  /** 查询指定轮次检查点相对当前实时工作区文件的 Unified Diff 对比。 */
+  getTurnCheckpointDiff(
+    req: GetTurnCheckpointDiffInput,
+  ): Promise<GetTurnCheckpointDiffResponse__Output>;
 }
 
 // ==============================

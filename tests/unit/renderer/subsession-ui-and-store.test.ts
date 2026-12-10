@@ -81,6 +81,7 @@ function makeSession(
     modelProvider: overrides.modelProvider ?? 'anthropic',
     modelId: overrides.modelId ?? 'claude-sonnet-4',
     undoCount: overrides.undoCount ?? 0,
+    redoCount: 0,
     projectId: overrides.projectId ?? '',
     projectHash: overrides.projectHash ?? '',
     mountedRepos: overrides.mountedRepos ?? [],

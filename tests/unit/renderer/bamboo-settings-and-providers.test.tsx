@@ -133,6 +133,7 @@ function makeSummary(
     },
     updateChannel: overrides.updateChannel ?? '',
     allowRemoteUpdate: overrides.allowRemoteUpdate ?? false,
+    maxRollbackCheckpoints: 20,
   };
 }
 

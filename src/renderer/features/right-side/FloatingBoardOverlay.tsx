@@ -1,21 +1,28 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useUiStore } from '@/stores/ui.store';
 import { BoardCardsStack } from './board/BoardCardsStack';
-import { resolveBoardLayout, useDesktopBoardLayout } from './board/boardPlacement';
+import {
+  clampFloatingBoardWidth,
+  resolveBoardLayout,
+  useDesktopBoardLayout,
+} from './board/boardPlacement';
 
 function clampHeight(value: number) {
   return Math.round(Math.max(20, Math.min(85, value)));
 }
 
-function clampWidth(value: number, maxWidth: number) {
-  return Math.round(Math.max(300, Math.min(maxWidth, value)));
-}
-
 /**
  * 对话区外部悬浮实况看板（`design/0011`、`design/0008`）。
- * 宽屏独立占列、窄屏 30% 覆盖悬浮；彻底隐藏右侧 y 轴滚动条，并支持直接左右拖拽第一张「项目」卡片调宽。
+ * 宽屏独立占列、窄屏 30% 覆盖悬浮；卡片固定位于主画布右侧滚动条（`right-6`）之内侧，
+ * 彻底隐藏自身 y 轴滚动条并支持直接左右拖拽第一张「项目」卡片调宽。
  */
-export function FloatingBoardOverlay({ chatAvailWidth }: { chatAvailWidth: number }) {
+export function FloatingBoardOverlay({
+  chatAvailWidth,
+  onDraftWidthChange,
+}: {
+  chatAvailWidth: number;
+  onDraftWidthChange?: (widthPx: number | null) => void;
+}) {
   const placement = useUiStore((state) => state.boardPlacement);
   const heightPct = useUiStore((state) => state.floatingOverlayHeightPct);
   const widthPx = useUiStore((state) => state.floatingBoardWidthPx);
@@ -37,7 +44,17 @@ export function FloatingBoardOverlay({ chatAvailWidth }: { chatAvailWidth: numbe
   const covered = layout === 'overlay';
   const maxWidth = covered ? 460 : 520;
   const activePct = draftPct ?? heightPct;
-  const activeWidthPx = clampWidth(draftWidthPx ?? widthPx, maxWidth);
+  const activeWidthPx = clampFloatingBoardWidth(draftWidthPx ?? widthPx, maxWidth);
+
+  useEffect(() => {
+    onDraftWidthChange?.(draftWidthPx);
+  }, [draftWidthPx, onDraftWidthChange]);
+
+  useEffect(() => {
+    return () => {
+      onDraftWidthChange?.(null);
+    };
+  }, [onDraftWidthChange]);
 
   const handleDock = useCallback(() => {
     const ui = useUiStore.getState();
@@ -72,14 +89,14 @@ export function FloatingBoardOverlay({ chatAvailWidth }: { chatAvailWidth: numbe
     const drag = widthDragRef.current;
     if (!drag || drag.pointer !== event.pointerId) return;
     const dx = drag.edge === 'right' ? event.clientX - drag.startX : drag.startX - event.clientX;
-    setDraftWidthPx(clampWidth(drag.startWidth + dx, drag.maxWidth));
+    setDraftWidthPx(clampFloatingBoardWidth(drag.startWidth + dx, drag.maxWidth));
   }, []);
 
   const handleWidthPointerUp = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     const drag = widthDragRef.current;
     if (!drag || drag.pointer !== event.pointerId) return;
     const dx = drag.edge === 'right' ? event.clientX - drag.startX : drag.startX - event.clientX;
-    const finalWidth = clampWidth(drag.startWidth + dx, drag.maxWidth);
+    const finalWidth = clampFloatingBoardWidth(drag.startWidth + dx, drag.maxWidth);
     widthDragRef.current = null;
     setDraftWidthPx(null);
     useUiStore.getState().setFloatingBoardWidthPx(finalWidth);
@@ -103,8 +120,8 @@ export function FloatingBoardOverlay({ chatAvailWidth }: { chatAvailWidth: numbe
       data-slot="floating-board-overlay"
       data-board-layout={layout}
       aria-label="悬浮实况看板"
-      className={`z-[var(--z-side-float)] flex min-h-0 max-w-[calc(100%_-_1rem)] select-none flex-col ${
-        covered ? 'absolute right-2.5 top-1' : 'relative shrink-0 pr-3 pl-2 pt-3 pb-4'
+      className={`z-[var(--z-side-float)] flex min-h-0 max-w-[calc(100%_-_2rem)] select-none flex-col ${
+        covered ? 'absolute right-6 top-1' : 'absolute top-0 right-6 bottom-0 pl-2 pt-3 pb-4'
       }`}
       style={{
         width: `${activeWidthPx}px`,

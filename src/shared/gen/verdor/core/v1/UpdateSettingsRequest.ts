@@ -12,6 +12,7 @@ export interface UpdateSettingsRequest {
   'socketPath'?: (string);
   'bambooCapabilities'?: (_verdor_core_v1_BambooCapabilitiesConfig | null);
   'updateChannel'?: (string);
+  'maxRollbackCheckpoints'?: (number);
   '_defaultProvider'?: "defaultProvider";
   '_defaultModel'?: "defaultModel";
   '_defaultThinkingLevel'?: "defaultThinkingLevel";
@@ -20,6 +21,7 @@ export interface UpdateSettingsRequest {
   '_hubEndpoint'?: "hubEndpoint";
   '_socketPath'?: "socketPath";
   '_updateChannel'?: "updateChannel";
+  '_maxRollbackCheckpoints'?: "maxRollbackCheckpoints";
 }
 
 export interface UpdateSettingsRequest__Output {
@@ -32,6 +34,7 @@ export interface UpdateSettingsRequest__Output {
   'socketPath'?: (string);
   'bambooCapabilities': (_verdor_core_v1_BambooCapabilitiesConfig__Output | null);
   'updateChannel'?: (string);
+  'maxRollbackCheckpoints'?: (number);
   '_defaultProvider'?: "defaultProvider";
   '_defaultModel'?: "defaultModel";
   '_defaultThinkingLevel'?: "defaultThinkingLevel";
@@ -40,4 +43,5 @@ export interface UpdateSettingsRequest__Output {
   '_hubEndpoint'?: "hubEndpoint";
   '_socketPath'?: "socketPath";
   '_updateChannel'?: "updateChannel";
+  '_maxRollbackCheckpoints'?: "maxRollbackCheckpoints";
 }

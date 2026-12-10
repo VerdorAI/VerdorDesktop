@@ -840,17 +840,19 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
     <section
       data-slot="welcome-stage"
       data-bootstrap-phase={bootstrapPhase}
-      className={cn(
-        'contain-panel flex h-full w-full flex-col items-center overflow-y-auto px-6',
-        isBootstrappingLayout ? 'justify-between pt-4 pb-4' : 'justify-center pb-16',
-        className,
-      )}
+      className={cn('contain-panel flex h-full w-full flex-col pr-2', className)}
     >
-      {isBootstrappingLayout ? (
-        <div
-          data-slot="welcome-bootstrap-canvas"
-          className="flex min-h-0 w-full max-w-[740px] flex-1 flex-col justify-start overflow-y-auto pt-4 pb-6"
-        >
+      <div
+        className={cn(
+          'verdor-floating-scrollbar flex min-h-0 w-full flex-1 flex-col items-center overflow-y-auto pl-6 pr-4',
+          isBootstrappingLayout ? 'justify-between pt-4 pb-4' : 'justify-center pb-16',
+        )}
+      >
+        {isBootstrappingLayout ? (
+          <div
+            data-slot="welcome-bootstrap-canvas"
+            className="verdor-floating-scrollbar flex min-h-0 w-full max-w-[740px] flex-1 flex-col justify-start overflow-y-auto pr-2 pt-4 pb-6"
+          >
           <BootstrapTimeline
             steps={bootstrapSteps}
             providerName={activeProviderDisplayName}
@@ -1059,6 +1061,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
         onManualPathChange={setManualPath}
         onSubmit={handleConfirmManualPath}
       />
+      </div>
     </section>
   );
 };

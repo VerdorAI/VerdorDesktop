@@ -27,6 +27,8 @@ import type {
   GetPluginViewInput,
   GetPluginViewResult,
   GetSessionSnapshotResponse__Output,
+  GetTurnCheckpointDiffInput,
+  GetTurnCheckpointDiffResponse__Output,
   HandshakeResponse__Output,
   HarnessConfigSummary__Output,
   HarnessInfo__Output,
@@ -45,6 +47,8 @@ import type {
   ListSessionMessagesResponse__Output,
   ListSessionsInput,
   ListSkillsInput,
+  ListTurnCheckpointsInput,
+  ListTurnCheckpointsResponse__Output,
   MentionCandidate__Output,
   ModelProviderSummary__Output,
   NoticeFrame__Output,
@@ -56,10 +60,14 @@ import type {
   ProviderPreset__Output,
   ReadPluginAssetInput,
   ReadPluginAssetResult,
+  RedoSessionInput,
+  RedoSessionResponse__Output,
   RegisteredRepo__Output,
   RegisterRepoInput,
   ResolveModelMetadataInput,
   ResolveModelMetadataResponse__Output,
+  RollbackSessionInput,
+  RollbackSessionResponse__Output,
   ScanLocalExternalPluginsInput,
   ScanLocalExternalPluginsResult,
   SendSessionCommandInput,
@@ -488,6 +496,38 @@ export class VerdorRpcFacade extends EventEmitter {
     nodeId?: string,
   ): Promise<ForkSessionResponse__Output> {
     return this.sessionService.forkSession(req, nodeId);
+  }
+
+  /** 原位无损回退对话轮次，详见 {@link SessionRpcService.rollbackSession}。 */
+  public rollbackSession(
+    req: RollbackSessionInput,
+    nodeId?: string,
+  ): Promise<RollbackSessionResponse__Output> {
+    return this.sessionService.rollbackSession(req, nodeId);
+  }
+
+  /** 原位对称重做最近回退，详见 {@link SessionRpcService.redoSession}。 */
+  public redoSession(
+    req: RedoSessionInput,
+    nodeId?: string,
+  ): Promise<RedoSessionResponse__Output> {
+    return this.sessionService.redoSession(req, nodeId);
+  }
+
+  /** 查询会话轮次检查点列表，详见 {@link SessionRpcService.listTurnCheckpoints}。 */
+  public listTurnCheckpoints(
+    req: ListTurnCheckpointsInput,
+    nodeId?: string,
+  ): Promise<ListTurnCheckpointsResponse__Output> {
+    return this.sessionService.listTurnCheckpoints(req, nodeId);
+  }
+
+  /** 查询指定轮次检查点相对当前实时工作区 Unified Diff，详见 {@link SessionRpcService.getTurnCheckpointDiff}。 */
+  public getTurnCheckpointDiff(
+    req: GetTurnCheckpointDiffInput,
+    nodeId?: string,
+  ): Promise<GetTurnCheckpointDiffResponse__Output> {
+    return this.sessionService.getTurnCheckpointDiff(req, nodeId);
   }
 
   /** 创建用户交互式 PTY 终端任务，详见 {@link BackgroundRpcService.createUserTerminal}。 */

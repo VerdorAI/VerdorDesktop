@@ -16,7 +16,11 @@ import type {
   CreateSessionInput,
   CreateSessionStreamEnvelope,
   ForkSessionInput,
+  GetTurnCheckpointDiffInput,
   ListSessionsInput,
+  ListTurnCheckpointsInput,
+  RedoSessionInput,
+  RollbackSessionInput,
   SendSessionCommandInput,
   SessionServerFrame__Output,
   SessionSnapshotRefreshEvent,
@@ -50,6 +54,10 @@ export type SessionPreloadApi = Pick<
   | 'deleteTagDefinition'
   | 'listSessionForkPoints'
   | 'forkSession'
+  | 'rollbackSession'
+  | 'redoSession'
+  | 'listTurnCheckpoints'
+  | 'getTurnCheckpointDiff'
   | 'onSessionFrame'
   | 'onSessionBootstrapFrame'
   | 'onSessionSnapshotRefresh'
@@ -97,6 +105,14 @@ export const sessionApi: SessionPreloadApi = {
     ipcRenderer.invoke(IPC_INVOKE.sessionListForkPoints, sessionId),
   forkSession: (req: ForkSessionInput) =>
     ipcRenderer.invoke(IPC_INVOKE.sessionFork, req),
+  rollbackSession: (req: RollbackSessionInput) =>
+    ipcRenderer.invoke(IPC_INVOKE.sessionRollback, req),
+  redoSession: (req: RedoSessionInput) =>
+    ipcRenderer.invoke(IPC_INVOKE.sessionRedo, req),
+  listTurnCheckpoints: (req: ListTurnCheckpointsInput) =>
+    ipcRenderer.invoke(IPC_INVOKE.sessionListTurnCheckpoints, req),
+  getTurnCheckpointDiff: (req: GetTurnCheckpointDiffInput) =>
+    ipcRenderer.invoke(IPC_INVOKE.sessionGetTurnCheckpointDiff, req),
 
   onSessionFrame: (cb) =>
     subscribeIpcEvent<SessionServerFrame__Output>(IPC_EVENTS.sessionFrame, cb),

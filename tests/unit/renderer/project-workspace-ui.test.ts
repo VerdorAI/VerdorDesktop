@@ -325,6 +325,7 @@ describe('Virtual Project Workspace UI components & route guards', () => {
           modelProvider: '',
           modelId: '',
           undoCount: 0,
+          redoCount: 0,
           projectId: 'proj-multi',
           projectHash: 'a1b2c3d4e5f60708',
           mountedRepos: sampleMounts,

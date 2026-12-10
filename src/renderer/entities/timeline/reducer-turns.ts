@@ -10,6 +10,7 @@ import {
   normalizePendingApproval,
   type PendingApproval__Output,
   type SessionServerFrame__Output,
+  type StoredMessage__Output,
 } from '@shared/types/index';
 import {
   buildContextWindow,
@@ -18,8 +19,10 @@ import {
   ensureActiveTurn,
   hasResolvedApproval,
   mapProtoTurnStatus,
+  parseTimestamp,
   withUpdatedActiveTurn,
 } from './reducer-helpers';
+import { classifyActivityStep } from './classifier';
 import {
   applyToolCallCompleted,
   applyToolCallDelta,
@@ -30,8 +33,9 @@ import {
   type ApprovalResolvedBannerItem,
   type MessageTimelineItem,
   type SessionViewState,
-  TimelineItem,
-  TimelineTurn,
+  type TimelineItem,
+  type TimelineTurn,
+  type ToolCallTimelineItem,
 } from './types';
 
 // ==============================
@@ -485,6 +489,57 @@ export function dispatchSessionFrameEvent(
       };
     }
 
+    case 'sessionRolledBack': {
+      const ev = frame.sessionRolledBack;
+      const isFilesOnly =
+        ev?.mode === 'ROLLBACK_MODE_FILES_ONLY' || (ev?.mode as unknown) === 3;
+      const removedIds = new Set(ev?.rolledBackTurnIds ?? []);
+      const nextCommitted = isFilesOnly
+        ? prev.committedTurns
+        : prev.committedTurns.filter((t) => !removedIds.has(t.turnId));
+      const nextActive =
+        !isFilesOnly && prev.activeTurn && removedIds.has(prev.activeTurn.turnId)
+          ? null
+          : prev.activeTurn;
+      const nextSession = prev.session
+        ? {
+            ...prev.session,
+            latestSeq: nextLatestSeq,
+            undoCount: ev?.undoCount ?? prev.session.undoCount,
+            redoCount: ev?.redoCount ?? prev.session.redoCount,
+          }
+        : null;
+      return withUpdatedActiveTurn(prev, nextCommitted, nextActive, {
+        latestSeq: nextLatestSeq,
+        session: nextSession,
+        lastError: null,
+      });
+    }
+
+    case 'sessionRedone': {
+      const ev = frame.sessionRedone;
+      const restoredMsgs = ev?.restoredMessages ?? [];
+      const restoredTurns = buildRestoredTimelineTurns(restoredMsgs);
+      const existingIds = new Set(prev.committedTurns.map((t) => t.turnId));
+      const mergedCommitted = [
+        ...prev.committedTurns,
+        ...restoredTurns.filter((t) => !existingIds.has(t.turnId)),
+      ];
+      const nextSession = prev.session
+        ? {
+            ...prev.session,
+            latestSeq: nextLatestSeq,
+            undoCount: ev?.undoCount ?? prev.session.undoCount,
+            redoCount: ev?.redoCount ?? prev.session.redoCount,
+          }
+        : null;
+      return withUpdatedActiveTurn(prev, mergedCommitted, prev.activeTurn, {
+        latestSeq: nextLatestSeq,
+        session: nextSession,
+        lastError: null,
+      });
+    }
+
     default:
       // 安全忽略未来扩展的未知 oneof 事件分支（遵守 design/0001 演进规范）
       return { ...prev, latestSeq: nextLatestSeq };
@@ -592,4 +647,130 @@ function appendStreamDeltaItem(
     { ...activeTurn, items: nextItems },
     { latestSeq: nextLatestSeq },
   );
+}
+
+// 将 SessionRedoneEvent 携带的结构化 StoredMessage 列表轻量还原为可渲染的 TimelineTurn 列表（零循环依赖）。
+function buildRestoredTimelineTurns(messages: readonly StoredMessage__Output[]): TimelineTurn[] {
+  if (!messages.length) return [];
+  const turnMap = new Map<string, { turnId: string; startedUnixMs: number; items: TimelineItem[] }>();
+  const turnOrder: string[] = [];
+
+  for (const msg of messages) {
+    const tid = msg.turnId || `turn-restored-${msg.seq || msg.messageId}`;
+    const msgTs = parseTimestamp(msg.createdUnixMs);
+    let bucket = turnMap.get(tid);
+    if (!bucket) {
+      bucket = {
+        turnId: tid,
+        startedUnixMs: msgTs,
+        items: [],
+      };
+      turnMap.set(tid, bucket);
+      turnOrder.push(tid);
+    }
+
+    const blocks = msg.blocks ?? [];
+    if (msg.role === 'MESSAGE_ROLE_USER') {
+      const textParts: string[] = [];
+      const attachments: Array<{
+        name: string;
+        mimeType: string;
+        kind: 'image' | 'file_link' | 'inline_file';
+        localPath: string;
+        sizeBytes: number;
+      }> = [];
+      for (const b of blocks) {
+        if (b.block === 'text' && b.text?.text) {
+          textParts.push(b.text.text);
+        } else if (b.block === 'attachment' && b.attachment) {
+          const k = b.attachment.kind;
+          attachments.push({
+            name: b.attachment.name || '',
+            mimeType: b.attachment.mimeType || '',
+            kind:
+              k === 'ATTACHMENT_KIND_IMAGE'
+                ? 'image'
+                : k === 'ATTACHMENT_KIND_INLINE_FILE'
+                  ? 'inline_file'
+                  : 'file_link',
+            localPath: b.attachment.localPath || '',
+            sizeBytes: Number(b.attachment.sizeBytes ?? 0) || 0,
+          });
+        }
+      }
+      bucket.items.push({
+        id: msg.messageId || `user-${tid}-${msg.seq}`,
+        kind: 'user',
+        turnId: tid,
+        text: textParts.join('\n'),
+        ...(attachments.length > 0 ? { attachments } : {}),
+        timestampUnixMs: msgTs,
+      });
+    } else if (msg.role === 'MESSAGE_ROLE_ASSISTANT') {
+      const toolIdxMap = new Map<string, number>();
+      blocks.forEach((b, idx) => {
+        if (b.block === 'thinking' && b.thinking?.thinking) {
+          bucket!.items.push({
+            id: `thinking-${msg.messageId || tid}-${idx}`,
+            kind: 'thinking',
+            turnId: tid,
+            text: b.thinking.thinking,
+            timestampUnixMs: msgTs,
+          });
+        } else if (b.block === 'text' && b.text?.text) {
+          bucket!.items.push({
+            id: `assistant-${msg.messageId || tid}-${idx}`,
+            kind: 'assistant',
+            turnId: tid,
+            text: b.text.text,
+            timestampUnixMs: msgTs,
+          });
+        } else if (b.block === 'toolUse' && b.toolUse) {
+          const toolName = b.toolUse.toolName || 'tool';
+          const inputJson = b.toolUse.inputJson || '{}';
+          const callId = b.toolUse.toolCallId || `${tid}-${idx}`;
+          const item: ToolCallTimelineItem = {
+            id: `tool-${callId}`,
+            kind: 'tool_call',
+            turnId: tid,
+            toolCallId: callId,
+            toolName,
+            inputJson,
+            output: '',
+            isError: false,
+            status: 'completed',
+            activity: classifyActivityStep(toolName, inputJson),
+            timestampUnixMs: msgTs,
+          };
+          toolIdxMap.set(callId, bucket!.items.length);
+          bucket!.items.push(item);
+        } else if (b.block === 'toolResult' && b.toolResult) {
+          const pos = toolIdxMap.get(b.toolResult.toolCallId);
+          if (pos !== undefined) {
+            const existing = bucket!.items[pos];
+            if (existing && existing.kind === 'tool_call') {
+              const isError = Boolean(b.toolResult.isError);
+              bucket!.items[pos] = {
+                ...existing,
+                output: b.toolResult.output || '',
+                isError,
+                status: 'completed',
+                activity: classifyActivityStep(existing.toolName, existing.inputJson),
+              };
+            }
+          }
+        }
+      });
+    }
+  }
+
+  return turnOrder.map((id) => {
+    const b = turnMap.get(id)!;
+    return {
+      turnId: b.turnId,
+      status: 'completed',
+      startedUnixMs: b.startedUnixMs,
+      items: b.items,
+    };
+  });
 }

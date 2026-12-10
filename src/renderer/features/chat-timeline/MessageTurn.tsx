@@ -5,19 +5,26 @@ import {
   ChevronRight,
   Copy,
   CornerDownRight,
+  Eye,
+  FileCode2,
   FileText,
   GitFork,
   History,
   Image as ImageIcon,
   Layers,
   MessageCircleQuestion,
+  MessageSquareText,
+  RotateCcw,
   Terminal,
   Zap,
 } from 'lucide-react';
 import type {
   HarnessCapabilities__Output,
   PendingApproval__Output,
+  RollbackMode,
+  TurnCheckpointSummary__Output,
 } from '@shared/types/index';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { evaluateHarnessFeature } from '@/entities/harness/capabilities';
 import type {
   LiveActivityPhase,
@@ -138,6 +145,14 @@ export interface MessageTurnProps {
   canFork?: boolean;
   /** 点击「从此处分叉新对话」时触发的回调（传入所在轮次与候选用户消息正文）。 */
   onForkFromTurn?: (turn: TimelineTurn, userText?: string) => void;
+  /** 是否允许原位回退至此轮对话并重新编辑（受 `supportsConversationRollback` 与空闲状态门控）。 */
+  canRollback?: boolean;
+  /** 是否允许将工作区文件还原至此轮执行前检查点（受 `supportsCheckpointUndo` 与空闲状态门控）。 */
+  canRollbackFiles?: boolean;
+  /** 当前轮次对应的服务端检查点摘要（含累计变更文件数与增删行统计）。 */
+  checkpointSummary?: TurnCheckpointSummary__Output | null;
+  /** 选择回退模式后触发的回调（支持同时回退对话与文件、仅回退对话或仅还原文件）。 */
+  onRollbackToTurn?: (turn: TimelineTurn, mode?: RollbackMode) => void;
   /** 纯对话主区当前生效的视觉风格（`design/0019`）。 */
   chatStageStyle?: ChatStageStyle;
   /** 活跃轮次当前推导出的实时工作阶段（仅精密手账左时间码列使用）。 */
@@ -172,11 +187,16 @@ export const MessageTurn = React.memo(function MessageTurn({
   onOpenCheckpoints,
   canFork = false,
   onForkFromTurn,
+  canRollback = false,
+  canRollbackFiles = false,
+  checkpointSummary = null,
+  onRollbackToTurn,
   chatStageStyle = 'quiet-tactile',
   livePhase,
   className,
 }: MessageTurnProps) {
   const [copied, setCopied] = React.useState(false);
+  const [rollbackMenuOpen, setRollbackMenuOpen] = React.useState(false);
   const [submittedQuestionIds, setSubmittedQuestionIds] = React.useState<readonly string[]>([]);
 
   const segments = React.useMemo(() => groupTurnSegments(turn.items), [turn.items]);
@@ -233,13 +253,14 @@ export const MessageTurn = React.memo(function MessageTurn({
   }, [assistantPlainText]);
 
   const handleOpenCheckpoints = React.useCallback(() => {
-    if (!checkpointEval.supported) return;
+    if (!checkpointEval.supported && !canRollbackFiles) return;
+    setRollbackMenuOpen(false);
     if (onOpenCheckpoints) {
       onOpenCheckpoints();
       return;
     }
-    useWorkspaceStore.getState().openRightSideForDiff(null, 0);
-  }, [checkpointEval.supported, onOpenCheckpoints]);
+    useWorkspaceStore.getState().openRightSideForCheckpoint(turn.turnId, 0);
+  }, [canRollbackFiles, checkpointEval.supported, onOpenCheckpoints, turn.turnId]);
 
   const hasPendingApprovals = Boolean(pendingApprovals && pendingApprovals.length > 0);
   const pendingQuestion = React.useMemo(() => {
@@ -405,19 +426,160 @@ export const MessageTurn = React.memo(function MessageTurn({
           }
 
           const forkCandidateText = deltaPrefix ? deltaPrefix.body : seg.item.text;
+          const effectiveCanConv = checkpointSummary
+            ? checkpointSummary.canRollbackConversation && canRollback
+            : canRollback;
+          const effectiveCanFiles = checkpointSummary
+            ? checkpointSummary.canRollbackFiles && (canRollbackFiles || checkpointEval.supported)
+            : canRollbackFiles || checkpointEval.supported;
+          const effectiveCanBoth = effectiveCanConv && effectiveCanFiles;
+          const showRollbackBtn =
+            (effectiveCanConv || effectiveCanFiles) && Boolean(onRollbackToTurn) && !isActiveTurn;
+          const showForkBtn = canFork && Boolean(onForkFromTurn);
+          const filesChanged = checkpointSummary?.cumulativeFilesChanged ?? 0;
+          const additions = checkpointSummary?.cumulativeAdditions ?? 0;
+          const deletions = checkpointSummary?.cumulativeDeletions ?? 0;
+
+          const selectRollbackMode = (mode: RollbackMode) => {
+            setRollbackMenuOpen(false);
+            onRollbackToTurn?.(turn, mode);
+          };
+
           const renderForkButton = (alignClassName: string) =>
-            canFork && onForkFromTurn ? (
-              <div className={cn('mt-1 flex', alignClassName)}>
-                <button
-                  type="button"
-                  data-slot="user-turn-fork-btn"
-                  onClick={() => onForkFromTurn(turn, forkCandidateText)}
-                  title="从该条用户消息分叉开启新对话"
-                  className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-muted-foreground opacity-0 transition-opacity duration-150 select-none group-hover:opacity-100 focus-visible:opacity-100 hover:bg-accent hover:text-foreground cursor-pointer"
-                >
-                  <GitFork className="size-3" strokeWidth={1.75} />
-                  <span>从此处分叉新对话</span>
-                </button>
+            showRollbackBtn || showForkBtn ? (
+              <div className={cn('mt-1 flex items-center gap-1', alignClassName)}>
+                {showRollbackBtn ? (
+                  <Popover open={rollbackMenuOpen} onOpenChange={setRollbackMenuOpen}>
+                    <PopoverTrigger asChild>
+                      <button
+                        type="button"
+                        data-slot="user-turn-rollback-btn"
+                        title="回退对话或还原工作区文件至此轮"
+                        className={cn(
+                          'inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-muted-foreground transition-opacity duration-150 select-none group-hover:opacity-100 focus-visible:opacity-100 hover:bg-accent hover:text-foreground cursor-pointer',
+                          rollbackMenuOpen ? 'bg-accent text-foreground opacity-100' : 'opacity-0',
+                        )}
+                      >
+                        <RotateCcw className="size-3" strokeWidth={1.75} />
+                        <span>回退至此</span>
+                      </button>
+                    </PopoverTrigger>
+                    <PopoverContent
+                      align="end"
+                      sideOffset={6}
+                      data-slot="turn-rollback-popover"
+                      className="w-[268px] p-1.5 select-none"
+                    >
+                      {(effectiveCanFiles || checkpointSummary) ? (
+                        <div
+                          data-slot="turn-rollback-summary"
+                          className="mb-1 flex items-center justify-between gap-2 rounded-md bg-muted/55 px-2.5 py-1.5 text-[11.5px]"
+                        >
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            <span className="truncate font-medium text-foreground">
+                              {filesChanged > 0 ? `影响 ${filesChanged} 个文件` : '工作区无文件变动'}
+                            </span>
+                            {filesChanged > 0 ? (
+                              <span className="shrink-0 font-mono text-[10.5px] tabular">
+                                <span className="text-emerald">+{additions}</span>
+                                <span className="text-muted-foreground"> / </span>
+                                <span className="text-destructive">-{deletions}</span>
+                              </span>
+                            ) : null}
+                          </div>
+                          {effectiveCanFiles ? (
+                            <button
+                              type="button"
+                              data-slot="turn-rollback-preview-diff-btn"
+                              onClick={handleOpenCheckpoints}
+                              className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-primary tx-fast hover:bg-primary/10 cursor-pointer"
+                            >
+                              <Eye className="size-3" strokeWidth={1.75} />
+                              <span>预览变更</span>
+                            </button>
+                          ) : null}
+                        </div>
+                      ) : null}
+
+                      <div role="menu" aria-label="回退方式" className="flex flex-col gap-0.5">
+                        <button
+                          type="button"
+                          role="menuitem"
+                          data-slot="turn-rollback-mode-both"
+                          disabled={!effectiveCanBoth}
+                          onClick={() => selectRollbackMode('ROLLBACK_MODE_CONVERSATION_AND_FILES')}
+                          className="flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left tx-fast hover:bg-accent disabled:pointer-events-none disabled:opacity-45 cursor-pointer"
+                        >
+                          <RotateCcw className="mt-0.5 size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
+                          <div className="min-w-0 flex-1">
+                            <div className="text-[12.5px] font-medium text-foreground">
+                              回退对话与文件
+                            </div>
+                            <div className="text-[11px] leading-snug text-muted-foreground">
+                              撤回此轮起对话并还原修改的文件
+                            </div>
+                          </div>
+                        </button>
+
+                        <button
+                          type="button"
+                          role="menuitem"
+                          data-slot="turn-rollback-mode-chat"
+                          disabled={!effectiveCanConv}
+                          onClick={() => selectRollbackMode('ROLLBACK_MODE_CONVERSATION_ONLY')}
+                          className="flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left tx-fast hover:bg-accent disabled:pointer-events-none disabled:opacity-45 cursor-pointer"
+                        >
+                          <MessageSquareText
+                            className="mt-0.5 size-3.5 shrink-0 text-muted-foreground"
+                            strokeWidth={1.75}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="text-[12.5px] font-medium text-foreground">
+                              仅回退对话
+                            </div>
+                            <div className="text-[11px] leading-snug text-muted-foreground">
+                              重编辑此轮发言，保留当前磁盘文件
+                            </div>
+                          </div>
+                        </button>
+
+                        <button
+                          type="button"
+                          role="menuitem"
+                          data-slot="turn-rollback-mode-files"
+                          disabled={!effectiveCanFiles}
+                          onClick={() => selectRollbackMode('ROLLBACK_MODE_FILES_ONLY')}
+                          className="flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left tx-fast hover:bg-accent disabled:pointer-events-none disabled:opacity-45 cursor-pointer"
+                        >
+                          <FileCode2
+                            className="mt-0.5 size-3.5 shrink-0 text-muted-foreground"
+                            strokeWidth={1.75}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="text-[12.5px] font-medium text-foreground">
+                              仅还原文件
+                            </div>
+                            <div className="text-[11px] leading-snug text-muted-foreground">
+                              还原文件至本轮前，保留全部对话记录
+                            </div>
+                          </div>
+                        </button>
+                      </div>
+                    </PopoverContent>
+                  </Popover>
+                ) : null}
+                {showForkBtn ? (
+                  <button
+                    type="button"
+                    data-slot="user-turn-fork-btn"
+                    onClick={() => onForkFromTurn?.(turn, forkCandidateText)}
+                    title="从该条用户消息分叉开启新对话"
+                    className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-muted-foreground opacity-0 transition-opacity duration-150 select-none group-hover:opacity-100 focus-visible:opacity-100 hover:bg-accent hover:text-foreground cursor-pointer"
+                  >
+                    <GitFork className="size-3" strokeWidth={1.75} />
+                    <span>从此处分叉新对话</span>
+                  </button>
+                ) : null}
               </div>
             ) : null;
 
@@ -650,11 +812,15 @@ export const MessageTurn = React.memo(function MessageTurn({
           <button
             type="button"
             onClick={handleOpenCheckpoints}
-            disabled={!checkpointEval.supported}
-            title={checkpointEval.reason ?? '查看与回退检查点'}
+            disabled={!checkpointEval.supported && !canRollbackFiles}
+            title={
+              checkpointEval.supported || canRollbackFiles
+                ? '在右侧预览本轮检查点与文件变更'
+                : '当前对话暂无文件检查点'
+            }
             className={cn(
-              'flex h-7 items-center gap-1 rounded-md px-2 text-[12px] tx-fast',
-              checkpointEval.supported
+              'flex h-7 items-center gap-1 rounded-md px-2 text-[12px] tx-fast select-none',
+              checkpointEval.supported || canRollbackFiles
                 ? 'cursor-pointer hover:bg-accent hover:text-foreground'
                 : 'cursor-not-allowed opacity-45',
             )}

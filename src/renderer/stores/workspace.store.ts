@@ -209,9 +209,11 @@ export interface WorkspaceStoreState {
   /** 最近一次加载工作区 Git 信息失败的错误描述；无错误时为 `null`。 */
   lastError: string | null;
 
-  /** Git 右侧模块扩展状态（`design/0009`）。 */
+  /** Git 右侧模块扩展状态（`design/0009`、`design/0043`）。 */
   gitSubView: GitSubView;
   gitTargetRoot: string | null;
+  selectedCheckpointTurnId: string | null;
+  checkpointRevision: number;
   diffFilter: GitDiffFilter;
   diffViewMode: GitDiffViewMode;
   selectedDiffStaged: boolean;
@@ -296,6 +298,12 @@ export interface WorkspaceStoreState {
    * @param paneIdx - 目标右侧栏分栏索引（`0` 主卡片 / `1` 下半卡片）；默认 `0`
    */
   openRightSideForDiff: (filePath?: string | null, paneIdx?: 0 | 1) => void;
+  /**
+   * 跨侧联动：在右侧栏目标分栏打开 Git 模块「检查点」标签页，并聚焦预览指定回合检查点变更（`design/0043`）。
+   */
+  openRightSideForCheckpoint: (turnId?: string | null, paneIdx?: 0 | 1) => void;
+  /** 递增检查点状态版本号，驱动对话时间轴与右侧检查点面板重新拉取最新摘要。 */
+  bumpCheckpointRevision: () => void;
   /**
    * 跨侧联动：在右侧栏目标分栏打开文件系统模块；若提供 `filePath` 则结合当前会话工作区与虚拟项目
    * 挂载上下文解析相对链接/跨挂载路径并展开内容预览 Sheet；越界或未授权路径将友好提示而不发起无效 RPC。
@@ -816,6 +824,8 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
     lastError: null,
     gitSubView: 'changes',
     gitTargetRoot: null,
+    selectedCheckpointTurnId: null,
+    checkpointRevision: 0,
     diffFilter: 'all',
     diffViewMode: 'auto',
     selectedDiffStaged: false,
@@ -1211,6 +1221,21 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       } else {
         set({ inspectorTab: 'diff' });
       }
+    },
+
+    openRightSideForCheckpoint: (turnId, paneIdx = 0) => {
+      const ui = useUiStore.getState();
+      ui.collapsePaneSheet(paneIdx);
+      ui.openModuleInPane(paneIdx, 'git');
+      set({
+        gitSubView: 'checkpoints',
+        inspectorTab: 'checkpoints',
+        selectedCheckpointTurnId: turnId?.trim() ? turnId.trim() : null,
+      });
+    },
+
+    bumpCheckpointRevision: () => {
+      set((prev) => ({ checkpointRevision: prev.checkpointRevision + 1 }));
     },
 
     openRightSideForFile: (filePath, paneIdx = 0, options) => {
@@ -1803,6 +1828,8 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         lastError: null,
         gitSubView: 'changes',
         gitTargetRoot: null,
+        selectedCheckpointTurnId: null,
+        checkpointRevision: 0,
         diffFilter: 'all',
         diffViewMode: 'auto',
         selectedDiffStaged: false,

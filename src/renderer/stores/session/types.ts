@@ -8,6 +8,10 @@ import type {
   ForkSessionInput,
   ForkSessionResponse__Output,
   NoticeFrame__Output,
+  RedoSessionInput,
+  RedoSessionResponse__Output,
+  RollbackSessionInput,
+  RollbackSessionResponse__Output,
   SendSessionCommandInput,
   SendSessionCommandResponse__Output,
   SessionServerFrame__Output,
@@ -274,7 +278,11 @@ export interface SessionStoreState {
   ) => Promise<{ steering: string[]; followUp: string[] } | null>;
   /** 从指定历史位置分叉平行顶层对话，并自动切换激活至新分叉会话。 */
   forkFromSession: (req: ForkSessionInput) => Promise<ForkSessionResponse__Output>;
-  /** 读取并一次性清除指定分叉新会话的预填草稿文本。 */
+  /** 原位无损回退指定会话轮次（Inclusive），自动将撤回轮用户输入写入待消费草稿槽位。 */
+  rollbackSession: (req: RollbackSessionInput) => Promise<RollbackSessionResponse__Output>;
+  /** 原位无损恢复最近一次回退的对话轮次。 */
+  redoSession: (req: RedoSessionInput) => Promise<RedoSessionResponse__Output>;
+  /** 读取并一次性清除指定分叉或回退会话的预填草稿文本。 */
   consumeForkDraftPrompt: (sessionId: string) => string | undefined;
   /**
    * 将流式下行帧写入 20ms 合流批处理器；非当前激活会话的帧将被自动丢弃。

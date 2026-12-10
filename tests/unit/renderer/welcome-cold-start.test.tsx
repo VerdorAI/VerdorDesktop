@@ -61,6 +61,7 @@ function makeSessionSummary(id = 'sess-cold-1'): SessionSummary__Output {
     modelProvider: 'google',
     modelId: 'gemini-4',
     undoCount: 0,
+    redoCount: 0,
     projectId: 'proj-1',
     projectHash: '310178367b5f5653',
     mountedRepos: [],

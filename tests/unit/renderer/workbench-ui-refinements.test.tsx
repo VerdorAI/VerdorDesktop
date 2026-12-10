@@ -173,6 +173,7 @@ function makeSession(overrides: Partial<SessionSummary__Output> = {}): SessionSu
     modelProvider: 'anthropic',
     modelId: 'claude-sonnet-4-6',
     undoCount: 0,
+    redoCount: 0,
     projectId: '',
     projectHash: '',
     mountedRepos: [],

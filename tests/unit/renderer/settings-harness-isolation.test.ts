@@ -244,6 +244,7 @@ const SAMPLE_HARNESSES: HarnessInfo__Output[] = [
       supportsSessionFork: true,
       supportsQueueControl: true,
       supportsStructuredUiPrompt: true,
+      supportsConversationRollback: false,
     },
   },
   {
@@ -268,6 +269,7 @@ const SAMPLE_HARNESSES: HarnessInfo__Output[] = [
       supportsSessionFork: false,
       supportsQueueControl: false,
       supportsStructuredUiPrompt: false,
+      supportsConversationRollback: false,
     },
   },
   {
@@ -292,6 +294,7 @@ const SAMPLE_HARNESSES: HarnessInfo__Output[] = [
       supportsSessionFork: false,
       supportsQueueControl: false,
       supportsStructuredUiPrompt: false,
+      supportsConversationRollback: false,
     },
   },
 ];

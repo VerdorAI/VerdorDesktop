@@ -126,6 +126,7 @@ const PI_READY_HARNESS: HarnessInfo__Output = {
     supportsSessionFork: true,
     supportsQueueControl: true,
     supportsStructuredUiPrompt: true,
+    supportsConversationRollback: false,
   },
 };
 
@@ -475,6 +476,7 @@ describe('Pi 1.7.0 full adaptation (Wave 2A)', () => {
       sessionId: 'sess-fork-1',
       title: '分支方案验证',
       forkedFromSessionId: 'sess-origin-1',
+      redoCount: 0,
     });
 
     useSessionStore.setState({ sessions: [origin, forked] });

@@ -83,6 +83,14 @@ export const IPC_INVOKE = {
   sessionListForkPoints: 'verdor:session:list-fork-points',
   /** SessionService：从指定历史锚点或分支末梢分叉出平行顶层新会话。 */
   sessionFork: 'verdor:session:fork',
+  /** SessionService：原位三模态回退指定轮次（对话 / 文件 / 对话与文件）并返回重编辑预填载荷。 */
+  sessionRollback: 'verdor:session:rollback',
+  /** SessionService：原位对称恢复最近回退的对话轮次与/或工作区文件。 */
+  sessionRedo: 'verdor:session:redo',
+  /** SessionService：查询会话各轮次检查点摘要、累计文件变更统计与外部手改状态。 */
+  sessionListTurnCheckpoints: 'verdor:session:list-turn-checkpoints',
+  /** SessionService：查询指定轮次检查点相对当前实时工作区文件的 Unified Diff 对比。 */
+  sessionGetTurnCheckpointDiff: 'verdor:session:get-turn-checkpoint-diff',
 
   /** BackgroundService：在工作区创建用户交互式 PTY 终端任务。 */
   backgroundCreateTerminal: 'verdor:background:create-terminal',

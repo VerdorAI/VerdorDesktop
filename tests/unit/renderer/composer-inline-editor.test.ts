@@ -577,6 +577,7 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
         bambooCapabilities: null,
         updateChannel: '',
         allowRemoteUpdate: false,
+        maxRollbackCheckpoints: 20,
         harnesses: [],
         providers: [
           {
@@ -742,6 +743,7 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
             modelProvider: '',
             modelId: 'gemini-3-pro',
             undoCount: 0,
+            redoCount: 0,
             projectId: '',
             projectHash: '',
             mountedRepos: [],
@@ -1073,6 +1075,7 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
         bambooCapabilities: null,
         updateChannel: '',
         allowRemoteUpdate: false,
+        maxRollbackCheckpoints: 20,
         harnesses: [],
         providers: [
           {

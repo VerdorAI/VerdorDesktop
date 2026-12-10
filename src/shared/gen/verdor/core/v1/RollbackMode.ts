@@ -1,0 +1,20 @@
+// Original file: proto/verdor/core/v1/session.proto
+
+export const RollbackMode = {
+  ROLLBACK_MODE_UNSPECIFIED: 'ROLLBACK_MODE_UNSPECIFIED',
+  ROLLBACK_MODE_CONVERSATION_ONLY: 'ROLLBACK_MODE_CONVERSATION_ONLY',
+  ROLLBACK_MODE_CONVERSATION_AND_FILES: 'ROLLBACK_MODE_CONVERSATION_AND_FILES',
+  ROLLBACK_MODE_FILES_ONLY: 'ROLLBACK_MODE_FILES_ONLY',
+} as const;
+
+export type RollbackMode =
+  | 'ROLLBACK_MODE_UNSPECIFIED'
+  | 0
+  | 'ROLLBACK_MODE_CONVERSATION_ONLY'
+  | 1
+  | 'ROLLBACK_MODE_CONVERSATION_AND_FILES'
+  | 2
+  | 'ROLLBACK_MODE_FILES_ONLY'
+  | 3
+
+export type RollbackMode__Output = typeof RollbackMode[keyof typeof RollbackMode]

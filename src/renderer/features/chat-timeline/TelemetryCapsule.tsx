@@ -24,6 +24,8 @@ export interface TelemetryCapsuleProps {
   readonly planEntries?: readonly FloatingPlanEntry[];
   /** 附加到最外层定位容器的类名。 */
   readonly className?: string;
+  /** 附加到最外层定位容器的内联样式（如悬浮看板独立占列时的右侧居中避让）。 */
+  readonly style?: React.CSSProperties;
 }
 
 // ==============================
@@ -38,7 +40,7 @@ export interface TelemetryCapsuleProps {
  * - 点击后以玻璃态弹层展示实时运行细节与当前执行计划清单，同时通知 `useUiStore` 遮挡计数保护原生内嵌视图。
  */
 export const TelemetryCapsule: React.FC<TelemetryCapsuleProps> = React.memo(
-  function TelemetryCapsule({ planEntries = [], className }) {
+  function TelemetryCapsule({ planEntries = [], className, style }) {
     const [open, setOpen] = React.useState(false);
     const [aborting, setAborting] = React.useState(false);
 
@@ -96,6 +98,7 @@ export const TelemetryCapsule: React.FC<TelemetryCapsuleProps> = React.memo(
     return (
       <div
         data-slot="telemetry-capsule-anchor"
+        style={style}
         className={cn(
           'pointer-events-none absolute inset-x-0 top-2.5 z-[var(--z-local-float)] flex justify-center px-4',
           className,

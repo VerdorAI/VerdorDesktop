@@ -2,14 +2,26 @@ import * as React from 'react';
 import { AlertTriangle, ArrowDown, Loader2, RefreshCw, X } from 'lucide-react';
 import { VirtualList, type VirtualListHandle } from '@/components/common/VirtualList';
 import { VerdorBrandIcon } from '@/components/icons/index';
+import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { evaluateHarnessFeature } from '@/entities/harness/capabilities';
 import type { TimelineTurn } from '@/entities/timeline/index';
+import type { RollbackMode, TurnCheckpointSummary__Output } from '@shared/types/index';
 import { cn } from '@/lib/utils';
 import { isAskUserQuestionToolName } from '@/features/approval/index';
 import { getVerdorClient } from '@/platform';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
+import { useWorkspaceStore } from '@/stores/workspace.store';
 import { ActiveTurnTail } from './ActiveTurnTail';
 import { BootstrapTimeline } from './BootstrapTimeline';
 import { MessageTurn } from './MessageTurn';
@@ -32,6 +44,8 @@ export interface ChatTimelineProps {
   onOpenCheckpoints?: () => void;
   /** 是否存在顶部悬浮执行计划胶囊；为 `true` 时自动为滚动容器预留顶部安全留白。 */
   hasFloatingPlan?: boolean;
+  /** 右侧悬浮实况看板处于独立占列模式（`column`）时需为内部内容让出的右侧占位宽度（像素）。 */
+  columnBoardReservePx?: number;
   /** 附加到最外层滚动容器的自定义样式类名。 */
   className?: string;
 }
@@ -58,6 +72,7 @@ export function ChatTimeline({
   onOpenDiff,
   onOpenCheckpoints,
   hasFloatingPlan = false,
+  columnBoardReservePx = 0,
   className,
 }: ChatTimelineProps) {
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
@@ -79,6 +94,17 @@ export function ChatTimeline({
   const harnesses = useConnectionStore((s) => s.connection.harnesses);
   const chatStageStyle = useUiStore((s) => s.chatStageStyle);
   const pushToast = useUiStore((s) => s.pushToast);
+  const checkpointRevision = useWorkspaceStore((s) => s.checkpointRevision);
+
+  const [checkpointByTurnId, setCheckpointByTurnId] = React.useState<
+    ReadonlyMap<string, TurnCheckpointSummary__Output>
+  >(() => new Map());
+  const [externalDriftFiles, setExternalDriftFiles] = React.useState<readonly string[]>([]);
+  const [pendingDriftConfirm, setPendingDriftConfirm] = React.useState<{
+    readonly turn: TimelineTurn;
+    readonly mode: RollbackMode;
+  } | null>(null);
+  const [confirmingForceRollback, setConfirmingForceRollback] = React.useState(false);
 
   const mountedRef = React.useRef(true);
   const activeSessionIdRef = React.useRef(activeSessionId);
@@ -150,6 +176,122 @@ export function ChatTimeline({
     },
     [hasActiveTurn, pushToast],
   );
+
+  const effectiveCaps = capabilities ?? sessionSummary?.harnessCapabilities ?? null;
+
+  const canRollbackSession = React.useMemo(() => {
+    if (!activeSessionId || hasActiveTurn || pendingApprovals.length > 0) return false;
+    return Boolean(effectiveCaps?.supportsConversationRollback);
+  }, [activeSessionId, effectiveCaps?.supportsConversationRollback, hasActiveTurn, pendingApprovals.length]);
+
+  const canRollbackFilesSession = React.useMemo(() => {
+    if (!activeSessionId || hasActiveTurn || pendingApprovals.length > 0) return false;
+    return Boolean(effectiveCaps?.supportsCheckpointUndo);
+  }, [activeSessionId, effectiveCaps?.supportsCheckpointUndo, hasActiveTurn, pendingApprovals.length]);
+
+  // 空闲态下按需同步会话检查点摘要，驱动三模态回退菜单的文件计数与外部手改提示（零外部进程唤醒）。
+  React.useEffect(() => {
+    if (!activeSessionId || hasActiveTurn || (!effectiveCaps?.supportsCheckpointUndo && !effectiveCaps?.supportsConversationRollback)) {
+      if (!activeSessionId) {
+        setCheckpointByTurnId(new Map());
+        setExternalDriftFiles([]);
+      }
+      return;
+    }
+    let cancelled = false;
+    const client = getVerdorClient();
+    if (typeof client.listTurnCheckpoints !== 'function') {
+      return;
+    }
+    void client
+      .listTurnCheckpoints({ sessionId: activeSessionId, includeFileList: false })
+      .then((resp) => {
+        if (cancelled || activeSessionIdRef.current !== activeSessionId) return;
+        const nextMap = new Map<string, TurnCheckpointSummary__Output>();
+        for (const item of resp.checkpoints ?? []) {
+          if (item.turnId) {
+            nextMap.set(item.turnId, item);
+          }
+        }
+        setCheckpointByTurnId(nextMap);
+        setExternalDriftFiles(resp.hasExternalUncommittedDrift ? resp.externalDriftFiles ?? [] : []);
+      })
+      .catch(() => {
+        // 静默降级：即使旧版节点未实现检查点列表查询，亦不阻塞基础对话回退操作。
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    activeSessionId,
+    checkpointRevision,
+    committedTurns.length,
+    effectiveCaps?.supportsCheckpointUndo,
+    effectiveCaps?.supportsConversationRollback,
+    hasActiveTurn,
+  ]);
+
+  const executeRollbackToTurn = React.useCallback(
+    async (turn: TimelineTurn, requestedMode?: RollbackMode, force = false) => {
+      const targetSessionId = activeSessionIdRef.current;
+      if (!targetSessionId || hasActiveTurn) return;
+      const resolvedMode: RollbackMode =
+        requestedMode ??
+        (canRollbackSession && canRollbackFilesSession
+          ? 'ROLLBACK_MODE_CONVERSATION_AND_FILES'
+          : canRollbackSession
+            ? 'ROLLBACK_MODE_CONVERSATION_ONLY'
+            : 'ROLLBACK_MODE_FILES_ONLY');
+      try {
+        const res = await useSessionStore.getState().rollbackSession({
+          sessionId: targetSessionId,
+          targetTurnId: turn.turnId,
+          mode: resolvedMode,
+          force,
+        });
+        const count = Math.max(1, res.rolledBackTurns || 1);
+        const filesCount = res.restoredFilesCount ?? 0;
+        if (resolvedMode === 'ROLLBACK_MODE_FILES_ONLY') {
+          pushToast(`已还原 ${filesCount} 个工作区文件，对话记录保持不变`);
+        } else if (resolvedMode === 'ROLLBACK_MODE_CONVERSATION_AND_FILES') {
+          pushToast(`已回退 ${count} 轮对话并还原 ${filesCount} 个文件，可随时恢复`);
+        } else {
+          pushToast(`已回退 ${count} 轮对话，可在下方修改后重发或随时恢复`);
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (
+          !force &&
+          resolvedMode !== 'ROLLBACK_MODE_CONVERSATION_ONLY' &&
+          (msg.includes('external edits') || msg.includes('外部手动修改'))
+        ) {
+          setPendingDriftConfirm({ turn, mode: resolvedMode });
+          return;
+        }
+        pushToast(err instanceof Error ? err.message : '回退操作失败', 'error');
+      }
+    },
+    [canRollbackFilesSession, canRollbackSession, hasActiveTurn, pushToast],
+  );
+
+  const handleRollbackToTurn = React.useCallback(
+    (turn: TimelineTurn, mode?: RollbackMode) => {
+      void executeRollbackToTurn(turn, mode, false);
+    },
+    [executeRollbackToTurn],
+  );
+
+  const handleConfirmForceRollback = React.useCallback(async () => {
+    if (!pendingDriftConfirm || confirmingForceRollback) return;
+    setConfirmingForceRollback(true);
+    try {
+      const target = pendingDriftConfirm;
+      setPendingDriftConfirm(null);
+      await executeRollbackToTurn(target.turn, target.mode, true);
+    } finally {
+      setConfirmingForceRollback(false);
+    }
+  }, [confirmingForceRollback, executeRollbackToTurn, pendingDriftConfirm]);
 
   const stageMaxWidthClass =
     chatStageStyle === 'precision-workbench'
@@ -325,6 +467,10 @@ export function ChatTimeline({
             capabilities={capabilities}
             canFork={canForkSession}
             onForkFromTurn={handleForkFromTurn}
+            canRollback={canRollbackSession}
+            canRollbackFiles={canRollbackFilesSession}
+            checkpointSummary={checkpointByTurnId.get(turn.turnId) ?? null}
+            onRollbackToTurn={handleRollbackToTurn}
             onOpenDiff={onOpenDiff}
             onOpenCheckpoints={onOpenCheckpoints}
           />
@@ -334,9 +480,13 @@ export function ChatTimeline({
     [
       blockedQuestionToolIds,
       canForkSession,
+      canRollbackFilesSession,
+      canRollbackSession,
       capabilities,
       chatStageStyle,
+      checkpointByTurnId,
       handleForkFromTurn,
+      handleRollbackToTurn,
       hasActiveTurn,
       lastCommittedTurnId,
       onOpenCheckpoints,
@@ -465,13 +615,31 @@ export function ChatTimeline({
     />
   );
 
+  const scrollRightPaddingStyle = React.useMemo<React.CSSProperties | undefined>(
+    () =>
+      columnBoardReservePx > 0
+        ? { paddingRight: `${columnBoardReservePx + 16}px` }
+        : undefined,
+    [columnBoardReservePx],
+  );
+  const chatCenterReserveStyle = React.useMemo<React.CSSProperties | undefined>(
+    () =>
+      columnBoardReservePx > 0
+        ? { paddingRight: `${columnBoardReservePx + 24}px` }
+        : undefined,
+    [columnBoardReservePx],
+  );
+
   return (
     <div
       data-slot="chat-timeline"
-      className={cn('contain-panel relative flex min-h-0 flex-1 flex-col', className)}
+      className={cn('contain-panel relative flex min-h-0 flex-1 flex-col pr-2', className)}
     >
       {loadingSnapshot ? (
-        <div className="flex flex-1 items-center justify-center px-6">
+        <div
+          className="flex flex-1 items-center justify-center px-6"
+          style={chatCenterReserveStyle}
+        >
           <div className="flex items-center gap-2.5 text-[13.5px] text-muted-foreground">
             <Loader2 className="size-4 spin-slow text-primary" strokeWidth={1.75} />
             <span>正在从节点同步会话快照…</span>
@@ -489,7 +657,11 @@ export function ChatTimeline({
           onAtBottomChange={handleVirtualAtBottomChange}
           onScroll={handleVirtualScroll}
           aria-label="对话时间轴"
-          className={cn('flex-1 px-6 pb-8', hasFloatingPlan ? 'pt-14' : 'pt-4')}
+          style={scrollRightPaddingStyle}
+          className={cn(
+            'verdor-floating-scrollbar flex-1 pl-6 pr-4 pb-8',
+            hasFloatingPlan ? 'pt-14' : 'pt-4',
+          )}
           innerClassName={cn('mx-auto w-full', stageMaxWidthClass)}
           header={
             gapBanner || errorBanner || olderHistoryBanner || editorialHeaderNode || bootstrapSummaryNode ? (
@@ -509,7 +681,11 @@ export function ChatTimeline({
           ref={plainScrollRef}
           onScroll={handlePlainScroll}
           data-plan-padded={hasFloatingPlan ? 'true' : undefined}
-          className={cn('flex-1 overflow-y-auto px-6 pb-8', hasFloatingPlan ? 'pt-14' : 'pt-4')}
+          style={scrollRightPaddingStyle}
+          className={cn(
+            'verdor-floating-scrollbar flex-1 overflow-y-auto pl-6 pr-4 pb-8',
+            hasFloatingPlan ? 'pt-14' : 'pt-4',
+          )}
         >
           {gapBanner}
           {errorBanner}
@@ -531,6 +707,10 @@ export function ChatTimeline({
                   capabilities={capabilities}
                   canFork={canForkSession}
                   onForkFromTurn={handleForkFromTurn}
+                  canRollback={canRollbackSession}
+                  canRollbackFiles={canRollbackFilesSession}
+                  checkpointSummary={checkpointByTurnId.get(turn.turnId) ?? null}
+                  onRollbackToTurn={handleRollbackToTurn}
                   onOpenDiff={onOpenDiff}
                   onOpenCheckpoints={onOpenCheckpoints}
                 />
@@ -548,6 +728,11 @@ export function ChatTimeline({
 
       {/* 仅使用透明度与位移的合成层吸底按钮，避免触发重排或绘制闪烁。 */}
       <div
+        style={
+          columnBoardReservePx > 0
+            ? { paddingLeft: '24px', paddingRight: `${columnBoardReservePx + 16}px` }
+            : undefined
+        }
         className={cn(
           'pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center',
           'transition-[opacity,transform] duration-150 ease-[cubic-bezier(0.2,0,0,1)]',
@@ -569,6 +754,51 @@ export function ChatTimeline({
           <span>回到底部</span>
         </button>
       </div>
+
+      <Dialog
+        open={Boolean(pendingDriftConfirm)}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen && !confirmingForceRollback) {
+            setPendingDriftConfirm(null);
+          }
+        }}
+      >
+        <DialogContent data-slot="rollback-external-drift-dialog" className="max-w-[440px]">
+          <DialogHeader>
+            <DialogTitle>确认覆盖对话后的手动修改？</DialogTitle>
+            <DialogDescription>
+              检测到本轮对话结束后有工作区文件被手动修改。继续还原会将文件恢复至所选检查点；当前磁盘修改会自动暂存，稍后可随时点击「恢复回退」或输入{' '}
+              <span className="font-mono text-foreground">/redo</span> 找回。
+            </DialogDescription>
+          </DialogHeader>
+          {externalDriftFiles.length > 0 ? (
+            <div className="max-h-28 overflow-y-auto rounded-md border border-border/80 bg-muted/45 px-3 py-2 font-mono text-[11.5px] text-foreground select-text">
+              {externalDriftFiles.slice(0, 8).map((file) => (
+                <div key={file} className="truncate py-0.5">
+                  {file}
+                </div>
+              ))}
+              {externalDriftFiles.length > 8 ? (
+                <div className="pt-0.5 text-muted-foreground">
+                  …等共 {externalDriftFiles.length} 个文件
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+          <DialogFooter>
+            <DialogClose render={<Button variant="ghost" size="sm" />}>取消</DialogClose>
+            <Button
+              variant="default"
+              size="sm"
+              data-slot="rollback-confirm-force-btn"
+              disabled={confirmingForceRollback}
+              onClick={() => void handleConfirmForceRollback()}
+            >
+              {confirmingForceRollback ? '还原中…' : '确认还原'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

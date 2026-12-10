@@ -37,6 +37,14 @@ import type {
   FetchProviderModelsResponse__Output,
   ForkSessionInput,
   ForkSessionResponse__Output,
+  GetTurnCheckpointDiffInput,
+  GetTurnCheckpointDiffResponse__Output,
+  ListTurnCheckpointsInput,
+  ListTurnCheckpointsResponse__Output,
+  RedoSessionInput,
+  RedoSessionResponse__Output,
+  RollbackSessionInput,
+  RollbackSessionResponse__Output,
   GetConfigSummaryResponse__Output,
   ExternalPluginInspectionDto,
   InspectExternalPluginInput,
@@ -638,6 +646,28 @@ export class WebConnectAdapter implements VerdorClient {
   /** 从指定历史锚点或分支末梢创建平行顶层分叉会话。 */
   forkSession(req: ForkSessionInput): Promise<ForkSessionResponse__Output> {
     return serviceRpc.forkSessionViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 原位无损回退指定会话轮次（Inclusive）并返回重编辑预填载荷。 */
+  rollbackSession(req: RollbackSessionInput): Promise<RollbackSessionResponse__Output> {
+    return serviceRpc.rollbackSessionViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 原位对称恢复最近一次回退的对话轮次与/或工作区文件。 */
+  redoSession(req: RedoSessionInput): Promise<RedoSessionResponse__Output> {
+    return serviceRpc.redoSessionViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 查询会话各轮次检查点摘要与外部手改状态。 */
+  listTurnCheckpoints(req: ListTurnCheckpointsInput): Promise<ListTurnCheckpointsResponse__Output> {
+    return serviceRpc.listTurnCheckpointsViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 查询指定轮次检查点相对当前实时工作区文件的 Unified Diff 对比。 */
+  getTurnCheckpointDiff(
+    req: GetTurnCheckpointDiffInput,
+  ): Promise<GetTurnCheckpointDiffResponse__Output> {
+    return serviceRpc.getTurnCheckpointDiffViaConnect(this.getEndpointConfig(), req);
   }
 
   /** 在远端工作区创建交互式 PTY 终端后台任务。 */

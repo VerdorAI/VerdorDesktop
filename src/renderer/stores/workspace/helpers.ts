@@ -129,11 +129,12 @@ interface GitChange {
 }
 
 /** Porcelain v2 的 XY 分别描述索引区与工作区，两列都修改时都应可审阅，并分别保留对应侧行数统计。 */
-export function splitGitChanges(changes: readonly GitChange[]): GitChange[] {
-  return changes.flatMap((change) => {
-    if (isGitConflict(change.status)) return [{ ...change, staged: false }];
-    if (!/^[.MADRCT]{2}$/.test(change.status) || change.status === '..') return [change];
-    const [index, working] = change.status;
+export function splitGitChanges(changes: readonly GitChange[] = []): GitChange[] {
+  return (changes ?? []).flatMap((change) => {
+    const status = change.status ?? '';
+    if (isGitConflict(status)) return [{ ...change, status, staged: false }];
+    if (!/^[.MADRCT]{2}$/.test(status) || status === '..') return [{ ...change, status }];
+    const [index, working] = status;
     const stagedItem: GitChange[] =
       index === '.'
         ? []

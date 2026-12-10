@@ -22,6 +22,7 @@ export interface GetConfigSummaryResponse {
   'bambooCapabilities'?: (_verdor_core_v1_BambooCapabilitiesConfig | null);
   'updateChannel'?: (string);
   'allowRemoteUpdate'?: (boolean);
+  'maxRollbackCheckpoints'?: (number);
 }
 
 export interface GetConfigSummaryResponse__Output {
@@ -41,4 +42,5 @@ export interface GetConfigSummaryResponse__Output {
   'bambooCapabilities': (_verdor_core_v1_BambooCapabilitiesConfig__Output | null);
   'updateChannel': (string);
   'allowRemoteUpdate': (boolean);
+  'maxRollbackCheckpoints': (number);
 }

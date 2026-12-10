@@ -8,15 +8,24 @@ import {
   normalizeSessionForkPoint,
   normalizeSessionSummary,
   normalizeSessionTagDefinition,
+  normalizeTurnCheckpointSummary,
   type CreateSessionInput,
   type CreateSessionStreamEnvelope,
   type DeleteSessionResponse__Output,
   type ForkSessionInput,
   type ForkSessionResponse__Output,
   type GetSessionSnapshotResponse__Output,
+  type GetTurnCheckpointDiffInput,
+  type GetTurnCheckpointDiffResponse__Output,
   type ListSessionForkPointsResponse__Output,
   type ListSessionMessagesResponse__Output,
   type ListSessionsInput,
+  type ListTurnCheckpointsInput,
+  type ListTurnCheckpointsResponse__Output,
+  type RedoSessionInput,
+  type RedoSessionResponse__Output,
+  type RollbackSessionInput,
+  type RollbackSessionResponse__Output,
   type SendSessionCommandInput,
   type SendSessionCommandResponse__Output,
   type SessionSummary__Output,
@@ -624,6 +633,158 @@ export class SessionRpcService {
           resolve({
             session: normalizeSessionSummary(res.session),
             forkedPromptText: String(res.forkedPromptText ?? ''),
+          });
+        },
+      );
+    });
+  }
+
+  /**
+   * 原位三模态回退指定会话轮次（对话 / 文件 / 对话与文件），并按需返回被撤回最早轮次的用户输入供前端预填编辑。
+   */
+  public rollbackSession(
+    req: RollbackSessionInput,
+    nodeId?: string,
+  ): Promise<RollbackSessionResponse__Output> {
+    const conn = this.pool.require('SessionService', nodeId);
+    return new Promise((resolve, reject) => {
+      conn.session.rollbackSession(
+        {
+          sessionId: req.sessionId,
+          targetTurnId: req.targetTurnId ?? '',
+          steps: req.steps ?? 0,
+          mode: req.mode ?? 'ROLLBACK_MODE_UNSPECIFIED',
+          force: Boolean(req.force),
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          if (!res?.session) {
+            reject(new Error('Empty RollbackSessionResponse'));
+            return;
+          }
+          resolve({
+            session: normalizeSessionSummary(res.session),
+            seq: String(res.seq ?? '0'),
+            rolledBackTurns: Number(res.rolledBackTurns ?? 0),
+            restoredPrompt: String(res.restoredPrompt ?? ''),
+            restoredMentions: Array.isArray(res.restoredMentions) ? res.restoredMentions : [],
+            restoredAttachments: Array.isArray(res.restoredAttachments) ? res.restoredAttachments : [],
+            restoredFilesCount: Number(res.restoredFilesCount ?? 0),
+            skippedLargeFiles: Array.isArray(res.skippedLargeFiles) ? res.skippedLargeFiles : [],
+          });
+        },
+      );
+    });
+  }
+
+  /**
+   * 对称恢复最近回退的会话轮次与/或工作区文件（原位重做）。
+   */
+  public redoSession(
+    req: RedoSessionInput,
+    nodeId?: string,
+  ): Promise<RedoSessionResponse__Output> {
+    const conn = this.pool.require('SessionService', nodeId);
+    return new Promise((resolve, reject) => {
+      conn.session.redoSession(
+        {
+          sessionId: req.sessionId,
+          steps: req.steps ?? 1,
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          if (!res?.session) {
+            reject(new Error('Empty RedoSessionResponse'));
+            return;
+          }
+          resolve({
+            session: normalizeSessionSummary(res.session),
+            seq: String(res.seq ?? '0'),
+            redoneTurns: Number(res.redoneTurns ?? 0),
+            restoredFilesCount: Number(res.restoredFilesCount ?? 0),
+            redoneMode: res.redoneMode ?? 'ROLLBACK_MODE_UNSPECIFIED',
+          });
+        },
+      );
+    });
+  }
+
+  /**
+   * 查询指定会话活跃时间轴上的检查点列表、累计变更文件统计与外部手改状态（零外部进程唤醒）。
+   */
+  public listTurnCheckpoints(
+    req: ListTurnCheckpointsInput,
+    nodeId?: string,
+  ): Promise<ListTurnCheckpointsResponse__Output> {
+    const conn = this.pool.require('SessionService', nodeId);
+    return new Promise((resolve, reject) => {
+      conn.session.listTurnCheckpoints(
+        {
+          sessionId: req.sessionId,
+          includeFileList: Boolean(req.includeFileList),
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve({
+            checkpoints: Array.isArray(res?.checkpoints)
+              ? res.checkpoints.map(normalizeTurnCheckpointSummary)
+              : [],
+            hasExternalUncommittedDrift: Boolean(res?.hasExternalUncommittedDrift),
+            externalDriftFiles: Array.isArray(res?.externalDriftFiles)
+              ? res.externalDriftFiles
+              : [],
+          });
+        },
+      );
+    });
+  }
+
+  /**
+   * 查询指定轮次检查点相对当前实时工作区文件的 Unified Diff 对比（零外部进程唤醒）。
+   */
+  public getTurnCheckpointDiff(
+    req: GetTurnCheckpointDiffInput,
+    nodeId?: string,
+  ): Promise<GetTurnCheckpointDiffResponse__Output> {
+    const conn = this.pool.require('SessionService', nodeId);
+    return new Promise((resolve, reject) => {
+      conn.session.getTurnCheckpointDiff(
+        {
+          sessionId: req.sessionId,
+          turnId: req.turnId,
+          mountKey: req.mountKey ?? '',
+          relativePath: req.relativePath ?? '',
+          contextLines: req.contextLines ?? 3,
+          maxBytes: req.maxBytes ?? 0,
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve({
+            unifiedDiff: String(res?.unifiedDiff ?? ''),
+            truncated: Boolean(res?.truncated),
+            isBinary: Boolean(res?.isBinary),
+            oldContent: String(res?.oldContent ?? ''),
+            newContent: String(res?.newContent ?? ''),
           });
         },
       );

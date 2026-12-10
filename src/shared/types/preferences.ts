@@ -285,6 +285,8 @@ export interface UpdateSettingsInput {
   readonly socketPath?: string;
   readonly bambooCapabilities?: BambooCapabilitiesInput | null;
   readonly updateChannel?: string;
+  /** 单会话回退检查点保留上限（0..50，不传时保留宿主机原值防 incidents/0008）。 */
+  readonly maxRollbackCheckpoints?: number;
 }
 
 /**
@@ -477,6 +479,10 @@ export function normalizeConfigSummaryResponse(
     bambooCapabilities: normalizeBambooCapabilities(raw?.bambooCapabilities),
     updateChannel: raw?.updateChannel ?? '',
     allowRemoteUpdate: Boolean(raw?.allowRemoteUpdate),
+    maxRollbackCheckpoints:
+      typeof raw?.maxRollbackCheckpoints === 'number'
+        ? raw.maxRollbackCheckpoints
+        : Number((raw as Record<string, unknown> | undefined)?.max_rollback_checkpoints ?? 20) || 0,
   };
 }
 

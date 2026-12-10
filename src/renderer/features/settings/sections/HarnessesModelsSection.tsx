@@ -20,6 +20,7 @@ import { getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { BambooControlCard } from '../components/BambooControlCard';
 import { ModelProvidersCard } from '../components/ModelProvidersCard';
+import { RollbackRetentionCard } from '../components/RollbackRetentionCard';
 import { SettingsGroupCard } from '../components/SettingRow';
 
 // ==============================
@@ -129,6 +130,16 @@ export const HarnessesModelsSection: React.FC<HarnessesModelsSectionProps> = ({ 
         openCreateSignal={openCreateSignal}
         onRetryLoad={() => void fetchSummary()}
         onConfigMutated={() => handleConfigMutated()}
+      />
+
+      {/* 卡片二点五：对话回退记录保留轮数上限（0 ~ 50） */}
+      <RollbackRetentionCard
+        key={`rollback-${nodeKey}`}
+        nodeKey={nodeKey}
+        summary={summary}
+        loading={summaryLoading}
+        focused={focusRowId === 'settings-row-rollback-retention'}
+        onConfigMutated={handleConfigMutated}
       />
 
       {/* 卡片三：外部智能体隔离模式 */}

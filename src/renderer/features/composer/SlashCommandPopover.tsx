@@ -87,8 +87,14 @@ export function buildMergedSlashCommands(
       ? { ...harness, capabilities }
       : (harness ?? capabilities ?? null);
 
+  const effectiveCaps = capabilities ?? harness?.capabilities ?? null;
   const checkpointEval = evaluateHarnessFeature(effectiveHarnessOrCaps, 'checkpointUndo');
   const slashEval = evaluateHarnessFeature(effectiveHarnessOrCaps, 'slashCommands');
+  const undoRedoSupported =
+    checkpointEval.supported || Boolean(effectiveCaps?.supportsConversationRollback);
+  const undoRedoReason = undoRedoSupported
+    ? null
+    : '当前对话暂不支持撤销与重做';
 
   const map = new Map<string, SlashCommandEntry>();
 
@@ -98,9 +104,9 @@ export function buildMergedSlashCommands(
     if (builtin.localOnly) {
       available = true;
       unavailableReason = null;
-    } else if (builtin.requiresCheckpoint && !checkpointEval.supported) {
+    } else if (builtin.requiresCheckpoint && !undoRedoSupported) {
       available = false;
-      unavailableReason = checkpointEval.reason;
+      unavailableReason = undoRedoReason;
     } else if (!builtin.requiresCheckpoint && !slashEval.supported) {
       available = false;
       unavailableReason = slashEval.reason;
@@ -124,9 +130,9 @@ export function buildMergedSlashCommands(
     let available = remote.available;
     let unavailableReason: string | null = remote.unavailableReason || null;
 
-    if (isCheckpointCmd && !checkpointEval.supported) {
+    if (isCheckpointCmd && !undoRedoSupported) {
       available = false;
-      unavailableReason = unavailableReason || checkpointEval.reason;
+      unavailableReason = unavailableReason || undoRedoReason;
     } else if (!available && !unavailableReason) {
       unavailableReason = slashEval.reason || '当前智能体不支持该指令';
     }
@@ -576,14 +582,14 @@ const BUILTIN_SLASH_COMMANDS: readonly BuiltinSlashCommandDef[] = [
   },
   {
     name: 'undo',
-    description: '回滚至上一个文件系统检查点',
-    usage: '/undo [steps]',
+    description: '回退近期轮次的对话与/或工作区文件',
+    usage: '/undo [steps] [--chat|--files|--all]',
     requiresCheckpoint: true,
   },
   {
     name: 'redo',
-    description: '重做最近一次回滚的检查点',
-    usage: '/redo',
+    description: '恢复最近一次回退的对话与/或工作区文件',
+    usage: '/redo [steps]',
     requiresCheckpoint: true,
   },
 ];

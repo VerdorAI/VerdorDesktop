@@ -143,7 +143,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
       data-slot="title-bar"
       style={headerStyle}
       className={cn(
-        'relative flex shrink-0 items-center justify-between gap-3 px-4 select-none',
+        'relative flex shrink-0 items-center justify-between gap-3 pl-4 pr-6 select-none',
         isElectron ? 'h-[52px] pt-2.5' : 'h-12',
         needsTrafficLightOffset && 'pl-[92px]',
         className,
