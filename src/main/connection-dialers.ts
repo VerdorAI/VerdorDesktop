@@ -7,10 +7,12 @@ import type {
   PersistentConnectionConfig,
   RemoteConnectionConfig,
 } from '../shared/types';
+import { logMainInfo, logMainWarn } from './app/logger';
 import { readEndpointRecord } from './daemon/locator';
 import type { ResolvedVerdorPaths } from './daemon/paths';
 import type { EphemeralSidecar } from './daemon/sidecar';
 import type { VerdorRpcFacade } from './rpc';
+import type { TransportTarget } from './transport/types';
 
 // ==============================
 // 导出连接模式拨号辅助契约与实现
@@ -25,6 +27,12 @@ export interface ConnectionDialContext {
   /** 主进程 gRPC 门面客户端，用于执行实际传输拨号与协议握手。 */
   readonly rpc: VerdorRpcFacade;
 
+  /**
+   * 可选覆盖的传输拨号与握手执行器（供 `ConnectionManager` 实现 Make-Before-Break 暂存拨号）；
+   * 未提供时默认调用 `rpc.connect(target)`。
+   */
+  readonly dialTarget?: (target: TransportTarget) => Promise<HandshakeResponse__Output>;
+
   /** 当前解析后的本地 `~/.verdor` 路径集合。 */
   readonly paths: ResolvedVerdorPaths;
 
@@ -33,6 +41,35 @@ export interface ConnectionDialContext {
 
   /** 解析本地 `verdor` 可执行文件路径的回调；未找到时返回 `null`。 */
   readonly resolveDaemonBinary: () => string | null;
+
+  /** 可选进程存活探测回调（供单元测试注入，默认使用 `process.kill(pid, 0)`）。 */
+  readonly isProcessAlive?: (pid: number) => boolean;
+}
+
+function invokeDialTarget(
+  ctx: ConnectionDialContext,
+  target: TransportTarget,
+): Promise<HandshakeResponse__Output> {
+  if (ctx.dialTarget) {
+    return ctx.dialTarget(target);
+  }
+  return ctx.rpc.connect(target);
+}
+
+/**
+ * `[Main]` 检查目标操作系统 PID 是否仍存活（用于区分僵死占锁进程与残留陈旧 `endpoint.json`）。
+ */
+export function isPidAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) {
+    return false;
+  }
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    return code === 'EPERM';
+  }
 }
 
 /**
@@ -42,31 +79,34 @@ export interface ConnectionDialContext {
  * 执行顺序如下：
  * 1. 若配置提供非空 `socketPathOverride`，直接通过 UDS 拨号该套接字路径；
  * 2. 否则读取 `endpoint.json` 并校验握手返回的 `ephemeral` 必须为 `false`；
- * 3. 若已有常驻端点不可达或不存在：当 `autoStart` 为假时立即抛出中文指引错误；
- *    当 `autoStart` 为真时以 `detached: true`、`stdio: 'ignore'` + `child.unref()` 拉起常驻
- *    进程（**关闭桌面端不会终止该常驻守护进程**），并在 10 秒内每 120ms 轮询 `endpoint.json` 直至握手成功。
+ * 3. 若已有常驻端点握手失败，先探测 `endpoint.pid` 是否仍存活：
+ *    - 若旧进程仍存活（僵死或死锁占着 `daemon.lock`），立即快速失败并给出明确排障提示，绝不盲目重复拉新进程撞锁空等 10s；
+ *    - 若旧进程已退出且 `autoStart` 为真，则以 `detached: true`、`stdio: 'ignore'` + `child.unref()` 拉起常驻
+ *      进程（**关闭桌面端不会终止该常驻守护进程**），并在 10 秒内每 120ms 轮询新的 `endpoint.json` 直至握手成功。
  *
  * @param ctx - 拨号上下文依赖
  * @param config - 常驻模式连接配置
  * @returns 常驻守护进程返回的 {@link HandshakeResponse__Output}
- * @throws `Error` 当端点不可达且未开启 `autoStart`、找不到可执行文件或拉起轮询超时时 reject
+ * @throws `Error` 当端点不可达且未开启 `autoStart`、既有进程无响应、找不到可执行文件或拉起轮询超时时 reject
  */
 export async function dialPersistentDaemon(
   ctx: ConnectionDialContext,
   config: PersistentConnectionConfig,
 ): Promise<HandshakeResponse__Output> {
   if (config.socketPathOverride?.trim()) {
-    return ctx.rpc.connect({
+    return invokeDialTarget(ctx, {
       kind: 'uds',
       socketPath: config.socketPathOverride.trim(),
     });
   }
 
+  const checkAlive = ctx.isProcessAlive ?? isPidAlive;
+
   // 1. 优先探测并复用既有 endpoint.json 宣告的本机常驻 Daemon
   const existing = readEndpointRecord(ctx.paths.endpointFile);
   if (existing && existing.address) {
     try {
-      const hs = await ctx.rpc.connect({
+      const hs = await invokeDialTarget(ctx, {
         kind: 'uds',
         socketPath: existing.address,
       });
@@ -77,10 +117,22 @@ export async function dialPersistentDaemon(
       }
       return hs;
     } catch (err) {
-      if (!config.autoStart) {
+      const errMsg = (err as Error).message;
+      const existingAlive = existing.pid > 0 && checkAlive(existing.pid);
+      logMainWarn('dialer', 'Failed to handshake existing persistent daemon endpoint', {
+        address: existing.address,
+        pid: existing.pid,
+        existingAlive,
+        autoStart: Boolean(config.autoStart),
+        error: errMsg,
+      });
+      if (existingAlive) {
         throw new Error(
-          `本机常驻 Daemon 不可达 (${existing.address}): ${(err as Error).message}`,
+          `本机常驻服务进程 (PID ${existing.pid}) 仍在运行但握手无响应 (${existing.address}): ${errMsg}。请检查或重启本机服务后重试。`,
         );
+      }
+      if (!config.autoStart) {
+        throw new Error(`本机常驻 Daemon 不可达 (${existing.address}): ${errMsg}`);
       }
     }
   } else if (!config.autoStart) {
@@ -97,6 +149,15 @@ export async function dialPersistentDaemon(
     );
   }
 
+  logMainInfo('dialer', 'Spawning detached persistent verdor daemon', {
+    binaryPath: bin,
+    homeDir: ctx.paths.homeDir,
+  });
+
+  let spawnError: Error | null = null;
+  let earlyExitCode: number | null = null;
+  let earlyExitSignal: NodeJS.Signals | null = null;
+
   const child = spawn(bin, ['daemon', '--foreground', '--home', ctx.paths.homeDir], {
     detached: true,
     stdio: 'ignore',
@@ -105,26 +166,59 @@ export async function dialPersistentDaemon(
       HOME: ctx.paths.homeDir,
     },
   });
+  const onError = (err: Error) => {
+    spawnError = err;
+  };
+  const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
+    earlyExitCode = code;
+    earlyExitSignal = signal;
+  };
+  child.once('error', onError);
+  child.once('exit', onExit);
   child.unref();
 
-  // 3. 在 10s 超时窗口内轮询 endpoint.json 并尝试 gRPC 握手直至就绪
-  const deadline = Date.now() + 10_000;
-  let lastError = '等待常驻 Daemon 发布 endpoint.json 超时';
-  while (Date.now() < deadline) {
-    try {
-      const ep = readEndpointRecord(ctx.paths.endpointFile);
-      if (ep && ep.address) {
-        return await ctx.rpc.connect({
-          kind: 'uds',
-          socketPath: ep.address,
-        });
+  try {
+    // 3. 在 10s 超时窗口内轮询 endpoint.json 并尝试 gRPC 握手直至就绪
+    const deadline = Date.now() + 10_000;
+    let lastError = '等待常驻 Daemon 发布 endpoint.json 超时';
+    while (Date.now() < deadline) {
+      if (spawnError) {
+        throw new Error(`自动拉起常驻 Daemon 失败: ${(spawnError as Error).message}`);
       }
-    } catch (err) {
-      lastError = (err as Error).message;
+      try {
+        const ep = readEndpointRecord(ctx.paths.endpointFile);
+        const isStaleExistingRecord =
+          Boolean(existing) &&
+          ep !== null &&
+          ep.daemon_epoch === existing?.daemon_epoch &&
+          ep.pid === existing?.pid;
+        if (ep && ep.address && !isStaleExistingRecord) {
+          const hs = await invokeDialTarget(ctx, {
+            kind: 'uds',
+            socketPath: ep.address,
+          });
+          if (hs.ephemeral) {
+            throw new Error(
+              'Discovered endpoint reports ephemeral=true; expected persistent daemon',
+            );
+          }
+          return hs;
+        }
+      } catch (err) {
+        lastError = (err as Error).message;
+      }
+      if (earlyExitCode !== null || earlyExitSignal !== null) {
+        throw new Error(
+          `自动拉起常驻 Daemon 进程提前退出 (code=${earlyExitCode ?? 'null'}, signal=${earlyExitSignal ?? 'null'}): ${lastError}`,
+        );
+      }
+      await sleep(120);
     }
-    await sleep(120);
+    throw new Error(`自动拉起常驻 Daemon 失败: ${lastError}`);
+  } finally {
+    child.removeListener('error', onError);
+    child.removeListener('exit', onExit);
   }
-  throw new Error(`自动拉起常驻 Daemon 失败: ${lastError}`);
 }
 
 /**
@@ -157,7 +251,7 @@ export async function dialEphemeralSidecar(
       socketPathOverride: config.socketPathOverride,
     },
     async (socketPath) => {
-      const hs = await ctx.rpc.connect({
+      const hs = await invokeDialTarget(ctx, {
         kind: 'uds',
         socketPath,
       });
@@ -174,8 +268,8 @@ export async function dialEphemeralSidecar(
  *
  * @remarks
  * 支持 `direct_tcp`（TLS 1.3 + SHA-256 指纹钉扎）、`ssh_tunnel`（受管 SSH UDS 本地转发）
- * 与预留的 `hub_zk_relay`（将触发 `HUB_E2EE_NOT_IMPLEMENTED` 显式错误）；其他未实现传输
- * （如 `connect_https` 在主进程侧未直连时）将抛出显式错误。
+ * 与 `hub_zk_relay`（VerdorHub 零知识中继）；其他未实现传输（如 `connect_https` 在主进程侧未直连时）
+ * 将抛出显式错误。
  *
  * @param ctx - 拨号上下文依赖
  * @param config - 远端连接配置
@@ -187,19 +281,19 @@ export async function dialRemoteNode(
   config: RemoteConnectionConfig,
 ): Promise<HandshakeResponse__Output> {
   if (config.remote.transport === 'direct_tcp') {
-    return ctx.rpc.connect({
+    return invokeDialTarget(ctx, {
       kind: 'direct_tcp',
       config: config.remote,
     });
   }
   if (config.remote.transport === 'ssh_tunnel') {
-    return ctx.rpc.connect({
+    return invokeDialTarget(ctx, {
       kind: 'ssh_tunnel',
       config: config.remote,
     });
   }
   if (config.remote.transport === 'hub_zk_relay') {
-    return ctx.rpc.connect({
+    return invokeDialTarget(ctx, {
       kind: 'hub_zk_relay',
       config: config.remote,
     });

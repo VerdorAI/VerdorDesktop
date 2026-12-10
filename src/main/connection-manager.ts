@@ -61,6 +61,7 @@ import {
   getConnectionModeDisplayName,
   type ConnectionDialContext,
 } from './connection-dialers';
+import { logMainError, logMainInfo, logMainWarn } from './app/logger';
 import { findVerdorDaemonBinary, readEndpointRecord } from './daemon/locator';
 import { resolveVerdorPaths, type ResolvedVerdorPaths } from './daemon/paths';
 import { EphemeralSidecar } from './daemon/sidecar';
@@ -163,7 +164,7 @@ export class ConnectionManager extends EventEmitter {
   private readonly hubSessionStore: HubSessionStore;
   private readonly hubService: HubRpcService;
   private readonly rpc: VerdorRpcFacade;
-  private readonly sidecar: EphemeralSidecar;
+  private sidecar: EphemeralSidecar;
   private readonly explicitDaemonBinary?: string;
   private readonly protoRootDir?: string;
 
@@ -447,41 +448,82 @@ export class ConnectionManager extends EventEmitter {
       this.pendingHubRelayUrl = safeNormalizeHubUrl(config.remote.hubUrl);
     }
 
-    // 切换任何连接前先彻底断开旧传输、停止流监听并回收既有临时边车
-    await this.teardownActiveTransport();
-
-    if (dialGen !== this.sessionGeneration) {
-      return this.getState();
-    }
-
-    this.updateState({
-      status: 'connecting',
+    const hadHealthyConnection = this.state.status === 'connected' && this.rpc.isConnected;
+    logMainInfo('connection', 'Starting connection attempt', {
       mode: config.mode,
-      error: null,
-      handshake: null,
-      harnesses: [],
+      transport: config.mode === 'remote' ? config.remote.transport : 'uds',
+      autoStart: config.mode === 'persistent' ? Boolean(config.autoStart) : undefined,
+      hadHealthyConnection,
+      currentMode: this.state.mode,
+      currentDaemonId: this.state.handshake?.daemonId ?? null,
     });
 
+    // 非已连接态（冷启动或从 error 恢复）先清理残留传输并广播 connecting；
+    // 已连接态执行 Make-Before-Break：保留既有健康连接与活跃流直至新目标握手并拉取能力通过后再原子切换。
+    if (!hadHealthyConnection) {
+      await this.teardownActiveTransport();
+
+      if (dialGen !== this.sessionGeneration) {
+        return this.getState();
+      }
+
+      this.updateState({
+        status: 'connecting',
+        mode: config.mode,
+        error: null,
+        handshake: null,
+        harnesses: [],
+      });
+    }
+
+    type StagedHandle = Awaited<ReturnType<VerdorRpcFacade['stageConnect']>>;
+    let staged: StagedHandle | null = null;
+    const candidateSidecar = config.mode === 'ephemeral' ? new EphemeralSidecar() : null;
+
+    const discardStagedResources = async (): Promise<void> => {
+      if (staged) {
+        const toDiscard = staged;
+        staged = null;
+        await toDiscard.discard().catch(() => {});
+      }
+      if (candidateSidecar) {
+        await candidateSidecar.stop().catch(() => {});
+      }
+    };
+
     try {
-      const ctx = this.createDialContext();
-      let handshake;
+      const ctx: ConnectionDialContext = {
+        ...this.createDialContext(),
+        sidecar: candidateSidecar ?? this.sidecar,
+        dialTarget: async (target) => {
+          if (staged) {
+            const prevStaged = staged;
+            staged = null;
+            await prevStaged.discard().catch(() => {});
+          }
+          const nextStaged = await this.rpc.stageConnect(target);
+          staged = nextStaged;
+          return nextStaged.handshake;
+        },
+      };
+
+      let handshake: HandshakeResponse__Output;
       let transportLabel: string;
+      let nextRemoteTransport: string | null = null;
+      let nextHubRelayUrl: string | null = null;
+      let nextResolvedDaemonBinPath: string | null = null;
 
       if (config.mode === 'persistent') {
         handshake = await dialPersistentDaemon(ctx, config);
         transportLabel = '本机后台运行';
-        this.activeRemoteTransport = null;
-        this.resolvedDaemonBinPath = null;
       } else if (config.mode === 'ephemeral') {
         handshake = await dialEphemeralSidecar(ctx, config);
         transportLabel = '本机随应用运行';
-        this.activeRemoteTransport = null;
-        this.resolvedDaemonBinPath = this.sidecar.getBinaryPath();
+        nextResolvedDaemonBinPath = candidateSidecar?.getBinaryPath() ?? null;
       } else {
         handshake = await dialRemoteNode(ctx, config);
-        this.activeRemoteTransport = config.remote.transport;
-        this.resolvedDaemonBinPath = null;
-        this.activeHubRelayUrl =
+        nextRemoteTransport = config.remote.transport;
+        nextHubRelayUrl =
           config.remote.transport === 'hub_zk_relay'
             ? safeNormalizeHubUrl(config.remote.hubUrl)
             : null;
@@ -495,22 +537,43 @@ export class ConnectionManager extends EventEmitter {
                 : '中继加密连接';
       }
 
+      const activeStaged = staged as StagedHandle | null;
+      if (!activeStaged) {
+        throw new Error('Staged RPC connection missing after handshake');
+      }
+
       if (dialGen !== this.sessionGeneration) {
-        await this.teardownActiveTransport();
+        await discardStagedResources();
         return this.getState();
       }
 
       let harnesses: HarnessInfo__Output[] = [];
       try {
-        harnesses = await this.rpc.listHarnesses(false);
+        harnesses = await activeStaged.listHarnesses(false);
       } catch {
         harnesses = [];
       }
 
       if (dialGen !== this.sessionGeneration) {
-        await this.teardownActiveTransport();
+        await discardStagedResources();
         return this.getState();
       }
+
+      // 原子提交新连接：先停旧流并晋升暂存连接为默认活跃通道，再安全回收旧临时边车
+      await activeStaged.commit();
+      staged = null;
+
+      if (candidateSidecar) {
+        const previousSidecar = this.sidecar;
+        this.sidecar = candidateSidecar;
+        await previousSidecar.stop().catch(() => {});
+      } else {
+        await this.sidecar.stop().catch(() => {});
+      }
+
+      this.activeRemoteTransport = nextRemoteTransport;
+      this.activeHubRelayUrl = nextHubRelayUrl;
+      this.resolvedDaemonBinPath = nextResolvedDaemonBinPath;
 
       // 打开守护进程级全局公告流
       this.rpc.startWatchNotices(0);
@@ -529,6 +592,14 @@ export class ConnectionManager extends EventEmitter {
         this.lastHubNodeTarget = null;
       }
 
+      logMainInfo('connection', 'Connection established', {
+        mode: config.mode,
+        transportLabel,
+        endpointAddress: this.rpc.currentEndpoint,
+        daemonId: normalizedHandshake.daemonId,
+        daemonVersion: normalizedHandshake.daemonVersion,
+      });
+
       return this.updateState({
         status: 'connected',
         mode: config.mode,
@@ -540,10 +611,32 @@ export class ConnectionManager extends EventEmitter {
         connectedAtUnixMs: Date.now(),
       });
     } catch (err) {
-      await this.teardownActiveTransport();
+      await discardStagedResources();
       if (dialGen !== this.sessionGeneration) {
         return this.getState();
       }
+      const errMsg = err instanceof Error ? err.message : String(err);
+
+      // 若切换前原本处于健康连接态且当前底层通道依然存活，完整保留原连接绝不拆毁，
+      // 仅在返回快照上携带 error 通知调用方本次切换失败。
+      if (hadHealthyConnection && this.state.status === 'connected' && this.rpc.isConnected) {
+        logMainWarn('connection', 'Connection switch failed; preserved existing active connection', {
+          targetMode: config.mode,
+          preservedMode: this.state.mode,
+          preservedDaemonId: this.state.handshake?.daemonId ?? null,
+          error: errMsg,
+        });
+        return {
+          ...this.getState(),
+          error: errMsg,
+        };
+      }
+
+      await this.teardownActiveTransport();
+      logMainError('connection', 'Connection attempt failed', {
+        mode: config.mode,
+        error: errMsg,
+      });
       return this.updateState({
         status: 'error',
         mode: config.mode,
@@ -551,7 +644,7 @@ export class ConnectionManager extends EventEmitter {
         endpointAddress: '',
         handshake: null,
         harnesses: [],
-        error: (err as Error).message,
+        error: errMsg,
         connectedAtUnixMs: null,
       });
     } finally {
@@ -688,7 +781,7 @@ export class ConnectionManager extends EventEmitter {
           relayWsPath: ticket.relayWsPath,
         },
       });
-      if (connectionState.status === 'connected') {
+      if (connectionState.status === 'connected' && !connectionState.error) {
         this.lastHubNodeTarget = { daemonId: trimmedDaemonId, hubUrl: ticket.hubUrl };
       }
 
@@ -700,7 +793,7 @@ export class ConnectionManager extends EventEmitter {
         };
       }
 
-      if (connectionState.status !== 'connected') {
+      if (connectionState.status !== 'connected' || connectionState.error) {
         return {
           ok: false,
           error: connectionState.error || '无法通过中继加密隧道连接到目标设备',
@@ -754,6 +847,10 @@ export class ConnectionManager extends EventEmitter {
    * @returns 重置为断开状态的最新 {@link ConnectionState} 快照
    */
   public async disconnect(): Promise<ConnectionState> {
+    logMainInfo('connection', 'Disconnecting active transport', {
+      previousMode: this.state.mode,
+      previousDaemonId: this.state.handshake?.daemonId ?? null,
+    });
     this.sessionGeneration += 1;
     this.pendingHubDial = false;
     this.pendingHubRelayUrl = null;

@@ -291,12 +291,17 @@ export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
   const handleConnectLocalPersistent = async () => {
     handleOpenChange(false);
     try {
-      const next = await connect({ mode: 'persistent' });
+      const next = await connect({ mode: 'persistent', autoStart: true });
       const nodeId = useConnectionStore.getState().activeNodeId;
-      if (next.status === 'connected' && nodeId) {
+      if (next.status === 'connected' && !next.error && nodeId) {
         void navigate({ to: '/nodes/$nodeId', params: { nodeId } });
-      } else if (next.status === 'error') {
-        pushToast('无法连接本机后台服务，请通过设备管理查看详情并重试', 'error');
+      } else if (next.error || next.status === 'error') {
+        pushToast(
+          next.status === 'connected'
+            ? '未能切换至本机后台服务，已保留当前连接，请在设备管理查看状态后重试'
+            : '无法连接本机后台服务，请通过设备管理查看详情并重试',
+          'error',
+        );
       }
     } catch {
       pushToast('无法连接本机后台服务，请通过设备管理查看详情并重试', 'error');
@@ -308,10 +313,15 @@ export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
     try {
       const next = await connect({ mode: 'ephemeral' });
       const nodeId = useConnectionStore.getState().activeNodeId;
-      if (next.status === 'connected' && nodeId) {
+      if (next.status === 'connected' && !next.error && nodeId) {
         void navigate({ to: '/nodes/$nodeId', params: { nodeId } });
-      } else if (next.status === 'error') {
-        pushToast('无法启动本机随应用服务，请通过设备管理查看详情并重试', 'error');
+      } else if (next.error || next.status === 'error') {
+        pushToast(
+          next.status === 'connected'
+            ? '未能切换至本机随应用服务，已保留当前连接，请在设备管理查看状态后重试'
+            : '无法启动本机随应用服务，请通过设备管理查看详情并重试',
+          'error',
+        );
       }
     } catch {
       pushToast('无法启动本机随应用服务，请通过设备管理查看详情并重试', 'error');
@@ -338,10 +348,15 @@ export const NodeSwitcher: React.FC<NodeSwitcherProps> = ({
           },
         });
         const nodeId = useConnectionStore.getState().activeNodeId;
-        if (next.status === 'connected' && nodeId) {
+        if (next.status === 'connected' && !next.error && nodeId) {
           void navigate({ to: '/nodes/$nodeId', params: { nodeId } });
-        } else if (next.status === 'error') {
-          pushToast(`无法连接设备「${profile.name}」，请前往设备管理检查配置`, 'error');
+        } else if (next.error || next.status === 'error') {
+          pushToast(
+            next.status === 'connected'
+              ? `未能切换至设备「${profile.name}」，已保留当前连接`
+              : `无法连接设备「${profile.name}」，请前往设备管理检查配置`,
+            'error',
+          );
         }
       } catch {
         pushToast(`无法连接设备「${profile.name}」，请前往设备管理检查配置`, 'error');

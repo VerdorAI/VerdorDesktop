@@ -147,9 +147,11 @@ export const RemoteNodeCard: React.FC<RemoteNodeCardProps> = ({
     try {
       await saveProfile(built.profilePayload).catch(() => {});
       const next = await connect(built.config);
-      if (next.status === 'connected') {
+      if (next.status === 'connected' && !next.error) {
         const nodeId = useConnectionStore.getState().activeNodeId;
         if (nodeId) onConnected?.(nodeId);
+      } else if (next.error) {
+        setFormError(next.error);
       }
     } catch (err) {
       setFormError(err instanceof Error ? err.message : String(err));
@@ -173,9 +175,11 @@ export const RemoteNodeCard: React.FC<RemoteNodeCardProps> = ({
             ...(profile.identityFile ? { identityFile: profile.identityFile } : {}),
           },
         });
-        if (next.status === 'connected') {
+        if (next.status === 'connected' && !next.error) {
           const nodeId = useConnectionStore.getState().activeNodeId;
           if (nodeId) onConnected?.(nodeId);
+        } else if (next.error) {
+          setFormError(next.error);
         }
       } catch (err) {
         setFormError(err instanceof Error ? err.message : String(err));

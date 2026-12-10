@@ -280,6 +280,61 @@ export class GrpcClientPool {
     target: TransportTarget,
     nodeId = DEFAULT_NODE_ID,
   ): Promise<NodeRpcConnection> {
+    return this.connectInternal(target, nodeId, true);
+  }
+
+  /**
+   * 拨号目标传输并在独立暂存键 `stagingNodeId` 下注册 Stub，绝不修改 `activeNodeId` 或影响既有连接。
+   *
+   * @remarks
+   * 供 `ConnectionManager` 实现「先建新连再切旧连（Make-Before-Break）」非破坏性节点切换：
+   * 暂存连接握手验证通过后可调用 {@link promoteNode} 原子晋升为目标活跃节点，失败时调用
+   * {@link disconnect} 仅释放暂存通道，确保原有健康节点会话零中断。
+   */
+  public connectDetached(
+    target: TransportTarget,
+    stagingNodeId: string,
+  ): Promise<NodeRpcConnection> {
+    return this.connectInternal(target, stagingNodeId, false);
+  }
+
+  /**
+   * 将已完成握手的暂存连接 `stagingNodeId` 原子晋升并覆盖至 `targetNodeId`（同时关闭旧目标连接）。
+   *
+   * @returns 晋升后的连接句柄
+   * @throws Error 当 `stagingNodeId` 对应连接已不存在时抛出
+   */
+  public promoteNode(
+    stagingNodeId: string,
+    targetNodeId = DEFAULT_NODE_ID,
+  ): Promise<NodeRpcConnection> {
+    return this.runSerialized(targetNodeId, async () => {
+      const staged = this.connections.get(stagingNodeId);
+      if (!staged) {
+        throw new Error(`Staged RPC connection not found: ${stagingNodeId}`);
+      }
+      this.connections.delete(stagingNodeId);
+
+      const previous = this.connections.get(targetNodeId);
+      const promoted: NodeRpcConnection = {
+        ...staged,
+        nodeId: targetNodeId,
+      };
+      this.connections.set(targetNodeId, promoted);
+      this.activeNodeId = targetNodeId;
+
+      if (previous && previous !== staged) {
+        await previous.close();
+      }
+      return promoted;
+    });
+  }
+
+  private connectInternal(
+    target: TransportTarget,
+    nodeId: string,
+    activate: boolean,
+  ): Promise<NodeRpcConnection> {
     return this.runSerialized(nodeId, async () => {
       await this.closeNodeInternal(nodeId);
 
@@ -346,7 +401,9 @@ export class GrpcClientPool {
         };
 
         this.connections.set(nodeId, connection);
-        this.activeNodeId = nodeId;
+        if (activate) {
+          this.activeNodeId = nodeId;
+        }
         return connection;
       } catch (err) {
         if (dialed.cleanup) {

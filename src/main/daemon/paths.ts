@@ -73,6 +73,12 @@ export interface ResolvedVerdorPaths {
 
   /** 桌面端窗口几何状态文件（`window-state.json`）路径。 */
   desktopWindowStateFile: string;
+
+  /** `~/.verdor/desktop/logs` 桌面主进程持久化日志目录路径（`0700`）。 */
+  desktopLogsDir: string;
+
+  /** `~/.verdor/desktop/logs/desktop.log` 桌面主进程日志文件绝对路径（`0600`）。 */
+  desktopLogFile: string;
 }
 
 /**
@@ -216,6 +222,8 @@ export function resolveVerdorPaths(options?: {
     desktopPreferencesFile: path.join(desktopDir, 'preferences.json'),
     desktopProfilesFile: path.join(desktopDir, 'profiles.json'),
     desktopWindowStateFile: path.join(desktopDir, 'window-state.json'),
+    desktopLogsDir: path.join(desktopDir, 'logs'),
+    desktopLogFile: path.join(desktopDir, 'logs', 'desktop.log'),
   };
 }
 

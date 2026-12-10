@@ -112,10 +112,10 @@ export const LocalDaemonCard: React.FC<LocalDaemonCardProps> = ({
     setLastFailedAction(null);
     try {
       const next = await connect({ mode: 'persistent', autoStart });
-      if (next.status === 'connected') {
+      if (next.status === 'connected' && !next.error) {
         const nodeId = useConnectionStore.getState().activeNodeId;
         if (nodeId) onConnected?.(nodeId);
-      } else if (next.status === 'error') {
+      } else if (next.error || next.status === 'error') {
         setLastFailedAction('persistent');
         setLocalError(next.error || '无法连接本机后台服务');
       }
@@ -130,10 +130,10 @@ export const LocalDaemonCard: React.FC<LocalDaemonCardProps> = ({
     setLastFailedAction(null);
     try {
       const next = await connect({ mode: 'ephemeral' });
-      if (next.status === 'connected') {
+      if (next.status === 'connected' && !next.error) {
         const nodeId = useConnectionStore.getState().activeNodeId;
         if (nodeId) onConnected?.(nodeId);
-      } else if (next.status === 'error') {
+      } else if (next.error || next.status === 'error') {
         setLastFailedAction('ephemeral');
         setLocalError(next.error || '无法启动本机随应用服务');
       }

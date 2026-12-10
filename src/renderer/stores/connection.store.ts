@@ -266,6 +266,15 @@ export const useConnectionStore = create<ConnectionStoreState>((set, get) => ({
       if (gen !== connectionOpGen) {
         return get().connection;
       }
+      // 已连接态切换目标节点失败时，主进程保留原健康连接并返回 status === 'connected' 且 error 非空：
+      // 绝不以失败目标 config 覆写既有节点条目或打断工作台，仅记录 lastError 并结束 connecting 状态。
+      if (next.status === 'connected' && next.error) {
+        set({
+          connecting: false,
+          lastError: next.error,
+        });
+        return next;
+      }
       get().applyConnectionState(next, config);
       return next;
     } catch (err) {

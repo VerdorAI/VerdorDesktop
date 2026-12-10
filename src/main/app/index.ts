@@ -37,6 +37,17 @@ export {
   type AppLifecycleDependencies,
 } from './lifecycle';
 export {
+  DesktopMainLogger,
+  getDesktopMainLogger,
+  initDesktopMainLogger,
+  logMainError,
+  logMainInfo,
+  logMainWarn,
+  sanitizeLogText,
+  type DesktopMainLoggerOptions,
+  type MainLogLevel,
+} from './logger';
+export {
   installAppSessionPermissions,
   isTrustedAppOrigin,
   PREVIEW_BROWSER_PARTITION,

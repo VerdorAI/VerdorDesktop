@@ -240,6 +240,7 @@ export class VerdorRpcFacade extends EventEmitter {
   private connected = false;
   private endpointAddress = '';
   private transportLabel = '';
+  private stagingSeq = 0;
 
   /**
    * 构造统一 RPC 门面并装配连接池、领域服务与 {@link RpcStreamHub} 事件桥接。
@@ -330,6 +331,66 @@ export class VerdorRpcFacade extends EventEmitter {
       return handshake;
     } catch (err) {
       await this.disconnect();
+      throw err;
+    }
+  }
+
+  /**
+   * 在不打断当前活跃连接与流订阅的前提下，对新传输目标执行暂存拨号与协议握手。
+   *
+   * @remarks
+   * 握手成功后返回可提交/可丢弃的暂存句柄：
+   * - 调用 `commit()` 会先停止旧流订阅，再将暂存连接原子晋升为目标节点并关闭旧通道；
+   * - 调用 `discard()` 仅关闭暂存通道，原有连接与流订阅保持 100% 不受影响。
+   */
+  public async stageConnect(
+    target: TransportTarget,
+    targetNodeId = DEFAULT_NODE_ID,
+  ): Promise<{
+    readonly stagingNodeId: string;
+    readonly endpointAddress: string;
+    readonly transportLabel: string;
+    readonly handshake: HandshakeResponse__Output;
+    listHarnesses: (forceProbe?: boolean) => Promise<HarnessInfo__Output[]>;
+    commit: () => Promise<void>;
+    discard: () => Promise<void>;
+  }> {
+    const stagingNodeId = `__staging_${++this.stagingSeq}`;
+    let settled = false;
+    try {
+      const conn = await this.pool.connectDetached(target, stagingNodeId);
+      const handshake = await this.nodeService.handshake(stagingNodeId);
+      const stagedEndpoint = conn.dialed.endpointAddress;
+      const stagedLabel = conn.dialed.transportLabel;
+
+      return {
+        stagingNodeId,
+        endpointAddress: stagedEndpoint,
+        transportLabel: stagedLabel,
+        handshake,
+        listHarnesses: (forceProbe = false) =>
+          this.nodeService.listHarnesses(forceProbe, stagingNodeId),
+        commit: async () => {
+          if (settled) {
+            return;
+          }
+          settled = true;
+          this.streams.stopAll();
+          await this.pool.promoteNode(stagingNodeId, targetNodeId);
+          this.endpointAddress = stagedEndpoint;
+          this.transportLabel = stagedLabel;
+          this.connected = true;
+        },
+        discard: async () => {
+          if (settled) {
+            return;
+          }
+          settled = true;
+          await this.pool.disconnect(stagingNodeId);
+        },
+      };
+    } catch (err) {
+      await this.pool.disconnect(stagingNodeId).catch(() => {});
       throw err;
     }
   }

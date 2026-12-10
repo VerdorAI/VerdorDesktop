@@ -36,8 +36,11 @@
 import { app, nativeImage, safeStorage, shell } from 'electron';
 import {
   acquireSingleInstanceLock,
+  initDesktopMainLogger,
   installAppSessionPermissions,
   installQuitGuardHandlers,
+  logMainError,
+  logMainInfo,
   QuitGuardController,
   registerAppLifecycle,
   resolveAppResourceIconPath,
@@ -46,6 +49,7 @@ import {
   WindowManager,
 } from './app';
 import { ConnectionManager } from './connection-manager';
+import { resolveVerdorPaths } from './daemon/paths';
 import { BrowserSurfaceManager } from './browser';
 import { broadcastToWindows, registerVerdorIpc } from './ipc';
 import { IPC_EVENTS } from '../shared/contracts/channels';
@@ -68,14 +72,30 @@ app.commandLine.appendSwitch('disable-background-timer-throttling');
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 
+// 初始化主进程持久化文件日志（~/.verdor/desktop/logs/desktop.log，0700/0600 拒绝符号链接）
+initDesktopMainLogger(resolveVerdorPaths().desktopLogFile);
+logMainInfo('app', 'Starting VerdorDesktop main process', {
+  version: app.getVersion(),
+  platform: process.platform,
+  arch: process.arch,
+  packaged: app.isPackaged,
+});
+
 // 保留主窗口管理器引用，供单实例二次拉起（second-instance）回调聚焦窗口
 let windowManager: WindowManager | null = null;
 
 process.on('uncaughtException', (err) => {
+  logMainError('process', 'Uncaught exception in main process', {
+    message: err.message,
+    stack: err.stack,
+  });
   console.error('[verdor-desktop] Uncaught exception in main process:', err);
 });
 
 process.on('unhandledRejection', (reason) => {
+  logMainError('process', 'Unhandled promise rejection in main process', {
+    reason: reason instanceof Error ? reason.stack || reason.message : String(reason),
+  });
   console.error('[verdor-desktop] Unhandled promise rejection in main process:', reason);
 });
 

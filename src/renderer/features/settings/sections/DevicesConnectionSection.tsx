@@ -277,7 +277,7 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
           : { mode: 'ephemeral' },
       );
       if (gen !== switchGenRef.current) return;
-      if (next.status === 'connected') {
+      if (next.status === 'connected' && !next.error) {
         setPendingSwitchMode(null);
         pushToast(
           targetMode === 'persistent'
@@ -346,7 +346,7 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
             },
           });
           if (actionGenRef.current !== gen) return;
-          if (next.status === 'connected') {
+          if (next.status === 'connected' && !next.error) {
             pushToast(`已切换至远端设备「${profile.name}」`);
           } else if (next.error) {
             setRemoteActionError(next.error);
@@ -395,7 +395,7 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
       if (actionGenRef.current !== gen) return;
       const next = await connect(built.config);
       if (actionGenRef.current !== gen) return;
-      if (next.status === 'connected') {
+      if (next.status === 'connected' && !next.error) {
         resetRemoteForm();
         setAddFormOpen(false);
         pushToast(`已连接至远端设备「${built.profilePayload.name}」`);
