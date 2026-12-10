@@ -11,6 +11,7 @@ import type {
   BrowserOccludedResult,
   BrowserSurfaceKey,
   BrowserViewportBounds,
+  DaemonBrowserCookieEntry,
 } from '../../types/browser';
 
 // ==============================
@@ -53,4 +54,10 @@ export interface DesktopBrowserBridge {
 
   /** 订阅主进程广播的浏览器导航与控制台报错状态快照，返回幂等注销函数。 */
   onNavigationState(cb: (state: BrowserNavigationState) => void): () => void;
+
+  /** 导出旧版 Electron `persist:verdor-preview` 分区 Cookie，供迁移至 Daemon 唯一 Cookie Store。 */
+  exportLegacyCookies?(): Promise<DaemonBrowserCookieEntry[]>;
+
+  /** 迁移确认完成后清理旧版 `persist:verdor-preview` 分区 Cookie，避免两套 Cookie 并存。 */
+  clearLegacyCookies?(): Promise<void>;
 }

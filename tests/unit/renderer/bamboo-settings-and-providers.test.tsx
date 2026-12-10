@@ -134,6 +134,10 @@ function makeSummary(
     updateChannel: overrides.updateChannel ?? '',
     allowRemoteUpdate: overrides.allowRemoteUpdate ?? false,
     maxRollbackCheckpoints: 20,
+    allowBrowserInternalCookies: overrides.allowBrowserInternalCookies ?? false,
+    browserPersistenceMode: overrides.browserPersistenceMode ?? 'isolated',
+    browserExecutablePath: overrides.browserExecutablePath ?? '',
+    browserRuntime: overrides.browserRuntime ?? null,
   };
 }
 

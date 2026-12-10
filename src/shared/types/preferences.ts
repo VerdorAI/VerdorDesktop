@@ -287,6 +287,12 @@ export interface UpdateSettingsInput {
   readonly updateChannel?: string;
   /** 单会话回退检查点保留上限（0..50，不传时保留宿主机原值防 incidents/0008）。 */
   readonly maxRollbackCheckpoints?: number;
+  /** 是否允许网页预览按精确域名复用内置浏览器 Cookie（默认 `false`）。 */
+  readonly allowBrowserInternalCookies?: boolean;
+  /** 手动覆盖的兼容浏览器可执行文件路径（传空串恢复四级自动探测）。 */
+  readonly browserExecutablePath?: string;
+  /** 内置浏览器持久化档位（`'isolated' | 'ephemeral' | 'scoped-import' | 'attached-host'`）。 */
+  readonly browserPersistenceMode?: string;
 }
 
 /**
@@ -458,6 +464,11 @@ export function normalizeHarnessConfigSummary(
 export function normalizeConfigSummaryResponse(
   raw?: Partial<GetConfigSummaryResponse__Output> | null,
 ): GetConfigSummaryResponse__Output {
+  const rawRecord = raw as Record<string, unknown> | undefined;
+  const rawRuntime = (raw?.browserRuntime ?? rawRecord?.browser_runtime) as
+    | Record<string, unknown>
+    | null
+    | undefined;
   return {
     defaultProvider: raw?.defaultProvider ?? '',
     defaultModel: raw?.defaultModel ?? '',
@@ -482,7 +493,26 @@ export function normalizeConfigSummaryResponse(
     maxRollbackCheckpoints:
       typeof raw?.maxRollbackCheckpoints === 'number'
         ? raw.maxRollbackCheckpoints
-        : Number((raw as Record<string, unknown> | undefined)?.max_rollback_checkpoints ?? 20) || 0,
+        : Number(rawRecord?.max_rollback_checkpoints ?? 20) || 0,
+    allowBrowserInternalCookies: Boolean(
+      raw?.allowBrowserInternalCookies ?? rawRecord?.allow_browser_internal_cookies,
+    ),
+    browserPersistenceMode: String(
+      raw?.browserPersistenceMode ?? rawRecord?.browser_persistence_mode ?? 'isolated',
+    ),
+    browserExecutablePath: String(
+      raw?.browserExecutablePath ?? rawRecord?.browser_executable_path ?? '',
+    ),
+    browserRuntime: rawRuntime
+      ? {
+          available: Boolean(rawRuntime.available),
+          source: String(rawRuntime.source ?? 'missing'),
+          browserName: String(rawRuntime.browserName ?? rawRuntime.browser_name ?? ''),
+          executablePath: String(rawRuntime.executablePath ?? rawRuntime.executable_path ?? ''),
+          managedRevision: String(rawRuntime.managedRevision ?? rawRuntime.managed_revision ?? ''),
+          errorMessage: String(rawRuntime.errorMessage ?? rawRuntime.error_message ?? ''),
+        }
+      : null,
   };
 }
 

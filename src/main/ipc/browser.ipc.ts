@@ -29,6 +29,8 @@ export function registerBrowserIpc(
     [IPC_INVOKE.browserSetOccluded]: (paneKey: BrowserSurfaceKey, occluded: boolean) =>
       manager.setOccluded(paneKey, occluded),
     [IPC_INVOKE.browserDisposeView]: (paneKey: BrowserSurfaceKey) => manager.disposeView(paneKey),
+    [IPC_INVOKE.browserExportLegacyCookies]: () => manager.exportLegacyCookies(),
+    [IPC_INVOKE.browserClearLegacyCookies]: () => manager.clearLegacyCookies(),
   };
 
   for (const [channel, handler] of Object.entries(handlers)) {

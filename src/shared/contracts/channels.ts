@@ -158,6 +158,10 @@ export const IPC_INVOKE = {
   browserSetOccluded: 'verdor:browser:set-occluded',
   /** BrowserSurfaceManager：销毁指定槽位原生浏览器视图。 */
   browserDisposeView: 'verdor:browser:dispose-view',
+  /** BrowserSurfaceManager：导出旧版 persist:verdor-preview 分区 Cookie 供一次性迁移。 */
+  browserExportLegacyCookies: 'verdor:browser:export-legacy-cookies',
+  /** BrowserSurfaceManager：迁移确认后清空旧版 persist:verdor-preview 分区 Cookie。 */
+  browserClearLegacyCookies: 'verdor:browser:clear-legacy-cookies',
 
   /** ConfigService：读取脱敏后的全局配置摘要（不含任何明文凭证）。 */
   configGetSummary: 'verdor:config:get-summary',
@@ -210,6 +214,26 @@ export const IPC_INVOKE = {
   pluginUpdateImported: 'verdor:plugin:update-imported',
   /** PluginService：停止并卸载已安装的全局插件。 */
   pluginUninstall: 'verdor:plugin:uninstall',
+  /** PluginService：查询 Daemon 统一内置浏览器四级内核探测状态。 */
+  pluginBrowserRuntimeStatus: 'verdor:plugin:browser-runtime-status',
+  /** PluginService：流式按需下载并校验托管轻量浏览器内核。 */
+  pluginBrowserInstallRuntime: 'verdor:plugin:browser-install-runtime',
+  /** PluginService：在 Daemon 统一内置浏览器中打开或复用标签页。 */
+  pluginBrowserOpenTab: 'verdor:plugin:browser-open-tab',
+  /** PluginService：导航 Daemon 统一内置浏览器标签页至目标 URL。 */
+  pluginBrowserNavigate: 'verdor:plugin:browser-navigate',
+  /** PluginService：控制 Daemon 统一内置浏览器（后退/前进/刷新/视口/关闭/清 Cookie）。 */
+  pluginBrowserControl: 'verdor:plugin:browser-control',
+  /** PluginService：转发前端交互输入事件至 Daemon 统一内置浏览器标签页。 */
+  pluginBrowserDispatchInput: 'verdor:plugin:browser-dispatch-input',
+  /** PluginService：订阅 Daemon 统一内置浏览器标签页实时画面帧与状态流。 */
+  pluginBrowserWatchTab: 'verdor:plugin:browser-watch-tab',
+  /** PluginService：取消订阅 Daemon 统一内置浏览器标签页画面流。 */
+  pluginBrowserUnwatchTab: 'verdor:plugin:browser-unwatch-tab',
+  /** PluginService：列出当前 Daemon 统一内置浏览器全部打开标签页。 */
+  pluginBrowserListTabs: 'verdor:plugin:browser-list-tabs',
+  /** PluginService：一次性导入旧版分区 Cookie 至 Daemon 唯一 Cookie Store。 */
+  pluginBrowserImportCookies: 'verdor:plugin:browser-import-cookies',
 
   /** ProjectService：向「设置 → 项目库」登记合法本地仓库目录。 */
   projectRegisterRepo: 'verdor:project:register-repo',
@@ -307,4 +331,8 @@ export const IPC_EVENTS = {
   updaterStateChanged: 'verdor:event:updater-state-changed',
   /** 快捷键退出防误触（双击或长按确认）状态变化推送事件。 */
   quitGuardState: 'verdor:event:quit-guard-state',
+  /** Daemon 统一内置浏览器实时画面帧与导航态推送事件。 */
+  pluginBrowserFrame: 'verdor:event:plugin-browser-frame',
+  /** Daemon 托管轻量浏览器内核按需下载与校验进度推送事件。 */
+  pluginBrowserInstallProgress: 'verdor:event:plugin-browser-install-progress',
 } as const;

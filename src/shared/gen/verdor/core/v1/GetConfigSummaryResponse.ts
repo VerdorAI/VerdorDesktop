@@ -4,6 +4,7 @@ import type { ModelProviderSummary as _verdor_core_v1_ModelProviderSummary, Mode
 import type { HarnessConfigSummary as _verdor_core_v1_HarnessConfigSummary, HarnessConfigSummary__Output as _verdor_core_v1_HarnessConfigSummary__Output } from '../../../verdor/core/v1/HarnessConfigSummary';
 import type { InstructionSnapshotMeta as _verdor_core_v1_InstructionSnapshotMeta, InstructionSnapshotMeta__Output as _verdor_core_v1_InstructionSnapshotMeta__Output } from '../../../verdor/core/v1/InstructionSnapshotMeta';
 import type { BambooCapabilitiesConfig as _verdor_core_v1_BambooCapabilitiesConfig, BambooCapabilitiesConfig__Output as _verdor_core_v1_BambooCapabilitiesConfig__Output } from '../../../verdor/core/v1/BambooCapabilitiesConfig';
+import type { BrowserRuntimeSummary as _verdor_core_v1_BrowserRuntimeSummary, BrowserRuntimeSummary__Output as _verdor_core_v1_BrowserRuntimeSummary__Output } from '../../../verdor/core/v1/BrowserRuntimeSummary';
 
 export interface GetConfigSummaryResponse {
   'defaultProvider'?: (string);
@@ -23,6 +24,10 @@ export interface GetConfigSummaryResponse {
   'updateChannel'?: (string);
   'allowRemoteUpdate'?: (boolean);
   'maxRollbackCheckpoints'?: (number);
+  'allowBrowserInternalCookies'?: (boolean);
+  'browserPersistenceMode'?: (string);
+  'browserExecutablePath'?: (string);
+  'browserRuntime'?: (_verdor_core_v1_BrowserRuntimeSummary | null);
 }
 
 export interface GetConfigSummaryResponse__Output {
@@ -43,4 +48,8 @@ export interface GetConfigSummaryResponse__Output {
   'updateChannel': (string);
   'allowRemoteUpdate': (boolean);
   'maxRollbackCheckpoints': (number);
+  'allowBrowserInternalCookies': (boolean);
+  'browserPersistenceMode': (string);
+  'browserExecutablePath': (string);
+  'browserRuntime': (_verdor_core_v1_BrowserRuntimeSummary__Output | null);
 }

@@ -18,4 +18,6 @@ export const browserApi: DesktopBrowserBridge = {
   setOccluded: (paneKey, occluded) => ipcRenderer.invoke(IPC_INVOKE.browserSetOccluded, paneKey, occluded),
   disposeView: (paneKey) => ipcRenderer.invoke(IPC_INVOKE.browserDisposeView, paneKey),
   onNavigationState: (cb) => subscribeIpcEvent(IPC_EVENTS.browserNavigationState, cb),
+  exportLegacyCookies: () => ipcRenderer.invoke(IPC_INVOKE.browserExportLegacyCookies),
+  clearLegacyCookies: () => ipcRenderer.invoke(IPC_INVOKE.browserClearLegacyCookies),
 };

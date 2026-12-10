@@ -5,7 +5,7 @@
  * 对应设计与规范见 `design/0013` 与 `spec/0004`。
  */
 
-import { shell, WebContentsView, type BrowserWindow, type WebContentsViewConstructorOptions } from 'electron';
+import { session, shell, WebContentsView, type BrowserWindow, type WebContentsViewConstructorOptions } from 'electron';
 import contextMenu from 'electron-context-menu';
 import type {
   BrowserConsoleIssue,
@@ -13,6 +13,7 @@ import type {
   BrowserOccludedResult,
   BrowserSurfaceKey,
   BrowserViewportBounds,
+  DaemonBrowserCookieEntry,
 } from '../../shared/types/browser';
 
 // ==============================
@@ -170,6 +171,43 @@ export class BrowserSurfaceManager {
   public disposeAll(): void {
     for (const paneKey of [...this.surfaces.keys()]) this.disposeView(paneKey);
     this.occludedPanes.clear();
+  }
+
+  /**
+   * 导出旧版 Electron `persist:verdor-preview` 分区中的全部 HTTP/HTTPS Cookie，
+   * 供首次接入 Daemon 统一内置浏览器时执行一次性平滑迁移。
+   */
+  public async exportLegacyCookies(): Promise<DaemonBrowserCookieEntry[]> {
+    const previewSession = session.fromPartition('persist:verdor-preview');
+    const rawCookies = await previewSession.cookies.get({});
+    const out: DaemonBrowserCookieEntry[] = [];
+    for (const c of rawCookies) {
+      if (!c.name || !c.domain) continue;
+      out.push({
+        name: c.name,
+        value: c.value ?? '',
+        domain: c.domain,
+        path: c.path || '/',
+        secure: Boolean(c.secure),
+        httpOnly: Boolean(c.httpOnly),
+        sameSite:
+          c.sameSite === 'strict'
+            ? 'Strict'
+            : c.sameSite === 'lax'
+              ? 'Lax'
+              : c.sameSite === 'no_restriction'
+                ? 'None'
+                : undefined,
+        expirationUnixSec: typeof c.expirationDate === 'number' ? c.expirationDate : undefined,
+      });
+    }
+    return out;
+  }
+
+  /** 在 Daemon 确认完成迁移导入后，清理旧版 `persist:verdor-preview` 分区 Cookie 避免两套 Cookie 并存。 */
+  public async clearLegacyCookies(): Promise<void> {
+    const previewSession = session.fromPartition('persist:verdor-preview');
+    await previewSession.clearStorageData({ storages: ['cookies'] });
   }
 
   // ==============================

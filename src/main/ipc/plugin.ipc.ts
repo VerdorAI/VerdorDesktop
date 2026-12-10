@@ -1,6 +1,8 @@
 import { ipcMain } from 'electron';
-import { IPC_INVOKE } from '../../shared/contracts/channels';
+import { IPC_EVENTS, IPC_INVOKE } from '../../shared/contracts/channels';
 import type {
+  DaemonBrowserCookieEntry,
+  DaemonBrowserInputPayload,
   GetPluginViewInput,
   InspectExternalPluginInput,
   InstallExternalPluginInput,
@@ -14,6 +16,7 @@ import type {
   UpdateImportedPluginInput,
 } from '../../shared/types';
 import type { ConnectionManager } from '../connection-manager';
+import { broadcastToWindows } from './index';
 
 // ==============================
 // 导出插件与链接预览 IPC 注册函数
@@ -69,6 +72,71 @@ export function registerPluginIpc(manager: ConnectionManager): string[] {
   ipcMain.handle(IPC_INVOKE.pluginUninstall, (_evt, req: UninstallPluginInput) =>
     bridge.uninstallPlugin(req),
   );
+  ipcMain.handle(IPC_INVOKE.pluginBrowserRuntimeStatus, () =>
+    bridge.getBrowserRuntimeStatus(),
+  );
+  ipcMain.handle(IPC_INVOKE.pluginBrowserInstallRuntime, (_evt, forceReinstall?: boolean) =>
+    bridge.installManagedBrowserRuntime(Boolean(forceReinstall), (progress) => {
+      broadcastToWindows(IPC_EVENTS.pluginBrowserInstallProgress, progress);
+    }),
+  );
+  ipcMain.handle(
+    IPC_INVOKE.pluginBrowserOpenTab,
+    (
+      _evt,
+      req: {
+        readonly tabId?: string;
+        readonly url?: string;
+        readonly viewportWidth?: number;
+        readonly viewportHeight?: number;
+        readonly viewportPreset?: string;
+      },
+    ) => bridge.browserOpenTab(req),
+  );
+  ipcMain.handle(
+    IPC_INVOKE.pluginBrowserNavigate,
+    (
+      _evt,
+      req: {
+        readonly tabId: string;
+        readonly url: string;
+        readonly viewportWidth?: number;
+        readonly viewportHeight?: number;
+      },
+    ) => bridge.browserNavigate(req),
+  );
+  ipcMain.handle(
+    IPC_INVOKE.pluginBrowserControl,
+    (
+      _evt,
+      req: {
+        readonly tabId?: string;
+        readonly action: 'back' | 'forward' | 'reload' | 'set_viewport' | 'close' | 'clear_cookies';
+        readonly viewportWidth?: number;
+        readonly viewportHeight?: number;
+        readonly viewportPreset?: string;
+      },
+    ) => bridge.browserControl(req),
+  );
+  ipcMain.handle(IPC_INVOKE.pluginBrowserDispatchInput, (_evt, req: DaemonBrowserInputPayload) =>
+    bridge.browserDispatchInput(req),
+  );
+  ipcMain.handle(
+    IPC_INVOKE.pluginBrowserWatchTab,
+    (_evt, req: { readonly tabId: string; readonly maxFps?: number; readonly quality?: number }) =>
+      bridge.browserWatchTab(req, (frame) => {
+        broadcastToWindows(IPC_EVENTS.pluginBrowserFrame, frame);
+      }),
+  );
+  ipcMain.handle(IPC_INVOKE.pluginBrowserUnwatchTab, (_evt, tabId: string) =>
+    bridge.browserUnwatchTab(tabId),
+  );
+  ipcMain.handle(IPC_INVOKE.pluginBrowserListTabs, () => bridge.browserListTabs());
+  ipcMain.handle(
+    IPC_INVOKE.pluginBrowserImportCookies,
+    (_evt, cookies: readonly DaemonBrowserCookieEntry[], source?: string) =>
+      bridge.browserImportCookies(cookies, source),
+  );
 
   return [
     IPC_INVOKE.pluginPreviewLink,
@@ -83,5 +151,15 @@ export function registerPluginIpc(manager: ConnectionManager): string[] {
     IPC_INVOKE.pluginInstallExternal,
     IPC_INVOKE.pluginUpdateImported,
     IPC_INVOKE.pluginUninstall,
+    IPC_INVOKE.pluginBrowserRuntimeStatus,
+    IPC_INVOKE.pluginBrowserInstallRuntime,
+    IPC_INVOKE.pluginBrowserOpenTab,
+    IPC_INVOKE.pluginBrowserNavigate,
+    IPC_INVOKE.pluginBrowserControl,
+    IPC_INVOKE.pluginBrowserDispatchInput,
+    IPC_INVOKE.pluginBrowserWatchTab,
+    IPC_INVOKE.pluginBrowserUnwatchTab,
+    IPC_INVOKE.pluginBrowserListTabs,
+    IPC_INVOKE.pluginBrowserImportCookies,
   ];
 }

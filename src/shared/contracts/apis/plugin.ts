@@ -7,6 +7,13 @@
 
 import type { IPC_INVOKE } from '../channels';
 import type {
+  DaemonBrowserCookieEntry,
+  DaemonBrowserFrameEvent,
+  DaemonBrowserImportCookiesResult,
+  DaemonBrowserInputPayload,
+  DaemonBrowserInstallProgress,
+  DaemonBrowserRuntimeInfo,
+  DaemonBrowserTabInfo,
   ExternalPluginInspectionDto,
   GetPluginViewInput,
   GetPluginViewResult,
@@ -151,4 +158,64 @@ export interface PluginPreviewBridge {
 
   /** 停止并卸载已安装的全局插件。 */
   uninstallPlugin?(req: UninstallPluginInput): Promise<UninstallPluginResult>;
+
+  /** 查询 Daemon 统一内置浏览器四级内核探测状态。 */
+  getBrowserRuntimeStatus?(): Promise<DaemonBrowserRuntimeInfo>;
+
+  /** 在用户显式确认后流式下载并校验托管轻量浏览器内核。 */
+  installManagedBrowserRuntime?(forceReinstall?: boolean): Promise<DaemonBrowserRuntimeInfo>;
+
+  /** 在 Daemon 统一内置浏览器中打开或复用标签页。 */
+  browserOpenTab?(req: {
+    readonly tabId?: string;
+    readonly url?: string;
+    readonly viewportWidth?: number;
+    readonly viewportHeight?: number;
+    readonly viewportPreset?: string;
+  }): Promise<DaemonBrowserTabInfo>;
+
+  /** 将 Daemon 统一内置浏览器标签页导航至目标 HTTP/HTTPS URL。 */
+  browserNavigate?(req: {
+    readonly tabId: string;
+    readonly url: string;
+    readonly viewportWidth?: number;
+    readonly viewportHeight?: number;
+  }): Promise<DaemonBrowserTabInfo>;
+
+  /** 控制 Daemon 统一内置浏览器（后退/前进/刷新/调整视口/关闭/清 Cookie）。 */
+  browserControl?(req: {
+    readonly tabId?: string;
+    readonly action: 'back' | 'forward' | 'reload' | 'set_viewport' | 'close' | 'clear_cookies';
+    readonly viewportWidth?: number;
+    readonly viewportHeight?: number;
+    readonly viewportPreset?: string;
+  }): Promise<{ readonly ok: boolean; readonly tab?: DaemonBrowserTabInfo | null }>;
+
+  /** 转发鼠标、滚轮或键盘事件至 Daemon 统一内置浏览器标签页。 */
+  browserDispatchInput?(req: DaemonBrowserInputPayload): Promise<boolean>;
+
+  /** 开始订阅指定标签页的实时画面帧与状态流。 */
+  browserWatchTab?(req: {
+    readonly tabId: string;
+    readonly maxFps?: number;
+    readonly quality?: number;
+  }): Promise<void>;
+
+  /** 取消订阅指定标签页的实时画面帧流。 */
+  browserUnwatchTab?(tabId: string): Promise<void>;
+
+  /** 列举当前 Daemon 统一内置浏览器中所有打开的标签页。 */
+  browserListTabs?(): Promise<DaemonBrowserTabInfo[]>;
+
+  /** 一次性导入旧版分区 Cookie 至 Daemon 唯一内置浏览器 Cookie Store。 */
+  browserImportCookies?(
+    cookies: readonly DaemonBrowserCookieEntry[],
+    source?: string,
+  ): Promise<DaemonBrowserImportCookiesResult>;
+
+  /** 订阅 Daemon 统一内置浏览器推送的实时画面帧与状态更新。 */
+  onBrowserFrame?(cb: (frame: DaemonBrowserFrameEvent) => void): () => void;
+
+  /** 订阅托管轻量浏览器内核下载与校验进度推送。 */
+  onBrowserInstallProgress?(cb: (progress: DaemonBrowserInstallProgress) => void): () => void;
 }

@@ -1171,6 +1171,15 @@ export async function updateSettingsViaConnect(
     ...(req.maxRollbackCheckpoints !== undefined
       ? { maxRollbackCheckpoints: req.maxRollbackCheckpoints }
       : {}),
+    ...(req.allowBrowserInternalCookies !== undefined
+      ? { allowBrowserInternalCookies: req.allowBrowserInternalCookies }
+      : {}),
+    ...(req.browserExecutablePath !== undefined
+      ? { browserExecutablePath: req.browserExecutablePath }
+      : {}),
+    ...(req.browserPersistenceMode !== undefined
+      ? { browserPersistenceMode: req.browserPersistenceMode }
+      : {}),
     ...(req.bambooCapabilities !== undefined && req.bambooCapabilities !== null
       ? {
           bambooCapabilities: {

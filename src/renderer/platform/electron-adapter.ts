@@ -21,6 +21,13 @@ import {
   createUnimplementedResolveModelMetadataResponse,
   normalizeSkillList,
   type BackgroundTaskSummary__Output,
+  type DaemonBrowserCookieEntry,
+  type DaemonBrowserFrameEvent,
+  type DaemonBrowserImportCookiesResult,
+  type DaemonBrowserInputPayload,
+  type DaemonBrowserInstallProgress,
+  type DaemonBrowserRuntimeInfo,
+  type DaemonBrowserTabInfo,
   CommitWorkspaceChangesInput,
   CommitWorkspaceChangesResponse__Output,
   ConnectionConfig,
@@ -842,6 +849,124 @@ export class ElectronIpcAdapter implements VerdorClient {
       return Promise.reject(new Error('PluginService.UninstallPlugin is unavailable'));
     }
     return this.bridge.uninstallPlugin(req);
+  }
+
+  getBrowserRuntimeStatus(): Promise<DaemonBrowserRuntimeInfo> {
+    if (typeof this.bridge.getBrowserRuntimeStatus !== 'function') {
+      return Promise.resolve({
+        available: false,
+        source: 'missing',
+        browserName: '',
+        executablePath: '',
+        managedRevision: '',
+        persistenceMode: 'isolated',
+        allowInternalCookies: false,
+        errorMessage: '',
+        unimplemented: true,
+      });
+    }
+    return this.bridge.getBrowserRuntimeStatus();
+  }
+
+  installManagedBrowserRuntime(forceReinstall?: boolean): Promise<DaemonBrowserRuntimeInfo> {
+    if (typeof this.bridge.installManagedBrowserRuntime !== 'function') {
+      return Promise.reject(new Error('PluginService.InstallManagedBrowserRuntime is unavailable'));
+    }
+    return this.bridge.installManagedBrowserRuntime(forceReinstall);
+  }
+
+  browserOpenTab(req: {
+    readonly tabId?: string;
+    readonly url?: string;
+    readonly viewportWidth?: number;
+    readonly viewportHeight?: number;
+    readonly viewportPreset?: string;
+  }): Promise<DaemonBrowserTabInfo> {
+    if (typeof this.bridge.browserOpenTab !== 'function') {
+      return Promise.reject(new Error('PluginService.BrowserOpenTab is unavailable'));
+    }
+    return this.bridge.browserOpenTab(req);
+  }
+
+  browserNavigate(req: {
+    readonly tabId: string;
+    readonly url: string;
+    readonly viewportWidth?: number;
+    readonly viewportHeight?: number;
+  }): Promise<DaemonBrowserTabInfo> {
+    if (typeof this.bridge.browserNavigate !== 'function') {
+      return Promise.reject(new Error('PluginService.BrowserNavigate is unavailable'));
+    }
+    return this.bridge.browserNavigate(req);
+  }
+
+  browserControl(req: {
+    readonly tabId?: string;
+    readonly action: 'back' | 'forward' | 'reload' | 'set_viewport' | 'close' | 'clear_cookies';
+    readonly viewportWidth?: number;
+    readonly viewportHeight?: number;
+    readonly viewportPreset?: string;
+  }): Promise<{ readonly ok: boolean; readonly tab?: DaemonBrowserTabInfo | null }> {
+    if (typeof this.bridge.browserControl !== 'function') {
+      return Promise.reject(new Error('PluginService.BrowserControl is unavailable'));
+    }
+    return this.bridge.browserControl(req);
+  }
+
+  browserDispatchInput(req: DaemonBrowserInputPayload): Promise<boolean> {
+    if (typeof this.bridge.browserDispatchInput !== 'function') {
+      return Promise.reject(new Error('PluginService.BrowserDispatchInput is unavailable'));
+    }
+    return this.bridge.browserDispatchInput(req);
+  }
+
+  browserWatchTab(req: {
+    readonly tabId: string;
+    readonly maxFps?: number;
+    readonly quality?: number;
+  }): Promise<void> {
+    if (typeof this.bridge.browserWatchTab !== 'function') {
+      return Promise.resolve();
+    }
+    return this.bridge.browserWatchTab(req);
+  }
+
+  browserUnwatchTab(tabId: string): Promise<void> {
+    if (typeof this.bridge.browserUnwatchTab !== 'function') {
+      return Promise.resolve();
+    }
+    return this.bridge.browserUnwatchTab(tabId);
+  }
+
+  browserListTabs(): Promise<DaemonBrowserTabInfo[]> {
+    if (typeof this.bridge.browserListTabs !== 'function') {
+      return Promise.resolve([]);
+    }
+    return this.bridge.browserListTabs();
+  }
+
+  browserImportCookies(
+    cookies: readonly DaemonBrowserCookieEntry[],
+    source?: string,
+  ): Promise<DaemonBrowserImportCookiesResult> {
+    if (typeof this.bridge.browserImportCookies !== 'function') {
+      return Promise.reject(new Error('PluginService.BrowserImportCookies is unavailable'));
+    }
+    return this.bridge.browserImportCookies(cookies, source);
+  }
+
+  onBrowserFrame(cb: (frame: DaemonBrowserFrameEvent) => void): () => void {
+    if (typeof this.bridge.onBrowserFrame === 'function') {
+      return this.bridge.onBrowserFrame(cb);
+    }
+    return () => {};
+  }
+
+  onBrowserInstallProgress(cb: (progress: DaemonBrowserInstallProgress) => void): () => void {
+    if (typeof this.bridge.onBrowserInstallProgress === 'function') {
+      return this.bridge.onBrowserInstallProgress(cb);
+    }
+    return () => {};
   }
 
   /** 订阅连接状态变更广播，返回幂等注销函数。 */

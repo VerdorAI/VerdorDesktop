@@ -9,9 +9,12 @@
  */
 
 import { ipcRenderer } from 'electron';
-import { IPC_INVOKE } from '../../shared/contracts/channels';
+import { IPC_EVENTS, IPC_INVOKE } from '../../shared/contracts/channels';
 import type { PluginPreviewBridge } from '../../shared/contracts/desktop-api';
+import { subscribeIpcEvent } from './connection.api';
 import type {
+  DaemonBrowserCookieEntry,
+  DaemonBrowserInputPayload,
   GetPluginViewInput,
   InspectExternalPluginInput,
   InstallExternalPluginInput,
@@ -62,4 +65,27 @@ export const pluginApi: PluginPreloadApi = {
     ipcRenderer.invoke(IPC_INVOKE.pluginUpdateImported, req),
   uninstallPlugin: (req: UninstallPluginInput) =>
     ipcRenderer.invoke(IPC_INVOKE.pluginUninstall, req),
+  getBrowserRuntimeStatus: () =>
+    ipcRenderer.invoke(IPC_INVOKE.pluginBrowserRuntimeStatus),
+  installManagedBrowserRuntime: (forceReinstall?: boolean) =>
+    ipcRenderer.invoke(IPC_INVOKE.pluginBrowserInstallRuntime, forceReinstall),
+  browserOpenTab: (req) =>
+    ipcRenderer.invoke(IPC_INVOKE.pluginBrowserOpenTab, req),
+  browserNavigate: (req) =>
+    ipcRenderer.invoke(IPC_INVOKE.pluginBrowserNavigate, req),
+  browserControl: (req) =>
+    ipcRenderer.invoke(IPC_INVOKE.pluginBrowserControl, req),
+  browserDispatchInput: (req: DaemonBrowserInputPayload) =>
+    ipcRenderer.invoke(IPC_INVOKE.pluginBrowserDispatchInput, req),
+  browserWatchTab: (req) =>
+    ipcRenderer.invoke(IPC_INVOKE.pluginBrowserWatchTab, req),
+  browserUnwatchTab: (tabId: string) =>
+    ipcRenderer.invoke(IPC_INVOKE.pluginBrowserUnwatchTab, tabId),
+  browserListTabs: () =>
+    ipcRenderer.invoke(IPC_INVOKE.pluginBrowserListTabs),
+  browserImportCookies: (cookies: readonly DaemonBrowserCookieEntry[], source?: string) =>
+    ipcRenderer.invoke(IPC_INVOKE.pluginBrowserImportCookies, cookies, source),
+  onBrowserFrame: (cb) => subscribeIpcEvent(IPC_EVENTS.pluginBrowserFrame, cb),
+  onBrowserInstallProgress: (cb) =>
+    subscribeIpcEvent(IPC_EVENTS.pluginBrowserInstallProgress, cb),
 };
