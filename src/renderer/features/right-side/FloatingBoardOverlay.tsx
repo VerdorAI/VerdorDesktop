@@ -18,15 +18,21 @@ function clampHeight(value: number) {
  */
 export function FloatingBoardOverlay({
   chatAvailWidth,
+  desktop: desktopOverride,
+  placement: placementOverride,
   onDraftWidthChange,
 }: {
   chatAvailWidth: number;
+  desktop?: boolean;
+  placement?: 'embedded' | 'floating';
   onDraftWidthChange?: (widthPx: number | null) => void;
 }) {
-  const placement = useUiStore((state) => state.boardPlacement);
+  const storePlacement = useUiStore((state) => state.boardPlacement);
+  const placement = placementOverride ?? storePlacement;
   const heightPct = useUiStore((state) => state.floatingOverlayHeightPct);
   const widthPx = useUiStore((state) => state.floatingBoardWidthPx);
-  const desktop = useDesktopBoardLayout();
+  const detectedDesktop = useDesktopBoardLayout();
+  const desktop = desktopOverride ?? detectedDesktop;
   const layout = resolveBoardLayout(placement, chatAvailWidth, desktop);
   const overlayRef = useRef<HTMLElement>(null);
   const heightDragRef = useRef<{ pointer: number; startY: number; pct: number; height: number } | null>(null);

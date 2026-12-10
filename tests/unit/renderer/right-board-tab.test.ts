@@ -6,12 +6,14 @@ import { createVerdorRouter } from '@/app/routes';
 import { extractPreviewPortFromCommand, selectLiveOverviewSnapshot } from '@/entities/live-overview';
 import { classifyActivityStep } from '@/entities/timeline/classifier';
 import { createEmptySessionViewState, type ToolCallTimelineItem } from '@/entities/timeline/types';
+import { WorkbenchCorridorContext } from '@/app/layout/corridorContext';
 import {
   FLOATING_BOARD_RIGHT_GUTTER_PX,
   resolveBoardLayout,
   resolveFloatingBoardMetrics,
 } from '@/features/right-side/board/boardPlacement';
 import { ChatTimeline } from '@/features/chat-timeline/ChatTimeline';
+import { SessionChatPage } from '@/features/chat-timeline/SessionChatPage';
 import { FloatingBoardOverlay } from '@/features/right-side/FloatingBoardOverlay';
 import { GitStatusCard } from '@/features/right-side/board/GitStatusCard';
 import { PluginStatusCard } from '@/features/right-side/board/PluginStatusCard';
@@ -368,26 +370,31 @@ describe('实况看板聚合与布局', () => {
       history: createMemoryHistory({ initialEntries: ['/nodes/local'] }),
     });
 
-    if (typeof window !== 'undefined' && typeof window.matchMedia !== 'function') {
-      Object.defineProperty(window, 'matchMedia', {
-        configurable: true,
-        value: () => ({
-          matches: true,
-          media: '(min-width: 768px)',
-          addEventListener: () => {},
-          removeEventListener: () => {},
-        }),
-      });
-    }
-
-    const overlayHtml = renderToStaticMarkup(
+    const columnOverlayHtml = renderToStaticMarkup(
       React.createElement(RouterContextProvider, {
         router,
-        children: React.createElement(FloatingBoardOverlay, { chatAvailWidth: 1100 }),
+        children: React.createElement(FloatingBoardOverlay, {
+          chatAvailWidth: 1100,
+          desktop: true,
+          placement: 'floating',
+        }),
       }),
     );
-    expect(overlayHtml).toContain('data-board-layout="column"');
-    expect(overlayHtml).toContain('right-6');
+    expect(columnOverlayHtml).toContain('data-board-layout="column"');
+    expect(columnOverlayHtml).toContain('right-6');
+
+    const narrowOverlayHtml = renderToStaticMarkup(
+      React.createElement(RouterContextProvider, {
+        router,
+        children: React.createElement(FloatingBoardOverlay, {
+          chatAvailWidth: 820,
+          desktop: true,
+          placement: 'floating',
+        }),
+      }),
+    );
+    expect(narrowOverlayHtml).toContain('data-board-layout="overlay"');
+    expect(narrowOverlayHtml).toContain('right-6');
 
     const timelineHtml = renderToStaticMarkup(
       React.createElement(ChatTimeline, {
@@ -397,6 +404,25 @@ describe('实况看板聚合与布局', () => {
     expect(timelineHtml).toContain('pr-2');
     expect(timelineHtml).toContain('verdor-floating-scrollbar');
     expect(timelineHtml).toContain('padding-right:396px');
+
+    const chatPageHtml = renderToStaticMarkup(
+      React.createElement(RouterContextProvider, {
+        router,
+        children: React.createElement(
+          WorkbenchCorridorContext.Provider,
+          {
+            value: {
+              chatAvailWidth: 1100,
+              rightSideRouteVisible: true,
+              floatingBoardColumnReservePx: 380,
+            },
+          },
+          React.createElement(SessionChatPage, { sessionId: 'sess-1' }),
+        ),
+      }),
+    );
+    expect(chatPageHtml).toContain('data-slot="composer-bar"');
+    expect(chatPageHtml).toContain('padding-right:404px');
 
     ui.reset();
   });

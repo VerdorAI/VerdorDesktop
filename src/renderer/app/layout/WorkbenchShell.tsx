@@ -11,10 +11,7 @@ import { Drawer, DrawerContent, DrawerTitle } from '@/components/ui/drawer';
 import { serializeEditorToMarkup } from '@/features/composer';
 import { DiagnosticsModal } from '@/features/harness-config';
 import { FloatingBoardOverlay, RightSideStack } from '@/features/right-side';
-import {
-  resolveFloatingBoardMetrics,
-  useDesktopBoardLayout,
-} from '@/features/right-side/board/boardPlacement';
+import { resolveFloatingBoardMetrics } from '@/features/right-side/board/boardPlacement';
 import { SettingsModal } from '@/features/settings';
 import { EditSessionModal, SidebarHoverPeek, SidebarPanel } from '@/features/sidebar';
 import { dismissTopmostEscapeLayer, registerKeybindings } from '@/lib/keybindings';
@@ -93,7 +90,6 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const boardPlacement = useUiStore((s) => s.boardPlacement);
   const floatingBoardWidthPx = useUiStore((s) => s.floatingBoardWidthPx);
-  const desktopBoardLayout = useDesktopBoardLayout();
   const [floatingBoardDraftWidthPx, setFloatingBoardDraftWidthPx] = React.useState<number | null>(
     null,
   );
@@ -115,6 +111,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
 
   const isNarrowViewport = viewportWidth < NARROW_VIEWPORT_BREAKPOINT;
   const isMobileViewport = viewportWidth < MOBILE_BREAKPOINT_PX;
+  const desktopBoardLayout = !isMobileViewport;
   const mobileAutoCollapsedRef = React.useRef(false);
 
   // 首次进入移动端 Web 视口（< 768px）时默认折叠两侧边栏让出对话全宽，且不覆盖后续手动展开操作。
