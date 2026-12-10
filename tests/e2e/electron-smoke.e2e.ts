@@ -933,7 +933,7 @@ describe('Wave 4 E2E · Part B: Real Chromium 1,000-Msg Virtual Scroll, GPU Comp
       darkClass: boolean;
       dataTheme: string | undefined;
     }>(`
-      const filesBtn = document.querySelector('[data-slot="title-bar"] button[aria-label="打开文件系统"]');
+      const filesBtn = document.querySelector('[data-slot="title-bar"] button[aria-label="打开文件"]');
       const rightToggleBtn = document.querySelector('[data-slot="title-bar"] button[aria-label="展开右侧面板"], [data-slot="title-bar"] button[aria-label="收起右侧面板"]');
       return {
         hasFilesBtn: Boolean(filesBtn),

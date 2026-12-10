@@ -8,6 +8,7 @@ import {
   useProjectStore,
 } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
+import { useTerminalStore } from '@/stores/terminal.store';
 import {
   getRightSideModuleMeta,
   useUiStore,
@@ -136,20 +137,32 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
     return rec.tabs.find((t) => t.id === rec.activeTabId) ?? null;
   });
   const isBrowserTabActive = !activePluginSlot && pane.activeTab === 'browser';
+  const isTerminalTabActive = !activePluginSlot && pane.activeTab === 'terminal';
+  const terminalTasks = useTerminalStore((s) => s.tasks);
+  const terminalActiveTaskId = useTerminalStore((s) => s.activeTaskId);
+  const activeTerminalTask = isTerminalTabActive
+    ? terminalTasks.find((t) => t.taskId === terminalActiveTaskId) ?? terminalTasks[0] ?? null
+    : null;
   const activeFileTab = !activePluginSlot && effectiveActiveTab === 'files' && pane.selectedItemPath
     ? visibleFileTabs.find((tab) => tab.path === pane.selectedItemPath) ?? null
     : null;
   const splitItem = splitSheetItemPath(pane.selectedItemPath);
   const sheetFileName = isBrowserTabActive
     ? browserActiveTab?.navState?.title || browserActiveTab?.title || browserActiveTab?.url || '新标签页'
-    : splitItem.fileName;
+    : isTerminalTabActive
+      ? activeTerminalTask?.title || activeTerminalTask?.command || '终端'
+      : splitItem.fileName;
   const sheetDirPath = isBrowserTabActive
     ? browserActiveTab?.url && browserActiveTab.url !== sheetFileName
       ? browserActiveTab.url
       : ''
-    : activeFileTab?.isExternal
-      ? splitItem.dirPath ? `外部只读 · ${splitItem.dirPath}` : '外部只读'
-      : splitItem.dirPath;
+    : isTerminalTabActive
+      ? activeTerminalTask?.command && activeTerminalTask.command !== sheetFileName
+        ? activeTerminalTask.command
+        : ''
+      : activeFileTab?.isExternal
+        ? splitItem.dirPath ? `外部只读 · ${splitItem.dirPath}` : '外部只读'
+        : splitItem.dirPath;
   const sheetTitleFallback = activePluginSlot
     ? activePluginSlot.title
     : pane.activeTab

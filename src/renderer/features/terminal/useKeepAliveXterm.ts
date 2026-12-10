@@ -344,5 +344,24 @@ export function useKeepAliveXterm(options: KeepAliveOptions) {
       });
     },
     clearSearch: () => instance.current?.clearSearch(),
+    clear: () => instance.current?.term.clear(),
+    readTailLines: (maxLines = 40): { totalLines: number; text: string } => {
+      const term = instance.current?.term;
+      if (!term) return { totalLines: 0, text: '' };
+      const buffer = term.buffer.active;
+      const total = buffer.length;
+      const start = Math.max(0, total - maxLines);
+      const collected: string[] = [];
+      for (let i = start; i < total; i += 1) {
+        const line = buffer.getLine(i);
+        if (line) {
+          collected.push(line.translateToString(true));
+        }
+      }
+      while (collected.length > 0 && collected[collected.length - 1]?.trim() === '') {
+        collected.pop();
+      }
+      return { totalLines: total, text: collected.join('\n').trim() };
+    },
   };
 }

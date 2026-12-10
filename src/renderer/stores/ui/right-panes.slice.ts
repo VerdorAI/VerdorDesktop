@@ -16,9 +16,9 @@ import { clamp, clampRatio } from './geometry-helpers';
 import {
   createDefaultPane,
   getEffectiveActiveTab,
+  getRightSideTabPolicy,
   isBuiltInRightSideModule,
   isPluginTabId,
-  isSheetAllowedModule,
   isSheetAllowedTab,
   normalizeFsViewMode,
   normalizePluginSlot,
@@ -107,6 +107,30 @@ function preservesSelectedItemAcrossSwitch(
   }
   const isFileDomain = (tab: RightSideTabId) => tab === 'git' || tab === 'files';
   return isFileDomain(prevTab) && isFileDomain(nextTab);
+}
+
+// 统一计算页签切换后的 Sheet 展开态与选中路径：`sheet-on-select` 保持已展开的 Sheet，`sheet-optional`（终端）与 `locked-compact`（看板）默认归位紧凑态。
+function resolveSheetStateOnTabSwitch(
+  prevTab: RightSideTabId | null,
+  nextTab: RightSideTabId | null,
+  target: Pick<RightPaneState, 'sheetOpen' | 'selectedItemPath' | 'openFileTabs'>,
+  pluginSlots: Readonly<Record<string, RightSidePluginSlot>>,
+): { sheetOpen: boolean; selectedItemPath: string | null } {
+  const allowSheet = isSheetAllowedTab(nextTab, pluginSlots);
+  const policy = getRightSideTabPolicy(nextTab, pluginSlots);
+  const keepsSelection = preservesSelectedItemAcrossSwitch(prevTab, nextTab, target);
+  const leavingExternalFiles =
+    prevTab === 'files' && nextTab !== 'files' && isExternalSelectedItem(target);
+  const sheetOpen =
+    policy === 'sheet-on-open'
+      ? true
+      : allowSheet && policy !== 'sheet-optional' && !leavingExternalFiles
+        ? target.sheetOpen
+        : false;
+  return {
+    sheetOpen,
+    selectedItemPath: allowSheet && keepsSelection ? target.selectedItemPath : null,
+  };
 }
 
 let nextTabTransferSeq = 1;
@@ -553,19 +577,13 @@ export const createRightPanesSlice: StateCreator<
       ? target.openTabs
       : [...target.openTabs, moduleId];
     const prevTab = getEffectiveActiveTab(target);
-    const allowSheet = isSheetAllowedModule(moduleId);
-    const keepsSelection = preservesSelectedItemAcrossSwitch(prevTab, moduleId, target);
-    const leavingExternalFiles =
-      prevTab === 'files' && moduleId !== 'files' && isExternalSelectedItem(target);
+    const sheetState = resolveSheetStateOnTabSwitch(prevTab, moduleId, target, prev.rightSidePluginSlots);
     const nextPane: RightPaneState = {
       ...target,
       openTabs,
       activeTab: moduleId,
       activePluginTabId: null,
-      // 已打开 Sheet 时切入支持 Sheet 的模块（git / files / browser）保持展开不收缩；
-      // 若从外部只读文件预览切离 files 或切入不支持 Sheet 的模块则收缩清理。
-      sheetOpen: allowSheet && !leavingExternalFiles ? target.sheetOpen : false,
-      selectedItemPath: allowSheet && keepsSelection ? target.selectedItemPath : null,
+      ...sheetState,
     };
     const nextPanes: [RightPaneState, RightPaneState] =
       paneIdx === 0 ? [nextPane, prev.panes[1]] : [prev.panes[0], nextPane];
@@ -601,18 +619,14 @@ export const createRightPanesSlice: StateCreator<
     }
     const prevTab = getEffectiveActiveTab(target);
     const effectiveTab: RightSideTabId | null = activePluginTabId ?? activeTab;
-    const allowSheet = isSheetAllowedTab(effectiveTab, prev.rightSidePluginSlots);
-    const keepsSelection = preservesSelectedItemAcrossSwitch(prevTab, effectiveTab, target);
-    const leavingExternalFiles =
-      prevTab === 'files' && effectiveTab !== 'files' && isExternalSelectedItem(target);
+    const sheetState = resolveSheetStateOnTabSwitch(prevTab, effectiveTab, target, prev.rightSidePluginSlots);
     const nextPane: RightPaneState = {
       ...target,
       openTabs,
       activeTab,
       activePluginTabId,
       ...(moduleId === 'files' ? { openFileTabs: [] } : {}),
-      sheetOpen: allowSheet && !leavingExternalFiles ? target.sheetOpen : false,
-      selectedItemPath: allowSheet && keepsSelection ? target.selectedItemPath : null,
+      ...sheetState,
     };
     const outcome = resolveCloseTabOutcome(prev, paneIdx, nextPane);
 
@@ -689,20 +703,13 @@ export const createRightPanesSlice: StateCreator<
 
     const prevTab = getEffectiveActiveTab(target);
     const shouldAutoOpenSheet = slot.sheet.enabled && slot.sheet.policy === 'sheet-on-open';
-    const allowSheet = slot.sheet.enabled && slot.sheet.policy !== 'locked-compact';
-    const keepsSelection = preservesSelectedItemAcrossSwitch(prevTab, tabId, target);
-    const leavingExternalFiles = prevTab === 'files' && isExternalSelectedItem(target);
+    const sheetState = resolveSheetStateOnTabSwitch(prevTab, tabId, target, prev.rightSidePluginSlots);
 
     const nextTarget: RightPaneState = {
       ...target,
       openPluginTabs,
       activePluginTabId: tabId,
-      sheetOpen: shouldAutoOpenSheet
-        ? true
-        : allowSheet && !leavingExternalFiles
-          ? target.sheetOpen
-          : false,
-      selectedItemPath: allowSheet && keepsSelection ? target.selectedItemPath : null,
+      ...sheetState,
     };
 
     const otherIdx: 0 | 1 = paneIdx === 0 ? 1 : 0;
@@ -743,17 +750,13 @@ export const createRightPanesSlice: StateCreator<
 
     const prevTab = getEffectiveActiveTab(target);
     const effectiveTab: RightSideTabId | null = activePluginTabId ?? activeTab;
-    const allowSheet = isSheetAllowedTab(effectiveTab, prev.rightSidePluginSlots);
-    const keepsSelection = preservesSelectedItemAcrossSwitch(prevTab, effectiveTab, target);
-    const leavingExternalFiles =
-      prevTab === 'files' && effectiveTab !== 'files' && isExternalSelectedItem(target);
+    const sheetState = resolveSheetStateOnTabSwitch(prevTab, effectiveTab, target, prev.rightSidePluginSlots);
     const nextPane: RightPaneState = {
       ...target,
       openPluginTabs,
       activePluginTabId,
       activeTab,
-      sheetOpen: allowSheet && !leavingExternalFiles ? target.sheetOpen : false,
-      selectedItemPath: allowSheet && keepsSelection ? target.selectedItemPath : null,
+      ...sheetState,
     };
     const outcome = resolveCloseTabOutcome(prev, paneIdx, nextPane);
 

@@ -18,7 +18,7 @@ export function RightSideBoardTab({ paneIdx = 0 }: { paneIdx?: 0 | 1 } = {}) {
         data-slot="right-board-floating-placeholder"
         className="flex h-full select-none flex-col items-center justify-center gap-2.5 p-4 text-center text-xs text-muted-foreground"
       >
-        <p>实况看板当前处于外部悬浮状态</p>
+        <p>看板当前处于外部悬浮状态</p>
         <div className="flex items-center gap-1.5">
           <button
             type="button"

@@ -107,7 +107,7 @@ export const INSPECTOR_WIDTH_MAX = RIGHT_BASE_WIDTH_MAX;
 export const RIGHT_SIDE_MODULES: readonly RightSideModuleMeta[] = [
   {
     id: 'git',
-    label: 'Git',
+    label: '变更',
     description: '代码变更、分支提交与行级审阅',
     lucideIcon: 'git-branch',
     policy: 'sheet-on-select',
@@ -115,7 +115,7 @@ export const RIGHT_SIDE_MODULES: readonly RightSideModuleMeta[] = [
   },
   {
     id: 'files',
-    label: '文件系统',
+    label: '文件',
     description: '项目文件树、多标签源码与文档直出预览',
     lucideIcon: 'folder-tree',
     policy: 'sheet-on-select',
@@ -123,7 +123,7 @@ export const RIGHT_SIDE_MODULES: readonly RightSideModuleMeta[] = [
   },
   {
     id: 'board',
-    label: '实况看板',
+    label: '看板',
     description: '项目上下文、活跃智能体与产物总览',
     lucideIcon: 'activity',
     policy: 'locked-compact',
@@ -132,9 +132,9 @@ export const RIGHT_SIDE_MODULES: readonly RightSideModuleMeta[] = [
   {
     id: 'terminal',
     label: '终端',
-    description: '工作区交互终端与智能体后台进程保活',
+    description: '工作区交互终端与智能体后台，支持按需展开大屏视图',
     lucideIcon: 'square-terminal',
-    policy: 'locked-compact',
+    policy: 'sheet-optional',
     postDesign: false,
   },
   {

@@ -17,6 +17,7 @@ import type {
   CanonicalRightSideFsViewMode,
   PluginSheetPolicy,
   PluginTabId,
+  RightModuleSheetPolicy,
   RightPaneState,
   RightSideModuleMeta,
   RightSidePluginSlot,
@@ -82,11 +83,12 @@ export function getRightSideModuleMeta(moduleId: RightSideModuleId): RightSideMo
  * 判断指定内置右侧模块是否允许弹出全高详情 Sheet。
  *
  * @param moduleId - 内置模块 ID；传 `null` 时直接返回 `false`
- * @returns 仅当模块策略为 `'sheet-on-select'`（如 `git`、`files`）时返回 `true`
+ * @returns 模块策略为 `'sheet-on-select'`（如 `git`、`files`、`browser`）或 `'sheet-optional'`（`terminal`）时返回 `true`
  */
 export function isSheetAllowedModule(moduleId: RightSideModuleId | null): boolean {
   if (!moduleId) return false;
-  return MODULE_META_MAP[moduleId].policy === 'sheet-on-select';
+  const policy = MODULE_META_MAP[moduleId].policy;
+  return policy === 'sheet-on-select' || policy === 'sheet-optional';
 }
 
 // ==============================
@@ -155,7 +157,7 @@ export function normalizePluginSlot(input: RightSidePluginSlotInput): RightSideP
 export function getRightSideTabPolicy(
   tabId: RightSideTabId | null,
   pluginSlots: Readonly<Record<string, RightSidePluginSlot>> = {},
-): PluginSheetPolicy {
+): RightModuleSheetPolicy | PluginSheetPolicy {
   if (!tabId) return 'locked-compact';
   if (isBuiltInRightSideModule(tabId)) {
     return MODULE_META_MAP[tabId].policy;
@@ -179,7 +181,7 @@ export function isSheetAllowedTab(
   pluginSlots: Readonly<Record<string, RightSidePluginSlot>> = {},
 ): boolean {
   const policy = getRightSideTabPolicy(tabId, pluginSlots);
-  return policy === 'sheet-on-select' || policy === 'sheet-on-open';
+  return policy === 'sheet-on-select' || policy === 'sheet-optional' || policy === 'sheet-on-open';
 }
 
 // ==============================

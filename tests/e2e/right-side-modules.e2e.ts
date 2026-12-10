@@ -110,7 +110,7 @@ describe('Wave 3 · 真实 Electron + 隔离 Daemon 的 Right Side', () => {
   it('从命令面板进入文件和 Git，文件变更实时更新且 Git 可展开 Diff Sheet', async () => {
     const files = '[data-slot="right-files-list"]';
     const target = files + ' [role="treeitem"][title="' + file + '"]';
-    await chooseCommand(app.page, '打开 文件系统');
+    await chooseCommand(app.page, '打开 文件');
     await waitInPage(app.page, 'document.querySelector(' + JSON.stringify(target) + ')', '文件树条目');
     const watch = await app.page.evalJs<{ watchedCount: number }>(
       'return window.verdor.watchWorkspaceDirs({ workspaceRoot: ' + JSON.stringify(root) +
@@ -146,7 +146,7 @@ describe('Wave 3 · 真实 Electron + 隔离 Daemon 的 Right Side', () => {
       'Pele 离线 Mermaid SVG 渲染完成',
     );
 
-    await chooseCommand(app.page, '打开 Git');
+    await chooseCommand(app.page, '打开 变更');
     const gitRow = '[data-slot="git-file-row"][title="' + file + '"] button';
     await waitInPage(app.page, 'document.querySelector(' + JSON.stringify(gitRow) + ')', 'Git 变更行');
     await click(app.page, gitRow);
@@ -154,15 +154,15 @@ describe('Wave 3 · 真实 Electron + 隔离 Daemon 的 Right Side', () => {
   });
 
   it('看板宽屏占列和窄屏悬浮，终端 Shell 切换标签仍保持同一个 xterm DOM', async () => {
-    await chooseCommand(app.page, '打开 实况看板');
-    await waitInPage(app.page, '[...document.querySelectorAll("h2")].some((node) => node.textContent === "实况看板")', '内嵌实况看板');
+    await chooseCommand(app.page, '打开 看板');
+    await waitInPage(app.page, '[...document.querySelectorAll("h2")].some((node) => node.textContent === "看板")', '内嵌看板');
     await app.page.setViewport(1850, 900);
-    await chooseCommand(app.page, '实况看板：切换外部悬浮');
-    const overlay = 'document.querySelector(\'aside[aria-label="悬浮实况看板"]\')';
+    await chooseCommand(app.page, '看板：切换外部悬浮');
+    const overlay = 'document.querySelector(\'aside[aria-label="悬浮看板"]\')';
     await waitInPage(app.page, overlay + '?.getBoundingClientRect().width === 348 && getComputedStyle(' + overlay + ').position === "relative"', '看板独立占列 348px');
     await app.page.setViewport(1100, 850);
     await waitInPage(app.page, overlay + '?.style.height === "30%" && getComputedStyle(' + overlay + ').position === "absolute"', '看板悬浮高度 30%');
-    await chooseCommand(app.page, '实况看板：停靠右侧');
+    await chooseCommand(app.page, '看板：停靠右侧');
     expect(await app.page.evalJs('return ' + overlay + ' === null;')).toBe(true);
 
     await chooseCommand(app.page, '终端：新建工作区 Shell');

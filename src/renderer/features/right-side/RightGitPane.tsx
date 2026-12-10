@@ -440,18 +440,18 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({ paneIdx, pane, class
               {gitStatus.behind > 0 ? `↓${gitStatus.behind}` : ''}
             </StatusMicroBadge>
           )}
-          <button type="button" className={action} disabled={!root || loading} aria-label="刷新 Git 状态" title="刷新 Git 状态"
+          <button type="button" className={action} disabled={!root || loading} aria-label="刷新变更状态" title="刷新变更状态"
             onClick={() => { ws().invalidateDirectories(root, [], true); }}><RefreshCw className="size-3.5" strokeWidth={1.75} /></button>
         </div>
         {!root ? (
-          <UnmountedWorkspaceEmptyState moduleLabel="Git 变更与分支提交" />
+          <UnmountedWorkspaceEmptyState moduleLabel="代码变更与分支提交" />
         ) : (
           <>
         {gitTarget && <div className="flex items-center gap-1 px-2 pb-1 text-xs text-muted-foreground select-none">
           <span className="flex-1 truncate" title={gitTarget}>独立工作目录 · {getFileBasename(gitTarget)}</span>
           <button type="button" className={action} onClick={() => { ui().collapsePaneSheet(paneIdx); ws().setGitTargetRoot(null); }}>返回主仓</button>
         </div>}
-        <nav aria-label="Git 子视图" className="mx-2 my-1.5 grid shrink-0 grid-cols-3 gap-0.5 rounded-lg bg-muted/60 p-0.5 text-xs select-none">
+        <nav aria-label="变更子视图" className="mx-2 my-1.5 grid shrink-0 grid-cols-3 gap-0.5 rounded-lg bg-muted/60 p-0.5 text-xs select-none">
           {tabs.map(([id, label]) => <button key={id} type="button" className={cn('h-6 rounded-md px-1.5 text-[11.5px] font-medium text-muted-foreground tx-fast cursor-pointer hover:text-foreground',
             subView === id && 'bg-card text-foreground shadow-xs')} aria-pressed={subView === id} onClick={() => changeTab(id)}>{label}</button>)}
         </nav>

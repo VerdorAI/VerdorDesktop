@@ -447,7 +447,7 @@ describe('Virtual Project Workspace UI components & route guards', () => {
         children: React.createElement(TitleBar),
       }),
     );
-    expect(sessionTitleHtml).toContain('title="打开文件系统"');
+    expect(sessionTitleHtml).toContain('title="打开文件"');
     expect(sessionTitleHtml).not.toContain('title="开启对话后可用"');
   });
 

@@ -113,12 +113,12 @@ describe('Floating Shell v2 geometry & Right Side contracts', () => {
     expect(useUiStore.getState().splitRatio).toBe(SPLIT_RATIO_MAX);
   });
 
-  it('enforces module sheet policies (sheet-on-select vs locked-compact) and split exclusivity', () => {
+  it('enforces module sheet policies (sheet-on-select, sheet-optional, locked-compact) and split exclusivity', () => {
     expect(isSheetAllowedModule('git')).toBe(true);
     expect(isSheetAllowedModule('files')).toBe(true);
     expect(isSheetAllowedModule('browser')).toBe(true);
     expect(isSheetAllowedModule('board')).toBe(false);
-    expect(isSheetAllowedModule('terminal')).toBe(false);
+    expect(isSheetAllowedModule('terminal')).toBe(true);
     expect(isSheetAllowedModule(null)).toBe(false);
 
     const store = useUiStore.getState();
@@ -135,8 +135,14 @@ describe('Floating Shell v2 geometry & Right Side contracts', () => {
     expect(useUiStore.getState().panes[0].sheetOpen).toBe(false);
     expect(useUiStore.getState().panes[1].sheetOpen).toBe(true);
 
-    // 切换至锁定紧凑模块时自动关闭 Sheet，且禁止再次展开
+    // 切换至可选大屏模块（terminal）默认回落紧凑视图，点击展开大屏后可按需开启 Sheet
     store.openModuleInPane(1, 'terminal');
+    expect(useUiStore.getState().panes[1].sheetOpen).toBe(false);
+    store.selectItemForSheet(1, 'pty-term-1');
+    expect(useUiStore.getState().panes[1].sheetOpen).toBe(true);
+
+    // 切换至锁定紧凑模块（board）时自动关闭 Sheet，且禁止再次展开
+    store.openModuleInPane(1, 'board');
     expect(useUiStore.getState().panes[1].sheetOpen).toBe(false);
     store.selectItemForSheet(1, 'some-file.ts');
     expect(useUiStore.getState().panes[1].sheetOpen).toBe(false);

@@ -60,11 +60,11 @@ export type PluginTabId = `plugin:${string}`;
 /** 右侧栏分栏支持打开的标签页标识（内置模块或已注册插件页签）。 */
 export type RightSideTabId = RightSideModuleId | PluginTabId;
 
-/** 插件或内置模块在右侧栏展开全高详情 Sheet 的交互策略。 */
+/** 插件通过 `ui.right_side@v1` 声明展开全高详情 Sheet 的交互策略。 */
 export type PluginSheetPolicy = 'locked-compact' | 'sheet-on-select' | 'sheet-on-open';
 
-/** 右侧内置模块 Sheet 策略的兼容别名，等价于 {@link PluginSheetPolicy}。 */
-export type RightModuleSheetPolicy = PluginSheetPolicy;
+/** 右侧内置模块在右侧栏展开全高详情 Sheet 的交互策略（含内置独有的可选大屏 `sheet-optional`）。 */
+export type RightModuleSheetPolicy = 'sheet-on-select' | 'sheet-optional' | 'locked-compact';
 
 /** 侧边栏单条对话行的互斥状态指示灯枚举，优先级由高到低依次为 `approval_needed > running > failed > unread > idle`。 */
 export type SidebarSessionIndicator = 'approval_needed' | 'running' | 'failed' | 'unread' | 'idle';
@@ -115,8 +115,8 @@ export interface RightSideModuleMeta {
     | 'kanban'
     | 'square-terminal'
     | 'globe';
-  /** 该内置模块是否允许弹出全高 Sheet。 */
-  readonly policy: 'sheet-on-select' | 'locked-compact';
+  /** 该内置模块的详情 Sheet 展开策略（选中即弹 / 按需可选大屏 / 紧凑常驻）。 */
+  readonly policy: RightModuleSheetPolicy;
   /** 是否属于 v2 后置设计阶段引入的模块能力。 */
   readonly postDesign: boolean;
 }

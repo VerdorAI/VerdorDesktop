@@ -1,10 +1,37 @@
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+
+// Node 环境下无 DOM 订阅触发重渲染，代理 zustand.create 令 SSR 期间直接读取最新 store.getState()
+vi.mock('zustand', async () => {
+  const actual = await vi.importActual<typeof import('zustand')>('zustand');
+  const createLive: typeof actual.create = ((initializer?: unknown) => {
+    if (typeof initializer !== 'function') {
+      return (innerInitializer: unknown) => createLive(innerInitializer as never);
+    }
+    const store = actual.create(initializer as never);
+    const useLiveStore = (selector?: (state: unknown) => unknown) => {
+      const state = store.getState();
+      return selector ? selector(state) : state;
+    };
+    return Object.assign(useLiveStore, store);
+  }) as typeof actual.create;
+  return {
+    ...actual,
+    create: createLive,
+  };
+});
+
 import type { VerdorClient } from '@shared/contracts/desktop-api';
 import type { BackgroundTaskSummary__Output, SerializedBackgroundFrame } from '@shared/types';
+import { RightSideTerminalTab } from '@/features/right-side/RightSideTerminalTab';
 import { acquireTerminalWebgl, openTerminalLink, safeFit } from '@/features/terminal/xtermViewportActions';
 import { resetVerdorClientForTests, setVerdorClientForTests } from '@/platform/runtime';
 import { useBrowserStore } from '@/stores/browser.store';
+import { useSessionStore } from '@/stores/session.store';
 import { useTerminalStore } from '@/stores/terminal.store';
+import { useUiStore } from '@/stores/ui.store';
+import { useWorkspaceStore } from '@/stores/workspace.store';
 
 const taskId = 'pty-dev-42';
 const task: BackgroundTaskSummary__Output = {
@@ -20,6 +47,9 @@ function output(offset: string, bytes: number[]): SerializedBackgroundFrame {
 
 afterEach(() => {
   useTerminalStore.getState().reset();
+  useUiStore.getState().reset();
+  useSessionStore.getState().reset();
+  useWorkspaceStore.getState().reset();
   resetVerdorClientForTests();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -148,5 +178,54 @@ describe('xterm 视口与链接策略', () => {
     expect(browser.mock.calls).toEqual(localUrls.map((url) => [url]));
     expect(useTerminalStore.getState().detectedLocalUrls[taskId]).toBe('http://[::1]:8080');
     expect(external).toHaveBeenCalledExactlyOnceWith('https://localhost.example.com/docs', '_blank', 'noopener,noreferrer');
+  });
+
+  it('支持终端可选大屏双态（sheet-optional）：默认紧凑直览提供展开入口，展开后呈现宽屏视口与 260px 终端会话列表', () => {
+    const ui = useUiStore.getState();
+    ui.openModuleInPane(0, 'terminal');
+    useSessionStore.setState({ activeSessionId: 'session-dev' });
+    useWorkspaceStore.setState({ workspaceRoot: '/repo' });
+    useTerminalStore.setState({
+      tasks: [
+        {
+          taskId: 'user-term-1',
+          sessionId: '',
+          workspaceRoot: '/repo',
+          scope: 'TASK_SCOPE_WORKSPACE',
+          status: 'TASK_STATUS_RUNNING',
+          title: 'dev · vite',
+          kind: 'user_pty',
+          command: 'pnpm dev',
+          cols: 100,
+          rows: 30,
+          exitCode: 0,
+          viewportOwnerClientId: 'desktop-1',
+          createdUnixMs: '1796252400000',
+          updatedUnixMs: '1796252400000',
+        },
+        task,
+      ],
+      activeTaskId: 'user-term-1',
+    });
+
+    const compactHtml = renderToStaticMarkup(React.createElement(RightSideTerminalTab, { paneIdx: 0, visible: true }));
+    expect(compactHtml).toContain('data-slot="right-terminal-compact"');
+    expect(compactHtml).toContain('data-slot="right-terminal-expand-sheet"');
+    expect(compactHtml).toContain('展开大屏终端');
+    expect(compactHtml).not.toContain('data-slot="right-terminal-list"');
+
+    ui.selectItemForSheet(0, 'user-term-1');
+    const expandedHtml = renderToStaticMarkup(React.createElement(RightSideTerminalTab, { paneIdx: 0, visible: true }));
+    expect(expandedHtml).toContain('data-slot="right-terminal-sheet-wrap"');
+    expect(expandedHtml).toContain('data-slot="right-terminal-sheet"');
+    expect(expandedHtml).toContain('data-slot="right-terminal-collapse-sheet"');
+    expect(expandedHtml).toContain('收起回紧凑视图');
+    expect(expandedHtml).toContain('data-slot="right-terminal-clear"');
+    expect(expandedHtml).toContain('data-slot="right-terminal-quote"');
+    expect(expandedHtml).toContain('data-slot="right-terminal-list"');
+    expect(expandedHtml).toContain('终端会话');
+    expect(expandedHtml).toContain('用户终端 (1)');
+    expect(expandedHtml).toContain('Agent 后台 (1)');
+    expect(expandedHtml).toContain('收起宽屏后仍在右侧栏保持运行状态');
   });
 });

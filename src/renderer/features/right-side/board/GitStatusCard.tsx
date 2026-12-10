@@ -99,8 +99,8 @@ export function GitStatusCard({
       {overlay ? (
         <button
           type="button"
-          title="收起 Git 状态"
-          aria-label="收起 Git 状态"
+          title="收起变更状态"
+          aria-label="收起变更状态"
           onClick={() => setOverlayExpanded(false)}
           className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors duration-150 hover:bg-accent hover:text-foreground"
         >
@@ -113,7 +113,7 @@ export function GitStatusCard({
   return (
     <BoardCard
       dataSlot="board-git-card"
-      title="Git"
+      title="变更"
       embedded={embedded}
       overlay={overlay}
       aside={headerAside}

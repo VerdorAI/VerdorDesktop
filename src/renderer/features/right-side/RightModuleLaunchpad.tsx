@@ -74,7 +74,18 @@ export const RightModuleLaunchpad: React.FC<RightModuleLaunchpadProps> = ({
 
         <div className="space-y-2">
           {RIGHT_SIDE_MODULES.map((mod) => {
-            const isSheetCapable = mod.policy === 'sheet-on-select';
+            const badgeTone =
+              mod.policy === 'sheet-on-select'
+                ? 'primary'
+                : mod.policy === 'sheet-optional'
+                  ? 'lapis'
+                  : 'muted';
+            const badgeLabel =
+              mod.policy === 'sheet-on-select'
+                ? '可展详情'
+                : mod.policy === 'sheet-optional'
+                  ? '可选大屏'
+                  : '紧凑常驻';
             return (
               <button
                 key={mod.id}
@@ -95,9 +106,7 @@ export const RightModuleLaunchpad: React.FC<RightModuleLaunchpadProps> = ({
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-1.5 text-[12.5px] font-semibold text-foreground">
                       <span>{mod.label}</span>
-                      <StatusMicroBadge tone={isSheetCapable ? 'primary' : 'muted'}>
-                        {isSheetCapable ? '可展详情' : '紧凑常驻'}
-                      </StatusMicroBadge>
+                      <StatusMicroBadge tone={badgeTone}>{badgeLabel}</StatusMicroBadge>
                     </div>
                     <div className="truncate text-[11px] text-muted-foreground">
                       {mod.description}

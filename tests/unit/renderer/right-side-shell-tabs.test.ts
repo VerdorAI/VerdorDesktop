@@ -129,11 +129,16 @@ describe('Right Side shell Keep-Alive, occlusion & plugin tabs (design/0008)', (
     });
   });
 
-  describe('5. Plugin ui.right_side@v1 slots & «实况看板» naming/icon sync', () => {
-    it('syncs board label to «实况看板» with Activity icon and maps RightPluginIcon with Puzzle fallback', () => {
+  describe('5. Plugin ui.right_side@v1 slots & authoritative module naming/icon sync', () => {
+    it('syncs module labels (变更/文件/看板/终端/浏览器) & Activity icon and maps RightPluginIcon with Puzzle fallback', () => {
+      expect(RIGHT_SIDE_MODULES.find((m) => m.id === 'git')?.label).toBe('变更');
+      expect(RIGHT_SIDE_MODULES.find((m) => m.id === 'files')?.label).toBe('文件');
       const boardMeta = RIGHT_SIDE_MODULES.find((m) => m.id === 'board');
-      expect(boardMeta?.label).toBe('实况看板');
+      expect(boardMeta?.label).toBe('看板');
       expect(boardMeta?.lucideIcon).toBe('activity');
+      const terminalMeta = RIGHT_SIDE_MODULES.find((m) => m.id === 'terminal');
+      expect(terminalMeta?.label).toBe('终端');
+      expect(terminalMeta?.policy).toBe('sheet-optional');
 
       const boardSvg = renderToStaticMarkup(
         React.createElement(RightModuleIcon, { moduleId: 'board' }),
@@ -165,7 +170,10 @@ describe('Right Side shell Keep-Alive, occlusion & plugin tabs (design/0008)', (
       let html = renderToStaticMarkup(
         React.createElement(RightModuleLaunchpad, { paneIdx: 0 }),
       );
-      expect(html).toContain('实况看板');
+      expect(html).toContain('变更');
+      expect(html).toContain('文件');
+      expect(html).toContain('看板');
+      expect(html).toContain('可选大屏');
       expect(html).not.toContain('data-slot="right-launchpad-extensions"');
 
       // register=false 的插件禁止暴露在启动台

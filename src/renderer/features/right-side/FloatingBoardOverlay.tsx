@@ -125,7 +125,7 @@ export function FloatingBoardOverlay({
       ref={overlayRef}
       data-slot="floating-board-overlay"
       data-board-layout={layout}
-      aria-label="悬浮实况看板"
+      aria-label="悬浮看板"
       className={`z-[var(--z-side-float)] flex min-h-0 max-w-[calc(100%_-_2rem)] select-none flex-col ${
         covered ? 'absolute right-6 top-1' : 'absolute top-0 right-6 bottom-0 pl-2 pt-3 pb-4'
       }`}

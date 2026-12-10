@@ -361,7 +361,7 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
 
       const detailEl =
         bodyRef.current?.querySelector<HTMLElement>(
-          '[data-slot="right-git-sheet"], [data-slot="right-files-sheet"], [data-slot="right-plugin-sheet"]',
+          '[data-slot="right-git-sheet"], [data-slot="right-files-sheet"], [data-slot="right-terminal-sheet"], [data-slot="right-plugin-sheet"]',
         ) ?? null;
 
       const startedBody = startImperativeBlurSlot(
@@ -516,7 +516,7 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
           className={cn(
             'flex min-h-0 flex-1 flex-col overflow-hidden',
             isMobileFullscreenSheet &&
-              '[&_[data-slot=right-git-list]]:hidden [&_[data-slot=right-files-list]]:hidden [&_[data-slot=right-browser-list]]:hidden',
+              '[&_[data-slot=right-git-list]]:hidden [&_[data-slot=right-files-list]]:hidden [&_[data-slot=right-terminal-list]]:hidden [&_[data-slot=right-browser-list]]:hidden',
           )}
         >
           {pane.openTabs.includes('terminal') ? (

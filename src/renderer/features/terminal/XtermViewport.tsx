@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp, X } from 'lucide-react';
 import type { BackgroundTaskSummary__Output } from '@shared/types/index';
 import { Button } from '@/components/ui/button';
@@ -9,14 +9,20 @@ import { useKeepAliveXterm } from './useKeepAliveXterm';
 import { ViewportClaimBar } from './ViewportClaimBar';
 import { VERDOR_XTERM_THEMES } from './xtermThemes';
 
+export interface XtermViewportHandle {
+  clear: () => void;
+  readTailLines: (maxLines?: number) => { totalLines: number; text: string };
+}
+
 export interface XtermViewportProps {
   task: BackgroundTaskSummary__Output;
   visible: boolean;
   canAttach: boolean;
+  onMountHandle?: (taskId: string, handle: XtermViewportHandle | null) => void;
 }
 
 /** 一个任务对应一个常驻 DOM 槽位。隐藏时保留 scrollback、查找条件与流订阅。 */
-export function XtermViewport({ task, visible, canAttach }: XtermViewportProps) {
+export function XtermViewport({ task, visible, canAttach, onMountHandle }: XtermViewportProps) {
   const { taskId } = task;
   const owner = useTerminalStore((state) => state.viewportOwners[taskId] ?? task.viewportOwnerClientId);
   const unlocked = useTerminalStore((state) => Boolean(state.unlockedAgentTaskIds[taskId]));
@@ -62,6 +68,17 @@ export function XtermViewport({ task, visible, canAttach }: XtermViewportProps) 
     if (wasPaused.current && !paused) terminal.follow();
     wasPaused.current = paused;
   }, [paused, terminal]);
+
+  useEffect(() => {
+    if (!onMountHandle) return;
+    onMountHandle(taskId, {
+      clear: terminal.clear,
+      readTailLines: terminal.readTailLines,
+    });
+    return () => {
+      onMountHandle(taskId, null);
+    };
+  }, [onMountHandle, taskId, terminal.clear, terminal.readTailLines]);
 
   const find = (value: string, direction: 'next' | 'prev', matchCase = caseSensitive, useRegex = regex, incremental = false) => {
     if (useRegex && value) {

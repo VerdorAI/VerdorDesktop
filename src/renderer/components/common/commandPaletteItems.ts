@@ -315,8 +315,8 @@ export function buildCommandPaletteActionGroups(
     })),
     {
       key: 'board-placement',
-      value: '实况看板 外部悬浮 停靠右侧 board placement',
-      label: input.boardPlacement === 'floating' ? '实况看板：停靠右侧' : '实况看板：切换外部悬浮',
+      value: '看板 实况看板 外部悬浮 停靠右侧 board placement',
+      label: input.boardPlacement === 'floating' ? '看板：停靠右侧' : '看板：切换外部悬浮',
       icon: Kanban,
       onSelect: () => input.runAndClose(() => {
         const placement = input.boardPlacement === 'floating' ? 'embedded' : 'floating';

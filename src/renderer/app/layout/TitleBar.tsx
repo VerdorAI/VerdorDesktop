@@ -241,8 +241,8 @@ export const TitleBar: React.FC<TitleBarProps> = ({
               disabled={rightActionsDisabled}
               aria-disabled={rightActionsDisabled}
               onClick={handleOpenFiles}
-              aria-label="打开文件系统"
-              title={rightActionsDisabled ? '开启对话后可用' : '打开文件系统'}
+              aria-label="打开文件"
+              title={rightActionsDisabled ? '开启对话后可用' : '打开文件'}
               className={cn(
                 'flex size-8 items-center justify-center rounded-md text-muted-foreground tx-fast',
                 rightActionsDisabled
