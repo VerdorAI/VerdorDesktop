@@ -42,6 +42,8 @@ export interface WelcomeOnboardingSplitProps {
   selectBinaryError?: string | null;
   /** 可选：触发或重试下载本地服务程序的回调。 */
   onRetryBootstrap?: () => void;
+  /** 可选：在启动失败时强制重新下载并覆盖托管本地服务程序的回调。 */
+  onReinstallBootstrap?: () => void;
   /** 可选：打开系统选择器手动指定本地服务程序的回调。 */
   onSelectLocalBinary?: () => void;
 }
@@ -65,9 +67,15 @@ export const WelcomeOnboardingSplit: React.FC<WelcomeOnboardingSplitProps> = ({
   bootstrapState,
   selectBinaryError,
   onRetryBootstrap,
+  onReinstallBootstrap,
   onSelectLocalBinary,
 }) => {
   const [copyState, setCopyState] = React.useState<'idle' | 'copied' | 'failed'>('idle');
+
+  const isBootstrapPreparing =
+    bootstrapState?.status === 'checking' ||
+    bootstrapState?.status === 'downloading' ||
+    bootstrapState?.status === 'verifying';
 
   const probeAlive = Boolean(probeResult?.alive);
 
@@ -204,16 +212,30 @@ export const WelcomeOnboardingSplit: React.FC<WelcomeOnboardingSplitProps> = ({
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-medium text-destructive">无法启动本机服务</span>
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <Button
                     type="button"
                     variant="outline"
                     size="sm"
+                    disabled={isBootstrapPreparing}
                     onClick={() => void onSaveAndEnter()}
                     className="h-7 px-2.5 text-[12px]"
                   >
                     重试连接
                   </Button>
+                  {onReinstallBootstrap ? (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      data-slot="onboarding-reinstall-daemon-btn"
+                      disabled={isBootstrapPreparing}
+                      onClick={onReinstallBootstrap}
+                      className="h-7 px-2.5 text-[12px]"
+                    >
+                      {isBootstrapPreparing ? '正在下载服务…' : '重新下载服务'}
+                    </Button>
+                  ) : null}
                   <Button
                     type="button"
                     variant="ghost"

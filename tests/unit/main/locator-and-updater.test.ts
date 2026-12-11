@@ -11,6 +11,8 @@ import type {
 } from '../../../src/shared/types';
 import {
   findVerdorDaemonBinary,
+  isManagedDaemonBinaryPath,
+  readManagedDaemonManifest,
   resolveManagedDaemonBinary,
 } from '../../../src/main/daemon/locator';
 import { resolveVerdorPaths } from '../../../src/main/daemon/paths';
@@ -1223,6 +1225,86 @@ describe('DesktopUpdaterService channel persistence, no-auto-update & topology u
     });
     expect(svc.getState().service?.status).toBe('up-to-date');
     expect(svc.getState().service?.hasUpdate).toBe(false);
+    svc.dispose();
+  });
+
+  it('reads managed daemon manifest safely and forces reinstall override when bootstrapLocalDaemon({ force: true }) is called', async () => {
+    const homeDir = makeTempDir('verdor-force-rebootstrap-');
+    const mgr = new MockConnectionManager(homeDir);
+    const paths = mgr.getPaths();
+    fs.mkdirSync(paths.binDir, { recursive: true });
+    fs.writeFileSync(paths.managedDaemonBinFile, '#!/bin/sh\necho old\n', { mode: 0o755 });
+    fs.writeFileSync(
+      paths.managedDaemonManifestFile,
+      JSON.stringify({
+        version: '0.2.2-rc.1',
+        channel: 'beta',
+        os: 'windows',
+        arch: 'amd64',
+        sha256: 'a'.repeat(64),
+        installedAt: '2026-12-11T00:00:00.000Z',
+      }),
+    );
+
+    // 1. manifest 读取校验与托管路径比对
+    const manifest = readManagedDaemonManifest(paths.managedDaemonManifestFile);
+    expect(manifest?.version).toBe('0.2.2-rc.1');
+    expect(manifest?.channel).toBe('beta');
+    expect(isManagedDaemonBinaryPath(paths.managedDaemonBinFile, paths.managedDaemonBinFile)).toBe(
+      true,
+    );
+
+    // 符号链接 manifest 必须被拒绝
+    if (process.platform !== 'win32') {
+      const linkManifest = path.join(paths.binDir, 'link-manifest.json');
+      fs.symlinkSync(paths.managedDaemonManifestFile, linkManifest);
+      expect(readManagedDaemonManifest(linkManifest)).toBeNull();
+    }
+
+    // 模拟此前用户手选过其他路径，且当前正处于 ephemeral 态
+    const customBin = path.join(homeDir, 'custom-old-verdor');
+    fs.writeFileSync(customBin, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    mgr.store.updatePreferences({ customDaemonBinPath: customBin });
+    mgr.resolvedBin = paths.managedDaemonBinFile;
+    mgr.state = {
+      ...mgr.state,
+      status: 'connected',
+      mode: 'ephemeral',
+    };
+    const disconnectSpy = vi.spyOn(mgr, 'disconnect');
+    const bootstrapSpy = vi.fn(async () => ({
+      binaryPath: paths.managedDaemonBinFile,
+      manifestPath: paths.managedDaemonManifestFile,
+      version: '0.2.2-rc.2',
+      channel: 'beta' as const,
+      os: 'windows' as const,
+      arch: 'amd64' as const,
+      sha256: 'b'.repeat(64),
+      sourceUrl: 'https://verdor.dev/download/verdor.exe',
+      size: 1024,
+      verifiedEd25519: true as const,
+    }));
+
+    const svc = new DesktopUpdaterService(mgr as unknown as ConnectionManager, {
+      appVersion: '0.2.2-rc.1',
+      isPackaged: false,
+      bootstrapLocalDaemonFn: bootstrapSpy,
+    });
+
+    // 2. 默认无 force 时保持短路返回 ready 且带出 manifest 版本
+    const skipped = await svc.bootstrapLocalDaemon();
+    expect(skipped.status).toBe('ready');
+    expect(skipped.targetVersion).toBe('0.2.2-rc.1');
+    expect(bootstrapSpy).not.toHaveBeenCalled();
+
+    // 3. force: true 时必须断开旧 ephemeral、强制重下覆盖并清除旧 customDaemonBinPath
+    const reinstalled = await svc.bootstrapLocalDaemon({ force: true });
+    expect(disconnectSpy).toHaveBeenCalledTimes(1);
+    expect(bootstrapSpy).toHaveBeenCalledTimes(1);
+    expect(reinstalled.status).toBe('ready');
+    expect(reinstalled.targetVersion).toBe('0.2.2-rc.2');
+    expect(reinstalled.binaryPath).toBe(paths.managedDaemonBinFile);
+    expect(mgr.store.loadPreferences().customDaemonBinPath).toBeUndefined();
     svc.dispose();
   });
 });

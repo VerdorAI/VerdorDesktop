@@ -212,12 +212,18 @@ export const LocalDaemonCard: React.FC<LocalDaemonCardProps> = ({
     return null;
   }, [bootstrapState, probeResult, updater]);
 
+  const isBootstrapPreparing =
+    bootstrapState?.status === 'checking' ||
+    bootstrapState?.status === 'downloading' ||
+    bootstrapState?.status === 'verifying';
+
   const handleBootstrapDownload = () => {
     if (!updater) return;
     setSelectBinaryError(null);
     setLocalError(null);
+    const shouldForce = Boolean(probeResult?.daemonBinaryPath);
     void updater
-      .bootstrapLocalDaemon()
+      .bootstrapLocalDaemon(shouldForce ? { force: true } : undefined)
       .then((res) => {
         setBootstrapState(res);
         if (res.status === 'ready') {
@@ -225,6 +231,30 @@ export const LocalDaemonCard: React.FC<LocalDaemonCardProps> = ({
         }
       })
       .catch(() => {});
+  };
+
+  const handleReinstallBootstrap = () => {
+    if (!updater) return;
+    const actionToRetry = lastFailedAction;
+    setSelectBinaryError(null);
+    setLocalError(null);
+    void updater
+      .bootstrapLocalDaemon({ force: true })
+      .then(async (res) => {
+        setBootstrapState(res);
+        if (res.status !== 'ready') {
+          return;
+        }
+        await probeLocalDaemon().catch(() => {});
+        if (actionToRetry === 'ephemeral') {
+          await handleConnectEphemeral();
+        } else if (actionToRetry === 'persistent') {
+          await handleConnectPersistent();
+        }
+      })
+      .catch((err) => {
+        setLocalError(err instanceof Error ? err.message : String(err));
+      });
   };
 
   const handleSelectLocalBinary = () => {
@@ -395,21 +425,36 @@ export const LocalDaemonCard: React.FC<LocalDaemonCardProps> = ({
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-medium text-destructive">无法连接本机服务</span>
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
+                disabled={isBootstrapPreparing}
                 onClick={handleRetryLastAction}
                 className="h-7 px-2.5 text-[12px]"
               >
                 {lastFailedAction === 'probe' ? '重新检测' : '重试连接'}
               </Button>
+              {updater ? (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  data-slot="local-daemon-reinstall-btn"
+                  disabled={isBootstrapPreparing}
+                  onClick={handleReinstallBootstrap}
+                  className="h-7 px-2.5 text-[12px]"
+                >
+                  {isBootstrapPreparing ? '正在下载服务…' : '重新下载服务'}
+                </Button>
+              ) : null}
               {lastFailedAction !== 'ephemeral' && capabilities.canSpawnSidecar ? (
                 <Button
                   type="button"
                   variant="ghost"
                   size="sm"
+                  disabled={isBootstrapPreparing}
                   onClick={() => void handleConnectEphemeral()}
                   className="h-7 px-2.5 text-[12px]"
                 >

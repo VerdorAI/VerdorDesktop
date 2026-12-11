@@ -44,6 +44,9 @@ export interface EphemeralSidecarStartOptions {
    * @defaultValue 10000
    */
   readyTimeoutMs?: number;
+
+  /** 可选附加到早退诊断尾部的二进制来源与版本摘要（如 ` [程序: ..., 托管版本: v...]`）。 */
+  diagnosticLabel?: string;
 }
 
 /**
@@ -231,13 +234,14 @@ export class EphemeralSidecar {
 
     let earlyExitErr: Error | null = null;
     let exitFallbackTimer: ReturnType<typeof setTimeout> | null = null;
+    const diagnosticLabel = options.diagnosticLabel ?? '';
     const setEarlyExitErr = (code: number | null, signal: NodeJS.Signals | null) => {
       if (exitFallbackTimer) {
         clearTimeout(exitFallbackTimer);
         exitFallbackTimer = null;
       }
       earlyExitErr = new Error(
-        `临时边车提前退出 (code=${code ?? 'null'}, signal=${signal ?? 'null'}): ${stderrTail.trim()}`,
+        `临时边车提前退出 (code=${code ?? 'null'}, signal=${signal ?? 'null'}): ${stderrTail.trim()}${diagnosticLabel}`,
       );
     };
 

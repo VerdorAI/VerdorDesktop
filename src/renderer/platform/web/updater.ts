@@ -415,7 +415,7 @@ export class WebUpdaterBridge implements DesktopUpdaterBridge {
   }
 
   /** 纯 Web 端不支持下载本机内核。 */
-  async bootstrapLocalDaemon(): Promise<DaemonBootstrapState> {
+  async bootstrapLocalDaemon(_options?: { readonly force?: boolean }): Promise<DaemonBootstrapState> {
     return {
       status: 'error',
       progressPercent: 0,

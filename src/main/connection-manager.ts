@@ -62,7 +62,12 @@ import {
   type ConnectionDialContext,
 } from './connection-dialers';
 import { logMainError, logMainInfo, logMainWarn } from './app/logger';
-import { findVerdorDaemonBinary, readEndpointRecord } from './daemon/locator';
+import {
+  findVerdorDaemonBinary,
+  isManagedDaemonBinaryPath,
+  readEndpointRecord,
+  readManagedDaemonManifest,
+} from './daemon/locator';
 import { resolveVerdorPaths, type ResolvedVerdorPaths } from './daemon/paths';
 import { EphemeralSidecar } from './daemon/sidecar';
 import { HubRpcService, VerdorRpcFacade } from './rpc';
@@ -372,12 +377,22 @@ export class ConnectionManager extends EventEmitter {
    */
   public async probeLocalDaemon(): Promise<LocalDaemonProbeResult> {
     const daemonBinaryPath = this.resolveDaemonBinary();
+    const daemonBinaryManaged = Boolean(
+      daemonBinaryPath &&
+        isManagedDaemonBinaryPath(daemonBinaryPath, this.paths.managedDaemonBinFile),
+    );
+    const managedManifest = daemonBinaryManaged
+      ? readManagedDaemonManifest(this.paths.managedDaemonManifestFile)
+      : null;
     const base: LocalDaemonProbeResult = {
       hostHash: this.paths.hostHash,
       endpointFile: this.paths.endpointFile,
       endpointFound: false,
       endpoint: null,
       daemonBinaryPath,
+      daemonBinaryManaged,
+      managedDaemonVersion: managedManifest?.version ?? null,
+      managedDaemonChannel: managedManifest?.channel || null,
       alive: false,
       handshake: null,
       error: null,

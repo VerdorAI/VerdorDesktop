@@ -38,6 +38,7 @@ import type {
   QuitGuardState,
 } from './apis/quit-guard';
 import type {
+  BootstrapLocalDaemonRequest,
   DaemonBootstrapState,
   DaemonBootstrapStatus,
   DaemonInstallKind,
@@ -72,6 +73,7 @@ import type {
 
 export type {
   BackgroundDesktopApi,
+  BootstrapLocalDaemonRequest,
   ConfigDesktopApi,
   ConfigWriteBridge,
   ConnectionDesktopApi,

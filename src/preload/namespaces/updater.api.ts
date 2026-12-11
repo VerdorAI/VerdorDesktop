@@ -4,6 +4,7 @@
 
 import { ipcRenderer } from 'electron';
 import type {
+  BootstrapLocalDaemonRequest,
   DaemonBootstrapState,
   DesktopUpdaterBridge,
   DesktopUpdaterSnapshot,
@@ -34,8 +35,11 @@ export const updaterApi: DesktopUpdaterBridge = {
       IPC_INVOKE.updaterUpdateService,
       options ?? {},
     ) as Promise<DesktopUpdaterSnapshot>,
-  bootstrapLocalDaemon: () =>
-    ipcRenderer.invoke(IPC_INVOKE.updaterBootstrapDaemon) as Promise<DaemonBootstrapState>,
+  bootstrapLocalDaemon: (options?: BootstrapLocalDaemonRequest) =>
+    ipcRenderer.invoke(
+      IPC_INVOKE.updaterBootstrapDaemon,
+      options ?? {},
+    ) as Promise<DaemonBootstrapState>,
   selectLocalDaemonBinary: () =>
     ipcRenderer.invoke(
       IPC_INVOKE.updaterSelectDaemonBinary,

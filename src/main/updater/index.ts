@@ -36,6 +36,7 @@ import {
   resolveSafeUpdateOrigin,
   resolveServiceUpdateStrategy,
   stripLeadingV,
+  type BootstrapLocalDaemonRequest,
   type DaemonBootstrapState,
   type DesktopUpdaterSnapshot,
   type LinkedServiceUpdateInfo,
@@ -59,6 +60,10 @@ import {
   type InstalledManagedDaemonResult,
   type StagedManagedDaemonBinary,
 } from '../daemon/bootstrap';
+import {
+  isManagedDaemonBinaryPath,
+  readManagedDaemonManifest,
+} from '../daemon/locator';
 import { fetchBatchUpdateCheck } from './batch-check';
 
 // ==============================
@@ -187,6 +192,12 @@ export class DesktopUpdaterService extends EventEmitter {
 
     const initialChannel = this.resolveEffectiveChannel();
     const detectedBin = this.safeResolveLocalBinary();
+    const detectedManifest =
+      detectedBin &&
+      isManagedDaemonBinaryPath(detectedBin, this.manager.getPaths().managedDaemonBinFile)
+        ? readManagedDaemonManifest(this.manager.getPaths().managedDaemonManifestFile)
+        : null;
+    const initialBootstrap = createIdleDaemonBootstrapState(detectedBin ?? '');
 
     this.snapshot = {
       desktopVersion: this.appVersion,
@@ -203,7 +214,9 @@ export class DesktopUpdaterService extends EventEmitter {
         error: '',
       },
       service: null,
-      bootstrap: createIdleDaemonBootstrapState(detectedBin ?? ''),
+      bootstrap: detectedManifest?.version
+        ? { ...initialBootstrap, targetVersion: detectedManifest.version }
+        : initialBootstrap,
     };
 
     this.onConnectionStateChangedBound = (state) => {
@@ -659,24 +672,35 @@ export class DesktopUpdaterService extends EventEmitter {
   }
 
   /**
-   * 首次启动缺失本机内核时，按宿主平台自动匹配下载、双重验签并原子落盘至 `~/.verdor/bin/verdor(.exe)`。
+   * 首次启动缺失本机内核，或在启动失败时显式传入 `force: true` 强制修复覆盖时，
+   * 按宿主平台自动匹配下载、双重验签并原子落盘至 `~/.verdor/bin/verdor(.exe)`。
    */
-  async bootstrapLocalDaemon(): Promise<DaemonBootstrapState> {
+  async bootstrapLocalDaemon(
+    options?: BootstrapLocalDaemonRequest,
+  ): Promise<DaemonBootstrapState> {
     if (this.bootstrapInFlight) {
       return this.bootstrapInFlight;
     }
 
-    const existing = this.safeResolveLocalBinary();
-    if (existing) {
-      const ready: DaemonBootstrapState = {
-        status: 'ready',
-        progressPercent: 100,
-        targetVersion: this.snapshot.bootstrap.targetVersion,
-        binaryPath: existing,
-        error: '',
-      };
-      this.updateBootstrap(ready);
-      return ready;
+    const force = Boolean(options?.force);
+    const paths = this.manager.getPaths();
+
+    if (!force) {
+      const existing = this.safeResolveLocalBinary();
+      if (existing) {
+        const manifest = isManagedDaemonBinaryPath(existing, paths.managedDaemonBinFile)
+          ? readManagedDaemonManifest(paths.managedDaemonManifestFile)
+          : null;
+        const ready: DaemonBootstrapState = {
+          status: 'ready',
+          progressPercent: 100,
+          targetVersion: manifest?.version || this.snapshot.bootstrap.targetVersion,
+          binaryPath: existing,
+          error: '',
+        };
+        this.updateBootstrap(ready);
+        return ready;
+      }
     }
 
     const channel = this.resolveEffectiveChannel();
@@ -690,8 +714,17 @@ export class DesktopUpdaterService extends EventEmitter {
       });
 
       try {
+        // 强制覆盖重装时若当前正挂着本机临时边车，先断开释放句柄（避免 Windows .exe 占用锁）
+        if (force && this.manager.getState().mode === 'ephemeral') {
+          try {
+            await this.manager.disconnect();
+          } catch {
+            // 忽略断开异常，继续尝试原子替换
+          }
+        }
+
         const installed = await this.bootstrapLocalDaemonFn({
-          paths: this.manager.getPaths(),
+          paths,
           channel,
           currentVersion: '0.0.0',
           coreProtocol: 1,
@@ -712,6 +745,18 @@ export class DesktopUpdaterService extends EventEmitter {
             });
           },
         });
+
+        // 强制重新下载托管内核成功后，若此前存在手选自定义路径且指向他处，予以清除避免继续遮蔽新托管程序
+        if (force) {
+          try {
+            const customBin = this.manager.getStore().loadPreferences().customDaemonBinPath;
+            if (customBin && !isManagedDaemonBinaryPath(customBin, installed.binaryPath)) {
+              this.manager.getStore().updatePreferences({ customDaemonBinPath: '' });
+            }
+          } catch {
+            // 忽略偏好回写异常，不阻断安装就绪态
+          }
+        }
 
         const readyState: DaemonBootstrapState = {
           status: 'ready',

@@ -236,8 +236,9 @@ export const ConnectionPage: React.FC<ConnectionPageProps> = ({ onConnected, cla
     if (!updater) return;
     setSelectBinaryError(null);
     setOnboardingError(null);
+    const shouldForce = Boolean(probeResult?.daemonBinaryPath);
     void updater
-      .bootstrapLocalDaemon()
+      .bootstrapLocalDaemon(shouldForce ? { force: true } : undefined)
       .then((res) => {
         setBootstrapState(res);
         if (res.status === 'ready') {
@@ -245,7 +246,54 @@ export const ConnectionPage: React.FC<ConnectionPageProps> = ({ onConnected, cla
         }
       })
       .catch(() => {});
-  }, [probeLocalDaemon, updater]);
+  }, [probeLocalDaemon, probeResult?.daemonBinaryPath, updater]);
+
+  const handleReinstallBootstrap = React.useCallback(() => {
+    if (!updater) return;
+    setSelectBinaryError(null);
+    setOnboardingError(null);
+    setLocalLaunchMode(selectedLaunchMode);
+    void updater
+      .bootstrapLocalDaemon({ force: true })
+      .then(async (res) => {
+        setBootstrapState(res);
+        if (res.status !== 'ready') {
+          return;
+        }
+        await probeLocalDaemon().catch(() => {});
+        const next = await connectLocalByPreference(selectedLaunchMode);
+        if (next.status === 'connected') {
+          const nodeId = useConnectionStore.getState().activeNodeId;
+          if (nodeId) {
+            if (!useUiStore.getState().onboardingCompleted) {
+              setOnboardingCompleted(true);
+            }
+            if (onConnected) {
+              onConnected(nodeId);
+            } else {
+              void navigate({
+                to: '/nodes/$nodeId',
+                params: { nodeId },
+              });
+            }
+          }
+        } else if (next.error) {
+          setOnboardingError(next.error);
+        }
+      })
+      .catch((err) => {
+        setOnboardingError(err instanceof Error ? err.message : String(err));
+      });
+  }, [
+    connectLocalByPreference,
+    navigate,
+    onConnected,
+    probeLocalDaemon,
+    selectedLaunchMode,
+    setLocalLaunchMode,
+    setOnboardingCompleted,
+    updater,
+  ]);
 
   const handleSelectLocalBinary = React.useCallback(() => {
     if (!updater) return;
@@ -443,6 +491,7 @@ export const ConnectionPage: React.FC<ConnectionPageProps> = ({ onConnected, cla
             bootstrapState={bootstrapState}
             selectBinaryError={selectBinaryError}
             onRetryBootstrap={handleRetryBootstrap}
+            onReinstallBootstrap={updater ? handleReinstallBootstrap : undefined}
             onSelectLocalBinary={handleSelectLocalBinary}
           />
 

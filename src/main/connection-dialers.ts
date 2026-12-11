@@ -11,7 +11,11 @@ import type {
   RemoteConnectionConfig,
 } from '../shared/types';
 import { logMainInfo, logMainWarn } from './app/logger';
-import { readEndpointRecord } from './daemon/locator';
+import {
+  isManagedDaemonBinaryPath,
+  readEndpointRecord,
+  readManagedDaemonManifest,
+} from './daemon/locator';
 import type { ResolvedVerdorPaths } from './daemon/paths';
 import type { EphemeralSidecar } from './daemon/sidecar';
 import type { VerdorRpcFacade } from './rpc';
@@ -229,8 +233,9 @@ export async function dialPersistentDaemon(
       if (earlyExitCode !== null || earlyExitSignal !== null) {
         const stderrTail = bootStderrCapture ? readBootStderrTail(bootStderrCapture.filePath) : '';
         const detail = stderrTail || pollError || '未输出额外诊断信息';
+        const binMeta = formatDaemonBinaryDiagnostic(bin, ctx.paths);
         throw new Error(
-          `自动拉起常驻 Daemon 进程提前退出 (code=${earlyExitCode ?? 'null'}, signal=${earlyExitSignal ?? 'null'}): ${detail}`,
+          `自动拉起常驻 Daemon 进程提前退出 (code=${earlyExitCode ?? 'null'}, signal=${earlyExitSignal ?? 'null'}): ${detail}${binMeta}`,
         );
       }
       await sleep(120);
@@ -279,6 +284,7 @@ export async function dialEphemeralSidecar(
       binaryPath: bin,
       homeDir: ctx.paths.homeDir,
       socketPathOverride: config.socketPathOverride,
+      diagnosticLabel: formatDaemonBinaryDiagnostic(bin, ctx.paths),
     },
     async (socketPath) => {
       const hs = await invokeDialTarget(ctx, {
@@ -357,6 +363,18 @@ export function getConnectionModeDisplayName(mode: ConnectionMode): string {
 const BOOT_STDERR_TAIL_MAX_BYTES = 2048;
 const BOOT_STDERR_FILE_PREFIX = 'daemon-boot-';
 const BOOT_STDERR_STALE_MS = 60 * 60 * 1000;
+
+function formatDaemonBinaryDiagnostic(binPath: string, paths: ResolvedVerdorPaths): string {
+  const isManaged = isManagedDaemonBinaryPath(binPath, paths.managedDaemonBinFile);
+  if (isManaged) {
+    const manifest = readManagedDaemonManifest(paths.managedDaemonManifestFile);
+    if (manifest?.version) {
+      const channelSuffix = manifest.channel ? `/${manifest.channel}` : '';
+      return ` [程序: ${binPath}, 托管版本: v${manifest.version}${channelSuffix}]`;
+    }
+  }
+  return ` [程序: ${binPath}]`;
+}
 
 function sweepStaleBootStderrFiles(logsDir: string): void {
   try {
