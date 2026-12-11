@@ -661,8 +661,9 @@ export class WebConnectAdapter implements VerdorClient {
     );
   }
 
-  /** 删除指定会话及可选 Worktree 清理。 */
+  /** 删除指定会话及可选 Worktree 清理（删除前先注销对应流订阅避免并发报错）。 */
   deleteSession(req: { sessionId: string; cleanupWorktree?: boolean; forceDirtyWorktree?: boolean }): Promise<DeleteSessionResponse__Output> {
+    this.streamHub.unwatchSession(req.sessionId);
     return serviceRpc.deleteSessionViaConnect(this.getEndpointConfig(), req);
   }
 

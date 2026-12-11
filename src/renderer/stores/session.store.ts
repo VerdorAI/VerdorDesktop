@@ -32,9 +32,14 @@ import { getVerdorClient } from '@/platform/runtime';
 import { useUiStore } from './ui.store';
 import { useWorkspaceStore } from './workspace.store';
 import {
+  clearAllRecentlyDeletedSessions,
+  clearSessionRecentlyDeleted,
   flushSessionBatcher,
   getOrCreateSessionBatcher,
   groupSessionsByProject,
+  isSessionNotFoundError,
+  isSessionRecentlyDeleted,
+  markSessionRecentlyDeleted,
   resetSessionBatcherForTests,
 } from './session/helpers';
 import type {
@@ -61,7 +66,11 @@ export type {
   StreamGapNotice,
 };
 export { runSessionBootstrapStream } from './session/bootstrap';
-export { groupSessionsByProject, resetSessionBatcherForTests };
+export {
+  groupSessionsByProject,
+  isSessionRecentlyDeleted,
+  resetSessionBatcherForTests,
+};
 
 // ==============================
 // 内部代次守卫与父子谱系辅助
@@ -267,11 +276,83 @@ function resolveSessionKnownLatestSeq(
 }
 
 function markSessionReadIfNeeded(sessionId: string | null | undefined, seq: number): void {
-  if (!sessionId || !Number.isFinite(seq) || seq <= 0) return;
+  if (!sessionId || !Number.isFinite(seq) || seq <= 0 || isSessionRecentlyDeleted(sessionId)) return;
   const normalized = Math.floor(seq);
   const ui = useUiStore.getState();
   if (normalized <= (ui.sessionReadSeq[sessionId] ?? 0)) return;
   ui.markSessionRead(sessionId, normalized);
+}
+
+// 判断目标工作区根路径是否归属于刚刚删除的会话，若是则清空工作区焦点避免继续轮询已删除目录。
+function resetWorkspaceIfOwnedByDeletedSession(
+  deletedSummary: SessionSummary__Output | null,
+): void {
+  const ws = useWorkspaceStore.getState();
+  const currentRoot = (ws.workspaceRoot || '').trim();
+  const currentGitRoot = (ws.gitTargetRoot || '').trim();
+  if (!currentRoot && !currentGitRoot) return;
+
+  const ownedRoots = new Set(
+    [
+      deletedSummary?.effectiveCwd,
+      deletedSummary?.worktreePath,
+      deletedSummary?.workspaceRoot,
+    ]
+      .map((item) => (item ?? '').trim())
+      .filter(Boolean),
+  );
+  if (
+    !deletedSummary ||
+    (currentRoot && ownedRoots.has(currentRoot)) ||
+    (currentGitRoot && ownedRoots.has(currentGitRoot))
+  ) {
+    ws.setWorkspaceRoot('');
+    ws.setGitTargetRoot(null);
+    void ws.loadWorkspaceGit('');
+  }
+}
+
+// 从状态快照中级联清理指定已删除会话的本地列表、待决审批与子会话缓存。
+function buildDeletedSessionCachePatch(
+  prev: SessionStoreState,
+  deletedSessionId: string,
+  deletedParentId: string,
+): Partial<SessionStoreState> {
+  const nextPending = { ...prev.pendingApprovalBySession };
+  delete nextPending[deletedSessionId];
+
+  const nextIdsMap = { ...prev.pendingApprovalIdsBySession };
+  const removedChildIds = nextIdsMap[deletedSessionId] ?? [];
+  delete nextIdsMap[deletedSessionId];
+  if (deletedParentId && removedChildIds.length > 0 && nextIdsMap[deletedParentId]) {
+    nextIdsMap[deletedParentId] = nextIdsMap[deletedParentId].filter(
+      (id) => !removedChildIds.includes(id),
+    );
+    nextPending[deletedParentId] = nextIdsMap[deletedParentId].length;
+  }
+
+  const nextSubMap = { ...prev.subSessionsByParentId };
+  delete nextSubMap[deletedSessionId];
+  if (deletedParentId && nextSubMap[deletedParentId]) {
+    nextSubMap[deletedParentId] = nextSubMap[deletedParentId].filter(
+      (item) => item.sessionId !== deletedSessionId,
+    );
+  }
+
+  const nextBootstrap = { ...prev.bootstrapRecordBySessionId };
+  delete nextBootstrap[deletedSessionId];
+
+  const nextForkDraft = { ...prev.pendingForkDraftBySession };
+  delete nextForkDraft[deletedSessionId];
+
+  return {
+    sessions: prev.sessions.filter((item) => item.sessionId !== deletedSessionId),
+    pendingApprovalBySession: nextPending,
+    pendingApprovalIdsBySession: nextIdsMap,
+    subSessionsByParentId: nextSubMap,
+    bootstrapRecordBySessionId: nextBootstrap,
+    pendingForkDraftBySession: nextForkDraft,
+  };
 }
 
 // ==============================
@@ -652,6 +733,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
 
     try {
       const snapshot = await client.getSessionSnapshot(sessionId, 200);
+      clearSessionRecentlyDeleted(sessionId);
       const hydrated = hydrateSessionSnapshot(snapshot);
       // 代次与目标会话双向守卫（incidents/0008）：防止慢回包覆盖新切换的会话。
       if (selectSessionGen !== gen || get().activeSessionId !== sessionId) {
@@ -697,6 +779,26 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       return hydrated;
     } catch (err) {
       const existingSummary = findSessionSummaryInStore(sessionId, get());
+      if (isSessionNotFoundError(err)) {
+        markSessionRecentlyDeleted(sessionId);
+        if (selectSessionGen === gen && get().activeSessionId === sessionId) {
+          const empty = createEmptySessionViewState();
+          set({
+            activeSessionId: null,
+            activeSubagentId: null,
+            view: empty,
+            committedTurns: empty.committedTurns,
+            activeTurn: empty.activeTurn,
+            loadingSnapshot: false,
+            loadingOlderMessages: false,
+            streamGapNotice: null,
+          });
+          resetWorkspaceIfOwnedByDeletedSession(existingSummary);
+          useUiStore.getState().pushToast('该对话不存在或已被删除', 'warning');
+          void get().refreshSessions();
+        }
+        return createEmptySessionViewState();
+      }
       const fallbackView: SessionViewState = {
         ...createEmptySessionViewState(),
         session: existingSummary,
@@ -836,48 +938,61 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
 
   deleteSession: async (req) => {
     const client = getVerdorClient();
-    const deletedParentId = findParentSessionIdForSub(req.sessionId, get());
-    await client.deleteSession(req);
-    const remaining = await get().refreshSessions();
-    set((prev) => {
-      const nextPending = { ...prev.pendingApprovalBySession };
-      delete nextPending[req.sessionId];
-      const nextIdsMap = { ...prev.pendingApprovalIdsBySession };
-      const removedChildIds = nextIdsMap[req.sessionId] ?? [];
-      delete nextIdsMap[req.sessionId];
-      if (deletedParentId && removedChildIds.length > 0 && nextIdsMap[deletedParentId]) {
-        nextIdsMap[deletedParentId] = nextIdsMap[deletedParentId].filter(
-          (id) => !removedChildIds.includes(id),
-        );
-        nextPending[deletedParentId] = nextIdsMap[deletedParentId].length;
-      }
-      const nextSubMap = { ...prev.subSessionsByParentId };
-      delete nextSubMap[req.sessionId];
-      if (deletedParentId && nextSubMap[deletedParentId]) {
-        nextSubMap[deletedParentId] = nextSubMap[deletedParentId].filter(
-          (item) => item.sessionId !== req.sessionId,
-        );
-      }
-      return {
-        pendingApprovalBySession: nextPending,
-        pendingApprovalIdsBySession: nextIdsMap,
-        subSessionsByParentId: nextSubMap,
-      };
-    });
+    const stateBefore = get();
+    const deletedParentId = findParentSessionIdForSub(req.sessionId, stateBefore);
+    const deletedSummary = findSessionSummaryInStore(req.sessionId, stateBefore);
+    const wasActive = stateBefore.activeSessionId === req.sessionId;
+    const latestSeqBeforeDelete = stateBefore.view.latestSeq || '0';
 
+    if (wasActive) {
+      get().flushPendingFrames();
+      if (typeof client.unwatchSession === 'function') {
+        void client.unwatchSession(req.sessionId).catch(() => {});
+      }
+    }
+
+    try {
+      await client.deleteSession(req);
+    } catch (err) {
+      if (
+        wasActive &&
+        get().activeSessionId === req.sessionId &&
+        typeof client.watchSession === 'function'
+      ) {
+        void client.watchSession(req.sessionId, latestSeqBeforeDelete).catch(() => {});
+      }
+      throw err;
+    }
+
+    markSessionRecentlyDeleted(req.sessionId);
+
+    // 删除成功后立刻退出该激活会话态，防止 refreshSessions 等待期间残留旧会话内容或触发 NOT_FOUND 请求。
     if (get().activeSessionId === req.sessionId) {
-      if (deletedParentId) {
+      selectSessionGen += 1;
+      get().flushPendingFrames();
+      const empty = createEmptySessionViewState();
+      set({
+        activeSessionId: null,
+        activeSubagentId: null,
+        view: empty,
+        committedTurns: empty.committedTurns,
+        activeTurn: empty.activeTurn,
+        loadingSnapshot: false,
+        loadingOlderMessages: false,
+        streamGapNotice: null,
+      });
+      resetWorkspaceIfOwnedByDeletedSession(deletedSummary);
+    }
+
+    set((prev) => buildDeletedSessionCachePatch(prev, req.sessionId, deletedParentId));
+    const remaining = await get().refreshSessions();
+
+    if (wasActive && deletedParentId) {
+      const parentExists =
+        remaining.some((item) => item.sessionId === deletedParentId) ||
+        Boolean(findSessionSummaryInStore(deletedParentId, get()));
+      if (parentExists && get().activeSessionId === null) {
         await get().selectSession(deletedParentId);
-      } else if (remaining.length > 0) {
-        await get().selectSession(remaining[0].sessionId);
-      } else {
-        const empty = createEmptySessionViewState();
-        set({
-          activeSessionId: null,
-          view: empty,
-          committedTurns: empty.committedTurns,
-          activeTurn: empty.activeTurn,
-        });
       }
     }
   },
@@ -1227,6 +1342,49 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
 
   handleNotice: (frame) => {
     if (frame.payload === 'sessionChanged') {
+      const changed = frame.sessionChanged;
+      if (changed?.action === 'deleted' && changed.sessionId) {
+        const deletedId = changed.sessionId;
+        markSessionRecentlyDeleted(deletedId);
+        const currentState = get();
+        const deletedSummary = findSessionSummaryInStore(deletedId, currentState);
+        const deletedParentId = findParentSessionIdForSub(deletedId, currentState);
+        const wasActive = currentState.activeSessionId === deletedId;
+        if (wasActive) {
+          selectSessionGen += 1;
+          get().flushPendingFrames();
+          const client = getVerdorClient();
+          if (typeof client.unwatchSession === 'function') {
+            void client.unwatchSession(deletedId).catch(() => {});
+          }
+          const empty = createEmptySessionViewState();
+          set({
+            activeSessionId: null,
+            activeSubagentId: null,
+            view: empty,
+            committedTurns: empty.committedTurns,
+            activeTurn: empty.activeTurn,
+            loadingSnapshot: false,
+            loadingOlderMessages: false,
+            streamGapNotice: null,
+          });
+          resetWorkspaceIfOwnedByDeletedSession(deletedSummary);
+        }
+        set((prev) => buildDeletedSessionCachePatch(prev, deletedId, deletedParentId));
+        void get()
+          .refreshSessions()
+          .then(async (remaining) => {
+            if (wasActive && deletedParentId && get().activeSessionId === null) {
+              const parentExists =
+                remaining.some((item) => item.sessionId === deletedParentId) ||
+                Boolean(findSessionSummaryInStore(deletedParentId, get()));
+              if (parentExists) {
+                await get().selectSession(deletedParentId);
+              }
+            }
+          });
+        return;
+      }
       void get().refreshSessions();
     } else if (frame.payload === 'subSessionChanged' && frame.subSessionChanged) {
       const { sessionId, parentSessionId, action, subsessionState, title } =
@@ -1236,28 +1394,33 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       ).trim();
 
       if (action === 'deleted') {
-        get().removeSubSession(normalizedParentId, sessionId);
-        set((prev) => {
-          const hasCount = sessionId in prev.pendingApprovalBySession;
-          const hasIds = sessionId in prev.pendingApprovalIdsBySession;
-          if (!hasCount && !hasIds) return prev;
-          const nextPending = { ...prev.pendingApprovalBySession };
-          delete nextPending[sessionId];
-          const nextIdsMap = { ...prev.pendingApprovalIdsBySession };
-          const removedChildIds = nextIdsMap[sessionId] ?? [];
-          delete nextIdsMap[sessionId];
-          if (normalizedParentId && removedChildIds.length > 0 && nextIdsMap[normalizedParentId]) {
-            nextIdsMap[normalizedParentId] = nextIdsMap[normalizedParentId].filter(
-              (id) => !removedChildIds.includes(id),
-            );
-            nextPending[normalizedParentId] = nextIdsMap[normalizedParentId].length;
+        markSessionRecentlyDeleted(sessionId);
+        const currentState = get();
+        const deletedSummary = findSessionSummaryInStore(sessionId, currentState);
+        const wasActive = currentState.activeSessionId === sessionId;
+        if (wasActive) {
+          selectSessionGen += 1;
+          get().flushPendingFrames();
+          const client = getVerdorClient();
+          if (typeof client.unwatchSession === 'function') {
+            void client.unwatchSession(sessionId).catch(() => {});
           }
-          return {
-            pendingApprovalBySession: nextPending,
-            pendingApprovalIdsBySession: nextIdsMap,
-          };
-        });
-        if (get().activeSessionId === sessionId && normalizedParentId) {
+          const empty = createEmptySessionViewState();
+          set({
+            activeSessionId: null,
+            activeSubagentId: null,
+            view: empty,
+            committedTurns: empty.committedTurns,
+            activeTurn: empty.activeTurn,
+            loadingSnapshot: false,
+            loadingOlderMessages: false,
+            streamGapNotice: null,
+          });
+          resetWorkspaceIfOwnedByDeletedSession(deletedSummary);
+        }
+        get().removeSubSession(normalizedParentId, sessionId);
+        set((prev) => buildDeletedSessionCachePatch(prev, sessionId, normalizedParentId));
+        if (wasActive && normalizedParentId) {
           void get().selectSession(normalizedParentId);
         }
         return;
@@ -1497,6 +1660,9 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   },
 
   handleStreamError: (info) => {
+    if (info.stream === 'session' && info.key && isSessionRecentlyDeleted(info.key)) {
+      return;
+    }
     if (info.stream === 'session' && info.key && info.key === get().activeSessionId) {
       set((prev) => ({
         view: {
@@ -1512,6 +1678,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     refreshSessionsGen += 1;
     subSessionLoadGenByParent.clear();
     resolvedApprovalNoticeIds.clear();
+    clearAllRecentlyDeletedSessions();
     resetSessionBatcherForTests();
     const empty = createEmptySessionViewState();
     set({

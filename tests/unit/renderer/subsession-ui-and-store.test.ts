@@ -1263,4 +1263,94 @@ describe('Plan 0009 Neon Audit Fixes: P1-A / P1-B / P2-A / P2-B regressions', ()
     expect(fallbackHtml).toContain('父会话 (proj-par)');
     expect(fallbackHtml).not.toContain('父会话 (proj-chi)');
   });
+
+  it('returns to default empty state and blocks stale NOT_FOUND re-entry when deleting the active top-level session', async () => {
+    const active = makeSession({ sessionId: 'sess-active', title: '当前对话' });
+    const other = makeSession({ sessionId: 'sess-other', title: '其他对话' });
+    const getSessionSnapshot = vi.fn(async (sessionId: string) =>
+      makeSnapshot(sessionId === 'sess-active' ? active : other),
+    );
+    const updateSessionMetadata = vi.fn(async () => active);
+    const deleteSessionRpc = vi.fn(async () => ({
+      deleted: true,
+      worktreeRemoved: false,
+      killedTaskCount: 0,
+    }));
+    installMockClient({
+      listSessions: vi.fn(async () => [other]),
+      getSessionSnapshot,
+      deleteSession: deleteSessionRpc,
+      updateSessionMetadata,
+    });
+    useConnectionStore.setState({
+      activeNodeId: 'local-node',
+      connection: { ...useConnectionStore.getState().connection, status: 'connected' },
+    });
+
+    await useSessionStore.getState().selectSession('sess-active');
+    expect(useSessionStore.getState().activeSessionId).toBe('sess-active');
+    getSessionSnapshot.mockClear();
+    updateSessionMetadata.mockClear();
+
+    await useSessionStore.getState().deleteSession({ sessionId: 'sess-active' });
+    expect(deleteSessionRpc).toHaveBeenCalledWith({ sessionId: 'sess-active' });
+    expect(useSessionStore.getState().activeSessionId).toBeNull();
+    expect(useSessionStore.getState().view.session).toBeNull();
+
+    // 删除后若对已删会话取消置顶，不应再发 updateSessionMetadata 触发服务端 NOT_FOUND
+    useUiStore.setState({ pinnedSessionIds: ['sess-active'] });
+    useUiStore.getState().togglePinSession('sess-active');
+    expect(updateSessionMetadata).not.toHaveBeenCalled();
+
+    // 路由重入已删会话路径时，beforeLoad 应直接重定向至节点默认欢迎路由，绝不请求快照
+    const redirectedRouter = await createRouterAt('/nodes/local-node/sessions/sess-active');
+    expect(redirectedRouter.state.location.pathname).toBe('/nodes/local-node');
+    expect(getSessionSnapshot).not.toHaveBeenCalled();
+  });
+
+  it('clears active session on external deleted notice and resets on NOT_FOUND snapshot errors', async () => {
+    const active = makeSession({ sessionId: 'sess-ext-del', title: '外部删除对话' });
+    const getSessionSnapshot = vi.fn(async (sessionId: string) => {
+      if (sessionId === 'sess-missing') {
+        throw new Error('[gRPC NOT_FOUND] session "sess-missing" not found');
+      }
+      return makeSnapshot(active);
+    });
+    installMockClient({
+      listSessions: vi.fn(async () => []),
+      getSessionSnapshot,
+    });
+    useConnectionStore.setState({
+      activeNodeId: 'local-node',
+      connection: { ...useConnectionStore.getState().connection, status: 'connected' },
+    });
+
+    await useSessionStore.getState().selectSession('sess-ext-del');
+    useSessionStore.getState().handleNotice({
+      noticeId: 'n-del-1',
+      timestampUnixMs: '100',
+      payload: 'sessionChanged',
+      sessionChanged: {
+        sessionId: 'sess-ext-del',
+        action: 'deleted',
+        title: '外部删除对话',
+        turnStatus: 'TURN_STATUS_COMPLETED',
+        latestSeq: '1',
+      },
+    });
+    expect(useSessionStore.getState().activeSessionId).toBeNull();
+
+    // 已删会话的延迟流错误不会污染当前默认空视图
+    useSessionStore.getState().handleStreamError({
+      stream: 'session',
+      key: 'sess-ext-del',
+      error: '[gRPC NOT_FOUND] session "sess-ext-del" not found',
+    });
+    expect(useSessionStore.getState().view.lastError).toBeNull();
+
+    // 直接访问不存在的会话时清理回空态而非保留报错死视图
+    await useSessionStore.getState().selectSession('sess-missing');
+    expect(useSessionStore.getState().activeSessionId).toBeNull();
+    expect(useSessionStore.getState().view.lastError).toBeNull();
+  });
 });

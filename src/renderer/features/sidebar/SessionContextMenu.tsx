@@ -12,6 +12,7 @@
 
 import * as React from 'react';
 import { createPortal } from 'react-dom';
+import { useNavigate } from '@tanstack/react-router';
 import { CheckCheck, Pencil, Pin, Tag, Trash2 } from 'lucide-react';
 import type { SessionSummary__Output } from '@shared/types/index';
 import { Button } from '@/components/ui/button';
@@ -24,6 +25,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { useConnectionStore } from '@/stores/connection.store';
+import { useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
 import { deriveSidebarSessionIndicator, useUiStore } from '@/stores/ui.store';
 import { parseLatestSeq } from './projectTreeHelpers';
@@ -127,13 +130,16 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
   anchor,
   onClose,
   onOverlayLockChange,
+  onNavigateDone,
   displayTitle: propDisplayTitle,
   isPinned: propIsPinned,
   isUnread: propIsUnread,
   onMarkRead,
 }) => {
+  const navigate = useNavigate();
   const menuRef = React.useRef<HTMLDivElement | null>(null);
 
+  const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const pinnedSessionIds = useUiStore((s) => s.pinnedSessionIds);
   const localSessionAliases = useUiStore((s) => s.localSessionAliases);
   const sessionReadSeq = useUiStore((s) => s.sessionReadSeq);
@@ -303,6 +309,13 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
     const target = deleteTarget;
     const isolated = hasSessionIsolatedWorktree(target);
     const shouldCleanup = isolated && cleanupWorktree;
+    const currentHash = typeof window !== 'undefined' ? window.location.hash : '';
+    const routeSessionMatch = /^#?\/nodes\/([^/]+)\/sessions\/([^/?#]+)/.exec(currentHash);
+    const routeNodeId = routeSessionMatch ? decodeURIComponent(routeSessionMatch[1]) : null;
+    const routeSessionId = routeSessionMatch ? decodeURIComponent(routeSessionMatch[2]) : null;
+    const wasViewingDeleted =
+      routeSessionId === target.sessionId ||
+      useSessionStore.getState().activeSessionId === target.sessionId;
     setDeleting(true);
     try {
       await useSessionStore.getState().deleteSession({
@@ -315,6 +328,29 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
       }
       if (uiState.localSessionAliases[target.sessionId]) {
         uiState.setLocalSessionAlias(target.sessionId, '');
+      }
+      if (wasViewingDeleted) {
+        const nextActiveId = useSessionStore.getState().activeSessionId;
+        const targetNodeId = activeNodeId ?? routeNodeId;
+        if (nextActiveId && targetNodeId) {
+          void navigate({
+            to: '/nodes/$nodeId/sessions/$sessionId',
+            params: { nodeId: targetNodeId, sessionId: nextActiveId },
+            replace: true,
+          });
+        } else if (!nextActiveId) {
+          useProjectStore.getState().setDraftRepoIds([]);
+          if (targetNodeId) {
+            void navigate({
+              to: '/nodes/$nodeId',
+              params: { nodeId: targetNodeId },
+              replace: true,
+            });
+          } else {
+            void navigate({ to: '/connect', replace: true });
+          }
+        }
+        onNavigateDone?.();
       }
       pushToast(shouldCleanup ? '已删除对话并清理关联的独立工作目录' : '已删除对话');
       setDeleteTarget(null);

@@ -83,14 +83,24 @@ export const WorktreesTab: React.FC<WorktreesTabProps> = ({ className }) => {
 
   const handleCleanupWorktreeSession = async (sessionId: string, dirty: boolean) => {
     setActionError(null);
+    const ownedSession =
+      sessions.find((s) => s.sessionId === sessionId) ??
+      (session?.sessionId === sessionId ? session : undefined);
+    const removedWtPath = ownedSession?.worktreePath || '';
+    const fallbackRoot =
+      ownedSession?.workspaceRoot && ownedSession.workspaceRoot !== removedWtPath
+        ? ownedSession.workspaceRoot
+        : '';
     try {
       await deleteSession({
         sessionId,
         cleanupWorktree: true,
         forceDirtyWorktree: dirty,
       });
-      if (targetRoot) {
-        await loadWorkspaceGit(targetRoot);
+      const refreshRoot =
+        removedWtPath && targetRoot === removedWtPath ? fallbackRoot : targetRoot;
+      if (refreshRoot && refreshRoot !== removedWtPath) {
+        await loadWorkspaceGit(refreshRoot);
       }
     } catch (err) {
       setActionError(err instanceof Error ? err.message : String(err));

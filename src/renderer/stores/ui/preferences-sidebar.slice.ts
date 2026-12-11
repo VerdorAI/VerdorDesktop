@@ -10,6 +10,7 @@ import {
 } from '@shared/font-sanitize';
 import { resolveFontState, syncDocumentFonts } from '@/lib/fonts';
 import { getVerdorClient } from '@/platform/runtime';
+import { isSessionRecentlyDeleted } from '../session/helpers';
 import {
   INITIAL_CHAT_STAGE_STYLE,
   INITIAL_CODE_WRAP,
@@ -558,7 +559,7 @@ export const createPreferencesSidebarSlice: StateCreator<
     set({ pinnedSessionIds });
     const client = getVerdorClient();
     void client.updatePreferences({ pinnedSessionIds }).catch(() => {});
-    if (typeof client.updateSessionMetadata === 'function') {
+    if (typeof client.updateSessionMetadata === 'function' && !isSessionRecentlyDeleted(id)) {
       void client.updateSessionMetadata({ sessionId: id, pinned: nextPinned }).catch(() => {});
     }
   },
@@ -593,7 +594,7 @@ export const createPreferencesSidebarSlice: StateCreator<
     if (typeof client.updatePreferences === 'function') {
       void Promise.resolve(client.updatePreferences({ sessionReadSeq: nextMap })).catch(() => {});
     }
-    if (typeof client.updateSessionMetadata === 'function') {
+    if (typeof client.updateSessionMetadata === 'function' && !isSessionRecentlyDeleted(sessionId)) {
       void Promise.resolve(
         client.updateSessionMetadata({ sessionId, lastReadSeq: normalized }),
       ).catch(() => {});
@@ -623,6 +624,7 @@ export const createPreferencesSidebarSlice: StateCreator<
     }
     if (typeof client.updateSessionMetadata === 'function') {
       for (const item of changedItems) {
+        if (isSessionRecentlyDeleted(item.sessionId)) continue;
         void Promise.resolve(
           client.updateSessionMetadata({ sessionId: item.sessionId, lastReadSeq: item.seq }),
         ).catch(() => {});

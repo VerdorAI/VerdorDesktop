@@ -88,6 +88,71 @@ export function resetSessionBatcherForTests(): void {
 }
 
 // ==============================
+// 已删除会话近期记录（防路由重入与延迟 RPC 误触 NOT_FOUND）
+// ==============================
+
+const MAX_RECENTLY_DELETED_IDS = 64;
+const recentlyDeletedSessionIds = new Set<string>();
+
+/**
+ * 记录刚刚删除或服务端确认不存在的会话 ID（保留有限上限避免长期膨胀）。
+ */
+export function markSessionRecentlyDeleted(sessionId: string): void {
+  const clean = sessionId.trim();
+  if (!clean) return;
+  if (recentlyDeletedSessionIds.has(clean)) {
+    recentlyDeletedSessionIds.delete(clean);
+  }
+  recentlyDeletedSessionIds.add(clean);
+  while (recentlyDeletedSessionIds.size > MAX_RECENTLY_DELETED_IDS) {
+    const oldest = recentlyDeletedSessionIds.values().next().value;
+    if (!oldest) break;
+    recentlyDeletedSessionIds.delete(oldest);
+  }
+}
+
+/**
+ * 清除指定会话的已删除标记（用于正常载入快照或 ID 重新激活场景）。
+ */
+export function clearSessionRecentlyDeleted(sessionId: string): void {
+  const clean = sessionId.trim();
+  if (clean) {
+    recentlyDeletedSessionIds.delete(clean);
+  }
+}
+
+/**
+ * 清空全部近期已删除会话记录（供 `reset()` 与单元测试清理）。
+ */
+export function clearAllRecentlyDeletedSessions(): void {
+  recentlyDeletedSessionIds.clear();
+}
+
+/**
+ * 判断指定会话 ID 是否属于近期已删除/已失效会话。
+ */
+export function isSessionRecentlyDeleted(sessionId: string | null | undefined): boolean {
+  const clean = (sessionId ?? '').trim();
+  return clean.length > 0 && recentlyDeletedSessionIds.has(clean);
+}
+
+/**
+ * 判断异常是否属于服务端明确返回的会话不存在（`NOT_FOUND`）错误。
+ */
+export function isSessionNotFoundError(error: unknown): boolean {
+  if (typeof error === 'object' && error !== null && 'grpcCode' in error && error.grpcCode === 5) {
+    return true;
+  }
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  if (!message) return false;
+  return (
+    /\[gRPC\s+NOT_FOUND\]/i.test(message) ||
+    /\bNOT_FOUND\b/i.test(message) && /\bsession\b/i.test(message) ||
+    /\bsession\b.*\bnot found\b/i.test(message)
+  );
+}
+
+// ==============================
 // 内部帧批处理队列管理
 // ==============================
 

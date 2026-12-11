@@ -18,7 +18,7 @@ import { dismissTopmostEscapeLayer, registerKeybindings } from '@/lib/keybinding
 import { cn } from '@/lib/utils';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useProjectStore } from '@/stores/project.store';
-import { useSessionStore } from '@/stores/session.store';
+import { isSessionRecentlyDeleted, useSessionStore } from '@/stores/session.store';
 import {
   FLOATING_EDGE_GAP,
   MOBILE_BREAKPOINT_PX,
@@ -146,6 +146,33 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   pathnameRef.current = location.pathname;
 
   const customKeybindings = useUiStore((s) => s.customKeybindings);
+  const activeSessionId = useSessionStore((s) => s.activeSessionId);
+  const loadingSnapshot = useSessionStore((s) => s.loadingSnapshot);
+
+  // 若当前处于某个会话路由下且该会话刚被删除/已失效，自动将路由迁回父会话或默认欢迎页，防止残留旧对话界面或重入 NOT_FOUND。
+  React.useEffect(() => {
+    const match = /^\/nodes\/([^/]+)\/sessions\/([^/?#]+)/.exec(location.pathname);
+    if (!match || loadingSnapshot) return;
+    const routeNodeId = decodeURIComponent(match[1]);
+    const routeSessionId = decodeURIComponent(match[2]);
+    if (activeSessionId === routeSessionId || !isSessionRecentlyDeleted(routeSessionId)) {
+      return;
+    }
+    if (activeSessionId) {
+      void navigate({
+        to: '/nodes/$nodeId/sessions/$sessionId',
+        params: { nodeId: routeNodeId, sessionId: activeSessionId },
+        replace: true,
+      });
+      return;
+    }
+    useProjectStore.getState().setDraftRepoIds([]);
+    void navigate({
+      to: '/nodes/$nodeId',
+      params: { nodeId: routeNodeId },
+      replace: true,
+    });
+  }, [activeSessionId, loadingSnapshot, location.pathname, navigate]);
 
   // 注册工作台全局快捷键与单层 Escape 逐层退出栈（design/0007 §2，实时响应自定义键位覆盖）。
   React.useEffect(() => {

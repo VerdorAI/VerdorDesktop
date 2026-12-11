@@ -266,7 +266,7 @@ export interface SessionStoreState {
     workspaceRootHint?: string,
   ) => Promise<SessionSummary__Output>;
   /**
-   * 删除指定会话（可选清理关联 Worktree）；若恰好删除当前激活会话，自动切换至剩余首个会话或重置空视图。
+   * 删除指定会话（可选清理关联 Worktree）；若恰好删除当前激活会话，子会话回退至父会话，顶层会话清理并回到默认新建对话空态。
    */
   deleteSession: (req: {
     sessionId: string;

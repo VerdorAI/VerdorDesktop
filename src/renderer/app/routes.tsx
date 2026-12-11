@@ -15,7 +15,7 @@ import {
 } from '@tanstack/react-router';
 import { getPlatformCapabilities } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
-import { useSessionStore } from '@/stores/session.store';
+import { isSessionRecentlyDeleted, useSessionStore } from '@/stores/session.store';
 import { useTerminalStore } from '@/stores/terminal.store';
 import { useWorkspaceStore, type InspectorTab } from '@/stores/workspace.store';
 
@@ -308,6 +308,13 @@ export function createVerdorRouter(
     getParentRoute: () => nodeLayoutRoute,
     path: '/sessions/$sessionId',
     beforeLoad: ({ params }) => {
+      if (isSessionRecentlyDeleted(params.sessionId)) {
+        throw redirect({
+          to: '/nodes/$nodeId',
+          params: { nodeId: params.nodeId },
+          replace: true,
+        });
+      }
       const store = useSessionStore.getState();
       if (store.activeSessionId !== params.sessionId) {
         void store.selectSession(params.sessionId);
