@@ -18,6 +18,7 @@ import {
 } from '@shared/types/index';
 import { AsyncActionButton } from '@/components/common/AsyncActionButton';
 import { ShortcutBadge } from '@/components/common/ShortcutBadge';
+import { DockedRimRow } from '@/components/ui/docked-rim';
 import { StatusMicroBadge } from '@/components/ui/status-badge';
 import type { ApprovalResolvedBannerItem } from '@/entities/timeline/index';
 import { cn } from '@/lib/utils';
@@ -62,8 +63,8 @@ export interface ConvergingApprovalState {
 export interface ApprovalItemProps {
   /** 待审批请求条目快照。 */
   approval: PendingApproval__Output;
-  /** 渲染形态：`'timeline'` 嵌入时间轴节点并带左竖线，`'dock'` 作为底部独立浮动停靠项。 */
-  variant: 'timeline' | 'dock';
+  /** 渲染形态：`'timeline'` 嵌入时间轴节点并带左竖线，`'dock'` 作为底部独立浮动停靠项，`'rim'` 贴合输入卡片顶沿的融合式 `DockedRim` 托盘项。 */
+  variant: 'timeline' | 'dock' | 'rim';
   /** 是否在图标下方绘制垂直时间轴连线（仅 `variant="timeline"` 生效）。 */
   showConnector: boolean;
   /** 是否作为当前首个待审批项展示 `Mod+Enter` / `Esc` 键盘快捷键提示徽章。 */
@@ -313,6 +314,403 @@ export function ApprovalItem({
   }
 
   const isCollapsing = converging?.phase === 'collapsing';
+  const isRim = variant === 'rim';
+
+  const actionBodyContent = askQuestionMeta ? (
+    <AskUserQuestionCard
+      parsed={askQuestionMeta}
+      rawInputJson={approval.inputJson}
+      mode="approval"
+      disabled={isCollapsing}
+      busy={Boolean(submittingDecision)}
+      errorMessage={errorMsg}
+      onSubmit={handleSubmitQuestion}
+      onCancel={handleCancelQuestion}
+      className="border-0 bg-transparent p-0 shadow-none"
+    />
+  ) : (
+    <>
+      <div className={cn(isRim ? 'space-y-1.5' : 'space-y-2')}>
+        {mountApproval ? (
+          <>
+            {!isRim ? (
+              <div className="flex flex-wrap items-center gap-2 text-[13.5px] font-semibold text-foreground">
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    'inline-flex size-6 shrink-0 items-center justify-center rounded-md',
+                    mountApproval.action === 'detach' || expandsParentScope
+                      ? 'bg-amber/12 text-amber'
+                      : 'bg-primary/12 text-primary',
+                  )}
+                >
+                  {mountApproval.action === 'switch_worktree' ? (
+                    <GitBranch className="size-3.5" strokeWidth={1.75} />
+                  ) : mountApproval.action === 'detach' ? (
+                    <FolderMinus className="size-3.5" strokeWidth={1.75} />
+                  ) : (
+                    <FolderPlus className="size-3.5" strokeWidth={1.75} />
+                  )}
+                </span>
+                <span>{headerTitle}</span>
+                <StatusMicroBadge tone={expandsParentScope ? 'amber' : 'primary'}>
+                  {mountApproval.repoDisplayName}
+                </StatusMicroBadge>
+                {mountApproval.worktreeDetail ? (
+                  <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] font-normal text-muted-foreground">
+                    {mountApproval.worktreeDetail}
+                  </span>
+                ) : null}
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
+                <StatusMicroBadge tone={expandsParentScope ? 'amber' : 'primary'}>
+                  {mountApproval.repoDisplayName}
+                </StatusMicroBadge>
+                {mountApproval.worktreeDetail ? (
+                  <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+                    {mountApproval.worktreeDetail}
+                  </span>
+                ) : null}
+              </div>
+            )}
+            {mountApproval.originRootPath ? (
+              <div
+                data-slot="approval-origin-path"
+                className="truncate rounded-lg border border-border bg-muted/40 px-3 py-1.5 font-mono text-[11.5px] text-muted-foreground select-text"
+                title={mountApproval.originRootPath}
+              >
+                {mountApproval.originRootPath}
+              </div>
+            ) : null}
+            <p className="text-[12px] leading-relaxed text-muted-foreground">
+              {mountApproval.reason || 'AI 申请调整当前对话关联的项目文件夹，确认后将立即生效。'}
+            </p>
+          </>
+        ) : (
+          <>
+            {!isRim ? (
+              <div className="flex flex-wrap items-center gap-2 text-[13.5px] font-semibold text-foreground">
+                <span
+                  aria-hidden="true"
+                  className="inline-flex size-6 shrink-0 items-center justify-center rounded-md bg-amber/12 text-amber"
+                >
+                  <ShieldAlert className="size-3.5" strokeWidth={1.75} />
+                </span>
+                <span>{headerTitle}</span>
+                <StatusMicroBadge tone="amber">
+                  {expandsParentScope ? '越界权限' : '待审批'}
+                </StatusMicroBadge>
+              </div>
+            ) : null}
+            <p className={cn(isRim ? 'text-[12px]' : 'text-[12.5px]', 'leading-relaxed text-muted-foreground')}>
+              {approval.reason || `允许「${approval.toolName}」执行此操作？`}
+            </p>
+            {commandPreviewText ? (
+              <div className="overflow-hidden rounded-lg border border-border bg-muted/40">
+                <pre
+                  data-slot="approval-command-preview"
+                  className={cn(
+                    'overflow-x-auto px-3 py-1.5 font-mono text-[11.5px] leading-[1.55] text-foreground/90 whitespace-pre-wrap break-all select-text',
+                    isLongCommand && !cmdExpanded && 'line-clamp-3',
+                  )}
+                >
+                  {commandPreviewText}
+                </pre>
+                {isLongCommand ? (
+                  <button
+                    type="button"
+                    data-slot="approval-cmd-expand-toggle"
+                    aria-expanded={cmdExpanded}
+                    onClick={() => setCmdExpanded((prev) => !prev)}
+                    className="flex w-full items-center justify-between border-t border-border px-3 py-1.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent/60 hover:text-foreground"
+                  >
+                    <span>
+                      {cmdExpanded
+                        ? '收起指令'
+                        : `展开完整指令${commandLines.length > 1 ? `（共 ${commandLines.length} 行）` : ''}`}
+                    </span>
+                    {cmdExpanded ? (
+                      <ChevronUp className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                    ) : (
+                      <ChevronDown className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                    )}
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+          </>
+        )}
+      </div>
+
+      {errorMsg ? (
+        <p className="mt-2 text-[12px] text-destructive" role="alert">
+          {errorMsg}
+        </p>
+      ) : null}
+
+      {isStructuredSelect ? (
+        <div className="mt-2.5 space-y-2">
+          <div data-slot="approval-prompt-options" className="flex flex-wrap gap-1.5">
+            {promptOptions.map((opt) => (
+              <button
+                key={opt}
+                type="button"
+                data-slot="approval-prompt-option-btn"
+                disabled={Boolean(submittingDecision) || isCollapsing}
+                onClick={() =>
+                  void handleAction('APPROVAL_DECISION_KIND_ALLOW', { selectedValue: opt })
+                }
+                className="inline-flex h-8 items-center rounded-md border border-border bg-card px-3 text-[12.5px] font-medium text-foreground tx-fast select-none hover:border-primary/40 hover:bg-primary/8 disabled:opacity-55 cursor-pointer"
+              >
+                {opt}
+              </button>
+            ))}
+          </div>
+          <div className="flex items-center">
+            <AsyncActionButton
+              size="sm"
+              variant="outline"
+              loading={submittingDecision === 'APPROVAL_DECISION_KIND_DENY'}
+              disabled={Boolean(submittingDecision) || isCollapsing}
+              onClick={() => handleAction('APPROVAL_DECISION_KIND_DENY')}
+              className="h-8 px-3.5 text-[13px]"
+            >
+              <X className="size-3.5" strokeWidth={1.75} />
+              <span>取消</span>
+            </AsyncActionButton>
+          </div>
+        </div>
+      ) : isStructuredInput ? (
+        <div className="mt-2.5 space-y-2">
+          <input
+            type="text"
+            data-slot="approval-prompt-input"
+            value={structuredValue}
+            placeholder={promptPlaceholder || '请输入内容…'}
+            onChange={(e) => setStructuredValue(e.target.value)}
+            className="h-8 w-full rounded-md border border-border bg-background px-2.5 text-[12.5px] text-foreground select-text focus:outline-none focus:ring-1 focus:ring-primary/40"
+          />
+          <div className="flex flex-wrap items-center gap-2">
+            <AsyncActionButton
+              size="sm"
+              variant="default"
+              loading={submittingDecision === 'APPROVAL_DECISION_KIND_ALLOW'}
+              disabled={Boolean(submittingDecision) || isCollapsing}
+              onClick={() =>
+                handleAction('APPROVAL_DECISION_KIND_ALLOW', {
+                  selectedValue: structuredValue,
+                })
+              }
+              className="h-8 px-3.5 text-[13px]"
+            >
+              <Check className="size-3.5" strokeWidth={1.75} />
+              <span>确认提交</span>
+            </AsyncActionButton>
+            <AsyncActionButton
+              size="sm"
+              variant="outline"
+              loading={submittingDecision === 'APPROVAL_DECISION_KIND_DENY'}
+              disabled={Boolean(submittingDecision) || isCollapsing}
+              onClick={() => handleAction('APPROVAL_DECISION_KIND_DENY')}
+              className="h-8 px-3.5 text-[13px]"
+            >
+              <X className="size-3.5" strokeWidth={1.75} />
+              <span>取消</span>
+            </AsyncActionButton>
+          </div>
+        </div>
+      ) : isStructuredEditor ? (
+        <div className="mt-2.5 space-y-2">
+          <textarea
+            rows={4}
+            data-slot="approval-prompt-editor"
+            value={structuredValue}
+            placeholder={promptPlaceholder || '请输入详细内容…'}
+            onChange={(e) => setStructuredValue(e.target.value)}
+            className="w-full rounded-lg border border-border bg-background px-2.5 py-2 text-[12.5px] leading-[1.55] text-foreground select-text focus:outline-none focus:ring-1 focus:ring-primary/40"
+          />
+          <div className="flex flex-wrap items-center gap-2">
+            <AsyncActionButton
+              size="sm"
+              variant="default"
+              loading={submittingDecision === 'APPROVAL_DECISION_KIND_ALLOW'}
+              disabled={Boolean(submittingDecision) || isCollapsing}
+              onClick={() =>
+                handleAction('APPROVAL_DECISION_KIND_ALLOW', {
+                  selectedValue: structuredValue,
+                })
+              }
+              className="h-8 px-3.5 text-[13px]"
+            >
+              <Check className="size-3.5" strokeWidth={1.75} />
+              <span>确认提交</span>
+            </AsyncActionButton>
+            <AsyncActionButton
+              size="sm"
+              variant="outline"
+              loading={submittingDecision === 'APPROVAL_DECISION_KIND_DENY'}
+              disabled={Boolean(submittingDecision) || isCollapsing}
+              onClick={() => handleAction('APPROVAL_DECISION_KIND_DENY')}
+              className="h-8 px-3.5 text-[13px]"
+            >
+              <X className="size-3.5" strokeWidth={1.75} />
+              <span>取消</span>
+            </AsyncActionButton>
+          </div>
+        </div>
+      ) : (
+        <div className={cn(isRim ? 'mt-2.5' : 'mt-3', 'flex flex-wrap items-center gap-2')}>
+          <AsyncActionButton
+            size="sm"
+            variant="default"
+            loading={submittingDecision === 'APPROVAL_DECISION_KIND_ALLOW'}
+            disabled={Boolean(submittingDecision) || isCollapsing}
+            onClick={() => handleAction('APPROVAL_DECISION_KIND_ALLOW')}
+            className={cn(isRim ? 'h-7 px-3 text-[12px]' : 'h-8 px-3.5 text-[13px]')}
+          >
+            <Check className="size-3.5" strokeWidth={1.75} />
+            <span>
+              {expandsParentScope
+                ? '允许（父子同开）'
+                : mountApproval
+                  ? '允许挂载变更'
+                  : isStructuredConfirm
+                    ? '确认'
+                    : '允许执行'}
+            </span>
+            {isPrimaryShortcutTarget ? (
+              <ShortcutBadge
+                keys="Mod+Enter"
+                className="ml-0.5 opacity-80 [&>kbd]:border-primary-foreground/25 [&>kbd]:bg-primary-foreground/15 [&>kbd]:text-primary-foreground"
+              />
+            ) : null}
+          </AsyncActionButton>
+
+          <AsyncActionButton
+            size="sm"
+            variant="outline"
+            loading={submittingDecision === 'APPROVAL_DECISION_KIND_DENY'}
+            disabled={Boolean(submittingDecision) || isCollapsing}
+            onClick={() => handleAction('APPROVAL_DECISION_KIND_DENY')}
+            className={cn(isRim ? 'h-7 px-3 text-[12px]' : 'h-8 px-3.5 text-[13px]')}
+          >
+            <X className="size-3.5" strokeWidth={1.75} />
+            <span>{isStructuredConfirm ? '取消' : '拒绝'}</span>
+            {isPrimaryShortcutTarget ? <ShortcutBadge keys="Esc" className="ml-0.5" /> : null}
+          </AsyncActionButton>
+
+          {!mountApproval && !isStructuredConfirm ? (
+            <AsyncActionButton
+              size="sm"
+              variant="ghost"
+              loading={submittingDecision === 'APPROVAL_DECISION_KIND_ALLOW_ALWAYS'}
+              disabled={Boolean(submittingDecision) || isCollapsing}
+              onClick={() => handleAction('APPROVAL_DECISION_KIND_ALLOW_ALWAYS')}
+              className={cn(
+                'ml-auto px-2.5 text-muted-foreground',
+                isRim ? 'h-7 text-[11.5px]' : 'h-8 text-[12.5px]',
+              )}
+            >
+              本会话始终允许
+            </AsyncActionButton>
+          ) : null}
+        </div>
+      )}
+    </>
+  );
+
+  if (isRim) {
+    return (
+      <div
+        data-slot="approval-rim-item"
+        data-approval-id={approval.approvalId}
+        data-approval-kind={
+          expandsParentScope
+            ? 'subsession_scope_expansion'
+            : mountApproval
+              ? 'project_mount'
+              : askQuestionMeta
+                ? 'ask_question'
+                : 'tool'
+        }
+        data-expands-parent-scope={expandsParentScope ? 'true' : 'false'}
+        className={cn(
+          'w-full transition-[opacity,transform] duration-150 ease-[cubic-bezier(0.2,0,0,1)]',
+          isCollapsing ? 'pointer-events-none scale-[0.985] opacity-0' : 'scale-100 opacity-100',
+        )}
+      >
+        <DockedRimRow className="py-1.5 text-[11.5px]">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+            <ShieldAlert className="size-3.5 shrink-0 text-amber" strokeWidth={1.85} aria-hidden="true" />
+            {isSubSessionApproval ? (
+              <span
+                data-slot="approval-subsession-badge"
+                className="inline-flex items-center gap-1 rounded-full bg-background/80 px-2 py-0.5 text-[11px] font-medium text-foreground"
+              >
+                <GitBranch className="size-3 shrink-0 text-amber" strokeWidth={1.75} />
+                <span>来自子会话：{originSessionLabel || '子会话'}</span>
+              </span>
+            ) : isExternalSubagentApproval ? (
+              <span
+                data-slot="approval-subagent-badge"
+                className="inline-flex items-center gap-1 rounded-full bg-background/80 px-2 py-0.5 text-[11px] font-medium text-foreground"
+              >
+                <Bot className="size-3 shrink-0 text-primary" strokeWidth={1.75} />
+                <span>来自子代理：{subagentLabel || '子代理'}</span>
+              </span>
+            ) : null}
+            {expandsParentScope ? (
+              <span className="inline-flex items-center gap-1 rounded-full bg-amber/15 px-1.5 py-0.5 text-[10.5px] font-medium text-amber">
+                <Layers className="size-3 shrink-0" strokeWidth={1.75} />
+                <span>父子联动扩权</span>
+              </span>
+            ) : null}
+            <span className="text-muted-foreground/55" aria-hidden="true">
+              ·
+            </span>
+            <span className="truncate font-medium text-foreground">{headerTitle}</span>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            {isExternalSubagentApproval ? (
+              <button
+                type="button"
+                data-slot="approval-inspect-subagent-btn"
+                onClick={() => useSessionStore.getState().focusExternalSubagent(subagentId)}
+                className="cursor-pointer rounded-sm px-1.5 py-0.5 text-[11px] font-medium text-primary tx-fast hover:bg-primary/10"
+              >
+                查看过程
+              </button>
+            ) : null}
+          </div>
+        </DockedRimRow>
+
+        <div
+          data-slot="approval-panel"
+          className="border-t border-border/60 bg-card/85 px-3.5 py-2.5 text-[12px]"
+        >
+          {expandsParentScope ? (
+            <div
+              data-slot="approval-parent-sync-notice"
+              className="mb-2 rounded-md border border-amber/35 bg-amber/10 px-2.5 py-1.5 text-[11.5px] leading-relaxed"
+            >
+              <p className="font-medium text-foreground">
+                批准后将同时为父会话与子会话开启此仓库挂载
+                {mountApproval?.repoDisplayName ? `（${mountApproval.repoDisplayName}）` : ''}
+              </p>
+              {syncScopeLabels.length > 0 ? (
+                <p className="font-mono text-[10.5px] text-muted-foreground">
+                  同步作用域：{syncScopeLabels.join(' + ')}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+          {actionBodyContent}
+        </div>
+      </div>
+    );
+  }
 
   const actionPanel = (
     <div
@@ -405,291 +803,7 @@ export function ApprovalItem({
         </div>
       ) : null}
 
-      {askQuestionMeta ? (
-        <AskUserQuestionCard
-          parsed={askQuestionMeta}
-          rawInputJson={approval.inputJson}
-          mode="approval"
-          disabled={isCollapsing}
-          busy={Boolean(submittingDecision)}
-          errorMessage={errorMsg}
-          onSubmit={handleSubmitQuestion}
-          onCancel={handleCancelQuestion}
-          className="border-0 bg-transparent p-0 shadow-none"
-        />
-      ) : (
-        <>
-          <div className="space-y-2">
-            {mountApproval ? (
-              <>
-                <div className="flex flex-wrap items-center gap-2 text-[13.5px] font-semibold text-foreground">
-                  <span
-                    aria-hidden="true"
-                    className={cn(
-                      'inline-flex size-6 shrink-0 items-center justify-center rounded-md',
-                      mountApproval.action === 'detach' || expandsParentScope
-                        ? 'bg-amber/12 text-amber'
-                        : 'bg-primary/12 text-primary',
-                    )}
-                  >
-                    {mountApproval.action === 'switch_worktree' ? (
-                      <GitBranch className="size-3.5" strokeWidth={1.75} />
-                    ) : mountApproval.action === 'detach' ? (
-                      <FolderMinus className="size-3.5" strokeWidth={1.75} />
-                    ) : (
-                      <FolderPlus className="size-3.5" strokeWidth={1.75} />
-                    )}
-                  </span>
-                  <span>{headerTitle}</span>
-                  <StatusMicroBadge tone={expandsParentScope ? 'amber' : 'primary'}>
-                    {mountApproval.repoDisplayName}
-                  </StatusMicroBadge>
-                  {mountApproval.worktreeDetail ? (
-                    <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] font-normal text-muted-foreground">
-                      {mountApproval.worktreeDetail}
-                    </span>
-                  ) : null}
-                </div>
-                {mountApproval.originRootPath ? (
-                  <div
-                    data-slot="approval-origin-path"
-                    className="truncate rounded-lg border border-border bg-muted/40 px-3 py-2 font-mono text-[12px] text-muted-foreground select-text"
-                    title={mountApproval.originRootPath}
-                  >
-                    {mountApproval.originRootPath}
-                  </div>
-                ) : null}
-                <p className="text-[12.5px] leading-relaxed text-muted-foreground">
-                  {mountApproval.reason || 'AI 申请调整当前对话关联的项目文件夹，确认后将立即生效。'}
-                </p>
-              </>
-            ) : (
-              <>
-                <div className="flex flex-wrap items-center gap-2 text-[13.5px] font-semibold text-foreground">
-                  <span
-                    aria-hidden="true"
-                    className="inline-flex size-6 shrink-0 items-center justify-center rounded-md bg-amber/12 text-amber"
-                  >
-                    <ShieldAlert className="size-3.5" strokeWidth={1.75} />
-                  </span>
-                  <span>{headerTitle}</span>
-                  <StatusMicroBadge tone="amber">
-                    {expandsParentScope ? '越界权限' : '待审批'}
-                  </StatusMicroBadge>
-                </div>
-                <p className="text-[12.5px] leading-relaxed text-muted-foreground">
-                  {approval.reason || `允许「${approval.toolName}」执行此操作？`}
-                </p>
-                {commandPreviewText ? (
-                  <div className="overflow-hidden rounded-lg border border-border bg-muted/40">
-                    <pre
-                      data-slot="approval-command-preview"
-                      className={cn(
-                        'overflow-x-auto px-3 py-2 font-mono text-[11.5px] leading-[1.55] text-foreground/90 whitespace-pre-wrap break-all select-text',
-                        isLongCommand && !cmdExpanded && 'line-clamp-3',
-                      )}
-                    >
-                      {commandPreviewText}
-                    </pre>
-                    {isLongCommand ? (
-                      <button
-                        type="button"
-                        data-slot="approval-cmd-expand-toggle"
-                        aria-expanded={cmdExpanded}
-                        onClick={() => setCmdExpanded((prev) => !prev)}
-                        className="flex w-full items-center justify-between border-t border-border px-3 py-1.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent/60 hover:text-foreground"
-                      >
-                        <span>
-                          {cmdExpanded
-                            ? '收起指令'
-                            : `展开完整指令${commandLines.length > 1 ? `（共 ${commandLines.length} 行）` : ''}`}
-                        </span>
-                        {cmdExpanded ? (
-                          <ChevronUp className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                        ) : (
-                          <ChevronDown className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                        )}
-                      </button>
-                    ) : null}
-                  </div>
-                ) : null}
-              </>
-            )}
-          </div>
-
-          {errorMsg ? (
-            <p className="mt-2 text-[12px] text-destructive" role="alert">
-              {errorMsg}
-            </p>
-          ) : null}
-
-          {isStructuredSelect ? (
-            <div className="mt-3 space-y-2">
-              <div data-slot="approval-prompt-options" className="flex flex-wrap gap-1.5">
-                {promptOptions.map((opt) => (
-                  <button
-                    key={opt}
-                    type="button"
-                    data-slot="approval-prompt-option-btn"
-                    disabled={Boolean(submittingDecision) || isCollapsing}
-                    onClick={() =>
-                      void handleAction('APPROVAL_DECISION_KIND_ALLOW', { selectedValue: opt })
-                    }
-                    className="inline-flex h-8 items-center rounded-md border border-border bg-card px-3 text-[12.5px] font-medium text-foreground tx-fast select-none hover:border-primary/40 hover:bg-primary/8 disabled:opacity-55 cursor-pointer"
-                  >
-                    {opt}
-                  </button>
-                ))}
-              </div>
-              <div className="flex items-center">
-                <AsyncActionButton
-                  size="sm"
-                  variant="outline"
-                  loading={submittingDecision === 'APPROVAL_DECISION_KIND_DENY'}
-                  disabled={Boolean(submittingDecision) || isCollapsing}
-                  onClick={() => handleAction('APPROVAL_DECISION_KIND_DENY')}
-                  className="h-8 px-3.5 text-[13px]"
-                >
-                  <X className="size-3.5" strokeWidth={1.75} />
-                  <span>取消</span>
-                </AsyncActionButton>
-              </div>
-            </div>
-          ) : isStructuredInput ? (
-            <div className="mt-3 space-y-2">
-              <input
-                type="text"
-                data-slot="approval-prompt-input"
-                value={structuredValue}
-                placeholder={promptPlaceholder || '请输入内容…'}
-                onChange={(e) => setStructuredValue(e.target.value)}
-                className="h-8 w-full rounded-md border border-border bg-background px-2.5 text-[12.5px] text-foreground select-text focus:outline-none focus:ring-1 focus:ring-primary/40"
-              />
-              <div className="flex flex-wrap items-center gap-2">
-                <AsyncActionButton
-                  size="sm"
-                  variant="default"
-                  loading={submittingDecision === 'APPROVAL_DECISION_KIND_ALLOW'}
-                  disabled={Boolean(submittingDecision) || isCollapsing}
-                  onClick={() =>
-                    handleAction('APPROVAL_DECISION_KIND_ALLOW', {
-                      selectedValue: structuredValue,
-                    })
-                  }
-                  className="h-8 px-3.5 text-[13px]"
-                >
-                  <Check className="size-3.5" strokeWidth={1.75} />
-                  <span>确认提交</span>
-                </AsyncActionButton>
-                <AsyncActionButton
-                  size="sm"
-                  variant="outline"
-                  loading={submittingDecision === 'APPROVAL_DECISION_KIND_DENY'}
-                  disabled={Boolean(submittingDecision) || isCollapsing}
-                  onClick={() => handleAction('APPROVAL_DECISION_KIND_DENY')}
-                  className="h-8 px-3.5 text-[13px]"
-                >
-                  <X className="size-3.5" strokeWidth={1.75} />
-                  <span>取消</span>
-                </AsyncActionButton>
-              </div>
-            </div>
-          ) : isStructuredEditor ? (
-            <div className="mt-3 space-y-2">
-              <textarea
-                rows={4}
-                data-slot="approval-prompt-editor"
-                value={structuredValue}
-                placeholder={promptPlaceholder || '请输入详细内容…'}
-                onChange={(e) => setStructuredValue(e.target.value)}
-                className="w-full rounded-lg border border-border bg-background px-2.5 py-2 text-[12.5px] leading-[1.55] text-foreground select-text focus:outline-none focus:ring-1 focus:ring-primary/40"
-              />
-              <div className="flex flex-wrap items-center gap-2">
-                <AsyncActionButton
-                  size="sm"
-                  variant="default"
-                  loading={submittingDecision === 'APPROVAL_DECISION_KIND_ALLOW'}
-                  disabled={Boolean(submittingDecision) || isCollapsing}
-                  onClick={() =>
-                    handleAction('APPROVAL_DECISION_KIND_ALLOW', {
-                      selectedValue: structuredValue,
-                    })
-                  }
-                  className="h-8 px-3.5 text-[13px]"
-                >
-                  <Check className="size-3.5" strokeWidth={1.75} />
-                  <span>确认提交</span>
-                </AsyncActionButton>
-                <AsyncActionButton
-                  size="sm"
-                  variant="outline"
-                  loading={submittingDecision === 'APPROVAL_DECISION_KIND_DENY'}
-                  disabled={Boolean(submittingDecision) || isCollapsing}
-                  onClick={() => handleAction('APPROVAL_DECISION_KIND_DENY')}
-                  className="h-8 px-3.5 text-[13px]"
-                >
-                  <X className="size-3.5" strokeWidth={1.75} />
-                  <span>取消</span>
-                </AsyncActionButton>
-              </div>
-            </div>
-          ) : (
-            <div className="mt-3 flex flex-wrap items-center gap-2">
-              <AsyncActionButton
-                size="sm"
-                variant="default"
-                loading={submittingDecision === 'APPROVAL_DECISION_KIND_ALLOW'}
-                disabled={Boolean(submittingDecision) || isCollapsing}
-                onClick={() => handleAction('APPROVAL_DECISION_KIND_ALLOW')}
-                className="h-8 px-3.5 text-[13px]"
-              >
-                <Check className="size-3.5" strokeWidth={1.75} />
-                <span>
-                  {expandsParentScope
-                    ? '允许（父子同开）'
-                    : mountApproval
-                      ? '允许挂载变更'
-                      : isStructuredConfirm
-                        ? '确认'
-                        : '允许执行'}
-                </span>
-                {isPrimaryShortcutTarget ? (
-                  <ShortcutBadge
-                    keys="Mod+Enter"
-                    className="ml-0.5 opacity-80 [&>kbd]:border-primary-foreground/25 [&>kbd]:bg-primary-foreground/15 [&>kbd]:text-primary-foreground"
-                  />
-                ) : null}
-              </AsyncActionButton>
-
-              <AsyncActionButton
-                size="sm"
-                variant="outline"
-                loading={submittingDecision === 'APPROVAL_DECISION_KIND_DENY'}
-                disabled={Boolean(submittingDecision) || isCollapsing}
-                onClick={() => handleAction('APPROVAL_DECISION_KIND_DENY')}
-                className="h-8 px-3.5 text-[13px]"
-              >
-                <X className="size-3.5" strokeWidth={1.75} />
-                <span>{isStructuredConfirm ? '取消' : '拒绝'}</span>
-                {isPrimaryShortcutTarget ? <ShortcutBadge keys="Esc" className="ml-0.5" /> : null}
-              </AsyncActionButton>
-
-              {!mountApproval && !isStructuredConfirm ? (
-                <AsyncActionButton
-                  size="sm"
-                  variant="ghost"
-                  loading={submittingDecision === 'APPROVAL_DECISION_KIND_ALLOW_ALWAYS'}
-                  disabled={Boolean(submittingDecision) || isCollapsing}
-                  onClick={() => handleAction('APPROVAL_DECISION_KIND_ALLOW_ALWAYS')}
-                  className="ml-auto h-8 px-2.5 text-[12.5px] text-muted-foreground"
-                >
-                  本会话始终允许
-                </AsyncActionButton>
-              ) : null}
-            </div>
-          )}
-        </>
-      )}
+      {actionBodyContent}
     </div>
   );
 

@@ -10,19 +10,20 @@ import { cn } from '@/lib/utils';
  * `[Renderer]` {@link DockedRim} 附着于悬浮卡片顶沿的同心圆角轨变体集合。
  *
  * @remarks
- * 统一承载“贴合悬浮卡片顶沿（`rounded-t-xl border border-b-0`）”的计划轨、状态脉搏条与上展抽屉，
+ * 统一承载“贴合悬浮卡片顶沿（`rounded-t-xl border border-b-0 backdrop-blur-sm`）”的计划轨、状态脉搏条、
+ * 子代理审批托盘与上展抽屉，保留 `0007` 权威三栏稿定义的轻磨砂通透质感，
  * 支持 `default`（静谧灰）、`destructive`（停滞/异常）与 `amber`（警示）三种语义色调。
  *
  * @defaultValue `tone = 'default'`
  */
 const dockedRimVariants = cva(
-  'mx-2.5 overflow-hidden rounded-t-xl border border-b-0 text-[12px] select-none transition-colors',
+  'mx-2.5 overflow-hidden rounded-t-xl border border-b-0 text-[12px] backdrop-blur-sm select-none transition-colors',
   {
     variants: {
       tone: {
-        default: 'border-border/80 bg-muted/45 text-foreground',
-        destructive: 'border-destructive/35 bg-destructive/8 text-destructive',
-        amber: 'border-amber/35 bg-amber/10 text-foreground',
+        default: 'border-border/80 bg-muted/65 text-foreground',
+        destructive: 'border-destructive/35 bg-destructive/10 text-destructive',
+        amber: 'border-amber/35 bg-amber/12 text-foreground',
       },
     },
     defaultVariants: {

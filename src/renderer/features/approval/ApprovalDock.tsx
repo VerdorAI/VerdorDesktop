@@ -1,5 +1,6 @@
 import * as React from 'react';
 import type { ApprovalDecisionKind, PendingApproval__Output } from '@shared/types/index';
+import { DockedRim } from '@/components/ui/docked-rim';
 import type { ApprovalResolvedBannerItem } from '@/entities/timeline/index';
 import { cn } from '@/lib/utils';
 import { useSessionStore } from '@/stores/session.store';
@@ -25,11 +26,12 @@ export interface ApprovalDockProps {
   /**
    * 展示形态模式：
    * - `'timeline'`：直接作为 `ActivityTimeline` 尾部的内联节点渲染（带左侧 1px 竖线）；
-   * - `'dock'`：当审批归属于 Turn 之外时，作为输入栏上方的独立停靠面板渲染。
+   * - `'dock'`：当审批归属于 Turn 之外时，作为输入栏上方的独立停靠面板渲染；
+   * - `'rim'`：复用 {@link DockedRim} 贴合于 `ComposerBar` 输入卡片顶沿的融合式顶沿托盘（`workRimSlot`，无外层缝隙，与 `DockedPlanRimBar`/`WorkRimBar` 同源家族语言）。
    *
    * @defaultValue 'timeline'
    */
-  variant?: 'timeline' | 'dock';
+  variant?: 'timeline' | 'dock' | 'rim';
   /**
    * 是否为当前列表首条未决审批启用全局键盘快捷键（`Mod+Enter` 允许、`Escape` 拒绝）。
    * 当焦点位于 `<textarea>`、`<input>` 或 `contentEditable` 元素内时自动让位输入而不拦截。
@@ -270,6 +272,31 @@ export function ApprovalDock({
   }, [activeApprovals, convergingMap, storeItems, variant]);
 
   if (combinedList.length === 0) return null;
+
+  if (variant === 'rim') {
+    return (
+      <DockedRim
+        tone="amber"
+        data-slot="approval-rim-dock"
+        data-approval-count={combinedList.length}
+        className={className}
+      >
+        <div className="max-h-[340px] divide-y divide-border/60 overflow-y-auto">
+          {combinedList.map((entry, idx) => (
+            <ApprovalItem
+              key={entry.approval.approvalId}
+              approval={entry.approval}
+              variant="rim"
+              showConnector={false}
+              isPrimaryShortcutTarget={enableShortcuts && idx === 0 && !entry.converging}
+              converging={entry.converging}
+              onDecide={handleDecide}
+            />
+          ))}
+        </div>
+      </DockedRim>
+    );
+  }
 
   if (variant === 'dock') {
     return (

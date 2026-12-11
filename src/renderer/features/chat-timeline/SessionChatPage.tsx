@@ -7,9 +7,13 @@
 
 import * as React from 'react';
 import { RotateCw } from 'lucide-react';
-import type { PersistedLocalQueueItem } from '@shared/types/index';
+import {
+  isSubSessionSummary,
+  type PersistedLocalQueueItem,
+} from '@shared/types/index';
 import type { TimelineTurnStatus } from '@/entities/timeline/index';
 import {
+  ApprovalDock,
   AuthGuideCard,
   ElicitationDock,
   LocalQueueBar,
@@ -646,7 +650,19 @@ export function SessionChatPage({
     [onRespondElicitation, pushToast],
   );
 
-  // 同一时段仅聚焦最前沿 1 张阻塞卡（AuthGuideCard > ElicitationDock > 外部自定义 topDockSlot），下方承接 LocalQueueBar
+  const isViewingSubSession = Boolean(sessionSummary && isSubSessionSummary(sessionSummary));
+  const delegatedPendingApprovals = React.useMemo(() => {
+    if (isViewingSubSession) return [];
+    return pendingApprovals.filter(
+      (approval) =>
+        Boolean((approval.subagentId || '').trim()) ||
+        Boolean((approval.originSessionId || '').trim()) ||
+        Boolean(approval.expandsParentScope),
+    );
+  }, [isViewingSubSession, pendingApprovals]);
+
+  // 同一时段仅聚焦最前沿 1 张阻塞卡（AuthGuideCard > ElicitationDock > 外部自定义 topDockSlot）；
+  // 来自子代理/子会话的权限审批停靠在 ComposerBar 融合式顶沿托盘（workRimSlot / DockedRim），与 DockedPlanRimBar/WorkRimBar 同源家族语言。
   const topBlockingCard = activeAuthPrompt ? (
     <AuthGuideCard
       providerName={activeAuthPrompt.providerName}
@@ -848,7 +864,9 @@ export function SessionChatPage({
             onAuthRequired={handleAuthRequired}
             topDockSlot={combinedTopDockSlot}
             workRimSlot={
-              chatStageStyle !== 'precision-workbench' && hasPlanEntries ? (
+              delegatedPendingApprovals.length > 0 ? (
+                <ApprovalDock approvals={delegatedPendingApprovals} variant="rim" />
+              ) : chatStageStyle !== 'precision-workbench' && hasPlanEntries ? (
                 <DockedPlanRimBar entries={resolvedPlanEntries} />
               ) : chatStageStyle === 'quiet-tactile' ? (
                 <WorkRimBar />

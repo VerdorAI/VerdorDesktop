@@ -608,19 +608,31 @@ describe('ACP SubAgent 分类、状态归约、时间线与实况看板协同', 
       ],
     };
 
-    // 1. Main 对话（ActiveTurnTail）完整呈现子代理审批卡并标注「来自子代理」
+    // 1. Main 对话：子代理权限审批绝不插入时间轴正文（ActiveTurnTail），也不独立浮空于 topDockSlot，
+    // 而是贴合在主对话框（ComposerBar）顶沿的融合式 DockedRim 托盘（workRimSlot / approval-rim-dock）中
     useSessionStore.setState((prev) => ({
       ...prev,
       activeSessionId: 'sess-parent',
+      activeSubagentId: null,
       activeTurn: null,
       view: mainView,
     }));
     const mainTailHtml = renderToStaticMarkup(
       React.createElement(ActiveTurnTail, { animatedStepIds: new Set<string>() }),
     );
-    expect(mainTailHtml).toContain('data-slot="approval-panel"');
-    expect(mainTailHtml).toContain('data-slot="approval-subagent-badge"');
-    expect(mainTailHtml).toContain('来自子代理：代码库调研员');
+    expect(mainTailHtml).not.toContain('data-slot="approval-panel"');
+
+    const mainPageHtml = renderToStaticMarkup(
+      React.createElement(SessionChatPage, { sessionId: 'sess-parent' }),
+    );
+    expect(mainPageHtml).not.toContain('data-slot="composer-top-dock-slot"');
+    expect(mainPageHtml).toContain('data-slot="composer-work-rim-slot"');
+    expect(mainPageHtml).toContain('data-slot="approval-rim-dock"');
+    expect(mainPageHtml).toContain('backdrop-blur-sm');
+    expect(mainPageHtml).toContain('data-slot="approval-rim-item"');
+    expect(mainPageHtml).toContain('data-slot="approval-panel"');
+    expect(mainPageHtml).toContain('data-slot="approval-subagent-badge"');
+    expect(mainPageHtml).toContain('来自子代理：代码库调研员');
 
     // 2. SubAgent 只读对话视图绝不渲染审批卡，仅在底栏引导前往主对话审批
     const subagentHtml = renderToStaticMarkup(

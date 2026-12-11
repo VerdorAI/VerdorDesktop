@@ -51,11 +51,21 @@ export const ActiveTurnTail = React.memo(function ActiveTurnTail({
   const lastFrameReceivedUnixMs = useSessionStore((s) => s.view.lastFrameReceivedUnixMs);
   const chatStageStyle = useUiStore((s) => s.chatStageStyle);
 
-  // 单焦点审批原则（Attention is all you need）：子会话的权限审查统一在主对话展示与裁决，
-  // 不在子会话时间轴内联弹出 ApprovalDock，仅展示返回主对话处理的轻量引导条。
+  // 单焦点审批原则（Attention is all you need）：
+  // 1. 在 SubSession 视图内不渲染任何 ApprovalDock，统一引导返回主对话裁决；
+  // 2. 来自子代理（subagentId）或子会话（originSessionId / expandsParentScope）的审批
+  //    停靠在主对话 ComposerBar 融合式顶沿托盘（workRimSlot / DockedRim），绝不插进主对话时间轴正文打断阅读流。
   const isViewingSubSession = Boolean(currentSession && isSubSessionSummary(currentSession));
   const parentSessionId = (currentSession?.parentSessionId || '').trim();
-  const visibleApprovals = isViewingSubSession ? [] : pendingApprovals;
+  const visibleApprovals = React.useMemo(() => {
+    if (isViewingSubSession) return [];
+    return pendingApprovals.filter(
+      (approval) =>
+        !(approval.subagentId || '').trim() &&
+        !(approval.originSessionId || '').trim() &&
+        !approval.expandsParentScope,
+    );
+  }, [isViewingSubSession, pendingApprovals]);
   const redirectedApprovalCount = isViewingSubSession ? pendingApprovals.length : 0;
 
   const isRunning = activeTurn?.status === 'running';
