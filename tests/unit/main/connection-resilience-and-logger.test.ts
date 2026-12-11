@@ -115,6 +115,39 @@ describe('dialPersistentDaemon alive-PID fast fail', () => {
     expect(Date.now() - start).toBeLessThan(1500);
     expect(resolveDaemonBinary).not.toHaveBeenCalled();
   });
+
+  it('captures real stderr from early-exiting persistent daemon instead of reporting a misleading timeout', async () => {
+    if (process.platform === 'win32') {
+      return;
+    }
+    const homeDir = createTempDir('verdor-dialer-early-exit-');
+    const paths = resolveVerdorPaths({ homeDir, machineId: 'test-machine-early-exit' });
+    const fakeBin = path.join(homeDir, 'fake-verdor.sh');
+    fs.writeFileSync(
+      fakeBin,
+      '#!/bin/sh\necho "verdor: configuration is invalid: simulated boot failure" >&2\nexit 1\n',
+      { mode: 0o700 },
+    );
+
+    let caughtMessage = '';
+    try {
+      await dialPersistentDaemon(
+        {
+          rpc: {} as never,
+          paths,
+          sidecar: new EphemeralSidecar(),
+          resolveDaemonBinary: () => fakeBin,
+        },
+        { mode: 'persistent', autoStart: true },
+      );
+    } catch (err) {
+      caughtMessage = (err as Error).message;
+    }
+
+    expect(caughtMessage).toContain('自动拉起常驻 Daemon 进程提前退出 (code=1');
+    expect(caughtMessage).toContain('simulated boot failure');
+    expect(caughtMessage).not.toContain('等待常驻 Daemon 发布 endpoint.json 超时');
+  });
 });
 
 describe('ConnectionManager Make-Before-Break preservation', () => {

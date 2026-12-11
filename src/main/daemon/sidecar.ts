@@ -6,12 +6,15 @@
  */
 
 import { spawn, type ChildProcess } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
   assertSocketPathWithinLimit,
+  buildWindowsNamedPipePath,
   isSocketPathWithinLimit,
+  isWindowsNamedPipePath,
   MAX_SOCKET_PATH_BYTES,
 } from './paths';
 
@@ -75,6 +78,30 @@ export function createShortSidecarSocketDir(): { dir: string; socketPath: string
   throw new Error(
     `Unable to allocate a temporary Unix socket path under ${MAX_SOCKET_PATH_BYTES} bytes`,
   );
+}
+
+/**
+ * `[Main]` 按宿主平台为临时边车分配本机隔离监听端点：
+ * - Windows（`win32`）：直接生成受当前用户 SDDL 保护的 Named Pipe 路径（`\\.\pipe\verdor-eph-<pid>-<rand>`），不落盘临时目录；
+ * - Unix（`darwin` / `linux`）：调用 {@link createShortSidecarSocketDir} 分配 `0700` 短临时目录与 `s.sock`。
+ */
+export function allocateSidecarEndpoint(
+  platform: NodeJS.Platform = process.platform,
+): { dir: string | null; socketPath: string; isNamedPipe: boolean } {
+  if (platform === 'win32') {
+    const randHex = crypto.randomBytes(6).toString('hex');
+    return {
+      dir: null,
+      socketPath: buildWindowsNamedPipePath(`verdor-eph-${process.pid}-${randHex}`),
+      isNamedPipe: true,
+    };
+  }
+  const allocated = createShortSidecarSocketDir();
+  return {
+    dir: allocated.dir,
+    socketPath: allocated.socketPath,
+    isNamedPipe: false,
+  };
 }
 
 /**
@@ -151,12 +178,16 @@ export class EphemeralSidecar {
 
     let socketPath: string;
     let tmpDir: string | null = null;
+    let isNamedPipe = false;
     if (options.socketPathOverride?.trim()) {
-      socketPath = path.resolve(options.socketPathOverride.trim());
+      const overrideTrimmed = options.socketPathOverride.trim();
+      isNamedPipe = isWindowsNamedPipePath(overrideTrimmed);
+      socketPath = isNamedPipe ? overrideTrimmed : path.resolve(overrideTrimmed);
     } else {
-      const allocated = createShortSidecarSocketDir();
+      const allocated = allocateSidecarEndpoint();
       tmpDir = allocated.dir;
       socketPath = allocated.socketPath;
+      isNamedPipe = allocated.isNamedPipe;
     }
 
     try {
@@ -166,7 +197,7 @@ export class EphemeralSidecar {
         fs.rmSync(tmpDir, { recursive: true, force: true });
       }
       throw new Error(
-        `临时边车 Socket 路径超长 (>= ${MAX_SOCKET_PATH_BYTES} 字节): ${socketPath} (${(err as Error).message})`,
+        `临时边车 Socket 路径无效或超长: ${socketPath} (${(err as Error).message})`,
       );
     }
 
@@ -175,9 +206,11 @@ export class EphemeralSidecar {
       ['daemon', '--ephemeral', '--socket', socketPath, '--home', options.homeDir],
       {
         stdio: ['pipe', 'ignore', 'pipe'],
+        windowsHide: true,
         env: {
           ...process.env,
           HOME: options.homeDir,
+          USERPROFILE: options.homeDir,
         },
       },
     );
@@ -197,6 +230,17 @@ export class EphemeralSidecar {
     });
 
     let earlyExitErr: Error | null = null;
+    let exitFallbackTimer: ReturnType<typeof setTimeout> | null = null;
+    const setEarlyExitErr = (code: number | null, signal: NodeJS.Signals | null) => {
+      if (exitFallbackTimer) {
+        clearTimeout(exitFallbackTimer);
+        exitFallbackTimer = null;
+      }
+      earlyExitErr = new Error(
+        `临时边车提前退出 (code=${code ?? 'null'}, signal=${signal ?? 'null'}): ${stderrTail.trim()}`,
+      );
+    };
+
     child.once('error', (err) => {
       earlyExitErr = new Error(`临时边车启动失败: ${err.message}`);
     });
@@ -205,9 +249,17 @@ export class EphemeralSidecar {
         this.proc = null;
         this.pid = null;
       }
-      earlyExitErr = new Error(
-        `临时边车提前退出 (code=${code ?? 'null'}, signal=${signal ?? 'null'}): ${stderrTail.trim()}`,
-      );
+      // 等待 stderr 流 'close' 事件自然排空全部错误文本；100ms 内若因继承句柄未 close 则兜底落定报错
+      exitFallbackTimer = setTimeout(() => {
+        setEarlyExitErr(code, signal);
+      }, 100);
+    });
+    child.once('close', (code, signal) => {
+      if (this.proc === child) {
+        this.proc = null;
+        this.pid = null;
+      }
+      setEarlyExitErr(code, signal);
     });
 
     const timeoutMs = options.readyTimeoutMs ?? 10_000;
@@ -219,12 +271,16 @@ export class EphemeralSidecar {
         if (earlyExitErr) {
           throw earlyExitErr;
         }
-        if (fs.existsSync(socketPath)) {
+        // Windows Named Pipe 不在普通文件系统可见，跳过 fs.existsSync 直接探测握手；Unix UDS 先等文件落盘。
+        if (isNamedPipe || fs.existsSync(socketPath)) {
           try {
             return await onSocketReady(socketPath);
           } catch (err) {
             lastError = (err as Error).message;
           }
+        }
+        if (earlyExitErr) {
+          throw earlyExitErr;
         }
         await sleep(80);
       }
@@ -232,6 +288,11 @@ export class EphemeralSidecar {
     } catch (err) {
       await this.stop();
       throw err;
+    } finally {
+      if (exitFallbackTimer) {
+        clearTimeout(exitFallbackTimer);
+        exitFallbackTimer = null;
+      }
     }
   }
 
@@ -309,7 +370,7 @@ export class EphemeralSidecar {
       } catch {
         // 忽略临时目录清理错误
       }
-    } else if (sockPath) {
+    } else if (sockPath && !isWindowsNamedPipePath(sockPath)) {
       try {
         if (fs.existsSync(sockPath)) {
           fs.rmSync(sockPath, { force: true });

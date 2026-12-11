@@ -5,12 +5,17 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   assertSocketPathWithinLimit,
+  buildWindowsNamedPipePath,
   computeHostHash,
   isSocketPathWithinLimit,
+  isWindowsNamedPipePath,
   MAX_SOCKET_PATH_BYTES,
   resolveVerdorPaths,
 } from '../../../src/main/daemon/paths';
-import { createShortSidecarSocketDir } from '../../../src/main/daemon/sidecar';
+import {
+  allocateSidecarEndpoint,
+  createShortSidecarSocketDir,
+} from '../../../src/main/daemon/sidecar';
 import { DesktopStore } from '../../../src/main/storage/desktop-store';
 
 describe('main/daemon/paths & storage/desktop-store', () => {
@@ -51,7 +56,11 @@ describe('main/daemon/paths & storage/desktop-store', () => {
     expect(paths.hostDir).toBe(path.join(paths.daemonDir, 'hosts', expectedHash));
     expect(paths.endpointFile).toBe(path.join(paths.hostDir, 'endpoint.json'));
     expect(paths.lockFile).toBe(path.join(paths.hostDir, 'daemon.lock'));
-    expect(paths.defaultSocketPath).toBe(path.join(paths.daemonDir, `d-${expectedHash}.sock`));
+    expect(paths.defaultSocketPath).toBe(
+      process.platform === 'win32'
+        ? buildWindowsNamedPipePath(`verdor-d-${expectedHash}`)
+        : path.join(paths.daemonDir, `d-${expectedHash}.sock`),
+    );
     expect(paths.desktopDir).toBe(path.join(paths.verdorRootDir, 'desktop'));
     expect(paths.desktopPreferencesFile).toBe(path.join(paths.desktopDir, 'preferences.json'));
     expect(paths.desktopProfilesFile).toBe(path.join(paths.desktopDir, 'profiles.json'));
@@ -92,6 +101,27 @@ describe('main/daemon/paths & storage/desktop-store', () => {
 
     expect(fs.existsSync(allocated.dir)).toBe(true);
     expect(isSocketPathWithinLimit(allocated.socketPath, '.tmp.9999999')).toBe(true);
+  });
+
+  it('validates Windows Named Pipe paths and allocates diskless win32 sidecar endpoints', () => {
+    const validPipe = buildWindowsNamedPipePath('verdor-d-0123456789abcdef');
+    expect(validPipe).toBe('\\\\.\\pipe\\verdor-d-0123456789abcdef');
+    expect(isWindowsNamedPipePath(validPipe)).toBe(true);
+    expect(isWindowsNamedPipePath('/tmp/verdor.sock')).toBe(false);
+    expect(isSocketPathWithinLimit(validPipe)).toBe(true);
+    expect(() => assertSocketPathWithinLimit(validPipe)).not.toThrow();
+
+    expect(isSocketPathWithinLimit('\\\\.\\pipe\\')).toBe(false);
+    expect(isSocketPathWithinLimit('\\\\.\\pipe\\nested\\name')).toBe(false);
+    expect(isSocketPathWithinLimit('\\\\.\\pipe\\..escape')).toBe(false);
+    expect(() => assertSocketPathWithinLimit(`\\\\.\\pipe\\${'a'.repeat(260)}`)).toThrow(
+      /Named Pipe/i,
+    );
+
+    const winSidecar = allocateSidecarEndpoint('win32');
+    expect(winSidecar.dir).toBeNull();
+    expect(winSidecar.isNamedPipe).toBe(true);
+    expect(winSidecar.socketPath).toMatch(/^\\\\\.\\pipe\\verdor-eph-\d+-[0-9a-f]{12}$/);
   });
 
   it('DesktopStore persists new optional UI preferences while stripping secret keys', () => {

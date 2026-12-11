@@ -1,4 +1,7 @@
 import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 
 import type {
   ConnectionMode,
@@ -158,14 +161,30 @@ export async function dialPersistentDaemon(
   let earlyExitCode: number | null = null;
   let earlyExitSignal: NodeJS.Signals | null = null;
 
-  const child = spawn(bin, ['daemon', '--foreground', '--home', ctx.paths.homeDir], {
-    detached: true,
-    stdio: 'ignore',
-    env: {
-      ...process.env,
-      HOME: ctx.paths.homeDir,
-    },
-  });
+  const bootStderrCapture = openPersistentBootStderrCapture(ctx.paths.desktopLogsDir);
+  let child: ReturnType<typeof spawn>;
+  try {
+    child = spawn(bin, ['daemon', '--foreground', '--home', ctx.paths.homeDir], {
+      detached: true,
+      windowsHide: true,
+      stdio: bootStderrCapture ? ['ignore', 'ignore', bootStderrCapture.fd] : 'ignore',
+      env: {
+        ...process.env,
+        HOME: ctx.paths.homeDir,
+        USERPROFILE: ctx.paths.homeDir,
+        VERDOR_DETACHED_FILE_LOG_ONLY: '1',
+      },
+    });
+  } finally {
+    // 父进程立即释放句柄，由子进程自行持有 stderr 描述符，杜绝句柄泄漏与管道阻塞。
+    if (bootStderrCapture) {
+      try {
+        fs.closeSync(bootStderrCapture.fd);
+      } catch {
+        // 忽略重复关闭
+      }
+    }
+  }
   const onError = (err: Error) => {
     spawnError = err;
   };
@@ -180,7 +199,7 @@ export async function dialPersistentDaemon(
   try {
     // 3. 在 10s 超时窗口内轮询 endpoint.json 并尝试 gRPC 握手直至就绪
     const deadline = Date.now() + 10_000;
-    let lastError = '等待常驻 Daemon 发布 endpoint.json 超时';
+    let pollError: string | null = null;
     while (Date.now() < deadline) {
       if (spawnError) {
         throw new Error(`自动拉起常驻 Daemon 失败: ${(spawnError as Error).message}`);
@@ -205,19 +224,30 @@ export async function dialPersistentDaemon(
           return hs;
         }
       } catch (err) {
-        lastError = (err as Error).message;
+        pollError = (err as Error).message;
       }
       if (earlyExitCode !== null || earlyExitSignal !== null) {
+        const stderrTail = bootStderrCapture ? readBootStderrTail(bootStderrCapture.filePath) : '';
+        const detail = stderrTail || pollError || '未输出额外诊断信息';
         throw new Error(
-          `自动拉起常驻 Daemon 进程提前退出 (code=${earlyExitCode ?? 'null'}, signal=${earlyExitSignal ?? 'null'}): ${lastError}`,
+          `自动拉起常驻 Daemon 进程提前退出 (code=${earlyExitCode ?? 'null'}, signal=${earlyExitSignal ?? 'null'}): ${detail}`,
         );
       }
       await sleep(120);
     }
-    throw new Error(`自动拉起常驻 Daemon 失败: ${lastError}`);
+    const stderrTail = bootStderrCapture ? readBootStderrTail(bootStderrCapture.filePath) : '';
+    const timeoutDetail = stderrTail || pollError || '等待常驻 Daemon 发布 endpoint.json 超时';
+    throw new Error(`自动拉起常驻 Daemon 失败: ${timeoutDetail}`);
   } finally {
     child.removeListener('error', onError);
     child.removeListener('exit', onExit);
+    if (bootStderrCapture && (earlyExitCode !== null || earlyExitSignal !== null || process.platform !== 'win32')) {
+      try {
+        fs.rmSync(bootStderrCapture.filePath, { force: true });
+      } catch {
+        // 忽略清理失败
+      }
+    }
   }
 }
 
@@ -321,8 +351,109 @@ export function getConnectionModeDisplayName(mode: ConnectionMode): string {
 }
 
 // ==============================
-// 私有异步等待辅助
+// 私有异步等待与常驻启动期 stderr 捕获辅助
 // ==============================
+
+const BOOT_STDERR_TAIL_MAX_BYTES = 2048;
+const BOOT_STDERR_FILE_PREFIX = 'daemon-boot-';
+const BOOT_STDERR_STALE_MS = 60 * 60 * 1000;
+
+function sweepStaleBootStderrFiles(logsDir: string): void {
+  try {
+    const now = Date.now();
+    for (const entry of fs.readdirSync(logsDir)) {
+      if (!entry.startsWith(BOOT_STDERR_FILE_PREFIX) || !entry.endsWith('.log')) {
+        continue;
+      }
+      const candidate = path.join(logsDir, entry);
+      try {
+        const st = fs.lstatSync(candidate);
+        if (st.isSymbolicLink() || !st.isFile()) {
+          continue;
+        }
+        if (now - st.mtimeMs >= BOOT_STDERR_STALE_MS) {
+          fs.rmSync(candidate, { force: true });
+        }
+      } catch {
+        // Windows 下若仍被存活进程占用会抛 EBUSY/EPERM，静默跳过即可
+      }
+    }
+  } catch {
+    // 忽略目录枚举异常
+  }
+}
+
+function openPersistentBootStderrCapture(
+  logsDir: string,
+): { fd: number; filePath: string } | null {
+  try {
+    if (!logsDir?.trim()) {
+      return null;
+    }
+    fs.mkdirSync(logsDir, { recursive: true, mode: 0o700 });
+    if (process.platform !== 'win32') {
+      try {
+        fs.chmodSync(logsDir, 0o700);
+      } catch {
+        // 忽略权限调整失败
+      }
+    }
+    const dirStat = fs.lstatSync(logsDir);
+    if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
+      return null;
+    }
+
+    sweepStaleBootStderrFiles(logsDir);
+
+    // 每次拉起使用独立随机文件名 + O_EXCL（Unix 附带 O_NOFOLLOW），彻底消除多进程共享截断与符号链接 TOCTOU 风险
+    const randHex = crypto.randomBytes(4).toString('hex');
+    const filePath = path.join(logsDir, `${BOOT_STDERR_FILE_PREFIX}${process.pid}-${randHex}.log`);
+    const noFollowFlag =
+      process.platform !== 'win32' && typeof fs.constants.O_NOFOLLOW === 'number'
+        ? fs.constants.O_NOFOLLOW
+        : 0;
+    const openFlags =
+      fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | noFollowFlag;
+
+    const fd = fs.openSync(filePath, openFlags, 0o600);
+    if (process.platform !== 'win32') {
+      try {
+        fs.fchmodSync(fd, 0o600);
+      } catch {
+        // 忽略
+      }
+    }
+    return { fd, filePath };
+  } catch {
+    return null;
+  }
+}
+
+function readBootStderrTail(filePath: string): string {
+  let fd: number | null = null;
+  try {
+    const stat = fs.lstatSync(filePath);
+    if (stat.isSymbolicLink() || !stat.isFile() || stat.size <= 0) {
+      return '';
+    }
+    const readBytes = Math.min(stat.size, BOOT_STDERR_TAIL_MAX_BYTES);
+    const offset = Math.max(0, stat.size - readBytes);
+    const buf = Buffer.alloc(readBytes);
+    fd = fs.openSync(filePath, 'r');
+    const actual = fs.readSync(fd, buf, 0, readBytes, offset);
+    return buf.subarray(0, actual).toString('utf8').trim();
+  } catch {
+    return '';
+  } finally {
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // 忽略
+      }
+    }
+  }
+}
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
