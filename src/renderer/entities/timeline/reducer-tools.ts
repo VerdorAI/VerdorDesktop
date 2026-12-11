@@ -14,7 +14,7 @@ import {
   ensureActiveTurn,
   withUpdatedActiveTurn,
 } from './reducer-helpers';
-import { applySubagentToolCall } from './reducer-subagents';
+import { applySubagentToolCall, linkSubagentToParentTool } from './reducer-subagents';
 import type { SessionViewState, ToolCallTimelineItem } from './types';
 
 // ==============================
@@ -103,6 +103,10 @@ export function applyToolCallStarted(
   } else {
     nextItems.push(nextTool);
   }
+  const nextExternalSubagents =
+    linkedSubagentId && !linkedSubagentId.startsWith('meta:') && ev.toolCallId
+      ? linkSubagentToParentTool(prev.externalSubagents, linkedSubagentId, ev.toolCallId, ts)
+      : prev.externalSubagents;
   return withUpdatedActiveTurn(
     prev,
     committedTurns,
@@ -110,6 +114,9 @@ export function applyToolCallStarted(
     {
       latestSeq: nextLatestSeq,
       currentRepoContext: deriveNextRepoContext(prev.currentRepoContext, nextTool),
+      ...(nextExternalSubagents !== prev.externalSubagents
+        ? { externalSubagents: nextExternalSubagents }
+        : {}),
     },
   );
 }
@@ -194,6 +201,17 @@ export function applyToolCallDelta(
     };
     nextItems.push(updatedTool);
   }
+  const nextExternalSubagents =
+    updatedTool.linkedSubagentId &&
+    !updatedTool.linkedSubagentId.startsWith('meta:') &&
+    ev.toolCallId
+      ? linkSubagentToParentTool(
+          prev.externalSubagents,
+          updatedTool.linkedSubagentId,
+          ev.toolCallId,
+          ts,
+        )
+      : prev.externalSubagents;
   return withUpdatedActiveTurn(
     prev,
     committedTurns,
@@ -201,6 +219,9 @@ export function applyToolCallDelta(
     {
       latestSeq: nextLatestSeq,
       currentRepoContext: deriveNextRepoContext(prev.currentRepoContext, updatedTool),
+      ...(nextExternalSubagents !== prev.externalSubagents
+        ? { externalSubagents: nextExternalSubagents }
+        : {}),
     },
   );
 }
@@ -296,6 +317,17 @@ export function applyToolCallCompleted(
     };
     nextItems.push(updatedTool);
   }
+  const nextExternalSubagents =
+    updatedTool.linkedSubagentId &&
+    !updatedTool.linkedSubagentId.startsWith('meta:') &&
+    ev.toolCallId
+      ? linkSubagentToParentTool(
+          prev.externalSubagents,
+          updatedTool.linkedSubagentId,
+          ev.toolCallId,
+          ts,
+        )
+      : prev.externalSubagents;
   return withUpdatedActiveTurn(
     prev,
     committedTurns,
@@ -303,6 +335,9 @@ export function applyToolCallCompleted(
     {
       latestSeq: nextLatestSeq,
       currentRepoContext: deriveNextRepoContext(prev.currentRepoContext, updatedTool),
+      ...(nextExternalSubagents !== prev.externalSubagents
+        ? { externalSubagents: nextExternalSubagents }
+        : {}),
     },
   );
 }

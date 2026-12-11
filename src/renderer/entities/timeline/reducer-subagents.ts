@@ -156,6 +156,246 @@ function appendOrUpdateSubagentMessageItem(
   return clampTimelineItems(next);
 }
 
+function mergeUniqueActivities(
+  primary: readonly ExternalSubagentActivityStep[],
+  secondary: readonly ExternalSubagentActivityStep[],
+): ExternalSubagentActivityStep[] {
+  const combined: ExternalSubagentActivityStep[] = [...primary];
+  const byId = new Map<string, number>();
+  combined.forEach((step, idx) => {
+    byId.set(step.id, idx);
+  });
+  for (const step of secondary) {
+    const existingIdx = byId.get(step.id);
+    if (existingIdx !== undefined) {
+      const cur = combined[existingIdx];
+      combined[existingIdx] =
+        step.timestampUnixMs >= cur.timestampUnixMs
+          ? {
+              ...cur,
+              ...step,
+              detail: step.detail || cur.detail,
+              inputJson: step.inputJson || cur.inputJson,
+            }
+          : cur;
+    } else {
+      byId.set(step.id, combined.length);
+      combined.push(step);
+    }
+  }
+  combined.sort((a, b) => a.timestampUnixMs - b.timestampUnixMs);
+  return clampActivities(combined);
+}
+
+function remapSubagentTimelineItem(
+  item: TimelineItem,
+  targetSubagentId: string,
+): TimelineItem {
+  const targetTurnId = `subagent-turn-${targetSubagentId}`;
+  if (item.kind === 'tool_call') {
+    return {
+      ...item,
+      id: `sub-tool-${targetSubagentId}-${item.toolCallId}`,
+      turnId: targetTurnId,
+    };
+  }
+  return {
+    ...item,
+    turnId: targetTurnId,
+  };
+}
+
+function mergeUniqueTimelineItems(
+  primary: readonly TimelineItem[],
+  secondary: readonly TimelineItem[],
+  targetSubagentId: string,
+): TimelineItem[] {
+  const combined: TimelineItem[] = primary.map((item) =>
+    remapSubagentTimelineItem(item, targetSubagentId),
+  );
+  const byKey = new Map<string, number>();
+  const itemKey = (entry: TimelineItem): string =>
+    entry.kind === 'tool_call' ? `tool:${entry.toolCallId}` : `${entry.kind}:${entry.id}`;
+
+  combined.forEach((entry, idx) => {
+    byKey.set(itemKey(entry), idx);
+  });
+
+  for (const rawEntry of secondary) {
+    const entry = remapSubagentTimelineItem(rawEntry, targetSubagentId);
+    const key = itemKey(entry);
+    const existingIdx = byKey.get(key);
+    if (existingIdx !== undefined) {
+      const cur = combined[existingIdx];
+      if (cur.kind === 'tool_call' && entry.kind === 'tool_call') {
+        combined[existingIdx] = {
+          ...cur,
+          ...entry,
+          inputJson: entry.inputJson && entry.inputJson !== '{}' ? entry.inputJson : cur.inputJson,
+          output: entry.output || cur.output,
+          status:
+            cur.status === 'completed' || entry.status === 'completed' ? 'completed' : 'running',
+          durationMs: entry.durationMs ?? cur.durationMs,
+          timestampUnixMs: Math.min(cur.timestampUnixMs, entry.timestampUnixMs),
+        };
+      }
+      continue;
+    }
+    byKey.set(key, combined.length);
+    combined.push(entry);
+  }
+  combined.sort((a, b) => a.timestampUnixMs - b.timestampUnixMs);
+  return clampTimelineItems(combined);
+}
+
+/**
+ * 将临时 `meta:<parentToolCallId>` 别名条目中已累积的思考/文本/工具流无损归并到规范 L1 子代理条目中，
+ * 避免 L2 兼容流先到、L1 `SessionReference`/`subagent_update` 后到时产生双卡片或视图空屏。
+ */
+function reconcileSubagentAliases(
+  list: readonly ExternalSubagentState[],
+): ExternalSubagentState[] {
+  if (list.length <= 1) return [...list];
+
+  // 收集所有非 meta:* 规范条目按 parentToolCallId 建立的索引
+  const canonicalByParentTc = new Map<string, string>();
+  for (const item of list) {
+    const id = item.subagentId.trim();
+    if (!id || id.startsWith('meta:')) continue;
+    const ptc = (item.parentToolCallId || '').trim();
+    if (ptc) {
+      canonicalByParentTc.set(ptc, id);
+    }
+  }
+  if (canonicalByParentTc.size === 0) {
+    return [...list];
+  }
+
+  const absorbedMetaIds = new Set<string>();
+  const aliasesByCanonical = new Map<string, ExternalSubagentState[]>();
+
+  for (const item of list) {
+    const id = item.subagentId.trim();
+    if (!id.startsWith('meta:')) continue;
+    const ptc = (item.parentToolCallId || id.slice('meta:'.length)).trim();
+    const canonicalId = ptc ? canonicalByParentTc.get(ptc) : undefined;
+    if (!canonicalId || canonicalId === id) continue;
+    absorbedMetaIds.add(id);
+    const bucket = aliasesByCanonical.get(canonicalId) ?? [];
+    bucket.push(item);
+    aliasesByCanonical.set(canonicalId, bucket);
+  }
+
+  if (absorbedMetaIds.size === 0) {
+    return [...list];
+  }
+
+  const next: ExternalSubagentState[] = [];
+  for (const item of list) {
+    const id = item.subagentId.trim();
+    if (absorbedMetaIds.has(id)) continue;
+    const aliases = aliasesByCanonical.get(id);
+    if (!aliases || aliases.length === 0) {
+      next.push(item);
+      continue;
+    }
+    let merged = item;
+    for (const alias of aliases) {
+      const nextActivities = mergeUniqueActivities(alias.activities, merged.activities);
+      const nextItems = mergeUniqueTimelineItems(alias.items, merged.items, id);
+      const createdUnixMs =
+        alias.createdUnixMs && merged.createdUnixMs
+          ? Math.min(alias.createdUnixMs, merged.createdUnixMs)
+          : merged.createdUnixMs || alias.createdUnixMs;
+      const updatedUnixMs = Math.max(merged.updatedUnixMs || 0, alias.updatedUnixMs || 0);
+      merged = {
+        ...merged,
+        parentToolCallId: merged.parentToolCallId || alias.parentToolCallId,
+        title: merged.title || alias.title,
+        description: merged.description || alias.description,
+        createdUnixMs,
+        updatedUnixMs,
+        activities: nextActivities,
+        items: nextItems,
+        latestText: merged.latestText || alias.latestText,
+      };
+    }
+    next.push(merged);
+  }
+  return next;
+}
+
+/**
+ * 解析流式事件的实际目标子代理 ID：
+ * 若入站事件携带 `meta:<tcID>`，而当前状态中已有非 `meta:` 的 L1 子代理通过 `parentToolCallId`
+ * 或父工具 `linkedSubagentId` 绑定到同一 `tcID`，则直接归入该规范 L1 子代理 ID。
+ */
+function resolveCanonicalSubagentId(
+  prev: SessionViewState,
+  rawSubagentId: string,
+  parentToolCallId?: string,
+): string {
+  const cleanId = rawSubagentId.trim();
+  if (!cleanId) return '';
+  if (!cleanId.startsWith('meta:')) return cleanId;
+
+  const tcId = (parentToolCallId || cleanId.slice('meta:'.length)).trim();
+  if (!tcId) return cleanId;
+
+  for (const sub of prev.externalSubagents) {
+    if (!sub.subagentId || sub.subagentId.startsWith('meta:')) continue;
+    if (sub.parentToolCallId === tcId) {
+      return sub.subagentId;
+    }
+  }
+  for (const item of prev.items) {
+    if (item.kind !== 'tool_call') continue;
+    if (item.toolCallId !== tcId) continue;
+    const linked = (item.linkedSubagentId || item.activity.subagent?.childId || '').trim();
+    if (linked && !linked.startsWith('meta:')) {
+      return linked;
+    }
+  }
+  return cleanId;
+}
+
+/**
+ * 当父工具调用通过 `linkedSubagentId` 关联到 L1 子代理时，将其 `parentToolCallId` 写入对应条目，
+ * 并自动合并早前暂存于 `meta:<parentToolCallId>` 中的全部思考、文本与工具步骤。
+ *
+ * @internal
+ */
+export function linkSubagentToParentTool(
+  list: readonly ExternalSubagentState[],
+  linkedSubagentId: string,
+  parentToolCallId: string,
+  ts: number,
+): readonly ExternalSubagentState[] {
+  const cleanLinked = linkedSubagentId.trim();
+  const cleanTc = parentToolCallId.trim();
+  if (!cleanLinked || !cleanTc || cleanLinked.startsWith('meta:')) {
+    return list;
+  }
+  const existingLinked = list.find((item) => item.subagentId === cleanLinked);
+  const hasMetaAlias = list.some(
+    (item) =>
+      item.subagentId === `meta:${cleanTc}` ||
+      (item.subagentId.startsWith('meta:') && item.parentToolCallId === cleanTc),
+  );
+  if (!existingLinked && !hasMetaAlias) {
+    return list;
+  }
+  if (existingLinked && existingLinked.parentToolCallId === cleanTc && !hasMetaAlias) {
+    return list;
+  }
+  const updated = upsertSubagent(list, cleanLinked, ts, (cur) => ({
+    ...cur,
+    parentToolCallId: cur.parentToolCallId || cleanTc,
+    recognitionTier: cur.recognitionTier || 'acp_native',
+  }));
+  return reconcileSubagentAliases(updated);
+}
+
 // ==============================
 // 内部快照合并与子流归约入口（@internal）
 // ==============================
@@ -171,7 +411,7 @@ export function mergeExternalSubagentSnapshots(
   fallbackTs: number,
 ): ExternalSubagentState[] {
   if (!incoming || incoming.length === 0) {
-    return existing.length === 0 ? [] : [...existing];
+    return existing.length === 0 ? [] : reconcileSubagentAliases(existing);
   }
   const byId = new Map<string, ExternalSubagentState>();
   const order: string[] = [];
@@ -190,7 +430,7 @@ export function mergeExternalSubagentSnapshots(
     }
     byId.set(id, merged);
   }
-  return order.map((id) => byId.get(id)!);
+  return reconcileSubagentAliases(order.map((id) => byId.get(id)!));
 }
 
 /**
@@ -229,7 +469,17 @@ export function applySubagentMessage(
 ): SessionViewState {
   const ev = frame.subagentMessage;
   if (!ev) return { ...prev, latestSeq: nextLatestSeq };
-  const targetId = (ev.senderSubagentId || ev.recipientSubagentId || '').trim();
+  let targetId = (ev.senderSubagentId || ev.recipientSubagentId || '').trim();
+  const stepId = `msg-${ev.messageId || ts}`;
+  if (!targetId && ev.messageId) {
+    const owner = prev.externalSubagents.find((sub) =>
+      sub.activities.some((act) => act.kind === 'message' && act.id === stepId),
+    );
+    if (owner) {
+      targetId = owner.subagentId;
+    }
+  }
+  targetId = resolveCanonicalSubagentId(prev, targetId);
   if (!targetId) {
     return { ...prev, latestSeq: nextLatestSeq };
   }
@@ -239,7 +489,6 @@ export function applySubagentMessage(
     : ev.recipientSubagentId
       ? '子代理消息'
       : '汇报给主会话';
-  const stepId = `msg-${ev.messageId || ts}`;
   const subTurnId = `subagent-turn-${targetId}`;
 
   const nextList = upsertSubagent(prev.externalSubagents, targetId, ts, (cur) => {
@@ -318,7 +567,7 @@ export function applySubagentStreamDelta(
   if (!subagentId.trim() || !delta) {
     return { ...prev, latestSeq: nextLatestSeq };
   }
-  const cleanSubId = subagentId.trim();
+  const cleanSubId = resolveCanonicalSubagentId(prev, subagentId);
   const stepId = `${kind}-${rawItemId || 'default'}`;
   const subTurnId = `subagent-turn-${cleanSubId}`;
   const timelineKind: 'thinking' | 'assistant' = kind === 'thinking' ? 'thinking' : 'assistant';
@@ -405,7 +654,7 @@ export function applySubagentToolCall(
   nextLatestSeq: string,
   ts: number,
 ): SessionViewState {
-  const subagentId = payload.subagentId.trim();
+  const subagentId = resolveCanonicalSubagentId(prev, payload.subagentId, payload.parentToolCallId);
   if (!subagentId) return { ...prev, latestSeq: nextLatestSeq };
   const stepId = `tool-${payload.toolCallId}`;
   const subTurnId = `subagent-turn-${subagentId}`;
@@ -596,11 +845,10 @@ export function buildSubagentTimelineTurn(params: {
     });
   }
 
-  // 若尚无任何正文/步骤流（如 L3 同步/后台工具返回），补充可读返回正文供 Markdown 渲染。
-  const hasRichChildContent = subItems.some(
-    (entry) => entry.kind !== 'user',
-  );
-  if (!hasRichChildContent) {
+  // 若子代理流尚无独立助手正文（例如 L3 工具实时输出增量 / 同步返回，或仅输出了工具调用与思考步骤但总结在父工具返回中），
+  // 及时将 latestText 或 parentTool.output 补充为可读正文，避免运行中只剩发送指令或完成后缺失总结。
+  const hasAssistantBody = subItems.some((entry) => entry.kind === 'assistant');
+  if (!hasAssistantBody) {
     const fallbackText =
       externalSubagent?.latestText?.trim() || extractFallbackResultMarkdown(parentTool?.output || '');
     if (fallbackText) {
@@ -609,7 +857,7 @@ export function buildSubagentTimelineTurn(params: {
         kind: 'assistant',
         turnId,
         text: fallbackText,
-        timestampUnixMs: settledUnixMs ?? startedUnixMs,
+        timestampUnixMs: settledUnixMs ?? externalSubagent?.updatedUnixMs ?? parentTool?.timestampUnixMs ?? startedUnixMs,
       });
     }
   }
@@ -630,9 +878,17 @@ function extractFallbackResultMarkdown(rawOutput: string): string {
     const parsed: unknown = JSON.parse(trimmed);
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
       const rec = parsed as Record<string, unknown>;
-      const directText = [rec.summary, rec.result, rec.message, rec.output, rec.text].find(
-        (v): v is string => typeof v === 'string' && v.trim().length > 0,
-      );
+      const directText = [
+        rec.summary,
+        rec.result,
+        rec.message,
+        rec.output,
+        rec.text,
+        rec.progress,
+        rec.content,
+        rec.detail,
+        rec.error,
+      ].find((v): v is string => typeof v === 'string' && v.trim().length > 0);
       if (directText) return directText.trim();
       const keys = Object.keys(rec);
       const onlyMeta =

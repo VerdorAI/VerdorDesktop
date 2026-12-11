@@ -16,7 +16,11 @@ import {
 import { classifyActivityStep } from './classifier';
 import { applySessionFrame, compareSeq, flattenTurns, parseTimestamp } from './reducer';
 import { buildContextWindow, buildUsage } from './reducer-helpers';
-import { isExternalSubagentFrame, mergeExternalSubagentSnapshots } from './reducer-subagents';
+import {
+  isExternalSubagentFrame,
+  linkSubagentToParentTool,
+  mergeExternalSubagentSnapshots,
+} from './reducer-subagents';
 import {
   toTimelineAttachments,
   type RepoContext,
@@ -247,6 +251,78 @@ function storedMessagesToTurns(
   return { turns, flatItems, repoContext };
 }
 
+function enrichCommittedTurnToolLink(
+  state: SessionViewState,
+  toolCallId: string,
+  linkedSubagentId: string,
+  recognitionTier: string,
+  nextLatestSeq: string,
+  ts: number,
+): SessionViewState {
+  const cleanTcId = toolCallId.trim();
+  const cleanLinked = linkedSubagentId.trim();
+  if (!cleanTcId || !cleanLinked) {
+    return compareSeq(nextLatestSeq, state.latestSeq) > 0
+      ? { ...state, latestSeq: nextLatestSeq }
+      : state;
+  }
+  let changed = false;
+  const nextCommitted = state.committedTurns.map((turn) => {
+    let turnChanged = false;
+    const nextItems = turn.items.map((item) => {
+      if (item.kind !== 'tool_call' || item.toolCallId !== cleanTcId) {
+        return item;
+      }
+      if (item.linkedSubagentId === cleanLinked && (!recognitionTier || item.recognitionTier === recognitionTier)) {
+        return item;
+      }
+      turnChanged = true;
+      changed = true;
+      const nextTier = recognitionTier || item.recognitionTier || '';
+      const activity = classifyActivityStep(
+        item.toolName,
+        item.inputJson,
+        item.output,
+        state.currentRepoContext,
+        {
+          linkedSubagentId: cleanLinked,
+          ...(nextTier ? { recognitionTier: nextTier } : {}),
+        },
+      );
+      return {
+        ...item,
+        linkedSubagentId: cleanLinked,
+        ...(nextTier ? { recognitionTier: nextTier } : {}),
+        activity,
+      };
+    });
+    return turnChanged ? { ...turn, items: nextItems } : turn;
+  });
+
+  const nextSubagents = linkSubagentToParentTool(
+    state.externalSubagents,
+    cleanLinked,
+    cleanTcId,
+    ts,
+  );
+  const subagentsChanged =
+    nextSubagents.length !== state.externalSubagents.length ||
+    nextSubagents.some((s, idx) => s !== state.externalSubagents[idx]);
+
+  if (!changed && !subagentsChanged) {
+    return compareSeq(nextLatestSeq, state.latestSeq) > 0
+      ? { ...state, latestSeq: nextLatestSeq }
+      : state;
+  }
+  return {
+    ...state,
+    latestSeq: compareSeq(nextLatestSeq, state.latestSeq) > 0 ? nextLatestSeq : state.latestSeq,
+    committedTurns: changed ? nextCommitted : state.committedTurns,
+    items: changed ? flattenTurns(nextCommitted, state.activeTurn) : state.items,
+    externalSubagents: nextSubagents,
+  };
+}
+
 export function hydrateSessionSnapshot(
   snapshot: GetSessionSnapshotResponse__Output,
 ): SessionViewState {
@@ -337,6 +413,34 @@ export function hydrateSessionSnapshot(
             isExternalSubagentFrame(frame)
           ) {
             state = applySessionFrame(state, frame, true);
+          } else if (
+            frame.event === 'toolCallStarted' &&
+            frame.toolCallStarted &&
+            !frame.toolCallStarted.subagentId &&
+            frame.toolCallStarted.linkedSubagentId
+          ) {
+            state = enrichCommittedTurnToolLink(
+              state,
+              frame.toolCallStarted.toolCallId,
+              frame.toolCallStarted.linkedSubagentId,
+              frame.toolCallStarted.recognitionTier || '',
+              frameSeq,
+              parseTimestamp(frame.timestampUnixMs),
+            );
+          } else if (
+            frame.event === 'toolCallCompleted' &&
+            frame.toolCallCompleted &&
+            !frame.toolCallCompleted.subagentId &&
+            frame.toolCallCompleted.linkedSubagentId
+          ) {
+            state = enrichCommittedTurnToolLink(
+              state,
+              frame.toolCallCompleted.toolCallId,
+              frame.toolCallCompleted.linkedSubagentId,
+              '',
+              frameSeq,
+              parseTimestamp(frame.timestampUnixMs),
+            );
           } else if (frame.event === 'turnSettled' && frame.turnSettled) {
             const settledCW = buildContextWindow(frame.turnSettled.contextWindow);
             const settledTurnUsage = buildUsage(frame.turnSettled.turnUsage);
@@ -399,6 +503,21 @@ export function hydrateSessionSnapshot(
         ...state,
         lastFrameReceivedUnixMs: Date.now(),
       };
+    }
+  }
+
+  // 利用已水合的 externalSubagents[].parentToolCallId 反向回填已提交历史轮次中缺失 linkedSubagentId 的父工具卡片，
+  // 保障重启或切换会话后点击历史委派卡片可直接定位到对应子代理完整时间线。
+  for (const sub of state.externalSubagents) {
+    if (sub.subagentId && sub.parentToolCallId) {
+      state = enrichCommittedTurnToolLink(
+        state,
+        sub.parentToolCallId,
+        sub.subagentId,
+        sub.recognitionTier || '',
+        state.latestSeq,
+        sub.updatedUnixMs || Date.now(),
+      );
     }
   }
 

@@ -42,12 +42,15 @@ export interface SubagentConversationViewProps {
   readonly className?: string;
 }
 
-function findMatchingParentTool(
+function resolveSubagentContext(
   items: readonly { readonly kind: string }[],
   externalSubagents: readonly ExternalSubagentState[],
   subagentId: string,
-  externalSubagent: ExternalSubagentState | null,
-): ToolCallTimelineItem | null {
+): {
+  readonly externalSubagent: ExternalSubagentState | null;
+  readonly parentTool: ToolCallTimelineItem | null;
+} {
+  const cleanId = subagentId.trim();
   const candidates: ToolCallTimelineItem[] = [];
   for (const item of items) {
     if (item.kind === 'tool_call') {
@@ -62,16 +65,56 @@ function findMatchingParentTool(
     }
   }
 
-  for (const tool of candidates) {
-    if (tool.linkedSubagentId === subagentId) return tool;
-    if (tool.activity.subagent?.childId === subagentId) return tool;
-    if (tool.id === subagentId) return tool;
-    if (externalSubagent?.parentToolCallId && tool.toolCallId === externalSubagent.parentToolCallId) {
-      return tool;
+  let matchedSub = externalSubagents.find((item) => item.subagentId === cleanId) ?? null;
+
+  // 若视图由 meta:<tcID> 打开，而后端随后已将事件归并到关联同一 parentToolCallId 的 L1 子代理，无缝切换跟踪。
+  if (!matchedSub && cleanId.startsWith('meta:')) {
+    const tcId = cleanId.slice('meta:'.length).trim();
+    if (tcId) {
+      matchedSub =
+        externalSubagents.find(
+          (item) => item.parentToolCallId === tcId || item.subagentId === cleanId,
+        ) ?? null;
     }
-    if (subagentId === `meta:${tool.toolCallId}`) return tool;
   }
-  return null;
+
+  const findTool = (ext: ExternalSubagentState | null): ToolCallTimelineItem | null => {
+    const metaTcFromId = cleanId.startsWith('meta:') ? cleanId.slice('meta:'.length).trim() : '';
+    const toolTcFromId = cleanId.startsWith('tool-') ? cleanId.slice('tool-'.length).trim() : '';
+    for (const tool of candidates) {
+      if (tool.linkedSubagentId === cleanId) return tool;
+      if (ext?.subagentId && tool.linkedSubagentId === ext.subagentId) return tool;
+      if (tool.activity.subagent?.childId === cleanId) return tool;
+      if (ext?.subagentId && tool.activity.subagent?.childId === ext.subagentId) return tool;
+      if (tool.id === cleanId || tool.toolCallId === cleanId) return tool;
+      if (ext?.parentToolCallId && tool.toolCallId === ext.parentToolCallId) return tool;
+      if (metaTcFromId && tool.toolCallId === metaTcFromId) return tool;
+      if (toolTcFromId && tool.toolCallId === toolTcFromId) return tool;
+    }
+    return null;
+  };
+
+  const parentTool = findTool(matchedSub);
+
+  // 若视图以 L3 父工具 ID（如 tool-tc-1）打开，随后升级出 L1/L2 externalSubagent，通过父工具关联自动命中。
+  if (!matchedSub && parentTool) {
+    const linkedIds = [
+      parentTool.linkedSubagentId,
+      parentTool.activity.subagent?.childId,
+      parentTool.toolCallId ? `meta:${parentTool.toolCallId}` : '',
+    ].filter((v): v is string => Boolean(v && v.trim()));
+    matchedSub =
+      externalSubagents.find(
+        (item) =>
+          linkedIds.includes(item.subagentId) ||
+          (Boolean(parentTool.toolCallId) && item.parentToolCallId === parentTool.toolCallId),
+      ) ?? null;
+  }
+
+  return {
+    externalSubagent: matchedSub,
+    parentTool,
+  };
 }
 
 /**
@@ -88,34 +131,33 @@ export function SubagentConversationView({
   const chatStageStyle = useUiStore((s) => s.chatStageStyle);
   const [cancelling, setCancelling] = React.useState(false);
 
-  const externalSubagent = React.useMemo(
-    () => view.externalSubagents.find((item) => item.subagentId === subagentId) ?? null,
-    [subagentId, view.externalSubagents],
+  const { externalSubagent, parentTool } = React.useMemo(
+    () => resolveSubagentContext(view.items, view.externalSubagents, subagentId),
+    [subagentId, view.externalSubagents, view.items],
   );
 
-  const parentTool = React.useMemo(
-    () => findMatchingParentTool(view.items, view.externalSubagents, subagentId, externalSubagent),
-    [externalSubagent, subagentId, view.externalSubagents, view.items],
-  );
+  const effectiveSubagentId = externalSubagent?.subagentId || subagentId;
 
   const subTurn = React.useMemo(
     () =>
       buildSubagentTimelineTurn({
-        subagentId,
+        subagentId: effectiveSubagentId,
         externalSubagent,
         parentTool,
       }),
-    [externalSubagent, parentTool, subagentId],
+    [effectiveSubagentId, externalSubagent, parentTool],
   );
 
   const subApprovals = React.useMemo(
     () =>
       view.pendingApprovals.filter(
         (approval) =>
-          (approval.subagentId && approval.subagentId === subagentId) ||
+          (approval.subagentId &&
+            (approval.subagentId === subagentId ||
+              approval.subagentId === effectiveSubagentId)) ||
           (parentTool && approval.toolCallId === parentTool.toolCallId),
       ),
-    [parentTool, subagentId, view.pendingApprovals],
+    [effectiveSubagentId, parentTool, subagentId, view.pendingApprovals],
   );
 
   React.useEffect(() => {
@@ -203,6 +245,7 @@ export function SubagentConversationView({
   });
 
   const hasVisibleBody = subTurn.items.length > 0;
+  const hasRichProgress = subTurn.items.some((entry) => entry.kind !== 'user');
   const hasPendingApprovalsInMain = subApprovals.length > 0;
 
   return (
@@ -334,10 +377,17 @@ export function SubagentConversationView({
             </div>
           )}
 
-          {isLive && subTurn.items.length <= 1 ? (
-            <div className="flex items-center gap-2 text-[12.5px] text-muted-foreground">
+          {isLive ? (
+            <div
+              data-slot="subagent-live-progress"
+              className="flex items-center gap-2 text-[12.5px] text-muted-foreground"
+            >
               <Loader2 className="size-3.5 spin-slow text-primary" strokeWidth={1.75} />
-              <span>子代理正在执行任务，实时步骤与输出将同步显示于此…</span>
+              <span>
+                {hasRichProgress
+                  ? '子代理正在继续推进任务，新步骤与输出将实时同步…'
+                  : '子代理正在执行任务，实时步骤与输出将同步显示于此…'}
+              </span>
             </div>
           ) : null}
         </div>

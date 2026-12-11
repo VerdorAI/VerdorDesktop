@@ -830,4 +830,393 @@ describe('ACP SubAgent 分类、状态归约、时间线与实况看板协同', 
       }),
     );
   });
+
+  it('BUG 0040 回归：meta:<tcID> 前置流与迟到 L1 SessionReference 无损归并，且 SubagentConversationView 别名跟踪不空屏', () => {
+    let view = createEmptySessionViewState();
+    view = { ...view, session: makeParentSession() };
+
+    // 1. 父工具先行启动（尚无 linkedSubagentId）
+    view = applySessionFrame(
+      view,
+      makeBaseFrame({
+        seq: '1',
+        timestampUnixMs: '1765000010000',
+        event: 'toolCallStarted',
+        toolCallStarted: {
+          toolCallId: 'tc-race-1',
+          toolName: 'Agent',
+          inputJson: JSON.stringify({
+            role: '架构调研员',
+            prompt: '追踪 ACP 子代理事件流',
+          }),
+          subagentId: '',
+          parentToolCallId: '',
+          linkedSubagentId: '',
+          recognitionTier: 'heuristic',
+        },
+      }),
+    );
+
+    // 2. 子代理思考、子工具与文本先落入 meta:tc-race-1
+    view = applySessionFrame(
+      view,
+      makeBaseFrame({
+        seq: '2',
+        timestampUnixMs: '1765000010500',
+        event: 'thinkingDelta',
+        thinkingDelta: {
+          itemId: 'th-race',
+          delta: '正在检查 acp_client.go 路由表',
+          subagentId: 'meta:tc-race-1',
+        },
+      }),
+    );
+    view = applySessionFrame(
+      view,
+      makeBaseFrame({
+        seq: '3',
+        timestampUnixMs: '1765000010800',
+        event: 'toolCallStarted',
+        toolCallStarted: {
+          toolCallId: 'sub-inner-tc-1',
+          toolName: 'read_file',
+          inputJson: JSON.stringify({ path: 'internal/harness/external/acp_client.go' }),
+          subagentId: 'meta:tc-race-1',
+          parentToolCallId: 'tc-race-1',
+          linkedSubagentId: '',
+          recognitionTier: 'meta_transcript',
+        },
+      }),
+    );
+    view = applySessionFrame(
+      view,
+      makeBaseFrame({
+        seq: '4',
+        timestampUnixMs: '1765000011000',
+        event: 'textDelta',
+        textDelta: {
+          itemId: 'msg-race',
+          delta: '已发现路由丢帧点',
+          subagentId: 'meta:tc-race-1',
+        },
+      }),
+    );
+
+    // 3. 随后父工具收到 L1 SessionReference（linkedSubagentId=child-l1-race）与 subagentUpdated
+    view = applySessionFrame(
+      view,
+      makeBaseFrame({
+        seq: '5',
+        timestampUnixMs: '1765000011200',
+        event: 'toolCallStarted',
+        toolCallStarted: {
+          toolCallId: 'tc-race-1',
+          toolName: 'Agent',
+          inputJson: JSON.stringify({
+            role: '架构调研员',
+            prompt: '追踪 ACP 子代理事件流',
+          }),
+          subagentId: '',
+          parentToolCallId: '',
+          linkedSubagentId: 'child-l1-race',
+          recognitionTier: 'acp_native',
+        },
+      }),
+    );
+    view = applySessionFrame(
+      view,
+      makeBaseFrame({
+        seq: '6',
+        timestampUnixMs: '1765000011300',
+        event: 'subagentUpdated',
+        subagentUpdated: {
+          subagent: {
+            subagentId: 'child-l1-race',
+            parentSubagentId: '',
+            parentToolCallId: 'tc-race-1',
+            recognitionTier: 'acp_native',
+            title: '架构调研员',
+            description: '追踪 ACP 子代理事件流',
+            state: 'running',
+            canCancel: true,
+            cwd: '/repo/main',
+            updatedUnixMs: '1765000011300',
+          },
+        },
+      }),
+    );
+    // 4. 迟到的 meta:tc-race-1 文本帧与不带 sender/recipient 的 subagentMessage chunk 也必须归入 child-l1-race
+    view = applySessionFrame(
+      view,
+      makeBaseFrame({
+        seq: '7',
+        timestampUnixMs: '1765000011500',
+        event: 'textDelta',
+        textDelta: {
+          itemId: 'msg-race-2',
+          delta: '，准备进入修复阶段',
+          subagentId: 'meta:tc-race-1',
+        },
+      }),
+    );
+    view = applySessionFrame(
+      view,
+      makeBaseFrame({
+        seq: '8',
+        timestampUnixMs: '1765000011600',
+        event: 'subagentMessage',
+        subagentMessage: {
+          messageId: 'sm-chunk-1',
+          senderSubagentId: 'child-l1-race',
+          recipientSubagentId: '',
+          content: '同步进展：',
+          isChunk: false,
+        },
+      }),
+    );
+    view = applySessionFrame(
+      view,
+      makeBaseFrame({
+        seq: '9',
+        timestampUnixMs: '1765000011700',
+        event: 'subagentMessage',
+        subagentMessage: {
+          messageId: 'sm-chunk-1',
+          senderSubagentId: '',
+          recipientSubagentId: '',
+          content: '3 个文件已定位',
+          isChunk: true,
+        },
+      }),
+    );
+
+    // 验证仅存在 1 个规范 child-l1-race 条目，无 meta:* 双卡片残留，且完整保留了所有前置与后续步骤
+    expect(view.externalSubagents).toHaveLength(1);
+    const mergedSub = view.externalSubagents[0];
+    expect(mergedSub.subagentId).toBe('child-l1-race');
+    expect(mergedSub.parentToolCallId).toBe('tc-race-1');
+    expect(mergedSub.items.some((i) => i.kind === 'thinking')).toBe(true);
+    expect(
+      mergedSub.items.some((i) => i.kind === 'tool_call' && i.toolCallId === 'sub-inner-tc-1'),
+    ).toBe(true);
+    expect(
+      mergedSub.items.some(
+        (i) => i.kind === 'assistant' && i.text.includes('同步进展：3 个文件已定位'),
+      ),
+    ).toBe(true);
+
+    // 即使视图打开时传入的是旧别名 meta:tc-race-1 或 tool-tc-race-1，也应自动命中 child-l1-race 渲染完整时间线
+    useSessionStore.setState((prev) => ({
+      ...prev,
+      activeSessionId: 'sess-parent',
+      view,
+    }));
+    const htmlFromMetaAlias = renderToStaticMarkup(
+      React.createElement(SubagentConversationView, {
+        subagentId: 'meta:tc-race-1',
+        onBack: () => undefined,
+      }),
+    );
+    const plainFromMetaAlias = htmlFromMetaAlias.replace(/<[^>]+>/g, '');
+    expect(plainFromMetaAlias).toContain('架构调研员');
+    expect(plainFromMetaAlias).toContain('acp_client.go');
+    expect(plainFromMetaAlias).toContain('已发现路由丢帧点');
+    expect(plainFromMetaAlias).toContain('同步进展：3 个文件已定位');
+    expect(htmlFromMetaAlias).toContain('data-slot="subagent-live-progress"');
+  });
+
+  it('BUG 0040 回归：快照重水合还原已完成历史轮次的 SubAgent 时间线，且 L3 运行中 toolCallDelta 实时渲染', () => {
+    // 1. 快照重水合（已提交历史轮次 + 归并的历史子代理帧）
+    const snapRes: GetSessionSnapshotResponse__Output = {
+      session: {
+        ...makeParentSession(),
+        turnStatus: 'TURN_STATUS_COMPLETED',
+        activeTurnId: '',
+      },
+      messages: [
+        {
+          messageId: 'msg-user-1',
+          sessionId: 'sess-parent',
+          turnId: 'turn-hist',
+          role: 'MESSAGE_ROLE_USER',
+          seq: '1',
+          createdUnixMs: '1765000010000',
+          blocks: [{ block: 'text', text: { text: '请派发子代理检查存储层' } }],
+        },
+        {
+          messageId: 'msg-asst-1',
+          sessionId: 'sess-parent',
+          turnId: 'turn-hist',
+          role: 'MESSAGE_ROLE_ASSISTANT',
+          seq: '20',
+          createdUnixMs: '1765000020000',
+          blocks: [
+            {
+              block: 'toolUse',
+              toolUse: {
+                toolCallId: 'tc-hist-1',
+                toolName: 'invoke_subagent',
+                inputJson: JSON.stringify({ Role: '存储审计员', Prompt: '检查快照恢复逻辑' }),
+              },
+            },
+            {
+              block: 'toolResult',
+              toolResult: {
+                toolCallId: 'tc-hist-1',
+                toolName: 'invoke_subagent',
+                output: JSON.stringify({ status: 'completed' }),
+                isError: false,
+              },
+            },
+            { block: 'text', text: { text: '子代理已汇报完毕。' } },
+          ],
+        },
+      ],
+      recentEvents: [
+        makeBaseFrame({
+          seq: '2',
+          turnId: 'turn-hist',
+          timestampUnixMs: '1765000011000',
+          event: 'toolCallStarted',
+          toolCallStarted: {
+            toolCallId: 'tc-hist-1',
+            toolName: 'invoke_subagent',
+            inputJson: JSON.stringify({ Role: '存储审计员', Prompt: '检查快照恢复逻辑' }),
+            subagentId: '',
+            parentToolCallId: '',
+            linkedSubagentId: 'sub-hist-1',
+            recognitionTier: 'acp_native',
+          },
+        }),
+        makeBaseFrame({
+          seq: '3',
+          turnId: 'turn-hist',
+          timestampUnixMs: '1765000012000',
+          event: 'thinkingDelta',
+          thinkingDelta: {
+            itemId: 'th-1',
+            delta: '检查 event_repo.go 快照事务',
+            subagentId: 'sub-hist-1',
+          },
+        }),
+        makeBaseFrame({
+          seq: '4',
+          turnId: 'turn-hist',
+          timestampUnixMs: '1765000013000',
+          event: 'toolCallStarted',
+          toolCallStarted: {
+            toolCallId: 'sub-hist-tc-1',
+            toolName: 'read_file',
+            inputJson: JSON.stringify({ path: 'internal/storage/event_repo.go' }),
+            subagentId: 'sub-hist-1',
+            parentToolCallId: '',
+            linkedSubagentId: '',
+            recognitionTier: 'acp_native',
+          },
+        }),
+        makeBaseFrame({
+          seq: '5',
+          turnId: 'turn-hist',
+          timestampUnixMs: '1765000014000',
+          event: 'toolCallCompleted',
+          toolCallCompleted: {
+            toolCallId: 'sub-hist-tc-1',
+            toolName: 'read_file',
+            output: 'package storage',
+            isError: false,
+            durationMs: '9',
+            subagentId: 'sub-hist-1',
+            linkedSubagentId: '',
+          },
+        }),
+        makeBaseFrame({
+          seq: '6',
+          turnId: 'turn-hist',
+          timestampUnixMs: '1765000015000',
+          event: 'textDelta',
+          textDelta: {
+            itemId: 'txt-1',
+            delta: '已补齐历史子代理时间线回放。',
+            subagentId: 'sub-hist-1',
+          },
+        }),
+      ],
+      pendingApprovals: [],
+      latestSeq: '100',
+      hasMoreMessages: false,
+      oldestMessageSeq: '1',
+      externalSubagents: [
+        {
+          subagentId: 'sub-hist-1',
+          parentSubagentId: '',
+          parentToolCallId: 'tc-hist-1',
+          recognitionTier: 'acp_native',
+          title: '存储审计员',
+          description: '检查快照恢复逻辑',
+          state: 'idle',
+          canCancel: false,
+          cwd: '/repo/main',
+          updatedUnixMs: '1765000019000',
+        },
+      ],
+      availableCommands: [],
+    };
+
+    const hydrated = hydrateSessionSnapshot(snapRes);
+    const parentTool = hydrated.items.find(
+      (i): i is ToolCallTimelineItem => i.kind === 'tool_call' && i.toolCallId === 'tc-hist-1',
+    );
+    expect(parentTool?.linkedSubagentId).toBe('sub-hist-1');
+    expect(hydrated.externalSubagents).toHaveLength(1);
+    expect(hydrated.externalSubagents[0].items.map((i) => i.kind)).toEqual([
+      'thinking',
+      'tool_call',
+      'assistant',
+    ]);
+
+    // 2. L3 运行中工具通过 toolCallDelta 推流输出时，buildSubagentTimelineTurn 应实时呈现流式输出
+    let l3View = createEmptySessionViewState();
+    l3View = { ...l3View, session: makeParentSession() };
+    l3View = applySessionFrame(
+      l3View,
+      makeBaseFrame({
+        seq: '1',
+        event: 'toolCallStarted',
+        toolCallStarted: {
+          toolCallId: 'tc-l3-stream',
+          toolName: 'spawn_agent',
+          inputJson: JSON.stringify({ role: '编译检查员', prompt: '执行类型校验与构建' }),
+          subagentId: '',
+          parentToolCallId: '',
+          linkedSubagentId: '',
+          recognitionTier: 'heuristic',
+        },
+      }),
+    );
+    l3View = applySessionFrame(
+      l3View,
+      makeBaseFrame({
+        seq: '2',
+        event: 'toolCallDelta',
+        toolCallDelta: {
+          toolCallId: 'tc-l3-stream',
+          toolName: 'spawn_agent',
+          outputDelta: '步骤 1/2：正在扫描 TypeScript 编译错误…',
+          isStderr: false,
+          subagentId: '',
+        },
+      }),
+    );
+    const l3ParentTool = l3View.items[0] as ToolCallTimelineItem;
+    const l3Turn = buildSubagentTimelineTurn({
+      subagentId: l3ParentTool.id,
+      externalSubagent: null,
+      parentTool: l3ParentTool,
+    });
+    expect(l3Turn.status).toBe('running');
+    expect(l3Turn.items.map((i) => i.kind)).toEqual(['user', 'assistant']);
+    expect((l3Turn.items[1] as { text: string }).text).toContain(
+      '步骤 1/2：正在扫描 TypeScript 编译错误…',
+    );
+  });
 });
