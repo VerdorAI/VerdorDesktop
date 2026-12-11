@@ -1,8 +1,6 @@
 import * as React from 'react';
-import { ShieldAlert } from 'lucide-react';
-import { isSubSessionSummary } from '@shared/types/index';
 import { deriveLiveActivitySnapshot } from '@/entities/timeline/index';
-import { ApprovalDock } from '@/features/approval/index';
+import { isAskUserQuestionToolName } from '@/features/approval/index';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { LiveActivitySvg } from './LiveActivitySvg';
@@ -35,8 +33,8 @@ export interface ActiveTurnTailProps {
  * 独占订阅 `useSessionStore` 中的 `activeTurn`、`view.pendingApprovals` 与 `view.capabilities`，
  * 从而将高频率的文本、思考过程与工具增量渲染隔离在尾部局部节点内，保证历史已提交的
  * {@link MessageTurn} 与外层 `ChatTimeline` 在流式输出期间保持 **0 次重渲染**。
- * 归属于当前 `activeTurn`（或未绑定 `turnId`）的待审批请求随时间轴内联呈现；孤立（不属于当前轮次）
- * 的待审批请求则单独通过 {@link ApprovalDock} 兜底展示在尾部。
+ * 全部阻塞式权限审批统一收口至 `ComposerBar` 顶沿融合式 `DockedRim` 托盘（`workRimSlot`），
+ * 本组件仅维持活跃轮次正文流与实时心跳指示，绝不在对话时间轴内联插入审批交互卡。
  */
 export const ActiveTurnTail = React.memo(function ActiveTurnTail({
   animatedStepIds,
@@ -45,28 +43,24 @@ export const ActiveTurnTail = React.memo(function ActiveTurnTail({
   onOpenCheckpoints,
 }: ActiveTurnTailProps) {
   const activeTurn = useSessionStore((s) => s.activeTurn);
-  const currentSession = useSessionStore((s) => s.view.session);
   const pendingApprovals = useSessionStore((s) => s.view.pendingApprovals);
   const capabilities = useSessionStore((s) => s.view.capabilities);
   const lastFrameReceivedUnixMs = useSessionStore((s) => s.view.lastFrameReceivedUnixMs);
   const chatStageStyle = useUiStore((s) => s.chatStageStyle);
 
-  // 单焦点审批原则（Attention is all you need）：
-  // 1. 在 SubSession 视图内不渲染任何 ApprovalDock，统一引导返回主对话裁决；
-  // 2. 来自子代理（subagentId）或子会话（originSessionId / expandsParentScope）的审批
-  //    停靠在主对话 ComposerBar 融合式顶沿托盘（workRimSlot / DockedRim），绝不插进主对话时间轴正文打断阅读流。
-  const isViewingSubSession = Boolean(currentSession && isSubSessionSummary(currentSession));
-  const parentSessionId = (currentSession?.parentSessionId || '').trim();
-  const visibleApprovals = React.useMemo(() => {
-    if (isViewingSubSession) return [];
-    return pendingApprovals.filter(
-      (approval) =>
-        !(approval.subagentId || '').trim() &&
-        !(approval.originSessionId || '').trim() &&
-        !approval.expandsParentScope,
-    );
-  }, [isViewingSubSession, pendingApprovals]);
-  const redirectedApprovalCount = isViewingSubSession ? pendingApprovals.length : 0;
+  // 防止与顶沿 DockedRim 审批托盘中的 AskUserQuestion 阻塞审批重复渲染非阻塞问答卡。
+  const blockedQuestionToolIds = React.useMemo(() => {
+    const ids = new Set<string>();
+    for (const approval of pendingApprovals) {
+      if (approval.toolCallId) {
+        ids.add(approval.toolCallId);
+      }
+      if (isAskUserQuestionToolName(approval.toolName)) {
+        ids.add('__ask_question_pending__');
+      }
+    }
+    return ids;
+  }, [pendingApprovals]);
 
   const isRunning = activeTurn?.status === 'running';
   const { nowMs } = useLiveTurnClock(
@@ -84,46 +78,31 @@ export const ActiveTurnTail = React.memo(function ActiveTurnTail({
     [activeTurn, lastFrameReceivedUnixMs, nowMs, pendingApprovals],
   );
 
-  // 流式内容或待审批集合增长时通知滚动容器维持吸底状态。
+  // 流式内容变化时通知滚动容器维持吸底状态。
   React.useEffect(() => {
-    if (!activeTurn && pendingApprovals.length === 0) return;
+    if (!activeTurn) return;
     onTailUpdate?.();
-  }, [activeTurn, pendingApprovals.length, onTailUpdate]);
+  }, [activeTurn, onTailUpdate]);
 
-  const { attachedApprovals, orphanApprovals } = React.useMemo(() => {
-    if (!activeTurn) {
-      return { attachedApprovals: [], orphanApprovals: visibleApprovals };
-    }
-    const attached = visibleApprovals.filter(
-      (a) => !a.turnId || a.turnId === activeTurn.turnId,
-    );
-    const orphan = visibleApprovals.filter(
-      (a) => Boolean(a.turnId) && a.turnId !== activeTurn.turnId,
-    );
-    return { attachedApprovals: attached, orphanApprovals: orphan };
-  }, [activeTurn, visibleApprovals]);
-
-  if (!activeTurn && orphanApprovals.length === 0 && redirectedApprovalCount === 0) {
+  if (!activeTurn) {
     return null;
   }
 
   return (
     <div data-slot="active-turn-tail" className="flex flex-col gap-5">
-      {activeTurn ? (
-        <MessageTurn
-          turn={activeTurn}
-          isActiveTurn
-          isLatestTurn
-          isHydrated={false}
-          chatStageStyle={chatStageStyle}
-          livePhase={liveSnapshot.phase}
-          animatedStepIds={animatedStepIds}
-          pendingApprovals={attachedApprovals}
-          capabilities={capabilities}
-          onOpenDiff={onOpenDiff}
-          onOpenCheckpoints={onOpenCheckpoints}
-        />
-      ) : null}
+      <MessageTurn
+        turn={activeTurn}
+        isActiveTurn
+        isLatestTurn
+        isHydrated={false}
+        chatStageStyle={chatStageStyle}
+        livePhase={liveSnapshot.phase}
+        animatedStepIds={animatedStepIds}
+        blockedQuestionToolIds={blockedQuestionToolIds}
+        capabilities={capabilities}
+        onOpenDiff={onOpenDiff}
+        onOpenCheckpoints={onOpenCheckpoints}
+      />
 
       {isRunning && chatStageStyle === 'editorial-study' ? (
         <LivingHeartbeatCard />
@@ -143,35 +122,6 @@ export const ActiveTurnTail = React.memo(function ActiveTurnTail({
           <span className="font-medium text-foreground/85">{liveSnapshot.stageLabel}</span>
           {liveSnapshot.phase === 'stalled' ? (
             <span className="text-destructive">{liveSnapshot.detail}</span>
-          ) : null}
-        </div>
-      ) : null}
-
-      {orphanApprovals.length > 0 ? (
-        <ApprovalDock approvals={orphanApprovals} variant="timeline" />
-      ) : null}
-
-      {redirectedApprovalCount > 0 ? (
-        <div
-          role="status"
-          data-slot="subsession-approval-redirect-banner"
-          className="flex items-center justify-between gap-3 rounded-xl border border-amber/40 bg-amber/10 px-3.5 py-2.5 text-[12.5px] text-foreground"
-        >
-          <div className="flex min-w-0 items-center gap-2">
-            <ShieldAlert className="size-4 shrink-0 text-amber" strokeWidth={1.75} aria-hidden="true" />
-            <span className="truncate">
-              当前子会话有 {redirectedApprovalCount} 项权限申请已汇聚至主对话，请返回主对话统一裁决
-            </span>
-          </div>
-          {parentSessionId ? (
-            <button
-              type="button"
-              data-slot="subsession-goto-main-approval-btn"
-              onClick={() => void useSessionStore.getState().selectSession(parentSessionId)}
-              className="shrink-0 cursor-pointer rounded-md bg-primary px-2.5 py-1 text-[12px] font-medium text-primary-foreground tx-fast hover:opacity-90"
-            >
-              前往主对话审批
-            </button>
           ) : null}
         </div>
       ) : null}

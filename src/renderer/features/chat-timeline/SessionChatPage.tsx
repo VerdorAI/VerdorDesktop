@@ -6,11 +6,12 @@
  */
 
 import * as React from 'react';
-import { RotateCw } from 'lucide-react';
+import { RotateCw, ShieldAlert } from 'lucide-react';
 import {
   isSubSessionSummary,
   type PersistedLocalQueueItem,
 } from '@shared/types/index';
+import { DockedRim, DockedRimRow } from '@/components/ui/docked-rim';
 import type { TimelineTurnStatus } from '@/entities/timeline/index';
 import {
   ApprovalDock,
@@ -248,7 +249,10 @@ export function SessionChatPage({
       if (sub.sessionId) currentIds.add(`sub:${sub.sessionId}`);
     }
     for (const item of sessionItems) {
-      if (item.kind === 'tool_call' && item.activity.verb === 'subagent') {
+      if (
+        item.kind === 'tool_call' &&
+        (item.activity.verb === 'subagent' || item.activity.verb === 'subsession')
+      ) {
         const key = (item.linkedSubagentId || item.activity.subagent?.childId || item.id).trim();
         if (key) currentIds.add(`tool:${key}`);
       }
@@ -651,18 +655,16 @@ export function SessionChatPage({
   );
 
   const isViewingSubSession = Boolean(sessionSummary && isSubSessionSummary(sessionSummary));
-  const delegatedPendingApprovals = React.useMemo(() => {
-    if (isViewingSubSession) return [];
-    return pendingApprovals.filter(
-      (approval) =>
-        Boolean((approval.subagentId || '').trim()) ||
-        Boolean((approval.originSessionId || '').trim()) ||
-        Boolean(approval.expandsParentScope),
-    );
-  }, [isViewingSubSession, pendingApprovals]);
+  const parentSessionId = (sessionSummary?.parentSessionId || '').trim();
+  // 单焦点审批原则 + 顶沿融合托盘（DockedRim）：
+  // 1. 主对话视角下，全部待审批权限请求（含主会话工具、挂载变更、AskUserQuestion、子代理与子会话审批）
+  //    统一收口至 ComposerBar 融合式顶沿托盘（workRimSlot / ApprovalDock variant="rim"），绝不插进对话正文；
+  // 2. 子会话视角下绝不渲染审批按钮，仅在顶沿托盘轻提示并返回主对话统一裁决。
+  const rimPendingApprovals = isViewingSubSession ? [] : pendingApprovals;
+  const subSessionRedirectApprovalCount = isViewingSubSession ? pendingApprovals.length : 0;
 
   // 同一时段仅聚焦最前沿 1 张阻塞卡（AuthGuideCard > ElicitationDock > 外部自定义 topDockSlot）；
-  // 来自子代理/子会话的权限审批停靠在 ComposerBar 融合式顶沿托盘（workRimSlot / DockedRim），与 DockedPlanRimBar/WorkRimBar 同源家族语言。
+  // 全部权限审批停靠在 ComposerBar 融合式顶沿托盘（workRimSlot / DockedRim），与 DockedPlanRimBar/WorkRimBar 同源家族语言。
   const topBlockingCard = activeAuthPrompt ? (
     <AuthGuideCard
       providerName={activeAuthPrompt.providerName}
@@ -864,8 +866,33 @@ export function SessionChatPage({
             onAuthRequired={handleAuthRequired}
             topDockSlot={combinedTopDockSlot}
             workRimSlot={
-              delegatedPendingApprovals.length > 0 ? (
-                <ApprovalDock approvals={delegatedPendingApprovals} variant="rim" />
+              rimPendingApprovals.length > 0 ? (
+                <ApprovalDock approvals={rimPendingApprovals} variant="rim" />
+              ) : subSessionRedirectApprovalCount > 0 ? (
+                <DockedRim
+                  tone="amber"
+                  role="status"
+                  data-slot="subsession-approval-redirect-banner"
+                >
+                  <DockedRimRow className="py-1.5 text-[11.5px]">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <ShieldAlert className="size-3.5 shrink-0 text-amber" strokeWidth={1.8} />
+                      <span className="truncate font-medium">
+                        当前子会话有 {subSessionRedirectApprovalCount} 项权限申请已汇聚至主对话，请返回主对话统一裁决
+                      </span>
+                    </div>
+                    {parentSessionId ? (
+                      <button
+                        type="button"
+                        data-slot="subsession-goto-main-approval-btn"
+                        onClick={() => void useSessionStore.getState().selectSession(parentSessionId)}
+                        className="shrink-0 cursor-pointer rounded-sm bg-amber/15 px-2 py-0.5 text-[11px] font-medium text-amber tx-fast hover:bg-amber/25"
+                      >
+                        前往主对话审批
+                      </button>
+                    ) : null}
+                  </DockedRimRow>
+                </DockedRim>
               ) : chatStageStyle !== 'precision-workbench' && hasPlanEntries ? (
                 <DockedPlanRimBar entries={resolvedPlanEntries} />
               ) : chatStageStyle === 'quiet-tactile' ? (

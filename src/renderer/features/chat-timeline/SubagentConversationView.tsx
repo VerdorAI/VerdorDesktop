@@ -312,7 +312,6 @@ export function SubagentConversationView({
               isActiveTurn={isLive}
               isLatestTurn
               isHydrated={!isLive}
-              pendingApprovals={[]}
               capabilities={view.capabilities}
               onOpenDiff={onOpenDiff}
               canFork={false}

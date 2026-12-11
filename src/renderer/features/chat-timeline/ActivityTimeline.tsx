@@ -8,13 +8,12 @@
 import * as React from 'react';
 import { ChevronRight } from 'lucide-react';
 import { TimelineCollapsibleGroup } from '@/components/ui/timeline-rail';
-import type { PendingApproval__Output } from '@shared/types/index';
 import type {
   ApprovalResolvedBannerItem,
   MessageTimelineItem,
   ToolCallTimelineItem,
 } from '@/entities/timeline/index';
-import { ApprovalDock, ApprovalResolvedBanner } from '@/features/approval/index';
+import { ApprovalResolvedBanner } from '@/features/approval/index';
 import { cn } from '@/lib/utils';
 import type { ChatStageStyle } from '@/stores/ui.store';
 import { DiffFlipCounter } from './DiffFlipCounter';
@@ -97,6 +96,7 @@ function buildToolGroupSummary(
   let edit = 0;
   let exec = 0;
   let subagent = 0;
+  let subsession = 0;
   let other = 0;
 
   for (const node of groupNodes) {
@@ -120,6 +120,9 @@ function buildToolGroupSummary(
       case 'subagent':
         subagent += 1;
         break;
+      case 'subsession':
+        subsession += 1;
+        break;
       default:
         other += 1;
         break;
@@ -132,7 +135,8 @@ function buildToolGroupSummary(
   if (search > 0) parts.push(search > 1 ? `检索 ${search}` : '检索');
   if (edit > 0) parts.push(edit > 1 ? `编辑 ${edit}` : '编辑');
   if (exec > 0) parts.push(exec > 1 ? `命令 ${exec}` : '命令');
-  if (subagent > 0) parts.push(subagent > 1 ? `委派 ${subagent}` : '委派');
+  if (subagent > 0) parts.push(subagent > 1 ? `子代理 ${subagent}` : '子代理');
+  if (subsession > 0) parts.push(subsession > 1 ? `子会话 ${subsession}` : '子会话');
   if (other > 0) parts.push(other > 1 ? `调用 ${other}` : '调用');
   return parts.join(' · ');
 }
@@ -205,8 +209,6 @@ export function partitionActivityTimelineNodes(
 export interface ActivityTimelineProps {
   /** 按执行顺序排列的活动时间轴节点数组（思考、工具调用、Git 事件、已裁决审批）。 */
   nodes: readonly ActivityTimelineNode[];
-  /** 锚定在本活动时间轴末端的待审批权限请求列表。 */
-  pendingApprovals?: readonly PendingApproval__Output[];
   /**
    * 所属对话轮次是否仍处于实时流式运行中，用于控制末尾思考节点是否显示运行态。
    *
@@ -235,8 +237,9 @@ export interface ActivityTimelineProps {
  *
  * @remarks
  * 以单条 `1px bg-border` 垂直引线串联思考过程（{@link TimelineStep}）、普通工具调用、
- * 语义化 Git 事件（{@link GitTimelineItem}）、已裁决审批（`ApprovalResolvedBanner`）与尾部
- * 待审批面板（`ApprovalDock`），避免堆砌独立大卡片。
+ * 语义化 Git 事件（{@link GitTimelineItem}）与已裁决审批历史记录（`ApprovalResolvedBanner`），
+ * 避免堆砌独立大卡片；全部进行中的阻塞式权限审批统一收口至 `ComposerBar` 顶沿融合式 `DockedRim` 托盘，
+ * 不在此时间轴内联插入。
  *
  * 入场动画调度遵循性能约束：单批最多为 {@link MAX_ANIMATED_STEPS_PER_BATCH} 个新节点分配
  * {@link TIMELINE_STAGGER_STEP_MS} 毫秒递增延迟（封顶 {@link TIMELINE_MAX_DELAY_MS} 毫秒），
@@ -245,7 +248,6 @@ export interface ActivityTimelineProps {
  */
 export const ActivityTimeline = React.memo(function ActivityTimeline({
   nodes,
-  pendingApprovals,
   isTurnActive = false,
   isHydrated = false,
   animatedStepIds,
@@ -258,18 +260,15 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
 
   // 为每个新观测节点计算一次性入场延迟；历史回放或已观测节点恒为 null。
   const delayMapRef = React.useRef<Map<string, number | null>>(new Map());
-  const hasPendingApprovals = Boolean(pendingApprovals && pendingApprovals.length > 0);
-  const [editorialExpanded, setEditorialExpanded] = React.useState(
-    isTurnActive || hasPendingApprovals,
-  );
+  const [editorialExpanded, setEditorialExpanded] = React.useState(isTurnActive);
   // 常规连续工具调用折叠组状态表（默认展开以保证首屏信息直达与可检索性，用户可一键收起/展开）。
   const [collapsedGroups, setCollapsedGroups] = React.useState<Record<string, boolean>>({});
 
   React.useEffect(() => {
-    if (isTurnActive || hasPendingApprovals) {
+    if (isTurnActive) {
       setEditorialExpanded(true);
     }
-  }, [hasPendingApprovals, isTurnActive]);
+  }, [isTurnActive]);
 
   const segments = React.useMemo(() => partitionActivityTimelineNodes(nodes), [nodes]);
 
@@ -353,7 +352,7 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
     }
   }, [nodes]);
 
-  if (nodes.length === 0 && !hasPendingApprovals) return null;
+  if (nodes.length === 0) return null;
 
   const isEditorial = chatStageStyle === 'editorial-study' && nodes.length > 0;
   const isPrecision = chatStageStyle === 'precision-workbench';
@@ -400,7 +399,7 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
       );
     }
     if (node.kind === 'thinking') {
-      const isThinkingActive = isTurnActive && isLastOverallNode && !hasPendingApprovals;
+      const isThinkingActive = isTurnActive && isLastOverallNode;
       return (
         <TimelineStep
           key={node.id}
@@ -416,7 +415,7 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
 
   const renderedFlatNodes = nodes.map((node, idx) => {
     const isLastNode = idx === nodes.length - 1;
-    const showConnector = !isPrecision && (!isLastNode || hasPendingApprovals);
+    const showConnector = !isPrecision && !isLastNode;
     const inner = renderTimelineNode(node, showConnector);
     if (!inner) return null;
 
@@ -440,7 +439,7 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
 
   const renderedQuietSegments = segments.map((segment, segIdx) => {
     const isLastSegment = segIdx === segments.length - 1;
-    const hasTrailingAfterSegment = !isLastSegment || hasPendingApprovals;
+    const hasTrailingAfterSegment = !isLastSegment;
 
     if (segment.kind !== 'tool_group') {
       return renderTimelineNode(segment.node, hasTrailingAfterSegment);
@@ -518,13 +517,6 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
         {editorialExpanded ? (
           <div className="mt-2 flex flex-col border-t border-border/55 pt-2">
             {renderedFlatNodes}
-            {hasPendingApprovals && pendingApprovals ? (
-              <ApprovalDock approvals={pendingApprovals} variant="timeline" />
-            ) : null}
-          </div>
-        ) : hasPendingApprovals && pendingApprovals ? (
-          <div className="mt-2 border-t border-border/55 pt-2">
-            <ApprovalDock approvals={pendingApprovals} variant="timeline" />
           </div>
         ) : null}
       </div>
@@ -539,10 +531,6 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
       className={cn('flex flex-col', isPrecision && 'gap-1.5', className)}
     >
       {isPrecision ? renderedFlatNodes : renderedQuietSegments}
-
-      {hasPendingApprovals && pendingApprovals ? (
-        <ApprovalDock approvals={pendingApprovals} variant="timeline" />
-      ) : null}
     </div>
   );
 });

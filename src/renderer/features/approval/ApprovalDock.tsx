@@ -25,13 +25,14 @@ export interface ApprovalDockProps {
   approvals?: readonly PendingApproval__Output[];
   /**
    * 展示形态模式：
-   * - `'timeline'`：直接作为 `ActivityTimeline` 尾部的内联节点渲染（带左侧 1px 竖线）；
-   * - `'dock'`：当审批归属于 Turn 之外时，作为输入栏上方的独立停靠面板渲染；
-   * - `'rim'`：复用 {@link DockedRim} 贴合于 `ComposerBar` 输入卡片顶沿的融合式顶沿托盘（`workRimSlot`，无外层缝隙，与 `DockedPlanRimBar`/`WorkRimBar` 同源家族语言）。
+   * - `'rim'`：复用 {@link DockedRim} 贴合于 `ComposerBar` 输入卡片顶沿的融合式顶沿托盘（`workRimSlot`，无外层缝隙，与 `DockedPlanRimBar`/`WorkRimBar` 同源家族语言）；
+   * - `'dock'`：脱离输入舱时的独立停靠面板渲染。
    *
-   * @defaultValue 'timeline'
+   * 全部权限审批严禁内联插入对话时间轴正文，统一收口于输入舱顶沿或独立停靠位。
+   *
+   * @defaultValue 'rim'
    */
-  variant?: 'timeline' | 'dock' | 'rim';
+  variant?: 'rim' | 'dock';
   /**
    * 是否为当前列表首条未决审批启用全局键盘快捷键（`Mod+Enter` 允许、`Escape` 拒绝）。
    * 当焦点位于 `<textarea>`、`<input>` 或 `contentEditable` 元素内时自动让位输入而不拦截。
@@ -60,10 +61,10 @@ export interface ApprovalDockProps {
  * `[Renderer]` 渲染待审批权限请求列表并协调本端/远端 First-Decision-Wins 原位收敛动效。
  *
  * @remarks
- * 本组件支持两种渲染定位：在时间轴尾部内联展示（`variant="timeline"`，外层通常位于 `role="list"`
- * 容器内部）或悬浮于输入区上方（`variant="dock"`）。当本地提交裁决或检测到远端客户端抢先仲裁
+ * 全部权限审批统一呈现于 `ComposerBar` 顶沿融合式 `DockedRim` 托盘（`variant="rim"`，默认）或独立停靠位
+ * （`variant="dock"`），绝不内联插进对话时间轴正文打断阅读流。当本地提交裁决或检测到远端客户端抢先仲裁
  * （条目从 `pendingApprovals` 移除且时间轴出现对应 `approval_resolved` 项）时，动作面板会在
- * 150ms 内淡出缩收，并就地收敛为单行 `ApprovalResolvedBanner`；当动画模式为 `'off'` 或
+ * 150ms 内淡出缩收，并交接给时间轴中的单行 `ApprovalResolvedBanner` 历史记录；当动画模式为 `'off'` 或
  * 窗口不可见时立即跳过过渡。组件内部维护的所有收敛定时器均会在卸载时统一清理。
  *
  * @param props - 组件属性，参见 {@link ApprovalDockProps}
@@ -71,7 +72,7 @@ export interface ApprovalDockProps {
  */
 export function ApprovalDock({
   approvals: propApprovals,
-  variant = 'timeline',
+  variant = 'rim',
   enableShortcuts = true,
   onResolve,
   className,
@@ -258,11 +259,11 @@ export function ApprovalDock({
 
     for (const [approvalId, conv] of Object.entries(convergingMap)) {
       if (seen.has(approvalId)) continue;
-      // 在时间轴模式中若权威已裁决项已经进入 Turn 时间轴且局部动画已转入 converged，则隐藏瞬态外壳以防重行。
+      // 当权威已裁决记录已进入时间轴且局部淡出已收敛时，立即释放顶沿托盘以便无缝切回计划条/脉搏条。
       const alreadyInTimeline = storeItems.some(
         (item) => item.kind === 'approval_resolved' && item.approvalId === approvalId,
       );
-      if (variant === 'timeline' && alreadyInTimeline && conv.phase === 'converged') {
+      if (variant === 'rim' && alreadyInTimeline && conv.phase === 'converged') {
         continue;
       }
       entries.push({ approval: conv.approval, converging: conv });
@@ -272,31 +273,6 @@ export function ApprovalDock({
   }, [activeApprovals, convergingMap, storeItems, variant]);
 
   if (combinedList.length === 0) return null;
-
-  if (variant === 'rim') {
-    return (
-      <DockedRim
-        tone="amber"
-        data-slot="approval-rim-dock"
-        data-approval-count={combinedList.length}
-        className={className}
-      >
-        <div className="max-h-[340px] divide-y divide-border/60 overflow-y-auto">
-          {combinedList.map((entry, idx) => (
-            <ApprovalItem
-              key={entry.approval.approvalId}
-              approval={entry.approval}
-              variant="rim"
-              showConnector={false}
-              isPrimaryShortcutTarget={enableShortcuts && idx === 0 && !entry.converging}
-              converging={entry.converging}
-              onDecide={handleDecide}
-            />
-          ))}
-        </div>
-      </DockedRim>
-    );
-  }
 
   if (variant === 'dock') {
     return (
@@ -320,18 +296,25 @@ export function ApprovalDock({
   }
 
   return (
-    <div data-slot="approval-timeline-group" className={cn('flex flex-col', className)}>
-      {combinedList.map((entry, idx) => (
-        <ApprovalItem
-          key={entry.approval.approvalId}
-          approval={entry.approval}
-          variant="timeline"
-          showConnector={idx < combinedList.length - 1}
-          isPrimaryShortcutTarget={enableShortcuts && idx === 0 && !entry.converging}
-          converging={entry.converging}
-          onDecide={handleDecide}
-        />
-      ))}
-    </div>
+    <DockedRim
+      tone="amber"
+      data-slot="approval-rim-dock"
+      data-approval-count={combinedList.length}
+      className={className}
+    >
+      <div className="max-h-[340px] divide-y divide-border/60 overflow-y-auto">
+        {combinedList.map((entry, idx) => (
+          <ApprovalItem
+            key={entry.approval.approvalId}
+            approval={entry.approval}
+            variant="rim"
+            showConnector={false}
+            isPrimaryShortcutTarget={enableShortcuts && idx === 0 && !entry.converging}
+            converging={entry.converging}
+            onDecide={handleDecide}
+          />
+        ))}
+      </div>
+    </DockedRim>
   );
 }

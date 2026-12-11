@@ -846,10 +846,12 @@ describe('DESIGN.md §8 workbench UI refinements', () => {
       elicitationUrl: '',
     };
     const shortHtml = renderToStaticMarkup(
-      <ApprovalDock approvals={[shortApproval]} variant="timeline" enableShortcuts={false} />,
+      <ApprovalDock approvals={[shortApproval]} variant="rim" enableShortcuts={false} />,
     );
+    expect(shortHtml).toContain('data-slot="approval-rim-dock"');
     expect(shortHtml).toContain('data-slot="approval-panel"');
-    expect(shortHtml).toContain('rounded-xl');
+    expect(shortHtml).toContain('rounded-t-xl');
+    expect(shortHtml).toContain('backdrop-blur-sm');
     expect(shortHtml).toContain('申请执行终端命令');
     expect(shortHtml).toContain('data-slot="status-micro-badge"');
     expect(shortHtml).not.toContain('data-slot="status-spine"');
@@ -865,7 +867,7 @@ describe('DESIGN.md §8 workbench UI refinements', () => {
       }),
     };
     const longHtml = renderToStaticMarkup(
-      <ApprovalDock approvals={[longApproval]} variant="timeline" enableShortcuts={false} />,
+      <ApprovalDock approvals={[longApproval]} variant="rim" enableShortcuts={false} />,
     );
     expect(longHtml).toContain('data-slot="approval-cmd-expand-toggle"');
     expect(longHtml).toContain('展开完整指令（共 5 行）');

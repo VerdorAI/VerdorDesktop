@@ -43,7 +43,7 @@ export const WorkRimBar: React.FC<WorkRimBarProps> = React.memo(function WorkRim
   const [aborting, setAborting] = React.useState(false);
 
   const isRunning = activeTurn?.status === 'running';
-  // 待审批已由时间轴末端内嵌 ApprovalDock 直显，此处主动让位避免重复堆叠。
+  // 待审批已由输入舱顶沿融合式 ApprovalDock(variant="rim") 接管，此处主动让位避免重复堆叠。
   const hasPendingApproval = pendingApprovals.length > 0;
   const visible = isRunning && !hasPendingApproval;
   const { nowMs } = useLiveTurnClock(visible, lastFrameReceivedUnixMs);

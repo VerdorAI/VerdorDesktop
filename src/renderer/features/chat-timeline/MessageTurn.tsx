@@ -20,7 +20,6 @@ import {
 } from 'lucide-react';
 import type {
   HarnessCapabilities__Output,
-  PendingApproval__Output,
   RollbackMode,
   TurnCheckpointSummary__Output,
 } from '@shared/types/index';
@@ -36,8 +35,6 @@ import type {
 } from '@/entities/timeline/index';
 import {
   AskUserQuestionCard,
-  isAskUserQuestionToolName,
-  parseAskUserQuestionApproval,
   parseAskUserQuestionInput,
   parseAskUserQuestionReplyMessage,
   stripRedundantAskQuestionFallbackText,
@@ -133,8 +130,6 @@ export interface MessageTurnProps {
   isHydrated?: boolean;
   /** 会话级共享已动画步骤 ID 集合，用于跨虚拟滚动卸载/重挂载去重动画。 */
   animatedStepIds?: Set<string>;
-  /** 归属于当前轮次、且需锚定在时间轴尾部的待审批请求列表。 */
-  pendingApprovals?: readonly PendingApproval__Output[];
   /** 当前会话所在节点/引擎的能力位图，用于门控「检查点」等特性按钮。 */
   capabilities?: HarnessCapabilities__Output | null;
   /** 点击任意文件变更计数时触发的自定义回调；未传入时回退打开右侧检查器 Diff 视图。 */
@@ -179,7 +174,6 @@ export const MessageTurn = React.memo(function MessageTurn({
   isLatestTurn = false,
   isHydrated = false,
   animatedStepIds,
-  pendingApprovals,
   blockedQuestionToolIds,
   onSubmitQuestionReply,
   capabilities,
@@ -200,12 +194,6 @@ export const MessageTurn = React.memo(function MessageTurn({
   const [submittedQuestionIds, setSubmittedQuestionIds] = React.useState<readonly string[]>([]);
 
   const segments = React.useMemo(() => groupTurnSegments(turn.items), [turn.items]);
-  const lastActivityIdx = React.useMemo(() => {
-    for (let i = segments.length - 1; i >= 0; i--) {
-      if (segments[i].kind === 'activity') return i;
-    }
-    return -1;
-  }, [segments]);
 
   const turnAskQuestions = React.useMemo<readonly ParsedAskUserQuestion[]>(() => {
     const list: ParsedAskUserQuestion[] = [];
@@ -214,14 +202,8 @@ export const MessageTurn = React.memo(function MessageTurn({
       const parsed = parseAskUserQuestionInput(item.toolName, item.inputJson);
       if (parsed) list.push(parsed);
     }
-    if (pendingApprovals) {
-      for (const approval of pendingApprovals) {
-        const parsed = parseAskUserQuestionApproval(approval);
-        if (parsed) list.push(parsed);
-      }
-    }
     return list;
-  }, [pendingApprovals, turn.items]);
+  }, [turn.items]);
 
   const assistantPlainText = React.useMemo(() => {
     return turn.items
@@ -262,7 +244,6 @@ export const MessageTurn = React.memo(function MessageTurn({
     useWorkspaceStore.getState().openRightSideForCheckpoint(turn.turnId, 0);
   }, [canRollbackFiles, checkpointEval.supported, onOpenCheckpoints, turn.turnId]);
 
-  const hasPendingApprovals = Boolean(pendingApprovals && pendingApprovals.length > 0);
   const pendingQuestion = React.useMemo(() => {
     if (!isLatestTurn) return null;
     for (let i = turn.items.length - 1; i >= 0; i--) {
@@ -277,28 +258,13 @@ export const MessageTurn = React.memo(function MessageTurn({
       ) {
         continue;
       }
-      if (
-        pendingApprovals?.some(
-          (approval) =>
-            approval.toolCallId === tool.toolCallId ||
-            isAskUserQuestionToolName(approval.toolName),
-        )
-      ) {
-        continue;
-      }
       const parsed = parseAskUserQuestionInput(tool.toolName, tool.inputJson);
       if (parsed) {
         return { tool, parsed };
       }
     }
     return null;
-  }, [
-    blockedQuestionToolIds,
-    isLatestTurn,
-    pendingApprovals,
-    submittedQuestionIds,
-    turn.items,
-  ]);
+  }, [blockedQuestionToolIds, isLatestTurn, submittedQuestionIds, turn.items]);
 
   const handleSubmitPendingQuestion = React.useCallback(
     async (submission: AskUserQuestionSubmission) => {
@@ -348,7 +314,7 @@ export const MessageTurn = React.memo(function MessageTurn({
 
   const showFooterActions = !isActiveTurn && assistantPlainText.length > 0;
 
-  if (segments.length === 0 && !hasPendingApprovals) {
+  if (segments.length === 0) {
     return null;
   }
 
@@ -680,12 +646,10 @@ export const MessageTurn = React.memo(function MessageTurn({
         }
 
         if (seg.kind === 'activity') {
-          const attachPendingHere = hasPendingApprovals && idx === lastActivityIdx;
           const timeline = (
             <ActivityTimeline
               key={seg.id}
               nodes={seg.nodes}
-              pendingApprovals={attachPendingHere ? pendingApprovals : undefined}
               isTurnActive={isActiveTurn}
               isHydrated={isHydrated}
               chatStageStyle={chatStageStyle}
@@ -743,35 +707,6 @@ export const MessageTurn = React.memo(function MessageTurn({
         );
         return isPrecision ? renderPrecisionRow(seg.item.id, 'SYS', systemNode) : systemNode;
       })}
-
-      {/* 当存在归属本轮次的待审批请求但前面尚无活动节点时，单独挂接一行尾部时间轴承载审批面板。 */}
-      {hasPendingApprovals && lastActivityIdx === -1 ? (
-        isPrecision ? (
-          renderPrecisionRow(
-            'pending-approvals-tail',
-            'WAIT',
-            <ActivityTimeline
-              nodes={[]}
-              pendingApprovals={pendingApprovals}
-              isTurnActive={isActiveTurn}
-              isHydrated={isHydrated}
-              chatStageStyle={chatStageStyle}
-              animatedStepIds={animatedStepIds}
-              onOpenDiff={onOpenDiff}
-            />,
-          )
-        ) : (
-          <ActivityTimeline
-            nodes={[]}
-            pendingApprovals={pendingApprovals}
-            isTurnActive={isActiveTurn}
-            isHydrated={isHydrated}
-            chatStageStyle={chatStageStyle}
-            animatedStepIds={animatedStepIds}
-            onOpenDiff={onOpenDiff}
-          />
-        )
-      ) : null}
 
       {pendingQuestion ? (
         <div className={cn(isPrecision && 'sm:pl-[90px]')}>

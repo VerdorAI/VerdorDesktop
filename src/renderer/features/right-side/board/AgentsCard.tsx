@@ -255,14 +255,16 @@ export function AgentsCard({
               const isCancelling = Boolean(cancelKey && cancellingIds[cancelKey]);
               const isExternal = agent.kind === 'external_subagent';
               const canCancelExternal = Boolean(isExternal && agent.subagentId && agent.canCancel && isActive);
-              const inspectId = !agent.sessionId ? agent.subagentId || agent.id : '';
+              const inspectId = !agent.sessionId && !agent.isSubSession ? agent.subagentId || agent.id : '';
               const isInspecting = Boolean(inspectId && activeSubagentId && activeSubagentId === inspectId);
               const isFresh = Boolean(freshIds[agent.id]);
               const purposeText = agent.latestActivity || agent.spawnPurpose || agent.hint;
-              const kindChip = agent.agentType
+              const kindChip = agent.isSubSession
                 ? agent.agentType
-                : agent.isSubSession
-                  ? '子会话'
+                  ? `子会话 · ${agent.agentType}`
+                  : '子会话'
+                : agent.agentType
+                  ? agent.agentType
                   : '子代理';
 
               const handleRowActivate = () => {

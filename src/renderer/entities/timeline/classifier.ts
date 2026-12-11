@@ -45,18 +45,36 @@ function extractToolBaseName(normalizedToolName: string): string {
   return candidate.trim();
 }
 
-const DIRECT_SUBAGENT_TOOL_NAMES = new Set([
-  'invoke_subagent',
-  'spawn_agent',
+const DIRECT_SUBSESSION_TOOL_NAMES = new Set([
   'spawn_subsession',
   'create_subsession',
   'create_sub_session',
+  'sub_session',
+]);
+
+const DIRECT_SUBAGENT_TOOL_NAMES = new Set([
+  'invoke_subagent',
+  'spawn_agent',
   'codebase_investigator',
   'subagent',
   'sub_agent',
-  'sub_session',
   'task',
 ]);
+
+/**
+ * 判断工具调用是否属于幽篁内置 SubSession 子会话创建操作（如 `spawn_subsession`、`create_subsession`）。
+ */
+export function isSubSessionCreationToolCall(toolName: string): boolean {
+  const normalized = (toolName || '').trim().toLowerCase();
+  if (!normalized) return false;
+  const baseName = extractToolBaseName(normalized);
+  if (DIRECT_SUBSESSION_TOOL_NAMES.has(baseName)) {
+    return true;
+  }
+  const firstWord = normalized.split(/\s+/)[0]?.replace(/[:;,]+$/, '') ?? '';
+  const firstBase = extractToolBaseName(firstWord);
+  return DIRECT_SUBSESSION_TOOL_NAMES.has(firstBase);
+}
 
 function hasSubagentInputHint(input: JsonRecord | null): boolean {
   if (!input) return false;
@@ -199,9 +217,21 @@ function extractSubagentMetadata(
   ]);
   const model = readStringField(input, ['Model', 'model', 'model_id', 'modelId']);
   const childId = linkedSubagentId?.trim() || extractChildIdFromOutput(output);
+  const parsedOutput = safeParseJson(output);
+  const outputTitle = readStringField(parsedOutput, ['title', 'Title']);
+  const mountedRepos = Array.isArray(parsedOutput?.mounted_repos)
+    ? (parsedOutput.mounted_repos as unknown[])
+    : [];
+  const hasOutputWorktree = mountedRepos.some(
+    (entry) =>
+      Boolean(entry && typeof entry === 'object' && (entry as JsonRecord).is_worktree === true),
+  );
+  const isolatedWorktree =
+    input?.isolated_worktree === true || input?.isolatedWorktree === true || hasOutputWorktree;
 
-  const effectiveRole = role && role.length <= 64 ? role : '';
-  const effectivePrompt = prompt || (role && role.length > 64 ? role : '');
+  const resolvedRole = role || outputTitle;
+  const effectiveRole = resolvedRole && resolvedRole.length <= 64 ? resolvedRole : '';
+  const effectivePrompt = prompt || (resolvedRole && resolvedRole.length > 64 ? resolvedRole : '');
 
   return {
     ...(effectiveRole ? { role: effectiveRole } : {}),
@@ -209,6 +239,7 @@ function extractSubagentMetadata(
     ...(effectivePrompt ? { prompt: effectivePrompt } : {}),
     ...(model && model !== 'inherit' ? { model } : {}),
     ...(childId ? { childId } : {}),
+    ...(isolatedWorktree ? { isolatedWorktree: true } : {}),
   };
 }
 
@@ -534,6 +565,22 @@ export function classifyActivityStep(
     };
   }
 
+  if (isSubSessionCreationToolCall(toolName)) {
+    const subsession = extractSubagentMetadata(input, output, options?.linkedSubagentId);
+    const titlePart = subsession.role || '';
+    const promptSummary = subsession.prompt ? compactSingleLine(subsession.prompt, 72) : '';
+    const target =
+      titlePart && promptSummary && !promptSummary.startsWith(titlePart)
+        ? `${titlePart} · ${promptSummary}`
+        : titlePart || promptSummary || '子会话';
+    return {
+      verb: 'subsession',
+      verbLabel: ACTIVITY_VERB_LABELS.subsession,
+      target,
+      subagent: subsession,
+    };
+  }
+
   if (isSubagentToolCall(toolName, input, options)) {
     const subagent = extractSubagentMetadata(input, output, options?.linkedSubagentId);
     const titlePart = subagent.role || subagent.agentType || '';
@@ -565,7 +612,17 @@ export function classifyActivityStep(
   } else if (verb === 'exec') {
     target = command || toolName;
   } else {
-    target = filePath || query || command || toolName;
+    const baseName = extractToolBaseName(normalizedName);
+    if (baseName === 'message_subsession') {
+      const msg = compactSingleLine(readStringField(input, ['message', 'prompt', 'text']), 64);
+      target = msg ? `向子会话发送消息 · ${msg}` : '向子会话发送消息';
+    } else if (baseName === 'cancel_subsession') {
+      target = '中止子会话';
+    } else if (baseName === 'list_subsessions') {
+      target = '查看子会话列表';
+    } else {
+      target = filePath || query || command || toolName;
+    }
   }
 
   return {

@@ -63,8 +63,8 @@ export interface ConvergingApprovalState {
 export interface ApprovalItemProps {
   /** 待审批请求条目快照。 */
   approval: PendingApproval__Output;
-  /** 渲染形态：`'timeline'` 嵌入时间轴节点并带左竖线，`'dock'` 作为底部独立浮动停靠项，`'rim'` 贴合输入卡片顶沿的融合式 `DockedRim` 托盘项。 */
-  variant: 'timeline' | 'dock' | 'rim';
+  /** 渲染形态：`'rim'` 贴合输入卡片顶沿的融合式 `DockedRim` 托盘项，`'dock'` 作为独立停靠项。 */
+  variant: 'rim' | 'dock';
   /** 是否在图标下方绘制垂直时间轴连线（仅 `variant="timeline"` 生效）。 */
   showConnector: boolean;
   /** 是否作为当前首个待审批项展示 `Mod+Enter` / `Esc` 键盘快捷键提示徽章。 */
@@ -304,12 +304,14 @@ export function ApprovalItem({
       timestampUnixMs: Date.now(),
     };
     return (
-      <ApprovalResolvedBanner
-        item={resolvedItem}
-        targetLabel={headerTarget}
-        variant={variant === 'timeline' ? 'timeline' : 'banner'}
-        showConnector={showConnector}
-      />
+      <div className={cn(variant === 'rim' && 'px-3.5 py-2')}>
+        <ApprovalResolvedBanner
+          item={resolvedItem}
+          targetLabel={headerTarget}
+          variant="banner"
+          showConnector={showConnector}
+        />
+      </div>
     );
   }
 
@@ -642,7 +644,17 @@ export function ApprovalItem({
       >
         <DockedRimRow className="py-1.5 text-[11.5px]">
           <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-            <ShieldAlert className="size-3.5 shrink-0 text-amber" strokeWidth={1.85} aria-hidden="true" />
+            {mountApproval ? (
+              mountApproval.action === 'switch_worktree' ? (
+                <GitBranch className="size-3.5 shrink-0 text-primary" strokeWidth={1.8} aria-hidden="true" />
+              ) : mountApproval.action === 'detach' ? (
+                <FolderMinus className="size-3.5 shrink-0 text-amber" strokeWidth={1.8} aria-hidden="true" />
+              ) : (
+                <FolderPlus className="size-3.5 shrink-0 text-primary" strokeWidth={1.8} aria-hidden="true" />
+              )
+            ) : (
+              <ShieldAlert className="size-3.5 shrink-0 text-amber" strokeWidth={1.85} aria-hidden="true" />
+            )}
             {isSubSessionApproval ? (
               <span
                 data-slot="approval-subsession-badge"
@@ -666,10 +678,15 @@ export function ApprovalItem({
                 <span>父子联动扩权</span>
               </span>
             ) : null}
-            <span className="text-muted-foreground/55" aria-hidden="true">
-              ·
-            </span>
+            {isSubSessionApproval || isExternalSubagentApproval ? (
+              <span className="text-muted-foreground/55" aria-hidden="true">
+                ·
+              </span>
+            ) : null}
             <span className="truncate font-medium text-foreground">{headerTitle}</span>
+            {!isSubSessionApproval && !isExternalSubagentApproval && !mountApproval && !askQuestionMeta ? (
+              <StatusMicroBadge tone="amber">待审批</StatusMicroBadge>
+            ) : null}
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
@@ -807,25 +824,11 @@ export function ApprovalItem({
     </div>
   );
 
-  if (variant === 'dock') {
-    return (
-      <div
-        data-slot="approval-dock-item"
-        data-approval-id={approval.approvalId}
-        className="w-full"
-      >
-        {actionPanel}
-      </div>
-    );
-  }
-
-  // 待审批期间卡片直接铺满走廊呈现（语义图标与标题收口于卡片内部），仅在收敛完成后转入时间轴行
   return (
     <div
-      role="listitem"
-      data-slot="approval-timeline-node"
+      data-slot="approval-dock-item"
       data-approval-id={approval.approvalId}
-      className={cn('w-full', showConnector ? 'pb-3.5' : 'pb-0.5')}
+      className="w-full"
     >
       {actionPanel}
     </div>

@@ -30,6 +30,7 @@ export type ActivityVerbKind =
   | 'edit'
   | 'exec'
   | 'subagent'
+  | 'subsession'
   | 'git_commit'
   | 'git_push'
   | 'git_switch_repo'
@@ -58,6 +59,7 @@ export const ACTIVITY_VERB_LABELS: Readonly<Record<ActivityVerbKind, ActivityVer
     edit: { active: '编辑中', done: '已编辑' },             // 编辑、写入或补丁修改文件
     exec: { active: '执行中', done: '已执行' },             // 运行终端或 Shell 命令
     subagent: { active: '创建子代理中', done: '已创建子代理' }, // 启动或派发子代理协同执行任务
+    subsession: { active: '创建子会话中', done: '已创建子会话' }, // 派生幽篁内置单层 SubSession 子会话
     git_commit: { active: '提交中', done: '已提交' },       // Git 提交变更专项事件
     git_push: { active: '推送中', done: '已推送' },         // Git 推送分支至远端专项事件
     git_switch_repo: { active: '切换仓库中', done: '已切换仓库' }, // Git 切换仓库/分支/Worktree 事件
@@ -173,6 +175,8 @@ export interface SubagentStepMetadata {
   readonly model?: string;
   /** 从返回载荷提取出的关联子代理或子会话标识（如 `conversationId`、`agentId`、`subSessionId`）。 */
   readonly childId?: string;
+  /** 子会话是否启用隔离 Git 工作树（仅 `subsession` 派生时有效）。 */
+  readonly isolatedWorktree?: boolean;
 }
 
 /**

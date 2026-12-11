@@ -8,6 +8,7 @@ import {
   FileDiff,
   FileText,
   FolderOpen,
+  GitBranch,
   Lightbulb,
   Loader2,
   MessageCircleQuestion,
@@ -456,33 +457,44 @@ export const TimelineStep = React.memo(function TimelineStep({
     );
   }
 
-  // 分支 2.5：子代理创建节点（过程时间轴仅安静表达「已创建子代理」，所有交互统一收口到右侧实况看板）
-  if (verb === 'subagent') {
+  // 分支 2.5：子代理 / 子会话创建节点（过程时间轴仅安静表达「已创建子代理 / 已创建子会话」，所有交互统一收口到右侧实况看板）
+  if (verb === 'subagent' || verb === 'subsession') {
+    const isSubSession = verb === 'subsession';
     const subMeta = tool.activity.subagent;
-    const extSub = linkedExternalSubagent;
+    const extSub = isSubSession ? null : linkedExternalSubagent;
     const roleTitle =
       extSub?.title?.trim() ||
       subMeta?.role?.trim() ||
       subMeta?.agentType?.trim() ||
-      '子代理';
-    const typeTag =
-      subMeta?.agentType &&
-      subMeta.agentType.trim().toLowerCase() !== roleTitle.trim().toLowerCase()
+      (isSubSession ? '子会话' : '子代理');
+    const typeTag = isSubSession
+      ? subMeta?.isolatedWorktree
+        ? '隔离工作树'
+        : ''
+      : subMeta?.agentType &&
+          subMeta.agentType.trim().toLowerCase() !== roleTitle.trim().toLowerCase()
         ? subMeta.agentType.trim()
         : '';
     const promptFull = (subMeta?.prompt || extSub?.description || '').trim();
     const promptSummary = compactOneLineText(promptFull, 64);
     const subVerbText = isRunning ? tool.activity.verbLabel.active : tool.activity.verbLabel.done;
     const durationText = !isRunning ? formatDurationMs(tool.durationMs) : '';
+    const childEntityId = (
+      extSub?.subagentId ||
+      tool.linkedSubagentId ||
+      subMeta?.childId ||
+      tool.id
+    ).trim();
 
     return (
       <m.div
         ref={enterMotion.ref}
         role="listitem"
         data-slot="timeline-step"
-        data-step-verb="subagent"
+        data-step-verb={verb}
         data-step-expandable="false"
-        data-subagent-id={(extSub?.subagentId || tool.linkedSubagentId || subMeta?.childId || tool.id).trim()}
+        data-subagent-id={!isSubSession ? childEntityId : undefined}
+        data-subsession-id={isSubSession ? childEntityId : undefined}
         initial={enterMotion.initial}
         animate={enterMotion.animate}
         transition={enterMotion.transition}
@@ -495,6 +507,8 @@ export const TimelineStep = React.memo(function TimelineStep({
               <AlertCircle className="size-3.5 text-destructive" strokeWidth={1.75} />
             ) : isRunning ? (
               <Loader2 className="size-3.5 spin-slow text-primary" strokeWidth={1.75} />
+            ) : isSubSession ? (
+              <GitBranch className="size-3.5 text-primary" strokeWidth={1.75} />
             ) : (
               <Bot className="size-3.5 text-primary" strokeWidth={1.75} />
             )}
@@ -518,7 +532,7 @@ export const TimelineStep = React.memo(function TimelineStep({
             </span>
 
             <span
-              data-slot="subagent-step-role"
+              data-slot={isSubSession ? 'subsession-step-title' : 'subagent-step-role'}
               className="max-w-[14rem] shrink-0 truncate font-medium text-foreground"
             >
               {roleTitle}
@@ -526,7 +540,7 @@ export const TimelineStep = React.memo(function TimelineStep({
 
             {typeTag ? (
               <span
-                data-slot="subagent-step-type"
+                data-slot={isSubSession ? 'subsession-step-tag' : 'subagent-step-type'}
                 className="shrink-0 rounded-md bg-muted/75 px-1.5 py-0.5 text-[11px] text-muted-foreground"
               >
                 {typeTag}
@@ -876,6 +890,8 @@ function renderVerbIcon(
       return <Terminal className="size-3.5 text-primary" strokeWidth={1.75} />;
     case 'subagent':
       return <Bot className="size-3.5 text-primary" strokeWidth={1.75} />;
+    case 'subsession':
+      return <GitBranch className="size-3.5 text-primary" strokeWidth={1.75} />;
     default:
       return <Wrench className="size-3.5 text-muted-foreground" strokeWidth={1.75} />;
   }

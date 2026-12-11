@@ -332,10 +332,16 @@ export function selectLiveOverviewSnapshot(input: LiveOverviewInput): LiveOvervi
     if (item.kind !== 'tool_call') continue;
     const name = item.toolName.toLowerCase();
     const hint = item.activity.target;
+    const isSubSessionTool =
+      item.activity.verb === 'subsession' ||
+      /(?:^|\.|__|:)(?:spawn_subsession|create_subsession|create_sub_session|sub_session)$/.test(
+        name,
+      );
     const isSubagentTool =
+      isSubSessionTool ||
       item.activity.verb === 'subagent' ||
       Boolean(item.linkedSubagentId) ||
-      /(?:^|\.|__|:)(?:invoke_subagent|spawn_subsession|spawn_agent|codebase_investigator|subagent|sub_agent|sub_session|create_subsession|create_sub_session|agent|task)$/.test(
+      /(?:^|\.|__|:)(?:invoke_subagent|spawn_agent|codebase_investigator|subagent|sub_agent|agent|task)$/.test(
         name,
       );
     if (isSubagentTool) {
@@ -378,18 +384,26 @@ export function selectLiveOverviewSnapshot(input: LiveOverviewInput): LiveOvervi
         (typeof args.role === 'string' ? args.role : '') ||
         (typeof args.title === 'string' ? args.title : '') ||
         (typeof args.Title === 'string' ? args.Title : '') ||
+        (typeof result.title === 'string' ? result.title : '') ||
         subMeta?.agentType ||
         (typeof args.TypeName === 'string' ? args.TypeName : '') ||
         (typeof args.agent_type === 'string' ? args.agent_type : '') ||
         (typeof args.subagent_type === 'string' ? args.subagent_type : '');
       const cleanRole = roleCandidate.trim();
-      const agentType = subMeta?.agentType?.trim() || '';
+      const agentType = isSubSessionTool
+        ? subMeta?.isolatedWorktree
+          ? '隔离工作树'
+          : ''
+        : subMeta?.agentType?.trim() || '';
       const promptText = subMeta?.prompt?.trim() || '';
 
       if (linked?.isSubSession) {
-        if (approvals.has(item.toolCallId) && linked.status !== 'approval') {
-          subAgents.set(key, { ...linked, status: 'approval' });
-        }
+        subAgents.set(key, {
+          ...linked,
+          ...(agentType && !linked.agentType ? { agentType } : {}),
+          ...(promptText && !linked.spawnPurpose ? { spawnPurpose: promptText } : {}),
+          status: approvals.has(item.toolCallId) ? 'approval' : linked.status,
+        });
       } else if (linked?.kind === 'external_subagent') {
         const mergedRole =
           linked.role && linked.role !== '子代理' ? linked.role : cleanRole || linked.role;
@@ -403,28 +417,43 @@ export function selectLiveOverviewSnapshot(input: LiveOverviewInput): LiveOvervi
           status: approvals.has(item.toolCallId) ? 'approval' : linked.status,
         });
       } else if (!linked || approvals.has(item.toolCallId)) {
-        const isAsyncSpawnTool =
-          /(?:^|\.|__|:)(?:invoke_subagent|spawn_agent|spawn_subsession)$/.test(name);
-        const derivedStatus: LiveSubAgentItem['status'] = approvals.has(item.toolCallId)
-          ? 'approval'
-          : item.isError
-            ? 'failed'
-            : item.status === 'running'
-              ? 'running'
-              : childId && isAsyncSpawnTool && !isParentTurnSettled
+        // 针对进行中尚未返回 subsession_id 的 spawn_subsession 工具，若子会话列表已通过实时通知入驻则避免双影条目。
+        const duplicateLiveSubSession =
+          isSubSessionTool &&
+          !childId &&
+          Array.from(subAgents.values()).some(
+            (existing) =>
+              existing.isSubSession &&
+              ((cleanRole && existing.role === cleanRole) ||
+                (promptText && existing.spawnPurpose === promptText)),
+          );
+        if (!duplicateLiveSubSession) {
+          const isAsyncSpawnTool =
+            /(?:^|\.|__|:)(?:invoke_subagent|spawn_agent|spawn_subsession|create_subsession|create_sub_session)$/.test(
+              name,
+            );
+          const derivedStatus: LiveSubAgentItem['status'] = approvals.has(item.toolCallId)
+            ? 'approval'
+            : item.isError
+              ? 'failed'
+              : item.status === 'running'
                 ? 'running'
-                : 'done';
-        subAgents.set(key, {
-          id: key,
-          sessionId: linked?.sessionId,
-          kind: 'tool_delegate',
-          role: linked?.role || cleanRole || '子代理',
-          ...(agentType ? { agentType } : {}),
-          status: derivedStatus,
-          hint: promptText || hint,
-          ...(promptText ? { spawnPurpose: promptText } : {}),
-          elapsedLabel: durationLabel(item.durationMs ?? now - item.timestampUnixMs),
-        });
+                : childId && isAsyncSpawnTool && !isParentTurnSettled
+                  ? 'running'
+                  : 'done';
+          subAgents.set(key, {
+            id: key,
+            sessionId: isSubSessionTool ? childId || linked?.sessionId : linked?.sessionId,
+            kind: isSubSessionTool ? 'subsession' : 'tool_delegate',
+            ...(isSubSessionTool ? { isSubSession: true } : {}),
+            role: linked?.role || cleanRole || (isSubSessionTool ? '子会话' : '子代理'),
+            ...(agentType ? { agentType } : {}),
+            status: derivedStatus,
+            hint: promptText || hint,
+            ...(promptText ? { spawnPurpose: promptText } : {}),
+            elapsedLabel: durationLabel(item.durationMs ?? now - item.timestampUnixMs),
+          });
+        }
       }
     }
     if (item.status === 'completed' && !item.isError && /(?:^|\.|__|:)wait_agent$/.test(name)) {

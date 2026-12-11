@@ -460,7 +460,7 @@ describe('ACP SubAgent 分类、状态归约、时间线与实况看板协同', 
     // 验证折叠组摘要使用「委派 2」而非笼统「调用 2」
     const segments = partitionActivityTimelineNodes([parentToolL1, parentToolL3]);
     expect(segments).toHaveLength(1);
-    expect(segments[0].kind === 'tool_group' && segments[0].summary).toBe('委派 2');
+    expect(segments[0].kind === 'tool_group' && segments[0].summary).toBe('子代理 2');
 
     // 验证 TimelineStep 渲染极简无交互单行「已创建子代理」节点（无大卡片、无过程交互按钮、不裸露原始 invoke_subagent）
     useSessionStore.setState((prev) => ({ ...prev, view }));
@@ -489,7 +489,7 @@ describe('ACP SubAgent 分类、状态归约、时间线与实况看板协同', 
         isHydrated: true,
       }),
     );
-    expect(timelineHtml).toContain('委派 2');
+    expect(timelineHtml).toContain('子代理 2');
     expect(timelineHtml).toContain('测试验证员');
 
     // 验证看板 AgentsCard 完整展示外部子代理、「查看」直达入口与高亮「查看中」态
@@ -644,7 +644,7 @@ describe('ACP SubAgent 分类、状态归约、时间线与实况看板协同', 
     expect(subagentHtml).not.toContain('data-slot="approval-panel"');
     expect(subagentHtml).toContain('前往主对话审批');
 
-    // 3. SubSession 会话视图绝不渲染审批卡，仅展示前往主对话审批引导条
+    // 3. SubSession 会话视图绝不渲染审批卡，仅在输入舱顶沿 DockedRim 展示前往主对话审批引导条（绝不插进时间轴正文）
     const subSessionView = {
       ...createEmptySessionViewState(),
       session: makeParentSession({
@@ -674,8 +674,137 @@ describe('ACP SubAgent 分类、状态归约、时间线与实况看板协同', 
       React.createElement(ActiveTurnTail, { animatedStepIds: new Set<string>() }),
     );
     expect(subSessionTailHtml).not.toContain('data-slot="approval-panel"');
-    expect(subSessionTailHtml).toContain('data-slot="subsession-approval-redirect-banner"');
-    expect(subSessionTailHtml).toContain('前往主对话审批');
+    expect(subSessionTailHtml).not.toContain('data-slot="subsession-approval-redirect-banner"');
+
+    const subSessionPageHtml = renderToStaticMarkup(
+      React.createElement(SessionChatPage, { sessionId: 'sess-child-1' }),
+    );
+    expect(subSessionPageHtml).not.toContain('data-slot="approval-panel"');
+    expect(subSessionPageHtml).toContain('data-slot="composer-work-rim-slot"');
+    expect(subSessionPageHtml).toContain('data-slot="subsession-approval-redirect-banner"');
+    expect(subSessionPageHtml).toContain('前往主对话审批');
+
+    // 4. 主会话自身普通工具审批也全部收敛到 ComposerBar 顶沿 DockedRim 托盘，绝不内联插入对话时间轴正文
+    const mainSelfApproval: typeof subApproval = {
+      ...subApproval,
+      approvalId: 'appr-main-bash-1',
+      toolCallId: 'tc-main-bash-1',
+      subagentId: '',
+      subagentTitle: '',
+      originSessionId: '',
+      reason: '执行主对话构建校验',
+    };
+    useSessionStore.setState((prev) => ({
+      ...prev,
+      activeSessionId: 'sess-parent',
+      activeSubagentId: null,
+      activeTurn: null,
+      view: {
+        ...createEmptySessionViewState(),
+        session: makeParentSession(),
+        pendingApprovals: [mainSelfApproval],
+      },
+    }));
+    const mainSelfTailHtml = renderToStaticMarkup(
+      React.createElement(ActiveTurnTail, { animatedStepIds: new Set<string>() }),
+    );
+    expect(mainSelfTailHtml).not.toContain('data-slot="approval-panel"');
+    const mainSelfPageHtml = renderToStaticMarkup(
+      React.createElement(SessionChatPage, { sessionId: 'sess-parent' }),
+    );
+    expect(mainSelfPageHtml).toContain('data-slot="composer-work-rim-slot"');
+    expect(mainSelfPageHtml).toContain('data-slot="approval-rim-dock"');
+    expect(mainSelfPageHtml).toContain('申请执行终端命令');
+    expect(mainSelfPageHtml).toContain('执行主对话构建校验');
+  });
+
+  it('spawn_subsession 工具调用独立归类为「创建子会话」，时间线静默展示并在智能体看板呈现子会话行', () => {
+    const activity = classifyActivityStep(
+      'mcp__verdor__spawn_subsession',
+      JSON.stringify({
+        title: '重构路由模块',
+        prompt: '在隔离工作树中重构路由并补齐单测',
+        isolated_worktree: true,
+      }),
+      JSON.stringify({
+        subsession_id: 'sess-child-spawn-1',
+        title: '重构路由模块',
+        state: 'running',
+      }),
+      null,
+      { recognitionTier: 'heuristic' },
+    );
+
+    expect(activity.verb).toBe('subsession');
+    expect(activity.verbLabel.active).toBe('创建子会话中');
+    expect(activity.verbLabel.done).toBe('已创建子会话');
+    expect(activity.subagent?.role).toBe('重构路由模块');
+    expect(activity.subagent?.childId).toBe('sess-child-spawn-1');
+    expect(activity.subagent?.isolatedWorktree).toBe(true);
+
+    const spawnItem: ToolCallTimelineItem = {
+      id: 'tool-spawn-sub-1',
+      kind: 'tool_call',
+      turnId: 'turn-1',
+      toolCallId: 'tc-spawn-sub-1',
+      toolName: 'mcp__verdor__spawn_subsession',
+      inputJson: JSON.stringify({
+        title: '重构路由模块',
+        prompt: '在隔离工作树中重构路由并补齐单测',
+        isolated_worktree: true,
+      }),
+      output: JSON.stringify({
+        subsession_id: 'sess-child-spawn-1',
+        title: '重构路由模块',
+        state: 'running',
+      }),
+      status: 'completed',
+      isError: false,
+      durationMs: 42,
+      activity,
+      timestampUnixMs: 1765000030000,
+    };
+
+    const stepHtml = renderToStaticMarkup(
+      React.createElement(TimelineStep, {
+        step: { kind: 'tool_call', item: spawnItem },
+        showConnector: false,
+        enterDelayMs: null,
+      }),
+    );
+    expect(stepHtml).toContain('data-step-verb="subsession"');
+    expect(stepHtml).toContain('data-step-expandable="false"');
+    expect(stepHtml).toContain('已创建子会话');
+    expect(stepHtml).toContain('重构路由模块');
+    expect(stepHtml).toContain('隔离工作树');
+    expect(stepHtml).not.toContain('spawn_subsession');
+    expect(stepHtml).not.toContain('<button');
+
+    const snapshot = selectLiveOverviewSnapshot({
+      view: {
+        ...createEmptySessionViewState(),
+        session: makeParentSession(),
+        turnStatus: 'TURN_STATUS_RUNNING',
+        items: [spawnItem],
+      },
+      now: 1765000040000,
+    });
+    expect(snapshot.agentsAndWatchers.subAgents).toHaveLength(1);
+    const boardSub = snapshot.agentsAndWatchers.subAgents[0];
+    expect(boardSub?.kind).toBe('subsession');
+    expect(boardSub?.isSubSession).toBe(true);
+    expect(boardSub?.sessionId).toBe('sess-child-spawn-1');
+    expect(boardSub?.role).toBe('重构路由模块');
+    expect(boardSub?.status).toBe('running');
+
+    const boardHtml = renderToStaticMarkup(
+      React.createElement(AgentsCard, {
+        agents: snapshot.agentsAndWatchers,
+      }),
+    );
+    expect(boardHtml).toContain('重构路由模块');
+    expect(boardHtml).toContain('子会话 · 隔离工作树');
+    expect(boardHtml).toContain('data-subsession-id="sess-child-spawn-1"');
   });
 
   it('session.store.cancelExternalSubagent 向后端发送 CancelSubagentCommand', async () => {
