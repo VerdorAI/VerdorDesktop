@@ -37,6 +37,7 @@ import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { ChatTimeline } from './ChatTimeline';
+import { SubagentConversationView } from './SubagentConversationView';
 import {
   DockedPlanRimBar,
   extractSessionPlanEntries,
@@ -193,9 +194,13 @@ export function SessionChatPage({
   className,
 }: SessionChatPageProps) {
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
+  const activeSubagentId = useSessionStore((s) => s.activeSubagentId);
+  const focusExternalSubagent = useSessionStore((s) => s.focusExternalSubagent);
   const selectSession = useSessionStore((s) => s.selectSession);
   const sendCommand = useSessionStore((s) => s.sendCommand);
   const sessionItems = useSessionStore((s) => s.view.items);
+  const externalSubagents = useSessionStore((s) => s.view.externalSubagents);
+  const loadingSnapshot = useSessionStore((s) => s.loadingSnapshot);
   const committedTurns = useSessionStore((s) => s.committedTurns);
   const pendingApprovals = useSessionStore((s) => s.view.pendingApprovals);
   const sessionSummary = useSessionStore((s) => s.view.session);
@@ -217,9 +222,58 @@ export function SessionChatPage({
 
   const effectiveSessionId = sessionId ?? activeSessionId;
   const sessionKey = (effectiveSessionId || '').trim();
+  const subSessionsForCurrent = useSessionStore((s) =>
+    sessionKey ? s.subSessionsByParentId[sessionKey] : undefined,
+  );
   const pendingDraftPrompt = useSessionStore((s) =>
     sessionKey ? s.pendingForkDraftBySession[sessionKey] : undefined,
   );
+
+  // 当当前会话在运行期间新创建了 SubAgent（外部子代理 / 子会话 / 委派工具）且看板处于关闭或其他 Tab 时，
+  // 被动打开实况看板并唤醒智能体卡片展开，让新 SubAgent 带插入动画落入看板供用户交互。
+  const subagentBaselineSessionRef = React.useRef<string>('');
+  const wasLoadingSnapshotRef = React.useRef<boolean>(loadingSnapshot);
+  const knownSubagentIdsRef = React.useRef<Set<string>>(new Set());
+
+  React.useEffect(() => {
+    const currentIds = new Set<string>();
+    for (const ext of externalSubagents) {
+      if (ext.subagentId) currentIds.add(`ext:${ext.subagentId}`);
+    }
+    for (const sub of subSessionsForCurrent ?? []) {
+      if (sub.sessionId) currentIds.add(`sub:${sub.sessionId}`);
+    }
+    for (const item of sessionItems) {
+      if (item.kind === 'tool_call' && item.activity.verb === 'subagent') {
+        const key = (item.linkedSubagentId || item.activity.subagent?.childId || item.id).trim();
+        if (key) currentIds.add(`tool:${key}`);
+      }
+    }
+
+    // 切换会话或刚完成历史快照水合时仅刷新基线，不对历史旧记录误弹看板。
+    if (
+      !sessionKey ||
+      subagentBaselineSessionRef.current !== sessionKey ||
+      loadingSnapshot ||
+      wasLoadingSnapshotRef.current
+    ) {
+      subagentBaselineSessionRef.current = sessionKey;
+      wasLoadingSnapshotRef.current = loadingSnapshot;
+      knownSubagentIdsRef.current = currentIds;
+      return;
+    }
+
+    let hasNewSubagent = false;
+    for (const id of currentIds) {
+      if (!knownSubagentIdsRef.current.has(id)) {
+        knownSubagentIdsRef.current.add(id);
+        hasNewSubagent = true;
+      }
+    }
+    if (hasNewSubagent) {
+      useUiStore.getState().revealBoardForSubagent();
+    }
+  }, [externalSubagents, loadingSnapshot, sessionItems, sessionKey, subSessionsForCurrent]);
   const sessionFocusRoot = React.useMemo(
     () => resolveSessionFocusWorkspaceRoot(sessionSummary, projectsById, activeMountIdBySession),
     [activeMountIdBySession, projectsById, sessionSummary],
@@ -759,40 +813,50 @@ export function SessionChatPage({
       data-chat-style={chatStageStyle}
       className={cn(
         'relative flex h-full min-h-0 flex-1 flex-col',
-        chatStageStyle === 'quiet-tactile' && 'chat-stage-quiet-glow',
         className,
       )}
     >
-      {chatStageStyle === 'precision-workbench' ? (
-        <TelemetryCapsule planEntries={resolvedPlanEntries} style={telemetryReserveStyle} />
-      ) : null}
+      {activeSubagentId ? (
+        <SubagentConversationView
+          subagentId={activeSubagentId}
+          columnBoardReservePx={floatingBoardColumnReservePx}
+          onOpenDiff={onOpenDiff}
+          onBack={() => focusExternalSubagent(null)}
+        />
+      ) : (
+        <>
+          {chatStageStyle === 'precision-workbench' ? (
+            <TelemetryCapsule planEntries={resolvedPlanEntries} style={telemetryReserveStyle} />
+          ) : null}
 
-      <ChatTimeline
-        hasFloatingPlan={chatStageStyle === 'precision-workbench'}
-        columnBoardReservePx={floatingBoardColumnReservePx}
-        onOpenDiff={onOpenDiff}
-        onOpenCheckpoints={onOpenCheckpoints}
-      />
+          <ChatTimeline
+            hasFloatingPlan={chatStageStyle === 'precision-workbench'}
+            columnBoardReservePx={floatingBoardColumnReservePx}
+            onOpenDiff={onOpenDiff}
+            onOpenCheckpoints={onOpenCheckpoints}
+          />
 
-      <ComposerBar
-        {...composerProps}
-        style={composerReserveStyle}
-        sessionId={effectiveSessionId}
-        workspaceRoot={effectiveWorkspaceRoot}
-        draftMarkup={draftMarkup}
-        syncVersion={syncVersion}
-        onDraftMarkupChange={handleDraftMarkupChange}
-        onLocalQueueEnqueue={handleLocalQueueEnqueue}
-        onAuthRequired={handleAuthRequired}
-        topDockSlot={combinedTopDockSlot}
-        workRimSlot={
-          chatStageStyle !== 'precision-workbench' && hasPlanEntries ? (
-            <DockedPlanRimBar entries={resolvedPlanEntries} />
-          ) : chatStageStyle === 'quiet-tactile' ? (
-            <WorkRimBar />
-          ) : undefined
-        }
-      />
+          <ComposerBar
+            {...composerProps}
+            style={composerReserveStyle}
+            sessionId={effectiveSessionId}
+            workspaceRoot={effectiveWorkspaceRoot}
+            draftMarkup={draftMarkup}
+            syncVersion={syncVersion}
+            onDraftMarkupChange={handleDraftMarkupChange}
+            onLocalQueueEnqueue={handleLocalQueueEnqueue}
+            onAuthRequired={handleAuthRequired}
+            topDockSlot={combinedTopDockSlot}
+            workRimSlot={
+              chatStageStyle !== 'precision-workbench' && hasPlanEntries ? (
+                <DockedPlanRimBar entries={resolvedPlanEntries} />
+              ) : chatStageStyle === 'quiet-tactile' ? (
+                <WorkRimBar />
+              ) : undefined
+            }
+          />
+        </>
+      )}
     </section>
   );
 }

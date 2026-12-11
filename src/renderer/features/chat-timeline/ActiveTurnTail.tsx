@@ -1,4 +1,6 @@
 import * as React from 'react';
+import { ShieldAlert } from 'lucide-react';
+import { isSubSessionSummary } from '@shared/types/index';
 import { deriveLiveActivitySnapshot } from '@/entities/timeline/index';
 import { ApprovalDock } from '@/features/approval/index';
 import { useSessionStore } from '@/stores/session.store';
@@ -43,10 +45,18 @@ export const ActiveTurnTail = React.memo(function ActiveTurnTail({
   onOpenCheckpoints,
 }: ActiveTurnTailProps) {
   const activeTurn = useSessionStore((s) => s.activeTurn);
+  const currentSession = useSessionStore((s) => s.view.session);
   const pendingApprovals = useSessionStore((s) => s.view.pendingApprovals);
   const capabilities = useSessionStore((s) => s.view.capabilities);
   const lastFrameReceivedUnixMs = useSessionStore((s) => s.view.lastFrameReceivedUnixMs);
   const chatStageStyle = useUiStore((s) => s.chatStageStyle);
+
+  // 单焦点审批原则（Attention is all you need）：子会话的权限审查统一在主对话展示与裁决，
+  // 不在子会话时间轴内联弹出 ApprovalDock，仅展示返回主对话处理的轻量引导条。
+  const isViewingSubSession = Boolean(currentSession && isSubSessionSummary(currentSession));
+  const parentSessionId = (currentSession?.parentSessionId || '').trim();
+  const visibleApprovals = isViewingSubSession ? [] : pendingApprovals;
+  const redirectedApprovalCount = isViewingSubSession ? pendingApprovals.length : 0;
 
   const isRunning = activeTurn?.status === 'running';
   const { nowMs } = useLiveTurnClock(
@@ -72,18 +82,18 @@ export const ActiveTurnTail = React.memo(function ActiveTurnTail({
 
   const { attachedApprovals, orphanApprovals } = React.useMemo(() => {
     if (!activeTurn) {
-      return { attachedApprovals: [], orphanApprovals: pendingApprovals };
+      return { attachedApprovals: [], orphanApprovals: visibleApprovals };
     }
-    const attached = pendingApprovals.filter(
+    const attached = visibleApprovals.filter(
       (a) => !a.turnId || a.turnId === activeTurn.turnId,
     );
-    const orphan = pendingApprovals.filter(
+    const orphan = visibleApprovals.filter(
       (a) => Boolean(a.turnId) && a.turnId !== activeTurn.turnId,
     );
     return { attachedApprovals: attached, orphanApprovals: orphan };
-  }, [activeTurn, pendingApprovals]);
+  }, [activeTurn, visibleApprovals]);
 
-  if (!activeTurn && orphanApprovals.length === 0) {
+  if (!activeTurn && orphanApprovals.length === 0 && redirectedApprovalCount === 0) {
     return null;
   }
 
@@ -129,6 +139,31 @@ export const ActiveTurnTail = React.memo(function ActiveTurnTail({
 
       {orphanApprovals.length > 0 ? (
         <ApprovalDock approvals={orphanApprovals} variant="timeline" />
+      ) : null}
+
+      {redirectedApprovalCount > 0 ? (
+        <div
+          role="status"
+          data-slot="subsession-approval-redirect-banner"
+          className="flex items-center justify-between gap-3 rounded-xl border border-amber/40 bg-amber/10 px-3.5 py-2.5 text-[12.5px] text-foreground"
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <ShieldAlert className="size-4 shrink-0 text-amber" strokeWidth={1.75} aria-hidden="true" />
+            <span className="truncate">
+              当前子会话有 {redirectedApprovalCount} 项权限申请已汇聚至主对话，请返回主对话统一裁决
+            </span>
+          </div>
+          {parentSessionId ? (
+            <button
+              type="button"
+              data-slot="subsession-goto-main-approval-btn"
+              onClick={() => void useSessionStore.getState().selectSession(parentSessionId)}
+              className="shrink-0 cursor-pointer rounded-md bg-primary px-2.5 py-1 text-[12px] font-medium text-primary-foreground tx-fast hover:opacity-90"
+            >
+              前往主对话审批
+            </button>
+          ) : null}
+        </div>
       ) : null}
     </div>
   );

@@ -2,6 +2,7 @@ import * as React from 'react';
 import { m, type TargetAndTransition, type Transition } from 'motion/react';
 import {
   AlertCircle,
+  Bot,
   ChevronDown,
   ChevronsUpDown,
   FileDiff,
@@ -20,6 +21,7 @@ import { VerdorMarkdown } from '@/components/markdown';
 import {
   ACTIVITY_VERB_LABELS,
   type ActivityVerbKind,
+  type ExternalSubagentState,
   type MessageTimelineItem,
   type ToolCallTimelineItem,
 } from '@/entities/timeline/index';
@@ -239,11 +241,30 @@ export const TimelineStep = React.memo(function TimelineStep({
   const [expanded, setExpanded] = React.useState(false);
   const enterMotion = useTimelineEnterMotion(enterDelayMs);
   const currentSession = useSessionStore((s) => s.view.session);
+  const externalSubagents = useSessionStore((s) => s.view.externalSubagents);
   const projectsById = useProjectStore((s) => s.projectsById);
   const workspaceRoot = useWorkspaceStore((s) => s.workspaceRoot);
 
   const toolItem = step.kind === 'tool_call' ? step.item : null;
   const toolVerb = toolItem?.activity.verb;
+
+  const linkedExternalSubagent = React.useMemo<ExternalSubagentState | null>(() => {
+    if (!toolItem || toolVerb !== 'subagent') return null;
+    const directId = (toolItem.linkedSubagentId || toolItem.activity.subagent?.childId || '').trim();
+    if (directId) {
+      const matched = externalSubagents.find((item) => item.subagentId === directId);
+      if (matched) return matched;
+    }
+    if (toolItem.toolCallId) {
+      const byParentTc = externalSubagents.find(
+        (item) =>
+          item.parentToolCallId === toolItem.toolCallId ||
+          item.subagentId === `meta:${toolItem.toolCallId}`,
+      );
+      if (byParentTc) return byParentTc;
+    }
+    return null;
+  }, [externalSubagents, toolItem, toolVerb]);
   const rawFilePath = React.useMemo(() => {
     if (!toolItem || (toolVerb !== 'read' && toolVerb !== 'edit')) return '';
     if (toolItem.activity.filePath) return toolItem.activity.filePath;
@@ -427,6 +448,107 @@ export const TimelineStep = React.memo(function TimelineStep({
                 className="truncate font-mono text-[12px] text-muted-foreground/90 tabular"
               >
                 · {compactSummary}
+              </span>
+            ) : null}
+          </div>
+        </div>
+      </m.div>
+    );
+  }
+
+  // 分支 2.5：子代理创建节点（过程时间轴仅安静表达「已创建子代理」，所有交互统一收口到右侧实况看板）
+  if (verb === 'subagent') {
+    const subMeta = tool.activity.subagent;
+    const extSub = linkedExternalSubagent;
+    const roleTitle =
+      extSub?.title?.trim() ||
+      subMeta?.role?.trim() ||
+      subMeta?.agentType?.trim() ||
+      '子代理';
+    const typeTag =
+      subMeta?.agentType &&
+      subMeta.agentType.trim().toLowerCase() !== roleTitle.trim().toLowerCase()
+        ? subMeta.agentType.trim()
+        : '';
+    const promptFull = (subMeta?.prompt || extSub?.description || '').trim();
+    const promptSummary = compactOneLineText(promptFull, 64);
+    const subVerbText = isRunning ? tool.activity.verbLabel.active : tool.activity.verbLabel.done;
+    const durationText = !isRunning ? formatDurationMs(tool.durationMs) : '';
+
+    return (
+      <m.div
+        ref={enterMotion.ref}
+        role="listitem"
+        data-slot="timeline-step"
+        data-step-verb="subagent"
+        data-step-expandable="false"
+        data-subagent-id={(extSub?.subagentId || tool.linkedSubagentId || subMeta?.childId || tool.id).trim()}
+        initial={enterMotion.initial}
+        animate={enterMotion.animate}
+        transition={enterMotion.transition}
+        onAnimationComplete={enterMotion.onAnimationComplete}
+        className={cn('group flex gap-3', className)}
+      >
+        <div className="flex w-5 shrink-0 flex-col items-center">
+          <div className="mt-[3px] flex size-5 items-center justify-center" aria-hidden="true">
+            {tool.isError ? (
+              <AlertCircle className="size-3.5 text-destructive" strokeWidth={1.75} />
+            ) : isRunning ? (
+              <Loader2 className="size-3.5 spin-slow text-primary" strokeWidth={1.75} />
+            ) : (
+              <Bot className="size-3.5 text-primary" strokeWidth={1.75} />
+            )}
+          </div>
+          {showConnector ? <div className="my-1 w-px flex-1 bg-border" /> : null}
+        </div>
+
+        <div className={cn('min-w-0 flex-1', showConnector ? 'pb-3.5' : 'pb-0.5')}>
+          <div className="flex min-w-0 items-center gap-2 text-[13.5px]">
+            <span
+              className={cn(
+                'shrink-0 font-medium',
+                tool.isError
+                  ? 'text-destructive'
+                  : isRunning
+                    ? 'text-primary'
+                    : 'text-foreground/85',
+              )}
+            >
+              {subVerbText}
+            </span>
+
+            <span
+              data-slot="subagent-step-role"
+              className="max-w-[14rem] shrink-0 truncate font-medium text-foreground"
+            >
+              {roleTitle}
+            </span>
+
+            {typeTag ? (
+              <span
+                data-slot="subagent-step-type"
+                className="shrink-0 rounded-md bg-muted/75 px-1.5 py-0.5 text-[11px] text-muted-foreground"
+              >
+                {typeTag}
+              </span>
+            ) : null}
+
+            {promptSummary && promptSummary !== roleTitle ? (
+              <span
+                title={promptFull}
+                className="min-w-0 flex-1 truncate text-[12.5px] text-muted-foreground"
+              >
+                · {promptSummary}
+              </span>
+            ) : null}
+
+            {tool.isError ? (
+              <span className="shrink-0 text-[12px] text-destructive">失败</span>
+            ) : null}
+
+            {durationText ? (
+              <span className="shrink-0 text-[12px] text-muted-foreground/80 tabular">
+                {durationText}
               </span>
             ) : null}
           </div>
@@ -752,9 +874,17 @@ function renderVerbIcon(
       return <Pencil className="size-3.5 text-primary" strokeWidth={1.75} />;
     case 'exec':
       return <Terminal className="size-3.5 text-primary" strokeWidth={1.75} />;
+    case 'subagent':
+      return <Bot className="size-3.5 text-primary" strokeWidth={1.75} />;
     default:
       return <Wrench className="size-3.5 text-muted-foreground" strokeWidth={1.75} />;
   }
+}
+
+function compactOneLineText(raw: string, maxLen: number): string {
+  const cleaned = (raw || '').replace(/\s+/g, ' ').trim();
+  if (!cleaned) return '';
+  return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen - 1)}…` : cleaned;
 }
 
 function formatInputPreview(inputJson: string): string {

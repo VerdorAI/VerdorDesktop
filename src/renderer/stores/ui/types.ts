@@ -293,6 +293,8 @@ export interface UiStoreState {
   floatingOverlayHeightPct: number;
   /** 实况看板外部悬浮宽度像素值（限幅 `[300, 520]`，默认 `356`）。 */
   floatingBoardWidthPx: number;
+  /** 新 SubAgent 出现触发看板被动打开与智能体卡片展开的单调递增信号序号。 */
+  subagentRevealSeq: number;
   /** 右侧双分栏状态数组 `[pane0, pane1]`。 */
   panes: [RightPaneState, RightPaneState];
   /** 最近一次跨分栏页签迁移信号（供 `useBrowserStore` 等订阅者区分关闭与跨栏转移）。 */
@@ -468,6 +470,8 @@ export interface UiStoreState {
   setFloatingBoardWidthPx: (widthPx: number) => void;
   /** 对话冷启动完成进入会话时，按 `boardPlacement` 设置默认展开内部看板或保持悬浮看板并收起残留右侧文件系统。 */
   applySessionStartBoard: () => void;
+  /** 当新 SubAgent 创建时被动打开实况看板（若当前关闭或停留在其他模块），并递增智能体展开信号。 */
+  revealBoardForSubagent: () => void;
 
   /** 在指定分栏打开并激活内置模块页签，自动确保右侧栏可见并强制约束 Sheet 策略。 */
   openModuleInPane: (paneIdx: 0 | 1, moduleId: RightSideModuleId) => void;

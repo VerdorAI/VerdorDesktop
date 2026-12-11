@@ -136,6 +136,8 @@ export interface SessionStoreState {
   loadingTagDefinitions: boolean;
   /** 当前选中并正在监听流式事件的会话 ID；处于新建草稿态时为 `null`。 */
   activeSessionId: string | null;
+  /** 当前在主画布内只读查看的外部子代理 ID（`null` 表示处于主对话视图）。 */
+  activeSubagentId: string | null;
   /** 新建会话草稿态默认绑定的工作区根目录。 */
   draftWorkspaceRoot: string;
   /** 当前会话时间线的完整归约视图状态。 */
@@ -213,6 +215,17 @@ export interface SessionStoreState {
   cancelSubSession: (
     subSessionId: string,
     reason?: string,
+  ) => Promise<SendSessionCommandResponse__Output>;
+  /**
+   * 切入或退出当前会话名下指定外部子代理的只读对话观察视图（传 `null` 返回主对话）。
+   */
+  focusExternalSubagent: (subagentId: string | null) => void;
+  /**
+   * 向底层引擎请求独立中止当前会话名下指定的外部只读子代理（需满足 `canCancel === true`）。
+   */
+  cancelExternalSubagent: (
+    subagentId: string,
+    parentSessionId?: string,
   ) => Promise<SendSessionCommandResponse__Output>;
   /**
    * 切换激活会话：先冲刷旧会话缓冲帧并取消旧会话监听，再拉取快照、恢复状态并挂载新会话流监听。

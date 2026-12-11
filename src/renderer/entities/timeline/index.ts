@@ -70,6 +70,8 @@ export {
   type ApprovalResolvedBannerItem,
   type ContextWindowSummary,
   type DiffStats,
+  type ExternalSubagentActivityStep,
+  type ExternalSubagentState,
   type GitCommitMetadata,
   type GitEventMetadata,
   type GitPushCommitEntry,
@@ -79,12 +81,18 @@ export {
   type RepoContext,
   type SessionUsageSummary,
   type SessionViewState,
+  type SubagentStepMetadata,
   type TimelineItem,
   type TimelineTurn,
   type TimelineTurnStatus,
   type ToolCallTimelineItem,
 } from './types';
-export { classifyActivityStep, parseDiffStats } from './classifier';
+export {
+  classifyActivityStep,
+  isSubagentToolCall,
+  parseDiffStats,
+  type ClassifyActivityOptions,
+} from './classifier';
 export {
   createRendererStreamBatcher,
   type RendererStreamBatcher,
@@ -98,6 +106,7 @@ export {
   mergePendingApprovals,
   parseTimestamp,
 } from './reducer';
+export { buildSubagentTimelineTurn } from './reducer-subagents';
 export { hydrateSessionSnapshot, prependOlderSessionMessages } from './snapshot';
 export {
   deriveLiveActivitySnapshot,

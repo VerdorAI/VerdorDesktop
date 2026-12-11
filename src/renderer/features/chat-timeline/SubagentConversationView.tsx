@@ -1,0 +1,381 @@
+/**
+ * `[Renderer]` 外部只读子代理对话观察视图（`design/0038`）。
+ *
+ * @remarks
+ * 当用户点击主时间线中的子代理委派小卡片或右侧实况看板「智能体」条目时，
+ * 在当前会话主画布内平滑切入本视图：
+ * - **高度复用主对话渲染体系**：直接将外部子代理的同构 `TimelineItem[]` 组装为标准
+ *   {@link TimelineTurn} 交由 {@link MessageTurn} 渲染（复用 `ActivityTimeline`、`TimelineStep`、
+ *   Diff 翻页计数与右侧预览、`GitTimelineItem` 与 `VerdorMarkdown` 正文）；
+ * - **单焦点审批与严格无对话框边界**：所有子代理的权限审批统一收口在主对话（Main）展示与裁决，
+ *   本只读视图绝不渲染 `ApprovalDock` 或 `ComposerBar`，仅在存在待审批时于底部只读栏提示返回主对话处理。
+ */
+
+import * as React from 'react';
+import { ArrowLeft, Bot, Eye, Loader2, ShieldAlert, Square } from 'lucide-react';
+import {
+  buildSubagentTimelineTurn,
+  type ExternalSubagentState,
+  type ToolCallTimelineItem,
+} from '@/entities/timeline/index';
+import { formatDurationMs } from '@/lib/format';
+import { cn } from '@/lib/utils';
+import { useSessionStore } from '@/stores/session.store';
+import { useUiStore } from '@/stores/ui.store';
+import { MessageTurn } from './MessageTurn';
+
+// ==============================
+// 导出属性契约与只读对话观察视图
+// ==============================
+
+export interface SubagentConversationViewProps {
+  /** 待查看的外部子代理标识（L1 `childSessionId`、L2 `meta:<tcID>` 或 L3 派生 ID）。 */
+  readonly subagentId: string;
+  /** 返回顶层主对话视图的回调。 */
+  readonly onBack: () => void;
+  /** 点击任意文件 Diff 计数时的跳转回调（透传给复用的 `MessageTurn`）。 */
+  readonly onOpenDiff?: (filePath?: string) => void;
+  /** 右侧悬浮实况看板处于独立占列模式时需让出的右侧占位宽度（像素）。 */
+  readonly columnBoardReservePx?: number;
+  /** 附加到根容器的样式类名。 */
+  readonly className?: string;
+}
+
+function findMatchingParentTool(
+  items: readonly { readonly kind: string }[],
+  externalSubagents: readonly ExternalSubagentState[],
+  subagentId: string,
+  externalSubagent: ExternalSubagentState | null,
+): ToolCallTimelineItem | null {
+  const candidates: ToolCallTimelineItem[] = [];
+  for (const item of items) {
+    if (item.kind === 'tool_call') {
+      candidates.push(item as ToolCallTimelineItem);
+    }
+  }
+  for (const sub of externalSubagents) {
+    for (const item of sub.items) {
+      if (item.kind === 'tool_call') {
+        candidates.push(item as ToolCallTimelineItem);
+      }
+    }
+  }
+
+  for (const tool of candidates) {
+    if (tool.linkedSubagentId === subagentId) return tool;
+    if (tool.activity.subagent?.childId === subagentId) return tool;
+    if (tool.id === subagentId) return tool;
+    if (externalSubagent?.parentToolCallId && tool.toolCallId === externalSubagent.parentToolCallId) {
+      return tool;
+    }
+    if (subagentId === `meta:${tool.toolCallId}`) return tool;
+  }
+  return null;
+}
+
+/**
+ * `[Renderer]` 复用主对话渲染管线的外部子代理只读观察界面（无输入对话框）。
+ */
+export function SubagentConversationView({
+  subagentId,
+  onBack,
+  onOpenDiff,
+  columnBoardReservePx = 0,
+  className,
+}: SubagentConversationViewProps) {
+  const view = useSessionStore((s) => s.view);
+  const chatStageStyle = useUiStore((s) => s.chatStageStyle);
+  const [cancelling, setCancelling] = React.useState(false);
+
+  const externalSubagent = React.useMemo(
+    () => view.externalSubagents.find((item) => item.subagentId === subagentId) ?? null,
+    [subagentId, view.externalSubagents],
+  );
+
+  const parentTool = React.useMemo(
+    () => findMatchingParentTool(view.items, view.externalSubagents, subagentId, externalSubagent),
+    [externalSubagent, subagentId, view.externalSubagents, view.items],
+  );
+
+  const subTurn = React.useMemo(
+    () =>
+      buildSubagentTimelineTurn({
+        subagentId,
+        externalSubagent,
+        parentTool,
+      }),
+    [externalSubagent, parentTool, subagentId],
+  );
+
+  const subApprovals = React.useMemo(
+    () =>
+      view.pendingApprovals.filter(
+        (approval) =>
+          (approval.subagentId && approval.subagentId === subagentId) ||
+          (parentTool && approval.toolCallId === parentTool.toolCallId),
+      ),
+    [parentTool, subagentId, view.pendingApprovals],
+  );
+
+  React.useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      onBack();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onBack]);
+
+  const rawState = (externalSubagent?.state || '').trim().toLowerCase();
+  const isApproval = rawState === 'requires_action' || subApprovals.length > 0;
+  const isRunning =
+    !isApproval &&
+    (rawState === 'running' || (!externalSubagent && parentTool?.status === 'running'));
+  const isCancelled = rawState === 'cancelled';
+  const isFailed = rawState === 'failed' || rawState === 'error' || Boolean(parentTool?.isError);
+  const isLive = isRunning || isApproval;
+
+  const statusText = isApproval
+    ? '等待审批'
+    : isRunning
+      ? '运行中'
+      : isCancelled
+        ? '已中止'
+        : isFailed
+          ? '失败'
+          : '已完成';
+
+  const roleTitle =
+    externalSubagent?.title?.trim() ||
+    parentTool?.activity.subagent?.role?.trim() ||
+    parentTool?.activity.subagent?.agentType?.trim() ||
+    '子代理';
+  const agentType = parentTool?.activity.subagent?.agentType?.trim() || '';
+  const typeTag =
+    agentType && agentType.toLowerCase() !== roleTitle.toLowerCase() ? agentType : '';
+  const parentTitle = view.session?.title?.trim() || '主对话';
+  const canCancel = Boolean(externalSubagent?.canCancel && isLive);
+  const durationLabel =
+    !isLive && parentTool?.durationMs ? formatDurationMs(parentTool.durationMs) : '';
+
+  const handleCancel = React.useCallback(async () => {
+    if (!externalSubagent || !externalSubagent.canCancel || cancelling) return;
+    setCancelling(true);
+    try {
+      await useSessionStore
+        .getState()
+        .cancelExternalSubagent(externalSubagent.subagentId, view.session?.sessionId);
+      useUiStore.getState().pushToast(`已请求中止子代理「${roleTitle}」`);
+    } catch (err) {
+      useUiStore
+        .getState()
+        .pushToast(
+          `中止子代理失败：${err instanceof Error ? err.message : String(err)}`,
+          'error',
+        );
+    } finally {
+      setCancelling(false);
+    }
+  }, [cancelling, externalSubagent, roleTitle, view.session?.sessionId]);
+
+  const reserveStyle = React.useMemo<React.CSSProperties | undefined>(
+    () =>
+      columnBoardReservePx > 0
+        ? { paddingRight: `${columnBoardReservePx + 24}px` }
+        : undefined,
+    [columnBoardReservePx],
+  );
+
+  const hasVisibleBody = subTurn.items.length > 0;
+  const hasPendingApprovalsInMain = subApprovals.length > 0;
+
+  return (
+    <div
+      data-slot="subagent-conversation-view"
+      data-subagent-id={subagentId}
+      className={cn('flex h-full min-h-0 flex-1 flex-col', className)}
+    >
+      {/* 顶部返回与面包屑状态条 */}
+      <header
+        data-slot="subagent-view-header"
+        style={reserveStyle}
+        className="shrink-0 border-b border-border/65 bg-background/85 px-6 py-2.5 backdrop-blur-sm"
+      >
+        <div className="mx-auto flex w-full max-w-[740px] items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-2 text-[13px]">
+            <button
+              type="button"
+              data-slot="subagent-back-btn"
+              onClick={onBack}
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-[12.5px] font-medium text-muted-foreground tx-fast hover:bg-accent/70 hover:text-foreground"
+            >
+              <ArrowLeft className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+              <span>返回主对话</span>
+            </button>
+
+            <span className="text-border" aria-hidden="true">
+              /
+            </span>
+
+            <span className="hidden max-w-[11rem] truncate text-muted-foreground sm:inline">
+              {parentTitle}
+            </span>
+
+            <span className="hidden text-border sm:inline" aria-hidden="true">
+              /
+            </span>
+
+            <span className="inline-flex min-w-0 items-center gap-1.5 font-medium text-foreground">
+              {isRunning ? (
+                <Loader2 className="size-3.5 shrink-0 spin-slow text-primary" strokeWidth={1.75} />
+              ) : (
+                <Bot
+                  className={cn(
+                    'size-3.5 shrink-0',
+                    isApproval ? 'text-amber' : isFailed ? 'text-destructive' : 'text-primary',
+                  )}
+                  strokeWidth={1.75}
+                />
+              )}
+              <span data-slot="subagent-view-title" className="truncate">
+                {roleTitle}
+              </span>
+            </span>
+
+            {typeTag ? (
+              <span className="shrink-0 rounded-md bg-muted/75 px-1.5 py-0.5 text-[11px] text-muted-foreground">
+                {typeTag}
+              </span>
+            ) : null}
+
+            <span
+              data-slot="subagent-view-status"
+              className={cn(
+                'inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium tabular',
+                isApproval
+                  ? 'bg-amber/12 text-amber'
+                  : isRunning
+                    ? 'bg-primary/10 text-primary'
+                    : isFailed
+                      ? 'bg-destructive/10 text-destructive'
+                      : 'bg-muted/75 text-muted-foreground',
+              )}
+            >
+              {isLive ? (
+                <span
+                  className={cn(
+                    'size-1.5 rounded-full animate-pulse',
+                    isApproval ? 'bg-amber' : 'bg-primary',
+                  )}
+                  aria-hidden="true"
+                />
+              ) : null}
+              <span>{durationLabel ? `${statusText} · ${durationLabel}` : statusText}</span>
+            </span>
+          </div>
+
+          {canCancel ? (
+            <button
+              type="button"
+              data-slot="subagent-view-cancel-btn"
+              disabled={cancelling}
+              onClick={() => void handleCancel()}
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-destructive/30 bg-destructive/8 px-2.5 py-1 text-[12px] font-medium text-destructive tx-fast hover:bg-destructive/15 disabled:opacity-50"
+            >
+              <Square className="size-2.5" strokeWidth={1.75} aria-hidden="true" />
+              <span>{cancelling ? '中止中…' : '中止子代理'}</span>
+            </button>
+          ) : null}
+        </div>
+      </header>
+
+      {/* 中间对话阅读廊：100% 复用主对话 MessageTurn 渲染管线（审批统一收口于主对话，此处恒传空审批集） */}
+      <div
+        data-slot="subagent-view-scroll"
+        style={reserveStyle}
+        className="min-h-0 flex-1 overflow-y-auto px-6 py-6"
+      >
+        <div className="mx-auto w-full max-w-[740px] space-y-6">
+          {hasVisibleBody ? (
+            <MessageTurn
+              turn={subTurn}
+              isActiveTurn={isLive}
+              isLatestTurn
+              isHydrated={!isLive}
+              pendingApprovals={[]}
+              capabilities={view.capabilities}
+              onOpenDiff={onOpenDiff}
+              canFork={false}
+              canRollback={false}
+              canRollbackFiles={false}
+              chatStageStyle={chatStageStyle}
+            />
+          ) : (
+            <div className="rounded-xl border border-border/70 bg-card/70 px-5 py-6 text-center text-[13px] text-muted-foreground">
+              {isLive ? '子代理正在后台初始化并收集上下文，请稍候…' : '暂无可展示的执行记录。'}
+            </div>
+          )}
+
+          {isLive && subTurn.items.length <= 1 ? (
+            <div className="flex items-center gap-2 text-[12.5px] text-muted-foreground">
+              <Loader2 className="size-3.5 spin-slow text-primary" strokeWidth={1.75} />
+              <span>子代理正在执行任务，实时步骤与输出将同步显示于此…</span>
+            </div>
+          ) : null}
+        </div>
+      </div>
+
+      {/* 底部只读提示栏：严格无对话框 / 无输入舱；有待审批时引导回到主对话统一裁决 */}
+      <footer
+        data-slot="subagent-readonly-footer"
+        style={reserveStyle}
+        className="shrink-0 px-6 pb-4 pt-2"
+      >
+        <div
+          className={cn(
+            'mx-auto flex w-full max-w-[740px] items-center justify-between gap-3 rounded-xl border px-4 py-2.5 text-[12px] shadow-xs',
+            hasPendingApprovalsInMain
+              ? 'border-amber/40 bg-amber/10 text-foreground'
+              : 'border-border/75 bg-card/90 text-muted-foreground',
+          )}
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            {hasPendingApprovalsInMain ? (
+              <ShieldAlert className="size-3.5 shrink-0 text-amber" strokeWidth={1.75} aria-hidden="true" />
+            ) : (
+              <Eye className="size-3.5 shrink-0 text-muted-foreground/85" strokeWidth={1.75} aria-hidden="true" />
+            )}
+            <span className="truncate">
+              {hasPendingApprovalsInMain
+                ? `该子代理有 ${subApprovals.length} 项权限申请已汇聚至主对话，请返回主对话统一裁决`
+                : '只读观察模式 · 此子代理受主对话托管运行，不支持直接发送消息'}
+            </span>
+          </div>
+          <button
+            type="button"
+            data-slot="subagent-footer-back-btn"
+            onClick={onBack}
+            className={cn(
+              'shrink-0 cursor-pointer rounded-md px-2.5 py-1 text-[12px] font-medium tx-fast',
+              hasPendingApprovalsInMain
+                ? 'bg-primary text-primary-foreground hover:opacity-90'
+                : 'text-primary hover:bg-primary/10',
+            )}
+          >
+            {hasPendingApprovalsInMain ? '前往主对话审批' : '返回主对话'}
+          </button>
+        </div>
+      </footer>
+    </div>
+  );
+}

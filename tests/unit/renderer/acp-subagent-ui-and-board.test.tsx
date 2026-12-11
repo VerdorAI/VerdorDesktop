@@ -1,0 +1,691 @@
+import * as React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('zustand', async () => {
+  const actual = await vi.importActual<typeof import('zustand')>('zustand');
+  const createLive: typeof actual.create = ((initializer?: unknown) => {
+    if (typeof initializer !== 'function') {
+      return (innerInitializer: unknown) => createLive(innerInitializer as never);
+    }
+    const store = actual.create(initializer as never);
+    const useLiveStore = (selector?: (state: unknown) => unknown) => {
+      const state = store.getState();
+      return selector ? selector(state) : state;
+    };
+    return Object.assign(useLiveStore, store);
+  }) as typeof actual.create;
+  return {
+    ...actual,
+    create: createLive,
+  };
+});
+
+import type {
+  GetSessionSnapshotResponse__Output,
+  SessionServerFrame__Output,
+  SessionSummary__Output,
+} from '@shared/types/index';
+import { selectLiveOverviewSnapshot } from '@/entities/live-overview';
+import {
+  applySessionFrame,
+  buildSubagentTimelineTurn,
+  classifyActivityStep,
+  createEmptySessionViewState,
+  hydrateSessionSnapshot,
+  type ToolCallTimelineItem,
+} from '@/entities/timeline';
+import { ActivityTimeline, partitionActivityTimelineNodes } from '@/features/chat-timeline/ActivityTimeline';
+import { ActiveTurnTail } from '@/features/chat-timeline/ActiveTurnTail';
+import { SessionChatPage } from '@/features/chat-timeline/SessionChatPage';
+import { SubagentConversationView } from '@/features/chat-timeline/SubagentConversationView';
+import { TimelineStep } from '@/features/chat-timeline/TimelineStep';
+import { AgentsCard } from '@/features/right-side/board/AgentsCard';
+import { setVerdorClientForTests } from '@/platform/runtime';
+import { useSessionStore } from '@/stores/session.store';
+import { useUiStore } from '@/stores/ui.store';
+
+function makeBaseFrame(
+  overrides: Partial<SessionServerFrame__Output> & {
+    event: SessionServerFrame__Output['event'];
+    seq: string;
+  },
+): SessionServerFrame__Output {
+  return {
+    sessionId: 'sess-parent',
+    turnId: 'turn-1',
+    timestampUnixMs: '1765000010000',
+    ...overrides,
+  };
+}
+
+function makeParentSession(overrides: Partial<SessionSummary__Output> = {}): SessionSummary__Output {
+  return {
+    sessionId: 'sess-parent',
+    title: '主对话',
+    workspaceRoot: '/repo/main',
+    effectiveCwd: '/repo/main',
+    worktreePath: '',
+    worktreeBranch: '',
+    harnessKind: 'HARNESS_KIND_ANTIGRAVITY',
+    harnessCapabilities: null,
+    externalSessionId: 'ext-parent',
+    instructionMeta: null,
+    latestSeq: '10',
+    activeTurnId: 'turn-1',
+    turnStatus: 'TURN_STATUS_RUNNING',
+    createdUnixMs: '1765000000000',
+    updatedUnixMs: '1765000010000',
+    modelProvider: 'google',
+    modelId: 'gemini-4',
+    undoCount: 0,
+    redoCount: 0,
+    projectId: '',
+    projectHash: '',
+    mountedRepos: [],
+    parentSessionId: '',
+    subsessionDepth: 0,
+    subsessionState: '',
+    spawnPurpose: '',
+    configOptions: [],
+    tags: [],
+    lastReadSeq: '0',
+    pendingContextDeltaCount: 0,
+    pinned: false,
+    forkedFromSessionId: '',
+    ...overrides,
+  };
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  setVerdorClientForTests(null);
+  useSessionStore.getState().reset();
+  useUiStore.getState().reset();
+});
+
+describe('ACP SubAgent 分类、状态归约、时间线与实况看板协同', () => {
+  it('classifyActivityStep 识别 invoke_subagent 与主流子代理工具并提取人类可读元数据', () => {
+    const meta = classifyActivityStep(
+      'invoke_subagent',
+      JSON.stringify({
+        TypeName: 'research',
+        Role: '代码库调研员',
+        Prompt: '梳理 VerdorDesktop 右侧实况看板与时间线的子代理渲染链路',
+        Model: 'flash',
+      }),
+      JSON.stringify({ conversationId: 'conv-sub-1', status: 'running' }),
+    );
+
+    expect(meta.verb).toBe('subagent');
+    expect(meta.verbLabel).toEqual({ active: '创建子代理中', done: '已创建子代理' });
+    expect(meta.subagent).toEqual({
+      role: '代码库调研员',
+      agentType: 'research',
+      prompt: '梳理 VerdorDesktop 右侧实况看板与时间线的子代理渲染链路',
+      model: 'flash',
+      childId: 'conv-sub-1',
+    });
+    expect(meta.target).toContain('代码库调研员');
+    expect(meta.target).not.toContain('invoke_subagent');
+
+    const namespaced = classifyActivityStep(
+      'default_api:invoke_subagent',
+      JSON.stringify({ TypeName: 'self', Role: 'UI 精修助手', Prompt: '检查语义 Token 合规性' }),
+    );
+    expect(namespaced.verb).toBe('subagent');
+    expect(namespaced.subagent?.role).toBe('UI 精修助手');
+
+    const linkedHint = classifyActivityStep(
+      'custom_delegate',
+      JSON.stringify({ description: '异步排查测试日志' }),
+      '',
+      null,
+      { linkedSubagentId: 'child-acp-9', recognitionTier: 'acp_native' },
+    );
+    expect(linkedHint.verb).toBe('subagent');
+    expect(linkedHint.subagent?.childId).toBe('child-acp-9');
+  });
+
+  it('归约器与快照水合器旁路吸收外部子代理事件流，绝不污染父会话正文', () => {
+    let view = createEmptySessionViewState();
+
+    // 1. 父会话发起委派工具并关联 L1 子代理 ID
+    view = applySessionFrame(
+      view,
+      makeBaseFrame({
+        seq: '1',
+        event: 'toolCallStarted',
+        toolCallStarted: {
+          toolCallId: 'tc-delegate-1',
+          toolName: 'invoke_subagent',
+          inputJson: JSON.stringify({
+            Role: '协议审计员',
+            TypeName: 'research',
+            Prompt: '核对 ACP subagent_update 协议映射',
+          }),
+          subagentId: '',
+          parentToolCallId: '',
+          linkedSubagentId: 'child-acp-1',
+          recognitionTier: 'acp_native',
+        },
+      }),
+    );
+
+    // 2. 收到外部子代理宣告更新
+    view = applySessionFrame(
+      view,
+      makeBaseFrame({
+        seq: '2',
+        event: 'subagentUpdated',
+        subagentUpdated: {
+          subagent: {
+            subagentId: 'child-acp-1',
+            parentSubagentId: '',
+            parentToolCallId: 'tc-delegate-1',
+            recognitionTier: 'acp_native',
+            title: '协议审计员',
+            description: '核对 ACP subagent_update 协议映射',
+            state: 'running',
+            canCancel: true,
+            cwd: '/repo/main',
+            updatedUnixMs: '1765000011000',
+          },
+        },
+      }),
+    );
+
+    // 3. 子代理内部流式思考、工具与正文帧必须旁路进入 externalSubagents，绝不污染父正文
+    view = applySessionFrame(
+      view,
+      makeBaseFrame({
+        seq: '3',
+        event: 'toolCallStarted',
+        toolCallStarted: {
+          toolCallId: 'child-tc-1',
+          toolName: 'read_file',
+          inputJson: JSON.stringify({ file_path: 'internal/harness/external/acp_client.go' }),
+          subagentId: 'child-acp-1',
+          parentToolCallId: '',
+          linkedSubagentId: '',
+          recognitionTier: 'acp_native',
+        },
+      }),
+    );
+    view = applySessionFrame(
+      view,
+      makeBaseFrame({
+        seq: '4',
+        event: 'toolCallCompleted',
+        toolCallCompleted: {
+          toolCallId: 'child-tc-1',
+          toolName: 'read_file',
+          output: 'package external',
+          isError: false,
+          durationMs: '18',
+          subagentId: 'child-acp-1',
+          linkedSubagentId: '',
+        },
+      }),
+    );
+    view = applySessionFrame(
+      view,
+      makeBaseFrame({
+        seq: '5',
+        event: 'textDelta',
+        textDelta: {
+          itemId: 'child-msg-1',
+          delta: '已完成 ACP 协议核验',
+          subagentId: 'child-acp-1',
+        },
+      }),
+    );
+
+    // 父时间线只有 1 条父级委派工具调用，绝无子代理正文或子代理 read_file
+    expect(view.items).toHaveLength(1);
+    expect(view.items[0].kind).toBe('tool_call');
+    const parentTool = view.items[0] as ToolCallTimelineItem;
+    expect(parentTool.linkedSubagentId).toBe('child-acp-1');
+    expect(parentTool.activity.verb).toBe('subagent');
+
+    // 外部子代理列表完整记录状态、摘要与同构标准 TimelineItem[]（供只读对话视图复用 MessageTurn）
+    expect(view.externalSubagents).toHaveLength(1);
+    expect(view.externalSubagents[0]).toMatchObject({
+      subagentId: 'child-acp-1',
+      title: '协议审计员',
+      state: 'running',
+      canCancel: true,
+      latestText: '已完成 ACP 协议核验',
+    });
+    expect(view.externalSubagents[0].activities.length).toBe(2);
+    expect(view.externalSubagents[0].activities[0].label).toContain('acp_client.go');
+    expect(view.externalSubagents[0].items.map((item) => item.kind)).toEqual([
+      'tool_call',
+      'assistant',
+    ]);
+    const builtTurn = buildSubagentTimelineTurn({
+      subagentId: 'child-acp-1',
+      externalSubagent: view.externalSubagents[0],
+      parentTool,
+    });
+    expect(builtTurn.items.map((item) => item.kind)).toEqual(['user', 'tool_call', 'assistant']);
+
+    // 4. 验证快照水合也能完整恢复 externalSubagents
+    const snapRes: GetSessionSnapshotResponse__Output = {
+      session: makeParentSession(),
+      messages: [],
+      recentEvents: [],
+      pendingApprovals: [],
+      latestSeq: '10',
+      hasMoreMessages: false,
+      oldestMessageSeq: '0',
+      externalSubagents: [
+        {
+          subagentId: 'child-acp-1',
+          parentSubagentId: '',
+          parentToolCallId: 'tc-delegate-1',
+          recognitionTier: 'acp_native',
+          title: '协议审计员',
+          description: '核对 ACP subagent_update 协议映射',
+          state: 'running',
+          canCancel: true,
+          cwd: '/repo/main',
+          updatedUnixMs: '1765000011000',
+        },
+      ],
+      availableCommands: [],
+    };
+    const hydrated = hydrateSessionSnapshot(snapRes);
+    expect(hydrated.externalSubagents).toHaveLength(1);
+    expect(hydrated.externalSubagents[0].title).toBe('协议审计员');
+  });
+
+  it('实况看板合并 L1 外部子代理与 L3 invoke_subagent 工具且严格去重，并正确渲染 UI', () => {
+    const parentToolL1: ToolCallTimelineItem = {
+      id: 'tool-tc-l1',
+      kind: 'tool_call',
+      turnId: 'turn-1',
+      toolCallId: 'tc-l1',
+      toolName: 'invoke_subagent',
+      inputJson: JSON.stringify({
+        Role: '代码库调研员',
+        TypeName: 'research',
+        Prompt: '排查右侧看板为何未渲染外部子代理',
+      }),
+      output: JSON.stringify({ conversationId: 'child-acp-1' }),
+      isError: false,
+      status: 'completed',
+      durationMs: 12,
+      timestampUnixMs: 1765000010000,
+      linkedSubagentId: 'child-acp-1',
+      recognitionTier: 'acp_native',
+      activity: classifyActivityStep(
+        'invoke_subagent',
+        JSON.stringify({
+          Role: '代码库调研员',
+          TypeName: 'research',
+          Prompt: '排查右侧看板为何未渲染外部子代理',
+        }),
+        JSON.stringify({ conversationId: 'child-acp-1' }),
+        null,
+        { linkedSubagentId: 'child-acp-1', recognitionTier: 'acp_native' },
+      ),
+    };
+
+    const parentToolL3: ToolCallTimelineItem = {
+      id: 'tool-tc-l3',
+      kind: 'tool_call',
+      turnId: 'turn-1',
+      toolCallId: 'tc-l3',
+      toolName: 'invoke_subagent',
+      inputJson: JSON.stringify({
+        Role: '测试验证员',
+        TypeName: 'self',
+        Prompt: '补充 Vitest 与 Go 单测',
+      }),
+      output: JSON.stringify({ conversationId: 'conv-l3-2' }),
+      isError: false,
+      status: 'completed',
+      durationMs: 5,
+      timestampUnixMs: 1765000012000,
+      activity: classifyActivityStep(
+        'invoke_subagent',
+        JSON.stringify({
+          Role: '测试验证员',
+          TypeName: 'self',
+          Prompt: '补充 Vitest 与 Go 单测',
+        }),
+        JSON.stringify({ conversationId: 'conv-l3-2' }),
+      ),
+    };
+
+    const view = {
+      ...createEmptySessionViewState(),
+      session: makeParentSession(),
+      turnStatus: 'TURN_STATUS_RUNNING',
+      items: [parentToolL1, parentToolL3],
+      externalSubagents: [
+        {
+          subagentId: 'child-acp-1',
+          parentSubagentId: '',
+          parentToolCallId: 'tc-l1',
+          recognitionTier: 'acp_native',
+          title: '代码库调研员',
+          description: '排查右侧看板为何未渲染外部子代理',
+          state: 'running',
+          canCancel: true,
+          cwd: '/repo/main',
+          createdUnixMs: 1765000010000,
+          updatedUnixMs: 1765000015000,
+          activities: [
+            {
+              id: 'tool-c1',
+              kind: 'tool_call' as const,
+              toolCallId: 'c1',
+              toolName: 'read_file',
+              label: '已读取 AgentsCard.tsx',
+              status: 'completed' as const,
+              timestampUnixMs: 1765000014000,
+            },
+          ],
+          items: [
+            {
+              id: 'sub-tool-child-acp-1-c1',
+              kind: 'tool_call' as const,
+              turnId: 'subagent-turn-child-acp-1',
+              toolCallId: 'c1',
+              toolName: 'read_file',
+              inputJson: JSON.stringify({ file_path: 'src/renderer/features/right-side/board/AgentsCard.tsx' }),
+              output: 'export function AgentsCard() {}',
+              isError: false,
+              status: 'completed' as const,
+              durationMs: 14,
+              timestampUnixMs: 1765000014000,
+              activity: classifyActivityStep(
+                'read_file',
+                JSON.stringify({ file_path: 'src/renderer/features/right-side/board/AgentsCard.tsx' }),
+              ),
+            },
+            {
+              id: 'sub-assistant-child-acp-1-m1',
+              kind: 'assistant' as const,
+              turnId: 'subagent-turn-child-acp-1',
+              text: '## 链路排查结论\n\n已定位看板选择器遗漏外部子代理快照。',
+              timestampUnixMs: 1765000015000,
+            },
+          ],
+          latestText: '已定位看板选择器遗漏 externalSubagents。',
+        },
+      ],
+    };
+
+    const overview = selectLiveOverviewSnapshot({
+      view,
+      now: 1765000020000,
+    });
+
+    // L1 工具与 externalSubagents 合并为 1 条，加上 L3 工具共 2 条，无双卡片
+    expect(overview.agentsAndWatchers.totalCount).toBe(2);
+    expect(overview.agentsAndWatchers.hasLiveOrApproval).toBe(true);
+    expect(overview.agentsAndWatchers.subAgents).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: 'child-acp-1',
+          subagentId: 'child-acp-1',
+          kind: 'external_subagent',
+          role: '代码库调研员',
+          agentType: 'research',
+          status: 'running',
+          canCancel: true,
+          latestActivity: '已读取 AgentsCard.tsx',
+        }),
+        expect.objectContaining({
+          id: 'conv-l3-2',
+          kind: 'tool_delegate',
+          role: '测试验证员',
+          agentType: 'self',
+          status: 'running',
+        }),
+      ]),
+    );
+
+    // 父回合结束后，纯启发式 L3 工具自动收敛为 done，不卡死在 running
+    const settledOverview = selectLiveOverviewSnapshot({
+      view: { ...view, turnStatus: 'TURN_STATUS_COMPLETED' },
+      now: 1765000030000,
+    });
+    const settledL3 = settledOverview.agentsAndWatchers.subAgents.find((a) => a.id === 'conv-l3-2');
+    expect(settledL3?.status).toBe('done');
+
+    // 验证折叠组摘要使用「委派 2」而非笼统「调用 2」
+    const segments = partitionActivityTimelineNodes([parentToolL1, parentToolL3]);
+    expect(segments).toHaveLength(1);
+    expect(segments[0].kind === 'tool_group' && segments[0].summary).toBe('委派 2');
+
+    // 验证 TimelineStep 渲染极简无交互单行「已创建子代理」节点（无大卡片、无过程交互按钮、不裸露原始 invoke_subagent）
+    useSessionStore.setState((prev) => ({ ...prev, view }));
+    const stepHtml = renderToStaticMarkup(
+      React.createElement(TimelineStep, {
+        step: { kind: 'tool_call', item: parentToolL1 },
+        showConnector: true,
+        enterDelayMs: null,
+      }),
+    );
+    expect(stepHtml).toContain('data-step-verb="subagent"');
+    expect(stepHtml).toContain('data-step-expandable="false"');
+    expect(stepHtml).toContain('已创建子代理');
+    expect(stepHtml).toContain('代码库调研员');
+    expect(stepHtml).toContain('research');
+    expect(stepHtml).not.toContain('data-slot="subagent-mini-card"');
+    expect(stepHtml).not.toContain('data-slot="subagent-step-cancel-btn"');
+    expect(stepHtml).not.toContain('查看过程');
+    expect(stepHtml).not.toContain('invoke_subagent');
+    expect(stepHtml).not.toContain('已调用');
+
+    // 验证 ActivityTimeline 完整渲染无报错
+    const timelineHtml = renderToStaticMarkup(
+      React.createElement(ActivityTimeline, {
+        nodes: [parentToolL1, parentToolL3],
+        isHydrated: true,
+      }),
+    );
+    expect(timelineHtml).toContain('委派 2');
+    expect(timelineHtml).toContain('测试验证员');
+
+    // 验证看板 AgentsCard 完整展示外部子代理、「查看」直达入口与高亮「查看中」态
+    const boardHtml = renderToStaticMarkup(
+      React.createElement(AgentsCard, {
+        agents: overview.agentsAndWatchers,
+        activeSubagentId: 'child-acp-1',
+      }),
+    );
+    expect(boardHtml).toContain('代码库调研员');
+    expect(boardHtml).toContain('已读取 AgentsCard.tsx');
+    expect(boardHtml).toContain('测试验证员');
+    expect(boardHtml).toContain('data-slot="subagent-inspecting-badge"');
+    expect(boardHtml).toContain('data-slot="subagent-inspect-btn"');
+    expect(boardHtml).toContain('data-slot="external-subagent-cancel-btn"');
+
+    // 验证只读子代理对话视图：完整复用 MessageTurn（含委派任务、文件读取步骤与 Markdown 正文），且严格无对话框/输入舱
+    const detailHtml = renderToStaticMarkup(
+      React.createElement(SubagentConversationView, {
+        subagentId: 'child-acp-1',
+        onBack: () => {},
+      }),
+    );
+    const detailPlainText = detailHtml.replace(/<[^>]+>/g, '');
+    expect(detailHtml).toContain('data-slot="subagent-conversation-view"');
+    expect(detailPlainText).toContain('返回主对话');
+    expect(detailPlainText).toContain('代码库调研员');
+    expect(detailPlainText).toContain('排查右侧看板为何未渲染外部子代理');
+    expect(detailPlainText).toContain('AgentsCard.tsx');
+    expect(detailPlainText).toContain('链路排查结论');
+    expect(detailPlainText).toContain('只读观察模式');
+    expect(detailHtml).not.toContain('<textarea');
+
+    // 验证 SessionChatPage 切入 activeSubagentId 时替换为只读子代理视图，不渲染 ComposerBar
+    useSessionStore.setState((prev) => ({
+      ...prev,
+      activeSessionId: 'sess-parent',
+      activeSubagentId: 'child-acp-1',
+      view,
+    }));
+    const pageHtml = renderToStaticMarkup(
+      React.createElement(SessionChatPage, { sessionId: 'sess-parent' }),
+    );
+    expect(pageHtml).toContain('data-slot="subagent-conversation-view"');
+    expect(pageHtml).not.toContain('data-slot="composer-bar"');
+  });
+
+  it('focusExternalSubagent 切换只读子代理视图，且 revealBoardForSubagent 在看板关闭时被动打开', () => {
+    const store = useSessionStore.getState();
+    store.focusExternalSubagent('child-acp-1');
+    expect(useSessionStore.getState().activeSubagentId).toBe('child-acp-1');
+    store.focusExternalSubagent(null);
+    expect(useSessionStore.getState().activeSubagentId).toBeNull();
+
+    // 看板原本处于关闭态（或停留在文件 Tab）时，创建新 SubAgent 自动被动打开看板并递增展开信号
+    const ui = useUiStore.getState();
+    ui.reset();
+    ui.setBoardPlacement('embedded');
+    ui.openModuleInPane(0, 'files');
+    ui.setRightOpen(false);
+    expect(useUiStore.getState().rightOpen).toBe(false);
+    const prevSeq = useUiStore.getState().subagentRevealSeq;
+
+    ui.revealBoardForSubagent();
+    const after = useUiStore.getState();
+    expect(after.rightOpen).toBe(true);
+    expect(after.panes[0].activeTab).toBe('board');
+    expect(after.subagentRevealSeq).toBe(prevSeq + 1);
+  });
+
+  it('单焦点审批原则：子代理与子会话权限审批仅在 Main 对话呈现，不在 SubAgent 或 SubSession 视图弹出审批卡', () => {
+    const subApproval = {
+      approvalId: 'appr-sub-99',
+      sessionId: 'sess-parent',
+      turnId: 'turn-1',
+      toolCallId: 'child-tc-99',
+      toolName: 'run_command',
+      inputJson: JSON.stringify({ command: 'pnpm test' }),
+      reason: '子代理申请运行测试命令',
+      supportsRewrite: false,
+      createdUnixMs: '1765000020000',
+      originSessionId: '',
+      syncProjectIds: [],
+      expandsParentScope: false,
+      interactionKind: '',
+      options: [],
+      placeholder: '',
+      prefill: '',
+      subagentId: 'child-acp-1',
+      subagentTitle: '代码库调研员',
+      elicitationId: '',
+      elicitationUrl: '',
+    };
+
+    const mainView = {
+      ...createEmptySessionViewState(),
+      session: makeParentSession(),
+      pendingApprovals: [subApproval],
+      externalSubagents: [
+        {
+          subagentId: 'child-acp-1',
+          parentSubagentId: '',
+          parentToolCallId: 'tc-l1',
+          recognitionTier: 'acp_native',
+          title: '代码库调研员',
+          description: '调研权限边界',
+          state: 'requires_action',
+          canCancel: true,
+          cwd: '/repo/main',
+          createdUnixMs: 1765000010000,
+          updatedUnixMs: 1765000020000,
+          activities: [],
+          items: [],
+          latestText: '',
+        },
+      ],
+    };
+
+    // 1. Main 对话（ActiveTurnTail）完整呈现子代理审批卡并标注「来自子代理」
+    useSessionStore.setState((prev) => ({
+      ...prev,
+      activeSessionId: 'sess-parent',
+      activeTurn: null,
+      view: mainView,
+    }));
+    const mainTailHtml = renderToStaticMarkup(
+      React.createElement(ActiveTurnTail, { animatedStepIds: new Set<string>() }),
+    );
+    expect(mainTailHtml).toContain('data-slot="approval-panel"');
+    expect(mainTailHtml).toContain('data-slot="approval-subagent-badge"');
+    expect(mainTailHtml).toContain('来自子代理：代码库调研员');
+
+    // 2. SubAgent 只读对话视图绝不渲染审批卡，仅在底栏引导前往主对话审批
+    const subagentHtml = renderToStaticMarkup(
+      React.createElement(SubagentConversationView, {
+        subagentId: 'child-acp-1',
+        onBack: () => {},
+      }),
+    );
+    expect(subagentHtml).not.toContain('data-slot="approval-panel"');
+    expect(subagentHtml).toContain('前往主对话审批');
+
+    // 3. SubSession 会话视图绝不渲染审批卡，仅展示前往主对话审批引导条
+    const subSessionView = {
+      ...createEmptySessionViewState(),
+      session: makeParentSession({
+        sessionId: 'sess-child-1',
+        title: '验证子会话',
+        parentSessionId: 'sess-parent',
+        subsessionDepth: 1,
+      }),
+      pendingApprovals: [
+        {
+          ...subApproval,
+          approvalId: 'appr-subsession-1',
+          sessionId: 'sess-child-1',
+          originSessionId: 'sess-child-1',
+          subagentId: '',
+          subagentTitle: '',
+        },
+      ],
+    };
+    useSessionStore.setState((prev) => ({
+      ...prev,
+      activeSessionId: 'sess-child-1',
+      activeTurn: null,
+      view: subSessionView,
+    }));
+    const subSessionTailHtml = renderToStaticMarkup(
+      React.createElement(ActiveTurnTail, { animatedStepIds: new Set<string>() }),
+    );
+    expect(subSessionTailHtml).not.toContain('data-slot="approval-panel"');
+    expect(subSessionTailHtml).toContain('data-slot="subsession-approval-redirect-banner"');
+    expect(subSessionTailHtml).toContain('前往主对话审批');
+  });
+
+  it('session.store.cancelExternalSubagent 向后端发送 CancelSubagentCommand', async () => {
+    const sendSessionCommand = vi.fn(async () => ({
+      accepted: true,
+      sessionId: 'sess-parent',
+      turnId: '',
+      seq: '11',
+    }));
+    setVerdorClientForTests({ sendSessionCommand } as never);
+    useSessionStore.setState((prev) => ({
+      ...prev,
+      activeSessionId: 'sess-parent',
+      view: { ...prev.view, session: makeParentSession() },
+    }));
+
+    await useSessionStore.getState().cancelExternalSubagent('child-acp-1');
+    expect(sendSessionCommand).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sessionId: 'sess-parent',
+        cancelSubagent: { subagentId: 'child-acp-1' },
+      }),
+    );
+  });
+});

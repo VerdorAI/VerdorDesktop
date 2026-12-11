@@ -29,6 +29,12 @@ import {
   applyToolCallStarted,
 } from './reducer-tools';
 import {
+  applySubagentMessage,
+  applySubagentStreamDelta,
+  applySubagentUpdated,
+  mergeExternalSubagentSnapshots,
+} from './reducer-subagents';
+import {
   toTimelineAttachments,
   type ApprovalResolvedBannerItem,
   type MessageTimelineItem,
@@ -100,6 +106,11 @@ export function dispatchSessionFrameEvent(
               ...(modelOption?.currentValue ? { modelId: modelOption.currentValue } : {}),
             }
           : prev.session;
+      const nextExternalSubagents = mergeExternalSubagentSnapshots(
+        prev.externalSubagents,
+        ev.externalSubagents,
+        ts,
+      );
       return {
         ...prev,
         session: nextSession,
@@ -110,6 +121,7 @@ export function dispatchSessionFrameEvent(
         capabilities: ev.harnessCapabilities ?? prev.capabilities,
         pendingApprovals: mergePendingApprovals(prev.pendingApprovals, incomingApprovals, prev),
         configOptions: nextConfigOptions,
+        externalSubagents: nextExternalSubagents,
       };
     }
 
@@ -203,7 +215,18 @@ export function dispatchSessionFrameEvent(
 
     case 'thinkingDelta': {
       const ev = frame.thinkingDelta;
-      if (!ev || ev.subagentId) return { ...prev, latestSeq: nextLatestSeq };
+      if (!ev) return { ...prev, latestSeq: nextLatestSeq };
+      if (ev.subagentId) {
+        return applySubagentStreamDelta(
+          prev,
+          ev.subagentId,
+          'thinking',
+          ev.itemId || 'default',
+          ev.delta,
+          nextLatestSeq,
+          ts,
+        );
+      }
       return appendStreamDeltaItem(
         prev,
         turnId,
@@ -218,7 +241,18 @@ export function dispatchSessionFrameEvent(
 
     case 'textDelta': {
       const ev = frame.textDelta;
-      if (!ev || ev.subagentId) return { ...prev, latestSeq: nextLatestSeq };
+      if (!ev) return { ...prev, latestSeq: nextLatestSeq };
+      if (ev.subagentId) {
+        return applySubagentStreamDelta(
+          prev,
+          ev.subagentId,
+          'text',
+          ev.itemId || 'default',
+          ev.delta,
+          nextLatestSeq,
+          ts,
+        );
+      }
       return appendStreamDeltaItem(
         prev,
         turnId,
@@ -539,6 +573,12 @@ export function dispatchSessionFrameEvent(
         lastError: null,
       });
     }
+
+    case 'subagentUpdated':
+      return applySubagentUpdated(prev, frame, nextLatestSeq, ts);
+
+    case 'subagentMessage':
+      return applySubagentMessage(prev, frame, nextLatestSeq, ts);
 
     default:
       // 安全忽略未来扩展的未知 oneof 事件分支（遵守 design/0001 演进规范）

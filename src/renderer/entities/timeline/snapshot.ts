@@ -16,6 +16,7 @@ import {
 import { classifyActivityStep } from './classifier';
 import { applySessionFrame, compareSeq, flattenTurns, parseTimestamp } from './reducer';
 import { buildContextWindow, buildUsage } from './reducer-helpers';
+import { isExternalSubagentFrame, mergeExternalSubagentSnapshots } from './reducer-subagents';
 import {
   toTimelineAttachments,
   type RepoContext,
@@ -302,6 +303,7 @@ export function hydrateSessionSnapshot(
     lastFrameReceivedUnixMs: isLiveRunning ? Date.now() : undefined,
     hasMoreMessages: Boolean(snapshot.hasMoreMessages),
     oldestMessageSeq,
+    externalSubagents: mergeExternalSubagentSnapshots([], snapshot.externalSubagents, Date.now()),
   };
 
   // 若存在 recentEvents，按 BigInt seq 升序排序后幂等重放，还原尚未固化到 assistant 消息中的活跃轮工具与流式进度。
@@ -329,7 +331,11 @@ export function hydrateSessionSnapshot(
         // 已从持久化 messages 水合完成的历史轮次（committedTurns）禁止再次按流式帧展开，以免重复造轮；
         // 仅允许会话级元信息同步帧更新状态，并单调推进 latestSeq。
         if (frameTurnId && persistedTurnIds.has(frameTurnId)) {
-          if (frame.event === 'usageUpdated' || frame.event === 'configOptionsUpdated') {
+          if (
+            frame.event === 'usageUpdated' ||
+            frame.event === 'configOptionsUpdated' ||
+            isExternalSubagentFrame(frame)
+          ) {
             state = applySessionFrame(state, frame, true);
           } else if (frame.event === 'turnSettled' && frame.turnSettled) {
             const settledCW = buildContextWindow(frame.turnSettled.contextWindow);

@@ -14,6 +14,7 @@ import {
   ensureActiveTurn,
   withUpdatedActiveTurn,
 } from './reducer-helpers';
+import { applySubagentToolCall } from './reducer-subagents';
 import type { SessionViewState, ToolCallTimelineItem } from './types';
 
 // ==============================
@@ -33,7 +34,24 @@ export function applyToolCallStarted(
   turnId: string,
 ): SessionViewState {
   const ev = frame.toolCallStarted;
-  if (!ev || ev.subagentId) return { ...prev, latestSeq: nextLatestSeq };
+  if (!ev) return { ...prev, latestSeq: nextLatestSeq };
+  if (ev.subagentId) {
+    return applySubagentToolCall(
+      prev,
+      'started',
+      {
+        subagentId: ev.subagentId,
+        toolCallId: ev.toolCallId,
+        toolName: ev.toolName,
+        inputJson: ev.inputJson,
+        linkedSubagentId: ev.linkedSubagentId,
+        parentToolCallId: ev.parentToolCallId,
+        recognitionTier: ev.recognitionTier,
+      },
+      nextLatestSeq,
+      ts,
+    );
+  }
   const { committedTurns, activeTurn } = ensureActiveTurn(prev, turnId, ts);
   const nextItems = [...activeTurn.items];
   const existingIdx = nextItems.findIndex(
@@ -48,11 +66,18 @@ export function applyToolCallStarted(
     ? incomingInput
     : existing?.inputJson || incomingInput;
   const effectiveOutput = existing?.output ?? '';
+  const linkedSubagentId = ev.linkedSubagentId || existing?.linkedSubagentId || '';
+  const parentToolCallId = ev.parentToolCallId || existing?.parentToolCallId || '';
+  const recognitionTier = ev.recognitionTier || existing?.recognitionTier || '';
   const activity = classifyActivityStep(
     effectiveToolName,
     effectiveInputJson,
     effectiveOutput,
     prev.currentRepoContext,
+    {
+      ...(linkedSubagentId ? { linkedSubagentId } : {}),
+      ...(recognitionTier ? { recognitionTier } : {}),
+    },
   );
   const nextTool: ToolCallTimelineItem = {
     id: `tool-${ev.toolCallId}`,
@@ -69,6 +94,9 @@ export function applyToolCallStarted(
     activity,
     ...(activity.diffStats ? { diffStats: activity.diffStats } : {}),
     ...(activity.git ? { gitEvent: activity.git } : {}),
+    ...(linkedSubagentId ? { linkedSubagentId } : {}),
+    ...(parentToolCallId ? { parentToolCallId } : {}),
+    ...(recognitionTier ? { recognitionTier } : {}),
   };
   if (existingIdx >= 0) {
     nextItems[existingIdx] = nextTool;
@@ -99,7 +127,22 @@ export function applyToolCallDelta(
   turnId: string,
 ): SessionViewState {
   const ev = frame.toolCallDelta;
-  if (!ev || ev.subagentId) return { ...prev, latestSeq: nextLatestSeq };
+  if (!ev) return { ...prev, latestSeq: nextLatestSeq };
+  if (ev.subagentId) {
+    return applySubagentToolCall(
+      prev,
+      'delta',
+      {
+        subagentId: ev.subagentId,
+        toolCallId: ev.toolCallId,
+        toolName: ev.toolName,
+        outputDelta: ev.outputDelta,
+        isError: ev.isStderr,
+      },
+      nextLatestSeq,
+      ts,
+    );
+  }
   const { committedTurns, activeTurn } = ensureActiveTurn(prev, turnId, ts);
   const nextItems = [...activeTurn.items];
   const existingIdx = nextItems.findIndex(
@@ -114,6 +157,10 @@ export function applyToolCallDelta(
       cur.inputJson,
       nextOutput,
       prev.currentRepoContext,
+      {
+        ...(cur.linkedSubagentId ? { linkedSubagentId: cur.linkedSubagentId } : {}),
+        ...(cur.recognitionTier ? { recognitionTier: cur.recognitionTier } : {}),
+      },
     );
     updatedTool = {
       ...cur,
@@ -171,7 +218,23 @@ export function applyToolCallCompleted(
   turnId: string,
 ): SessionViewState {
   const ev = frame.toolCallCompleted;
-  if (!ev || ev.subagentId) return { ...prev, latestSeq: nextLatestSeq };
+  if (!ev) return { ...prev, latestSeq: nextLatestSeq };
+  if (ev.subagentId) {
+    return applySubagentToolCall(
+      prev,
+      'completed',
+      {
+        subagentId: ev.subagentId,
+        toolCallId: ev.toolCallId,
+        toolName: ev.toolName,
+        output: ev.output,
+        isError: ev.isError,
+        durationMs: ev.durationMs,
+      },
+      nextLatestSeq,
+      ts,
+    );
+  }
   const { committedTurns, activeTurn } = ensureActiveTurn(prev, turnId, ts);
   const nextItems = [...activeTurn.items];
   const existingIdx = nextItems.findIndex(
@@ -182,11 +245,16 @@ export function applyToolCallCompleted(
   if (existingIdx >= 0) {
     const cur = nextItems[existingIdx] as ToolCallTimelineItem;
     const nextOutput = ev.output || cur.output;
+    const linkedSubagentId = ev.linkedSubagentId || cur.linkedSubagentId || '';
     const activity = classifyActivityStep(
       cur.toolName,
       cur.inputJson,
       nextOutput,
       prev.currentRepoContext,
+      {
+        ...(linkedSubagentId ? { linkedSubagentId } : {}),
+        ...(cur.recognitionTier ? { recognitionTier: cur.recognitionTier } : {}),
+      },
     );
     updatedTool = {
       ...cur,
@@ -197,10 +265,18 @@ export function applyToolCallCompleted(
       activity,
       ...(activity.diffStats ? { diffStats: activity.diffStats } : {}),
       ...(activity.git ? { gitEvent: activity.git } : {}),
+      ...(linkedSubagentId ? { linkedSubagentId } : {}),
     };
     nextItems[existingIdx] = updatedTool;
   } else {
-    const activity = classifyActivityStep(ev.toolName, '', ev.output, prev.currentRepoContext);
+    const linkedSubagentId = ev.linkedSubagentId || '';
+    const activity = classifyActivityStep(
+      ev.toolName,
+      '',
+      ev.output,
+      prev.currentRepoContext,
+      linkedSubagentId ? { linkedSubagentId } : undefined,
+    );
     updatedTool = {
       id: `tool-${ev.toolCallId}`,
       kind: 'tool_call',
@@ -216,6 +292,7 @@ export function applyToolCallCompleted(
       activity,
       ...(activity.diffStats ? { diffStats: activity.diffStats } : {}),
       ...(activity.git ? { gitEvent: activity.git } : {}),
+      ...(linkedSubagentId ? { linkedSubagentId } : {}),
     };
     nextItems.push(updatedTool);
   }

@@ -14,6 +14,7 @@ import {
   type ActivityStepMeta,
   type ActivityVerbKind,
   type RepoContext,
+  type SubagentStepMetadata,
 } from './types';
 
 // ==============================
@@ -25,6 +26,191 @@ export { parseDiffStats } from './diff-parser';
 // ==============================
 // 私有基础动词启发式分类
 // ==============================
+
+function extractToolBaseName(normalizedToolName: string): string {
+  let candidate = normalizedToolName.trim();
+  if (!candidate) return '';
+  const doubleUnderscoreIdx = candidate.lastIndexOf('__');
+  if (doubleUnderscoreIdx >= 0 && doubleUnderscoreIdx + 2 < candidate.length) {
+    candidate = candidate.slice(doubleUnderscoreIdx + 2);
+  }
+  const sepIdx = Math.max(
+    candidate.lastIndexOf('.'),
+    candidate.lastIndexOf(':'),
+    candidate.lastIndexOf('/'),
+  );
+  if (sepIdx >= 0 && sepIdx + 1 < candidate.length) {
+    candidate = candidate.slice(sepIdx + 1);
+  }
+  return candidate.trim();
+}
+
+const DIRECT_SUBAGENT_TOOL_NAMES = new Set([
+  'invoke_subagent',
+  'spawn_agent',
+  'spawn_subsession',
+  'create_subsession',
+  'create_sub_session',
+  'codebase_investigator',
+  'subagent',
+  'sub_agent',
+  'sub_session',
+  'task',
+]);
+
+function hasSubagentInputHint(input: JsonRecord | null): boolean {
+  if (!input) return false;
+  return Boolean(
+    readStringField(input, [
+      'subagent_type',
+      'TypeName',
+      'type_name',
+      'agent_type',
+      'Role',
+      'role',
+      'Prompt',
+      'prompt',
+      'description',
+      'Description',
+      'task',
+      'Task',
+      'spawn_purpose',
+      'spawnPurpose',
+    ]),
+  );
+}
+
+/**
+ * 判断工具调用是否属于子代理委派类操作（覆盖 ACP L1/L2/L3 与主流外部代理工具签名）。
+ */
+export function isSubagentToolCall(
+  toolName: string,
+  input: JsonRecord | null,
+  hints?: { readonly linkedSubagentId?: string; readonly recognitionTier?: string },
+): boolean {
+  if (hints?.linkedSubagentId?.trim() || hints?.recognitionTier?.trim()) {
+    return true;
+  }
+  const normalized = (toolName || '').trim().toLowerCase();
+  if (!normalized) return false;
+  const baseName = extractToolBaseName(normalized);
+  if (DIRECT_SUBAGENT_TOOL_NAMES.has(baseName)) {
+    return true;
+  }
+  const firstWord = normalized.split(/\s+/)[0]?.replace(/[:;,]+$/, '') ?? '';
+  const firstBase = extractToolBaseName(firstWord);
+  if (DIRECT_SUBAGENT_TOOL_NAMES.has(firstBase)) {
+    return true;
+  }
+  if ((baseName === 'agent' || firstBase === 'agent') && hasSubagentInputHint(input)) {
+    return true;
+  }
+  return false;
+}
+
+function compactSingleLine(raw: string, maxLen = 96): string {
+  const cleaned = raw.replace(/\s+/g, ' ').trim();
+  if (!cleaned) return '';
+  return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen - 1)}…` : cleaned;
+}
+
+function extractChildIdFromOutput(output: string): string {
+  const trimmed = (output || '').trim();
+  if (!trimmed) return '';
+  const parsed = safeParseJson(trimmed);
+  if (parsed) {
+    const nestedSub =
+      parsed.subsession && typeof parsed.subsession === 'object' && !Array.isArray(parsed.subsession)
+        ? (parsed.subsession as JsonRecord)
+        : parsed.session && typeof parsed.session === 'object' && !Array.isArray(parsed.session)
+          ? (parsed.session as JsonRecord)
+          : null;
+    const direct = readStringField(parsed, [
+      'conversationId',
+      'conversation_id',
+      'subagentId',
+      'subagent_id',
+      'subSessionId',
+      'subsession_id',
+      'sub_session_id',
+      'sessionId',
+      'session_id',
+      'agentId',
+      'agent_id',
+    ]);
+    if (direct) return direct;
+    if (nestedSub) {
+      const nested = readStringField(nestedSub, [
+        'conversationId',
+        'conversation_id',
+        'subagentId',
+        'subagent_id',
+        'subSessionId',
+        'subsession_id',
+        'sessionId',
+        'session_id',
+        'agentId',
+        'agent_id',
+      ]);
+      if (nested) return nested;
+    }
+  }
+  const textMatch =
+    /(?:conversationId|conversation_id|subagent_id|subagentId|agent_id|agentId|session_id|sessionId)\s*[:=]\s*["'`]?([A-Za-z0-9._:/-]+)["'`]?/i.exec(
+      trimmed,
+    );
+  return textMatch?.[1]?.trim() ?? '';
+}
+
+function extractSubagentMetadata(
+  input: JsonRecord | null,
+  output: string,
+  linkedSubagentId?: string,
+): SubagentStepMetadata {
+  const role = readStringField(input, [
+    'Role',
+    'role',
+    'title',
+    'Title',
+    'name',
+    'Name',
+    'description',
+    'Description',
+  ]);
+  const agentType = readStringField(input, [
+    'TypeName',
+    'type_name',
+    'subagent_type',
+    'subagentType',
+    'agent_type',
+    'agentType',
+  ]);
+  const prompt = readStringField(input, [
+    'Prompt',
+    'prompt',
+    'task',
+    'Task',
+    'spawn_purpose',
+    'spawnPurpose',
+    'purpose',
+    'instructions',
+    'instruction',
+    'message',
+  ]);
+  const model = readStringField(input, ['Model', 'model', 'model_id', 'modelId']);
+  const childId = linkedSubagentId?.trim() || extractChildIdFromOutput(output);
+
+  const effectiveRole = role && role.length <= 64 ? role : '';
+  const effectivePrompt = prompt || (role && role.length > 64 ? role : '');
+
+  return {
+    ...(effectiveRole ? { role: effectiveRole } : {}),
+    ...(agentType ? { agentType } : {}),
+    ...(effectivePrompt ? { prompt: effectivePrompt } : {}),
+    ...(model && model !== 'inherit' ? { model } : {}),
+    ...(childId ? { childId } : {}),
+  };
+}
 
 function isQuestionToolName(normalizedToolName: string): boolean {
   if (!normalizedToolName) return false;
@@ -285,11 +471,19 @@ function extractActivityFilePath(
  * // => { verb: 'read', verbLabel: { active: '读取中', done: '已读取' }, target: 'src/renderer/main.tsx', filePath: 'src/renderer/main.tsx' }
  * ```
  */
+export interface ClassifyActivityOptions {
+  /** 父工具调用通过 L1 SessionReference 或 L2 `_meta` 关联的外部子代理 ID（可选）。 */
+  readonly linkedSubagentId?: string;
+  /** 后端识别来源层级（`'acp_native' | 'meta_transcript' | 'heuristic'`，可选）。 */
+  readonly recognitionTier?: string;
+}
+
 export function classifyActivityStep(
   toolName: string,
   inputJson: string,
   output = '',
   prevRepoContext?: RepoContext | null,
+  options?: ClassifyActivityOptions,
 ): ActivityStepMeta {
   const normalizedName = (toolName || '').trim().toLowerCase();
   const input = safeParseJson(inputJson);
@@ -337,6 +531,22 @@ export function classifyActivityStep(
       verbLabel: ACTIVITY_VERB_LABELS.git_switch_repo,
       target: `${repoPart}${branchPart}`,
       git: gitEvent,
+    };
+  }
+
+  if (isSubagentToolCall(toolName, input, options)) {
+    const subagent = extractSubagentMetadata(input, output, options?.linkedSubagentId);
+    const titlePart = subagent.role || subagent.agentType || '';
+    const promptSummary = subagent.prompt ? compactSingleLine(subagent.prompt, 72) : '';
+    const target =
+      titlePart && promptSummary && !promptSummary.startsWith(titlePart)
+        ? `${titlePart} · ${promptSummary}`
+        : titlePart || promptSummary || '子代理任务';
+    return {
+      verb: 'subagent',
+      verbLabel: ACTIVITY_VERB_LABELS.subagent,
+      target,
+      subagent,
     };
   }
 

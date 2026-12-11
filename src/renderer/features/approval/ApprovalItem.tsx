@@ -1,5 +1,6 @@
 import * as React from 'react';
 import {
+  Bot,
   Check,
   ChevronDown,
   ChevronUp,
@@ -105,6 +106,7 @@ export function ApprovalItem({
   const projectsById = useProjectStore((s) => s.projectsById);
   const sessions = useSessionStore((s) => s.sessions);
   const currentSession = useSessionStore((s) => s.view.session);
+  const externalSubagents = useSessionStore((s) => s.view.externalSubagents);
   const subSessionsByParentId = useSessionStore((s) => s.subSessionsByParentId);
   const localSessionAliases = useUiStore((s) => s.localSessionAliases);
   const currentMounts = React.useMemo(
@@ -122,12 +124,23 @@ export function ApprovalItem({
   const preview = React.useMemo(() => extractApprovalPreview(approval), [approval]);
 
   const originSessionId = (approval.originSessionId || '').trim();
+  const subagentId = (approval.subagentId || '').trim();
   const expandsParentScope = Boolean(approval.expandsParentScope);
   const syncProjectIds = React.useMemo(
     () => (Array.isArray(approval.syncProjectIds) ? approval.syncProjectIds.filter(Boolean) : []),
     [approval.syncProjectIds],
   );
   const isSubSessionApproval = expandsParentScope || Boolean(originSessionId);
+  const isExternalSubagentApproval = !isSubSessionApproval && Boolean(subagentId);
+
+  const subagentLabel = React.useMemo(() => {
+    if (!subagentId) return '';
+    const directTitle = (approval.subagentTitle || '').trim();
+    if (directTitle) return directTitle;
+    const matched = externalSubagents.find((item) => item.subagentId === subagentId);
+    if (matched?.title?.trim()) return matched.title.trim();
+    return subagentId.slice(0, 8);
+  }, [approval.subagentTitle, externalSubagents, subagentId]);
 
   const originSubSession = React.useMemo(() => {
     if (!originSessionId) return null;
@@ -368,6 +381,27 @@ export function ApprovalItem({
               ) : null}
             </div>
           ) : null}
+        </div>
+      ) : isExternalSubagentApproval ? (
+        <div
+          data-slot="approval-subagent-banner"
+          className="mb-2.5 flex items-center justify-between gap-2 rounded-lg border border-border/80 bg-muted/45 px-2.5 py-2 text-[12px] text-muted-foreground"
+        >
+          <span
+            data-slot="approval-subagent-badge"
+            className="inline-flex items-center gap-1 rounded-full bg-background/85 px-2 py-0.5 text-[11px] font-medium text-foreground"
+          >
+            <Bot className="size-3 shrink-0 text-primary" strokeWidth={1.75} />
+            <span>来自子代理：{subagentLabel || '子代理'}</span>
+          </span>
+          <button
+            type="button"
+            data-slot="approval-inspect-subagent-btn"
+            onClick={() => useSessionStore.getState().focusExternalSubagent(subagentId)}
+            className="shrink-0 cursor-pointer rounded-md px-1.5 py-0.5 text-[11px] font-medium text-primary tx-fast hover:bg-primary/10"
+          >
+            查看过程
+          </button>
         </div>
       ) : null}
 

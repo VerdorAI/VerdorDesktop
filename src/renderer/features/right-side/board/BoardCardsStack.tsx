@@ -51,6 +51,7 @@ export function BoardCardsStack({
   const navigate = useNavigate();
   const { workspaceRoot, canonicalRoot, sessionId } = useTerminalTasks();
   const view = useSessionStore((state) => state.view);
+  const activeSubagentId = useSessionStore((state) => state.activeSubagentId);
   const sessions = useSessionStore((state) => state.sessions);
   const subSessionsByParentId = useSessionStore((state) => state.subSessionsByParentId);
   const pendingApprovalBySession = useSessionStore((state) => state.pendingApprovalBySession);
@@ -121,6 +122,16 @@ export function BoardCardsStack({
     [activeNodeId, navigate],
   );
 
+  const handleInspectSubagent = useCallback((subagentId: string) => {
+    useSessionStore.getState().focusExternalSubagent(subagentId);
+  }, []);
+
+  const handleCancelExternalSubagent = useCallback(
+    (subagentId: string) =>
+      useSessionStore.getState().cancelExternalSubagent(subagentId, activeSessionId || undefined),
+    [activeSessionId],
+  );
+
   const snapshot = useMemo(
     () =>
       selectLiveOverviewSnapshot({
@@ -187,7 +198,10 @@ export function BoardCardsStack({
     <AgentsCard
       key={sessionId}
       agents={snapshot.agentsAndWatchers}
+      activeSubagentId={activeSubagentId}
       onFocusSession={handleFocusSubSession}
+      onInspectSubagent={handleInspectSubagent}
+      onCancelExternalSubagent={handleCancelExternalSubagent}
       embedded={embedded}
       overlay={overlay}
     />

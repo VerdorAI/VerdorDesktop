@@ -53,6 +53,7 @@ type RightPanesActions = Pick<
   | 'setFloatingOverlayHeightPct'
   | 'setFloatingBoardWidthPx'
   | 'applySessionStartBoard'
+  | 'revealBoardForSubagent'
   | 'openModuleInPane'
   | 'closeTabInPane'
   | 'registerRightSidePluginSlot'
@@ -568,6 +569,37 @@ export const createRightPanesSlice: StateCreator<
         ? 1
         : 0;
     prev.openModuleInPane(paneIdx, 'board');
+  },
+
+  revealBoardForSubagent: () => {
+    const prev = get();
+    set((state) => ({ subagentRevealSeq: state.subagentRevealSeq + 1 }));
+
+    const isMobile =
+      typeof window !== 'undefined' &&
+      window.innerWidth > 0 &&
+      window.innerWidth < MOBILE_BREAKPOINT_PX;
+    if (isMobile) {
+      return;
+    }
+
+    // 悬浮模式下桌面宽屏由 FloatingBoardOverlay 实时呈现，靠 subagentRevealSeq 展开「智能体」卡即可。
+    if (prev.boardPlacement === 'floating') {
+      return;
+    }
+
+    const pane0IsBoard =
+      prev.panes[0].activeTab === 'board' && !prev.panes[0].activePluginTabId;
+    const pane1IsBoard =
+      prev.rightSplit &&
+      prev.panes[1].activeTab === 'board' &&
+      !prev.panes[1].activePluginTabId;
+    if (prev.rightOpen && (pane0IsBoard || pane1IsBoard)) {
+      return;
+    }
+
+    const targetPane: 0 | 1 = pane1IsBoard ? 1 : 0;
+    prev.openModuleInPane(targetPane, 'board');
   },
 
   openModuleInPane: (paneIdx, moduleId) => {

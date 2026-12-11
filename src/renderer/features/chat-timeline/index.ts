@@ -82,6 +82,10 @@ export {
   type SessionChatPageProps,
 } from './SessionChatPage';
 export {
+  SubagentConversationView,
+  type SubagentConversationViewProps,
+} from './SubagentConversationView';
+export {
   TelemetryCapsule,
   type TelemetryCapsuleProps,
 } from './TelemetryCapsule';

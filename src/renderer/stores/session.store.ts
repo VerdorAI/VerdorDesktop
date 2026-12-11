@@ -291,6 +291,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   tagDefinitions: [],
   loadingTagDefinitions: false,
   activeSessionId: null,
+  activeSubagentId: null,
   draftWorkspaceRoot: '',
   view: createEmptySessionViewState(),
   committedTurns: [],
@@ -603,6 +604,28 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     return response;
   },
 
+  focusExternalSubagent: (subagentId) => {
+    const clean = (subagentId ?? '').trim();
+    set({ activeSubagentId: clean || null });
+  },
+
+  cancelExternalSubagent: async (subagentId, parentSessionId) => {
+    const cleanSubId = subagentId.trim();
+    const targetSessionId = (
+      parentSessionId ||
+      get().view.session?.sessionId ||
+      get().activeSessionId ||
+      ''
+    ).trim();
+    if (!targetSessionId || !cleanSubId) {
+      throw new Error('缺少会话或子代理标识，无法中止');
+    }
+    return get().sendCommand({
+      sessionId: targetSessionId,
+      cancelSubagent: { subagentId: cleanSubId },
+    });
+  },
+
   selectSession: async (sessionId) => {
     const client = getVerdorClient();
     const prevId = get().activeSessionId;
@@ -620,6 +643,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
 
     set({
       activeSessionId: sessionId,
+      activeSubagentId: null,
       loadingSnapshot: true,
       loadingOlderMessages: false,
       streamGapNotice: null,
@@ -746,6 +770,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     const empty = createEmptySessionViewState();
     set((prev) => ({
       activeSessionId: null,
+      activeSubagentId: null,
       draftWorkspaceRoot: workspaceRoot ?? prev.draftWorkspaceRoot,
       view: empty,
       committedTurns: empty.committedTurns,
@@ -1494,6 +1519,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       tagDefinitions: [],
       loadingTagDefinitions: false,
       activeSessionId: null,
+      activeSubagentId: null,
       view: empty,
       committedTurns: empty.committedTurns,
       activeTurn: empty.activeTurn,

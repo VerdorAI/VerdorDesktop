@@ -10,22 +10,12 @@ import type {
   GetGitStatusResponse__Output,
   SessionSummary__Output,
 } from '@shared/types/index';
-/**
- * `[Renderer]` 会话实时总览快照派生选择器与纯计算辅助。
- *
- * @remarks
- * 对应设计见 `design/0011`、`design/0019`、`design/0022`、`design/0038` 与 `incidents/0011`。
- */
-
 import type { PluginBoardStatusItemDto } from '@shared/types/plugin';
-/**
- * `[Renderer]` 会话实时总览快照派生选择器与纯计算辅助。
- *
- * @remarks
- * 对应设计见 `design/0011`、`design/0019`、`design/0022`、`design/0038` 与 `incidents/0011`。
- */
-
-import type { SessionViewState, ToolCallTimelineItem } from '@/entities/timeline/types';
+import type {
+  ExternalSubagentActivityStep,
+  SessionViewState,
+  ToolCallTimelineItem,
+} from '@/entities/timeline/types';
 import { extractProjectName } from '@/lib/format';
 
 export interface LiveDeliverableItem {
@@ -52,11 +42,19 @@ export interface LiveTerminalItem {
 export interface LiveSubAgentItem {
   readonly id: string;
   readonly sessionId?: string;
+  readonly subagentId?: string;
+  readonly kind?: 'subsession' | 'external_subagent' | 'tool_delegate';
   readonly role: string;
+  readonly agentType?: string;
   readonly status: 'running' | 'approval' | 'done' | 'cancelled' | 'failed';
   readonly hint: string;
   readonly spawnPurpose?: string;
   readonly isSubSession?: boolean;
+  readonly canCancel?: boolean;
+  readonly activityCount?: number;
+  readonly latestActivity?: string;
+  readonly activities?: readonly ExternalSubagentActivityStep[];
+  readonly latestText?: string;
   readonly elapsedLabel: string;
 }
 
@@ -211,7 +209,13 @@ export function selectLiveOverviewSnapshot(input: LiveOverviewInput): LiveOvervi
       .map((approval) => (approval.originSessionId || '').trim())
       .filter(Boolean),
   );
+  const approvalSubagentIds = new Set(
+    view.pendingApprovals
+      .map((approval) => (approval.subagentId || '').trim())
+      .filter(Boolean),
+  );
   const subAgents = new Map<string, LiveSubAgentItem>();
+  const externalByParentToolCallId = new Map<string, string>();
   const watchers = new Map((input.watchers ?? []).map((watcher) => [watcher.id, watcher]));
   const deliverables = new Map<string, LiveDeliverableItem>();
 
@@ -260,6 +264,7 @@ export function selectLiveOverviewSnapshot(input: LiveOverviewInput): LiveOvervi
     subAgents.set(child.sessionId, {
       id: child.sessionId,
       sessionId: child.sessionId,
+      kind: 'subsession',
       role: child.title?.trim() || '子会话',
       status,
       hint: spawnPurpose || child.modelId || '',
@@ -269,11 +274,71 @@ export function selectLiveOverviewSnapshot(input: LiveOverviewInput): LiveOvervi
     });
   }
 
+  // 合并后端 ACP L1/L2 宣告的外部只读子代理（design/0038）
+  for (const ext of view.externalSubagents ?? []) {
+    const subId = (ext.subagentId || '').trim();
+    if (!subId) continue;
+    if (ext.parentToolCallId) {
+      externalByParentToolCallId.set(ext.parentToolCallId, subId);
+    }
+    const rawState = (ext.state || '').trim().toLowerCase();
+    const hasExtApproval =
+      approvalSubagentIds.has(subId) ||
+      (Boolean(ext.parentToolCallId) && approvals.has(ext.parentToolCallId)) ||
+      rawState === 'requires_action';
+    let status: LiveSubAgentItem['status'];
+    if (hasExtApproval) {
+      status = 'approval';
+    } else if (rawState === 'running') {
+      status = 'running';
+    } else if (rawState === 'cancelled') {
+      status = 'cancelled';
+    } else if (rawState === 'failed' || rawState === 'error') {
+      status = 'failed';
+    } else {
+      status = 'done';
+    }
+    const isLive = status === 'running' || status === 'approval';
+    const latestStep = ext.activities.length > 0 ? ext.activities[ext.activities.length - 1] : undefined;
+    const latestActivity = latestStep?.label || '';
+    const desc = (ext.description || '').trim();
+    const createdMs = ext.createdUnixMs || ext.updatedUnixMs || 0;
+    const updatedMs = ext.updatedUnixMs || createdMs;
+
+    subAgents.set(subId, {
+      id: subId,
+      subagentId: subId,
+      kind: 'external_subagent',
+      role: ext.title?.trim() || '子代理',
+      status,
+      hint: latestActivity || desc,
+      ...(desc ? { spawnPurpose: desc } : {}),
+      isSubSession: false,
+      canCancel: Boolean(ext.canCancel),
+      activityCount: ext.activities.length,
+      ...(latestActivity ? { latestActivity } : {}),
+      ...(ext.activities.length > 0 ? { activities: ext.activities } : {}),
+      ...(ext.latestText ? { latestText: ext.latestText } : {}),
+      elapsedLabel: createdMs > 0 ? durationLabel((isLive ? now : updatedMs) - createdMs) : '',
+    });
+  }
+
+  const isParentTurnSettled =
+    view.turnStatus === 'TURN_STATUS_COMPLETED' ||
+    view.turnStatus === 'TURN_STATUS_ABORTED' ||
+    view.turnStatus === 'TURN_STATUS_FAILED';
+
   for (const item of view.items) {
     if (item.kind !== 'tool_call') continue;
     const name = item.toolName.toLowerCase();
     const hint = item.activity.target;
-    if (/(?:^|\.|__)(?:spawn_subsession|spawn_agent|subagent|sub_agent|sub_session|create_subsession|create_sub_session|agent|task)$/.test(name)) {
+    const isSubagentTool =
+      item.activity.verb === 'subagent' ||
+      Boolean(item.linkedSubagentId) ||
+      /(?:^|\.|__|:)(?:invoke_subagent|spawn_subsession|spawn_agent|codebase_investigator|subagent|sub_agent|sub_session|create_subsession|create_sub_session|agent|task)$/.test(
+        name,
+      );
+    if (isSubagentTool) {
       const result = toolArgs(item.output);
       const nestedSub =
         result.subsession && typeof result.subsession === 'object'
@@ -282,6 +347,12 @@ export function selectLiveOverviewSnapshot(input: LiveOverviewInput): LiveOvervi
             ? (result.session as Record<string, unknown>)
             : null;
       const rawChildId = [
+        item.linkedSubagentId,
+        item.activity.subagent?.childId,
+        result.conversationId,
+        result.conversation_id,
+        result.subagentId,
+        result.subagent_id,
         result.subSessionId,
         result.subsession_id,
         result.sub_session_id,
@@ -289,45 +360,102 @@ export function selectLiveOverviewSnapshot(input: LiveOverviewInput): LiveOvervi
         result.session_id,
         result.agentId,
         result.agent_id,
+        nestedSub?.conversationId,
         nestedSub?.subSessionId,
         nestedSub?.subsession_id,
         nestedSub?.sessionId,
         nestedSub?.session_id,
+        externalByParentToolCallId.get(item.toolCallId),
       ].find((id): id is string => typeof id === 'string' && id.trim().length > 0);
       const childId = rawChildId?.trim();
       const key = childId ?? item.id;
       const linked = subAgents.get(key);
       const args = toolArgs(item.inputJson);
-      const role = typeof args.role === 'string'
-        ? args.role
-        : typeof args.title === 'string'
-          ? args.title
-          : args.agent_type;
+      const subMeta = item.activity.subagent;
+      const roleCandidate =
+        subMeta?.role ||
+        (typeof args.Role === 'string' ? args.Role : '') ||
+        (typeof args.role === 'string' ? args.role : '') ||
+        (typeof args.title === 'string' ? args.title : '') ||
+        (typeof args.Title === 'string' ? args.Title : '') ||
+        subMeta?.agentType ||
+        (typeof args.TypeName === 'string' ? args.TypeName : '') ||
+        (typeof args.agent_type === 'string' ? args.agent_type : '') ||
+        (typeof args.subagent_type === 'string' ? args.subagent_type : '');
+      const cleanRole = roleCandidate.trim();
+      const agentType = subMeta?.agentType?.trim() || '';
+      const promptText = subMeta?.prompt?.trim() || '';
+
       if (linked?.isSubSession) {
         if (approvals.has(item.toolCallId) && linked.status !== 'approval') {
           subAgents.set(key, { ...linked, status: 'approval' });
         }
+      } else if (linked?.kind === 'external_subagent') {
+        const mergedRole =
+          linked.role && linked.role !== '子代理' ? linked.role : cleanRole || linked.role;
+        const mergedPurpose = linked.spawnPurpose || promptText;
+        subAgents.set(key, {
+          ...linked,
+          role: mergedRole,
+          ...(agentType ? { agentType } : {}),
+          ...(mergedPurpose ? { spawnPurpose: mergedPurpose } : {}),
+          hint: linked.latestActivity || mergedPurpose || linked.hint,
+          status: approvals.has(item.toolCallId) ? 'approval' : linked.status,
+        });
       } else if (!linked || approvals.has(item.toolCallId)) {
+        const isAsyncSpawnTool =
+          /(?:^|\.|__|:)(?:invoke_subagent|spawn_agent|spawn_subsession)$/.test(name);
+        const derivedStatus: LiveSubAgentItem['status'] = approvals.has(item.toolCallId)
+          ? 'approval'
+          : item.isError
+            ? 'failed'
+            : item.status === 'running'
+              ? 'running'
+              : childId && isAsyncSpawnTool && !isParentTurnSettled
+                ? 'running'
+                : 'done';
         subAgents.set(key, {
           id: key,
           sessionId: linked?.sessionId,
-          role: linked?.role || (typeof role === 'string' && role ? role : item.toolName),
-          status: approvals.has(item.toolCallId) ? 'approval'
-            : item.isError ? 'failed'
-            : item.status === 'running' || (childId && /(?:^|\.|__)(?:spawn_agent|spawn_subsession)$/.test(name)) ? 'running' : 'done',
-          hint,
+          kind: 'tool_delegate',
+          role: linked?.role || cleanRole || '子代理',
+          ...(agentType ? { agentType } : {}),
+          status: derivedStatus,
+          hint: promptText || hint,
+          ...(promptText ? { spawnPurpose: promptText } : {}),
           elapsedLabel: durationLabel(item.durationMs ?? now - item.timestampUnixMs),
         });
       }
     }
-    if (item.status === 'completed' && !item.isError && /(?:^|\.|__)wait_agent$/.test(name)) {
+    if (item.status === 'completed' && !item.isError && /(?:^|\.|__|:)wait_agent$/.test(name)) {
       const { status } = toolArgs(item.output);
       if (status && typeof status === 'object') {
         for (const [childId, result] of Object.entries(status)) {
           const child = subAgents.get(childId);
-          if (!child || child.sessionId || !result || typeof result !== 'object') continue;
+          if (!child || child.sessionId || child.kind === 'external_subagent' || !result || typeof result !== 'object') {
+            continue;
+          }
           if ('completed' in result || 'shutdown' in result) subAgents.set(childId, { ...child, status: 'done' });
           if ('errored' in result || 'failed' in result) subAgents.set(childId, { ...child, status: 'failed' });
+        }
+      }
+    }
+    if (item.status === 'completed' && !item.isError && /(?:^|\.|__|:)manage_subagents$/.test(name)) {
+      const args = toolArgs(item.inputJson);
+      const action = typeof args.Action === 'string' ? args.Action.toLowerCase() : '';
+      if (action === 'kill_all') {
+        for (const [id, child] of subAgents.entries()) {
+          if (child.kind === 'tool_delegate' && child.status === 'running') {
+            subAgents.set(id, { ...child, status: 'cancelled' });
+          }
+        }
+      } else if (action === 'kill' && Array.isArray(args.ConversationIds)) {
+        for (const rawId of args.ConversationIds) {
+          if (typeof rawId !== 'string') continue;
+          const child = subAgents.get(rawId.trim());
+          if (child && child.kind === 'tool_delegate' && child.status === 'running') {
+            subAgents.set(rawId.trim(), { ...child, status: 'cancelled' });
+          }
         }
       }
     }

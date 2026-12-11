@@ -70,6 +70,7 @@ export const useUiStore = create<UiStoreState>((set, get, api) => ({
   boardPlacement: 'embedded',
   floatingOverlayHeightPct: 30,
   floatingBoardWidthPx: 356,
+  subagentRevealSeq: 0,
   panes: createInitialRightPanes(),
   lastTabTransfer: null,
 
@@ -136,6 +137,7 @@ export const useUiStore = create<UiStoreState>((set, get, api) => ({
       boardPlacement: 'embedded',
       floatingOverlayHeightPct: 30,
       floatingBoardWidthPx: 356,
+      subagentRevealSeq: 0,
       panes: createInitialRightPanes(),
       lastTabTransfer: null,
       rightSidePluginSlots: {},

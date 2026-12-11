@@ -1,0 +1,656 @@
+/**
+ * `[Renderer]` 外部 ACP 只读子代理状态与隔离活动流归约辅助模块（`design/0038`）。
+ *
+ * @remarks
+ * 本模块仅作为时间线归约器的内部拆分单元（`@internal`），负责合并快照/握手中的
+ * `ExternalSubagentSnapshot`、处理 `subagentUpdated` / `subagentMessage` 实时帧，
+ * 并将带 `subagentId` 的子流式文本、思考与工具调用安全旁路归入对应子代理的标准
+ * `TimelineItem[]` 与摘要缓冲，使只读子代理对话视图可 100% 复用 `MessageTurn` 渲染，
+ * 同时严禁任何外部子代理事件污染父会话主正文时间线。
+ */
+
+import type {
+  ExternalSubagentSnapshot__Output,
+  SessionServerFrame__Output,
+} from '@shared/types/index';
+import { classifyActivityStep } from './classifier';
+import { parseTimestamp } from './reducer-helpers';
+import type {
+  ExternalSubagentActivityStep,
+  ExternalSubagentState,
+  MessageTimelineItem,
+  SessionViewState,
+  TimelineItem,
+  TimelineTurn,
+  ToolCallTimelineItem,
+} from './types';
+
+// ==============================
+// 私有容量预算与裁剪辅助
+// ==============================
+
+const MAX_SUBAGENT_ACTIVITIES = 60;
+const MAX_SUBAGENT_ITEMS = 240;
+const MAX_SUBAGENT_TEXT_LEN = 4000;
+const MAX_ACTIVITY_DETAIL_LEN = 1200;
+
+function trimTail(text: string, maxLen: number): string {
+  if (text.length <= maxLen) return text;
+  return text.slice(text.length - maxLen);
+}
+
+function trimHead(text: string, maxLen: number): string {
+  if (text.length <= maxLen) return text;
+  return `${text.slice(0, maxLen)}…`;
+}
+
+function clampActivities(
+  activities: readonly ExternalSubagentActivityStep[],
+): ExternalSubagentActivityStep[] {
+  if (activities.length <= MAX_SUBAGENT_ACTIVITIES) {
+    return [...activities];
+  }
+  return activities.slice(activities.length - MAX_SUBAGENT_ACTIVITIES);
+}
+
+function clampTimelineItems(items: readonly TimelineItem[]): TimelineItem[] {
+  if (items.length <= MAX_SUBAGENT_ITEMS) {
+    return [...items];
+  }
+  return items.slice(items.length - MAX_SUBAGENT_ITEMS);
+}
+
+function createPlaceholderSubagent(subagentId: string, ts: number): ExternalSubagentState {
+  return {
+    subagentId,
+    parentSubagentId: '',
+    parentToolCallId: subagentId.startsWith('meta:') ? subagentId.slice('meta:'.length) : '',
+    recognitionTier: subagentId.startsWith('meta:') ? 'meta_transcript' : 'acp_native',
+    title: '',
+    description: '',
+    state: 'running',
+    canCancel: false,
+    cwd: '',
+    createdUnixMs: ts,
+    updatedUnixMs: ts,
+    activities: [],
+    items: [],
+    latestText: '',
+  };
+}
+
+function mergeSnapshotIntoState(
+  existing: ExternalSubagentState | undefined,
+  snap: ExternalSubagentSnapshot__Output,
+  fallbackTs: number,
+): ExternalSubagentState {
+  const subagentId = (snap.subagentId || '').trim();
+  const parsedUpdated = Number.parseInt(snap.updatedUnixMs || '0', 10);
+  const updatedUnixMs =
+    Number.isFinite(parsedUpdated) && parsedUpdated > 0
+      ? parsedUpdated
+      : existing?.updatedUnixMs || fallbackTs;
+  const createdUnixMs = existing?.createdUnixMs || updatedUnixMs || fallbackTs;
+
+  return {
+    subagentId,
+    parentSubagentId: snap.parentSubagentId || existing?.parentSubagentId || '',
+    parentToolCallId: snap.parentToolCallId || existing?.parentToolCallId || '',
+    recognitionTier: snap.recognitionTier || existing?.recognitionTier || '',
+    title: snap.title || existing?.title || '',
+    description: snap.description || existing?.description || '',
+    state: snap.state !== undefined && snap.state !== '' ? snap.state : (existing?.state ?? ''),
+    canCancel: snap.canCancel,
+    cwd: snap.cwd || existing?.cwd || '',
+    createdUnixMs,
+    updatedUnixMs,
+    activities: existing?.activities ?? [],
+    items: existing?.items ?? [],
+    latestText: existing?.latestText ?? '',
+  };
+}
+
+function upsertSubagent(
+  list: readonly ExternalSubagentState[],
+  subagentId: string,
+  ts: number,
+  updater: (current: ExternalSubagentState) => ExternalSubagentState,
+): ExternalSubagentState[] {
+  const cleanId = subagentId.trim();
+  if (!cleanId) return [...list];
+  const idx = list.findIndex((item) => item.subagentId === cleanId);
+  if (idx >= 0) {
+    const next = [...list];
+    next[idx] = updater(next[idx]);
+    return next;
+  }
+  return [...list, updater(createPlaceholderSubagent(cleanId, ts))];
+}
+
+function appendOrUpdateSubagentMessageItem(
+  items: readonly TimelineItem[],
+  turnId: string,
+  itemId: string,
+  kind: 'user' | 'thinking' | 'assistant',
+  content: string,
+  append: boolean,
+  ts: number,
+): TimelineItem[] {
+  const next = [...items];
+  const existingIdx = next.findIndex((entry) => entry.kind === kind && entry.id === itemId);
+  if (existingIdx >= 0) {
+    const prev = next[existingIdx] as MessageTimelineItem;
+    next[existingIdx] = {
+      ...prev,
+      text: append ? prev.text + content : content,
+    };
+    return clampTimelineItems(next);
+  }
+  next.push({
+    id: itemId,
+    kind,
+    turnId,
+    text: content,
+    timestampUnixMs: ts,
+  });
+  return clampTimelineItems(next);
+}
+
+// ==============================
+// 内部快照合并与子流归约入口（@internal）
+// ==============================
+
+/**
+ * 将 `GetSessionSnapshot` 或 `WatchAttached` 携带的 `externalSubagents` 快照数组幂等合并至既有列表。
+ *
+ * @internal
+ */
+export function mergeExternalSubagentSnapshots(
+  existing: readonly ExternalSubagentState[],
+  incoming: readonly ExternalSubagentSnapshot__Output[] | undefined | null,
+  fallbackTs: number,
+): ExternalSubagentState[] {
+  if (!incoming || incoming.length === 0) {
+    return existing.length === 0 ? [] : [...existing];
+  }
+  const byId = new Map<string, ExternalSubagentState>();
+  const order: string[] = [];
+  for (const item of existing) {
+    if (!item.subagentId) continue;
+    byId.set(item.subagentId, item);
+    order.push(item.subagentId);
+  }
+  for (const rawSnap of incoming) {
+    const id = (rawSnap?.subagentId || '').trim();
+    if (!id) continue;
+    const prev = byId.get(id);
+    const merged = mergeSnapshotIntoState(prev, rawSnap, fallbackTs);
+    if (!prev) {
+      order.push(id);
+    }
+    byId.set(id, merged);
+  }
+  return order.map((id) => byId.get(id)!);
+}
+
+/**
+ * 处理 `subagentUpdated` 事件帧：更新或注册指定外部子代理快照并保留已有隔离活动流。
+ *
+ * @internal
+ */
+export function applySubagentUpdated(
+  prev: SessionViewState,
+  frame: SessionServerFrame__Output,
+  nextLatestSeq: string,
+  ts: number,
+): SessionViewState {
+  const snap = frame.subagentUpdated?.subagent;
+  if (!snap || !snap.subagentId?.trim()) {
+    return { ...prev, latestSeq: nextLatestSeq };
+  }
+  const nextList = mergeExternalSubagentSnapshots(prev.externalSubagents, [snap], ts);
+  return {
+    ...prev,
+    latestSeq: nextLatestSeq,
+    externalSubagents: nextList,
+  };
+}
+
+/**
+ * 处理 `subagentMessage` 事件帧：将父子跨会话消息归入对应子代理的标准时间线条目与摘要列表。
+ *
+ * @internal
+ */
+export function applySubagentMessage(
+  prev: SessionViewState,
+  frame: SessionServerFrame__Output,
+  nextLatestSeq: string,
+  ts: number,
+): SessionViewState {
+  const ev = frame.subagentMessage;
+  if (!ev) return { ...prev, latestSeq: nextLatestSeq };
+  const targetId = (ev.senderSubagentId || ev.recipientSubagentId || '').trim();
+  if (!targetId) {
+    return { ...prev, latestSeq: nextLatestSeq };
+  }
+  const fromParent = !ev.senderSubagentId && Boolean(ev.recipientSubagentId);
+  const directionLabel = fromParent
+    ? '主会话指令'
+    : ev.recipientSubagentId
+      ? '子代理消息'
+      : '汇报给主会话';
+  const stepId = `msg-${ev.messageId || ts}`;
+  const subTurnId = `subagent-turn-${targetId}`;
+
+  const nextList = upsertSubagent(prev.externalSubagents, targetId, ts, (cur) => {
+    const nextActivities = [...cur.activities];
+    const existingIdx = nextActivities.findIndex(
+      (item) => item.kind === 'message' && item.id === stepId,
+    );
+    if (existingIdx >= 0) {
+      const old = nextActivities[existingIdx];
+      const nextDetail = ev.isChunk
+        ? trimTail((old.detail || '') + ev.content, MAX_ACTIVITY_DETAIL_LEN)
+        : trimHead(ev.content, MAX_ACTIVITY_DETAIL_LEN);
+      nextActivities[existingIdx] = {
+        ...old,
+        label: directionLabel,
+        detail: nextDetail,
+        timestampUnixMs: ts,
+      };
+    } else if (ev.content) {
+      nextActivities.push({
+        id: stepId,
+        kind: 'message',
+        label: directionLabel,
+        detail: trimHead(ev.content, MAX_ACTIVITY_DETAIL_LEN),
+        timestampUnixMs: ts,
+      });
+    }
+
+    const nextItems = ev.content
+      ? appendOrUpdateSubagentMessageItem(
+          cur.items,
+          subTurnId,
+          `sub-${stepId}`,
+          fromParent ? 'user' : 'assistant',
+          ev.content,
+          Boolean(ev.isChunk),
+          ts,
+        )
+      : cur.items;
+
+    return {
+      ...cur,
+      updatedUnixMs: ts,
+      activities: clampActivities(nextActivities),
+      items: nextItems,
+      latestText:
+        ev.senderSubagentId && ev.content
+          ? ev.isChunk
+            ? trimTail(cur.latestText + ev.content, MAX_SUBAGENT_TEXT_LEN)
+            : trimTail(ev.content, MAX_SUBAGENT_TEXT_LEN)
+          : cur.latestText,
+    };
+  });
+
+  return {
+    ...prev,
+    latestSeq: nextLatestSeq,
+    externalSubagents: nextList,
+  };
+}
+
+/**
+ * 旁路归约带有 `subagentId` 的思考或文本增量帧至标准 `TimelineItem[]`，绝不污染父会话主正文时间线。
+ *
+ * @internal
+ */
+export function applySubagentStreamDelta(
+  prev: SessionViewState,
+  subagentId: string,
+  kind: 'thinking' | 'text',
+  rawItemId: string,
+  delta: string,
+  nextLatestSeq: string,
+  ts: number,
+): SessionViewState {
+  if (!subagentId.trim() || !delta) {
+    return { ...prev, latestSeq: nextLatestSeq };
+  }
+  const cleanSubId = subagentId.trim();
+  const stepId = `${kind}-${rawItemId || 'default'}`;
+  const subTurnId = `subagent-turn-${cleanSubId}`;
+  const timelineKind: 'thinking' | 'assistant' = kind === 'thinking' ? 'thinking' : 'assistant';
+  const timelineItemId = `sub-${timelineKind}-${cleanSubId}-${rawItemId || 'default'}`;
+
+  const nextList = upsertSubagent(prev.externalSubagents, cleanSubId, ts, (cur) => {
+    const nextActivities = [...cur.activities];
+    const last = nextActivities[nextActivities.length - 1];
+    if (last && last.kind === kind && last.id === stepId) {
+      nextActivities[nextActivities.length - 1] = {
+        ...last,
+        detail: trimTail((last.detail || '') + delta, MAX_ACTIVITY_DETAIL_LEN),
+        timestampUnixMs: ts,
+      };
+    } else {
+      nextActivities.push({
+        id: stepId,
+        kind,
+        label: kind === 'thinking' ? '思考中' : '输出进展',
+        detail: trimTail(delta, MAX_ACTIVITY_DETAIL_LEN),
+        timestampUnixMs: ts,
+      });
+    }
+
+    const nextItems = [...cur.items];
+    const lastTimelineItem = nextItems[nextItems.length - 1];
+    if (
+      lastTimelineItem &&
+      lastTimelineItem.kind === timelineKind &&
+      lastTimelineItem.id === timelineItemId
+    ) {
+      nextItems[nextItems.length - 1] = {
+        ...lastTimelineItem,
+        text: lastTimelineItem.text + delta,
+      };
+    } else {
+      nextItems.push({
+        id: timelineItemId,
+        kind: timelineKind,
+        turnId: subTurnId,
+        text: delta,
+        timestampUnixMs: ts,
+      });
+    }
+
+    return {
+      ...cur,
+      updatedUnixMs: ts,
+      activities: clampActivities(nextActivities),
+      items: clampTimelineItems(nextItems),
+      latestText:
+        kind === 'text' ? trimTail(cur.latestText + delta, MAX_SUBAGENT_TEXT_LEN) : cur.latestText,
+    };
+  });
+
+  return {
+    ...prev,
+    latestSeq: nextLatestSeq,
+    externalSubagents: nextList,
+  };
+}
+
+/**
+ * 旁路归约带有 `subagentId` 的工具调用开始/增量/完成事件帧至标准 `ToolCallTimelineItem` 与摘要流。
+ *
+ * @internal
+ */
+export function applySubagentToolCall(
+  prev: SessionViewState,
+  phase: 'started' | 'delta' | 'completed',
+  payload: {
+    readonly subagentId: string;
+    readonly toolCallId: string;
+    readonly toolName: string;
+    readonly inputJson?: string;
+    readonly outputDelta?: string;
+    readonly output?: string;
+    readonly isError?: boolean;
+    readonly durationMs?: string;
+    readonly linkedSubagentId?: string;
+    readonly parentToolCallId?: string;
+    readonly recognitionTier?: string;
+  },
+  nextLatestSeq: string,
+  ts: number,
+): SessionViewState {
+  const subagentId = payload.subagentId.trim();
+  if (!subagentId) return { ...prev, latestSeq: nextLatestSeq };
+  const stepId = `tool-${payload.toolCallId}`;
+  const subTurnId = `subagent-turn-${subagentId}`;
+
+  const nextList = upsertSubagent(prev.externalSubagents, subagentId, ts, (cur) => {
+    const nextActivities = [...cur.activities];
+    const existingIdx = nextActivities.findIndex(
+      (item) => item.kind === 'tool_call' && item.toolCallId === payload.toolCallId,
+    );
+    const existing = existingIdx >= 0 ? nextActivities[existingIdx] : null;
+
+    const nextItems = [...cur.items];
+    const existingToolIdx = nextItems.findIndex(
+      (entry) => entry.kind === 'tool_call' && entry.toolCallId === payload.toolCallId,
+    );
+    const existingTool =
+      existingToolIdx >= 0 ? (nextItems[existingToolIdx] as ToolCallTimelineItem) : null;
+
+    const effectiveToolName =
+      payload.toolName || existingTool?.toolName || existing?.toolName || 'tool';
+    const incomingInput = payload.inputJson || '';
+    const hasMeaningfulInput = incomingInput.trim().length > 0 && incomingInput.trim() !== '{}';
+    const effectiveInput = hasMeaningfulInput
+      ? incomingInput
+      : existingTool?.inputJson || existing?.inputJson || incomingInput;
+    const effectiveFullOutput =
+      phase === 'completed'
+        ? payload.output || existingTool?.output || ''
+        : phase === 'delta'
+          ? (existingTool?.output || '') + (payload.outputDelta || '')
+          : existingTool?.output || '';
+    const linkedSubagentId = payload.linkedSubagentId || existingTool?.linkedSubagentId || '';
+    const parentToolCallId = payload.parentToolCallId || existingTool?.parentToolCallId || '';
+    const recognitionTier = payload.recognitionTier || existingTool?.recognitionTier || '';
+
+    const activity = classifyActivityStep(
+      effectiveToolName,
+      effectiveInput,
+      effectiveFullOutput,
+      prev.currentRepoContext,
+      // 子代理内部工具自身可能携带 recognitionTier="acp_native"（标识归属通道而非再次委派），
+      // 仅当存在 linkedSubagentId（嵌套子子代理）时才按链接子代理强制归类。
+      linkedSubagentId ? { linkedSubagentId } : undefined,
+    );
+    const isRunning =
+      phase === 'completed' ? false : (existingTool?.status ?? existing?.status ?? 'running') === 'running';
+    const verbText = isRunning ? activity.verbLabel.active : activity.verbLabel.done;
+    const targetText = activity.target ? ` ${activity.target}` : '';
+    const parsedDuration =
+      phase === 'completed'
+        ? Number.parseInt(payload.durationMs || '0', 10) || undefined
+        : existingTool?.durationMs ?? existing?.durationMs;
+
+    const nextStep: ExternalSubagentActivityStep = {
+      id: stepId,
+      kind: 'tool_call',
+      toolCallId: payload.toolCallId,
+      toolName: effectiveToolName,
+      ...(effectiveInput ? { inputJson: effectiveInput } : {}),
+      label: `${verbText}${targetText}`.trim(),
+      ...(effectiveFullOutput ? { detail: trimHead(effectiveFullOutput, MAX_ACTIVITY_DETAIL_LEN) } : {}),
+      status: phase === 'completed' ? 'completed' : 'running',
+      isError:
+        phase === 'completed'
+          ? Boolean(payload.isError)
+          : Boolean(existing?.isError || payload.isError),
+      ...(parsedDuration !== undefined ? { durationMs: parsedDuration } : {}),
+      timestampUnixMs: existing?.timestampUnixMs ?? ts,
+    };
+
+    if (existingIdx >= 0) {
+      nextActivities[existingIdx] = nextStep;
+    } else {
+      nextActivities.push(nextStep);
+    }
+
+    const nextToolItem: ToolCallTimelineItem = {
+      id: `sub-tool-${subagentId}-${payload.toolCallId}`,
+      kind: 'tool_call',
+      turnId: subTurnId,
+      toolCallId: payload.toolCallId,
+      toolName: effectiveToolName,
+      inputJson: effectiveInput,
+      output: effectiveFullOutput,
+      isError:
+        phase === 'completed'
+          ? Boolean(payload.isError)
+          : Boolean(existingTool?.isError || payload.isError),
+      status: phase === 'completed' ? 'completed' : 'running',
+      ...(parsedDuration !== undefined ? { durationMs: parsedDuration } : {}),
+      timestampUnixMs: existingTool?.timestampUnixMs ?? ts,
+      activity,
+      ...(activity.diffStats ? { diffStats: activity.diffStats } : {}),
+      ...(activity.git ? { gitEvent: activity.git } : {}),
+      ...(linkedSubagentId ? { linkedSubagentId } : {}),
+      ...(parentToolCallId ? { parentToolCallId } : {}),
+      ...(recognitionTier ? { recognitionTier } : {}),
+    };
+
+    if (existingToolIdx >= 0) {
+      nextItems[existingToolIdx] = nextToolItem;
+    } else {
+      nextItems.push(nextToolItem);
+    }
+
+    return {
+      ...cur,
+      updatedUnixMs: ts,
+      activities: clampActivities(nextActivities),
+      items: clampTimelineItems(nextItems),
+    };
+  });
+
+  return {
+    ...prev,
+    latestSeq: nextLatestSeq,
+    externalSubagents: nextList,
+  };
+}
+
+/**
+ * 辅助判断快照 `recentEvents` 中的事件帧是否归属外部子代理更新或子代理隔离流。
+ *
+ * @internal
+ */
+export function isExternalSubagentFrame(frame: SessionServerFrame__Output): boolean {
+  if (frame.event === 'subagentUpdated' || frame.event === 'subagentMessage') {
+    return true;
+  }
+  if (frame.event === 'textDelta' && Boolean(frame.textDelta?.subagentId)) return true;
+  if (frame.event === 'thinkingDelta' && Boolean(frame.thinkingDelta?.subagentId)) return true;
+  if (frame.event === 'toolCallStarted' && Boolean(frame.toolCallStarted?.subagentId)) return true;
+  if (frame.event === 'toolCallDelta' && Boolean(frame.toolCallDelta?.subagentId)) return true;
+  if (frame.event === 'toolCallCompleted' && Boolean(frame.toolCallCompleted?.subagentId)) return true;
+  return false;
+}
+
+// ==============================
+// 公开只读子代理对话回合构造辅助
+// ==============================
+
+/**
+ * 将外部子代理（L1/L2）或其父委派工具调用（L3）构造为标准 {@link TimelineTurn}，
+ * 以便只读子代理对话视图 100% 复用主对话的 `<MessageTurn />` 组件渲染。
+ */
+export function buildSubagentTimelineTurn(params: {
+  readonly subagentId: string;
+  readonly externalSubagent?: ExternalSubagentState | null;
+  readonly parentTool?: ToolCallTimelineItem | null;
+}): TimelineTurn {
+  const { subagentId, externalSubagent, parentTool } = params;
+  const turnId = `subagent-turn-${subagentId}`;
+  const rawState = (externalSubagent?.state || '').trim().toLowerCase();
+  const isRunning =
+    rawState === 'running' ||
+    rawState === 'requires_action' ||
+    (!externalSubagent && parentTool?.status === 'running');
+  const status: TimelineTurn['status'] = isRunning
+    ? 'running'
+    : rawState === 'cancelled'
+      ? 'aborted'
+      : rawState === 'failed' || rawState === 'error' || parentTool?.isError
+        ? 'failed'
+        : 'completed';
+
+  const startedUnixMs =
+    externalSubagent?.createdUnixMs || parentTool?.timestampUnixMs || Date.now();
+  const settledUnixMs = isRunning
+    ? undefined
+    : externalSubagent?.updatedUnixMs || parentTool?.timestampUnixMs || startedUnixMs;
+
+  const subItems: TimelineItem[] = [...(externalSubagent?.items ?? [])];
+  const promptText = (
+    parentTool?.activity.subagent?.prompt ||
+    externalSubagent?.description ||
+    ''
+  ).trim();
+
+  // 若子代理流尚未包含首条指令消息，将委派 Prompt 作为只读对话的起始任务块，复用主对话用户消息卡片视觉。
+  const hasLeadingUser = subItems.length > 0 && subItems[0].kind === 'user';
+  if (promptText && !hasLeadingUser) {
+    subItems.unshift({
+      id: `sub-prompt-${subagentId}`,
+      kind: 'user',
+      turnId,
+      text: promptText,
+      timestampUnixMs: startedUnixMs,
+    });
+  }
+
+  // 若尚无任何正文/步骤流（如 L3 同步/后台工具返回），补充可读返回正文供 Markdown 渲染。
+  const hasRichChildContent = subItems.some(
+    (entry) => entry.kind !== 'user',
+  );
+  if (!hasRichChildContent) {
+    const fallbackText =
+      externalSubagent?.latestText?.trim() || extractFallbackResultMarkdown(parentTool?.output || '');
+    if (fallbackText) {
+      subItems.push({
+        id: `sub-result-${subagentId}`,
+        kind: 'assistant',
+        turnId,
+        text: fallbackText,
+        timestampUnixMs: settledUnixMs ?? startedUnixMs,
+      });
+    }
+  }
+
+  return {
+    turnId,
+    status,
+    items: subItems,
+    startedUnixMs,
+    ...(settledUnixMs !== undefined ? { settledUnixMs } : {}),
+  };
+}
+
+function extractFallbackResultMarkdown(rawOutput: string): string {
+  const trimmed = (rawOutput || '').trim();
+  if (!trimmed) return '';
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const rec = parsed as Record<string, unknown>;
+      const directText = [rec.summary, rec.result, rec.message, rec.output, rec.text].find(
+        (v): v is string => typeof v === 'string' && v.trim().length > 0,
+      );
+      if (directText) return directText.trim();
+      const keys = Object.keys(rec);
+      const onlyMeta =
+        keys.length > 0 &&
+        keys.every((k) =>
+          /^(?:conversationId|conversation_id|subagentId|subagent_id|sessionId|session_id|subSessionId|agentId|agent_id|status|accepted|started|ok)$/i.test(
+            k,
+          ),
+        );
+      if (onlyMeta) {
+        return '';
+      }
+      return `\`\`\`json\n${JSON.stringify(parsed, null, 2)}\n\`\`\``;
+    }
+  } catch {
+    // 非 JSON 文本原样按 Markdown 展示
+  }
+  return trimmed;
+}
+
+export { parseTimestamp };

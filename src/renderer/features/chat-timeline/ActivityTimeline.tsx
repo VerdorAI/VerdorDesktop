@@ -96,6 +96,7 @@ function buildToolGroupSummary(
   let search = 0;
   let edit = 0;
   let exec = 0;
+  let subagent = 0;
   let other = 0;
 
   for (const node of groupNodes) {
@@ -116,6 +117,9 @@ function buildToolGroupSummary(
       case 'exec':
         exec += 1;
         break;
+      case 'subagent':
+        subagent += 1;
+        break;
       default:
         other += 1;
         break;
@@ -128,6 +132,7 @@ function buildToolGroupSummary(
   if (search > 0) parts.push(search > 1 ? `检索 ${search}` : '检索');
   if (edit > 0) parts.push(edit > 1 ? `编辑 ${edit}` : '编辑');
   if (exec > 0) parts.push(exec > 1 ? `命令 ${exec}` : '命令');
+  if (subagent > 0) parts.push(subagent > 1 ? `委派 ${subagent}` : '委派');
   if (other > 0) parts.push(other > 1 ? `调用 ${other}` : '调用');
   return parts.join(' · ');
 }

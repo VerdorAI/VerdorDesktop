@@ -29,6 +29,7 @@ export type ActivityVerbKind =
   | 'search'
   | 'edit'
   | 'exec'
+  | 'subagent'
   | 'git_commit'
   | 'git_push'
   | 'git_switch_repo'
@@ -56,6 +57,7 @@ export const ACTIVITY_VERB_LABELS: Readonly<Record<ActivityVerbKind, ActivityVer
     search: { active: '检索中', done: '已检索' },           // 代码检索、正则查找或文件枚举
     edit: { active: '编辑中', done: '已编辑' },             // 编辑、写入或补丁修改文件
     exec: { active: '执行中', done: '已执行' },             // 运行终端或 Shell 命令
+    subagent: { active: '创建子代理中', done: '已创建子代理' }, // 启动或派发子代理协同执行任务
     git_commit: { active: '提交中', done: '已提交' },       // Git 提交变更专项事件
     git_push: { active: '推送中', done: '已推送' },         // Git 推送分支至远端专项事件
     git_switch_repo: { active: '切换仓库中', done: '已切换仓库' }, // Git 切换仓库/分支/Worktree 事件
@@ -157,6 +159,85 @@ export type GitEventMetadata =
   | { readonly kind: 'git_switch_repo'; readonly switchRepo: GitSwitchRepoMetadata };
 
 /**
+ * 从子代理委派类工具调用（如 `invoke_subagent`、`spawn_agent`、`Agent`、`Task`、`spawn_subsession`）
+ * 提取的结构化展示元数据，供时间线步骤与实况看板协同消费。
+ */
+export interface SubagentStepMetadata {
+  /** 子代理角色或展示标题（如 `'Codebase Researcher'`）。 */
+  readonly role?: string;
+  /** 子代理类型或预设名称（如 `'research'`、`'self'`、`'explore'`）。 */
+  readonly agentType?: string;
+  /** 委派任务指令或摘要说明。 */
+  readonly prompt?: string;
+  /** 指定运行的模型名称（可选）。 */
+  readonly model?: string;
+  /** 从返回载荷提取出的关联子代理或子会话标识（如 `conversationId`、`agentId`、`subSessionId`）。 */
+  readonly childId?: string;
+}
+
+/**
+ * 外部 ACP 只读子代理内部产生的单条轻量实时活动记录。
+ */
+export interface ExternalSubagentActivityStep {
+  /** 条目唯一标识（用于同 `itemId` / `toolCallId` 增量合并）。 */
+  readonly id: string;
+  /** 活动类型：思考、正文输出、工具调用或跨会话消息。 */
+  readonly kind: 'thinking' | 'text' | 'tool_call' | 'message';
+  /** 工具调用 ID（仅 `kind === 'tool_call'` 时存在）。 */
+  readonly toolCallId?: string;
+  /** 原始工具名称（仅 `kind === 'tool_call'` 时存在）。 */
+  readonly toolName?: string;
+  /** 原始工具入参 JSON（用于 `toolCallCompleted` 保留开始时的目标路径与参数摘要）。 */
+  readonly inputJson?: string;
+  /** 面向人类阅读的活动标题（如 `'已读取 src/app.tsx'` 或 `'跨会话消息'`）。 */
+  readonly label: string;
+  /** 可选正文、参数或输出结果摘要。 */
+  readonly detail?: string;
+  /** 工具执行状态（仅 `kind === 'tool_call'` 时存在）。 */
+  readonly status?: 'running' | 'completed';
+  /** 是否执行失败。 */
+  readonly isError?: boolean;
+  /** 执行耗时（毫秒，可选）。 */
+  readonly durationMs?: number;
+  /** 事件时间戳（Unix 毫秒）。 */
+  readonly timestampUnixMs: number;
+}
+
+/**
+ * 渲染层维护的外部 ACP 只读子代理状态快照与隔离活动流（`design/0038`）。
+ */
+export interface ExternalSubagentState {
+  /** 子代理唯一标识（L1 `childSessionId` 或 L2 `meta:<toolCallId>`）。 */
+  readonly subagentId: string;
+  /** 多级嵌套子代理的直接父子代理 ID；由顶层父会话派生时为空串。 */
+  readonly parentSubagentId: string;
+  /** 关联的父工具调用 ID（L2 或 L1 SessionReference 锚点）。 */
+  readonly parentToolCallId: string;
+  /** 后端识别层级（`'acp_native' | 'meta_transcript' | 'heuristic'` 等）。 */
+  readonly recognitionTier: string;
+  /** 子代理展示标题。 */
+  readonly title: string;
+  /** 子代理职责或当前任务说明。 */
+  readonly description: string;
+  /** 规范化前台状态（`'running' | 'idle' | 'requires_action' | 'unknown' | ''`）。 */
+  readonly state: string;
+  /** 底层代理是否授权客户端独立取消该子代理。 */
+  readonly canCancel: boolean;
+  /** 子代理有效工作目录（可选）。 */
+  readonly cwd: string;
+  /** 首次观测到该子代理的时间戳（Unix 毫秒）。 */
+  readonly createdUnixMs: number;
+  /** 最近一次状态或活动更新时间戳（Unix 毫秒）。 */
+  readonly updatedUnixMs: number;
+  /** 隔离缓存的子代理内部实时活动摘要（用于小卡片与看板单行展示）。 */
+  readonly activities: readonly ExternalSubagentActivityStep[];
+  /** 与主对话完全同构的标准时间线条目序列（供只读子代理对话视图 100% 复用 `MessageTurn` 渲染）。 */
+  readonly items: readonly TimelineItem[];
+  /** 最近一次聚合的正文输出摘要（受字符上限保护）。 */
+  readonly latestText: string;
+}
+
+/**
  * 单次工具调用经分类后附加的时间线展示元数据。
  */
 export interface ActivityStepMeta {
@@ -172,6 +253,8 @@ export interface ActivityStepMeta {
   readonly diffStats?: DiffStats;
   /** 命中 Git 专项检测时附带的结构化事件元数据（可选）。 */
   readonly git?: GitEventMetadata;
+  /** 命中子代理委派类工具时附带的结构化元数据（可选）。 */
+  readonly subagent?: SubagentStepMetadata;
 }
 
 /**
@@ -222,6 +305,12 @@ export interface ToolCallTimelineItem {
   readonly diffStats?: DiffStats;
   /** 从 `activity.git` 提升的快捷 Git 专项事件元数据（可选）。 */
   readonly gitEvent?: GitEventMetadata;
+  /** 父工具调用通过 L1 `SessionReference` 或 L2 `_meta` 链接到的外部子代理 ID（可选）。 */
+  readonly linkedSubagentId?: string;
+  /** L2 嵌套事件归属的父工具调用 ID（可选）。 */
+  readonly parentToolCallId?: string;
+  /** 后端识别层级标识（`'acp_native' | 'meta_transcript' | 'heuristic'`，可选）。 */
+  readonly recognitionTier?: string;
 }
 
 /**
@@ -461,6 +550,8 @@ export interface SessionViewState {
   readonly hasMoreMessages: boolean;
   /** 当前已加载最早一条持久化消息的事件序号（用于 `listSessionMessages` 游标）。 */
   readonly oldestMessageSeq: string;
+  /** 当前会话通过 ACP L1/L2 宣告并隔离追踪的外部只读子代理列表（`design/0038`）。 */
+  readonly externalSubagents: readonly ExternalSubagentState[];
 }
 
 /**
@@ -489,5 +580,6 @@ export function createEmptySessionViewState(): SessionViewState {
     lastFrameReceivedUnixMs: undefined,
     hasMoreMessages: false,
     oldestMessageSeq: '0',
+    externalSubagents: [],
   };
 }
