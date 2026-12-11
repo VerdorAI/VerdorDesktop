@@ -187,6 +187,7 @@ function makeSession(overrides: Partial<SessionSummary__Output> = {}): SessionSu
     pendingContextDeltaCount: 0,
     pinned: false,
     forkedFromSessionId: '',
+    providerId: '',
     ...overrides,
   };
 }

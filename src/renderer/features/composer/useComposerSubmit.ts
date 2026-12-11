@@ -54,6 +54,8 @@ export interface UseComposerSubmitOptions {
   effectiveWorkspaceRoot: string;
   /** 当前选定或绑定的 Harness 引擎类型。 */
   effectiveHarnessKind: HarnessKind;
+  /** 当前选定或绑定的规范助手标识（如 `'gemini'`、`'kimi-code'`、`'custom:my-agent'`）。 */
+  effectiveProviderId?: string;
   /** 当前选定或会话绑定的模型提供方 ID（可选）。 */
   selectedModelProvider?: string;
   /** 当前选定或会话绑定的模型 ID（可选）。 */
@@ -97,6 +99,8 @@ export interface UseComposerSubmitOptions {
     attachments?: TurnAttachmentInput[];
     /** 提交时当前生效的 Harness 引擎类型。 */
     harnessKind: HarnessKind;
+    /** 提交时当前生效的规范助手标识（可选）。 */
+    providerId?: string;
     /** 选定的模型提供方 ID（可选）。 */
     modelProvider?: string;
     /** 选定的模型 ID（可选）。 */
@@ -189,6 +193,7 @@ export function useComposerSubmit({
   effectiveSessionId,
   effectiveWorkspaceRoot,
   effectiveHarnessKind,
+  effectiveProviderId,
   selectedModelProvider,
   selectedModelId,
   includeModelOverrideInTurn = false,
@@ -373,6 +378,7 @@ export function useComposerSubmit({
               mentions,
               ...(preparedAttachments.length > 0 ? { attachments: preparedAttachments } : {}),
               harnessKind: effectiveHarnessKind,
+              ...(effectiveProviderId ? { providerId: effectiveProviderId } : {}),
               modelProvider: selectedModelProvider,
               modelId: selectedModelId,
               ...(hasHarnessOptions ? { harnessOptions: selectedHarnessOptions } : {}),
@@ -417,6 +423,7 @@ export function useComposerSubmit({
             workspaceRoot: legacyDaemonMode ? effectiveWorkspaceRoot : '',
             ...(legacyDaemonMode ? {} : { repoIds: [...projectState.draftRepoIds] }),
             harnessKind: effectiveHarnessKind,
+            ...(effectiveProviderId ? { providerId: effectiveProviderId } : {}),
             ...(selectedModelProvider ? { modelProvider: selectedModelProvider } : {}),
             ...(selectedModelId ? { modelId: selectedModelId } : {}),
             ...(hasHarnessOptions ? { harnessOptions: selectedHarnessOptions } : {}),
@@ -602,6 +609,7 @@ export function useComposerSubmit({
     pushToast,
     onSubmitDraft,
     effectiveHarnessKind,
+    effectiveProviderId,
     selectedModelProvider,
     selectedModelId,
     includeModelOverrideInTurn,

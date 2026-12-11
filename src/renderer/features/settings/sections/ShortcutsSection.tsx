@@ -98,6 +98,14 @@ export const DEFAULT_EDITABLE_SHORTCUTS: readonly EditableShortcutItem[] = Objec
     editable: true,
   },
   {
+    id: 'archive-session',
+    group: 'editing',
+    label: '归档当前对话',
+    description: '将当前对话收纳至已归档清单，随时可从「对话与隐私」恢复',
+    defaultCombo: 'mod+shift+a',
+    editable: true,
+  },
+  {
     id: 'send-message',
     group: 'editing',
     label: '发送消息',

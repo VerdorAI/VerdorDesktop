@@ -16,6 +16,7 @@ export interface CreateSessionRequest {
   'repoIds'?: (string)[];
   'parentSessionId'?: (string);
   'spawnPurpose'?: (string);
+  'providerId'?: (string);
 }
 
 export interface CreateSessionRequest__Output {
@@ -31,4 +32,5 @@ export interface CreateSessionRequest__Output {
   'repoIds': (string)[];
   'parentSessionId': (string);
   'spawnPurpose': (string);
+  'providerId': (string);
 }

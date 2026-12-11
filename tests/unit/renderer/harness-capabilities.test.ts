@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import type { HarnessInfo__Output } from '@shared/types/index';
+import { normalizeHarnessInfo, type HarnessInfo__Output } from '@shared/types/index';
 import {
   buildHarnessComparisonMatrix,
   evaluateHarnessCapabilities,
   evaluateHarnessFeature,
 } from '@/entities/harness/capabilities';
 
-const BAMBOO_HARNESS: HarnessInfo__Output = {
+const BAMBOO_HARNESS: HarnessInfo__Output = normalizeHarnessInfo({
   kind: 'HARNESS_KIND_BAMBOO',
   id: 'bamboo',
   displayName: 'Bamboo (幽篁原生)',
@@ -30,9 +30,9 @@ const BAMBOO_HARNESS: HarnessInfo__Output = {
     supportsStructuredUiPrompt: true,
     supportsConversationRollback: false,
   },
-};
+});
 
-const CLAUDE_CODE_HARNESS: HarnessInfo__Output = {
+const CLAUDE_CODE_HARNESS: HarnessInfo__Output = normalizeHarnessInfo({
   kind: 'HARNESS_KIND_CLAUDE_CODE',
   id: 'claude-code',
   displayName: 'Claude Code',
@@ -56,9 +56,9 @@ const CLAUDE_CODE_HARNESS: HarnessInfo__Output = {
     supportsStructuredUiPrompt: false,
     supportsConversationRollback: false,
   },
-};
+});
 
-const CODEX_HARNESS: HarnessInfo__Output = {
+const CODEX_HARNESS: HarnessInfo__Output = normalizeHarnessInfo({
   kind: 'HARNESS_KIND_CODEX',
   id: 'codex',
   displayName: 'Codex',
@@ -82,9 +82,9 @@ const CODEX_HARNESS: HarnessInfo__Output = {
     supportsStructuredUiPrompt: false,
     supportsConversationRollback: false,
   },
-};
+});
 
-const PI_UNAVAILABLE_HARNESS: HarnessInfo__Output = {
+const PI_UNAVAILABLE_HARNESS: HarnessInfo__Output = normalizeHarnessInfo({
   kind: 'HARNESS_KIND_PI',
   id: 'pi',
   displayName: 'Pi',
@@ -108,7 +108,7 @@ const PI_UNAVAILABLE_HARNESS: HarnessInfo__Output = {
     supportsStructuredUiPrompt: false,
     supportsConversationRollback: false,
   },
-};
+});
 
 describe('entities/harness/capabilities honest degradation & matrix', () => {
   it('marks Bamboo native harness as fully supported with zero degraded notices', () => {

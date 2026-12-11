@@ -1,10 +1,12 @@
 /**
- * `[Renderer]` 幽篁桌面端居中悬浮设置大卡片、跨 8 域即时检索与 3 组八大设置分类模块导出入口。
+ * `[Renderer]` 幽篁桌面端居中悬浮设置大卡片 V2、跨 10 域即时检索与 4 组 10 大设置分类模块导出入口。
  *
  * @remarks
- * 本模块运行于 `[Renderer]` 渲染进程，统一承载全球化设置弹窗、能力裁剪搜索索引、Write-Only
- * 模型服务商配置（`design/0030`）、字体与外观定制（`design/0024` / `design/0025`）及联合检查更新。
- * 对应设计与规范见 `design/0024`、`design/0025`、`design/0030`、`design/0036`、`spec/0007` 与 `spec/0008`。
+ * 本模块运行于 `[Renderer]` 渲染进程，统一承载设置模态窗、上下文设备范围胶囊、
+ * 可视化预览图卡与交互微沙盒、Write-Only 模型服务商配置（`design/0030`）、阅读排版与三域字体
+ * （`design/0024` / `design/0045`）及联合检查更新。
+ * 对应设计与规范见 `design/0024`、`design/0025`、`design/0030`、`design/0036`、`design/0045`、
+ * `spec/0007` 与 `spec/0008`。
  *
  * @packageDocumentation
  */
@@ -23,6 +25,7 @@ export {
 export {
   SETTINGS_NAV_SECTIONS,
   SETTINGS_SEARCH_INDEX,
+  getSettingsSectionMeta,
   isSettingsItemSupported,
   searchSettingsItems,
 } from './searchIndex';
@@ -33,23 +36,71 @@ export type {
   SettingsSearchItem,
 } from './types';
 export {
+  SettingsConditionalSubRow,
   SettingsGroupCard,
   SettingsRow,
   SettingsSegmentedControl,
   SettingsSwitch,
+  type SettingsConditionalSubRowProps,
   type SettingsGroupCardProps,
   type SettingsRowProps,
   type SettingsSegmentOption,
   type SettingsSegmentedControlProps,
   type SettingsSwitchProps,
 } from './components/SettingRow';
+export {
+  ContextualDeviceScopePill,
+  type ContextualDeviceScopePillProps,
+} from './components/ContextualDeviceScopePill';
+export {
+  ThemePickerGrid,
+  ChatStageStylePickerGrid,
+  BoardPlacementPickerGrid,
+  type ThemePickerGridProps,
+  type ChatStageStylePickerGridProps,
+  type BoardPlacementPickerGridProps,
+} from './components/VisualPickerCards';
+export { MotionMicroDemo, type MotionMicroDemoProps } from './components/MotionMicroDemo';
+export {
+  LinkPreviewMicroDemo,
+  type LinkPreviewMicroDemoProps,
+} from './components/LinkPreviewMicroDemo';
+export {
+  WorktreeRetentionCard,
+  type WorktreeRetentionCardProps,
+} from './components/WorktreeRetentionCard';
 export { AppearanceSection, type AppearanceSectionProps } from './sections/AppearanceSection';
+export { TypographySection, type TypographySectionProps } from './sections/TypographySection';
 export { FontsSection, type FontsSectionProps } from './sections/FontsSection';
+export {
+  ModelsProvidersSection,
+  type ModelsProvidersSectionProps,
+} from './sections/ModelsProvidersSection';
+export {
+  AgentsEnginesSection,
+  type AgentsEnginesSectionProps,
+} from './sections/AgentsEnginesSection';
+export {
+  ConversationsPrivacySection,
+  type ConversationsPrivacySectionProps,
+} from './sections/ConversationsPrivacySection';
 export { ProjectsSection, type ProjectsSectionProps } from './sections/ProjectsSection';
 export {
   BambooControlCard,
   type BambooControlCardProps,
 } from './components/BambooControlCard';
+export {
+  AcpAuthDialog,
+  type AcpAuthDialogProps,
+} from './components/AcpAuthDialog';
+export {
+  AcpProviderCard,
+  type AcpProviderCardProps,
+} from './components/AcpProviderCard';
+export {
+  CustomAcpProviderDialog,
+  type CustomAcpProviderDialogProps,
+} from './components/CustomAcpProviderDialog';
 export {
   ModelProvidersCard,
   type ModelProvidersCardProps,

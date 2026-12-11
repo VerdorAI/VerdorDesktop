@@ -21,6 +21,18 @@
  */
 
 export { WorkbenchShell, type WorkbenchShellProps } from './WorkbenchShell';
+export {
+  WorkbenchAmbientCanvas,
+  AMBIENT_COMPLETED_SETTLE_MS,
+  AMBIENT_STARTING_MIN_MS,
+  AMBIENT_STREAM_STEP_MS,
+  createAmbientOrbMotion,
+  resolveAmbientLifecyclePhase,
+  type AmbientLifecycleInput,
+  type AmbientLifecyclePhase,
+  type AmbientOrbMotionSpec,
+  type WorkbenchAmbientCanvasProps,
+} from './WorkbenchAmbientCanvas';
 export { TitleBar, type TitleBarProps } from './TitleBar';
 export { WelcomeStage, type WelcomeStageProps } from './WelcomeStage';
 export { StatusBar, type StatusBarProps } from './StatusBar';

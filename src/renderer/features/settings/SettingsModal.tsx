@@ -21,14 +21,17 @@ import { getPlatformCapabilities } from '@/platform/runtime';
 import { useUiStore, type SettingsSectionId } from '@/stores/ui.store';
 import { SETTINGS_NAV_SECTIONS, searchSettingsItems } from './searchIndex';
 import { SettingsNav } from './SettingsNav';
+import { ContextualDeviceScopePill } from './components/ContextualDeviceScopePill';
+import { AgentsEnginesSection } from './sections/AgentsEnginesSection';
 import { AppearanceSection } from './sections/AppearanceSection';
+import { ConversationsPrivacySection } from './sections/ConversationsPrivacySection';
 import { DevicesConnectionSection } from './sections/DevicesConnectionSection';
 import { ExtensionsSection } from './sections/ExtensionsSection';
-import { FontsSection } from './sections/FontsSection';
-import { HarnessesModelsSection } from './sections/HarnessesModelsSection';
+import { ModelsProvidersSection } from './sections/ModelsProvidersSection';
 import { ProjectsSection } from './sections/ProjectsSection';
 import { ShortcutsAboutSection } from './sections/ShortcutsAboutSection';
 import { ShortcutsSection } from './sections/ShortcutsSection';
+import { TypographySection } from './sections/TypographySection';
 import type { SettingsNavSectionMeta, SettingsSearchItem } from './types';
 
 // ==============================
@@ -85,7 +88,7 @@ const SECTION_META_BY_ID = new Map<SettingsSectionId, SettingsNavSectionMeta>(
   SETTINGS_NAV_SECTIONS.map((section) => [section.id, section]),
 );
 
-const RECOMMENDED_SEARCH_CHIPS = ['主题', '字体', '项目', '快捷键'] as const;
+const RECOMMENDED_SEARCH_CHIPS = ['主题', '模型', '隐私', '快捷键'] as const;
 const FOCUS_PULSE_DURATION_MS = 900;
 const MOBILE_QUERY = '(max-width: 767px)';
 
@@ -169,11 +172,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ className }) => {
     }
   }, [activeSection, focusRowId, isMobile, open]);
 
-  // 捕获阶段记录当前按键瞬间是否存在内嵌 Popover、更高层 Dialog 或声明式内联表单
+  // 捕获阶段记录当前按键瞬间是否存在内嵌 Popover、更高层 Dialog 或声明式内联表单，并支持 ⌘F / Ctrl+F 快捷聚焦搜索
   React.useEffect(() => {
     if (!open || typeof window === 'undefined') return;
 
     const onKeyDownCapture = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') {
+        event.preventDefault();
+        event.stopPropagation();
+        if (isMobile && mobileStep !== 'nav') {
+          setMobileStep('nav');
+          window.requestAnimationFrame(() => {
+            searchInputRef.current?.focus();
+            searchInputRef.current?.select();
+          });
+        } else {
+          searchInputRef.current?.focus();
+          searchInputRef.current?.select();
+        }
+        return;
+      }
+
       if (event.key !== 'Escape') return;
       const ui = useUiStore.getState();
       const hadPopover = ui.popoverOpenCount > 0;
@@ -193,7 +212,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ className }) => {
     return () => {
       window.removeEventListener('keydown', onKeyDownCapture, true);
     };
-  }, [open]);
+  }, [isMobile, mobileStep, open]);
 
   // 监听 settingsActiveSection 与 settingsFocusRowId：定位滚动 + 900ms 温和脉冲高亮
   React.useEffect(() => {
@@ -411,18 +430,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ className }) => {
     switch (activeSection) {
       case 'appearance':
         return <AppearanceSection focusRowId={highlightedRowId} />;
-      case 'fonts':
-        return <FontsSection focusRowId={highlightedRowId} />;
-      case 'projects':
-        return <ProjectsSection focusRowId={highlightedRowId} />;
-      case 'harnesses':
-        return <HarnessesModelsSection focusRowId={highlightedRowId} />;
-      case 'extensions':
-        return <ExtensionsSection focusRowId={highlightedRowId} />;
-      case 'devices':
-        return <DevicesConnectionSection focusRowId={highlightedRowId} />;
+      case 'typography':
+        return <TypographySection focusRowId={highlightedRowId} />;
       case 'shortcuts':
         return <ShortcutsSection focusRowId={highlightedRowId} />;
+      case 'models':
+        return <ModelsProvidersSection focusRowId={highlightedRowId} />;
+      case 'agents':
+        return <AgentsEnginesSection focusRowId={highlightedRowId} />;
+      case 'extensions':
+        return <ExtensionsSection focusRowId={highlightedRowId} />;
+      case 'projects':
+        return <ProjectsSection focusRowId={highlightedRowId} />;
+      case 'conversations':
+        return <ConversationsPrivacySection focusRowId={highlightedRowId} />;
+      case 'devices':
+        return <DevicesConnectionSection focusRowId={highlightedRowId} />;
       case 'about':
         return <ShortcutsAboutSection focusRowId={highlightedRowId} />;
       default:
@@ -598,6 +621,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ className }) => {
                         data-slot="settings-modal-body"
                         className="contain-panel min-h-0 flex-1 overflow-y-auto px-4 pt-4 pb-8"
                       >
+                        {activeSectionMeta.scope === 'device' ? (
+                          <div className="mb-3 flex justify-end">
+                            <ContextualDeviceScopePill compact />
+                          </div>
+                        ) : null}
                         <m.div
                           key={activeSection}
                           initial={panelMotion.initial}
@@ -622,46 +650,55 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ className }) => {
 
                     {/* 右侧独立滚动内容区 */}
                     <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-                      <header className="flex h-[58px] shrink-0 items-center justify-between gap-3 border-b border-border bg-background pr-5 pl-6">
-                        <div className="min-w-0 flex-1">
-                          <div className="truncate text-[15.5px] font-semibold tracking-[-0.01em] text-foreground">
-                            {isSearching ? `搜索结果 · “${trimmedSearch}”` : activeSectionMeta.title}
+                      <header className="shrink-0 border-b border-border/75 bg-background/95 px-8 py-5 backdrop-blur-xs">
+                        <div className="mx-auto flex w-full max-w-[680px] items-start justify-between gap-4">
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <h1 className="truncate text-[21px] leading-[28px] font-semibold tracking-[-0.02em] text-foreground">
+                              {isSearching
+                                ? `搜索结果 · “${trimmedSearch}”`
+                                : activeSectionMeta.title}
+                            </h1>
+                            <p className="truncate text-[13px] leading-[19px] text-muted-foreground">
+                              {isSearching
+                                ? `跨全部可用设置域共找到 ${searchResults.length} 项匹配结果`
+                                : activeSectionMeta.subtitle}
+                            </p>
                           </div>
-                          <div className="mt-0.5 truncate text-[12px] text-muted-foreground">
-                            {isSearching
-                              ? `跨全部可用设置域共找到 ${searchResults.length} 项匹配结果`
-                              : activeSectionMeta.subtitle}
-                          </div>
-                        </div>
 
-                        <div className="flex shrink-0 items-center gap-2">
-                          <DialogPrimitive.Close
-                            aria-label="关闭设置"
-                            data-slot="settings-modal-close"
-                            className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-                          >
-                            <X className="size-4" strokeWidth={1.75} aria-hidden="true" />
-                          </DialogPrimitive.Close>
+                          <div className="flex shrink-0 items-center gap-2 pt-0.5">
+                            {!isSearching && activeSectionMeta.scope === 'device' ? (
+                              <ContextualDeviceScopePill />
+                            ) : null}
+                            <DialogPrimitive.Close
+                              aria-label="关闭设置"
+                              data-slot="settings-modal-close"
+                              className="inline-flex size-8 items-center justify-center rounded-lg text-muted-foreground tx-fast cursor-pointer hover:bg-secondary hover:text-foreground"
+                            >
+                              <X className="size-[18px]" strokeWidth={1.75} aria-hidden="true" />
+                            </DialogPrimitive.Close>
+                          </div>
                         </div>
                       </header>
 
                       <div
                         ref={contentScrollRef}
                         data-slot="settings-modal-body"
-                        className="contain-panel min-h-0 flex-1 overflow-y-auto px-6 pt-5 pb-8"
+                        className="contain-panel min-h-0 flex-1 overflow-y-auto px-8 py-6"
                       >
-                        {isSearching ? (
-                          renderSearchPanel()
-                        ) : (
-                          <m.div
-                            key={activeSection}
-                            initial={panelMotion.initial}
-                            animate={panelMotion.animate}
-                            transition={panelMotion.transition}
-                          >
-                            {renderActiveSection()}
-                          </m.div>
-                        )}
+                        <div className="mx-auto w-full max-w-[680px] pb-4">
+                          {isSearching ? (
+                            renderSearchPanel()
+                          ) : (
+                            <m.div
+                              key={activeSection}
+                              initial={panelMotion.initial}
+                              animate={panelMotion.animate}
+                              transition={panelMotion.transition}
+                            >
+                              {renderActiveSection()}
+                            </m.div>
+                          )}
+                        </div>
                       </div>
                     </div>
                   </>

@@ -1,7 +1,24 @@
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { RouterContextProvider, createMemoryHistory } from '@tanstack/react-router';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+
+// Node SSR 渲染环境下直读最新 Zustand 状态快照
+vi.mock('zustand', async () => {
+  const actual = await vi.importActual<typeof import('zustand')>('zustand');
+  const createLive: typeof actual.create = ((initializer?: unknown) => {
+    if (typeof initializer !== 'function') {
+      return (innerInitializer: unknown) => createLive(innerInitializer as never);
+    }
+    const store = actual.create(initializer as never);
+    const useLiveStore = (selector?: (state: unknown) => unknown) => {
+      const state = store.getState();
+      return selector ? selector(state) : state;
+    };
+    return Object.assign(useLiveStore, store);
+  }) as typeof actual.create;
+  return { ...actual, create: createLive };
+});
 import { createVerdorRouter } from '@/app/routes';
 import { extractPreviewPortFromCommand, selectLiveOverviewSnapshot } from '@/entities/live-overview';
 import { classifyActivityStep } from '@/entities/timeline/classifier';
@@ -236,7 +253,7 @@ describe('实况看板聚合与布局', () => {
     expect(html).toContain('data-slot="settings-board-floating-sizing"');
     expect(html).toContain('data-slot="settings-board-height-range"');
     expect(html).toContain('data-slot="settings-board-width-value"');
-    expect(html).toContain('356px');
+    expect(html).toContain('412px');
 
     ui.reset();
     expect(useUiStore.getState().floatingBoardWidthPx).toBe(356);

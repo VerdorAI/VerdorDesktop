@@ -1,0 +1,146 @@
+import * as React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+// Node SSR 渲染环境下直读最新 Zustand 状态快照
+vi.mock('zustand', async () => {
+  const actual = await vi.importActual<typeof import('zustand')>('zustand');
+  const createLive: typeof actual.create = ((initializer?: unknown) => {
+    if (typeof initializer !== 'function') {
+      return (innerInitializer: unknown) => createLive(innerInitializer as never);
+    }
+    const store = actual.create(initializer as never);
+    const useLiveStore = (selector?: (state: unknown) => unknown) => {
+      const state = store.getState();
+      return selector ? selector(state) : state;
+    };
+    return Object.assign(useLiveStore, store);
+  }) as typeof actual.create;
+  return { ...actual, create: createLive };
+});
+import {
+  AppearanceSection,
+  ContextualDeviceScopePill,
+  LiveAtelierDeskPreview,
+  MotionMicroDemo,
+  SETTINGS_NAV_SECTIONS,
+  SettingsNav,
+  TypographySection,
+} from '@/features/settings';
+import { useConnectionStore } from '@/stores/connection.store';
+import { useUiStore } from '@/stores/ui.store';
+
+afterEach(() => {
+  useUiStore.getState().reset();
+  useConnectionStore.getState().reset();
+  vi.restoreAllMocks();
+});
+
+describe('Settings V2 信息架构、作用域语义与可视化预览编排', () => {
+  it('SETTINGS_NAV_SECTIONS 精确维护 4 组 · 10 项扁平菜单与 5 app / 5 device 作用域划分', () => {
+    expect(SETTINGS_NAV_SECTIONS).toHaveLength(10);
+    const appSections = SETTINGS_NAV_SECTIONS.filter((s) => s.scope === 'app').map((s) => s.id);
+    const deviceSections = SETTINGS_NAV_SECTIONS.filter((s) => s.scope === 'device').map(
+      (s) => s.id,
+    );
+    expect(appSections).toEqual(['appearance', 'typography', 'shortcuts', 'devices', 'about']);
+    expect(deviceSections).toEqual([
+      'models',
+      'agents',
+      'extensions',
+      'projects',
+      'conversations',
+    ]);
+  });
+
+  it('SettingsNav V2 移除顶部设备卡片、置顶搜索框，并渲染全部 4 组 10 项菜单', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(SettingsNav, {
+        activeSection: 'appearance',
+        onSelectSection: () => {},
+        searchQuery: '',
+        onSearchQueryChange: () => {},
+      }),
+    );
+
+    expect(html).not.toContain('data-slot="settings-nav-device-head"');
+    expect(html).toContain('data-slot="settings-nav-search"');
+    expect(html).toContain('偏好与视觉');
+    expect(html).toContain('模型与能力');
+    expect(html).toContain('工作区与数据');
+    expect(html).toContain('系统与设备');
+    for (const sec of SETTINGS_NAV_SECTIONS) {
+      expect(html).toContain(`data-slot="settings-nav-item-${sec.id}"`);
+    }
+  });
+
+  it('ContextualDeviceScopePill 在已连接本机/远端设备时呈现清晰角色标签', () => {
+    useConnectionStore.setState((prev) => ({
+      ...prev,
+      activeNodeId: 'local-daemon',
+      connection: {
+        ...prev.connection,
+        status: 'connected',
+        mode: 'persistent',
+        handshake: {
+          daemonId: 'local-daemon',
+          hostname: 'MacBook-Pro',
+          daemonVersion: '0.1.0',
+          protocolVersion: '1',
+        } as unknown as NonNullable<typeof prev.connection.handshake>,
+      },
+    }));
+
+    const html = renderToStaticMarkup(React.createElement(ContextualDeviceScopePill));
+    expect(html).toContain('data-slot="settings-device-scope-pill"');
+    expect(html).toContain('MacBook-Pro');
+    expect(html).toContain('本机');
+  });
+
+  it('AppearanceSection 挂载可视化图卡与 MotionMicroDemo，且仅在悬浮看板模式展开尺寸滑块', () => {
+    useUiStore.setState({ boardPlacement: 'embedded' });
+    const embeddedHtml = renderToStaticMarkup(React.createElement(AppearanceSection));
+    expect(embeddedHtml).toContain('data-slot="settings-theme-picker-grid"');
+    expect(embeddedHtml).toContain('data-slot="settings-chat-stage-picker-grid"');
+    expect(embeddedHtml).toContain('data-slot="settings-board-picker-grid"');
+    expect(embeddedHtml).toContain('data-slot="settings-motion-micro-demo"');
+    expect(embeddedHtml).not.toContain('data-slot="live-atelier-desk-preview"');
+    expect(embeddedHtml).not.toContain('data-slot="settings-board-floating-sizing"');
+
+    useUiStore.setState({ boardPlacement: 'floating' });
+    const floatingHtml = renderToStaticMarkup(React.createElement(AppearanceSection));
+    expect(floatingHtml).toContain('data-slot="settings-board-floating-sizing"');
+    expect(floatingHtml).toContain('data-slot="settings-board-height-range"');
+    expect(floatingHtml).toContain('data-slot="settings-board-width-range"');
+  });
+
+  it('TypographySection 独家承载 LiveAtelierDeskPreview 双向定位沙盒与完整排版/字体配置', () => {
+    const html = renderToStaticMarkup(React.createElement(TypographySection));
+    expect(html).toContain('data-slot="settings-typography-section"');
+    expect(html).toContain('data-slot="live-atelier-desk-preview"');
+    expect(html).toContain('data-slot="atelier-inspect-hint"');
+    expect(html).toContain('data-slot="settings-markdown-preset"');
+    expect(html).toContain('data-slot="settings-font-ui"');
+    expect(html).toContain('data-slot="settings-font-code-ligatures"');
+  });
+
+  it('LiveAtelierDeskPreview 与 MotionMicroDemo 分别响应双向检查回调和动效档位', () => {
+    const onInspectRow = vi.fn();
+    const previewHtml = renderToStaticMarkup(
+      React.createElement(LiveAtelierDeskPreview, {
+        host: 'typography',
+        onInspectRow,
+      }),
+    );
+    expect(previewHtml).toContain('data-slot="atelier-region-ui"');
+    expect(previewHtml).toContain('data-slot="atelier-region-git"');
+    expect(previewHtml).toContain('点击区域定位设置');
+
+    useUiStore.setState({ motionMode: 'off', resolvedMotionMode: 'off' });
+    const motionHtml = renderToStaticMarkup(
+      React.createElement(MotionMicroDemo, { motionMode: 'off' }),
+    );
+    expect(motionHtml).toContain('data-resolved-motion="off"');
+    expect(motionHtml).toContain('试演一次');
+  });
+});

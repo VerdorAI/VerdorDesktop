@@ -17,6 +17,7 @@ import { getPlatformCapabilities } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useProjectStore } from '@/stores/project.store';
 import { SettingsGroupCard, SettingsRow } from '../components/SettingRow';
+import { WorktreeRetentionCard } from '../components/WorktreeRetentionCard';
 
 // ==============================
 // 导出属性契约与项目库设置分区组件
@@ -109,6 +110,13 @@ export const ProjectsSection: React.FC<ProjectsSectionProps> = ({ focusRowId }) 
           <ProjectLibrarySettings key={nodeKey} />
         </div>
       </SettingsGroupCard>
+
+      {/* 隔离工作区保留策略卡（按设备服务支持态优雅降级） */}
+      <WorktreeRetentionCard
+        key={`worktree-${nodeKey}`}
+        nodeKey={nodeKey}
+        focused={focusRowId === 'settings-row-worktree-retention'}
+      />
     </div>
   );
 };

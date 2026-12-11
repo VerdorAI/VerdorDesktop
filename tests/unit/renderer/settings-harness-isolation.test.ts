@@ -66,9 +66,10 @@ vi.mock('zustand', async () => {
 });
 
 import type { VerdorClient } from '@shared/contracts/desktop-api';
-import type {
-  HarnessConfigSummary__Output,
-  HarnessInfo__Output,
+import {
+  normalizeHarnessInfo,
+  type HarnessConfigSummary__Output,
+  type HarnessInfo__Output,
 } from '@shared/types/index';
 import {
   HarnessIsolationPanel,
@@ -222,7 +223,7 @@ function mountPanelHarness(props: HarnessIsolationPanelProps) {
 // ==============================
 
 const SAMPLE_HARNESSES: HarnessInfo__Output[] = [
-  {
+  normalizeHarnessInfo({
     kind: 'HARNESS_KIND_BAMBOO',
     id: 'bamboo',
     displayName: 'Bamboo (幽篁原生)',
@@ -246,8 +247,8 @@ const SAMPLE_HARNESSES: HarnessInfo__Output[] = [
       supportsStructuredUiPrompt: true,
       supportsConversationRollback: false,
     },
-  },
-  {
+  }),
+  normalizeHarnessInfo({
     kind: 'HARNESS_KIND_ANTIGRAVITY',
     id: 'antigravity',
     displayName: 'Antigravity',
@@ -271,8 +272,8 @@ const SAMPLE_HARNESSES: HarnessInfo__Output[] = [
       supportsStructuredUiPrompt: false,
       supportsConversationRollback: false,
     },
-  },
-  {
+  }),
+  normalizeHarnessInfo({
     kind: 'HARNESS_KIND_ACP',
     id: 'acp-custom',
     displayName: 'Generic ACP',
@@ -296,7 +297,7 @@ const SAMPLE_HARNESSES: HarnessInfo__Output[] = [
       supportsStructuredUiPrompt: false,
       supportsConversationRollback: false,
     },
-  },
+  }),
 ];
 
 const INITIAL_CONFIGS: HarnessConfigSummary__Output[] = [
@@ -308,6 +309,7 @@ const INITIAL_CONFIGS: HarnessConfigSummary__Output[] = [
     injectVerdorApi: false,
     options: {},
     isolationMode: 'HARNESS_ISOLATION_MODE_VERDOR_MANAGED',
+    providerId: 'antigravity',
   },
 ];
 

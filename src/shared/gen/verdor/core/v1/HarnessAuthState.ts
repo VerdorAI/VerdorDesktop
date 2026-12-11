@@ -1,0 +1,20 @@
+// Original file: proto/verdor/core/v1/common.proto
+
+export const HarnessAuthState = {
+  HARNESS_AUTH_STATE_UNSPECIFIED: 'HARNESS_AUTH_STATE_UNSPECIFIED',
+  HARNESS_AUTH_STATE_UNKNOWN: 'HARNESS_AUTH_STATE_UNKNOWN',
+  HARNESS_AUTH_STATE_AUTHENTICATED: 'HARNESS_AUTH_STATE_AUTHENTICATED',
+  HARNESS_AUTH_STATE_REQUIRED: 'HARNESS_AUTH_STATE_REQUIRED',
+} as const;
+
+export type HarnessAuthState =
+  | 'HARNESS_AUTH_STATE_UNSPECIFIED'
+  | 0
+  | 'HARNESS_AUTH_STATE_UNKNOWN'
+  | 1
+  | 'HARNESS_AUTH_STATE_AUTHENTICATED'
+  | 2
+  | 'HARNESS_AUTH_STATE_REQUIRED'
+  | 3
+
+export type HarnessAuthState__Output = typeof HarnessAuthState[keyof typeof HarnessAuthState]

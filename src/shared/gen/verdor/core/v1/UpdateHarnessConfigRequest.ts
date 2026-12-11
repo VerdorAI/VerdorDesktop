@@ -11,6 +11,7 @@ export interface UpdateHarnessConfigRequest {
   'injectVerdorApi'?: (boolean);
   'options'?: ({[key: string]: string});
   'isolationMode'?: (_verdor_core_v1_HarnessIsolationMode);
+  'providerId'?: (string);
   '_enabled'?: "enabled";
   '_binaryPath'?: "binaryPath";
   '_defaultPermissionMode'?: "defaultPermissionMode";
@@ -26,6 +27,7 @@ export interface UpdateHarnessConfigRequest__Output {
   'injectVerdorApi'?: (boolean);
   'options': ({[key: string]: string});
   'isolationMode'?: (_verdor_core_v1_HarnessIsolationMode__Output);
+  'providerId': (string);
   '_enabled'?: "enabled";
   '_binaryPath'?: "binaryPath";
   '_defaultPermissionMode'?: "defaultPermissionMode";

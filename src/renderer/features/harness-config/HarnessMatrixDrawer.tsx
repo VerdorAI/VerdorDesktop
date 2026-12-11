@@ -14,6 +14,7 @@ import {
   buildHarnessComparisonMatrix,
   evaluateHarnessCapabilities,
 } from '@/entities/harness/capabilities';
+import { isBareAcpHarness } from '@/features/composer/providerCatalog';
 import { cn } from '@/lib/utils';
 import { useConnectionStore } from '@/stores/connection.store';
 
@@ -50,7 +51,19 @@ export const HarnessMatrixView: React.FC<HarnessMatrixViewProps> = ({
   const harnessesProbing = useConnectionStore((s) => s.harnessesProbing);
   const refreshHarnesses = useConnectionStore((s) => s.refreshHarnesses);
 
-  const harnesses = propHarnesses ?? storeHarnesses;
+  const rawHarnesses = propHarnesses ?? storeHarnesses;
+  const harnesses = React.useMemo(
+    () =>
+      rawHarnesses.filter(
+        (h) =>
+          !isBareAcpHarness(h) &&
+          !(
+            h.kind === 'HARNESS_KIND_ACP' &&
+            h.installState === 'HARNESS_INSTALL_STATE_NOT_INSTALLED'
+          ),
+      ),
+    [rawHarnesses],
+  );
   const matrix = React.useMemo(() => buildHarnessComparisonMatrix(harnesses), [harnesses]);
 
   const degradationSummary = React.useMemo(
@@ -106,6 +119,7 @@ export const HarnessMatrixView: React.FC<HarnessMatrixViewProps> = ({
                         <HarnessBrandIcon
                           kind={String(h.kind)}
                           providerId={h.id}
+                          iconKey={h.iconKey}
                           size={18}
                           framed
                           className="shrink-0"

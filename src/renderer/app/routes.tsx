@@ -32,16 +32,19 @@ export type NodeDrawerKind = 'harnesses' | 'config';
 /** 全屏工作区检查器路由的子视图页签标识。 */
 export type WorkspaceRouteTab = 'changes' | 'worktrees' | 'checkpoints';
 
-/** 设置路由的子分区标识（覆盖全局设置模态窗八大分类，并向后兼容 `models` 与 `diagnostics` 深链）。 */
+/** 设置路由的子分区标识（覆盖全局设置模态窗 10 大分类，并向后兼容 `fonts` / `harnesses` / `diagnostics` 深链）。 */
 export type SettingsRouteSection =
   | 'appearance'
+  | 'typography'
   | 'fonts'
-  | 'projects'
-  | 'harnesses'
-  | 'models'
-  | 'extensions'
-  | 'devices'
   | 'shortcuts'
+  | 'models'
+  | 'agents'
+  | 'harnesses'
+  | 'extensions'
+  | 'projects'
+  | 'conversations'
+  | 'devices'
   | 'about'
   | 'diagnostics';
 
@@ -111,13 +114,16 @@ export function validateWorkspaceSearch(search: Record<string, unknown>): Worksp
 
 const VALID_SETTINGS_ROUTE_SECTIONS: ReadonlySet<string> = new Set<SettingsRouteSection>([
   'appearance',
+  'typography',
   'fonts',
-  'projects',
-  'harnesses',
-  'models',
-  'extensions',
-  'devices',
   'shortcuts',
+  'models',
+  'agents',
+  'harnesses',
+  'extensions',
+  'projects',
+  'conversations',
+  'devices',
   'about',
   'diagnostics',
 ]);

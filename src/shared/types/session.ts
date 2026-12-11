@@ -208,6 +208,8 @@ export interface CreateSessionInput {
   parentSessionId?: string;
   /** 可选派发该子会话时声明的任务目的摘要。 */
   spawnPurpose?: string;
+  /** 可选目标规范助手标识（如 `'gemini'`、`'kimi-code'`、`'custom:my-agent'`）。 */
+  providerId?: string;
 }
 
 /**
@@ -584,6 +586,7 @@ export function normalizeSessionSummary(
         ? rec.pendingContextDeltaCount
         : Number(rec.pending_context_delta_count ?? 0) || 0,
     pinned: Boolean(rec.pinned),
+    providerId: String(rec.providerId ?? rec.provider_id ?? ''),
   };
 }
 
@@ -836,6 +839,7 @@ export function normalizeCreateSessionStreamFrame(
   }
 
   if (rawAuth && typeof rawAuth === 'object') {
+    const rawMethods = rawAuth.authMethods ?? rawAuth.auth_methods;
     return {
       event: 'authRequired',
       step: null,
@@ -845,6 +849,16 @@ export function normalizeCreateSessionStreamFrame(
         reason: String(rawAuth.reason ?? ''),
         authUrl: String(rawAuth.authUrl ?? rawAuth.auth_url ?? ''),
         failedPhase: String(rawAuth.failedPhase ?? rawAuth.failed_phase ?? ''),
+        authMethods: Array.isArray(rawMethods)
+          ? rawMethods
+              .filter((m): m is Record<string, unknown> => Boolean(m && typeof m === 'object'))
+              .map((m) => ({
+                id: String(m.id ?? ''),
+                name: String(m.name ?? ''),
+                description: String(m.description ?? ''),
+                type: String(m.type ?? ''),
+              }))
+          : [],
       },
       ready: null,
     };

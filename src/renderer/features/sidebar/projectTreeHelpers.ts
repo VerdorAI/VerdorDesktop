@@ -277,11 +277,22 @@ export function formatCompactModelLabel(modelId?: string | null, provider?: stri
   return tail.length > 16 ? `${tail.slice(0, 15)}…` : tail;
 }
 
-/** 将会话底层 Agent 类型解析为人类可读短名（用于侧栏前置图标提示，严禁暴露裸 `ACP` 或枚举前缀）。 */
+/** 将会话底层 Agent 类型与具名 `providerId` 解析为人类可读短名（用于侧栏前置图标提示，严禁暴露裸 `ACP` 或枚举前缀）。 */
 export function formatAgentDisplayLabel(
   harnessKind?: HarnessKind | string | null,
   harnesses: readonly HarnessInfo__Output[] = [],
+  providerId?: string | null,
 ): string {
+  const pid = (providerId ?? '').trim().toLowerCase();
+  if (pid && pid !== 'acp' && pid !== 'generic-acp') {
+    const byId = harnesses.find((h) => (h.id || '').trim().toLowerCase() === pid);
+    const byIdName = byId?.displayName?.trim();
+    if (byIdName) return byIdName;
+    if (pid.startsWith('custom:')) {
+      return pid.slice('custom:'.length) || '自定义助手';
+    }
+    return pid;
+  }
   const kind = String(harnessKind ?? '').trim();
   if (kind && kind !== 'HARNESS_KIND_ACP' && kind !== '2' && kind !== 'HARNESS_KIND_UNSPECIFIED' && kind !== '0') {
     const matched = harnesses.find((h) => String(h.kind) === kind);

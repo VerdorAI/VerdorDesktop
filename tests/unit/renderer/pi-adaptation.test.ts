@@ -76,6 +76,7 @@ import type {
   PendingApproval__Output,
   SessionSummary__Output,
 } from '@shared/types/index';
+import { normalizeHarnessInfo } from '@shared/types/index';
 import {
   evaluateHarnessCapabilities,
   evaluateHarnessFeature,
@@ -104,7 +105,7 @@ import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { makeFrame, makeSessionSummary } from './helpers/timeline-fixtures';
 
-const PI_READY_HARNESS: HarnessInfo__Output = {
+const PI_READY_HARNESS: HarnessInfo__Output = normalizeHarnessInfo({
   kind: 'HARNESS_KIND_PI',
   id: 'pi',
   displayName: 'Pi Coding Agent',
@@ -128,7 +129,7 @@ const PI_READY_HARNESS: HarnessInfo__Output = {
     supportsStructuredUiPrompt: true,
     supportsConversationRollback: false,
   },
-};
+});
 
 function makeApproval(
   overrides: Partial<PendingApproval__Output> = {},
@@ -440,6 +441,7 @@ describe('Pi 1.7.0 full adaptation (Wave 2A)', () => {
         injectVerdorApi: false,
         options: { allow_extensions: 'custom-lint' },
         isolationMode: 'HARNESS_ISOLATION_MODE_VERDOR_MANAGED',
+        providerId: 'pi',
       },
     ];
     const managedHtml = renderToStaticMarkup(

@@ -36,6 +36,7 @@ import type {
   UpdateDaemonResponse__Output,
 } from '@shared/types/index';
 import {
+  buildConnectBaseHeaders,
   invokeConnectUnary,
   resolveEndpointFetcher,
   type ConnectEndpointConfig,
@@ -638,12 +639,7 @@ export class WebUpdaterBridge implements DesktopUpdaterBridge {
       restart: req.restart,
     });
 
-    const baseHeaders: Record<string, string> = {
-      'Connect-Protocol-Version': '1',
-    };
-    if (endpoint.bearerToken) {
-      baseHeaders.Authorization = `Bearer ${endpoint.bearerToken}`;
-    }
+    const baseHeaders = buildConnectBaseHeaders(endpoint);
 
     const reqEnvelope = encodeEnvelope(0, new TextEncoder().encode(bodyJson));
     let response = await fetcher(url, {

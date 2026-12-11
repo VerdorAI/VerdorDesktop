@@ -10,14 +10,19 @@
 import {
   DEFAULT_PROVIDER_PRESETS,
   createUnimplementedResolveModelMetadataResponse,
+  normalizeCheckHarnessCatalogUpdatesResponse,
   normalizeConfigSummaryResponse,
+  normalizeCustomAcpProviderSummary,
+  normalizeDeleteCustomAcpProviderResponse,
   normalizeDeleteModelProviderResponse,
   normalizeDeleteProviderAuthResponse,
   normalizeExternalSubagentSnapshots,
   normalizeFetchProviderModelsResponse,
   normalizeHarnessCapabilities,
   normalizeHarnessConfigSummary,
+  normalizeHarnessInfo,
   normalizeHarnessIsolationMode,
+  normalizeLogoutHarnessResponse,
   normalizeModelProviderSummary,
   normalizePendingApproval,
   normalizeProviderPresetList,
@@ -32,17 +37,24 @@ import {
   normalizeSlashCommands,
   normalizeTestProviderConnectionResponse,
   normalizeTurnCheckpointSummary,
+  normalizeUninstallHarnessResponse,
+  normalizeWarmupHarnessResponse,
   toProtoHarnessIsolationMode,
   type AttachProjectMountInput,
   type AttachProjectMountResult,
   type AttachmentContentBlock__Output,
   type BackgroundTaskSummary__Output,
+  type CheckHarnessCatalogUpdatesInput,
+  type CheckHarnessCatalogUpdatesResponse__Output,
   type CommitWorkspaceChangesInput,
   type CommitWorkspaceChangesResponse__Output,
   type ControlBackgroundResponse__Output,
   type CreateProjectInput,
   type CreateSessionInput,
   type CreateWorktreeInput,
+  type CustomAcpProviderSummary__Output,
+  type DeleteCustomAcpProviderInput,
+  type DeleteCustomAcpProviderResponse__Output,
   type DeleteModelProviderInput,
   type DeleteModelProviderResponse__Output,
   type DeleteProjectInput,
@@ -83,6 +95,8 @@ import {
   type ListSkillsInput,
   type ListTurnCheckpointsInput,
   type ListTurnCheckpointsResponse__Output,
+  type LogoutHarnessInput,
+  type LogoutHarnessResponse__Output,
   type MentionCandidate__Output,
   type ModelDefinitionInput,
   type ModelProviderSummary__Output,
@@ -120,14 +134,19 @@ import {
   type TestProviderConnectionResponse__Output,
   type TranslatedPathEntry__Output,
   type TranslateProjectPathsInput,
+  type UninstallHarnessInput,
+  type UninstallHarnessResponse__Output,
   type UpdateHarnessConfigInput,
   type UpdateRegisteredRepoInput,
   type UpdateSessionMetadataInput,
   type UpdateSessionSkillsInput,
   type UpdateSessionSkillsResult,
   type UpdateSettingsInput,
+  type UpsertCustomAcpProviderInput,
   type UpsertModelProviderInput,
   type UpsertTagDefinitionInput,
+  type WarmupHarnessInput,
+  type WarmupHarnessResponse__Output,
   type WatchWorkspaceDirsInput,
   type WatchWorkspaceDirsResponse__Output,
   type WorktreeInfo__Output,
@@ -167,21 +186,12 @@ export function normalizeConnectHarnessCapabilities(
 }
 
 /**
- * 归一化 Connect-Web `HarnessInfo`。
+ * 归一化 Connect-Web `HarnessInfo`（含全部生态分组、安装态、认证态与 `authMethods ?? []`）。
  */
 export function normalizeConnectHarnessInfo(
   raw: Partial<HarnessInfo__Output>,
 ): HarnessInfo__Output {
-  return {
-    kind: raw.kind ?? 'HARNESS_KIND_UNSPECIFIED',
-    id: raw.id ?? '',
-    displayName: raw.displayName ?? '',
-    available: Boolean(raw.available),
-    version: raw.version ?? '',
-    unavailableReason: raw.unavailableReason ?? '',
-    protocol: raw.protocol ?? '',
-    capabilities: normalizeConnectHarnessCapabilities(raw.capabilities),
-  };
+  return normalizeHarnessInfo(raw);
 }
 
 /**
@@ -290,29 +300,19 @@ export async function listHarnessesViaConnect(
 /** 建会前对远端节点指定 Harness 触发无副作用预热探测；旧版节点返回未实现时静默降级。 @internal */
 export async function warmupHarnessViaConnect(
   endpoint: ConnectEndpointConfig,
-  req: import('@shared/types/index').WarmupHarnessInput,
-): Promise<import('@shared/types/index').WarmupHarnessResponse__Output> {
+  req: WarmupHarnessInput,
+): Promise<WarmupHarnessResponse__Output> {
   try {
     const res = await invokeConnectUnary<
-      {
-        harnessKind: string;
-        forceRefresh: boolean;
-        harnessOptions: Record<string, string>;
-      },
-      Partial<import('@shared/types/index').WarmupHarnessResponse__Output>
+      Record<string, unknown>,
+      Partial<WarmupHarnessResponse__Output>
     >(endpoint, 'verdor.core.v1.NodeService', 'WarmupHarness', {
       harnessKind: String(req.harnessKind),
       forceRefresh: Boolean(req.forceRefresh),
       harnessOptions: req.harnessOptions ? { ...req.harnessOptions } : {},
+      ...(req.providerId ? { providerId: req.providerId } : {}),
     });
-    return {
-      harnessKind: res.harnessKind ?? req.harnessKind,
-      ready: Boolean(res.ready),
-      authRequired: Boolean(res.authRequired),
-      errorMessage: res.errorMessage ?? '',
-      configOptions: Array.isArray(res.configOptions) ? res.configOptions : [],
-      fromCache: Boolean(res.fromCache),
-    };
+    return normalizeWarmupHarnessResponse(res, req);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     if (
@@ -320,20 +320,55 @@ export async function warmupHarnessViaConnect(
       msg.includes('501') ||
       msg.toLowerCase().includes('unimplemented')
     ) {
-      return {
-        harnessKind: req.harnessKind,
-        ready: false,
-        authRequired: false,
-        errorMessage: '',
-        configOptions: [],
-        fromCache: false,
-      };
+      return normalizeWarmupHarnessResponse(undefined, req);
     }
     throw err;
   }
 }
 
-/** 在远端工作区创建新会话（支持 `parentSessionId` 与 `spawnPurpose`）。 @internal */
+/** 卸载远端节点指定外部编码助手的托管版本。 @internal */
+export async function uninstallHarnessViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: UninstallHarnessInput,
+): Promise<UninstallHarnessResponse__Output> {
+  const res = await invokeConnectUnary<
+    { providerId: string },
+    Partial<UninstallHarnessResponse__Output>
+  >(endpoint, 'verdor.core.v1.NodeService', 'UninstallHarness', {
+    providerId: req.providerId,
+  });
+  return normalizeUninstallHarnessResponse(res);
+}
+
+/** 检查远端节点精选目录最新版本及可升级状态。 @internal */
+export async function checkHarnessCatalogUpdatesViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: CheckHarnessCatalogUpdatesInput = {},
+): Promise<CheckHarnessCatalogUpdatesResponse__Output> {
+  const res = await invokeConnectUnary<
+    { forceRefresh: boolean },
+    Partial<CheckHarnessCatalogUpdatesResponse__Output>
+  >(endpoint, 'verdor.core.v1.NodeService', 'CheckHarnessCatalogUpdates', {
+    forceRefresh: Boolean(req.forceRefresh),
+  });
+  return normalizeCheckHarnessCatalogUpdatesResponse(res);
+}
+
+/** 退出远端节点指定外部编码助手登录态。 @internal */
+export async function logoutHarnessViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: LogoutHarnessInput,
+): Promise<LogoutHarnessResponse__Output> {
+  const res = await invokeConnectUnary<
+    { providerId: string },
+    Partial<LogoutHarnessResponse__Output>
+  >(endpoint, 'verdor.core.v1.NodeService', 'LogoutHarness', {
+    providerId: req.providerId,
+  });
+  return normalizeLogoutHarnessResponse(res);
+}
+
+/** 在远端工作区创建新会话（支持 `parentSessionId`、`spawnPurpose` 与 `providerId`）。 @internal */
 export async function createSessionViaConnect(
   endpoint: ConnectEndpointConfig,
   req: CreateSessionInput,
@@ -342,6 +377,7 @@ export async function createSessionViaConnect(
     ...req,
     ...(req.parentSessionId ? { parentSessionId: req.parentSessionId } : {}),
     ...(req.spawnPurpose ? { spawnPurpose: req.spawnPurpose } : {}),
+    ...(req.providerId ? { providerId: req.providerId } : {}),
   };
   const res = await invokeConnectUnary<
     Record<string, unknown>,
@@ -1391,6 +1427,7 @@ export async function updateHarnessConfigViaConnect(
     ...(req.isolationMode !== undefined
       ? { isolationMode: encodeHarnessIsolationModeToProto(req.isolationMode) }
       : {}),
+    ...(req.providerId ? { providerId: req.providerId } : {}),
   };
   const res = await invokeConnectUnary<
     Record<string, unknown>,
@@ -1400,6 +1437,44 @@ export async function updateHarnessConfigViaConnect(
     throw new Error('UpdateHarnessConfig 返回空 Harness 配置摘要');
   }
   return normalizeConnectHarnessConfigSummary(res.harness);
+}
+
+/** 新增或更新远端节点自定义外部编码助手（脱敏仅回传 `envKeys`）。 @internal */
+export async function upsertCustomAcpProviderViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: UpsertCustomAcpProviderInput,
+): Promise<CustomAcpProviderSummary__Output> {
+  const res = await invokeConnectUnary<
+    Record<string, unknown>,
+    { provider?: Partial<CustomAcpProviderSummary__Output> }
+  >(endpoint, 'verdor.core.v1.ConfigService', 'UpsertCustomAcpProvider', {
+    slug: req.slug,
+    displayName: req.displayName,
+    command: req.command,
+    args: req.args ? [...req.args] : [],
+    env: req.env ? { ...req.env } : {},
+    unsetEnvKeys: req.unsetEnvKeys ? [...req.unsetEnvKeys] : [],
+    allowMultiplexing: Boolean(req.allowMultiplexing),
+    enabled: req.enabled ?? true,
+  });
+  if (!res.provider) {
+    throw new Error('UpsertCustomAcpProvider 返回空配置摘要');
+  }
+  return normalizeCustomAcpProviderSummary(res.provider);
+}
+
+/** 删除远端节点指定自定义外部编码助手。 @internal */
+export async function deleteCustomAcpProviderViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: DeleteCustomAcpProviderInput,
+): Promise<DeleteCustomAcpProviderResponse__Output> {
+  const res = await invokeConnectUnary<
+    { providerId: string },
+    Partial<DeleteCustomAcpProviderResponse__Output>
+  >(endpoint, 'verdor.core.v1.ConfigService', 'DeleteCustomAcpProvider', {
+    providerId: req.providerId,
+  });
+  return normalizeDeleteCustomAcpProviderResponse(res);
 }
 
 /** 获取远端节点身份与公钥指纹摘要。 @internal */

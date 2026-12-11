@@ -394,6 +394,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
           configOptions: initialConfig,
           externalSubagents: [],
           availableCommands: [],
+          providerId: '',
         },
       }),
     );

@@ -1,6 +1,7 @@
 import { ipcMain } from 'electron';
 import { IPC_INVOKE } from '../../shared/contracts/channels';
 import type {
+  DeleteCustomAcpProviderInput,
   DeleteModelProviderInput,
   DeleteProviderAuthInput,
   FetchProviderModelsInput,
@@ -9,6 +10,7 @@ import type {
   TestProviderConnectionInput,
   UpdateHarnessConfigInput,
   UpdateSettingsInput,
+  UpsertCustomAcpProviderInput,
   UpsertModelProviderInput,
 } from '../../shared/types';
 import type { ConnectionManager } from '../connection-manager';
@@ -63,6 +65,14 @@ export function registerConfigIpc(manager: ConnectionManager): string[] {
   ipcMain.handle(IPC_INVOKE.configUpdateHarness, (_evt, req: UpdateHarnessConfigInput) =>
     bridge.updateHarnessConfig(req),
   );
+  ipcMain.handle(
+    IPC_INVOKE.configUpsertCustomAcpProvider,
+    (_evt, req: UpsertCustomAcpProviderInput) => bridge.upsertCustomAcpProvider(req),
+  );
+  ipcMain.handle(
+    IPC_INVOKE.configDeleteCustomAcpProvider,
+    (_evt, req: DeleteCustomAcpProviderInput) => bridge.deleteCustomAcpProvider(req),
+  );
   ipcMain.handle(IPC_INVOKE.configGetIdentity, () => bridge.getIdentity());
   ipcMain.handle(IPC_INVOKE.configGetDiagnostics, () => bridge.getDiagnostics());
 
@@ -78,6 +88,8 @@ export function registerConfigIpc(manager: ConnectionManager): string[] {
     IPC_INVOKE.configListProviderPresets,
     IPC_INVOKE.configResolveModelMetadata,
     IPC_INVOKE.configUpdateHarness,
+    IPC_INVOKE.configUpsertCustomAcpProvider,
+    IPC_INVOKE.configDeleteCustomAcpProvider,
     IPC_INVOKE.configGetIdentity,
     IPC_INVOKE.configGetDiagnostics,
   ];

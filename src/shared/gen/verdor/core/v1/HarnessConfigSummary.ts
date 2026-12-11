@@ -11,6 +11,7 @@ export interface HarnessConfigSummary {
   'injectVerdorApi'?: (boolean);
   'options'?: ({[key: string]: string});
   'isolationMode'?: (_verdor_core_v1_HarnessIsolationMode);
+  'providerId'?: (string);
 }
 
 export interface HarnessConfigSummary__Output {
@@ -21,4 +22,5 @@ export interface HarnessConfigSummary__Output {
   'injectVerdorApi': (boolean);
   'options': ({[key: string]: string});
   'isolationMode': (_verdor_core_v1_HarnessIsolationMode__Output);
+  'providerId': (string);
 }

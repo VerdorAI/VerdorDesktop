@@ -509,13 +509,25 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                       const primaryTagColor = primaryTag
                         ? resolveTagColorOption(primaryTag.colorToken)
                         : null;
+                      const sessionProviderId = (session.providerId || '').trim();
                       const matchedHarness =
-                        session.harnessKind &&
+                        (sessionProviderId
+                          ? harnesses.find(
+                              (h) =>
+                                (h.id || '').trim().toLowerCase() ===
+                                sessionProviderId.toLowerCase(),
+                            ) ?? null
+                          : null) ??
+                        (session.harnessKind &&
                         session.harnessKind !== 'HARNESS_KIND_ACP' &&
                         session.harnessKind !== 'HARNESS_KIND_UNSPECIFIED'
                           ? harnesses.find((h) => h.kind === session.harnessKind) ?? null
-                          : null;
-                      const agentLabel = formatAgentDisplayLabel(session.harnessKind, harnesses);
+                          : null);
+                      const agentLabel = formatAgentDisplayLabel(
+                        session.harnessKind,
+                        harnesses,
+                        sessionProviderId,
+                      );
                       const isEmphasized =
                         isActive ||
                         indicator === 'approval_needed' ||
@@ -580,7 +592,8 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                                   >
                                     <HarnessBrandIcon
                                       kind={session.harnessKind}
-                                      providerId={matchedHarness?.id}
+                                      providerId={sessionProviderId || matchedHarness?.id}
+                                      iconKey={matchedHarness?.iconKey}
                                       size={14}
                                       variant="color"
                                     />

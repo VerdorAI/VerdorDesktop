@@ -21,6 +21,7 @@ export interface WatchAttachedEvent {
   'configOptions'?: (_verdor_core_v1_SessionConfigOption)[];
   'externalSubagents'?: (_verdor_core_v1_ExternalSubagentSnapshot)[];
   'availableCommands'?: (_verdor_core_v1_SlashCommandInfo)[];
+  'providerId'?: (string);
 }
 
 export interface WatchAttachedEvent__Output {
@@ -35,4 +36,5 @@ export interface WatchAttachedEvent__Output {
   'configOptions': (_verdor_core_v1_SessionConfigOption__Output)[];
   'externalSubagents': (_verdor_core_v1_ExternalSubagentSnapshot__Output)[];
   'availableCommands': (_verdor_core_v1_SlashCommandInfo__Output)[];
+  'providerId': (string);
 }

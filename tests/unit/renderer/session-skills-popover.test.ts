@@ -860,6 +860,7 @@ describe('SessionSkillsPopover (Wave 2A)', () => {
       pendingContextDeltaCount: 0,
       pinned: false,
       forkedFromSessionId: '',
+      providerId: 'bamboo',
     };
 
     // 1. 虚拟项目会话：即便 ComposerBar 传入了当前聚焦挂载仓路径，也不得作为 workspacePath 传给 SessionSkillsPopover
@@ -977,6 +978,7 @@ describe('SessionSkillsPopover (Wave 2A)', () => {
           pendingContextDeltaCount: 0,
           pinned: false,
           forkedFromSessionId: '',
+          providerId: 'bamboo',
         },
       },
     });

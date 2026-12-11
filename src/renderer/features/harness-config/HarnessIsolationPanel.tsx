@@ -120,8 +120,10 @@ function resolveHarnessTitle(kind: string, displayName?: string, id?: string): s
 }
 
 interface MergedHarnessItem {
+  readonly key: string;
   readonly kind: HarnessKind;
   readonly id: string;
+  readonly iconKey?: string;
   readonly displayName: string;
   readonly available: boolean;
   readonly version: string;
@@ -130,6 +132,18 @@ interface MergedHarnessItem {
   readonly supportsSkillIsolation: boolean;
   readonly supportsMcpOverride: boolean;
   readonly isolationMode: HarnessIsolationMode;
+}
+
+function resolveConfigEntryKey(cfg: Pick<HarnessConfigSummary__Output, 'kind' | 'providerId'>): string {
+  const pid = (cfg.providerId || '').trim().toLowerCase();
+  if (pid) return pid;
+  return String(cfg.kind);
+}
+
+function resolveHarnessItemKey(h: Pick<HarnessInfo__Output, 'kind' | 'id'>): string {
+  const id = (h.id || '').trim().toLowerCase();
+  if (id) return id;
+  return String(h.kind);
 }
 
 // ==============================
@@ -152,7 +166,9 @@ export const HarnessIsolationPanel: React.FC<HarnessIsolationPanelProps> = ({
   const [modeByKind, setModeByKind] = React.useState<Record<string, HarnessIsolationMode>>(() => {
     const map: Record<string, HarnessIsolationMode> = {};
     for (const cfg of initialHarnessConfigs ?? []) {
-      map[String(cfg.kind)] = normalizeHarnessIsolationMode(cfg.isolationMode);
+      const mode = normalizeHarnessIsolationMode(cfg.isolationMode);
+      map[resolveConfigEntryKey(cfg)] = mode;
+      map[String(cfg.kind)] = mode;
     }
     return map;
   });
@@ -176,7 +192,9 @@ export const HarnessIsolationPanel: React.FC<HarnessIsolationPanelProps> = ({
   const [optionsByKind, setOptionsByKind] = React.useState<Record<string, Record<string, string>>>(() => {
     const initial: Record<string, Record<string, string>> = {};
     for (const cfg of initialHarnessConfigs ?? []) {
-      initial[String(cfg.kind)] = { ...(cfg.options ?? {}) };
+      const opts = { ...(cfg.options ?? {}) };
+      initial[resolveConfigEntryKey(cfg)] = opts;
+      initial[String(cfg.kind)] = opts;
     }
     return initial;
   });
@@ -190,6 +208,7 @@ export const HarnessIsolationPanel: React.FC<HarnessIsolationPanelProps> = ({
     for (const cfg of initialHarnessConfigs ?? []) {
       const ext = cfg.options?.allow_extensions;
       if (typeof ext === 'string') {
+        initial[resolveConfigEntryKey(cfg)] = ext;
         initial[String(cfg.kind)] = ext;
       }
     }
@@ -211,11 +230,17 @@ export const HarnessIsolationPanel: React.FC<HarnessIsolationPanelProps> = ({
         const nextOpts: Record<string, Record<string, string>> = {};
         const nextDrafts: Record<string, string> = {};
         for (const cfg of list) {
+          const entryKey = resolveConfigEntryKey(cfg);
           const kindKey = String(cfg.kind);
-          nextMap[kindKey] = normalizeHarnessIsolationMode(cfg.isolationMode);
-          nextOpts[kindKey] = { ...(cfg.options ?? {}) };
+          const mode = normalizeHarnessIsolationMode(cfg.isolationMode);
+          const opts = { ...(cfg.options ?? {}) };
+          nextMap[entryKey] = mode;
+          if (!cfg.providerId) nextMap[kindKey] = mode;
+          nextOpts[entryKey] = opts;
+          if (!cfg.providerId) nextOpts[kindKey] = opts;
           if (typeof cfg.options?.allow_extensions === 'string') {
-            nextDrafts[kindKey] = cfg.options.allow_extensions;
+            nextDrafts[entryKey] = cfg.options.allow_extensions;
+            if (!cfg.providerId) nextDrafts[kindKey] = cfg.options.allow_extensions;
           }
         }
         setModeByKind(nextMap);
@@ -233,15 +258,30 @@ export const HarnessIsolationPanel: React.FC<HarnessIsolationPanelProps> = ({
 
   const mergedItems = React.useMemo<MergedHarnessItem[]>(() => {
     const items: MergedHarnessItem[] = [];
+    const seenKeys = new Set<string>();
     const seenKinds = new Set<string>();
 
     for (const harness of harnesses) {
+      const idLower = (harness.id || '').trim().toLowerCase();
+      if (idLower === 'acp' || idLower === 'generic-acp') continue;
+      // 未安装的精选目录项在上方生态分组管理，隔离面板聚焦已安装或原生引擎
+      if (
+        harness.kind === 'HARNESS_KIND_ACP' &&
+        harness.installState === 'HARNESS_INSTALL_STATE_NOT_INSTALLED'
+      ) {
+        continue;
+      }
       const kindStr = String(harness.kind);
-      seenKinds.add(kindStr);
+      const itemKey = resolveHarnessItemKey(harness);
+      if (seenKeys.has(itemKey)) continue;
+      seenKeys.add(itemKey);
+      if (kindStr !== 'HARNESS_KIND_ACP') seenKinds.add(kindStr);
       const isNative = kindStr === 'HARNESS_KIND_BAMBOO';
       items.push({
+        key: itemKey,
         kind: harness.kind as HarnessKind,
         id: harness.id || kindStr,
+        iconKey: harness.iconKey || undefined,
         displayName: resolveHarnessTitle(kindStr, harness.displayName, harness.id),
         available: Boolean(harness.available),
         version: harness.version || '',
@@ -249,26 +289,39 @@ export const HarnessIsolationPanel: React.FC<HarnessIsolationPanelProps> = ({
         isNative,
         supportsSkillIsolation: Boolean(harness.capabilities?.supportsSkillIsolation),
         supportsMcpOverride: Boolean(harness.capabilities?.supportsMcpOverride),
-        isolationMode: modeByKind[kindStr] ?? 'verdor_managed',
+        isolationMode: modeByKind[itemKey] ?? modeByKind[kindStr] ?? 'verdor_managed',
       });
     }
 
     for (const cfg of configOnlyKinds) {
       const kindStr = String(cfg.kind);
-      if (seenKinds.has(kindStr) || kindStr === 'HARNESS_KIND_UNSPECIFIED') continue;
-      seenKinds.add(kindStr);
+      const entryKey = resolveConfigEntryKey(cfg);
+      if (
+        seenKeys.has(entryKey) ||
+        (kindStr !== 'HARNESS_KIND_ACP' && seenKinds.has(kindStr)) ||
+        kindStr === 'HARNESS_KIND_UNSPECIFIED'
+      ) {
+        continue;
+      }
+      if (kindStr === 'HARNESS_KIND_ACP' && !cfg.providerId) continue;
+      seenKeys.add(entryKey);
+      if (kindStr !== 'HARNESS_KIND_ACP') seenKinds.add(kindStr);
       const isNative = kindStr === 'HARNESS_KIND_BAMBOO';
       items.push({
+        key: entryKey,
         kind: cfg.kind as HarnessKind,
-        id: kindStr,
-        displayName: resolveHarnessTitle(kindStr),
+        id: cfg.providerId || kindStr,
+        displayName: resolveHarnessTitle(kindStr, undefined, cfg.providerId),
         available: Boolean(cfg.enabled),
         version: '',
         protocol: '',
         isNative,
         supportsSkillIsolation: false,
         supportsMcpOverride: false,
-        isolationMode: modeByKind[kindStr] ?? normalizeHarnessIsolationMode(cfg.isolationMode),
+        isolationMode:
+          modeByKind[entryKey] ??
+          modeByKind[kindStr] ??
+          normalizeHarnessIsolationMode(cfg.isolationMode),
       });
     }
 
@@ -277,25 +330,26 @@ export const HarnessIsolationPanel: React.FC<HarnessIsolationPanelProps> = ({
 
   const handleChangeIsolationMode = React.useCallback(
     async (item: MergedHarnessItem, nextMode: HarnessIsolationMode) => {
-      const kindKey = String(item.kind);
+      const itemKey = item.key;
       if (savingKind !== null || item.isolationMode === nextMode || writeUnsupported) return;
 
       const previousMode = item.isolationMode;
-      setSavingKind(kindKey);
+      setSavingKind(itemKey);
       setSavedKind(null);
       setErrorText(null);
-      setModeByKind((prev) => ({ ...prev, [kindKey]: nextMode }));
+      setModeByKind((prev) => ({ ...prev, [itemKey]: nextMode }));
 
       try {
         const updated = await getVerdorClient().updateHarnessConfig({
           kind: item.kind,
+          ...(item.kind === 'HARNESS_KIND_ACP' && item.id ? { providerId: item.id } : {}),
           isolationMode: nextMode,
         });
         if (!mountedRef.current) return;
         const confirmedMode = parseConfirmedHarnessIsolationMode(updated?.isolationMode);
         if (!confirmedMode) {
           // 旧版 Daemon 忽略 isolationMode 字段（返回空或 UNSPECIFIED）：回滚展示态并明确提示降级。
-          setModeByKind((prev) => ({ ...prev, [kindKey]: previousMode }));
+          setModeByKind((prev) => ({ ...prev, [itemKey]: previousMode }));
           setSavedKind(null);
           setUnsupportedNotice('当前 Daemon 版本不支持保存隔离模式配置');
           setErrorText(null);
@@ -303,21 +357,21 @@ export const HarnessIsolationPanel: React.FC<HarnessIsolationPanelProps> = ({
         }
         if (confirmedMode !== nextMode) {
           // 后端明确返回了不同于请求目标的隔离模式：回写后端真实态且绝不误报「已保存」。
-          setModeByKind((prev) => ({ ...prev, [kindKey]: confirmedMode }));
+          setModeByKind((prev) => ({ ...prev, [itemKey]: confirmedMode }));
           setSavedKind(null);
           setErrorText('当前 Daemon 版本不支持保存隔离模式配置');
           return;
         }
-        setModeByKind((prev) => ({ ...prev, [kindKey]: confirmedMode }));
-        setSavedKind(kindKey);
+        setModeByKind((prev) => ({ ...prev, [itemKey]: confirmedMode }));
+        setSavedKind(itemKey);
         const modeLabel =
           confirmedMode === 'passthrough' ? '透传引擎原有配置' : 'Verdor 托管接管';
         pushToast(`已将 ${item.displayName} 切换为「${modeLabel}」`);
       } catch (err) {
         if (!mountedRef.current) return;
-        setModeByKind((prev) => ({ ...prev, [kindKey]: previousMode }));
+        setModeByKind((prev) => ({ ...prev, [itemKey]: previousMode }));
         if (isHarnessConfigUpdateUnimplemented(err)) {
-          setUnsupportedNotice('当前守护进程版本暂不支持修改 Harness 隔离配置，已自动降级为只读展示。');
+          setUnsupportedNotice('当前设备服务版本暂不支持修改隔离配置，已切换为只读展示。');
           setErrorText(null);
         } else {
           setErrorText(err instanceof Error ? err.message : String(err));
@@ -333,33 +387,39 @@ export const HarnessIsolationPanel: React.FC<HarnessIsolationPanelProps> = ({
 
   const handleSaveAllowExtensions = React.useCallback(
     async (item: MergedHarnessItem) => {
+      const itemKey = item.key;
       const kindKey = String(item.kind);
       if (savingAllowExtensionsKind !== null || writeUnsupported) return;
       const rawDraft =
-        allowExtensionsDraftByKind[kindKey] ?? optionsByKind[kindKey]?.allow_extensions ?? '';
+        allowExtensionsDraftByKind[itemKey] ??
+        allowExtensionsDraftByKind[kindKey] ??
+        optionsByKind[itemKey]?.allow_extensions ??
+        optionsByKind[kindKey]?.allow_extensions ??
+        '';
       const normalized = rawDraft
         .split(/[\n,]+/)
         .map((part) => part.trim())
         .filter(Boolean)
         .join(',');
 
-      setSavingAllowExtensionsKind(kindKey);
+      setSavingAllowExtensionsKind(itemKey);
       setErrorText(null);
       try {
         const nextOptions: Record<string, string> = {
-          ...(optionsByKind[kindKey] ?? {}),
+          ...(optionsByKind[itemKey] ?? optionsByKind[kindKey] ?? {}),
           allow_extensions: normalized,
         };
         const updated = await getVerdorClient().updateHarnessConfig({
           kind: item.kind,
+          ...(item.kind === 'HARNESS_KIND_ACP' && item.id ? { providerId: item.id } : {}),
           isolationMode: item.isolationMode,
           options: nextOptions,
         });
         if (!mountedRef.current) return;
         const confirmedOptions = { ...(updated?.options ?? nextOptions) };
         const confirmedExt = confirmedOptions.allow_extensions ?? normalized;
-        setOptionsByKind((prev) => ({ ...prev, [kindKey]: confirmedOptions }));
-        setAllowExtensionsDraftByKind((prev) => ({ ...prev, [kindKey]: confirmedExt }));
+        setOptionsByKind((prev) => ({ ...prev, [itemKey]: confirmedOptions }));
+        setAllowExtensionsDraftByKind((prev) => ({ ...prev, [itemKey]: confirmedExt }));
         pushToast('已保存本机扩展白名单');
       } catch (err) {
         if (!mountedRef.current) return;
@@ -425,17 +485,18 @@ export const HarnessIsolationPanel: React.FC<HarnessIsolationPanelProps> = ({
         <div className="divide-y divide-border rounded-lg border border-border bg-card">
           {mergedItems.map((item) => {
             const kindKey = String(item.kind);
-            const isSaving = savingKind === kindKey;
-            const isSaved = savedKind === kindKey && !isSaving;
+            const isSaving = savingKind === item.key;
+            const isSaved = savedKind === item.key && !isSaving;
             const currentOption =
               HARNESS_ISOLATION_MODE_OPTIONS.find((opt) => opt.value === item.isolationMode) ??
               HARNESS_ISOLATION_MODE_OPTIONS[0];
 
             return (
               <div
-                key={item.id}
+                key={item.key}
                 data-slot="harness-isolation-row"
                 data-harness-kind={kindKey}
+                data-provider-id={item.id}
                 className="space-y-2.5 p-4"
               >
                 <div className="flex flex-wrap items-start justify-between gap-3">
@@ -445,6 +506,7 @@ export const HarnessIsolationPanel: React.FC<HarnessIsolationPanelProps> = ({
                       <HarnessBrandIcon
                         kind={kindKey}
                         providerId={item.id}
+                        iconKey={item.iconKey}
                         size={18}
                         framed
                         className="shrink-0"
@@ -575,9 +637,9 @@ export const HarnessIsolationPanel: React.FC<HarnessIsolationPanelProps> = ({
                     <button
                       type="button"
                       data-slot="pi-allow-extensions-toggle"
-                      aria-expanded={Boolean(allowExtensionsOpenByKind[String(item.kind)])}
+                      aria-expanded={Boolean(allowExtensionsOpenByKind[item.key])}
                       onClick={() => {
-                        const key = String(item.kind);
+                        const key = item.key;
                         setAllowExtensionsOpenByKind((prev) => ({
                           ...prev,
                           [key]: !prev[key],
@@ -588,7 +650,7 @@ export const HarnessIsolationPanel: React.FC<HarnessIsolationPanelProps> = ({
                       <span>允许加载的本机扩展</span>
                     </button>
 
-                    {allowExtensionsOpenByKind[String(item.kind)] ? (
+                    {allowExtensionsOpenByKind[item.key] ? (
                       <div
                         data-slot="pi-allow-extensions-panel"
                         className="space-y-2 rounded-lg border border-border/75 bg-muted/35 p-2.5"
@@ -597,12 +659,14 @@ export const HarnessIsolationPanel: React.FC<HarnessIsolationPanelProps> = ({
                           rows={2}
                           data-slot="pi-allow-extensions-input"
                           value={
-                            allowExtensionsDraftByKind[String(item.kind)] ??
-                            optionsByKind[String(item.kind)]?.allow_extensions ??
+                            allowExtensionsDraftByKind[item.key] ??
+                            allowExtensionsDraftByKind[kindKey] ??
+                            optionsByKind[item.key]?.allow_extensions ??
+                            optionsByKind[kindKey]?.allow_extensions ??
                             ''
                           }
                           onChange={(e) => {
-                            const key = String(item.kind);
+                            const key = item.key;
                             const nextVal = e.target.value;
                             setAllowExtensionsDraftByKind((prev) => ({
                               ...prev,
@@ -623,7 +687,7 @@ export const HarnessIsolationPanel: React.FC<HarnessIsolationPanelProps> = ({
                             onClick={() => void handleSaveAllowExtensions(item)}
                             className="inline-flex h-7 shrink-0 items-center rounded-md border border-border bg-card px-2.5 text-[11.5px] font-medium text-foreground tx-fast select-none hover:bg-accent disabled:opacity-55 cursor-pointer"
                           >
-                            {savingAllowExtensionsKind === String(item.kind) ? '保存中…' : '保存白名单'}
+                            {savingAllowExtensionsKind === item.key ? '保存中…' : '保存白名单'}
                           </button>
                         </div>
                       </div>

@@ -14,26 +14,44 @@ export interface ProtoGrpcType {
         ApprovalDecisionKind: EnumTypeDefinition
         CheckDaemonUpdateRequest: MessageTypeDefinition
         CheckDaemonUpdateResponse: MessageTypeDefinition
+        CheckHarnessCatalogUpdatesRequest: MessageTypeDefinition
+        CheckHarnessCatalogUpdatesResponse: MessageTypeDefinition
         CommandAckStatus: EnumTypeDefinition
         DaemonInstallKind: EnumTypeDefinition
         DaemonUpdateStage: EnumTypeDefinition
         HandshakeRequest: MessageTypeDefinition
         HandshakeResponse: MessageTypeDefinition
+        HarnessAuthMethod: MessageTypeDefinition
+        HarnessAuthStage: EnumTypeDefinition
+        HarnessAuthState: EnumTypeDefinition
         HarnessCapabilities: MessageTypeDefinition
+        HarnessCatalogTier: EnumTypeDefinition
+        HarnessCatalogVersionEntry: MessageTypeDefinition
+        HarnessGroup: EnumTypeDefinition
         HarnessInfo: MessageTypeDefinition
+        HarnessInstallStage: EnumTypeDefinition
+        HarnessInstallState: EnumTypeDefinition
         HarnessIsolationMode: EnumTypeDefinition
         HarnessKind: EnumTypeDefinition
+        InstallHarnessRequest: MessageTypeDefinition
+        InstallHarnessResponse: MessageTypeDefinition
         InstructionSnapshotMeta: MessageTypeDefinition
         InstructionSource: EnumTypeDefinition
         ListHarnessesRequest: MessageTypeDefinition
         ListHarnessesResponse: MessageTypeDefinition
+        LogoutHarnessRequest: MessageTypeDefinition
+        LogoutHarnessResponse: MessageTypeDefinition
         NodeService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_NodeServiceClient> & { service: _verdor_core_v1_NodeServiceDefinition }
         SessionConfigChoice: MessageTypeDefinition
         SessionConfigOption: MessageTypeDefinition
         SlashCommandInfo: MessageTypeDefinition
+        StartHarnessAuthRequest: MessageTypeDefinition
+        StartHarnessAuthResponse: MessageTypeDefinition
         TaskScope: EnumTypeDefinition
         TaskStatus: EnumTypeDefinition
         TurnStatus: EnumTypeDefinition
+        UninstallHarnessRequest: MessageTypeDefinition
+        UninstallHarnessResponse: MessageTypeDefinition
         UpdateDaemonRequest: MessageTypeDefinition
         UpdateDaemonResponse: MessageTypeDefinition
         UsageMetrics: MessageTypeDefinition

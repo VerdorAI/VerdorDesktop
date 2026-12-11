@@ -20,9 +20,26 @@ import {
   DEFAULT_PROVIDER_PRESETS,
   createUnimplementedResolveModelMetadataResponse,
   normalizeSkillList,
+  normalizeWarmupHarnessResponse,
   type BackgroundTaskSummary__Output,
+  type CheckHarnessCatalogUpdatesInput,
+  type CheckHarnessCatalogUpdatesResponse__Output,
+  type CustomAcpProviderSummary__Output,
   type DaemonBrowserCookieEntry,
   type DaemonBrowserImportCookiesResult,
+  type DeleteCustomAcpProviderInput,
+  type DeleteCustomAcpProviderResponse__Output,
+  type InstallHarnessInput,
+  type InstallHarnessStreamEnvelope,
+  type LogoutHarnessInput,
+  type LogoutHarnessResponse__Output,
+  type StartHarnessAuthInput,
+  type StartHarnessAuthStreamEnvelope,
+  type UninstallHarnessInput,
+  type UninstallHarnessResponse__Output,
+  type UpsertCustomAcpProviderInput,
+  type WarmupHarnessInput,
+  type WarmupHarnessResponse__Output,
   CommitWorkspaceChangesInput,
   CommitWorkspaceChangesResponse__Output,
   ConnectionConfig,
@@ -150,6 +167,12 @@ export class ElectronIpcAdapter implements VerdorClient {
   private readonly fallbackBootstrapListeners = new Set<
     (envelope: CreateSessionStreamEnvelope) => void
   >();
+  private readonly fallbackInstallListeners = new Set<
+    (envelope: InstallHarnessStreamEnvelope) => void
+  >();
+  private readonly fallbackAuthListeners = new Set<
+    (envelope: StartHarnessAuthStreamEnvelope) => void
+  >();
   private readonly cancelledFallbackRequests = new Set<string>();
 
   /**
@@ -245,20 +268,101 @@ export class ElectronIpcAdapter implements VerdorClient {
   }
 
   /** 建会前无副作用预热指定 Harness，获取实时可用模型列表与可选 Effort。 */
-  async warmupHarness(
-    req: import('@shared/types/index').WarmupHarnessInput,
-  ): Promise<import('@shared/types/index').WarmupHarnessResponse__Output> {
+  async warmupHarness(req: WarmupHarnessInput): Promise<WarmupHarnessResponse__Output> {
     if (typeof this.bridge.warmupHarness === 'function') {
       return this.bridge.warmupHarness(req);
     }
-    return {
-      harnessKind: req.harnessKind,
-      ready: false,
-      authRequired: false,
-      errorMessage: '',
-      configOptions: [],
-      fromCache: false,
-    };
+    return normalizeWarmupHarnessResponse(undefined, req);
+  }
+
+  /** 发起外部编码助手托管安装/升级流。 */
+  async installHarnessStreamStart(
+    req: InstallHarnessInput,
+    requestId?: string,
+  ): Promise<{ requestId: string }> {
+    if (typeof this.bridge.installHarnessStreamStart === 'function') {
+      return this.bridge.installHarnessStreamStart(req, requestId);
+    }
+    const id = requestId?.trim() || `fallback-install-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    queueMicrotask(() => {
+      if (this.cancelledFallbackRequests.delete(id)) return;
+      for (const listener of this.fallbackInstallListeners) {
+        listener({
+          requestId: id,
+          done: true,
+          errorCode: 'UNIMPLEMENTED',
+          error: '当前桌面预加载桥接不支持托管安装外部助手',
+        });
+      }
+    });
+    return { requestId: id };
+  }
+
+  /** 中止指定托管安装流。 */
+  async installHarnessStreamCancel(requestId: string): Promise<void> {
+    if (typeof this.bridge.installHarnessStreamCancel === 'function') {
+      await this.bridge.installHarnessStreamCancel(requestId);
+      return;
+    }
+    this.cancelledFallbackRequests.add(requestId);
+  }
+
+  /** 卸载托管版外部编码助手。 */
+  uninstallHarness(req: UninstallHarnessInput): Promise<UninstallHarnessResponse__Output> {
+    if (typeof this.bridge.uninstallHarness !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: NodeService.UninstallHarness'));
+    }
+    return this.bridge.uninstallHarness(req);
+  }
+
+  /** 检查精选目录最新版本。 */
+  checkHarnessCatalogUpdates(
+    req?: CheckHarnessCatalogUpdatesInput,
+  ): Promise<CheckHarnessCatalogUpdatesResponse__Output> {
+    if (typeof this.bridge.checkHarnessCatalogUpdates !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: NodeService.CheckHarnessCatalogUpdates'));
+    }
+    return this.bridge.checkHarnessCatalogUpdates(req);
+  }
+
+  /** 发起外部编码助手流式认证。 */
+  async startHarnessAuthStreamStart(
+    req: StartHarnessAuthInput,
+    requestId?: string,
+  ): Promise<{ requestId: string }> {
+    if (typeof this.bridge.startHarnessAuthStreamStart === 'function') {
+      return this.bridge.startHarnessAuthStreamStart(req, requestId);
+    }
+    const id = requestId?.trim() || `fallback-auth-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    queueMicrotask(() => {
+      if (this.cancelledFallbackRequests.delete(id)) return;
+      for (const listener of this.fallbackAuthListeners) {
+        listener({
+          requestId: id,
+          done: true,
+          errorCode: 'UNIMPLEMENTED',
+          error: '当前桌面预加载桥接不支持外部助手流式认证',
+        });
+      }
+    });
+    return { requestId: id };
+  }
+
+  /** 中止指定外部编码助手认证流。 */
+  async startHarnessAuthStreamCancel(requestId: string): Promise<void> {
+    if (typeof this.bridge.startHarnessAuthStreamCancel === 'function') {
+      await this.bridge.startHarnessAuthStreamCancel(requestId);
+      return;
+    }
+    this.cancelledFallbackRequests.add(requestId);
+  }
+
+  /** 退出指定外部编码助手登录态。 */
+  logoutHarness(req: LogoutHarnessInput): Promise<LogoutHarnessResponse__Output> {
+    if (typeof this.bridge.logoutHarness !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: NodeService.LogoutHarness'));
+    }
+    return this.bridge.logoutHarness(req);
   }
 
   /** 在指定工作区创建新的 Agent 会话。 */
@@ -723,6 +827,26 @@ export class ElectronIpcAdapter implements VerdorClient {
     return this.bridge.updateHarnessConfig(req);
   }
 
+  /** 新增或更新自定义外部编码助手（脱敏仅回传 envKeys）。 */
+  upsertCustomAcpProvider(
+    req: UpsertCustomAcpProviderInput,
+  ): Promise<CustomAcpProviderSummary__Output> {
+    if (typeof this.bridge.upsertCustomAcpProvider !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: ConfigService.UpsertCustomAcpProvider'));
+    }
+    return this.bridge.upsertCustomAcpProvider(req);
+  }
+
+  /** 删除指定自定义外部编码助手。 */
+  deleteCustomAcpProvider(
+    req: DeleteCustomAcpProviderInput,
+  ): Promise<DeleteCustomAcpProviderResponse__Output> {
+    if (typeof this.bridge.deleteCustomAcpProvider !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: ConfigService.DeleteCustomAcpProvider'));
+    }
+    return this.bridge.deleteCustomAcpProvider(req);
+  }
+
   /** 获取守护进程节点身份与证书/Noise 公钥指纹。 */
   getIdentity(): Promise<GetIdentityResponse__Output> {
     return this.bridge.getIdentity();
@@ -879,6 +1003,28 @@ export class ElectronIpcAdapter implements VerdorClient {
     this.fallbackBootstrapListeners.add(cb);
     return () => {
       this.fallbackBootstrapListeners.delete(cb);
+    };
+  }
+
+  /** 订阅外部编码助手托管安装进度流事件帧，返回幂等注销函数。 */
+  onHarnessInstallFrame(cb: (envelope: InstallHarnessStreamEnvelope) => void): () => void {
+    if (typeof this.bridge.onHarnessInstallFrame === 'function') {
+      return this.bridge.onHarnessInstallFrame(cb);
+    }
+    this.fallbackInstallListeners.add(cb);
+    return () => {
+      this.fallbackInstallListeners.delete(cb);
+    };
+  }
+
+  /** 订阅外部编码助手流式认证事件帧，返回幂等注销函数。 */
+  onHarnessAuthFrame(cb: (envelope: StartHarnessAuthStreamEnvelope) => void): () => void {
+    if (typeof this.bridge.onHarnessAuthFrame === 'function') {
+      return this.bridge.onHarnessAuthFrame(cb);
+    }
+    this.fallbackAuthListeners.add(cb);
+    return () => {
+      this.fallbackAuthListeners.delete(cb);
     };
   }
 

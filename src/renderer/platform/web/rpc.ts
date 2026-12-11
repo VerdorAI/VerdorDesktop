@@ -16,6 +16,45 @@ import { HUB_RELAY_VIRTUAL_HOST } from './hub-relay-fetch';
 // 内部连接端点配置接口（@internal）
 // ==============================
 
+/** 标识调用方客户端实例的统一请求头键名（与 Daemon `internal/contracts/errors.go` 对齐）。 */
+export const VERDOR_CLIENT_ID_HEADER = 'x-verdor-client-id';
+
+let cachedWebSessionClientId: string | null = null;
+
+function generateWebSessionClientId(): string {
+  try {
+    const c = globalThis.crypto;
+    if (c && typeof c.randomUUID === 'function') {
+      return `web_${c.randomUUID().replace(/-/g, '').slice(0, 16)}`;
+    }
+  } catch {
+    // 忽略无 WebCrypto 环境的异常并回退到随机串
+  }
+  return `web_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`;
+}
+
+/**
+ * 获取当前页面会话级缓存的稳定 Web 客户端标识（形如 `web_<id>`）。
+ *
+ * @internal
+ */
+export function getWebSessionClientId(): string {
+  if (!cachedWebSessionClientId) {
+    cachedWebSessionClientId = generateWebSessionClientId();
+  }
+  return cachedWebSessionClientId;
+}
+
+/**
+ * 解析本次 Connect 请求应携带的客户端标识：优先使用显式 `clientId`，缺省回退至页面会话级 `web_<id>`。
+ *
+ * @internal
+ */
+export function resolveWebClientId(explicitClientId?: string | null): string {
+  const trimmed = typeof explicitClientId === 'string' ? explicitClientId.trim() : '';
+  return trimmed || getWebSessionClientId();
+}
+
 /**
  * Connect-Web RPC 调用所需的当前活跃端点与认证上下文。
  *
@@ -26,8 +65,28 @@ export interface ConnectEndpointConfig {
   readonly baseUrl: string | null;
   /** 可选 Bearer 鉴权令牌（仅内存持有，不持久化）。 */
   readonly bearerToken: string | null;
+  /** 可选客户端实例标识；未指定时自动回退至页面会话级 `web_<id>`。 */
+  readonly clientId?: string | null;
   /** 可选自定义 `fetch` 实现，供单元测试或自定义凭据注入使用。 */
   readonly fetchImpl?: typeof globalThis.fetch;
+}
+
+/**
+ * 构造 Connect Protocol v1 统一基础请求头（含 `x-verdor-client-id` 与可选 Bearer 鉴权）。
+ *
+ * @internal
+ */
+export function buildConnectBaseHeaders(
+  endpoint: Pick<ConnectEndpointConfig, 'bearerToken' | 'clientId'>,
+): Record<string, string> {
+  const headers: Record<string, string> = {
+    'Connect-Protocol-Version': '1',
+    [VERDOR_CLIENT_ID_HEADER]: resolveWebClientId(endpoint.clientId),
+  };
+  if (endpoint.bearerToken) {
+    headers.Authorization = `Bearer ${endpoint.bearerToken}`;
+  }
+  return headers;
 }
 
 // ==============================
@@ -108,6 +167,7 @@ export function resolveEndpointFetcher(
 export function createAuthTransport(
   config: ConnectHttpsRemoteConfig,
   fetchImpl?: typeof globalThis.fetch,
+  clientId?: string | null,
 ): Transport {
   const baseUrl = normalizeBaseUrl(config.baseUrl);
   if (
@@ -117,8 +177,10 @@ export function createAuthTransport(
     throw new Error('连接已关闭：加密中继通道不可用，已阻止向普通网络回落请求');
   }
   const token = config.bearerToken;
+  const resolvedClientId = resolveWebClientId(clientId);
 
   const authInterceptor: Interceptor = (next) => async (req) => {
+    req.header.set(VERDOR_CLIENT_ID_HEADER, resolvedClientId);
     if (token) {
       req.header.set('Authorization', `Bearer ${token}`);
     }
@@ -163,12 +225,9 @@ export async function invokeConnectUnary<TReq extends object, TRes>(
   const fetcher = resolveEndpointFetcher(endpoint, targetUrl);
 
   const headers: Record<string, string> = {
+    ...buildConnectBaseHeaders(endpoint),
     'Content-Type': 'application/json',
-    'Connect-Protocol-Version': '1',
   };
-  if (endpoint.bearerToken) {
-    headers.Authorization = `Bearer ${endpoint.bearerToken}`;
-  }
 
   const response = await fetcher(targetUrl, {
     method: 'POST',

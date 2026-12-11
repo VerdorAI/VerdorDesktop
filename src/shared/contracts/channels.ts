@@ -50,6 +50,20 @@ export const IPC_INVOKE = {
   nodeListHarnesses: 'verdor:node:list-harnesses',
   /** NodeService：对指定外部 Harness 执行建会前无副作用预热，获取实时模型列表与可选 Effort。 */
   nodeWarmupHarness: 'verdor:node:warmup-harness',
+  /** NodeService：发起托管安装/升级指定外部助手的流式任务。 */
+  nodeInstallHarnessStart: 'verdor:node:install-harness-start',
+  /** NodeService：中止指定请求对应的托管安装流式任务。 */
+  nodeInstallHarnessCancel: 'verdor:node:install-harness-cancel',
+  /** NodeService：卸载指定外部助手的托管版本。 */
+  nodeUninstallHarness: 'verdor:node:uninstall-harness',
+  /** NodeService：查询精选目录中各外部助手的最新版本与可升级状态。 */
+  nodeCheckHarnessCatalogUpdates: 'verdor:node:check-harness-catalog-updates',
+  /** NodeService：发起指定外部助手的流式认证任务（URL / 终端 PTY）。 */
+  nodeStartHarnessAuthStart: 'verdor:node:start-harness-auth-start',
+  /** NodeService：中止指定请求对应的外部助手认证流。 */
+  nodeStartHarnessAuthCancel: 'verdor:node:start-harness-auth-cancel',
+  /** NodeService：退出指定外部助手的登录态并排空旧连接。 */
+  nodeLogoutHarness: 'verdor:node:logout-harness',
 
   /** SessionService：在指定工作区创建新的 Agent 会话。 */
   sessionCreate: 'verdor:session:create',
@@ -185,6 +199,10 @@ export const IPC_INVOKE = {
   configResolveModelMetadata: 'verdor:config:resolve-model-metadata',
   /** ConfigService：更新指定执行引擎（Harness）的非敏感配置项（含隔离模式切换）。 */
   configUpdateHarness: 'verdor:config:update-harness',
+  /** ConfigService：新增或更新自定义外部编码助手（脱敏仅回传 envKeys）。 */
+  configUpsertCustomAcpProvider: 'verdor:config:upsert-custom-acp-provider',
+  /** ConfigService：删除指定自定义外部编码助手配置。 */
+  configDeleteCustomAcpProvider: 'verdor:config:delete-custom-acp-provider',
   /** ConfigService：读取当前守护进程节点身份标识与指纹摘要。 */
   configGetIdentity: 'verdor:config:get-identity',
   /** ConfigService：读取守护进程存储、Socket 与全局指令加载诊断信息。 */
@@ -315,4 +333,8 @@ export const IPC_EVENTS = {
   updaterStateChanged: 'verdor:event:updater-state-changed',
   /** 快捷键退出防误触（双击或长按确认）状态变化推送事件。 */
   quitGuardState: 'verdor:event:quit-guard-state',
+  /** 外部编码助手托管安装进度流事件帧。 */
+  harnessInstallFrame: 'verdor:event:harness-install-frame',
+  /** 外部编码助手流式认证事件帧（URL / PTY / 校验 / 完成）。 */
+  harnessAuthFrame: 'verdor:event:harness-auth-frame',
 } as const;

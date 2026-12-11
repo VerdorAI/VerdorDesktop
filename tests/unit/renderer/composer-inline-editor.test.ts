@@ -24,7 +24,7 @@ vi.mock('zustand', async () => {
 });
 
 import type { HarnessInfo__Output, SkillInfo__Output } from '@shared/types/index';
-import { normalizeSessionSummary } from '@shared/types/index';
+import { normalizeHarnessInfo, normalizeSessionSummary } from '@shared/types/index';
 import { createVerdorRouter } from '@/app/routes';
 import { WelcomeStage } from '@/app/layout/WelcomeStage';
 import { evaluateHarnessCapabilities } from '@/entities/harness/capabilities';
@@ -68,7 +68,7 @@ import {
   type UseComposerSubmitOptions,
   type UseComposerSubmitResult,
 } from '@/features/composer/index';
-import { AppearanceSection } from '@/features/settings';
+import { ConversationsPrivacySection } from '@/features/settings';
 import { normalizeSessionServerFrame } from '@/platform/web/streams';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useProjectStore } from '@/stores/project.store';
@@ -472,7 +472,7 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
   describe('裸 ACP 视觉过滤、三段分组排序与局部配置补丁（incidents/0008）', () => {
     it('彻底过滤裸 ACP 条目，仅保留具名 Provider 并按可用 / 待授权 / 未就绪三段分组', () => {
       const rawHarnesses: HarnessInfo__Output[] = [
-        {
+        normalizeHarnessInfo({
           id: 'bamboo',
           kind: 'HARNESS_KIND_BAMBOO',
           displayName: 'BambooHarness',
@@ -481,8 +481,8 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
           available: true,
           unavailableReason: '',
           capabilities: null,
-        },
-        {
+        }),
+        normalizeHarnessInfo({
           id: 'acp',
           kind: 'HARNESS_KIND_ACP',
           displayName: 'ACP',
@@ -491,8 +491,8 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
           available: true,
           unavailableReason: '',
           capabilities: null,
-        },
-        {
+        }),
+        normalizeHarnessInfo({
           id: 'generic-acp',
           kind: 'HARNESS_KIND_ACP',
           displayName: 'ACP (Generic)',
@@ -501,8 +501,8 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
           available: true,
           unavailableReason: '',
           capabilities: null,
-        },
-        {
+        }),
+        normalizeHarnessInfo({
           id: 'antigravity',
           kind: 'HARNESS_KIND_ANTIGRAVITY',
           displayName: 'Antigravity',
@@ -511,8 +511,8 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
           available: true,
           unavailableReason: '',
           capabilities: null,
-        },
-        {
+        }),
+        normalizeHarnessInfo({
           id: 'gemini-cli',
           kind: 'HARNESS_KIND_ACP',
           displayName: 'Gemini CLI',
@@ -521,8 +521,8 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
           available: false,
           unavailableReason: 'AUTH_REQUIRED: 请完成 OAuth 授权',
           capabilities: null,
-        },
-        {
+        }),
+        normalizeHarnessInfo({
           id: 'cursor',
           kind: 'HARNESS_KIND_ACP',
           displayName: 'Cursor Agent',
@@ -531,7 +531,7 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
           available: false,
           unavailableReason: '未检测到本地运行时',
           capabilities: null,
-        },
+        }),
       ];
 
       expect(isBareAcpHarness(rawHarnesses[1]!)).toBe(true);
@@ -616,6 +616,7 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
             ],
           },
         ],
+        customAcpProviders: [],
       });
 
       // 仅修改 speed，确认 model / thought_level / mode / bool 均不受影响
@@ -666,7 +667,7 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
             runningTaskCount: 0,
           },
           harnesses: [
-            {
+            normalizeHarnessInfo({
               id: 'bamboo',
               kind: 'HARNESS_KIND_BAMBOO',
               displayName: 'BambooHarness',
@@ -675,8 +676,8 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
               available: true,
               unavailableReason: '',
               capabilities: null,
-            },
-            {
+            }),
+            normalizeHarnessInfo({
               id: 'acp',
               kind: 'HARNESS_KIND_ACP',
               displayName: 'ACP',
@@ -685,7 +686,7 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
               available: true,
               unavailableReason: '',
               capabilities: null,
-            },
+            }),
           ],
           error: null,
           connectedAtUnixMs: Date.now(),
@@ -758,6 +759,7 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
             pendingContextDeltaCount: 0,
             pinned: false,
             forkedFromSessionId: '',
+            providerId: 'antigravity',
           },
           turnStatus: 'TURN_STATUS_RUNNING',
           contextWindow: {
@@ -929,7 +931,7 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
   describe('Wave 3 对抗审查定点修复回归（H01 / H04 / H06 / H08 / M02 / M08 / M12 / M03）', () => {
     it('M02：彻底过滤 Daemon 真实探针元组 { id: acp, displayName: ACP (Agent Client Protocol) } 及保留 ID', () => {
       const realDaemonProbe: HarnessInfo__Output[] = [
-        {
+        normalizeHarnessInfo({
           id: 'bamboo',
           kind: 'HARNESS_KIND_BAMBOO',
           displayName: 'Bamboo',
@@ -938,8 +940,8 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
           available: true,
           unavailableReason: '',
           capabilities: null,
-        },
-        {
+        }),
+        normalizeHarnessInfo({
           id: 'acp',
           kind: 'HARNESS_KIND_ACP',
           displayName: 'ACP (Agent Client Protocol)',
@@ -948,8 +950,8 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
           available: true,
           unavailableReason: '',
           capabilities: null,
-        },
-        {
+        }),
+        normalizeHarnessInfo({
           id: 'generic-acp',
           kind: 'HARNESS_KIND_ACP',
           displayName: 'Custom Label But Reserved ID',
@@ -958,8 +960,8 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
           available: true,
           unavailableReason: '',
           capabilities: null,
-        },
-        {
+        }),
+        normalizeHarnessInfo({
           id: 'antigravity',
           kind: 'HARNESS_KIND_ANTIGRAVITY',
           displayName: 'Antigravity',
@@ -968,7 +970,7 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
           available: true,
           unavailableReason: '',
           capabilities: null,
-        },
+        }),
       ];
 
       expect(isBareAcpHarness(realDaemonProbe[1]!)).toBe(true);
@@ -1149,6 +1151,7 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
             ],
           },
         ],
+        customAcpProviders: [],
       });
 
       // 1. 绑定已有会话模型 openai/gpt-5-1，不应被节点默认 claude-sonnet-4-5 覆盖
@@ -1329,7 +1332,7 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
       ).toBe(false);
     });
 
-    it('M03 & H08：AppearanceSection 渲染并绑定公网链接自动预览持久化开关，WelcomeStage 渲染零异常', async () => {
+    it('M03 & H08：ConversationsPrivacySection 渲染并绑定公网链接自动预览持久化开关，WelcomeStage 渲染零异常', async () => {
       const router = createVerdorRouter(undefined, {
         history: createMemoryHistory({ initialEntries: ['/connect'] }),
       });
@@ -1339,7 +1342,7 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
       const enabledHtml = renderToStaticMarkup(
         React.createElement(RouterContextProvider, {
           router,
-          children: React.createElement(AppearanceSection),
+          children: React.createElement(ConversationsPrivacySection),
         }),
       );
       expect(enabledHtml).toContain('公网链接自动预览');
@@ -1350,7 +1353,7 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
       const disabledHtml = renderToStaticMarkup(
         React.createElement(RouterContextProvider, {
           router,
-          children: React.createElement(AppearanceSection),
+          children: React.createElement(ConversationsPrivacySection),
         }),
       );
       expect(disabledHtml).toContain('data-slot="settings-web-preview-switch"');

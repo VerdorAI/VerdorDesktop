@@ -14,16 +14,20 @@ import * as React from 'react';
 import { useLocation, useNavigate } from '@tanstack/react-router';
 import { cn } from '@/lib/utils';
 import { useConnectionStore } from '@/stores/connection.store';
-import { useUiStore, type SettingsSectionId } from '@/stores/ui.store';
+import {
+  useUiStore,
+  type SettingsSectionId,
+  type SettingsSectionInput,
+} from '@/stores/ui.store';
 
 // ==============================
 // 导出标签类型、属性与重定向壳组件
 // ==============================
 
 /**
- * 设置深链兼容支持的全量分区标识（涵盖八大悬浮设置分组以及兼容映射的 `'models'` / `'diagnostics'`）。
+ * 设置深链兼容支持的全量分区标识（涵盖 V2 10 大悬浮设置分组、历史别名与 `'diagnostics'`）。
  */
-export type SettingsTabKey = SettingsSectionId | 'models' | 'diagnostics';
+export type SettingsTabKey = SettingsSectionInput | 'diagnostics';
 
 /**
  * {@link SettingsPage} 组件的输入属性。
@@ -94,18 +98,21 @@ SettingsPage.displayName = 'SettingsPage';
 
 const SETTINGS_SECTION_SET: ReadonlySet<string> = new Set<SettingsSectionId>([
   'appearance',
-  'fonts',
-  'projects',
-  'harnesses',
-  'extensions',
-  'devices',
+  'typography',
   'shortcuts',
+  'models',
+  'agents',
+  'extensions',
+  'projects',
+  'conversations',
+  'devices',
   'about',
 ]);
 
-// 将历史深链 section 参数映射为悬浮设置大卡片的合法一级分类（models -> harnesses，未知值默认 appearance）。
+// 将历史深链 section 参数映射为设置中心 V2 的合法一级分类（fonts -> typography、harnesses -> agents，未知值默认 appearance）。
 function resolveSettingsModalSection(raw: unknown): SettingsSectionId {
-  if (raw === 'models') return 'harnesses';
+  if (raw === 'fonts') return 'typography';
+  if (raw === 'harnesses') return 'agents';
   if (typeof raw === 'string' && SETTINGS_SECTION_SET.has(raw)) {
     return raw as SettingsSectionId;
   }

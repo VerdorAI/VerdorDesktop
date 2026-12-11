@@ -22,8 +22,15 @@ export interface ProtoGrpcType {
         ControlBackgroundResponse: MessageTypeDefinition
         CreateUserTerminalRequest: MessageTypeDefinition
         CreateUserTerminalResponse: MessageTypeDefinition
+        HarnessAuthMethod: MessageTypeDefinition
+        HarnessAuthStage: EnumTypeDefinition
+        HarnessAuthState: EnumTypeDefinition
         HarnessCapabilities: MessageTypeDefinition
+        HarnessCatalogTier: EnumTypeDefinition
+        HarnessGroup: EnumTypeDefinition
         HarnessInfo: MessageTypeDefinition
+        HarnessInstallStage: EnumTypeDefinition
+        HarnessInstallState: EnumTypeDefinition
         HarnessIsolationMode: EnumTypeDefinition
         HarnessKind: EnumTypeDefinition
         InstructionSnapshotMeta: MessageTypeDefinition

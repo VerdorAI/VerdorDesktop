@@ -1,13 +1,21 @@
 /**
- * `[Renderer]` 设置悬浮大卡片左侧导览栏（活跃设备切换头 + 跨 7 域即时搜索 + 3 组 7 大分类，对应 `design/0025`）。
+ * `[Renderer]` 设置悬浮大卡片左侧导览栏 V2（置顶无框搜索 + 4 组 · 10 项扁平分类，对应 `design/0045`）。
+ *
+ * @remarks
+ * - 彻底移除旧版左上角设备卡片，避免对本机/应用级偏好项产生作用域误导；
+ * - 顶部直置搜索框并展示快捷键提示，下方为 4 组 10 项无嵌套扁平菜单；
+ * - 实时消费 `useConnectionStore`、`useProjectStore`、`usePluginStore` 与 `useUiStore`，
+ *   仅以克制的数字微标或琥珀提示点呈现必要计数与待处理状态。
  */
 
 import * as React from 'react';
 import {
   Bot,
   ChevronRight,
-  FolderOpen,
+  FolderGit2,
+  History,
   Info,
+  KeyRound,
   Keyboard,
   Laptop,
   Palette,
@@ -23,7 +31,7 @@ import { getPlatformCapabilities } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { usePluginStore } from '@/stores/plugin.store';
 import { useProjectStore } from '@/stores/project.store';
-import type { SettingsSectionId } from '@/stores/ui.store';
+import { useUiStore, type SettingsSectionId } from '@/stores/ui.store';
 import { SETTINGS_NAV_SECTIONS } from './searchIndex';
 import type { SettingsCategoryGroupId, SettingsNavSectionMeta } from './types';
 
@@ -41,7 +49,7 @@ export interface SettingsNavProps {
   readonly searchQuery: string;
   /** 搜索关键词变更回调。 */
   readonly onSearchQueryChange: (query: string) => void;
-  /** 可选搜索输入框引用，供模态窗快捷键或清空后聚焦使用。 */
+  /** 可选搜索输入框引用，供模态窗快捷键（⌘F / Ctrl+F）或清空后聚焦使用。 */
   readonly searchInputRef?: React.RefObject<HTMLInputElement | null>;
   /** 是否处于窄屏全屏双步目录模式（`< 768px` 时铺满容器宽度）。 */
   readonly isMobile?: boolean;
@@ -51,27 +59,22 @@ export interface SettingsNavProps {
   readonly className?: string;
 }
 
-/** 左侧导览的三段语义分组有序定义。 */
+/** 左侧导览的四段语义分组有序定义（对应 `design/0045` §2.1）。 */
 const NAV_GROUP_ORDER: readonly {
   readonly id: SettingsCategoryGroupId;
   readonly label: string;
 }[] = Object.freeze([
   { id: 'preferences', label: '偏好与视觉' },
-  { id: 'workspace', label: '工作区与能力' },
-  { id: 'system', label: '系统与连接' },
+  { id: 'models_agents', label: '模型与能力' },
+  { id: 'workspace_data', label: '工作区与数据' },
+  { id: 'system', label: '系统与设备' },
 ]);
 
 /** 桌面端脚栏轻量版本展示标识。 */
 const DESKTOP_VERSION_LABEL = 'v0.1.0';
 
 /**
- * `[Renderer]` 设置大卡片左侧导览栏：统一收口活跃设备头、即时搜索框与 3 组 7 大一级分类。
- *
- * @remarks
- * - 桌面宽屏固定 `232px` 宽，表面使用 `--sidebar` 与右侧内容区形成清晰层级对比；
- * - 窄屏 `< 768px` 目录步中铺满展示，点击任一分类或设备切换头即可进入对应详情步；
- * - 实时消费 `useConnectionStore`、`useProjectStore` 与 `usePluginStore`，展示已授权项目数、
- *   可用设备数以及待确认信任插件的琥珀提示点。
+ * `[Renderer]` 设置大卡片左侧导览栏 V2：置顶搜索框 + 4 组 10 项扁平菜单。
  */
 export const SettingsNav: React.FC<SettingsNavProps> = ({
   activeSection,
@@ -84,7 +87,6 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
   className,
 }) => {
   const connection = useConnectionStore((s) => s.connection);
-  const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const nodes = useConnectionStore((s) => s.nodes);
   const profiles = useConnectionStore((s) => s.profiles);
 
@@ -92,6 +94,7 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
   const hasUntrustedPlugins = usePluginStore((s) =>
     s.plugins.some((plugin) => !plugin.trusted || plugin.state === 'untrusted'),
   );
+  const customKeybindingsCount = useUiStore((s) => Object.keys(s.customKeybindings).length);
 
   const capabilities = getPlatformCapabilities();
   const canUseLocalRuntime = capabilities.canProbeLocalDaemon || capabilities.canSpawnSidecar;
@@ -118,62 +121,11 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
     return knownIds.size;
   }, [canUseLocalRuntime, capabilities.supportedTransports, nodes, profiles]);
 
-  // 推导顶部活跃设备切换头的友好名称、副标与连通状态点
-  const deviceHeader = React.useMemo(() => {
-    const activeNode = activeNodeId
-      ? nodes.find((node) => node.nodeId === activeNodeId)
-      : undefined;
-    const matchedProfile = activeNode
-      ? profiles.find((p) => p.id === activeNode.nodeId || p.name === activeNode.label)
-      : undefined;
-
-    let name = '未连接设备';
-    let subLabel = '点击管理设备与连接';
-
-    if (connection.mode === 'persistent') {
-      name = '本机设备 · 后台常驻';
-      subLabel =
-        connection.status === 'connected'
-          ? '本机服务运行中'
-          : connection.status === 'connecting'
-            ? '正在连接本机服务…'
-            : '连接异常，点击查看';
-    } else if (connection.mode === 'ephemeral') {
-      name = '本机设备 · 随应用运行';
-      subLabel =
-        connection.status === 'connected'
-          ? '本机服务已就绪'
-          : connection.status === 'connecting'
-            ? '正在启动本机服务…'
-            : '连接异常，点击查看';
-    } else if (connection.mode === 'remote') {
-      name =
-        matchedProfile?.name ||
-        activeNode?.label ||
-        connection.handshake?.hostname ||
-        '远端设备';
-      subLabel =
-        connection.status === 'connected'
-          ? '远端设备已连接'
-          : connection.status === 'connecting'
-            ? '正在建立远端连接…'
-            : '远端连接异常';
-    } else if (activeNode) {
-      name = activeNode.label || '本机设备';
-      subLabel = activeNode.status === 'connected' ? '已连接' : '未连接';
-    }
-
-    const dotClass =
-      connection.status === 'connected'
-        ? 'bg-primary'
-        : connection.status === 'connecting'
-          ? 'bg-[var(--verdor-amber)] dot-running'
-          : connection.status === 'error'
-            ? 'bg-destructive'
-            : 'bg-muted-foreground/55';
-
-    return { name, subLabel, dotClass };
-  }, [activeNodeId, connection, nodes, profiles]);
+  // 统计当前已就绪的智能体引擎数（仅在 > 0 时呈现克制微标）
+  const readyAgentsCount = React.useMemo(
+    () => connection.harnesses.filter((h) => h.available).length,
+    [connection.harnesses],
+  );
 
   const groupedSections = React.useMemo(() => {
     const byGroup = new Map<SettingsCategoryGroupId, SettingsNavSectionMeta[]>();
@@ -191,13 +143,7 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
 
   const hasSearchQuery = searchQuery.trim().length > 0;
   const escHint = formatKeybindingHint('escape') || 'Esc';
-
-  const handleDeviceHeadClick = () => {
-    if (searchQuery) {
-      onSearchQueryChange('');
-    }
-    onSelectSection('devices');
-  };
+  const searchShortcutHint = formatKeybindingHint('mod+f') || '⌘F';
 
   const handleSelectNavItem = (sectionId: SettingsSectionId) => {
     if (searchQuery) {
@@ -211,50 +157,12 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
       aria-label="设置分类导览"
       data-slot="settings-nav"
       className={cn(
-        'flex min-h-0 flex-col gap-2.5 bg-[var(--sidebar)] px-2.5 pt-3 pb-2.5 select-none',
-        isMobile ? 'w-full flex-1' : 'w-[232px] shrink-0 border-r border-border',
+        'flex min-h-0 flex-col gap-3 bg-[var(--sidebar)] p-3 select-none',
+        isMobile ? 'w-full flex-1' : 'w-[232px] shrink-0 border-r border-border/75',
         className,
       )}
     >
-      {/* 顶部活跃设备切换头 */}
-      <button
-        type="button"
-        data-slot="settings-nav-device-head"
-        onClick={handleDeviceHeadClick}
-        className={cn(
-          'group flex w-full items-center justify-between gap-2 rounded-md border border-border bg-card px-2.5 py-2 text-left tx-fast cursor-pointer',
-          'hover:border-input hover:bg-accent/70',
-          !hasSearchQuery && activeSection === 'devices' && 'border-primary/45 bg-accent/60',
-        )}
-      >
-        <div className="flex min-w-0 items-center gap-2.5">
-          <span
-            aria-hidden="true"
-            className="inline-flex size-7 shrink-0 items-center justify-center rounded-md border border-primary/25 bg-primary/12 text-primary"
-          >
-            <Laptop className="size-3.5" strokeWidth={1.75} />
-          </span>
-          <div className="min-w-0 flex-1">
-            <div className="truncate text-[12.5px] font-medium leading-tight text-foreground">
-              {deviceHeader.name}
-            </div>
-            <div className="mt-0.5 flex items-center gap-1.5 text-[11.5px] leading-tight text-muted-foreground">
-              <span
-                aria-hidden="true"
-                className={cn('size-[7px] shrink-0 rounded-full', deviceHeader.dotClass)}
-              />
-              <span className="truncate">{deviceHeader.subLabel}</span>
-            </div>
-          </div>
-        </div>
-        <ChevronRight
-          aria-hidden="true"
-          className="size-3.5 shrink-0 text-muted-foreground tx-fast group-hover:translate-x-0.5 group-hover:text-foreground"
-          strokeWidth={1.75}
-        />
-      </button>
-
-      {/* 置顶无框即时搜索框 */}
+      {/* 置顶无框即时搜索框（不再放置误导作用域的顶部设备卡片） */}
       <div className="relative flex items-center">
         <Search
           aria-hidden="true"
@@ -270,8 +178,8 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
           aria-label="搜索设置项"
           data-slot="settings-nav-search"
           className={cn(
-            'h-8 w-full rounded-md border border-border bg-background/85 pr-7 pl-8 text-[12.5px] text-foreground placeholder:text-muted-foreground tx-fast',
-            'focus:border-primary/70 focus:bg-card focus:outline-none',
+            'h-8 w-full rounded-lg border border-border/80 bg-card pr-11 pl-8 text-[13px] text-foreground placeholder:text-muted-foreground/75 select-text tx-fast',
+            'focus:border-primary/70 focus:outline-none',
           )}
         />
         {searchQuery.length > 0 ? (
@@ -287,19 +195,29 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
           >
             <X className="size-3" strokeWidth={1.75} aria-hidden="true" />
           </button>
+        ) : !isMobile ? (
+          <kbd
+            aria-hidden="true"
+            className="pointer-events-none absolute right-2 inline-flex h-[18px] items-center rounded-sm border border-border/80 bg-secondary px-1 font-mono text-[10px] font-medium text-muted-foreground"
+          >
+            {searchShortcutHint}
+          </kbd>
         ) : null}
       </div>
 
-      {/* 3 组 7 大一级分类导览或窄屏搜索结果面板 */}
+      {/* 4 组 10 项一级分类导览或窄屏搜索结果面板 */}
       {mobileSearchResultsNode ? (
         <div className="min-h-0 flex-1 overflow-y-auto rounded-lg bg-background p-2.5">
           {mobileSearchResultsNode}
         </div>
       ) : (
-        <nav aria-label="设置分组列表" className="no-scrollbar flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-0.5">
+        <nav
+          aria-label="设置分组列表"
+          className="no-scrollbar flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto pr-0.5 pt-0.5"
+        >
           {groupedSections.map((group) => (
             <div key={group.id} className="flex flex-col gap-0.5">
-              <div className="px-2.5 pt-0.5 pb-1 text-[11.5px] font-medium tracking-[0.01em] text-muted-foreground">
+              <div className="px-2.5 pb-1 text-[11.5px] font-medium tracking-[0.01em] text-muted-foreground/80">
                 {group.label}
               </div>
               {group.items.map((item) => {
@@ -309,13 +227,14 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
                     key={item.id}
                     type="button"
                     data-slot={`settings-nav-item-${item.id}`}
+                    data-settings-scope={item.scope}
                     aria-current={isActive ? 'page' : undefined}
                     onClick={() => handleSelectNavItem(item.id)}
                     className={cn(
-                      'relative flex h-[34px] w-full items-center justify-between gap-2 rounded-md pl-3 pr-2.5 text-left text-[13px] tx-fast cursor-pointer',
+                      'relative flex h-[33px] w-full items-center justify-between gap-2 overflow-hidden rounded-lg pl-3 pr-2.5 text-left text-[13px] tx-fast cursor-pointer',
                       isActive
-                        ? 'bg-card font-medium text-foreground shadow-2xs'
-                        : 'font-normal text-muted-foreground hover:bg-secondary/80 hover:text-foreground',
+                        ? 'border border-border/70 bg-card font-medium text-primary shadow-2xs dark:text-foreground'
+                        : 'border border-transparent font-normal text-muted-foreground hover:bg-secondary/90 hover:text-foreground',
                     )}
                   >
                     <StatusSpine
@@ -336,6 +255,24 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
                     </span>
 
                     <span className="flex shrink-0 items-center gap-1.5">
+                      {item.id === 'shortcuts' && customKeybindingsCount > 0 ? (
+                        <span
+                          data-slot="settings-nav-shortcuts-badge"
+                          className="tabular inline-flex min-w-[20px] items-center justify-center rounded-full bg-secondary px-1.5 py-0.5 text-[11px] font-medium leading-none text-muted-foreground"
+                        >
+                          {customKeybindingsCount}
+                        </span>
+                      ) : null}
+
+                      {item.id === 'agents' && readyAgentsCount > 0 ? (
+                        <span
+                          data-slot="settings-nav-agents-badge"
+                          className="tabular inline-flex min-w-[20px] items-center justify-center rounded-full bg-secondary px-1.5 py-0.5 text-[11px] font-medium leading-none text-muted-foreground"
+                        >
+                          {readyAgentsCount}
+                        </span>
+                      ) : null}
+
                       {item.id === 'projects' ? (
                         <span
                           data-slot="settings-nav-projects-badge"
@@ -409,16 +346,20 @@ function renderNavIcon(iconName: string): React.ReactNode {
       return <Palette className={cls} strokeWidth={1.75} />;
     case 'type':
       return <Type className={cls} strokeWidth={1.75} />;
-    case 'folder-open':
-      return <FolderOpen className={cls} strokeWidth={1.75} />;
+    case 'keyboard':
+      return <Keyboard className={cls} strokeWidth={1.75} />;
+    case 'key-round':
+      return <KeyRound className={cls} strokeWidth={1.75} />;
     case 'bot':
       return <Bot className={cls} strokeWidth={1.75} />;
     case 'puzzle':
       return <Puzzle className={cls} strokeWidth={1.75} />;
+    case 'folder-git-2':
+      return <FolderGit2 className={cls} strokeWidth={1.75} />;
+    case 'history':
+      return <History className={cls} strokeWidth={1.75} />;
     case 'laptop':
       return <Laptop className={cls} strokeWidth={1.75} />;
-    case 'keyboard':
-      return <Keyboard className={cls} strokeWidth={1.75} />;
     case 'info':
       return <Info className={cls} strokeWidth={1.75} />;
     default:

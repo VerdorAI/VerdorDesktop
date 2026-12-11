@@ -542,6 +542,67 @@ export class WebConnectAdapter implements VerdorClient {
     return serviceRpc.warmupHarnessViaConnect(this.getEndpointConfig(), req);
   }
 
+  /** 发起远端外部编码助手托管安装/升级进度流。 */
+  async installHarnessStreamStart(
+    req: import('@shared/types/index').InstallHarnessInput,
+    requestId?: string,
+  ): Promise<{ requestId: string }> {
+    return this.streamHub.startInstallHarnessStream(req, this.getEndpointConfig(), requestId);
+  }
+
+  /** 中止远端托管安装进度流。 */
+  async installHarnessStreamCancel(requestId: string): Promise<void> {
+    this.streamHub.cancelInstallHarnessStream(requestId);
+  }
+
+  /** 订阅远端托管安装进度流事件帧。 */
+  onHarnessInstallFrame(
+    cb: (envelope: import('@shared/types/index').InstallHarnessStreamEnvelope) => void,
+  ): () => void {
+    return this.streamHub.onHarnessInstallFrame(cb);
+  }
+
+  /** 卸载远端外部编码助手托管版本。 */
+  uninstallHarness(
+    req: import('@shared/types/index').UninstallHarnessInput,
+  ): Promise<import('@shared/types/index').UninstallHarnessResponse__Output> {
+    return serviceRpc.uninstallHarnessViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 检查远端精选目录最新版本及可升级状态。 */
+  checkHarnessCatalogUpdates(
+    req?: import('@shared/types/index').CheckHarnessCatalogUpdatesInput,
+  ): Promise<import('@shared/types/index').CheckHarnessCatalogUpdatesResponse__Output> {
+    return serviceRpc.checkHarnessCatalogUpdatesViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 发起远端外部编码助手流式认证。 */
+  async startHarnessAuthStreamStart(
+    req: import('@shared/types/index').StartHarnessAuthInput,
+    requestId?: string,
+  ): Promise<{ requestId: string }> {
+    return this.streamHub.startHarnessAuthStream(req, this.getEndpointConfig(), requestId);
+  }
+
+  /** 中止远端外部编码助手流式认证。 */
+  async startHarnessAuthStreamCancel(requestId: string): Promise<void> {
+    this.streamHub.cancelHarnessAuthStream(requestId);
+  }
+
+  /** 订阅远端外部编码助手流式认证事件帧。 */
+  onHarnessAuthFrame(
+    cb: (envelope: import('@shared/types/index').StartHarnessAuthStreamEnvelope) => void,
+  ): () => void {
+    return this.streamHub.onHarnessAuthFrame(cb);
+  }
+
+  /** 退出远端外部编码助手登录态。 */
+  logoutHarness(
+    req: import('@shared/types/index').LogoutHarnessInput,
+  ): Promise<import('@shared/types/index').LogoutHarnessResponse__Output> {
+    return serviceRpc.logoutHarnessViaConnect(this.getEndpointConfig(), req);
+  }
+
   /** 在远端工作区创建新会话。 */
   createSession(req: CreateSessionInput): Promise<SessionSummary__Output> {
     return serviceRpc.createSessionViaConnect(this.getEndpointConfig(), req);
@@ -864,6 +925,20 @@ export class WebConnectAdapter implements VerdorClient {
     return serviceRpc.updateHarnessConfigViaConnect(this.getEndpointConfig(), req);
   }
 
+  /** 新增或更新远端节点自定义外部编码助手（脱敏仅回传 envKeys）。 */
+  upsertCustomAcpProvider(
+    req: import('@shared/types/index').UpsertCustomAcpProviderInput,
+  ): Promise<import('@shared/types/index').CustomAcpProviderSummary__Output> {
+    return serviceRpc.upsertCustomAcpProviderViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 删除远端节点指定自定义外部编码助手。 */
+  deleteCustomAcpProvider(
+    req: import('@shared/types/index').DeleteCustomAcpProviderInput,
+  ): Promise<import('@shared/types/index').DeleteCustomAcpProviderResponse__Output> {
+    return serviceRpc.deleteCustomAcpProviderViaConnect(this.getEndpointConfig(), req);
+  }
+
   /** 获取远端节点身份与公钥指纹摘要。 */
   getIdentity(): Promise<GetIdentityResponse__Output> {
     return serviceRpc.getIdentityViaConnect(this.getEndpointConfig());
@@ -1029,6 +1104,7 @@ export class WebConnectAdapter implements VerdorClient {
     return {
       baseUrl,
       bearerToken: this.bearerToken,
+      clientId: this.memoryPreferences.clientId,
       // 虚拟中继主机严禁回落至普通明网 fetchImpl（仅允许使用当前隧道专属 activeFetchImpl）
       fetchImpl: isVirtualRelayUrl(baseUrl)
         ? (this.activeFetchImpl ?? undefined)

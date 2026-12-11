@@ -7,12 +7,22 @@
 
 import type { IPC_INVOKE } from '../channels';
 import type {
+  CheckHarnessCatalogUpdatesInput,
+  CheckHarnessCatalogUpdatesResponse__Output,
   ConnectionConfig,
   ConnectionState,
   DesktopPreferences,
   HarnessInfo__Output,
+  InstallHarnessInput,
+  InstallHarnessStreamEnvelope,
   LocalDaemonProbeResult,
+  LogoutHarnessInput,
+  LogoutHarnessResponse__Output,
   RemoteNodeProfile,
+  StartHarnessAuthInput,
+  StartHarnessAuthStreamEnvelope,
+  UninstallHarnessInput,
+  UninstallHarnessResponse__Output,
   WarmupHarnessInput,
   WarmupHarnessResponse__Output,
 } from '../../types/index';
@@ -148,4 +158,62 @@ export interface ConnectionDesktopApi {
    * @remarks 对应通道 {@link IPC_INVOKE.nodeWarmupHarness}；旧版守护进程未实现时安全降级为空列表。
    */
   warmupHarness?(req: WarmupHarnessInput): Promise<WarmupHarnessResponse__Output>;
+
+  /** 发起托管安装/升级流并返回客户端 `requestId`；进度通过 `onHarnessInstallFrame` 推送。 */
+  installHarnessStreamStart?(
+    req: InstallHarnessInput,
+    requestId?: string,
+  ): Promise<{ requestId: string }>;
+
+  /** 中止指定 `requestId` 对应的托管安装流。 */
+  installHarnessStreamCancel?(requestId: string): Promise<void>;
+
+  /** 订阅托管安装进度流事件帧。 */
+  onHarnessInstallFrame?(cb: (envelope: InstallHarnessStreamEnvelope) => void): () => void;
+
+  /** 卸载指定外部编码助手的托管版本。 */
+  uninstallHarness?(req: UninstallHarnessInput): Promise<UninstallHarnessResponse__Output>;
+
+  /** 检查精选目录最新版本及可升级状态。 */
+  checkHarnessCatalogUpdates?(
+    req?: CheckHarnessCatalogUpdatesInput,
+  ): Promise<CheckHarnessCatalogUpdatesResponse__Output>;
+
+  /** 发起外部编码助手流式认证并返回客户端 `requestId`；阶段事件通过 `onHarnessAuthFrame` 推送。 */
+  startHarnessAuthStreamStart?(
+    req: StartHarnessAuthInput,
+    requestId?: string,
+  ): Promise<{ requestId: string }>;
+
+  /** 中止指定 `requestId` 对应的流式认证任务。 */
+  startHarnessAuthStreamCancel?(requestId: string): Promise<void>;
+
+  /** 订阅外部编码助手流式认证事件帧。 */
+  onHarnessAuthFrame?(cb: (envelope: StartHarnessAuthStreamEnvelope) => void): () => void;
+
+  /** 退出指定外部编码助手登录态。 */
+  logoutHarness?(req: LogoutHarnessInput): Promise<LogoutHarnessResponse__Output>;
+}
+
+/**
+ * 外部编码助手托管安装、目录更新与流式认证桥接契约（在 {@link VerdorClient} 上必选提供）。
+ */
+export interface HarnessLifecycleBridge {
+  installHarnessStreamStart(
+    req: InstallHarnessInput,
+    requestId?: string,
+  ): Promise<{ requestId: string }>;
+  installHarnessStreamCancel(requestId: string): Promise<void>;
+  onHarnessInstallFrame(cb: (envelope: InstallHarnessStreamEnvelope) => void): () => void;
+  uninstallHarness(req: UninstallHarnessInput): Promise<UninstallHarnessResponse__Output>;
+  checkHarnessCatalogUpdates(
+    req?: CheckHarnessCatalogUpdatesInput,
+  ): Promise<CheckHarnessCatalogUpdatesResponse__Output>;
+  startHarnessAuthStreamStart(
+    req: StartHarnessAuthInput,
+    requestId?: string,
+  ): Promise<{ requestId: string }>;
+  startHarnessAuthStreamCancel(requestId: string): Promise<void>;
+  onHarnessAuthFrame(cb: (envelope: StartHarnessAuthStreamEnvelope) => void): () => void;
+  logoutHarness(req: LogoutHarnessInput): Promise<LogoutHarnessResponse__Output>;
 }

@@ -114,16 +114,28 @@ afterEach(() => {
 });
 
 describe('Settings Modal 状态流转、快捷键与跨 7 域搜索', () => {
-  it('useUiStore 管理设置悬浮大卡片状态迁移、遮挡信号及 reset 还原', () => {
+  it('useUiStore 管理设置悬浮大卡片状态迁移、遗留深链归一化、扩展子页签联动及 reset 还原', () => {
     const ui = useUiStore.getState();
     expect(selectGlobalOverlayOccluded(useUiStore.getState())).toBe(false);
 
+    // 遗留别名 'fonts' 自动归一化为 'typography'
     ui.openSettingsModal('fonts', 'settings-row-code-scale');
     let snap = useUiStore.getState();
     expect(snap.settingsModalOpen).toBe(true);
-    expect(snap.settingsActiveSection).toBe('fonts');
+    expect(snap.settingsActiveSection).toBe('typography');
     expect(snap.settingsFocusRowId).toBe('settings-row-code-scale');
     expect(selectGlobalOverlayOccluded(snap)).toBe(true);
+
+    // 遗留别名 'harnesses' 自动归一化：服务商行落 'models'，其余落 'agents'
+    ui.openSettingsModal('harnesses', 'settings-row-model-providers');
+    expect(useUiStore.getState().settingsActiveSection).toBe('models');
+    ui.openSettingsModal('harnesses', 'settings-row-harnesses-isolation');
+    expect(useUiStore.getState().settingsActiveSection).toBe('agents');
+
+    // 扩展页深链自动同步 4 页签子导航
+    ui.openSettingsModal('extensions', 'settings-row-mcp');
+    expect(useUiStore.getState().settingsActiveSection).toBe('extensions');
+    expect(useUiStore.getState().settingsExtensionsTab).toBe('mcp');
 
     ui.setSettingsSection('projects');
     snap = useUiStore.getState();
@@ -141,6 +153,7 @@ describe('Settings Modal 状态流转、快捷键与跨 7 域搜索', () => {
     snap = useUiStore.getState();
     expect(snap.settingsModalOpen).toBe(false);
     expect(snap.settingsActiveSection).toBe('appearance');
+    expect(snap.settingsExtensionsTab).toBe('plugins');
     expect(snap.settingsFocusRowId).toBeNull();
   });
 
@@ -295,13 +308,15 @@ describe('Settings Modal 状态流转、快捷键与跨 7 域搜索', () => {
   });
 
   it.each([
-    { query: '连字', expectedId: 'fonts-code-ligatures', expectedSection: 'fonts' },
+    { query: '连字', expectedId: 'fonts-code-ligatures', expectedSection: 'typography' },
     { query: 'SSH', expectedId: 'devices-add-ssh', expectedSection: 'devices' },
     { query: '主题', expectedId: 'appearance-theme', expectedSection: 'appearance' },
     { query: '快捷键', expectedId: 'about-shortcuts', expectedSection: 'shortcuts' },
     { query: '版本', expectedId: 'about-version', expectedSection: 'about' },
+    { query: '服务商', expectedId: 'harnesses-model-providers', expectedSection: 'models' },
+    { query: '回退', expectedId: 'harnesses-rollback-retention', expectedSection: 'conversations' },
   ])(
-    'searchSettingsItems 支持跨 7 域检索词「$query」命中 $expectedId',
+    'searchSettingsItems 支持跨 10 域检索词「$query」命中 $expectedId',
     ({ query, expectedId, expectedSection }) => {
       const electronCaps = createPlatformCapabilities('electron');
       const hits = searchSettingsItems(query, electronCaps);
@@ -414,7 +429,7 @@ describe('Settings Modal 状态流转、快捷键与跨 7 域搜索', () => {
     routerState.search = { section: 'models' };
     const modelsMount = mountHookHarness(hookBridge, SettingsPage, {});
     expect(useUiStore.getState().settingsModalOpen).toBe(true);
-    expect(useUiStore.getState().settingsActiveSection).toBe('harnesses');
+    expect(useUiStore.getState().settingsActiveSection).toBe('models');
     modelsMount.unmount();
 
     useUiStore.getState().reset();

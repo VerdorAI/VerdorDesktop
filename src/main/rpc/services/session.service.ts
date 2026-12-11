@@ -50,6 +50,7 @@ function buildCreateSessionPayload(req: CreateSessionInput) {
     repoIds: req.repoIds ? [...req.repoIds] : [],
     parentSessionId: req.parentSessionId ?? '',
     spawnPurpose: req.spawnPurpose ?? '',
+    ...(req.providerId ? { providerId: req.providerId } : {}),
   };
 }
 

@@ -42,6 +42,7 @@ export interface SessionSummary {
   'pinned'?: (boolean);
   'forkedFromSessionId'?: (string);
   'redoCount'?: (number);
+  'providerId'?: (string);
 }
 
 export interface SessionSummary__Output {
@@ -77,4 +78,5 @@ export interface SessionSummary__Output {
   'pinned': (boolean);
   'forkedFromSessionId': (string);
   'redoCount': (number);
+  'providerId': (string);
 }

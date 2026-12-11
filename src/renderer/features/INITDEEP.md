@@ -20,7 +20,7 @@ src/renderer/features/
 ├── plugins/              # 插件面板承载（PluginIframeHost / sdui/ SduiRenderer）、PluginTrustCard 与外部插件导入
 ├── project-library/      # 已登记仓库管理、ProjectMountCapsule 与分支/工作区命令弹窗
 ├── right-side/           # 右侧悬浮协作栈（board/ 实况看板、browser/ 浏览、files/ 文件树、git/ 变更、terminal、插件槽位）
-├── settings/             # 居中悬浮设置大卡片（SettingsModal）、8 域配置分段（sections/）与跨分组即时搜索
+├── settings/             # 居中悬浮设置大卡片 V2（SettingsModal）、4 组 10 域配置分段（sections/）、可视化预览组件与上下文设备胶囊
 ├── sidebar/              # 悬浮侧栏、SidebarHoverPeek、ProjectTree、EditSessionModal、标签体系与节点切换器
 ├── terminal/             # xterm.js + WebGL 保活交互终端面板与多端视口接管栏
 └── workspace-inspector/  # 全屏工作区检查器（GitChangesTab / WorktreesTab / CheckpointsTab）
@@ -35,7 +35,7 @@ src/renderer/features/
 | 修改时间线渲染、心跳卡片或计划胶囊 | `chat-timeline/` | `ChatTimeline.tsx`、`ActivityTimeline.tsx`、`LivingHeartbeatCard.tsx`、`FloatingPlanPill.tsx` |
 | 调整工具审批、问卷卡片或本地待发队列 | `approval/` | `ApprovalDock.tsx`、`AskUserQuestionCard.tsx`、`ElicitationDock.tsx`、`LocalQueueBar.tsx` |
 | 调整右侧工作台多页签、Sheet 或悬浮看板 | `right-side/` | 含 `board/`、`browser/`、`files/`、`git/` 子目录，对接 `../stores/INITDEEP.md` |
-| 修改居中设置大卡片或全 8 域配置项 | `settings/` | `SettingsModal.tsx`、`searchIndex.ts`、`sections/*.tsx` 与 `components/*.tsx` |
+| 修改居中设置大卡片或全 10 域配置项 | `settings/` | `SettingsModal.tsx`、`searchIndex.ts`、`sections/*.tsx` 与 `components/*.tsx` |
 | 调整侧栏置顶、标签编辑或 HoverCard | `sidebar/` | `ProjectTree.tsx`、`EditSessionModal.tsx`、`tagRegistry.ts`、`SessionDetailHoverCard.tsx` |
 | 调整插件沙盒、SDUI 或外部导入 | `plugins/` | `PluginIframeHost.tsx`、`sdui/`、`ExternalPluginImportDialog.tsx` |
 

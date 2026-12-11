@@ -39,9 +39,11 @@ import {
 } from './geometry-helpers';
 import { createInitialRightPanes, hydratePaneFromPersisted } from './pane-helpers';
 import type {
+  ExtensionsSubTabId,
   MotionMode,
   RightPaneState,
   SettingsSectionId,
+  SettingsSectionInput,
   ThemeMode,
   UiStoreState,
 } from './types';
@@ -95,14 +97,58 @@ function savePersistedCustomKeybindings(next: Record<string, string>): void {
 
 const VALID_SETTINGS_SECTIONS = new Set<SettingsSectionId>([
   'appearance',
-  'fonts',
-  'projects',
-  'harnesses',
-  'extensions',
-  'devices',
+  'typography',
   'shortcuts',
+  'models',
+  'agents',
+  'extensions',
+  'projects',
+  'conversations',
+  'devices',
   'about',
 ]);
+
+const VALID_EXTENSIONS_TABS = new Set<ExtensionsSubTabId>([
+  'plugins',
+  'mcp',
+  'skills',
+  'instructions',
+]);
+
+/**
+ * 将历史或标准设置分类标识归一化为 10 项标准 {@link SettingsSectionId}。
+ *
+ * @internal
+ */
+export function normalizeSettingsSectionId(
+  section?: SettingsSectionInput | null,
+  focusRowId?: string | null,
+): SettingsSectionId | null {
+  if (!section) return null;
+  if (section === 'fonts') return 'typography';
+  if (section === 'harnesses') {
+    if (
+      focusRowId === 'settings-row-providers' ||
+      focusRowId === 'settings-row-model-providers' ||
+      focusRowId === 'settings-row-default-model'
+    ) {
+      return 'models';
+    }
+    return 'agents';
+  }
+  return VALID_SETTINGS_SECTIONS.has(section) ? section : null;
+}
+
+function inferExtensionsTabFromFocusRow(
+  focusRowId?: string | null,
+): ExtensionsSubTabId | null {
+  if (!focusRowId) return null;
+  if (focusRowId.includes('mcp')) return 'mcp';
+  if (focusRowId.includes('skill')) return 'skills';
+  if (focusRowId.includes('instruction')) return 'instructions';
+  if (focusRowId.includes('plugin')) return 'plugins';
+  return null;
+}
 
 // 偏好、侧栏、全局遮挡及系统动作集合。
 type PreferencesSidebarActions = Pick<
@@ -144,6 +190,7 @@ type PreferencesSidebarActions = Pick<
   | 'setDiagnosticsModalOpen'
   | 'openSettingsModal'
   | 'setSettingsSection'
+  | 'setSettingsExtensionsTab'
   | 'closeSettingsModal'
   | 'setCustomKeybinding'
   | 'resetCustomKeybinding'
@@ -630,19 +677,33 @@ export const createPreferencesSidebarSlice: StateCreator<
   },
 
   openSettingsModal: (section, focusRowId) => {
-    set((prev) => ({
-      settingsModalOpen: true,
-      settingsActiveSection:
-        section && VALID_SETTINGS_SECTIONS.has(section) ? section : prev.settingsActiveSection,
-      settingsFocusRowId: focusRowId ?? null,
-    }));
+    set((prev) => {
+      const normalized = normalizeSettingsSectionId(section, focusRowId);
+      const nextSection = normalized ?? prev.settingsActiveSection;
+      const inferredTab =
+        nextSection === 'extensions' ? inferExtensionsTabFromFocusRow(focusRowId) : null;
+      return {
+        settingsModalOpen: true,
+        settingsActiveSection: nextSection,
+        settingsFocusRowId: focusRowId ?? null,
+        settingsExtensionsTab: inferredTab ?? prev.settingsExtensionsTab,
+      };
+    });
   },
 
   setSettingsSection: (section) => {
-    if (!VALID_SETTINGS_SECTIONS.has(section)) return;
+    const normalized = normalizeSettingsSectionId(section);
+    if (!normalized) return;
     set({
-      settingsActiveSection: section,
+      settingsActiveSection: normalized,
       settingsFocusRowId: null,
+    });
+  },
+
+  setSettingsExtensionsTab: (tab) => {
+    if (!VALID_EXTENSIONS_TABS.has(tab)) return;
+    set({
+      settingsExtensionsTab: tab,
     });
   },
 

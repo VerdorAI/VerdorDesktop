@@ -1,11 +1,29 @@
+import * as grpc from '@grpc/grpc-js';
 import { VERDOR_PROTOCOL_VERSION } from '../../../shared/proto-types';
-import type {
-  CheckDaemonUpdateResponse__Output,
-  HandshakeResponse__Output,
-  HarnessInfo__Output,
-  UpdateDaemonResponse__Output,
-  WarmupHarnessInput,
-  WarmupHarnessResponse__Output,
+import {
+  normalizeCheckHarnessCatalogUpdatesResponse,
+  normalizeHarnessInfo,
+  normalizeInstallHarnessResponse,
+  normalizeLogoutHarnessResponse,
+  normalizeStartHarnessAuthResponse,
+  normalizeUninstallHarnessResponse,
+  normalizeWarmupHarnessResponse,
+  type CheckDaemonUpdateResponse__Output,
+  type CheckHarnessCatalogUpdatesInput,
+  type CheckHarnessCatalogUpdatesResponse__Output,
+  type HandshakeResponse__Output,
+  type HarnessInfo__Output,
+  type InstallHarnessInput,
+  type InstallHarnessStreamEnvelope,
+  type LogoutHarnessInput,
+  type LogoutHarnessResponse__Output,
+  type StartHarnessAuthInput,
+  type StartHarnessAuthStreamEnvelope,
+  type UninstallHarnessInput,
+  type UninstallHarnessResponse__Output,
+  type UpdateDaemonResponse__Output,
+  type WarmupHarnessInput,
+  type WarmupHarnessResponse__Output,
 } from '../../../shared/types';
 import {
   formatGrpcError,
@@ -87,7 +105,7 @@ export class NodeRpcService {
             reject(formatGrpcError(err));
             return;
           }
-          resolve(res?.harnesses ?? []);
+          resolve((res?.harnesses ?? []).map((item) => normalizeHarnessInfo(item)));
         },
       );
     });
@@ -109,35 +127,217 @@ export class NodeRpcService {
           harnessKind: req.harnessKind,
           forceRefresh: Boolean(req.forceRefresh),
           harnessOptions: req.harnessOptions ? { ...req.harnessOptions } : {},
+          ...(req.providerId ? { providerId: req.providerId } : {}),
         },
         conn.buildMetadata(),
         conn.buildCallOptions(22_000),
         (err, res) => {
           if (err) {
             if ((err as { code?: number }).code === 12) {
-              resolve({
-                harnessKind: req.harnessKind,
-                ready: false,
-                authRequired: false,
-                errorMessage: '',
-                configOptions: [],
-                fromCache: false,
-              });
+              resolve(normalizeWarmupHarnessResponse(undefined, req));
               return;
             }
             reject(formatGrpcError(err));
             return;
           }
-          resolve(
-            res ?? {
-              harnessKind: req.harnessKind,
-              ready: false,
-              authRequired: false,
-              errorMessage: '',
-              configOptions: [],
-              fromCache: false,
-            },
-          );
+          resolve(normalizeWarmupHarnessResponse(res, req));
+        },
+      );
+    });
+  }
+
+  /**
+   * 发起外部编码助手托管安装/升级流（`NodeService.InstallHarness`）。
+   */
+  public installHarnessStream(
+    req: InstallHarnessInput,
+    onEnvelope: (envelope: Omit<InstallHarnessStreamEnvelope, 'requestId'>) => void,
+    nodeId?: string,
+  ): { cancel: () => void } {
+    const conn = this.pool.require('NodeService', nodeId);
+    const stream = conn.node.installHarness(
+      {
+        providerId: req.providerId,
+        forceReinstall: Boolean(req.forceReinstall),
+        allowUnverified: Boolean(req.allowUnverified),
+      },
+      conn.buildMetadata(),
+    );
+
+    let finished = false;
+    const finish = (envelope: Omit<InstallHarnessStreamEnvelope, 'requestId'>) => {
+      if (finished) return;
+      finished = true;
+      onEnvelope(envelope);
+    };
+
+    stream.on('data', (rawFrame) => {
+      if (finished) return;
+      onEnvelope({ frame: normalizeInstallHarnessResponse(rawFrame) });
+    });
+
+    stream.on('error', (err: grpc.ServiceError | Error) => {
+      const wrapped = formatGrpcError(err);
+      const grpcCode = (wrapped as Error & { grpcCode?: number }).grpcCode;
+      const codeName =
+        typeof grpcCode === 'number' ? String(grpc.status[grpcCode] ?? grpcCode) : undefined;
+      finish({
+        done: true,
+        error: wrapped.message,
+        errorCode: codeName,
+      });
+    });
+
+    stream.on('end', () => {
+      finish({ done: true });
+    });
+
+    return {
+      cancel: () => {
+        if (finished) return;
+        finish({
+          done: true,
+          error: 'cancelled by client',
+          errorCode: 'CANCELLED',
+        });
+        try {
+          stream.cancel();
+        } catch {
+          // 忽略取消竞态异常
+        }
+      },
+    };
+  }
+
+  /**
+   * 卸载指定外部编码助手的托管版本（`NodeService.UninstallHarness`）。
+   */
+  public uninstallHarness(
+    req: UninstallHarnessInput,
+    nodeId?: string,
+  ): Promise<UninstallHarnessResponse__Output> {
+    const conn = this.pool.require('NodeService', nodeId);
+    return new Promise((resolve, reject) => {
+      conn.node.uninstallHarness(
+        { providerId: req.providerId },
+        conn.buildMetadata(),
+        conn.buildCallOptions(30_000),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve(normalizeUninstallHarnessResponse(res));
+        },
+      );
+    });
+  }
+
+  /**
+   * 检查精选目录最新版本及可升级状态（`NodeService.CheckHarnessCatalogUpdates`）。
+   */
+  public checkHarnessCatalogUpdates(
+    req: CheckHarnessCatalogUpdatesInput = {},
+    nodeId?: string,
+  ): Promise<CheckHarnessCatalogUpdatesResponse__Output> {
+    const conn = this.pool.require('NodeService', nodeId);
+    return new Promise((resolve, reject) => {
+      conn.node.checkHarnessCatalogUpdates(
+        { forceRefresh: Boolean(req.forceRefresh) },
+        conn.buildMetadata(),
+        conn.buildCallOptions(20_000),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve(normalizeCheckHarnessCatalogUpdatesResponse(res));
+        },
+      );
+    });
+  }
+
+  /**
+   * 发起外部编码助手流式认证（`NodeService.StartHarnessAuth`）。
+   */
+  public startHarnessAuthStream(
+    req: StartHarnessAuthInput,
+    onEnvelope: (envelope: Omit<StartHarnessAuthStreamEnvelope, 'requestId'>) => void,
+    nodeId?: string,
+  ): { cancel: () => void } {
+    const conn = this.pool.require('NodeService', nodeId);
+    const stream = conn.node.startHarnessAuth(
+      {
+        providerId: req.providerId,
+        methodId: req.methodId ?? '',
+      },
+      conn.buildMetadata(),
+    );
+
+    let finished = false;
+    const finish = (envelope: Omit<StartHarnessAuthStreamEnvelope, 'requestId'>) => {
+      if (finished) return;
+      finished = true;
+      onEnvelope(envelope);
+    };
+
+    stream.on('data', (rawFrame) => {
+      if (finished) return;
+      onEnvelope({ frame: normalizeStartHarnessAuthResponse(rawFrame) });
+    });
+
+    stream.on('error', (err: grpc.ServiceError | Error) => {
+      const wrapped = formatGrpcError(err);
+      const grpcCode = (wrapped as Error & { grpcCode?: number }).grpcCode;
+      const codeName =
+        typeof grpcCode === 'number' ? String(grpc.status[grpcCode] ?? grpcCode) : undefined;
+      finish({
+        done: true,
+        error: wrapped.message,
+        errorCode: codeName,
+      });
+    });
+
+    stream.on('end', () => {
+      finish({ done: true });
+    });
+
+    return {
+      cancel: () => {
+        if (finished) return;
+        finish({
+          done: true,
+          error: 'cancelled by client',
+          errorCode: 'CANCELLED',
+        });
+        try {
+          stream.cancel();
+        } catch {
+          // 忽略取消竞态异常
+        }
+      },
+    };
+  }
+
+  /**
+   * 退出指定外部编码助手登录态（`NodeService.LogoutHarness`）。
+   */
+  public logoutHarness(
+    req: LogoutHarnessInput,
+    nodeId?: string,
+  ): Promise<LogoutHarnessResponse__Output> {
+    const conn = this.pool.require('NodeService', nodeId);
+    return new Promise((resolve, reject) => {
+      conn.node.logoutHarness(
+        { providerId: req.providerId },
+        conn.buildMetadata(),
+        conn.buildCallOptions(15_000),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve(normalizeLogoutHarnessResponse(res));
         },
       );
     });

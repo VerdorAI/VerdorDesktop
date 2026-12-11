@@ -1,7 +1,11 @@
 import type {
   GetConfigSummaryResponse__Output,
+  HarnessAuthState__Output,
   HarnessCapabilities__Output,
+  HarnessCatalogTier__Output,
+  HarnessGroup__Output,
   HarnessInfo__Output,
+  HarnessInstallState__Output,
   HarnessKind,
   ModelDefinition__Output,
   ModelMetadataQueryInput,
@@ -143,10 +147,20 @@ export interface PartialSessionConfigPatch {
 export interface NamedProviderEntry extends ProviderDisplayMeta {
   /** 映射回底层 `verdor.core.v1.HarnessKind` 枚举（用于创建会话 RPC）。 */
   readonly harnessKind: HarnessKind;
-  /** 是否使用 VerdorDaemon 内置 `models.json` 核心模型目录。 */
+  /** 是否使用 VerdorDaemon 内置模型目录。 */
   readonly usesCoreModelCatalog: boolean;
-  /** 建会前预探或建会后水合得到的动态配置项；为空时诚实显示「建会后水合」。 */
+  /** 建会前预探或建会后同步得到的动态配置项。 */
   readonly configOptions: readonly SessionConfigOption[];
+  /** 生态分组（原生 / 国际 / 国内 / 开源 / 自定义）。 */
+  readonly group?: HarnessGroup__Output;
+  /** 目录层级（featured 置顶 / curated 折叠）。 */
+  readonly tier?: HarnessCatalogTier__Output;
+  /** 本地安装状态。 */
+  readonly installState?: HarnessInstallState__Output;
+  /** 观测到的认证状态。 */
+  readonly authState?: HarnessAuthState__Output;
+  /** 是否为用户自定义外部编码助手。 */
+  readonly isCustom?: boolean;
 }
 
 /**
@@ -181,6 +195,8 @@ export interface ModelTriggerSummary {
 
 interface KnownProviderPreset {
   readonly providerId: string;
+  readonly aliases?: readonly string[];
+  readonly iconKey?: string;
   readonly displayName: string;
   readonly transportLabel: string;
   readonly harnessKind: HarnessKind;
@@ -286,7 +302,9 @@ const KNOWN_PROVIDER_PRESETS: readonly KnownProviderPreset[] = [
     },
   },
   {
-    providerId: 'gemini-cli',
+    providerId: 'gemini',
+    aliases: ['gemini-cli', 'gemini_cli'],
+    iconKey: 'gemini',
     displayName: 'Gemini CLI',
     transportLabel: 'acp',
     harnessKind: 'HARNESS_KIND_ACP',
@@ -302,25 +320,14 @@ const KNOWN_PROVIDER_PRESETS: readonly KnownProviderPreset[] = [
     },
   },
   {
-    providerId: 'opencode',
-    displayName: 'OpenCode',
-    transportLabel: 'acp',
-    harnessKind: 'HARNESS_KIND_ACP',
-    usesCoreModelCatalog: false,
-    summary: 'OpenCode · 支持执行计划与动态模型配置',
-    defaults: {
-      supportsDynamicConfig: true,
-      supportsPlan: true,
-      supportsStreaming: true,
-    },
-  },
-  {
     providerId: 'cursor',
-    displayName: 'Cursor Agent',
+    aliases: ['cursor-agent', 'cursor-cli'],
+    iconKey: 'cursor',
+    displayName: 'Cursor',
     transportLabel: 'acp',
     harnessKind: 'HARNESS_KIND_ACP',
     usesCoreModelCatalog: false,
-    summary: 'Cursor Agent · 支持图片上下文与执行计划',
+    summary: 'Cursor · 支持图片上下文与执行计划',
     defaults: {
       supportsDynamicConfig: true,
       supportsPlan: true,
@@ -329,7 +336,24 @@ const KNOWN_PROVIDER_PRESETS: readonly KnownProviderPreset[] = [
     },
   },
   {
+    providerId: 'copilot',
+    aliases: ['github-copilot', 'github-copilot-cli', 'github_copilot'],
+    iconKey: 'githubcopilot',
+    displayName: 'GitHub Copilot',
+    transportLabel: 'acp',
+    harnessKind: 'HARNESS_KIND_ACP',
+    usesCoreModelCatalog: false,
+    summary: 'GitHub Copilot · 结合项目上下文协助编码',
+    defaults: {
+      supportsDynamicConfig: true,
+      supportsPlan: true,
+      supportsStreaming: true,
+    },
+  },
+  {
     providerId: 'kiro',
+    aliases: ['kiro-cli'],
+    iconKey: 'kiro',
     displayName: 'Kiro CLI',
     transportLabel: 'acp',
     harnessKind: 'HARNESS_KIND_ACP',
@@ -343,7 +367,114 @@ const KNOWN_PROVIDER_PRESETS: readonly KnownProviderPreset[] = [
     },
   },
   {
+    providerId: 'junie',
+    aliases: ['jetbrains-junie'],
+    iconKey: 'jetbrains',
+    displayName: 'JetBrains Junie',
+    transportLabel: 'acp',
+    harnessKind: 'HARNESS_KIND_ACP',
+    usesCoreModelCatalog: false,
+    summary: 'JetBrains Junie · 专注代码分析与自动化重构',
+    defaults: {
+      supportsDynamicConfig: true,
+      supportsPlan: true,
+      supportsStreaming: true,
+    },
+  },
+  {
+    providerId: 'devin',
+    aliases: ['devin-cli'],
+    iconKey: 'devin',
+    displayName: 'Devin CLI',
+    transportLabel: 'acp',
+    harnessKind: 'HARNESS_KIND_ACP',
+    usesCoreModelCatalog: false,
+    summary: 'Devin CLI · 端到端工程任务编排与执行',
+    defaults: {
+      supportsDynamicConfig: true,
+      supportsPlan: true,
+      supportsStreaming: true,
+    },
+  },
+  {
+    providerId: 'grok',
+    aliases: ['grok-build'],
+    iconKey: 'grok',
+    displayName: 'Grok Build',
+    transportLabel: 'acp',
+    harnessKind: 'HARNESS_KIND_ACP',
+    usesCoreModelCatalog: false,
+    summary: 'Grok Build · xAI 终端编码助手',
+    defaults: {
+      supportsDynamicConfig: true,
+      supportsPlan: true,
+      supportsStreaming: true,
+    },
+  },
+  {
+    providerId: 'mistral-vibe',
+    aliases: ['vibe-acp'],
+    iconKey: 'mistral',
+    displayName: 'Mistral Vibe',
+    transportLabel: 'acp',
+    harnessKind: 'HARNESS_KIND_ACP',
+    usesCoreModelCatalog: false,
+    summary: 'Mistral Vibe · Mistral 编码智能体',
+    defaults: {
+      supportsDynamicConfig: true,
+      supportsPlan: true,
+      supportsStreaming: true,
+    },
+  },
+  {
+    providerId: 'factory-droid',
+    aliases: ['droid'],
+    iconKey: 'factory',
+    displayName: 'Factory Droid',
+    transportLabel: 'acp',
+    harnessKind: 'HARNESS_KIND_ACP',
+    usesCoreModelCatalog: false,
+    summary: 'Factory Droid · 工程自动化智能体',
+    defaults: {
+      supportsDynamicConfig: true,
+      supportsPlan: true,
+      supportsStreaming: true,
+    },
+  },
+  {
+    providerId: 'auggie',
+    aliases: ['augment'],
+    iconKey: 'augment',
+    displayName: 'Auggie CLI',
+    transportLabel: 'acp',
+    harnessKind: 'HARNESS_KIND_ACP',
+    usesCoreModelCatalog: false,
+    summary: 'Auggie CLI · Augment Code 上下文感知编码助手',
+    defaults: {
+      supportsDynamicConfig: true,
+      supportsPlan: true,
+      supportsStreaming: true,
+    },
+  },
+  {
+    providerId: 'gitlab-duo',
+    aliases: ['duo'],
+    iconKey: 'gitlab',
+    displayName: 'GitLab Duo',
+    transportLabel: 'acp',
+    harnessKind: 'HARNESS_KIND_ACP',
+    usesCoreModelCatalog: false,
+    summary: 'GitLab Duo · GitLab 官方编码助手',
+    defaults: {
+      supportsDynamicConfig: true,
+      supportsPlan: true,
+      supportsStreaming: true,
+    },
+  },
+  {
     providerId: 'kimi-code',
+    aliases: ['kimi-cli'],
+    iconKey: 'kimi',
     displayName: 'Kimi Code',
     transportLabel: 'acp',
     harnessKind: 'HARNESS_KIND_ACP',
@@ -357,6 +488,8 @@ const KNOWN_PROVIDER_PRESETS: readonly KnownProviderPreset[] = [
   },
   {
     providerId: 'qwen-code',
+    aliases: ['qwen-cli'],
+    iconKey: 'qwen',
     displayName: 'Qwen Code',
     transportLabel: 'acp',
     harnessKind: 'HARNESS_KIND_ACP',
@@ -370,7 +503,82 @@ const KNOWN_PROVIDER_PRESETS: readonly KnownProviderPreset[] = [
     },
   },
   {
+    providerId: 'codebuddy-code',
+    aliases: ['codebuddy'],
+    iconKey: 'tencentcloud',
+    displayName: 'Codebuddy Code',
+    transportLabel: 'acp',
+    harnessKind: 'HARNESS_KIND_ACP',
+    usesCoreModelCatalog: false,
+    summary: 'Codebuddy Code · 腾讯云编码智能体',
+    defaults: {
+      supportsDynamicConfig: true,
+      supportsPlan: true,
+      supportsStreaming: true,
+    },
+  },
+  {
+    providerId: 'minimax-code',
+    aliases: ['code-acp'],
+    iconKey: 'minimax',
+    displayName: 'MiniMax Code',
+    transportLabel: 'acp',
+    harnessKind: 'HARNESS_KIND_ACP',
+    usesCoreModelCatalog: false,
+    summary: 'MiniMax Code · MiniMax 编码助手',
+    defaults: {
+      supportsDynamicConfig: true,
+      supportsPlan: true,
+      supportsStreaming: true,
+    },
+  },
+  {
+    providerId: 'qoder',
+    aliases: ['qodercli', 'qoder-cli'],
+    iconKey: 'qoder',
+    displayName: 'Qoder CLI',
+    transportLabel: 'acp',
+    harnessKind: 'HARNESS_KIND_ACP',
+    usesCoreModelCatalog: false,
+    summary: 'Qoder CLI · 智能代码协作终端助手',
+    defaults: {
+      supportsDynamicConfig: true,
+      supportsPlan: true,
+      supportsStreaming: true,
+    },
+  },
+  {
+    providerId: 'dimcode',
+    iconKey: 'dimcode',
+    displayName: 'DimCode',
+    transportLabel: 'acp',
+    harnessKind: 'HARNESS_KIND_ACP',
+    usesCoreModelCatalog: false,
+    summary: 'DimCode · 轻量工程编码助手',
+    defaults: {
+      supportsDynamicConfig: true,
+      supportsPlan: true,
+      supportsStreaming: true,
+    },
+  },
+  {
+    providerId: 'opencode',
+    aliases: ['open-code'],
+    iconKey: 'opencode',
+    displayName: 'OpenCode',
+    transportLabel: 'acp',
+    harnessKind: 'HARNESS_KIND_ACP',
+    usesCoreModelCatalog: false,
+    summary: 'OpenCode · 支持执行计划与动态模型配置',
+    defaults: {
+      supportsDynamicConfig: true,
+      supportsPlan: true,
+      supportsStreaming: true,
+    },
+  },
+  {
     providerId: 'cline',
+    iconKey: 'cline',
     displayName: 'Cline',
     transportLabel: 'acp',
     harnessKind: 'HARNESS_KIND_ACP',
@@ -384,12 +592,59 @@ const KNOWN_PROVIDER_PRESETS: readonly KnownProviderPreset[] = [
     },
   },
   {
-    providerId: 'github-copilot',
-    displayName: 'GitHub Copilot',
+    providerId: 'kilo',
+    aliases: ['kilocode', 'kilo-code'],
+    iconKey: 'kilocode',
+    displayName: 'Kilo Code',
     transportLabel: 'acp',
     harnessKind: 'HARNESS_KIND_ACP',
     usesCoreModelCatalog: false,
-    summary: 'GitHub Copilot · 结合项目上下文协助编码',
+    summary: 'Kilo Code · 多模型开源编码助手',
+    defaults: {
+      supportsDynamicConfig: true,
+      supportsPlan: true,
+      supportsStreaming: true,
+    },
+  },
+  {
+    providerId: 'goose',
+    aliases: ['block-goose'],
+    iconKey: 'goose',
+    displayName: 'Block Goose',
+    transportLabel: 'acp',
+    harnessKind: 'HARNESS_KIND_ACP',
+    usesCoreModelCatalog: false,
+    summary: 'Block Goose · 开源可扩展开发智能体',
+    defaults: {
+      supportsDynamicConfig: true,
+      supportsPlan: true,
+      supportsStreaming: true,
+    },
+  },
+  {
+    providerId: 'deepagents',
+    aliases: ['langchain-deepagents', 'deepagents-acp'],
+    iconKey: 'langchain',
+    displayName: 'LangChain DeepAgents',
+    transportLabel: 'acp',
+    harnessKind: 'HARNESS_KIND_ACP',
+    usesCoreModelCatalog: false,
+    summary: 'LangChain DeepAgents · 深度多步任务规划智能体',
+    defaults: {
+      supportsDynamicConfig: true,
+      supportsPlan: true,
+      supportsStreaming: true,
+    },
+  },
+  {
+    providerId: 'fast-agent',
+    aliases: ['fastagent', 'fast-agent-acp'],
+    iconKey: 'fastagent',
+    displayName: 'fast-agent',
+    transportLabel: 'acp',
+    harnessKind: 'HARNESS_KIND_ACP',
+    usesCoreModelCatalog: false,
+    summary: 'fast-agent · 高效轻量编码工作流智能体',
     defaults: {
       supportsDynamicConfig: true,
       supportsPlan: true,
@@ -439,7 +694,7 @@ export function isBareAcpHarness(
   }
 
   if (
-    (kind === 'HARNESS_KIND_ACP' || kind === '2' || kind === '5') &&
+    (kind === 'HARNESS_KIND_ACP' || kind === '2') &&
     !rawId &&
     !rawName
   ) {
@@ -498,6 +753,7 @@ export function buildProviderCatalog(
     readonly hydratedOptionsByProvider?: Readonly<Record<string, readonly SessionConfigOption[]>>;
     readonly sessionCapabilities?: HarnessCapabilities__Output | null;
     readonly activeHarnessKind?: HarnessKind;
+    readonly activeProviderId?: string;
   } = {},
 ): NamedProviderEntry[] {
   const visibleHarnesses = filterVisibleProviders(harnesses);
@@ -540,8 +796,11 @@ export function buildProviderCatalog(
       preset?.usesCoreModelCatalog ||
       raw.kind === 'HARNESS_KIND_BAMBOO';
 
+    const isActiveMatch = options.activeProviderId
+      ? options.activeProviderId.toLowerCase() === providerId.toLowerCase()
+      : options.activeHarnessKind === raw.kind;
     const effectiveCaps =
-      options.sessionCapabilities && options.activeHarnessKind === raw.kind
+      options.sessionCapabilities && isActiveMatch
         ? options.sessionCapabilities
         : raw.capabilities;
 
@@ -577,10 +836,15 @@ export function buildProviderCatalog(
       version: raw.version || (providerId === 'bamboo' ? '内置核心' : undefined),
       unavailableReason: raw.unavailableReason || undefined,
       summary,
-      iconKey: providerId,
+      iconKey: (raw.iconKey || '').trim() || preset?.iconKey || providerId,
       usesCoreModelCatalog,
       capabilities,
       configOptions,
+      group: raw.group,
+      tier: raw.tier,
+      installState: raw.installState,
+      authState: raw.authState,
+      isCustom: Boolean(raw.isCustom),
     });
   }
 
@@ -1244,12 +1508,26 @@ function defaultConfigOptionLabel(category: SessionConfigCategory, id: string): 
 // ==============================
 
 function matchKnownProviderPreset(raw: HarnessInfo__Output): KnownProviderPreset | undefined {
-  const idLower = (raw.id || '').trim().toLowerCase().replace(/_/g, '-');
+  const rawIdLower = (raw.id || '').trim().toLowerCase();
+  const idHyphen = rawIdLower.replace(/_/g, '-');
   const nameLower = (raw.displayName || '').trim().toLowerCase();
   const kindStr = String(raw.kind ?? '').toUpperCase();
 
+  if (rawIdLower.startsWith('custom:') || raw.isCustom) {
+    return undefined;
+  }
+
   for (const preset of KNOWN_PROVIDER_PRESETS) {
-    if (idLower === preset.providerId || idLower.includes(preset.providerId)) {
+    if (
+      idHyphen === preset.providerId ||
+      preset.aliases?.some((alias) => alias.toLowerCase() === idHyphen)
+    ) {
+      return preset;
+    }
+  }
+
+  for (const preset of KNOWN_PROVIDER_PRESETS) {
+    if (idHyphen && idHyphen.includes(preset.providerId)) {
       return preset;
     }
     if (nameLower && nameLower.includes(preset.displayName.toLowerCase())) {
@@ -1282,15 +1560,31 @@ function normalizeProviderId(
   raw: HarnessInfo__Output,
   preset?: KnownProviderPreset,
 ): string {
+  const rawId = (raw.id || '').trim().toLowerCase();
+  if (rawId && !BARE_ACP_IDS.has(rawId)) {
+    if (rawId === 'claude_code') return 'claude-code';
+    return rawId;
+  }
   if (preset) return preset.providerId;
-  const cleaned = (raw.id || raw.displayName || String(raw.kind))
+  const cleaned = (raw.displayName || String(raw.kind))
     .trim()
     .toLowerCase()
-    .replace(/[^a-z0-9_-]+/g, '-');
+    .replace(/[^a-z0-9:_-]+/g, '-');
   return cleaned || 'custom-provider';
 }
 
 function resolveProviderAuthStatus(raw: HarnessInfo__Output): ProviderAuthStatus {
+  const installState = String(raw.installState ?? '').toUpperCase();
+  if (
+    installState === 'HARNESS_INSTALL_STATE_NOT_INSTALLED' ||
+    installState === 'HARNESS_INSTALL_STATE_DISABLED'
+  ) {
+    return 'unavailable';
+  }
+  const authState = String(raw.authState ?? '').toUpperCase();
+  if (authState === 'HARNESS_AUTH_STATE_REQUIRED') {
+    return 'auth_required';
+  }
   const reason = (raw.unavailableReason || '').trim();
   if (reason && AUTH_REQUIRED_PATTERN.test(reason)) {
     return 'auth_required';

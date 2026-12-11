@@ -46,7 +46,7 @@ vi.mock('zustand', async () => {
 
 import type { VerdorClient } from '@shared/contracts/desktop-api';
 import type { GetConfigSummaryResponse__Output } from '@shared/types/index';
-import { AppearanceSection } from '@/features/settings/sections/AppearanceSection';
+import { ConversationsPrivacySection } from '@/features/settings/sections/ConversationsPrivacySection';
 import { RightSideBrowserTab } from '@/features/right-side/RightSideBrowserTab';
 import { resetVerdorClientForTests, setSimulatedRuntimeOverride, setVerdorClientForTests } from '@/platform';
 import { useBrowserStore } from '@/stores/browser.store';
@@ -76,6 +76,7 @@ function makeSummary(
     allowRemoteUpdate: false,
     maxRollbackCheckpoints: 20,
     allowBrowserInternalCookies: overrides.allowBrowserInternalCookies ?? false,
+    customAcpProviders: overrides.customAcpProviders ?? [],
   };
 }
 
@@ -95,7 +96,7 @@ afterEach(() => {
 });
 
 describe('内置浏览器共享 Cookie 可开关设置与原生视图', () => {
-  it('AppearanceSection 默认关闭内部 Cookie 复用，切换开关调用 updateSettings，关闭公网预览时联动禁用', async () => {
+  it('ConversationsPrivacySection 默认关闭内部 Cookie 复用，切换开关调用 updateSettings，关闭公网预览时渐进收起子行并联动微演示', async () => {
     const updateSettings = vi.fn(async (req: { allowBrowserInternalCookies?: boolean }) =>
       makeSummary({ allowBrowserInternalCookies: Boolean(req.allowBrowserInternalCookies) }),
     );
@@ -115,12 +116,13 @@ describe('内置浏览器共享 Cookie 可开关设置与原生视图', () => {
     });
     useUiStore.setState({ webPreviewEnabled: true });
 
-    const harness = mountHookHarness(hookBridge, AppearanceSection, {});
+    const harness = mountHookHarness(hookBridge, ConversationsPrivacySection, {});
     await flushMicrotasks();
     harness.rerender();
 
     const html = renderToStaticMarkup(harness.getTree() as React.ReactElement);
     expect(html).toContain('允许使用内置浏览器 Cookie');
+    expect(html).toContain('data-slot="link-preview-demo-rich"');
     expect(html).not.toContain('内置浏览器内核');
 
     const cookieSwitch = findElement(
@@ -131,7 +133,7 @@ describe('内置浏览器共享 Cookie 可开关设置与原生视图', () => {
     expect(cookieSwitch!.props.checked).toBe(false);
     expect(cookieSwitch!.props.disabled).toBe(false);
 
-    // 切换开启后应调用 ConfigService.updateSettings 并更新开关状态
+    // 切换开启后应调用 ConfigService.updateSettings 并更新开关状态与微演示同域徽标
     (cookieSwitch!.props.onCheckedChange as (checked: boolean) => void)(true);
     await flushMicrotasks();
     harness.rerender();
@@ -142,6 +144,9 @@ describe('内置浏览器共享 Cookie 可开关设置与原生视图', () => {
       (el) => el.props.dataSlot === 'settings-browser-internal-cookies-switch',
     );
     expect(updatedSwitch?.props.checked).toBe(true);
+    expect(renderToStaticMarkup(harness.getTree() as React.ReactElement)).toContain(
+      'data-slot="link-preview-demo-cookie-badge"',
+    );
 
     // 切回关闭
     (updatedSwitch!.props.onCheckedChange as (checked: boolean) => void)(false);
@@ -149,9 +154,15 @@ describe('内置浏览器共享 Cookie 可开关设置与原生视图', () => {
     harness.rerender();
     expect(updateSettings).toHaveBeenCalledWith({ allowBrowserInternalCookies: false });
 
-    // 关闭「公网链接自动预览」总开关后，内部 Cookie 开关应联动禁用
+    // 关闭「公网链接自动预览」总开关后，渐进披露子行自动收起且微演示切换为轻量模式
     useUiStore.setState({ webPreviewEnabled: false });
     harness.rerender();
+    const collapsedHtml = renderToStaticMarkup(harness.getTree() as React.ReactElement);
+    expect(collapsedHtml).toContain('data-slot="link-preview-demo-minimal"');
+    expect(collapsedHtml).not.toContain('data-slot="settings-browser-internal-cookies-switch"');
+
+    // 若通过搜索深链直接定位 Cookie 子行，即使父开关关闭也展开并禁用开关以给出明确引导
+    harness.rerender({ focusRowId: 'settings-row-browser-internal-cookies' });
     const disabledSwitch = findElement(
       harness.getTree(),
       (el) => el.props.dataSlot === 'settings-browser-internal-cookies-switch',

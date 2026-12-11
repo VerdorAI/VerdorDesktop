@@ -464,6 +464,7 @@ export function buildHarnessComparisonMatrix(
       available: raw.available,
       version: raw.version,
       protocol: raw.protocol,
+      iconKey: raw.iconKey || undefined,
     })),
     rows,
   };

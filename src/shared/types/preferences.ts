@@ -8,6 +8,8 @@
  */
 
 import type { BambooCapabilitiesConfig__Output } from '../gen/verdor/core/v1/BambooCapabilitiesConfig';
+import type { CustomAcpProviderSummary, CustomAcpProviderSummary__Output } from '../gen/verdor/core/v1/CustomAcpProviderSummary';
+import type { DeleteCustomAcpProviderResponse__Output } from '../gen/verdor/core/v1/DeleteCustomAcpProviderResponse';
 import type { DeleteModelProviderResponse__Output } from '../gen/verdor/core/v1/DeleteModelProviderResponse';
 import type { DeleteProviderAuthResponse__Output } from '../gen/verdor/core/v1/DeleteProviderAuthResponse';
 import type { FetchProviderModelsResponse__Output } from '../gen/verdor/core/v1/FetchProviderModelsResponse';
@@ -33,6 +35,9 @@ import type { ConnectionMode, RemoteTransportKind } from './connection';
 
 export type {
   BambooCapabilitiesConfig__Output,
+  CustomAcpProviderSummary,
+  CustomAcpProviderSummary__Output,
+  DeleteCustomAcpProviderResponse__Output,
   DeleteModelProviderResponse__Output,
   DeleteProviderAuthResponse__Output,
   FetchProviderModelsResponse__Output,
@@ -232,6 +237,25 @@ export interface UpdateHarnessConfigInput {
   readonly options?: Record<string, string>;
   /** 可选：外部引擎配置隔离模式（`'verdor_managed'` 默认 | `'passthrough'` 透传）。 */
   readonly isolationMode?: HarnessIsolationMode;
+  /** 可选：目标规范助手标识（如 `'gemini'`、`'kimi-code'`、`'custom:my-agent'`）。 */
+  readonly providerId?: string;
+}
+
+/** 新增或更新自定义外部编码助手的请求载荷（`ConfigService.UpsertCustomAcpProvider`）。 */
+export interface UpsertCustomAcpProviderInput {
+  readonly slug: string;
+  readonly displayName: string;
+  readonly command: string;
+  readonly args?: readonly string[];
+  readonly env?: Readonly<Record<string, string>>;
+  readonly unsetEnvKeys?: readonly string[];
+  readonly allowMultiplexing?: boolean;
+  readonly enabled?: boolean;
+}
+
+/** 删除自定义外部编码助手的请求载荷（`ConfigService.DeleteCustomAcpProvider`）。 */
+export interface DeleteCustomAcpProviderInput {
+  readonly providerId: string;
 }
 
 /**
@@ -443,6 +467,7 @@ export function normalizeModelProviderSummary(
 export function normalizeHarnessConfigSummary(
   raw?: Partial<HarnessConfigSummary__Output> | null,
 ): HarnessConfigSummary__Output {
+  const rec = (raw ?? {}) as Record<string, unknown>;
   return {
     kind: raw?.kind ?? 'HARNESS_KIND_UNSPECIFIED',
     enabled: Boolean(raw?.enabled),
@@ -451,6 +476,39 @@ export function normalizeHarnessConfigSummary(
     injectVerdorApi: Boolean(raw?.injectVerdorApi),
     options: raw?.options && typeof raw.options === 'object' ? { ...raw.options } : {},
     isolationMode: normalizeProtoHarnessIsolationMode(raw?.isolationMode),
+    providerId: String(rec.providerId ?? rec.provider_id ?? ''),
+  };
+}
+
+/**
+ * 归一化单条 `CustomAcpProviderSummary`（仅含脱敏 `envKeys`，绝不含明文值）。
+ */
+export function normalizeCustomAcpProviderSummary(
+  raw?: Partial<CustomAcpProviderSummary> | Partial<CustomAcpProviderSummary__Output> | Record<string, unknown> | null,
+): CustomAcpProviderSummary__Output {
+  const rec = (raw ?? {}) as Record<string, unknown>;
+  const rawArgs = rec.args;
+  const rawEnvKeys = rec.envKeys ?? rec.env_keys;
+  return {
+    providerId: String(rec.providerId ?? rec.provider_id ?? ''),
+    slug: String(rec.slug ?? ''),
+    displayName: String(rec.displayName ?? rec.display_name ?? ''),
+    command: String(rec.command ?? ''),
+    args: Array.isArray(rawArgs) ? rawArgs.map((a) => String(a)) : [],
+    envKeys: Array.isArray(rawEnvKeys) ? rawEnvKeys.map((k) => String(k)) : [],
+    allowMultiplexing: Boolean(rec.allowMultiplexing ?? rec.allow_multiplexing),
+    enabled: Boolean(rec.enabled),
+  };
+}
+
+/**
+ * 归一化 `DeleteCustomAcpProviderResponse`。
+ */
+export function normalizeDeleteCustomAcpProviderResponse(
+  raw?: Partial<DeleteCustomAcpProviderResponse__Output> | null,
+): DeleteCustomAcpProviderResponse__Output {
+  return {
+    deleted: Boolean(raw?.deleted),
   };
 }
 
@@ -461,6 +519,7 @@ export function normalizeConfigSummaryResponse(
   raw?: Partial<GetConfigSummaryResponse__Output> | null,
 ): GetConfigSummaryResponse__Output {
   const rawRecord = raw as Record<string, unknown> | undefined;
+  const rawCustomProviders = raw?.customAcpProviders ?? rawRecord?.custom_acp_providers;
   return {
     defaultProvider: raw?.defaultProvider ?? '',
     defaultModel: raw?.defaultModel ?? '',
@@ -489,6 +548,11 @@ export function normalizeConfigSummaryResponse(
     allowBrowserInternalCookies: Boolean(
       raw?.allowBrowserInternalCookies ?? rawRecord?.allow_browser_internal_cookies,
     ),
+    customAcpProviders: Array.isArray(rawCustomProviders)
+      ? rawCustomProviders.map((item) =>
+          normalizeCustomAcpProviderSummary(item as Record<string, unknown>),
+        )
+      : [],
   };
 }
 

@@ -135,6 +135,7 @@ function makeSummary(
     allowRemoteUpdate: overrides.allowRemoteUpdate ?? false,
     maxRollbackCheckpoints: 20,
     allowBrowserInternalCookies: overrides.allowBrowserInternalCookies ?? false,
+    customAcpProviders: overrides.customAcpProviders ?? [],
   };
 }
 
@@ -510,6 +511,7 @@ describe('BambooControlCard 双角色总控与搜索/目录联动', () => {
           injectVerdorApi: false,
           options: {},
           isolationMode: 'HARNESS_ISOLATION_MODE_VERDOR_MANAGED',
+          providerId: 'bamboo',
         },
       ],
       bambooCapabilities: {

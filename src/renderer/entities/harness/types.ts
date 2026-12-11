@@ -127,6 +127,8 @@ export interface HarnessComparisonMatrix {
     readonly version: string;
     /** 通信协议标识（如 `'native'`、`'cli-json'`、`'acp'`）。 */
     readonly protocol: string;
+    /** 可选显式品牌图标键。 */
+    readonly iconKey?: string;
   }>;
   /** 固定 11 项特性的对比行集合。 */
   readonly rows: readonly HarnessComparisonRow[];

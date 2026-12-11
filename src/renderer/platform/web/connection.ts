@@ -155,7 +155,7 @@ export async function establishWebConnection(
     throw new Error('Connect HTTPS 节点地址不能为空');
   }
 
-  const transport = createAuthTransport(remote, ctx.fetchImpl);
+  const transport = createAuthTransport(remote, ctx.fetchImpl, ctx.clientId);
   ctx.onTransportReady({
     connectBaseUrl: baseUrl,
     bearerToken: remote.bearerToken,
@@ -176,6 +176,7 @@ export async function establishWebConnection(
   const endpoint = {
     baseUrl,
     bearerToken: remote.bearerToken,
+    clientId: ctx.clientId,
     fetchImpl: ctx.fetchImpl,
   };
 
@@ -339,6 +340,7 @@ async function establishHubZkRelayConnection(
         bearerToken: '',
       },
       relaySession.fetch,
+      ctx.clientId,
     );
 
     ctx.onTransportReady({
@@ -358,6 +360,7 @@ async function establishHubZkRelayConnection(
     const endpoint = {
       baseUrl: HUB_RELAY_VIRTUAL_BASE_URL,
       bearerToken: null,
+      clientId: ctx.clientId,
       fetchImpl: relaySession.fetch,
     };
 
@@ -405,6 +408,7 @@ async function establishHubZkRelayConnection(
 async function probeHarnesses(endpoint: {
   baseUrl: string;
   bearerToken: string | null;
+  clientId?: string | null;
   fetchImpl?: typeof globalThis.fetch;
 }): Promise<HarnessInfo__Output[]> {
   try {

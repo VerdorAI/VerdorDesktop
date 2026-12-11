@@ -1,9 +1,17 @@
+import crypto from 'node:crypto';
 import { BrowserWindow, dialog, ipcMain } from 'electron';
-import { IPC_INVOKE } from '../../shared/contracts/channels';
+import { IPC_EVENTS, IPC_INVOKE } from '../../shared/contracts/channels';
 import type {
+  CheckHarnessCatalogUpdatesInput,
   ConnectionConfig,
   DesktopPreferences,
+  InstallHarnessInput,
+  InstallHarnessStreamEnvelope,
+  LogoutHarnessInput,
   RemoteNodeProfile,
+  StartHarnessAuthInput,
+  StartHarnessAuthStreamEnvelope,
+  UninstallHarnessInput,
   WarmupHarnessInput,
 } from '../../shared/types';
 import type { ConnectionManager } from '../connection-manager';
@@ -29,6 +37,8 @@ import type { ConnectionManager } from '../connection-manager';
  */
 export function registerConnectionIpc(manager: ConnectionManager): string[] {
   const store = manager.getStore();
+  const activeInstallStreams = new Map<string, () => void>();
+  const activeAuthStreams = new Map<string, () => void>();
 
   ipcMain.handle(IPC_INVOKE.connectionGetState, () => manager.getState());
   ipcMain.handle(IPC_INVOKE.connectionProbeLocal, () => manager.probeLocalDaemon());
@@ -66,12 +76,108 @@ export function registerConnectionIpc(manager: ConnectionManager): string[] {
   );
   ipcMain.handle(IPC_INVOKE.dialogSelectFile, () => openSinglePathDialog(['openFile']));
 
-  // NodeService 能力探测与建会前预热
+  // NodeService 能力探测、预热、托管安装与流式认证
   ipcMain.handle(IPC_INVOKE.nodeListHarnesses, (_evt, forceProbe?: boolean) =>
     manager.refreshHarnesses(Boolean(forceProbe)),
   );
   ipcMain.handle(IPC_INVOKE.nodeWarmupHarness, (_evt, req: WarmupHarnessInput) =>
     manager.warmupHarness(req),
+  );
+  ipcMain.handle(
+    IPC_INVOKE.nodeInstallHarnessStart,
+    (evt, req: InstallHarnessInput, clientRequestId?: string) => {
+      const requestId = clientRequestId?.trim() || crypto.randomUUID();
+      const prevCancel = activeInstallStreams.get(requestId);
+      if (prevCancel) {
+        activeInstallStreams.delete(requestId);
+        prevCancel();
+      }
+      const sender = evt.sender;
+      let handle: { cancel: () => void } | null = null;
+      const cleanup = () => {
+        activeInstallStreams.delete(requestId);
+        sender.off('destroyed', onSenderDestroyed);
+      };
+      const onSenderDestroyed = () => {
+        cleanup();
+        handle?.cancel();
+      };
+      handle = manager.installHarnessStream(req, (partial) => {
+        const envelope: InstallHarnessStreamEnvelope = { requestId, ...partial };
+        if (partial.done) cleanup();
+        if (!sender.isDestroyed()) {
+          sender.send(IPC_EVENTS.harnessInstallFrame, envelope);
+        }
+      });
+      sender.once('destroyed', onSenderDestroyed);
+      activeInstallStreams.set(requestId, () => {
+        cleanup();
+        handle?.cancel();
+      });
+      return { requestId };
+    },
+  );
+  ipcMain.handle(IPC_INVOKE.nodeInstallHarnessCancel, (_evt, requestId: string) => {
+    const id = requestId?.trim();
+    if (!id) return;
+    const cancel = activeInstallStreams.get(id);
+    if (cancel) {
+      activeInstallStreams.delete(id);
+      cancel();
+    }
+  });
+  ipcMain.handle(IPC_INVOKE.nodeUninstallHarness, (_evt, req: UninstallHarnessInput) =>
+    manager.uninstallHarness(req),
+  );
+  ipcMain.handle(
+    IPC_INVOKE.nodeCheckHarnessCatalogUpdates,
+    (_evt, req?: CheckHarnessCatalogUpdatesInput) => manager.checkHarnessCatalogUpdates(req),
+  );
+  ipcMain.handle(
+    IPC_INVOKE.nodeStartHarnessAuthStart,
+    (evt, req: StartHarnessAuthInput, clientRequestId?: string) => {
+      const requestId = clientRequestId?.trim() || crypto.randomUUID();
+      const prevCancel = activeAuthStreams.get(requestId);
+      if (prevCancel) {
+        activeAuthStreams.delete(requestId);
+        prevCancel();
+      }
+      const sender = evt.sender;
+      let handle: { cancel: () => void } | null = null;
+      const cleanup = () => {
+        activeAuthStreams.delete(requestId);
+        sender.off('destroyed', onSenderDestroyed);
+      };
+      const onSenderDestroyed = () => {
+        cleanup();
+        handle?.cancel();
+      };
+      handle = manager.startHarnessAuthStream(req, (partial) => {
+        const envelope: StartHarnessAuthStreamEnvelope = { requestId, ...partial };
+        if (partial.done) cleanup();
+        if (!sender.isDestroyed()) {
+          sender.send(IPC_EVENTS.harnessAuthFrame, envelope);
+        }
+      });
+      sender.once('destroyed', onSenderDestroyed);
+      activeAuthStreams.set(requestId, () => {
+        cleanup();
+        handle?.cancel();
+      });
+      return { requestId };
+    },
+  );
+  ipcMain.handle(IPC_INVOKE.nodeStartHarnessAuthCancel, (_evt, requestId: string) => {
+    const id = requestId?.trim();
+    if (!id) return;
+    const cancel = activeAuthStreams.get(id);
+    if (cancel) {
+      activeAuthStreams.delete(id);
+      cancel();
+    }
+  });
+  ipcMain.handle(IPC_INVOKE.nodeLogoutHarness, (_evt, req: LogoutHarnessInput) =>
+    manager.logoutHarness(req),
   );
 
   return [
@@ -88,5 +194,12 @@ export function registerConnectionIpc(manager: ConnectionManager): string[] {
     IPC_INVOKE.dialogSelectFile,
     IPC_INVOKE.nodeListHarnesses,
     IPC_INVOKE.nodeWarmupHarness,
+    IPC_INVOKE.nodeInstallHarnessStart,
+    IPC_INVOKE.nodeInstallHarnessCancel,
+    IPC_INVOKE.nodeUninstallHarness,
+    IPC_INVOKE.nodeCheckHarnessCatalogUpdates,
+    IPC_INVOKE.nodeStartHarnessAuthStart,
+    IPC_INVOKE.nodeStartHarnessAuthCancel,
+    IPC_INVOKE.nodeLogoutHarness,
   ];
 }

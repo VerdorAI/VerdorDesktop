@@ -13,6 +13,9 @@ import type {
   CommitWorkspaceChangesResponse__Output,
   ConnectionState,
   CreateWorktreeInput,
+  CustomAcpProviderSummary__Output,
+  DeleteCustomAcpProviderInput,
+  DeleteCustomAcpProviderResponse__Output,
   DeleteModelProviderInput,
   DeleteModelProviderResponse__Output,
   DeleteProviderAuthInput,
@@ -58,6 +61,7 @@ import type {
   UpdateSessionSkillsInput,
   UpdateSessionSkillsResult,
   UpdateSettingsInput,
+  UpsertCustomAcpProviderInput,
   UpsertModelProviderInput,
   WatchWorkspaceDirsInput,
   WatchWorkspaceDirsResponse__Output,
@@ -263,6 +267,16 @@ export interface ConfigDesktopApi {
 
   /** 获取守护进程权威内置的预置模型服务商模板清单。 */
   listProviderPresets?(): Promise<ProviderPreset__Output[]>;
+
+  /** 新增或更新自定义外部编码助手（仅回传脱敏 `envKeys`）。 */
+  upsertCustomAcpProvider?(
+    req: UpsertCustomAcpProviderInput,
+  ): Promise<CustomAcpProviderSummary__Output>;
+
+  /** 删除指定自定义外部编码助手。 */
+  deleteCustomAcpProvider?(
+    req: DeleteCustomAcpProviderInput,
+  ): Promise<DeleteCustomAcpProviderResponse__Output>;
 }
 
 /**
@@ -291,6 +305,14 @@ export interface ConfigWriteBridge {
   ): Promise<FetchProviderModelsResponse__Output>;
   /** 获取守护进程权威内置的预置模型服务商模板清单。 */
   listProviderPresets(): Promise<ProviderPreset__Output[]>;
+  /** 新增或更新自定义外部编码助手（仅回传脱敏 `envKeys`）。 */
+  upsertCustomAcpProvider(
+    req: UpsertCustomAcpProviderInput,
+  ): Promise<CustomAcpProviderSummary__Output>;
+  /** 删除指定自定义外部编码助手。 */
+  deleteCustomAcpProvider(
+    req: DeleteCustomAcpProviderInput,
+  ): Promise<DeleteCustomAcpProviderResponse__Output>;
 }
 
 // ==============================

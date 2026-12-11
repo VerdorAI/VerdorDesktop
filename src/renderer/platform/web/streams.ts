@@ -16,16 +16,22 @@ import {
   normalizeExternalSubagentSnapshot,
   normalizeExternalSubagentSnapshots,
   normalizeHarnessCapabilities,
+  normalizeInstallHarnessResponse,
   normalizePendingApproval,
   normalizeSessionConfigOptions,
   normalizeSlashCommands,
+  normalizeStartHarnessAuthResponse,
   type ConnectionState,
   type CreateSessionInput,
   type CreateSessionStreamEnvelope,
+  type InstallHarnessInput,
+  type InstallHarnessStreamEnvelope,
   type NoticeFrame__Output,
   type SerializedBackgroundFrame,
   type SessionServerFrame__Output,
   type SessionSnapshotRefreshEvent,
+  type StartHarnessAuthInput,
+  type StartHarnessAuthStreamEnvelope,
   type StreamErrorEvent,
 } from '@shared/types/index';
 import {
@@ -33,7 +39,11 @@ import {
   type RendererStreamBatcher,
 } from '@/entities/timeline/batcher';
 import { consumeBackgroundStream } from './background-stream';
-import { resolveEndpointFetcher, type ConnectEndpointConfig } from './rpc';
+import {
+  buildConnectBaseHeaders,
+  resolveEndpointFetcher,
+  type ConnectEndpointConfig,
+} from './rpc';
 
 // ==============================
 // 内部流管理中心类（@internal）
@@ -51,6 +61,12 @@ export class WebStreamHub {
   private readonly bootstrapFrameListeners = new Set<
     (envelope: CreateSessionStreamEnvelope) => void
   >();
+  private readonly harnessInstallFrameListeners = new Set<
+    (envelope: InstallHarnessStreamEnvelope) => void
+  >();
+  private readonly harnessAuthFrameListeners = new Set<
+    (envelope: StartHarnessAuthStreamEnvelope) => void
+  >();
   private readonly snapshotRefreshListeners = new Set<
     (payload: SessionSnapshotRefreshEvent) => void
   >();
@@ -61,6 +77,8 @@ export class WebStreamHub {
 
   private readonly sessionStreams = new Map<string, AbortController>();
   private readonly bootstrapStreams = new Map<string, AbortController>();
+  private readonly harnessInstallStreams = new Map<string, AbortController>();
+  private readonly harnessAuthStreams = new Map<string, AbortController>();
   private readonly backgroundStreams = new Map<string, AbortController>();
   private noticeStream: AbortController | null = null;
   private internalNoticeObserver: ((frame: NoticeFrame__Output) => void) | null = null;
@@ -276,6 +294,133 @@ export class WebStreamHub {
     }
   }
 
+  /** 注册外部编码助手托管安装进度流监听器。 */
+  onHarnessInstallFrame(cb: (envelope: InstallHarnessStreamEnvelope) => void): () => void {
+    this.harnessInstallFrameListeners.add(cb);
+    return () => {
+      this.harnessInstallFrameListeners.delete(cb);
+    };
+  }
+
+  /** 发起远端 Connect-Web `NodeService/InstallHarness` 托管安装进度流。 */
+  startInstallHarnessStream(
+    req: InstallHarnessInput,
+    endpoint: ConnectEndpointConfig,
+    clientRequestId?: string,
+  ): { requestId: string } {
+    const requestId =
+      clientRequestId?.trim() ||
+      (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `web-install-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+    this.cancelInstallHarnessStream(requestId);
+
+    const controller = new AbortController();
+    this.harnessInstallStreams.set(requestId, controller);
+    void this.consumeConnectJsonStream(
+      `${endpoint.baseUrl}/verdor.core.v1.NodeService/InstallHarness`,
+      {
+        providerId: req.providerId,
+        forceReinstall: Boolean(req.forceReinstall),
+        allowUnverified: Boolean(req.allowUnverified),
+      },
+      endpoint,
+      controller.signal,
+      (parsed) => {
+        this.emitHarnessInstallEnvelope({
+          requestId,
+          frame: normalizeInstallHarnessResponse(parsed),
+        });
+      },
+      (doneInfo) => {
+        this.emitHarnessInstallEnvelope({ requestId, ...doneInfo });
+      },
+    ).finally(() => {
+      if (this.harnessInstallStreams.get(requestId) === controller) {
+        this.harnessInstallStreams.delete(requestId);
+      }
+    });
+    return { requestId };
+  }
+
+  /** 中止指定 `requestId` 的托管安装进度流。 */
+  cancelInstallHarnessStream(requestId: string): void {
+    const ctrl = this.harnessInstallStreams.get(requestId);
+    if (ctrl) {
+      this.harnessInstallStreams.delete(requestId);
+      ctrl.abort();
+      this.emitHarnessInstallEnvelope({
+        requestId,
+        done: true,
+        errorCode: 'CANCELLED',
+        error: 'cancelled by client',
+      });
+    }
+  }
+
+  /** 注册外部编码助手流式认证监听器。 */
+  onHarnessAuthFrame(cb: (envelope: StartHarnessAuthStreamEnvelope) => void): () => void {
+    this.harnessAuthFrameListeners.add(cb);
+    return () => {
+      this.harnessAuthFrameListeners.delete(cb);
+    };
+  }
+
+  /** 发起远端 Connect-Web `NodeService/StartHarnessAuth` 流式认证。 */
+  startHarnessAuthStream(
+    req: StartHarnessAuthInput,
+    endpoint: ConnectEndpointConfig,
+    clientRequestId?: string,
+  ): { requestId: string } {
+    const requestId =
+      clientRequestId?.trim() ||
+      (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `web-auth-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+    this.cancelHarnessAuthStream(requestId);
+
+    const controller = new AbortController();
+    this.harnessAuthStreams.set(requestId, controller);
+    void this.consumeConnectJsonStream(
+      `${endpoint.baseUrl}/verdor.core.v1.NodeService/StartHarnessAuth`,
+      {
+        providerId: req.providerId,
+        methodId: req.methodId ?? '',
+      },
+      endpoint,
+      controller.signal,
+      (parsed) => {
+        this.emitHarnessAuthEnvelope({
+          requestId,
+          frame: normalizeStartHarnessAuthResponse(parsed),
+        });
+      },
+      (doneInfo) => {
+        this.emitHarnessAuthEnvelope({ requestId, ...doneInfo });
+      },
+    ).finally(() => {
+      if (this.harnessAuthStreams.get(requestId) === controller) {
+        this.harnessAuthStreams.delete(requestId);
+      }
+    });
+    return { requestId };
+  }
+
+  /** 中止指定 `requestId` 的流式认证请求。 */
+  cancelHarnessAuthStream(requestId: string): void {
+    const ctrl = this.harnessAuthStreams.get(requestId);
+    if (ctrl) {
+      this.harnessAuthStreams.delete(requestId);
+      ctrl.abort();
+      this.emitHarnessAuthEnvelope({
+        requestId,
+        done: true,
+        errorCode: 'CANCELLED',
+        error: 'cancelled by client',
+      });
+    }
+  }
+
   /** 注册快照刷新通知监听器并返回幂等注销函数。 */
   onSessionSnapshotRefresh(cb: (payload: SessionSnapshotRefreshEvent) => void): () => void {
     this.snapshotRefreshListeners.add(cb);
@@ -317,6 +462,26 @@ export class WebStreamHub {
       });
     }
     this.bootstrapStreams.clear();
+    for (const [requestId, ctrl] of this.harnessInstallStreams.entries()) {
+      ctrl.abort();
+      this.emitHarnessInstallEnvelope({
+        requestId,
+        done: true,
+        errorCode: 'CANCELLED',
+        error: 'connection closed',
+      });
+    }
+    this.harnessInstallStreams.clear();
+    for (const [requestId, ctrl] of this.harnessAuthStreams.entries()) {
+      ctrl.abort();
+      this.emitHarnessAuthEnvelope({
+        requestId,
+        done: true,
+        errorCode: 'CANCELLED',
+        error: 'connection closed',
+      });
+    }
+    this.harnessAuthStreams.clear();
     for (const ctrl of this.backgroundStreams.values()) {
       ctrl.abort();
     }
@@ -340,17 +505,240 @@ export class WebStreamHub {
         error: 'disposed',
       });
     }
+    for (const [requestId, ctrl] of this.harnessInstallStreams.entries()) {
+      ctrl.abort();
+      this.emitHarnessInstallEnvelope({
+        requestId,
+        done: true,
+        errorCode: 'CANCELLED',
+        error: 'disposed',
+      });
+    }
+    for (const [requestId, ctrl] of this.harnessAuthStreams.entries()) {
+      ctrl.abort();
+      this.emitHarnessAuthEnvelope({
+        requestId,
+        done: true,
+        errorCode: 'CANCELLED',
+        error: 'disposed',
+      });
+    }
     for (const ctrl of this.backgroundStreams.values()) {
       ctrl.abort();
     }
     this.sessionStreams.clear();
     this.bootstrapStreams.clear();
+    this.harnessInstallStreams.clear();
+    this.harnessAuthStreams.clear();
     this.backgroundStreams.clear();
   }
 
   private emitBootstrapEnvelope(envelope: CreateSessionStreamEnvelope): void {
     for (const listener of this.bootstrapFrameListeners) {
       listener(envelope);
+    }
+  }
+
+  private emitHarnessInstallEnvelope(envelope: InstallHarnessStreamEnvelope): void {
+    for (const listener of this.harnessInstallFrameListeners) {
+      listener(envelope);
+    }
+  }
+
+  private emitHarnessAuthEnvelope(envelope: StartHarnessAuthStreamEnvelope): void {
+    for (const listener of this.harnessAuthFrameListeners) {
+      listener(envelope);
+    }
+  }
+
+  private async consumeConnectJsonStream(
+    url: string,
+    payload: Record<string, unknown>,
+    endpoint: ConnectEndpointConfig,
+    signal: AbortSignal,
+    onFrame: (parsed: Record<string, unknown>) => void,
+    onDone: (info: { done: true; error?: string; errorCode?: string }) => void,
+  ): Promise<void> {
+    if (!endpoint.baseUrl) {
+      onDone({
+        done: true,
+        errorCode: 'UNAVAILABLE',
+        error: '当前 Web 客户端尚未连接至远端设备服务',
+      });
+      return;
+    }
+
+    let fetcher: typeof globalThis.fetch;
+    try {
+      fetcher = resolveEndpointFetcher(endpoint, url);
+    } catch (err) {
+      onDone({
+        done: true,
+        errorCode: 'UNAVAILABLE',
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return;
+    }
+
+    const bodyJson = JSON.stringify(payload);
+    try {
+      const baseHeaders = buildConnectBaseHeaders(endpoint);
+
+      const envelope = encodeEnvelope(0, new TextEncoder().encode(bodyJson));
+      let response = await fetcher(url, {
+        method: 'POST',
+        headers: { ...baseHeaders, 'Content-Type': 'application/connect+json' },
+        body: new Uint8Array(envelope),
+        signal,
+      });
+
+      if (response.status === 415 && !signal.aborted) {
+        await response.body?.cancel().catch(() => undefined);
+        response = await fetcher(url, {
+          method: 'POST',
+          headers: { ...baseHeaders, 'Content-Type': 'application/json' },
+          body: bodyJson,
+          signal,
+        });
+      }
+
+      if (!response.ok) {
+        const rawErr = await response.text().catch(() => '');
+        let code = response.status === 404 || response.status === 501 ? 'UNIMPLEMENTED' : '';
+        let msg = rawErr || `HTTP ${response.status}`;
+        if (rawErr) {
+          try {
+            const parsed = JSON.parse(rawErr) as { code?: string; message?: string };
+            if (typeof parsed.code === 'string' && parsed.code.trim()) {
+              code = parsed.code.trim().toUpperCase();
+            }
+            if (typeof parsed.message === 'string' && parsed.message.trim()) {
+              msg = parsed.message.trim();
+            }
+          } catch {
+            // 保留原始文本错误
+          }
+        }
+        if (!signal.aborted) {
+          onDone({ done: true, errorCode: code || undefined, error: msg });
+        }
+        return;
+      }
+
+      if (!response.body) {
+        if (!signal.aborted) {
+          onDone({ done: true, errorCode: 'UNIMPLEMENTED', error: '响应流为空' });
+        }
+        return;
+      }
+
+      const reader = response.body.getReader();
+      const cancelReader = () => {
+        void reader.cancel().catch(() => undefined);
+      };
+      signal.addEventListener('abort', cancelReader, { once: true });
+
+      const decoder = new TextDecoder();
+      const contentType = response.headers.get('Content-Type');
+      try {
+        let first = await reader.read();
+        while (!first.done && first.value.length === 0) {
+          first = await reader.read();
+        }
+        if (!first.done && !signal.aborted) {
+          const firstChunk = first.value;
+          const isFramed =
+            contentType?.toLowerCase().includes('application/connect+json') || firstChunk[0] <= 3;
+
+          if (isFramed) {
+            async function* framedChunks(): AsyncGenerator<Uint8Array> {
+              yield firstChunk;
+              while (!signal.aborted) {
+                const next = await reader.read();
+                if (next.done) break;
+                yield next.value;
+              }
+            }
+            const envelopes = transformSplitEnvelope(64 * 1024 * 1024)(framedChunks());
+            for await (const env of envelopes) {
+              if (signal.aborted) break;
+              if ((env.flags & endStreamFlag) !== 0) {
+                const endRaw = decoder.decode(env.data).trim();
+                if (endRaw) {
+                  try {
+                    const parsedEnd = JSON.parse(endRaw) as {
+                      error?: { code?: string; message?: string };
+                    };
+                    if (parsedEnd.error) {
+                      const errCode = parsedEnd.error.code?.trim().toUpperCase();
+                      onDone({
+                        done: true,
+                        errorCode: errCode || undefined,
+                        error: parsedEnd.error.message || '流式调用失败',
+                      });
+                      return;
+                    }
+                  } catch {
+                    // 忽略无 error 字段的 EndStreamResponse
+                  }
+                }
+                break;
+              }
+              if (env.flags !== 0) continue;
+              const jsonLine = decoder.decode(env.data).trim();
+              if (!jsonLine) continue;
+              try {
+                onFrame(JSON.parse(jsonLine) as Record<string, unknown>);
+              } catch {
+                // 跳过不可解析分帧
+              }
+            }
+          } else {
+            let buffer = decoder.decode(firstChunk, { stream: true });
+            const flushLines = () => {
+              const lines = buffer.split('\n');
+              buffer = lines.pop() ?? '';
+              for (const rawLine of lines) {
+                const trimmed = rawLine.trim();
+                if (!trimmed) continue;
+                try {
+                  onFrame(JSON.parse(trimmed) as Record<string, unknown>);
+                } catch {
+                  // 跳过半包
+                }
+              }
+            };
+            flushLines();
+            while (!signal.aborted) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              buffer += decoder.decode(value, { stream: true });
+              flushLines();
+            }
+            buffer += decoder.decode();
+            if (buffer.trim()) {
+              try {
+                onFrame(JSON.parse(buffer.trim()) as Record<string, unknown>);
+              } catch {
+                // 忽略尾包残片
+              }
+            }
+          }
+        }
+        if (!signal.aborted) {
+          onDone({ done: true });
+        }
+      } finally {
+        signal.removeEventListener('abort', cancelReader);
+        reader.releaseLock();
+      }
+    } catch (err) {
+      if (!signal.aborted) {
+        onDone({
+          done: true,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
     }
   }
 
@@ -396,15 +784,11 @@ export class WebStreamHub {
       repoIds: req.repoIds ? [...req.repoIds] : [],
       parentSessionId: req.parentSessionId ?? '',
       spawnPurpose: req.spawnPurpose ?? '',
+      ...(req.providerId ? { providerId: req.providerId } : {}),
     });
 
     try {
-      const baseHeaders: Record<string, string> = {
-        'Connect-Protocol-Version': '1',
-      };
-      if (endpoint.bearerToken) {
-        baseHeaders.Authorization = `Bearer ${endpoint.bearerToken}`;
-      }
+      const baseHeaders = buildConnectBaseHeaders(endpoint);
 
       let response = await fetcher(url, {
         method: 'POST',
@@ -601,12 +985,7 @@ export class WebStreamHub {
 
     try {
       const fetcher = resolveEndpointFetcher(endpoint, url);
-      const baseHeaders: Record<string, string> = {
-        'Connect-Protocol-Version': '1',
-      };
-      if (endpoint.bearerToken) {
-        baseHeaders.Authorization = `Bearer ${endpoint.bearerToken}`;
-      }
+      const baseHeaders = buildConnectBaseHeaders(endpoint);
 
       // 优先使用标准 Connect 5 字节 Envelope（application/connect+json），确保首帧后的 EndStream.error 可被精准感知
       const reqEnvelope = encodeEnvelope(0, new TextEncoder().encode(bodyJson));
@@ -748,12 +1127,7 @@ export class WebStreamHub {
 
     try {
       const fetcher = resolveEndpointFetcher(endpoint, url);
-      const baseHeaders: Record<string, string> = {
-        'Connect-Protocol-Version': '1',
-      };
-      if (endpoint.bearerToken) {
-        baseHeaders.Authorization = `Bearer ${endpoint.bearerToken}`;
-      }
+      const baseHeaders = buildConnectBaseHeaders(endpoint);
 
       // 优先使用标准 Connect 5 字节 Envelope（application/connect+json），确保首帧后的 EndStream.error 可被精准感知
       const reqEnvelope = encodeEnvelope(0, new TextEncoder().encode(bodyJson));
@@ -1040,6 +1414,7 @@ export function normalizeSessionServerFrame(
           availableCommands: normalizeSlashCommands(
             wa.availableCommands ?? wa.available_commands,
           ),
+          providerId: String(wa.providerId ?? wa.provider_id ?? ''),
         };
       } else if (camelKey === 'subagentUpdated') {
         const su = val as Record<string, unknown>;

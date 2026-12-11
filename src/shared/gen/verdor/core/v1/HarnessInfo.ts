@@ -2,6 +2,11 @@
 
 import type { HarnessKind as _verdor_core_v1_HarnessKind, HarnessKind__Output as _verdor_core_v1_HarnessKind__Output } from '../../../verdor/core/v1/HarnessKind';
 import type { HarnessCapabilities as _verdor_core_v1_HarnessCapabilities, HarnessCapabilities__Output as _verdor_core_v1_HarnessCapabilities__Output } from '../../../verdor/core/v1/HarnessCapabilities';
+import type { HarnessGroup as _verdor_core_v1_HarnessGroup, HarnessGroup__Output as _verdor_core_v1_HarnessGroup__Output } from '../../../verdor/core/v1/HarnessGroup';
+import type { HarnessCatalogTier as _verdor_core_v1_HarnessCatalogTier, HarnessCatalogTier__Output as _verdor_core_v1_HarnessCatalogTier__Output } from '../../../verdor/core/v1/HarnessCatalogTier';
+import type { HarnessInstallState as _verdor_core_v1_HarnessInstallState, HarnessInstallState__Output as _verdor_core_v1_HarnessInstallState__Output } from '../../../verdor/core/v1/HarnessInstallState';
+import type { HarnessAuthState as _verdor_core_v1_HarnessAuthState, HarnessAuthState__Output as _verdor_core_v1_HarnessAuthState__Output } from '../../../verdor/core/v1/HarnessAuthState';
+import type { HarnessAuthMethod as _verdor_core_v1_HarnessAuthMethod, HarnessAuthMethod__Output as _verdor_core_v1_HarnessAuthMethod__Output } from '../../../verdor/core/v1/HarnessAuthMethod';
 
 export interface HarnessInfo {
   'kind'?: (_verdor_core_v1_HarnessKind);
@@ -12,6 +17,24 @@ export interface HarnessInfo {
   'unavailableReason'?: (string);
   'capabilities'?: (_verdor_core_v1_HarnessCapabilities | null);
   'protocol'?: (string);
+  'group'?: (_verdor_core_v1_HarnessGroup);
+  'tier'?: (_verdor_core_v1_HarnessCatalogTier);
+  'iconKey'?: (string);
+  'installState'?: (_verdor_core_v1_HarnessInstallState);
+  'authState'?: (_verdor_core_v1_HarnessAuthState);
+  'authMethods'?: (_verdor_core_v1_HarnessAuthMethod)[];
+  'supportsLogout'?: (boolean);
+  'isCustom'?: (boolean);
+  'installHint'?: (string);
+  'homepageUrl'?: (string);
+  'supportsOnDemandLaunch'?: (boolean);
+  'onDemandRunner'?: (string);
+  'resolvedBinary'?: (string);
+  'installedSource'?: (string);
+  'supportsManagedInstall'?: (boolean);
+  'managedVersion'?: (string);
+  'latestRegistryVersion'?: (string);
+  'hasSystemBinary'?: (boolean);
 }
 
 export interface HarnessInfo__Output {
@@ -23,4 +46,22 @@ export interface HarnessInfo__Output {
   'unavailableReason': (string);
   'capabilities': (_verdor_core_v1_HarnessCapabilities__Output | null);
   'protocol': (string);
+  'group': (_verdor_core_v1_HarnessGroup__Output);
+  'tier': (_verdor_core_v1_HarnessCatalogTier__Output);
+  'iconKey': (string);
+  'installState': (_verdor_core_v1_HarnessInstallState__Output);
+  'authState': (_verdor_core_v1_HarnessAuthState__Output);
+  'authMethods': (_verdor_core_v1_HarnessAuthMethod__Output)[];
+  'supportsLogout': (boolean);
+  'isCustom': (boolean);
+  'installHint': (string);
+  'homepageUrl': (string);
+  'supportsOnDemandLaunch': (boolean);
+  'onDemandRunner': (string);
+  'resolvedBinary': (string);
+  'installedSource': (string);
+  'supportsManagedInstall': (boolean);
+  'managedVersion': (string);
+  'latestRegistryVersion': (string);
+  'hasSystemBinary': (boolean);
 }

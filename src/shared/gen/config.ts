@@ -16,6 +16,9 @@ export interface ProtoGrpcType {
         BambooCapabilitiesConfig: MessageTypeDefinition
         CommandAckStatus: EnumTypeDefinition
         ConfigService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_ConfigServiceClient> & { service: _verdor_core_v1_ConfigServiceDefinition }
+        CustomAcpProviderSummary: MessageTypeDefinition
+        DeleteCustomAcpProviderRequest: MessageTypeDefinition
+        DeleteCustomAcpProviderResponse: MessageTypeDefinition
         DeleteModelProviderRequest: MessageTypeDefinition
         DeleteModelProviderResponse: MessageTypeDefinition
         DeleteProviderAuthRequest: MessageTypeDefinition
@@ -31,9 +34,16 @@ export interface ProtoGrpcType {
         GetHubRelayStatusResponse: MessageTypeDefinition
         GetIdentityRequest: MessageTypeDefinition
         GetIdentityResponse: MessageTypeDefinition
+        HarnessAuthMethod: MessageTypeDefinition
+        HarnessAuthStage: EnumTypeDefinition
+        HarnessAuthState: EnumTypeDefinition
         HarnessCapabilities: MessageTypeDefinition
+        HarnessCatalogTier: EnumTypeDefinition
         HarnessConfigSummary: MessageTypeDefinition
+        HarnessGroup: EnumTypeDefinition
         HarnessInfo: MessageTypeDefinition
+        HarnessInstallStage: EnumTypeDefinition
+        HarnessInstallState: EnumTypeDefinition
         HarnessIsolationMode: EnumTypeDefinition
         HarnessKind: EnumTypeDefinition
         HubRelayEndpointStatus: MessageTypeDefinition
@@ -69,6 +79,8 @@ export interface ProtoGrpcType {
         UpdateHarnessConfigResponse: MessageTypeDefinition
         UpdateSettingsRequest: MessageTypeDefinition
         UpdateSettingsResponse: MessageTypeDefinition
+        UpsertCustomAcpProviderRequest: MessageTypeDefinition
+        UpsertCustomAcpProviderResponse: MessageTypeDefinition
         UpsertModelProviderRequest: MessageTypeDefinition
         UpsertModelProviderResponse: MessageTypeDefinition
         UsageMetrics: MessageTypeDefinition

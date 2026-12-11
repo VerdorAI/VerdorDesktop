@@ -9,18 +9,37 @@
 
 import type { ApprovalPendingNotice__Output } from '../gen/verdor/core/v1/ApprovalPendingNotice';
 import type { CheckDaemonUpdateResponse__Output } from '../gen/verdor/core/v1/CheckDaemonUpdateResponse';
+import type { CheckHarnessCatalogUpdatesRequest } from '../gen/verdor/core/v1/CheckHarnessCatalogUpdatesRequest';
+import type { CheckHarnessCatalogUpdatesResponse__Output } from '../gen/verdor/core/v1/CheckHarnessCatalogUpdatesResponse';
 import type { DaemonInstallKind__Output } from '../gen/verdor/core/v1/DaemonInstallKind';
 import type { DaemonUpdateNotice__Output } from '../gen/verdor/core/v1/DaemonUpdateNotice';
 import type { DaemonUpdateStage__Output } from '../gen/verdor/core/v1/DaemonUpdateStage';
 import type { HandshakeResponse__Output } from '../gen/verdor/core/v1/HandshakeResponse';
+import type { HarnessAuthMethod, HarnessAuthMethod__Output } from '../gen/verdor/core/v1/HarnessAuthMethod';
+import type { HarnessAuthStage, HarnessAuthStage__Output } from '../gen/verdor/core/v1/HarnessAuthStage';
+import type { HarnessAuthState, HarnessAuthState__Output } from '../gen/verdor/core/v1/HarnessAuthState';
 import type { HarnessCapabilities__Output } from '../gen/verdor/core/v1/HarnessCapabilities';
-import type { HarnessInfo__Output } from '../gen/verdor/core/v1/HarnessInfo';
+import type { HarnessCatalogTier, HarnessCatalogTier__Output } from '../gen/verdor/core/v1/HarnessCatalogTier';
+import type { HarnessCatalogVersionEntry, HarnessCatalogVersionEntry__Output } from '../gen/verdor/core/v1/HarnessCatalogVersionEntry';
+import type { HarnessGroup, HarnessGroup__Output } from '../gen/verdor/core/v1/HarnessGroup';
+import type { HarnessInfo, HarnessInfo__Output } from '../gen/verdor/core/v1/HarnessInfo';
+import type { HarnessInstallStage, HarnessInstallStage__Output } from '../gen/verdor/core/v1/HarnessInstallStage';
+import type { HarnessInstallState, HarnessInstallState__Output } from '../gen/verdor/core/v1/HarnessInstallState';
 import type { HarnessKind, HarnessKind__Output } from '../gen/verdor/core/v1/HarnessKind';
+import type { InstallHarnessRequest } from '../gen/verdor/core/v1/InstallHarnessRequest';
+import type { InstallHarnessResponse, InstallHarnessResponse__Output } from '../gen/verdor/core/v1/InstallHarnessResponse';
+import type { LogoutHarnessRequest } from '../gen/verdor/core/v1/LogoutHarnessRequest';
+import type { LogoutHarnessResponse, LogoutHarnessResponse__Output } from '../gen/verdor/core/v1/LogoutHarnessResponse';
 import type { NoticeFrame__Output } from '../gen/verdor/core/v1/NoticeFrame';
+import type { StartHarnessAuthRequest } from '../gen/verdor/core/v1/StartHarnessAuthRequest';
+import type { StartHarnessAuthResponse, StartHarnessAuthResponse__Output } from '../gen/verdor/core/v1/StartHarnessAuthResponse';
 import type { SubSessionChangedNotice__Output } from '../gen/verdor/core/v1/SubSessionChangedNotice';
+import type { UninstallHarnessRequest } from '../gen/verdor/core/v1/UninstallHarnessRequest';
+import type { UninstallHarnessResponse, UninstallHarnessResponse__Output } from '../gen/verdor/core/v1/UninstallHarnessResponse';
 import type { UpdateDaemonResponse__Output } from '../gen/verdor/core/v1/UpdateDaemonResponse';
 import type { WarmupHarnessRequest } from '../gen/verdor/core/v1/WarmupHarnessRequest';
 import type { WarmupHarnessResponse__Output } from '../gen/verdor/core/v1/WarmupHarnessResponse';
+import { normalizeHarnessCapabilities, normalizeSessionConfigOptions } from './session';
 
 // ==============================
 // Proto 线缆类型重导出
@@ -29,16 +48,47 @@ import type { WarmupHarnessResponse__Output } from '../gen/verdor/core/v1/Warmup
 export type {
   ApprovalPendingNotice__Output,
   CheckDaemonUpdateResponse__Output,
+  CheckHarnessCatalogUpdatesRequest,
+  CheckHarnessCatalogUpdatesResponse__Output,
   DaemonInstallKind__Output,
   DaemonUpdateNotice__Output,
   DaemonUpdateStage__Output,
   HandshakeResponse__Output,
+  HarnessAuthMethod,
+  HarnessAuthMethod__Output,
+  HarnessAuthStage,
+  HarnessAuthStage__Output,
+  HarnessAuthState,
+  HarnessAuthState__Output,
   HarnessCapabilities__Output,
+  HarnessCatalogTier,
+  HarnessCatalogTier__Output,
+  HarnessCatalogVersionEntry,
+  HarnessCatalogVersionEntry__Output,
+  HarnessGroup,
+  HarnessGroup__Output,
+  HarnessInfo,
   HarnessInfo__Output,
+  HarnessInstallStage,
+  HarnessInstallStage__Output,
+  HarnessInstallState,
+  HarnessInstallState__Output,
   HarnessKind,
   HarnessKind__Output,
+  InstallHarnessRequest,
+  InstallHarnessResponse,
+  InstallHarnessResponse__Output,
+  LogoutHarnessRequest,
+  LogoutHarnessResponse,
+  LogoutHarnessResponse__Output,
   NoticeFrame__Output,
+  StartHarnessAuthRequest,
+  StartHarnessAuthResponse,
+  StartHarnessAuthResponse__Output,
   SubSessionChangedNotice__Output,
+  UninstallHarnessRequest,
+  UninstallHarnessResponse,
+  UninstallHarnessResponse__Output,
   UpdateDaemonResponse__Output,
   WarmupHarnessRequest,
   WarmupHarnessResponse__Output,
@@ -49,6 +99,308 @@ export interface WarmupHarnessInput {
   readonly harnessKind: HarnessKind__Output;
   readonly forceRefresh?: boolean;
   readonly harnessOptions?: Readonly<Record<string, string>>;
+  /** 目标规范助手标识（如 `'gemini'`、`'kimi-code'`、`'custom:my-agent'`）。 */
+  readonly providerId?: string;
+}
+
+/** 托管安装或升级指定外部编码助手的流式请求参数（`NodeService.InstallHarness`）。 */
+export interface InstallHarnessInput {
+  readonly providerId: string;
+  readonly forceReinstall?: boolean;
+  readonly allowUnverified?: boolean;
+}
+
+/** 托管安装进度流向渲染层投递的事件信封。 */
+export interface InstallHarnessStreamEnvelope {
+  readonly requestId: string;
+  readonly frame?: InstallHarnessResponse__Output;
+  readonly done?: boolean;
+  readonly error?: string;
+  readonly errorCode?: string;
+}
+
+/** 卸载托管版外部编码助手请求参数（`NodeService.UninstallHarness`）。 */
+export interface UninstallHarnessInput {
+  readonly providerId: string;
+}
+
+/** 检查精选目录最新版本请求参数（`NodeService.CheckHarnessCatalogUpdates`）。 */
+export interface CheckHarnessCatalogUpdatesInput {
+  readonly forceRefresh?: boolean;
+}
+
+/** 启动外部编码助手流式认证请求参数（`NodeService.StartHarnessAuth`）。 */
+export interface StartHarnessAuthInput {
+  readonly providerId: string;
+  readonly methodId?: string;
+}
+
+/** 流式认证通道向渲染层投递的事件信封。 */
+export interface StartHarnessAuthStreamEnvelope {
+  readonly requestId: string;
+  readonly frame?: StartHarnessAuthResponse__Output;
+  readonly done?: boolean;
+  readonly error?: string;
+  readonly errorCode?: string;
+}
+
+/** 退出外部编码助手登录态请求参数（`NodeService.LogoutHarness`）。 */
+export interface LogoutHarnessInput {
+  readonly providerId: string;
+}
+
+const HARNESS_GROUP_MAP: Record<string, HarnessGroup__Output> = {
+  '0': 'HARNESS_GROUP_UNSPECIFIED',
+  '1': 'HARNESS_GROUP_NATIVE',
+  '2': 'HARNESS_GROUP_INTERNATIONAL',
+  '3': 'HARNESS_GROUP_DOMESTIC',
+  '4': 'HARNESS_GROUP_OPEN_SOURCE',
+  '5': 'HARNESS_GROUP_CUSTOM',
+  HARNESS_GROUP_UNSPECIFIED: 'HARNESS_GROUP_UNSPECIFIED',
+  HARNESS_GROUP_NATIVE: 'HARNESS_GROUP_NATIVE',
+  HARNESS_GROUP_INTERNATIONAL: 'HARNESS_GROUP_INTERNATIONAL',
+  HARNESS_GROUP_DOMESTIC: 'HARNESS_GROUP_DOMESTIC',
+  HARNESS_GROUP_OPEN_SOURCE: 'HARNESS_GROUP_OPEN_SOURCE',
+  HARNESS_GROUP_CUSTOM: 'HARNESS_GROUP_CUSTOM',
+};
+
+const HARNESS_TIER_MAP: Record<string, HarnessCatalogTier__Output> = {
+  '0': 'HARNESS_CATALOG_TIER_UNSPECIFIED',
+  '1': 'HARNESS_CATALOG_TIER_FEATURED',
+  '2': 'HARNESS_CATALOG_TIER_CURATED',
+  HARNESS_CATALOG_TIER_UNSPECIFIED: 'HARNESS_CATALOG_TIER_UNSPECIFIED',
+  HARNESS_CATALOG_TIER_FEATURED: 'HARNESS_CATALOG_TIER_FEATURED',
+  HARNESS_CATALOG_TIER_CURATED: 'HARNESS_CATALOG_TIER_CURATED',
+};
+
+const HARNESS_INSTALL_STATE_MAP: Record<string, HarnessInstallState__Output> = {
+  '0': 'HARNESS_INSTALL_STATE_UNSPECIFIED',
+  '1': 'HARNESS_INSTALL_STATE_SYSTEM_INSTALLED',
+  '2': 'HARNESS_INSTALL_STATE_MANAGED_INSTALLED',
+  '3': 'HARNESS_INSTALL_STATE_ON_DEMAND_ENABLED',
+  '4': 'HARNESS_INSTALL_STATE_NOT_INSTALLED',
+  '5': 'HARNESS_INSTALL_STATE_DISABLED',
+  HARNESS_INSTALL_STATE_UNSPECIFIED: 'HARNESS_INSTALL_STATE_UNSPECIFIED',
+  HARNESS_INSTALL_STATE_SYSTEM_INSTALLED: 'HARNESS_INSTALL_STATE_SYSTEM_INSTALLED',
+  HARNESS_INSTALL_STATE_MANAGED_INSTALLED: 'HARNESS_INSTALL_STATE_MANAGED_INSTALLED',
+  HARNESS_INSTALL_STATE_ON_DEMAND_ENABLED: 'HARNESS_INSTALL_STATE_ON_DEMAND_ENABLED',
+  HARNESS_INSTALL_STATE_NOT_INSTALLED: 'HARNESS_INSTALL_STATE_NOT_INSTALLED',
+  HARNESS_INSTALL_STATE_DISABLED: 'HARNESS_INSTALL_STATE_DISABLED',
+};
+
+const HARNESS_AUTH_STATE_MAP: Record<string, HarnessAuthState__Output> = {
+  '0': 'HARNESS_AUTH_STATE_UNSPECIFIED',
+  '1': 'HARNESS_AUTH_STATE_UNKNOWN',
+  '2': 'HARNESS_AUTH_STATE_AUTHENTICATED',
+  '3': 'HARNESS_AUTH_STATE_REQUIRED',
+  HARNESS_AUTH_STATE_UNSPECIFIED: 'HARNESS_AUTH_STATE_UNSPECIFIED',
+  HARNESS_AUTH_STATE_UNKNOWN: 'HARNESS_AUTH_STATE_UNKNOWN',
+  HARNESS_AUTH_STATE_AUTHENTICATED: 'HARNESS_AUTH_STATE_AUTHENTICATED',
+  HARNESS_AUTH_STATE_REQUIRED: 'HARNESS_AUTH_STATE_REQUIRED',
+};
+
+const HARNESS_AUTH_STAGE_MAP: Record<string, HarnessAuthStage__Output> = {
+  '0': 'HARNESS_AUTH_STAGE_UNSPECIFIED',
+  '1': 'HARNESS_AUTH_STAGE_STARTING',
+  '2': 'HARNESS_AUTH_STAGE_URL_REQUIRED',
+  '3': 'HARNESS_AUTH_STAGE_TERMINAL_REQUIRED',
+  '4': 'HARNESS_AUTH_STAGE_VERIFYING',
+  '5': 'HARNESS_AUTH_STAGE_COMPLETED',
+  '6': 'HARNESS_AUTH_STAGE_FAILED',
+  HARNESS_AUTH_STAGE_UNSPECIFIED: 'HARNESS_AUTH_STAGE_UNSPECIFIED',
+  HARNESS_AUTH_STAGE_STARTING: 'HARNESS_AUTH_STAGE_STARTING',
+  HARNESS_AUTH_STAGE_URL_REQUIRED: 'HARNESS_AUTH_STAGE_URL_REQUIRED',
+  HARNESS_AUTH_STAGE_TERMINAL_REQUIRED: 'HARNESS_AUTH_STAGE_TERMINAL_REQUIRED',
+  HARNESS_AUTH_STAGE_VERIFYING: 'HARNESS_AUTH_STAGE_VERIFYING',
+  HARNESS_AUTH_STAGE_COMPLETED: 'HARNESS_AUTH_STAGE_COMPLETED',
+  HARNESS_AUTH_STAGE_FAILED: 'HARNESS_AUTH_STAGE_FAILED',
+};
+
+const HARNESS_INSTALL_STAGE_MAP: Record<string, HarnessInstallStage__Output> = {
+  '0': 'HARNESS_INSTALL_STAGE_UNSPECIFIED',
+  '1': 'HARNESS_INSTALL_STAGE_RESOLVING',
+  '2': 'HARNESS_INSTALL_STAGE_DOWNLOADING',
+  '3': 'HARNESS_INSTALL_STAGE_VERIFYING',
+  '4': 'HARNESS_INSTALL_STAGE_EXTRACTING',
+  '5': 'HARNESS_INSTALL_STAGE_INSTALLING_PACKAGES',
+  '6': 'HARNESS_INSTALL_STAGE_READY',
+  '7': 'HARNESS_INSTALL_STAGE_FAILED',
+  HARNESS_INSTALL_STAGE_UNSPECIFIED: 'HARNESS_INSTALL_STAGE_UNSPECIFIED',
+  HARNESS_INSTALL_STAGE_RESOLVING: 'HARNESS_INSTALL_STAGE_RESOLVING',
+  HARNESS_INSTALL_STAGE_DOWNLOADING: 'HARNESS_INSTALL_STAGE_DOWNLOADING',
+  HARNESS_INSTALL_STAGE_VERIFYING: 'HARNESS_INSTALL_STAGE_VERIFYING',
+  HARNESS_INSTALL_STAGE_EXTRACTING: 'HARNESS_INSTALL_STAGE_EXTRACTING',
+  HARNESS_INSTALL_STAGE_INSTALLING_PACKAGES: 'HARNESS_INSTALL_STAGE_INSTALLING_PACKAGES',
+  HARNESS_INSTALL_STAGE_READY: 'HARNESS_INSTALL_STAGE_READY',
+  HARNESS_INSTALL_STAGE_FAILED: 'HARNESS_INSTALL_STAGE_FAILED',
+};
+
+/** 归一化 `HarnessAuthMethod[]`（兼容 Connect-Web 省略空数组）。 */
+export function normalizeHarnessAuthMethods(raw: unknown): HarnessAuthMethod__Output[] {
+  if (!Array.isArray(raw)) return [];
+  const out: HarnessAuthMethod__Output[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue;
+    const item = entry as Record<string, unknown>;
+    out.push({
+      id: String(item.id ?? ''),
+      name: String(item.name ?? ''),
+      description: String(item.description ?? ''),
+      type: String(item.type ?? ''),
+    });
+  }
+  return out;
+}
+
+/** 归一化 `HarnessInfo`（兼容 gRPC-JS 与 Connect-Web Proto3 JSON 缺省字段与 `repeated` 空数组）。 */
+export function normalizeHarnessInfo(
+  raw: Partial<HarnessInfo> | Partial<HarnessInfo__Output> | Record<string, unknown> | null | undefined,
+): HarnessInfo__Output {
+  const rec = (raw ?? {}) as Record<string, unknown>;
+  const rawGroup = String(rec.group ?? 'HARNESS_GROUP_UNSPECIFIED');
+  const rawTier = String(rec.tier ?? 'HARNESS_CATALOG_TIER_UNSPECIFIED');
+  const rawInstallState = String(
+    rec.installState ?? rec.install_state ?? 'HARNESS_INSTALL_STATE_UNSPECIFIED',
+  );
+  const rawAuthState = String(
+    rec.authState ?? rec.auth_state ?? 'HARNESS_AUTH_STATE_UNSPECIFIED',
+  );
+  return {
+    kind: (rec.kind ?? 'HARNESS_KIND_UNSPECIFIED') as HarnessKind__Output,
+    id: String(rec.id ?? ''),
+    displayName: String(rec.displayName ?? rec.display_name ?? ''),
+    available: Boolean(rec.available),
+    version: String(rec.version ?? ''),
+    unavailableReason: String(rec.unavailableReason ?? rec.unavailable_reason ?? ''),
+    capabilities: normalizeHarnessCapabilities(
+      (rec.capabilities ?? null) as Partial<HarnessCapabilities__Output> | null,
+    ),
+    protocol: String(rec.protocol ?? ''),
+    group: HARNESS_GROUP_MAP[rawGroup] ?? 'HARNESS_GROUP_UNSPECIFIED',
+    tier: HARNESS_TIER_MAP[rawTier] ?? 'HARNESS_CATALOG_TIER_UNSPECIFIED',
+    iconKey: String(rec.iconKey ?? rec.icon_key ?? ''),
+    installState: HARNESS_INSTALL_STATE_MAP[rawInstallState] ?? 'HARNESS_INSTALL_STATE_UNSPECIFIED',
+    authState: HARNESS_AUTH_STATE_MAP[rawAuthState] ?? 'HARNESS_AUTH_STATE_UNSPECIFIED',
+    authMethods: normalizeHarnessAuthMethods(rec.authMethods ?? rec.auth_methods),
+    supportsLogout: Boolean(rec.supportsLogout ?? rec.supports_logout),
+    isCustom: Boolean(rec.isCustom ?? rec.is_custom),
+    installHint: String(rec.installHint ?? rec.install_hint ?? ''),
+    homepageUrl: String(rec.homepageUrl ?? rec.homepage_url ?? ''),
+    supportsOnDemandLaunch: Boolean(rec.supportsOnDemandLaunch ?? rec.supports_on_demand_launch),
+    onDemandRunner: String(rec.onDemandRunner ?? rec.on_demand_runner ?? ''),
+    resolvedBinary: String(rec.resolvedBinary ?? rec.resolved_binary ?? ''),
+    installedSource: String(rec.installedSource ?? rec.installed_source ?? ''),
+    supportsManagedInstall: Boolean(rec.supportsManagedInstall ?? rec.supports_managed_install),
+    managedVersion: String(rec.managedVersion ?? rec.managed_version ?? ''),
+    latestRegistryVersion: String(rec.latestRegistryVersion ?? rec.latest_registry_version ?? ''),
+    hasSystemBinary: Boolean(rec.hasSystemBinary ?? rec.has_system_binary),
+  };
+}
+
+/** 归一化 `WarmupHarnessResponse`（确保 `configOptions` 与 `authMethods` 永不为 `undefined`）。 */
+export function normalizeWarmupHarnessResponse(
+  raw: Partial<WarmupHarnessResponse__Output> | Record<string, unknown> | null | undefined,
+  fallback?: Pick<WarmupHarnessInput, 'harnessKind' | 'providerId'>,
+): WarmupHarnessResponse__Output {
+  const rec = (raw ?? {}) as Record<string, unknown>;
+  return {
+    harnessKind: (rec.harnessKind ??
+      rec.harness_kind ??
+      fallback?.harnessKind ??
+      'HARNESS_KIND_UNSPECIFIED') as HarnessKind__Output,
+    ready: Boolean(rec.ready),
+    authRequired: Boolean(rec.authRequired ?? rec.auth_required),
+    errorMessage: String(rec.errorMessage ?? rec.error_message ?? ''),
+    configOptions: normalizeSessionConfigOptions(rec.configOptions ?? rec.config_options),
+    fromCache: Boolean(rec.fromCache ?? rec.from_cache),
+    providerId: String(rec.providerId ?? rec.provider_id ?? fallback?.providerId ?? ''),
+    authMethods: normalizeHarnessAuthMethods(rec.authMethods ?? rec.auth_methods),
+  };
+}
+
+/** 归一化单帧 `InstallHarnessResponse`。 */
+export function normalizeInstallHarnessResponse(
+  raw: Partial<InstallHarnessResponse> | Partial<InstallHarnessResponse__Output> | Record<string, unknown> | null | undefined,
+): InstallHarnessResponse__Output {
+  const rec = (raw ?? {}) as Record<string, unknown>;
+  const rawStage = String(rec.stage ?? 'HARNESS_INSTALL_STAGE_UNSPECIFIED');
+  return {
+    providerId: String(rec.providerId ?? rec.provider_id ?? ''),
+    stage: HARNESS_INSTALL_STAGE_MAP[rawStage] ?? 'HARNESS_INSTALL_STAGE_UNSPECIFIED',
+    progressPercent: Number(rec.progressPercent ?? rec.progress_percent ?? 0) || 0,
+    downloadedBytes: String(rec.downloadedBytes ?? rec.downloaded_bytes ?? '0'),
+    totalBytes: String(rec.totalBytes ?? rec.total_bytes ?? '0'),
+    targetVersion: String(rec.targetVersion ?? rec.target_version ?? ''),
+    message: String(rec.message ?? ''),
+    errorCode: String(rec.errorCode ?? rec.error_code ?? ''),
+  };
+}
+
+/** 归一化 `UninstallHarnessResponse`。 */
+export function normalizeUninstallHarnessResponse(
+  raw: Partial<UninstallHarnessResponse> | Partial<UninstallHarnessResponse__Output> | Record<string, unknown> | null | undefined,
+): UninstallHarnessResponse__Output {
+  const rec = (raw ?? {}) as Record<string, unknown>;
+  return {
+    providerId: String(rec.providerId ?? rec.provider_id ?? ''),
+    uninstalled: Boolean(rec.uninstalled),
+    fallbackSource: String(rec.fallbackSource ?? rec.fallback_source ?? ''),
+    message: String(rec.message ?? ''),
+  };
+}
+
+/** 归一化单帧 `StartHarnessAuthResponse`。 */
+export function normalizeStartHarnessAuthResponse(
+  raw: Partial<StartHarnessAuthResponse> | Partial<StartHarnessAuthResponse__Output> | Record<string, unknown> | null | undefined,
+): StartHarnessAuthResponse__Output {
+  const rec = (raw ?? {}) as Record<string, unknown>;
+  const rawStage = String(rec.stage ?? 'HARNESS_AUTH_STAGE_UNSPECIFIED');
+  return {
+    providerId: String(rec.providerId ?? rec.provider_id ?? ''),
+    stage: HARNESS_AUTH_STAGE_MAP[rawStage] ?? 'HARNESS_AUTH_STAGE_UNSPECIFIED',
+    methodType: String(rec.methodType ?? rec.method_type ?? ''),
+    completed: Boolean(rec.completed),
+    authUrl: String(rec.authUrl ?? rec.auth_url ?? ''),
+    ptyTaskId: String(rec.ptyTaskId ?? rec.pty_task_id ?? ''),
+    message: String(rec.message ?? ''),
+    errorCode: String(rec.errorCode ?? rec.error_code ?? ''),
+  };
+}
+
+/** 归一化 `LogoutHarnessResponse`。 */
+export function normalizeLogoutHarnessResponse(
+  raw: Partial<LogoutHarnessResponse> | Partial<LogoutHarnessResponse__Output> | Record<string, unknown> | null | undefined,
+): LogoutHarnessResponse__Output {
+  const rec = (raw ?? {}) as Record<string, unknown>;
+  return {
+    providerId: String(rec.providerId ?? rec.provider_id ?? ''),
+    loggedOut: Boolean(rec.loggedOut ?? rec.logged_out),
+    message: String(rec.message ?? ''),
+  };
+}
+
+/** 归一化 `CheckHarnessCatalogUpdatesResponse`（确保 `entries` 永不为 `undefined`）。 */
+export function normalizeCheckHarnessCatalogUpdatesResponse(
+  raw: Partial<CheckHarnessCatalogUpdatesResponse__Output> | Record<string, unknown> | null | undefined,
+): CheckHarnessCatalogUpdatesResponse__Output {
+  const rec = (raw ?? {}) as Record<string, unknown>;
+  const rawEntries = rec.entries;
+  const entries: HarnessCatalogVersionEntry__Output[] = Array.isArray(rawEntries)
+    ? rawEntries
+        .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+        .map((item) => ({
+          providerId: String(item.providerId ?? item.provider_id ?? ''),
+          registryId: String(item.registryId ?? item.registry_id ?? ''),
+          latestVersion: String(item.latestVersion ?? item.latest_version ?? ''),
+          managedVersion: String(item.managedVersion ?? item.managed_version ?? ''),
+          hasUpdate: Boolean(item.hasUpdate ?? item.has_update),
+          distributionKind: String(item.distributionKind ?? item.distribution_kind ?? ''),
+        }))
+    : [];
+  return {
+    updatedUnixMs: String(rec.updatedUnixMs ?? rec.updated_unix_ms ?? '0'),
+    entries,
+  };
 }
 
 /**

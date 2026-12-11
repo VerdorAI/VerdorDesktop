@@ -43,7 +43,7 @@ import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { usePluginStore } from '@/stores/plugin.store';
 import { useSessionStore } from '@/stores/session.store';
-import { useUiStore } from '@/stores/ui.store';
+import { useUiStore, type ExtensionsSubTabId } from '@/stores/ui.store';
 import { SettingsGroupCard, SettingsSwitch } from '../components/SettingRow';
 
 // ==============================
@@ -177,6 +177,17 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
     (s) => s.view.session?.workspaceRoot || s.draftWorkspaceRoot || '',
   );
   const pushToast = useUiStore((s) => s.pushToast);
+  const activeTab = useUiStore((s) => s.settingsExtensionsTab);
+  const setActiveTab = useUiStore((s) => s.setSettingsExtensionsTab);
+
+  // 搜索深链命中某个子域锚点时自动切换到对应子页签
+  React.useEffect(() => {
+    if (!focusRowId) return;
+    if (focusRowId === 'settings-row-plugins') setActiveTab('plugins');
+    else if (focusRowId === 'settings-row-mcp') setActiveTab('mcp');
+    else if (focusRowId === 'settings-row-skills') setActiveTab('skills');
+    else if (focusRowId === 'settings-row-global-instructions') setActiveTab('instructions');
+  }, [focusRowId, setActiveTab]);
 
   const plugins = usePluginStore((s) => s.plugins);
   const pluginsEnabled = usePluginStore((s) => s.pluginsEnabled);
@@ -639,9 +650,80 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
   const canOpenSystemPath =
     capabilities.runtime === 'electron' && typeof runtimeClient.openPath === 'function';
 
+  const subTabs: ReadonlyArray<{
+    readonly id: ExtensionsSubTabId;
+    readonly label: string;
+    readonly count?: number;
+    readonly alertDot?: boolean;
+  }> = [
+    {
+      id: 'plugins',
+      label: '插件',
+      count: plugins.length,
+      alertDot: untrustedPlugins.length > 0,
+    },
+    { id: 'mcp', label: 'MCP 服务', count: mcpServers.length },
+    { id: 'skills', label: '托管技能', count: skills.length },
+    { id: 'instructions', label: '全局指令' },
+  ];
+
+  const instructionPreviewContent = React.useMemo(() => {
+    const ext = globalInstruction as
+      | (GetConfigSummaryResponse__Output['globalInstruction'] & {
+          readonly content?: string;
+          readonly preview?: string;
+        })
+      | null
+      | undefined;
+    const raw = ext?.content ?? ext?.preview;
+    return typeof raw === 'string' && raw.trim().length > 0 ? raw : null;
+  }, [globalInstruction]);
+
   return (
     <div data-slot="settings-section-extensions" className="space-y-4">
+      {/* 顶部 4 页签分段子导航（对应 design/0045 减压拆分） */}
+      <div
+        role="tablist"
+        aria-label="扩展与指令分类"
+        data-slot="settings-extensions-subtabs"
+        className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1 sm:grid-cols-4"
+      >
+        {subTabs.map((tab) => {
+          const isSelected = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={isSelected}
+              data-slot={`settings-extensions-tab-${tab.id}`}
+              onClick={() => setActiveTab(tab.id)}
+              className={cn(
+                'inline-flex h-8 items-center justify-center gap-1.5 rounded-md px-2.5 text-[12.5px] tx-fast cursor-pointer',
+                isSelected
+                  ? 'bg-card font-medium text-foreground shadow-2xs ring-1 ring-border/70'
+                  : 'text-muted-foreground hover:text-foreground',
+              )}
+            >
+              <span className="truncate">{tab.label}</span>
+              {typeof tab.count === 'number' && tab.count > 0 ? (
+                <span className="tabular rounded-full bg-secondary px-1.5 py-0.5 font-mono text-[10.5px] leading-none text-muted-foreground">
+                  {tab.count}
+                </span>
+              ) : null}
+              {tab.alertDot ? (
+                <span
+                  aria-label="存在待确认信任插件"
+                  className="size-1.5 shrink-0 rounded-full bg-[var(--verdor-amber)]"
+                />
+              ) : null}
+            </button>
+          );
+        })}
+      </div>
+
       {/* 1. 插件与权限信任 */}
+      {activeTab === 'plugins' ? (
       <SettingsGroupCard
         rowId="settings-row-plugins"
         focused={focusRowId === 'settings-row-plugins'}
@@ -923,8 +1005,10 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
           )}
         </div>
       </SettingsGroupCard>
+      ) : null}
 
       {/* 2. MCP 服务 */}
+      {activeTab === 'mcp' ? (
       <SettingsGroupCard
         rowId="settings-row-mcp"
         focused={focusRowId === 'settings-row-mcp'}
@@ -1080,8 +1164,10 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
           )}
         </div>
       </SettingsGroupCard>
+      ) : null}
 
       {/* 3. 托管技能总览（首期严格只读，不渲染无后端支撑的假写开关） */}
+      {activeTab === 'skills' ? (
       <SettingsGroupCard
         rowId="settings-row-skills"
         focused={focusRowId === 'settings-row-skills'}
@@ -1200,8 +1286,10 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
           )}
         </div>
       </SettingsGroupCard>
+      ) : null}
 
       {/* 4. 全局指令 */}
+      {activeTab === 'instructions' ? (
       <SettingsGroupCard
         rowId="settings-row-global-instructions"
         focused={focusRowId === 'settings-row-global-instructions'}
@@ -1318,11 +1406,20 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
               </div>
 
               <div
-                className="truncate rounded-md border border-border bg-card px-2.5 py-1.5 font-mono text-[12px] text-foreground"
+                className="truncate rounded-md border border-border bg-card px-2.5 py-1.5 font-mono text-[12px] text-foreground select-text"
                 title={globalInstruction.path}
               >
                 {globalInstruction.path}
               </div>
+
+              {instructionPreviewContent ? (
+                <pre
+                  data-slot="settings-global-instruction-preview"
+                  className="max-h-[240px] overflow-auto whitespace-pre-wrap break-words rounded-md border border-border bg-card p-3 font-mono text-[11.5px] leading-relaxed text-foreground/90 select-text"
+                >
+                  {instructionPreviewContent}
+                </pre>
+              ) : null}
 
               <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-muted-foreground">
                 {globalInstruction.sha256 ? (
@@ -1342,6 +1439,7 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
           )}
         </div>
       </SettingsGroupCard>
+      ) : null}
 
       <ExternalPluginImportDialog
         open={importDialogOpen}

@@ -86,6 +86,7 @@ function makeSessionSummary(id = 'sess-cold-1'): SessionSummary__Output {
     pendingContextDeltaCount: 0,
     pinned: false,
     forkedFromSessionId: '',
+    providerId: 'antigravity',
   };
 }
 

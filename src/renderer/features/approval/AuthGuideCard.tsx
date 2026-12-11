@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { ExternalLink, Lock, RefreshCw } from 'lucide-react';
+import { ExternalLink, KeyRound, Lock, RefreshCw } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 // ==============================
@@ -79,6 +79,8 @@ export interface AuthGuideCardProps {
   readonly busy?: boolean;
   /** 自定义外部浏览器打开回调（常用于单测断言或主进程自定义桥接）；省略时调用 {@link openExternalBrowserUrl}。 */
   readonly onOpenExternalUrl?: (url: string) => boolean | Promise<boolean> | void;
+  /** 可选：一键打开内置流式认证弹窗（`AcpAuthDialog`）的回调。 */
+  readonly onStartInteractiveAuth?: () => void;
   /** 用户点击「已完成授权，立即续发」时的回调（保留原草稿直接续发）。 */
   readonly onResumeSubmit: () => Promise<void> | void;
   /** 用户点击「暂缓」收起引导卡时的回调（绝不清空草稿）。 */
@@ -106,6 +108,7 @@ export const AuthGuideCard = React.memo(function AuthGuideCard({
   authUrl,
   busy = false,
   onOpenExternalUrl,
+  onStartInteractiveAuth,
   onResumeSubmit,
   onDismiss,
   className,
@@ -212,7 +215,18 @@ export const AuthGuideCard = React.memo(function AuthGuideCard({
           暂缓
         </button>
 
-        {authUrl && authHost ? (
+        {onStartInteractiveAuth ? (
+          <button
+            type="button"
+            data-slot="auth-guide-start-auth"
+            onClick={onStartInteractiveAuth}
+            disabled={isWorking}
+            className="inline-flex h-7 items-center gap-1.5 rounded-md border border-primary/40 bg-primary/10 px-2.5 text-[12px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/16 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <KeyRound className="size-3.5" strokeWidth={1.75} />
+            <span>立即登录认证</span>
+          </button>
+        ) : authUrl && authHost ? (
           <button
             type="button"
             data-slot="auth-guide-open-browser"

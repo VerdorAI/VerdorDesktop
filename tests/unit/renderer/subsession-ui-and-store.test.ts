@@ -95,6 +95,7 @@ function makeSession(
     pendingContextDeltaCount: overrides.pendingContextDeltaCount ?? 0,
     pinned: overrides.pinned ?? false,
     forkedFromSessionId: overrides.forkedFromSessionId ?? '',
+    providerId: overrides.providerId ?? '',
   };
 }
 
@@ -902,6 +903,7 @@ describe('Plan 0009 Neon Audit Fixes: P1-A / P1-B / P2-A / P2-B regressions', ()
         configOptions: [],
         externalSubagents: [],
         availableCommands: [],
+        providerId: 'claude-code',
       },
     });
     expect(view.pendingApprovals.map((a) => a.approvalId)).toEqual(['appr-parent-1']);

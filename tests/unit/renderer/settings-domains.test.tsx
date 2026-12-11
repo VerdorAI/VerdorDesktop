@@ -113,6 +113,7 @@ function makeConfigSummary(instructionPath: string): GetConfigSummaryResponse__O
     allowRemoteUpdate: false,
     maxRollbackCheckpoints: 20,
     allowBrowserInternalCookies: false,
+    customAcpProviders: [],
   };
 }
 
@@ -225,13 +226,18 @@ describe('Settings 入口收口与各设置域面板行为', () => {
 
     const extHarness = mountHookHarness(hookBridge, ExtensionsSection, {});
     await new Promise((r) => setTimeout(r, 0));
-    const extHtml = renderToStaticMarkup(extHarness.rerender() as React.ReactElement);
-    expect(extHtml).toContain('data-slot="plugin-trust-card"');
-    expect(extHtml).toContain('data-slot="settings-plugin-switch-global-plugin-1"');
-    expect(extHtml).toContain('只读总览');
-    expect(extHtml).toContain('rust-doc');
-    expect(extHtml).toContain('AGENTS.md');
-    expect(extHtml).toContain('2.0 KB');
+
+    // 默认「插件」页签展示未信任与已信任插件
+    const pluginsHtml = renderToStaticMarkup(extHarness.rerender() as React.ReactElement);
+    expect(pluginsHtml).toContain('data-slot="settings-extensions-subtabs"');
+    expect(pluginsHtml).toContain('data-slot="plugin-trust-card"');
+    expect(pluginsHtml).toContain('data-slot="settings-plugin-switch-global-plugin-1"');
+
+    // 切换至「托管技能」页签验证严格只读无 switch
+    useUiStore.getState().setSettingsExtensionsTab('skills');
+    const skillsHtml = renderToStaticMarkup(extHarness.rerender() as React.ReactElement);
+    expect(skillsHtml).toContain('只读总览');
+    expect(skillsHtml).toContain('rust-doc');
 
     const skillsCard = findElement(
       extHarness.getTree(),
@@ -241,6 +247,12 @@ describe('Settings 入口收口与各设置域面板行为', () => {
     );
     expect(skillsCard).not.toBeNull();
     expect(renderToStaticMarkup(skillsCard!)).not.toContain('role="switch"');
+
+    // 切换至「全局指令」页签验证来源路径与字节大小
+    useUiStore.getState().setSettingsExtensionsTab('instructions');
+    const instructionsHtml = renderToStaticMarkup(extHarness.rerender() as React.ReactElement);
+    expect(instructionsHtml).toContain('AGENTS.md');
+    expect(instructionsHtml).toContain('2.0 KB');
 
     const trustCardHarness = mountHookHarness(hookBridge, PluginTrustCard, {
       plugin: untrustedPlugin,
@@ -340,11 +352,18 @@ describe('Settings 入口收口与各设置域面板行为', () => {
     nodeADeferred.resolve(makeConfigSummary('/srv/node-a/STALE.md'));
     await new Promise((r) => setTimeout(r, 0));
 
-    const html = renderToStaticMarkup(harness.rerender() as React.ReactElement);
-    expect(html).toContain('data-slot="settings-mcp-unsupported"');
-    expect(html).toContain('暂时无法读取托管技能列表');
-    expect(html).toContain('/srv/node-b/AGENTS.md');
-    expect(html).not.toContain('/srv/node-a/STALE.md');
+    useUiStore.getState().setSettingsExtensionsTab('mcp');
+    const mcpHtml = renderToStaticMarkup(harness.rerender() as React.ReactElement);
+    expect(mcpHtml).toContain('data-slot="settings-mcp-unsupported"');
+
+    useUiStore.getState().setSettingsExtensionsTab('skills');
+    const skillsHtml = renderToStaticMarkup(harness.rerender() as React.ReactElement);
+    expect(skillsHtml).toContain('暂时无法读取托管技能列表');
+
+    useUiStore.getState().setSettingsExtensionsTab('instructions');
+    const instructionsHtml = renderToStaticMarkup(harness.rerender() as React.ReactElement);
+    expect(instructionsHtml).toContain('/srv/node-b/AGENTS.md');
+    expect(instructionsHtml).not.toContain('/srv/node-a/STALE.md');
 
     harness.unmount();
   });
@@ -379,10 +398,13 @@ describe('Settings 入口收口与各设置域面板行为', () => {
     const harness = mountHookHarness(hookBridge, ExtensionsSection, {});
     await new Promise((r) => setTimeout(r, 0));
 
-    const html = renderToStaticMarkup(harness.rerender() as React.ReactElement);
-    expect(html).not.toContain('data-slot="settings-skills-unsupported"');
-    expect(html).toContain('暂时无法读取托管技能列表');
+    useUiStore.getState().setSettingsExtensionsTab('skills');
+    const skillsHtml = renderToStaticMarkup(harness.rerender() as React.ReactElement);
+    expect(skillsHtml).not.toContain('data-slot="settings-skills-unsupported"');
+    expect(skillsHtml).toContain('暂时无法读取托管技能列表');
 
+    useUiStore.getState().setSettingsExtensionsTab('plugins');
+    harness.rerender();
     const switchEl = findElement(
       harness.getTree(),
       (el) => el.props.dataSlot === `settings-plugin-switch-${partialTrustedPlugin.pluginId}`,

@@ -339,6 +339,7 @@ describe('Virtual Project Workspace UI components & route guards', () => {
           pendingContextDeltaCount: 0,
           pinned: false,
           forkedFromSessionId: '',
+          providerId: 'bamboo',
         },
       },
     });

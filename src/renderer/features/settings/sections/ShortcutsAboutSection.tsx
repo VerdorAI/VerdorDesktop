@@ -26,7 +26,7 @@ import {
 import type { DesktopUpdaterSnapshot, UpdateChannel } from '@shared/contracts/desktop-api';
 import { VerdorBrandIcon } from '@/components/icons';
 import { Button } from '@/components/ui/button';
-import { StatusMicroBadge, StatusSpine } from '@/components/ui/status-badge';
+import { StatusMicroBadge } from '@/components/ui/status-badge';
 import { cn } from '@/lib/utils';
 import { getVerdorClient } from '@/platform';
 import { getPlatformCapabilities } from '@/platform/runtime';
@@ -78,6 +78,7 @@ const UPDATE_CHANNEL_OPTIONS: ReadonlyArray<{
 export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ focusRowId }) => {
   const handshake = useConnectionStore((s) => s.connection.handshake);
   const connectionStatus = useConnectionStore((s) => s.connection.status);
+  const activeDeviceHostLabel = handshake?.hostname?.trim() || null;
   const setDiagnosticsModalOpen = useUiStore((s) => s.setDiagnosticsModalOpen);
   const setSettingsSection = useUiStore((s) => s.setSettingsSection);
   const pushToast = useUiStore((s) => s.pushToast);
@@ -302,11 +303,10 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
         {/* 左卡：桌面端 / 网页端应用 */}
         <section
           className={cn(
-            'relative flex flex-col gap-3 rounded-lg border bg-card p-4 pl-4.5 shadow-2xs',
-            hasDesktopUpdate ? 'border-primary/35' : 'border-border',
+            'relative flex flex-col gap-3 rounded-lg border bg-card p-4 shadow-2xs',
+            hasDesktopUpdate ? 'border-primary/45' : 'border-border',
           )}
         >
-          <StatusSpine tone={hasDesktopUpdate ? 'primary' : 'none'} />
           <div className="flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-2 text-[13px] font-semibold text-foreground">
               <Monitor className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
@@ -415,15 +415,16 @@ export const ShortcutsAboutSection: React.FC<ShortcutsAboutSectionProps> = ({ fo
         {/* 右卡：已连设备服务版本与升级闭环 */}
         <section
           className={cn(
-            'relative flex flex-col gap-3 rounded-lg border bg-card p-4 pl-4.5 shadow-2xs',
-            hasServiceUpdate ? 'border-primary/35' : 'border-border',
+            'relative flex flex-col gap-3 rounded-lg border bg-card p-4 shadow-2xs',
+            hasServiceUpdate ? 'border-primary/45' : 'border-border',
           )}
         >
-          <StatusSpine tone={hasServiceUpdate ? 'primary' : 'none'} />
           <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-2 text-[13px] font-semibold text-foreground">
-              <Server className="size-3.5 text-primary" strokeWidth={1.75} />
-              <span>已连设备服务</span>
+            <span className="inline-flex min-w-0 items-center gap-2 text-[13px] font-semibold text-foreground">
+              <Server className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
+              <span className="truncate">
+                {activeDeviceHostLabel ? `已连设备 · ${activeDeviceHostLabel}` : '已连设备服务'}
+              </span>
             </span>
             {hasServiceUpdate ? (
               <StatusMicroBadge tone="primary">有新版本</StatusMicroBadge>

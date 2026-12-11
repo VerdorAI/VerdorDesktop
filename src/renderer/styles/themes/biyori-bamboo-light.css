@@ -3,7 +3,8 @@
  * 规范与设计溯源：spec/0005（插件主题兼容锚点 --radius）、spec/0008、design/0006、research/0021
  */
 :root,
-html[data-theme="light"] {
+html[data-theme="light"],
+.theme-preview-light {
   color-scheme: light;
 
   --background: #faf9f5;
@@ -65,4 +66,24 @@ html[data-theme="light"] {
   --label-link: var(--primary);
   --label-plugin: var(--primary);
   --label-plugin-indigo: var(--verdor-lapis);
+
+  /* 全局统一环境画布与对话动态光晕（日和竹影 · 极轻清竹亮绿，对齐 DESIGN.md §16） */
+  --verdor-ambient-orb-primary: radial-gradient(
+    ellipse 68% 58% at 50% 42%,
+    rgba(72, 184, 138, 0.095) 0%,
+    rgba(98, 201, 158, 0.042) 45%,
+    rgba(250, 249, 245, 0) 75%
+  );
+  --verdor-ambient-orb-secondary: radial-gradient(
+    ellipse 60% 56% at 50% 50%,
+    rgba(98, 201, 158, 0.078) 0%,
+    rgba(72, 184, 138, 0.028) 48%,
+    rgba(250, 249, 245, 0) 76%
+  );
+  --verdor-ambient-composer: radial-gradient(
+    ellipse 64% 72% at 50% 58%,
+    rgba(72, 184, 138, 0.105) 0%,
+    rgba(98, 201, 158, 0.036) 52%,
+    transparent 78%
+  );
 }

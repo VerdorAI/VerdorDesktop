@@ -4,10 +4,20 @@ import type * as grpc from '@grpc/grpc-js'
 import type { MethodDefinition } from '@grpc/proto-loader'
 import type { CheckDaemonUpdateRequest as _verdor_core_v1_CheckDaemonUpdateRequest, CheckDaemonUpdateRequest__Output as _verdor_core_v1_CheckDaemonUpdateRequest__Output } from '../../../verdor/core/v1/CheckDaemonUpdateRequest';
 import type { CheckDaemonUpdateResponse as _verdor_core_v1_CheckDaemonUpdateResponse, CheckDaemonUpdateResponse__Output as _verdor_core_v1_CheckDaemonUpdateResponse__Output } from '../../../verdor/core/v1/CheckDaemonUpdateResponse';
+import type { CheckHarnessCatalogUpdatesRequest as _verdor_core_v1_CheckHarnessCatalogUpdatesRequest, CheckHarnessCatalogUpdatesRequest__Output as _verdor_core_v1_CheckHarnessCatalogUpdatesRequest__Output } from '../../../verdor/core/v1/CheckHarnessCatalogUpdatesRequest';
+import type { CheckHarnessCatalogUpdatesResponse as _verdor_core_v1_CheckHarnessCatalogUpdatesResponse, CheckHarnessCatalogUpdatesResponse__Output as _verdor_core_v1_CheckHarnessCatalogUpdatesResponse__Output } from '../../../verdor/core/v1/CheckHarnessCatalogUpdatesResponse';
 import type { HandshakeRequest as _verdor_core_v1_HandshakeRequest, HandshakeRequest__Output as _verdor_core_v1_HandshakeRequest__Output } from '../../../verdor/core/v1/HandshakeRequest';
 import type { HandshakeResponse as _verdor_core_v1_HandshakeResponse, HandshakeResponse__Output as _verdor_core_v1_HandshakeResponse__Output } from '../../../verdor/core/v1/HandshakeResponse';
+import type { InstallHarnessRequest as _verdor_core_v1_InstallHarnessRequest, InstallHarnessRequest__Output as _verdor_core_v1_InstallHarnessRequest__Output } from '../../../verdor/core/v1/InstallHarnessRequest';
+import type { InstallHarnessResponse as _verdor_core_v1_InstallHarnessResponse, InstallHarnessResponse__Output as _verdor_core_v1_InstallHarnessResponse__Output } from '../../../verdor/core/v1/InstallHarnessResponse';
 import type { ListHarnessesRequest as _verdor_core_v1_ListHarnessesRequest, ListHarnessesRequest__Output as _verdor_core_v1_ListHarnessesRequest__Output } from '../../../verdor/core/v1/ListHarnessesRequest';
 import type { ListHarnessesResponse as _verdor_core_v1_ListHarnessesResponse, ListHarnessesResponse__Output as _verdor_core_v1_ListHarnessesResponse__Output } from '../../../verdor/core/v1/ListHarnessesResponse';
+import type { LogoutHarnessRequest as _verdor_core_v1_LogoutHarnessRequest, LogoutHarnessRequest__Output as _verdor_core_v1_LogoutHarnessRequest__Output } from '../../../verdor/core/v1/LogoutHarnessRequest';
+import type { LogoutHarnessResponse as _verdor_core_v1_LogoutHarnessResponse, LogoutHarnessResponse__Output as _verdor_core_v1_LogoutHarnessResponse__Output } from '../../../verdor/core/v1/LogoutHarnessResponse';
+import type { StartHarnessAuthRequest as _verdor_core_v1_StartHarnessAuthRequest, StartHarnessAuthRequest__Output as _verdor_core_v1_StartHarnessAuthRequest__Output } from '../../../verdor/core/v1/StartHarnessAuthRequest';
+import type { StartHarnessAuthResponse as _verdor_core_v1_StartHarnessAuthResponse, StartHarnessAuthResponse__Output as _verdor_core_v1_StartHarnessAuthResponse__Output } from '../../../verdor/core/v1/StartHarnessAuthResponse';
+import type { UninstallHarnessRequest as _verdor_core_v1_UninstallHarnessRequest, UninstallHarnessRequest__Output as _verdor_core_v1_UninstallHarnessRequest__Output } from '../../../verdor/core/v1/UninstallHarnessRequest';
+import type { UninstallHarnessResponse as _verdor_core_v1_UninstallHarnessResponse, UninstallHarnessResponse__Output as _verdor_core_v1_UninstallHarnessResponse__Output } from '../../../verdor/core/v1/UninstallHarnessResponse';
 import type { UpdateDaemonRequest as _verdor_core_v1_UpdateDaemonRequest, UpdateDaemonRequest__Output as _verdor_core_v1_UpdateDaemonRequest__Output } from '../../../verdor/core/v1/UpdateDaemonRequest';
 import type { UpdateDaemonResponse as _verdor_core_v1_UpdateDaemonResponse, UpdateDaemonResponse__Output as _verdor_core_v1_UpdateDaemonResponse__Output } from '../../../verdor/core/v1/UpdateDaemonResponse';
 import type { WarmupHarnessRequest as _verdor_core_v1_WarmupHarnessRequest, WarmupHarnessRequest__Output as _verdor_core_v1_WarmupHarnessRequest__Output } from '../../../verdor/core/v1/WarmupHarnessRequest';
@@ -23,6 +33,15 @@ export interface NodeServiceClient extends grpc.Client {
   checkDaemonUpdate(argument: _verdor_core_v1_CheckDaemonUpdateRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_CheckDaemonUpdateResponse__Output>): grpc.ClientUnaryCall;
   checkDaemonUpdate(argument: _verdor_core_v1_CheckDaemonUpdateRequest, callback: grpc.requestCallback<_verdor_core_v1_CheckDaemonUpdateResponse__Output>): grpc.ClientUnaryCall;
   
+  CheckHarnessCatalogUpdates(argument: _verdor_core_v1_CheckHarnessCatalogUpdatesRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_CheckHarnessCatalogUpdatesResponse__Output>): grpc.ClientUnaryCall;
+  CheckHarnessCatalogUpdates(argument: _verdor_core_v1_CheckHarnessCatalogUpdatesRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_CheckHarnessCatalogUpdatesResponse__Output>): grpc.ClientUnaryCall;
+  CheckHarnessCatalogUpdates(argument: _verdor_core_v1_CheckHarnessCatalogUpdatesRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_CheckHarnessCatalogUpdatesResponse__Output>): grpc.ClientUnaryCall;
+  CheckHarnessCatalogUpdates(argument: _verdor_core_v1_CheckHarnessCatalogUpdatesRequest, callback: grpc.requestCallback<_verdor_core_v1_CheckHarnessCatalogUpdatesResponse__Output>): grpc.ClientUnaryCall;
+  checkHarnessCatalogUpdates(argument: _verdor_core_v1_CheckHarnessCatalogUpdatesRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_CheckHarnessCatalogUpdatesResponse__Output>): grpc.ClientUnaryCall;
+  checkHarnessCatalogUpdates(argument: _verdor_core_v1_CheckHarnessCatalogUpdatesRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_CheckHarnessCatalogUpdatesResponse__Output>): grpc.ClientUnaryCall;
+  checkHarnessCatalogUpdates(argument: _verdor_core_v1_CheckHarnessCatalogUpdatesRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_CheckHarnessCatalogUpdatesResponse__Output>): grpc.ClientUnaryCall;
+  checkHarnessCatalogUpdates(argument: _verdor_core_v1_CheckHarnessCatalogUpdatesRequest, callback: grpc.requestCallback<_verdor_core_v1_CheckHarnessCatalogUpdatesResponse__Output>): grpc.ClientUnaryCall;
+  
   Handshake(argument: _verdor_core_v1_HandshakeRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_HandshakeResponse__Output>): grpc.ClientUnaryCall;
   Handshake(argument: _verdor_core_v1_HandshakeRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_HandshakeResponse__Output>): grpc.ClientUnaryCall;
   Handshake(argument: _verdor_core_v1_HandshakeRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_HandshakeResponse__Output>): grpc.ClientUnaryCall;
@@ -32,6 +51,11 @@ export interface NodeServiceClient extends grpc.Client {
   handshake(argument: _verdor_core_v1_HandshakeRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_HandshakeResponse__Output>): grpc.ClientUnaryCall;
   handshake(argument: _verdor_core_v1_HandshakeRequest, callback: grpc.requestCallback<_verdor_core_v1_HandshakeResponse__Output>): grpc.ClientUnaryCall;
   
+  InstallHarness(argument: _verdor_core_v1_InstallHarnessRequest, metadata: grpc.Metadata, options?: grpc.CallOptions): grpc.ClientReadableStream<_verdor_core_v1_InstallHarnessResponse__Output>;
+  InstallHarness(argument: _verdor_core_v1_InstallHarnessRequest, options?: grpc.CallOptions): grpc.ClientReadableStream<_verdor_core_v1_InstallHarnessResponse__Output>;
+  installHarness(argument: _verdor_core_v1_InstallHarnessRequest, metadata: grpc.Metadata, options?: grpc.CallOptions): grpc.ClientReadableStream<_verdor_core_v1_InstallHarnessResponse__Output>;
+  installHarness(argument: _verdor_core_v1_InstallHarnessRequest, options?: grpc.CallOptions): grpc.ClientReadableStream<_verdor_core_v1_InstallHarnessResponse__Output>;
+  
   ListHarnesses(argument: _verdor_core_v1_ListHarnessesRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ListHarnessesResponse__Output>): grpc.ClientUnaryCall;
   ListHarnesses(argument: _verdor_core_v1_ListHarnessesRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_ListHarnessesResponse__Output>): grpc.ClientUnaryCall;
   ListHarnesses(argument: _verdor_core_v1_ListHarnessesRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ListHarnessesResponse__Output>): grpc.ClientUnaryCall;
@@ -40,6 +64,29 @@ export interface NodeServiceClient extends grpc.Client {
   listHarnesses(argument: _verdor_core_v1_ListHarnessesRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_ListHarnessesResponse__Output>): grpc.ClientUnaryCall;
   listHarnesses(argument: _verdor_core_v1_ListHarnessesRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ListHarnessesResponse__Output>): grpc.ClientUnaryCall;
   listHarnesses(argument: _verdor_core_v1_ListHarnessesRequest, callback: grpc.requestCallback<_verdor_core_v1_ListHarnessesResponse__Output>): grpc.ClientUnaryCall;
+  
+  LogoutHarness(argument: _verdor_core_v1_LogoutHarnessRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_LogoutHarnessResponse__Output>): grpc.ClientUnaryCall;
+  LogoutHarness(argument: _verdor_core_v1_LogoutHarnessRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_LogoutHarnessResponse__Output>): grpc.ClientUnaryCall;
+  LogoutHarness(argument: _verdor_core_v1_LogoutHarnessRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_LogoutHarnessResponse__Output>): grpc.ClientUnaryCall;
+  LogoutHarness(argument: _verdor_core_v1_LogoutHarnessRequest, callback: grpc.requestCallback<_verdor_core_v1_LogoutHarnessResponse__Output>): grpc.ClientUnaryCall;
+  logoutHarness(argument: _verdor_core_v1_LogoutHarnessRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_LogoutHarnessResponse__Output>): grpc.ClientUnaryCall;
+  logoutHarness(argument: _verdor_core_v1_LogoutHarnessRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_LogoutHarnessResponse__Output>): grpc.ClientUnaryCall;
+  logoutHarness(argument: _verdor_core_v1_LogoutHarnessRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_LogoutHarnessResponse__Output>): grpc.ClientUnaryCall;
+  logoutHarness(argument: _verdor_core_v1_LogoutHarnessRequest, callback: grpc.requestCallback<_verdor_core_v1_LogoutHarnessResponse__Output>): grpc.ClientUnaryCall;
+  
+  StartHarnessAuth(argument: _verdor_core_v1_StartHarnessAuthRequest, metadata: grpc.Metadata, options?: grpc.CallOptions): grpc.ClientReadableStream<_verdor_core_v1_StartHarnessAuthResponse__Output>;
+  StartHarnessAuth(argument: _verdor_core_v1_StartHarnessAuthRequest, options?: grpc.CallOptions): grpc.ClientReadableStream<_verdor_core_v1_StartHarnessAuthResponse__Output>;
+  startHarnessAuth(argument: _verdor_core_v1_StartHarnessAuthRequest, metadata: grpc.Metadata, options?: grpc.CallOptions): grpc.ClientReadableStream<_verdor_core_v1_StartHarnessAuthResponse__Output>;
+  startHarnessAuth(argument: _verdor_core_v1_StartHarnessAuthRequest, options?: grpc.CallOptions): grpc.ClientReadableStream<_verdor_core_v1_StartHarnessAuthResponse__Output>;
+  
+  UninstallHarness(argument: _verdor_core_v1_UninstallHarnessRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_UninstallHarnessResponse__Output>): grpc.ClientUnaryCall;
+  UninstallHarness(argument: _verdor_core_v1_UninstallHarnessRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_UninstallHarnessResponse__Output>): grpc.ClientUnaryCall;
+  UninstallHarness(argument: _verdor_core_v1_UninstallHarnessRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_UninstallHarnessResponse__Output>): grpc.ClientUnaryCall;
+  UninstallHarness(argument: _verdor_core_v1_UninstallHarnessRequest, callback: grpc.requestCallback<_verdor_core_v1_UninstallHarnessResponse__Output>): grpc.ClientUnaryCall;
+  uninstallHarness(argument: _verdor_core_v1_UninstallHarnessRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_UninstallHarnessResponse__Output>): grpc.ClientUnaryCall;
+  uninstallHarness(argument: _verdor_core_v1_UninstallHarnessRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_UninstallHarnessResponse__Output>): grpc.ClientUnaryCall;
+  uninstallHarness(argument: _verdor_core_v1_UninstallHarnessRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_UninstallHarnessResponse__Output>): grpc.ClientUnaryCall;
+  uninstallHarness(argument: _verdor_core_v1_UninstallHarnessRequest, callback: grpc.requestCallback<_verdor_core_v1_UninstallHarnessResponse__Output>): grpc.ClientUnaryCall;
   
   UpdateDaemon(argument: _verdor_core_v1_UpdateDaemonRequest, metadata: grpc.Metadata, options?: grpc.CallOptions): grpc.ClientReadableStream<_verdor_core_v1_UpdateDaemonResponse__Output>;
   UpdateDaemon(argument: _verdor_core_v1_UpdateDaemonRequest, options?: grpc.CallOptions): grpc.ClientReadableStream<_verdor_core_v1_UpdateDaemonResponse__Output>;
@@ -60,9 +107,19 @@ export interface NodeServiceClient extends grpc.Client {
 export interface NodeServiceHandlers extends grpc.UntypedServiceImplementation {
   CheckDaemonUpdate: grpc.handleUnaryCall<_verdor_core_v1_CheckDaemonUpdateRequest__Output, _verdor_core_v1_CheckDaemonUpdateResponse>;
   
+  CheckHarnessCatalogUpdates: grpc.handleUnaryCall<_verdor_core_v1_CheckHarnessCatalogUpdatesRequest__Output, _verdor_core_v1_CheckHarnessCatalogUpdatesResponse>;
+  
   Handshake: grpc.handleUnaryCall<_verdor_core_v1_HandshakeRequest__Output, _verdor_core_v1_HandshakeResponse>;
   
+  InstallHarness: grpc.handleServerStreamingCall<_verdor_core_v1_InstallHarnessRequest__Output, _verdor_core_v1_InstallHarnessResponse>;
+  
   ListHarnesses: grpc.handleUnaryCall<_verdor_core_v1_ListHarnessesRequest__Output, _verdor_core_v1_ListHarnessesResponse>;
+  
+  LogoutHarness: grpc.handleUnaryCall<_verdor_core_v1_LogoutHarnessRequest__Output, _verdor_core_v1_LogoutHarnessResponse>;
+  
+  StartHarnessAuth: grpc.handleServerStreamingCall<_verdor_core_v1_StartHarnessAuthRequest__Output, _verdor_core_v1_StartHarnessAuthResponse>;
+  
+  UninstallHarness: grpc.handleUnaryCall<_verdor_core_v1_UninstallHarnessRequest__Output, _verdor_core_v1_UninstallHarnessResponse>;
   
   UpdateDaemon: grpc.handleServerStreamingCall<_verdor_core_v1_UpdateDaemonRequest__Output, _verdor_core_v1_UpdateDaemonResponse>;
   
@@ -72,8 +129,13 @@ export interface NodeServiceHandlers extends grpc.UntypedServiceImplementation {
 
 export interface NodeServiceDefinition extends grpc.ServiceDefinition {
   CheckDaemonUpdate: MethodDefinition<_verdor_core_v1_CheckDaemonUpdateRequest, _verdor_core_v1_CheckDaemonUpdateResponse, _verdor_core_v1_CheckDaemonUpdateRequest__Output, _verdor_core_v1_CheckDaemonUpdateResponse__Output>
+  CheckHarnessCatalogUpdates: MethodDefinition<_verdor_core_v1_CheckHarnessCatalogUpdatesRequest, _verdor_core_v1_CheckHarnessCatalogUpdatesResponse, _verdor_core_v1_CheckHarnessCatalogUpdatesRequest__Output, _verdor_core_v1_CheckHarnessCatalogUpdatesResponse__Output>
   Handshake: MethodDefinition<_verdor_core_v1_HandshakeRequest, _verdor_core_v1_HandshakeResponse, _verdor_core_v1_HandshakeRequest__Output, _verdor_core_v1_HandshakeResponse__Output>
+  InstallHarness: MethodDefinition<_verdor_core_v1_InstallHarnessRequest, _verdor_core_v1_InstallHarnessResponse, _verdor_core_v1_InstallHarnessRequest__Output, _verdor_core_v1_InstallHarnessResponse__Output>
   ListHarnesses: MethodDefinition<_verdor_core_v1_ListHarnessesRequest, _verdor_core_v1_ListHarnessesResponse, _verdor_core_v1_ListHarnessesRequest__Output, _verdor_core_v1_ListHarnessesResponse__Output>
+  LogoutHarness: MethodDefinition<_verdor_core_v1_LogoutHarnessRequest, _verdor_core_v1_LogoutHarnessResponse, _verdor_core_v1_LogoutHarnessRequest__Output, _verdor_core_v1_LogoutHarnessResponse__Output>
+  StartHarnessAuth: MethodDefinition<_verdor_core_v1_StartHarnessAuthRequest, _verdor_core_v1_StartHarnessAuthResponse, _verdor_core_v1_StartHarnessAuthRequest__Output, _verdor_core_v1_StartHarnessAuthResponse__Output>
+  UninstallHarness: MethodDefinition<_verdor_core_v1_UninstallHarnessRequest, _verdor_core_v1_UninstallHarnessResponse, _verdor_core_v1_UninstallHarnessRequest__Output, _verdor_core_v1_UninstallHarnessResponse__Output>
   UpdateDaemon: MethodDefinition<_verdor_core_v1_UpdateDaemonRequest, _verdor_core_v1_UpdateDaemonResponse, _verdor_core_v1_UpdateDaemonRequest__Output, _verdor_core_v1_UpdateDaemonResponse__Output>
   WarmupHarness: MethodDefinition<_verdor_core_v1_WarmupHarnessRequest, _verdor_core_v1_WarmupHarnessResponse, _verdor_core_v1_WarmupHarnessRequest__Output, _verdor_core_v1_WarmupHarnessResponse__Output>
 }

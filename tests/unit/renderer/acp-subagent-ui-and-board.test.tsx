@@ -93,6 +93,7 @@ function makeParentSession(overrides: Partial<SessionSummary__Output> = {}): Ses
     pendingContextDeltaCount: 0,
     pinned: false,
     forkedFromSessionId: '',
+    providerId: '',
     ...overrides,
   };
 }

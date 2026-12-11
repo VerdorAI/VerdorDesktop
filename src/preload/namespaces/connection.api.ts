@@ -13,12 +13,19 @@ import { ipcRenderer, type IpcRendererEvent } from 'electron';
 import { IPC_EVENTS, IPC_INVOKE } from '../../shared/contracts/channels';
 import type { QuitGuardState, VerdorDesktopApi } from '../../shared/contracts/desktop-api';
 import type {
+  CheckHarnessCatalogUpdatesInput,
   ConnectionConfig,
   ConnectionState,
   DesktopPreferences,
+  InstallHarnessInput,
+  InstallHarnessStreamEnvelope,
+  LogoutHarnessInput,
   NoticeFrame__Output,
   RemoteNodeProfile,
+  StartHarnessAuthInput,
+  StartHarnessAuthStreamEnvelope,
   StreamErrorEvent,
+  UninstallHarnessInput,
   WarmupHarnessInput,
 } from '../../shared/types';
 
@@ -71,6 +78,15 @@ export type ConnectionPreloadApi = Pick<
   | 'selectFile'
   | 'listHarnesses'
   | 'warmupHarness'
+  | 'installHarnessStreamStart'
+  | 'installHarnessStreamCancel'
+  | 'onHarnessInstallFrame'
+  | 'uninstallHarness'
+  | 'checkHarnessCatalogUpdates'
+  | 'startHarnessAuthStreamStart'
+  | 'startHarnessAuthStreamCancel'
+  | 'onHarnessAuthFrame'
+  | 'logoutHarness'
   | 'onConnectionState'
   | 'onNotice'
   | 'onStreamError'
@@ -105,6 +121,24 @@ export const connectionApi: ConnectionPreloadApi = {
     ipcRenderer.invoke(IPC_INVOKE.nodeListHarnesses, forceProbe),
   warmupHarness: (req: WarmupHarnessInput) =>
     ipcRenderer.invoke(IPC_INVOKE.nodeWarmupHarness, req),
+  installHarnessStreamStart: (req: InstallHarnessInput, requestId?: string) =>
+    ipcRenderer.invoke(IPC_INVOKE.nodeInstallHarnessStart, req, requestId),
+  installHarnessStreamCancel: (requestId: string) =>
+    ipcRenderer.invoke(IPC_INVOKE.nodeInstallHarnessCancel, requestId),
+  onHarnessInstallFrame: (cb) =>
+    subscribeIpcEvent<InstallHarnessStreamEnvelope>(IPC_EVENTS.harnessInstallFrame, cb),
+  uninstallHarness: (req: UninstallHarnessInput) =>
+    ipcRenderer.invoke(IPC_INVOKE.nodeUninstallHarness, req),
+  checkHarnessCatalogUpdates: (req?: CheckHarnessCatalogUpdatesInput) =>
+    ipcRenderer.invoke(IPC_INVOKE.nodeCheckHarnessCatalogUpdates, req),
+  startHarnessAuthStreamStart: (req: StartHarnessAuthInput, requestId?: string) =>
+    ipcRenderer.invoke(IPC_INVOKE.nodeStartHarnessAuthStart, req, requestId),
+  startHarnessAuthStreamCancel: (requestId: string) =>
+    ipcRenderer.invoke(IPC_INVOKE.nodeStartHarnessAuthCancel, requestId),
+  onHarnessAuthFrame: (cb) =>
+    subscribeIpcEvent<StartHarnessAuthStreamEnvelope>(IPC_EVENTS.harnessAuthFrame, cb),
+  logoutHarness: (req: LogoutHarnessInput) =>
+    ipcRenderer.invoke(IPC_INVOKE.nodeLogoutHarness, req),
 
   onConnectionState: (cb) => subscribeIpcEvent<ConnectionState>(IPC_EVENTS.connectionState, cb),
   onNotice: (cb) => subscribeIpcEvent<NoticeFrame__Output>(IPC_EVENTS.noticeFrame, cb),

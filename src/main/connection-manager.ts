@@ -1082,6 +1082,47 @@ export class ConnectionManager extends EventEmitter {
     return this.rpc.warmupHarness(req);
   }
 
+  /** 发起外部编码助手托管安装/升级流。 */
+  public installHarnessStream(
+    req: import('../shared/types').InstallHarnessInput,
+    onEnvelope: (
+      envelope: Omit<import('../shared/types').InstallHarnessStreamEnvelope, 'requestId'>,
+    ) => void,
+  ): { cancel: () => void } {
+    return this.rpc.installHarnessStream(req, onEnvelope);
+  }
+
+  /** 卸载指定外部编码助手托管版本。 */
+  public uninstallHarness(
+    req: import('../shared/types').UninstallHarnessInput,
+  ): Promise<import('../shared/types').UninstallHarnessResponse__Output> {
+    return this.rpc.uninstallHarness(req);
+  }
+
+  /** 检查精选目录最新版本及可升级状态。 */
+  public checkHarnessCatalogUpdates(
+    req?: import('../shared/types').CheckHarnessCatalogUpdatesInput,
+  ): Promise<import('../shared/types').CheckHarnessCatalogUpdatesResponse__Output> {
+    return this.rpc.checkHarnessCatalogUpdates(req);
+  }
+
+  /** 发起外部编码助手流式认证。 */
+  public startHarnessAuthStream(
+    req: import('../shared/types').StartHarnessAuthInput,
+    onEnvelope: (
+      envelope: Omit<import('../shared/types').StartHarnessAuthStreamEnvelope, 'requestId'>,
+    ) => void,
+  ): { cancel: () => void } {
+    return this.rpc.startHarnessAuthStream(req, onEnvelope);
+  }
+
+  /** 退出指定外部编码助手登录态。 */
+  public logoutHarness(
+    req: import('../shared/types').LogoutHarnessInput,
+  ): Promise<import('../shared/types').LogoutHarnessResponse__Output> {
+    return this.rpc.logoutHarness(req);
+  }
+
   /**
    * 经由已连节点调用 `NodeService.CheckDaemonUpdate` 查询服务自身更新状态。
    */

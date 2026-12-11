@@ -195,7 +195,10 @@ export const RollbackRetentionCard: React.FC<RollbackRetentionCardProps> = ({
               onMouseUp={() => void commitValue(draftValue)}
               onTouchEnd={() => void commitValue(draftValue)}
               onKeyUp={() => void commitValue(draftValue)}
-              className="h-1.5 flex-1 cursor-pointer accent-[var(--primary)] disabled:opacity-55"
+              style={{
+                background: `linear-gradient(to right, var(--primary) 0%, var(--primary) ${Math.round((draftValue / MAX_ROLLBACK_CHECKPOINTS_LIMIT) * 100)}%, var(--muted) ${Math.round((draftValue / MAX_ROLLBACK_CHECKPOINTS_LIMIT) * 100)}%, var(--muted) 100%)`,
+              }}
+              className="verdor-slider flex-1 cursor-pointer disabled:opacity-55"
             />
             <span className="font-mono text-[11px] text-muted-foreground tabular">50</span>
           </div>

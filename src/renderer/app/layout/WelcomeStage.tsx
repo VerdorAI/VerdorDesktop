@@ -8,6 +8,7 @@ import { useNavigate } from '@tanstack/react-router';
 import { Compass, History, Laptop, Sparkles, Wrench } from 'lucide-react';
 import type {
   BootstrapAuthRequiredEvent__Output,
+  HarnessAuthMethod__Output,
   HarnessKind,
   SessionSummary__Output,
   TurnAttachmentInput,
@@ -17,9 +18,12 @@ import { BootstrapTimeline, sanitizeBootstrapCopyText } from '@/features/chat-ti
 import {
   ComposerBar,
   applyDraftSkillSelection,
+  buildProviderCatalog,
   isAuthRequiredError,
   type ComposerSubmitOutcome,
+  type NamedProviderEntry,
 } from '@/features/composer/index';
+import { AcpAuthDialog } from '@/features/settings/index';
 import { extractProjectName } from '@/lib/format';
 import {
   clearInlineMotionFilter,
@@ -63,6 +67,7 @@ interface WelcomeDraftSubmitPayload {
   readonly mentions: string[];
   readonly attachments?: TurnAttachmentInput[];
   readonly harnessKind: HarnessKind;
+  readonly providerId?: string;
   readonly modelProvider?: string;
   readonly modelId?: string;
   readonly harnessOptions?: Record<string, string>;
@@ -86,9 +91,11 @@ type BootstrapUiPhase =
   | 'dispatching';
 
 interface PendingAuthGuideState {
+  readonly providerId?: string;
   readonly providerName: string;
   readonly reason: string;
   readonly authUrl?: string;
+  readonly authMethods?: readonly HarnessAuthMethod__Output[];
 }
 
 const HTTP_URL_REGEX = /https?:\/\/[^\s"'<>)]+/i;
@@ -213,13 +220,17 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
     ? sanitizeWorkspaceRpcRoot(draftWorkspaceRoot || sessions[0]?.workspaceRoot)
     : draftSelectedRoot;
 
-  const defaultHarnessKind = React.useMemo<HarnessKind>(() => {
-    const firstAvailable = harnesses.find(
-      (h) => h.available && String(h.kind) !== 'HARNESS_KIND_ACP',
+  const defaultProvider = React.useMemo(() => {
+    const catalog = buildProviderCatalog(harnesses);
+    return (
+      catalog.find((p) => p.available && p.authStatus === 'ready') ??
+      catalog.find((p) => p.authStatus === 'auth_required') ??
+      catalog[0]
     );
-    if (firstAvailable?.kind) return firstAvailable.kind as HarnessKind;
-    return 'HARNESS_KIND_BAMBOO';
   }, [harnesses]);
+
+  const defaultHarnessKind: HarnessKind = defaultProvider?.harnessKind ?? 'HARNESS_KIND_BAMBOO';
+  const defaultProviderId: string = defaultProvider?.providerId ?? 'bamboo';
 
   const setDraftMarkup = React.useCallback(
     (next: string) => {
@@ -229,6 +240,8 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
   );
   const [syncVersion, setSyncVersion] = React.useState(0);
   const [selectedHarness, setSelectedHarness] = React.useState<HarnessKind>(defaultHarnessKind);
+  const [selectedProviderId, setSelectedProviderId] = React.useState<string>(defaultProviderId);
+  const [authDialogOpen, setAuthDialogOpen] = React.useState(false);
   const [bootstrapPhase, setBootstrapPhase] = React.useState<BootstrapUiPhase>('idle');
   const [bootstrapSteps, setBootstrapSteps] = React.useState<readonly BootstrapStepItem[]>([]);
   const [bootstrapFallback, setBootstrapFallback] = React.useState(false);
@@ -348,13 +361,17 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
   }, [setActiveBootstrapHeader, setWelcomeDraftMarkup, settleSubmitOutcome]);
 
   React.useEffect(() => {
-    if (
-      harnesses.length > 0 &&
-      !harnesses.some((h) => h.kind === selectedHarness && h.available)
-    ) {
+    const catalog = buildProviderCatalog(harnesses);
+    const hasSelected = catalog.some(
+      (p) =>
+        p.providerId.toLowerCase() === selectedProviderId.toLowerCase() &&
+        (p.available || p.authStatus === 'auth_required'),
+    );
+    if (catalog.length > 0 && !hasSelected) {
+      setSelectedProviderId(defaultProviderId);
       setSelectedHarness(defaultHarnessKind);
     }
-  }, [defaultHarnessKind, harnesses, selectedHarness]);
+  }, [defaultHarnessKind, defaultProviderId, harnesses, selectedProviderId]);
 
   const projectName = effectiveWorkspaceRoot
     ? extractProjectName(effectiveWorkspaceRoot)
@@ -429,6 +446,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
           workspaceRoot: legacyDaemonMode ? frozen.workspaceRoot : '',
           ...(legacyDaemonMode ? {} : { repoIds: [...frozen.repoIds] }),
           harnessKind: frozen.payload.harnessKind,
+          ...(frozen.payload.providerId ? { providerId: frozen.payload.providerId } : {}),
           ...(frozen.payload.modelProvider ? { modelProvider: frozen.payload.modelProvider } : {}),
           ...(frozen.payload.modelId ? { modelId: frozen.payload.modelId } : {}),
           ...(frozen.payload.harnessOptions &&
@@ -462,9 +480,11 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
               ),
             );
             setAuthGuide({
+              providerId: authEv.providerId || frozen.payload.providerId || selectedProviderId,
               providerName: authEv.providerName || frozen.providerName,
               reason: sanitizeAuthGuideReason(authEv.reason),
               authUrl: authEv.authUrl || extractSafeAuthUrl(authEv.reason),
+              authMethods: authEv.authMethods ?? [],
             });
             setActiveBootstrapHeader({
               title: frozen.title,
@@ -486,6 +506,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                 ),
               );
               setAuthGuide({
+                providerId: frozen.payload.providerId || selectedProviderId,
                 providerName: frozen.providerName,
                 reason: sanitizeAuthGuideReason(err.message),
                 authUrl: extractSafeAuthUrl(err.message),
@@ -712,9 +733,13 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
 
       const rawTitle = text || payload.attachments?.[0]?.name || '附件对话';
       const title = rawTitle.length > 36 ? `${rawTitle.slice(0, 36)}…` : rawTitle;
-      const providerName = resolveHarnessDisplayName(payload.harnessKind, harnesses);
+      const effectivePid = payload.providerId || selectedProviderId;
+      const providerName = resolveHarnessDisplayName(payload.harnessKind, harnesses, effectivePid);
       const frozen: FrozenPendingTurn = {
-        payload,
+        payload: {
+          ...payload,
+          providerId: effectivePid,
+        },
         workspaceRoot: workspace,
         repoIds: [...draftRepoIds],
         title,
@@ -754,7 +779,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
   }, [frozenTurn, launchBootstrapStream]);
 
   const handleOpenSettings = React.useCallback(
-    (section: 'projects' | 'harnesses') => {
+    (section: 'projects' | 'agents') => {
       useUiStore.getState().openSettingsModal(section);
     },
     [],
@@ -802,7 +827,13 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
   }, [connectionStatus]);
 
   const activeProviderDisplayName =
-    frozenTurn?.providerName || resolveHarnessDisplayName(selectedHarness, harnesses);
+    frozenTurn?.providerName ||
+    resolveHarnessDisplayName(selectedHarness, harnesses, selectedProviderId);
+
+  const handleSelectProvider = React.useCallback((provider: NamedProviderEntry) => {
+    setSelectedProviderId(provider.providerId);
+    setSelectedHarness(provider.harnessKind);
+  }, []);
 
   const welcomePlaceholder = isBootstrappingLayout
     ? '会话环境激活中，可点击上方「取消并退回编辑」调整首条消息…'
@@ -818,6 +849,9 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
       reason={authGuide.reason}
       authUrl={authGuide.authUrl}
       busy={bootstrapPhase === 'bootstrapping'}
+      onStartInteractiveAuth={
+        authGuide.providerId ? () => setAuthDialogOpen(true) : undefined
+      }
       onResumeSubmit={handleResumeAuthSubmit}
       onDismiss={handleCancelAndRestoreDraft}
     />
@@ -927,6 +961,8 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
             onDraftMarkupChange={setDraftMarkup}
             selectedHarnessKind={selectedHarness}
             onHarnessChange={setSelectedHarness}
+            selectedProviderId={selectedProviderId}
+            onProviderChange={handleSelectProvider}
             onSubmitDraft={handleSubmitDraft}
             topDockSlot={topDockNode}
             workRimSlot={workRimNode}
@@ -937,7 +973,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
             legacyWorkspaceRoot={effectiveWorkspaceRoot}
             onOpenConnectNodes={handleOpenConnectNodes}
             onOpenProjectSettings={() => handleOpenSettings('projects')}
-            onOpenSettings={() => handleOpenSettings('harnesses')}
+            onOpenSettings={() => handleOpenSettings('agents')}
             className="w-full"
           />
         </div>
@@ -1060,6 +1096,19 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
         manualPath={manualPath}
         onManualPathChange={setManualPath}
         onSubmit={handleConfirmManualPath}
+      />
+
+      <AcpAuthDialog
+        open={authDialogOpen && Boolean(authGuide?.providerId)}
+        onOpenChange={setAuthDialogOpen}
+        providerId={authGuide?.providerId ?? ''}
+        displayName={authGuide?.providerName || activeProviderDisplayName}
+        harnessKind={frozenTurn?.payload.harnessKind ?? selectedHarness}
+        authMethods={authGuide?.authMethods ?? []}
+        onAuthCompleted={() => {
+          setAuthDialogOpen(false);
+          handleResumeAuthSubmit();
+        }}
       />
       </div>
     </section>

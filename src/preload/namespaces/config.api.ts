@@ -40,6 +40,10 @@ export const configApi: ConfigPreloadApi = {
   listProviderPresets: () => ipcRenderer.invoke(IPC_INVOKE.configListProviderPresets),
   resolveModelMetadata: (req) => ipcRenderer.invoke(IPC_INVOKE.configResolveModelMetadata, req),
   updateHarnessConfig: (req) => ipcRenderer.invoke(IPC_INVOKE.configUpdateHarness, req),
+  upsertCustomAcpProvider: (req) =>
+    ipcRenderer.invoke(IPC_INVOKE.configUpsertCustomAcpProvider, req),
+  deleteCustomAcpProvider: (req) =>
+    ipcRenderer.invoke(IPC_INVOKE.configDeleteCustomAcpProvider, req),
   getIdentity: () => ipcRenderer.invoke(IPC_INVOKE.configGetIdentity),
   getDiagnostics: () => ipcRenderer.invoke(IPC_INVOKE.configGetDiagnostics),
 };

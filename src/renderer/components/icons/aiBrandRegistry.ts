@@ -71,6 +71,34 @@ import zhipuColorUrl from '@lobehub/icons-static-svg/icons/zhipu-color.svg?url';
 import zhipuMonoUrl from '@lobehub/icons-static-svg/icons/zhipu.svg?url';
 
 // ==============================
+// 静态精简单色 16x16 currentColor 品牌矢量（缺失于 lobe-icons 的 6 款精选 + 自定义通用）
+// ==============================
+
+function toInlineMonoSvgDataUrl(innerPaths: string): string {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" fill="currentColor">${innerPaths}</svg>`;
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+}
+
+const JETBRAINS_MONO_URL = toInlineMonoSvgDataUrl(
+  '<rect x="1.5" y="1.5" width="13" height="13" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M5.2 4.6h1.6v4.1c0 1.4-.9 2.3-2.3 2.3-.7 0-1.2-.2-1.6-.6l.8-1.1c.2.2.5.4.8.4.5 0 .7-.3.7-.9V4.6zm2.8 6.4h4.2v1.3H8V11z"/>',
+);
+const FACTORY_MONO_URL = toInlineMonoSvgDataUrl(
+  '<path d="M2 13.5V6.8l4.2 2.4V6.8l4.2 2.4V3.5h3.6v10H2zm1.5-1.5h9V5h-.6v6.2L7.7 8.8v2.4L3.5 8.8V12z"/>',
+);
+const AUGMENT_MONO_URL = toInlineMonoSvgDataUrl(
+  '<path d="M8 1.8 14 13.5h-2.2l-1.3-2.7H5.5l-1.3 2.7H2L8 1.8zm0 3.7L6.3 9h3.4L8 5.5z"/>',
+);
+const GITLAB_MONO_URL = toInlineMonoSvgDataUrl(
+  '<path d="M8 14 1.6 9.3c-.3-.2-.4-.6-.3-1l.9-2.9L3.5 1.7c.1-.4.7-.4.8 0l1.2 3.7h5l1.2-3.7c.1-.4.7-.4.8 0l1.3 3.7.9 2.9c.1.4 0 .8-.3 1L8 14z"/>',
+);
+const DIMCODE_MONO_URL = toInlineMonoSvgDataUrl(
+  '<path d="M2.5 3h4.6c3 0 5.4 2.2 5.4 5s-2.4 5-5.4 5H2.5V3zm2 1.8v6.4h2.5c2 0 3.4-1.3 3.4-3.2S9 4.8 7 4.8H4.5z"/><circle cx="13" cy="3.5" r="1.3"/>',
+);
+const FASTAGENT_MONO_URL = toInlineMonoSvgDataUrl(
+  '<path d="M9.4 1.5 3.3 9h4.1l-1 5.5L12.7 7H8.6l.8-5.5z"/>',
+);
+
+// ==============================
 // 导出品牌规范键与资产契约类型
 // ==============================
 
@@ -138,7 +166,20 @@ export type AiBrandId =
   | 'openclaw'
   | 'roocode'
   | 'amp'
-  | 'copilot';
+  | 'copilot'
+  // 新增精选 ACP 品牌（6 款 lobe-icons 懒加载 + 6 款静态 16x16 单色矢量）
+  | 'aws'
+  | 'devin'
+  | 'tencentcloud'
+  | 'qoder'
+  | 'kilocode'
+  | 'langchain'
+  | 'jetbrains'
+  | 'factory'
+  | 'augment'
+  | 'gitlab'
+  | 'dimcode'
+  | 'fastagent';
 
 /** 图标视觉变体：`'color'` 优先彩标（无彩标自动回退单色），`'mono'` 强制单色 `currentColor`。 */
 export type AiBrandVariant = 'color' | 'mono';
@@ -574,6 +615,83 @@ export const AI_BRAND_REGISTRY: Readonly<Record<AiBrandId, AiBrandAssetEntry>> =
     tier: 2,
     loadMono: () => import('@lobehub/icons-static-svg/icons/copilot.svg?url'),
     loadColor: () => import('@lobehub/icons-static-svg/icons/copilot-color.svg?url'),
+  },
+  aws: {
+    id: 'aws',
+    displayName: 'AWS',
+    tier: 2,
+    loadMono: () => import('@lobehub/icons-static-svg/icons/aws.svg?url'),
+    loadColor: () => import('@lobehub/icons-static-svg/icons/aws-color.svg?url'),
+  },
+  devin: {
+    id: 'devin',
+    displayName: 'Devin',
+    tier: 2,
+    loadMono: () => import('@lobehub/icons-static-svg/icons/devin.svg?url'),
+    loadColor: () => import('@lobehub/icons-static-svg/icons/devin-color.svg?url'),
+  },
+  tencentcloud: {
+    id: 'tencentcloud',
+    displayName: 'Codebuddy Code',
+    tier: 2,
+    loadMono: () => import('@lobehub/icons-static-svg/icons/tencentcloud.svg?url'),
+    loadColor: () => import('@lobehub/icons-static-svg/icons/tencentcloud-color.svg?url'),
+  },
+  qoder: {
+    id: 'qoder',
+    displayName: 'Qoder',
+    tier: 2,
+    loadMono: () => import('@lobehub/icons-static-svg/icons/qoder.svg?url'),
+    loadColor: () => import('@lobehub/icons-static-svg/icons/qoder-color.svg?url'),
+  },
+  kilocode: {
+    id: 'kilocode',
+    displayName: 'Kilo Code',
+    tier: 2,
+    loadMono: () => import('@lobehub/icons-static-svg/icons/kilocode.svg?url'),
+  },
+  langchain: {
+    id: 'langchain',
+    displayName: 'LangChain',
+    tier: 2,
+    loadMono: () => import('@lobehub/icons-static-svg/icons/langchain.svg?url'),
+    loadColor: () => import('@lobehub/icons-static-svg/icons/langchain-color.svg?url'),
+  },
+  jetbrains: {
+    id: 'jetbrains',
+    displayName: 'JetBrains Junie',
+    tier: 1,
+    monoUrl: JETBRAINS_MONO_URL,
+  },
+  factory: {
+    id: 'factory',
+    displayName: 'Factory Droid',
+    tier: 1,
+    monoUrl: FACTORY_MONO_URL,
+  },
+  augment: {
+    id: 'augment',
+    displayName: 'Auggie CLI',
+    tier: 1,
+    monoUrl: AUGMENT_MONO_URL,
+  },
+  gitlab: {
+    id: 'gitlab',
+    displayName: 'GitLab Duo',
+    tier: 1,
+    monoUrl: GITLAB_MONO_URL,
+  },
+  dimcode: {
+    id: 'dimcode',
+    displayName: 'DimCode',
+    tier: 1,
+    monoUrl: DIMCODE_MONO_URL,
+  },
+  fastagent: {
+    id: 'fastagent',
+    displayName: 'fast-agent',
+    tier: 1,
+    monoUrl: FASTAGENT_MONO_URL,
   },
 });
 

@@ -3,7 +3,10 @@
  */
 
 import * as React from 'react';
+import { m } from 'motion/react';
+import { EASE_OUT_EXPO, REDUCED_FADE_MAX_MS, TRANSITION_INSTANT } from '@/lib/motion';
 import { cn } from '@/lib/utils';
+import { useUiStore } from '@/stores/ui.store';
 
 // ==============================
 // 导出分组卡片与设置行原语
@@ -48,13 +51,13 @@ export const SettingsGroupCard: React.FC<SettingsGroupCardProps> = ({
       data-slot={dataSlot}
       data-settings-row-id={rowId}
       className={cn(
-        'overflow-hidden rounded-lg border border-border bg-card divide-y divide-border',
+        'overflow-hidden rounded-lg border border-border/80 bg-card divide-y divide-border/70 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]',
         focused && 'settings-row-focus-pulse',
         className,
       )}
     >
       {hasHeader ? (
-        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 bg-secondary/35 px-5 py-3">
           <div className="min-w-0 flex-1">
             {title ? <div className="text-[14px] font-medium text-foreground">{title}</div> : null}
             {description ? (
@@ -109,7 +112,7 @@ export const SettingsRow: React.FC<SettingsRowProps> = ({
     data-slot={dataSlot}
     data-settings-row-id={rowId}
     className={cn(
-      'px-4 py-3.5',
+      'px-5 py-3.5',
       vertical
         ? 'space-y-3'
         : 'flex flex-wrap items-center justify-between gap-3',
@@ -243,3 +246,87 @@ export const SettingsSwitch: React.FC<SettingsSwitchProps> = ({
   </button>
 );
 SettingsSwitch.displayName = 'SettingsSwitch';
+
+// ==============================
+// 导出渐进披露条件子行原语
+// ==============================
+
+/** {@link SettingsConditionalSubRow} 组件属性。 */
+export interface SettingsConditionalSubRowProps {
+  /** 是否展开显示子设置行。 */
+  readonly open: boolean;
+  /** 可选定位行标识，用于搜索跳转滚动与脉冲高亮。 */
+  readonly rowId?: string;
+  /** 是否处于搜索命中聚焦态。 */
+  readonly focused?: boolean;
+  /** 可选稳定测试/定位标记。 */
+  readonly dataSlot?: string;
+  /** 展开时渲染的子设置内容。 */
+  readonly children: React.ReactNode;
+  /** 是否在内容左侧显示从属缩进竖线（默认为 `true`，整行横排工具条可设为 `false`）。 */
+  readonly indented?: boolean;
+  /** 可选额外样式类名。 */
+  readonly className?: string;
+}
+
+/**
+ * `[Renderer]` 渐进披露条件子设置行（遵循 `design/0045` §5.3）。
+ *
+ * @remarks
+ * 仅在父项开启或命中特定模式时展示次级参数（如悬浮看板尺寸滑块、Cookie 授权子开关），
+ * 通过温和左缩进与细竖线表达从属层级，并严格遵守全局三档动效策略。
+ */
+export const SettingsConditionalSubRow: React.FC<SettingsConditionalSubRowProps> = ({
+  open,
+  rowId,
+  focused = false,
+  dataSlot,
+  children,
+  indented = true,
+  className,
+}) => {
+  const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
+
+  if (!open) return null;
+
+  const motionProps =
+    resolvedMotionMode === 'off'
+      ? {
+          initial: false as const,
+          animate: { opacity: 1, y: 0 },
+          transition: TRANSITION_INSTANT,
+        }
+      : resolvedMotionMode === 'reduced'
+        ? {
+            initial: { opacity: 0 },
+            animate: { opacity: 1 },
+            transition: { duration: REDUCED_FADE_MAX_MS / 1000, ease: EASE_OUT_EXPO },
+          }
+        : {
+            initial: { opacity: 0, y: -4 },
+            animate: { opacity: 1, y: 0 },
+            transition: { duration: 0.16, ease: EASE_OUT_EXPO },
+          };
+
+  return (
+    <m.div
+      data-slot={dataSlot}
+      data-settings-row-id={rowId}
+      initial={motionProps.initial}
+      animate={motionProps.animate}
+      transition={motionProps.transition}
+      className={cn(
+        'bg-secondary/35 px-5 py-3',
+        focused && 'settings-row-focus-pulse',
+        className,
+      )}
+    >
+      {indented ? (
+        <div className="border-l-2 border-primary/25 pl-3.5">{children}</div>
+      ) : (
+        children
+      )}
+    </m.div>
+  );
+};
+SettingsConditionalSubRow.displayName = 'SettingsConditionalSubRow';

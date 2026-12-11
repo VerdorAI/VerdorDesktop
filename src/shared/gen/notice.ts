@@ -22,6 +22,8 @@ export interface ProtoGrpcType {
         BrowserImportCookiesResponse: MessageTypeDefinition
         CheckDaemonUpdateRequest: MessageTypeDefinition
         CheckDaemonUpdateResponse: MessageTypeDefinition
+        CheckHarnessCatalogUpdatesRequest: MessageTypeDefinition
+        CheckHarnessCatalogUpdatesResponse: MessageTypeDefinition
         CommandAckStatus: EnumTypeDefinition
         DaemonInstallKind: EnumTypeDefinition
         DaemonStatusNotice: MessageTypeDefinition
@@ -36,8 +38,16 @@ export interface ProtoGrpcType {
         GetPluginViewResponse: MessageTypeDefinition
         HandshakeRequest: MessageTypeDefinition
         HandshakeResponse: MessageTypeDefinition
+        HarnessAuthMethod: MessageTypeDefinition
+        HarnessAuthStage: EnumTypeDefinition
+        HarnessAuthState: EnumTypeDefinition
         HarnessCapabilities: MessageTypeDefinition
+        HarnessCatalogTier: EnumTypeDefinition
+        HarnessCatalogVersionEntry: MessageTypeDefinition
+        HarnessGroup: EnumTypeDefinition
         HarnessInfo: MessageTypeDefinition
+        HarnessInstallStage: EnumTypeDefinition
+        HarnessInstallState: EnumTypeDefinition
         HarnessIsolationMode: EnumTypeDefinition
         HarnessKind: EnumTypeDefinition
         ImportCompatibilityItem: MessageTypeDefinition
@@ -48,6 +58,8 @@ export interface ProtoGrpcType {
         InspectExternalPluginResponse: MessageTypeDefinition
         InstallExternalPluginRequest: MessageTypeDefinition
         InstallExternalPluginResponse: MessageTypeDefinition
+        InstallHarnessRequest: MessageTypeDefinition
+        InstallHarnessResponse: MessageTypeDefinition
         InstructionSnapshotMeta: MessageTypeDefinition
         InstructionSource: EnumTypeDefinition
         InvokePluginActionRequest: MessageTypeDefinition
@@ -66,6 +78,8 @@ export interface ProtoGrpcType {
         ListPluginBoardStatusResponse: MessageTypeDefinition
         ListPluginsRequest: MessageTypeDefinition
         ListPluginsResponse: MessageTypeDefinition
+        LogoutHarnessRequest: MessageTypeDefinition
+        LogoutHarnessResponse: MessageTypeDefinition
         NodeService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_NodeServiceClient> & { service: _verdor_core_v1_NodeServiceDefinition }
         NoticeFrame: MessageTypeDefinition
         NoticeHeartbeat: MessageTypeDefinition
@@ -102,10 +116,14 @@ export interface ProtoGrpcType {
         SetPluginTrustRequest: MessageTypeDefinition
         SetPluginTrustResponse: MessageTypeDefinition
         SlashCommandInfo: MessageTypeDefinition
+        StartHarnessAuthRequest: MessageTypeDefinition
+        StartHarnessAuthResponse: MessageTypeDefinition
         SubSessionChangedNotice: MessageTypeDefinition
         TaskScope: EnumTypeDefinition
         TaskStatus: EnumTypeDefinition
         TurnStatus: EnumTypeDefinition
+        UninstallHarnessRequest: MessageTypeDefinition
+        UninstallHarnessResponse: MessageTypeDefinition
         UninstallPluginRequest: MessageTypeDefinition
         UninstallPluginResponse: MessageTypeDefinition
         UpdateDaemonRequest: MessageTypeDefinition

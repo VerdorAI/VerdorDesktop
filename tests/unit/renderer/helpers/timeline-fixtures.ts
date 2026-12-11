@@ -60,6 +60,7 @@ export function makeSessionSummary(
     pendingContextDeltaCount: overrides.pendingContextDeltaCount ?? 0,
     pinned: overrides.pinned ?? false,
     forkedFromSessionId: overrides.forkedFromSessionId ?? '',
+    providerId: overrides.providerId ?? '',
     ...overrides,
   };
 }

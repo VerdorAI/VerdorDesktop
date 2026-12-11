@@ -6,7 +6,11 @@ import type {
   TaskStateChangedEvent__Output,
   ViewportOwnerChangedEvent__Output,
 } from '@shared/types/index';
-import { resolveEndpointFetcher, type ConnectEndpointConfig } from './rpc';
+import {
+  buildConnectBaseHeaders,
+  resolveEndpointFetcher,
+  type ConnectEndpointConfig,
+} from './rpc';
 
 // ==============================
 // 内部订阅传输与 PTY 输出微批
@@ -81,8 +85,7 @@ async function openBackgroundStream(
   const fetcher = resolveEndpointFetcher(endpoint, url);
 
   const payload = JSON.stringify({ taskId, afterOffset });
-  const headers: Record<string, string> = { 'Connect-Protocol-Version': '1' };
-  if (endpoint.bearerToken) headers.Authorization = `Bearer ${endpoint.bearerToken}`;
+  const headers = buildConnectBaseHeaders(endpoint);
 
   const response = await fetcher(url, {
     method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' },

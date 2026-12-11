@@ -1,0 +1,301 @@
+/**
+ * `[Renderer]` 设置悬浮大卡片「模型与服务商」独立分区（`scope: 'device'`，对应 `design/0045`）。
+ *
+ * @remarks
+ * 从旧版「智能体与模型」长页拆分而来，专注承接：
+ * 1. 默认主力模型与默认思考深度快选卡（无可用服务商时温和引导至下方添加）；
+ * 2. {@link ModelProvidersCard}（Write-Only 模型服务商与 API 密钥管理卡）；
+ * 3. 底部静态安全承诺提示条（零明文回显）。
+ *
+ * 严格遵循 `incidents/0008` 跨节点竞态守卫：活跃节点切换时通过 `key={nodeKey}` 与
+ * `(activeNodeKeyRef, summaryGenRef)` 双重隔离作废迟到回包。
+ */
+
+import * as React from 'react';
+import { Lock, Plus, SlidersHorizontal } from 'lucide-react';
+import type {
+  GetConfigSummaryResponse__Output,
+  ModelProviderSummary__Output,
+} from '@shared/types/index';
+import { Button } from '@/components/ui';
+import { getVerdorClient } from '@/platform/runtime';
+import { useConnectionStore } from '@/stores/connection.store';
+import { useUiStore } from '@/stores/ui.store';
+import { ModelProvidersCard } from '../components/ModelProvidersCard';
+import {
+  BAMBOO_THINKING_OPTIONS,
+  isProviderReady,
+  normalizeBambooThinkingLevel,
+  type BambooThinkingLevel,
+} from '../components/modelProviderUtils';
+import {
+  SettingsGroupCard,
+  SettingsSegmentedControl,
+} from '../components/SettingRow';
+
+// ==============================
+// 导出属性契约与模型服务商分区组件
+// ==============================
+
+/** {@link ModelsProvidersSection} 组件输入属性。 */
+export interface ModelsProvidersSectionProps {
+  /** 可选：来自跨分组搜索或外部入口的定位聚焦行标识。 */
+  readonly focusRowId?: string | null;
+}
+
+/**
+ * `[Renderer]` 设置大卡片「模型与服务商」独立分区。
+ */
+export const ModelsProvidersSection: React.FC<ModelsProvidersSectionProps> = ({ focusRowId }) => {
+  const activeNodeId = useConnectionStore((s) => s.activeNodeId);
+  const endpointAddress = useConnectionStore((s) => s.connection.endpointAddress);
+  const nodeKey = activeNodeId || endpointAddress || 'default';
+  const pushToast = useUiStore((s) => s.pushToast);
+
+  const [summary, setSummary] = React.useState<GetConfigSummaryResponse__Output | null>(null);
+  const [summaryLoading, setSummaryLoading] = React.useState(false);
+  const [summaryError, setSummaryError] = React.useState<string | null>(null);
+  const [openCreateSignal, setOpenCreateSignal] = React.useState(0);
+  const [savingDefaults, setSavingDefaults] = React.useState(false);
+
+  const summaryGenRef = React.useRef(0);
+  const activeNodeKeyRef = React.useRef(nodeKey);
+
+  const fetchSummary = React.useCallback(async () => {
+    const gen = ++summaryGenRef.current;
+    const expectedNodeKey = activeNodeKeyRef.current;
+    setSummaryLoading(true);
+    setSummaryError(null);
+    try {
+      const data = await getVerdorClient().getConfigSummary();
+      if (summaryGenRef.current !== gen || activeNodeKeyRef.current !== expectedNodeKey) return;
+      setSummary(data);
+    } catch (err) {
+      if (summaryGenRef.current !== gen || activeNodeKeyRef.current !== expectedNodeKey) return;
+      setSummaryError(err instanceof Error ? err.message : String(err));
+    } finally {
+      if (summaryGenRef.current === gen && activeNodeKeyRef.current === expectedNodeKey) {
+        setSummaryLoading(false);
+      }
+    }
+  }, []);
+
+  React.useEffect(() => {
+    activeNodeKeyRef.current = nodeKey;
+    summaryGenRef.current += 1;
+    setSummary(null);
+    setSummaryError(null);
+    setSavingDefaults(false);
+    void fetchSummary();
+    return () => {
+      summaryGenRef.current += 1;
+    };
+  }, [fetchSummary, nodeKey]);
+
+  const handleConfigMutated = React.useCallback(
+    (nextSummary?: GetConfigSummaryResponse__Output) => {
+      if (nextSummary) {
+        setSummary(nextSummary);
+      } else {
+        void fetchSummary();
+      }
+      void useConnectionStore
+        .getState()
+        .refreshHarnesses(true)
+        .catch(() => {});
+    },
+    [fetchSummary],
+  );
+
+  const readyProviders = React.useMemo<ModelProviderSummary__Output[]>(() => {
+    const list = summary?.providers ?? [];
+    return list.filter(isProviderReady);
+  }, [summary]);
+
+  const hasReadyProvider = readyProviders.length > 0;
+  const currentCompositeModel =
+    summary?.defaultProvider && summary?.defaultModel
+      ? `${summary.defaultProvider}::${summary.defaultModel}`
+      : '';
+  const thinkingLevel = normalizeBambooThinkingLevel(summary?.defaultThinkingLevel);
+
+  const handleChangeDefaultModel = React.useCallback(
+    async (composite: string) => {
+      const sepIdx = composite.indexOf('::');
+      if (sepIdx <= 0 || savingDefaults) return;
+      const defaultProvider = composite.slice(0, sepIdx);
+      const defaultModel = composite.slice(sepIdx + 2);
+      const gen = ++summaryGenRef.current;
+      const expectedNodeKey = activeNodeKeyRef.current;
+      setSavingDefaults(true);
+      try {
+        const updated = await getVerdorClient().updateSettings({
+          defaultProvider,
+          defaultModel,
+        });
+        if (summaryGenRef.current !== gen || activeNodeKeyRef.current !== expectedNodeKey) return;
+        handleConfigMutated(updated);
+        pushToast(`已将默认主力模型切换为 ${defaultModel}`);
+      } catch (err) {
+        if (summaryGenRef.current !== gen || activeNodeKeyRef.current !== expectedNodeKey) return;
+        pushToast(err instanceof Error ? err.message : '保存默认模型失败', 'error');
+      } finally {
+        if (summaryGenRef.current === gen && activeNodeKeyRef.current === expectedNodeKey) {
+          setSavingDefaults(false);
+        }
+      }
+    },
+    [handleConfigMutated, pushToast, savingDefaults],
+  );
+
+  const handleChangeThinkingLevel = React.useCallback(
+    async (nextLevel: BambooThinkingLevel) => {
+      if (savingDefaults || nextLevel === thinkingLevel) return;
+      const gen = ++summaryGenRef.current;
+      const expectedNodeKey = activeNodeKeyRef.current;
+      setSavingDefaults(true);
+      try {
+        const updated = await getVerdorClient().updateSettings({
+          defaultThinkingLevel: nextLevel,
+        });
+        if (summaryGenRef.current !== gen || activeNodeKeyRef.current !== expectedNodeKey) return;
+        handleConfigMutated(updated);
+        pushToast('已更新默认思考深度');
+      } catch (err) {
+        if (summaryGenRef.current !== gen || activeNodeKeyRef.current !== expectedNodeKey) return;
+        pushToast(err instanceof Error ? err.message : '保存思考深度失败', 'error');
+      } finally {
+        if (summaryGenRef.current === gen && activeNodeKeyRef.current === expectedNodeKey) {
+          setSavingDefaults(false);
+        }
+      }
+    },
+    [handleConfigMutated, pushToast, savingDefaults, thinkingLevel],
+  );
+
+  return (
+    <div
+      data-slot="settings-section-models"
+      aria-label="模型与服务商"
+      className="flex flex-col gap-5"
+    >
+      {/* 卡片一：默认主力模型与思考深度（2 列紧凑并排卡片，1:1 复刻 design/0045） */}
+      <SettingsGroupCard
+        rowId="settings-row-default-model"
+        focused={focusRowId === 'settings-row-default-model'}
+        dataSlot="settings-default-model-card"
+      >
+        {hasReadyProvider ? (
+          <div className="grid grid-cols-1 items-end gap-4 p-4 sm:grid-cols-2">
+            <div className="flex flex-col gap-1.5">
+              <label
+                htmlFor="settings-default-model-select"
+                className="text-[11.5px] font-medium text-muted-foreground"
+              >
+                主力默认模型
+              </label>
+              <select
+                id="settings-default-model-select"
+                aria-label="主力默认模型"
+                data-slot="settings-default-model-select"
+                value={currentCompositeModel}
+                disabled={summaryLoading || savingDefaults}
+                onChange={(event) => void handleChangeDefaultModel(event.target.value)}
+                className="h-9 w-full rounded-lg border border-border/80 bg-background px-3 text-[13px] font-medium text-foreground tx-fast focus:border-primary/70 focus:outline-none disabled:opacity-55"
+              >
+                {!currentCompositeModel ? (
+                  <option value="">请选择主力模型…</option>
+                ) : null}
+                {readyProviders.map((provider) => (
+                  <optgroup
+                    key={provider.providerId}
+                    label={provider.displayName || provider.providerId}
+                  >
+                    {(provider.models ?? []).map((model) => (
+                      <option
+                        key={`${provider.providerId}::${model.id}`}
+                        value={`${provider.providerId}::${model.id}`}
+                      >
+                        {model.name || model.id}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <span className="text-[11.5px] font-medium text-muted-foreground">
+                默认思考深度
+              </span>
+              <SettingsSegmentedControl
+                value={thinkingLevel}
+                options={BAMBOO_THINKING_OPTIONS}
+                onChange={(next) => void handleChangeThinkingLevel(next)}
+                ariaLabel="默认思考深度"
+                className="grid h-9 w-full grid-cols-4 items-center p-1"
+              />
+            </div>
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
+            <div className="flex min-w-0 flex-1 items-center gap-2.5">
+              <span
+                aria-hidden="true"
+                className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg border border-border/80 bg-secondary text-muted-foreground"
+              >
+                <SlidersHorizontal className="size-4" strokeWidth={1.75} />
+              </span>
+              <div className="min-w-0">
+                <div className="text-[13.5px] font-medium text-foreground">
+                  尚未配置可用的模型服务商
+                </div>
+                <div className="mt-0.5 text-[12px] text-muted-foreground">
+                  在下方添加至少一个服务商与密钥后，即可在此指定默认主力模型与思考深度。
+                </div>
+              </div>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              data-slot="settings-models-quick-add-btn"
+              onClick={() => setOpenCreateSignal((n) => n + 1)}
+            >
+              <Plus className="size-3.5" strokeWidth={1.75} />
+              <span>添加服务商</span>
+            </Button>
+          </div>
+        )}
+      </SettingsGroupCard>
+
+      {/* 卡片二：模型服务商与 API 密钥管理卡（Write-Only） */}
+      <ModelProvidersCard
+        key={`providers-${nodeKey}`}
+        nodeKey={nodeKey}
+        summary={summary}
+        loading={summaryLoading}
+        loadError={summaryError}
+        focused={
+          focusRowId === 'settings-row-model-providers' ||
+          focusRowId === 'settings-row-models-summary'
+        }
+        openCreateSignal={openCreateSignal}
+        onRetryLoad={() => void fetchSummary()}
+        onConfigMutated={() => handleConfigMutated()}
+      />
+
+      {/* 底部安全承诺静谧提示条 */}
+      <div
+        data-slot="settings-models-security-note"
+        className="flex items-center gap-2 rounded-lg border border-border/80 bg-secondary/45 px-3.5 py-2.5 text-[12px] text-muted-foreground"
+      >
+        <Lock className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} aria-hidden="true" />
+        <span>
+          所有 API 密钥仅在当前设备上安全落盘保存，界面仅以脱敏状态展示且永不回显明文。
+        </span>
+      </div>
+    </div>
+  );
+};
+ModelsProvidersSection.displayName = 'ModelsProvidersSection';

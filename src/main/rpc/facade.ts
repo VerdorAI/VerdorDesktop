@@ -4,12 +4,17 @@ import type {
   AttachProjectMountResult,
   BackgroundTaskSummary__Output,
   CheckDaemonUpdateResponse__Output,
+  CheckHarnessCatalogUpdatesInput,
+  CheckHarnessCatalogUpdatesResponse__Output,
   ControlBackgroundResponse__Output,
   CreateProjectInput,
   CreateSessionInput,
   CreateSessionStreamEnvelope,
+  CustomAcpProviderSummary__Output,
   DaemonBrowserCookieEntry,
   DaemonBrowserImportCookiesResult,
+  DeleteCustomAcpProviderInput,
+  DeleteCustomAcpProviderResponse__Output,
   DeleteModelProviderInput,
   DeleteModelProviderResponse__Output,
   DeleteProjectInput,
@@ -34,6 +39,14 @@ import type {
   HandshakeResponse__Output,
   HarnessConfigSummary__Output,
   HarnessInfo__Output,
+  InstallHarnessInput,
+  InstallHarnessStreamEnvelope,
+  LogoutHarnessInput,
+  LogoutHarnessResponse__Output,
+  StartHarnessAuthInput,
+  StartHarnessAuthStreamEnvelope,
+  UninstallHarnessInput,
+  UninstallHarnessResponse__Output,
   WarmupHarnessInput,
   WarmupHarnessResponse__Output,
   InspectExternalPluginInput,
@@ -98,6 +111,7 @@ import type {
   UpdateDaemonResponse__Output,
   UpdateSessionMetadataInput,
   UpdateSettingsInput,
+  UpsertCustomAcpProviderInput,
   UpsertModelProviderInput,
   UpsertTagDefinitionInput,
   UpdateHarnessConfigInput,
@@ -417,6 +431,48 @@ export class VerdorRpcFacade extends EventEmitter {
     nodeId?: string,
   ): Promise<WarmupHarnessResponse__Output> {
     return this.nodeService.warmupHarness(req, nodeId);
+  }
+
+  /** 发起外部编码助手托管安装/升级流，详见 {@link NodeRpcService.installHarnessStream}。 */
+  public installHarnessStream(
+    req: InstallHarnessInput,
+    onEnvelope: (envelope: Omit<InstallHarnessStreamEnvelope, 'requestId'>) => void,
+    nodeId?: string,
+  ): { cancel: () => void } {
+    return this.nodeService.installHarnessStream(req, onEnvelope, nodeId);
+  }
+
+  /** 卸载指定外部编码助手托管版本，详见 {@link NodeRpcService.uninstallHarness}。 */
+  public uninstallHarness(
+    req: UninstallHarnessInput,
+    nodeId?: string,
+  ): Promise<UninstallHarnessResponse__Output> {
+    return this.nodeService.uninstallHarness(req, nodeId);
+  }
+
+  /** 检查精选目录最新版本及可升级状态，详见 {@link NodeRpcService.checkHarnessCatalogUpdates}。 */
+  public checkHarnessCatalogUpdates(
+    req?: CheckHarnessCatalogUpdatesInput,
+    nodeId?: string,
+  ): Promise<CheckHarnessCatalogUpdatesResponse__Output> {
+    return this.nodeService.checkHarnessCatalogUpdates(req, nodeId);
+  }
+
+  /** 发起外部编码助手流式认证，详见 {@link NodeRpcService.startHarnessAuthStream}。 */
+  public startHarnessAuthStream(
+    req: StartHarnessAuthInput,
+    onEnvelope: (envelope: Omit<StartHarnessAuthStreamEnvelope, 'requestId'>) => void,
+    nodeId?: string,
+  ): { cancel: () => void } {
+    return this.nodeService.startHarnessAuthStream(req, onEnvelope, nodeId);
+  }
+
+  /** 退出指定外部编码助手登录态，详见 {@link NodeRpcService.logoutHarness}。 */
+  public logoutHarness(
+    req: LogoutHarnessInput,
+    nodeId?: string,
+  ): Promise<LogoutHarnessResponse__Output> {
+    return this.nodeService.logoutHarness(req, nodeId);
   }
 
   /** 经由已连 Daemon 查询其自身可用版本更新，详见 {@link NodeRpcService.checkDaemonUpdate}。 */
@@ -777,6 +833,22 @@ export class VerdorRpcFacade extends EventEmitter {
     nodeId?: string,
   ): Promise<ModelProviderSummary__Output> {
     return this.configService.upsertModelProvider(req, nodeId);
+  }
+
+  /** 新增或更新自定义外部编码助手，详见 {@link ConfigRpcService.upsertCustomAcpProvider}。 */
+  public upsertCustomAcpProvider(
+    req: UpsertCustomAcpProviderInput,
+    nodeId?: string,
+  ): Promise<CustomAcpProviderSummary__Output> {
+    return this.configService.upsertCustomAcpProvider(req, nodeId);
+  }
+
+  /** 删除指定自定义外部编码助手，详见 {@link ConfigRpcService.deleteCustomAcpProvider}。 */
+  public deleteCustomAcpProvider(
+    req: DeleteCustomAcpProviderInput,
+    nodeId?: string,
+  ): Promise<DeleteCustomAcpProviderResponse__Output> {
+    return this.configService.deleteCustomAcpProvider(req, nodeId);
   }
 
   /** 删除指定模型服务商及其关联凭据，详见 {@link ConfigRpcService.deleteModelProvider}。 */

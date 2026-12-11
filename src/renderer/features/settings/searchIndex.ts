@@ -1,8 +1,9 @@
 /**
- * `[Renderer]` 设置悬浮大卡片 3 组 8 大分类元数据目录与跨分组即时搜索索引。
+ * `[Renderer]` 设置中心 V2 的 4 组 10 项分类元数据目录与跨 10 域即时搜索索引（`design/0045`）。
  *
  * @remarks
- * 对应设计与规范见 `design/0024`、`design/0025`、`design/0030`、`design/0036` 与 `spec/0007`。
+ * 对应设计与规范见 `design/0045`、`design/0024`、`design/0025`、`design/0030`、`design/0036`、
+ * `design/0040`、`design/0042` 与 `spec/0007`。
  */
 
 import type { PlatformCapabilities } from '@/platform/capabilities';
@@ -10,84 +11,117 @@ import type { SettingsSectionId } from '@/stores/ui.store';
 import type { SettingsNavSectionMeta, SettingsSearchItem } from './types';
 
 // ==============================
-// 导出 3 组 8 大分类元数据目录
+// 导出 4 组 10 项分类元数据目录
 // ==============================
 
-/** 设置悬浮大卡片左侧导览的 3 组 8 大一级分类有序清单（基于 `design/0025` 并按 `design/0024` 独立拆出字体设置）。 */
+/** 设置中心 V2 左侧导览的 4 组 10 项一级分类有序清单（严格区分 `'app'` 与 `'device'` 作用域）。 */
 export const SETTINGS_NAV_SECTIONS: readonly SettingsNavSectionMeta[] = Object.freeze([
+  // 1. 偏好与视觉（本机生效）
   {
     id: 'appearance',
     group: 'preferences',
     groupLabel: '偏好与视觉',
-    title: '通用与外观',
-    subtitle: '界面主题、动效节奏、实况看板形态与对话阅读排版',
+    scope: 'app',
+    title: '外观与布局',
+    subtitle: '自定义界面明暗主题、对话主区风格、实况看板布局与交互动效节奏',
     icon: 'palette',
   },
   {
-    id: 'fonts',
+    id: 'typography',
     group: 'preferences',
     groupLabel: '偏好与视觉',
-    title: '字体设置',
-    subtitle: '软件界面、对话内容与代码三域字体独立配置及即时预览',
+    scope: 'app',
+    title: '字体与排版',
+    subtitle: '一屏实时预览界面、对话长文与代码三域字体及 Markdown 排版节奏',
     icon: 'type',
   },
   {
-    id: 'projects',
-    group: 'workspace',
-    groupLabel: '工作区与能力',
-    title: '项目库',
-    subtitle: '管理已授权给智能体访问的本地项目文件夹',
-    icon: 'folder-open',
-  },
-  {
-    id: 'harnesses',
-    group: 'workspace',
-    groupLabel: '工作区与能力',
-    title: '智能体与模型',
-    subtitle: 'Bamboo 内置能力、模型服务商与密钥、外部智能体隔离与能力对比',
-    icon: 'bot',
-  },
-  {
-    id: 'extensions',
-    group: 'workspace',
-    groupLabel: '工作区与能力',
-    title: '插件、MCP 与指令',
-    subtitle: '插件权限信任、MCP 工具集、托管技能与全局指令来源',
-    icon: 'puzzle',
-  },
-  {
-    id: 'devices',
-    group: 'system',
-    groupLabel: '系统与连接',
-    title: '设备与连接',
-    subtitle: '本机服务运行方式、执行设备切换与 VerdorHub',
-    icon: 'laptop',
-  },
-  {
     id: 'shortcuts',
-    group: 'system',
-    groupLabel: '系统与连接',
+    group: 'preferences',
+    groupLabel: '偏好与视觉',
+    scope: 'app',
     title: '快捷键',
     subtitle: '点击任意键帽录制自定义组合键，自动检测冲突并支持一键还原',
     icon: 'keyboard',
   },
+
+  // 2. 模型与能力（设备专属）
+  {
+    id: 'models',
+    group: 'models_agents',
+    groupLabel: '模型与能力',
+    scope: 'device',
+    title: '模型与服务商',
+    subtitle: '安全托管各家模型接口与 API 密钥，客户端本地不保存任何明文凭据',
+    icon: 'key-round',
+  },
+  {
+    id: 'agents',
+    group: 'models_agents',
+    groupLabel: '模型与能力',
+    scope: 'device',
+    title: '智能体引擎',
+    subtitle: '管理内置 Bamboo 高阶能力、外部智能体隔离策略与各引擎能力支持',
+    icon: 'bot',
+  },
+  {
+    id: 'extensions',
+    group: 'models_agents',
+    groupLabel: '模型与能力',
+    scope: 'device',
+    title: '插件、MCP 与指令',
+    subtitle: '统一管理扩展组件权限信任、MCP 工具网关、托管技能与全局协作规则',
+    icon: 'puzzle',
+  },
+
+  // 3. 工作区与数据（设备专属）
+  {
+    id: 'projects',
+    group: 'workspace_data',
+    groupLabel: '工作区与数据',
+    scope: 'device',
+    title: '项目与工作树',
+    subtitle: '管理授权给智能体访问的本地项目目录，以及隔离工作树的自动回收配额',
+    icon: 'folder-git-2',
+  },
+  {
+    id: 'conversations',
+    group: 'workspace_data',
+    groupLabel: '工作区与数据',
+    scope: 'device',
+    title: '对话、回退与隐私',
+    subtitle: '控制对话检查点保留深度、闲置归档周期与公网链接预览的隐私边界',
+    icon: 'history',
+  },
+
+  // 4. 系统与设备（本机管理）
+  {
+    id: 'devices',
+    group: 'system',
+    groupLabel: '系统与设备',
+    scope: 'app',
+    title: '设备与连接',
+    subtitle: '管理本机服务运行方式、远端执行设备切换与 VerdorHub 端到端加密中继',
+    icon: 'laptop',
+  },
   {
     id: 'about',
     group: 'system',
-    groupLabel: '系统与连接',
+    groupLabel: '系统与设备',
+    scope: 'app',
     title: '关于与更新',
-    subtitle: '应用版本、更新频道、双栖服务升级与系统诊断',
+    subtitle: '查看桌面端与已连设备服务双轨版本、切换更新频道或按需进入系统诊断',
     icon: 'info',
   },
 ]);
 
 // ==============================
-// 导出跨 8 域声明式检索索引
+// 导出跨 10 域声明式检索索引
 // ==============================
 
-/** 覆盖全 8 大设置域的声明式搜索条目索引，按运行时能力动态裁剪后供即时检索。 */
+/** 覆盖全 10 大设置域的声明式搜索条目索引，按运行时能力动态裁剪后供即时检索。 */
 export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchItem[] = Object.freeze([
-  // 1. 通用与外观
+  // 01. 外观与布局
   {
     id: 'appearance-theme',
     sectionId: 'appearance',
@@ -95,49 +129,6 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchItem[] = Object.freez
     title: '界面主题',
     description: '日和浅色 / 墨竹暗色 / 跟随系统',
     keywords: ['主题', '暗色', '浅色', '墨竹', '日和', '外观', 'dark', 'light', 'system', 'theme'],
-  },
-  {
-    id: 'appearance-motion',
-    sectionId: 'appearance',
-    rowId: 'settings-row-motion',
-    title: '动效档位',
-    description: '标准 / 精简 / 关闭 / 跟随系统',
-    keywords: ['动效', '动画', '过渡', '减弱', '关闭', 'motion', 'reduced', 'animation'],
-  },
-  {
-    id: 'appearance-board-placement',
-    sectionId: 'appearance',
-    rowId: 'settings-row-board-placement',
-    title: '实况看板形态',
-    description: '内部看板 / 悬浮看板',
-    keywords: [
-      '看板',
-      '实况看板',
-      '内部看板',
-      '悬浮看板',
-      '停靠右侧',
-      '外部悬浮',
-      'board',
-      'kanban',
-      'floating',
-      'embedded',
-    ],
-  },
-  {
-    id: 'appearance-web-preview',
-    sectionId: 'appearance',
-    rowId: 'settings-row-web-preview',
-    title: '公网链接自动预览',
-    description: '悬停或展示对话中的公网链接时自动获取网页摘要卡片',
-    keywords: ['链接', '预览', '公网', '摘要', '网页', 'link', 'preview', 'opengraph', 'url'],
-  },
-  {
-    id: 'appearance-browser-internal-cookies',
-    sectionId: 'appearance',
-    rowId: 'settings-row-browser-internal-cookies',
-    title: '允许使用内置浏览器 Cookie',
-    description: '链接摘要预览访问同域受保护页面时复用内置浏览器登录态（默认关闭）',
-    keywords: ['cookie', 'cookies', '登录态', '浏览器', '预览', '凭据', 'browser', 'auth'],
   },
   {
     id: 'appearance-chat-stage-style',
@@ -160,8 +151,39 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchItem[] = Object.freez
     ],
   },
   {
-    id: 'appearance-markdown-preset',
+    id: 'appearance-board-placement',
     sectionId: 'appearance',
+    rowId: 'settings-row-board-placement',
+    title: '实况看板形态与尺寸',
+    description: '内部看板 / 悬浮看板（含覆盖高度与悬浮列宽调节）',
+    keywords: [
+      '看板',
+      '实况看板',
+      '内部看板',
+      '悬浮看板',
+      '停靠右侧',
+      '外部悬浮',
+      '高度',
+      '列宽',
+      'board',
+      'kanban',
+      'floating',
+      'embedded',
+    ],
+  },
+  {
+    id: 'appearance-motion',
+    sectionId: 'appearance',
+    rowId: 'settings-row-motion',
+    title: '动效档位',
+    description: '标准 / 精简 / 关闭 / 跟随系统（含行内动效试演）',
+    keywords: ['动效', '动画', '过渡', '减弱', '关闭', 'motion', 'reduced', 'animation'],
+  },
+
+  // 02. 字体与排版
+  {
+    id: 'typography-markdown-preset',
+    sectionId: 'typography',
     rowId: 'settings-row-markdown-preset',
     title: '排版风格',
     description: '清朗现代 / 纸墨书卷 / 紧凑工程',
@@ -177,26 +199,24 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchItem[] = Object.freez
     ],
   },
   {
-    id: 'appearance-markdown-scale',
-    sectionId: 'appearance',
+    id: 'typography-markdown-scale',
+    sectionId: 'typography',
     rowId: 'settings-row-markdown-scale',
     title: '阅读字号',
     description: '紧凑 / 标准 / 舒展',
     keywords: ['阅读', '字号', '正文字号', '大小', '舒展', '紧凑', 'reading', 'scale', 'size'],
   },
   {
-    id: 'appearance-markdown-streaming',
-    sectionId: 'appearance',
+    id: 'typography-markdown-streaming',
+    sectionId: 'typography',
     rowId: 'settings-row-markdown-streaming',
     title: '流式呈现',
     description: '柔和流式 / 即时直出',
     keywords: ['流式', '呈现', '输出', '直出', 'streaming', 'smooth', 'instant'],
   },
-
-  // 2. 字体设置
   {
     id: 'fonts-ui',
-    sectionId: 'fonts',
+    sectionId: 'typography',
     rowId: 'settings-row-font-ui',
     title: '软件界面字体',
     description: '配置导航栏、标题栏与界面控件的显示字体',
@@ -204,7 +224,7 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchItem[] = Object.freez
   },
   {
     id: 'fonts-prose',
-    sectionId: 'fonts',
+    sectionId: 'typography',
     rowId: 'settings-row-font-prose',
     title: '对话输出内容字体',
     description: '配置助手正文与长文阅读区域的字体',
@@ -223,7 +243,7 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchItem[] = Object.freez
   },
   {
     id: 'fonts-code',
-    sectionId: 'fonts',
+    sectionId: 'typography',
     rowId: 'settings-row-font-code',
     title: '代码字体',
     description: '配置代码块、对比视图、文件树与终端的等宽字体',
@@ -242,7 +262,7 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchItem[] = Object.freez
   },
   {
     id: 'fonts-code-scale',
-    sectionId: 'fonts',
+    sectionId: 'typography',
     rowId: 'settings-row-code-scale',
     title: '代码字号',
     description: '紧凑 (11px) / 标准 (12px) / 舒展 (13px)，联动代码块、终端与文件列表',
@@ -250,7 +270,7 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchItem[] = Object.freez
   },
   {
     id: 'fonts-code-ligatures',
-    sectionId: 'fonts',
+    sectionId: 'typography',
     rowId: 'settings-row-code-ligatures',
     title: '代码连字',
     description: '将 =>、!==、>= 等编程运算符渲染为连字符号',
@@ -258,55 +278,47 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchItem[] = Object.freez
   },
   {
     id: 'fonts-reset',
-    sectionId: 'fonts',
+    sectionId: 'typography',
     rowId: 'settings-row-font-reset',
     title: '恢复全部默认字体',
     description: '将界面、对话与代码三域字体及代码排版细节还原为默认配置',
     keywords: ['恢复默认', '重置字体', '还原', 'reset', 'default', 'fonts'],
   },
 
-  // 3. 项目库
+  // 03. 快捷键
   {
-    id: 'projects-library',
-    sectionId: 'projects',
-    rowId: 'settings-row-projects-library',
-    title: '项目库管理',
-    description: '查看、编辑别名或移出已授权给智能体访问的项目文件夹',
-    keywords: ['项目库', '项目', '文件夹', '目录', '授权', '工作区', 'project', 'projects', 'repo'],
-  },
-  {
-    id: 'projects-add',
-    sectionId: 'projects',
-    rowId: 'settings-row-projects-add',
-    title: '添加项目文件夹',
-    description: '授权新的本地项目目录供对话挂载使用',
-    keywords: ['添加项目', '新增项目', '授权目录', '选择文件夹', 'add project', 'register'],
+    id: 'about-shortcuts',
+    sectionId: 'shortcuts',
+    rowId: 'settings-row-shortcuts',
+    title: '自定义快捷键',
+    description: '查看并自定义命令面板、打开设置、新建对话、归档与面板切换快捷键',
+    keywords: [
+      '快捷键',
+      '键盘',
+      '自定义',
+      '修改',
+      '录键',
+      'shortcut',
+      'shortcuts',
+      'hotkey',
+      'command',
+      'ctrl',
+      'esc',
+    ],
   },
 
-  // 4. 智能体与模型
+  // 04. 模型与服务商
   {
-    id: 'harnesses-bamboo-control',
-    sectionId: 'harnesses',
-    rowId: 'settings-row-bamboo-control',
-    title: 'Bamboo 内置能力与对话',
-    description: '独立启停 Bamboo 对话智能体与平台内置高阶能力，配置默认模型与思考深度',
-    keywords: [
-      'Bamboo',
-      '内置高阶能力',
-      '默认模型',
-      '思考深度',
-      '自动标题',
-      '智能标签',
-      '对话摘要',
-      '提交信息建议',
-      'bamboo',
-      'default model',
-      'capabilities',
-    ],
+    id: 'models-default-chat',
+    sectionId: 'models',
+    rowId: 'settings-row-default-model',
+    title: '默认对话模型与思考深度',
+    description: '配置新建对话与内生助手默认使用的主力模型和思考强度',
+    keywords: ['默认模型', '主力模型', '思考深度', 'default model', 'thinking', 'reasoning'],
   },
   {
     id: 'harnesses-model-providers',
-    sectionId: 'harnesses',
+    sectionId: 'models',
     rowId: 'settings-row-model-providers',
     title: '模型服务商与 API 密钥',
     description: '添加或管理 OpenAI、Anthropic、Gemini、Ollama 及自定义兼容接口与密钥',
@@ -316,7 +328,6 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchItem[] = Object.freez
       '服务商',
       '模型',
       '添加接口',
-      '默认模型',
       '测速',
       '测试连接',
       '环境变量',
@@ -333,28 +344,106 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchItem[] = Object.freez
       'test',
     ],
   },
+
+  // 05. 智能体引擎
   {
-    id: 'harnesses-rollback-retention',
-    sectionId: 'harnesses',
-    rowId: 'settings-row-rollback-retention',
-    title: '对话回退记录上限',
-    description: '设置单个对话最多保留的可回退轮数（0 ~ 50 轮）',
+    id: 'harnesses-bamboo-control',
+    sectionId: 'agents',
+    rowId: 'settings-row-bamboo-control',
+    title: 'Bamboo 内置能力与对话',
+    description: '独立启停 Bamboo 对话智能体与平台内置高阶能力，配置专用轻量模型',
     keywords: [
-      '回退',
-      '撤销',
-      '重做',
-      '快照',
-      '对话历史',
-      '轮数',
-      'rollback',
-      'undo',
-      'redo',
-      'checkpoint',
+      'Bamboo',
+      '内置高阶能力',
+      '自动标题',
+      '智能标签',
+      '对话摘要',
+      '提交信息建议',
+      'bamboo',
+      'capabilities',
+    ],
+  },
+  {
+    id: 'harnesses-agents-international',
+    sectionId: 'agents',
+    rowId: 'settings-row-agents-international',
+    title: '国际编码助手目录',
+    description: '管理 Antigravity、Gemini CLI、Cursor、GitHub Copilot、Kiro、Junie 等国际编码助手的托管安装与登录',
+    keywords: [
+      '国际编码助手',
+      '外部编码助手',
+      '托管安装',
+      '一键安装',
+      '检查更新',
+      '登录认证',
+      'antigravity',
+      'gemini',
+      'cursor',
+      'copilot',
+      'kiro',
+      'junie',
+      'devin',
+      'grok',
+      'mistral',
+      'factory',
+      'auggie',
+      'gitlab',
+    ],
+  },
+  {
+    id: 'harnesses-agents-domestic',
+    sectionId: 'agents',
+    rowId: 'settings-row-agents-domestic',
+    title: '国内编码助手目录',
+    description: '管理 Kimi Code、Qwen Code、Codebuddy Code、MiniMax Code、Qoder、DimCode 的安装与认证',
+    keywords: [
+      '国内编码助手',
+      '国产助手',
+      'kimi',
+      'qwen',
+      'codebuddy',
+      'minimax',
+      'qoder',
+      'dimcode',
+    ],
+  },
+  {
+    id: 'harnesses-agents-open-source',
+    sectionId: 'agents',
+    rowId: 'settings-row-agents-open-source',
+    title: '开源编码助手目录',
+    description: '管理 OpenCode、Cline、Kilo Code、Block Goose、DeepAgents、fast-agent 的安装与按需拉起',
+    keywords: [
+      '开源编码助手',
+      '按需拉起',
+      'npx',
+      'uvx',
+      'opencode',
+      'cline',
+      'kilo',
+      'goose',
+      'deepagents',
+      'fast-agent',
+    ],
+  },
+  {
+    id: 'harnesses-agents-custom',
+    sectionId: 'agents',
+    rowId: 'settings-row-agents-custom',
+    title: '自定义外部助手',
+    description: '添加、编辑或删除自定义外部编码助手启动命令与脱敏环境变量键',
+    keywords: [
+      '自定义助手',
+      '自定义外部助手',
+      '添加自定义助手',
+      '环境变量',
+      'custom',
+      'provider',
     ],
   },
   {
     id: 'harnesses-isolation',
-    sectionId: 'harnesses',
+    sectionId: 'agents',
     rowId: 'settings-row-harnesses-isolation',
     title: '外部智能体隔离模式',
     description: '选择 Verdor 托管接管（默认）或透传引擎原有配置',
@@ -371,7 +460,7 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchItem[] = Object.freez
   },
   {
     id: 'harnesses-matrix',
-    sectionId: 'harnesses',
+    sectionId: 'agents',
     rowId: 'settings-row-harnesses-matrix',
     title: '智能体能力对比',
     description: '对比 Bamboo、Antigravity、Claude Code、Codex 与 Pi 的支持能力并重新探测',
@@ -387,10 +476,11 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchItem[] = Object.freez
       'codex',
       'pi',
       'harness',
+      'agent',
     ],
   },
 
-  // 5. 插件、MCP 与指令
+  // 06. 插件、MCP 与指令
   {
     id: 'extensions-plugins',
     sectionId: 'extensions',
@@ -431,11 +521,82 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchItem[] = Object.freez
     sectionId: 'extensions',
     rowId: 'settings-row-global-instructions',
     title: '全局指令',
-    description: '查看全局 AGENTS.md 规则来源路径、系统编辑器打开与重新加载',
-    keywords: ['全局指令', '指令', '规则', 'agents.md', 'instruction', 'instructions'],
+    description: '查看全局 AGENTS.md / CLAUDE.md 规则来源、只读预览与重新加载',
+    keywords: ['全局指令', '指令', '规则', 'agents.md', 'claude.md', 'instruction', 'instructions'],
   },
 
-  // 6. 设备与连接
+  // 07. 项目与工作树
+  {
+    id: 'projects-library',
+    sectionId: 'projects',
+    rowId: 'settings-row-projects-library',
+    title: '项目库管理',
+    description: '查看、编辑别名或移出已授权给智能体访问的项目文件夹',
+    keywords: ['项目库', '项目', '文件夹', '目录', '授权', '工作区', 'project', 'projects', 'repo'],
+  },
+  {
+    id: 'projects-add',
+    sectionId: 'projects',
+    rowId: 'settings-row-projects-add',
+    title: '添加项目文件夹',
+    description: '授权新的本地项目目录供对话挂载使用',
+    keywords: ['添加项目', '新增项目', '授权目录', '选择文件夹', 'add project', 'register'],
+  },
+  {
+    id: 'projects-worktree-retention',
+    sectionId: 'projects',
+    rowId: 'settings-row-worktree-retention',
+    title: '独立工作树回收策略',
+    description: '设置已归档工作树的保留上限与自动清理周期',
+    keywords: ['工作树', 'worktree', '回收', '清理', '配额', '磁盘', 'retention', 'ttl'],
+  },
+
+  // 08. 对话、回退与隐私
+  {
+    id: 'harnesses-rollback-retention',
+    sectionId: 'conversations',
+    rowId: 'settings-row-rollback-retention',
+    title: '对话回退记录上限',
+    description: '设置单个对话最多保留的可回退轮数（0 ~ 50 轮）',
+    keywords: [
+      '回退',
+      '撤销',
+      '重做',
+      '快照',
+      '对话历史',
+      '轮数',
+      'rollback',
+      'undo',
+      'redo',
+      'checkpoint',
+    ],
+  },
+  {
+    id: 'conversations-archiving',
+    sectionId: 'conversations',
+    rowId: 'settings-row-archiving',
+    title: '闲置对话自动归档',
+    description: '配置闲置非置顶对话的自动归档周期与已归档对话入口',
+    keywords: ['归档', '自动归档', '已归档', 'archive', 'archived', 'lifecycle'],
+  },
+  {
+    id: 'appearance-web-preview',
+    sectionId: 'conversations',
+    rowId: 'settings-row-web-preview',
+    title: '公网链接自动预览',
+    description: '悬停或展示对话中的公网链接时自动获取网页摘要卡片（本机生效）',
+    keywords: ['链接', '预览', '公网', '摘要', '网页', 'link', 'preview', 'opengraph', 'url'],
+  },
+  {
+    id: 'appearance-browser-internal-cookies',
+    sectionId: 'conversations',
+    rowId: 'settings-row-browser-internal-cookies',
+    title: '允许使用内置浏览器 Cookie',
+    description: '链接摘要预览访问同域受保护页面时复用内置浏览器登录态（默认关闭）',
+    keywords: ['cookie', 'cookies', '登录态', '浏览器', '预览', '凭据', '隐私', 'browser', 'auth'],
+  },
+
+  // 09. 设备与连接
   {
     id: 'devices-local-launch-mode',
     sectionId: 'devices',
@@ -490,17 +651,7 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchItem[] = Object.freez
     keywords: ['verdorhub', 'hub', '中继', '配对', '链接', '密钥', 'relay', 'pairing'],
   },
 
-  // 7. 快捷键
-  {
-    id: 'about-shortcuts',
-    sectionId: 'shortcuts',
-    rowId: 'settings-row-shortcuts',
-    title: '自定义快捷键',
-    description: '查看并自定义命令面板、打开设置、新建对话与面板切换快捷键',
-    keywords: ['快捷键', '键盘', '自定义', '修改', 'shortcut', 'shortcuts', 'hotkey', 'command', 'ctrl', 'esc'],
-  },
-
-  // 8. 关于与更新
+  // 10. 关于与更新
   {
     id: 'about-version',
     sectionId: 'about',
@@ -532,11 +683,14 @@ const SECTION_META_MAP = new Map<SettingsSectionId, SettingsNavSectionMeta>(
 // ==============================
 
 /**
+ * 按分类 ID 读取设置分区元数据。
+ */
+export function getSettingsSectionMeta(sectionId: SettingsSectionId): SettingsNavSectionMeta | undefined {
+  return SECTION_META_MAP.get(sectionId);
+}
+
+/**
  * 判断单条设置检索项在当前平台运行时能力矩阵下是否可见可用。
- *
- * @param item - 待判定的设置搜索条目
- * @param capabilities - 当前运行时平台能力矩阵
- * @returns 支持展示并允许搜索命中时返回 `true`
  */
 export function isSettingsItemSupported(
   item: SettingsSearchItem,
@@ -553,16 +707,7 @@ export function isSettingsItemSupported(
 }
 
 /**
- * 在当前平台能力裁剪后的 7 大域设置索引中执行中英文大小写不敏感多词即时检索。
- *
- * @remarks
- * - 空字符串或纯空白输入直接返回空数组 `[]`；
- * - 多个空白分隔词按逻辑与（AND）匹配，每个分词均须命中标题、说明、关键词或所属分组名之一；
- * - 严格按 {@link isSettingsItemSupported} 剔除当前宿主不支持的设置项，杜绝搜出不可用条目。
- *
- * @param query - 用户输入的搜索关键词
- * @param capabilities - 当前运行时平台能力矩阵
- * @returns 按索引定义顺序排列的匹配设置项列表
+ * 在当前平台能力裁剪后的 10 大域设置索引中执行中英文大小写不敏感多词即时检索。
  */
 export function searchSettingsItems(
   query: string,

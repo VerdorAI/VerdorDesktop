@@ -6,6 +6,7 @@
  */
 
 import * as React from 'react';
+import { m } from 'motion/react';
 import type {
   GetConfigSummaryResponse__Output,
   HarnessInfo__Output,
@@ -150,6 +151,8 @@ export interface ComposerBarProps {
     attachments?: TurnAttachmentInput[];
     /** 提交时当前生效的 Harness 引擎类型。 */
     harnessKind: HarnessKind;
+    /** 提交时当前生效的规范助手标识（可选）。 */
+    providerId?: string;
     /** 选定的模型提供方 ID（可选）。 */
     modelProvider?: string;
     /** 选定的模型 ID（可选）。 */
@@ -254,6 +257,10 @@ export function ComposerBar({
   );
   const turnStatus = useSessionStore((s) => s.view.turnStatus);
   const activeTurnStatus = useSessionStore((s) => s.activeTurn?.status ?? null);
+  const storeSendingCommand = useSessionStore((s) => s.sendingCommand);
+  const isBootstrapping = useSessionStore(
+    (s) => s.activeBootstrapHeader?.status === 'bootstrapping',
+  );
   const sendCommand = useSessionStore((s) => s.sendCommand);
 
   const harnesses = useConnectionStore((s) => s.connection.harnesses);
@@ -281,6 +288,7 @@ export function ComposerBar({
   const activeMountIdBySession = useProjectStore((s) => s.activeMountIdBySession);
   const pushToast = useUiStore((s) => s.pushToast);
   const chatStageStyle = useUiStore((s) => s.chatStageStyle);
+  const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
 
   const effectiveSessionId = propSessionId !== undefined ? propSessionId : storeActiveSessionId;
   const resolvedMode: 'welcome' | 'chat' =
@@ -307,6 +315,8 @@ export function ComposerBar({
   const isTurnRunning =
     Boolean(effectiveSessionId) &&
     (turnStatus === 'TURN_STATUS_RUNNING' || activeTurnStatus === 'running');
+  const isComposerAmbientActive =
+    resolvedMode === 'chat' && (isTurnRunning || storeSendingCommand || isBootstrapping);
 
   // 受控 / 非受控兼容草稿状态（H06：合并外部与内部 syncVersion，失败回填必触发 DOM 重建且带会话守卫）
   const [internalDraftMarkup, setInternalDraftMarkup] = React.useState('');
@@ -518,6 +528,7 @@ export function ComposerBar({
         hydratedOptionsByProvider: configOverridesByProvider,
         sessionCapabilities: sessionCaps,
         activeHarnessKind: sessionSummary?.harnessKind as HarnessKind | undefined,
+        activeProviderId: sessionSummary?.providerId || undefined,
       }),
     [
       configOverridesByProvider,
@@ -525,18 +536,28 @@ export function ComposerBar({
       harnesses,
       sessionCaps,
       sessionSummary?.harnessKind,
+      sessionSummary?.providerId,
     ],
   );
 
   // 推导当前活跃具名 Provider（对话态锁定会话绑定，欢迎态支持自由切换）。
   const baseActiveProvider = React.useMemo<NamedProviderEntry>(() => {
-    if (resolvedMode === 'chat' && sessionSummary?.harnessKind) {
-      const byKind = providerCatalog.find((p) => p.harnessKind === sessionSummary.harnessKind);
-      if (byKind) return byKind;
+    if (resolvedMode === 'chat') {
+      const boundProviderId = (sessionSummary?.providerId || '').trim().toLowerCase();
+      if (boundProviderId) {
+        const bySessionProvider = providerCatalog.find(
+          (p) => p.providerId.toLowerCase() === boundProviderId,
+        );
+        if (bySessionProvider) return bySessionProvider;
+      }
+      if (sessionSummary?.harnessKind) {
+        const byKind = providerCatalog.find((p) => p.harnessKind === sessionSummary.harnessKind);
+        if (byKind) return byKind;
+      }
     }
-    const preferredId = propSelectedProviderId || localProviderId;
+    const preferredId = (propSelectedProviderId || localProviderId).trim().toLowerCase();
     if (preferredId) {
-      const byId = providerCatalog.find((p) => p.providerId === preferredId);
+      const byId = providerCatalog.find((p) => p.providerId.toLowerCase() === preferredId);
       if (byId) return byId;
     }
     if (propSelectedHarnessKind) {
@@ -554,6 +575,7 @@ export function ComposerBar({
     providerCatalog,
     resolvedMode,
     sessionSummary?.harnessKind,
+    sessionSummary?.providerId,
   ]);
 
   const activeProvider = React.useMemo<NamedProviderEntry>(() => {
@@ -606,6 +628,7 @@ export function ComposerBar({
       void client
         .warmupHarness({
           harnessKind: target.harnessKind,
+          providerId: target.providerId,
           forceRefresh,
         })
         .then((res) => {
@@ -668,12 +691,36 @@ export function ComposerBar({
 
   const activeHarnessInfo: HarnessInfo__Output | null = React.useMemo(() => {
     if (harnesses.length === 0) return null;
+    // 对话态已绑定特定引擎时，仅按会话绑定的 providerId / harnessKind 精确匹配，
+    // 严禁回退借用默认 Bamboo 能力位图，避免误报 Steer/FollowUp。
+    if (resolvedMode === 'chat' && (sessionSummary?.providerId || sessionSummary?.harnessKind)) {
+      const boundPid = (sessionSummary.providerId || '').trim().toLowerCase();
+      if (boundPid) {
+        const byBoundPid = harnesses.find((h) => (h.id || '').trim().toLowerCase() === boundPid);
+        if (byBoundPid) return byBoundPid;
+      }
+      if (sessionSummary.harnessKind && sessionSummary.harnessKind !== 'HARNESS_KIND_ACP') {
+        const byBoundKind = harnesses.find((h) => h.kind === sessionSummary.harnessKind);
+        if (byBoundKind) return byBoundKind;
+      }
+      return null;
+    }
+    const targetPid = (activeProvider.providerId || '').trim().toLowerCase();
+    if (targetPid) {
+      const byPid = harnesses.find((h) => (h.id || '').trim().toLowerCase() === targetPid);
+      if (byPid) return byPid;
+    }
     const exact = harnesses.find((h) => h.kind === effectiveHarnessKind);
     if (exact) return exact;
-    // 对话态已绑定特定引擎时，严禁回退借用 Bamboo 能力位图，避免误报 Steer/FollowUp。
-    if (resolvedMode === 'chat' && sessionSummary?.harnessKind) return null;
     return harnesses.find((h) => h.available) ?? harnesses[0] ?? null;
-  }, [harnesses, effectiveHarnessKind, resolvedMode, sessionSummary?.harnessKind]);
+  }, [
+    activeProvider.providerId,
+    effectiveHarnessKind,
+    harnesses,
+    resolvedMode,
+    sessionSummary?.harnessKind,
+    sessionSummary?.providerId,
+  ]);
 
   const capabilitySummary = React.useMemo(
     () => evaluateHarnessCapabilities(activeHarnessInfo, sessionCaps),
@@ -1077,6 +1124,7 @@ export function ComposerBar({
     effectiveSessionId,
     effectiveWorkspaceRoot,
     effectiveHarnessKind,
+    effectiveProviderId: activeProvider.providerId,
     selectedModelProvider: selectedDraftMeta.modelProvider,
     selectedModelId: selectedDraftMeta.modelId,
     includeModelOverrideInTurn: hasExplicitSessionModelOverride,
@@ -1351,12 +1399,38 @@ export function ComposerBar({
 
         <div
           className={cn(
+            'relative isolate',
             effectiveChatStyle === 'editorial-study' &&
               'rounded-2xl bg-muted/40 p-1.5 ring-1 ring-border/70',
           )}
         >
+          {/* 对话启动/进行中背后的微弱同色系弹性呼吸光晕（严格仅 GPU transform + opacity，减弱/关闭档自动隐退） */}
+          <m.div
+            aria-hidden="true"
+            data-slot="composer-ambient-aura"
+            data-active={isComposerAmbientActive ? 'true' : 'false'}
+            className="verdor-ambient-composer-aura pointer-events-none absolute -inset-x-6 -top-2.5 -bottom-1.5 z-0 rounded-full"
+            initial={false}
+            animate={
+              resolvedMotionMode !== 'full' || !isComposerAmbientActive
+                ? { opacity: 0, scale: 0.92, y: 4 }
+                : isTurnRunning
+                  ? { opacity: [null, 1, 0.7, 1], scale: [null, 1.05, 0.98, 1.05], y: 0 }
+                  : { opacity: 0.92, scale: 1.04, y: 0 }
+            }
+            transition={
+              resolvedMotionMode === 'off'
+                ? { duration: 0 }
+                : resolvedMotionMode === 'reduced' || !isComposerAmbientActive
+                  ? { type: 'spring', stiffness: 70, damping: 18 }
+                  : isTurnRunning
+                    ? { duration: 3.4, ease: 'easeInOut', repeat: Infinity }
+                    : { type: 'spring', stiffness: 76, damping: 14 }
+            }
+          />
+
           {workRimSlot ? (
-            <div data-slot="composer-work-rim-slot" className="w-full">
+            <div data-slot="composer-work-rim-slot" className="relative z-[1] w-full">
               {workRimSlot}
             </div>
           ) : null}
@@ -1372,7 +1446,7 @@ export function ComposerBar({
             }}
             style={{ boxShadow: 'var(--shadow-float-composer)' }}
             className={cn(
-              'relative border border-border/90 bg-card transition-colors focus-within:border-primary/50',
+              'relative z-[1] border border-border/90 bg-card transition-colors focus-within:border-primary/50',
               effectiveChatStyle === 'editorial-study'
                 ? 'rounded-xl'
                 : effectiveChatStyle === 'precision-workbench'

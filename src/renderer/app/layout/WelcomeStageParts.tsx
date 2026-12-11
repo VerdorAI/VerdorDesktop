@@ -48,8 +48,14 @@ export function resolveTimeGreeting(name?: string): string {
 export function resolveHarnessDisplayName(
   kind: HarnessKind | string,
   list: readonly HarnessInfo__Output[],
+  providerId?: string | null,
 ): string {
   const catalog = buildProviderCatalog(list);
+  const pid = (providerId || '').trim().toLowerCase();
+  if (pid) {
+    const byId = catalog.find((item) => item.providerId.toLowerCase() === pid);
+    if (byId?.displayName) return byId.displayName;
+  }
   const matched = catalog.find((item) => item.harnessKind === kind);
   if (matched?.displayName) return matched.displayName;
   switch (kind) {
@@ -64,7 +70,7 @@ export function resolveHarnessDisplayName(
     case 'HARNESS_KIND_ANTIGRAVITY':
       return 'Antigravity';
     default:
-      return 'Bamboo';
+      return pid || 'Bamboo';
   }
 }
 

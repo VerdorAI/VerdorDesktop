@@ -179,7 +179,6 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
   className,
 }) => {
   const [open, setOpen] = React.useState(defaultOpen);
-  const [showUnavailable, setShowUnavailable] = React.useState(false);
   const [previewProviderId, setPreviewProviderId] = React.useState<string | null>(null);
   const [activePane, setActivePane] = React.useState<'providers' | 'models'>('models');
   const [busyOptionId, setBusyOptionId] = React.useState<string | null>(null);
@@ -512,7 +511,6 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
         setOpen(nextOpen);
         if (!nextOpen) {
           setPreviewProviderId(null);
-          setShowUnavailable(false);
         } else {
           setActivePane(hasProviderRail && !modelOpt?.choices?.length ? 'providers' : 'models');
         }
@@ -645,6 +643,7 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                           providerId={item.providerId}
                           displayName={item.displayName}
                           harnessKind={item.harnessKind}
+                          iconKey={item.iconKey}
                           size={16}
                         />
                         {itemNeedsAuth ? (
@@ -664,7 +663,7 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                     );
                   })}
 
-                  {partitioned.unavailable.length > 0 ? (
+                  {partitioned.unavailable.length > 0 && onOpenSettings ? (
                     <>
                       <span
                         aria-hidden="true"
@@ -672,19 +671,16 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                       />
                       <button
                         type="button"
-                        data-slot="provider-unavailable-toggle"
-                        aria-expanded={showUnavailable}
-                        aria-label={`未检测到 (${partitioned.unavailable.length})`}
-                        title={`未检测到 (${partitioned.unavailable.length})`}
-                        onClick={() => setShowUnavailable((prev) => !prev)}
-                        className={cn(
-                          'grid size-8 shrink-0 place-items-center rounded-md font-mono text-[11px] tabular tx-fast cursor-pointer',
-                          showUnavailable
-                            ? 'bg-accent/90 text-foreground'
-                            : 'text-muted-foreground hover:bg-accent/50 hover:text-foreground',
-                        )}
+                        data-slot="provider-install-more-action"
+                        aria-label={`前往设置安装更多编码助手（还有 ${partitioned.unavailable.length} 款）`}
+                        title={`安装更多编码助手（还有 ${partitioned.unavailable.length} 款）`}
+                        onClick={() => {
+                          setOpen(false);
+                          onOpenSettings();
+                        }}
+                        className="grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent/50 hover:text-foreground"
                       >
-                        {partitioned.unavailable.length}
+                        <Settings className="size-3.5" strokeWidth={1.75} />
                       </button>
                     </>
                   ) : null}
@@ -705,6 +701,7 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                                         providerId={inspectedProvider.providerId}
                                         displayName={inspectedProvider.displayName}
                                         harnessKind={inspectedProvider.harnessKind}
+                                        iconKey={inspectedProvider.iconKey}
                                         size={16}
                                       />
                                     ) : null}
@@ -925,57 +922,6 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                         </button>
                       </div>
                     )
-                  ) : null}
-
-                  {showUnavailable && partitioned.unavailable.length > 0 ? (
-                    <div
-                      data-slot="provider-group-unavailable"
-                      className="mt-1 border-t border-[var(--popover-hairline)] pt-1.5"
-                    >
-                      <div className="px-2 pb-1 text-[10.5px] font-medium tracking-[0.08em] text-muted-foreground uppercase">
-                        未检测到
-                      </div>
-                      <div className="mt-0.5 space-y-0.5">
-                                                  {partitioned.unavailable.map((item) => (
-                                                    <div
-                                                      key={item.providerId}
-                                                      data-slot="provider-option-unavailable"
-                                                      data-provider-id={item.providerId}
-                                                      className="rounded-lg px-2 py-1.5 opacity-65"
-                                                    >
-                                                      <div className="flex items-center justify-between gap-1.5">
-                                                        <span className="flex min-w-0 items-center gap-1.5">
-                                                          <ProviderBrandBadge
-                                                            providerId={item.providerId}
-                                                            displayName={item.displayName}
-                                                            harnessKind={item.harnessKind}
-                                                            size={14}
-                                                          />
-                                                          <span className="truncate text-[11.5px] text-foreground">
-                                                            {item.displayName}
-                                                          </span>
-                                                        </span>
-                                                        {onOpenSettings ? (
-                                                          <button
-                                                            type="button"
-                                                            onClick={() => {
-                                                              setOpen(false);
-                                                              onOpenSettings();
-                                                            }}
-                                                            aria-label={`配置 ${item.displayName}`}
-                                                            className="shrink-0 text-primary hover:underline cursor-pointer"
-                                                          >
-                                                            <Settings className="size-3" strokeWidth={1.75} />
-                                                          </button>
-                                                        ) : null}
-                                                      </div>
-                                                      <div className="mt-0.5 truncate pl-5 text-[10px] text-muted-foreground">
-                                                        {item.unavailableReason || '当前设备未检测到'}
-                                                      </div>
-                                                    </div>
-                                                  ))}
-                                                </div>
-                    </div>
                   ) : null}
                 </div>
               </div>

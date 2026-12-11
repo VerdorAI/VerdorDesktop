@@ -79,17 +79,20 @@ export function ProviderBrandBadge({
   providerId,
   displayName,
   harnessKind,
+  iconKey,
   size = 16,
   className,
 }: {
   readonly providerId: string;
   readonly displayName: string;
   readonly harnessKind?: HarnessKind | string;
+  readonly iconKey?: string;
   readonly size?: number;
   readonly className?: string;
 }) {
   return (
     <AiBrandIcon
+      brand={iconKey}
       providerId={providerId}
       harnessKind={harnessKind !== undefined ? String(harnessKind) : undefined}
       fallbackName={displayName || providerId}
@@ -131,7 +134,6 @@ export const ProviderPickerContent: React.FC<ProviderPickerContentProps> = ({
   listClassName,
   hideHeader = false,
 }) => {
-  const [showUnavailable, setShowUnavailable] = React.useState(false);
   const [hoveredProviderId, setHoveredProviderId] = React.useState<string | null>(null);
 
   const visibleProviders = React.useMemo(() => filterVisibleProviders(providers), [providers]);
@@ -248,6 +250,7 @@ export const ProviderPickerContent: React.FC<ProviderPickerContentProps> = ({
                         providerId={item.providerId}
                         displayName={item.displayName}
                         harnessKind={item.harnessKind}
+                        iconKey={item.iconKey}
                         size={16}
                       />
                       <span className="truncate text-[13px] font-medium text-foreground">
@@ -305,6 +308,7 @@ export const ProviderPickerContent: React.FC<ProviderPickerContentProps> = ({
                         providerId={item.providerId}
                         displayName={item.displayName}
                         harnessKind={item.harnessKind}
+                        iconKey={item.iconKey}
                         size={16}
                       />
                       <span className="truncate text-[13px] font-medium text-foreground">
@@ -326,72 +330,29 @@ export const ProviderPickerContent: React.FC<ProviderPickerContentProps> = ({
           </div>
         ) : null}
 
-        {/* 第三段：更多智能体分组（默认折叠收拢） */}
-        {partitioned.unavailable.length > 0 ? (
+        {/* 第三段：未安装助手不堆砌于下拉，仅提供前往设置页一键安装的轻量引导 */}
+        {partitioned.unavailable.length > 0 && onOpenSettings ? (
           <div
-            data-slot="provider-group-unavailable"
+            data-slot="provider-group-install-more"
             className="border-t border-border/60 pt-1"
           >
             <button
               type="button"
-              data-slot="provider-unavailable-toggle"
-              aria-expanded={showUnavailable}
-              onClick={() => setShowUnavailable((prev) => !prev)}
-              className="flex w-full items-center justify-between rounded-md px-2 py-1 text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent/60"
+              data-slot="provider-install-more-action"
+              onClick={() => {
+                onRequestClose?.();
+                onOpenSettings();
+              }}
+              className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent/60 hover:text-foreground"
             >
-              <span>更多智能体 ({partitioned.unavailable.length})</span>
-              <ChevronDown
-                className={cn(
-                  'size-3.5 transition-transform duration-150',
-                  showUnavailable && 'rotate-180',
-                )}
-                strokeWidth={1.75}
-              />
+              <span className="inline-flex items-center gap-1.5">
+                <Settings className="size-3.5 text-primary" strokeWidth={1.75} />
+                <span>安装更多编码助手</span>
+              </span>
+              <span className="font-mono text-[10.5px] text-muted-foreground/80">
+                +{partitioned.unavailable.length} →
+              </span>
             </button>
-
-            {showUnavailable ? (
-              <div className="mt-1 space-y-1">
-                {partitioned.unavailable.map((item) => (
-                  <div
-                    key={item.providerId}
-                    data-slot="provider-option-unavailable"
-                    data-provider-id={item.providerId}
-                    onMouseEnter={() => setHoveredProviderId(item.providerId)}
-                    className="rounded-md px-2.5 py-1.5 opacity-60 hover:bg-accent/40"
-                  >
-                    <div className="flex items-center justify-between gap-2 text-[12.5px]">
-                      <span className="flex min-w-0 items-center gap-2">
-                        <ProviderBrandBadge
-                          providerId={item.providerId}
-                          displayName={item.displayName}
-                          harnessKind={item.harnessKind}
-                          size={15}
-                        />
-                        <span className="truncate">{item.displayName}</span>
-                      </span>
-                    </div>
-                    <div className="mt-0.5 flex items-center justify-between gap-2 pl-6 text-[11px] text-muted-foreground">
-                      <span className="truncate">
-                        {item.unavailableReason || '当前设备尚未检测到该智能体'}
-                      </span>
-                      {onOpenSettings ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onRequestClose?.();
-                            onOpenSettings();
-                          }}
-                          className="inline-flex shrink-0 items-center gap-0.5 text-primary hover:underline cursor-pointer"
-                        >
-                          <Settings className="size-3" strokeWidth={1.75} />
-                          <span>设置</span>
-                        </button>
-                      ) : null}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : null}
           </div>
         ) : null}
       </div>

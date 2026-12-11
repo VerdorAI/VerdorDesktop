@@ -3,8 +3,10 @@
 
 export interface ListHarnessesRequest {
   'forceProbe'?: (boolean);
+  'excludeUnavailableCatalog'?: (boolean);
 }
 
 export interface ListHarnessesRequest__Output {
   'forceProbe': (boolean);
+  'excludeUnavailableCatalog': (boolean);
 }

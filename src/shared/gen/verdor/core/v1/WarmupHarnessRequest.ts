@@ -6,10 +6,12 @@ export interface WarmupHarnessRequest {
   'harnessKind'?: (_verdor_core_v1_HarnessKind);
   'forceRefresh'?: (boolean);
   'harnessOptions'?: ({[key: string]: string});
+  'providerId'?: (string);
 }
 
 export interface WarmupHarnessRequest__Output {
   'harnessKind': (_verdor_core_v1_HarnessKind__Output);
   'forceRefresh': (boolean);
   'harnessOptions': ({[key: string]: string});
+  'providerId': (string);
 }

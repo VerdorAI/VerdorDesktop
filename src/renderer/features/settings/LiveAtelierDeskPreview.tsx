@@ -26,7 +26,9 @@ import {
 /** {@link LiveAtelierDeskPreview} 组件属性。 */
 export interface LiveAtelierDeskPreviewProps {
   /** 当前挂载所在的设置分区，便于稳定测试与状态标记区分。 */
-  readonly host: 'appearance' | 'fonts';
+  readonly host: 'appearance' | 'fonts' | 'typography';
+  /** 可选双向高亮回调：点击沙盒内微缩区域时通知宿主定位并脉冲高亮对应设置行。 */
+  readonly onInspectRow?: (rowId: string) => void;
   /** 可选附加外容器类名。 */
   readonly className?: string;
 }
@@ -57,6 +59,7 @@ const SAMPLE_GIT_FILES: ReadonlyArray<{
  */
 export const LiveAtelierDeskPreview: React.FC<LiveAtelierDeskPreviewProps> = ({
   host,
+  onInspectRow,
   className,
 }) => {
   const markdownPreset = useUiStore((s) => s.markdownPreset);
@@ -178,24 +181,34 @@ export const LiveAtelierDeskPreview: React.FC<LiveAtelierDeskPreviewProps> = ({
           </span>
         </div>
 
-        <button
-          type="button"
-          data-slot="atelier-replay-btn"
-          onClick={handleReplay}
-          className={cn(
-            'inline-flex h-6 shrink-0 items-center gap-1.5 rounded-md border border-primary/30 bg-primary/12 px-2.5 text-[11.5px] font-medium text-primary tx-fast cursor-pointer',
-            'hover:bg-primary hover:text-primary-foreground',
-          )}
-        >
-          {isReplaying ? (
-            <RotateCw className="size-3 spin-slow" strokeWidth={1.75} aria-hidden="true" />
-          ) : (
-            <Play className="size-3" strokeWidth={1.75} aria-hidden="true" />
-          )}
-          <span>
-            {markdownStreamingStyle === 'smooth' ? '柔和流式回放' : '即时直出预览'}
-          </span>
-        </button>
+        <div className="flex shrink-0 items-center gap-2">
+          {onInspectRow ? (
+            <span
+              data-slot="atelier-inspect-hint"
+              className="hidden rounded-sm border border-border/80 bg-card px-1.5 py-0.5 text-[10.5px] text-muted-foreground sm:inline-flex"
+            >
+              点击区域定位设置
+            </span>
+          ) : null}
+          <button
+            type="button"
+            data-slot="atelier-replay-btn"
+            onClick={handleReplay}
+            className={cn(
+              'inline-flex h-6 shrink-0 items-center gap-1.5 rounded-md border border-primary/30 bg-primary/12 px-2.5 text-[11.5px] font-medium text-primary tx-fast cursor-pointer',
+              'hover:bg-primary hover:text-primary-foreground',
+            )}
+          >
+            {isReplaying ? (
+              <RotateCw className="size-3 spin-slow" strokeWidth={1.75} aria-hidden="true" />
+            ) : (
+              <Play className="size-3" strokeWidth={1.75} aria-hidden="true" />
+            )}
+            <span>
+              {markdownStreamingStyle === 'smooth' ? '柔和流式回放' : '即时直出预览'}
+            </span>
+          </button>
+        </div>
       </div>
 
       {/* 三栏微缩画布（>= 820px 三栏联动，< 820px 自动隐藏左右辅栏专注中栏） */}
@@ -205,10 +218,29 @@ export const LiveAtelierDeskPreview: React.FC<LiveAtelierDeskPreviewProps> = ({
           'min-[820px]:grid-cols-[108px_minmax(0,1fr)_172px]',
         )}
       >
-        {/* 左微缩导航栏（绑定 --font-ui） */}
+        {/* 左微缩导航栏（绑定 --font-ui；点击定位软件界面字体） */}
         <div
-          aria-hidden="true"
-          className="hidden min-w-0 flex-col gap-0.5 border-r border-border/70 bg-[var(--sidebar)] px-2 py-2.5 min-[820px]:flex"
+          role={onInspectRow ? 'button' : undefined}
+          tabIndex={onInspectRow ? 0 : undefined}
+          aria-label={onInspectRow ? '点击定位软件界面字体设置' : undefined}
+          aria-hidden={onInspectRow ? undefined : true}
+          data-slot="atelier-region-ui"
+          onClick={onInspectRow ? () => onInspectRow('settings-row-font-ui') : undefined}
+          onKeyDown={
+            onInspectRow
+              ? (event) => {
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    onInspectRow('settings-row-font-ui');
+                  }
+                }
+              : undefined
+          }
+          className={cn(
+            'hidden min-w-0 flex-col gap-0.5 border-r border-border/70 bg-[var(--sidebar)] px-2 py-2.5 min-[820px]:flex',
+            onInspectRow &&
+              'cursor-pointer tx-fast hover:bg-accent/55 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary',
+          )}
           style={{ fontFamily: 'var(--font-ui)' }}
         >
           <div className="px-1.5 pb-1 text-[10.5px] font-medium text-muted-foreground">工作台</div>
@@ -234,14 +266,30 @@ export const LiveAtelierDeskPreview: React.FC<LiveAtelierDeskPreviewProps> = ({
 
         {/* 中微缩水墨对话与代码栏（绑定 --font-prose + --font-code） */}
         <div className="flex min-w-0 flex-col justify-between gap-2.5 px-3.5 py-3">
-          {/* 水墨正文与链接预览区 */}
+          {/* 水墨正文与链接预览区（点击定位对话阅读排版） */}
           <div
+            role={onInspectRow ? 'button' : undefined}
+            tabIndex={onInspectRow ? 0 : undefined}
+            aria-label={onInspectRow ? '点击定位对话阅读排版设置' : undefined}
             data-slot="atelier-prose-preview"
             data-md-preset={markdownPreset}
             data-md-scale={markdownScale}
+            onClick={onInspectRow ? () => onInspectRow('settings-row-markdown-preset') : undefined}
+            onKeyDown={
+              onInspectRow
+                ? (event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault();
+                      onInspectRow('settings-row-markdown-preset');
+                    }
+                  }
+                : undefined
+            }
             className={cn(
-              'min-w-0 transition-opacity duration-150',
+              'min-w-0 rounded-md transition-opacity duration-150',
               instantFlash ? 'opacity-60' : 'opacity-100',
+              onInspectRow &&
+                '-mx-1.5 -my-1 cursor-pointer px-1.5 py-1 hover:bg-accent/35 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary',
             )}
             style={{
               fontFamily: 'var(--font-prose)',
@@ -299,10 +347,28 @@ export const LiveAtelierDeskPreview: React.FC<LiveAtelierDeskPreviewProps> = ({
             )}
           </div>
 
-          {/* 围栏代码块（显式绑定 --font-code / --code-font-size / --code-font-features） */}
+          {/* 围栏代码块（显式绑定 --font-code / --code-font-size / --code-font-features；点击定位代码字体） */}
           <div
+            role={onInspectRow ? 'button' : undefined}
+            tabIndex={onInspectRow ? 0 : undefined}
+            aria-label={onInspectRow ? '点击定位代码字体设置' : undefined}
             data-slot="atelier-code-preview"
-            className="overflow-x-auto rounded-lg border border-border bg-muted/55 px-2.5 py-2 text-foreground"
+            onClick={onInspectRow ? () => onInspectRow('settings-row-font-code') : undefined}
+            onKeyDown={
+              onInspectRow
+                ? (event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault();
+                      onInspectRow('settings-row-font-code');
+                    }
+                  }
+                : undefined
+            }
+            className={cn(
+              'overflow-x-auto rounded-lg border border-border bg-muted/55 px-2.5 py-2 text-foreground',
+              onInspectRow &&
+                'cursor-pointer tx-fast hover:border-primary/45 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary',
+            )}
           >
             <pre
               className="verdor-code-surface m-0 whitespace-pre"
@@ -319,10 +385,29 @@ export const LiveAtelierDeskPreview: React.FC<LiveAtelierDeskPreviewProps> = ({
           </div>
         </div>
 
-        {/* 右微缩 Git 变更栏（绑定 --font-code / --code-font-size / tabular-nums） */}
+        {/* 右微缩 Git 变更栏（绑定 --font-code / --code-font-size / tabular-nums；点击定位代码字体） */}
         <div
-          aria-hidden="true"
-          className="hidden min-w-0 flex-col gap-1 border-l border-border/70 bg-[var(--sidebar)] px-2.5 py-2.5 min-[820px]:flex"
+          role={onInspectRow ? 'button' : undefined}
+          tabIndex={onInspectRow ? 0 : undefined}
+          aria-label={onInspectRow ? '点击定位代码字体与字号设置' : undefined}
+          aria-hidden={onInspectRow ? undefined : true}
+          data-slot="atelier-region-git"
+          onClick={onInspectRow ? () => onInspectRow('settings-row-font-code') : undefined}
+          onKeyDown={
+            onInspectRow
+              ? (event) => {
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    onInspectRow('settings-row-font-code');
+                  }
+                }
+              : undefined
+          }
+          className={cn(
+            'hidden min-w-0 flex-col gap-1 border-l border-border/70 bg-[var(--sidebar)] px-2.5 py-2.5 min-[820px]:flex',
+            onInspectRow &&
+              'cursor-pointer tx-fast hover:bg-accent/55 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary',
+          )}
         >
           <div
             className="flex items-center justify-between px-1 pb-1 text-[11px] font-medium text-muted-foreground"

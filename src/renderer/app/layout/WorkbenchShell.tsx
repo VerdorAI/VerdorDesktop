@@ -27,6 +27,7 @@ import {
 } from '@/stores/ui.store';
 import { StatusBar } from './StatusBar';
 import { TitleBar } from './TitleBar';
+import { WorkbenchAmbientCanvas } from './WorkbenchAmbientCanvas';
 import { WorkbenchCorridorContext } from './corridorContext';
 
 // 双侧悬浮面板真实二阶物理弹簧配置（design/0007 · 1:1 刚体推拉滑移、零穿模、可随时打断）
@@ -393,10 +394,13 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
         className,
       )}
     >
+      {/* 0. 全视口统一环境画布（z-0 底层，穿透顶栏、对话走廊与左右悬浮面板 10px 边距缝隙） */}
+      <WorkbenchAmbientCanvas />
+
       {/* 1. 底层全宽 Left Side 主画布（与双侧悬浮面板共享同源弹簧方程，1:1 刚体让位零穿模） */}
       <m.main
         data-slot="left-side"
-        className="contain-panel flex h-full w-full flex-col overflow-hidden"
+        className="contain-panel relative z-[1] flex h-full w-full flex-col overflow-hidden"
         initial={false}
         animate={{
           paddingLeft: insets.left,

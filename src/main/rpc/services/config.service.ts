@@ -12,6 +12,8 @@ import {
   DEFAULT_PROVIDER_PRESETS,
   createUnimplementedResolveModelMetadataResponse,
   normalizeConfigSummaryResponse,
+  normalizeCustomAcpProviderSummary,
+  normalizeDeleteCustomAcpProviderResponse,
   normalizeDeleteModelProviderResponse,
   normalizeDeleteProviderAuthResponse,
   normalizeFetchProviderModelsResponse,
@@ -22,6 +24,9 @@ import {
   normalizeSetProviderAuthResponse,
   normalizeTestProviderConnectionResponse,
   toProtoHarnessIsolationMode,
+  type CustomAcpProviderSummary__Output,
+  type DeleteCustomAcpProviderInput,
+  type DeleteCustomAcpProviderResponse__Output,
   type DeleteModelProviderInput,
   type DeleteModelProviderResponse__Output,
   type DeleteProviderAuthInput,
@@ -43,6 +48,7 @@ import {
   type TestProviderConnectionResponse__Output,
   type UpdateHarnessConfigInput,
   type UpdateSettingsInput,
+  type UpsertCustomAcpProviderInput,
   type UpsertModelProviderInput,
 } from '../../../shared/types';
 import { formatGrpcError, type GrpcClientPool } from '../client-pool';
@@ -520,6 +526,7 @@ export class ConfigRpcService {
       ...(req.isolationMode !== undefined
         ? { isolationMode: toProtoHarnessIsolationMode(req.isolationMode) }
         : {}),
+      ...(req.providerId ? { providerId: req.providerId } : {}),
     };
     return new Promise((resolve, reject) => {
       conn.config.updateHarnessConfig(
@@ -536,6 +543,68 @@ export class ConfigRpcService {
             return;
           }
           resolve(normalizeHarnessConfigSummary(res.harness));
+        },
+      );
+    });
+  }
+
+  /**
+   * 新增或更新自定义外部编码助手（仅单向传递 `env` 键值，错误二次脱敏，响应仅返回 `envKeys`）。
+   */
+  public upsertCustomAcpProvider(
+    req: UpsertCustomAcpProviderInput,
+    nodeId?: string,
+  ): Promise<CustomAcpProviderSummary__Output> {
+    const conn = this.pool.require('ConfigService', nodeId);
+    const secrets = req.env ? Object.values(req.env) : [];
+    return new Promise((resolve, reject) => {
+      conn.config.upsertCustomAcpProvider(
+        {
+          slug: req.slug,
+          displayName: req.displayName,
+          command: req.command,
+          args: req.args ? [...req.args] : [],
+          env: req.env ? { ...req.env } : {},
+          unsetEnvKeys: req.unsetEnvKeys ? [...req.unsetEnvKeys] : [],
+          allowMultiplexing: Boolean(req.allowMultiplexing),
+          enabled: req.enabled ?? true,
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) => {
+          if (err) {
+            reject(redactGrpcError(err, secrets));
+            return;
+          }
+          if (!res?.provider) {
+            reject(new Error('Empty UpsertCustomAcpProviderResponse'));
+            return;
+          }
+          resolve(normalizeCustomAcpProviderSummary(res.provider));
+        },
+      );
+    });
+  }
+
+  /**
+   * 删除指定自定义外部编码助手配置。
+   */
+  public deleteCustomAcpProvider(
+    req: DeleteCustomAcpProviderInput,
+    nodeId?: string,
+  ): Promise<DeleteCustomAcpProviderResponse__Output> {
+    const conn = this.pool.require('ConfigService', nodeId);
+    return new Promise((resolve, reject) => {
+      conn.config.deleteCustomAcpProvider(
+        { providerId: req.providerId },
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve(normalizeDeleteCustomAcpProviderResponse(res));
         },
       );
     });

@@ -2,6 +2,8 @@
 
 import type * as grpc from '@grpc/grpc-js'
 import type { MethodDefinition } from '@grpc/proto-loader'
+import type { DeleteCustomAcpProviderRequest as _verdor_core_v1_DeleteCustomAcpProviderRequest, DeleteCustomAcpProviderRequest__Output as _verdor_core_v1_DeleteCustomAcpProviderRequest__Output } from '../../../verdor/core/v1/DeleteCustomAcpProviderRequest';
+import type { DeleteCustomAcpProviderResponse as _verdor_core_v1_DeleteCustomAcpProviderResponse, DeleteCustomAcpProviderResponse__Output as _verdor_core_v1_DeleteCustomAcpProviderResponse__Output } from '../../../verdor/core/v1/DeleteCustomAcpProviderResponse';
 import type { DeleteModelProviderRequest as _verdor_core_v1_DeleteModelProviderRequest, DeleteModelProviderRequest__Output as _verdor_core_v1_DeleteModelProviderRequest__Output } from '../../../verdor/core/v1/DeleteModelProviderRequest';
 import type { DeleteModelProviderResponse as _verdor_core_v1_DeleteModelProviderResponse, DeleteModelProviderResponse__Output as _verdor_core_v1_DeleteModelProviderResponse__Output } from '../../../verdor/core/v1/DeleteModelProviderResponse';
 import type { DeleteProviderAuthRequest as _verdor_core_v1_DeleteProviderAuthRequest, DeleteProviderAuthRequest__Output as _verdor_core_v1_DeleteProviderAuthRequest__Output } from '../../../verdor/core/v1/DeleteProviderAuthRequest';
@@ -32,10 +34,21 @@ import type { UpdateHarnessConfigRequest as _verdor_core_v1_UpdateHarnessConfigR
 import type { UpdateHarnessConfigResponse as _verdor_core_v1_UpdateHarnessConfigResponse, UpdateHarnessConfigResponse__Output as _verdor_core_v1_UpdateHarnessConfigResponse__Output } from '../../../verdor/core/v1/UpdateHarnessConfigResponse';
 import type { UpdateSettingsRequest as _verdor_core_v1_UpdateSettingsRequest, UpdateSettingsRequest__Output as _verdor_core_v1_UpdateSettingsRequest__Output } from '../../../verdor/core/v1/UpdateSettingsRequest';
 import type { UpdateSettingsResponse as _verdor_core_v1_UpdateSettingsResponse, UpdateSettingsResponse__Output as _verdor_core_v1_UpdateSettingsResponse__Output } from '../../../verdor/core/v1/UpdateSettingsResponse';
+import type { UpsertCustomAcpProviderRequest as _verdor_core_v1_UpsertCustomAcpProviderRequest, UpsertCustomAcpProviderRequest__Output as _verdor_core_v1_UpsertCustomAcpProviderRequest__Output } from '../../../verdor/core/v1/UpsertCustomAcpProviderRequest';
+import type { UpsertCustomAcpProviderResponse as _verdor_core_v1_UpsertCustomAcpProviderResponse, UpsertCustomAcpProviderResponse__Output as _verdor_core_v1_UpsertCustomAcpProviderResponse__Output } from '../../../verdor/core/v1/UpsertCustomAcpProviderResponse';
 import type { UpsertModelProviderRequest as _verdor_core_v1_UpsertModelProviderRequest, UpsertModelProviderRequest__Output as _verdor_core_v1_UpsertModelProviderRequest__Output } from '../../../verdor/core/v1/UpsertModelProviderRequest';
 import type { UpsertModelProviderResponse as _verdor_core_v1_UpsertModelProviderResponse, UpsertModelProviderResponse__Output as _verdor_core_v1_UpsertModelProviderResponse__Output } from '../../../verdor/core/v1/UpsertModelProviderResponse';
 
 export interface ConfigServiceClient extends grpc.Client {
+  DeleteCustomAcpProvider(argument: _verdor_core_v1_DeleteCustomAcpProviderRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_DeleteCustomAcpProviderResponse__Output>): grpc.ClientUnaryCall;
+  DeleteCustomAcpProvider(argument: _verdor_core_v1_DeleteCustomAcpProviderRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_DeleteCustomAcpProviderResponse__Output>): grpc.ClientUnaryCall;
+  DeleteCustomAcpProvider(argument: _verdor_core_v1_DeleteCustomAcpProviderRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_DeleteCustomAcpProviderResponse__Output>): grpc.ClientUnaryCall;
+  DeleteCustomAcpProvider(argument: _verdor_core_v1_DeleteCustomAcpProviderRequest, callback: grpc.requestCallback<_verdor_core_v1_DeleteCustomAcpProviderResponse__Output>): grpc.ClientUnaryCall;
+  deleteCustomAcpProvider(argument: _verdor_core_v1_DeleteCustomAcpProviderRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_DeleteCustomAcpProviderResponse__Output>): grpc.ClientUnaryCall;
+  deleteCustomAcpProvider(argument: _verdor_core_v1_DeleteCustomAcpProviderRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_DeleteCustomAcpProviderResponse__Output>): grpc.ClientUnaryCall;
+  deleteCustomAcpProvider(argument: _verdor_core_v1_DeleteCustomAcpProviderRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_DeleteCustomAcpProviderResponse__Output>): grpc.ClientUnaryCall;
+  deleteCustomAcpProvider(argument: _verdor_core_v1_DeleteCustomAcpProviderRequest, callback: grpc.requestCallback<_verdor_core_v1_DeleteCustomAcpProviderResponse__Output>): grpc.ClientUnaryCall;
+  
   DeleteModelProvider(argument: _verdor_core_v1_DeleteModelProviderRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_DeleteModelProviderResponse__Output>): grpc.ClientUnaryCall;
   DeleteModelProvider(argument: _verdor_core_v1_DeleteModelProviderRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_DeleteModelProviderResponse__Output>): grpc.ClientUnaryCall;
   DeleteModelProvider(argument: _verdor_core_v1_DeleteModelProviderRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_DeleteModelProviderResponse__Output>): grpc.ClientUnaryCall;
@@ -171,6 +184,15 @@ export interface ConfigServiceClient extends grpc.Client {
   updateSettings(argument: _verdor_core_v1_UpdateSettingsRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_UpdateSettingsResponse__Output>): grpc.ClientUnaryCall;
   updateSettings(argument: _verdor_core_v1_UpdateSettingsRequest, callback: grpc.requestCallback<_verdor_core_v1_UpdateSettingsResponse__Output>): grpc.ClientUnaryCall;
   
+  UpsertCustomAcpProvider(argument: _verdor_core_v1_UpsertCustomAcpProviderRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_UpsertCustomAcpProviderResponse__Output>): grpc.ClientUnaryCall;
+  UpsertCustomAcpProvider(argument: _verdor_core_v1_UpsertCustomAcpProviderRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_UpsertCustomAcpProviderResponse__Output>): grpc.ClientUnaryCall;
+  UpsertCustomAcpProvider(argument: _verdor_core_v1_UpsertCustomAcpProviderRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_UpsertCustomAcpProviderResponse__Output>): grpc.ClientUnaryCall;
+  UpsertCustomAcpProvider(argument: _verdor_core_v1_UpsertCustomAcpProviderRequest, callback: grpc.requestCallback<_verdor_core_v1_UpsertCustomAcpProviderResponse__Output>): grpc.ClientUnaryCall;
+  upsertCustomAcpProvider(argument: _verdor_core_v1_UpsertCustomAcpProviderRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_UpsertCustomAcpProviderResponse__Output>): grpc.ClientUnaryCall;
+  upsertCustomAcpProvider(argument: _verdor_core_v1_UpsertCustomAcpProviderRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_UpsertCustomAcpProviderResponse__Output>): grpc.ClientUnaryCall;
+  upsertCustomAcpProvider(argument: _verdor_core_v1_UpsertCustomAcpProviderRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_UpsertCustomAcpProviderResponse__Output>): grpc.ClientUnaryCall;
+  upsertCustomAcpProvider(argument: _verdor_core_v1_UpsertCustomAcpProviderRequest, callback: grpc.requestCallback<_verdor_core_v1_UpsertCustomAcpProviderResponse__Output>): grpc.ClientUnaryCall;
+  
   UpsertModelProvider(argument: _verdor_core_v1_UpsertModelProviderRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_UpsertModelProviderResponse__Output>): grpc.ClientUnaryCall;
   UpsertModelProvider(argument: _verdor_core_v1_UpsertModelProviderRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_UpsertModelProviderResponse__Output>): grpc.ClientUnaryCall;
   UpsertModelProvider(argument: _verdor_core_v1_UpsertModelProviderRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_UpsertModelProviderResponse__Output>): grpc.ClientUnaryCall;
@@ -183,6 +205,8 @@ export interface ConfigServiceClient extends grpc.Client {
 }
 
 export interface ConfigServiceHandlers extends grpc.UntypedServiceImplementation {
+  DeleteCustomAcpProvider: grpc.handleUnaryCall<_verdor_core_v1_DeleteCustomAcpProviderRequest__Output, _verdor_core_v1_DeleteCustomAcpProviderResponse>;
+  
   DeleteModelProvider: grpc.handleUnaryCall<_verdor_core_v1_DeleteModelProviderRequest__Output, _verdor_core_v1_DeleteModelProviderResponse>;
   
   DeleteProviderAuth: grpc.handleUnaryCall<_verdor_core_v1_DeleteProviderAuthRequest__Output, _verdor_core_v1_DeleteProviderAuthResponse>;
@@ -213,11 +237,14 @@ export interface ConfigServiceHandlers extends grpc.UntypedServiceImplementation
   
   UpdateSettings: grpc.handleUnaryCall<_verdor_core_v1_UpdateSettingsRequest__Output, _verdor_core_v1_UpdateSettingsResponse>;
   
+  UpsertCustomAcpProvider: grpc.handleUnaryCall<_verdor_core_v1_UpsertCustomAcpProviderRequest__Output, _verdor_core_v1_UpsertCustomAcpProviderResponse>;
+  
   UpsertModelProvider: grpc.handleUnaryCall<_verdor_core_v1_UpsertModelProviderRequest__Output, _verdor_core_v1_UpsertModelProviderResponse>;
   
 }
 
 export interface ConfigServiceDefinition extends grpc.ServiceDefinition {
+  DeleteCustomAcpProvider: MethodDefinition<_verdor_core_v1_DeleteCustomAcpProviderRequest, _verdor_core_v1_DeleteCustomAcpProviderResponse, _verdor_core_v1_DeleteCustomAcpProviderRequest__Output, _verdor_core_v1_DeleteCustomAcpProviderResponse__Output>
   DeleteModelProvider: MethodDefinition<_verdor_core_v1_DeleteModelProviderRequest, _verdor_core_v1_DeleteModelProviderResponse, _verdor_core_v1_DeleteModelProviderRequest__Output, _verdor_core_v1_DeleteModelProviderResponse__Output>
   DeleteProviderAuth: MethodDefinition<_verdor_core_v1_DeleteProviderAuthRequest, _verdor_core_v1_DeleteProviderAuthResponse, _verdor_core_v1_DeleteProviderAuthRequest__Output, _verdor_core_v1_DeleteProviderAuthResponse__Output>
   FetchProviderModels: MethodDefinition<_verdor_core_v1_FetchProviderModelsRequest, _verdor_core_v1_FetchProviderModelsResponse, _verdor_core_v1_FetchProviderModelsRequest__Output, _verdor_core_v1_FetchProviderModelsResponse__Output>
@@ -233,5 +260,6 @@ export interface ConfigServiceDefinition extends grpc.ServiceDefinition {
   TestProviderConnection: MethodDefinition<_verdor_core_v1_TestProviderConnectionRequest, _verdor_core_v1_TestProviderConnectionResponse, _verdor_core_v1_TestProviderConnectionRequest__Output, _verdor_core_v1_TestProviderConnectionResponse__Output>
   UpdateHarnessConfig: MethodDefinition<_verdor_core_v1_UpdateHarnessConfigRequest, _verdor_core_v1_UpdateHarnessConfigResponse, _verdor_core_v1_UpdateHarnessConfigRequest__Output, _verdor_core_v1_UpdateHarnessConfigResponse__Output>
   UpdateSettings: MethodDefinition<_verdor_core_v1_UpdateSettingsRequest, _verdor_core_v1_UpdateSettingsResponse, _verdor_core_v1_UpdateSettingsRequest__Output, _verdor_core_v1_UpdateSettingsResponse__Output>
+  UpsertCustomAcpProvider: MethodDefinition<_verdor_core_v1_UpsertCustomAcpProviderRequest, _verdor_core_v1_UpsertCustomAcpProviderResponse, _verdor_core_v1_UpsertCustomAcpProviderRequest__Output, _verdor_core_v1_UpsertCustomAcpProviderResponse__Output>
   UpsertModelProvider: MethodDefinition<_verdor_core_v1_UpsertModelProviderRequest, _verdor_core_v1_UpsertModelProviderResponse, _verdor_core_v1_UpsertModelProviderRequest__Output, _verdor_core_v1_UpsertModelProviderResponse__Output>
 }

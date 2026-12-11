@@ -11,7 +11,7 @@
  */
 
 import type { DesktopBrowserBridge } from './apis/browser';
-import type { ConnectionDesktopApi } from './apis/connection';
+import type { ConnectionDesktopApi, HarnessLifecycleBridge } from './apis/connection';
 import type {
   DesktopHubBridge,
   HubApi,
@@ -87,6 +87,7 @@ export type {
   DesktopUpdaterBridge,
   DesktopUpdaterSnapshot,
   DesktopWorkspaceBridge,
+  HarnessLifecycleBridge,
   HubApi,
   HubAuthMode,
   HubConnectNodeOptions,
@@ -163,6 +164,7 @@ export interface VerdorDesktopApi
  */
 export type VerdorClient =
   VerdorDesktopApi &
+    HarnessLifecycleBridge &
     WorkspaceDirectBridge &
     ConfigWriteBridge &
     SessionBootstrapBridge &

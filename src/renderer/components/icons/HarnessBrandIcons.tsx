@@ -36,8 +36,10 @@ export {
 export interface HarnessBrandIconProps {
   /** 要渲染的 Harness 类型标识或短别名；为空时回退为通用图标。 */
   readonly kind?: HarnessIconKind | null;
-  /** 可选具名智能体 / Provider ID（用于精确区分 ACP 下的 `gemini-cli`、`opencode`、`cursor` 等品牌）。 */
+  /** 可选具名智能体 / Provider ID（用于精确区分 `gemini`、`opencode`、`cursor` 等品牌）。 */
   readonly providerId?: string | null;
+  /** 可选显式品牌图标键（优先于 `providerId` 推断）。 */
+  readonly iconKey?: string | null;
   /** 图标宽高尺寸（像素）。 @defaultValue 18 */
   readonly size?: number;
   /** 视觉变体：默认 `'color'` 优先彩标，低噪状态栏可选 `'mono'`。 @defaultValue 'color' */
@@ -63,6 +65,7 @@ export interface HarnessBrandIconProps {
 export const HarnessBrandIcon: React.FC<HarnessBrandIconProps> = ({
   kind,
   providerId,
+  iconKey,
   size = 18,
   variant = 'color',
   framed = false,
@@ -70,6 +73,7 @@ export const HarnessBrandIcon: React.FC<HarnessBrandIconProps> = ({
   className,
 }) => (
   <AiBrandIcon
+    brand={iconKey}
     providerId={providerId}
     harnessKind={kind}
     size={size}

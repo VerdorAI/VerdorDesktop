@@ -72,16 +72,30 @@ export type SidebarSessionIndicator = 'approval_needed' | 'running' | 'failed' |
 /** 侧边栏顶部三段式会话类型筛选枚举（全部 / 自由对话 / 项目）。 */
 export type SidebarKindFilter = 'all' | 'free' | 'project';
 
-/** 设置悬浮大卡片的一级分类标识（与 URL 深链 `?section=` 对齐）。 */
+/** 设置分类所属作用域：`'app'` 为本机桌面端/浏览器生效，`'device'` 为随目标设备服务联动。 */
+export type SettingsScope = 'app' | 'device';
+
+/** 「插件、MCP 与指令」页内顶栏分段子页签标识。 */
+export type ExtensionsSubTabId = 'plugins' | 'mcp' | 'skills' | 'instructions';
+
+/** 设置悬浮大卡片 V2 的 4 组 10 项一级分类标识（对应 `design/0045`）。 */
 export type SettingsSectionId =
   | 'appearance'
-  | 'fonts'
-  | 'projects'
-  | 'harnesses'
-  | 'extensions'
-  | 'devices'
+  | 'typography'
   | 'shortcuts'
+  | 'models'
+  | 'agents'
+  | 'extensions'
+  | 'projects'
+  | 'conversations'
+  | 'devices'
   | 'about';
+
+/** 历史 V1 设置分类别名（用于向后兼容深链与外部入口：`fonts -> typography`、`harnesses -> agents`）。 */
+export type LegacySettingsSectionAlias = 'fonts' | 'harnesses';
+
+/** 打开或切换设置大卡片时接受的分类标识（含历史兼容别名）。 */
+export type SettingsSectionInput = SettingsSectionId | LegacySettingsSectionAlias;
 
 // ==============================
 // 导出通知、模块与插件槽位模型
@@ -318,6 +332,8 @@ export interface UiStoreState {
   settingsModalOpen: boolean;
   /** 设置悬浮大卡片当前激活的一级分类（默认 `'appearance'`，不持久化）。 */
   settingsActiveSection: SettingsSectionId;
+  /** 「插件、MCP 与指令」当前激活的顶栏子页签（默认 `'plugins'`，不持久化）。 */
+  settingsExtensionsTab: ExtensionsSubTabId;
   /** 从搜索或外部入口直达设置大卡片时需滚动并高亮的目标行标识（不持久化）。 */
   settingsFocusRowId: string | null;
   /** 「编辑对话」居中弹窗当前编辑的目标会话 ID（`null` 表示关闭）。 */
@@ -540,10 +556,12 @@ export interface UiStoreState {
   /** 用户自定义快捷键覆盖映射（键为快捷键动作 ID，值为标准化组合键字符串如 `mod+shift+k`）。 */
   customKeybindings: Record<string, string>;
 
-  /** 打开设置悬浮大卡片，可选指定目标分类与滚动定位行标识。 */
-  openSettingsModal: (section?: SettingsSectionId, focusRowId?: string | null) => void;
-  /** 切换设置悬浮大卡片当前分类并清除残留定位行。 */
-  setSettingsSection: (section: SettingsSectionId) => void;
+  /** 打开设置悬浮大卡片，可选指定目标分类（自动兼容历史别名）与滚动定位行标识。 */
+  openSettingsModal: (section?: SettingsSectionInput, focusRowId?: string | null) => void;
+  /** 切换设置悬浮大卡片当前分类（自动兼容历史别名）并清除残留定位行。 */
+  setSettingsSection: (section: SettingsSectionInput) => void;
+  /** 切换「插件、MCP 与指令」页内分段子页签。 */
+  setSettingsExtensionsTab: (tab: ExtensionsSubTabId) => void;
   /** 关闭设置悬浮大卡片并清除定位行。 */
   closeSettingsModal: () => void;
   /** 写入或更新单条自定义快捷键绑定并持久化到本地存储。 */
