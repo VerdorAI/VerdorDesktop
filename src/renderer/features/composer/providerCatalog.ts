@@ -760,6 +760,8 @@ export function buildProviderCatalog(
 
   if (visibleHarnesses.length === 0) {
     const bambooPreset = KNOWN_PROVIDER_PRESETS[0]!;
+    const hydratedBamboo = options.hydratedOptionsByProvider?.[bambooPreset.providerId];
+    const bambooFromSummary = buildBambooConfigOptionsFromSummary(options.configSummary);
     return [
       {
         providerId: bambooPreset.providerId,
@@ -774,8 +776,11 @@ export function buildProviderCatalog(
         iconKey: bambooPreset.providerId,
         capabilities: normalizeCapabilities(null, bambooPreset.defaults, true),
         configOptions:
-          options.hydratedOptionsByProvider?.[bambooPreset.providerId] ??
-          buildBambooConfigOptionsFromSummary(options.configSummary),
+          options.configSummary != null
+            ? mergeWarmedConfigOptions(bambooFromSummary, hydratedBamboo)
+            : hydratedBamboo && hydratedBamboo.length > 0
+              ? hydratedBamboo
+              : [],
       },
     ];
   }
@@ -819,12 +824,20 @@ export function buildProviderCatalog(
       `${displayName} · 支持流式对话与智能体任务协同`;
 
     const hydrated = options.hydratedOptionsByProvider?.[providerId];
-    const configOptions =
-      hydrated && hydrated.length > 0
+    const bambooFromSummary = usesCoreModelCatalog
+      ? buildBambooConfigOptionsFromSummary(options.configSummary)
+      : [];
+    // Bamboo（核心模型目录）始终以最新 configSummary 作为候选模型列表唯一权威源，
+    // 本地缓存仅用于保留用户的选中偏好值，绝不遮蔽设置中新增或删除的模型。
+    const configOptions = usesCoreModelCatalog
+      ? options.configSummary != null
+        ? mergeWarmedConfigOptions(bambooFromSummary, hydrated)
+        : hydrated && hydrated.length > 0
+          ? hydrated
+          : []
+      : hydrated && hydrated.length > 0
         ? hydrated
-        : usesCoreModelCatalog
-          ? buildBambooConfigOptionsFromSummary(options.configSummary)
-          : [];
+        : [];
 
     result.push({
       providerId,
@@ -873,11 +886,13 @@ export function buildBambooConfigOptionsFromSummary(
       }
       const providerDisplay = (provider.displayName || '').trim() || provider.providerId;
       for (const model of provider.models ?? []) {
-        const value = `${provider.providerId}::${model.id}`;
+        const cleanModelId = (model.id || '').trim();
+        if (!cleanModelId) continue;
+        const value = `${provider.providerId}::${cleanModelId}`;
         choices.push(
           buildChoiceFromModelDef({
             value,
-            label: model.name || model.id,
+            label: (model.name || '').trim() || cleanModelId,
             providerId: provider.providerId,
             providerDisplayName: providerDisplay,
             model,
@@ -1367,11 +1382,15 @@ export function protoConfigOptionsToSessionConfigOptions(
         ? { currentBool: Boolean(opt.currentBool) }
         : {
             currentValue: opt.currentValue || undefined,
-            choices: (opt.choices ?? []).map((c: ProtoSessionConfigChoice__Output) => ({
-              value: c.value,
-              label: c.label || c.value,
-              meta: c.description || c.group || undefined,
-            })),
+            choices: (opt.choices ?? []).map((c: ProtoSessionConfigChoice__Output) => {
+              const split = category === 'model' ? splitCompositeModelValue(c.value) : {};
+              return {
+                value: c.value,
+                label: c.label || c.value,
+                meta: c.description || c.group || undefined,
+                ...(split.modelProvider ? { providerId: split.modelProvider } : {}),
+              };
+            }),
           }),
       sourceLabel,
     };
@@ -1897,6 +1916,63 @@ export function mergeWarmedConfigOptions(
     }
     return fresh;
   });
+}
+
+/**
+ * 将对话态已有 Bamboo 会话的配置项与最新节点 `configSummary` 构建的实时模型目录合并。
+ *
+ * @remarks
+ * - 模型候选项始终取 `liveCatalogOptions` 的最新全量目录，保证在设置中新增服务商或模型后，
+ *   正在进行的对话也能立即看到并热切新模型；
+ * - 严格保留会话当前已绑定的 `currentValue`（或 `boundModelProvider/boundModelId`），
+ *   若历史已绑定模型不在最新目录中则置顶保留该绑定项，绝不用节点全局默认模型静默覆盖已有会话（H04）。
+ */
+export function mergeBambooChatConfigOptions(
+  sessionOptions: readonly SessionConfigOption[],
+  liveCatalogOptions: readonly SessionConfigOption[],
+  boundModelProvider?: string | null,
+  boundModelId?: string | null,
+): SessionConfigOption[] {
+  if (sessionOptions.length === 0) {
+    if (liveCatalogOptions.length === 0) return [];
+    return boundModelId
+      ? bindSessionModelToConfigOptions(liveCatalogOptions, boundModelProvider, boundModelId)
+      : [...liveCatalogOptions];
+  }
+
+  const liveModelOpt = liveCatalogOptions.find((o) => o.category === 'model' && o.kind === 'select');
+  const merged = sessionOptions.map((opt) => {
+    if (opt.category !== 'model' || opt.kind !== 'select' || !liveModelOpt?.choices?.length) {
+      return opt;
+    }
+    const freshChoices = [...liveModelOpt.choices];
+    const currentVal = (opt.currentValue || '').trim();
+    if (currentVal && !freshChoices.some((choice) => choice.value === currentVal)) {
+      const existingChoice = opt.choices?.find((choice) => choice.value === currentVal);
+      if (existingChoice) {
+        freshChoices.unshift(existingChoice);
+      } else {
+        const split = splitCompositeModelValue(currentVal);
+        freshChoices.unshift({
+          value: currentVal,
+          label: split.modelId || currentVal,
+          meta: split.modelProvider ? `${split.modelProvider} · 当前会话已绑定` : '当前会话已绑定',
+          ...(split.modelProvider ? { providerId: split.modelProvider } : {}),
+        });
+      }
+    }
+    return {
+      ...opt,
+      currentValue: currentVal || liveModelOpt.currentValue,
+      choices: freshChoices,
+    };
+  });
+
+  const hasModelCurrent = merged.some((o) => o.category === 'model' && Boolean(o.currentValue));
+  if (!hasModelCurrent && boundModelId) {
+    return bindSessionModelToConfigOptions(merged, boundModelProvider, boundModelId);
+  }
+  return merged;
 }
 
 /**

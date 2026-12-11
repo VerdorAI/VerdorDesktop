@@ -13,6 +13,7 @@ import type {
   ConnectionConfig,
   ConnectionMode,
   ConnectionState,
+  GetConfigSummaryResponse__Output,
   HarnessInfo__Output,
   LocalDaemonProbeResult,
   LocalRuntimeLaunchMode,
@@ -138,6 +139,12 @@ export interface ConnectionStoreState {
   startupAutoConnecting: boolean;
   /** 是否正在强制探测或刷新可用 Harness 列表。 */
   harnessesProbing: boolean;
+  /** 当前活跃节点的脱敏配置摘要（含模型服务商、默认模型与思考深度，随设置修改即时同步）。 */
+  configSummary: GetConfigSummaryResponse__Output | null;
+  /** `configSummary` 归属的节点标识，防跨节点切台串读旧配置。 */
+  configSummaryNodeId: string | null;
+  /** 是否正在拉取当前节点的脱敏配置摘要。 */
+  configSummaryLoading: boolean;
   /** 最近一次连接或探活失败的错误消息；无错误时为 `null`。 */
   lastError: string | null;
   /** 由 `verdor://` 确认弹窗写入的瞬态连接表单预填草稿（消费即销毁，绝不持久化）。 */
@@ -202,6 +209,14 @@ export interface ConnectionStoreState {
   bumpHubRefreshSignal: () => void;
   /** 标记抑制启动首跳自动重定向（由深链主动导航至 `/connect` 时调用）。 */
   markSuppressStartupRedirect: () => void;
+  /**
+   * 同步覆盖当前节点的脱敏配置摘要（供设置页保存后即时推送给输入栏与模型目录，并作废旧在途拉取）。
+   */
+  setConfigSummary: (summary: GetConfigSummaryResponse__Output | null) => void;
+  /**
+   * 向当前已连接守护进程拉取最新脱敏配置摘要并写入 Store（带代次与节点守卫，防止跨节点脏回包）。
+   */
+  refreshConfigSummary: () => Promise<GetConfigSummaryResponse__Output | null>;
   /** 重置连接状态、节点缓存与探测结果至初始未连接状态（保留已加载的 `profiles`）。 */
   reset: () => void;
 }
@@ -218,6 +233,13 @@ let startupAutoConnectAttempted = false;
  * `useConnectionStore.getState()` 直接读取快照或触发动作。
  */
 let connectionOpGen = 0;
+let configSummaryGen = 0;
+
+function resolveConfigSummaryNodeKey(
+  state: Pick<ConnectionStoreState, 'activeNodeId' | 'connection'>,
+): string | null {
+  return state.activeNodeId || state.connection.endpointAddress || (state.connection.status === 'connected' ? 'default' : null);
+}
 
 export const useConnectionStore = create<ConnectionStoreState>((set, get) => ({
   nodes: [],
@@ -229,6 +251,9 @@ export const useConnectionStore = create<ConnectionStoreState>((set, get) => ({
   connecting: false,
   startupAutoConnecting: false,
   harnessesProbing: false,
+  configSummary: null,
+  configSummaryNodeId: null,
+  configSummaryLoading: false,
   lastError: null,
   pendingDeepLinkDraft: null,
   hubRefreshSignal: 0,
@@ -256,6 +281,7 @@ export const useConnectionStore = create<ConnectionStoreState>((set, get) => ({
   applyConnectionState: (state, config) => {
     set((prev) => {
       if (state.status === 'disconnected') {
+        configSummaryGen += 1;
         const updatedNodes = prev.nodes.map((node) =>
           node.nodeId === prev.activeNodeId
             ? { ...node, status: 'disconnected' as const, connectedAtUnixMs: null }
@@ -266,16 +292,34 @@ export const useConnectionStore = create<ConnectionStoreState>((set, get) => ({
           nodes: updatedNodes,
           activeNodeId: null,
           connecting: false,
+          configSummary: null,
+          configSummaryNodeId: null,
+          configSummaryLoading: false,
           lastError: state.error,
         };
       }
 
       const { nodes, nodeId } = upsertNodeEntry(prev.nodes, state, config);
+      const nextActiveNodeId = state.status === 'connected' ? nodeId : prev.activeNodeId;
+      const nodeSwitched =
+        state.status === 'connected' &&
+        Boolean(prev.configSummaryNodeId) &&
+        nextActiveNodeId !== prev.configSummaryNodeId;
+      if (nodeSwitched) {
+        configSummaryGen += 1;
+      }
       return {
         connection: state,
         nodes,
-        activeNodeId: state.status === 'connected' ? nodeId : prev.activeNodeId,
+        activeNodeId: nextActiveNodeId,
         connecting: state.status === 'connecting',
+        ...(nodeSwitched
+          ? {
+              configSummary: null,
+              configSummaryNodeId: null,
+              configSummaryLoading: false,
+            }
+          : {}),
         lastError: state.error,
       };
     });
@@ -435,8 +479,42 @@ export const useConnectionStore = create<ConnectionStoreState>((set, get) => ({
     set({ suppressStartupRedirect: true });
   },
 
+  setConfigSummary: (summary) => {
+    configSummaryGen += 1;
+    const nodeKey = resolveConfigSummaryNodeKey(get());
+    set({
+      configSummary: summary,
+      configSummaryNodeId: summary ? nodeKey : null,
+      configSummaryLoading: false,
+    });
+  },
+
+  refreshConfigSummary: async () => {
+    const gen = ++configSummaryGen;
+    const expectedNodeKey = resolveConfigSummaryNodeKey(get());
+    set({ configSummaryLoading: true });
+    try {
+      const summary = await getVerdorClient().getConfigSummary();
+      if (gen !== configSummaryGen || resolveConfigSummaryNodeKey(get()) !== expectedNodeKey) {
+        return get().configSummary;
+      }
+      set({
+        configSummary: summary,
+        configSummaryNodeId: expectedNodeKey,
+        configSummaryLoading: false,
+      });
+      return summary;
+    } catch (err) {
+      if (gen === configSummaryGen && resolveConfigSummaryNodeKey(get()) === expectedNodeKey) {
+        set({ configSummaryLoading: false });
+      }
+      throw err;
+    }
+  },
+
   reset: () => {
     startupAutoConnectAttempted = false;
+    configSummaryGen += 1;
     set({
       nodes: [],
       activeNodeId: null,
@@ -446,6 +524,9 @@ export const useConnectionStore = create<ConnectionStoreState>((set, get) => ({
       connecting: false,
       startupAutoConnecting: false,
       harnessesProbing: false,
+      configSummary: null,
+      configSummaryNodeId: null,
+      configSummaryLoading: false,
       lastError: null,
       pendingDeepLinkDraft: null,
       suppressStartupRedirect: false,

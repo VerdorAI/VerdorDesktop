@@ -109,6 +109,8 @@ export {
   formatModelTriggerSummary,
   isBareAcpHarness,
   loadCachedProviderConfigOptions,
+  mergeBambooChatConfigOptions,
+  mergeWarmedConfigOptions,
   partitionProvidersByReadiness,
   protoConfigOptionsToSessionConfigOptions,
   resolvePermissionModeOption,

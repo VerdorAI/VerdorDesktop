@@ -8,7 +8,6 @@
 import * as React from 'react';
 import { m } from 'motion/react';
 import type {
-  GetConfigSummaryResponse__Output,
   HarnessInfo__Output,
   HarnessKind,
   MentionCandidate__Output,
@@ -61,6 +60,7 @@ import {
   enrichConfigOptionsWithResolvedMetadata,
   extractDraftCreateOptions,
   loadCachedProviderConfigOptions,
+  mergeBambooChatConfigOptions,
   mergeWarmedConfigOptions,
   protoConfigOptionsToSessionConfigOptions,
   resolveActiveModelMetadata,
@@ -269,6 +269,9 @@ export function ComposerBar({
   const connectionMode = useConnectionStore((s) => s.connection.mode);
   const connectionEndpointAddress = useConnectionStore((s) => s.connection.endpointAddress);
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
+  const storeConfigSummary = useConnectionStore((s) => s.configSummary);
+  const storeConfigSummaryNodeId = useConnectionStore((s) => s.configSummaryNodeId);
+  const refreshConfigSummary = useConnectionStore((s) => s.refreshConfigSummary);
   const isLocalDaemon = connectionMode !== 'remote';
 
   const storeWorkspaceRoot = useWorkspaceStore((s) => s.workspaceRoot);
@@ -365,8 +368,12 @@ export function ComposerBar({
   );
   const [externalFiles, setExternalFiles] = React.useState<ExternalAttachmentItem[]>([]);
   const [draftSkillNames, setDraftSkillNames] = React.useState<string[]>([]);
-  const [configSummary, setConfigSummary] =
-    React.useState<GetConfigSummaryResponse__Output | null>(null);
+  const currentConfigNodeKey = activeNodeId || connectionEndpointAddress || 'default';
+  const configSummary =
+    storeConfigSummary &&
+    (!storeConfigSummaryNodeId || storeConfigSummaryNodeId === currentConfigNodeKey)
+      ? storeConfigSummary
+      : null;
   const [configOverridesByProvider, setConfigOverridesByProvider] = React.useState<
     Record<string, readonly SessionConfigOption[]>
   >(() => loadCachedProviderConfigOptions());
@@ -422,25 +429,13 @@ export function ComposerBar({
     };
   }, []);
 
-  // 拉取脱敏模型目录摘要，驱动 Bamboo 三段式模型选择面板（带请求代次防脏回包）。
-  const configLoadGenRef = React.useRef(0);
+  // 拉取脱敏模型目录摘要到全局响应式 Store，驱动 Bamboo 三段式模型选择面板（设置修改时由全局 Store 即时同步）。
   React.useEffect(() => {
     if (connectionStatus !== 'connected') return;
-    const gen = ++configLoadGenRef.current;
-    let active = true;
-    void getVerdorClient()
-      .getConfigSummary()
-      .then((res) => {
-        if (!active || configLoadGenRef.current !== gen) return;
-        setConfigSummary(res);
-      })
-      .catch(() => {
-        // 旧版或离线测试环境下静默回退，绝不阻塞输入。
-      });
-    return () => {
-      active = false;
-    };
-  }, [activeNodeId, connectionStatus]);
+    void refreshConfigSummary().catch(() => {
+      // 旧版或离线测试环境下静默回退，绝不阻塞输入。
+    });
+  }, [activeNodeId, connectionEndpointAddress, connectionStatus, refreshConfigSummary]);
 
   // 活跃会话或欢迎态预选项目变化时同步拉取斜杠命令与可用技能，确保底座技能按钮与 / 补全均非空。
   const draftSkillRoots = React.useMemo(() => {
@@ -596,7 +591,6 @@ export function ComposerBar({
       if (resolvedMode !== 'welcome' || connectionStatus !== 'connected') return;
       if (
         !target.available ||
-        target.usesCoreModelCatalog ||
         target.authStatus === 'auth_required' ||
         typeof target.harnessKind !== 'string' ||
         target.harnessKind === 'HARNESS_KIND_UNSPECIFIED'
@@ -604,6 +598,22 @@ export function ComposerBar({
         warmupGenRef.current += 1;
         setWarmingProviderId(null);
         return;
+      }
+
+      // Bamboo 等使用核心模型目录的内置智能体：若最新 ConfigSummary 已有可选模型且非强制刷新则直接复用，
+      // 仅在摘要尚未就绪或显式强制刷新时走 WarmupHarness 兜底补齐模型清单（绝不造成重渲染循环）。
+      if (target.usesCoreModelCatalog) {
+        const hasLiveModelChoices = target.configOptions.some(
+          (opt) => opt.category === 'model' && (opt.choices?.length ?? 0) > 0,
+        );
+        if (forceRefresh) {
+          void refreshConfigSummary().catch(() => {});
+        }
+        if (hasLiveModelChoices && !forceRefresh) {
+          warmupGenRef.current += 1;
+          setWarmingProviderId(null);
+          return;
+        }
       }
 
       const client = getVerdorClient();
@@ -630,7 +640,7 @@ export function ComposerBar({
         .warmupHarness({
           harnessKind: target.harnessKind,
           providerId: target.providerId,
-          forceRefresh,
+          forceRefresh: forceRefresh || target.usesCoreModelCatalog,
         })
         .then((res) => {
           if (!mountedRef.current || warmupGenRef.current !== gen) return;
@@ -672,7 +682,7 @@ export function ComposerBar({
           }
         });
     },
-    [connectionStatus, resolvedMode, warmupNodeKey],
+    [connectionStatus, refreshConfigSummary, resolvedMode, warmupNodeKey],
   );
 
   // 欢迎态初始化默认选中或切换 Provider 时自动触发后台无副作用预热，实时回填模型列表与 Effort 选项。
@@ -762,14 +772,42 @@ export function ComposerBar({
       return hydratedConfigOptions;
     }
     if (resolvedMode === 'chat') {
+      const boundProvider =
+        explicitModelBySession &&
+        explicitModelBySession.sessionId === effectiveSessionId &&
+        explicitModelBySession.modelId
+          ? explicitModelBySession.modelProvider
+          : sessionSummary?.modelProvider;
+      const boundModel =
+        explicitModelBySession &&
+        explicitModelBySession.sessionId === effectiveSessionId &&
+        explicitModelBySession.modelId
+          ? explicitModelBySession.modelId
+          : sessionSummary?.modelId;
+
       if (
         optimisticChatConfig &&
         optimisticChatConfig.sessionId === effectiveSessionId &&
         optimisticChatConfig.options.length > 0
       ) {
-        return optimisticChatConfig.options;
+        return activeProvider.usesCoreModelCatalog
+          ? mergeBambooChatConfigOptions(
+              optimisticChatConfig.options,
+              activeProvider.configOptions,
+              boundProvider,
+              boundModel,
+            )
+          : optimisticChatConfig.options;
       }
       if (sessionConfigOptions.length > 0) {
+        if (activeProvider.usesCoreModelCatalog) {
+          return mergeBambooChatConfigOptions(
+            sessionConfigOptions,
+            activeProvider.configOptions,
+            boundProvider,
+            boundModel,
+          );
+        }
         const hasModelCurrent = sessionConfigOptions.some(
           (o) => o.category === 'model' && Boolean(o.currentValue),
         );
@@ -783,25 +821,15 @@ export function ComposerBar({
       }
       // 对话态 Bamboo 等目录型引擎：初始化为 sessionSummary 绑定的模型，而非欢迎页草稿缓存或节点默认模型。
       const baseCatalogOptions = activeProvider.configOptions;
-      if (
-        explicitModelBySession &&
-        explicitModelBySession.sessionId === effectiveSessionId &&
-        explicitModelBySession.modelId
-      ) {
-        return bindSessionModelToConfigOptions(
-          baseCatalogOptions,
-          explicitModelBySession.modelProvider,
-          explicitModelBySession.modelId,
-        );
-      }
-      if (sessionSummary?.modelId) {
-        return bindSessionModelToConfigOptions(
-          baseCatalogOptions,
-          sessionSummary.modelProvider,
-          sessionSummary.modelId,
-        );
+      if (boundModel) {
+        return bindSessionModelToConfigOptions(baseCatalogOptions, boundProvider, boundModel);
       }
       return baseCatalogOptions;
+    }
+    // 核心模型目录型智能体（Bamboo）始终返回由最新 configSummary 合并用户偏好值后的权威列表，
+    // 严禁用 localStorage 历史整包快照遮蔽设置页新增的模型。
+    if (activeProvider.usesCoreModelCatalog) {
+      return activeProvider.configOptions;
     }
     const localOverride = configOverridesByProvider[activeProvider.providerId];
     if (localOverride && localOverride.length > 0) {
@@ -931,19 +959,27 @@ export function ComposerBar({
       }
 
       // 遵循 incidents/0008：仅局部更新用户点选的那 1 项配置键。
-      // 对话态切换执行权限（含 YOLO）即使后端初始未水合 configOptions，也必须下发 setConfigOption 由 Daemon 编排重启续跑。
+      // 对话态切换执行权限（含 YOLO）以及 Bamboo 的模型/思考深度热切，即使后端初始未水合 configOptions，
+      // 也必须下发 setConfigOption 由 Daemon 持久化并即时生效。
+      const canHotSwitchInChat =
+        sessionConfigOptions.length > 0 ||
+        patch.category === 'mode' ||
+        (activeProvider.usesCoreModelCatalog &&
+          (patch.category === 'model' || patch.category === 'thought_level'));
       if (
         resolvedMode === 'chat' &&
-        (sessionConfigOptions.length > 0 || patch.category === 'mode') &&
+        canHotSwitchInChat &&
         effectiveSessionId &&
         !onConfigOptionChange
       ) {
         const base =
           optimisticChatConfig?.sessionId === effectiveSessionId
             ? optimisticChatConfig.options
-            : sessionConfigOptions.length > 0
-              ? sessionConfigOptions
-              : activeConfigOptions;
+            : activeProvider.usesCoreModelCatalog
+              ? baseActiveConfigOptions
+              : sessionConfigOptions.length > 0
+                ? sessionConfigOptions
+                : activeConfigOptions;
         const nextOptions = applyPartialConfigOptionChange(base, patch.optionId, patch.value);
         setOptimisticChatConfig({ sessionId: effectiveSessionId, options: nextOptions });
         try {
@@ -978,7 +1014,9 @@ export function ComposerBar({
       }
 
       setConfigOverridesByProvider((prev) => {
-        const base = prev[patch.providerId] ?? activeProvider.configOptions;
+        const base = activeProvider.usesCoreModelCatalog
+          ? activeProvider.configOptions
+          : prev[patch.providerId] ?? activeProvider.configOptions;
         const nextOptions = applyPartialConfigOptionChange(base, patch.optionId, patch.value);
         saveCachedProviderConfigOptions(patch.providerId, nextOptions);
         return {
@@ -993,6 +1031,8 @@ export function ComposerBar({
     [
       activeConfigOptions,
       activeProvider.configOptions,
+      activeProvider.usesCoreModelCatalog,
+      baseActiveConfigOptions,
       effectiveSessionId,
       onConfigOptionChange,
       optimisticChatConfig,
@@ -1294,9 +1334,12 @@ export function ComposerBar({
       setLocalProviderId(nextProvider.providerId);
       onProviderChange?.(nextProvider);
       onHarnessChange?.(nextProvider.harnessKind);
+      if (nextProvider.usesCoreModelCatalog && connectionStatus === 'connected') {
+        void refreshConfigSummary().catch(() => {});
+      }
       triggerProviderWarmup(nextProvider, false);
     },
-    [onHarnessChange, onProviderChange, triggerProviderWarmup],
+    [connectionStatus, onHarnessChange, onProviderChange, refreshConfigSummary, triggerProviderWarmup],
   );
 
   const resolveChipMeta = React.useCallback(

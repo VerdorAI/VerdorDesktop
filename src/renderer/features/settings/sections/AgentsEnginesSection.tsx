@@ -248,6 +248,7 @@ export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({ focu
       const data = await getVerdorClient().getConfigSummary();
       if (summaryGenRef.current !== gen || activeNodeKeyRef.current !== expectedNodeKey) return;
       setSummary(data);
+      useConnectionStore.getState().setConfigSummary(data);
     } catch {
       if (summaryGenRef.current !== gen || activeNodeKeyRef.current !== expectedNodeKey) return;
     } finally {
@@ -272,6 +273,7 @@ export const AgentsEnginesSection: React.FC<AgentsEnginesSectionProps> = ({ focu
     (nextSummary?: GetConfigSummaryResponse__Output) => {
       if (nextSummary) {
         setSummary(nextSummary);
+        useConnectionStore.getState().setConfigSummary(nextSummary);
       } else {
         void fetchSummary();
       }

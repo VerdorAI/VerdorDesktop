@@ -70,6 +70,7 @@ export const ModelsProvidersSection: React.FC<ModelsProvidersSectionProps> = ({ 
       const data = await getVerdorClient().getConfigSummary();
       if (summaryGenRef.current !== gen || activeNodeKeyRef.current !== expectedNodeKey) return;
       setSummary(data);
+      useConnectionStore.getState().setConfigSummary(data);
     } catch (err) {
       if (summaryGenRef.current !== gen || activeNodeKeyRef.current !== expectedNodeKey) return;
       setSummaryError(err instanceof Error ? err.message : String(err));
@@ -96,6 +97,7 @@ export const ModelsProvidersSection: React.FC<ModelsProvidersSectionProps> = ({ 
     (nextSummary?: GetConfigSummaryResponse__Output) => {
       if (nextSummary) {
         setSummary(nextSummary);
+        useConnectionStore.getState().setConfigSummary(nextSummary);
       } else {
         void fetchSummary();
       }
