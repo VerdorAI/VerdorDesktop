@@ -1,6 +1,7 @@
 import { getVerdorClient } from '@/platform/runtime';
 import { deriveNodeIdFromConnection, useConnectionStore } from '@/stores/connection.store';
 import { useSessionStore } from '@/stores/session.store';
+import { sanitizeWorkspaceRpcRoot } from '@/stores/workspace/helpers';
 import {
   getProjectPathContextSnapshot,
   resolveWorkspaceOrExternalTarget,
@@ -109,20 +110,53 @@ export interface FileSnippetResult {
 }
 
 /**
+ * 文件片段读取失败原因分类（用于区分确定性不可预览态与可重试临时故障）。
+ */
+export type FileSnippetFailureReason =
+  | 'not_found'
+  | 'binary'
+  | 'is_directory'
+  | 'permission_denied'
+  | 'too_large'
+  | 'unimplemented'
+  | 'outside_workspace'
+  | 'transient_error';
+
+/**
+ * 文件片段不可用结果载荷（不写入正向正文缓存，避免锁死后续重试）。
+ */
+export interface FileSnippetUnavailable {
+  readonly kind: 'unavailable';
+  readonly reason: FileSnippetFailureReason;
+  readonly retryable: boolean;
+}
+
+/**
+ * 文件片段读取的结构化结果辨析联合类型。
+ */
+export type FileSnippetOutcome =
+  | { readonly kind: 'ok'; readonly snippet: FileSnippetResult }
+  | FileSnippetUnavailable;
+
+/**
  * 抽象文件片段数据源接口。
  *
  * @remarks
- * 默认通过 `WorkspaceService.ReadWorkspaceFile` 读取工作区文本，并在读取失败时回退至活动会话工具上下文。
+ * 默认通过 `WorkspaceService.ReadWorkspaceFile` / `ReadExternalFile` 异步读取文本，
+ * 并在旧版服务未实现或临时故障时回退至活动会话工具上下文；可选提供 {@link readFileSnippetOutcome}
+ * 以返回结构化失败原因与可重试语义。
  */
 export interface FileSnippetSource {
-  /** 异步读取指定路径的文件内容快照；未找到时返回 `null`。 */
+  /** 异步读取指定路径的文件内容快照；未找到或不可读取时返回 `null`。 */
   readFileSnippet(params: FileSnippetReadParams): Promise<FileSnippetResult | null>;
+  /** 可选结构化读取入口，区分确定性失败（不存在/二进制/无权限）与可重试临时故障。 */
+  readFileSnippetOutcome?(params: FileSnippetReadParams): Promise<FileSnippetOutcome>;
 }
 
-// 文件片段 LRU 缓存内部记录项
+// 文件片段 LRU 缓存内部记录项（仅保存正向有效正文，绝不缓存 null 负结果）
 interface CachedFileSnippetEntry {
   readonly key: string;                  // 缓存复合键（`${workspaceRoot}\n${filePath}`）
-  readonly result: FileSnippetResult | null; // 缓存的片段数据或空命中标记
+  readonly result: FileSnippetResult;    // 缓存的有效片段正文
   readonly bytes: number;                // 估算占用的 UTF-16 内存字节数
   readonly expiresAt: number;            // 绝对过期时间戳（毫秒）
 }
@@ -259,38 +293,116 @@ export function sliceFilePreviewWindow(
   };
 }
 
+function unrefTimerIfSupported(timer: ReturnType<typeof setTimeout>): void {
+  if (
+    typeof timer === 'object' &&
+    timer !== null &&
+    'unref' in timer &&
+    typeof (timer as { unref?: unknown }).unref === 'function'
+  ) {
+    (timer as { unref: () => void }).unref();
+  }
+}
+
 /**
- * `[Renderer]` 带 TTL 过期、条目数上限与内存字节上限的本地文件片段 LRU 缓存（`design/0015 §3`）。
+ * `[Renderer]` 将文件片段读取异常归一化为结构化 {@link FileSnippetUnavailable}。
  *
  * @remarks
- * 默认 15 秒 TTL、最多 64 条目、最高 1 MiB（按 UTF-16 `content.length * 2` 估算，`null`
- * 负缓存固定占 64 字节）；单条即超出 `maxBytes` 时跳过写入以免驱逐现有缓存。
+ * 明确区分确定性错误（不存在、目录、无权限、超限、接口未实现）与可重试瞬时故障（网络抖动、超时、服务繁忙）。
+ */
+export function classifySnippetReadError(error: unknown): FileSnippetUnavailable {
+  if (isReadWorkspaceFileUnimplemented(error)) {
+    return { kind: 'unavailable', reason: 'unimplemented', retryable: false };
+  }
+  const code = (error as { code?: unknown; grpcCode?: unknown } | null)?.code;
+  const grpcCode = (error as { grpcCode?: unknown } | null)?.grpcCode;
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  if (
+    code === 5 ||
+    grpcCode === 5 ||
+    /\bNOT_FOUND\b|\bENOENT\b|no such file|不存在|未找到/i.test(message)
+  ) {
+    return { kind: 'unavailable', reason: 'not_found', retryable: false };
+  }
+  if (/is a directory|\bEISDIR\b|目录/i.test(message)) {
+    return { kind: 'unavailable', reason: 'is_directory', retryable: false };
+  }
+  if (
+    code === 7 ||
+    grpcCode === 7 ||
+    /\bPERMISSION_DENIED\b|\bEACCES\b|permission denied|无权限|暂无权限/i.test(message)
+  ) {
+    return { kind: 'unavailable', reason: 'permission_denied', retryable: false };
+  }
+  if (/too large|size limit|上限/i.test(message)) {
+    return { kind: 'unavailable', reason: 'too_large', retryable: false };
+  }
+  return { kind: 'unavailable', reason: 'transient_error', retryable: true };
+}
+
+/**
+ * 通过任意 {@link FileSnippetSource} 读取结构化结果，兼容仅实现 `readFileSnippet` 的自定义数据源。
+ */
+export async function readSnippetOutcomeFromSource(
+  source: FileSnippetSource,
+  params: FileSnippetReadParams,
+): Promise<FileSnippetOutcome> {
+  try {
+    if (typeof source.readFileSnippetOutcome === 'function') {
+      return await source.readFileSnippetOutcome(params);
+    }
+    const res = await source.readFileSnippet(params);
+    if (res) {
+      return { kind: 'ok', snippet: res };
+    }
+    return { kind: 'unavailable', reason: 'transient_error', retryable: true };
+  } catch (error) {
+    return classifySnippetReadError(error);
+  }
+}
+
+/**
+ * `[Renderer]` 带主动 TTL 定时卸载、单飞去重、条目数上限与内存字节上限的本地文件片段 LRU 缓存（`design/0015 §3`）。
+ *
+ * @remarks
+ * - 默认 15 秒 TTL、最多 64 条目、最高 1 MiB（按 UTF-16 `content.length * 2` 估算）；
+ * - 仅缓存正向有效正文，写入 `null` 仅清理旧键而不建立负缓存，防止瞬时失败锁死后续悬停重试；
+ * - 维护单一最早过期定时器（缓存为空时零定时器开销），条目到期后主动卸载释放内存，支持 `pruneExpired` 与 `dispose`。
  */
 export class FileSnippetCache {
   private readonly ttlMs: number;
   private readonly maxEntries: number;
   private readonly maxBytes: number;
+  private readonly autoEvict: boolean;
   private readonly map = new Map<string, CachedFileSnippetEntry>();
+  private readonly inFlight = new Map<
+    string,
+    { readonly source: FileSnippetSource; readonly promise: Promise<FileSnippetOutcome> }
+  >();
   private totalBytes = 0;
+  private evictionTimer: ReturnType<typeof setTimeout> | null = null;
+  private scheduledEvictionAt: number | null = null;
 
   /**
    * 构造文件片段缓存实例。
    *
-   * @param options - 可选覆盖 TTL、条目数上限与字节数上限配置
+   * @param options - 可选覆盖 TTL、条目数上限、字节数上限与是否启用主动定时卸载
    */
   constructor(
     options: {
       ttlMs?: number;
       maxEntries?: number;
       maxBytes?: number;
+      autoEvict?: boolean;
     } = {},
   ) {
     this.ttlMs = options.ttlMs ?? FILE_PREVIEW_CACHE_TTL_MS;
     this.maxEntries = options.maxEntries ?? FILE_PREVIEW_CACHE_MAX_ENTRIES;
     this.maxBytes = options.maxBytes ?? FILE_PREVIEW_CACHE_MAX_BYTES;
+    this.autoEvict = options.autoEvict ?? true;
   }
 
-  /** 当前缓存已存储的条目总数（含待惰性清理的过期项）。 */
+  /** 当前缓存已存储的有效条目总数。 */
   public get size(): number {
     return this.map.size;
   }
@@ -300,18 +412,24 @@ export class FileSnippetCache {
     return this.totalBytes;
   }
 
+  /** 当前正在进行的单飞异步读取数量。 */
+  public get inFlightCount(): number {
+    return this.inFlight.size;
+  }
+
   /**
    * 读取缓存片段并刷新 LRU 访问顺序；过期条目会自动清除并返回 `undefined`。
    *
    * @param key - 缓存复合键
    * @param now - 当前时间戳（毫秒），默认取 `Date.now()`
-   * @returns 命中的片段结果（含 `null` 负缓存）或 `undefined`
+   * @returns 命中的有效片段结果或 `undefined`
    */
-  public get(key: string, now = Date.now()): FileSnippetResult | null | undefined {
+  public get(key: string, now = Date.now()): FileSnippetResult | undefined {
     const entry = this.map.get(key);
     if (!entry) return undefined;
     if (now >= entry.expiresAt) {
-      this.delete(key);
+      this.deleteEntry(key);
+      this.rescheduleEvictionTimer(now);
       return undefined;
     }
     this.map.delete(key);
@@ -320,16 +438,21 @@ export class FileSnippetCache {
   }
 
   /**
-   * 写入缓存条目并驱逐过期及超出条目数/字节预算的最旧缓存。
+   * 写入有效缓存条目并驱逐过期及超出条目数/字节预算的最旧缓存；传入 `null` 时仅删除旧键而不写入负缓存。
    *
    * @param key - 缓存复合键
-   * @param result - 读取到的片段结果或 `null` 负缓存标识
+   * @param result - 读取到的有效片段结果（`null` 将跳过缓存）
    * @param now - 当前时间戳（毫秒），默认取 `Date.now()`
    */
   public set(key: string, result: FileSnippetResult | null, now = Date.now()): void {
-    this.delete(key);
-    const bytes = result ? result.content.length * 2 : 64;
+    this.deleteEntry(key);
+    if (!result) {
+      this.rescheduleEvictionTimer(now);
+      return;
+    }
+    const bytes = result.content.length * 2;
     if (bytes > this.maxBytes) {
+      this.rescheduleEvictionTimer(now);
       return;
     }
     const entry: CachedFileSnippetEntry = {
@@ -341,33 +464,142 @@ export class FileSnippetCache {
     this.map.set(key, entry);
     this.totalBytes += bytes;
     this.evictIfNeeded(now);
+    this.rescheduleEvictionTimer(now);
+  }
+
+  /**
+   * 带单飞去重与正向缓存写入的异步读取入口：
+   * - 命中有效缓存时立即返回；
+   * - 存在同源同键在途请求时直接复用，避免快速悬停触发重复 RPC；
+   * - 仅在读取成功（`kind === 'ok'`）时写入 TTL 缓存，失败或空结果绝不锁死后续重试。
+   */
+  public load(
+    key: string,
+    source: FileSnippetSource,
+    params: FileSnippetReadParams,
+    options?: { readonly now?: number },
+  ): Promise<FileSnippetOutcome> {
+    const now = options?.now ?? Date.now();
+    const cached = this.get(key, now);
+    if (cached !== undefined) {
+      return Promise.resolve({ kind: 'ok', snippet: cached });
+    }
+
+    const existing = this.inFlight.get(key);
+    if (existing && existing.source === source) {
+      return existing.promise;
+    }
+
+    const promise = readSnippetOutcomeFromSource(source, params).then((outcome) => {
+      if (outcome.kind === 'ok') {
+        this.set(key, outcome.snippet, Date.now());
+      }
+      return outcome;
+    });
+
+    const record = { source, promise };
+    this.inFlight.set(key, record);
+    void promise.finally(() => {
+      if (this.inFlight.get(key) === record) {
+        this.inFlight.delete(key);
+      }
+    });
+
+    return promise;
+  }
+
+  /** 主动扫描并卸载全部已到期条目，释放内存并重新对齐下一次到期定时器。 */
+  public pruneExpired(now = Date.now()): number {
+    let evicted = 0;
+    for (const [k, entry] of Array.from(this.map.entries())) {
+      if (now >= entry.expiresAt) {
+        this.deleteEntry(k);
+        evicted += 1;
+      }
+    }
+    this.rescheduleEvictionTimer(now);
+    return evicted;
   }
 
   /** 删除指定缓存键并同步扣减累计内存字节计数。 */
   public delete(key: string): void {
-    const existing = this.map.get(key);
-    if (!existing) return;
-    this.map.delete(key);
-    this.totalBytes = Math.max(0, this.totalBytes - existing.bytes);
+    if (!this.deleteEntry(key)) return;
+    this.rescheduleEvictionTimer(Date.now());
   }
 
-  /** 清空全部文件片段缓存并将字节计数器归零。 */
+  /** 清空全部文件片段缓存、取消在途跟踪与到期定时器并将字节计数器归零。 */
   public clear(): void {
+    this.clearEvictionTimer();
     this.map.clear();
+    this.inFlight.clear();
     this.totalBytes = 0;
+  }
+
+  /** 销毁缓存实例并释放全部定时器与内存引用（适用于测试清理或实例卸载）。 */
+  public dispose(): void {
+    this.clear();
+  }
+
+  private deleteEntry(key: string): boolean {
+    const existing = this.map.get(key);
+    if (!existing) return false;
+    this.map.delete(key);
+    this.totalBytes = Math.max(0, this.totalBytes - existing.bytes);
+    return true;
   }
 
   private evictIfNeeded(now: number): void {
     for (const [k, entry] of Array.from(this.map.entries())) {
       if (now >= entry.expiresAt) {
-        this.delete(k);
+        this.deleteEntry(k);
       }
     }
     while (this.map.size > this.maxEntries || this.totalBytes > this.maxBytes) {
       const oldestKey = this.map.keys().next().value;
       if (oldestKey === undefined) break;
-      this.delete(oldestKey);
+      this.deleteEntry(oldestKey);
     }
+  }
+
+  private clearEvictionTimer(): void {
+    if (this.evictionTimer !== null) {
+      clearTimeout(this.evictionTimer);
+      this.evictionTimer = null;
+      this.scheduledEvictionAt = null;
+    }
+  }
+
+  private rescheduleEvictionTimer(referenceNow: number): void {
+    if (!this.autoEvict || this.map.size === 0 || !Number.isFinite(this.ttlMs) || this.ttlMs <= 0) {
+      this.clearEvictionTimer();
+      return;
+    }
+
+    let earliestExpiresAt = Infinity;
+    for (const entry of this.map.values()) {
+      if (entry.expiresAt < earliestExpiresAt) {
+        earliestExpiresAt = entry.expiresAt;
+      }
+    }
+    if (!Number.isFinite(earliestExpiresAt)) {
+      this.clearEvictionTimer();
+      return;
+    }
+
+    if (this.evictionTimer !== null && this.scheduledEvictionAt === earliestExpiresAt) {
+      return;
+    }
+
+    this.clearEvictionTimer();
+    const delayMs = Math.max(1, earliestExpiresAt - referenceNow);
+    this.scheduledEvictionAt = earliestExpiresAt;
+    const timer = setTimeout(() => {
+      this.evictionTimer = null;
+      this.scheduledEvictionAt = null;
+      this.pruneExpired(Date.now());
+    }, delayMs);
+    unrefTimerIfSupported(timer);
+    this.evictionTimer = timer;
   }
 }
 
@@ -475,8 +707,9 @@ export function resolveSnippetReadTarget(
   baseDir?: string,
 ): SnippetReadTarget | null {
   const session = useSessionStore.getState().view.session;
-  const projectCtx = getProjectPathContextSnapshot(session, workspaceRoot);
-  const effectiveRoot = workspaceRoot.trim() || projectCtx.focusWorkspaceRoot;
+  const cleanRoot = sanitizeWorkspaceRpcRoot(workspaceRoot);
+  const projectCtx = getProjectPathContextSnapshot(session, cleanRoot);
+  const effectiveRoot = cleanRoot || projectCtx.focusWorkspaceRoot;
   const resolved = resolveWorkspaceOrExternalTarget({
     rawPath: filePath,
     workspaceRoot: effectiveRoot,
@@ -516,13 +749,23 @@ function isReadWorkspaceFileUnimplemented(error: unknown): boolean {
   );
 }
 
+function isAbsoluteOrTildeInput(rawPath: string): boolean {
+  const trimmed = rawPath.trim();
+  return (
+    trimmed.startsWith('/') ||
+    trimmed.startsWith('~') ||
+    /^[a-zA-Z]:[\\/]/.test(trimmed) ||
+    /^file:\/\//i.test(trimmed)
+  );
+}
+
 function readSnippetFromSessionContext(filePath: string): FileSnippetResult | null {
   const { view } = useSessionStore.getState();
   const items = view.items;
 
   for (let i = items.length - 1; i >= 0; i--) {
     const item = items[i];
-    if (item.kind !== 'tool_call') continue;
+    if (item.kind !== 'tool_call' || item.isError) continue;
 
     let inputPath = '';
     let inputContent = '';
@@ -566,79 +809,178 @@ function readSnippetFromSessionContext(filePath: string): FileSnippetResult | nu
 // 导出默认数据源注册与引用格式化
 // ==============================
 
+async function readWorkspaceCandidateSnippet(
+  client: ReturnType<typeof getVerdorClient>,
+  nodeId: string,
+  workspaceRoot: string,
+  relativePath: string,
+  displayFilePath: string,
+): Promise<FileSnippetOutcome> {
+  if (typeof client.readWorkspaceFile !== 'function') {
+    return { kind: 'unavailable', reason: 'unimplemented', retryable: false };
+  }
+  const unsupportedByNode = unsupportedSnippetsByClient.get(client);
+  if (unsupportedByNode?.get(nodeId)?.has(workspaceRoot)) {
+    return { kind: 'unavailable', reason: 'unimplemented', retryable: false };
+  }
+  try {
+    const response = await client.readWorkspaceFile({
+      workspaceRoot,
+      relativePath,
+      maxBytes: 262144,
+      allowBinaryImage: false,
+    });
+    if (response.isBinary) {
+      return { kind: 'unavailable', reason: 'binary', retryable: false };
+    }
+    return {
+      kind: 'ok',
+      snippet: {
+        filePath: displayFilePath,
+        content: response.textContent,
+        language: inferLanguageFromPath(displayFilePath),
+        sourceKind: 'workspace_rpc',
+      },
+    };
+  } catch (error) {
+    if (isReadWorkspaceFileUnimplemented(error)) {
+      const nodes = unsupportedSnippetsByClient.get(client) ?? new Map<string, Set<string>>();
+      const roots = nodes.get(nodeId) ?? new Set<string>();
+      roots.add(workspaceRoot);
+      nodes.set(nodeId, roots);
+      unsupportedSnippetsByClient.set(client, nodes);
+      return { kind: 'unavailable', reason: 'unimplemented', retryable: false };
+    }
+    return classifySnippetReadError(error);
+  }
+}
+
 /**
- * 默认优先直读工作区或受控外部只读文本，按节点记住旧守护进程的 UNIMPLEMENTED。
+ * 默认优先直读工作区（含多挂载兄弟仓库回退）或受控外部只读文本，按节点记住旧守护进程的 UNIMPLEMENTED。
  *
- * @remarks 二进制文件、连接中断与 RPC 失败均回退至最近的会话工具记录。
+ * @remarks
+ * - 确定性不可预览状态（二进制文件、目录）直接返回精准原因，不误回退为无关工具日志；
+ * - 旧版未实现或瞬时读取故障时尝试回退至最近成功会话工具记录，仍无命中则返回结构化失败原因供卡片重试。
  */
 export const defaultSessionFileSnippetSource: FileSnippetSource = {
-  async readFileSnippet({ workspaceRoot, filePath, baseDir }) {
+  async readFileSnippetOutcome({ workspaceRoot, filePath, baseDir }): Promise<FileSnippetOutcome> {
     const resolvedTarget = resolveSnippetReadTarget(workspaceRoot, filePath, baseDir);
+    let lastFailure: FileSnippetUnavailable = {
+      kind: 'unavailable',
+      reason: 'outside_workspace',
+      retryable: false,
+    };
+
     if (resolvedTarget) {
       const client = getVerdorClient();
       const { activeNodeId, connection } = useConnectionStore.getState();
       const nodeId = activeNodeId ?? deriveNodeIdFromConnection(connection);
 
       if (resolvedTarget.kind === 'workspace') {
-        const unsupportedByNode = unsupportedSnippetsByClient.get(client);
-        if (!unsupportedByNode?.get(nodeId)?.has(resolvedTarget.workspaceRoot)) {
-          try {
-            const response = await client.readWorkspaceFile({
-              workspaceRoot: resolvedTarget.workspaceRoot,
-              relativePath: resolvedTarget.relativePath,
-              maxBytes: 262144,
-              allowBinaryImage: false,
-            });
-            if (!response.isBinary) {
-              return {
-                filePath,
-                content: response.textContent,
-                language: inferLanguageFromPath(filePath),
-                sourceKind: 'workspace_rpc',
-              };
+        const primary = await readWorkspaceCandidateSnippet(
+          client,
+          nodeId,
+          resolvedTarget.workspaceRoot,
+          resolvedTarget.relativePath,
+          filePath,
+        );
+        if (primary.kind === 'ok') {
+          return primary;
+        }
+        lastFailure = primary;
+
+        // 多挂载虚拟项目中，未带仓库前缀的相对路径在当前聚焦挂载返回 NOT_FOUND 时，
+        // 顺次在同项目其余已授权活跃挂载中兜底检索（严守已挂载白名单，绝不越界扫描）
+        if (primary.reason === 'not_found' && !isAbsoluteOrTildeInput(filePath)) {
+          const session = useSessionStore.getState().view.session;
+          const cleanRoot = sanitizeWorkspaceRpcRoot(workspaceRoot);
+          const projectCtx = getProjectPathContextSnapshot(session, cleanRoot);
+          const triedRoots = new Set<string>([resolvedTarget.workspaceRoot]);
+
+          for (const mount of projectCtx.mounts) {
+            if (mount.status === 'detached') continue;
+            const mountRoot = sanitizeWorkspaceRpcRoot(mount.activeTargetPath || mount.originRootPath);
+            if (!mountRoot || triedRoots.has(mountRoot)) continue;
+            triedRoots.add(mountRoot);
+
+            const siblingRel = tryNormalizeWorkspaceRelativePath(mountRoot, filePath, baseDir);
+            if (!siblingRel) continue;
+
+            const siblingOutcome = await readWorkspaceCandidateSnippet(
+              client,
+              nodeId,
+              mountRoot,
+              siblingRel,
+              filePath,
+            );
+            if (siblingOutcome.kind === 'ok') {
+              return siblingOutcome;
             }
-          } catch (error) {
-            if (isReadWorkspaceFileUnimplemented(error)) {
-              const nodes = unsupportedSnippetsByClient.get(client) ?? new Map<string, Set<string>>();
-              const roots = nodes.get(nodeId) ?? new Set<string>();
-              roots.add(resolvedTarget.workspaceRoot);
-              nodes.set(nodeId, roots);
-              unsupportedSnippetsByClient.set(client, nodes);
+            if (siblingOutcome.reason === 'binary' || siblingOutcome.reason === 'is_directory') {
+              return siblingOutcome;
+            }
+            if (siblingOutcome.retryable) {
+              lastFailure = siblingOutcome;
             }
           }
         }
       } else if (typeof client.readExternalFile === 'function') {
         const unsupportedNodes = unsupportedExternalByClient.get(client);
-        if (!unsupportedNodes?.has(nodeId)) {
+        if (unsupportedNodes?.has(nodeId)) {
+          lastFailure = { kind: 'unavailable', reason: 'unimplemented', retryable: false };
+        } else {
           try {
             const response = await client.readExternalFile({
               path: resolvedTarget.externalPath,
               maxBytes: 262144,
               allowBinaryImage: false,
             });
-            if (!response.isBinary) {
-              const resolvedPath = response.resolvedPath || resolvedTarget.externalPath;
-              return {
+            if (response.isBinary) {
+              return { kind: 'unavailable', reason: 'binary', retryable: false };
+            }
+            const resolvedPath = response.resolvedPath || resolvedTarget.externalPath;
+            return {
+              kind: 'ok',
+              snippet: {
                 filePath: resolvedPath,
                 resolvedPath,
                 content: response.textContent,
                 language: inferLanguageFromPath(resolvedPath),
                 sourceKind: 'external_rpc',
-              };
-            }
+              },
+            };
           } catch (error) {
             if (isReadWorkspaceFileUnimplemented(error)) {
               const nodes = unsupportedExternalByClient.get(client) ?? new Set<string>();
               nodes.add(nodeId);
               unsupportedExternalByClient.set(client, nodes);
+              lastFailure = { kind: 'unavailable', reason: 'unimplemented', retryable: false };
+            } else {
+              lastFailure = classifySnippetReadError(error);
             }
           }
         }
+      } else {
+        lastFailure = { kind: 'unavailable', reason: 'unimplemented', retryable: false };
       }
     }
-    return readSnippetFromSessionContext(
+
+    if (lastFailure.reason === 'binary' || lastFailure.reason === 'is_directory') {
+      return lastFailure;
+    }
+
+    const fallback = readSnippetFromSessionContext(
       resolvedTarget?.kind === 'external' ? resolvedTarget.externalPath : filePath,
     );
+    if (fallback) {
+      return { kind: 'ok', snippet: fallback };
+    }
+    return lastFailure;
+  },
+
+  async readFileSnippet(params) {
+    const outcome = await this.readFileSnippetOutcome!(params);
+    return outcome.kind === 'ok' ? outcome.snippet : null;
   },
 };
 

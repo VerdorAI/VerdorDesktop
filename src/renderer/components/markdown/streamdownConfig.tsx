@@ -332,7 +332,7 @@ export function InlineRefChipLink({
       route={resolved.route}
       linkText={presentation.displayName}
       workspaceRoot={resolved.workspaceRoot}
-      baseDir={baseDir}
+      baseDir={resolved.isResolvedInWorkspace || resolved.isExternalTarget ? undefined : baseDir}
       isExternalFolder={
         !resolved.isResolvedInWorkspace &&
         Boolean(resolved.isExternalTarget) &&

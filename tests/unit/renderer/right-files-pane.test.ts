@@ -5,7 +5,11 @@ import { sortFileTreeEntries } from '@/components/ui/file-tree';
 import { getFilePreviewKind } from '@/features/right-side/files/filePreview';
 import { setVerdorClientForTests } from '@/platform/runtime';
 import { useUiStore } from '@/stores/ui.store';
-import { useWorkspaceStore, workspaceCacheKey } from '@/stores/workspace.store';
+import {
+  FILE_PREVIEW_IDLE_TTL_MS,
+  useWorkspaceStore,
+  workspaceCacheKey,
+} from '@/stores/workspace.store';
 
 const root = '/fixture/project';
 const entry = (path: string, isDir = false, isIgnored = false): DirectoryEntry__Output => ({
@@ -257,5 +261,62 @@ describe('Right Files workspace contracts', () => {
     await ws().revalidateWorkspaceFiles(root, ['deep/sub/note.md']);
     expect(ws().filePreviewCache[workspaceCacheKey(root, 'deep/sub/note.md')]?.textContent).toBe('v2-external');
     expect(ws().directoryCache[workspaceCacheKey(root, '')]).toHaveLength(2);
+  });
+
+  it('BUG 0038 · filePreviewCache 空闲超时主动卸载并释放 Blob URL，右侧可见阅读中的文件受保护且 reset 零残留定时器', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-11T12:00:00.000Z'));
+
+    let urlSeq = 0;
+    vi.spyOn(URL, 'createObjectURL').mockImplementation(() => `blob:ttl-${++urlSeq}`);
+    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    const readWorkspaceFile = vi.fn(async ({ relativePath }: { relativePath: string }) =>
+      relativePath.endsWith('.png')
+        ? file({
+            detectedMime: 'image/png',
+            binaryData: Uint8Array.from([137, 80, 78, 71]),
+            isBinary: true,
+            totalBytes: 4,
+          })
+        : file({ textContent: `content:${relativePath}`, totalBytes: 16 }),
+    );
+    client({ readWorkspaceFile, updatePreferences: vi.fn().mockResolvedValue(undefined) });
+
+    ws().setWorkspaceRoot(root);
+    // 先清理 setWorkspaceRoot 触发的 50ms 目录监听防抖定时器，聚焦断言预览缓存定时器
+    await vi.advanceTimersByTimeAsync(100);
+
+    await ws().readWorkspaceFile(root, 'idle.png', { allowImage: true });
+    await ws().readWorkspaceFile(root, 'active.md');
+    expect(Object.keys(ws().filePreviewCache)).toHaveLength(2);
+    expect(vi.getTimerCount()).toBe(1);
+
+    // 将 active.md 保持在右侧文件面板当前可见态
+    useUiStore.getState().openModuleInPane(0, 'files');
+    useUiStore.getState().openFileTabInPane(0, root, 'active.md');
+    useUiStore.getState().selectItemForSheet(0, 'active.md');
+
+    // 推进至空闲 TTL 到期：idle.png 自动卸载并释放 Blob ObjectURL；可见中的 active.md 顺延保留
+    await vi.advanceTimersByTimeAsync(FILE_PREVIEW_IDLE_TTL_MS);
+    expect(ws().filePreviewCache[workspaceCacheKey(root, 'idle.png')]).toBeUndefined();
+    expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:ttl-1');
+    expect(ws().filePreviewCache[workspaceCacheKey(root, 'active.md')]?.textContent).toBe(
+      'content:active.md',
+    );
+    expect(vi.getTimerCount()).toBe(1);
+
+    // 关闭右侧预览标签后再次经过空闲 TTL，active.md 亦自动卸载且定时器完全清空
+    useUiStore.getState().closeFileTabInPane(0, root, 'active.md');
+    await vi.advanceTimersByTimeAsync(FILE_PREVIEW_IDLE_TTL_MS);
+    expect(ws().filePreviewCache[workspaceCacheKey(root, 'active.md')]).toBeUndefined();
+    expect(Object.keys(ws().filePreviewCache)).toHaveLength(0);
+    expect(vi.getTimerCount()).toBe(0);
+
+    // 写入新预览后立即 reset，应同步释放 ObjectURL 且零定时器泄漏
+    await ws().readWorkspaceFile(root, 'ephemeral.png', { allowImage: true });
+    expect(vi.getTimerCount()).toBe(1);
+    ws().reset();
+    expect(revoke).toHaveBeenCalledWith('blob:ttl-2');
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

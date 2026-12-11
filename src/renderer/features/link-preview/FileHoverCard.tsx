@@ -1,6 +1,16 @@
 import * as React from 'react';
 import type { SupportedLanguages } from '@pierre/diffs';
-import { Check, Copy, FileCode2, FileDiff, FileText, PanelRightOpen, WrapText } from 'lucide-react';
+import {
+  Check,
+  Copy,
+  FileCode2,
+  FileDiff,
+  FileText,
+  Loader2,
+  PanelRightOpen,
+  RefreshCw,
+  WrapText,
+} from 'lucide-react';
 import {
   PierreBoundary,
   PierreFile,
@@ -16,8 +26,10 @@ import { formatProjectPathDisplay, useProjectStore } from '@/stores/project.stor
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
+import { sanitizeWorkspaceRpcRoot } from '@/stores/workspace/helpers';
 import { dirnameExternalPath } from '@/stores/workspace/pathResolver';
 import {
+  classifySnippetReadError,
   closeDanglingMarkdownFences,
   defaultFileSnippetCache,
   formatFileReference,
@@ -26,8 +38,11 @@ import {
   resolveSnippetReadTarget,
   sliceFilePreviewWindow,
   type FileSnippetCache,
+  type FileSnippetFailureReason,
+  type FileSnippetOutcome,
   type FileSnippetResult,
   type FileSnippetSource,
+  type FileSnippetUnavailable,
   type SliceFilePreviewOptions,
 } from './fileSnippetCache';
 import type { FileLinkTarget } from './linkRouter';
@@ -45,17 +60,22 @@ export {
   FILE_PREVIEW_MAX_LINES,
   FILE_PREVIEW_MAX_LINE_CHARS,
   FileSnippetCache,
+  classifySnippetReadError,
   closeDanglingMarkdownFences,
   defaultFileSnippetCache,
   defaultSessionFileSnippetSource,
   formatFileReference,
   getFileSnippetSource,
+  readSnippetOutcomeFromSource,
   setFileSnippetSource,
   sliceFilePreviewWindow,
   type FilePreviewWindow,
+  type FileSnippetFailureReason,
+  type FileSnippetOutcome,
   type FileSnippetReadParams,
   type FileSnippetResult,
   type FileSnippetSource,
+  type FileSnippetUnavailable,
   type SliceFilePreviewOptions,
   type SlicedFileLine,
 } from './fileSnippetCache';
@@ -146,6 +166,67 @@ function extractFileBaseName(filePath: string): string {
   return parts[parts.length - 1] || filePath;
 }
 
+function getUnavailableCopy(
+  reason: FileSnippetFailureReason,
+  isExternalTarget: boolean,
+): { readonly title: string; readonly detail: string; readonly allowRetry: boolean } {
+  switch (reason) {
+    case 'binary':
+      return {
+        title: '该文件为二进制文件，暂不支持悬浮文本预览。',
+        detail: '可点击右上角「在侧栏打开」查看详情。',
+        allowRetry: false,
+      };
+    case 'not_found':
+      return {
+        title: '未找到该文件，可能已移动或删除。',
+        detail: '请确认路径是否有效，或点击右上角「在侧栏打开」核对。',
+        allowRetry: true,
+      };
+    case 'is_directory':
+      return {
+        title: '目标是一个文件夹，暂不支持直接按文件预览。',
+        detail: '可点击右上角「在侧栏打开」在文件树中定位。',
+        allowRetry: false,
+      };
+    case 'permission_denied':
+      return {
+        title: '暂无权限读取该文件内容。',
+        detail: '请检查文件访问权限，或点击右上角「在侧栏打开」查看详情。',
+        allowRetry: false,
+      };
+    case 'too_large':
+      return {
+        title: '文件体积超出悬浮预览上限。',
+        detail: '点击右上角「在侧栏打开」可在工作区面板分段浏览。',
+        allowRetry: false,
+      };
+    case 'unimplemented':
+      return {
+        title: isExternalTarget
+          ? '暂无法预览该外部文件内容。'
+          : '当前服务版本暂不支持直接读取该文件预览。',
+        detail: '可点击右上角「在侧栏打开」查看详情。',
+        allowRetry: false,
+      };
+    case 'outside_workspace':
+      return {
+        title: isExternalTarget
+          ? '暂无法预览该外部文件内容。'
+          : '暂无法直接读取该路径内容。',
+        detail: '该路径未落在当前工作区范围内，可点击右上角「在侧栏打开」查看详情。',
+        allowRetry: false,
+      };
+    case 'transient_error':
+    default:
+      return {
+        title: '暂时无法加载该文件内容。',
+        detail: '可能是服务短暂繁忙或文件尚未就绪，可重试读取或点击右上角「在侧栏打开」。',
+        allowRetry: true,
+      };
+  }
+}
+
 // ==============================
 // 导出本地文件与 Diff 悬浮预览组件
 // ==============================
@@ -185,7 +266,8 @@ export function FileHoverCard({
   const storeCodeWrap = useUiStore((s) => s.codeWrap);
   const toggleGlobalCodeWrap = useUiStore((s) => s.toggleCodeWrap);
 
-  const resolvedRoot = workspaceRoot ?? storeWorkspaceRoot;
+  const resolvedRoot =
+    sanitizeWorkspaceRpcRoot(workspaceRoot) || sanitizeWorkspaceRpcRoot(storeWorkspaceRoot);
   const source = snippetSource ?? getFileSnippetSource();
   const hasPatch = Boolean(patch && patch.trim().length > 0);
   const isMarkdownRender = !hasPatch && getFilePreviewKind(target.filePath) === 'markdown';
@@ -208,15 +290,27 @@ export function FileHoverCard({
     if (hasPatch) return null;
     return cache.get(cacheKey) ?? null;
   });
+  const [failure, setFailure] = React.useState<FileSnippetUnavailable | null>(null);
   const [loading, setLoading] = React.useState(() => {
     if (hasPatch) return false;
     return cache.get(cacheKey) === undefined;
   });
+  const [retryNonce, setRetryNonce] = React.useState(0);
   const [copied, setCopied] = React.useState(false);
   const [localWrapOverride, setLocalWrapOverride] = React.useState<boolean | null>(null);
 
   const scrollContainerRef = React.useRef<HTMLDivElement | null>(null);
   const targetRowRef = React.useRef<HTMLTableRowElement | null>(null);
+  const copiedTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  React.useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current !== null) {
+        clearTimeout(copiedTimerRef.current);
+        copiedTimerRef.current = null;
+      }
+    };
+  }, []);
 
   // 当全局或外部受控 codeWrap 变更时重置局部覆盖，确保与外部状态同步
   React.useEffect(() => {
@@ -247,6 +341,7 @@ export function FileHoverCard({
   React.useEffect(() => {
     if (hasPatch) {
       setLoading(false);
+      setFailure(null);
       return;
     }
 
@@ -254,35 +349,55 @@ export function FileHoverCard({
     const cached = cache.get(cacheKey);
     if (cached !== undefined) {
       setSnippet(cached);
+      setFailure(null);
       setLoading(false);
       return;
     }
 
+    setSnippet(null);
+    setFailure(null);
     setLoading(true);
-    void source
-      .readFileSnippet({
+    void cache
+      .load(cacheKey, source, {
         workspaceRoot: resolvedRoot,
         filePath: target.filePath,
         baseDir,
         startLine: target.startLine,
         endLine: target.endLine,
       })
-      .then((res) => {
+      .then((outcome: FileSnippetOutcome) => {
         if (cancelled) return;
-        cache.set(cacheKey, res);
-        setSnippet(res);
+        if (outcome.kind === 'ok') {
+          setSnippet(outcome.snippet);
+          setFailure(null);
+        } else {
+          setSnippet(null);
+          setFailure(outcome);
+        }
         setLoading(false);
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         if (cancelled) return;
         setSnippet(null);
+        setFailure(classifySnippetReadError(error));
         setLoading(false);
       });
 
     return () => {
       cancelled = true;
     };
-  }, [hasPatch, cacheKey, resolvedRoot, target.filePath, baseDir, target.startLine, target.endLine, source, cache]);
+  }, [
+    hasPatch,
+    cacheKey,
+    resolvedRoot,
+    target.filePath,
+    baseDir,
+    target.startLine,
+    target.endLine,
+    source,
+    cache,
+    retryNonce,
+  ]);
 
   const previewWindow = React.useMemo(() => {
     if (hasPatch || !snippet) return null;
@@ -425,11 +540,22 @@ export function FileHoverCard({
     });
   }, [onOpenInRightSide, target.filePath, baseDir, resolvedRoot]);
 
+  const handleRetry = React.useCallback(() => {
+    cache.delete(cacheKey);
+    setRetryNonce((prev) => prev + 1);
+  }, [cache, cacheKey]);
+
   const handleCopyPathRef = React.useCallback(async () => {
     try {
       await navigator.clipboard.writeText(fileRefText);
       setCopied(true);
-      window.setTimeout(() => setCopied(false), 1600);
+      if (copiedTimerRef.current !== null) {
+        clearTimeout(copiedTimerRef.current);
+      }
+      copiedTimerRef.current = setTimeout(() => {
+        copiedTimerRef.current = null;
+        setCopied(false);
+      }, 1600);
     } catch {
       // 无头浏览器或受限沙箱测试环境下忽略剪贴板权限拒绝
     }
@@ -661,8 +787,12 @@ export function FileHoverCard({
           </div>
         </>
       ) : loading ? (
-        <div className="px-3 py-4 text-[12px] text-muted-foreground">
-          {isMarkdownRender ? '正在读取文档内容…' : '正在读取代码片段…'}
+        <div
+          data-slot="file-hover-loading"
+          className="flex items-center gap-2 px-3 py-4 text-[12px] text-muted-foreground"
+        >
+          <Loader2 className="size-3.5 shrink-0 spin-slow text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+          <span>{isMarkdownRender ? '正在读取文档内容…' : '正在读取文件内容…'}</span>
         </div>
       ) : previewWindow && previewWindow.lines.length > 0 ? (
         isMarkdownRender ? (
@@ -726,25 +856,34 @@ export function FileHoverCard({
             </div>
           </>
         )
-      ) : (
-        <div className="space-y-1.5 px-3 py-3 text-[12px] text-muted-foreground">
-          {isExternalTarget ? (
-            <>
-              <p className="text-foreground/90">暂无法预览该外部文件内容。</p>
-              <p className="text-[11.5px] text-muted-foreground">
-                该文件可能不存在、为二进制文件或当前服务版本暂不支持外部读取；可点击右上角在侧栏查看详情。
-              </p>
-            </>
-          ) : (
-            <>
-              <p className="text-foreground/90">当前会话缓存中暂无该文件的完整正文快照。</p>
-              <p className="text-[11.5px] text-muted-foreground">
-                点击右上角「在侧栏打开」可在工作区文件面板直接浏览与高亮定位。
-              </p>
-            </>
-          )}
-        </div>
-      )}
+      ) : (() => {
+        const reason: FileSnippetFailureReason = failure?.reason ?? 'transient_error';
+        const copy = getUnavailableCopy(reason, isExternalTarget);
+        const showRetry = !inert && (failure?.retryable || copy.allowRetry);
+        return (
+          <div
+            data-slot="file-hover-unavailable"
+            data-reason={reason}
+            className="space-y-2 px-3 py-3 text-[12px] text-muted-foreground"
+          >
+            <div className="space-y-1">
+              <p className="text-foreground/90">{copy.title}</p>
+              <p className="text-[11.5px] text-muted-foreground">{copy.detail}</p>
+            </div>
+            {showRetry ? (
+              <button
+                type="button"
+                data-slot="file-hover-retry"
+                onClick={handleRetry}
+                className="inline-flex h-6 items-center gap-1 rounded-md border border-border/75 bg-secondary px-2 text-[11px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
+              >
+                <RefreshCw className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                <span>重新读取</span>
+              </button>
+            ) : null}
+          </div>
+        );
+      })()}
     </div>
   );
 }

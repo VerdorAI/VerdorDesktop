@@ -36,7 +36,8 @@ import {
   type DiffLoadPriority,
 } from './workspace/diffScheduler';
 import {
-  createPreviewUrl, EXTERNAL_WORKSPACE_ROOT, externalFileCacheKey, FILE_PAGE_BYTES, FILE_PREVIEW_LIMIT, fileDiffKey, formatPendingReviewForComposer,
+  createPreviewUrl, EXTERNAL_WORKSPACE_ROOT, externalFileCacheKey, FILE_PAGE_BYTES, FILE_PREVIEW_IDLE_TTL_MS,
+  FILE_PREVIEW_LIMIT, fileDiffKey, formatPendingReviewForComposer,
   isUnimplemented, mentionDirectoryEntries, parentDirectory, sanitizeWorkspaceRpcRoot, splitGitChanges,
   workspaceCacheKey, workspaceRelativePath,
 } from './workspace/helpers';
@@ -59,6 +60,8 @@ export {
 
 export {
   EXTERNAL_WORKSPACE_ROOT,
+  FILE_PREVIEW_IDLE_TTL_MS,
+  FILE_PREVIEW_LIMIT,
   externalFileCacheKey,
   fileDiffKey,
   formatPendingReviewForComposer,
@@ -367,6 +370,8 @@ export interface WorkspaceStoreState {
   readWorkspaceFile: (workspaceRoot: string, relativePath: string, opts?: ReadFileOptions) => Promise<CachedFilePreview | null>;
   /** 按只读权限临时读取选中工作区之外的外部文件（不纳入目录监听与 Git 状态）。 */
   readExternalFile: (externalPath: string, opts?: ReadFileOptions) => Promise<CachedFilePreview | null>;
+  /** 主动扫描并卸载已超过空闲 TTL 的非活跃文件预览缓存条目（同时释放 Blob ObjectURL），返回卸载条数。 */
+  pruneExpiredFilePreviews: (now?: number) => number;
   /** 重置工作区路径、Git 缓存、引用队列及错误信息至初始空状态。 */
   reset: () => void;
 }
@@ -398,6 +403,9 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
   const diffRequests = new Map<string, Promise<FileDiffData>>();
   const diffScheduler = new DiffLoadScheduler(DEFAULT_MAX_CONCURRENT_DIFF_LOADS);
   const externalPathAliases = new Map<string, string>();
+  const filePreviewExpiresAt = new Map<string, number>();
+  let filePreviewEvictionTimer: ReturnType<typeof setTimeout> | null = null;
+  let filePreviewScheduledAt: number | null = null;
   let skillsRequestSeq = 0;
   let revealNonce = 0;
 
@@ -656,20 +664,110 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
     return request;
   };
 
+  const clearFilePreviewEvictionTimer = () => {
+    if (filePreviewEvictionTimer !== null) {
+      clearTimeout(filePreviewEvictionTimer);
+      filePreviewEvictionTimer = null;
+      filePreviewScheduledAt = null;
+    }
+  };
+
+  const getActiveVisibleFilePreviewKeys = (): Set<string> => {
+    const activeKeys = new Set<string>();
+    const currentWorkspaceRoot = sanitizeWorkspaceRpcRoot(get().workspaceRoot);
+    for (const pane of useUiStore.getState().panes) {
+      if (!pane.sheetOpen || pane.activeTab !== 'files' || pane.activePluginTabId || !pane.selectedItemPath) {
+        continue;
+      }
+      const selectedPath = pane.selectedItemPath;
+      const matchedTab = pane.openFileTabs.find((tab) => tab.path === selectedPath);
+      if (matchedTab && (matchedTab.isExternal || matchedTab.root === EXTERNAL_WORKSPACE_ROOT)) {
+        activeKeys.add(externalFileCacheKey(selectedPath));
+        const alias = externalPathAliases.get(selectedPath);
+        if (alias) activeKeys.add(externalFileCacheKey(alias));
+        continue;
+      }
+      const tabRoot = sanitizeWorkspaceRpcRoot(matchedTab?.root || currentWorkspaceRoot);
+      if (tabRoot) {
+        const norm = tryNormalizeWorkspaceRelativePath(tabRoot, selectedPath);
+        if (norm) {
+          activeKeys.add(workspaceCacheKey(tabRoot, norm));
+        }
+      }
+    }
+    return activeKeys;
+  };
+
+  const scheduleFilePreviewEviction = (referenceNow = Date.now()) => {
+    const currentCache = get().filePreviewCache;
+    const keys = Object.keys(currentCache);
+    if (keys.length === 0) {
+      filePreviewExpiresAt.clear();
+      clearFilePreviewEvictionTimer();
+      return;
+    }
+    for (const trackedKey of [...filePreviewExpiresAt.keys()]) {
+      if (!(trackedKey in currentCache)) {
+        filePreviewExpiresAt.delete(trackedKey);
+      }
+    }
+    let earliestExpiresAt = Infinity;
+    for (const key of keys) {
+      let expiresAt = filePreviewExpiresAt.get(key);
+      if (expiresAt === undefined) {
+        expiresAt = (currentCache[key].fetchedUnixMs || referenceNow) + FILE_PREVIEW_IDLE_TTL_MS;
+        filePreviewExpiresAt.set(key, expiresAt);
+      }
+      if (expiresAt < earliestExpiresAt) {
+        earliestExpiresAt = expiresAt;
+      }
+    }
+    if (!Number.isFinite(earliestExpiresAt)) {
+      clearFilePreviewEvictionTimer();
+      return;
+    }
+    if (filePreviewEvictionTimer !== null && filePreviewScheduledAt === earliestExpiresAt) {
+      return;
+    }
+    clearFilePreviewEvictionTimer();
+    const delayMs = Math.max(1, earliestExpiresAt - referenceNow);
+    filePreviewScheduledAt = earliestExpiresAt;
+    const epoch = generation;
+    const timer = setTimeout(() => {
+      filePreviewEvictionTimer = null;
+      filePreviewScheduledAt = null;
+      if (generation !== epoch) return;
+      get().pruneExpiredFilePreviews(Date.now());
+    }, delayMs);
+    if (
+      typeof timer === 'object' &&
+      timer !== null &&
+      'unref' in timer &&
+      typeof (timer as { unref?: unknown }).unref === 'function'
+    ) {
+      (timer as { unref: () => void }).unref();
+    }
+    filePreviewEvictionTimer = timer;
+  };
+
   const usePreview = (key: string, preview: CachedFilePreview) => {
+    const now = Date.now();
     const cache = { ...get().filePreviewCache };
     if (cache[key]?.binaryObjectUrl && cache[key].binaryObjectUrl !== preview.binaryObjectUrl) {
       URL.revokeObjectURL(cache[key].binaryObjectUrl);
     }
     delete cache[key];
     cache[key] = preview;
+    filePreviewExpiresAt.set(key, now + FILE_PREVIEW_IDLE_TTL_MS);
     while (Object.keys(cache).length > FILE_PREVIEW_LIMIT) {
       const oldest = Object.keys(cache)[0];
       const url = cache[oldest].binaryObjectUrl;
       if (url) URL.revokeObjectURL(url);
       delete cache[oldest];
+      filePreviewExpiresAt.delete(oldest);
     }
     set({ filePreviewCache: cache });
+    scheduleFilePreviewEviction(now);
     return preview;
   };
 
@@ -713,9 +811,17 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       onCanonicalResolved,
       retryFn,
     } = params;
-    const cached = get().filePreviewCache[cacheKey];
+    const now = Date.now();
+    let cached = get().filePreviewCache[cacheKey];
     if (!force && !append && !offsetBytes && cached && (!allowImage || cached.requestedImage)) {
-      return usePreview(cacheKey, cached);
+      const expiresAt = filePreviewExpiresAt.get(cacheKey);
+      if (expiresAt !== undefined && now >= expiresAt) {
+        get().pruneExpiredFilePreviews(now);
+        cached = get().filePreviewCache[cacheKey];
+      }
+      if (cached && (!allowImage || cached.requestedImage)) {
+        return usePreview(cacheKey, cached);
+      }
     }
     const epoch = generation;
     const revision = version(readVersions, versionScope);
@@ -744,8 +850,10 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
     if (append && cached && (cached.sha256 !== data.sha256 || data.isBinary)) {
       const cache = { ...get().filePreviewCache };
       delete cache[cacheKey];
+      filePreviewExpiresAt.delete(cacheKey);
       if (cached.binaryObjectUrl) URL.revokeObjectURL(cached.binaryObjectUrl);
       set({ filePreviewCache: cache });
+      scheduleFilePreviewEviction();
       return retryFn();
     }
     const nextResolvedPath = data.resolvedPath || cached?.resolvedPath;
@@ -759,7 +867,10 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       Boolean(cached.requestedImage) === allowImage &&
       cached.resolvedPath === nextResolvedPath
     ) {
+      const touchNow = Date.now();
+      filePreviewExpiresAt.set(cacheKey, touchNow + FILE_PREVIEW_IDLE_TTL_MS);
       if (markWorkspaceFsRpc) set({ supportsFsRpc: true });
+      scheduleFilePreviewEviction(touchNow);
       return cached;
     }
     const textContent = (append && offset === cached?.nextOffsetBytes ? cached.textContent : '') + data.textContent;
@@ -799,6 +910,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
           URL.revokeObjectURL(stale.binaryObjectUrl);
         }
         delete nextCache[cacheKey];
+        filePreviewExpiresAt.delete(cacheKey);
         set({ filePreviewCache: nextCache });
       }
     }
@@ -1637,10 +1749,12 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
           filePreviewCache: Object.fromEntries(Object.entries(prev.filePreviewCache).filter(([key, entry]) => {
             if (!inRoot(key) || !affected(parentDirectory(entry.path))) return true;
             if (entry.binaryObjectUrl) URL.revokeObjectURL(entry.binaryObjectUrl);
+            filePreviewExpiresAt.delete(key);
             return false;
           })),
           mentionsCache: Object.fromEntries(Object.entries(prev.mentionsCache).filter(([key]) => !inRoot(key))),
         }));
+        scheduleFilePreviewEviction();
         if (gitChanged) {
           invalidateDiffs(root);
           // 仅前台活跃工作区走防抖 SWR 静默刷新；非活跃工作区失效旧缓存，切回时按需拉取。
@@ -1790,6 +1904,45 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       });
     },
 
+    pruneExpiredFilePreviews: (now = Date.now()) => {
+      const currentCache = get().filePreviewCache;
+      const entries = Object.entries(currentCache);
+      if (entries.length === 0) {
+        filePreviewExpiresAt.clear();
+        clearFilePreviewEvictionTimer();
+        return 0;
+      }
+
+      const activeKeys = getActiveVisibleFilePreviewKeys();
+      let evicted = 0;
+      const nextCache: Record<string, CachedFilePreview> = {};
+
+      for (const [key, entry] of entries) {
+        const expiresAt =
+          filePreviewExpiresAt.get(key) ?? (entry.fetchedUnixMs || now) + FILE_PREVIEW_IDLE_TTL_MS;
+        if (now >= expiresAt) {
+          if (activeKeys.has(key)) {
+            // 正在右侧预览面板可见阅读的文件顺延空闲窗口，避免阅读中途闪回加载态
+            filePreviewExpiresAt.set(key, now + FILE_PREVIEW_IDLE_TTL_MS);
+            nextCache[key] = entry;
+          } else {
+            if (entry.binaryObjectUrl) URL.revokeObjectURL(entry.binaryObjectUrl);
+            filePreviewExpiresAt.delete(key);
+            evicted += 1;
+          }
+        } else {
+          filePreviewExpiresAt.set(key, expiresAt);
+          nextCache[key] = entry;
+        }
+      }
+
+      if (evicted > 0) {
+        set({ filePreviewCache: nextCache });
+      }
+      scheduleFilePreviewEviction(now);
+      return evicted;
+    },
+
     reset: () => {
       generation++;
       gitVersions.clear();
@@ -1799,6 +1952,8 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       diffScheduler.clearQueued();
       diffRequests.clear();
       externalPathAliases.clear();
+      filePreviewExpiresAt.clear();
+      clearFilePreviewEvictionTimer();
       skillsRequestSeq += 1;
       for (const timer of watches.values()) clearTimeout(timer);
       watches.clear();

@@ -3,6 +3,8 @@ import type { PendingReviewComment } from '../workspace.store';
 
 export const FILE_PAGE_BYTES = 256 * 1024;
 export const FILE_PREVIEW_LIMIT = 40;
+/** 右侧文件预览内存缓存条目的空闲主动卸载超时（5 分钟）。 */
+export const FILE_PREVIEW_IDLE_TTL_MS = 5 * 60 * 1000;
 /** 外部临时只读文件标签与预览缓存使用的虚拟隔离根键名（绝不传入 Workspace RPC）。 */
 export const EXTERNAL_WORKSPACE_ROOT = '__verdor_external__';
 
