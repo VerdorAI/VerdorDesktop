@@ -1,6 +1,6 @@
 {
   "name": "verdor-desktop",
-  "version": "0.2.1-rc.4",
+  "version": "0.2.1",
   "private": true,
   "main": "dist/main/index.cjs",
   "description": "Verdor (幽篁) Electron desktop shell communicating with VerdorDaemon over verdor.core.v1 gRPC",
