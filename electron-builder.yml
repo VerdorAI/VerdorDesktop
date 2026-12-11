@@ -2,6 +2,11 @@ appId: dev.verdor.desktop
 productName: Verdor
 copyright: Copyright © 2026 VerdorAI
 
+protocols:
+  - name: Verdor
+    schemes:
+      - verdor
+
 directories:
   output: release
   buildResources: resources

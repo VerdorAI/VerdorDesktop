@@ -131,6 +131,7 @@ export const ConnectionPage: React.FC<ConnectionPageProps> = ({ onConnected, cla
   const loadProfiles = useConnectionStore((s) => s.loadProfiles);
   const probeLocalDaemon = useConnectionStore((s) => s.probeLocalDaemon);
   const connectLocalByPreference = useConnectionStore((s) => s.connectLocalByPreference);
+  const pendingDeepLinkDraft = useConnectionStore((s) => s.pendingDeepLinkDraft);
 
   const onboardingCompleted = useUiStore((s) => s.onboardingCompleted);
   const storedLaunchMode = useUiStore((s) => s.localLaunchMode);
@@ -333,6 +334,16 @@ export const ConnectionPage: React.FC<ConnectionPageProps> = ({ onConnected, cla
   const handleExploreManualNodes = React.useCallback(() => {
     manualNodesRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }, []);
+
+  // 当通过 verdor:// 魔术地址确认跳转至连接页并带有预填草稿时，跳过自动连接等待卡并定位至接入卡片区
+  React.useEffect(() => {
+    if (!pendingDeepLinkDraft) return;
+    setManualSelectOpen(true);
+    const frame = window.requestAnimationFrame(() => {
+      manualNodesRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [pendingDeepLinkDraft]);
 
   const isElectron = capabilities.runtime === 'electron';
   const isWebRuntime = capabilities.runtime === 'web';

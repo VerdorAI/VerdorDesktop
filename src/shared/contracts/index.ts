@@ -26,6 +26,7 @@ export type {
   BackgroundDesktopApi,
   ConfigDesktopApi,
   ConnectionDesktopApi,
+  DesktopDeepLinkBridge,
   DesktopEventSubscriptions,
   DesktopHubBridge,
   DesktopProjectBridge,
@@ -51,5 +52,6 @@ export type {
   SessionDesktopApi,
   WorkspaceDesktopApi,
   VerdorClient,
+  VerdorDeepLinkEvent,
   VerdorDesktopApi,
 } from './desktop-api';

@@ -49,12 +49,14 @@ import type { ConnectionManager } from '../connection-manager';
 import { registerBackgroundIpc } from './background.ipc';
 import { registerConfigIpc } from './config.ipc';
 import { registerConnectionIpc } from './connection.ipc';
+import { registerDeepLinkIpc } from './deep-link.ipc';
 import { registerHubIpc } from './hub.ipc';
 import { registerPluginIpc } from './plugin.ipc';
 import { registerProjectIpc } from './project.ipc';
 import { registerSessionIpc } from './session.ipc';
 import { registerUpdaterIpc } from './updater.ipc';
 import { registerWorkspaceIpc } from './workspace.ipc';
+import type { DeepLinkController } from '../protocol/deep-link';
 import type { DesktopUpdaterService } from '../updater';
 
 // ==============================
@@ -96,6 +98,7 @@ export function registerVerdorIpc(
   browserSurfaces: BrowserSurfaceManager,
   windows: WindowManager,
   updater?: DesktopUpdaterService,
+  deepLinks?: DeepLinkController,
 ): () => void {
   const onStateChanged = (state: unknown) => broadcastToWindows(IPC_EVENTS.connectionState, state);
   const onNotice = (frame: unknown) => broadcastToWindows(IPC_EVENTS.noticeFrame, frame);
@@ -127,6 +130,7 @@ export function registerVerdorIpc(
     ...registerPluginIpc(manager),
     ...registerProjectIpc(manager),
     ...(updater ? registerUpdaterIpc(updater) : []),
+    ...(deepLinks ? registerDeepLinkIpc(deepLinks) : []),
   ];
 
   let disposed = false;

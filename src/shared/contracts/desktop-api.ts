@@ -12,6 +12,7 @@
 
 import type { DesktopBrowserBridge } from './apis/browser';
 import type { ConnectionDesktopApi, HarnessLifecycleBridge } from './apis/connection';
+import type { DesktopDeepLinkBridge, VerdorDeepLinkEvent } from './apis/deep-link';
 import type {
   DesktopHubBridge,
   HubApi,
@@ -78,6 +79,7 @@ export type {
   DaemonBootstrapStatus,
   DaemonInstallKind,
   DesktopBrowserBridge,
+  DesktopDeepLinkBridge,
   DesktopEventSubscriptions,
   DesktopHubBridge,
   DesktopPackageUpdateStatus,
@@ -113,6 +115,7 @@ export type {
   SessionDesktopApi,
   SessionForkBridge,
   UpdateChannel,
+  VerdorDeepLinkEvent,
   WorkspaceDesktopApi,
   WorkspaceDirectBridge,
 };
@@ -153,6 +156,8 @@ export interface VerdorDesktopApi
   readonly updater?: DesktopUpdaterBridge;
   /** VerdorHub 账号认证、强制二次验证、中继令牌、设备目录与 E2EE 连接双栖桥接。 */
   readonly hub?: HubApi;
+  /** Electron 操作系统级 `verdor://` 魔术地址冷热唤醒与零明文确认桥接（纯 Web 运行时缺省）。 */
+  readonly deepLink?: DesktopDeepLinkBridge;
 }
 
 /**

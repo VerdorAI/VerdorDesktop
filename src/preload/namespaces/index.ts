@@ -38,6 +38,7 @@ export {
   subscribeIpcEvent,
   type ConnectionPreloadApi,
 } from './connection.api';
+export { deepLinkApi, type DeepLinkPreloadApi } from './deep-link.api';
 export { hubApi, type HubPreloadApi } from './hub.api';
 export { pluginApi, type PluginPreloadApi } from './plugin.api';
 export { projectApi } from './project.api';

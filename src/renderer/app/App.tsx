@@ -11,7 +11,7 @@ import { Providers } from '@/app/Providers';
 import { WorkbenchShell, WelcomeStage } from '@/app/layout';
 import { createVerdorRouter } from '@/app/routes';
 import { SessionChatPage } from '@/features/chat-timeline';
-import { ConnectionPage } from '@/features/connection';
+import { ConnectionPage, DeepLinkCoordinator } from '@/features/connection';
 import { WorkspacePage } from '@/features/workspace-inspector';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useSessionStore } from '@/stores/session.store';
@@ -35,6 +35,7 @@ export const App: React.FC = () => (
     <TooltipProvider>
       <Providers>
         <AppRouterHost />
+        <DeepLinkCoordinator router={appRouter} />
         <QuitGuardHud />
       </Providers>
     </TooltipProvider>
@@ -103,6 +104,7 @@ const appRouter = createVerdorRouter({
 const AppRouterHost: React.FC = () => {
   const connectionStatus = useConnectionStore((s) => s.connection.status);
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
+  const suppressStartupRedirect = useConnectionStore((s) => s.suppressStartupRedirect);
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
 
   const initialHashRef = React.useRef<string>(
@@ -112,6 +114,11 @@ const AppRouterHost: React.FC = () => {
 
   React.useEffect(() => {
     if (startupSyncDoneRef.current) return;
+
+    if (suppressStartupRedirect) {
+      startupSyncDoneRef.current = true;
+      return;
+    }
 
     const initialHash = initialHashRef.current;
     if (initialHash.startsWith('#/connect')) {
@@ -164,7 +171,7 @@ const AppRouterHost: React.FC = () => {
         }
       }
     }
-  }, [connectionStatus, activeNodeId, activeSessionId]);
+  }, [connectionStatus, activeNodeId, activeSessionId, suppressStartupRedirect]);
 
   return <RouterProvider router={appRouter} />;
 };

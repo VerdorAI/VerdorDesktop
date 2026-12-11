@@ -297,6 +297,13 @@ export const IPC_INVOKE = {
   hubTrustDaemonPubKey: 'verdor:hub:trust-daemon-pubkey',
   /** HubService：从本地 TOFU 信任库移除指定设备记录。 */
   hubForgetDaemonTrust: 'verdor:hub:forget-daemon-trust',
+
+  /** DeepLinkController：原子取出窗口就绪前缓存的 `verdor://` 待处理事件队列。 */
+  deepLinkTakePending: 'verdor:deeplink:take-pending',
+  /** DeepLinkController：用户弹窗确认后由主进程凭 `requestId` 直接完成 `verdor://hub/pair` 兑牌。 */
+  deepLinkConfirmHubPair: 'verdor:deeplink:confirm-hub-pair',
+  /** DeepLinkController：用户取消或关闭确认弹窗后立即释放并清零对应暂存槽。 */
+  deepLinkDismiss: 'verdor:deeplink:dismiss',
 } as const;
 
 // ==============================
@@ -337,4 +344,6 @@ export const IPC_EVENTS = {
   harnessInstallFrame: 'verdor:event:harness-install-frame',
   /** 外部编码助手流式认证事件帧（URL / PTY / 校验 / 完成）。 */
   harnessAuthFrame: 'verdor:event:harness-auth-frame',
+  /** 操作系统通过 `verdor://` 魔术地址热唤醒后主进程派发的脱敏结构化事件。 */
+  deepLinkReceived: 'verdor:event:deep-link',
 } as const;

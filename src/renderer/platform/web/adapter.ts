@@ -216,6 +216,9 @@ export class WebConnectAdapter implements VerdorClient {
   /** 纯 Web SPA 已连设备服务版本检测、频道持久化与已授权远端升级桥接。 */
   readonly updater: DesktopUpdaterBridge;
 
+  /** 纯静态 Web 运行时不接管操作系统 `verdor://` 自定义协议，诚实降级为 `undefined`。 */
+  readonly deepLink: undefined = undefined;
+
   private readonly updaterBridge: WebUpdaterBridge;
   private lastConnectConfig: ConnectionConfig | null = null;
   private connectionState: ConnectionState;

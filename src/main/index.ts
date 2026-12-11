@@ -54,6 +54,8 @@ import { BrowserSurfaceManager } from './browser';
 import { broadcastToWindows, registerVerdorIpc } from './ipc';
 import { IPC_EVENTS } from '../shared/contracts/channels';
 import {
+  DeepLinkController,
+  registerDeepLinkProtocolClient,
   registerPluginProtocolHandler,
   registerPluginProtocolScheme,
 } from './protocol';
@@ -64,7 +66,7 @@ import { DesktopUpdaterService } from './updater';
 // 协议预注册与主进程引导启动逻辑
 // ==============================
 
-// 必须在 app.whenReady() 之前注册自定义协议特权配置，否则 Electron 会抛出生命周期异常
+// 必须在 app.whenReady() 之前注册自定义协议特权配置（verdor-plugin:// 仅限进程内资产代理）
 registerPluginProtocolScheme();
 
 // 禁止 Chromium 在窗口失焦、被遮挡或切到后台时节流定时器与 rAF/帧绘制，确保离开界面仍保持流畅持续更新
@@ -81,8 +83,9 @@ logMainInfo('app', 'Starting VerdorDesktop main process', {
   packaged: app.isPackaged,
 });
 
-// 保留主窗口管理器引用，供单实例二次拉起（second-instance）回调聚焦窗口
+// 保留主窗口管理器引用，供单实例二次拉起（second-instance）与 macOS open-url 回调聚焦窗口
 let windowManager: WindowManager | null = null;
+const deepLinkController = new DeepLinkController();
 
 process.on('uncaughtException', (err) => {
   logMainError('process', 'Uncaught exception in main process', {
@@ -99,9 +102,26 @@ process.on('unhandledRejection', (reason) => {
   console.error('[verdor-desktop] Unhandled promise rejection in main process:', reason);
 });
 
-const hasSingleInstanceLock = acquireSingleInstanceLock(() => windowManager);
+const hasSingleInstanceLock = acquireSingleInstanceLock(
+  () => windowManager,
+  (argv) => {
+    deepLinkController.handleArgv(argv);
+  },
+);
 
 if (hasSingleInstanceLock) {
+  // 向宿主操作系统注册唯一公开自定义协议 verdor://（兼容打包态与开发态 process.defaultApp）
+  registerDeepLinkProtocolClient(app);
+
+  // 必须在 app.whenReady() 之前挂载 macOS open-url 监听，防止冷启动阶段丢失操作系统下发的首条 verdor:// 事件
+  app.on('open-url', (event, rawUrl) => {
+    event.preventDefault();
+    deepLinkController.handleRawUrl(rawUrl);
+  });
+
+  // 捕获 Windows / Linux 冷启动经命令行传入的 verdor:// 魔术地址参数
+  deepLinkController.handleArgv(process.argv);
+
   void app.whenReady().then(() => {
     // 非打包开发运行态下为 macOS Dock 注入带 Apple 安全边距的原生风格图标
     if (process.platform === 'darwin' && !app.isPackaged && app.dock) {
@@ -132,7 +152,31 @@ if (hasSingleInstanceLock) {
     windowManager = new WindowManager({
       store: connectionManager.getStore(),
       browserSurfaces,
+      onMainWindowDetached: () => {
+        deepLinkController.markRendererDetached();
+      },
     });
+    deepLinkController.setFocusWindowHandler(() => {
+      windowManager?.focusOrCreateMainWindow();
+    });
+    deepLinkController.setRendererReadyCheck(() => {
+      const win = windowManager?.getMainWindow();
+      return Boolean(
+        win &&
+          !win.isDestroyed() &&
+          !win.webContents.isDestroyed() &&
+          !win.webContents.isLoadingMainFrame(),
+      );
+    });
+    deepLinkController.setBroadcastHandler((event) => {
+      broadcastToWindows(IPC_EVENTS.deepLinkReceived, event);
+    });
+    deepLinkController.setOAuthCallbackHandler((payload) =>
+      connectionManager.getHubService().handleOAuthDeepLinkCallback(payload),
+    );
+    deepLinkController.setHubPairHandler((hubUrl, pairingCode, clientName) =>
+      connectionManager.getHubService().pairWithLink(pairingCode, clientName, hubUrl),
+    );
     const uninstallSessionPermissions = installAppSessionPermissions({
       getMainWebContents: () => windowManager?.getMainWindow()?.webContents ?? null,
     });
@@ -141,6 +185,7 @@ if (hasSingleInstanceLock) {
       browserSurfaces,
       windowManager,
       updaterService,
+      deepLinkController,
     );
     const unregisterPluginProtocol = registerPluginProtocolHandler(connectionManager);
 
@@ -177,6 +222,7 @@ if (hasSingleInstanceLock) {
       windowManager,
       trayManager,
       unregisterIpc: () => {
+        deepLinkController.dispose();
         uninstallQuitGuard();
         uninstallSessionPermissions();
         unregisterPluginProtocol();

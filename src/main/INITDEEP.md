@@ -4,13 +4,13 @@
 
 ## 概述
 
-`VerdorDesktop` 的 Electron 主进程后端（打包产物 `dist/main/index.cjs`），负责单实例锁定、`verdor-plugin://` 特权协议与同源权限隔离、`⌘Q`/`Ctrl+Q` 退出防误触、三种连接模式（常驻 / `--ephemeral` 临时边车 / 远端 TLS・SSH・VerdorHub 零知识 E2EE 中继）、首次按需下载与双栖检查更新、gRPC 连接池与事件流合并、原生 `WebContentsView` 浏览器槽位及加密/非密本地存储。
+`VerdorDesktop` 的 Electron 主进程后端（打包产物 `dist/main/index.cjs`），负责单实例锁定、`verdor://` 公开系统魔术地址注册与零明文确认分发、`verdor-plugin://` 进程内特权协议与同源权限隔离、`⌘Q`/`Ctrl+Q` 退出防误触、三种连接模式（常驻 / `--ephemeral` 临时边车 / 远端 TLS・SSH・VerdorHub 零知识 E2EE 中继）、首次按需下载与双栖检查更新、gRPC 连接池与事件流合并、原生 `WebContentsView` 浏览器槽位及加密/非密本地存储。
 
 ## 目录结构
 
 ```text
 src/main/
-├── index.ts                     # 启动入口：注册 verdor-plugin://、关停后台节流、抢单实例锁、装配服务链
+├── index.ts                     # 启动入口：注册 verdor-plugin:// 与 verdor://、关停后台节流、抢单实例锁、捕获冷热深链、装配服务链
 ├── connection-manager.ts        # ConnectionManager：persistent / ephemeral / remote 状态机与服务协调
 ├── connection-dialers.ts        # 三模式拨号协调器与错误回滚
 ├── app/                         # WindowManager / TrayManager / 菜单 / permissions（local-fonts 隔离）/ quit-guard（双击或长按退出）/ resource-icons / lifecycle
@@ -18,9 +18,9 @@ src/main/
 ├── transport/                   # uds、direct-tls（SHA-256 钉扎）、ssh-tunnel、hub-e2ee（WSS → Noise NK → yamux → 0600 UDS）
 ├── updater/                     # DesktopUpdaterService（绝不自动更新）与 batch-check（/update/api/v1/check-batch）
 ├── rpc/                         # proto-loader、client-pool、facade、stream-hub/coalescer、services/（node/session/background/workspace/config/project/plugin/hub）
-├── ipc/                         # 领域 ipcMain.handle 注册（含 hub/plugin/updater/project/browser）与 broadcastToWindows 广播
+├── ipc/                         # 领域 ipcMain.handle 注册（含 hub/deep-link/plugin/updater/project/browser）与 broadcastToWindows 广播
 ├── browser/                     # BrowserSurfaceManager：主窗口多标签原生 WebContentsView（persist:verdor-preview 分区）与遮挡冻结
-├── protocol/                    # verdor-plugin:// 自定义安全协议与路径穿越拦截
+├── protocol/                    # verdor-plugin:// 进程内资产特权协议 + verdor:// 系统魔术地址白名单解析与 DeepLinkController 零明文暂存槽
 └── storage/                     # DesktopStore（~/.verdor/desktop/ 非密 JSON）、hub-session（safeStorage 加密）、known-daemons（0600 TOFU）、store-sanitize
 ```
 
@@ -28,10 +28,11 @@ src/main/
 
 | 任务 | 位置 | 说明 |
 | --- | --- | --- |
-| 修改应用启动顺序或优雅退出 | `index.ts` / `app/lifecycle.ts` | `registerPluginProtocolScheme()` 必须在 `app.whenReady()` 前同步调用 |
+| 修改应用启动顺序或优雅退出 | `index.ts` / `app/lifecycle.ts` | `registerPluginProtocolScheme()` 与 `verdor://` 协议注册、`open-url` 监听必须在 `app.whenReady()` 前同步完成 |
+| 修改 `verdor://` 魔术地址解析或零明文暂存槽 | `protocol/deep-link.ts` / `ipc/deep-link.ipc.ts` | 严禁向 OS 注册 `verdor-plugin`；`vhubn_` 暂存主进程内存槽凭 `requestId` 单次消费即销毁，日志严格脱敏 |
 | 调整窗口安全属性、权限隔离或退出防误触 | `app/window-manager.ts` / `app/permissions.ts` / `app/quit-guard.ts` | 仅放行主窗口同源 `local-fonts` 与 `clipboard-sanitized-write`；`QuitGuardController` 护航 `⌘Q`/`Ctrl+Q` |
 | 修改本地 Daemon 首次下载、定位或 `--ephemeral` 边车 | `daemon/bootstrap.ts` / `daemon/locator.ts` / `daemon/sidecar.ts` | 不再内嵌边车；托管内核统一落盘 `~/.verdor/bin/verdor(.exe)`，UDS 路径 `< 100` 字节 |
-| 修改 VerdorHub 零知识中继、OAuth2 或配对兑换 | `transport/hub-e2ee.ts` / `rpc/services/hub.service.ts` | 多 Hub 并行接入、`safeStorage` 加密凭证、TOFU 公钥钉扎 |
+| 修改 VerdorHub 零知识中继、OAuth2 或配对兑换 | `transport/hub-e2ee.ts` / `rpc/services/hub.service.ts` | 多 Hub 并行接入、`safeStorage` 加密凭证、TOFU 公钥钉扎；支持 `verdor://oauth/callback` 自定义协议回调与 loopback 失败回退 |
 | 修改联合检查更新、频道持久化或服务升级 | `updater/index.ts` / `updater/batch-check.ts` | `autoUpdater.autoDownload = false`，按 `ephemeral` / `persistent` / 远端分流升级 |
 | 增改主进程 gRPC 调用、流汇聚或 IPC 通道 | `rpc/facade.ts` / `rpc/services/` / `ipc/*.ipc.ts` | `stream-coalescer.ts` 合并高频流帧，通道契约见 `../shared/contracts/` |
 | 修改原生浏览器嵌入视图或遮挡 | `browser/browser-surface-manager.ts` | 使用独立 `persist:verdor-preview` 分区，仅放行 HTTP/HTTPS，默认内缩 8px |

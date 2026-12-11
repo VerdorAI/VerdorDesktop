@@ -29,19 +29,31 @@ export interface AppLifecycleDependencies {
  *
  * @remarks
  * 当系统中已有另一个 VerdorDesktop 实例运行时，立即调用 `app.quit()` 并返回 `false`；
- * 获取锁成功后会监听 `second-instance` 事件，在用户重复启动应用时唤起或重建主窗口。
+ * 获取锁成功后会监听 `second-instance` 事件，先向可选回调转发二次拉起参数（用于 Windows / Linux
+ * 捕获操作系统分发的 `verdor://` 魔术地址），再唤起或重建主窗口。
  *
  * @param getWindowManager - 延迟解析 {@link WindowManager} 的读取函数（因在 `whenReady` 后才初始化）
+ * @param onSecondInstanceArgv - 可选的 `second-instance` 命令行参数回调
  * @returns 成功取得单实例锁时返回 `true`，否则返回 `false`
  */
-export function acquireSingleInstanceLock(getWindowManager: () => WindowManager | null): boolean {
+export function acquireSingleInstanceLock(
+  getWindowManager: () => WindowManager | null,
+  onSecondInstanceArgv?: (argv: readonly string[]) => void,
+): boolean {
   const gotLock = app.requestSingleInstanceLock();
   if (!gotLock) {
     app.quit();
     return false;
   }
 
-  app.on('second-instance', () => {
+  app.on('second-instance', (_event, argv) => {
+    try {
+      if (Array.isArray(argv)) {
+        onSecondInstanceArgv?.(argv);
+      }
+    } catch {
+      // 忽略二次拉起参数处理异常，确保窗口仍能正常聚焦
+    }
     const wm = getWindowManager();
     wm?.focusOrCreateMainWindow();
   });

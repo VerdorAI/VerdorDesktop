@@ -50,6 +50,11 @@ export interface WindowManagerOptions {
    * 省略时自动解析 `resources/icons/icon.png`。
    */
   iconPath?: string;
+
+  /**
+   * 可选回调：当主工作台窗口关闭或执行整页重载时触发，用于通知深链控制器重置渲染层握手态。
+   */
+  onMainWindowDetached?: () => void;
 }
 
 /**
@@ -75,6 +80,7 @@ export class WindowManager {
   private readonly windowIconPath: string | undefined;
 
   private readonly browserSurfaces?: BrowserSurfaceManager;
+  private readonly onMainWindowDetached?: () => void;
   private mainWindow: BrowserWindow | null = null;
   private saveBoundsTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -86,6 +92,7 @@ export class WindowManager {
   constructor(options: WindowManagerOptions) {
     this.store = options.store;
     this.browserSurfaces = options.browserSurfaces;
+    this.onMainWindowDetached = options.onMainWindowDetached;
     this.preloadPath = options.preloadPath ?? path.join(__dirname, '../preload/index.cjs');
     this.rendererIndexPath =
       options.rendererIndexPath ?? path.join(__dirname, '../renderer/index.html');
@@ -230,6 +237,14 @@ export class WindowManager {
 
     this.loadRouteIntoWindow(win);
 
+    if (typeof win.webContents?.on === 'function') {
+      win.webContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
+        if (isMainFrame && !isInPlace) {
+          this.onMainWindowDetached?.();
+        }
+      });
+    }
+
     win.on('resize', () => this.schedulePersistBounds(win));
     win.on('move', () => this.schedulePersistBounds(win));
     win.on('close', () => {
@@ -243,6 +258,7 @@ export class WindowManager {
       if (this.mainWindow === win) {
         this.disposeBrowserSurfaces();
         this.mainWindow = null;
+        this.onMainWindowDetached?.();
       }
     });
 

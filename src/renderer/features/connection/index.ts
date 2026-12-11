@@ -35,3 +35,13 @@ export {
 export { LocalDaemonCard, type LocalDaemonCardProps } from './LocalDaemonCard';
 export { RemoteNodeCard, type RemoteNodeCardProps } from './RemoteNodeCard';
 export { HubAccountCard, type HubAccountCardProps } from './HubAccountCard';
+export {
+  DeepLinkConfirmDialog,
+  type ConfirmableDeepLinkEvent,
+  type DeepLinkConfirmDialogProps,
+} from './DeepLinkConfirmDialog';
+export {
+  DeepLinkCoordinator,
+  PENDING_DEEP_LINK_NAV_TTL_MS,
+  type DeepLinkCoordinatorProps,
+} from './DeepLinkCoordinator';

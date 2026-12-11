@@ -109,6 +109,9 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
   const probingLocal = useConnectionStore((s) => s.probingLocal);
   const probeLocalDaemon = useConnectionStore((s) => s.probeLocalDaemon);
   const applyConnectionState = useConnectionStore((s) => s.applyConnectionState);
+  const storeHubRefreshSignal = useConnectionStore((s) => s.hubRefreshSignal);
+  const pendingDeepLinkDraft = useConnectionStore((s) => s.pendingDeepLinkDraft);
+  const consumePendingDeepLinkDraft = useConnectionStore((s) => s.consumePendingDeepLinkDraft);
   const capabilities = getPlatformCapabilities();
 
   const [sessions, setSessions] = React.useState<HubSessionSummary[]>([]);
@@ -130,6 +133,7 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
   const [oauthHubUrl, setOAuthHubUrl] = React.useState('');
   const [oauthDeviceName, setOAuthDeviceName] = React.useState('');
   const [oauthLoggingIn, setOAuthLoggingIn] = React.useState(false);
+  const [preferOAuthForm, setPreferOAuthForm] = React.useState(false);
 
   // 设备建连与解绑操作状态
   const [connectingKey, setConnectingKey] = React.useState<string | null>(null);
@@ -148,6 +152,7 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
   const loadGenRef = React.useRef(0);
   const submitGenRef = React.useRef(0);
   const autoOpenedExpiredRef = React.useRef<string | null>(null);
+  const deepLinkOpenedAddFormRef = React.useRef(false);
 
   const reprobeLocalIfNeeded = React.useCallback(() => {
     if (!capabilities.canProbeLocalDaemon) {
@@ -251,10 +256,11 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
       setNodesByHub(nextNodesByHub);
       setHubErrors(nextErrors);
 
-      // 当仅有单个失效 Hub 且未处于其他展开操作时，自动展开其替换表单以提供零点击修复入口
+      // 当仅有单个失效 Hub 且未处于深链预填新增表单操作时，自动展开其替换表单以提供零点击修复入口
       if (
         resolvedSessions.length === 1 &&
         isHubEntryInvalid(resolvedSessions[0]) &&
+        !deepLinkOpenedAddFormRef.current &&
         autoOpenedExpiredRef.current !== resolvedSessions[0].hubUrl
       ) {
         autoOpenedExpiredRef.current = resolvedSessions[0].hubUrl;
@@ -281,7 +287,38 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
       loadGenRef.current += 1;
       submitGenRef.current += 1;
     };
-  }, [loadHubState, refreshSignal]);
+  }, [loadHubState, refreshSignal, storeHubRefreshSignal]);
+
+  // 消费来自 verdor://hub/login 或 verdor://connect?mode=hub 确认弹窗的瞬态预填草稿
+  React.useEffect(() => {
+    if (!pendingDeepLinkDraft) return;
+    if (pendingDeepLinkDraft.kind === 'hub_login') {
+      const draft = consumePendingDeepLinkDraft('hub_login');
+      if (!draft) return;
+      deepLinkOpenedAddFormRef.current = true;
+      setOAuthHubUrl(draft.hubUrl);
+      setPreferOAuthForm(true);
+      setShowAddForm(true);
+      setRebindingHubUrl(null);
+      setActionError(null);
+      return;
+    }
+    if (pendingDeepLinkDraft.kind === 'connect' && pendingDeepLinkDraft.mode === 'hub') {
+      const draft = consumePendingDeepLinkDraft('connect');
+      if (!draft) return;
+      deepLinkOpenedAddFormRef.current = true;
+      if (draft.endpoint) {
+        setOAuthHubUrl(draft.endpoint);
+      }
+      if (draft.label) {
+        setOAuthDeviceName(draft.label);
+      }
+      setPreferOAuthForm(true);
+      setShowAddForm(true);
+      setRebindingHubUrl(null);
+      setActionError(null);
+    }
+  }, [consumePendingDeepLinkDraft, pendingDeepLinkDraft]);
 
   // 检测当前是否运行了可绑定长期节点令牌的本机持久化后台服务
   const hasPersistentLocalDaemon =
@@ -343,6 +380,8 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
     setClientName('');
     setOAuthHubUrl('');
     setOAuthDeviceName('');
+    setPreferOAuthForm(false);
+    deepLinkOpenedAddFormRef.current = false;
   };
 
   const applySubmittedSessionResult = async (
@@ -555,13 +594,14 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
     readonly onCancel?: () => void;
   }) => {
     const isRebind = Boolean(options.replaceHubUrl);
+    const usePairingForm = hasPersistentLocalDaemon && !preferOAuthForm;
     const slotName = isRebind
       ? 'hub-rebind-form'
-      : hasPersistentLocalDaemon
+      : usePairingForm
         ? 'hub-pairing-form'
         : 'hub-oauth-form';
 
-    if (hasPersistentLocalDaemon) {
+    if (usePairingForm) {
       return (
         <div
           data-slot={slotName}
@@ -710,7 +750,19 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
             {isRebind ? '重新通过 OAuth2 授权替换当前 Hub' : 'OAuth2 账号登录（纯控制端）'}
           </span>
           <div className="flex items-center gap-3">
-            {capabilities.canProbeLocalDaemon ? (
+            {hasPersistentLocalDaemon && preferOAuthForm ? (
+              <button
+                type="button"
+                data-slot="hub-switch-to-pair-btn"
+                onClick={() => {
+                  setPreferOAuthForm(false);
+                  setActionError(null);
+                }}
+                className="text-[11.5px] text-primary tx-fast cursor-pointer hover:underline"
+              >
+                改用节点配对链接
+              </button>
+            ) : capabilities.canProbeLocalDaemon ? (
               <button
                 type="button"
                 data-slot="hub-reprobe-local-btn"
@@ -920,6 +972,7 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
         {sessions.length >= 1 && showAddForm
           ? renderHubConnectForm({
               onCancel: () => {
+                deepLinkOpenedAddFormRef.current = false;
                 setShowAddForm(false);
                 setActionError(null);
               },

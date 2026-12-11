@@ -1057,6 +1057,7 @@ export class ConnectionManager extends EventEmitter {
    * 在应用退出阶段优雅关闭连接与后台边车资源（内部委托 {@link ConnectionManager.disconnect}）。
    */
   public async shutdown(): Promise<void> {
+    this.hubService.cancelPendingOAuthFlow();
     await this.disconnect();
   }
 

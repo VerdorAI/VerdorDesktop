@@ -82,4 +82,37 @@ describe('shared/relay/pairing parseHubPairingInput', () => {
       expect((err as Error).message).not.toContain('vhubn_bad$char');
     }
   });
+
+  it('supports verdor://hub/pair magic URLs with fragment or ?code= fallback and blocks unsafe inputs', () => {
+    expect(
+      parseHubPairingInput(
+        'verdor://hub/pair?hub=https%3A%2F%2FHub.Example.COM%2F#vhubn_magic_1234',
+      ),
+    ).toEqual({
+      hubUrl: 'https://hub.example.com',
+      pairingCode: 'vhubn_magic_1234',
+    });
+
+    expect(
+      parseHubPairingInput(
+        'VERDOR://HUB/pair?hub=http%3A%2F%2F127.0.0.1%3A8787&code=vhubn_fallback_99',
+      ),
+    ).toEqual({
+      hubUrl: 'http://127.0.0.1:8787',
+      pairingCode: 'vhubn_fallback_99',
+    });
+
+    expect(() =>
+      parseHubPairingInput('verdor://hub/pair?hub=http%3A%2F%2Fhub.example.com#vhubn_secret_123'),
+    ).toThrowError(RelayProtocolError);
+    expect(() =>
+      parseHubPairingInput('verdor://user:pass@hub/pair?hub=https%3A%2F%2Fhub.example.com#vhubn_123456'),
+    ).toThrowError(RelayProtocolError);
+    expect(() =>
+      parseHubPairingInput('verdor://hub:443/pair?hub=https%3A%2F%2Fhub.example.com#vhubn_123456'),
+    ).toThrowError(RelayProtocolError);
+    expect(() =>
+      parseHubPairingInput('verdor://hub/other?hub=https%3A%2F%2Fhub.example.com#vhubn_123456'),
+    ).toThrowError(RelayProtocolError);
+  });
 });

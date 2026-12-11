@@ -60,6 +60,9 @@ export const DEFAULT_OAUTH_CALLBACK_TIMEOUT_MS = 300_000;
 /** 本机后台服务写入中继配置偶发瞬时失败后的默认重试等待时长（毫秒）。 */
 export const DEFAULT_DAEMON_CONFIG_RETRY_DELAY_MS = 250;
 
+/** Desktop 自定义协议 OAuth2 回调地址（与 `VerdorHub` `IsRedirectURIAllowed` 精确一致）。 */
+export const VERDOR_OAUTH_CUSTOM_SCHEME_REDIRECT_URI = 'verdor://oauth/callback';
+
 const EXPIRED_OAUTH_MESSAGE =
   '当前控制端的 Hub OAuth2 授权已失效或已被吊销，请重新登录 VerdorHub 账号。';
 const EXPIRED_DAEMON_TOKEN_MESSAGE =
@@ -130,6 +133,30 @@ export interface HubRpcServiceOptions {
   fetchImpl?: typeof globalThis.fetch;
   /** 可选时钟函数（用于单元测试控制令牌过期与刷新判定，默认 `Date.now`）。 */
   now?: () => number;
+  /** 当本机 `127.0.0.1:0` loopback 端口绑定失败时，是否自动回退至 `verdor://oauth/callback`（默认 `true`）。 */
+  allowCustomSchemeOAuthFallback?: boolean;
+}
+
+/**
+ * `[Main]` 发起 OAuth2 登录时的可选回调策略选项。
+ */
+export interface HubOAuthLoginOptions {
+  /** 是否显式使用 `verdor://oauth/callback` 自定义协议回调（跳过本地 loopback 监听）。 */
+  readonly useCustomSchemeCallback?: boolean;
+}
+
+/**
+ * `[Main]` 主进程收到 `verdor://oauth/callback` 魔术地址时的结构化入参。
+ */
+export interface HubOAuthDeepLinkCallbackInput {
+  /** 一次性 OAuth2 授权码。 */
+  readonly code?: string;
+  /** 客户端防 CSRF 状态参数。 */
+  readonly state?: string;
+  /** 授权失败或取消时的错误码。 */
+  readonly error?: string;
+  /** 可选错误描述文本。 */
+  readonly errorDescription?: string;
 }
 
 /**
@@ -182,12 +209,21 @@ export class HubRpcService {
   private readonly openExternalUrlFn?: (url: string) => Promise<void> | void;
   private readonly oauthCallbackTimeoutMs: number;
   private readonly daemonConfigRetryDelayMs: number;
+  private readonly allowCustomSchemeOAuthFallback: boolean;
   private readonly fetchImpl: typeof globalThis.fetch;
   private readonly now: () => number;
 
   private loadedFromDisk = false;
   private readonly slots = new Map<string, HubSessionSlot>();
   private cancelPendingOAuth: (() => void) | null = null;
+  private oauthAttemptSeq = 0;
+  private pendingCustomSchemeOAuth: {
+    readonly expectedState: string;
+    readonly generation: number;
+    readonly resolveCode: (code: string) => void;
+    readonly rejectCode: (err: Error) => void;
+    readonly cleanup: () => void;
+  } | null = null;
   private sessionGeneration = 0;
 
   /**
@@ -210,6 +246,7 @@ export class HubRpcService {
       options.daemonConfigRetryDelayMs >= 0
         ? options.daemonConfigRetryDelayMs
         : DEFAULT_DAEMON_CONFIG_RETRY_DELAY_MS;
+    this.allowCustomSchemeOAuthFallback = options.allowCustomSchemeOAuthFallback ?? true;
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
     this.now = options.now ?? (() => Date.now());
   }
@@ -463,12 +500,15 @@ export class HubRpcService {
 
   /**
    * 纯控制端模式：发起 Hub 内置 OAuth2 + PKCE（`S256`）授权流程。
+   * 默认优先绑定本机 `127.0.0.1:0` loopback 回调；若显式指定 `options.useCustomSchemeCallback`
+   * 或本机 loopback 监听因防火墙/沙盒失败且允许回退，则自动切换至 `verdor://oauth/callback` 自定义协议回调。
    * 支持传入 `replaceHubUrl` 执行指定 Hub 原位或跨地址替换，保留其余已接入 Hub。
    */
   public async loginWithOAuth(
     hubUrl: string,
     deviceName?: string,
     replaceHubUrl?: string,
+    options?: HubOAuthLoginOptions,
   ): Promise<HubSessionSummary> {
     this.ensureLoadedFromDisk();
     const safeHubUrl = assertSafeHubControlUrl(hubUrl);
@@ -479,12 +519,33 @@ export class HubRpcService {
     const openExternal = this.resolveOpenExternalUrl();
 
     this.cancelInFlightOAuth();
+    const attemptSeq = ++this.oauthAttemptSeq;
     const gen = this.sessionGeneration;
     const codeVerifier = crypto.randomBytes(32).toString('base64url');
     const codeChallenge = crypto.createHash('sha256').update(codeVerifier).digest('base64url');
     const state = crypto.randomBytes(16).toString('base64url');
 
-    const callbackSession = await this.startLoopbackOAuthCallbackServer(state, gen);
+    let callbackSession: {
+      redirectUri: string;
+      waitForCode: Promise<string>;
+      cancel: (reason?: string) => void;
+    };
+    if (options?.useCustomSchemeCallback) {
+      callbackSession = this.startCustomSchemeOAuthCallbackWaiter(state, gen, attemptSeq);
+    } else {
+      try {
+        callbackSession = await this.startLoopbackOAuthCallbackServer(state, gen, attemptSeq);
+      } catch (loopbackErr) {
+        if (
+          !this.allowCustomSchemeOAuthFallback ||
+          gen !== this.sessionGeneration ||
+          attemptSeq !== this.oauthAttemptSeq
+        ) {
+          throw loopbackErr;
+        }
+        callbackSession = this.startCustomSchemeOAuthCallbackWaiter(state, gen, attemptSeq);
+      }
+    }
     const redirectUri = callbackSession.redirectUri;
 
     const authUrl = new URL(`${safeHubUrl}/oauth/authorize`);
@@ -500,6 +561,8 @@ export class HubRpcService {
     try {
       await Promise.resolve(openExternal(authUrl.toString()));
     } catch (err) {
+      // 在同步 cancel 触发 rejectCode 前先挂接空捕获，避免产生主进程 UnhandledPromiseRejection
+      void callbackSession.waitForCode.catch(() => undefined);
       callbackSession.cancel('无法打开系统浏览器前往 VerdorHub 授权页面');
       throw new HubRpcError(
         'unavailable',
@@ -539,6 +602,60 @@ export class HubRpcService {
       ...matched,
       sessions: allSessions,
     };
+  }
+
+  /**
+   * 处理主进程经由 `verdor://oauth/callback` 收到的自定义协议 OAuth2 授权回调。
+   *
+   * @remarks
+   * 使用常量时间比对核验 `state` 与当前挂起的 OAuth2 上下文是否一致；
+   * 若无挂起上下文或 `state` 不匹配，立即丢弃并返回 `{ handled: false }`，不干扰合法等待会话。
+   */
+  public handleOAuthDeepLinkCallback(
+    input: HubOAuthDeepLinkCallbackInput,
+  ): { readonly handled: boolean } {
+    const pending = this.pendingCustomSchemeOAuth;
+    if (!pending) {
+      return { handled: false };
+    }
+    if (pending.generation !== this.sessionGeneration) {
+      pending.cleanup();
+      pending.rejectCode(new HubRpcError('cancelled', '登录会话状态已变更，已取消 OAuth2 登录'));
+      return { handled: false };
+    }
+
+    const oauthError = (input.error ?? '').trim();
+    const gotState = (input.state ?? '').trim();
+
+    // 无论成功还是 error 回调，公开系统协议均强制要求 state 常量时间严格匹配，防外部无 state DoS 中断
+    if (!gotState || !constantTimeAsciiEqual(gotState, pending.expectedState)) {
+      return { handled: false };
+    }
+
+    if (oauthError) {
+      pending.cleanup();
+      pending.rejectCode(new HubRpcError('permission_denied', 'OAuth2 登录未完成或已被取消'));
+      return { handled: true };
+    }
+
+    const code = (input.code ?? '').trim();
+    if (!code) {
+      pending.cleanup();
+      pending.rejectCode(new HubRpcError('unauthenticated', 'OAuth2 回调校验失败（缺少授权码）'));
+      return { handled: true };
+    }
+
+    pending.cleanup();
+    pending.resolveCode(code);
+    return { handled: true };
+  }
+
+  /**
+   * 主动取消当前挂起的 OAuth2 回调监听与超时定时器（供应用退出清理调用）。
+   */
+  public cancelPendingOAuthFlow(): void {
+    this.oauthAttemptSeq += 1;
+    this.cancelInFlightOAuth();
   }
 
   /**
@@ -1468,9 +1585,90 @@ export class HubRpcService {
     throw new HubRpcError('failed_precondition', '当前环境不支持打开外部系统浏览器完成 OAuth2 登录');
   }
 
+  private startCustomSchemeOAuthCallbackWaiter(
+    expectedState: string,
+    generation: number,
+    attemptSeq: number,
+  ): {
+    redirectUri: string;
+    waitForCode: Promise<string>;
+    cancel: (reason?: string) => void;
+  } {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let resolveCode!: (code: string) => void;
+    let rejectCode!: (err: Error) => void;
+
+    const waitForCode = new Promise<string>((resolve, reject) => {
+      resolveCode = resolve;
+      rejectCode = reject;
+    });
+
+    const cleanup = () => {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      if (this.pendingCustomSchemeOAuth === pendingEntry) {
+        this.pendingCustomSchemeOAuth = null;
+      }
+      if (this.cancelPendingOAuth === cancelHandler) {
+        this.cancelPendingOAuth = null;
+      }
+    };
+
+    const finishOk = (code: string) => {
+      if (settled) return;
+      settled = true;
+      resolveCode(code);
+    };
+
+    const finishErr = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      rejectCode(err);
+    };
+
+    const cancelHandler = (reason = 'OAuth2 登录已取消') => {
+      cleanup();
+      finishErr(new HubRpcError('cancelled', reason));
+    };
+
+    const pendingEntry = {
+      expectedState,
+      generation,
+      resolveCode: finishOk,
+      rejectCode: finishErr,
+      cleanup,
+    };
+
+    if (generation !== this.sessionGeneration || attemptSeq !== this.oauthAttemptSeq) {
+      finishErr(new HubRpcError('cancelled', '登录状态已变更'));
+      return {
+        redirectUri: VERDOR_OAUTH_CUSTOM_SCHEME_REDIRECT_URI,
+        waitForCode,
+        cancel: cancelHandler,
+      };
+    }
+
+    this.pendingCustomSchemeOAuth = pendingEntry;
+    this.cancelPendingOAuth = cancelHandler;
+    timer = setTimeout(() => {
+      cleanup();
+      finishErr(new HubRpcError('deadline_exceeded', '等待浏览器 OAuth2 登录授权超时，请重试'));
+    }, this.oauthCallbackTimeoutMs);
+
+    return {
+      redirectUri: VERDOR_OAUTH_CUSTOM_SCHEME_REDIRECT_URI,
+      waitForCode,
+      cancel: cancelHandler,
+    };
+  }
+
   private startLoopbackOAuthCallbackServer(
     expectedState: string,
     generation: number,
+    attemptSeq: number,
   ): Promise<{
     redirectUri: string;
     waitForCode: Promise<string>;
@@ -1582,7 +1780,7 @@ export class HubRpcService {
       });
 
       server.listen(0, '127.0.0.1', () => {
-        if (generation !== this.sessionGeneration) {
+        if (generation !== this.sessionGeneration || attemptSeq !== this.oauthAttemptSeq) {
           cleanup();
           rejectStart(new HubRpcError('cancelled', '登录状态已变更'));
           return;

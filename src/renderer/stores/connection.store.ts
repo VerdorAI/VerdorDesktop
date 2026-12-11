@@ -49,6 +49,24 @@ export interface NodeConnectionEntry {
 }
 
 /**
+ * 由操作系统 `verdor://` 魔术地址确认弹窗派发的瞬态连接页预填草稿（仅驻留内存，消费即清空，绝不写入 URL 历史）。
+ */
+export type DeepLinkConnectDraft =
+  | {
+      readonly kind: 'hub_login';
+      readonly hubUrl: string;
+      readonly createdAtMs: number;
+    }
+  | {
+      readonly kind: 'connect';
+      readonly mode: 'direct' | 'hub';
+      readonly endpoint?: string;
+      readonly fingerprint?: string;
+      readonly label?: string;
+      readonly createdAtMs: number;
+    };
+
+/**
  * 渲染层初始未连接状态快照，用于在启动或调用 {@link ConnectionStoreState.reset} 时重置连接态。
  */
 export const INITIAL_CONNECTION_STATE: ConnectionState = {
@@ -122,6 +140,12 @@ export interface ConnectionStoreState {
   harnessesProbing: boolean;
   /** 最近一次连接或探活失败的错误消息；无错误时为 `null`。 */
   lastError: string | null;
+  /** 由 `verdor://` 确认弹窗写入的瞬态连接表单预填草稿（消费即销毁，绝不持久化）。 */
+  pendingDeepLinkDraft: DeepLinkConnectDraft | null;
+  /** VerdorHub 节点配对成功后递增的刷新信号，用于通知设备页卡片同步刷新列表。 */
+  hubRefreshSignal: number;
+  /** 当用户通过 `verdor://` 确认弹窗主动进入 `/connect` 时抑制启动首跳自动覆盖。 */
+  suppressStartupRedirect: boolean;
 
   /**
    * 从宿主客户端拉取当前连接状态并同步至 Store。
@@ -163,12 +187,21 @@ export interface ConnectionStoreState {
   saveProfile: (profile: Omit<RemoteNodeProfile, 'updatedUnixMs'>) => Promise<RemoteNodeProfile[]>;
   /** 按 ID 删除已保存的远程节点配置档案并刷新内存列表。 */
   deleteProfile: (id: string) => Promise<RemoteNodeProfile[]>;
-  /**
-   * 刷新当前已连接节点的执行引擎（Harness）可用性列表。
+  /** 刷新当前已连接节点的执行引擎（Harness）可用性列表。
    *
    * @throws 当探活失败时清除 `harnessesProbing` 状态、写入 `lastError` 后重新抛出
    */
   refreshHarnesses: (forceProbe?: boolean) => Promise<HarnessInfo__Output[]>;
+  /** 写入来自 `verdor://` 确认弹窗的瞬态连接表单预填草稿。 */
+  setPendingDeepLinkDraft: (draft: DeepLinkConnectDraft | null) => void;
+  /** 按类型原子读取并清空瞬态预填草稿（类型不匹配时返回 `null`）。 */
+  consumePendingDeepLinkDraft: <K extends DeepLinkConnectDraft['kind']>(
+    kind: K,
+  ) => Extract<DeepLinkConnectDraft, { readonly kind: K }> | null;
+  /** 递增 Hub 会话列表刷新信号（在深链配对完成后触发）。 */
+  bumpHubRefreshSignal: () => void;
+  /** 标记抑制启动首跳自动重定向（由深链主动导航至 `/connect` 时调用）。 */
+  markSuppressStartupRedirect: () => void;
   /** 重置连接状态、节点缓存与探测结果至初始未连接状态（保留已加载的 `profiles`）。 */
   reset: () => void;
 }
@@ -197,6 +230,9 @@ export const useConnectionStore = create<ConnectionStoreState>((set, get) => ({
   startupAutoConnecting: false,
   harnessesProbing: false,
   lastError: null,
+  pendingDeepLinkDraft: null,
+  hubRefreshSignal: 0,
+  suppressStartupRedirect: false,
 
   hydrateConnectionState: async () => {
     const gen = ++connectionOpGen;
@@ -375,6 +411,30 @@ export const useConnectionStore = create<ConnectionStoreState>((set, get) => ({
     }
   },
 
+  setPendingDeepLinkDraft: (draft) => {
+    set({
+      pendingDeepLinkDraft: draft,
+      ...(draft ? { suppressStartupRedirect: true } : {}),
+    });
+  },
+
+  consumePendingDeepLinkDraft: (kind) => {
+    const current = get().pendingDeepLinkDraft;
+    if (!current || current.kind !== kind) {
+      return null;
+    }
+    set({ pendingDeepLinkDraft: null });
+    return current as Extract<DeepLinkConnectDraft, { readonly kind: typeof kind }>;
+  },
+
+  bumpHubRefreshSignal: () => {
+    set((prev) => ({ hubRefreshSignal: prev.hubRefreshSignal + 1 }));
+  },
+
+  markSuppressStartupRedirect: () => {
+    set({ suppressStartupRedirect: true });
+  },
+
   reset: () => {
     startupAutoConnectAttempted = false;
     set({
@@ -387,6 +447,8 @@ export const useConnectionStore = create<ConnectionStoreState>((set, get) => ({
       startupAutoConnecting: false,
       harnessesProbing: false,
       lastError: null,
+      pendingDeepLinkDraft: null,
+      suppressStartupRedirect: false,
     });
   },
 }));

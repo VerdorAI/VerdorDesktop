@@ -53,6 +53,8 @@ export const RemoteNodeCard: React.FC<RemoteNodeCardProps> = ({
   const connect = useConnectionStore((s) => s.connect);
   const saveProfile = useConnectionStore((s) => s.saveProfile);
   const deleteProfile = useConnectionStore((s) => s.deleteProfile);
+  const pendingDeepLinkDraft = useConnectionStore((s) => s.pendingDeepLinkDraft);
+  const consumePendingDeepLinkDraft = useConnectionStore((s) => s.consumePendingDeepLinkDraft);
 
   const availableTabs = React.useMemo<DirectRemoteTab[]>(() => {
     const tabs: DirectRemoteTab[] = [];
@@ -77,6 +79,30 @@ export const RemoteNodeCard: React.FC<RemoteNodeCardProps> = ({
 
   const [values, setValues] = React.useState<RemoteNodeFormValues>(EMPTY_FORM_VALUES);
   const [formError, setFormError] = React.useState<string | null>(null);
+
+  // 消费来自 verdor://connect?mode=direct 确认弹窗的瞬态预填草稿
+  React.useEffect(() => {
+    if (!pendingDeepLinkDraft || pendingDeepLinkDraft.kind !== 'connect' || pendingDeepLinkDraft.mode !== 'direct') {
+      return;
+    }
+    const draft = consumePendingDeepLinkDraft('connect');
+    if (!draft) return;
+    const rawEndpoint = draft.endpoint ?? '';
+    const isHttpEndpoint = /^https?:\/\//i.test(rawEndpoint);
+    const desiredTab: DirectRemoteTab =
+      (!isHttpEndpoint || Boolean(draft.fingerprint)) && availableTabs.includes('direct_tcp')
+        ? 'direct_tcp'
+        : availableTabs[0] ?? 'connect_https';
+    setTransport(desiredTab);
+    setValues({
+      ...EMPTY_FORM_VALUES,
+      profileName: draft.label ?? '',
+      address: rawEndpoint,
+      certSha256: draft.fingerprint ?? '',
+    });
+    setFormError(null);
+    setFormOpen(true);
+  }, [availableTabs, consumePendingDeepLinkDraft, pendingDeepLinkDraft]);
 
   const directProfiles = React.useMemo(
     () => profiles.filter((p) => p.transport !== 'hub_zk_relay'),

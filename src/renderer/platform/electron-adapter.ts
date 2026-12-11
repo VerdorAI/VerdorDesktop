@@ -9,6 +9,7 @@
 
 import type {
   DesktopBrowserBridge,
+  DesktopDeepLinkBridge,
   DesktopProjectBridge,
   DesktopUpdaterBridge,
   HubApi,
@@ -202,6 +203,11 @@ export class ElectronIpcAdapter implements VerdorClient {
   /** VerdorHub 客户端配对、设备目录与零知识中继节点连接桥接（透传 `window.verdor.hub`）。 */
   get hub(): HubApi {
     return this.bridge.hub ?? FALLBACK_UNAVAILABLE_HUB_API;
+  }
+
+  /** Electron 操作系统级 `verdor://` 魔术地址冷热唤醒与零明文确认桥接（透传 `window.verdor.deepLink`）。 */
+  get deepLink(): DesktopDeepLinkBridge | undefined {
+    return this.bridge.deepLink;
   }
 
   /** 获取当前守护进程连接状态快照。 */

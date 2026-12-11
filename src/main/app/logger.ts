@@ -28,9 +28,9 @@ export interface DesktopMainLoggerOptions {
 }
 
 const DEFAULT_MAX_LOG_BYTES = 5 * 1024 * 1024;
-const SENSITIVE_KEY_RE = /(token|password|secret|authorization|cookie|ticket)/i;
+const SENSITIVE_KEY_RE = /(token|password|secret|authorization|cookie|ticket|pairingcode|authcode|codeverifier)/i;
 const SENSITIVE_TOKEN_RE =
-  /(Bearer\s+[A-Za-z0-9._~+/=-]+|vhub_[A-Za-z0-9_-]+|"?(?:token|password|secret|authorization|ticket)"?\s*[:=]\s*"?[^\s,;}"']+"?)/gi;
+  /(Bearer\s+[A-Za-z0-9._~+/=-]+|vhub[nap]?_[A-Za-z0-9_.-]+|"?(?:token|password|secret|authorization|ticket|pairingCode|code_verifier)"?\s*[:=]\s*"?[^\s,;}"']+"?)/gi;
 
 /**
  * `[Main]` 桌面主进程安全文件日志写入器。
