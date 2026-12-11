@@ -106,6 +106,10 @@ export interface ProviderCapabilityFlags {
   readonly supportsSkillIsolation: boolean;
   /** 是否支持动态 MCP 覆写注入。 */
   readonly supportsMcpOverride: boolean;
+  /** 是否支持从历史消息位置原生分叉对话。 */
+  readonly supportsSessionFork?: boolean;
+  /** 是否支持原位无损对话回退。 */
+  readonly supportsConversationRollback?: boolean;
 }
 
 /**

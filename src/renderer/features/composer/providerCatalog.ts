@@ -274,14 +274,20 @@ const KNOWN_PROVIDER_PRESETS: readonly KnownProviderPreset[] = [
     transportLabel: 'stream-json',
     harnessKind: 'HARNESS_KIND_CLAUDE_CODE',
     usesCoreModelCatalog: false,
-    summary: 'Claude Code · 支持执行计划与工具权限审批',
+    summary: 'Claude Code · 支持执行计划、工具参数改写、原位回退与技能隔离',
     defaults: {
       supportsDynamicConfig: true,
       supportsPlan: true,
+      supportsElicitation: true,
       supportsMultimodalImage: true,
       supportsSlashCommands: true,
       supportsStreaming: true,
       supportsToolApproval: true,
+      supportsSessionResume: true,
+      supportsSessionFork: true,
+      supportsSkillIsolation: true,
+      supportsMcpOverride: true,
+      supportsConversationRollback: true,
     },
   },
   {
@@ -290,15 +296,21 @@ const KNOWN_PROVIDER_PRESETS: readonly KnownProviderPreset[] = [
     transportLabel: 'app-server',
     harnessKind: 'HARNESS_KIND_CODEX',
     usesCoreModelCatalog: false,
-    summary: 'OpenAI Codex · 支持运行中即时纠偏与工具权限审批',
+    summary: 'OpenAI Codex · 支持运行中即时纠偏、无损回退、分叉与沙箱隔离',
     defaults: {
       supportsDynamicConfig: true,
       supportsPlan: true,
+      supportsElicitation: true,
       supportsMultimodalImage: true,
       supportsSlashCommands: true,
       supportsSteer: true,
       supportsStreaming: true,
       supportsToolApproval: true,
+      supportsSessionResume: true,
+      supportsSessionFork: true,
+      supportsSkillIsolation: true,
+      supportsMcpOverride: true,
+      supportsConversationRollback: true,
     },
   },
   {
@@ -1678,8 +1690,18 @@ function normalizeCapabilities(
     supportsToolApproval: raw
       ? Boolean(raw.supportsToolApproval)
       : Boolean(defaults?.supportsToolApproval),
-    supportsSkillIsolation: raw ? Boolean(raw.supportsSkillIsolation) : false,
-    supportsMcpOverride: raw ? Boolean(raw.supportsMcpOverride) : false,
+    supportsSkillIsolation: raw
+      ? Boolean(raw.supportsSkillIsolation)
+      : Boolean(defaults?.supportsSkillIsolation),
+    supportsMcpOverride: raw
+      ? Boolean(raw.supportsMcpOverride)
+      : Boolean(defaults?.supportsMcpOverride),
+    supportsSessionFork: raw
+      ? Boolean(raw.supportsSessionFork)
+      : Boolean(defaults?.supportsSessionFork),
+    supportsConversationRollback: raw
+      ? Boolean(raw.supportsConversationRollback)
+      : Boolean(defaults?.supportsConversationRollback),
   };
 }
 

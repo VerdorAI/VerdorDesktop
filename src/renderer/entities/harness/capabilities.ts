@@ -361,6 +361,7 @@ export function evaluateHarnessFeature(
       const supported =
         kind === 'HARNESS_KIND_BAMBOO' ||
         kind === 'HARNESS_KIND_CLAUDE_CODE' ||
+        kind === 'HARNESS_KIND_CODEX' ||
         kind === 'HARNESS_KIND_ANTIGRAVITY' ||
         kind === 'HARNESS_KIND_PI' ||
         caps.usesCoreModelCatalog;

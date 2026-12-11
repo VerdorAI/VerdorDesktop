@@ -5,6 +5,7 @@ import {
   evaluateHarnessCapabilities,
   evaluateHarnessFeature,
 } from '@/entities/harness/capabilities';
+import { buildProviderCatalog } from '@/features/composer/providerCatalog';
 
 const BAMBOO_HARNESS: HarnessInfo__Output = normalizeHarnessInfo({
   kind: 'HARNESS_KIND_BAMBOO',
@@ -148,7 +149,7 @@ describe('entities/harness/capabilities honest degradation & matrix', () => {
     expect(codexSteer.supported).toBe(true);
 
     const codexMultimodal = evaluateHarnessFeature(CODEX_HARNESS, 'multimodal');
-    expect(codexMultimodal.supported).toBe(false);
+    expect(codexMultimodal.supported).toBe(true);
 
     // 验证直接传入原始能力位图（无外层 HarnessInfo 元信息）的评估回退行为
     const rawEval = evaluateHarnessFeature(
@@ -198,5 +199,43 @@ describe('entities/harness/capabilities honest degradation & matrix', () => {
 
     const steerRow = matrix.rows.find((r) => r.feature === 'steer');
     expect(steerRow?.cells.map((c) => c.supported)).toEqual([true, false, true, false]);
+  });
+
+  it('recognizes Codex multimodal image support and aligns Claude Code / Codex catalog defaults', () => {
+    const codexMultimodal = evaluateHarnessFeature(CODEX_HARNESS, 'multimodal');
+    expect(codexMultimodal.supported).toBe(true);
+    expect(codexMultimodal.badge).toBe('supported');
+
+    const claudeStub = normalizeHarnessInfo({
+      kind: 'HARNESS_KIND_CLAUDE_CODE',
+      id: 'claude-code',
+      displayName: 'Claude Code',
+      available: true,
+      protocol: 'stream-json',
+    });
+    claudeStub.capabilities = null;
+    const codexStub = normalizeHarnessInfo({
+      kind: 'HARNESS_KIND_CODEX',
+      id: 'codex',
+      displayName: 'Codex',
+      available: true,
+      protocol: 'app-server',
+    });
+    codexStub.capabilities = null;
+
+    const catalog = buildProviderCatalog([claudeStub, codexStub]);
+    const claudeEntry = catalog.find((p) => p.providerId === 'claude-code');
+    const codexEntry = catalog.find((p) => p.providerId === 'codex');
+
+    for (const entry of [claudeEntry, codexEntry]) {
+      expect(entry).toBeDefined();
+      expect(entry?.capabilities.supportsSessionResume).toBe(true);
+      expect(entry?.capabilities.supportsSessionFork).toBe(true);
+      expect(entry?.capabilities.supportsSkillIsolation).toBe(true);
+      expect(entry?.capabilities.supportsMcpOverride).toBe(true);
+      expect(entry?.capabilities.supportsConversationRollback).toBe(true);
+    }
+    expect(claudeEntry?.capabilities.supportsSteer).toBe(false);
+    expect(codexEntry?.capabilities.supportsSteer).toBe(true);
   });
 });
