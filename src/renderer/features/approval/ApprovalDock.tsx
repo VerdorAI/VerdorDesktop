@@ -1,5 +1,6 @@
 import * as React from 'react';
 import type { ApprovalDecisionKind, PendingApproval__Output } from '@shared/types/index';
+import { useChatStageWidth } from '@/app/layout/chatStageWidth';
 import { DockedRim } from '@/components/ui/docked-rim';
 import type { ApprovalResolvedBannerItem } from '@/entities/timeline/index';
 import { cn } from '@/lib/utils';
@@ -272,13 +273,16 @@ export function ApprovalDock({
     return entries;
   }, [activeApprovals, convergingMap, storeItems, variant]);
 
+  const { maxWidthStyle } = useChatStageWidth();
+
   if (combinedList.length === 0) return null;
 
   if (variant === 'dock') {
     return (
       <div
         data-slot="approval-dock"
-        className={cn('mx-auto w-full max-w-[740px] space-y-2.5 px-6 pb-2', className)}
+        style={maxWidthStyle}
+        className={cn('mx-auto w-full space-y-2.5 px-6 pb-2', className)}
       >
         {combinedList.map((entry, idx) => (
           <ApprovalItem

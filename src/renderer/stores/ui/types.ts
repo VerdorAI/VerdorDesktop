@@ -365,6 +365,10 @@ export interface UiStoreState {
   markdownStreamingStyle: MarkdownStreamingStyle;
   /** 纯对话主区三套视觉风格预设（对应 `design/0019`）。 */
   chatStageStyle: ChatStageStyle;
+  /** 主对话与输入区自定义最大宽度像素值（`null` 表示遵循当前 `chatStageStyle` 默认基线，持久化至偏好）。 */
+  chatContentMaxWidthPx: number | null;
+  /** 拖拽主对话容器左右边缘时的实时草稿宽度像素值（纯运行时交互态，不持久化）。 */
+  chatContentWidthDraftPx: number | null;
   /** 三域字体与代码排版持久化偏好快照（对应 `design/0024`）。 */
   fontPreferences: Required<DesktopFontPreferences>;
   /** 解析后的三域字体栈、代码像素尺度与变更版本号快照（对应 `design/0024`）。 */
@@ -407,6 +411,12 @@ export interface UiStoreState {
   setMarkdownStreamingStyle: (style: MarkdownStreamingStyle) => void;
   /** 切换纯对话主区视觉风格预设，同步更新 `html[data-chat-style]` 并异步持久化。 */
   setChatStageStyle: (style: ChatStageStyle) => void;
+  /** 设置主对话与输入区容器最大宽度像素值（传 `null` 复位为当前风格默认基线）并异步持久化。 */
+  setChatContentMaxWidthPx: (widthPx: number | null) => void;
+  /** 复位主对话容器宽度为当前风格默认基线并异步持久化。 */
+  resetChatContentMaxWidthPx: () => void;
+  /** 更新拖拽调宽期间的实时草稿宽度（仅内存态，用于同步所有同宽对话容器，不落盘）。 */
+  setChatContentWidthDraftPx: (widthPx: number | null) => void;
   /** 设置指定语义域（界面 / 对话内容 / 代码）的字体偏好，同步更新 DOM 变量并异步持久化。 */
   setFontPreference: (domain: FontDomain, value: FontPreferenceValue) => void;
   /** 切换代码字号三档尺度（紧凑 / 标准 / 舒展），同步更新 DOM 变量与异构渲染载体并异步持久化。 */

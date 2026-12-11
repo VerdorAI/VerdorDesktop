@@ -12,6 +12,8 @@ import { resolveFontState, syncDocumentFonts } from '@/lib/fonts';
 import { getVerdorClient } from '@/platform/runtime';
 import { isSessionRecentlyDeleted } from '../session/helpers';
 import {
+  CHAT_CONTENT_WIDTH_MAX,
+  CHAT_CONTENT_WIDTH_MIN,
   INITIAL_CHAT_STAGE_STYLE,
   INITIAL_CODE_WRAP,
   INITIAL_FONT_PREFERENCES,
@@ -165,6 +167,9 @@ type PreferencesSidebarActions = Pick<
   | 'setMarkdownScale'
   | 'setMarkdownStreamingStyle'
   | 'setChatStageStyle'
+  | 'setChatContentMaxWidthPx'
+  | 'resetChatContentMaxWidthPx'
+  | 'setChatContentWidthDraftPx'
   | 'setFontPreference'
   | 'setCodeFontScale'
   | 'setCodeLigatures'
@@ -282,6 +287,14 @@ export const createPreferencesSidebarSlice: StateCreator<
         markdownScale,
         markdownStreamingStyle,
         chatStageStyle,
+        chatContentMaxWidthPx:
+          typeof prefs.chatContentMaxWidthPx === 'number' &&
+          Number.isFinite(prefs.chatContentMaxWidthPx)
+            ? Math.round(
+                clamp(prefs.chatContentMaxWidthPx, CHAT_CONTENT_WIDTH_MIN, CHAT_CONTENT_WIDTH_MAX),
+              )
+            : null,
+        chatContentWidthDraftPx: null,
         fontPreferences,
         resolvedFonts,
         onboardingCompleted: Boolean(prefs.onboardingCompleted),
@@ -428,6 +441,37 @@ export const createPreferencesSidebarSlice: StateCreator<
     void getVerdorClient()
       .updatePreferences({ chatStageStyle })
       .catch(() => {});
+  },
+
+  setChatContentMaxWidthPx: (widthPx) => {
+    if (widthPx === null || !Number.isFinite(widthPx)) {
+      set({ chatContentMaxWidthPx: null, chatContentWidthDraftPx: null });
+      void getVerdorClient()
+        .updatePreferences({ chatContentMaxWidthPx: null })
+        .catch(() => {});
+      return;
+    }
+    const chatContentMaxWidthPx = Math.round(
+      clamp(widthPx, CHAT_CONTENT_WIDTH_MIN, CHAT_CONTENT_WIDTH_MAX),
+    );
+    set({ chatContentMaxWidthPx, chatContentWidthDraftPx: null });
+    void getVerdorClient()
+      .updatePreferences({ chatContentMaxWidthPx })
+      .catch(() => {});
+  },
+
+  resetChatContentMaxWidthPx: () => {
+    get().setChatContentMaxWidthPx(null);
+  },
+
+  setChatContentWidthDraftPx: (widthPx) => {
+    if (widthPx === null || !Number.isFinite(widthPx)) {
+      if (get().chatContentWidthDraftPx !== null) {
+        set({ chatContentWidthDraftPx: null });
+      }
+      return;
+    }
+    set({ chatContentWidthDraftPx: Math.round(widthPx) });
   },
 
   setFontPreference: (domain, value) => {

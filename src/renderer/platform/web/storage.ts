@@ -200,6 +200,17 @@ export function readPreferencesFromStorage(): DesktopPreferences {
           ? candidate.clientId
           : fallback.clientId,
     };
+    if (
+      typeof candidate.chatContentMaxWidthPx === 'number' &&
+      Number.isFinite(candidate.chatContentMaxWidthPx)
+    ) {
+      result.chatContentMaxWidthPx = Math.max(
+        560,
+        Math.min(1600, Math.round(candidate.chatContentMaxWidthPx)),
+      );
+    } else {
+      delete result.chatContentMaxWidthPx;
+    }
     if (sanitizedFonts) {
       result.fonts = sanitizedFonts;
     } else {
@@ -294,6 +305,19 @@ export function patchPreferencesInStorage(
       } else {
         delete merged.fonts;
       }
+    }
+  }
+  if ('chatContentMaxWidthPx' in patch) {
+    if (
+      typeof patch.chatContentMaxWidthPx === 'number' &&
+      Number.isFinite(patch.chatContentMaxWidthPx)
+    ) {
+      merged.chatContentMaxWidthPx = Math.max(
+        560,
+        Math.min(1600, Math.round(patch.chatContentMaxWidthPx)),
+      );
+    } else {
+      delete merged.chatContentMaxWidthPx;
     }
   }
   writePreferencesToStorage(merged);

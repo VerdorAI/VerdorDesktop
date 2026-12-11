@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { AlertTriangle, ArrowDown, Loader2, RefreshCw, X } from 'lucide-react';
+import { useChatStageWidth } from '@/app/layout/chatStageWidth';
 import { VirtualList, type VirtualListHandle } from '@/components/common/VirtualList';
 import { VerdorBrandIcon } from '@/components/icons/index';
 import { Button } from '@/components/ui/button';
@@ -293,12 +294,10 @@ export function ChatTimeline({
     }
   }, [confirmingForceRollback, executeRollbackToTurn, pendingDriftConfirm]);
 
-  const stageMaxWidthClass =
-    chatStageStyle === 'precision-workbench'
-      ? 'max-w-[820px]'
-      : chatStageStyle === 'editorial-study'
-        ? 'max-w-[720px]'
-        : 'max-w-[740px]';
+  const { maxWidthStyle: stageMaxWidthStyle } = useChatStageWidth({
+    chatStageStyleOverride: chatStageStyle,
+    columnBoardReservePxOverride: columnBoardReservePx,
+  });
 
   // 会话级已动画步骤 ID 集合：切换会话时重置，确保虚拟列表卸载重挂载期间不重播入场动画。
   const sessionKeyRef = React.useRef<string | null>(activeSessionId);
@@ -509,7 +508,8 @@ export function ChatTimeline({
     <div
       role="status"
       data-slot="stream-gap-notice"
-      className="mx-auto mb-3 flex w-full max-w-[740px] items-center justify-between gap-2 rounded-lg border border-amber/30 bg-card px-3.5 py-2 text-[12.5px] text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.03)]"
+      style={stageMaxWidthStyle}
+      className="mx-auto mb-3 flex w-full items-center justify-between gap-2 rounded-lg border border-amber/30 bg-card px-3.5 py-2 text-[12.5px] text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.03)]"
     >
       <div className="flex min-w-0 items-center gap-2">
         <RefreshCw className="size-3.5 shrink-0 text-amber" strokeWidth={1.75} />
@@ -530,7 +530,8 @@ export function ChatTimeline({
     <div
       role="alert"
       data-slot="timeline-error-notice"
-      className="mx-auto mb-3 flex w-full max-w-[740px] items-center gap-2 rounded-lg border border-destructive/30 bg-card px-3.5 py-2 text-[12.5px] text-destructive"
+      style={stageMaxWidthStyle}
+      className="mx-auto mb-3 flex w-full items-center gap-2 rounded-lg border border-destructive/30 bg-card px-3.5 py-2 text-[12.5px] text-destructive"
     >
       <AlertTriangle className="size-3.5 shrink-0" strokeWidth={1.75} />
       <span className="min-w-0 break-words">{lastError}</span>
@@ -586,7 +587,7 @@ export function ChatTimeline({
   ) : null;
 
   const olderHistoryBanner = hasMoreMessages ? (
-    <div className="mx-auto mb-2 flex w-full max-w-[740px] justify-center">
+    <div style={stageMaxWidthStyle} className="mx-auto mb-2 flex w-full justify-center">
       <button
         type="button"
         disabled={loadingOlderMessages}
@@ -662,7 +663,8 @@ export function ChatTimeline({
             'verdor-floating-scrollbar flex-1 pl-6 pr-4 pb-8',
             hasFloatingPlan ? 'pt-14' : 'pt-4',
           )}
-          innerClassName={cn('mx-auto w-full', stageMaxWidthClass)}
+          innerClassName="mx-auto w-full"
+          innerStyle={stageMaxWidthStyle}
           header={
             gapBanner || errorBanner || olderHistoryBanner || editorialHeaderNode || bootstrapSummaryNode ? (
               <div className="space-y-3 pb-3">
@@ -690,7 +692,11 @@ export function ChatTimeline({
           {gapBanner}
           {errorBanner}
           {olderHistoryBanner}
-          <div className={cn('mx-auto flex w-full flex-col gap-7', stageMaxWidthClass)}>
+          <div
+            data-slot="chat-timeline-column"
+            style={stageMaxWidthStyle}
+            className="mx-auto flex w-full flex-col gap-7"
+          >
             {editorialHeaderNode}
             {bootstrapSummaryNode}
             {committedTurns.map((turn) => {

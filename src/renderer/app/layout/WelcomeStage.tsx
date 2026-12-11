@@ -41,6 +41,7 @@ import {
 } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
+import { ChatStageResizeHandles, useChatStageWidth } from './chatStageWidth';
 import {
   ManualWorkspacePathDialog,
   resolveHarnessDisplayName,
@@ -161,6 +162,10 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
   const setWorkspaceRoot = useWorkspaceStore((s) => s.setWorkspaceRoot);
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
   const isWindowVisible = useUiStore((s) => s.isWindowVisible);
+  const { maxWidthStyle: welcomeMaxWidthStyle } = useChatStageWidth({
+    chatStageStyleOverride: 'quiet-tactile',
+    columnBoardReservePxOverride: 0,
+  });
 
   const heroMotionRef = React.useRef<HTMLDivElement | null>(null);
   const suggestionsMotionRef = React.useRef<HTMLDivElement | null>(null);
@@ -874,7 +879,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
     <section
       data-slot="welcome-stage"
       data-bootstrap-phase={bootstrapPhase}
-      className={cn('contain-panel flex h-full w-full flex-col pr-2', className)}
+      className={cn('contain-panel relative flex h-full w-full flex-col pr-2', className)}
     >
       <div
         className={cn(
@@ -885,7 +890,8 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
         {isBootstrappingLayout ? (
           <div
             data-slot="welcome-bootstrap-canvas"
-            className="verdor-floating-scrollbar flex min-h-0 w-full max-w-[740px] flex-1 flex-col justify-start overflow-y-auto pr-2 pt-4 pb-6"
+            style={welcomeMaxWidthStyle}
+            className="verdor-floating-scrollbar flex min-h-0 w-full flex-1 flex-col justify-start overflow-y-auto pr-2 pt-4 pb-6"
           >
           <BootstrapTimeline
             steps={bootstrapSteps}
@@ -900,8 +906,10 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
       ) : null}
 
       <div
+        data-slot="welcome-stage-column"
+        style={welcomeMaxWidthStyle}
         className={cn(
-          'flex w-full max-w-[740px] flex-col items-center',
+          'flex w-full flex-col items-center',
           isBootstrappingLayout && 'shrink-0',
         )}
       >
@@ -1111,6 +1119,8 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
         }}
       />
       </div>
+
+      <ChatStageResizeHandles chatStageStyleOverride="quiet-tactile" columnBoardReservePx={0} />
     </section>
   );
 };

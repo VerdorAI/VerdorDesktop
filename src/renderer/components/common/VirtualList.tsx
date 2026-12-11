@@ -99,6 +99,9 @@ export interface VirtualListProps<T> {
   /** 覆盖内部全宽包装层的样式类名。 */
   innerClassName?: string;
 
+  /** 覆盖内部全宽包装层的内联样式（如动态同步主对话容器最大宽度）。 */
+  innerStyle?: React.CSSProperties;
+
   /** 覆盖每个绝对定位虚拟行包装层的样式类名。 */
   itemClassName?: string;
 
@@ -161,6 +164,7 @@ export function VirtualList<T>({
   className,
   style,
   innerClassName,
+  innerStyle,
   itemClassName,
   role = 'list',
   'aria-label': ariaLabel,
@@ -233,7 +237,7 @@ export function VirtualList<T>({
       style={style}
       className={cn('contain-panel overflow-y-auto', className)}
     >
-      <div className={cn('w-full', innerClassName)}>
+      <div className={cn('w-full', innerClassName)} style={innerStyle}>
         {header}
         <div
           role={role}

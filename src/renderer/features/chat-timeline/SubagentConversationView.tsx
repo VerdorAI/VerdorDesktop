@@ -13,6 +13,7 @@
 
 import * as React from 'react';
 import { ArrowLeft, Bot, Eye, Loader2, ShieldAlert, Square } from 'lucide-react';
+import { ChatStageResizeHandles, useChatStageWidth } from '@/app/layout/chatStageWidth';
 import {
   buildSubagentTimelineTurn,
   type ExternalSubagentState,
@@ -196,6 +197,11 @@ export function SubagentConversationView({
     [columnBoardReservePx],
   );
 
+  const { maxWidthStyle: stageMaxWidthStyle } = useChatStageWidth({
+    chatStageStyleOverride: chatStageStyle,
+    columnBoardReservePxOverride: columnBoardReservePx,
+  });
+
   const hasVisibleBody = subTurn.items.length > 0;
   const hasPendingApprovalsInMain = subApprovals.length > 0;
 
@@ -203,7 +209,7 @@ export function SubagentConversationView({
     <div
       data-slot="subagent-conversation-view"
       data-subagent-id={subagentId}
-      className={cn('flex h-full min-h-0 flex-1 flex-col', className)}
+      className={cn('relative flex h-full min-h-0 flex-1 flex-col', className)}
     >
       {/* 顶部返回与面包屑状态条 */}
       <header
@@ -211,7 +217,10 @@ export function SubagentConversationView({
         style={reserveStyle}
         className="shrink-0 border-b border-border/65 bg-background/85 px-6 py-2.5 backdrop-blur-sm"
       >
-        <div className="mx-auto flex w-full max-w-[740px] items-center justify-between gap-3">
+        <div
+          style={stageMaxWidthStyle}
+          className="mx-auto flex w-full items-center justify-between gap-3"
+        >
           <div className="flex min-w-0 items-center gap-2 text-[13px]">
             <button
               type="button"
@@ -305,7 +314,7 @@ export function SubagentConversationView({
         style={reserveStyle}
         className="min-h-0 flex-1 overflow-y-auto px-6 py-6"
       >
-        <div className="mx-auto w-full max-w-[740px] space-y-6">
+        <div style={stageMaxWidthStyle} className="mx-auto w-full space-y-6">
           {hasVisibleBody ? (
             <MessageTurn
               turn={subTurn}
@@ -341,8 +350,9 @@ export function SubagentConversationView({
         className="shrink-0 px-6 pb-4 pt-2"
       >
         <div
+          style={stageMaxWidthStyle}
           className={cn(
-            'mx-auto flex w-full max-w-[740px] items-center justify-between gap-3 rounded-xl border px-4 py-2.5 text-[12px] shadow-xs',
+            'mx-auto flex w-full items-center justify-between gap-3 rounded-xl border px-4 py-2.5 text-[12px] shadow-xs',
             hasPendingApprovalsInMain
               ? 'border-amber/40 bg-amber/10 text-foreground'
               : 'border-border/75 bg-card/90 text-muted-foreground',
@@ -375,6 +385,8 @@ export function SubagentConversationView({
           </button>
         </div>
       </footer>
+
+      <ChatStageResizeHandles columnBoardReservePx={columnBoardReservePx} />
     </div>
   );
 }

@@ -31,6 +31,7 @@ import {
   type LocalQueueEnqueuePayload,
 } from '@/features/composer/index';
 import { cn } from '@/lib/utils';
+import { ChatStageResizeHandles, useChatStageWidth } from '@/app/layout/chatStageWidth';
 import { useWorkbenchCorridor } from '@/app/layout/corridorContext';
 import { useConnectionStore } from '@/stores/connection.store';
 import {
@@ -724,6 +725,11 @@ export function SessionChatPage({
     }
   }, [effectiveSessionId, redoSessionAction, redoingRollback]);
 
+  const { maxWidthStyle: stageMaxWidthStyle } = useChatStageWidth({
+    chatStageStyleOverride: chatStageStyle,
+    columnBoardReservePxOverride: floatingBoardColumnReservePx,
+  });
+
   const combinedTopDockSlot =
     topBlockingCard || hasLocalQueue || hasRemoteQueue || showRedoBanner ? (
       <div data-slot="session-top-dock-stack" className="space-y-2">
@@ -732,7 +738,8 @@ export function SessionChatPage({
           <div
             role="status"
             data-slot="rollback-redo-bar"
-            className="mx-auto flex w-full max-w-[740px] items-center justify-between gap-2 rounded-lg border border-border/80 bg-card/95 px-3 py-2 text-[12px] text-foreground shadow-xs select-none"
+            style={stageMaxWidthStyle}
+            className="mx-auto flex w-full items-center justify-between gap-2 rounded-lg border border-border/80 bg-card/95 px-3 py-2 text-[12px] text-foreground shadow-xs select-none"
           >
             <div className="flex min-w-0 items-center gap-2">
               <RotateCw className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
@@ -755,7 +762,8 @@ export function SessionChatPage({
         {hasRemoteQueue ? (
           <div
             data-slot="remote-queue-bar"
-            className="mx-auto flex w-full max-w-[740px] flex-col gap-1.5 rounded-lg border border-border/80 bg-card/92 px-3 py-2 text-[12px] shadow-xs"
+            style={stageMaxWidthStyle}
+            className="mx-auto flex w-full flex-col gap-1.5 rounded-lg border border-border/80 bg-card/92 px-3 py-2 text-[12px] shadow-xs"
           >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 font-medium text-foreground">
@@ -900,6 +908,8 @@ export function SessionChatPage({
               ) : undefined
             }
           />
+
+          <ChatStageResizeHandles columnBoardReservePx={floatingBoardColumnReservePx} />
         </>
       )}
     </section>

@@ -3,6 +3,10 @@
  */
 
 import {
+  CHAT_CONTENT_HORIZONTAL_GUTTER_PX,
+  CHAT_CONTENT_WIDTH_DEFAULT_BY_STYLE,
+  CHAT_CONTENT_WIDTH_MAX,
+  CHAT_CONTENT_WIDTH_MIN,
   FLOATING_EDGE_GAP,
   PLUGIN_SHEET_WIDTH_RATIO_DEFAULT,
   PLUGIN_SHEET_WIDTH_RATIO_MAX,
@@ -277,6 +281,126 @@ export function syncDocumentThemeAndMotion(state: {
 export function syncDocumentChatStageStyle(chatStageStyle: ChatStageStyle): void {
   if (typeof document === 'undefined' || !document.documentElement) return;
   document.documentElement.dataset.chatStyle = chatStageStyle;
+}
+
+// ==============================
+// 导出主对话容器宽度几何解析辅助
+// ==============================
+
+/**
+ * 读取指定对话主区视觉风格的默认基础最大宽度（像素）。
+ *
+ * @param chatStageStyle - 当前生效的对话主区风格预设
+ * @returns `quiet-tactile` 740px / `editorial-study` 720px / `precision-workbench` 820px
+ */
+export function getDefaultChatContentWidth(chatStageStyle: ChatStageStyle): number {
+  return CHAT_CONTENT_WIDTH_DEFAULT_BY_STYLE[chatStageStyle] ?? CHAT_CONTENT_WIDTH_DEFAULT_BY_STYLE['quiet-tactile'];
+}
+
+/**
+ * 钳制主对话容器宽度至 `[CHAT_CONTENT_WIDTH_MIN, maxWidth]`（像素，四舍五入）。
+ *
+ * @param value - 目标宽度像素值
+ * @param maxWidth - 可选上限（默认 {@link CHAT_CONTENT_WIDTH_MAX}）
+ * @returns 钳制后的整数像素值
+ */
+export function clampChatContentWidth(
+  value: number,
+  maxWidth: number = CHAT_CONTENT_WIDTH_MAX,
+): number {
+  const safeMax = Number.isFinite(maxWidth) && maxWidth > 0 ? Math.round(maxWidth) : CHAT_CONTENT_WIDTH_MAX;
+  const effectiveMin = Math.min(CHAT_CONTENT_WIDTH_MIN, safeMax);
+  if (!Number.isFinite(value)) return effectiveMin;
+  return Math.max(effectiveMin, Math.min(safeMax, Math.round(value)));
+}
+
+/**
+ * {@link resolveChatContentWidthBounds} 的返回结构。
+ */
+export interface ChatContentWidthBounds {
+  /** 当前走廊下允许收缩的最小宽度（像素）。 */
+  readonly minWidthPx: number;
+  /** 当前走廊下允许扩展的最大宽度（像素，已扣除左右留白与独立占列悬浮看板占位）。 */
+  readonly maxWidthPx: number;
+  /** 当前走廊是否具备有效拖拽调节空间（至少 24px 可调余量）。 */
+  readonly canResize: boolean;
+}
+
+/**
+ * 基于工作台安全走廊实时计算主对话容器可安全占用的宽度区间，确保绝不与侧栏或悬浮看板重叠挤压。
+ */
+export function resolveChatContentWidthBounds(params: {
+  chatAvailWidth: number;
+  floatingBoardColumnReservePx?: number;
+}): ChatContentWidthBounds {
+  const { chatAvailWidth, floatingBoardColumnReservePx = 0 } = params;
+  if (!Number.isFinite(chatAvailWidth) || chatAvailWidth <= 0) {
+    return {
+      minWidthPx: CHAT_CONTENT_WIDTH_MIN,
+      maxWidthPx: CHAT_CONTENT_WIDTH_MAX,
+      canResize: true,
+    };
+  }
+  const reserve = Number.isFinite(floatingBoardColumnReservePx)
+    ? Math.max(0, floatingBoardColumnReservePx)
+    : 0;
+  const corridorInnerPx = Math.max(
+    0,
+    Math.floor(chatAvailWidth - reserve - CHAT_CONTENT_HORIZONTAL_GUTTER_PX),
+  );
+  const maxWidthPx = Math.min(CHAT_CONTENT_WIDTH_MAX, corridorInnerPx);
+  const minWidthPx = Math.min(CHAT_CONTENT_WIDTH_MIN, maxWidthPx);
+  const canResize = maxWidthPx - minWidthPx >= 24;
+  return { minWidthPx, maxWidthPx, canResize };
+}
+
+/**
+ * {@link resolveEffectiveChatContentWidth} 的返回结构。
+ */
+export interface ResolvedChatContentWidth extends ChatContentWidthBounds {
+  /** 当前风格默认基础宽度（未拖拽或双击复位基准）。 */
+  readonly defaultWidthPx: number;
+  /** 经当前安全走廊钳制后的最终生效最大宽度（像素）。 */
+  readonly effectiveWidthPx: number;
+  /** 当前是否处于拖拽调节中。 */
+  readonly isDragging: boolean;
+  /** 用户是否已设置自定义宽度（非 `null`）。 */
+  readonly isCustomized: boolean;
+}
+
+/**
+ * 综合当前对话风格、持久化自定义宽度、实时拖拽草稿宽度与安全走廊边界，解析最终生效宽度。
+ */
+export function resolveEffectiveChatContentWidth(params: {
+  chatStageStyle: ChatStageStyle;
+  persistedWidthPx: number | null;
+  draftWidthPx?: number | null;
+  chatAvailWidth?: number;
+  floatingBoardColumnReservePx?: number;
+}): ResolvedChatContentWidth {
+  const defaultWidthPx = getDefaultChatContentWidth(params.chatStageStyle);
+  const bounds = resolveChatContentWidthBounds({
+    chatAvailWidth: params.chatAvailWidth ?? 0,
+    floatingBoardColumnReservePx: params.floatingBoardColumnReservePx ?? 0,
+  });
+  const isDragging = params.draftWidthPx !== null && params.draftWidthPx !== undefined;
+  const desiredWidthPx =
+    isDragging && params.draftWidthPx !== null && params.draftWidthPx !== undefined
+      ? params.draftWidthPx
+      : (params.persistedWidthPx ?? defaultWidthPx);
+
+  const effectiveWidthPx =
+    bounds.maxWidthPx > 0
+      ? Math.max(bounds.minWidthPx, Math.min(bounds.maxWidthPx, Math.round(desiredWidthPx)))
+      : clampChatContentWidth(desiredWidthPx, CHAT_CONTENT_WIDTH_MAX);
+
+  return {
+    ...bounds,
+    defaultWidthPx,
+    effectiveWidthPx,
+    isDragging,
+    isCustomized: params.persistedWidthPx !== null,
+  };
 }
 
 // ==============================

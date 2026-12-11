@@ -57,6 +57,10 @@ export type {
 
 export {
   ADAPTIVE_RESERVE_MAX,
+  CHAT_CONTENT_HORIZONTAL_GUTTER_PX,
+  CHAT_CONTENT_WIDTH_DEFAULT_BY_STYLE,
+  CHAT_CONTENT_WIDTH_MAX,
+  CHAT_CONTENT_WIDTH_MIN,
   FLOATING_EDGE_GAP,
   INSPECTOR_WIDTH_DEFAULT,
   INSPECTOR_WIDTH_MAX,
@@ -85,18 +89,24 @@ export {
 // ==============================
 
 export {
+  clampChatContentWidth,
   computeAdaptiveReserve,
   computeCorridorInsets,
   computePluginDefaultSheetWidth,
   computeSheetLeftReserve,
   computeSheetMaxWidth,
   deriveSidebarSessionIndicator,
+  getDefaultChatContentWidth,
+  resolveChatContentWidthBounds,
+  resolveEffectiveChatContentWidth,
   resolveMotionMode,
   resolveTheme,
   selectGlobalOverlayOccluded,
   selectPaneOccludedForBrowser,
   syncDocumentChatStageStyle,
   syncDocumentThemeAndMotion,
+  type ChatContentWidthBounds,
+  type ResolvedChatContentWidth,
 } from './ui/geometry-helpers';
 
 export {

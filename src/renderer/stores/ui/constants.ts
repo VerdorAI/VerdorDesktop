@@ -43,6 +43,23 @@ export const RIGHT_BASE_WIDTH_MAX = 720;
 /** 浮动面板距离窗口视口四边以及面板间的统一视觉间隙（像素）。 */
 export const FLOATING_EDGE_GAP = 10;
 
+/** 主对话容器允许用户拖拽收缩的最小宽度（像素）。 */
+export const CHAT_CONTENT_WIDTH_MIN = 560;
+
+/** 主对话容器允许用户拖拽拉伸与持久化的最大宽度（像素）。 */
+export const CHAT_CONTENT_WIDTH_MAX = 1600;
+
+/** 主对话舞台左右保留的合计安全水平呼吸留白（左右各 24px，含手柄外缘隔离空间）。 */
+export const CHAT_CONTENT_HORIZONTAL_GUTTER_PX = 48;
+
+/** 各对话主区视觉风格未自定义或双击复位时的默认基础最大宽度（像素）。 */
+export const CHAT_CONTENT_WIDTH_DEFAULT_BY_STYLE: Readonly<Record<ChatStageStyle, number>> =
+  Object.freeze({
+    'quiet-tactile': 740,
+    'editorial-study': 720,
+    'precision-workbench': 820,
+  });
+
 /** 触发移动端全屏抽屉自动收起策略的视口宽度阈值（像素）。 */
 export const MOBILE_BREAKPOINT_PX = 768;
 

@@ -960,6 +960,8 @@ export interface DesktopPreferences {
   markdownStreamingStyle?: MarkdownStreamingStyle;
   /** 纯对话主区视觉风格预设（`design/0019`，默认 `'quiet-tactile'`）。 */
   chatStageStyle?: ChatStageStyle;
+  /** 主对话与输入区容器自定义最大宽度像素值（`560`–`1600`；`null` 或未设置时遵循当前 `chatStageStyle` 默认基线）。 */
+  chatContentMaxWidthPx?: number | null;
   /** 三域字体适配与代码排版偏好（`design/0024`，缺省时全部回退至各域默认值）。 */
   fonts?: DesktopFontPreferences;
   /** 持久化更新频道偏好（`'stable' | 'beta' | 'nightly'`；未保存时按版本号预发布段推导默认值）。 */

@@ -41,3 +41,12 @@ export {
   useWorkbenchCorridor,
   type WorkbenchCorridorValue,
 } from './corridorContext';
+export {
+  ChatStageResizeHandles,
+  computeSymmetricDragWidth,
+  useChatStageWidth,
+  useDesktopStageResize,
+  type ChatStageResizeHandlesProps,
+  type ChatStageWidthState,
+  type UseChatStageWidthOptions,
+} from './chatStageWidth';

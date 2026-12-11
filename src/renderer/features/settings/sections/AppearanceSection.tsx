@@ -12,7 +12,13 @@
 import * as React from 'react';
 import { ArrowRight } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { useUiStore, type MotionMode } from '@/stores/ui.store';
+import {
+  CHAT_CONTENT_WIDTH_MAX,
+  CHAT_CONTENT_WIDTH_MIN,
+  getDefaultChatContentWidth,
+  useUiStore,
+  type MotionMode,
+} from '@/stores/ui.store';
 import { MotionMicroDemo } from '../components/MotionMicroDemo';
 import {
   SettingsConditionalSubRow,
@@ -54,6 +60,9 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({ focusRowId
   const setMotionMode = useUiStore((s) => s.setMotionMode);
   const chatStageStyle = useUiStore((s) => s.chatStageStyle);
   const setChatStageStyle = useUiStore((s) => s.setChatStageStyle);
+  const chatContentMaxWidthPx = useUiStore((s) => s.chatContentMaxWidthPx);
+  const setChatContentMaxWidthPx = useUiStore((s) => s.setChatContentMaxWidthPx);
+  const resetChatContentMaxWidthPx = useUiStore((s) => s.resetChatContentMaxWidthPx);
   const boardPlacement = useUiStore((s) => s.boardPlacement);
   const setBoardPlacement = useUiStore((s) => s.setBoardPlacement);
   const floatingOverlayHeightPct = useUiStore((s) => s.floatingOverlayHeightPct);
@@ -62,6 +71,13 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({ focusRowId
   const setFloatingBoardWidthPx = useUiStore((s) => s.setFloatingBoardWidthPx);
   const setSettingsSection = useUiStore((s) => s.setSettingsSection);
 
+  const defaultChatWidthPx = getDefaultChatContentWidth(chatStageStyle);
+  const activeChatWidthPx = chatContentMaxWidthPx ?? defaultChatWidthPx;
+  const chatWidthSliderPct = Math.round(
+    ((activeChatWidthPx - CHAT_CONTENT_WIDTH_MIN) /
+      (CHAT_CONTENT_WIDTH_MAX - CHAT_CONTENT_WIDTH_MIN)) *
+      100,
+  );
   const heightSliderPct = Math.round(((floatingOverlayHeightPct - 20) / 65) * 100);
   const widthSliderPct = Math.round(((floatingBoardWidthPx - 300) / 220) * 100);
 
@@ -109,6 +125,70 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({ focusRowId
           </p>
         </div>
         <ChatStageStylePickerGrid value={chatStageStyle} onChange={setChatStageStyle} />
+
+        <SettingsGroupCard dataSlot="settings-chat-content-width-card">
+          <div
+            data-slot="settings-chat-content-width"
+            data-settings-row-id="settings-row-chat-content-width"
+            className={cn(
+              'flex flex-col gap-2.5 px-4 py-3',
+              focusRowId === 'settings-row-chat-content-width' && 'settings-row-focus-pulse',
+            )}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3 sm:flex-nowrap">
+              <div className="min-w-0">
+                <div className="text-[13px] font-medium text-foreground">对话内容宽度</div>
+                <div className="text-[12px] text-muted-foreground">
+                  大屏下可适当加宽阅读视野，亦可直接在对话两侧边缘拖拽调节（双击复位）
+                </div>
+              </div>
+
+              <div className="flex shrink-0 items-center gap-2">
+                <span
+                  data-slot="settings-chat-width-value"
+                  className="font-mono text-[12px] text-foreground tabular-nums"
+                >
+                  {chatContentMaxWidthPx === null
+                    ? `默认 ${defaultChatWidthPx}px`
+                    : `${activeChatWidthPx}px`}
+                </span>
+                {chatContentMaxWidthPx !== null ? (
+                  <button
+                    type="button"
+                    data-slot="settings-chat-width-reset"
+                    onClick={resetChatContentMaxWidthPx}
+                    className="rounded-md px-2 py-1 text-[11.5px] font-medium text-muted-foreground tx-fast cursor-pointer hover:bg-secondary hover:text-foreground"
+                  >
+                    复位
+                  </button>
+                ) : null}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-3">
+              <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">
+                {CHAT_CONTENT_WIDTH_MIN}px
+              </span>
+              <input
+                type="range"
+                min={CHAT_CONTENT_WIDTH_MIN}
+                max={CHAT_CONTENT_WIDTH_MAX}
+                step={20}
+                value={activeChatWidthPx}
+                aria-label="主对话内容最大宽度"
+                data-slot="settings-chat-width-range"
+                onChange={(event) => setChatContentMaxWidthPx(Number(event.target.value))}
+                style={{
+                  background: `linear-gradient(to right, var(--primary) 0%, var(--primary) ${chatWidthSliderPct}%, var(--muted) ${chatWidthSliderPct}%, var(--muted) 100%)`,
+                }}
+                className="verdor-slider flex-1 cursor-pointer"
+              />
+              <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">
+                {CHAT_CONTENT_WIDTH_MAX}px
+              </span>
+            </div>
+          </div>
+        </SettingsGroupCard>
       </section>
 
       {/* Section 3：实况看板形态与尺寸 */}

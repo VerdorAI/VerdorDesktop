@@ -282,6 +282,15 @@ export function sanitizePreferences(
   if (input.chatStageStyle !== undefined && VALID_CHAT_STAGE_STYLES.has(input.chatStageStyle)) {
     sanitized.chatStageStyle = input.chatStageStyle;
   }
+  if (
+    typeof input.chatContentMaxWidthPx === 'number' &&
+    Number.isFinite(input.chatContentMaxWidthPx)
+  ) {
+    sanitized.chatContentMaxWidthPx = Math.max(
+      560,
+      Math.min(1600, Math.round(input.chatContentMaxWidthPx)),
+    );
+  }
   const sanitizedFonts = sanitizeFontPreferences(input.fonts);
   if (sanitizedFonts) {
     sanitized.fonts = sanitizedFonts;

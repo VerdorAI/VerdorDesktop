@@ -15,6 +15,7 @@ import type {
   SessionConfigOption__Output as ProtoSessionConfigOption__Output,
   TurnAttachmentInput,
 } from '@shared/types/index';
+import { useChatStageWidth } from '@/app/layout/chatStageWidth';
 import { evaluateHarnessCapabilities } from '@/entities/harness/capabilities';
 import { cn } from '@/lib/utils';
 import { getVerdorClient } from '@/platform/runtime';
@@ -1343,12 +1344,9 @@ export function ComposerBar({
 
   const canSwitchProvider = resolvedMode === 'welcome' && providerCatalog.length > 0;
   const effectiveChatStyle = resolvedMode === 'chat' ? chatStageStyle : 'quiet-tactile';
-  const composerMaxWidthClass =
-    effectiveChatStyle === 'precision-workbench'
-      ? 'max-w-[820px]'
-      : effectiveChatStyle === 'editorial-study'
-        ? 'max-w-[720px]'
-        : 'max-w-[740px]';
+  const { maxWidthStyle: composerMaxWidthStyle } = useChatStageWidth({
+    chatStageStyleOverride: effectiveChatStyle,
+  });
   const effectiveBarContextUsage = React.useMemo<ContextWindowUsageInfo | null>(() => {
     if (resolvedMode !== 'chat') return null;
     if (contextUsage) return contextUsage;
@@ -1390,7 +1388,11 @@ export function ComposerBar({
         className,
       )}
     >
-      <div className={cn('relative mx-auto w-full space-y-2.5', composerMaxWidthClass)}>
+      <div
+        data-slot="composer-bar-inner"
+        style={composerMaxWidthStyle}
+        className="relative mx-auto w-full space-y-2.5"
+      >
         {topDockSlot ? (
           <div data-slot="composer-top-dock-slot" className="w-full">
             {topDockSlot}
