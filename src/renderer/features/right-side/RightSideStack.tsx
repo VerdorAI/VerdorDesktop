@@ -5,11 +5,11 @@ import { renderAnchoredPortal } from '@/components/ui/anchored-portal';
 import { floatingShellVariants } from '@/components/ui/floating-panel';
 import { cn } from '@/lib/utils';
 import {
-  RIGHT_MIN_WIDTH,
   SPLIT_RATIO_MAX,
   SPLIT_RATIO_MIN,
   getRightSideModuleMeta,
   isPluginTabId,
+  resolveEffectiveRightBaseWidth,
   selectGlobalOverlayOccluded,
   selectPaneOccludedForBrowser,
   useUiStore,
@@ -144,6 +144,8 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
 }) => {
   const rightOpen = useUiStore((s) => s.rightOpen);
   const rightBaseWidth = useUiStore((s) => s.rightBaseWidth);
+  const sidebarOpen = useUiStore((s) => s.sidebarOpen);
+  const sidebarWidth = useUiStore((s) => s.sidebarWidth);
   const rightSplit = useUiStore((s) => s.rightSplit);
   const splitRatio = useUiStore((s) => s.splitRatio);
   const panes = useUiStore((s) => s.panes);
@@ -493,7 +495,12 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
     window.addEventListener('blur', cleanup);
   };
 
-  const effectiveRightWidth = Math.max(RIGHT_MIN_WIDTH, Math.round(rightBaseWidth));
+  const effectiveRightWidth = resolveEffectiveRightBaseWidth({
+    rightBaseWidth,
+    viewportWidth,
+    sidebarOpen: isNarrowViewport ? false : sidebarOpen,
+    sidebarWidth,
+  });
   const rightTransition: Transition =
     rightDragging || resolvedMotionMode === 'off'
       ? INSTANT_RIGHT_TRANSITION

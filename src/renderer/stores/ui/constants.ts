@@ -37,8 +37,19 @@ export const RIGHT_MIN_WIDTH = 340;
 /** 右侧浮层基础模式默认宽度（像素）。 */
 export const RIGHT_BASE_WIDTH_DEFAULT = 340;
 
-/** 右侧浮层基础模式允许调整的最大宽度（像素）。 */
-export const RIGHT_BASE_WIDTH_MAX = 720;
+/** 右侧浮层基础模式全局绝对最大宽度（像素，实际动态拖拽上限由视口与主对话最小留白共同约束）。 */
+export const RIGHT_BASE_WIDTH_MAX = 2400;
+
+/** 桌面宽屏拖拽加宽右侧基础面板时，必须为主对话区保留的最小安全宽度（像素）。 */
+export const RIGHT_BASE_CHAT_MIN_RESERVE = 420;
+
+/**
+ * 右侧基础面板进入宽屏内嵌直显态（列表 + 详情平铺双栏）的最小宽度阈值（像素）。
+ *
+ * @remarks
+ * 兼顾右侧 260–280px 列表列宽与左侧 `>= 360px` 详情预览区宽度；仅在非移动视口下生效。
+ */
+export const RIGHT_INLINE_DETAIL_MIN_WIDTH = 640;
 
 /** 浮动面板距离窗口视口四边以及面板间的统一视觉间隙（像素）。 */
 export const FLOATING_EDGE_GAP = 10;

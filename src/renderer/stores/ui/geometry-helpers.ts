@@ -8,13 +8,18 @@ import {
   CHAT_CONTENT_WIDTH_MAX,
   CHAT_CONTENT_WIDTH_MIN,
   FLOATING_EDGE_GAP,
+  MOBILE_BREAKPOINT_PX,
   PLUGIN_SHEET_WIDTH_RATIO_DEFAULT,
   PLUGIN_SHEET_WIDTH_RATIO_MAX,
   PLUGIN_SHEET_WIDTH_RATIO_MIN,
+  RIGHT_BASE_CHAT_MIN_RESERVE,
+  RIGHT_BASE_WIDTH_MAX,
+  RIGHT_INLINE_DETAIL_MIN_WIDTH,
   RIGHT_MIN_WIDTH,
   SHEET_LEFT_RESERVE_MAX,
   SHEET_LEFT_RESERVE_MIN,
   SHEET_LEFT_RESERVE_RATIO,
+  SIDEBAR_WIDTH_DEFAULT,
   SIDEBAR_WIDTH_MAX,
   SIDEBAR_WIDTH_MIN,
   SPLIT_RATIO_DEFAULT,
@@ -116,6 +121,131 @@ export function computePluginDefaultSheetWidth(
 }
 
 /**
+ * 计算右侧基础面板在当前视口下允许拖拽拉伸的动态最大宽度（像素）。
+ *
+ * @remarks
+ * - 桌面宽屏（`>= 1024px`）同时受以下三项约束：
+ *   1. 全局安全上限 {@link RIGHT_BASE_WIDTH_MAX}；
+ *   2. 自适应 Sheet 上限 {@link computeSheetMaxWidth}；
+ *   3. 扣除左侧边栏走廊与 {@link RIGHT_BASE_CHAT_MIN_RESERVE} 主对话最小留白后的剩余预算；
+ * - 窄屏（`< 1024px`）下主对话安全走廊归零，上限与 `sheetMax` 对齐；
+ * - 结果恒不低于 {@link RIGHT_MIN_WIDTH}（`340px`）。
+ *
+ * @param viewportWidth - 当前视口总宽度（像素）
+ * @param sidebarOpen - 左侧导航栏是否处于桌面固定展开态
+ * @param sidebarWidth - 左侧导航栏当前宽度（像素）
+ * @returns 动态基础最大宽度（像素）
+ */
+export function computeRightBaseMaxWidth(
+  viewportWidth: number,
+  sidebarOpen = false,
+  sidebarWidth = SIDEBAR_WIDTH_DEFAULT,
+): number {
+  if (!Number.isFinite(viewportWidth) || viewportWidth <= 0) {
+    return RIGHT_BASE_WIDTH_MAX;
+  }
+  const sheetMax = computeSheetMaxWidth(viewportWidth);
+  if (viewportWidth < 1024) {
+    return Math.max(RIGHT_MIN_WIDTH, Math.min(RIGHT_BASE_WIDTH_MAX, sheetMax));
+  }
+  const leftInset = sidebarOpen
+    ? clamp(sidebarWidth, SIDEBAR_WIDTH_MIN, SIDEBAR_WIDTH_MAX) + FLOATING_EDGE_GAP
+    : 0;
+  const chatBudgetMax = Math.round(
+    viewportWidth - leftInset - RIGHT_BASE_CHAT_MIN_RESERVE - FLOATING_EDGE_GAP,
+  );
+  return Math.max(
+    RIGHT_MIN_WIDTH,
+    Math.min(RIGHT_BASE_WIDTH_MAX, sheetMax, chatBudgetMax),
+  );
+}
+
+/**
+ * 解析右侧基础面板在给定视口与侧栏状态下的实际生效宽度（像素）。
+ *
+ * @remarks
+ * 当窗口从超宽屏缩小至较窄桌面视口时，自动将持久化的 `rightBaseWidth` 临时钳制至
+ * {@link computeRightBaseMaxWidth}，确保主对话区不被挤压，同时不覆写用户偏好原值。
+ */
+export function resolveEffectiveRightBaseWidth(params: {
+  readonly rightBaseWidth: number;
+  readonly viewportWidth?: number;
+  readonly sidebarOpen?: boolean;
+  readonly sidebarWidth?: number;
+}): number {
+  const vw = params.viewportWidth;
+  if (typeof vw === 'number' && Number.isFinite(vw) && vw > 0) {
+    const maxBase = computeRightBaseMaxWidth(
+      vw,
+      vw < 1024 ? false : Boolean(params.sidebarOpen),
+      params.sidebarWidth ?? SIDEBAR_WIDTH_DEFAULT,
+    );
+    return clamp(params.rightBaseWidth, RIGHT_MIN_WIDTH, maxBase);
+  }
+  return clamp(params.rightBaseWidth, RIGHT_MIN_WIDTH, RIGHT_BASE_WIDTH_MAX);
+}
+
+/**
+ * 判断右侧基础面板当前有效宽度是否已达到宽屏内嵌直显阈值（列表 + 详情平铺双栏）。
+ *
+ * @remarks
+ * 移动端视口（`< MOBILE_BREAKPOINT_PX`）恒返回 `false`，继续保留移动全屏推进式 Sheet。
+ *
+ * @param effectiveBaseWidth - 经视口约束后的右侧基础面板有效宽度（像素）
+ * @param viewportWidth - 可选当前视口宽度（像素）
+ * @returns 满足内嵌直显条件时返回 `true`
+ */
+export function isRightInlineDetailWidth(
+  effectiveBaseWidth: number,
+  viewportWidth?: number,
+): boolean {
+  if (
+    typeof viewportWidth === 'number' &&
+    Number.isFinite(viewportWidth) &&
+    viewportWidth > 0 &&
+    viewportWidth < MOBILE_BREAKPOINT_PX
+  ) {
+    return false;
+  }
+  return (
+    Number.isFinite(effectiveBaseWidth) &&
+    effectiveBaseWidth >= RIGHT_INLINE_DETAIL_MIN_WIDTH
+  );
+}
+
+/**
+ * 结合当前视口宽度、左侧边栏状态与右侧基础宽度，判定右侧面板是否处于宽屏内嵌直显态。
+ *
+ * @remarks
+ * 作为 Store 动作、原生浏览器遮挡协同与文件监听刷新的单一事实源；
+ * 省略 `viewportWidth` 时自动探测浏览器 `window.innerWidth`（无窗口测试环境按 `rightBaseWidth` 判定）。
+ */
+export function isRightBaseInlineDetail(
+  state: {
+    readonly rightBaseWidth: number;
+    readonly sidebarOpen?: boolean;
+    readonly sidebarWidth?: number;
+  },
+  viewportWidth?: number,
+): boolean {
+  const vw =
+    viewportWidth !== undefined
+      ? viewportWidth
+      : typeof window !== 'undefined' &&
+          Number.isFinite(window.innerWidth) &&
+          window.innerWidth > 0
+        ? window.innerWidth
+        : undefined;
+  const effectiveBaseWidth = resolveEffectiveRightBaseWidth({
+    rightBaseWidth: state.rightBaseWidth,
+    viewportWidth: vw,
+    sidebarOpen: state.sidebarOpen,
+    sidebarWidth: state.sidebarWidth,
+  });
+  return isRightInlineDetailWidth(effectiveBaseWidth, vw);
+}
+
+/**
  * 计算底层 `Left Side` 主画布左右内边距（安全走廊），仅由两侧浮动面板的**基础宽度**决定。
  *
  * @remarks
@@ -139,9 +269,13 @@ export function computeCorridorInsets(params: {
   const left = params.sidebarOpen
     ? clamp(params.sidebarWidth, SIDEBAR_WIDTH_MIN, SIDEBAR_WIDTH_MAX) + FLOATING_EDGE_GAP
     : 0;
-  const right = params.rightOpen
-    ? Math.max(RIGHT_MIN_WIDTH, Math.round(params.rightBaseWidth)) + FLOATING_EDGE_GAP
-    : 0;
+  const effectiveRightBase = resolveEffectiveRightBaseWidth({
+    rightBaseWidth: params.rightBaseWidth,
+    viewportWidth: vw,
+    sidebarOpen: params.sidebarOpen,
+    sidebarWidth: params.sidebarWidth,
+  });
+  const right = params.rightOpen ? effectiveRightBase + FLOATING_EDGE_GAP : 0;
   return { left, right };
 }
 

@@ -3,6 +3,7 @@ import {
   RIGHT_MIN_WIDTH,
   computePluginDefaultSheetWidth,
   computeSheetMaxWidth,
+  resolveEffectiveRightBaseWidth,
   type RightPaneState,
   type RightSidePluginSlot,
   type RightSideTabId,
@@ -41,6 +42,9 @@ export const OUTSIDE_COLLAPSE_EXEMPT_SELECTORS = [
 export interface RightBlurTransitionSnapshot {
   /** Sheet 详情浮层是否处于展开状态。 */
   readonly sheetOpen: boolean;
+
+  /** 是否处于大屏拖拽加宽后的内嵌直显双栏态。 */
+  readonly inlineDetail?: boolean;
 
   /** 当前有效激活标签页标识（含内置模块、插件标签或 `null` 启动台）。 */
   readonly activeTab: RightSideTabId | null;
@@ -243,9 +247,10 @@ export function shouldTriggerSheetItemContentBlur(
   if (!prev) {
     return false;
   }
+  const staysOverlayOpen = prev.sheetOpen && next.sheetOpen;
+  const staysInlineDetail = Boolean(prev.inlineDetail) && Boolean(next.inlineDetail);
   return (
-    prev.sheetOpen &&
-    next.sheetOpen &&
+    (staysOverlayOpen || staysInlineDetail) &&
     prev.activeTab === next.activeTab &&
     prev.fsViewMode === next.fsViewMode &&
     prev.selectedItemPath !== next.selectedItemPath
@@ -304,7 +309,12 @@ export function computeRightCardWidth(params: ComputeRightCardWidthParams): {
   );
   if (!params.sheetOpen) {
     return {
-      cardWidth: Math.max(RIGHT_MIN_WIDTH, Math.round(params.rightBaseWidth)),
+      cardWidth: resolveEffectiveRightBaseWidth({
+        rightBaseWidth: params.rightBaseWidth,
+        viewportWidth: params.viewportWidth,
+        sidebarOpen: params.sidebarOpen,
+        sidebarWidth: params.sidebarWidth,
+      }),
       sheetMax,
     };
   }

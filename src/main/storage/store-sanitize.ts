@@ -145,7 +145,7 @@ export function sanitizePreferences(
     typeof input.inspectorWidth === 'number' &&
     Number.isFinite(input.inspectorWidth) &&
     input.inspectorWidth >= 240 &&
-    input.inspectorWidth <= 800
+    input.inspectorWidth <= 2400
   ) {
     sanitized.inspectorWidth = Math.round(input.inspectorWidth);
   }
@@ -164,7 +164,7 @@ export function sanitizePreferences(
     typeof input.rightBaseWidth === 'number' &&
     Number.isFinite(input.rightBaseWidth) &&
     input.rightBaseWidth >= 240 &&
-    input.rightBaseWidth <= 960
+    input.rightBaseWidth <= 2400
   ) {
     sanitized.rightBaseWidth = Math.max(340, Math.round(input.rightBaseWidth));
   }

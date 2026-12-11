@@ -37,13 +37,20 @@ import { getFileBasename } from './rightPaneUtils';
 export interface RightFilesPaneProps {
   paneIdx: 0 | 1;
   pane: RightPaneState;
+  /** 是否处于大屏基础宽度内嵌直显双栏态。 */
+  inlineDetail?: boolean;
   className?: string;
 }
 
 const EMPTY_DIRS: string[] = [];
 const action = 'rounded p-1 text-muted-foreground hover:bg-accent hover:text-primary';
 
-export const RightFilesPane: React.FC<RightFilesPaneProps> = ({ paneIdx, pane, className }) => {
+export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
+  paneIdx,
+  pane,
+  inlineDetail = false,
+  className,
+}) => {
   const session = useSessionStore((state) => state.view.session);
   const projectsById = useProjectStore((state) => state.projectsById);
   const activeMountIdBySession = useProjectStore((state) => state.activeMountIdBySession);
@@ -314,9 +321,13 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({ paneIdx, pane, c
     </button>
   );
 
+  const isOverlaySheet = pane.sheetOpen && !inlineDetail;
+  const showDetail = isOverlaySheet || inlineDetail;
+
   return (
     <div
       data-slot="right-files-pane"
+      data-inline-detail={inlineDetail ? 'true' : 'false'}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
@@ -326,7 +337,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({ paneIdx, pane, c
         className,
       )}
     >
-      {pane.sheetOpen && (
+      {showDetail && (
         activeSheetPath ? (
           <FilePreviewSheet
             key={`${activeSheetRoot}::${activeSheetPath}`}
@@ -338,15 +349,18 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({ paneIdx, pane, c
             hasDiff={isExternalSheet ? false : hasSelectedDiff}
             staged={!isExternalSheet && selectedChanges.length > 0 && selectedChanges.every((change) => change.staged)}
             onQuote={() => quote(activeSheetPath)}
+            hideCollapseButton={!isOverlaySheet}
           />
         ) : (
           <div data-slot="right-files-sheet-empty" className="flex min-w-0 flex-1 flex-col overflow-hidden bg-background">
-            <div className="flex h-10 shrink-0 items-center justify-end border-b border-border px-2">
-              <button type="button" className={action} title="收起预览" aria-label="收起预览"
-                onClick={() => ui().collapsePaneSheet(paneIdx)}>
-                <ChevronsRight className="size-4" />
-              </button>
-            </div>
+            {isOverlaySheet ? (
+              <div className="flex h-10 shrink-0 items-center justify-end border-b border-border px-2">
+                <button type="button" className={action} title="收起预览" aria-label="收起预览"
+                  onClick={() => ui().collapsePaneSheet(paneIdx)}>
+                  <ChevronsRight className="size-4" />
+                </button>
+              </div>
+            ) : null}
             <div className="flex min-h-0 flex-1 items-center justify-center p-6 text-center text-sm text-muted-foreground">
               在右侧选择文件即可查看内容
             </div>
@@ -354,7 +368,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({ paneIdx, pane, c
         )
       )}
       <div data-slot="right-files-list" className={cn('flex min-w-0 flex-col overflow-hidden',
-        pane.sheetOpen ? 'w-[280px] shrink-0 border-l border-border' : 'flex-1')}>
+        showDetail ? 'w-[280px] shrink-0 border-l border-border' : 'flex-1')}>
         <MountRepoSwitcher
           mounts={mounts}
           activeMountId={activeMount?.mountId ?? null}

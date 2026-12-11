@@ -38,6 +38,8 @@ import { buildSessionEditMap, getFileBasename, mergeGitChangeFiles, type Enriche
 export interface RightGitPaneProps {
   paneIdx: 0 | 1;
   pane: RightPaneState;
+  /** 是否处于大屏基础宽度内嵌直显双栏态。 */
+  inlineDetail?: boolean;
   className?: string;
 }
 
@@ -71,7 +73,12 @@ const GitRowDiffBadge = React.memo(function GitRowDiffBadge({
   );
 });
 
-export const RightGitPane: React.FC<RightGitPaneProps> = ({ paneIdx, pane, className }) => {
+export const RightGitPane: React.FC<RightGitPaneProps> = ({
+  paneIdx,
+  pane,
+  inlineDetail = false,
+  className,
+}) => {
   const gitTarget = useWorkspaceStore((state) => state.gitTargetRoot);
   const subView = useWorkspaceStore((state) => state.gitSubView);
   const filter = useWorkspaceStore((state) => state.diffFilter);
@@ -130,7 +137,8 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({ paneIdx, pane, class
     }[]
   >([]);
   const drag = useGitDrag(root);
-  const sheetOpen = pane.sheetOpen && subView === 'changes';
+  const isOverlaySheet = pane.sheetOpen && !inlineDetail;
+  const sheetOpen = (isOverlaySheet || inlineDetail) && subView === 'changes';
 
   const deferredTimeline = React.useDeferredValue(timeline);
   const unpushedCommits = React.useMemo(() => {
@@ -405,7 +413,10 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({ paneIdx, pane, class
     open={reviewOpen} setOpen={setReviewOpen} sending={reviewSending} setSending={setReviewSending} />;
 
   return (
-    <div data-slot="right-git-pane" className={cn('flex min-h-0 flex-1 overflow-hidden', className)}
+    <div
+      data-slot="right-git-pane"
+      data-inline-detail={inlineDetail ? 'true' : 'false'}
+      className={cn('flex min-h-0 flex-1 overflow-hidden', className)}
       onKeyDown={(event) => {
         if (event.key === 'Escape' && (multi || confirmDiscard)) {
           event.stopPropagation(); endSelection(); setConfirmDiscard(null);
@@ -413,7 +424,8 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({ paneIdx, pane, class
       }}>
       {sheetOpen && <GitDiffSheet key={root} root={root} files={files} active={activeId} moveTo={moveTo}
         comments={comments} onActive={activate} onNavigate={jump} onComment={jumpReview} writable={writable && !busy}
-        onClose={() => ui().collapsePaneSheet(paneIdx)} onStage={(file) => stage([file.path], file.staged)} pendingReview={review} />}
+        onClose={isOverlaySheet ? () => ui().collapsePaneSheet(paneIdx) : undefined}
+        onStage={(file) => stage([file.path], file.staged)} pendingReview={review} />}
       <div data-slot="right-git-list" className={cn('flex min-w-0 flex-col overflow-hidden',
         sheetOpen ? 'w-[280px] shrink-0 border-l border-border' : 'flex-1')}>
         <MountRepoSwitcher

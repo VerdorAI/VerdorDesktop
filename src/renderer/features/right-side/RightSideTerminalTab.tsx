@@ -26,6 +26,8 @@ export interface RightSideTerminalTabProps {
   paneIdx?: 0 | 1;
   /** 保活宿主可显式传递实际可见性。省略时跟随右侧面板所选标签。 */
   visible?: boolean;
+  /** 是否处于大屏基础宽度内嵌直显双栏态。 */
+  inlineDetail?: boolean;
 }
 
 const compactActionButton =
@@ -35,11 +37,17 @@ const expandSheetPill =
   'inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-primary/35 bg-primary/10 px-2 text-[11px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/15';
 
 /** Right Side 终端页（`sheet-optional`：默认紧凑直览，支持按需展开大屏与 260px 会话列表；全程保活不卸载）。 */
-export function RightSideTerminalTab({ paneIdx = 0, visible }: RightSideTerminalTabProps) {
+export function RightSideTerminalTab({
+  paneIdx = 0,
+  visible,
+  inlineDetail = false,
+}: RightSideTerminalTabProps) {
   const { workspaceRoot, canonicalRoot, sessionId } = useTerminalTasks();
   const panelVisible = useUiStore((state) =>
     state.rightOpen && state.panes[paneIdx].activeTab === 'terminal' && (paneIdx === 0 || state.rightSplit));
   const sheetOpen = useUiStore((state) => state.panes[paneIdx].sheetOpen);
+  const isOverlaySheet = sheetOpen && !inlineDetail;
+  const showSplitLayout = isOverlaySheet || inlineDetail;
   const connected = useConnectionStore((state) => state.connection.status === 'connected');
   const allTasks = useTerminalStore((state) => state.tasks);
   const activeTaskId = useTerminalStore((state) => state.activeTaskId);
@@ -180,20 +188,21 @@ export function RightSideTerminalTab({ paneIdx = 0, visible }: RightSideTerminal
   return (
     <section
       aria-label="终端"
-      data-slot={sheetOpen ? 'right-terminal-sheet-wrap' : 'right-terminal-compact'}
-      data-sheet-open={sheetOpen ? 'true' : 'false'}
+      data-slot={showSplitLayout ? 'right-terminal-sheet-wrap' : 'right-terminal-compact'}
+      data-sheet-open={isOverlaySheet ? 'true' : 'false'}
+      data-inline-detail={inlineDetail ? 'true' : 'false'}
       className={cn(
         'h-full min-h-0 min-w-0 flex-1 overflow-hidden select-none',
-        sheetOpen ? 'flex-row' : 'flex-col',
+        showSplitLayout ? 'flex-row' : 'flex-col',
       )}
       style={{ display: shown ? 'flex' : 'none' }}
     >
-      {/* 左侧主终端视口：通过固定节点层级实现「紧凑态 ↔ 宽屏 Sheet」切换零卸载保活 */}
+      {/* 左侧主终端视口：通过固定节点层级实现「紧凑态 ↔ 宽屏双栏/覆盖大屏」切换零卸载保活 */}
       <div
-        data-slot={sheetOpen ? 'right-terminal-sheet' : 'right-terminal-main'}
+        data-slot={showSplitLayout ? 'right-terminal-sheet' : 'right-terminal-main'}
         className="@container flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
       >
-        {sheetOpen ? (
+        {showSplitLayout ? (
           <header
             data-slot="right-terminal-sheet-toolbar"
             className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border bg-card px-2.5"
@@ -242,16 +251,18 @@ export function RightSideTerminalTab({ paneIdx = 0, visible }: RightSideTerminal
                 <span>引用日志</span>
               </button>
               {renderPlaybackControls(false)}
-              <button
-                type="button"
-                data-slot="right-terminal-collapse-sheet"
-                title="收起宽屏终端回到紧凑视图（保持后台运行）"
-                onClick={collapseSheet}
-                className={compactActionButton}
-              >
-                <ChevronsRight className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                <span>收起回紧凑视图</span>
-              </button>
+              {isOverlaySheet ? (
+                <button
+                  type="button"
+                  data-slot="right-terminal-collapse-sheet"
+                  title="收起宽屏终端回到紧凑视图（保持后台运行）"
+                  onClick={collapseSheet}
+                  className={compactActionButton}
+                >
+                  <ChevronsRight className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                  <span>收起回紧凑视图</span>
+                </button>
+              ) : null}
             </div>
           </header>
         ) : (
@@ -326,7 +337,7 @@ export function RightSideTerminalTab({ paneIdx = 0, visible }: RightSideTerminal
           ))}
         </div>
 
-        {!sheetOpen && tasks.length > 0 && (
+        {!showSplitLayout && tasks.length > 0 && (
           <footer className="flex shrink-0 items-center justify-between gap-2 border-t border-border/70 bg-muted/30 px-2.5 py-1 text-[10.5px] text-muted-foreground">
             <span className="truncate font-mono tabular">
               {selected?.scope === 'TASK_SCOPE_SESSION' ? 'Agent 后台' : '用户终端'} · {tasks.filter((t) => t.status === 'TASK_STATUS_RUNNING').length} 个活跃进程
@@ -336,8 +347,8 @@ export function RightSideTerminalTab({ paneIdx = 0, visible }: RightSideTerminal
         )}
       </div>
 
-      {/* 右侧 260px 锚定终端会话列表（仅大屏展开态展示，移动端全屏由 RightSideCard 隐藏） */}
-      {sheetOpen ? (
+      {/* 右侧 260px 锚定终端会话列表（大屏覆盖展开或宽屏内嵌直显态展示，移动端全屏由 RightSideCard 隐藏） */}
+      {showSplitLayout ? (
         <aside
           data-slot="right-terminal-list"
           aria-label="终端会话列表"
@@ -452,7 +463,7 @@ export function RightSideTerminalTab({ paneIdx = 0, visible }: RightSideTerminal
           </div>
 
           <div className="shrink-0 border-t border-border/70 px-3 py-1.5 text-[10.5px] text-muted-foreground">
-            收起宽屏后仍在右侧栏保持运行状态
+            {isOverlaySheet ? '收起宽屏后仍在右侧栏保持运行状态' : '切换标签页或收窄面板后仍在后台运行'}
           </div>
         </aside>
       ) : null}

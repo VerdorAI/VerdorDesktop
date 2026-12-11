@@ -63,14 +63,21 @@ function formatCompactHost(rawUrl: string): string {
  * - 折叠 Sheet、切换标签页或切换其他右侧模块时，原生 `WebContentsView` 与 Web `<iframe>` 均保持存活，
  *   再次展开时直接恢复页面实例与滚动定位，绝不重新刷新。
  */
-export const RightSideBrowserTab: React.FC<{ paneIdx: 0 | 1; visible?: boolean }> = ({
+export const RightSideBrowserTab: React.FC<{
+  paneIdx: 0 | 1;
+  visible?: boolean;
+  inlineDetail?: boolean;
+}> = ({
   paneIdx,
   visible = true,
+  inlineDetail = false,
 }) => {
   const paneKey = paneIdx === 0 ? 'pane-0' : 'pane-1';
   const paneRecord = useBrowserStore((s) => s.byPane[paneKey]);
   const detectedLocalUrls = useBrowserStore((s) => s.detectedLocalUrls);
   const sheetOpen = useUiStore((s) => s.panes[paneIdx].sheetOpen);
+  const isOverlaySheet = sheetOpen && !inlineDetail;
+  const showBrowserView = isOverlaySheet || inlineDetail;
   const urlInputRef = React.useRef<HTMLInputElement>(null);
 
   const activeTab: BrowserTabRecord | null = React.useMemo(() => {
@@ -88,7 +95,8 @@ export const RightSideBrowserTab: React.FC<{ paneIdx: 0 | 1; visible?: boolean }
   const bridge = getNativeBrowserBridge();
   const { contentReady, isExpanding } = useSheetExpandPhaseContext();
   const { hostRef, isOccluded, viewport } = useBrowserOcclusion(paneIdx, bridge, {
-    isSheetExpanding: isExpanding,
+    isSheetExpanding: isOverlaySheet && isExpanding,
+    inlineDetail,
   });
 
   // 记录已加载完成的 Web iframe 键（仅用于加载态微标，绝不作为卸载或重置依据）。
@@ -113,7 +121,7 @@ export const RightSideBrowserTab: React.FC<{ paneIdx: 0 | 1; visible?: boolean }
   }
   const activeFrameKey = activeTab ? `${activeTab.id}::${activeTab.reloadToken}` : '';
   const showExpandingLoading =
-    sheetOpen &&
+    isOverlaySheet &&
     isExpanding &&
     Boolean(url) &&
     !navState?.lastError &&
@@ -211,18 +219,19 @@ export const RightSideBrowserTab: React.FC<{ paneIdx: 0 | 1; visible?: boolean }
     <div
       data-slot="right-side-browser-tab"
       data-pane={paneKey}
-      data-sheet-open={sheetOpen ? 'true' : 'false'}
+      data-sheet-open={isOverlaySheet ? 'true' : 'false'}
+      data-inline-detail={inlineDetail ? 'true' : 'false'}
       data-occluded={isOccluded ? 'true' : 'false'}
       className={cn(
         visible ? 'flex min-h-0 flex-1 overflow-hidden' : 'hidden',
       )}
     >
-      {/* 左侧全高网页 Sheet：折叠态以 hidden 保持 DOM 与所有保活 iframe 挂载，绝不销毁刷新 */}
+      {/* 左侧全高网页视口：折叠态以 hidden 保持 DOM 与所有保活 iframe 挂载，绝不销毁刷新 */}
       <section
         data-slot="right-browser-sheet"
         aria-label="浏览器网页视图"
         className={cn(
-          sheetOpen
+          showBrowserView
             ? 'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background/40'
             : 'hidden',
         )}
@@ -344,16 +353,18 @@ export const RightSideBrowserTab: React.FC<{ paneIdx: 0 | 1; visible?: boolean }
             </button>
           ) : null}
 
-          <button
-            type="button"
-            aria-label="收起网页回到标签列表"
-            title="收起网页回到标签列表（保留页面状态）"
-            data-slot="right-browser-collapse-sheet"
-            onClick={handleCollapseSheet}
-            className={toolbarIconButton}
-          >
-            <ChevronsRight className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-          </button>
+          {isOverlaySheet ? (
+            <button
+              type="button"
+              aria-label="收起网页回到标签列表"
+              title="收起网页回到标签列表（保留页面状态）"
+              data-slot="right-browser-collapse-sheet"
+              onClick={handleCollapseSheet}
+              className={toolbarIconButton}
+            >
+              <ChevronsRight className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+            </button>
+          ) : null}
         </form>
 
         {/* 网页视口宿主区（预留圆角安全内衬） */}
@@ -515,13 +526,13 @@ export const RightSideBrowserTab: React.FC<{ paneIdx: 0 | 1; visible?: boolean }
         </div>
       </section>
 
-      {/* 右侧锚定列：浏览器标签页列表（合上态占满全宽；展开态缩为右侧 260px 列表便于秒切） */}
+      {/* 右侧锚定列：浏览器标签页列表（窄态占满全宽；展开或宽屏内嵌态缩为右侧 260px 列表便于秒切） */}
       <aside
         data-slot="right-browser-list"
         aria-label="浏览器标签页列表"
         className={cn(
           'flex min-h-0 flex-col overflow-hidden bg-card/50',
-          sheetOpen ? 'w-[260px] shrink-0 border-l border-border' : 'min-w-0 flex-1',
+          showBrowserView ? 'w-[260px] shrink-0 border-l border-border' : 'min-w-0 flex-1',
         )}
       >
         <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border/80 px-3">
@@ -587,7 +598,7 @@ export const RightSideBrowserTab: React.FC<{ paneIdx: 0 | 1; visible?: boolean }
                     role="listitem"
                     data-slot="right-browser-tab-item"
                     data-tab-id={tab.id}
-                    data-active={isSelected && sheetOpen ? 'true' : 'false'}
+                    data-active={isSelected && showBrowserView ? 'true' : 'false'}
                     onClick={() => handleSelectTab(tab.id)}
                     onKeyDown={(event) => {
                       if (event.key === 'Enter' || event.key === ' ') {
@@ -598,7 +609,7 @@ export const RightSideBrowserTab: React.FC<{ paneIdx: 0 | 1; visible?: boolean }
                     tabIndex={0}
                     className={cn(
                       'group flex items-start gap-2 rounded-md border px-2.5 py-2 text-left tx-fast cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                      isSelected && sheetOpen
+                      isSelected && showBrowserView
                         ? 'border-primary/40 bg-primary/8 text-foreground'
                         : isSelected
                           ? 'border-border bg-accent/50 text-foreground hover:bg-accent/70'

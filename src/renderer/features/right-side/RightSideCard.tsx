@@ -12,9 +12,13 @@ import {
 import { cn } from '@/lib/utils';
 import {
   FLOATING_EDGE_GAP,
-  RIGHT_BASE_WIDTH_MAX,
+  RIGHT_INLINE_DETAIL_MIN_WIDTH,
   RIGHT_MIN_WIDTH,
+  computeRightBaseMaxWidth,
+  computeSheetMaxWidth,
   getEffectiveActiveTab,
+  isRightInlineDetailWidth,
+  resolveEffectiveRightBaseWidth,
   useUiStore,
   type ResolvedMotionMode,
   type RightSidePluginSlot,
@@ -234,12 +238,6 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
 
   const effectiveMotionMode = resolveEffectiveMotionMode(resolvedMotionMode, isWindowVisible);
   const effectiveActiveTab = getEffectiveActiveTab(pane);
-  const sheetExpand = useSheetExpandPhase({
-    cardRef,
-    sheetOpen: pane.sheetOpen,
-    effectiveMotionMode,
-    isMobileViewport,
-  });
 
   const registeredPluginSlots = React.useMemo(
     () => Object.values(rightSidePluginSlots).filter((slot) => slot.register),
@@ -258,40 +256,63 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
       : typeof window !== 'undefined'
         ? window.innerWidth
         : 1440;
+  const effectiveSidebarOpen = isNarrowViewport ? false : sidebarOpen;
+  const maxBaseWidth = computeRightBaseMaxWidth(
+    effectiveViewportWidth,
+    effectiveSidebarOpen,
+    sidebarWidth,
+  );
+  const effectiveBaseWidth = resolveEffectiveRightBaseWidth({
+    rightBaseWidth,
+    viewportWidth: effectiveViewportWidth,
+    sidebarOpen: effectiveSidebarOpen,
+    sidebarWidth,
+  });
+  const isInlineDetail =
+    !isMobileViewport && isRightInlineDetailWidth(effectiveBaseWidth, effectiveViewportWidth);
+  const isOverlaySheet = pane.sheetOpen && !isInlineDetail;
+
+  const sheetExpand = useSheetExpandPhase({
+    cardRef,
+    sheetOpen: isOverlaySheet,
+    inlineDetail: isInlineDetail,
+    effectiveMotionMode,
+    isMobileViewport,
+  });
 
   const { cardWidth, sheetMax } = computeRightCardWidth({
     viewportWidth: effectiveViewportWidth,
-    sidebarOpen: isNarrowViewport ? false : sidebarOpen,
+    sidebarOpen: effectiveSidebarOpen,
     sidebarWidth,
     rightBaseWidth,
-    sheetOpen: pane.sheetOpen,
+    sheetOpen: isOverlaySheet,
     customSheetWidth: pane.customSheetWidth,
     activePluginSlot,
   });
 
   const verticalGeometry = isMobileViewport
-    ? { top: '0px', height: '100%', zIndex: pane.sheetOpen ? 1 : 0 }
+    ? { top: '0px', height: '100%', zIndex: isOverlaySheet ? 1 : 0 }
     : computePaneVerticalGeometry({
         paneIdx,
         rightSplit,
         splitRatio,
-        sheetOpen: pane.sheetOpen,
+        sheetOpen: isOverlaySheet,
       });
   const cardZIndex =
-    pane.sheetOpen || (!isMobileViewport && verticalGeometry.zIndex >= 25)
+    isOverlaySheet || (!isMobileViewport && verticalGeometry.zIndex >= 25)
       ? 'var(--z-sheet-float)'
       : 'var(--z-side-float)';
 
-  // 稳定传给 useOutsideSheetCollapse 的收起回调，并在移动端全屏态自动停用外部点击收起
+  // 稳定传给 useOutsideSheetCollapse 的收起回调，并在移动端全屏态与宽屏内嵌态自动停用外部点击收起
   const handleCollapse = React.useCallback(() => {
     collapsePaneSheet(paneIdx);
   }, [collapsePaneSheet, paneIdx]);
 
   useOutsideSheetCollapse({
     cardRef,
-    sheetOpen: pane.sheetOpen,
+    sheetOpen: isOverlaySheet,
     onCollapse: handleCollapse,
-    disabled: isMobileViewport,
+    disabled: isMobileViewport || isInlineDetail,
   });
 
   // 动效切出 full（切至 reduced / off 或窗口不可见）时，立刻停止全部命令式瞬态模糊并清理内联滤镜。
@@ -311,7 +332,8 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
 
   React.useEffect(() => {
     const currentSnapshot: RightBlurTransitionSnapshot = {
-      sheetOpen: pane.sheetOpen,
+      sheetOpen: isOverlaySheet,
+      inlineDetail: isInlineDetail,
       activeTab: effectiveActiveTab,
       fsViewMode: pane.fsViewMode,
       selectedItemPath: pane.selectedItemPath,
@@ -379,7 +401,8 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
       setIsSheetBodyBlurAnimating(startedBody);
     }
   }, [
-    pane.sheetOpen,
+    isOverlaySheet,
+    isInlineDetail,
     effectiveActiveTab,
     pane.fsViewMode,
     pane.selectedItemPath,
@@ -405,21 +428,24 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
     document.body.classList.add('resizing-col');
     useUiStore.getState().setRightDragging(true);
 
-    const isSheetDrag = pane.sheetOpen;
+    const isSheetDrag = isOverlaySheet;
     const handleMouseMove = (moveEvent: MouseEvent) => {
       const vw =
         typeof window !== 'undefined' && window.innerWidth > 0
           ? window.innerWidth
           : effectiveViewportWidth;
       const rawTarget = vw - moveEvent.clientX - FLOATING_EDGE_GAP;
+      const uiState = useUiStore.getState();
+      const sidebarActiveForBase = vw < 1024 ? false : uiState.sidebarOpen;
+      const currentSheetMax = computeSheetMaxWidth(vw, sidebarActiveForBase, uiState.sidebarWidth);
 
       if (isSheetDrag) {
-        // Sheet 模式：在 [RIGHT_MIN_WIDTH, sheetMax] 内独立拖拽，不挤压 Left Side 走廊
-        const clamped = Math.max(RIGHT_MIN_WIDTH, Math.min(sheetMax, Math.round(rawTarget)));
+        // 覆盖详情模式：在 [RIGHT_MIN_WIDTH, sheetMax] 内独立拖拽，不挤压主对话走廊
+        const clamped = Math.max(RIGHT_MIN_WIDTH, Math.min(currentSheetMax, Math.round(rawTarget)));
         setPaneSheetWidth(paneIdx, clamped);
       } else {
-        // 基础模式：锁定最小 340px 并同步推拉底层 Left Side 走廊安全区
-        const maxBase = Math.max(RIGHT_MIN_WIDTH, Math.min(RIGHT_BASE_WIDTH_MAX, sheetMax));
+        // 基础模式：受当前视口与主对话最小留白动态约束，拉宽达到阈值后自动内嵌双栏直显
+        const maxBase = computeRightBaseMaxWidth(vw, sidebarActiveForBase, uiState.sidebarWidth);
         const clamped = Math.max(RIGHT_MIN_WIDTH, Math.min(maxBase, Math.round(rawTarget)));
         setRightBaseWidth(clamped);
       }
@@ -440,11 +466,11 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
     window.addEventListener('blur', cleanup);
   };
 
-  const resizeTitle = pane.sheetOpen
-    ? `自由拖拽调整 Sheet 宽度（上限 ${sheetMax}px，不挤压主画布）`
-    : `拖拽同步缩放 Left Side 与 Right Side 基础宽度（最小锁定 ${RIGHT_MIN_WIDTH}px）`;
+  const resizeTitle = isOverlaySheet
+    ? `拖拽调整详情面板宽度（上限 ${sheetMax}px，不挤压主对话区）`
+    : `拖拽调整右侧面板宽度（拉宽至 ${RIGHT_INLINE_DETAIL_MIN_WIDTH}px 以上自动双栏直显，上限 ${maxBaseWidth}px）`;
 
-  const isMobileFullscreenSheet = isMobileViewport && pane.sheetOpen;
+  const isMobileFullscreenSheet = isMobileViewport && isOverlaySheet;
   const { dropTarget } = useRightTabDragContext();
   const isCrossPaneDropHighlight =
     dropTarget?.kind === 'move-pane' && dropTarget.targetPaneIdx === paneIdx;
@@ -454,7 +480,8 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
       ref={cardRef}
       data-slot="right-side-card"
       data-pane-card={paneIdx}
-      data-sheet-open={pane.sheetOpen ? 'true' : 'false'}
+      data-sheet-open={isOverlaySheet ? 'true' : 'false'}
+      data-inline-detail={isInlineDetail ? 'true' : 'false'}
       data-sheet-phase={sheetExpand.phase}
       data-mobile-viewport={isMobileViewport ? 'true' : 'false'}
       data-mobile-sheet-fullscreen={isMobileFullscreenSheet ? 'true' : 'false'}
@@ -474,7 +501,7 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
         zIndex: cardZIndex,
         boxShadow: isMobileViewport
           ? 'none'
-          : pane.sheetOpen
+          : isOverlaySheet
             ? 'var(--shadow-sheet-panel)'
             : 'var(--shadow-float-panel)',
       }}
@@ -486,7 +513,7 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
           data-pane-idx={paneIdx}
           role="separator"
           aria-orientation="vertical"
-          aria-label={pane.sheetOpen ? '调整详情 Sheet 宽度' : '调整右侧面板基础宽度'}
+          aria-label={isOverlaySheet ? '调整详情面板宽度' : '调整右侧面板宽度'}
           title={resizeTitle}
           onMouseDown={handleResizeMouseDown}
           className="group absolute left-0 top-3 bottom-3 z-20 flex w-[6px] cursor-col-resize items-center justify-start pl-[1px]"
@@ -503,6 +530,7 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
         activePluginSlot={activePluginSlot}
         isMobileViewport={isMobileViewport}
         isMobileFullscreenSheet={isMobileFullscreenSheet}
+        inlineDetail={isInlineDetail}
         headerTitleRef={headerTitleRef}
       />
 
@@ -520,10 +548,18 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
           )}
         >
           {pane.openTabs.includes('terminal') ? (
-            <RightSideTerminalTab paneIdx={paneIdx} visible={effectiveActiveTab === 'terminal'} />
+            <RightSideTerminalTab
+              paneIdx={paneIdx}
+              visible={effectiveActiveTab === 'terminal'}
+              inlineDetail={isInlineDetail}
+            />
           ) : null}
           {pane.openTabs.includes('browser') ? (
-            <RightSideBrowserTab paneIdx={paneIdx} visible={effectiveActiveTab === 'browser'} />
+            <RightSideBrowserTab
+              paneIdx={paneIdx}
+              visible={effectiveActiveTab === 'browser'}
+              inlineDetail={isInlineDetail}
+            />
           ) : null}
           {effectiveActiveTab === null ? (
             <RightModuleLaunchpad paneIdx={paneIdx} />
@@ -533,11 +569,12 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
               pane={pane}
               slot={activePluginSlot}
               isMobileViewport={isMobileViewport}
+              inlineDetail={isInlineDetail}
             />
           ) : effectiveActiveTab === 'git' ? (
-            <RightGitPane paneIdx={paneIdx} pane={pane} />
+            <RightGitPane paneIdx={paneIdx} pane={pane} inlineDetail={isInlineDetail} />
           ) : effectiveActiveTab === 'files' ? (
-            <RightFilesPane paneIdx={paneIdx} pane={pane} />
+            <RightFilesPane paneIdx={paneIdx} pane={pane} inlineDetail={isInlineDetail} />
           ) : effectiveActiveTab === 'board' ? (
             <RightSideBoardTab paneIdx={paneIdx} />
           ) : null}

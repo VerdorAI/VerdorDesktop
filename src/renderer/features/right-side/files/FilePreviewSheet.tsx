@@ -35,6 +35,8 @@ interface FilePreviewSheetProps {
   hasDiff: boolean;
   staged: boolean;
   onQuote: () => void;
+  /** 宽屏内嵌直显态隐藏覆盖型「收起预览」按钮。 */
+  hideCollapseButton?: boolean;
 }
 
 /** `[Renderer]` 右侧栏多模态文件精读 Sheet（支持源码高亮、Git Diff、Markdown 与安全图片预览）。 */
@@ -47,6 +49,7 @@ export function FilePreviewSheet({
   hasDiff,
   staged,
   onQuote,
+  hideCollapseButton = false,
 }: FilePreviewSheetProps) {
   const { contentReady } = useSheetExpandPhaseContext();
   const kind = getFilePreviewKind(path);
@@ -234,8 +237,10 @@ export function FilePreviewSheet({
         <button type="button" className={button} title="@引用" aria-label="@引用" onClick={onQuote}><AtSign className="size-3.5" /></button>
         <button type="button" className={button} title="复制路径" aria-label="复制路径"
           onClick={() => void navigator.clipboard.writeText(displayPath).then(() => ui().pushToast('已复制路径'), () => ui().pushToast('复制路径失败', 'error'))}><Copy className="size-3.5" /></button>
-        <button type="button" className={button} title="收起预览" aria-label="收起预览"
-          onClick={() => ui().collapsePaneSheet(paneIdx)}><ChevronsRight className="size-4" /></button>
+        {!hideCollapseButton ? (
+          <button type="button" className={button} title="收起预览" aria-label="收起预览"
+            onClick={() => ui().collapsePaneSheet(paneIdx)}><ChevronsRight className="size-4" /></button>
+        ) : null}
       </div>
       <div ref={scrollContainerRef} className="min-h-0 flex-1 overflow-auto select-text">
         {!contentReady ? (

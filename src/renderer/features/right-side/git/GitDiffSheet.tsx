@@ -40,7 +40,8 @@ interface GitDiffSheetProps {
   onActive: (id: string) => void;
   onNavigate: (file: EnrichedGitFile) => void;
   onComment: (comment: PendingReviewComment) => void;
-  onClose: () => void;
+  /** 仅覆盖型详情浮层传入收起回调；宽屏内嵌直显态省略以隐藏收起按钮。 */
+  onClose?: () => void;
   onStage: (file: EnrichedGitFile) => void;
   writable: boolean;
   pendingReview: React.ReactNode;
@@ -261,8 +262,10 @@ export function GitDiffSheet(props: GitDiffSheetProps) {
           const line = Number(first?.getAttribute('data-line')) || 1;
           setSelection({ file: activeFile, range: { start: line, end: line } });
         }}>评论</button>
-        <button type="button" className={iconButton} title="收起详情" aria-label="收起详情"
-          onClick={onClose}><ChevronsRight className="size-4" /></button>
+        {onClose ? (
+          <button type="button" className={iconButton} title="收起详情" aria-label="收起详情"
+            onClick={onClose}><ChevronsRight className="size-4" /></button>
+        ) : null}
       </div>
       <div ref={scroll} onScroll={handleScroll}
         onWheel={() => { ignoreScrollUntil.current = 0; }} onTouchMove={() => { ignoreScrollUntil.current = 0; }} className={cn('min-h-0 flex-1 overflow-auto select-text', comments.length && 'pb-14')}>

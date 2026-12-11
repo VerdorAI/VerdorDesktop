@@ -56,6 +56,9 @@ export interface UseSheetExpandPhaseParams {
   /** 当前面板 Sheet 是否处于打开状态。 */
   readonly sheetOpen: boolean;
 
+  /** 是否处于宽屏基础宽度内嵌直显双栏态（无展开过渡动画，立即可渲染详情）。 */
+  readonly inlineDetail?: boolean;
+
   /** 结合窗口可见性解析后的当前生效动效模式。 */
   readonly effectiveMotionMode: ResolvedMotionMode;
 
@@ -168,13 +171,14 @@ export function useSheetExpandPhaseContext(): SheetExpandContextValue {
 export function useSheetExpandPhase({
   cardRef,
   sheetOpen,
+  inlineDetail = false,
   effectiveMotionMode,
   isMobileViewport,
 }: UseSheetExpandPhaseParams): SheetExpandContextValue {
   const [settledOpen, setSettledOpen] = React.useState<boolean>(sheetOpen);
 
   React.useEffect(() => {
-    if (!sheetOpen) {
+    if (inlineDetail || !sheetOpen) {
       if (settledOpen) {
         setSettledOpen(false);
       }
@@ -247,13 +251,15 @@ export function useSheetExpandPhase({
     fallbackTimer = setTimeout(commitReady, timeoutMs);
 
     return cleanup;
-  }, [cardRef, sheetOpen, settledOpen, effectiveMotionMode, isMobileViewport]);
+  }, [cardRef, sheetOpen, inlineDetail, settledOpen, effectiveMotionMode, isMobileViewport]);
 
-  const phase: SheetExpandPhase = !sheetOpen
-    ? 'closed'
-    : settledOpen || effectiveMotionMode === 'off'
-      ? 'ready'
-      : 'expanding';
+  const phase: SheetExpandPhase = inlineDetail
+    ? 'ready'
+    : !sheetOpen
+      ? 'closed'
+      : settledOpen || effectiveMotionMode === 'off'
+        ? 'ready'
+        : 'expanding';
 
   return React.useMemo<SheetExpandContextValue>(
     () => ({

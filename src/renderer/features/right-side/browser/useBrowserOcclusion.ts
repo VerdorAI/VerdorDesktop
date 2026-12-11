@@ -3,7 +3,11 @@ import type { DesktopBrowserBridge } from '@shared/contracts/apis/browser';
 import type { BrowserViewportBounds } from '@shared/types/browser';
 import { useBrowserStore } from '@/stores/browser.store';
 import {
-  MOBILE_BREAKPOINT_PX, selectPaneOccludedForBrowser, useUiStore, type UiStoreState,
+  MOBILE_BREAKPOINT_PX,
+  isRightBaseInlineDetail,
+  selectPaneOccludedForBrowser,
+  useUiStore,
+  type UiStoreState,
 } from '@/stores/ui.store';
 import {
   RIGHT_SIDE_OCCLUSION_EVENT,
@@ -12,15 +16,22 @@ import {
 import { computeBrowserPresetRect } from './browserHelpers';
 import { connectBrowserSurface } from './browserSurface';
 
-function isPaneOccluded(state: UiStoreState, paneIdx: 0 | 1): boolean {
+function isPaneOccluded(
+  state: UiStoreState,
+  paneIdx: 0 | 1,
+  inlineDetailOverride?: boolean,
+): boolean {
   const pane = state.panes[paneIdx];
   const rightSplit = state.rightSplit
     && (typeof window === 'undefined' || window.innerWidth >= MOBILE_BREAKPOINT_PX);
+  const browserSurfaceVisible =
+    pane.sheetOpen ||
+    (inlineDetailOverride !== undefined ? inlineDetailOverride : isRightBaseInlineDetail(state));
   return !state.rightOpen
     || (paneIdx === 1 && !rightSplit)
     || pane.activeTab !== 'browser'
     || Boolean(pane.activePluginTabId)
-    || !pane.sheetOpen
+    || !browserSurfaceVisible
     || selectPaneOccludedForBrowser({ ...state, rightSplit }, paneIdx);
 }
 
@@ -30,21 +41,24 @@ function isPaneOccluded(state: UiStoreState, paneIdx: 0 | 1): boolean {
  * @remarks
  * 当 `options.isSheetExpanding` 为 `true`（`.tx-sheet` 正在执行展开动画）时，临时将原生 `WebContentsView`
  * 保持在遮挡/静帧冻结态并跳过帧内 `ResizeObserver` 同步，杜绝展开期高频 `syncBounds` IPC 造成卡顿与画面抖动；
- * 展开动画落位后自动恢复实活视口并一次性同步最终边界。
+ * 展开动画落位后自动恢复实活视口并一次性同步最终边界；
+ * 当右侧面板处于宽屏内嵌直显态（`inlineDetail`）时，即使 `sheetOpen === false` 也视原生网页视口为可见并同步边界。
  */
 export function useBrowserOcclusion(
   paneIdx: 0 | 1,
   bridge?: DesktopBrowserBridge,
-  options?: { readonly isSheetExpanding?: boolean },
+  options?: { readonly isSheetExpanding?: boolean; readonly inlineDetail?: boolean },
 ) {
   const paneKey = paneIdx === 0 ? 'pane-0' : 'pane-1';
   const isSheetExpanding = Boolean(options?.isSheetExpanding);
   const isExpandingRef = React.useRef(isSheetExpanding);
   isExpandingRef.current = isSheetExpanding;
+  const inlineDetailRef = React.useRef<boolean | undefined>(options?.inlineDetail);
+  inlineDetailRef.current = options?.inlineDetail;
   const syncOcclusionRef = React.useRef<(() => void) | null>(null);
   const hostRef = React.useRef<HTMLDivElement>(null);
   const [isOccluded, setIsOccluded] = React.useState(
-    () => isSheetExpanding || isPaneOccluded(useUiStore.getState(), paneIdx),
+    () => isSheetExpanding || isPaneOccluded(useUiStore.getState(), paneIdx, options?.inlineDetail),
   );
   const [viewport, setViewport] = React.useState<{ width: number; height: number }>();
 
@@ -54,7 +68,9 @@ export function useBrowserOcclusion(
     let eventOccluded = false;
     let rafId: number | null = null;
     const readOcclusion = () =>
-      isExpandingRef.current || eventOccluded || isPaneOccluded(useUiStore.getState(), paneIdx);
+      isExpandingRef.current
+      || eventOccluded
+      || isPaneOccluded(useUiStore.getState(), paneIdx, inlineDetailRef.current);
     const readRect = () => {
       const rect = host.getBoundingClientRect();
       const { preset } = useBrowserStore.getState().byPane[paneKey];
@@ -140,8 +156,9 @@ export function useBrowserOcclusion(
 
   React.useLayoutEffect(() => {
     isExpandingRef.current = isSheetExpanding;
+    inlineDetailRef.current = options?.inlineDetail;
     syncOcclusionRef.current?.();
-  }, [isSheetExpanding]);
+  }, [isSheetExpanding, options?.inlineDetail]);
 
   return { hostRef, isOccluded, viewport };
 }

@@ -53,6 +53,9 @@ export interface RightSideCardHeaderProps {
   /** 是否处于移动全屏 Sheet 推进视图态（`isMobileViewport && pane.sheetOpen`）。 */
   isMobileFullscreenSheet: boolean;
 
+  /** 是否处于宽屏基础宽度内嵌直显双栏态。 */
+  inlineDetail?: boolean;
+
   /** 绑定至 Sheet 分层标题区域 DOM 的 Ref，供 `RightSideCard` 原地驱动命令式局部模糊动效。 */
   headerTitleRef: React.RefObject<HTMLDivElement | null>;
 }
@@ -85,6 +88,7 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
   activePluginSlot,
   isMobileViewport,
   isMobileFullscreenSheet,
+  inlineDetail = false,
   headerTitleRef,
 }) => {
   const rightSidePluginSlots = useUiStore((s) => s.rightSidePluginSlots);
@@ -168,6 +172,26 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
     : pane.activeTab
       ? getRightSideModuleMeta(pane.activeTab).label
       : '详情';
+  const isOverlaySheet = pane.sheetOpen && !inlineDetail;
+  const allowPluginDetail = Boolean(
+    activePluginSlot &&
+      activePluginSlot.sheet.enabled &&
+      activePluginSlot.sheet.policy !== 'locked-compact',
+  );
+  const showDesktopFilesTabsBar =
+    !isMobileViewport &&
+    (isOverlaySheet || inlineDetail) &&
+    !activePluginSlot &&
+    effectiveActiveTab === 'files' &&
+    visibleFileTabs.length > 0;
+  const showDesktopDetailTitleBar =
+    !isMobileViewport &&
+    !showDesktopFilesTabsBar &&
+    (isOverlaySheet ||
+      (inlineDetail &&
+        (allowPluginDetail ||
+          (effectiveActiveTab === 'git' && Boolean(pane.selectedItemPath)) ||
+          (effectiveActiveTab === 'browser' && Boolean(browserActiveTab)))));
 
   return (
     <>
@@ -386,7 +410,7 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
               registeredPluginSlots={registeredPluginSlots}
             />
 
-            {!isMobileViewport && pane.sheetOpen ? (
+            {!isMobileViewport && isOverlaySheet ? (
               <button
                 type="button"
                 onClick={() => collapsePaneSheet(paneIdx)}
@@ -398,7 +422,7 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
               </button>
             ) : null}
 
-            {!isMobileViewport && (paneIdx === 0 || pane.sheetOpen) ? (
+            {!isMobileViewport && (paneIdx === 0 || isOverlaySheet) ? (
               <button
                 type="button"
                 data-right-close="true"
@@ -427,9 +451,8 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
         </header>
       )}
 
-      {/* 桌面端 Sheet 展开后的多文件标签栏（文件系统）或分层文件名路径条 */}
-      {!isMobileViewport && pane.sheetOpen ? (
-        !activePluginSlot && effectiveActiveTab === 'files' && visibleFileTabs.length > 0 ? (
+      {/* 桌面端覆盖 Sheet 或宽屏内嵌直显态下的多文件标签栏（文件系统）或分层文件名路径条 */}
+      {showDesktopFilesTabsBar ? (
           <div
             ref={headerTitleRef}
             data-sheet-header-bar={paneIdx}
@@ -516,7 +539,7 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
               );
             })}
           </div>
-        ) : (
+        ) : showDesktopDetailTitleBar ? (
           <div
             data-sheet-header-bar={paneIdx}
             className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-border/70 bg-muted/25 px-3 text-[11.5px]"
@@ -536,8 +559,7 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
               ) : null}
             </div>
           </div>
-        )
-      ) : null}
+        ) : null}
     </>
   );
 };

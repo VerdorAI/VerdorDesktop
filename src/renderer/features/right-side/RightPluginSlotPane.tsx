@@ -39,6 +39,9 @@ export interface RightPluginSlotPaneProps {
 
   /** 是否处于移动 Web 视口（`< 768px`），用于在 Sheet 展开时隐藏右侧紧凑列表。 */
   isMobileViewport: boolean;
+
+  /** 是否处于大屏基础宽度内嵌直显双栏态。 */
+  inlineDetail?: boolean;
 }
 
 // ==============================
@@ -67,6 +70,7 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
   pane,
   slot,
   isMobileViewport,
+  inlineDetail = false,
 }) => {
   const collapsePaneSheet = useUiStore((s) => s.collapsePaneSheet);
   const requestPluginSheetOpen = useUiStore((s) => s.requestPluginSheetOpen);
@@ -96,7 +100,8 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
   }, [sheetPreset.enabled]);
 
   const allowSheet = slot.sheet.enabled && slot.sheet.policy !== 'locked-compact';
-  const showSheet = allowSheet && pane.sheetOpen;
+  const isOverlaySheet = allowSheet && pane.sheetOpen && !inlineDetail;
+  const showSheet = allowSheet && (isOverlaySheet || inlineDetail);
   const hideCompactList = isMobileViewport && showSheet;
 
   return (
@@ -105,6 +110,7 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
       data-plugin-id={slot.pluginId}
       data-plugin-sheet-policy={slot.sheet.policy}
       data-plugin-locked-compact={allowSheet ? 'false' : 'true'}
+      data-inline-detail={inlineDetail && allowSheet ? 'true' : 'false'}
       className="flex min-h-0 flex-1 overflow-hidden"
     >
       {showSheet ? (
@@ -129,15 +135,17 @@ export const RightPluginSlotPane: React.FC<RightPluginSlotPaneProps> = ({
                   </span>
                 ) : null}
               </div>
-              <button
-                type="button"
-                onClick={() => collapsePaneSheet(paneIdx)}
-                className="flex size-6 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-                title="收起详情"
-                aria-label="收起详情"
-              >
-                <ChevronsRight className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-              </button>
+              {isOverlaySheet ? (
+                <button
+                  type="button"
+                  onClick={() => collapsePaneSheet(paneIdx)}
+                  className="flex size-6 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                  title="收起详情"
+                  aria-label="收起详情"
+                >
+                  <ChevronsRight className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                </button>
+              ) : null}
             </div>
           ) : null}
 

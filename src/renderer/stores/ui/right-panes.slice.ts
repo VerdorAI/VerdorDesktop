@@ -12,7 +12,7 @@ import {
   SPLIT_RATIO_MAX,
   SPLIT_RATIO_MIN,
 } from './constants';
-import { clamp, clampRatio } from './geometry-helpers';
+import { clamp, clampRatio, isRightBaseInlineDetail } from './geometry-helpers';
 import {
   createDefaultPane,
   getEffectiveActiveTab,
@@ -110,20 +110,23 @@ function preservesSelectedItemAcrossSwitch(
   return isFileDomain(prevTab) && isFileDomain(nextTab);
 }
 
-// 统一计算页签切换后的 Sheet 展开态与选中路径：`sheet-on-select` 保持已展开的 Sheet，`sheet-optional`（终端）与 `locked-compact`（看板）默认归位紧凑态。
+// 统一计算页签切换后的 Sheet 展开态与选中路径：`sheet-on-select` 保持已展开的 Sheet，`sheet-optional`（终端）与 `locked-compact`（看板）默认归位紧凑态；
+// 宽屏内嵌直显态下恒保持 `sheetOpen: false`，由面板容器直接平铺呈现详情。
 function resolveSheetStateOnTabSwitch(
   prevTab: RightSideTabId | null,
   nextTab: RightSideTabId | null,
   target: Pick<RightPaneState, 'sheetOpen' | 'selectedItemPath' | 'openFileTabs'>,
   pluginSlots: Readonly<Record<string, RightSidePluginSlot>>,
+  inlineDetailActive = false,
 ): { sheetOpen: boolean; selectedItemPath: string | null } {
   const allowSheet = isSheetAllowedTab(nextTab, pluginSlots);
   const policy = getRightSideTabPolicy(nextTab, pluginSlots);
   const keepsSelection = preservesSelectedItemAcrossSwitch(prevTab, nextTab, target);
   const leavingExternalFiles =
     prevTab === 'files' && nextTab !== 'files' && isExternalSelectedItem(target);
-  const sheetOpen =
-    policy === 'sheet-on-open'
+  const sheetOpen = inlineDetailActive
+    ? false
+    : policy === 'sheet-on-open'
       ? true
       : allowSheet && policy !== 'sheet-optional' && !leavingExternalFiles
         ? target.sheetOpen
@@ -326,7 +329,27 @@ export const createRightPanesSlice: StateCreator<
 
   setRightBaseWidth: (width) => {
     const rightBaseWidth = clamp(width, RIGHT_MIN_WIDTH, RIGHT_BASE_WIDTH_MAX);
-    set({ rightBaseWidth, inspectorWidth: rightBaseWidth });
+    set((prev) => {
+      const inlineActive = isRightBaseInlineDetail({
+        rightBaseWidth,
+        sidebarOpen: prev.sidebarOpen,
+        sidebarWidth: prev.sidebarWidth,
+      });
+      const shouldClearOverlaySheet =
+        inlineActive && (prev.panes[0].sheetOpen || prev.panes[1].sheetOpen);
+      return {
+        rightBaseWidth,
+        inspectorWidth: rightBaseWidth,
+        ...(shouldClearOverlaySheet
+          ? {
+              panes: [
+                { ...prev.panes[0], sheetOpen: false },
+                { ...prev.panes[1], sheetOpen: false },
+              ] as [RightPaneState, RightPaneState],
+            }
+          : {}),
+      };
+    });
     void getVerdorClient()
       .updatePreferences({ rightBaseWidth, inspectorWidth: rightBaseWidth })
       .catch(() => {});
@@ -609,7 +632,13 @@ export const createRightPanesSlice: StateCreator<
       ? target.openTabs
       : [...target.openTabs, moduleId];
     const prevTab = getEffectiveActiveTab(target);
-    const sheetState = resolveSheetStateOnTabSwitch(prevTab, moduleId, target, prev.rightSidePluginSlots);
+    const sheetState = resolveSheetStateOnTabSwitch(
+      prevTab,
+      moduleId,
+      target,
+      prev.rightSidePluginSlots,
+      isRightBaseInlineDetail(prev),
+    );
     const nextPane: RightPaneState = {
       ...target,
       openTabs,
@@ -651,7 +680,13 @@ export const createRightPanesSlice: StateCreator<
     }
     const prevTab = getEffectiveActiveTab(target);
     const effectiveTab: RightSideTabId | null = activePluginTabId ?? activeTab;
-    const sheetState = resolveSheetStateOnTabSwitch(prevTab, effectiveTab, target, prev.rightSidePluginSlots);
+    const sheetState = resolveSheetStateOnTabSwitch(
+      prevTab,
+      effectiveTab,
+      target,
+      prev.rightSidePluginSlots,
+      isRightBaseInlineDetail(prev),
+    );
     const nextPane: RightPaneState = {
       ...target,
       openTabs,
@@ -734,8 +769,16 @@ export const createRightPanesSlice: StateCreator<
       : [...target.openPluginTabs, tabId];
 
     const prevTab = getEffectiveActiveTab(target);
-    const shouldAutoOpenSheet = slot.sheet.enabled && slot.sheet.policy === 'sheet-on-open';
-    const sheetState = resolveSheetStateOnTabSwitch(prevTab, tabId, target, prev.rightSidePluginSlots);
+    const inlineActive = isRightBaseInlineDetail(prev);
+    const shouldAutoOpenSheet =
+      !inlineActive && slot.sheet.enabled && slot.sheet.policy === 'sheet-on-open';
+    const sheetState = resolveSheetStateOnTabSwitch(
+      prevTab,
+      tabId,
+      target,
+      prev.rightSidePluginSlots,
+      inlineActive,
+    );
 
     const nextTarget: RightPaneState = {
       ...target,
@@ -782,7 +825,13 @@ export const createRightPanesSlice: StateCreator<
 
     const prevTab = getEffectiveActiveTab(target);
     const effectiveTab: RightSideTabId | null = activePluginTabId ?? activeTab;
-    const sheetState = resolveSheetStateOnTabSwitch(prevTab, effectiveTab, target, prev.rightSidePluginSlots);
+    const sheetState = resolveSheetStateOnTabSwitch(
+      prevTab,
+      effectiveTab,
+      target,
+      prev.rightSidePluginSlots,
+      isRightBaseInlineDetail(prev),
+    );
     const nextPane: RightPaneState = {
       ...target,
       openPluginTabs,
@@ -823,16 +872,18 @@ export const createRightPanesSlice: StateCreator<
       ? target.openPluginTabs
       : [...target.openPluginTabs, tabId];
 
+    const openSheet = !isRightBaseInlineDetail(prev);
     const nextTarget: RightPaneState = {
       ...target,
       openPluginTabs,
       activePluginTabId: tabId,
-      sheetOpen: true,
+      sheetOpen: openSheet,
       selectedItemPath: itemPath ?? target.selectedItemPath,
     };
     const otherIdx: 0 | 1 = paneIdx === 0 ? 1 : 0;
     const other = prev.panes[otherIdx];
-    const nextOther: RightPaneState = other.sheetOpen ? { ...other, sheetOpen: false } : other;
+    const nextOther: RightPaneState =
+      openSheet && other.sheetOpen ? { ...other, sheetOpen: false } : other;
     const nextPanes: [RightPaneState, RightPaneState] =
       paneIdx === 0 ? [nextTarget, nextOther] : [nextOther, nextTarget];
 
@@ -851,15 +902,17 @@ export const createRightPanesSlice: StateCreator<
     if (!isSheetAllowedTab(effectiveTab, prev.rightSidePluginSlots)) {
       return;
     }
+    const openSheet = !isRightBaseInlineDetail(prev);
     const nextTarget: RightPaneState = {
       ...target,
-      sheetOpen: true,
+      sheetOpen: openSheet,
       selectedItemPath: itemPath,
     };
     const otherIdx: 0 | 1 = paneIdx === 0 ? 1 : 0;
     const other = prev.panes[otherIdx];
-    // 1:2 分屏激活时，上下分栏的全高 Sheet 必须严格保持互斥。
-    const nextOther: RightPaneState = other.sheetOpen ? { ...other, sheetOpen: false } : other;
+    // 1:2 分屏激活时，上下分栏的全高 Sheet 必须严格保持互斥；宽屏内嵌直显态不弹浮层，互不干扰。
+    const nextOther: RightPaneState =
+      openSheet && other.sheetOpen ? { ...other, sheetOpen: false } : other;
 
     const nextPanes: [RightPaneState, RightPaneState] =
       paneIdx === 0 ? [nextTarget, nextOther] : [nextOther, nextTarget];
@@ -953,6 +1006,7 @@ export const createRightPanesSlice: StateCreator<
       }
     }
 
+    const openSheet = !isRightBaseInlineDetail(prev);
     const openTabs = target.openTabs.includes('files')
       ? target.openTabs
       : [...target.openTabs, 'files' as const];
@@ -962,13 +1016,14 @@ export const createRightPanesSlice: StateCreator<
       activeTab: 'files',
       activePluginTabId: null,
       openFileTabs: nextFileTabs,
-      sheetOpen: true,
+      sheetOpen: openSheet,
       selectedItemPath: cleanPath,
       fsViewMode: resolvedMode,
     };
     const otherIdx: 0 | 1 = paneIdx === 0 ? 1 : 0;
     const other = prev.panes[otherIdx];
-    const nextOther: RightPaneState = other.sheetOpen ? { ...other, sheetOpen: false } : other;
+    const nextOther: RightPaneState =
+      openSheet && other.sheetOpen ? { ...other, sheetOpen: false } : other;
     const nextPanes: [RightPaneState, RightPaneState] =
       paneIdx === 0 ? [nextTarget, nextOther] : [nextOther, nextTarget];
 
@@ -1030,6 +1085,7 @@ export const createRightPanesSlice: StateCreator<
       get().openFileTabInPane(paneIdx, cleanRoot, cleanPath);
       return;
     }
+    const openSheet = !isRightBaseInlineDetail(prev);
     const openTabs = target.openTabs.includes('files')
       ? target.openTabs
       : [...target.openTabs, 'files' as const];
@@ -1038,13 +1094,14 @@ export const createRightPanesSlice: StateCreator<
       openTabs,
       activeTab: 'files',
       activePluginTabId: null,
-      sheetOpen: true,
+      sheetOpen: openSheet,
       selectedItemPath: found.path,
       fsViewMode: found.mode,
     };
     const otherIdx: 0 | 1 = paneIdx === 0 ? 1 : 0;
     const other = prev.panes[otherIdx];
-    const nextOther: RightPaneState = other.sheetOpen ? { ...other, sheetOpen: false } : other;
+    const nextOther: RightPaneState =
+      openSheet && other.sheetOpen ? { ...other, sheetOpen: false } : other;
     const nextPanes: [RightPaneState, RightPaneState] =
       paneIdx === 0 ? [nextTarget, nextOther] : [nextOther, nextTarget];
 
@@ -1101,7 +1158,7 @@ export const createRightPanesSlice: StateCreator<
           const nextTab = remainingVisible[Math.min(priorCount, remainingVisible.length - 1)];
           selectedItemPath = nextTab.path;
           fsViewMode = nextTab.mode;
-          sheetOpen = true;
+          sheetOpen = !isRightBaseInlineDetail(prev);
         } else {
           selectedItemPath = null;
           sheetOpen = false;

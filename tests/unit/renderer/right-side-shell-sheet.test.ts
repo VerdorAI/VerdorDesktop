@@ -48,11 +48,13 @@ import { GitDiffSheet } from '@/features/right-side/git/GitDiffSheet';
 import { RightPluginSlotPane } from '@/features/right-side/RightPluginSlotPane';
 import { MotionFeatureBoundary } from '@/lib/motion';
 import { useBrowserStore } from '@/stores/browser.store';
+import { useTerminalStore } from '@/stores/terminal.store';
 import { useWorkspaceStore, workspaceCacheKey } from '@/stores/workspace.store';
 import {
   MOBILE_BREAKPOINT_PX,
   PLUGIN_SHEET_WIDTH_RATIO_MAX,
   PLUGIN_SHEET_WIDTH_RATIO_MIN,
+  RIGHT_INLINE_DETAIL_MIN_WIDTH,
   RIGHT_MIN_WIDTH,
   SIDEBAR_WIDTH_DEFAULT,
   computePluginDefaultSheetWidth,
@@ -744,6 +746,252 @@ describe('Right Side shell Sheet geometry, blur & mobile (design/0008)', () => {
         React.createElement(RightSideCard, { paneIdx: 0, viewportWidth: 1440 }),
       );
       expect(launchpadHtml).toContain('data-pane-open-mod="git"');
+    });
+  });
+
+  describe('7. BUG 0037: wide desktop inline detail split mode without overlay Sheet', () => {
+    afterEach(() => {
+      useBrowserStore.getState().reset();
+      useTerminalStore.getState().reset();
+      useWorkspaceStore.getState().reset();
+      vi.unstubAllGlobals();
+    });
+
+    it('keeps sheetOpen=false for item/file/plugin selection once rightBaseWidth reaches inline threshold, and restores overlay Sheet when narrowed', () => {
+      const store = useUiStore.getState();
+      store.setRightOpen(true);
+      store.setRightSplit(true);
+      store.openModuleInPane(0, 'git');
+      store.openModuleInPane(1, 'files');
+
+      // 先在窄态展开覆盖 Sheet，再拉宽至内嵌直显阈值以上时应自动收敛覆盖 Sheet
+      store.selectItemForSheet(0, 'src/a.ts');
+      expect(useUiStore.getState().panes[0].sheetOpen).toBe(true);
+
+      store.setRightBaseWidth(960);
+      expect(useUiStore.getState().rightBaseWidth).toBe(960);
+      expect(useUiStore.getState().panes[0].sheetOpen).toBe(false);
+      expect(useUiStore.getState().panes[1].sheetOpen).toBe(false);
+
+      // 宽屏内嵌态点击变更、打开/切换/关闭文件标签、请求插件详情均只更新选中态，不置 sheetOpen=true
+      store.selectItemForSheet(0, 'src/b.ts');
+      expect(useUiStore.getState().panes[0].sheetOpen).toBe(false);
+      expect(useUiStore.getState().panes[0].selectedItemPath).toBe('src/b.ts');
+
+      store.openFileTabInPane(1, '/repo', 'src/one.ts');
+      store.openFileTabInPane(1, '/repo', 'src/two.ts', { pinned: true });
+      expect(useUiStore.getState().panes[1].sheetOpen).toBe(false);
+      expect(useUiStore.getState().panes[1].selectedItemPath).toBe('src/two.ts');
+
+      store.activateFileTabInPane(1, '/repo', 'src/one.ts');
+      expect(useUiStore.getState().panes[1].sheetOpen).toBe(false);
+      expect(useUiStore.getState().panes[1].selectedItemPath).toBe('src/one.ts');
+
+      store.closeFileTabInPane(1, '/repo', 'src/one.ts', { activeRoot: '/repo' });
+      expect(useUiStore.getState().panes[1].sheetOpen).toBe(false);
+      expect(useUiStore.getState().panes[1].selectedItemPath).toBe('src/two.ts');
+
+      store.registerRightSidePluginSlot({
+        pluginId: 'wide-inline-plugin',
+        title: '宽屏扩展',
+        register: true,
+        sheet: { enabled: true, policy: 'sheet-on-open' },
+      });
+      store.openPluginInPane(0, 'wide-inline-plugin');
+      expect(useUiStore.getState().panes[0].sheetOpen).toBe(false);
+      store.requestPluginSheetOpen(0, 'wide-inline-plugin', 'item/42');
+      expect(useUiStore.getState().panes[0].sheetOpen).toBe(false);
+      expect(useUiStore.getState().panes[0].selectedItemPath).toBe('item/42');
+
+      // 拖窄回阈值以下后保持 sheetOpen=false，再次点击条目则恢复弹出覆盖型 Sheet
+      store.setRightBaseWidth(RIGHT_INLINE_DETAIL_MIN_WIDTH - 100);
+      expect(useUiStore.getState().panes[0].sheetOpen).toBe(false);
+      store.openModuleInPane(0, 'git');
+      store.selectItemForSheet(0, 'src/narrow.ts');
+      expect(useUiStore.getState().panes[0].sheetOpen).toBe(true);
+
+      // 即使 rightBaseWidth 持久化很大，但窗口缩窄到 1280px（开侧栏上限 576 < 640）时也应恢复覆盖 Sheet
+      vi.stubGlobal('window', { innerWidth: 1280 });
+      store.setRightBaseWidth(960);
+      store.collapsePaneSheet(0);
+      store.selectItemForSheet(0, 'src/narrow-window.ts');
+      expect(useUiStore.getState().panes[0].sheetOpen).toBe(true);
+    });
+
+    it('renders inline split layout across files/git/browser/terminal/plugin panes at wide base width with phase=ready and without overlay collapse buttons', () => {
+      const store = useUiStore.getState();
+      store.setRightOpen(true);
+      store.setRightBaseWidth(960);
+
+      // 1. Files 面板：内嵌直显 FilePreviewSheet + 280px 文件树 + 多文件标签栏，无覆盖型收起按钮
+      store.openFileTabInPane(0, '/repo', 'src/demo.ts');
+      useWorkspaceStore.setState({
+        workspaceRoot: '/repo',
+        filePreviewCache: {
+          [workspaceCacheKey('/repo', 'src/demo.ts')]: {
+            path: 'src/demo.ts',
+            textContent: 'export const inlineReady = true;\n',
+            isBinary: false,
+            detectedMime: 'text/typescript',
+            totalBytes: 33,
+            truncated: false,
+            sha256: 'sha-demo',
+            nextOffsetBytes: 33,
+            fetchedUnixMs: 1_700_000_000_000,
+          },
+        },
+      });
+      const filesHtml = renderToStaticMarkup(
+        React.createElement(
+          MotionFeatureBoundary,
+          null,
+          React.createElement(RightSideCard, { paneIdx: 0, viewportWidth: 1920 }),
+        ),
+      );
+      expect(filesHtml).toContain('data-inline-detail="true"');
+      expect(filesHtml).toContain('data-sheet-open="false"');
+      expect(filesHtml).toContain('data-sheet-phase="ready"');
+      expect(filesHtml).toContain('data-slot="files-open-tabs-bar"');
+      expect(filesHtml).toContain('data-slot="right-files-list"');
+      expect(filesHtml).toContain('w-[280px]');
+      expect(filesHtml).toContain('data-right-close="true"');
+      expect(filesHtml).not.toContain('aria-label="收起详情"');
+      expect(filesHtml).not.toContain('aria-label="收起预览"');
+
+      // 2. Git 面板：内嵌直显 GitDiffSheet + 280px 列表，无覆盖型收起按钮
+      store.openModuleInPane(0, 'git');
+      const gitHtml = renderToStaticMarkup(
+        React.createElement(
+          MotionFeatureBoundary,
+          null,
+          React.createElement(RightSideCard, { paneIdx: 0, viewportWidth: 1920 }),
+        ),
+      );
+      expect(gitHtml).toContain('data-slot="right-git-pane"');
+      expect(gitHtml).toContain('data-slot="right-git-sheet"');
+      expect(gitHtml).toContain('data-slot="right-git-list"');
+      expect(gitHtml).toContain('w-[280px]');
+      expect(gitHtml).not.toContain('aria-label="收起详情"');
+
+      // 3. Browser 面板：内嵌直显网页视口 + 260px 列表，未遮挡（data-occluded="false"），无覆盖型收起按钮
+      useBrowserStore.getState().openUrlInRightBrowser('http://localhost:5173/preview', 'pane-0');
+      expect(useUiStore.getState().panes[0].sheetOpen).toBe(false);
+      const browserHtml = renderToStaticMarkup(
+        React.createElement(
+          MotionFeatureBoundary,
+          null,
+          React.createElement(RightSideCard, { paneIdx: 0, viewportWidth: 1920 }),
+        ),
+      );
+      expect(browserHtml).toContain('data-slot="right-side-browser-tab"');
+      expect(browserHtml).toContain('data-occluded="false"');
+      expect(browserHtml).toContain('data-slot="right-browser-iframe"');
+      expect(browserHtml).toContain('data-slot="right-browser-list"');
+      expect(browserHtml).toContain('w-[260px]');
+      expect(browserHtml).not.toContain('data-slot="right-browser-collapse-sheet"');
+
+      // 4. Terminal 面板：内嵌直显宽屏视口 + 260px 终端会话列表，无覆盖型收起按钮
+      store.openModuleInPane(0, 'terminal');
+      useTerminalStore.setState({
+        tasks: [
+          {
+            taskId: 'wide-pty-1',
+            sessionId: '',
+            workspaceRoot: '/repo',
+            scope: 'TASK_SCOPE_WORKSPACE',
+            status: 'TASK_STATUS_RUNNING',
+            title: 'dev',
+            kind: 'user_pty',
+            command: 'pnpm dev',
+            cols: 100,
+            rows: 30,
+            exitCode: 0,
+            viewportOwnerClientId: 'desktop-1',
+            createdUnixMs: '1796252400000',
+            updatedUnixMs: '1796252400000',
+          },
+        ],
+        activeTaskId: 'wide-pty-1',
+      });
+      const terminalHtml = renderToStaticMarkup(
+        React.createElement(
+          MotionFeatureBoundary,
+          null,
+          React.createElement(RightSideCard, { paneIdx: 0, viewportWidth: 1920 }),
+        ),
+      );
+      expect(terminalHtml).toContain('data-slot="right-terminal-sheet-wrap"');
+      expect(terminalHtml).toContain('data-slot="right-terminal-list"');
+      expect(terminalHtml).not.toContain('data-slot="right-terminal-collapse-sheet"');
+
+      // 5. Plugin 面板：允许 Sheet 的扩展直接双栏内嵌显示；locked-compact 扩展依然保持单栏紧凑态
+      store.registerRightSidePluginSlot({
+        pluginId: 'inline-sheet-plugin',
+        title: '双栏扩展',
+        register: true,
+        sheet: { enabled: true, policy: 'sheet-on-select' },
+      });
+      store.registerRightSidePluginSlot({
+        pluginId: 'inline-locked-plugin',
+        title: '紧凑扩展',
+        register: true,
+        sheet: { enabled: false, policy: 'locked-compact' },
+      });
+      store.openPluginInPane(0, 'inline-sheet-plugin');
+      const pluginInlineHtml = renderToStaticMarkup(
+        React.createElement(
+          MotionFeatureBoundary,
+          null,
+          React.createElement(RightSideCard, { paneIdx: 0, viewportWidth: 1920 }),
+        ),
+      );
+      expect(pluginInlineHtml).toContain('data-slot="right-plugin-sheet"');
+      expect(pluginInlineHtml).toContain('data-slot="right-plugin-list"');
+      expect(pluginInlineHtml).not.toContain('aria-label="收起详情"');
+
+      store.openPluginInPane(0, 'inline-locked-plugin');
+      const pluginLockedHtml = renderToStaticMarkup(
+        React.createElement(
+          MotionFeatureBoundary,
+          null,
+          React.createElement(RightSideCard, { paneIdx: 0, viewportWidth: 1920 }),
+        ),
+      );
+      expect(pluginLockedHtml).not.toContain('data-slot="right-plugin-sheet"');
+      expect(pluginLockedHtml).toContain('data-plugin-locked-compact="true"');
+
+      // 6. 移动视口（< 768px）永不进入宽屏内嵌直显态
+      store.openModuleInPane(0, 'git');
+      const mobileHtml = renderToStaticMarkup(
+        React.createElement(
+          MotionFeatureBoundary,
+          null,
+          React.createElement(RightSideCard, {
+            paneIdx: 0,
+            viewportWidth: 390,
+            isNarrowViewport: true,
+            isMobileViewport: true,
+          }),
+        ),
+      );
+      expect(mobileHtml).toContain('data-inline-detail="false"');
+      expect(mobileHtml).not.toContain('data-slot="right-git-sheet"');
+    });
+
+    it('triggers item-only content blur without whole-card blur when switching selectedItemPath in inline detail mode', () => {
+      const prev: RightBlurTransitionSnapshot = {
+        sheetOpen: false,
+        inlineDetail: true,
+        activeTab: 'files',
+        fsViewMode: 'source',
+        selectedItemPath: 'src/a.ts',
+      };
+      const next: RightBlurTransitionSnapshot = {
+        ...prev,
+        selectedItemPath: 'src/b.ts',
+      };
+      expect(shouldTriggerBlurTransition(prev, next)).toBe(false);
+      expect(shouldTriggerSheetItemContentBlur(prev, next)).toBe(true);
     });
   });
 });

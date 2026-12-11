@@ -24,7 +24,7 @@ import {
 } from '@shared/types/index';
 import { getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from './connection.store';
-import { useUiStore } from './ui.store';
+import { isRightBaseInlineDetail, useUiStore } from './ui.store';
 import { useSessionStore } from './session.store';
 import { buildSessionEditMap } from '@/features/right-side/rightPaneUtils';
 import {
@@ -1683,7 +1683,9 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
               void get().loadDirectory(root, dir, true, { force: true }).catch(() => {});
             }
           }
-          for (const pane of useUiStore.getState().panes) {
+          const uiState = useUiStore.getState();
+          const inlineDetailActive = isRightBaseInlineDetail(uiState);
+          for (const pane of uiState.panes) {
             const selectedIsExternal =
               Boolean(pane.selectedItemPath) &&
               pane.openFileTabs.some(
@@ -1692,7 +1694,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
                   tab.path === pane.selectedItemPath,
               );
             if (
-              pane.sheetOpen &&
+              (pane.sheetOpen || inlineDetailActive) &&
               pane.activeTab === 'files' &&
               pane.selectedItemPath &&
               !selectedIsExternal
