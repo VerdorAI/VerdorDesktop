@@ -30,7 +30,14 @@ vi.mock('@tanstack/react-router', async () => {
   const actual = await vi.importActual<typeof import('@tanstack/react-router')>(
     '@tanstack/react-router',
   );
-  return { ...actual, useNavigate: () => routerState.navigate };
+  return {
+    ...actual,
+    useNavigate: () => routerState.navigate,
+    useRouter: () => ({
+      state: { location: { pathname: '/' } },
+      navigate: routerState.navigate,
+    }),
+  };
 });
 
 // Node SSR 渲染环境下直读最新 Zustand 状态快照
@@ -215,13 +222,13 @@ describe('Settings 入口收口与各设置域面板行为', () => {
     usePluginStore.setState({ plugins: currentPlugins, pluginsEnabled: true });
 
     const navProps = {
-      activeSection: 'extensions' as const,
+      activeSection: 'instructions' as const,
       onSelectSection: vi.fn(),
       searchQuery: '',
       onSearchQueryChange: vi.fn(),
     };
     expect(renderToStaticMarkup(React.createElement(SettingsNav, navProps))).toContain(
-      'data-slot="settings-nav-extensions-alert"',
+      'data-slot="settings-nav-item-instructions"',
     );
 
     const extHarness = mountHookHarness(hookBridge, ExtensionsSection, {});

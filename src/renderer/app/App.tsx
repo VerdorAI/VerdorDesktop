@@ -78,6 +78,10 @@ const LazySettingsView = createLazyRouteView(() =>
   import('@/features/harness-config').then((mod) => ({ default: mod.SettingsPage })),
 );
 
+const LazyMarketView = createLazyRouteView(() =>
+  import('@/features/market').then((mod) => ({ default: mod.MarketCanvas })),
+);
+
 const SessionRouteView: React.FC = () => {
   const handleOpenProjectSettings = React.useCallback(() => {
     useUiStore.getState().openSettingsModal('projects');
@@ -98,6 +102,7 @@ const appRouter = createVerdorRouter({
   SessionView: SessionRouteView,
   WorkspaceView: WorkspacePage,
   SettingsView: LazySettingsView,
+  MarketView: LazyMarketView,
 });
 
 // 挂载集中式路由器，并在应用首屏连接态水合完成后执行一次性的默认入口自动导航。
@@ -128,16 +133,42 @@ const AppRouterHost: React.FC = () => {
 
     if (connectionStatus === 'connected' && activeNodeId) {
       startupSyncDoneRef.current = true;
+      const marketMatch = /^#\/nodes\/[^/?]+\/market(?:\?([^#]*))?/.exec(initialHash);
+      if (marketMatch) {
+        const searchParams = new URLSearchParams(marketMatch[1] ?? '');
+        const view = searchParams.get('view') ?? undefined;
+        const tab = searchParams.get('tab') ?? undefined;
+        const section = searchParams.get('section') ?? undefined;
+        const item = searchParams.get('item') ?? undefined;
+        void appRouter.navigate({
+          to: '/nodes/$nodeId/market',
+          params: { nodeId: activeNodeId },
+          search: {
+            ...(view === 'discover' || view === 'installed' || view === 'sources' ? { view } : {}),
+            ...(tab === 'plugins' || tab === 'mcp' || tab === 'skills' ? { tab } : {}),
+            ...(section === 'plugins' || section === 'mcp_skills' ? { section } : {}),
+            ...(item ? { item } : {}),
+          },
+          replace: true,
+        });
+        return;
+      }
+
       const settingsMatch = /^#\/nodes\/[^/?]+\/settings(?:\?([^#]*))?/.exec(initialHash);
       if (settingsMatch) {
         const searchParams = new URLSearchParams(settingsMatch[1] ?? '');
         const sectionParam = searchParams.get('section') ?? undefined;
         const validSections = new Set([
           'appearance',
+          'typography',
           'fonts',
+          'shortcuts',
           'projects',
+          'conversations',
+          'agents',
           'harnesses',
           'models',
+          'instructions',
           'extensions',
           'devices',
           'about',

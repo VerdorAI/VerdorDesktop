@@ -24,6 +24,7 @@ import type {
   PluginSemanticTone,
   PluginSourceKindDto,
 } from './manifest';
+import { normalizeMarketPluginOrigin } from './market';
 import type {
   PluginViewDocumentDto,
   PluginViewNodeDto,
@@ -248,6 +249,9 @@ export function normalizePluginInfo(raw: unknown): PluginInfoDto {
     ...(asStr(r.iconAssetPath) ? { iconAssetPath: asStr(r.iconAssetPath) } : {}),
     ...(r.origin && typeof r.origin === 'object'
       ? { origin: normalizeImportedPluginOrigin(r.origin) }
+      : {}),
+    ...(r.marketOrigin && typeof r.marketOrigin === 'object'
+      ? { marketOrigin: normalizeMarketPluginOrigin(r.marketOrigin) }
       : {}),
   };
 }

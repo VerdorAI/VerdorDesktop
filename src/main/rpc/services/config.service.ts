@@ -18,6 +18,7 @@ import {
   normalizeDeleteProviderAuthResponse,
   normalizeFetchProviderModelsResponse,
   normalizeHarnessConfigSummary,
+  normalizeMcpServerSummary,
   normalizeModelProviderSummary,
   normalizeProviderPresetList,
   normalizeResolveModelMetadataResponse,
@@ -27,6 +28,8 @@ import {
   type CustomAcpProviderSummary__Output,
   type DeleteCustomAcpProviderInput,
   type DeleteCustomAcpProviderResponse__Output,
+  type DeleteMcpServerInput,
+  type DeleteMcpServerResult,
   type DeleteModelProviderInput,
   type DeleteModelProviderResponse__Output,
   type DeleteProviderAuthInput,
@@ -37,11 +40,13 @@ import {
   type GetDiagnosticsResponse__Output,
   type GetIdentityResponse__Output,
   type HarnessConfigSummary__Output,
+  type McpServerSummaryDto,
   type ModelDefinitionInput,
   type ModelProviderSummary__Output,
   type ProviderPreset__Output,
   type ResolveModelMetadataInput,
   type ResolveModelMetadataResponse__Output,
+  type SetMcpServerEnabledInput,
   type SetProviderAuthInput,
   type SetProviderAuthResponse__Output,
   type TestProviderConnectionInput,
@@ -49,6 +54,7 @@ import {
   type UpdateHarnessConfigInput,
   type UpdateSettingsInput,
   type UpsertCustomAcpProviderInput,
+  type UpsertMcpServerInput,
   type UpsertModelProviderInput,
 } from '../../../shared/types';
 import { formatGrpcError, type GrpcClientPool } from '../client-pool';
@@ -720,6 +726,131 @@ export class ConfigRpcService {
               hubs: [],
             },
           );
+        },
+      );
+    });
+  }
+
+  /** 列举当前节点全部 MCP 服务器（手工配置 + 插件托管）实时运行态与工具摘要。 */
+  public listMcpServers(nodeId?: string): Promise<McpServerSummaryDto[]> {
+    const conn = this.pool.require('ConfigService', nodeId);
+    return new Promise((resolve, reject) => {
+      conn.config.listMcpServers(
+        {},
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve((res?.servers ?? []).map(normalizeMcpServerSummary));
+        },
+      );
+    });
+  }
+
+  /** 新增或局部更新自定义 MCP 服务器配置（敏感 env/headers 单向透传，错误脱敏）。 */
+  public upsertMcpServer(
+    req: UpsertMcpServerInput,
+    nodeId?: string,
+  ): Promise<McpServerSummaryDto> {
+    const conn = this.pool.require('ConfigService', nodeId);
+    const secrets = [
+      ...Object.values(req.env ?? {}),
+      ...Object.values(req.headers ?? {}),
+    ];
+    return new Promise((resolve, reject) => {
+      conn.config.upsertMcpServer(
+        {
+          name: req.name,
+          transport: req.transport,
+          command: req.command ?? '',
+          args: req.args ? [...req.args] : [],
+          cwd: req.cwd ?? '',
+          url: req.url ?? '',
+          headers: req.headers ? { ...req.headers } : {},
+          env: req.env ? { ...req.env } : {},
+          unsetEnvKeys: req.unsetEnvKeys ? [...req.unsetEnvKeys] : [],
+          unsetHeaderKeys: req.unsetHeaderKeys ? [...req.unsetHeaderKeys] : [],
+          startupTimeoutSec: req.startupTimeoutSec ?? 0,
+          toolTimeoutSec: req.toolTimeoutSec ?? 0,
+          enabled: req.enabled ?? true,
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) => {
+          if (err) {
+            reject(redactGrpcError(err, secrets));
+            return;
+          }
+          resolve(normalizeMcpServerSummary(res?.server));
+        },
+      );
+    });
+  }
+
+  /** 删除自定义 MCP 服务器配置。 */
+  public deleteMcpServer(
+    req: DeleteMcpServerInput,
+    nodeId?: string,
+  ): Promise<DeleteMcpServerResult> {
+    const conn = this.pool.require('ConfigService', nodeId);
+    return new Promise((resolve, reject) => {
+      conn.config.deleteMcpServer(
+        { name: req.name },
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve({
+            deleted: Boolean(res?.deleted),
+            name: res?.name ?? req.name,
+          });
+        },
+      );
+    });
+  }
+
+  /** 启停自定义 MCP 服务器。 */
+  public setMcpServerEnabled(
+    req: SetMcpServerEnabledInput,
+    nodeId?: string,
+  ): Promise<McpServerSummaryDto> {
+    const conn = this.pool.require('ConfigService', nodeId);
+    return new Promise((resolve, reject) => {
+      conn.config.setMcpServerEnabled(
+        { name: req.name, enabled: req.enabled },
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve(normalizeMcpServerSummary(res?.server));
+        },
+      );
+    });
+  }
+
+  /** 强制重连指定 MCP 服务器并返回最新运行态快照。 */
+  public reconnectMcpServer(name: string, nodeId?: string): Promise<McpServerSummaryDto> {
+    const conn = this.pool.require('ConfigService', nodeId);
+    return new Promise((resolve, reject) => {
+      conn.config.reconnectMcpServer(
+        { name },
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve(normalizeMcpServerSummary(res?.server));
         },
       );
     });

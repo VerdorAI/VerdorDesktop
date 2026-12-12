@@ -1,0 +1,642 @@
+/**
+ * `[Renderer]` 幽篁「市场」（Market）独立画布状态库：多源目录、条目详情、预审安装、实时 MCP 服务与托管技能预览（`design/0037`）。
+ *
+ * @remarks
+ * - 全部异步加载均维护 `(nodeKey, gen)` 单调代次守卫，防止快速切换设备或高频检索时旧回包污染状态（`incidents/0008`）；
+ * - 变更类操作（安装市场项、启停/重连/增删 MCP 服务、启停/增删市场源）完成后自动联动刷新 `usePluginStore` 与 `useConnectionStore`。
+ */
+
+import { create } from 'zustand';
+import {
+  normalizeSkillList,
+  type CheckMarketUpdatesInput,
+  type InstallMarketItemInput,
+  type InstallMarketItemResult,
+  type MarketInspectionDto,
+  type MarketListingDetailDto,
+  type MarketListingSummaryDto,
+  type MarketSourceInfoDto,
+  type MarketUpdateEntryDto,
+  type McpServerSummaryDto,
+  type ReadSkillContentInput,
+  type ReadSkillContentResponse__Output,
+  type SearchMarketInput,
+  type SkillInfo__Output,
+  type UpsertMarketSourceInput,
+  type UpsertMcpServerInput,
+} from '@shared/types/index';
+import { getVerdorClient } from '@/platform/runtime';
+import { useConnectionStore } from './connection.store';
+import { usePluginStore } from './plugin.store';
+
+// ==============================
+// 导出辅助类型与键构造器
+// ==============================
+
+/** 市场条目唯一复合键（`<sourceId>/<listingId>`）。 */
+export function buildMarketItemKey(sourceId: string, listingId: string): string {
+  return `${sourceId.trim()}/${listingId.trim()}`;
+}
+
+/** 技能预览缓存唯一复合键（`<scope>:<name>`）。 */
+export function buildSkillPreviewKey(scope: string, name: string): string {
+  return `${scope.trim() || 'any'}:${name.trim()}`;
+}
+
+/** 市场主视图导航分区枚举。 */
+export type MarketPrimaryView = 'discover' | 'installed' | 'sources';
+
+/** 市场「已安装」子页签枚举。 */
+export type MarketInstalledTab = 'plugins' | 'mcp' | 'skills';
+
+/** 市场目录筛选条件快照。 */
+export interface MarketDiscoverFilters {
+  readonly query: string;
+  readonly sourceId: string;
+  readonly section: string;
+  readonly kind: string;
+  readonly trustTier: string;
+  readonly verificationBadge: string;
+  readonly sort: string;
+}
+
+/** 市场右侧详情抽屉（`Market RSide`）选中上下文联合类型。 */
+export type MarketSelection =
+  | { readonly kind: 'catalog'; readonly sourceId: string; readonly listingId: string }
+  | { readonly kind: 'plugin'; readonly pluginId: string }
+  | { readonly kind: 'mcp'; readonly name: string }
+  | { readonly kind: 'mcp_create' }
+  | { readonly kind: 'mcp_edit'; readonly name: string }
+  | { readonly kind: 'skill'; readonly name: string; readonly scope: string; readonly path: string }
+  | { readonly kind: 'source'; readonly sourceId: string }
+  | { readonly kind: 'source_create' };
+
+/** 市场状态库契约。 */
+export interface MarketStoreState {
+  // 市场源
+  readonly sources: readonly MarketSourceInfoDto[];
+  readonly sourcesLoading: boolean;
+  readonly sourcesError: string | null;
+  readonly sourcesUnimplemented: boolean;
+
+  // 发现目录
+  readonly filters: MarketDiscoverFilters;
+  readonly items: readonly MarketListingSummaryDto[];
+  readonly totalEstimate: number;
+  readonly nextCursor: string;
+  readonly searchLoading: boolean;
+  readonly searchError: string | null;
+  readonly searchWarnings: readonly string[];
+  readonly searchUnimplemented: boolean;
+
+  // 详情与安装预审
+  readonly detailByKey: Readonly<Record<string, MarketListingDetailDto>>;
+  readonly detailLoadingKey: string | null;
+  readonly detailError: string | null;
+  readonly inspection: MarketInspectionDto | null;
+  readonly inspectLoading: boolean;
+  readonly inspectError: string | null;
+  readonly installing: boolean;
+
+  // 更新通告
+  readonly updates: readonly MarketUpdateEntryDto[];
+  readonly updatesChecking: boolean;
+
+  // 已安装 MCP 服务实时状态
+  readonly mcpServers: readonly McpServerSummaryDto[];
+  readonly mcpLoading: boolean;
+  readonly mcpError: string | null;
+  readonly mcpUnsupported: boolean;
+  readonly reconnectingMcpName: string | null;
+
+  // 已安装托管技能与只读预览
+  readonly skills: readonly SkillInfo__Output[];
+  readonly skillsLoading: boolean;
+  readonly skillsError: string | null;
+  readonly skillContentByKey: Readonly<Record<string, ReadSkillContentResponse__Output>>;
+  readonly skillContentLoadingKey: string | null;
+  readonly skillContentError: string | null;
+
+  // 动作
+  setFilters: (patch: Partial<MarketDiscoverFilters>) => void;
+  resetFilters: () => void;
+  loadSources: (refresh?: boolean) => Promise<void>;
+  upsertSource: (input: UpsertMarketSourceInput) => Promise<MarketSourceInfoDto>;
+  removeSource: (id: string) => Promise<boolean>;
+  searchCatalog: (override?: Partial<SearchMarketInput>) => Promise<void>;
+  loadItemDetail: (sourceId: string, listingId: string, force?: boolean) => Promise<MarketListingDetailDto | null>;
+  inspectItem: (sourceId: string, listingId: string, version?: string) => Promise<MarketInspectionDto | null>;
+  clearInspection: () => void;
+  installItem: (input: InstallMarketItemInput, workspaceRoot?: string) => Promise<InstallMarketItemResult>;
+  checkUpdates: (req?: CheckMarketUpdatesInput) => Promise<void>;
+
+  loadMcpServers: () => Promise<void>;
+  upsertMcpServer: (input: UpsertMcpServerInput) => Promise<McpServerSummaryDto>;
+  deleteMcpServer: (name: string) => Promise<boolean>;
+  setMcpServerEnabled: (name: string, enabled: boolean) => Promise<McpServerSummaryDto>;
+  reconnectMcpServer: (name: string) => Promise<McpServerSummaryDto>;
+
+  loadSkills: (workspaceRoot?: string) => Promise<void>;
+  loadSkillContent: (req: ReadSkillContentInput, force?: boolean) => Promise<ReadSkillContentResponse__Output | null>;
+
+  reset: () => void;
+}
+
+// ==============================
+// 私有代次计数器与异常工具
+// ==============================
+
+const DEFAULT_FILTERS: MarketDiscoverFilters = Object.freeze({
+  query: '',
+  sourceId: '',
+  section: '',
+  kind: '',
+  trustTier: '',
+  verificationBadge: '',
+  sort: 'featured',
+});
+
+let sourcesGen = 0;
+let searchGen = 0;
+let detailGen = 0;
+let inspectGen = 0;
+let updatesGen = 0;
+let mcpGen = 0;
+let skillsGen = 0;
+let skillContentGen = 0;
+
+function resolveNodeKey(): string {
+  const conn = useConnectionStore.getState();
+  return conn.activeNodeId || conn.connection.endpointAddress || 'default';
+}
+
+function isUnimplementedError(error: unknown): boolean {
+  if (error && typeof error === 'object') {
+    const errObj = error as { grpcCode?: unknown; code?: unknown; rawCode?: unknown };
+    if (errObj.grpcCode === 12 || errObj.code === 12) return true;
+    for (const candidate of [errObj.code, errObj.rawCode]) {
+      if (typeof candidate === 'string' && candidate.trim().toLowerCase() === 'unimplemented') {
+        return true;
+      }
+    }
+  }
+  const msg = error instanceof Error ? error.message : String(error ?? '');
+  return (
+    /\bUNIMPLEMENTED\b/i.test(msg) ||
+    /\bHTTP\s*(404|501)\b/i.test(msg) ||
+    /\bunknown\s+(?:service|method)\b/i.test(msg)
+  );
+}
+
+// ==============================
+// 导出 Market Store 实例
+// ==============================
+
+export const useMarketStore = create<MarketStoreState>((set, get) => ({
+  sources: [],
+  sourcesLoading: false,
+  sourcesError: null,
+  sourcesUnimplemented: false,
+
+  filters: { ...DEFAULT_FILTERS },
+  items: [],
+  totalEstimate: 0,
+  nextCursor: '',
+  searchLoading: false,
+  searchError: null,
+  searchWarnings: [],
+  searchUnimplemented: false,
+
+  detailByKey: {},
+  detailLoadingKey: null,
+  detailError: null,
+  inspection: null,
+  inspectLoading: false,
+  inspectError: null,
+  installing: false,
+
+  updates: [],
+  updatesChecking: false,
+
+  mcpServers: [],
+  mcpLoading: false,
+  mcpError: null,
+  mcpUnsupported: false,
+  reconnectingMcpName: null,
+
+  skills: [],
+  skillsLoading: false,
+  skillsError: null,
+  skillContentByKey: {},
+  skillContentLoadingKey: null,
+  skillContentError: null,
+
+  setFilters: (patch) => {
+    set((prev) => ({
+      filters: { ...prev.filters, ...patch },
+    }));
+  },
+
+  resetFilters: () => {
+    set({ filters: { ...DEFAULT_FILTERS } });
+  },
+
+  loadSources: async (refresh = false) => {
+    const client = getVerdorClient();
+    if (typeof client.listMarketSources !== 'function') {
+      set({ sources: [], sourcesLoading: false, sourcesError: null, sourcesUnimplemented: true });
+      return;
+    }
+    const gen = ++sourcesGen;
+    const expectedNode = resolveNodeKey();
+    set({ sourcesLoading: true, sourcesError: null });
+    try {
+      const res = await client.listMarketSources({ refresh });
+      if (gen !== sourcesGen || resolveNodeKey() !== expectedNode) return;
+      set({
+        sources: [...res.sources],
+        sourcesLoading: false,
+        sourcesError: null,
+        sourcesUnimplemented: Boolean(res.unimplemented),
+      });
+    } catch (err) {
+      if (gen !== sourcesGen || resolveNodeKey() !== expectedNode) return;
+      if (isUnimplementedError(err)) {
+        set({ sources: [], sourcesLoading: false, sourcesError: null, sourcesUnimplemented: true });
+      } else {
+        set({
+          sourcesLoading: false,
+          sourcesError: err instanceof Error ? err.message : String(err),
+          sourcesUnimplemented: false,
+        });
+      }
+    }
+  },
+
+  upsertSource: async (input) => {
+    const client = getVerdorClient();
+    if (typeof client.upsertMarketSource !== 'function') {
+      throw new Error('当前连接的设备服务暂不支持管理市场源');
+    }
+    const updated = await client.upsertMarketSource(input);
+    await get().loadSources(true);
+    void get().searchCatalog();
+    return updated;
+  },
+
+  removeSource: async (id) => {
+    const client = getVerdorClient();
+    if (typeof client.removeMarketSource !== 'function') {
+      throw new Error('当前连接的设备服务暂不支持移除市场源');
+    }
+    const res = await client.removeMarketSource({ id });
+    await get().loadSources(false);
+    void get().searchCatalog();
+    return res.removed;
+  },
+
+  searchCatalog: async (override) => {
+    const client = getVerdorClient();
+    if (typeof client.searchMarket !== 'function') {
+      set({
+        items: [],
+        totalEstimate: 0,
+        nextCursor: '',
+        searchLoading: false,
+        searchError: null,
+        searchWarnings: [],
+        searchUnimplemented: true,
+      });
+      return;
+    }
+    const gen = ++searchGen;
+    const expectedNode = resolveNodeKey();
+    const current = get().filters;
+    const req: SearchMarketInput = {
+      sourceId: override?.sourceId ?? current.sourceId,
+      section: override?.section ?? current.section,
+      kind: override?.kind ?? current.kind,
+      trustTier: override?.trustTier ?? current.trustTier,
+      verificationBadge: override?.verificationBadge ?? current.verificationBadge,
+      query: override?.query ?? current.query,
+      sort: override?.sort ?? current.sort,
+      cursor: override?.cursor ?? '',
+      limit: override?.limit ?? 48,
+    };
+    set({ searchLoading: true, searchError: null });
+    try {
+      const res = await client.searchMarket(req);
+      if (gen !== searchGen || resolveNodeKey() !== expectedNode) return;
+      set({
+        items: [...res.items],
+        totalEstimate: res.totalEstimate,
+        nextCursor: res.nextCursor,
+        searchWarnings: [...res.warnings],
+        searchLoading: false,
+        searchError: null,
+        searchUnimplemented: Boolean(res.unimplemented),
+      });
+    } catch (err) {
+      if (gen !== searchGen || resolveNodeKey() !== expectedNode) return;
+      if (isUnimplementedError(err)) {
+        set({
+          items: [],
+          totalEstimate: 0,
+          nextCursor: '',
+          searchWarnings: [],
+          searchLoading: false,
+          searchError: null,
+          searchUnimplemented: true,
+        });
+      } else {
+        set({
+          searchLoading: false,
+          searchError: err instanceof Error ? err.message : String(err),
+          searchUnimplemented: false,
+        });
+      }
+    }
+  },
+
+  loadItemDetail: async (sourceId, listingId, force = false) => {
+    const key = buildMarketItemKey(sourceId, listingId);
+    const existing = get().detailByKey[key];
+    if (existing && !force) {
+      set({ detailError: null });
+      return existing;
+    }
+    const client = getVerdorClient();
+    if (typeof client.getMarketItem !== 'function') {
+      set({ detailError: '当前连接的设备服务暂不支持查看市场条目详情' });
+      return null;
+    }
+    const gen = ++detailGen;
+    const expectedNode = resolveNodeKey();
+    set({ detailLoadingKey: key, detailError: null });
+    try {
+      const detail = await client.getMarketItem({ sourceId, listingId });
+      if (gen !== detailGen || resolveNodeKey() !== expectedNode) return null;
+      set((prev) => ({
+        detailByKey: { ...prev.detailByKey, [key]: detail },
+        detailLoadingKey: prev.detailLoadingKey === key ? null : prev.detailLoadingKey,
+        detailError: null,
+      }));
+      return detail;
+    } catch (err) {
+      if (gen !== detailGen || resolveNodeKey() !== expectedNode) return null;
+      set((prev) => ({
+        detailLoadingKey: prev.detailLoadingKey === key ? null : prev.detailLoadingKey,
+        detailError: err instanceof Error ? err.message : String(err),
+      }));
+      return null;
+    }
+  },
+
+  inspectItem: async (sourceId, listingId, version = '') => {
+    const client = getVerdorClient();
+    if (typeof client.inspectMarketItem !== 'function') {
+      set({ inspectError: '当前连接的设备服务暂不支持安装预审' });
+      return null;
+    }
+    const gen = ++inspectGen;
+    const expectedNode = resolveNodeKey();
+    set({ inspectLoading: true, inspectError: null, inspection: null });
+    try {
+      const inspection = await client.inspectMarketItem({ sourceId, listingId, version });
+      if (gen !== inspectGen || resolveNodeKey() !== expectedNode) return null;
+      set({ inspection, inspectLoading: false, inspectError: null });
+      return inspection;
+    } catch (err) {
+      if (gen !== inspectGen || resolveNodeKey() !== expectedNode) return null;
+      set({
+        inspectLoading: false,
+        inspectError: err instanceof Error ? err.message : String(err),
+      });
+      return null;
+    }
+  },
+
+  clearInspection: () => {
+    inspectGen += 1;
+    set({ inspection: null, inspectLoading: false, inspectError: null });
+  },
+
+  installItem: async (input, workspaceRoot = '') => {
+    const client = getVerdorClient();
+    if (typeof client.installMarketItem !== 'function') {
+      throw new Error('当前连接的设备服务暂不支持从市场安装扩展');
+    }
+    set({ installing: true });
+    try {
+      const result = await client.installMarketItem(input);
+      set({ installing: false, inspection: null, inspectError: null });
+      await Promise.allSettled([
+        usePluginStore.getState().refreshPlugins(workspaceRoot),
+        get().loadMcpServers(),
+        get().loadSkills(workspaceRoot),
+        get().searchCatalog(),
+        get().checkUpdates(),
+      ]);
+      return result;
+    } catch (err) {
+      set({ installing: false });
+      throw err;
+    }
+  },
+
+  checkUpdates: async (req) => {
+    const client = getVerdorClient();
+    if (typeof client.checkMarketUpdates !== 'function') {
+      set({ updates: [], updatesChecking: false });
+      return;
+    }
+    const gen = ++updatesGen;
+    const expectedNode = resolveNodeKey();
+    set({ updatesChecking: true });
+    try {
+      const res = await client.checkMarketUpdates(req);
+      if (gen !== updatesGen || resolveNodeKey() !== expectedNode) return;
+      set({ updates: [...res.updates], updatesChecking: false });
+    } catch {
+      if (gen !== updatesGen || resolveNodeKey() !== expectedNode) return;
+      set({ updatesChecking: false });
+    }
+  },
+
+  loadMcpServers: async () => {
+    const client = getVerdorClient();
+    if (typeof client.listMcpServers !== 'function') {
+      set({ mcpServers: [], mcpLoading: false, mcpError: null, mcpUnsupported: true });
+      return;
+    }
+    const gen = ++mcpGen;
+    const expectedNode = resolveNodeKey();
+    set({ mcpLoading: true, mcpError: null, mcpUnsupported: false });
+    try {
+      const servers = await client.listMcpServers();
+      if (gen !== mcpGen || resolveNodeKey() !== expectedNode) return;
+      set({ mcpServers: [...servers], mcpLoading: false, mcpError: null, mcpUnsupported: false });
+    } catch (err) {
+      if (gen !== mcpGen || resolveNodeKey() !== expectedNode) return;
+      if (isUnimplementedError(err)) {
+        set({ mcpServers: [], mcpLoading: false, mcpError: null, mcpUnsupported: true });
+      } else {
+        set({
+          mcpLoading: false,
+          mcpError: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+  },
+
+  upsertMcpServer: async (input) => {
+    const client = getVerdorClient();
+    if (typeof client.upsertMcpServer !== 'function') {
+      throw new Error('当前连接的设备服务暂不支持编辑 MCP 服务');
+    }
+    const saved = await client.upsertMcpServer(input);
+    await get().loadMcpServers();
+    void useConnectionStore.getState().refreshConfigSummary().catch(() => {});
+    return saved;
+  },
+
+  deleteMcpServer: async (name) => {
+    const client = getVerdorClient();
+    if (typeof client.deleteMcpServer !== 'function') {
+      throw new Error('当前连接的设备服务暂不支持删除 MCP 服务');
+    }
+    const res = await client.deleteMcpServer({ name });
+    await get().loadMcpServers();
+    void useConnectionStore.getState().refreshConfigSummary().catch(() => {});
+    return res.deleted;
+  },
+
+  setMcpServerEnabled: async (name, enabled) => {
+    const client = getVerdorClient();
+    if (typeof client.setMcpServerEnabled !== 'function') {
+      throw new Error('当前连接的设备服务暂不支持启停 MCP 服务');
+    }
+    const updated = await client.setMcpServerEnabled({ name, enabled });
+    await get().loadMcpServers();
+    void useConnectionStore.getState().refreshConfigSummary().catch(() => {});
+    return updated;
+  },
+
+  reconnectMcpServer: async (name) => {
+    const client = getVerdorClient();
+    if (typeof client.reconnectMcpServer !== 'function') {
+      throw new Error('当前连接的设备服务暂不支持重连 MCP 服务');
+    }
+    set({ reconnectingMcpName: name, mcpError: null });
+    try {
+      const updated = await client.reconnectMcpServer(name);
+      await get().loadMcpServers();
+      return updated;
+    } finally {
+      if (get().reconnectingMcpName === name) {
+        set({ reconnectingMcpName: null });
+      }
+    }
+  },
+
+  loadSkills: async (workspaceRoot = '') => {
+    const client = getVerdorClient();
+    const gen = ++skillsGen;
+    const expectedNode = resolveNodeKey();
+    set({ skillsLoading: true, skillsError: null });
+    try {
+      const list = await client.listSkills(workspaceRoot);
+      if (gen !== skillsGen || resolveNodeKey() !== expectedNode) return;
+      set({ skills: normalizeSkillList(list), skillsLoading: false, skillsError: null });
+    } catch (err) {
+      if (gen !== skillsGen || resolveNodeKey() !== expectedNode) return;
+      set({
+        skillsLoading: false,
+        skillsError: err instanceof Error ? err.message : String(err),
+      });
+    }
+  },
+
+  loadSkillContent: async (req, force = false) => {
+    const key = buildSkillPreviewKey(req.scope ?? '', req.name);
+    const existing = get().skillContentByKey[key];
+    if (existing && !force && !req.resourcePath) {
+      set({ skillContentError: null });
+      return existing;
+    }
+    const client = getVerdorClient();
+    if (typeof client.readSkillContent !== 'function') {
+      set({ skillContentError: '当前连接的设备服务暂不支持预览技能说明' });
+      return null;
+    }
+    const gen = ++skillContentGen;
+    const expectedNode = resolveNodeKey();
+    set({ skillContentLoadingKey: key, skillContentError: null });
+    try {
+      const res = await client.readSkillContent(req);
+      if (gen !== skillContentGen || resolveNodeKey() !== expectedNode) return null;
+      set((prev) => ({
+        skillContentByKey: req.resourcePath
+          ? prev.skillContentByKey
+          : { ...prev.skillContentByKey, [key]: res },
+        skillContentLoadingKey:
+          prev.skillContentLoadingKey === key ? null : prev.skillContentLoadingKey,
+        skillContentError: null,
+      }));
+      return res;
+    } catch (err) {
+      if (gen !== skillContentGen || resolveNodeKey() !== expectedNode) return null;
+      set((prev) => ({
+        skillContentLoadingKey:
+          prev.skillContentLoadingKey === key ? null : prev.skillContentLoadingKey,
+        skillContentError: err instanceof Error ? err.message : String(err),
+      }));
+      return null;
+    }
+  },
+
+  reset: () => {
+    sourcesGen += 1;
+    searchGen += 1;
+    detailGen += 1;
+    inspectGen += 1;
+    updatesGen += 1;
+    mcpGen += 1;
+    skillsGen += 1;
+    skillContentGen += 1;
+    set({
+      sources: [],
+      sourcesLoading: false,
+      sourcesError: null,
+      sourcesUnimplemented: false,
+      filters: { ...DEFAULT_FILTERS },
+      items: [],
+      totalEstimate: 0,
+      nextCursor: '',
+      searchLoading: false,
+      searchError: null,
+      searchWarnings: [],
+      searchUnimplemented: false,
+      detailByKey: {},
+      detailLoadingKey: null,
+      detailError: null,
+      inspection: null,
+      inspectLoading: false,
+      inspectError: null,
+      installing: false,
+      updates: [],
+      updatesChecking: false,
+      mcpServers: [],
+      mcpLoading: false,
+      mcpError: null,
+      mcpUnsupported: false,
+      reconnectingMcpName: null,
+      skills: [],
+      skillsLoading: false,
+      skillsError: null,
+      skillContentByKey: {},
+      skillContentLoadingKey: null,
+      skillContentError: null,
+    });
+  },
+}));

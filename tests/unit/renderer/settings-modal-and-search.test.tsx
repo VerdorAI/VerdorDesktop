@@ -132,9 +132,9 @@ describe('Settings Modal 状态流转、快捷键与跨 7 域搜索', () => {
     ui.openSettingsModal('harnesses', 'settings-row-harnesses-isolation');
     expect(useUiStore.getState().settingsActiveSection).toBe('agents');
 
-    // 扩展页深链自动同步 4 页签子导航
+    // 历史 extensions 深链自动归一化至「全局指令」，同时保留子页签推导兼容
     ui.openSettingsModal('extensions', 'settings-row-mcp');
-    expect(useUiStore.getState().settingsActiveSection).toBe('extensions');
+    expect(useUiStore.getState().settingsActiveSection).toBe('instructions');
     expect(useUiStore.getState().settingsExtensionsTab).toBe('mcp');
 
     ui.setSettingsSection('projects');

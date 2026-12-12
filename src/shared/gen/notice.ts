@@ -24,6 +24,8 @@ export interface ProtoGrpcType {
         CheckDaemonUpdateResponse: MessageTypeDefinition
         CheckHarnessCatalogUpdatesRequest: MessageTypeDefinition
         CheckHarnessCatalogUpdatesResponse: MessageTypeDefinition
+        CheckMarketUpdatesRequest: MessageTypeDefinition
+        CheckMarketUpdatesResponse: MessageTypeDefinition
         CommandAckStatus: EnumTypeDefinition
         DaemonInstallKind: EnumTypeDefinition
         DaemonStatusNotice: MessageTypeDefinition
@@ -34,6 +36,8 @@ export interface ProtoGrpcType {
         ExternalPluginEcosystem: EnumTypeDefinition
         ExternalPluginInspection: MessageTypeDefinition
         ExternalPluginSourceKind: EnumTypeDefinition
+        GetMarketItemRequest: MessageTypeDefinition
+        GetMarketItemResponse: MessageTypeDefinition
         GetPluginViewRequest: MessageTypeDefinition
         GetPluginViewResponse: MessageTypeDefinition
         HandshakeRequest: MessageTypeDefinition
@@ -56,10 +60,14 @@ export interface ProtoGrpcType {
         ImportedPluginOrigin: MessageTypeDefinition
         InspectExternalPluginRequest: MessageTypeDefinition
         InspectExternalPluginResponse: MessageTypeDefinition
+        InspectMarketItemRequest: MessageTypeDefinition
+        InspectMarketItemResponse: MessageTypeDefinition
         InstallExternalPluginRequest: MessageTypeDefinition
         InstallExternalPluginResponse: MessageTypeDefinition
         InstallHarnessRequest: MessageTypeDefinition
         InstallHarnessResponse: MessageTypeDefinition
+        InstallMarketItemRequest: MessageTypeDefinition
+        InstallMarketItemResponse: MessageTypeDefinition
         InstructionSnapshotMeta: MessageTypeDefinition
         InstructionSource: EnumTypeDefinition
         InvokePluginActionRequest: MessageTypeDefinition
@@ -74,12 +82,22 @@ export interface ProtoGrpcType {
         LinkCardTone: EnumTypeDefinition
         ListHarnessesRequest: MessageTypeDefinition
         ListHarnessesResponse: MessageTypeDefinition
+        ListMarketSourcesRequest: MessageTypeDefinition
+        ListMarketSourcesResponse: MessageTypeDefinition
         ListPluginBoardStatusRequest: MessageTypeDefinition
         ListPluginBoardStatusResponse: MessageTypeDefinition
         ListPluginsRequest: MessageTypeDefinition
         ListPluginsResponse: MessageTypeDefinition
         LogoutHarnessRequest: MessageTypeDefinition
         LogoutHarnessResponse: MessageTypeDefinition
+        MarketArtifactSpec: MessageTypeDefinition
+        MarketInspection: MessageTypeDefinition
+        MarketListingDetail: MessageTypeDefinition
+        MarketListingSummary: MessageTypeDefinition
+        MarketPluginOrigin: MessageTypeDefinition
+        MarketSourceInfo: MessageTypeDefinition
+        MarketUpdateEntry: MessageTypeDefinition
+        MarketVersionSpec: MessageTypeDefinition
         NodeService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_NodeServiceClient> & { service: _verdor_core_v1_NodeServiceDefinition }
         NoticeFrame: MessageTypeDefinition
         NoticeHeartbeat: MessageTypeDefinition
@@ -106,10 +124,14 @@ export interface ProtoGrpcType {
         ProjectTopologyChangedNotice: MessageTypeDefinition
         ReadPluginAssetRequest: MessageTypeDefinition
         ReadPluginAssetResponse: MessageTypeDefinition
+        RemoveMarketSourceRequest: MessageTypeDefinition
+        RemoveMarketSourceResponse: MessageTypeDefinition
         RenderPluginTuiRequest: MessageTypeDefinition
         RenderPluginTuiResponse: MessageTypeDefinition
         ScanLocalExternalPluginsRequest: MessageTypeDefinition
         ScanLocalExternalPluginsResponse: MessageTypeDefinition
+        SearchMarketRequest: MessageTypeDefinition
+        SearchMarketResponse: MessageTypeDefinition
         SessionChangedNotice: MessageTypeDefinition
         SessionConfigChoice: MessageTypeDefinition
         SessionConfigOption: MessageTypeDefinition
@@ -130,6 +152,8 @@ export interface ProtoGrpcType {
         UpdateDaemonResponse: MessageTypeDefinition
         UpdateImportedPluginRequest: MessageTypeDefinition
         UpdateImportedPluginResponse: MessageTypeDefinition
+        UpsertMarketSourceRequest: MessageTypeDefinition
+        UpsertMarketSourceResponse: MessageTypeDefinition
         UsageMetrics: MessageTypeDefinition
         WarmupHarnessRequest: MessageTypeDefinition
         WarmupHarnessResponse: MessageTypeDefinition

@@ -2,6 +2,8 @@ import type { CallOptions, ClientUnaryCall, Metadata, requestCallback } from '@g
 import type { CreateWorktreeResponse__Output } from '../../../shared/gen/verdor/core/v1/CreateWorktreeResponse';
 import type { RemoveWorktreeResponse__Output } from '../../../shared/gen/verdor/core/v1/RemoveWorktreeResponse';
 import type { ReadExternalFileResponse__Output } from '../../../shared/gen/verdor/core/v1/ReadExternalFileResponse';
+import type { ReadSkillContentRequest } from '../../../shared/gen/verdor/core/v1/ReadSkillContentRequest';
+import type { ReadSkillContentResponse__Output } from '../../../shared/gen/verdor/core/v1/ReadSkillContentResponse';
 import type { ReadWorkspaceFileResponse__Output } from '../../../shared/gen/verdor/core/v1/ReadWorkspaceFileResponse';
 import type { StageWorkspaceFilesRequest } from '../../../shared/gen/verdor/core/v1/StageWorkspaceFilesRequest';
 import type { DiscardWorkspaceFilesRequest } from '../../../shared/gen/verdor/core/v1/DiscardWorkspaceFilesRequest';
@@ -10,6 +12,7 @@ import type { UpdateSessionSkillsRequest } from '../../../shared/gen/verdor/core
 import type { UpdateSessionSkillsResponse__Output } from '../../../shared/gen/verdor/core/v1/UpdateSessionSkillsResponse';
 import type { WorkspaceServiceClient } from '../../../shared/gen/verdor/core/v1/WorkspaceService';
 import {
+  normalizeReadSkillContentResponse,
   normalizeSkillList,
   type CommitWorkspaceChangesInput,
   type CommitWorkspaceChangesResponse__Output,
@@ -23,6 +26,7 @@ import {
   type ListSkillsInput,
   type ReadExternalFileInput,
   type ReadExternalFileResult,
+  type ReadSkillContentInput,
   type ReadWorkspaceFileInput,
   type ReadWorkspaceFileResult,
   type RemoveWorktreeInput,
@@ -331,6 +335,26 @@ export class WorkspaceRpcService {
     return {
       activeSkills: normalizeSkillList(response.activeSkills),
     };
+  }
+
+  /** 只读预览指定已发现技能的 `SKILL.md` 正文与参考文档列表（`design/0037`）。 */
+  public async readSkillContent(
+    req: ReadSkillContentInput,
+    nodeId?: string,
+  ): Promise<ReadSkillContentResponse__Output> {
+    const response = await this.invoke<ReadSkillContentRequest, ReadSkillContentResponse__Output>(
+      (workspace) => workspace.readSkillContent,
+      {
+        name: req.name,
+        scope: req.scope ?? '',
+        workspaceRoot: req.workspaceRoot ?? '',
+        sessionId: req.sessionId ?? '',
+        projectId: req.projectId ?? '',
+        resourcePath: req.resourcePath ?? '',
+      },
+      nodeId,
+    );
+    return normalizeReadSkillContentResponse(response);
   }
 
   // ==============================

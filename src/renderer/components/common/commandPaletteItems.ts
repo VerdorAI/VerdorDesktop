@@ -17,6 +17,7 @@ import {
   Settings,
   Sparkles,
   SquareTerminal,
+  Store,
   Sun,
 } from 'lucide-react';
 import { extractProjectName } from '@/lib/format';
@@ -212,7 +213,11 @@ export interface CommandPaletteBuildInput {
   openSettingsModal?: (section?: SettingsSectionId) => void;
 
   /** 前端路由跳转函数。 */
-  navigateTo: (target: { to: string; params?: Record<string, string> }) => void;
+  navigateTo: (target: {
+    to: string;
+    params?: Record<string, string>;
+    search?: Record<string, string>;
+  }) => void;
 }
 
 /**
@@ -357,6 +362,47 @@ export function buildCommandPaletteActionGroups(
   ];
 
   const workbenchItems: CommandActionItem[] = [
+    {
+      key: 'open-market',
+      value: '市场 应用市场 插件市场 发现 扩展 MCP 技能 market store marketplace plugins',
+      label: '打开市场（发现扩展与技能）',
+      icon: Store,
+      iconClassName: 'text-primary',
+      dataSlot: 'command-item-market',
+      onSelect: () =>
+        input.runAndClose(() => {
+          if (input.effectiveNodeId) {
+            input.navigateTo({
+              to: '/nodes/$nodeId/market',
+              params: { nodeId: input.effectiveNodeId },
+              search: { view: 'discover' },
+            });
+          } else {
+            input.pushToast('请先连接设备后再打开市场', 'warning');
+            input.navigateTo({ to: '/connect' });
+          }
+        }),
+    },
+    {
+      key: 'open-market-installed',
+      value: '已安装 插件 信任 MCP 服务 托管技能 market installed plugins mcp skills',
+      label: '打开市场 · 已安装（插件 / MCP / 技能）',
+      icon: Store,
+      dataSlot: 'command-item-market-installed',
+      onSelect: () =>
+        input.runAndClose(() => {
+          if (input.effectiveNodeId) {
+            input.navigateTo({
+              to: '/nodes/$nodeId/market',
+              params: { nodeId: input.effectiveNodeId },
+              search: { view: 'installed', tab: 'plugins' },
+            });
+          } else {
+            input.pushToast('请先连接设备后再打开市场', 'warning');
+            input.navigateTo({ to: '/connect' });
+          }
+        }),
+    },
     {
       key: 'toggle-theme',
       value: '切换明暗主题 日和竹影 墨竹夜露 theme dark light',

@@ -12,6 +12,7 @@ import * as React from 'react';
 import {
   Bot,
   ChevronRight,
+  FileText,
   FolderGit2,
   History,
   Info,
@@ -29,7 +30,6 @@ import { formatKeybindingHint } from '@/lib/keybindings';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
-import { usePluginStore } from '@/stores/plugin.store';
 import { useProjectStore } from '@/stores/project.store';
 import { useUiStore, type SettingsSectionId } from '@/stores/ui.store';
 import { SETTINGS_NAV_SECTIONS } from './searchIndex';
@@ -91,9 +91,6 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
   const profiles = useConnectionStore((s) => s.profiles);
 
   const registeredRepoCount = useProjectStore((s) => s.registeredRepos.length);
-  const hasUntrustedPlugins = usePluginStore((s) =>
-    s.plugins.some((plugin) => !plugin.trusted || plugin.state === 'untrusted'),
-  );
   const customKeybindingsCount = useUiStore((s) => Object.keys(s.customKeybindings).length);
 
   const capabilities = getPlatformCapabilities();
@@ -291,15 +288,6 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
                         </span>
                       ) : null}
 
-                      {item.id === 'extensions' && hasUntrustedPlugins ? (
-                        <span
-                          data-slot="settings-nav-extensions-alert"
-                          aria-label="存在待确认信任的插件"
-                          title="存在待确认信任的插件"
-                          className="size-[7px] rounded-full bg-[var(--verdor-amber)]"
-                        />
-                      ) : null}
-
                       {isMobile ? (
                         <ChevronRight
                           aria-hidden="true"
@@ -354,6 +342,8 @@ function renderNavIcon(iconName: string): React.ReactNode {
       return <Bot className={cls} strokeWidth={1.75} />;
     case 'puzzle':
       return <Puzzle className={cls} strokeWidth={1.75} />;
+    case 'file-text':
+      return <FileText className={cls} strokeWidth={1.75} />;
     case 'folder-git-2':
       return <FolderGit2 className={cls} strokeWidth={1.75} />;
     case 'history':

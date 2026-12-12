@@ -17,6 +17,8 @@ import type {
 } from '@shared/contracts/desktop-api';
 import type {
   BackgroundTaskSummary__Output,
+  CheckMarketUpdatesInput,
+  CheckMarketUpdatesResult,
   DaemonBrowserCookieEntry,
   DaemonBrowserImportCookiesResult,
   CommitWorkspaceChangesInput,
@@ -27,6 +29,8 @@ import type {
   CreateSessionInput,
   CreateSessionStreamEnvelope,
   CreateWorktreeInput,
+  DeleteMcpServerInput,
+  DeleteMcpServerResult,
   DeleteModelProviderInput,
   DeleteModelProviderResponse__Output,
   DeleteProviderAuthInput,
@@ -49,15 +53,34 @@ import type {
   RollbackSessionResponse__Output,
   GetConfigSummaryResponse__Output,
   ExternalPluginInspectionDto,
+  GetMarketItemInput,
   InspectExternalPluginInput,
+  InspectMarketItemInput,
   InstallExternalPluginInput,
   InstallExternalPluginResult,
+  InstallMarketItemInput,
+  InstallMarketItemResult,
+  ListMarketSourcesInput,
+  ListMarketSourcesResult,
+  MarketInspectionDto,
+  MarketListingDetailDto,
+  MarketSourceInfoDto,
+  McpServerSummaryDto,
+  ReadSkillContentInput,
+  ReadSkillContentResponse__Output,
+  RemoveMarketSourceInput,
+  RemoveMarketSourceResult,
   ScanLocalExternalPluginsInput,
   ScanLocalExternalPluginsResult,
+  SearchMarketInput,
+  SearchMarketResult,
+  SetMcpServerEnabledInput,
   UninstallPluginInput,
   UninstallPluginResult,
   UpdateImportedPluginInput,
   UpdateImportedPluginResult,
+  UpsertMarketSourceInput,
+  UpsertMcpServerInput,
   GetDiagnosticsResponse__Output,
   GetFileDiffInput,
   GetFileDiffResponse__Output,
@@ -866,6 +889,11 @@ export class WebConnectAdapter implements VerdorClient {
     return '';
   }
 
+  /** 只读预览指定已发现技能的 `SKILL.md` 正文与参考资料清单。 */
+  readSkillContent(req: ReadSkillContentInput): Promise<ReadSkillContentResponse__Output> {
+    return serviceRpc.readSkillContentViaConnect(this.getEndpointConfig(), req);
+  }
+
   /** 获取脱敏后的远端守护进程配置摘要。 */
   getConfigSummary(): Promise<GetConfigSummaryResponse__Output> {
     return serviceRpc.getConfigSummaryViaConnect(this.getEndpointConfig());
@@ -943,6 +971,31 @@ export class WebConnectAdapter implements VerdorClient {
     return serviceRpc.deleteCustomAcpProviderViaConnect(this.getEndpointConfig(), req);
   }
 
+  /** 列举远端节点全部 MCP 服务器实时连通态与工具摘要。 */
+  listMcpServers(): Promise<McpServerSummaryDto[]> {
+    return serviceRpc.listMcpServersViaConnect(this.getEndpointConfig());
+  }
+
+  /** 新增或局部更新远端自定义 MCP 服务器配置。 */
+  upsertMcpServer(req: UpsertMcpServerInput): Promise<McpServerSummaryDto> {
+    return serviceRpc.upsertMcpServerViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 删除远端自定义 MCP 服务器配置。 */
+  deleteMcpServer(req: DeleteMcpServerInput): Promise<DeleteMcpServerResult> {
+    return serviceRpc.deleteMcpServerViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 启停远端自定义 MCP 服务器。 */
+  setMcpServerEnabled(req: SetMcpServerEnabledInput): Promise<McpServerSummaryDto> {
+    return serviceRpc.setMcpServerEnabledViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 触发远端指定 MCP 服务器强制重连与工具重载。 */
+  reconnectMcpServer(name: string): Promise<McpServerSummaryDto> {
+    return serviceRpc.reconnectMcpServerViaConnect(this.getEndpointConfig(), name);
+  }
+
   /** 获取远端节点身份与公钥指纹摘要。 */
   getIdentity(): Promise<GetIdentityResponse__Output> {
     return serviceRpc.getIdentityViaConnect(this.getEndpointConfig());
@@ -1015,6 +1068,38 @@ export class WebConnectAdapter implements VerdorClient {
     source?: string,
   ): Promise<DaemonBrowserImportCookiesResult> {
     return pluginRpc.browserImportCookiesViaConnect(this.getEndpointConfig(), cookies, source);
+  }
+
+  listMarketSources(req?: ListMarketSourcesInput): Promise<ListMarketSourcesResult> {
+    return pluginRpc.listMarketSourcesViaConnect(this.getEndpointConfig(), req);
+  }
+
+  upsertMarketSource(req: UpsertMarketSourceInput): Promise<MarketSourceInfoDto> {
+    return pluginRpc.upsertMarketSourceViaConnect(this.getEndpointConfig(), req);
+  }
+
+  removeMarketSource(req: RemoveMarketSourceInput): Promise<RemoveMarketSourceResult> {
+    return pluginRpc.removeMarketSourceViaConnect(this.getEndpointConfig(), req);
+  }
+
+  searchMarket(req?: SearchMarketInput): Promise<SearchMarketResult> {
+    return pluginRpc.searchMarketViaConnect(this.getEndpointConfig(), req);
+  }
+
+  getMarketItem(req: GetMarketItemInput): Promise<MarketListingDetailDto> {
+    return pluginRpc.getMarketItemViaConnect(this.getEndpointConfig(), req);
+  }
+
+  inspectMarketItem(req: InspectMarketItemInput): Promise<MarketInspectionDto> {
+    return pluginRpc.inspectMarketItemViaConnect(this.getEndpointConfig(), req);
+  }
+
+  installMarketItem(req: InstallMarketItemInput): Promise<InstallMarketItemResult> {
+    return pluginRpc.installMarketItemViaConnect(this.getEndpointConfig(), req);
+  }
+
+  checkMarketUpdates(req?: CheckMarketUpdatesInput): Promise<CheckMarketUpdatesResult> {
+    return pluginRpc.checkMarketUpdatesViaConnect(this.getEndpointConfig(), req);
   }
 
   /** 订阅连接状态变更通知，返回幂等注销函数。 */

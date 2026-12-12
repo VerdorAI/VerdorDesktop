@@ -10,18 +10,26 @@ import { ipcRenderer } from 'electron';
 import { IPC_INVOKE } from '../../shared/contracts/channels';
 import type { PluginPreviewBridge } from '../../shared/contracts/desktop-api';
 import type {
+  CheckMarketUpdatesInput,
   DaemonBrowserCookieEntry,
+  GetMarketItemInput,
   GetPluginViewInput,
   InspectExternalPluginInput,
+  InspectMarketItemInput,
   InstallExternalPluginInput,
+  InstallMarketItemInput,
   InvokePluginActionInput,
+  ListMarketSourcesInput,
   ListPluginsInput,
   PreviewLinkInput,
   ReadPluginAssetInput,
+  RemoveMarketSourceInput,
   ScanLocalExternalPluginsInput,
+  SearchMarketInput,
   SetPluginTrustInput,
   UninstallPluginInput,
   UpdateImportedPluginInput,
+  UpsertMarketSourceInput,
 } from '../../shared/types';
 
 // ==============================
@@ -63,4 +71,20 @@ export const pluginApi: PluginPreloadApi = {
     ipcRenderer.invoke(IPC_INVOKE.pluginUninstall, req),
   browserImportCookies: (cookies: readonly DaemonBrowserCookieEntry[], source?: string) =>
     ipcRenderer.invoke(IPC_INVOKE.pluginBrowserImportCookies, cookies, source),
+  listMarketSources: (req?: ListMarketSourcesInput) =>
+    ipcRenderer.invoke(IPC_INVOKE.pluginListMarketSources, req),
+  upsertMarketSource: (req: UpsertMarketSourceInput) =>
+    ipcRenderer.invoke(IPC_INVOKE.pluginUpsertMarketSource, req),
+  removeMarketSource: (req: RemoveMarketSourceInput) =>
+    ipcRenderer.invoke(IPC_INVOKE.pluginRemoveMarketSource, req),
+  searchMarket: (req?: SearchMarketInput) =>
+    ipcRenderer.invoke(IPC_INVOKE.pluginSearchMarket, req),
+  getMarketItem: (req: GetMarketItemInput) =>
+    ipcRenderer.invoke(IPC_INVOKE.pluginGetMarketItem, req),
+  inspectMarketItem: (req: InspectMarketItemInput) =>
+    ipcRenderer.invoke(IPC_INVOKE.pluginInspectMarketItem, req),
+  installMarketItem: (req: InstallMarketItemInput) =>
+    ipcRenderer.invoke(IPC_INVOKE.pluginInstallMarketItem, req),
+  checkMarketUpdates: (req?: CheckMarketUpdatesInput) =>
+    ipcRenderer.invoke(IPC_INVOKE.pluginCheckMarketUpdates, req),
 };

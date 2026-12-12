@@ -80,21 +80,21 @@ export type SettingsScope = 'app' | 'device';
 /** 「插件、MCP 与指令」页内顶栏分段子页签标识。 */
 export type ExtensionsSubTabId = 'plugins' | 'mcp' | 'skills' | 'instructions';
 
-/** 设置悬浮大卡片 V2 的 4 组 10 项一级分类标识（对应 `design/0045`）。 */
+/** 设置悬浮大卡片 V2 的 4 组 10 项一级分类标识（对应 `design/0045` 与 `design/0037` 迁移）。 */
 export type SettingsSectionId =
   | 'appearance'
   | 'typography'
   | 'shortcuts'
   | 'models'
   | 'agents'
-  | 'extensions'
+  | 'instructions'
   | 'projects'
   | 'conversations'
   | 'devices'
   | 'about';
 
-/** 历史 V1 设置分类别名（用于向后兼容深链与外部入口：`fonts -> typography`、`harnesses -> agents`）。 */
-export type LegacySettingsSectionAlias = 'fonts' | 'harnesses';
+/** 历史设置分类别名（向后兼容深链与外部入口：`fonts -> typography`、`harnesses -> agents`、`extensions -> instructions`）。 */
+export type LegacySettingsSectionAlias = 'fonts' | 'harnesses' | 'extensions';
 
 /** 打开或切换设置大卡片时接受的分类标识（含历史兼容别名）。 */
 export type SettingsSectionInput = SettingsSectionId | LegacySettingsSectionAlias;
@@ -375,6 +375,8 @@ export interface UiStoreState {
   chatContentMaxWidthPx: number | null;
   /** 拖拽主对话容器左右边缘时的实时草稿宽度像素值（纯运行时交互态，不持久化）。 */
   chatContentWidthDraftPx: number | null;
+  /** 市场画布右侧详情浮卡持久化宽度像素值（限幅 `[360, 1200]`，默认 `440`）。 */
+  marketDetailWidthPx: number;
   /** 三域字体与代码排版持久化偏好快照（对应 `design/0024`）。 */
   fontPreferences: Required<DesktopFontPreferences>;
   /** 解析后的三域字体栈、代码像素尺度与变更版本号快照（对应 `design/0024`）。 */
@@ -425,6 +427,8 @@ export interface UiStoreState {
   resetChatContentMaxWidthPx: () => void;
   /** 更新拖拽调宽期间的实时草稿宽度（仅内存态，用于同步所有同宽对话容器，不落盘）。 */
   setChatContentWidthDraftPx: (widthPx: number | null) => void;
+  /** 调整市场画布右侧详情浮卡宽度（自动限幅至 `[360, 1200]`）并异步持久化。 */
+  setMarketDetailWidthPx: (widthPx: number) => void;
   /** 设置指定语义域（界面 / 对话内容 / 代码）的字体偏好，同步更新 DOM 变量并异步持久化。 */
   setFontPreference: (domain: FontDomain, value: FontPreferenceValue) => void;
   /** 切换代码字号三档尺度（紧凑 / 标准 / 舒展），同步更新 DOM 变量与异构渲染载体并异步持久化。 */

@@ -4,6 +4,8 @@ import type * as grpc from '@grpc/grpc-js'
 import type { MethodDefinition } from '@grpc/proto-loader'
 import type { DeleteCustomAcpProviderRequest as _verdor_core_v1_DeleteCustomAcpProviderRequest, DeleteCustomAcpProviderRequest__Output as _verdor_core_v1_DeleteCustomAcpProviderRequest__Output } from '../../../verdor/core/v1/DeleteCustomAcpProviderRequest';
 import type { DeleteCustomAcpProviderResponse as _verdor_core_v1_DeleteCustomAcpProviderResponse, DeleteCustomAcpProviderResponse__Output as _verdor_core_v1_DeleteCustomAcpProviderResponse__Output } from '../../../verdor/core/v1/DeleteCustomAcpProviderResponse';
+import type { DeleteMcpServerRequest as _verdor_core_v1_DeleteMcpServerRequest, DeleteMcpServerRequest__Output as _verdor_core_v1_DeleteMcpServerRequest__Output } from '../../../verdor/core/v1/DeleteMcpServerRequest';
+import type { DeleteMcpServerResponse as _verdor_core_v1_DeleteMcpServerResponse, DeleteMcpServerResponse__Output as _verdor_core_v1_DeleteMcpServerResponse__Output } from '../../../verdor/core/v1/DeleteMcpServerResponse';
 import type { DeleteModelProviderRequest as _verdor_core_v1_DeleteModelProviderRequest, DeleteModelProviderRequest__Output as _verdor_core_v1_DeleteModelProviderRequest__Output } from '../../../verdor/core/v1/DeleteModelProviderRequest';
 import type { DeleteModelProviderResponse as _verdor_core_v1_DeleteModelProviderResponse, DeleteModelProviderResponse__Output as _verdor_core_v1_DeleteModelProviderResponse__Output } from '../../../verdor/core/v1/DeleteModelProviderResponse';
 import type { DeleteProviderAuthRequest as _verdor_core_v1_DeleteProviderAuthRequest, DeleteProviderAuthRequest__Output as _verdor_core_v1_DeleteProviderAuthRequest__Output } from '../../../verdor/core/v1/DeleteProviderAuthRequest';
@@ -22,10 +24,14 @@ import type { ListMcpServersRequest as _verdor_core_v1_ListMcpServersRequest, Li
 import type { ListMcpServersResponse as _verdor_core_v1_ListMcpServersResponse, ListMcpServersResponse__Output as _verdor_core_v1_ListMcpServersResponse__Output } from '../../../verdor/core/v1/ListMcpServersResponse';
 import type { ListProviderPresetsRequest as _verdor_core_v1_ListProviderPresetsRequest, ListProviderPresetsRequest__Output as _verdor_core_v1_ListProviderPresetsRequest__Output } from '../../../verdor/core/v1/ListProviderPresetsRequest';
 import type { ListProviderPresetsResponse as _verdor_core_v1_ListProviderPresetsResponse, ListProviderPresetsResponse__Output as _verdor_core_v1_ListProviderPresetsResponse__Output } from '../../../verdor/core/v1/ListProviderPresetsResponse';
+import type { ReconnectMcpServerRequest as _verdor_core_v1_ReconnectMcpServerRequest, ReconnectMcpServerRequest__Output as _verdor_core_v1_ReconnectMcpServerRequest__Output } from '../../../verdor/core/v1/ReconnectMcpServerRequest';
+import type { ReconnectMcpServerResponse as _verdor_core_v1_ReconnectMcpServerResponse, ReconnectMcpServerResponse__Output as _verdor_core_v1_ReconnectMcpServerResponse__Output } from '../../../verdor/core/v1/ReconnectMcpServerResponse';
 import type { ResolveModelMetadataRequest as _verdor_core_v1_ResolveModelMetadataRequest, ResolveModelMetadataRequest__Output as _verdor_core_v1_ResolveModelMetadataRequest__Output } from '../../../verdor/core/v1/ResolveModelMetadataRequest';
 import type { ResolveModelMetadataResponse as _verdor_core_v1_ResolveModelMetadataResponse, ResolveModelMetadataResponse__Output as _verdor_core_v1_ResolveModelMetadataResponse__Output } from '../../../verdor/core/v1/ResolveModelMetadataResponse';
 import type { SetHubRelayConfigRequest as _verdor_core_v1_SetHubRelayConfigRequest, SetHubRelayConfigRequest__Output as _verdor_core_v1_SetHubRelayConfigRequest__Output } from '../../../verdor/core/v1/SetHubRelayConfigRequest';
 import type { SetHubRelayConfigResponse as _verdor_core_v1_SetHubRelayConfigResponse, SetHubRelayConfigResponse__Output as _verdor_core_v1_SetHubRelayConfigResponse__Output } from '../../../verdor/core/v1/SetHubRelayConfigResponse';
+import type { SetMcpServerEnabledRequest as _verdor_core_v1_SetMcpServerEnabledRequest, SetMcpServerEnabledRequest__Output as _verdor_core_v1_SetMcpServerEnabledRequest__Output } from '../../../verdor/core/v1/SetMcpServerEnabledRequest';
+import type { SetMcpServerEnabledResponse as _verdor_core_v1_SetMcpServerEnabledResponse, SetMcpServerEnabledResponse__Output as _verdor_core_v1_SetMcpServerEnabledResponse__Output } from '../../../verdor/core/v1/SetMcpServerEnabledResponse';
 import type { SetProviderAuthRequest as _verdor_core_v1_SetProviderAuthRequest, SetProviderAuthRequest__Output as _verdor_core_v1_SetProviderAuthRequest__Output } from '../../../verdor/core/v1/SetProviderAuthRequest';
 import type { SetProviderAuthResponse as _verdor_core_v1_SetProviderAuthResponse, SetProviderAuthResponse__Output as _verdor_core_v1_SetProviderAuthResponse__Output } from '../../../verdor/core/v1/SetProviderAuthResponse';
 import type { TestProviderConnectionRequest as _verdor_core_v1_TestProviderConnectionRequest, TestProviderConnectionRequest__Output as _verdor_core_v1_TestProviderConnectionRequest__Output } from '../../../verdor/core/v1/TestProviderConnectionRequest';
@@ -36,6 +42,8 @@ import type { UpdateSettingsRequest as _verdor_core_v1_UpdateSettingsRequest, Up
 import type { UpdateSettingsResponse as _verdor_core_v1_UpdateSettingsResponse, UpdateSettingsResponse__Output as _verdor_core_v1_UpdateSettingsResponse__Output } from '../../../verdor/core/v1/UpdateSettingsResponse';
 import type { UpsertCustomAcpProviderRequest as _verdor_core_v1_UpsertCustomAcpProviderRequest, UpsertCustomAcpProviderRequest__Output as _verdor_core_v1_UpsertCustomAcpProviderRequest__Output } from '../../../verdor/core/v1/UpsertCustomAcpProviderRequest';
 import type { UpsertCustomAcpProviderResponse as _verdor_core_v1_UpsertCustomAcpProviderResponse, UpsertCustomAcpProviderResponse__Output as _verdor_core_v1_UpsertCustomAcpProviderResponse__Output } from '../../../verdor/core/v1/UpsertCustomAcpProviderResponse';
+import type { UpsertMcpServerRequest as _verdor_core_v1_UpsertMcpServerRequest, UpsertMcpServerRequest__Output as _verdor_core_v1_UpsertMcpServerRequest__Output } from '../../../verdor/core/v1/UpsertMcpServerRequest';
+import type { UpsertMcpServerResponse as _verdor_core_v1_UpsertMcpServerResponse, UpsertMcpServerResponse__Output as _verdor_core_v1_UpsertMcpServerResponse__Output } from '../../../verdor/core/v1/UpsertMcpServerResponse';
 import type { UpsertModelProviderRequest as _verdor_core_v1_UpsertModelProviderRequest, UpsertModelProviderRequest__Output as _verdor_core_v1_UpsertModelProviderRequest__Output } from '../../../verdor/core/v1/UpsertModelProviderRequest';
 import type { UpsertModelProviderResponse as _verdor_core_v1_UpsertModelProviderResponse, UpsertModelProviderResponse__Output as _verdor_core_v1_UpsertModelProviderResponse__Output } from '../../../verdor/core/v1/UpsertModelProviderResponse';
 
@@ -48,6 +56,15 @@ export interface ConfigServiceClient extends grpc.Client {
   deleteCustomAcpProvider(argument: _verdor_core_v1_DeleteCustomAcpProviderRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_DeleteCustomAcpProviderResponse__Output>): grpc.ClientUnaryCall;
   deleteCustomAcpProvider(argument: _verdor_core_v1_DeleteCustomAcpProviderRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_DeleteCustomAcpProviderResponse__Output>): grpc.ClientUnaryCall;
   deleteCustomAcpProvider(argument: _verdor_core_v1_DeleteCustomAcpProviderRequest, callback: grpc.requestCallback<_verdor_core_v1_DeleteCustomAcpProviderResponse__Output>): grpc.ClientUnaryCall;
+  
+  DeleteMcpServer(argument: _verdor_core_v1_DeleteMcpServerRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_DeleteMcpServerResponse__Output>): grpc.ClientUnaryCall;
+  DeleteMcpServer(argument: _verdor_core_v1_DeleteMcpServerRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_DeleteMcpServerResponse__Output>): grpc.ClientUnaryCall;
+  DeleteMcpServer(argument: _verdor_core_v1_DeleteMcpServerRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_DeleteMcpServerResponse__Output>): grpc.ClientUnaryCall;
+  DeleteMcpServer(argument: _verdor_core_v1_DeleteMcpServerRequest, callback: grpc.requestCallback<_verdor_core_v1_DeleteMcpServerResponse__Output>): grpc.ClientUnaryCall;
+  deleteMcpServer(argument: _verdor_core_v1_DeleteMcpServerRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_DeleteMcpServerResponse__Output>): grpc.ClientUnaryCall;
+  deleteMcpServer(argument: _verdor_core_v1_DeleteMcpServerRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_DeleteMcpServerResponse__Output>): grpc.ClientUnaryCall;
+  deleteMcpServer(argument: _verdor_core_v1_DeleteMcpServerRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_DeleteMcpServerResponse__Output>): grpc.ClientUnaryCall;
+  deleteMcpServer(argument: _verdor_core_v1_DeleteMcpServerRequest, callback: grpc.requestCallback<_verdor_core_v1_DeleteMcpServerResponse__Output>): grpc.ClientUnaryCall;
   
   DeleteModelProvider(argument: _verdor_core_v1_DeleteModelProviderRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_DeleteModelProviderResponse__Output>): grpc.ClientUnaryCall;
   DeleteModelProvider(argument: _verdor_core_v1_DeleteModelProviderRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_DeleteModelProviderResponse__Output>): grpc.ClientUnaryCall;
@@ -130,6 +147,15 @@ export interface ConfigServiceClient extends grpc.Client {
   listProviderPresets(argument: _verdor_core_v1_ListProviderPresetsRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ListProviderPresetsResponse__Output>): grpc.ClientUnaryCall;
   listProviderPresets(argument: _verdor_core_v1_ListProviderPresetsRequest, callback: grpc.requestCallback<_verdor_core_v1_ListProviderPresetsResponse__Output>): grpc.ClientUnaryCall;
   
+  ReconnectMcpServer(argument: _verdor_core_v1_ReconnectMcpServerRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ReconnectMcpServerResponse__Output>): grpc.ClientUnaryCall;
+  ReconnectMcpServer(argument: _verdor_core_v1_ReconnectMcpServerRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_ReconnectMcpServerResponse__Output>): grpc.ClientUnaryCall;
+  ReconnectMcpServer(argument: _verdor_core_v1_ReconnectMcpServerRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ReconnectMcpServerResponse__Output>): grpc.ClientUnaryCall;
+  ReconnectMcpServer(argument: _verdor_core_v1_ReconnectMcpServerRequest, callback: grpc.requestCallback<_verdor_core_v1_ReconnectMcpServerResponse__Output>): grpc.ClientUnaryCall;
+  reconnectMcpServer(argument: _verdor_core_v1_ReconnectMcpServerRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ReconnectMcpServerResponse__Output>): grpc.ClientUnaryCall;
+  reconnectMcpServer(argument: _verdor_core_v1_ReconnectMcpServerRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_ReconnectMcpServerResponse__Output>): grpc.ClientUnaryCall;
+  reconnectMcpServer(argument: _verdor_core_v1_ReconnectMcpServerRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ReconnectMcpServerResponse__Output>): grpc.ClientUnaryCall;
+  reconnectMcpServer(argument: _verdor_core_v1_ReconnectMcpServerRequest, callback: grpc.requestCallback<_verdor_core_v1_ReconnectMcpServerResponse__Output>): grpc.ClientUnaryCall;
+  
   ResolveModelMetadata(argument: _verdor_core_v1_ResolveModelMetadataRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ResolveModelMetadataResponse__Output>): grpc.ClientUnaryCall;
   ResolveModelMetadata(argument: _verdor_core_v1_ResolveModelMetadataRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_ResolveModelMetadataResponse__Output>): grpc.ClientUnaryCall;
   ResolveModelMetadata(argument: _verdor_core_v1_ResolveModelMetadataRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ResolveModelMetadataResponse__Output>): grpc.ClientUnaryCall;
@@ -147,6 +173,15 @@ export interface ConfigServiceClient extends grpc.Client {
   setHubRelayConfig(argument: _verdor_core_v1_SetHubRelayConfigRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_SetHubRelayConfigResponse__Output>): grpc.ClientUnaryCall;
   setHubRelayConfig(argument: _verdor_core_v1_SetHubRelayConfigRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_SetHubRelayConfigResponse__Output>): grpc.ClientUnaryCall;
   setHubRelayConfig(argument: _verdor_core_v1_SetHubRelayConfigRequest, callback: grpc.requestCallback<_verdor_core_v1_SetHubRelayConfigResponse__Output>): grpc.ClientUnaryCall;
+  
+  SetMcpServerEnabled(argument: _verdor_core_v1_SetMcpServerEnabledRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_SetMcpServerEnabledResponse__Output>): grpc.ClientUnaryCall;
+  SetMcpServerEnabled(argument: _verdor_core_v1_SetMcpServerEnabledRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_SetMcpServerEnabledResponse__Output>): grpc.ClientUnaryCall;
+  SetMcpServerEnabled(argument: _verdor_core_v1_SetMcpServerEnabledRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_SetMcpServerEnabledResponse__Output>): grpc.ClientUnaryCall;
+  SetMcpServerEnabled(argument: _verdor_core_v1_SetMcpServerEnabledRequest, callback: grpc.requestCallback<_verdor_core_v1_SetMcpServerEnabledResponse__Output>): grpc.ClientUnaryCall;
+  setMcpServerEnabled(argument: _verdor_core_v1_SetMcpServerEnabledRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_SetMcpServerEnabledResponse__Output>): grpc.ClientUnaryCall;
+  setMcpServerEnabled(argument: _verdor_core_v1_SetMcpServerEnabledRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_SetMcpServerEnabledResponse__Output>): grpc.ClientUnaryCall;
+  setMcpServerEnabled(argument: _verdor_core_v1_SetMcpServerEnabledRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_SetMcpServerEnabledResponse__Output>): grpc.ClientUnaryCall;
+  setMcpServerEnabled(argument: _verdor_core_v1_SetMcpServerEnabledRequest, callback: grpc.requestCallback<_verdor_core_v1_SetMcpServerEnabledResponse__Output>): grpc.ClientUnaryCall;
   
   SetProviderAuth(argument: _verdor_core_v1_SetProviderAuthRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_SetProviderAuthResponse__Output>): grpc.ClientUnaryCall;
   SetProviderAuth(argument: _verdor_core_v1_SetProviderAuthRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_SetProviderAuthResponse__Output>): grpc.ClientUnaryCall;
@@ -193,6 +228,15 @@ export interface ConfigServiceClient extends grpc.Client {
   upsertCustomAcpProvider(argument: _verdor_core_v1_UpsertCustomAcpProviderRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_UpsertCustomAcpProviderResponse__Output>): grpc.ClientUnaryCall;
   upsertCustomAcpProvider(argument: _verdor_core_v1_UpsertCustomAcpProviderRequest, callback: grpc.requestCallback<_verdor_core_v1_UpsertCustomAcpProviderResponse__Output>): grpc.ClientUnaryCall;
   
+  UpsertMcpServer(argument: _verdor_core_v1_UpsertMcpServerRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_UpsertMcpServerResponse__Output>): grpc.ClientUnaryCall;
+  UpsertMcpServer(argument: _verdor_core_v1_UpsertMcpServerRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_UpsertMcpServerResponse__Output>): grpc.ClientUnaryCall;
+  UpsertMcpServer(argument: _verdor_core_v1_UpsertMcpServerRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_UpsertMcpServerResponse__Output>): grpc.ClientUnaryCall;
+  UpsertMcpServer(argument: _verdor_core_v1_UpsertMcpServerRequest, callback: grpc.requestCallback<_verdor_core_v1_UpsertMcpServerResponse__Output>): grpc.ClientUnaryCall;
+  upsertMcpServer(argument: _verdor_core_v1_UpsertMcpServerRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_UpsertMcpServerResponse__Output>): grpc.ClientUnaryCall;
+  upsertMcpServer(argument: _verdor_core_v1_UpsertMcpServerRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_UpsertMcpServerResponse__Output>): grpc.ClientUnaryCall;
+  upsertMcpServer(argument: _verdor_core_v1_UpsertMcpServerRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_UpsertMcpServerResponse__Output>): grpc.ClientUnaryCall;
+  upsertMcpServer(argument: _verdor_core_v1_UpsertMcpServerRequest, callback: grpc.requestCallback<_verdor_core_v1_UpsertMcpServerResponse__Output>): grpc.ClientUnaryCall;
+  
   UpsertModelProvider(argument: _verdor_core_v1_UpsertModelProviderRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_UpsertModelProviderResponse__Output>): grpc.ClientUnaryCall;
   UpsertModelProvider(argument: _verdor_core_v1_UpsertModelProviderRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_UpsertModelProviderResponse__Output>): grpc.ClientUnaryCall;
   UpsertModelProvider(argument: _verdor_core_v1_UpsertModelProviderRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_UpsertModelProviderResponse__Output>): grpc.ClientUnaryCall;
@@ -206,6 +250,8 @@ export interface ConfigServiceClient extends grpc.Client {
 
 export interface ConfigServiceHandlers extends grpc.UntypedServiceImplementation {
   DeleteCustomAcpProvider: grpc.handleUnaryCall<_verdor_core_v1_DeleteCustomAcpProviderRequest__Output, _verdor_core_v1_DeleteCustomAcpProviderResponse>;
+  
+  DeleteMcpServer: grpc.handleUnaryCall<_verdor_core_v1_DeleteMcpServerRequest__Output, _verdor_core_v1_DeleteMcpServerResponse>;
   
   DeleteModelProvider: grpc.handleUnaryCall<_verdor_core_v1_DeleteModelProviderRequest__Output, _verdor_core_v1_DeleteModelProviderResponse>;
   
@@ -225,9 +271,13 @@ export interface ConfigServiceHandlers extends grpc.UntypedServiceImplementation
   
   ListProviderPresets: grpc.handleUnaryCall<_verdor_core_v1_ListProviderPresetsRequest__Output, _verdor_core_v1_ListProviderPresetsResponse>;
   
+  ReconnectMcpServer: grpc.handleUnaryCall<_verdor_core_v1_ReconnectMcpServerRequest__Output, _verdor_core_v1_ReconnectMcpServerResponse>;
+  
   ResolveModelMetadata: grpc.handleUnaryCall<_verdor_core_v1_ResolveModelMetadataRequest__Output, _verdor_core_v1_ResolveModelMetadataResponse>;
   
   SetHubRelayConfig: grpc.handleUnaryCall<_verdor_core_v1_SetHubRelayConfigRequest__Output, _verdor_core_v1_SetHubRelayConfigResponse>;
+  
+  SetMcpServerEnabled: grpc.handleUnaryCall<_verdor_core_v1_SetMcpServerEnabledRequest__Output, _verdor_core_v1_SetMcpServerEnabledResponse>;
   
   SetProviderAuth: grpc.handleUnaryCall<_verdor_core_v1_SetProviderAuthRequest__Output, _verdor_core_v1_SetProviderAuthResponse>;
   
@@ -239,12 +289,15 @@ export interface ConfigServiceHandlers extends grpc.UntypedServiceImplementation
   
   UpsertCustomAcpProvider: grpc.handleUnaryCall<_verdor_core_v1_UpsertCustomAcpProviderRequest__Output, _verdor_core_v1_UpsertCustomAcpProviderResponse>;
   
+  UpsertMcpServer: grpc.handleUnaryCall<_verdor_core_v1_UpsertMcpServerRequest__Output, _verdor_core_v1_UpsertMcpServerResponse>;
+  
   UpsertModelProvider: grpc.handleUnaryCall<_verdor_core_v1_UpsertModelProviderRequest__Output, _verdor_core_v1_UpsertModelProviderResponse>;
   
 }
 
 export interface ConfigServiceDefinition extends grpc.ServiceDefinition {
   DeleteCustomAcpProvider: MethodDefinition<_verdor_core_v1_DeleteCustomAcpProviderRequest, _verdor_core_v1_DeleteCustomAcpProviderResponse, _verdor_core_v1_DeleteCustomAcpProviderRequest__Output, _verdor_core_v1_DeleteCustomAcpProviderResponse__Output>
+  DeleteMcpServer: MethodDefinition<_verdor_core_v1_DeleteMcpServerRequest, _verdor_core_v1_DeleteMcpServerResponse, _verdor_core_v1_DeleteMcpServerRequest__Output, _verdor_core_v1_DeleteMcpServerResponse__Output>
   DeleteModelProvider: MethodDefinition<_verdor_core_v1_DeleteModelProviderRequest, _verdor_core_v1_DeleteModelProviderResponse, _verdor_core_v1_DeleteModelProviderRequest__Output, _verdor_core_v1_DeleteModelProviderResponse__Output>
   DeleteProviderAuth: MethodDefinition<_verdor_core_v1_DeleteProviderAuthRequest, _verdor_core_v1_DeleteProviderAuthResponse, _verdor_core_v1_DeleteProviderAuthRequest__Output, _verdor_core_v1_DeleteProviderAuthResponse__Output>
   FetchProviderModels: MethodDefinition<_verdor_core_v1_FetchProviderModelsRequest, _verdor_core_v1_FetchProviderModelsResponse, _verdor_core_v1_FetchProviderModelsRequest__Output, _verdor_core_v1_FetchProviderModelsResponse__Output>
@@ -254,12 +307,15 @@ export interface ConfigServiceDefinition extends grpc.ServiceDefinition {
   GetIdentity: MethodDefinition<_verdor_core_v1_GetIdentityRequest, _verdor_core_v1_GetIdentityResponse, _verdor_core_v1_GetIdentityRequest__Output, _verdor_core_v1_GetIdentityResponse__Output>
   ListMcpServers: MethodDefinition<_verdor_core_v1_ListMcpServersRequest, _verdor_core_v1_ListMcpServersResponse, _verdor_core_v1_ListMcpServersRequest__Output, _verdor_core_v1_ListMcpServersResponse__Output>
   ListProviderPresets: MethodDefinition<_verdor_core_v1_ListProviderPresetsRequest, _verdor_core_v1_ListProviderPresetsResponse, _verdor_core_v1_ListProviderPresetsRequest__Output, _verdor_core_v1_ListProviderPresetsResponse__Output>
+  ReconnectMcpServer: MethodDefinition<_verdor_core_v1_ReconnectMcpServerRequest, _verdor_core_v1_ReconnectMcpServerResponse, _verdor_core_v1_ReconnectMcpServerRequest__Output, _verdor_core_v1_ReconnectMcpServerResponse__Output>
   ResolveModelMetadata: MethodDefinition<_verdor_core_v1_ResolveModelMetadataRequest, _verdor_core_v1_ResolveModelMetadataResponse, _verdor_core_v1_ResolveModelMetadataRequest__Output, _verdor_core_v1_ResolveModelMetadataResponse__Output>
   SetHubRelayConfig: MethodDefinition<_verdor_core_v1_SetHubRelayConfigRequest, _verdor_core_v1_SetHubRelayConfigResponse, _verdor_core_v1_SetHubRelayConfigRequest__Output, _verdor_core_v1_SetHubRelayConfigResponse__Output>
+  SetMcpServerEnabled: MethodDefinition<_verdor_core_v1_SetMcpServerEnabledRequest, _verdor_core_v1_SetMcpServerEnabledResponse, _verdor_core_v1_SetMcpServerEnabledRequest__Output, _verdor_core_v1_SetMcpServerEnabledResponse__Output>
   SetProviderAuth: MethodDefinition<_verdor_core_v1_SetProviderAuthRequest, _verdor_core_v1_SetProviderAuthResponse, _verdor_core_v1_SetProviderAuthRequest__Output, _verdor_core_v1_SetProviderAuthResponse__Output>
   TestProviderConnection: MethodDefinition<_verdor_core_v1_TestProviderConnectionRequest, _verdor_core_v1_TestProviderConnectionResponse, _verdor_core_v1_TestProviderConnectionRequest__Output, _verdor_core_v1_TestProviderConnectionResponse__Output>
   UpdateHarnessConfig: MethodDefinition<_verdor_core_v1_UpdateHarnessConfigRequest, _verdor_core_v1_UpdateHarnessConfigResponse, _verdor_core_v1_UpdateHarnessConfigRequest__Output, _verdor_core_v1_UpdateHarnessConfigResponse__Output>
   UpdateSettings: MethodDefinition<_verdor_core_v1_UpdateSettingsRequest, _verdor_core_v1_UpdateSettingsResponse, _verdor_core_v1_UpdateSettingsRequest__Output, _verdor_core_v1_UpdateSettingsResponse__Output>
   UpsertCustomAcpProvider: MethodDefinition<_verdor_core_v1_UpsertCustomAcpProviderRequest, _verdor_core_v1_UpsertCustomAcpProviderResponse, _verdor_core_v1_UpsertCustomAcpProviderRequest__Output, _verdor_core_v1_UpsertCustomAcpProviderResponse__Output>
+  UpsertMcpServer: MethodDefinition<_verdor_core_v1_UpsertMcpServerRequest, _verdor_core_v1_UpsertMcpServerResponse, _verdor_core_v1_UpsertMcpServerRequest__Output, _verdor_core_v1_UpsertMcpServerResponse__Output>
   UpsertModelProvider: MethodDefinition<_verdor_core_v1_UpsertModelProviderRequest, _verdor_core_v1_UpsertModelProviderResponse, _verdor_core_v1_UpsertModelProviderRequest__Output, _verdor_core_v1_UpsertModelProviderResponse__Output>
 }

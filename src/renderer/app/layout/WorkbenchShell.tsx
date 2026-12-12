@@ -317,11 +317,16 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
 
   const isFullWorkspaceRoute = location.pathname.endsWith('/workspace');
   const isSettingsRoute = location.pathname.endsWith('/settings');
+  const isMarketRoute = location.pathname.endsWith('/market');
   const isConnectRoute = location.pathname === '/connect';
   const isSessionRoute = location.pathname.includes('/sessions/');
-  // 未开启对话（欢迎空态/新对话草稿页）及独立全屏页禁止展示与挂载右侧协作面板。
+  // 未开启对话（欢迎空态/新对话草稿页）及独立全屏页/市场画布禁止展示与挂载右侧协作面板。
   const rightSideRouteVisible =
-    isSessionRoute && !isFullWorkspaceRoute && !isSettingsRoute && !isConnectRoute;
+    isSessionRoute &&
+    !isFullWorkspaceRoute &&
+    !isSettingsRoute &&
+    !isMarketRoute &&
+    !isConnectRoute;
   const showRightSide = rightOpen && rightSideRouteVisible;
 
   const insets = React.useMemo(
@@ -435,10 +440,12 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
         }}
         transition={corridorTransition}
       >
-        <TitleBar
-          isNarrowViewport={isNarrowViewport}
-          onOpenSidebar={handleOpenSidebar}
-        />
+        {!isMarketRoute ? (
+          <TitleBar
+            isNarrowViewport={isNarrowViewport}
+            onOpenSidebar={handleOpenSidebar}
+          />
+        ) : null}
 
         <div className="relative flex min-h-0 flex-1 overflow-hidden">
           <WorkbenchCorridorContext.Provider value={corridorContextValue}>

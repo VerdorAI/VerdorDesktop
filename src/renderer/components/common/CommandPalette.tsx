@@ -259,8 +259,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
         pushToast,
         openDiagnosticsModal,
         openSettingsModal,
-        navigateTo: ({ to, params }) => {
-          void navigate({ to: to as never, params: params as never });
+        navigateTo: ({ to, params, search }) => {
+          void navigate({ to: to as never, params: params as never, search: search as never });
         },
       }),
     [

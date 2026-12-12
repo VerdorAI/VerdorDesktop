@@ -25,11 +25,15 @@ import {
   type BackgroundTaskSummary__Output,
   type CheckHarnessCatalogUpdatesInput,
   type CheckHarnessCatalogUpdatesResponse__Output,
+  type CheckMarketUpdatesInput,
+  type CheckMarketUpdatesResult,
   type CustomAcpProviderSummary__Output,
   type DaemonBrowserCookieEntry,
   type DaemonBrowserImportCookiesResult,
   type DeleteCustomAcpProviderInput,
   type DeleteCustomAcpProviderResponse__Output,
+  type DeleteMcpServerInput,
+  type DeleteMcpServerResult,
   type InstallHarnessInput,
   type InstallHarnessStreamEnvelope,
   type LogoutHarnessInput,
@@ -71,15 +75,34 @@ import {
   RollbackSessionResponse__Output,
   GetConfigSummaryResponse__Output,
   type ExternalPluginInspectionDto,
+  type GetMarketItemInput,
   type InspectExternalPluginInput,
+  type InspectMarketItemInput,
   type InstallExternalPluginInput,
   type InstallExternalPluginResult,
+  type InstallMarketItemInput,
+  type InstallMarketItemResult,
+  type ListMarketSourcesInput,
+  type ListMarketSourcesResult,
+  type MarketInspectionDto,
+  type MarketListingDetailDto,
+  type MarketSourceInfoDto,
+  type McpServerSummaryDto,
+  type ReadSkillContentInput,
+  type ReadSkillContentResponse__Output,
+  type RemoveMarketSourceInput,
+  type RemoveMarketSourceResult,
   type ScanLocalExternalPluginsInput,
   type ScanLocalExternalPluginsResult,
+  type SearchMarketInput,
+  type SearchMarketResult,
+  type SetMcpServerEnabledInput,
   type UninstallPluginInput,
   type UninstallPluginResult,
   type UpdateImportedPluginInput,
   type UpdateImportedPluginResult,
+  type UpsertMarketSourceInput,
+  type UpsertMcpServerInput,
   GetDiagnosticsResponse__Output,
   GetFileDiffInput,
   GetFileDiffResponse__Output,
@@ -744,6 +767,14 @@ export class ElectronIpcAdapter implements VerdorClient {
     return '';
   }
 
+  /** 只读预览指定已发现技能的 `SKILL.md` 正文与参考资料清单。 */
+  readSkillContent(req: ReadSkillContentInput): Promise<ReadSkillContentResponse__Output> {
+    if (typeof this.bridge.readSkillContent !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: WorkspaceService.ReadSkillContent'));
+    }
+    return this.bridge.readSkillContent(req);
+  }
+
   /** 获取严格脱敏后的守护进程全局配置摘要。 */
   getConfigSummary(): Promise<GetConfigSummaryResponse__Output> {
     return this.bridge.getConfigSummary();
@@ -851,6 +882,46 @@ export class ElectronIpcAdapter implements VerdorClient {
       return Promise.reject(new Error('UNIMPLEMENTED: ConfigService.DeleteCustomAcpProvider'));
     }
     return this.bridge.deleteCustomAcpProvider(req);
+  }
+
+  /** 列举当前节点全部 MCP 服务器实时连通态与工具摘要。 */
+  listMcpServers(): Promise<McpServerSummaryDto[]> {
+    if (typeof this.bridge.listMcpServers !== 'function') {
+      return Promise.resolve([]);
+    }
+    return this.bridge.listMcpServers();
+  }
+
+  /** 新增或局部更新自定义 MCP 服务器配置。 */
+  upsertMcpServer(req: UpsertMcpServerInput): Promise<McpServerSummaryDto> {
+    if (typeof this.bridge.upsertMcpServer !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: ConfigService.UpsertMcpServer'));
+    }
+    return this.bridge.upsertMcpServer(req);
+  }
+
+  /** 删除自定义 MCP 服务器配置。 */
+  deleteMcpServer(req: DeleteMcpServerInput): Promise<DeleteMcpServerResult> {
+    if (typeof this.bridge.deleteMcpServer !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: ConfigService.DeleteMcpServer'));
+    }
+    return this.bridge.deleteMcpServer(req);
+  }
+
+  /** 启停自定义 MCP 服务器。 */
+  setMcpServerEnabled(req: SetMcpServerEnabledInput): Promise<McpServerSummaryDto> {
+    if (typeof this.bridge.setMcpServerEnabled !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: ConfigService.SetMcpServerEnabled'));
+    }
+    return this.bridge.setMcpServerEnabled(req);
+  }
+
+  /** 触发指定 MCP 服务器强制重连与工具重载。 */
+  reconnectMcpServer(name: string): Promise<McpServerSummaryDto> {
+    if (typeof this.bridge.reconnectMcpServer !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: ConfigService.ReconnectMcpServer'));
+    }
+    return this.bridge.reconnectMcpServer(name);
   }
 
   /** 获取守护进程节点身份与证书/Noise 公钥指纹。 */
@@ -984,6 +1055,68 @@ export class ElectronIpcAdapter implements VerdorClient {
       return Promise.reject(new Error('PluginService.BrowserImportCookies is unavailable'));
     }
     return this.bridge.browserImportCookies(cookies, source);
+  }
+
+  listMarketSources(req?: ListMarketSourcesInput): Promise<ListMarketSourcesResult> {
+    if (typeof this.bridge.listMarketSources !== 'function') {
+      return Promise.resolve({ sources: [], unimplemented: true });
+    }
+    return this.bridge.listMarketSources(req);
+  }
+
+  upsertMarketSource(req: UpsertMarketSourceInput): Promise<MarketSourceInfoDto> {
+    if (typeof this.bridge.upsertMarketSource !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: PluginService.UpsertMarketSource'));
+    }
+    return this.bridge.upsertMarketSource(req);
+  }
+
+  removeMarketSource(req: RemoveMarketSourceInput): Promise<RemoveMarketSourceResult> {
+    if (typeof this.bridge.removeMarketSource !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: PluginService.RemoveMarketSource'));
+    }
+    return this.bridge.removeMarketSource(req);
+  }
+
+  searchMarket(req?: SearchMarketInput): Promise<SearchMarketResult> {
+    if (typeof this.bridge.searchMarket !== 'function') {
+      return Promise.resolve({
+        items: [],
+        nextCursor: '',
+        totalEstimate: 0,
+        warnings: [],
+        unimplemented: true,
+      });
+    }
+    return this.bridge.searchMarket(req);
+  }
+
+  getMarketItem(req: GetMarketItemInput): Promise<MarketListingDetailDto> {
+    if (typeof this.bridge.getMarketItem !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: PluginService.GetMarketItem'));
+    }
+    return this.bridge.getMarketItem(req);
+  }
+
+  inspectMarketItem(req: InspectMarketItemInput): Promise<MarketInspectionDto> {
+    if (typeof this.bridge.inspectMarketItem !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: PluginService.InspectMarketItem'));
+    }
+    return this.bridge.inspectMarketItem(req);
+  }
+
+  installMarketItem(req: InstallMarketItemInput): Promise<InstallMarketItemResult> {
+    if (typeof this.bridge.installMarketItem !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: PluginService.InstallMarketItem'));
+    }
+    return this.bridge.installMarketItem(req);
+  }
+
+  checkMarketUpdates(req?: CheckMarketUpdatesInput): Promise<CheckMarketUpdatesResult> {
+    if (typeof this.bridge.checkMarketUpdates !== 'function') {
+      return Promise.resolve({ updates: [], warnings: [], unimplemented: true });
+    }
+    return this.bridge.checkMarketUpdates(req);
   }
 
   /** 订阅连接状态变更广播，返回幂等注销函数。 */

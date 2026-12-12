@@ -56,5 +56,6 @@ export * from './VirtualList';
 
 // 全局工作台浮层与导航组件
 export * from './CommandPalette';
+export * from './ContextualDeviceScopePill';
 export * from './QuitGuardHud';
 export * from './ToastViewport';

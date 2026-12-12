@@ -57,16 +57,30 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialSection, clas
       typeof search.section === 'string' ? search.section : initialSection;
 
     const ui = useUiStore.getState();
+    const targetNodeId =
+      activeNodeId ||
+      useConnectionStore.getState().activeNodeId ||
+      extractNodeIdFromPath(location.pathname);
+
+    if (rawSection === 'extensions') {
+      if (targetNodeId) {
+        void navigate({
+          to: '/nodes/$nodeId/market' as never,
+          params: { nodeId: targetNodeId } as never,
+          search: { view: 'installed', tab: 'plugins' } as never,
+          replace: true,
+        });
+      } else {
+        void navigate({ to: '/connect', replace: true });
+      }
+      return;
+    }
+
     if (rawSection === 'diagnostics') {
       ui.setDiagnosticsModalOpen(true);
     } else {
       ui.openSettingsModal(resolveSettingsModalSection(rawSection));
     }
-
-    const targetNodeId =
-      activeNodeId ||
-      useConnectionStore.getState().activeNodeId ||
-      extractNodeIdFromPath(location.pathname);
 
     if (targetNodeId) {
       void navigate({
@@ -102,7 +116,7 @@ const SETTINGS_SECTION_SET: ReadonlySet<string> = new Set<SettingsSectionId>([
   'shortcuts',
   'models',
   'agents',
-  'extensions',
+  'instructions',
   'projects',
   'conversations',
   'devices',
@@ -113,6 +127,7 @@ const SETTINGS_SECTION_SET: ReadonlySet<string> = new Set<SettingsSectionId>([
 function resolveSettingsModalSection(raw: unknown): SettingsSectionId {
   if (raw === 'fonts') return 'typography';
   if (raw === 'harnesses') return 'agents';
+  if (raw === 'extensions') return 'instructions';
   if (typeof raw === 'string' && SETTINGS_SECTION_SET.has(raw)) {
     return raw as SettingsSectionId;
   }

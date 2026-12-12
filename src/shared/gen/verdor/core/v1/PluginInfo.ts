@@ -7,6 +7,7 @@ import type { PluginRightSideInfo as _verdor_core_v1_PluginRightSideInfo, Plugin
 import type { PluginToolInfo as _verdor_core_v1_PluginToolInfo, PluginToolInfo__Output as _verdor_core_v1_PluginToolInfo__Output } from '../../../verdor/core/v1/PluginToolInfo';
 import type { PluginLinkRuleInfo as _verdor_core_v1_PluginLinkRuleInfo, PluginLinkRuleInfo__Output as _verdor_core_v1_PluginLinkRuleInfo__Output } from '../../../verdor/core/v1/PluginLinkRuleInfo';
 import type { ImportedPluginOrigin as _verdor_core_v1_ImportedPluginOrigin, ImportedPluginOrigin__Output as _verdor_core_v1_ImportedPluginOrigin__Output } from '../../../verdor/core/v1/ImportedPluginOrigin';
+import type { MarketPluginOrigin as _verdor_core_v1_MarketPluginOrigin, MarketPluginOrigin__Output as _verdor_core_v1_MarketPluginOrigin__Output } from '../../../verdor/core/v1/MarketPluginOrigin';
 
 export interface PluginInfo {
   'pluginId'?: (string);
@@ -30,6 +31,7 @@ export interface PluginInfo {
   'links'?: (_verdor_core_v1_PluginLinkRuleInfo)[];
   'iconAssetPath'?: (string);
   'origin'?: (_verdor_core_v1_ImportedPluginOrigin | null);
+  'marketOrigin'?: (_verdor_core_v1_MarketPluginOrigin | null);
 }
 
 export interface PluginInfo__Output {
@@ -54,4 +56,5 @@ export interface PluginInfo__Output {
   'links': (_verdor_core_v1_PluginLinkRuleInfo__Output)[];
   'iconAssetPath': (string);
   'origin': (_verdor_core_v1_ImportedPluginOrigin__Output | null);
+  'marketOrigin': (_verdor_core_v1_MarketPluginOrigin__Output | null);
 }

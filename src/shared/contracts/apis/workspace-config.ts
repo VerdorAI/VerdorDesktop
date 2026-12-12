@@ -16,6 +16,8 @@ import type {
   CustomAcpProviderSummary__Output,
   DeleteCustomAcpProviderInput,
   DeleteCustomAcpProviderResponse__Output,
+  DeleteMcpServerInput,
+  DeleteMcpServerResult,
   DeleteModelProviderInput,
   DeleteModelProviderResponse__Output,
   DeleteProviderAuthInput,
@@ -34,12 +36,15 @@ import type {
   ListDirectoryInput,
   ListDirectoryResponse__Output,
   ListSkillsInput,
+  McpServerSummaryDto,
   MentionCandidate__Output,
   ModelProviderSummary__Output,
   NoticeFrame__Output,
   ProviderPreset__Output,
   ReadExternalFileInput,
   ReadExternalFileResult,
+  ReadSkillContentInput,
+  ReadSkillContentResponse__Output,
   ReadWorkspaceFileInput,
   ReadWorkspaceFileResult,
   RemoveWorktreeInput,
@@ -48,6 +53,7 @@ import type {
   SerializedBackgroundFrame,
   SessionServerFrame__Output,
   SessionSnapshotRefreshEvent,
+  SetMcpServerEnabledInput,
   SetProviderAuthInput,
   SetProviderAuthResponse__Output,
   SkillInfo__Output,
@@ -62,6 +68,7 @@ import type {
   UpdateSessionSkillsResult,
   UpdateSettingsInput,
   UpsertCustomAcpProviderInput,
+  UpsertMcpServerInput,
   UpsertModelProviderInput,
   WatchWorkspaceDirsInput,
   WatchWorkspaceDirsResponse__Output,
@@ -182,7 +189,11 @@ export interface WorkspaceDirectBridge {
    * @remarks
    * 在 Electron 运行时通过 `webUtils.getPathForFile` 返回本机绝对路径；纯 Web 或内存剪贴板图像返回空串 `''`。
    */
+  /** 同步解析渲染层拖拽或文件选择器产生的本地 `File` 对象对应的真实本机磁盘路径。 */
   getPathForFile?(file: unknown): string;
+
+  /** 只读预览指定已发现技能的 `SKILL.md` 正文与参考资料清单（`design/0037`）。 */
+  readSkillContent?(req: ReadSkillContentInput): Promise<ReadSkillContentResponse__Output>;
 }
 
 /**
@@ -277,6 +288,17 @@ export interface ConfigDesktopApi {
   deleteCustomAcpProvider?(
     req: DeleteCustomAcpProviderInput,
   ): Promise<DeleteCustomAcpProviderResponse__Output>;
+
+  /** 列举当前节点全部 MCP 服务器实时连通态与工具摘要（含手工配置与插件托管）。 */
+  listMcpServers?(): Promise<McpServerSummaryDto[]>;
+  /** 新增或局部更新自定义 MCP 服务器配置。 */
+  upsertMcpServer?(req: UpsertMcpServerInput): Promise<McpServerSummaryDto>;
+  /** 删除自定义 MCP 服务器配置。 */
+  deleteMcpServer?(req: DeleteMcpServerInput): Promise<DeleteMcpServerResult>;
+  /** 启停指定自定义 MCP 服务器。 */
+  setMcpServerEnabled?(req: SetMcpServerEnabledInput): Promise<McpServerSummaryDto>;
+  /** 触发指定 MCP 服务器强制重连与工具重载。 */
+  reconnectMcpServer?(name: string): Promise<McpServerSummaryDto>;
 }
 
 /**
@@ -313,6 +335,16 @@ export interface ConfigWriteBridge {
   deleteCustomAcpProvider(
     req: DeleteCustomAcpProviderInput,
   ): Promise<DeleteCustomAcpProviderResponse__Output>;
+  /** 列举当前节点全部 MCP 服务器实时连通态与工具摘要。 */
+  listMcpServers(): Promise<McpServerSummaryDto[]>;
+  /** 新增或局部更新自定义 MCP 服务器配置。 */
+  upsertMcpServer(req: UpsertMcpServerInput): Promise<McpServerSummaryDto>;
+  /** 删除自定义 MCP 服务器配置。 */
+  deleteMcpServer(req: DeleteMcpServerInput): Promise<DeleteMcpServerResult>;
+  /** 启停指定自定义 MCP 服务器。 */
+  setMcpServerEnabled(req: SetMcpServerEnabledInput): Promise<McpServerSummaryDto>;
+  /** 触发指定 MCP 服务器强制重连与工具重载。 */
+  reconnectMcpServer(name: string): Promise<McpServerSummaryDto>;
 }
 
 // ==============================

@@ -52,4 +52,9 @@ export interface SettingsSearchItem {
   readonly keywords: readonly string[];
   /** 可选平台能力门控，未满足时将在当前运行时自动从检索结果中剔除。 */
   readonly requiresCapability?: SettingsCapabilityGate;
+  /** 可选：该搜索条目已迁至「市场」画布时，点击直接关闭设置并跳往目标市场视图。 */
+  readonly marketTarget?: {
+    readonly view: 'discover' | 'installed' | 'sources';
+    readonly tab?: 'plugins' | 'mcp' | 'skills';
+  };
 }

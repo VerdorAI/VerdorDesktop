@@ -215,6 +215,17 @@ export function readPreferencesFromStorage(): DesktopPreferences {
     } else {
       delete result.chatContentMaxWidthPx;
     }
+    if (
+      typeof candidate.marketDetailWidthPx === 'number' &&
+      Number.isFinite(candidate.marketDetailWidthPx)
+    ) {
+      result.marketDetailWidthPx = Math.max(
+        360,
+        Math.min(1200, Math.round(candidate.marketDetailWidthPx)),
+      );
+    } else {
+      delete result.marketDetailWidthPx;
+    }
     if (sanitizedFonts) {
       result.fonts = sanitizedFonts;
     } else {
@@ -322,6 +333,19 @@ export function patchPreferencesInStorage(
       );
     } else {
       delete merged.chatContentMaxWidthPx;
+    }
+  }
+  if ('marketDetailWidthPx' in patch) {
+    if (
+      typeof patch.marketDetailWidthPx === 'number' &&
+      Number.isFinite(patch.marketDetailWidthPx)
+    ) {
+      merged.marketDetailWidthPx = Math.max(
+        360,
+        Math.min(1200, Math.round(patch.marketDetailWidthPx)),
+      );
+    } else {
+      delete merged.marketDetailWidthPx;
     }
   }
   if ('runningSendMode' in patch) {

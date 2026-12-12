@@ -978,4 +978,101 @@ export interface DesktopPreferences {
   updateChannel?: UpdateChannel;
   /** 用户通过首次引导手动选择的本机服务可执行文件绝对路径（非敏感路径元数据）。 */
   customDaemonBinPath?: string;
+  /** 市场画布右侧详情悬浮面板（`Market RSide`）的持久化基础宽度（像素，最小 360，见 `design/0037`）。 */
+  marketDetailWidthPx?: number;
+}
+
+// ==============================
+// MCP 外部工具服务实时运行态与 CRUD 契约（design/0037）
+// ==============================
+
+/** 市场 `RSide` 展示的单个 MCP 工具摘要。 */
+export interface McpToolSummaryDto {
+  readonly name: string;
+  readonly description: string;
+}
+
+/** 聚合自 `settings.json` 与插件托管的外部 MCP 服务器实时摘要（`design/0037`）。 */
+export interface McpServerSummaryDto {
+  readonly name: string;
+  readonly transport: string;
+  readonly target: string;
+  readonly connected: boolean;
+  readonly toolCount: number;
+  readonly lastError: string;
+  readonly enabled: boolean;
+  readonly status: string;
+  readonly originKind: 'settings' | 'plugin';
+  readonly sourcePluginId: string;
+  readonly tools: readonly McpToolSummaryDto[];
+}
+
+/** 新增或局部更新自定义 MCP 服务器的请求载荷（`ConfigService.UpsertMcpServer`）。 */
+export interface UpsertMcpServerInput {
+  readonly name: string;
+  readonly transport: 'stdio' | 'http' | 'sse' | 'streamable_http';
+  readonly command?: string;
+  readonly args?: readonly string[];
+  readonly cwd?: string;
+  readonly url?: string;
+  readonly headers?: Readonly<Record<string, string>>;
+  readonly env?: Readonly<Record<string, string>>;
+  readonly unsetEnvKeys?: readonly string[];
+  readonly unsetHeaderKeys?: readonly string[];
+  readonly startupTimeoutSec?: number;
+  readonly toolTimeoutSec?: number;
+  readonly enabled?: boolean;
+}
+
+/** 删除自定义 MCP 服务器的请求载荷（`ConfigService.DeleteMcpServer`）。 */
+export interface DeleteMcpServerInput {
+  readonly name: string;
+}
+
+/** 删除自定义 MCP 服务器的响应载荷。 */
+export interface DeleteMcpServerResult {
+  readonly deleted: boolean;
+  readonly name: string;
+}
+
+/** 启停自定义 MCP 服务器的请求载荷（`ConfigService.SetMcpServerEnabled`）。 */
+export interface SetMcpServerEnabledInput {
+  readonly name: string;
+  readonly enabled: boolean;
+}
+
+/** 归一化单条 `McpServerSummary`（兼容 Connect-Web 省略空数组与默认布尔值）。 */
+export function normalizeMcpServerSummary(raw: unknown): McpServerSummaryDto {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const asStr = (v: unknown) => (typeof v === 'string' ? v : v == null ? '' : String(v));
+  const rawTools = Array.isArray(r.tools) ? r.tools : [];
+  const tools: McpToolSummaryDto[] = rawTools.map((t) => {
+    const item = (t && typeof t === 'object' ? t : {}) as Record<string, unknown>;
+    return {
+      name: asStr(item.name),
+      description: asStr(item.description),
+    };
+  });
+  const enabled = r.enabled === undefined ? Boolean(r.connected) : Boolean(r.enabled);
+  const connected = Boolean(r.connected);
+  const rawStatus = asStr(r.status);
+  const status = rawStatus || (connected ? 'connected' : enabled ? 'disconnected' : 'disabled');
+  const originKind = asStr(r.originKind) === 'plugin' ? 'plugin' : 'settings';
+  const toolCount =
+    typeof r.toolCount === 'number' && Number.isFinite(r.toolCount)
+      ? r.toolCount
+      : Number(r.toolCount ?? tools.length) || tools.length;
+  return {
+    name: asStr(r.name),
+    transport: asStr(r.transport),
+    target: asStr(r.target),
+    connected,
+    toolCount,
+    lastError: asStr(r.lastError),
+    enabled,
+    status,
+    originKind,
+    sourcePluginId: asStr(r.sourcePluginId),
+    tools,
+  };
 }

@@ -8,6 +8,7 @@ import type {
   ListDirectoryInput,
   ListSkillsInput,
   ReadExternalFileInput,
+  ReadSkillContentInput,
   ReadWorkspaceFileInput,
   RemoveWorktreeInput,
   StageWorkspaceFilesInput,
@@ -53,6 +54,9 @@ export function registerWorkspaceIpc(manager: ConnectionManager): string[] {
     IPC_INVOKE.workspaceUpdateSessionSkills,
     (_evt, req: UpdateSessionSkillsInput) => bridge.updateSessionSkills(req),
   );
+  ipcMain.handle(IPC_INVOKE.workspaceReadSkillContent, (_evt, req: ReadSkillContentInput) =>
+    bridge.readSkillContent(req),
+  );
   ipcMain.handle(IPC_INVOKE.workspaceListCommands, (_evt, sessionId: string) =>
     bridge.listCommands(sessionId),
   );
@@ -94,6 +98,7 @@ export function registerWorkspaceIpc(manager: ConnectionManager): string[] {
     IPC_INVOKE.workspaceListWorktrees,
     IPC_INVOKE.workspaceListSkills,
     IPC_INVOKE.workspaceUpdateSessionSkills,
+    IPC_INVOKE.workspaceReadSkillContent,
     IPC_INVOKE.workspaceListCommands,
     IPC_INVOKE.workspaceCreateWorktree,
     IPC_INVOKE.workspaceRemoveWorktree,

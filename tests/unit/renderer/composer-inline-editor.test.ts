@@ -322,6 +322,8 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
           path: '/repo/.skills/ui-ux-pro-max/SKILL.md',
           enabled: true,
           hasReferences: false,
+          sourcePluginId: '',
+          sourceMarketId: '',
         },
       ];
 

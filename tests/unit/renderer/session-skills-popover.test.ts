@@ -279,6 +279,8 @@ const SAMPLE_SKILLS: SkillInfo__Output[] = [
     path: '/repo/.agents/skills/go-doc/SKILL.md',
     enabled: true,
     hasReferences: true,
+    sourcePluginId: '',
+    sourceMarketId: '',
   },
   {
     name: 'ui-ux-pro-max',
@@ -287,6 +289,8 @@ const SAMPLE_SKILLS: SkillInfo__Output[] = [
     path: '/home/.verdor/daemon/skills/ui-ux-pro-max/SKILL.md',
     enabled: false,
     hasReferences: false,
+    sourcePluginId: '',
+    sourceMarketId: '',
   },
   {
     name: 'apifox-cli',
@@ -295,6 +299,8 @@ const SAMPLE_SKILLS: SkillInfo__Output[] = [
     path: '/home/.verdor/plugins/apifox/skills/apifox-cli/SKILL.md',
     enabled: true,
     hasReferences: false,
+    sourcePluginId: 'apifox',
+    sourceMarketId: '',
   },
 ];
 
@@ -526,6 +532,8 @@ describe('SessionSkillsPopover (Wave 2A)', () => {
         path: '/a/SKILL.md',
         enabled: false,
         hasReferences: false,
+        sourcePluginId: '',
+        sourceMarketId: '',
       },
     ];
     const skillsB: SkillInfo__Output[] = [
@@ -536,6 +544,8 @@ describe('SessionSkillsPopover (Wave 2A)', () => {
         path: '/b1/SKILL.md',
         enabled: false,
         hasReferences: false,
+        sourcePluginId: '',
+        sourceMarketId: '',
       },
       {
         name: 'skill-b2',
@@ -544,6 +554,8 @@ describe('SessionSkillsPopover (Wave 2A)', () => {
         path: '/b2/SKILL.md',
         enabled: true,
         hasReferences: false,
+        sourcePluginId: '',
+        sourceMarketId: '',
       },
     ];
 
@@ -1016,6 +1028,8 @@ describe('SessionSkillsPopover (Wave 2A)', () => {
             path: '/repo-b/.agents/skills/rust-doc/SKILL.md',
             enabled: true,
             hasReferences: false,
+            sourcePluginId: '',
+            sourceMarketId: '',
           },
           SAMPLE_SKILLS[0],
         ];

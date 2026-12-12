@@ -32,7 +32,7 @@ export type NodeDrawerKind = 'harnesses' | 'config';
 /** 全屏工作区检查器路由的子视图页签标识。 */
 export type WorkspaceRouteTab = 'changes' | 'worktrees' | 'checkpoints';
 
-/** 设置路由的子分区标识（覆盖全局设置模态窗 10 大分类，并向后兼容 `fonts` / `harnesses` / `diagnostics` 深链）。 */
+/** 设置路由的子分区标识（覆盖全局设置模态窗 10 大分类，并向后兼容 `fonts` / `harnesses` / `extensions` / `diagnostics` 深链）。 */
 export type SettingsRouteSection =
   | 'appearance'
   | 'typography'
@@ -41,12 +41,34 @@ export type SettingsRouteSection =
   | 'models'
   | 'agents'
   | 'harnesses'
+  | 'instructions'
   | 'extensions'
   | 'projects'
   | 'conversations'
   | 'devices'
   | 'about'
   | 'diagnostics';
+
+/** 市场画布路由的主视图枚举。 */
+export type MarketRouteView = 'discover' | 'installed' | 'sources';
+
+/** 市场「已安装」子页签枚举。 */
+export type MarketRouteInstalledTab = 'plugins' | 'mcp' | 'skills';
+
+/** 市场「发现」分区过滤枚举。 */
+export type MarketRouteSection = 'plugins' | 'mcp_skills';
+
+/** `/nodes/$nodeId/market` 路由的 URL Search 参数结构。 */
+export interface MarketSearch {
+  /** 市场主视图（发现 / 已安装 / 市场源）。 */
+  view?: MarketRouteView;
+  /** 「已安装」子页签（插件与信任 / MCP 服务 / 托管技能）。 */
+  tab?: MarketRouteInstalledTab;
+  /** 「发现」分区预设过滤。 */
+  section?: MarketRouteSection;
+  /** 深链定位的 `<sourceId>/<listingId>` 条目键。 */
+  item?: string;
+}
 
 /** `/connect` 路由的 URL Search 参数结构。 */
 export interface ConnectSearch {
@@ -120,6 +142,7 @@ const VALID_SETTINGS_ROUTE_SECTIONS: ReadonlySet<string> = new Set<SettingsRoute
   'models',
   'agents',
   'harnesses',
+  'instructions',
   'extensions',
   'projects',
   'conversations',
@@ -137,6 +160,26 @@ export function validateSettingsSearch(search: Record<string, unknown>): Setting
     return { section: section as SettingsRouteSection };
   }
   return {};
+}
+
+/**
+ * 校验并清洗 `/nodes/$nodeId/market` 路由的原始 URL Search 参数。
+ */
+export function validateMarketSearch(search: Record<string, unknown>): MarketSearch {
+  const result: MarketSearch = {};
+  if (search.view === 'discover' || search.view === 'installed' || search.view === 'sources') {
+    result.view = search.view;
+  }
+  if (search.tab === 'plugins' || search.tab === 'mcp' || search.tab === 'skills') {
+    result.tab = search.tab;
+  }
+  if (search.section === 'plugins' || search.section === 'mcp_skills') {
+    result.section = search.section;
+  }
+  if (typeof search.item === 'string' && search.item.trim().length > 0 && search.item.length <= 200) {
+    result.item = search.item.trim();
+  }
+  return result;
 }
 
 // ==============================
@@ -166,6 +209,8 @@ export interface VerdorRouteViews {
   WorkspaceView: React.ComponentType;
   /** `/nodes/$nodeId/settings` 设置、Harness 矩阵与脱敏诊断视图。 */
   SettingsView: React.ComponentType;
+  /** `/nodes/$nodeId/market` 独立市场画布视图（发现 / 已安装 / 市场源）。 */
+  MarketView: React.ComponentType;
 }
 
 /**
@@ -179,6 +224,7 @@ export const DEFAULT_ROUTE_VIEWS: VerdorRouteViews = {
   SessionView: createPlaceholderSlot('session'),
   WorkspaceView: createPlaceholderSlot('workspace'),
   SettingsView: createPlaceholderSlot('settings'),
+  MarketView: createPlaceholderSlot('market'),
 };
 
 /**
@@ -360,6 +406,17 @@ export function createVerdorRouter(
     },
   });
 
+  // 7. `/nodes/$nodeId/market` — 独立「市场」工作台画布（Market LSide + Market RSide）
+  const marketRoute = createRoute({
+    getParentRoute: () => nodeLayoutRoute,
+    path: '/market',
+    validateSearch: validateMarketSearch,
+    component: () => {
+      const MarketComponent = views.MarketView;
+      return <MarketComponent />;
+    },
+  });
+
   const routeTree = rootRoute.addChildren([
     indexRoute,
     connectRoute,
@@ -368,6 +425,7 @@ export function createVerdorRouter(
       sessionRoute,
       workspaceRoute,
       settingsRoute,
+      marketRoute,
     ]),
   ]);
 

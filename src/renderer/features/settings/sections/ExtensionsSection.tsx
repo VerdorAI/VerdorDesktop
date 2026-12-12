@@ -290,7 +290,9 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
     setMcpError(null);
     setMcpLoading(true);
     try {
-      const raw = await client.listMcpServers();
+      const raw = (await client.listMcpServers()) as
+        | McpServerItem[]
+        | { servers?: McpServerItem[] };
       if (mcpGenRef.current !== gen || activeNodeKeyRef.current !== expectedNodeKey) return;
       const list = Array.isArray(raw) ? raw : Array.isArray(raw?.servers) ? raw.servers : [];
       setMcpServers(list);

@@ -15,6 +15,7 @@ import type { GetGitStatusResponse__Output } from '../gen/verdor/core/v1/GetGitS
 import type { ListDirectoryResponse__Output } from '../gen/verdor/core/v1/ListDirectoryResponse';
 import type { MentionCandidate__Output } from '../gen/verdor/core/v1/MentionCandidate';
 import type { ReadExternalFileResponse__Output } from '../gen/verdor/core/v1/ReadExternalFileResponse';
+import type { ReadSkillContentResponse__Output } from '../gen/verdor/core/v1/ReadSkillContentResponse';
 import type { ReadWorkspaceFileResponse__Output } from '../gen/verdor/core/v1/ReadWorkspaceFileResponse';
 import type { SkillInfo, SkillInfo__Output } from '../gen/verdor/core/v1/SkillInfo';
 import type { SlashCommandInfo__Output } from '../gen/verdor/core/v1/SlashCommandInfo';
@@ -38,6 +39,7 @@ export type {
   ListDirectoryResponse__Output,
   MentionCandidate__Output,
   ReadExternalFileResponse__Output,
+  ReadSkillContentResponse__Output,
   ReadWorkspaceFileResponse__Output,
   SkillInfo,
   SkillInfo__Output,
@@ -225,6 +227,38 @@ export interface UpdateSessionSkillsResult {
 }
 
 /**
+ * 只读预览已发现技能（`SKILL.md` 及参考文档）的请求参数（`design/0037`）。
+ */
+export interface ReadSkillContentInput {
+  readonly name: string;
+  readonly scope?: string;
+  readonly workspaceRoot?: string;
+  readonly sessionId?: string;
+  readonly projectId?: string;
+  readonly resourcePath?: string;
+}
+
+/**
+ * 归一化只读技能正文响应（兼容 Connect-Web 空 `references` 省略）。
+ */
+export function normalizeReadSkillContentResponse(
+  raw?: Partial<ReadSkillContentResponse__Output> | null,
+): ReadSkillContentResponse__Output {
+  return {
+    name: typeof raw?.name === 'string' ? raw.name : '',
+    resourcePath: typeof raw?.resourcePath === 'string' ? raw.resourcePath : 'SKILL.md',
+    content: typeof raw?.content === 'string' ? raw.content : '',
+    truncated: Boolean(raw?.truncated),
+    references: Array.isArray(raw?.references)
+      ? raw.references.filter((x): x is string => typeof x === 'string' && x.length > 0)
+      : [],
+    sourcePluginId: typeof raw?.sourcePluginId === 'string' ? raw.sourcePluginId : '',
+    sourceMarketId: typeof raw?.sourceMarketId === 'string' ? raw.sourceMarketId : '',
+    path: typeof raw?.path === 'string' ? raw.path : '',
+  };
+}
+
+/**
  * 将单条原始技能元信息归一化为字段齐备的 {@link SkillInfo__Output}。
  *
  * @remarks
@@ -240,6 +274,8 @@ export function normalizeSkillInfo(
     path: typeof raw?.path === 'string' ? raw.path : '',
     enabled: Boolean(raw?.enabled),
     hasReferences: Boolean(raw?.hasReferences),
+    sourcePluginId: typeof raw?.sourcePluginId === 'string' ? raw.sourcePluginId : '',
+    sourceMarketId: typeof raw?.sourceMarketId === 'string' ? raw.sourceMarketId : '',
   };
 }
 

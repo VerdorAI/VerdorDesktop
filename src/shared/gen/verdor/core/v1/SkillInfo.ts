@@ -8,6 +8,8 @@ export interface SkillInfo {
   'path'?: (string);
   'enabled'?: (boolean);
   'hasReferences'?: (boolean);
+  'sourcePluginId'?: (string);
+  'sourceMarketId'?: (string);
 }
 
 export interface SkillInfo__Output {
@@ -17,4 +19,6 @@ export interface SkillInfo__Output {
   'path': (string);
   'enabled': (boolean);
   'hasReferences': (boolean);
+  'sourcePluginId': (string);
+  'sourceMarketId': (string);
 }

@@ -1,0 +1,1376 @@
+/**
+ * `[Renderer]` 市场右侧全高浮动详情卡（`Market RSide`，对应 `design/0037` §3.3）。
+ *
+ * @remarks
+ * 根据当前选中实体上下文渲染六类详情面板：
+ * 1. `catalog`：市场条目 `OVERVIEW.md`、能力与权限清单、T0–T3 风险等级、内联预审与 Write-Only 凭据安装；
+ * 2. `plugin`：已安装插件详情、信任审批、一键检查/执行更新、行内二次确认卸载；
+ * 3. `mcp`：MCP 实时连接态、已发现工具清单、失败详情折叠区、重连/编辑/删除；
+ * 4. `mcp_create` / `mcp_edit`：自定义 MCP 新增或局部更新表单；
+ * 5. `skill`：只读渲染 `SKILL.md` 及可选 `references/` 附加说明；
+ * 6. `source` / `source_create`：市场源同步状态详情、新增与移除自定义源。
+ */
+
+import * as React from 'react';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  ArrowUpCircle,
+  BookOpen,
+  CheckCircle2,
+  Download,
+  ExternalLink,
+  FileText,
+  Globe,
+  Loader2,
+  Maximize2,
+  Minimize2,
+  Package,
+  Pencil,
+  Plug,
+  RefreshCw,
+  ShieldAlert,
+  ShieldCheck,
+  Trash2,
+  Wrench,
+  X,
+} from 'lucide-react';
+import { VerdorMarkdown } from '@/components/markdown';
+import { Button } from '@/components/ui/button';
+import { PluginTrustCard } from '@/features/plugins';
+import { cn } from '@/lib/utils';
+import {
+  buildMarketItemKey,
+  buildSkillPreviewKey,
+  useMarketStore,
+  type MarketSelection,
+} from '@/stores/market.store';
+import { usePluginStore } from '@/stores/plugin.store';
+import { useUiStore } from '@/stores/ui.store';
+import { MarketMcpForm, MarketSourceForm } from './MarketForms';
+import {
+  formatMarketKindLabel,
+  formatMcpTransportLabel,
+  formatPermissionLabel,
+  formatRuntimeKindLabel,
+  formatSizeBytes,
+  formatSyncTimestamp,
+  getMcpStatusMeta,
+  getTrustTierMeta,
+  getVerificationBadgeMeta,
+  isUntrustedPlugin,
+} from './marketHelpers';
+
+// ==============================
+// 导出属性契约与组件实现
+// ==============================
+
+export interface MarketRSideProps {
+  readonly selection: MarketSelection;
+  readonly workspaceRoot: string;
+  readonly wideRead: boolean;
+  readonly isMobile: boolean;
+  readonly onToggleWideRead: () => void;
+  readonly onClose: () => void;
+  readonly onSelect: (next: MarketSelection | null) => void;
+}
+
+/**
+ * `[Renderer]` 市场右侧详情内容面板（置于浮动圆角卡容器内）。
+ */
+export const MarketRSide: React.FC<MarketRSideProps> = ({
+  selection,
+  workspaceRoot,
+  wideRead,
+  isMobile,
+  onToggleWideRead,
+  onClose,
+  onSelect,
+}) => {
+  const pushToast = useUiStore((s) => s.pushToast);
+
+  const plugins = usePluginStore((s) => s.plugins);
+  const updateImportedPlugin = usePluginStore((s) => s.updateImportedPlugin);
+  const uninstallPlugin = usePluginStore((s) => s.uninstallPlugin);
+
+  const sources = useMarketStore((s) => s.sources);
+  const detailByKey = useMarketStore((s) => s.detailByKey);
+  const detailLoadingKey = useMarketStore((s) => s.detailLoadingKey);
+  const detailError = useMarketStore((s) => s.detailError);
+  const inspection = useMarketStore((s) => s.inspection);
+  const inspectLoading = useMarketStore((s) => s.inspectLoading);
+  const inspectError = useMarketStore((s) => s.inspectError);
+  const installing = useMarketStore((s) => s.installing);
+  const updates = useMarketStore((s) => s.updates);
+  const mcpServers = useMarketStore((s) => s.mcpServers);
+  const reconnectingMcpName = useMarketStore((s) => s.reconnectingMcpName);
+  const skillContentByKey = useMarketStore((s) => s.skillContentByKey);
+  const skillContentLoadingKey = useMarketStore((s) => s.skillContentLoadingKey);
+  const skillContentError = useMarketStore((s) => s.skillContentError);
+
+  const loadItemDetail = useMarketStore((s) => s.loadItemDetail);
+  const inspectItem = useMarketStore((s) => s.inspectItem);
+  const clearInspection = useMarketStore((s) => s.clearInspection);
+  const installItem = useMarketStore((s) => s.installItem);
+  const upsertMcpServer = useMarketStore((s) => s.upsertMcpServer);
+  const deleteMcpServer = useMarketStore((s) => s.deleteMcpServer);
+  const reconnectMcpServer = useMarketStore((s) => s.reconnectMcpServer);
+  const loadSkillContent = useMarketStore((s) => s.loadSkillContent);
+  const loadSources = useMarketStore((s) => s.loadSources);
+  const upsertSource = useMarketStore((s) => s.upsertSource);
+  const removeSource = useMarketStore((s) => s.removeSource);
+
+  // 内联安装预审、凭据输入与危险操作二次确认局部态
+  const [envInputs, setEnvInputs] = React.useState<Record<string, string>>({});
+  const [approveT3, setApproveT3] = React.useState(false);
+  const [installError, setInstallError] = React.useState<string | null>(null);
+  const [confirmDanger, setConfirmDanger] = React.useState(false);
+  const [dangerBusy, setDangerBusy] = React.useState(false);
+  const [pluginActionBusy, setPluginActionBusy] = React.useState(false);
+  const [selectedSkillRefPath, setSelectedSkillRefPath] = React.useState<string>('');
+  const [activeSkillRefContent, setActiveSkillRefContent] = React.useState<string | null>(null);
+
+  // 切换选中条目时重置内联表单态与预审态，并自动拉取详情
+  const selectionSignature = JSON.stringify(selection);
+  React.useEffect(() => {
+    setEnvInputs({});
+    setApproveT3(false);
+    setInstallError(null);
+    setConfirmDanger(false);
+    setDangerBusy(false);
+    setSelectedSkillRefPath('');
+    setActiveSkillRefContent(null);
+    clearInspection();
+
+    if (selection.kind === 'catalog') {
+      void loadItemDetail(selection.sourceId, selection.listingId);
+    } else if (selection.kind === 'skill') {
+      void loadSkillContent({
+        workspaceRoot,
+        name: selection.name,
+        scope: selection.scope,
+      });
+    }
+  }, [selectionSignature]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 计算页头标题
+  const headerMeta = React.useMemo(() => {
+    switch (selection.kind) {
+      case 'catalog': {
+        const key = buildMarketItemKey(selection.sourceId, selection.listingId);
+        const detail = detailByKey[key];
+        return {
+          title: detail?.summary.displayName || selection.listingId,
+          subtitle: '扩展详情',
+          icon: <Package className="size-4 text-primary" strokeWidth={1.75} />,
+        };
+      }
+      case 'plugin': {
+        const plugin = plugins.find((p) => p.pluginId === selection.pluginId);
+        return {
+          title: plugin?.displayName || selection.pluginId,
+          subtitle: '已安装插件',
+          icon: <Package className="size-4 text-primary" strokeWidth={1.75} />,
+        };
+      }
+      case 'mcp':
+        return {
+          title: selection.name,
+          subtitle: 'MCP 工具服务',
+          icon: <Plug className="size-4 text-primary" strokeWidth={1.75} />,
+        };
+      case 'mcp_create':
+        return {
+          title: '添加自定义 MCP 服务',
+          subtitle: 'MCP 工具服务',
+          icon: <Plug className="size-4 text-primary" strokeWidth={1.75} />,
+        };
+      case 'mcp_edit':
+        return {
+          title: `编辑 ${selection.name}`,
+          subtitle: 'MCP 工具服务',
+          icon: <Plug className="size-4 text-primary" strokeWidth={1.75} />,
+        };
+      case 'skill':
+        return {
+          title: selection.name,
+          subtitle: '托管技能说明',
+          icon: <BookOpen className="size-4 text-primary" strokeWidth={1.75} />,
+        };
+      case 'source': {
+        const src = sources.find((s) => s.id === selection.sourceId);
+        return {
+          title: src?.name || selection.sourceId,
+          subtitle: '市场源配置',
+          icon: <Globe className="size-4 text-primary" strokeWidth={1.75} />,
+        };
+      }
+      case 'source_create':
+        return {
+          title: '添加自定义市场源',
+          subtitle: '市场源配置',
+          icon: <Globe className="size-4 text-primary" strokeWidth={1.75} />,
+        };
+    }
+  }, [detailByKey, plugins, selection, sources]);
+
+  // ------------------------------
+  // 1. 市场目录条目详情 + 预审安装
+  // ------------------------------
+  const renderCatalogDetail = () => {
+    if (selection.kind !== 'catalog') return null;
+    const key = buildMarketItemKey(selection.sourceId, selection.listingId);
+    const detail = detailByKey[key];
+    const isLoading = detailLoadingKey === key;
+
+    if (isLoading && !detail) {
+      return (
+        <div className="flex items-center justify-center gap-2 py-16 text-[13px] text-muted-foreground">
+          <Loader2 className="size-4 animate-spin text-primary" strokeWidth={1.75} />
+          <span>正在加载扩展详情…</span>
+        </div>
+      );
+    }
+
+    if (detailError && !detail) {
+      return (
+        <div
+          role="alert"
+          className="space-y-2 rounded-lg border border-destructive/30 bg-destructive/8 p-4 text-[12.5px]"
+        >
+          <div className="font-medium text-destructive">无法加载该扩展详情</div>
+          <p className="text-muted-foreground">{detailError}</p>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => void loadItemDetail(selection.sourceId, selection.listingId, true)}
+          >
+            重试
+          </Button>
+        </div>
+      );
+    }
+
+    if (!detail) return null;
+
+    const summary = detail.summary;
+    const tierMeta = getTrustTierMeta(summary.trustTier);
+    const badgeMeta = getVerificationBadgeMeta(summary.verificationBadge);
+
+    const handleStartInspect = async () => {
+      setInstallError(null);
+      setApproveT3(false);
+      await inspectItem(summary.sourceId, summary.listingId, summary.latestVersion);
+    };
+
+    const handleConfirmInstall = async () => {
+      if (!inspection) return;
+      if (inspection.requiresExecutionApproval && !approveT3) {
+        setInstallError('该扩展需要在本机执行命令，请先勾选下方风险确认后再安装。');
+        return;
+      }
+      const missingRequired = inspection.envRequirements.filter(
+        (req) => req.required && !req.isSet && !(envInputs[req.name] ?? '').trim(),
+      );
+      if (missingRequired.length > 0) {
+        setInstallError(
+          `请先填写必填配置项：${missingRequired.map((r) => r.name).join('、')}`,
+        );
+        return;
+      }
+      const cleanEnv: Record<string, string> = {};
+      for (const [k, v] of Object.entries(envInputs)) {
+        if (v.trim()) cleanEnv[k] = v.trim();
+      }
+      setInstallError(null);
+      try {
+        const res = await installItem(
+          {
+            sourceId: inspection.sourceId,
+            listingId: inspection.listingId,
+            version: inspection.version,
+            pluginId: inspection.suggestedPluginId,
+            expectedSha256: inspection.selectedArtifact?.sha256 ?? '',
+            approvedPermissions: [...inspection.permissions],
+            approveExecution: !inspection.requiresExecutionApproval || approveT3,
+            envValues: cleanEnv,
+            overwriteExisting: summary.installed,
+          },
+          workspaceRoot,
+        );
+        pushToast(`已安装「${res.plugin.displayName || res.plugin.pluginId}」`);
+        onSelect({ kind: 'plugin', pluginId: res.plugin.pluginId });
+      } catch (err) {
+        setInstallError(err instanceof Error ? err.message : '安装失败，请稍后重试');
+      }
+    };
+
+    return (
+      <div data-slot="market-rside-catalog" className="space-y-5">
+        {/* 头部元信息与主操作按钮 */}
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span
+              className={cn(
+                'inline-flex items-center gap-1 rounded-sm border px-2 py-0.5 text-[11px] font-medium',
+                badgeMeta.badgeClass,
+              )}
+            >
+              <ShieldCheck className="size-3" strokeWidth={1.75} />
+              <span>{badgeMeta.label}</span>
+            </span>
+            <span
+              className={cn(
+                'inline-flex items-center rounded-sm border px-2 py-0.5 text-[11px] font-medium',
+                tierMeta.badgeClass,
+              )}
+            >
+              {tierMeta.label}
+            </span>
+            <span className="rounded-sm bg-secondary px-2 py-0.5 text-[11px] text-muted-foreground">
+              {formatMarketKindLabel(summary.kind)}
+            </span>
+            {summary.latestVersion ? (
+              <span className="font-mono text-[11px] text-muted-foreground">
+                v{summary.latestVersion}
+              </span>
+            ) : null}
+          </div>
+
+          <p className="text-[13px] leading-relaxed text-foreground/90 select-text">
+            {summary.summary}
+          </p>
+
+          <div className="flex flex-wrap items-center gap-2 text-[11.5px] text-muted-foreground">
+            <span>作者：{summary.author || '社区维护者'}</span>
+            {detail.license ? <span>· 协议：{detail.license}</span> : null}
+            <span>· 来源：{summary.sourceId}</span>
+          </div>
+
+          {/* 安全撤回告警 */}
+          {summary.yanked || detail.advisoryReason ? (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-lg border border-destructive/35 bg-destructive/8 p-3 text-[12px] text-destructive"
+            >
+              <ShieldAlert className="mt-0.5 size-4 shrink-0" strokeWidth={1.75} />
+              <div className="space-y-0.5">
+                <div className="font-medium">安全通告</div>
+                <div>{detail.advisoryReason || '该版本已被市场源标记撤回，不建议继续安装。'}</div>
+              </div>
+            </div>
+          ) : null}
+
+          {/* 主行动按钮带 */}
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            {summary.installed && !summary.updateAvailable ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                data-slot="market-rside-view-installed-btn"
+                onClick={() =>
+                  onSelect({
+                    kind: 'plugin',
+                    pluginId: summary.installedPluginId || summary.listingId,
+                  })
+                }
+              >
+                <CheckCircle2 className="size-3.5 text-primary" strokeWidth={1.75} />
+                <span>已安装 · 管理此扩展</span>
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                size="sm"
+                disabled={inspectLoading || installing || summary.yanked}
+                data-slot="market-rside-install-btn"
+                onClick={() => void handleStartInspect()}
+              >
+                {inspectLoading ? (
+                  <Loader2 className="size-3.5 animate-spin" strokeWidth={1.75} />
+                ) : (
+                  <Download className="size-3.5" strokeWidth={1.75} />
+                )}
+                <span>
+                  {summary.updateAvailable
+                    ? `升级至 v${summary.latestVersion}`
+                    : inspectLoading
+                      ? '正在安全预审…'
+                      : '安装到当前设备'}
+                </span>
+              </Button>
+            )}
+
+            {detail.homepage ? (
+              <a
+                href={detail.homepage}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex h-8 items-center gap-1 rounded-md border border-border px-2.5 text-[12px] text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
+              >
+                <ExternalLink className="size-3.5" strokeWidth={1.75} />
+                <span>主页</span>
+              </a>
+            ) : null}
+          </div>
+        </div>
+
+        {/* 内联安全预审与安装确认面板 */}
+        {inspectError ? (
+          <div
+            role="alert"
+            className="rounded-lg border border-destructive/30 bg-destructive/8 p-3 text-[12px] text-destructive"
+          >
+            预审失败：{inspectError}
+          </div>
+        ) : null}
+
+        {inspection ? (
+          <section
+            data-slot="market-rside-preflight"
+            className="space-y-3 rounded-lg border border-primary/35 bg-primary/5 p-3.5 text-[12.5px]"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="font-semibold text-foreground">安装前安全确认</div>
+              <button
+                type="button"
+                onClick={clearInspection}
+                className="text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:text-foreground"
+              >
+                取消
+              </button>
+            </div>
+
+            <div className="space-y-1 text-[12px] text-muted-foreground">
+              <div>
+                版本：<span className="font-mono text-foreground">v{inspection.version}</span>
+                {inspection.selectedArtifact ? (
+                  <span>
+                    {' '}
+                    · 体积：{formatSizeBytes(inspection.selectedArtifact.sizeBytes)}
+                  </span>
+                ) : null}
+              </div>
+              {inspection.selectedArtifact?.sha256 ? (
+                <div className="truncate font-mono text-[11px] select-text">
+                  校验指纹：{inspection.selectedArtifact.sha256.slice(0, 20)}…
+                </div>
+              ) : null}
+            </div>
+
+            {inspection.compatWarnings.length > 0 ? (
+              <div className="rounded-md border border-[var(--verdor-amber)]/35 bg-[var(--verdor-amber)]/10 p-2.5 text-[11.5px] text-foreground">
+                {inspection.compatWarnings.map((w, i) => (
+                  <div key={i}>• {w}</div>
+                ))}
+              </div>
+            ) : null}
+
+            {inspection.permissions.length > 0 ? (
+              <div className="space-y-1">
+                <div className="text-[11.5px] font-medium text-foreground">申请权限</div>
+                <ul className="space-y-1 text-[11.5px] text-muted-foreground">
+                  {inspection.permissions.map((perm) => (
+                    <li key={perm} className="flex items-center gap-1.5">
+                      <span className="size-1 rounded-full bg-primary" />
+                      <span>{formatPermissionLabel(perm)}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+
+            {/* Write-Only 环境变量输入框 */}
+            {inspection.envRequirements.length > 0 ? (
+              <div className="space-y-2">
+                <div className="text-[11.5px] font-medium text-foreground">
+                  所需凭据与环境变量（加密隔离保存，不回显）
+                </div>
+                {inspection.envRequirements.map((req) => (
+                  <div key={req.name} className="space-y-1">
+                    <label className="flex items-center justify-between text-[11.5px] text-foreground">
+                      <span className="font-mono">{req.name}</span>
+                      <span className="text-[10.5px] text-muted-foreground">
+                        {req.isSet ? '已配置（留空沿用）' : req.required ? '必填' : '可选'}
+                      </span>
+                    </label>
+                    <input
+                      type="password"
+                      value={envInputs[req.name] ?? ''}
+                      onChange={(e) =>
+                        setEnvInputs((prev) => ({ ...prev, [req.name]: e.target.value }))
+                      }
+                      placeholder={req.defaultValue || `输入 ${req.name}`}
+                      className="h-8 w-full rounded-md border border-border bg-background px-2.5 font-mono text-[12px] text-foreground select-text focus:border-primary/70 focus:outline-none"
+                    />
+                  </div>
+                ))}
+              </div>
+            ) : null}
+
+            {/* T3 本机执行风险显式勾选 */}
+            {inspection.requiresExecutionApproval ? (
+              <label className="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/8 p-2.5 text-[12px] text-foreground cursor-pointer">
+                <input
+                  type="checkbox"
+                  data-slot="market-preflight-t3-checkbox"
+                  checked={approveT3}
+                  onChange={(e) => setApproveT3(e.target.checked)}
+                  className="mt-0.5 size-3.5 accent-[var(--destructive)]"
+                />
+                <span>
+                  我已核对发布来源，允许此扩展在当前设备上运行本机命令或脚本进程（T3 级权限）。
+                </span>
+              </label>
+            ) : null}
+
+            {installError ? (
+              <div role="alert" className="text-[12px] text-destructive">
+                {installError}
+              </div>
+            ) : null}
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <Button type="button" variant="outline" size="sm" onClick={clearInspection}>
+                取消
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                disabled={installing || (inspection.requiresExecutionApproval && !approveT3)}
+                data-slot="market-preflight-confirm-install"
+                onClick={() => void handleConfirmInstall()}
+              >
+                {installing ? (
+                  <Loader2 className="size-3.5 animate-spin" strokeWidth={1.75} />
+                ) : (
+                  <Download className="size-3.5" strokeWidth={1.75} />
+                )}
+                <span>{installing ? '正在验证并安装…' : '确认安装'}</span>
+              </Button>
+            </div>
+          </section>
+        ) : null}
+
+        {/* 风险说明条 */}
+        <div className="rounded-lg border border-border/80 bg-secondary/40 p-3 text-[12px] text-muted-foreground">
+          <div className="font-medium text-foreground">{tierMeta.label}</div>
+          <p className="mt-0.5 leading-relaxed">{tierMeta.description}</p>
+        </div>
+
+        {/* 权限与能力清单 */}
+        {detail.permissions.length > 0 || detail.mcpServers.length > 0 ? (
+          <section className="space-y-2 rounded-lg border border-border/80 bg-background/50 p-3.5">
+            <div className="text-[12px] font-semibold text-foreground">权限与接入能力</div>
+            {detail.permissions.length > 0 ? (
+              <div className="flex flex-wrap gap-1.5">
+                {detail.permissions.map((perm) => (
+                  <span
+                    key={perm}
+                    className="rounded-sm border border-border bg-card px-2 py-0.5 text-[11px] text-muted-foreground"
+                  >
+                    {formatPermissionLabel(perm)}
+                  </span>
+                ))}
+              </div>
+            ) : null}
+            {detail.mcpServers.length > 0 ? (
+              <div className="space-y-1 pt-1 text-[11.5px] text-muted-foreground">
+                <div className="font-medium text-foreground">内置 MCP 工具服务</div>
+                {detail.mcpServers.map((srv) => (
+                  <div key={srv.id} className="flex items-center gap-2 font-mono text-[11px]">
+                    <Plug className="size-3 text-primary" strokeWidth={1.75} />
+                    <span>{srv.name || srv.id}</span>
+                    <span className="text-muted-foreground/75">({srv.transport})</span>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+          </section>
+        ) : null}
+
+        {/* OVERVIEW.md 正文渲染 */}
+        <section className="space-y-2 border-t border-border/75 pt-4">
+          <div className="text-[12px] font-semibold text-foreground">扩展介绍</div>
+          {detail.overviewMarkdown ? (
+            <div className="select-text text-[13px] leading-relaxed">
+              <VerdorMarkdown content={detail.overviewMarkdown} profile="file-reader" />
+            </div>
+          ) : (
+            <p className="text-[12.5px] text-muted-foreground">
+              该扩展未附带详细介绍文档。
+            </p>
+          )}
+        </section>
+      </div>
+    );
+  };
+
+  // ------------------------------
+  // 2. 已安装插件治理详情
+  // ------------------------------
+  const renderPluginDetail = () => {
+    if (selection.kind !== 'plugin') return null;
+    const plugin = plugins.find((p) => p.pluginId === selection.pluginId);
+    if (!plugin) {
+      return (
+        <div className="py-10 text-center text-[12.5px] text-muted-foreground">
+          未找到该插件，可能已被卸载。
+        </div>
+      );
+    }
+
+    const updateEntry = updates.find((u) => u.pluginId === plugin.pluginId);
+    const untrusted = isUntrustedPlugin(plugin);
+    const canUninstall = plugin.source !== 'builtin';
+    const isMarketPlugin = Boolean(plugin.marketOrigin);
+    const isImportedPlugin = Boolean(plugin.origin && plugin.origin.ecosystem !== 'unspecified');
+
+    const handleCheckOrUpdate = async () => {
+      if (pluginActionBusy) return;
+      if (isMarketPlugin && plugin.marketOrigin) {
+        onSelect({
+          kind: 'catalog',
+          sourceId: plugin.marketOrigin.sourceId,
+          listingId: plugin.marketOrigin.listingId,
+        });
+        return;
+      }
+      if (!isImportedPlugin) return;
+      setPluginActionBusy(true);
+      try {
+        const res = await updateImportedPlugin({
+          pluginId: plugin.pluginId,
+          checkOnly: false,
+          approveExecution: true,
+        });
+        if (res.updated) {
+          pushToast(`已更新「${plugin.displayName || plugin.pluginId}」`);
+        } else if (!res.updateAvailable) {
+          pushToast(`「${plugin.displayName || plugin.pluginId}」已是最新版本`);
+        }
+      } catch (err) {
+        pushToast(err instanceof Error ? err.message : '检查更新失败', 'error');
+      } finally {
+        setPluginActionBusy(false);
+      }
+    };
+
+    const handleUninstall = async () => {
+      setDangerBusy(true);
+      try {
+        const res = await uninstallPlugin({ pluginId: plugin.pluginId, purgeData: false });
+        if (res.removed) {
+          pushToast(`已卸载「${plugin.displayName || plugin.pluginId}」`);
+          onSelect(null);
+        }
+      } catch (err) {
+        pushToast(err instanceof Error ? err.message : '卸载失败', 'error');
+      } finally {
+        setDangerBusy(false);
+        setConfirmDanger(false);
+      }
+    };
+
+    return (
+      <div data-slot="market-rside-plugin" className="space-y-4 text-[12.5px]">
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="rounded-sm bg-secondary px-2 py-0.5 text-[11px] text-muted-foreground">
+              {formatRuntimeKindLabel(plugin.runtimeKind)}
+            </span>
+            {plugin.version ? (
+              <span className="font-mono text-[11px] text-muted-foreground">
+                v{plugin.version}
+              </span>
+            ) : null}
+            <span
+              className={cn(
+                'rounded-sm border px-2 py-0.5 text-[11px] font-medium',
+                untrusted
+                  ? 'border-[var(--verdor-amber)]/35 bg-[var(--verdor-amber)]/10 text-[var(--verdor-amber)]'
+                  : plugin.enabled
+                    ? 'border-primary/30 bg-primary/10 text-primary'
+                    : 'border-border bg-secondary text-muted-foreground',
+              )}
+            >
+              {untrusted ? '待确认信任' : plugin.enabled ? '已启用' : '已停用'}
+            </span>
+          </div>
+
+          {plugin.description ? (
+            <p className="leading-relaxed text-foreground/90 select-text">{plugin.description}</p>
+          ) : null}
+        </div>
+
+        {untrusted ? <PluginTrustCard plugin={plugin} /> : null}
+
+        {plugin.marketOrigin ? (
+          <div className="space-y-1 rounded-lg border border-border/80 bg-secondary/35 p-3 text-[12px]">
+            <div className="font-medium text-foreground">市场安装来源</div>
+            <div className="text-muted-foreground">
+              来源：{plugin.marketOrigin.sourceId} · 条目：{plugin.marketOrigin.listingId}
+            </div>
+            {plugin.marketOrigin.installedVersion ? (
+              <div className="font-mono text-[11.5px] text-muted-foreground">
+                已安装版本：v{plugin.marketOrigin.installedVersion}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+
+        {updateEntry?.yanked ? (
+          <div
+            role="alert"
+            className="flex items-start gap-2 rounded-lg border border-destructive/35 bg-destructive/8 p-3 text-[12px] text-destructive"
+          >
+            <AlertTriangle className="mt-0.5 size-4 shrink-0" strokeWidth={1.75} />
+            <div>
+              <div className="font-medium">安全撤回提醒</div>
+              <div>{updateEntry.advisoryReason || '该版本已被市场源撤回，建议立即升级或卸载。'}</div>
+            </div>
+          </div>
+        ) : null}
+
+        {plugin.permissions.length > 0 ? (
+          <div className="space-y-1.5 rounded-lg border border-border/80 bg-background/50 p-3">
+            <div className="text-[12px] font-medium text-foreground">已声明权限</div>
+            <div className="flex flex-wrap gap-1.5">
+              {plugin.permissions.map((perm) => (
+                <span
+                  key={perm}
+                  className="rounded-sm border border-border bg-card px-2 py-0.5 text-[11px] text-muted-foreground"
+                >
+                  {formatPermissionLabel(perm)}
+                </span>
+              ))}
+            </div>
+          </div>
+        ) : null}
+
+        {plugin.lastError ? (
+          <details className="rounded-lg border border-destructive/30 bg-destructive/8 p-3 text-[12px]">
+            <summary className="cursor-pointer font-medium text-destructive select-none">
+              运行异常详情
+            </summary>
+            <pre className="mt-2 max-h-32 overflow-auto whitespace-pre-wrap break-all rounded-md border border-border bg-background/80 p-2 font-mono text-[11px] text-foreground select-text">
+              {plugin.lastError}
+            </pre>
+          </details>
+        ) : null}
+
+        <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
+          {isMarketPlugin || isImportedPlugin ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={pluginActionBusy}
+              onClick={() => void handleCheckOrUpdate()}
+            >
+              <ArrowUpCircle className="size-3.5" strokeWidth={1.75} />
+              <span>
+                {updateEntry?.updateAvailable
+                  ? `更新至 v${updateEntry.latestVersion}`
+                  : isMarketPlugin
+                    ? '查看市场页 / 更新'
+                    : '检查更新'}
+              </span>
+            </Button>
+          ) : null}
+
+          {canUninstall && !confirmDanger ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              data-slot="market-plugin-uninstall-trigger"
+              onClick={() => setConfirmDanger(true)}
+              className="text-destructive hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive"
+            >
+              <Trash2 className="size-3.5" strokeWidth={1.75} />
+              <span>卸载扩展</span>
+            </Button>
+          ) : null}
+        </div>
+
+        {/* 行内二次确认卸载 */}
+        {confirmDanger ? (
+          <div
+            data-slot="market-plugin-uninstall-confirm"
+            className="space-y-2.5 rounded-lg border border-destructive/35 bg-destructive/8 p-3"
+          >
+            <div className="font-medium text-destructive">
+              确认卸载「{plugin.displayName || plugin.pluginId}」？
+            </div>
+            <p className="text-[12px] text-muted-foreground">
+              卸载后将立即停用其提供的工具、技能与界面扩展，可随时从市场重新安装。
+            </p>
+            <div className="flex items-center justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setConfirmDanger(false)}
+              >
+                取消
+              </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                size="sm"
+                disabled={dangerBusy}
+                data-slot="market-plugin-uninstall-confirm-btn"
+                onClick={() => void handleUninstall()}
+              >
+                {dangerBusy ? <Loader2 className="size-3.5 animate-spin" strokeWidth={1.75} /> : null}
+                <span>确认卸载</span>
+              </Button>
+            </div>
+          </div>
+        ) : null}
+      </div>
+    );
+  };
+
+  // ------------------------------
+  // 3. MCP 详情 / 新增 / 编辑
+  // ------------------------------
+  const renderMcpDetail = () => {
+    if (selection.kind === 'mcp_create') {
+      return (
+        <MarketMcpForm
+          onSubmit={async (input) => {
+            const saved = await upsertMcpServer(input);
+            pushToast(`已添加 MCP 服务「${saved.name}」`);
+            onSelect({ kind: 'mcp', name: saved.name });
+          }}
+          onCancel={onClose}
+        />
+      );
+    }
+
+    if (selection.kind === 'mcp_edit') {
+      const existing = mcpServers.find((s) => s.name === selection.name);
+      return (
+        <MarketMcpForm
+          existing={existing}
+          onSubmit={async (input) => {
+            const saved = await upsertMcpServer(input);
+            pushToast(`已更新 MCP 服务「${saved.name}」`);
+            onSelect({ kind: 'mcp', name: saved.name });
+          }}
+          onCancel={() => onSelect({ kind: 'mcp', name: selection.name })}
+        />
+      );
+    }
+
+    if (selection.kind !== 'mcp') return null;
+    const server = mcpServers.find((s) => s.name === selection.name);
+    if (!server) {
+      return (
+        <div className="py-10 text-center text-[12.5px] text-muted-foreground">
+          未找到该 MCP 服务，可能已被移除。
+        </div>
+      );
+    }
+
+    const statusMeta = getMcpStatusMeta(server);
+    const isPluginManaged = server.originKind === 'plugin';
+    const isReconnecting = reconnectingMcpName === server.name;
+
+    const handleDeleteMcp = async () => {
+      setDangerBusy(true);
+      try {
+        await deleteMcpServer(server.name);
+        pushToast(`已移除 MCP 服务「${server.name}」`);
+        onSelect(null);
+      } catch (err) {
+        pushToast(err instanceof Error ? err.message : '删除失败', 'error');
+      } finally {
+        setDangerBusy(false);
+        setConfirmDanger(false);
+      }
+    };
+
+    return (
+      <div data-slot="market-rside-mcp" className="space-y-4 text-[12.5px]">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="inline-flex items-center gap-1.5 rounded-sm border border-border bg-secondary px-2 py-0.5 text-[11.5px]">
+            <span className={cn('size-2 rounded-full', statusMeta.dotClass)} />
+            <span className={statusMeta.textClass}>{statusMeta.label}</span>
+          </span>
+          <span className="rounded-sm bg-secondary px-2 py-0.5 text-[11px] text-muted-foreground">
+            {formatMcpTransportLabel(server.transport)}
+          </span>
+          {isPluginManaged ? (
+            <button
+              type="button"
+              onClick={() =>
+                server.sourcePluginId &&
+                onSelect({ kind: 'plugin', pluginId: server.sourcePluginId })
+              }
+              className="rounded-sm border border-primary/30 bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/15"
+            >
+              来自插件：{server.sourcePluginId}
+            </button>
+          ) : (
+            <span className="rounded-sm border border-border bg-secondary px-2 py-0.5 text-[11px] text-muted-foreground">
+              自定义配置
+            </span>
+          )}
+        </div>
+
+        {/* 运行态摘要（零密钥明文） */}
+        <div className="space-y-1.5 rounded-lg border border-border/80 bg-secondary/35 p-3 text-[12px]">
+          <div className="text-[12px] text-foreground">
+            传输方式：{formatMcpTransportLabel(server.transport)}
+          </div>
+          {server.target ? (
+            <div className="break-all font-mono text-[11.5px] text-muted-foreground select-text">
+              目标：{server.target}
+            </div>
+          ) : null}
+          <div className="text-[11.5px] text-muted-foreground">
+            已发现工具：{server.toolCount} 项
+          </div>
+        </div>
+
+        {server.lastError ? (
+          <details
+            open
+            className="rounded-lg border border-destructive/30 bg-destructive/8 p-3 text-[12px]"
+          >
+            <summary className="cursor-pointer font-medium text-destructive select-none">
+              最近一次连接异常
+            </summary>
+            <pre className="mt-2 max-h-28 overflow-auto whitespace-pre-wrap break-all rounded-md border border-border bg-background/80 p-2 font-mono text-[11px] text-foreground select-text">
+              {server.lastError}
+            </pre>
+          </details>
+        ) : null}
+
+        {/* 操作按钮 */}
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={isReconnecting || !server.enabled}
+            onClick={() =>
+              void reconnectMcpServer(server.name)
+                .then(() => pushToast(`已重新探测 MCP 服务「${server.name}」`))
+                .catch((err) => pushToast(err instanceof Error ? err.message : '重连失败', 'error'))
+            }
+          >
+            <RefreshCw
+              className={cn('size-3.5', isReconnecting && 'animate-spin')}
+              strokeWidth={1.75}
+            />
+            <span>{isReconnecting ? '重连中…' : '重新连接'}</span>
+          </Button>
+
+          {!isPluginManaged ? (
+            <>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => onSelect({ kind: 'mcp_edit', name: server.name })}
+              >
+                <Pencil className="size-3.5" strokeWidth={1.75} />
+                <span>编辑配置</span>
+              </Button>
+              {!confirmDanger ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setConfirmDanger(true)}
+                  className="text-destructive hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive"
+                >
+                  <Trash2 className="size-3.5" strokeWidth={1.75} />
+                  <span>删除</span>
+                </Button>
+              ) : null}
+            </>
+          ) : null}
+        </div>
+
+        {confirmDanger ? (
+          <div className="space-y-2.5 rounded-lg border border-destructive/35 bg-destructive/8 p-3">
+            <div className="font-medium text-destructive">确认删除 MCP 服务「{server.name}」？</div>
+            <div className="flex items-center justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setConfirmDanger(false)}
+              >
+                取消
+              </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                size="sm"
+                disabled={dangerBusy}
+                onClick={() => void handleDeleteMcp()}
+              >
+                确认删除
+              </Button>
+            </div>
+          </div>
+        ) : null}
+
+        {/* 工具清单 */}
+        <section className="space-y-2 border-t border-border/75 pt-4">
+          <div className="flex items-center justify-between text-[12px] font-semibold text-foreground">
+            <span className="inline-flex items-center gap-1.5">
+              <Wrench className="size-3.5 text-primary" strokeWidth={1.75} />
+              <span>已提供工具</span>
+            </span>
+            <span className="tabular font-mono text-[11px] font-normal text-muted-foreground">
+              {server.tools.length} 项
+            </span>
+          </div>
+
+          {server.tools.length === 0 ? (
+            <p className="text-[12px] text-muted-foreground">
+              {server.enabled
+                ? '暂未发现工具列表，可点击上方「重新连接」主动探测。'
+                : '该服务当前处于停用状态。'}
+            </p>
+          ) : (
+            <div className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-background/50">
+              {server.tools.map((tool) => (
+                <div key={tool.name} className="space-y-0.5 px-3 py-2.5">
+                  <div className="font-mono text-[12px] font-medium text-foreground select-text">
+                    {tool.name}
+                  </div>
+                  {tool.description ? (
+                    <p className="text-[11.5px] leading-relaxed text-muted-foreground select-text">
+                      {tool.description}
+                    </p>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      </div>
+    );
+  };
+
+  // ------------------------------
+  // 4. 技能 SKILL.md 只读预览
+  // ------------------------------
+  const renderSkillDetail = () => {
+    if (selection.kind !== 'skill') return null;
+    const key = buildSkillPreviewKey(selection.scope, selection.name);
+    const preview = skillContentByKey[key];
+    const isLoading = skillContentLoadingKey === key;
+
+    const handleSelectReference = async (refPath: string) => {
+      setSelectedSkillRefPath(refPath);
+      if (!refPath) {
+        setActiveSkillRefContent(null);
+        return;
+      }
+      const res = await loadSkillContent({
+        workspaceRoot,
+        name: selection.name,
+        scope: selection.scope,
+        resourcePath: refPath,
+      });
+      setActiveSkillRefContent(res?.content ?? null);
+    };
+
+    const shownMarkdown = selectedSkillRefPath
+      ? (activeSkillRefContent ?? '')
+      : (preview?.content ?? '');
+
+    return (
+      <div data-slot="market-rside-skill" className="space-y-4 text-[12.5px]">
+        <div className="space-y-1.5 rounded-lg border border-border/80 bg-secondary/35 p-3 text-[12px]">
+          <div className="flex flex-wrap items-center gap-2">
+            {preview?.sourcePluginId ? (
+              <button
+                type="button"
+                onClick={() => onSelect({ kind: 'plugin', pluginId: preview.sourcePluginId })}
+                className="rounded-sm border border-primary/30 bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/15"
+              >
+                来自插件：{preview.sourcePluginId}
+              </button>
+            ) : null}
+            {preview?.sourceMarketId ? (
+              <span className="rounded-sm bg-secondary px-2 py-0.5 text-[11px] text-muted-foreground">
+                市场：{preview.sourceMarketId}
+              </span>
+            ) : null}
+          </div>
+          {selection.path || preview?.path ? (
+            <div className="truncate font-mono text-[11px] text-muted-foreground select-text">
+              {preview?.path || selection.path}
+            </div>
+          ) : null}
+        </div>
+
+        {/* 参考资料文件切换胶囊 */}
+        {preview && preview.references.length > 0 ? (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => void handleSelectReference('')}
+              className={cn(
+                'inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11.5px] tx-fast cursor-pointer',
+                !selectedSkillRefPath
+                  ? 'border-primary/45 bg-primary/10 font-medium text-primary'
+                  : 'border-border bg-card text-muted-foreground hover:text-foreground',
+              )}
+            >
+              <FileText className="size-3" strokeWidth={1.75} />
+              <span>SKILL.md</span>
+            </button>
+            {preview.references.map((refPath) => (
+              <button
+                key={refPath}
+                type="button"
+                onClick={() => void handleSelectReference(refPath)}
+                className={cn(
+                  'inline-flex items-center gap-1 rounded-md border px-2 py-1 font-mono text-[11px] tx-fast cursor-pointer',
+                  selectedSkillRefPath === refPath
+                    ? 'border-primary/45 bg-primary/10 font-medium text-primary'
+                    : 'border-border bg-card text-muted-foreground hover:text-foreground',
+                )}
+              >
+                <span>{refPath}</span>
+              </button>
+            ))}
+          </div>
+        ) : null}
+
+        {isLoading && !shownMarkdown ? (
+          <div className="flex items-center justify-center gap-2 py-12 text-[13px] text-muted-foreground">
+            <Loader2 className="size-4 animate-spin text-primary" strokeWidth={1.75} />
+            <span>正在读取技能说明…</span>
+          </div>
+        ) : skillContentError && !shownMarkdown ? (
+          <div
+            role="alert"
+            className="rounded-lg border border-destructive/30 bg-destructive/8 p-3 text-[12px] text-destructive"
+          >
+            无法读取技能内容：{skillContentError}
+          </div>
+        ) : shownMarkdown ? (
+          <div className="space-y-2">
+            {preview?.truncated ? (
+              <div className="rounded-md border border-[var(--verdor-amber)]/35 bg-[var(--verdor-amber)]/10 px-3 py-1.5 text-[11.5px] text-foreground">
+                文档体积较大，已按安全上限截断展示。
+              </div>
+            ) : null}
+            <div className="select-text text-[13px] leading-relaxed">
+              <VerdorMarkdown content={shownMarkdown} profile="file-reader" />
+            </div>
+          </div>
+        ) : (
+          <p className="text-[12.5px] text-muted-foreground">该技能暂无可预览正文。</p>
+        )}
+      </div>
+    );
+  };
+
+  // ------------------------------
+  // 5. 市场源详情 / 新增
+  // ------------------------------
+  const renderSourceDetail = () => {
+    if (selection.kind === 'source_create') {
+      return (
+        <MarketSourceForm
+          onSubmit={async (input) => {
+            const saved = await upsertSource(input);
+            pushToast(`已添加市场源「${saved.name}」`);
+            onSelect({ kind: 'source', sourceId: saved.id });
+          }}
+          onCancel={onClose}
+        />
+      );
+    }
+
+    if (selection.kind !== 'source') return null;
+    const source = sources.find((s) => s.id === selection.sourceId);
+    if (!source) {
+      return (
+        <div className="py-10 text-center text-[12.5px] text-muted-foreground">
+          未找到该市场源。
+        </div>
+      );
+    }
+
+    const handleRemove = async () => {
+      setDangerBusy(true);
+      try {
+        await removeSource(source.id);
+        pushToast(`已移除市场源「${source.name}」`);
+        onSelect(null);
+      } catch (err) {
+        pushToast(err instanceof Error ? err.message : '移除市场源失败', 'error');
+      } finally {
+        setDangerBusy(false);
+        setConfirmDanger(false);
+      }
+    };
+
+    return (
+      <div data-slot="market-rside-source" className="space-y-4 text-[12.5px]">
+        <div className="space-y-1.5 rounded-lg border border-border/80 bg-secondary/35 p-3 text-[12px]">
+          <div className="flex items-center justify-between">
+            <span className="font-medium text-foreground">同步状态</span>
+            <span className="tabular text-muted-foreground">{source.itemCount} 项扩展</span>
+          </div>
+          <div className="text-muted-foreground">
+            上次同步：{formatSyncTimestamp(source.lastSyncedUnixMs)}
+          </div>
+          {source.lastError ? (
+            <div className="text-destructive">{source.lastError}</div>
+          ) : null}
+        </div>
+
+        <MarketSourceForm
+          existing={source}
+          onSubmit={async (input) => {
+            const saved = await upsertSource(input);
+            pushToast(`已保存市场源「${saved.name}」`);
+          }}
+          onCancel={() => void loadSources(true)}
+        />
+
+        {!source.builtin ? (
+          <div className="border-t border-border pt-3">
+            {!confirmDanger ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setConfirmDanger(true)}
+                className="text-destructive hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive"
+              >
+                <Trash2 className="size-3.5" strokeWidth={1.75} />
+                <span>移除此市场源</span>
+              </Button>
+            ) : (
+              <div className="space-y-2.5 rounded-lg border border-destructive/35 bg-destructive/8 p-3">
+                <div className="font-medium text-destructive">
+                  确认移除市场源「{source.name}」？
+                </div>
+                <p className="text-[12px] text-muted-foreground">
+                  已从该源安装的本地插件不会被删除，仅不再从此源同步新扩展和更新。
+                </p>
+                <div className="flex items-center justify-end gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setConfirmDanger(false)}
+                  >
+                    取消
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    size="sm"
+                    disabled={dangerBusy}
+                    onClick={() => void handleRemove()}
+                  >
+                    确认移除
+                  </Button>
+                </div>
+              </div>
+            )}
+          </div>
+        ) : null}
+      </div>
+    );
+  };
+
+  return (
+    <div
+      data-slot="market-rside"
+      data-wide-read={wideRead ? 'true' : 'false'}
+      className="flex h-full min-h-0 flex-col overflow-hidden bg-card text-foreground select-none"
+    >
+      {/* 详情卡顶部固定栏 */}
+      <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border/80 px-4">
+        <div className="flex min-w-0 items-center gap-2">
+          {isMobile ? (
+            <button
+              type="button"
+              data-slot="market-rside-mobile-back"
+              onClick={onClose}
+              className="inline-flex h-7 items-center gap-1 rounded-md px-1.5 text-[12.5px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+            >
+              <ArrowLeft className="size-4" strokeWidth={1.75} />
+              <span>返回</span>
+            </button>
+          ) : (
+            <span aria-hidden="true" className="shrink-0">
+              {headerMeta.icon}
+            </span>
+          )}
+          <div className="min-w-0">
+            <h2 className="truncate text-[13.5px] font-semibold text-foreground">
+              {headerMeta.title}
+            </h2>
+          </div>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1">
+          {!isMobile ? (
+            <button
+              type="button"
+              data-slot="market-rside-wide-toggle"
+              onClick={onToggleWideRead}
+              aria-label={wideRead ? '退出宽屏阅读' : '展开宽屏阅读'}
+              title={wideRead ? '退出宽屏阅读' : '展开宽屏阅读'}
+              className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+            >
+              {wideRead ? (
+                <Minimize2 className="size-3.5" strokeWidth={1.75} />
+              ) : (
+                <Maximize2 className="size-3.5" strokeWidth={1.75} />
+              )}
+            </button>
+          ) : null}
+
+          <button
+            type="button"
+            data-slot="market-rside-close"
+            onClick={onClose}
+            aria-label="关闭详情面板"
+            title="关闭详情面板 (Esc)"
+            className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+          >
+            <X className="size-4" strokeWidth={1.75} />
+          </button>
+        </div>
+      </header>
+
+      {/* 独立滚动正文 */}
+      <div className="contain-panel min-h-0 flex-1 overflow-y-auto px-5 py-4">
+        {selection.kind === 'catalog' ? renderCatalogDetail() : null}
+        {selection.kind === 'plugin' ? renderPluginDetail() : null}
+        {selection.kind === 'mcp' ||
+        selection.kind === 'mcp_create' ||
+        selection.kind === 'mcp_edit'
+          ? renderMcpDetail()
+          : null}
+        {selection.kind === 'skill' ? renderSkillDetail() : null}
+        {selection.kind === 'source' || selection.kind === 'source_create'
+          ? renderSourceDetail()
+          : null}
+      </div>
+    </div>
+  );
+};
+MarketRSide.displayName = 'MarketRSide';

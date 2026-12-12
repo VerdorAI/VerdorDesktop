@@ -6,6 +6,8 @@ import type {
   CheckDaemonUpdateResponse__Output,
   CheckHarnessCatalogUpdatesInput,
   CheckHarnessCatalogUpdatesResponse__Output,
+  CheckMarketUpdatesInput,
+  CheckMarketUpdatesResult,
   ControlBackgroundResponse__Output,
   CreateProjectInput,
   CreateSessionInput,
@@ -15,6 +17,8 @@ import type {
   DaemonBrowserImportCookiesResult,
   DeleteCustomAcpProviderInput,
   DeleteCustomAcpProviderResponse__Output,
+  DeleteMcpServerInput,
+  DeleteMcpServerResult,
   DeleteModelProviderInput,
   DeleteModelProviderResponse__Output,
   DeleteProjectInput,
@@ -31,6 +35,7 @@ import type {
   GetDiagnosticsResponse__Output,
   GetGitStatusResponse__Output,
   GetIdentityResponse__Output,
+  GetMarketItemInput,
   GetPluginViewInput,
   GetPluginViewResult,
   GetSessionSnapshotResponse__Output,
@@ -50,10 +55,15 @@ import type {
   WarmupHarnessInput,
   WarmupHarnessResponse__Output,
   InspectExternalPluginInput,
+  InspectMarketItemInput,
   InstallExternalPluginInput,
   InstallExternalPluginResult,
+  InstallMarketItemInput,
+  InstallMarketItemResult,
   InvokePluginActionInput,
   InvokePluginActionResult,
+  ListMarketSourcesInput,
+  ListMarketSourcesResult,
   ListPluginsInput,
   ListPluginsResult,
   ListProjectsInput,
@@ -64,6 +74,10 @@ import type {
   ListSkillsInput,
   ListTurnCheckpointsInput,
   ListTurnCheckpointsResponse__Output,
+  MarketInspectionDto,
+  MarketListingDetailDto,
+  MarketSourceInfoDto,
+  McpServerSummaryDto,
   MentionCandidate__Output,
   ModelProviderSummary__Output,
   NoticeFrame__Output,
@@ -75,16 +89,22 @@ import type {
   ProviderPreset__Output,
   ReadPluginAssetInput,
   ReadPluginAssetResult,
+  ReadSkillContentInput,
+  ReadSkillContentResponse__Output,
   RedoSessionInput,
   RedoSessionResponse__Output,
   RegisteredRepo__Output,
   RegisterRepoInput,
+  RemoveMarketSourceInput,
+  RemoveMarketSourceResult,
   ResolveModelMetadataInput,
   ResolveModelMetadataResponse__Output,
   RollbackSessionInput,
   RollbackSessionResponse__Output,
   ScanLocalExternalPluginsInput,
   ScanLocalExternalPluginsResult,
+  SearchMarketInput,
+  SearchMarketResult,
   SendSessionCommandInput,
   SendSessionCommandResponse__Output,
   SerializedBackgroundFrame,
@@ -92,6 +112,7 @@ import type {
   SessionSnapshotRefreshEvent,
   SessionSummary__Output,
   SessionTagDefinition__Output,
+  SetMcpServerEnabledInput,
   SetPluginTrustInput,
   SetProviderAuthInput,
   SetProviderAuthResponse__Output,
@@ -112,6 +133,8 @@ import type {
   UpdateSessionMetadataInput,
   UpdateSettingsInput,
   UpsertCustomAcpProviderInput,
+  UpsertMarketSourceInput,
+  UpsertMcpServerInput,
   UpsertModelProviderInput,
   UpsertTagDefinitionInput,
   UpdateHarnessConfigInput,
@@ -809,6 +832,14 @@ export class VerdorRpcFacade extends EventEmitter {
     return this.workspaceService.updateSessionSkills(req, nodeId);
   }
 
+  /** 只读预览已发现技能正文与参考清单，详见 {@link WorkspaceRpcService.readSkillContent}。 */
+  public readSkillContent(
+    req: ReadSkillContentInput,
+    nodeId?: string,
+  ): Promise<ReadSkillContentResponse__Output> {
+    return this.workspaceService.readSkillContent(req, nodeId);
+  }
+
   /** 列出会话可用斜杠命令，详见 {@link WorkspaceRpcService.listCommands}。 */
   public listCommands(sessionId: string, nodeId?: string): Promise<SlashCommandInfo__Output[]> {
     return this.workspaceService.listCommands(sessionId, nodeId);
@@ -922,6 +953,37 @@ export class VerdorRpcFacade extends EventEmitter {
     return this.configService.getDiagnostics(nodeId);
   }
 
+  /** 列举当前节点全部 MCP 服务器实时运行态，详见 {@link ConfigRpcService.listMcpServers}。 */
+  public listMcpServers(nodeId?: string): Promise<McpServerSummaryDto[]> {
+    return this.configService.listMcpServers(nodeId);
+  }
+
+  /** 新增或更新自定义 MCP 服务器，详见 {@link ConfigRpcService.upsertMcpServer}。 */
+  public upsertMcpServer(req: UpsertMcpServerInput, nodeId?: string): Promise<McpServerSummaryDto> {
+    return this.configService.upsertMcpServer(req, nodeId);
+  }
+
+  /** 删除自定义 MCP 服务器，详见 {@link ConfigRpcService.deleteMcpServer}。 */
+  public deleteMcpServer(
+    req: DeleteMcpServerInput,
+    nodeId?: string,
+  ): Promise<DeleteMcpServerResult> {
+    return this.configService.deleteMcpServer(req, nodeId);
+  }
+
+  /** 启停自定义 MCP 服务器，详见 {@link ConfigRpcService.setMcpServerEnabled}。 */
+  public setMcpServerEnabled(
+    req: SetMcpServerEnabledInput,
+    nodeId?: string,
+  ): Promise<McpServerSummaryDto> {
+    return this.configService.setMcpServerEnabled(req, nodeId);
+  }
+
+  /** 强制重连指定 MCP 服务器，详见 {@link ConfigRpcService.reconnectMcpServer}。 */
+  public reconnectMcpServer(name: string, nodeId?: string): Promise<McpServerSummaryDto> {
+    return this.configService.reconnectMcpServer(name, nodeId);
+  }
+
   /** 预览链接悬停卡片（按端点缓存 `UNIMPLEMENTED`），详见 {@link PluginRpcService.previewLink}。 */
   public previewLink(req: PreviewLinkInput, nodeId?: string): Promise<PreviewLinkResult> {
     return this.pluginService.previewLink(req, nodeId);
@@ -1010,6 +1072,56 @@ export class VerdorRpcFacade extends EventEmitter {
     nodeId?: string,
   ): Promise<DaemonBrowserImportCookiesResult> {
     return this.pluginService.browserImportCookies(cookies, source, nodeId);
+  }
+
+  public listMarketSources(
+    req?: ListMarketSourcesInput,
+    nodeId?: string,
+  ): Promise<ListMarketSourcesResult> {
+    return this.pluginService.listMarketSources(req, nodeId);
+  }
+
+  public upsertMarketSource(
+    req: UpsertMarketSourceInput,
+    nodeId?: string,
+  ): Promise<MarketSourceInfoDto> {
+    return this.pluginService.upsertMarketSource(req, nodeId);
+  }
+
+  public removeMarketSource(
+    req: RemoveMarketSourceInput,
+    nodeId?: string,
+  ): Promise<RemoveMarketSourceResult> {
+    return this.pluginService.removeMarketSource(req, nodeId);
+  }
+
+  public searchMarket(req?: SearchMarketInput, nodeId?: string): Promise<SearchMarketResult> {
+    return this.pluginService.searchMarket(req, nodeId);
+  }
+
+  public getMarketItem(req: GetMarketItemInput, nodeId?: string): Promise<MarketListingDetailDto> {
+    return this.pluginService.getMarketItem(req, nodeId);
+  }
+
+  public inspectMarketItem(
+    req: InspectMarketItemInput,
+    nodeId?: string,
+  ): Promise<MarketInspectionDto> {
+    return this.pluginService.inspectMarketItem(req, nodeId);
+  }
+
+  public installMarketItem(
+    req: InstallMarketItemInput,
+    nodeId?: string,
+  ): Promise<InstallMarketItemResult> {
+    return this.pluginService.installMarketItem(req, nodeId);
+  }
+
+  public checkMarketUpdates(
+    req?: CheckMarketUpdatesInput,
+    nodeId?: string,
+  ): Promise<CheckMarketUpdatesResult> {
+    return this.pluginService.checkMarketUpdates(req, nodeId);
   }
 
   /** 向项目库登记本机目录，详见 {@link ProjectRpcService.registerRepo}。 */

@@ -19,6 +19,8 @@ export interface ProtoGrpcType {
         CustomAcpProviderSummary: MessageTypeDefinition
         DeleteCustomAcpProviderRequest: MessageTypeDefinition
         DeleteCustomAcpProviderResponse: MessageTypeDefinition
+        DeleteMcpServerRequest: MessageTypeDefinition
+        DeleteMcpServerResponse: MessageTypeDefinition
         DeleteModelProviderRequest: MessageTypeDefinition
         DeleteModelProviderResponse: MessageTypeDefinition
         DeleteProviderAuthRequest: MessageTypeDefinition
@@ -54,12 +56,15 @@ export interface ProtoGrpcType {
         ListProviderPresetsRequest: MessageTypeDefinition
         ListProviderPresetsResponse: MessageTypeDefinition
         McpServerSummary: MessageTypeDefinition
+        McpToolSummary: MessageTypeDefinition
         ModelCostConfig: MessageTypeDefinition
         ModelDefinition: MessageTypeDefinition
         ModelMetadataQuery: MessageTypeDefinition
         ModelProviderSummary: MessageTypeDefinition
         OAuthAuthInput: MessageTypeDefinition
         ProviderPreset: MessageTypeDefinition
+        ReconnectMcpServerRequest: MessageTypeDefinition
+        ReconnectMcpServerResponse: MessageTypeDefinition
         ResolveModelMetadataRequest: MessageTypeDefinition
         ResolveModelMetadataResponse: MessageTypeDefinition
         ResolvedModelMetadata: MessageTypeDefinition
@@ -67,6 +72,8 @@ export interface ProtoGrpcType {
         SessionConfigOption: MessageTypeDefinition
         SetHubRelayConfigRequest: MessageTypeDefinition
         SetHubRelayConfigResponse: MessageTypeDefinition
+        SetMcpServerEnabledRequest: MessageTypeDefinition
+        SetMcpServerEnabledResponse: MessageTypeDefinition
         SetProviderAuthRequest: MessageTypeDefinition
         SetProviderAuthResponse: MessageTypeDefinition
         SlashCommandInfo: MessageTypeDefinition
@@ -81,6 +88,8 @@ export interface ProtoGrpcType {
         UpdateSettingsResponse: MessageTypeDefinition
         UpsertCustomAcpProviderRequest: MessageTypeDefinition
         UpsertCustomAcpProviderResponse: MessageTypeDefinition
+        UpsertMcpServerRequest: MessageTypeDefinition
+        UpsertMcpServerResponse: MessageTypeDefinition
         UpsertModelProviderRequest: MessageTypeDefinition
         UpsertModelProviderResponse: MessageTypeDefinition
         UsageMetrics: MessageTypeDefinition

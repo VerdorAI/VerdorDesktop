@@ -46,4 +46,9 @@ export const configApi: ConfigPreloadApi = {
     ipcRenderer.invoke(IPC_INVOKE.configDeleteCustomAcpProvider, req),
   getIdentity: () => ipcRenderer.invoke(IPC_INVOKE.configGetIdentity),
   getDiagnostics: () => ipcRenderer.invoke(IPC_INVOKE.configGetDiagnostics),
+  listMcpServers: () => ipcRenderer.invoke(IPC_INVOKE.configListMcpServers),
+  upsertMcpServer: (req) => ipcRenderer.invoke(IPC_INVOKE.configUpsertMcpServer, req),
+  deleteMcpServer: (req) => ipcRenderer.invoke(IPC_INVOKE.configDeleteMcpServer, req),
+  setMcpServerEnabled: (req) => ipcRenderer.invoke(IPC_INVOKE.configSetMcpServerEnabled, req),
+  reconnectMcpServer: (name) => ipcRenderer.invoke(IPC_INVOKE.configReconnectMcpServer, name),
 };

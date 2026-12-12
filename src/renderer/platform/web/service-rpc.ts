@@ -23,9 +23,11 @@ import {
   normalizeHarnessInfo,
   normalizeHarnessIsolationMode,
   normalizeLogoutHarnessResponse,
+  normalizeMcpServerSummary,
   normalizeModelProviderSummary,
   normalizePendingApproval,
   normalizeProviderPresetList,
+  normalizeReadSkillContentResponse,
   normalizeResolveModelMetadataResponse,
   normalizeSendSessionCommandResponse,
   normalizeSessionForkPoint,
@@ -55,6 +57,8 @@ import {
   type CustomAcpProviderSummary__Output,
   type DeleteCustomAcpProviderInput,
   type DeleteCustomAcpProviderResponse__Output,
+  type DeleteMcpServerInput,
+  type DeleteMcpServerResult,
   type DeleteModelProviderInput,
   type DeleteModelProviderResponse__Output,
   type DeleteProjectInput,
@@ -97,6 +101,7 @@ import {
   type ListTurnCheckpointsResponse__Output,
   type LogoutHarnessInput,
   type LogoutHarnessResponse__Output,
+  type McpServerSummaryDto,
   type MentionCandidate__Output,
   type ModelDefinitionInput,
   type ModelProviderSummary__Output,
@@ -107,6 +112,8 @@ import {
   type ProviderPreset__Output,
   type ReadExternalFileInput,
   type ReadExternalFileResult,
+  type ReadSkillContentInput,
+  type ReadSkillContentResponse__Output,
   type ReadWorkspaceFileInput,
   type ReadWorkspaceFileResult,
   type RegisteredRepo__Output,
@@ -120,6 +127,7 @@ import {
   type SessionSummary__Output,
   type SessionTagDefinition,
   type SessionTagDefinition__Output,
+  type SetMcpServerEnabledInput,
   type SetProviderAuthInput,
   type SetProviderAuthResponse__Output,
   type SkillInfo,
@@ -143,6 +151,7 @@ import {
   type UpdateSessionSkillsResult,
   type UpdateSettingsInput,
   type UpsertCustomAcpProviderInput,
+  type UpsertMcpServerInput,
   type UpsertModelProviderInput,
   type UpsertTagDefinitionInput,
   type WarmupHarnessInput,
@@ -924,6 +933,32 @@ export async function listSkillsViaConnect(
   return normalizeConnectSkillList(res.skills);
 }
 
+/** 只读预览指定已发现技能的 `SKILL.md` 正文与参考资料清单。 @internal */
+export async function readSkillContentViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: ReadSkillContentInput,
+): Promise<ReadSkillContentResponse__Output> {
+  const res = await invokeConnectUnary<
+    {
+      workspaceRoot: string;
+      projectId?: string;
+      sessionId?: string;
+      name: string;
+      scope?: string;
+      resourcePath?: string;
+    },
+    Record<string, unknown>
+  >(endpoint, 'verdor.core.v1.WorkspaceService', 'ReadSkillContent', {
+    workspaceRoot: req.workspaceRoot ?? '',
+    ...(req.projectId ? { projectId: req.projectId } : {}),
+    ...(req.sessionId ? { sessionId: req.sessionId } : {}),
+    name: req.name,
+    ...(req.scope ? { scope: req.scope } : {}),
+    ...(req.resourcePath ? { resourcePath: req.resourcePath } : {}),
+  });
+  return normalizeReadSkillContentResponse(res);
+}
+
 /** 更新远端会话动态技能开关并返回最新生效快照。 @internal */
 export async function updateSessionSkillsViaConnect(
   endpoint: ConnectEndpointConfig,
@@ -1475,6 +1510,97 @@ export async function deleteCustomAcpProviderViaConnect(
     providerId: req.providerId,
   });
   return normalizeDeleteCustomAcpProviderResponse(res);
+}
+
+/** 列举远端节点全部 MCP 服务器实时连通态与工具摘要。 @internal */
+export async function listMcpServersViaConnect(
+  endpoint: ConnectEndpointConfig,
+): Promise<McpServerSummaryDto[]> {
+  const res = await invokeConnectUnary<
+    Record<string, never>,
+    { servers?: unknown[] }
+  >(endpoint, 'verdor.core.v1.ConfigService', 'ListMcpServers', {});
+  return Array.isArray(res.servers) ? res.servers.map(normalizeMcpServerSummary) : [];
+}
+
+/** 新增或局部更新远端自定义 MCP 服务器配置。 @internal */
+export async function upsertMcpServerViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: UpsertMcpServerInput,
+): Promise<McpServerSummaryDto> {
+  const res = await invokeConnectUnary<Record<string, unknown>, { server?: unknown }>(
+    endpoint,
+    'verdor.core.v1.ConfigService',
+    'UpsertMcpServer',
+    {
+      name: req.name.trim(),
+      transport: req.transport,
+      command: req.command ?? '',
+      args: req.args ? [...req.args] : [],
+      url: req.url ?? '',
+      env: req.env ? { ...req.env } : {},
+      unsetEnvKeys: req.unsetEnvKeys ? [...req.unsetEnvKeys] : [],
+      headers: req.headers ? { ...req.headers } : {},
+      unsetHeaderKeys: req.unsetHeaderKeys ? [...req.unsetHeaderKeys] : [],
+      enabled: req.enabled ?? true,
+    },
+  );
+  if (!res.server) {
+    throw new Error('UpsertMcpServer 返回空服务摘要');
+  }
+  return normalizeMcpServerSummary(res.server);
+}
+
+/** 删除远端自定义 MCP 服务器配置。 @internal */
+export async function deleteMcpServerViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: DeleteMcpServerInput,
+): Promise<DeleteMcpServerResult> {
+  const res = await invokeConnectUnary<
+    { name: string },
+    { deleted?: boolean; name?: string }
+  >(endpoint, 'verdor.core.v1.ConfigService', 'DeleteMcpServer', {
+    name: req.name.trim(),
+  });
+  return {
+    deleted: Boolean(res.deleted),
+    name: typeof res.name === 'string' && res.name ? res.name : req.name.trim(),
+  };
+}
+
+/** 启停远端自定义 MCP 服务器。 @internal */
+export async function setMcpServerEnabledViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: SetMcpServerEnabledInput,
+): Promise<McpServerSummaryDto> {
+  const res = await invokeConnectUnary<
+    { name: string; enabled: boolean },
+    { server?: unknown }
+  >(endpoint, 'verdor.core.v1.ConfigService', 'SetMcpServerEnabled', {
+    name: req.name.trim(),
+    enabled: Boolean(req.enabled),
+  });
+  if (!res.server) {
+    throw new Error('SetMcpServerEnabled 返回空服务摘要');
+  }
+  return normalizeMcpServerSummary(res.server);
+}
+
+/** 触发远端指定 MCP 服务器强制重连与工具重载。 @internal */
+export async function reconnectMcpServerViaConnect(
+  endpoint: ConnectEndpointConfig,
+  name: string,
+): Promise<McpServerSummaryDto> {
+  const res = await invokeConnectUnary<{ name: string }, { server?: unknown }>(
+    endpoint,
+    'verdor.core.v1.ConfigService',
+    'ReconnectMcpServer',
+    { name: name.trim() },
+  );
+  if (!res.server) {
+    throw new Error('ReconnectMcpServer 返回空服务摘要');
+  }
+  return normalizeMcpServerSummary(res.server);
 }
 
 /** 获取远端节点身份与公钥指纹摘要。 @internal */

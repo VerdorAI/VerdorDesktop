@@ -72,6 +72,8 @@ describe('Connect-Web service-rpc normalization & HarnessIsolationMode codec (in
         path: '',
         enabled: true,
         hasReferences: false,
+        sourcePluginId: '',
+        sourceMarketId: '',
       },
       {
         name: 'ts-doc',
@@ -80,6 +82,8 @@ describe('Connect-Web service-rpc normalization & HarnessIsolationMode codec (in
         path: '',
         enabled: false,
         hasReferences: false,
+        sourcePluginId: '',
+        sourceMarketId: '',
       },
     ]);
 
@@ -91,6 +95,8 @@ describe('Connect-Web service-rpc normalization & HarnessIsolationMode codec (in
       path: '',
       enabled: false,
       hasReferences: false,
+      sourcePluginId: '',
+      sourceMarketId: '',
     });
   });
 
@@ -128,6 +134,8 @@ describe('Connect-Web service-rpc normalization & HarnessIsolationMode codec (in
         path: '',
         enabled: true,
         hasReferences: true,
+        sourcePluginId: '',
+        sourceMarketId: '',
       },
     ]);
   });
@@ -292,6 +300,8 @@ describe('Connect-Web service-rpc normalization & HarnessIsolationMode codec (in
         path: '',
         enabled: false,
         hasReferences: false,
+        sourcePluginId: '',
+        sourceMarketId: '',
       },
     ]);
 

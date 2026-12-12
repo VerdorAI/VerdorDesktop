@@ -294,6 +294,15 @@ export function sanitizePreferences(
       Math.min(1600, Math.round(input.chatContentMaxWidthPx)),
     );
   }
+  if (
+    typeof input.marketDetailWidthPx === 'number' &&
+    Number.isFinite(input.marketDetailWidthPx)
+  ) {
+    sanitized.marketDetailWidthPx = Math.max(
+      360,
+      Math.min(1200, Math.round(input.marketDetailWidthPx)),
+    );
+  }
   const sanitizedFonts = sanitizeFontPreferences(input.fonts);
   if (sanitizedFonts) {
     sanitized.fonts = sanitizedFonts;

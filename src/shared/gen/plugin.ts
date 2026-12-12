@@ -14,11 +14,15 @@ export interface ProtoGrpcType {
         BrowserCookieEntry: MessageTypeDefinition
         BrowserImportCookiesRequest: MessageTypeDefinition
         BrowserImportCookiesResponse: MessageTypeDefinition
+        CheckMarketUpdatesRequest: MessageTypeDefinition
+        CheckMarketUpdatesResponse: MessageTypeDefinition
         ExternalMcpServerPreview: MessageTypeDefinition
         ExternalPluginCandidate: MessageTypeDefinition
         ExternalPluginEcosystem: EnumTypeDefinition
         ExternalPluginInspection: MessageTypeDefinition
         ExternalPluginSourceKind: EnumTypeDefinition
+        GetMarketItemRequest: MessageTypeDefinition
+        GetMarketItemResponse: MessageTypeDefinition
         GetPluginViewRequest: MessageTypeDefinition
         GetPluginViewResponse: MessageTypeDefinition
         ImportCompatibilityItem: MessageTypeDefinition
@@ -27,8 +31,12 @@ export interface ProtoGrpcType {
         ImportedPluginOrigin: MessageTypeDefinition
         InspectExternalPluginRequest: MessageTypeDefinition
         InspectExternalPluginResponse: MessageTypeDefinition
+        InspectMarketItemRequest: MessageTypeDefinition
+        InspectMarketItemResponse: MessageTypeDefinition
         InstallExternalPluginRequest: MessageTypeDefinition
         InstallExternalPluginResponse: MessageTypeDefinition
+        InstallMarketItemRequest: MessageTypeDefinition
+        InstallMarketItemResponse: MessageTypeDefinition
         InvokePluginActionRequest: MessageTypeDefinition
         InvokePluginActionResponse: MessageTypeDefinition
         LinkCard: MessageTypeDefinition
@@ -39,10 +47,20 @@ export interface ProtoGrpcType {
         LinkCardField: MessageTypeDefinition
         LinkCardTemplate: EnumTypeDefinition
         LinkCardTone: EnumTypeDefinition
+        ListMarketSourcesRequest: MessageTypeDefinition
+        ListMarketSourcesResponse: MessageTypeDefinition
         ListPluginBoardStatusRequest: MessageTypeDefinition
         ListPluginBoardStatusResponse: MessageTypeDefinition
         ListPluginsRequest: MessageTypeDefinition
         ListPluginsResponse: MessageTypeDefinition
+        MarketArtifactSpec: MessageTypeDefinition
+        MarketInspection: MessageTypeDefinition
+        MarketListingDetail: MessageTypeDefinition
+        MarketListingSummary: MessageTypeDefinition
+        MarketPluginOrigin: MessageTypeDefinition
+        MarketSourceInfo: MessageTypeDefinition
+        MarketUpdateEntry: MessageTypeDefinition
+        MarketVersionSpec: MessageTypeDefinition
         PluginBoardStatusItem: MessageTypeDefinition
         PluginInfo: MessageTypeDefinition
         PluginLifecycleState: EnumTypeDefinition
@@ -61,16 +79,22 @@ export interface ProtoGrpcType {
         PreviewLinkSource: EnumTypeDefinition
         ReadPluginAssetRequest: MessageTypeDefinition
         ReadPluginAssetResponse: MessageTypeDefinition
+        RemoveMarketSourceRequest: MessageTypeDefinition
+        RemoveMarketSourceResponse: MessageTypeDefinition
         RenderPluginTuiRequest: MessageTypeDefinition
         RenderPluginTuiResponse: MessageTypeDefinition
         ScanLocalExternalPluginsRequest: MessageTypeDefinition
         ScanLocalExternalPluginsResponse: MessageTypeDefinition
+        SearchMarketRequest: MessageTypeDefinition
+        SearchMarketResponse: MessageTypeDefinition
         SetPluginTrustRequest: MessageTypeDefinition
         SetPluginTrustResponse: MessageTypeDefinition
         UninstallPluginRequest: MessageTypeDefinition
         UninstallPluginResponse: MessageTypeDefinition
         UpdateImportedPluginRequest: MessageTypeDefinition
         UpdateImportedPluginResponse: MessageTypeDefinition
+        UpsertMarketSourceRequest: MessageTypeDefinition
+        UpsertMarketSourceResponse: MessageTypeDefinition
       }
     }
   }

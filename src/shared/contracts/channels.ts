@@ -133,6 +133,8 @@ export const IPC_INVOKE = {
   workspaceListSkills: 'verdor:workspace:list-skills',
   /** WorkspaceService：更新指定会话的动态技能启用/禁用名单。 */
   workspaceUpdateSessionSkills: 'verdor:workspace:update-session-skills',
+  /** WorkspaceService：只读预览指定已发现技能的 `SKILL.md` 正文与参考资料清单。 */
+  workspaceReadSkillContent: 'verdor:workspace:read-skill-content',
   /** WorkspaceService：查询指定会话上下文中可用的斜杠命令（Slash Command）列表。 */
   workspaceListCommands: 'verdor:workspace:list-commands',
   /** WorkspaceService：创建隔离 Git Worktree。 */
@@ -207,6 +209,16 @@ export const IPC_INVOKE = {
   configGetIdentity: 'verdor:config:get-identity',
   /** ConfigService：读取守护进程存储、Socket 与全局指令加载诊断信息。 */
   configGetDiagnostics: 'verdor:config:get-diagnostics',
+  /** ConfigService：列举当前节点全部 MCP 服务器实时连通态与可用工具摘要。 */
+  configListMcpServers: 'verdor:config:list-mcp-servers',
+  /** ConfigService：新增或局部更新自定义 MCP 服务器配置。 */
+  configUpsertMcpServer: 'verdor:config:upsert-mcp-server',
+  /** ConfigService：删除自定义 MCP 服务器配置。 */
+  configDeleteMcpServer: 'verdor:config:delete-mcp-server',
+  /** ConfigService：启停指定自定义 MCP 服务器。 */
+  configSetMcpServerEnabled: 'verdor:config:set-mcp-server-enabled',
+  /** ConfigService：触发指定 MCP 服务器强制重连与工具重载。 */
+  configReconnectMcpServer: 'verdor:config:reconnect-mcp-server',
 
   /** PluginService：解析目标 URL 为统一五模板链接预览卡片数据。 */
   pluginPreviewLink: 'verdor:plugin:preview-link',
@@ -234,6 +246,22 @@ export const IPC_INVOKE = {
   pluginUninstall: 'verdor:plugin:uninstall',
   /** PluginService：同步桌面原生内置浏览器 Cookie 快照至 Daemon 共享 Cookie Store。 */
   pluginBrowserImportCookies: 'verdor:plugin:browser-import-cookies',
+  /** PluginService：列出全部已订阅市场源（官方内置源 + 自定义私有源）。 */
+  pluginListMarketSources: 'verdor:plugin:list-market-sources',
+  /** PluginService：新增或更新自定义市场源订阅配置。 */
+  pluginUpsertMarketSource: 'verdor:plugin:upsert-market-source',
+  /** PluginService：移除非内置的自定义市场源。 */
+  pluginRemoveMarketSource: 'verdor:plugin:remove-market-source',
+  /** PluginService：跨已启用市场源检索双区目录条目。 */
+  pluginSearchMarket: 'verdor:plugin:search-market',
+  /** PluginService：拉取指定市场条目的完整详情与 `OVERVIEW.md`。 */
+  pluginGetMarketItem: 'verdor:plugin:get-market-item',
+  /** PluginService：安装前预审目标平台资产、风险等级与所需凭据。 */
+  pluginInspectMarketItem: 'verdor:plugin:inspect-market-item',
+  /** PluginService：下载、校验并原子安装市场扩展包。 */
+  pluginInstallMarketItem: 'verdor:plugin:install-market-item',
+  /** PluginService：批量检查已安装市场扩展包的更新与 `yanked` 通告。 */
+  pluginCheckMarketUpdates: 'verdor:plugin:check-market-updates',
 
   /** ProjectService：向「设置 → 项目库」登记合法本地仓库目录。 */
   projectRegisterRepo: 'verdor:project:register-repo',
