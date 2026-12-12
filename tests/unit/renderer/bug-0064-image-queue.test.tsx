@@ -121,7 +121,7 @@ describe('运行中仅本次反转发送方式', () => {
     expect(sendCommand).toHaveBeenCalledTimes(1);
   });
 
-  it('不支持插入时保留排队能力，已有本机队列时不让临时排队消息越过队首', async () => {
+  it('引擎不支持即时插入时仍按本机优先级排队，不中断当前轮次', async () => {
     const { submit, current, sendCommand } = setup('alternate-local');
     const caps = evaluateHarnessCapabilities(null);
     const features = {
@@ -129,12 +129,13 @@ describe('运行中仅本次反转发送方式', () => {
       steer: { ...caps.features.steer, supported: false },
       followUp: { ...caps.features.followUp, supported: true },
     };
-    await submit({ draftMarkup: '回退', capabilitySummary: { ...caps, features } }, 'alternate');
-    expect(current().snapshot()[0].plainText).toBe('回退');
+    await submit({ draftMarkup: '普通', capabilitySummary: { ...caps, features } });
+    await submit({ draftMarkup: '优先', capabilitySummary: { ...caps, features } }, 'alternate');
+    expect(current().snapshot()[0]).toMatchObject({ plainText: '优先', insertNext: true });
     useUiStore.setState({ runningSendMode: 'steer' });
     await submit({ externalFiles: [image(1)] });
     await submit({ draftMarkup: '排在图片后面', hasLocalQueue: true }, 'alternate');
-    expect(current().snapshot()[2].plainText).toBe('排在图片后面');
+    expect(current().snapshot().map((item) => item.plainText)).toEqual(['优先', '', '普通', '排在图片后面']);
     expect(sendCommand).not.toHaveBeenCalled();
   });
 });

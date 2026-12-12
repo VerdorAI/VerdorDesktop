@@ -131,7 +131,6 @@ export function ComposerToolbar({
   isSubmitting = false,
   isTurnRunning,
   runningMode = 'steer',
-  capabilitySummary,
   activeProvider,
   providers,
   canSwitchProvider,
@@ -192,11 +191,10 @@ export function ComposerToolbar({
   }, [availableSlashCommands, slashQuery]);
 
   const popSide = mode === 'welcome' ? 'bottom' : 'top';
-  const steerSupported = capabilitySummary.features.steer.supported;
   const supportsImage = activeProvider.capabilities.supportsMultimodalImage;
 
   const sendTooltip = isTurnRunning
-    ? runningMode === 'steer' && steerSupported
+    ? runningMode === 'steer'
       ? '插入队列，本轮结束后优先发送 (Enter)'
       : '加入待发队列，完成后继续 (Enter)'
     : '发送消息 (Enter)';

@@ -431,7 +431,8 @@ export function SessionChatPage({
 
   const localQueue = useSessionLocalQueue({
     sessionId: effectiveSessionId,
-    isTurnRunning: isTurnRunning || Boolean(remoteQueue?.followUp?.length),
+    // 等远端普通与优先消息均完成交接，避免新提交抢占刚结束的回合。
+    isTurnRunning: isTurnRunning || Boolean(remoteQueue?.steering.length || remoteQueue?.followUp.length),
     lastTurnTerminalStatus,
     hasBlockingGate,
     hasError: Boolean(lastError),
@@ -883,7 +884,7 @@ export function SessionChatPage({
             draftMarkup={draftMarkup}
             syncVersion={syncVersion}
             onDraftMarkupChange={handleDraftMarkupChange}
-            hasLocalQueue={hasLocalQueue}
+            hasLocalQueue={hasLocalQueue || hasRemoteQueue}
             onLocalQueueEnqueue={handleLocalQueueEnqueue}
             onAuthRequired={handleAuthRequired}
             topDockSlot={combinedTopDockSlot}

@@ -422,6 +422,8 @@ export function hydrateSessionSnapshot(
         // 仅允许会话级元信息同步帧更新状态，并单调推进 latestSeq。
         if (frameTurnId && persistedTurnIds.has(frameTurnId)) {
           if (
+            // 队列属于会话，即使发出快照的回合已持久化，后续入队或清空也不能跳过。
+            frame.event === 'queueUpdated' ||
             frame.event === 'approvalResolved' ||
             (frame.event === 'systemNotice' &&
               (frame.systemNotice?.code?.startsWith('subsession_') ||

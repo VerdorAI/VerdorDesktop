@@ -165,21 +165,10 @@ export function dispatchSessionFrameEvent(
       });
     }
 
-    case 'steerCommitted': {
-      const ev = frame.steerCommitted;
-      if (!ev) return prev;
-      return appendActiveTurnItem(prev, turnId, ts, nextLatestSeq, (resolvedTurnId) => ({
-        id: `steer-${seq}`,
-        kind: 'steer',
-        turnId: resolvedTurnId,
-        text: ev.text,
-        clientId: ev.clientId,
-        timestampUnixMs: ts,
-      }));
-    }
-
+    case 'steerCommitted':
     case 'followUpCommitted':
-      // 命令落盘不代表已投递；等待区由 queueUpdated 更新，正式用户行只认 userTurnCommitted。
+      // 旧引擎在实际投递前也会广播命令回执。不能据此创建用户消息或开启回合。
+      // 等待区只消费 queueUpdated，正文由 userTurnCommitted / 持久化用户消息接管。
       return { ...prev, latestSeq: nextLatestSeq };
 
     case 'turnAborted': {

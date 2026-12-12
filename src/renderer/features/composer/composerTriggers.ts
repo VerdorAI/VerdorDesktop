@@ -12,7 +12,7 @@ import type { ComposerQuote } from '@/stores/workspace.store';
 // 导出触发器类型、插件扩展接口与解析辅助
 // ==============================
 
-/** 对话轮次仍在运行中时，主输入栏的指令投递模式：即时插队纠偏（`'steer'`）、服务端排队（`'follow_up'`）或诚实本机排队（`'local_queue'`）。 */
+/** 对话轮次仍在运行中时，主输入栏的发送意图：本轮结束后优先发送（`'steer'`）或按序排队（`'follow_up'`），不打断当前轮次。 */
 export type RunningSubmitMode = 'steer' | 'follow_up';
 
 /** 三路行内触发符号枚举：`@`（Daemon 内置）、`#`（插件扩展）、`/`（内部指令与 Skill 兼容）。 */

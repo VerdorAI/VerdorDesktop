@@ -1452,7 +1452,7 @@ function DraftComposer({
     (resolvedMode === 'welcome'
       ? '输入任务；直接键入 @ 在光标处引用文件/对话、# 插入插件实体、/ 执行指令或 Skill…'
       : isTurnRunning
-        ? runningMode === 'steer' && capabilitySummary.features.steer.supported
+        ? runningMode === 'steer'
           ? '助手正在回复，输入内容将在本轮结束后优先发送…'
           : '助手正在回复，输入内容将自动排队等待本轮完成后发出…'
         : '继续对话，键入 @ 在光标处引用文件/对话、# 插件实体、/ 指令或 Skill…');

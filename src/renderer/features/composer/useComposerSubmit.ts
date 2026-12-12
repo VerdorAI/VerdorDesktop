@@ -250,9 +250,9 @@ export function useComposerSubmit({
   // 沿用偏好键 steer 表示插入下一轮，不发送实时 Steer。无本机队列时降级为 FollowUp。
   const latestDraft = React.useRef({ draftMarkup, externalFiles });
   latestDraft.current = { draftMarkup, externalFiles };
-  const isLocalQueueMode = isTurnRunning && Boolean(onLocalQueueEnqueue);
-  const canInsert = isLocalQueueMode && steerSupported;
-  const runningMode: RunningSubmitMode = canInsert ? preferredRunningMode : 'follow_up';
+  const isLocalQueueMode = Boolean(onLocalQueueEnqueue) && (isTurnRunning || hasLocalQueue);
+  // 下一轮优先级由本机队列管理，不依赖引擎是否能实时打断当前回合。
+  const runningMode: RunningSubmitMode = isLocalQueueMode ? preferredRunningMode : 'follow_up';
 
   const setRunningMode = React.useCallback(
     (next: RunningSubmitMode) => {
@@ -284,7 +284,7 @@ export function useComposerSubmit({
   }, [effectiveSessionId, activeTurnId, interrupting, sendCommand, pushToast]);
 
   const handleSubmit = React.useCallback(async (intent?: 'alternate'): Promise<ComposerSubmitOutcome> => {
-    const insertNext = canInsert && (intent === 'alternate' ? runningMode === 'follow_up' : runningMode === 'steer');
+    const insertNext = isLocalQueueMode && (intent === 'alternate' ? runningMode === 'follow_up' : runningMode === 'steer');
     const rawMarkup = draftMarkup.trim();
     const plainText = markupToPlainPrompt(rawMarkup).trim();
     const hasExternalFiles = externalFiles.length > 0;
@@ -636,7 +636,6 @@ export function useComposerSubmit({
     sendCommand,
     onAuthRequired,
     capabilitySummary.features.checkpointUndo,
-    canInsert,
     runningMode,
     capabilitySummary.features.followUp,
     isTurnRunning,

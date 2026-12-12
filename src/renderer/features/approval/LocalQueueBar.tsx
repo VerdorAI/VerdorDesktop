@@ -487,7 +487,11 @@ export const LocalQueueBar = React.memo(function LocalQueueBar({
               <span className="mr-1.5 font-mono text-[10.5px] text-muted-foreground tabular">
                 #{idx + 1}
               </span>
-              {item.sending ? <span>发送中 · </span> : null}
+              {item.sending ? (
+                <span>发送中 · </span>
+              ) : item.insertNext ? (
+                <span className="mr-1.5 rounded bg-primary/10 px-1 py-0.5 text-[10.5px] text-primary">优先待发</span>
+              ) : null}
               {item.attachments?.length ? (
                 <span title={item.attachments.map((file) => file.name).join('、')}>
                   {item.attachments.every((file) => file.kind === 'ATTACHMENT_KIND_IMAGE')
