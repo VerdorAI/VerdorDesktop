@@ -6,6 +6,7 @@ import {
   createEmptySessionViewState,
   createRendererStreamBatcher,
   hydrateSessionSnapshot,
+  sanitizeGitCommandOutput,
   type SessionViewState,
   type ToolCallTimelineItem,
 } from '@/entities/timeline/index';
@@ -43,6 +44,84 @@ describe('entities/timeline activity verb, specialized Git events & diffStats', 
       expect(meta.git.commit.deletions).toBe(7);
     }
     expect(meta.diffStats).toEqual({ added: 42, removed: 7 });
+  });
+
+  it('extracts real repo from cd/remote instead of virtual project hash and parses inline push progress', () => {
+    const rawOutput = [
+      'Command exited with code 0.',
+      '',
+      'Command output:',
+      '[master a48117f] docs(bugs/0042): 归档 SubSession YOLO 权限模式继承修复并更新台账',
+      ' 2 files changed, 63 insertions(+), 1 deletion(-)',
+      ' create mode 100644 bugs/archive/0042-kernel-subsession-yolo-permission-not-inherited.md',
+      'Enumerating objects: 10, done.',
+      'Counting objects:  10% (1/10)Counting objects:  50% (5/10)Counting objects: 100% (10/10), done.',
+      'Delta compression using up to 11 threads',
+      'Compressing objects:  33% (2/6)Compressing objects: 100% (6/6), done.',
+      'Writing objects:  50% (3/6)Writing objects: 100% (6/6), 5.56 KiB | 2.78 MiB/s, done.',
+      'Total 6 (delta 3), reused 0 (delta 0), pack-reused 0 (from 0)',
+      'remote: Resolving deltas:   0% (0/3)   remote: Resolving deltas: 100% (3/3), completed with 3 local objects.',
+      'To github.com:VerdorAI/VerdorDocument.git',
+      '   9955ef9..a48117f  master -> master',
+      'a48117f',
+    ].join('\n');
+
+    const meta = classifyActivityStep(
+      'run_command',
+      JSON.stringify({
+        CommandLine:
+          'cd /Users/xiaolfeng/ProgramProjects/Cooperate/VerdorAI/VerdorDocument && git add -A && git commit -m "docs(bugs/0042): 归档" && git push origin master && git rev-parse --short HEAD',
+        cwd: '/Users/xiaolfeng/.verdor/daemon/p/192a86474f3b68b1',
+      }),
+      rawOutput,
+      { repo: '192a86474f3b68b1', branch: 'master' },
+    );
+
+    expect(meta.verb).toBe('git_commit');
+    expect(meta.git?.kind).toBe('git_commit');
+    if (meta.git?.kind === 'git_commit') {
+      expect(meta.git.commit.repo).toBe('VerdorDocument');
+      expect(meta.git.commit.branch).toBe('master');
+      expect(meta.git.commit.shortHash).toBe('a48117f');
+      expect(meta.git.commit.filesChanged).toBe(2);
+      expect(meta.git.commit.insertions).toBe(63);
+      expect(meta.git.commit.deletions).toBe(1);
+      expect(meta.git.commit.changedFiles).toEqual([
+        {
+          status: 'added',
+          path: 'bugs/archive/0042-kernel-subsession-yolo-permission-not-inherited.md',
+        },
+      ]);
+      expect(meta.git.commit.inlinePush).toMatchObject({
+        remote: 'origin',
+        branch: 'master',
+        refRange: '9955ef9..a48117f',
+        overallPercent: 100,
+        transferSummary: '5.56 KiB · 2.78 MiB/s',
+      });
+      expect(meta.git.commit.inlinePush?.progressStages.map((s) => s.key)).toEqual([
+        'enumerating',
+        'counting',
+        'compressing',
+        'writing',
+        'resolving',
+      ]);
+    }
+    expect(sanitizeGitCommandOutput(rawOutput, meta.git)).toBe('');
+
+    // 运行期流式输出未完成时，提取中间阶段与最新百分比
+    const streamingMeta = classifyActivityStep(
+      'run_command',
+      JSON.stringify({
+        CommandLine: 'git -C /Users/dev/VerdorDaemon commit -m "fix" && git push origin master',
+      }),
+      '[master b123456] fix\nCounting objects: 100% (10/10), done.\nCompressing objects: 50% (3/6)',
+    );
+    if (streamingMeta.git?.kind === 'git_commit') {
+      expect(streamingMeta.git.commit.repo).toBe('VerdorDaemon');
+      expect(streamingMeta.git.commit.inlinePush?.overallPercent).toBe(33);
+      expect(streamingMeta.git.commit.inlinePush?.progressStages).toHaveLength(2);
+    }
   });
 
   it('classifies git_push with remote, branch, commitCount and commit list', () => {

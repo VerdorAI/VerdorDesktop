@@ -3,7 +3,7 @@
  *
  * @remarks
  * 本模块属于时间线分类子系统内部模块，从专用 Git 工具或 Shell 命令执行结果中识别并提取
- * 结构化的 {@link GitEventMetadata} 元数据供 `classifier` 模块使用。
+ * 结构化的 {@link GitEventMetadata} 元数据供 `classifier` 与时间线渲染组件使用。
  */
 
 import {
@@ -13,8 +13,11 @@ import {
   type JsonRecord,
 } from './diff-parser';
 import type {
+  GitCommitFileEntry,
   GitCommitMetadata,
   GitEventMetadata,
+  GitInlinePushSummary,
+  GitProgressStage,
   GitPushCommitEntry,
   GitPushMetadata,
   GitSwitchRepoMetadata,
@@ -25,14 +28,13 @@ import type {
 // 内部 Git 专项事件检测入口（@internal）
 // ==============================
 
+const GIT_COMMIT_CMD_RE = /\bgit\s+(?:-C\s+(?:"[^"]+"|'[^']+'|\S+)\s+)?commit\b/;
+const GIT_PUSH_CMD_RE = /\bgit\s+(?:-C\s+(?:"[^"]+"|'[^']+'|\S+)\s+)?push\b/;
+const GIT_SWITCH_CMD_RE =
+  /\bgit\s+(?:-C\s+(?:"[^"]+"|'[^']+'|\S+)\s+)?(?:switch|checkout|worktree\s+add)\b/;
+
 /**
  * 检测一次工具调用是否属于 `git_commit`、`git_push` 或 `git_switch_repo` 专项事件。
- *
- * @remarks
- * 按以下三阶段顺序匹配：
- * 1. 显式专有工具名称（如 `git_commit`、`git_push`、`git_switch_repo`、`switch_worktree`）；
- * 2. Shell / Exec 命令字符串中的 `git commit`、`git push`、`git switch`/`checkout`/`worktree add` 子命令；
- * 3. `switch`/`cd` 类工具调用显式更改了当前工作区仓库名时的隐式跨仓切换检测。
  *
  * @internal
  * @param normalizedToolName - 小写且去除首尾空白后的工具名
@@ -88,19 +90,19 @@ export function detectGitEvent(
 
   // 2. Shell / Exec 命令文本中的 Git 子命令识别
   if (command) {
-    if (/\bgit\s+(?:-C\s+\S+\s+)?commit\b/.test(command)) {
+    if (GIT_COMMIT_CMD_RE.test(command)) {
       return {
         kind: 'git_commit',
         commit: parseGitCommit(input, command, output, prevRepoContext),
       };
     }
-    if (/\bgit\s+(?:-C\s+\S+\s+)?push\b/.test(command)) {
+    if (GIT_PUSH_CMD_RE.test(command)) {
       return {
         kind: 'git_push',
         push: parseGitPush(input, command, output, prevRepoContext),
       };
     }
-    if (/\bgit\s+(?:-C\s+\S+\s+)?(?:switch|checkout|worktree\s+add)\b/.test(command)) {
+    if (GIT_SWITCH_CMD_RE.test(command)) {
       return {
         kind: 'git_switch_repo',
         switchRepo: parseGitSwitchRepo(input, command, output, prevRepoContext),
@@ -111,7 +113,7 @@ export function detectGitEvent(
   // 3. 通过显式 cwd / repo 变更检测到的隐式跨仓库切换
   const explicitRepo = readStringField(input, ['repo', 'repository', 'workspaceRoot', 'cwd']);
   if (explicitRepo && prevRepoContext?.repo) {
-    const nextRepoName = extractRepoNameFromPath(explicitRepo);
+    const nextRepoName = extractRealRepoNameFromPath(explicitRepo);
     if (
       nextRepoName &&
       nextRepoName !== prevRepoContext.repo &&
@@ -127,6 +129,403 @@ export function detectGitEvent(
   }
 
   return null;
+}
+
+/**
+ * 清洗 Git 命令原始输出，剥离工具包装壳（`Command exited with code ...` / `Command output:`）、
+ * 回车刷新中间帧以及已被结构化展示的常规 Git 提交/进度/推送行，仅保留报错或额外附加输出。
+ *
+ * @internal
+ */
+export function sanitizeGitCommandOutput(
+  output: string,
+  gitEvent?: GitEventMetadata | null,
+  options?: { readonly isError?: boolean },
+): string {
+  if (!output || !output.trim()) return '';
+
+  const normalized = output.replace(/\r\n/g, '\n');
+  const rawLines = normalized.split('\n');
+  const hasCommitMeta = gitEvent?.kind === 'git_commit';
+  const hasPushMeta =
+    gitEvent?.kind === 'git_push' ||
+    (gitEvent?.kind === 'git_commit' && Boolean(gitEvent.commit.inlinePush));
+  const shortHash = gitEvent?.kind === 'git_commit' ? gitEvent.commit.shortHash : '';
+
+  const kept: string[] = [];
+  for (const rawLine of rawLines) {
+    // 若行内含回车覆盖进度帧（\r），仅保留最后一帧非空片段。
+    const segments = rawLine.split('\r');
+    let line = '';
+    for (let i = segments.length - 1; i >= 0; i -= 1) {
+      const candidate = segments[i]?.trim() ?? '';
+      if (candidate) {
+        line = candidate;
+        break;
+      }
+    }
+    if (!line) continue;
+
+    // 剥离命令行执行器自带的外壳提示。
+    if (/^Command exited with code \d+\.?$/i.test(line)) continue;
+    if (/^Command output:\s*$/i.test(line)) continue;
+
+    if (hasCommitMeta) {
+      // 提交摘要行 `[branch hash] summary` 与统计行 `N files changed...` 已在头部常显。
+      if (/^\[[^\s\]]+?(?:\s+\(root-commit\))?\s+[0-9a-f]{6,40}\]\s+.+/i.test(line)) continue;
+      if (/^\d+\s+files?\s+changed(?:,\s*\d+\s+insertions?\(\+\))?(?:,\s*\d+\s+deletions?\(-\))?/i.test(line)) {
+        continue;
+      }
+      if (/^(?:create|delete)\s+mode\s+\d+\s+.+$/i.test(line)) continue;
+      if (/^rename\s+.+?\s*\(\d+%\)$/i.test(line)) continue;
+      // 命令末尾附带的 `git rev-parse --short HEAD` 纯哈希回显行。
+      if (/^[0-9a-f]{7,40}$/i.test(line) && (!shortHash || line.startsWith(shortHash))) continue;
+    }
+
+    if (hasPushMeta || hasCommitMeta) {
+      if (isGitProgressOrPushBoilerplateLine(line)) continue;
+    }
+
+    if (!options?.isError && hasPushMeta && /^To\s+\S+$/i.test(line)) continue;
+    kept.push(line);
+  }
+
+  return kept.join('\n').trim();
+}
+
+// ==============================
+// 私有仓库名称、进度流与变更文件解析辅助
+// ==============================
+
+const VIRTUAL_PROJECT_ROOT_RE = /(?:^|\/)(?:\.verdor\/daemon\/)?p\/[0-9a-f]{12,64}$/i;
+const VIRTUAL_PROJECT_HASH_RE = /^[0-9a-f]{16,64}$/i;
+
+function isVirtualProjectHashOrRoot(rawPathOrName: string): boolean {
+  const normalized = rawPathOrName.trim().replace(/\\/g, '/').replace(/\/+$/, '');
+  if (!normalized) return true;
+  if (VIRTUAL_PROJECT_ROOT_RE.test(normalized)) return true;
+  const base = extractRepoNameFromPath(normalized);
+  return VIRTUAL_PROJECT_HASH_RE.test(base);
+}
+
+function extractRealRepoNameFromPath(rawPath: string): string {
+  const trimmed = rawPath.trim();
+  if (!trimmed || isVirtualProjectHashOrRoot(trimmed)) return '';
+  return extractRepoNameFromPath(trimmed);
+}
+
+function extractRepoNameFromRemoteUrl(remoteUrl: string): string {
+  const cleaned = remoteUrl
+    .trim()
+    .replace(/\.git$/i, '')
+    .replace(/\/+$/, '');
+  if (!cleaned) return '';
+  // 兼容 `github.com:org/repo` 与 `https://github.com/org/repo` 与 `/abs/path/repo`
+  const parts = cleaned.split(/[/:]/).filter(Boolean);
+  const candidate = parts[parts.length - 1] ?? '';
+  if (!candidate || VIRTUAL_PROJECT_HASH_RE.test(candidate)) return '';
+  return candidate;
+}
+
+function extractCommandTargetDir(command: string, subCmdPattern: string): string {
+  if (!command) return '';
+
+  // 1. 优先匹配 `git -C <dir> <commit|push|...>` 中的 `-C` 目录
+  const gitCRe = new RegExp(
+    `\\bgit\\s+-C\\s+(?:"([^"]+)"|'([^']+)'|([^\\s;&|]+))\\s+${subCmdPattern}`,
+    'g',
+  );
+  let lastGitCDir = '';
+  for (const match of command.matchAll(gitCRe)) {
+    const dir = match[1] || match[2] || match[3] || '';
+    if (dir && !isVirtualProjectHashOrRoot(dir)) {
+      lastGitCDir = dir;
+    }
+  }
+  if (lastGitCDir) return lastGitCDir;
+
+  // 2. 回退匹配命中子命令之前的最近一次 `cd <dir>` 或 `pushd <dir>`
+  const subCmdRe = new RegExp(`\\bgit\\s+(?:-C\\s+(?:"[^"]+"|'[^']+'|\\S+)\\s+)?${subCmdPattern}`);
+  const subCmdMatch = command.match(subCmdRe);
+  const searchPrefix = subCmdMatch?.index !== undefined ? command.slice(0, subCmdMatch.index) : command;
+  const cdRe = /(?:^|[;&|]\s*|\s)(?:cd|pushd)\s+(?:"([^"]+)"|'([^']+)'|([^\s;&|]+))/g;
+  let lastCdDir = '';
+  for (const match of searchPrefix.matchAll(cdRe)) {
+    const dir = match[1] || match[2] || match[3] || '';
+    if (dir && !dir.startsWith('-') && !isVirtualProjectHashOrRoot(dir)) {
+      lastCdDir = dir;
+    }
+  }
+  return lastCdDir;
+}
+
+function resolveRepoName(
+  input: JsonRecord | null,
+  command: string,
+  output: string,
+  subCmdPattern: string,
+  prevRepoContext?: RepoContext | null,
+): string | undefined {
+  // 1. 命令内显式 `git -C <dir>` 或 `cd <dir>`
+  const cmdDir = extractCommandTargetDir(command, subCmdPattern);
+  if (cmdDir) {
+    const fromCmd = extractRealRepoNameFromPath(cmdDir);
+    if (fromCmd) return fromCmd;
+  }
+
+  // 2. 工具入参中的显式仓库名字段（剔除虚拟项目哈希）
+  const explicitRepo = readStringField(input, ['repo', 'repository']);
+  if (explicitRepo) {
+    const cleanExplicit = extractRealRepoNameFromPath(explicitRepo);
+    if (cleanExplicit) return cleanExplicit;
+  }
+
+  // 3. 输出中的远端仓库 URL（如 `To github.com:VerdorAI/VerdorDocument.git`）
+  const remoteMatch = output.match(/^\s*To\s+([^\s]+)\s*$/m);
+  if (remoteMatch?.[1]) {
+    const fromRemote = extractRepoNameFromRemoteUrl(remoteMatch[1]);
+    if (fromRemote) return fromRemote;
+  }
+
+  // 4. 工具入参中的目录路径字段（跳过虚拟项目投影根 `p/<hash>`）
+  const inputPath = readStringField(input, ['cwd', 'workspaceRoot', 'path', 'directory']);
+  if (inputPath) {
+    const fromInputPath = extractRealRepoNameFromPath(inputPath);
+    if (fromInputPath) return fromInputPath;
+  }
+
+  // 5. 上一步骤继承的合法仓库上下文
+  if (prevRepoContext?.repo && !VIRTUAL_PROJECT_HASH_RE.test(prevRepoContext.repo)) {
+    return prevRepoContext.repo;
+  }
+
+  return undefined;
+}
+
+const STAGE_LABEL_MAP: Record<GitProgressStage['key'], string> = {
+  enumerating: '枚举对象',
+  counting: '统计对象',
+  compressing: '压缩对象',
+  writing: '上传对象',
+  resolving: '远端校验',
+  receiving: '拉取对象',
+  updating: '更新文件',
+  finding: '查找来源',
+};
+
+function normalizeProgressStageKey(rawName: string): GitProgressStage['key'] | null {
+  const lower = rawName.trim().toLowerCase();
+  if (lower.startsWith('enumerating')) return 'enumerating';
+  if (lower.startsWith('counting')) return 'counting';
+  if (lower.startsWith('compressing')) return 'compressing';
+  if (lower.startsWith('writing')) return 'writing';
+  if (lower.startsWith('resolving')) return 'resolving';
+  if (lower.startsWith('receiving')) return 'receiving';
+  if (lower.startsWith('updating')) return 'updating';
+  if (lower.startsWith('finding')) return 'finding';
+  return null;
+}
+
+function parseGitProgressStages(output: string): {
+  stages: GitProgressStage[];
+  overallPercent: number;
+  transferSummary?: string;
+} {
+  if (!output) {
+    return { stages: [], overallPercent: 0 };
+  }
+
+  const flat = output.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  const stageOrder: GitProgressStage['key'][] = [];
+  const stageMap = new Map<GitProgressStage['key'], GitProgressStage>();
+
+  const upsertStage = (stage: GitProgressStage) => {
+    if (!stageMap.has(stage.key)) {
+      stageOrder.push(stage.key);
+    }
+    stageMap.set(stage.key, stage);
+  };
+
+  // 先扫描仅数量无百分比的枚举阶段（如 `Enumerating objects: 10, done.`）
+  const enumRe = /(?:remote:\s*)?(Enumerating objects):\s*(\d+)(?:,\s*(done))?/gi;
+  for (const match of flat.matchAll(enumRe)) {
+    const total = Number.parseInt(match[2] ?? '0', 10);
+    const done = Boolean(match[3]);
+    if (!Number.isFinite(total) || total <= 0) continue;
+    upsertStage({
+      key: 'enumerating',
+      label: STAGE_LABEL_MAP.enumerating,
+      current: done ? total : 0,
+      total,
+      percent: done ? 100 : 0,
+      done,
+    });
+  }
+
+  // 再扫描带百分比与分数的进度阶段（同阶段按出现顺序覆盖为最新一帧）
+  const fractionRe =
+    /(?:remote:\s*)?(Counting objects|Compressing objects|Writing objects|Resolving deltas|Receiving objects|Updating files|Finding sources):\s*(\d{1,3})%\s*\((\d+)\/(\d+)\)(?:,\s*(?!done\b|completed\b)([^,\n]+?)(?=(?:,\s*(?:done|completed)|\s*(?:remote:|Counting objects|Compressing objects|Writing objects|Resolving deltas|Receiving objects|Updating files|Finding sources|Enumerating objects|Total\b|Delta\b|To\s)|\n|$)))?(?:,\s*(done|completed[^.\n]*))?/gi;
+
+  for (const match of flat.matchAll(fractionRe)) {
+    const key = normalizeProgressStageKey(match[1] ?? '');
+    if (!key) continue;
+    const percent = Math.min(100, Math.max(0, Number.parseInt(match[2] ?? '0', 10)));
+    const current = Number.parseInt(match[3] ?? '0', 10);
+    const total = Number.parseInt(match[4] ?? '0', 10);
+    const rawDetail = (match[5] ?? '').trim();
+    const done = Boolean(match[6]) || (percent === 100 && current === total && total > 0);
+    const cleanDetail =
+      rawDetail && !/^(?:done|completed)/i.test(rawDetail)
+        ? rawDetail.replace(/\s*\|\s*/g, ' · ')
+        : undefined;
+
+    upsertStage({
+      key,
+      label: STAGE_LABEL_MAP[key],
+      current: Number.isFinite(current) ? current : 0,
+      total: Number.isFinite(total) ? total : 0,
+      percent: Number.isFinite(percent) ? percent : 0,
+      done,
+      ...(cleanDetail ? { detail: cleanDetail } : {}),
+    });
+  }
+
+  const stages = stageOrder
+    .map((k) => stageMap.get(k))
+    .filter((s): s is GitProgressStage => Boolean(s));
+
+  if (stages.length === 0) {
+    return { stages: [], overallPercent: 0 };
+  }
+
+  // 提取传输体积/速率摘要（优先 Writing / Receiving 的速率详情，其次 Total 对象总数）
+  let transferSummary =
+    stageMap.get('writing')?.detail || stageMap.get('receiving')?.detail || undefined;
+  if (!transferSummary) {
+    const totalMatch = flat.match(/Total\s+(\d+)\s+\(delta\s+(\d+)\)/i);
+    if (totalMatch?.[1]) {
+      transferSummary = `${totalMatch[1]} 个对象`;
+    }
+  }
+
+  // 计算单调综合进度（若已看到 `To ...` 或 `a..b branch -> branch` 视为推送完成 100%）
+  const hasPushDoneMarker =
+    /^\s*To\s+\S+/m.test(flat) ||
+    /[0-9a-f]{6,40}\.{2,3}[0-9a-f]{6,40}\s+\S+\s+->\s+\S+/i.test(flat);
+
+  let overallPercent = 0;
+  if (hasPushDoneMarker) {
+    overallPercent = 100;
+  } else {
+    const weightedStages: readonly { key: GitProgressStage['key']; weight: number }[] = [
+      { key: 'counting', weight: 20 },
+      { key: 'compressing', weight: 25 },
+      { key: 'writing', weight: 35 },
+      { key: 'resolving', weight: 20 },
+    ];
+    const hasPushWeights = weightedStages.some((w) => stageMap.has(w.key));
+    if (hasPushWeights) {
+      let sum = 0;
+      for (const w of weightedStages) {
+        const s = stageMap.get(w.key);
+        if (s) {
+          sum += (s.percent / 100) * w.weight;
+        }
+      }
+      overallPercent = Math.round(sum);
+    } else {
+      const avg = stages.reduce((acc, s) => acc + s.percent, 0) / stages.length;
+      overallPercent = Math.round(avg);
+    }
+  }
+
+  return {
+    stages,
+    overallPercent: Math.min(100, Math.max(0, overallPercent)),
+    ...(transferSummary ? { transferSummary } : {}),
+  };
+}
+
+function isGitProgressOrPushBoilerplateLine(line: string): boolean {
+  if (/^(?:remote:\s*)?(?:Enumerating|Counting|Compressing|Writing|Receiving|Updating|Finding)\s+(?:objects|files|sources):/i.test(line)) {
+    return true;
+  }
+  if (/^(?:remote:\s*)?Resolving deltas:/i.test(line)) return true;
+  if (/^Delta compression using up to \d+ threads?/i.test(line)) return true;
+  if (/^Total\s+\d+\s+\(delta\s+\d+\)/i.test(line)) return true;
+  if (/^remote:\s*$/i.test(line)) return true;
+  if (/^[0-9a-f]{6,40}\.{2,3}[0-9a-f]{6,40}\s+\S+\s+->\s+\S+$/i.test(line)) return true;
+  if (/^\*\s*\[new branch\]\s+\S+\s+->\s+\S+$/i.test(line)) return true;
+  if (/^To\s+\S+$/i.test(line)) return true;
+  return false;
+}
+
+function parseChangedFilesFromCommitOutput(output: string): GitCommitFileEntry[] {
+  if (!output) return [];
+  const files: GitCommitFileEntry[] = [];
+  const seen = new Set<string>();
+  const lines = output.replace(/\r\n/g, '\n').split('\n');
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    const modeMatch = line.match(/^(create|delete)\s+mode\s+\d+\s+(.+)$/i);
+    if (modeMatch) {
+      const status = modeMatch[1].toLowerCase() === 'create' ? 'added' : 'deleted';
+      const filePath = modeMatch[2].trim();
+      if (filePath && !seen.has(filePath)) {
+        seen.add(filePath);
+        files.push({ status, path: filePath });
+      }
+      continue;
+    }
+
+    const renameMatch = line.match(/^rename\s+(.+?)\s*\(\d+%\)$/i);
+    if (renameMatch) {
+      const filePath = renameMatch[1].trim();
+      if (filePath && !seen.has(filePath)) {
+        seen.add(filePath);
+        files.push({ status: 'renamed', path: filePath });
+      }
+    }
+  }
+  return files;
+}
+
+function extractPushRemoteAndBranchFromCommand(command: string): {
+  remote?: string;
+  branch?: string;
+} {
+  if (!command) return {};
+  const pushMatch = command.match(/\bgit\s+(?:-C\s+(?:"[^"]+"|'[^']+'|\S+)\s+)?push\b([^;&|\n]*)/);
+  if (!pushMatch) return {};
+  const tail = (pushMatch[1] ?? '').trim();
+  const positionalTokens = tail
+    .split(/\s+/)
+    .filter((tok) => tok.length > 0 && !tok.startsWith('-'));
+  return {
+    ...(positionalTokens[0] ? { remote: positionalTokens[0] } : {}),
+    ...(positionalTokens[1] ? { branch: positionalTokens[1] } : {}),
+  };
+}
+
+function extractPushOutcomeFromOutput(output: string): {
+  remoteUrl?: string;
+  branch?: string;
+  refRange?: string;
+} {
+  if (!output) return {};
+  const remoteMatch = output.match(/^\s*To\s+([^\s]+)\s*$/m);
+  const rangeMatch = output.match(
+    /([0-9a-f]{6,40}\.{2,3}[0-9a-f]{6,40})\s+\S+\s+->\s+(\S+)/i,
+  );
+  const newBranchMatch = output.match(/\* \[new branch\]\s+\S+\s+->\s+(\S+)/i);
+  return {
+    ...(remoteMatch?.[1] ? { remoteUrl: remoteMatch[1].trim() } : {}),
+    ...(rangeMatch?.[1] ? { refRange: rangeMatch[1] } : {}),
+    ...(rangeMatch?.[2] || newBranchMatch?.[1]
+      ? { branch: rangeMatch?.[2] || newBranchMatch?.[1] }
+      : {}),
+  };
 }
 
 // ==============================
@@ -164,8 +563,7 @@ function parseGitCommit(
     headerMatch?.[1] ||
     readStringField(input, ['branch']) ||
     prevRepoContext?.branch;
-  const repoPath = readStringField(input, ['repo', 'repository', 'cwd', 'workspaceRoot']);
-  const repo = repoPath ? extractRepoNameFromPath(repoPath) : prevRepoContext?.repo;
+  const repo = resolveRepoName(input, command, output, 'commit\\b', prevRepoContext);
 
   const filesChanged =
     (statsMatch?.[1] ? Number.parseInt(statsMatch[1], 10) : undefined) ??
@@ -177,6 +575,29 @@ function parseGitCommit(
     (statsMatch?.[3] ? Number.parseInt(statsMatch[3], 10) : undefined) ??
     readNumberField(input, ['deletions', 'removed']);
 
+  const changedFiles = parseChangedFilesFromCommitOutput(output);
+  const progress = parseGitProgressStages(output);
+  const pushOutcome = extractPushOutcomeFromOutput(output);
+  const pushCmdMeta = extractPushRemoteAndBranchFromCommand(command);
+
+  const hasInlinePush =
+    progress.stages.length > 0 ||
+    Boolean(pushOutcome.remoteUrl) ||
+    Boolean(pushOutcome.refRange) ||
+    GIT_PUSH_CMD_RE.test(command);
+
+  const inlinePush: GitInlinePushSummary | undefined = hasInlinePush
+    ? {
+        remote: pushCmdMeta.remote || (pushOutcome.remoteUrl ? 'origin' : undefined),
+        branch: pushOutcome.branch || pushCmdMeta.branch || branch,
+        ...(pushOutcome.remoteUrl ? { remoteUrl: pushOutcome.remoteUrl } : {}),
+        ...(pushOutcome.refRange ? { refRange: pushOutcome.refRange } : {}),
+        progressStages: progress.stages,
+        overallPercent: progress.overallPercent,
+        ...(progress.transferSummary ? { transferSummary: progress.transferSummary } : {}),
+      }
+    : undefined;
+
   return {
     hash,
     shortHash,
@@ -186,6 +607,8 @@ function parseGitCommit(
     ...(filesChanged !== undefined ? { filesChanged } : {}),
     ...(insertions !== undefined ? { insertions } : {}),
     ...(deletions !== undefined ? { deletions } : {}),
+    ...(changedFiles.length > 0 ? { changedFiles } : {}),
+    ...(inlinePush ? { inlinePush } : {}),
   };
 }
 
@@ -195,27 +618,17 @@ function parseGitPush(
   output: string,
   prevRepoContext?: RepoContext | null,
 ): GitPushMetadata {
-  // 解析 `git push [flags] <remote> <branch>` 中的位置参数
-  const cleanedCmd = command.replace(/^.*?\bgit\s+push\b/, '').trim();
-  const positionalTokens = cleanedCmd
-    .split(/\s+/)
-    .filter((tok) => tok.length > 0 && !tok.startsWith('-'));
+  const pushCmdMeta = extractPushRemoteAndBranchFromCommand(command);
+  const pushOutcome = extractPushOutcomeFromOutput(output);
 
-  const remote =
-    readStringField(input, ['remote']) || positionalTokens[0] || 'origin';
-  let branch =
+  const remote = readStringField(input, ['remote']) || pushCmdMeta.remote || 'origin';
+  const branch =
+    pushOutcome.branch ||
     readStringField(input, ['branch', 'ref']) ||
-    positionalTokens[1] ||
+    pushCmdMeta.branch ||
     prevRepoContext?.branch ||
     'main';
-
-  // 从 git push 输出（如 `abc1234..def5678  main -> main`）中提取实际目标分支
-  const refLineMatch = output.match(
-    /[0-9a-f]{6,40}\.{2,3}[0-9a-f]{6,40}\s+\S+\s+->\s+(\S+)|\* \[new branch\]\s+\S+\s+->\s+(\S+)/i,
-  );
-  if (refLineMatch) {
-    branch = refLineMatch[1] || refLineMatch[2] || branch;
-  }
+  const repo = resolveRepoName(input, command, output, 'push\\b', prevRepoContext);
 
   const commits: GitPushCommitEntry[] = [];
 
@@ -261,12 +674,23 @@ function parseGitPush(
     : undefined;
 
   const commitCount = explicitCount ?? parsedCount ?? (commits.length > 0 ? commits.length : 1);
+  const progress = parseGitProgressStages(output);
 
   return {
     remote,
     branch,
     commitCount,
     commits,
+    ...(repo ? { repo } : {}),
+    ...(pushOutcome.remoteUrl ? { remoteUrl: pushOutcome.remoteUrl } : {}),
+    ...(pushOutcome.refRange ? { refRange: pushOutcome.refRange } : {}),
+    ...(progress.stages.length > 0
+      ? {
+          progressStages: progress.stages,
+          overallPercent: progress.overallPercent,
+        }
+      : {}),
+    ...(progress.transferSummary ? { transferSummary: progress.transferSummary } : {}),
   };
 }
 
@@ -276,29 +700,31 @@ function parseGitSwitchRepo(
   output: string,
   prevRepoContext?: RepoContext | null,
 ): GitSwitchRepoMetadata {
-  const fromRepo =
+  const rawFromRepo =
     readStringField(input, ['fromRepo', 'from_repo', 'previousRepo']) ||
     prevRepoContext?.repo;
+  const fromRepo =
+    rawFromRepo && !VIRTUAL_PROJECT_HASH_RE.test(rawFromRepo) ? rawFromRepo : undefined;
   const fromBranch =
     readStringField(input, ['fromBranch', 'from_branch', 'previousBranch']) ||
     prevRepoContext?.branch;
 
-  let toRepo = readStringField(input, ['toRepo', 'to_repo', 'repo', 'repository']);
+  const rawToRepo = readStringField(input, ['toRepo', 'to_repo', 'repo', 'repository']);
+  let toRepo = rawToRepo ? extractRealRepoNameFromPath(rawToRepo) : '';
   let toBranch = readStringField(input, ['toBranch', 'to_branch', 'branch']);
   const worktreePath = readStringField(input, ['worktreePath', 'worktree_path', 'worktree']);
 
   if (!toRepo) {
     const targetDir = readStringField(input, ['cwd', 'workspaceRoot', 'path', 'directory']);
     if (targetDir) {
-      toRepo = extractRepoNameFromPath(targetDir);
+      toRepo = extractRealRepoNameFromPath(targetDir);
     }
   }
 
   if (!toRepo && command) {
-    const cdMatch = command.match(/\bcd\s+(?:"([^"]+)"|'([^']+)'|([^;&|\s]+))/);
-    const cdTarget = cdMatch?.[1] || cdMatch?.[2] || cdMatch?.[3];
-    if (cdTarget) {
-      toRepo = extractRepoNameFromPath(cdTarget);
+    const cmdDir = extractCommandTargetDir(command, '(?:switch|checkout|worktree\\s+add)\\b');
+    if (cmdDir) {
+      toRepo = extractRealRepoNameFromPath(cmdDir);
     }
   }
 
@@ -319,7 +745,7 @@ function parseGitSwitchRepo(
   }
 
   if (!toRepo && worktreePath) {
-    toRepo = extractRepoNameFromPath(worktreePath);
+    toRepo = extractRealRepoNameFromPath(worktreePath);
   }
 
   return {

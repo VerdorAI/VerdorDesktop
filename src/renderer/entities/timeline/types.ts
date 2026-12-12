@@ -83,6 +83,64 @@ export interface DiffStats {
 // ==============================
 
 /**
+ * 单条 Git 传输/打包阶段进度快照（来自 `Counting / Compressing / Writing / Resolving` 等输出）。
+ */
+export interface GitProgressStage {
+  /** 阶段标识键。 */
+  readonly key:
+    | 'enumerating'
+    | 'counting'
+    | 'compressing'
+    | 'writing'
+    | 'resolving'
+    | 'receiving'
+    | 'updating'
+    | 'finding';
+  /** 面向用户的中文阶段标签（如 `'统计对象'`、`'压缩对象'`、`'上传对象'`）。 */
+  readonly label: string;
+  /** 当前已完成数量。 */
+  readonly current: number;
+  /** 当前阶段总数量。 */
+  readonly total: number;
+  /** 当前阶段完成百分比（`0`–`100`）。 */
+  readonly percent: number;
+  /** 当前阶段是否已完成。 */
+  readonly done: boolean;
+  /** 可选附加指标（如 `'5.56 KiB · 2.78 MiB/s'`）。 */
+  readonly detail?: string;
+}
+
+/**
+ * 提交命令内提取的变更文件清单条目（来自 `create mode` / `delete mode` / `rename`）。
+ */
+export interface GitCommitFileEntry {
+  /** 变更类型。 */
+  readonly status: 'added' | 'deleted' | 'renamed' | 'modified';
+  /** 相对仓库根目录的文件路径。 */
+  readonly path: string;
+}
+
+/**
+ * 同一命令串联 `git commit && git push` 时提取的内联推送摘要与进度。
+ */
+export interface GitInlinePushSummary {
+  /** 推送远端名称（如 `'origin'`）。 */
+  readonly remote?: string;
+  /** 推送目标分支（如 `'master'`）。 */
+  readonly branch?: string;
+  /** 远端地址（可选，已清洗前缀）。 */
+  readonly remoteUrl?: string;
+  /** 提交范围区间（如 `'9955ef9..a48117f'`）。 */
+  readonly refRange?: string;
+  /** 提取到的各 Git 传输/远端处理阶段快照。 */
+  readonly progressStages: readonly GitProgressStage[];
+  /** 综合完成百分比（`0`–`100`）。 */
+  readonly overallPercent: number;
+  /** 传输体积与速率或对象总数摘要（如 `'5.56 KiB · 2.78 MiB/s'`）。 */
+  readonly transferSummary?: string;
+}
+
+/**
  * 从 `git commit` 工具调用或命令输出提取的结构化提交元数据。
  */
 export interface GitCommitMetadata {
@@ -102,6 +160,10 @@ export interface GitCommitMetadata {
   readonly insertions?: number;
   /** 本次提交总计删除行数（可选）。 */
   readonly deletions?: number;
+  /** 从 `create/delete/rename` 行提取的变更文件清单（可选）。 */
+  readonly changedFiles?: readonly GitCommitFileEntry[];
+  /** 同命令串联 `git push` 时附带的进度与远端推送结果（可选）。 */
+  readonly inlinePush?: GitInlinePushSummary;
 }
 
 /**
@@ -128,6 +190,18 @@ export interface GitPushMetadata {
   readonly commitCount: number;
   /** 解析到的提交明细列表；若命令行输出未附带列表则为空数组。 */
   readonly commits: readonly GitPushCommitEntry[];
+  /** 所属仓库目录名称（可选）。 */
+  readonly repo?: string;
+  /** 远端地址（可选）。 */
+  readonly remoteUrl?: string;
+  /** 提交范围区间（如 `'9955ef9..a48117f'`）。 */
+  readonly refRange?: string;
+  /** 解析到的 Git 传输与远端校验阶段进度列表（可选）。 */
+  readonly progressStages?: readonly GitProgressStage[];
+  /** 综合完成百分比（`0`–`100`，可选）。 */
+  readonly overallPercent?: number;
+  /** 传输体积与速率或对象总数摘要（可选）。 */
+  readonly transferSummary?: string;
 }
 
 /**

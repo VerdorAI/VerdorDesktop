@@ -4,11 +4,23 @@ import {
   AlertCircle,
   ArrowLeftRight,
   ArrowUp,
+  Check,
+  FileEdit,
+  FileMinus2,
+  FilePlus2,
+  FolderGit2,
+  GitBranch,
   GitCommitHorizontal,
   Loader2,
 } from 'lucide-react';
 import { TimelineRailLayout } from '@/components/ui/timeline-rail';
-import type { GitEventMetadata, ToolCallTimelineItem } from '@/entities/timeline/index';
+import {
+  sanitizeGitCommandOutput,
+  type GitCommitFileEntry,
+  type GitEventMetadata,
+  type GitProgressStage,
+  type ToolCallTimelineItem,
+} from '@/entities/timeline/index';
 import { cn } from '@/lib/utils';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { DiffFlipCounter } from './DiffFlipCounter';
@@ -41,8 +53,9 @@ export interface GitTimelineItemProps {
  * 根据 `gitEvent.kind` 分支呈现三类紧凑时间轴里程碑条目，并接入 {@link useTimelineEnterMotion}
  * 保证入场模糊后自动释放 GPU 合成层。三类 Git 里程碑均固定直显关键提交/推送/切仓元数据，
  * 严禁纳入常规工具折叠组或藏入二级折叠按钮：
- * - `git_commit`：展示「提交中 / 已提交」+ 提交摘要 + 短哈希，并常显仓库、分支、变更文件数与增删行数统计；
- * - `git_push`：展示「推送中 / 已推送」+ 推送提交数与目标分支，并常显细线提交列表；
+ * - `git_commit`：展示「提交中 / 已提交」+ 提交摘要 + 短哈希，常显仓库、分支、变更文件与行差统计，
+ *   并在同命令触发远端推送或产出阶段进度时呈现结构化进度条；
+ * - `git_push`：展示「推送中 / 已推送」+ 推送提交数、目标分支、实时阶段进度条与提交列表；
  * - `git_switch_repo`：展示「切换仓库中 / 已切换仓库」与来源/目标仓库及分支里程碑行。
  */
 export const GitTimelineItem = React.memo(function GitTimelineItem({
@@ -54,18 +67,24 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
 }: GitTimelineItemProps) {
   const isRunning = item.status === 'running';
   const enterMotion = useTimelineEnterMotion(enterDelayMs);
+  const cleanedOutput = React.useMemo(
+    () => sanitizeGitCommandOutput(item.output, gitEvent, { isError: item.isError }),
+    [item.output, item.isError, gitEvent],
+  );
 
   if (gitEvent.kind === 'git_commit') {
     const { commit } = gitEvent;
-    const verbText = isRunning ? '提交中' : '已提交';
-    const hasDetails = Boolean(
+    const verbText = item.isError ? '提交失败' : isRunning ? '提交中' : '已提交';
+    const hasMetaRow = Boolean(
       commit.repo ||
         commit.branch ||
         commit.filesChanged !== undefined ||
         commit.insertions !== undefined ||
-        commit.deletions !== undefined ||
-        item.output.trim(),
+        commit.deletions !== undefined,
     );
+    const hasChangedFiles = Boolean(commit.changedFiles && commit.changedFiles.length > 0);
+    const hasInlinePush = Boolean(commit.inlinePush);
+    const hasBody = hasMetaRow || hasChangedFiles || hasInlinePush || Boolean(cleanedOutput);
 
     return (
       <m.div
@@ -102,9 +121,14 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
               >
                 {verbText}
               </span>
-              <span className="truncate text-foreground/90">{commit.summary}</span>
+              <span
+                title={commit.summary}
+                className="min-w-0 truncate text-foreground/90"
+              >
+                {commit.summary}
+              </span>
               {commit.shortHash ? (
-                <span className="shrink-0 font-mono text-[12px] text-muted-foreground">
+                <span className="shrink-0 rounded-sm bg-secondary/75 px-1.5 py-0.5 font-mono text-[11px] leading-none text-muted-foreground">
                   {commit.shortHash}
                 </span>
               ) : null}
@@ -112,40 +136,68 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
             <OpenGitButton />
           </div>
 
-          {hasDetails ? (
-            <div className="mt-1.5 space-y-1 pl-0.5 text-[12px] text-muted-foreground">
-              <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-                {commit.repo ? (
-                  <>
-                    <span>仓库</span>
-                    <span className="font-mono text-foreground">{commit.repo}</span>
-                  </>
-                ) : null}
-                {commit.repo && commit.branch ? <span>·</span> : null}
-                {commit.branch ? (
-                  <>
-                    <span>分支</span>
-                    <span className="font-mono text-foreground">{commit.branch}</span>
-                  </>
-                ) : null}
-                {commit.filesChanged !== undefined ? (
-                  <>
-                    <span>·</span>
-                    <span className="tabular">{commit.filesChanged} 个文件</span>
-                  </>
-                ) : null}
-                {commit.insertions !== undefined || commit.deletions !== undefined ? (
-                  <DiffFlipCounter
-                    added={commit.insertions ?? 0}
-                    removed={commit.deletions ?? 0}
-                    className="text-[11.5px]"
-                  />
-                ) : null}
-              </div>
-              {item.output.trim() ? (
-                <div className="whitespace-pre-wrap text-muted-foreground/90 select-text">
-                  {item.output.trim()}
+          {hasBody ? (
+            <div className="mt-1.5 space-y-2 pl-0.5 text-[12px] text-muted-foreground">
+              {hasMetaRow ? (
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  {commit.repo ? (
+                    <span className="inline-flex items-center gap-1">
+                      <FolderGit2 className="size-3 shrink-0 text-muted-foreground/80" strokeWidth={1.75} />
+                      <span>仓库</span>
+                      <span className="font-mono font-medium text-foreground">{commit.repo}</span>
+                    </span>
+                  ) : null}
+                  {commit.repo && commit.branch ? (
+                    <span className="text-muted-foreground/50" aria-hidden="true">
+                      ·
+                    </span>
+                  ) : null}
+                  {commit.branch ? (
+                    <span className="inline-flex items-center gap-1">
+                      <GitBranch className="size-3 shrink-0 text-muted-foreground/80" strokeWidth={1.75} />
+                      <span>分支</span>
+                      <span className="font-mono text-foreground">{commit.branch}</span>
+                    </span>
+                  ) : null}
+                  {commit.filesChanged !== undefined ? (
+                    <>
+                      {(commit.repo || commit.branch) ? (
+                        <span className="text-muted-foreground/50" aria-hidden="true">
+                          ·
+                        </span>
+                      ) : null}
+                      <span className="tabular">{commit.filesChanged} 个文件</span>
+                    </>
+                  ) : null}
+                  {commit.insertions !== undefined || commit.deletions !== undefined ? (
+                    <DiffFlipCounter
+                      added={commit.insertions ?? 0}
+                      removed={commit.deletions ?? 0}
+                      className="text-[11.5px]"
+                    />
+                  ) : null}
                 </div>
+              ) : null}
+
+              {hasChangedFiles && commit.changedFiles ? (
+                <GitChangedFilesList files={commit.changedFiles} />
+              ) : null}
+
+              {commit.inlinePush ? (
+                <GitTransferProgressCard
+                  isRunning={isRunning}
+                  isError={item.isError}
+                  remote={commit.inlinePush.remote}
+                  branch={commit.inlinePush.branch}
+                  refRange={commit.inlinePush.refRange}
+                  stages={commit.inlinePush.progressStages}
+                  overallPercent={commit.inlinePush.overallPercent}
+                  transferSummary={commit.inlinePush.transferSummary}
+                />
+              ) : null}
+
+              {cleanedOutput ? (
+                <GitExtraOutputBlock output={cleanedOutput} isError={item.isError} />
               ) : null}
             </div>
           ) : null}
@@ -156,8 +208,13 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
 
   if (gitEvent.kind === 'git_push') {
     const { push } = gitEvent;
-    const verbText = isRunning ? '推送中' : '已推送';
+    const verbText = item.isError ? '推送失败' : isRunning ? '推送中' : '已推送';
     const hasCommits = push.commits.length > 0;
+    const hasProgress = Boolean(
+      (push.progressStages && push.progressStages.length > 0) ||
+        push.refRange ||
+        push.transferSummary,
+    );
 
     return (
       <m.div
@@ -200,9 +257,29 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
               <span className="truncate font-mono text-[12.5px] text-muted-foreground">
                 {push.remote}/{push.branch}
               </span>
+              {push.repo ? (
+                <span className="shrink-0 rounded-sm bg-secondary/75 px-1.5 py-0.5 font-mono text-[11px] leading-none text-muted-foreground">
+                  {push.repo}
+                </span>
+              ) : null}
             </div>
             <OpenGitButton />
           </div>
+
+          {hasProgress ? (
+            <div className="mt-2">
+              <GitTransferProgressCard
+                isRunning={isRunning}
+                isError={item.isError}
+                remote={push.remote}
+                branch={push.branch}
+                refRange={push.refRange}
+                stages={push.progressStages ?? []}
+                overallPercent={push.overallPercent ?? (isRunning ? 0 : 100)}
+                transferSummary={push.transferSummary}
+              />
+            </div>
+          ) : null}
 
           {hasCommits ? (
             <div className="mt-2 space-y-1.5 border-l border-border pl-3 text-[12.5px]">
@@ -224,6 +301,12 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
                   ) : null}
                 </div>
               ))}
+            </div>
+          ) : null}
+
+          {cleanedOutput ? (
+            <div className="mt-2">
+              <GitExtraOutputBlock output={cleanedOutput} isError={item.isError} />
             </div>
           ) : null}
         </TimelineRailLayout>
@@ -282,6 +365,201 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
     </m.div>
   );
 });
+
+// ==============================
+// 私有辅助子组件：变更文件清单、传输进度条与清洗输出块
+// ==============================
+
+const MAX_VISIBLE_CHANGED_FILES = 3;
+
+function GitChangedFilesList({ files }: { files: readonly GitCommitFileEntry[] }) {
+  const visible = files.slice(0, MAX_VISIBLE_CHANGED_FILES);
+  const hiddenCount = files.length - visible.length;
+
+  return (
+    <div data-slot="git-changed-files" className="space-y-1 pl-0.5">
+      {visible.map((file) => {
+        const icon =
+          file.status === 'added' ? (
+            <FilePlus2 className="size-3 shrink-0 text-diff-add-fg" strokeWidth={1.75} />
+          ) : file.status === 'deleted' ? (
+            <FileMinus2 className="size-3 shrink-0 text-diff-del-fg" strokeWidth={1.75} />
+          ) : (
+            <FileEdit className="size-3 shrink-0 text-lapis" strokeWidth={1.75} />
+          );
+        return (
+          <div key={`${file.status}:${file.path}`} className="flex items-center gap-1.5 text-[11.5px]">
+            {icon}
+            <span title={file.path} className="min-w-0 truncate font-mono text-muted-foreground">
+              {file.path}
+            </span>
+          </div>
+        );
+      })}
+      {hiddenCount > 0 ? (
+        <div className="pl-4.5 text-[11px] text-muted-foreground/75 tabular">
+          另有 {hiddenCount} 个变更文件
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+interface GitTransferProgressCardProps {
+  readonly isRunning: boolean;
+  readonly isError: boolean;
+  readonly remote?: string;
+  readonly branch?: string;
+  readonly refRange?: string;
+  readonly stages: readonly GitProgressStage[];
+  readonly overallPercent: number;
+  readonly transferSummary?: string;
+}
+
+function GitTransferProgressCard({
+  isRunning,
+  isError,
+  remote,
+  branch,
+  refRange,
+  stages,
+  overallPercent,
+  transferSummary,
+}: GitTransferProgressCardProps) {
+  const activeStage = React.useMemo(() => {
+    for (let i = stages.length - 1; i >= 0; i -= 1) {
+      if (!stages[i]?.done) return stages[i];
+    }
+    return stages[stages.length - 1];
+  }, [stages]);
+
+  const effectivePercent = isError
+    ? overallPercent
+    : !isRunning && (overallPercent > 0 || Boolean(refRange) || stages.length > 0)
+      ? 100
+      : overallPercent;
+  const clampedPercent = Math.min(100, Math.max(0, effectivePercent));
+  const scaleX = clampedPercent / 100;
+
+  const targetText = remote && branch ? `${remote}/${branch}` : branch || remote || '远端仓库';
+  const statusHeadline = isError
+    ? `推送至 ${targetText} 未完成`
+    : isRunning
+      ? `正在推送至 ${targetText}`
+      : `已推送至 ${targetText}`;
+
+  return (
+    <div
+      data-slot="git-progress-card"
+      className="rounded-lg bg-secondary/45 px-3 py-2 text-[11.5px] text-muted-foreground"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-1.5">
+          {isError ? (
+            <AlertCircle className="size-3 shrink-0 text-destructive" strokeWidth={1.75} />
+          ) : isRunning ? (
+            <ArrowUp className="size-3 shrink-0 text-primary" strokeWidth={1.75} />
+          ) : (
+            <Check className="size-3 shrink-0 text-primary" strokeWidth={2} />
+          )}
+          <span
+            className={cn(
+              'truncate font-medium',
+              isError ? 'text-destructive' : 'text-foreground/90',
+            )}
+          >
+            {statusHeadline}
+          </span>
+          {isRunning && activeStage ? (
+            <span className="shrink-0 text-muted-foreground">· {activeStage.label}</span>
+          ) : null}
+          {refRange ? (
+            <span className="shrink-0 rounded-sm bg-background/70 px-1.5 py-0.5 font-mono text-[10.5px] leading-none text-muted-foreground">
+              {refRange}
+            </span>
+          ) : null}
+        </div>
+
+        <div className="flex shrink-0 items-center gap-2 font-mono text-[11px] tabular">
+          {isRunning && activeStage && activeStage.total > 0 ? (
+            <span>
+              {activeStage.current}/{activeStage.total}
+            </span>
+          ) : null}
+          {transferSummary ? (
+            <span className="text-muted-foreground/85">{transferSummary}</span>
+          ) : null}
+          <span className={cn(isError ? 'text-destructive' : 'text-foreground/85')}>
+            {clampedPercent}%
+          </span>
+        </div>
+      </div>
+
+      <div
+        role="progressbar"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={clampedPercent}
+        aria-label={statusHeadline}
+        className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-muted"
+      >
+        <div
+          data-slot="git-progress-fill"
+          className={cn(
+            'h-full w-full origin-left rounded-full transition-transform duration-150 ease-out',
+            isError ? 'bg-destructive' : 'bg-primary',
+          )}
+          style={{ transform: `scaleX(${scaleX})` }}
+        />
+      </div>
+
+      {stages.length > 0 ? (
+        <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px]">
+          {stages.map((stage) => {
+            const stageCompleted = !isRunning && !isError ? true : stage.done;
+            const isStageActive = isRunning && activeStage?.key === stage.key && !stageCompleted;
+            return (
+              <span
+                key={stage.key}
+                data-slot="git-progress-stage"
+                className={cn(
+                  'inline-flex items-center gap-1 tabular',
+                  isStageActive ? 'font-medium text-foreground' : 'text-muted-foreground/85',
+                )}
+              >
+                {stageCompleted ? (
+                  <Check className="size-2.5 shrink-0 text-primary" strokeWidth={2.2} />
+                ) : null}
+                <span>{stage.label}</span>
+                {stage.total > 0 ? (
+                  <span className="font-mono text-[10.5px]">
+                    {stageCompleted ? stage.total : `${stage.current}/${stage.total}`}
+                  </span>
+                ) : null}
+              </span>
+            );
+          })}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function GitExtraOutputBlock({ output, isError }: { output: string; isError: boolean }) {
+  return (
+    <div
+      data-slot="git-extra-output"
+      className={cn(
+        'whitespace-pre-wrap rounded-lg px-2.5 py-1.5 text-[11.5px] leading-relaxed select-text',
+        isError
+          ? 'bg-destructive/10 text-destructive'
+          : 'bg-muted/50 font-mono text-muted-foreground/90',
+      )}
+    >
+      {output}
+    </div>
+  );
+}
 
 function OpenGitButton() {
   return (
