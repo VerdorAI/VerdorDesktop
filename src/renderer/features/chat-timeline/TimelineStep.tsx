@@ -44,6 +44,7 @@ import {
   getProjectPathContextSnapshot,
   resolveWorkspacePathTarget,
 } from '@/stores/workspace/pathResolver';
+import { useDetailToggle } from './timelineDisplay';
 import { DiffFlipCounter } from './DiffFlipCounter';
 
 // ==============================
@@ -248,12 +249,7 @@ export const TimelineStep = React.memo(function TimelineStep({
   expandedDetails,
   className,
 }: TimelineStepProps) {
-  const [expanded, setExpanded] = React.useState(() => expandedDetails?.has(step.item.id) ?? false);
-  const toggleDetails = () => {
-    if (expanded) expandedDetails?.delete(step.item.id);
-    else expandedDetails?.add(step.item.id);
-    setExpanded(!expanded);
-  };
+  const [expanded, toggleDetails] = useDetailToggle(expandedDetails, step.item.id, 'details');
   const StepRoot = enterDelayMs === null ? 'div' : AnimatedStepRoot;
   const motionProps = enterDelayMs === null ? {} : { enterDelayMs };
   const currentSession = useSessionStore((s) => s.view.session);

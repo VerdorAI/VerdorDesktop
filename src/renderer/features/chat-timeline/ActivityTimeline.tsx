@@ -342,6 +342,7 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
             key={node.id}
             item={node}
             gitEvent={node.gitEvent}
+            expandedDetails={details}
             showConnector={showConnector}
             enterDelayMs={enterDelayMs}
           />

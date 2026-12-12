@@ -1,5 +1,6 @@
 /** 设计 0052 §3.3：在隔离 Web 壳里只挂载一轮历史工具调用，不启动应用或连接守护进程。 */
 import { createRoot } from 'react-dom/client';
+import { TimelinePreferencesRow } from '@/features/settings/sections/AppearanceSection';
 import { MessageTurn } from '@/features/chat-timeline/MessageTurn';
 import type { TimelineTurn } from '@/entities/timeline/types';
 import { useUiStore } from '@/stores/ui.store';
@@ -212,6 +213,111 @@ async function readHistory(count = 10) {
   return { recent, boundary, expandedHeight, drift, recycled, restored };
 }
 
-Object.assign(window, { timelineTest: { run, probe, counters, readHistory } });
+/** 在同一根节点切换真实偏好、追加步骤，复验合并后的授权标签和 Git 详情。 */
+async function integrationChecks() {
+  const settle = async () => { for (let i = 0; i < 7; i++) await frame(); };
+  const find = (query: string) => {
+    const el = host.querySelector<HTMLElement>(query);
+    if (!el) throw new Error(`缺少控件 ${query}`);
+    return el;
+  };
+  const ids = () => Array.from(host.querySelectorAll<HTMLElement>(selector), el => el.dataset.timelineNode).join(',');
+  const check = (value: boolean, label: string) => { if (!value) throw new Error(`${label}: ${ids()}`); };
+  const sample = fixture(20);
+  const approval = {
+    kind: 'approval_resolved', turnId: sample.turnId, id: 'grant', timestampUnixMs: 21,
+    approvalId: 'approval-20', toolCallId: '20', decision: 'APPROVAL_DECISION_KIND_ALLOW',
+    resolvedByClientId: 'test', reason: '',
+  } as const;
+  useUiStore.setState({ timelineDisplayMode: 'all', timelineRecentCount: 5 });
+  host.style.width = '460px';
+  host.scrollTop = 0;
+  const show = (length: number) => root.render(<>
+    <TimelinePreferencesRow focused={false} />
+    <MessageTurn isActiveTurn turn={{ ...sample, status: 'running', items: [
+      ...sample.items.slice(0, length), ...(length === 20 ? [approval] : []),
+    ] }} />
+  </>);
+  show(18);
+  await settle();
+  find('input[value="recent"]').click();
+  await settle();
+  check(ids() === 'tool-14,tool-15,tool-16,tool-17,tool-18', '最近 5 条');
+  show(19);
+  await settle();
+  check(ids().startsWith('tool-15,'), '追加第 19 条');
+  const toggle = '[data-slot="timeline-display-toggle"]';
+  find(toggle).click();
+  await settle();
+  show(20);
+  await settle();
+  check(host.querySelectorAll(selector).length === 20, '临时展开后继续追加');
+  find(toggle).click();
+  await settle();
+  check(ids() === 'tool-16,tool-17,tool-18,tool-19,tool-20', '授权不重复占用最近条数');
+  find('[data-timeline-node="tool-20"] [data-slot="approval-granted"]');
+  find('input[value="collapsed"]').click();
+  await settle();
+  check(!ids() && !!find(toggle).textContent?.includes('20 条'), '折叠摘要去重');
+
+  const long = fixture(120);
+  const git: TimelineTurn = { ...long, items: long.items.map((item, index) =>
+    index === 110 && item.kind === 'tool_call' ? {
+      ...item, output: '附带的发布日志', gitEvent: { kind: 'git_commit', commit: {
+        hash: '1234567', shortHash: '1234567', summary: '检查历史记录',
+        changedFiles: ['a', 'b', 'c', 'd'].map(path => ({ path, status: 'added' as const })),
+      } },
+    } : item,
+  ) };
+  useUiStore.setState({ timelineDisplayMode: 'collapsed' });
+  root.render(<MessageTurn turn={git} isHydrated />);
+  await settle();
+  find(toggle).click();
+  await settle();
+  const files = '[data-slot="git-changed-files"] button';
+  const output = '[data-slot="git-commit-details"] button';
+  find(files).click();
+  find(output).click();
+  await settle();
+  host.scrollTop = 0;
+  await settle();
+  check(!host.querySelector(files), 'Git 行离屏回收');
+  host.scrollTop = host.scrollHeight;
+  await settle();
+  check([files, output].every(query => find(query).getAttribute('aria-expanded') === 'true'), '恢复文件清单与命令输出');
+
+  // 取消固定行高的性能夹具，在真实主题和窄屏排版下复核交互。
+  style.disabled = true;
+  try {
+    for (const theme of ['light', 'dark']) {
+      document.documentElement.dataset.theme = theme;
+      document.documentElement.classList.toggle('dark', theme === 'dark');
+      for (const chatStageStyle of ['quiet-tactile', 'editorial-study', 'precision-workbench'] as const) {
+        for (const timelineDisplayMode of ['all', 'recent', 'collapsed'] as const) {
+          useUiStore.setState({ timelineDisplayMode, timelineRecentCount: 5 });
+          root.render(<MessageTurn turn={sample} isHydrated chatStageStyle={chatStageStyle} />);
+          await frame();
+          await frame();
+          const expected = timelineDisplayMode === 'all' ? 20 : timelineDisplayMode === 'recent' ? 5 : 0;
+          check(host.querySelectorAll(selector).length === expected, `${theme}/${chatStageStyle}/${timelineDisplayMode}`);
+          if (!expected) {
+            const control = find(toggle);
+            control.focus();
+            control.click();
+            await settle();
+            check(document.activeElement === control && control.getAttribute('aria-expanded') === 'true', '展开后焦点');
+          }
+        }
+      }
+    }
+  } finally {
+    style.disabled = false;
+    document.documentElement.classList.remove('dark');
+    document.documentElement.dataset.theme = 'light';
+  }
+  return true;
+}
+
+Object.assign(window, { timelineTest: { run, probe, counters, readHistory, integrationChecks } });
 export type HistorySample = Awaited<ReturnType<typeof readHistory>>;
 export type TimelineSample = Awaited<ReturnType<typeof run>>;

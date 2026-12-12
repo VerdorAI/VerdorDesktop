@@ -1,17 +1,53 @@
-/** 计划 0051 W3：沿用发布构建配置和无 preload Electron 壳，构建物及空白用户目录随测试清理。 */
+/** 计划 0051 W3：默认无 preload Electron 壳，可选独立 headless Chrome。 */
+import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { build } from 'vite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { launchElectronWithCdp, waitFor, type LaunchedElectronSession } from './helpers/cdp-electron';
+import {
+  CdpPageClient, getFreePort, launchElectronWithCdp, startStaticRendererServer, waitFor,
+  type CdpTarget, type LaunchedElectronSession, type StaticRendererServer,
+} from './helpers/cdp-electron';
+import { stopChildProcess } from './helpers/smoke-actions';
 import type { HistorySample, TimelineSample } from './helpers/timeline-window-page';
 
 const helpers = path.join(__dirname, 'helpers');
 const baseline = process.env.TIMELINE_BASELINE === '1';
 let scratch: string;
-let browser: LaunchedElectronSession;
+let browser: Pick<LaunchedElectronSession, 'page' | 'close'>;
+let server: StaticRendererServer | undefined;
+let chrome: ChildProcess | null = null;
+
+async function launchChrome(bin: string, web: string, profile: string) {
+  server = await startStaticRendererServer(web);
+  const url = `${server.baseUrl}/index.html`;
+  const port = await getFreePort();
+  const host = `127.0.0.1:${port}`;
+  const proc = spawn(bin, [
+    '--headless', '--no-first-run', '--no-default-browser-check', `--user-data-dir=${profile}`,
+    '--remote-debugging-address=127.0.0.1', `--remote-debugging-port=${port}`, url,
+  ], { stdio: ['ignore', 'ignore', 'pipe'] });
+  chrome = proc;
+  let stderr = '';
+  proc.stderr.on('data', (chunk) => { stderr += chunk; });
+  let failure: Error | undefined;
+  proc.once('error', (err) => { failure = err; });
+  // 端口探测后可能被抢占，只查询本次子进程确认监听的端口。
+  const ws = await waitFor(async () => {
+    if (failure) return failure;
+    if (proc.exitCode !== null || proc.signalCode) return new Error(`Chrome exited: ${stderr.slice(-1200)}`);
+    if (!stderr.includes(`DevTools listening on ws://${host}/devtools/browser/`)) return;
+    const response = await fetch(`http://${host}/json/list`, { redirect: 'error' });
+    const targets: CdpTarget[] = await response.json();
+    return targets.find((t) => t.type === 'page' && t.url === url &&
+      t.webSocketDebuggerUrl?.startsWith(`ws://${host}/devtools/page/`))?.webSocketDebuggerUrl;
+  }, 20_000, 100, 'Chrome CDP page');
+  if (ws instanceof Error) throw ws;
+  const page = await CdpPageClient.connect(ws);
+  return { page, close: async () => page.close() };
+}
 
 /** 在 JSX 求值处计数，含创建但从未提交到 DOM 的 TimelineStep。只变换测试构建内存中的源码。 */
 async function buildPage(outDir: string) {
@@ -49,10 +85,13 @@ async function buildPage(outDir: string) {
 
 beforeAll(async () => {
   scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'verdor-timeline-'));
-  const url = await buildPage(path.join(scratch, 'web'));
-  browser = await launchElectronWithCdp({
+  const web = path.join(scratch, 'web');
+  const url = await buildPage(web);
+  const profile = path.join(scratch, 'profile');
+  const bin = process.env.TIMELINE_CHROME_BIN;
+  browser = bin ? await launchChrome(bin, web, profile) : await launchElectronWithCdp({
     entryPath: path.join(helpers, 'pure-web-shell.cjs'),
-    userDataDir: path.join(scratch, 'profile'),
+    userDataDir: profile,
     extraArgs: [`--e2e-url=${url}`, '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding'],
     urlMatcher: (target) => target.url === url,
   });
@@ -79,8 +118,13 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await browser?.close();
-  if (scratch) fs.rmSync(scratch, { recursive: true, force: true });
+  try {
+    await browser?.close();
+  } finally {
+    await stopChildProcess(chrome);
+    await server?.close();
+    if (scratch) fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 3 });
+  }
 });
 
 describe(baseline ? '旧工具组基线（非验收）' : 'W3 · 历史步骤窗口', () => {
@@ -135,5 +179,9 @@ describe(baseline ? '旧工具组基线（非验收）' : 'W3 · 历史步骤窗
     expect.soft(result.drift).toBeLessThanOrEqual(2);
     expect.soft(result.recycled).toBe(true);
     expect.soft(result.restored).toBe(true);
+  });
+
+  it.skipIf(baseline)('真实设置、流式轮次、授权及 Git 详情恢复', async () => {
+    expect(await browser.page.evalJs<boolean>('return window.timelineTest.integrationChecks();')).toBe(true);
   });
 });

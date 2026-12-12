@@ -39,6 +39,18 @@ export function projectActivities(
   return { slices, total, hidden, failures, running, count: total - skipped, first: activities[0]?.nodes, boundary };
 }
 
+/** 同一 Git 节点可同时展开文件清单和输出；每个开关独立保存在轮级缓存中。 */
+export function useDetailToggle(cache: Set<string> | undefined, nodeId: string, section: string) {
+  const key = `${section}:${nodeId}`;
+  const [open, setOpen] = React.useState(() => cache?.has(key) ?? false);
+  const toggle = () => {
+    if (open) cache?.delete(key);
+    else cache?.add(key);
+    setOpen(!open);
+  };
+  return [open, toggle] as const;
+}
+
 /** 只在对话视图内留存；外层虚拟列表回收 MessageTurn 时不丢失。 */
 interface TurnDisplay {
   expanded: boolean;

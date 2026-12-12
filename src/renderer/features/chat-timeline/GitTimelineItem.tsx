@@ -25,6 +25,7 @@ import {
 import { cn } from '@/lib/utils';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { DiffFlipCounter } from './DiffFlipCounter';
+import { useDetailToggle } from './timelineDisplay';
 import { ApprovalGrantedTag, useTimelineEnterMotion } from './TimelineStep';
 
 // ==============================
@@ -37,6 +38,8 @@ import { ApprovalGrantedTag, useTimelineEnterMotion } from './TimelineStep';
 export interface GitTimelineItemProps {
   /** 对应的原始工具调用时间轴条目，用于判断运行态、错误态及原始输出文本。 */
   item: ToolCallTimelineItem;
+  /** 视口回收不应重置用户展开的文件清单、输出和推送进度。 */
+  expandedDetails?: Set<string>;
   /** 从工具调用中识别出的结构化 Git 事件元数据（提交、推送或切换仓库）。 */
   gitEvent: GitEventMetadata;
   /** 是否在左侧图标下方继续绘制垂直 1px 时间轴连接线。 */
@@ -64,8 +67,10 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
   gitEvent,
   showConnector,
   enterDelayMs,
+  expandedDetails,
   className,
 }: GitTimelineItemProps) {
+  const disclosure = { nodeId: item.id, expandedDetails };
   const isRunning = item.status === 'running';
   const enterMotion = useTimelineEnterMotion(enterDelayMs);
   const cleanedOutput = React.useMemo(
@@ -182,11 +187,12 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
               ) : null}
 
               {hasChangedFiles && commit.changedFiles ? (
-                <GitChangedFilesList files={commit.changedFiles} />
+                <GitChangedFilesList {...disclosure} files={commit.changedFiles} />
               ) : null}
 
               {commit.inlinePush ? (
                 <GitTransferProgressCard
+                  {...disclosure}
                   isRunning={isRunning}
                   isError={item.isError}
                   remote={commit.inlinePush.remote}
@@ -198,7 +204,7 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
                   output={cleanedOutput}
                 />
               ) : cleanedOutput ? (
-                <GitCommitDetails output={cleanedOutput} isError={item.isError} />
+                <GitCommitDetails {...disclosure} output={cleanedOutput} isError={item.isError} />
               ) : null}
             </div>
           ) : null}
@@ -265,6 +271,7 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
 
           <div className="mt-2">
             <GitTransferProgressCard
+              {...disclosure}
               isRunning={isRunning}
               isError={item.isError}
               remote={push.remote}
@@ -363,8 +370,13 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
 
 const MAX_VISIBLE_CHANGED_FILES = 3;
 
-function GitChangedFilesList({ files }: { files: readonly GitCommitFileEntry[] }) {
-  const [expanded, setExpanded] = React.useState(false);
+interface GitDetailProps {
+  nodeId: string;
+  expandedDetails?: Set<string>;
+}
+
+function GitChangedFilesList({ files, nodeId, expandedDetails }: GitDetailProps & { files: readonly GitCommitFileEntry[] }) {
+  const [expanded, toggle] = useDetailToggle(expandedDetails, nodeId, 'files');
   const visible = expanded ? files : files.slice(0, MAX_VISIBLE_CHANGED_FILES);
   const hiddenCount = files.length - MAX_VISIBLE_CHANGED_FILES;
 
@@ -392,7 +404,7 @@ function GitChangedFilesList({ files }: { files: readonly GitCommitFileEntry[] }
         <button
           type="button"
           aria-expanded={expanded}
-          onClick={() => setExpanded((open) => !open)}
+          onClick={toggle}
           className="flex cursor-pointer items-center gap-1 text-[11px] text-muted-foreground tabular hover:text-foreground"
         >
           <ChevronRight aria-hidden="true" className={cn('size-3', expanded && 'rotate-90')} />
@@ -404,8 +416,8 @@ function GitChangedFilesList({ files }: { files: readonly GitCommitFileEntry[] }
 }
 
 /** 附带的状态检查、提交历史与发布日志不属于本次提交统计，按需展开。 */
-function GitCommitDetails({ output, isError }: { output: string; isError: boolean }) {
-  const [expanded, setExpanded] = React.useState(false);
+function GitCommitDetails({ output, isError, nodeId, expandedDetails }: GitDetailProps & { output: string; isError: boolean }) {
+  const [expanded, toggle] = useDetailToggle(expandedDetails, nodeId, 'output');
   const summary = React.useMemo(() => {
     let lines = 0;
     let stats = 0;
@@ -432,7 +444,7 @@ function GitCommitDetails({ output, isError }: { output: string; isError: boolea
       <button
         type="button"
         aria-expanded={expanded}
-        onClick={() => setExpanded((open) => !open)}
+        onClick={toggle}
         className="flex max-w-full cursor-pointer items-center gap-1.5 text-[11.5px] text-muted-foreground hover:text-foreground"
       >
         <ChevronRight aria-hidden="true" className={cn('size-3 shrink-0', expanded && 'rotate-90')} />
@@ -448,7 +460,7 @@ function GitCommitDetails({ output, isError }: { output: string; isError: boolea
   );
 }
 
-interface GitTransferProgressCardProps {
+interface GitTransferProgressCardProps extends GitDetailProps {
   readonly isRunning: boolean;
   readonly isError: boolean;
   readonly remote?: string;
@@ -470,9 +482,11 @@ function GitTransferProgressCard({
   overallPercent,
   transferSummary,
   output,
+  nodeId,
+  expandedDetails,
 }: GitTransferProgressCardProps) {
   const hasDetails = Boolean(stages.length || transferSummary || output);
-  const [expanded, setExpanded] = React.useState(false);
+  const [expanded, toggle] = useDetailToggle(expandedDetails, nodeId, 'progress');
   const detailsId = React.useId();
   const Summary = hasDetails ? 'button' : 'div';
   const activeStage = React.useMemo(() => {
@@ -502,7 +516,7 @@ function GitTransferProgressCard({
         type={hasDetails ? 'button' : undefined}
         aria-expanded={hasDetails ? expanded : undefined}
         aria-controls={hasDetails ? detailsId : undefined}
-        onClick={hasDetails ? () => setExpanded((open) => !open) : undefined}
+        onClick={hasDetails ? toggle : undefined}
         className={cn(
           'flex w-full items-center justify-between gap-2 text-left',
           hasDetails && 'cursor-pointer rounded-sm hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring',
