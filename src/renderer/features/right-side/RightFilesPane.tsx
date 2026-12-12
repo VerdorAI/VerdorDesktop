@@ -42,6 +42,7 @@ import {
 import { splitGitChanges } from '@/stores/workspace/helpers';
 import { cn } from '@/lib/utils';
 import { FileGitStatusBadge, normalizeFileGitStatus } from './files/FileGitStatusBadge';
+import { FileLoadError } from './FileLoadError';
 import { FilePreviewSheet } from './files/FilePreviewSheet';
 import { getFilePreviewKind } from './files/filePreview';
 import { UnmountedWorkspaceEmptyState } from './MountRepoSwitcher';
@@ -178,8 +179,9 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
   const [searching, setSearching] = React.useState(false);
   const [refreshing, setRefreshing] = React.useState(false);
   const [searchError, setSearchError] = React.useState<string | null>(null);
-  const [treeError, setTreeError] = React.useState<string | null>(null);
-  const requests = React.useRef(new Set<string>());
+  const [searchAttempt, setSearchAttempt] = React.useState(0);
+  const [treeErrors, setTreeErrors] = React.useState<Record<string, string>>({});
+  const treeError = Object.values(treeErrors)[0];
   const lastClickedTreeTargetRef = React.useRef<string | null>(null);
   const lastAutoRevealedTargetRef = React.useRef<string | null>(null);
 
@@ -332,7 +334,6 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
   React.useEffect(() => {
     if (activeRoots.length === 0 || !rightOpen || flat) return;
     let active = true;
-    setTreeError(null);
     const targets: Array<{ targetRoot: string; dir: string }> = [];
     if (isMultiMount) {
       for (const m of mountItems) {
@@ -347,22 +348,26 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
         targets.push({ targetRoot: root, dir });
       }
     }
+    // 同一目录的在途读取由 store 合并；缓存更新后重新订阅，避免其他目录成功时丢失失败结果。
+    const missing = new Set<string>();
     for (const { targetRoot, dir } of targets) {
       const key = `${targetRoot}::${dir}`;
-      if (directoryCache[key] || requests.current.has(key)) continue;
-      requests.current.add(key);
-      void ws()
-        .loadDirectory(targetRoot, dir)
-        .catch((error: unknown) => {
-          if (active) setTreeError(String(error));
-        })
-        .finally(() => requests.current.delete(key));
+      if (directoryCache[key]) continue;
+      missing.add(key);
+      if (treeErrors[key] !== undefined) continue;
+      void ws().loadDirectory(targetRoot, dir).catch((error: unknown) => {
+        if (active) setTreeErrors((prev) => ({ ...prev, [key]: String(error) }));
+      });
+    }
+    if (Object.keys(treeErrors).some((key) => !missing.has(key))) {
+      setTreeErrors((prev) => Object.fromEntries(Object.entries(prev).filter(([key]) => missing.has(key))));
     }
     return () => {
       active = false;
     };
   }, [
     activeRoots.length,
+    treeErrors,
     directoryCache,
     expanded,
     expandedDirsMap,
@@ -448,6 +453,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
     pane.fsFilter,
     rightOpen,
     search,
+    searchAttempt,
     term,
     ws,
   ]);
@@ -916,11 +922,13 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
             )}
             {flat ? (
               <div className="min-h-0 flex-1 overflow-auto">
-                {searchError && <p role="alert" className="p-3 text-xs text-destructive">{searchError}</p>}
+                {searchError !== null && (
+                  <FileLoadError operation="search" message={searchError} onRetry={() => setSearchAttempt((id) => id + 1)} />
+                )}
                 {searching && !foundEntries.length && (
                   <p className="p-3 text-xs text-muted-foreground">正在搜索文件…</p>
                 )}
-                {!searching && !searchError && !foundEntries.length && (
+                {!searching && searchError === null && !foundEntries.length && (
                   <p className="p-3 text-xs text-muted-foreground">未找到匹配文件</p>
                 )}
                 {foundEntries.map((item) => {
@@ -1004,8 +1012,10 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
               </div>
             ) : (
               <>
-                {treeError && <p role="alert" className="p-3 text-xs text-destructive">{treeError}</p>}
-                {!isMultiMount && singleDirectories['']?.length === 0 && (
+                {treeError !== undefined && (
+                  <FileLoadError operation="tree" message={treeError} onRetry={() => setTreeErrors({})} />
+                )}
+                {treeError === undefined && !isMultiMount && singleDirectories['']?.length === 0 && (
                   <p className="p-3 text-xs text-muted-foreground">工作区没有文件</p>
                 )}
                 <FileTree

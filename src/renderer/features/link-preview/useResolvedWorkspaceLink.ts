@@ -293,7 +293,10 @@ export function useResolvedWorkspaceLink({
         normalizedUrl: `${resolution.relativePath}${lineSuffix}`,
         file: {
           ...route.file,
-          filePath: resolution.relativePath,
+          // 显式项目链接保留其根，避免后续预览把仓内路径再次当成无归属的裸链接。
+          filePath: resolution.explicitMount
+            ? `${resolution.workspaceRoot.replace(/[\\/]+$/, '')}/${resolution.relativePath}`
+            : resolution.relativePath,
         },
       },
       workspaceRoot: resolution.workspaceRoot,

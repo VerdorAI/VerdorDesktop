@@ -15,6 +15,7 @@
 // Tier 1 高频核心静态 SVG 资源导入（?url）
 // ==============================
 
+export { default as piPickerIconUrl } from '@lobehub/icons-static-svg/icons/pi.svg?url';
 import anthropicMonoUrl from '@lobehub/icons-static-svg/icons/anthropic.svg?url';
 import antigravityColorUrl from '@lobehub/icons-static-svg/icons/antigravity-color.svg?url';
 import antigravityMonoUrl from '@lobehub/icons-static-svg/icons/antigravity.svg?url';

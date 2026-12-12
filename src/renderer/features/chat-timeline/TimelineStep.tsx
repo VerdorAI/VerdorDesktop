@@ -35,7 +35,7 @@ import {
   createTransientBlurPreset,
 } from '@/lib/motion';
 import { cn } from '@/lib/utils';
-import { formatProjectPathDisplay, useProjectStore } from '@/stores/project.store';
+import { formatProjectPathDisplay, resolveSessionMounts, useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useTerminalStore } from '@/stores/terminal.store';
 import { useUiStore } from '@/stores/ui.store';
@@ -278,9 +278,26 @@ export const TimelineStep = React.memo(function TimelineStep({
   }, [toolItem, toolVerb]);
 
   const formattedTarget = React.useMemo(() => {
-    if (!toolItem || (toolVerb !== 'read' && toolVerb !== 'edit') || !rawFilePath) return null;
-    return formatProjectPathDisplay(rawFilePath, currentSession, projectsById);
-  }, [toolItem, toolVerb, rawFilePath, currentSession, projectsById]);
+    if (!rawFilePath) return null;
+    const display = formatProjectPathDisplay(rawFilePath, currentSession, projectsById);
+    if (toolVerb === 'edit' && resolveSessionMounts(currentSession, projectsById).length > 1) {
+      // 与点击打开共用路径解析，标签只用于展示，不能混入文件路径。
+      const ctx = getProjectPathContextSnapshot(currentSession, workspaceRoot);
+      const target = resolveWorkspacePathTarget({
+        ...ctx,
+        rawPath: rawFilePath,
+        workspaceRoot: ctx.focusWorkspaceRoot || workspaceRoot,
+      });
+      if (target.kind === 'resolved' && target.mountAlias) {
+        return {
+          projectLabel: target.mountAlias,
+          displayPath: target.relativePath,
+          fullPath: `${target.workspaceRoot.replace(/[\\/]+$/, '')}/${target.relativePath}`,
+        };
+      }
+    }
+    return { ...display, projectLabel: undefined };
+  }, [toolVerb, rawFilePath, currentSession, projectsById, workspaceRoot]);
 
   const fileRoute = React.useMemo(() => {
     if (!rawFilePath || (toolVerb !== 'read' && toolVerb !== 'edit')) return null;
@@ -630,6 +647,16 @@ export const TimelineStep = React.memo(function TimelineStep({
                 {verbText}
               </span>
 
+              {formattedTarget?.projectLabel ? (
+                <span
+                  data-slot="timeline-step-project"
+                  className="max-w-[40%] shrink-0 truncate rounded bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground"
+                  title={formattedTarget.projectLabel}
+                >
+                  {formattedTarget.projectLabel}
+                </span>
+              ) : null}
+
               {targetText ? (
                 <span className="min-w-0 truncate">
                   {fileRoute && rawFilePath ? (
@@ -647,7 +674,9 @@ export const TimelineStep = React.memo(function TimelineStep({
                       onOpenInRightSide={() => handleOpenRightSideFileOrDiff()}
                       className="max-w-full truncate rounded px-1 py-0.5 font-mono text-[12.5px] text-muted-foreground tx-fast hover:bg-accent/70 hover:text-foreground"
                     >
-                      <span className="truncate">{targetText}</span>
+                      <span className="truncate" dir={verb === 'edit' ? 'rtl' : undefined}>
+                        <bdi dir="ltr">{targetText}</bdi>
+                      </span>
                     </LinkHoverCard>
                   ) : (
                     <span

@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { presentError } from '@/lib/presentError';
 import { RefreshCw } from 'lucide-react';
 import { usePluginStore } from '@/stores/plugin.store';
 import { useSessionStore } from '@/stores/session.store';
@@ -151,7 +152,7 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
   if (!plugin.enabled) {
     return (
       <div className="rounded-lg border border-border bg-muted/40 p-3 text-[12px] text-muted-foreground">
-        插件 {plugin.displayName} 当前已禁用{plugin.lastError ? `：${plugin.lastError}` : ''}。
+        插件 {plugin.displayName} 当前已禁用{plugin.lastError ? `：${presentError(plugin.lastError).message}` : ''}。
       </div>
     );
   }
@@ -183,7 +184,7 @@ export const PluginPaneContent: React.FC<PluginPaneContentProps> = ({
 
   return (
     <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-card p-3 text-[12px] text-muted-foreground">
-      <span>{error ? `加载失败：${error}` : loading ? '正在加载插件视图…' : '暂无视图数据'}</span>
+      <span>{error ? `加载失败：${presentError(error).message}` : loading ? '正在加载插件视图…' : '暂无视图数据'}</span>
       <button
         type="button"
         onClick={() => void doLoad(true)}

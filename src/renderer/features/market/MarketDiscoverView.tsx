@@ -3,6 +3,7 @@
  */
 
 import * as React from 'react';
+import { presentError } from '@/lib/presentError';
 import {
   AlertTriangle,
   ArrowUpCircle,
@@ -377,7 +378,7 @@ export const MarketDiscoverView: React.FC<MarketDiscoverViewProps> = ({
           <details className="text-[11.5px] text-muted-foreground">
             <summary className="cursor-pointer select-none hover:text-foreground">查看详情</summary>
             <pre className="mt-1.5 max-h-24 overflow-auto whitespace-pre-wrap break-all rounded-md border border-border bg-background/80 p-2 font-mono text-[11px] select-text">
-              {searchError}
+              {presentError(searchError).message}
             </pre>
           </details>
         </div>

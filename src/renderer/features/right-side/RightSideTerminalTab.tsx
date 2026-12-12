@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { ErrorMessage } from '@/components/common/ErrorMessage';
 import {
   ArrowUpRight,
   ChevronsRight,
@@ -315,7 +316,7 @@ export function RightSideTerminalTab({
 
         {!canAttachPty && <p className="border-b border-border bg-muted/45 px-2.5 py-1.5 text-[11.5px] text-muted-foreground">网页端暂不支持交互式终端输入，仅可查看实时输出。</p>}
         {canAttachPty && !connected && <p className="border-b border-border bg-muted/45 px-2.5 py-1.5 text-[11.5px] text-muted-foreground">连接服务后可使用工作区终端。</p>}
-        {error && <p role="alert" className="border-b border-border bg-destructive/10 px-2.5 py-1.5 text-[11.5px] text-destructive">{error}</p>}
+        {error && <p role="alert" className="border-b border-border bg-destructive/10 px-2.5 py-1.5 text-[11.5px] text-destructive"><ErrorMessage error={error} action="终端操作失败" /></p>}
 
         <div className="relative min-h-0 flex-1 select-text">
           {!tasks.length && (

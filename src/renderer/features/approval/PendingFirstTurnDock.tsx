@@ -23,7 +23,7 @@ import { cn } from '@/lib/utils';
  */
 export interface PendingFirstTurnDockProps {
   /** 首条待发消息摘要正文。 */
-  readonly promptPreview: string;
+  readonly promptPreview?: string;
   /** 是否正处于 `BootstrapReadyEvent` 抵达后的正式发出阶段。 */
   readonly dispatching?: boolean;
   /** 顶沿轨语义色调（默认 `default`，授权阻塞时可用 `amber`，失败态用 `destructive`）。 */
@@ -93,13 +93,15 @@ export const PendingFirstTurnDock: React.FC<PendingFirstTurnDockProps> = ({
         ) : null}
       </DockedRimRow>
 
-      <div
-        data-slot="pending-first-turn-preview"
-        className="border-t border-border/60 bg-card/75 px-3.5 py-2 text-[12px] text-foreground/90 select-text"
-        title={promptPreview}
-      >
-        <p className="line-clamp-2 break-words">{promptPreview}</p>
-      </div>
+      {promptPreview ? (
+        <div
+          data-slot="pending-first-turn-preview"
+          className="border-t border-border/60 bg-card/75 px-3.5 py-2 text-[12px] text-foreground/90 select-text"
+          title={promptPreview}
+        >
+          <p className="line-clamp-2 break-words">{promptPreview}</p>
+        </div>
+      ) : null}
     </DockedRim>
   );
 };

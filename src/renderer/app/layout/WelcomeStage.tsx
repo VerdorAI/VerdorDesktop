@@ -3,6 +3,8 @@
  */
 
 import * as React from 'react';
+import { presentError } from '@/lib/presentError';
+import { FirstMessage } from '@/features/chat-timeline/FirstMessage';
 import { AnimatePresence, m } from 'motion/react';
 import { useNavigate } from '@tanstack/react-router';
 import { Compass, History, Laptop, Sparkles, Wrench } from 'lucide-react';
@@ -78,6 +80,7 @@ interface WelcomeDraftSubmitPayload {
 
 interface FrozenPendingTurn {
   readonly payload: WelcomeDraftSubmitPayload;
+  readonly firstMessage: string;
   readonly workspaceRoot: string;
   readonly repoIds: readonly string[];
   readonly title: string;
@@ -523,7 +526,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
               });
               return;
             }
-            const errMsg = sanitizeBootstrapCopyText(err.message) || '激活会话环境失败';
+            const errMsg = sanitizeBootstrapCopyText(presentError(err).message) || '激活会话环境失败';
             setBootstrapPhase('failed');
             setError(errMsg);
             setBootstrapSteps((prev) => {
@@ -610,7 +613,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
 
             void (async () => {
               try {
-                await finalizeCreatedSession(created, frozen.workspaceRoot);
+                await finalizeCreatedSession(created, frozen.workspaceRoot, frozen.firstMessage);
                 if (activeTokenRef.current !== token) return;
 
                 await applyDraftSkillSelection(
@@ -741,6 +744,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
       const effectivePid = payload.providerId || selectedProviderId;
       const providerName = resolveHarnessDisplayName(payload.harnessKind, harnesses, effectivePid);
       const frozen: FrozenPendingTurn = {
+        firstMessage: payload.prompt || payload.attachments?.map((file) => file.name).join('\n') || rawTitle,
         payload: {
           ...payload,
           providerId: effectivePid,
@@ -865,7 +869,6 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
   const workRimNode =
     !authGuide && isBootstrappingLayout && frozenTurn ? (
       <PendingFirstTurnDock
-        promptPreview={frozenTurn.payload.prompt}
         dispatching={bootstrapPhase === 'dispatching'}
         tone={bootstrapPhase === 'failed' ? 'destructive' : 'default'}
         statusText={
@@ -893,6 +896,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
             style={welcomeMaxWidthStyle}
             className="verdor-floating-scrollbar flex min-h-0 w-full flex-1 flex-col justify-start overflow-y-auto pr-2 pt-4 pb-6"
           >
+          {frozenTurn ? <FirstMessage text={frozenTurn.firstMessage} /> : null}
           <BootstrapTimeline
             steps={bootstrapSteps}
             providerName={activeProviderDisplayName}
@@ -991,7 +995,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
             role="alert"
             className="mt-3 w-full rounded-lg border border-destructive/30 bg-destructive/8 px-3.5 py-2 text-[12.5px] text-destructive"
           >
-            {error}
+            {presentError(error).message}
           </div>
         ) : null}
 

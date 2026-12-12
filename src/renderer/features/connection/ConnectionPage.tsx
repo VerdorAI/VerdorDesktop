@@ -6,6 +6,7 @@
  */
 
 import * as React from 'react';
+import { connectionDiagnostic, presentError } from '@/lib/presentError';
 import { useNavigate } from '@tanstack/react-router';
 import { ArrowLeft, Check, Copy, Info, Loader2, Unplug } from 'lucide-react';
 import type { DaemonBootstrapState } from '@shared/contracts/desktop-api';
@@ -45,13 +46,15 @@ interface ConnectionErrorBannerProps {
 function ConnectionErrorBanner({ detail }: ConnectionErrorBannerProps) {
   const [copyState, setCopyState] = React.useState<'idle' | 'copied' | 'failed'>('idle');
 
+  const presentation = presentError(detail);
+  const diagnostic = connectionDiagnostic(detail);
   const handleCopy = () => {
     if (typeof navigator === 'undefined' || !navigator.clipboard) {
       setCopyState('failed');
       return;
     }
     void navigator.clipboard
-      .writeText(detail)
+      .writeText(diagnostic)
       .then(() => {
         setCopyState('copied');
         window.setTimeout(() => setCopyState('idle'), 1800);
@@ -70,14 +73,14 @@ function ConnectionErrorBanner({ detail }: ConnectionErrorBannerProps) {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="font-medium text-destructive">无法连接目标设备</span>
         <span className="text-[12px] text-muted-foreground">
-          请在下方对应设备卡片中核对配置后重试
+          {presentation.detail ? presentation.message : '请在下方对应设备卡片中核对配置后重试'}
         </span>
       </div>
       <details className="text-[12px] text-muted-foreground">
         <summary className="cursor-pointer select-none hover:text-foreground">查看详情</summary>
         <div className="mt-2 space-y-2 rounded-lg border border-border bg-background/80 p-2.5">
           <pre className="max-h-28 select-all overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] text-muted-foreground">
-            {detail}
+            {diagnostic}
           </pre>
           <div className="flex flex-wrap items-center gap-2">
             <button

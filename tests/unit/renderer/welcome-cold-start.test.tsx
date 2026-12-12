@@ -29,6 +29,8 @@ import {
   type CreateSessionStreamEnvelope,
   type SessionSummary__Output,
 } from '@shared/types/index';
+import { ChatTimeline } from '@/features/chat-timeline/ChatTimeline';
+import { makeFrame } from './helpers/timeline-fixtures';
 import { PendingFirstTurnDock } from '@/features/approval';
 import {
   BootstrapTimeline,
@@ -96,6 +98,92 @@ describe('0022 新建对话冷启动流式引导与转场组件单元测试', ()
     useSessionStore.getState().reset();
     useUiStore.getState().reset();
     vi.restoreAllMocks();
+  });
+
+  it('0060 慢初始化、空快照和命令确认期间保留完整首条消息，真实回合接管后只显示一次', async () => {
+    const session = makeSessionSummary('sess-1');
+    const prompt = '长任务说明'.repeat(16) + '唯一末尾';
+    const timeline = () => renderToStaticMarkup(<ChatTimeline />);
+    const sendSessionCommand = vi.fn(async () => ({ status: 'COMMAND_ACK_STATUS_ACCEPTED' }));
+    setVerdorClientForTests({
+      getSessionSnapshot: async () => ({ session, messages: [], latestSeq: '0' }),
+      watchSession: async () => {},
+      updatePreferences: async () => {},
+      listSessions: async () => [session],
+      sendSessionCommand,
+    } as unknown as VerdorClient);
+    const store = useSessionStore.getState();
+    const init = store.finalizeCreatedSession(session, '', prompt);
+    expect(timeline()).toContain(prompt);
+    expect(sendSessionCommand).not.toHaveBeenCalled();
+    await init;
+    expect(timeline()).not.toContain('在下方输入任务指令');
+    const sending = store.sendCommand({ sessionId: session.sessionId, submitTurn: { prompt } });
+    expect(timeline()).toContain('发送中');
+    await sending;
+    expect(timeline()).toContain(prompt);
+    store.applyBatchedFrames([makeFrame({
+      event: 'userTurnCommitted', seq: '1',
+      userTurnCommitted: {
+        messageId: 'u1', prompt, clientId: 'c', clientCmdId: 'cmd', mentions: [], attachments: [],
+      },
+    })]);
+    const html = timeline();
+    expect(html).not.toContain('data-slot="first-message"');
+    expect(html.split('唯一末尾')).toHaveLength(2);
+    expect(html).not.toContain('在下方输入任务指令');
+  });
+
+  it('0060 快照先返回首轮问答时，迟到的发送失败不会重新插入本地消息', async () => {
+    const sessionId = 'sess-1';
+    const prompt = '先抵达的真实消息';
+    let rejectSend!: (err: Error) => void;
+    setVerdorClientForTests({
+      sendSessionCommand: () => new Promise((_, reject) => { rejectSend = reject; }),
+      watchSession: async () => {},
+      getSessionSnapshot: async () => ({
+        session: makeSessionSummary(sessionId),
+        latestSeq: '2',
+        messages: [prompt, '第一轮回答'].map((text, index) => ({
+          sessionId, turnId: 'turn-1', messageId: `msg-${index}`, seq: String(index + 1),
+          role: index ? 'MESSAGE_ROLE_ASSISTANT' : 'MESSAGE_ROLE_USER',
+          blocks: [{ block: 'text', text: { text } }],
+        })),
+      }),
+    } as unknown as VerdorClient);
+    useSessionStore.setState({ activeSessionId: sessionId });
+    const store = useSessionStore.getState();
+    const sending = store.sendCommand({ sessionId, submitTurn: { prompt } });
+    await store.selectSession(sessionId);
+    rejectSend(new Error('超时'));
+    await expect(sending).rejects.toThrow('超时');
+    const html = renderToStaticMarkup(<ChatTimeline />);
+    expect(html).not.toContain('data-slot="first-message"');
+    expect(html.split(prompt)).toHaveLength(2);
+    expect(html).toContain('第一轮回答');
+  });
+
+  it('0060 空会话才显示引导，发送被拒或网络失败保留原文，切会话不串消息', async () => {
+    const sessionId = 'sess-1';
+    const prompt = '保留这段首条正文';
+    const timeline = () => renderToStaticMarkup(<ChatTimeline />);
+    useSessionStore.setState({ activeSessionId: sessionId });
+    expect(timeline()).toContain('在下方输入任务指令');
+    setVerdorClientForTests({
+      sendSessionCommand: vi.fn()
+        .mockResolvedValueOnce({ status: 'COMMAND_ACK_STATUS_REJECTED' })
+        .mockRejectedValueOnce(new Error('断开连接')),
+    } as unknown as VerdorClient);
+    for (const reason of ['消息发送失败', '断开连接']) {
+      const sending = useSessionStore.getState().sendCommand({ sessionId, submitTurn: { prompt } });
+      expect(timeline()).toContain('发送中');
+      await expect(sending).rejects.toThrow(reason);
+      expect(timeline()).toContain('发送失败');
+      expect(timeline()).toContain(prompt);
+      expect(timeline()).not.toContain('在下方输入任务指令');
+    }
+    useSessionStore.setState({ activeSessionId: 'other' });
+    expect(timeline()).not.toContain(prompt);
   });
 
   it('流式建会按 phase 去重原地刷新，且仅在 BootstrapReadyEvent 后触发 onReady', async () => {

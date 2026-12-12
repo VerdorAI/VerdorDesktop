@@ -8,6 +8,7 @@
  */
 
 import * as React from 'react';
+import { ErrorMessage } from '@/components/common/ErrorMessage';
 import { useNavigate } from '@tanstack/react-router';
 import {
   AlertTriangle,
@@ -306,7 +307,7 @@ export const GlobalInstructionsSection: React.FC<GlobalInstructionsSectionProps>
                   查看详情
                 </summary>
                 <pre className="mt-1.5 max-h-20 select-text overflow-auto whitespace-pre-wrap break-all rounded-md border border-border bg-background/80 p-2 font-mono text-[11px]">
-                  {instructionError}
+                  <ErrorMessage error={instructionError} />
                 </pre>
               </details>
             </div>

@@ -24,6 +24,8 @@ export interface ResolvedWorkspacePathTarget {
   readonly mountAlias?: string;
   /** 目标是否落在与当前聚焦根不同的同项目其他已授权挂载中。 */
   readonly switchedMount: boolean;
+  /** 显式指定了虚拟挂载，不能按裸相对路径回退搜索其他仓库。 */
+  readonly explicitMount?: boolean;
 }
 
 /**
@@ -712,12 +714,9 @@ export function resolveWorkspacePathTarget({
       };
     }
     const joined = segments.join('/');
-    // 多挂载虚拟项目且无 baseDir 时，若首段命中非当前挂载的别名（如 `<other_alias>/README.md`），自动路由到目标挂载
-    if (baseSegments.length === 0 && activeMounts.length > 1) {
-      const otherMounts = activeMount
-        ? activeMounts.filter((m) => m.mountId !== activeMount.mountId)
-        : activeMounts;
-      const aliasMatched = matchMountByAliasPath(joined, otherMounts, allowRoot);
+    // 虚拟项目根下的首段是挂载别名，当前挂载也须剥离。文档内的相对链接仍基于所在目录。
+    if (baseSegments.length === 0 && mounts.length > 1) {
+      const aliasMatched = matchMountByAliasPath(joined, activeMounts, allowRoot);
       if (aliasMatched) {
         return {
           kind: 'resolved',
@@ -725,8 +724,14 @@ export function resolveWorkspacePathTarget({
           relativePath: aliasMatched.relativePath,
           mountId: aliasMatched.mount.mountId,
           mountAlias: aliasMatched.mount.mountAlias,
-          switchedMount: true,
+          explicitMount: true,
+          switchedMount:
+            Boolean(activeMount && aliasMatched.mount.mountId !== activeMount.mountId) ||
+            (Boolean(currentSafeRoot) && !isSameRoot(aliasMatched.workspaceRoot, currentSafeRoot)),
         };
+      }
+      if (segments.length > 1 && mounts.some((m) => m.mountAlias === segments[0])) {
+        return { kind: 'outside_workspace', rawPath: trimmedRaw, normalizedPath: joined, reason: 'outside_root' };
       }
     }
 

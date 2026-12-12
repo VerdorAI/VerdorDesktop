@@ -1000,8 +1000,8 @@ html:not([data-prose-font-custom="true"]) .verdor-markdown[data-md-preset="edito
   font-size: 0.91em;
   line-height: 1.58;
   color: var(--foreground);
-  max-width: 72ch;
-  text-wrap: pretty;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .verdor-markdown [data-slot="markdown-table"][data-table-mode="stacked"] tbody td > .verdor-table-cell-body > p {

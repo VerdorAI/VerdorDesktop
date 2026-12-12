@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { ErrorMessage } from '@/components/common/ErrorMessage';
 import { AlertTriangle, ArrowDown, Loader2, RefreshCw, X } from 'lucide-react';
 import { useChatStageWidth } from '@/app/layout/chatStageWidth';
 import { VirtualList, type VirtualListHandle } from '@/components/common/VirtualList';
@@ -25,6 +26,7 @@ import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { ActiveTurnTail } from './ActiveTurnTail';
 import { BootstrapTimeline } from './BootstrapTimeline';
+import { FirstMessage } from './FirstMessage';
 import { MessageTurn } from './MessageTurn';
 import { buildProviderCatalog } from '../composer/providerCatalog';
 
@@ -77,6 +79,9 @@ export function ChatTimeline({
   className,
 }: ChatTimelineProps) {
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
+  const firstMessage = useSessionStore((s) =>
+    s.activeSessionId ? s.firstMessageBySession[s.activeSessionId] : undefined,
+  );
   const committedTurns = useSessionStore((s) => s.committedTurns);
   const loadingSnapshot = useSessionStore((s) => s.loadingSnapshot);
   const loadingOlderMessages = useSessionStore((s) => s.loadingOlderMessages);
@@ -534,7 +539,7 @@ export function ChatTimeline({
       className="mx-auto mb-3 flex w-full items-center gap-2 rounded-lg border border-destructive/30 bg-card px-3.5 py-2 text-[12.5px] text-destructive"
     >
       <AlertTriangle className="size-3.5 shrink-0" strokeWidth={1.75} />
-      <span className="min-w-0 break-words">{lastError}</span>
+      <ErrorMessage error={lastError} action="对话更新失败" />
     </div>
   ) : null;
 
@@ -636,7 +641,11 @@ export function ChatTimeline({
       data-slot="chat-timeline"
       className={cn('contain-panel relative flex min-h-0 flex-1 flex-col pr-2', className)}
     >
-      {loadingSnapshot ? (
+      {loadingSnapshot && firstMessage ? (
+        <div className="min-h-0 flex-1 overflow-y-auto px-6 pt-4">
+          <FirstMessage {...firstMessage} />
+        </div>
+      ) : loadingSnapshot ? (
         <div
           className="flex flex-1 items-center justify-center px-6"
           style={chatCenterReserveStyle}
@@ -723,9 +732,10 @@ export function ChatTimeline({
               );
             })}
 
+            {firstMessage ? <FirstMessage {...firstMessage} /> : null}
             {tailElement}
 
-            {committedTurns.length === 0 ? (
+            {!firstMessage && committedTurns.length === 0 ? (
               <EmptySessionPlaceholder />
             ) : null}
           </div>

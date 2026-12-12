@@ -7,6 +7,7 @@
  */
 
 import * as React from 'react';
+import { presentError } from '@/lib/presentError';
 import { FolderOpen, Globe, Loader2, RefreshCw } from 'lucide-react';
 import type { DaemonBootstrapState } from '@shared/contracts/desktop-api';
 import { Button } from '@/components/ui/button';
@@ -177,7 +178,7 @@ export const DaemonBootstrapBanner: React.FC<DaemonBootstrapBannerProps> = ({
               data-slot="daemon-bootstrap-select-error"
               className="text-[11.5px] text-destructive"
             >
-              {selectError}
+              {presentError(selectError).message}
             </div>
           ) : null}
 
@@ -185,7 +186,7 @@ export const DaemonBootstrapBanner: React.FC<DaemonBootstrapBannerProps> = ({
             <details className="text-[11.5px] text-muted-foreground">
               <summary className="cursor-pointer hover:text-foreground">查看详情</summary>
               <pre className="mt-1.5 max-h-24 select-all overflow-auto whitespace-pre-wrap break-all rounded-md border border-border bg-background/80 p-2 font-mono text-[11px] text-muted-foreground">
-                {bootstrap.error}
+                {presentError(bootstrap.error).message}
               </pre>
             </details>
           ) : null}

@@ -9,6 +9,7 @@
  */
 
 import * as React from 'react';
+import { presentError } from '@/lib/presentError';
 import { Dialog as DialogPrimitive } from '@base-ui/react/dialog';
 import {
   AlertTriangle,
@@ -575,7 +576,7 @@ export const ExternalPluginImportDialog: React.FC<ExternalPluginImportDialogProp
                             role="alert"
                             className="rounded-lg border border-destructive/35 bg-destructive/10 px-3 py-2 text-[12px] text-destructive"
                           >
-                            安装失败：{installError}
+                            安装失败：{presentError(installError).message}
                           </div>
                         ) : null}
                       </>
@@ -585,7 +586,7 @@ export const ExternalPluginImportDialog: React.FC<ExternalPluginImportDialogProp
                   <div className="space-y-3">
                     {scanError ? (
                       <div className="rounded-lg border border-destructive/35 bg-destructive/10 px-3 py-2 text-[12px] text-destructive">
-                        扫描失败：{scanError}
+                        扫描失败：{presentError(scanError).message}
                       </div>
                     ) : null}
                     {scanWarnings.length > 0 ? (
@@ -693,7 +694,7 @@ export const ExternalPluginImportDialog: React.FC<ExternalPluginImportDialogProp
                     </div>
                     {inspectError ? (
                       <div className="rounded-lg border border-destructive/35 bg-destructive/10 px-3 py-2 text-[12px] text-destructive">
-                        探测失败：{inspectError}
+                        探测失败：{presentError(inspectError).message}
                       </div>
                     ) : null}
                     <div className="pt-1">

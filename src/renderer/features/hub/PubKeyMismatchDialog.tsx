@@ -9,6 +9,7 @@
  */
 
 import * as React from 'react';
+import { presentError } from '@/lib/presentError';
 import { Check, Copy, ShieldAlert, Terminal } from 'lucide-react';
 import type { HubPubKeyMismatchDetail } from '@shared/contracts/desktop-api';
 import { AsyncActionButton } from '@/components/common';
@@ -196,7 +197,7 @@ export const PubKeyMismatchDialog: React.FC<PubKeyMismatchDialogProps> = ({
             data-slot="pubkey-mismatch-error"
             className="rounded-lg border border-destructive/30 bg-destructive/8 px-3 py-2 text-[12px] text-destructive"
           >
-            {error}
+            {presentError(error).message}
           </div>
         ) : null}
 

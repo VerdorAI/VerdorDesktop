@@ -938,7 +938,9 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
 registerProjectPathContextProvider({
   getContext: (session) => {
     const state = useProjectStore.getState();
-    const mounts = resolveSessionMounts(session, state.projectsById);
+    // 保留已卸载别名以拦截旧链接；实际读取目标只由解析器从非 detached 挂载中选择。
+    const mounts = (session?.projectId ? state.projectsById[session.projectId]?.mounts : undefined)
+      ?? session?.mountedRepos ?? [];
     const activeMount = resolveActiveMountForSession(
       session,
       state.projectsById,

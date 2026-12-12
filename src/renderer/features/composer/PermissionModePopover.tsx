@@ -9,6 +9,7 @@ import {
   ShieldCheck,
   Zap,
 } from 'lucide-react';
+import { ErrorMessage } from '@/components/common/ErrorMessage';
 import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/ui.store';
 import {
@@ -322,7 +323,7 @@ export const PermissionModePopover: React.FC<PermissionModePopoverProps> = ({
                 role="alert"
                 className="mx-1 mb-1 rounded-lg border border-destructive/30 bg-destructive/10 px-2.5 py-1.5 text-[11px] text-destructive"
               >
-                {errorText}
+                <ErrorMessage error={errorText} action="切换执行权限失败" />
               </div>
             ) : null}
 

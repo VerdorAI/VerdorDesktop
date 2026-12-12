@@ -3,6 +3,7 @@
  */
 
 import * as React from 'react';
+import { presentError } from '@/lib/presentError';
 import {
   AlertTriangle,
   ArrowUpCircle,
@@ -454,7 +455,7 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
               <details className="text-[11.5px] text-muted-foreground">
                 <summary className="cursor-pointer select-none hover:text-foreground">查看详情</summary>
                 <pre className="mt-1.5 max-h-20 overflow-auto whitespace-pre-wrap break-all rounded-md border border-border bg-background/80 p-2 font-mono text-[11px] select-text">
-                  {mcpError}
+                  {presentError(mcpError).message}
                 </pre>
               </details>
             </div>
@@ -534,7 +535,7 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
                           <span>{server.toolCount} 个可用工具</span>
                         </span>
                         {server.lastError ? (
-                          <span className="truncate text-destructive">{server.lastError}</span>
+                          <span className="truncate text-destructive">{presentError(server.lastError).message}</span>
                         ) : null}
                       </div>
                     </div>
@@ -597,7 +598,7 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
               <details className="text-[11.5px] text-muted-foreground">
                 <summary className="cursor-pointer select-none hover:text-foreground">查看详情</summary>
                 <pre className="mt-1.5 max-h-20 overflow-auto whitespace-pre-wrap break-all rounded-md border border-border bg-background/80 p-2 font-mono text-[11px] select-text">
-                  {skillsError}
+                  {presentError(skillsError).message}
                 </pre>
               </details>
             </div>

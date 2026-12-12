@@ -735,9 +735,8 @@ export function resolveSnippetReadTarget(
       externalPath: resolved.externalPath,
     };
   }
-  if (!effectiveRoot) return null;
-  const rel = tryNormalizeWorkspaceRelativePath(effectiveRoot, filePath, baseDir);
-  return rel ? { kind: 'workspace', workspaceRoot: effectiveRoot, relativePath: rel } : null;
+  // 共享解析器已明确拒绝该目标，不再把失效的挂载别名解释成当前根的子目录。
+  return null;
 }
 
 function isReadWorkspaceFileUnimplemented(error: unknown): boolean {
@@ -891,7 +890,12 @@ export const defaultSessionFileSnippetSource: FileSnippetSource = {
 
         // 多挂载虚拟项目中，未带仓库前缀的相对路径在当前聚焦挂载返回 NOT_FOUND 时，
         // 顺次在同项目其余已授权活跃挂载中兜底检索（严守已挂载白名单，绝不越界扫描）
-        if (primary.reason === 'not_found' && !isAbsoluteOrTildeInput(filePath)) {
+        if (
+          primary.reason === 'not_found' &&
+          !isAbsoluteOrTildeInput(filePath) &&
+          tryNormalizeWorkspaceRelativePath(resolvedTarget.workspaceRoot, filePath, baseDir) ===
+            resolvedTarget.relativePath
+        ) {
           const session = useSessionStore.getState().view.session;
           const cleanRoot = sanitizeWorkspaceRpcRoot(workspaceRoot);
           const projectCtx = getProjectPathContextSnapshot(session, cleanRoot);

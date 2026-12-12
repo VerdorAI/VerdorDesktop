@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { ErrorMessage } from '@/components/common/ErrorMessage';
 import { Popover } from '@base-ui/react/popover';
 import {
   AlertTriangle,
@@ -879,7 +880,7 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
               role="alert"
               className="rounded-lg border border-destructive/30 bg-destructive/8 px-2.5 py-1.5 text-[11.5px] text-destructive"
             >
-              {errorText}
+              <ErrorMessage error={errorText} action="更新项目失败" />
             </div>
           ) : null}
         </div>

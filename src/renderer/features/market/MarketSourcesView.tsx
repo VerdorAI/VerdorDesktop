@@ -3,6 +3,7 @@
  */
 
 import * as React from 'react';
+import { presentError } from '@/lib/presentError';
 import {
   AlertTriangle,
   Globe,
@@ -129,7 +130,7 @@ export const MarketSourcesView: React.FC<MarketSourcesViewProps> = ({
           <details className="text-[11.5px] text-muted-foreground">
             <summary className="cursor-pointer select-none hover:text-foreground">查看详情</summary>
             <pre className="mt-1.5 max-h-20 overflow-auto whitespace-pre-wrap break-all rounded-md border border-border bg-background/80 p-2 font-mono text-[11px] select-text">
-              {sourcesError}
+              {presentError(sourcesError).message}
             </pre>
           </details>
         </div>
@@ -185,7 +186,7 @@ export const MarketSourcesView: React.FC<MarketSourcesViewProps> = ({
                     {source.lastError ? (
                       <span className="inline-flex items-center gap-1 text-[var(--verdor-amber)]">
                         <AlertTriangle className="size-3" strokeWidth={1.75} />
-                        <span className="truncate max-w-[260px]">{source.lastError}</span>
+                        <span className="truncate max-w-[260px]">{presentError(source.lastError).message}</span>
                       </span>
                     ) : null}
                   </div>

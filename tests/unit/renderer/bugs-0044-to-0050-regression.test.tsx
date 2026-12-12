@@ -78,6 +78,32 @@ describe('BUG 0044–0050 专项回归测试', () => {
     vi.restoreAllMocks();
   });
 
+  it('BUG 0056 · 编辑行独立展示项目名，保留原始链接与文件名，单挂载隐藏标签', () => {
+    const mounts = ['Docs', 'App'].map((mountAlias) => ({
+      mountAlias, mountId: mountAlias, repoId: mountAlias, status: 'active',
+      activeTargetPath: `/work/${mountAlias}`, originRootPath: `/work/${mountAlias}`,
+    }));
+    const renderEdit = (path: string, count = 2) => {
+      useSessionStore.setState(({ view }) => ({ view: { ...view, session: {
+        sessionId: 'edit', projectId: 'example', mountedRepos: mounts.slice(0, count),
+      } as typeof view.session } }));
+      const item = makeEditTool();
+      return renderToStaticMarkup(<TimelineStep step={{ kind: 'tool_call', item: {
+        ...item, activity: { ...item.activity, filePath: path },
+      } }} showConnector={false} enterDelayMs={null} />);
+    };
+    for (const alias of ['Docs', 'App']) {
+      const path = `${alias}/${'long/'.repeat(20)}file.md`;
+      const html = renderEdit(path);
+      expect(html).toContain('data-slot="timeline-step-project"');
+      expect(html).toContain(`>${alias}</span>`);
+      expect(html).not.toContain(`[${alias}]`);
+      expect(html).toContain(`href="${path}"`);
+      expect(html).toContain('…/long/file.md');
+    }
+    expect(renderEdit('/work/Docs/file.md', 1)).not.toContain('timeline-step-project');
+  });
+
   it('BUG 0044 · TimelineStep 将编辑变更 (+N -M) 独立占位在时间前面，时间统一排在最末尾且左侧防溢出', () => {
     const html = renderToStaticMarkup(
       React.createElement(TimelineStep, {

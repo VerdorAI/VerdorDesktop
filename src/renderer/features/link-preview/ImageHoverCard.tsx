@@ -223,7 +223,7 @@ export const ImageHoverCard = React.memo(function ImageHoverCard({
           <span
             data-slot="image-hover-name"
             className="truncate font-mono text-[11.5px] font-medium text-foreground"
-            title={filePath || name}
+            aria-description={filePath || name}
           >
             {name}
           </span>

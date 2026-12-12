@@ -11,6 +11,7 @@
  */
 
 import * as React from 'react';
+import { presentError } from '@/lib/presentError';
 import { m } from 'motion/react';
 import {
   AlertCircle,
@@ -241,7 +242,7 @@ const BootstrapStepRow: React.FC<BootstrapStepRowProps> = ({
 }) => {
   const enterMotion = useTimelineEnterMotion(enterDelayMs);
   const copy = resolveBootstrapStepCopy(step, providerName);
-  const safeErr = sanitizeBootstrapCopyText(step.errorMessage);
+  const safeErr = step.errorMessage && sanitizeBootstrapCopyText(presentError(step.errorMessage).message);
 
   return (
     <m.div

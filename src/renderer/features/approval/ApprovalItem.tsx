@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { ErrorMessage } from '@/components/common/ErrorMessage';
 import {
   Bot,
   Check,
@@ -447,7 +448,7 @@ export function ApprovalItem({
 
       {errorMsg ? (
         <p className="mt-2 text-[12px] text-destructive" role="alert">
-          {errorMsg}
+          <ErrorMessage error={errorMsg} action="提交审批失败" />
         </p>
       ) : null}
 

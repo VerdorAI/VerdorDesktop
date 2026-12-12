@@ -6,6 +6,7 @@ import {
   renderAnchoredPortal,
   useAnchoredPortalPosition,
 } from '@/components/ui/anchored-portal';
+import { presentError } from '@/lib/presentError';
 import { cn } from '@/lib/utils';
 import { useSessionStore } from '@/stores/session.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
@@ -150,7 +151,7 @@ export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopo
             if (requestSeqRef.current !== seq) return;
             setFileCandidates([]);
             setLoading(false);
-            setErrorText(err instanceof Error ? err.message : '无法加载文件候选');
+            setErrorText(presentError(err, '加载文件候选失败').message);
           });
       }, 65);
 

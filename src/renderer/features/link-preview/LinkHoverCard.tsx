@@ -162,7 +162,7 @@ function FolderHoverCard({
         <Folder className="size-3.5" strokeWidth={1.75} />
       </span>
       <div className="min-w-0 flex-1">
-        <div className="truncate font-mono text-[11.5px] font-medium text-foreground" title={shownPath}>
+        <div className="truncate font-mono text-[11.5px] font-medium text-foreground" aria-description={shownPath}>
           {shownPath}
         </div>
         <div className="truncate text-[11px] text-muted-foreground">
@@ -413,7 +413,7 @@ export function LinkHoverCard({
           rel={isHttpLink ? 'noreferrer noopener' : undefined}
           delay={openDelay}
           closeDelay={closeDelay}
-          title={title}
+          aria-description={title}
           data-default-side={defaultSide}
           data-default-align={defaultAlign}
           data-open-browser={isHttpLink ? 'true' : undefined}

@@ -6,6 +6,7 @@
  */
 
 import * as React from 'react';
+import { connectionDiagnostic } from '@/lib/presentError';
 import { ArrowRight, Check, ChevronDown, Copy } from 'lucide-react';
 import type { DaemonBootstrapState } from '@shared/contracts/desktop-api';
 import type { LocalDaemonProbeResult, LocalRuntimeLaunchMode } from '@shared/types/index';
@@ -115,13 +116,14 @@ export const WelcomeOnboardingSplit: React.FC<WelcomeOnboardingSplitProps> = ({
     }
   };
 
+  const diagnostic = connectionDiagnostic(error);
   const handleCopyError = () => {
     if (!error || typeof navigator === 'undefined' || !navigator.clipboard) {
       setCopyState('failed');
       return;
     }
     void navigator.clipboard
-      .writeText(error)
+      .writeText(diagnostic)
       .then(() => {
         setCopyState('copied');
         window.setTimeout(() => setCopyState('idle'), 1800);
@@ -253,7 +255,7 @@ export const WelcomeOnboardingSplit: React.FC<WelcomeOnboardingSplitProps> = ({
                 </summary>
                 <div className="mt-2 space-y-2 rounded-lg border border-border bg-background/80 p-2.5">
                   <pre className="max-h-28 select-all overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] text-muted-foreground">
-                    {error}
+                    {diagnostic}
                   </pre>
                   <div className="flex flex-wrap items-center gap-2">
                     <button

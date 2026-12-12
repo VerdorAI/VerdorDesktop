@@ -63,6 +63,8 @@ import {
   mergeBambooChatConfigOptions,
   mergeWarmedConfigOptions,
   protoConfigOptionsToSessionConfigOptions,
+  rememberModelSelection,
+  restoreDraftModel,
   resolveActiveModelMetadata,
   saveCachedProviderConfigOptions,
   splitCompositeModelValue,
@@ -769,7 +771,9 @@ export function ComposerBar({
   // 当前 Provider 生效配置选项（H04：对话态严格优先已有会话绑定的 session.modelId，绝不用节点默认或草稿缓存覆盖）。
   const baseActiveConfigOptions = React.useMemo<readonly SessionConfigOption[]>(() => {
     if (hydratedConfigOptions && hydratedConfigOptions.length > 0) {
-      return hydratedConfigOptions;
+      return resolvedMode === 'welcome'
+        ? restoreDraftModel(activeProvider.providerId, hydratedConfigOptions)
+        : hydratedConfigOptions;
     }
     if (resolvedMode === 'chat') {
       const boundProvider =
@@ -828,14 +832,11 @@ export function ComposerBar({
     }
     // 核心模型目录型智能体（Bamboo）始终返回由最新 configSummary 合并用户偏好值后的权威列表，
     // 严禁用 localStorage 历史整包快照遮蔽设置页新增的模型。
-    if (activeProvider.usesCoreModelCatalog) {
-      return activeProvider.configOptions;
-    }
     const localOverride = configOverridesByProvider[activeProvider.providerId];
-    if (localOverride && localOverride.length > 0) {
-      return localOverride;
-    }
-    return activeProvider.configOptions;
+    const draftOptions = !activeProvider.usesCoreModelCatalog && localOverride?.length
+      ? localOverride
+      : activeProvider.configOptions;
+    return restoreDraftModel(activeProvider.providerId, draftOptions);
   }, [
     activeProvider,
     configOverridesByProvider,
@@ -995,6 +996,7 @@ export function ComposerBar({
           if (ack?.status === 'COMMAND_ACK_STATUS_REJECTED') {
             throw new Error(ack.message || '切换会话配置失败');
           }
+          rememberModelSelection(patch);
           saveCachedProviderConfigOptions(patch.providerId, nextOptions);
         } catch (err) {
           setOptimisticChatConfig(null);
@@ -1010,9 +1012,14 @@ export function ComposerBar({
             : activeConfigOptions;
         const nextOptions = applyPartialConfigOptionChange(base, patch.optionId, patch.value);
         setOptimisticChatConfig({ sessionId: effectiveSessionId, options: nextOptions });
+        rememberModelSelection(patch);
         return;
       }
 
+      if (onConfigOptionChange) {
+        await onConfigOptionChange(patch);
+      }
+      rememberModelSelection(patch);
       setConfigOverridesByProvider((prev) => {
         const base = activeProvider.usesCoreModelCatalog
           ? activeProvider.configOptions
@@ -1024,9 +1031,6 @@ export function ComposerBar({
           [patch.providerId]: nextOptions,
         };
       });
-      if (onConfigOptionChange) {
-        await onConfigOptionChange(patch);
-      }
     },
     [
       activeConfigOptions,

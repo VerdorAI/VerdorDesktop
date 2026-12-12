@@ -31,6 +31,7 @@ import { buildMarkdownComponents, getMarkdownProfileConfig } from '@/components/
 import { SmartThreadLink } from '@/features/link-preview';
 import { defaultSessionFileSnippetSource } from '@/features/link-preview/fileSnippetCache';
 import * as runtimeModule from '@/platform/runtime';
+import { resolveSnippetReadTarget } from '@/features/link-preview/fileSnippetCache';
 import { useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
@@ -132,6 +133,31 @@ describe('BUG 0008 · 工作区相对连接、跨挂载路径解析与虚拟文�
     createdUnixMs: '0',
     updatedUnixMs: '0',
   };
+
+  it('0055 · 当前别名与跨挂载别名统一解析到实际工作树，保留文档内同名子目录', () => {
+    const mounts = [mountDoc, mountDaemon];
+    for (const activeMount of mounts) {
+      for (const target of mounts) {
+        expect(resolveWorkspacePathTarget({
+          rawPath: `${target.mountAlias}/bugs/README.md`,
+          workspaceRoot: activeMount.activeTargetPath,
+          activeMount,
+          mounts,
+        })).toMatchObject({
+          kind: 'resolved', workspaceRoot: target.activeTargetPath, relativePath: 'bugs/README.md',
+          mountId: target.mountId, switchedMount: target !== activeMount,
+        });
+      }
+    }
+    expect(resolveWorkspacePathTarget({
+      rawPath: 'VerdorDaemon/a.md', workspaceRoot: mountDoc.activeTargetPath,
+      mounts: [mountDoc, { ...mountDaemon, status: 'detached' }], activeMount: mountDoc,
+    })).toMatchObject({ kind: 'outside_workspace' });
+    expect(resolveWorkspacePathTarget({
+      rawPath: 'VerdorDocument/a.md', workspaceRoot: mountDoc.activeTargetPath,
+      baseDir: 'docs', activeMount: mountDoc, mounts,
+    })).toMatchObject({ relativePath: 'docs/VerdorDocument/a.md', switchedMount: false });
+  });
 
   it('在单仓与当前挂载内基于 baseDir 精确归一化 ./ 与 ../ 相对链接', () => {
     expect(
@@ -273,6 +299,16 @@ describe('BUG 0008 · 工作区相对连接、跨挂载路径解析与虚拟文�
       },
     });
     useWorkspaceStore.setState({ workspaceRoot: mountDoc.activeTargetPath });
+
+    // 0055：预览与侧栏定位必须使用同一个去掉挂载别名的相对路径。
+    const qualified = 'VerdorDocument/bugs/README.md';
+    expect(resolveSnippetReadTarget(mountDoc.activeTargetPath, qualified)).toEqual({
+      kind: 'workspace', workspaceRoot: mountDoc.activeTargetPath, relativePath: 'bugs/README.md',
+    });
+    useWorkspaceStore.getState().openRightSideForFile(qualified);
+    expect(useWorkspaceStore.getState().revealFileRequest).toMatchObject({
+      root: mountDoc.activeTargetPath, path: 'bugs/README.md',
+    });
 
     // 1. 相对链接同仓打开
     useWorkspaceStore.getState().openRightSideForFile('./README.md', 0, {

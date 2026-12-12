@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { presentError } from '@/lib/presentError';
 import { useNavigate } from '@tanstack/react-router';
 import { AlertCircle, GitBranch, MessageSquarePlus, RefreshCw, Trash2 } from 'lucide-react';
 import { AsyncActionButton, EmptyState } from '@/components/common';
@@ -141,7 +142,7 @@ export const WorktreesTab: React.FC<WorktreesTabProps> = ({ className }) => {
 
       {actionError ? (
         <div className="rounded-lg border border-destructive/30 bg-destructive/8 px-3 py-2 text-[12px] text-destructive">
-          {actionError}
+          {presentError(actionError).message}
         </div>
       ) : null}
 

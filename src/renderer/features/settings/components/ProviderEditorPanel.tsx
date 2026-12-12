@@ -10,6 +10,7 @@
  */
 
 import * as React from 'react';
+import { presentError } from '@/lib/presentError';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -857,7 +858,7 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
                   : 'border-border bg-muted/50 text-muted-foreground',
             )}
           >
-            {fetchFeedback.text}
+            {presentError(fetchFeedback.text).message}
           </div>
         ) : null}
 
@@ -1002,7 +1003,7 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
             <details className="text-[11.5px] text-muted-foreground">
               <summary className="cursor-pointer select-none hover:text-foreground">查看详情</summary>
               <pre className="mt-1.5 max-h-20 select-text overflow-auto whitespace-pre-wrap break-all rounded-md border border-border bg-card p-2 font-mono text-[11px]">
-                {probeResult.message}
+                {presentError(probeResult.message).message}
               </pre>
             </details>
           ) : null}
@@ -1018,7 +1019,7 @@ export const ProviderEditorPanel: React.FC<ProviderEditorPanelProps> = ({
         >
           <div className="flex items-center gap-1.5 font-medium text-destructive">
             <AlertTriangle className="size-3.5 shrink-0" strokeWidth={1.75} />
-            <span>{submitError}</span>
+            <span>{presentError(submitError).message}</span>
           </div>
         </div>
       ) : null}

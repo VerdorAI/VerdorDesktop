@@ -14,6 +14,7 @@
  */
 
 import * as React from 'react';
+import { ErrorMessage } from '@/components/common/ErrorMessage';
 import {
   Check,
   Globe,
@@ -581,7 +582,7 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
                     查看详情
                   </summary>
                   <pre className="mt-1.5 max-h-24 select-all overflow-auto whitespace-pre-wrap break-all rounded-md border border-border bg-background/80 p-2 font-mono text-[11px]">
-                    {switchError}
+                    <ErrorMessage error={switchError} />
                   </pre>
                 </details>
               </div>
@@ -774,7 +775,7 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
                 查看详情
               </summary>
               <pre className="mt-1.5 max-h-20 select-all overflow-auto whitespace-pre-wrap break-all rounded-md border border-border bg-background/80 p-2 font-mono text-[11px]">
-                {remoteActionError}
+                <ErrorMessage error={remoteActionError} />
               </pre>
             </details>
           </div>

@@ -20,7 +20,10 @@ import {
 } from 'lucide-react';
 import { ModelBrandIcon } from '@/components/icons/index';
 import { StatusMicroBadge, StatusSpine } from '@/components/ui/status-badge';
+import { ErrorMessage } from '@/components/common/ErrorMessage';
 import { cn } from '@/lib/utils';
+import { getVerdorClient } from '@/platform/runtime';
+import { useConnectionStore } from '@/stores/connection.store';
 import { useUiStore } from '@/stores/ui.store';
 import { ProviderBrandBadge } from './ProviderSelectorPopover';
 import {
@@ -29,6 +32,7 @@ import {
   formatEffortTriggerLabel,
   formatModelTriggerSummary,
   partitionProvidersByReadiness,
+  protoConfigOptionsToSessionConfigOptions,
   resolveEffectiveEffortOption,
   splitCompositeModelValue,
   type SessionConfigChoice,
@@ -249,10 +253,48 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
     };
   }, [open]);
 
-  const modelOpt = React.useMemo(
-    () => configOptions.find((o) => o.category === 'model') ?? null,
-    [configOptions],
-  );
+  // 预览不写入会话或草稿。仅在目标目录缺失时请求，切换目标后丢弃迟到的响应。
+  const connected = useConnectionStore((s) => s.connection.status === 'connected');
+  const { providerId, harnessKind, authStatus } = inspectedProvider;
+  const catalog = isPreviewingOtherInChat ? inspectedProvider.configOptions : configOptions;
+  const catalogModel = catalog.find((o) => o.category === 'model');
+  const fetchPreview = open && isPreviewingOtherInChat && connected &&
+    authStatus === 'ready' && !catalogModel?.choices?.length;
+  const [preview, setPreview] = React.useState<{
+    providerId: string;
+    needsAuth: boolean;
+    model?: SessionConfigOption;
+  } | null>(null);
+  React.useEffect(() => {
+    setPreview(null);
+    if (!fetchPreview) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const client = getVerdorClient();
+        const result = typeof harnessKind === 'string'
+          ? await client.warmupHarness?.({ providerId, harnessKind, forceRefresh: false })
+          : undefined;
+        if (!cancelled) {
+          setPreview({
+            providerId,
+            needsAuth: Boolean(result?.authRequired),
+            model: protoConfigOptionsToSessionConfigOptions(result?.configOptions ?? [])
+              .find((o) => o.category === 'model'),
+          });
+        }
+      } catch {
+        if (!cancelled) setPreview({ providerId, needsAuth: false });
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [fetchPreview, providerId, harnessKind]);
+  const response = fetchPreview && preview?.providerId === providerId ? preview : null;
+  const previewNeedsAuth = authStatus === 'auth_required' || response?.needsAuth;
+  const modelOpt = isPreviewingOtherInChat && previewNeedsAuth ? null : response?.model ?? catalogModel;
+  React.useEffect(() => {
+    setActiveChoiceValue(null);
+  }, [providerId]);
   const effortOpt = React.useMemo(
     () => resolveEffectiveEffortOption(configOptions),
     [configOptions],
@@ -363,7 +405,7 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
 
   const commitPartialPatch = React.useCallback(
     async (option: SessionConfigOption, nextValue: string | boolean) => {
-      if (disabled || !onChangeOption) return;
+      if (disabled || isPreviewingOtherInChat || !onChangeOption) return;
       if (option.kind === 'select' && option.currentValue === nextValue) {
         return;
       }
@@ -413,7 +455,7 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
         }
       }
     },
-    [disabled, onChangeOption, provider.providerId],
+    [disabled, isPreviewingOtherInChat, onChangeOption, provider.providerId],
   );
 
   const handlePopupKeyDown = React.useCallback(
@@ -714,7 +756,7 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                                       </span>
                                     ) : null}
                                   </div>
-                                  {inspectedProvider.authStatus === 'auth_required' ? (
+                                  {previewNeedsAuth ? (
                                     <StatusMicroBadge
                                       tone="amber"
                                       icon={<KeyRound className="size-[10px]" strokeWidth={2} />}
@@ -747,7 +789,7 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                                     role="alert"
                                     className="shrink-0 border-b border-destructive/25 bg-destructive/8 px-3.5 py-2 text-[11.5px] text-destructive"
                                   >
-                                    {errorText}
+                                    <ErrorMessage error={errorText} action="更新配置失败" />
                                   </div>
                                 ) : null}
 
@@ -830,8 +872,8 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                               </div>
                             ) : null}
                             {group.items.map((choice) => {
-                              const selected = modelOpt.currentValue === choice.value;
-                              const isBusy = busyOptionId === modelOpt.id;
+                              const selected = !isPreviewingOtherInChat && modelOpt.currentValue === choice.value;
+                              const isBusy = !isPreviewingOtherInChat && busyOptionId === modelOpt.id;
                               const { contextBadge } = splitModelChoiceMeta(choice.meta);
                               const caps = readModelCaps(choice);
                               return (
@@ -845,7 +887,7 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                                     }
                                   }}
                                   type="button"
-                                  disabled={isBusy}
+                                  disabled={isBusy || isPreviewingOtherInChat}
                                   data-slot="model-choice-row"
                                   data-selected={selected ? 'true' : 'false'}
                                   onMouseEnter={() => setActiveChoiceValue(choice.value)}
@@ -853,6 +895,7 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                                   onClick={() => void commitPartialPatch(modelOpt, choice.value)}
                                   className={cn(
                                     'relative flex h-[34px] w-full items-center gap-2 rounded-lg px-2 text-left tx-fast cursor-pointer disabled:opacity-60',
+                                    isPreviewingOtherInChat && 'disabled:cursor-default disabled:opacity-100',
                                     selected ? 'text-foreground' : 'text-foreground/90',
                                   )}
                                 >
@@ -922,6 +965,10 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                         </button>
                       </div>
                     )
+                  ) : isPreviewingOtherInChat ? (
+                    <p role="status" className="px-3 py-6 text-center text-xs text-muted-foreground">
+                      {previewNeedsAuth ? '登录后查看模型' : fetchPreview && !response ? '正在获取模型…' : '暂无可用模型'}
+                    </p>
                   ) : null}
                 </div>
               </div>
@@ -1167,16 +1214,16 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                                       className="shrink-0 space-y-2 border-t border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] px-3.5 py-2.5"
                                     >
                                       {effortOpt?.choices?.length || speedOpt?.choices?.length ? (
-                                        <div className="flex items-center justify-between gap-2">
+                                        <div className="flex flex-wrap items-center justify-between gap-2">
                                           {effortOpt && effortOpt.choices && effortOpt.choices.length > 0 ? (
-                                            <div className="flex min-w-0 flex-1 items-center gap-2">
+                                            <div className="flex min-w-0 items-center gap-2">
                                               <span className="shrink-0 text-[11px] font-medium text-muted-foreground">
-                                                Effort
+                                                思考深度
                                               </span>
                                               <div
                                                 role="radiogroup"
                                                 aria-label="思考深度"
-                                                className="inline-flex min-w-0 flex-1 items-center gap-0.5 rounded-lg border border-[var(--popover-hairline)] bg-background/70 p-0.5"
+                                                className="inline-flex min-w-0 flex-wrap items-center gap-0.5 rounded-lg border border-[var(--popover-hairline)] bg-background/70 p-0.5"
                                               >
                                                 {effortOpt.choices.map((choice) => {
                                                   const selected = effortOpt.currentValue === choice.value;
@@ -1197,10 +1244,10 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                                                       data-slot="effort-choice-btn"
                                                       onClick={() => void commitPartialPatch(effortOpt, choice.value)}
                                                       className={cn(
-                                                        'min-w-0 flex-1 truncate rounded-sm px-1.5 py-0.5 text-center text-[11px] tx-fast cursor-pointer',
+                                                        'shrink-0 whitespace-nowrap rounded-sm px-[9px] py-[3px] text-center text-[11px] tx-fast cursor-pointer',
                                                         selected
-                                                          ? 'bg-card font-semibold text-foreground shadow-xs ring-1 ring-border/60'
-                                                          : 'text-muted-foreground hover:text-foreground',
+                                                          ? 'bg-primary font-semibold text-primary-foreground'
+                                                          : 'bg-transparent text-muted-foreground hover:text-foreground',
                                                       )}
                                                     >
                                                       {displayEffort}

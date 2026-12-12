@@ -6,6 +6,7 @@
  */
 
 import * as React from 'react';
+import { ErrorMessage } from '@/components/common/ErrorMessage';
 import { ChevronDown, ChevronRight, FolderGit2, GitBranch, Minus, Plus, RefreshCw, RotateCcw, X } from 'lucide-react';
 import { DiffFlipStat } from '@/components/ui/diff-flip-counter';
 import { StatusMicroBadge } from '@/components/ui/status-badge';
@@ -530,7 +531,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
           {tabs.map(([id, label]) => <button key={id} type="button" className={cn('h-6 rounded-md px-1.5 text-[11.5px] font-medium text-muted-foreground tx-fast cursor-pointer hover:text-foreground',
             subView === id && 'bg-card text-foreground shadow-xs')} aria-pressed={subView === id} onClick={() => changeTab(id)}>{label}</button>)}
         </nav>
-        {gitError && <p role="alert" className="px-2 py-1 text-xs text-destructive">{gitError}</p>}
+        {gitError && <p role="alert" className="px-2 py-1 text-xs text-destructive"><ErrorMessage error={gitError} action="读取 Git 状态失败" /></p>}
         {subView === 'worktrees' && (
           isMultiMount ? (
             <div className="min-h-0 flex-1 overflow-auto">

@@ -9,6 +9,7 @@ import * as React from 'react';
 import { Popover } from '@base-ui/react/popover';
 import { Check, ChevronDown, Settings } from 'lucide-react';
 import type { HarnessKind } from '@shared/types/index';
+import { piPickerIconUrl } from '@/components/icons/aiBrandRegistry';
 import { AiBrandIcon } from '@/components/icons/index';
 import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/ui.store';
@@ -90,6 +91,19 @@ export function ProviderBrandBadge({
   readonly size?: number;
   readonly className?: string;
 }) {
+  if (providerId === 'pi' || iconKey === 'pi' || harnessKind === 'HARNESS_KIND_PI') {
+    const mask = `url("${piPickerIconUrl}") center / contain no-repeat`;
+    return (
+      <span
+        aria-hidden="true"
+        data-slot="ai-brand-icon"
+        data-brand-id="pi"
+        data-render-mode="mask"
+        className={cn('inline-block shrink-0 bg-current', className)}
+        style={{ width: size, height: size, mask, WebkitMask: mask }}
+      />
+    );
+  }
   return (
     <AiBrandIcon
       brand={iconKey}

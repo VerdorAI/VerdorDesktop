@@ -278,7 +278,9 @@ export function FileHoverCard({
   const isExternalTarget = resolvedSnippetTarget?.kind === 'external';
   const cacheKey = React.useMemo(() => {
     if (resolvedSnippetTarget?.kind === 'workspace') {
-      return `${resolvedSnippetTarget.workspaceRoot}\n${resolvedSnippetTarget.relativePath}`;
+      // 裸链接可能命中兄弟仓库，不能让显式项目链接复用该回退结果。
+      const scope = target.filePath === resolvedSnippetTarget.relativePath ? '' : 'qualified\n';
+      return `${scope}${resolvedSnippetTarget.workspaceRoot}\n${resolvedSnippetTarget.relativePath}`;
     }
     if (resolvedSnippetTarget?.kind === 'external') {
       return `external\n${resolvedSnippetTarget.externalPath}`;
@@ -674,7 +676,7 @@ export function FileHoverCard({
           </span>
           <span
             className="truncate font-mono text-[12px] font-medium text-foreground"
-            title={fileRefText}
+            aria-description={fileRefText}
           >
             {pathDisplay.displayPath || target.filePath}
           </span>

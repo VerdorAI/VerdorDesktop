@@ -10,6 +10,7 @@
  */
 
 import * as React from 'react';
+import { ErrorMessage } from '@/components/common/ErrorMessage';
 import {
   AlertTriangle,
   Check,
@@ -385,7 +386,7 @@ export const ProjectLibrarySettings: React.FC<ProjectLibrarySettingsProps> = ({ 
                 className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/8 px-3 py-2 text-[12px] text-destructive"
               >
                 <AlertTriangle className="mt-0.5 size-3.5 shrink-0" strokeWidth={1.75} />
-                <span className="min-w-0 flex-1 break-words">{formError}</span>
+                <ErrorMessage error={formError} action="添加项目失败" />
               </div>
             ) : null}
 
@@ -592,7 +593,7 @@ export const ProjectLibrarySettings: React.FC<ProjectLibrarySettingsProps> = ({ 
 
             {editError ? (
               <p role="alert" className="text-[12px] text-destructive">
-                {editError}
+                <ErrorMessage error={editError} action="修改项目失败" />
               </p>
             ) : null}
 

@@ -12,6 +12,7 @@
  */
 
 import * as React from 'react';
+import { presentError } from '@/lib/presentError';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -239,7 +240,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
           className="space-y-2 rounded-lg border border-destructive/30 bg-destructive/8 p-4 text-[12.5px]"
         >
           <div className="font-medium text-destructive">无法加载该扩展详情</div>
-          <p className="text-muted-foreground">{detailError}</p>
+          <p className="text-muted-foreground">{presentError(detailError).message}</p>
           <Button
             type="button"
             variant="outline"
@@ -423,7 +424,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
             role="alert"
             className="rounded-lg border border-destructive/30 bg-destructive/8 p-3 text-[12px] text-destructive"
           >
-            预审失败：{inspectError}
+            预审失败：{presentError(inspectError).message}
           </div>
         ) : null}
 
@@ -528,7 +529,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
 
             {installError ? (
               <div role="alert" className="text-[12px] text-destructive">
-                {installError}
+                {presentError(installError).message}
               </div>
             ) : null}
 
@@ -756,7 +757,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
               运行异常详情
             </summary>
             <pre className="mt-2 max-h-32 overflow-auto whitespace-pre-wrap break-all rounded-md border border-border bg-background/80 p-2 font-mono text-[11px] text-foreground select-text">
-              {plugin.lastError}
+              {presentError(plugin.lastError).message}
             </pre>
           </details>
         ) : null}
@@ -947,7 +948,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
               最近一次连接异常
             </summary>
             <pre className="mt-2 max-h-28 overflow-auto whitespace-pre-wrap break-all rounded-md border border-border bg-background/80 p-2 font-mono text-[11px] text-foreground select-text">
-              {server.lastError}
+              {presentError(server.lastError).message}
             </pre>
           </details>
         ) : null}
@@ -1161,7 +1162,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
             role="alert"
             className="rounded-lg border border-destructive/30 bg-destructive/8 p-3 text-[12px] text-destructive"
           >
-            无法读取技能内容：{skillContentError}
+            无法读取技能内容：{presentError(skillContentError).message}
           </div>
         ) : shownMarkdown ? (
           <div className="space-y-2">
@@ -1233,7 +1234,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
             上次同步：{formatSyncTimestamp(source.lastSyncedUnixMs)}
           </div>
           {source.lastError ? (
-            <div className="text-destructive">{source.lastError}</div>
+            <div className="text-destructive">{presentError(source.lastError).message}</div>
           ) : null}
         </div>
 

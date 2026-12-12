@@ -11,6 +11,7 @@
  */
 
 import * as React from 'react';
+import { ErrorMessage } from '@/components/common/ErrorMessage';
 import { AlertTriangle, Plus, Sparkles } from 'lucide-react';
 import type {
   BambooCapabilitiesInput,
@@ -357,7 +358,7 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
           <details className="text-[11.5px] text-muted-foreground">
             <summary className="cursor-pointer select-none hover:text-foreground">查看详情</summary>
             <pre className="mt-1.5 max-h-20 select-text overflow-auto whitespace-pre-wrap break-all rounded-md border border-border bg-background/80 p-2 font-mono text-[11px]">
-              {actionError}
+              <ErrorMessage error={actionError} />
             </pre>
           </details>
         </div>

@@ -1368,6 +1368,35 @@ export function stripDuplicateModelProviderPrefix(
 }
 
 const PROVIDER_CONFIG_CACHE_KEY = 'verdor.composer.providerConfigSnapshot.v1';
+const MODEL_PREFERENCE_KEY = 'verdor.composer.lastModel.v1.';
+
+/** 只记住明确选择，避免会话水合和目录刷新覆盖新对话的偏好。 */
+export function rememberModelSelection(patch: PartialSessionConfigPatch): void {
+  if (patch.category !== 'model' || typeof patch.value !== 'string' || !patch.value) return;
+  try {
+    globalThis.localStorage?.setItem(MODEL_PREFERENCE_KEY + patch.providerId, patch.value);
+  } catch {
+    // 存储受限时仍允许本次切换。
+  }
+}
+
+/** 只在新对话中恢复仍在当前目录内的精确选项（含复合服务商前缀）。 */
+export function restoreDraftModel(
+  providerId: string,
+  options: readonly SessionConfigOption[],
+): readonly SessionConfigOption[] {
+  let value: string | null;
+  try {
+    value = globalThis.localStorage?.getItem(MODEL_PREFERENCE_KEY + providerId);
+  } catch {
+    return options;
+  }
+  const model = options.find((option) => option.category === 'model');
+  if (!value || value === model?.currentValue || !model?.choices?.some((c) => c.value === value)) {
+    return options;
+  }
+  return applyPartialConfigOptionChange(options, model.id, value);
+}
 
 /**
  * 将后端 Proto `SessionConfigOption`（来自 ACP `ConfigOptions` 或会话摘要）

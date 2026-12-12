@@ -339,6 +339,8 @@ function buildDeletedSessionCachePatch(
     );
   }
 
+  const nextMessages = { ...prev.firstMessageBySession };
+  delete nextMessages[deletedSessionId];
   const nextBootstrap = { ...prev.bootstrapRecordBySessionId };
   delete nextBootstrap[deletedSessionId];
 
@@ -350,9 +352,24 @@ function buildDeletedSessionCachePatch(
     pendingApprovalBySession: nextPending,
     pendingApprovalIdsBySession: nextIdsMap,
     subSessionsByParentId: nextSubMap,
+    firstMessageBySession: nextMessages,
     bootstrapRecordBySessionId: nextBootstrap,
     pendingForkDraftBySession: nextForkDraft,
   };
+}
+
+// 回执与首帧可能乱序，只有用户正文进入真实回合才移除暂存消息。
+function reconcileFirstMessage(prev: SessionStoreState, sessionId: string, view: SessionViewState) {
+  const messages = prev.firstMessageBySession;
+  if (!messages[sessionId]) return messages;
+  const hasUser = (turn: NonNullable<SessionViewState['activeTurn']>) =>
+    turn.items.some((item) => item.kind === 'user');
+  if (!(view.activeTurn && hasUser(view.activeTurn)) && !view.committedTurns.some(hasUser)) {
+    return messages;
+  }
+  const next = { ...messages };
+  delete next[sessionId];
+  return next;
 }
 
 // ==============================
@@ -386,6 +403,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   pendingApprovalIdsBySession: {},
   subSessionsByParentId: {},
   loadingSubSessionsByParentId: {},
+  firstMessageBySession: {},
   bootstrapRecordBySessionId: {},
   activeBootstrapHeader: null,
   welcomeDraftMarkup: '',
@@ -750,6 +768,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         );
         const nextPending = derivePendingCounts(nextIdsMap, prev.pendingApprovalBySession);
         return {
+          firstMessageBySession: reconcileFirstMessage(prev, sessionId, hydrated),
           view: hydrated,
           committedTurns: hydrated.committedTurns,
           activeTurn: hydrated.activeTurn,
@@ -842,6 +861,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       set((prev) => {
         const nextView = prependOlderSessionMessages(prev.view, page);
         return {
+          firstMessageBySession: reconcileFirstMessage(prev, sessionId, nextView),
           view: nextView,
           committedTurns: nextView.committedTurns,
           activeTurn: nextView.activeTurn,
@@ -901,7 +921,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     set({ welcomeDraftMarkup: markup });
   },
 
-  finalizeCreatedSession: async (rawCreated, workspaceRootHint) => {
+  finalizeCreatedSession: async (rawCreated, workspaceRootHint, firstMessage) => {
     const client = getVerdorClient();
     const created = normalizeSessionSummary(rawCreated);
     const resolvedRoot = (workspaceRootHint ?? created.workspaceRoot ?? '').trim();
@@ -913,6 +933,9 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         ? prev.sessions
         : [created, ...prev.sessions.filter((item) => item.sessionId !== created.sessionId)];
       return {
+        firstMessageBySession: firstMessage
+          ? { ...prev.firstMessageBySession, [created.sessionId]: { text: firstMessage, failed: false } }
+          : prev.firstMessageBySession,
         draftWorkspaceRoot: resolvedRoot,
         sessions: nextSessions,
         view: {
@@ -930,10 +953,10 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     return created;
   },
 
-  createSession: async (input) => {
+  createSession: async (input, firstMessage) => {
     const client = getVerdorClient();
     const created = await client.createSession(input);
-    return get().finalizeCreatedSession(created, input.workspaceRoot);
+    return get().finalizeCreatedSession(created, input.workspaceRoot, firstMessage);
   },
 
   deleteSession: async (req) => {
@@ -998,13 +1021,40 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   },
 
   sendCommand: async (req) => {
-    set({ sendingCommand: true });
+    const { sessionId, submitTurn } = req;
+    const state = get();
+    const isEmpty =
+      state.activeSessionId === sessionId && !state.activeTurn && !state.committedTurns.length;
+    const pending = submitTurn && (isEmpty || state.firstMessageBySession[sessionId])
+      ? {
+          text: submitTurn.prompt || submitTurn.attachments?.map((file) => file.name).join('\n') || '',
+          failed: false,
+        }
+      : null;
+    set({
+      sendingCommand: true,
+      ...(pending && { firstMessageBySession: { ...state.firstMessageBySession, [sessionId]: pending } }),
+    });
     try {
       const response = await getVerdorClient().sendSessionCommand(req);
+      if (pending && response.status === 'COMMAND_ACK_STATUS_REJECTED') {
+        throw new Error(response.message || '消息发送失败');
+      }
       set({ sendingCommand: false });
       return response;
     } catch (err) {
-      set({ sendingCommand: false });
+      set((prev) => {
+        if (!pending || prev.firstMessageBySession[sessionId] !== pending) {
+          return { sendingCommand: false };
+        }
+        return {
+          sendingCommand: false,
+          firstMessageBySession: {
+            ...prev.firstMessageBySession,
+            [sessionId]: { ...pending, failed: true },
+          },
+        };
+      });
       throw err;
     }
   },
@@ -1252,6 +1302,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
 
       return {
         sessions: nextSessions,
+        firstMessageBySession: reconcileFirstMessage(prev, activeId, nextView),
         view: nextView,
         committedTurns: nextView.committedTurns,
         activeTurn: nextView.activeTurn,
@@ -1321,6 +1372,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         parentId,
       );
       return {
+        firstMessageBySession: reconcileFirstMessage(prev, payload.sessionId, hydrated),
         view: hydrated,
         committedTurns: hydrated.committedTurns,
         activeTurn: hydrated.activeTurn,
@@ -1706,6 +1758,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       pendingApprovalIdsBySession: {},
       subSessionsByParentId: {},
       loadingSubSessionsByParentId: {},
+      firstMessageBySession: {},
       bootstrapRecordBySessionId: {},
       activeBootstrapHeader: null,
       welcomeDraftMarkup: '',

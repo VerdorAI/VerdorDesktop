@@ -412,6 +412,18 @@ describe('BUG 0038 · FileHoverCard 异步兜底加载、零负缓存锁死与 T
       }),
     );
 
+    // 显式指定当前挂载后，即使其他仓库存在同名文件也不允许回退。
+    readWorkspaceSpy.mockClear();
+    const missing = await defaultSessionFileSnippetSource.readFileSnippetOutcome!({
+      workspaceRoot: mountDoc.activeTargetPath,
+      filePath: `${mountDoc.mountAlias}/src/renderer/App.tsx`,
+    });
+    expect(missing).toMatchObject({ kind: 'unavailable', reason: 'not_found' });
+    expect(readWorkspaceSpy).toHaveBeenCalledTimes(1);
+    expect(readWorkspaceSpy).toHaveBeenCalledWith(expect.objectContaining({
+      workspaceRoot: mountDoc.activeTargetPath, relativePath: 'src/renderer/App.tsx',
+    }));
+
     // SmartThreadLink 在解析出相对路径后，透传给 LinkHoverCard 的 baseDir 应置空避免二次拼接
     const linkHarness = mountHookHarness(hookBridge, SmartThreadLink, {
       href: './0008.md',

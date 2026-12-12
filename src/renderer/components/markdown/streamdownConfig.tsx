@@ -342,7 +342,7 @@ export function InlineRefChipLink({
       onLinkClick={handleClick}
       onOpenInRightSide={handleOpenInRightSide}
     >
-      <InlineLabel presentation={presentation} compact />
+      <InlineLabel presentation={presentation} compact title={null} />
     </LinkHoverCard>
   );
 }

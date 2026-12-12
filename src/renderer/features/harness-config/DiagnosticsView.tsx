@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { presentError } from '@/lib/presentError';
 import { Check, CheckCircle2, Copy, RefreshCw, XCircle } from 'lucide-react';
 import type {
   GetDiagnosticsResponse__Output,
@@ -192,7 +193,7 @@ export const DiagnosticsView: React.FC<DiagnosticsViewProps> = ({ className }) =
 
       {error ? (
         <div className="rounded-lg border border-destructive/35 bg-destructive/8 px-3.5 py-2.5 text-[12.5px] text-destructive">
-          获取诊断信息失败：{error}
+          获取诊断信息失败：{presentError(error).message}
         </div>
       ) : null}
 

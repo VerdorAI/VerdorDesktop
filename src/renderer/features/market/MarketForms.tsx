@@ -7,6 +7,7 @@
  */
 
 import * as React from 'react';
+import { presentError } from '@/lib/presentError';
 import { Loader2, Plus, Trash2 } from 'lucide-react';
 import type {
   MarketSourceInfoDto,
@@ -104,7 +105,7 @@ export const MarketMcpForm: React.FC<MarketMcpFormProps> = ({
         enabled,
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : '保存 MCP 服务失败');
+      setError(presentError(err, '保存服务失败').message);
     } finally {
       setSubmitting(false);
     }
@@ -354,7 +355,7 @@ export const MarketSourceForm: React.FC<MarketSourceFormProps> = ({
         ...(clearAuth ? { clearAuth: true } : {}),
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : '保存市场源失败');
+      setError(presentError(err, '保存市场源失败').message);
     } finally {
       setSubmitting(false);
     }

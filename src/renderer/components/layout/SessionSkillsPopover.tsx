@@ -10,6 +10,7 @@
  */
 
 import * as React from 'react';
+import { presentError } from '@/lib/presentError';
 import { BookOpen, Loader2, RefreshCw, Search, Sparkles, X } from 'lucide-react';
 import { normalizeSkillList, type SkillInfo__Output } from '@shared/types/index';
 import { cn } from '@/lib/utils';
@@ -595,7 +596,7 @@ export const SessionSkillsPopover: React.FC<SessionSkillsPopoverProps> = ({
                   data-slot="session-skills-error"
                   className="rounded-lg border border-destructive/30 bg-destructive/8 px-2.5 py-1.5 text-[11.5px] text-destructive"
                 >
-                  {errorText}
+                  {presentError(errorText).message}
                 </div>
               ) : null}
             </div>

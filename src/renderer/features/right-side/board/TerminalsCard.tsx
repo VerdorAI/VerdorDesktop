@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { ErrorMessage } from '@/components/common/ErrorMessage';
 import { Globe, Square, SquareTerminal } from 'lucide-react';
 import { durationLabel, type LiveTerminalItem } from '@/entities/live-overview/selectors';
 import { useBrowserStore } from '@/stores/browser.store';
@@ -137,7 +138,7 @@ export function TerminalsCard({
       )}
       {error ? (
         <p role="alert" className="px-2 pt-1 text-xs text-destructive">
-          {error}
+          <ErrorMessage error={error} action="停止终端失败" />
         </p>
       ) : null}
     </BoardCard>

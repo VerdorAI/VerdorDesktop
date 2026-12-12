@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { ErrorMessage } from '@/components/common/ErrorMessage';
 import {
   Check,
   ChevronLeft,
@@ -678,7 +679,7 @@ export function AskUserQuestionCard({
 
       {displayedError ? (
         <p className="mt-2.5 text-[12px] text-destructive" role="alert">
-          {displayedError}
+          <ErrorMessage error={displayedError} action="提交回答失败" />
         </p>
       ) : null}
 
