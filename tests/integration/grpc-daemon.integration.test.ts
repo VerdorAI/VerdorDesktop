@@ -215,6 +215,44 @@ describe('VerdorDesktop v1 real VerdorDaemon 3-mode integration', () => {
     }
   });
 
+  it('workspace presets: mix overlapping groups and an outside project without changing existing mounts', async () => {
+    const manager = new ConnectionManager({ homeDir: isolatedHome, daemonBinaryPath: daemonBin });
+    try {
+      await manager.connect({ mode: 'persistent', autoStart: false });
+      const bridge = manager.getBridge();
+      const ids: string[] = [];
+      for (const displayName of ['Desktop', 'Daemon', 'Mobile', 'CLI']) {
+        const originRootPath = path.join(isolatedHome, displayName);
+        fs.mkdirSync(originRootPath);
+        ids.push((await bridge.registerRepo({ displayName, originRootPath })).repoId);
+      }
+      const first = await bridge.saveWorkspacePreset({
+        workspaceId: '', expectedRevision: '0', name: '桌面联调', repoIds: ids.slice(0, 2),
+      });
+      const second = await bridge.saveWorkspacePreset({
+        workspaceId: '', expectedRevision: '0', name: '移动联调', repoIds: ids.slice(1, 3),
+      });
+      expect(await bridge.listWorkspacePresets()).toHaveLength(2);
+      const session = await bridge.createSession({
+        harnessKind: 'HARNESS_KIND_PI', providerId: 'pi', repoIds: [...first.repoIds, ids[3]],
+      });
+      const request = {
+        sessionId: session.sessionId, expectedProjectId: session.projectId,
+        workspaceId: second.workspaceId, expectedRevision: second.revision,
+      };
+      const result = await bridge.addWorkspaceToSession(request);
+      expect(result.addedRepoIds).toEqual([ids[2]]);
+      expect(result.existingRepoIds).toEqual([ids[1]]);
+      expect((await bridge.addWorkspaceToSession(request)).addedRepoIds).toEqual([]);
+      await bridge.deleteWorkspacePreset({ workspaceId: first.workspaceId, expectedRevision: first.revision });
+      const project = await bridge.getProject(session.projectId);
+      expect(project.mounts.map((m) => m.repoId)).toEqual([ids[0], ids[1], ids[3], ids[2]]);
+      await bridge.deleteSession({ sessionId: session.sessionId });
+    } finally {
+      await manager.disconnect();
+    }
+  });
+
   it('Mode 2 (ephemeral): runs isolated --ephemeral sidecar alongside persistent daemon without lock contention and reclaims cleanly on disconnect', async () => {
     const ephemeralManager = new ConnectionManager({
       homeDir: isolatedHome,

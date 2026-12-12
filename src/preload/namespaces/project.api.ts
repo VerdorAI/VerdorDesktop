@@ -17,6 +17,11 @@ export const projectApi: DesktopProjectBridge = {
   updateRegisteredRepo: (req) => ipcRenderer.invoke(IPC_INVOKE.projectUpdateRegisteredRepo, req),
   unregisterRepo: (repoId) => ipcRenderer.invoke(IPC_INVOKE.projectUnregisterRepo, repoId),
 
+  listWorkspacePresets: () => ipcRenderer.invoke(IPC_INVOKE.projectListWorkspacePresets),
+  saveWorkspacePreset: (req) => ipcRenderer.invoke(IPC_INVOKE.projectSaveWorkspacePreset, req),
+  deleteWorkspacePreset: (req) => ipcRenderer.invoke(IPC_INVOKE.projectDeleteWorkspacePreset, req),
+  addWorkspaceToSession: (req) => ipcRenderer.invoke(IPC_INVOKE.projectAddWorkspaceToSession, req),
+
   createProject: (req) => ipcRenderer.invoke(IPC_INVOKE.projectCreate, req),
   listProjects: (req) => ipcRenderer.invoke(IPC_INVOKE.projectList, req),
   getProject: (projectId) => ipcRenderer.invoke(IPC_INVOKE.projectGet, projectId),

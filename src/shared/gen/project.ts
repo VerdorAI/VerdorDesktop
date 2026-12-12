@@ -11,6 +11,8 @@ export interface ProtoGrpcType {
   verdor: {
     core: {
       v1: {
+        AddWorkspaceToSessionRequest: MessageTypeDefinition
+        AddWorkspaceToSessionResponse: MessageTypeDefinition
         ApplyRepoNameRequest: MessageTypeDefinition
         ApplyRepoNameResponse: MessageTypeDefinition
         AttachProjectMountRequest: MessageTypeDefinition
@@ -19,6 +21,8 @@ export interface ProtoGrpcType {
         CreateProjectResponse: MessageTypeDefinition
         DeleteProjectRequest: MessageTypeDefinition
         DeleteProjectResponse: MessageTypeDefinition
+        DeleteWorkspacePresetRequest: MessageTypeDefinition
+        DeleteWorkspacePresetResponse: MessageTypeDefinition
         DetachProjectMountRequest: MessageTypeDefinition
         DetachProjectMountResponse: MessageTypeDefinition
         GetProjectRequest: MessageTypeDefinition
@@ -27,6 +31,8 @@ export interface ProtoGrpcType {
         ListProjectsResponse: MessageTypeDefinition
         ListRegisteredReposRequest: MessageTypeDefinition
         ListRegisteredReposResponse: MessageTypeDefinition
+        ListWorkspacePresetsRequest: MessageTypeDefinition
+        ListWorkspacePresetsResponse: MessageTypeDefinition
         PathTranslateDirection: EnumTypeDefinition
         ProjectMount: MessageTypeDefinition
         ProjectService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_ProjectServiceClient> & { service: _verdor_core_v1_ProjectServiceDefinition }
@@ -34,6 +40,8 @@ export interface ProtoGrpcType {
         RegisterRepoRequest: MessageTypeDefinition
         RegisterRepoResponse: MessageTypeDefinition
         RegisteredRepo: MessageTypeDefinition
+        SaveWorkspacePresetRequest: MessageTypeDefinition
+        SaveWorkspacePresetResponse: MessageTypeDefinition
         SuggestRepoNameRequest: MessageTypeDefinition
         SuggestRepoNameResponse: MessageTypeDefinition
         SwitchMountWorktreeRequest: MessageTypeDefinition
@@ -45,6 +53,7 @@ export interface ProtoGrpcType {
         UnregisterRepoResponse: MessageTypeDefinition
         UpdateRegisteredRepoRequest: MessageTypeDefinition
         UpdateRegisteredRepoResponse: MessageTypeDefinition
+        WorkspacePreset: MessageTypeDefinition
       }
     }
   }

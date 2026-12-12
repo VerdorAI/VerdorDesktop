@@ -18,6 +18,9 @@ import {
 import type { ProjectMount__Output, RegisteredRepo__Output } from '@shared/types/index';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
+import { projectSelection, workspaceRows } from './workspaceSelection';
+import { WorkspaceCommandRow } from './WorkspaceCommandRow';
+import type { useWorkspaceSelector } from './useWorkspaceSelector';
 
 // ==============================
 // 导出属性契约与路径缩写工具
@@ -58,6 +61,8 @@ export interface ProjectBranchPopoverCardProps {
  * {@link ProjectCommandPopoverBody} 组件的输入属性。
  */
 export interface ProjectCommandPopoverBodyProps {
+  /** 无批量权限或旧服务时保留原单项入口。 */
+  workspace?: ReturnType<typeof useWorkspaceSelector>;
   /** 是否处于真实会话关联模式（否则为欢迎草稿预选模式）。 */
   isSessionMode: boolean;
   /** 项目库中所有已登记仓库。 */
@@ -197,6 +202,7 @@ const CommandRepoRowItem: React.FC<CommandRepoRowItemProps> = ({
   return (
     <div
       ref={rowRef}
+      data-focused={isFocused}
       data-slot={row.matchedMount ? 'mounted-repo-item' : undefined}
       onMouseEnter={() => onHover(flatIndex)}
       className={cn(
@@ -291,7 +297,7 @@ const CommandRepoRowItem: React.FC<CommandRepoRowItemProps> = ({
           >
             <Popover.Trigger
               type="button"
-              disabled={isRowBusy}
+              disabled={anyBusy}
               data-slot="project-branch-pill"
               aria-expanded={isExpanded}
               title="选择分支或独立工作目录"
@@ -332,7 +338,7 @@ const CommandRepoRowItem: React.FC<CommandRepoRowItemProps> = ({
                     mount={row.matchedMount}
                     worktrees={wtList}
                     loading={loadingWt}
-                    busy={isRowBusy}
+                    busy={anyBusy}
                     allowCreateBranch={allowCreateBranch}
                     onSwitchWorktree={onSwitchWorktree}
                     onClose={() => onCloseBranchPopover(row.matchedMount)}
@@ -588,12 +594,13 @@ ProjectBranchPopoverCard.displayName = 'ProjectBranchPopoverCard';
  * @remarks
  * 供顶栏 {@link ProjectMountCapsule} 与输入舱底座 {@link SessionContextStrip} 共享复用：
  * - 置顶无边框一体搜索栏（支持 `↑↓` 键盘焦点、`Enter` 切换关联、`Esc` 先清词再关弹层）；
- * - 「已关联 / 项目库」清晰双分组 + `~/...` 友好路径缩写；
+ * - 「已关联 / 虚拟工作区 / 项目库」统一检索和键盘导航，保留项目短路径；
  * - 已关联行内放置青金石藏蓝分支微丸，点击通过嵌套 `@base-ui/react/popover` 在侧边弹出独立二级分支卡片
  *   {@link ProjectBranchPopoverCard}（主列表零挤压，空间不足自动翻转）；
  * - 贴底动作脚栏直达「添加本地文件夹…」与「管理项目库 →」。
  */
 export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps> = ({
+  workspace,
   isSessionMode,
   registeredRepos,
   mounts,
@@ -617,28 +624,29 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
   onClose,
 }) => {
   const [query, setQuery] = React.useState('');
-  const [focusedIndex, setFocusedIndex] = React.useState(0);
+  const [cursor, setCursor] = React.useState(0);
+  const [focusedWorkspace, setFocusedWorkspace] = React.useState<string | null>(null);
   const searchInputRef = React.useRef<HTMLInputElement | null>(null);
+  const listRef = React.useRef<HTMLDivElement>(null);
+  React.useEffect(() => {
+    searchInputRef.current?.focus({ preventScroll: true });
+  }, []);
 
-  // 将 registeredRepos 与当前会话 mounts 归一化为统一行列表
+  const [showAll, setShowAll] = React.useState(false);
+  const [actionError, setActionError] = React.useState<string | null>(null);
+  const selection = React.useMemo(
+    () => projectSelection(registeredRepos, draftRepoIds, isSessionMode ? mounts : null),
+    [draftRepoIds, isSessionMode, mounts, registeredRepos],
+  );
   const allRows = React.useMemo<CommandRepoRow[]>(() => {
     const rows: CommandRepoRow[] = [];
-    const seenRepoIds = new Set<string>();
-
-    for (const repo of registeredRepos) {
-      seenRepoIds.add(repo.repoId);
-      const matchedMount = isSessionMode
-        ? mounts.find(
-            (m) => m.repoId === repo.repoId || m.originRootPath === repo.originRootPath,
-          )
-        : undefined;
-      const checked = isSessionMode
-        ? Boolean(matchedMount)
-        : draftRepoIds.includes(repo.repoId);
-      const rawPath = matchedMount?.activeTargetPath || repo.originRootPath;
+    function append(repoId: string, checked: boolean, matchedMount?: ProjectMount__Output) {
+      const repo = selection.byId.get(repoId);
+      if (!repo && !matchedMount) return;
+      const rawPath = matchedMount?.activeTargetPath || matchedMount?.originRootPath || repo?.originRootPath || '';
       rows.push({
-        repoId: repo.repoId,
-        displayName: repo.displayName,
+        repoId,
+        displayName: repo?.displayName || matchedMount?.mountAlias || '',
         rawPath,
         shortPath: formatShortDisplayPath(rawPath),
         checked,
@@ -647,27 +655,16 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
         isMissing: matchedMount?.status === 'missing',
       });
     }
-
-    // 兜底：若会话已关联了未在当前项目库缓存中的目录，仍如实呈现以便用户查看或取消关联
-    if (isSessionMode) {
-      for (const mount of mounts) {
-        if (seenRepoIds.has(mount.repoId)) continue;
-        const rawPath = mount.activeTargetPath || mount.originRootPath;
-        rows.push({
-          repoId: mount.repoId,
-          displayName: mount.mountAlias,
-          rawPath,
-          shortPath: formatShortDisplayPath(rawPath),
-          checked: true,
-          matchedMount: mount,
-          branchLabel: mount.activeWorktreeBranch || undefined,
-          isMissing: mount.status === 'missing',
-        });
-      }
+    if (selection.linked) {
+      for (const { repoId, mount } of selection.linked) append(repoId, true, mount);
+    } else {
+      for (const id of selection.selected) append(id, true);
     }
-
+    for (const id of selection.byId.keys()) {
+      if (!selection.selected.has(id)) append(id, false);
+    }
     return rows;
-  }, [draftRepoIds, isSessionMode, mounts, registeredRepos]);
+  }, [selection]);
 
   const trimmedQuery = query.trim().toLowerCase();
   const filteredRows = React.useMemo(() => {
@@ -686,17 +683,50 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
     () => filteredRows.filter((row) => !row.checked),
     [filteredRows],
   );
-  const orderedRows = React.useMemo(
-    () => [...linkedRows, ...libraryRows],
-    [libraryRows, linkedRows],
+  const groups = React.useMemo(
+    () => workspaceRows(workspace?.presets ?? [], selection, trimmedQuery, showAll),
+    [workspace?.presets, selection, trimmedQuery, showAll],
   );
+  const orderedRows = [...linkedRows, ...groups, ...libraryRows];
+  const anyBusy = Boolean(busyKey || workspace?.busy);
+  const groupDisabled = anyBusy || Boolean(workspace?.loading || workspace?.error || forceConflict);
+  const workspaceError = actionError || workspace?.error;
+  const manage = () => {
+    onCloseWorktree?.();
+    onClose?.();
+    workspace?.manage();
+  };
+  const activateGroup = async (group: (typeof groups)[number]) => {
+    if (!workspace || groupDisabled) return;
+    if (group.repair) return manage();
+    if (!group.count) return;
+    onCloseWorktree?.();
+    setFocusedWorkspace(group.preset.workspaceId);
+    setActionError(null);
+    try {
+      await workspace.onAddWorkspace(group.preset);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      if (/待核对/.test(reason)) setActionError('加入结果待核对，请检查已关联的项目。');
+      else if (/ABORTED|NOT_FOUND|^(10|5) /.test(reason)) setActionError('工作区已变更，请重新检查项目。');
+      else if (/FAILED_PRECONDITION|^9 /.test(reason)) setActionError('有项目不可用，本次未加入。请检查工作区。');
+      else setActionError(reason || '请刷新后重试。');
+    }
+  };
 
+  // 加入后已关联区会变长，焦点随工作区移动，避免再次按 Enter 误删项目。
+  const groupIndex = focusedWorkspace ? groups.findIndex((group) => group.preset.workspaceId === focusedWorkspace) : -1;
+  const focusedIndex = groupIndex >= 0 ? linkedRows.length + groupIndex : Math.min(cursor, Math.max(0, orderedRows.length - 1));
+  const setFocusedIndex = (index: number) => {
+    const target = orderedRows[index];
+    setFocusedWorkspace(target && 'preset' in target ? target.preset.workspaceId : null);
+    setCursor(index);
+  };
   React.useEffect(() => {
-    setFocusedIndex((prev) => {
-      if (orderedRows.length === 0) return 0;
-      return Math.min(prev, orderedRows.length - 1);
-    });
-  }, [orderedRows.length]);
+    if (document.activeElement === searchInputRef.current) {
+      listRef.current?.querySelector('[data-focused="true"]')?.scrollIntoView({ block: 'nearest' });
+    }
+  }, [focusedIndex, query]);
 
   const hasAnyLinked = React.useMemo(
     () => allRows.some((row) => row.checked),
@@ -717,23 +747,26 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
   );
 
   const handleSearchKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (event.nativeEvent.isComposing) return;
     if (event.key === 'ArrowDown') {
       if (orderedRows.length === 0) return;
       event.preventDefault();
-      setFocusedIndex((prev) => (prev + 1) % orderedRows.length);
+      setFocusedIndex((focusedIndex + 1) % orderedRows.length);
       return;
     }
     if (event.key === 'ArrowUp') {
       if (orderedRows.length === 0) return;
       event.preventDefault();
-      setFocusedIndex((prev) => (prev - 1 + orderedRows.length) % orderedRows.length);
+      setFocusedIndex((focusedIndex - 1 + orderedRows.length) % orderedRows.length);
       return;
     }
     if (event.key === 'Enter' && orderedRows.length > 0) {
       const target = orderedRows[focusedIndex];
-      if (!target || busyKey) return;
       event.preventDefault();
-      void onToggleRepo(target.repoId, target.matchedMount);
+      event.stopPropagation();
+      if (!target || anyBusy || event.repeat) return;
+      if ('preset' in target) void activateGroup(target);
+      else void onToggleRepo(target.repoId, target.matchedMount);
       return;
     }
     if (event.key === 'Escape' && query) {
@@ -752,12 +785,12 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
 
     return (
       <CommandRepoRowItem
-        key={row.repoId}
+        key={row.matchedMount?.mountId || row.repoId}
         row={row}
         flatIndex={flatIndex}
         isFocused={flatIndex === focusedIndex}
         isRowBusy={isRowBusy}
-        anyBusy={Boolean(busyKey)}
+        anyBusy={anyBusy}
         isExpanded={isExpanded}
         wtList={wtList}
         loadingWt={Boolean(row.matchedMount && loadingWtMountId === row.matchedMount.mountId)}
@@ -774,7 +807,7 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
   };
 
   return (
-    <div className="flex flex-col overflow-hidden">
+    <div className="flex select-none flex-col overflow-hidden">
       {/* 1. 置顶无边框一体搜索输入栏（Raycast Command Popover） */}
       <div className="flex items-center gap-2 border-b border-[var(--popover-hairline)] px-3.5 py-2.5">
         <Search className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
@@ -784,15 +817,16 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
           value={query}
           onChange={(e) => {
             setQuery(e.target.value);
-            setFocusedIndex(0);
+            setCursor(0);
+            setFocusedWorkspace(null);
             if (expandedMountId) {
               onCloseWorktree?.();
             }
           }}
           onKeyDown={handleSearchKeyDown}
-          placeholder="搜索项目名称、路径或分支…"
-          aria-label="搜索项目文件夹"
-          className="min-w-0 flex-1 bg-transparent text-[12.5px] text-foreground placeholder:text-muted-foreground/75 focus:outline-none"
+          placeholder={workspace ? '搜索工作区或项目…' : '搜索项目名称、路径或分支…'}
+          aria-label={workspace ? '搜索工作区或项目' : '搜索项目文件夹'}
+          className="min-w-0 flex-1 select-text bg-transparent text-[12.5px] text-foreground placeholder:text-muted-foreground/75 focus:outline-none"
         />
         {query ? (
           <button
@@ -867,6 +901,7 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
                   size="sm"
                   variant="destructive"
                   className="h-7 px-2 text-[11px]"
+                  disabled={anyBusy}
                   onClick={() => void onConfirmForceConflict?.()}
                 >
                   强制执行
@@ -886,18 +921,32 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
         </div>
       ) : null}
 
-      {/* 2. 中段双分组列表：「已关联」与「项目库」 */}
-      <div className="max-h-[316px] space-y-3 overflow-y-auto px-2 py-2.5">
-        {allRows.length === 0 ? (
+      {workspace ? (
+        <div className="flex items-center justify-between gap-2 px-3 py-1.5 text-[11.5px] text-muted-foreground">
+          {workspace.loading ? <span role="status">正在读取项目与工作区…</span> : workspaceError ? (
+            <div role="alert" className="flex min-w-0 items-center gap-2">
+              <ErrorMessage error={workspaceError} action="更新工作区失败" />
+              <button type="button" className="shrink-0 cursor-pointer text-primary hover:underline" onClick={() => {
+                setActionError(null);
+                workspace.refresh();
+              }}>刷新重试</button>
+            </div>
+          ) : null}
+          <button type="button" className="ml-auto shrink-0 cursor-pointer rounded-md px-1.5 py-1 hover:bg-accent hover:text-foreground" onClick={manage}>管理工作区</button>
+        </div>
+      ) : null}
+      {/* 2. 已关联、虚拟工作区与其余项目共享同一键盘顺序。 */}
+      <div ref={listRef} className="max-h-[316px] space-y-3 overflow-y-auto px-2 py-2.5">
+        {allRows.length === 0 && !groups.length && !workspace?.loading && !workspace?.error ? (
           <div className="rounded-lg border border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] px-3.5 py-4 text-center">
             <div className="text-[12.5px] font-medium text-foreground">尚未添加项目文件夹</div>
             <p className="mt-1 text-[11.5px] leading-relaxed text-muted-foreground">
               可直接开始对话，或点击下方「添加本地文件夹」将代码仓库加入项目库。
             </p>
           </div>
-        ) : orderedRows.length === 0 ? (
+        ) : orderedRows.length === 0 ? workspace?.loading || workspace?.error ? null : (
           <div className="py-6 text-center text-[12px] text-muted-foreground">
-            未找到匹配「{query.trim()}」的项目文件夹
+            未找到匹配「{query.trim()}」的{workspace ? '工作区或项目' : '项目文件夹'}
           </div>
         ) : (
           <>
@@ -910,7 +959,7 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
                   {hasAnyLinked && onClearAll ? (
                     <button
                       type="button"
-                      disabled={Boolean(busyKey)}
+                      disabled={anyBusy}
                       onClick={() => {
                         onCloseWorktree?.();
                         void onClearAll();
@@ -927,6 +976,25 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
               </div>
             ) : null}
 
+            {groups.length > 0 ? (
+              <div className="space-y-1" data-slot="workspace-group">
+                <div className="flex items-center justify-between px-2 text-[11px] font-medium text-muted-foreground">
+                  <span>虚拟工作区</span>
+                  {!trimmedQuery && workspace && workspace.presets.length > 5 ? (
+                    <button type="button" className="cursor-pointer text-primary hover:underline" onClick={() => setShowAll(!showAll)}>
+                      {showAll ? '收起' : '查看全部'}
+                    </button>
+                  ) : null}
+                </div>
+                {groups.map((group, idx) => (
+                  <WorkspaceCommandRow key={group.preset.workspaceId} row={group}
+                    focused={focusedIndex === linkedRows.length + idx} disabled={groupDisabled}
+                    onHover={() => setFocusedIndex(linkedRows.length + idx)}
+                    onAction={() => void activateGroup(group)} />
+                ))}
+              </div>
+            ) : null}
+
             {libraryRows.length > 0 ? (
               <div className="space-y-1">
                 <div className="flex items-center justify-between px-2 text-[11px] font-medium text-muted-foreground">
@@ -935,7 +1003,7 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
                   </span>
                 </div>
                 <div className="space-y-0.5">
-                  {libraryRows.map((row, idx) => renderRepoRow(row, linkedRows.length + idx))}
+                  {libraryRows.map((row, idx) => renderRepoRow(row, linkedRows.length + groups.length + idx))}
                 </div>
               </div>
             ) : null}

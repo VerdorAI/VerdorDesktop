@@ -16,6 +16,11 @@ import type {
   ListProjectsInput,
   ListProjectsResult,
   ProjectSummary__Output,
+  AddWorkspaceToSessionInput,
+  AddWorkspaceToSessionResult,
+  DeleteWorkspacePresetInput,
+  SaveWorkspacePresetInput,
+  WorkspacePreset__Output,
   RegisteredRepo__Output,
   ApplyRepoNameInput,
   RegisterRepoInput,
@@ -33,7 +38,7 @@ import type {
 // ==============================
 
 /**
- * 冻结的 `ProjectService` 跨进程与双栖客户端桥接接口（12 个 RPC 能力全覆盖）。
+ * 冻结的 `ProjectService` 跨进程与双栖客户端桥接接口。
  */
 export interface DesktopProjectBridge {
   /**
@@ -65,6 +70,15 @@ export interface DesktopProjectBridge {
    * 对应通道 {@link IPC_INVOKE.projectUnregisterRepo}。
    */
   unregisterRepo(repoId: string): Promise<boolean>;
+
+  /** 列出当前节点的工作区。 */
+  listWorkspacePresets(): Promise<WorkspacePreset__Output[]>;
+  /** 新建或按版本更新有序清单。 */
+  saveWorkspacePreset(input: SaveWorkspacePresetInput): Promise<WorkspacePreset__Output>;
+  /** 按版本删除工作区；已不存在时返回 false。 */
+  deleteWorkspacePreset(input: DeleteWorkspacePresetInput): Promise<boolean>;
+  /** 一次性将缺失成员加入指定会话。 */
+  addWorkspaceToSession(input: AddWorkspaceToSessionInput): Promise<AddWorkspaceToSessionResult>;
 
   /**
    * 创建虚拟项目空间（`initialRepoIds` 为空时创建 0 挂载纯对话沙盒）。

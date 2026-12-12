@@ -12,6 +12,8 @@ export interface ProtoGrpcType {
   verdor: {
     core: {
       v1: {
+        AddWorkspaceToSessionRequest: MessageTypeDefinition
+        AddWorkspaceToSessionResponse: MessageTypeDefinition
         ApplyRepoNameRequest: MessageTypeDefinition
         ApplyRepoNameResponse: MessageTypeDefinition
         ApprovalDecisionKind: EnumTypeDefinition
@@ -47,6 +49,8 @@ export interface ProtoGrpcType {
         DeleteSessionResponse: MessageTypeDefinition
         DeleteTagDefinitionRequest: MessageTypeDefinition
         DeleteTagDefinitionResponse: MessageTypeDefinition
+        DeleteWorkspacePresetRequest: MessageTypeDefinition
+        DeleteWorkspacePresetResponse: MessageTypeDefinition
         DetachProjectMountRequest: MessageTypeDefinition
         DetachProjectMountResponse: MessageTypeDefinition
         ExternalSubagentSnapshot: MessageTypeDefinition
@@ -88,6 +92,8 @@ export interface ProtoGrpcType {
         ListTagDefinitionsResponse: MessageTypeDefinition
         ListTurnCheckpointsRequest: MessageTypeDefinition
         ListTurnCheckpointsResponse: MessageTypeDefinition
+        ListWorkspacePresetsRequest: MessageTypeDefinition
+        ListWorkspacePresetsResponse: MessageTypeDefinition
         MessageRole: EnumTypeDefinition
         PathTranslateDirection: EnumTypeDefinition
         PendingApproval: MessageTypeDefinition
@@ -105,6 +111,8 @@ export interface ProtoGrpcType {
         RollbackMode: EnumTypeDefinition
         RollbackSessionRequest: MessageTypeDefinition
         RollbackSessionResponse: MessageTypeDefinition
+        SaveWorkspacePresetRequest: MessageTypeDefinition
+        SaveWorkspacePresetResponse: MessageTypeDefinition
         SendSessionCommandRequest: MessageTypeDefinition
         SendSessionCommandResponse: MessageTypeDefinition
         SessionConfigChoice: MessageTypeDefinition
@@ -168,6 +176,7 @@ export interface ProtoGrpcType {
         UserTurnCommittedEvent: MessageTypeDefinition
         WatchAttachedEvent: MessageTypeDefinition
         WatchSessionRequest: MessageTypeDefinition
+        WorkspacePreset: MessageTypeDefinition
         WorktreeMode: EnumTypeDefinition
       }
     }

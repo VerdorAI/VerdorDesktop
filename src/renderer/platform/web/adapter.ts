@@ -230,7 +230,7 @@ export class WebConnectAdapter implements VerdorClient {
   private readonly unimplementedPreviewHosts = new Set<string>();
   private readonly unimplementedResolveMetadataHosts = new Set<string>();
 
-  /** 虚拟项目空间与项目库 Connect-Web 桥接（实现全部 12 个 RPC 能力）。 */
+  /** 虚拟项目空间与项目库 Connect-Web 桥接。 */
   readonly project: DesktopProjectBridge;
 
   /** 纯浏览器 VerdorHub 客户端配对、IndexedDB TOFU 与 E2EE 零知识中继客户端。 */
@@ -292,6 +292,13 @@ export class WebConnectAdapter implements VerdorClient {
         serviceRpc.updateRegisteredRepoViaConnect(this.getEndpointConfig(), req),
       unregisterRepo: (repoId) =>
         serviceRpc.unregisterRepoViaConnect(this.getEndpointConfig(), repoId),
+      listWorkspacePresets: () => serviceRpc.listWorkspacePresetsViaConnect(this.getEndpointConfig()),
+      saveWorkspacePreset: (req) =>
+        serviceRpc.saveWorkspacePresetViaConnect(this.getEndpointConfig(), req),
+      deleteWorkspacePreset: (req) =>
+        serviceRpc.deleteWorkspacePresetViaConnect(this.getEndpointConfig(), req),
+      addWorkspaceToSession: (req) =>
+        serviceRpc.addWorkspaceToSessionViaConnect(this.getEndpointConfig(), req),
       createProject: (req) => serviceRpc.createProjectViaConnect(this.getEndpointConfig(), req),
       listProjects: (req) => serviceRpc.listProjectsViaConnect(this.getEndpointConfig(), req),
       getProject: (projectId) => serviceRpc.getProjectViaConnect(this.getEndpointConfig(), projectId),

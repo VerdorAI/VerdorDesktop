@@ -118,6 +118,11 @@ import {
   type ReadWorkspaceFileResult,
   type RegisteredRepo__Output,
   type ApplyRepoNameInput,
+  type AddWorkspaceToSessionInput,
+  type AddWorkspaceToSessionResult,
+  type DeleteWorkspacePresetInput,
+  type SaveWorkspacePresetInput,
+  type WorkspacePreset__Output,
   type RegisterRepoInput,
   type RegisterRepoResult,
   type RepoNameSuggestion,
@@ -1682,6 +1687,67 @@ export async function applyRepoNameViaConnect(
   );
   if (!res.repo) throw new Error('ApplyRepoName 返回空仓库信息');
   return res.repo;
+}
+
+/** 列举远端节点的工作区。 @internal */
+export async function listWorkspacePresetsViaConnect(
+  endpoint: ConnectEndpointConfig,
+): Promise<WorkspacePreset__Output[]> {
+  const res = await invokeConnectUnary<Record<string, never>, { presets?: WorkspacePreset__Output[] }>(
+    endpoint,
+    'verdor.core.v1.ProjectService',
+    'ListWorkspacePresets',
+    {},
+  );
+  return res.presets ?? [];
+}
+
+/** 按十进制字符串版本写入工作区。 @internal */
+export async function saveWorkspacePresetViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: SaveWorkspacePresetInput,
+): Promise<WorkspacePreset__Output> {
+  const res = await invokeConnectUnary<SaveWorkspacePresetInput, { preset?: WorkspacePreset__Output }>(
+    endpoint,
+    'verdor.core.v1.ProjectService',
+    'SaveWorkspacePreset',
+    req,
+  );
+  if (!res.preset) throw new Error('SaveWorkspacePreset 返回空工作区');
+  return res.preset;
+}
+
+/** 按版本删除工作区。 @internal */
+export async function deleteWorkspacePresetViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: DeleteWorkspacePresetInput,
+): Promise<boolean> {
+  const res = await invokeConnectUnary<DeleteWorkspacePresetInput, { deleted?: boolean }>(
+    endpoint,
+    'verdor.core.v1.ProjectService',
+    'DeleteWorkspacePreset',
+    req,
+  );
+  return Boolean(res.deleted);
+}
+
+/** 一次加入工作区，保留新增与已有成员各自的顺序。 @internal */
+export async function addWorkspaceToSessionViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: AddWorkspaceToSessionInput,
+): Promise<AddWorkspaceToSessionResult> {
+  const res = await invokeConnectUnary<AddWorkspaceToSessionInput, Partial<AddWorkspaceToSessionResult>>(
+    endpoint,
+    'verdor.core.v1.ProjectService',
+    'AddWorkspaceToSession',
+    req,
+  );
+  if (!res.project) throw new Error('AddWorkspaceToSession 返回空项目信息');
+  return {
+    project: res.project,
+    addedRepoIds: res.addedRepoIds ?? [],
+    existingRepoIds: res.existingRepoIds ?? [],
+  };
 }
 
 /** 列举远端节点已登记项目库条目。 @internal */

@@ -272,6 +272,11 @@ export const IPC_INVOKE = {
   projectSuggestRepoName: 'verdor:project:suggest-repo-name',
   /** ProjectService：确认并应用项目名。 */
   projectApplyRepoName: 'verdor:project:apply-repo-name',
+  /** 设备工作区：读取、保存、删除和追加到已有会话。 */
+  projectListWorkspacePresets: 'verdor:project:list-workspace-presets',
+  projectSaveWorkspacePreset: 'verdor:project:save-workspace-preset',
+  projectDeleteWorkspacePreset: 'verdor:project:delete-workspace-preset',
+  projectAddWorkspaceToSession: 'verdor:project:add-workspace-to-session',
   /** ProjectService：更新项目库元信息或重定位物理目录。 */
   projectUpdateRegisteredRepo: 'verdor:project:update-registered-repo',
   /** ProjectService：从项目库移除登记条目。 */

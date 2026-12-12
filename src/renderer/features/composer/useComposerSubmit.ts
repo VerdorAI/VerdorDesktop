@@ -394,6 +394,12 @@ export function useComposerSubmit({
 
       // 1. 草稿 / 欢迎态提交分支：尚无绑定会话时创建新会话或委托 onSubmitDraft 处理。
       if (!effectiveSessionId) {
+        const projectState = useProjectStore.getState();
+        const legacyDaemonMode = projectState.isNodeUnsupported();
+        if (!legacyDaemonMode && projectState.draftSelectionWarning) {
+          pushToast(projectState.draftSelectionWarning, 'warning');
+          return 'skipped';
+        }
         const hasHarnessOptions =
           Boolean(selectedHarnessOptions) && Object.keys(selectedHarnessOptions ?? {}).length > 0;
         if (onSubmitDraft) {
@@ -431,9 +437,6 @@ export function useComposerSubmit({
             return 'failed';
           }
         }
-
-        const projectState = useProjectStore.getState();
-        const legacyDaemonMode = projectState.isNodeUnsupported();
 
         if (legacyDaemonMode && !effectiveWorkspaceRoot) {
           pushToast('当前守护进程需先选择一个项目工作区，再开始新对话', 'warning');

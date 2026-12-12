@@ -2,6 +2,8 @@
 
 import type * as grpc from '@grpc/grpc-js'
 import type { MethodDefinition } from '@grpc/proto-loader'
+import type { AddWorkspaceToSessionRequest as _verdor_core_v1_AddWorkspaceToSessionRequest, AddWorkspaceToSessionRequest__Output as _verdor_core_v1_AddWorkspaceToSessionRequest__Output } from '../../../verdor/core/v1/AddWorkspaceToSessionRequest';
+import type { AddWorkspaceToSessionResponse as _verdor_core_v1_AddWorkspaceToSessionResponse, AddWorkspaceToSessionResponse__Output as _verdor_core_v1_AddWorkspaceToSessionResponse__Output } from '../../../verdor/core/v1/AddWorkspaceToSessionResponse';
 import type { ApplyRepoNameRequest as _verdor_core_v1_ApplyRepoNameRequest, ApplyRepoNameRequest__Output as _verdor_core_v1_ApplyRepoNameRequest__Output } from '../../../verdor/core/v1/ApplyRepoNameRequest';
 import type { ApplyRepoNameResponse as _verdor_core_v1_ApplyRepoNameResponse, ApplyRepoNameResponse__Output as _verdor_core_v1_ApplyRepoNameResponse__Output } from '../../../verdor/core/v1/ApplyRepoNameResponse';
 import type { AttachProjectMountRequest as _verdor_core_v1_AttachProjectMountRequest, AttachProjectMountRequest__Output as _verdor_core_v1_AttachProjectMountRequest__Output } from '../../../verdor/core/v1/AttachProjectMountRequest';
@@ -10,6 +12,8 @@ import type { CreateProjectRequest as _verdor_core_v1_CreateProjectRequest, Crea
 import type { CreateProjectResponse as _verdor_core_v1_CreateProjectResponse, CreateProjectResponse__Output as _verdor_core_v1_CreateProjectResponse__Output } from '../../../verdor/core/v1/CreateProjectResponse';
 import type { DeleteProjectRequest as _verdor_core_v1_DeleteProjectRequest, DeleteProjectRequest__Output as _verdor_core_v1_DeleteProjectRequest__Output } from '../../../verdor/core/v1/DeleteProjectRequest';
 import type { DeleteProjectResponse as _verdor_core_v1_DeleteProjectResponse, DeleteProjectResponse__Output as _verdor_core_v1_DeleteProjectResponse__Output } from '../../../verdor/core/v1/DeleteProjectResponse';
+import type { DeleteWorkspacePresetRequest as _verdor_core_v1_DeleteWorkspacePresetRequest, DeleteWorkspacePresetRequest__Output as _verdor_core_v1_DeleteWorkspacePresetRequest__Output } from '../../../verdor/core/v1/DeleteWorkspacePresetRequest';
+import type { DeleteWorkspacePresetResponse as _verdor_core_v1_DeleteWorkspacePresetResponse, DeleteWorkspacePresetResponse__Output as _verdor_core_v1_DeleteWorkspacePresetResponse__Output } from '../../../verdor/core/v1/DeleteWorkspacePresetResponse';
 import type { DetachProjectMountRequest as _verdor_core_v1_DetachProjectMountRequest, DetachProjectMountRequest__Output as _verdor_core_v1_DetachProjectMountRequest__Output } from '../../../verdor/core/v1/DetachProjectMountRequest';
 import type { DetachProjectMountResponse as _verdor_core_v1_DetachProjectMountResponse, DetachProjectMountResponse__Output as _verdor_core_v1_DetachProjectMountResponse__Output } from '../../../verdor/core/v1/DetachProjectMountResponse';
 import type { GetProjectRequest as _verdor_core_v1_GetProjectRequest, GetProjectRequest__Output as _verdor_core_v1_GetProjectRequest__Output } from '../../../verdor/core/v1/GetProjectRequest';
@@ -18,8 +22,12 @@ import type { ListProjectsRequest as _verdor_core_v1_ListProjectsRequest, ListPr
 import type { ListProjectsResponse as _verdor_core_v1_ListProjectsResponse, ListProjectsResponse__Output as _verdor_core_v1_ListProjectsResponse__Output } from '../../../verdor/core/v1/ListProjectsResponse';
 import type { ListRegisteredReposRequest as _verdor_core_v1_ListRegisteredReposRequest, ListRegisteredReposRequest__Output as _verdor_core_v1_ListRegisteredReposRequest__Output } from '../../../verdor/core/v1/ListRegisteredReposRequest';
 import type { ListRegisteredReposResponse as _verdor_core_v1_ListRegisteredReposResponse, ListRegisteredReposResponse__Output as _verdor_core_v1_ListRegisteredReposResponse__Output } from '../../../verdor/core/v1/ListRegisteredReposResponse';
+import type { ListWorkspacePresetsRequest as _verdor_core_v1_ListWorkspacePresetsRequest, ListWorkspacePresetsRequest__Output as _verdor_core_v1_ListWorkspacePresetsRequest__Output } from '../../../verdor/core/v1/ListWorkspacePresetsRequest';
+import type { ListWorkspacePresetsResponse as _verdor_core_v1_ListWorkspacePresetsResponse, ListWorkspacePresetsResponse__Output as _verdor_core_v1_ListWorkspacePresetsResponse__Output } from '../../../verdor/core/v1/ListWorkspacePresetsResponse';
 import type { RegisterRepoRequest as _verdor_core_v1_RegisterRepoRequest, RegisterRepoRequest__Output as _verdor_core_v1_RegisterRepoRequest__Output } from '../../../verdor/core/v1/RegisterRepoRequest';
 import type { RegisterRepoResponse as _verdor_core_v1_RegisterRepoResponse, RegisterRepoResponse__Output as _verdor_core_v1_RegisterRepoResponse__Output } from '../../../verdor/core/v1/RegisterRepoResponse';
+import type { SaveWorkspacePresetRequest as _verdor_core_v1_SaveWorkspacePresetRequest, SaveWorkspacePresetRequest__Output as _verdor_core_v1_SaveWorkspacePresetRequest__Output } from '../../../verdor/core/v1/SaveWorkspacePresetRequest';
+import type { SaveWorkspacePresetResponse as _verdor_core_v1_SaveWorkspacePresetResponse, SaveWorkspacePresetResponse__Output as _verdor_core_v1_SaveWorkspacePresetResponse__Output } from '../../../verdor/core/v1/SaveWorkspacePresetResponse';
 import type { SuggestRepoNameRequest as _verdor_core_v1_SuggestRepoNameRequest, SuggestRepoNameRequest__Output as _verdor_core_v1_SuggestRepoNameRequest__Output } from '../../../verdor/core/v1/SuggestRepoNameRequest';
 import type { SuggestRepoNameResponse as _verdor_core_v1_SuggestRepoNameResponse, SuggestRepoNameResponse__Output as _verdor_core_v1_SuggestRepoNameResponse__Output } from '../../../verdor/core/v1/SuggestRepoNameResponse';
 import type { SwitchMountWorktreeRequest as _verdor_core_v1_SwitchMountWorktreeRequest, SwitchMountWorktreeRequest__Output as _verdor_core_v1_SwitchMountWorktreeRequest__Output } from '../../../verdor/core/v1/SwitchMountWorktreeRequest';
@@ -32,6 +40,15 @@ import type { UpdateRegisteredRepoRequest as _verdor_core_v1_UpdateRegisteredRep
 import type { UpdateRegisteredRepoResponse as _verdor_core_v1_UpdateRegisteredRepoResponse, UpdateRegisteredRepoResponse__Output as _verdor_core_v1_UpdateRegisteredRepoResponse__Output } from '../../../verdor/core/v1/UpdateRegisteredRepoResponse';
 
 export interface ProjectServiceClient extends grpc.Client {
+  AddWorkspaceToSession(argument: _verdor_core_v1_AddWorkspaceToSessionRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_AddWorkspaceToSessionResponse__Output>): grpc.ClientUnaryCall;
+  AddWorkspaceToSession(argument: _verdor_core_v1_AddWorkspaceToSessionRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_AddWorkspaceToSessionResponse__Output>): grpc.ClientUnaryCall;
+  AddWorkspaceToSession(argument: _verdor_core_v1_AddWorkspaceToSessionRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_AddWorkspaceToSessionResponse__Output>): grpc.ClientUnaryCall;
+  AddWorkspaceToSession(argument: _verdor_core_v1_AddWorkspaceToSessionRequest, callback: grpc.requestCallback<_verdor_core_v1_AddWorkspaceToSessionResponse__Output>): grpc.ClientUnaryCall;
+  addWorkspaceToSession(argument: _verdor_core_v1_AddWorkspaceToSessionRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_AddWorkspaceToSessionResponse__Output>): grpc.ClientUnaryCall;
+  addWorkspaceToSession(argument: _verdor_core_v1_AddWorkspaceToSessionRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_AddWorkspaceToSessionResponse__Output>): grpc.ClientUnaryCall;
+  addWorkspaceToSession(argument: _verdor_core_v1_AddWorkspaceToSessionRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_AddWorkspaceToSessionResponse__Output>): grpc.ClientUnaryCall;
+  addWorkspaceToSession(argument: _verdor_core_v1_AddWorkspaceToSessionRequest, callback: grpc.requestCallback<_verdor_core_v1_AddWorkspaceToSessionResponse__Output>): grpc.ClientUnaryCall;
+  
   ApplyRepoName(argument: _verdor_core_v1_ApplyRepoNameRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ApplyRepoNameResponse__Output>): grpc.ClientUnaryCall;
   ApplyRepoName(argument: _verdor_core_v1_ApplyRepoNameRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_ApplyRepoNameResponse__Output>): grpc.ClientUnaryCall;
   ApplyRepoName(argument: _verdor_core_v1_ApplyRepoNameRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ApplyRepoNameResponse__Output>): grpc.ClientUnaryCall;
@@ -67,6 +84,15 @@ export interface ProjectServiceClient extends grpc.Client {
   deleteProject(argument: _verdor_core_v1_DeleteProjectRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_DeleteProjectResponse__Output>): grpc.ClientUnaryCall;
   deleteProject(argument: _verdor_core_v1_DeleteProjectRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_DeleteProjectResponse__Output>): grpc.ClientUnaryCall;
   deleteProject(argument: _verdor_core_v1_DeleteProjectRequest, callback: grpc.requestCallback<_verdor_core_v1_DeleteProjectResponse__Output>): grpc.ClientUnaryCall;
+  
+  DeleteWorkspacePreset(argument: _verdor_core_v1_DeleteWorkspacePresetRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_DeleteWorkspacePresetResponse__Output>): grpc.ClientUnaryCall;
+  DeleteWorkspacePreset(argument: _verdor_core_v1_DeleteWorkspacePresetRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_DeleteWorkspacePresetResponse__Output>): grpc.ClientUnaryCall;
+  DeleteWorkspacePreset(argument: _verdor_core_v1_DeleteWorkspacePresetRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_DeleteWorkspacePresetResponse__Output>): grpc.ClientUnaryCall;
+  DeleteWorkspacePreset(argument: _verdor_core_v1_DeleteWorkspacePresetRequest, callback: grpc.requestCallback<_verdor_core_v1_DeleteWorkspacePresetResponse__Output>): grpc.ClientUnaryCall;
+  deleteWorkspacePreset(argument: _verdor_core_v1_DeleteWorkspacePresetRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_DeleteWorkspacePresetResponse__Output>): grpc.ClientUnaryCall;
+  deleteWorkspacePreset(argument: _verdor_core_v1_DeleteWorkspacePresetRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_DeleteWorkspacePresetResponse__Output>): grpc.ClientUnaryCall;
+  deleteWorkspacePreset(argument: _verdor_core_v1_DeleteWorkspacePresetRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_DeleteWorkspacePresetResponse__Output>): grpc.ClientUnaryCall;
+  deleteWorkspacePreset(argument: _verdor_core_v1_DeleteWorkspacePresetRequest, callback: grpc.requestCallback<_verdor_core_v1_DeleteWorkspacePresetResponse__Output>): grpc.ClientUnaryCall;
   
   DetachProjectMount(argument: _verdor_core_v1_DetachProjectMountRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_DetachProjectMountResponse__Output>): grpc.ClientUnaryCall;
   DetachProjectMount(argument: _verdor_core_v1_DetachProjectMountRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_DetachProjectMountResponse__Output>): grpc.ClientUnaryCall;
@@ -104,6 +130,15 @@ export interface ProjectServiceClient extends grpc.Client {
   listRegisteredRepos(argument: _verdor_core_v1_ListRegisteredReposRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ListRegisteredReposResponse__Output>): grpc.ClientUnaryCall;
   listRegisteredRepos(argument: _verdor_core_v1_ListRegisteredReposRequest, callback: grpc.requestCallback<_verdor_core_v1_ListRegisteredReposResponse__Output>): grpc.ClientUnaryCall;
   
+  ListWorkspacePresets(argument: _verdor_core_v1_ListWorkspacePresetsRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ListWorkspacePresetsResponse__Output>): grpc.ClientUnaryCall;
+  ListWorkspacePresets(argument: _verdor_core_v1_ListWorkspacePresetsRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_ListWorkspacePresetsResponse__Output>): grpc.ClientUnaryCall;
+  ListWorkspacePresets(argument: _verdor_core_v1_ListWorkspacePresetsRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ListWorkspacePresetsResponse__Output>): grpc.ClientUnaryCall;
+  ListWorkspacePresets(argument: _verdor_core_v1_ListWorkspacePresetsRequest, callback: grpc.requestCallback<_verdor_core_v1_ListWorkspacePresetsResponse__Output>): grpc.ClientUnaryCall;
+  listWorkspacePresets(argument: _verdor_core_v1_ListWorkspacePresetsRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ListWorkspacePresetsResponse__Output>): grpc.ClientUnaryCall;
+  listWorkspacePresets(argument: _verdor_core_v1_ListWorkspacePresetsRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_ListWorkspacePresetsResponse__Output>): grpc.ClientUnaryCall;
+  listWorkspacePresets(argument: _verdor_core_v1_ListWorkspacePresetsRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ListWorkspacePresetsResponse__Output>): grpc.ClientUnaryCall;
+  listWorkspacePresets(argument: _verdor_core_v1_ListWorkspacePresetsRequest, callback: grpc.requestCallback<_verdor_core_v1_ListWorkspacePresetsResponse__Output>): grpc.ClientUnaryCall;
+  
   RegisterRepo(argument: _verdor_core_v1_RegisterRepoRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_RegisterRepoResponse__Output>): grpc.ClientUnaryCall;
   RegisterRepo(argument: _verdor_core_v1_RegisterRepoRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_RegisterRepoResponse__Output>): grpc.ClientUnaryCall;
   RegisterRepo(argument: _verdor_core_v1_RegisterRepoRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_RegisterRepoResponse__Output>): grpc.ClientUnaryCall;
@@ -112,6 +147,15 @@ export interface ProjectServiceClient extends grpc.Client {
   registerRepo(argument: _verdor_core_v1_RegisterRepoRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_RegisterRepoResponse__Output>): grpc.ClientUnaryCall;
   registerRepo(argument: _verdor_core_v1_RegisterRepoRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_RegisterRepoResponse__Output>): grpc.ClientUnaryCall;
   registerRepo(argument: _verdor_core_v1_RegisterRepoRequest, callback: grpc.requestCallback<_verdor_core_v1_RegisterRepoResponse__Output>): grpc.ClientUnaryCall;
+  
+  SaveWorkspacePreset(argument: _verdor_core_v1_SaveWorkspacePresetRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_SaveWorkspacePresetResponse__Output>): grpc.ClientUnaryCall;
+  SaveWorkspacePreset(argument: _verdor_core_v1_SaveWorkspacePresetRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_SaveWorkspacePresetResponse__Output>): grpc.ClientUnaryCall;
+  SaveWorkspacePreset(argument: _verdor_core_v1_SaveWorkspacePresetRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_SaveWorkspacePresetResponse__Output>): grpc.ClientUnaryCall;
+  SaveWorkspacePreset(argument: _verdor_core_v1_SaveWorkspacePresetRequest, callback: grpc.requestCallback<_verdor_core_v1_SaveWorkspacePresetResponse__Output>): grpc.ClientUnaryCall;
+  saveWorkspacePreset(argument: _verdor_core_v1_SaveWorkspacePresetRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_SaveWorkspacePresetResponse__Output>): grpc.ClientUnaryCall;
+  saveWorkspacePreset(argument: _verdor_core_v1_SaveWorkspacePresetRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_SaveWorkspacePresetResponse__Output>): grpc.ClientUnaryCall;
+  saveWorkspacePreset(argument: _verdor_core_v1_SaveWorkspacePresetRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_SaveWorkspacePresetResponse__Output>): grpc.ClientUnaryCall;
+  saveWorkspacePreset(argument: _verdor_core_v1_SaveWorkspacePresetRequest, callback: grpc.requestCallback<_verdor_core_v1_SaveWorkspacePresetResponse__Output>): grpc.ClientUnaryCall;
   
   SuggestRepoName(argument: _verdor_core_v1_SuggestRepoNameRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_SuggestRepoNameResponse__Output>): grpc.ClientUnaryCall;
   SuggestRepoName(argument: _verdor_core_v1_SuggestRepoNameRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_SuggestRepoNameResponse__Output>): grpc.ClientUnaryCall;
@@ -161,6 +205,8 @@ export interface ProjectServiceClient extends grpc.Client {
 }
 
 export interface ProjectServiceHandlers extends grpc.UntypedServiceImplementation {
+  AddWorkspaceToSession: grpc.handleUnaryCall<_verdor_core_v1_AddWorkspaceToSessionRequest__Output, _verdor_core_v1_AddWorkspaceToSessionResponse>;
+  
   ApplyRepoName: grpc.handleUnaryCall<_verdor_core_v1_ApplyRepoNameRequest__Output, _verdor_core_v1_ApplyRepoNameResponse>;
   
   AttachProjectMount: grpc.handleUnaryCall<_verdor_core_v1_AttachProjectMountRequest__Output, _verdor_core_v1_AttachProjectMountResponse>;
@@ -168,6 +214,8 @@ export interface ProjectServiceHandlers extends grpc.UntypedServiceImplementatio
   CreateProject: grpc.handleUnaryCall<_verdor_core_v1_CreateProjectRequest__Output, _verdor_core_v1_CreateProjectResponse>;
   
   DeleteProject: grpc.handleUnaryCall<_verdor_core_v1_DeleteProjectRequest__Output, _verdor_core_v1_DeleteProjectResponse>;
+  
+  DeleteWorkspacePreset: grpc.handleUnaryCall<_verdor_core_v1_DeleteWorkspacePresetRequest__Output, _verdor_core_v1_DeleteWorkspacePresetResponse>;
   
   DetachProjectMount: grpc.handleUnaryCall<_verdor_core_v1_DetachProjectMountRequest__Output, _verdor_core_v1_DetachProjectMountResponse>;
   
@@ -177,7 +225,11 @@ export interface ProjectServiceHandlers extends grpc.UntypedServiceImplementatio
   
   ListRegisteredRepos: grpc.handleUnaryCall<_verdor_core_v1_ListRegisteredReposRequest__Output, _verdor_core_v1_ListRegisteredReposResponse>;
   
+  ListWorkspacePresets: grpc.handleUnaryCall<_verdor_core_v1_ListWorkspacePresetsRequest__Output, _verdor_core_v1_ListWorkspacePresetsResponse>;
+  
   RegisterRepo: grpc.handleUnaryCall<_verdor_core_v1_RegisterRepoRequest__Output, _verdor_core_v1_RegisterRepoResponse>;
+  
+  SaveWorkspacePreset: grpc.handleUnaryCall<_verdor_core_v1_SaveWorkspacePresetRequest__Output, _verdor_core_v1_SaveWorkspacePresetResponse>;
   
   SuggestRepoName: grpc.handleUnaryCall<_verdor_core_v1_SuggestRepoNameRequest__Output, _verdor_core_v1_SuggestRepoNameResponse>;
   
@@ -192,15 +244,19 @@ export interface ProjectServiceHandlers extends grpc.UntypedServiceImplementatio
 }
 
 export interface ProjectServiceDefinition extends grpc.ServiceDefinition {
+  AddWorkspaceToSession: MethodDefinition<_verdor_core_v1_AddWorkspaceToSessionRequest, _verdor_core_v1_AddWorkspaceToSessionResponse, _verdor_core_v1_AddWorkspaceToSessionRequest__Output, _verdor_core_v1_AddWorkspaceToSessionResponse__Output>
   ApplyRepoName: MethodDefinition<_verdor_core_v1_ApplyRepoNameRequest, _verdor_core_v1_ApplyRepoNameResponse, _verdor_core_v1_ApplyRepoNameRequest__Output, _verdor_core_v1_ApplyRepoNameResponse__Output>
   AttachProjectMount: MethodDefinition<_verdor_core_v1_AttachProjectMountRequest, _verdor_core_v1_AttachProjectMountResponse, _verdor_core_v1_AttachProjectMountRequest__Output, _verdor_core_v1_AttachProjectMountResponse__Output>
   CreateProject: MethodDefinition<_verdor_core_v1_CreateProjectRequest, _verdor_core_v1_CreateProjectResponse, _verdor_core_v1_CreateProjectRequest__Output, _verdor_core_v1_CreateProjectResponse__Output>
   DeleteProject: MethodDefinition<_verdor_core_v1_DeleteProjectRequest, _verdor_core_v1_DeleteProjectResponse, _verdor_core_v1_DeleteProjectRequest__Output, _verdor_core_v1_DeleteProjectResponse__Output>
+  DeleteWorkspacePreset: MethodDefinition<_verdor_core_v1_DeleteWorkspacePresetRequest, _verdor_core_v1_DeleteWorkspacePresetResponse, _verdor_core_v1_DeleteWorkspacePresetRequest__Output, _verdor_core_v1_DeleteWorkspacePresetResponse__Output>
   DetachProjectMount: MethodDefinition<_verdor_core_v1_DetachProjectMountRequest, _verdor_core_v1_DetachProjectMountResponse, _verdor_core_v1_DetachProjectMountRequest__Output, _verdor_core_v1_DetachProjectMountResponse__Output>
   GetProject: MethodDefinition<_verdor_core_v1_GetProjectRequest, _verdor_core_v1_GetProjectResponse, _verdor_core_v1_GetProjectRequest__Output, _verdor_core_v1_GetProjectResponse__Output>
   ListProjects: MethodDefinition<_verdor_core_v1_ListProjectsRequest, _verdor_core_v1_ListProjectsResponse, _verdor_core_v1_ListProjectsRequest__Output, _verdor_core_v1_ListProjectsResponse__Output>
   ListRegisteredRepos: MethodDefinition<_verdor_core_v1_ListRegisteredReposRequest, _verdor_core_v1_ListRegisteredReposResponse, _verdor_core_v1_ListRegisteredReposRequest__Output, _verdor_core_v1_ListRegisteredReposResponse__Output>
+  ListWorkspacePresets: MethodDefinition<_verdor_core_v1_ListWorkspacePresetsRequest, _verdor_core_v1_ListWorkspacePresetsResponse, _verdor_core_v1_ListWorkspacePresetsRequest__Output, _verdor_core_v1_ListWorkspacePresetsResponse__Output>
   RegisterRepo: MethodDefinition<_verdor_core_v1_RegisterRepoRequest, _verdor_core_v1_RegisterRepoResponse, _verdor_core_v1_RegisterRepoRequest__Output, _verdor_core_v1_RegisterRepoResponse__Output>
+  SaveWorkspacePreset: MethodDefinition<_verdor_core_v1_SaveWorkspacePresetRequest, _verdor_core_v1_SaveWorkspacePresetResponse, _verdor_core_v1_SaveWorkspacePresetRequest__Output, _verdor_core_v1_SaveWorkspacePresetResponse__Output>
   SuggestRepoName: MethodDefinition<_verdor_core_v1_SuggestRepoNameRequest, _verdor_core_v1_SuggestRepoNameResponse, _verdor_core_v1_SuggestRepoNameRequest__Output, _verdor_core_v1_SuggestRepoNameResponse__Output>
   SwitchMountWorktree: MethodDefinition<_verdor_core_v1_SwitchMountWorktreeRequest, _verdor_core_v1_SwitchMountWorktreeResponse, _verdor_core_v1_SwitchMountWorktreeRequest__Output, _verdor_core_v1_SwitchMountWorktreeResponse__Output>
   TranslateProjectPaths: MethodDefinition<_verdor_core_v1_TranslateProjectPathsRequest, _verdor_core_v1_TranslateProjectPathsResponse, _verdor_core_v1_TranslateProjectPathsRequest__Output, _verdor_core_v1_TranslateProjectPathsResponse__Output>

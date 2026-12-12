@@ -20,6 +20,37 @@ import type { TranslatedPathEntry, TranslatedPathEntry__Output } from '../gen/ve
 // Proto 虚拟项目领域类型重导出
 // ==============================
 
+export type { WorkspacePreset__Output } from '../gen/verdor/core/v1/WorkspacePreset';
+
+/** 新建时 workspaceId 为空串、expectedRevision 为 '0'；编辑时传回原版本。 */
+export interface SaveWorkspacePresetInput {
+  workspaceId: string;
+  expectedRevision: string;
+  name: string;
+  repoIds: string[];
+}
+
+/** 仅删除指定版本的工作区，不改变已有挂载。 */
+export interface DeleteWorkspacePresetInput {
+  workspaceId: string;
+  expectedRevision: string;
+}
+
+/** 由节点校验会话绑定与工作区版本，按清单追加缺失成员。 */
+export interface AddWorkspaceToSessionInput {
+  sessionId: string;
+  expectedProjectId: string;
+  workspaceId: string;
+  expectedRevision: string;
+}
+
+/** 两组项目 ID 各自保持工作区成员顺序。 */
+export interface AddWorkspaceToSessionResult {
+  project: ProjectSummary__Output;
+  addedRepoIds: string[];
+  existingRepoIds: string[];
+}
+
 export type {
   PathTranslateDirection,
   PathTranslateDirection__Output,

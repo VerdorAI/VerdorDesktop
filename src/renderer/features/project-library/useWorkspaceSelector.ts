@@ -1,0 +1,50 @@
+import * as React from 'react';
+import type { SessionSummary__Output, WorkspacePreset__Output } from '@shared/types/index';
+import { useProjectStore } from '@/stores/project.store';
+import { useSessionStore } from '@/stores/session.store';
+import { useUiStore } from '@/stores/ui.store';
+
+/** 两处入口共享加载和写入路径。历史会话不能降级为草稿写入。 */
+export function useWorkspaceSelector(
+  open: boolean,
+  nodeKey: string,
+  draft: boolean,
+  session?: SessionSummary__Output | null,
+) {
+  const shared = useSessionStore((s) => !draft && s.sessions.some((other) =>
+    other.sessionId !== session?.sessionId && other.projectId === session?.projectId));
+  const enabled = draft || Boolean(session?.sessionId && session.projectId && !session.parentSessionId && !session.subsessionDepth && !shared);
+  const presets = useProjectStore((s) => s.workspacePresets);
+  const unsupported = useProjectStore((s) => s.presetsUnsupported || (!draft && s.addWorkspaceUnsupported));
+  const loading = useProjectStore((s) => s.loadingPresets || s.loadingRepos);
+  const error = useProjectStore((s) => s.presetError || (!s.registeredRepos.length ? s.lastError : null));
+  const busy = useProjectStore((s) => !draft && s.addingWorkspace);
+  const refresh = React.useCallback(() => {
+    const state = useProjectStore.getState();
+    void state.loadRegisteredRepos();
+    if (enabled) void state.loadWorkspacePresets();
+  }, [enabled]);
+
+  React.useEffect(() => {
+    if (open) refresh();
+  }, [open, nodeKey, refresh]);
+
+  if (!enabled || unsupported) return undefined;
+  return {
+    presets, loading, error, busy, refresh,
+    manage: () => useUiStore.getState().openSettingsModal('projects', 'settings-row-projects-workspaces'),
+    async onAddWorkspace(preset: WorkspacePreset__Output) {
+      const state = useProjectStore.getState();
+      if (draft) {
+        state.addWorkspaceToDraft(preset);
+      } else if (session && !state.addingWorkspace) {
+        await state.addWorkspaceToSession({
+          sessionId: session.sessionId,
+          expectedProjectId: session.projectId,
+          workspaceId: preset.workspaceId,
+          expectedRevision: preset.revision,
+        });
+      }
+    },
+  };
+}

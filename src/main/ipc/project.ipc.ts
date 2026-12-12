@@ -1,6 +1,9 @@
 import { ipcMain } from 'electron';
 import { IPC_INVOKE } from '../../shared/contracts/channels';
 import type {
+  AddWorkspaceToSessionInput,
+  DeleteWorkspacePresetInput,
+  SaveWorkspacePresetInput,
   AttachProjectMountInput,
   CreateProjectInput,
   DeleteProjectInput,
@@ -19,7 +22,7 @@ import type { ConnectionManager } from '../connection-manager';
 // ==============================
 
 /**
- * `[Main]` 注册 `ProjectService` 相关的全部 12 个主进程 IPC 处理器。
+ * `[Main]` 注册 `ProjectService` 相关的全部主进程 IPC 处理器。
  *
  * @remarks
  * 覆盖设置项目库白名单（`registered_repos`）管理、虚拟项目空间（`p/<hash>` 投影）CRUD、
@@ -48,6 +51,17 @@ export function registerProjectIpc(manager: ConnectionManager): string[] {
   );
   ipcMain.handle(IPC_INVOKE.projectUnregisterRepo, (_evt, repoId: string) =>
     bridge.unregisterRepo(repoId),
+  );
+
+  ipcMain.handle(IPC_INVOKE.projectListWorkspacePresets, () => bridge.listWorkspacePresets());
+  ipcMain.handle(IPC_INVOKE.projectSaveWorkspacePreset, (_evt, req: SaveWorkspacePresetInput) =>
+    bridge.saveWorkspacePreset(req),
+  );
+  ipcMain.handle(IPC_INVOKE.projectDeleteWorkspacePreset, (_evt, req: DeleteWorkspacePresetInput) =>
+    bridge.deleteWorkspacePreset(req),
+  );
+  ipcMain.handle(IPC_INVOKE.projectAddWorkspaceToSession, (_evt, req: AddWorkspaceToSessionInput) =>
+    bridge.addWorkspaceToSession(req),
   );
 
   ipcMain.handle(IPC_INVOKE.projectCreate, (_evt, req?: CreateProjectInput) =>
@@ -83,6 +97,10 @@ export function registerProjectIpc(manager: ConnectionManager): string[] {
     IPC_INVOKE.projectApplyRepoName,
     IPC_INVOKE.projectUpdateRegisteredRepo,
     IPC_INVOKE.projectUnregisterRepo,
+    IPC_INVOKE.projectListWorkspacePresets,
+    IPC_INVOKE.projectSaveWorkspacePreset,
+    IPC_INVOKE.projectDeleteWorkspacePreset,
+    IPC_INVOKE.projectAddWorkspaceToSession,
     IPC_INVOKE.projectCreate,
     IPC_INVOKE.projectList,
     IPC_INVOKE.projectGet,

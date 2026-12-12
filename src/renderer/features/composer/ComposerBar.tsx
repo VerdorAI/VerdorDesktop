@@ -28,6 +28,7 @@ import {
   sanitizeWorkspaceRpcRoot,
   useProjectStore,
 } from '@/stores/project.store';
+import { orderedDraftRepos } from '@/features/project-library/workspaceSelection';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { tryNormalizeWorkspaceRelativePath, useWorkspaceStore } from '@/stores/workspace.store';
@@ -458,8 +459,7 @@ function DraftComposer({
 
   // 活跃会话或欢迎态预选项目变化时同步拉取斜杠命令与可用技能，确保底座技能按钮与 / 补全均非空。
   const draftSkillRoots = React.useMemo(() => {
-    const roots = registeredRepos
-      .filter((repo) => draftRepoIds.includes(repo.repoId))
+    const roots = orderedDraftRepos(draftRepoIds, registeredRepos)
       .map((repo) => sanitizeWorkspaceRpcRoot(repo.originRootPath))
       .filter(Boolean);
     if (roots.length === 0 && effectiveWorkspaceRoot) {
@@ -1444,8 +1444,9 @@ function DraftComposer({
     setPreviewOpen(false);
   }, [effectiveSessionId, hasDraftText]);
   const isBusySubmitting = sendingCommand || externalSubmitting;
+  const selectionWarning = useProjectStore((s) => effectiveSessionId ? null : s.draftSelectionWarning);
   const submitDisabled =
-    !hasContent || isBusySubmitting || isDisconnected || !canSendRunning;
+    Boolean(selectionWarning) || !hasContent || isBusySubmitting || isDisconnected || !canSendRunning;
 
   const computedPlaceholder =
     placeholder ??
@@ -1741,6 +1742,15 @@ function DraftComposer({
           </div>
         </div>
 
+        {selectionWarning ? (
+          <div role="alert" data-slot="draft-selection-warning" className="flex items-center gap-2 rounded-md bg-amber/10 px-3 py-2 text-xs text-foreground">
+            <span className="min-w-0 flex-1 break-words">{selectionWarning}</span>
+            <button type="button" className="shrink-0 cursor-pointer underline"
+              onClick={() => useProjectStore.getState().clearDraftSelectionWarning()}>
+              已确认
+            </button>
+          </div>
+        ) : null}
         {/* 2. 独立浮起输入卡片正下方的轻盈会话上下文底座带 */}
         {showContextStrip ? (
           <SessionContextStrip

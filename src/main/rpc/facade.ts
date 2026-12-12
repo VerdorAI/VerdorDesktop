@@ -95,6 +95,11 @@ import type {
   RedoSessionResponse__Output,
   RegisteredRepo__Output,
   ApplyRepoNameInput,
+  AddWorkspaceToSessionInput,
+  AddWorkspaceToSessionResult,
+  DeleteWorkspacePresetInput,
+  SaveWorkspacePresetInput,
+  WorkspacePreset__Output,
   RegisterRepoInput,
   RegisterRepoResult,
   RepoNameSuggestion,
@@ -1163,6 +1168,32 @@ export class VerdorRpcFacade extends EventEmitter {
   /** 从项目库移除登记条目，详见 {@link ProjectRpcService.unregisterRepo}。 */
   public unregisterRepo(repoId: string, nodeId?: string): Promise<boolean> {
     return this.projectService.unregisterRepo(repoId, nodeId);
+  }
+
+  /** 列举目标节点的工作区。 */
+  public listWorkspacePresets(nodeId?: string): Promise<WorkspacePreset__Output[]> {
+    return this.projectService.listWorkspacePresets(nodeId);
+  }
+
+  /** 新建或按版本更新工作区。 */
+  public saveWorkspacePreset(
+    req: SaveWorkspacePresetInput,
+    nodeId?: string,
+  ): Promise<WorkspacePreset__Output> {
+    return this.projectService.saveWorkspacePreset(req, nodeId);
+  }
+
+  /** 按版本删除工作区。 */
+  public deleteWorkspacePreset(req: DeleteWorkspacePresetInput, nodeId?: string): Promise<boolean> {
+    return this.projectService.deleteWorkspacePreset(req, nodeId);
+  }
+
+  /** 将工作区缺失成员加入已有会话。 */
+  public addWorkspaceToSession(
+    req: AddWorkspaceToSessionInput,
+    nodeId?: string,
+  ): Promise<AddWorkspaceToSessionResult> {
+    return this.projectService.addWorkspaceToSession(req, nodeId);
   }
 
   /** 创建虚拟项目空间，详见 {@link ProjectRpcService.createProject}。 */

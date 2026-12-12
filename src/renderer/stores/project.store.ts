@@ -36,6 +36,7 @@ import type {
 } from '@shared/types/index';
 import type { DesktopProjectBridge } from '@shared/contracts/desktop-api';
 import { getVerdorClient } from '@/platform/runtime';
+import { createPresetSlice, emptyPresetState, reconcileDraft, type WorkspacePresetSlice } from './project.presets';
 import { useConnectionStore } from './connection.store';
 import { useSessionStore } from './session.store';
 import { useUiStore } from './ui.store';
@@ -241,7 +242,7 @@ export function formatProjectPathDisplay(
 /**
  * 虚拟项目与项目库状态库（{@link useProjectStore}）的状态字段与操作契约。
  */
-export interface ProjectStoreState {
+export interface ProjectStoreState extends WorkspacePresetSlice {
   /** 「设置 → 项目库」中已登记的授权仓库列表。 */
   registeredRepos: RegisteredRepo__Output[];
   /** 按 `projectId` 索引的虚拟项目摘要缓存。 */
@@ -279,7 +280,7 @@ export interface ProjectStoreState {
   /** 分页列举虚拟项目并合并入本地缓存。 */
   listProjects: (req?: ListProjectsInput) => Promise<ListProjectsResult>;
   /** 加载单个虚拟项目最新详情并同步当前会话聚焦工作区。 */
-  loadProject: (projectId: string) => Promise<ProjectSummary__Output | null>;
+  loadProject: (projectId: string, stillCurrent?: () => boolean) => Promise<ProjectSummary__Output | null>;
   /** 删除或归档虚拟项目并清理本地缓存。 */
   deleteProject: (req: DeleteProjectInput) => Promise<boolean>;
 
@@ -468,11 +469,39 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
   };
 
   // 模块私有：按单调递增代次防止慢速旧节点回包覆盖新节点项目库列表与草稿关联（incidents/0008）
+  let epoch = 0;
   let loadReposGen = 0;
   // 失败提示只属于发起登记的窗口，其他窗口仍按通知刷新列表。
   const pendingDescriptions = new Map<string, string>();
+  let registryRequest: Promise<RegisteredRepo__Output[]> | undefined;
+  const projectRequests = new Map<string, symbol>();
+  const topologyRefreshes = new Map<string, Promise<void>>();
+
+  const acceptRegistryWrite = (start: number) => {
+    if (epoch !== start) throw new Error('设备已切换，请刷新项目库');
+    if (registryRequest) {
+      ++loadReposGen;
+      registryRequest = undefined;
+      void get().loadRegisteredRepos();
+    }
+  };
+
+  const publishProject = (project: ProjectSummary__Output) => {
+    projectRequests.delete(project.projectId);
+    set((prev) => {
+      const loadingProjectIds = { ...prev.loadingProjectIds };
+      delete loadingProjectIds[project.projectId];
+      return {
+        loadingProjectIds,
+        projectsById: { ...prev.projectsById, [project.projectId]: project },
+      };
+    });
+    syncProjectSummaryToSessionStore(project);
+    syncWorkspaceForActiveSession(true);
+  };
 
   return {
+    ...createPresetSlice(set, get, () => epoch, publishProject),
     registeredRepos: [],
     projectsById: {},
     activeMountIdBySession: {},
@@ -491,47 +520,63 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
 
     loadRegisteredRepos: async (query = '') => {
       const nodeKey = resolveCurrentNodeKey();
-      const gen = ++loadReposGen;
-      set({ loadingRepos: true, lastError: null });
-      try {
-        const bridge = requireProjectBridge(() => markNodeUnsupported(nodeKey));
-        const repos = await bridge.listRegisteredRepos(query);
-        if (gen !== loadReposGen || resolveCurrentNodeKey() !== nodeKey) {
-          return get().registeredRepos;
-        }
-        markNodeSupported(nodeKey);
-        set((prev) => ({
-          registeredRepos: repos,
-          loadingRepos: false,
-          selectedFilterRepoId:
-            prev.selectedFilterRepoId && !repos.some((r) => r.repoId === prev.selectedFilterRepoId)
-              ? null
-              : prev.selectedFilterRepoId,
-          draftRepoIds: prev.draftRepoIds.filter((id) => repos.some((r) => r.repoId === id)),
-        }));
-        return repos;
-      } catch (err) {
-        if (gen !== loadReposGen || resolveCurrentNodeKey() !== nodeKey) {
-          return get().registeredRepos;
-        }
-        if (isProjectServiceUnimplemented(err)) {
-          markNodeUnsupported(nodeKey);
-          set({ loadingRepos: false, registeredRepos: [], lastError: null });
+      if (query.trim()) {
+        // 搜索结果不得覆盖完整登记清单或清理草稿。
+        const start = epoch;
+        try {
+          const repos = await requireProjectBridge(() => markNodeUnsupported(nodeKey)).listRegisteredRepos(query);
+          return start === epoch ? repos : [];
+        } catch {
           return [];
         }
-        const message = err instanceof Error ? err.message : String(err);
-        set({ loadingRepos: false, lastError: message });
-        return get().registeredRepos;
       }
+      if (registryRequest) return registryRequest;
+      const gen = ++loadReposGen;
+      set({ loadingRepos: true, lastError: null });
+      const load = async () => {
+        try {
+          const bridge = requireProjectBridge(() => markNodeUnsupported(nodeKey));
+          const repos = await bridge.listRegisteredRepos('');
+          if (gen !== loadReposGen) return [];
+          markNodeSupported(nodeKey);
+          const available = new Set(repos.map((repo) => repo.repoId));
+          set((prev) => ({
+            registeredRepos: repos,
+            loadingRepos: false,
+            selectedFilterRepoId:
+              prev.selectedFilterRepoId && !available.has(prev.selectedFilterRepoId)
+                ? null
+                : prev.selectedFilterRepoId,
+            ...reconcileDraft(prev, available),
+          }));
+          return repos;
+        } catch (err) {
+          if (gen !== loadReposGen) return [];
+          if (isProjectServiceUnimplemented(err)) {
+            markNodeUnsupported(nodeKey);
+            set({ loadingRepos: false, registeredRepos: [], lastError: null });
+            return [];
+          }
+          const message = err instanceof Error ? err.message : String(err);
+          set({ loadingRepos: false, lastError: message });
+          return get().registeredRepos;
+        }
+      };
+      registryRequest = load().finally(() => {
+        if (gen === loadReposGen) registryRequest = undefined;
+      });
+      return registryRequest;
     },
 
     registerRepo: async (req) => {
+      const start = epoch;
       const nodeKey = resolveCurrentNodeKey();
       set({ lastError: null });
       try {
         const bridge = requireProjectBridge(() => markNodeUnsupported(nodeKey));
         const result = await bridge.registerRepo(req);
         if (resolveCurrentNodeKey() !== nodeKey) return result;
+        acceptRegistryWrite(start);
         const { descriptionPending, ...repo } = result;
         if (descriptionPending) pendingDescriptions.set(repo.repoId, repo.revision);
         markNodeSupported(nodeKey);
@@ -549,6 +594,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         });
         return { ...repo, descriptionPending };
       } catch (err) {
+        if (epoch !== start) throw err;
         if (isProjectServiceUnimplemented(err)) {
           markNodeUnsupported(nodeKey);
         }
@@ -559,12 +605,14 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
     },
 
     updateRegisteredRepo: async (req) => {
+      const start = epoch;
       const nodeKey = resolveCurrentNodeKey();
       set({ lastError: null });
       try {
         const bridge = requireProjectBridge(() => markNodeUnsupported(nodeKey));
         const repo = await bridge.updateRegisteredRepo(req);
         if (resolveCurrentNodeKey() !== nodeKey) return repo;
+        acceptRegistryWrite(start);
         markNodeSupported(nodeKey);
         set((prev) => ({
           registeredRepos: prev.registeredRepos.map((item) =>
@@ -573,6 +621,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         }));
         return repo;
       } catch (err) {
+        if (epoch !== start) throw err;
         if (isProjectServiceUnimplemented(err)) {
           markNodeUnsupported(nodeKey);
         }
@@ -583,22 +632,25 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
     },
 
     unregisterRepo: async (repoId) => {
+      const start = epoch;
       const nodeKey = resolveCurrentNodeKey();
       set({ lastError: null });
       try {
         const bridge = requireProjectBridge(() => markNodeUnsupported(nodeKey));
         const removed = await bridge.unregisterRepo(repoId);
+        acceptRegistryWrite(start);
         markNodeSupported(nodeKey);
         if (removed) {
           set((prev) => ({
             registeredRepos: prev.registeredRepos.filter((item) => item.repoId !== repoId),
             selectedFilterRepoId:
               prev.selectedFilterRepoId === repoId ? null : prev.selectedFilterRepoId,
-            draftRepoIds: prev.draftRepoIds.filter((id) => id !== repoId),
+            ...reconcileDraft(prev, new Set(prev.draftRepoIds.filter((id) => id !== repoId))),
           }));
         }
         return removed;
       } catch (err) {
+        if (epoch !== start) throw err;
         if (isProjectServiceUnimplemented(err)) {
           markNodeUnsupported(nodeKey);
         }
@@ -647,16 +699,21 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
       }
     },
 
-    loadProject: async (projectId) => {
+    loadProject: async (projectId, stillCurrent = () => true) => {
       if (!projectId) return null;
       const nodeKey = resolveCurrentNodeKey();
       if (get().unsupportedByNode[nodeKey]) return null;
+      const token = Symbol(projectId);
+      projectRequests.set(projectId, token);
       set((prev) => ({
         loadingProjectIds: { ...prev.loadingProjectIds, [projectId]: true },
       }));
       try {
         const bridge = requireProjectBridge(() => markNodeUnsupported(nodeKey));
         const project = await bridge.getProject(projectId);
+        if (projectRequests.get(projectId) !== token) return null;
+        if (!stillCurrent() || project.projectId !== projectId) throw new Error('项目响应不匹配');
+        projectRequests.delete(projectId);
         markNodeSupported(nodeKey);
         set((prev) => {
           const nextLoading = { ...prev.loadingProjectIds };
@@ -670,7 +727,9 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         syncWorkspaceForActiveSession(false);
         return project;
       } catch (err) {
-        if (isProjectServiceUnimplemented(err)) {
+        if (projectRequests.get(projectId) !== token) return null;
+        projectRequests.delete(projectId);
+        if (stillCurrent() && isProjectServiceUnimplemented(err)) {
           markNodeUnsupported(nodeKey);
         }
         set((prev) => {
@@ -678,7 +737,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
           delete nextLoading[projectId];
           return { loadingProjectIds: nextLoading };
         });
-        return get().projectsById[projectId] ?? null;
+        return stillCurrent() ? get().projectsById[projectId] ?? null : null;
       }
     },
 
@@ -888,14 +947,21 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         syncProjectSummaryToSessionStore(patchedProject);
       }
 
-      const loaded = await get().loadProject(projectId);
-      await useSessionStore.getState().refreshSessions();
-
-      // 若刚拉取的权威项目有效，再次确保活跃会话与聚焦工作区同步（包含热切 Worktree 后的 Git/FS 刷新）。
-      if (loaded) {
-        syncProjectSummaryToSessionStore(loaded);
-      }
-      syncWorkspaceForActiveSession(true);
+      // 同批新增挂载共享一次权威刷新，不把刷新前取到的旧摘要再写回。
+      const pending = topologyRefreshes.get(projectId);
+      if (pending) return pending;
+      const start = epoch;
+      const refresh = Promise.resolve().then(async () => {
+        if (epoch !== start) return;
+        await get().loadProject(projectId);
+        if (epoch !== start) return;
+        await useSessionStore.getState().refreshSessions();
+        if (epoch === start) syncWorkspaceForActiveSession(true);
+      }).finally(() => {
+        if (epoch === start) topologyRefreshes.delete(projectId);
+      });
+      topologyRefreshes.set(projectId, refresh);
+      return refresh;
     },
 
     handleNotice: (frame) => {
@@ -904,6 +970,11 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         const nodeKey = resolveCurrentNodeKey();
         const revision = pendingDescriptions.get(repoId);
         pendingDescriptions.delete(repoId);
+        // 选择器打开时可能已开始读取旧清单，描述通知不能复用写入前的结果。
+        if (registryRequest) {
+          ++loadReposGen;
+          registryRequest = undefined;
+        }
         void get().loadRegisteredRepos().then((repos) => {
           if (updated || !revision || nodeKey !== resolveCurrentNodeKey()) return;
           const current = repos.find((repo) => repo.repoId === repoId);
@@ -945,8 +1016,13 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
 
     reset: () => {
       pendingDescriptions.clear();
-      loadReposGen += 1;
+      ++epoch;
+      ++loadReposGen;
+      registryRequest = undefined;
+      projectRequests.clear();
+      topologyRefreshes.clear();
       set({
+        ...emptyPresetState(),
         registeredRepos: [],
         projectsById: {},
         activeMountIdBySession: {},
@@ -960,6 +1036,13 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
       });
     },
   };
+});
+
+// 直接切换节点可能没有中间断连事件，必须同步作废上一设备的清单、草稿及在途动作。
+useConnectionStore.subscribe((next, prev) => {
+  const before = prev.activeNodeId || prev.connection.endpointAddress || 'default';
+  const after = next.activeNodeId || next.connection.endpointAddress || 'default';
+  if (before !== after) useProjectStore.getState().reset();
 });
 
 // 注册虚拟项目路径上下文提供者，供 workspace.store 与链接预览层零循环依赖地解析多挂载相对链接

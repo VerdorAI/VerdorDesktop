@@ -13,6 +13,14 @@ import type { ListProjectsRequest } from '../../../shared/gen/verdor/core/v1/Lis
 import type { ListProjectsResponse__Output } from '../../../shared/gen/verdor/core/v1/ListProjectsResponse';
 import type { ListRegisteredReposRequest } from '../../../shared/gen/verdor/core/v1/ListRegisteredReposRequest';
 import type { ListRegisteredReposResponse__Output } from '../../../shared/gen/verdor/core/v1/ListRegisteredReposResponse';
+import type { AddWorkspaceToSessionRequest } from '../../../shared/gen/verdor/core/v1/AddWorkspaceToSessionRequest';
+import type { AddWorkspaceToSessionResponse__Output } from '../../../shared/gen/verdor/core/v1/AddWorkspaceToSessionResponse';
+import type { DeleteWorkspacePresetRequest } from '../../../shared/gen/verdor/core/v1/DeleteWorkspacePresetRequest';
+import type { DeleteWorkspacePresetResponse__Output } from '../../../shared/gen/verdor/core/v1/DeleteWorkspacePresetResponse';
+import type { ListWorkspacePresetsRequest } from '../../../shared/gen/verdor/core/v1/ListWorkspacePresetsRequest';
+import type { ListWorkspacePresetsResponse__Output } from '../../../shared/gen/verdor/core/v1/ListWorkspacePresetsResponse';
+import type { SaveWorkspacePresetRequest } from '../../../shared/gen/verdor/core/v1/SaveWorkspacePresetRequest';
+import type { SaveWorkspacePresetResponse__Output } from '../../../shared/gen/verdor/core/v1/SaveWorkspacePresetResponse';
 import type { ProjectServiceClient } from '../../../shared/gen/verdor/core/v1/ProjectService';
 import type { RegisterRepoRequest } from '../../../shared/gen/verdor/core/v1/RegisterRepoRequest';
 import type { RegisterRepoResponse__Output } from '../../../shared/gen/verdor/core/v1/RegisterRepoResponse';
@@ -38,6 +46,11 @@ import type {
   ProjectSummary__Output,
   RegisteredRepo__Output,
   ApplyRepoNameInput,
+  AddWorkspaceToSessionInput,
+  AddWorkspaceToSessionResult,
+  DeleteWorkspacePresetInput,
+  SaveWorkspacePresetInput,
+  WorkspacePreset__Output,
   RegisterRepoInput,
   RegisterRepoResult,
   RepoNameSuggestion,
@@ -58,7 +71,7 @@ import { formatGrpcError, type GrpcClientPool } from '../client-pool';
  *
  * @remarks
  * 完整封装「设置 → 项目库（`registered_repos`）」、虚拟项目空间（`p/<hash>` 投影）、
- * 动态子挂载、原子热切 Worktree 与双向路径转义 12 个一元 gRPC 调用。
+ * 动态子挂载、原子热切 Worktree 与双向路径转义、工作区管理等一元 gRPC 调用。
  * 错误经 {@link formatGrpcError} 保留 `[gRPC <STATUS>]` 前缀，供渲染层精准识别旧版 Daemon `UNIMPLEMENTED` 降级。
  */
 export class ProjectRpcService {
@@ -160,6 +173,65 @@ export class ProjectRpcService {
       nodeId,
     );
     return Boolean(res.removed);
+  }
+
+  // ==============================
+  // 设备工作区（workspace_presets）
+  // ==============================
+
+  /** 保留节点返回的清单及成员顺序。 */
+  public async listWorkspacePresets(nodeId?: string): Promise<WorkspacePreset__Output[]> {
+    const res = await this.invoke<ListWorkspacePresetsRequest, ListWorkspacePresetsResponse__Output>(
+      (project) => project.listWorkspacePresets,
+      {},
+      nodeId,
+    );
+    return res.presets ?? [];
+  }
+
+  /** 原样传递十进制版本，避免 uint64 精度丢失。 */
+  public async saveWorkspacePreset(
+    req: SaveWorkspacePresetInput,
+    nodeId?: string,
+  ): Promise<WorkspacePreset__Output> {
+    const res = await this.invoke<SaveWorkspacePresetRequest, SaveWorkspacePresetResponse__Output>(
+      (project) => project.saveWorkspacePreset,
+      req,
+      nodeId,
+    );
+    if (!res.preset) throw new Error('SaveWorkspacePreset 返回空工作区');
+    return res.preset;
+  }
+
+  /** 已不存在的工作区返回 false。 */
+  public async deleteWorkspacePreset(
+    req: DeleteWorkspacePresetInput,
+    nodeId?: string,
+  ): Promise<boolean> {
+    const res = await this.invoke<DeleteWorkspacePresetRequest, DeleteWorkspacePresetResponse__Output>(
+      (project) => project.deleteWorkspacePreset,
+      req,
+      nodeId,
+    );
+    return Boolean(res.deleted);
+  }
+
+  /** 单次请求追加缺失成员，不逐项调用挂载接口。 */
+  public async addWorkspaceToSession(
+    req: AddWorkspaceToSessionInput,
+    nodeId?: string,
+  ): Promise<AddWorkspaceToSessionResult> {
+    const res = await this.invoke<AddWorkspaceToSessionRequest, AddWorkspaceToSessionResponse__Output>(
+      (project) => project.addWorkspaceToSession,
+      req,
+      nodeId,
+    );
+    if (!res.project) throw new Error('AddWorkspaceToSession 返回空项目信息');
+    return {
+      project: res.project,
+      addedRepoIds: res.addedRepoIds ?? [],
+      existingRepoIds: res.existingRepoIds ?? [],
+    };
   }
 
   // ==============================

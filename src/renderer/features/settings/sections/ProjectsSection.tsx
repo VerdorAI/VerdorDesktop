@@ -17,6 +17,7 @@ import { getPlatformCapabilities } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useProjectStore } from '@/stores/project.store';
 import { SettingsGroupCard, SettingsRow } from '../components/SettingRow';
+import { WorkspacePresetsCard } from '../components/WorkspacePresetsCard';
 import { WorktreeRetentionCard } from '../components/WorktreeRetentionCard';
 
 // ==============================
@@ -110,6 +111,12 @@ export const ProjectsSection: React.FC<ProjectsSectionProps> = ({ focusRowId }) 
           <ProjectLibrarySettings key={nodeKey} />
         </div>
       </SettingsGroupCard>
+
+      <WorkspacePresetsCard
+        key={`workspaces-${nodeKey}`}
+        focused={focusRowId === 'settings-row-projects-workspaces'}
+        onAddFolder={handleFocusAddInput}
+      />
 
       {/* 隔离工作区保留策略卡（按设备服务支持态优雅降级） */}
       <WorktreeRetentionCard

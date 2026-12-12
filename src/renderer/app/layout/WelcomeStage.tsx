@@ -36,6 +36,7 @@ import { cn } from '@/lib/utils';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
 import { consumeDraft, readDraft, updateDraft, useComposerDraft, welcomeDraftKey, type ComposerDraft } from '@/features/composer/composerDraft';
 import { useConnectionStore } from '@/stores/connection.store';
+import { orderedDraftRepos } from '@/features/project-library/workspaceSelection';
 import { sanitizeWorkspaceRpcRoot, useProjectStore } from '@/stores/project.store';
 import {
   runSessionBootstrapStream,
@@ -222,7 +223,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
 
   const draftSelectedRoot = React.useMemo(() => {
     if (draftRepoIds.length === 0) return '';
-    const firstRepo = registeredRepos.find((repo) => draftRepoIds.includes(repo.repoId));
+    const firstRepo = orderedDraftRepos(draftRepoIds, registeredRepos)[0];
     return sanitizeWorkspaceRpcRoot(firstRepo?.originRootPath);
   }, [draftRepoIds, registeredRepos]);
 
@@ -710,6 +711,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
         return 'skipped';
       }
 
+      if (!legacyDaemonMode && useProjectStore.getState().draftSelectionWarning) return 'skipped';
       const draft = readDraft(draftKey);
       const token = activeTokenRef.current;
       let workspace = legacyDaemonMode ? effectiveWorkspaceRoot.trim() : '';
@@ -777,13 +779,14 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
 
   const handleResumeAuthSubmit = React.useCallback(() => {
     if (!frozenTurn) return;
+    if (!legacyDaemonMode && useProjectStore.getState().draftSelectionWarning) {
+      handleCancelAndRestoreDraft();
+      return;
+    }
     launchBootstrapStream(frozenTurn);
-  }, [frozenTurn, launchBootstrapStream]);
+  }, [frozenTurn, handleCancelAndRestoreDraft, launchBootstrapStream, legacyDaemonMode]);
 
-  const handleRetryBootstrap = React.useCallback(() => {
-    if (!frozenTurn) return;
-    launchBootstrapStream(frozenTurn);
-  }, [frozenTurn, launchBootstrapStream]);
+  const handleRetryBootstrap = handleResumeAuthSubmit;
 
   const handleOpenSettings = React.useCallback(
     (section: 'projects' | 'agents') => {

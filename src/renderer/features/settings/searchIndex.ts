@@ -581,6 +581,14 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchItem[] = Object.freez
     keywords: ['添加项目', '新增项目', '授权目录', '选择文件夹', 'add project', 'register'],
   },
   {
+    id: 'projects-workspaces',
+    sectionId: 'projects',
+    rowId: 'settings-row-projects-workspaces',
+    title: '虚拟工作区',
+    description: '把常用项目存为一组，以后可以一起加入对话',
+    keywords: ['工作区', '项目组合', '批量添加', 'workspace', 'presets'],
+  },
+  {
     id: 'projects-worktree-retention',
     sectionId: 'projects',
     rowId: 'settings-row-worktree-retention',
