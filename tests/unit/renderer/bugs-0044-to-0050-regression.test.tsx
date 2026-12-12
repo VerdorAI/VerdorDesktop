@@ -26,7 +26,7 @@ vi.mock('zustand', async () => {
 
 import { sanitizePreferences } from '../../../src/main/storage/store-sanitize';
 import type { DesktopPreferences } from '../../../src/shared/types/index';
-import type { ToolCallTimelineItem } from '@/entities/timeline';
+import { classifyActivityStep, type ToolCallTimelineItem } from '@/entities/timeline';
 import { LocalQueueBar } from '@/features/approval/LocalQueueBar';
 import { SessionChatPage } from '@/features/chat-timeline/SessionChatPage';
 import { TimelineStep } from '@/features/chat-timeline/TimelineStep';
@@ -102,6 +102,43 @@ describe('BUG 0044–0050 专项回归测试', () => {
       expect(html).toContain('…/long/file.md');
     }
     expect(renderEdit('/work/Docs/file.md', 1)).not.toContain('timeline-step-project');
+  });
+
+  it('BUG 0076 · 命令行将挂载根 cd 变成独立标签，展开保留原命令和输出', () => {
+    const mounts = ['VerdorDaemon', 'VerdorDesktop', '文档 仓'].map((mountAlias, index) => ({
+      mountId: `m${index}`, repoId: `r${index}`, mountAlias, status: 'active',
+      activeTargetPath: `/work/tree-${index}`, originRootPath: `/repos/${mountAlias}`,
+    }));
+    const renderCommand = (command: string, running = false, expanded = false, count = 3) => {
+      useSessionStore.setState(({ view }) => ({ view: { ...view, session: {
+        sessionId: 'exec', projectId: 'project', mountedRepos: mounts.slice(0, count),
+      } as typeof view.session } }));
+      const inputJson = JSON.stringify({ command });
+      const item = makeEditTool({
+        toolName: 'bash', inputJson, activity: classifyActivityStep('bash', inputJson),
+        status: running ? 'running' : 'completed', output: running ? '' : '检查通过', diffStats: undefined,
+      });
+      return renderToStaticMarkup(<TimelineStep step={{ kind: 'tool_call', item }} showConnector={false}
+        expandedDetails={expanded ? new Set([`details:${item.id}`]) : undefined} enterDelayMs={null} />);
+    };
+    for (const [prefix, alias] of [
+      ['cd VerdorDaemon && ', 'VerdorDaemon'], ['cd VerdorDesktop; ', 'VerdorDesktop'],
+      ['cd -- "./文档 仓/" && ', '文档 仓'], ["cd '/work/tree-1'\n", 'VerdorDesktop'],
+    ]) {
+      const html = renderCommand(`${prefix}git diff --check`, true);
+      expect(html).toContain('data-slot="timeline-step-project"');
+      expect(html).toContain(`>${alias}</span>`);
+      expect(html).toContain('>git diff --check</span>');
+    }
+    const details = renderCommand('cd VerdorDesktop; pnpm test', false, true);
+    expect(details).toContain('>cd VerdorDesktop; pnpm test</pre>');
+    expect(details).toContain('检查通过');
+    expect(details).toContain('timeline-step-duration');
+    for (const cmd of ['cd VerdorDaemon', 'cd Other && ls', 'cd $ROOT; ls', 'cd VerdorDaemon || ls',
+      'cd VerdorDaemon; cd VerdorDesktop; ls', 'cd VerdorDaemon/subdir && ls', 'echo cd VerdorDaemon']) {
+      expect(renderCommand(cmd)).not.toContain('timeline-step-project');
+    }
+    expect(renderCommand('cd VerdorDaemon && ls', false, false, 1)).not.toContain('timeline-step-project');
   });
 
   it('BUG 0044 · TimelineStep 将编辑变更 (+N -M) 独立占位在时间前面，时间统一排在最末尾且左侧防溢出', () => {

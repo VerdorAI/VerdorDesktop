@@ -658,15 +658,7 @@ export const TimelineStep = React.memo(function TimelineStep({
                 {verbText}
               </span>
 
-              {formattedTarget?.projectLabel ? (
-                <span
-                  data-slot="timeline-step-project"
-                  className="max-w-[40%] shrink-0 truncate rounded bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground"
-                  title={formattedTarget.projectLabel}
-                >
-                  {formattedTarget.projectLabel}
-                </span>
-              ) : null}
+              {formattedTarget?.projectLabel ? <ProjectLabel name={formattedTarget.projectLabel} /> : null}
 
               {targetText ? (
                 <span className="min-w-0 truncate">
@@ -782,8 +774,12 @@ export const TimelineStep = React.memo(function TimelineStep({
   }
 
   // 分支 4：检索 / 执行 / 通用工具步骤（保留轻量可展开详情）
+  const command = verb === 'exec'
+    ? describeWorkspaceCommand(targetText, resolveSessionMounts(currentSession, projectsById),
+        currentSession?.projectId ? projectsById[currentSession.projectId]?.projectionDir : undefined)
+    : null;
   const outputText = tool.output.trim();
-  const inputText = formatInputPreview(tool.inputJson);
+  const inputText = command ? targetText : formatInputPreview(tool.inputJson);
   const hasDetails = Boolean(outputText || inputText);
   const outputLineCount = outputText ? outputText.split('\n').length : 0;
 
@@ -828,12 +824,13 @@ export const TimelineStep = React.memo(function TimelineStep({
             >
               {verbText}
             </span>
+            {command ? <ProjectLabel name={command.project} /> : null}
             {targetText ? (
               <span
                 title={targetTitle}
                 className="min-w-0 truncate font-mono text-[12.5px] text-muted-foreground"
               >
-                {targetText}
+                {command?.summary ?? targetText}
               </span>
             ) : null}
             {tool.isError ? (
@@ -882,6 +879,11 @@ export const TimelineStep = React.memo(function TimelineStep({
 
         {expanded && hasDetails ? (
           <div className="mt-2 space-y-2">
+            {inputText && (command || !outputText) ? (
+              <pre className="overflow-x-auto rounded-lg bg-muted/60 px-3 py-2 font-mono text-[12px] leading-[1.6] text-muted-foreground whitespace-pre-wrap select-text">
+                {inputText}
+              </pre>
+            ) : null}
             {outputText ? (
               outputLineCount > 12 ? (
                 <CodeBlock
@@ -901,18 +903,46 @@ export const TimelineStep = React.memo(function TimelineStep({
                 </pre>
               )
             ) : null}
-
-            {!outputText && inputText ? (
-              <pre className="overflow-x-auto rounded-lg bg-muted/60 px-3 py-2 font-mono text-[12px] leading-[1.6] text-muted-foreground whitespace-pre-wrap">
-                {inputText}
-              </pre>
-            ) : null}
           </div>
         ) : null}
       </div>
     </StepRoot>
   );
 });
+
+function ProjectLabel({ name }: { name: string }) {
+  return (
+    <span
+      data-slot="timeline-step-project"
+      className="max-w-[40%] shrink-0 truncate rounded bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground"
+      title={name}
+    >
+      {name}
+    </span>
+  );
+}
+
+/** 仅精简明确指向挂载根的字面量 cd；不执行 Shell 展开，也不修改原始工具参数。 */
+function describeWorkspaceCommand(
+  command: string,
+  mounts: ReturnType<typeof resolveSessionMounts>,
+  projectionDir?: string,
+) {
+  if (mounts.length < 2) return null;
+  const prefix = /^\s*cd[ \t]+(?:--[ \t]+)?(?:"([^"$`\\\r\n]+)"|'([^'\r\n]+)'|([^\s;&|<>"'`$\\*?()]+))[ \t]*(?:&&|;(?!;)|\r?\n)\s*/.exec(command);
+  if (!prefix) return null;
+  const summary = command.slice(prefix[0].length);
+  if (!summary || /(?:^|[;&|\n])\s*(?:cd|pushd|popd)(?:\s|$)/.test(summary)) return null;
+  const directory = (prefix[1] ?? prefix[2] ?? prefix[3]).replace(/^(?:\.\/)+/, '').replace(/\/+$/, '');
+  if (!directory || directory.startsWith('-') || directory.split('/').includes('..')) return null;
+  const mount = mounts.find(({ mountAlias, activeTargetPath, originRootPath }) => {
+    const root = activeTargetPath || originRootPath;
+    if (!mountAlias || !root) return false;
+    return directory === mountAlias || directory === root.replace(/\/+$/, '') ||
+      (projectionDir && directory === `${projectionDir.replace(/\/+$/, '')}/${mountAlias}`);
+  });
+  return mount ? { project: mount.mountAlias, summary } : null;
+}
 
 // ==============================
 // 私有图标选择与摘要提取辅助
