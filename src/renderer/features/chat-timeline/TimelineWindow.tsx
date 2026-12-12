@@ -114,7 +114,10 @@ export function TimelineWindow<T>({ rows, getKey, renderRow, estimateSize, onAdj
     let invalidated = false;
     const updateRange = () => {
       const viewport = timelineViewport(root, segment);
-      setRange(index.range(viewport.top, viewport.height));
+      const target = index.range(viewport.top, viewport.height);
+      // 计算与占位仍然同步，昂贵的行树（文件预览、差异等）允许让出主线程。
+      // 滚动跳转时 React 可丢弃尚未提交的旧窗口，键盘定位仍走下方的同步路径。
+      React.startTransition(() => setRange(target));
       return viewport;
     };
 

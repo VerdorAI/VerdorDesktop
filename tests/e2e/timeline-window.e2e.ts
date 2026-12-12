@@ -46,7 +46,11 @@ async function launchChrome(bin: string, web: string, profile: string) {
   }, 20_000, 100, 'Chrome CDP page');
   if (ws instanceof Error) throw ws;
   const page = await CdpPageClient.connect(ws);
-  return { page, close: async () => page.close() };
+  return { page, close: async () => {
+    // 先让浏览器正常排空配置写入，再由 afterAll 兜底回收子进程。
+    await page.send('Browser.close').catch(() => {});
+    page.close();
+  } };
 }
 
 /** 在 JSX 求值处计数，含创建但从未提交到 DOM 的 TimelineStep。只变换测试构建内存中的源码。 */
@@ -123,7 +127,8 @@ afterAll(async () => {
   } finally {
     await stopChildProcess(chrome);
     await server?.close();
-    if (scratch) fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 3 });
+    // macOS 上辅助进程可能在主进程退出后短暂持有 profile/Default。
+    if (scratch) await fs.promises.rm(scratch, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 });
   }
 });
 
