@@ -5,6 +5,7 @@ import {
   ArrowLeftRight,
   ArrowUp,
   Check,
+  ChevronRight,
   FileEdit,
   FileMinus2,
   FilePlus2,
@@ -24,7 +25,7 @@ import {
 import { cn } from '@/lib/utils';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { DiffFlipCounter } from './DiffFlipCounter';
-import { useTimelineEnterMotion } from './TimelineStep';
+import { ApprovalGrantedTag, useTimelineEnterMotion } from './TimelineStep';
 
 // ==============================
 // 导出属性契约与 Git 语义节点组件
@@ -47,7 +48,7 @@ export interface GitTimelineItemProps {
 }
 
 /**
- * `[Renderer]` 专用 Git 语义化时间轴里程碑节点渲染组件（恒不可折叠）。
+ * `[Renderer]` Git 时间轴里程碑始终可见，仅推送卡片内部的传输详情和命令输出可折叠。
  *
  * @remarks
  * 根据 `gitEvent.kind` 分支呈现三类紧凑时间轴里程碑条目，并接入 {@link useTimelineEnterMotion}
@@ -132,6 +133,7 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
                   {commit.shortHash}
                 </span>
               ) : null}
+              {item.approvalGranted ? <ApprovalGrantedTag /> : null}
             </div>
             <OpenGitButton />
           </div>
@@ -193,11 +195,10 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
                   stages={commit.inlinePush.progressStages}
                   overallPercent={commit.inlinePush.overallPercent}
                   transferSummary={commit.inlinePush.transferSummary}
+                  output={cleanedOutput}
                 />
-              ) : null}
-
-              {cleanedOutput ? (
-                <GitExtraOutputBlock output={cleanedOutput} isError={item.isError} />
+              ) : cleanedOutput ? (
+                <GitCommitDetails output={cleanedOutput} isError={item.isError} />
               ) : null}
             </div>
           ) : null}
@@ -210,11 +211,6 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
     const { push } = gitEvent;
     const verbText = item.isError ? '推送失败' : isRunning ? '推送中' : '已推送';
     const hasCommits = push.commits.length > 0;
-    const hasProgress = Boolean(
-      (push.progressStages && push.progressStages.length > 0) ||
-        push.refRange ||
-        push.transferSummary,
-    );
 
     return (
       <m.div
@@ -262,24 +258,24 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
                   {push.repo}
                 </span>
               ) : null}
+              {item.approvalGranted ? <ApprovalGrantedTag /> : null}
             </div>
             <OpenGitButton />
           </div>
 
-          {hasProgress ? (
-            <div className="mt-2">
-              <GitTransferProgressCard
-                isRunning={isRunning}
-                isError={item.isError}
-                remote={push.remote}
-                branch={push.branch}
-                refRange={push.refRange}
-                stages={push.progressStages ?? []}
-                overallPercent={push.overallPercent ?? (isRunning ? 0 : 100)}
-                transferSummary={push.transferSummary}
-              />
-            </div>
-          ) : null}
+          <div className="mt-2">
+            <GitTransferProgressCard
+              isRunning={isRunning}
+              isError={item.isError}
+              remote={push.remote}
+              branch={push.branch}
+              refRange={push.refRange}
+              stages={push.progressStages ?? []}
+              overallPercent={push.overallPercent ?? 0}
+              transferSummary={push.transferSummary}
+              output={cleanedOutput}
+            />
+          </div>
 
           {hasCommits ? (
             <div className="mt-2 space-y-1.5 border-l border-border pl-3 text-[12.5px]">
@@ -301,12 +297,6 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
                   ) : null}
                 </div>
               ))}
-            </div>
-          ) : null}
-
-          {cleanedOutput ? (
-            <div className="mt-2">
-              <GitExtraOutputBlock output={cleanedOutput} isError={item.isError} />
             </div>
           ) : null}
         </TimelineRailLayout>
@@ -360,6 +350,7 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
               ({switchRepo.toBranch})
             </span>
           ) : null}
+          {item.approvalGranted ? <ApprovalGrantedTag /> : null}
         </div>
       </TimelineRailLayout>
     </m.div>
@@ -373,8 +364,9 @@ export const GitTimelineItem = React.memo(function GitTimelineItem({
 const MAX_VISIBLE_CHANGED_FILES = 3;
 
 function GitChangedFilesList({ files }: { files: readonly GitCommitFileEntry[] }) {
-  const visible = files.slice(0, MAX_VISIBLE_CHANGED_FILES);
-  const hiddenCount = files.length - visible.length;
+  const [expanded, setExpanded] = React.useState(false);
+  const visible = expanded ? files : files.slice(0, MAX_VISIBLE_CHANGED_FILES);
+  const hiddenCount = files.length - MAX_VISIBLE_CHANGED_FILES;
 
   return (
     <div data-slot="git-changed-files" className="space-y-1 pl-0.5">
@@ -397,8 +389,59 @@ function GitChangedFilesList({ files }: { files: readonly GitCommitFileEntry[] }
         );
       })}
       {hiddenCount > 0 ? (
-        <div className="pl-4.5 text-[11px] text-muted-foreground/75 tabular">
-          另有 {hiddenCount} 个变更文件
+        <button
+          type="button"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((open) => !open)}
+          className="flex cursor-pointer items-center gap-1 text-[11px] text-muted-foreground tabular hover:text-foreground"
+        >
+          <ChevronRight aria-hidden="true" className={cn('size-3', expanded && 'rotate-90')} />
+          {expanded ? '收起变更文件' : `另有 ${hiddenCount} 个变更文件`}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+/** 附带的状态检查、提交历史与发布日志不属于本次提交统计，按需展开。 */
+function GitCommitDetails({ output, isError }: { output: string; isError: boolean }) {
+  const [expanded, setExpanded] = React.useState(false);
+  const summary = React.useMemo(() => {
+    let lines = 0;
+    let stats = 0;
+    let history = 0;
+    let ahead = '';
+    for (const line of output.split('\n')) {
+      lines++;
+      if (/\s\|\s+\d+\s*[+-]*$/.test(line)) stats++;
+      else if (/^[\da-f]{7,40}\s+\S/i.test(line)) history++;
+      else if (line.startsWith('## ')) ahead = /\[ahead (\d+)\]/.exec(line)?.[1] ?? ahead;
+    }
+    return [
+      ahead && `领先远端 ${ahead} 个提交`,
+      stats && `${stats} 行文件统计`,
+      history && `${history} 条提交记录`,
+      `共 ${lines} 行`,
+    ].filter(Boolean).join(' · ');
+  }, [output]);
+
+  // 命令失败时不折叠错误原因。
+  if (isError) return <GitExtraOutputBlock output={output} isError />;
+  return (
+    <div data-slot="git-commit-details" className="min-w-0">
+      <button
+        type="button"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((open) => !open)}
+        className="flex max-w-full cursor-pointer items-center gap-1.5 text-[11.5px] text-muted-foreground hover:text-foreground"
+      >
+        <ChevronRight aria-hidden="true" className={cn('size-3 shrink-0', expanded && 'rotate-90')} />
+        <span className="shrink-0">{expanded ? '收起命令输出' : '查看命令输出'}</span>
+        <span className="truncate tabular">{summary}</span>
+      </button>
+      {expanded ? (
+        <div className="mt-1.5 max-h-64 overflow-auto rounded-lg bg-muted/50 px-2.5 py-1.5">
+          <GitExtraOutputBlock output={output} isError={false} inline />
         </div>
       ) : null}
     </div>
@@ -414,6 +457,7 @@ interface GitTransferProgressCardProps {
   readonly stages: readonly GitProgressStage[];
   readonly overallPercent: number;
   readonly transferSummary?: string;
+  readonly output: string;
 }
 
 function GitTransferProgressCard({
@@ -425,7 +469,12 @@ function GitTransferProgressCard({
   stages,
   overallPercent,
   transferSummary,
+  output,
 }: GitTransferProgressCardProps) {
+  const hasDetails = Boolean(stages.length || transferSummary || output);
+  const [expanded, setExpanded] = React.useState(false);
+  const detailsId = React.useId();
+  const Summary = hasDetails ? 'button' : 'div';
   const activeStage = React.useMemo(() => {
     for (let i = stages.length - 1; i >= 0; i -= 1) {
       if (!stages[i]?.done) return stages[i];
@@ -433,11 +482,7 @@ function GitTransferProgressCard({
     return stages[stages.length - 1];
   }, [stages]);
 
-  const effectivePercent = isError
-    ? overallPercent
-    : !isRunning && (overallPercent > 0 || Boolean(refRange) || stages.length > 0)
-      ? 100
-      : overallPercent;
+  const effectivePercent = !isRunning && !isError ? 100 : overallPercent;
   const clampedPercent = Math.min(100, Math.max(0, effectivePercent));
   const scaleX = clampedPercent / 100;
 
@@ -453,8 +498,17 @@ function GitTransferProgressCard({
       data-slot="git-progress-card"
       className="rounded-lg bg-secondary/45 px-3 py-2 text-[11.5px] text-muted-foreground"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-1.5">
+      <Summary
+        type={hasDetails ? 'button' : undefined}
+        aria-expanded={hasDetails ? expanded : undefined}
+        aria-controls={hasDetails ? detailsId : undefined}
+        onClick={hasDetails ? () => setExpanded((open) => !open) : undefined}
+        className={cn(
+          'flex w-full items-center justify-between gap-2 text-left',
+          hasDetails && 'cursor-pointer rounded-sm hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring',
+        )}
+      >
+        <span className="flex min-w-0 flex-wrap items-center gap-1.5">
           {isError ? (
             <AlertCircle className="size-3 shrink-0 text-destructive" strokeWidth={1.75} />
           ) : isRunning ? (
@@ -470,30 +524,24 @@ function GitTransferProgressCard({
           >
             {statusHeadline}
           </span>
-          {isRunning && activeStage ? (
-            <span className="shrink-0 text-muted-foreground">· {activeStage.label}</span>
-          ) : null}
           {refRange ? (
             <span className="shrink-0 rounded-sm bg-background/70 px-1.5 py-0.5 font-mono text-[10.5px] leading-none text-muted-foreground">
               {refRange}
             </span>
           ) : null}
-        </div>
-
-        <div className="flex shrink-0 items-center gap-2 font-mono text-[11px] tabular">
-          {isRunning && activeStage && activeStage.total > 0 ? (
-            <span>
-              {activeStage.current}/{activeStage.total}
-            </span>
-          ) : null}
-          {transferSummary ? (
-            <span className="text-muted-foreground/85">{transferSummary}</span>
-          ) : null}
+        </span>
+        <span className="flex shrink-0 items-center gap-1.5 font-mono text-[11px] tabular">
           <span className={cn(isError ? 'text-destructive' : 'text-foreground/85')}>
             {clampedPercent}%
           </span>
-        </div>
-      </div>
+          {hasDetails ? (
+            <ChevronRight
+              aria-hidden="true"
+              className={cn('size-3.5 transition-transform duration-150 motion-reduce:transition-none', expanded && 'rotate-90')}
+            />
+          ) : null}
+        </span>
+      </Summary>
 
       <div
         role="progressbar"
@@ -513,47 +561,55 @@ function GitTransferProgressCard({
         />
       </div>
 
-      {stages.length > 0 ? (
-        <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px]">
-          {stages.map((stage) => {
-            const stageCompleted = !isRunning && !isError ? true : stage.done;
-            const isStageActive = isRunning && activeStage?.key === stage.key && !stageCompleted;
-            return (
-              <span
-                key={stage.key}
-                data-slot="git-progress-stage"
-                className={cn(
-                  'inline-flex items-center gap-1 tabular',
-                  isStageActive ? 'font-medium text-foreground' : 'text-muted-foreground/85',
-                )}
-              >
-                {stageCompleted ? (
-                  <Check className="size-2.5 shrink-0 text-primary" strokeWidth={2.2} />
-                ) : null}
-                <span>{stage.label}</span>
-                {stage.total > 0 ? (
-                  <span className="font-mono text-[10.5px]">
-                    {stageCompleted ? stage.total : `${stage.current}/${stage.total}`}
-                  </span>
-                ) : null}
-              </span>
-            );
-          })}
+      {hasDetails ? (
+        <div id={detailsId} data-slot="git-progress-details" hidden={!expanded} className="mt-2 space-y-1.5">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] empty:hidden">
+            {transferSummary ? <span className="font-mono">{transferSummary}</span> : null}
+            {stages.map((stage) => {
+              const stageCompleted = (!isRunning && !isError) || stage.done;
+              const isStageActive = isRunning && activeStage?.key === stage.key && !stageCompleted;
+              return (
+                <span
+                  key={stage.key}
+                  data-slot="git-progress-stage"
+                  className={cn(
+                    'inline-flex items-center gap-1 tabular',
+                    isStageActive ? 'font-medium text-foreground' : 'text-muted-foreground/85',
+                  )}
+                >
+                  {stageCompleted ? (
+                    <Check className="size-2.5 shrink-0 text-primary" strokeWidth={2.2} />
+                  ) : null}
+                  <span>{stage.label}</span>
+                  {stage.total > 0 ? (
+                    <span className="font-mono text-[10.5px]">
+                      {stageCompleted ? stage.total : `${stage.current}/${stage.total}`}
+                    </span>
+                  ) : null}
+                </span>
+              );
+            })}
+          </div>
+          {output ? <GitExtraOutputBlock output={output} isError={isError} inline /> : null}
         </div>
       ) : null}
     </div>
   );
 }
 
-function GitExtraOutputBlock({ output, isError }: { output: string; isError: boolean }) {
+function GitExtraOutputBlock({ output, isError, inline = false }: {
+  output: string;
+  isError: boolean;
+  inline?: boolean;
+}) {
   return (
     <div
       data-slot="git-extra-output"
       className={cn(
-        'whitespace-pre-wrap rounded-lg px-2.5 py-1.5 text-[11.5px] leading-relaxed select-text',
-        isError
-          ? 'bg-destructive/10 text-destructive'
-          : 'bg-muted/50 font-mono text-muted-foreground/90',
+        'whitespace-pre-wrap break-words text-[11.5px] leading-relaxed select-text',
+        !inline && 'rounded-lg px-2.5 py-1.5',
+        !inline && (isError ? 'bg-destructive/10' : 'bg-muted/50'),
+        isError ? 'text-destructive' : 'font-mono text-muted-foreground/90',
       )}
     >
       {output}

@@ -153,6 +153,9 @@ export function sanitizeGitCommandOutput(
   const shortHash = gitEvent?.kind === 'git_commit' ? gitEvent.commit.shortHash : '';
 
   const kept: string[] = [];
+  let commitIndex = 0;
+  let statsShown = false;
+  const hasHeader = hasCommitMeta && COMMIT_HEADER_RE.test(normalized);
   for (const rawLine of rawLines) {
     // 若行内含回车覆盖进度帧（\r），仅保留最后一帧非空片段。
     const segments = rawLine.split('\r');
@@ -170,10 +173,14 @@ export function sanitizeGitCommandOutput(
     if (/^Command exited with code \d+\.?$/i.test(line)) continue;
     if (/^Command output:\s*$/i.test(line)) continue;
 
-    if (hasCommitMeta) {
-      // 提交摘要行 `[branch hash] summary` 与统计行 `N files changed...` 已在头部常显。
-      if (/^\[[^\s\]]+?(?:\s+\(root-commit\))?\s+[0-9a-f]{6,40}\]\s+.+/i.test(line)) continue;
-      if (/^\d+\s+files?\s+changed(?:,\s*\d+\s+insertions?\(\+\))?(?:,\s*\d+\s+deletions?\(-\))?/i.test(line)) {
+    if (hasCommitMeta && COMMIT_HEADER_RE.test(line)) {
+      commitIndex++;
+      if (commitIndex === 1) continue;
+    }
+    // 未被主卡片展示的后续提交、统计与发布日志仍可从详情中查看。
+    if (hasCommitMeta && commitIndex === (hasHeader ? 1 : 0)) {
+      if (!statsShown && COMMIT_STATS_RE.test(line)) {
+        statsShown = true;
         continue;
       }
       if (/^(?:create|delete)\s+mode\s+\d+\s+.+$/i.test(line)) continue;
@@ -460,6 +467,18 @@ function isGitProgressOrPushBoilerplateLine(line: string): boolean {
   return false;
 }
 
+const COMMIT_HEADER_RE = /^[ \t]*\[([^\s\]]+?)(?:[ \t]+\(root-commit\))?[ \t]+([0-9a-f]{6,40})\][ \t]+(.+)$/im;
+const COMMIT_STATS_RE = /^[ \t]*(\d+)\s+files?\s+changed(?:,\s*(\d+)\s+insertions?\(\+\))?(?:,\s*(\d+)\s+deletions?\(-\))?/im;
+
+// 命令串可同时包含多次提交、git diff --stat 和发布日志。只把首个提交块归给主卡片。
+function commitSection(output: string, header: RegExpExecArray | null): string {
+  if (!header) return output;
+  const start = header.index + header[0].length;
+  const tail = output.slice(start);
+  const next = tail.search(COMMIT_HEADER_RE);
+  return next === -1 ? tail : tail.slice(0, next);
+}
+
 function parseChangedFilesFromCommitOutput(output: string): GitCommitFileEntry[] {
   if (!output) return [];
   const files: GitCommitFileEntry[] = [];
@@ -539,12 +558,9 @@ function parseGitCommit(
   prevRepoContext?: RepoContext | null,
 ): GitCommitMetadata {
   // 匹配标准 git commit 输出行：`[main a1b2c3d] feat: add diff counter`
-  const headerMatch = output.match(
-    /\[([^\s\]]+?)(?:\s+\(root-commit\))?\s+([0-9a-f]{6,40})\]\s+(.+)/i,
-  );
-  const statsMatch = output.match(
-    /(\d+)\s+files?\s+changed(?:,\s*(\d+)\s+insertions?\(\+\))?(?:,\s*(\d+)\s+deletions?\(-\))?/,
-  );
+  const headerMatch = COMMIT_HEADER_RE.exec(output);
+  const section = commitSection(output, headerMatch);
+  const statsMatch = section.match(COMMIT_STATS_RE);
 
   // 从命令行提取 `-m "..."` 或 `-m '...'` 提交信息
   const cmdMessageMatch = command.match(/-m\s+(?:"([^"]+)"|'([^']+)'|(\S+))/);
@@ -575,7 +591,7 @@ function parseGitCommit(
     (statsMatch?.[3] ? Number.parseInt(statsMatch[3], 10) : undefined) ??
     readNumberField(input, ['deletions', 'removed']);
 
-  const changedFiles = parseChangedFilesFromCommitOutput(output);
+  const changedFiles = parseChangedFilesFromCommitOutput(section);
   const progress = parseGitProgressStages(output);
   const pushOutcome = extractPushOutcomeFromOutput(output);
   const pushCmdMeta = extractPushRemoteAndBranchFromCommand(command);

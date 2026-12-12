@@ -46,6 +46,31 @@ describe('entities/timeline activity verb, specialized Git events & diffStats', 
     expect(meta.diffStats).toEqual({ added: 42, removed: 7 });
   });
 
+  it('0074 · 只归入首个提交的文件和统计，后续提交与发布记录保留在详情', () => {
+    const raw = [
+      ' 23 files changed, 300 insertions(+)',
+      '[master 934884b] fix: 修复发布工具',
+      ' 1 file changed, 6 insertions(+), 1 deletion(-)',
+      ' create mode 100644 action.yml',
+      '[master fb3029c] feat: 增加发布信息',
+      ' 9 files changed, 84 insertions(+)',
+      ' create mode 100644 internal/release_test.go',
+      '## master...origin/master [ahead 3]',
+      '## 发布说明',
+    ].join('\n');
+    const meta = classifyActivityStep('bash', JSON.stringify({ command: 'git commit -m fix && git commit -m feat' }), raw);
+    expect(meta.git).toMatchObject({ kind: 'git_commit', commit: {
+      shortHash: '934884b', filesChanged: 1, insertions: 6, deletions: 1,
+      changedFiles: [{ status: 'added', path: 'action.yml' }],
+    } });
+    const extra = sanitizeGitCommandOutput(raw, meta.git);
+    expect(extra).not.toContain('create mode 100644 action.yml');
+    expect(extra).toContain('23 files changed');
+    expect(extra).toContain('[master fb3029c]');
+    expect(extra).toContain('internal/release_test.go');
+    expect(extra).toContain('## 发布说明');
+  });
+
   it('extracts real repo from cd/remote instead of virtual project hash and parses inline push progress', () => {
     const rawOutput = [
       'Command exited with code 0.',

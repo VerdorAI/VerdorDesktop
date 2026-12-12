@@ -306,6 +306,22 @@ describe('Wave 2 · ChatWorkspace v2 (design/0019)', () => {
       expect(staticHtml).toContain('const preservedIndent = 42;');
     });
 
+    it('0063 · 仅当前回合末段的最后一次思考处于进行态', () => {
+      const thought = { id: 'thinking-default', turnId: 't', kind: 'thinking' as const, timestampUnixMs: 1, text: '分析' };
+      const reply = { ...thought, kind: 'assistant' as const, id: 'reply', text: '已收到' };
+      const turn: TimelineTurn = {
+        turnId: 't', status: 'running', startedUnixMs: 1,
+        items: [{ ...thought, id: 'first' }, reply, thought, { ...thought, text: '继续' }],
+      };
+      const render = (current: TimelineTurn, isActiveTurn: boolean) =>
+        renderToStaticMarkup(React.createElement(MessageTurn, { turn: current, isActiveTurn }));
+      const html = render(turn, true);
+      expect(html.match(/>思考中</g)).toHaveLength(1);
+      expect(html.match(/>已思考</g)).toHaveLength(2);
+      expect(render({ ...turn, items: [...turn.items, { ...reply, id: 'last' }] }, true)).not.toContain('>思考中<');
+      expect(render({ ...turn, status: 'aborted' }, false)).not.toContain('>思考中<');
+    });
+
     it('MessageTurn 将用户消息中的 {{ref:...}} 渲染为三段式 InlineLabel（文件/图片无尾标，外链保留尾标）', () => {
       const turn: TimelineTurn = {
         turnId: 'turn-ref-1',

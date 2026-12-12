@@ -357,14 +357,14 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
   const isEditorial = chatStageStyle === 'editorial-study' && nodes.length > 0;
   const isPrecision = chatStageStyle === 'precision-workbench';
 
-  const lastNodeId = nodes.length > 0 ? nodes[nodes.length - 1].id : null;
+  // 同一轮中不同思考段可能复用上游 itemId；只认当前片段真正的末节点。
+  const lastNode = nodes[nodes.length - 1];
 
   const renderTimelineNode = (
     node: ActivityTimelineNode,
     showConnector: boolean,
   ): React.ReactNode => {
     const enterDelayMs = stepDelays.get(node.id) ?? null;
-    const isLastOverallNode = node.id === lastNodeId;
 
     if (node.kind === 'approval_resolved') {
       return (
@@ -399,7 +399,7 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
       );
     }
     if (node.kind === 'thinking') {
-      const isThinkingActive = isTurnActive && isLastOverallNode;
+      const isThinkingActive = isTurnActive && node === lastNode;
       return (
         <TimelineStep
           key={node.id}

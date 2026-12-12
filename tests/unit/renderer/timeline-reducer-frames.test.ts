@@ -26,6 +26,21 @@ afterEach(() => {
 });
 
 describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
+  it('0063 · 复用空 itemId 的思考段有独立标识，连续增量仍合并', () => {
+    let state = createEmptySessionViewState();
+    for (const [index, part] of ['第一段', '回复', '第二段', '继续'].entries()) {
+      const delta = { itemId: '', delta: part, subagentId: '' };
+      const seq = String(index + 1);
+      state = applySessionFrame(state, index === 1
+        ? makeFrame({ seq, event: 'textDelta', textDelta: delta })
+        : makeFrame({ seq, event: 'thinkingDelta', thinkingDelta: delta }));
+    }
+    const items = state.activeTurn!.items;
+    expect(items).toHaveLength(3);
+    expect(items[0].id).not.toBe(items[2].id);
+    expect(items[2]).toMatchObject({ kind: 'thinking', text: '第二段继续' });
+  });
+
   it('hydrates historical committedTurns separately from a running activeTurn', () => {
     const snapshot: GetSessionSnapshotResponse__Output = {
       session: makeSessionSummary({

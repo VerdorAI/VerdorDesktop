@@ -379,6 +379,8 @@ export interface ToolCallTimelineItem {
   readonly timestampUnixMs: number;
   /** 活动动词、目标摘要与统计元信息。 */
   readonly activity: ActivityStepMeta;
+  /** 仅用于回合展示，原始审批记录仍保留在 items。 */
+  readonly approvalGranted?: boolean;
   /** 从 `activity.diffStats` 提升的快捷行级 Diff 统计（可选）。 */
   readonly diffStats?: DiffStats;
   /** 从 `activity.git` 提升的快捷 Git 专项事件元数据（可选）。 */
@@ -461,6 +463,8 @@ export interface MessageTimelineItem {
   readonly kind: 'user' | 'assistant' | 'thinking' | 'steer' | 'follow_up' | 'system' | 'slash';
   /** 所属对话回合 ID。 */
   readonly turnId: string;
+  /** 同一流标识可在工具调用前后复用；仅用于合并相邻增量，不作为界面节点标识。 */
+  readonly streamItemId?: string;
   /** 消息正文或增量聚合后的完整文本。 */
   readonly text: string;
   /** 发送该指令或消息的客户端标识（可选）。 */
@@ -630,6 +634,8 @@ export interface SessionViewState {
   readonly oldestMessageSeq: string;
   /** 当前会话通过 ACP L1/L2 宣告并隔离追踪的外部只读子代理列表（`design/0038`）。 */
   readonly externalSubagents: readonly ExternalSubagentState[];
+  /** 按子会话 ID 留存完成通知，允许跨轮次或先于创建结果到达。 */
+  readonly subSessionCompletions?: ReadonlyMap<string, string>;
 }
 
 /**

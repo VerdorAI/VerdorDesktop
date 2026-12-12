@@ -35,6 +35,7 @@ import type {
 } from '@/entities/timeline/index';
 import {
   AskUserQuestionCard,
+  isApprovalAllowed,
   parseAskUserQuestionInput,
   parseAskUserQuestionReplyMessage,
   stripRedundantAskQuestionFallbackText,
@@ -650,7 +651,7 @@ export const MessageTurn = React.memo(function MessageTurn({
             <ActivityTimeline
               key={seg.id}
               nodes={seg.nodes}
-              isTurnActive={isActiveTurn}
+              isTurnActive={isActiveTurn && idx === segments.length - 1}
               isHydrated={isHydrated}
               chatStageStyle={chatStageStyle}
               animatedStepIds={animatedStepIds}
@@ -1004,12 +1005,33 @@ function groupTurnSegments(items: readonly TimelineItem[]): TurnSegment[] {
     }
   };
 
+  // 先索引整轮，审批与操作可能被正文隔开，且到达顺序不固定。
+  const callCounts = new Map<string, number>();
+  const granted = new Set<string>();
   for (const item of items) {
+    if (item.kind === 'tool_call' && item.toolCallId.trim()) {
+      callCounts.set(item.toolCallId, (callCounts.get(item.toolCallId) ?? 0) + 1);
+    }
+    if (item.kind === 'approval_resolved' && isApprovalAllowed(item.decision) && item.toolCallId) {
+      granted.add(item.toolCallId);
+    }
+  }
+  // 只有确实能原位展示的授权才收起审计行。缺失、未命中或歧义 ID 均保留原记录。
+  for (const id of granted) {
+    if (callCounts.get(id) !== 1) granted.delete(id);
+  }
+
+  for (const item of items) {
+    if (item.kind === 'approval_resolved' && granted.has(item.toolCallId) && isApprovalAllowed(item.decision)) continue;
     if (isActivityItem(item)) {
       if (!currentActivity) {
         currentActivity = [];
       }
-      currentActivity.push(item);
+      currentActivity.push(
+        item.kind === 'tool_call' && granted.has(item.toolCallId)
+          ? { ...item, approvalGranted: true }
+          : item,
+      );
       continue;
     }
 

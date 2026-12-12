@@ -248,6 +248,15 @@ export const TimelineStep = React.memo(function TimelineStep({
 
   const toolItem = step.kind === 'tool_call' ? step.item : null;
   const toolVerb = toolItem?.activity.verb;
+  const childId = toolVerb === 'subsession' ? toolItem?.activity.subagent?.childId : undefined;
+  const childCompleted = useSessionStore((s) => {
+    if (!childId) return false;
+    const child = s.subSessionsByParentId[s.view.session?.sessionId ?? '']?.find(
+      (entry) => entry.sessionId === childId,
+    );
+    if (child?.subsessionState === 'failed' || child?.subsessionState === 'cancelled') return false;
+    return child?.subsessionState === 'completed' || s.view.subSessionCompletions?.has(childId);
+  });
 
   const linkedExternalSubagent = React.useMemo<ExternalSubagentState | null>(() => {
     if (!toolItem || toolVerb !== 'subagent') return null;
@@ -424,6 +433,7 @@ export const TimelineStep = React.memo(function TimelineStep({
   }
 
   const tool = step.item;
+  const approvalTag = tool.approvalGranted ? <ApprovalGrantedTag /> : null;
   const isRunning = tool.status === 'running';
   const verb = tool.activity.verb;
 
@@ -468,6 +478,7 @@ export const TimelineStep = React.memo(function TimelineStep({
                 · {compactSummary}
               </span>
             ) : null}
+            {approvalTag}
           </div>
         </div>
       </m.div>
@@ -550,7 +561,7 @@ export const TimelineStep = React.memo(function TimelineStep({
 
             <span
               data-slot={isSubSession ? 'subsession-step-title' : 'subagent-step-role'}
-              className="max-w-[14rem] shrink-0 truncate font-medium text-foreground"
+              className="max-w-[14rem] min-w-0 truncate font-medium text-foreground"
             >
               {roleTitle}
             </span>
@@ -575,7 +586,12 @@ export const TimelineStep = React.memo(function TimelineStep({
 
             {tool.isError ? (
               <span className="shrink-0 text-[12px] text-destructive">失败</span>
+            ) : childCompleted && !isRunning ? (
+              <span data-slot="subsession-completed" className="shrink-0 text-xs text-primary">
+                已完成
+              </span>
             ) : null}
+            {approvalTag}
 
             {durationText ? (
               <span
@@ -694,7 +710,7 @@ export const TimelineStep = React.memo(function TimelineStep({
               ) : null}
             </div>
 
-            {diffStats || rawFilePath || durationText ? (
+            {diffStats || rawFilePath || durationText || approvalTag ? (
               <div
                 data-slot="timeline-step-meta"
                 className="flex shrink-0 items-center gap-2"
@@ -761,6 +777,7 @@ export const TimelineStep = React.memo(function TimelineStep({
                     {durationText}
                   </span>
                 ) : null}
+                {approvalTag}
               </div>
             ) : null}
           </div>
@@ -868,6 +885,7 @@ export const TimelineStep = React.memo(function TimelineStep({
                 {durationText}
               </span>
             ) : null}
+            {approvalTag}
           </div>
         </div>
 
@@ -975,6 +993,14 @@ function formatInputPreview(inputJson: string): string {
   } catch {
     return trimmed;
   }
+}
+
+export function ApprovalGrantedTag() {
+  return (
+    <span data-slot="approval-granted" className="shrink-0 rounded bg-primary/10 px-1.5 text-[11px] text-primary">
+      已授权
+    </span>
+  );
 }
 
 function estimateThinkingDurationLabel(text: string): string {
