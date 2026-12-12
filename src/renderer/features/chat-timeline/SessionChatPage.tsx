@@ -50,7 +50,6 @@ import {
   type FloatingPlanEntry,
 } from './FloatingPlanPill';
 import { TelemetryCapsule } from './TelemetryCapsule';
-import { WorkRimBar } from './WorkRimBar';
 
 // ==============================
 // 导出属性契约与会话页面容器
@@ -731,7 +730,7 @@ export function SessionChatPage({
   });
 
   const combinedTopDockSlot =
-    topBlockingCard || hasLocalQueue || hasRemoteQueue || showRedoBanner ? (
+    topBlockingCard || showRedoBanner ? (
       <div data-slot="session-top-dock-stack" className="space-y-2">
         {topBlockingCard}
         {showRedoBanner ? (
@@ -759,14 +758,66 @@ export function SessionChatPage({
             </button>
           </div>
         ) : null}
+      </div>
+    ) : null;
+
+  // 排队等待（远端待发队列 / 本机待发暂存队列）整合进输入舱融合式顶沿托盘（workRimSlot），
+  // 取代原先与 Timeline 末尾重复的「思考中」WorkRimBar。
+  const queuedMessagesRimNode =
+    hasRemoteQueue && !hasLocalQueue ? (
+      <DockedRim
+        role="region"
+        aria-label="等待发送队列"
+        data-slot="remote-queue-bar"
+        className="space-y-1.5 px-3 py-2"
+      >
+        <div className="flex items-center justify-between gap-2 text-[11.5px]">
+          <div className="flex items-center gap-2 font-medium text-foreground">
+            <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-primary dot-running" />
+            <span>等待发送</span>
+            <span className="font-mono text-[11px] text-muted-foreground tabular">
+              {remoteSteering.length + remoteFollowUp.length} 条
+            </span>
+          </div>
+          <button
+            type="button"
+            data-slot="remote-queue-clear-btn"
+            disabled={clearingRemoteQueue}
+            onClick={() => void handleClearRemoteQueue()}
+            className="rounded-sm px-2 py-0.5 text-[11px] font-medium text-primary tx-fast select-none hover:bg-primary/10 disabled:opacity-55 cursor-pointer"
+          >
+            {clearingRemoteQueue ? '清空中…' : '清空并编辑'}
+          </button>
+        </div>
+        <div className="space-y-1 text-[11.5px] text-muted-foreground">
+          {remoteSteering.map((text, idx) => (
+            <div key={`steer-${idx}`} className="flex items-baseline gap-1.5 truncate rounded-md bg-background/55 px-2 py-1">
+              <span className="shrink-0 rounded bg-amber/12 px-1 py-0.5 text-[10px] font-medium text-amber">
+                插入
+              </span>
+              <span className="truncate text-foreground/85 select-text">{text}</span>
+            </div>
+          ))}
+          {remoteFollowUp.map((text, idx) => (
+            <div key={`follow-${idx}`} className="flex items-baseline gap-1.5 truncate rounded-md bg-background/55 px-2 py-1">
+              <span className="shrink-0 rounded bg-primary/12 px-1 py-0.5 text-[10px] font-medium text-primary">
+                排队
+              </span>
+              <span className="truncate text-foreground/85 select-text">{text}</span>
+            </div>
+          ))}
+        </div>
+      </DockedRim>
+    ) : hasLocalQueue ? (
+      <div className="space-y-1.5">
         {hasRemoteQueue ? (
           <div
             data-slot="remote-queue-bar"
-            style={stageMaxWidthStyle}
-            className="mx-auto flex w-full flex-col gap-1.5 rounded-lg border border-border/80 bg-card/92 px-3 py-2 text-[12px] shadow-xs"
+            className="mx-2.5 flex flex-col gap-1.5 rounded-lg border border-border/80 bg-muted/65 px-3 py-2 text-[12px] backdrop-blur-sm"
           >
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center justify-between gap-2 text-[11.5px]">
               <div className="flex items-center gap-2 font-medium text-foreground">
+                <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-primary dot-running" />
                 <span>等待发送</span>
                 <span className="font-mono text-[11px] text-muted-foreground tabular">
                   {remoteSteering.length + remoteFollowUp.length} 条
@@ -786,32 +837,31 @@ export function SessionChatPage({
               {remoteSteering.map((text, idx) => (
                 <div key={`steer-${idx}`} className="flex items-baseline gap-1.5 truncate">
                   <span className="shrink-0 rounded bg-amber/12 px-1 py-0.5 text-[10px] font-medium text-amber">
-                    引导
+                    插入
                   </span>
-                  <span className="truncate text-foreground/85">{text}</span>
+                  <span className="truncate text-foreground/85 select-text">{text}</span>
                 </div>
               ))}
               {remoteFollowUp.map((text, idx) => (
                 <div key={`follow-${idx}`} className="flex items-baseline gap-1.5 truncate">
                   <span className="shrink-0 rounded bg-primary/12 px-1 py-0.5 text-[10px] font-medium text-primary">
-                    追问
+                    排队
                   </span>
-                  <span className="truncate text-foreground/85">{text}</span>
+                  <span className="truncate text-foreground/85 select-text">{text}</span>
                 </div>
               ))}
             </div>
           </div>
         ) : null}
-        {hasLocalQueue ? (
-          <LocalQueueBar
-            items={localQueue.items}
-            onResume={localQueue.resume}
-            onEditItem={handleEditQueuedItem}
-            onMoveUpItem={localQueue.moveUp}
-            onRemoveItem={localQueue.remove}
-            onClearAll={localQueue.clear}
-          />
-        ) : null}
+        <LocalQueueBar
+          variant="rim"
+          items={localQueue.items}
+          onResume={localQueue.resume}
+          onEditItem={handleEditQueuedItem}
+          onMoveUpItem={localQueue.moveUp}
+          onRemoveItem={localQueue.remove}
+          onClearAll={localQueue.clear}
+        />
       </div>
     ) : null;
 
@@ -901,10 +951,10 @@ export function SessionChatPage({
                     ) : null}
                   </DockedRimRow>
                 </DockedRim>
+              ) : queuedMessagesRimNode ? (
+                queuedMessagesRimNode
               ) : chatStageStyle !== 'precision-workbench' && hasPlanEntries ? (
                 <DockedPlanRimBar entries={resolvedPlanEntries} />
-              ) : chatStageStyle === 'quiet-tactile' ? (
-                <WorkRimBar />
               ) : undefined
             }
           />

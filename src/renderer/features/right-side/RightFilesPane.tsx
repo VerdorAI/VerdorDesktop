@@ -2,15 +2,28 @@
  * `[Renderer]` 右侧协作面板工作区文件树与预览抽屉入口组件。
  *
  * @remarks
- * 对应设计与规范见 `design/0008`、`design/0016`、`design/0024`、`spec/0007` 与 `spec/0008`。
+ * 对应设计与规范见 `design/0008`、`design/0010`、`design/0016`、`design/0024`、`spec/0007` 与 `spec/0008`。
+ * 多挂载场景下不再在顶栏横向罗列项目切换器，而是将各挂载仓库作为顶层可折叠根节点直接纵向列示于同一文件树中，
+ * 并在打开或切换已打开文件标签时自动展开所属项目与祖先目录并滚动定位高亮目标文件（BUG 0048 / 0049）。
  */
 
 import * as React from 'react';
-import { AtSign, ChevronsDownUp, ChevronsRight, FilePlus2, LocateFixed, RefreshCw } from 'lucide-react';
+import {
+  AlertTriangle,
+  AtSign,
+  ChevronDown,
+  ChevronRight,
+  ChevronsDownUp,
+  ChevronsRight,
+  FilePlus2,
+  FolderGit2,
+  LocateFixed,
+  RefreshCw,
+} from 'lucide-react';
 import type { DirectoryEntry__Output, MentionCandidate__Output } from '@shared/types/index';
 import { SearchFilterInput } from '@/components/common/SearchFilterInput';
 import { FileTypeColorIcon } from '@/components/icons';
-import { FileTree } from '@/components/ui/file-tree';
+import { FileTree, FileTreeEntryLeading } from '@/components/ui/file-tree';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
 import { useSessionStore } from '@/stores/session.store';
 import {
@@ -31,7 +44,7 @@ import { cn } from '@/lib/utils';
 import { FileGitStatusBadge, normalizeFileGitStatus } from './files/FileGitStatusBadge';
 import { FilePreviewSheet } from './files/FilePreviewSheet';
 import { getFilePreviewKind } from './files/filePreview';
-import { MountRepoSwitcher, UnmountedWorkspaceEmptyState } from './MountRepoSwitcher';
+import { UnmountedWorkspaceEmptyState } from './MountRepoSwitcher';
 import { getFileBasename } from './rightPaneUtils';
 
 export interface RightFilesPaneProps {
@@ -42,8 +55,37 @@ export interface RightFilesPaneProps {
   className?: string;
 }
 
+interface MountTreeItem {
+  readonly mountId: string;
+  readonly root: string;
+  readonly label: string;
+  readonly branch: string;
+  readonly isMissing: boolean;
+}
+
+interface SearchResultEntry {
+  readonly root: string;
+  readonly mountId?: string;
+  readonly mountLabel?: string;
+  readonly path: string;
+}
+
 const EMPTY_DIRS: string[] = [];
-const action = 'rounded p-1 text-muted-foreground hover:bg-accent hover:text-primary';
+const MOUNT_NODE_SEP = '::';
+const action = 'rounded p-1 text-muted-foreground hover:bg-accent hover:text-primary cursor-pointer';
+
+function encodeMountNodeId(mountId: string, relPath: string): string {
+  return `${mountId}${MOUNT_NODE_SEP}${relPath}`;
+}
+
+function decodeMountNodeId(nodeId: string): { mountId: string; relPath: string } | null {
+  const sepIdx = nodeId.indexOf(MOUNT_NODE_SEP);
+  if (sepIdx <= 0) return null;
+  return {
+    mountId: nodeId.slice(0, sepIdx),
+    relPath: nodeId.slice(sepIdx + MOUNT_NODE_SEP.length),
+  };
+}
 
 export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
   paneIdx,
@@ -56,7 +98,9 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
   const activeMountIdBySession = useProjectStore((state) => state.activeMountIdBySession);
   const setActiveMountForSession = useProjectStore((state) => state.setActiveMountForSession);
   const rightOpen = useUiStore((state) => state.rightOpen);
+  const isWindowVisible = useUiStore((state) => state.isWindowVisible);
   const rowHeight = useUiStore((state) => state.resolvedFonts.fileTreeRowHeightPx);
+
   const mounts = React.useMemo(
     () => resolveSessionMounts(session, projectsById),
     [projectsById, session],
@@ -69,30 +113,107 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
   const root = session
     ? resolveSessionFocusWorkspaceRoot(session, projectsById, activeMountIdBySession)
     : '';
+
+  const mountItems = React.useMemo<MountTreeItem[]>(() => {
+    const out: MountTreeItem[] = [];
+    const seenRoots = new Set<string>();
+    for (const mount of mounts) {
+      const mountRoot = (mount.activeTargetPath || mount.originRootPath || '').trim();
+      if (!mountRoot || seenRoots.has(mountRoot)) continue;
+      seenRoots.add(mountRoot);
+      out.push({
+        mountId: mount.mountId,
+        root: mountRoot,
+        label: mount.mountAlias || getFileBasename(mountRoot) || mount.mountId,
+        branch: mount.activeWorktreeBranch || '',
+        isMissing: mount.status === 'missing',
+      });
+    }
+    return out;
+  }, [mounts]);
+
+  const isMultiMount = mountItems.length >= 2;
+  const mountById = React.useMemo(() => {
+    const map = new Map<string, MountTreeItem>();
+    for (const item of mountItems) map.set(item.mountId, item);
+    return map;
+  }, [mountItems]);
+  const mountByRoot = React.useMemo(() => {
+    const map = new Map<string, MountTreeItem>();
+    for (const item of mountItems) map.set(item.root, item);
+    return map;
+  }, [mountItems]);
+  const activeRoots = React.useMemo(
+    () => (isMultiMount ? mountItems.map((m) => m.root) : root ? [root] : []),
+    [isMultiMount, mountItems, root],
+  );
+
+  // 多项目纵向文件树中各项目根节点的展开状态（默认展开活跃项目或首个项目，避免首屏过长）。
+  const [expandedMountIds, setExpandedMountIds] = React.useState<string[]>(() => {
+    const first = activeMount?.mountId || mountItems[0]?.mountId;
+    return first ? [first] : [];
+  });
+
+  // 挂载列表变更时保留仍存在的展开项，并在首次进入多挂载时自动展开活跃项目。
+  React.useEffect(() => {
+    if (!isMultiMount) return;
+    setExpandedMountIds((prev) => {
+      const valid = prev.filter((id) => mountById.has(id));
+      if (valid.length > 0) return valid;
+      const fallback = activeMount?.mountId || mountItems[0]?.mountId;
+      return fallback ? [fallback] : [];
+    });
+  }, [activeMount?.mountId, isMultiMount, mountById, mountItems]);
+
   const directoryCache = useWorkspaceStore((state) => state.directoryCache);
+  const expandedDirsMap = useWorkspaceStore((state) => state.expandedDirs);
   const expanded = useWorkspaceStore((state) => state.expandedDirs[root] ?? EMPTY_DIRS);
   const unsupported = useWorkspaceStore((state) => state.supportsFsRpc === false);
   const revealFileRequest = useWorkspaceStore((state) => state.revealFileRequest);
-  const gitStatus = useWorkspaceStore((state) => state.gitStatusByRoot[root]);
+  const gitStatusByRoot = useWorkspaceStore((state) => state.gitStatusByRoot);
+  const gitStatus = gitStatusByRoot[root];
+
   const [query, setQuery] = React.useState(pane.fsFilter.trim());
-  const [found, setFound] = React.useState<MentionCandidate__Output[]>([]);
+  const [foundEntries, setFoundEntries] = React.useState<SearchResultEntry[]>([]);
   const [searching, setSearching] = React.useState(false);
   const [refreshing, setRefreshing] = React.useState(false);
   const [searchError, setSearchError] = React.useState<string | null>(null);
   const [treeError, setTreeError] = React.useState<string | null>(null);
   const requests = React.useRef(new Set<string>());
-  const revealed = revealFileRequest && revealFileRequest.root === root ? revealFileRequest.path : null;
-  const revealNonce = revealFileRequest && revealFileRequest.root === root ? revealFileRequest.nonce : undefined;
+  const lastClickedTreeTargetRef = React.useRef<string | null>(null);
+  const lastAutoRevealedTargetRef = React.useRef<string | null>(null);
+
   const activeExternalTab = React.useMemo(
     () =>
       pane.selectedItemPath
         ? pane.openFileTabs.find(
             (tab) =>
               (tab.isExternal || tab.root === EXTERNAL_WORKSPACE_ROOT) &&
-              tab.path === pane.selectedItemPath,
+              tab.path === pane.selectedItemPath &&
+              (!pane.selectedItemRoot || pane.selectedItemRoot === EXTERNAL_WORKSPACE_ROOT || tab.root === pane.selectedItemRoot),
           ) ?? null
         : null,
-    [pane.openFileTabs, pane.selectedItemPath],
+    [pane.openFileTabs, pane.selectedItemPath, pane.selectedItemRoot],
+  );
+  const activeWorkspaceTab = React.useMemo(
+    () =>
+      !activeExternalTab && pane.selectedItemPath
+        ? pane.openFileTabs.find(
+            (tab) =>
+              !tab.isExternal &&
+              tab.root !== EXTERNAL_WORKSPACE_ROOT &&
+              tab.path === pane.selectedItemPath &&
+              (!pane.selectedItemRoot || tab.root === pane.selectedItemRoot),
+          ) ??
+          pane.openFileTabs.find(
+            (tab) =>
+              !tab.isExternal &&
+              tab.root !== EXTERNAL_WORKSPACE_ROOT &&
+              tab.path === pane.selectedItemPath,
+          ) ??
+          null
+        : null,
+    [activeExternalTab, pane.openFileTabs, pane.selectedItemPath, pane.selectedItemRoot],
   );
   const externalTabs = React.useMemo(
     () =>
@@ -102,17 +223,23 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
     [pane.openFileTabs],
   );
   const isExternalSheet = Boolean(activeExternalTab);
+  const selectedWorkspaceRoot = !isExternalSheet
+    ? (pane.selectedItemRoot && pane.selectedItemRoot !== EXTERNAL_WORKSPACE_ROOT
+        ? pane.selectedItemRoot
+        : activeWorkspaceTab?.root || root)
+    : '';
   const selected =
-    !isExternalSheet && pane.selectedItemPath && root
-      ? tryNormalizeWorkspaceRelativePath(root, pane.selectedItemPath)
+    !isExternalSheet && pane.selectedItemPath && selectedWorkspaceRoot
+      ? tryNormalizeWorkspaceRelativePath(selectedWorkspaceRoot, pane.selectedItemPath)
       : null;
-  const activeSheetRoot = isExternalSheet ? EXTERNAL_WORKSPACE_ROOT : root;
+  const activeSheetRoot = isExternalSheet ? EXTERNAL_WORKSPACE_ROOT : selectedWorkspaceRoot;
   const activeSheetPath = isExternalSheet ? activeExternalTab!.path : selected;
+
   const search = Boolean(pane.fsFilter.trim());
   const flat = search || unsupported;
   const term = search ? query : '';
   const limit = search ? 200 : 300;
-  const searchCached = useWorkspaceStore((state) => state.mentionsCache[`${root}::${term}::${limit}`]);
+  const mentionsCache = useWorkspaceStore((state) => state.mentionsCache);
   const ws = useWorkspaceStore.getState;
   const ui = useUiStore.getState;
   const canPickLocalFile =
@@ -120,148 +247,372 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
     typeof getVerdorClient().selectFile === 'function';
   const [isExternalDragOver, setIsExternalDragOver] = React.useState(false);
 
+  // BUG 0049：当 revealFileRequest 指向多挂载中的某个仓库时，自动展开该仓库根节点。
+  React.useEffect(() => {
+    if (!isMultiMount || !revealFileRequest?.root) return;
+    const matched = mountByRoot.get(revealFileRequest.root);
+    if (!matched) return;
+    setExpandedMountIds((prev) => (prev.includes(matched.mountId) ? prev : [...prev, matched.mountId]));
+  }, [isMultiMount, mountByRoot, revealFileRequest]);
+
+  // BUG 0049：当打开/切换选中的工作区文件（非树内直接点击）时，自动展开父目录并滚动定位右侧目录树。
+  React.useEffect(() => {
+    if (!rightOpen || isExternalSheet || !selectedWorkspaceRoot || !selected) return;
+    const targetKey = `${selectedWorkspaceRoot}::${selected}`;
+    if (lastClickedTreeTargetRef.current === targetKey) {
+      lastClickedTreeTargetRef.current = null;
+      lastAutoRevealedTargetRef.current = targetKey;
+      return;
+    }
+    if (lastAutoRevealedTargetRef.current === targetKey) return;
+    lastAutoRevealedTargetRef.current = targetKey;
+    const currentReq = ws().revealFileRequest;
+    if (currentReq && currentReq.root === selectedWorkspaceRoot && currentReq.path === selected) {
+      return;
+    }
+    ws().revealFileInTree(selectedWorkspaceRoot, selected);
+  }, [isExternalSheet, rightOpen, selected, selectedWorkspaceRoot, ws]);
+
   React.useEffect(() => {
     if (!pane.fsFilter.trim() && query) {
       setQuery('');
     }
   }, [pane.fsFilter, query]);
 
-  const openPathsForRoot = React.useMemo(() => {
-    const paths = pane.openFileTabs
-      .filter((tab) => !tab.isExternal && tab.root !== EXTERNAL_WORKSPACE_ROOT && (!tab.root || tab.root === root))
-      .map((tab) => tab.path);
-    if (selected && !paths.includes(selected)) {
-      paths.push(selected);
+  const openPathsByRoot = React.useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const tab of pane.openFileTabs) {
+      if (tab.isExternal || tab.root === EXTERNAL_WORKSPACE_ROOT) continue;
+      const tabRoot = tab.root || root;
+      if (!tabRoot) continue;
+      const list = map.get(tabRoot) ?? [];
+      if (!list.includes(tab.path)) list.push(tab.path);
+      map.set(tabRoot, list);
     }
-    return paths;
-  }, [pane.openFileTabs, root, selected]);
+    if (selected && selectedWorkspaceRoot) {
+      const list = map.get(selectedWorkspaceRoot) ?? [];
+      if (!list.includes(selected)) list.push(selected);
+      map.set(selectedWorkspaceRoot, list);
+    }
+    return map;
+  }, [pane.openFileTabs, root, selected, selectedWorkspaceRoot]);
 
+  // 为全部挂载项目注册监听并在面板展开时拉取 Git 状态与工作区文件校验。
+  const activeRootsKey = activeRoots.join('\n');
   React.useEffect(() => {
-    if (!root) return;
-    ws().ensureWorkspaceWatch(root);
+    if (activeRoots.length === 0) return;
+    for (const targetRoot of activeRoots) {
+      ws().ensureWorkspaceWatch(targetRoot);
+    }
     if (!rightOpen) return;
-    void ws().loadWorkspaceGit(root, { silent: Boolean(ws().gitStatusByRoot[root]) });
-    void ws().revalidateWorkspaceFiles(root, openPathsForRoot);
-  }, [root, rightOpen, ws]); // eslint-disable-line react-hooks/exhaustive-deps
+    for (const targetRoot of activeRoots) {
+      const isPrimary = targetRoot === root;
+      void ws().loadWorkspaceGit(targetRoot, {
+        silent: Boolean(ws().gitStatusByRoot[targetRoot]),
+        background: !isPrimary,
+      });
+      void ws().revalidateWorkspaceFiles(targetRoot, openPathsByRoot.get(targetRoot) ?? []);
+    }
+  }, [activeRootsKey, rightOpen, root, ws]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // BUG 0050：前台聚焦且文件面板展开时，每 4 秒轻量静默对账可见目录，兜底深层未监听目录或外部进程新建文件。
   React.useEffect(() => {
-    if (!root || !rightOpen || flat) return;
+    if (!rightOpen || !isWindowVisible || activeRoots.length === 0) return;
+    const timer = setInterval(() => {
+      for (const targetRoot of activeRoots) {
+        void ws().revalidateWorkspaceFiles(targetRoot, []);
+      }
+    }, 4000);
+    return () => {
+      clearInterval(timer);
+    };
+  }, [activeRoots, activeRootsKey, isWindowVisible, rightOpen, ws]);
+
+  // 按需加载目录树：单根加载当前 root 及其展开目录；多根加载所有已展开项目的根目录及其展开子目录。
+  React.useEffect(() => {
+    if (activeRoots.length === 0 || !rightOpen || flat) return;
     let active = true;
     setTreeError(null);
-    for (const dir of ['', ...expanded]) {
-      const key = `${root}::${dir}`;
+    const targets: Array<{ targetRoot: string; dir: string }> = [];
+    if (isMultiMount) {
+      for (const m of mountItems) {
+        if (!expandedMountIds.includes(m.mountId)) continue;
+        const mExpanded = expandedDirsMap[m.root] ?? EMPTY_DIRS;
+        for (const dir of ['', ...mExpanded]) {
+          targets.push({ targetRoot: m.root, dir });
+        }
+      }
+    } else if (root) {
+      for (const dir of ['', ...expanded]) {
+        targets.push({ targetRoot: root, dir });
+      }
+    }
+    for (const { targetRoot, dir } of targets) {
+      const key = `${targetRoot}::${dir}`;
       if (directoryCache[key] || requests.current.has(key)) continue;
       requests.current.add(key);
-      void ws().loadDirectory(root, dir).catch((error: unknown) => {
-        if (active) setTreeError(String(error));
-      }).finally(() => requests.current.delete(key));
+      void ws()
+        .loadDirectory(targetRoot, dir)
+        .catch((error: unknown) => {
+          if (active) setTreeError(String(error));
+        })
+        .finally(() => requests.current.delete(key));
     }
-    return () => { active = false; };
-  }, [root, rightOpen, expanded, directoryCache, flat, ws]);
+    return () => {
+      active = false;
+    };
+  }, [
+    activeRoots.length,
+    directoryCache,
+    expanded,
+    expandedDirsMap,
+    expandedMountIds,
+    flat,
+    isMultiMount,
+    mountItems,
+    rightOpen,
+    root,
+    ws,
+  ]);
 
+  // 扁平搜索（支持跨所有已挂载仓库并行检索）。
   React.useEffect(() => {
-    if (!root || !rightOpen || !flat || (search && term !== pane.fsFilter.trim())) return;
-    if (searchCached) {
-      setFound(searchCached);
+    if (activeRoots.length === 0 || !rightOpen || !flat || (search && term !== pane.fsFilter.trim())) return;
+
+    const toSearchEntries = (
+      targetRoot: string,
+      candidates: readonly MentionCandidate__Output[],
+    ): SearchResultEntry[] => {
+      const mount = mountByRoot.get(targetRoot);
+      const unique = [
+        ...new Set(
+          candidates
+            .filter((candidate) => !/^(directory|dir|folder)$/i.test(candidate.kind))
+            .map((candidate) => workspaceRelativePath(targetRoot, candidate.path))
+            .filter((p) => p && !p.startsWith('/') && !p.split('/').includes('..')),
+        ),
+      ];
+      return unique.map((p) => ({
+        root: targetRoot,
+        mountId: mount?.mountId,
+        mountLabel: isMultiMount ? mount?.label : undefined,
+        path: p,
+      }));
+    };
+
+    const allCached = activeRoots.every((r) => Boolean(mentionsCache[`${r}::${term}::${limit}`]));
+    if (allCached) {
+      const merged = activeRoots.flatMap((r) =>
+        toSearchEntries(r, mentionsCache[`${r}::${term}::${limit}`] ?? []),
+      );
+      setFoundEntries(merged);
       setSearching(false);
       setSearchError(null);
       return;
     }
+
     setSearching(true);
     setSearchError(null);
     let active = true;
-    void ws().completeMention(root, term, limit).then((items) => {
-      if (active) setFound(items);
-    }, (error: unknown) => {
-      if (active) { setFound([]); setSearchError(String(error)); }
-    }).finally(() => {
-      if (active) setSearching(false);
-    });
-    return () => { active = false; };
-  }, [root, flat, search, term, limit, searchCached, pane.fsFilter, ws]);
+    void Promise.all(
+      activeRoots.map(async (targetRoot) => {
+        const items = await ws().completeMention(targetRoot, term, limit);
+        return toSearchEntries(targetRoot, items);
+      }),
+    )
+      .then(
+        (groups) => {
+          if (active) setFoundEntries(groups.flat());
+        },
+        (error: unknown) => {
+          if (active) {
+            setFoundEntries([]);
+            setSearchError(String(error));
+          }
+        },
+      )
+      .finally(() => {
+        if (active) setSearching(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [
+    activeRoots,
+    activeRootsKey,
+    flat,
+    isMultiMount,
+    limit,
+    mentionsCache,
+    mountByRoot,
+    pane.fsFilter,
+    rightOpen,
+    search,
+    term,
+    ws,
+  ]);
 
-  const searchPaths = React.useMemo(() => [...new Set(found
-    .filter((candidate) => !/^(directory|dir|folder)$/i.test(candidate.kind))
-    .map((candidate) => workspaceRelativePath(root, candidate.path))
-    .filter((path) => path && !path.startsWith('/') && !path.split('/').includes('..')))], [found, root]);
-
-  const directories = React.useMemo(() => {
+  // 单挂载目录映射。
+  const singleDirectories = React.useMemo(() => {
+    if (isMultiMount || !root) return {};
     const prefix = `${root}::`;
-    return Object.fromEntries(Object.entries(directoryCache)
-      .filter(([key]) => key.startsWith(prefix)).map(([key, entries]) => [key.slice(prefix.length), entries]));
-  }, [root, directoryCache]);
+    return Object.fromEntries(
+      Object.entries(directoryCache)
+        .filter(([key]) => key.startsWith(prefix))
+        .map(([key, entries]) => [key.slice(prefix.length), entries]),
+    );
+  }, [directoryCache, isMultiMount, root]);
 
-  const treeEntryGitStatusByPath = React.useMemo(() => {
-    const map = new Map<string, string>();
-    for (const entries of Object.values(directories)) {
-      for (const entry of entries) {
-        if (!entry.isDir && normalizeFileGitStatus(entry.gitStatus)) {
-          map.set(entry.path, entry.gitStatus);
+  // 多挂载合成目录树：顶层根目录列出各挂载项目，每个项目下挂载自身子目录与文件。
+  const multiDirectories = React.useMemo(() => {
+    if (!isMultiMount) return {};
+    const out: Record<string, DirectoryEntry__Output[]> = {
+      '': mountItems.map((m) => ({
+        name: m.label,
+        path: encodeMountNodeId(m.mountId, ''),
+        isDir: true,
+        sizeBytes: '0',
+        modTimeUnixMs: '0',
+        isIgnored: m.isMissing,
+        gitStatus: '',
+      })),
+    };
+    for (const m of mountItems) {
+      const prefix = `${m.root}::`;
+      for (const [key, entries] of Object.entries(directoryCache)) {
+        if (!key.startsWith(prefix)) continue;
+        const relDir = key.slice(prefix.length);
+        const parentKey = encodeMountNodeId(m.mountId, relDir);
+        out[parentKey] = entries.map((entry) => ({
+          ...entry,
+          path: encodeMountNodeId(m.mountId, entry.path),
+        }));
+      }
+    }
+    return out;
+  }, [directoryCache, isMultiMount, mountItems]);
+
+  const multiExpanded = React.useMemo(() => {
+    if (!isMultiMount) return EMPTY_DIRS;
+    const out: string[] = [];
+    for (const mountId of expandedMountIds) {
+      const m = mountById.get(mountId);
+      if (!m) continue;
+      out.push(encodeMountNodeId(mountId, ''));
+      for (const dir of expandedDirsMap[m.root] ?? EMPTY_DIRS) {
+        out.push(encodeMountNodeId(mountId, dir));
+      }
+    }
+    return out;
+  }, [expandedDirsMap, expandedMountIds, isMultiMount, mountById]);
+
+  const buildGitStatusMapForRoot = React.useCallback(
+    (targetRoot: string) => {
+      const map = new Map<string, string>();
+      const gs = gitStatusByRoot[targetRoot];
+      for (const change of gs?.changes ?? []) {
+        const normalized = normalizeFileGitStatus(change.status);
+        if (!normalized) continue;
+        const existing = map.get(change.path);
+        if (existing && normalizeFileGitStatus(existing) === 'C') continue;
+        map.set(change.path, change.status);
+      }
+      const prefix = `${targetRoot}::`;
+      for (const [key, entries] of Object.entries(directoryCache)) {
+        if (!key.startsWith(prefix)) continue;
+        for (const entry of entries) {
+          if (!entry.isDir && normalizeFileGitStatus(entry.gitStatus) && !map.has(entry.path)) {
+            map.set(entry.path, entry.gitStatus);
+          }
         }
       }
-    }
-    return map;
-  }, [directories]);
+      return map;
+    },
+    [directoryCache, gitStatusByRoot],
+  );
 
-  const gitStatusByPath = React.useMemo(() => {
+  const singleGitStatusByPath = React.useMemo(
+    () => (root ? buildGitStatusMapForRoot(root) : new Map<string, string>()),
+    [buildGitStatusMapForRoot, root],
+  );
+
+  const multiGitStatusByPath = React.useMemo(() => {
+    if (!isMultiMount) return new Map<string, string>();
     const map = new Map<string, string>();
-    for (const change of gitStatus?.changes ?? []) {
-      const normalized = normalizeFileGitStatus(change.status);
-      if (!normalized) continue;
-      const existing = map.get(change.path);
-      // 同一文件存在多条最新变更记录时，保留合并冲突最高优先级。
-      if (existing && normalizeFileGitStatus(existing) === 'C') continue;
-      map.set(change.path, change.status);
-    }
-    // 合并目录树条目自带的 gitStatus，确保 gitStatus 尚在静默刷新时仍立即可见。
-    for (const [entryPath, status] of treeEntryGitStatusByPath) {
-      if (!map.has(entryPath)) {
-        map.set(entryPath, status);
+    for (const m of mountItems) {
+      const rootMap = buildGitStatusMapForRoot(m.root);
+      for (const [relPath, status] of rootMap) {
+        map.set(encodeMountNodeId(m.mountId, relPath), status);
       }
     }
     return map;
-  }, [treeEntryGitStatusByPath, gitStatus]);
+  }, [buildGitStatusMapForRoot, isMultiMount, mountItems]);
 
-  const quote = (path: string) => {
-    ws().enqueueComposerQuote({ filePath: path, label: `@${path}`, kind: 'file' });
-    ui().pushToast(`已引用 ${getFileBasename(path)}`);
+  const quote = (filePath: string, mountLabel?: string) => {
+    const label = mountLabel ? `@${mountLabel}/${filePath}` : `@${filePath}`;
+    ws().enqueueComposerQuote({ filePath, label, kind: 'file' });
+    ui().pushToast(`已引用 ${getFileBasename(filePath)}`);
   };
 
-  const open = (path: string, targetMode: 'auto' | 'diff' = 'auto', pinned = false) => {
-    const kind = getFilePreviewKind(path);
+  const openFileInRoot = (
+    targetRoot: string,
+    relPath: string,
+    targetMode: 'auto' | 'diff' = 'auto',
+    pinned = false,
+    fromTreeClick = false,
+  ) => {
+    const kind = getFilePreviewKind(relPath);
     const resolvedMode =
       targetMode === 'diff' ? 'diff' : kind === 'source' ? 'source' : 'render';
-    ws().selectFile(path);
-    ui().openFileTabInPane(paneIdx, root, path, { pinned, mode: resolvedMode });
-    if (root) {
-      ws().ensureWorkspaceWatch(root, { force: true });
+    if (fromTreeClick) {
+      lastClickedTreeTargetRef.current = `${targetRoot}::${relPath}`;
+    }
+    const matchedMount = mountByRoot.get(targetRoot);
+    if (matchedMount && session?.sessionId && matchedMount.mountId !== activeMount?.mountId) {
+      setActiveMountForSession(session.sessionId, matchedMount.mountId);
+    }
+    ws().selectFile(relPath);
+    ui().openFileTabInPane(paneIdx, targetRoot, relPath, { pinned, mode: resolvedMode });
+    if (targetRoot) {
+      ws().ensureWorkspaceWatch(targetRoot, { force: true });
     }
   };
 
-  const openDiff = (path: string) => {
-    open(path, 'diff', false);
+  const openDiffInRoot = (targetRoot: string, relPath: string, fromTreeClick = false) => {
+    openFileInRoot(targetRoot, relPath, 'diff', false, fromTreeClick);
   };
 
   const refreshFiles = () => {
-    if (!root || refreshing) return;
+    if (activeRoots.length === 0 || refreshing) return;
     setRefreshing(true);
-    void Promise.allSettled([
-      ws().revalidateWorkspaceFiles(root, openPathsForRoot),
-      ws().loadWorkspaceGit(root, { silent: true }),
-    ]).finally(() => setRefreshing(false));
+    void Promise.allSettled(
+      activeRoots.flatMap((targetRoot) => [
+        ws().revalidateWorkspaceFiles(targetRoot, openPathsByRoot.get(targetRoot) ?? []),
+        ws().loadWorkspaceGit(targetRoot, { silent: true, background: targetRoot !== root }),
+      ]),
+    ).finally(() => setRefreshing(false));
   };
 
-  const locate = (path: string) => {
-    ws().revealFileInTree(root, path);
+  const locate = (targetRoot: string, relPath: string) => {
+    const matched = mountByRoot.get(targetRoot);
+    if (matched && isMultiMount) {
+      setExpandedMountIds((prev) => (prev.includes(matched.mountId) ? prev : [...prev, matched.mountId]));
+    }
+    ws().revealFileInTree(targetRoot, relPath);
     ui().setPaneFsFilter(paneIdx, '');
     setQuery('');
   };
 
-  const selectedChanges = splitGitChanges(gitStatus?.changes.filter((entry) => entry.path === selected) ?? []);
-  const selectedFallbackGitStatus = selected
-    ? normalizeFileGitStatus(treeEntryGitStatusByPath.get(selected))
-    : null;
+  const selectedGitStatus = selectedWorkspaceRoot ? gitStatusByRoot[selectedWorkspaceRoot] : gitStatus;
+  const selectedChanges = splitGitChanges(
+    selectedGitStatus?.changes.filter((entry) => entry.path === selected) ?? [],
+  );
+  const selectedFallbackGitStatus =
+    selected && selectedWorkspaceRoot
+      ? normalizeFileGitStatus(buildGitStatusMapForRoot(selectedWorkspaceRoot).get(selected))
+      : null;
   const hasSelectedDiff = selectedChanges.length > 0 || Boolean(selectedFallbackGitStatus);
+
   const handlePickExternalFile = React.useCallback(async () => {
     const client = getVerdorClient();
     if (typeof client.selectFile !== 'function') return;
@@ -311,18 +662,117 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
     }
   };
 
-  const renderQuote = (entry: Pick<DirectoryEntry__Output, 'isDir' | 'path'>) => entry.isDir ? null : (
-    <button type="button" className={cn(action, 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100')}
-      title={`引用 ${entry.path}`} aria-label={`引用 ${entry.path}`}
-      onPointerDown={(event) => { event.stopPropagation(); }}
-      onMouseDown={(event) => { event.stopPropagation(); }}
-      onClick={(event) => { event.stopPropagation(); quote(entry.path); }}>
-      <AtSign className="size-3" />
-    </button>
+  const resolveEntryTarget = (entryPath: string): { targetRoot: string; relPath: string; mountLabel?: string } => {
+    if (isMultiMount) {
+      const decoded = decodeMountNodeId(entryPath);
+      if (decoded) {
+        const m = mountById.get(decoded.mountId);
+        if (m) {
+          return { targetRoot: m.root, relPath: decoded.relPath, mountLabel: m.label };
+        }
+      }
+    }
+    return { targetRoot: root, relPath: entryPath };
+  };
+
+  const renderQuote = (entry: Pick<DirectoryEntry__Output, 'isDir' | 'path'>) => {
+    if (entry.isDir) return null;
+    const target = resolveEntryTarget(entry.path);
+    const displayPath = target.mountLabel ? `${target.mountLabel}/${target.relPath}` : target.relPath;
+    return (
+      <button
+        type="button"
+        className={cn(action, 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100')}
+        title={`引用 ${displayPath}`}
+        aria-label={`引用 ${displayPath}`}
+        onPointerDown={(event) => {
+          event.stopPropagation();
+        }}
+        onMouseDown={(event) => {
+          event.stopPropagation();
+        }}
+        onClick={(event) => {
+          event.stopPropagation();
+          quote(target.relPath, target.mountLabel);
+        }}
+      >
+        <AtSign className="size-3" />
+      </button>
+    );
+  };
+
+  const handleMultiExpandedChange = React.useCallback(
+    (nextIds: string[]) => {
+      const nextMounts: string[] = [];
+      const subdirsByRoot = new Map<string, string[]>();
+      for (const m of mountItems) subdirsByRoot.set(m.root, []);
+      for (const id of nextIds) {
+        const decoded = decodeMountNodeId(id);
+        if (!decoded) continue;
+        const m = mountById.get(decoded.mountId);
+        if (!m) continue;
+        if (decoded.relPath === '') {
+          if (!nextMounts.includes(m.mountId)) nextMounts.push(m.mountId);
+        } else {
+          subdirsByRoot.get(m.root)?.push(decoded.relPath);
+        }
+      }
+      setExpandedMountIds(nextMounts);
+      for (const [mRoot, nextDirs] of subdirsByRoot) {
+        const prevDirs = ws().expandedDirs[mRoot] ?? EMPTY_DIRS;
+        const changed =
+          prevDirs.length !== nextDirs.length ||
+          prevDirs.some((d, idx) => d !== nextDirs[idx]);
+        if (changed) {
+          ws().setExpandedDirs(mRoot, nextDirs);
+        }
+      }
+    },
+    [mountById, mountItems, ws],
   );
+
+  // 计算当前传给 FileTree 的 selectedPath / revealPath / revealNonce。
+  const treeSelectedPath = React.useMemo(() => {
+    if (!selected || !selectedWorkspaceRoot) return null;
+    if (!isMultiMount) return selectedWorkspaceRoot === root ? selected : null;
+    const matched = mountByRoot.get(selectedWorkspaceRoot);
+    return matched ? encodeMountNodeId(matched.mountId, selected) : null;
+  }, [isMultiMount, mountByRoot, root, selected, selectedWorkspaceRoot]);
+
+  const treeReveal = React.useMemo(() => {
+    if (!revealFileRequest) return { path: null as string | null, nonce: undefined as number | undefined };
+    if (!isMultiMount) {
+      return revealFileRequest.root === root
+        ? { path: revealFileRequest.path, nonce: revealFileRequest.nonce }
+        : { path: null, nonce: undefined };
+    }
+    const matched = mountByRoot.get(revealFileRequest.root);
+    return matched
+      ? { path: encodeMountNodeId(matched.mountId, revealFileRequest.path), nonce: revealFileRequest.nonce }
+      : { path: null, nonce: undefined };
+  }, [isMultiMount, mountByRoot, revealFileRequest, root]);
+
+  const hasAnyExpanded = isMultiMount
+    ? expandedMountIds.length > 0 ||
+      mountItems.some((m) => (expandedDirsMap[m.root]?.length ?? 0) > 0)
+    : expanded.length > 0;
+
+  const handleCollapseAll = () => {
+    if (isMultiMount) {
+      for (const m of mountItems) {
+        if ((ws().expandedDirs[m.root]?.length ?? 0) > 0) {
+          ws().setExpandedDirs(m.root, []);
+        }
+      }
+      setExpandedMountIds([]);
+    } else if (root) {
+      ws().setExpandedDirs(root, []);
+    }
+  };
 
   const isOverlaySheet = pane.sheetOpen && !inlineDetail;
   const showDetail = isOverlaySheet || inlineDetail;
+  const hasWorkspace = activeRoots.length > 0;
 
   return (
     <div
@@ -369,18 +819,14 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
       )}
       <div data-slot="right-files-list" className={cn('flex min-w-0 flex-col overflow-hidden',
         showDetail ? 'w-[280px] shrink-0 border-l border-border' : 'flex-1')}>
-        <MountRepoSwitcher
-          mounts={mounts}
-          activeMountId={activeMount?.mountId ?? null}
-          onSelectMount={(mountId) => {
-            if (!session?.sessionId) return;
-            ui().collapsePaneSheet(paneIdx);
-            setActiveMountForSession(session.sessionId, mountId);
-          }}
-        />
         <div className="flex h-9 shrink-0 items-center justify-between gap-2 px-2 text-xs">
-          <span className="truncate font-mono text-[length:var(--code-font-size)]" title={root}>
-            {activeMount?.mountAlias || getFileBasename(root) || '未关联项目'}
+          <span
+            className="truncate font-mono text-[length:var(--code-font-size)]"
+            title={isMultiMount ? mountItems.map((m) => m.root).join('\n') : root}
+          >
+            {isMultiMount
+              ? `工作区项目 · ${mountItems.length}`
+              : activeMount?.mountAlias || getFileBasename(root) || '未关联项目'}
           </span>
           <div className="flex shrink-0 items-center gap-0.5">
             {canPickLocalFile ? (
@@ -401,16 +847,24 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
               className={action}
               title="刷新文件列表"
               aria-label="刷新文件列表"
-              disabled={!root || refreshing}
+              disabled={!hasWorkspace || refreshing}
               onClick={refreshFiles}
             >
               <RefreshCw className={cn('size-3.5', refreshing && 'animate-spin')} strokeWidth={1.75} />
             </button>
-            <button type="button" className={action} title="折叠全部" aria-label="折叠全部" disabled={!root || !expanded.length}
-              onClick={() => ws().setExpandedDirs(root, [])}><ChevronsDownUp className="size-4" strokeWidth={1.75} /></button>
+            <button
+              type="button"
+              className={action}
+              title="折叠全部"
+              aria-label="折叠全部"
+              disabled={!hasWorkspace || !hasAnyExpanded}
+              onClick={handleCollapseAll}
+            >
+              <ChevronsDownUp className="size-4" strokeWidth={1.75} />
+            </button>
           </div>
         </div>
-        {!root ? (
+        {!hasWorkspace ? (
           <UnmountedWorkspaceEmptyState
             moduleLabel="工作区文件树与源码预览"
             onOpenExternalFile={canPickLocalFile ? () => void handlePickExternalFile() : undefined}
@@ -441,85 +895,205 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
           />
         ) : (
           <>
-        <div className="px-2 pb-2">
-          <SearchFilterInput aria-label="搜索工作区文件" placeholder="搜索文件…" value={pane.fsFilter} debounceMs={160}
-            onChange={(value) => { ui().setPaneFsFilter(paneIdx, value); if (!value.trim()) setQuery(''); }}
-            onDebouncedChange={(value) => setQuery(value.trim())} disabled={!root} />
-        </div>
-        {unsupported && <p className="px-3 pb-2 text-xs text-muted-foreground">当前 Daemon 仅支持路径补全。升级后可展开目录并预览文件。</p>}
-        {flat ? (
-          <div className="min-h-0 flex-1 overflow-auto">
-            {searchError ? <p role="alert" className="p-3 text-xs text-destructive">{searchError}</p>
-              : searching || search && query !== pane.fsFilter.trim() ? <p className="p-3 text-xs">正在搜索…</p>
-              : !searchPaths.length ? <p className="p-3 text-xs text-muted-foreground">无匹配文件</p>
-              : searchPaths.map((path) => (
-                  <div
-                    key={path}
-                    data-slot="right-files-search-row"
-                    data-entry-path={path}
-                    title={path}
-                    style={{ height: rowHeight }}
-                    className={cn(
-                      'group flex items-center gap-1.5 px-2 text-xs hover:bg-accent/55',
-                      selected === path && 'bg-accent',
-                    )}
-                  >
-                    <button
-                      type="button"
-                      data-slot="right-files-search-open-btn"
-                      className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left"
-                      onClick={() => open(path)}
-                      onDoubleClick={() => open(path, 'auto', true)}
+            <div className="px-2 pb-2">
+              <SearchFilterInput
+                aria-label="搜索工作区文件"
+                placeholder="搜索文件…"
+                value={pane.fsFilter}
+                debounceMs={160}
+                onChange={(value) => {
+                  ui().setPaneFsFilter(paneIdx, value);
+                  if (!value.trim()) setQuery('');
+                }}
+                onDebouncedChange={(value) => setQuery(value.trim())}
+                disabled={!hasWorkspace}
+              />
+            </div>
+            {unsupported && (
+              <p className="px-3 pb-2 text-xs text-muted-foreground">
+                当前 Daemon 仅支持路径补全。升级后可展开目录并预览文件。
+              </p>
+            )}
+            {flat ? (
+              <div className="min-h-0 flex-1 overflow-auto">
+                {searchError && <p role="alert" className="p-3 text-xs text-destructive">{searchError}</p>}
+                {searching && !foundEntries.length && (
+                  <p className="p-3 text-xs text-muted-foreground">正在搜索文件…</p>
+                )}
+                {!searching && !searchError && !foundEntries.length && (
+                  <p className="p-3 text-xs text-muted-foreground">未找到匹配文件</p>
+                )}
+                {foundEntries.map((item) => {
+                  const isRowSelected =
+                    selected === item.path && selectedWorkspaceRoot === item.root;
+                  const rowGitStatus = buildGitStatusMapForRoot(item.root).get(item.path);
+                  const displayPath = item.mountLabel ? `${item.mountLabel}/${item.path}` : item.path;
+                  return (
+                    <div
+                      key={`${item.root}::${item.path}`}
+                      data-slot="right-files-search-row"
+                      data-entry-path={item.path}
+                      className={cn(
+                        'group flex items-center gap-1.5 px-2 text-xs hover:bg-accent/55',
+                        isRowSelected && 'bg-accent',
+                      )}
+                      style={{ height: rowHeight }}
                     >
-                      <FileTypeColorIcon filePath={path} size={14} className="shrink-0" />
-                      <span className="min-w-0 flex-1 truncate font-mono text-[length:var(--code-font-size)]">{path}</span>
-                    </button>
-                    {!unsupported && (
                       <button
                         type="button"
-                        className={action}
-                        title="定位到目录树"
-                        aria-label={`定位 ${path}`}
-                        onPointerDown={(event) => { event.stopPropagation(); }}
-                        onMouseDown={(event) => { event.stopPropagation(); }}
+                        data-slot="right-files-search-open-btn"
+                        className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left"
+                        onClick={() => openFileInRoot(item.root, item.path)}
+                        onDoubleClick={() => openFileInRoot(item.root, item.path, 'auto', true)}
+                      >
+                        <FileTypeColorIcon filePath={item.path} size={14} className="shrink-0" />
+                        <span
+                          className="min-w-0 flex-1 truncate font-mono text-[length:var(--code-font-size)]"
+                          title={displayPath}
+                        >
+                          {displayPath}
+                        </span>
+                      </button>
+                      {!unsupported && (
+                        <button
+                          type="button"
+                          className={action}
+                          title="定位到目录树"
+                          aria-label={`定位 ${displayPath}`}
+                          onPointerDown={(event) => {
+                            event.stopPropagation();
+                          }}
+                          onMouseDown={(event) => {
+                            event.stopPropagation();
+                          }}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            openFileInRoot(item.root, item.path);
+                            locate(item.root, item.path);
+                          }}
+                        >
+                          <LocateFixed className="size-3.5" />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className={cn(action, 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100')}
+                        title={`引用 ${displayPath}`}
+                        aria-label={`引用 ${displayPath}`}
+                        onPointerDown={(event) => {
+                          event.stopPropagation();
+                        }}
+                        onMouseDown={(event) => {
+                          event.stopPropagation();
+                        }}
                         onClick={(event) => {
                           event.stopPropagation();
-                          open(path);
-                          locate(path);
+                          quote(item.path, item.mountLabel);
                         }}
                       >
-                        <LocateFixed className="size-3.5" />
+                        <AtSign className="size-3" />
                       </button>
-                    )}
-                    {renderQuote({ path, isDir: false })}
-                    <FileGitStatusBadge
-                      status={gitStatusByPath.get(path)}
-                      filePath={path}
-                      onClick={() => openDiff(path)}
-                    />
-                  </div>
-              ))}
-          </div>
-        ) : (
-          <>
-            {treeError && <p role="alert" className="p-3 text-xs text-destructive">{treeError}</p>}
-            {directories['']?.length === 0 && <p className="p-3 text-xs text-muted-foreground">工作区没有文件</p>}
-            <FileTree
-              key={root}
-              directories={directories}
-              expanded={expanded}
-              selectedPath={selected}
-              revealPath={revealed}
-              revealNonce={revealNonce}
-              gitStatusByPath={gitStatusByPath}
-              onExpandedChange={(paths) => ws().setExpandedDirs(root, paths)}
-              onOpen={(entry) => open(entry.path)}
-              onPin={(entry) => open(entry.path, 'auto', true)}
-              onOpenDiff={(entry) => openDiff(entry.path)}
-              renderActions={renderQuote}
-            />
-          </>
-        )}
+                      <FileGitStatusBadge
+                        status={rowGitStatus}
+                        filePath={item.path}
+                        onClick={() => openDiffInRoot(item.root, item.path)}
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <>
+                {treeError && <p role="alert" className="p-3 text-xs text-destructive">{treeError}</p>}
+                {!isMultiMount && singleDirectories['']?.length === 0 && (
+                  <p className="p-3 text-xs text-muted-foreground">工作区没有文件</p>
+                )}
+                <FileTree
+                  key={isMultiMount ? `multi::${activeRootsKey}` : root}
+                  directories={isMultiMount ? multiDirectories : singleDirectories}
+                  expanded={isMultiMount ? multiExpanded : expanded}
+                  selectedPath={treeSelectedPath}
+                  revealPath={treeReveal.path}
+                  revealNonce={treeReveal.nonce}
+                  gitStatusByPath={isMultiMount ? multiGitStatusByPath : singleGitStatusByPath}
+                  preserveRootOrder={isMultiMount}
+                  getEntryTitle={(entry) => {
+                    if (!isMultiMount) return entry.path;
+                    const decoded = decodeMountNodeId(entry.path);
+                    if (!decoded) return entry.path;
+                    const m = mountById.get(decoded.mountId);
+                    if (!m) return decoded.relPath || entry.name;
+                    return decoded.relPath ? `${m.label}/${decoded.relPath}` : m.root;
+                  }}
+                  renderLeading={(entry, isExpanded) => {
+                    if (!isMultiMount) return undefined;
+                    const decoded = decodeMountNodeId(entry.path);
+                    if (!decoded) return undefined;
+                    if (decoded.relPath === '') {
+                      const m = mountById.get(decoded.mountId);
+                      const Chevron = isExpanded ? ChevronDown : ChevronRight;
+                      return (
+                        <>
+                          <Chevron className="size-3 shrink-0" />
+                          {m?.isMissing ? (
+                            <AlertTriangle className="size-3.5 shrink-0 text-amber" strokeWidth={1.75} />
+                          ) : (
+                            <FolderGit2 className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
+                          )}
+                        </>
+                      );
+                    }
+                    return (
+                      <FileTreeEntryLeading
+                        isFolder={entry.isDir}
+                        expanded={isExpanded}
+                        path={decoded.relPath}
+                      />
+                    );
+                  }}
+                  onExpandedChange={
+                    isMultiMount
+                      ? handleMultiExpandedChange
+                      : (paths) => ws().setExpandedDirs(root, paths)
+                  }
+                  onOpen={(entry) => {
+                    const target = resolveEntryTarget(entry.path);
+                    if (target.relPath) {
+                      openFileInRoot(target.targetRoot, target.relPath, 'auto', false, true);
+                    }
+                  }}
+                  onPin={(entry) => {
+                    const target = resolveEntryTarget(entry.path);
+                    if (target.relPath) {
+                      openFileInRoot(target.targetRoot, target.relPath, 'auto', true, true);
+                    }
+                  }}
+                  onOpenDiff={(entry) => {
+                    const target = resolveEntryTarget(entry.path);
+                    if (target.relPath) {
+                      openDiffInRoot(target.targetRoot, target.relPath, true);
+                    }
+                  }}
+                  renderActions={(entry) => {
+                    if (isMultiMount) {
+                      const decoded = decodeMountNodeId(entry.path);
+                      if (decoded && decoded.relPath === '') {
+                        const m = mountById.get(decoded.mountId);
+                        if (m?.branch) {
+                          return (
+                            <span className="max-w-[78px] shrink-0 truncate rounded bg-muted/70 px-1 py-0.2 font-mono text-[10px] text-muted-foreground">
+                              {m.branch}
+                            </span>
+                          );
+                        }
+                        return null;
+                      }
+                    }
+                    return renderQuote(entry);
+                  }}
+                />
+              </>
+            )}
           </>
         )}
       </div>

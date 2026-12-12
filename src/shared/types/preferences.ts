@@ -835,6 +835,14 @@ export type LocalRuntimeLaunchMode = 'ephemeral' | 'persistent';
 export type ChatStageStyle = 'quiet-tactile' | 'editorial-study' | 'precision-workbench';
 
 /**
+ * 对话运行中提交新消息时的默认发送策略（BUG 0045，由设置直接控制）。
+ *
+ * - `'steer'`（默认，「插入发送」）：在助手当前轮次执行期间即时插队纠偏（引擎不支持时自动回退排队）；
+ * - `'follow_up'`（「排队发送」）：将消息排入待发队列，待当前轮次结束后自动发出。
+ */
+export type RunningSendModePreference = 'steer' | 'follow_up';
+
+/**
  * Markdown 纸墨轩排版风格预设（`design/0023`）。
  *
  * - `'crisp'`（默认，「清朗现代」）：全无衬线干净利落，适合高频编码问答与技术排障；
@@ -960,6 +968,8 @@ export interface DesktopPreferences {
   markdownStreamingStyle?: MarkdownStreamingStyle;
   /** 纯对话主区视觉风格预设（`design/0019`，默认 `'quiet-tactile'`）。 */
   chatStageStyle?: ChatStageStyle;
+  /** 对话运行中提交新消息时的默认发送策略（`'steer'` 插入发送 / `'follow_up'` 排队发送）。 */
+  runningSendMode?: RunningSendModePreference;
   /** 主对话与输入区容器自定义最大宽度像素值（`560`–`1600`；`null` 或未设置时遵循当前 `chatStageStyle` 默认基线）。 */
   chatContentMaxWidthPx?: number | null;
   /** 三域字体适配与代码排版偏好（`design/0024`，缺省时全部回退至各域默认值）。 */

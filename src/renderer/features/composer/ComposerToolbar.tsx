@@ -52,10 +52,10 @@ export interface ComposerToolbarProps {
   isSubmitting?: boolean;
   /** 活跃对话轮次是否正在执行中。 */
   isTurnRunning: boolean;
-  /** 当前选择的运行态提交模式（`'steer'` 或 `'follow_up'`）。 */
-  runningMode: RunningSubmitMode;
-  /** 切换运行态提交模式（`'steer'` / `'follow_up'`）。 */
-  onSelectRunningMode: (mode: RunningSubmitMode) => void;
+  /** 当前选择的运行态提交模式（`'steer'` 或 `'follow_up'`，由设置直接决定）。 */
+  runningMode?: RunningSubmitMode;
+  /** 兼容保留：切换运行态提交模式回调（不再在输入栏直接呈现切换按钮）。 */
+  onSelectRunningMode?: (mode: RunningSubmitMode) => void;
   /** 兼容保留：交替切换 Steer/FollowUp。 */
   onToggleRunningMode?: () => void;
   /** 当前 Harness 能力汇总。 */
@@ -128,8 +128,7 @@ export function ComposerToolbar({
   isDisconnected,
   isSubmitting = false,
   isTurnRunning,
-  runningMode,
-  onSelectRunningMode,
+  runningMode = 'steer',
   capabilitySummary,
   activeProvider,
   providers,
@@ -191,16 +190,12 @@ export function ComposerToolbar({
 
   const popSide = mode === 'welcome' ? 'bottom' : 'top';
   const steerSupported = capabilitySummary.features.steer.supported;
-  const followUpSupported = capabilitySummary.features.followUp.supported;
-  const hasServerQueue = steerSupported || followUpSupported;
   const supportsImage = activeProvider.capabilities.supportsMultimodalImage;
 
   const sendTooltip = isTurnRunning
-    ? hasServerQueue
-      ? runningMode === 'steer'
-        ? '运行中插队调整方向 (Enter)'
-        : '加入待发队列，完成后继续 (Enter)'
-      : '加入待发队列 (Enter)'
+    ? runningMode === 'steer' && steerSupported
+      ? '插入发送以调整方向 (Enter)'
+      : '加入待发队列，完成后继续 (Enter)'
     : '发送消息 (Enter)';
 
   // 对话运行中且无法发送排队内容（如输入框为空）时，在原发送按钮槽位原地切换为停止按钮，避免并排出现两个按钮。
@@ -574,7 +569,7 @@ export function ComposerToolbar({
         />
       </div>
 
-      {/* 右侧严格按认知顺序：Provider 与模型/Effort/速度合一选项框 → 运行态队列/中断 → 发送 */}
+      {/* 右侧严格按认知顺序：Provider 与模型/Effort/速度合一选项框 → 单槽位主动作按钮（与同排控件等高 `size-7`） */}
       <div
         data-slot="composer-toolbar-right"
         className="flex max-w-full min-w-0 flex-wrap items-center gap-1.5"
@@ -595,63 +590,6 @@ export function ComposerToolbar({
           disabled={isDisconnected}
         />
 
-        {/* 运行流式态：按引擎能力展示 Steer/FollowUp 或诚实本机排队指示 */}
-        {mode === 'chat' && isTurnRunning ? (
-          hasServerQueue ? (
-            <div
-              data-slot="composer-running-mode-switch"
-              className="flex items-center rounded-lg border border-border bg-muted/50 p-0.5 text-[11px]"
-            >
-              <button
-                type="button"
-                disabled={!steerSupported}
-                title={
-                  steerSupported
-                    ? '运行中实时纠偏插队'
-                    : capabilitySummary.features.steer.reason ?? '当前引擎不支持 Steer 插队'
-                }
-                onClick={() => onSelectRunningMode('steer')}
-                className={cn(
-                  'rounded-md px-2 py-0.5 tx-fast cursor-pointer disabled:cursor-not-allowed disabled:opacity-45',
-                  runningMode === 'steer' && steerSupported
-                    ? 'bg-card font-medium text-foreground shadow-xs'
-                    : 'text-muted-foreground hover:text-foreground',
-                )}
-              >
-                Steer
-              </button>
-              <button
-                type="button"
-                disabled={!followUpSupported}
-                title={
-                  followUpSupported
-                    ? '交由服务端排队并在本轮结束后自动续跑'
-                    : capabilitySummary.features.followUp.reason ??
-                      '当前引擎不支持服务端 FollowUp 排队'
-                }
-                onClick={() => onSelectRunningMode('follow_up')}
-                className={cn(
-                  'rounded-md px-2 py-0.5 tx-fast cursor-pointer disabled:cursor-not-allowed disabled:opacity-45',
-                  runningMode === 'follow_up' && followUpSupported
-                    ? 'bg-card font-medium text-foreground shadow-xs'
-                    : 'text-muted-foreground hover:text-foreground',
-                )}
-              >
-                FollowUp
-              </button>
-            </div>
-          ) : (
-            <span
-              data-slot="composer-local-queue-badge"
-              title="运行中发送的消息将排队，待本轮完成后自动发出"
-              className="hidden items-center gap-1 rounded-sm bg-muted/60 px-2 py-0.5 text-[11px] text-muted-foreground sm:inline-flex"
-            >
-              <span className="size-1.5 rounded-full bg-primary/70" />
-              <span>自动排队</span>
-            </span>
-          )
-        ) : null}
-
         {showInterruptInPlace ? (
           <PromptInputAction tooltip="中断当前轮次 (Esc)">
             <button
@@ -660,9 +598,9 @@ export function ComposerToolbar({
               disabled={interrupting || isDisconnected}
               aria-label="中断当前轮次"
               data-slot="composer-interrupt-btn"
-              className="flex size-8 shrink-0 items-center justify-center rounded-md border border-border bg-secondary text-foreground tx-fast cursor-pointer hover:bg-destructive/15 hover:text-destructive active:scale-95 disabled:pointer-events-none disabled:opacity-50"
+              className="flex size-7 shrink-0 items-center justify-center rounded-md border border-border bg-secondary text-foreground tx-fast cursor-pointer hover:bg-destructive/15 hover:text-destructive active:scale-95 disabled:pointer-events-none disabled:opacity-50"
             >
-              <Square className="size-3.5 fill-current" strokeWidth={1.75} />
+              <Square className="size-3 fill-current" strokeWidth={1.75} />
             </button>
           </PromptInputAction>
         ) : (
@@ -673,12 +611,12 @@ export function ComposerToolbar({
               disabled={submitDisabled}
               aria-label="发送"
               data-slot="composer-send-btn"
-              className="flex size-8 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground tx-fast cursor-pointer hover:opacity-90 active:scale-95 disabled:pointer-events-none disabled:opacity-40"
+              className="flex size-7 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground tx-fast cursor-pointer hover:opacity-90 active:scale-95 disabled:pointer-events-none disabled:opacity-40"
             >
               {isSubmitting ? (
-                <Loader2 className="size-4 spin-slow" strokeWidth={2} />
+                <Loader2 className="size-3.5 spin-slow" strokeWidth={2} />
               ) : (
-                <ArrowUp className="size-4" strokeWidth={2} />
+                <ArrowUp className="size-3.5" strokeWidth={2} />
               )}
             </button>
           </PromptInputAction>

@@ -21,6 +21,7 @@ import {
   INITIAL_MARKDOWN_PRESET,
   INITIAL_MARKDOWN_SCALE,
   INITIAL_MARKDOWN_STREAMING_STYLE,
+  INITIAL_RUNNING_SEND_MODE,
   INITIAL_WEB_PREVIEW_ENABLED,
   RIGHT_BASE_WIDTH_DEFAULT,
   RIGHT_BASE_WIDTH_MAX,
@@ -167,6 +168,7 @@ type PreferencesSidebarActions = Pick<
   | 'setMarkdownScale'
   | 'setMarkdownStreamingStyle'
   | 'setChatStageStyle'
+  | 'setRunningSendMode'
   | 'setChatContentMaxWidthPx'
   | 'resetChatContentMaxWidthPx'
   | 'setChatContentWidthDraftPx'
@@ -273,6 +275,10 @@ export const createPreferencesSidebarSlice: StateCreator<
         prefs.chatStageStyle === 'precision-workbench'
           ? prefs.chatStageStyle
           : INITIAL_CHAT_STAGE_STYLE;
+      const runningSendMode =
+        prefs.runningSendMode === 'steer' || prefs.runningSendMode === 'follow_up'
+          ? prefs.runningSendMode
+          : INITIAL_RUNNING_SEND_MODE;
       const fontPreferences = normalizeFontPreferences(prefs.fonts);
       const resolvedFonts = resolveFontState(fontPreferences, get().resolvedFonts);
       const nextState = {
@@ -287,6 +293,7 @@ export const createPreferencesSidebarSlice: StateCreator<
         markdownScale,
         markdownStreamingStyle,
         chatStageStyle,
+        runningSendMode,
         chatContentMaxWidthPx:
           typeof prefs.chatContentMaxWidthPx === 'number' &&
           Number.isFinite(prefs.chatContentMaxWidthPx)
@@ -425,6 +432,13 @@ export const createPreferencesSidebarSlice: StateCreator<
     set({ markdownScale });
     void getVerdorClient()
       .updatePreferences({ markdownScale })
+      .catch(() => {});
+  },
+
+  setRunningSendMode: (runningSendMode) => {
+    set({ runningSendMode });
+    void getVerdorClient()
+      .updatePreferences({ runningSendMode })
       .catch(() => {});
   },
 

@@ -22,6 +22,7 @@ import {
   SettingsConditionalSubRow,
   SettingsGroupCard,
   SettingsRow,
+  SettingsSegmentedControl,
   SettingsSwitch,
 } from '../components/SettingRow';
 
@@ -43,6 +44,8 @@ export const ConversationsPrivacySection: React.FC<ConversationsPrivacySectionPr
 }) => {
   const webPreviewEnabled = useUiStore((s) => s.webPreviewEnabled);
   const setWebPreviewEnabled = useUiStore((s) => s.setWebPreviewEnabled);
+  const runningSendMode = useUiStore((s) => s.runningSendMode);
+  const setRunningSendMode = useUiStore((s) => s.setRunningSendMode);
   const closeSettingsModal = useUiStore((s) => s.closeSettingsModal);
   const setSidebarOpen = useUiStore((s) => s.setSidebarOpen);
   const pushToast = useUiStore((s) => s.pushToast);
@@ -139,6 +142,50 @@ export const ConversationsPrivacySection: React.FC<ConversationsPrivacySectionPr
       aria-label="对话与隐私"
       className="flex flex-col gap-5"
     >
+      {/* 卡片零：运行中消息发送方式（本机生效，替代输入栏临时切换） */}
+      <SettingsGroupCard
+        title="对话交互"
+        description="决定助手正在回复时再次发送消息的默认处理方式，无需在输入框临时切换"
+        rowId="settings-row-running-send-mode"
+        focused={focusRowId === 'settings-row-running-send-mode'}
+        dataSlot="settings-conversations-interaction-card"
+      >
+        <SettingsRow
+          title={
+            <span className="inline-flex items-center gap-1.5">
+              <span>运行中发送方式</span>
+              <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-normal text-muted-foreground">
+                本机生效
+              </span>
+            </span>
+          }
+          description={
+            runningSendMode === 'steer'
+              ? '插入发送：在助手运行中直接补充引导以实时调整方向（当前智能体不支持时自动改为排队）'
+              : '排队发送：将消息加入待发队列，待当前回复完成后按序自动发出'
+          }
+          dataSlot="settings-running-send-mode-row"
+        >
+          <SettingsSegmentedControl
+            ariaLabel="运行中发送方式"
+            value={runningSendMode}
+            onChange={setRunningSendMode}
+            options={[
+              {
+                value: 'steer',
+                label: '插入发送',
+                dataSlot: 'settings-running-send-mode-steer',
+              },
+              {
+                value: 'follow_up',
+                label: '排队发送',
+                dataSlot: 'settings-running-send-mode-follow-up',
+              },
+            ]}
+          />
+        </SettingsRow>
+      </SettingsGroupCard>
+
       {/* 卡片一：对话回退记录保留轮数上限（0 ~ 50） */}
       <RollbackRetentionCard
         key={`rollback-${nodeKey}`}

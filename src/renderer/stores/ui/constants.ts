@@ -15,6 +15,7 @@ import type {
   MarkdownStreamingStyle,
   MarkdownTypographyPreset,
   RightSideModuleId,
+  RunningSendModePreference,
 } from '@shared/types/index';
 import type { MotionMode, RightSideModuleMeta, ThemeMode } from './types';
 
@@ -254,6 +255,13 @@ export const INITIAL_MARKDOWN_STREAMING_STYLE: MarkdownStreamingStyle = 'smooth'
  * @internal
  */
 export const INITIAL_CHAT_STAGE_STYLE: ChatStageStyle = 'quiet-tactile';
+
+/**
+ * 对话运行中提交新消息时的默认发送策略（插入发送），仅供同目录 Store 初始化与水合回退使用。
+ *
+ * @internal
+ */
+export const INITIAL_RUNNING_SEND_MODE: RunningSendModePreference = 'steer';
 
 /**
  * 三域字体与代码排版默认偏好，仅供同目录 Store 初始化与重置使用。

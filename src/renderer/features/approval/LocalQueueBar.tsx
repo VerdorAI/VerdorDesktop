@@ -10,6 +10,7 @@ import {
   type LocalQueueStorageAdapter,
   type PersistedLocalQueueItem,
 } from '@shared/types/index';
+import { DockedRim } from '@/components/ui/docked-rim';
 import { cn } from '@/lib/utils';
 
 // ==============================
@@ -35,6 +36,12 @@ export interface LocalQueueBarProps {
   readonly onRemoveItem: (itemId: string) => void;
   /** 可选一键清空整条本机待发队列的回调。 */
   readonly onClearAll?: () => void;
+  /**
+   * 呈现形态：
+   * - `'card'`（默认）：独立圆角卡片；
+   * - `'rim'`：复用 {@link DockedRim} 贴合于 `ComposerBar` 顶沿的融合式托盘（`workRimSlot`）。
+   */
+  readonly variant?: 'card' | 'rim';
   /** 附加到队列卡片容器的样式类名。 */
   readonly className?: string;
 }
@@ -435,6 +442,7 @@ export const LocalQueueBar = React.memo(function LocalQueueBar({
   onMoveUpItem,
   onRemoveItem,
   onClearAll,
+  variant = 'card',
   className,
 }: LocalQueueBarProps) {
   if (items.length === 0) {
@@ -444,19 +452,8 @@ export const LocalQueueBar = React.memo(function LocalQueueBar({
   const pausedReason = items.find((item) => item.pausedReason)?.pausedReason ?? null;
   const isPaused = Boolean(pausedReason);
 
-  return (
-    <div
-      role="region"
-      aria-label="本机待发暂存队列"
-      data-slot="local-queue-bar"
-      data-paused={isPaused ? 'true' : 'false'}
-      data-paused-reason={pausedReason ?? undefined}
-      className={cn(
-        'space-y-1.5 rounded-lg border bg-card/92 px-3 py-2 text-[12px] text-foreground',
-        isPaused ? 'border-amber-soft' : 'border-border',
-        className,
-      )}
-    >
+  const innerContent = (
+    <>
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
         <span
           data-slot="local-queue-status"
@@ -512,9 +509,12 @@ export const LocalQueueBar = React.memo(function LocalQueueBar({
             role="listitem"
             data-slot="local-queue-item"
             data-queue-item-id={item.id}
-            className="flex items-center justify-between gap-2 rounded-lg bg-muted/50 px-2.5 py-1.5"
+            className={cn(
+              'flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5',
+              variant === 'rim' ? 'bg-background/55' : 'bg-muted/50',
+            )}
           >
-            <span className="min-w-0 flex-1 truncate text-foreground/90" title={item.plainText}>
+            <span className="min-w-0 flex-1 truncate text-foreground/90 select-text" title={item.plainText}>
               <span className="mr-1.5 font-mono text-[10.5px] text-muted-foreground tabular">
                 #{idx + 1}
               </span>
@@ -563,6 +563,39 @@ export const LocalQueueBar = React.memo(function LocalQueueBar({
           </div>
         ))}
       </div>
+    </>
+  );
+
+  if (variant === 'rim') {
+    return (
+      <DockedRim
+        role="region"
+        aria-label="本机待发暂存队列"
+        data-slot="local-queue-bar"
+        data-paused={isPaused ? 'true' : 'false'}
+        data-paused-reason={pausedReason ?? undefined}
+        tone={isPaused ? 'amber' : 'default'}
+        className={cn('space-y-1.5 px-3 py-2', className)}
+      >
+        {innerContent}
+      </DockedRim>
+    );
+  }
+
+  return (
+    <div
+      role="region"
+      aria-label="本机待发暂存队列"
+      data-slot="local-queue-bar"
+      data-paused={isPaused ? 'true' : 'false'}
+      data-paused-reason={pausedReason ?? undefined}
+      className={cn(
+        'space-y-1.5 rounded-lg border bg-card/92 px-3 py-2 text-[12px] text-foreground',
+        isPaused ? 'border-amber-soft' : 'border-border',
+        className,
+      )}
+    >
+      {innerContent}
     </div>
   );
 });

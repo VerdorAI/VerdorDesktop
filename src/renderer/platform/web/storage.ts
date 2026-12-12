@@ -195,6 +195,10 @@ export function readPreferencesFromStorage(): DesktopPreferences {
         candidate.chatStageStyle === 'precision-workbench'
           ? candidate.chatStageStyle
           : fallback.chatStageStyle,
+      runningSendMode:
+        candidate.runningSendMode === 'steer' || candidate.runningSendMode === 'follow_up'
+          ? candidate.runningSendMode
+          : fallback.runningSendMode,
       clientId:
         typeof candidate.clientId === 'string' && candidate.clientId.length > 0
           ? candidate.clientId
@@ -318,6 +322,13 @@ export function patchPreferencesInStorage(
       );
     } else {
       delete merged.chatContentMaxWidthPx;
+    }
+  }
+  if ('runningSendMode' in patch) {
+    if (patch.runningSendMode === 'steer' || patch.runningSendMode === 'follow_up') {
+      merged.runningSendMode = patch.runningSendMode;
+    } else {
+      delete merged.runningSendMode;
     }
   }
   writePreferencesToStorage(merged);

@@ -6,7 +6,7 @@
  */
 
 import * as React from 'react';
-import { GitBranch, Minus, Plus, RefreshCw, RotateCcw, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, FolderGit2, GitBranch, Minus, Plus, RefreshCw, RotateCcw, X } from 'lucide-react';
 import { DiffFlipStat } from '@/components/ui/diff-flip-counter';
 import { StatusMicroBadge } from '@/components/ui/status-badge';
 import { CheckpointsTab } from '@/features/workspace-inspector/CheckpointsTab';
@@ -25,7 +25,7 @@ import {
   fileDiffKey, useWorkspaceStore, workspaceRelativePath,
   type GitDiffFilter, type GitSubView, type PendingReviewComment,
 } from '@/stores/workspace.store';
-import { MountRepoSwitcher, UnmountedWorkspaceEmptyState } from './MountRepoSwitcher';
+import { UnmountedWorkspaceEmptyState } from './MountRepoSwitcher';
 import { GitChangeRow, GitChangesEmptyState } from './git/GitChangeRow';
 import { GitDiffSheet } from './git/GitDiffSheet';
 import { gitFileId, gitGroup, gitGroups, isGitConflict, orderedGitFiles } from './git/gitChanges';
@@ -103,10 +103,30 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
     ? resolveSessionFocusWorkspaceRoot(session, projectsById, activeMountIdBySession)
     : '';
   const root = home ? sanitizeWorkspaceRpcRoot(gitTarget) || home : '';
+  const gitStatusByRoot = useWorkspaceStore((state) => state.gitStatusByRoot);
   const gitStatus = useWorkspaceStore((state) => state.gitStatusByRoot[root] ??
     (state.gitStatusRoot === root || !state.gitStatusRoot ? state.gitStatus : null));
   const loading = useWorkspaceStore((state) => state.loadingGit && state.gitStatusRoot === root);
   const gitError = useWorkspaceStore((state) => state.gitStatusRoot === root ? state.lastError : null);
+  const mountRepos = React.useMemo(() => {
+    const out: Array<{ mountId: string; root: string; label: string; isMissing: boolean }> = [];
+    const seen = new Set<string>();
+    for (const mount of mounts) {
+      const mRoot = sanitizeWorkspaceRpcRoot(mount.activeTargetPath || mount.originRootPath || '');
+      if (!mRoot || seen.has(mRoot)) continue;
+      seen.add(mRoot);
+      out.push({
+        mountId: mount.mountId,
+        root: mRoot,
+        label: mount.mountAlias || getFileBasename(mRoot) || mount.mountId,
+        isMissing: mount.status === 'missing',
+      });
+    }
+    return out;
+  }, [mounts]);
+  const isMultiMount = mountRepos.length >= 2 && !gitTarget;
+  const mountRootsKey = mountRepos.map((m) => m.root).join('\n');
+  const [collapsedMountIds, setCollapsedMountIds] = React.useState<Set<string>>(() => new Set());
   const ws = useWorkspaceStore.getState;
   const ui = useUiStore.getState;
   const [selected, setSelected] = React.useState<Set<string>>(() => new Set());
@@ -208,12 +228,27 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
 
   React.useEffect(() => {
     if (!root) return;
-    ws().ensureWorkspaceWatch(root);
+    if (isMultiMount) {
+      for (const m of mountRepos) {
+        ws().ensureWorkspaceWatch(m.root);
+      }
+    } else {
+      ws().ensureWorkspaceWatch(root);
+    }
     if (!rightOpen) return;
     setSelected(new Set()); setMulti(false); setConfirmDiscard(null); setActive(null);
     setMessage(''); setAmend(false); setFeedback(null);
-    void ws().loadWorkspaceGit(root, { silent: Boolean(ws().gitStatusByRoot[root]) });
-  }, [root, rightOpen, ws]);
+    if (isMultiMount) {
+      for (const m of mountRepos) {
+        void ws().loadWorkspaceGit(m.root, {
+          silent: Boolean(ws().gitStatusByRoot[m.root]),
+          background: m.root !== root,
+        });
+      }
+    } else {
+      void ws().loadWorkspaceGit(root, { silent: Boolean(ws().gitStatusByRoot[root]) });
+    }
+  }, [root, rightOpen, isMultiMount, mountRootsKey, ws]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // BUG 0020：严格遵循 `sheet-on-select`（用户未点击文件时绝不自动打开 Sheet），
   // 点开 Git 列表后仅对当前滚动视口内实际可见的文件行做 2 路并发步进预拉（行尾自动显示 `+N/-M` 且点开秒出），
@@ -314,16 +349,23 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
     rows.current.get(id)?.scrollIntoView?.({ block: 'nearest' });
   };
 
-  const jump = (file: EnrichedGitFile, comment?: PendingReviewComment) => {
+  const jumpInRoot = (targetRoot: string, mountId: string | undefined, file: EnrichedGitFile, comment?: PendingReviewComment) => {
+    if (mountId && session?.sessionId && mountId !== activeMount?.mountId) {
+      setActiveMountForSession(session.sessionId, mountId);
+    }
     const id = gitFileId(file);
     ws().selectFile(file.path);
     useWorkspaceStore.setState({ selectedDiffStaged: file.staged });
-    if (root) {
-      void ws().loadFileDiff(root, file.path, file.staged, { priority: 'high' }).catch(() => {});
+    if (targetRoot) {
+      void ws().loadFileDiff(targetRoot, file.path, file.staged, { priority: 'high' }).catch(() => {});
     }
     ui().selectItemForSheet(paneIdx, file.path);
     activate(id);
     setMoveTo((prev) => ({ id, sequence: (prev?.sequence ?? 0) + 1, comment }));
+  };
+
+  const jump = (file: EnrichedGitFile, comment?: PendingReviewComment) => {
+    jumpInRoot(root, activeMount?.mountId, file, comment);
   };
 
   const jumpReview = (comment: PendingReviewComment) => {
@@ -366,26 +408,36 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
     finally { busyRef.current = false; setBusy(false); }
   };
 
-  const stage = (paths: readonly string[], unstage: boolean, undo = false) => {
+  const stageInRoot = (targetRoot: string, paths: readonly string[], unstage: boolean, undo = false) => {
     const unique = [...new Set(paths)];
-    if (!unique.length) return;
-    const canUndo = !unstage && unique.every((path) => allFiles.every((item) => item.path !== path || !item.staged && !isGitConflict(item.status)));
+    if (!unique.length || !targetRoot) return;
+    const repoStatus = ws().gitStatusByRoot[targetRoot];
+    const repoChanges = repoStatus?.isGitRepo ? splitGitChanges(repoStatus.changes) : allFiles;
+    const canUndo = !unstage && unique.every((path) => repoChanges.every((item) => item.path !== path || !item.staged && !isGitConflict(item.status)));
     void run(async () => {
-      await ws().stageFiles(root, unique, unstage);
+      await ws().stageFiles(targetRoot, unique, unstage);
       const text = undo ? '已撤销暂存' : unstage ? '已移出暂存' : '已暂存';
-      setFeedback({ text, undo: canUndo && !undo ? () => stage(unique, true, true) : undefined });
+      setFeedback({ text, undo: canUndo && !undo ? () => stageInRoot(targetRoot, unique, true, true) : undefined });
       endSelection();
     });
   };
 
-  const discard = (file: EnrichedGitFile) => {
-    const id = gitFileId(file);
+  const stage = (paths: readonly string[], unstage: boolean, undo = false) => {
+    stageInRoot(root, paths, unstage, undo);
+  };
+
+  const discardInRoot = (targetRoot: string, file: EnrichedGitFile) => {
+    const id = `${targetRoot}::${gitFileId(file)}`;
     if (confirmDiscard !== id) { setConfirmDiscard(id); return; }
     setConfirmDiscard(null);
     void run(async () => {
-      await ws().discardFiles(root, [file.path]);
+      await ws().discardFiles(targetRoot, [file.path]);
       ui().pushToast(`已回滚 ${getFileBasename(file.path)}`);
     });
+  };
+
+  const discard = (file: EnrichedGitFile) => {
+    discardInRoot(root, file);
   };
 
   const submit = () => {
@@ -428,32 +480,43 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
         onStage={(file) => stage([file.path], file.staged)} pendingReview={review} />}
       <div data-slot="right-git-list" className={cn('flex min-w-0 flex-col overflow-hidden',
         sheetOpen ? 'w-[280px] shrink-0 border-l border-border' : 'flex-1')}>
-        <MountRepoSwitcher
-          mounts={mounts}
-          activeMountId={activeMount?.mountId ?? null}
-          onSelectMount={(mountId) => {
-            if (!session?.sessionId) return;
-            ui().collapsePaneSheet(paneIdx);
-            ws().setGitTargetRoot(null);
-            setActiveMountForSession(session.sessionId, mountId);
-          }}
-        />
         <div className="flex h-9 shrink-0 items-center gap-1.5 px-2 text-xs select-none">
           <GitBranch className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
-          <span className="min-w-0 flex-1 truncate font-mono text-[length:var(--code-font-size)]" title={root}>
+          <span
+            className="min-w-0 flex-1 truncate font-mono text-[length:var(--code-font-size)]"
+            title={isMultiMount ? mountRepos.map((m) => m.root).join('\n') : root}
+          >
             {!root
               ? '未关联项目'
-              : gitStatus?.branch || (gitStatus?.isGitRepo === false ? '非 Git 仓库' : loading ? '正在读取分支…' : '未加载分支')}
+              : isMultiMount
+                ? `Git 仓库 · ${mountRepos.length}`
+                : gitStatus?.branch || (gitStatus?.isGitRepo === false ? '非 Git 仓库' : loading ? '正在读取分支…' : '未加载分支')}
           </span>
-          {gitStatus && (gitStatus.ahead > 0 || gitStatus.behind > 0) && (
+          {!isMultiMount && gitStatus && (gitStatus.ahead > 0 || gitStatus.behind > 0) && (
             <StatusMicroBadge tone={gitStatus.ahead > 0 ? 'primary' : 'amber'} className="font-mono tabular">
               {gitStatus.ahead > 0 ? `↑${gitStatus.ahead}` : ''}
               {gitStatus.ahead > 0 && gitStatus.behind > 0 ? ' ' : ''}
               {gitStatus.behind > 0 ? `↓${gitStatus.behind}` : ''}
             </StatusMicroBadge>
           )}
-          <button type="button" className={action} disabled={!root || loading} aria-label="刷新变更状态" title="刷新变更状态"
-            onClick={() => { ws().invalidateDirectories(root, [], true); }}><RefreshCw className="size-3.5" strokeWidth={1.75} /></button>
+          <button
+            type="button"
+            className={action}
+            disabled={!root || loading}
+            aria-label="刷新变更状态"
+            title="刷新变更状态"
+            onClick={() => {
+              if (isMultiMount) {
+                for (const m of mountRepos) {
+                  ws().invalidateDirectories(m.root, [], true);
+                }
+              } else {
+                ws().invalidateDirectories(root, [], true);
+              }
+            }}
+          >
+            <RefreshCw className="size-3.5" strokeWidth={1.75} />
+          </button>
         </div>
         {!root ? (
           <UnmountedWorkspaceEmptyState moduleLabel="代码变更与分支提交" />
@@ -468,20 +531,57 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
             subView === id && 'bg-card text-foreground shadow-xs')} aria-pressed={subView === id} onClick={() => changeTab(id)}>{label}</button>)}
         </nav>
         {gitError && <p role="alert" className="px-2 py-1 text-xs text-destructive">{gitError}</p>}
-        {subView === 'worktrees' && (gitStatus?.isGitRepo ? <GitWorktrees root={root} onInspect={(path) => {
-          ws().setGitTargetRoot(path === home ? null : path);
-          changeTab('changes');
-        }} /> : <p className="p-3 text-xs text-muted-foreground">当前工作区暂无可用的独立工作目录</p>)}
+        {subView === 'worktrees' && (
+          isMultiMount ? (
+            <div className="min-h-0 flex-1 overflow-auto">
+              {mountRepos.map((m) => {
+                const mStatus = gitStatusByRoot[m.root];
+                return (
+                  <section key={m.mountId} data-slot="git-worktrees-mount-section" className="border-b border-border/50 pb-2 last:border-b-0">
+                    <div className="flex h-7 items-center gap-1.5 px-2 text-xs font-medium text-foreground select-none">
+                      <FolderGit2 className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
+                      <span className="min-w-0 flex-1 truncate font-mono">{m.label}</span>
+                      {mStatus?.branch ? (
+                        <span className="truncate font-mono text-[10.5px] text-muted-foreground">{mStatus.branch}</span>
+                      ) : null}
+                    </div>
+                    {mStatus?.isGitRepo ? (
+                      <GitWorktrees
+                        root={m.root}
+                        onInspect={(path) => {
+                          if (session?.sessionId) setActiveMountForSession(session.sessionId, m.mountId);
+                          ws().setGitTargetRoot(path === m.root ? null : path);
+                          changeTab('changes');
+                        }}
+                      />
+                    ) : (
+                      <p className="px-3 py-1.5 text-xs text-muted-foreground">非 Git 仓库或暂无独立工作目录</p>
+                    )}
+                  </section>
+                );
+              })}
+            </div>
+          ) : gitStatus?.isGitRepo ? (
+            <GitWorktrees root={root} onInspect={(path) => {
+              ws().setGitTargetRoot(path === home ? null : path);
+              changeTab('changes');
+            }} />
+          ) : (
+            <p className="p-3 text-xs text-muted-foreground">当前工作区暂无可用的独立工作目录</p>
+          )
+        )}
         {subView === 'checkpoints' && <CheckpointsTab className="min-h-0 flex-1 overflow-auto" />}
         {subView === 'changes' && (
           <>
             <div className="flex shrink-0 items-center gap-0.5 px-2 py-1 text-xs">
               {filters.map(([id, label]) => <button key={id} type="button" className={cn(action, filter === id && 'bg-accent text-foreground')}
                 aria-pressed={filter === id} onClick={() => { endSelection(); ws().setDiffFilter(id); }}>{label}</button>)}
-              <button type="button" className={cn(action, 'ml-auto', multi && 'bg-accent text-foreground')}
-                aria-pressed={multi} onClick={() => { if (multi) endSelection(); else setMulti(true); }}>多选</button>
+              {!isMultiMount ? (
+                <button type="button" className={cn(action, 'ml-auto', multi && 'bg-accent text-foreground')}
+                  aria-pressed={multi} onClick={() => { if (multi) endSelection(); else setMulti(true); }}>多选</button>
+              ) : null}
             </div>
-            {multi && writable && <div className="flex items-center gap-1 bg-muted/45 px-2 text-xs">
+            {!isMultiMount && multi && writable && <div className="flex items-center gap-1 bg-muted/45 px-2 text-xs">
               <span className="mr-auto">已选 {selected.size} 项</span>
               <button type="button" className={action} disabled={busy || !visible.some((file) => selected.has(gitFileId(file)) && gitGroup(file) === 'unstaged')}
                 onClick={() => stage(visible.filter((file) => selected.has(gitFileId(file)) && gitGroup(file) === 'unstaged').map((file) => file.path), false)}>暂存</button>
@@ -496,56 +596,218 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
               </button>
             </div>}
             <div ref={listScrollRef} className="min-h-0 flex-1 overflow-auto" aria-label="Git 变更文件列表">
-              {!visible.length && <GitChangesEmptyState status={
-                !root ? 'no-root' : gitStatus?.isGitRepo === false ? 'non-repo' :
-                  loading ? 'loading' : allFiles.length ? 'filtered' : gitError ? 'failed' : 'clean'
-              } />}
-              {gitGroups.map(({ id, title }) => {
-                const group = visible.filter((file) => gitGroup(file) === id);
-                const conflict = id === 'conflicts';
-                if (!group.length && (conflict || !writable || !visible.length || filter !== 'all')) return null;
-                return (
-                  <section key={id} aria-label={title} onDragOver={writable && !conflict ? drag.over : undefined} onDrop={(event) => {
-                    if (!writable || conflict) return;
-                    const paths = drag.drop(event);
-                    stage(paths.filter((path) => allFiles.some((item) => item.path === path && gitGroup(item) === (id === 'staged' ? 'unstaged' : 'staged'))), id === 'unstaged');
-                  }}>
-                    <div className={cn('group flex h-7 items-center gap-1 px-2 text-xs text-muted-foreground', conflict && 'bg-amber/8 text-amber')}>
-                      <span className="mr-auto">{title} · {group.length}</span>
-                      {!conflict && group.length > 0 && writable && <button type="button" disabled={busy} className={cn(action, 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100')}
-                        onClick={() => stage(group.map((file) => file.path), id === 'staged')}>{id === 'staged' ? '全部移出' : '全部暂存'}</button>}
-                    </div>
-                    {group.map((file) => {
-                      const fileId = gitFileId(file);
-                      const fileComments = comments.filter((item) => item.filePath === file.path && (item.staged === undefined || item.staged === file.staged));
-                      return (
-                        <GitChangeRow key={fileId} file={file} draggable
-                          ref={(node) => { if (node) rows.current.set(fileId, node); else rows.current.delete(fileId); }}
-                          active={selected.has(fileId) || sheetOpen && activeId === fileId}
-                          onSelect={(event) => clickFile(event, file)}
-                          onDragStart={(event) => drag.start(event, selected.has(fileId) ? visible.filter((item) => selected.has(gitFileId(item))).map((item) => item.path) : [file.path])}
-                          onDragEnd={drag.finish}>
-                          {fileComments.length > 0 && <button type="button" className="rounded bg-review/15 px-1 text-review"
-                            title="跳到文件批注" onClick={() => jumpReview(fileComments[0])}>{fileComments.length}</button>}
-                          <GitRowDiffBadge root={root} file={file} onOpenDiff={() => jump(file)} />
-                          {writable && !conflict && <div className={cn('flex shrink-0 items-center gap-0.5', confirmDiscard !== fileId && 'hidden group-hover:flex group-focus-within:flex')}>
-                            <button type="button" disabled={busy} className={action} aria-label={file.staged ? '移出暂存' : '暂存'}
-                              title={file.staged ? '移出暂存' : '暂存'} onClick={() => stage([file.path], file.staged)}>
-                              {file.staged ? <Minus className="size-3" /> : <Plus className="size-3" />}
-                            </button>
-                            {!file.staged && <button type="button" disabled={busy}
-                              className={cn(action, confirmDiscard === fileId && 'border border-destructive text-destructive')}
-                              title={confirmDiscard === fileId ? '再次点击确认丢弃未提交改动' : '回滚工作区改动'}
-                              aria-label={confirmDiscard === fileId ? '确认回滚' : '回滚工作区改动'} onClick={() => discard(file)}>
-                              {confirmDiscard === fileId ? '确认' : <RotateCcw className="size-3" />}
-                            </button>}
-                          </div>}
-                        </GitChangeRow>
-                      );
-                    })}
-                  </section>
-                );
-              })}
+              {isMultiMount ? (
+                <div data-slot="git-multi-mount-list" className="divide-y divide-border/50">
+                  {mountRepos.map((m) => {
+                    const mStatus = gitStatusByRoot[m.root];
+                    const isFocusedRepo = m.root === root;
+                    const isCollapsed = collapsedMountIds.has(m.mountId);
+                    const mRawChanges = mStatus?.isGitRepo ? splitGitChanges(mStatus.changes) : [];
+                    const mAllFiles: EnrichedGitFile[] = mRawChanges;
+                    const mVisible = orderedGitFiles(mAllFiles, filter);
+                    const Chevron = isCollapsed ? ChevronRight : ChevronDown;
+                    return (
+                      <section
+                        key={m.mountId}
+                        data-slot="git-mount-section"
+                        data-mount-id={m.mountId}
+                        className="py-1"
+                      >
+                        <div className="group flex h-7 items-center gap-1.5 px-2 text-xs select-none hover:bg-accent/40">
+                          <button
+                            type="button"
+                            aria-expanded={!isCollapsed}
+                            onClick={() => {
+                              setCollapsedMountIds((prev) => {
+                                const next = new Set(prev);
+                                if (next.has(m.mountId)) next.delete(m.mountId);
+                                else next.add(m.mountId);
+                                return next;
+                              });
+                              if (session?.sessionId && m.mountId !== activeMount?.mountId) {
+                                setActiveMountForSession(session.sessionId, m.mountId);
+                              }
+                            }}
+                            className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left"
+                          >
+                            <Chevron className="size-3 shrink-0 text-muted-foreground" />
+                            <FolderGit2 className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
+                            <span
+                              className={cn(
+                                'truncate font-mono text-[12px]',
+                                isFocusedRepo ? 'font-semibold text-foreground' : 'font-medium text-foreground/90',
+                              )}
+                              title={m.root}
+                            >
+                              {m.label}
+                            </span>
+                            {mStatus?.branch ? (
+                              <span className="truncate font-mono text-[10.5px] text-muted-foreground">
+                                {mStatus.branch}
+                              </span>
+                            ) : null}
+                          </button>
+                          {mStatus && (mStatus.ahead > 0 || mStatus.behind > 0) ? (
+                            <StatusMicroBadge tone={mStatus.ahead > 0 ? 'primary' : 'amber'} className="font-mono tabular">
+                              {mStatus.ahead > 0 ? `↑${mStatus.ahead}` : ''}
+                              {mStatus.ahead > 0 && mStatus.behind > 0 ? ' ' : ''}
+                              {mStatus.behind > 0 ? `↓${mStatus.behind}` : ''}
+                            </StatusMicroBadge>
+                          ) : null}
+                          {mAllFiles.length > 0 ? (
+                            <span className="shrink-0 rounded bg-muted/75 px-1.5 py-0.2 font-mono text-[10px] text-muted-foreground tabular">
+                              {mAllFiles.length}
+                            </span>
+                          ) : null}
+                          <button
+                            type="button"
+                            className={cn(action, 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100')}
+                            aria-label={`刷新 ${m.label} 变更`}
+                            title={`刷新 ${m.label} 变更`}
+                            onClick={() => ws().invalidateDirectories(m.root, [], true)}
+                          >
+                            <RefreshCw className="size-3" strokeWidth={1.75} />
+                          </button>
+                        </div>
+                        {!isCollapsed && (
+                          <div className="pl-2">
+                            {mStatus?.isGitRepo === false ? (
+                              <p className="px-3 py-1.5 text-[11px] text-muted-foreground">非 Git 仓库</p>
+                            ) : !mStatus ? (
+                              <p className="px-3 py-1.5 text-[11px] text-muted-foreground">正在读取变更…</p>
+                            ) : !mVisible.length ? (
+                              <p className="px-3 py-1.5 text-[11px] text-muted-foreground">
+                                {mAllFiles.length > 0 ? '当前筛选下无变更' : '工作区干净'}
+                              </p>
+                            ) : (
+                              gitGroups.map(({ id, title }) => {
+                                const group = mVisible.filter((file) => gitGroup(file) === id);
+                                const conflict = id === 'conflicts';
+                                if (!group.length) return null;
+                                return (
+                                  <div key={id}>
+                                    <div className={cn('group flex h-6 items-center gap-1 px-2 text-[11px] text-muted-foreground', conflict && 'bg-amber/8 text-amber')}>
+                                      <span className="mr-auto">{title} · {group.length}</span>
+                                      {!conflict && writable && (
+                                        <button
+                                          type="button"
+                                          disabled={busy}
+                                          className={cn(action, 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100')}
+                                          onClick={() => stageInRoot(m.root, group.map((file) => file.path), id === 'staged')}
+                                        >
+                                          {id === 'staged' ? '全部移出' : '全部暂存'}
+                                        </button>
+                                      )}
+                                    </div>
+                                    {group.map((file) => {
+                                      const fileId = gitFileId(file);
+                                      const discardKey = `${m.root}::${fileId}`;
+                                      return (
+                                        <GitChangeRow
+                                          key={discardKey}
+                                          file={file}
+                                          active={isFocusedRepo && sheetOpen && activeId === fileId}
+                                          onSelect={() => jumpInRoot(m.root, m.mountId, file)}
+                                        >
+                                          <GitRowDiffBadge
+                                            root={m.root}
+                                            file={file}
+                                            onOpenDiff={() => jumpInRoot(m.root, m.mountId, file)}
+                                          />
+                                          {writable && !conflict && (
+                                            <div className={cn('flex shrink-0 items-center gap-0.5', confirmDiscard !== discardKey && 'hidden group-hover:flex group-focus-within:flex')}>
+                                              <button
+                                                type="button"
+                                                disabled={busy}
+                                                className={action}
+                                                aria-label={file.staged ? '移出暂存' : '暂存'}
+                                                title={file.staged ? '移出暂存' : '暂存'}
+                                                onClick={() => stageInRoot(m.root, [file.path], file.staged)}
+                                              >
+                                                {file.staged ? <Minus className="size-3" /> : <Plus className="size-3" />}
+                                              </button>
+                                              {!file.staged && (
+                                                <button
+                                                  type="button"
+                                                  disabled={busy}
+                                                  className={cn(action, confirmDiscard === discardKey && 'border border-destructive text-destructive')}
+                                                  title={confirmDiscard === discardKey ? '再次点击确认丢弃未提交改动' : '回滚工作区改动'}
+                                                  aria-label={confirmDiscard === discardKey ? '确认回滚' : '回滚工作区改动'}
+                                                  onClick={() => discardInRoot(m.root, file)}
+                                                >
+                                                  {confirmDiscard === discardKey ? '确认' : <RotateCcw className="size-3" />}
+                                                </button>
+                                              )}
+                                            </div>
+                                          )}
+                                        </GitChangeRow>
+                                      );
+                                    })}
+                                  </div>
+                                );
+                              })
+                            )}
+                          </div>
+                        )}
+                      </section>
+                    );
+                  })}
+                </div>
+              ) : (
+                <>
+                  {!visible.length && <GitChangesEmptyState status={
+                    !root ? 'no-root' : gitStatus?.isGitRepo === false ? 'non-repo' :
+                      loading ? 'loading' : allFiles.length ? 'filtered' : gitError ? 'failed' : 'clean'
+                  } />}
+                  {gitGroups.map(({ id, title }) => {
+                    const group = visible.filter((file) => gitGroup(file) === id);
+                    const conflict = id === 'conflicts';
+                    if (!group.length && (conflict || !writable || !visible.length || filter !== 'all')) return null;
+                    return (
+                      <section key={id} aria-label={title} onDragOver={writable && !conflict ? drag.over : undefined} onDrop={(event) => {
+                        if (!writable || conflict) return;
+                        const paths = drag.drop(event);
+                        stage(paths.filter((path) => allFiles.some((item) => item.path === path && gitGroup(item) === (id === 'staged' ? 'unstaged' : 'staged'))), id === 'unstaged');
+                      }}>
+                        <div className={cn('group flex h-7 items-center gap-1 px-2 text-xs text-muted-foreground', conflict && 'bg-amber/8 text-amber')}>
+                          <span className="mr-auto">{title} · {group.length}</span>
+                          {!conflict && group.length > 0 && writable && <button type="button" disabled={busy} className={cn(action, 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100')}
+                            onClick={() => stage(group.map((file) => file.path), id === 'staged')}>{id === 'staged' ? '全部移出' : '全部暂存'}</button>}
+                        </div>
+                        {group.map((file) => {
+                          const fileId = gitFileId(file);
+                          const discardKey = `${root}::${fileId}`;
+                          const fileComments = comments.filter((item) => item.filePath === file.path && (item.staged === undefined || item.staged === file.staged));
+                          return (
+                            <GitChangeRow key={fileId} file={file} draggable
+                              ref={(node) => { if (node) rows.current.set(fileId, node); else rows.current.delete(fileId); }}
+                              active={selected.has(fileId) || sheetOpen && activeId === fileId}
+                              onSelect={(event) => clickFile(event, file)}
+                              onDragStart={(event) => drag.start(event, selected.has(fileId) ? visible.filter((item) => selected.has(gitFileId(item))).map((item) => item.path) : [file.path])}
+                              onDragEnd={drag.finish}>
+                              {fileComments.length > 0 && <button type="button" className="rounded bg-review/15 px-1 text-review"
+                                title="跳到文件批注" onClick={() => jumpReview(fileComments[0])}>{fileComments.length}</button>}
+                              <GitRowDiffBadge root={root} file={file} onOpenDiff={() => jump(file)} />
+                              {writable && !conflict && <div className={cn('flex shrink-0 items-center gap-0.5', confirmDiscard !== discardKey && 'hidden group-hover:flex group-focus-within:flex')}>
+                                <button type="button" disabled={busy} className={action} aria-label={file.staged ? '移出暂存' : '暂存'}
+                                  title={file.staged ? '移出暂存' : '暂存'} onClick={() => stage([file.path], file.staged)}>
+                                  {file.staged ? <Minus className="size-3" /> : <Plus className="size-3" />}
+                                </button>
+                                {!file.staged && <button type="button" disabled={busy}
+                                  className={cn(action, confirmDiscard === discardKey && 'border border-destructive text-destructive')}
+                                  title={confirmDiscard === discardKey ? '再次点击确认丢弃未提交改动' : '回滚工作区改动'}
+                                  aria-label={confirmDiscard === discardKey ? '确认回滚' : '回滚工作区改动'} onClick={() => discard(file)}>
+                                  {confirmDiscard === discardKey ? '确认' : <RotateCcw className="size-3" />}
+                                </button>}
+                              </div>}
+                            </GitChangeRow>
+                          );
+                        })}
+                      </section>
+                    );
+                  })}
+                </>
+              )}
             </div>
             {gitStatus?.isGitRepo && gitStatus.ahead > 0 && (
               <section
@@ -617,8 +879,12 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
             onKeyDown={(event) => {
               if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) { event.preventDefault(); submit(); }
             }}>
-            <button type="button" className="w-full py-1 text-left font-medium" aria-expanded={commitOpen}
-              onClick={() => setCommitOpen(!commitOpen)}>提交已暂存变更 · {stagedCount}</button>
+            <button type="button" className="w-full py-1 text-left font-medium cursor-pointer" aria-expanded={commitOpen}
+              onClick={() => setCommitOpen(!commitOpen)}>
+              {isMultiMount && activeMount?.mountAlias
+                ? `提交 ${activeMount.mountAlias} 已暂存变更 · ${stagedCount}`
+                : `提交已暂存变更 · ${stagedCount}`}
+            </button>
             {commitOpen && <>
               <textarea aria-label="提交说明" placeholder="提交说明…" className="w-full resize-y rounded border border-border bg-background p-2"
                 value={message} onChange={(event) => setMessage(event.target.value)} rows={3} />

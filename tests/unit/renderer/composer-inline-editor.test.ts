@@ -793,11 +793,12 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
       expect(chatHtml).toContain('data-slot="context-strip-window-trigger"');
       expect(chatHtml).toContain('42%');
       expect(chatHtml).toContain('84.2k / 200k');
-      // Antigravity 在流式运行态且无服务端队列时展示「自动排队」
-      expect(chatHtml).toContain('data-slot="composer-local-queue-badge"');
-      expect(chatHtml).toContain('自动排队');
+      // BUG 0045：运行态输入栏不再展示临时 Steer/FollowUp 切换或自动排队徽章，由设置直接决定，且最右侧按钮与同排对齐 size-7
+      expect(chatHtml).not.toContain('data-slot="composer-running-mode-switch"');
+      expect(chatHtml).not.toContain('data-slot="composer-local-queue-badge"');
       // BUG 0006：AI 运行且输入框为空时，停止按钮原地替换发送按钮，绝不并排出现两个按钮
       expect(chatHtml).toContain('data-slot="composer-interrupt-btn"');
+      expect(chatHtml).toContain('size-7');
       expect(chatHtml).not.toContain('data-slot="composer-send-btn"');
 
       // BUG 0006：AI 运行期间输入可排队发送内容时，原地切回发送按钮且仍保持单槽位

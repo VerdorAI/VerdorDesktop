@@ -1260,16 +1260,18 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         pendingForkDraftBySession: nextDrafts,
       };
     });
-    if (
-      frames.some(
-        (f) =>
-          f.event === 'turnSettled' ||
-          f.event === 'sessionRolledBack' ||
-          f.event === 'sessionRedone',
-      )
-    ) {
+    const hasToolCompleted = frames.some((f) => f.event === 'toolCallCompleted');
+    const hasTurnOrRollbackSettled = frames.some(
+      (f) =>
+        f.event === 'turnSettled' ||
+        f.event === 'sessionRolledBack' ||
+        f.event === 'sessionRedone',
+    );
+    if (hasTurnOrRollbackSettled) {
       const ws = useWorkspaceStore.getState();
       ws.bumpCheckpointRevision();
+      ws.scheduleWorkspaceFilesRefresh(undefined, 350);
+      ws.scheduleWorkspaceGitRefresh(undefined, 350);
       if (
         frames.some(
           (f) =>
@@ -1280,6 +1282,11 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       ) {
         void ws.loadWorkspaceGit(undefined, { silent: true });
       }
+    } else if (hasToolCompleted) {
+      // BUG 0050：工具调用完成后防抖同步目录树与 Git 状态，避免新建文件等待窗口失焦回焦才出现。
+      const ws = useWorkspaceStore.getState();
+      ws.scheduleWorkspaceFilesRefresh(undefined, 400);
+      ws.scheduleWorkspaceGitRefresh(undefined, 400);
     }
     if (settledReadTarget !== null) {
       const target: { sessionId: string; seq: number } = settledReadTarget;

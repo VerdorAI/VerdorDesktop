@@ -223,8 +223,9 @@ export function useComposerSubmit({
   const composerQuotes = useWorkspaceStore((s) => s.composerQuotes);
   const removeComposerQuote = useWorkspaceStore((s) => s.removeComposerQuote);
   const pushToast = useUiStore((s) => s.pushToast);
+  const preferredRunningMode = useUiStore((s) => s.runningSendMode);
+  const setRunningSendModePref = useUiStore((s) => s.setRunningSendMode);
 
-  const [runningMode, setRunningModeState] = React.useState<RunningSubmitMode>('steer');
   const [interrupting, setInterrupting] = React.useState(false);
 
   // H06 & H08 同步 Ref 守卫：防止并发重复按 Enter 清稿及切会话后旧失败回滚覆写新会话。
@@ -234,45 +235,38 @@ export function useComposerSubmit({
 
   const steerSupported = capabilitySummary.features.steer.supported;
   const followUpSupported = capabilitySummary.features.followUp.supported;
-  const isLocalQueueMode = isTurnRunning && !steerSupported && !followUpSupported;
-
-  // 若当前引擎仅支持 Steer 或 FollowUp 其中之一，自动回退选中可用项。
-  React.useEffect(() => {
-    if (runningMode === 'steer' && !steerSupported && followUpSupported) {
-      setRunningModeState('follow_up');
-    } else if (runningMode === 'follow_up' && !followUpSupported && steerSupported) {
-      setRunningModeState('steer');
-    }
-  }, [runningMode, steerSupported, followUpSupported]);
+  // 由设置页直接决定运行态发送模式：
+  // - 偏好「排队发送」时：优先走服务端排队，引擎不支持服务端排队时走本机待发暂存队列（绝不强行插队）；
+  // - 偏好「插入发送」时：优先走服务端实时插入，不支持时依次回退至服务端排队或本机待发暂存队列。
+  const runningMode: RunningSubmitMode =
+    preferredRunningMode === 'follow_up'
+      ? followUpSupported
+        ? 'follow_up'
+        : onLocalQueueEnqueue
+          ? 'follow_up'
+          : steerSupported
+            ? 'steer'
+            : 'follow_up'
+      : steerSupported
+        ? 'steer'
+        : followUpSupported
+          ? 'follow_up'
+          : 'steer';
+  const isLocalQueueMode =
+    isTurnRunning &&
+    ((runningMode === 'follow_up' && !followUpSupported) ||
+      (!steerSupported && !followUpSupported));
 
   const setRunningMode = React.useCallback(
     (next: RunningSubmitMode) => {
-      if (next === 'steer' && !steerSupported) {
-        if (capabilitySummary.features.steer.reason) {
-          pushToast(capabilitySummary.features.steer.reason, 'warning');
-        }
-        return;
-      }
-      if (next === 'follow_up' && !followUpSupported) {
-        if (capabilitySummary.features.followUp.reason) {
-          pushToast(capabilitySummary.features.followUp.reason, 'warning');
-        }
-        return;
-      }
-      setRunningModeState(next);
+      setRunningSendModePref(next);
     },
-    [
-      capabilitySummary.features.followUp.reason,
-      capabilitySummary.features.steer.reason,
-      followUpSupported,
-      pushToast,
-      steerSupported,
-    ],
+    [setRunningSendModePref],
   );
 
   const handleToggleRunningMode = React.useCallback(() => {
-    setRunningMode(runningMode === 'steer' ? 'follow_up' : 'steer');
-  }, [runningMode, setRunningMode]);
+    setRunningSendModePref(preferredRunningMode === 'steer' ? 'follow_up' : 'steer');
+  }, [preferredRunningMode, setRunningSendModePref]);
 
   const handleInterrupt = React.useCallback(async () => {
     if (!effectiveSessionId || interrupting) return;

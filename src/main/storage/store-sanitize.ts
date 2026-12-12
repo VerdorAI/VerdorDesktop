@@ -282,6 +282,9 @@ export function sanitizePreferences(
   if (input.chatStageStyle !== undefined && VALID_CHAT_STAGE_STYLES.has(input.chatStageStyle)) {
     sanitized.chatStageStyle = input.chatStageStyle;
   }
+  if (input.runningSendMode === 'steer' || input.runningSendMode === 'follow_up') {
+    sanitized.runningSendMode = input.runningSendMode;
+  }
   if (
     typeof input.chatContentMaxWidthPx === 'number' &&
     Number.isFinite(input.chatContentMaxWidthPx)

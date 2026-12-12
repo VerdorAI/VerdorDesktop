@@ -561,7 +561,10 @@ export const TimelineStep = React.memo(function TimelineStep({
             ) : null}
 
             {durationText ? (
-              <span className="shrink-0 text-[12px] text-muted-foreground/80 tabular">
+              <span
+                data-slot="timeline-step-duration"
+                className="ml-auto shrink-0 text-[12px] text-muted-foreground/80 tabular"
+              >
                 {durationText}
               </span>
             ) : null}
@@ -611,7 +614,7 @@ export const TimelineStep = React.memo(function TimelineStep({
 
         <div className={cn('min-w-0 flex-1', showConnector ? 'pb-3.5' : 'pb-0.5')}>
           <div className="flex items-center justify-between gap-2">
-            <div className="flex min-w-0 flex-1 items-center gap-2 text-[13.5px]">
+            <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden text-[13.5px]">
               <span
                 className={cn(
                   'shrink-0 font-medium',
@@ -628,90 +631,108 @@ export const TimelineStep = React.memo(function TimelineStep({
               </span>
 
               {targetText ? (
-                fileRoute && rawFilePath ? (
-                  <LinkHoverCard
-                    href={rawFilePath}
-                    route={fileRoute}
-                    linkText={targetText}
-                    patch={extractedPatch}
-                    workspaceRoot={workspaceRoot}
-                    defaultSide="right"
-                    defaultAlign="start"
-                    bareTrigger
-                    title={targetTitle}
-                    onLinkClick={handleOpenRightSideFileOrDiff}
-                    onOpenInRightSide={() => handleOpenRightSideFileOrDiff()}
-                    className="min-w-0 truncate rounded px-1 py-0.5 font-mono text-[12.5px] text-muted-foreground tx-fast hover:bg-accent/70 hover:text-foreground"
-                  >
-                    <span className="truncate">{targetText}</span>
-                  </LinkHoverCard>
-                ) : (
-                  <span
-                    title={targetTitle}
-                    className="truncate font-mono text-[12.5px] text-muted-foreground"
-                  >
-                    {targetText}
-                  </span>
-                )
+                <span className="min-w-0 truncate">
+                  {fileRoute && rawFilePath ? (
+                    <LinkHoverCard
+                      href={rawFilePath}
+                      route={fileRoute}
+                      linkText={targetText}
+                      patch={extractedPatch}
+                      workspaceRoot={workspaceRoot}
+                      defaultSide="right"
+                      defaultAlign="start"
+                      bareTrigger
+                      title={targetTitle}
+                      onLinkClick={handleOpenRightSideFileOrDiff}
+                      onOpenInRightSide={() => handleOpenRightSideFileOrDiff()}
+                      className="max-w-full truncate rounded px-1 py-0.5 font-mono text-[12.5px] text-muted-foreground tx-fast hover:bg-accent/70 hover:text-foreground"
+                    >
+                      <span className="truncate">{targetText}</span>
+                    </LinkHoverCard>
+                  ) : (
+                    <span
+                      title={targetTitle}
+                      className="block truncate font-mono text-[12.5px] text-muted-foreground"
+                    >
+                      {targetText}
+                    </span>
+                  )}
+                </span>
               ) : null}
 
               {tool.isError ? (
                 <span className="shrink-0 text-[12px] text-destructive">失败</span>
               ) : null}
-              {durationText ? (
-                <span className="shrink-0 text-[12px] text-muted-foreground/80 tabular">
-                  {durationText}
-                </span>
-              ) : null}
             </div>
 
-            {diffStats ? (
-              fileRoute && rawFilePath ? (
-                <LinkHoverCard
-                  href={rawFilePath}
-                  route={fileRoute}
-                  linkText={targetText || rawFilePath}
-                  patch={extractedPatch}
-                  workspaceRoot={workspaceRoot}
-                  defaultSide="right"
-                  defaultAlign="start"
-                  bareTrigger
-                  onLinkClick={handleOpenRightSideFileOrDiff}
-                  onOpenInRightSide={() => handleOpenRightSideFileOrDiff()}
-                  className="shrink-0"
-                >
-                  <DiffFlipCounter
-                    added={diffStats.added}
-                    removed={diffStats.removed}
-                    filePath={filePath || rawFilePath}
-                    onOpenDiff={openRightSideForEditedOrExternal}
-                    asSpan
-                  />
-                </LinkHoverCard>
-              ) : (
-                <DiffFlipCounter
-                  added={diffStats.added}
-                  removed={diffStats.removed}
-                  filePath={filePath}
-                  onOpenDiff={openRightSideForEditedOrExternal}
-                />
-              )
-            ) : rawFilePath ? (
-              <button
-                type="button"
-                data-open-diff={verb === 'edit' ? 'true' : undefined}
-                data-open-file={verb === 'read' ? 'true' : undefined}
-                onClick={handleOpenRightSideFileOrDiff}
-                title={verb === 'edit' ? `在右侧查看 ${rawFilePath} 变更` : `在右侧预览 ${rawFilePath}`}
-                aria-label={verb === 'edit' ? `在右侧查看 ${rawFilePath} 变更` : `在右侧预览 ${rawFilePath}`}
-                className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity tx-fast cursor-pointer group-hover:opacity-100 hover:bg-accent hover:text-foreground focus-visible:opacity-100"
+            {diffStats || rawFilePath || durationText ? (
+              <div
+                data-slot="timeline-step-meta"
+                className="flex shrink-0 items-center gap-2"
               >
-                {verb === 'edit' ? (
-                  <FileDiff className="size-3.5" strokeWidth={1.75} />
-                ) : (
-                  <FolderOpen className="size-3.5" strokeWidth={1.75} />
-                )}
-              </button>
+                {diffStats ? (
+                  <span
+                    data-slot="timeline-step-diff"
+                    className="inline-flex shrink-0 items-center"
+                  >
+                    {fileRoute && rawFilePath ? (
+                      <LinkHoverCard
+                        href={rawFilePath}
+                        route={fileRoute}
+                        linkText={targetText || rawFilePath}
+                        patch={extractedPatch}
+                        workspaceRoot={workspaceRoot}
+                        defaultSide="right"
+                        defaultAlign="start"
+                        bareTrigger
+                        onLinkClick={handleOpenRightSideFileOrDiff}
+                        onOpenInRightSide={() => handleOpenRightSideFileOrDiff()}
+                        className="shrink-0"
+                      >
+                        <DiffFlipCounter
+                          added={diffStats.added}
+                          removed={diffStats.removed}
+                          filePath={filePath || rawFilePath}
+                          onOpenDiff={openRightSideForEditedOrExternal}
+                          asSpan
+                        />
+                      </LinkHoverCard>
+                    ) : (
+                      <DiffFlipCounter
+                        added={diffStats.added}
+                        removed={diffStats.removed}
+                        filePath={filePath}
+                        onOpenDiff={openRightSideForEditedOrExternal}
+                      />
+                    )}
+                  </span>
+                ) : rawFilePath ? (
+                  <button
+                    type="button"
+                    data-open-diff={verb === 'edit' ? 'true' : undefined}
+                    data-open-file={verb === 'read' ? 'true' : undefined}
+                    onClick={handleOpenRightSideFileOrDiff}
+                    title={verb === 'edit' ? `在右侧查看 ${rawFilePath} 变更` : `在右侧预览 ${rawFilePath}`}
+                    aria-label={verb === 'edit' ? `在右侧查看 ${rawFilePath} 变更` : `在右侧预览 ${rawFilePath}`}
+                    className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity tx-fast cursor-pointer group-hover:opacity-100 hover:bg-accent hover:text-foreground focus-visible:opacity-100"
+                  >
+                    {verb === 'edit' ? (
+                      <FileDiff className="size-3.5" strokeWidth={1.75} />
+                    ) : (
+                      <FolderOpen className="size-3.5" strokeWidth={1.75} />
+                    )}
+                  </button>
+                ) : null}
+
+                {durationText ? (
+                  <span
+                    data-slot="timeline-step-duration"
+                    className="shrink-0 text-[12px] text-muted-foreground/80 tabular"
+                  >
+                    {durationText}
+                  </span>
+                ) : null}
+              </div>
             ) : null}
           </div>
         </div>
@@ -752,7 +773,7 @@ export const TimelineStep = React.memo(function TimelineStep({
             onClick={() => hasDetails && setExpanded((prev) => !prev)}
             aria-expanded={hasDetails ? expanded : undefined}
             className={cn(
-              'flex min-w-0 flex-1 items-center gap-2 text-left text-[13.5px] tx-fast',
+              'flex min-w-0 flex-1 items-center gap-2 overflow-hidden text-left text-[13.5px] tx-fast',
               hasDetails && 'cursor-pointer hover:text-foreground',
             )}
           >
@@ -773,18 +794,13 @@ export const TimelineStep = React.memo(function TimelineStep({
             {targetText ? (
               <span
                 title={targetTitle}
-                className="truncate font-mono text-[12.5px] text-muted-foreground"
+                className="min-w-0 truncate font-mono text-[12.5px] text-muted-foreground"
               >
                 {targetText}
               </span>
             ) : null}
             {tool.isError ? (
               <span className="shrink-0 text-[12px] text-destructive">失败</span>
-            ) : null}
-            {durationText ? (
-              <span className="shrink-0 text-[12px] text-muted-foreground/80 tabular">
-                {durationText}
-              </span>
             ) : null}
             {hasDetails ? (
               <ChevronDown
@@ -797,15 +813,33 @@ export const TimelineStep = React.memo(function TimelineStep({
             ) : null}
           </button>
 
-          <OpenTerminalAction tool={tool} />
-          {diffStats ? (
-            <DiffFlipCounter
-              added={diffStats.added}
-              removed={diffStats.removed}
-              filePath={filePath}
-              onOpenDiff={onOpenDiff}
-            />
-          ) : null}
+          <div
+            data-slot="timeline-step-meta"
+            className="flex shrink-0 items-center gap-2"
+          >
+            <OpenTerminalAction tool={tool} />
+            {diffStats ? (
+              <span
+                data-slot="timeline-step-diff"
+                className="inline-flex shrink-0 items-center"
+              >
+                <DiffFlipCounter
+                  added={diffStats.added}
+                  removed={diffStats.removed}
+                  filePath={filePath}
+                  onOpenDiff={onOpenDiff}
+                />
+              </span>
+            ) : null}
+            {durationText ? (
+              <span
+                data-slot="timeline-step-duration"
+                className="shrink-0 text-[12px] text-muted-foreground/80 tabular"
+              >
+                {durationText}
+              </span>
+            ) : null}
+          </div>
         </div>
 
         {expanded && hasDetails ? (

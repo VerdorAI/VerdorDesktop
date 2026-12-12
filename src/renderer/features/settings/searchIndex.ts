@@ -571,6 +571,26 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchItem[] = Object.freez
 
   // 08. 对话、回退与隐私
   {
+    id: 'conversations-running-send-mode',
+    sectionId: 'conversations',
+    rowId: 'settings-row-running-send-mode',
+    title: '运行中发送方式',
+    description: '设置助手运行中继续发消息时默认采用插入发送还是排队发送（本机生效）',
+    keywords: [
+      '运行中',
+      '发送方式',
+      '排队',
+      '排队发送',
+      '插入',
+      '插入发送',
+      '纠偏',
+      'steer',
+      'follow_up',
+      'followup',
+      'queue',
+    ],
+  },
+  {
     id: 'harnesses-rollback-retention',
     sectionId: 'conversations',
     rowId: 'settings-row-rollback-retention',
