@@ -29,6 +29,8 @@ import {
   useUiStore,
 } from '@/stores/ui.store';
 import { NodeSwitcher } from './NodeSwitcher';
+import { ArchiveList, ArchiveToggle } from '@/features/archive/ArchiveList';
+import { useArchiveStore } from '@/stores/archive.store';
 import { ProjectTree } from './ProjectTree';
 import { ActiveSessionRecap } from './SessionRecapCard';
 import { countSidebarSessionKinds } from './projectTreeHelpers';
@@ -113,6 +115,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
   const toggleSidebar = useUiStore((s) => s.toggleSidebar);
   const sidebarWidth = useUiStore((s) => s.sidebarWidth);
   const setSidebarWidth = useUiStore((s) => s.setSidebarWidth);
+  const viewingArchive = useArchiveStore((s) => s.supported && s.viewing);
   const sidebarQuery = useUiStore((s) => s.sidebarQuery);
   const setSidebarQuery = useUiStore((s) => s.setSidebarQuery);
   const sidebarKindFilter = useUiStore((s) => s.sidebarKindFilter);
@@ -455,6 +458,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
       </div>
 
       {/* 3. 三段对话类型切换器（全部 / 自由对话 / 项目）+ 项目细筛胶囊（strict shrink-0） */}
+      {viewingArchive ? <ArchiveList onNavigateDone={onNavigateDone} /> : <>
       <div
         data-slot="sidebar-shortcuts"
         className="shrink-0 space-y-1.5 border-y border-sidebar-border/70 px-2.5 py-2"
@@ -558,6 +562,8 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
         onNewSessionInProject={() => onNavigateDone?.()}
         onOverlayLockChange={setTreeOverlayLocked}
       />
+      </>}
+      <ArchiveToggle />
 
       {/* 5. 固定底部收口区（strict shrink-0） */}
       <div

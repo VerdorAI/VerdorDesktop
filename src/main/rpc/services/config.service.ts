@@ -11,6 +11,7 @@ import type { UpsertModelProviderRequest } from '../../../shared/gen/verdor/core
 import {
   DEFAULT_PROVIDER_PRESETS,
   createUnimplementedResolveModelMetadataResponse,
+  archiveSettingsPatch,
   normalizeConfigSummaryResponse,
   normalizeCustomAcpProviderSummary,
   normalizeDeleteCustomAcpProviderResponse,
@@ -188,6 +189,7 @@ export class ConfigRpcService {
   ): Promise<GetConfigSummaryResponse__Output> {
     const conn = this.pool.require('ConfigService', nodeId);
     const payload: UpdateSettingsRequest = {
+      ...archiveSettingsPatch(req),
       ...(req.defaultProvider !== undefined ? { defaultProvider: req.defaultProvider } : {}),
       ...(req.defaultModel !== undefined ? { defaultModel: req.defaultModel } : {}),
       ...(req.defaultThinkingLevel !== undefined

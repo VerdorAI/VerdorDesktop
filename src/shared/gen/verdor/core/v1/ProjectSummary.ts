@@ -12,6 +12,7 @@ export interface ProjectSummary {
   'mounts'?: (_verdor_core_v1_ProjectMount)[];
   'createdUnixMs'?: (number | string | Long);
   'updatedUnixMs'?: (number | string | Long);
+  'archivedUnixMs'?: (number | string | Long);
 }
 
 export interface ProjectSummary__Output {
@@ -23,4 +24,5 @@ export interface ProjectSummary__Output {
   'mounts': (_verdor_core_v1_ProjectMount__Output)[];
   'createdUnixMs': (string);
   'updatedUnixMs': (string);
+  'archivedUnixMs': (string);
 }

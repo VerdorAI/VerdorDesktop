@@ -14,6 +14,9 @@ export interface UpdateSettingsRequest {
   'updateChannel'?: (string);
   'maxRollbackCheckpoints'?: (number);
   'allowBrowserInternalCookies'?: (boolean);
+  'autoArchiveIdleDays'?: (number);
+  'archivedWorktreeMaxCount'?: (number);
+  'archivedWorktreeTtlDays'?: (number);
   '_defaultProvider'?: "defaultProvider";
   '_defaultModel'?: "defaultModel";
   '_defaultThinkingLevel'?: "defaultThinkingLevel";
@@ -24,6 +27,9 @@ export interface UpdateSettingsRequest {
   '_updateChannel'?: "updateChannel";
   '_maxRollbackCheckpoints'?: "maxRollbackCheckpoints";
   '_allowBrowserInternalCookies'?: "allowBrowserInternalCookies";
+  '_autoArchiveIdleDays'?: "autoArchiveIdleDays";
+  '_archivedWorktreeMaxCount'?: "archivedWorktreeMaxCount";
+  '_archivedWorktreeTtlDays'?: "archivedWorktreeTtlDays";
 }
 
 export interface UpdateSettingsRequest__Output {
@@ -38,6 +44,9 @@ export interface UpdateSettingsRequest__Output {
   'updateChannel'?: (string);
   'maxRollbackCheckpoints'?: (number);
   'allowBrowserInternalCookies'?: (boolean);
+  'autoArchiveIdleDays'?: (number);
+  'archivedWorktreeMaxCount'?: (number);
+  'archivedWorktreeTtlDays'?: (number);
   '_defaultProvider'?: "defaultProvider";
   '_defaultModel'?: "defaultModel";
   '_defaultThinkingLevel'?: "defaultThinkingLevel";
@@ -48,4 +57,7 @@ export interface UpdateSettingsRequest__Output {
   '_updateChannel'?: "updateChannel";
   '_maxRollbackCheckpoints'?: "maxRollbackCheckpoints";
   '_allowBrowserInternalCookies'?: "allowBrowserInternalCookies";
+  '_autoArchiveIdleDays'?: "autoArchiveIdleDays";
+  '_archivedWorktreeMaxCount'?: "archivedWorktreeMaxCount";
+  '_archivedWorktreeTtlDays'?: "archivedWorktreeTtlDays";
 }

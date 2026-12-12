@@ -98,6 +98,9 @@ export interface DesktopProjectBridge {
    */
   getProject(projectId: string): Promise<ProjectSummary__Output>;
 
+  /** 恢复已归档项目，不自动恢复其下的会话。 */
+  unarchiveProject(projectId: string): Promise<ProjectSummary__Output>;
+
   /**
    * 归档或删除指定虚拟项目（仅摘除投影目录，绝不删除用户原仓库）。
    * 对应通道 {@link IPC_INVOKE.projectDelete}。

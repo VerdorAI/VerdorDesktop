@@ -11,6 +11,10 @@ import {
   DEFAULT_PROVIDER_PRESETS,
   createUnimplementedResolveModelMetadataResponse,
   normalizeCheckHarnessCatalogUpdatesResponse,
+  archiveSettingsPatch,
+  type ArchiveRequest,
+  type ArchiveResponse,
+  type SessionArchiveSnapshot__Output,
   normalizeConfigSummaryResponse,
   normalizeCustomAcpProviderSummary,
   normalizeDeleteCustomAcpProviderResponse,
@@ -422,6 +426,14 @@ export async function listSessionsViaConnect(
   workspaceRootOrInput: string | ListSessionsInput = '',
   projectId = '',
 ): Promise<SessionSummary__Output[]> {
+  return (await listSessionsPageViaConnect(endpoint, workspaceRootOrInput, projectId)).sessions;
+}
+
+export async function listSessionsPageViaConnect(
+  endpoint: ConnectEndpointConfig,
+  workspaceRootOrInput: string | ListSessionsInput,
+  projectId = '',
+): Promise<ArchiveResponse['list']> {
   const resolved =
     typeof workspaceRootOrInput === 'string'
       ? {
@@ -443,6 +455,8 @@ export async function listSessionsViaConnect(
 
   const body: Record<string, unknown> = {
     workspaceRoot: resolved.workspaceRoot,
+    ...(typeof workspaceRootOrInput !== 'string' && workspaceRootOrInput.archiveFilter !== undefined
+      ? { archiveFilter: workspaceRootOrInput.archiveFilter } : {}),
     includeSubsessions: resolved.includeSubsessions,
     ...(resolved.projectId ? { projectId: resolved.projectId } : {}),
     ...(resolved.parentSessionId ? { parentSessionId: resolved.parentSessionId } : {}),
@@ -452,11 +466,96 @@ export async function listSessionsViaConnect(
 
   const res = await invokeConnectUnary<
     Record<string, unknown>,
-    { sessions?: Partial<SessionSummary__Output>[] }
+    { sessions?: Partial<SessionSummary__Output>[]; total?: number; archiveSupported?: boolean; archive_supported?: boolean }
   >(endpoint, 'verdor.core.v1.SessionService', 'ListSessions', body);
-  return Array.isArray(res.sessions)
-    ? res.sessions.map((item) => normalizeConnectSessionSummary(item))
-    : [];
+  return {
+    sessions: Array.isArray(res.sessions) ? res.sessions.map(normalizeConnectSessionSummary) : [],
+    total: Number(res.total ?? 0),
+    archiveSupported: (res.archiveSupported ?? res.archive_supported) === true,
+  };
+}
+
+/** Connect JSON 省略零值和空集合；补齐归档审阅依赖的字段。 */
+function normalizeArchiveSnapshot(snapshot?: SessionArchiveSnapshot__Output | null) {
+  if (!snapshot) return null;
+  return {
+    sessionId: snapshot.sessionId ?? '',
+    archivedUnixMs: String(snapshot.archivedUnixMs ?? 0),
+    archiveReason: snapshot.archiveReason ?? '',
+    frozenTitle: snapshot.frozenTitle ?? '',
+    turnCount: snapshot.turnCount ?? 0,
+    messageCount: snapshot.messageCount ?? 0,
+    frozenLatestSeq: String(snapshot.frozenLatestSeq ?? 0),
+    lastAssistantExcerpt: snapshot.lastAssistantExcerpt ?? '',
+    frozenTags: snapshot.frozenTags ?? [],
+    archivedSubsessionCount: snapshot.archivedSubsessionCount ?? 0,
+    gitMounts: (snapshot.gitMounts ?? []).map((mount) => ({
+      ...mount,
+      patchBundleBytes: String(mount.patchBundleBytes ?? 0),
+      aheadCount: mount.aheadCount ?? 0,
+      behindCount: mount.behindCount ?? 0,
+      changedFiles: (mount.changedFiles ?? []).map((file) => ({
+        ...file, additions: file.additions ?? 0, deletions: file.deletions ?? 0,
+      })),
+      skippedLargeFiles: mount.skippedLargeFiles ?? [],
+      currentWorktreeState: mount.currentWorktreeState ?? 'ARCHIVE_WORKTREE_STATE_UNSPECIFIED',
+    })),
+  };
+}
+
+export async function archiveSessionViaConnect(
+  endpoint: ConnectEndpointConfig, req: ArchiveRequest['archive'],
+): Promise<ArchiveResponse['archive']> {
+  const res = await invokeConnectUnary<typeof req, Partial<ArchiveResponse['archive']>>(
+    endpoint, 'verdor.core.v1.SessionService', 'ArchiveSession', req,
+  );
+  return {
+    session: res.session ? normalizeSessionSummary(res.session) : null,
+    snapshot: normalizeArchiveSnapshot(res.snapshot),
+    worktreeReclaimed: res.worktreeReclaimed ?? false,
+    archivedSubsessionCount: res.archivedSubsessionCount ?? 0,
+  };
+}
+
+export async function unarchiveSessionViaConnect(
+  endpoint: ConnectEndpointConfig, req: ArchiveRequest['unarchive'],
+): Promise<ArchiveResponse['unarchive']> {
+  const res = await invokeConnectUnary<typeof req, Partial<ArchiveResponse['unarchive']>>(
+    endpoint, 'verdor.core.v1.SessionService', 'UnarchiveSession', req,
+  );
+  return {
+    session: res.session ? normalizeSessionSummary(res.session) : null,
+    appliedRecoveryMode: res.appliedRecoveryMode ?? 'ARCHIVE_RECOVERY_MODE_UNSPECIFIED',
+    recoveredWorktreePath: res.recoveredWorktreePath ?? '',
+    conflictFiles: res.conflictFiles ?? [],
+  };
+}
+
+export async function getSessionArchiveSnapshotViaConnect(
+  endpoint: ConnectEndpointConfig, req: ArchiveRequest['snapshot'],
+): Promise<ArchiveResponse['snapshot']> {
+  const res = await invokeConnectUnary<typeof req, Partial<ArchiveResponse['snapshot']>>(
+    endpoint, 'verdor.core.v1.SessionService', 'GetSessionArchiveSnapshot', req,
+  );
+  return {
+    snapshot: normalizeArchiveSnapshot(res.snapshot),
+    reclaimSupported: res.reclaimSupported === true,
+    committedPatches: res.committedPatches ?? {},
+    uncommittedPatches: res.uncommittedPatches ?? {},
+  };
+}
+
+export async function reclaimArchivedWorktreeViaConnect(
+  endpoint: ConnectEndpointConfig, req: ArchiveRequest['reclaim'],
+): Promise<ArchiveResponse['reclaim']> {
+  const res = await invokeConnectUnary<typeof req, Partial<ArchiveResponse['reclaim']>>(
+    endpoint, 'verdor.core.v1.SessionService', 'ReclaimArchivedWorktree', req,
+  );
+  return {
+    session: res.session ? normalizeSessionSummary(res.session) : null,
+    reclaimed: res.reclaimed ?? false,
+    freedWorktreeCount: String(res.freedWorktreeCount ?? 0),
+  };
 }
 
 /** 拉取指定会话的近期消息历史窗口与近期流事件快照，并对全部 `repeated` 与 `PendingApproval` 归一化。 @internal */
@@ -514,7 +613,17 @@ export async function deleteSessionViaConnect(
   endpoint: ConnectEndpointConfig,
   req: { sessionId: string; cleanupWorktree?: boolean; forceDirtyWorktree?: boolean },
 ): Promise<DeleteSessionResponse__Output> {
-  return invokeConnectUnary(endpoint, 'verdor.core.v1.SessionService', 'DeleteSession', req);
+  const res = await invokeConnectUnary<typeof req, Partial<DeleteSessionResponse__Output>>(
+    endpoint, 'verdor.core.v1.SessionService', 'DeleteSession', req,
+  );
+  return {
+    deleted: res.deleted ?? false,
+    worktreeRemoved: res.worktreeRemoved ?? false,
+    killedTaskCount: res.killedTaskCount ?? 0,
+    externalPurgeStatus: res.externalPurgeStatus ?? 'EXTERNAL_PURGE_STATUS_UNSPECIFIED',
+    purgedExternalCount: res.purgedExternalCount ?? 0,
+    queuedExternalCount: res.queuedExternalCount ?? 0,
+  };
 }
 
 /** 向远端会话发送控制或对话指令。 @internal */
@@ -1267,6 +1376,7 @@ export async function updateSettingsViaConnect(
     ...(req.hubEndpoint !== undefined ? { hubEndpoint: req.hubEndpoint } : {}),
     ...(req.socketPath !== undefined ? { socketPath: req.socketPath } : {}),
     ...(req.updateChannel !== undefined ? { updateChannel: req.updateChannel } : {}),
+    ...archiveSettingsPatch(req),
     ...(req.maxRollbackCheckpoints !== undefined
       ? { maxRollbackCheckpoints: req.maxRollbackCheckpoints }
       : {}),
@@ -1834,6 +1944,17 @@ export async function getProjectViaConnect(
   return normalizeConnectProjectSummary(res.project);
 }
 
+export async function unarchiveProjectViaConnect(
+  endpoint: ConnectEndpointConfig,
+  projectId: string,
+): Promise<ProjectSummary__Output> {
+  const res = await invokeConnectUnary<{ projectId: string }, { project?: ProjectSummary__Output }>(
+    endpoint, 'verdor.core.v1.ProjectService', 'UnarchiveProject', { projectId },
+  );
+  if (!res.project) throw new Error(`UnarchiveProject 返回空项目信息 (${projectId})`);
+  return normalizeConnectProjectSummary(res.project);
+}
+
 /** 归档或删除远端节点指定虚拟项目。 @internal */
 export async function deleteProjectViaConnect(
   endpoint: ConnectEndpointConfig,
@@ -1852,6 +1973,7 @@ export async function deleteProjectViaConnect(
 function normalizeConnectProjectSummary(project: ProjectSummary__Output): ProjectSummary__Output {
   return {
     ...project,
+    archivedUnixMs: String(project.archivedUnixMs ?? 0),
     mounts: Array.isArray(project.mounts) ? project.mounts : [],
   };
 }

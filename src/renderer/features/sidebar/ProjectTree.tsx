@@ -1,3 +1,6 @@
+import { Archive } from 'lucide-react';
+import { useArchiveActions } from '@/features/archive/ArchiveProvider';
+import { useArchiveStore } from '@/stores/archive.store';
 import * as React from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import {
@@ -110,6 +113,8 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
 }) => {
   const navigate = useNavigate();
 
+  const { archive } = useArchiveActions();
+  const archiveSupported = useArchiveStore((s) => s.supported);
   const sessions = useSessionStore((s) => s.sessions);
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
   const activeTurn = useSessionStore((s) => s.activeTurn);
@@ -411,6 +416,13 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                   )}
 
                   <div className="flex items-center gap-1.5">
+                    {section.id === 'earlier' && archiveSupported && (
+                      <button type="button" title="归档本组非置顶对话" aria-label="归档本组非置顶对话"
+                        className="cursor-pointer rounded p-1 hover:bg-sidebar-accent"
+                        onClick={() => void archive(section.items.map((item) => item.session), true)}>
+                        <Archive className="size-3.5" strokeWidth={1.75} />
+                      </button>
+                    )}
                     {section.id === 'completed_unread' ? (
                       <button
                         type="button"

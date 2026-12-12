@@ -5,6 +5,8 @@
 import * as React from 'react';
 import { Outlet, useLocation, useNavigate } from '@tanstack/react-router';
 import { AnimatePresence, m, type Transition } from 'motion/react';
+import { useArchiveStore } from '@/stores/archive.store';
+import { ArchiveProvider } from '@/features/archive/ArchiveProvider';
 import { CommandPalette } from '@/components/common/CommandPalette';
 import { ToastViewport } from '@/components/common/ToastViewport';
 import { Drawer, DrawerContent, DrawerTitle } from '@/components/ui/drawer';
@@ -148,6 +150,9 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   const customKeybindings = useUiStore((s) => s.customKeybindings);
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
   const loadingSnapshot = useSessionStore((s) => s.loadingSnapshot);
+  const archivedItems = useArchiveStore((s) => s.items);
+  const archivedView = useSessionStore((s) => Number(s.view.session?.archivedUnixMs) > 0);
+  const viewingHistory = archivedView || archivedItems.some((item) => item.sessionId === activeSessionId);
 
   // 若当前处于某个会话路由下且该会话刚被删除/已失效，自动将路由迁回父会话或默认欢迎页，防止残留旧对话界面或重入 NOT_FOUND。
   React.useEffect(() => {
@@ -155,7 +160,8 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
     if (!match || loadingSnapshot) return;
     const routeNodeId = decodeURIComponent(match[1]);
     const routeSessionId = decodeURIComponent(match[2]);
-    if (activeSessionId === routeSessionId || !isSessionRecentlyDeleted(routeSessionId)) {
+    const inactiveArchive = !activeSessionId && archivedItems.some((item) => item.sessionId === routeSessionId);
+    if (activeSessionId === routeSessionId || (!inactiveArchive && !isSessionRecentlyDeleted(routeSessionId))) {
       return;
     }
     if (activeSessionId) {
@@ -172,7 +178,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
       params: { nodeId: routeNodeId },
       replace: true,
     });
-  }, [activeSessionId, loadingSnapshot, location.pathname, navigate]);
+  }, [activeSessionId, archivedItems, loadingSnapshot, location.pathname, navigate]);
 
   // 注册工作台全局快捷键与单层 Escape 逐层退出栈（design/0007 §2，实时响应自定义键位覆盖）。
   React.useEffect(() => {
@@ -323,6 +329,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   // 未开启对话（欢迎空态/新对话草稿页）及独立全屏页/市场画布禁止展示与挂载右侧协作面板。
   const rightSideRouteVisible =
     isSessionRoute &&
+    !viewingHistory &&
     !isFullWorkspaceRoute &&
     !isSettingsRoute &&
     !isMarketRoute &&
@@ -418,6 +425,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   const sidebarSlideOffset = -(sidebarWidth + FLOATING_EDGE_GAP + 14);
 
   return (
+    <ArchiveProvider>
     <div
       data-slot="workbench-shell"
       data-mobile-viewport={isMobileViewport ? 'true' : 'false'}
@@ -529,6 +537,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
       <DiagnosticsModal />
       <ToastViewport />
     </div>
+    </ArchiveProvider>
   );
 };
 WorkbenchShell.displayName = 'WorkbenchShell';

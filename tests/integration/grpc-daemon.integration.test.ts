@@ -215,6 +215,33 @@ describe('VerdorDesktop v1 real VerdorDaemon 3-mode integration', () => {
     }
   });
 
+  it('archives a real Pi session and restores its original activity time', async () => {
+    const manager = new ConnectionManager({ homeDir: isolatedHome, daemonBinaryPath: daemonBin });
+    try {
+      await manager.connect({ mode: 'persistent', autoStart: false });
+      const bridge = manager.getBridge();
+      const session = await bridge.createSession({
+        harnessKind: 'HARNESS_KIND_PI', providerId: 'pi', workspaceRoot: workspaceDir,
+      });
+      const sessionId = session.sessionId;
+      const archived = await bridge.archiveSession({ sessionId });
+      expect(Number(archived.session?.archivedUnixMs)).toBeGreaterThan(0);
+      expect(archived.worktreeReclaimed).toBe(false);
+      expect((await bridge.listSessionsPage({})).sessions.some((s) => s.sessionId === sessionId)).toBe(false);
+      const history = await bridge.listSessionsPage({ archiveFilter: 'SESSION_ARCHIVE_FILTER_ONLY' });
+      expect(history.archiveSupported).toBe(true);
+      expect(history.sessions.some((s) => s.sessionId === sessionId)).toBe(true);
+      const snapshot = await bridge.getSessionArchiveSnapshot({ sessionId });
+      expect(snapshot.snapshot?.sessionId).toBe(sessionId);
+      const restored = await bridge.unarchiveSession({ sessionId });
+      expect(restored.session?.updatedUnixMs).toBe(archived.session?.updatedUnixMs);
+      expect(Number(restored.session?.archivedUnixMs)).toBe(0);
+      await bridge.deleteSession({ sessionId });
+    } finally {
+      await manager.disconnect();
+    }
+  });
+
   it('workspace presets: mix overlapping groups and an outside project without changing existing mounts', async () => {
     const manager = new ConnectionManager({ homeDir: isolatedHome, daemonBinaryPath: daemonBin });
     try {

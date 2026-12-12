@@ -70,6 +70,9 @@ export function registerProjectIpc(manager: ConnectionManager): string[] {
   ipcMain.handle(IPC_INVOKE.projectList, (_evt, req?: ListProjectsInput) =>
     bridge.listProjects(req),
   );
+  ipcMain.handle(IPC_INVOKE.projectUnarchive, (_evt, projectId: string) =>
+    bridge.unarchiveProject(projectId),
+  );
   ipcMain.handle(IPC_INVOKE.projectGet, (_evt, projectId: string) =>
     bridge.getProject(projectId),
   );
@@ -104,6 +107,7 @@ export function registerProjectIpc(manager: ConnectionManager): string[] {
     IPC_INVOKE.projectCreate,
     IPC_INVOKE.projectList,
     IPC_INVOKE.projectGet,
+    IPC_INVOKE.projectUnarchive,
     IPC_INVOKE.projectDelete,
     IPC_INVOKE.projectAttachMount,
     IPC_INVOKE.projectDetachMount,

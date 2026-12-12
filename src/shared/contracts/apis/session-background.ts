@@ -20,6 +20,8 @@ import type {
   ListSessionForkPointsResponse__Output,
   ListSessionMessagesResponse__Output,
   ListSessionsInput,
+  ArchiveRequest,
+  ArchiveResponse,
   ListTurnCheckpointsInput,
   ListTurnCheckpointsResponse__Output,
   RedoSessionInput,
@@ -52,6 +54,13 @@ export interface SessionDesktopApi {
    * @returns 新建会话的摘要信息
    */
   createSession(req: CreateSessionInput): Promise<SessionSummary__Output>;
+
+  /** 返回分页总数与当前设备归档能力。 */
+  listSessionsPage(req: ListSessionsInput): Promise<ArchiveResponse['list']>;
+  archiveSession(req: ArchiveRequest['archive']): Promise<ArchiveResponse['archive']>;
+  unarchiveSession(req: ArchiveRequest['unarchive']): Promise<ArchiveResponse['unarchive']>;
+  getSessionArchiveSnapshot(req: ArchiveRequest['snapshot']): Promise<ArchiveResponse['snapshot']>;
+  reclaimArchivedWorktree(req: ArchiveRequest['reclaim']): Promise<ArchiveResponse['reclaim']>;
 
   /**
    * 列出当前节点下的会话摘要列表。

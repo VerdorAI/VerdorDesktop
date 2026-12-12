@@ -7,6 +7,8 @@ import type { DeleteProjectRequest } from '../../../shared/gen/verdor/core/v1/De
 import type { DeleteProjectResponse__Output } from '../../../shared/gen/verdor/core/v1/DeleteProjectResponse';
 import type { DetachProjectMountRequest } from '../../../shared/gen/verdor/core/v1/DetachProjectMountRequest';
 import type { DetachProjectMountResponse__Output } from '../../../shared/gen/verdor/core/v1/DetachProjectMountResponse';
+import type { UnarchiveProjectRequest } from '../../../shared/gen/verdor/core/v1/UnarchiveProjectRequest';
+import type { UnarchiveProjectResponse__Output } from '../../../shared/gen/verdor/core/v1/UnarchiveProjectResponse';
 import type { GetProjectRequest } from '../../../shared/gen/verdor/core/v1/GetProjectRequest';
 import type { GetProjectResponse__Output } from '../../../shared/gen/verdor/core/v1/GetProjectResponse';
 import type { ListProjectsRequest } from '../../../shared/gen/verdor/core/v1/ListProjectsRequest';
@@ -287,6 +289,17 @@ export class ProjectRpcService {
     if (!res.project) {
       throw new Error(`GetProject returned empty project for ${projectId}`);
     }
+    return res.project;
+  }
+
+  /** 恢复已归档虚拟项目。 */
+  public async unarchiveProject(projectId: string, nodeId?: string): Promise<ProjectSummary__Output> {
+    const res = await this.invoke<UnarchiveProjectRequest, UnarchiveProjectResponse__Output>(
+      (project) => project.unarchiveProject,
+      { projectId },
+      nodeId,
+    );
+    if (!res.project) throw new Error(`UnarchiveProject 返回空项目信息 (${projectId})`);
     return res.project;
   }
 

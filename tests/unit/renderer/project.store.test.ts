@@ -58,6 +58,7 @@ function makeProject(
     layoutMode:
       overrides.layoutMode ?? (mounts.length === 0 ? 'empty' : mounts.length === 1 ? 'single' : 'multi'),
     projectionDir: overrides.projectionDir ?? `/Users/demo/.verdor/daemon/p/${overrides.projectHash ?? 'a1b2c3d4e5f60708'}`,
+    archivedUnixMs: overrides.archivedUnixMs ?? '0',
     mounts,
     createdUnixMs: overrides.createdUnixMs ?? '1000',
     updatedUnixMs: overrides.updatedUnixMs ?? '1000',
@@ -99,6 +100,9 @@ function makeSession(
     lastReadSeq: overrides.lastReadSeq ?? '0',
     pendingContextDeltaCount: overrides.pendingContextDeltaCount ?? 0,
     pinned: overrides.pinned ?? false,
+    archivedUnixMs: overrides.archivedUnixMs ?? '0',
+    hasArchiveSnapshot: overrides.hasArchiveSnapshot ?? false,
+    archiveWorktreeState: overrides.archiveWorktreeState ?? 'ARCHIVE_WORKTREE_STATE_UNSPECIFIED',
     forkedFromSessionId: overrides.forkedFromSessionId ?? '',
     providerId: overrides.providerId ?? '',
   };

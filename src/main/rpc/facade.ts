@@ -70,6 +70,7 @@ import type {
   ListProjectsResult,
   ListSessionForkPointsResponse__Output,
   ListSessionMessagesResponse__Output,
+  ArchiveRequest,
   ListSessionsInput,
   ListSkillsInput,
   ListTurnCheckpointsInput,
@@ -540,6 +541,27 @@ export class VerdorRpcFacade extends EventEmitter {
     nodeId?: string,
   ): { cancel: () => void } {
     return this.sessionService.createSessionStream(req, onEnvelope, nodeId);
+  }
+
+  /** 返回会话及设备归档能力，旧版数组接口保持不变。 */
+  public listSessionsPage(req: ListSessionsInput, nodeId?: string) {
+    return this.sessionService.listSessionsPage(req, nodeId);
+  }
+
+  public archiveSession(req: ArchiveRequest['archive'], nodeId?: string) {
+    return this.sessionService.archiveSession(req, nodeId);
+  }
+
+  public unarchiveSession(req: ArchiveRequest['unarchive'], nodeId?: string) {
+    return this.sessionService.unarchiveSession(req, nodeId);
+  }
+
+  public getSessionArchiveSnapshot(req: ArchiveRequest['snapshot'], nodeId?: string) {
+    return this.sessionService.getSessionArchiveSnapshot(req, nodeId);
+  }
+
+  public reclaimArchivedWorktree(req: ArchiveRequest['reclaim'], nodeId?: string) {
+    return this.sessionService.reclaimArchivedWorktree(req, nodeId);
   }
 
   /** 列举指定工作区、虚拟项目或父会话（默认 `includeSubsessions: false`）的会话列表，详见 {@link SessionRpcService.listSessions}。 */
@@ -1209,6 +1231,10 @@ export class VerdorRpcFacade extends EventEmitter {
   /** 获取虚拟项目详情，详见 {@link ProjectRpcService.getProject}。 */
   public getProject(projectId: string, nodeId?: string): Promise<ProjectSummary__Output> {
     return this.projectService.getProject(projectId, nodeId);
+  }
+
+  public unarchiveProject(projectId: string, nodeId?: string): Promise<ProjectSummary__Output> {
+    return this.projectService.unarchiveProject(projectId, nodeId);
   }
 
   /** 归档或删除虚拟项目，详见 {@link ProjectRpcService.deleteProject}。 */

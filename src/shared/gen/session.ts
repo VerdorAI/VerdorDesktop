@@ -19,6 +19,12 @@ export interface ProtoGrpcType {
         ApprovalDecisionKind: EnumTypeDefinition
         ApprovalRequestedEvent: MessageTypeDefinition
         ApprovalResolvedEvent: MessageTypeDefinition
+        ArchiveGitFileStat: MessageTypeDefinition
+        ArchiveGitMountSnapshot: MessageTypeDefinition
+        ArchiveRecoveryMode: EnumTypeDefinition
+        ArchiveSessionRequest: MessageTypeDefinition
+        ArchiveSessionResponse: MessageTypeDefinition
+        ArchiveWorktreeState: EnumTypeDefinition
         AttachProjectMountRequest: MessageTypeDefinition
         AttachProjectMountResponse: MessageTypeDefinition
         AttachmentContentBlock: MessageTypeDefinition
@@ -53,6 +59,7 @@ export interface ProtoGrpcType {
         DeleteWorkspacePresetResponse: MessageTypeDefinition
         DetachProjectMountRequest: MessageTypeDefinition
         DetachProjectMountResponse: MessageTypeDefinition
+        ExternalPurgeStatus: EnumTypeDefinition
         ExternalSubagentSnapshot: MessageTypeDefinition
         FollowUpCommand: MessageTypeDefinition
         FollowUpCommittedEvent: MessageTypeDefinition
@@ -60,6 +67,8 @@ export interface ProtoGrpcType {
         ForkSessionResponse: MessageTypeDefinition
         GetProjectRequest: MessageTypeDefinition
         GetProjectResponse: MessageTypeDefinition
+        GetSessionArchiveSnapshotRequest: MessageTypeDefinition
+        GetSessionArchiveSnapshotResponse: MessageTypeDefinition
         GetSessionSnapshotRequest: MessageTypeDefinition
         GetSessionSnapshotResponse: MessageTypeDefinition
         GetTurnCheckpointDiffRequest: MessageTypeDefinition
@@ -101,6 +110,8 @@ export interface ProtoGrpcType {
         ProjectService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_ProjectServiceClient> & { service: _verdor_core_v1_ProjectServiceDefinition }
         ProjectSummary: MessageTypeDefinition
         QueueUpdatedEvent: MessageTypeDefinition
+        ReclaimArchivedWorktreeRequest: MessageTypeDefinition
+        ReclaimArchivedWorktreeResponse: MessageTypeDefinition
         RedoSessionRequest: MessageTypeDefinition
         RedoSessionResponse: MessageTypeDefinition
         RegisterRepoRequest: MessageTypeDefinition
@@ -115,6 +126,8 @@ export interface ProtoGrpcType {
         SaveWorkspacePresetResponse: MessageTypeDefinition
         SendSessionCommandRequest: MessageTypeDefinition
         SendSessionCommandResponse: MessageTypeDefinition
+        SessionArchiveFilter: EnumTypeDefinition
+        SessionArchiveSnapshot: MessageTypeDefinition
         SessionConfigChoice: MessageTypeDefinition
         SessionConfigOption: MessageTypeDefinition
         SessionForkPoint: MessageTypeDefinition
@@ -163,6 +176,10 @@ export interface ProtoGrpcType {
         TurnCheckpointSummary: MessageTypeDefinition
         TurnSettledEvent: MessageTypeDefinition
         TurnStatus: EnumTypeDefinition
+        UnarchiveProjectRequest: MessageTypeDefinition
+        UnarchiveProjectResponse: MessageTypeDefinition
+        UnarchiveSessionRequest: MessageTypeDefinition
+        UnarchiveSessionResponse: MessageTypeDefinition
         UnregisterRepoRequest: MessageTypeDefinition
         UnregisterRepoResponse: MessageTypeDefinition
         UpdateRegisteredRepoRequest: MessageTypeDefinition

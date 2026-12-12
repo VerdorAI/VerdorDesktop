@@ -24,6 +24,7 @@ export const projectApi: DesktopProjectBridge = {
 
   createProject: (req) => ipcRenderer.invoke(IPC_INVOKE.projectCreate, req),
   listProjects: (req) => ipcRenderer.invoke(IPC_INVOKE.projectList, req),
+  unarchiveProject: (projectId) => ipcRenderer.invoke(IPC_INVOKE.projectUnarchive, projectId),
   getProject: (projectId) => ipcRenderer.invoke(IPC_INVOKE.projectGet, projectId),
   deleteProject: (req) => ipcRenderer.invoke(IPC_INVOKE.projectDelete, req),
 

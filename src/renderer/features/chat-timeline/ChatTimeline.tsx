@@ -21,6 +21,7 @@ import { cn } from '@/lib/utils';
 import { isAskUserQuestionToolName } from '@/features/approval/index';
 import { getVerdorClient } from '@/platform';
 import { useConnectionStore } from '@/stores/connection.store';
+import { useArchivedSession } from '@/features/archive/ArchiveSnapshotBanner';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
@@ -94,6 +95,7 @@ export function ChatTimeline({
   const lastError = useSessionStore((s) => s.view.lastError);
   const capabilities = useSessionStore((s) => s.view.capabilities);
   const sessionSummary = useSessionStore((s) => s.view.session);
+  const archived = Boolean(useArchivedSession(activeSessionId, sessionSummary));
   const hasActiveTurn = useSessionStore((s) => Boolean(s.activeTurn));
   const pendingApprovals = useSessionStore((s) => s.view.pendingApprovals);
   const bootstrapRecord = useSessionStore((s) =>
@@ -132,14 +134,14 @@ export function ChatTimeline({
   }, [activeSessionId]);
 
   const canForkSession = React.useMemo(() => {
-    if (!activeSessionId || hasActiveTurn) return false;
+    if (archived || !activeSessionId || hasActiveTurn) return false;
     const matchedHarness = harnesses.find((h) => h.kind === sessionSummary?.harnessKind);
     const target =
       matchedHarness && capabilities
         ? { ...matchedHarness, capabilities }
         : (capabilities ?? matchedHarness ?? null);
     return evaluateHarnessFeature(target, 'sessionFork').supported;
-  }, [activeSessionId, capabilities, harnesses, hasActiveTurn, sessionSummary?.harnessKind]);
+  }, [archived, activeSessionId, capabilities, harnesses, hasActiveTurn, sessionSummary?.harnessKind]);
 
   const handleForkFromTurn = React.useCallback(
     async (turn: TimelineTurn, userText?: string) => {
@@ -185,7 +187,7 @@ export function ChatTimeline({
     [hasActiveTurn, pushToast],
   );
 
-  const effectiveCaps = capabilities ?? sessionSummary?.harnessCapabilities ?? null;
+  const effectiveCaps = archived ? null : capabilities ?? sessionSummary?.harnessCapabilities ?? null;
 
   const canRollbackSession = React.useMemo(() => {
     if (!activeSessionId || hasActiveTurn || pendingApprovals.length > 0) return false;
@@ -504,7 +506,7 @@ export function ChatTimeline({
             canRollback={canRollbackSession}
             canRollbackFiles={canRollbackFilesSession}
             checkpointSummary={checkpointByTurnId.get(turn.turnId) ?? null}
-            onRollbackToTurn={handleRollbackToTurn}
+            onRollbackToTurn={archived ? undefined : handleRollbackToTurn}
             onOpenDiff={onOpenDiff}
             onOpenCheckpoints={onOpenCheckpoints}
           />
@@ -514,6 +516,7 @@ export function ChatTimeline({
     [
       blockedQuestionToolIds,
       canForkSession,
+      archived,
       canRollbackFilesSession,
       canRollbackSession,
       capabilities,
@@ -758,7 +761,7 @@ export function ChatTimeline({
                   canRollback={canRollbackSession}
                   canRollbackFiles={canRollbackFilesSession}
                   checkpointSummary={checkpointByTurnId.get(turn.turnId) ?? null}
-                  onRollbackToTurn={handleRollbackToTurn}
+                  onRollbackToTurn={archived ? undefined : handleRollbackToTurn}
                   onOpenDiff={onOpenDiff}
                   onOpenCheckpoints={onOpenCheckpoints}
                 />

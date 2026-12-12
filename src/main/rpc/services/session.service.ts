@@ -19,6 +19,8 @@ import {
   type GetTurnCheckpointDiffResponse__Output,
   type ListSessionForkPointsResponse__Output,
   type ListSessionMessagesResponse__Output,
+  type ArchiveRequest,
+  type ArchiveResponse,
   type ListSessionsInput,
   type ListTurnCheckpointsInput,
   type ListTurnCheckpointsResponse__Output,
@@ -187,6 +189,14 @@ export class SessionRpcService {
     nodeId?: string,
     projectId = '',
   ): Promise<SessionSummary__Output[]> {
+    return this.listSessionsPage(workspaceRootOrInput, nodeId, projectId).then((page) => page.sessions);
+  }
+
+  public listSessionsPage(
+    workspaceRootOrInput: string | ListSessionsInput,
+    nodeId?: string,
+    projectId = '',
+  ): Promise<ArchiveResponse['list']> {
     const conn = this.pool.require('SessionService', nodeId);
     const req =
       typeof workspaceRootOrInput === 'string'
@@ -205,6 +215,7 @@ export class SessionRpcService {
             includeSubsessions: Boolean(workspaceRootOrInput.includeSubsessions),
             limit: workspaceRootOrInput.limit ?? 200,
             offset: workspaceRootOrInput.offset ?? 0,
+            archiveFilter: workspaceRootOrInput.archiveFilter,
           };
     return new Promise((resolve, reject) => {
       conn.session.listSessions(
@@ -216,10 +227,54 @@ export class SessionRpcService {
             reject(formatGrpcError(err));
             return;
           }
-          resolve((res?.sessions ?? []).map((item) => normalizeSessionSummary(item)));
+          resolve({
+            sessions: (res?.sessions ?? []).map(normalizeSessionSummary),
+            total: res?.total ?? 0,
+            archiveSupported: res?.archiveSupported === true,
+          });
         },
       );
     });
+  }
+
+  private invokeArchive<T>(
+    call: (done: grpc.requestCallback<T>) => void,
+  ): Promise<T> {
+    return new Promise((resolve, reject) => {
+      call((err, res) => {
+        if (err) reject(formatGrpcError(err));
+        else if (!res) reject(new Error('会话归档服务返回空响应'));
+        else resolve(res);
+      });
+    });
+  }
+
+  public archiveSession(req: ArchiveRequest['archive'], nodeId?: string) {
+    const conn = this.pool.require('SessionService', nodeId);
+    return this.invokeArchive<ArchiveResponse['archive']>((done) =>
+      conn.session.archiveSession(req, conn.buildMetadata(), conn.buildCallOptions(), done),
+    );
+  }
+
+  public unarchiveSession(req: ArchiveRequest['unarchive'], nodeId?: string) {
+    const conn = this.pool.require('SessionService', nodeId);
+    return this.invokeArchive<ArchiveResponse['unarchive']>((done) =>
+      conn.session.unarchiveSession(req, conn.buildMetadata(), conn.buildCallOptions(), done),
+    );
+  }
+
+  public getSessionArchiveSnapshot(req: ArchiveRequest['snapshot'], nodeId?: string) {
+    const conn = this.pool.require('SessionService', nodeId);
+    return this.invokeArchive<ArchiveResponse['snapshot']>((done) =>
+      conn.session.getSessionArchiveSnapshot(req, conn.buildMetadata(), conn.buildCallOptions(), done),
+    );
+  }
+
+  public reclaimArchivedWorktree(req: ArchiveRequest['reclaim'], nodeId?: string) {
+    const conn = this.pool.require('SessionService', nodeId);
+    return this.invokeArchive<ArchiveResponse['reclaim']>((done) =>
+      conn.session.reclaimArchivedWorktree(req, conn.buildMetadata(), conn.buildCallOptions(), done),
+    );
   }
 
   /**
@@ -364,6 +419,9 @@ export class SessionRpcService {
               deleted: false,
               worktreeRemoved: false,
               killedTaskCount: 0,
+              externalPurgeStatus: 'EXTERNAL_PURGE_STATUS_UNSPECIFIED',
+              purgedExternalCount: 0,
+              queuedExternalCount: 0,
             },
           );
         },

@@ -42,6 +42,11 @@ export type SessionPreloadApi = Pick<
   | 'createSessionStreamStart'
   | 'createSessionStreamCancel'
   | 'listSessions'
+  | 'listSessionsPage'
+  | 'archiveSession'
+  | 'unarchiveSession'
+  | 'getSessionArchiveSnapshot'
+  | 'reclaimArchivedWorktree'
   | 'getSessionSnapshot'
   | 'clearSessionRecap'
   | 'listSessionMessages'
@@ -78,6 +83,11 @@ export const sessionApi: SessionPreloadApi = {
     ipcRenderer.invoke(IPC_INVOKE.sessionCreateStreamStart, req, requestId),
   createSessionStreamCancel: (requestId: string) =>
     ipcRenderer.invoke(IPC_INVOKE.sessionCreateStreamCancel, requestId),
+  listSessionsPage: (req) => ipcRenderer.invoke(IPC_INVOKE.sessionListPage, req),
+  archiveSession: (req) => ipcRenderer.invoke(IPC_INVOKE.sessionArchive, req),
+  unarchiveSession: (req) => ipcRenderer.invoke(IPC_INVOKE.sessionUnarchive, req),
+  getSessionArchiveSnapshot: (req) => ipcRenderer.invoke(IPC_INVOKE.sessionArchiveSnapshot, req),
+  reclaimArchivedWorktree: (req) => ipcRenderer.invoke(IPC_INVOKE.sessionReclaimWorktree, req),
   listSessions: (workspaceRootOrInput?: string | ListSessionsInput, projectId?: string) =>
     ipcRenderer.invoke(IPC_INVOKE.sessionList, workspaceRootOrInput, projectId),
   getSessionSnapshot: (sessionId: string, recentEventLimit?: number, recentMessageLimit?: number) =>

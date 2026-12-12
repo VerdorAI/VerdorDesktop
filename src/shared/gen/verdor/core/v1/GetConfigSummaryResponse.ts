@@ -27,6 +27,10 @@ export interface GetConfigSummaryResponse {
   'allowBrowserInternalCookies'?: (boolean);
   'customAcpProviders'?: (_verdor_core_v1_CustomAcpProviderSummary)[];
   'bambooAssistanceSupported'?: (boolean);
+  'autoArchiveIdleDays'?: (number);
+  'archivedWorktreeMaxCount'?: (number);
+  'archivedWorktreeTtlDays'?: (number);
+  'archiveSupported'?: (boolean);
 }
 
 export interface GetConfigSummaryResponse__Output {
@@ -50,4 +54,8 @@ export interface GetConfigSummaryResponse__Output {
   'allowBrowserInternalCookies': (boolean);
   'customAcpProviders': (_verdor_core_v1_CustomAcpProviderSummary__Output)[];
   'bambooAssistanceSupported': (boolean);
+  'autoArchiveIdleDays': (number);
+  'archivedWorktreeMaxCount': (number);
+  'archivedWorktreeTtlDays': (number);
+  'archiveSupported': (boolean);
 }

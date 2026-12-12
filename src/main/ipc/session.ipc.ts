@@ -6,6 +6,7 @@ import type {
   CreateSessionStreamEnvelope,
   ForkSessionInput,
   GetTurnCheckpointDiffInput,
+  ArchiveRequest,
   ListSessionsInput,
   ListTurnCheckpointsInput,
   RedoSessionInput,
@@ -93,6 +94,11 @@ export function registerSessionIpc(manager: ConnectionManager): string[] {
       }
     },
   );
+  ipcMain.handle(IPC_INVOKE.sessionListPage, (_evt, req: ListSessionsInput) => bridge.listSessionsPage(req));
+  ipcMain.handle(IPC_INVOKE.sessionArchive, (_evt, req: ArchiveRequest['archive']) => bridge.archiveSession(req));
+  ipcMain.handle(IPC_INVOKE.sessionUnarchive, (_evt, req: ArchiveRequest['unarchive']) => bridge.unarchiveSession(req));
+  ipcMain.handle(IPC_INVOKE.sessionArchiveSnapshot, (_evt, req: ArchiveRequest['snapshot']) => bridge.getSessionArchiveSnapshot(req));
+  ipcMain.handle(IPC_INVOKE.sessionReclaimWorktree, (_evt, req: ArchiveRequest['reclaim']) => bridge.reclaimArchivedWorktree(req));
   ipcMain.handle(
     IPC_INVOKE.sessionList,
     (_evt, workspaceRootOrInput?: string | ListSessionsInput, projectId?: string) =>
@@ -165,6 +171,11 @@ export function registerSessionIpc(manager: ConnectionManager): string[] {
     IPC_INVOKE.sessionCreateStreamStart,
     IPC_INVOKE.sessionCreateStreamCancel,
     IPC_INVOKE.sessionList,
+    IPC_INVOKE.sessionListPage,
+    IPC_INVOKE.sessionArchive,
+    IPC_INVOKE.sessionUnarchive,
+    IPC_INVOKE.sessionArchiveSnapshot,
+    IPC_INVOKE.sessionReclaimWorktree,
     IPC_INVOKE.sessionGetSnapshot,
     IPC_INVOKE.sessionClearRecap,
     IPC_INVOKE.sessionDelete,

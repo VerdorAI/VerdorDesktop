@@ -1,81 +1,86 @@
-/**
- * `[Renderer]` 隔离工作区（Worktree）归档保留策略设置卡（对应 `design/0042` 与 `design/0045`）。
- *
- * @remarks
- * 当目标设备服务尚未开放 Worktree 归档保留字段时，严格遵循 `spec/0007` 与 `design/0041`
- * 零负担原则，直接将控件置为不可用并仅给出简明更新提示，不额外渲染技术告警或兼容统计。
- */
-
+/** 当前设备的隔离工作区保留策略。只保存本次修改的字段，设备回包为准。 */
 import * as React from 'react';
 import { GitBranch } from 'lucide-react';
 import type { GetConfigSummaryResponse__Output } from '@shared/types/index';
 import { getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
+import { useUiStore } from '@/stores/ui.store';
 import { SettingsGroupCard, SettingsRow } from './SettingRow';
 
-// ==============================
-// 导出属性契约与 Worktree 保留策略卡
-// ==============================
-
-/** {@link WorktreeRetentionCard} 组件属性。 */
 export interface WorktreeRetentionCardProps {
-  /** 当前活跃节点稳定键。 */
   readonly nodeKey: string;
-  /** 是否处于跨分组搜索命中高亮态。 */
   readonly focused?: boolean;
 }
 
-interface OptionalWorktreeSummaryFields {
-  readonly archivedWorktreeMaxCount?: number;
-  readonly archivedWorktreeTtlDays?: number;
-}
+type Policy = 'archivedWorktreeMaxCount' | 'archivedWorktreeTtlDays';
 
-/**
- * `[Renderer]` 隔离工作区归档副本保留策略卡。
- */
 export const WorktreeRetentionCard: React.FC<WorktreeRetentionCardProps> = ({
   nodeKey,
   focused = false,
 }) => {
-  const connectionStatus = useConnectionStore((s) => s.connection.status);
-  const isConnected = connectionStatus === 'connected';
-
-  const [maxCount, setMaxCount] = React.useState<number | null>(null);
-  const [ttlDays, setTtlDays] = React.useState<number | null>(null);
-  const requestGenRef = React.useRef(0);
+  const connected = useConnectionStore((s) => s.connection.status === 'connected');
+  const [summary, setSummary] = React.useState<GetConfigSummaryResponse__Output | null>(null);
+  const [saving, setSaving] = React.useState(false);
+  const [status, setStatus] = React.useState('正在读取设备设置');
+  const generation = React.useRef(0);
 
   React.useEffect(() => {
-    if (!isConnected) {
-      setMaxCount(null);
-      setTtlDays(null);
-      return;
-    }
-    const gen = ++requestGenRef.current;
-    void getVerdorClient()
-      .getConfigSummary()
-      .then((summary: GetConfigSummaryResponse__Output) => {
-        if (requestGenRef.current !== gen) return;
-        const ext = summary as GetConfigSummaryResponse__Output & OptionalWorktreeSummaryFields;
-        setMaxCount(
-          typeof ext.archivedWorktreeMaxCount === 'number' ? ext.archivedWorktreeMaxCount : null,
-        );
-        setTtlDays(
-          typeof ext.archivedWorktreeTtlDays === 'number' ? ext.archivedWorktreeTtlDays : null,
-        );
-      })
-      .catch(() => {
-        if (requestGenRef.current !== gen) return;
-        setMaxCount(null);
-        setTtlDays(null);
+    const current = ++generation.current;
+    setSummary(null);
+    setSaving(false);
+    setStatus(connected ? '正在读取设备设置' : '请先连接设备');
+    if (connected) {
+      void getVerdorClient().getConfigSummary().then((value) => {
+        if (current !== generation.current) return;
+        setSummary(value);
+        if (!value.archiveSupported) setStatus('当前设备服务暂不支持此项，请更新服务');
+      }).catch(() => {
+        if (current === generation.current) setStatus('读取设备设置失败，请检查连接');
       });
-  }, [isConnected, nodeKey]);
+    }
+    return () => { ++generation.current; };
+  }, [connected, nodeKey]);
 
-  const supported = isConnected && (maxCount !== null || ttlDays !== null);
+  const supported = connected && summary?.archiveSupported;
+  const save = async (field: Policy, value: number) => {
+    if (!supported || saving || value === summary?.[field]) return;
+    const current = generation.current;
+    setSaving(true);
+    try {
+      const updated = await getVerdorClient().updateSettings({ [field]: value });
+      if (current === generation.current) setSummary(updated);
+    } catch (error) {
+      if (current === generation.current) {
+        useUiStore.getState().pushToast(`更新工作区保留策略失败：${String(error)}`, 'error');
+      }
+    } finally {
+      if (current === generation.current) setSaving(false);
+    }
+  };
+
+  function control(field: Policy, slot: string, label: string, unit: string, options: number[]) {
+    const value = summary?.[field] ?? 0;
+    return (
+      <select
+        data-slot={slot}
+        aria-label={label}
+        className="h-7 rounded-md border border-border bg-background px-2 text-[12px] disabled:text-muted-foreground"
+        disabled={!supported || saving}
+        value={supported ? value : ''}
+        onChange={(event) => void save(field, Number(event.target.value))}
+      >
+        {!supported && <option value="">暂不可用</option>}
+        {[...new Set([...options, value])].sort((a, b) => a - b).map((n) => (
+          <option key={n} value={n}>{n === 0 ? '关闭' : `${n} ${unit}`}</option>
+        ))}
+      </select>
+    );
+  }
 
   return (
     <SettingsGroupCard
       title="隔离工作区保留策略"
-      description="管理并行任务产生的隔离分支副本保留数量与自动清理周期"
+      description="仅回收符合安全条件的已归档隔离工作区，保留 Git 快照"
       rowId="settings-row-worktree-retention"
       focused={focused}
       dataSlot="settings-worktree-retention-card"
@@ -87,34 +92,15 @@ export const WorktreeRetentionCard: React.FC<WorktreeRetentionCardProps> = ({
             <span>已归档隔离工作区上限</span>
           </span>
         }
-        description={
-          supported
-            ? '超出上限时按时间顺序自动清理最早的已归档隔离副本'
-            : '当前设备服务暂不支持自定义此项，更新服务后即可调整'
-        }
+        description={supported ? '超出上限时优先回收最早归档的隔离副本' : status}
       >
-        <span
-          data-slot="settings-worktree-max-count"
-          className="inline-flex h-7 items-center rounded-md border border-border bg-muted/50 px-2.5 font-mono text-[12px] text-muted-foreground tabular"
-        >
-          {supported && maxCount !== null ? `${maxCount} 个` : '暂不可用'}
-        </span>
+        {control('archivedWorktreeMaxCount', 'settings-worktree-max-count', '已归档隔离工作区上限', '个', [0, 5, 10, 15, 20, 30, 50, 100])}
       </SettingsRow>
-
       <SettingsRow
         title="归档副本自动过期天数"
-        description={
-          supported
-            ? '超过指定天数未再访问的已归档隔离工作区将自动回收磁盘空间'
-            : '当前设备服务暂不支持自定义此项，更新服务后即可调整'
-        }
+        description={supported ? '归档满指定天数后自动回收磁盘空间' : status}
       >
-        <span
-          data-slot="settings-worktree-ttl-days"
-          className="inline-flex h-7 items-center rounded-md border border-border bg-muted/50 px-2.5 font-mono text-[12px] text-muted-foreground tabular"
-        >
-          {supported && ttlDays !== null ? `${ttlDays} 天` : '暂不可用'}
-        </span>
+        {control('archivedWorktreeTtlDays', 'settings-worktree-ttl-days', '归档副本自动过期天数', '天', [0, 7, 14, 30, 60, 90])}
       </SettingsRow>
     </SettingsGroupCard>
   );

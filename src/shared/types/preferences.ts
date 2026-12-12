@@ -296,6 +296,16 @@ export interface BambooCapabilitiesInput {
   readonly features?: Record<string, boolean>;
 }
 
+/** 局部更新仅发送显式指定的归档策略；0 表示关闭，不能按真值过滤。 */
+export function archiveSettingsPatch(req: UpdateSettingsInput) {
+  const { autoArchiveIdleDays, archivedWorktreeMaxCount, archivedWorktreeTtlDays } = req;
+  return {
+    ...(autoArchiveIdleDays !== undefined ? { autoArchiveIdleDays } : {}),
+    ...(archivedWorktreeMaxCount !== undefined ? { archivedWorktreeMaxCount } : {}),
+    ...(archivedWorktreeTtlDays !== undefined ? { archivedWorktreeTtlDays } : {}),
+  };
+}
+
 /**
  * 更新守护进程全局设置的请求载荷（`ConfigService.UpdateSettings`）。
  */
@@ -310,6 +320,9 @@ export interface UpdateSettingsInput {
   readonly bambooCapabilities?: BambooCapabilitiesInput | null;
   readonly updateChannel?: string;
   /** 单会话回退检查点保留上限（0..50，不传时保留宿主机原值防 incidents/0008）。 */
+  readonly autoArchiveIdleDays?: 0 | 7 | 14 | 30;
+  readonly archivedWorktreeMaxCount?: number;
+  readonly archivedWorktreeTtlDays?: number;
   readonly maxRollbackCheckpoints?: number;
   /** 是否允许网页预览按精确域名复用内置浏览器 Cookie（默认 `false`）。 */
   readonly allowBrowserInternalCookies?: boolean;
@@ -542,6 +555,10 @@ export function normalizeConfigSummaryResponse(
     bambooCapabilities: normalizeBambooCapabilities(raw?.bambooCapabilities),
     updateChannel: raw?.updateChannel ?? '',
     allowRemoteUpdate: Boolean(raw?.allowRemoteUpdate),
+    archiveSupported: (raw?.archiveSupported ?? rawRecord?.archive_supported) === true,
+    autoArchiveIdleDays: Number(raw?.autoArchiveIdleDays ?? rawRecord?.auto_archive_idle_days ?? 0),
+    archivedWorktreeMaxCount: Number(raw?.archivedWorktreeMaxCount ?? rawRecord?.archived_worktree_max_count ?? 0),
+    archivedWorktreeTtlDays: Number(raw?.archivedWorktreeTtlDays ?? rawRecord?.archived_worktree_ttl_days ?? 0),
     maxRollbackCheckpoints:
       typeof raw?.maxRollbackCheckpoints === 'number'
         ? raw.maxRollbackCheckpoints

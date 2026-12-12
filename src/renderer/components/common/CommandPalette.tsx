@@ -18,6 +18,8 @@ import { formatKeybindingHint } from '@/lib/keybindings';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
+import { defaultFilter } from 'cmdk';
+import { useArchiveStore } from '@/stores/archive.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useTerminalStore } from '@/stores/terminal.store';
 import { useUiStore } from '@/stores/ui.store';
@@ -96,6 +98,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
   const localSessionAliases = useUiStore((s) => s.localSessionAliases);
   const pushToast = useUiStore((s) => s.pushToast);
 
+  const archive = useArchiveStore();
   const sessions = useSessionStore((s) => s.sessions);
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
   const openNewSessionDraft = useSessionStore((s) => s.openNewSessionDraft);
@@ -173,8 +176,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
   }, [isSessionRoute, pushToast, toggleRightSplit]);
 
   const sortedSessions = React.useMemo(
-    () => sortCommandPaletteSessions(sessions, pinnedSessionIds),
-    [sessions, pinnedSessionIds],
+    () => sortCommandPaletteSessions(sessions.filter((s) => !Number(s.archivedUnixMs)), pinnedSessionIds, search.trim() ? sessions.length : 40),
+    [sessions, pinnedSessionIds, search],
   );
 
   const runAndClose = React.useCallback(
@@ -323,6 +326,11 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
 
               <Command
                 loop
+                filter={(value, query, keywords) => {
+                  const archived = value.startsWith('archive:');
+                  const score = defaultFilter(archived ? value.slice(8) : value, query, keywords);
+                  return !score ? 0 : archived ? score / 2 : (1 + score) / 2;
+                }}
                 className="rounded-[inherit] bg-popover [&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground [&_[cmdk-group]]:px-1.5 [&_[cmdk-item]]:relative [&_[cmdk-item]]:pl-3 [&_[cmdk-item]]:pr-2.5 [&_[cmdk-item]]:py-2 [&_[cmdk-item]]:before:pointer-events-none [&_[cmdk-item]]:before:absolute [&_[cmdk-item]]:before:top-1.5 [&_[cmdk-item]]:before:bottom-1.5 [&_[cmdk-item]]:before:left-[2px] [&_[cmdk-item]]:before:w-[2.5px] [&_[cmdk-item]]:before:rounded-full [&_[cmdk-item]]:before:content-[''] [&_[cmdk-item][data-selected=true]]:before:bg-primary"
               >
                 <div className="relative flex items-center">
@@ -366,7 +374,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
                         <CommandItem
                           key={meta.sessionId}
                           value={meta.searchValue}
-                          onSelect={() => handleSelectSession(meta.sessionId)}
+                          onSelect={() => { archive.setViewing(false); handleSelectSession(meta.sessionId); }}
                         >
                           <MessageSquare
                             className={cn(
@@ -390,6 +398,18 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ className }) => 
                     })}
                   </CommandGroup>
 
+                  {archive.supported && search.trim() && (
+                    <CommandGroup heading="已归档对话">
+                      {archive.items.map((session) => {
+                        const meta = resolveCommandSessionMeta(session, localSessionAliases, [], activeSessionId);
+                        return <CommandItem key={session.sessionId} value={`archive:${meta.searchValue} ${session.title} ${session.tags.map((tag) => tag.name).join(' ')}`}
+                          onSelect={() => { archive.setViewing(true); handleSelectSession(session.sessionId); }}>
+                          <span className="truncate">{meta.title}</span>
+                          <span className="ml-auto text-xs text-muted-foreground">已归档 · {meta.projectName}</span>
+                        </CommandItem>;
+                      })}
+                    </CommandGroup>
+                  )}
                   <CommandSeparator />
 
                   {/* 第二组：右侧面板动作 */}

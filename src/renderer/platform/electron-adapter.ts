@@ -121,6 +121,7 @@ import {
   ListPluginsResult,
   ListSessionForkPointsResponse__Output,
   ListSessionMessagesResponse__Output,
+  ArchiveRequest,
   ListSessionsInput,
   ListSkillsInput,
   LocalDaemonProbeResult,
@@ -432,6 +433,26 @@ export class ElectronIpcAdapter implements VerdorClient {
   }
 
   /** 列出当前节点或指定工作区/虚拟项目/父会话下的会话摘要。 */
+  listSessionsPage(req: ListSessionsInput) {
+    return this.bridge.listSessionsPage(req);
+  }
+
+  archiveSession(req: ArchiveRequest['archive']) {
+    return this.bridge.archiveSession(req);
+  }
+
+  unarchiveSession(req: ArchiveRequest['unarchive']) {
+    return this.bridge.unarchiveSession(req);
+  }
+
+  getSessionArchiveSnapshot(req: ArchiveRequest['snapshot']) {
+    return this.bridge.getSessionArchiveSnapshot(req);
+  }
+
+  reclaimArchivedWorktree(req: ArchiveRequest['reclaim']) {
+    return this.bridge.reclaimArchivedWorktree(req);
+  }
+
   listSessions(
     workspaceRootOrInput?: string | ListSessionsInput,
     projectId?: string,

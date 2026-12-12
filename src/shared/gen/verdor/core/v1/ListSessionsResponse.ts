@@ -5,9 +5,11 @@ import type { SessionSummary as _verdor_core_v1_SessionSummary, SessionSummary__
 export interface ListSessionsResponse {
   'sessions'?: (_verdor_core_v1_SessionSummary)[];
   'total'?: (number);
+  'archiveSupported'?: (boolean);
 }
 
 export interface ListSessionsResponse__Output {
   'sessions': (_verdor_core_v1_SessionSummary__Output)[];
   'total': (number);
+  'archiveSupported': (boolean);
 }

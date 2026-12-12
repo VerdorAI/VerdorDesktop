@@ -94,6 +94,9 @@ function makeVirtualSession(
     lastReadSeq: '0',
     pendingContextDeltaCount: 0,
     pinned: false,
+    archivedUnixMs: '0',
+    hasArchiveSnapshot: false,
+    archiveWorktreeState: 'ARCHIVE_WORKTREE_STATE_UNSPECIFIED',
     forkedFromSessionId: '',
     providerId: '',
     ...overrides,
@@ -278,6 +281,7 @@ describe('BUG 0008 · 工作区相对连接、跨挂载路径解析与虚拟文�
     } as never);
 
     const project: ProjectSummary__Output = {
+      archivedUnixMs: '0',
       projectId: 'proj-1',
       projectHash: '310178367b5f5653',
       displayName: 'VerdorAI',
@@ -381,6 +385,7 @@ describe('BUG 0008 · 工作区相对连接、跨挂载路径解析与虚拟文�
 
   it('BUG 0010 · 文件夹链接渲染为 folder 标签且点击项目内目录时展开祖先并在文件树选中（不弹 FilePreviewSheet）', () => {
     const project: ProjectSummary__Output = {
+      archivedUnixMs: '0',
       projectId: 'proj-1',
       projectHash: '310178367b5f5653',
       displayName: 'VerdorAI',

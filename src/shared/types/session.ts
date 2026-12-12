@@ -216,6 +216,7 @@ export interface CreateSessionInput {
  * 分页列举会话摘要的查询过滤条件。
  */
 export interface ListSessionsInput {
+  readonly archiveFilter?: import('../gen/verdor/core/v1/SessionArchiveFilter').SessionArchiveFilter;
   /** 可选工作区根路径过滤。 */
   workspaceRoot?: string;
   /** 可选虚拟项目 ID 过滤。 */
@@ -574,6 +575,9 @@ export function normalizeSessionSummary(
     projectHash: String(rec.projectHash ?? rec.project_hash ?? ''),
     mountedRepos: Array.isArray(rawMounts) ? (rawMounts as SessionSummary__Output['mountedRepos']) : [],
     parentSessionId,
+    archivedUnixMs: String(rec.archivedUnixMs ?? rec.archived_unix_ms ?? '0'),
+    hasArchiveSnapshot: Boolean(rec.hasArchiveSnapshot ?? rec.has_archive_snapshot),
+    archiveWorktreeState: (rec.archiveWorktreeState ?? rec.archive_worktree_state ?? 'ARCHIVE_WORKTREE_STATE_UNSPECIFIED') as SessionSummary__Output['archiveWorktreeState'],
     forkedFromSessionId: String(rec.forkedFromSessionId ?? rec.forked_from_session_id ?? ''),
     subsessionDepth: parsedDepth > 0 ? parsedDepth : parentSessionId ? 1 : 0,
     subsessionState: String(rec.subsessionState ?? rec.subsession_state ?? ''),

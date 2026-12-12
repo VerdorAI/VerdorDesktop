@@ -87,6 +87,9 @@ function makeSessionSummary(id = 'sess-cold-1'): SessionSummary__Output {
     lastReadSeq: '0',
     pendingContextDeltaCount: 0,
     pinned: false,
+    archivedUnixMs: '0',
+    hasArchiveSnapshot: false,
+    archiveWorktreeState: 'ARCHIVE_WORKTREE_STATE_UNSPECIFIED',
     forkedFromSessionId: '',
     providerId: 'antigravity',
   };

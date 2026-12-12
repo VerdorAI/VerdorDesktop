@@ -565,6 +565,10 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
       });
 
       const bambooOptions: SessionConfigOption[] = buildBambooConfigOptionsFromSummary({
+        archiveSupported: false,
+        autoArchiveIdleDays: 0,
+        archivedWorktreeMaxCount: 0,
+        archivedWorktreeTtlDays: 0,
         bambooAssistanceSupported: false,
         defaultProvider: 'anthropic',
         defaultModel: 'claude-sonnet-4-5',
@@ -761,6 +765,9 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
             lastReadSeq: '0',
             pendingContextDeltaCount: 0,
             pinned: false,
+            archivedUnixMs: '0',
+            hasArchiveSnapshot: false,
+            archiveWorktreeState: 'ARCHIVE_WORKTREE_STATE_UNSPECIFIED',
             forkedFromSessionId: '',
             providerId: 'antigravity',
           },
@@ -1068,6 +1075,10 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
 
     it('H04：对话态模型选择器按 session.modelId 初始化且未显式切换时不向 submitTurn 发送模型覆盖', async () => {
       const bambooOptions = buildBambooConfigOptionsFromSummary({
+        archiveSupported: false,
+        autoArchiveIdleDays: 0,
+        archivedWorktreeMaxCount: 0,
+        archivedWorktreeTtlDays: 0,
         bambooAssistanceSupported: false,
         defaultProvider: 'anthropic',
         defaultModel: 'claude-sonnet-4-5',

@@ -73,6 +73,11 @@ export const IPC_INVOKE = {
   sessionCreateStreamCancel: 'verdor:session:create-stream-cancel',
   /** SessionService：查询当前节点或指定工作区下的会话摘要列表。 */
   sessionList: 'verdor:session:list',
+  sessionListPage: 'verdor:session:list-page',
+  sessionArchive: 'verdor:session:archive',
+  sessionUnarchive: 'verdor:session:unarchive',
+  sessionArchiveSnapshot: 'verdor:session:archive-snapshot',
+  sessionReclaimWorktree: 'verdor:session:reclaim-worktree',
   /** SessionService：拉取指定会话的近期消息窗口、待审批项与近期事件快照。 */
   sessionGetSnapshot: 'verdor:session:get-snapshot',
   sessionClearRecap: 'verdor:session:clear-recap',
@@ -288,6 +293,7 @@ export const IPC_INVOKE = {
   /** ProjectService：获取虚拟项目详情与挂载列表。 */
   projectGet: 'verdor:project:get',
   /** ProjectService：归档或删除虚拟项目。 */
+  projectUnarchive: 'verdor:project:unarchive',
   projectDelete: 'verdor:project:delete',
   /** ProjectService：向虚拟项目动态挂载项目库仓库。 */
   projectAttachMount: 'verdor:project:attach-mount',

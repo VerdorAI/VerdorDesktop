@@ -101,6 +101,7 @@ import type {
   ListPluginsResult,
   ListSessionForkPointsResponse__Output,
   ListSessionMessagesResponse__Output,
+  ArchiveRequest,
   ListSessionsInput,
   ListSkillsInput,
   LocalDaemonProbeResult,
@@ -301,6 +302,7 @@ export class WebConnectAdapter implements VerdorClient {
         serviceRpc.addWorkspaceToSessionViaConnect(this.getEndpointConfig(), req),
       createProject: (req) => serviceRpc.createProjectViaConnect(this.getEndpointConfig(), req),
       listProjects: (req) => serviceRpc.listProjectsViaConnect(this.getEndpointConfig(), req),
+      unarchiveProject: (projectId) => serviceRpc.unarchiveProjectViaConnect(this.getEndpointConfig(), projectId),
       getProject: (projectId) => serviceRpc.getProjectViaConnect(this.getEndpointConfig(), projectId),
       deleteProject: (req) => serviceRpc.deleteProjectViaConnect(this.getEndpointConfig(), req),
       attachProjectMount: (req) =>
@@ -659,6 +661,26 @@ export class WebConnectAdapter implements VerdorClient {
   }
 
   /** 列出远端节点的会话摘要列表（默认 `includeSubsessions: false`）。 */
+  listSessionsPage(req: ListSessionsInput) {
+    return serviceRpc.listSessionsPageViaConnect(this.getEndpointConfig(), req);
+  }
+
+  archiveSession(req: ArchiveRequest['archive']) {
+    return serviceRpc.archiveSessionViaConnect(this.getEndpointConfig(), req);
+  }
+
+  unarchiveSession(req: ArchiveRequest['unarchive']) {
+    return serviceRpc.unarchiveSessionViaConnect(this.getEndpointConfig(), req);
+  }
+
+  getSessionArchiveSnapshot(req: ArchiveRequest['snapshot']) {
+    return serviceRpc.getSessionArchiveSnapshotViaConnect(this.getEndpointConfig(), req);
+  }
+
+  reclaimArchivedWorktree(req: ArchiveRequest['reclaim']) {
+    return serviceRpc.reclaimArchivedWorktreeViaConnect(this.getEndpointConfig(), req);
+  }
+
   listSessions(
     workspaceRootOrInput: string | ListSessionsInput = '',
     projectId = '',

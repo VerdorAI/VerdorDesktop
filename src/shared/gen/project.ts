@@ -49,6 +49,8 @@ export interface ProtoGrpcType {
         TranslateProjectPathsRequest: MessageTypeDefinition
         TranslateProjectPathsResponse: MessageTypeDefinition
         TranslatedPathEntry: MessageTypeDefinition
+        UnarchiveProjectRequest: MessageTypeDefinition
+        UnarchiveProjectResponse: MessageTypeDefinition
         UnregisterRepoRequest: MessageTypeDefinition
         UnregisterRepoResponse: MessageTypeDefinition
         UpdateRegisteredRepoRequest: MessageTypeDefinition

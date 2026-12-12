@@ -3,6 +3,8 @@ import type { HarnessKind, TurnAttachmentInput } from '@shared/types/index';
 import type { HarnessCapabilitySummary } from '@/entities/harness/capabilities';
 import { getVerdorClient } from '@/platform/runtime';
 import { useProjectStore } from '@/stores/project.store';
+import { useArchiveActions } from '@/features/archive/ArchiveProvider';
+import { useArchiveStore } from '@/stores/archive.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
@@ -223,6 +225,7 @@ export function useComposerSubmit({
   hasLocalQueue = false,
   onAuthRequired,
 }: UseComposerSubmitOptions): UseComposerSubmitResult {
+  const { restore } = useArchiveActions();
   const activeTurnId = useSessionStore((s) => s.view.activeTurnId);
   const sessionCaps = useSessionStore(
     (s) => s.view.capabilities ?? s.view.session?.harnessCapabilities ?? null,
@@ -320,6 +323,14 @@ export function useComposerSubmit({
         }
         pushToast('已清空当前草稿与附件');
         return 'sent';
+      }
+
+      // 保留原草稿与附件直到恢复成功；切换会话或编辑过草稿则不再发送。
+      if (submitSessionId) {
+        const view = useSessionStore.getState().view.session;
+        const archived = useArchiveStore.getState().items.find((item) => item.sessionId === submitSessionId)
+          ?? (view?.sessionId === submitSessionId && Number(view.archivedUnixMs) ? view : null);
+        if (archived && (!await restore(archived, true) || !matchesDraft())) return 'skipped';
       }
 
       // 0.5 外部附件载体分流与能力校验（不合规或不可达类型诚实拦截，绝不静默丢弃）。
@@ -609,6 +620,7 @@ export function useComposerSubmit({
       submittingLockRef.current = false;
     }
   }, [
+    restore,
     draftMarkup,
     externalFiles,
     isDraftCurrent,

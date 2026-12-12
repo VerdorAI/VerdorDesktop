@@ -10,6 +10,7 @@ import { useBrowserStore } from '@/stores/browser.store';
 import { useConnectionStore } from '@/stores/connection.store';
 import { usePluginStore } from '@/stores/plugin.store';
 import { sanitizeWorkspaceRpcRoot, useProjectStore } from '@/stores/project.store';
+import { useArchiveStore } from '@/stores/archive.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useTerminalStore } from '@/stores/terminal.store';
 import { useUiStore } from '@/stores/ui.store';
@@ -287,6 +288,19 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
 
     const unsubNotice = client.onNotice((frame) => {
       useSessionStore.getState().handleNotice(frame);
+      if (frame.payload === 'sessionChanged' && frame.sessionChanged) {
+        const { action, sessionId } = frame.sessionChanged;
+        const archive = useArchiveStore.getState();
+        if (action === 'archived' && useSessionStore.getState().activeSessionId === sessionId) {
+          useSessionStore.getState().openNewSessionDraft();
+        }
+        if (action === 'archived' || action === 'unarchived' ||
+            archive.items.some((item) => item.sessionId === sessionId)) {
+          void archive.load().catch(() => {
+            useUiStore.getState().pushToast('归档列表刷新失败，请重新加载', 'warning');
+          });
+        }
+      }
       useProjectStore.getState().handleNotice(frame);
       usePluginStore.getState().handleNotice(frame);
       if (frame.payload === 'backgroundTask') {

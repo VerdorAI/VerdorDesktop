@@ -260,6 +260,7 @@ export function extractNodeIdFromPath(pathname: string): string | null {
 export function sortCommandPaletteSessions<TSession extends CommandSessionLike>(
   sessions: readonly TSession[],
   pinnedSessionIds: readonly string[],
+  limit = 40,
 ): TSession[] {
   const pinnedSet = new Set(pinnedSessionIds);
   return [...sessions]
@@ -271,7 +272,7 @@ export function sortCommandPaletteSessions<TSession extends CommandSessionLike>(
       const tb = Number.parseInt(b.updatedUnixMs || b.createdUnixMs || '0', 10) || 0;
       return tb - ta;
     })
-    .slice(0, 40);
+    .slice(0, limit);
 }
 
 /**

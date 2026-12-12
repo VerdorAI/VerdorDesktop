@@ -34,6 +34,8 @@ import type { SwitchMountWorktreeRequest as _verdor_core_v1_SwitchMountWorktreeR
 import type { SwitchMountWorktreeResponse as _verdor_core_v1_SwitchMountWorktreeResponse, SwitchMountWorktreeResponse__Output as _verdor_core_v1_SwitchMountWorktreeResponse__Output } from '../../../verdor/core/v1/SwitchMountWorktreeResponse';
 import type { TranslateProjectPathsRequest as _verdor_core_v1_TranslateProjectPathsRequest, TranslateProjectPathsRequest__Output as _verdor_core_v1_TranslateProjectPathsRequest__Output } from '../../../verdor/core/v1/TranslateProjectPathsRequest';
 import type { TranslateProjectPathsResponse as _verdor_core_v1_TranslateProjectPathsResponse, TranslateProjectPathsResponse__Output as _verdor_core_v1_TranslateProjectPathsResponse__Output } from '../../../verdor/core/v1/TranslateProjectPathsResponse';
+import type { UnarchiveProjectRequest as _verdor_core_v1_UnarchiveProjectRequest, UnarchiveProjectRequest__Output as _verdor_core_v1_UnarchiveProjectRequest__Output } from '../../../verdor/core/v1/UnarchiveProjectRequest';
+import type { UnarchiveProjectResponse as _verdor_core_v1_UnarchiveProjectResponse, UnarchiveProjectResponse__Output as _verdor_core_v1_UnarchiveProjectResponse__Output } from '../../../verdor/core/v1/UnarchiveProjectResponse';
 import type { UnregisterRepoRequest as _verdor_core_v1_UnregisterRepoRequest, UnregisterRepoRequest__Output as _verdor_core_v1_UnregisterRepoRequest__Output } from '../../../verdor/core/v1/UnregisterRepoRequest';
 import type { UnregisterRepoResponse as _verdor_core_v1_UnregisterRepoResponse, UnregisterRepoResponse__Output as _verdor_core_v1_UnregisterRepoResponse__Output } from '../../../verdor/core/v1/UnregisterRepoResponse';
 import type { UpdateRegisteredRepoRequest as _verdor_core_v1_UpdateRegisteredRepoRequest, UpdateRegisteredRepoRequest__Output as _verdor_core_v1_UpdateRegisteredRepoRequest__Output } from '../../../verdor/core/v1/UpdateRegisteredRepoRequest';
@@ -184,6 +186,15 @@ export interface ProjectServiceClient extends grpc.Client {
   translateProjectPaths(argument: _verdor_core_v1_TranslateProjectPathsRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_TranslateProjectPathsResponse__Output>): grpc.ClientUnaryCall;
   translateProjectPaths(argument: _verdor_core_v1_TranslateProjectPathsRequest, callback: grpc.requestCallback<_verdor_core_v1_TranslateProjectPathsResponse__Output>): grpc.ClientUnaryCall;
   
+  UnarchiveProject(argument: _verdor_core_v1_UnarchiveProjectRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_UnarchiveProjectResponse__Output>): grpc.ClientUnaryCall;
+  UnarchiveProject(argument: _verdor_core_v1_UnarchiveProjectRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_UnarchiveProjectResponse__Output>): grpc.ClientUnaryCall;
+  UnarchiveProject(argument: _verdor_core_v1_UnarchiveProjectRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_UnarchiveProjectResponse__Output>): grpc.ClientUnaryCall;
+  UnarchiveProject(argument: _verdor_core_v1_UnarchiveProjectRequest, callback: grpc.requestCallback<_verdor_core_v1_UnarchiveProjectResponse__Output>): grpc.ClientUnaryCall;
+  unarchiveProject(argument: _verdor_core_v1_UnarchiveProjectRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_UnarchiveProjectResponse__Output>): grpc.ClientUnaryCall;
+  unarchiveProject(argument: _verdor_core_v1_UnarchiveProjectRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_UnarchiveProjectResponse__Output>): grpc.ClientUnaryCall;
+  unarchiveProject(argument: _verdor_core_v1_UnarchiveProjectRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_UnarchiveProjectResponse__Output>): grpc.ClientUnaryCall;
+  unarchiveProject(argument: _verdor_core_v1_UnarchiveProjectRequest, callback: grpc.requestCallback<_verdor_core_v1_UnarchiveProjectResponse__Output>): grpc.ClientUnaryCall;
+  
   UnregisterRepo(argument: _verdor_core_v1_UnregisterRepoRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_UnregisterRepoResponse__Output>): grpc.ClientUnaryCall;
   UnregisterRepo(argument: _verdor_core_v1_UnregisterRepoRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_UnregisterRepoResponse__Output>): grpc.ClientUnaryCall;
   UnregisterRepo(argument: _verdor_core_v1_UnregisterRepoRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_UnregisterRepoResponse__Output>): grpc.ClientUnaryCall;
@@ -237,6 +248,8 @@ export interface ProjectServiceHandlers extends grpc.UntypedServiceImplementatio
   
   TranslateProjectPaths: grpc.handleUnaryCall<_verdor_core_v1_TranslateProjectPathsRequest__Output, _verdor_core_v1_TranslateProjectPathsResponse>;
   
+  UnarchiveProject: grpc.handleUnaryCall<_verdor_core_v1_UnarchiveProjectRequest__Output, _verdor_core_v1_UnarchiveProjectResponse>;
+  
   UnregisterRepo: grpc.handleUnaryCall<_verdor_core_v1_UnregisterRepoRequest__Output, _verdor_core_v1_UnregisterRepoResponse>;
   
   UpdateRegisteredRepo: grpc.handleUnaryCall<_verdor_core_v1_UpdateRegisteredRepoRequest__Output, _verdor_core_v1_UpdateRegisteredRepoResponse>;
@@ -260,6 +273,7 @@ export interface ProjectServiceDefinition extends grpc.ServiceDefinition {
   SuggestRepoName: MethodDefinition<_verdor_core_v1_SuggestRepoNameRequest, _verdor_core_v1_SuggestRepoNameResponse, _verdor_core_v1_SuggestRepoNameRequest__Output, _verdor_core_v1_SuggestRepoNameResponse__Output>
   SwitchMountWorktree: MethodDefinition<_verdor_core_v1_SwitchMountWorktreeRequest, _verdor_core_v1_SwitchMountWorktreeResponse, _verdor_core_v1_SwitchMountWorktreeRequest__Output, _verdor_core_v1_SwitchMountWorktreeResponse__Output>
   TranslateProjectPaths: MethodDefinition<_verdor_core_v1_TranslateProjectPathsRequest, _verdor_core_v1_TranslateProjectPathsResponse, _verdor_core_v1_TranslateProjectPathsRequest__Output, _verdor_core_v1_TranslateProjectPathsResponse__Output>
+  UnarchiveProject: MethodDefinition<_verdor_core_v1_UnarchiveProjectRequest, _verdor_core_v1_UnarchiveProjectResponse, _verdor_core_v1_UnarchiveProjectRequest__Output, _verdor_core_v1_UnarchiveProjectResponse__Output>
   UnregisterRepo: MethodDefinition<_verdor_core_v1_UnregisterRepoRequest, _verdor_core_v1_UnregisterRepoResponse, _verdor_core_v1_UnregisterRepoRequest__Output, _verdor_core_v1_UnregisterRepoResponse__Output>
   UpdateRegisteredRepo: MethodDefinition<_verdor_core_v1_UpdateRegisteredRepoRequest, _verdor_core_v1_UpdateRegisteredRepoResponse, _verdor_core_v1_UpdateRegisteredRepoRequest__Output, _verdor_core_v1_UpdateRegisteredRepoResponse__Output>
 }

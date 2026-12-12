@@ -43,6 +43,7 @@ import {
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
+import { ArchiveSnapshotBanner, useArchivedSession } from '@/features/archive/ArchiveSnapshotBanner';
 import { ChatTimeline } from './ChatTimeline';
 import { RepoRenameProposal } from './RepoRenameProposal';
 import { SubagentConversationView } from './SubagentConversationView';
@@ -230,6 +231,7 @@ export function SessionChatPage({
   const { floatingBoardColumnReservePx } = useWorkbenchCorridor();
 
   const effectiveSessionId = sessionId ?? activeSessionId;
+  const archived = useArchivedSession(effectiveSessionId, sessionSummary);
   const sessionKey = (effectiveSessionId || '').trim();
   const subSessionsForCurrent = useSessionStore((s) =>
     sessionKey ? s.subSessionsByParentId[sessionKey] : undefined,
@@ -865,14 +867,15 @@ export function SessionChatPage({
             <TelemetryCapsule planEntries={resolvedPlanEntries} style={telemetryReserveStyle} />
           ) : null}
 
-          {effectiveSessionId && sessionSummary?.harnessKind === 'HARNESS_KIND_BAMBOO' && !isViewingSubSession ? (
+          {archived && <ArchiveSnapshotBanner key={`${archived.sessionId}:${archived.archivedUnixMs}:${archived.archiveWorktreeState}`} session={archived} />}
+          {!archived && effectiveSessionId && sessionSummary?.harnessKind === 'HARNESS_KIND_BAMBOO' && !isViewingSubSession ? (
             <RepoRenameProposal key={effectiveSessionId} sessionId={effectiveSessionId} />
           ) : null}
           <ChatTimeline
             hasFloatingPlan={chatStageStyle === 'precision-workbench'}
             columnBoardReservePx={floatingBoardColumnReservePx}
-            onOpenDiff={onOpenDiff}
-            onOpenCheckpoints={onOpenCheckpoints}
+            onOpenDiff={archived ? undefined : onOpenDiff}
+            onOpenCheckpoints={archived ? undefined : onOpenCheckpoints}
           />
 
           <ComposerBar
@@ -887,9 +890,9 @@ export function SessionChatPage({
             hasLocalQueue={hasLocalQueue || hasRemoteQueue}
             onLocalQueueEnqueue={handleLocalQueueEnqueue}
             onAuthRequired={handleAuthRequired}
-            topDockSlot={combinedTopDockSlot}
+            topDockSlot={archived ? null : combinedTopDockSlot}
             workRimSlot={
-              rimPendingApprovals.length > 0 ? (
+              archived ? null : rimPendingApprovals.length > 0 ? (
                 <ApprovalDock approvals={rimPendingApprovals} variant="rim" />
               ) : subSessionRedirectApprovalCount > 0 ? (
                 <DockedRim
