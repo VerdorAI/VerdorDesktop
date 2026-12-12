@@ -45,6 +45,8 @@ import { useUiStore } from '@/stores/ui.store';
 
 export interface ExternalPluginImportDialogProps {
   readonly open: boolean;
+  /** MCP 与技能页直达来源表单，其他入口默认扫描本机已装插件。 */
+  readonly initialTab?: ImportTabMode;
   readonly onOpenChange: (open: boolean) => void;
   readonly onInstalled?: () => void;
 }
@@ -98,6 +100,7 @@ function renderCompatIcon(status: ImportCompatibilityStatusDto): React.ReactNode
 
 export const ExternalPluginImportDialog: React.FC<ExternalPluginImportDialogProps> = ({
   open,
+  initialTab = 'local',
   onOpenChange,
   onInstalled,
 }) => {
@@ -112,7 +115,7 @@ export const ExternalPluginImportDialog: React.FC<ExternalPluginImportDialogProp
   const installExternalPlugin = usePluginStore((s) => s.installExternalPlugin);
   const pushToast = useUiStore((s) => s.pushToast);
 
-  const [tab, setTab] = React.useState<ImportTabMode>('local');
+  const [tab, setTab] = React.useState<ImportTabMode>(initialTab);
   const [scanning, setScanning] = React.useState(false);
   const [scanError, setScanError] = React.useState<string | null>(null);
   const [candidates, setCandidates] = React.useState<ExternalPluginCandidateDto[]>([]);
@@ -158,12 +161,24 @@ export const ExternalPluginImportDialog: React.FC<ExternalPluginImportDialogProp
 
   React.useEffect(() => {
     if (!open) return;
-    void runLocalScan();
+    if (tab === 'local') void runLocalScan();
     return () => {
       scanGenRef.current += 1;
       inspectGenRef.current += 1;
     };
-  }, [open, nodeKey, runLocalScan]);
+  }, [open, nodeKey, runLocalScan, tab]);
+
+  const selectTab = (next: ImportTabMode) => {
+    if (next !== tab) {
+      setInspecting(false);
+      setSourceKind('local_path');
+      setLocationInput('');
+      setSelectorInput('');
+    }
+    setInspectError(null);
+    setInspection(null);
+    setTab(next);
+  };
 
   const handleInspect = React.useCallback(
     async (
@@ -298,10 +313,7 @@ export const ExternalPluginImportDialog: React.FC<ExternalPluginImportDialogProp
                 <div className="inline-flex rounded-lg border border-border bg-background p-0.5">
                   <button
                     type="button"
-                    onClick={() => {
-                      setTab('local');
-                      setInspection(null);
-                    }}
+                    onClick={() => selectTab('local')}
                     className={cn(
                       'rounded-md px-3 py-1 text-[12px] font-medium transition-colors',
                       tab === 'local'
@@ -313,10 +325,7 @@ export const ExternalPluginImportDialog: React.FC<ExternalPluginImportDialogProp
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      setTab('source');
-                      setInspection(null);
-                    }}
+                    onClick={() => selectTab('source')}
                     className={cn(
                       'rounded-md px-3 py-1 text-[12px] font-medium transition-colors',
                       tab === 'source'
@@ -346,6 +355,14 @@ export const ExternalPluginImportDialog: React.FC<ExternalPluginImportDialogProp
 
               {/* 主内容区 */}
               <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+                {inspectError ? (
+                  <div
+                    role="alert"
+                    className="mb-3 rounded-lg border border-destructive/35 bg-destructive/10 px-3 py-2 text-[12px] text-destructive"
+                  >
+                    探测失败：{presentError(inspectError).message}
+                  </div>
+                ) : null}
                 {inspection ? (
                   <div className="space-y-4">
                     <div className="flex items-center justify-between gap-2">
@@ -692,11 +709,6 @@ export const ExternalPluginImportDialog: React.FC<ExternalPluginImportDialogProp
                         className="h-9 rounded-md border border-border bg-background px-3 font-mono text-[12px] text-foreground focus:border-primary focus:outline-none"
                       />
                     </div>
-                    {inspectError ? (
-                      <div className="rounded-lg border border-destructive/35 bg-destructive/10 px-3 py-2 text-[12px] text-destructive">
-                        探测失败：{presentError(inspectError).message}
-                      </div>
-                    ) : null}
                     <div className="pt-1">
                       <Button
                         disabled={inspecting || !locationInput.trim()}

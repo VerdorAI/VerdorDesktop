@@ -189,6 +189,26 @@ describe('Market 辅助语义映射与 Store 行为', () => {
     expect(html).toContain('data-slot="market-discover-unimplemented"');
   });
 
+  function renderInstalledTab(activeTab: 'mcp' | 'skills') {
+    return renderToStaticMarkup(
+      React.createElement(MarketInstalledView, {
+        activeTab,
+        onChangeTab: vi.fn(),
+        selection: null,
+        onSelect: vi.fn(),
+        onOpenExternalImport: vi.fn(),
+        workspaceRoot: '',
+      }),
+    );
+  }
+
+  it.each(['mcp', 'skills'] as const)('%s 空列表仍可从 Git 或本地导入', (activeTab) => {
+    const html = renderInstalledTab(activeTab);
+    expect(html).toContain('data-slot="market-installed-import-source"');
+    expect(html).toContain('从 Git 或本地导入');
+    if (activeTab === 'mcp') expect(html).toContain('data-slot="market-empty-add-mcp-btn"');
+  });
+
   it('MarketDiscoverView / MarketInstalledView / MarketSourcesView 正常渲染真实列表数据', () => {
     useMarketStore.setState({
       sources: [
@@ -272,19 +292,15 @@ describe('Market 辅助语义映射与 Store 行为', () => {
     expect(discoverHtml).toContain('官方');
     expect(discoverHtml).toContain('T1 远程');
 
-    const installedMcpHtml = renderToStaticMarkup(
-      React.createElement(MarketInstalledView, {
-        activeTab: 'mcp',
-        onChangeTab: vi.fn(),
-        selection: null,
-        onSelect: vi.fn(),
-        onOpenExternalImport: vi.fn(),
-        workspaceRoot: '',
-      }),
-    );
+    const installedMcpHtml = renderInstalledTab('mcp');
     expect(installedMcpHtml).toContain('linear-mcp');
     expect(installedMcpHtml).toContain('已连接');
     expect(installedMcpHtml).toContain('6 个可用工具');
+    expect(installedMcpHtml).toContain('data-slot="market-installed-import-source"');
+
+    const installedSkillsHtml = renderInstalledTab('skills');
+    expect(installedSkillsHtml).toContain('go-doc');
+    expect(installedSkillsHtml).toContain('data-slot="market-installed-import-source"');
 
     const sourcesHtml = renderToStaticMarkup(
       React.createElement(MarketSourcesView, {

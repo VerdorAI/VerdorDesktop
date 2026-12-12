@@ -643,16 +643,20 @@ export const MarketCanvas: React.FC = () => {
         ) : null}
       </AnimatePresence>
 
-      {/* 外部插件导入模态窗（从设置完整迁移至市场画布） */}
-      <ExternalPluginImportDialog
-        open={importDialogOpen}
-        onOpenChange={setImportDialogOpen}
-        onInstalled={() => {
-          void refreshPlugins(activeWorkspaceRoot);
-          void loadMcpServers();
-          void loadSkills(activeWorkspaceRoot);
-        }}
-      />
+      {/* 每次导入独立预览，避免跨设备或重开时沿用上次的路径、授权和环境变量。 */}
+      {importDialogOpen ? (
+        <ExternalPluginImportDialog
+          key={nodeKey}
+          open
+          initialTab={primaryView === 'installed' && installedTab !== 'plugins' ? 'source' : 'local'}
+          onOpenChange={setImportDialogOpen}
+          onInstalled={() => {
+            void refreshPlugins(activeWorkspaceRoot);
+            void loadMcpServers();
+            void loadSkills(activeWorkspaceRoot);
+          }}
+        />
+      ) : null}
     </div>
   );
 };

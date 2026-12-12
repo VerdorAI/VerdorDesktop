@@ -238,7 +238,19 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
           })}
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {activeTab !== 'plugins' ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              data-slot="market-installed-import-source"
+              onClick={onOpenExternalImport}
+            >
+              <Download className="size-3.5" strokeWidth={1.75} />
+              <span>从 Git 或本地导入</span>
+            </Button>
+          ) : null}
           {activeTab === 'plugins' ? (
             <>
               <AsyncActionButton
@@ -469,7 +481,7 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
               bordered
               icon={<Plug className="size-5 text-primary" strokeWidth={1.75} />}
               title="尚未接入任何 MCP 工具服务"
-              description="你可以在「发现」中安装现成的 MCP 扩展，或直接手动添加一个自定义 MCP 服务。"
+              description="你可以从 Git 仓库或本地目录导入 MCP 服务，也可以从市场安装或手动添加。"
               action={
                 <Button
                   type="button"
@@ -612,7 +624,7 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
               bordered
               icon={<BookOpen className="size-5 text-primary" strokeWidth={1.75} />}
               title="当前尚未发现托管技能"
-              description="从市场安装技能包或在工作区添加技能说明后，所有对话均可按需调用。"
+              description="你可以从 Git 仓库或本地目录导入技能，也可以从市场安装技能包或在工作区添加技能说明。"
             />
           ) : (
             skillGroups.map((group) => (
