@@ -178,18 +178,9 @@ export function dispatchSessionFrameEvent(
       }));
     }
 
-    case 'followUpCommitted': {
-      const ev = frame.followUpCommitted;
-      if (!ev) return prev;
-      return appendActiveTurnItem(prev, turnId, ts, nextLatestSeq, (resolvedTurnId) => ({
-        id: `followup-${seq}`,
-        kind: 'follow_up',
-        turnId: resolvedTurnId,
-        text: ev.text,
-        clientId: ev.clientId,
-        timestampUnixMs: ts,
-      }));
-    }
+    case 'followUpCommitted':
+      // 命令落盘不代表已投递；等待区由 queueUpdated 更新，正式用户行只认 userTurnCommitted。
+      return { ...prev, latestSeq: nextLatestSeq };
 
     case 'turnAborted': {
       const ev = frame.turnAborted;

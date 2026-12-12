@@ -206,7 +206,14 @@ export function useSessionLocalQueue({
         createdUnixMs: Date.now(),
         pausedReason: hasBlockingGate ? 'approval' : shouldPauseForError ? 'error' : null,
       };
-      commitItems((prev) => [...prev, entry]);
+      commitItems((prev) => {
+        if (!entry.insertNext) return [...prev, entry];
+        // 同级插入保持提交顺序；不能挤掉正在投递、编辑或等待恢复的队首。
+        const index = prev.findIndex((item) =>
+          !item.sending && !item.editing && !item.pausedReason && !item.insertNext,
+        );
+        return index < 0 ? [...prev, entry] : [...prev.slice(0, index), entry, ...prev.slice(index)];
+      });
       return true;
     },
     [commitItems, normalizedSessionId, hasBlockingGate, hasError],

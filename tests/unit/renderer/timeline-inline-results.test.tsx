@@ -24,7 +24,9 @@ function snapshot(): GetSessionSnapshotResponse__Output {
     session: makeSessionSummary({ activeTurnId: '', turnStatus: 'TURN_STATUS_COMPLETED' }),
     latestSeq: '10', pendingApprovals: [], recentEvents: [], hasMoreMessages: false,
     oldestMessageSeq: '1', externalSubagents: [], availableCommands: [],
+    recap: null,
     messages: ['a', 'b'].map((key, i) => ({
+      requestedModel: null,
       messageId: key, sessionId: 'sess-1', seq: String(i + 1), turnId: 'turn-2',
       role: 'MESSAGE_ROLE_ASSISTANT', createdUnixMs: '1700000002000',
       blocks: [

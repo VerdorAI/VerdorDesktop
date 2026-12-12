@@ -197,7 +197,7 @@ export function ComposerToolbar({
 
   const sendTooltip = isTurnRunning
     ? runningMode === 'steer' && steerSupported
-      ? '插入发送以调整方向 (Enter)'
+      ? '插入队列，本轮结束后优先发送 (Enter)'
       : '加入待发队列，完成后继续 (Enter)'
     : '发送消息 (Enter)';
 

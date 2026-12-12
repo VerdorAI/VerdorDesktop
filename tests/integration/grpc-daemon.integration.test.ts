@@ -56,6 +56,20 @@ describe('VerdorDesktop v1 real VerdorDaemon 3-mode integration', () => {
     fs.mkdirSync(workspaceDir, { recursive: true });
     fs.writeFileSync(path.join(workspaceDir, 'README.md'), '# Verdor Integration Test\n');
 
+    // 真实 Pi 需要模型配置才能打开会话；测试不发送推理请求。
+    const agentDir = path.join(isolatedHome, '.pi', 'agent');
+    fs.mkdirSync(agentDir, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(path.join(agentDir, 'models.json'), JSON.stringify({
+      providers: {
+        integration: {
+          baseUrl: 'http://127.0.0.1:1/v1',
+          api: 'openai-completions',
+          apiKey: 'integration-only',
+          models: [{ id: 'test-model' }],
+        },
+      },
+    }), { mode: 0o600 });
+
     directPort = await getFreeTcpPort();
 
     // 在隔离 HOME 下写入 0600 权限的 Direct TLS 配置以供 Mode 3 验证
@@ -96,6 +110,17 @@ describe('VerdorDesktop v1 real VerdorDaemon 3-mode integration', () => {
     expect(endpoint.daemon_epoch).toBeTruthy();
     persistentDaemonId = endpoint.daemon_id;
     persistentDaemonEpoch = endpoint.daemon_epoch;
+
+    // 独立准备 TLS 指纹，避免 Mode 3 依赖 Mode 1 的执行顺序。
+    const local = new ConnectionManager({ homeDir: isolatedHome, daemonBinaryPath: daemonBin });
+    try {
+      await local.connect({ mode: 'persistent', autoStart: false });
+      const identity = await local.getBridge().getIdentity();
+      expect(identity.directCertSha256).toMatch(/^[0-9a-f]{64}$/);
+      directCertSha256 = identity.directCertSha256;
+    } finally {
+      await local.disconnect();
+    }
   });
 
   afterAll(async () => {
@@ -128,17 +153,17 @@ describe('VerdorDesktop v1 real VerdorDaemon 3-mode integration', () => {
       const bridge = manager.getBridge();
       const harnesses = await bridge.listHarnesses(false);
       expect(harnesses.length).toBeGreaterThan(0);
-      const harnessIds = harnesses.map((h) => h.id);
-      expect(harnessIds).toEqual(expect.arrayContaining(['acp', 'antigravity', 'pi']));
-
-      // 提取 Direct TLS 证书 SHA-256 指纹供后续 Mode 3 固定指纹校验使用
-      const identity = await bridge.getIdentity();
-      expect(identity.directCertSha256).toMatch(/^[0-9a-f]{64}$/);
-      directCertSha256 = identity.directCertSha256;
+      // ACP 是协议类型，目录以具体 provider ID 注册。
+      expect(harnesses).toEqual(expect.arrayContaining([
+        expect.objectContaining({ kind: 'HARNESS_KIND_ACP', id: expect.stringMatching(/\S/) }),
+        expect.objectContaining({ id: 'antigravity' }),
+        expect.objectContaining({ id: 'pi', kind: 'HARNESS_KIND_PI', available: true }),
+      ]));
 
       const created = await bridge.createSession({
         workspaceRoot: workspaceDir,
         harnessKind: 'HARNESS_KIND_PI',
+        providerId: 'pi',
         title: 'Desktop Persistent Smoke Session',
         worktreeMode: 'WORKTREE_MODE_NONE',
       });
@@ -283,6 +308,7 @@ describe('VerdorDesktop v1 real VerdorDaemon 3-mode integration', () => {
       const session = await bridge.createSession({
         workspaceRoot: workspaceDir,
         harnessKind: 'HARNESS_KIND_PI',
+        providerId: 'pi',
         title: 'Remote Direct TLS Session',
       });
 

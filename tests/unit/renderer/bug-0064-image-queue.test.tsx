@@ -85,12 +85,31 @@ describe('运行中仅本次反转发送方式', () => {
     useUiStore.setState({ runningSendMode: mode });
     await submit({ draftMarkup: '反向' }, 'alternate');
     await submit({ draftMarkup: '常规' });
-    expect(sendCommand).toHaveBeenCalledTimes(1);
-    expect(sendCommand).toHaveBeenCalledWith(expect.objectContaining({
-      steer: { text: mode === 'steer' ? '常规' : '反向' },
-    }));
-    expect(current().snapshot().map((item) => item.plainText)).toEqual([mode === 'steer' ? '反向' : '常规']);
+    expect(sendCommand).not.toHaveBeenCalled();
+    expect(current().snapshot().map((item) => item.plainText)).toEqual(
+      mode === 'steer' ? ['常规', '反向'] : ['反向', '常规'],
+    );
     expect(useUiStore.getState().runningSendMode).toBe(mode);
+  });
+
+  it('BUG 0075 · 插入不干预当前轮，图文按优先级稳定排序且可独立撤回与编辑', async () => {
+    const { submit, sendCommand, current, queue } = setup('insert-isolated');
+    await submit({ draftMarkup: '普通' });
+    await submit({ draftMarkup: '插入', externalFiles: [image(8)] }, 'alternate');
+    await submit({ draftMarkup: '插入' }, 'alternate');
+    expect(sendCommand).not.toHaveBeenCalled();
+    const [picture, text, normal] = current().snapshot();
+    expect(picture.attachments).toHaveLength(1);
+    expect(normal.plainText).toBe('普通');
+    queue.beginEdit(picture.id);
+    queue.remove(text.id);
+    queue.finishEdit(picture.id, '最终');
+    const send = vi.fn(() => true);
+    await current().dispatch(send);
+    expect(send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      id: picture.id, plainText: '最终', attachments: picture.attachments,
+    }));
+    expect(current().snapshot()).toEqual([normal]);
   });
 
   it('快捷键不把附件降级为纯文字，空闲会话仍正常发送', async () => {
@@ -220,7 +239,7 @@ describe('BUG 0064 · 图片排队', () => {
 
   it('无本机队列入口保留服务端文本排队，空闲图片直接提交', async () => {
     const { submit, sendCommand } = setup('normal');
-    expect(await submit({ draftMarkup: '继续', onLocalQueueEnqueue: undefined })).toBe('sent');
+    expect(await submit({ draftMarkup: '继续', onLocalQueueEnqueue: undefined }, 'alternate')).toBe('queued');
     expect(sendCommand).toHaveBeenCalledWith({ sessionId: 'normal', followUp: { text: '继续' } });
     expect(await submit({ isTurnRunning: false, externalFiles: [image(7)] })).toBe('sent');
     expect(sendCommand).toHaveBeenLastCalledWith(expect.objectContaining({

@@ -29,6 +29,7 @@ export type ComposerSubmitOutcome = 'sent' | 'queued' | 'skipped' | 'failed';
  * 本机待发队列入队载荷（供 Wave 2 `LocalQueueBar` 消费）。
  */
 export interface LocalQueueEnqueuePayload {
+  readonly insertNext?: boolean;
   /** 含行内混排芯片标记的完整 `draftMarkup`。 */
   readonly markup: string;
   /** 转换后的纯文本提示词。 */
@@ -246,19 +247,12 @@ export function useComposerSubmit({
   const steerSupported = capabilitySummary.features.steer.supported;
   const followUpSupported = capabilitySummary.features.followUp.supported;
   // 支持逐条撤回与编辑的宿主在投递前持有消息；只有没有本机队列的入口才用原生 FollowUp。
-  // 插入发送仍立即交给支持 Steer 的引擎，附件始终排队。
+  // 沿用偏好键 steer 表示插入下一轮，不发送实时 Steer。无本机队列时降级为 FollowUp。
   const latestDraft = React.useRef({ draftMarkup, externalFiles });
   latestDraft.current = { draftMarkup, externalFiles };
-  // 先确定本次意图，再判断通道能力；临时反转不写偏好，也不绕过附件队列。
-  const resolveDelivery = (mode: RunningSubmitMode): RunningSubmitMode | 'local' => {
-    if (externalFiles.length > 0 && onLocalQueueEnqueue) return 'local';
-    if (mode === 'steer' && steerSupported) return 'steer';
-    return onLocalQueueEnqueue ? 'local' : 'follow_up';
-  };
-  const defaultDelivery = resolveDelivery(preferredRunningMode);
-  const alternateDelivery = resolveDelivery(preferredRunningMode === 'steer' ? 'follow_up' : 'steer');
-  const runningMode: RunningSubmitMode = defaultDelivery === 'local' ? 'follow_up' : defaultDelivery;
-  const isLocalQueueMode = isTurnRunning && defaultDelivery === 'local';
+  const isLocalQueueMode = isTurnRunning && Boolean(onLocalQueueEnqueue);
+  const canInsert = isLocalQueueMode && steerSupported;
+  const runningMode: RunningSubmitMode = canInsert ? preferredRunningMode : 'follow_up';
 
   const setRunningMode = React.useCallback(
     (next: RunningSubmitMode) => {
@@ -290,7 +284,7 @@ export function useComposerSubmit({
   }, [effectiveSessionId, activeTurnId, interrupting, sendCommand, pushToast]);
 
   const handleSubmit = React.useCallback(async (intent?: 'alternate'): Promise<ComposerSubmitOutcome> => {
-    const delivery = isTurnRunning && intent === 'alternate' ? alternateDelivery : defaultDelivery;
+    const insertNext = canInsert && (intent === 'alternate' ? runningMode === 'follow_up' : runningMode === 'steer');
     const rawMarkup = draftMarkup.trim();
     const plainText = markupToPlainPrompt(rawMarkup).trim();
     const hasExternalFiles = externalFiles.length > 0;
@@ -530,13 +524,14 @@ export function useComposerSubmit({
       };
       // 3. 附件不可走纯文字指令；后续排队消息也不可越过本机队首。
       if (isTurnRunning || hasLocalQueue) {
-        if (delivery === 'local' || (!isTurnRunning && hasLocalQueue)) {
+        if (isLocalQueueMode || hasLocalQueue) {
           if (onLocalQueueEnqueue) {
             if (activeSessionIdRef.current !== submitSessionId ||
                 latestDraft.current.draftMarkup !== draftMarkup || latestDraft.current.externalFiles !== externalFiles) {
               return 'skipped';
             }
             const accepted = onLocalQueueEnqueue({
+              ...(insertNext ? { insertNext: true } : {}),
               markup: rawMarkup,
               plainText: finalPrompt,
               mentions,
@@ -551,25 +546,6 @@ export function useComposerSubmit({
           }
           pushToast('当前引擎无服务端队列，请等待本轮完成后发送', 'warning');
           return 'skipped';
-        }
-
-        if (delivery === 'steer') {
-          try {
-            setDraftWithSync('', submitSessionId);
-            await sendCommand({
-              sessionId: effectiveSessionId,
-              steer: { text: finalPrompt },
-            });
-            removeSentQuotes();
-            return 'sent';
-          } catch (err) {
-            restoreDraftIfSameSession();
-            if (isAuthRequiredError(err)) {
-              onAuthRequired?.(err);
-            }
-            pushToast(err instanceof Error ? err.message : '发送 Steer 指令失败', 'error');
-            return 'failed';
-          }
         }
 
         if (!followUpSupported) {
@@ -587,7 +563,7 @@ export function useComposerSubmit({
             followUp: { text: finalPrompt },
           });
           removeSentQuotes();
-          return 'sent';
+          return 'queued';
         } catch (err) {
           restoreDraftIfSameSession();
           if (isAuthRequiredError(err)) {
@@ -660,8 +636,8 @@ export function useComposerSubmit({
     sendCommand,
     onAuthRequired,
     capabilitySummary.features.checkpointUndo,
-    defaultDelivery,
-    alternateDelivery,
+    canInsert,
+    runningMode,
     capabilitySummary.features.followUp,
     isTurnRunning,
     isLocalQueueMode,
@@ -673,8 +649,8 @@ export function useComposerSubmit({
   const plainTrimmed = markupToPlainPrompt(draftMarkup).trim();
   const canSendRunning =
     !isTurnRunning ||
-    (runningMode === 'steer' ? steerSupported : followUpSupported) ||
-    (isLocalQueueMode && Boolean(onLocalQueueEnqueue)) ||
+    followUpSupported ||
+    isLocalQueueMode ||
     plainTrimmed.startsWith('/');
 
   return {
