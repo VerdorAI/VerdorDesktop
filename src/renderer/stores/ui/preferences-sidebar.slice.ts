@@ -4,6 +4,11 @@
 
 import type { StateCreator } from 'zustand';
 import {
+  isTimelineDisplayMode,
+  isTimelineRecentCount,
+  resolveTimelinePreferences,
+} from '@shared/types/preferences';
+import {
   normalizeFontPreferences,
   sanitizeFontPreferenceValue,
   VALID_CODE_FONT_SCALES,
@@ -159,6 +164,20 @@ function inferExtensionsTabFromFocusRow(
 }
 
 // 偏好、侧栏、全局遮挡及系统动作集合。
+// 每次排队的是提交时的完整快照；失败后仍继续保存下一次有效选择。
+let timelineWrites = Promise.resolve();
+
+function persistTimelinePreferences(state: UiStoreState): void {
+  const { timelineDisplayMode, timelineRecentCount, pushToast } = state;
+  timelineWrites = timelineWrites.then(async () => {
+    try {
+      await getVerdorClient().updatePreferences({ timelineDisplayMode, timelineRecentCount });
+    } catch {
+      pushToast('本次已生效，未能保存到本机', 'warning');
+    }
+  });
+}
+
 type PreferencesSidebarActions = Pick<
   UiStoreState,
   | 'hydrateFromPreferences'
@@ -172,6 +191,8 @@ type PreferencesSidebarActions = Pick<
   | 'setMarkdownScale'
   | 'setMarkdownStreamingStyle'
   | 'setChatStageStyle'
+  | 'setTimelineDisplayMode'
+  | 'setTimelineRecentCount'
   | 'setRunningSendMode'
   | 'setChatContentMaxWidthPx'
   | 'resetChatContentMaxWidthPx'
@@ -298,6 +319,7 @@ export const createPreferencesSidebarSlice: StateCreator<
         markdownScale,
         markdownStreamingStyle,
         chatStageStyle,
+        ...resolveTimelinePreferences(prefs),
         runningSendMode,
         chatContentMaxWidthPx:
           typeof prefs.chatContentMaxWidthPx === 'number' &&
@@ -467,6 +489,18 @@ export const createPreferencesSidebarSlice: StateCreator<
     void getVerdorClient()
       .updatePreferences({ chatStageStyle })
       .catch(() => {});
+  },
+
+  setTimelineDisplayMode: (timelineDisplayMode) => {
+    if (!isTimelineDisplayMode(timelineDisplayMode) || get().timelineDisplayMode === timelineDisplayMode) return;
+    set({ timelineDisplayMode });
+    persistTimelinePreferences(get());
+  },
+
+  setTimelineRecentCount: (timelineRecentCount) => {
+    if (!isTimelineRecentCount(timelineRecentCount) || get().timelineRecentCount === timelineRecentCount) return;
+    set({ timelineRecentCount });
+    persistTimelinePreferences(get());
   },
 
   setChatContentMaxWidthPx: (widthPx) => {

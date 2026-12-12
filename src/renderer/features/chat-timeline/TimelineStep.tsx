@@ -195,6 +195,12 @@ export function useTimelineEnterMotion(enterDelayMs: number | null): TimelineEnt
   };
 }
 
+// 静态行直接使用原生 div，不为每个预渲染步骤订阅动效配置或创建 Motion 实例。
+function AnimatedStepRoot({ enterDelayMs, ...props }: React.ComponentProps<typeof m.div> & { enterDelayMs?: number }) {
+  const { entering: _entering, ...motion } = useTimelineEnterMotion(enterDelayMs ?? null);
+  return <m.div {...props} {...motion} />;
+}
+
 /**
  * {@link TimelineStep} 支持渲染的步骤负载辨析联合类型。
  */
@@ -208,6 +214,8 @@ export type TimelineStepItem =
 export interface TimelineStepProps {
   /** 待渲染的单步活动数据（思考或工具调用）。 */
   step: TimelineStepItem;
+  /** 步骤离开虚拟窗口后仍能恢复详情。 */
+  expandedDetails?: Set<string>;
   /** 是否在左侧图标下方继续绘制垂直 1px 时间轴连接线。 */
   showConnector: boolean;
   /** 渐进模糊入场交错延迟（毫秒）；传入 `null` 时跳过入场动画（如历史快照与虚拟滚动复用）。 */
@@ -237,10 +245,17 @@ export const TimelineStep = React.memo(function TimelineStep({
   showConnector,
   enterDelayMs,
   onOpenDiff,
+  expandedDetails,
   className,
 }: TimelineStepProps) {
-  const [expanded, setExpanded] = React.useState(false);
-  const enterMotion = useTimelineEnterMotion(enterDelayMs);
+  const [expanded, setExpanded] = React.useState(() => expandedDetails?.has(step.item.id) ?? false);
+  const toggleDetails = () => {
+    if (expanded) expandedDetails?.delete(step.item.id);
+    else expandedDetails?.add(step.item.id);
+    setExpanded(!expanded);
+  };
+  const StepRoot = enterDelayMs === null ? 'div' : AnimatedStepRoot;
+  const motionProps = enterDelayMs === null ? {} : { enterDelayMs };
   const currentSession = useSessionStore((s) => s.view.session);
   const externalSubagents = useSessionStore((s) => s.view.externalSubagents);
   const projectsById = useProjectStore((s) => s.projectsById);
@@ -374,15 +389,11 @@ export const TimelineStep = React.memo(function TimelineStep({
     const durationHint = !isActive ? estimateThinkingDurationLabel(item.text) : '';
 
     return (
-      <m.div
-        ref={enterMotion.ref}
+      <StepRoot
+        {...motionProps}
         role="listitem"
         data-slot="timeline-step"
         data-step-verb="thinking"
-        initial={enterMotion.initial}
-        animate={enterMotion.animate}
-        transition={enterMotion.transition}
-        onAnimationComplete={enterMotion.onAnimationComplete}
         className={cn('group flex gap-3', className)}
       >
         <div className="flex w-5 shrink-0 flex-col items-center">
@@ -396,7 +407,7 @@ export const TimelineStep = React.memo(function TimelineStep({
           <button
             type="button"
             disabled={!hasDetails}
-            onClick={() => hasDetails && setExpanded((prev) => !prev)}
+            onClick={toggleDetails}
             aria-expanded={hasDetails ? expanded : undefined}
             className={cn(
               'flex items-center gap-1.5 text-[13.5px] text-muted-foreground tx-fast',
@@ -428,7 +439,7 @@ export const TimelineStep = React.memo(function TimelineStep({
             </div>
           ) : null}
         </div>
-      </m.div>
+      </StepRoot>
     );
   }
 
@@ -441,16 +452,12 @@ export const TimelineStep = React.memo(function TimelineStep({
   if (isCompactToolCall(tool)) {
     const compactSummary = deriveCompactSingleLineSummary(tool);
     return (
-      <m.div
-        ref={enterMotion.ref}
+      <StepRoot
+        {...motionProps}
         role="listitem"
         data-slot="timeline-step"
         data-step-verb="compact"
         data-step-expandable="false"
-        initial={enterMotion.initial}
-        animate={enterMotion.animate}
-        transition={enterMotion.transition}
-        onAnimationComplete={enterMotion.onAnimationComplete}
         className={cn('group flex gap-3', className)}
       >
         <div className="flex w-5 shrink-0 flex-col items-center">
@@ -481,7 +488,7 @@ export const TimelineStep = React.memo(function TimelineStep({
             {approvalTag}
           </div>
         </div>
-      </m.div>
+      </StepRoot>
     );
   }
 
@@ -515,18 +522,14 @@ export const TimelineStep = React.memo(function TimelineStep({
     ).trim();
 
     return (
-      <m.div
-        ref={enterMotion.ref}
+      <StepRoot
+        {...motionProps}
         role="listitem"
         data-slot="timeline-step"
         data-step-verb={verb}
         data-step-expandable="false"
         data-subagent-id={!isSubSession ? childEntityId : undefined}
         data-subsession-id={isSubSession ? childEntityId : undefined}
-        initial={enterMotion.initial}
-        animate={enterMotion.animate}
-        transition={enterMotion.transition}
-        onAnimationComplete={enterMotion.onAnimationComplete}
         className={cn('group flex gap-3', className)}
       >
         <div className="flex w-5 shrink-0 flex-col items-center">
@@ -603,7 +606,7 @@ export const TimelineStep = React.memo(function TimelineStep({
             ) : null}
           </div>
         </div>
-      </m.div>
+      </StepRoot>
     );
   }
 
@@ -626,16 +629,12 @@ export const TimelineStep = React.memo(function TimelineStep({
   // 分支 3：read 与 edit 节点去展开化，改为右侧优先 LinkHoverCard + 点击直达 Right Side
   if (isReadOrEdit) {
     return (
-      <m.div
-        ref={enterMotion.ref}
+      <StepRoot
+        {...motionProps}
         role="listitem"
         data-slot="timeline-step"
         data-step-verb={verb}
         data-step-expandable="false"
-        initial={enterMotion.initial}
-        animate={enterMotion.animate}
-        transition={enterMotion.transition}
-        onAnimationComplete={enterMotion.onAnimationComplete}
         className={cn('group flex gap-3', className)}
       >
         <div className="flex w-5 shrink-0 flex-col items-center">
@@ -782,7 +781,7 @@ export const TimelineStep = React.memo(function TimelineStep({
             ) : null}
           </div>
         </div>
-      </m.div>
+      </StepRoot>
     );
   }
 
@@ -793,15 +792,11 @@ export const TimelineStep = React.memo(function TimelineStep({
   const outputLineCount = outputText ? outputText.split('\n').length : 0;
 
   return (
-    <m.div
-      ref={enterMotion.ref}
+    <StepRoot
+      {...motionProps}
       role="listitem"
       data-slot="timeline-step"
       data-step-verb={verb}
-      initial={enterMotion.initial}
-      animate={enterMotion.animate}
-      transition={enterMotion.transition}
-      onAnimationComplete={enterMotion.onAnimationComplete}
       className={cn('group flex gap-3', className)}
     >
       <div className="flex w-5 shrink-0 flex-col items-center">
@@ -816,7 +811,7 @@ export const TimelineStep = React.memo(function TimelineStep({
           <button
             type="button"
             disabled={!hasDetails}
-            onClick={() => hasDetails && setExpanded((prev) => !prev)}
+            onClick={toggleDetails}
             aria-expanded={hasDetails ? expanded : undefined}
             className={cn(
               'flex min-w-0 flex-1 items-center gap-2 overflow-hidden text-left text-[13.5px] tx-fast',
@@ -919,7 +914,7 @@ export const TimelineStep = React.memo(function TimelineStep({
           </div>
         ) : null}
       </div>
-    </m.div>
+    </StepRoot>
   );
 });
 

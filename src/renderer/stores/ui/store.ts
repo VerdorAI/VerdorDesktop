@@ -6,6 +6,7 @@ import { create } from 'zustand';
 import { resolveFontState, syncDocumentFonts } from '@/lib/fonts';
 import {
   INITIAL_CHAT_STAGE_STYLE,
+  INITIAL_TIMELINE_PREFERENCES,
   INITIAL_CODE_WRAP,
   INITIAL_FONT_PREFERENCES,
   INITIAL_LOCAL_LAUNCH_MODE,
@@ -100,6 +101,7 @@ export const useUiStore = create<UiStoreState>((set, get, api) => ({
   markdownScale: INITIAL_MARKDOWN_SCALE,
   markdownStreamingStyle: INITIAL_MARKDOWN_STREAMING_STYLE,
   chatStageStyle: INITIAL_CHAT_STAGE_STYLE,
+  ...INITIAL_TIMELINE_PREFERENCES,
   runningSendMode: INITIAL_RUNNING_SEND_MODE,
   chatContentMaxWidthPx: null,
   chatContentWidthDraftPx: null,
@@ -171,6 +173,7 @@ export const useUiStore = create<UiStoreState>((set, get, api) => ({
       markdownScale: INITIAL_MARKDOWN_SCALE,
       markdownStreamingStyle: INITIAL_MARKDOWN_STREAMING_STYLE,
       chatStageStyle: INITIAL_CHAT_STAGE_STYLE,
+      ...INITIAL_TIMELINE_PREFERENCES,
       runningSendMode: INITIAL_RUNNING_SEND_MODE,
       chatContentMaxWidthPx: null,
       chatContentWidthDraftPx: null,

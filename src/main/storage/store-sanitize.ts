@@ -14,6 +14,7 @@ import type {
   RemoteTransportKind,
   RightSideModuleId,
 } from '../../shared/types';
+import { resolveTimelinePreferences } from '../../shared/types/preferences';
 import { sanitizeFontPreferences } from '../../shared/font-sanitize';
 
 // ==============================
@@ -98,6 +99,7 @@ export function sanitizePreferences(
   defaults: DesktopPreferences,
 ): DesktopPreferences {
   const sanitized: DesktopPreferences = {
+    ...resolveTimelinePreferences(input),
     lastMode:
       input.lastMode === 'persistent' ||
       input.lastMode === 'ephemeral' ||

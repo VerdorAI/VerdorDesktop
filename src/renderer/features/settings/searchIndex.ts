@@ -169,6 +169,14 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchItem[] = Object.freez
     ],
   },
   {
+    id: 'appearance-chat-timeline',
+    sectionId: 'appearance',
+    rowId: 'settings-row-chat-timeline',
+    title: '对话时间线',
+    description: '选择每轮回复显示多少条过程步骤，不影响回复正文',
+    keywords: ['时间线', '时间轴', 'Timeline', '过程步骤', '全部显示', '完全折叠', '只显示最近'],
+  },
+  {
     id: 'appearance-board-placement',
     sectionId: 'appearance',
     rowId: 'settings-row-board-placement',

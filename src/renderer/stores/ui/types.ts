@@ -2,6 +2,8 @@
  * `[Renderer]` 桌面壳层主题、动效、侧栏、右侧双分栏与全局遮挡状态类型定义。
  */
 
+import type { TimelineDisplayMode } from '@shared/types/preferences';
+
 import type {
   ChatStageStyle,
   CodeFontScale,
@@ -369,6 +371,8 @@ export interface UiStoreState {
   markdownStreamingStyle: MarkdownStreamingStyle;
   /** 纯对话主区三套视觉风格预设（对应 `design/0019`）。 */
   chatStageStyle: ChatStageStyle;
+  timelineDisplayMode: TimelineDisplayMode;
+  timelineRecentCount: number;
   /** 对话运行中提交新消息时的默认发送方式（`'steer'` 插入发送 / `'follow_up'` 排队发送），由设置页直接控制。 */
   runningSendMode: RunningSendModePreference;
   /** 主对话与输入区自定义最大宽度像素值（`null` 表示遵循当前 `chatStageStyle` 默认基线，持久化至偏好）。 */
@@ -419,6 +423,8 @@ export interface UiStoreState {
   setMarkdownStreamingStyle: (style: MarkdownStreamingStyle) => void;
   /** 切换纯对话主区视觉风格预设，同步更新 `html[data-chat-style]` 并异步持久化。 */
   setChatStageStyle: (style: ChatStageStyle) => void;
+  setTimelineDisplayMode: (mode: TimelineDisplayMode) => void;
+  setTimelineRecentCount: (count: number) => void;
   /** 设置对话运行中提交新消息的默认方式（插入发送或排队发送）并异步持久化。 */
   setRunningSendMode: (mode: RunningSendModePreference) => void;
   /** 设置主对话与输入区容器最大宽度像素值（传 `null` 复位为当前风格默认基线）并异步持久化。 */

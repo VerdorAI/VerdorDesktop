@@ -80,6 +80,8 @@ export interface VirtualListProps<T> {
 
   /** 底层滚动容器滚动时触发的可选回调（可用于向上滚顶懒加载等场景）。 */
   onScroll?: (scrollElement: HTMLDivElement) => void;
+  /** 将本列表指定为内部时间线步骤窗口的共享视口。 */
+  timelineScroll?: boolean;
 
   /** 可选渲染于同一滚动容器顶部、虚拟列表之前的前置节点。 */
   header?: React.ReactNode;
@@ -157,6 +159,7 @@ export function VirtualList<T>({
   measureDynamic = true,
   bottomThresholdPx = 48,
   onAtBottomChange,
+  timelineScroll,
   onScroll,
   header,
   footer,
@@ -233,6 +236,7 @@ export function VirtualList<T>({
     <div
       ref={scrollRef}
       data-slot="virtual-list"
+      data-timeline-scroll={timelineScroll || undefined}
       onScroll={handleScroll}
       style={style}
       className={cn('contain-panel overflow-y-auto', className)}

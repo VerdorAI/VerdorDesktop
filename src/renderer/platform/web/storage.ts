@@ -8,6 +8,7 @@
  * Node 单元测试无 `window.localStorage` 环境中自动降级为内存态运行。
  */
 
+import { DEFAULT_TIMELINE_PREFERENCES, resolveTimelinePreferences } from '@shared/types/preferences';
 import { sanitizeFontPreferences } from '@shared/font-sanitize';
 import type { DesktopPreferences, RemoteNodeProfile } from '@shared/types/index';
 
@@ -47,6 +48,9 @@ function generateClientId(): string {
   return `web-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+// 禁写时优先使用尚未落盘的完整快照，避免后续无关补丁覆盖内存选择。
+let pendingPreferences: DesktopPreferences | undefined;
+
 function createDefaultPreferences(): DesktopPreferences {
   return {
     lastMode: 'remote',
@@ -71,6 +75,7 @@ function createDefaultPreferences(): DesktopPreferences {
     markdownPreset: 'crisp',
     markdownScale: 'md',
     markdownStreamingStyle: 'smooth',
+    ...DEFAULT_TIMELINE_PREFERENCES,
     chatStageStyle: 'quiet-tactile',
   };
 }
@@ -159,6 +164,7 @@ export function writeProfilesToStorage(profiles: RemoteNodeProfile[]): void {
  * @returns 合并默认值且保证非空 `clientId` 的 {@link DesktopPreferences}
  */
 export function readPreferencesFromStorage(): DesktopPreferences {
+  if (pendingPreferences) return { ...pendingPreferences };
   const fallback = createDefaultPreferences();
   const storage = getSafeLocalStorage();
   if (!storage) return fallback;
@@ -172,6 +178,7 @@ export function readPreferencesFromStorage(): DesktopPreferences {
     const result: DesktopPreferences = {
       ...fallback,
       ...candidate,
+      ...resolveTimelinePreferences(candidate),
       markdownPreset:
         candidate.markdownPreset === 'crisp' ||
         candidate.markdownPreset === 'editorial' ||
@@ -254,9 +261,11 @@ export function readPreferencesFromStorage(): DesktopPreferences {
  */
 export function writePreferencesToStorage(prefs: DesktopPreferences): void {
   const storage = getSafeLocalStorage();
+  pendingPreferences = { ...prefs };
   if (!storage) return;
   try {
     storage.setItem(STORAGE_PREFERENCES_KEY, JSON.stringify(prefs));
+    pendingPreferences = undefined;
   } catch {
     // 受限 Web 上下文写入失败时静默降级为内存态
   }
@@ -305,7 +314,12 @@ export function patchPreferencesInStorage(
   patch: Partial<DesktopPreferences>,
 ): DesktopPreferences {
   const current = readPreferencesFromStorage();
-  const merged: DesktopPreferences = { ...current, ...patch, clientId: current.clientId };
+  const merged: DesktopPreferences = {
+    ...current,
+    ...patch,
+    ...resolveTimelinePreferences(patch, current),
+    clientId: current.clientId,
+  };
   if ('fonts' in patch) {
     if (patch.fonts === undefined) {
       delete merged.fonts;

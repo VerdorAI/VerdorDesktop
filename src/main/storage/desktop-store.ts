@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import { DEFAULT_TIMELINE_PREFERENCES, resolveTimelinePreferences } from '../../shared/types/preferences';
 import { sanitizeFontPreferences } from '../../shared/font-sanitize';
 import type {
   DesktopPreferences,
@@ -71,6 +72,7 @@ export class DesktopStore {
 
   private createDefaultPreferences(): DesktopPreferences {
     return {
+      ...DEFAULT_TIMELINE_PREFERENCES,
       lastMode: null,
       lastWorkspaceRoot: this.paths.homeDir,
       sidebarWidth: 280,
@@ -134,6 +136,7 @@ export class DesktopStore {
     const merged: DesktopPreferences = {
       ...current,
       ...patch,
+      ...resolveTimelinePreferences(patch, current),
       clientId: current.clientId,
     };
     if ('fonts' in patch) {

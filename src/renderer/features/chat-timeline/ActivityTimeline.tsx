@@ -18,11 +18,9 @@ import { cn } from '@/lib/utils';
 import type { ChatStageStyle } from '@/stores/ui.store';
 import { DiffFlipCounter } from './DiffFlipCounter';
 import { GitTimelineItem } from './GitTimelineItem';
-import {
-  TIMELINE_MAX_DELAY_MS,
-  TimelineStep,
-  isCompactToolCall,
-} from './TimelineStep';
+import { TimelineWindow } from './TimelineWindow';
+import { useTimelinePosition, VIRTUALIZATION_ITEM_THRESHOLD } from './timelineDisplay';
+import { TimelineStep, isCompactToolCall } from './TimelineStep';
 
 // ==============================
 // 导出类型、动画常量与时间轴组件
@@ -224,6 +222,15 @@ export interface ActivityTimelineProps {
   isHydrated?: boolean;
   /** 会话级共享已呈现步骤 ID 集合；传入后可跨越虚拟滚动卸载/重挂载阻止动画重播。 */
   animatedStepIds?: Set<string>;
+  /** 按整轮而非单组判定是否使用步骤窗口。 */
+  windowed?: boolean;
+  /** 最近模式裁掉的段内前缀，不重排精密手账序号。 */
+  offset?: number;
+  /** 已有轮级展开控件时避免嵌套第二个日志开关。 */
+  controlled?: boolean;
+  /** 随轮次保存的工具详情和分组开关。 */
+  details?: Set<string>;
+  collapsedGroups?: Set<string>;
   /** 点击 Diff 计数或编辑步骤图标时触发的自定义跳转回调。 */
   onOpenDiff?: (filePath?: string) => void;
   /** 纯对话主区当前生效的视觉风格（`design/0019`）。 */
@@ -241,60 +248,38 @@ export interface ActivityTimelineProps {
  * 避免堆砌独立大卡片；全部进行中的阻塞式权限审批统一收口至 `ComposerBar` 顶沿融合式 `DockedRim` 托盘，
  * 不在此时间轴内联插入。
  *
- * 入场动画调度遵循性能约束：单批最多为 {@link MAX_ANIMATED_STEPS_PER_BATCH} 个新节点分配
- * {@link TIMELINE_STAGGER_STEP_MS} 毫秒递增延迟（封顶 {@link TIMELINE_MAX_DELAY_MS} 毫秒），
- * 并在 `useEffect` 完成首帧挂载后将 `delayMapRef` 置空、把节点 ID 记入 `seenSet`，保证历史快照
- * 与后续重渲染永不重复触发模糊入场。
+ * 按逻辑范围分组，在视口窗口内才创建步骤。入场动画由整轮统一分配（设计 0052）。
  */
 export const ActivityTimeline = React.memo(function ActivityTimeline({
   nodes,
   isTurnActive = false,
-  isHydrated = false,
-  animatedStepIds,
+  windowed = nodes.length > VIRTUALIZATION_ITEM_THRESHOLD,
+  offset = 0,
+  controlled = false,
+  collapsedGroups,
+  details,
   onOpenDiff,
   chatStageStyle = 'quiet-tactile',
   className,
 }: ActivityTimelineProps) {
-  const localAnimatedRef = React.useRef<Set<string>>(new Set());
-  const seenSet = animatedStepIds ?? localAnimatedRef.current;
-
-  // 为每个新观测节点计算一次性入场延迟；历史回放或已观测节点恒为 null。
-  const delayMapRef = React.useRef<Map<string, number | null>>(new Map());
-  const [editorialExpanded, setEditorialExpanded] = React.useState(isTurnActive);
-  // 常规连续工具调用折叠组状态表（默认展开以保证首屏信息直达与可检索性，用户可一键收起/展开）。
-  const [collapsedGroups, setCollapsedGroups] = React.useState<Record<string, boolean>>({});
-
-  React.useEffect(() => {
-    if (isTurnActive) {
-      setEditorialExpanded(true);
-    }
-  }, [isTurnActive]);
-
-  const segments = React.useMemo(() => partitionActivityTimelineNodes(nodes), [nodes]);
-
-  // 折叠组内若出现错误节点，自动展开保障异常可见。
-  React.useEffect(() => {
-    setCollapsedGroups((prev) => {
-      let changed = false;
-      const next = { ...prev };
-      for (const seg of segments) {
-        if (seg.kind === 'tool_group' && seg.hasError && next[seg.id]) {
-          next[seg.id] = false;
-          changed = true;
-        }
-      }
-      return changed ? next : prev;
-    });
-  }, [segments]);
-
-  const toggleGroupCollapsed = React.useCallback((groupId: string) => {
-    setCollapsedGroups((prev) => ({
-      ...prev,
-      [groupId]: !prev[groupId],
-    }));
-  }, []);
+  const localGroups = React.useRef(new Set<string>());
+  const groups = collapsedGroups ?? localGroups.current;
+  const [revision, refresh] = React.useReducer(value => value + 1, 0);
+  const position = useTimelinePosition();
+  const journalId = `journal:${nodes[0]?.id}`;
+  const editorialExpanded = controlled || !groups.has(journalId);
+  const isQuiet = chatStageStyle === 'quiet-tactile';
+  const segments = React.useMemo(() => isQuiet ? partitionActivityTimelineNodes(nodes) : [], [nodes, isQuiet]);
+  const toggle = (button: HTMLElement, scope: HTMLElement, key: string, endId?: string) => {
+    const opening = groups.has(key);
+    position(button, scope, opening, endId ? { id: endId, edge: 'end' } : undefined);
+    if (opening) groups.delete(key);
+    else groups.add(key);
+    refresh();
+  };
 
   const aggregatedDiff = React.useMemo(() => {
+    if (chatStageStyle !== 'editorial-study' || controlled) return { added: 0, removed: 0 };
     let added = 0;
     let removed = 0;
     for (const node of nodes) {
@@ -307,50 +292,24 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
       }
     }
     return { added, removed };
-  }, [nodes]);
+  }, [nodes, chatStageStyle, controlled]);
 
-  const stepDelays = React.useMemo(() => {
-    const delays = new Map<string, number | null>();
-    let batchAnimatedCount = 0;
-
-    for (const node of nodes) {
-      if (seenSet.has(node.id)) {
-        // 已在历史渲染或虚拟复用中出现过：沿用当前映射且永不重播动画。
-        delays.set(node.id, delayMapRef.current.get(node.id) ?? null);
-        continue;
-      }
-
-      seenSet.add(node.id);
-
-      if (isHydrated) {
-        delayMapRef.current.set(node.id, null);
-        delays.set(node.id, null);
-        continue;
-      }
-
-      if (batchAnimatedCount < MAX_ANIMATED_STEPS_PER_BATCH) {
-        const delayMs = Math.min(
-          batchAnimatedCount * TIMELINE_STAGGER_STEP_MS,
-          TIMELINE_MAX_DELAY_MS,
-        );
-        batchAnimatedCount += 1;
-        delayMapRef.current.set(node.id, delayMs);
-        delays.set(node.id, delayMs);
-      } else {
-        delayMapRef.current.set(node.id, null);
-        delays.set(node.id, null);
+  // 独立长组保留组头，混合里程碑时把组头和子行按原顺序交给同一个窗口。
+  const singleGroup = segments.length === 1 && segments[0].kind === 'tool_group' ? segments[0] : null;
+  const rows = React.useMemo(() => {
+    if (!isQuiet || singleGroup) return nodes;
+    const result: (ActivityTimelineNode | ActivityTimelineToolGroupSegment)[] = [];
+    for (const segment of segments) {
+      if (segment.kind !== 'tool_group') result.push(segment.node);
+      else {
+        result.push(segment);
+        if (segment.hasError || !groups.has(segment.id)) {
+          for (const child of segment.nodes) result.push(child);
+        }
       }
     }
-
-    return delays;
-  }, [nodes, isHydrated, seenSet]);
-
-  // 挂载完成后将节点初始延迟清为 null，确保后续因增量更新导致的重渲染不重放动画。
-  React.useEffect(() => {
-    for (const node of nodes) {
-      delayMapRef.current.set(node.id, null);
-    }
-  }, [nodes]);
+    return result;
+  }, [isQuiet, singleGroup, nodes, segments, groups, revision]);
 
   if (nodes.length === 0) return null;
 
@@ -364,7 +323,7 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
     node: ActivityTimelineNode,
     showConnector: boolean,
   ): React.ReactNode => {
-    const enterDelayMs = stepDelays.get(node.id) ?? null;
+    const enterDelayMs = null;
 
     if (node.kind === 'approval_resolved') {
       return (
@@ -392,6 +351,7 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
         <TimelineStep
           key={node.id}
           step={{ kind: 'tool_call', item: node }}
+          expandedDetails={details}
           showConnector={showConnector}
           enterDelayMs={enterDelayMs}
           onOpenDiff={onOpenDiff}
@@ -404,6 +364,7 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
         <TimelineStep
           key={node.id}
           step={{ kind: 'thinking', item: node, isActive: isThinkingActive }}
+          expandedDetails={details}
           showConnector={showConnector}
           enterDelayMs={enterDelayMs}
           onOpenDiff={onOpenDiff}
@@ -413,39 +374,37 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
     return null;
   };
 
-  const renderedFlatNodes = nodes.map((node, idx) => {
-    const isLastNode = idx === nodes.length - 1;
-    const showConnector = !isPrecision && !isLastNode;
+  const renderRow = (node: ActivityTimelineNode | ActivityTimelineToolGroupSegment, idx: number) => {
+    if (node.kind === 'tool_group') return renderGroup(node, idx < rows.length - 1);
+    const showConnector = !isPrecision && idx < rows.length - 1;
     const inner = renderTimelineNode(node, showConnector);
     if (!inner) return null;
 
     if (isPrecision) {
       return (
-        <div
-          key={node.id}
-          data-slot="precision-step-card"
-          className="flex items-start gap-2 rounded-lg border border-border/65 bg-card/55 px-2.5 py-1.5"
-        >
-          <span className="w-5 shrink-0 pt-0.5 font-mono text-[10.5px] text-muted-foreground/75 tabular">
-            {String(idx + 1).padStart(2, '0')}
-          </span>
-          <div className="min-w-0 flex-1">{inner}</div>
+        <div key={node.id} data-timeline-node={node.id} className={windowed && idx > 0 ? 'pt-1.5' : undefined}>
+          <div
+            data-slot="precision-step-card"
+            className="flex items-start gap-2 rounded-lg border border-border/65 bg-card/55 px-2.5 py-1.5"
+          >
+            <span className="w-5 shrink-0 pt-0.5 font-mono text-[10.5px] text-muted-foreground/75 tabular">
+              {String(offset + idx + 1).padStart(2, '0')}
+            </span>
+            <div className="min-w-0 flex-1">{inner}</div>
+          </div>
         </div>
       );
     }
 
-    return inner;
-  });
+    return <div key={node.id} data-timeline-node={node.id}>{inner}</div>;
+  };
 
-  const renderedQuietSegments = segments.map((segment, segIdx) => {
-    const isLastSegment = segIdx === segments.length - 1;
-    const hasTrailingAfterSegment = !isLastSegment;
+  const renderRows = () => windowed ? (
+    <TimelineWindow rows={rows} getKey={rowKey} renderRow={renderRow} estimateSize={isPrecision ? 46 : 30} />
+  ) : rows.map(renderRow);
 
-    if (segment.kind !== 'tool_group') {
-      return renderTimelineNode(segment.node, hasTrailingAfterSegment);
-    }
-
-    const isCollapsed = Boolean(collapsedGroups[segment.id]) && !segment.hasError;
+  const renderGroup = (segment: ActivityTimelineToolGroupSegment, hasTrailingAfterSegment: boolean) => {
+    const isCollapsed = groups.has(segment.id) && !segment.hasError;
     const hasGroupDiff = segment.diffStats.added > 0 || segment.diffStats.removed > 0;
 
     return (
@@ -453,7 +412,13 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
         key={segment.id}
         groupId={segment.id}
         collapsed={isCollapsed}
-        onToggle={() => toggleGroupCollapsed(segment.id)}
+        sticky={windowed && !!singleGroup && !controlled}
+        onToggle={({ currentTarget }) => {
+          if (segment.hasError) return;
+          const owner = singleGroup ? '[data-group-id]' : '[data-slot="activity-timeline"]';
+          toggle(currentTarget, currentTarget.closest<HTMLElement>(owner)!, segment.id,
+            singleGroup ? undefined : segment.nodes.at(-1)?.id);
+        }}
         showTrailingConnector={hasTrailingAfterSegment}
         title="过程步骤"
         countLabel={`${segment.nodes.length} 项`}
@@ -463,19 +428,16 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
             <DiffFlipCounter
               added={segment.diffStats.added}
               removed={segment.diffStats.removed}
+              asSpan
               hideZero
             />
           ) : null
         }
       >
-        {segment.nodes.map((childNode, childIdx) => {
-          const isLastChild = childIdx === segment.nodes.length - 1;
-          const showChildConnector = !isLastChild || hasTrailingAfterSegment;
-          return renderTimelineNode(childNode, showChildConnector);
-        })}
+        {singleGroup && !isCollapsed ? renderRows() : null}
       </TimelineCollapsibleGroup>
     );
-  });
+  };
 
   if (isEditorial) {
     return (
@@ -489,12 +451,12 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
           className,
         )}
       >
-        <button
+        {!controlled && <button
           type="button"
           aria-expanded={editorialExpanded}
           data-slot="editorial-journal-toggle"
-          onClick={() => setEditorialExpanded((prev) => !prev)}
-          className="flex w-full items-center justify-between gap-2 py-0.5 text-left text-[12px] text-muted-foreground tx-fast cursor-pointer hover:text-foreground"
+          onClick={({ currentTarget }) => toggle(currentTarget, currentTarget.parentElement!, journalId)}
+          className="sticky top-0 z-10 flex w-full items-center justify-between gap-2 bg-card py-0.5 text-left text-[12px] text-muted-foreground tx-fast cursor-pointer hover:text-foreground"
         >
           <span className="flex min-w-0 items-center gap-1.5">
             <ChevronRight
@@ -510,13 +472,13 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
             </span>
           </span>
           {aggregatedDiff.added > 0 || aggregatedDiff.removed > 0 ? (
-            <DiffFlipCounter added={aggregatedDiff.added} removed={aggregatedDiff.removed} />
+            <DiffFlipCounter asSpan added={aggregatedDiff.added} removed={aggregatedDiff.removed} />
           ) : null}
-        </button>
+        </button>}
 
         {editorialExpanded ? (
-          <div className="mt-2 flex flex-col border-t border-border/55 pt-2">
-            {renderedFlatNodes}
+          <div className={cn('flex flex-col', !controlled && 'mt-2 border-t border-border/55 pt-2')}>
+            {renderRows()}
           </div>
         ) : null}
       </div>
@@ -530,7 +492,11 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
       data-slot="activity-timeline"
       className={cn('flex flex-col', isPrecision && 'gap-1.5', className)}
     >
-      {isPrecision ? renderedFlatNodes : renderedQuietSegments}
+      {singleGroup ? renderGroup(singleGroup, false) : renderRows()}
     </div>
   );
 });
+
+function rowKey(row: ActivityTimelineNode | ActivityTimelineToolGroupSegment) {
+  return row.id;
+}

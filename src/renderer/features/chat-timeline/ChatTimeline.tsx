@@ -25,6 +25,7 @@ import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { ActiveTurnTail } from './ActiveTurnTail';
+import { TimelineDisplayContext, useTimelineDisplayCache, VIRTUALIZATION_ITEM_THRESHOLD } from './timelineDisplay';
 import { BootstrapTimeline } from './BootstrapTimeline';
 import { FirstMessage } from './FirstMessage';
 import { MessageTurn } from './MessageTurn';
@@ -35,7 +36,7 @@ import { buildProviderCatalog } from '../composer/providerCatalog';
 // ==============================
 
 /** 自动切换为虚拟滚动渲染的轮次或条目总数阈值（超过该阈值即启用 `VirtualList`）。 */
-export const VIRTUALIZATION_ITEM_THRESHOLD = 40;
+export { VIRTUALIZATION_ITEM_THRESHOLD };
 
 /**
  * {@link ChatTimeline} 组件的输入属性。
@@ -63,8 +64,8 @@ export interface ChatTimelineProps {
  *   挂载并保持零历史重渲染；
  * - **按需虚拟列表**：当已提交轮次数量或累计时间轴条目数超过 {@link VIRTUALIZATION_ITEM_THRESHOLD}
  *   时自动切换至 {@link VirtualList}，且虚拟复用行与快照恢复历史均严格传入 `isHydrated={true}`；
- * - **动画去重与首次限流**：按 `activeSessionId` 维护会话级 `animatedStepIdsRef`，仅允许非虚拟化
- *   首次打开的末轮（且无 `streamGapNotice` 断流补偿刷新时）触发至多 10 项的渐进模糊入场；
+ * - **动画去重与首次限流**：按 `activeSessionId` 维护会话级 `animatedStepIdsRef`，仅允许实时新到且
+ *   位于屏幕内的步骤参与视口动画预算；
  * - **自动吸底与悬浮按钮**：监听滚动位置与 `BOTTOM_THRESHOLD_PX` 判定吸底状态，出现新轮次或
  *   流式尾部增长时通过 `requestAnimationFrame` 自动追随底部，不阻塞用户手动向上回溯历史。
  *
@@ -83,6 +84,7 @@ export function ChatTimeline({
     s.activeSessionId ? s.firstMessageBySession[s.activeSessionId] : undefined,
   );
   const committedTurns = useSessionStore((s) => s.committedTurns);
+  const timelineCache = useTimelineDisplayCache(activeSessionId, committedTurns);
   const loadingSnapshot = useSessionStore((s) => s.loadingSnapshot);
   const loadingOlderMessages = useSessionStore((s) => s.loadingOlderMessages);
   const hasMoreMessages = useSessionStore((s) => s.view.hasMoreMessages);
@@ -330,12 +332,7 @@ export function ChatTimeline({
     committedTurns.length > VIRTUALIZATION_ITEM_THRESHOLD ||
     totalCommittedItemCount > VIRTUALIZATION_ITEM_THRESHOLD;
 
-  // 非虚拟化初次打开会话时，仅放行最后一个已提交轮次播放首屏渐进模糊入场；断流快照刷新时禁止重播。
-  const firstScreenAnimatedTurnId = React.useMemo(() => {
-    if (useVirtual || committedTurns.length === 0) return null;
-    if (streamGapNotice) return null;
-    return committedTurns[committedTurns.length - 1]?.turnId ?? null;
-  }, [useVirtual, committedTurns, streamGapNotice]);
+  // 已提交轮次无论是否虚拟化都按历史静态呈现。
 
   const scrollToBottom = React.useCallback(
     (behavior: ScrollBehavior = 'auto') => {
@@ -377,6 +374,8 @@ export function ChatTimeline({
   const handleTailUpdate = React.useCallback(() => {
     if (!atBottomRef.current) return;
     window.requestAnimationFrame(() => {
+      const viewport = virtualListRef.current?.getScrollElement() ?? plainScrollRef.current;
+      if (!atBottomRef.current || viewport?.dataset.timelinePositioning) return;
       if (virtualListRef.current) {
         virtualListRef.current.scrollToBottom('auto');
       } else if (plainScrollRef.current) {
@@ -388,6 +387,37 @@ export function ChatTimeline({
   const getActiveScrollElement = React.useCallback((): HTMLDivElement | null => {
     return useVirtual ? virtualListRef.current?.getScrollElement() ?? null : plainScrollRef.current;
   }, [useVirtual]);
+
+  // 切换展示偏好时以变更前的正文或轮次为锚点，不因较早步骤变高而跳到下一轮。
+  React.useLayoutEffect(() => {
+    let frame: number | undefined;
+    const unsubscribe = useUiStore.subscribe((next, previous) => {
+      if (previous.timelineDisplayMode === next.timelineDisplayMode &&
+          previous.timelineRecentCount === next.timelineRecentCount) return;
+      const root = getActiveScrollElement();
+      if (!root) return;
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      const follow = atBottomRef.current;
+      const top = root.getBoundingClientRect().top;
+      const anchor = !follow && Array.from(root.querySelectorAll<HTMLElement>('[data-turn-id]'))
+        .find(el => el.getBoundingClientRect().bottom > top);
+      const offset = anchor ? anchor.getBoundingClientRect().top - top : 0;
+      let passes = 0;
+      const settle = () => {
+        if (!root.isConnected || root.dataset.timelinePositioning) return;
+        if (follow) root.scrollTop = root.scrollHeight;
+        else if (anchor && anchor.isConnected) {
+          root.scrollTop += anchor.getBoundingClientRect().top - root.getBoundingClientRect().top - offset;
+        }
+        if (++passes < 3) frame = requestAnimationFrame(settle);
+      };
+      frame = requestAnimationFrame(settle);
+    });
+    return () => {
+      unsubscribe();
+      if (frame !== undefined) cancelAnimationFrame(frame);
+    };
+  }, [getActiveScrollElement, activeSessionId]);
 
   const triggerLoadOlderMessages = React.useCallback(() => {
     if (loadingSnapshot || loadingOlderMessages || !hasMoreMessages) return;
@@ -637,6 +667,7 @@ export function ChatTimeline({
   );
 
   return (
+    <TimelineDisplayContext.Provider value={timelineCache}>
     <div
       data-slot="chat-timeline"
       className={cn('contain-panel relative flex min-h-0 flex-1 flex-col pr-2', className)}
@@ -657,6 +688,7 @@ export function ChatTimeline({
         </div>
       ) : useVirtual ? (
         <VirtualList
+          timelineScroll
           listRef={virtualListRef}
           items={committedTurns}
           renderItem={renderVirtualTurn}
@@ -690,6 +722,7 @@ export function ChatTimeline({
       ) : (
         <div
           ref={plainScrollRef}
+          data-timeline-scroll
           onScroll={handlePlainScroll}
           data-plan-padded={hasFloatingPlan ? 'true' : undefined}
           style={scrollRightPaddingStyle}
@@ -717,7 +750,7 @@ export function ChatTimeline({
                   isLatestTurn={isLatestTurn}
                   blockedQuestionToolIds={isLatestTurn ? blockedQuestionToolIds : undefined}
                   chatStageStyle={chatStageStyle}
-                  isHydrated={turn.turnId !== firstScreenAnimatedTurnId}
+                  isHydrated
                   animatedStepIds={animatedStepIdsRef.current}
                   capabilities={capabilities}
                   canFork={canForkSession}
@@ -816,6 +849,7 @@ export function ChatTimeline({
         </DialogContent>
       </Dialog>
     </div>
+    </TimelineDisplayContext.Provider>
   );
 }
 

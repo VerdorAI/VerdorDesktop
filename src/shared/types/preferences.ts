@@ -834,6 +834,40 @@ export type LocalRuntimeLaunchMode = 'ephemeral' | 'persistent';
  */
 export type ChatStageStyle = 'quiet-tactile' | 'editorial-study' | 'precision-workbench';
 
+/** 每轮回复的过程步骤展示方式，不影响正文。 */
+export type TimelineDisplayMode = 'all' | 'recent' | 'collapsed';
+
+export const TIMELINE_RECENT_COUNT_MIN = 5;
+export const TIMELINE_RECENT_COUNT_MAX = 50;
+export const DEFAULT_TIMELINE_PREFERENCES = {
+  timelineDisplayMode: 'all',
+  timelineRecentCount: 10,
+} as const;
+
+export function isTimelineDisplayMode(value: unknown): value is TimelineDisplayMode {
+  return value === 'all' || value === 'recent' || value === 'collapsed';
+}
+
+export function isTimelineRecentCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) &&
+    value >= TIMELINE_RECENT_COUNT_MIN && value <= TIMELINE_RECENT_COUNT_MAX;
+}
+
+/** 读取时逐字段回退默认值；合并补丁时传入已清洗的当前值，忽略非法更新。 */
+export function resolveTimelinePreferences(
+  input: Partial<DesktopPreferences>,
+  current: Partial<DesktopPreferences> = DEFAULT_TIMELINE_PREFERENCES,
+) {
+  return {
+    timelineDisplayMode: isTimelineDisplayMode(input.timelineDisplayMode)
+      ? input.timelineDisplayMode
+      : current.timelineDisplayMode ?? DEFAULT_TIMELINE_PREFERENCES.timelineDisplayMode,
+    timelineRecentCount: isTimelineRecentCount(input.timelineRecentCount)
+      ? input.timelineRecentCount
+      : current.timelineRecentCount ?? DEFAULT_TIMELINE_PREFERENCES.timelineRecentCount,
+  };
+}
+
 /**
  * 对话运行中提交新消息时的默认发送策略（BUG 0045，由设置直接控制）。
  *
@@ -968,6 +1002,9 @@ export interface DesktopPreferences {
   markdownStreamingStyle?: MarkdownStreamingStyle;
   /** 纯对话主区视觉风格预设（`design/0019`，默认 `'quiet-tactile'`）。 */
   chatStageStyle?: ChatStageStyle;
+  timelineDisplayMode?: TimelineDisplayMode;
+  /** 上次有效的最近条数，切换展示方式时保留。 */
+  timelineRecentCount?: number;
   /** 对话运行中提交新消息时的默认发送策略（`'steer'` 插入发送 / `'follow_up'` 排队发送）。 */
   runningSendMode?: RunningSendModePreference;
   /** 主对话与输入区容器自定义最大宽度像素值（`560`–`1600`；`null` 或未设置时遵循当前 `chatStageStyle` 默认基线）。 */
