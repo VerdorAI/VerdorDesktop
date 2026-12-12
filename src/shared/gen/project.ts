@@ -11,6 +11,8 @@ export interface ProtoGrpcType {
   verdor: {
     core: {
       v1: {
+        ApplyRepoNameRequest: MessageTypeDefinition
+        ApplyRepoNameResponse: MessageTypeDefinition
         AttachProjectMountRequest: MessageTypeDefinition
         AttachProjectMountResponse: MessageTypeDefinition
         CreateProjectRequest: MessageTypeDefinition
@@ -32,6 +34,8 @@ export interface ProtoGrpcType {
         RegisterRepoRequest: MessageTypeDefinition
         RegisterRepoResponse: MessageTypeDefinition
         RegisteredRepo: MessageTypeDefinition
+        SuggestRepoNameRequest: MessageTypeDefinition
+        SuggestRepoNameResponse: MessageTypeDefinition
         SwitchMountWorktreeRequest: MessageTypeDefinition
         SwitchMountWorktreeResponse: MessageTypeDefinition
         TranslateProjectPathsRequest: MessageTypeDefinition

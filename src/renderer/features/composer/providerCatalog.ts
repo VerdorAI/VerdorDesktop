@@ -1392,8 +1392,13 @@ export function restoreDraftModel(
     return options;
   }
   const model = options.find((option) => option.category === 'model');
-  if (!value || value === model?.currentValue || !model?.choices?.some((c) => c.value === value)) {
-    return options;
+  if (!value || value === model?.currentValue) return options;
+  if (!model?.choices?.some((choice) => choice.value === value)) {
+    if (providerId !== 'bamboo') return options;
+    const pair = splitCompositeModelValue(value);
+    if (!pair.modelProvider || !pair.modelId) return options;
+    // 已明确选择过的模型失效时保留原值，不改发默认模型。
+    return mergeBambooChatConfigOptions(options, options, pair.modelProvider, pair.modelId);
   }
   return applyPartialConfigOptionChange(options, model.id, value);
 }
@@ -1984,46 +1989,37 @@ export function mergeBambooChatConfigOptions(
   boundModelProvider?: string | null,
   boundModelId?: string | null,
 ): SessionConfigOption[] {
-  if (sessionOptions.length === 0) {
-    if (liveCatalogOptions.length === 0) return [];
-    return boundModelId
-      ? bindSessionModelToConfigOptions(liveCatalogOptions, boundModelProvider, boundModelId)
-      : [...liveCatalogOptions];
+  const liveModel = liveCatalogOptions.find((opt) => opt.category === 'model');
+  const base = sessionOptions.length ? [...sessionOptions] : [...liveCatalogOptions];
+  const sessionModel = base.find((opt) => opt.category === 'model');
+  const choices = [...(liveModel?.choices ?? [])];
+  const modelId = boundModelId?.trim();
+  const provider = boundModelProvider?.trim();
+  let currentValue = sessionModel?.currentValue ?? '';
+  if (modelId) {
+    // 模型原值可能以服务商名称开头，不能因目录变化把 foo/foo-model 改为 foo-model。
+    const exact = provider ? `${provider}::${modelId}` : modelId;
+    const matches = choices.filter((choice) => {
+      const pair = splitCompositeModelValue(choice.value);
+      return pair.modelId === modelId && (!provider || pair.modelProvider === provider);
+    });
+    currentValue = matches.length === 1 ? matches[0]!.value : exact;
   }
-
-  const liveModelOpt = liveCatalogOptions.find((o) => o.category === 'model' && o.kind === 'select');
-  const merged = sessionOptions.map((opt) => {
-    if (opt.category !== 'model' || opt.kind !== 'select' || !liveModelOpt?.choices?.length) {
-      return opt;
-    }
-    const freshChoices = [...liveModelOpt.choices];
-    const currentVal = (opt.currentValue || '').trim();
-    if (currentVal && !freshChoices.some((choice) => choice.value === currentVal)) {
-      const existingChoice = opt.choices?.find((choice) => choice.value === currentVal);
-      if (existingChoice) {
-        freshChoices.unshift(existingChoice);
-      } else {
-        const split = splitCompositeModelValue(currentVal);
-        freshChoices.unshift({
-          value: currentVal,
-          label: split.modelId || currentVal,
-          meta: split.modelProvider ? `${split.modelProvider} · 当前会话已绑定` : '当前会话已绑定',
-          ...(split.modelProvider ? { providerId: split.modelProvider } : {}),
-        });
-      }
-    }
-    return {
-      ...opt,
-      currentValue: currentVal || liveModelOpt.currentValue,
-      choices: freshChoices,
-    };
-  });
-
-  const hasModelCurrent = merged.some((o) => o.category === 'model' && Boolean(o.currentValue));
-  if (!hasModelCurrent && boundModelId) {
-    return bindSessionModelToConfigOptions(merged, boundModelProvider, boundModelId);
+  if (currentValue && !choices.some((choice) => choice.value === currentValue)) {
+    const pair = splitCompositeModelValue(currentValue);
+    choices.unshift({
+      value: currentValue,
+      label: `${pair.modelId || currentValue}（不可用）`,
+      providerId: pair.modelProvider,
+      meta: '所选模型不可用，请重新选择',
+    });
   }
-  return merged;
+  if (!sessionModel && !liveModel && !currentValue) return base;
+  const model: SessionConfigOption = {
+    id: 'model', name: '主模型', kind: 'select', category: 'model',
+    ...(sessionModel ?? liveModel), currentValue, choices,
+  };
+  return sessionModel ? base.map((opt) => opt === sessionModel ? model : opt) : [model, ...base];
 }
 
 /**

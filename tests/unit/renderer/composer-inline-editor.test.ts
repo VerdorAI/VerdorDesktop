@@ -565,6 +565,7 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
       });
 
       const bambooOptions: SessionConfigOption[] = buildBambooConfigOptionsFromSummary({
+        bambooAssistanceSupported: false,
         defaultProvider: 'anthropic',
         defaultModel: 'claude-sonnet-4-5',
         defaultThinkingLevel: 'medium',
@@ -1067,6 +1068,7 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
 
     it('H04：对话态模型选择器按 session.modelId 初始化且未显式切换时不向 submitTurn 发送模型覆盖', async () => {
       const bambooOptions = buildBambooConfigOptionsFromSummary({
+        bambooAssistanceSupported: false,
         defaultProvider: 'anthropic',
         defaultModel: 'claude-sonnet-4-5',
         defaultThinkingLevel: 'medium',
@@ -1234,6 +1236,35 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
           modelId: 'gpt-5-1',
         },
       });
+
+      const switchDraft = {
+        draftMarkup: '切换完成后发送', setDraftWithSync,
+        effectiveSessionId: 'sess-bamboo-1', effectiveWorkspaceRoot: '/repo',
+        effectiveHarnessKind: 'HARNESS_KIND_BAMBOO' as const, isTurnRunning: false,
+      };
+      useSessionStore.setState({ sendingCommand: true });
+      setDraftWithSync.mockClear();
+      sendCommandMock.mockClear();
+      let confirm!: (pair: { modelProvider: string; modelId: string }) => void;
+      const pending = runSubmitOnce({
+        ...switchDraft,
+        pendingModelSwitch: new Promise((resolve) => { confirm = resolve; }),
+      });
+      expect(sendCommandMock).not.toHaveBeenCalled();
+      expect(setDraftWithSync).not.toHaveBeenCalled();
+      confirm({ modelProvider: 'foo', modelId: 'foo/bar' });
+      expect(await pending).toBe('sent');
+      expect(sendCommandMock).toHaveBeenCalledWith(expect.objectContaining({
+        submitTurn: expect.objectContaining({ modelProvider: 'foo', modelId: 'foo/bar' }),
+      }));
+      setDraftWithSync.mockClear();
+      sendCommandMock.mockClear();
+      expect(await runSubmitOnce({
+        ...switchDraft, pendingModelSwitch: Promise.reject(new Error('拒绝切换')),
+      })).toBe('failed');
+      expect(sendCommandMock).not.toHaveBeenCalled();
+      expect(setDraftWithSync).not.toHaveBeenCalled();
+      useSessionStore.setState({ sendingCommand: false });
     });
 
     it('H06 & H08：RPC 失败带会话守卫回滚草稿、并发重复提交返回 skipped 且严禁清稿', async () => {

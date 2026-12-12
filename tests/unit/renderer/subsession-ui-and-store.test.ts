@@ -111,6 +111,7 @@ function makeSnapshot(
     latestSeq: session.latestSeq || '1',
     hasMoreMessages: false,
     oldestMessageSeq: '0',
+    recap: null,
     externalSubagents: [],
     availableCommands: [],
   };
@@ -604,6 +605,7 @@ describe('Plan 0009 Wave 2A: Quiet Sidebar, Parent-Child Approval Card, Live Boa
   it('renders semantic parent-child scope expansion card in ApprovalItem with child title and sync notice', () => {
     const sampleRepos: RegisteredRepo__Output[] = [
       {
+        revision: '1',
         repoId: 'repo-c',
         displayName: 'VerdorCLI',
         originRootPath: '/Users/demo/Projects/VerdorCLI',

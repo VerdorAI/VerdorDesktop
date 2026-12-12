@@ -12,6 +12,8 @@ export interface ProtoGrpcType {
   verdor: {
     core: {
       v1: {
+        ApplyRepoNameRequest: MessageTypeDefinition
+        ApplyRepoNameResponse: MessageTypeDefinition
         ApprovalDecisionKind: EnumTypeDefinition
         ApprovalRequestedEvent: MessageTypeDefinition
         ApprovalResolvedEvent: MessageTypeDefinition
@@ -27,6 +29,8 @@ export interface ProtoGrpcType {
         CancelSubagentCommand: MessageTypeDefinition
         CheckpointFileChange: MessageTypeDefinition
         ClearQueueCommand: MessageTypeDefinition
+        ClearSessionRecapRequest: MessageTypeDefinition
+        ClearSessionRecapResponse: MessageTypeDefinition
         CommandAckStatus: EnumTypeDefinition
         CompactionUpdatedEvent: MessageTypeDefinition
         ConfigOptionsUpdatedEvent: MessageTypeDefinition
@@ -96,6 +100,7 @@ export interface ProtoGrpcType {
         RegisterRepoRequest: MessageTypeDefinition
         RegisterRepoResponse: MessageTypeDefinition
         RegisteredRepo: MessageTypeDefinition
+        RequestedModel: MessageTypeDefinition
         ResolveApprovalCommand: MessageTypeDefinition
         RollbackMode: EnumTypeDefinition
         RollbackSessionRequest: MessageTypeDefinition
@@ -106,6 +111,7 @@ export interface ProtoGrpcType {
         SessionConfigOption: MessageTypeDefinition
         SessionForkPoint: MessageTypeDefinition
         SessionHeartbeatEvent: MessageTypeDefinition
+        SessionRecap: MessageTypeDefinition
         SessionRedoneEvent: MessageTypeDefinition
         SessionRolledBackEvent: MessageTypeDefinition
         SessionServerFrame: MessageTypeDefinition
@@ -124,6 +130,8 @@ export interface ProtoGrpcType {
         SubagentMessageEvent: MessageTypeDefinition
         SubagentUpdatedEvent: MessageTypeDefinition
         SubmitTurnCommand: MessageTypeDefinition
+        SuggestRepoNameRequest: MessageTypeDefinition
+        SuggestRepoNameResponse: MessageTypeDefinition
         SwitchMountWorktreeRequest: MessageTypeDefinition
         SwitchMountWorktreeResponse: MessageTypeDefinition
         SystemNoticeEvent: MessageTypeDefinition

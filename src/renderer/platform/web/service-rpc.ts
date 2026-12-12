@@ -117,7 +117,10 @@ import {
   type ReadWorkspaceFileInput,
   type ReadWorkspaceFileResult,
   type RegisteredRepo__Output,
+  type ApplyRepoNameInput,
   type RegisterRepoInput,
+  type RegisterRepoResult,
+  type RepoNameSuggestion,
   type RemoveWorktreeInput,
   type ResolveModelMetadataInput,
   type ResolveModelMetadataResponse__Output,
@@ -265,7 +268,17 @@ export function normalizeConnectSessionSnapshot(
   raw: Partial<GetSessionSnapshotResponse__Output> | null | undefined,
 ): GetSessionSnapshotResponse__Output {
   const res = raw ?? {};
+  const recap = res.recap;
   return {
+    recap: recap ? {
+      throughTurnId: recap.throughTurnId ?? '',
+      throughSeq: String(recap.throughSeq ?? '0'),
+      generatedUnixMs: String(recap.generatedUnixMs ?? '0'),
+      partial: recap.partial === true,
+      done: recap.done ?? [],
+      next: recap.next ?? [],
+      blockers: recap.blockers ?? [],
+    } : null,
     session: res.session ? normalizeConnectSessionSummary(res.session) : null,
     messages: Array.isArray(res.messages) ? res.messages : [],
     recentEvents: Array.isArray(res.recentEvents)
@@ -457,6 +470,16 @@ export async function getSessionSnapshotViaConnect(
     ...(recentMessageLimit > 0 ? { recentMessageLimit } : {}),
   });
   return normalizeConnectSessionSnapshot(res);
+}
+
+/** 仅清除回顾，不更改对话历史。 @internal */
+export async function clearSessionRecapViaConnect(
+  endpoint: ConnectEndpointConfig,
+  sessionId: string,
+): Promise<void> {
+  await invokeConnectUnary(endpoint, 'verdor.core.v1.SessionService', 'ClearSessionRecap', {
+    sessionId,
+  });
 }
 
 /** 按游标向前分页懒加载指定会话更早期的结构化历史消息。 @internal */
@@ -1625,14 +1648,39 @@ export async function getDiagnosticsViaConnect(
 export async function registerRepoViaConnect(
   endpoint: ConnectEndpointConfig,
   req: RegisterRepoInput,
-): Promise<RegisteredRepo__Output> {
-  const res = await invokeConnectUnary<RegisterRepoInput, { repo?: RegisteredRepo__Output }>(
+): Promise<RegisterRepoResult> {
+  const res = await invokeConnectUnary<
+    RegisterRepoInput,
+    { repo?: RegisteredRepo__Output; descriptionPending?: boolean }
+  >(
     endpoint,
     'verdor.core.v1.ProjectService',
     'RegisterRepo',
-    req,
+    req.description?.trim() ? { ...req, generateDescription: undefined } : req,
   );
   if (!res.repo) throw new Error('RegisterRepo 返回空仓库信息');
+  return { ...res.repo, descriptionPending: res.descriptionPending };
+}
+
+/** 请求项目名称建议，不写入。 @internal */
+export function suggestRepoNameViaConnect(
+  endpoint: ConnectEndpointConfig,
+  repoId: string,
+): Promise<RepoNameSuggestion> {
+  return invokeConnectUnary<{ repoId: string }, RepoNameSuggestion>(
+    endpoint, 'verdor.core.v1.ProjectService', 'SuggestRepoName', { repoId },
+  );
+}
+
+/** 只应用已确认的显示名称。 @internal */
+export async function applyRepoNameViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: ApplyRepoNameInput,
+): Promise<RegisteredRepo__Output> {
+  const res = await invokeConnectUnary<ApplyRepoNameInput, { repo?: RegisteredRepo__Output }>(
+    endpoint, 'verdor.core.v1.ProjectService', 'ApplyRepoName', req,
+  );
+  if (!res.repo) throw new Error('ApplyRepoName 返回空仓库信息');
   return res.repo;
 }
 

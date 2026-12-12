@@ -1,6 +1,7 @@
 // Original file: proto/verdor/core/v1/session.proto
 
 import type { AttachmentContentBlock as _verdor_core_v1_AttachmentContentBlock, AttachmentContentBlock__Output as _verdor_core_v1_AttachmentContentBlock__Output } from '../../../verdor/core/v1/AttachmentContentBlock';
+import type { RequestedModel as _verdor_core_v1_RequestedModel, RequestedModel__Output as _verdor_core_v1_RequestedModel__Output } from '../../../verdor/core/v1/RequestedModel';
 
 export interface UserTurnCommittedEvent {
   'messageId'?: (string);
@@ -9,6 +10,7 @@ export interface UserTurnCommittedEvent {
   'prompt'?: (string);
   'mentions'?: (string)[];
   'attachments'?: (_verdor_core_v1_AttachmentContentBlock)[];
+  'requestedModel'?: (_verdor_core_v1_RequestedModel | null);
 }
 
 export interface UserTurnCommittedEvent__Output {
@@ -18,4 +20,5 @@ export interface UserTurnCommittedEvent__Output {
   'prompt': (string);
   'mentions': (string)[];
   'attachments': (_verdor_core_v1_AttachmentContentBlock__Output)[];
+  'requestedModel': (_verdor_core_v1_RequestedModel__Output | null);
 }

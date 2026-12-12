@@ -98,6 +98,9 @@ export function registerSessionIpc(manager: ConnectionManager): string[] {
     (_evt, workspaceRootOrInput?: string | ListSessionsInput, projectId?: string) =>
       bridge.listSessions(workspaceRootOrInput ?? '', undefined, projectId ?? ''),
   );
+  ipcMain.handle(IPC_INVOKE.sessionClearRecap, (_evt, sessionId: string) =>
+    bridge.clearSessionRecap(sessionId),
+  );
   ipcMain.handle(
     IPC_INVOKE.sessionGetSnapshot,
     (_evt, sessionId: string, recentEventLimit?: number, recentMessageLimit?: number) =>
@@ -163,6 +166,7 @@ export function registerSessionIpc(manager: ConnectionManager): string[] {
     IPC_INVOKE.sessionCreateStreamCancel,
     IPC_INVOKE.sessionList,
     IPC_INVOKE.sessionGetSnapshot,
+    IPC_INVOKE.sessionClearRecap,
     IPC_INVOKE.sessionDelete,
     IPC_INVOKE.sessionWatch,
     IPC_INVOKE.sessionUnwatch,

@@ -2,6 +2,8 @@
 
 import type * as grpc from '@grpc/grpc-js'
 import type { MethodDefinition } from '@grpc/proto-loader'
+import type { ApplyRepoNameRequest as _verdor_core_v1_ApplyRepoNameRequest, ApplyRepoNameRequest__Output as _verdor_core_v1_ApplyRepoNameRequest__Output } from '../../../verdor/core/v1/ApplyRepoNameRequest';
+import type { ApplyRepoNameResponse as _verdor_core_v1_ApplyRepoNameResponse, ApplyRepoNameResponse__Output as _verdor_core_v1_ApplyRepoNameResponse__Output } from '../../../verdor/core/v1/ApplyRepoNameResponse';
 import type { AttachProjectMountRequest as _verdor_core_v1_AttachProjectMountRequest, AttachProjectMountRequest__Output as _verdor_core_v1_AttachProjectMountRequest__Output } from '../../../verdor/core/v1/AttachProjectMountRequest';
 import type { AttachProjectMountResponse as _verdor_core_v1_AttachProjectMountResponse, AttachProjectMountResponse__Output as _verdor_core_v1_AttachProjectMountResponse__Output } from '../../../verdor/core/v1/AttachProjectMountResponse';
 import type { CreateProjectRequest as _verdor_core_v1_CreateProjectRequest, CreateProjectRequest__Output as _verdor_core_v1_CreateProjectRequest__Output } from '../../../verdor/core/v1/CreateProjectRequest';
@@ -18,6 +20,8 @@ import type { ListRegisteredReposRequest as _verdor_core_v1_ListRegisteredReposR
 import type { ListRegisteredReposResponse as _verdor_core_v1_ListRegisteredReposResponse, ListRegisteredReposResponse__Output as _verdor_core_v1_ListRegisteredReposResponse__Output } from '../../../verdor/core/v1/ListRegisteredReposResponse';
 import type { RegisterRepoRequest as _verdor_core_v1_RegisterRepoRequest, RegisterRepoRequest__Output as _verdor_core_v1_RegisterRepoRequest__Output } from '../../../verdor/core/v1/RegisterRepoRequest';
 import type { RegisterRepoResponse as _verdor_core_v1_RegisterRepoResponse, RegisterRepoResponse__Output as _verdor_core_v1_RegisterRepoResponse__Output } from '../../../verdor/core/v1/RegisterRepoResponse';
+import type { SuggestRepoNameRequest as _verdor_core_v1_SuggestRepoNameRequest, SuggestRepoNameRequest__Output as _verdor_core_v1_SuggestRepoNameRequest__Output } from '../../../verdor/core/v1/SuggestRepoNameRequest';
+import type { SuggestRepoNameResponse as _verdor_core_v1_SuggestRepoNameResponse, SuggestRepoNameResponse__Output as _verdor_core_v1_SuggestRepoNameResponse__Output } from '../../../verdor/core/v1/SuggestRepoNameResponse';
 import type { SwitchMountWorktreeRequest as _verdor_core_v1_SwitchMountWorktreeRequest, SwitchMountWorktreeRequest__Output as _verdor_core_v1_SwitchMountWorktreeRequest__Output } from '../../../verdor/core/v1/SwitchMountWorktreeRequest';
 import type { SwitchMountWorktreeResponse as _verdor_core_v1_SwitchMountWorktreeResponse, SwitchMountWorktreeResponse__Output as _verdor_core_v1_SwitchMountWorktreeResponse__Output } from '../../../verdor/core/v1/SwitchMountWorktreeResponse';
 import type { TranslateProjectPathsRequest as _verdor_core_v1_TranslateProjectPathsRequest, TranslateProjectPathsRequest__Output as _verdor_core_v1_TranslateProjectPathsRequest__Output } from '../../../verdor/core/v1/TranslateProjectPathsRequest';
@@ -28,6 +32,15 @@ import type { UpdateRegisteredRepoRequest as _verdor_core_v1_UpdateRegisteredRep
 import type { UpdateRegisteredRepoResponse as _verdor_core_v1_UpdateRegisteredRepoResponse, UpdateRegisteredRepoResponse__Output as _verdor_core_v1_UpdateRegisteredRepoResponse__Output } from '../../../verdor/core/v1/UpdateRegisteredRepoResponse';
 
 export interface ProjectServiceClient extends grpc.Client {
+  ApplyRepoName(argument: _verdor_core_v1_ApplyRepoNameRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ApplyRepoNameResponse__Output>): grpc.ClientUnaryCall;
+  ApplyRepoName(argument: _verdor_core_v1_ApplyRepoNameRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_ApplyRepoNameResponse__Output>): grpc.ClientUnaryCall;
+  ApplyRepoName(argument: _verdor_core_v1_ApplyRepoNameRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ApplyRepoNameResponse__Output>): grpc.ClientUnaryCall;
+  ApplyRepoName(argument: _verdor_core_v1_ApplyRepoNameRequest, callback: grpc.requestCallback<_verdor_core_v1_ApplyRepoNameResponse__Output>): grpc.ClientUnaryCall;
+  applyRepoName(argument: _verdor_core_v1_ApplyRepoNameRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ApplyRepoNameResponse__Output>): grpc.ClientUnaryCall;
+  applyRepoName(argument: _verdor_core_v1_ApplyRepoNameRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_ApplyRepoNameResponse__Output>): grpc.ClientUnaryCall;
+  applyRepoName(argument: _verdor_core_v1_ApplyRepoNameRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ApplyRepoNameResponse__Output>): grpc.ClientUnaryCall;
+  applyRepoName(argument: _verdor_core_v1_ApplyRepoNameRequest, callback: grpc.requestCallback<_verdor_core_v1_ApplyRepoNameResponse__Output>): grpc.ClientUnaryCall;
+  
   AttachProjectMount(argument: _verdor_core_v1_AttachProjectMountRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_AttachProjectMountResponse__Output>): grpc.ClientUnaryCall;
   AttachProjectMount(argument: _verdor_core_v1_AttachProjectMountRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_AttachProjectMountResponse__Output>): grpc.ClientUnaryCall;
   AttachProjectMount(argument: _verdor_core_v1_AttachProjectMountRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_AttachProjectMountResponse__Output>): grpc.ClientUnaryCall;
@@ -100,6 +113,15 @@ export interface ProjectServiceClient extends grpc.Client {
   registerRepo(argument: _verdor_core_v1_RegisterRepoRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_RegisterRepoResponse__Output>): grpc.ClientUnaryCall;
   registerRepo(argument: _verdor_core_v1_RegisterRepoRequest, callback: grpc.requestCallback<_verdor_core_v1_RegisterRepoResponse__Output>): grpc.ClientUnaryCall;
   
+  SuggestRepoName(argument: _verdor_core_v1_SuggestRepoNameRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_SuggestRepoNameResponse__Output>): grpc.ClientUnaryCall;
+  SuggestRepoName(argument: _verdor_core_v1_SuggestRepoNameRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_SuggestRepoNameResponse__Output>): grpc.ClientUnaryCall;
+  SuggestRepoName(argument: _verdor_core_v1_SuggestRepoNameRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_SuggestRepoNameResponse__Output>): grpc.ClientUnaryCall;
+  SuggestRepoName(argument: _verdor_core_v1_SuggestRepoNameRequest, callback: grpc.requestCallback<_verdor_core_v1_SuggestRepoNameResponse__Output>): grpc.ClientUnaryCall;
+  suggestRepoName(argument: _verdor_core_v1_SuggestRepoNameRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_SuggestRepoNameResponse__Output>): grpc.ClientUnaryCall;
+  suggestRepoName(argument: _verdor_core_v1_SuggestRepoNameRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_SuggestRepoNameResponse__Output>): grpc.ClientUnaryCall;
+  suggestRepoName(argument: _verdor_core_v1_SuggestRepoNameRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_SuggestRepoNameResponse__Output>): grpc.ClientUnaryCall;
+  suggestRepoName(argument: _verdor_core_v1_SuggestRepoNameRequest, callback: grpc.requestCallback<_verdor_core_v1_SuggestRepoNameResponse__Output>): grpc.ClientUnaryCall;
+  
   SwitchMountWorktree(argument: _verdor_core_v1_SwitchMountWorktreeRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_SwitchMountWorktreeResponse__Output>): grpc.ClientUnaryCall;
   SwitchMountWorktree(argument: _verdor_core_v1_SwitchMountWorktreeRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_SwitchMountWorktreeResponse__Output>): grpc.ClientUnaryCall;
   SwitchMountWorktree(argument: _verdor_core_v1_SwitchMountWorktreeRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_SwitchMountWorktreeResponse__Output>): grpc.ClientUnaryCall;
@@ -139,6 +161,8 @@ export interface ProjectServiceClient extends grpc.Client {
 }
 
 export interface ProjectServiceHandlers extends grpc.UntypedServiceImplementation {
+  ApplyRepoName: grpc.handleUnaryCall<_verdor_core_v1_ApplyRepoNameRequest__Output, _verdor_core_v1_ApplyRepoNameResponse>;
+  
   AttachProjectMount: grpc.handleUnaryCall<_verdor_core_v1_AttachProjectMountRequest__Output, _verdor_core_v1_AttachProjectMountResponse>;
   
   CreateProject: grpc.handleUnaryCall<_verdor_core_v1_CreateProjectRequest__Output, _verdor_core_v1_CreateProjectResponse>;
@@ -155,6 +179,8 @@ export interface ProjectServiceHandlers extends grpc.UntypedServiceImplementatio
   
   RegisterRepo: grpc.handleUnaryCall<_verdor_core_v1_RegisterRepoRequest__Output, _verdor_core_v1_RegisterRepoResponse>;
   
+  SuggestRepoName: grpc.handleUnaryCall<_verdor_core_v1_SuggestRepoNameRequest__Output, _verdor_core_v1_SuggestRepoNameResponse>;
+  
   SwitchMountWorktree: grpc.handleUnaryCall<_verdor_core_v1_SwitchMountWorktreeRequest__Output, _verdor_core_v1_SwitchMountWorktreeResponse>;
   
   TranslateProjectPaths: grpc.handleUnaryCall<_verdor_core_v1_TranslateProjectPathsRequest__Output, _verdor_core_v1_TranslateProjectPathsResponse>;
@@ -166,6 +192,7 @@ export interface ProjectServiceHandlers extends grpc.UntypedServiceImplementatio
 }
 
 export interface ProjectServiceDefinition extends grpc.ServiceDefinition {
+  ApplyRepoName: MethodDefinition<_verdor_core_v1_ApplyRepoNameRequest, _verdor_core_v1_ApplyRepoNameResponse, _verdor_core_v1_ApplyRepoNameRequest__Output, _verdor_core_v1_ApplyRepoNameResponse__Output>
   AttachProjectMount: MethodDefinition<_verdor_core_v1_AttachProjectMountRequest, _verdor_core_v1_AttachProjectMountResponse, _verdor_core_v1_AttachProjectMountRequest__Output, _verdor_core_v1_AttachProjectMountResponse__Output>
   CreateProject: MethodDefinition<_verdor_core_v1_CreateProjectRequest, _verdor_core_v1_CreateProjectResponse, _verdor_core_v1_CreateProjectRequest__Output, _verdor_core_v1_CreateProjectResponse__Output>
   DeleteProject: MethodDefinition<_verdor_core_v1_DeleteProjectRequest, _verdor_core_v1_DeleteProjectResponse, _verdor_core_v1_DeleteProjectRequest__Output, _verdor_core_v1_DeleteProjectResponse__Output>
@@ -174,6 +201,7 @@ export interface ProjectServiceDefinition extends grpc.ServiceDefinition {
   ListProjects: MethodDefinition<_verdor_core_v1_ListProjectsRequest, _verdor_core_v1_ListProjectsResponse, _verdor_core_v1_ListProjectsRequest__Output, _verdor_core_v1_ListProjectsResponse__Output>
   ListRegisteredRepos: MethodDefinition<_verdor_core_v1_ListRegisteredReposRequest, _verdor_core_v1_ListRegisteredReposResponse, _verdor_core_v1_ListRegisteredReposRequest__Output, _verdor_core_v1_ListRegisteredReposResponse__Output>
   RegisterRepo: MethodDefinition<_verdor_core_v1_RegisterRepoRequest, _verdor_core_v1_RegisterRepoResponse, _verdor_core_v1_RegisterRepoRequest__Output, _verdor_core_v1_RegisterRepoResponse__Output>
+  SuggestRepoName: MethodDefinition<_verdor_core_v1_SuggestRepoNameRequest, _verdor_core_v1_SuggestRepoNameResponse, _verdor_core_v1_SuggestRepoNameRequest__Output, _verdor_core_v1_SuggestRepoNameResponse__Output>
   SwitchMountWorktree: MethodDefinition<_verdor_core_v1_SwitchMountWorktreeRequest, _verdor_core_v1_SwitchMountWorktreeResponse, _verdor_core_v1_SwitchMountWorktreeRequest__Output, _verdor_core_v1_SwitchMountWorktreeResponse__Output>
   TranslateProjectPaths: MethodDefinition<_verdor_core_v1_TranslateProjectPathsRequest, _verdor_core_v1_TranslateProjectPathsResponse, _verdor_core_v1_TranslateProjectPathsRequest__Output, _verdor_core_v1_TranslateProjectPathsResponse__Output>
   UnregisterRepo: MethodDefinition<_verdor_core_v1_UnregisterRepoRequest, _verdor_core_v1_UnregisterRepoResponse, _verdor_core_v1_UnregisterRepoRequest__Output, _verdor_core_v1_UnregisterRepoResponse__Output>

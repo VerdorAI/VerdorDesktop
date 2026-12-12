@@ -364,6 +364,7 @@ describe('Sidebar conversation pinning, filtering, indicator priority, and sourc
 
     // 项目筛选芯片过滤
     const filterRepo = {
+      revision: '1',
       repoId: 'repo-desktop',
       displayName: 'VerdorDesktop',
       originRootPath: '/work/VerdorDesktop',

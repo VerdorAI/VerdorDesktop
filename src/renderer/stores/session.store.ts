@@ -29,6 +29,7 @@ import {
   type SessionViewState,
 } from '@/entities/timeline/index';
 import { getVerdorClient } from '@/platform/runtime';
+import { beginRecapSelection, refreshVisibleRecap } from './session-recap';
 import { useUiStore } from './ui.store';
 import { useWorkspaceStore } from './workspace.store';
 import {
@@ -750,6 +751,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     markSessionReadIfNeeded(sessionId, resolveSessionKnownLatestSeq(sessionId, get()));
 
     try {
+      const acceptRecap = beginRecapSelection(sessionId);
       const snapshot = await client.getSessionSnapshot(sessionId, 200);
       clearSessionRecentlyDeleted(sessionId);
       const hydrated = hydrateSessionSnapshot(snapshot);
@@ -757,6 +759,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       if (selectSessionGen !== gen || get().activeSessionId !== sessionId) {
         return hydrated;
       }
+      acceptRecap(snapshot.recap);
 
       set((prev) => {
         const parentId = hydrated.session?.parentSessionId?.trim() ?? '';
@@ -1132,6 +1135,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     const updated = res.session ? normalizeSessionSummary(res.session) : null;
     const restoredPrompt = String(res.restoredPrompt ?? '');
     const isFilesOnly = req.mode === 'ROLLBACK_MODE_FILES_ONLY';
+    if (!isFilesOnly) refreshVisibleRecap(req.sessionId, 'history');
     set((prev) => {
       const nextSessions = updated
         ? prev.sessions.map((item) => (item.sessionId === updated.sessionId ? updated : item))
@@ -1167,6 +1171,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   redoSession: async (req) => {
     const client = getVerdorClient();
     const res = await client.redoSession(req);
+    refreshVisibleRecap(req.sessionId, 'history');
     const updated = res.session ? normalizeSessionSummary(res.session) : null;
     if (updated) {
       set((prev) => ({
@@ -1358,6 +1363,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   applySnapshotRefresh: (payload) => {
     if (payload.sessionId !== get().activeSessionId) return;
     get().flushPendingFrames();
+    refreshVisibleRecap(payload.sessionId);
     const hydrated = hydrateSessionSnapshot(payload.snapshot);
     const message =
       payload.reason === 'stream_gap'
@@ -1402,7 +1408,12 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   handleNotice: (frame) => {
     if (frame.payload === 'sessionChanged') {
       const changed = frame.sessionChanged;
+      if (changed?.action === 'recap_updated') {
+        refreshVisibleRecap(changed.sessionId);
+        return;
+      }
       if (changed?.action === 'deleted' && changed.sessionId) {
+        refreshVisibleRecap(changed.sessionId, 'deleted');
         const deletedId = changed.sessionId;
         markSessionRecentlyDeleted(deletedId);
         const currentState = get();

@@ -15,6 +15,7 @@ import {
 } from '@shared/types/index';
 import { completedSubSessionId } from './subsession-notice';
 import { classifyActivityStep } from './classifier';
+import { readRequestedModel } from './requested-model';
 import { applySessionFrame, compareSeq, flattenTurns, parseTimestamp } from './reducer';
 import { buildContextWindow, buildUsage } from './reducer-helpers';
 import {
@@ -93,6 +94,7 @@ function storedMessagesToTurns(
   repoContext: RepoContext | null;
 } {
   const subSessionCompletions = new Map<string, string>();
+  const requestedModels = new Map<string, TimelineTurn['requestedModel']>();
   const flatItems: TimelineItem[] = [];
   const toolIndex = new Map<string, number>();
   let repoContext = initialRepoContext;
@@ -101,6 +103,8 @@ function storedMessagesToTurns(
     const ts = parseTimestamp(msg.createdUnixMs);
     const role = msg.role;
     const msgTurnId = msg.turnId || `snapshot-msg-${msg.messageId}`;
+    const requestedModel = readRequestedModel(msg);
+    if (requestedModel) requestedModels.set(msgTurnId, requestedModel);
 
     // 用户消息可能同时包含文本块与多个附件块（或纯附件无文本块），归并进同一条用户消息气泡中展示。
     if (role === 'MESSAGE_ROLE_USER') {
@@ -249,6 +253,7 @@ function storedMessagesToTurns(
     const lastTs = tItems[tItems.length - 1]?.timestampUnixMs ?? startedUnixMs;
     return {
       turnId: tId,
+      requestedModel: requestedModels.get(tId),
       status: 'completed',
       items: tItems,
       startedUnixMs,
@@ -584,6 +589,7 @@ export function prependOlderSessionMessages(
       ];
       nextActiveTurn = {
         ...nextActiveTurn,
+        requestedModel: nextActiveTurn.requestedModel ?? older.requestedModel,
         items: mergedItems,
         startedUnixMs: Math.min(older.startedUnixMs, nextActiveTurn.startedUnixMs),
       };
@@ -601,6 +607,7 @@ export function prependOlderSessionMessages(
         ];
         nextCommitted[existingIdx] = {
           ...target,
+          requestedModel: target.requestedModel ?? older.requestedModel,
           items: mergedItems,
           startedUnixMs: Math.min(older.startedUnixMs, target.startedUnixMs),
         };

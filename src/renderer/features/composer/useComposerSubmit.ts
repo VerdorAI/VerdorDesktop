@@ -68,6 +68,9 @@ export interface UseComposerSubmitOptions {
    * 仅当用户在当前会话显式切换过模型时为 `true`，否则省略避免用节点默认模型静默覆盖已有会话。
    */
   includeModelOverrideInTurn?: boolean;
+  /** 当前会话的 Bamboo 热切；发送意图须等同一笔确认。 */
+  pendingModelSwitch?: Promise<{ modelProvider: string; modelId: string }>;
+  modelUnavailable?: boolean;
   /** 创建会话时附带的 Harness 扩展配置（如 `effort` / `mode` 等）。 */
   selectedHarnessOptions?: Record<string, string>;
   /** 欢迎态预选启用的技能名称列表（为空时沿用默认全量启用）。 */
@@ -200,6 +203,8 @@ export function useComposerSubmit({
   selectedModelProvider,
   selectedModelId,
   includeModelOverrideInTurn = false,
+  pendingModelSwitch,
+  modelUnavailable,
   selectedHarnessOptions,
   selectedSkillNames,
   availableSkillNames,
@@ -221,7 +226,7 @@ export function useComposerSubmit({
   const sessionCaps = useSessionStore(
     (s) => s.view.capabilities ?? s.view.session?.harnessCapabilities ?? null,
   );
-  const sendingCommand = useSessionStore((s) => s.sendingCommand);
+  const sendingCommand = useSessionStore((s) => s.sendingCommand) && !pendingModelSwitch;
   const sendCommand = useSessionStore((s) => s.sendCommand);
   const createSession = useSessionStore((s) => s.createSession);
 
@@ -324,6 +329,20 @@ export function useComposerSubmit({
       }
 
       // 0.5 外部附件载体分流与能力校验（不合规或不可达类型诚实拦截，绝不静默丢弃）。
+      let confirmedModel;
+      if (pendingModelSwitch && !isTurnRunning) {
+        try {
+          confirmedModel = await pendingModelSwitch;
+        } catch {
+          pushToast('模型切换失败，请重新选择', 'error');
+          return 'failed';
+        }
+        if (activeSessionIdRef.current !== submitSessionId) return 'skipped';
+      } else if (modelUnavailable && !isTurnRunning) {
+        pushToast('所选模型不可用，请重新选择', 'error');
+        return 'failed';
+      }
+
       let preparedAttachments: TurnAttachmentInput[] = [];
       let extraWorkspaceMentions: string[] = [];
       if (hasExternalFiles) {
@@ -583,15 +602,18 @@ export function useComposerSubmit({
       try {
         // 带附件时保留完整快照直到回执，避免切走后失败丢正文或回滚覆盖新输入。
         if (!hasExternalFiles) setDraftWithSync('', submitSessionId);
-        await sendCommand({
+        const ack = await sendCommand({
           sessionId: effectiveSessionId,
           submitTurn: {
             prompt: finalPrompt,
             mentions,
             ...(preparedAttachments.length > 0 ? { attachments: preparedAttachments } : {}),
-            ...modelOverride,
+            ...(confirmedModel ?? modelOverride),
           },
         });
+        if (ack?.status === 'COMMAND_ACK_STATUS_REJECTED') {
+          throw new Error(ack.message || '发送消息失败');
+        }
         if (hasExternalFiles && matchesDraft()) setDraftWithSync('', submitSessionId);
         removeSentQuotes();
         clearSentExternalFiles();
@@ -628,6 +650,8 @@ export function useComposerSubmit({
     selectedModelProvider,
     selectedModelId,
     includeModelOverrideInTurn,
+    pendingModelSwitch,
+    modelUnavailable,
     selectedHarnessOptions,
     selectedSkillNames,
     availableSkillNames,

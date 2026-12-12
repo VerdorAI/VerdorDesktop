@@ -26,6 +26,7 @@ export interface GetConfigSummaryResponse {
   'maxRollbackCheckpoints'?: (number);
   'allowBrowserInternalCookies'?: (boolean);
   'customAcpProviders'?: (_verdor_core_v1_CustomAcpProviderSummary)[];
+  'bambooAssistanceSupported'?: (boolean);
 }
 
 export interface GetConfigSummaryResponse__Output {
@@ -48,4 +49,5 @@ export interface GetConfigSummaryResponse__Output {
   'maxRollbackCheckpoints': (number);
   'allowBrowserInternalCookies': (boolean);
   'customAcpProviders': (_verdor_core_v1_CustomAcpProviderSummary__Output)[];
+  'bambooAssistanceSupported': (boolean);
 }

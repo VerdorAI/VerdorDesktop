@@ -439,6 +439,10 @@ export class ElectronIpcAdapter implements VerdorClient {
     return this.bridge.listSessions(workspaceRootOrInput, projectId);
   }
 
+  clearSessionRecap(sessionId: string): Promise<void> {
+    return this.bridge.clearSessionRecap(sessionId);
+  }
+
   /** 拉取指定会话的近期消息历史窗口、待审批列表与近期流式事件快照。 */
   getSessionSnapshot(
     sessionId: string,

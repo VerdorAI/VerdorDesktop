@@ -267,8 +267,22 @@ export class SessionRpcService {
             oldestMessageSeq: res.oldestMessageSeq || '0',
             externalSubagents: res.externalSubagents ?? [],
             availableCommands: res.availableCommands ?? [],
+            recap: res.recap ?? null,
           });
         },
+      );
+    });
+  }
+
+  /** 仅清除指定节点上的会话回顾，不中断会话订阅。 */
+  public clearSessionRecap(sessionId: string, nodeId?: string): Promise<void> {
+    const conn = this.pool.require('SessionService', nodeId);
+    return new Promise((resolve, reject) => {
+      conn.session.clearSessionRecap(
+        { sessionId },
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err) => (err ? reject(formatGrpcError(err)) : resolve()),
       );
     });
   }

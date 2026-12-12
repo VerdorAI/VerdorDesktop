@@ -63,6 +63,7 @@ import {
   enrichConfigOptionsWithResolvedMetadata,
   extractDraftCreateOptions,
   loadCachedProviderConfigOptions,
+  buildBambooConfigOptionsFromSummary,
   mergeBambooChatConfigOptions,
   mergeWarmedConfigOptions,
   protoConfigOptionsToSessionConfigOptions,
@@ -419,6 +420,10 @@ function DraftComposer({
     readonly options: readonly SessionConfigOption[];
   } | null>(null);
   // H04：记录用户在当前活跃会话中显式切换过的模型覆盖；切换会话时清空，绝不用节点默认覆盖已有会话。
+  const [modelSwitch, setModelSwitch] = React.useState<{
+    sessionId: string;
+    confirmation: Promise<{ modelProvider: string; modelId: string }>;
+  } | null>(null);
   const [explicitModelBySession, setExplicitModelBySession] = React.useState<{
     readonly sessionId: string;
     readonly modelProvider?: string;
@@ -714,6 +719,12 @@ function DraftComposer({
       ? (sessionSummary?.harnessKind as HarnessKind | undefined)
       : undefined) ?? activeProvider.harnessKind;
 
+  // 目录未加载时 activeProvider 可能只是占位项，不能让外部会话走 Bamboo 路由。
+  const isBamboo = resolvedMode === 'chat'
+    ? (sessionSummary?.providerId || '').trim() === 'bamboo' ||
+      (!sessionSummary?.providerId && effectiveHarnessKind === 'HARNESS_KIND_BAMBOO')
+    : activeProvider.providerId === 'bamboo';
+
   const activeHarnessInfo: HarnessInfo__Output | null = React.useMemo(() => {
     if (harnesses.length === 0) return null;
     // 对话态已绑定特定引擎时，仅按会话绑定的 providerId / harnessKind 精确匹配，
@@ -768,6 +779,11 @@ function DraftComposer({
     );
   }, [effectiveSessionId]);
 
+  // Bamboo 只暂存确认结果到下一次服务端绑定更新，不把热切变成永久单轮覆盖。
+  React.useEffect(() => {
+    if (isBamboo) setExplicitModelBySession(null);
+  }, [isBamboo, sessionSummary?.modelId, sessionSummary?.modelProvider]);
+
   // 会话水合态下同步回写缓存快照并清除已由 Daemon 确认的乐观配置覆盖。
   React.useEffect(() => {
     setOptimisticChatConfig(null);
@@ -801,29 +817,24 @@ function DraftComposer({
           ? explicitModelBySession.modelId
           : sessionSummary?.modelId;
 
+      if (isBamboo) {
+        return mergeBambooChatConfigOptions(
+          optimisticChatConfig?.sessionId === effectiveSessionId
+            ? optimisticChatConfig.options
+            : sessionConfigOptions,
+          activeProvider.configOptions,
+          boundProvider,
+          boundModel,
+        );
+      }
       if (
         optimisticChatConfig &&
         optimisticChatConfig.sessionId === effectiveSessionId &&
         optimisticChatConfig.options.length > 0
       ) {
-        return activeProvider.usesCoreModelCatalog
-          ? mergeBambooChatConfigOptions(
-              optimisticChatConfig.options,
-              activeProvider.configOptions,
-              boundProvider,
-              boundModel,
-            )
-          : optimisticChatConfig.options;
+        return optimisticChatConfig.options;
       }
       if (sessionConfigOptions.length > 0) {
-        if (activeProvider.usesCoreModelCatalog) {
-          return mergeBambooChatConfigOptions(
-            sessionConfigOptions,
-            activeProvider.configOptions,
-            boundProvider,
-            boundModel,
-          );
-        }
         const hasModelCurrent = sessionConfigOptions.some(
           (o) => o.category === 'model' && Boolean(o.currentValue),
         );
@@ -855,6 +866,7 @@ function DraftComposer({
     effectiveSessionId,
     explicitModelBySession,
     hydratedConfigOptions,
+    isBamboo,
     optimisticChatConfig,
     resolvedMode,
     sessionConfigOptions,
@@ -906,6 +918,17 @@ function DraftComposer({
     ],
   );
 
+  const bambooModel = isBamboo
+    ? activeConfigOptions.find((opt) => opt.category === 'model')?.currentValue
+    : undefined;
+  const modelUnavailable = React.useMemo(() => {
+    if (!configSummary || !bambooModel) return false;
+    const catalog = buildBambooConfigOptionsFromSummary(configSummary);
+    return !catalog.find((opt) => opt.category === 'model')?.choices?.some(
+      (choice) => choice.value === bambooModel,
+    );
+  }, [bambooModel, configSummary]);
+
   const hasExplicitSessionModelOverride =
     resolvedMode === 'chat' &&
     Boolean(effectiveSessionId) &&
@@ -951,6 +974,41 @@ function DraftComposer({
 
   const handleChangeConfigOption = React.useCallback(
     async (patch: PartialSessionConfigPatch) => {
+      if (
+        resolvedMode === 'chat' && effectiveSessionId && isBamboo &&
+        patch.category === 'model' && typeof patch.value === 'string'
+      ) {
+        if (modelSwitch?.sessionId === effectiveSessionId) throw new Error('正在切换模型');
+        const { modelProvider, modelId } = splitCompositeModelValue(patch.value);
+        if (!modelProvider || !modelId) throw new Error('所选模型不可用，请重新选择');
+        const confirmation = (async () => {
+          if (onConfigOptionChange) {
+            await onConfigOptionChange(patch);
+          } else {
+            const ack = await sendCommand({
+              sessionId: effectiveSessionId,
+              setConfigOption: {
+                optionId: patch.optionId, value: `${modelProvider}::${modelId}`,
+                isBool: false, boolValue: false,
+              },
+            });
+            if (ack?.status !== 'COMMAND_ACK_STATUS_ACCEPTED') {
+              throw new Error(ack?.message || '模型切换失败，请重新选择');
+            }
+          }
+          return { modelProvider, modelId };
+        })();
+        setModelSwitch({ sessionId: effectiveSessionId, confirmation });
+        try {
+          const pair = await confirmation;
+          if (activeSessionIdRef.current !== effectiveSessionId) return;
+          setExplicitModelBySession({ sessionId: effectiveSessionId, ...pair });
+          rememberModelSelection(patch);
+        } finally {
+          setModelSwitch((prev) => prev?.confirmation === confirmation ? null : prev);
+        }
+        return;
+      }
       // H04：用户在对话态显式切换模型时，记录当前会话的显式模型覆盖。
       if (
         resolvedMode === 'chat' &&
@@ -1047,6 +1105,8 @@ function DraftComposer({
     [
       activeConfigOptions,
       activeProvider.configOptions,
+      isBamboo,
+      modelSwitch,
       activeProvider.usesCoreModelCatalog,
       baseActiveConfigOptions,
       effectiveSessionId,
@@ -1174,6 +1234,9 @@ function DraftComposer({
     selectedModelProvider: selectedDraftMeta.modelProvider,
     selectedModelId: selectedDraftMeta.modelId,
     includeModelOverrideInTurn: hasExplicitSessionModelOverride,
+    pendingModelSwitch: modelSwitch && modelSwitch.sessionId === effectiveSessionId
+      ? modelSwitch.confirmation : undefined,
+    modelUnavailable,
     selectedHarnessOptions: selectedDraftMeta.harnessOptions,
     selectedSkillNames: draftSkillNames,
     availableSkillNames: workspaceSkills.map((item) => item.name).filter(Boolean),

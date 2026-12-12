@@ -209,6 +209,8 @@ describe('Connect-Web service-rpc normalization & HarnessIsolationMode codec (in
       providers: [{ providerId: 'anthropic' } as never],
       harnesses: [{ kind: 'HARNESS_KIND_CLAUDE_CODE' } as never],
     });
+    expect(partialNormalized.bambooAssistanceSupported).toBe(false);
+    expect(normalizeConnectConfigSummary({ bambooAssistanceSupported: true }).bambooAssistanceSupported).toBe(true);
     expect(partialNormalized.providers[0].models).toEqual([]);
     // 旧版 Daemon 省略 isolationMode 时诚实保留 UNSPECIFIED，供写回确认逻辑识别，展示层仍按默认 verdor_managed 解析
     expect(partialNormalized.harnesses[0].isolationMode).toBe(

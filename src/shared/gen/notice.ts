@@ -128,6 +128,8 @@ export interface ProtoGrpcType {
         RemoveMarketSourceResponse: MessageTypeDefinition
         RenderPluginTuiRequest: MessageTypeDefinition
         RenderPluginTuiResponse: MessageTypeDefinition
+        RepoDescriptionNotice: MessageTypeDefinition
+        RepoRenameProposalNotice: MessageTypeDefinition
         ScanLocalExternalPluginsRequest: MessageTypeDefinition
         ScanLocalExternalPluginsResponse: MessageTypeDefinition
         SearchMarketRequest: MessageTypeDefinition

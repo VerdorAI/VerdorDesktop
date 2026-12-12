@@ -9,6 +9,7 @@ import type {
   RegisterRepoInput,
   SwitchMountWorktreeInput,
   TranslateProjectPathsInput,
+  ApplyRepoNameInput,
   UpdateRegisteredRepoInput,
 } from '../../shared/types';
 import type { ConnectionManager } from '../connection-manager';
@@ -35,6 +36,12 @@ export function registerProjectIpc(manager: ConnectionManager): string[] {
   );
   ipcMain.handle(IPC_INVOKE.projectListRegisteredRepos, (_evt, query?: string) =>
     bridge.listRegisteredRepos(query ?? ''),
+  );
+  ipcMain.handle(IPC_INVOKE.projectSuggestRepoName, (_evt, repoId: string) =>
+    bridge.suggestRepoName(repoId),
+  );
+  ipcMain.handle(IPC_INVOKE.projectApplyRepoName, (_evt, req: ApplyRepoNameInput) =>
+    bridge.applyRepoName(req),
   );
   ipcMain.handle(IPC_INVOKE.projectUpdateRegisteredRepo, (_evt, req: UpdateRegisteredRepoInput) =>
     bridge.updateRegisteredRepo(req),
@@ -72,6 +79,8 @@ export function registerProjectIpc(manager: ConnectionManager): string[] {
   return [
     IPC_INVOKE.projectRegisterRepo,
     IPC_INVOKE.projectListRegisteredRepos,
+    IPC_INVOKE.projectSuggestRepoName,
+    IPC_INVOKE.projectApplyRepoName,
     IPC_INVOKE.projectUpdateRegisteredRepo,
     IPC_INVOKE.projectUnregisterRepo,
     IPC_INVOKE.projectCreate,

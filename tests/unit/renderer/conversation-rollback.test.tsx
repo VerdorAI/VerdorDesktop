@@ -25,10 +25,12 @@ describe('双轨三模态对话与工作区文件回退归约（design/0040 & de
     });
 
     const initial = hydrateSessionSnapshot({
+      recap: null,
       session: baseSession,
       latestSeq: '4',
       messages: [
         {
+          requestedModel: null,
           messageId: 'm1',
           sessionId: 'sess-rb-ui',
           turnId: 'turn-1',
@@ -38,6 +40,7 @@ describe('双轨三模态对话与工作区文件回退归约（design/0040 & de
           createdUnixMs: '1000',
         },
         {
+          requestedModel: null,
           messageId: 'm2',
           sessionId: 'sess-rb-ui',
           turnId: 'turn-1',
@@ -47,6 +50,7 @@ describe('双轨三模态对话与工作区文件回退归约（design/0040 & de
           createdUnixMs: '1001',
         },
         {
+          requestedModel: null,
           messageId: 'm3',
           sessionId: 'sess-rb-ui',
           turnId: 'turn-2',
@@ -56,6 +60,7 @@ describe('双轨三模态对话与工作区文件回退归约（design/0040 & de
           createdUnixMs: '2000',
         },
         {
+          requestedModel: null,
           messageId: 'm4',
           sessionId: 'sess-rb-ui',
           turnId: 'turn-2',
@@ -110,6 +115,7 @@ describe('双轨三模态对话与工作区文件回退归约（design/0040 & de
       sessionRedone: {
         restoredMessages: [
           {
+            requestedModel: null,
             messageId: 'm3',
             sessionId: 'sess-rb-ui',
             turnId: 'turn-2',
@@ -119,6 +125,7 @@ describe('双轨三模态对话与工作区文件回退归约（design/0040 & de
             createdUnixMs: '2000',
           },
           {
+            requestedModel: null,
             messageId: 'm4',
             sessionId: 'sess-rb-ui',
             turnId: 'turn-2',
@@ -160,10 +167,12 @@ describe('双轨三模态对话与工作区文件回退归约（design/0040 & de
     });
 
     const initial = hydrateSessionSnapshot({
+      recap: null,
       session: baseSession,
       latestSeq: '4',
       messages: [
         {
+          requestedModel: null,
           messageId: 'm1',
           sessionId: 'sess-files-only',
           turnId: 'turn-1',
@@ -173,6 +182,7 @@ describe('双轨三模态对话与工作区文件回退归约（design/0040 & de
           createdUnixMs: '1000',
         },
         {
+          requestedModel: null,
           messageId: 'm2',
           sessionId: 'sess-files-only',
           turnId: 'turn-2',

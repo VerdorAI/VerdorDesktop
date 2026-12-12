@@ -125,6 +125,7 @@ describe('BUG 0008 · 工作区相对连接、跨挂载路径解析与虚拟文�
     activeWorktreeBranch: 'feat/fix',
   });
   const unmountedRegisteredRepo: RegisteredRepo__Output = {
+    revision: '1',
     repoId: 'repo-sdk',
     displayName: 'base-core-sdk',
     originRootPath: '/Users/xiaolfeng/project-worktree',

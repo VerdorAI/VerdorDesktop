@@ -2,6 +2,7 @@
 
 import type { MessageRole as _verdor_core_v1_MessageRole, MessageRole__Output as _verdor_core_v1_MessageRole__Output } from '../../../verdor/core/v1/MessageRole';
 import type { ContentBlock as _verdor_core_v1_ContentBlock, ContentBlock__Output as _verdor_core_v1_ContentBlock__Output } from '../../../verdor/core/v1/ContentBlock';
+import type { RequestedModel as _verdor_core_v1_RequestedModel, RequestedModel__Output as _verdor_core_v1_RequestedModel__Output } from '../../../verdor/core/v1/RequestedModel';
 import type { Long } from '@grpc/proto-loader';
 
 export interface StoredMessage {
@@ -12,6 +13,7 @@ export interface StoredMessage {
   'blocks'?: (_verdor_core_v1_ContentBlock)[];
   'seq'?: (number | string | Long);
   'createdUnixMs'?: (number | string | Long);
+  'requestedModel'?: (_verdor_core_v1_RequestedModel | null);
 }
 
 export interface StoredMessage__Output {
@@ -22,4 +24,5 @@ export interface StoredMessage__Output {
   'blocks': (_verdor_core_v1_ContentBlock__Output)[];
   'seq': (string);
   'createdUnixMs': (string);
+  'requestedModel': (_verdor_core_v1_RequestedModel__Output | null);
 }

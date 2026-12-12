@@ -83,6 +83,9 @@ export interface SessionDesktopApi {
     recentMessageLimit?: number,
   ): Promise<GetSessionSnapshotResponse__Output>;
 
+  /** 仅清除指定对话的回顾，不修改消息历史。 */
+  clearSessionRecap(sessionId: string): Promise<void>;
+
   /**
    * 按游标向前分页懒加载指定会话更早期的结构化消息。
    *

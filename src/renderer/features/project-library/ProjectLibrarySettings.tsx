@@ -34,6 +34,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { isProviderReady } from '@/features/settings/components/modelProviderUtils';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
@@ -86,6 +87,16 @@ export const ProjectLibrarySettings: React.FC<ProjectLibrarySettingsProps> = ({ 
   const unsupported = Boolean(unsupportedByNode[nodeKey]);
 
   const capabilities = getPlatformCapabilities();
+  const summary = useConnectionStore((s) => s.configSummaryNodeId === nodeKey ? s.configSummary : null);
+  const refreshConfigSummary = useConnectionStore((s) => s.refreshConfigSummary);
+  const bamboo = summary?.bambooCapabilities;
+  const provider = summary?.providers?.find((item) => item.providerId === bamboo?.providerId);
+  const model = bamboo?.enabled && bamboo.providerId && bamboo.modelId && provider &&
+    isProviderReady(provider) && provider.models?.some((item) => item.id === bamboo.modelId)
+    ? `${provider.displayName || provider.providerId} · ${bamboo.modelId}`
+    : null;
+  const allowDescription = Boolean(model && bamboo?.features?.project_description === true);
+  const [generateDescription, setGenerateDescription] = React.useState(true);
 
   // 新增登记表单状态
   const [originRootPath, setOriginRootPath] = React.useState('');
@@ -103,6 +114,14 @@ export const ProjectLibrarySettings: React.FC<ProjectLibrarySettingsProps> = ({ 
   const [editTagsText, setEditTagsText] = React.useState('');
   const [editSaving, setEditSaving] = React.useState(false);
   const [editError, setEditError] = React.useState<string | null>(null);
+  const [suggesting, setSuggesting] = React.useState(false);
+  const [candidate, setCandidate] = React.useState<string | null>(null);
+  const suggestionRequest = React.useRef(0);
+  const canSuggest = Boolean(model && bamboo?.features?.project_rename === true &&
+    editingRepo?.revision && editingRepo.revision !== '0' && getVerdorClient().project?.suggestRepoName);
+  const hasDraft = editingRepo && (editName !== editingRepo.displayName ||
+    editPath !== editingRepo.originRootPath || editDesc !== (editingRepo.description ?? '') ||
+    editTagsText !== (editingRepo.tags ?? []).join(', '));
 
   // 移出确认弹窗状态
   const [removingRepo, setRemovingRepo] = React.useState<RegisteredRepo__Output | null>(null);
@@ -110,7 +129,9 @@ export const ProjectLibrarySettings: React.FC<ProjectLibrarySettingsProps> = ({ 
 
   React.useEffect(() => {
     void loadRegisteredRepos();
-  }, [loadRegisteredRepos, nodeKey]);
+    void refreshConfigSummary();
+    return () => { suggestionRequest.current += 1; };
+  }, [loadRegisteredRepos, refreshConfigSummary, nodeKey]);
 
   const handlePickAddDirectory = async () => {
     setFormError(null);
@@ -150,7 +171,9 @@ export const ProjectLibrarySettings: React.FC<ProjectLibrarySettingsProps> = ({ 
     setSubmitting(true);
     setFormError(null);
     try {
+      const requestDescription = allowDescription && generateDescription && !description.trim();
       const created = await registerRepo({
+        ...(requestDescription ? { generateDescription: true } : {}),
         originRootPath: trimmedPath,
         ...(displayName.trim() ? { displayName: displayName.trim() } : {}),
         ...(description.trim() ? { description: description.trim() } : {}),
@@ -160,7 +183,12 @@ export const ProjectLibrarySettings: React.FC<ProjectLibrarySettingsProps> = ({ 
       setDisplayName('');
       setDescription('');
       setTagsText('');
-      pushToast(`已登记项目「${created.displayName}」`);
+      setGenerateDescription(true);
+      pushToast(created.descriptionPending
+        ? `已添加「${created.displayName}」，正在生成描述`
+        : requestDescription && !created.description
+          ? '项目已添加，描述未生成。可在项目库中手动填写。'
+          : `已登记项目「${created.displayName}」`);
     } catch (err) {
       setFormError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -169,6 +197,9 @@ export const ProjectLibrarySettings: React.FC<ProjectLibrarySettingsProps> = ({ 
   };
 
   const handleOpenEdit = (repo: RegisteredRepo__Output) => {
+    suggestionRequest.current += 1;
+    setSuggesting(false);
+    setCandidate(null);
     setEditingRepo(repo);
     setEditPath(repo.originRootPath);
     setEditName(repo.displayName);
@@ -177,9 +208,74 @@ export const ProjectLibrarySettings: React.FC<ProjectLibrarySettingsProps> = ({ 
     setEditError(null);
   };
 
+  // 只展示最新值，绝不自动重试写入。普通编辑重新载入所有字段，避免覆盖他人修改。
+  const refreshAfterConflict = async (repo: RegisteredRepo__Output, name: string | null) => {
+    const request = suggestionRequest.current;
+    const repos = await loadRegisteredRepos();
+    if (request !== suggestionRequest.current) return true;
+    const latest = repos.find((item) => item.repoId === repo.repoId);
+    if (!latest) {
+      setEditingRepo(null);
+      pushToast('项目已移出，请刷新项目库。');
+      return true;
+    }
+    if (latest.revision === repo.revision) return false;
+    handleOpenEdit(latest);
+    setCandidate(name);
+    setEditError('项目已被修改，已显示最新信息。请核对后重新确认。');
+    return true;
+  };
+
+  const handleSuggest = async () => {
+    const project = getVerdorClient().project;
+    if (!project || !editingRepo || !canSuggest || suggesting || editSaving || hasDraft) return;
+    const request = ++suggestionRequest.current;
+    setSuggesting(true);
+    setEditError(null);
+    try {
+      const result = await project.suggestRepoName(editingRepo.repoId);
+      if (request !== suggestionRequest.current) return;
+      if (result.revision !== editingRepo.revision) {
+        if (!await refreshAfterConflict(editingRepo, result.suggestedName)) {
+          setEditError('请刷新项目库后重新获取建议。');
+        }
+        return;
+      }
+      setCandidate(result.suggestedName);
+    } catch {
+      if (request === suggestionRequest.current) setEditError('未能获取建议名称，请重试或手动填写。');
+    } finally {
+      if (request === suggestionRequest.current) setSuggesting(false);
+    }
+  };
+
+  const handleApplyName = async () => {
+    const project = getVerdorClient().project;
+    const name = candidate?.trim();
+    if (!project || !editingRepo || !canSuggest || !name || [...name].length > 48 || editSaving) return;
+    setEditSaving(true);
+    setEditError(null);
+    try {
+      const updated = await project.applyRepoName({
+        repoId: editingRepo.repoId,
+        expectedRevision: editingRepo.revision,
+        displayName: name,
+      });
+      setEditingRepo(null);
+      pushToast(`项目已改名为「${updated.displayName}」`);
+      void loadRegisteredRepos();
+    } catch {
+      if (!await refreshAfterConflict(editingRepo, name)) {
+        setEditError('未能应用名称，请检查名称后重试。');
+      }
+    } finally {
+      setEditSaving(false);
+    }
+  };
+
   const handleEditSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!editingRepo || editSaving) return;
+    if (!editingRepo || editSaving || suggesting || candidate !== null) return;
     const trimmedPath = editPath.trim();
     const trimmedName = editName.trim();
     if (!trimmedPath) {
@@ -192,6 +288,7 @@ export const ProjectLibrarySettings: React.FC<ProjectLibrarySettingsProps> = ({ 
     try {
       const updated = await updateRegisteredRepo({
         repoId: editingRepo.repoId,
+        expectedRevision: editingRepo.revision,
         originRootPath: trimmedPath,
         displayName: trimmedName || editingRepo.displayName,
         description: editDesc.trim(),
@@ -201,7 +298,9 @@ export const ProjectLibrarySettings: React.FC<ProjectLibrarySettingsProps> = ({ 
       setEditingRepo(null);
       pushToast(`已更新项目「${updated.displayName}」`);
     } catch (err) {
-      setEditError(err instanceof Error ? err.message : String(err));
+      if (!await refreshAfterConflict(editingRepo, null)) {
+        setEditError(err instanceof Error ? err.message : String(err));
+      }
     } finally {
       setEditSaving(false);
     }
@@ -376,6 +475,25 @@ export const ProjectLibrarySettings: React.FC<ProjectLibrarySettingsProps> = ({ 
                   disabled={submitting}
                   className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-[12.5px] text-foreground placeholder:text-muted-foreground/70 focus:border-primary focus-visible:outline-none"
                 />
+                {allowDescription ? (
+                  <div className="space-y-1 pt-1 text-[12px] text-muted-foreground">
+                    <label className="flex items-center gap-2 text-foreground">
+                      <input
+                        type="checkbox"
+                        checked={generateDescription && !description.trim()}
+                        disabled={submitting || Boolean(description.trim())}
+                        onChange={(event) => setGenerateDescription(event.target.checked)}
+                        aria-describedby="repo-description-disclosure"
+                        className="accent-primary"
+                      />
+                      自动生成描述
+                    </label>
+                    <p id="repo-description-disclosure">
+                      {description.trim() ? '已填写简介，不会自动生成。' :
+                        `将把项目名称、标签和 README 开头发送给 ${model}，可能产生费用。`}
+                    </p>
+                  </div>
+                ) : null}
               </div>
             </div>
 
@@ -494,18 +612,65 @@ export const ProjectLibrarySettings: React.FC<ProjectLibrarySettingsProps> = ({ 
       <Dialog
         open={Boolean(editingRepo)}
         onOpenChange={(open) => {
-          if (!open && !editSaving) setEditingRepo(null);
+          if (!open && !editSaving) {
+            suggestionRequest.current += 1;
+            setEditingRepo(null);
+          }
         }}
       >
         <DialogContent className="z-[var(--z-modal)] max-w-lg">
           <DialogHeader>
-            <DialogTitle>编辑项目与重定位路径</DialogTitle>
+            <DialogTitle>{candidate === null ? '编辑项目与重定位路径' : '确认项目名称'}</DialogTitle>
             <DialogDescription>
-              当本机仓库目录发生迁移时，可在此重定位物理路径并更新项目名称、简介或标签。
+              {candidate === null ? '可更新项目名称、简介和标签，或在移动文件夹后修改路径。' :
+                '只修改项目库中的显示名称，不会重命名文件夹或更改对话标题。'}
             </DialogDescription>
           </DialogHeader>
 
+          {candidate !== null ? (
+            <div className="space-y-3">
+              <label className="block space-y-1 text-[13px] text-foreground">
+                <span>原名：{editingRepo?.displayName} → 建议名称</span>
+                <input
+                  aria-label="建议名称"
+                  value={candidate}
+                  disabled={editSaving}
+                  onChange={(event) => setCandidate(event.target.value)}
+                  className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-foreground focus:border-primary focus-visible:outline-none"
+                />
+              </label>
+              {!canSuggest || [...candidate.trim()].length > 48 || editError ? (
+                <p role="alert" className="text-[12px] text-destructive">
+                  {!canSuggest ? '名称建议已停用。' : [...candidate.trim()].length > 48
+                    ? '名称不能超过 48 个字符。' : editError}
+                </p>
+              ) : null}
+              <DialogFooter>
+                <Button type="button" size="sm" variant="outline" disabled={editSaving}
+                  onClick={() => { setCandidate(null); setEditError(null); }}>
+                  取消
+                </Button>
+                <Button type="button" size="sm" onClick={() => void handleApplyName()}
+                  disabled={editSaving || !canSuggest || !candidate.trim() || [...candidate.trim()].length > 48}>
+                  {editSaving ? '正在应用…' : '应用名称'}
+                </Button>
+              </DialogFooter>
+            </div>
+          ) : (
           <form onSubmit={(e) => void handleEditSubmit(e)} className="space-y-3">
+            {canSuggest ? (
+              <div className="flex items-center gap-2">
+                <Button type="button" size="sm" variant="outline"
+                  disabled={editSaving || suggesting || Boolean(hasDraft)} onClick={() => void handleSuggest()}>
+                  {suggesting ? '正在获取建议…' : '建议名称'}
+                </Button>
+                <p className="text-[12px] text-muted-foreground">
+                  {hasDraft ? '请先保存或撤销当前修改。' :
+                    `将把已保存的名称、标签和简介发送给 ${model}，可能产生费用。`}
+                </p>
+              </div>
+            ) : null}
+            <fieldset disabled={suggesting} className="space-y-3">
             <div className="space-y-1">
               <label
                 htmlFor="verdor-edit-repo-name"
@@ -591,6 +756,7 @@ export const ProjectLibrarySettings: React.FC<ProjectLibrarySettingsProps> = ({ 
               />
             </div>
 
+            </fieldset>
             {editError ? (
               <p role="alert" className="text-[12px] text-destructive">
                 <ErrorMessage error={editError} action="修改项目失败" />
@@ -603,12 +769,12 @@ export const ProjectLibrarySettings: React.FC<ProjectLibrarySettingsProps> = ({ 
                 variant="outline"
                 size="sm"
                 disabled={editSaving}
-                onClick={() => setEditingRepo(null)}
+                onClick={() => { suggestionRequest.current += 1; setEditingRepo(null); }}
               >
                 <X className="size-3.5" strokeWidth={1.75} />
                 <span>取消</span>
               </Button>
-              <Button type="submit" size="sm" disabled={editSaving || !editPath.trim()}>
+              <Button type="submit" size="sm" disabled={editSaving || suggesting || !editPath.trim()}>
                 {editSaving ? (
                   <Loader2 className="size-3.5 spin-slow" strokeWidth={1.75} />
                 ) : (
@@ -618,6 +784,7 @@ export const ProjectLibrarySettings: React.FC<ProjectLibrarySettingsProps> = ({ 
               </Button>
             </DialogFooter>
           </form>
+          )}
         </DialogContent>
       </Dialog>
 

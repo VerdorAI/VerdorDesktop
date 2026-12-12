@@ -44,6 +44,7 @@ import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { ChatTimeline } from './ChatTimeline';
+import { RepoRenameProposal } from './RepoRenameProposal';
 import { SubagentConversationView } from './SubagentConversationView';
 import {
   DockedPlanRimBar,
@@ -863,6 +864,9 @@ export function SessionChatPage({
             <TelemetryCapsule planEntries={resolvedPlanEntries} style={telemetryReserveStyle} />
           ) : null}
 
+          {effectiveSessionId && sessionSummary?.harnessKind === 'HARNESS_KIND_BAMBOO' && !isViewingSubSession ? (
+            <RepoRenameProposal key={effectiveSessionId} sessionId={effectiveSessionId} />
+          ) : null}
           <ChatTimeline
             hasFloatingPlan={chatStageStyle === 'precision-workbench'}
             columnBoardReservePx={floatingBoardColumnReservePx}

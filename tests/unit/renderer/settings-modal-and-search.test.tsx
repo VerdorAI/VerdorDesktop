@@ -342,6 +342,7 @@ describe('Settings Modal 状态流转、快捷键与跨 7 域搜索', () => {
   it('LiveAtelierDeskPreview 同步响应主题、排版预设、阅读字号、链接预览、流式风格与项目数', () => {
     const repos: RegisteredRepo__Output[] = [
       {
+        revision: '1',
         repoId: 'repo-1',
         displayName: 'VerdorDesktop',
         originRootPath: '/work/VerdorDesktop',
@@ -351,6 +352,7 @@ describe('Settings Modal 状态流转、快捷键与跨 7 域搜索', () => {
         updatedUnixMs: '100',
       },
       {
+        revision: '1',
         repoId: 'repo-2',
         displayName: 'VerdorDaemon',
         originRootPath: '/work/VerdorDaemon',

@@ -22,6 +22,9 @@ import type { TranslateProjectPathsRequest } from '../../../shared/gen/verdor/co
 import type { TranslateProjectPathsResponse__Output } from '../../../shared/gen/verdor/core/v1/TranslateProjectPathsResponse';
 import type { UnregisterRepoRequest } from '../../../shared/gen/verdor/core/v1/UnregisterRepoRequest';
 import type { UnregisterRepoResponse__Output } from '../../../shared/gen/verdor/core/v1/UnregisterRepoResponse';
+import type { ApplyRepoNameRequest } from '../../../shared/gen/verdor/core/v1/ApplyRepoNameRequest';
+import type { ApplyRepoNameResponse__Output } from '../../../shared/gen/verdor/core/v1/ApplyRepoNameResponse';
+import type { SuggestRepoNameRequest } from '../../../shared/gen/verdor/core/v1/SuggestRepoNameRequest';
 import type { UpdateRegisteredRepoRequest } from '../../../shared/gen/verdor/core/v1/UpdateRegisteredRepoRequest';
 import type { UpdateRegisteredRepoResponse__Output } from '../../../shared/gen/verdor/core/v1/UpdateRegisteredRepoResponse';
 import type {
@@ -34,7 +37,10 @@ import type {
   ListProjectsResult,
   ProjectSummary__Output,
   RegisteredRepo__Output,
+  ApplyRepoNameInput,
   RegisterRepoInput,
+  RegisterRepoResult,
+  RepoNameSuggestion,
   SwitchMountWorktreeInput,
   SwitchMountWorktreeResult,
   TranslatedPathEntry__Output,
@@ -71,11 +77,12 @@ export class ProjectRpcService {
   public async registerRepo(
     req: RegisterRepoInput,
     nodeId?: string,
-  ): Promise<RegisteredRepo__Output> {
+  ): Promise<RegisterRepoResult> {
     const res = await this.invoke<RegisterRepoRequest, RegisterRepoResponse__Output>(
       (project) => project.registerRepo,
       {
         originRootPath: req.originRootPath,
+        generateDescription: req.generateDescription === true && !req.description?.trim(),
         displayName: req.displayName ?? '',
         description: req.description ?? '',
         tags: req.tags ? [...req.tags] : [],
@@ -85,6 +92,26 @@ export class ProjectRpcService {
     if (!res.repo) {
       throw new Error('RegisterRepo returned empty repo');
     }
+    return { ...res.repo, descriptionPending: res.descriptionPending };
+  }
+
+  /** 按已登记信息请求建议，不保存。 */
+  public suggestRepoName(repoId: string, nodeId?: string): Promise<RepoNameSuggestion> {
+    return this.invoke<SuggestRepoNameRequest, RepoNameSuggestion>(
+      (project) => project.suggestRepoName,
+      { repoId },
+      nodeId,
+    );
+  }
+
+  /** 仅应用经确认的显示名称。 */
+  public async applyRepoName(req: ApplyRepoNameInput, nodeId?: string): Promise<RegisteredRepo__Output> {
+    const res = await this.invoke<ApplyRepoNameRequest, ApplyRepoNameResponse__Output>(
+      (project) => project.applyRepoName,
+      req,
+      nodeId,
+    );
+    if (!res.repo) throw new Error('ApplyRepoName returned empty repo');
     return res.repo;
   }
 
@@ -114,6 +141,7 @@ export class ProjectRpcService {
         originRootPath: req.originRootPath ?? '',
         description: req.description ?? '',
         tags: req.tags ? [...req.tags] : [],
+        expectedRevision: req.expectedRevision,
         updateTags: Boolean(req.updateTags),
       },
       nodeId,

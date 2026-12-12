@@ -52,6 +52,8 @@ export type ProjectTopologyAction = 'attach' | 'detach' | 'switch_worktree' | 'm
  * 向「设置 → 项目库」登记合法本地仓库目录的请求参数。
  */
 export interface RegisterRepoInput {
+  /** 仅本次登记且没有手写描述时请求生成。 */
+  generateDescription?: boolean;
   /** 待登记的本地物理目录绝对路径。 */
   originRootPath: string;
   /** 可选显示名称；省略时默认取路径末段目录名。 */
@@ -62,10 +64,26 @@ export interface RegisterRepoInput {
   tags?: string[];
 }
 
+/** 保留登记结果的平铺结构，生成状态不属于持久化仓库字段。 */
+export type RegisterRepoResult = RegisteredRepo__Output & { descriptionPending?: boolean };
+
+/** 建议名与生成时读取的项目版本。 */
+export type { SuggestRepoNameResponse__Output as RepoNameSuggestion } from '../gen/verdor/core/v1/SuggestRepoNameResponse';
+
+/** 用户确认后只更新显示名称；对话入口须附带一次性提案。 */
+export interface ApplyRepoNameInput {
+  repoId: string;
+  expectedRevision: string;
+  displayName: string;
+  proposalId?: string;
+}
+
 /**
  * 更新已登记项目库条目或重定位物理目录的请求参数。
  */
 export interface UpdateRegisteredRepoInput {
+  /** 编辑开始时的版本；旧节点没有版本时省略。 */
+  expectedRevision?: string;
   /** 目标已登记项目库 ID。 */
   repoId: string;
   /** 可选更新后的显示名称。 */

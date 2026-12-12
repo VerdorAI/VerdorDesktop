@@ -29,6 +29,7 @@ import {
   SettingsSwitch,
 } from './SettingRow';
 import {
+  BAMBOO_ASSISTANCE_FEATURES,
   BAMBOO_CAPABILITY_FEATURES,
   BAMBOO_THINKING_OPTIONS,
   isConfigRpcUnimplemented,
@@ -136,6 +137,10 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
   const capModelInvalid =
     hasReadyProvider && Boolean(capCompositeValue) && !readyModelKeys.has(capCompositeValue);
 
+  const assistanceFeatures = summary?.bambooAssistanceSupported === true
+    ? BAMBOO_ASSISTANCE_FEATURES
+    : [];
+  const capModelReady = Boolean(capCompositeValue) && readyModelKeys.has(capCompositeValue);
   const thinkingLevel = normalizeBambooThinkingLevel(summary?.defaultThinkingLevel);
 
   const readinessStatus = React.useMemo<{
@@ -395,6 +400,17 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
             <Plus className="size-3.5" strokeWidth={1.75} />
             <span>添加服务商</span>
           </Button>
+          {assistanceFeatures.length > 0 && (
+            <fieldset disabled className="w-full space-y-2 text-[12px] text-muted-foreground">
+              <legend>请先添加服务商并选择高阶能力模型</legend>
+              {assistanceFeatures.map(({ key, label }) => (
+                <label key={key} data-slot={`bamboo-capability-feature-${key}`} className="flex gap-2">
+                  <input type="checkbox" checked={capFeatures[key] === true} readOnly />
+                  {label}
+                </label>
+              ))}
+            </fieldset>
+          )}
         </div>
       ) : (
         <>
@@ -524,7 +540,7 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
                 onChange={(e) => handleSelectCapModel(e.target.value)}
                 className="h-8.5 w-full rounded-md border border-border bg-card px-2.5 text-[12.5px] text-foreground tx-fast focus:border-primary focus:outline-none disabled:opacity-50"
               >
-                <option value="">跟随对话默认模型</option>
+                <option value="">未指定（旧能力跟随对话默认模型）</option>
                 {readyProviders.map((provider) => (
                   <optgroup
                     key={provider.providerId}
@@ -545,9 +561,17 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
 
             <div className="space-y-2">
               <div className="text-[12px] font-medium text-foreground">高阶能力子项</div>
+              {assistanceFeatures.length > 0 && (
+                <p className="text-[12px] text-muted-foreground">
+                  {capModelReady
+                    ? `以下新增能力将材料发送至 ${capConfig?.providerId} / ${capConfig?.modelId}，可能产生额外费用。`
+                    : '请先选择可用的高阶能力模型。新增能力不会使用对话默认模型。'}
+                </p>
+              )}
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                {BAMBOO_CAPABILITY_FEATURES.map((feature) => {
-                  const checked = Boolean(capFeatures[feature.key]);
+                {[...assistanceFeatures, ...BAMBOO_CAPABILITY_FEATURES].map((feature) => {
+                  const checked = capFeatures[feature.key] === true;
+                  const needsModel = assistanceFeatures.some(({ key }) => key === feature.key) && !capModelReady;
                   return (
                     <label
                       key={feature.key}
@@ -557,7 +581,7 @@ export const BambooControlCard: React.FC<BambooControlCardProps> = ({
                       <input
                         type="checkbox"
                         checked={checked}
-                        disabled={savingCapabilities}
+                        disabled={savingCapabilities || (needsModel && !checked)}
                         onChange={(e) => handleToggleCapFeature(feature.key, e.target.checked)}
                         className="mt-0.5 size-3.5 shrink-0 accent-primary"
                       />

@@ -43,6 +43,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
 
   it('hydrates historical committedTurns separately from a running activeTurn', () => {
     const snapshot: GetSessionSnapshotResponse__Output = {
+      recap: null,
       session: makeSessionSummary({
         latestSeq: '5',
         activeTurnId: 'turn-2',
@@ -63,6 +64,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
           turnId: 'turn-1',
           role: 'MESSAGE_ROLE_USER',
           createdUnixMs: '1700000001000',
+          requestedModel: { modelProvider: 'foo', modelId: 'foo/bar' },
           blocks: [{ block: 'text', text: { text: '检查项目结构' } }],
         },
         {
@@ -72,6 +74,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
           turnId: 'turn-1',
           role: 'MESSAGE_ROLE_ASSISTANT',
           createdUnixMs: '1700000002000',
+          requestedModel: null,
           blocks: [
             {
               block: 'toolUse',
@@ -99,6 +102,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
           seq: '3',
           turnId: 'turn-2',
           role: 'MESSAGE_ROLE_USER',
+          requestedModel: null,
           createdUnixMs: '1700000003000',
           blocks: [{ block: 'text', text: { text: '继续重构' } }],
         },
@@ -108,6 +112,8 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
     const view = hydrateSessionSnapshot(snapshot);
     expect(view.committedTurns).toHaveLength(1);
     expect(view.committedTurns[0].turnId).toBe('turn-1');
+    expect(view.committedTurns[0].requestedModel).toEqual({ modelProvider: 'foo', modelId: 'foo/bar' });
+    expect(view.activeTurn?.requestedModel).toBeUndefined();
     expect(view.committedTurns[0].status).toBe('completed');
     expect(view.activeTurn).not.toBeNull();
     expect(view.activeTurn?.turnId).toBe('turn-2');
@@ -128,6 +134,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
       messages: [],
       pendingApprovals: [],
       hasMoreMessages: false,
+      recap: null,
       oldestMessageSeq: '0',
       externalSubagents: [],
       availableCommands: [],
@@ -169,6 +176,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
 
   it('preserves strict === reference identity for committedTurns while activeTurn streams deltas', () => {
     let state = hydrateSessionSnapshot({
+      recap: null,
       session: makeSessionSummary({ latestSeq: '5', activeTurnId: '', turnStatus: 'TURN_STATUS_COMPLETED' }),
       latestSeq: '5',
       pendingApprovals: [],
@@ -185,9 +193,11 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
           turnId: 'turn-1',
           role: 'MESSAGE_ROLE_USER',
           createdUnixMs: '1700000001000',
+          requestedModel: null,
           blocks: [{ block: 'text', text: { text: '第一轮问题' } }],
         },
         {
+          requestedModel: null,
           messageId: 'm2',
           sessionId: 'sess-1',
           seq: '2',
@@ -209,6 +219,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
         turnId: 'turn-2',
         event: 'userTurnCommitted',
         userTurnCommitted: {
+          requestedModel: { modelProvider: 'other', modelId: 'foo/bar' },
           messageId: 'u2',
           prompt: '开始第二轮',
           clientId: 'c1',
@@ -252,6 +263,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
       }),
     );
     expect(state.activeTurn).toBeNull();
+    expect(state.committedTurns[1].requestedModel).toEqual({ modelProvider: 'other', modelId: 'foo/bar' });
     expect(state.committedTurns).toHaveLength(2);
     expect(state.committedTurns[0]).toBe(frozenTurn0Ref);
   });
@@ -591,6 +603,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
 
   it('restores active-turn tools from recentEvents when messages already contain historical turns and current user prompt (BUG 0011)', () => {
     const snapshot: GetSessionSnapshotResponse__Output = {
+      recap: null,
       session: makeSessionSummary({
         latestSeq: '15',
         activeTurnId: 'turn-2',
@@ -610,9 +623,11 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
           turnId: 'turn-1',
           role: 'MESSAGE_ROLE_USER',
           createdUnixMs: '1700000001000',
+          requestedModel: null,
           blocks: [{ block: 'text', text: { text: '第一轮问题' } }],
         },
         {
+          requestedModel: null,
           messageId: 'm2',
           sessionId: 'sess-1',
           seq: '5',
@@ -622,6 +637,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
           blocks: [{ block: 'text', text: { text: '第一轮回答' } }],
         },
         {
+          requestedModel: { modelProvider: 'foo', modelId: 'foo/bar' },
           messageId: 'm3',
           sessionId: 'sess-1',
           seq: '10',
@@ -651,6 +667,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
           turnId: 'turn-2',
           event: 'userTurnCommitted',
           userTurnCommitted: {
+            requestedModel: null,
             messageId: 'm3',
             clientCmdId: 'cmd-2',
             clientId: 'cli-1',
@@ -716,6 +733,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
     expect(hydrated.committedTurns[0]?.turnId).toBe('turn-1');
 
     expect(hydrated.activeTurn).not.toBeNull();
+    expect(hydrated.activeTurn?.requestedModel).toEqual({ modelProvider: 'foo', modelId: 'foo/bar' });
     expect(hydrated.activeTurn?.turnId).toBe('turn-2');
     expect(hydrated.activeTurn?.status).toBe('running');
 
@@ -751,11 +769,13 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
       pendingApprovals: [],
       recentEvents: [],
       hasMoreMessages: true,
+      recap: null,
       oldestMessageSeq: '6',
       externalSubagents: [],
       availableCommands: [],
       messages: [
         {
+          requestedModel: null,
           messageId: 'm-split-assistant',
           sessionId: 'sess-1',
           seq: '6',
@@ -765,6 +785,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
           blocks: [{ block: 'text', text: { text: '第二轮回答' } }],
         },
         {
+          requestedModel: null,
           messageId: 'm-latest-user',
           sessionId: 'sess-1',
           seq: '9',
@@ -787,6 +808,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
       oldestSeq: '1',
       messages: [
         {
+          requestedModel: null,
           messageId: 'm1-user',
           sessionId: 'sess-1',
           seq: '1',
@@ -796,6 +818,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
           blocks: [{ block: 'text', text: { text: '第一轮问题' } }],
         },
         {
+          requestedModel: null,
           messageId: 'm1-assistant',
           sessionId: 'sess-1',
           seq: '2',
@@ -805,6 +828,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
           blocks: [{ block: 'text', text: { text: '第一轮回答' } }],
         },
         {
+          requestedModel: { modelProvider: 'foo', modelId: 'foo/bar' },
           messageId: 'm-split-user',
           sessionId: 'sess-1',
           seq: '5',
@@ -818,6 +842,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
 
     expect(view2.hasMoreMessages).toBe(false);
     expect(view2.oldestMessageSeq).toBe('1');
+    expect(view2.committedTurns[1].requestedModel).toEqual({ modelProvider: 'foo', modelId: 'foo/bar' });
     expect(view2.committedTurns.map((t) => t.turnId)).toEqual(['turn-1', 'turn-2', 'turn-3']);
     // 跨页的 turn-2 必须合并为单个轮次且用户提问在前、助手回复在后
     expect(view2.committedTurns[1]?.items.map((i) => i.id)).toEqual([

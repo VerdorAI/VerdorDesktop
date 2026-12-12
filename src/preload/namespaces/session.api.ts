@@ -43,6 +43,7 @@ export type SessionPreloadApi = Pick<
   | 'createSessionStreamCancel'
   | 'listSessions'
   | 'getSessionSnapshot'
+  | 'clearSessionRecap'
   | 'listSessionMessages'
   | 'deleteSession'
   | 'watchSession'
@@ -88,6 +89,7 @@ export const sessionApi: SessionPreloadApi = {
     ),
   listSessionMessages: (sessionId: string, beforeSeq?: string | number, limit?: number) =>
     ipcRenderer.invoke(IPC_INVOKE.sessionListMessages, sessionId, beforeSeq, limit),
+  clearSessionRecap: (sessionId) => ipcRenderer.invoke(IPC_INVOKE.sessionClearRecap, sessionId),
   deleteSession: (req) => ipcRenderer.invoke(IPC_INVOKE.sessionDelete, req),
   watchSession: (sessionId: string, afterSeq?: string | number) =>
     ipcRenderer.invoke(IPC_INVOKE.sessionWatch, sessionId, afterSeq),

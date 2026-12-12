@@ -410,11 +410,13 @@ describe('500fps textDelta micro-batch stress test (<= 65 flushes/s, 0 lost char
       pendingApprovals: [],
       recentEvents: [],
       hasMoreMessages: false,
+      recap: null,
       oldestMessageSeq: '1',
       externalSubagents: [],
       availableCommands: [],
       messages: [
         {
+          requestedModel: null,
           messageId: 'hist-1',
           sessionId: 'sess-stress',
           seq: '1',
@@ -424,6 +426,7 @@ describe('500fps textDelta micro-batch stress test (<= 65 flushes/s, 0 lost char
           blocks: [{ block: 'text', text: { text: '历史轮次消息' } }],
         },
         {
+          requestedModel: null,
           messageId: 'hist-2',
           sessionId: 'sess-stress',
           seq: '2',

@@ -75,6 +75,7 @@ export const IPC_INVOKE = {
   sessionList: 'verdor:session:list',
   /** SessionService：拉取指定会话的近期消息窗口、待审批项与近期事件快照。 */
   sessionGetSnapshot: 'verdor:session:get-snapshot',
+  sessionClearRecap: 'verdor:session:clear-recap',
   /** SessionService：按游标向前分页懒加载指定会话更早期的历史消息。 */
   sessionListMessages: 'verdor:session:list-messages',
   /** SessionService：删除指定会话并按需清理关联 Git Worktree 与后台任务。 */
@@ -267,6 +268,10 @@ export const IPC_INVOKE = {
   projectRegisterRepo: 'verdor:project:register-repo',
   /** ProjectService：列举已登记项目库条目。 */
   projectListRegisteredRepos: 'verdor:project:list-registered-repos',
+  /** ProjectService：请求名称建议。 */
+  projectSuggestRepoName: 'verdor:project:suggest-repo-name',
+  /** ProjectService：确认并应用项目名。 */
+  projectApplyRepoName: 'verdor:project:apply-repo-name',
   /** ProjectService：更新项目库元信息或重定位物理目录。 */
   projectUpdateRegisteredRepo: 'verdor:project:update-registered-repo',
   /** ProjectService：从项目库移除登记条目。 */

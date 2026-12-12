@@ -71,6 +71,7 @@ function makeSummary(
     providers: [],
     harnesses: [],
     globalInstruction: null,
+    bambooAssistanceSupported: false,
     bambooCapabilities: null,
     updateChannel: 'stable',
     allowRemoteUpdate: false,

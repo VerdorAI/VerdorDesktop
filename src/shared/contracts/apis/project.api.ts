@@ -17,7 +17,10 @@ import type {
   ListProjectsResult,
   ProjectSummary__Output,
   RegisteredRepo__Output,
+  ApplyRepoNameInput,
   RegisterRepoInput,
+  RegisterRepoResult,
+  RepoNameSuggestion,
   SwitchMountWorktreeInput,
   SwitchMountWorktreeResult,
   TranslatedPathEntry__Output,
@@ -37,7 +40,13 @@ export interface DesktopProjectBridge {
    * 向「设置 → 项目库」登记本机授权目录白名单条目。
    * 对应通道 {@link IPC_INVOKE.projectRegisterRepo}。
    */
-  registerRepo(req: RegisterRepoInput): Promise<RegisteredRepo__Output>;
+  registerRepo(req: RegisterRepoInput): Promise<RegisterRepoResult>;
+
+  /** 生成候选名称，不写入项目。 */
+  suggestRepoName(repoId: string): Promise<RepoNameSuggestion>;
+
+  /** 按用户确认的版本应用名称。 */
+  applyRepoName(req: ApplyRepoNameInput): Promise<RegisteredRepo__Output>;
 
   /**
    * 按可选关键字过滤列举已登记项目库条目。

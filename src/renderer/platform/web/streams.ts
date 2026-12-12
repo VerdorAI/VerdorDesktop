@@ -1313,6 +1313,8 @@ const NOTICE_PAYLOAD_MAPPINGS: ReadonlyArray<
   ['pluginUiEffect', 'plugin_ui_effect'],
   ['pluginViewPatched', 'plugin_view_patched'],
   ['workspaceFsChanged', 'workspace_fs_changed'],
+  ['repoRenameProposal', 'repo_rename_proposal'],
+  ['repoDescription', 'repo_description'],
   ['projectTopologyChanged', 'project_topology_changed'],
   ['subSessionChanged', 'sub_session_changed'],
   ['daemonUpdate', 'daemon_update'],
@@ -1589,7 +1591,24 @@ export function normalizeNoticeFrame(
   for (const [camelKey, snakeKey] of NOTICE_PAYLOAD_MAPPINGS) {
     const val = rec[camelKey] ?? rec[snakeKey];
     if (val && typeof val === 'object') {
-      if (camelKey === 'projectTopologyChanged') {
+      if (camelKey === 'repoRenameProposal') {
+        const proposal = val as Record<string, unknown>;
+        normalized.repoRenameProposal = {
+          sessionId: String(proposal.sessionId ?? proposal.session_id ?? ''),
+          repoId: String(proposal.repoId ?? proposal.repo_id ?? ''),
+          proposalId: String(proposal.proposalId ?? proposal.proposal_id ?? ''),
+          currentName: String(proposal.currentName ?? proposal.current_name ?? ''),
+          suggestedName: String(proposal.suggestedName ?? proposal.suggested_name ?? ''),
+          revision: String(proposal.revision ?? '0'),
+          expiresUnixMs: String(proposal.expiresUnixMs ?? proposal.expires_unix_ms ?? '0'),
+        };
+      } else if (camelKey === 'repoDescription') {
+        const description = val as Record<string, unknown>;
+        normalized.repoDescription = {
+          repoId: String(description.repoId ?? description.repo_id ?? ''),
+          updated: description.updated === true,
+        };
+      } else if (camelKey === 'projectTopologyChanged') {
         const topo = val as Record<string, unknown>;
         normalized.projectTopologyChanged = {
           projectId: String(topo.projectId ?? topo.project_id ?? ''),
@@ -1601,6 +1620,12 @@ export function normalizeNoticeFrame(
             topo.activeWorktreeBranch ?? topo.active_worktree_branch ?? '',
           ),
           layoutMode: String(topo.layoutMode ?? topo.layout_mode ?? ''),
+        };
+      } else if (camelKey === 'sessionChanged') {
+        const changed = val as Record<string, unknown>;
+        normalized.sessionChanged = {
+          ...changed,
+          sessionId: String(changed.sessionId ?? changed.session_id ?? ''),
         };
       } else if (camelKey === 'subSessionChanged') {
         const sub = val as Record<string, unknown>;

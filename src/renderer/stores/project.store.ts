@@ -26,6 +26,7 @@ import type {
   ProjectTopologyChangedNotice__Output,
   RegisteredRepo__Output,
   RegisterRepoInput,
+  RegisterRepoResult,
   SessionSummary__Output,
   SwitchMountWorktreeInput,
   SwitchMountWorktreeResult,
@@ -37,6 +38,7 @@ import type { DesktopProjectBridge } from '@shared/contracts/desktop-api';
 import { getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from './connection.store';
 import { useSessionStore } from './session.store';
+import { useUiStore } from './ui.store';
 import { useWorkspaceStore } from './workspace.store';
 import {
   isVirtualProjectProjectionRoot,
@@ -266,7 +268,7 @@ export interface ProjectStoreState {
   /** 加载「设置 → 项目库」已登记项目列表（遇 `UNIMPLEMENTED` 自动记录节点降级标记并返回空数组）。 */
   loadRegisteredRepos: (query?: string) => Promise<RegisteredRepo__Output[]>;
   /** 登记本机目录至项目库，成功后更新本地缓存。 */
-  registerRepo: (req: RegisterRepoInput) => Promise<RegisteredRepo__Output>;
+  registerRepo: (req: RegisterRepoInput) => Promise<RegisterRepoResult>;
   /** 更新已登记项目库元信息或重定位物理目录。 */
   updateRegisteredRepo: (req: UpdateRegisteredRepoInput) => Promise<RegisteredRepo__Output>;
   /** 从项目库移出条目（不影响历史会话回放）。 */
@@ -467,6 +469,8 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
 
   // 模块私有：按单调递增代次防止慢速旧节点回包覆盖新节点项目库列表与草稿关联（incidents/0008）
   let loadReposGen = 0;
+  // 失败提示只属于发起登记的窗口，其他窗口仍按通知刷新列表。
+  const pendingDescriptions = new Map<string, string>();
 
   return {
     registeredRepos: [],
@@ -526,17 +530,24 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
       set({ lastError: null });
       try {
         const bridge = requireProjectBridge(() => markNodeUnsupported(nodeKey));
-        const repo = await bridge.registerRepo(req);
+        const result = await bridge.registerRepo(req);
+        if (resolveCurrentNodeKey() !== nodeKey) return result;
+        const { descriptionPending, ...repo } = result;
+        if (descriptionPending) pendingDescriptions.set(repo.repoId, repo.revision);
         markNodeSupported(nodeKey);
         set((prev) => {
-          const exists = prev.registeredRepos.some((item) => item.repoId === repo.repoId);
+          const existing = prev.registeredRepos.find((item) => item.repoId === repo.repoId);
+          // 生成通知可能早于登记响应，不用旧的空描述覆盖已刷新的项目。
+          if (existing?.revision && repo.revision && BigInt(existing.revision) > BigInt(repo.revision)) {
+            return prev;
+          }
           return {
-            registeredRepos: exists
+            registeredRepos: existing
               ? prev.registeredRepos.map((item) => (item.repoId === repo.repoId ? repo : item))
               : [repo, ...prev.registeredRepos],
           };
         });
-        return repo;
+        return { ...repo, descriptionPending };
       } catch (err) {
         if (isProjectServiceUnimplemented(err)) {
           markNodeUnsupported(nodeKey);
@@ -553,6 +564,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
       try {
         const bridge = requireProjectBridge(() => markNodeUnsupported(nodeKey));
         const repo = await bridge.updateRegisteredRepo(req);
+        if (resolveCurrentNodeKey() !== nodeKey) return repo;
         markNodeSupported(nodeKey);
         set((prev) => ({
           registeredRepos: prev.registeredRepos.map((item) =>
@@ -887,6 +899,20 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
     },
 
     handleNotice: (frame) => {
+      if (frame.payload === 'repoDescription' && frame.repoDescription?.repoId) {
+        const { repoId, updated } = frame.repoDescription;
+        const nodeKey = resolveCurrentNodeKey();
+        const revision = pendingDescriptions.get(repoId);
+        pendingDescriptions.delete(repoId);
+        void get().loadRegisteredRepos().then((repos) => {
+          if (updated || !revision || nodeKey !== resolveCurrentNodeKey()) return;
+          const current = repos.find((repo) => repo.repoId === repoId);
+          // 即使用户已将手写描述再次清空，也不能将旧任务误报为生成失败。
+          if (!current || current.description || current.revision !== revision) return;
+          useUiStore.getState().pushToast('项目已添加，描述未生成。可在项目库中手动填写。');
+        });
+        return;
+      }
       if (frame.payload === 'projectTopologyChanged' && frame.projectTopologyChanged) {
         void get().applyTopologyNotice(frame.projectTopologyChanged);
       } else if (
@@ -918,6 +944,8 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
     },
 
     reset: () => {
+      pendingDescriptions.clear();
+      loadReposGen += 1;
       set({
         registeredRepos: [],
         projectsById: {},

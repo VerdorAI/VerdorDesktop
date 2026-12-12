@@ -1,5 +1,6 @@
 // Original file: proto/verdor/core/v1/project.proto
 
+import type { Long } from '@grpc/proto-loader';
 
 export interface UpdateRegisteredRepoRequest {
   'repoId'?: (string);
@@ -8,6 +9,7 @@ export interface UpdateRegisteredRepoRequest {
   'description'?: (string);
   'tags'?: (string)[];
   'updateTags'?: (boolean);
+  'expectedRevision'?: (number | string | Long);
 }
 
 export interface UpdateRegisteredRepoRequest__Output {
@@ -17,4 +19,5 @@ export interface UpdateRegisteredRepoRequest__Output {
   'description': (string);
   'tags': (string)[];
   'updateTags': (boolean);
+  'expectedRevision': (string);
 }

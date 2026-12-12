@@ -284,6 +284,10 @@ export class WebConnectAdapter implements VerdorClient {
       registerRepo: (req) => serviceRpc.registerRepoViaConnect(this.getEndpointConfig(), req),
       listRegisteredRepos: (query) =>
         serviceRpc.listRegisteredReposViaConnect(this.getEndpointConfig(), query),
+      suggestRepoName: (repoId) =>
+        serviceRpc.suggestRepoNameViaConnect(this.getEndpointConfig(), repoId),
+      applyRepoName: (req) =>
+        serviceRpc.applyRepoNameViaConnect(this.getEndpointConfig(), req),
       updateRegisteredRepo: (req) =>
         serviceRpc.updateRegisteredRepoViaConnect(this.getEndpointConfig(), req),
       unregisterRepo: (repoId) =>
@@ -671,6 +675,10 @@ export class WebConnectAdapter implements VerdorClient {
       recentEventLimit,
       recentMessageLimit,
     );
+  }
+
+  clearSessionRecap(sessionId: string): Promise<void> {
+    return serviceRpc.clearSessionRecapViaConnect(this.getEndpointConfig(), sessionId);
   }
 
   /** 按游标向前分页懒加载指定会话更早期的结构化历史消息。 */

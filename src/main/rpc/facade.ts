@@ -94,7 +94,10 @@ import type {
   RedoSessionInput,
   RedoSessionResponse__Output,
   RegisteredRepo__Output,
+  ApplyRepoNameInput,
   RegisterRepoInput,
+  RegisterRepoResult,
+  RepoNameSuggestion,
   RemoveMarketSourceInput,
   RemoveMarketSourceResult,
   ResolveModelMetadataInput,
@@ -556,6 +559,11 @@ export class VerdorRpcFacade extends EventEmitter {
       nodeId,
       recentMessageLimit,
     );
+  }
+
+  /** 清除会话回顾，保留原始消息。 */
+  public clearSessionRecap(sessionId: string, nodeId?: string): Promise<void> {
+    return this.sessionService.clearSessionRecap(sessionId, nodeId);
   }
 
   /** 按游标向前分页懒加载更早期历史消息，详见 {@link SessionRpcService.listSessionMessages}。 */
@@ -1125,13 +1133,23 @@ export class VerdorRpcFacade extends EventEmitter {
   }
 
   /** 向项目库登记本机目录，详见 {@link ProjectRpcService.registerRepo}。 */
-  public registerRepo(req: RegisterRepoInput, nodeId?: string): Promise<RegisteredRepo__Output> {
+  public registerRepo(req: RegisterRepoInput, nodeId?: string): Promise<RegisterRepoResult> {
     return this.projectService.registerRepo(req, nodeId);
   }
 
   /** 列举已登记项目库条目，详见 {@link ProjectRpcService.listRegisteredRepos}。 */
   public listRegisteredRepos(query?: string, nodeId?: string): Promise<RegisteredRepo__Output[]> {
     return this.projectService.listRegisteredRepos(query, nodeId);
+  }
+
+  /** 仅生成项目名称建议。 */
+  public suggestRepoName(repoId: string, nodeId?: string): Promise<RepoNameSuggestion> {
+    return this.projectService.suggestRepoName(repoId, nodeId);
+  }
+
+  /** 按用户确认的版本更新项目名称。 */
+  public applyRepoName(req: ApplyRepoNameInput, nodeId?: string): Promise<RegisteredRepo__Output> {
+    return this.projectService.applyRepoName(req, nodeId);
   }
 
   /** 更新已登记项目库元信息或重定位路径，详见 {@link ProjectRpcService.updateRegisteredRepo}。 */

@@ -119,6 +119,7 @@ function makeSummary(
     providers: overrides.providers ?? [],
     harnesses: overrides.harnesses ?? [],
     globalInstruction: null,
+    bambooAssistanceSupported: overrides.bambooAssistanceSupported ?? false,
     bambooCapabilities: overrides.bambooCapabilities ?? {
       enabled: false,
       providerId: '',
@@ -465,6 +466,39 @@ describe('BambooControlCard 双角色总控与搜索/目录联动', () => {
     expect(html).toContain('data-slot="bamboo-add-provider-cta"');
     expect(html).not.toContain('data-slot="bamboo-chat-model-select"');
     expect(html).not.toContain('data-slot="bamboo-capabilities-model-select"');
+  });
+
+  it('新节点展示三个开关，旧节点隐藏，缺少高阶模型时引导配置', () => {
+    const render = (supported?: boolean, configured = false, ready = true) => {
+      const summary = makeSummary({
+        bambooAssistanceSupported: supported ?? false,
+        providers: ready ? [makeProvider({ providerId: 'openai' })] : [],
+        bambooCapabilities: {
+          enabled: true,
+          providerId: configured ? 'openai' : '',
+          modelId: configured ? 'gpt-4o-mini' : '',
+          thinkingLevel: 'off',
+          features: { session_recap: true },
+        },
+      });
+      return renderToStaticMarkup(
+        React.createElement(BambooControlCard, {
+          nodeKey: 'here', summary, onOpenAddProvider: vi.fn(), onConfigMutated: vi.fn(),
+        }),
+      );
+    };
+    expect(render()).not.toContain('session_recap');
+    expect(render(false)).not.toContain('project_description');
+    expect(render(true)).toContain('请先选择可用的高阶能力模型');
+    const html = render(true, true);
+    const noProvider = render(true, false, false);
+    for (const key of ['project_rename', 'project_description', 'session_recap']) {
+      expect(html).toContain(`bamboo-capability-feature-${key}`);
+      expect(noProvider).toContain(`bamboo-capability-feature-${key}`);
+    }
+    expect(html).toContain('openai / gpt-4o-mini');
+    expect(html).toContain('额外费用');
+    expect(html).toContain('README');
   });
 
   it('有可用服务商时独立控制对话智能体与平台内置高阶能力双角色开关及子项', async () => {

@@ -125,6 +125,7 @@ describe('0022 新建对话冷启动流式引导与转场组件单元测试', ()
     store.applyBatchedFrames([makeFrame({
       event: 'userTurnCommitted', seq: '1',
       userTurnCommitted: {
+        requestedModel: null,
         messageId: 'u1', prompt, clientId: 'c', clientCmdId: 'cmd', mentions: [], attachments: [],
       },
     })]);

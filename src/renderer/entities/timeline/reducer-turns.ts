@@ -24,6 +24,7 @@ import {
 } from './reducer-helpers';
 import { completedSubSessionId } from './subsession-notice';
 import { classifyActivityStep } from './classifier';
+import { readRequestedModel, sessionModelPatch } from './requested-model';
 import {
   applyToolCallCompleted,
   applyToolCallDelta,
@@ -104,7 +105,9 @@ export function dispatchSessionFrameEvent(
           ? {
               ...prev.session,
               configOptions: [...nextConfigOptions],
-              ...(modelOption?.currentValue ? { modelId: modelOption.currentValue } : {}),
+              ...(modelOption?.currentValue
+                ? sessionModelPatch(prev.session.providerId, modelOption.currentValue)
+                : {}),
             }
           : prev.session;
       const nextExternalSubagents = mergeExternalSubagentSnapshots(
@@ -138,6 +141,7 @@ export function dispatchSessionFrameEvent(
       const attachments = toTimelineAttachments(ev.attachments);
       const nextActive: TimelineTurn = {
         ...activeTurn,
+        requestedModel: readRequestedModel(ev) ?? activeTurn.requestedModel,
         status: 'running',
         items: [
           ...activeTurn.items,
@@ -539,7 +543,9 @@ export function dispatchSessionFrameEvent(
         ? {
             ...prev.session,
             configOptions: [...nextConfigOptions],
-            ...(modelOption?.currentValue ? { modelId: modelOption.currentValue } : {}),
+            ...(modelOption?.currentValue
+              ? sessionModelPatch(prev.session.providerId, modelOption.currentValue)
+              : {}),
           }
         : null;
       return {
@@ -733,7 +739,12 @@ function appendStreamDeltaItem(
 // 将 SessionRedoneEvent 携带的结构化 StoredMessage 列表轻量还原为可渲染的 TimelineTurn 列表（零循环依赖）。
 function buildRestoredTimelineTurns(messages: readonly StoredMessage__Output[]): TimelineTurn[] {
   if (!messages.length) return [];
-  const turnMap = new Map<string, { turnId: string; startedUnixMs: number; items: TimelineItem[] }>();
+  const turnMap = new Map<string, {
+    turnId: string;
+    startedUnixMs: number;
+    items: TimelineItem[];
+    requestedModel?: TimelineTurn['requestedModel'];
+  }>();
   const turnOrder: string[] = [];
 
   for (const msg of messages) {
@@ -750,6 +761,7 @@ function buildRestoredTimelineTurns(messages: readonly StoredMessage__Output[]):
       turnOrder.push(tid);
     }
 
+    bucket.requestedModel ??= readRequestedModel(msg);
     const blocks = msg.blocks ?? [];
     if (msg.role === 'MESSAGE_ROLE_USER') {
       const textParts: string[] = [];
@@ -849,6 +861,7 @@ function buildRestoredTimelineTurns(messages: readonly StoredMessage__Output[]):
     const b = turnMap.get(id)!;
     return {
       turnId: b.turnId,
+      requestedModel: b.requestedModel,
       status: 'completed',
       startedUnixMs: b.startedUnixMs,
       items: b.items,

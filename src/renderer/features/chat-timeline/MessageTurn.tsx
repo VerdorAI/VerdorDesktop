@@ -384,6 +384,11 @@ export const MessageTurn = React.memo(function MessageTurn({
       data-chat-style={chatStageStyle}
       className={cn('flex flex-col gap-4', className)}
     >
+      {turn.requestedModel && (
+        <div data-slot="requested-model" className="select-text break-all text-xs text-muted-foreground">
+          请求模型：{turn.requestedModel.modelProvider} · {turn.requestedModel.modelId}
+        </div>
+      )}
       {segments.map((seg, idx) => {
         if (seg.kind === 'user') {
           const deltaPrefix = parseContextDeltaPrefix(seg.item.text);

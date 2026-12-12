@@ -280,6 +280,7 @@ describe('ACP SubAgent 分类、状态归约、时间线与实况看板协同', 
       latestSeq: '10',
       hasMoreMessages: false,
       oldestMessageSeq: '0',
+      recap: null,
       externalSubagents: [
         {
           subagentId: 'child-acp-1',
@@ -1035,6 +1036,7 @@ describe('ACP SubAgent 分类、状态归约、时间线与实况看板协同', 
       },
       messages: [
         {
+          requestedModel: null,
           messageId: 'msg-user-1',
           sessionId: 'sess-parent',
           turnId: 'turn-hist',
@@ -1044,6 +1046,7 @@ describe('ACP SubAgent 分类、状态归约、时间线与实况看板协同', 
           blocks: [{ block: 'text', text: { text: '请派发子代理检查存储层' } }],
         },
         {
+          requestedModel: null,
           messageId: 'msg-asst-1',
           sessionId: 'sess-parent',
           turnId: 'turn-hist',
@@ -1145,6 +1148,7 @@ describe('ACP SubAgent 分类、状态归约、时间线与实况看板协同', 
       latestSeq: '100',
       hasMoreMessages: false,
       oldestMessageSeq: '1',
+      recap: null,
       externalSubagents: [
         {
           subagentId: 'sub-hist-1',

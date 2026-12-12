@@ -30,6 +30,7 @@ import {
 } from '@/stores/ui.store';
 import { NodeSwitcher } from './NodeSwitcher';
 import { ProjectTree } from './ProjectTree';
+import { ActiveSessionRecap } from './SessionRecapCard';
 import { countSidebarSessionKinds } from './projectTreeHelpers';
 
 // ==============================
@@ -564,6 +565,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
         className="shrink-0 space-y-1.5 border-t border-sidebar-border p-2.5"
       >
 
+        <ActiveSessionRecap />
         <div className="flex items-center justify-between gap-1 rounded-lg px-1 py-0.5">
           <NodeSwitcher
             onOpenNodes={handleOpenNodes}

@@ -82,6 +82,7 @@ interface WelcomeDraftSubmitPayload {
 interface FrozenPendingTurn {
   readonly draft: ComposerDraft;
   readonly payload: WelcomeDraftSubmitPayload;
+  readonly model: Pick<WelcomeDraftSubmitPayload, 'modelProvider' | 'modelId'>;
   readonly firstMessage: string;
   readonly workspaceRoot: string;
   readonly repoIds: readonly string[];
@@ -446,8 +447,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
           ...(legacyDaemonMode ? {} : { repoIds: [...frozen.repoIds] }),
           harnessKind: frozen.payload.harnessKind,
           ...(frozen.payload.providerId ? { providerId: frozen.payload.providerId } : {}),
-          ...(frozen.payload.modelProvider ? { modelProvider: frozen.payload.modelProvider } : {}),
-          ...(frozen.payload.modelId ? { modelId: frozen.payload.modelId } : {}),
+          ...frozen.model,
           ...(frozen.payload.harnessOptions &&
           Object.keys(frozen.payload.harnessOptions).length > 0
             ? { harnessOptions: frozen.payload.harnessOptions }
@@ -623,10 +623,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                     ...(frozen.payload.attachments && frozen.payload.attachments.length > 0
                       ? { attachments: [...frozen.payload.attachments] }
                       : {}),
-                    ...(frozen.payload.modelProvider
-                      ? { modelProvider: frozen.payload.modelProvider }
-                      : {}),
-                    ...(frozen.payload.modelId ? { modelId: frozen.payload.modelId } : {}),
+                    ...frozen.model,
                   },
                 });
                 consumeDraft(draftKey, frozen.draft);
@@ -699,6 +696,15 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
   const handleSubmitDraft = React.useCallback(
     async (payload: WelcomeDraftSubmitPayload): Promise<ComposerSubmitOutcome> => {
       const text = payload.prompt.trim();
+      // 在目录选择、登录与建会异步操作前冻结，首轮和重试均复用同一份原始值。
+      const model = {
+        ...(payload.modelProvider ? { modelProvider: payload.modelProvider } : {}),
+        ...(payload.modelId ? { modelId: payload.modelId } : {}),
+      };
+      if ((payload.providerId || selectedProviderId) === 'bamboo' &&
+          Boolean(model.modelProvider) !== Boolean(model.modelId)) {
+        throw new Error('所选模型不可用，请重新选择');
+      }
       const hasAttachments = Boolean(payload.attachments && payload.attachments.length > 0);
       if ((!text && !hasAttachments) || submittingRef.current || bootstrapPhaseRef.current !== 'idle') {
         return 'skipped';
@@ -738,6 +744,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
       const providerName = resolveHarnessDisplayName(payload.harnessKind, harnesses, effectivePid);
       const frozen: FrozenPendingTurn = {
         draft,
+        model,
         firstMessage: payload.prompt || payload.attachments?.map((file) => file.name).join('\n') || rawTitle,
         payload: {
           ...payload,

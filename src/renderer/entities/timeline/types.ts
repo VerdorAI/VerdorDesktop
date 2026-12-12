@@ -531,6 +531,8 @@ export type TimelineTurnStatus = 'running' | 'completed' | 'aborted' | 'failed';
  * 严格保持引用不变（`===`），使外层 `React.memo` 组件跳过历史回合重渲染。
  */
 export interface TimelineTurn {
+  /** 仅来自本轮提交或持久化快照，不回填当前会话的模型。 */
+  readonly requestedModel?: { readonly modelProvider: string; readonly modelId: string };
   /** 回合唯一标识。 */
   readonly turnId: string;
   /** 当前回合生命周期状态。 */

@@ -84,6 +84,7 @@ describe('ConfigRpcService Write-Only 配置与归一化', () => {
             authHint: 'sk-••••1234',
           },
         ],
+        bambooAssistanceSupported: true,
         bambooCapabilities: {
           enabled: true,
           providerId: 'openai',
@@ -102,6 +103,7 @@ describe('ConfigRpcService Write-Only 配置与归一化', () => {
     const service = new ConfigRpcService(pool);
     const res = await service.getConfigSummary();
 
+    expect(res.bambooAssistanceSupported).toBe(true);
     expect(res.providers).toHaveLength(1);
     expect(res.providers[0].displayName).toBe('OpenAI');
     expect(res.providers[0].presetId).toBe('openai');

@@ -538,6 +538,7 @@ export function normalizeConfigSummaryResponse(
       ? raw.harnesses.map((h) => normalizeHarnessConfigSummary(h))
       : [],
     globalInstruction: raw?.globalInstruction ?? null,
+    bambooAssistanceSupported: raw?.bambooAssistanceSupported === true,
     bambooCapabilities: normalizeBambooCapabilities(raw?.bambooCapabilities),
     updateChannel: raw?.updateChannel ?? '',
     allowRemoteUpdate: Boolean(raw?.allowRemoteUpdate),

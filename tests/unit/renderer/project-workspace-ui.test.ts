@@ -25,6 +25,7 @@ vi.mock('zustand', async () => {
 
 import type { VerdorClient } from '@shared/contracts/desktop-api';
 import type {
+  GetConfigSummaryResponse__Output,
   PendingApproval__Output,
   ProjectMount__Output,
   RegisteredRepo__Output,
@@ -64,6 +65,7 @@ import { useWorkspaceStore } from '@/stores/workspace.store';
 
 const sampleRepos: RegisteredRepo__Output[] = [
   {
+    revision: '1',
     repoId: 'repo-daemon',
     displayName: 'VerdorDaemon',
     originRootPath: '/Users/demo/Projects/VerdorDaemon',
@@ -73,6 +75,7 @@ const sampleRepos: RegisteredRepo__Output[] = [
     updatedUnixMs: '2000',
   },
   {
+    revision: '1',
     repoId: 'repo-desktop',
     displayName: 'VerdorDesktop',
     originRootPath: '/Users/demo/Projects/VerdorDesktop',
@@ -115,6 +118,7 @@ afterEach(() => {
   useSessionStore.getState().reset();
   useWorkspaceStore.getState().reset();
   useUiStore.getState().reset();
+  useConnectionStore.getState().setConfigSummary(null);
   useConnectionStore.setState({ activeNodeId: 'local-default' });
 });
 
@@ -125,6 +129,31 @@ describe('Virtual Project Workspace UI components & route guards', () => {
     expect(validateSettingsSearch({ section: 'models' })).toEqual({ section: 'models' });
     expect(validateSettingsSearch({ section: 'diagnostics' })).toEqual({ section: 'diagnostics' });
     expect(validateSettingsSearch({ section: 'unknown' })).toEqual({});
+  });
+
+  it('自动描述仅在当前节点明确授权且模型可用时默认勾选，并告知发送材料和费用', () => {
+    setSimulatedRuntimeOverride('web');
+    useConnectionStore.setState({ activeNodeId: 'web-node' });
+    const render = () => renderToStaticMarkup(React.createElement(ProjectLibrarySettings));
+    const configure = (enabled: boolean, features: Record<string, boolean>, modelId = 'pro') => {
+      useConnectionStore.getState().setConfigSummary({
+        providers: [{ providerId: 'p', displayName: '测试服务', authConfigured: true, models: [{ id: 'pro' }] }],
+        bambooCapabilities: { enabled, providerId: 'p', modelId, features },
+      } as GetConfigSummaryResponse__Output);
+    };
+    configure(true, {});
+    expect(render()).not.toContain('自动生成描述');
+    configure(false, { project_description: true });
+    expect(render()).not.toContain('自动生成描述');
+    configure(true, { project_description: true }, 'removed');
+    expect(render()).not.toContain('自动生成描述');
+    configure(true, { project_description: true });
+    const html = render();
+    expect(html).toContain('自动生成描述');
+    expect(html).toMatch(/type="checkbox"[^>]*checked/);
+    expect(html).toContain('项目名称、标签和 README 开头发送给 测试服务 · pro，可能产生费用');
+    useConnectionStore.setState({ activeNodeId: 'another-node' });
+    expect(render()).not.toContain('自动生成描述');
   });
 
   it('ProjectLibrarySettings 在纯静态 Web 诚实隐藏原生选目录并渲染已登记清单与旧 Daemon 降级态', () => {
