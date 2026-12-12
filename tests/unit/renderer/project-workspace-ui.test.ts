@@ -235,6 +235,24 @@ describe('Virtual Project Workspace UI components & route guards', () => {
     // 强制 requiresApproval = true，禁止出现「本会话始终允许」
     expect(html).not.toContain('本会话始终允许');
 
+    // 0065：顶沿审批由外层统一着色，正文和挂载路径不再单独铺底或描边。
+    const rimHtml = renderToStaticMarkup(
+      React.createElement(ApprovalItem, {
+        approval: attachApproval,
+        variant: 'rim',
+        showConnector: false,
+        isPrimaryShortcutTarget: true,
+        onDecide: vi.fn(async () => {}),
+      }),
+    );
+    for (const slot of ['approval-panel', 'approval-origin-path']) {
+      const classes = rimHtml.match(new RegExp(`data-slot="${slot}" class="([^"]+)"`))?.[1];
+      expect(classes).toBeTruthy();
+      expect(classes).not.toMatch(/\b(bg-|border\b)/);
+    }
+    expect(rimHtml).toContain('允许挂载变更');
+    expect(rimHtml).toContain('拒绝');
+
     // 验证 switch_worktree 与 detach 语义标题
     const switchMeta = parseProjectMountApproval(
       {
