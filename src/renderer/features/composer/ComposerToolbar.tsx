@@ -42,6 +42,8 @@ import {
 export interface ComposerToolbarProps {
   /** 当前所处模式：欢迎态向下附着、对话态向上附着。 */
   mode: 'welcome' | 'chat';
+  /** 可选的草稿实时排版预览开关。 */
+  previewSlot?: React.ReactNode;
   /** 纯对话主区风格预设（风格 C「精密手账」启用内联 4 段权限速切）。 */
   chatStageStyle?: ChatStageStyle;
   /** 当前会话 ID（欢迎态为 `null`）。 */
@@ -140,6 +142,7 @@ export function ComposerToolbar({
   warmingUp = false,
   fallbackModelLabel,
   onChangeConfigOption,
+  previewSlot,
   onPickExternalFiles,
   onTriggerShortcut,
   quickMentionCandidates = [],
@@ -556,6 +559,7 @@ export function ComposerToolbar({
           </Popover.Portal>
         </Popover.Root>
 
+        {previewSlot}
         <PermissionModePopover
           mode={mode}
           variant={

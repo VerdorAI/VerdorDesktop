@@ -16,6 +16,8 @@ import type {
 } from '@shared/types/index';
 import { useChatStageWidth } from '@/app/layout/chatStageWidth';
 import { evaluateHarnessCapabilities } from '@/entities/harness/capabilities';
+import { Eye } from 'lucide-react';
+import { VerdorMarkdown } from '@/components/markdown';
 import { cn } from '@/lib/utils';
 import { getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
@@ -34,6 +36,7 @@ import {
   formatAttachmentBytes,
   type ExternalAttachmentItem,
 } from './ComposerAttachments';
+import { consumeDraft, readDraft, sessionDraftKey, updateDraft, useComposerDraft, welcomeDraftKey } from './composerDraft';
 import { ComposerToolbar } from './ComposerToolbar';
 import {
   markupToPlainPrompt,
@@ -116,9 +119,9 @@ export interface ComposerBarProps {
    * 显式覆盖 `@mention` 文件补全使用的工作区根目录路径。
    */
   workspaceRoot?: string;
-  /**
-   * 受控草稿 `draftMarkup`（含行内 `{{ref:...}}` 标记）；省略时由组件内部托管。
-   */
+  /** 窗口内草稿归属；变更时同步重建输入舱。 */
+  draftKey?: string;
+  /** 受控草稿正文（含行内引用）；省略时由组件内部托管。 */
   draftMarkup?: string;
   /**
    * 受控外部同步版本号（递增时触发 `InlineRichEditor` 安全重建 DOM，如 Wave 2 队列回填或清空）。
@@ -164,7 +167,8 @@ export interface ComposerBarProps {
     harnessOptions?: Record<string, string>;
   }) => Promise<ComposerSubmitOutcome | void> | ComposerSubmitOutcome | void;
   /** 无服务端队列的 ACP Provider 在流式运行中提交时触发（供 Wave 2 `LocalQueueBar` 接入）。 */
-  onLocalQueueEnqueue?: (payload: LocalQueueEnqueuePayload) => void;
+  onLocalQueueEnqueue?: (payload: LocalQueueEnqueuePayload) => boolean | void;
+  hasLocalQueue?: boolean;
   /** 遇到 `AUTH_REQUIRED` 时的可选回调（用于 Wave 2 拉起 `AuthGuideCard`，草稿 100% 保留）。 */
   onAuthRequired?: (error: unknown) => void;
   /** 外部提交加载态（例如欢迎页建会中）。 */
@@ -215,7 +219,19 @@ const IMAGE_MIME_OR_EXT = /^image\/|\.(?:png|jpe?g|gif|webp|svg|bmp|ico|avif)$/i
  */
 const EMPTY_PROTO_CONFIG_OPTIONS: readonly ProtoSessionConfigOption__Output[] = [];
 
-export function ComposerBar({
+export function ComposerBar(props: ComposerBarProps) {
+  const node = useConnectionStore((s) => s.activeNodeId || s.connection.endpointAddress || 'default');
+  const activeId = useSessionStore((s) => s.activeSessionId);
+  const repos = useProjectStore((s) => s.draftRepoIds);
+  const id = props.sessionId === undefined ? activeId : props.sessionId;
+  const draftKey = props.draftKey ?? (id
+    ? sessionDraftKey(node, id)
+    : welcomeDraftKey(node, repos.length ? repos : props.workspaceRoot ?? ''));
+  return <DraftComposer key={draftKey} {...props} draftKey={draftKey} />;
+}
+
+function DraftComposer({
+  draftKey,
   mode: propMode,
   sessionId: propSessionId,
   workspaceRoot: propWorkspaceRoot,
@@ -231,6 +247,7 @@ export function ComposerBar({
   onForkToWelcome,
   onSubmitDraft,
   onLocalQueueEnqueue,
+  hasLocalQueue,
   onAuthRequired,
   submitting: externalSubmitting = false,
   topDockSlot,
@@ -247,7 +264,7 @@ export function ComposerBar({
   autoFocus = false,
   className,
   style,
-}: ComposerBarProps) {
+}: ComposerBarProps & { draftKey: string }) {
   const storeActiveSessionId = useSessionStore((s) => s.activeSessionId);
   const draftWorkspaceRoot = useSessionStore((s) => s.draftWorkspaceRoot);
   const sessionSummary = useSessionStore((s) => s.view.session);
@@ -325,7 +342,11 @@ export function ComposerBar({
     resolvedMode === 'chat' && (isTurnRunning || storeSendingCommand || isBootstrapping);
 
   // 受控 / 非受控兼容草稿状态（H06：合并外部与内部 syncVersion，失败回填必触发 DOM 重建且带会话守卫）
-  const [internalDraftMarkup, setInternalDraftMarkup] = React.useState('');
+  const snapshot = useComposerDraft(draftKey);
+  const internalDraftMarkup = snapshot.markup;
+  const setInternalDraftMarkup = React.useCallback((markup: string) => {
+    updateDraft(draftKey, { markup });
+  }, [draftKey]);
   const [internalSyncVersion, setInternalSyncVersion] = React.useState(0);
   const draftMarkup =
     controlledDraftMarkup !== undefined ? controlledDraftMarkup : internalDraftMarkup;
@@ -340,7 +361,7 @@ export function ComposerBar({
       }
       onDraftMarkupChange?.(next);
     },
-    [controlledDraftMarkup, onDraftMarkupChange],
+    [controlledDraftMarkup, onDraftMarkupChange, setInternalDraftMarkup],
   );
 
   const setDraftWithSync = React.useCallback(
@@ -360,7 +381,7 @@ export function ComposerBar({
         editorRef.current.clear();
       }
     },
-    [controlledDraftMarkup, onDraftMarkupChange],
+    [controlledDraftMarkup, onDraftMarkupChange, setInternalDraftMarkup],
   );
 
   // 触发器、外部附件与本地配置状态
@@ -368,7 +389,7 @@ export function ComposerBar({
   const [manualPopover, setManualPopover] = React.useState<'mention' | 'hash' | 'slash' | null>(
     null,
   );
-  const [externalFiles, setExternalFiles] = React.useState<ExternalAttachmentItem[]>([]);
+  const externalFiles = snapshot.files;
   const [draftSkillNames, setDraftSkillNames] = React.useState<string[]>([]);
   const currentConfigNodeKey = activeNodeId || connectionEndpointAddress || 'default';
   const configSummary =
@@ -387,7 +408,7 @@ export function ComposerBar({
   const warmedProviderKeysRef = React.useRef<Set<string>>(new Set());
   const inflightWarmupKeysRef = React.useRef<Set<string>>(new Set());
   const mountedRef = React.useRef(true);
-  React.useEffect(() => {
+  React.useLayoutEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
@@ -410,26 +431,17 @@ export function ComposerBar({
   const [quickPlugins, setQuickPlugins] = React.useState<readonly PluginMentionItem[]>([]);
 
   const editorRef = React.useRef<InlineRichEditorHandle | null>(null);
+  // 切回后才收到原实例的成功回执时，也同步清除当前实例的 contentEditable。
+  React.useLayoutEffect(() => {
+    if (!draftMarkup && editorRef.current?.getMarkup()) editorRef.current.clear();
+  }, [draftMarkup]);
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
   const mentionPopoverRef = React.useRef<MentionPopoverHandle | null>(null);
   const hashPopoverRef = React.useRef<HashMentionPopoverHandle | null>(null);
   const slashPopoverRef = React.useRef<SlashCommandPopoverHandle | null>(null);
-  const externalFilesRef = React.useRef<ExternalAttachmentItem[]>(externalFiles);
-  externalFilesRef.current = externalFiles;
   const chipLabelCacheRef = React.useRef<
     Map<string, Pick<PluginMentionItem, 'tone' | 'leadingIcon' | 'badgeText'>>
   >(new Map());
-
-  // 组件卸载时释放为图片缩略图创建的 ObjectURL，避免内存泄漏。
-  React.useEffect(() => {
-    return () => {
-      for (const item of externalFilesRef.current) {
-        if (item.previewUrl?.startsWith('blob:')) {
-          URL.revokeObjectURL(item.previewUrl);
-        }
-      }
-    };
-  }, []);
 
   // 拉取脱敏模型目录摘要到全局响应式 Store，驱动 Bamboo 三段式模型选择面板（设置修改时由全局 Store 即时同步）。
   React.useEffect(() => {
@@ -1072,7 +1084,7 @@ export function ComposerBar({
 
   const handleAddExternalFiles = React.useCallback(
     (files: readonly File[]) => {
-      if (files.length === 0) return;
+      if (!mountedRef.current || files.length === 0) return;
       const supportsImage = activeProvider.capabilities.supportsMultimodalImage;
       const client = getVerdorClient();
       const nextItems: ExternalAttachmentItem[] = [];
@@ -1111,15 +1123,16 @@ export function ComposerBar({
         });
       }
 
-      setExternalFiles((prev) => [...prev, ...nextItems]);
+      updateDraft(draftKey, { files: [...readDraft(draftKey).files, ...nextItems] });
       if (blockedImageCount > 0) {
         pushToast(
-          `${activeProvider.displayName} 声明暂不支持多模态图片，已标注于上方托盘`,
+          `${activeProvider.displayName} 暂不支持图片输入，请查看右侧附件提示`,
           'warning',
         );
       }
     },
     [
+      draftKey,
       activeProvider.capabilities.supportsMultimodalImage,
       activeProvider.displayName,
       effectiveWorkspaceRoot,
@@ -1128,25 +1141,13 @@ export function ComposerBar({
   );
 
   const handleRemoveExternalFile = React.useCallback((attachmentId: string) => {
-    setExternalFiles((prev) => {
-      const target = prev.find((item) => item.id === attachmentId);
-      if (target?.previewUrl?.startsWith('blob:')) {
-        URL.revokeObjectURL(target.previewUrl);
-      }
-      return prev.filter((item) => item.id !== attachmentId);
-    });
-  }, []);
+    if (!mountedRef.current) return;
+    updateDraft(draftKey, { files: readDraft(draftKey).files.filter((item) => item.id !== attachmentId) });
+  }, [draftKey]);
 
   const handleClearExternalFiles = React.useCallback(() => {
-    setExternalFiles((prev) => {
-      for (const item of prev) {
-        if (item.previewUrl?.startsWith('blob:')) {
-          URL.revokeObjectURL(item.previewUrl);
-        }
-      }
-      return [];
-    });
-  }, []);
+    updateDraft(draftKey, { files: [] });
+  }, [draftKey]);
 
   const handleClearDraft = React.useCallback(() => {
     setDraftWithSync('');
@@ -1180,17 +1181,19 @@ export function ComposerBar({
     capabilitySummary,
     closePopovers,
     externalFiles,
-    onClearExternalFiles: handleClearExternalFiles,
+    isDraftCurrent: () => mountedRef.current && readDraft(draftKey) === snapshot,
+    onClearExternalFiles: () => consumeDraft(draftKey, snapshot),
     supportsMultimodalImage: activeProvider.capabilities.supportsMultimodalImage,
     isLocalDaemon,
     onClearDraft: handleClearDraft,
     onSubmitDraft,
     onLocalQueueEnqueue,
+    hasLocalQueue,
     onAuthRequired,
   });
 
-  const handleSubmitWithDraftReset = React.useCallback(() => {
-    void handleSubmit().then((outcome) => {
+  const handleSubmitWithDraftReset = React.useCallback((intent?: 'alternate') => {
+    void handleSubmit(intent).then((outcome) => {
       if (outcome === 'sent' && !effectiveSessionId) {
         setDraftSkillNames([]);
       }
@@ -1372,6 +1375,11 @@ export function ComposerBar({
   const isDisconnected = connectionStatus !== 'connected' && !onSubmitDraft;
   const hasContent =
     Boolean(markupToPlainPrompt(draftMarkup).trim()) || externalFiles.length > 0;
+  const [previewOpen, setPreviewOpen] = React.useState(false);
+  const hasDraftText = Boolean(draftMarkup.trim());
+  React.useEffect(() => {
+    setPreviewOpen(false);
+  }, [effectiveSessionId, hasDraftText]);
   const isBusySubmitting = sendingCommand || externalSubmitting;
   const submitDisabled =
     !hasContent || isBusySubmitting || isDisconnected || !canSendRunning;
@@ -1492,7 +1500,7 @@ export function ComposerBar({
             }}
             style={{ boxShadow: 'var(--shadow-float-composer)' }}
             className={cn(
-              'relative z-[1] border border-border/90 bg-card transition-colors focus-within:border-primary/50',
+              'relative z-[1] border border-border/90 bg-card',
               effectiveChatStyle === 'editorial-study'
                 ? 'rounded-xl'
                 : effectiveChatStyle === 'precision-workbench'
@@ -1572,18 +1580,22 @@ export function ComposerBar({
               }}
             />
 
-            {/* 仅外部拖入/粘贴/上传的真实图片与文件留在上方托盘（无分割线） */}
-            <ComposerAttachments
-              externalFiles={externalFiles}
-              onRemoveExternalFile={handleRemoveExternalFile}
-              supportsMultimodalImage={activeProvider.capabilities.supportsMultimodalImage}
-              quotes={composerQuotes}
-              onRemoveQuote={removeComposerQuote}
-            />
+            {previewOpen && hasDraftText ? (
+              <div
+                data-slot="composer-markdown-preview"
+                role="region"
+                aria-label="消息预览"
+                className="mx-4 mt-3 max-h-[min(26vh,220px)] overflow-y-auto rounded-lg bg-muted/40 px-3 py-2 select-text"
+              >
+                <VerdorMarkdown profile="chat-user" content={draftMarkup} />
+              </div>
+            ) : null}
+            {/* 代码摘录保留在正文上方，外部文件不占用独立行。 */}
+            <ComposerAttachments quotes={composerQuotes} onRemoveQuote={removeComposerQuote} />
 
-            {/* 光标处行内混排富文本编辑区 */}
-            <div className="px-4 pt-3.5 pb-1.5 sm:px-4.5">
+            <div data-slot="composer-writing-area" className="flex items-start gap-3 px-4 pt-3.5 pb-1.5 sm:px-4.5">
               <InlineRichEditor
+                className="min-w-0 flex-1"
                 ref={editorRef}
                 draftMarkup={draftMarkup}
                 syncVersion={syncVersion}
@@ -1609,10 +1621,27 @@ export function ComposerBar({
                 onExternalFiles={handleAddExternalFiles}
                 resolveChipMeta={resolveChipMeta}
               />
+              <ComposerAttachments
+                externalFiles={externalFiles}
+                onRemoveExternalFile={handleRemoveExternalFile}
+                supportsMultimodalImage={activeProvider.capabilities.supportsMultimodalImage}
+              />
             </div>
 
             {/* 卡片底部极简操作行（零 border-t / 零 hr）：左 +，右 Provider → 模型/Effort/速度 → 发送 */}
             <ComposerToolbar
+              previewSlot={hasDraftText ? (
+                <button
+                  type="button"
+                  aria-label="预览消息"
+                  title="预览消息"
+                  aria-pressed={previewOpen}
+                  onClick={() => setPreviewOpen((open) => !open)}
+                  className="flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground aria-pressed:bg-primary/10 aria-pressed:text-primary"
+                >
+                  <Eye className="size-3.5" aria-hidden="true" />
+                </button>
+              ) : null}
               mode={resolvedMode}
               chatStageStyle={effectiveChatStyle}
               sessionId={effectiveSessionId}
@@ -1644,7 +1673,7 @@ export function ComposerBar({
               interrupting={interrupting}
               onInterrupt={() => void handleInterrupt()}
               submitDisabled={submitDisabled}
-              onSubmit={handleSubmitWithDraftReset}
+              onSubmit={() => handleSubmitWithDraftReset()}
             />
           </div>
         </div>

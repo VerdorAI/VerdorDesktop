@@ -9,6 +9,7 @@ import {
   type ActiveTrigger,
   type PluginMentionItem,
 } from './composerTriggers';
+import { highlightDraftMarkdown, visitDraftContent } from './draftMarkdown';
 import './composer-editor.css';
 
 // ==============================
@@ -87,8 +88,8 @@ export interface InlineRichEditorProps {
   autoFocus?: boolean;
   /** 编辑器内容变更时回传最新序列化 `draftMarkup`。 */
   onDraftMarkupChange: (nextMarkup: string) => void;
-  /** 按下非组合态 `Enter`（未按 `Shift`）时触发提交。 */
-  onSubmit: () => void;
+  /** 非组合态 Enter 提交；⌘/Ctrl + Enter 仅反转本次运行态发送方式。 */
+  onSubmit: (intent?: 'alternate') => void;
   /** 光标处 `@` / `#` / `/` 触发器上下文变化回调。 */
   onTriggerChange?: (trigger: InlineCaretTrigger | null) => void;
   /**
@@ -222,10 +223,14 @@ export function renderMarkupIntoEditor(
 
   for (const segment of parseMarkupSegments(markup)) {
     if (segment.type === 'newline') {
-      editorEl.appendChild(doc.createElement('br'));
+      const br = doc.createElement('br');
+      br.dataset.draftBreak = 'true';
+      editorEl.appendChild(br);
     } else if (segment.type === 'chip') {
       const presentation = resolveMeta(segment.targetKey, segment.displayName);
-      editorEl.appendChild(createInlineChipElement(doc, presentation));
+      const chip = createInlineChipElement(doc, presentation);
+      chip.dataset.draftToken = buildInlineRefToken(segment.targetKey, segment.displayName);
+      editorEl.appendChild(chip);
     } else {
       editorEl.appendChild(doc.createTextNode(segment.text));
     }
@@ -238,36 +243,15 @@ export function renderMarkupIntoEditor(
 export function serializeEditorToMarkup(editorEl: HTMLElement): string {
   const out: string[] = [];
 
-  const walk = (node: Node) => {
-    if (node.nodeType === 3 /* Node.TEXT_NODE */) {
-      const txt = (node.textContent || '').replace(/\u200B/g, '');
-      if (txt) out.push(txt);
-      return;
+  visitDraftContent(editorEl, (node) => {
+    if (!node) out.push('\n');
+    else if (isInlineChipNode(node)) {
+      out.push(node.dataset.draftToken ?? buildInlineRefToken(node.dataset.refKey!, node.dataset.refLabel));
+    } else {
+      out.push(node.textContent ?? '');
     }
-    if (node.nodeType !== 1 /* Node.ELEMENT_NODE */) return;
-    const el = node as HTMLElement;
-    const refKey = el.dataset?.refKey;
-    if (refKey) {
-      out.push(buildInlineRefToken(refKey, el.dataset?.refLabel));
-      return;
-    }
-    if (el.tagName === 'BR') {
-      out.push('\n');
-      return;
-    }
-    const isBlock = el.tagName === 'DIV' || el.tagName === 'P';
-    if (isBlock && out.length > 0 && out[out.length - 1] !== '\n') {
-      out.push('\n');
-    }
-    for (const child of Array.from(el.childNodes)) {
-      walk(child);
-    }
-  };
-
-  for (const child of Array.from(editorEl.childNodes)) {
-    walk(child);
-  }
-  return out.join('').replace(/\n+$/, '');
+  });
+  return out.join('');
 }
 
 /**
@@ -435,14 +419,27 @@ export const InlineRichEditor = React.forwardRef<InlineRichEditorHandle, InlineR
     const resolveMetaRef = React.useRef(resolveChipMeta);
     resolveMetaRef.current = resolveChipMeta;
 
+    const resetTriggerRef = React.useRef(onTriggerChange);
+    resetTriggerRef.current = onTriggerChange;
+    const clearHighlights = React.useRef<(() => void) | null>(null);
+    const refreshHighlights = React.useCallback((el: HTMLElement) => {
+      clearHighlights.current?.();
+      clearHighlights.current = highlightDraftMarkdown(el);
+    }, []);
+
     // 仅在外部 syncVersion 或 mode 变更时重建 DOM，避免输入期破坏光标与中文 IME。
     React.useEffect(() => {
       const el = editorRef.current;
       if (!el) return;
       renderMarkupIntoEditor(el, draftMarkupRef.current, resolveMetaRef.current);
+      refreshHighlights(el);
       savedRangeRef.current = null;
-      onTriggerChange?.(null);
-    }, [mode, syncVersion, onTriggerChange]);
+      resetTriggerRef.current?.(null);
+      return () => {
+        clearHighlights.current?.();
+        clearHighlights.current = null;
+      };
+    }, [mode, syncVersion, refreshHighlights]);
 
     React.useEffect(() => {
       if (!autoFocus) return;
@@ -491,10 +488,11 @@ export const InlineRichEditor = React.forwardRef<InlineRichEditorHandle, InlineR
       if (el.childNodes.length === 1 && el.firstChild?.nodeName === 'BR') {
         el.innerHTML = '';
       }
+      refreshHighlights(el);
       const nextMarkup = serializeEditorToMarkup(el);
       draftMarkupRef.current = nextMarkup;
       onDraftMarkupChange(nextMarkup);
-    }, [onDraftMarkupChange]);
+    }, [onDraftMarkupChange, refreshHighlights]);
 
     const detectTriggerAtCaret = React.useCallback(() => {
       const el = editorRef.current;
@@ -627,6 +625,8 @@ export const InlineRichEditor = React.forwardRef<InlineRichEditorHandle, InlineR
       if (el) {
         el.innerHTML = '';
       }
+      clearHighlights.current?.();
+      clearHighlights.current = null;
       savedRangeRef.current = null;
       draftMarkupRef.current = '';
       onTriggerChange?.(null);
@@ -658,7 +658,8 @@ export const InlineRichEditor = React.forwardRef<InlineRichEditorHandle, InlineR
       [clear, insertChipAtCaret, insertTextAtCaret],
     );
 
-    const handleInput = React.useCallback(() => {
+    const handleInput = React.useCallback((event?: React.FormEvent<HTMLDivElement>) => {
+      if (isComposingRef.current || (event?.nativeEvent as InputEvent | undefined)?.isComposing) return;
       saveCurrentCaret();
       syncMarkupFromEditor();
       detectTriggerAtCaret();
@@ -715,7 +716,7 @@ export const InlineRichEditor = React.forwardRef<InlineRichEditorHandle, InlineR
         // 4. 非中文 IME 合成态下 Enter 提交（Shift+Enter 换行）。
         if (event.key === 'Enter' && !event.shiftKey) {
           event.preventDefault();
-          onSubmit();
+          onSubmit(event.metaKey || event.ctrlKey ? 'alternate' : undefined);
         }
       },
       [
@@ -749,10 +750,15 @@ export const InlineRichEditor = React.forwardRef<InlineRichEditorHandle, InlineR
         event.preventDefault();
         const plain = event.clipboardData?.getData('text/plain') ?? '';
         if (plain) {
-          insertTextAtCaret(plain);
+          // 优先使用原生编辑事务，粘贴替换选区后仍可一步撤销。
+          const doc = event.currentTarget.ownerDocument;
+          if (!doc.execCommand?.('insertText', false, plain)) {
+            saveCurrentCaret();
+            insertTextAtCaret(plain);
+          }
         }
       },
-      [disabled, insertTextAtCaret, onExternalFiles],
+      [disabled, insertTextAtCaret, onExternalFiles, saveCurrentCaret],
     );
 
     const handleDrop = React.useCallback(

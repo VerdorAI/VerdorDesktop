@@ -161,8 +161,8 @@ export const ConversationsPrivacySection: React.FC<ConversationsPrivacySectionPr
           }
           description={
             runningSendMode === 'steer'
-              ? '插入发送：在助手运行中直接补充引导以实时调整方向（当前智能体不支持时自动改为排队）'
-              : '排队发送：将消息加入待发队列，待当前回复完成后按序自动发出'
+              ? '默认插入当前回复，⌘/Ctrl + Enter 仅本次排队。不支持插入时自动排队。'
+              : '默认排队等待当前回复完成。⌘/Ctrl + Enter 仅本次插入，不支持插入时仍排队。'
           }
           dataSlot="settings-running-send-mode-row"
         >

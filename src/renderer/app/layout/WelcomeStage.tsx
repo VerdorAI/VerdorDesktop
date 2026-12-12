@@ -34,6 +34,7 @@ import {
 } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities, getVerdorClient } from '@/platform/runtime';
+import { consumeDraft, readDraft, updateDraft, useComposerDraft, welcomeDraftKey, type ComposerDraft } from '@/features/composer/composerDraft';
 import { useConnectionStore } from '@/stores/connection.store';
 import { sanitizeWorkspaceRpcRoot, useProjectStore } from '@/stores/project.store';
 import {
@@ -79,6 +80,7 @@ interface WelcomeDraftSubmitPayload {
 }
 
 interface FrozenPendingTurn {
+  readonly draft: ComposerDraft;
   readonly payload: WelcomeDraftSubmitPayload;
   readonly firstMessage: string;
   readonly workspaceRoot: string;
@@ -146,7 +148,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
   const harnesses = useConnectionStore((s) => s.connection.harnesses);
   const sessions = useSessionStore((s) => s.sessions);
   const draftWorkspaceRoot = useSessionStore((s) => s.draftWorkspaceRoot);
-  const draftMarkup = useSessionStore((s) => s.welcomeDraftMarkup);
+  const prefill = useSessionStore((s) => s.welcomeDraftMarkup);
   const setWelcomeDraftMarkup = useSessionStore((s) => s.setWelcomeDraftMarkup);
   const openNewSessionDraft = useSessionStore((s) => s.openNewSessionDraft);
   const finalizeCreatedSession = useSessionStore((s) => s.finalizeCreatedSession);
@@ -240,13 +242,19 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
   const defaultHarnessKind: HarnessKind = defaultProvider?.harnessKind ?? 'HARNESS_KIND_BAMBOO';
   const defaultProviderId: string = defaultProvider?.providerId ?? 'bamboo';
 
-  const setDraftMarkup = React.useCallback(
-    (next: string) => {
-      setWelcomeDraftMarkup(next);
-    },
-    [setWelcomeDraftMarkup],
-  );
+  const draftKey = welcomeDraftKey(nodeKey, legacyDaemonMode ? effectiveWorkspaceRoot : draftRepoIds);
+  const { markup: draftMarkup } = useComposerDraft(draftKey);
+  const setDraftMarkup = React.useCallback((markup: string) => {
+    updateDraft(draftKey, { markup });
+  }, [draftKey]);
   const [syncVersion, setSyncVersion] = React.useState(0);
+  // 全局字段仅消费外部入口的预填，避免下一项目沿用当前正文。
+  React.useLayoutEffect(() => {
+    if (!prefill) return;
+    setDraftMarkup(prefill);
+    setWelcomeDraftMarkup('');
+    setSyncVersion((v) => v + 1);
+  }, [prefill, setDraftMarkup, setWelcomeDraftMarkup]);
   const [selectedHarness, setSelectedHarness] = React.useState<HarnessKind>(defaultHarnessKind);
   const [selectedProviderId, setSelectedProviderId] = React.useState<string>(defaultProviderId);
   const [authDialogOpen, setAuthDialogOpen] = React.useState(false);
@@ -270,8 +278,6 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
   );
   const bootstrapPhaseRef = React.useRef<BootstrapUiPhase>('idle');
   bootstrapPhaseRef.current = bootstrapPhase;
-  const frozenTurnRef = React.useRef<FrozenPendingTurn | null>(null);
-  frozenTurnRef.current = frozenTurn;
   const completedDispatchedRef = React.useRef(false);
 
   const isBootstrappingLayout = bootstrapPhase !== 'idle';
@@ -344,29 +350,23 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
     };
   }, [isBootstrappingLayout, effectiveMotionMode]);
 
-  // 切走欢迎页或组件卸载时：始终使当前异步代次失效以防切走后抢回路由或误发；
-  // 若尚未完成发信则取消在途建会流并将冻结草稿无损归还 Store，待用户切回「新对话」继续编辑。
-  React.useEffect(() => {
+  // 草稿留在原键下直到发送确认；切项目时同步取消旧建会流和冻结界面。
+  React.useLayoutEffect(() => {
+    setFrozenTurn(null);
+    setBootstrapPhase('idle');
+    setAuthGuide(null);
+    setError(null);
     return () => {
       activeTokenRef.current += 1;
-      if (!completedDispatchedRef.current && bootstrapPhaseRef.current !== 'idle') {
-        if (bootstrapPhaseRef.current !== 'dispatching') {
-          activeStreamRef.current?.cancel();
-          activeStreamRef.current = null;
-        }
-        const pending = frozenTurnRef.current;
-        if (pending) {
-          const restoreMarkup = pending.payload.markup ?? pending.payload.prompt ?? '';
-          if (restoreMarkup) {
-            setWelcomeDraftMarkup(restoreMarkup);
-          }
-        }
-        submittingRef.current = false;
-        settleSubmitOutcome('skipped');
+      if (!completedDispatchedRef.current && submittingRef.current && bootstrapPhaseRef.current !== 'dispatching') {
+        activeStreamRef.current?.cancel();
       }
+      activeStreamRef.current = null;
+      submittingRef.current = false;
+      settleSubmitOutcome('skipped');
       setActiveBootstrapHeader(null);
     };
-  }, [setActiveBootstrapHeader, setWelcomeDraftMarkup, settleSubmitOutcome]);
+  }, [draftKey, setActiveBootstrapHeader, settleSubmitOutcome]);
 
   React.useEffect(() => {
     const catalog = buildProviderCatalog(harnesses);
@@ -389,7 +389,9 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
     setError(null);
     if (capabilities.canSelectLocalDir) {
       try {
+        const token = activeTokenRef.current;
         const picked = await getVerdorClient().selectDirectory();
+        if (token !== activeTokenRef.current) return;
         if (picked) {
           openNewSessionDraft(picked);
           setWorkspaceRoot(picked);
@@ -413,17 +415,6 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
       setPathDialogOpen(false);
     },
     [manualPath, openNewSessionDraft, setWorkspaceRoot],
-  );
-
-  const restoreFrozenTurnToEditor = React.useCallback(
-    (frozen: FrozenPendingTurn | null) => {
-      const markupToRestore = frozen?.payload.markup ?? frozen?.payload.prompt ?? '';
-      if (markupToRestore) {
-        setDraftMarkup(markupToRestore);
-        setSyncVersion((v) => v + 1);
-      }
-    },
-    [],
   );
 
   const launchBootstrapStream = React.useCallback(
@@ -638,6 +629,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
                     ...(frozen.payload.modelId ? { modelId: frozen.payload.modelId } : {}),
                   },
                 });
+                consumeDraft(draftKey, frozen.draft);
                 if (activeTokenRef.current !== token) return;
 
                 if (!legacyDaemonMode) {
@@ -682,6 +674,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
       navigate,
       sendCommand,
       setActiveBootstrapHeader,
+      draftKey,
       setDraftRepoIds,
       setSessionBootstrapRecord,
       settleSubmitOutcome,
@@ -694,7 +687,6 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
     activeStreamRef.current = null;
     submittingRef.current = false;
 
-    restoreFrozenTurnToEditor(frozenTurn);
     setFrozenTurn(null);
     setBootstrapSteps([]);
     setAuthGuide(null);
@@ -702,7 +694,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
     setBootstrapPhase('idle');
     setActiveBootstrapHeader(null);
     settleSubmitOutcome('skipped');
-  }, [frozenTurn, restoreFrozenTurnToEditor, setActiveBootstrapHeader, settleSubmitOutcome]);
+  }, [setActiveBootstrapHeader, settleSubmitOutcome]);
 
   const handleSubmitDraft = React.useCallback(
     async (payload: WelcomeDraftSubmitPayload): Promise<ComposerSubmitOutcome> => {
@@ -712,20 +704,21 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
         return 'skipped';
       }
 
+      const draft = readDraft(draftKey);
+      const token = activeTokenRef.current;
       let workspace = legacyDaemonMode ? effectiveWorkspaceRoot.trim() : '';
       if (legacyDaemonMode && !workspace) {
         if (capabilities.canSelectLocalDir) {
           try {
             const picked = await getVerdorClient().selectDirectory();
-            if (picked) {
-              workspace = picked;
-              openNewSessionDraft(picked);
-              setWorkspaceRoot(picked);
-            }
+            if (token !== activeTokenRef.current || draft !== readDraft(draftKey)) return 'skipped';
+            // 只绑定本次建会参数，提前切换草稿目录会取消正在提交的快照。
+            if (picked) workspace = picked;
           } catch {
             // 降级进入下方的手动工作区路径引导。
           }
         }
+        if (token !== activeTokenRef.current) return 'skipped';
         if (!workspace) {
           const msg = '当前连接的服务版本较旧，请先选择项目文件夹再开启对话。';
           setError(msg);
@@ -744,6 +737,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
       const effectivePid = payload.providerId || selectedProviderId;
       const providerName = resolveHarnessDisplayName(payload.harnessKind, harnesses, effectivePid);
       const frozen: FrozenPendingTurn = {
+        draft,
         firstMessage: payload.prompt || payload.attachments?.map((file) => file.name).join('\n') || rawTitle,
         payload: {
           ...payload,
@@ -755,10 +749,8 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
         providerName,
       };
 
-      // 冻结首条快照并转交 PendingFirstTurnDock，清空编辑区防止重复误触。
+      // 冻结期间禁用编辑，不提前删除可重试的原始文件与正文。
       setFrozenTurn(frozen);
-      setDraftMarkup('');
-      setSyncVersion((v) => v + 1);
 
       return new Promise<ComposerSubmitOutcome>((resolve) => {
         pendingOutcomeResolveRef.current = resolve;
@@ -767,13 +759,12 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
     },
     [
       capabilities.canSelectLocalDir,
+      draftKey,
       draftRepoIds,
       effectiveWorkspaceRoot,
       harnesses,
       launchBootstrapStream,
       legacyDaemonMode,
-      openNewSessionDraft,
-      setWorkspaceRoot,
     ],
   );
 
@@ -968,6 +959,7 @@ export const WelcomeStage: React.FC<WelcomeStageProps> = ({ greetingName, classN
             mode="welcome"
             sessionId={null}
             workspaceRoot={effectiveWorkspaceRoot}
+            draftKey={draftKey}
             draftMarkup={draftMarkup}
             syncVersion={syncVersion}
             onDraftMarkupChange={setDraftMarkup}

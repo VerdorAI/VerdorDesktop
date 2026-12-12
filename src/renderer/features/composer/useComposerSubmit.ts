@@ -35,6 +35,9 @@ export interface LocalQueueEnqueuePayload {
   readonly plainText: string;
   /** 去重后的文件/会话引用路径列表。 */
   readonly mentions: string[];
+  readonly attachments?: TurnAttachmentInput[];
+  readonly modelProvider?: string;
+  readonly modelId?: string;
 }
 
 /**
@@ -80,6 +83,7 @@ export interface UseComposerSubmitOptions {
   /** 输入栏上方托盘中待随本轮发送的外部图片与文件列表。 */
   externalFiles?: readonly ExternalAttachmentItem[];
   /** 发送成功后清空外部附件托盘并释放预览 URL 的回调。 */
+  isDraftCurrent?: () => boolean;
   onClearExternalFiles?: () => void;
   /** 当前所选 Provider 是否声明支持多模态图像输入，默认 `true`。 */
   supportsMultimodalImage?: boolean;
@@ -112,10 +116,9 @@ export interface UseComposerSubmitOptions {
     /** 当前已发现的可用技能名称全集（可选）。 */
     availableSkillNames?: readonly string[];
   }) => Promise<ComposerSubmitOutcome | void> | ComposerSubmitOutcome | void;
-  /**
-   * 当无服务端队列的 ACP Provider 在运行中提交时触发本机排队回调（供 Wave 2 `LocalQueueBar` 接入）。
-   */
-  onLocalQueueEnqueue?: (payload: LocalQueueEnqueuePayload) => void;
+  /** 保留可编辑的本机队列；入队未成功时必须保留原草稿。 */
+  onLocalQueueEnqueue?: (payload: LocalQueueEnqueuePayload) => boolean | void;
+  hasLocalQueue?: boolean;
   /** 检测到 `AUTH_REQUIRED` 错误时的可选回调（用于拉起 `AuthGuideCard`，严禁清稿）。 */
   onAuthRequired?: (error: unknown) => void;
 }
@@ -145,7 +148,7 @@ export interface UseComposerSubmitResult {
   /** 中断当前正在执行的轮次（含防连点互斥）。 */
   readonly handleInterrupt: () => Promise<void>;
   /** 统一提交处理入口：返回 `'sent' | 'queued' | 'skipped' | 'failed'`。 */
-  readonly handleSubmit: () => Promise<ComposerSubmitOutcome>;
+  readonly handleSubmit: (intent?: 'alternate') => Promise<ComposerSubmitOutcome>;
 }
 
 const AUTH_REQUIRED_ERR_PATTERN =
@@ -204,12 +207,14 @@ export function useComposerSubmit({
   capabilitySummary,
   closePopovers,
   externalFiles = [],
+  isDraftCurrent,
   onClearExternalFiles,
   supportsMultimodalImage = true,
   isLocalDaemon = true,
   onClearDraft,
   onSubmitDraft,
   onLocalQueueEnqueue,
+  hasLocalQueue = false,
   onAuthRequired,
 }: UseComposerSubmitOptions): UseComposerSubmitResult {
   const activeTurnId = useSessionStore((s) => s.view.activeTurnId);
@@ -235,27 +240,20 @@ export function useComposerSubmit({
 
   const steerSupported = capabilitySummary.features.steer.supported;
   const followUpSupported = capabilitySummary.features.followUp.supported;
-  // 由设置页直接决定运行态发送模式：
-  // - 偏好「排队发送」时：优先走服务端排队，引擎不支持服务端排队时走本机待发暂存队列（绝不强行插队）；
-  // - 偏好「插入发送」时：优先走服务端实时插入，不支持时依次回退至服务端排队或本机待发暂存队列。
-  const runningMode: RunningSubmitMode =
-    preferredRunningMode === 'follow_up'
-      ? followUpSupported
-        ? 'follow_up'
-        : onLocalQueueEnqueue
-          ? 'follow_up'
-          : steerSupported
-            ? 'steer'
-            : 'follow_up'
-      : steerSupported
-        ? 'steer'
-        : followUpSupported
-          ? 'follow_up'
-          : 'steer';
-  const isLocalQueueMode =
-    isTurnRunning &&
-    ((runningMode === 'follow_up' && !followUpSupported) ||
-      (!steerSupported && !followUpSupported));
+  // 支持逐条撤回与编辑的宿主在投递前持有消息；只有没有本机队列的入口才用原生 FollowUp。
+  // 插入发送仍立即交给支持 Steer 的引擎，附件始终排队。
+  const latestDraft = React.useRef({ draftMarkup, externalFiles });
+  latestDraft.current = { draftMarkup, externalFiles };
+  // 先确定本次意图，再判断通道能力；临时反转不写偏好，也不绕过附件队列。
+  const resolveDelivery = (mode: RunningSubmitMode): RunningSubmitMode | 'local' => {
+    if (externalFiles.length > 0 && onLocalQueueEnqueue) return 'local';
+    if (mode === 'steer' && steerSupported) return 'steer';
+    return onLocalQueueEnqueue ? 'local' : 'follow_up';
+  };
+  const defaultDelivery = resolveDelivery(preferredRunningMode);
+  const alternateDelivery = resolveDelivery(preferredRunningMode === 'steer' ? 'follow_up' : 'steer');
+  const runningMode: RunningSubmitMode = defaultDelivery === 'local' ? 'follow_up' : defaultDelivery;
+  const isLocalQueueMode = isTurnRunning && defaultDelivery === 'local';
 
   const setRunningMode = React.useCallback(
     (next: RunningSubmitMode) => {
@@ -286,7 +284,8 @@ export function useComposerSubmit({
     }
   }, [effectiveSessionId, activeTurnId, interrupting, sendCommand, pushToast]);
 
-  const handleSubmit = React.useCallback(async (): Promise<ComposerSubmitOutcome> => {
+  const handleSubmit = React.useCallback(async (intent?: 'alternate'): Promise<ComposerSubmitOutcome> => {
+    const delivery = isTurnRunning && intent === 'alternate' ? alternateDelivery : defaultDelivery;
     const rawMarkup = draftMarkup.trim();
     const plainText = markupToPlainPrompt(rawMarkup).trim();
     const hasExternalFiles = externalFiles.length > 0;
@@ -299,6 +298,11 @@ export function useComposerSubmit({
     submittingLockRef.current = true;
     closePopovers();
 
+    const matchesDraft = () =>
+      activeSessionIdRef.current === submitSessionId &&
+      latestDraft.current.draftMarkup === draftMarkup &&
+      latestDraft.current.externalFiles === externalFiles &&
+      (isDraftCurrent?.() ?? true);
     const restoreDraftIfSameSession = () => {
       if (activeSessionIdRef.current === submitSessionId) {
         setDraftWithSync(rawMarkup, submitSessionId);
@@ -323,21 +327,36 @@ export function useComposerSubmit({
       let preparedAttachments: TurnAttachmentInput[] = [];
       let extraWorkspaceMentions: string[] = [];
       if (hasExternalFiles) {
-        // 运行中 Steer/FollowUp 与本机队列尚不支持持久化/下发外部二进制附件，发送前诚实阻断并保留托盘。
-        if (effectiveSessionId && isTurnRunning) {
-          pushToast('当前轮次运行中暂不支持附带图片或外部文件，请等待本轮完成或移除附件后再发送', 'warning');
+        if (effectiveSessionId && isTurnRunning && !onLocalQueueEnqueue) {
+          pushToast('当前无法排队发送附件，请等待本轮结束后再发送', 'warning');
           return 'skipped';
         }
         if (parsedSlash) {
           pushToast('斜杠命令暂不支持同时附带外部图片或文件，请移除附件或直接发送消息', 'warning');
           return 'skipped';
         }
+        if (isLocalQueueMode || hasLocalQueue) {
+          const images = externalFiles.filter((file) => file.kind === 'image');
+          if (images.length && !supportsMultimodalImage) {
+            pushToast('当前模型不支持图片，请切换模型或移除图片后再发送', 'warning');
+            return 'failed';
+          }
+          if (images.some((image) => !image.file?.size)) {
+            pushToast('无法读取图片，请重新添加后再排队', 'warning');
+            return 'failed';
+          }
+        }
         const prepared = await prepareExternalAttachmentsForSubmit({
           externalFiles,
           workspaceRoot: effectiveWorkspaceRoot,
           supportsMultimodalImage,
           isLocalDaemon,
-        });
+        }).catch(() => null);
+        if (!matchesDraft()) return 'skipped';
+        if (!prepared) {
+          pushToast('附件读取失败，请重新添加后再发送', 'warning');
+          return 'failed';
+        }
         if (prepared.error) {
           pushToast(prepared.error, 'warning');
           return 'failed';
@@ -387,7 +406,7 @@ export function useComposerSubmit({
             if (outcome === 'skipped' || outcome === 'failed') {
               return outcome;
             }
-            setDraftWithSync('', submitSessionId);
+            if (matchesDraft()) setDraftWithSync('', submitSessionId);
             removeSentQuotes();
             clearSentExternalFiles();
             return outcome ?? 'sent';
@@ -438,9 +457,9 @@ export function useComposerSubmit({
               ...(selectedModelId ? { modelId: selectedModelId } : {}),
             },
           });
-          setDraftWithSync('', submitSessionId);
-          if (!legacyDaemonMode) {
-            projectState.setDraftRepoIds([]);
+          if (matchesDraft()) {
+            setDraftWithSync('', submitSessionId);
+            if (!legacyDaemonMode) projectState.setDraftRepoIds([]);
           }
           removeSentQuotes();
           clearSentExternalFiles();
@@ -486,32 +505,36 @@ export function useComposerSubmit({
         }
       }
 
-      // 3. 轮次运行态投递分支：服务端原生 Steer / FollowUp 或诚实本机排队。
-      if (isTurnRunning) {
-        if (isLocalQueueMode) {
+      const modelOverride = {
+        ...(includeModelOverrideInTurn && selectedModelProvider ? { modelProvider: selectedModelProvider } : {}),
+        ...(includeModelOverrideInTurn && selectedModelId ? { modelId: selectedModelId } : {}),
+      };
+      // 3. 附件不可走纯文字指令；后续排队消息也不可越过本机队首。
+      if (isTurnRunning || hasLocalQueue) {
+        if (delivery === 'local' || (!isTurnRunning && hasLocalQueue)) {
           if (onLocalQueueEnqueue) {
-            onLocalQueueEnqueue({
+            if (activeSessionIdRef.current !== submitSessionId ||
+                latestDraft.current.draftMarkup !== draftMarkup || latestDraft.current.externalFiles !== externalFiles) {
+              return 'skipped';
+            }
+            const accepted = onLocalQueueEnqueue({
               markup: rawMarkup,
               plainText: finalPrompt,
               mentions,
+              ...(preparedAttachments.length ? { attachments: preparedAttachments } : {}),
+              ...modelOverride,
             });
+            if (accepted === false) return 'skipped';
             setDraftWithSync('', submitSessionId);
             removeSentQuotes();
+            clearSentExternalFiles();
             return 'queued';
           }
           pushToast('当前引擎无服务端队列，请等待本轮完成后发送', 'warning');
           return 'skipped';
         }
 
-        if (runningMode === 'steer') {
-          if (!steerSupported) {
-            pushToast(
-              capabilitySummary.features.steer.reason ||
-                '当前 Harness 不支持运行中 Steer 插队',
-              'warning',
-            );
-            return 'skipped';
-          }
+        if (delivery === 'steer') {
           try {
             setDraftWithSync('', submitSessionId);
             await sendCommand({
@@ -558,27 +581,24 @@ export function useComposerSubmit({
 
       // 4. 空闲态标准轮次提交分支（H04：仅当用户显式切换过模型时才附带模型覆盖字段）。
       try {
-        setDraftWithSync('', submitSessionId);
+        // 带附件时保留完整快照直到回执，避免切走后失败丢正文或回滚覆盖新输入。
+        if (!hasExternalFiles) setDraftWithSync('', submitSessionId);
         await sendCommand({
           sessionId: effectiveSessionId,
           submitTurn: {
             prompt: finalPrompt,
             mentions,
             ...(preparedAttachments.length > 0 ? { attachments: preparedAttachments } : {}),
-            ...(includeModelOverrideInTurn && selectedModelProvider
-              ? { modelProvider: selectedModelProvider }
-              : {}),
-            ...(includeModelOverrideInTurn && selectedModelId
-              ? { modelId: selectedModelId }
-              : {}),
+            ...modelOverride,
           },
         });
+        if (hasExternalFiles && matchesDraft()) setDraftWithSync('', submitSessionId);
         removeSentQuotes();
         clearSentExternalFiles();
         return 'sent';
       } catch (err) {
-        restoreDraftIfSameSession();
-        if (isAuthRequiredError(err)) {
+        if (!hasExternalFiles) restoreDraftIfSameSession();
+        if (isAuthRequiredError(err) && (!hasExternalFiles || matchesDraft())) {
           onAuthRequired?.(err);
         }
         pushToast(err instanceof Error ? err.message : '发送消息失败', 'error');
@@ -590,6 +610,7 @@ export function useComposerSubmit({
   }, [
     draftMarkup,
     externalFiles,
+    isDraftCurrent,
     onClearExternalFiles,
     supportsMultimodalImage,
     isLocalDaemon,
@@ -615,13 +636,13 @@ export function useComposerSubmit({
     sendCommand,
     onAuthRequired,
     capabilitySummary.features.checkpointUndo,
-    capabilitySummary.features.steer,
+    defaultDelivery,
+    alternateDelivery,
     capabilitySummary.features.followUp,
     isTurnRunning,
     isLocalQueueMode,
+    hasLocalQueue,
     onLocalQueueEnqueue,
-    runningMode,
-    steerSupported,
     followUpSupported,
   ]);
 
