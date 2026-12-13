@@ -72,8 +72,12 @@ vi.mock('electron', async () => {
   }
 
   class MockBrowserWindow extends EventEmitter {
-    public readonly webContents = new EventEmitter();
+    public readonly webContents = Object.assign(new EventEmitter(), {
+      send: vi.fn(),
+    });
     public destroyed = false;
+    public minimized = false;
+    public visible = true;
 
     constructor(options: Record<string, unknown>) {
       super();
@@ -85,7 +89,11 @@ vi.mock('electron', async () => {
     }
 
     public isMinimized(): boolean {
-      return false;
+      return this.minimized;
+    }
+
+    public isVisible(): boolean {
+      return this.visible;
     }
 
     public isMaximized(): boolean {
@@ -204,5 +212,53 @@ describe('main/app icons, WindowManager & TrayManager', () => {
     expect(ctorOptions.icon).toBeTruthy();
     expect(ctorOptions.icon?.endsWith(path.join('resources', 'icons', 'icon.png'))).toBe(true);
     expect(ctorOptions.webPreferences?.backgroundThrottling).toBe(false);
+  });
+
+  it('emits window visibility events only on minimize/hide/restore/show and never on blur (BUG 0087 / BUG 0025)', () => {
+    const fakeStore = {
+      loadWindowBounds: () => null,
+      saveWindowBounds: vi.fn(),
+    } as unknown as DesktopStore;
+
+    const wm = new WindowManager({ store: fakeStore });
+    const win = wm.createMainWindow() as unknown as {
+      minimized: boolean;
+      visible: boolean;
+      listenerCount: (ev: string) => number;
+      emit: (ev: string) => boolean;
+      webContents: { send: ReturnType<typeof vi.fn> };
+    };
+
+    // 失焦（blur）绝对不得被当作不可见
+    expect(win.listenerCount('blur')).toBe(0);
+
+    win.minimized = true;
+    win.emit('minimize');
+    expect(win.webContents.send).toHaveBeenLastCalledWith('verdor:event:window-visibility', {
+      visible: false,
+      reason: 'minimize',
+    });
+
+    win.minimized = false;
+    win.visible = true;
+    win.emit('restore');
+    expect(win.webContents.send).toHaveBeenLastCalledWith('verdor:event:window-visibility', {
+      visible: true,
+      reason: 'restore',
+    });
+
+    win.visible = false;
+    win.emit('hide');
+    expect(win.webContents.send).toHaveBeenLastCalledWith('verdor:event:window-visibility', {
+      visible: false,
+      reason: 'hide',
+    });
+
+    win.visible = true;
+    win.emit('show');
+    expect(win.webContents.send).toHaveBeenLastCalledWith('verdor:event:window-visibility', {
+      visible: true,
+      reason: 'show',
+    });
   });
 });

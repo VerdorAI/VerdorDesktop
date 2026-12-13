@@ -11,7 +11,11 @@
 
 import { ipcRenderer, type IpcRendererEvent } from 'electron';
 import { IPC_EVENTS, IPC_INVOKE } from '../../shared/contracts/channels';
-import type { QuitGuardState, VerdorDesktopApi } from '../../shared/contracts/desktop-api';
+import type {
+  QuitGuardState,
+  VerdorDesktopApi,
+  WindowVisibilityEvent,
+} from '../../shared/contracts/desktop-api';
 import type {
   CheckHarnessCatalogUpdatesInput,
   ConnectionConfig,
@@ -91,6 +95,7 @@ export type ConnectionPreloadApi = Pick<
   | 'onNotice'
   | 'onStreamError'
   | 'onQuitGuardState'
+  | 'onWindowVisibility'
 >;
 
 /**
@@ -144,4 +149,6 @@ export const connectionApi: ConnectionPreloadApi = {
   onNotice: (cb) => subscribeIpcEvent<NoticeFrame__Output>(IPC_EVENTS.noticeFrame, cb),
   onStreamError: (cb) => subscribeIpcEvent<StreamErrorEvent>(IPC_EVENTS.streamError, cb),
   onQuitGuardState: (cb) => subscribeIpcEvent<QuitGuardState>(IPC_EVENTS.quitGuardState, cb),
+  onWindowVisibility: (cb) =>
+    subscribeIpcEvent<WindowVisibilityEvent>(IPC_EVENTS.windowVisibility, cb),
 };

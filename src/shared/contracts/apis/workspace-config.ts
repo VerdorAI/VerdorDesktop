@@ -357,6 +357,20 @@ export interface ConfigWriteBridge {
 // ==============================
 
 /**
+ * 主进程广播的窗口可靠可见性变更事件载荷（BUG 0087 主线 D，严格防回归 BUG 0025）。
+ *
+ * @remarks
+ * 仅在窗口被系统级最小化或隐藏时下发 `visible: false`，绝不将失焦（`blur`）视作不可见；
+ * 不确定时一律按 `visible: true` 处理。
+ */
+export interface WindowVisibilityEvent {
+  /** 窗口当前是否对用户可见。 */
+  readonly visible: boolean;
+  /** 触发该可见性状态变更的来源事件。 */
+  readonly reason: 'minimize' | 'hide' | 'restore' | 'show' | 'ready';
+}
+
+/**
  * 渲染层订阅主进程单向广播事件的回调注册接口集合。
  *
  * @remarks
@@ -417,4 +431,13 @@ export interface DesktopEventSubscriptions {
    * @returns 幂等的取消订阅函数；重复调用安全
    */
   onStreamError(cb: (info: StreamErrorEvent) => void): () => void;
+
+  /**
+   * 订阅主窗口可靠可见性变更事件（最小化/隐藏/恢复/展示；不含 `blur`）。
+   *
+   * @remarks 对应通道 {@link IPC_EVENTS.windowVisibility}；旧版 Preload 或纯 Web 端可缺省。
+   * @param cb - 收到窗口可见性状态变更时的回调函数
+   * @returns 幂等的取消订阅函数；重复调用安全
+   */
+  onWindowVisibility?(cb: (event: WindowVisibilityEvent) => void): () => void;
 }

@@ -1015,7 +1015,7 @@ describe('DESIGN.md §8 workbench UI refinements', () => {
     expect(shortHtml).toContain('data-slot="approval-rim-dock"');
     expect(shortHtml).toContain('data-slot="approval-panel"');
     expect(shortHtml).toContain('rounded-t-xl');
-    expect(shortHtml).toContain('backdrop-blur-sm');
+    expect(shortHtml).not.toContain('backdrop-blur-sm');
     expect(shortHtml).toContain('申请执行终端命令');
     expect(shortHtml).toContain('data-slot="status-micro-badge"');
     expect(shortHtml).not.toContain('data-slot="status-spine"');

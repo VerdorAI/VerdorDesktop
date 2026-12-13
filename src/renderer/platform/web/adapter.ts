@@ -1191,6 +1191,11 @@ export class WebConnectAdapter implements VerdorClient {
     return () => {};
   }
 
+  /** 纯 Web 运行时由浏览器原生 `document.visibilityState` 驱动可见性，返回幂等空注销函数。 */
+  onWindowVisibility(): () => void {
+    return () => {};
+  }
+
   /** 释放微批定时器、关闭中继加密隧道、清理 Hub 监听器并中止全部活动会话与后台流订阅（幂等）。 */
   dispose(): void {
     this.connectGeneration += 1;

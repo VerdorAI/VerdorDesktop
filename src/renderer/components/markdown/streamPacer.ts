@@ -73,6 +73,7 @@ export function createStreamPacer(options: StreamPacerOptions): StreamPacer {
   let paused = false;
   let disposed = false;
   let rafHandle: number | null = null;
+  let lastCommitTs: number | null = null;
 
   const cancelPendingFrame = () => {
     if (rafHandle !== null) {
@@ -87,22 +88,40 @@ export function createStreamPacer(options: StreamPacerOptions): StreamPacer {
     options.onUpdate(displayed);
   };
 
-  const tick = () => {
+  const tick = (ts: number) => {
     rafHandle = null;
     if (disposed || paused) return;
 
     const safeTargetLen = computeSafeReleaseLength(target);
     if (displayed.length >= safeTargetLen) {
+      lastCommitTs = null;
       return;
     }
 
+    // 在 120Hz ProMotion 等高刷屏下按时间预算将文本 React 提交频率封顶在 ~60Hz（保留交互 120Hz 流畅度），
+    // 同时根据实际 elapsedMs 缩放步长，保证不同刷新率下均满足 <= 320ms 追平约束（BUG 0087）。
+    let frameScale = 1;
+    if (lastCommitTs !== null && Number.isFinite(ts)) {
+      const elapsedMs = ts - lastCommitTs;
+      if (elapsedMs >= 0 && elapsedMs < MIN_COMMIT_INTERVAL_MS) {
+        rafHandle = schedule(tick);
+        return;
+      }
+      if (elapsedMs > TARGET_FRAME_BUDGET_MS) {
+        frameScale = Math.min(4, Math.max(1, Math.round(elapsedMs / TARGET_FRAME_BUDGET_MS)));
+      }
+    }
+
     const backlog = safeTargetLen - displayed.length;
-    const rawStep = computeStepSize(backlog, reducedLag);
+    const rawStep = computeStepSize(backlog, reducedLag) * frameScale;
     const nextEnd = advanceByGraphemes(target, displayed.length, rawStep, safeTargetLen);
+    lastCommitTs = Number.isFinite(ts) ? ts : null;
     emitIfChanged(target.slice(0, nextEnd));
 
     if (displayed.length < safeTargetLen && !paused && !disposed) {
       rafHandle = schedule(tick);
+    } else {
+      lastCommitTs = null;
     }
   };
 
@@ -122,6 +141,7 @@ export function createStreamPacer(options: StreamPacerOptions): StreamPacer {
       // 非前缀快照重置或截断：立即无缝对齐，不出现倒带闪烁
       if (!target.startsWith(displayed)) {
         cancelPendingFrame();
+        lastCommitTs = null;
         const safeLen = computeSafeReleaseLength(target);
         emitIfChanged(target.slice(0, safeLen));
         return;
@@ -129,6 +149,7 @@ export function createStreamPacer(options: StreamPacerOptions): StreamPacer {
 
       if (displayed.length === target.length) {
         cancelPendingFrame();
+        lastCommitTs = null;
         return;
       }
 
@@ -140,6 +161,7 @@ export function createStreamPacer(options: StreamPacerOptions): StreamPacer {
       paused = nextPaused;
       if (paused) {
         cancelPendingFrame();
+        lastCommitTs = null;
       } else {
         ensureScheduled();
       }
@@ -147,6 +169,7 @@ export function createStreamPacer(options: StreamPacerOptions): StreamPacer {
 
     flush() {
       cancelPendingFrame();
+      lastCommitTs = null;
       if (disposed) return;
       emitIfChanged(target);
     },
@@ -169,6 +192,11 @@ export function createStreamPacer(options: StreamPacerOptions): StreamPacer {
 // ==============================
 // 私有三档步长、安全截断与字簇边界辅助
 // ==============================
+
+/** 文本提交目标帧间隔（~60Hz，120Hz 高刷屏自动隔帧合并提交，避免每 8.3ms 触发全量 Markdown 重算）。 */
+const TARGET_FRAME_BUDGET_MS = 16;
+/** 最小提交间隔阈值（留出 1ms 抖动余量以让 60Hz `dt=16ms` 正常每帧推进，120Hz `dt≈8.3ms` 合并）。 */
+const MIN_COMMIT_INTERVAL_MS = 15;
 
 const graphemeSegmenter: Intl.Segmenter | null =
   typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function'

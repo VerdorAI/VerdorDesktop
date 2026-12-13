@@ -112,7 +112,7 @@ const ToastItem: React.FC<ToastItemProps> = React.memo(
         onMouseLeave={() => setPaused(false)}
         style={{ boxShadow: 'var(--shadow-popover)' }}
         className={cn(
-          'pointer-events-auto flex max-w-[min(460px,calc(100vw-32px))] items-center gap-2 rounded-xl border bg-card/95 px-3 py-2 text-[12.5px] leading-snug text-foreground backdrop-blur-sm',
+          'pointer-events-auto flex max-w-[min(460px,calc(100vw-32px))] items-center gap-2 rounded-xl border bg-card/98 px-3 py-2 text-[12.5px] leading-snug text-foreground',
           borderClassName,
         )}
       >

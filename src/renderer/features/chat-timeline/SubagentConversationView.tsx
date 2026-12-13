@@ -258,7 +258,7 @@ export function SubagentConversationView({
       <header
         data-slot="subagent-view-header"
         style={reserveStyle}
-        className="shrink-0 border-b border-border/65 bg-background/85 px-6 py-2.5 backdrop-blur-sm"
+        className="shrink-0 border-b border-border/65 bg-background/96 px-6 py-2.5"
       >
         <div
           style={stageMaxWidthStyle}

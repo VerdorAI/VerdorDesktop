@@ -392,4 +392,6 @@ export const IPC_EVENTS = {
   harnessAuthFrame: 'verdor:event:harness-auth-frame',
   /** 操作系统通过 `verdor://` 魔术地址热唤醒后主进程派发的脱敏结构化事件。 */
   deepLinkReceived: 'verdor:event:deep-link',
+  /** 主窗口可靠可见性生命周期变更事件（仅响应最小化/隐藏/恢复/展示，绝不将失焦视作不可见，BUG 0087）。 */
+  windowVisibility: 'verdor:event:window-visibility',
 } as const;

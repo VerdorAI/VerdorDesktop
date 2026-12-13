@@ -50,7 +50,7 @@ export function BoardCard({
     : [
         'relative min-w-0 rounded-xl border border-border text-card-foreground',
         overlay
-          ? 'bg-card/95 shadow-[var(--shadow-float-panel)] backdrop-blur-md'
+          ? 'bg-card/98 shadow-[var(--shadow-float-panel)]'
           : 'bg-card shadow-sm',
         overflowVisible ? 'overflow-visible' : 'overflow-hidden',
       ].join(' ');

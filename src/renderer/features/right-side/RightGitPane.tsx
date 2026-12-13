@@ -7,6 +7,7 @@
 
 import * as React from 'react';
 import { ErrorMessage } from '@/components/common/ErrorMessage';
+import type { TimelineItem } from '@/entities/timeline';
 import { ChevronDown, ChevronRight, FolderGit2, GitBranch, Minus, Plus, RefreshCw, RotateCcw, X } from 'lucide-react';
 import { DiffFlipStat } from '@/components/ui/diff-flip-counter';
 import { StatusMicroBadge } from '@/components/ui/status-badge';
@@ -87,7 +88,35 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
   const writable = useWorkspaceStore((state) => state.gitCapabilities.supportsStageCommitRpc !== false);
   const rightOpen = useUiStore((state) => state.rightOpen);
   const session = useSessionStore((state) => state.view.session);
-  const timeline = useSessionStore((state) => state.view.items);
+  // 仅订阅已提交回合 + 当前活跃回合工具调用签名，流式纯文本增量期间零重渲染（BUG 0087）。
+  const committedTurns = useSessionStore((state) => state.committedTurns);
+  const activeTurnToolSig = useSessionStore((state) => {
+    const items = state.activeTurn?.items;
+    if (!items || items.length === 0) return '';
+    let sig = '';
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i];
+      if (item.kind !== 'tool_call') continue;
+      const commitHash = item.gitEvent?.kind === 'git_commit' ? item.gitEvent.commit.hash : '';
+      sig += `${item.id}:${item.status}:${commitHash}|`;
+    }
+    return sig;
+  });
+  const timeline = React.useMemo<readonly TimelineItem[]>(() => {
+    const out: TimelineItem[] = [];
+    for (const turn of committedTurns) {
+      for (const item of turn.items) {
+        if (item.kind === 'tool_call') out.push(item);
+      }
+    }
+    if (activeTurnToolSig) {
+      const activeItems = useSessionStore.getState().activeTurn?.items ?? [];
+      for (const item of activeItems) {
+        if (item.kind === 'tool_call') out.push(item);
+      }
+    }
+    return out;
+  }, [committedTurns, activeTurnToolSig]);
   const projectsById = useProjectStore((state) => state.projectsById);
   const activeMountIdBySession = useProjectStore((state) => state.activeMountIdBySession);
   const setActiveMountForSession = useProjectStore((state) => state.setActiveMountForSession);

@@ -17,13 +17,13 @@ import { cn } from '@/lib/utils';
  * @defaultValue `tone = 'default'`
  */
 const dockedRimVariants = cva(
-  'mx-2.5 overflow-hidden rounded-t-xl border border-b-0 text-[12px] backdrop-blur-sm select-none transition-colors',
+  'mx-2.5 overflow-hidden rounded-t-xl border border-b-0 text-[12px] select-none transition-colors',
   {
     variants: {
       tone: {
-        default: 'border-border/80 bg-muted/65 text-foreground',
-        destructive: 'border-destructive/35 bg-destructive/10 text-destructive',
-        amber: 'border-amber/35 bg-amber/12 text-foreground',
+        default: 'border-border/80 bg-muted/92 text-foreground',
+        destructive: 'border-destructive/35 bg-destructive/12 text-destructive',
+        amber: 'border-amber/35 bg-amber/14 text-foreground',
       },
     },
     defaultVariants: {

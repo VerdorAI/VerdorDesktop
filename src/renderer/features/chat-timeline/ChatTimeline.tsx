@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { ErrorMessage } from '@/components/common/ErrorMessage';
 import { AlertTriangle, ArrowDown, Loader2, RefreshCw, X } from 'lucide-react';
 import { useChatStageWidth } from '@/app/layout/chatStageWidth';
@@ -94,8 +95,27 @@ export function ChatTimeline({
   const dismissStreamGapNotice = useSessionStore((s) => s.dismissStreamGapNotice);
   const lastError = useSessionStore((s) => s.view.lastError);
   const capabilities = useSessionStore((s) => s.view.capabilities);
-  const sessionSummary = useSessionStore((s) => s.view.session);
-  const archived = Boolean(useArchivedSession(activeSessionId, sessionSummary));
+  // 收窄对 view.session 的订阅粒度，仅选取时间轴真实消费的低频元数据字段（BUG 0087）。
+  const sessionMeta = useSessionStore(
+    useShallow((s) => ({
+      sessionId: s.view.session?.sessionId,
+      archivedUnixMs: s.view.session?.archivedUnixMs,
+      harnessKind: s.view.session?.harnessKind,
+      harnessCapabilities: s.view.session?.harnessCapabilities,
+      title: s.view.session?.title,
+      modelId: s.view.session?.modelId,
+    })),
+  );
+  const archived = Boolean(
+    useArchivedSession(
+      activeSessionId,
+      sessionMeta.sessionId
+        ? ({ sessionId: sessionMeta.sessionId, archivedUnixMs: sessionMeta.archivedUnixMs } as Parameters<
+            typeof useArchivedSession
+          >[1])
+        : null,
+    ),
+  );
   const hasActiveTurn = useSessionStore((s) => Boolean(s.activeTurn));
   const pendingApprovals = useSessionStore((s) => s.view.pendingApprovals);
   const bootstrapRecord = useSessionStore((s) =>
@@ -135,13 +155,13 @@ export function ChatTimeline({
 
   const canForkSession = React.useMemo(() => {
     if (archived || !activeSessionId || hasActiveTurn) return false;
-    const matchedHarness = harnesses.find((h) => h.kind === sessionSummary?.harnessKind);
+    const matchedHarness = harnesses.find((h) => h.kind === sessionMeta.harnessKind);
     const target =
       matchedHarness && capabilities
         ? { ...matchedHarness, capabilities }
         : (capabilities ?? matchedHarness ?? null);
     return evaluateHarnessFeature(target, 'sessionFork').supported;
-  }, [archived, activeSessionId, capabilities, harnesses, hasActiveTurn, sessionSummary?.harnessKind]);
+  }, [archived, activeSessionId, capabilities, harnesses, hasActiveTurn, sessionMeta.harnessKind]);
 
   const handleForkFromTurn = React.useCallback(
     async (turn: TimelineTurn, userText?: string) => {
@@ -187,7 +207,7 @@ export function ChatTimeline({
     [hasActiveTurn, pushToast],
   );
 
-  const effectiveCaps = archived ? null : capabilities ?? sessionSummary?.harnessCapabilities ?? null;
+  const effectiveCaps = archived ? null : capabilities ?? sessionMeta.harnessCapabilities ?? null;
 
   const canRollbackSession = React.useMemo(() => {
     if (!activeSessionId || hasActiveTurn || pendingApprovals.length > 0) return false;
@@ -581,31 +601,31 @@ export function ChatTimeline({
     [bootstrapRecord],
   );
   const bootstrapProviderName = React.useMemo(() => {
-    const kind = sessionSummary?.harnessKind;
+    const kind = sessionMeta.harnessKind;
     if (!kind) return 'Bamboo';
     const catalog = buildProviderCatalog(harnesses);
     const matched = catalog.find((item) => item.harnessKind === kind);
     return matched?.displayName || 'Bamboo';
-  }, [harnesses, sessionSummary?.harnessKind]);
+  }, [harnesses, sessionMeta.harnessKind]);
 
   const editorialHeaderNode =
     chatStageStyle === 'editorial-study' &&
-    (committedTurns.length > 0 || Boolean(sessionSummary?.title)) ? (
+    (committedTurns.length > 0 || Boolean(sessionMeta.title)) ? (
       <header
         data-slot="editorial-study-header"
         className="border-b border-border/75 pb-4 pt-1"
       >
         <div className="flex items-center gap-2 text-[11px] font-medium tracking-[0.04em] text-muted-foreground">
           <span>{bootstrapProviderName}</span>
-          {sessionSummary?.modelId ? (
+          {sessionMeta.modelId ? (
             <>
               <span aria-hidden="true">·</span>
-              <span className="font-mono">{sessionSummary.modelId}</span>
+              <span className="font-mono">{sessionMeta.modelId}</span>
             </>
           ) : null}
         </div>
         <h1 className="mt-1.5 font-serif text-[22px] font-medium leading-snug tracking-[-0.015em] text-foreground">
-          {sessionSummary?.title || '未命名对话手记'}
+          {sessionMeta.title || '未命名对话手记'}
         </h1>
       </header>
     ) : null;

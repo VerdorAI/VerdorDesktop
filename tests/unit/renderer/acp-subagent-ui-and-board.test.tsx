@@ -634,7 +634,7 @@ describe('ACP SubAgent 分类、状态归约、时间线与实况看板协同', 
     expect(mainPageHtml).not.toContain('data-slot="composer-top-dock-slot"');
     expect(mainPageHtml).toContain('data-slot="composer-work-rim-slot"');
     expect(mainPageHtml).toContain('data-slot="approval-rim-dock"');
-    expect(mainPageHtml).toContain('backdrop-blur-sm');
+    expect(mainPageHtml).not.toContain('backdrop-blur-sm');
     expect(mainPageHtml).toContain('data-slot="approval-rim-item"');
     expect(mainPageHtml).toContain('data-slot="approval-panel"');
     expect(mainPageHtml).toContain('data-slot="approval-subagent-badge"');

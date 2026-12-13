@@ -269,7 +269,7 @@ export const QuitGuardHud: React.FC<QuitGuardHudProps> = ({ stateOverride, class
             onAnimationComplete={() => clearInlineMotionFilter(capsuleRef.current)}
             style={{ boxShadow: 'var(--shadow-popover)' }}
             className={cn(
-              'relative flex min-w-[288px] max-w-[min(372px,calc(100vw-32px))] items-center gap-3 overflow-hidden rounded-2xl border bg-popover/95 px-3.5 py-2.5 text-popover-foreground backdrop-blur-md transition-colors duration-150',
+              'relative flex min-w-[288px] max-w-[min(372px,calc(100vw-32px))] items-center gap-3 overflow-hidden rounded-2xl border bg-popover/98 px-3.5 py-2.5 text-popover-foreground transition-colors duration-150',
               isQuitting ? 'border-destructive/70' : 'border-destructive/45',
             )}
           >

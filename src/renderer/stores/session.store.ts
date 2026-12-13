@@ -1306,18 +1306,29 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         }
       }
 
-      const nextSessions = nextView.session
-        ? prev.sessions.map((item) =>
-            item.sessionId === nextView.session?.sessionId
-              ? {
-                  ...item,
-                  latestSeq: nextView.session.latestSeq,
-                  undoCount: nextView.session.undoCount,
-                  redoCount: nextView.session.redoCount,
-                }
-              : item,
-          )
-        : prev.sessions;
+      // 仅当会话低频摘要字段（latestSeq / undoCount / redoCount）确实发生变化时才重建 sessions 引用，
+      // 避免流式文本/思考/工具增量期间触发 SidebarPanel / ProjectTree / TitleBar 等 12 处外围订阅者重渲染（BUG 0087）。
+      let nextSessions = prev.sessions;
+      if (nextView.session) {
+        const target = nextView.session;
+        const idx = prev.sessions.findIndex((item) => item.sessionId === target.sessionId);
+        if (idx >= 0) {
+          const cur = prev.sessions[idx];
+          if (
+            cur.latestSeq !== target.latestSeq ||
+            cur.undoCount !== target.undoCount ||
+            cur.redoCount !== target.redoCount
+          ) {
+            nextSessions = prev.sessions.slice();
+            nextSessions[idx] = {
+              ...cur,
+              latestSeq: target.latestSeq,
+              undoCount: target.undoCount,
+              redoCount: target.redoCount,
+            };
+          }
+        }
+      }
 
       const isNowStreaming =
         nextView.activeTurn?.status === 'running' ||

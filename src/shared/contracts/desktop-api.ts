@@ -63,6 +63,7 @@ import type {
   ConfigWriteBridge,
   DesktopEventSubscriptions,
   DesktopWorkspaceBridge,
+  WindowVisibilityEvent,
   WorkspaceDesktopApi,
   WorkspaceDirectBridge,
 } from './apis/workspace-config';
@@ -118,6 +119,7 @@ export type {
   SessionForkBridge,
   UpdateChannel,
   VerdorDeepLinkEvent,
+  WindowVisibilityEvent,
   WorkspaceDesktopApi,
   WorkspaceDirectBridge,
 };

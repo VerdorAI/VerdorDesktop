@@ -72,6 +72,9 @@ interface SearchResultEntry {
 }
 
 const EMPTY_DIRS: string[] = [];
+const EMPTY_MENTIONS_CACHE: Record<string, readonly MentionCandidate__Output[]> = Object.freeze({});
+/** 兜底静默对账周期（ms）：配合 watcher + Git 增量感知 + 回合结算刷新，避免高频多仓轮询（BUG 0087）。 */
+const FALLBACK_REVALIDATE_INTERVAL_MS = 12_000;
 const MOUNT_NODE_SEP = '::';
 const action = 'rounded p-1 text-muted-foreground hover:bg-accent hover:text-primary cursor-pointer';
 
@@ -241,7 +244,8 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
   const flat = search || unsupported;
   const term = search ? query : '';
   const limit = search ? 200 : 300;
-  const mentionsCache = useWorkspaceStore((state) => state.mentionsCache);
+  // 仅在搜索/扁平模式下订阅 mentionsCache，避免常规文件树随 Composer `@` 补全缓存更新而重渲染（BUG 0087）。
+  const mentionsCache = useWorkspaceStore((state) => (flat ? state.mentionsCache : EMPTY_MENTIONS_CACHE));
   const ws = useWorkspaceStore.getState;
   const ui = useUiStore.getState;
   const canPickLocalFile =
@@ -317,14 +321,15 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
     }
   }, [activeRootsKey, rightOpen, root, ws]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // BUG 0050：前台聚焦且文件面板展开时，每 4 秒轻量静默对账可见目录，兜底深层未监听目录或外部进程新建文件。
+  // BUG 0050 / 0087：前台可见且文件面板展开时，低频兜底静默对账可见目录（无变动零重渲染、不清 mentionsCache），
+  // 兜底深层未监听目录或外部进程新建文件，同时在窗口隐藏/最小化时立即暂停。
   React.useEffect(() => {
     if (!rightOpen || !isWindowVisible || activeRoots.length === 0) return;
     const timer = setInterval(() => {
       for (const targetRoot of activeRoots) {
         void ws().revalidateWorkspaceFiles(targetRoot, []);
       }
-    }, 4000);
+    }, FALLBACK_REVALIDATE_INTERVAL_MS);
     return () => {
       clearInterval(timer);
     };
@@ -593,7 +598,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
     setRefreshing(true);
     void Promise.allSettled(
       activeRoots.flatMap((targetRoot) => [
-        ws().revalidateWorkspaceFiles(targetRoot, openPathsByRoot.get(targetRoot) ?? []),
+        ws().revalidateWorkspaceFiles(targetRoot, openPathsByRoot.get(targetRoot) ?? [], { clearMentions: true }),
         ws().loadWorkspaceGit(targetRoot, { silent: true, background: targetRoot !== root }),
       ]),
     ).finally(() => setRefreshing(false));

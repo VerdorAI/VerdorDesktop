@@ -16,6 +16,7 @@ import type {
   QuitGuardState,
   VerdorClient,
   VerdorDesktopApi,
+  WindowVisibilityEvent,
 } from '@shared/contracts/desktop-api';
 import {
   DEFAULT_PROVIDER_PRESETS,
@@ -1224,6 +1225,14 @@ export class ElectronIpcAdapter implements VerdorClient {
   onQuitGuardState(cb: (state: QuitGuardState) => void): () => void {
     if (typeof this.bridge.onQuitGuardState === 'function') {
       return this.bridge.onQuitGuardState(cb);
+    }
+    return () => {};
+  }
+
+  /** 订阅主窗口可靠可见性生命周期事件（最小化/隐藏/恢复/展示；不含 `blur`），返回幂等注销函数。 */
+  onWindowVisibility(cb: (event: WindowVisibilityEvent) => void): () => void {
+    if (typeof this.bridge.onWindowVisibility === 'function') {
+      return this.bridge.onWindowVisibility(cb);
     }
     return () => {};
   }

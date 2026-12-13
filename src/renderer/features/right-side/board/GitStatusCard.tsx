@@ -49,7 +49,7 @@ export function GitStatusCard({
       <section
         data-slot="board-git-card"
         data-board-surface="overlay"
-        className="@container relative min-w-0 overflow-hidden rounded-xl border border-border bg-card/95 text-card-foreground shadow-[var(--shadow-float-panel)] backdrop-blur-md"
+        className="@container relative min-w-0 overflow-hidden rounded-xl border border-border bg-card/98 text-card-foreground shadow-[var(--shadow-float-panel)]"
       >
         <button
           type="button"

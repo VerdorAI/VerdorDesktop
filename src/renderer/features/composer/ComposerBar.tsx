@@ -6,7 +6,6 @@
  */
 
 import * as React from 'react';
-import { m } from 'motion/react';
 import type {
   HarnessInfo__Output,
   HarnessKind,
@@ -312,6 +311,7 @@ function DraftComposer({
   const pushToast = useUiStore((s) => s.pushToast);
   const chatStageStyle = useUiStore((s) => s.chatStageStyle);
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
+  const isWindowVisible = useUiStore((s) => s.isWindowVisible);
 
   const effectiveSessionId = propSessionId !== undefined ? propSessionId : storeActiveSessionId;
   const resolvedMode: 'welcome' | 'chat' =
@@ -1533,28 +1533,23 @@ function DraftComposer({
               'rounded-2xl bg-muted/40 p-1.5 ring-1 ring-border/70',
           )}
         >
-          {/* 对话启动/进行中背后的微弱同色系弹性呼吸光晕（严格仅 GPU transform + opacity，减弱/关闭档自动隐退） */}
-          <m.div
+          {/* 对话启动/进行中背后的微弱同色系呼吸光晕（纯 CSS compositor transform + opacity，不可见/减弱/关闭档自动零帧停息，BUG 0087） */}
+          <div
             aria-hidden="true"
             data-slot="composer-ambient-aura"
             data-active={isComposerAmbientActive ? 'true' : 'false'}
-            className="verdor-ambient-composer-aura pointer-events-none absolute -inset-x-6 -top-2.5 -bottom-1.5 z-0 rounded-full"
-            initial={false}
-            animate={
-              resolvedMotionMode !== 'full' || !isComposerAmbientActive
-                ? { opacity: 0, scale: 0.92, y: 4 }
-                : isTurnRunning
-                  ? { opacity: [null, 1, 0.7, 1], scale: [null, 1.05, 0.98, 1.05], y: 0 }
-                  : { opacity: 0.92, scale: 1.04, y: 0 }
-            }
-            transition={
-              resolvedMotionMode === 'off'
-                ? { duration: 0 }
-                : resolvedMotionMode === 'reduced' || !isComposerAmbientActive
-                  ? { type: 'spring', stiffness: 70, damping: 18 }
-                  : isTurnRunning
-                    ? { duration: 3.4, ease: 'easeInOut', repeat: Infinity }
-                    : { type: 'spring', stiffness: 76, damping: 14 }
+            className={cn(
+              'verdor-ambient-composer-aura pointer-events-none absolute -inset-x-6 -top-2.5 -bottom-1.5 z-0 rounded-full',
+              isWindowVisible &&
+                resolvedMotionMode === 'full' &&
+                isComposerAmbientActive &&
+                isTurnRunning &&
+                'verdor-ambient-composer-aura-running',
+            )}
+            style={
+              !isWindowVisible || resolvedMotionMode !== 'full' || !isComposerAmbientActive
+                ? { opacity: 0, transform: 'translate3d(0, 4px, 0) scale(0.92)' }
+                : { opacity: 0.92, transform: 'translate3d(0, 0, 0) scale(1.04)' }
             }
           />
 

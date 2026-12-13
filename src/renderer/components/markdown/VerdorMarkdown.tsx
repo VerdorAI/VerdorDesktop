@@ -13,7 +13,6 @@ import * as React from 'react';
 import {
   Block,
   Streamdown,
-  parseMarkdownIntoBlocks,
   type AnimateOptions,
   type BlockProps,
 } from 'streamdown';
@@ -98,8 +97,13 @@ export const VerdorMarkdown = React.memo(function VerdorMarkdown({
   const prevStreamingRef = React.useRef<boolean>(effectiveStreaming);
   const bodyRef = React.useRef<HTMLDivElement | null>(null);
 
+  const prevWindowVisibleRef = React.useRef(isWindowVisible);
+
   // 管理 StreamPacer 实例生命周期与离屏暂停（从即时直出切回柔和流式时从当前已显示文本续接，防倒放）
   React.useEffect(() => {
+    const wasVisible = prevWindowVisibleRef.current;
+    prevWindowVisibleRef.current = isWindowVisible;
+
     if (!shouldUsePacer) {
       if (pacerRef.current) {
         pacerRef.current.dispose();
@@ -123,6 +127,10 @@ export const VerdorMarkdown = React.memo(function VerdorMarkdown({
     }
     pacer.setPaused(!isWindowVisible);
     pacer.setTarget(content);
+    // 窗口由明确不可见（最小化/隐藏）恢复可见时，直接同步最新正文，不回放积压逐词动画（BUG 0087 主线 D）。
+    if (!wasVisible && isWindowVisible) {
+      pacer.flush();
+    }
   }, [shouldUsePacer, content, isWindowVisible, resolvedMotionMode]);
 
   // 回合从流式转为结束时立即同步 flush，避免尾字滞留
@@ -207,10 +215,28 @@ export const VerdorMarkdown = React.memo(function VerdorMarkdown({
     [profile, effectiveStreaming, resolvedMotionMode, streamingStyle],
   );
 
-  // 评估超长回复（总块数 > 60）以启用历史已完成块的视口外跳排优化
+  // 评估超长回复（总块数 > 60）以启用历史已完成块的视口外跳排优化：
+  // 改用 O(N) 零 AST 早退启发式扫描并在流式单调增长期锁存结果，彻底消除每帧重复跑 parseMarkdownIntoBlocks（BUG 0087）。
+  const deferredBlocksLatchRef = React.useRef<{ latched: boolean; lastLength: number }>({
+    latched: false,
+    lastLength: 0,
+  });
   const deferCompletedBlocks = React.useMemo(() => {
-    if (preprocessed.markdown.length < 2400) return false;
-    return parseMarkdownIntoBlocks(preprocessed.markdown).length > DEFERRED_BLOCK_COUNT_THRESHOLD;
+    const md = preprocessed.markdown;
+    const state = deferredBlocksLatchRef.current;
+    if (md.length < 2400) {
+      state.latched = false;
+      state.lastLength = md.length;
+      return false;
+    }
+    if (state.latched && md.length >= state.lastLength) {
+      state.lastLength = md.length;
+      return true;
+    }
+    const exceeded = hasExcessiveMarkdownBlocks(md, DEFERRED_BLOCK_COUNT_THRESHOLD);
+    state.latched = exceeded;
+    state.lastLength = md.length;
+    return exceeded;
   }, [preprocessed.markdown]);
 
   const plugins = profile.enableMath ? VERDOR_PLUGINS_WITH_MATH : VERDOR_PLUGINS_CJK_ONLY;
@@ -340,14 +366,76 @@ function resolveStreamdownAnimated(
     };
   }
 
+  // 默认平滑流式使用纯合成层 opacity 渐入（零逐词 filter: blur() 图层爆炸），兼顾柔和吐字观感与 GPU 预算（BUG 0087）。
   return {
-    animation: 'blurIn',
-    duration: 220,
+    animation: 'fadeIn',
+    duration: 180,
     easing: 'cubic-bezier(0.2, 0, 0, 1)',
     sep: 'word',
-    stagger: 18,
-    maxBacklogMs: 260,
+    stagger: 14,
+    maxBacklogMs: 220,
   };
+}
+
+/**
+ * 零 AST 线性块数估算：遇到顶层空行分隔或代码围栏结束即计 1 块，超过阈值立即早退。
+ * 相比每帧调用完整 `parseMarkdownIntoBlocks` 解析器，耗时可忽略且避免双份 Markdown 解析开销。
+ */
+function hasExcessiveMarkdownBlocks(markdown: string, threshold: number): boolean {
+  let blocks = 0;
+  let inBlock = false;
+  let inFence = false;
+  let fenceChar = '';
+  let fenceLen = 0;
+  let start = 0;
+  const len = markdown.length;
+
+  while (start < len) {
+    let end = markdown.indexOf('\n', start);
+    if (end === -1) end = len;
+    const line = markdown.slice(start, end);
+    start = end + 1;
+
+    const trimmed = line.trim();
+    if (inFence) {
+      if (trimmed.length >= fenceLen && trimmed[0] === fenceChar) {
+        let count = 0;
+        while (count < trimmed.length && trimmed[count] === fenceChar) count += 1;
+        if (count >= fenceLen && trimmed.slice(count).trim().length === 0) {
+          inFence = false;
+          inBlock = false;
+        }
+      }
+      continue;
+    }
+
+    if (trimmed.length >= 3 && (trimmed[0] === '`' || trimmed[0] === '~')) {
+      const ch = trimmed[0];
+      let count = 0;
+      while (count < trimmed.length && trimmed[count] === ch) count += 1;
+      if (count >= 3) {
+        inFence = true;
+        fenceChar = ch;
+        fenceLen = count;
+        blocks += 1;
+        inBlock = true;
+        if (blocks > threshold) return true;
+        continue;
+      }
+    }
+
+    if (trimmed.length === 0) {
+      inBlock = false;
+      continue;
+    }
+
+    if (!inBlock) {
+      inBlock = true;
+      blocks += 1;
+      if (blocks > threshold) return true;
+    }
+  }
+  return false;
 }
 
 function serializeMetaSignature(meta: MarkdownDocumentMeta): string {

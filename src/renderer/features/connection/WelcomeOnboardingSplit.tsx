@@ -346,7 +346,7 @@ export const WelcomeOnboardingSplit: React.FC<WelcomeOnboardingSplitProps> = ({
         {/* @sop-exempt-hex: shoji-illustration-end */}
 
         {/* 左下角实时启动方式状态浮笺（采用语义变量，双主题下均保持清晰对比度） */}
-        <div className="relative z-[2] flex max-w-[390px] items-stretch gap-3 self-start rounded-xl border border-border bg-card/92 px-3.5 py-2.5 shadow-[var(--shadow-popover)] backdrop-blur-md">
+        <div className="relative z-[2] flex max-w-[390px] items-stretch gap-3 self-start rounded-xl border border-border bg-card/96 px-3.5 py-2.5 shadow-[var(--shadow-popover)]">
           <span
             aria-hidden="true"
             className={cn(

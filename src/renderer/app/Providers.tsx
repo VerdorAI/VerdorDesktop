@@ -365,9 +365,17 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
       }, 100);
     };
 
+    const isElectronRuntime = getPlatformCapabilities().runtime === 'electron';
+
     const handleVisibilityChange = () => {
       if (typeof document === 'undefined') return;
-      if (document.visibilityState === 'visible') {
+      const docVisible = document.visibilityState === 'visible';
+      // 纯 Web 运行时由浏览器标签页可见性驱动节能门控（切标签页/最小化才为 hidden，分屏失焦仍为 visible）；
+      // Electron 运行时由主进程可靠窗口事件（minimize/hide/restore/show）驱动，绝不将 blur 视作不可见（BUG 0087 / BUG 0025）。
+      if (!isElectronRuntime) {
+        useUiStore.getState().setWindowVisible(docVisible);
+      }
+      if (docVisible) {
         scheduleFocusFileRevalidation();
       }
     };
@@ -378,7 +386,24 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
       if (isDocVisible) scheduleFocusFileRevalidation();
     };
 
-    useUiStore.getState().setWindowVisible(true);
+    useUiStore
+      .getState()
+      .setWindowVisible(
+        isElectronRuntime || typeof document === 'undefined'
+          ? true
+          : document.visibilityState === 'visible',
+      );
+
+    const unsubWindowVisibility =
+      typeof client.onWindowVisibility === 'function'
+        ? client.onWindowVisibility((event) => {
+            const wasVisible = useUiStore.getState().isWindowVisible;
+            useUiStore.getState().setWindowVisible(Boolean(event.visible));
+            if (!wasVisible && event.visible) {
+              scheduleFocusFileRevalidation();
+            }
+          })
+        : () => {};
 
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', handleVisibilityChange);
@@ -410,6 +435,7 @@ export const Providers: React.FC<ProvidersProps> = ({ children }) => {
       unsubStreamError();
       unsubNotice();
       unsubSessionFocus();
+      unsubWindowVisibility();
 
       if (focusRefreshTimer !== null) {
         clearTimeout(focusRefreshTimer);

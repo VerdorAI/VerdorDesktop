@@ -7,6 +7,8 @@
 
 import { BrowserWindow, screen, shell, type BrowserWindowConstructorOptions } from 'electron';
 import path from 'node:path';
+import { IPC_EVENTS } from '../../shared/contracts/channels';
+import type { WindowVisibilityEvent } from '../../shared/contracts/desktop-api';
 import type { BrowserSurfaceManager } from '../browser';
 import type { DesktopStore, WindowBoundsState } from '../storage/desktop-store';
 import { resolveAppResourceIconPath } from './resource-icons';
@@ -237,13 +239,39 @@ export class WindowManager {
 
     this.loadRouteIntoWindow(win);
 
+    const emitWindowVisibility = (
+      visible: boolean,
+      reason: WindowVisibilityEvent['reason'],
+    ): void => {
+      if (win.isDestroyed()) return;
+      if (typeof win.webContents?.send !== 'function') return;
+      const payload: WindowVisibilityEvent = { visible, reason };
+      win.webContents.send(IPC_EVENTS.windowVisibility, payload);
+    };
+
+    const resolveWindowVisible = (): boolean => {
+      if (win.isDestroyed()) return false;
+      const minimized = typeof win.isMinimized === 'function' ? win.isMinimized() : false;
+      const visible = typeof win.isVisible === 'function' ? win.isVisible() : true;
+      return !minimized && visible;
+    };
+
     if (typeof win.webContents?.on === 'function') {
       win.webContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
         if (isMainFrame && !isInPlace) {
           this.onMainWindowDetached?.();
         }
       });
+      win.webContents.on('did-finish-load', () => {
+        emitWindowVisibility(resolveWindowVisible(), 'ready');
+      });
     }
+
+    // 仅在窗口被明确最小化/隐藏/恢复/展示时通知渲染层，绝不将 blur 视作不可见（严格防回归 BUG 0025，BUG 0087 主线 D）。
+    win.on('minimize', () => emitWindowVisibility(false, 'minimize'));
+    win.on('hide', () => emitWindowVisibility(false, 'hide'));
+    win.on('restore', () => emitWindowVisibility(resolveWindowVisible(), 'restore'));
+    win.on('show', () => emitWindowVisibility(resolveWindowVisible(), 'show'));
 
     win.on('resize', () => this.schedulePersistBounds(win));
     win.on('move', () => this.schedulePersistBounds(win));

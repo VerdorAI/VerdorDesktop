@@ -111,12 +111,12 @@ export const TelemetryCapsule: React.FC<TelemetryCapsuleProps> = React.memo(
             data-phase={snapshot.phase}
             aria-label={`对话实况遥测：${snapshot.stageLabel}`}
             className={cn(
-              'pointer-events-auto inline-flex h-8 max-w-[min(520px,calc(100vw-32px))] items-center gap-2 rounded-full border px-3 text-[11.5px] shadow-xs backdrop-blur-md tx-fast cursor-pointer',
+              'pointer-events-auto inline-flex h-8 max-w-[min(520px,calc(100vw-32px))] items-center gap-2 rounded-full border px-3 text-[11.5px] shadow-xs tx-fast cursor-pointer',
               snapshot.phase === 'stalled'
-                ? 'border-destructive/40 bg-card/95 text-destructive'
+                ? 'border-destructive/40 bg-card/98 text-destructive'
                 : snapshot.phase === 'approval'
-                  ? 'border-amber/40 bg-card/95 text-foreground'
-                  : 'border-border/85 bg-card/90 text-foreground hover:border-primary/40',
+                  ? 'border-amber/40 bg-card/98 text-foreground'
+                  : 'border-border/85 bg-card/96 text-foreground hover:border-primary/40',
             )}
           >
             <LiveActivitySvg phase={snapshot.phase} size={15} />

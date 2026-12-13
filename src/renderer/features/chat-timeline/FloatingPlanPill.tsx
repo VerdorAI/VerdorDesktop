@@ -404,7 +404,7 @@ export const FloatingPlanPill = React.memo(function FloatingPlanPill({
           data-plan-completed={allDone ? 'true' : 'false'}
           data-plan-open={open ? 'true' : 'false'}
           style={{ boxShadow: 'var(--shadow-popover)' }}
-          className="pointer-events-auto inline-flex max-w-[min(520px,calc(100vw-32px))] items-center gap-2 rounded-full border border-border/85 bg-card/92 px-3.5 py-1.5 text-[12px] text-foreground backdrop-blur-md tx-fast cursor-pointer hover:border-primary/45 hover:bg-card"
+          className="pointer-events-auto inline-flex max-w-[min(520px,calc(100vw-32px))] items-center gap-2 rounded-full border border-border/85 bg-card/98 px-3.5 py-1.5 text-[12px] text-foreground tx-fast cursor-pointer hover:border-primary/45 hover:bg-card"
         >
           {allDone ? (
             <Check

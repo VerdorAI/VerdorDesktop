@@ -263,7 +263,11 @@ export interface WorkspaceStoreState {
   /** 连接恢复或重连时清空已缓存监听标记并重新向 Daemon 订阅当前工作区及展开目录。 */
   rearmWorkspaceWatches: () => void;
   /** 对已展开目录与已打开文件执行无闪烁静默 SWR 校对刷新（用于切回窗口/切页签/手动刷新）。 */
-  revalidateWorkspaceFiles: (workspaceRoot: string, activePaths?: readonly string[]) => Promise<void>;
+  revalidateWorkspaceFiles: (
+    workspaceRoot: string,
+    activePaths?: readonly string[],
+    options?: { readonly clearMentions?: boolean },
+  ) => Promise<void>;
   /**
    * 查询指定前缀的 `@` 引用候选文件列表并命中本地缓存。
    *
@@ -419,6 +423,30 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
   let filePreviewScheduledAt: number | null = null;
   let skillsRequestSeq = 0;
   let revealNonce = 0;
+
+  const isSameDirectoryEntries = (
+    a: readonly DirectoryEntry__Output[] | undefined,
+    b: readonly DirectoryEntry__Output[] | undefined,
+  ): boolean => {
+    if (a === b) return true;
+    if (!a || !b || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i += 1) {
+      const ea = a[i];
+      const eb = b[i];
+      if (
+        ea.name !== eb.name ||
+        ea.path !== eb.path ||
+        ea.isDir !== eb.isDir ||
+        ea.sizeBytes !== eb.sizeBytes ||
+        ea.modTimeUnixMs !== eb.modTimeUnixMs ||
+        ea.isIgnored !== eb.isIgnored ||
+        ea.gitStatus !== eb.gitStatus
+      ) {
+        return false;
+      }
+    }
+    return true;
+  };
 
   const isSameGitStatus = (
     a: GetGitStatusResponse__Output | null | undefined,
@@ -1045,7 +1073,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       }
     },
 
-    revalidateWorkspaceFiles: async (workspaceRoot, activePaths = []) => {
+    revalidateWorkspaceFiles: async (workspaceRoot, activePaths = [], options) => {
       const safeRoot = sanitizeWorkspaceRpcRoot(workspaceRoot);
       if (!safeRoot) return;
       get().ensureWorkspaceWatch(safeRoot);
@@ -1059,22 +1087,31 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         if (parent) dirsToRefresh.add(parent);
       }
 
-      // 清理本工作区补全检索缓存，确保搜索视图同步拿到最新文件集合。
       const rootPrefix = `${safeRoot}::`;
-      set((prev) => {
-        const hasMentions = Object.keys(prev.mentionsCache).some((k) => k.startsWith(rootPrefix));
-        if (!hasMentions) return prev;
-        return {
-          mentionsCache: Object.fromEntries(
-            Object.entries(prev.mentionsCache).filter(([k]) => !k.startsWith(rootPrefix)),
-          ),
-        };
-      });
+      const clearRootMentions = () => {
+        set((prev) => {
+          const hasMentions = Object.keys(prev.mentionsCache).some((k) => k.startsWith(rootPrefix));
+          if (!hasMentions) return prev;
+          return {
+            mentionsCache: Object.fromEntries(
+              Object.entries(prev.mentionsCache).filter(([k]) => !k.startsWith(rootPrefix)),
+            ),
+          };
+        });
+      };
 
+      if (options?.clearMentions) {
+        clearRootMentions();
+      }
+
+      // 记录刷新前各目标目录缓存引用，仅当目录条目真实发生变化时再清理 mentionsCache，避免周期兜底轮询误清搜索缓存。
+      const beforeRefs = new Map<string, readonly DirectoryEntry__Output[] | undefined>();
       const tasks: Promise<unknown>[] = [];
       if (typeof getVerdorClient().listDirectory === 'function') {
         for (const dir of dirsToRefresh) {
-          if (dir === '' || expanded.includes(dir) || get().directoryCache[workspaceCacheKey(safeRoot, dir)]) {
+          const cacheKey = workspaceCacheKey(safeRoot, dir);
+          if (dir === '' || expanded.includes(dir) || get().directoryCache[cacheKey]) {
+            beforeRefs.set(cacheKey, get().directoryCache[cacheKey]);
             tasks.push(get().loadDirectory(safeRoot, dir, true, { force: true }).catch(() => []));
           }
         }
@@ -1101,6 +1138,20 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       }
 
       await Promise.allSettled(tasks);
+
+      if (!options?.clearMentions && beforeRefs.size > 0) {
+        const afterCache = get().directoryCache;
+        let anyDirectoryChanged = false;
+        for (const [cacheKey, prevRef] of beforeRefs) {
+          if (afterCache[cacheKey] !== prevRef) {
+            anyDirectoryChanged = true;
+            break;
+          }
+        }
+        if (anyDirectoryChanged) {
+          clearRootMentions();
+        }
+      }
     },
 
     rememberCanonicalRoot: (root, canonicalRoot) => {
@@ -1806,18 +1857,26 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         if (get().supportsFsRpc !== false) {
           try {
             ({ entries } = await getVerdorClient().listDirectory({ workspaceRoot: safeRoot, relativeDir: dir, includeIgnored }));
-            if (current()) set({ supportsFsRpc: true });
+            if (current() && get().supportsFsRpc !== true) set({ supportsFsRpc: true });
           } catch (error) {
             if (!isUnimplemented(error)) throw error;
-            if (current()) set({ supportsFsRpc: false });
+            if (current() && get().supportsFsRpc !== false) set({ supportsFsRpc: false });
           }
         }
         entries ??= mentionDirectoryEntries(safeRoot, dir, await get().completeMention(safeRoot, '', 300));
         if (current() && (options?.force || includeIgnored || !get().directoryCache[key] || filteredDirectories.has(key))) {
-          const hadRootBefore = dir === '' && Boolean(get().directoryCache[key]);
+          const prevEntries = get().directoryCache[key];
+          const hadRootBefore = dir === '' && Boolean(prevEntries);
+          const wasFiltered = filteredDirectories.has(key);
           if (includeIgnored) filteredDirectories.delete(key);
           else filteredDirectories.add(key);
-          set((prev) => ({ directoryCache: { ...prev.directoryCache, [key]: entries } }));
+          // 结果与旧缓存条目完全一致时跳过 setState，保持 directoryCache 引用稳定，零多余重渲染。
+          const resolvedEntries = entries;
+          if (!prevEntries || !isSameDirectoryEntries(prevEntries, resolvedEntries) || (includeIgnored && wasFiltered)) {
+            set((prev) => ({ directoryCache: { ...prev.directoryCache, [key]: resolvedEntries } }));
+          } else {
+            entries = prevEntries;
+          }
           // 首次加载根目录后自动将一级子目录纳入目录监听，消除未展开子目录新建文件的感知盲区（BUG 0050）。
           if (dir === '' && !hadRootBefore && activeWatchedRoots.has(safeRoot)) {
             scheduleWatchRegistration(safeRoot, get().expandedDirs[safeRoot] ?? []);
@@ -1866,37 +1925,66 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         for (const key of filteredDirectories) {
           if (inRoot(key) && (gitChanged || affected(key.slice(root.length + 2)))) filteredDirectories.delete(key);
         }
-        // 纯 Git 状态变动（无明确目录结构增删）时保留 directoryCache 做 SWR 后台平滑刷新，避免整棵文件树闪烁清空。
-        set((prev) => ({
-          ...(hasExplicitDirs && {
-            directoryCache: Object.fromEntries(Object.entries(prev.directoryCache)
-              .filter(([key]) => !inRoot(key) || !affected(key.slice(root.length + 2)))),
-          }),
-          filePreviewCache: Object.fromEntries(Object.entries(prev.filePreviewCache).filter(([key, entry]) => {
-            if (!inRoot(key) || !affected(parentDirectory(entry.path))) return true;
-            if (entry.binaryObjectUrl) URL.revokeObjectURL(entry.binaryObjectUrl);
-            filePreviewExpiresAt.delete(key);
-            return false;
-          })),
-          mentionsCache: Object.fromEntries(Object.entries(prev.mentionsCache).filter(([key]) => !inRoot(key))),
-        }));
+        // 纯 Git 状态变动（无明确目录结构增删）时保留 directoryCache 且不无条件重建无关缓存引用。
+        set((prev) => {
+          let nextDirCache = prev.directoryCache;
+          if (hasExplicitDirs) {
+            const hasDirMatch = Object.keys(prev.directoryCache).some(
+              (key) => inRoot(key) && affected(key.slice(root.length + 2)),
+            );
+            if (hasDirMatch) {
+              nextDirCache = Object.fromEntries(
+                Object.entries(prev.directoryCache).filter(
+                  ([key]) => !inRoot(key) || !affected(key.slice(root.length + 2)),
+                ),
+              );
+            }
+          }
+
+          let nextPreviewCache = prev.filePreviewCache;
+          const hasPreviewMatch = Object.entries(prev.filePreviewCache).some(
+            ([key, entry]) => inRoot(key) && affected(parentDirectory(entry.path)),
+          );
+          if (hasPreviewMatch) {
+            nextPreviewCache = Object.fromEntries(
+              Object.entries(prev.filePreviewCache).filter(([key, entry]) => {
+                if (!inRoot(key) || !affected(parentDirectory(entry.path))) return true;
+                if (entry.binaryObjectUrl) URL.revokeObjectURL(entry.binaryObjectUrl);
+                filePreviewExpiresAt.delete(key);
+                return false;
+              }),
+            );
+          }
+
+          // 仅在明确目录结构变更时才清理 mentionsCache；纯 .git 波动交由 loadWorkspaceGit 检测到文件增删后再精准清理。
+          let nextMentionsCache = prev.mentionsCache;
+          if (hasExplicitDirs && Object.keys(prev.mentionsCache).some((key) => inRoot(key))) {
+            nextMentionsCache = Object.fromEntries(
+              Object.entries(prev.mentionsCache).filter(([key]) => !inRoot(key)),
+            );
+          }
+
+          if (
+            nextDirCache === prev.directoryCache &&
+            nextPreviewCache === prev.filePreviewCache &&
+            nextMentionsCache === prev.mentionsCache
+          ) {
+            return prev;
+          }
+          return {
+            directoryCache: nextDirCache,
+            filePreviewCache: nextPreviewCache,
+            mentionsCache: nextMentionsCache,
+          };
+        });
         scheduleFilePreviewEviction();
         if (gitChanged) {
           invalidateDiffs(root);
           // 活跃工作区与多挂载监听中的仓库均走防抖 SWR 静默刷新；未监听的非活跃工作区失效旧缓存。
+          // 纯 Git 状态变动不再无差别强刷全部已缓存目录：RightFilesPane 的徽标直接叠加 gitStatusByRoot，
+          // 若 Git 发现新增/删除文件，loadWorkspaceGit 会自动精准刷新受影响的父目录并失效 mentionsCache（BUG 0050）。
           if (foreground === root || activeWatchedRoots.has(root)) {
             get().scheduleWorkspaceGitRefresh(root, 240, { background: foreground !== root });
-            // 纯 Git 变更时静默后台刷新已加载的目录条目以同步文件树上的 Git 徽标。
-            if (!hasExplicitDirs) {
-              const cachedDirs = Object.keys(get().directoryCache)
-                .filter((key) => inRoot(key))
-                .map((key) => key.slice(root.length + 2));
-              if (cachedDirs.length > 0 && typeof getVerdorClient().listDirectory === 'function') {
-                for (const dir of cachedDirs) {
-                  void get().loadDirectory(root, dir, true, { force: true }).catch(() => {});
-                }
-              }
-            }
           } else {
             bump(gitVersions, root);
             set((prev) => {

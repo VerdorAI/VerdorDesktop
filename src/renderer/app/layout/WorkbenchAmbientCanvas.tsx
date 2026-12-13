@@ -16,7 +16,7 @@
  */
 
 import * as React from 'react';
-import { m, type TargetAndTransition, type Transition } from 'motion/react';
+import type { TargetAndTransition, Transition } from 'motion/react';
 import { TRANSITION_INSTANT } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { useSessionStore } from '@/stores/session.store';
@@ -232,6 +232,9 @@ export const WorkbenchAmbientCanvas: React.FC<WorkbenchAmbientCanvasProps> = ({ 
   const activeTurnStatus = useSessionStore((s) => s.activeTurn?.status ?? null);
   const turnStatus = useSessionStore((s) => s.view.turnStatus);
   const resolvedMotionMode = useUiStore((s) => s.resolvedMotionMode);
+  const isWindowVisible = useUiStore((s) => s.isWindowVisible);
+  // 窗口明确不可见（最小化/隐藏）时强制收敛为 off，彻底停止全视口环境层过渡与定时器（BUG 0087）。
+  const effectiveMotionMode: ResolvedMotionMode = isWindowVisible ? resolvedMotionMode : 'off';
 
   const isTurnRunning =
     Boolean(activeSessionId) &&
@@ -247,9 +250,6 @@ export const WorkbenchAmbientCanvas: React.FC<WorkbenchAmbientCanvasProps> = ({ 
       prevPhase: 'idle',
     }),
   );
-
-  // 对话进行中液态弹簧航点序号（驱动永不重建的光斑在 4 个对角锚点间连续弹性滑行）
-  const [driftStep, setDriftStep] = React.useState(0);
 
   const prevRef = React.useRef<{
     sessionId: string | null;
@@ -274,12 +274,12 @@ export const WorkbenchAmbientCanvas: React.FC<WorkbenchAmbientCanvasProps> = ({ 
 
     const isSameSession = prevRef.current.sessionId === activeSessionId;
     const isFreshLaunch =
-      resolvedMotionMode === 'full' &&
+      effectiveMotionMode === 'full' &&
       rawNextPhase === 'streaming' &&
       isSameSession &&
       prevRef.current.phase === 'idle';
 
-    // 若从 idle 一步直跳 streaming（首帧极快到达），先补一段 650ms starting 弹性俯冲再丝滑接力 streaming
+    // 若从 idle 一步直跳 streaming（首帧极快到达），先补一段 650ms starting 起势再平滑落位 streaming
     if (isFreshLaunch) {
       startingEnteredAtRef.current = Date.now();
       prevRef.current = { sessionId: activeSessionId, phase: 'starting' };
@@ -293,9 +293,9 @@ export const WorkbenchAmbientCanvas: React.FC<WorkbenchAmbientCanvasProps> = ({ 
       };
     }
 
-    // 若当前已在 starting 且未满最小起势节拍，平滑延后切入 streaming，保留完整弹性起势
+    // 若当前已在 starting 且未满最小起势节拍，平滑延后切入 streaming，保留完整起势
     if (
-      resolvedMotionMode === 'full' &&
+      effectiveMotionMode === 'full' &&
       rawNextPhase === 'streaming' &&
       isSameSession &&
       prevRef.current.phase === 'starting'
@@ -324,7 +324,7 @@ export const WorkbenchAmbientCanvas: React.FC<WorkbenchAmbientCanvasProps> = ({ 
       return undefined;
     }
 
-    const settleMs = resolvedMotionMode === 'off' ? 0 : AMBIENT_COMPLETED_SETTLE_MS;
+    const settleMs = effectiveMotionMode === 'off' ? 0 : AMBIENT_COMPLETED_SETTLE_MS;
     if (settleMs === 0) {
       prevRef.current = { sessionId: activeSessionId, phase: 'idle' };
       setPhase('idle');
@@ -339,68 +339,67 @@ export const WorkbenchAmbientCanvas: React.FC<WorkbenchAmbientCanvasProps> = ({ 
     return () => {
       window.clearTimeout(timer);
     };
-  }, [activeSessionId, isBootstrapping, isSending, isTurnRunning, resolvedMotionMode]);
-
-  // 处于 streaming 且为完整动效档时，每 3.4s 推进一个液态弹簧航点，保持持续轻柔漂移
-  React.useEffect(() => {
-    if (phase !== 'streaming' || resolvedMotionMode !== 'full') {
-      return undefined;
-    }
-    setDriftStep(0);
-    const interval = window.setInterval(() => {
-      setDriftStep((prev) => (prev + 1) % STREAMING_WAYPOINTS_PRIMARY.length);
-    }, AMBIENT_STREAM_STEP_MS);
-    return () => {
-      window.clearInterval(interval);
-    };
-  }, [phase, resolvedMotionMode]);
+  }, [activeSessionId, isBootstrapping, isSending, isTurnRunning, effectiveMotionMode]);
 
   const hasActiveSession = Boolean(activeSessionId);
 
+  // 全视口环境层改用纯 CSS compositor 有限运动（进入各阶段单次平滑落位后进入真实静止期，
+  // 移除 3.4s 无限航点定时器与常驻 will-change，将持续呼吸反馈收口至小面积输入舱光晕，BUG 0087）。
   const primaryMotion = React.useMemo(
-    () => createAmbientOrbMotion(phase, resolvedMotionMode, 'primary', driftStep, hasActiveSession),
-    [phase, resolvedMotionMode, driftStep, hasActiveSession],
+    () => createAmbientOrbMotion(phase, effectiveMotionMode, 'primary', 0, hasActiveSession),
+    [phase, effectiveMotionMode, hasActiveSession],
   );
   const secondaryMotion = React.useMemo(
-    () =>
-      createAmbientOrbMotion(phase, resolvedMotionMode, 'secondary', driftStep, hasActiveSession),
-    [phase, resolvedMotionMode, driftStep, hasActiveSession],
+    () => createAmbientOrbMotion(phase, effectiveMotionMode, 'secondary', 0, hasActiveSession),
+    [phase, effectiveMotionMode, hasActiveSession],
   );
 
-  const isActiveDrift =
-    resolvedMotionMode === 'full' &&
-    (phase === 'starting' || phase === 'streaming' || phase === 'completed');
+  const primaryStyle = React.useMemo(
+    () => ambientTargetToStyle(primaryMotion.animate),
+    [primaryMotion.animate],
+  );
+  const secondaryStyle = React.useMemo(
+    () => ambientTargetToStyle(secondaryMotion.animate),
+    [secondaryMotion.animate],
+  );
 
   return (
     <div
       aria-hidden="true"
       data-slot="workbench-ambient-canvas"
       data-ambient-phase={phase}
-      data-ambient-motion={resolvedMotionMode}
+      data-ambient-motion={effectiveMotionMode}
       className={cn(
         'pointer-events-none fixed inset-0 z-0 overflow-hidden select-none',
         className,
       )}
     >
-      {/* 主光斑：永不更换 key，确保任何状态切换均由物理弹簧保留实时位置与速度平滑弹性滑行 */}
-      <m.div
+      {/* 主光斑：纯 CSS compositor 过渡，仅在阶段切换时执行一次有限平滑位移，idle/稳态零帧零显存常驻 */}
+      <div
         data-slot="workbench-ambient-orb-primary"
         className="verdor-ambient-orb-primary pointer-events-none absolute -top-[22%] left-[6%] h-[78%] w-[88%]"
-        style={isActiveDrift ? { willChange: 'transform, opacity' } : undefined}
-        initial={false}
-        animate={primaryMotion.animate}
-        transition={primaryMotion.transition}
+        style={primaryStyle}
       />
 
-      {/* 副呼应光斑：与主光斑形成对角弹性呼应，贯穿双侧悬浮面板四周 10px 边距 */}
-      <m.div
+      {/* 副呼应光斑：与主光斑形成对角呼应，贯穿双侧悬浮面板四周 10px 边距 */}
+      <div
         data-slot="workbench-ambient-orb-secondary"
         className="verdor-ambient-orb-secondary pointer-events-none absolute -right-[4%] -bottom-[24%] h-[68%] w-[72%]"
-        style={isActiveDrift ? { willChange: 'transform, opacity' } : undefined}
-        initial={false}
-        animate={secondaryMotion.animate}
-        transition={secondaryMotion.transition}
+        style={secondaryStyle}
       />
     </div>
   );
 };
+
+function ambientTargetToStyle(target: TargetAndTransition): React.CSSProperties {
+  const x = typeof target.x === 'string' || typeof target.x === 'number' ? target.x : '0%';
+  const y = typeof target.y === 'string' || typeof target.y === 'number' ? target.y : '0%';
+  const scale = typeof target.scale === 'number' ? target.scale : 1;
+  const opacity = typeof target.opacity === 'number' ? target.opacity : 1;
+  const xStr = typeof x === 'number' ? `${x}px` : x;
+  const yStr = typeof y === 'number' ? `${y}px` : y;
+  return {
+    transform: `translate3d(${xStr}, ${yStr}, 0) scale(${scale})`,
+    opacity,
+  };
+}
