@@ -6,6 +6,7 @@ import type { PendingApproval as _verdor_core_v1_PendingApproval, PendingApprova
 import type { SessionServerFrame as _verdor_core_v1_SessionServerFrame, SessionServerFrame__Output as _verdor_core_v1_SessionServerFrame__Output } from '../../../verdor/core/v1/SessionServerFrame';
 import type { ExternalSubagentSnapshot as _verdor_core_v1_ExternalSubagentSnapshot, ExternalSubagentSnapshot__Output as _verdor_core_v1_ExternalSubagentSnapshot__Output } from '../../../verdor/core/v1/ExternalSubagentSnapshot';
 import type { SlashCommandInfo as _verdor_core_v1_SlashCommandInfo, SlashCommandInfo__Output as _verdor_core_v1_SlashCommandInfo__Output } from '../../../verdor/core/v1/SlashCommandInfo';
+import type { QueueUpdatedEvent as _verdor_core_v1_QueueUpdatedEvent, QueueUpdatedEvent__Output as _verdor_core_v1_QueueUpdatedEvent__Output } from '../../../verdor/core/v1/QueueUpdatedEvent';
 import type { Long } from '@grpc/proto-loader';
 
 export interface GetSessionSnapshotResponse {
@@ -18,6 +19,7 @@ export interface GetSessionSnapshotResponse {
   'oldestMessageSeq'?: (number | string | Long);
   'externalSubagents'?: (_verdor_core_v1_ExternalSubagentSnapshot)[];
   'availableCommands'?: (_verdor_core_v1_SlashCommandInfo)[];
+  'deliveryQueue'?: (_verdor_core_v1_QueueUpdatedEvent | null);
 }
 
 export interface GetSessionSnapshotResponse__Output {
@@ -30,4 +32,5 @@ export interface GetSessionSnapshotResponse__Output {
   'oldestMessageSeq': (string);
   'externalSubagents': (_verdor_core_v1_ExternalSubagentSnapshot__Output)[];
   'availableCommands': (_verdor_core_v1_SlashCommandInfo__Output)[];
+  'deliveryQueue': (_verdor_core_v1_QueueUpdatedEvent__Output | null);
 }

@@ -300,6 +300,10 @@ export interface BambooCapabilitiesInput {
  * 更新守护进程全局设置的请求载荷（`ConfigService.UpdateSettings`）。
  */
 export interface UpdateSettingsInput {
+  /** 合并插队消息；省略时不修改。 */
+  readonly mergeSteering?: boolean;
+  /** 合并排队消息；省略时不修改。 */
+  readonly mergeFollowUp?: boolean;
   readonly defaultProvider?: string;
   readonly defaultModel?: string;
   readonly defaultThinkingLevel?: string;
@@ -545,6 +549,8 @@ export function normalizeConfigSummaryResponse(
       typeof raw?.maxRollbackCheckpoints === 'number'
         ? raw.maxRollbackCheckpoints
         : Number(rawRecord?.max_rollback_checkpoints ?? 20) || 0,
+    mergeSteering: Boolean(raw?.mergeSteering ?? rawRecord?.merge_steering),
+    mergeFollowUp: Boolean(raw?.mergeFollowUp ?? rawRecord?.merge_follow_up),
     allowBrowserInternalCookies: Boolean(
       raw?.allowBrowserInternalCookies ?? rawRecord?.allow_browser_internal_cookies,
     ),

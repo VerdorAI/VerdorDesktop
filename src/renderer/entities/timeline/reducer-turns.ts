@@ -23,6 +23,7 @@ import {
   withUpdatedActiveTurn,
 } from './reducer-helpers';
 import { classifyActivityStep } from './classifier';
+import { applyDeliveryQueue, commitDeliveries } from './session-delivery';
 import {
   applyToolCallCompleted,
   applyToolCallDelta,
@@ -118,6 +119,7 @@ export function dispatchSessionFrameEvent(
           compareSeq(ev.latestSeq || '0', nextLatestSeq) > 0 ? ev.latestSeq : nextLatestSeq,
         activeTurnId: ev.activeTurnId || prev.activeTurnId,
         turnStatus: ev.turnStatus || prev.turnStatus,
+        ...(ev.deliveryQueue ? applyDeliveryQueue(prev, ev.deliveryQueue) : {}),
         capabilities: ev.harnessCapabilities ?? prev.capabilities,
         pendingApprovals: mergePendingApprovals(prev.pendingApprovals, incomingApprovals, prev),
         configOptions: nextConfigOptions,
@@ -154,6 +156,7 @@ export function dispatchSessionFrameEvent(
       };
       return withUpdatedActiveTurn(prev, committedTurns, nextActive, {
         latestSeq: nextLatestSeq,
+        ...commitDeliveries(prev, ev.sourceDeliveryIds),
         activeTurnId: targetTurnId,
         turnStatus: 'TURN_STATUS_RUNNING',
         lastError: null,
@@ -514,12 +517,11 @@ export function dispatchSessionFrameEvent(
 
     case 'queueUpdated': {
       const ev = frame.queueUpdated;
-      const steering = Array.isArray(ev?.steering) ? [...ev.steering] : [];
-      const followUp = Array.isArray(ev?.followUp) ? [...ev.followUp] : [];
+      if (!ev) return prev;
       return {
         ...prev,
         latestSeq: nextLatestSeq,
-        remoteQueue: { steering, followUp },
+        ...applyDeliveryQueue(prev, ev),
       };
     }
 

@@ -112,6 +112,8 @@ function makeConfigSummary(
     bambooCapabilities: null,
     updateChannel: '',
     allowRemoteUpdate: false,
+    mergeSteering: false,
+    mergeFollowUp: false,
     maxRollbackCheckpoints: 20,
     allowBrowserInternalCookies: false,
     harnesses: [],

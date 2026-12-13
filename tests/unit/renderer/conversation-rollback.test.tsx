@@ -71,6 +71,7 @@ describe('双轨三模态对话与工作区文件回退归约（design/0040 & de
       oldestMessageSeq: '1',
       externalSubagents: [],
       availableCommands: [],
+      deliveryQueue: null,
     });
 
     expect(initial.committedTurns.map((t) => t.turnId)).toEqual(['turn-1', 'turn-2']);
@@ -188,6 +189,7 @@ describe('双轨三模态对话与工作区文件回退归约（design/0040 & de
       oldestMessageSeq: '1',
       externalSubagents: [],
       availableCommands: [],
+      deliveryQueue: null,
     });
 
     const filesOnlyFrame: SessionServerFrame__Output = {
@@ -218,6 +220,7 @@ describe('双轨三模态对话与工作区文件回退归约（design/0040 & de
 
   it('对称放行 /undo 与 /redo 斜杠指令并在仅支持文件检查点时暴露消息级回退触发按钮', () => {
     const convOnlyCmds = buildMergedSlashCommands([], null, {
+      daemonFollowUp: false,
       supportsSteer: false,
       supportsFollowUp: false,
       supportsApprovalRewrite: false,

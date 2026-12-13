@@ -563,6 +563,8 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
       });
 
       const bambooOptions: SessionConfigOption[] = buildBambooConfigOptionsFromSummary({
+        mergeSteering: false,
+        mergeFollowUp: false,
         defaultProvider: 'anthropic',
         defaultModel: 'claude-sonnet-4-5',
         defaultThinkingLevel: 'medium',
@@ -1064,6 +1066,8 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
 
     it('H04：对话态模型选择器按 session.modelId 初始化且未显式切换时不向 submitTurn 发送模型覆盖', async () => {
       const bambooOptions = buildBambooConfigOptionsFromSummary({
+        mergeSteering: false,
+        mergeFollowUp: false,
         defaultProvider: 'anthropic',
         defaultModel: 'claude-sonnet-4-5',
         defaultThinkingLevel: 'medium',

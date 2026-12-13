@@ -112,6 +112,7 @@ function makeSnapshot(
     hasMoreMessages: false,
     oldestMessageSeq: '0',
     externalSubagents: [],
+    deliveryQueue: null,
     availableCommands: [],
   };
 }
@@ -892,6 +893,7 @@ describe('Plan 0009 Neon Audit Fixes: P1-A / P1-B / P2-A / P2-B regressions', ()
       timestampUnixMs: '1002',
       event: 'watchAttached',
       watchAttached: {
+        deliveryQueue: null,
         daemonEpoch: 'epoch-1',
         latestSeq: '10',
         replayFromSeq: '10',

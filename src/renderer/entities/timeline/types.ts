@@ -544,7 +544,13 @@ export interface SessionViewState {
   /** 当前会话的动态配置选项列表（如 ACP/Bamboo 暴露的 `model` / `thought_level` / `mode` 等）。 */
   readonly configOptions: readonly SessionConfigOption__Output[];
   /** 引擎侧挂起等待投递的远端队列摘要（`steering` / `followUp`）。 */
+  readonly deliveryDrafts?: ReadonlyMap<string, import('./session-delivery').DeliveryDraft>;
   readonly remoteQueue: {
+    readonly paused?: boolean;
+    readonly deliveryId?: string;
+    readonly deliveryState?: string;
+    readonly reason?: string;
+    readonly followUpIds?: readonly string[];
     readonly steering: readonly string[];
     readonly followUp: readonly string[];
   };

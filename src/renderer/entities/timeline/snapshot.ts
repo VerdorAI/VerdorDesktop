@@ -14,6 +14,7 @@ import {
   type StoredMessage__Output,
 } from '@shared/types/index';
 import { classifyActivityStep } from './classifier';
+import { applyDeliveryQueue } from './session-delivery';
 import { applySessionFrame, compareSeq, flattenTurns, parseTimestamp } from './reducer';
 import { buildContextWindow, buildUsage } from './reducer-helpers';
 import {
@@ -325,6 +326,7 @@ function enrichCommittedTurnToolLink(
 
 export function hydrateSessionSnapshot(
   snapshot: GetSessionSnapshotResponse__Output,
+  deliveryDrafts?: SessionViewState['deliveryDrafts'],
 ): SessionViewState {
   const initialRepoContext = extractInitialRepoContext(snapshot);
   const { turns, flatItems, repoContext } = storedMessagesToTurns(
@@ -375,6 +377,7 @@ export function hydrateSessionSnapshot(
     contextWindow: null,
     currentRepoContext: repoContext,
     configOptions: snapshot.session?.configOptions ?? [],
+    deliveryDrafts,
     remoteQueue: { steering: [], followUp: [] },
     lastFrameReceivedUnixMs: isLiveRunning ? Date.now() : undefined,
     hasMoreMessages: Boolean(snapshot.hasMoreMessages),
@@ -521,7 +524,10 @@ export function hydrateSessionSnapshot(
     }
   }
 
-  return state;
+  // 最新队列快照优先于 recentEvents 中较早的增量帧（包括显式空队列）。
+  return snapshot.deliveryQueue
+    ? { ...state, ...applyDeliveryQueue(state, snapshot.deliveryQueue) }
+    : state;
 }
 
 /**

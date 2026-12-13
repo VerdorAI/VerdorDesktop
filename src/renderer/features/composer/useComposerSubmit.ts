@@ -232,18 +232,22 @@ export function useComposerSubmit({
   activeSessionIdRef.current = effectiveSessionId ?? null;
   const submittingLockRef = React.useRef(false);
 
-  const steerSupported = capabilitySummary.features.steer.supported;
-  const followUpSupported = capabilitySummary.features.followUp.supported;
+  const latestDraft = React.useRef(draftMarkup);
+  latestDraft.current = draftMarkup;
+  const daemonFollowUp = sessionCaps?.daemonFollowUp === true;
+  const steerSupported = daemonFollowUp ? sessionCaps.supportsSteer : capabilitySummary.features.steer.supported;
+  const followUpSupported = daemonFollowUp || capabilitySummary.features.followUp.supported;
   const isLocalQueueMode = isTurnRunning && !steerSupported && !followUpSupported;
 
-  // 若当前引擎仅支持 Steer 或 FollowUp 其中之一，自动回退选中可用项。
+  // 新端不可将失去同轮能力的纠偏草稿静默改为下一轮追问。
   React.useEffect(() => {
+    if (daemonFollowUp) return;
     if (runningMode === 'steer' && !steerSupported && followUpSupported) {
       setRunningModeState('follow_up');
     } else if (runningMode === 'follow_up' && !followUpSupported && steerSupported) {
       setRunningModeState('steer');
     }
-  }, [runningMode, steerSupported, followUpSupported]);
+  }, [daemonFollowUp, runningMode, steerSupported, followUpSupported]);
 
   const setRunningMode = React.useCallback(
     (next: RunningSubmitMode) => {
@@ -494,6 +498,10 @@ export function useComposerSubmit({
 
       // 3. 轮次运行态投递分支：服务端原生 Steer / FollowUp 或诚实本机排队。
       if (isTurnRunning) {
+        if (mentions.length || composerQuotes.length || rawMarkup.includes('{{ref:')) {
+          pushToast('运行中仅支持纯文本，引用已保留，请等待本轮结束后发送', 'warning');
+          return 'skipped';
+        }
         if (isLocalQueueMode) {
           if (onLocalQueueEnqueue) {
             onLocalQueueEnqueue({
@@ -509,55 +517,42 @@ export function useComposerSubmit({
           return 'skipped';
         }
 
-        if (runningMode === 'steer') {
-          if (!steerSupported) {
-            pushToast(
-              capabilitySummary.features.steer.reason ||
-                '当前 Harness 不支持运行中 Steer 插队',
-              'warning',
-            );
-            return 'skipped';
-          }
-          try {
-            setDraftWithSync('', submitSessionId);
-            await sendCommand({
-              sessionId: effectiveSessionId,
-              steer: { text: finalPrompt },
-            });
-            removeSentQuotes();
-            return 'sent';
-          } catch (err) {
-            restoreDraftIfSameSession();
-            if (isAuthRequiredError(err)) {
-              onAuthRequired?.(err);
-            }
-            pushToast(err instanceof Error ? err.message : '发送 Steer 指令失败', 'error');
-            return 'failed';
-          }
-        }
-
-        if (!followUpSupported) {
-          pushToast(
-            capabilitySummary.features.followUp.reason ||
-              '当前 Harness 不支持 FollowUp 排队',
-            'warning',
-          );
+        const steer = runningMode === 'steer';
+        if (steer ? !steerSupported : !followUpSupported) {
+          pushToast(steer ? '当前不支持同轮纠偏，草稿已保留，可手动选择追问' : '当前不支持追问', 'warning');
           return 'skipped';
         }
+        if (daemonFollowUp && !activeTurnId) {
+          pushToast('当前轮次尚未同步，草稿已保留', 'warning');
+          return 'skipped';
+        }
+        const command = {
+          text: finalPrompt,
+          ...(daemonFollowUp ? { expectedTurnId: activeTurnId } : {}),
+        };
         try {
-          setDraftWithSync('', submitSessionId);
-          await sendCommand({
+          const ack = await sendCommand({
             sessionId: effectiveSessionId,
-            followUp: { text: finalPrompt },
+            ...(daemonFollowUp ? { clientCmdId: crypto.randomUUID() } : {}),
+            ...(steer ? { steer: command } : { followUp: command }),
           });
-          removeSentQuotes();
-          return 'sent';
-        } catch (err) {
-          restoreDraftIfSameSession();
-          if (isAuthRequiredError(err)) {
-            onAuthRequired?.(err);
+          if (ack?.status === 'COMMAND_ACK_STATUS_REJECTED') {
+            pushToast(`未发送，草稿已保留：${ack.message || '请求被拒绝'}`, 'warning');
+            return 'failed';
           }
-          pushToast(err instanceof Error ? err.message : '发送 FollowUp 消息失败', 'error');
+          if (daemonFollowUp && ack?.status !== 'COMMAND_ACK_STATUS_ACCEPTED' &&
+              ack?.status !== 'COMMAND_ACK_STATUS_DUPLICATE') {
+            pushToast('投递结果未知，草稿已保留，请核对队列后再操作', 'warning');
+            return 'failed';
+          }
+          if (latestDraft.current === draftMarkup) setDraftWithSync('', submitSessionId);
+          if (!daemonFollowUp) return 'sent';
+          pushToast('请求已受理，投递结果以会话事件为准');
+          return 'queued';
+        } catch (err) {
+          if (isAuthRequiredError(err)) onAuthRequired?.(err);
+          const detail = err instanceof Error ? err.message : String(err);
+          pushToast(`投递结果未知，草稿已保留，请先核对会话：${detail}`, 'warning');
           return 'failed';
         }
       }
@@ -623,6 +618,9 @@ export function useComposerSubmit({
     capabilitySummary.features.checkpointUndo,
     capabilitySummary.features.steer,
     capabilitySummary.features.followUp,
+    activeTurnId,
+    daemonFollowUp,
+    sessionCaps,
     isTurnRunning,
     isLocalQueueMode,
     onLocalQueueEnqueue,

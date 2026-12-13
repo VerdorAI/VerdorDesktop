@@ -14,6 +14,7 @@ import { endStreamFlag } from '@connectrpc/connect/protocol-connect';
 import {
   normalizeCreateSessionStreamFrame,
   normalizeExternalSubagentSnapshot,
+  normalizeDeliveryQueue,
   normalizeExternalSubagentSnapshots,
   normalizeHarnessCapabilities,
   normalizeInstallHarnessResponse,
@@ -1389,6 +1390,7 @@ export function normalizeSessionServerFrame(
         const rawApprovals = wa.pendingApprovals ?? wa.pending_approvals;
         const rawCaps = wa.harnessCapabilities ?? wa.harness_capabilities;
         normalized.watchAttached = {
+          deliveryQueue: normalizeDeliveryQueue(wa.deliveryQueue ?? wa.delivery_queue),
           ...wa,
           daemonEpoch: String(wa.daemonEpoch ?? wa.daemon_epoch ?? ''),
           latestSeq: String(wa.latestSeq ?? wa.latest_seq ?? '0'),
@@ -1486,20 +1488,16 @@ export function normalizeSessionServerFrame(
         };
       } else if (camelKey === 'queueUpdated') {
         const qObj = val as Record<string, unknown>;
-        const rawSteer = qObj.steering;
-        const rawFollow = qObj.followUp ?? qObj.follow_up;
-        normalized.queueUpdated = {
-          steering: Array.isArray(rawSteer)
-            ? rawSteer.filter((v): v is string => typeof v === 'string')
-            : [],
-          followUp: Array.isArray(rawFollow)
-            ? rawFollow.filter((v): v is string => typeof v === 'string')
-            : [],
-        };
+        const queue = normalizeDeliveryQueue(qObj);
+        normalized.queueUpdated = queue && (queue.paused || queue.deliveryId ||
+          queue.deliveryState || queue.reason || queue.followUpIds.length)
+          ? queue : { steering: queue?.steering ?? [], followUp: queue?.followUp ?? [] };
       } else if (camelKey === 'userTurnCommitted') {
         const utc = val as Record<string, unknown>;
+        const sourceIds = utc.sourceDeliveryIds ?? utc.source_delivery_ids;
         normalized.userTurnCommitted = {
           ...utc,
+          sourceDeliveryIds: Array.isArray(sourceIds) ? sourceIds : [],
           messageId: String(utc.messageId ?? utc.message_id ?? ''),
           clientCmdId: String(utc.clientCmdId ?? utc.client_cmd_id ?? ''),
           clientId: String(utc.clientId ?? utc.client_id ?? ''),

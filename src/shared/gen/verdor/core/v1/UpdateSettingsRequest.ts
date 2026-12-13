@@ -14,6 +14,8 @@ export interface UpdateSettingsRequest {
   'updateChannel'?: (string);
   'maxRollbackCheckpoints'?: (number);
   'allowBrowserInternalCookies'?: (boolean);
+  'mergeSteering'?: (boolean);
+  'mergeFollowUp'?: (boolean);
   '_defaultProvider'?: "defaultProvider";
   '_defaultModel'?: "defaultModel";
   '_defaultThinkingLevel'?: "defaultThinkingLevel";
@@ -24,6 +26,8 @@ export interface UpdateSettingsRequest {
   '_updateChannel'?: "updateChannel";
   '_maxRollbackCheckpoints'?: "maxRollbackCheckpoints";
   '_allowBrowserInternalCookies'?: "allowBrowserInternalCookies";
+  '_mergeSteering'?: "mergeSteering";
+  '_mergeFollowUp'?: "mergeFollowUp";
 }
 
 export interface UpdateSettingsRequest__Output {
@@ -38,6 +42,8 @@ export interface UpdateSettingsRequest__Output {
   'updateChannel'?: (string);
   'maxRollbackCheckpoints'?: (number);
   'allowBrowserInternalCookies'?: (boolean);
+  'mergeSteering'?: (boolean);
+  'mergeFollowUp'?: (boolean);
   '_defaultProvider'?: "defaultProvider";
   '_defaultModel'?: "defaultModel";
   '_defaultThinkingLevel'?: "defaultThinkingLevel";
@@ -48,4 +54,6 @@ export interface UpdateSettingsRequest__Output {
   '_updateChannel'?: "updateChannel";
   '_maxRollbackCheckpoints'?: "maxRollbackCheckpoints";
   '_allowBrowserInternalCookies'?: "allowBrowserInternalCookies";
+  '_mergeSteering'?: "mergeSteering";
+  '_mergeFollowUp'?: "mergeFollowUp";
 }

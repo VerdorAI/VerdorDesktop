@@ -111,6 +111,8 @@ function makeConfigSummary(instructionPath: string): GetConfigSummaryResponse__O
     bambooCapabilities: null,
     updateChannel: '',
     allowRemoteUpdate: false,
+    mergeSteering: false,
+    mergeFollowUp: false,
     maxRollbackCheckpoints: 20,
     allowBrowserInternalCookies: false,
     customAcpProviders: [],

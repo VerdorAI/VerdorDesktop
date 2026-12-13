@@ -132,6 +132,7 @@ function resolveDisplayName(harness?: HarnessInfo__Output | null): string {
 function defaultCapabilitiesForKind(kind?: HarnessKind | string): HarnessCapabilities__Output {
   if (kind === 'HARNESS_KIND_BAMBOO') {
     return {
+      daemonFollowUp: false,
       supportsSteer: true,
       supportsFollowUp: true,
       supportsApprovalRewrite: true,
@@ -149,6 +150,7 @@ function defaultCapabilitiesForKind(kind?: HarnessKind | string): HarnessCapabil
     };
   }
   return {
+    daemonFollowUp: false,
     supportsSteer: false,
     supportsFollowUp: false,
     supportsApprovalRewrite: false,

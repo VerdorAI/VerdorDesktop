@@ -277,11 +277,13 @@ export interface SendSessionCommandInput {
   };
   /** 在当前轮次运行中注入纠偏引导文本（需 Harness 支持 `supportsSteer`）。 */
   steer?: {
+    expectedTurnId?: string;
     /** 注入的引导指令文本。 */
     text: string;
   };
   /** 在当前轮次结束后追加跟进输入（需 Harness 支持 `supportsFollowUp`）。 */
   followUp?: {
+    expectedTurnId?: string;
     /** 追加的后续输入文本。 */
     text: string;
   };
@@ -383,6 +385,7 @@ export function normalizeHarnessCapabilities(
   if (!raw || typeof raw !== 'object') return null;
   const rec = raw as Record<string, unknown>;
   return {
+    daemonFollowUp: (rec.daemonFollowUp ?? rec.daemon_follow_up) === true,
     supportsSteer: Boolean(rec.supportsSteer ?? rec.supports_steer),
     supportsFollowUp: Boolean(rec.supportsFollowUp ?? rec.supports_follow_up),
     supportsApprovalRewrite: Boolean(rec.supportsApprovalRewrite ?? rec.supports_approval_rewrite),
@@ -601,6 +604,23 @@ export function normalizeSessionForkPoint(
     text: String(rec.text ?? ''),
     timestampUnixMs: String(rec.timestampUnixMs ?? rec.timestamp_unix_ms ?? '0'),
     isActiveLeaf: Boolean(rec.isActiveLeaf ?? rec.is_active_leaf),
+  };
+}
+
+/** 统一 Watch、快照及增量帧的队列字段；不得按原文去重。 */
+export function normalizeDeliveryQueue(raw: unknown): QueueUpdatedEvent__Output | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const q = raw as Record<string, unknown>;
+  const strings = (value: unknown) => Array.isArray(value)
+    ? value.filter((v): v is string => typeof v === 'string') : [];
+  return {
+    steering: strings(q.steering),
+    followUp: strings(q.followUp ?? q.follow_up),
+    paused: q.paused === true,
+    deliveryId: String(q.deliveryId ?? q.delivery_id ?? ''),
+    deliveryState: String(q.deliveryState ?? q.delivery_state ?? ''),
+    reason: String(q.reason ?? ''),
+    followUpIds: strings(q.followUpIds ?? q.follow_up_ids),
   };
 }
 

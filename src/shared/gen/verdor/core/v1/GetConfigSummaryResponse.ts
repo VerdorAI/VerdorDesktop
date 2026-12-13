@@ -26,6 +26,8 @@ export interface GetConfigSummaryResponse {
   'maxRollbackCheckpoints'?: (number);
   'allowBrowserInternalCookies'?: (boolean);
   'customAcpProviders'?: (_verdor_core_v1_CustomAcpProviderSummary)[];
+  'mergeSteering'?: (boolean);
+  'mergeFollowUp'?: (boolean);
 }
 
 export interface GetConfigSummaryResponse__Output {
@@ -48,4 +50,6 @@ export interface GetConfigSummaryResponse__Output {
   'maxRollbackCheckpoints': (number);
   'allowBrowserInternalCookies': (boolean);
   'customAcpProviders': (_verdor_core_v1_CustomAcpProviderSummary__Output)[];
+  'mergeSteering': (boolean);
+  'mergeFollowUp': (boolean);
 }

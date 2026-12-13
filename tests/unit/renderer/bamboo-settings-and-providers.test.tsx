@@ -133,6 +133,8 @@ function makeSummary(
     },
     updateChannel: overrides.updateChannel ?? '',
     allowRemoteUpdate: overrides.allowRemoteUpdate ?? false,
+    mergeSteering: false,
+    mergeFollowUp: false,
     maxRollbackCheckpoints: 20,
     allowBrowserInternalCookies: overrides.allowBrowserInternalCookies ?? false,
     customAcpProviders: overrides.customAcpProviders ?? [],

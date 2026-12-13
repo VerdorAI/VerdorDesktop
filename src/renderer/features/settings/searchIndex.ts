@@ -571,6 +571,14 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchItem[] = Object.freez
 
   // 08. 对话、回退与隐私
   {
+    id: 'conversation-message-queues',
+    sectionId: 'conversations',
+    rowId: 'settings-row-message-queues',
+    title: '消息队列',
+    description: '分别设置插队和排队消息的处理方式',
+    keywords: ['插队', '排队', '逐条', '合并', 'steering', 'follow-up'],
+  },
+  {
     id: 'harnesses-rollback-retention',
     sectionId: 'conversations',
     rowId: 'settings-row-rollback-retention',

@@ -170,7 +170,7 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
   onSelectProvider,
   onForkToWelcome,
   onOpenSettings,
-  configOptions,
+  configOptions: allConfigOptions,
   fallbackModelLabel,
   onChangeOption,
   defaultOpen = false,
@@ -181,6 +181,10 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
   const [open, setOpen] = React.useState(defaultOpen);
   const [previewProviderId, setPreviewProviderId] = React.useState<string | null>(null);
   const [activePane, setActivePane] = React.useState<'providers' | 'models'>('models');
+  const configOptions = React.useMemo(
+    () => allConfigOptions.filter((option) => !/^merge[_-]?(steering|follow[_-]?up)$/i.test(option.id)),
+    [allConfigOptions],
+  );
   const [busyOptionId, setBusyOptionId] = React.useState<string | null>(null);
   const [errorText, setErrorText] = React.useState<string | null>(null);
   const [query, setQuery] = React.useState('');

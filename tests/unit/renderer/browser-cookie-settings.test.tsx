@@ -74,6 +74,8 @@ function makeSummary(
     bambooCapabilities: null,
     updateChannel: 'stable',
     allowRemoteUpdate: false,
+    mergeSteering: overrides.mergeSteering ?? false,
+    mergeFollowUp: overrides.mergeFollowUp ?? false,
     maxRollbackCheckpoints: 20,
     allowBrowserInternalCookies: overrides.allowBrowserInternalCookies ?? false,
     customAcpProviders: overrides.customAcpProviders ?? [],
@@ -93,6 +95,52 @@ afterEach(() => {
   useBrowserStore.getState().reset();
   useConnectionStore.getState().reset();
   vi.restoreAllMocks();
+});
+
+describe('消息队列设置', () => {
+  it('逐条为默认值，单字段保存，失败恢复，重新打开读取设备配置', async () => {
+    let stored = makeSummary();
+    const updateSettings = vi.fn(async (patch: { mergeSteering?: boolean; mergeFollowUp?: boolean }) => {
+      stored = { ...stored, ...patch };
+      return stored;
+    });
+    const getConfigSummary = vi.fn(async () => stored);
+    setVerdorClientForTests({ getConfigSummary, updateSettings } as unknown as VerdorClient);
+    useConnectionStore.setState({
+      connection: { ...useConnectionStore.getState().connection, status: 'connected' },
+    });
+    let harness = mountHookHarness(hookBridge, ConversationsPrivacySection, {});
+    const control = (title: string) =>
+      findElement(harness.getTree(), (el) => el.props.ariaLabel === title)!.props;
+    const modes = () => [control('插队消息').value, control('排队消息').value];
+    const refresh = async () => {
+      await flushMicrotasks();
+      harness.rerender();
+    };
+    await refresh();
+    expect(modes()).toEqual(['single', 'single']);
+    (control('插队消息').onChange as (mode: string) => void)('merge');
+    await refresh();
+    expect(updateSettings).toHaveBeenLastCalledWith({ mergeSteering: true });
+    expect(modes()).toEqual(['merge', 'single']);
+    (control('排队消息').onChange as (mode: string) => void)('merge');
+    await refresh();
+    expect(updateSettings).toHaveBeenLastCalledWith({ mergeFollowUp: true });
+    expect(modes()).toEqual(['merge', 'merge']);
+    updateSettings.mockRejectedValueOnce(new Error('offline'));
+    (control('插队消息').onChange as (mode: string) => void)('single');
+    harness.rerender();
+    expect(modes()).toEqual(['single', 'merge']);
+    await refresh();
+    expect(updateSettings).toHaveBeenLastCalledWith({ mergeSteering: false });
+    expect(modes()).toEqual(['merge', 'merge']);
+    harness.unmount();
+    stored = makeSummary({ mergeFollowUp: true });
+    harness = mountHookHarness(hookBridge, ConversationsPrivacySection, {});
+    await refresh();
+    expect(modes()).toEqual(['single', 'merge']);
+    harness.unmount();
+  });
 });
 
 describe('内置浏览器共享 Cookie 可开关设置与原生视图', () => {

@@ -402,9 +402,9 @@ export class SessionRpcService {
           : {}),
       };
     } else if (req.steer) {
-      payload.steer = { text: req.steer.text };
+      payload.steer = { ...req.steer };
     } else if (req.followUp) {
-      payload.followUp = { text: req.followUp.text };
+      payload.followUp = { ...req.followUp };
     } else if (req.interrupt) {
       payload.interrupt = {
         turnId: req.interrupt.turnId ?? '',

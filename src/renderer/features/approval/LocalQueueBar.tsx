@@ -51,6 +51,8 @@ export interface UseSessionLocalQueueOptions {
   readonly lastTurnTerminalStatus?: LocalQueueTurnTerminalStatus;
   /** 当前是否存在未决审批、问询或授权阻塞（阻塞时自动暂停队列）。 */
   readonly hasBlockingGate: boolean;
+  /** 服务端接管后，本机旧草稿只允许取回编辑。 */
+  readonly daemonFollowUp?: boolean;
   /** 当前会话是否处于错误态（出错时自动暂停队列防止连续误发）。 */
   readonly hasError: boolean;
   /** 本轮正常结束后自动或手动恢复触发续发队首条目的回调。 */
@@ -161,11 +163,13 @@ export function useSessionLocalQueue({
   sessionId,
   isTurnRunning,
   lastTurnTerminalStatus = null,
-  hasBlockingGate,
+  hasBlockingGate: blocked,
+  daemonFollowUp = false,
   hasError,
   onDispatchItem,
   storage,
 }: UseSessionLocalQueueOptions): UseSessionLocalQueueResult {
+  const hasBlockingGate = blocked || daemonFollowUp;
   const normalizedSessionId = (sessionId || '').trim();
   const activeSessionIdRef = React.useRef(normalizedSessionId);
   const dispatchGenRef = React.useRef(0);
@@ -297,12 +301,14 @@ export function useSessionLocalQueue({
     }
 
     if (items.length === 0) return;
-    if (hasBlockingGate) {
+    if (daemonFollowUp) {
+      pauseAll('restored_after_reload');
+    } else if (hasBlockingGate) {
       pauseAll('approval');
     } else if (hasError && !errorAcknowledgedRef.current) {
       pauseAll('error');
     }
-  }, [hasBlockingGate, hasError, items.length, pauseAll]);
+  }, [daemonFollowUp, hasBlockingGate, hasError, items.length, pauseAll]);
 
   const dispatchHeadIfReady = React.useCallback(
     (

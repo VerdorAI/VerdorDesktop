@@ -998,6 +998,15 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   },
 
   sendCommand: async (req) => {
+    // 先于 RPC 登记原文：queueUpdated 可能先于 ACK 到达，不能被迟到的 ACK 覆盖。
+    const command = req.steer ?? req.followUp;
+    const id = req.clientCmdId;
+    if (id && command?.expectedTurnId && get().activeSessionId === req.sessionId) {
+      const view = get().view;
+      const deliveryDrafts = new Map(view.deliveryDrafts);
+      deliveryDrafts.set(id, { text: command.text });
+      set({ view: { ...view, deliveryDrafts } });
+    }
     set({ sendingCommand: true });
     try {
       const response = await getVerdorClient().sendSessionCommand(req);
@@ -1027,14 +1036,19 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   clearRemoteQueue: async (targetSessionId) => {
     const sessionId = targetSessionId ?? get().activeSessionId;
     if (!sessionId) return null;
+    const before = get().view.remoteQueue;
     const res = await getVerdorClient().sendSessionCommand({
       sessionId,
       clearQueue: {},
     });
+    if (res.status === 'COMMAND_ACK_STATUS_REJECTED') {
+      throw new Error(res.message || '取回失败');
+    }
     const steering = Array.isArray(res.clearedSteering) ? [...res.clearedSteering] : [];
     const followUp = Array.isArray(res.clearedFollowUp) ? [...res.clearedFollowUp] : [];
     set((prev) => {
-      if (prev.activeSessionId !== sessionId) return prev;
+      if (prev.activeSessionId !== sessionId || prev.view.remoteQueue !== before ||
+          prev.view.capabilities?.daemonFollowUp) return prev;
       return {
         view: {
           ...prev.view,
@@ -1300,7 +1314,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   applySnapshotRefresh: (payload) => {
     if (payload.sessionId !== get().activeSessionId) return;
     get().flushPendingFrames();
-    const hydrated = hydrateSessionSnapshot(payload.snapshot);
+    const hydrated = hydrateSessionSnapshot(payload.snapshot, get().view.deliveryDrafts);
     const message =
       payload.reason === 'stream_gap'
         ? '连接曾发生丢帧，已从快照同步最新状态'

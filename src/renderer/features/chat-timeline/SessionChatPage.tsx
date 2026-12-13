@@ -214,6 +214,10 @@ export function SessionChatPage({
   const activeTurnStatus = useSessionStore((s) => s.activeTurn?.status ?? null);
   const lastError = useSessionStore((s) => s.view.lastError);
   const remoteQueue = useSessionStore((s) => s.view.remoteQueue);
+  const deliveryDrafts = useSessionStore((s) => s.view.deliveryDrafts);
+  const daemonFollowUp = useSessionStore((s) =>
+    (s.view.capabilities ?? s.view.session?.harnessCapabilities)?.daemonFollowUp === true,
+  );
   const clearRemoteQueue = useSessionStore((s) => s.clearRemoteQueue);
   const consumeForkDraftPrompt = useSessionStore((s) => s.consumeForkDraftPrompt);
   const redoSessionAction = useSessionStore((s) => s.redoSession);
@@ -467,6 +471,7 @@ export function SessionChatPage({
     lastTurnTerminalStatus,
     hasBlockingGate,
     hasError: Boolean(lastError),
+    daemonFollowUp,
     onDispatchItem: handleDispatchQueuedItem,
   });
 
@@ -484,7 +489,8 @@ export function SessionChatPage({
   const handleEditQueuedItem = React.useCallback(
     (item: PersistedLocalQueueItem) => {
       localQueue.remove(item.id);
-      const restored = item.markup || item.plainText;
+      const restored = [latestLocalDraftRef.current, item.markup || item.plainText]
+        .filter(Boolean).join('\n\n');
       if (sessionKey && !isControlledDraft) {
         draftBySessionRef.current.set(sessionKey, restored);
       }
@@ -514,11 +520,10 @@ export function SessionChatPage({
         return;
       }
       const combinedCleared = [...cleared.steering, ...cleared.followUp]
-        .map((item) => item.trim())
         .filter(Boolean)
         .join('\n\n');
       if (combinedCleared) {
-        const existingDraft = latestLocalDraftRef.current.trim();
+        const existingDraft = latestLocalDraftRef.current;
         const nextDraft = existingDraft ? `${existingDraft}\n\n${combinedCleared}` : combinedCleared;
         if (sessionKey && !isControlledDraft) {
           draftBySessionRef.current.set(sessionKey, nextDraft);
@@ -530,7 +535,7 @@ export function SessionChatPage({
         }
         onDraftMarkupChangeRef.current?.(nextDraft);
       }
-      pushToast('已清空待发队列并回填至输入框');
+      pushToast(combinedCleared ? '已将取回的消息追加到输入框' : '没有可取回的消息，请核对投递状态');
     } catch (err) {
       if (
         mountedRef.current &&
@@ -689,7 +694,23 @@ export function SessionChatPage({
   const hasLocalQueue = localQueue.items.length > 0;
   const remoteSteering = remoteQueue?.steering ?? [];
   const remoteFollowUp = remoteQueue?.followUp ?? [];
-  const hasRemoteQueue = remoteSteering.length > 0 || remoteFollowUp.length > 0;
+  const recoverable = Array.from(deliveryDrafts ?? []).filter(([, draft]) => draft.state);
+  const canRetrieve = remoteSteering.length > 0 || remoteFollowUp.length > 0 || remoteQueue?.paused;
+  const deliveryLabel: Record<string, string> = {
+    pending: '已受理，等待发送', dispatching: '投递中', accepted: '已投递',
+    rejected: '未发送', unknown: '投递结果未知，请核对后再发送', cleared: '已清空',
+  };
+  const statusLabel = deliveryLabel[remoteQueue?.deliveryState ?? ''];
+  const hasRemoteQueue = canRetrieve || recoverable.length > 0 ||
+    remoteQueue?.deliveryState === 'pending' || remoteQueue?.deliveryState === 'dispatching' ||
+    remoteQueue?.deliveryState === 'unknown' || remoteQueue?.deliveryState === 'rejected';
+  const lastAcceptedRef = React.useRef('');
+  React.useEffect(() => {
+    if (remoteQueue?.deliveryState !== 'accepted' || !remoteQueue.deliveryId) return;
+    if (lastAcceptedRef.current === remoteQueue.deliveryId) return;
+    lastAcceptedRef.current = remoteQueue.deliveryId;
+    pushToast('消息已投递');
+  }, [remoteQueue, pushToast]);
   const sessionRedoCount = Number(sessionSummary?.redoCount ?? 0) || 0;
   const supportsAnyRollback = Boolean(
     sessionSummary?.harnessCapabilities?.supportsConversationRollback ||
@@ -767,7 +788,10 @@ export function SessionChatPage({
           >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 font-medium text-foreground">
-                <span>等待发送</span>
+                <span role="status">
+                  {remoteQueue?.paused ? '已暂停 · ' : ''}{statusLabel || '等待发送'}
+                  {remoteQueue?.reason ? `：${remoteQueue.reason}` : ''}
+                </span>
                 <span className="font-mono text-[11px] text-muted-foreground tabular">
                   {remoteSteering.length + remoteFollowUp.length} 条
                 </span>
@@ -775,14 +799,20 @@ export function SessionChatPage({
               <button
                 type="button"
                 data-slot="remote-queue-clear-btn"
-                disabled={clearingRemoteQueue}
+                disabled={clearingRemoteQueue || !canRetrieve}
                 onClick={() => void handleClearRemoteQueue()}
                 className="rounded-sm px-2 py-0.5 text-[11px] font-medium text-primary tx-fast select-none hover:bg-primary/10 disabled:opacity-55 cursor-pointer"
               >
-                {clearingRemoteQueue ? '清空中…' : '清空并编辑'}
+                {clearingRemoteQueue ? '取回中…' : remoteQueue?.paused ? '取回并编辑' : '清空并编辑'}
               </button>
             </div>
             <div className="space-y-1 text-[11.5px] text-muted-foreground">
+              {recoverable.map(([id, draft]) => (
+                <div key={id} role="alert" className="whitespace-pre-wrap break-words select-text">
+                  {draft.state === 'unknown' ? '结果未知，请勿重复发送' : '未发送'}
+                  {draft.reason ? `（${draft.reason}）` : ''}：{draft.text}
+                </div>
+              ))}
               {remoteSteering.map((text, idx) => (
                 <div key={`steer-${idx}`} className="flex items-baseline gap-1.5 truncate">
                   <span className="shrink-0 rounded bg-amber/12 px-1 py-0.5 text-[10px] font-medium text-amber">
@@ -805,7 +835,7 @@ export function SessionChatPage({
         {hasLocalQueue ? (
           <LocalQueueBar
             items={localQueue.items}
-            onResume={localQueue.resume}
+            onResume={daemonFollowUp ? undefined : localQueue.resume}
             onEditItem={handleEditQueuedItem}
             onMoveUpItem={localQueue.moveUp}
             onRemoveItem={localQueue.remove}

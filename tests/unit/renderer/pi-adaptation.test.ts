@@ -496,18 +496,27 @@ describe('Pi 1.7.0 full adaptation (Wave 2A)', () => {
     expect(hoverHtml).toContain('原始 Pi 设计探讨');
 
     let view = createEmptySessionViewState();
+    const queueDefaults = {
+      paused: false,
+      deliveryId: '',
+      deliveryState: '',
+      reason: '',
+      followUpIds: [],
+    };
     view = applySessionFrame(
       view,
       makeFrame({
         seq: '2',
         event: 'queueUpdated',
         queueUpdated: {
+          ...queueDefaults,
           steering: ['优先排查测试'],
           followUp: ['顺便生成报告'],
         },
       }),
     );
     expect(view.remoteQueue).toEqual({
+      ...queueDefaults,
       steering: ['优先排查测试'],
       followUp: ['顺便生成报告'],
     });
@@ -518,11 +527,12 @@ describe('Pi 1.7.0 full adaptation (Wave 2A)', () => {
         seq: '3',
         event: 'queueUpdated',
         queueUpdated: {
+          ...queueDefaults,
           steering: [],
           followUp: [],
         },
       }),
     );
-    expect(view.remoteQueue).toEqual({ steering: [], followUp: [] });
+    expect(view.remoteQueue).toEqual({ ...queueDefaults, steering: [], followUp: [] });
   });
 });

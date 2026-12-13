@@ -9,6 +9,7 @@ export interface UserTurnCommittedEvent {
   'prompt'?: (string);
   'mentions'?: (string)[];
   'attachments'?: (_verdor_core_v1_AttachmentContentBlock)[];
+  'sourceDeliveryIds'?: (string)[];
 }
 
 export interface UserTurnCommittedEvent__Output {
@@ -18,4 +19,5 @@ export interface UserTurnCommittedEvent__Output {
   'prompt': (string);
   'mentions': (string)[];
   'attachments': (_verdor_core_v1_AttachmentContentBlock__Output)[];
+  'sourceDeliveryIds': (string)[];
 }

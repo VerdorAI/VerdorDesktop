@@ -1380,7 +1380,9 @@ export function ComposerBar({
         ? capabilitySummary.features.steer.supported ||
           capabilitySummary.features.followUp.supported
           ? runningMode === 'steer'
-            ? '输入 Steer 纠偏指令实时插队，或按 Esc 中断当前轮次…'
+            ? capabilitySummary.features.steer.supported
+              ? '输入 Steer 纠偏指令实时插队，或按 Esc 中断当前轮次…'
+              : '当前不支持同轮纠偏，可手动选择 FollowUp 追问…'
             : '输入 FollowUp 追问内容，将在本轮结束后自动接续…'
           : 'AI 正在输出，输入内容将进入本机待发暂存队列（支持光标处 @ / #）…'
         : '继续对话，键入 @ 在光标处引用文件/对话、# 插件实体、/ 指令或 Skill…');

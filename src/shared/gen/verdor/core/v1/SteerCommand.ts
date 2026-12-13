@@ -3,8 +3,10 @@
 
 export interface SteerCommand {
   'text'?: (string);
+  'expectedTurnId'?: (string);
 }
 
 export interface SteerCommand__Output {
   'text': (string);
+  'expectedTurnId': (string);
 }

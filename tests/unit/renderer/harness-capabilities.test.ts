@@ -154,6 +154,7 @@ describe('entities/harness/capabilities honest degradation & matrix', () => {
     // 验证直接传入原始能力位图（无外层 HarnessInfo 元信息）的评估回退行为
     const rawEval = evaluateHarnessFeature(
       {
+        daemonFollowUp: false,
         supportsSteer: false,
         supportsFollowUp: false,
         supportsApprovalRewrite: false,

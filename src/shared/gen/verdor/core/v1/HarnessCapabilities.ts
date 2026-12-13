@@ -16,6 +16,7 @@ export interface HarnessCapabilities {
   'supportsQueueControl'?: (boolean);
   'supportsStructuredUiPrompt'?: (boolean);
   'supportsConversationRollback'?: (boolean);
+  'daemonFollowUp'?: (boolean);
 }
 
 export interface HarnessCapabilities__Output {
@@ -33,4 +34,5 @@ export interface HarnessCapabilities__Output {
   'supportsQueueControl': (boolean);
   'supportsStructuredUiPrompt': (boolean);
   'supportsConversationRollback': (boolean);
+  'daemonFollowUp': (boolean);
 }

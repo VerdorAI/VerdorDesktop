@@ -16,6 +16,7 @@ import {
   normalizeDeleteCustomAcpProviderResponse,
   normalizeDeleteModelProviderResponse,
   normalizeDeleteProviderAuthResponse,
+  normalizeDeliveryQueue,
   normalizeExternalSubagentSnapshots,
   normalizeFetchProviderModelsResponse,
   normalizeHarnessCapabilities,
@@ -259,6 +260,9 @@ export function normalizeConnectSessionSnapshot(
   return {
     session: res.session ? normalizeConnectSessionSummary(res.session) : null,
     messages: Array.isArray(res.messages) ? res.messages : [],
+    deliveryQueue: normalizeDeliveryQueue(
+      res.deliveryQueue ?? (res as Record<string, unknown>).delivery_queue,
+    ),
     recentEvents: Array.isArray(res.recentEvents)
       ? res.recentEvents.map((ev) => normalizeSessionServerFrame(ev))
       : [],
@@ -1204,6 +1208,8 @@ export async function updateSettingsViaConnect(
     ...(req.hubEndpoint !== undefined ? { hubEndpoint: req.hubEndpoint } : {}),
     ...(req.socketPath !== undefined ? { socketPath: req.socketPath } : {}),
     ...(req.updateChannel !== undefined ? { updateChannel: req.updateChannel } : {}),
+    ...(req.mergeSteering !== undefined ? { mergeSteering: req.mergeSteering } : {}),
+    ...(req.mergeFollowUp !== undefined ? { mergeFollowUp: req.mergeFollowUp } : {}),
     ...(req.maxRollbackCheckpoints !== undefined
       ? { maxRollbackCheckpoints: req.maxRollbackCheckpoints }
       : {}),

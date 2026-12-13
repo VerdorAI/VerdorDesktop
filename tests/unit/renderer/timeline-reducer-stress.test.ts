@@ -296,6 +296,7 @@ describe('500fps textDelta micro-batch stress test (<= 65 flushes/s, 0 lost char
 
     // 预填充 1 个已提交历史轮次，验证高频流式写入不会重建历史数组引用
     const initialView = hydrateSessionSnapshot({
+      deliveryQueue: null,
       session: makeSessionSummary({
         sessionId: 'sess-stress',
         latestSeq: '1',

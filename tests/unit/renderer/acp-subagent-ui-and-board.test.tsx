@@ -273,6 +273,7 @@ describe('ACP SubAgent 分类、状态归约、时间线与实况看板协同', 
 
     // 4. 验证快照水合也能完整恢复 externalSubagents
     const snapRes: GetSessionSnapshotResponse__Output = {
+      deliveryQueue: null,
       session: makeParentSession(),
       messages: [],
       recentEvents: [],
@@ -1028,6 +1029,7 @@ describe('ACP SubAgent 分类、状态归约、时间线与实况看板协同', 
   it('BUG 0040 回归：快照重水合还原已完成历史轮次的 SubAgent 时间线，且 L3 运行中 toolCallDelta 实时渲染', () => {
     // 1. 快照重水合（已提交历史轮次 + 归并的历史子代理帧）
     const snapRes: GetSessionSnapshotResponse__Output = {
+      deliveryQueue: null,
       session: {
         ...makeParentSession(),
         turnStatus: 'TURN_STATUS_COMPLETED',

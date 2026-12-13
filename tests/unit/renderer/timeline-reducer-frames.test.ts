@@ -28,6 +28,7 @@ afterEach(() => {
 describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
   it('hydrates historical committedTurns separately from a running activeTurn', () => {
     const snapshot: GetSessionSnapshotResponse__Output = {
+      deliveryQueue: null,
       session: makeSessionSummary({
         latestSeq: '5',
         activeTurnId: 'turn-2',
@@ -108,6 +109,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
 
   it('sorts out-of-order recentEvents by BigInt seq during empty-message hydration and drops stale live seqs', () => {
     const snapshot: GetSessionSnapshotResponse__Output = {
+      deliveryQueue: null,
       session: makeSessionSummary({ latestSeq: '0', turnStatus: 'TURN_STATUS_RUNNING' }),
       latestSeq: '0',
       messages: [],
@@ -154,6 +156,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
 
   it('preserves strict === reference identity for committedTurns while activeTurn streams deltas', () => {
     let state = hydrateSessionSnapshot({
+      deliveryQueue: null,
       session: makeSessionSummary({ latestSeq: '5', activeTurnId: '', turnStatus: 'TURN_STATUS_COMPLETED' }),
       latestSeq: '5',
       pendingApprovals: [],
@@ -194,6 +197,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
         turnId: 'turn-2',
         event: 'userTurnCommitted',
         userTurnCommitted: {
+          sourceDeliveryIds: [],
           messageId: 'u2',
           prompt: '开始第二轮',
           clientId: 'c1',
@@ -383,6 +387,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
         seq: '2',
         event: 'watchAttached',
         watchAttached: {
+          deliveryQueue: null,
           daemonEpoch: 'epoch-acp',
           latestSeq: '2',
           replayFromSeq: '2',
@@ -576,6 +581,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
 
   it('restores active-turn tools from recentEvents when messages already contain historical turns and current user prompt (BUG 0011)', () => {
     const snapshot: GetSessionSnapshotResponse__Output = {
+      deliveryQueue: null,
       session: makeSessionSummary({
         latestSeq: '15',
         activeTurnId: 'turn-2',
@@ -636,6 +642,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
           turnId: 'turn-2',
           event: 'userTurnCommitted',
           userTurnCommitted: {
+            sourceDeliveryIds: [],
             messageId: 'm3',
             clientCmdId: 'cmd-2',
             clientId: 'cli-1',
@@ -731,6 +738,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
 
   it('prepends older lazy-loaded messages and merges split boundary turns without duplicates', () => {
     const initialSnapshot: GetSessionSnapshotResponse__Output = {
+      deliveryQueue: null,
       session: makeSessionSummary({ latestSeq: '10', turnStatus: 'TURN_STATUS_COMPLETED' }),
       latestSeq: '10',
       pendingApprovals: [],

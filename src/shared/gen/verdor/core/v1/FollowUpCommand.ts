@@ -3,8 +3,10 @@
 
 export interface FollowUpCommand {
   'text'?: (string);
+  'expectedTurnId'?: (string);
 }
 
 export interface FollowUpCommand__Output {
   'text': (string);
+  'expectedTurnId': (string);
 }
