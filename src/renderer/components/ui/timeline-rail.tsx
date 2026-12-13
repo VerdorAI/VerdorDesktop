@@ -185,7 +185,12 @@ export const TimelineCollapsibleGroup = React.forwardRef<
         data-collapsed={collapsed ? 'true' : 'false'}
         className={cn('flex flex-col', className)}
       >
-        <div className={cn('flex gap-3', sticky && !collapsed && 'sticky top-0 z-10 bg-background')}>
+        <div
+          className={cn(
+            'flex gap-3',
+            sticky && !collapsed && 'sticky top-0 z-[var(--z-local-float)]',
+          )}
+        >
           <TimelineRailLayout
             showConnector={showHeaderConnector}
             connectorSpacing="compact"
