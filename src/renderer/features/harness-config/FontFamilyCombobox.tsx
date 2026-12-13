@@ -12,9 +12,10 @@
 import * as React from 'react';
 import { Popover } from '@base-ui/react/popover';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { AlertCircle, Check, ChevronDown, Search } from 'lucide-react';
+import { AlertCircle, Check, ChevronDown } from 'lucide-react';
 import { sanitizeSystemFontFamily } from '@shared/font-sanitize';
 import type { FontPreferenceValue } from '@shared/types/preferences';
+import { PopoverSearchRow } from '@/components/ui/headless-popover';
 import {
   checkFontAvailability,
   discoverSystemFonts,
@@ -344,27 +345,19 @@ export function FontFamilyCombobox({
           >
             <Popover.Popup
               data-slot={dataSlot ? `${dataSlot}-popover` : 'font-combobox-popover'}
-              className="popover-glass verdor-baseui-popup w-[312px] overflow-hidden rounded-xl border border-border text-popover-foreground outline-none"
+              className="popover-glass verdor-baseui-popup w-[312px] overflow-hidden rounded-xl border border-[var(--popover-border)] p-1.5 text-popover-foreground outline-none select-none"
             >
-              {/* 顶部搜索过滤框 */}
-              <div className="flex items-center gap-2 border-b border-border px-2.5 py-2">
-                <Search
-                  className="size-3.5 shrink-0 text-muted-foreground"
-                  strokeWidth={1.75}
-                  aria-hidden="true"
-                />
-                <input
-                  type="text"
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                  placeholder="搜索推荐预设或本机字体…"
-                  aria-label="搜索字体"
-                  data-slot="font-combobox-search"
-                  className="w-full bg-transparent text-[12.5px] text-foreground placeholder:text-muted-foreground outline-none"
-                />
-              </div>
+              {/* 顶部内嵌柔底搜索行（零全宽横线） */}
+              <PopoverSearchRow
+                value={query}
+                onChange={setQuery}
+                placeholder="搜索推荐预设或本机字体…"
+                ariaLabel="搜索字体"
+                clearAriaLabel="清空字体搜索"
+                inputDataSlot="font-combobox-search"
+              />
 
-              <div className="max-h-[340px] overflow-y-auto p-1.5" role="listbox" aria-label={ariaLabel}>
+              <div className="mt-1 max-h-[340px] overflow-y-auto" role="listbox" aria-label={ariaLabel}>
                 {/* 推荐预设分组 */}
                 {showDefaultOption || filteredPresets.length > 0 ? (
                   <div className="space-y-0.5 pb-1.5">

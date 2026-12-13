@@ -266,8 +266,8 @@ export const SessionDetailHoverCard: React.FC<SessionDetailHoverCardProps> = ({
               ) : null}
             </div>
 
-            {/* 关联项目完整列表 */}
-            <div className="mt-3 space-y-1.5 border-t border-border/80 pt-2.5">
+            {/* 关联项目完整列表（留白自然区隔，零 border-t 横线） */}
+            <div className="mt-3.5 space-y-1.5">
               <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
                 <span>关联项目</span>
                 {mounts.length > 0 ? (
@@ -302,7 +302,7 @@ export const SessionDetailHoverCard: React.FC<SessionDetailHoverCardProps> = ({
                           <span className="truncate font-medium">{label}</span>
                         </span>
                         {mount.activeWorktreeBranch ? (
-                          <span className="inline-flex max-w-[110px] shrink-0 items-center gap-0.5 truncate rounded-sm border border-border/70 bg-background/75 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                          <span className="inline-flex max-w-[110px] shrink-0 items-center gap-0.5 truncate rounded-sm bg-background/80 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
                             <GitBranch className="size-2.5 shrink-0" strokeWidth={1.75} />
                             <span className="truncate">{mount.activeWorktreeBranch}</span>
                           </span>
@@ -314,8 +314,8 @@ export const SessionDetailHoverCard: React.FC<SessionDetailHoverCardProps> = ({
               )}
             </div>
 
-            {/* 全部标签完整列表（含独立 AI 标注来源呈现） */}
-            <div className="mt-3 space-y-1.5 border-t border-border/80 pt-2.5">
+            {/* 全部标签完整列表（含独立 AI 标注来源呈现，留白自然区隔） */}
+            <div className="mt-3.5 space-y-1.5">
               <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
                 <span>标签</span>
                 {tags.length > 0 ? (
@@ -369,8 +369,8 @@ export const SessionDetailHoverCard: React.FC<SessionDetailHoverCardProps> = ({
 
             {open && !isBlocked && <SessionRecapCard session={session} preview />}
 
-            {/* 底部：模型名称 + 「编辑对话…」快捷入口 */}
-            <div className="mt-3 flex items-center justify-between gap-2 border-t border-border/80 pt-2.5">
+            {/* 底部：模型名称 + 「编辑对话…」快捷入口（零 border-t 横线） */}
+            <div className="mt-3.5 flex items-center justify-between gap-2">
               <div
                 title={modelMeta.fullTitle}
                 className="flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground"
@@ -383,7 +383,7 @@ export const SessionDetailHoverCard: React.FC<SessionDetailHoverCardProps> = ({
                 type="button"
                 data-slot="session-detail-edit-button"
                 onClick={handleOpenEditModal}
-                className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border bg-secondary/75 px-2.5 py-1 text-[11.5px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
+                className="inline-flex shrink-0 items-center gap-1 rounded-md bg-muted/70 px-2.5 py-1 text-[11.5px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
               >
                 <Pencil className="size-3 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
                 <span>编辑对话…</span>

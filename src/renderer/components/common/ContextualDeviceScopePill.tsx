@@ -10,6 +10,7 @@
 import * as React from 'react';
 import { Check, ChevronDown, Laptop, Loader2, Plus, Server } from 'lucide-react';
 import type { RemoteNodeProfile } from '@shared/types/index';
+import { PopoverActionRow, PopoverSectionLabel } from '@/components/ui/headless-popover';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
 import { supportsTransport } from '@/platform/capabilities';
@@ -319,11 +320,9 @@ export const ContextualDeviceScopePill: React.FC<ContextualDeviceScopePillProps>
         data-slot="settings-device-scope-popover"
         className="w-[264px] p-1.5 select-none"
       >
-        <div className="px-2.5 pt-1.5 pb-1 text-[11px] font-medium text-muted-foreground">
-          {popoverTitle}
-        </div>
+        <PopoverSectionLabel title={popoverTitle} />
 
-        <div className="flex flex-col gap-0.5 py-0.5">
+        <div className="mt-0.5 flex flex-col gap-0.5">
           {canUseLocalRuntime ? (
             <button
               type="button"
@@ -331,18 +330,18 @@ export const ContextualDeviceScopePill: React.FC<ContextualDeviceScopePillProps>
               disabled={switchingKey !== null}
               onClick={() => void handleSelectLocal()}
               className={cn(
-                'flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left tx-fast cursor-pointer disabled:cursor-not-allowed disabled:opacity-60',
-                isLocalActive ? 'bg-accent/70 text-foreground' : 'hover:bg-accent/60',
+                'flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left tx-fast cursor-pointer disabled:cursor-not-allowed disabled:opacity-60',
+                isLocalActive ? 'bg-primary/10 text-foreground' : 'hover:bg-accent/70',
               )}
             >
               <span className="flex min-w-0 items-center gap-2.5">
                 <span
                   aria-hidden="true"
                   className={cn(
-                    'inline-flex size-6 shrink-0 items-center justify-center rounded-md border',
+                    'inline-flex size-6 shrink-0 items-center justify-center rounded-md',
                     isLocalActive
-                      ? 'border-primary/30 bg-primary/12 text-primary'
-                      : 'border-border bg-secondary text-muted-foreground',
+                      ? 'bg-primary/12 text-primary'
+                      : 'bg-muted/75 text-muted-foreground',
                   )}
                 >
                   <Laptop className="size-3.5" strokeWidth={1.75} />
@@ -385,18 +384,18 @@ export const ContextualDeviceScopePill: React.FC<ContextualDeviceScopePillProps>
                 disabled={switchingKey !== null}
                 onClick={() => void handleSelectProfile(profile)}
                 className={cn(
-                  'flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left tx-fast cursor-pointer disabled:cursor-not-allowed disabled:opacity-60',
-                  isSelected ? 'bg-accent/70 text-foreground' : 'hover:bg-accent/60',
+                  'flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left tx-fast cursor-pointer disabled:cursor-not-allowed disabled:opacity-60',
+                  isSelected ? 'bg-primary/10 text-foreground' : 'hover:bg-accent/70',
                 )}
               >
                 <span className="flex min-w-0 items-center gap-2.5">
                   <span
                     aria-hidden="true"
                     className={cn(
-                      'inline-flex size-6 shrink-0 items-center justify-center rounded-md border',
+                      'inline-flex size-6 shrink-0 items-center justify-center rounded-md',
                       isSelected
-                        ? 'border-primary/30 bg-primary/12 text-primary'
-                        : 'border-border bg-secondary text-muted-foreground',
+                        ? 'bg-primary/12 text-primary'
+                        : 'bg-muted/75 text-muted-foreground',
                     )}
                   >
                     <Server className="size-3.5" strokeWidth={1.75} />
@@ -434,17 +433,16 @@ export const ContextualDeviceScopePill: React.FC<ContextualDeviceScopePillProps>
           ) : null}
         </div>
 
-        <div className="my-1 border-t border-border" />
-
-        <button
-          type="button"
-          data-slot="settings-device-scope-manage"
-          onClick={navigateToDevices}
-          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] font-medium text-muted-foreground tx-fast cursor-pointer hover:bg-accent/60 hover:text-foreground"
-        >
-          <Plus className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-          <span>管理或添加设备…</span>
-        </button>
+        <div className="mt-1.5">
+          <PopoverActionRow
+            data-slot="settings-device-scope-manage"
+            onClick={navigateToDevices}
+            className="text-muted-foreground"
+            icon={<Plus className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />}
+          >
+            管理或添加设备…
+          </PopoverActionRow>
+        </div>
       </PopoverContent>
     </Popover>
   );

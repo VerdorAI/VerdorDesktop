@@ -308,7 +308,7 @@ function ReferenceAuthorBlock({ author }: { readonly author: LinkCardAuthorData 
   return (
     <div
       data-slot="reference-author-block"
-      className="min-w-0 space-y-1 rounded-lg border border-border/75 bg-muted/40 px-2.5 py-2"
+      className="min-w-0 space-y-1 rounded-lg bg-muted/45 px-2.5 py-2"
     >
       <div className="text-[10px] font-medium text-muted-foreground">作者</div>
       <div className="flex min-w-0 items-center gap-2">
@@ -353,7 +353,7 @@ function ReferenceDiffBlock({ diffStats }: { readonly diffStats: LinkCardDiffSta
   return (
     <div
       data-slot="reference-diff-block"
-      className="min-w-0 space-y-1 rounded-lg border border-border/75 bg-muted/40 px-2.5 py-2"
+      className="min-w-0 space-y-1 rounded-lg bg-muted/45 px-2.5 py-2"
     >
       <div className="text-[10px] font-medium text-muted-foreground">代码变更</div>
       <div className="flex items-center justify-between gap-1.5">
@@ -408,7 +408,7 @@ function ReferenceMetaBlocks({
         <div
           key={`${field.label}-${idx}`}
           data-slot="reference-field-block"
-          className="min-w-0 space-y-0.5 rounded-lg border border-border/75 bg-muted/40 px-2.5 py-2"
+          className="min-w-0 space-y-0.5 rounded-lg bg-muted/45 px-2.5 py-2"
         >
           {field.label ? (
             <div className="truncate text-[10px] font-medium text-muted-foreground">
@@ -549,15 +549,15 @@ function CustomCanvasCard({
 
   return (
     <div data-slot="custom-canvas-shell" className="flex flex-col">
-      {/* 宿主统一顶栏（与 FileHoverCard 壳层保持视觉同构） */}
+      {/* 宿主无头顶行（零 border-b 与 bg-muted/45，与 FileHoverCard 保持同构） */}
       <div
         data-slot="custom-canvas-header"
-        className="flex items-center justify-between gap-2 border-b border-border bg-muted/45 px-3 py-2"
+        className="flex items-center justify-between gap-2 px-3 pt-2.5 pb-2"
       >
         <div className="flex min-w-0 items-center gap-2">
           <span
             aria-hidden="true"
-            className="inline-flex size-6 shrink-0 items-center justify-center rounded-md bg-primary/12 text-primary"
+            className="inline-flex shrink-0 items-center justify-center text-primary"
           >
             {card.footerIconDataUrl ? (
               <img
@@ -575,7 +575,7 @@ function CustomCanvasCard({
             {headerTitle}
           </span>
           {card.end ? (
-            <span className="shrink-0 rounded-sm bg-secondary px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground tabular">
+            <span className="shrink-0 rounded-sm bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground tabular">
               {card.end}
             </span>
           ) : null}
@@ -599,13 +599,13 @@ function CustomCanvasCard({
         </div>
       </div>
 
-      {/* 中间受控最大高度空白画布插槽（双轨渲染：SDUI 优先 → 安全 iframe → 摘要回退） */}
+      {/* 中间受控最大高度空白画布插槽（内嵌柔底圆角面，双轨渲染：SDUI 优先 → 安全 iframe → 摘要回退） */}
       <div
         data-slot="custom-canvas-body"
         data-canvas-track={activeTrack}
         data-plugin-canvas-slot={pluginId || card.label || 'plugin'}
         style={{ maxHeight: `${maxHeightPx}px` }}
-        className="overflow-auto bg-background/80"
+        className="mx-2 overflow-auto rounded-lg bg-background/80"
       >
         {activeTrack === 'sdui' && sduiDoc ? (
           <CanvasSduiErrorBoundary fallback={fallbackNode}>
@@ -636,11 +636,11 @@ function CustomCanvasCard({
         )}
       </div>
 
-      {/* 宿主统一底栏（与 FileHoverCard 壳层保持视觉同构） */}
+      {/* 宿主轻盈底行（零 border-t 与底带） */}
       <div
         data-slot="custom-canvas-footer"
         data-canvas-track={activeTrack}
-        className="flex items-center justify-between gap-2 border-t border-border/70 bg-muted/30 px-3 py-1.5 text-[11px] text-muted-foreground"
+        className="flex items-center justify-between gap-2 px-3 py-1.5 text-[11px] text-muted-foreground"
       >
         <span className="truncate">{card.footerText || pluginId || card.label}</span>
         <span className="shrink-0">插件视图</span>
@@ -667,7 +667,7 @@ function CardFooter({
   return (
     <div
       data-slot="link-card-footer"
-      className="flex items-center justify-between gap-2 border-t border-border/70 bg-muted/30 px-3 py-2 text-[11.5px] text-muted-foreground"
+      className="flex items-center justify-between gap-2 px-3 pt-0 pb-2.5 text-[11.5px] text-muted-foreground"
     >
       <div className="flex min-w-0 items-center gap-1.5">
         {card.footerIconDataUrl ? (
@@ -799,14 +799,16 @@ export const UniversalLinkCard = React.memo(function UniversalLinkCard({
         />
       ) : effectiveTemplate === 'media-banner' && card.mediaDataUrl ? (
         <div>
-          <div className="aspect-video w-full overflow-hidden border-b border-border/70 bg-muted/40">
-            <img
-              src={card.mediaDataUrl}
-              alt={card.title || card.label || ''}
-              className="h-full w-full object-cover"
-              referrerPolicy="no-referrer"
-              draggable={false}
-            />
+          <div className="p-1.5 pb-0">
+            <div className="aspect-video w-full overflow-hidden rounded-lg bg-muted/40">
+              <img
+                src={card.mediaDataUrl}
+                alt={card.title || card.label || ''}
+                className="h-full w-full object-cover"
+                referrerPolicy="no-referrer"
+                draggable={false}
+              />
+            </div>
           </div>
           <div className="space-y-1.5 p-3">
             <TopMetaBar label={card.label} end={card.end} source={source} />
@@ -863,7 +865,7 @@ export const UniversalLinkCard = React.memo(function UniversalLinkCard({
             <img
               src={card.mediaDataUrl}
               alt={card.title || card.label || ''}
-              className="size-[68px] shrink-0 rounded-lg border border-border/70 bg-muted/40 object-cover"
+              className="size-[68px] shrink-0 rounded-lg bg-muted/40 object-cover"
               referrerPolicy="no-referrer"
               draggable={false}
             />
@@ -947,7 +949,7 @@ export const UniversalLinkCard = React.memo(function UniversalLinkCard({
                 {card.fields.map((field, idx) => (
                   <div
                     key={`${field.label}-${idx}`}
-                    className="rounded-lg border border-border/70 bg-muted/45 px-2.5 py-1.5"
+                    className="rounded-lg bg-muted/45 px-2.5 py-1.5"
                   >
                     <div className="truncate text-[10.5px] text-muted-foreground">
                       {field.label}

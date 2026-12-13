@@ -46,6 +46,8 @@ export interface PopoverSearchRowProps {
   focusOnClear?: boolean;
   /** 可选追加至外层容器的自定义类名。 */
   className?: string;
+  /** 可选附加到输入框的 `data-slot` 标记。 */
+  inputDataSlot?: string;
   /** 可选追加至输入框的自定义类名。 */
   inputClassName?: string;
 }
@@ -109,6 +111,7 @@ export const PopoverSearchRow: React.FC<PopoverSearchRowProps> = ({
   clearOnEscape = true,
   focusOnClear = false,
   className,
+  inputDataSlot,
   inputClassName,
 }) => {
   const internalRef = React.useRef<HTMLInputElement | null>(null);
@@ -158,6 +161,7 @@ export const PopoverSearchRow: React.FC<PopoverSearchRowProps> = ({
         onKeyDown={handleKeyDown}
         placeholder={placeholder}
         aria-label={ariaLabel}
+        data-slot={inputDataSlot}
         className={cn(
           'min-w-0 flex-1 select-text bg-transparent text-[12px] text-foreground placeholder:text-muted-foreground/75 focus:outline-none',
           inputClassName,

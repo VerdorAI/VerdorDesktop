@@ -188,7 +188,7 @@ export const ImageHoverCard = React.memo(function ImageHoverCard({
       data-inert={inert ? 'true' : undefined}
       inert={inert || undefined}
       className={cn(
-        'popover-glass w-[min(340px,calc(100vw-24px))] max-w-[340px] overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-[var(--shadow-menu)] select-none',
+        'popover-glass w-[min(340px,calc(100vw-24px))] max-w-[340px] overflow-hidden rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-[var(--shadow-menu)] select-none',
         inert && 'pointer-events-none select-none',
         className,
       )}
@@ -202,12 +202,12 @@ export const ImageHoverCard = React.memo(function ImageHoverCard({
           onError={handleImageError}
           referrerPolicy="no-referrer"
           draggable={false}
-          className="block max-h-[240px] w-full border-b border-border/75 bg-muted/35 object-cover"
+          className="block max-h-[240px] w-full rounded-lg bg-muted/35 object-cover"
         />
       ) : (
         <div
           data-slot="image-hover-fallback"
-          className="flex h-[140px] w-full flex-col items-center justify-center gap-1.5 border-b border-border/75 bg-muted/35 px-4 text-center text-[11.5px] text-muted-foreground"
+          className="flex h-[140px] w-full flex-col items-center justify-center gap-1.5 rounded-lg bg-muted/35 px-4 text-center text-[11.5px] text-muted-foreground"
         >
           <ImageIcon className="size-5 text-muted-foreground/70" strokeWidth={1.6} />
           <span>图片预览暂不可用</span>
@@ -216,7 +216,7 @@ export const ImageHoverCard = React.memo(function ImageHoverCard({
 
       <div
         data-slot="image-hover-meta"
-        className="flex items-center justify-between gap-2 px-3 py-2 text-[11.5px]"
+        className="mt-1.5 flex items-center justify-between gap-2 px-1.5 py-1 text-[11.5px]"
       >
         <div className="flex min-w-0 items-center gap-1.5">
           <ImageIcon className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />

@@ -13,13 +13,17 @@ import {
   ChevronDown,
   KeyRound,
   Loader2,
-  Search,
   Settings,
   Sparkles,
   Zap,
 } from 'lucide-react';
 import { ModelBrandIcon } from '@/components/icons/index';
-import { StatusMicroBadge, StatusSpine } from '@/components/ui/status-badge';
+import {
+  PopoverActionRow,
+  PopoverSearchRow,
+  PopoverSectionLabel,
+} from '@/components/ui/headless-popover';
+import { StatusMicroBadge } from '@/components/ui/status-badge';
 import { ErrorMessage } from '@/components/common/ErrorMessage';
 import { cn } from '@/lib/utils';
 import { getVerdorClient } from '@/platform/runtime';
@@ -28,7 +32,6 @@ import { useUiStore } from '@/stores/ui.store';
 import { ProviderBrandBadge } from './ProviderSelectorPopover';
 import {
   filterVisibleProviders,
-  formatContextBadgeText,
   formatEffortTriggerLabel,
   formatModelTriggerSummary,
   partitionProvidersByReadiness,
@@ -379,11 +382,6 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
     return visibleChoices.find((choice) => choice.value === preferred) ?? visibleChoices[0] ?? null;
   }, [activeChoiceValue, modelOpt?.currentValue, visibleChoices]);
 
-  const maxContextWindow = React.useMemo(
-    () => modelChoices.reduce((max, choice) => Math.max(max, choice.contextWindow ?? 0), 0),
-    [modelChoices],
-  );
-
   // 行间滑板：一块高亮板在行间滑动，取代逐行换底色
   const rowsRef = React.useRef<HTMLDivElement>(null);
   const plateRef = React.useRef<HTMLDivElement>(null);
@@ -632,31 +630,18 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
         >
           <Popover.Popup
             data-slot="model-config-popover"
-            data-layout="icon-rail-list-detail"
+            data-layout="compact-headless"
             onKeyDown={handlePopupKeyDown}
-            className={cn(
-              'composer-baseui-popup popover-glass overflow-hidden rounded-xl border text-[12.5px] text-popover-foreground outline-none select-none',
-              hasProviderRail
-                ? 'w-[min(640px,calc(100vw-24px))]'
-                : 'w-[min(420px,calc(100vw-24px))]',
-            )}
+            className="composer-baseui-popup popover-glass w-[min(372px,calc(100vw-24px))] overflow-hidden rounded-xl border border-[var(--popover-border)] p-1.5 text-[12px] text-popover-foreground outline-none select-none"
           >
-            <div
-              data-slot="model-config-layout"
-              className={cn(
-                'grid max-h-[min(468px,76vh)] grid-cols-1 grid-rows-[minmax(0,1fr)_auto] overflow-hidden',
-                hasProviderRail
-                  ? 'sm:grid-cols-[56px_316px_minmax(0,1fr)]'
-                  : 'sm:grid-cols-[316px_minmax(0,1fr)]',
-              )}
-            >
-              {/* 左轨：56px 纯图标智能体轨（v3） */}
+            <div data-slot="model-config-layout" className="flex flex-col">
+              {/* 1. 顶部紧凑横向智能体切换轨（选中项展开名称，未选仅展精致图标，零竖轨撞角） */}
               {hasProviderRail ? (
-                <aside
+                <div
                   data-slot="unified-provider-section"
                   aria-label="智能体列表"
                   onMouseEnter={() => setActivePane('providers')}
-                  className="flex min-h-0 shrink-0 items-center gap-1 overflow-x-auto border-b border-[var(--popover-hairline)] bg-[var(--popover-rail)] px-2 py-2 sm:flex-col sm:overflow-x-visible sm:border-r sm:border-b-0 sm:px-0"
+                  className="flex items-center gap-1 overflow-x-auto rounded-lg bg-muted/45 p-1"
                 >
                   {selectableProviders.map((item) => {
                     const isCurrent = item.providerId === provider.providerId;
@@ -681,30 +666,34 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                           }
                         }}
                         className={cn(
-                          'relative grid size-8 shrink-0 place-items-center rounded-md tx-fast cursor-pointer',
+                          'relative inline-flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-md tx-fast cursor-pointer',
                           isInspected
-                            ? 'bg-accent/90 text-foreground'
-                            : 'text-foreground/80 hover:bg-accent/50 hover:text-foreground',
+                            ? 'bg-card px-2.5 text-foreground shadow-2xs'
+                            : 'w-7 text-foreground/80 hover:bg-accent/70 hover:text-foreground',
                         )}
                       >
-                        <StatusSpine
-                          tone={isInspected ? (itemNeedsAuth ? 'amber' : 'primary') : 'none'}
-                          className="top-1.5 bottom-1.5"
-                        />
                         <ProviderBrandBadge
                           providerId={item.providerId}
                           displayName={item.displayName}
                           harnessKind={item.harnessKind}
                           iconKey={item.iconKey}
-                          size={16}
+                          size={14}
                         />
+                        {isInspected ? (
+                          <span className="max-w-[116px] truncate text-[11.5px] font-medium">
+                            {item.displayName}
+                          </span>
+                        ) : null}
                         {itemNeedsAuth ? (
                           <span
                             aria-label="需登录"
                             title="需登录"
-                            className="absolute top-1 right-1 size-1.5 rounded-full bg-amber"
+                            className={cn(
+                              'size-1.5 shrink-0 rounded-full bg-amber',
+                              !isInspected && 'absolute top-1 right-1',
+                            )}
                           />
-                        ) : isProviderReadOnly && isCurrent ? (
+                        ) : isProviderReadOnly && isCurrent && !isInspected ? (
                           <span
                             aria-hidden="true"
                             title="当前会话"
@@ -715,12 +704,27 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                     );
                   })}
 
-                  {partitioned.unavailable.length > 0 && onOpenSettings ? (
-                    <>
-                      <span
-                        aria-hidden="true"
-                        className="hidden h-px w-4 shrink-0 bg-[var(--popover-hairline)] sm:block"
+                  <div className="ml-auto flex shrink-0 items-center gap-1 pl-1">
+                    {warmingUp && !isPreviewingOtherInChat && configOptions.length > 0 ? (
+                      <Loader2
+                        data-slot="model-config-refreshing-badge"
+                        className="size-3 spin-slow text-primary"
+                        aria-label="刷新中"
                       />
+                    ) : previewNeedsAuth ? (
+                      <StatusMicroBadge tone="amber" appearance="soft">
+                        需登录
+                      </StatusMicroBadge>
+                    ) : (
+                      <StatusMicroBadge
+                        tone="primary"
+                        appearance="ghost"
+                        icon={<Check className="size-2.5" strokeWidth={2.4} />}
+                      >
+                        已就绪
+                      </StatusMicroBadge>
+                    )}
+                    {partitioned.unavailable.length > 0 && onOpenSettings ? (
                       <button
                         type="button"
                         data-slot="provider-install-more-action"
@@ -730,97 +734,99 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                           setOpen(false);
                           onOpenSettings();
                         }}
-                        className="grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent/50 hover:text-foreground"
+                        className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent/70 hover:text-foreground"
                       >
                         <Settings className="size-3.5" strokeWidth={1.75} />
                       </button>
-                    </>
-                  ) : null}
-                </aside>
+                    ) : null}
+                  </div>
+                </div>
+              ) : (
+                <PopoverSectionLabel
+                  title={
+                    <span className="inline-flex items-center gap-1.5">
+                      <ProviderBrandBadge
+                        providerId={inspectedProvider.providerId}
+                        displayName={inspectedProvider.displayName}
+                        harnessKind={inspectedProvider.harnessKind}
+                        iconKey={inspectedProvider.iconKey}
+                        size={13}
+                      />
+                      <span className="text-foreground/90">{inspectedProvider.displayName}</span>
+                      {inspectedProvider.version ? (
+                        <span className="font-mono text-[10.5px] text-muted-foreground/75 tabular">
+                          {inspectedProvider.version}
+                        </span>
+                      ) : null}
+                    </span>
+                  }
+                  trailing={
+                    warmingUp && !isPreviewingOtherInChat && configOptions.length > 0 ? (
+                      <Loader2
+                        data-slot="model-config-refreshing-badge"
+                        className="size-3 spin-slow text-primary"
+                        aria-label="刷新中"
+                      />
+                    ) : previewNeedsAuth ? (
+                      <StatusMicroBadge tone="amber" appearance="soft">
+                        需登录
+                      </StatusMicroBadge>
+                    ) : (
+                      <StatusMicroBadge
+                        tone="primary"
+                        appearance="ghost"
+                        icon={<Check className="size-2.5" strokeWidth={2.4} />}
+                      >
+                        已就绪
+                      </StatusMicroBadge>
+                    )
+                  }
+                />
+              )}
+
+              {errorText ? (
+                <div
+                  role="alert"
+                  className="mt-1.5 rounded-lg bg-destructive/8 px-2.5 py-1.5 text-[11.5px] text-destructive"
+                >
+                  <ErrorMessage error={errorText} action="更新配置失败" />
+                </div>
               ) : null}
 
-              {/* 中列：智能体抬头 + 检索 + 能力筛选 + 模型列表（v3） */}
+              {/* 2. 主体模型搜索、轻量能力筛选与精炼单列列表 */}
               <div
                 data-slot="model-config-list-pane"
                 onMouseEnter={() => setActivePane('models')}
-                className="flex min-h-0 min-w-0 flex-col overflow-hidden border-b border-[var(--popover-hairline)] sm:border-r sm:border-b-0"
+                className="flex min-h-0 flex-col"
               >
-                {/* 顶栏：单行极简智能体名 + 版本号 */}
-                                <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--popover-hairline)] px-3.5 py-2.5">
-                                  <div className="flex min-w-0 items-center gap-2">
-                                    {!hasProviderRail ? (
-                                      <ProviderBrandBadge
-                                        providerId={inspectedProvider.providerId}
-                                        displayName={inspectedProvider.displayName}
-                                        harnessKind={inspectedProvider.harnessKind}
-                                        iconKey={inspectedProvider.iconKey}
-                                        size={16}
-                                      />
-                                    ) : null}
-                                    <span className="truncate text-[13px] font-semibold tracking-[-0.01em] text-foreground">
-                                      {inspectedProvider.displayName}
-                                    </span>
-                                    {inspectedProvider.version ? (
-                                      <span className="shrink-0 font-mono text-[11px] text-muted-foreground/80 tabular">
-                                        {inspectedProvider.version}
-                                      </span>
-                                    ) : null}
-                                  </div>
-                                  {previewNeedsAuth ? (
-                                    <StatusMicroBadge
-                                      tone="amber"
-                                      icon={<KeyRound className="size-[10px]" strokeWidth={2} />}
-                                    >
-                                      需登录
-                                    </StatusMicroBadge>
-                                  ) : warmingUp && !isPreviewingOtherInChat && configOptions.length > 0 ? (
-                                    <StatusMicroBadge
-                                      data-slot="model-config-refreshing-badge"
-                                      tone="primary"
-                                      icon={<Loader2 className="size-[10px] spin-slow" />}
-                                    >
-                                      刷新中
-                                    </StatusMicroBadge>
-                                  ) : isProviderReadOnly && !isPreviewingOtherInChat ? (
-                                    <StatusMicroBadge tone="muted">当前会话</StatusMicroBadge>
-                                  ) : (
-                                    <StatusMicroBadge
-                                      tone="primary"
-                                      icon={<Check className="size-[10px]" strokeWidth={2.4} />}
-                                    >
-                                      已就绪
-                                    </StatusMicroBadge>
-                                  )}
-                                </div>
+                {modelChoices.length >= 4 ? (
+                  <div className="mt-1.5">
+                    <PopoverSearchRow
+                      value={query}
+                      onChange={setQuery}
+                      placeholder="搜索模型、厂商或用途…"
+                      ariaLabel="搜索模型"
+                      clearAriaLabel="清空模型搜索"
+                      trailingSlot={
+                        <>
+                          {warmingUp && !isPreviewingOtherInChat && configOptions.length > 0 ? (
+                            <Loader2
+                              data-slot="model-config-refreshing-badge"
+                              className="size-3 shrink-0 spin-slow text-primary"
+                              aria-label="刷新中"
+                            />
+                          ) : null}
+                          <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground tabular">
+                            {visibleChoices.length}
+                          </span>
+                        </>
+                      }
+                    />
+                  </div>
+                ) : null}
 
-                
-                {errorText ? (
-                                  <div
-                                    role="alert"
-                                    className="shrink-0 border-b border-destructive/25 bg-destructive/8 px-3.5 py-2 text-[11.5px] text-destructive"
-                                  >
-                                    <ErrorMessage error={errorText} action="更新配置失败" />
-                                  </div>
-                                ) : null}
-
-                
-                <div className="flex h-9 shrink-0 items-center gap-2 border-b border-[var(--popover-hairline)] px-3">
-                  <Search className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-                  <input
-                    type="text"
-                    value={query}
-                    onChange={(event) => setQuery(event.target.value)}
-                    placeholder="搜索模型、厂商或用途…"
-                    aria-label="搜索模型"
-                    className="min-w-0 flex-1 bg-transparent text-[12.5px] text-foreground outline-none placeholder:text-muted-foreground select-text"
-                  />
-                  <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground tabular">
-                    {visibleChoices.length}
-                  </span>
-                </div>
-
-                {modelChoices.length > 0 ? (
-                  <div className="flex shrink-0 flex-wrap gap-1 px-3 pt-2 pb-1">
+                {modelChoices.length >= 4 ? (
+                  <div className="mt-1.5 flex flex-wrap gap-1 px-0.5">
                     {(Object.keys(MODEL_CAP_LABELS) as ModelCapKey[]).map((key) => {
                       const on = capFilters.includes(key);
                       return (
@@ -836,10 +842,10 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                             )
                           }
                           className={cn(
-                            'inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-[11px] tx-fast cursor-pointer',
+                            'inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-[10.5px] tx-fast cursor-pointer',
                             on
                               ? 'bg-primary/12 text-primary'
-                              : 'bg-muted/60 text-muted-foreground hover:text-foreground',
+                              : 'bg-muted/55 text-muted-foreground hover:text-foreground',
                           )}
                         >
                           <span>{MODEL_CAP_LABELS[key]}</span>
@@ -852,39 +858,41 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                   </div>
                 ) : null}
 
-                <div
-                  ref={rowsRef}
-                  onScroll={syncRowsFade}
-                  style={
-                    rowsFade
-                      ? {
-                          maskImage:
-                            'linear-gradient(to bottom, black calc(100% - 20px), transparent)',
-                        }
-                      : undefined
-                  }
-                  className="relative min-h-0 flex-1 overflow-y-auto px-1.5 pt-1 pb-2"
-                >
+                {modelOpt && modelOpt.choices && modelOpt.choices.length > 0 ? (
                   <div
-                    ref={plateRef}
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-x-0 top-0 rounded-lg bg-accent/55 opacity-0 transition-[transform,height,opacity] duration-150"
-                  />
+                    ref={rowsRef}
+                    onScroll={syncRowsFade}
+                    style={
+                      rowsFade
+                        ? {
+                            maskImage:
+                              'linear-gradient(to bottom, black calc(100% - 20px), transparent)',
+                          }
+                        : undefined
+                    }
+                    className="relative mt-1 max-h-[248px] overflow-y-auto"
+                  >
+                    <div
+                      ref={plateRef}
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-x-0 top-0 rounded-md bg-accent/55 opacity-0 transition-[transform,height,opacity] duration-150"
+                    />
 
-                  {modelOpt && modelOpt.choices && modelOpt.choices.length > 0 ? (
-                    visibleChoices.length > 0 ? (
-                      <div data-slot="model-config-section-model">
+                    {visibleChoices.length > 0 ? (
+                      <div data-slot="model-config-section-model" className="space-y-0.5">
                         {groupedChoices.map((group) => (
                           <React.Fragment key={group.key || '__default__'}>
                             {group.label ? (
-                              <div className="px-2 pt-2 pb-1 text-[10.5px] font-medium tracking-[0.08em] text-muted-foreground uppercase">
+                              <div className="px-2 pt-2 pb-0.5 text-[10.5px] font-medium tracking-[0.06em] text-muted-foreground uppercase">
                                 {group.label}
                               </div>
                             ) : null}
                             {group.items.map((choice) => {
-                              const selected = !isPreviewingOtherInChat && modelOpt.currentValue === choice.value;
-                              const isBusy = !isPreviewingOtherInChat && busyOptionId === modelOpt.id;
-                              const { contextBadge } = splitModelChoiceMeta(choice.meta);
+                              const selected =
+                                !isPreviewingOtherInChat && modelOpt.currentValue === choice.value;
+                              const isBusy =
+                                !isPreviewingOtherInChat && busyOptionId === modelOpt.id;
+                              const { contextBadge, subtitle } = splitModelChoiceMeta(choice.meta);
                               const caps = readModelCaps(choice);
                               return (
                                 <button
@@ -900,25 +908,28 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                                   disabled={isBusy || isPreviewingOtherInChat}
                                   data-slot="model-choice-row"
                                   data-selected={selected ? 'true' : 'false'}
+                                  title={subtitle || choice.label}
                                   onMouseEnter={() => setActiveChoiceValue(choice.value)}
                                   onFocus={() => setActiveChoiceValue(choice.value)}
                                   onClick={() => void commitPartialPatch(modelOpt, choice.value)}
                                   className={cn(
-                                    'relative flex h-[34px] w-full items-center gap-2 rounded-lg px-2 text-left tx-fast cursor-pointer disabled:opacity-60',
-                                    isPreviewingOtherInChat && 'disabled:cursor-default disabled:opacity-100',
-                                    selected ? 'text-foreground' : 'text-foreground/90',
+                                    'relative flex h-[34px] w-full items-center gap-2 rounded-md px-2 text-left tx-fast cursor-pointer disabled:opacity-60',
+                                    isPreviewingOtherInChat &&
+                                      'disabled:cursor-default disabled:opacity-100',
+                                    selected ? 'bg-primary/10 text-foreground' : 'text-foreground/90',
                                   )}
                                 >
-                                  <StatusSpine
-                                    tone={selected ? 'primary' : 'none'}
-                                    className="top-2 bottom-2"
-                                  />
                                   <ModelBrandIcon
                                     modelId={choice.value}
                                     modelProvider={choice.providerId}
                                     size={14}
                                   />
-                                  <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium">
+                                  <span
+                                    className={cn(
+                                      'min-w-0 flex-1 truncate text-[12px]',
+                                      selected ? 'font-semibold' : 'font-medium',
+                                    )}
+                                  >
                                     {renderHighlightedLabel(choice.label, query)}
                                   </span>
                                   <span
@@ -929,7 +940,7 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                                       <span
                                         key={key}
                                         className={cn(
-                                          'size-[5px] rounded-full',
+                                          'size-[4.5px] rounded-full',
                                           caps[key] ? 'bg-lapis' : 'bg-muted',
                                         )}
                                       />
@@ -955,7 +966,7 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                         ))}
                       </div>
                     ) : (
-                      <div className="flex flex-col items-center gap-2 px-3 py-6 text-center text-[12px] text-muted-foreground">
+                      <div className="flex flex-col items-center gap-2 px-3 py-5 text-center text-[11.5px] text-muted-foreground">
                         <span>
                           {capFilters.length > 0
                             ? `没有模型同时满足 ${capFilters
@@ -969,485 +980,341 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                             setQuery('');
                             setCapFilters([]);
                           }}
-                          className="rounded-md bg-muted/60 px-2 py-1 text-[11.5px] text-foreground/85 tx-fast cursor-pointer hover:bg-accent"
+                          className="rounded-md bg-muted/60 px-2 py-1 text-[11px] text-foreground/85 tx-fast cursor-pointer hover:bg-accent"
                         >
                           清除筛选
                         </button>
                       </div>
-                    )
-                  ) : isPreviewingOtherInChat ? (
-                    <p role="status" className="px-3 py-6 text-center text-xs text-muted-foreground">
-                      {previewNeedsAuth ? '登录后查看模型' : fetchPreview && !response ? '正在获取模型…' : '暂无可用模型'}
-                    </p>
-                  ) : null}
-                </div>
-              </div>
-
-              {/* 右栏：详解栏（当前高亮模型）或状态引导卡（v3） */}
-              <aside
-                data-slot="model-config-explain-pane"
-                className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-popover/65"
-              >
-                {isPreviewingOtherInChat ? (
-
-                  <div data-slot="provider-readonly-card" className="space-y-3 px-1 py-1">
-                    <p className="text-[12px] leading-relaxed text-muted-foreground">
-                      当前对话已绑定「{provider.displayName}」。若需改用「
-                      {inspectedProvider.displayName}」，可快速开启一段新对话。
-                    </p>
-                    <div data-slot="provider-capability-matrix" className="flex flex-wrap gap-1.5">
-                      {CAPABILITY_BADGES.filter(({ key }) =>
-                        Boolean(inspectedProvider.capabilities[key]),
-                      ).map(({ key, label }) => (
-                        <span
-                          key={key}
-                          className="rounded-sm bg-muted px-2 py-0.5 text-[11px] text-foreground/85"
-                        >
-                          {label}
-                        </span>
-                      ))}
-                    </div>
-                    {onForkToWelcome ? (
-                      <button
-                        type="button"
-                        data-slot="provider-fork-action"
-                        onClick={() => {
-                          setOpen(false);
-                          onForkToWelcome();
-                        }}
-                        className="inline-flex w-full items-center justify-center gap-1.5 rounded-md border border-primary/35 bg-primary/12 px-3 py-2 text-[12px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/18"
-                      >
-                        <span>换用其他智能体新建对话</span>
-                        <ArrowRight className="size-3.5" strokeWidth={1.75} />
-                      </button>
-                    ) : null}
+                    )}
                   </div>
-                  
+                ) : isPreviewingOtherInChat ? (
+                  <p role="status" className="px-3 py-4 text-center text-[11.5px] text-muted-foreground">
+                    {previewNeedsAuth
+                      ? '登录后查看模型'
+                      : fetchPreview && !response
+                        ? '正在获取模型…'
+                        : '暂无可用模型'}
+                  </p>
                 ) : needsAuth && configOptions.length === 0 ? (
-
                   <div
                     data-slot="model-config-pending-hydrate"
-                    className="space-y-3 rounded-lg border border-amber/30 bg-amber/8 p-3.5"
+                    className="mt-1.5 space-y-2 rounded-lg bg-amber/10 p-3"
                   >
-                    <div className="flex items-start gap-2.5">
-                      <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md bg-amber/15 text-amber">
-                        <KeyRound className="size-3.5" strokeWidth={1.75} />
-                      </span>
-                      <div className="min-w-0 space-y-1">
-                        <div className="text-[12.5px] font-semibold text-foreground">
-                          需要完成账号登录
-                        </div>
-                        <p className="text-[11.5px] leading-relaxed text-muted-foreground">
-                          已选中 {provider.displayName}，发送首条消息时将自动引导你完成登录并载入可用模型。
+                    <div className="flex items-start gap-2">
+                      <KeyRound className="mt-0.5 size-3.5 shrink-0 text-amber" strokeWidth={1.8} />
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="text-[12px] font-medium text-foreground">需要完成账号登录</div>
+                        <p className="text-[11px] leading-relaxed text-muted-foreground">
+                          已选中 {provider.displayName}，发送首条消息时将自动引导登录并载入模型。
                         </p>
                       </div>
                     </div>
                     {onOpenSettings ? (
-                      <button
-                        type="button"
+                      <PopoverActionRow
                         onClick={() => {
                           setOpen(false);
                           onOpenSettings();
                         }}
-                        className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1.5 text-[11.5px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
+                        className="px-2 py-1"
+                        icon={<Settings className="size-3.5 text-muted-foreground" strokeWidth={1.75} />}
                       >
-                        <Settings className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
-                        <span>前往设置查看配置</span>
-                      </button>
+                        前往设置查看配置
+                      </PopoverActionRow>
                     ) : null}
                   </div>
-                  
                 ) : warmingUp && configOptions.length === 0 ? (
-
                   <div
                     data-slot="model-config-warming-up"
-                    className="space-y-3 rounded-lg border border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] p-3.5"
+                    className="mt-1.5 flex items-center gap-2 rounded-lg bg-muted/45 px-3 py-3 text-[11.5px] text-muted-foreground"
                   >
-                    <div className="flex items-start gap-2.5">
-                      <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md bg-primary/12 text-primary">
-                        <Loader2 className="size-3.5 spin-slow" strokeWidth={1.75} />
-                      </span>
-                      <div className="min-w-0 space-y-1">
-                        <div className="text-[12.5px] font-semibold text-foreground">
-                          正在获取可用模型…
-                        </div>
-                        <p className="text-[11.5px] leading-relaxed text-muted-foreground">
-                          正在从 {provider.displayName} 读取模型列表与思考深度选项
-                        </p>
-                      </div>
-                    </div>
-                    <div className="space-y-1.5 pt-0.5" aria-hidden="true">
-                      <div className="h-7 w-full rounded-md bg-muted/60" />
-                      <div className="h-7 w-4/5 rounded-md bg-muted/45" />
-                    </div>
+                    <Loader2 className="size-3.5 shrink-0 spin-slow text-primary" strokeWidth={1.75} />
+                    <span>正在从 {provider.displayName} 获取可用模型…</span>
                   </div>
-                  
                 ) : configOptions.length === 0 ? (
-
                   <div
                     data-slot="model-config-pending-hydrate"
-                    className="space-y-3 rounded-lg border border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] p-3.5"
+                    className="mt-1.5 space-y-2 rounded-lg bg-muted/45 p-3"
                   >
-                    <div className="flex items-start gap-2.5">
-                      <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md bg-primary/12 text-primary">
-                        <Sparkles className="size-3.5" strokeWidth={1.75} />
-                      </span>
-                      <div className="min-w-0 space-y-1">
-                        <div className="text-[12.5px] font-semibold text-foreground">
+                    <div className="flex items-start gap-2">
+                      <Sparkles className="mt-0.5 size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="text-[12px] font-medium text-foreground">
                           {provider.displayName} · 默认模型
                         </div>
-                        <p className="text-[11.5px] leading-relaxed text-muted-foreground">
-                          发送首条消息连接后，即可切换具体模型与思考深度
+                        <p className="text-[11px] leading-relaxed text-muted-foreground">
+                          发送首条消息连接后，即可切换具体模型与思考深度。
                         </p>
                       </div>
                     </div>
-                    <div className="flex flex-wrap gap-1.5 pt-0.5">
-                      {CAPABILITY_BADGES.filter(({ key }) =>
-                        Boolean(provider.capabilities[key]),
-                      ).map(({ key, label }) => (
-                        <span
-                          key={key}
-                          className="rounded-sm border border-[var(--popover-hairline)] bg-card/70 px-2 py-0.5 text-[10.5px] text-muted-foreground"
-                        >
-                          {label}
-                        </span>
+                  </div>
+                ) : null}
+              </div>
+
+              {/* 3. 对话中浏览其他智能体时的轻量只读引导与新建入口 */}
+              {isPreviewingOtherInChat ? (
+                <div
+                  data-slot="provider-readonly-card"
+                  className="mt-1.5 space-y-2 rounded-lg bg-muted/45 p-2.5"
+                >
+                  <p className="text-[11px] leading-relaxed text-muted-foreground">
+                    当前对话已绑定「{provider.displayName}」，如需改用「
+                    {inspectedProvider.displayName}」可新建对话。
+                  </p>
+                  <div data-slot="provider-capability-matrix" className="flex flex-wrap gap-1">
+                    {CAPABILITY_BADGES.filter(({ key }) =>
+                      Boolean(inspectedProvider.capabilities[key]),
+                    ).map(({ key, label }) => (
+                      <span
+                        key={key}
+                        className="rounded-sm bg-background/70 px-1.5 py-0.5 text-[10.5px] text-muted-foreground"
+                      >
+                        {label}
+                      </span>
+                    ))}
+                  </div>
+                  {onForkToWelcome ? (
+                    <PopoverActionRow
+                      data-slot="provider-fork-action"
+                      onClick={() => {
+                        setOpen(false);
+                        onForkToWelcome();
+                      }}
+                      className="bg-primary/10 text-primary hover:bg-primary/16 hover:text-primary"
+                      trailing={<ArrowRight className="size-3.5" strokeWidth={1.75} />}
+                    >
+                      换用 {inspectedProvider.displayName} 新建对话
+                    </PopoverActionRow>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {/* 4. 底部同心内嵌参数区（思考深度 / 极速 / 自定义单选 / 布尔开关，与顶轨严格等宽对齐） */}
+              {hasBottomControls ? (
+                <div
+                  data-slot="model-config-section-effort-speed"
+                  className="mt-1.5 space-y-2 rounded-lg bg-muted/45 px-2.5 py-2"
+                >
+                  {effortOpt?.choices?.length || speedOpt?.choices?.length ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      {effortOpt && effortOpt.choices && effortOpt.choices.length > 0 ? (
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span className="shrink-0 text-[11px] font-medium text-muted-foreground">
+                            思考深度
+                          </span>
+                          <div
+                            role="radiogroup"
+                            aria-label="思考深度"
+                            className="inline-flex min-w-0 flex-wrap items-center gap-0.5 rounded-lg bg-background/75 p-0.5"
+                          >
+                            {effortOpt.choices.map((choice) => {
+                              const selected = effortOpt.currentValue === choice.value;
+                              const hasDistinctMax =
+                                effortOpt.choices?.some((c) => c.value === 'max') ?? false;
+                              const displayEffort =
+                                choice.value === 'xhigh' && hasDistinctMax
+                                  ? 'XHigh'
+                                  : formatEffortTriggerLabel(choice.value, choice.label) ||
+                                    choice.label;
+                              return (
+                                <button
+                                  key={choice.value}
+                                  type="button"
+                                  role="radio"
+                                  aria-checked={selected}
+                                  disabled={busyOptionId === effortOpt.id}
+                                  data-slot="effort-choice-btn"
+                                  onClick={() => void commitPartialPatch(effortOpt, choice.value)}
+                                  className={cn(
+                                    'shrink-0 whitespace-nowrap rounded-md px-2 py-0.5 text-center text-[11px] tx-fast cursor-pointer',
+                                    selected
+                                      ? 'bg-primary font-semibold text-primary-foreground'
+                                      : 'bg-transparent text-muted-foreground hover:text-foreground',
+                                  )}
+                                >
+                                  {displayEffort}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      ) : null}
+
+                      {speedOpt && speedOpt.choices && speedOpt.choices.length > 0 ? (() => {
+                        const fastChoice = speedOpt.choices.find((c) =>
+                          /fast|极速|快/i.test(`${c.value} ${c.label}`),
+                        );
+                        const normalChoice = speedOpt.choices.find((c) => c !== fastChoice);
+                        if (fastChoice && normalChoice && speedOpt.choices.length === 2) {
+                          const isFastActive = speedOpt.currentValue === fastChoice.value;
+                          return (
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={isFastActive}
+                              aria-label="极速响应"
+                              title={isFastActive ? '极速响应已开启（点击切回标准）' : '开启极速响应'}
+                              disabled={busyOptionId === speedOpt.id}
+                              data-slot="speed-choice-btn"
+                              data-fast-active={isFastActive ? 'true' : 'false'}
+                              onClick={() =>
+                                void commitPartialPatch(
+                                  speedOpt,
+                                  isFastActive ? normalChoice.value : fastChoice.value,
+                                )
+                              }
+                              className={cn(
+                                'inline-flex h-6 shrink-0 items-center gap-1.5 rounded-md px-2 text-[11px] font-medium tx-fast cursor-pointer disabled:opacity-55',
+                                isFastActive
+                                  ? 'bg-amber/14 text-amber'
+                                  : 'bg-background/75 text-muted-foreground hover:text-foreground',
+                              )}
+                            >
+                              <Zap
+                                className={cn(
+                                  'size-3 shrink-0',
+                                  isFastActive ? 'fill-amber text-amber' : 'text-muted-foreground',
+                                )}
+                                strokeWidth={1.9}
+                                aria-hidden="true"
+                              />
+                              <span>Fast</span>
+                              <span
+                                aria-hidden="true"
+                                data-slot="speed-switch-track"
+                                className={cn(
+                                  'inline-flex h-3.5 w-6 shrink-0 items-center rounded-full p-0.5 transition-colors',
+                                  isFastActive ? 'justify-end bg-amber' : 'justify-start bg-muted',
+                                )}
+                              >
+                                <span className="size-2.5 rounded-full bg-card shadow-2xs" />
+                              </span>
+                            </button>
+                          );
+                        }
+                        return (
+                          <div
+                            role="radiogroup"
+                            aria-label="响应速度"
+                            className="inline-flex shrink-0 items-center rounded-lg bg-background/75 p-0.5"
+                          >
+                            {speedOpt.choices.map((choice) => {
+                              const selected = speedOpt.currentValue === choice.value;
+                              const isFastChoice =
+                                /fast|极速|快/i.test(`${choice.value} ${choice.label}`);
+                              return (
+                                <button
+                                  key={choice.value}
+                                  type="button"
+                                  role="radio"
+                                  aria-checked={selected}
+                                  disabled={busyOptionId === speedOpt.id}
+                                  data-slot="speed-choice-btn"
+                                  onClick={() => void commitPartialPatch(speedOpt, choice.value)}
+                                  className={cn(
+                                    'inline-flex items-center gap-0.5 rounded-md px-2 py-0.5 text-[11px] tx-fast cursor-pointer',
+                                    selected
+                                      ? 'bg-card font-semibold text-foreground shadow-xs'
+                                      : 'text-muted-foreground hover:text-foreground',
+                                  )}
+                                >
+                                  {isFastChoice ? (
+                                    <Zap
+                                      className="size-2.5 text-amber"
+                                      strokeWidth={2}
+                                      aria-hidden="true"
+                                    />
+                                  ) : null}
+                                  <span>{choice.label}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        );
+                      })() : null}
+                    </div>
+                  ) : null}
+
+                  {/* 自定义单选策略项 */}
+                  {customSelectOpts.length > 0 ? (
+                    <div
+                      data-slot="model-config-section-custom-selects"
+                      className="space-y-1.5"
+                    >
+                      {customSelectOpts.map((opt) => (
+                        <div key={opt.id} className="flex items-center justify-between gap-2">
+                          <span className="shrink-0 text-[11px] font-medium text-muted-foreground">
+                            {opt.name}
+                          </span>
+                          <div
+                            role="radiogroup"
+                            aria-label={opt.name}
+                            data-option-id={opt.id}
+                            className="inline-flex min-w-0 items-center gap-0.5 rounded-lg bg-background/75 p-0.5"
+                          >
+                            {(opt.choices ?? []).map((choice) => {
+                              const selected = opt.currentValue === choice.value;
+                              return (
+                                <button
+                                  key={choice.value}
+                                  type="button"
+                                  role="radio"
+                                  aria-checked={selected}
+                                  disabled={busyOptionId === opt.id}
+                                  data-slot="custom-select-choice-btn"
+                                  data-option-id={opt.id}
+                                  data-choice-value={choice.value}
+                                  onClick={() => void commitPartialPatch(opt, choice.value)}
+                                  className={cn(
+                                    'rounded-md px-1.5 py-0.5 text-center text-[11px] tx-fast cursor-pointer disabled:opacity-55',
+                                    selected
+                                      ? 'bg-card font-semibold text-foreground shadow-xs'
+                                      : 'text-muted-foreground hover:text-foreground',
+                                  )}
+                                >
+                                  {choice.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
                       ))}
                     </div>
-                  </div>
-                  
-                ) : (
-                  <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-3.5">
-                    {activeChoice
-                      ? (() => {
-                          const { contextBadge, subtitle } = splitModelChoiceMeta(activeChoice.meta);
-                          const caps = readModelCaps(activeChoice);
-                          const capTags = (Object.keys(MODEL_CAP_LABELS) as ModelCapKey[])
-                            .filter((key) => caps[key])
-                            .map((key) => MODEL_CAP_LABELS[key]);
-                          if (activeChoice.toolCall) capTags.push('工具调用');
-                          const contextPct =
-                            maxContextWindow > 0 && activeChoice.contextWindow
-                              ? Math.max(
-                                  4,
-                                  Math.round((activeChoice.contextWindow / maxContextWindow) * 100),
-                                )
-                              : 0;
-                          const selected = modelOpt?.currentValue === activeChoice.value;
-                          return (
-                            <>
-                              <div className="flex items-center gap-2.5">
-                                <span className="grid size-8 shrink-0 place-items-center rounded-md bg-muted/60">
-                                  <ModelBrandIcon
-                                    modelId={activeChoice.value}
-                                    modelProvider={activeChoice.providerId}
-                                    size={16}
-                                  />
-                                </span>
-                                <div className="min-w-0">
-                                  <div className="truncate text-[14px] font-semibold tracking-[-0.01em] text-foreground">
-                                    {activeChoice.label}
-                                  </div>
-                                  <div className="truncate text-[11.5px] text-muted-foreground">
-                                    {[
-                                      activeChoice.providerId,
-                                      contextBadge ? `${contextBadge} 上下文` : null,
-                                    ]
-                                      .filter(Boolean)
-                                      .join(' · ') || '当前智能体'}
-                                  </div>
-                                </div>
-                              </div>
+                  ) : null}
 
-                              {subtitle ? (
-                                <p className="text-[12.5px] leading-relaxed text-foreground/85 select-text">
-                                  {subtitle}
-                                </p>
-                              ) : null}
-
-                              <div className="space-y-2">
-                                <div className="flex items-center gap-2 text-[11.5px]">
-                                  <span className="w-11 shrink-0 text-muted-foreground">上下文</span>
-                                  <span className="h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-muted">
-                                    <span
-                                      className="block h-full rounded-full bg-lapis transition-[width] duration-200"
-                                      style={{ width: `${contextPct}%` }}
-                                    />
-                                  </span>
-                                  <span className="w-10 shrink-0 text-right font-mono text-[10.5px] text-foreground/85 tabular">
-                                    {contextBadge ?? '—'}
-                                  </span>
-                                </div>
-                                {activeChoice.maxOutputTokens &&
-                                activeChoice.maxOutputTokens > 0 ? (
-                                  <div className="flex items-center gap-2 text-[11.5px]">
-                                    <span className="w-11 shrink-0 text-muted-foreground">输出</span>
-                                    <span className="min-w-0 flex-1" />
-                                    <span className="w-10 shrink-0 text-right font-mono text-[10.5px] text-foreground/85 tabular">
-                                      {formatContextBadgeText(activeChoice.maxOutputTokens)}
-                                    </span>
-                                  </div>
-                                ) : null}
-                              </div>
-
-                              {capTags.length > 0 ? (
-                                <div
-                                  data-slot="selected-model-capabilities"
-                                  className="flex flex-wrap gap-1"
-                                >
-                                  {capTags.map((tag) => (
-                                    <span
-                                      key={tag}
-                                      className="rounded-sm border border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] px-1.5 py-0.5 text-[10.5px] text-muted-foreground"
-                                    >
-                                      {tag}
-                                    </span>
-                                  ))}
-                                </div>
-                              ) : null}
-
-                              <div className="mt-auto border-t border-[var(--popover-hairline)] pt-2 text-[11px] text-muted-foreground">
-                                {selected ? '当前选中 · 回车确认' : '回车选为当前模型'}
-                              </div>
-                            </>
-                          );
-                        })()
-                      : null}
-                  </div>
-                )}
-              </aside>
-
-              {/* 底栏：思考深度 + 极速 + 自定义单选 + 布尔开关（跨三列） */}
-              {hasBottomControls ? (
-                <div className="sm:col-span-full">
-                  <div
-                                      data-slot="model-config-section-effort-speed"
-                                      className="shrink-0 space-y-2 border-t border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] px-3.5 py-2.5"
-                                    >
-                                      {effortOpt?.choices?.length || speedOpt?.choices?.length ? (
-                                        <div className="flex flex-wrap items-center justify-between gap-2">
-                                          {effortOpt && effortOpt.choices && effortOpt.choices.length > 0 ? (
-                                            <div className="flex min-w-0 items-center gap-2">
-                                              <span className="shrink-0 text-[11px] font-medium text-muted-foreground">
-                                                思考深度
-                                              </span>
-                                              <div
-                                                role="radiogroup"
-                                                aria-label="思考深度"
-                                                className="inline-flex min-w-0 flex-wrap items-center gap-0.5 rounded-lg border border-[var(--popover-hairline)] bg-background/70 p-0.5"
-                                              >
-                                                {effortOpt.choices.map((choice) => {
-                                                  const selected = effortOpt.currentValue === choice.value;
-                                                  const hasDistinctMax =
-                                                    effortOpt.choices?.some((c) => c.value === 'max') ?? false;
-                                                  const displayEffort =
-                                                    choice.value === 'xhigh' && hasDistinctMax
-                                                      ? 'XHigh'
-                                                      : formatEffortTriggerLabel(choice.value, choice.label) ||
-                                                        choice.label;
-                                                  return (
-                                                    <button
-                                                      key={choice.value}
-                                                      type="button"
-                                                      role="radio"
-                                                      aria-checked={selected}
-                                                      disabled={busyOptionId === effortOpt.id}
-                                                      data-slot="effort-choice-btn"
-                                                      onClick={() => void commitPartialPatch(effortOpt, choice.value)}
-                                                      className={cn(
-                                                        'shrink-0 whitespace-nowrap rounded-sm px-[9px] py-[3px] text-center text-[11px] tx-fast cursor-pointer',
-                                                        selected
-                                                          ? 'bg-primary font-semibold text-primary-foreground'
-                                                          : 'bg-transparent text-muted-foreground hover:text-foreground',
-                                                      )}
-                                                    >
-                                                      {displayEffort}
-                                                    </button>
-                                                  );
-                                                })}
-                                              </div>
-                                            </div>
-                                          ) : null}
-
-                                          {speedOpt && speedOpt.choices && speedOpt.choices.length > 0 ? (() => {
-                                            const fastChoice = speedOpt.choices.find((c) =>
-                                              /fast|极速|快/i.test(`${c.value} ${c.label}`),
-                                            );
-                                            const normalChoice = speedOpt.choices.find((c) => c !== fastChoice);
-                                            if (fastChoice && normalChoice && speedOpt.choices.length === 2) {
-                                              const isFastActive = speedOpt.currentValue === fastChoice.value;
-                                              return (
-                                                <button
-                                                  type="button"
-                                                  role="switch"
-                                                  aria-checked={isFastActive}
-                                                  aria-label="极速响应"
-                                                  title={isFastActive ? '极速响应已开启（点击切回标准）' : '开启极速响应'}
-                                                  disabled={busyOptionId === speedOpt.id}
-                                                  data-slot="speed-choice-btn"
-                                                  data-fast-active={isFastActive ? 'true' : 'false'}
-                                                  onClick={() =>
-                                                    void commitPartialPatch(
-                                                      speedOpt,
-                                                      isFastActive ? normalChoice.value : fastChoice.value,
-                                                    )
-                                                  }
-                                                  className={cn(
-                                                    'inline-flex h-6 shrink-0 items-center gap-1.5 rounded-md border px-2 text-[11px] font-medium tx-fast cursor-pointer disabled:opacity-55',
-                                                    isFastActive
-                                                      ? 'border-amber/45 bg-amber/12 text-amber'
-                                                      : 'border-[var(--popover-hairline)] bg-background/70 text-muted-foreground hover:text-foreground',
-                                                  )}
-                                                >
-                                                  <Zap
-                                                    className={cn(
-                                                      'size-3 shrink-0',
-                                                      isFastActive ? 'fill-amber text-amber' : 'text-muted-foreground',
-                                                    )}
-                                                    strokeWidth={1.9}
-                                                    aria-hidden="true"
-                                                  />
-                                                  <span>Fast</span>
-                                                  <span
-                                                    aria-hidden="true"
-                                                    data-slot="speed-switch-track"
-                                                    className={cn(
-                                                      'inline-flex h-3.5 w-6 shrink-0 items-center rounded-full p-0.5 transition-colors',
-                                                      isFastActive ? 'justify-end bg-amber' : 'justify-start bg-muted',
-                                                    )}
-                                                  >
-                                                    <span className="size-2.5 rounded-full bg-card shadow-2xs" />
-                                                  </span>
-                                                </button>
-                                              );
-                                            }
-                                            return (
-                                              <div
-                                                role="radiogroup"
-                                                aria-label="响应速度"
-                                                className="inline-flex shrink-0 items-center rounded-lg border border-[var(--popover-hairline)] bg-background/70 p-0.5"
-                                              >
-                                                {speedOpt.choices.map((choice) => {
-                                                  const selected = speedOpt.currentValue === choice.value;
-                                                  const isFastChoice =
-                                                    /fast|极速|快/i.test(`${choice.value} ${choice.label}`);
-                                                  return (
-                                                    <button
-                                                      key={choice.value}
-                                                      type="button"
-                                                      role="radio"
-                                                      aria-checked={selected}
-                                                      disabled={busyOptionId === speedOpt.id}
-                                                      data-slot="speed-choice-btn"
-                                                      onClick={() => void commitPartialPatch(speedOpt, choice.value)}
-                                                      className={cn(
-                                                        'inline-flex items-center gap-0.5 rounded-sm px-2 py-0.5 text-[11px] tx-fast cursor-pointer',
-                                                        selected
-                                                          ? 'bg-card font-semibold text-foreground shadow-xs ring-1 ring-border/60'
-                                                          : 'text-muted-foreground hover:text-foreground',
-                                                      )}
-                                                    >
-                                                      {isFastChoice ? (
-                                                        <Zap
-                                                          className="size-2.5 text-amber"
-                                                          strokeWidth={2}
-                                                          aria-hidden="true"
-                                                        />
-                                                      ) : null}
-                                                      <span>{choice.label}</span>
-                                                    </button>
-                                                  );
-                                                })}
-                                              </div>
-                                            );
-                                          })() : null}
-                                        </div>
-                                      ) : null}
-
-                                      {/* 自定义单选策略项（如引导队列 / 追问队列行为模式） */}
-                                      {customSelectOpts.length > 0 ? (
-                                        <div
-                                          data-slot="model-config-section-custom-selects"
-                                          className="space-y-1.5"
-                                        >
-                                          {customSelectOpts.map((opt) => (
-                                            <div key={opt.id} className="flex items-center justify-between gap-2">
-                                              <span className="shrink-0 text-[11px] font-medium text-muted-foreground">
-                                                {opt.name}
-                                              </span>
-                                              <div
-                                                role="radiogroup"
-                                                aria-label={opt.name}
-                                                data-option-id={opt.id}
-                                                className="inline-flex min-w-0 items-center gap-0.5 rounded-lg border border-[var(--popover-hairline)] bg-background/70 p-0.5"
-                                              >
-                                                {(opt.choices ?? []).map((choice) => {
-                                                  const selected = opt.currentValue === choice.value;
-                                                  return (
-                                                    <button
-                                                      key={choice.value}
-                                                      type="button"
-                                                      role="radio"
-                                                      aria-checked={selected}
-                                                      disabled={busyOptionId === opt.id}
-                                                      data-slot="custom-select-choice-btn"
-                                                      data-option-id={opt.id}
-                                                      data-choice-value={choice.value}
-                                                      onClick={() => void commitPartialPatch(opt, choice.value)}
-                                                      className={cn(
-                                                        'rounded-sm px-1.5 py-0.5 text-center text-[11px] tx-fast cursor-pointer disabled:opacity-55',
-                                                        selected
-                                                          ? 'bg-card font-semibold text-foreground shadow-xs ring-1 ring-border/60'
-                                                          : 'text-muted-foreground hover:text-foreground',
-                                                      )}
-                                                    >
-                                                      {choice.label}
-                                                    </button>
-                                                  );
-                                                })}
-                                              </div>
-                                            </div>
-                                          ))}
-                                        </div>
-                                      ) : null}
-
-                                      {/* 布尔开关 */}
-                                      {boolOpts.length > 0 ? (
-                                        <div
-                                          data-slot="model-config-section-booleans"
-                                          className="space-y-1.5"
-                                        >
-                                          {boolOpts.map((opt) => {
-                                            const checked = Boolean(opt.currentBool);
-                                            return (
-                                              <button
-                                                key={opt.id}
-                                                type="button"
-                                                role="switch"
-                                                aria-checked={checked}
-                                                disabled={busyOptionId === opt.id}
-                                                data-slot="config-bool-switch"
-                                                data-option-id={opt.id}
-                                                onClick={() => void commitPartialPatch(opt, !checked)}
-                                                className="flex w-full items-center justify-between rounded-md px-0.5 py-0.5 text-left tx-fast cursor-pointer hover:text-foreground disabled:opacity-55"
-                                              >
-                                                <span className="text-[11.5px] text-foreground/90">{opt.name}</span>
-                                                <span
-                                                  className={cn(
-                                                    'inline-flex h-4 w-7 shrink-0 items-center rounded-full p-0.5 transition-colors',
-                                                    checked ? 'justify-end bg-primary' : 'justify-start bg-muted',
-                                                  )}
-                                                >
-                                                  <span className="size-3 rounded-full bg-card shadow-xs" />
-                                                </span>
-                                              </button>
-                                            );
-                                          })}
-                                        </div>
-                                      ) : null}
-                                    </div>
-                  <div className="bg-[var(--popover-subsurface)] px-3.5 pb-2 text-[11px] text-muted-foreground">
-                    ↑↓ 选择 · ↵ 确认 · Esc 关闭
-                  </div>
+                  {/* 布尔开关 */}
+                  {boolOpts.length > 0 ? (
+                    <div
+                      data-slot="model-config-section-booleans"
+                      className="space-y-1.5"
+                    >
+                      {boolOpts.map((opt) => {
+                        const checked = Boolean(opt.currentBool);
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            role="switch"
+                            aria-checked={checked}
+                            disabled={busyOptionId === opt.id}
+                            data-slot="config-bool-switch"
+                            data-option-id={opt.id}
+                            onClick={() => void commitPartialPatch(opt, !checked)}
+                            className="flex w-full items-center justify-between rounded-md px-0.5 py-0.5 text-left tx-fast cursor-pointer hover:text-foreground disabled:opacity-55"
+                          >
+                            <span className="text-[11.5px] text-foreground/90">{opt.name}</span>
+                            <span
+                              className={cn(
+                                'inline-flex h-4 w-7 shrink-0 items-center rounded-full p-0.5 transition-colors',
+                                checked ? 'justify-end bg-primary' : 'justify-start bg-muted',
+                              )}
+                            >
+                              <span className="size-3 rounded-full bg-card shadow-xs" />
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : null}
                 </div>
               ) : null}
             </div>

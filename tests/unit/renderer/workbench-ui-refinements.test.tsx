@@ -875,7 +875,7 @@ describe('DESIGN.md §8 workbench UI refinements', () => {
       />,
     );
 
-    expect(html).toContain('data-slot="status-spine"');
+    expect(html).toContain('data-layout="compact-headless"');
     expect(html).toContain('data-slot="status-micro-badge"');
     expect(html).toContain('已就绪');
     expect(html).toContain('data-slot="speed-choice-btn"');

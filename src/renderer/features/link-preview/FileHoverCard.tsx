@@ -658,13 +658,13 @@ export function FileHoverCard({
         className,
       )}
     >
-      <div className="flex items-center justify-between gap-2 border-b border-border bg-muted/45 px-3 py-2">
+      <div className="flex items-center justify-between gap-2 px-3 pt-2.5 pb-2">
         <div className="flex min-w-0 items-center gap-2">
           <span
             aria-hidden="true"
             className={cn(
-              'inline-flex size-6 shrink-0 items-center justify-center rounded-md',
-              hasPatch ? 'bg-primary/12 text-primary' : 'bg-[var(--verdor-lapis)]/12 text-lapis',
+              'inline-flex shrink-0 items-center justify-center',
+              hasPatch ? 'text-primary' : 'text-lapis',
             )}
           >
             {hasPatch ? (
@@ -749,7 +749,7 @@ export function FileHoverCard({
                 type="button"
                 onClick={handleOpenRightSide}
                 data-open-diff="true"
-                className="inline-flex h-6 items-center gap-1 rounded-md border border-border/75 bg-secondary px-2 text-[11px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
+                className="inline-flex h-6 items-center gap-1 rounded-md bg-muted/75 px-2 text-[11px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent"
                 title={hasPatch ? '在侧栏审阅变更' : '在侧栏打开'}
               >
                 <PanelRightOpen className="size-3" strokeWidth={1.75} />
@@ -770,7 +770,7 @@ export function FileHoverCard({
             <div
               data-slot="file-hover-pierre-host"
               data-overflow-mode={overflowMode}
-              className="min-h-0 flex-1 overflow-auto bg-background/80"
+              className="mx-2 min-h-0 flex-1 overflow-auto rounded-lg bg-background/80"
             >
               <PierreBoundary key={`patch-${target.filePath}-${overflowMode}`} fallback={patchFallbackView}>
                 <React.Suspense fallback={patchFallbackView}>
@@ -785,7 +785,7 @@ export function FileHoverCard({
           ) : (
             patchFallbackView
           )}
-          <div className="flex items-center justify-between gap-2 border-t border-border/70 bg-muted/30 px-3 py-1.5 text-[11px] text-muted-foreground tabular">
+          <div className="flex items-center justify-between gap-2 px-3 py-1.5 text-[11px] text-muted-foreground tabular">
             <span className="truncate">代码变更</span>
             <span className="shrink-0">{wrapModeLabel}</span>
           </div>
@@ -804,7 +804,7 @@ export function FileHoverCard({
             <div
               data-slot="file-hover-markdown-scroll"
               className={cn(
-                'min-h-0 flex-1 overflow-auto bg-background/80 px-3.5 py-3',
+                'mx-2 min-h-0 flex-1 overflow-auto rounded-lg bg-background/80 px-3.5 py-3',
                 !inert && 'select-text',
               )}
             >
@@ -815,7 +815,7 @@ export function FileHoverCard({
                 baseDir={markdownPathContext?.baseDir}
               />
             </div>
-            <div className="flex items-center justify-between gap-2 border-t border-border/70 bg-muted/30 px-3 py-1.5 text-[11px] text-muted-foreground tabular">
+            <div className="flex items-center justify-between gap-2 px-3 py-1.5 text-[11px] text-muted-foreground tabular">
               <span>
                 {previewWindow.truncatedByLines || previewWindow.truncatedByChars
                   ? `已渲染第 ${previewWindow.startLine}–${previewWindow.endLine} 行 / 共 ${previewWindow.totalLines} 行`
@@ -830,7 +830,7 @@ export function FileHoverCard({
               <div
                 data-slot="file-hover-pierre-host"
                 data-overflow-mode={overflowMode}
-                className="min-h-0 flex-1 overflow-auto bg-background/80"
+                className="mx-2 min-h-0 flex-1 overflow-auto rounded-lg bg-background/80"
               >
                 <PierreBoundary
                   key={`file-${target.filePath}-${previewWindow.startLine}-${overflowMode}`}
@@ -848,7 +848,7 @@ export function FileHoverCard({
             ) : (
               fileFallbackView
             )}
-            <div className="flex items-center justify-between gap-2 border-t border-border/70 bg-muted/30 px-3 py-1.5 text-[11px] text-muted-foreground tabular">
+            <div className="flex items-center justify-between gap-2 px-3 py-1.5 text-[11px] text-muted-foreground tabular">
               <span>
                 第 {previewWindow.startLine}–{previewWindow.endLine} 行 / 共 {previewWindow.totalLines}{' '}
                 行

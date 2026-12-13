@@ -5,6 +5,7 @@
 import * as React from 'react';
 import { Popover } from '@base-ui/react/popover';
 import { ListTree } from 'lucide-react';
+import { PopoverSectionLabel } from '@/components/ui/headless-popover';
 import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/ui.store';
 import type { TocHeading } from '../types';
@@ -124,16 +125,18 @@ export const DocumentTocPopover = React.memo(function DocumentTocPopover({
         >
           <Popover.Popup
             data-slot="markdown-toc-popover"
-            className="popover-glass flex max-h-[min(420px,calc(100vh-120px))] w-[min(300px,calc(100vw-32px))] flex-col overflow-hidden rounded-xl border border-border text-popover-foreground outline-none"
+            className="popover-glass flex max-h-[min(420px,calc(100vh-120px))] w-[min(300px,calc(100vw-32px))] flex-col overflow-hidden rounded-xl border border-[var(--popover-border)] p-1.5 text-popover-foreground outline-none select-none"
           >
-            <div className="flex items-center justify-between gap-2 border-b border-border/80 px-3 py-2">
-              <span className="text-[12px] font-medium text-foreground">文档目录</span>
-              <span className="font-mono text-[11px] text-muted-foreground tabular">
-                {headings.length} 节
-              </span>
-            </div>
+            <PopoverSectionLabel
+              title="文档目录"
+              trailing={
+                <span className="font-mono text-[11px] text-muted-foreground tabular">
+                  {headings.length} 节
+                </span>
+              }
+            />
 
-            <nav aria-label="文档目录导航" className="min-h-0 flex-1 overflow-y-auto p-1.5">
+            <nav aria-label="文档目录导航" className="mt-0.5 min-h-0 flex-1 overflow-y-auto">
               <ul className="space-y-0.5">
                 {headings.map((heading) => {
                   const isActive = activeHeadingId === heading.id;

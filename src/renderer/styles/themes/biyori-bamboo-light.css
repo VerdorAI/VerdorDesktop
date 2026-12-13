@@ -20,9 +20,6 @@ html[data-theme="light"],
 
   --popover: #ffffff;
   --popover-foreground: #1e1d1a;
-  --popover-rail: #f4f2ea;
-  --popover-subsurface: #f7f5ee;
-  --popover-hairline: rgba(30, 29, 26, 0.08);
   --popover-border: #dedad0;
 
   --primary: #1e4d3b;

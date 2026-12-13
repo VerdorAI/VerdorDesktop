@@ -258,12 +258,12 @@ export const FloatingPlanListContent = React.memo(function FloatingPlanListConte
   allDone,
 }: FloatingPlanListContentProps) {
   return (
-    <div data-slot="floating-plan-list-content" className="space-y-3">
-      <div className="flex items-center justify-between gap-2 border-b border-border/70 pb-2">
-        <div className="flex items-center gap-2 font-medium text-foreground">
-          <ListChecks className="size-4 text-lapis" strokeWidth={1.8} />
+    <div data-slot="floating-plan-list-content" className="space-y-2.5">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 text-[11.5px] font-medium text-muted-foreground">
+          <ListChecks className="size-3.5 text-lapis" strokeWidth={1.8} />
           <span>执行计划</span>
-          <span className="font-mono text-[11px] text-muted-foreground tabular">
+          <span className="font-mono text-[11px] tabular">
             {doneCount}/{totalCount}
           </span>
         </div>
