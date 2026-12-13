@@ -6,7 +6,11 @@
  */
 
 import * as React from 'react';
-import { queuedTurn, type LocalQueueItem } from '../approval/sessionQueue';
+import {
+  queuedTurn,
+  turnAttachmentsToExternalFiles,
+  type LocalQueueItem,
+} from '../approval/sessionQueue';
 import { ArrowUpRight, RotateCw, ShieldAlert } from 'lucide-react';
 import {
   isSubSessionSummary,
@@ -30,6 +34,7 @@ import {
   type ElicitationResponsePayload,
   type LocalQueueTurnTerminalStatus,
 } from '@/features/approval/index';
+import type { ExternalAttachmentItem } from '@/features/composer/ComposerAttachments';
 import {
   ComposerBar,
   extractMentionsFromMarkup,
@@ -634,8 +639,35 @@ export function SessionChatPage({
         return false;
       }
     },
-    [sendCommand, sessionSummary?.harnessKind, harnesses, pushToast],
+    [
+      blockedQuestionToolIds,
+      harnesses,
+      pushToast,
+      sendCommand,
+      sessionSummary?.harnessKind,
+      submittedQuestionIds,
+    ],
   );
+
+  const handleInterruptForQueueSendNow = React.useCallback(async (): Promise<boolean> => {
+    const targetSessionId = activeSessionIdRef.current;
+    if (!targetSessionId) return false;
+    try {
+      await sendCommand({
+        sessionId: targetSessionId,
+        interrupt: {
+          ...(activeTurn?.turnId ? { turnId: activeTurn.turnId } : {}),
+          reason: 'user_requested',
+        },
+      });
+      return true;
+    } catch (err) {
+      if (activeSessionIdRef.current === targetSessionId) {
+        pushToast(err instanceof Error ? err.message : '中断当前轮次失败', 'error');
+      }
+      return false;
+    }
+  }, [activeTurn?.turnId, pushToast, sendCommand]);
 
   const localQueue = useSessionLocalQueue({
     sessionId: effectiveSessionId,
@@ -646,10 +678,119 @@ export function SessionChatPage({
     hasError: Boolean(lastError),
     daemonFollowUp,
     onDispatchItem: handleDispatchQueuedItem,
+    onInterruptTurn: handleInterruptForQueueSendNow,
   });
+
+  const stashedDraftBeforeEditRef = React.useRef<{
+    sessionKey: string;
+    markup: string;
+    files: readonly ExternalAttachmentItem[];
+  } | null>(null);
+
+  React.useEffect(() => {
+    if (stashedDraftBeforeEditRef.current && stashedDraftBeforeEditRef.current.sessionKey !== sessionKey) {
+      stashedDraftBeforeEditRef.current = null;
+    }
+  }, [sessionKey]);
+
+  const focusComposerEditor = React.useCallback(() => {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+    window.requestAnimationFrame(() => {
+      const editor = document.querySelector<HTMLElement>('[data-slot="composer-inline-editor"]');
+      editor?.focus();
+    });
+  }, []);
+
+  const syncDraftToComposer = React.useCallback(
+    (nextMarkup: string, nextFiles?: readonly ExternalAttachmentItem[]) => {
+      latestLocalDraftRef.current = nextMarkup;
+      if (!isControlledDraft) {
+        updateDraft(draftKey, {
+          markup: nextMarkup,
+          ...(nextFiles !== undefined ? { files: nextFiles } : {}),
+        });
+        setLocalSyncVersion((v) => v + 1);
+      } else if (nextFiles !== undefined) {
+        updateDraft(draftKey, { files: nextFiles });
+      }
+      onDraftMarkupChangeRef.current?.(nextMarkup);
+    },
+    [draftKey, isControlledDraft],
+  );
+
+  const handleEditLocalQueueItem = React.useCallback(
+    (item: LocalQueueItem) => {
+      if (item.sending) return;
+      const currentDraft = readDraft(draftKey);
+      const currentMarkup = isControlledDraft ? latestLocalDraftRef.current : currentDraft.markup;
+      if (!localQueue.items.some((entry) => entry.editing)) {
+        stashedDraftBeforeEditRef.current = {
+          sessionKey,
+          markup: currentMarkup,
+          files: currentDraft.files,
+        };
+      }
+      localQueue.beginEdit(item.id);
+      const restoredFiles = turnAttachmentsToExternalFiles(item.attachments);
+      syncDraftToComposer(item.markup || item.plainText, restoredFiles);
+      focusComposerEditor();
+    },
+    [draftKey, focusComposerEditor, isControlledDraft, localQueue, sessionKey, syncDraftToComposer],
+  );
+
+  const handleCancelEditLocalQueueItem = React.useCallback(
+    (itemId: string) => {
+      localQueue.finishEdit(itemId);
+      const stashed =
+        stashedDraftBeforeEditRef.current?.sessionKey === sessionKey
+          ? stashedDraftBeforeEditRef.current
+          : null;
+      stashedDraftBeforeEditRef.current = null;
+      syncDraftToComposer(stashed?.markup ?? '', stashed?.files ?? []);
+    },
+    [localQueue, sessionKey, syncDraftToComposer],
+  );
+
+  const handleWithdrawLocalQueueItem = React.useCallback(
+    (itemId: string) => {
+      const target = localQueue.items.find((entry) => entry.id === itemId);
+      if (!target || target.sending) return;
+      localQueue.remove(itemId);
+      // 若撤回的正是当前已回填至输入框编辑的条目，输入框已保留其最新内容，仅退出排队即可。
+      if (target.editing) {
+        stashedDraftBeforeEditRef.current = null;
+        focusComposerEditor();
+        return;
+      }
+      const currentDraft = readDraft(draftKey);
+      const currentMarkup = (isControlledDraft ? latestLocalDraftRef.current : currentDraft.markup).trim();
+      const restoredMarkup = (target.markup || target.plainText).trim();
+      const mergedMarkup = currentMarkup && restoredMarkup
+        ? `${currentMarkup}\n\n${restoredMarkup}`
+        : restoredMarkup || currentMarkup;
+      const restoredFiles = turnAttachmentsToExternalFiles(target.attachments);
+      const mergedFiles = restoredFiles.length > 0
+        ? [...currentDraft.files, ...restoredFiles]
+        : currentDraft.files;
+      syncDraftToComposer(mergedMarkup, mergedFiles);
+      focusComposerEditor();
+    },
+    [draftKey, focusComposerEditor, isControlledDraft, localQueue, syncDraftToComposer],
+  );
+
+  const editingQueueItem = React.useMemo(
+    () => localQueue.items.find((item) => item.editing) ?? null,
+    [localQueue.items],
+  );
 
   const handleLocalQueueEnqueue = React.useCallback(
     (payload: LocalQueueEnqueuePayload) => {
+      const activeEditing = localQueue.items.find((item) => item.editing);
+      if (activeEditing) {
+        localQueue.finishEdit(activeEditing.id, payload);
+        stashedDraftBeforeEditRef.current = null;
+        return true;
+      }
       if (!localQueue.enqueue(payload)) return false;
       composerProps?.onLocalQueueEnqueue?.(payload);
       return true;
@@ -1294,10 +1435,12 @@ export function SessionChatPage({
           variant="rim"
           items={localQueue.items}
           onResume={daemonFollowUp ? undefined : localQueue.resume}
-          onEditItem={(item) => localQueue.beginEdit(item.id)}
-          onFinishEdit={localQueue.finishEdit}
+          onSendNowItem={daemonFollowUp ? undefined : (id) => void localQueue.sendNow(id)}
+          sendNowDisabled={hasBlockingGate}
+          onEditItem={handleEditLocalQueueItem}
+          onCancelEditItem={handleCancelEditLocalQueueItem}
           onMoveUpItem={localQueue.moveUp}
-          onRemoveItem={localQueue.remove}
+          onRemoveItem={handleWithdrawLocalQueueItem}
           onClearAll={localQueue.clear}
         />
       </div>
@@ -1388,9 +1531,11 @@ export function SessionChatPage({
             <ComposerBar
               {...composerProps}
               placeholder={
-                isUserTakenOverMode
-                  ? '输入补充说明以微调当前子任务…'
-                  : composerProps?.placeholder
+                editingQueueItem
+                  ? '正在修改待发队列中的消息，按 Enter 保存回原排队位…'
+                  : isUserTakenOverMode
+                    ? '输入补充说明以微调当前子任务…'
+                    : composerProps?.placeholder
               }
               draftKey={draftKey}
               style={composerReserveStyle}

@@ -494,10 +494,35 @@ describe('Wave 2 · ChatWorkspace v2 (design/0019)', () => {
       expect(restored).toHaveLength(2);
       expect(restored.every((i) => i.pausedReason === 'restored_after_reload')).toBe(true);
 
-      const pausedHtml = renderToStaticMarkup(
+      // 默认多条待发时以向上叠层堆叠卡片呈现，点击可展开完整列表
+      const stackedPausedHtml = renderToStaticMarkup(
         React.createElement(LocalQueueBar, {
           items: restored,
           onResume: vi.fn(),
+          onSendNowItem: vi.fn(),
+          onEditItem: vi.fn(),
+          onMoveUpItem: vi.fn(),
+          onRemoveItem: vi.fn(),
+          onClearAll: vi.fn(),
+        }),
+      );
+      expect(stackedPausedHtml).toContain('data-slot="local-queue-stack-inner"');
+      expect(stackedPausedHtml).toContain('data-slot="local-queue-stack-layer"');
+      expect(stackedPausedHtml).toContain('data-slot="local-queue-stack-toggle"');
+      expect(stackedPausedHtml).toContain('data-slot="local-queue-expand"');
+      expect(stackedPausedHtml).not.toContain('data-slot="local-queue-stack-shell"');
+      expect(stackedPausedHtml).toContain('data-stacked="true"');
+      expect(stackedPausedHtml).toContain('data-paused="true"');
+      expect(stackedPausedHtml).toContain('data-slot="local-queue-resume"');
+      expect(stackedPausedHtml).toContain('data-slot="local-queue-send-now"');
+
+      // 展开后展示完整队列条（含收起、清空、上移、编辑、撤回等纯图标按钮）
+      const pausedHtml = renderToStaticMarkup(
+        React.createElement(LocalQueueBar, {
+          items: restored,
+          defaultExpanded: true,
+          onResume: vi.fn(),
+          onSendNowItem: vi.fn(),
           onEditItem: vi.fn(),
           onMoveUpItem: vi.fn(),
           onRemoveItem: vi.fn(),
@@ -505,19 +530,26 @@ describe('Wave 2 · ChatWorkspace v2 (design/0019)', () => {
         }),
       );
       expect(pausedHtml).toContain('data-slot="local-queue-bar"');
+      expect(pausedHtml).toContain('data-stacked="false"');
       expect(pausedHtml).toContain('data-paused="true"');
       expect(pausedHtml).toContain('data-paused-reason="restored_after_reload"');
       expect(pausedHtml).toContain('已暂停 · 点击恢复发送');
       expect(pausedHtml).toContain('data-slot="local-queue-resume"');
+      expect(pausedHtml).toContain('data-slot="local-queue-collapse"');
+      expect(pausedHtml).toContain('data-slot="local-queue-send-now"');
       expect(pausedHtml).toContain('data-slot="local-queue-edit"');
       expect(pausedHtml).toContain('data-slot="local-queue-move-up"');
       expect(pausedHtml).toContain('data-slot="local-queue-remove"');
+      expect(pausedHtml).not.toContain('>上移<');
+      expect(pausedHtml).not.toContain('>编辑<');
+      expect(pausedHtml).not.toContain('>撤回<');
 
       // 恢复为非暂停态后隐藏恢复按钮并展示本机队列条数
       const activeItems = restored.map((item) => ({ ...item, pausedReason: null }));
       const activeHtml = renderToStaticMarkup(
         React.createElement(LocalQueueBar, {
           items: activeItems,
+          defaultExpanded: true,
           onResume: vi.fn(),
           onEditItem: vi.fn(),
           onMoveUpItem: vi.fn(),

@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { ArrowUp, Pencil, Play, Trash2 } from 'lucide-react';
+import { ArrowUp, ChevronDown, ChevronUp, Pencil, Play, SendHorizontal, Trash2, X } from 'lucide-react';
 import {
   buildLocalQueueStorageKey,
   deserializeLocalQueueItems,
@@ -27,15 +27,24 @@ export interface LocalQueueBarProps {
   readonly items: readonly LocalQueueItem[];
   /** 点击「恢复发送」清除暂停态并尝试立即续发的回调。 */
   readonly onResume?: () => void;
-  /** 按稳定 ID 锁定单项，避免编辑期间原文出队。 */
+  /** 点击某条「编辑」将内容回填到下方真实输入框并原地锁定该条时的回调。 */
   readonly onEditItem: (item: LocalQueueItem) => void;
-  readonly onFinishEdit?: (itemId: string, markup?: string) => void;
+  /** 点击编辑中条目的「取消编辑」图标，解除锁定并恢复输入框草稿的回调。 */
+  readonly onCancelEditItem?: (itemId: string) => void;
+  /** 保留可选签名兼容既有调用方；当前编辑统一走下方真实输入框提交回写。 */
+  readonly onFinishEdit?: (itemId: string, update?: string | LocalQueueEnqueuePayload) => void;
+  /** 点击某条「立刻发送」时的回调（运行中会先中断当前回合再立即发出，空闲/暂停时直接置顶发送）。 */
+  readonly onSendNowItem?: (itemId: string) => void;
+  /** 是否因阻塞审批或中断中暂时禁用「立刻发送」。 */
+  readonly sendNowDisabled?: boolean;
   /** 点击某条「上移」调整发送优先级时的回调。 */
   readonly onMoveUpItem: (itemId: string) => void;
-  /** 点击某条「移除」时的回调。 */
+  /** 点击某条「撤回」从队列移除并退回下方真实输入框时的回调。 */
   readonly onRemoveItem: (itemId: string) => void;
   /** 可选一键清空整条本机待发队列的回调。 */
   readonly onClearAll?: () => void;
+  /** 多条待发时是否默认展开为完整列表；默认 `false` 呈向上叠层堆叠，点击可展开。 */
+  readonly defaultExpanded?: boolean;
   /**
    * 呈现形态：
    * - `'card'`（默认）：独立圆角卡片；
@@ -64,6 +73,8 @@ export interface UseSessionLocalQueueOptions {
   readonly hasError: boolean;
   /** 本轮正常结束后自动或手动恢复触发续发队首条目的回调。 */
   readonly onDispatchItem: (item: LocalQueueItem) => Promise<boolean> | boolean;
+  /** 当前轮次运行中，用户点击某条「立刻发送」时触发中断当前回合的回调。 */
+  readonly onInterruptTurn?: () => Promise<boolean> | boolean;
   /** 可选存储适配器覆写（主要用于单测注入内存存储）。 */
   readonly storage?: LocalQueueStorageAdapter | null;
 }
@@ -74,10 +85,11 @@ export interface UseSessionLocalQueueOptions {
 export interface UseSessionLocalQueueResult {
   readonly items: readonly LocalQueueItem[];
   readonly enqueue: (payload: LocalQueueEnqueuePayload) => boolean;
+  readonly sendNow: (itemId: string) => Promise<void>;
   readonly moveUp: (itemId: string) => void;
   readonly remove: (itemId: string) => void;
   readonly beginEdit: (itemId: string) => void;
-  readonly finishEdit: (itemId: string, markup?: string) => void;
+  readonly finishEdit: (itemId: string, update?: string | LocalQueueEnqueuePayload) => void;
   readonly pauseAll: (reason: LocalQueuePausedReason) => void;
   readonly resume: () => void;
   readonly clear: () => void;
@@ -175,6 +187,7 @@ export function useSessionLocalQueue({
   daemonFollowUp = false,
   hasError,
   onDispatchItem,
+  onInterruptTurn,
   storage,
 }: UseSessionLocalQueueOptions): UseSessionLocalQueueResult {
   const hasBlockingGate = blocked || daemonFollowUp;
@@ -186,6 +199,7 @@ export function useSessionLocalQueue({
   const prevHasErrorRef = React.useRef(hasError);
   const errorAcknowledgedRef = React.useRef(false);
   const manualResumeHandledRef = React.useRef(0);
+  const sendNowTargetIdRef = React.useRef<string | null>(null);
 
   const [manualResumeSeq, setManualResumeSeq] = React.useState(0);
   React.useEffect(() => {
@@ -193,6 +207,7 @@ export function useSessionLocalQueue({
     prevHasErrorRef.current = hasError;
     errorAcknowledgedRef.current = false;
     manualResumeHandledRef.current = manualResumeSeq;
+    sendNowTargetIdRef.current = null;
     commitItems((prev) => prev.length ? prev.map((item) => ({
       ...item, editing: false, pausedReason: 'restored_after_reload',
     })) : prev);
@@ -240,6 +255,9 @@ export function useSessionLocalQueue({
 
   const remove = React.useCallback(
     (itemId: string) => {
+      if (sendNowTargetIdRef.current === itemId) {
+        sendNowTargetIdRef.current = null;
+      }
       commitItems((prev) => prev.filter((item) => item.sending || item.id !== itemId));
     },
     [commitItems],
@@ -258,8 +276,19 @@ export function useSessionLocalQueue({
   );
 
   const clear = React.useCallback(() => {
+    sendNowTargetIdRef.current = null;
     commitItems((prev) => prev.filter((item) => item.sending));
   }, [commitItems]);
+
+  const beginEdit = React.useCallback(
+    (itemId: string) => {
+      if (sendNowTargetIdRef.current === itemId) {
+        sendNowTargetIdRef.current = null;
+      }
+      queue.beginEdit(itemId);
+    },
+    [queue],
+  );
 
   // 遇到阻塞审批/问询或新出现的错误边沿时自动暂停本机队列；用户显式点击恢复后放行历史错误直至出现新错误
   React.useEffect(() => {
@@ -294,12 +323,25 @@ export function useSessionLocalQueue({
     [isTurnRunning, hasBlockingGate, hasError, onDispatchItem, queue],
   );
 
-  // H02：监听同会话轮次从 running 收敛为 idle：仅 completed 自动续发，aborted/failed 一律强制暂停
+  // H02：监听同会话轮次从 running 收敛为 idle：仅 completed 自动续发，aborted/failed 一律强制暂停；
+  // 若用户显式点击了某条消息的「立刻发送」主动打断当前回合，则在收敛后放行该条立即投递。
   React.useEffect(() => {
     if (isTurnRunning) prevRunningRef.current = true;
 
     // 图片读取可能晚于本轮结束；首次从空队列入队时也要消费刚到达的终态。
     if (isTurnRunning || !items.length) return;
+
+    const pendingSendNowId = sendNowTargetIdRef.current;
+    if (pendingSendNowId && items[0].id === pendingSendNowId && !items[0].sending && !items[0].editing) {
+      sendNowTargetIdRef.current = null;
+      prevRunningRef.current = false;
+      errorAcknowledgedRef.current = true;
+      if (!hasBlockingGate) {
+        dispatchHeadIfReady(items, { ignoreHistoricalError: true });
+      }
+      return;
+    }
+
     if (!prevRunningRef.current || !lastTurnTerminalStatus || items[0].sending) return;
     if (lastTurnTerminalStatus === 'completed' && items[0].editing) return;
     prevRunningRef.current = false;
@@ -345,54 +387,61 @@ export function useSessionLocalQueue({
     setManualResumeSeq((seq) => seq + 1);
   }, [hasBlockingGate, commitItems]);
 
+  const sendNow = React.useCallback(
+    async (itemId: string) => {
+      if (hasBlockingGate) return;
+      const current = queue.snapshot();
+      const idx = current.findIndex((item) => item.id === itemId);
+      if (idx < 0) return;
+      const target = current[idx];
+      if (target.sending || target.editing) return;
+      if (idx > 0 && current[0]?.sending) return;
+
+      errorAcknowledgedRef.current = true;
+      commitItems((prev) => {
+        const currentIdx = prev.findIndex((item) => item.id === itemId);
+        if (currentIdx < 0) return prev;
+        const picked = prev[currentIdx];
+        if (picked.sending || picked.editing) return prev;
+        if (currentIdx > 0 && prev[0]?.sending) return prev;
+        const promoted: LocalQueueItem = { ...picked, pausedReason: null };
+        return [promoted, ...prev.slice(0, currentIdx), ...prev.slice(currentIdx + 1)];
+      });
+
+      if (!isTurnRunning) {
+        sendNowTargetIdRef.current = null;
+        await queue.dispatch(onDispatchItem);
+        return;
+      }
+
+      if (!onInterruptTurn) return;
+      sendNowTargetIdRef.current = itemId;
+      try {
+        const interrupted = await onInterruptTurn();
+        if (interrupted === false && sendNowTargetIdRef.current === itemId) {
+          sendNowTargetIdRef.current = null;
+        }
+      } catch {
+        if (sendNowTargetIdRef.current === itemId) {
+          sendNowTargetIdRef.current = null;
+        }
+      }
+    },
+    [commitItems, hasBlockingGate, isTurnRunning, onDispatchItem, onInterruptTurn, queue],
+  );
+
   return {
     items,
     enqueue,
+    sendNow,
     moveUp,
     remove,
-    beginEdit: queue.beginEdit,
+    beginEdit,
     finishEdit: queue.finishEdit,
     pauseAll,
     resume,
     clear,
   };
-}
-
-function QueueItemEditor({ item, index, onFinish }: {
-  item: LocalQueueItem;
-  index: number;
-  onFinish: (id: string, markup?: string) => void;
-}) {
-  const [value, setValue] = React.useState(item.markup);
-  const canSave = Boolean(value.trim() || item.attachments?.length);
-  return (
-    <div role="listitem" data-slot="local-queue-editor" className="space-y-1 rounded-lg bg-background/55 p-2">
-      <textarea
-        autoFocus
-        rows={2}
-        aria-label={`编辑第 ${index + 1} 条待发消息`}
-        className="block w-full resize-y bg-transparent text-xs text-foreground select-text"
-        value={value}
-        onChange={(event) => setValue(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.nativeEvent.isComposing) return;
-          if (event.key === 'Escape') {
-            event.preventDefault();
-            onFinish(item.id);
-          } else if (event.key === 'Enter' && !event.shiftKey) {
-            event.preventDefault();
-            if (canSave) onFinish(item.id, value.trim());
-          }
-        }}
-      />
-      <div className="flex items-center gap-2 text-xs text-muted-foreground">
-        <span className="min-w-0 flex-1 truncate">{item.attachments?.map((file) => file.name).join('、')}</span>
-        <button type="button" className="cursor-pointer px-1" onClick={() => onFinish(item.id)}>取消</button>
-        <button type="button" disabled={!canSave} className="cursor-pointer px-1 text-primary disabled:opacity-50"
-          onClick={() => onFinish(item.id, value.trim())}>保存</button>
-      </div>
-    </div>
-  );
 }
 
 // ==============================
@@ -403,20 +452,32 @@ function QueueItemEditor({ item, index, onFinish }: {
  * `[Renderer]` 紧贴输入舱正上方的诚实本机待发暂存队列条（`design/0019 §5.6`）。
  *
  * @remarks
+ * - 多条待发时默认以**向上叠层堆叠卡片**呈现，点击卡片主体或叠层角标可展开完整列表，展开后可随时收起；
  * - 刷新恢复后强显琥珀态「已暂停 · 点击恢复发送」按钮，绝不自动乱发；
- * - 每条支持「上移」「退回输入舱编辑」「移除」，清晰标注队列序号与本机暂存边界。
+ * - 行内操作全部采用纯图标按钮（立刻发送 / 上移 / 编辑 / 撤回），编辑与撤回均回填至下方真实对话输入框。
  */
 export const LocalQueueBar = React.memo(function LocalQueueBar({
   items,
   onResume,
+  onSendNowItem,
+  sendNowDisabled = false,
   onEditItem,
-  onFinishEdit,
+  onCancelEditItem,
   onMoveUpItem,
   onRemoveItem,
   onClearAll,
+  defaultExpanded = false,
   variant = 'card',
   className,
 }: LocalQueueBarProps) {
+  const [expanded, setExpanded] = React.useState(defaultExpanded);
+
+  React.useEffect(() => {
+    if (items.length <= 1) {
+      setExpanded(false);
+    }
+  }, [items.length]);
+
   if (items.length === 0) {
     return null;
   }
@@ -424,14 +485,125 @@ export const LocalQueueBar = React.memo(function LocalQueueBar({
   const pausedReason = items.find((item) => item.pausedReason)?.pausedReason ?? null;
   const isPaused = Boolean(pausedReason);
   const editing = items.some((item) => item.editing);
+  const isStacked = items.length > 1 && !expanded;
+  const stackLayerCount = isStacked ? Math.min(items.length - 1, 2) : 0;
+
+  const renderItemSummary = (item: LocalQueueItem, idx: number) => (
+    <span className="min-w-0 flex-1 truncate text-foreground/90 select-text" title={item.plainText}>
+      <span className="mr-1.5 font-mono text-[10.5px] text-muted-foreground tabular">
+        #{idx + 1}
+      </span>
+      {item.editing ? (
+        <span
+          data-slot="local-queue-editing-badge"
+          className="mr-1.5 rounded bg-primary/14 px-1 py-0.5 text-[10.5px] font-medium text-primary"
+        >
+          编辑中
+        </span>
+      ) : item.sending ? (
+        <span>发送中 · </span>
+      ) : item.insertNext ? (
+        <span className="mr-1.5 rounded bg-primary/10 px-1 py-0.5 text-[10.5px] text-primary">
+          优先待发
+        </span>
+      ) : null}
+      {item.attachments?.length ? (
+        <span title={item.attachments.map((file) => file.name).join('、')}>
+          {item.attachments.every((file) => file.kind === 'ATTACHMENT_KIND_IMAGE')
+            ? `${item.attachments.length} 张图片`
+            : `${item.attachments.length} 个附件`} · {item.attachments[0].name} · 仅本窗口保留 · {' '}
+        </span>
+      ) : null}
+      <span>{item.plainText || item.markup}</span>
+    </span>
+  );
+
+  const renderItemActions = (item: LocalQueueItem, idx: number, allowMoveUp: boolean) => (
+    <div
+      className="flex shrink-0 items-center gap-0.5 text-muted-foreground"
+      onClick={(event) => event.stopPropagation()}
+    >
+      {item.editing ? (
+        <button
+          type="button"
+          data-slot="local-queue-cancel-edit"
+          aria-label={`取消编辑第 ${idx + 1} 条`}
+          title="取消编辑"
+          onClick={() => onCancelEditItem?.(item.id)}
+          className="flex size-6 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+        >
+          <X className="size-3.5" strokeWidth={1.75} />
+        </button>
+      ) : (
+        <>
+          {onSendNowItem && !item.sending && !editing ? (
+            <button
+              type="button"
+              disabled={sendNowDisabled}
+              data-slot="local-queue-send-now"
+              aria-label={`立刻发送第 ${idx + 1} 条`}
+              title="立刻发送"
+              onClick={() => onSendNowItem(item.id)}
+              className="flex size-6 items-center justify-center rounded-md tx-fast cursor-pointer hover:bg-primary/14 hover:text-primary disabled:pointer-events-none disabled:opacity-40"
+            >
+              <SendHorizontal className="size-3.5" strokeWidth={1.75} />
+            </button>
+          ) : null}
+
+          {allowMoveUp && idx > 0 && !items[idx - 1].sending ? (
+            <button
+              type="button"
+              data-slot="local-queue-move-up"
+              aria-label={`上移第 ${idx + 1} 条`}
+              title="上移优先级"
+              onClick={() => onMoveUpItem(item.id)}
+              className="flex size-6 items-center justify-center rounded-md tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+            >
+              <ArrowUp className="size-3.5" strokeWidth={1.75} />
+            </button>
+          ) : null}
+
+          {!item.sending && !editing ? (
+            <button
+              type="button"
+              data-slot="local-queue-edit"
+              aria-label={`编辑第 ${idx + 1} 条`}
+              title="回到输入框编辑（保留排队）"
+              onClick={() => onEditItem(item)}
+              className="flex size-6 items-center justify-center rounded-md tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+            >
+              <Pencil className="size-3.5" strokeWidth={1.75} />
+            </button>
+          ) : null}
+        </>
+      )}
+
+      <button
+        type="button"
+        disabled={item.sending}
+        data-slot="local-queue-remove"
+        aria-label={`撤回第 ${idx + 1} 条`}
+        title="撤回至输入框（取消排队）"
+        onClick={() => onRemoveItem(item.id)}
+        className="flex size-6 items-center justify-center rounded-md tx-fast cursor-pointer hover:bg-destructive/10 hover:text-destructive disabled:pointer-events-none disabled:opacity-40"
+      >
+        <Trash2 className="size-3.5" strokeWidth={1.75} />
+      </button>
+    </div>
+  );
+
+  const headItem = items.find((item) => item.editing) ?? items[0];
+  const headIdx = items.indexOf(headItem);
 
   const innerContent = (
     <>
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
         <span
           data-slot="local-queue-status"
+          onClick={items.length > 1 ? () => setExpanded((prev) => !prev) : undefined}
           className={cn(
             'flex min-w-0 items-center gap-2 font-medium',
+            items.length > 1 && 'cursor-pointer',
             isPaused ? 'text-amber' : 'text-foreground',
           )}
         >
@@ -449,7 +621,7 @@ export const LocalQueueBar = React.memo(function LocalQueueBar({
           </span>
         </span>
 
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1">
           {isPaused && onResume ? (
             <button
               type="button"
@@ -472,87 +644,113 @@ export const LocalQueueBar = React.memo(function LocalQueueBar({
               清空
             </button>
           ) : null}
+
+          {items.length > 1 ? (
+            <button
+              type="button"
+              data-slot={isStacked ? 'local-queue-expand' : 'local-queue-collapse'}
+              aria-expanded={!isStacked}
+              aria-label={isStacked ? `展开全部 ${items.length} 条待发队列` : '收起待发队列为叠层'}
+              title={isStacked ? '展开全部队列' : '收起为叠层'}
+              onClick={() => setExpanded((prev) => !prev)}
+              className="flex size-6 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+            >
+              {isStacked ? (
+                <ChevronUp className="size-3.5" strokeWidth={1.75} />
+              ) : (
+                <ChevronDown className="size-3.5" strokeWidth={1.75} />
+              )}
+            </button>
+          ) : null}
         </div>
       </div>
 
-      <div role="list" className="max-h-[min(34vh,280px)] space-y-1 overflow-y-auto">
-        {items.map((item, idx) => item.editing && onFinishEdit ? (
-          <QueueItemEditor key={item.id} item={item} index={idx} onFinish={onFinishEdit} />
-        ) : (
+      {isStacked ? (
+        <div
+          data-slot="local-queue-stack-inner"
+          className={cn('relative', stackLayerCount >= 2 ? 'pt-3' : 'pt-1.5')}
+        >
+          {stackLayerCount >= 2 ? (
+            <div
+              aria-hidden="true"
+              data-slot="local-queue-stack-layer"
+              className={cn(
+                'pointer-events-none absolute inset-x-4 top-0 h-5 rounded-t-lg border border-b-0 border-border/45 transition-[transform,opacity] duration-200 ease-out',
+                variant === 'rim' ? 'bg-background/30' : 'bg-muted/30',
+              )}
+            />
+          ) : null}
           <div
-            key={item.id}
-            role="listitem"
-            data-slot="local-queue-item"
-            data-queue-item-id={item.id}
+            aria-hidden="true"
+            data-slot="local-queue-stack-layer"
             className={cn(
-              'flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5',
-              variant === 'rim' ? 'bg-background/55' : 'bg-muted/50',
+              'pointer-events-none absolute inset-x-2 h-5 rounded-t-lg border border-b-0 border-border/65 transition-[transform,opacity] duration-200 ease-out',
+              stackLayerCount >= 2 ? 'top-1.5' : 'top-0',
+              variant === 'rim' ? 'bg-background/45' : 'bg-muted/45',
+            )}
+          />
+
+          <div
+            role="button"
+            tabIndex={0}
+            data-slot="local-queue-stack-toggle"
+            aria-expanded={false}
+            aria-label={`展开待发队列（共 ${items.length} 条）`}
+            title={`点击展开全部 ${items.length} 条待发消息`}
+            onClick={() => setExpanded(true)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                setExpanded(true);
+              }
+            }}
+            className={cn(
+              'relative z-[1] flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 tx-fast cursor-pointer',
+              headItem.editing
+                ? 'border-primary/40 bg-primary/[0.08]'
+                : variant === 'rim'
+                  ? 'border-border/60 bg-background/80 hover:bg-background/95'
+                  : 'border-border/60 bg-muted/75 hover:bg-muted/95',
             )}
           >
-            <span className="min-w-0 flex-1 truncate text-foreground/90 select-text" title={item.plainText}>
-              <span className="mr-1.5 font-mono text-[10.5px] text-muted-foreground tabular">
-                #{idx + 1}
-              </span>
-              {item.sending ? (
-                <span>发送中 · </span>
-              ) : item.insertNext ? (
-                <span className="mr-1.5 rounded bg-primary/10 px-1 py-0.5 text-[10.5px] text-primary">优先待发</span>
-              ) : null}
-              {item.attachments?.length ? (
-                <span title={item.attachments.map((file) => file.name).join('、')}>
-                  {item.attachments.every((file) => file.kind === 'ATTACHMENT_KIND_IMAGE')
-                    ? `${item.attachments.length} 张图片`
-                    : `${item.attachments.length} 个附件`} · {item.attachments[0].name} · 仅本窗口保留 · {' '}
-                </span>
-              ) : null}
-              <span>{item.plainText || item.markup}</span>
-            </span>
-
-            <div className="flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground">
-              {idx > 0 && !items[idx - 1].sending ? (
-                <button
-                  type="button"
-                  data-slot="local-queue-move-up"
-                  aria-label={`上移第 ${idx + 1} 条`}
-                  title="上移优先级"
-                  onClick={() => onMoveUpItem(item.id)}
-                  className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-                >
-                  <ArrowUp className="size-3" strokeWidth={1.75} />
-                  <span>上移</span>
-                </button>
-              ) : null}
-
-              {!item.sending && !editing ? (
-                <button
-                  type="button"
-                  data-slot="local-queue-edit"
-                  aria-label={`编辑第 ${idx + 1} 条`}
-                  title="编辑这条消息"
-                  onClick={() => onEditItem(item)}
-                  className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-                >
-                  <Pencil className="size-3" strokeWidth={1.75} />
-                  <span>编辑</span>
-                </button>
-              ) : null}
-
-              <button
-                type="button"
-                disabled={item.sending}
-                data-slot="local-queue-remove"
-                aria-label={`撤回第 ${idx + 1} 条`}
-                title="撤回这条消息"
-                onClick={() => onRemoveItem(item.id)}
-                className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 tx-fast cursor-pointer hover:text-destructive"
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              {renderItemSummary(headItem, headIdx)}
+              <span
+                data-slot="local-queue-stack-count"
+                className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-accent/80 px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground tabular"
               >
-                <Trash2 className="size-3" strokeWidth={1.75} />
-                <span>撤回</span>
-              </button>
+                <span>+{items.length - 1}</span>
+                <ChevronUp className="size-3" strokeWidth={1.75} aria-hidden="true" />
+              </span>
             </div>
+
+            {renderItemActions(headItem, headIdx, false)}
           </div>
-        ))}
-      </div>
+        </div>
+      ) : (
+        <div role="list" className="max-h-[min(34vh,280px)] space-y-1 overflow-y-auto">
+          {items.map((item, idx) => (
+            <div
+              key={item.id}
+              role="listitem"
+              data-slot="local-queue-item"
+              data-queue-item-id={item.id}
+              data-editing={item.editing ? 'true' : undefined}
+              className={cn(
+                'flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 tx-fast',
+                item.editing
+                  ? 'bg-primary/[0.08] ring-1 ring-primary/35'
+                  : variant === 'rim'
+                    ? 'bg-background/55'
+                    : 'bg-muted/50',
+              )}
+            >
+              {renderItemSummary(item, idx)}
+              {renderItemActions(item, idx, true)}
+            </div>
+          ))}
+        </div>
+      )}
     </>
   );
 
@@ -562,6 +760,7 @@ export const LocalQueueBar = React.memo(function LocalQueueBar({
         role="region"
         aria-label="本机待发暂存队列"
         data-slot="local-queue-bar"
+        data-stacked={isStacked ? 'true' : 'false'}
         data-paused={isPaused ? 'true' : 'false'}
         data-paused-reason={pausedReason ?? undefined}
         tone={isPaused ? 'amber' : 'default'}
@@ -577,6 +776,7 @@ export const LocalQueueBar = React.memo(function LocalQueueBar({
       role="region"
       aria-label="本机待发暂存队列"
       data-slot="local-queue-bar"
+      data-stacked={isStacked ? 'true' : 'false'}
       data-paused={isPaused ? 'true' : 'false'}
       data-paused-reason={pausedReason ?? undefined}
       className={cn(

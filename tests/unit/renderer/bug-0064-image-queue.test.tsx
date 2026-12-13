@@ -195,7 +195,7 @@ describe('BUG 0064 · 图片排队', () => {
     expect(clear).toHaveBeenCalledTimes(2);
     expect(JSON.stringify(storage.setItem.mock.calls)).not.toContain('对比');
     const queue = current();
-    const html = renderToStaticMarkup(<LocalQueueBar items={queue.snapshot()} onMoveUpItem={vi.fn()}
+    const html = renderToStaticMarkup(<LocalQueueBar items={queue.snapshot()} defaultExpanded onMoveUpItem={vi.fn()}
       onEditItem={vi.fn()} onRemoveItem={vi.fn()} />);
     expect(html).toContain('2 张图片');
     expect(html).toContain('2.png、3.png');
