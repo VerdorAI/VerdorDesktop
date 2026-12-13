@@ -364,6 +364,26 @@ export function buildCommandPaletteActionGroups(
 
   const workbenchItems: CommandActionItem[] = [
     {
+      key: 'open-usage',
+      value: '用量 额度 订阅额度 剩余配额 消耗统计 usage quota tokens cost',
+      label: '查看用量与订阅额度',
+      icon: Gauge,
+      iconClassName: 'text-primary',
+      dataSlot: 'command-item-usage',
+      onSelect: () =>
+        input.runAndClose(() => {
+          if (input.effectiveNodeId) {
+            input.navigateTo({
+              to: '/nodes/$nodeId/usage',
+              params: { nodeId: input.effectiveNodeId },
+            });
+          } else {
+            input.pushToast('请先连接设备后再查看用量', 'warning');
+            input.navigateTo({ to: '/connect' });
+          }
+        }),
+    },
+    {
       key: 'open-market',
       value: '市场 应用市场 插件市场 发现 扩展 MCP 技能 market store marketplace plugins',
       label: '打开市场（发现扩展与技能）',

@@ -12,6 +12,7 @@ import { create } from 'zustand';
 import {
   isSubSessionSummary,
   normalizePendingApproval,
+  normalizeQuotaThresholdNotice,
   normalizeSessionSummary,
   normalizeSessionTagDefinition,
   type PendingApproval__Output,
@@ -31,6 +32,7 @@ import {
 import { getVerdorClient } from '@/platform/runtime';
 import { beginRecapSelection, refreshVisibleRecap } from './session-recap';
 import { useUiStore } from './ui.store';
+import { useUsageStore } from './usage.store';
 import { useWorkspaceStore } from './workspace.store';
 import {
   clearAllRecentlyDeletedSessions,
@@ -1930,6 +1932,13 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
           });
         }
       }
+    } else if (
+      (frame.payload === 'quotaThreshold' || Boolean(frame.quotaThreshold)) &&
+      frame.quotaThreshold
+    ) {
+      useUsageStore.getState().applyQuotaThresholdNotice(
+        normalizeQuotaThresholdNotice(frame.quotaThreshold),
+      );
     }
   },
 
@@ -1948,6 +1957,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   },
 
   reset: () => {
+    useUsageStore.getState().reset();
     selectSessionGen += 1;
     refreshSessionsGen += 1;
     subSessionLoadGenByParent.clear();

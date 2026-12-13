@@ -58,6 +58,7 @@ import type {
   SessionDesktopApi,
   SessionForkBridge,
 } from './apis/session-background';
+import type { DesktopUsageBridge, UsageDesktopApi } from './apis/usage';
 import type {
   ConfigDesktopApi,
   ConfigWriteBridge,
@@ -91,6 +92,7 @@ export type {
   DesktopSelfUpdateInfo,
   DesktopUpdaterBridge,
   DesktopUpdaterSnapshot,
+  DesktopUsageBridge,
   DesktopWorkspaceBridge,
   HarnessLifecycleBridge,
   HubApi,
@@ -118,6 +120,7 @@ export type {
   SessionDesktopApi,
   SessionForkBridge,
   UpdateChannel,
+  UsageDesktopApi,
   VerdorDeepLinkEvent,
   WindowVisibilityEvent,
   WorkspaceDesktopApi,
@@ -162,6 +165,8 @@ export interface VerdorDesktopApi
   readonly hub?: HubApi;
   /** Electron 操作系统级 `verdor://` 魔术地址冷热唤醒与零明文确认桥接（纯 Web 运行时缺省）。 */
   readonly deepLink?: DesktopDeepLinkBridge;
+  /** 智能体订阅配额与本地 SQLite 用量聚合双栖桥接（连接旧版守护进程或旧版 Preload 时可缺省）。 */
+  readonly usage?: DesktopUsageBridge;
 }
 
 /**
@@ -177,7 +182,8 @@ export type VerdorClient =
     WorkspaceDirectBridge &
     ConfigWriteBridge &
     SessionBootstrapBridge &
-    SessionForkBridge & {
+    SessionForkBridge &
+    UsageDesktopApi & {
       /** VerdorHub 账号认证、MFA、中继令牌与零知识中继节点连接双栖接口。 */
       readonly hub: HubApi;
     };

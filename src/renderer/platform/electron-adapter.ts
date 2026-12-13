@@ -12,6 +12,7 @@ import type {
   DesktopDeepLinkBridge,
   DesktopProjectBridge,
   DesktopUpdaterBridge,
+  DesktopUsageBridge,
   HubApi,
   QuitGuardState,
   VerdorClient,
@@ -22,8 +23,11 @@ import {
   DEFAULT_PROVIDER_PRESETS,
   createUnimplementedResolveModelMetadataResponse,
   normalizeImportSkillResponse,
+  normalizeProviderUsageDetail,
+  normalizeRefreshProviderQuota,
   normalizeScanLocalSkillsResponse,
   normalizeSkillList,
+  normalizeUsageOverview,
   normalizeWarmupHarnessResponse,
   type BackgroundTaskSummary__Output,
   type CheckHarnessCatalogUpdatesInput,
@@ -177,9 +181,15 @@ import {
   UpdateSessionSkillsInput,
   UpdateSessionSkillsResult,
   UpdateSettingsInput,
+  UsageOverviewDto,
   WatchWorkspaceDirsInput,
   WatchWorkspaceDirsResponse__Output,
   WorktreeInfo__Output,
+  GetProviderUsageDetailInput,
+  GetUsageOverviewInput,
+  ProviderUsageDetailDto,
+  RefreshProviderQuotaInput,
+  RefreshProviderQuotaResult,
 } from '@shared/types/index';
 
 // ==============================
@@ -241,6 +251,11 @@ export class ElectronIpcAdapter implements VerdorClient {
   /** Electron 操作系统级 `verdor://` 魔术地址冷热唤醒与零明文确认桥接（透传 `window.verdor.deepLink`）。 */
   get deepLink(): DesktopDeepLinkBridge | undefined {
     return this.bridge.deepLink;
+  }
+
+  /** 智能体订阅配额与本地用量桥接（透传 `window.verdor.usage`）。 */
+  get usage(): DesktopUsageBridge | undefined {
+    return this.bridge.usage;
   }
 
   /** 获取当前守护进程连接状态快照。 */
@@ -1192,6 +1207,34 @@ export class ElectronIpcAdapter implements VerdorClient {
       return Promise.resolve({ updates: [], warnings: [], unimplemented: true });
     }
     return this.bridge.checkMarketUpdates(req);
+  }
+
+  /** 获取已登录智能体的订阅配额与本地用量总览。 */
+  async getUsageOverview(req?: GetUsageOverviewInput): Promise<UsageOverviewDto> {
+    if (typeof this.bridge.usage?.getOverview !== 'function') {
+      throw new Error('UNIMPLEMENTED: UsageService.GetUsageOverview');
+    }
+    return normalizeUsageOverview(await this.bridge.usage.getOverview(req));
+  }
+
+  /** 按冷却策略刷新单个或全部已登录智能体的订阅配额。 */
+  async refreshProviderQuota(
+    req?: RefreshProviderQuotaInput,
+  ): Promise<RefreshProviderQuotaResult> {
+    if (typeof this.bridge.usage?.refreshQuota !== 'function') {
+      throw new Error('UNIMPLEMENTED: UsageService.RefreshProviderQuota');
+    }
+    return normalizeRefreshProviderQuota(await this.bridge.usage.refreshQuota(req));
+  }
+
+  /** 获取单个智能体的完整配额窗口、模型分布与高消耗会话明细。 */
+  async getProviderUsageDetail(
+    req: GetProviderUsageDetailInput,
+  ): Promise<ProviderUsageDetailDto> {
+    if (typeof this.bridge.usage?.getProviderDetail !== 'function') {
+      throw new Error('UNIMPLEMENTED: UsageService.GetProviderUsageDetail');
+    }
+    return normalizeProviderUsageDetail(await this.bridge.usage.getProviderDetail(req));
   }
 
   /** 订阅连接状态变更广播，返回幂等注销函数。 */

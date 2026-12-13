@@ -15,6 +15,7 @@ import type { SubSessionChangedNotice as _verdor_core_v1_SubSessionChangedNotice
 import type { DaemonUpdateNotice as _verdor_core_v1_DaemonUpdateNotice, DaemonUpdateNotice__Output as _verdor_core_v1_DaemonUpdateNotice__Output } from '../../../verdor/core/v1/DaemonUpdateNotice';
 import type { RepoDescriptionNotice as _verdor_core_v1_RepoDescriptionNotice, RepoDescriptionNotice__Output as _verdor_core_v1_RepoDescriptionNotice__Output } from '../../../verdor/core/v1/RepoDescriptionNotice';
 import type { RepoRenameProposalNotice as _verdor_core_v1_RepoRenameProposalNotice, RepoRenameProposalNotice__Output as _verdor_core_v1_RepoRenameProposalNotice__Output } from '../../../verdor/core/v1/RepoRenameProposalNotice';
+import type { QuotaThresholdNotice as _verdor_core_v1_QuotaThresholdNotice, QuotaThresholdNotice__Output as _verdor_core_v1_QuotaThresholdNotice__Output } from '../../../verdor/core/v1/QuotaThresholdNotice';
 import type { Long } from '@grpc/proto-loader';
 
 export interface NoticeFrame {
@@ -35,7 +36,8 @@ export interface NoticeFrame {
   'daemonUpdate'?: (_verdor_core_v1_DaemonUpdateNotice | null);
   'repoDescription'?: (_verdor_core_v1_RepoDescriptionNotice | null);
   'repoRenameProposal'?: (_verdor_core_v1_RepoRenameProposalNotice | null);
-  'payload'?: "heartbeat"|"sessionChanged"|"approvalPending"|"approvalResolved"|"backgroundTask"|"daemonStatus"|"pluginStateChanged"|"pluginUiEffect"|"pluginViewPatched"|"workspaceFsChanged"|"projectTopologyChanged"|"subSessionChanged"|"daemonUpdate"|"repoDescription"|"repoRenameProposal";
+  'quotaThreshold'?: (_verdor_core_v1_QuotaThresholdNotice | null);
+  'payload'?: "heartbeat"|"sessionChanged"|"approvalPending"|"approvalResolved"|"backgroundTask"|"daemonStatus"|"pluginStateChanged"|"pluginUiEffect"|"pluginViewPatched"|"workspaceFsChanged"|"projectTopologyChanged"|"subSessionChanged"|"daemonUpdate"|"repoDescription"|"repoRenameProposal"|"quotaThreshold";
 }
 
 export interface NoticeFrame__Output {
@@ -56,5 +58,6 @@ export interface NoticeFrame__Output {
   'daemonUpdate'?: (_verdor_core_v1_DaemonUpdateNotice__Output | null);
   'repoDescription'?: (_verdor_core_v1_RepoDescriptionNotice__Output | null);
   'repoRenameProposal'?: (_verdor_core_v1_RepoRenameProposalNotice__Output | null);
-  'payload'?: "heartbeat"|"sessionChanged"|"approvalPending"|"approvalResolved"|"backgroundTask"|"daemonStatus"|"pluginStateChanged"|"pluginUiEffect"|"pluginViewPatched"|"workspaceFsChanged"|"projectTopologyChanged"|"subSessionChanged"|"daemonUpdate"|"repoDescription"|"repoRenameProposal";
+  'quotaThreshold'?: (_verdor_core_v1_QuotaThresholdNotice__Output | null);
+  'payload'?: "heartbeat"|"sessionChanged"|"approvalPending"|"approvalResolved"|"backgroundTask"|"daemonStatus"|"pluginStateChanged"|"pluginUiEffect"|"pluginViewPatched"|"workspaceFsChanged"|"projectTopologyChanged"|"subSessionChanged"|"daemonUpdate"|"repoDescription"|"repoRenameProposal"|"quotaThreshold";
 }

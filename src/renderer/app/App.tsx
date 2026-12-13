@@ -82,6 +82,10 @@ const LazyMarketView = createLazyRouteView(() =>
   import('@/features/market').then((mod) => ({ default: mod.MarketCanvas })),
 );
 
+const LazyUsageView = createLazyRouteView(() =>
+  import('@/features/usage').then((mod) => ({ default: mod.UsageCanvas })),
+);
+
 const SessionRouteView: React.FC = () => {
   const handleOpenProjectSettings = React.useCallback(() => {
     useUiStore.getState().openSettingsModal('projects');
@@ -103,6 +107,7 @@ const appRouter = createVerdorRouter({
   WorkspaceView: WorkspacePage,
   SettingsView: LazySettingsView,
   MarketView: LazyMarketView,
+  UsageView: LazyUsageView,
 });
 
 // 挂载集中式路由器，并在应用首屏连接态水合完成后执行一次性的默认入口自动导航。
@@ -148,6 +153,23 @@ const AppRouterHost: React.FC = () => {
             ...(tab === 'plugins' || tab === 'mcp' || tab === 'skills' ? { tab } : {}),
             ...(section === 'plugins' || section === 'mcp_skills' ? { section } : {}),
             ...(item ? { item } : {}),
+          },
+          replace: true,
+        });
+        return;
+      }
+
+      const usageMatch = /^#\/nodes\/[^/?]+\/usage(?:\?([^#]*))?/.exec(initialHash);
+      if (usageMatch) {
+        const searchParams = new URLSearchParams(usageMatch[1] ?? '');
+        const range = searchParams.get('range') ?? undefined;
+        const provider = searchParams.get('provider')?.trim() ?? undefined;
+        void appRouter.navigate({
+          to: '/nodes/$nodeId/usage',
+          params: { nodeId: activeNodeId },
+          search: {
+            ...(range === '7d' || range === '30d' || range === 'all' ? { range } : {}),
+            ...(provider && provider.length <= 128 ? { provider } : {}),
           },
           replace: true,
         });

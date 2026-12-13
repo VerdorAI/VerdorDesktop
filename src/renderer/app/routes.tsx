@@ -70,6 +70,17 @@ export interface MarketSearch {
   item?: string;
 }
 
+/** 用量画布路由的统计时间范围枚举。 */
+export type UsageRouteRange = '7d' | '30d' | 'all';
+
+/** `/nodes/$nodeId/usage` 路由的 URL Search 参数结构。 */
+export interface UsageSearch {
+  /** 本地消耗统计时间范围（7 天 / 30 天 / 全部）。 */
+  range?: UsageRouteRange;
+  /** 深链展开右侧详情抽屉的目标智能体/服务商 ID。 */
+  provider?: string;
+}
+
 /** `/connect` 路由的 URL Search 参数结构。 */
 export interface ConnectSearch {
   /** 指定连接引导向导默认定位的模式页签。 */
@@ -187,6 +198,24 @@ export function validateMarketSearch(search: Record<string, unknown>): MarketSea
   return result;
 }
 
+/**
+ * 校验并清洗 `/nodes/$nodeId/usage` 路由的原始 URL Search 参数。
+ */
+export function validateUsageSearch(search: Record<string, unknown>): UsageSearch {
+  const result: UsageSearch = {};
+  if (search.range === '7d' || search.range === '30d' || search.range === 'all') {
+    result.range = search.range;
+  }
+  if (
+    typeof search.provider === 'string' &&
+    search.provider.trim().length > 0 &&
+    search.provider.length <= 128
+  ) {
+    result.provider = search.provider.trim();
+  }
+  return result;
+}
+
 // ==============================
 // 导出视图注入契约与路由器工厂
 // ==============================
@@ -216,6 +245,8 @@ export interface VerdorRouteViews {
   SettingsView: React.ComponentType;
   /** `/nodes/$nodeId/market` 独立市场画布视图（发现 / 已安装 / 市场源）。 */
   MarketView: React.ComponentType;
+  /** `/nodes/$nodeId/usage` 独立用量与订阅额度画布视图（Usage LSide + Usage RSide）。 */
+  UsageView: React.ComponentType;
 }
 
 /**
@@ -230,6 +261,7 @@ export const DEFAULT_ROUTE_VIEWS: VerdorRouteViews = {
   WorkspaceView: createPlaceholderSlot('workspace'),
   SettingsView: createPlaceholderSlot('settings'),
   MarketView: createPlaceholderSlot('market'),
+  UsageView: createPlaceholderSlot('usage'),
 };
 
 /**
@@ -422,6 +454,17 @@ export function createVerdorRouter(
     },
   });
 
+  // 8. `/nodes/$nodeId/usage` — 独立「用量与订阅额度」工作台画布（Usage LSide + Usage RSide）
+  const usageRoute = createRoute({
+    getParentRoute: () => nodeLayoutRoute,
+    path: '/usage',
+    validateSearch: validateUsageSearch,
+    component: () => {
+      const UsageComponent = views.UsageView;
+      return <UsageComponent />;
+    },
+  });
+
   const routeTree = rootRoute.addChildren([
     indexRoute,
     connectRoute,
@@ -431,6 +474,7 @@ export function createVerdorRouter(
       workspaceRoute,
       settingsRoute,
       marketRoute,
+      usageRoute,
     ]),
   ]);
 

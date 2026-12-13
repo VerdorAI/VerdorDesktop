@@ -6,6 +6,7 @@ import {
   ChevronDown,
   Folder,
   FolderOpen,
+  Gauge,
   Laptop,
   Loader2,
   Minimize2,
@@ -39,6 +40,7 @@ import {
 } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
+import { useUsageStore } from '@/stores/usage.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import {
   collectModelMetadataQueries,
@@ -279,6 +281,9 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
   const connection = useConnectionStore((s) => s.connection);
 
   const sessionSummary = useSessionStore((s) => s.view.session);
+  const usageUnsupported = useUsageStore((s) => s.unsupportedByOldDaemon);
+  const usageOverview = useUsageStore((s) => s.overview);
+  const quotaAlertsByProvider = useUsageStore((s) => s.quotaAlertsByProvider);
   const sessionUsage = useSessionStore((s) => s.view?.sessionUsage ?? null);
   const latestTurnUsage = useSessionStore((s) => s.view?.latestTurnUsage ?? null);
   const contextWindow = useSessionStore((s) => s.view?.contextWindow ?? null);
@@ -1034,9 +1039,76 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
         )}
       </div>
 
-      {/* 对话态右侧：上下文窗口大小（微型环形水位 + 百分比 + 已用/上限 Token + /compact） */}
-      {!isWelcome && effectiveContextUsage ? (
-        <Popover.Root open={ctxOpen} onOpenChange={setCtxOpen}>
+      {/* 对话态右侧：高水位额度微胶囊（>= 75% 浮现）+ 上下文窗口大小 */}
+      {!isWelcome && effectiveContextUsage ? (() => {
+        const rawProviderId = (
+          sessionSummary?.providerId ||
+          (sessionSummary?.harnessKind === 'HARNESS_KIND_CLAUDE_CODE'
+            ? 'claude-code'
+            : sessionSummary?.harnessKind === 'HARNESS_KIND_CODEX'
+              ? 'codex'
+              : sessionSummary?.harnessKind === 'HARNESS_KIND_ANTIGRAVITY'
+                ? 'antigravity'
+                : '')
+        ).trim().toLowerCase();
+
+        const providerAlert =
+          !usageUnsupported && rawProviderId ? quotaAlertsByProvider[rawProviderId] ?? null : null;
+        const providerSnap =
+          !usageUnsupported && rawProviderId
+            ? usageOverview?.providers.find(
+                (p) =>
+                  p.providerId.toLowerCase() === rawProviderId &&
+                  p.supportKind === 'live_plan',
+              ) ?? null
+            : null;
+        const primaryWindow =
+          providerSnap?.windows.find((w) => w.isPrimary) ?? providerSnap?.windows[0] ?? null;
+
+        const pillPercent = providerAlert
+          ? Math.round(providerAlert.usedPercent)
+          : primaryWindow
+            ? Math.round(primaryWindow.usedPercent)
+            : null;
+        const showQuotaPill =
+          Boolean(rawProviderId) && pillPercent !== null && pillPercent >= 75;
+        const pillWindowPrefix =
+          (providerAlert?.windowId || primaryWindow?.windowId || '').includes('seven') ||
+          (providerAlert?.windowId || primaryWindow?.windowId || '') === 'secondary'
+            ? '本周额度'
+            : '5h 额度';
+        const pillCritical = (pillPercent ?? 0) >= 90;
+
+        const handleOpenUsageForProvider = () => {
+          setCtxOpen(false);
+          if (!activeNodeId || typeof window === 'undefined') return;
+          const query = rawProviderId ? `?provider=${encodeURIComponent(rawProviderId)}` : '';
+          window.location.hash = `#/nodes/${encodeURIComponent(activeNodeId)}/usage${query}`;
+        };
+
+        return (
+          <div className="flex shrink-0 items-center gap-1">
+            {showQuotaPill ? (
+              <button
+                type="button"
+                data-slot="context-strip-quota-pill"
+                onClick={handleOpenUsageForProvider}
+                title={`${providerAlert?.displayName || providerSnap?.displayName || rawProviderId} ${pillWindowPrefix}已用 ${pillPercent}%，点击查看详情`}
+                className={cn(
+                  'inline-flex h-6 items-center gap-1 rounded-full px-2 font-mono text-[11px] font-medium tabular tx-fast cursor-pointer',
+                  pillCritical
+                    ? 'bg-destructive/12 text-destructive hover:bg-destructive/20'
+                    : 'bg-[var(--verdor-amber)]/14 text-[var(--verdor-amber)] hover:bg-[var(--verdor-amber)]/22',
+                )}
+              >
+                <Gauge className="size-3 shrink-0" strokeWidth={1.75} />
+                <span>
+                  {pillWindowPrefix} {pillPercent}%
+                </span>
+              </button>
+            ) : null}
+
+            <Popover.Root open={ctxOpen} onOpenChange={setCtxOpen}>
           <Popover.Trigger
             type="button"
             data-slot="context-strip-window-trigger"
@@ -1214,6 +1286,28 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
                   </div>
                 ) : null}
 
+                {/* 当前助手订阅余量静默附注（零噪点，方便随时跳转用量总览） */}
+                {primaryWindow && activeNodeId ? (
+                  <div
+                    data-slot="context-strip-quota-note"
+                    className="mt-2 flex items-center justify-between gap-2 rounded-md bg-muted/35 px-2.5 py-1.5 text-[11px] text-muted-foreground tabular"
+                  >
+                    <span className="truncate">
+                      {providerSnap?.displayName || rawProviderId} {pillWindowPrefix}：已用{' '}
+                      <span className="font-mono font-medium text-foreground">
+                        {Math.round(primaryWindow.usedPercent)}%
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleOpenUsageForProvider}
+                      className="shrink-0 font-medium text-primary tx-fast cursor-pointer hover:underline"
+                    >
+                      查看全部用量
+                    </button>
+                  </div>
+                ) : null}
+
                 {/* 末行融入压缩动作（零横线、零脚栏底色） */}
                 {onCompactContext ? (
                   <div className="-mx-1.5 mt-2 -mb-1.5">
@@ -1239,7 +1333,9 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
             </Popover.Positioner>
           </Popover.Portal>
         </Popover.Root>
-      ) : null}
+          </div>
+        );
+      })() : null}
     </div>
   );
 };

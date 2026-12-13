@@ -53,3 +53,4 @@ export * from './ui.store';
 export * from './plugin.store';
 export * from './project.store';
 export * from './browser.store';
+export * from './usage.store';

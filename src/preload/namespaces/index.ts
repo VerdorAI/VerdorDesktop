@@ -44,4 +44,5 @@ export { pluginApi, type PluginPreloadApi } from './plugin.api';
 export { projectApi } from './project.api';
 export { sessionApi, type SessionPreloadApi } from './session.api';
 export { updaterApi } from './updater.api';
+export { usageApi } from './usage.api';
 export { workspaceApi, type WorkspacePreloadApi } from './workspace.api';

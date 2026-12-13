@@ -38,9 +38,11 @@ import type {
   GetMarketItemInput,
   GetPluginViewInput,
   GetPluginViewResult,
+  GetProviderUsageDetailInput,
   GetSessionSnapshotResponse__Output,
   GetTurnCheckpointDiffInput,
   GetTurnCheckpointDiffResponse__Output,
+  GetUsageOverviewInput,
   HandshakeResponse__Output,
   HarnessConfigSummary__Output,
   HarnessInfo__Output,
@@ -90,12 +92,15 @@ import type {
   PreviewLinkResult,
   ProjectSummary__Output,
   ProviderPreset__Output,
+  ProviderUsageDetailDto,
   ReadPluginAssetInput,
   ReadPluginAssetResult,
   ReadSkillContentInput,
   ReadSkillContentResponse__Output,
   RedoSessionInput,
   RedoSessionResponse__Output,
+  RefreshProviderQuotaInput,
+  RefreshProviderQuotaResult,
   RegisteredRepo__Output,
   ApplyRepoNameInput,
   AddWorkspaceToSessionInput,
@@ -154,6 +159,7 @@ import type {
   UpdateRegisteredRepoInput,
   UpdateSessionSkillsInput,
   UpdateSessionSkillsResult,
+  UsageOverviewDto,
   WorktreeInfo__Output,
   CommitWorkspaceChangesInput,
   CommitWorkspaceChangesResponse__Output,
@@ -190,6 +196,7 @@ import {
   PluginRpcService,
   ProjectRpcService,
   SessionRpcService,
+  UsageRpcService,
   WorkspaceRpcService,
 } from './services';
 import { RpcStreamHub } from './stream-hub';
@@ -284,6 +291,9 @@ export class VerdorRpcFacade extends EventEmitter {
   /** `ProjectService` 领域服务实例。 */
   public readonly projectService: ProjectRpcService;
 
+  /** `UsageService` 领域服务实例。 */
+  public readonly usageService: UsageRpcService;
+
   private connected = false;
   private endpointAddress = '';
   private transportLabel = '';
@@ -304,6 +314,7 @@ export class VerdorRpcFacade extends EventEmitter {
     this.hubService = options.hubService ?? new HubRpcService();
     this.pluginService = new PluginRpcService(this.pool);
     this.projectService = new ProjectRpcService(this.pool);
+    this.usageService = new UsageRpcService(this.pool);
 
     // 注入快照拉取函数，供 StreamHub 在遇到 StreamGapEvent 时自动执行断点快照恢复。
     this.streams = new RpcStreamHub({
@@ -1296,5 +1307,29 @@ export class VerdorRpcFacade extends EventEmitter {
     nodeId?: string,
   ): Promise<TranslatedPathEntry__Output[]> {
     return this.projectService.translateProjectPaths(req, nodeId);
+  }
+
+  /** 获取已登录助手的订阅配额与本地用量总览，详见 {@link UsageRpcService.getUsageOverview}。 */
+  public getUsageOverview(
+    req?: GetUsageOverviewInput,
+    nodeId?: string,
+  ): Promise<UsageOverviewDto> {
+    return this.usageService.getUsageOverview(req, nodeId);
+  }
+
+  /** 按防抖冷却策略刷新单个或全部已登录助手配额，详见 {@link UsageRpcService.refreshProviderQuota}。 */
+  public refreshProviderQuota(
+    req?: RefreshProviderQuotaInput,
+    nodeId?: string,
+  ): Promise<RefreshProviderQuotaResult> {
+    return this.usageService.refreshProviderQuota(req, nodeId);
+  }
+
+  /** 获取单个助手的完整配额窗口、模型分布与高消耗会话明细，详见 {@link UsageRpcService.getProviderUsageDetail}。 */
+  public getProviderUsageDetail(
+    req: GetProviderUsageDetailInput,
+    nodeId?: string,
+  ): Promise<ProviderUsageDetailDto> {
+    return this.usageService.getProviderUsageDetail(req, nodeId);
   }
 }

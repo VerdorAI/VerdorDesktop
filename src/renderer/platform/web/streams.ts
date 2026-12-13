@@ -1319,6 +1319,7 @@ const NOTICE_PAYLOAD_MAPPINGS: ReadonlyArray<
   ['projectTopologyChanged', 'project_topology_changed'],
   ['subSessionChanged', 'sub_session_changed'],
   ['daemonUpdate', 'daemon_update'],
+  ['quotaThreshold', 'quota_threshold'],
 ];
 
 const SESSION_EVENT_MAPPINGS: ReadonlyArray<
@@ -1684,6 +1685,17 @@ export function normalizeNoticeFrame(
           targetVersion: String(du.targetVersion ?? du.target_version ?? ''),
           triggeredByClientId: String(du.triggeredByClientId ?? du.triggered_by_client_id ?? ''),
           message: String(du.message ?? ''),
+        };
+      } else if (camelKey === 'quotaThreshold') {
+        const qt = val as Record<string, unknown>;
+        const rawUsed = Number(qt.usedPercent ?? qt.used_percent ?? 0);
+        normalized.quotaThreshold = {
+          providerId: String(qt.providerId ?? qt.provider_id ?? ''),
+          displayName: String(qt.displayName ?? qt.display_name ?? ''),
+          windowId: String(qt.windowId ?? qt.window_id ?? ''),
+          usedPercent: Number.isFinite(rawUsed) ? rawUsed : 0,
+          resetsAtUnixMs: String(qt.resetsAtUnixMs ?? qt.resets_at_unix_ms ?? '0'),
+          level: String(qt.level ?? ''),
         };
       } else {
         normalized[camelKey] = val;

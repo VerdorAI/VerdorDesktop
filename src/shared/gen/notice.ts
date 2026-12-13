@@ -122,6 +122,7 @@ export interface ProtoGrpcType {
         PreviewLinkResponse: MessageTypeDefinition
         PreviewLinkSource: EnumTypeDefinition
         ProjectTopologyChangedNotice: MessageTypeDefinition
+        QuotaThresholdNotice: MessageTypeDefinition
         ReadPluginAssetRequest: MessageTypeDefinition
         ReadPluginAssetResponse: MessageTypeDefinition
         RemoveMarketSourceRequest: MessageTypeDefinition

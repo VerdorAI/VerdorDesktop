@@ -33,7 +33,9 @@ import {
   normalizeModelProviderSummary,
   normalizePendingApproval,
   normalizeProviderPresetList,
+  normalizeProviderUsageDetail,
   normalizeReadSkillContentResponse,
+  normalizeRefreshProviderQuota,
   normalizeResolveModelMetadataResponse,
   normalizeScanLocalSkillsResponse,
   normalizeSendSessionCommandResponse,
@@ -47,8 +49,10 @@ import {
   normalizeTestProviderConnectionResponse,
   normalizeTurnCheckpointSummary,
   normalizeUninstallHarnessResponse,
+  normalizeUsageOverview,
   normalizeWarmupHarnessResponse,
   toProtoHarnessIsolationMode,
+  toProtoUsageTimeRange,
   type AttachProjectMountInput,
   type AttachProjectMountResult,
   type AttachmentContentBlock__Output,
@@ -89,9 +93,11 @@ import {
   type GetFileDiffResponse__Output,
   type GetGitStatusResponse__Output,
   type GetIdentityResponse__Output,
+  type GetProviderUsageDetailInput,
   type GetSessionSnapshotResponse__Output,
   type GetTurnCheckpointDiffInput,
   type GetTurnCheckpointDiffResponse__Output,
+  type GetUsageOverviewInput,
   type HarnessCapabilities__Output,
   type HarnessConfigSummary__Output,
   type HarnessInfo__Output,
@@ -119,12 +125,16 @@ import {
   type ProjectMount__Output,
   type ProjectSummary__Output,
   type ProviderPreset__Output,
+  type ProviderUsageDetailDto,
   type ReadExternalFileInput,
   type ReadExternalFileResult,
   type ReadSkillContentInput,
   type ReadSkillContentResponse__Output,
   type ReadWorkspaceFileInput,
   type ReadWorkspaceFileResult,
+  type RefreshProviderQuotaInput,
+  type RefreshProviderQuotaResult,
+  type UsageOverviewDto,
   type WriteWorkspaceFileInput,
   type WriteWorkspaceFileResult,
   type RegisteredRepo__Output,
@@ -2159,4 +2169,66 @@ export async function translateProjectPathsViaConnect(
     { entries?: TranslatedPathEntry__Output[] }
   >(endpoint, 'verdor.core.v1.ProjectService', 'TranslateProjectPaths', req);
   return res.entries ?? [];
+}
+
+// ==============================
+// UsageService（订阅配额与本地用量）Connect-Web RPC
+// ==============================
+
+/** 获取远端节点已登录助手的订阅配额与本地 SQLite 聚合用量总览。 @internal */
+export async function getUsageOverviewViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req?: GetUsageOverviewInput,
+): Promise<UsageOverviewDto> {
+  const res = await invokeConnectUnary<
+    {
+      range: string;
+      tzOffsetMinutes: number;
+      includeUnsignedProviders: boolean;
+    },
+    Record<string, unknown>
+  >(endpoint, 'verdor.core.v1.UsageService', 'GetUsageOverview', {
+    range: toProtoUsageTimeRange(req?.range),
+    tzOffsetMinutes: req?.tzOffsetMinutes ?? -new Date().getTimezoneOffset(),
+    includeUnsignedProviders: Boolean(req?.includeUnsignedProviders),
+  });
+  return normalizeUsageOverview(res);
+}
+
+/** 按防抖冷却策略触发远端节点刷新单个或全部已登录助手的订阅配额。 @internal */
+export async function refreshProviderQuotaViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req?: RefreshProviderQuotaInput,
+): Promise<RefreshProviderQuotaResult> {
+  const res = await invokeConnectUnary<
+    {
+      providerId: string;
+      force: boolean;
+    },
+    Record<string, unknown>
+  >(endpoint, 'verdor.core.v1.UsageService', 'RefreshProviderQuota', {
+    providerId: req?.providerId?.trim() ?? '',
+    force: Boolean(req?.force),
+  });
+  return normalizeRefreshProviderQuota(res);
+}
+
+/** 获取远端节点指定助手的完整配额窗口、模型分布与高消耗会话明细。 @internal */
+export async function getProviderUsageDetailViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: GetProviderUsageDetailInput,
+): Promise<ProviderUsageDetailDto> {
+  const res = await invokeConnectUnary<
+    {
+      providerId: string;
+      range: string;
+      tzOffsetMinutes: number;
+    },
+    Record<string, unknown>
+  >(endpoint, 'verdor.core.v1.UsageService', 'GetProviderUsageDetail', {
+    providerId: req.providerId.trim(),
+    range: toProtoUsageTimeRange(req.range),
+    tzOffsetMinutes: req.tzOffsetMinutes ?? -new Date().getTimezoneOffset(),
+  });
+  return normalizeProviderUsageDetail(res);
 }

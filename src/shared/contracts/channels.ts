@@ -354,6 +354,13 @@ export const IPC_INVOKE = {
   deepLinkConfirmHubPair: 'verdor:deeplink:confirm-hub-pair',
   /** DeepLinkController：用户取消或关闭确认弹窗后立即释放并清零对应暂存槽。 */
   deepLinkDismiss: 'verdor:deeplink:dismiss',
+
+  /** UsageService：获取已登录助手的实时订阅配额与本地 SQLite 聚合用量总览。 */
+  usageGetOverview: 'verdor:usage:get-overview',
+  /** UsageService：按防抖冷却策略刷新单个或全部已登录助手的订阅配额。 */
+  usageRefreshQuota: 'verdor:usage:refresh-quota',
+  /** UsageService：获取指定助手的完整配额窗口、模型消耗分布与高消耗会话明细。 */
+  usageGetProviderDetail: 'verdor:usage:get-provider-detail',
 } as const;
 
 // ==============================

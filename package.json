@@ -7,7 +7,7 @@
   "author": "VerdorAI <release@verdor.dev>",
   "homepage": "https://verdor.dev",
   "scripts": {
-    "proto:gen": "proto-loader-gen-types --longs=String --enums=String --defaults --oneofs --grpcLib=@grpc/grpc-js --outDir=src/shared/gen --includeDirs=proto -- verdor/core/v1/common.proto verdor/core/v1/node.proto verdor/core/v1/notice.proto verdor/core/v1/session.proto verdor/core/v1/background.proto verdor/core/v1/workspace.proto verdor/core/v1/config.proto verdor/core/v1/plugin.proto verdor/core/v1/project.proto",
+    "proto:gen": "proto-loader-gen-types --longs=String --enums=String --defaults --oneofs --grpcLib=@grpc/grpc-js --outDir=src/shared/gen --includeDirs=proto -- verdor/core/v1/common.proto verdor/core/v1/node.proto verdor/core/v1/notice.proto verdor/core/v1/session.proto verdor/core/v1/background.proto verdor/core/v1/workspace.proto verdor/core/v1/config.proto verdor/core/v1/plugin.proto verdor/core/v1/project.proto verdor/core/v1/usage.proto",
     "typecheck": "tsc --noEmit",
     "build:electron": "node scripts/build-electron.mjs",
     "build:renderer": "vite build",
@@ -61,6 +61,7 @@
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-resizable-panels": "^4.27.0",
+    "recharts": "^3.11.3",
     "streamdown": "^2.8.1",
     "tailwind-merge": "^3.7.1",
     "uqr": "^0.1.3",

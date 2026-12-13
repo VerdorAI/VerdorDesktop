@@ -55,6 +55,7 @@ import { registerPluginIpc } from './plugin.ipc';
 import { registerProjectIpc } from './project.ipc';
 import { registerSessionIpc } from './session.ipc';
 import { registerUpdaterIpc } from './updater.ipc';
+import { registerUsageIpc } from './usage.ipc';
 import { registerWorkspaceIpc } from './workspace.ipc';
 import type { DeepLinkController } from '../protocol/deep-link';
 import type { DesktopUpdaterService } from '../updater';
@@ -129,6 +130,7 @@ export function registerVerdorIpc(
     ...registerHubIpc(manager),
     ...registerPluginIpc(manager),
     ...registerProjectIpc(manager),
+    ...registerUsageIpc(manager),
     ...(updater ? registerUpdaterIpc(updater) : []),
     ...(deepLinks ? registerDeepLinkIpc(deepLinks) : []),
   ];

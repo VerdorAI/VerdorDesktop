@@ -12,6 +12,7 @@ import { normalizeUpdateChannel } from '@shared/contracts/apis/updater';
 import type {
   DesktopProjectBridge,
   DesktopUpdaterBridge,
+  DesktopUsageBridge,
   HubApi,
   VerdorClient,
 } from '@shared/contracts/desktop-api';
@@ -43,6 +44,12 @@ import type {
   FetchProviderModelsResponse__Output,
   ForkSessionInput,
   ForkSessionResponse__Output,
+  GetProviderUsageDetailInput,
+  GetUsageOverviewInput,
+  ProviderUsageDetailDto,
+  RefreshProviderQuotaInput,
+  RefreshProviderQuotaResult,
+  UsageOverviewDto,
   GetTurnCheckpointDiffInput,
   GetTurnCheckpointDiffResponse__Output,
   ListTurnCheckpointsInput,
@@ -240,6 +247,9 @@ export class WebConnectAdapter implements VerdorClient {
   /** 虚拟项目空间与项目库 Connect-Web 桥接。 */
   readonly project: DesktopProjectBridge;
 
+  /** 智能体订阅配额与本地用量 Connect-Web 桥接。 */
+  readonly usage: DesktopUsageBridge;
+
   /** 纯浏览器 VerdorHub 客户端配对、IndexedDB TOFU 与 E2EE 零知识中继客户端。 */
   readonly hub: HubApi;
 
@@ -286,6 +296,13 @@ export class WebConnectAdapter implements VerdorClient {
       harnesses: [],
       error: null,
       connectedAtUnixMs: null,
+    };
+    this.usage = {
+      getOverview: (req) => serviceRpc.getUsageOverviewViaConnect(this.getEndpointConfig(), req),
+      refreshQuota: (req) =>
+        serviceRpc.refreshProviderQuotaViaConnect(this.getEndpointConfig(), req),
+      getProviderDetail: (req) =>
+        serviceRpc.getProviderUsageDetailViaConnect(this.getEndpointConfig(), req),
     };
     this.project = {
       registerRepo: (req) => serviceRpc.registerRepoViaConnect(this.getEndpointConfig(), req),
@@ -1158,6 +1175,21 @@ export class WebConnectAdapter implements VerdorClient {
 
   checkMarketUpdates(req?: CheckMarketUpdatesInput): Promise<CheckMarketUpdatesResult> {
     return pluginRpc.checkMarketUpdatesViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 获取远端节点已登录助手的订阅配额与本地用量总览。 */
+  getUsageOverview(req?: GetUsageOverviewInput): Promise<UsageOverviewDto> {
+    return this.usage.getOverview(req);
+  }
+
+  /** 按防抖冷却策略刷新远端节点单个或全部已登录助手的订阅配额。 */
+  refreshProviderQuota(req?: RefreshProviderQuotaInput): Promise<RefreshProviderQuotaResult> {
+    return this.usage.refreshQuota(req);
+  }
+
+  /** 获取远端节点单个助手的完整配额窗口、模型分布与高消耗会话明细。 */
+  getProviderUsageDetail(req: GetProviderUsageDetailInput): Promise<ProviderUsageDetailDto> {
+    return this.usage.getProviderDetail(req);
   }
 
   /** 订阅连接状态变更通知，返回幂等注销函数。 */

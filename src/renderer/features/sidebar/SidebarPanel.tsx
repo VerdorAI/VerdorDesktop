@@ -2,6 +2,7 @@ import * as React from 'react';
 import { useNavigate, useRouter } from '@tanstack/react-router';
 import {
   FolderGit2,
+  Gauge,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
@@ -21,6 +22,7 @@ import { useMarketStore } from '@/stores/market.store';
 import { usePluginStore } from '@/stores/plugin.store';
 import { useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
+import { useUsageStore } from '@/stores/usage.store';
 import {
   FLOATING_EDGE_GAP,
   SIDEBAR_WIDTH_MAX,
@@ -131,6 +133,33 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
     s.updates.some((u) => u.updateAvailable || u.yanked),
   );
   const isMarketActive = currentPathname.endsWith('/market');
+  const isUsageActive = currentPathname.endsWith('/usage');
+  const usageUnsupported = useUsageStore((s) => s.unsupportedByOldDaemon);
+  const quotaAlertsByProvider = useUsageStore((s) => s.quotaAlertsByProvider);
+  const usageHighestAlert = React.useMemo(() => {
+    if (usageUnsupported) return null;
+    let highest: {
+      readonly level: 'warning' | 'critical';
+      readonly label: string;
+      readonly usedPercent: number;
+    } | null = null;
+    for (const alert of Object.values(quotaAlertsByProvider)) {
+      if (alert.level !== 'warning' && alert.level !== 'critical') continue;
+      if (
+        !highest ||
+        (alert.level === 'critical' && highest.level !== 'critical') ||
+        (alert.level === highest.level && alert.usedPercent > highest.usedPercent)
+      ) {
+        const pct = Math.round(alert.usedPercent);
+        highest = {
+          level: alert.level,
+          usedPercent: alert.usedPercent,
+          label: `${alert.displayName || alert.providerId} 额度已用 ${pct}%`,
+        };
+      }
+    }
+    return highest;
+  }, [quotaAlertsByProvider, usageUnsupported]);
 
   const sessions = useSessionStore((s) => s.sessions);
   const openNewSessionDraft = useSessionStore((s) => s.openNewSessionDraft);
@@ -215,6 +244,18 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
       void navigate({
         to: '/nodes/$nodeId/market',
         params: { nodeId: activeNodeId },
+      });
+    } else {
+      void navigate({ to: '/connect' });
+    }
+    onNavigateDone?.();
+  }, [activeNodeId, navigate, onNavigateDone]);
+
+  const handleOpenUsage = React.useCallback(() => {
+    if (activeNodeId) {
+      void navigate({
+        to: '/nodes/$nodeId/usage' as never,
+        params: { nodeId: activeNodeId } as never,
       });
     } else {
       void navigate({ to: '/connect' });
@@ -452,6 +493,51 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
               aria-label="有可用的扩展更新"
               title="有可用的扩展更新"
               className="size-[7px] shrink-0 rounded-full bg-primary"
+            />
+          ) : null}
+        </button>
+
+        <button
+          type="button"
+          data-slot="sidebar-usage-nav"
+          aria-current={isUsageActive ? 'page' : undefined}
+          onClick={handleOpenUsage}
+          className={cn(
+            'relative flex h-8 w-full items-center justify-between overflow-hidden rounded-md pl-3 pr-2.5 text-[13px] tx-fast cursor-pointer',
+            isUsageActive
+              ? 'bg-card font-medium text-foreground shadow-2xs'
+              : 'font-normal text-muted-foreground hover:bg-sidebar-accent/70 hover:text-foreground',
+          )}
+        >
+          <StatusSpine
+            tone={isUsageActive ? 'primary' : 'none'}
+            className="top-1.5 bottom-1.5"
+          />
+          <span className="flex min-w-0 items-center gap-2">
+            <Gauge
+              className={cn(
+                'size-4 shrink-0',
+                isUsageActive ? 'text-primary' : 'text-muted-foreground',
+              )}
+              strokeWidth={1.75}
+            />
+            <span className="truncate">用量</span>
+          </span>
+          {usageHighestAlert ? (
+            <span
+              data-slot={
+                usageHighestAlert.level === 'critical'
+                  ? 'sidebar-usage-dot-critical'
+                  : 'sidebar-usage-dot-warning'
+              }
+              aria-label={usageHighestAlert.label}
+              title={usageHighestAlert.label}
+              className={cn(
+                'size-[7px] shrink-0 rounded-full',
+                usageHighestAlert.level === 'critical'
+                  ? 'bg-destructive'
+                  : 'bg-[var(--verdor-amber)]',
+              )}
             />
           ) : null}
         </button>

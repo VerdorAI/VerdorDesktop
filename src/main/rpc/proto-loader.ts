@@ -13,6 +13,7 @@ import type { ProtoGrpcType as NoticeProtoGrpcType } from '../../shared/gen/noti
 import type { ProtoGrpcType as PluginProtoGrpcType } from '../../shared/gen/plugin';
 import type { ProtoGrpcType as ProjectProtoGrpcType } from '../../shared/gen/project';
 import type { ProtoGrpcType as SessionProtoGrpcType } from '../../shared/gen/session';
+import type { ProtoGrpcType as UsageProtoGrpcType } from '../../shared/gen/usage';
 import type { ProtoGrpcType as WorkspaceProtoGrpcType } from '../../shared/gen/workspace';
 
 // ==============================
@@ -39,7 +40,8 @@ export interface VerdorCoreGrpcPackage {
         WorkspaceProtoGrpcType['verdor']['core']['v1'] &
         ConfigProtoGrpcType['verdor']['core']['v1'] &
         PluginProtoGrpcType['verdor']['core']['v1'] &
-        ProjectProtoGrpcType['verdor']['core']['v1'];
+        ProjectProtoGrpcType['verdor']['core']['v1'] &
+        UsageProtoGrpcType['verdor']['core']['v1'];
     };
   };
 }
@@ -48,12 +50,15 @@ export interface VerdorCoreGrpcPackage {
 // 私有运行时 Proto 文件清单
 // ==============================
 
-// 在基础核心 Proto 列表之外显式兜底加载 plugin.proto，确保与历史构建产物兼容。
+// 在基础核心 Proto 列表之外显式兜底加载 plugin.proto 与 usage.proto，确保与历史构建产物兼容。
 const RUNTIME_PROTO_FILES: readonly string[] = [
   ...VERDOR_CORE_PROTO_FILES,
   ...((VERDOR_CORE_PROTO_FILES as readonly string[]).includes('verdor/core/v1/plugin.proto')
     ? []
     : ['verdor/core/v1/plugin.proto']),
+  ...((VERDOR_CORE_PROTO_FILES as readonly string[]).includes('verdor/core/v1/usage.proto')
+    ? []
+    : ['verdor/core/v1/usage.proto']),
 ];
 
 // ==============================

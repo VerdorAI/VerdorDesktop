@@ -40,4 +40,5 @@ export { NodeRpcService } from './node.service';
 export { PluginRpcService } from './plugin.service';
 export { ProjectRpcService } from './project.service';
 export { SessionRpcService } from './session.service';
+export { UsageRpcService } from './usage.service';
 export { WorkspaceRpcService } from './workspace.service';

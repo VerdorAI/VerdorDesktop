@@ -19,7 +19,8 @@
  * - 本地偏好与脱敏配置（`./preferences`）：{@link DesktopPreferences}、{@link RemoteNodeProfile}、{@link GetConfigSummaryResponse__Output}；
  * - 链接预览卡片（`./link-card`）：{@link LinkCardData}、{@link LINK_CARD_LIMITS}、{@link normalizePreviewLinkResponse}；
  * - 对话输入舱与队列契约（`./chat-composer`）：{@link InlineLabelPresentation}、{@link ProviderDisplayMeta}、{@link PersistedLocalQueueItem}；
- * - 插件治理与 SDUI（`./plugin`）：{@link PluginInfoDto}、{@link PluginViewDocumentDto}、{@link normalizePluginInfo}。
+ * - 插件治理与 SDUI（`./plugin`）：{@link PluginInfoDto}、{@link PluginViewDocumentDto}、{@link normalizePluginInfo}；
+ * - 智能体用量与订阅配额（`./usage`）：{@link UsageOverviewDto}、{@link ProviderQuotaSnapshotDto}、{@link ProviderUsageDetailDto}（`design/0056`）。
  *
  * @packageDocumentation
  */
@@ -35,3 +36,4 @@ export * from './chat-composer';
 export * from './plugin';
 export * from './browser';
 export * from './project';
+export * from './usage';
