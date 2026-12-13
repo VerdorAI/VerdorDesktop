@@ -1,13 +1,10 @@
 import * as React from 'react';
 import { Popover } from '@base-ui/react/popover';
 import {
-  ArrowRight,
   Check,
-  ChevronDown,
   Folder,
   FolderOpen,
   Gauge,
-  Laptop,
   Loader2,
   Minimize2,
   RefreshCw,
@@ -87,7 +84,7 @@ export interface ContextWindowUsageInfo {
  * {@link SessionContextStrip} 组件输入属性。
  */
 export interface SessionContextStripProps {
-  /** 当前阶段：欢迎态仅展示左侧（主机 / 项目 / 技能），对话态右侧同步展示上下文窗口大小。 */
+  /** 当前阶段：欢迎态仅展示左侧（项目 / 技能），对话态右侧同步展示上下文窗口大小。 */
   mode: 'welcome' | 'chat';
   /** 当前活跃会话 ID（欢迎态为 `null`）。 */
   sessionId?: string | null;
@@ -97,7 +94,7 @@ export interface SessionContextStripProps {
   onChooseLegacyWorkspace?: () => void;
   /** 旧版守护进程降级态下当前已选工作区路径。 */
   legacyWorkspaceRoot?: string;
-  /** 点击主机菜单中「管理/切换节点…」的回调（通常跳至 `/connect`）。 */
+  /** @deprecated 底座带已移除重复设备显示（设备切换统一收口至侧边栏），保留此属性仅作兼容。 */
   onOpenConnectNodes?: () => void;
   /** 点击项目菜单中「管理项目库…」的回调（通常跳至设置项目库）。 */
   onOpenProjectSettings?: () => void;
@@ -254,7 +251,7 @@ export function deriveEffectiveContextWindowUsage(params: {
  * `[Renderer]` 紧贴独立浮起输入卡片正下方的轻盈会话上下文底座带（无边框透明文字带）。
  *
  * @remarks
- * - 左侧常驻：**执行主机（哪台电脑 / 节点切换）**、**已挂载项目（`纯对话` / 单仓 / 多仓多选与 Worktree）**、
+ * - 左侧常驻：**已挂载项目（`纯对话` / 单仓 / 多仓多选与 Worktree）**、
  *   **技能开关（对话态直接复用既有 {@link SessionSkillsPopover} 在此处打开）**；
  * - 对话态右侧同步呈现：**上下文窗口大小**（微型环形水位 + 百分比 + `已用 / 上限` Token，
  *   点击弹出明细进度与一键触发 `/compact`）；
@@ -266,7 +263,6 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
   workspaceRoot = '',
   onChooseLegacyWorkspace,
   legacyWorkspaceRoot = '',
-  onOpenConnectNodes,
   onOpenProjectSettings,
   contextUsage,
   modelMetadata: propModelMetadata,
@@ -276,7 +272,6 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
   onToggleDraftSkill,
   className,
 }) => {
-  const nodes = useConnectionStore((s) => s.nodes);
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const connection = useConnectionStore((s) => s.connection);
 
@@ -305,7 +300,6 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
   const loadDraftSkills = useWorkspaceStore((s) => s.loadDraftSkills);
   const pushToast = useUiStore((s) => s.pushToast);
 
-  const [hostOpen, setHostOpen] = React.useState(false);
   const [projectOpen, setProjectOpen] = React.useState(false);
   const [draftSkillOpen, setDraftSkillOpen] = React.useState(false);
   const [draftSkillQuery, setDraftSkillQuery] = React.useState('');
@@ -334,7 +328,7 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
         ) || undefined
     : undefined;
 
-  const anyLocalPopoverOpen = hostOpen || projectOpen || draftSkillOpen || ctxOpen;
+  const anyLocalPopoverOpen = projectOpen || draftSkillOpen || ctxOpen;
   React.useEffect(() => {
     if (!anyLocalPopoverOpen) return;
     useUiStore.getState().setPopoverOpen(true);
@@ -379,25 +373,6 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
     if (!isWelcome || !draftSkillOpen || connection.status !== 'connected') return;
     void loadDraftSkills(draftSkillRoots);
   }, [connection.status, draftSkillOpen, draftSkillRoots, isWelcome, loadDraftSkills]);
-
-  const activeHostLabel = React.useMemo(() => {
-    const connectedNodeId = connection.handshake?.daemonId || activeNodeId;
-    const connectedEntry =
-      nodes.find((n) => n.nodeId === connectedNodeId && n.status === 'connected') ??
-      nodes.find((n) => n.nodeId === connectedNodeId);
-    if (connectedEntry?.label) return connectedEntry.label;
-    if (connection.handshake?.hostname) return connection.handshake.hostname;
-    if (connection.transportLabel) return connection.transportLabel;
-    return '本机';
-  }, [
-    activeNodeId,
-    connection.handshake?.daemonId,
-    connection.handshake?.hostname,
-    connection.transportLabel,
-    nodes,
-  ]);
-
-  const hostStatusOnline = connection.status === 'connected';
 
   const projectDisplay = React.useMemo(() => {
     if (isWelcome) {
@@ -648,121 +623,9 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
         className,
       )}
     >
-      {/* 左侧常驻：执行主机（H01：仅反映真实 RPC 连接节点，绝不伪造切换） · 已挂载项目 · 技能开关 */}
+      {/* 左侧常驻：已挂载项目 · 技能开关（设备信息已由侧边栏统一展示，此处不再重复） */}
       <div className="flex flex-wrap items-center gap-x-1 gap-y-1">
-        {/* 1. 执行主机 / 哪台电脑：对话态只读徽标，欢迎态展示真实连接节点并引导前往连接设置切换 */}
-        {!isWelcome ? (
-          <span
-            data-slot="context-strip-host-readonly"
-            data-readonly="true"
-            title={`当前运行设备：${activeHostLabel}`}
-            className="inline-flex h-6 items-center gap-1.5 rounded-md px-2 text-muted-foreground select-none"
-          >
-            <Laptop className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-            <span
-              className={cn(
-                'size-1.5 shrink-0 rounded-full',
-                hostStatusOnline ? 'bg-primary' : 'bg-muted-foreground/50',
-              )}
-            />
-            <span className="max-w-[130px] truncate font-medium text-foreground/85 sm:max-w-[180px]">
-              {activeHostLabel}
-            </span>
-          </span>
-        ) : (
-          <Popover.Root open={hostOpen} onOpenChange={setHostOpen}>
-            <Popover.Trigger
-              type="button"
-              data-slot="context-strip-host-trigger"
-              className="inline-flex h-6 items-center gap-1.5 rounded-md px-2 tx-fast cursor-pointer hover:bg-accent/70 hover:text-foreground"
-              title={`当前运行设备：${activeHostLabel}`}
-            >
-              <Laptop className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-              <span
-                className={cn(
-                  'size-1.5 shrink-0 rounded-full',
-                  hostStatusOnline ? 'bg-primary' : 'bg-muted-foreground/50',
-                )}
-              />
-              <span className="max-w-[130px] truncate font-medium text-foreground/85 sm:max-w-[180px]">
-                {activeHostLabel}
-              </span>
-              <ChevronDown className="size-3 shrink-0 opacity-55" strokeWidth={1.75} />
-            </Popover.Trigger>
-            <Popover.Portal>
-              <Popover.Positioner
-                side={popSide}
-                align="start"
-                sideOffset={6}
-                collisionPadding={12}
-                className="z-[var(--z-popover)]"
-              >
-                <Popover.Popup
-                  data-slot="context-strip-host-popover"
-                  className="composer-baseui-popup popover-glass w-[min(272px,calc(100vw-24px))] overflow-hidden rounded-xl border border-[var(--popover-border)] p-1.5 text-[12px] text-popover-foreground outline-none select-none"
-                >
-                  {/* 无框设备摘要 */}
-                  <div
-                    data-slot="context-strip-active-host-card"
-                    className="px-2.5 py-2"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="flex min-w-0 items-center gap-2">
-                        <span
-                          className={cn(
-                            'size-1.5 shrink-0 rounded-full',
-                            hostStatusOnline ? 'bg-primary' : 'bg-muted-foreground/55',
-                          )}
-                        />
-                        <span className="truncate text-[12.5px] font-medium text-foreground">
-                          {activeHostLabel}
-                        </span>
-                      </span>
-                      <span className="shrink-0 text-[11px] text-muted-foreground">
-                        {connection.mode === 'remote' ? '远端' : '本机'}
-                      </span>
-                    </div>
-                    <div className="mt-0.5 truncate pl-3.5 text-[11px] text-muted-foreground">
-                      {hostStatusOnline
-                        ? connection.transportLabel
-                          ? `已连接 · ${connection.transportLabel}`
-                          : connection.mode === 'remote'
-                            ? '已连接 · 远端设备'
-                            : '已连接 · 本机服务'
-                        : '连接已断开'}
-                    </div>
-                  </div>
-
-                  {/* 末行融入动作（零横线、零脚栏） */}
-                  {onOpenConnectNodes ? (
-                    <div className="mt-1">
-                      <PopoverActionRow
-                        data-slot="context-strip-switch-host-action"
-                        onClick={() => {
-                          setHostOpen(false);
-                          onOpenConnectNodes();
-                        }}
-                        icon={
-                          <Laptop className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
-                        }
-                        trailing={
-                          <ArrowRight
-                            className="size-3.5 text-muted-foreground"
-                            strokeWidth={1.75}
-                          />
-                        }
-                      >
-                        切换其他设备
-                      </PopoverActionRow>
-                    </div>
-                  ) : null}
-                </Popover.Popup>
-              </Popover.Positioner>
-            </Popover.Portal>
-          </Popover.Root>
-        )}
-
-        {/* 2. 关联项目文件夹与独立工作目录 */}
+        {/* 1. 关联项目文件夹与独立工作目录 */}
         {isWelcome && legacyDaemonMode && onChooseLegacyWorkspace ? (
           <button
             type="button"

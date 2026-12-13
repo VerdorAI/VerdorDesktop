@@ -702,7 +702,7 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
         },
       });
 
-      // 1. 欢迎态：无 <hr>，Provider 与 ModelConfig 合并为单一选项框触发器，底座带显示主机 + 添加项目 + 技能，无上下文窗口水位
+      // 1. 欢迎态：无 <hr>，Provider 与 ModelConfig 合并为单一选项框触发器，底座带显示添加项目 + 技能（不重复显示设备主机），无上下文窗口水位
       const welcomeHtml = renderToStaticMarkup(
         React.createElement(ComposerBar, {
           mode: 'welcome',
@@ -717,7 +717,7 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
       const permPos = welcomeHtml.indexOf('data-slot="composer-permission-trigger"');
       expect(permPos).toBeGreaterThan(plusPos);
       expect(welcomeHtml).toContain('data-slot="session-context-strip"');
-      expect(welcomeHtml).toContain('MacBook Pro (M3 Pro)');
+      expect(welcomeHtml).not.toContain('MacBook Pro (M3 Pro)');
       expect(welcomeHtml).toContain('data-slot="context-project-trigger"');
       expect(welcomeHtml).toContain('添加项目');
       expect(welcomeHtml).not.toContain('data-slot="context-strip-window-trigger"');
@@ -1004,7 +1004,7 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
       expect(catalog.map((p) => p.providerId)).toEqual(['bamboo', 'antigravity']);
     });
 
-    it('H01：SessionContextStrip 对话态主机只读、欢迎态绝不伪造切换并指向连接设置', () => {
+    it('H01：SessionContextStrip 不再重复展示执行主机（由 Sidebar 统一承担设备显示）', () => {
       useConnectionStore.setState({
         activeNodeId: 'node-real',
         nodes: [
@@ -1057,19 +1057,18 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
         },
       });
 
-      // 对话态：只读主机徽标，不渲染下拉触发器
+      // 对话态与欢迎态均不再重复渲染设备主机徽标或切换入口
       const chatStripHtml = renderToStaticMarkup(
         React.createElement(SessionContextStrip, {
           mode: 'chat',
           sessionId: 'sess-h01',
         }),
       );
-      expect(chatStripHtml).toContain('data-slot="context-strip-host-readonly"');
-      expect(chatStripHtml).toContain('data-readonly="true"');
-      expect(chatStripHtml).toContain('MacBook Pro (Real)');
+      expect(chatStripHtml).not.toContain('data-slot="context-strip-host-readonly"');
       expect(chatStripHtml).not.toContain('data-slot="context-strip-host-trigger"');
+      expect(chatStripHtml).not.toContain('MacBook Pro (Real)');
+      expect(chatStripHtml).toContain('data-slot="context-project-trigger"');
 
-      // 欢迎态：渲染当前真实连接主机触发器，绝不渲染其他未连接节点切换按钮
       const welcomeStripHtml = renderToStaticMarkup(
         React.createElement(SessionContextStrip, {
           mode: 'welcome',
@@ -1077,9 +1076,11 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
           onOpenConnectNodes: vi.fn(),
         }),
       );
-      expect(welcomeStripHtml).toContain('data-slot="context-strip-host-trigger"');
-      expect(welcomeStripHtml).toContain('MacBook Pro (Real)');
+      expect(welcomeStripHtml).not.toContain('data-slot="context-strip-host-trigger"');
+      expect(welcomeStripHtml).not.toContain('data-slot="context-strip-host-readonly"');
+      expect(welcomeStripHtml).not.toContain('MacBook Pro (Real)');
       expect(welcomeStripHtml).not.toContain('Remote Devbox');
+      expect(welcomeStripHtml).toContain('data-slot="context-project-trigger"');
     });
 
     it('H04：对话态模型选择器按 session.modelId 初始化且未显式切换时不向 submitTurn 发送模型覆盖', async () => {
