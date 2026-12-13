@@ -3,6 +3,7 @@ import { m, type Transition } from 'motion/react';
 import { Rows2 } from 'lucide-react';
 import { renderAnchoredPortal } from '@/components/ui/anchored-portal';
 import { floatingShellVariants } from '@/components/ui/floating-panel';
+import { ResizeHandle } from '@/components/ui/resize-handle';
 import { cn } from '@/lib/utils';
 import {
   SPLIT_RATIO_MAX,
@@ -572,18 +573,16 @@ export const RightSideStack: React.FC<RightSideStackProps> = ({
           />
 
           {effectiveRightSplit && !anySheetOpen ? (
-            <div
+            <ResizeHandle
+              orientation="horizontal"
+              idleVisible
               data-split-divider="true"
-              role="separator"
-              aria-orientation="horizontal"
               aria-label="拖拽调整上下分栏高度比例"
               title="拖拽调整上下两个 Right Side 高度比例"
               onMouseDown={handleSplitDividerMouseDown}
-              className="group absolute right-0 left-0 z-[calc(var(--z-side-float)+1)] flex h-[10px] cursor-row-resize items-center justify-center"
+              className="absolute right-0 left-0 z-[calc(var(--z-side-float)+1)] h-[10px]"
               style={{ top: `calc(${splitPercent}% - 5px)` }}
-            >
-              <div className="h-1 w-12 rounded-full bg-border tx-fast group-hover:bg-primary/60" />
-            </div>
+            />
           ) : null}
 
           {effectiveRightSplit ? (

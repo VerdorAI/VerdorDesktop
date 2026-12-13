@@ -11,6 +11,7 @@
  */
 
 import * as React from 'react';
+import { ResizeHandle } from '@/components/ui/resize-handle';
 import { cn } from '@/lib/utils';
 import {
   MOBILE_BREAKPOINT_PX,
@@ -318,11 +319,11 @@ export const ChatStageResizeHandles: React.FC<ChatStageResizeHandlesProps> = Rea
         )}
       >
         <div className="relative h-full w-full" style={maxWidthStyle}>
-          {/* 左侧边缘隐式调宽热区 */}
-          <div
+          {/* 左侧边缘隐式调宽热区（复用统一 RSide 药丸手柄） */}
+          <ResizeHandle
+            orientation="vertical"
+            active={isDragging && activeEdge === 'left'}
             data-slot="chat-stage-width-handle-left"
-            role="separator"
-            aria-orientation="vertical"
             aria-label="左右拖拽调节对话容器宽度"
             aria-valuemin={minWidthPx}
             aria-valuemax={maxWidthPx}
@@ -337,35 +338,14 @@ export const ChatStageResizeHandles: React.FC<ChatStageResizeHandlesProps> = Rea
             onLostPointerCapture={handlePointerCancel}
             onDoubleClick={handleResetWidth}
             onKeyDown={(event) => handleKeyDown('left', event)}
-            className="group/chat-handle pointer-events-auto absolute inset-y-6 -left-3 z-[1] flex w-3 cursor-ew-resize touch-none items-center justify-center focus-visible:outline-none"
-          >
-            <span
-              aria-hidden="true"
-              className={cn(
-                'pointer-events-none absolute inset-y-3 left-1/2 w-px -translate-x-1/2 rounded-full bg-primary/25 transition-opacity duration-150',
-                isDragging
-                  ? 'opacity-100'
-                  : 'opacity-0 group-hover/chat-handle:opacity-70 group-focus-visible/chat-handle:opacity-80',
-              )}
-            />
-            <span
-              aria-hidden="true"
-              className={cn(
-                'relative w-[2.5px] rounded-full bg-primary transition-[opacity,height,background-color] duration-150',
-                isDragging && activeEdge === 'left'
-                  ? 'h-16 opacity-100'
-                  : isDragging
-                    ? 'h-10 opacity-75'
-                    : 'h-9 opacity-0 group-hover/chat-handle:h-14 group-hover/chat-handle:opacity-95 group-focus-visible/chat-handle:h-14 group-focus-visible/chat-handle:opacity-100',
-              )}
-            />
-          </div>
+            className="pointer-events-auto absolute inset-y-6 -left-3 z-[1] w-3"
+          />
 
-          {/* 右侧边缘隐式调宽热区 */}
-          <div
+          {/* 右侧边缘隐式调宽热区（复用统一 RSide 药丸手柄） */}
+          <ResizeHandle
+            orientation="vertical"
+            active={isDragging && activeEdge === 'right'}
             data-slot="chat-stage-width-handle-right"
-            role="separator"
-            aria-orientation="vertical"
             aria-label="左右拖拽调节对话容器宽度"
             aria-valuemin={minWidthPx}
             aria-valuemax={maxWidthPx}
@@ -380,29 +360,8 @@ export const ChatStageResizeHandles: React.FC<ChatStageResizeHandlesProps> = Rea
             onLostPointerCapture={handlePointerCancel}
             onDoubleClick={handleResetWidth}
             onKeyDown={(event) => handleKeyDown('right', event)}
-            className="group/chat-handle pointer-events-auto absolute inset-y-6 -right-3 z-[1] flex w-3 cursor-ew-resize touch-none items-center justify-center focus-visible:outline-none"
-          >
-            <span
-              aria-hidden="true"
-              className={cn(
-                'pointer-events-none absolute inset-y-3 left-1/2 w-px -translate-x-1/2 rounded-full bg-primary/25 transition-opacity duration-150',
-                isDragging
-                  ? 'opacity-100'
-                  : 'opacity-0 group-hover/chat-handle:opacity-70 group-focus-visible/chat-handle:opacity-80',
-              )}
-            />
-            <span
-              aria-hidden="true"
-              className={cn(
-                'relative w-[2.5px] rounded-full bg-primary transition-[opacity,height,background-color] duration-150',
-                isDragging && activeEdge === 'right'
-                  ? 'h-16 opacity-100'
-                  : isDragging
-                    ? 'h-10 opacity-75'
-                    : 'h-9 opacity-0 group-hover/chat-handle:h-14 group-hover/chat-handle:opacity-95 group-focus-visible/chat-handle:h-14 group-focus-visible/chat-handle:opacity-100',
-              )}
-            />
-          </div>
+            className="pointer-events-auto absolute inset-y-6 -right-3 z-[1] w-3"
+          />
 
           {/* 仅拖拽瞬间浮现的实时像素宽度气泡（非拖拽态彻底隐藏，严守 spec/0008 不常驻度量） */}
           {isDragging ? (

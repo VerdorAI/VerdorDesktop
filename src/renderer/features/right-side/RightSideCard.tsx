@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { animate } from 'motion/react';
 import { floatingShellVariants } from '@/components/ui/floating-panel';
+import { ResizeHandle } from '@/components/ui/resize-handle';
 import {
   EASE_OUT_EXPO,
   REDUCED_FADE_MAX_MS,
@@ -508,18 +509,15 @@ export const RightSideCard: React.FC<RightSideCardProps> = ({
     >
       {/* 桌面端左缘 6px 双模式调宽拖拽手柄 */}
       {!isMobileViewport ? (
-        <div
+        <ResizeHandle
+          orientation="vertical"
           data-pane-resize="true"
           data-pane-idx={paneIdx}
-          role="separator"
-          aria-orientation="vertical"
           aria-label={isOverlaySheet ? '调整详情面板宽度' : '调整右侧面板宽度'}
           title={resizeTitle}
           onMouseDown={handleResizeMouseDown}
-          className="group absolute left-0 top-3 bottom-3 z-20 flex w-[6px] cursor-col-resize items-center justify-start pl-[1px]"
-        >
-          <div className="h-14 w-1 rounded-full bg-transparent tx-fast group-hover:bg-primary/60" />
-        </div>
+          className="absolute left-0 top-3 bottom-3 z-[var(--z-local-float)] w-[6px] justify-start pl-[1px]"
+        />
       ) : null}
 
       <RightSideCardHeader

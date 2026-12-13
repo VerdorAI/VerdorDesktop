@@ -53,6 +53,7 @@ export * from './tooltip';
 
 // 布局与滚动容器
 export * from './resizable';
+export * from './resize-handle';
 export * from './scroll-area';
 
 // AI 对话 Prompt-Kit 复合原语

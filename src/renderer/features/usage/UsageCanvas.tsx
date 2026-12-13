@@ -24,6 +24,7 @@ import type { UsageTimeRangeKey } from '@shared/types/index';
 import { ContextualDeviceScopePill } from '@/components/common/ContextualDeviceScopePill';
 import { Button } from '@/components/ui/button';
 import { floatingShellVariants } from '@/components/ui/floating-panel';
+import { ResizeHandle } from '@/components/ui/resize-handle';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
@@ -808,14 +809,14 @@ export const UsageCanvas: React.FC = () => {
                 draggingDetail ? '' : 'tx-panel',
               )}
             >
-              {/* 左缘 6px 拖拽调宽手柄 */}
-              <div
-                role="separator"
-                aria-orientation="vertical"
+              {/* 左缘 6px 拖拽调宽手柄（复用统一 ResizeHandle） */}
+              <ResizeHandle
+                orientation="vertical"
+                active={draggingDetail}
                 aria-label="拖拽调整用量详情面板宽度"
                 data-slot="usage-rside-resize-handle"
                 onMouseDown={handleStartResizeDetail}
-                className="absolute top-3 bottom-3 -left-1.5 z-[var(--z-local-float)] w-2 cursor-col-resize rounded-full tx-fast hover:bg-primary/25"
+                className="absolute top-3 bottom-3 left-0 z-[var(--z-local-float)] w-[6px] justify-start pl-[1px]"
               />
 
               <div

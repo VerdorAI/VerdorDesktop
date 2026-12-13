@@ -278,7 +278,7 @@ describe('BUG 0036: 主对话容器大屏可拖拽调宽、安全走廊钳制与
     );
     expect(idleHtml).toContain('data-slot="chat-stage-width-handle-left"');
     expect(idleHtml).toContain('data-slot="chat-stage-width-handle-right"');
-    expect(idleHtml).toContain('cursor-ew-resize');
+    expect(idleHtml).toContain('cursor-col-resize');
     // 非拖拽态严禁常驻暴露 px 气泡（spec/0008）
     expect(idleHtml).not.toContain('data-slot="chat-stage-width-chip"');
 

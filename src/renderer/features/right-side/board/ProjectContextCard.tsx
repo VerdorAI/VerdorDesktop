@@ -1,6 +1,7 @@
 import type * as React from 'react';
 import { useState } from 'react';
 import { ChevronDown, Copy, GitBranch, Layers, PanelRight, ShieldAlert } from 'lucide-react';
+import { ResizeHandle } from '@/components/ui/resize-handle';
 import type { LiveOverviewSnapshot } from '@/entities/live-overview';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
@@ -93,13 +94,13 @@ export function ProjectContextCard({
       data-board-surface={embedded ? 'embedded' : overlay ? 'overlay' : 'column'}
       className={`@container ${surfaceClass}`}
     >
-      {/* 外部悬浮态首张「项目」卡片专属：左右隐形调宽热区（无右侧 y 轴拖拽条）与顶部微浮停靠入口 */}
+      {/* 外部悬浮态首张「项目」卡片专属：左右调宽热区（复用统一 ResizeHandle）与顶部微浮停靠入口 */}
       {isFloating ? (
         <>
-          <div
+          <ResizeHandle
+            orientation="vertical"
+            active={Boolean(draggingWidth)}
             data-slot="floating-board-width-handle-left"
-            role="separator"
-            aria-orientation="vertical"
             aria-label="左右拖拽调节悬浮看板宽度"
             title="左右拖拽调节悬浮看板宽度（双击复位 356px）"
             onPointerDown={(event) => onFloatingWidthPointerDown?.('left', event)}
@@ -108,19 +109,13 @@ export function ProjectContextCard({
             onPointerCancel={onFloatingWidthPointerCancel}
             onLostPointerCapture={onFloatingWidthPointerCancel}
             onDoubleClick={onResetFloatingWidth}
-            className="group/handle absolute top-2 bottom-2 -left-1.5 z-20 flex w-2.5 cursor-ew-resize touch-none items-center justify-center"
-          >
-            <span
-              aria-hidden="true"
-              className={`w-[2.5px] rounded-full bg-primary transition-[opacity,height] duration-150 ${
-                draggingWidth
-                  ? 'h-10 opacity-100'
-                  : 'h-6 opacity-0 group-hover/project:opacity-45 group-hover/handle:h-10 group-hover/handle:opacity-100'
-              }`}
-            />
-          </div>
+            pillClassName="h-10"
+            className="absolute top-2 bottom-2 -left-1.5 z-[var(--z-local-float)] w-2.5"
+          />
 
-          <div
+          <ResizeHandle
+            orientation="vertical"
+            active={Boolean(draggingWidth)}
             data-slot="floating-board-width-handle-right"
             aria-hidden="true"
             title="左右拖拽调节悬浮看板宽度（双击复位 356px）"
@@ -130,7 +125,8 @@ export function ProjectContextCard({
             onPointerCancel={onFloatingWidthPointerCancel}
             onLostPointerCapture={onFloatingWidthPointerCancel}
             onDoubleClick={onResetFloatingWidth}
-            className="absolute top-2 right-[-5px] bottom-2 z-20 w-2.5 cursor-ew-resize touch-none"
+            pillClassName="h-10"
+            className="absolute top-2 -right-1.5 bottom-2 z-[var(--z-local-float)] w-2.5"
           />
 
           {floatingWidthPx ? (

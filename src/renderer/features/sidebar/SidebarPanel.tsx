@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { floatingShellVariants } from '@/components/ui/floating-panel';
 import { StatusSpine } from '@/components/ui/status-badge';
+import { ResizeHandle } from '@/components/ui/resize-handle';
 import { isMacPlatform } from '@/lib/keybindings';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities } from '@/platform/runtime';
@@ -363,7 +364,6 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
             'flex items-center gap-2',
             showTrafficLightSpacer && (isFloatingCard ? 'pl-[68px]' : 'pl-[80px]'),
           )}
-          style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
         >
           <div className="flex items-center px-1 py-1 select-none">
             <span
@@ -723,16 +723,15 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
         </div>
       </div>
 
-      {/* 右侧边缘 6px 拖拽调宽手柄（仅非悬停预览的悬浮固定态挂载） */}
+      {/* 右侧边缘 6px 拖拽调宽手柄（复用统一 ResizeHandle，与 RSide 镜像对称） */}
       {isFloatingCard && !isPeek ? (
-        <div
+        <ResizeHandle
+          orientation="vertical"
           data-sidebar-resize="true"
-          role="separator"
-          aria-orientation="vertical"
           aria-label="拖拽调整侧边栏宽度"
           title="拖拽调整悬浮侧边栏宽度"
           onMouseDown={handleStartResize}
-          className="absolute right-0 top-3 bottom-3 w-1.5 cursor-col-resize rounded-full tx-fast hover:bg-primary/25"
+          className="absolute right-0 top-3 bottom-3 z-[var(--z-local-float)] w-[6px] justify-end pr-[1px]"
         />
       ) : null}
     </aside>

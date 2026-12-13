@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { ResizeHandle } from '@/components/ui/resize-handle';
 import { useUiStore } from '@/stores/ui.store';
 import { BoardCardsStack } from './board/BoardCardsStack';
 import {
@@ -157,7 +158,10 @@ export function FloatingBoardOverlay({
       </div>
 
       {covered ? (
-        <div
+        <ResizeHandle
+          orientation="horizontal"
+          idleVisible
+          active={draftPct !== null}
           role="slider"
           aria-label="悬浮看板高度"
           aria-orientation="vertical"
@@ -167,7 +171,7 @@ export function FloatingBoardOverlay({
           aria-valuetext={`${activePct}%`}
           tabIndex={0}
           title="上下拖拽调节覆盖高度（双击切换 36% / 70%）"
-          className="group relative flex h-4 shrink-0 cursor-row-resize touch-none items-center justify-center rounded-md focus-visible:outline-2 focus-visible:outline-primary"
+          className="relative h-4 shrink-0 rounded-md focus-visible:outline-2 focus-visible:outline-primary"
           onDoubleClick={() => useUiStore.getState().setFloatingOverlayHeightPct(activePct <= 48 ? 70 : 36)}
           onPointerDown={(event) => {
             const height = overlayRef.current?.parentElement?.clientHeight ?? 0;
@@ -194,12 +198,7 @@ export function FloatingBoardOverlay({
             event.preventDefault();
             useUiStore.getState().setFloatingOverlayHeightPct(clampHeight(next));
           }}
-        >
-          <span
-            className="h-[3px] w-10 rounded-full bg-muted-foreground/40 transition-[width,background-color] duration-150 group-hover:w-14 group-hover:bg-primary"
-            aria-hidden="true"
-          />
-        </div>
+        />
       ) : null}
     </aside>
   );
