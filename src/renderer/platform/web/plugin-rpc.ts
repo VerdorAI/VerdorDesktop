@@ -538,6 +538,7 @@ export async function upsertMarketSourceViaConnect(
       pinnedPubkeys: req.pinnedPubkeys ? [...req.pinnedPubkeys] : [],
       authToken: req.authToken ?? '',
       clearAuth: Boolean(req.clearAuth),
+      scope: req.scope ?? '',
     },
   );
   return normalizeMarketSourceInfo(raw.source);

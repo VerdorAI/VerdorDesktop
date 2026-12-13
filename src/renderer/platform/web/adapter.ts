@@ -54,6 +54,8 @@ import type {
   GetConfigSummaryResponse__Output,
   ExternalPluginInspectionDto,
   GetMarketItemInput,
+  ImportSkillInput,
+  ImportSkillResult,
   InspectExternalPluginInput,
   InspectMarketItemInput,
   InstallExternalPluginInput,
@@ -72,6 +74,8 @@ import type {
   RemoveMarketSourceResult,
   ScanLocalExternalPluginsInput,
   ScanLocalExternalPluginsResult,
+  ScanLocalSkillsInput,
+  ScanLocalSkillsResult,
   SearchMarketInput,
   SearchMarketResult,
   SetMcpServerEnabledInput,
@@ -936,6 +940,16 @@ export class WebConnectAdapter implements VerdorClient {
   /** 只读预览指定已发现技能的 `SKILL.md` 正文与参考资料清单。 */
   readSkillContent(req: ReadSkillContentInput): Promise<ReadSkillContentResponse__Output> {
     return serviceRpc.readSkillContentViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 只读扫描远端宿主机与工作区未托管的 `SKILL.md` 技能候选列表。 */
+  scanLocalSkills(req?: ScanLocalSkillsInput): Promise<ScanLocalSkillsResult> {
+    return serviceRpc.scanLocalSkillsViaConnect(this.getEndpointConfig(), req);
+  }
+
+  /** 从 Git 仓库或本地目录安全导入托管技能至远端节点。 */
+  importSkill(req: ImportSkillInput): Promise<ImportSkillResult> {
+    return serviceRpc.importSkillViaConnect(this.getEndpointConfig(), req);
   }
 
   /** 获取脱敏后的远端守护进程配置摘要。 */

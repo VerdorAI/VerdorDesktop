@@ -23,6 +23,8 @@ export interface MarketListingSummary {
   'compatOk'?: (boolean);
   'compatNote'?: (string);
   'updatedAt'?: (string);
+  'quickInstallable'?: (boolean);
+  'providesSummary'?: (string);
 }
 
 export interface MarketListingSummary__Output {
@@ -47,4 +49,6 @@ export interface MarketListingSummary__Output {
   'compatOk': (boolean);
   'compatNote': (string);
   'updatedAt': (string);
+  'quickInstallable': (boolean);
+  'providesSummary': (string);
 }

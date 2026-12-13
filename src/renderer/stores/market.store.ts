@@ -8,10 +8,14 @@
 
 import { create } from 'zustand';
 import {
+  normalizeScanLocalSkillsResponse,
   normalizeSkillList,
   type CheckMarketUpdatesInput,
+  type ImportSkillInput,
+  type ImportSkillResult,
   type InstallMarketItemInput,
   type InstallMarketItemResult,
+  type LocalSkillCandidateDto,
   type MarketInspectionDto,
   type MarketListingDetailDto,
   type MarketListingSummaryDto,
@@ -43,11 +47,33 @@ export function buildSkillPreviewKey(scope: string, name: string): string {
   return `${scope.trim() || 'any'}:${name.trim()}`;
 }
 
+/** 市场发现页双体系生态筛选枚举。 */
+export type MarketEcosystemFilter = 'all' | 'verdor_plugin' | 'agent_capability';
+
+/** 统一「添加 / 导入」双轨向导轨道枚举。 */
+export type MarketAddTrack = 'verdor_plugin' | 'agent_capability';
+
+/** 卡片免配一键安装执行结果。 */
+export interface QuickInstallMarketItemOutcome {
+  readonly ok: boolean;
+  readonly needsConfiguration?: boolean;
+  readonly inspection?: MarketInspectionDto;
+  readonly result?: InstallMarketItemResult;
+  readonly error?: string;
+}
+
+/** 批量安全更新已安装市场项统计结果。 */
+export interface BatchUpdateMarketItemsOutcome {
+  readonly succeeded: number;
+  readonly failed: number;
+  readonly needsConfig: number;
+}
+
 /** 市场主视图导航分区枚举。 */
 export type MarketPrimaryView = 'discover' | 'installed' | 'sources';
 
-/** 市场「已安装」子页签枚举。 */
-export type MarketInstalledTab = 'plugins' | 'mcp' | 'skills';
+/** 市场「已安装」子页签枚举（默认 `all` 展示全部体系，同时兼容 `plugins` / `mcp` / `skills` 深链）。 */
+export type MarketInstalledTab = 'all' | 'plugins' | 'mcp' | 'skills';
 
 /** 市场目录筛选条件快照。 */
 export interface MarketDiscoverFilters {
@@ -69,7 +95,14 @@ export type MarketSelection =
   | { readonly kind: 'mcp_edit'; readonly name: string }
   | { readonly kind: 'skill'; readonly name: string; readonly scope: string; readonly path: string }
   | { readonly kind: 'source'; readonly sourceId: string }
-  | { readonly kind: 'source_create' };
+  | { readonly kind: 'source_create' }
+  | {
+      readonly kind: 'add';
+      readonly track?: MarketAddTrack;
+      readonly agentSubTab?: 'mcp' | 'skill';
+      readonly pluginSubTab?: 'scan' | 'git' | 'local';
+    }
+  | { readonly kind: 'sources' };
 
 /** 市场状态库契约。 */
 export interface MarketStoreState {
@@ -80,6 +113,7 @@ export interface MarketStoreState {
   readonly sourcesUnimplemented: boolean;
 
   // 发现目录
+  readonly ecosystem: MarketEcosystemFilter;
   readonly filters: MarketDiscoverFilters;
   readonly items: readonly MarketListingSummaryDto[];
   readonly totalEstimate: number;
@@ -97,10 +131,12 @@ export interface MarketStoreState {
   readonly inspectLoading: boolean;
   readonly inspectError: string | null;
   readonly installing: boolean;
+  readonly quickInstallingKey: string | null;
 
   // 更新通告
   readonly updates: readonly MarketUpdateEntryDto[];
   readonly updatesChecking: boolean;
+  readonly batchUpdating: boolean;
 
   // 已安装 MCP 服务实时状态
   readonly mcpServers: readonly McpServerSummaryDto[];
@@ -117,7 +153,15 @@ export interface MarketStoreState {
   readonly skillContentLoadingKey: string | null;
   readonly skillContentError: string | null;
 
+  // 本机技能扫描与安全导入
+  readonly localSkillCandidates: readonly LocalSkillCandidateDto[];
+  readonly localSkillsScanning: boolean;
+  readonly localSkillsError: string | null;
+  readonly localSkillsUnsupported: boolean;
+  readonly importingSkill: boolean;
+
   // 动作
+  setEcosystem: (eco: MarketEcosystemFilter) => void;
   setFilters: (patch: Partial<MarketDiscoverFilters>) => void;
   resetFilters: () => void;
   loadSources: (refresh?: boolean) => Promise<void>;
@@ -128,7 +172,13 @@ export interface MarketStoreState {
   inspectItem: (sourceId: string, listingId: string, version?: string) => Promise<MarketInspectionDto | null>;
   clearInspection: () => void;
   installItem: (input: InstallMarketItemInput, workspaceRoot?: string) => Promise<InstallMarketItemResult>;
+  quickInstallItem: (
+    sourceId: string,
+    listingId: string,
+    workspaceRoot?: string,
+  ) => Promise<QuickInstallMarketItemOutcome>;
   checkUpdates: (req?: CheckMarketUpdatesInput) => Promise<void>;
+  updateAllInstalled: (workspaceRoot?: string) => Promise<BatchUpdateMarketItemsOutcome>;
 
   loadMcpServers: () => Promise<void>;
   upsertMcpServer: (input: UpsertMcpServerInput) => Promise<McpServerSummaryDto>;
@@ -138,6 +188,8 @@ export interface MarketStoreState {
 
   loadSkills: (workspaceRoot?: string) => Promise<void>;
   loadSkillContent: (req: ReadSkillContentInput, force?: boolean) => Promise<ReadSkillContentResponse__Output | null>;
+  scanLocalSkills: (workspaceRoot?: string) => Promise<void>;
+  importSkill: (input: ImportSkillInput) => Promise<ImportSkillResult>;
 
   reset: () => void;
 }
@@ -164,6 +216,7 @@ let updatesGen = 0;
 let mcpGen = 0;
 let skillsGen = 0;
 let skillContentGen = 0;
+let localSkillsGen = 0;
 
 function resolveNodeKey(): string {
   const conn = useConnectionStore.getState();
@@ -198,6 +251,7 @@ export const useMarketStore = create<MarketStoreState>((set, get) => ({
   sourcesError: null,
   sourcesUnimplemented: false,
 
+  ecosystem: 'all',
   filters: { ...DEFAULT_FILTERS },
   items: [],
   totalEstimate: 0,
@@ -214,9 +268,11 @@ export const useMarketStore = create<MarketStoreState>((set, get) => ({
   inspectLoading: false,
   inspectError: null,
   installing: false,
+  quickInstallingKey: null,
 
   updates: [],
   updatesChecking: false,
+  batchUpdating: false,
 
   mcpServers: [],
   mcpLoading: false,
@@ -231,6 +287,25 @@ export const useMarketStore = create<MarketStoreState>((set, get) => ({
   skillContentLoadingKey: null,
   skillContentError: null,
 
+  localSkillCandidates: [],
+  localSkillsScanning: false,
+  localSkillsError: null,
+  localSkillsUnsupported: false,
+  importingSkill: false,
+
+  setEcosystem: (eco) => {
+    const nextSection =
+      eco === 'verdor_plugin' ? 'plugins' : eco === 'agent_capability' ? 'mcp_skills' : '';
+    set((prev) => ({
+      ecosystem: eco,
+      filters: {
+        ...prev.filters,
+        section: nextSection,
+        kind: '',
+      },
+    }));
+  },
+
   setFilters: (patch) => {
     set((prev) => ({
       filters: { ...prev.filters, ...patch },
@@ -238,7 +313,7 @@ export const useMarketStore = create<MarketStoreState>((set, get) => ({
   },
 
   resetFilters: () => {
-    set({ filters: { ...DEFAULT_FILTERS } });
+    set({ ecosystem: 'all', filters: { ...DEFAULT_FILTERS } });
   },
 
   loadSources: async (refresh = false) => {
@@ -444,6 +519,71 @@ export const useMarketStore = create<MarketStoreState>((set, get) => ({
     }
   },
 
+  quickInstallItem: async (sourceId, listingId, workspaceRoot = '') => {
+    const key = buildMarketItemKey(sourceId, listingId);
+    set({ quickInstallingKey: key });
+    try {
+      const inspection = await get().inspectItem(sourceId, listingId);
+      if (!inspection) {
+        return {
+          ok: false,
+          error: get().inspectError || '安装前安全预审失败',
+        };
+      }
+
+      // SECURITY REDLINE #2: 必须先预审拿到 expectedSha256，并验证免本机执行审批、
+      // 零必填环境变量且兼容未撤回，否则严禁静默安装，强制回退至配置确认抽屉。
+      const state = get();
+      const summary =
+        state.items.find(
+          (item) => item.sourceId === sourceId && item.listingId === listingId,
+        ) ?? state.detailByKey[key]?.summary;
+      const updateEntry = state.updates.find(
+        (entry) => entry.sourceId === sourceId && entry.listingId === listingId,
+      );
+      const yanked = Boolean(summary?.yanked || updateEntry?.yanked);
+      const compatOk =
+        (summary ? summary.compatOk : true) && inspection.compatWarnings.length === 0;
+      const hasRequiredEnv = inspection.envRequirements.some((env) => env.required);
+
+      if (
+        inspection.requiresExecutionApproval ||
+        hasRequiredEnv ||
+        !compatOk ||
+        yanked ||
+        inspection.idConflict
+      ) {
+        return {
+          ok: false,
+          needsConfiguration: true,
+          inspection,
+        };
+      }
+
+      const result = await get().installItem(
+        {
+          sourceId,
+          listingId,
+          expectedSha256: inspection.selectedArtifact?.sha256 ?? '',
+          approvedPermissions: [...inspection.permissions],
+          approveExecution: false,
+          envValues: {},
+        },
+        workspaceRoot,
+      );
+      return { ok: true, result };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    } finally {
+      if (get().quickInstallingKey === key) {
+        set({ quickInstallingKey: null });
+      }
+    }
+  },
+
   checkUpdates: async (req) => {
     const client = getVerdorClient();
     if (typeof client.checkMarketUpdates !== 'function') {
@@ -460,6 +600,76 @@ export const useMarketStore = create<MarketStoreState>((set, get) => ({
     } catch {
       if (gen !== updatesGen || resolveNodeKey() !== expectedNode) return;
       set({ updatesChecking: false });
+    }
+  },
+
+  updateAllInstalled: async (workspaceRoot = '') => {
+    const client = getVerdorClient();
+    if (
+      typeof client.inspectMarketItem !== 'function' ||
+      typeof client.installMarketItem !== 'function'
+    ) {
+      return { succeeded: 0, failed: 0, needsConfig: 0 };
+    }
+    const targets = get().updates.filter((entry) => entry.updateAvailable);
+    if (targets.length === 0) {
+      return { succeeded: 0, failed: 0, needsConfig: 0 };
+    }
+    set({ batchUpdating: true });
+    let succeeded = 0;
+    let failed = 0;
+    let needsConfig = 0;
+    try {
+      for (const entry of targets) {
+        if (entry.yanked) {
+          needsConfig += 1;
+          continue;
+        }
+        try {
+          const inspection = await client.inspectMarketItem({
+            sourceId: entry.sourceId,
+            listingId: entry.listingId,
+            version: entry.latestVersion,
+          });
+          const hasMissingRequiredEnv = inspection.envRequirements.some(
+            (env) => env.required && !env.isSet,
+          );
+          const compatOk = inspection.compatWarnings.length === 0;
+          if (
+            inspection.requiresExecutionApproval ||
+            hasMissingRequiredEnv ||
+            !compatOk ||
+            inspection.idConflict
+          ) {
+            needsConfig += 1;
+            continue;
+          }
+          await client.installMarketItem({
+            sourceId: entry.sourceId,
+            listingId: entry.listingId,
+            version: entry.latestVersion,
+            pluginId: entry.pluginId || inspection.suggestedPluginId,
+            expectedSha256: inspection.selectedArtifact?.sha256 ?? '',
+            approvedPermissions: [...inspection.permissions],
+            approveExecution: false,
+            envValues: {},
+            overwriteExisting: true,
+          });
+          succeeded += 1;
+        } catch {
+          failed += 1;
+        }
+      }
+      await Promise.allSettled([
+        usePluginStore.getState().refreshPlugins(workspaceRoot),
+        get().loadMcpServers(),
+        get().loadSkills(workspaceRoot),
+        get().searchCatalog(),
+        get().checkUpdates(),
+      ]);
+      return { succeeded, failed, needsConfig };
+    } finally {
+      set({ batchUpdating: false });
     }
   },
 
@@ -595,6 +805,68 @@ export const useMarketStore = create<MarketStoreState>((set, get) => ({
     }
   },
 
+  scanLocalSkills: async (workspaceRoot = '') => {
+    const client = getVerdorClient();
+    if (typeof client.scanLocalSkills !== 'function') {
+      set({
+        localSkillCandidates: [],
+        localSkillsScanning: false,
+        localSkillsError: null,
+        localSkillsUnsupported: true,
+      });
+      return;
+    }
+    const gen = ++localSkillsGen;
+    const expectedNode = resolveNodeKey();
+    set({ localSkillsScanning: true, localSkillsError: null, localSkillsUnsupported: false });
+    try {
+      const raw = await client.scanLocalSkills({ workspaceRoot });
+      if (gen !== localSkillsGen || resolveNodeKey() !== expectedNode) return;
+      const res = normalizeScanLocalSkillsResponse(raw);
+      set({
+        localSkillCandidates: [...res.candidates],
+        localSkillsScanning: false,
+        localSkillsError: null,
+        localSkillsUnsupported: Boolean(res.unimplemented),
+      });
+    } catch (err) {
+      if (gen !== localSkillsGen || resolveNodeKey() !== expectedNode) return;
+      if (isUnimplementedError(err)) {
+        set({
+          localSkillCandidates: [],
+          localSkillsScanning: false,
+          localSkillsError: null,
+          localSkillsUnsupported: true,
+        });
+      } else {
+        set({
+          localSkillsScanning: false,
+          localSkillsError: err instanceof Error ? err.message : String(err),
+          localSkillsUnsupported: false,
+        });
+      }
+    }
+  },
+
+  importSkill: async (input) => {
+    const client = getVerdorClient();
+    if (typeof client.importSkill !== 'function') {
+      throw new Error('当前连接的设备服务暂不支持导入托管技能');
+    }
+    set({ importingSkill: true });
+    try {
+      const result = await client.importSkill(input);
+      const workspaceRoot = input.workspaceRoot ?? '';
+      await Promise.allSettled([
+        get().loadSkills(workspaceRoot),
+        get().scanLocalSkills(workspaceRoot),
+      ]);
+      return result;
+    } finally {
+      set({ importingSkill: false });
+    }
+  },
+
   reset: () => {
     sourcesGen += 1;
     searchGen += 1;
@@ -604,11 +876,13 @@ export const useMarketStore = create<MarketStoreState>((set, get) => ({
     mcpGen += 1;
     skillsGen += 1;
     skillContentGen += 1;
+    localSkillsGen += 1;
     set({
       sources: [],
       sourcesLoading: false,
       sourcesError: null,
       sourcesUnimplemented: false,
+      ecosystem: 'all',
       filters: { ...DEFAULT_FILTERS },
       items: [],
       totalEstimate: 0,
@@ -624,8 +898,10 @@ export const useMarketStore = create<MarketStoreState>((set, get) => ({
       inspectLoading: false,
       inspectError: null,
       installing: false,
+      quickInstallingKey: null,
       updates: [],
       updatesChecking: false,
+      batchUpdating: false,
       mcpServers: [],
       mcpLoading: false,
       mcpError: null,
@@ -637,6 +913,11 @@ export const useMarketStore = create<MarketStoreState>((set, get) => ({
       skillContentByKey: {},
       skillContentLoadingKey: null,
       skillContentError: null,
+      localSkillCandidates: [],
+      localSkillsScanning: false,
+      localSkillsError: null,
+      localSkillsUnsupported: false,
+      importingSkill: false,
     });
   },
 }));

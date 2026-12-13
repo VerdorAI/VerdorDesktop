@@ -5,11 +5,13 @@ import type {
   CreateWorktreeInput,
   DiscardWorkspaceFilesInput,
   GetFileDiffInput,
+  ImportSkillInput,
   ListDirectoryInput,
   ListSkillsInput,
   ReadExternalFileInput,
   ReadSkillContentInput,
   ReadWorkspaceFileInput,
+  ScanLocalSkillsInput,
   WriteWorkspaceFileInput,
   RemoveWorktreeInput,
   StageWorkspaceFilesInput,
@@ -58,6 +60,12 @@ export function registerWorkspaceIpc(manager: ConnectionManager): string[] {
   ipcMain.handle(IPC_INVOKE.workspaceReadSkillContent, (_evt, req: ReadSkillContentInput) =>
     bridge.readSkillContent(req),
   );
+  ipcMain.handle(IPC_INVOKE.workspaceScanLocalSkills, (_evt, req?: ScanLocalSkillsInput) =>
+    bridge.scanLocalSkills(req),
+  );
+  ipcMain.handle(IPC_INVOKE.workspaceImportSkill, (_evt, req: ImportSkillInput) =>
+    bridge.importSkill(req),
+  );
   ipcMain.handle(IPC_INVOKE.workspaceListCommands, (_evt, sessionId: string) =>
     bridge.listCommands(sessionId),
   );
@@ -103,6 +111,8 @@ export function registerWorkspaceIpc(manager: ConnectionManager): string[] {
     IPC_INVOKE.workspaceListSkills,
     IPC_INVOKE.workspaceUpdateSessionSkills,
     IPC_INVOKE.workspaceReadSkillContent,
+    IPC_INVOKE.workspaceScanLocalSkills,
+    IPC_INVOKE.workspaceImportSkill,
     IPC_INVOKE.workspaceListCommands,
     IPC_INVOKE.workspaceCreateWorktree,
     IPC_INVOKE.workspaceRemoveWorktree,

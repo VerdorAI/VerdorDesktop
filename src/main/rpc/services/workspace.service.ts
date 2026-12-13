@@ -1,10 +1,15 @@
+import * as grpc from '@grpc/grpc-js';
 import type { CallOptions, ClientUnaryCall, Metadata, requestCallback } from '@grpc/grpc-js';
 import type { CreateWorktreeResponse__Output } from '../../../shared/gen/verdor/core/v1/CreateWorktreeResponse';
+import type { ImportSkillRequest } from '../../../shared/gen/verdor/core/v1/ImportSkillRequest';
+import type { ImportSkillResponse__Output } from '../../../shared/gen/verdor/core/v1/ImportSkillResponse';
 import type { RemoveWorktreeResponse__Output } from '../../../shared/gen/verdor/core/v1/RemoveWorktreeResponse';
 import type { ReadExternalFileResponse__Output } from '../../../shared/gen/verdor/core/v1/ReadExternalFileResponse';
 import type { ReadSkillContentRequest } from '../../../shared/gen/verdor/core/v1/ReadSkillContentRequest';
 import type { ReadSkillContentResponse__Output } from '../../../shared/gen/verdor/core/v1/ReadSkillContentResponse';
 import type { ReadWorkspaceFileResponse__Output } from '../../../shared/gen/verdor/core/v1/ReadWorkspaceFileResponse';
+import type { ScanLocalSkillsRequest } from '../../../shared/gen/verdor/core/v1/ScanLocalSkillsRequest';
+import type { ScanLocalSkillsResponse__Output } from '../../../shared/gen/verdor/core/v1/ScanLocalSkillsResponse';
 import type { WriteWorkspaceFileRequest } from '../../../shared/gen/verdor/core/v1/WriteWorkspaceFileRequest';
 import type { WriteWorkspaceFileResponse__Output } from '../../../shared/gen/verdor/core/v1/WriteWorkspaceFileResponse';
 import type { StageWorkspaceFilesRequest } from '../../../shared/gen/verdor/core/v1/StageWorkspaceFilesRequest';
@@ -14,7 +19,9 @@ import type { UpdateSessionSkillsRequest } from '../../../shared/gen/verdor/core
 import type { UpdateSessionSkillsResponse__Output } from '../../../shared/gen/verdor/core/v1/UpdateSessionSkillsResponse';
 import type { WorkspaceServiceClient } from '../../../shared/gen/verdor/core/v1/WorkspaceService';
 import {
+  normalizeImportSkillResponse,
   normalizeReadSkillContentResponse,
+  normalizeScanLocalSkillsResponse,
   normalizeSkillList,
   type CommitWorkspaceChangesInput,
   type CommitWorkspaceChangesResponse__Output,
@@ -23,6 +30,8 @@ import {
   type DiscardWorkspaceFilesResponse__Output,
   type GetFileDiffInput,
   type GetFileDiffResponse__Output,
+  type ImportSkillInput,
+  type ImportSkillResult,
   type ListDirectoryInput,
   type ListDirectoryResponse__Output,
   type ListSkillsInput,
@@ -31,6 +40,8 @@ import {
   type ReadSkillContentInput,
   type ReadWorkspaceFileInput,
   type ReadWorkspaceFileResult,
+  type ScanLocalSkillsInput,
+  type ScanLocalSkillsResult,
   type WriteWorkspaceFileInput,
   type WriteWorkspaceFileResult,
   type RemoveWorktreeInput,
@@ -383,6 +394,65 @@ export class WorkspaceRpcService {
       nodeId,
     );
     return normalizeReadSkillContentResponse(response);
+  }
+
+  /** 只读扫描本机与工作区未托管的 `SKILL.md` 技能候选列表（`design/0037`）。 */
+  public scanLocalSkills(
+    req?: ScanLocalSkillsInput,
+    nodeId?: string,
+  ): Promise<ScanLocalSkillsResult> {
+    const conn = this.pool.require('WorkspaceService', nodeId);
+    const payload: ScanLocalSkillsRequest = {
+      workspaceRoot: req?.workspaceRoot ?? '',
+    };
+    return new Promise((resolve, reject) => {
+      conn.workspace.scanLocalSkills(
+        payload,
+        conn.buildMetadata(),
+        conn.buildCallOptions(),
+        (err, res) => {
+          if (err) {
+            if (err.code === grpc.status.UNIMPLEMENTED) {
+              resolve({ candidates: [], unimplemented: true });
+              return;
+            }
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve(normalizeScanLocalSkillsResponse(res));
+        },
+      );
+    });
+  }
+
+  /** 从 Git 仓库或本地目录安全导入托管技能（`design/0037`）。 */
+  public importSkill(
+    req: ImportSkillInput,
+    nodeId?: string,
+  ): Promise<ImportSkillResult> {
+    const conn = this.pool.require('WorkspaceService', nodeId);
+    const payload: ImportSkillRequest = {
+      sourceKind: req.sourceKind,
+      sourceUri: req.sourceUri.trim(),
+      targetScope: req.targetScope ?? '',
+      workspaceRoot: req.workspaceRoot ?? '',
+      overwrite: Boolean(req.overwrite),
+      slug: req.slug?.trim() ?? '',
+    };
+    return new Promise((resolve, reject) => {
+      conn.workspace.importSkill(
+        payload,
+        conn.buildMetadata(),
+        conn.buildCallOptions(60_000),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve(normalizeImportSkillResponse(res));
+        },
+      );
+    });
   }
 
   // ==============================

@@ -44,6 +44,8 @@ import type {
   HandshakeResponse__Output,
   HarnessConfigSummary__Output,
   HarnessInfo__Output,
+  ImportSkillInput,
+  ImportSkillResult,
   InstallHarnessInput,
   InstallHarnessStreamEnvelope,
   LogoutHarnessInput,
@@ -112,6 +114,8 @@ import type {
   RollbackSessionResponse__Output,
   ScanLocalExternalPluginsInput,
   ScanLocalExternalPluginsResult,
+  ScanLocalSkillsInput,
+  ScanLocalSkillsResult,
   SearchMarketInput,
   SearchMarketResult,
   SendSessionCommandInput,
@@ -880,6 +884,19 @@ export class VerdorRpcFacade extends EventEmitter {
     nodeId?: string,
   ): Promise<ReadSkillContentResponse__Output> {
     return this.workspaceService.readSkillContent(req, nodeId);
+  }
+
+  /** 只读扫描本机与工作区未托管技能候选，详见 {@link WorkspaceRpcService.scanLocalSkills}。 */
+  public scanLocalSkills(
+    req?: ScanLocalSkillsInput,
+    nodeId?: string,
+  ): Promise<ScanLocalSkillsResult> {
+    return this.workspaceService.scanLocalSkills(req, nodeId);
+  }
+
+  /** 从 Git 仓库或本地目录安全导入托管技能，详见 {@link WorkspaceRpcService.importSkill}。 */
+  public importSkill(req: ImportSkillInput, nodeId?: string): Promise<ImportSkillResult> {
+    return this.workspaceService.importSkill(req, nodeId);
   }
 
   /** 列出会话可用斜杠命令，详见 {@link WorkspaceRpcService.listCommands}。 */

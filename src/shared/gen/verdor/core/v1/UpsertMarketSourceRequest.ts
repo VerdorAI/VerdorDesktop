@@ -10,6 +10,7 @@ export interface UpsertMarketSourceRequest {
   'pinnedPubkeys'?: (string)[];
   'authToken'?: (string);
   'clearAuth'?: (boolean);
+  'scope'?: (string);
 }
 
 export interface UpsertMarketSourceRequest__Output {
@@ -21,4 +22,5 @@ export interface UpsertMarketSourceRequest__Output {
   'pinnedPubkeys': (string)[];
   'authToken': (string);
   'clearAuth': (boolean);
+  'scope': (string);
 }

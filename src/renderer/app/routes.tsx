@@ -53,7 +53,7 @@ export type SettingsRouteSection =
 export type MarketRouteView = 'discover' | 'installed' | 'sources';
 
 /** 市场「已安装」子页签枚举。 */
-export type MarketRouteInstalledTab = 'plugins' | 'mcp' | 'skills';
+export type MarketRouteInstalledTab = 'all' | 'plugins' | 'mcp' | 'skills';
 
 /** 市场「发现」分区过滤枚举。 */
 export type MarketRouteSection = 'plugins' | 'mcp_skills';
@@ -170,7 +170,12 @@ export function validateMarketSearch(search: Record<string, unknown>): MarketSea
   if (search.view === 'discover' || search.view === 'installed' || search.view === 'sources') {
     result.view = search.view;
   }
-  if (search.tab === 'plugins' || search.tab === 'mcp' || search.tab === 'skills') {
+  if (
+    search.tab === 'all' ||
+    search.tab === 'plugins' ||
+    search.tab === 'mcp' ||
+    search.tab === 'skills'
+  ) {
     result.tab = search.tab;
   }
   if (search.section === 'plugins' || search.section === 'mcp_skills') {

@@ -732,6 +732,7 @@ export class PluginRpcService {
           pinnedPubkeys: req.pinnedPubkeys ? [...req.pinnedPubkeys] : [],
           authToken: req.authToken ?? '',
           clearAuth: Boolean(req.clearAuth),
+          scope: req.scope ?? '',
         },
         conn.buildMetadata(),
         conn.buildCallOptions(PLUGIN_RPC_TIMEOUT_MS),

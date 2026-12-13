@@ -1,28 +1,28 @@
 /**
- * `[Renderer]` 幽篁「市场」（Market）独立工作台画布（`Market LSide + Market RSide`，对应 `design/0037` §3）。
+ * `[Renderer]` 幽篁「市场」（Market）独立工作台画布（`Market LSide + Market RSide`，对应 `design/0037` v2）。
  *
  * @remarks
- * - 独立替代对话画布，保留完全一致的幽篁纸墨空间语法：左侧 `Market LSide` 为无边框全铺列表画布，
- *   右侧 `Market RSide` 为圆角 12px 全高悬浮详情卡（默认关闭，选中后弹簧滑入）；
- * - 拖拽调节 `Market RSide` 宽度时严格遵守 `minWidth: 360px` 且左侧列表保底 `>= 420px`，拖拽态零延迟跟手；
- * - 支持 `Z-25` 宽屏阅读模式（点击展开或遮罩/Esc 收起）与 `< 768px` 窄屏全屏推入体验；
- * - 顶部统一 48px（Electron 52px 含红绿灯让位）上下文顶栏集成 `发现 / 已安装 / 市场源` 分段导航、
- *   {@link ContextualDeviceScopePill} 与上下文主操作按钮，不叠加对话 `TitleBar`。
+ * - 顶栏收敛为左 `发现 / 已安装` 双核导航 + 右侧固定 {@link ContextualDeviceScopePill}、`市场源 (N)` 次级按钮
+ *   与唯一主按钮 `+ 添加 / 导入`，彻底消除按钮随 Tab 跳变；
+ * - 向后兼容旧深链 `?view=sources`：自动停留在「发现」主画布并展开右侧「市场源订阅」抽屉；
+ * - 统一收口外部插件导入、MCP 配置接入与技能导入至 `Market RSide` 宽抽屉（默认宽抽屉态 `504px`），
+ *   不再在市场画布叠加独立模态导入弹窗；
+ * - 拖拽调节 `Market RSide` 宽度时严格遵守 `minWidth: 360px` 且左侧列表保底 `>= 420px`。
  */
 
 import * as React from 'react';
 import { useLocation, useNavigate } from '@tanstack/react-router';
 import { AnimatePresence, m, type Transition } from 'motion/react';
-import { Download, PanelLeftOpen, Plus, RefreshCw } from 'lucide-react';
+import { Globe, PanelLeftOpen, Plus } from 'lucide-react';
 import { ContextualDeviceScopePill } from '@/components/common/ContextualDeviceScopePill';
 import { Button } from '@/components/ui/button';
 import { floatingShellVariants } from '@/components/ui/floating-panel';
-import { ExternalPluginImportDialog } from '@/features/plugins';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
 import {
   useMarketStore,
+  type MarketAddTrack,
   type MarketInstalledTab,
   type MarketPrimaryView,
   type MarketSelection,
@@ -39,7 +39,6 @@ import {
 import { MarketDiscoverView } from './MarketDiscoverView';
 import { MarketInstalledView } from './MarketInstalledView';
 import { MarketRSide } from './MarketRSide';
-import { MarketSourcesView } from './MarketSourcesView';
 import { isUntrustedPlugin } from './marketHelpers';
 
 // ==============================
@@ -52,6 +51,13 @@ const REDUCED_TRANSITION: Transition = { duration: 0.12, ease: 'easeOut' };
 const INSTANT_TRANSITION: Transition = { duration: 0 };
 const NARROW_SIDEBAR_BREAKPOINT = 1024;
 const DETAIL_MARGIN_GAP = 10;
+const WIDE_DRAWER_DEFAULT_PX = 504;
+
+export interface OpenAddWizardOptions {
+  readonly track?: MarketAddTrack;
+  readonly agentSubTab?: 'mcp' | 'skill';
+  readonly pluginSubTab?: 'scan' | 'git' | 'local';
+}
 
 // ==============================
 // 导出独立市场画布组件
@@ -79,13 +85,16 @@ export const MarketCanvas: React.FC = () => {
   const plugins = usePluginStore((s) => s.plugins);
   const refreshPlugins = usePluginStore((s) => s.refreshPlugins);
 
+  const sources = useMarketStore((s) => s.sources);
+  const mcpServers = useMarketStore((s) => s.mcpServers);
+  const skills = useMarketStore((s) => s.skills);
   const loadSources = useMarketStore((s) => s.loadSources);
   const searchCatalog = useMarketStore((s) => s.searchCatalog);
   const checkUpdates = useMarketStore((s) => s.checkUpdates);
   const loadMcpServers = useMarketStore((s) => s.loadMcpServers);
   const loadSkills = useMarketStore((s) => s.loadSkills);
   const updates = useMarketStore((s) => s.updates);
-  const setFilters = useMarketStore((s) => s.setFilters);
+  const setEcosystem = useMarketStore((s) => s.setEcosystem);
 
   const search = (location.search ?? {}) as {
     view?: string;
@@ -94,10 +103,13 @@ export const MarketCanvas: React.FC = () => {
     item?: string;
   };
 
-  const primaryView: MarketPrimaryView =
-    search.view === 'installed' || search.view === 'sources' ? search.view : 'discover';
+  // 旧版 `?view=sources` 深链向后兼容：主视图保持 discover，自动展开右侧市场源抽屉
+  const primaryView: Exclude<MarketPrimaryView, 'sources'> =
+    search.view === 'installed' ? 'installed' : 'discover';
   const installedTab: MarketInstalledTab =
-    search.tab === 'mcp' || search.tab === 'skills' ? search.tab : 'plugins';
+    search.tab === 'plugins' || search.tab === 'mcp' || search.tab === 'skills'
+      ? search.tab
+      : 'all';
 
   const [selection, setSelection] = React.useState<MarketSelection | null>(() => {
     if (typeof search.item === 'string' && search.item.includes('/')) {
@@ -108,10 +120,12 @@ export const MarketCanvas: React.FC = () => {
         listingId: search.item.slice(idx + 1),
       };
     }
+    if (search.view === 'sources') {
+      return { kind: 'sources' };
+    }
     return null;
   });
   const [wideRead, setWideRead] = React.useState(false);
-  const [importDialogOpen, setImportDialogOpen] = React.useState(false);
   const [draggingDetail, setDraggingDetail] = React.useState(false);
   const [draftDetailWidth, setDraftDetailWidth] = React.useState<number | null>(null);
   const [viewportWidth, setViewportWidth] = React.useState<number>(() =>
@@ -130,12 +144,14 @@ export const MarketCanvas: React.FC = () => {
     };
   }, []);
 
-  // 同步外部深链 `?section=` 与 `?item=`
+  // 同步外部深链 `?section=`、`?item=` 与旧版 `?view=sources`
   React.useEffect(() => {
-    if (search.section === 'plugins' || search.section === 'mcp_skills') {
-      setFilters({ section: search.section });
+    if (search.section === 'plugins') {
+      setEcosystem('verdor_plugin');
+    } else if (search.section === 'mcp_skills') {
+      setEcosystem('agent_capability');
     }
-  }, [search.section, setFilters]);
+  }, [search.section, setEcosystem]);
 
   React.useEffect(() => {
     if (typeof search.item === 'string' && search.item.includes('/')) {
@@ -147,8 +163,16 @@ export const MarketCanvas: React.FC = () => {
           ? prev
           : { kind: 'catalog', sourceId, listingId },
       );
+      return;
     }
-  }, [search.item]);
+    if (search.view === 'sources') {
+      setSelection((prev) =>
+        prev?.kind === 'sources' || prev?.kind === 'source' || prev?.kind === 'source_create'
+          ? prev
+          : { kind: 'sources' },
+      );
+    }
+  }, [search.item, search.view]);
 
   // 节点切换时并行刷新市场全量数据（各自内部带单调代次守卫）
   const nodeKey = activeNodeId || endpointAddress || 'default';
@@ -181,8 +205,7 @@ export const MarketCanvas: React.FC = () => {
         ui.settingsModalOpen ||
         ui.diagnosticsModalOpen ||
         ui.editSessionModalId ||
-        ui.popoverOpenCount > 0 ||
-        importDialogOpen
+        ui.popoverOpenCount > 0
       ) {
         return;
       }
@@ -200,16 +223,15 @@ export const MarketCanvas: React.FC = () => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [importDialogOpen, selection, wideRead]);
+  }, [selection, wideRead]);
 
   const updateRouteSearch = React.useCallback(
-    (patch: Partial<{ view: MarketPrimaryView; tab: MarketInstalledTab; item?: string }>) => {
+    (patch: Partial<{ view: Exclude<MarketPrimaryView, 'sources'>; tab: MarketInstalledTab; item?: string }>) => {
       if (!activeNodeId) return;
+      const nextView = patch.view ?? primaryView;
       const nextSearch: Record<string, string | undefined> = {
-        view: patch.view ?? primaryView,
-        ...(patch.view === 'installed' || (!patch.view && primaryView === 'installed')
-          ? { tab: patch.tab ?? installedTab }
-          : {}),
+        view: nextView,
+        ...(nextView === 'installed' ? { tab: patch.tab ?? installedTab } : {}),
         ...(patch.item ? { item: patch.item } : {}),
       };
       void navigate({
@@ -223,7 +245,7 @@ export const MarketCanvas: React.FC = () => {
   );
 
   const handleSelectPrimaryView = React.useCallback(
-    (nextView: MarketPrimaryView) => {
+    (nextView: Exclude<MarketPrimaryView, 'sources'>) => {
       setWideRead(false);
       updateRouteSearch({ view: nextView });
     },
@@ -237,6 +259,21 @@ export const MarketCanvas: React.FC = () => {
     },
     [updateRouteSearch],
   );
+
+  const handleOpenAddWizard = React.useCallback((opts?: OpenAddWizardOptions) => {
+    setWideRead(false);
+    setSelection({
+      kind: 'add',
+      track: opts?.track,
+      agentSubTab: opts?.agentSubTab,
+      pluginSubTab: opts?.pluginSubTab,
+    });
+  }, []);
+
+  const handleOpenSourcesDrawer = React.useCallback(() => {
+    setWideRead(false);
+    setSelection({ kind: 'sources' });
+  }, []);
 
   const handleCloseDetail = React.useCallback(() => {
     setWideRead(false);
@@ -304,8 +341,19 @@ export const MarketCanvas: React.FC = () => {
     () => updates.some((u) => u.updateAvailable || u.yanked),
     [updates],
   );
+  const installedTotalCount = plugins.length + mcpServers.length + skills.length;
 
-  // 计算生效中的右侧详情宽（桌面端限幅保底左侧 >= 420px）
+  const isWideDrawerSelection =
+    selection?.kind === 'add' ||
+    selection?.kind === 'sources' ||
+    selection?.kind === 'source' ||
+    selection?.kind === 'source_create';
+  const isSourcesDrawerActive =
+    selection?.kind === 'sources' ||
+    selection?.kind === 'source' ||
+    selection?.kind === 'source_create';
+
+  // 计算生效中的右侧详情宽（桌面端限幅保底左侧 >= 420px；向导与市场源抽屉默认至少 504px）
   const canvasAvailWidth = canvasRef.current?.clientWidth || viewportWidth;
   const dynamicMaxDetailWidth = Math.min(
     MARKET_DETAIL_WIDTH_MAX,
@@ -314,9 +362,14 @@ export const MarketCanvas: React.FC = () => {
       Math.floor(canvasAvailWidth - RIGHT_BASE_CHAT_MIN_RESERVE - DETAIL_MARGIN_GAP * 3),
     ),
   );
+  const preferredWidth =
+    draftDetailWidth ??
+    (isWideDrawerSelection
+      ? Math.max(marketDetailWidthPx, WIDE_DRAWER_DEFAULT_PX)
+      : marketDetailWidthPx);
   const effectiveDetailWidth = Math.max(
     MARKET_DETAIL_WIDTH_MIN,
-    Math.min(dynamicMaxDetailWidth, draftDetailWidth ?? marketDetailWidthPx),
+    Math.min(dynamicMaxDetailWidth, preferredWidth),
   );
 
   const detailEnterTransition: Transition =
@@ -332,77 +385,19 @@ export const MarketCanvas: React.FC = () => {
         ? REDUCED_TRANSITION
         : SPRING_DETAIL_EXIT;
 
-  // 顶栏右侧上下文主按钮
-  const renderContextualAction = () => {
-    if (primaryView === 'sources') {
-      return (
-        <Button
-          type="button"
-          size="sm"
-          data-slot="market-topbar-action-add-source"
-          onClick={() => setSelection({ kind: 'source_create' })}
-        >
-          <Plus className="size-3.5" strokeWidth={1.75} />
-          <span>添加市场源</span>
-        </Button>
-      );
-    }
-    if (primaryView === 'installed' && installedTab === 'mcp') {
-      return (
-        <Button
-          type="button"
-          size="sm"
-          data-slot="market-topbar-action-add-mcp"
-          onClick={() => setSelection({ kind: 'mcp_create' })}
-        >
-          <Plus className="size-3.5" strokeWidth={1.75} />
-          <span>添加自定义 MCP</span>
-        </Button>
-      );
-    }
-    if (primaryView === 'installed' && installedTab === 'plugins') {
-      return (
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          data-slot="market-topbar-action-import-plugin"
-          onClick={() => setImportDialogOpen(true)}
-        >
-          <Download className="size-3.5" strokeWidth={1.75} />
-          <span>导入外部插件</span>
-        </Button>
-      );
-    }
-    return (
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        data-slot="market-topbar-action-refresh"
-        onClick={() => {
-          void loadSources(true);
-          void searchCatalog();
-        }}
-      >
-        <RefreshCw className="size-3.5" strokeWidth={1.75} />
-        <span>刷新目录</span>
-      </Button>
-    );
-  };
-
   const primaryTabs: ReadonlyArray<{
-    readonly id: MarketPrimaryView;
+    readonly id: Exclude<MarketPrimaryView, 'sources'>;
     readonly label: string;
+    readonly badge?: number;
     readonly dot?: 'amber' | 'primary';
   }> = [
     { id: 'discover', label: '发现' },
     {
       id: 'installed',
       label: '已安装',
+      badge: installedTotalCount > 0 ? installedTotalCount : undefined,
       dot: hasUntrustedPlugins ? 'amber' : hasUpdates ? 'primary' : undefined,
     },
-    { id: 'sources', label: '市场源' },
   ];
 
   return (
@@ -416,7 +411,7 @@ export const MarketCanvas: React.FC = () => {
         data-slot="market-lside"
         className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
       >
-        {/* 统一 48px 顶部上下文栏（Electron 下自动承接拖拽与红绿灯留白） */}
+        {/* 统一 48px 顶部上下文栏（双核导航 + 固定右侧操作带） */}
         <header
           data-slot="market-topbar"
           style={
@@ -470,6 +465,11 @@ export const MarketCanvas: React.FC = () => {
                     )}
                   >
                     <span>{tab.label}</span>
+                    {tab.badge !== undefined ? (
+                      <span className="tabular rounded-full bg-secondary px-1.5 py-0.5 font-mono text-[10px] leading-none text-muted-foreground">
+                        {tab.badge}
+                      </span>
+                    ) : null}
                     {tab.dot ? (
                       <span
                         aria-hidden="true"
@@ -485,6 +485,7 @@ export const MarketCanvas: React.FC = () => {
             </div>
           </div>
 
+          {/* 固定右侧动作带：设备切换 + 市场源抽屉 + 唯一主按钮「添加 / 导入」 */}
           <div
             className="flex shrink-0 items-center gap-2"
             style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
@@ -494,7 +495,31 @@ export const MarketCanvas: React.FC = () => {
               popoverTitle="当前安装与管理的设备"
               switchToastPrefix="已切换市场目标设备至"
             />
-            {!isMobileViewport ? renderContextualAction() : null}
+            {!isMobileViewport ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                data-slot="market-topbar-action-sources"
+                aria-pressed={isSourcesDrawerActive}
+                onClick={handleOpenSourcesDrawer}
+                className={cn(
+                  isSourcesDrawerActive && 'border-primary/50 bg-primary/8 text-primary',
+                )}
+              >
+                <Globe className="size-3.5" strokeWidth={1.75} />
+                <span>市场源 ({sources.length})</span>
+              </Button>
+            ) : null}
+            <Button
+              type="button"
+              size="sm"
+              data-slot="market-topbar-action-add"
+              onClick={() => handleOpenAddWizard()}
+            >
+              <Plus className="size-3.5" strokeWidth={1.75} />
+              <span>{isMobileViewport ? '添加' : '添加 / 导入'}</span>
+            </Button>
           </div>
         </header>
 
@@ -504,6 +529,7 @@ export const MarketCanvas: React.FC = () => {
             {primaryView === 'discover' ? (
               <MarketDiscoverView
                 selection={selection}
+                workspaceRoot={activeWorkspaceRoot}
                 onSelectListing={(item) => {
                   setSelection({
                     kind: 'catalog',
@@ -512,21 +538,17 @@ export const MarketCanvas: React.FC = () => {
                   });
                 }}
                 onGoInstalled={() => handleSelectPrimaryView('installed')}
-                onOpenExternalImport={() => setImportDialogOpen(true)}
+                onOpenAddWizard={handleOpenAddWizard}
+                onOpenSources={handleOpenSourcesDrawer}
               />
-            ) : primaryView === 'installed' ? (
+            ) : (
               <MarketInstalledView
                 activeTab={installedTab}
                 onChangeTab={handleSelectInstalledTab}
                 selection={selection}
                 onSelect={(next) => setSelection(next)}
-                onOpenExternalImport={() => setImportDialogOpen(true)}
+                onOpenAddWizard={handleOpenAddWizard}
                 workspaceRoot={activeWorkspaceRoot}
-              />
-            ) : (
-              <MarketSourcesView
-                selection={selection}
-                onSelect={(next) => setSelection(next)}
               />
             )}
           </div>
@@ -549,7 +571,7 @@ export const MarketCanvas: React.FC = () => {
         ) : null}
       </AnimatePresence>
 
-      {/* Market RSide：圆角 12px 全高悬浮详情卡（桌面并排 / Z-25 宽屏覆盖 / 移动端全屏推入） */}
+      {/* Market RSide：圆角 12px 全高悬浮详情/向导抽屉（桌面并排 / Z-25 宽屏覆盖 / 移动端全屏推入） */}
       <AnimatePresence initial={false}>
         {selection ? (
           isMobileViewport ? (
@@ -642,21 +664,6 @@ export const MarketCanvas: React.FC = () => {
           )
         ) : null}
       </AnimatePresence>
-
-      {/* 每次导入独立预览，避免跨设备或重开时沿用上次的路径、授权和环境变量。 */}
-      {importDialogOpen ? (
-        <ExternalPluginImportDialog
-          key={nodeKey}
-          open
-          initialTab={primaryView === 'installed' && installedTab !== 'plugins' ? 'source' : 'local'}
-          onOpenChange={setImportDialogOpen}
-          onInstalled={() => {
-            void refreshPlugins(activeWorkspaceRoot);
-            void loadMcpServers();
-            void loadSkills(activeWorkspaceRoot);
-          }}
-        />
-      ) : null}
     </div>
   );
 };

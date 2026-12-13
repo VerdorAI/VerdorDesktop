@@ -8,15 +8,17 @@
 
 import * as React from 'react';
 import { presentError } from '@/lib/presentError';
-import { Loader2, Plus, Trash2 } from 'lucide-react';
+import { CheckCircle2, ClipboardPaste, Loader2, Plus, Trash2 } from 'lucide-react';
 import type {
   MarketSourceInfoDto,
+  MarketSourceScope,
   McpServerSummaryDto,
   UpsertMarketSourceInput,
   UpsertMcpServerInput,
 } from '@shared/types/index';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
+import { getMarketScopeMeta, parseMcpServersJsonSnippet } from './marketHelpers';
 
 // ==============================
 // 自定义 MCP 服务新增/编辑表单
@@ -53,9 +55,48 @@ export const MarketMcpForm: React.FC<MarketMcpFormProps> = ({
   const [headerRows, setHeaderRows] = React.useState<KeyValueRow[]>([]);
   const [submitting, setSubmitting] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const [jsonOpen, setJsonOpen] = React.useState(false);
+  const [jsonText, setJsonText] = React.useState('');
+  const [jsonFeedback, setJsonFeedback] = React.useState<{ ok: boolean; text: string } | null>(null);
   const rowSeedRef = React.useRef(1);
 
   const isStdio = transport === 'stdio';
+
+  const handleApplyJsonSnippet = () => {
+    const parsed = parseMcpServersJsonSnippet(jsonText);
+    if (!parsed.ok) {
+      setJsonFeedback({ ok: false, text: parsed.error });
+      return;
+    }
+    const first = parsed.entries[0]!;
+    if (!isEdit) {
+      setName(first.name);
+    }
+    setTransport(first.transport);
+    setCommand(first.command);
+    setArgsText(first.args.join('\n'));
+    setUrl(first.url);
+    setEnvRows(
+      Object.entries(first.env).map(([k, v]) => ({
+        id: rowSeedRef.current++,
+        key: k,
+        value: v,
+      })),
+    );
+    setHeaderRows(
+      Object.entries(first.headers).map(([k, v]) => ({
+        id: rowSeedRef.current++,
+        key: k,
+        value: v,
+      })),
+    );
+    const extraHint =
+      parsed.entries.length > 1
+        ? `（检测到 ${parsed.entries.length} 个条目，已填入首个「${first.name}」）`
+        : '';
+    setJsonFeedback({ ok: true, text: `已解析并填充「${first.name}」配置${extraHint}` });
+    setError(null);
+  };
 
   const handleAddRow = (setter: React.Dispatch<React.SetStateAction<KeyValueRow[]>>) => {
     const id = rowSeedRef.current++;
@@ -117,6 +158,67 @@ export const MarketMcpForm: React.FC<MarketMcpFormProps> = ({
       onSubmit={(e) => void handleSubmit(e)}
       className="space-y-4 text-[12.5px]"
     >
+      {/* 快捷粘贴 mcpServers JSON 一键解析填充 */}
+      {!isEdit ? (
+        <div
+          data-slot="market-mcp-json-paste-box"
+          className="rounded-lg border border-border/80 bg-muted/30 p-2.5"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-foreground">
+              <ClipboardPaste className="size-3.5 text-[var(--verdor-lapis)]" strokeWidth={1.75} />
+              <span>粘贴 JSON 配置快速填充</span>
+            </span>
+            <button
+              type="button"
+              data-slot="market-mcp-json-toggle"
+              onClick={() => setJsonOpen((v) => !v)}
+              className="text-[11.5px] font-medium text-[var(--verdor-lapis)] tx-fast cursor-pointer hover:underline"
+            >
+              {jsonOpen ? '收起' : '展开粘贴'}
+            </button>
+          </div>
+          {jsonOpen ? (
+            <div className="mt-2 space-y-2">
+              <textarea
+                rows={4}
+                data-slot="market-mcp-json-textarea"
+                value={jsonText}
+                onChange={(e) => setJsonText(e.target.value)}
+                placeholder={'粘贴标准 mcpServers 配置片段，如：\n{"mcpServers":{"github":{"command":"npx","args":["-y","@modelcontextprotocol/server-github"]}}}'}
+                className="w-full rounded-md border border-border bg-background p-2 font-mono text-[11.5px] text-foreground placeholder:text-muted-foreground/70 select-text focus:border-[var(--verdor-lapis)] focus:outline-none"
+              />
+              <div className="flex items-center justify-between gap-2">
+                {jsonFeedback ? (
+                  <span
+                    className={cn(
+                      'inline-flex items-center gap-1 text-[11.5px]',
+                      jsonFeedback.ok ? 'text-primary' : 'text-destructive',
+                    )}
+                  >
+                    {jsonFeedback.ok ? <CheckCircle2 className="size-3.5 shrink-0" /> : null}
+                    <span>{jsonFeedback.text}</span>
+                  </span>
+                ) : (
+                  <span className="text-[11px] text-muted-foreground">
+                    自动识别启动命令、参数、远程地址与环境变量
+                  </span>
+                )}
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  data-slot="market-mcp-json-parse-btn"
+                  onClick={handleApplyJsonSnippet}
+                >
+                  解析填充
+                </Button>
+              </div>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
       <div className="space-y-1.5">
         <label className="block font-medium text-foreground" htmlFor="market-mcp-name">
           服务标识名称
@@ -137,10 +239,10 @@ export const MarketMcpForm: React.FC<MarketMcpFormProps> = ({
         <div className="grid grid-cols-2 gap-1.5">
           {(
             [
-              { id: 'stdio', label: '本机命令 (stdio)' },
-              { id: 'streamable_http', label: '流式 HTTP' },
+              { id: 'stdio', label: '本机命令运行' },
+              { id: 'streamable_http', label: '远程流式 HTTP' },
               { id: 'http', label: '远程 HTTP' },
-              { id: 'sse', label: 'SSE 推送' },
+              { id: 'sse', label: '远程事件流' },
             ] as const
           ).map((opt) => (
             <button
@@ -315,6 +417,7 @@ export const MarketSourceForm: React.FC<MarketSourceFormProps> = ({
   const isEdit = Boolean(existing);
   const [id, setId] = React.useState(existing?.id ?? '');
   const [name, setName] = React.useState(existing?.name ?? '');
+  const [scope, setScope] = React.useState<MarketSourceScope>(existing?.scope ?? 'hybrid');
   const [kind, setKind] = React.useState<'http_api' | 'static_index'>(existing?.kind ?? 'http_api');
   const [url, setUrl] = React.useState(existing?.url ?? '');
   const [authToken, setAuthToken] = React.useState('');
@@ -351,6 +454,7 @@ export const MarketSourceForm: React.FC<MarketSourceFormProps> = ({
         kind,
         url: trimmedUrl,
         enabled,
+        scope,
         ...(authToken.trim() ? { authToken: authToken.trim() } : {}),
         ...(clearAuth ? { clearAuth: true } : {}),
       });
@@ -367,6 +471,40 @@ export const MarketSourceForm: React.FC<MarketSourceFormProps> = ({
       onSubmit={(e) => void handleSubmit(e)}
       className="space-y-4 text-[12.5px]"
     >
+      {/* 第一步：选择市场源所属能力体系（v2 按体系分管） */}
+      <div className="space-y-1.5">
+        <span className="block font-medium text-foreground">所属能力体系</span>
+        <div className="grid grid-cols-1 gap-1.5" data-slot="market-source-scope-selector">
+          {(['verdor_plugin', 'agent_hub', 'hybrid'] as const).map((opt) => {
+            const meta = getMarketScopeMeta(opt);
+            const active = scope === opt;
+            return (
+              <button
+                key={opt}
+                type="button"
+                disabled={existing?.builtin}
+                data-slot={`market-source-scope-${opt}`}
+                aria-pressed={active}
+                onClick={() => setScope(opt)}
+                className={cn(
+                  'flex flex-col items-start gap-0.5 rounded-lg border px-3 py-2 text-left tx-fast cursor-pointer disabled:opacity-60',
+                  active
+                    ? opt === 'agent_hub'
+                      ? 'border-[var(--verdor-lapis)]/50 bg-[var(--verdor-lapis)]/10 text-foreground'
+                      : opt === 'verdor_plugin'
+                        ? 'border-primary/50 bg-primary/10 text-foreground'
+                        : 'border-[var(--verdor-amber)]/50 bg-[var(--verdor-amber)]/10 text-foreground'
+                    : 'border-border bg-background text-muted-foreground hover:text-foreground',
+                )}
+              >
+                <span className="text-[12px] font-medium text-foreground">{meta.label}</span>
+                <span className="text-[11px] text-muted-foreground">{meta.description}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
       <div className="space-y-1.5">
         <label className="block font-medium text-foreground" htmlFor="market-source-name">
           市场源名称

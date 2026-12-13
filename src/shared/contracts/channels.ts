@@ -141,6 +141,10 @@ export const IPC_INVOKE = {
   workspaceUpdateSessionSkills: 'verdor:workspace:update-session-skills',
   /** WorkspaceService：只读预览指定已发现技能的 `SKILL.md` 正文与参考资料清单。 */
   workspaceReadSkillContent: 'verdor:workspace:read-skill-content',
+  /** WorkspaceService：只读扫描本机与工作区未托管的 `SKILL.md` 技能候选列表。 */
+  workspaceScanLocalSkills: 'verdor:workspace:scan-local-skills',
+  /** WorkspaceService：从 Git 仓库或本地目录安全导入技能至全局或工作区托管目录。 */
+  workspaceImportSkill: 'verdor:workspace:import-skill',
   /** WorkspaceService：查询指定会话上下文中可用的斜杠命令（Slash Command）列表。 */
   workspaceListCommands: 'verdor:workspace:list-commands',
   /** WorkspaceService：创建隔离 Git Worktree。 */

@@ -14,6 +14,7 @@ export interface MarketSourceInfo {
   'itemCount'?: (number);
   'lastSyncedUnixMs'?: (number | string | Long);
   'lastError'?: (string);
+  'scope'?: (string);
 }
 
 export interface MarketSourceInfo__Output {
@@ -28,4 +29,5 @@ export interface MarketSourceInfo__Output {
   'itemCount': (number);
   'lastSyncedUnixMs': (string);
   'lastError': (string);
+  'scope': (string);
 }

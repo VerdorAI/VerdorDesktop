@@ -20,7 +20,7 @@ import { SettingsSwitch } from '@/features/settings/components/SettingRow';
 import { cn } from '@/lib/utils';
 import { useMarketStore, type MarketSelection } from '@/stores/market.store';
 import { useUiStore } from '@/stores/ui.store';
-import { formatSyncTimestamp } from './marketHelpers';
+import { formatSyncTimestamp, getMarketScopeMeta } from './marketHelpers';
 
 // ==============================
 // 导出属性契约与组件实现
@@ -62,6 +62,7 @@ export const MarketSourcesView: React.FC<MarketSourcesViewProps> = ({
           kind: source.kind,
           url: source.url,
           enabled: nextEnabled,
+          scope: source.scope,
           pinnedPubkeys: source.pinnedPubkeys,
         });
         pushToast(nextEnabled ? `已启用市场源「${source.name}」` : `已停用市场源「${source.name}」`);
@@ -143,6 +144,7 @@ export const MarketSourcesView: React.FC<MarketSourcesViewProps> = ({
         <div className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-card">
           {sources.map((source) => {
             const isSelected = selection?.kind === 'source' && selection.sourceId === source.id;
+            const scopeMeta = getMarketScopeMeta(source.scope);
             return (
               <div
                 key={source.id}
@@ -158,6 +160,15 @@ export const MarketSourcesView: React.FC<MarketSourcesViewProps> = ({
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="truncate text-[13.5px] font-medium text-foreground">
                       {source.name}
+                    </span>
+                    <span
+                      data-slot="market-source-scope-badge"
+                      className={cn(
+                        'inline-flex items-center rounded-sm border px-1.5 py-0.5 text-[10.5px] font-medium',
+                        scopeMeta.badgeClass,
+                      )}
+                    >
+                      {scopeMeta.label}
                     </span>
                     {source.builtin ? (
                       <span className="inline-flex items-center gap-1 rounded-sm border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[10.5px] font-medium text-primary">

@@ -1,14 +1,15 @@
 /**
- * `[Renderer]` 市场右侧全高浮动详情卡（`Market RSide`，对应 `design/0037` §3.3）。
+ * `[Renderer]` 市场 v2 右侧全高浮动详情与向导抽屉（`Market RSide`，对应 `design/0037` v2）。
  *
  * @remarks
- * 根据当前选中实体上下文渲染六类详情面板：
- * 1. `catalog`：市场条目 `OVERVIEW.md`、能力与权限清单、T0–T3 风险等级、内联预审与 Write-Only 凭据安装；
- * 2. `plugin`：已安装插件详情、信任审批、一键检查/执行更新、行内二次确认卸载；
- * 3. `mcp`：MCP 实时连接态、已发现工具清单、失败详情折叠区、重连/编辑/删除；
- * 4. `mcp_create` / `mcp_edit`：自定义 MCP 新增或局部更新表单；
+ * 根据当前选中上下文渲染八类面板：
+ * 1. `catalog`：市场条目 `OVERVIEW.md`、能力与权限清单、白话风险说明、打开即静默预审与一体化凭据安装；
+ * 2. `plugin`：已安装插件详情、信任审批、检查/执行更新、行内二次确认卸载；
+ * 3. `mcp`：MCP 实时连接态、已发现工具清单、伴生插件「查看所属插件 →」直达跳转、重连/编辑/删除；
+ * 4. `mcp_create` / `mcp_edit`：自定义 MCP 新增或局部更新表单（含 `mcpServers` JSON 一键填充）；
  * 5. `skill`：只读渲染 `SKILL.md` 及可选 `references/` 附加说明；
- * 6. `source` / `source_create`：市场源同步状态详情、新增与移除自定义源。
+ * 6. `sources` / `source` / `source_create`：按体系分管的市场源订阅列表、单源同步状态与新增/编辑表单；
+ * 7. `add`：统一「添加或导入扩展能力」双轨向导（{@link MarketAddWizard}）。
  */
 
 import * as React from 'react';
@@ -16,6 +17,7 @@ import { presentError } from '@/lib/presentError';
 import {
   AlertTriangle,
   ArrowLeft,
+  ArrowRight,
   ArrowUpCircle,
   BookOpen,
   CheckCircle2,
@@ -29,6 +31,7 @@ import {
   Package,
   Pencil,
   Plug,
+  Plus,
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
@@ -48,7 +51,9 @@ import {
 } from '@/stores/market.store';
 import { usePluginStore } from '@/stores/plugin.store';
 import { useUiStore } from '@/stores/ui.store';
+import { MarketAddWizard } from './MarketAddWizard';
 import { MarketMcpForm, MarketSourceForm } from './MarketForms';
+import { MarketSourcesView } from './MarketSourcesView';
 import {
   formatMarketKindLabel,
   formatMcpTransportLabel,
@@ -56,6 +61,7 @@ import {
   formatRuntimeKindLabel,
   formatSizeBytes,
   formatSyncTimestamp,
+  getMarketScopeMeta,
   getMcpStatusMeta,
   getTrustTierMeta,
   getVerificationBadgeMeta,
@@ -77,7 +83,7 @@ export interface MarketRSideProps {
 }
 
 /**
- * `[Renderer]` 市场右侧详情内容面板（置于浮动圆角卡容器内）。
+ * `[Renderer]` 市场右侧详情与向导内容面板（置于浮动圆角卡容器内）。
  */
 export const MarketRSide: React.FC<MarketRSideProps> = ({
   selection,
@@ -123,7 +129,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
 
   // 内联安装预审、凭据输入与危险操作二次确认局部态
   const [envInputs, setEnvInputs] = React.useState<Record<string, string>>({});
-  const [approveT3, setApproveT3] = React.useState(false);
+  const [approveExec, setApproveExec] = React.useState(false);
   const [installError, setInstallError] = React.useState<string | null>(null);
   const [confirmDanger, setConfirmDanger] = React.useState(false);
   const [dangerBusy, setDangerBusy] = React.useState(false);
@@ -131,11 +137,11 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
   const [selectedSkillRefPath, setSelectedSkillRefPath] = React.useState<string>('');
   const [activeSkillRefContent, setActiveSkillRefContent] = React.useState<string | null>(null);
 
-  // 切换选中条目时重置内联表单态与预审态，并自动拉取详情
+  // 切换选中条目时重置内联表单态，并自动拉取详情与静默预审（消灭两步点击套娃）
   const selectionSignature = JSON.stringify(selection);
   React.useEffect(() => {
     setEnvInputs({});
-    setApproveT3(false);
+    setApproveExec(false);
     setInstallError(null);
     setConfirmDanger(false);
     setDangerBusy(false);
@@ -144,7 +150,13 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
     clearInspection();
 
     if (selection.kind === 'catalog') {
-      void loadItemDetail(selection.sourceId, selection.listingId);
+      void loadItemDetail(selection.sourceId, selection.listingId).then((detail) => {
+        if (!detail) return;
+        const sum = detail.summary;
+        if (!sum.yanked && (!sum.installed || sum.updateAvailable)) {
+          void inspectItem(sum.sourceId, sum.listingId, sum.latestVersion);
+        }
+      });
     } else if (selection.kind === 'skill') {
       void loadSkillContent({
         workspaceRoot,
@@ -154,7 +166,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
     }
   }, [selectionSignature]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // 计算页头标题
+  // 计算页头标题与图标
   const headerMeta = React.useMemo(() => {
     switch (selection.kind) {
       case 'catalog': {
@@ -178,25 +190,31 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
         return {
           title: selection.name,
           subtitle: 'MCP 工具服务',
-          icon: <Plug className="size-4 text-primary" strokeWidth={1.75} />,
+          icon: <Plug className="size-4 text-[var(--verdor-lapis)]" strokeWidth={1.75} />,
         };
       case 'mcp_create':
         return {
           title: '添加自定义 MCP 服务',
           subtitle: 'MCP 工具服务',
-          icon: <Plug className="size-4 text-primary" strokeWidth={1.75} />,
+          icon: <Plug className="size-4 text-[var(--verdor-lapis)]" strokeWidth={1.75} />,
         };
       case 'mcp_edit':
         return {
           title: `编辑 ${selection.name}`,
           subtitle: 'MCP 工具服务',
-          icon: <Plug className="size-4 text-primary" strokeWidth={1.75} />,
+          icon: <Plug className="size-4 text-[var(--verdor-lapis)]" strokeWidth={1.75} />,
         };
       case 'skill':
         return {
           title: selection.name,
           subtitle: '托管技能说明',
-          icon: <BookOpen className="size-4 text-primary" strokeWidth={1.75} />,
+          icon: <BookOpen className="size-4 text-[var(--verdor-lapis)]" strokeWidth={1.75} />,
+        };
+      case 'sources':
+        return {
+          title: '市场源订阅',
+          subtitle: '按能力体系分管',
+          icon: <Globe className="size-4 text-primary" strokeWidth={1.75} />,
         };
       case 'source': {
         const src = sources.find((s) => s.id === selection.sourceId);
@@ -208,15 +226,21 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
       }
       case 'source_create':
         return {
-          title: '添加自定义市场源',
+          title: '订阅新市场源',
           subtitle: '市场源配置',
           icon: <Globe className="size-4 text-primary" strokeWidth={1.75} />,
+        };
+      case 'add':
+        return {
+          title: '添加或导入扩展能力',
+          subtitle: '双体系导入向导',
+          icon: <Plus className="size-4 text-primary" strokeWidth={1.75} />,
         };
     }
   }, [detailByKey, plugins, selection, sources]);
 
   // ------------------------------
-  // 1. 市场目录条目详情 + 预审安装
+  // 1. 市场目录条目详情 + 一体化预审安装
   // ------------------------------
   const renderCatalogDetail = () => {
     if (selection.kind !== 'catalog') return null;
@@ -258,17 +282,24 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
     const summary = detail.summary;
     const tierMeta = getTrustTierMeta(summary.trustTier);
     const badgeMeta = getVerificationBadgeMeta(summary.verificationBadge);
+    const matchesCurrentInspection =
+      inspection &&
+      inspection.sourceId === summary.sourceId &&
+      inspection.listingId === summary.listingId;
 
-    const handleStartInspect = async () => {
+    const handleRetryInspect = async () => {
       setInstallError(null);
-      setApproveT3(false);
+      setApproveExec(false);
       await inspectItem(summary.sourceId, summary.listingId, summary.latestVersion);
     };
 
     const handleConfirmInstall = async () => {
-      if (!inspection) return;
-      if (inspection.requiresExecutionApproval && !approveT3) {
-        setInstallError('该扩展需要在本机执行命令，请先勾选下方风险确认后再安装。');
+      if (!matchesCurrentInspection || !inspection) {
+        await handleRetryInspect();
+        return;
+      }
+      if (inspection.requiresExecutionApproval && !approveExec) {
+        setInstallError('该扩展需要在本机运行命令，请先勾选下方安全确认后再安装。');
         return;
       }
       const missingRequired = inspection.envRequirements.filter(
@@ -294,7 +325,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
             pluginId: inspection.suggestedPluginId,
             expectedSha256: inspection.selectedArtifact?.sha256 ?? '',
             approvedPermissions: [...inspection.permissions],
-            approveExecution: !inspection.requiresExecutionApproval || approveT3,
+            approveExecution: !inspection.requiresExecutionApproval || approveExec,
             envValues: cleanEnv,
             overwriteExisting: summary.installed,
           },
@@ -309,7 +340,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
 
     return (
       <div data-slot="market-rside-catalog" className="space-y-5">
-        {/* 头部元信息与主操作按钮 */}
+        {/* 头部元信息与外链 */}
         <div className="space-y-3">
           <div className="flex flex-wrap items-center gap-1.5">
             <span
@@ -327,7 +358,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
                 tierMeta.badgeClass,
               )}
             >
-              {tierMeta.label}
+              {tierMeta.shortLabel}
             </span>
             <span className="rounded-sm bg-secondary px-2 py-0.5 text-[11px] text-muted-foreground">
               {formatMarketKindLabel(summary.kind)}
@@ -343,10 +374,23 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
             {summary.summary}
           </p>
 
-          <div className="flex flex-wrap items-center gap-2 text-[11.5px] text-muted-foreground">
-            <span>作者：{summary.author || '社区维护者'}</span>
-            {detail.license ? <span>· 协议：{detail.license}</span> : null}
-            <span>· 来源：{summary.sourceId}</span>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-muted-foreground">
+            <div className="flex flex-wrap items-center gap-2">
+              <span>作者：{summary.author || '社区维护者'}</span>
+              {detail.license ? <span>· 协议：{detail.license}</span> : null}
+              <span>· 来源：{summary.sourceId}</span>
+            </div>
+            {detail.homepage ? (
+              <a
+                href={detail.homepage}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 text-primary tx-fast hover:underline"
+              >
+                <ExternalLink className="size-3" strokeWidth={1.75} />
+                <span>主页</span>
+              </a>
+            ) : null}
           </div>
 
           {/* 安全撤回告警 */}
@@ -362,200 +406,185 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
               </div>
             </div>
           ) : null}
-
-          {/* 主行动按钮带 */}
-          <div className="flex flex-wrap items-center gap-2 pt-1">
-            {summary.installed && !summary.updateAvailable ? (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                data-slot="market-rside-view-installed-btn"
-                onClick={() =>
-                  onSelect({
-                    kind: 'plugin',
-                    pluginId: summary.installedPluginId || summary.listingId,
-                  })
-                }
-              >
-                <CheckCircle2 className="size-3.5 text-primary" strokeWidth={1.75} />
-                <span>已安装 · 管理此扩展</span>
-              </Button>
-            ) : (
-              <Button
-                type="button"
-                size="sm"
-                disabled={inspectLoading || installing || summary.yanked}
-                data-slot="market-rside-install-btn"
-                onClick={() => void handleStartInspect()}
-              >
-                {inspectLoading ? (
-                  <Loader2 className="size-3.5 animate-spin" strokeWidth={1.75} />
-                ) : (
-                  <Download className="size-3.5" strokeWidth={1.75} />
-                )}
-                <span>
-                  {summary.updateAvailable
-                    ? `升级至 v${summary.latestVersion}`
-                    : inspectLoading
-                      ? '正在安全预审…'
-                      : '安装到当前设备'}
-                </span>
-              </Button>
-            )}
-
-            {detail.homepage ? (
-              <a
-                href={detail.homepage}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex h-8 items-center gap-1 rounded-md border border-border px-2.5 text-[12px] text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
-              >
-                <ExternalLink className="size-3.5" strokeWidth={1.75} />
-                <span>主页</span>
-              </a>
-            ) : null}
-          </div>
         </div>
 
-        {/* 内联安全预审与安装确认面板 */}
-        {inspectError ? (
-          <div
-            role="alert"
-            className="rounded-lg border border-destructive/30 bg-destructive/8 p-3 text-[12px] text-destructive"
-          >
-            预审失败：{presentError(inspectError).message}
+        {/* 一体化安装 / 管理区（打开即静默预审，消灭二段套娃） */}
+        {summary.installed && !summary.updateAvailable ? (
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-border/80 bg-secondary/35 p-3">
+            <div className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-foreground">
+              <CheckCircle2 className="size-4 text-primary" strokeWidth={1.75} />
+              <span>已安装到当前设备</span>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              data-slot="market-rside-view-installed-btn"
+              onClick={() =>
+                onSelect({
+                  kind: 'plugin',
+                  pluginId: summary.installedPluginId || summary.listingId,
+                })
+              }
+            >
+              <span>管理此扩展</span>
+            </Button>
           </div>
-        ) : null}
-
-        {inspection ? (
+        ) : !summary.yanked ? (
           <section
             data-slot="market-rside-preflight"
             className="space-y-3 rounded-lg border border-primary/35 bg-primary/5 p-3.5 text-[12.5px]"
           >
             <div className="flex items-center justify-between gap-2">
-              <div className="font-semibold text-foreground">安装前安全确认</div>
-              <button
-                type="button"
-                onClick={clearInspection}
-                className="text-[11.5px] text-muted-foreground tx-fast cursor-pointer hover:text-foreground"
-              >
-                取消
-              </button>
-            </div>
-
-            <div className="space-y-1 text-[12px] text-muted-foreground">
-              <div>
-                版本：<span className="font-mono text-foreground">v{inspection.version}</span>
-                {inspection.selectedArtifact ? (
-                  <span>
-                    {' '}
-                    · 体积：{formatSizeBytes(inspection.selectedArtifact.sizeBytes)}
-                  </span>
-                ) : null}
+              <div className="font-semibold text-foreground">
+                {summary.updateAvailable ? `升级至 v${summary.latestVersion}` : '安装配置与安全核验'}
               </div>
-              {inspection.selectedArtifact?.sha256 ? (
-                <div className="truncate font-mono text-[11px] select-text">
-                  校验指纹：{inspection.selectedArtifact.sha256.slice(0, 20)}…
-                </div>
+              {inspectLoading ? (
+                <span className="inline-flex items-center gap-1 text-[11.5px] text-muted-foreground">
+                  <Loader2 className="size-3 animate-spin text-primary" strokeWidth={1.75} />
+                  <span>正在核验安装包…</span>
+                </span>
               ) : null}
             </div>
 
-            {inspection.compatWarnings.length > 0 ? (
-              <div className="rounded-md border border-[var(--verdor-amber)]/35 bg-[var(--verdor-amber)]/10 p-2.5 text-[11.5px] text-foreground">
-                {inspection.compatWarnings.map((w, i) => (
-                  <div key={i}>• {w}</div>
-                ))}
-              </div>
-            ) : null}
-
-            {inspection.permissions.length > 0 ? (
-              <div className="space-y-1">
-                <div className="text-[11.5px] font-medium text-foreground">申请权限</div>
-                <ul className="space-y-1 text-[11.5px] text-muted-foreground">
-                  {inspection.permissions.map((perm) => (
-                    <li key={perm} className="flex items-center gap-1.5">
-                      <span className="size-1 rounded-full bg-primary" />
-                      <span>{formatPermissionLabel(perm)}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ) : null}
-
-            {/* Write-Only 环境变量输入框 */}
-            {inspection.envRequirements.length > 0 ? (
-              <div className="space-y-2">
-                <div className="text-[11.5px] font-medium text-foreground">
-                  所需凭据与环境变量（加密隔离保存，不回显）
-                </div>
-                {inspection.envRequirements.map((req) => (
-                  <div key={req.name} className="space-y-1">
-                    <label className="flex items-center justify-between text-[11.5px] text-foreground">
-                      <span className="font-mono">{req.name}</span>
-                      <span className="text-[10.5px] text-muted-foreground">
-                        {req.isSet ? '已配置（留空沿用）' : req.required ? '必填' : '可选'}
-                      </span>
-                    </label>
-                    <input
-                      type="password"
-                      value={envInputs[req.name] ?? ''}
-                      onChange={(e) =>
-                        setEnvInputs((prev) => ({ ...prev, [req.name]: e.target.value }))
-                      }
-                      placeholder={req.defaultValue || `输入 ${req.name}`}
-                      className="h-8 w-full rounded-md border border-border bg-background px-2.5 font-mono text-[12px] text-foreground select-text focus:border-primary/70 focus:outline-none"
-                    />
-                  </div>
-                ))}
-              </div>
-            ) : null}
-
-            {/* T3 本机执行风险显式勾选 */}
-            {inspection.requiresExecutionApproval ? (
-              <label className="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/8 p-2.5 text-[12px] text-foreground cursor-pointer">
-                <input
-                  type="checkbox"
-                  data-slot="market-preflight-t3-checkbox"
-                  checked={approveT3}
-                  onChange={(e) => setApproveT3(e.target.checked)}
-                  className="mt-0.5 size-3.5 accent-[var(--destructive)]"
-                />
-                <span>
-                  我已核对发布来源，允许此扩展在当前设备上运行本机命令或脚本进程（T3 级权限）。
-                </span>
-              </label>
-            ) : null}
-
-            {installError ? (
-              <div role="alert" className="text-[12px] text-destructive">
-                {presentError(installError).message}
-              </div>
-            ) : null}
-
-            <div className="flex items-center justify-end gap-2 pt-1">
-              <Button type="button" variant="outline" size="sm" onClick={clearInspection}>
-                取消
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                disabled={installing || (inspection.requiresExecutionApproval && !approveT3)}
-                data-slot="market-preflight-confirm-install"
-                onClick={() => void handleConfirmInstall()}
+            {inspectError ? (
+              <div
+                role="alert"
+                className="flex items-center justify-between gap-2 rounded-md border border-destructive/30 bg-destructive/8 p-2.5 text-[12px] text-destructive"
               >
-                {installing ? (
-                  <Loader2 className="size-3.5 animate-spin" strokeWidth={1.75} />
-                ) : (
+                <span>预审失败：{presentError(inspectError).message}</span>
+                <Button type="button" variant="outline" size="sm" onClick={() => void handleRetryInspect()}>
+                  重试
+                </Button>
+              </div>
+            ) : matchesCurrentInspection && inspection ? (
+              <>
+                <div className="space-y-1 text-[11.5px] text-muted-foreground">
+                  <div>
+                    版本：<span className="font-mono text-foreground">v{inspection.version}</span>
+                    {inspection.selectedArtifact ? (
+                      <span> · 体积：{formatSizeBytes(inspection.selectedArtifact.sizeBytes)}</span>
+                    ) : null}
+                  </div>
+                  {inspection.selectedArtifact?.sha256 ? (
+                    <div className="truncate font-mono text-[11px] select-text">
+                      校验指纹：{inspection.selectedArtifact.sha256.slice(0, 20)}…
+                    </div>
+                  ) : null}
+                </div>
+
+                {inspection.compatWarnings.length > 0 ? (
+                  <div className="rounded-md border border-[var(--verdor-amber)]/35 bg-[var(--verdor-amber)]/10 p-2.5 text-[11.5px] text-foreground">
+                    {inspection.compatWarnings.map((w, i) => (
+                      <div key={i}>• {w}</div>
+                    ))}
+                  </div>
+                ) : null}
+
+                {inspection.permissions.length > 0 ? (
+                  <div className="space-y-1">
+                    <div className="text-[11.5px] font-medium text-foreground">申请权限</div>
+                    <ul className="space-y-1 text-[11.5px] text-muted-foreground">
+                      {inspection.permissions.map((perm) => (
+                        <li key={perm} className="flex items-center gap-1.5">
+                          <span className="size-1 rounded-full bg-primary" />
+                          <span>{formatPermissionLabel(perm)}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+
+                {/* Write-Only 环境变量输入框 */}
+                {inspection.envRequirements.length > 0 ? (
+                  <div className="space-y-2">
+                    <div className="text-[11.5px] font-medium text-foreground">
+                      所需凭据与环境变量（加密隔离保存，不回显）
+                    </div>
+                    {inspection.envRequirements.map((req) => (
+                      <div key={req.name} className="space-y-1">
+                        <label className="flex items-center justify-between text-[11.5px] text-foreground">
+                          <span className="font-mono">{req.name}</span>
+                          <span className="text-[10.5px] text-muted-foreground">
+                            {req.isSet ? '已配置（留空沿用）' : req.required ? '必填' : '可选'}
+                          </span>
+                        </label>
+                        <input
+                          type="password"
+                          value={envInputs[req.name] ?? ''}
+                          onChange={(e) =>
+                            setEnvInputs((prev) => ({ ...prev, [req.name]: e.target.value }))
+                          }
+                          placeholder={req.defaultValue || `输入 ${req.name}`}
+                          className="h-8 w-full rounded-md border border-border bg-background px-2.5 font-mono text-[12px] text-foreground select-text focus:border-primary/70 focus:outline-none"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+
+                {/* 本机命令运行权限显式确认（零 T3 术语） */}
+                {inspection.requiresExecutionApproval ? (
+                  <label className="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/8 p-2.5 text-[12px] text-foreground cursor-pointer">
+                    <input
+                      type="checkbox"
+                      data-slot="market-preflight-exec-checkbox"
+                      checked={approveExec}
+                      onChange={(e) => setApproveExec(e.target.checked)}
+                      className="mt-0.5 size-3.5 accent-[var(--destructive)]"
+                    />
+                    <span>
+                      我已核对发布来源，允许此扩展在当前设备上运行本机命令或脚本进程。
+                    </span>
+                  </label>
+                ) : null}
+
+                {installError ? (
+                  <div role="alert" className="text-[12px] text-destructive">
+                    {presentError(installError).message}
+                  </div>
+                ) : null}
+
+                <div className="flex items-center justify-end pt-1">
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={installing || (inspection.requiresExecutionApproval && !approveExec)}
+                    data-slot="market-preflight-confirm-install"
+                    onClick={() => void handleConfirmInstall()}
+                  >
+                    {installing ? (
+                      <Loader2 className="size-3.5 animate-spin" strokeWidth={1.75} />
+                    ) : (
+                      <Download className="size-3.5" strokeWidth={1.75} />
+                    )}
+                    <span>
+                      {installing
+                        ? '正在验证并安装…'
+                        : summary.updateAvailable
+                          ? `确认升级至 v${summary.latestVersion}`
+                          : '确认安装到当前设备'}
+                    </span>
+                  </Button>
+                </div>
+              </>
+            ) : !inspectLoading ? (
+              <div className="flex items-center justify-end">
+                <Button
+                  type="button"
+                  size="sm"
+                  data-slot="market-rside-install-btn"
+                  onClick={() => void handleRetryInspect()}
+                >
                   <Download className="size-3.5" strokeWidth={1.75} />
-                )}
-                <span>{installing ? '正在验证并安装…' : '确认安装'}</span>
-              </Button>
-            </div>
+                  <span>获取安装核验信息</span>
+                </Button>
+              </div>
+            ) : null}
           </section>
         ) : null}
 
-        {/* 风险说明条 */}
+        {/* 白话运行方式与安全边界说明 */}
         <div className="rounded-lg border border-border/80 bg-secondary/40 p-3 text-[12px] text-muted-foreground">
           <div className="font-medium text-foreground">{tierMeta.label}</div>
           <p className="mt-0.5 leading-relaxed">{tierMeta.description}</p>
@@ -581,10 +610,12 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
               <div className="space-y-1 pt-1 text-[11.5px] text-muted-foreground">
                 <div className="font-medium text-foreground">内置 MCP 工具服务</div>
                 {detail.mcpServers.map((srv) => (
-                  <div key={srv.id} className="flex items-center gap-2 font-mono text-[11px]">
-                    <Plug className="size-3 text-primary" strokeWidth={1.75} />
-                    <span>{srv.name || srv.id}</span>
-                    <span className="text-muted-foreground/75">({srv.transport})</span>
+                  <div key={srv.id} className="flex items-center gap-2 text-[11.5px]">
+                    <Plug className="size-3 text-[var(--verdor-lapis)]" strokeWidth={1.75} />
+                    <span className="font-mono text-foreground">{srv.name || srv.id}</span>
+                    <span className="text-muted-foreground/80">
+                      · {formatMcpTransportLabel(srv.transport)}
+                    </span>
                   </div>
                 ))}
               </div>
@@ -600,9 +631,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
               <VerdorMarkdown content={detail.overviewMarkdown} profile="file-reader" />
             </div>
           ) : (
-            <p className="text-[12.5px] text-muted-foreground">
-              该扩展未附带详细介绍文档。
-            </p>
+            <p className="text-[12.5px] text-muted-foreground">该扩展未附带详细介绍文档。</p>
           )}
         </section>
       </div>
@@ -683,9 +712,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
               {formatRuntimeKindLabel(plugin.runtimeKind)}
             </span>
             {plugin.version ? (
-              <span className="font-mono text-[11px] text-muted-foreground">
-                v{plugin.version}
-              </span>
+              <span className="font-mono text-[11px] text-muted-foreground">v{plugin.version}</span>
             ) : null}
             <span
               className={cn(
@@ -907,27 +934,39 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
             {formatMcpTransportLabel(server.transport)}
           </span>
           {isPluginManaged ? (
-            <button
-              type="button"
-              onClick={() =>
-                server.sourcePluginId &&
-                onSelect({ kind: 'plugin', pluginId: server.sourcePluginId })
-              }
-              className="rounded-sm border border-primary/30 bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/15"
-            >
-              来自插件：{server.sourcePluginId}
-            </button>
+            <span className="rounded-sm border border-primary/30 bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
+              由插件 {server.sourcePluginId || '扩展'} 注入
+            </span>
           ) : (
-            <span className="rounded-sm border border-border bg-secondary px-2 py-0.5 text-[11px] text-muted-foreground">
-              自定义配置
+            <span className="rounded-sm border border-[var(--verdor-lapis)]/30 bg-[var(--verdor-lapis)]/10 px-2 py-0.5 text-[11px] text-[var(--verdor-lapis)]">
+              手动配置
             </span>
           )}
         </div>
 
+        {/* 伴生插件直达卡片 */}
+        {isPluginManaged && server.sourcePluginId ? (
+          <div className="flex items-center justify-between gap-3 rounded-lg border border-primary/25 bg-primary/5 px-3 py-2.5 text-[12px]">
+            <span className="text-muted-foreground">
+              此服务由已安装插件 <span className="font-medium text-foreground">{server.sourcePluginId}</span> 托管启停
+            </span>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              data-slot="market-mcp-goto-plugin"
+              onClick={() => onSelect({ kind: 'plugin', pluginId: server.sourcePluginId })}
+            >
+              <span>查看所属插件</span>
+              <ArrowRight className="size-3.5" strokeWidth={1.75} />
+            </Button>
+          </div>
+        ) : null}
+
         {/* 运行态摘要（零密钥明文） */}
         <div className="space-y-1.5 rounded-lg border border-border/80 bg-secondary/35 p-3 text-[12px]">
           <div className="text-[12px] text-foreground">
-            传输方式：{formatMcpTransportLabel(server.transport)}
+            连接方式：{formatMcpTransportLabel(server.transport)}
           </div>
           {server.target ? (
             <div className="break-all font-mono text-[11.5px] text-muted-foreground select-text">
@@ -1029,7 +1068,7 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
         <section className="space-y-2 border-t border-border/75 pt-4">
           <div className="flex items-center justify-between text-[12px] font-semibold text-foreground">
             <span className="inline-flex items-center gap-1.5">
-              <Wrench className="size-3.5 text-primary" strokeWidth={1.75} />
+              <Wrench className="size-3.5 text-[var(--verdor-lapis)]" strokeWidth={1.75} />
               <span>已提供工具</span>
             </span>
             <span className="tabular font-mono text-[11px] font-normal text-muted-foreground">
@@ -1183,19 +1222,40 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
   };
 
   // ------------------------------
-  // 5. 市场源详情 / 新增
+  // 5. 市场源列表 / 详情 / 新增（按能力体系分管）
   // ------------------------------
   const renderSourceDetail = () => {
+    if (selection.kind === 'sources') {
+      return (
+        <div data-slot="market-rside-sources">
+          <MarketSourcesView
+            selection={selection}
+            onSelect={(next) => onSelect(next)}
+          />
+        </div>
+      );
+    }
+
     if (selection.kind === 'source_create') {
       return (
-        <MarketSourceForm
-          onSubmit={async (input) => {
-            const saved = await upsertSource(input);
-            pushToast(`已添加市场源「${saved.name}」`);
-            onSelect({ kind: 'source', sourceId: saved.id });
-          }}
-          onCancel={onClose}
-        />
+        <div className="space-y-3">
+          <button
+            type="button"
+            onClick={() => onSelect({ kind: 'sources' })}
+            className="inline-flex items-center gap-1 text-[12px] text-muted-foreground tx-fast cursor-pointer hover:text-foreground"
+          >
+            <ArrowLeft className="size-3.5" strokeWidth={1.75} />
+            <span>返回市场源列表</span>
+          </button>
+          <MarketSourceForm
+            onSubmit={async (input) => {
+              const saved = await upsertSource(input);
+              pushToast(`已添加市场源「${saved.name}」`);
+              onSelect({ kind: 'source', sourceId: saved.id });
+            }}
+            onCancel={() => onSelect({ kind: 'sources' })}
+          />
+        </div>
       );
     }
 
@@ -1208,13 +1268,14 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
         </div>
       );
     }
+    const scopeMeta = getMarketScopeMeta(source.scope);
 
     const handleRemove = async () => {
       setDangerBusy(true);
       try {
         await removeSource(source.id);
         pushToast(`已移除市场源「${source.name}」`);
-        onSelect(null);
+        onSelect({ kind: 'sources' });
       } catch (err) {
         pushToast(err instanceof Error ? err.message : '移除市场源失败', 'error');
       } finally {
@@ -1225,9 +1286,25 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
 
     return (
       <div data-slot="market-rside-source" className="space-y-4 text-[12.5px]">
+        <button
+          type="button"
+          onClick={() => onSelect({ kind: 'sources' })}
+          className="inline-flex items-center gap-1 text-[12px] text-muted-foreground tx-fast cursor-pointer hover:text-foreground"
+        >
+          <ArrowLeft className="size-3.5" strokeWidth={1.75} />
+          <span>返回市场源列表</span>
+        </button>
+
         <div className="space-y-1.5 rounded-lg border border-border/80 bg-secondary/35 p-3 text-[12px]">
-          <div className="flex items-center justify-between">
-            <span className="font-medium text-foreground">同步状态</span>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span
+              className={cn(
+                'inline-flex items-center rounded-sm border px-1.5 py-0.5 text-[10.5px] font-medium',
+                scopeMeta.badgeClass,
+              )}
+            >
+              {scopeMeta.label}
+            </span>
             <span className="tabular text-muted-foreground">{source.itemCount} 项扩展</span>
           </div>
           <div className="text-muted-foreground">
@@ -1367,9 +1444,21 @@ export const MarketRSide: React.FC<MarketRSideProps> = ({
           ? renderMcpDetail()
           : null}
         {selection.kind === 'skill' ? renderSkillDetail() : null}
-        {selection.kind === 'source' || selection.kind === 'source_create'
+        {selection.kind === 'sources' ||
+        selection.kind === 'source' ||
+        selection.kind === 'source_create'
           ? renderSourceDetail()
           : null}
+        {selection.kind === 'add' ? (
+          <MarketAddWizard
+            initialTrack={selection.track}
+            initialPluginSubTab={selection.pluginSubTab}
+            initialAgentSubTab={selection.agentSubTab}
+            workspaceRoot={workspaceRoot}
+            onSelect={onSelect}
+            onClose={onClose}
+          />
+        ) : null}
       </div>
     </div>
   );

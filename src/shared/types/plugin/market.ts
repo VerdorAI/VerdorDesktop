@@ -25,6 +25,9 @@ export interface MarketPluginOriginDto {
   readonly installedAt: string;
 }
 
+/** 市场源适用能力体系分类（`"verdor_plugin"` | `"agent_hub"` | `"hybrid"`，默认 `"hybrid"`）。 */
+export type MarketSourceScope = 'verdor_plugin' | 'agent_hub' | 'hybrid';
+
 /** 已订阅的市场源元数据摘要。 */
 export interface MarketSourceInfoDto {
   readonly id: string;
@@ -38,6 +41,7 @@ export interface MarketSourceInfoDto {
   readonly itemCount: number;
   readonly lastSyncedUnixMs: number;
   readonly lastError: string;
+  readonly scope: MarketSourceScope;
 }
 
 /** 市场双区目录单条摘要（列表与卡片渲染载荷）。 */
@@ -63,6 +67,8 @@ export interface MarketListingSummaryDto {
   readonly compatOk: boolean;
   readonly compatNote: string;
   readonly updatedAt: string;
+  readonly quickInstallable: boolean;
+  readonly providesSummary: string;
 }
 
 /** 市场条目单个可分发资产规格。 */
@@ -160,6 +166,7 @@ export interface UpsertMarketSourceInput {
   readonly pinnedPubkeys?: readonly string[];
   readonly authToken?: string;
   readonly clearAuth?: boolean;
+  readonly scope?: MarketSourceScope;
 }
 
 export interface RemoveMarketSourceInput {
@@ -293,6 +300,20 @@ export function normalizeMarketPluginOrigin(raw: unknown): MarketPluginOriginDto
   };
 }
 
+/**
+ * 将原始市场源 `scope` 字段归一化为合法 {@link MarketSourceScope}。
+ *
+ * @remarks
+ * 兼容旧版守护进程缺省或空串字段，一律温和回退为 `'hybrid'`。
+ */
+export function normalizeMarketSourceScope(raw?: string): MarketSourceScope {
+  const normalized = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  if (normalized === 'verdor_plugin' || normalized === 'agent_hub' || normalized === 'hybrid') {
+    return normalized;
+  }
+  return 'hybrid';
+}
+
 export function normalizeMarketSourceInfo(raw: unknown): MarketSourceInfoDto {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const kind = asStr(r.kind) === 'static_index' ? 'static_index' : 'http_api';
@@ -308,6 +329,7 @@ export function normalizeMarketSourceInfo(raw: unknown): MarketSourceInfoDto {
     itemCount: asNum(r.itemCount),
     lastSyncedUnixMs: asNum(r.lastSyncedUnixMs),
     lastError: asStr(r.lastError),
+    scope: normalizeMarketSourceScope(asStr(r.scope)),
   };
 }
 
@@ -335,6 +357,8 @@ export function normalizeMarketListingSummary(raw: unknown): MarketListingSummar
     compatOk: r.compatOk === undefined ? true : Boolean(r.compatOk),
     compatNote: asStr(r.compatNote),
     updatedAt: asStr(r.updatedAt),
+    quickInstallable: Boolean(r.quickInstallable),
+    providesSummary: asStr(r.providesSummary),
   };
 }
 

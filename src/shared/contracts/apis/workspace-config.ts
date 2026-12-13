@@ -33,6 +33,8 @@ import type {
   GetGitStatusResponse__Output,
   GetIdentityResponse__Output,
   HarnessConfigSummary__Output,
+  ImportSkillInput,
+  ImportSkillResult,
   ListDirectoryInput,
   ListDirectoryResponse__Output,
   ListSkillsInput,
@@ -52,6 +54,8 @@ import type {
   RemoveWorktreeInput,
   ResolveModelMetadataInput,
   ResolveModelMetadataResponse__Output,
+  ScanLocalSkillsInput,
+  ScanLocalSkillsResult,
   SerializedBackgroundFrame,
   SessionServerFrame__Output,
   SessionSnapshotRefreshEvent,
@@ -199,6 +203,12 @@ export interface WorkspaceDirectBridge {
 
   /** 只读预览指定已发现技能的 `SKILL.md` 正文与参考资料清单（`design/0037`）。 */
   readSkillContent?(req: ReadSkillContentInput): Promise<ReadSkillContentResponse__Output>;
+
+  /** 只读扫描本机与工作区未托管的 `SKILL.md` 技能候选清单（`design/0037`）。 */
+  scanLocalSkills?(req?: ScanLocalSkillsInput): Promise<ScanLocalSkillsResult>;
+
+  /** 从 Git 仓库或本地目录安全导入技能至全局或工作区托管目录（`design/0037`）。 */
+  importSkill?(req: ImportSkillInput): Promise<ImportSkillResult>;
 }
 
 /**

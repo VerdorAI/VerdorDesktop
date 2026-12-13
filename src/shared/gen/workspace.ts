@@ -38,6 +38,8 @@ export interface ProtoGrpcType {
         HarnessInstallState: EnumTypeDefinition
         HarnessIsolationMode: EnumTypeDefinition
         HarnessKind: EnumTypeDefinition
+        ImportSkillRequest: MessageTypeDefinition
+        ImportSkillResponse: MessageTypeDefinition
         InstructionSnapshotMeta: MessageTypeDefinition
         InstructionSource: EnumTypeDefinition
         ListCommandsRequest: MessageTypeDefinition
@@ -48,6 +50,7 @@ export interface ProtoGrpcType {
         ListSkillsResponse: MessageTypeDefinition
         ListWorktreesRequest: MessageTypeDefinition
         ListWorktreesResponse: MessageTypeDefinition
+        LocalSkillCandidate: MessageTypeDefinition
         MentionCandidate: MessageTypeDefinition
         ReadExternalFileRequest: MessageTypeDefinition
         ReadExternalFileResponse: MessageTypeDefinition
@@ -57,6 +60,8 @@ export interface ProtoGrpcType {
         ReadWorkspaceFileResponse: MessageTypeDefinition
         RemoveWorktreeRequest: MessageTypeDefinition
         RemoveWorktreeResponse: MessageTypeDefinition
+        ScanLocalSkillsRequest: MessageTypeDefinition
+        ScanLocalSkillsResponse: MessageTypeDefinition
         SessionConfigChoice: MessageTypeDefinition
         SessionConfigOption: MessageTypeDefinition
         SessionControlMode: EnumTypeDefinition

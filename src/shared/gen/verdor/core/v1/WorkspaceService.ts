@@ -14,6 +14,8 @@ import type { GetFileDiffRequest as _verdor_core_v1_GetFileDiffRequest, GetFileD
 import type { GetFileDiffResponse as _verdor_core_v1_GetFileDiffResponse, GetFileDiffResponse__Output as _verdor_core_v1_GetFileDiffResponse__Output } from '../../../verdor/core/v1/GetFileDiffResponse';
 import type { GetGitStatusRequest as _verdor_core_v1_GetGitStatusRequest, GetGitStatusRequest__Output as _verdor_core_v1_GetGitStatusRequest__Output } from '../../../verdor/core/v1/GetGitStatusRequest';
 import type { GetGitStatusResponse as _verdor_core_v1_GetGitStatusResponse, GetGitStatusResponse__Output as _verdor_core_v1_GetGitStatusResponse__Output } from '../../../verdor/core/v1/GetGitStatusResponse';
+import type { ImportSkillRequest as _verdor_core_v1_ImportSkillRequest, ImportSkillRequest__Output as _verdor_core_v1_ImportSkillRequest__Output } from '../../../verdor/core/v1/ImportSkillRequest';
+import type { ImportSkillResponse as _verdor_core_v1_ImportSkillResponse, ImportSkillResponse__Output as _verdor_core_v1_ImportSkillResponse__Output } from '../../../verdor/core/v1/ImportSkillResponse';
 import type { ListCommandsRequest as _verdor_core_v1_ListCommandsRequest, ListCommandsRequest__Output as _verdor_core_v1_ListCommandsRequest__Output } from '../../../verdor/core/v1/ListCommandsRequest';
 import type { ListCommandsResponse as _verdor_core_v1_ListCommandsResponse, ListCommandsResponse__Output as _verdor_core_v1_ListCommandsResponse__Output } from '../../../verdor/core/v1/ListCommandsResponse';
 import type { ListDirectoryRequest as _verdor_core_v1_ListDirectoryRequest, ListDirectoryRequest__Output as _verdor_core_v1_ListDirectoryRequest__Output } from '../../../verdor/core/v1/ListDirectoryRequest';
@@ -30,6 +32,8 @@ import type { ReadWorkspaceFileRequest as _verdor_core_v1_ReadWorkspaceFileReque
 import type { ReadWorkspaceFileResponse as _verdor_core_v1_ReadWorkspaceFileResponse, ReadWorkspaceFileResponse__Output as _verdor_core_v1_ReadWorkspaceFileResponse__Output } from '../../../verdor/core/v1/ReadWorkspaceFileResponse';
 import type { RemoveWorktreeRequest as _verdor_core_v1_RemoveWorktreeRequest, RemoveWorktreeRequest__Output as _verdor_core_v1_RemoveWorktreeRequest__Output } from '../../../verdor/core/v1/RemoveWorktreeRequest';
 import type { RemoveWorktreeResponse as _verdor_core_v1_RemoveWorktreeResponse, RemoveWorktreeResponse__Output as _verdor_core_v1_RemoveWorktreeResponse__Output } from '../../../verdor/core/v1/RemoveWorktreeResponse';
+import type { ScanLocalSkillsRequest as _verdor_core_v1_ScanLocalSkillsRequest, ScanLocalSkillsRequest__Output as _verdor_core_v1_ScanLocalSkillsRequest__Output } from '../../../verdor/core/v1/ScanLocalSkillsRequest';
+import type { ScanLocalSkillsResponse as _verdor_core_v1_ScanLocalSkillsResponse, ScanLocalSkillsResponse__Output as _verdor_core_v1_ScanLocalSkillsResponse__Output } from '../../../verdor/core/v1/ScanLocalSkillsResponse';
 import type { StageWorkspaceFilesRequest as _verdor_core_v1_StageWorkspaceFilesRequest, StageWorkspaceFilesRequest__Output as _verdor_core_v1_StageWorkspaceFilesRequest__Output } from '../../../verdor/core/v1/StageWorkspaceFilesRequest';
 import type { StageWorkspaceFilesResponse as _verdor_core_v1_StageWorkspaceFilesResponse, StageWorkspaceFilesResponse__Output as _verdor_core_v1_StageWorkspaceFilesResponse__Output } from '../../../verdor/core/v1/StageWorkspaceFilesResponse';
 import type { UpdateSessionSkillsRequest as _verdor_core_v1_UpdateSessionSkillsRequest, UpdateSessionSkillsRequest__Output as _verdor_core_v1_UpdateSessionSkillsRequest__Output } from '../../../verdor/core/v1/UpdateSessionSkillsRequest';
@@ -93,6 +97,15 @@ export interface WorkspaceServiceClient extends grpc.Client {
   getGitStatus(argument: _verdor_core_v1_GetGitStatusRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_GetGitStatusResponse__Output>): grpc.ClientUnaryCall;
   getGitStatus(argument: _verdor_core_v1_GetGitStatusRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_GetGitStatusResponse__Output>): grpc.ClientUnaryCall;
   getGitStatus(argument: _verdor_core_v1_GetGitStatusRequest, callback: grpc.requestCallback<_verdor_core_v1_GetGitStatusResponse__Output>): grpc.ClientUnaryCall;
+  
+  ImportSkill(argument: _verdor_core_v1_ImportSkillRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ImportSkillResponse__Output>): grpc.ClientUnaryCall;
+  ImportSkill(argument: _verdor_core_v1_ImportSkillRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_ImportSkillResponse__Output>): grpc.ClientUnaryCall;
+  ImportSkill(argument: _verdor_core_v1_ImportSkillRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ImportSkillResponse__Output>): grpc.ClientUnaryCall;
+  ImportSkill(argument: _verdor_core_v1_ImportSkillRequest, callback: grpc.requestCallback<_verdor_core_v1_ImportSkillResponse__Output>): grpc.ClientUnaryCall;
+  importSkill(argument: _verdor_core_v1_ImportSkillRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ImportSkillResponse__Output>): grpc.ClientUnaryCall;
+  importSkill(argument: _verdor_core_v1_ImportSkillRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_ImportSkillResponse__Output>): grpc.ClientUnaryCall;
+  importSkill(argument: _verdor_core_v1_ImportSkillRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ImportSkillResponse__Output>): grpc.ClientUnaryCall;
+  importSkill(argument: _verdor_core_v1_ImportSkillRequest, callback: grpc.requestCallback<_verdor_core_v1_ImportSkillResponse__Output>): grpc.ClientUnaryCall;
   
   ListCommands(argument: _verdor_core_v1_ListCommandsRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ListCommandsResponse__Output>): grpc.ClientUnaryCall;
   ListCommands(argument: _verdor_core_v1_ListCommandsRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_ListCommandsResponse__Output>): grpc.ClientUnaryCall;
@@ -166,6 +179,15 @@ export interface WorkspaceServiceClient extends grpc.Client {
   removeWorktree(argument: _verdor_core_v1_RemoveWorktreeRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_RemoveWorktreeResponse__Output>): grpc.ClientUnaryCall;
   removeWorktree(argument: _verdor_core_v1_RemoveWorktreeRequest, callback: grpc.requestCallback<_verdor_core_v1_RemoveWorktreeResponse__Output>): grpc.ClientUnaryCall;
   
+  ScanLocalSkills(argument: _verdor_core_v1_ScanLocalSkillsRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ScanLocalSkillsResponse__Output>): grpc.ClientUnaryCall;
+  ScanLocalSkills(argument: _verdor_core_v1_ScanLocalSkillsRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_ScanLocalSkillsResponse__Output>): grpc.ClientUnaryCall;
+  ScanLocalSkills(argument: _verdor_core_v1_ScanLocalSkillsRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ScanLocalSkillsResponse__Output>): grpc.ClientUnaryCall;
+  ScanLocalSkills(argument: _verdor_core_v1_ScanLocalSkillsRequest, callback: grpc.requestCallback<_verdor_core_v1_ScanLocalSkillsResponse__Output>): grpc.ClientUnaryCall;
+  scanLocalSkills(argument: _verdor_core_v1_ScanLocalSkillsRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ScanLocalSkillsResponse__Output>): grpc.ClientUnaryCall;
+  scanLocalSkills(argument: _verdor_core_v1_ScanLocalSkillsRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_ScanLocalSkillsResponse__Output>): grpc.ClientUnaryCall;
+  scanLocalSkills(argument: _verdor_core_v1_ScanLocalSkillsRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_ScanLocalSkillsResponse__Output>): grpc.ClientUnaryCall;
+  scanLocalSkills(argument: _verdor_core_v1_ScanLocalSkillsRequest, callback: grpc.requestCallback<_verdor_core_v1_ScanLocalSkillsResponse__Output>): grpc.ClientUnaryCall;
+  
   StageWorkspaceFiles(argument: _verdor_core_v1_StageWorkspaceFilesRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_StageWorkspaceFilesResponse__Output>): grpc.ClientUnaryCall;
   StageWorkspaceFiles(argument: _verdor_core_v1_StageWorkspaceFilesRequest, metadata: grpc.Metadata, callback: grpc.requestCallback<_verdor_core_v1_StageWorkspaceFilesResponse__Output>): grpc.ClientUnaryCall;
   StageWorkspaceFiles(argument: _verdor_core_v1_StageWorkspaceFilesRequest, options: grpc.CallOptions, callback: grpc.requestCallback<_verdor_core_v1_StageWorkspaceFilesResponse__Output>): grpc.ClientUnaryCall;
@@ -217,6 +239,8 @@ export interface WorkspaceServiceHandlers extends grpc.UntypedServiceImplementat
   
   GetGitStatus: grpc.handleUnaryCall<_verdor_core_v1_GetGitStatusRequest__Output, _verdor_core_v1_GetGitStatusResponse>;
   
+  ImportSkill: grpc.handleUnaryCall<_verdor_core_v1_ImportSkillRequest__Output, _verdor_core_v1_ImportSkillResponse>;
+  
   ListCommands: grpc.handleUnaryCall<_verdor_core_v1_ListCommandsRequest__Output, _verdor_core_v1_ListCommandsResponse>;
   
   ListDirectory: grpc.handleUnaryCall<_verdor_core_v1_ListDirectoryRequest__Output, _verdor_core_v1_ListDirectoryResponse>;
@@ -232,6 +256,8 @@ export interface WorkspaceServiceHandlers extends grpc.UntypedServiceImplementat
   ReadWorkspaceFile: grpc.handleUnaryCall<_verdor_core_v1_ReadWorkspaceFileRequest__Output, _verdor_core_v1_ReadWorkspaceFileResponse>;
   
   RemoveWorktree: grpc.handleUnaryCall<_verdor_core_v1_RemoveWorktreeRequest__Output, _verdor_core_v1_RemoveWorktreeResponse>;
+  
+  ScanLocalSkills: grpc.handleUnaryCall<_verdor_core_v1_ScanLocalSkillsRequest__Output, _verdor_core_v1_ScanLocalSkillsResponse>;
   
   StageWorkspaceFiles: grpc.handleUnaryCall<_verdor_core_v1_StageWorkspaceFilesRequest__Output, _verdor_core_v1_StageWorkspaceFilesResponse>;
   
@@ -250,6 +276,7 @@ export interface WorkspaceServiceDefinition extends grpc.ServiceDefinition {
   DiscardWorkspaceFiles: MethodDefinition<_verdor_core_v1_DiscardWorkspaceFilesRequest, _verdor_core_v1_DiscardWorkspaceFilesResponse, _verdor_core_v1_DiscardWorkspaceFilesRequest__Output, _verdor_core_v1_DiscardWorkspaceFilesResponse__Output>
   GetFileDiff: MethodDefinition<_verdor_core_v1_GetFileDiffRequest, _verdor_core_v1_GetFileDiffResponse, _verdor_core_v1_GetFileDiffRequest__Output, _verdor_core_v1_GetFileDiffResponse__Output>
   GetGitStatus: MethodDefinition<_verdor_core_v1_GetGitStatusRequest, _verdor_core_v1_GetGitStatusResponse, _verdor_core_v1_GetGitStatusRequest__Output, _verdor_core_v1_GetGitStatusResponse__Output>
+  ImportSkill: MethodDefinition<_verdor_core_v1_ImportSkillRequest, _verdor_core_v1_ImportSkillResponse, _verdor_core_v1_ImportSkillRequest__Output, _verdor_core_v1_ImportSkillResponse__Output>
   ListCommands: MethodDefinition<_verdor_core_v1_ListCommandsRequest, _verdor_core_v1_ListCommandsResponse, _verdor_core_v1_ListCommandsRequest__Output, _verdor_core_v1_ListCommandsResponse__Output>
   ListDirectory: MethodDefinition<_verdor_core_v1_ListDirectoryRequest, _verdor_core_v1_ListDirectoryResponse, _verdor_core_v1_ListDirectoryRequest__Output, _verdor_core_v1_ListDirectoryResponse__Output>
   ListSkills: MethodDefinition<_verdor_core_v1_ListSkillsRequest, _verdor_core_v1_ListSkillsResponse, _verdor_core_v1_ListSkillsRequest__Output, _verdor_core_v1_ListSkillsResponse__Output>
@@ -258,6 +285,7 @@ export interface WorkspaceServiceDefinition extends grpc.ServiceDefinition {
   ReadSkillContent: MethodDefinition<_verdor_core_v1_ReadSkillContentRequest, _verdor_core_v1_ReadSkillContentResponse, _verdor_core_v1_ReadSkillContentRequest__Output, _verdor_core_v1_ReadSkillContentResponse__Output>
   ReadWorkspaceFile: MethodDefinition<_verdor_core_v1_ReadWorkspaceFileRequest, _verdor_core_v1_ReadWorkspaceFileResponse, _verdor_core_v1_ReadWorkspaceFileRequest__Output, _verdor_core_v1_ReadWorkspaceFileResponse__Output>
   RemoveWorktree: MethodDefinition<_verdor_core_v1_RemoveWorktreeRequest, _verdor_core_v1_RemoveWorktreeResponse, _verdor_core_v1_RemoveWorktreeRequest__Output, _verdor_core_v1_RemoveWorktreeResponse__Output>
+  ScanLocalSkills: MethodDefinition<_verdor_core_v1_ScanLocalSkillsRequest, _verdor_core_v1_ScanLocalSkillsResponse, _verdor_core_v1_ScanLocalSkillsRequest__Output, _verdor_core_v1_ScanLocalSkillsResponse__Output>
   StageWorkspaceFiles: MethodDefinition<_verdor_core_v1_StageWorkspaceFilesRequest, _verdor_core_v1_StageWorkspaceFilesResponse, _verdor_core_v1_StageWorkspaceFilesRequest__Output, _verdor_core_v1_StageWorkspaceFilesResponse__Output>
   UpdateSessionSkills: MethodDefinition<_verdor_core_v1_UpdateSessionSkillsRequest, _verdor_core_v1_UpdateSessionSkillsResponse, _verdor_core_v1_UpdateSessionSkillsRequest__Output, _verdor_core_v1_UpdateSessionSkillsResponse__Output>
   WatchWorkspaceDirs: MethodDefinition<_verdor_core_v1_WatchWorkspaceDirsRequest, _verdor_core_v1_WatchWorkspaceDirsResponse, _verdor_core_v1_WatchWorkspaceDirsRequest__Output, _verdor_core_v1_WatchWorkspaceDirsResponse__Output>

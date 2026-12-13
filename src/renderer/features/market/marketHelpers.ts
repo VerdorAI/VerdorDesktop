@@ -4,6 +4,8 @@
 
 import type {
   ExternalPluginEcosystemDto,
+  MarketListingSummaryDto,
+  MarketSourceScope,
   McpServerSummaryDto,
   PluginInfoDto,
   SkillInfo__Output,
@@ -21,51 +23,187 @@ export interface TrustTierMeta {
   readonly badgeClass: string;
 }
 
-/** 将服务端不可伪造 `trustTier`（T0–T3）映射为面向用户的可读中文分级与语义色。 */
+/** 将服务端不可伪造 `trustTier`（T0–T3）映射为面向用户的白话能力与权限摘要（L0–L2 严禁露出 T0–T3 术语墙）。 */
 export function getTrustTierMeta(rawTier: string | undefined): TrustTierMeta {
   const tier = (rawTier ?? '').trim().toUpperCase();
   switch (tier) {
     case 'T0':
       return {
         code: 'T0',
-        label: 'T0 · 纯文档与技能',
-        shortLabel: 'T0 文档',
+        label: '纯规则文档与技能',
+        shortLabel: '纯规则文档',
         description: '仅包含静态技能说明与提示词文档，不执行任何本机程序或外部请求。',
         badgeClass: 'border-primary/30 bg-primary/10 text-primary',
       };
     case 'T1':
       return {
         code: 'T1',
-        label: 'T1 · 远程受控连接',
-        shortLabel: 'T1 远程',
+        label: '联网受控访问',
+        shortLabel: '联网访问',
         description: '通过网络接入受管远程工具服务，数据交互限于已配置的服务端点。',
-        badgeClass: 'border-primary/30 bg-primary/10 text-primary',
+        badgeClass: 'border-[var(--verdor-lapis)]/35 bg-[var(--verdor-lapis)]/10 text-[var(--verdor-lapis)]',
       };
     case 'T2':
       return {
         code: 'T2',
-        label: 'T2 · 沙箱隔离扩展',
-        shortLabel: 'T2 沙箱',
+        label: '沙箱隔离运行',
+        shortLabel: '沙箱隔离',
         description: '运行在受限沙箱环境内，仅能访问经你明确授权的有限能力。',
         badgeClass: 'border-[var(--verdor-amber)]/35 bg-[var(--verdor-amber)]/10 text-[var(--verdor-amber)]',
       };
     case 'T3':
       return {
         code: 'T3',
-        label: 'T3 · 本机进程执行',
-        shortLabel: 'T3 本机执行',
+        label: '本机运行命令',
+        shortLabel: '本机运行命令',
         description: '将在当前设备上启动本机命令或脚本进程，请务必确认发布来源可信后再授权启用。',
         badgeClass: 'border-destructive/35 bg-destructive/10 text-destructive',
       };
     default:
       return {
         code: tier || 'T0',
-        label: tier ? `${tier} · 扩展能力` : '扩展能力',
-        shortLabel: tier || '扩展',
+        label: '标准扩展能力',
+        shortLabel: '标准扩展',
         description: '安装前系统会自动核验文件完整性与权限清单。',
         badgeClass: 'border-border bg-secondary text-muted-foreground',
       };
   }
+}
+
+export interface MarketScopeMeta {
+  readonly scope: MarketSourceScope;
+  readonly label: string;
+  readonly shortLabel: string;
+  readonly description: string;
+  readonly badgeClass: string;
+}
+
+/** 将市场源体系归属（`verdor_plugin` / `agent_hub` / `hybrid`）映射为双体系视觉徽标。 */
+export function getMarketScopeMeta(rawScope: string | undefined): MarketScopeMeta {
+  switch ((rawScope ?? '').trim().toLowerCase()) {
+    case 'verdor_plugin':
+      return {
+        scope: 'verdor_plugin',
+        label: 'Verdor 插件源',
+        shortLabel: 'Verdor 插件',
+        description: '提供原生侧边面板、沙箱扩展与兼容转换插件套装。',
+        badgeClass: 'border-primary/35 bg-primary/10 text-primary',
+      };
+    case 'agent_hub':
+      return {
+        scope: 'agent_hub',
+        label: 'MCP / Skill 生态源',
+        shortLabel: 'MCP & 技能',
+        description: '提供跨智能体通用的标准 MCP 工具服务与技能文档包。',
+        badgeClass: 'border-[var(--verdor-lapis)]/35 bg-[var(--verdor-lapis)]/10 text-[var(--verdor-lapis)]',
+      };
+    default:
+      return {
+        scope: 'hybrid',
+        label: '双区聚合源（插件 + MCP/Skill）',
+        shortLabel: '双区聚合源',
+        description: '同时收录 Verdor 插件体系与 Agent MCP/技能生态目录。',
+        badgeClass: 'border-[var(--verdor-amber)]/35 bg-[var(--verdor-amber)]/10 text-[var(--verdor-amber)]',
+      };
+  }
+}
+
+/** 提取卡片底栏的白话能力与权限摘要（优先使用服务端 `providesSummary`，回退至纯中文分级说明）。 */
+export function formatListingCapabilitySummary(item: MarketListingSummaryDto): string {
+  const provided = (item.providesSummary ?? '').trim();
+  if (provided) return provided;
+  return getTrustTierMeta(item.trustTier).shortLabel;
+}
+
+export interface ParsedMcpServerEntry {
+  readonly name: string;
+  readonly transport: 'stdio' | 'http' | 'sse' | 'streamable_http';
+  readonly command: string;
+  readonly args: readonly string[];
+  readonly url: string;
+  readonly env: Readonly<Record<string, string>>;
+  readonly headers: Readonly<Record<string, string>>;
+}
+
+/**
+ * 解析用户粘贴的标准 `mcpServers` JSON 片段，支持三种常见格式：
+ * 1. `{ "mcpServers": { "<name>": { ... } } }`（Claude Desktop / Cursor / Windsurf 标准配置）；
+ * 2. `{ "<name>": { "command": "...", ... } }`（单或多个具名条目映射）；
+ * 3. `{ "command": "..." | "url": "..." }`（单个匿名服务配置）。
+ */
+export function parseMcpServersJsonSnippet(
+  rawJson: string,
+): { readonly ok: true; readonly entries: readonly ParsedMcpServerEntry[] } | { readonly ok: false; readonly error: string } {
+  const trimmed = rawJson.trim();
+  if (!trimmed) {
+    return { ok: false, error: '请先粘贴配置 JSON 内容' };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    return { ok: false, error: 'JSON 格式有误，请检查括号与引号是否闭合' };
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { ok: false, error: '顶层结构应为 JSON 对象' };
+  }
+
+  const root = parsed as Record<string, unknown>;
+  const mapSource: Record<string, unknown> =
+    root.mcpServers && typeof root.mcpServers === 'object' && !Array.isArray(root.mcpServers)
+      ? (root.mcpServers as Record<string, unknown>)
+      : typeof root.command === 'string' || typeof root.url === 'string'
+        ? { [typeof root.name === 'string' && root.name.trim() ? root.name.trim() : 'custom-mcp']: root }
+        : root;
+
+  const entries: ParsedMcpServerEntry[] = [];
+  for (const [serverName, rawCfg] of Object.entries(mapSource)) {
+    if (!rawCfg || typeof rawCfg !== 'object' || Array.isArray(rawCfg)) continue;
+    const cfg = rawCfg as Record<string, unknown>;
+    const command = typeof cfg.command === 'string' ? cfg.command.trim() : '';
+    const url = typeof cfg.url === 'string' ? cfg.url.trim() : typeof cfg.serverUrl === 'string' ? cfg.serverUrl.trim() : '';
+    if (!command && !url) continue;
+
+    const rawType = String(cfg.transport ?? cfg.type ?? '').trim().toLowerCase();
+    let transport: ParsedMcpServerEntry['transport'] = command ? 'stdio' : 'streamable_http';
+    if (rawType === 'stdio') transport = 'stdio';
+    else if (rawType === 'sse') transport = 'sse';
+    else if (rawType === 'http') transport = 'http';
+    else if (rawType === 'streamable_http' || rawType === 'streamable-http') transport = 'streamable_http';
+    else if (!command && /\/sse\b/i.test(url)) transport = 'sse';
+
+    const args = Array.isArray(cfg.args)
+      ? cfg.args.map((a) => String(a)).filter((a) => a.length > 0)
+      : [];
+
+    const env: Record<string, string> = {};
+    if (cfg.env && typeof cfg.env === 'object' && !Array.isArray(cfg.env)) {
+      for (const [k, v] of Object.entries(cfg.env as Record<string, unknown>)) {
+        if (k.trim()) env[k.trim()] = v == null ? '' : String(v);
+      }
+    }
+    const headers: Record<string, string> = {};
+    if (cfg.headers && typeof cfg.headers === 'object' && !Array.isArray(cfg.headers)) {
+      for (const [k, v] of Object.entries(cfg.headers as Record<string, unknown>)) {
+        if (k.trim()) headers[k.trim()] = v == null ? '' : String(v);
+      }
+    }
+
+    entries.push({
+      name: serverName.trim() || 'custom-mcp',
+      transport,
+      command,
+      args,
+      url,
+      env,
+      headers,
+    });
+  }
+
+  if (entries.length === 0) {
+    return { ok: false, error: '未在 JSON 中找到包含启动命令或远程地址的 MCP 服务条目' };
+  }
+  return { ok: true, entries };
 }
 
 export interface VerificationBadgeMeta {

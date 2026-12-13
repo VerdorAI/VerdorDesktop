@@ -1,5 +1,5 @@
 /**
- * `[Renderer]` 市场左侧画布「已安装」视图：统一承接原设置内的插件与信任、MCP 服务与托管技能（`design/0037` §3.2、§5）。
+ * `[Renderer]` 市场 v2 左侧画布「已安装」视图：双体系分栏、单行紧凑待信任提醒条、批量安全更新与来源溯源（`design/0037` v2）。
  */
 
 import * as React from 'react';
@@ -8,14 +8,18 @@ import {
   AlertTriangle,
   ArrowUpCircle,
   BookOpen,
+  ChevronDown,
+  ChevronUp,
   Download,
   Loader2,
   Plug,
   Plus,
   Puzzle,
   RefreshCw,
+  Search,
   ShieldAlert,
   Wrench,
+  X,
 } from 'lucide-react';
 import type { McpServerSummaryDto, PluginInfoDto, SkillInfo__Output } from '@shared/types/index';
 import { AsyncActionButton, EmptyState } from '@/components/common';
@@ -30,6 +34,7 @@ import {
 } from '@/stores/market.store';
 import { usePluginStore } from '@/stores/plugin.store';
 import { useUiStore } from '@/stores/ui.store';
+import type { OpenAddWizardOptions } from './MarketCanvas';
 import {
   formatExternalEcosystemLabel,
   formatMcpTransportLabel,
@@ -45,7 +50,7 @@ import {
 // ==============================
 
 export interface MarketInstalledViewProps {
-  /** 当前激活的子页签（插件与信任 / MCP 服务 / 托管技能）。 */
+  /** 当前激活的子页签（全部 / Verdor 插件 / MCP 服务 / Agent 技能）。 */
   readonly activeTab: MarketInstalledTab;
   /** 切换子页签回调。 */
   readonly onChangeTab: (tab: MarketInstalledTab) => void;
@@ -53,21 +58,21 @@ export interface MarketInstalledViewProps {
   readonly selection: MarketSelection | null;
   /** 选择条目查看右侧详情回调。 */
   readonly onSelect: (selection: MarketSelection) => void;
-  /** 打开外部插件导入弹窗。 */
-  readonly onOpenExternalImport: () => void;
+  /** 唤起右侧统一「添加 / 导入」双轨向导。 */
+  readonly onOpenAddWizard: (opts?: OpenAddWizardOptions) => void;
   /** 当前工作区根路径（供插件与技能刷新）。 */
   readonly workspaceRoot: string;
 }
 
 /**
- * `[Renderer]` 市场「已安装」主视图（三子页签：插件与信任 / MCP 服务 / 托管技能）。
+ * `[Renderer]` 市场 v2「已安装」主视图（`全部` / `Verdor 插件` / `MCP 服务` / `Agent 技能`）。
  */
 export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
   activeTab,
   onChangeTab,
   selection,
   onSelect,
-  onOpenExternalImport,
+  onOpenAddWizard,
   workspaceRoot,
 }) => {
   const pushToast = useUiStore((s) => s.pushToast);
@@ -81,7 +86,9 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
 
   const updates = useMarketStore((s) => s.updates);
   const updatesChecking = useMarketStore((s) => s.updatesChecking);
+  const batchUpdating = useMarketStore((s) => s.batchUpdating);
   const checkUpdates = useMarketStore((s) => s.checkUpdates);
+  const updateAllInstalled = useMarketStore((s) => s.updateAllInstalled);
 
   const mcpServers = useMarketStore((s) => s.mcpServers);
   const mcpLoading = useMarketStore((s) => s.mcpLoading);
@@ -97,17 +104,57 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
   const skillsError = useMarketStore((s) => s.skillsError);
   const loadSkills = useMarketStore((s) => s.loadSkills);
 
+  const [filterText, setFilterText] = React.useState('');
+  const [trustExpanded, setTrustExpanded] = React.useState(false);
   const [togglingPluginId, setTogglingPluginId] = React.useState<string | null>(null);
   const [togglingMcpName, setTogglingMcpName] = React.useState<string | null>(null);
+
+  const normalizedQuery = filterText.trim().toLowerCase();
 
   const untrustedPlugins = React.useMemo(
     () => plugins.filter((p) => isUntrustedPlugin(p)),
     [plugins],
   );
   const trustedPlugins = React.useMemo(
-    () => plugins.filter((p) => !isUntrustedPlugin(p)),
-    [plugins],
+    () =>
+      plugins
+        .filter((p) => !isUntrustedPlugin(p))
+        .filter((p) => {
+          if (!normalizedQuery) return true;
+          return (
+            (p.displayName || '').toLowerCase().includes(normalizedQuery) ||
+            p.pluginId.toLowerCase().includes(normalizedQuery) ||
+            (p.description || '').toLowerCase().includes(normalizedQuery)
+          );
+        }),
+    [normalizedQuery, plugins],
   );
+
+  const filteredMcpServers = React.useMemo(
+    () =>
+      mcpServers.filter((srv) => {
+        if (!normalizedQuery) return true;
+        return (
+          srv.name.toLowerCase().includes(normalizedQuery) ||
+          (srv.sourcePluginId || '').toLowerCase().includes(normalizedQuery)
+        );
+      }),
+    [mcpServers, normalizedQuery],
+  );
+
+  const filteredSkills = React.useMemo(
+    () =>
+      skills.filter((sk) => {
+        if (!normalizedQuery) return true;
+        return (
+          (sk.name || '').toLowerCase().includes(normalizedQuery) ||
+          (sk.description || '').toLowerCase().includes(normalizedQuery) ||
+          (sk.sourcePluginId || '').toLowerCase().includes(normalizedQuery)
+        );
+      }),
+    [normalizedQuery, skills],
+  );
+
   const updatesByPluginId = React.useMemo(() => {
     const map = new Map<string, (typeof updates)[number]>();
     for (const u of updates) {
@@ -116,7 +163,13 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
     return map;
   }, [updates]);
 
-  const skillGroups = React.useMemo(() => groupSkillsByOrigin(skills), [skills]);
+  const updatableCount = React.useMemo(
+    () => updates.filter((u) => u.updateAvailable && !u.yanked).length,
+    [updates],
+  );
+
+  const skillGroups = React.useMemo(() => groupSkillsByOrigin(filteredSkills), [filteredSkills]);
+  const totalInstalledCount = plugins.length + mcpServers.length + skills.length;
 
   const handleTogglePlugin = React.useCallback(
     async (plugin: PluginInfoDto, nextEnabled: boolean) => {
@@ -158,7 +211,9 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
       setTogglingMcpName(server.name);
       try {
         await setMcpServerEnabled(server.name, nextEnabled);
-        pushToast(nextEnabled ? `已启用 MCP 服务「${server.name}」` : `已停用 MCP 服务「${server.name}」`);
+        pushToast(
+          nextEnabled ? `已启用 MCP 服务「${server.name}」` : `已停用 MCP 服务「${server.name}」`,
+        );
       } catch (err) {
         pushToast(err instanceof Error ? err.message : '切换 MCP 服务状态失败', 'error');
       } finally {
@@ -180,6 +235,26 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
     [pushToast, reconnectMcpServer],
   );
 
+  const handleUpdateAll = React.useCallback(async () => {
+    const res = await updateAllInstalled(workspaceRoot);
+    const parts: string[] = [];
+    if (res.succeeded > 0) parts.push(`已更新 ${res.succeeded} 项`);
+    if (res.needsConfig > 0) parts.push(`${res.needsConfig} 项需在详情中手动确认`);
+    if (res.failed > 0) parts.push(`${res.failed} 项更新失败`);
+    pushToast(
+      parts.length > 0 ? parts.join('，') : '当前暂无可自动更新的扩展',
+      res.failed > 0 ? 'warning' : 'info',
+    );
+  }, [pushToast, updateAllInstalled, workspaceRoot]);
+
+  const handleRefreshAll = React.useCallback(async () => {
+    await Promise.allSettled([
+      refreshPlugins(workspaceRoot),
+      loadMcpServers(),
+      loadSkills(workspaceRoot),
+    ]);
+  }, [loadMcpServers, loadSkills, refreshPlugins, workspaceRoot]);
+
   const subTabs: ReadonlyArray<{
     readonly id: MarketInstalledTab;
     readonly label: string;
@@ -187,24 +262,35 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
     readonly alertDot?: boolean;
   }> = [
     {
+      id: 'all',
+      label: '全部',
+      count: totalInstalledCount,
+      alertDot: untrustedPlugins.length > 0,
+    },
+    {
       id: 'plugins',
-      label: '插件与信任',
+      label: 'Verdor 插件',
       count: plugins.length,
       alertDot: untrustedPlugins.length > 0,
     },
     { id: 'mcp', label: 'MCP 服务', count: mcpServers.length },
-    { id: 'skills', label: '托管技能', count: skills.length },
+    { id: 'skills', label: 'Agent 技能', count: skills.length },
   ];
+
+  const showPlugins = activeTab === 'all' || activeTab === 'plugins';
+  const showMcp = activeTab === 'all' || activeTab === 'mcp';
+  const showSkills = activeTab === 'all' || activeTab === 'skills';
+  const anyLoading = pluginsLoading || mcpLoading || skillsLoading;
 
   return (
     <div data-slot="market-installed-view" className="space-y-4">
-      {/* 二级子页签 + 动作条 */}
+      {/* 二级子页签 + 更新/刷新动作栏 */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div
           role="tablist"
           aria-label="已安装扩展分类"
           data-slot="market-installed-subtabs"
-          className="inline-flex items-center gap-1 rounded-lg border border-border bg-muted/60 p-0.5"
+          className="inline-flex flex-wrap items-center gap-0.5 rounded-lg border border-border bg-muted/60 p-0.5"
         >
           {subTabs.map((tab) => {
             const active = activeTab === tab.id;
@@ -217,7 +303,7 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
                 data-slot={`market-installed-tab-${tab.id}`}
                 onClick={() => onChangeTab(tab.id)}
                 className={cn(
-                  'inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[12.5px] tx-fast cursor-pointer',
+                  'inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[12px] tx-fast cursor-pointer whitespace-nowrap',
                   active
                     ? 'bg-card font-medium text-foreground shadow-2xs'
                     : 'text-muted-foreground hover:text-foreground',
@@ -239,71 +325,145 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          {activeTab !== 'plugins' ? (
-            <Button
-              type="button"
-              variant="outline"
+          {updatableCount > 0 ? (
+            <AsyncActionButton
               size="sm"
-              data-slot="market-installed-import-source"
-              onClick={onOpenExternalImport}
+              loading={batchUpdating}
+              loadingText="正在更新…"
+              data-slot="market-update-all-btn"
+              onClick={handleUpdateAll}
             >
-              <Download className="size-3.5" strokeWidth={1.75} />
-              <span>从 Git 或本地导入</span>
-            </Button>
+              <ArrowUpCircle className="size-3.5" strokeWidth={1.75} />
+              <span>全部更新 ({updatableCount})</span>
+            </AsyncActionButton>
           ) : null}
-          {activeTab === 'plugins' ? (
-            <>
-              <AsyncActionButton
-                variant="outline"
-                size="sm"
-                loading={updatesChecking}
-                loadingText="检查中…"
-                data-slot="market-check-updates-btn"
-                onClick={() => checkUpdates()}
-              >
-                <ArrowUpCircle className="size-3.5" strokeWidth={1.75} />
-                <span>检查更新</span>
-              </AsyncActionButton>
-              <AsyncActionButton
-                variant="outline"
-                size="sm"
-                loading={pluginsLoading}
-                loadingText="刷新中…"
-                onClick={() => refreshPlugins(workspaceRoot)}
-              >
-                <RefreshCw className="size-3.5" strokeWidth={1.75} />
-                <span>刷新</span>
-              </AsyncActionButton>
-            </>
-          ) : activeTab === 'mcp' ? (
-            <AsyncActionButton
-              variant="outline"
-              size="sm"
-              loading={mcpLoading}
-              loadingText="刷新中…"
-              onClick={loadMcpServers}
-            >
-              <RefreshCw className="size-3.5" strokeWidth={1.75} />
-              <span>刷新状态</span>
-            </AsyncActionButton>
-          ) : (
-            <AsyncActionButton
-              variant="outline"
-              size="sm"
-              loading={skillsLoading}
-              loadingText="刷新中…"
-              onClick={() => loadSkills(workspaceRoot)}
-            >
-              <RefreshCw className="size-3.5" strokeWidth={1.75} />
-              <span>刷新清单</span>
-            </AsyncActionButton>
-          )}
+          <AsyncActionButton
+            variant="outline"
+            size="sm"
+            loading={updatesChecking}
+            loadingText="检查中…"
+            data-slot="market-check-updates-btn"
+            onClick={() => checkUpdates()}
+          >
+            <ArrowUpCircle className="size-3.5" strokeWidth={1.75} />
+            <span>检查更新</span>
+          </AsyncActionButton>
+          <AsyncActionButton
+            variant="outline"
+            size="sm"
+            loading={anyLoading}
+            loadingText="刷新中…"
+            onClick={handleRefreshAll}
+          >
+            <RefreshCw className="size-3.5" strokeWidth={1.75} />
+            <span>刷新</span>
+          </AsyncActionButton>
         </div>
       </div>
 
-      {/* 子页签 1：插件与信任 */}
-      {activeTab === 'plugins' ? (
-        <div data-slot="market-installed-plugins" className="space-y-4">
+      {/* 本地快捷过滤输入 */}
+      {totalInstalledCount > 0 ? (
+        <div className="relative">
+          <Search
+            aria-hidden="true"
+            className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-muted-foreground"
+            strokeWidth={1.75}
+          />
+          <input
+            type="text"
+            value={filterText}
+            onChange={(e) => setFilterText(e.target.value)}
+            placeholder="筛选已安装的插件、MCP 服务或技能…"
+            aria-label="筛选已安装扩展"
+            data-slot="market-installed-search"
+            className="h-8.5 w-full rounded-lg border border-border bg-card pr-8 pl-8.5 text-[12.5px] text-foreground placeholder:text-muted-foreground/75 select-text tx-fast focus:border-primary/70 focus:outline-none"
+          />
+          {filterText ? (
+            <button
+              type="button"
+              aria-label="清空筛选"
+              onClick={() => setFilterText('')}
+              className="absolute top-1/2 right-2 inline-flex size-5 -translate-y-1/2 items-center justify-center rounded-sm text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+            >
+              <X className="size-3.5" strokeWidth={1.75} />
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {/* 单行紧凑琥珀待信任提醒条 */}
+      {showPlugins && untrustedPlugins.length > 0 ? (
+        <section
+          data-slot="market-untrusted-plugins-group"
+          className="space-y-2.5 rounded-lg border border-[var(--verdor-amber)]/35 bg-[var(--verdor-amber)]/8 px-3.5 py-2.5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
+            <div className="flex min-w-0 items-center gap-2">
+              <ShieldAlert
+                className="size-4 shrink-0 text-[var(--verdor-amber)]"
+                strokeWidth={1.75}
+              />
+              <span className="font-semibold text-foreground">
+                有 {untrustedPlugins.length} 个扩展等待信任确认
+              </span>
+              <span className="truncate text-[11.5px] text-muted-foreground">
+                未经确认的扩展不会自动运行
+              </span>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                data-slot="market-untrusted-review-btn"
+                onClick={() => setTrustExpanded((v) => !v)}
+              >
+                <span>{trustExpanded ? '收起审批' : '立即审核'}</span>
+                {trustExpanded ? (
+                  <ChevronUp className="size-3.5" strokeWidth={1.75} />
+                ) : (
+                  <ChevronDown className="size-3.5" strokeWidth={1.75} />
+                )}
+              </Button>
+            </div>
+          </div>
+
+          {trustExpanded ? (
+            <div className="space-y-2 border-t border-[var(--verdor-amber)]/25 pt-2.5">
+              {untrustedPlugins.map((plugin) => (
+                <PluginTrustCard
+                  key={`untrusted:${plugin.pluginId}:${plugin.workspaceRoot}`}
+                  plugin={plugin}
+                />
+              ))}
+            </div>
+          ) : null}
+        </section>
+      ) : null}
+
+      {/* 区块 1：Verdor 插件 */}
+      {showPlugins ? (
+        <section data-slot="market-installed-plugins" className="space-y-2.5">
+          {activeTab === 'all' ? (
+            <div className="flex items-center justify-between px-0.5">
+              <div className="flex items-center gap-1.5 text-[12.5px] font-semibold text-foreground">
+                <Puzzle className="size-3.5 text-primary" strokeWidth={1.75} />
+                <span>Verdor 插件</span>
+                <span className="tabular font-mono text-[11px] font-normal text-muted-foreground">
+                  {trustedPlugins.length}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => onOpenAddWizard({ track: 'verdor_plugin', pluginSubTab: 'scan' })}
+                className="inline-flex items-center gap-1 text-[11.5px] font-medium text-primary tx-fast cursor-pointer hover:underline"
+              >
+                <Plus className="size-3" strokeWidth={1.75} />
+                <span>导入插件</span>
+              </button>
+            </div>
+          ) : null}
+
           {pluginsUnimplemented ? (
             <div
               role="status"
@@ -322,137 +482,137 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
             >
               当前设备已关闭插件加载功能，如需使用请在设备配置中启用插件宿主。
             </div>
-          ) : (
-            <>
-              {/* 顶置待确认信任审批区 */}
-              {untrustedPlugins.length > 0 ? (
-                <section
-                  data-slot="market-untrusted-plugins-group"
-                  className="space-y-2.5 rounded-lg border border-[var(--verdor-amber)]/35 bg-[var(--verdor-amber)]/6 p-3.5"
-                >
-                  <div className="flex items-center gap-2 text-[12.5px] font-semibold text-foreground">
-                    <ShieldAlert
-                      className="size-4 text-[var(--verdor-amber)]"
-                      strokeWidth={1.75}
-                    />
-                    <span>待确认信任（{untrustedPlugins.length}）</span>
-                    <span className="text-[11.5px] font-normal text-muted-foreground">
-                      未经确认的插件不会自动运行，请核对来源与权限后决定
-                    </span>
-                  </div>
-                  <div className="space-y-2.5">
-                    {untrustedPlugins.map((plugin) => (
-                      <PluginTrustCard key={`untrusted:${plugin.pluginId}:${plugin.workspaceRoot}`} plugin={plugin} />
-                    ))}
-                  </div>
-                </section>
-              ) : null}
-
-              {/* 已信任插件清单 */}
-              {trustedPlugins.length === 0 && untrustedPlugins.length === 0 ? (
-                <EmptyState
-                  bordered
-                  icon={<Puzzle className="size-5 text-primary" strokeWidth={1.75} />}
-                  title="当前设备尚未安装插件"
-                  description="可在「发现」页面从市场安装扩展，或直接导入本机已有的 Claude Code / Codex 插件。"
-                  action={
-                    <Button type="button" variant="outline" size="sm" onClick={onOpenExternalImport}>
-                      <Download className="size-3.5" strokeWidth={1.75} />
-                      <span>导入外部插件</span>
-                    </Button>
-                  }
-                />
-              ) : (
-                <div className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-card">
-                  {trustedPlugins.map((plugin) => {
-                    const isSelected =
-                      selection?.kind === 'plugin' && selection.pluginId === plugin.pluginId;
-                    const updateInfo = updatesByPluginId.get(plugin.pluginId);
-                    const extLabel = plugin.origin
-                      ? formatExternalEcosystemLabel(plugin.origin.ecosystem)
-                      : null;
-                    return (
-                      <div
-                        key={`trusted:${plugin.pluginId}:${plugin.workspaceRoot}`}
-                        data-slot="market-installed-plugin-row"
-                        data-plugin-id={plugin.pluginId}
-                        onClick={() => onSelect({ kind: 'plugin', pluginId: plugin.pluginId })}
-                        className={cn(
-                          'flex items-center justify-between gap-3 px-4 py-3 tx-fast cursor-pointer',
-                          isSelected ? 'bg-primary/8' : 'hover:bg-accent/50',
-                        )}
-                      >
-                        <div className="min-w-0 flex-1 space-y-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="truncate text-[13.5px] font-medium text-foreground">
-                              {plugin.displayName || plugin.pluginId}
-                            </span>
-                            {plugin.version ? (
-                              <span className="font-mono text-[11px] text-muted-foreground">
-                                v{plugin.version}
-                              </span>
-                            ) : null}
-                            <span className="rounded-sm bg-secondary px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
-                              {formatRuntimeKindLabel(plugin.runtimeKind)}
-                            </span>
-                            {plugin.marketOrigin ? (
-                              <span className="rounded-sm border border-primary/25 bg-primary/8 px-1.5 py-0.5 text-[10.5px] font-medium text-primary">
-                                市场 · {plugin.marketOrigin.sourceId}
-                              </span>
-                            ) : extLabel ? (
-                              <span className="rounded-sm border border-border bg-secondary px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
-                                {extLabel}
-                              </span>
-                            ) : null}
-                            {updateInfo?.yanked ? (
-                              <span className="rounded-sm border border-destructive/35 bg-destructive/10 px-1.5 py-0.5 text-[10.5px] font-medium text-destructive">
-                                安全撤回
-                              </span>
-                            ) : updateInfo?.updateAvailable ? (
-                              <span className="inline-flex items-center gap-1 rounded-sm border border-primary/35 bg-primary/10 px-1.5 py-0.5 text-[10.5px] font-medium text-primary">
-                                <ArrowUpCircle className="size-3" strokeWidth={1.75} />
-                                <span>新版本 v{updateInfo.latestVersion}</span>
-                              </span>
-                            ) : null}
-                          </div>
-                          {plugin.description ? (
-                            <p className="truncate text-[12px] text-muted-foreground">
-                              {plugin.description}
-                            </p>
-                          ) : null}
-                        </div>
-
-                        <div
-                          className="flex shrink-0 items-center gap-2.5"
-                          onClick={(event) => event.stopPropagation()}
-                        >
-                          <SettingsSwitch
-                            checked={plugin.enabled}
-                            disabled={togglingPluginId === plugin.pluginId}
-                            ariaLabel={`启停插件 ${plugin.displayName || plugin.pluginId}`}
-                            onCheckedChange={(checked) => void handleTogglePlugin(plugin, checked)}
-                          />
-                        </div>
+          ) : trustedPlugins.length === 0 && untrustedPlugins.length === 0 ? (
+            activeTab === 'plugins' ? (
+              <EmptyState
+                bordered
+                icon={<Puzzle className="size-5 text-primary" strokeWidth={1.75} />}
+                title={normalizedQuery ? '未找到匹配的已安装插件' : '当前设备尚未安装插件'}
+                description="可在「发现」页面从市场安装扩展，或直接从本机/Git 导入外部插件。"
+                action={
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => onOpenAddWizard({ track: 'verdor_plugin', pluginSubTab: 'scan' })}
+                  >
+                    <Download className="size-3.5" strokeWidth={1.75} />
+                    <span>导入外部插件</span>
+                  </Button>
+                }
+              />
+            ) : null
+          ) : trustedPlugins.length > 0 ? (
+            <div className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-card">
+              {trustedPlugins.map((plugin) => {
+                const isSelected =
+                  selection?.kind === 'plugin' && selection.pluginId === plugin.pluginId;
+                const updateInfo = updatesByPluginId.get(plugin.pluginId);
+                const extLabel = plugin.origin
+                  ? formatExternalEcosystemLabel(plugin.origin.ecosystem)
+                  : null;
+                return (
+                  <div
+                    key={`trusted:${plugin.pluginId}:${plugin.workspaceRoot}`}
+                    data-slot="market-installed-plugin-row"
+                    data-plugin-id={plugin.pluginId}
+                    onClick={() => onSelect({ kind: 'plugin', pluginId: plugin.pluginId })}
+                    className={cn(
+                      'flex items-center justify-between gap-3 px-4 py-3 tx-fast cursor-pointer',
+                      isSelected ? 'bg-primary/8' : 'hover:bg-accent/50',
+                    )}
+                  >
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="truncate text-[13.5px] font-medium text-foreground">
+                          {plugin.displayName || plugin.pluginId}
+                        </span>
+                        {plugin.version ? (
+                          <span className="font-mono text-[11px] text-muted-foreground">
+                            v{plugin.version}
+                          </span>
+                        ) : null}
+                        <span className="rounded-sm bg-secondary px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
+                          {formatRuntimeKindLabel(plugin.runtimeKind)}
+                        </span>
+                        {plugin.marketOrigin ? (
+                          <span className="rounded-sm border border-primary/25 bg-primary/8 px-1.5 py-0.5 text-[10.5px] font-medium text-primary">
+                            市场安装 · {plugin.marketOrigin.sourceId}
+                          </span>
+                        ) : extLabel ? (
+                          <span className="rounded-sm border border-border bg-secondary px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
+                            {extLabel}
+                          </span>
+                        ) : null}
+                        {updateInfo?.yanked ? (
+                          <span className="rounded-sm border border-destructive/35 bg-destructive/10 px-1.5 py-0.5 text-[10.5px] font-medium text-destructive">
+                            安全撤回
+                          </span>
+                        ) : updateInfo?.updateAvailable ? (
+                          <span className="inline-flex items-center gap-1 rounded-sm border border-primary/35 bg-primary/10 px-1.5 py-0.5 text-[10.5px] font-medium text-primary">
+                            <ArrowUpCircle className="size-3" strokeWidth={1.75} />
+                            <span>新版本 v{updateInfo.latestVersion}</span>
+                          </span>
+                        ) : null}
                       </div>
-                    );
-                  })}
-                </div>
-              )}
-            </>
-          )}
-        </div>
+                      {plugin.description ? (
+                        <p className="truncate text-[12px] text-muted-foreground">
+                          {plugin.description}
+                        </p>
+                      ) : null}
+                    </div>
+
+                    <div
+                      className="flex shrink-0 items-center gap-2.5"
+                      onClick={(event) => event.stopPropagation()}
+                    >
+                      <SettingsSwitch
+                        checked={plugin.enabled}
+                        disabled={togglingPluginId === plugin.pluginId}
+                        ariaLabel={`启停插件 ${plugin.displayName || plugin.pluginId}`}
+                        onCheckedChange={(checked) => void handleTogglePlugin(plugin, checked)}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : null}
+        </section>
       ) : null}
 
-      {/* 子页签 2：MCP 服务 */}
-      {activeTab === 'mcp' ? (
-        <div data-slot="market-installed-mcp" className="space-y-3">
+      {/* 区块 2：MCP 工具服务 */}
+      {showMcp ? (
+        <section data-slot="market-installed-mcp" className="space-y-2.5">
+          {activeTab === 'all' ? (
+            <div className="flex items-center justify-between px-0.5">
+              <div className="flex items-center gap-1.5 text-[12.5px] font-semibold text-foreground">
+                <Plug className="size-3.5 text-[var(--verdor-lapis)]" strokeWidth={1.75} />
+                <span>MCP 服务</span>
+                <span className="tabular font-mono text-[11px] font-normal text-muted-foreground">
+                  {filteredMcpServers.length}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => onOpenAddWizard({ track: 'agent_capability', agentSubTab: 'mcp' })}
+                className="inline-flex items-center gap-1 text-[11.5px] font-medium text-[var(--verdor-lapis)] tx-fast cursor-pointer hover:underline"
+              >
+                <Plus className="size-3" strokeWidth={1.75} />
+                <span>接入 MCP</span>
+              </button>
+            </div>
+          ) : null}
+
           {mcpUnsupported ? (
-            <EmptyState
-              bordered
-              icon={<Plug className="size-5 text-primary" strokeWidth={1.75} />}
-              title="当前设备服务暂不支持 MCP 服务管理"
-              description="升级当前连接的设备服务后即可查看实时连接状态、管理自定义服务与重载工具清单。"
-            />
+            activeTab === 'mcp' ? (
+              <EmptyState
+                bordered
+                icon={<Plug className="size-5 text-[var(--verdor-lapis)]" strokeWidth={1.75} />}
+                title="当前设备服务暂不支持 MCP 服务管理"
+                description="升级当前连接的设备服务后即可查看实时连接状态、管理自定义服务与重载工具清单。"
+              />
+            ) : null
           ) : mcpError ? (
             <div
               role="alert"
@@ -472,31 +632,33 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
               </details>
             </div>
           ) : mcpLoading && mcpServers.length === 0 ? (
-            <div className="flex items-center justify-center gap-2 py-12 text-[13px] text-muted-foreground">
+            <div className="flex items-center justify-center gap-2 py-10 text-[13px] text-muted-foreground">
               <Loader2 className="size-4 animate-spin text-primary" strokeWidth={1.75} />
               <span>正在检查 MCP 服务状态…</span>
             </div>
-          ) : mcpServers.length === 0 ? (
-            <EmptyState
-              bordered
-              icon={<Plug className="size-5 text-primary" strokeWidth={1.75} />}
-              title="尚未接入任何 MCP 工具服务"
-              description="你可以从 Git 仓库或本地目录导入 MCP 服务，也可以从市场安装或手动添加。"
-              action={
-                <Button
-                  type="button"
-                  size="sm"
-                  data-slot="market-empty-add-mcp-btn"
-                  onClick={() => onSelect({ kind: 'mcp_create' })}
-                >
-                  <Plus className="size-3.5" strokeWidth={1.75} />
-                  <span>添加自定义 MCP</span>
-                </Button>
-              }
-            />
+          ) : filteredMcpServers.length === 0 ? (
+            activeTab === 'mcp' ? (
+              <EmptyState
+                bordered
+                icon={<Plug className="size-5 text-[var(--verdor-lapis)]" strokeWidth={1.75} />}
+                title={normalizedQuery ? '未找到匹配的 MCP 服务' : '尚未接入任何 MCP 工具服务'}
+                description="你可以粘贴标准 mcpServers JSON 一键填充接入，或从市场直接安装。"
+                action={
+                  <Button
+                    type="button"
+                    size="sm"
+                    data-slot="market-empty-add-mcp-btn"
+                    onClick={() => onOpenAddWizard({ track: 'agent_capability', agentSubTab: 'mcp' })}
+                  >
+                    <Plus className="size-3.5" strokeWidth={1.75} />
+                    <span>接入 MCP 服务</span>
+                  </Button>
+                }
+              />
+            ) : null
           ) : (
             <div className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-card">
-              {mcpServers.map((server) => {
+              {filteredMcpServers.map((server) => {
                 const statusMeta = getMcpStatusMeta(server);
                 const isSelected =
                   (selection?.kind === 'mcp' || selection?.kind === 'mcp_edit') &&
@@ -532,11 +694,11 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
                         </span>
                         {isPluginManaged ? (
                           <span className="rounded-sm border border-primary/25 bg-primary/8 px-1.5 py-0.5 text-[10.5px] font-medium text-primary">
-                            插件托管 · {server.sourcePluginId || '插件'}
+                            由插件 {server.sourcePluginId || '扩展'} 注入
                           </span>
                         ) : (
-                          <span className="rounded-sm border border-border bg-secondary px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
-                            自定义
+                          <span className="rounded-sm border border-[var(--verdor-lapis)]/25 bg-[var(--verdor-lapis)]/8 px-1.5 py-0.5 text-[10.5px] text-[var(--verdor-lapis)]">
+                            手动配置
                           </span>
                         )}
                       </div>
@@ -547,7 +709,9 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
                           <span>{server.toolCount} 个可用工具</span>
                         </span>
                         {server.lastError ? (
-                          <span className="truncate text-destructive">{presentError(server.lastError).message}</span>
+                          <span className="truncate text-destructive">
+                            {presentError(server.lastError).message}
+                          </span>
                         ) : null}
                       </div>
                     </div>
@@ -585,12 +749,32 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
               })}
             </div>
           )}
-        </div>
+        </section>
       ) : null}
 
-      {/* 子页签 3：托管技能 */}
-      {activeTab === 'skills' ? (
-        <div data-slot="market-installed-skills" className="space-y-4">
+      {/* 区块 3：Agent 托管技能 */}
+      {showSkills ? (
+        <section data-slot="market-installed-skills" className="space-y-3">
+          {activeTab === 'all' ? (
+            <div className="flex items-center justify-between px-0.5">
+              <div className="flex items-center gap-1.5 text-[12.5px] font-semibold text-foreground">
+                <BookOpen className="size-3.5 text-[var(--verdor-lapis)]" strokeWidth={1.75} />
+                <span>Agent 技能</span>
+                <span className="tabular font-mono text-[11px] font-normal text-muted-foreground">
+                  {filteredSkills.length}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => onOpenAddWizard({ track: 'agent_capability', agentSubTab: 'skill' })}
+                className="inline-flex items-center gap-1 text-[11.5px] font-medium text-[var(--verdor-lapis)] tx-fast cursor-pointer hover:underline"
+              >
+                <Plus className="size-3" strokeWidth={1.75} />
+                <span>导入技能</span>
+              </button>
+            </div>
+          ) : null}
+
           {skillsError ? (
             <div
               role="alert"
@@ -615,21 +799,35 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
               </details>
             </div>
           ) : skillsLoading && skills.length === 0 ? (
-            <div className="flex items-center justify-center gap-2 py-12 text-[13px] text-muted-foreground">
+            <div className="flex items-center justify-center gap-2 py-10 text-[13px] text-muted-foreground">
               <Loader2 className="size-4 animate-spin text-primary" strokeWidth={1.75} />
               <span>正在扫描托管技能…</span>
             </div>
-          ) : skills.length === 0 ? (
-            <EmptyState
-              bordered
-              icon={<BookOpen className="size-5 text-primary" strokeWidth={1.75} />}
-              title="当前尚未发现托管技能"
-              description="你可以从 Git 仓库或本地目录导入技能，也可以从市场安装技能包或在工作区添加技能说明。"
-            />
+          ) : filteredSkills.length === 0 ? (
+            activeTab === 'skills' ? (
+              <EmptyState
+                bordered
+                icon={<BookOpen className="size-5 text-[var(--verdor-lapis)]" strokeWidth={1.75} />}
+                title={normalizedQuery ? '未找到匹配的托管技能' : '当前尚未发现托管技能'}
+                description="你可以从 Git 仓库或本地目录安全导入技能，也可以一键扫描托管本机已有的技能说明。"
+                action={
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() =>
+                      onOpenAddWizard({ track: 'agent_capability', agentSubTab: 'skill' })
+                    }
+                  >
+                    <Plus className="size-3.5" strokeWidth={1.75} />
+                    <span>导入 Agent 技能</span>
+                  </Button>
+                }
+              />
+            ) : null
           ) : (
             skillGroups.map((group) => (
-              <section key={group.id} className="space-y-2">
-                <div className="flex items-center justify-between px-0.5 text-[12px] font-medium text-muted-foreground">
+              <div key={group.id} className="space-y-2">
+                <div className="flex items-center justify-between px-0.5 text-[11.5px] font-medium text-muted-foreground">
                   <span>{group.label}</span>
                   <span className="tabular font-mono text-[11px]">{group.items.length} 项</span>
                 </div>
@@ -661,7 +859,7 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
                         <div className="min-w-0 flex-1 space-y-1">
                           <div className="flex flex-wrap items-center gap-2">
                             <BookOpen
-                              className="size-3.5 shrink-0 text-primary"
+                              className="size-3.5 shrink-0 text-[var(--verdor-lapis)]"
                               strokeWidth={1.75}
                             />
                             <span className="truncate text-[13.5px] font-medium text-foreground">
@@ -681,10 +879,29 @@ export const MarketInstalledView: React.FC<MarketInstalledViewProps> = ({
                     );
                   })}
                 </div>
-              </section>
+              </div>
             ))
           )}
-        </div>
+        </section>
+      ) : null}
+
+      {/* 「全部」视图完全为空时的统一引导空态 */}
+      {activeTab === 'all' &&
+      totalInstalledCount === 0 &&
+      !anyLoading &&
+      !pluginsUnimplemented ? (
+        <EmptyState
+          bordered
+          icon={<Puzzle className="size-5 text-primary" strokeWidth={1.75} />}
+          title="当前设备尚未安装任何扩展能力"
+          description="可在「发现」页面浏览官方与社区目录，或点击下方按钮直接添加 MCP 服务、导入技能或插件。"
+          action={
+            <Button type="button" size="sm" onClick={() => onOpenAddWizard()}>
+              <Plus className="size-3.5" strokeWidth={1.75} />
+              <span>添加 / 导入扩展</span>
+            </Button>
+          }
+        />
       ) : null}
     </div>
   );

@@ -52,6 +52,8 @@ export const workspaceApi: WorkspacePreloadApi = {
   watchWorkspaceDirs: (req) => ipcRenderer.invoke(IPC_INVOKE.workspaceWatchDirs, req),
   updateSessionSkills: (req) => ipcRenderer.invoke(IPC_INVOKE.workspaceUpdateSessionSkills, req),
   readSkillContent: (req) => ipcRenderer.invoke(IPC_INVOKE.workspaceReadSkillContent, req),
+  scanLocalSkills: (req) => ipcRenderer.invoke(IPC_INVOKE.workspaceScanLocalSkills, req),
+  importSkill: (req) => ipcRenderer.invoke(IPC_INVOKE.workspaceImportSkill, req),
   getPathForFile: (file: unknown): string => {
     try {
       if (!file || typeof file !== 'object') return '';

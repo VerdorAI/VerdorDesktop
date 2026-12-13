@@ -27,6 +27,7 @@ import {
   normalizeHarnessConfigSummary,
   normalizeHarnessInfo,
   normalizeHarnessIsolationMode,
+  normalizeImportSkillResponse,
   normalizeLogoutHarnessResponse,
   normalizeMcpServerSummary,
   normalizeModelProviderSummary,
@@ -34,6 +35,7 @@ import {
   normalizeProviderPresetList,
   normalizeReadSkillContentResponse,
   normalizeResolveModelMetadataResponse,
+  normalizeScanLocalSkillsResponse,
   normalizeSendSessionCommandResponse,
   normalizeSessionForkPoint,
   normalizeSessionSummary,
@@ -94,6 +96,8 @@ import {
   type HarnessConfigSummary__Output,
   type HarnessInfo__Output,
   type HarnessIsolationMode,
+  type ImportSkillInput,
+  type ImportSkillResult,
   type ListDirectoryInput,
   type ListDirectoryResponse__Output,
   type ListProjectsInput,
@@ -136,6 +140,8 @@ import {
   type RemoveWorktreeInput,
   type ResolveModelMetadataInput,
   type ResolveModelMetadataResponse__Output,
+  type ScanLocalSkillsInput,
+  type ScanLocalSkillsResult,
   type SendSessionCommandInput,
   type SendSessionCommandResponse__Output,
   type SessionSummary,
@@ -1112,6 +1118,57 @@ export async function readSkillContentViaConnect(
     ...(req.resourcePath ? { resourcePath: req.resourcePath } : {}),
   });
   return normalizeReadSkillContentResponse(res);
+}
+
+/** 只读扫描远端宿主机与工作区未托管的 `SKILL.md` 技能候选列表（旧版守护进程返回未实现时优雅降级）。 @internal */
+export async function scanLocalSkillsViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req?: ScanLocalSkillsInput,
+): Promise<ScanLocalSkillsResult> {
+  if (!endpoint.baseUrl) {
+    return { candidates: [] };
+  }
+  try {
+    const res = await invokeConnectUnary<{ workspaceRoot: string }, Record<string, unknown>>(
+      endpoint,
+      'verdor.core.v1.WorkspaceService',
+      'ScanLocalSkills',
+      { workspaceRoot: req?.workspaceRoot ?? '' },
+    );
+    return normalizeScanLocalSkillsResponse(res);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err ?? '');
+    if (/\bHTTP\s*(404|501)\b/i.test(message) || /\bunimplemented\b/i.test(message)) {
+      return { candidates: [], unimplemented: true };
+    }
+    throw err;
+  }
+}
+
+/** 从 Git 仓库或本地目录安全导入托管技能至远端节点。 @internal */
+export async function importSkillViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: ImportSkillInput,
+): Promise<ImportSkillResult> {
+  const res = await invokeConnectUnary<
+    {
+      sourceKind: string;
+      sourceUri: string;
+      targetScope: string;
+      workspaceRoot: string;
+      overwrite: boolean;
+      slug: string;
+    },
+    Record<string, unknown>
+  >(endpoint, 'verdor.core.v1.WorkspaceService', 'ImportSkill', {
+    sourceKind: req.sourceKind,
+    sourceUri: req.sourceUri.trim(),
+    targetScope: req.targetScope ?? '',
+    workspaceRoot: req.workspaceRoot ?? '',
+    overwrite: Boolean(req.overwrite),
+    slug: req.slug?.trim() ?? '',
+  });
+  return normalizeImportSkillResponse(res);
 }
 
 /** 更新远端会话动态技能开关并返回最新生效快照。 @internal */

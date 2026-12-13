@@ -12,11 +12,14 @@ import type { DirectoryEntry__Output } from '../gen/verdor/core/v1/DirectoryEntr
 import type { DiscardWorkspaceFilesResponse__Output } from '../gen/verdor/core/v1/DiscardWorkspaceFilesResponse';
 import type { GetFileDiffResponse__Output } from '../gen/verdor/core/v1/GetFileDiffResponse';
 import type { GetGitStatusResponse__Output } from '../gen/verdor/core/v1/GetGitStatusResponse';
+import type { ImportSkillResponse__Output } from '../gen/verdor/core/v1/ImportSkillResponse';
 import type { ListDirectoryResponse__Output } from '../gen/verdor/core/v1/ListDirectoryResponse';
+import type { LocalSkillCandidate, LocalSkillCandidate__Output } from '../gen/verdor/core/v1/LocalSkillCandidate';
 import type { MentionCandidate__Output } from '../gen/verdor/core/v1/MentionCandidate';
 import type { ReadExternalFileResponse__Output } from '../gen/verdor/core/v1/ReadExternalFileResponse';
 import type { ReadSkillContentResponse__Output } from '../gen/verdor/core/v1/ReadSkillContentResponse';
 import type { ReadWorkspaceFileResponse__Output } from '../gen/verdor/core/v1/ReadWorkspaceFileResponse';
+import type { ScanLocalSkillsResponse__Output } from '../gen/verdor/core/v1/ScanLocalSkillsResponse';
 import type { SkillInfo, SkillInfo__Output } from '../gen/verdor/core/v1/SkillInfo';
 import type { SlashCommandInfo__Output } from '../gen/verdor/core/v1/SlashCommandInfo';
 import type { StageWorkspaceFilesResponse__Output } from '../gen/verdor/core/v1/StageWorkspaceFilesResponse';
@@ -36,11 +39,15 @@ export type {
   DiscardWorkspaceFilesResponse__Output,
   GetFileDiffResponse__Output,
   GetGitStatusResponse__Output,
+  ImportSkillResponse__Output,
   ListDirectoryResponse__Output,
+  LocalSkillCandidate,
+  LocalSkillCandidate__Output,
   MentionCandidate__Output,
   ReadExternalFileResponse__Output,
   ReadSkillContentResponse__Output,
   ReadWorkspaceFileResponse__Output,
+  ScanLocalSkillsResponse__Output,
   SkillInfo,
   SkillInfo__Output,
   SlashCommandInfo__Output,
@@ -321,4 +328,125 @@ export function normalizeSkillList(
     return [];
   }
   return rawList.map((item) => normalizeSkillInfo(item));
+}
+
+// ==============================
+// 本机技能扫描与安全导入 DTO 及归一化（design/0037）
+// ==============================
+
+/** 扫描本机未托管技能候选目录的请求参数（`design/0037`）。 */
+export interface ScanLocalSkillsInput {
+  /** 可选工作区根目录绝对路径（附带扫描工作区内 `.agents/skills` 等目录）。 */
+  readonly workspaceRoot?: string;
+}
+
+/** 本机扫描发现的单条 `SKILL.md` 技能候选摘要。 */
+export interface LocalSkillCandidateDto {
+  /** 技能目录标识（slug）。 */
+  readonly slug: string;
+  /** 技能展示名称。 */
+  readonly name: string;
+  /** 技能简介说明。 */
+  readonly description: string;
+  /** 技能所在本地目录或 `SKILL.md` 绝对路径。 */
+  readonly sourcePath: string;
+  /** 发现来源生态标识（如 `"agents"` | `"claude"` | `"codex"` | `"workspace"`）。 */
+  readonly sourceOrigin: string;
+  /** 是否已被幽篁托管目录接管。 */
+  readonly alreadyManaged: boolean;
+  /** 是否包含同级 `references/` 参考文档。 */
+  readonly hasReferences: boolean;
+}
+
+/** 本机技能扫描响应载荷（已对 `candidates` 空数组做 Connect-Web 归一化）。 */
+export interface ScanLocalSkillsResult {
+  /** 扫描发现的候选技能列表。 */
+  readonly candidates: readonly LocalSkillCandidateDto[];
+  /** 旧版守护进程不支持该 RPC 时的温和降级标记。 */
+  readonly unimplemented?: boolean;
+}
+
+/** 从 Git 仓库或本地目录安全导入托管技能的请求参数（`design/0037`）。 */
+export interface ImportSkillInput {
+  /** 导入来源类型：`"git"` 或 `"local"`。 */
+  readonly sourceKind: 'git' | 'local';
+  /** Git 仓库 URL 或本地技能目录路径。 */
+  readonly sourceUri: string;
+  /** 目标托管作用域：`"global"`（全局）或 `"workspace"`（当前工作区）。 */
+  readonly targetScope?: 'global' | 'workspace';
+  /** 目标工作区根目录路径（`targetScope === 'workspace'` 时必填）。 */
+  readonly workspaceRoot?: string;
+  /** 目标 slug 已存在时是否允许原子覆盖。 */
+  readonly overwrite?: boolean;
+  /** 可选自定义目标目录 slug（留空由守护进程从来源推导）。 */
+  readonly slug?: string;
+}
+
+/** 导入托管技能后的安全响应载荷。 */
+export interface ImportSkillResult {
+  /** 导入完成后的技能元信息快照；若服务端未回传则为 `null`。 */
+  readonly skill: SkillInfo__Output | null;
+  /** 实际落盘的托管目录绝对路径。 */
+  readonly installedPath: string;
+  /** 本次导入是否覆盖了既有同名托管技能。 */
+  readonly overwritten: boolean;
+}
+
+/**
+ * 将单条原始本机技能候选归一化为字段齐备的 {@link LocalSkillCandidateDto}。
+ *
+ * @remarks
+ * 兼容 Proto3 JSON（Connect-Web）省略默认 `false` 布尔值与空字符串的序列化行为（`incidents/0004`）。
+ */
+export function normalizeLocalSkillCandidate(
+  raw: Partial<LocalSkillCandidate> | Partial<LocalSkillCandidate__Output> | Record<string, unknown> | null | undefined,
+): LocalSkillCandidateDto {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const slug = typeof r.slug === 'string' ? r.slug : '';
+  return {
+    slug,
+    name: typeof r.name === 'string' && r.name ? r.name : slug,
+    description: typeof r.description === 'string' ? r.description : '',
+    sourcePath: typeof r.sourcePath === 'string' ? r.sourcePath : '',
+    sourceOrigin: typeof r.sourceOrigin === 'string' ? r.sourceOrigin : '',
+    alreadyManaged: Boolean(r.alreadyManaged),
+    hasReferences: Boolean(r.hasReferences),
+  };
+}
+
+/**
+ * 将原始 `ScanLocalSkillsResponse` 归一化为 {@link ScanLocalSkillsResult}。
+ *
+ * @remarks
+ * 严格遵循 `incidents/0004` 防回归约束：Connect-Web JSON 省略空 `repeated candidates` 字段时，
+ * 必须回退为空数组 `[]` 而非 `undefined`。
+ */
+export function normalizeScanLocalSkillsResponse(
+  raw?: Partial<ScanLocalSkillsResponse__Output> | { candidates?: unknown; unimplemented?: boolean } | null,
+): ScanLocalSkillsResult {
+  const rawCandidates = raw && typeof raw === 'object' ? (raw as { candidates?: unknown }).candidates : undefined;
+  const unimplemented =
+    raw && typeof raw === 'object' && 'unimplemented' in raw
+      ? Boolean((raw as { unimplemented?: boolean }).unimplemented)
+      : false;
+  return {
+    candidates: Array.isArray(rawCandidates)
+      ? rawCandidates.map((item) => normalizeLocalSkillCandidate(item as Record<string, unknown>))
+      : [],
+    ...(unimplemented ? { unimplemented: true } : {}),
+  };
+}
+
+/**
+ * 将原始 `ImportSkillResponse` 归一化为 {@link ImportSkillResult}。
+ */
+export function normalizeImportSkillResponse(
+  raw?: Partial<ImportSkillResponse__Output> | Record<string, unknown> | null,
+): ImportSkillResult {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  return {
+    skill: r.skill && typeof r.skill === 'object' ? normalizeSkillInfo(r.skill as Partial<SkillInfo>) : null,
+    installedPath: typeof r.installedPath === 'string' ? r.installedPath : '',
+    overwritten: Boolean(r.overwritten),
+  };
 }

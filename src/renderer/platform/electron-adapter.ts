@@ -21,6 +21,8 @@ import type {
 import {
   DEFAULT_PROVIDER_PRESETS,
   createUnimplementedResolveModelMetadataResponse,
+  normalizeImportSkillResponse,
+  normalizeScanLocalSkillsResponse,
   normalizeSkillList,
   normalizeWarmupHarnessResponse,
   type BackgroundTaskSummary__Output,
@@ -77,6 +79,8 @@ import {
   GetConfigSummaryResponse__Output,
   type ExternalPluginInspectionDto,
   type GetMarketItemInput,
+  type ImportSkillInput,
+  type ImportSkillResult,
   type InspectExternalPluginInput,
   type InspectMarketItemInput,
   type InstallExternalPluginInput,
@@ -95,6 +99,8 @@ import {
   type RemoveMarketSourceResult,
   type ScanLocalExternalPluginsInput,
   type ScanLocalExternalPluginsResult,
+  type ScanLocalSkillsInput,
+  type ScanLocalSkillsResult,
   type SearchMarketInput,
   type SearchMarketResult,
   type SetMcpServerEnabledInput,
@@ -824,6 +830,24 @@ export class ElectronIpcAdapter implements VerdorClient {
       return Promise.reject(new Error('UNIMPLEMENTED: WorkspaceService.ReadSkillContent'));
     }
     return this.bridge.readSkillContent(req);
+  }
+
+  /** 只读扫描本机与工作区未托管的 `SKILL.md` 技能候选列表。 */
+  async scanLocalSkills(req?: ScanLocalSkillsInput): Promise<ScanLocalSkillsResult> {
+    if (typeof this.bridge.scanLocalSkills !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: WorkspaceService.ScanLocalSkills'));
+    }
+    const res = await this.bridge.scanLocalSkills(req);
+    return normalizeScanLocalSkillsResponse(res);
+  }
+
+  /** 从 Git 仓库或本地目录安全导入托管技能。 */
+  async importSkill(req: ImportSkillInput): Promise<ImportSkillResult> {
+    if (typeof this.bridge.importSkill !== 'function') {
+      return Promise.reject(new Error('UNIMPLEMENTED: WorkspaceService.ImportSkill'));
+    }
+    const res = await this.bridge.importSkill(req);
+    return normalizeImportSkillResponse(res);
   }
 
   /** 获取严格脱敏后的守护进程全局配置摘要。 */
