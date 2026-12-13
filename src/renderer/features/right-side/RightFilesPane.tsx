@@ -932,7 +932,12 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
             {flat ? (
               <div className="min-h-0 flex-1 overflow-auto">
                 {searchError !== null && (
-                  <FileLoadError operation="search" message={searchError} onRetry={() => setSearchAttempt((id) => id + 1)} />
+                  <FileLoadError
+                    centered={foundEntries.length === 0}
+                    operation="search"
+                    message={searchError}
+                    onRetry={() => setSearchAttempt((id) => id + 1)}
+                  />
                 )}
                 {searching && !foundEntries.length && (
                   <p className="p-3 text-xs text-muted-foreground">正在搜索文件…</p>
@@ -1019,15 +1024,24 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
                   );
                 })}
               </div>
-            ) : (
-              <>
-                {treeError !== undefined && (
-                  <FileLoadError operation="tree" message={treeError} onRetry={() => setTreeErrors({})} />
-                )}
-                {treeError === undefined && !isMultiMount && singleDirectories['']?.length === 0 && (
-                  <p className="p-3 text-xs text-muted-foreground">工作区没有文件</p>
-                )}
-                <FileTree
+            ) : (() => {
+              const activeDirs = isMultiMount ? multiDirectories : singleDirectories;
+              const hasAnyTreeItems = Object.values(activeDirs).some((entries) => entries.length > 0);
+              return (
+                <>
+                  {treeError !== undefined && (
+                    <FileLoadError
+                      centered={!hasAnyTreeItems}
+                      operation="tree"
+                      message={treeError}
+                      onRetry={() => setTreeErrors({})}
+                    />
+                  )}
+                  {treeError === undefined && !isMultiMount && singleDirectories['']?.length === 0 && (
+                    <p className="p-3 text-xs text-muted-foreground">工作区没有文件</p>
+                  )}
+                  {treeError === undefined || hasAnyTreeItems ? (
+                    <FileTree
                   key={isMultiMount ? `multi::${activeRootsKey}` : root}
                   directories={isMultiMount ? multiDirectories : singleDirectories}
                   expanded={isMultiMount ? multiExpanded : expanded}
@@ -1111,8 +1125,10 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
                     return renderQuote(entry);
                   }}
                 />
-              </>
-            )}
+                  ) : null}
+                </>
+              );
+            })()}
           </>
         )}
       </div>

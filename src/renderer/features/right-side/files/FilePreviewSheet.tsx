@@ -821,14 +821,14 @@ export function FilePreviewSheet({
             label={currentMode === 'diff' ? '正在读取差异…' : '正在读取文件…'}
           />
         ) : currentMode === 'diff' ? (
-          diffError !== null && !diff ? <FileLoadError operation="diff" message={diffError} onRetry={() => setDiffAttempt((id) => id + 1)} />
+          diffError !== null && !diff ? <FileLoadError centered operation="diff" message={diffError} onRetry={() => setDiffAttempt((id) => id + 1)} />
             : !diff ? <SheetContentLoading variant="diff" label="正在读取差异…" />
             : diff.isBinary ? <p className="p-3 text-sm">不支持的文件属性 · 二进制文件</p>
             : <><DiffViewer filePath={path} diff={diff.unifiedDiff} hideHeader />
               {diff.truncated && <p className="p-3 text-xs text-muted-foreground">差异已截断</p>}</>
         ) : (
           <>
-            {error && !error.append && <FileLoadError operation="preview" message={error.message} onRetry={retry} />}
+            {error && !error.append && <FileLoadError centered operation="preview" message={error.message} onRetry={retry} />}
             {!preview && !error && (
               unsupported ? (
                 <p className="p-3 text-sm text-muted-foreground">
