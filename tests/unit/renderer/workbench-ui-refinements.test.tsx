@@ -191,6 +191,9 @@ function makeSession(overrides: Partial<SessionSummary__Output> = {}): SessionSu
     archiveWorktreeState: 'ARCHIVE_WORKTREE_STATE_UNSPECIFIED',
     forkedFromSessionId: '',
     providerId: '',
+    controlMode: 'SESSION_CONTROL_MODE_UNSPECIFIED',
+    spawnedBySessionId: '',
+    controlUpdatedUnixMs: '0',
     ...overrides,
   };
 }
@@ -1008,6 +1011,10 @@ describe('DESIGN.md §8 workbench UI refinements', () => {
       subagentTitle: '',
       elicitationId: '',
       elicitationUrl: '',
+      originHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
+      originModelId: '',
+      originTitle: '',
+      decisionContext: '',
     };
     const shortHtml = renderToStaticMarkup(
       <ApprovalDock approvals={[shortApproval]} variant="rim" enableShortcuts={false} />,

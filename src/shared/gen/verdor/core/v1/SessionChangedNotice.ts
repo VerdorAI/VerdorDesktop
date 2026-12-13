@@ -9,6 +9,7 @@ export interface SessionChangedNotice {
   'title'?: (string);
   'turnStatus'?: (_verdor_core_v1_TurnStatus);
   'latestSeq'?: (number | string | Long);
+  'spawnedBySessionId'?: (string);
 }
 
 export interface SessionChangedNotice__Output {
@@ -17,4 +18,5 @@ export interface SessionChangedNotice__Output {
   'title': (string);
   'turnStatus': (_verdor_core_v1_TurnStatus__Output);
   'latestSeq': (string);
+  'spawnedBySessionId': (string);
 }

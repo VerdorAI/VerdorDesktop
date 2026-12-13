@@ -137,6 +137,7 @@ export interface ProtoGrpcType {
         SessionChangedNotice: MessageTypeDefinition
         SessionConfigChoice: MessageTypeDefinition
         SessionConfigOption: MessageTypeDefinition
+        SessionControlMode: EnumTypeDefinition
         SetPluginTrustRequest: MessageTypeDefinition
         SetPluginTrustResponse: MessageTypeDefinition
         SlashCommandInfo: MessageTypeDefinition

@@ -2,6 +2,7 @@
 
 import type { HarnessKind as _verdor_core_v1_HarnessKind, HarnessKind__Output as _verdor_core_v1_HarnessKind__Output } from '../../../verdor/core/v1/HarnessKind';
 import type { WorktreeMode as _verdor_core_v1_WorktreeMode, WorktreeMode__Output as _verdor_core_v1_WorktreeMode__Output } from '../../../verdor/core/v1/WorktreeMode';
+import type { SessionControlMode as _verdor_core_v1_SessionControlMode, SessionControlMode__Output as _verdor_core_v1_SessionControlMode__Output } from '../../../verdor/core/v1/SessionControlMode';
 
 export interface CreateSessionRequest {
   'workspaceRoot'?: (string);
@@ -16,6 +17,9 @@ export interface CreateSessionRequest {
   'repoIds'?: (string)[];
   'parentSessionId'?: (string);
   'spawnPurpose'?: (string);
+  'initialControlMode'?: (_verdor_core_v1_SessionControlMode);
+  'spawnedBySessionId'?: (string);
+  'handoverToUserAfterFirstTurn'?: (boolean);
   'providerId'?: (string);
 }
 
@@ -32,5 +36,8 @@ export interface CreateSessionRequest__Output {
   'repoIds': (string)[];
   'parentSessionId': (string);
   'spawnPurpose': (string);
+  'initialControlMode': (_verdor_core_v1_SessionControlMode__Output);
+  'spawnedBySessionId': (string);
+  'handoverToUserAfterFirstTurn': (boolean);
   'providerId': (string);
 }

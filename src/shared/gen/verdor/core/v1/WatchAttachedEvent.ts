@@ -7,6 +7,7 @@ import type { PendingApproval as _verdor_core_v1_PendingApproval, PendingApprova
 import type { SessionConfigOption as _verdor_core_v1_SessionConfigOption, SessionConfigOption__Output as _verdor_core_v1_SessionConfigOption__Output } from '../../../verdor/core/v1/SessionConfigOption';
 import type { ExternalSubagentSnapshot as _verdor_core_v1_ExternalSubagentSnapshot, ExternalSubagentSnapshot__Output as _verdor_core_v1_ExternalSubagentSnapshot__Output } from '../../../verdor/core/v1/ExternalSubagentSnapshot';
 import type { SlashCommandInfo as _verdor_core_v1_SlashCommandInfo, SlashCommandInfo__Output as _verdor_core_v1_SlashCommandInfo__Output } from '../../../verdor/core/v1/SlashCommandInfo';
+import type { SessionControlMode as _verdor_core_v1_SessionControlMode, SessionControlMode__Output as _verdor_core_v1_SessionControlMode__Output } from '../../../verdor/core/v1/SessionControlMode';
 import type { QueueUpdatedEvent as _verdor_core_v1_QueueUpdatedEvent, QueueUpdatedEvent__Output as _verdor_core_v1_QueueUpdatedEvent__Output } from '../../../verdor/core/v1/QueueUpdatedEvent';
 import type { Long } from '@grpc/proto-loader';
 
@@ -22,6 +23,7 @@ export interface WatchAttachedEvent {
   'configOptions'?: (_verdor_core_v1_SessionConfigOption)[];
   'externalSubagents'?: (_verdor_core_v1_ExternalSubagentSnapshot)[];
   'availableCommands'?: (_verdor_core_v1_SlashCommandInfo)[];
+  'controlMode'?: (_verdor_core_v1_SessionControlMode);
   'providerId'?: (string);
   'deliveryQueue'?: (_verdor_core_v1_QueueUpdatedEvent | null);
 }
@@ -38,6 +40,7 @@ export interface WatchAttachedEvent__Output {
   'configOptions': (_verdor_core_v1_SessionConfigOption__Output)[];
   'externalSubagents': (_verdor_core_v1_ExternalSubagentSnapshot__Output)[];
   'availableCommands': (_verdor_core_v1_SlashCommandInfo__Output)[];
+  'controlMode': (_verdor_core_v1_SessionControlMode__Output);
   'providerId': (string);
   'deliveryQueue': (_verdor_core_v1_QueueUpdatedEvent__Output | null);
 }

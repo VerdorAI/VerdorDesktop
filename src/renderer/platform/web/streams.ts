@@ -1350,6 +1350,7 @@ const SESSION_EVENT_MAPPINGS: ReadonlyArray<
   ['availableCommandsUpdated', 'available_commands_updated'],
   ['sessionRolledBack', 'session_rolled_back'],
   ['sessionRedone', 'session_redone'],
+  ['controlChanged', 'control_changed'],
 ];
 
 /**
@@ -1418,6 +1419,7 @@ export function normalizeSessionServerFrame(
           availableCommands: normalizeSlashCommands(
             wa.availableCommands ?? wa.available_commands,
           ),
+          controlMode: wa.controlMode ?? wa.control_mode ?? 'SESSION_CONTROL_MODE_UNSPECIFIED',
           providerId: String(wa.providerId ?? wa.provider_id ?? ''),
         };
       } else if (camelKey === 'subagentUpdated') {
@@ -1480,6 +1482,14 @@ export function normalizeSessionServerFrame(
           redoCount: Number(rd.redoCount ?? rd.redo_count ?? 0) || 0,
           mode: rd.mode ?? 'ROLLBACK_MODE_UNSPECIFIED',
           restoredFilesCount: Number(rd.restoredFilesCount ?? rd.restored_files_count ?? 0) || 0,
+        };
+      } else if (camelKey === 'controlChanged') {
+        const cc = val as Record<string, unknown>;
+        normalized.controlChanged = {
+          previousMode: cc.previousMode ?? cc.previous_mode ?? 'SESSION_CONTROL_MODE_UNSPECIFIED',
+          currentMode: cc.currentMode ?? cc.current_mode ?? 'SESSION_CONTROL_MODE_UNSPECIFIED',
+          changedByClientId: String(cc.changedByClientId ?? cc.changed_by_client_id ?? ''),
+          handbackSummary: String(cc.handbackSummary ?? cc.handback_summary ?? ''),
         };
       } else if (camelKey === 'configOptionsUpdated') {
         const updatedObj = val as Record<string, unknown>;
@@ -1625,6 +1635,7 @@ export function normalizeNoticeFrame(
         normalized.sessionChanged = {
           ...changed,
           sessionId: String(changed.sessionId ?? changed.session_id ?? ''),
+          spawnedBySessionId: String(changed.spawnedBySessionId ?? changed.spawned_by_session_id ?? ''),
         };
       } else if (camelKey === 'subSessionChanged') {
         const sub = val as Record<string, unknown>;
@@ -1634,6 +1645,9 @@ export function normalizeNoticeFrame(
           action: String(sub.action ?? ''),
           subsessionState: String(sub.subsessionState ?? sub.subsession_state ?? ''),
           title: String(sub.title ?? ''),
+          controlMode: sub.controlMode ?? sub.control_mode ?? 'SESSION_CONTROL_MODE_UNSPECIFIED',
+          harnessKind: sub.harnessKind ?? sub.harness_kind ?? 'HARNESS_KIND_UNSPECIFIED',
+          modelId: String(sub.modelId ?? sub.model_id ?? ''),
         };
       } else if (camelKey === 'approvalPending') {
         const ap = val as Record<string, unknown>;
@@ -1649,6 +1663,10 @@ export function normalizeNoticeFrame(
           subagentId: String(ap.subagentId ?? ap.subagent_id ?? ''),
           subagentTitle: String(ap.subagentTitle ?? ap.subagent_title ?? ''),
           interactionKind: String(ap.interactionKind ?? ap.interaction_kind ?? ''),
+          originHarnessKind: ap.originHarnessKind ?? ap.origin_harness_kind ?? 'HARNESS_KIND_UNSPECIFIED',
+          originModelId: String(ap.originModelId ?? ap.origin_model_id ?? ''),
+          originTitle: String(ap.originTitle ?? ap.origin_title ?? ''),
+          decisionContext: String(ap.decisionContext ?? ap.decision_context ?? ''),
         };
       } else if (camelKey === 'approvalResolved') {
         const ar = val as Record<string, unknown>;

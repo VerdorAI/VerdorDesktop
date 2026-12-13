@@ -97,6 +97,9 @@ function makeParentSession(overrides: Partial<SessionSummary__Output> = {}): Ses
     archiveWorktreeState: 'ARCHIVE_WORKTREE_STATE_UNSPECIFIED',
     forkedFromSessionId: '',
     providerId: '',
+    controlMode: 'SESSION_CONTROL_MODE_UNSPECIFIED',
+    spawnedBySessionId: '',
+    controlUpdatedUnixMs: '0',
     ...overrides,
   };
 }
@@ -588,6 +591,10 @@ describe('ACP SubAgent 分类、状态归约、时间线与实况看板协同', 
       subagentTitle: '代码库调研员',
       elicitationId: '',
       elicitationUrl: '',
+      originHarnessKind: 'HARNESS_KIND_UNSPECIFIED' as const,
+      originModelId: '',
+      originTitle: '',
+      decisionContext: '',
     };
 
     const mainView = {
@@ -650,7 +657,7 @@ describe('ACP SubAgent 分类、状态归约、时间线与实况看板协同', 
     expect(subagentHtml).not.toContain('data-slot="approval-panel"');
     expect(subagentHtml).toContain('前往主对话审批');
 
-    // 3. SubSession 会话视图绝不渲染审批卡，仅在输入舱顶沿 DockedRim 展示前往主对话审批引导条（绝不插进时间轴正文）
+    // 3. SubSession 会话视图绝不渲染审批卡，默认 AI_MANAGED 态卸载 ComposerBar 并由 SubSessionManagedBar 展示前往主对话引导条（绝不插进时间轴正文）
     const subSessionView = {
       ...createEmptySessionViewState(),
       session: makeParentSession({
@@ -686,9 +693,10 @@ describe('ACP SubAgent 分类、状态归约、时间线与实况看板协同', 
       React.createElement(SessionChatPage, { sessionId: 'sess-child-1' }),
     );
     expect(subSessionPageHtml).not.toContain('data-slot="approval-panel"');
-    expect(subSessionPageHtml).toContain('data-slot="composer-work-rim-slot"');
+    expect(subSessionPageHtml).not.toContain('data-slot="composer-work-rim-slot"');
+    expect(subSessionPageHtml).toContain('data-slot="subsession-managed-bar"');
     expect(subSessionPageHtml).toContain('data-slot="subsession-approval-redirect-banner"');
-    expect(subSessionPageHtml).toContain('前往主对话审批');
+    expect(subSessionPageHtml).toContain('前往主对话');
 
     // 4. 主会话自身普通工具审批也全部收敛到 ComposerBar 顶沿 DockedRim 托盘，绝不内联插入对话时间轴正文
     const mainSelfApproval: typeof subApproval = {
@@ -809,7 +817,7 @@ describe('ACP SubAgent 分类、状态归约、时间线与实况看板协同', 
       }),
     );
     expect(boardHtml).toContain('重构路由模块');
-    expect(boardHtml).toContain('子会话 · 隔离工作树');
+    expect(boardHtml).toContain('协作任务 · 隔离工作树');
     expect(boardHtml).toContain('data-subsession-id="sess-child-spawn-1"');
   });
 

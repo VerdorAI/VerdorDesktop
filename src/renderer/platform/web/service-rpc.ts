@@ -669,6 +669,18 @@ export async function sendSessionCommandViaConnect(
       subagentId: req.cancelSubagent.subagentId,
     };
   }
+  if (req.takeoverSession) {
+    payload.takeoverSession = {
+      interruptActiveTurn: Boolean(req.takeoverSession.interruptActiveTurn),
+      reason: req.takeoverSession.reason ?? '',
+    };
+  }
+  if (req.releaseSessionControl) {
+    payload.releaseSessionControl = {
+      interruptIfRunning: Boolean(req.releaseSessionControl.interruptIfRunning),
+      handbackNote: req.releaseSessionControl.handbackNote ?? '',
+    };
+  }
   const res = await invokeConnectUnary<typeof payload, Partial<SendSessionCommandResponse__Output>>(
     endpoint,
     'verdor.core.v1.SessionService',

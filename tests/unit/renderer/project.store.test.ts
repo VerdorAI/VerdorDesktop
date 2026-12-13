@@ -105,6 +105,9 @@ function makeSession(
     archiveWorktreeState: overrides.archiveWorktreeState ?? 'ARCHIVE_WORKTREE_STATE_UNSPECIFIED',
     forkedFromSessionId: overrides.forkedFromSessionId ?? '',
     providerId: overrides.providerId ?? '',
+    controlMode: overrides.controlMode ?? 'SESSION_CONTROL_MODE_UNSPECIFIED',
+    spawnedBySessionId: overrides.spawnedBySessionId ?? '',
+    controlUpdatedUnixMs: overrides.controlUpdatedUnixMs ?? '0',
   };
 }
 

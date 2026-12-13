@@ -8,6 +8,7 @@ import type { ProjectMount as _verdor_core_v1_ProjectMount, ProjectMount__Output
 import type { SessionConfigOption as _verdor_core_v1_SessionConfigOption, SessionConfigOption__Output as _verdor_core_v1_SessionConfigOption__Output } from '../../../verdor/core/v1/SessionConfigOption';
 import type { SessionTagBinding as _verdor_core_v1_SessionTagBinding, SessionTagBinding__Output as _verdor_core_v1_SessionTagBinding__Output } from '../../../verdor/core/v1/SessionTagBinding';
 import type { ArchiveWorktreeState as _verdor_core_v1_ArchiveWorktreeState, ArchiveWorktreeState__Output as _verdor_core_v1_ArchiveWorktreeState__Output } from '../../../verdor/core/v1/ArchiveWorktreeState';
+import type { SessionControlMode as _verdor_core_v1_SessionControlMode, SessionControlMode__Output as _verdor_core_v1_SessionControlMode__Output } from '../../../verdor/core/v1/SessionControlMode';
 import type { Long } from '@grpc/proto-loader';
 
 export interface SessionSummary {
@@ -47,6 +48,9 @@ export interface SessionSummary {
   'hasArchiveSnapshot'?: (boolean);
   'archiveWorktreeState'?: (_verdor_core_v1_ArchiveWorktreeState);
   'providerId'?: (string);
+  'controlMode'?: (_verdor_core_v1_SessionControlMode);
+  'spawnedBySessionId'?: (string);
+  'controlUpdatedUnixMs'?: (number | string | Long);
 }
 
 export interface SessionSummary__Output {
@@ -86,4 +90,7 @@ export interface SessionSummary__Output {
   'hasArchiveSnapshot': (boolean);
   'archiveWorktreeState': (_verdor_core_v1_ArchiveWorktreeState__Output);
   'providerId': (string);
+  'controlMode': (_verdor_core_v1_SessionControlMode__Output);
+  'spawnedBySessionId': (string);
+  'controlUpdatedUnixMs': (string);
 }

@@ -1,0 +1,20 @@
+// Original file: proto/verdor/core/v1/common.proto
+
+export const SessionControlMode = {
+  SESSION_CONTROL_MODE_UNSPECIFIED: 'SESSION_CONTROL_MODE_UNSPECIFIED',
+  SESSION_CONTROL_MODE_USER_STANDARD: 'SESSION_CONTROL_MODE_USER_STANDARD',
+  SESSION_CONTROL_MODE_AI_MANAGED: 'SESSION_CONTROL_MODE_AI_MANAGED',
+  SESSION_CONTROL_MODE_USER_TAKEN_OVER: 'SESSION_CONTROL_MODE_USER_TAKEN_OVER',
+} as const;
+
+export type SessionControlMode =
+  | 'SESSION_CONTROL_MODE_UNSPECIFIED'
+  | 0
+  | 'SESSION_CONTROL_MODE_USER_STANDARD'
+  | 1
+  | 'SESSION_CONTROL_MODE_AI_MANAGED'
+  | 2
+  | 'SESSION_CONTROL_MODE_USER_TAKEN_OVER'
+  | 3
+
+export type SessionControlMode__Output = typeof SessionControlMode[keyof typeof SessionControlMode]

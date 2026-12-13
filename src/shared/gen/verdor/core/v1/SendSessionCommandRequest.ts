@@ -10,6 +10,8 @@ import type { SetSessionConfigOptionCommand as _verdor_core_v1_SetSessionConfigO
 import type { ClearQueueCommand as _verdor_core_v1_ClearQueueCommand, ClearQueueCommand__Output as _verdor_core_v1_ClearQueueCommand__Output } from '../../../verdor/core/v1/ClearQueueCommand';
 import type { CancelSubagentCommand as _verdor_core_v1_CancelSubagentCommand, CancelSubagentCommand__Output as _verdor_core_v1_CancelSubagentCommand__Output } from '../../../verdor/core/v1/CancelSubagentCommand';
 import type { ManageDeliveryCommand as _verdor_core_v1_ManageDeliveryCommand, ManageDeliveryCommand__Output as _verdor_core_v1_ManageDeliveryCommand__Output } from '../../../verdor/core/v1/ManageDeliveryCommand';
+import type { TakeoverSessionCommand as _verdor_core_v1_TakeoverSessionCommand, TakeoverSessionCommand__Output as _verdor_core_v1_TakeoverSessionCommand__Output } from '../../../verdor/core/v1/TakeoverSessionCommand';
+import type { ReleaseSessionControlCommand as _verdor_core_v1_ReleaseSessionControlCommand, ReleaseSessionControlCommand__Output as _verdor_core_v1_ReleaseSessionControlCommand__Output } from '../../../verdor/core/v1/ReleaseSessionControlCommand';
 
 export interface SendSessionCommandRequest {
   'sessionId'?: (string);
@@ -24,7 +26,9 @@ export interface SendSessionCommandRequest {
   'clearQueue'?: (_verdor_core_v1_ClearQueueCommand | null);
   'cancelSubagent'?: (_verdor_core_v1_CancelSubagentCommand | null);
   'manageDelivery'?: (_verdor_core_v1_ManageDeliveryCommand | null);
-  'command'?: "submitTurn"|"steer"|"followUp"|"interrupt"|"resolveApproval"|"slashCommand"|"setConfigOption"|"clearQueue"|"cancelSubagent"|"manageDelivery";
+  'takeoverSession'?: (_verdor_core_v1_TakeoverSessionCommand | null);
+  'releaseSessionControl'?: (_verdor_core_v1_ReleaseSessionControlCommand | null);
+  'command'?: "submitTurn"|"steer"|"followUp"|"interrupt"|"resolveApproval"|"slashCommand"|"setConfigOption"|"clearQueue"|"cancelSubagent"|"manageDelivery"|"takeoverSession"|"releaseSessionControl";
 }
 
 export interface SendSessionCommandRequest__Output {
@@ -40,5 +44,7 @@ export interface SendSessionCommandRequest__Output {
   'clearQueue'?: (_verdor_core_v1_ClearQueueCommand__Output | null);
   'cancelSubagent'?: (_verdor_core_v1_CancelSubagentCommand__Output | null);
   'manageDelivery'?: (_verdor_core_v1_ManageDeliveryCommand__Output | null);
-  'command'?: "submitTurn"|"steer"|"followUp"|"interrupt"|"resolveApproval"|"slashCommand"|"setConfigOption"|"clearQueue"|"cancelSubagent"|"manageDelivery";
+  'takeoverSession'?: (_verdor_core_v1_TakeoverSessionCommand__Output | null);
+  'releaseSessionControl'?: (_verdor_core_v1_ReleaseSessionControlCommand__Output | null);
+  'command'?: "submitTurn"|"steer"|"followUp"|"interrupt"|"resolveApproval"|"slashCommand"|"setConfigOption"|"clearQueue"|"cancelSubagent"|"manageDelivery"|"takeoverSession"|"releaseSessionControl";
 }

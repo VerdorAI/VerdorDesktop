@@ -252,6 +252,10 @@ describe('BUG 0012: AskUserQuestion / ask_question 交互问答解析与渲染',
       subagentTitle: '',
       elicitationId: '',
       elicitationUrl: '',
+      originHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
+      originModelId: '',
+      originTitle: '',
+      decisionContext: '',
     };
     expect(parseAskUserQuestionApproval(approval)).not.toBeNull();
 

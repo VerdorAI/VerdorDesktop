@@ -119,6 +119,7 @@ export interface ProtoGrpcType {
         RegisterRepoRequest: MessageTypeDefinition
         RegisterRepoResponse: MessageTypeDefinition
         RegisteredRepo: MessageTypeDefinition
+        ReleaseSessionControlCommand: MessageTypeDefinition
         RequestedModel: MessageTypeDefinition
         ResolveApprovalCommand: MessageTypeDefinition
         RollbackMode: EnumTypeDefinition
@@ -132,6 +133,8 @@ export interface ProtoGrpcType {
         SessionArchiveSnapshot: MessageTypeDefinition
         SessionConfigChoice: MessageTypeDefinition
         SessionConfigOption: MessageTypeDefinition
+        SessionControlChangedEvent: MessageTypeDefinition
+        SessionControlMode: EnumTypeDefinition
         SessionForkPoint: MessageTypeDefinition
         SessionHeartbeatEvent: MessageTypeDefinition
         SessionRecap: MessageTypeDefinition
@@ -159,6 +162,7 @@ export interface ProtoGrpcType {
         SwitchMountWorktreeResponse: MessageTypeDefinition
         SystemNoticeEvent: MessageTypeDefinition
         TagOrigin: EnumTypeDefinition
+        TakeoverSessionCommand: MessageTypeDefinition
         TaskScope: EnumTypeDefinition
         TaskStatus: EnumTypeDefinition
         TextContentBlock: MessageTypeDefinition

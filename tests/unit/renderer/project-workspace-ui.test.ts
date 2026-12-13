@@ -210,6 +210,10 @@ describe('Virtual Project Workspace UI components & route guards', () => {
       subagentTitle: '',
       elicitationId: '',
       elicitationUrl: '',
+      originHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
+      originModelId: '',
+      originTitle: '',
+      decisionContext: '',
     };
 
     const meta = parseProjectMountApproval(attachApproval, sampleRepos, sampleMounts);
@@ -390,6 +394,9 @@ describe('Virtual Project Workspace UI components & route guards', () => {
           archiveWorktreeState: 'ARCHIVE_WORKTREE_STATE_UNSPECIFIED',
           forkedFromSessionId: '',
           providerId: 'bamboo',
+          controlMode: 'SESSION_CONTROL_MODE_USER_STANDARD',
+          spawnedBySessionId: '',
+          controlUpdatedUnixMs: '0',
         },
       },
     });

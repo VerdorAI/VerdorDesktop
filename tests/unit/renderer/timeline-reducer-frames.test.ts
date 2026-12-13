@@ -334,6 +334,10 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
       subagentTitle: '',
       elicitationId: '',
       elicitationUrl: '',
+      originHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
+      originModelId: '',
+      originTitle: '',
+      decisionContext: '',
     };
 
     state = applySessionFrame(
@@ -462,6 +466,7 @@ describe('entities/timeline snapshot hydration & monotonic seq reducer', () => {
           configOptions: initialConfig,
           externalSubagents: [],
           availableCommands: [],
+          controlMode: 'SESSION_CONTROL_MODE_USER_STANDARD',
           providerId: '',
         },
       }),

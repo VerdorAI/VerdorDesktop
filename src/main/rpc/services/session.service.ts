@@ -511,6 +511,16 @@ export class SessionRpcService {
       payload.cancelSubagent = {
         subagentId: req.cancelSubagent.subagentId,
       };
+    } else if (req.takeoverSession) {
+      payload.takeoverSession = {
+        interruptActiveTurn: Boolean(req.takeoverSession.interruptActiveTurn),
+        reason: req.takeoverSession.reason ?? '',
+      };
+    } else if (req.releaseSessionControl) {
+      payload.releaseSessionControl = {
+        interruptIfRunning: Boolean(req.releaseSessionControl.interruptIfRunning),
+        handbackNote: req.releaseSessionControl.handbackNote ?? '',
+      };
     }
 
     return new Promise((resolve, reject) => {

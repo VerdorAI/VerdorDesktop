@@ -156,6 +156,10 @@ function makeApproval(
     subagentTitle: '',
     elicitationId: '',
     elicitationUrl: '',
+    originHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
+    originModelId: '',
+    originTitle: '',
+    decisionContext: '',
     ...overrides,
   };
 }

@@ -99,6 +99,9 @@ function makeVirtualSession(
     archiveWorktreeState: 'ARCHIVE_WORKTREE_STATE_UNSPECIFIED',
     forkedFromSessionId: '',
     providerId: '',
+    controlMode: 'SESSION_CONTROL_MODE_UNSPECIFIED',
+    spawnedBySessionId: '',
+    controlUpdatedUnixMs: '0',
     ...overrides,
   };
 }

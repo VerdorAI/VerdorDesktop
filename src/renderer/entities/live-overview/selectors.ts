@@ -50,6 +50,10 @@ export interface LiveSubAgentItem {
   readonly hint: string;
   readonly spawnPurpose?: string;
   readonly isSubSession?: boolean;
+  readonly harnessKind?: SessionSummary__Output['harnessKind'];
+  readonly providerId?: string;
+  readonly modelId?: string;
+  readonly controlMode?: SessionSummary__Output['controlMode'];
   readonly canCancel?: boolean;
   readonly activityCount?: number;
   readonly latestActivity?: string;
@@ -265,11 +269,15 @@ export function selectLiveOverviewSnapshot(input: LiveOverviewInput): LiveOvervi
       id: child.sessionId,
       sessionId: child.sessionId,
       kind: 'subsession',
-      role: child.title?.trim() || '子会话',
+      role: child.title?.trim() || '协作任务',
       status,
       hint: spawnPurpose || child.modelId || '',
       ...(spawnPurpose ? { spawnPurpose } : {}),
       isSubSession: true,
+      harnessKind: child.harnessKind,
+      providerId: child.providerId,
+      modelId: child.modelId,
+      controlMode: child.controlMode,
       elapsedLabel: createdMs > 0 ? durationLabel((isLive ? now : updatedMs) - createdMs) : '',
     });
   }

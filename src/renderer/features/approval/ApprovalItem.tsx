@@ -19,6 +19,7 @@ import {
 } from '@shared/types/index';
 import { AsyncActionButton } from '@/components/common/AsyncActionButton';
 import { ShortcutBadge } from '@/components/common/ShortcutBadge';
+import { HarnessBrandIcon } from '@/components/icons/HarnessBrandIcons';
 import { DockedRimRow } from '@/components/ui/docked-rim';
 import { StatusMicroBadge } from '@/components/ui/status-badge';
 import type { ApprovalResolvedBannerItem } from '@/entities/timeline/index';
@@ -160,13 +161,23 @@ export function ApprovalItem({
   }, [currentSession, originSessionId, subSessionsByParentId]);
 
   const originSessionLabel = React.useMemo(() => {
+    const directOriginTitle = (approval.originTitle || '').trim();
+    if (directOriginTitle) return directOriginTitle;
     if (!originSessionId) return '';
     const alias = localSessionAliases[originSessionId]?.trim();
     if (alias) return alias;
     const title = originSubSession?.title?.trim();
     if (title) return title;
     return originSessionId.slice(0, 8);
-  }, [localSessionAliases, originSessionId, originSubSession?.title]);
+  }, [approval.originTitle, localSessionAliases, originSessionId, originSubSession?.title]);
+
+  const originHarnessKind =
+    approval.originHarnessKind && approval.originHarnessKind !== 'HARNESS_KIND_UNSPECIFIED'
+      ? approval.originHarnessKind
+      : originSubSession?.harnessKind;
+  const originProviderId = originSubSession?.providerId || undefined;
+  const originModelId = (approval.originModelId || originSubSession?.modelId || '').trim();
+  const decisionContext = (approval.decisionContext || '').trim();
 
   const parentSession = React.useMemo(() => {
     const resolvedParentId = (
@@ -230,8 +241,8 @@ export function ApprovalItem({
       : '申请执行操作';
   const headerTitle = expandsParentScope
     ? mountApproval
-      ? '子会话申请越界挂载'
-      : '子会话越界权限申请'
+      ? '协作任务申请开启新项目'
+      : '协作任务越界权限申请'
     : mountApproval
       ? mountApproval.actionTitle
       : askQuestionMeta
@@ -618,7 +629,7 @@ export function ApprovalItem({
                 isRim ? 'h-7 text-[11.5px]' : 'h-8 text-[12.5px]',
               )}
             >
-              本会话始终允许
+              {isSubSessionApproval ? '本协作任务始终允许' : '本会话始终允许'}
             </AsyncActionButton>
           ) : null}
         </div>
@@ -662,10 +673,24 @@ export function ApprovalItem({
             {isSubSessionApproval ? (
               <span
                 data-slot="approval-subsession-badge"
-                className="inline-flex items-center gap-1 rounded-full bg-background/80 px-2 py-0.5 text-[11px] font-medium text-foreground"
+                className="inline-flex items-center gap-1.5 rounded-full bg-background/85 px-2 py-0.5 text-[11px] font-medium text-foreground"
               >
-                <GitBranch className="size-3 shrink-0 text-amber" strokeWidth={1.75} />
-                <span>来自子会话：{originSessionLabel || '子会话'}</span>
+                {originHarnessKind && originHarnessKind !== 'HARNESS_KIND_UNSPECIFIED' ? (
+                  <HarnessBrandIcon
+                    kind={originHarnessKind}
+                    providerId={originProviderId}
+                    size={13}
+                    className="shrink-0"
+                  />
+                ) : (
+                  <GitBranch className="size-3 shrink-0 text-amber" strokeWidth={1.75} />
+                )}
+                <span>协作任务：{originSessionLabel || '协作任务'}</span>
+                {originModelId ? (
+                  <span className="font-mono text-[10.5px] font-normal text-muted-foreground">
+                    · {originModelId}
+                  </span>
+                ) : null}
               </span>
             ) : isExternalSubagentApproval ? (
               <span
@@ -708,18 +733,27 @@ export function ApprovalItem({
         </DockedRimRow>
 
         <div data-slot="approval-panel" className="px-3.5 pb-2.5 pt-1 text-[12px]">
+          {isSubSessionApproval && decisionContext ? (
+            <div
+              data-slot="approval-decision-context"
+              className="mb-2 rounded-md border border-border/75 bg-muted/45 px-2.5 py-1.5 text-[11.5px] leading-relaxed text-foreground/90 select-text"
+            >
+              <span className="font-medium text-muted-foreground">当前进展：</span>
+              <span>{decisionContext}</span>
+            </div>
+          ) : null}
           {expandsParentScope ? (
             <div
               data-slot="approval-parent-sync-notice"
               className="mb-2 rounded-md border border-amber/35 bg-amber/10 px-2.5 py-1.5 text-[11.5px] leading-relaxed"
             >
               <p className="font-medium text-foreground">
-                批准后将同时为父会话与子会话开启此仓库挂载
+                批准后将同时为主对话与该协作任务开启此项目
                 {mountApproval?.repoDisplayName ? `（${mountApproval.repoDisplayName}）` : ''}
               </p>
               {syncScopeLabels.length > 0 ? (
                 <p className="font-mono text-[10.5px] text-muted-foreground">
-                  同步作用域：{syncScopeLabels.join(' + ')}
+                  同步范围：{syncScopeLabels.join(' + ')}
                 </p>
               ) : null}
             </div>
@@ -768,31 +802,54 @@ export function ApprovalItem({
             <span
               data-slot="approval-subsession-badge"
               className={cn(
-                'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium',
+                'inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium',
                 expandsParentScope
                   ? 'bg-amber/20 text-amber'
-                  : 'bg-background/80 text-foreground',
+                  : 'bg-background/85 text-foreground',
               )}
             >
-              <GitBranch className="size-3 shrink-0" strokeWidth={1.75} />
-              <span>来自子会话：{originSessionLabel || '子会话'}</span>
+              {originHarnessKind && originHarnessKind !== 'HARNESS_KIND_UNSPECIFIED' ? (
+                <HarnessBrandIcon
+                  kind={originHarnessKind}
+                  providerId={originProviderId}
+                  size={13}
+                  className="shrink-0"
+                />
+              ) : (
+                <GitBranch className="size-3 shrink-0" strokeWidth={1.75} />
+              )}
+              <span>协作任务：{originSessionLabel || '协作任务'}</span>
+              {originModelId ? (
+                <span className="font-mono text-[10.5px] font-normal text-muted-foreground">
+                  · {originModelId}
+                </span>
+              ) : null}
             </span>
             {expandsParentScope ? (
               <span className="inline-flex items-center gap-1 rounded-full bg-amber/15 px-2 py-0.5 text-[11px] font-medium text-amber">
                 <Layers className="size-3 shrink-0" strokeWidth={1.75} />
-                <span>父子联动扩权</span>
+                <span>联动开启项目</span>
               </span>
             ) : null}
           </div>
+          {decisionContext ? (
+            <p
+              data-slot="approval-decision-context"
+              className="mt-1.5 text-[11.5px] leading-relaxed text-foreground/90 select-text"
+            >
+              <span className="font-medium text-muted-foreground">当前进展：</span>
+              <span>{decisionContext}</span>
+            </p>
+          ) : null}
           {expandsParentScope ? (
             <div data-slot="approval-parent-sync-notice" className="mt-1.5 space-y-1">
               <p className="font-medium text-foreground">
-                批准后将同时为父会话与子会话开启此仓库挂载
+                批准后将同时为主对话与该协作任务开启此项目
                 {mountApproval?.repoDisplayName ? `（${mountApproval.repoDisplayName}）` : ''}
               </p>
               {syncScopeLabels.length > 0 ? (
                 <p className="font-mono text-[11px] text-muted-foreground">
-                  同步作用域：{syncScopeLabels.join(' + ')}
+                  同步范围：{syncScopeLabels.join(' + ')}
                 </p>
               ) : null}
             </div>

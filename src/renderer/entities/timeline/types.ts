@@ -479,6 +479,8 @@ export interface MessageTimelineItem {
   readonly attachments?: readonly TimelineAttachment[];
   /** 是否为错误提示（常用于 `system` 或 `slash` 失败输出）。 */
   readonly isError?: boolean;
+  /** 当 `kind === 'system'` 时透传后端结构化通知码（如 `subsession_auth_required:<provider>`）。 */
+  readonly noticeCode?: string;
   /** 当 `kind === 'slash'` 时记录对应的斜杠命令名称（可选）。 */
   readonly command?: string;
   /** 条目创建的 Unix 毫秒时间戳。 */

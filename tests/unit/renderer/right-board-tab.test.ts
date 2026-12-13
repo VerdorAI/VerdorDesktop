@@ -158,6 +158,7 @@ describe('实况看板聚合与布局', () => {
         originSessionId: '', syncProjectIds: [], expandsParentScope: false,
         interactionKind: '', options: [], placeholder: '', prefill: '',
         subagentId: '', subagentTitle: '', elicitationId: '', elicitationUrl: '',
+        originHarnessKind: 'HARNESS_KIND_UNSPECIFIED' as const, originModelId: '', originTitle: '', decisionContext: '',
       }],
     };
     const snapshot = selectLiveOverviewSnapshot({ view, now: 1_765_000_025_000 });

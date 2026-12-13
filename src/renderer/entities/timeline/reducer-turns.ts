@@ -99,16 +99,22 @@ export function dispatchSessionFrameEvent(
       const modelOption = nextConfigOptions.find(
         (opt) => opt.category === 'model' || opt.id === 'model',
       );
-      const nextSession =
-        prev.session && ev.configOptions && ev.configOptions.length > 0
-          ? {
-              ...prev.session,
-              configOptions: [...nextConfigOptions],
-              ...(modelOption?.currentValue
-                ? sessionModelPatch(prev.session.providerId, modelOption.currentValue)
-                : {}),
-            }
-          : prev.session;
+      const hasControlMode =
+        ev.controlMode && ev.controlMode !== 'SESSION_CONTROL_MODE_UNSPECIFIED';
+      const nextSession = prev.session
+        ? {
+            ...prev.session,
+            ...(ev.configOptions && ev.configOptions.length > 0
+              ? {
+                  configOptions: [...nextConfigOptions],
+                  ...(modelOption?.currentValue
+                    ? sessionModelPatch(prev.session.providerId, modelOption.currentValue)
+                    : {}),
+                }
+              : {}),
+            ...(hasControlMode ? { controlMode: ev.controlMode } : {}),
+          }
+        : prev.session;
       const nextExternalSubagents = mergeExternalSubagentSnapshots(
         prev.externalSubagents,
         ev.externalSubagents,
@@ -132,6 +138,20 @@ export function dispatchSessionFrameEvent(
     case 'heartbeat':
     case 'streamGap':
       return { ...prev, latestSeq: nextLatestSeq };
+
+    case 'controlChanged': {
+      const ev = frame.controlChanged;
+      if (!ev || !prev.session) return { ...prev, latestSeq: nextLatestSeq };
+      return {
+        ...prev,
+        latestSeq: nextLatestSeq,
+        session: {
+          ...prev.session,
+          controlMode: ev.currentMode || prev.session.controlMode,
+          controlUpdatedUnixMs: String(ts),
+        },
+      };
+    }
 
     case 'userTurnCommitted': {
       const ev = frame.userTurnCommitted;
@@ -475,6 +495,7 @@ export function dispatchSessionFrameEvent(
         turnId: turnId || baseState.activeTurn?.turnId || `notice-turn-${seq}`,
         text: `[${ev.level || 'info'}] ${ev.message}`,
         isError: ev.level === 'error',
+        ...(code ? { noticeCode: code } : {}),
         timestampUnixMs: ts,
       };
 

@@ -59,6 +59,7 @@ export interface ProtoGrpcType {
         RemoveWorktreeResponse: MessageTypeDefinition
         SessionConfigChoice: MessageTypeDefinition
         SessionConfigOption: MessageTypeDefinition
+        SessionControlMode: EnumTypeDefinition
         SkillInfo: MessageTypeDefinition
         SlashCommandInfo: MessageTypeDefinition
         StageWorkspaceFilesRequest: MessageTypeDefinition

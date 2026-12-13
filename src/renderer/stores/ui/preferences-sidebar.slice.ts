@@ -918,10 +918,13 @@ export const createPreferencesSidebarSlice: StateCreator<
     syncDocumentThemeAndMotion({ resolvedTheme, resolvedMotionMode, isWindowVisible });
   },
 
-  pushToast: (message, level = 'info') => {
+  pushToast: (message, level = 'info', action) => {
     const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     set((prev) => ({
-      toasts: [...prev.toasts.slice(-2), { id, level, message, createdUnixMs: Date.now() }],
+      toasts: [
+        ...prev.toasts.slice(-2),
+        { id, level, message, createdUnixMs: Date.now(), ...(action ? { action } : {}) },
+      ],
     }));
     return id;
   },

@@ -471,6 +471,10 @@ describe('VerdorDesktop v1 real VerdorDaemon 3-mode integration', () => {
           subagentTitle: '',
           elicitationId: '',
           elicitationUrl: '',
+          originHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
+          originModelId: '',
+          originTitle: '',
+          decisionContext: '',
         },
       },
     });

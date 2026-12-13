@@ -99,6 +99,9 @@ function makeSession(
     archiveWorktreeState: overrides.archiveWorktreeState ?? 'ARCHIVE_WORKTREE_STATE_UNSPECIFIED',
     forkedFromSessionId: overrides.forkedFromSessionId ?? '',
     providerId: overrides.providerId ?? '',
+    controlMode: overrides.controlMode ?? 'SESSION_CONTROL_MODE_UNSPECIFIED',
+    spawnedBySessionId: overrides.spawnedBySessionId ?? '',
+    controlUpdatedUnixMs: overrides.controlUpdatedUnixMs ?? '0',
   };
 }
 
@@ -318,6 +321,9 @@ describe('Plan 0009 Wave 2A: Connect-Web normalization & Notice decoding', () =>
       action: 'scope_expanded',
       subsessionState: 'running',
       title: '越界调研子会话',
+      controlMode: 'SESSION_CONTROL_MODE_UNSPECIFIED',
+      harnessKind: 'HARNESS_KIND_UNSPECIFIED',
+      modelId: '',
     });
 
     const approvalNotice = normalizeNoticeFrame({
@@ -449,6 +455,10 @@ describe('Plan 0009 Wave 2A: SessionStore subsession lineage & parent-child appr
         subagentId: '',
         subagentTitle: '',
         interactionKind: '',
+        originHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
+        originModelId: '',
+        originTitle: '',
+        decisionContext: '',
       },
     });
     useSessionStore.getState().handleNotice({
@@ -467,6 +477,10 @@ describe('Plan 0009 Wave 2A: SessionStore subsession lineage & parent-child appr
         subagentId: '',
         subagentTitle: '',
         interactionKind: '',
+        originHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
+        originModelId: '',
+        originTitle: '',
+        decisionContext: '',
       },
     });
     expect(useSessionStore.getState().pendingApprovalBySession['parent-1']).toBe(1);
@@ -498,6 +512,9 @@ describe('Plan 0009 Wave 2A: SessionStore subsession lineage & parent-child appr
         action: 'scope_expanded',
         subsessionState: 'running',
         title: '越界挂载检查',
+        controlMode: 'SESSION_CONTROL_MODE_AI_MANAGED',
+        harnessKind: 'HARNESS_KIND_CLAUDE_CODE',
+        modelId: '',
       },
     });
     expect(getProject).toHaveBeenCalledWith('proj-p');
@@ -514,6 +531,9 @@ describe('Plan 0009 Wave 2A: SessionStore subsession lineage & parent-child appr
         action: 'deleted',
         subsessionState: '',
         title: '越界挂载检查',
+        controlMode: 'SESSION_CONTROL_MODE_UNSPECIFIED',
+        harnessKind: 'HARNESS_KIND_UNSPECIFIED',
+        modelId: '',
       },
     });
     expect(useSessionStore.getState().subSessionsByParentId['parent-1']).toEqual([]);
@@ -660,6 +680,10 @@ describe('Plan 0009 Wave 2A: Quiet Sidebar, Parent-Child Approval Card, Live Boa
       subagentTitle: '',
       elicitationId: '',
       elicitationUrl: '',
+      originHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
+      originModelId: '',
+      originTitle: '',
+      decisionContext: '',
     };
 
     const html = renderToStaticMarkup(
@@ -672,9 +696,9 @@ describe('Plan 0009 Wave 2A: Quiet Sidebar, Parent-Child Approval Card, Live Boa
       }),
     );
 
-    expect(html).toContain('子会话申请越界挂载');
-    expect(html).toContain('来自子会话：CLI 契约排查子会话');
-    expect(html).toContain('批准后将同时为父会话与子会话开启此仓库挂载');
+    expect(html).toContain('协作任务申请开启新项目');
+    expect(html).toContain('协作任务：CLI 契约排查子会话');
+    expect(html).toContain('批准后将同时为主对话与该协作任务开启此项目');
     expect(html).toContain('VerdorCLI');
     expect(html).toContain('允许（父子同开）');
     expect(html).toContain('父会话 (proj-par)');
@@ -690,7 +714,7 @@ describe('Plan 0009 Wave 2A: Quiet Sidebar, Parent-Child Approval Card, Live Boa
         onDecide: vi.fn(async () => {}),
       }),
     );
-    expect(fallbackHtml).toContain('来自子会话：sub-unkn');
+    expect(fallbackHtml).toContain('协作任务：sub-unkn');
   });
 
   it('drives Right Side AgentsCard with real SubSessions, supports focus/cancel, and renders TitleBar return-to-parent breadcrumb safely', async () => {
@@ -761,7 +785,7 @@ describe('Plan 0009 Wave 2A: Quiet Sidebar, Parent-Child Approval Card, Live Boa
     expect(cardHtml).toContain('排查前端 Hook 顺序红线');
     expect(cardHtml).toContain('运行中');
     expect(cardHtml).toContain('已中止');
-    expect(cardHtml).toContain('聚焦会话');
+    expect(cardHtml).toContain('查看过程');
     expect(cardHtml).toContain('中止');
 
     // 验证通过 session.store 取消子会话发送 interrupt 指令并更新状态
@@ -857,6 +881,10 @@ describe('Plan 0009 Neon Audit Fixes: P1-A / P1-B / P2-A / P2-B regressions', ()
       subagentTitle: '',
       elicitationId: '',
       elicitationUrl: '',
+      originHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
+      originModelId: '',
+      originTitle: '',
+      decisionContext: '',
     };
     const subApproval: PendingApproval__Output = {
       approvalId: 'appr-sub-1',
@@ -883,6 +911,10 @@ describe('Plan 0009 Neon Audit Fixes: P1-A / P1-B / P2-A / P2-B regressions', ()
       subagentTitle: '',
       elicitationId: '',
       elicitationUrl: '',
+      originHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
+      originModelId: '',
+      originTitle: '',
+      decisionContext: '',
     };
 
     // 1. Reducer: watchAttached 不应丢弃既有未决审批，且应幂等合并新审批
@@ -911,6 +943,7 @@ describe('Plan 0009 Neon Audit Fixes: P1-A / P1-B / P2-A / P2-B regressions', ()
         configOptions: [],
         externalSubagents: [],
         availableCommands: [],
+        controlMode: 'SESSION_CONTROL_MODE_USER_STANDARD',
         providerId: 'claude-code',
       },
     });
@@ -989,6 +1022,10 @@ describe('Plan 0009 Neon Audit Fixes: P1-A / P1-B / P2-A / P2-B regressions', ()
         subagentId: '',
         subagentTitle: '',
         interactionKind: '',
+        originHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
+        originModelId: '',
+        originTitle: '',
+        decisionContext: '',
       },
     });
 
@@ -1225,6 +1262,10 @@ describe('Plan 0009 Neon Audit Fixes: P1-A / P1-B / P2-A / P2-B regressions', ()
       subagentTitle: '',
       elicitationId: '',
       elicitationUrl: '',
+      originHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
+      originModelId: '',
+      originTitle: '',
+      decisionContext: '',
     };
 
     // 聚焦在子会话时间线，且父会话在 sessions 列表中
@@ -1348,6 +1389,7 @@ describe('Plan 0009 Neon Audit Fixes: P1-A / P1-B / P2-A / P2-B regressions', ()
         title: '外部删除对话',
         turnStatus: 'TURN_STATUS_COMPLETED',
         latestSeq: '1',
+        spawnedBySessionId: '',
       },
     });
     expect(useSessionStore.getState().activeSessionId).toBeNull();

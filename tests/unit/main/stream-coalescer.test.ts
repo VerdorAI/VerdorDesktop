@@ -159,6 +159,10 @@ describe('main/rpc/stream-hub SessionStreamCoalescer', () => {
           subagentTitle: '',
           elicitationId: '',
           elicitationUrl: '',
+          originHarnessKind: 'HARNESS_KIND_UNSPECIFIED',
+          originModelId: '',
+          originTitle: '',
+          decisionContext: '',
         },
       },
     };

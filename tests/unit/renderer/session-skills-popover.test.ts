@@ -876,6 +876,9 @@ describe('SessionSkillsPopover (Wave 2A)', () => {
       archiveWorktreeState: 'ARCHIVE_WORKTREE_STATE_UNSPECIFIED' as const,
       forkedFromSessionId: '',
       providerId: 'bamboo',
+      controlMode: 'SESSION_CONTROL_MODE_USER_STANDARD' as const,
+      spawnedBySessionId: '',
+      controlUpdatedUnixMs: '0',
     };
 
     // 1. 虚拟项目会话：即便 ComposerBar 传入了当前聚焦挂载仓路径，也不得作为 workspacePath 传给 SessionSkillsPopover
@@ -997,6 +1000,9 @@ describe('SessionSkillsPopover (Wave 2A)', () => {
           archiveWorktreeState: 'ARCHIVE_WORKTREE_STATE_UNSPECIFIED',
           forkedFromSessionId: '',
           providerId: 'bamboo',
+          controlMode: 'SESSION_CONTROL_MODE_USER_STANDARD',
+          spawnedBySessionId: '',
+          controlUpdatedUnixMs: '0',
         },
       },
     });

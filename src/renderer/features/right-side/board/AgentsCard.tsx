@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, m, type Transition } from 'motion/react';
 import { Radar, Square } from 'lucide-react';
+import { HarnessBrandIcon } from '@/components/icons/HarnessBrandIcons';
 import type { LiveOverviewSnapshot, LiveSubAgentItem } from '@/entities/live-overview';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
@@ -259,10 +260,12 @@ export function AgentsCard({
               const isInspecting = Boolean(inspectId && activeSubagentId && activeSubagentId === inspectId);
               const isFresh = Boolean(freshIds[agent.id]);
               const purposeText = agent.latestActivity || agent.spawnPurpose || agent.hint;
+              const isTakenOver =
+                agent.controlMode === 'SESSION_CONTROL_MODE_USER_TAKEN_OVER';
               const kindChip = agent.isSubSession
                 ? agent.agentType
-                  ? `子会话 · ${agent.agentType}`
-                  : '子会话'
+                  ? `协作任务 · ${agent.agentType}`
+                  : '协作任务'
                 : agent.agentType
                   ? agent.agentType
                   : '子代理';
@@ -309,12 +312,30 @@ export function AgentsCard({
                   <div className="flex min-w-0 items-center justify-between gap-2">
                     <div className="flex min-w-0 items-center gap-1.5">
                       <span className={`size-1.5 shrink-0 rounded-full ${statusDotClass[agent.status]}`} aria-hidden="true" />
+                      {agent.isSubSession &&
+                      agent.harnessKind &&
+                      agent.harnessKind !== 'HARNESS_KIND_UNSPECIFIED' ? (
+                        <HarnessBrandIcon
+                          kind={agent.harnessKind}
+                          providerId={agent.providerId}
+                          size={13}
+                          className="shrink-0"
+                        />
+                      ) : null}
                       <p className="truncate text-xs font-medium text-foreground">{agent.role}</p>
                       <span className="shrink-0 rounded bg-muted/70 px-1 py-px text-[10px] text-muted-foreground">
                         {kindChip}
                       </span>
                     </div>
                     <div className="flex shrink-0 items-center gap-1.5">
+                      {isTakenOver ? (
+                        <span
+                          data-slot="subsession-taken-over-badge"
+                          className={`${boardBadgeClass} bg-amber/15 text-amber`}
+                        >
+                          人工介入中
+                        </span>
+                      ) : null}
                       {isInspecting ? (
                         <span
                           data-slot="subagent-inspecting-badge"
@@ -354,7 +375,7 @@ export function AgentsCard({
                               handleFocus(agent.sessionId!);
                             }}
                           >
-                            聚焦会话
+                            查看过程
                           </button>
                           {isActive ? (
                             <button

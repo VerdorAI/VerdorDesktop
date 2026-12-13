@@ -26,6 +26,7 @@ import type { CompactionUpdatedEvent as _verdor_core_v1_CompactionUpdatedEvent, 
 import type { AvailableCommandsUpdatedEvent as _verdor_core_v1_AvailableCommandsUpdatedEvent, AvailableCommandsUpdatedEvent__Output as _verdor_core_v1_AvailableCommandsUpdatedEvent__Output } from '../../../verdor/core/v1/AvailableCommandsUpdatedEvent';
 import type { SessionRolledBackEvent as _verdor_core_v1_SessionRolledBackEvent, SessionRolledBackEvent__Output as _verdor_core_v1_SessionRolledBackEvent__Output } from '../../../verdor/core/v1/SessionRolledBackEvent';
 import type { SessionRedoneEvent as _verdor_core_v1_SessionRedoneEvent, SessionRedoneEvent__Output as _verdor_core_v1_SessionRedoneEvent__Output } from '../../../verdor/core/v1/SessionRedoneEvent';
+import type { SessionControlChangedEvent as _verdor_core_v1_SessionControlChangedEvent, SessionControlChangedEvent__Output as _verdor_core_v1_SessionControlChangedEvent__Output } from '../../../verdor/core/v1/SessionControlChangedEvent';
 import type { Long } from '@grpc/proto-loader';
 
 export interface SessionServerFrame {
@@ -59,7 +60,8 @@ export interface SessionServerFrame {
   'availableCommandsUpdated'?: (_verdor_core_v1_AvailableCommandsUpdatedEvent | null);
   'sessionRolledBack'?: (_verdor_core_v1_SessionRolledBackEvent | null);
   'sessionRedone'?: (_verdor_core_v1_SessionRedoneEvent | null);
-  'event'?: "watchAttached"|"heartbeat"|"streamGap"|"userTurnCommitted"|"steerCommitted"|"followUpCommitted"|"turnAborted"|"textDelta"|"thinkingDelta"|"toolCallStarted"|"toolCallDelta"|"toolCallCompleted"|"approvalRequested"|"approvalResolved"|"usageUpdated"|"turnSettled"|"slashCommandOutput"|"systemNotice"|"configOptionsUpdated"|"queueUpdated"|"subagentUpdated"|"subagentMessage"|"compactionUpdated"|"availableCommandsUpdated"|"sessionRolledBack"|"sessionRedone";
+  'controlChanged'?: (_verdor_core_v1_SessionControlChangedEvent | null);
+  'event'?: "watchAttached"|"heartbeat"|"streamGap"|"userTurnCommitted"|"steerCommitted"|"followUpCommitted"|"turnAborted"|"textDelta"|"thinkingDelta"|"toolCallStarted"|"toolCallDelta"|"toolCallCompleted"|"approvalRequested"|"approvalResolved"|"usageUpdated"|"turnSettled"|"slashCommandOutput"|"systemNotice"|"configOptionsUpdated"|"queueUpdated"|"subagentUpdated"|"subagentMessage"|"compactionUpdated"|"availableCommandsUpdated"|"sessionRolledBack"|"sessionRedone"|"controlChanged";
 }
 
 export interface SessionServerFrame__Output {
@@ -93,5 +95,6 @@ export interface SessionServerFrame__Output {
   'availableCommandsUpdated'?: (_verdor_core_v1_AvailableCommandsUpdatedEvent__Output | null);
   'sessionRolledBack'?: (_verdor_core_v1_SessionRolledBackEvent__Output | null);
   'sessionRedone'?: (_verdor_core_v1_SessionRedoneEvent__Output | null);
-  'event'?: "watchAttached"|"heartbeat"|"streamGap"|"userTurnCommitted"|"steerCommitted"|"followUpCommitted"|"turnAborted"|"textDelta"|"thinkingDelta"|"toolCallStarted"|"toolCallDelta"|"toolCallCompleted"|"approvalRequested"|"approvalResolved"|"usageUpdated"|"turnSettled"|"slashCommandOutput"|"systemNotice"|"configOptionsUpdated"|"queueUpdated"|"subagentUpdated"|"subagentMessage"|"compactionUpdated"|"availableCommandsUpdated"|"sessionRolledBack"|"sessionRedone";
+  'controlChanged'?: (_verdor_core_v1_SessionControlChangedEvent__Output | null);
+  'event'?: "watchAttached"|"heartbeat"|"streamGap"|"userTurnCommitted"|"steerCommitted"|"followUpCommitted"|"turnAborted"|"textDelta"|"thinkingDelta"|"toolCallStarted"|"toolCallDelta"|"toolCallCompleted"|"approvalRequested"|"approvalResolved"|"usageUpdated"|"turnSettled"|"slashCommandOutput"|"systemNotice"|"configOptionsUpdated"|"queueUpdated"|"subagentUpdated"|"subagentMessage"|"compactionUpdated"|"availableCommandsUpdated"|"sessionRolledBack"|"sessionRedone"|"controlChanged";
 }

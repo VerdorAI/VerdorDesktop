@@ -229,6 +229,16 @@ export interface SessionStoreState {
     subagentId: string,
     parentSessionId?: string,
   ) => Promise<SendSessionCommandResponse__Output>;
+  /** 临时介入处于 AI 托管态的协作任务（切换为 `USER_TAKEN_OVER`），旧版 Daemon 不支持时优雅回退本地解锁。 */
+  takeoverSession: (
+    sessionId: string,
+    options?: { interruptActiveTurn?: boolean; reason?: string },
+  ) => Promise<SendSessionCommandResponse__Output | null>;
+  /** 将处于临时介入态的协作任务一键交还给主对话自动推进（切换为 `AI_MANAGED`）。 */
+  releaseSessionControl: (
+    sessionId: string,
+    options?: { interruptIfRunning?: boolean; handbackNote?: string },
+  ) => Promise<SendSessionCommandResponse__Output | null>;
   /**
    * 切换激活会话：先冲刷旧会话缓冲帧并取消旧会话监听，再拉取快照、恢复状态并挂载新会话流监听。
    *

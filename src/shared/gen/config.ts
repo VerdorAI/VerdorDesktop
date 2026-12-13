@@ -70,6 +70,7 @@ export interface ProtoGrpcType {
         ResolvedModelMetadata: MessageTypeDefinition
         SessionConfigChoice: MessageTypeDefinition
         SessionConfigOption: MessageTypeDefinition
+        SessionControlMode: EnumTypeDefinition
         SetHubRelayConfigRequest: MessageTypeDefinition
         SetHubRelayConfigResponse: MessageTypeDefinition
         SetMcpServerEnabledRequest: MessageTypeDefinition

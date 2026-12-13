@@ -726,6 +726,109 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     });
   },
 
+  takeoverSession: async (sessionId, options) => {
+    const targetId = sessionId.trim();
+    if (!targetId) return null;
+    const applyLocalMode = (mode: SessionSummary__Output['controlMode']) => {
+      set((prev) => {
+        const nextViewSession =
+          prev.view.session?.sessionId === targetId
+            ? { ...prev.view.session, controlMode: mode, controlUpdatedUnixMs: String(Date.now()) }
+            : prev.view.session;
+        const nextSubMap: Record<string, SessionSummary__Output[]> = {};
+        let subChanged = false;
+        for (const [pid, list] of Object.entries(prev.subSessionsByParentId)) {
+          if (list.some((item) => item.sessionId === targetId)) {
+            subChanged = true;
+            nextSubMap[pid] = list.map((item) =>
+              item.sessionId === targetId
+                ? { ...item, controlMode: mode, controlUpdatedUnixMs: String(Date.now()) }
+                : item,
+            );
+          } else {
+            nextSubMap[pid] = list;
+          }
+        }
+        return {
+          ...(nextViewSession !== prev.view.session
+            ? { view: { ...prev.view, session: nextViewSession } }
+            : {}),
+          ...(subChanged ? { subSessionsByParentId: nextSubMap } : {}),
+        };
+      });
+    };
+    try {
+      const resp = await get().sendCommand({
+        sessionId: targetId,
+        takeoverSession: {
+          interruptActiveTurn: Boolean(options?.interruptActiveTurn),
+          reason: options?.reason ?? '',
+        },
+      });
+      applyLocalMode('SESSION_CONTROL_MODE_USER_TAKEN_OVER');
+      return resp;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err ?? '');
+      // 兼容尚未升级控制权命令的旧版 Daemon：遇到 Unimplemented / unknown command 时优雅回退本地解锁。
+      if (/unimplemented|command payload is required|unknown/i.test(msg)) {
+        applyLocalMode('SESSION_CONTROL_MODE_USER_TAKEN_OVER');
+        return null;
+      }
+      throw err;
+    }
+  },
+
+  releaseSessionControl: async (sessionId, options) => {
+    const targetId = sessionId.trim();
+    if (!targetId) return null;
+    const applyLocalMode = (mode: SessionSummary__Output['controlMode']) => {
+      set((prev) => {
+        const nextViewSession =
+          prev.view.session?.sessionId === targetId
+            ? { ...prev.view.session, controlMode: mode, controlUpdatedUnixMs: String(Date.now()) }
+            : prev.view.session;
+        const nextSubMap: Record<string, SessionSummary__Output[]> = {};
+        let subChanged = false;
+        for (const [pid, list] of Object.entries(prev.subSessionsByParentId)) {
+          if (list.some((item) => item.sessionId === targetId)) {
+            subChanged = true;
+            nextSubMap[pid] = list.map((item) =>
+              item.sessionId === targetId
+                ? { ...item, controlMode: mode, controlUpdatedUnixMs: String(Date.now()) }
+                : item,
+            );
+          } else {
+            nextSubMap[pid] = list;
+          }
+        }
+        return {
+          ...(nextViewSession !== prev.view.session
+            ? { view: { ...prev.view, session: nextViewSession } }
+            : {}),
+          ...(subChanged ? { subSessionsByParentId: nextSubMap } : {}),
+        };
+      });
+    };
+    try {
+      const resp = await get().sendCommand({
+        sessionId: targetId,
+        releaseSessionControl: {
+          interruptIfRunning: Boolean(options?.interruptIfRunning),
+          handbackNote: options?.handbackNote ?? '',
+        },
+      });
+      applyLocalMode('SESSION_CONTROL_MODE_AI_MANAGED');
+      return resp;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err ?? '');
+      if (/unimplemented|command payload is required|unknown/i.test(msg)) {
+        applyLocalMode('SESSION_CONTROL_MODE_AI_MANAGED');
+        return null;
+      }
+      throw err;
+    }
+  },
+
   selectSession: async (sessionId) => {
     const client = getVerdorClient();
     const prevId = get().activeSessionId;
@@ -1502,10 +1605,35 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
           });
         return;
       }
+      // 当当前主对话经 create_new_session 在后台创建独立新对话时，仅刷新侧栏并推送温和 Toast（绝不抢夺当前焦点）。
+      if (
+        changed?.action === 'created' &&
+        changed.sessionId &&
+        changed.spawnedBySessionId &&
+        changed.spawnedBySessionId === get().activeSessionId &&
+        changed.sessionId !== get().activeSessionId
+      ) {
+        const newSessionId = changed.sessionId;
+        const newTitle = (changed.title || '').trim() || '新对话';
+        useUiStore.getState().pushToast(`已为你创建新对话「${newTitle}」`, 'info', {
+          label: '前往查看',
+          onClick: () => {
+            void get().selectSession(newSessionId);
+          },
+        });
+      }
       void get().refreshSessions();
     } else if (frame.payload === 'subSessionChanged' && frame.subSessionChanged) {
-      const { sessionId, parentSessionId, action, subsessionState, title } =
-        frame.subSessionChanged;
+      const {
+        sessionId,
+        parentSessionId,
+        action,
+        subsessionState,
+        title,
+        controlMode,
+        harnessKind,
+        modelId,
+      } = frame.subSessionChanged;
       const normalizedParentId = (
         parentSessionId || findParentSessionIdForSub(sessionId, get())
       ).trim();
@@ -1543,18 +1671,44 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         return;
       }
 
-      // 乐观更新本地已缓存的子会话状态与标题
+      // 乐观更新本地已缓存的子会话状态、控制权与标题
       if (normalizedParentId && sessionId) {
+        const hasControlMode =
+          controlMode && controlMode !== 'SESSION_CONTROL_MODE_UNSPECIFIED';
+        const hasHarnessKind =
+          harnessKind && harnessKind !== 'HARNESS_KIND_UNSPECIFIED';
         set((prev) => {
           const existing = prev.subSessionsByParentId[normalizedParentId];
-          if (!existing) return prev;
+          const nextViewSession =
+            prev.view.session?.sessionId === sessionId
+              ? {
+                  ...prev.view.session,
+                  ...(title ? { title } : {}),
+                  ...(subsessionState ? { subsessionState } : {}),
+                  ...(hasControlMode ? { controlMode } : {}),
+                  ...(hasHarnessKind ? { harnessKind } : {}),
+                  ...(modelId ? { modelId } : {}),
+                }
+              : prev.view.session;
+          if (!existing) {
+            return nextViewSession !== prev.view.session
+              ? { view: { ...prev.view, session: nextViewSession } }
+              : prev;
+          }
           const idx = existing.findIndex((item) => item.sessionId === sessionId);
-          if (idx < 0) return prev;
+          if (idx < 0) {
+            return nextViewSession !== prev.view.session
+              ? { view: { ...prev.view, session: nextViewSession } }
+              : prev;
+          }
           const current = existing[idx];
           const updated: SessionSummary__Output = {
             ...current,
             ...(title ? { title } : {}),
             ...(subsessionState ? { subsessionState } : {}),
+            ...(hasControlMode ? { controlMode } : {}),
+            ...(hasHarnessKind ? { harnessKind } : {}),
+            ...(modelId ? { modelId } : {}),
             ...(subsessionState === 'running'
               ? { turnStatus: 'TURN_STATUS_RUNNING' }
               : subsessionState === 'cancelled'
@@ -1567,6 +1721,9 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
           };
           const nextList = existing.map((item, i) => (i === idx ? updated : item));
           return {
+            ...(nextViewSession !== prev.view.session
+              ? { view: { ...prev.view, session: nextViewSession } }
+              : {}),
             subSessionsByParentId: {
               ...prev.subSessionsByParentId,
               [normalizedParentId]: nextList,

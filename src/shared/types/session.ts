@@ -337,6 +337,20 @@ export interface SendSessionCommandInput {
     /** 目标外部子代理标识（L1 `childSessionID` 或 L2 虚拟 ID）。 */
     subagentId: string;
   };
+  /** 将处于 AI 托管态的会话临时切换为用户介入态（`USER_TAKEN_OVER`）。 */
+  takeoverSession?: {
+    /** 若当前存在活跃生成回合，是否同步原子中断后再接入控制权。 */
+    interruptActiveTurn?: boolean;
+    /** 可选人工接入原因说明。 */
+    reason?: string;
+  };
+  /** 将处于用户临时介入态的会话控制权一键归还给主对话自动推进（`AI_MANAGED`）。 */
+  releaseSessionControl?: {
+    /** 若用户在介入态发起的回合仍在运行，是否先中止再归还控制权。 */
+    interruptIfRunning?: boolean;
+    /** 可选人工补充说明（将随增量摘要回传给主对话上下文）。 */
+    handbackNote?: string;
+  };
 }
 
 /**
@@ -439,6 +453,12 @@ export function normalizePendingApproval(
     subagentTitle: String(rec.subagentTitle ?? rec.subagent_title ?? ''),
     elicitationId: String(rec.elicitationId ?? rec.elicitation_id ?? ''),
     elicitationUrl: String(rec.elicitationUrl ?? rec.elicitation_url ?? ''),
+    originHarnessKind: (rec.originHarnessKind ??
+      rec.origin_harness_kind ??
+      'HARNESS_KIND_UNSPECIFIED') as PendingApproval__Output['originHarnessKind'],
+    originModelId: String(rec.originModelId ?? rec.origin_model_id ?? ''),
+    originTitle: String(rec.originTitle ?? rec.origin_title ?? ''),
+    decisionContext: String(rec.decisionContext ?? rec.decision_context ?? ''),
   };
 }
 
@@ -596,6 +616,11 @@ export function normalizeSessionSummary(
         : Number(rec.pending_context_delta_count ?? 0) || 0,
     pinned: Boolean(rec.pinned),
     providerId: String(rec.providerId ?? rec.provider_id ?? ''),
+    controlMode: (rec.controlMode ??
+      rec.control_mode ??
+      'SESSION_CONTROL_MODE_UNSPECIFIED') as SessionSummary__Output['controlMode'],
+    spawnedBySessionId: String(rec.spawnedBySessionId ?? rec.spawned_by_session_id ?? ''),
+    controlUpdatedUnixMs: String(rec.controlUpdatedUnixMs ?? rec.control_updated_unix_ms ?? '0'),
   };
 }
 
@@ -815,6 +840,28 @@ export function isSubSessionSummary(
 ): boolean {
   if (!session) return false;
   return Boolean(session.parentSessionId?.trim()) || (session.subsessionDepth ?? 0) > 0;
+}
+
+/**
+ * 解析会话当前生效的控制权归属状态（兼容尚未返回 `controlMode` 的旧版 Daemon）。
+ */
+export function resolveEffectiveSessionControlMode(
+  session:
+    | Pick<SessionSummary__Output, 'controlMode' | 'parentSessionId' | 'subsessionDepth'>
+    | null
+    | undefined,
+): SessionSummary__Output['controlMode'] {
+  if (!session) return 'SESSION_CONTROL_MODE_USER_STANDARD';
+  if (
+    session.controlMode === 'SESSION_CONTROL_MODE_USER_STANDARD' ||
+    session.controlMode === 'SESSION_CONTROL_MODE_AI_MANAGED' ||
+    session.controlMode === 'SESSION_CONTROL_MODE_USER_TAKEN_OVER'
+  ) {
+    return session.controlMode;
+  }
+  return isSubSessionSummary(session)
+    ? 'SESSION_CONTROL_MODE_AI_MANAGED'
+    : 'SESSION_CONTROL_MODE_USER_STANDARD';
 }
 
 /**

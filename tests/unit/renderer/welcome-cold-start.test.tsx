@@ -92,6 +92,9 @@ function makeSessionSummary(id = 'sess-cold-1'): SessionSummary__Output {
     archiveWorktreeState: 'ARCHIVE_WORKTREE_STATE_UNSPECIFIED',
     forkedFromSessionId: '',
     providerId: 'antigravity',
+    controlMode: 'SESSION_CONTROL_MODE_USER_STANDARD',
+    spawnedBySessionId: '',
+    controlUpdatedUnixMs: '0',
   };
 }
 

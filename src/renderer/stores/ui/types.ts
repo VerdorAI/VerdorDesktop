@@ -115,6 +115,11 @@ export interface UiToast {
   readonly message: string;
   /** 创建该提示时的 Unix 毫秒时间戳。 */
   readonly createdUnixMs: number;
+  /** 可选尾部快捷动作按钮（如后台创建新对话后的「前往查看」）。 */
+  readonly action?: {
+    readonly label: string;
+    readonly onClick: () => void;
+  };
 }
 
 /** 右侧栏内置功能模块的元数据描述。 */
@@ -627,7 +632,11 @@ export interface UiStoreState {
   /** 响应系统深色模式或减弱动效媒体查询变化，重新解析并同步文档属性。 */
   syncSystemMediaQueries: () => void;
   /** 推送一条 Toast 通知（保留最多最近 3 条），返回生成的通知 ID。 */
-  pushToast: (message: string, level?: UiToast['level']) => string;
+  pushToast: (
+    message: string,
+    level?: UiToast['level'],
+    action?: UiToast['action'],
+  ) => string;
   /** 按 ID 关闭并移除指定 Toast 通知。 */
   dismissToast: (id: string) => void;
   /** 将全部 UI 布局、主题、插件槽位与浮层状态还原为默认值并同步 DOM 属性。 */

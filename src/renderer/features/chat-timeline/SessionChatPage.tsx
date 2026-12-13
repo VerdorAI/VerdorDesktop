@@ -7,9 +7,11 @@
 
 import * as React from 'react';
 import { queuedTurn, type LocalQueueItem } from '../approval/sessionQueue';
-import { RotateCw, ShieldAlert } from 'lucide-react';
+import { ArrowUpRight, RotateCw, ShieldAlert } from 'lucide-react';
 import {
   isSubSessionSummary,
+  resolveEffectiveSessionControlMode,
+  type PendingApproval__Output,
 } from '@shared/types/index';
 import { DockedRim, DockedRimRow } from '@/components/ui/docked-rim';
 import type { TimelineTurnStatus } from '@/entities/timeline/index';
@@ -47,6 +49,8 @@ import { ArchiveSnapshotBanner, useArchivedSession } from '@/features/archive/Ar
 import { ChatTimeline } from './ChatTimeline';
 import { RepoRenameProposal } from './RepoRenameProposal';
 import { SubagentConversationView } from './SubagentConversationView';
+import { SubSessionManagedBar } from './SubSessionManagedBar';
+import { ParentRemoteReleaseBar, SubSessionTakeoverDock } from './SubSessionTakeoverDock';
 import {
   DockedPlanRimBar,
   extractSessionPlanEntries,
@@ -161,6 +165,113 @@ function extractUrlFromError(err: unknown): string | undefined {
   return match?.[0];
 }
 
+function isElicitationApproval(approval: PendingApproval__Output): boolean {
+  const kind = (approval.interactionKind || '').trim().toLowerCase();
+  return (
+    kind === 'elicitation_form' ||
+    kind === 'elicitation_url' ||
+    Boolean((approval.elicitationId || '').trim()) ||
+    Boolean((approval.elicitationUrl || '').trim())
+  );
+}
+
+function deriveElicitationRequestFromApproval(
+  approval: PendingApproval__Output,
+): ElicitationRequest {
+  const kind = (approval.interactionKind || '').trim().toLowerCase();
+  const elicitationId = (approval.elicitationId || approval.approvalId).trim();
+  const originTitle = (approval.originTitle || '').trim();
+  const providerLabel = originTitle
+    ? `协作任务：${originTitle}`
+    : (approval.subagentTitle || '').trim() || undefined;
+  const descriptionParts = [
+    (approval.decisionContext || '').trim()
+      ? `当前进展：${(approval.decisionContext || '').trim()}`
+      : '',
+    (approval.reason || '').trim(),
+  ].filter(Boolean);
+  const description = descriptionParts.join(' · ') || undefined;
+
+  if (kind === 'elicitation_url' || Boolean((approval.elicitationUrl || '').trim())) {
+    return {
+      kind: 'url',
+      elicitationId,
+      providerName: providerLabel,
+      title: originTitle ? `${originTitle} 需要外部确认` : '需要确认外部链接',
+      description,
+      url: (approval.elicitationUrl || '').trim(),
+    };
+  }
+
+  let parsedFields: Array<{
+    name: string;
+    title?: string;
+    description?: string;
+    type: 'string' | 'boolean' | 'enum';
+    options?: Array<string | { value: string; label?: string }>;
+    required?: boolean;
+    defaultValue?: string | boolean;
+    placeholder?: string;
+  }> = [];
+  try {
+    const raw = JSON.parse(approval.inputJson || '{}') as Record<string, unknown>;
+    const schema = (raw.requestedSchema ?? raw.schema ?? raw) as Record<string, unknown>;
+    const props = schema.properties as Record<string, Record<string, unknown>> | undefined;
+    const requiredSet = new Set(
+      Array.isArray(schema.required)
+        ? schema.required.filter((v): v is string => typeof v === 'string')
+        : [],
+    );
+    if (props && typeof props === 'object') {
+      parsedFields = Object.entries(props).map(([name, def]) => {
+        const enumVals = Array.isArray(def?.enum)
+          ? def.enum.filter((v): v is string => typeof v === 'string')
+          : [];
+        const fieldType: 'string' | 'boolean' | 'enum' =
+          enumVals.length > 0
+            ? 'enum'
+            : def?.type === 'boolean'
+              ? 'boolean'
+              : 'string';
+        return {
+          name,
+          title: typeof def?.title === 'string' ? def.title : undefined,
+          description: typeof def?.description === 'string' ? def.description : undefined,
+          type: fieldType,
+          ...(enumVals.length > 0 ? { options: enumVals } : {}),
+          required: requiredSet.has(name),
+          ...(typeof def?.default === 'string' || typeof def?.default === 'boolean'
+            ? { defaultValue: def.default }
+            : {}),
+        };
+      });
+    }
+  } catch {
+    parsedFields = [];
+  }
+
+  return {
+    kind: 'form',
+    elicitationId,
+    providerName: providerLabel,
+    title: originTitle ? `${originTitle} 需要补充信息` : '需要补充信息',
+    description,
+    fields:
+      parsedFields.length > 0
+        ? parsedFields
+        : [
+            {
+              name: 'response',
+              title: '补充说明',
+              type: 'string',
+              placeholder: approval.placeholder || '请输入内容…',
+              defaultValue: approval.prefill || '',
+              required: true,
+            },
+          ],
+  };
+}
+
 function resolveSessionProviderDisplayName(
   harnessKind: unknown,
   harnesses: ReadonlyArray<{ readonly kind?: unknown; readonly displayName?: string }>,
@@ -208,6 +319,10 @@ export function SessionChatPage({
   const focusExternalSubagent = useSessionStore((s) => s.focusExternalSubagent);
   const selectSession = useSessionStore((s) => s.selectSession);
   const sendCommand = useSessionStore((s) => s.sendCommand);
+  const resolveApproval = useSessionStore((s) => s.resolveApproval);
+  const takeoverSession = useSessionStore((s) => s.takeoverSession);
+  const releaseSessionControl = useSessionStore((s) => s.releaseSessionControl);
+  const sessions = useSessionStore((s) => s.sessions);
   const sessionItems = useSessionStore((s) => s.view.items);
   const externalSubagents = useSessionStore((s) => s.view.externalSubagents);
   const loadingSnapshot = useSessionStore((s) => s.loadingSnapshot);
@@ -612,8 +727,78 @@ export function SessionChatPage({
     setLocalAuthPrompt(null);
   }, []);
 
+  const derivedElicitationPairs = React.useMemo(() => {
+    const pairs: Array<{
+      readonly approval: PendingApproval__Output;
+      readonly request: ElicitationRequest;
+    }> = [];
+    for (const item of pendingApprovals) {
+      if (isElicitationApproval(item)) {
+        pairs.push({
+          approval: item,
+          request: deriveElicitationRequestFromApproval(item),
+        });
+      }
+    }
+    return pairs;
+  }, [pendingApprovals]);
+
+  const effectiveElicitationRequests = React.useMemo(
+    () => [
+      ...elicitationRequests,
+      ...derivedElicitationPairs.map((pair) => pair.request),
+    ],
+    [derivedElicitationPairs, elicitationRequests],
+  );
+
+  // 监测主对话时间线中由跨引擎协作任务冒泡上来的 AUTH_REQUIRED 系统提示，自动在主对话原地弹出授权引导卡。
+  const seenAuthNoticeIdRef = React.useRef<string>('');
+  React.useEffect(() => {
+    for (let i = sessionItems.length - 1; i >= 0; i -= 1) {
+      const item = sessionItems[i];
+      if (
+        item.kind === 'system' &&
+        typeof item.noticeCode === 'string' &&
+        item.noticeCode.startsWith('subsession_auth_required:')
+      ) {
+        if (seenAuthNoticeIdRef.current === item.id) return;
+        seenAuthNoticeIdRef.current = item.id;
+        const providerId = item.noticeCode.slice('subsession_auth_required:'.length).trim();
+        const matched = harnesses.find(
+          (h) => h.id === providerId || h.displayName?.toLowerCase() === providerId.toLowerCase(),
+        );
+        setLocalAuthPrompt({
+          providerName: matched?.displayName || providerId || '协作引擎',
+          reason: item.text,
+        });
+        return;
+      }
+    }
+  }, [harnesses, sessionItems]);
+
   const handleRespondElicitation = React.useCallback(
     async (payload: ElicitationResponsePayload) => {
+      const matchedDerived = derivedElicitationPairs.find(
+        (pair) => pair.request.elicitationId === payload.elicitationId,
+      );
+      if (matchedDerived) {
+        const decision =
+          payload.decision === 'accept'
+            ? 'APPROVAL_DECISION_KIND_ALLOW'
+            : 'APPROVAL_DECISION_KIND_DENY';
+        await resolveApproval(matchedDerived.approval.approvalId, decision, {
+          ...(payload.decision === 'accept' && payload.values
+            ? { updatedInputJson: JSON.stringify(payload.values) }
+            : {}),
+          reason:
+            payload.decision === 'decline'
+              ? '用户拒绝问询请求'
+              : payload.decision === 'cancel'
+                ? '用户取消问询'
+                : undefined,
+        });
+        return;
+      }
       if (onRespondElicitation) {
         await onRespondElicitation(payload);
         return;
@@ -626,16 +811,76 @@ export function SessionChatPage({
             : '已取消问询',
       );
     },
-    [onRespondElicitation, pushToast],
+    [derivedElicitationPairs, onRespondElicitation, pushToast, resolveApproval],
   );
 
   const isViewingSubSession = Boolean(sessionSummary && isSubSessionSummary(sessionSummary));
   const parentSessionId = (sessionSummary?.parentSessionId || '').trim();
+  const spawnedBySessionId = (sessionSummary?.spawnedBySessionId || '').trim();
+  const spawnedBySessionTitle = React.useMemo(() => {
+    if (!spawnedBySessionId) return '';
+    return sessions.find((s) => s.sessionId === spawnedBySessionId)?.title?.trim() || '原对话';
+  }, [sessions, spawnedBySessionId]);
+
+  const effectiveControlMode = resolveEffectiveSessionControlMode(sessionSummary);
+  const isAiManagedMode =
+    !archived && effectiveControlMode === 'SESSION_CONTROL_MODE_AI_MANAGED';
+  const isUserTakenOverMode =
+    !archived && effectiveControlMode === 'SESSION_CONTROL_MODE_USER_TAKEN_OVER';
+
+  // 顶层主对话下仍处于临时人工介入态的协作任务（供主对话顶部一键远端收回）。
+  const takenOverChildTasks = React.useMemo(() => {
+    if (isViewingSubSession || !subSessionsForCurrent?.length) return [];
+    return subSessionsForCurrent
+      .filter(
+        (child) =>
+          resolveEffectiveSessionControlMode(child) === 'SESSION_CONTROL_MODE_USER_TAKEN_OVER',
+      )
+      .map((child) => ({
+        sessionId: child.sessionId,
+        title: child.title?.trim() || '协作任务',
+      }));
+  }, [isViewingSubSession, subSessionsForCurrent]);
+
+  const handleTakeoverCurrent = React.useCallback(
+    async (interruptActiveTurn: boolean) => {
+      if (!effectiveSessionId) return;
+      await takeoverSession(effectiveSessionId, { interruptActiveTurn });
+      pushToast('已临时介入当前协作任务');
+    },
+    [effectiveSessionId, pushToast, takeoverSession],
+  );
+
+  const handleReleaseCurrent = React.useCallback(
+    async (options: { interruptIfRunning: boolean; returnToMain: boolean }) => {
+      if (!effectiveSessionId) return;
+      await releaseSessionControl(effectiveSessionId, {
+        interruptIfRunning: options.interruptIfRunning,
+      });
+      pushToast('已交还主对话自动推进');
+      if (options.returnToMain && parentSessionId) {
+        await selectSession(parentSessionId);
+      }
+    },
+    [effectiveSessionId, parentSessionId, pushToast, releaseSessionControl, selectSession],
+  );
+
+  const handleRemoteReleaseChild = React.useCallback(
+    async (childSessionId: string) => {
+      await releaseSessionControl(childSessionId, { interruptIfRunning: false });
+      pushToast('已恢复主对话自动推进');
+    },
+    [pushToast, releaseSessionControl],
+  );
+
   // 单焦点审批原则 + 顶沿融合托盘（DockedRim）：
-  // 1. 主对话视角下，全部待审批权限请求（含主会话工具、挂载变更、AskUserQuestion、子代理与子会话审批）
-  //    统一收口至 ComposerBar 融合式顶沿托盘（workRimSlot / ApprovalDock variant="rim"），绝不插进对话正文；
-  // 2. 子会话视角下绝不渲染审批按钮，仅在顶沿托盘轻提示并返回主对话统一裁决。
-  const rimPendingApprovals = isViewingSubSession ? [] : pendingApprovals;
+  // 1. 主对话视角下，全部普通待审批（过滤已由 ElicitationDock 承接的表单/外链项）收口至 ComposerBar 融合式顶沿托盘；
+  // 2. 子会话视角下绝不渲染审批按钮，仅在只读托管舱或顶沿轻提示返回主对话统一裁决。
+  const nonElicitationPendingApprovals = React.useMemo(
+    () => pendingApprovals.filter((item) => !isElicitationApproval(item)),
+    [pendingApprovals],
+  );
+  const rimPendingApprovals = isViewingSubSession ? [] : nonElicitationPendingApprovals;
   const subSessionRedirectApprovalCount = isViewingSubSession ? pendingApprovals.length : 0;
 
   // 同一时段仅聚焦最前沿 1 张阻塞卡（AuthGuideCard > ElicitationDock > 外部自定义 topDockSlot）；
@@ -650,9 +895,9 @@ export function SessionChatPage({
       onResumeSubmit={handleResumeAfterAuth}
       onDismiss={handleDismissAuth}
     />
-  ) : elicitationRequests.length > 0 ? (
+  ) : !isViewingSubSession && effectiveElicitationRequests.length > 0 ? (
     <ElicitationDock
-      requests={elicitationRequests}
+      requests={effectiveElicitationRequests}
       onRespond={handleRespondElicitation}
       onOpenExternalUrl={onOpenExternalUrl}
     />
@@ -722,8 +967,23 @@ export function SessionChatPage({
   });
 
   const combinedTopDockSlot =
-    topBlockingCard || showRedoBanner ? (
+    topBlockingCard || showRedoBanner || isUserTakenOverMode || takenOverChildTasks.length > 0 ? (
       <div data-slot="session-top-dock-stack" className="space-y-2">
+        {isUserTakenOverMode ? (
+          <SubSessionTakeoverDock
+            parentSessionId={parentSessionId}
+            isTurnRunning={isTurnRunning}
+            maxWidthStyle={stageMaxWidthStyle}
+            onRelease={handleReleaseCurrent}
+          />
+        ) : null}
+        {takenOverChildTasks.length > 0 ? (
+          <ParentRemoteReleaseBar
+            takenOverTasks={takenOverChildTasks}
+            maxWidthStyle={stageMaxWidthStyle}
+            onRemoteRelease={handleRemoteReleaseChild}
+          />
+        ) : null}
         {topBlockingCard}
         {showRedoBanner ? (
           <div
@@ -879,6 +1139,22 @@ export function SessionChatPage({
           ) : null}
 
           {archived && <ArchiveSnapshotBanner key={`${archived.sessionId}:${archived.archivedUnixMs}:${archived.archiveWorktreeState}`} session={archived} />}
+          {!archived && !isViewingSubSession && spawnedBySessionId ? (
+            <div
+              data-slot="session-spawned-origin-bar"
+              style={telemetryReserveStyle}
+              className="flex items-center justify-center px-4 pt-2 select-none"
+            >
+              <button
+                type="button"
+                onClick={() => void selectSession(spawnedBySessionId)}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-border/80 bg-card/85 px-2.5 py-0.5 text-[11.5px] text-muted-foreground tx-fast hover:border-primary/35 hover:text-foreground"
+              >
+                <span>来自「{spawnedBySessionTitle}」</span>
+                <ArrowUpRight className="size-3" strokeWidth={1.75} aria-hidden="true" />
+              </button>
+            </div>
+          ) : null}
           {!archived && effectiveSessionId && sessionSummary?.harnessKind === 'HARNESS_KIND_BAMBOO' && !isViewingSubSession ? (
             <RepoRenameProposal key={effectiveSessionId} sessionId={effectiveSessionId} />
           ) : null}
@@ -889,54 +1165,75 @@ export function SessionChatPage({
             onOpenCheckpoints={archived ? undefined : onOpenCheckpoints}
           />
 
-          <ComposerBar
-            {...composerProps}
-            draftKey={draftKey}
-            style={composerReserveStyle}
-            sessionId={effectiveSessionId}
-            workspaceRoot={effectiveWorkspaceRoot}
-            draftMarkup={draftMarkup}
-            syncVersion={syncVersion}
-            onDraftMarkupChange={handleDraftMarkupChange}
-            hasLocalQueue={hasLocalQueue || (!daemonFollowUp && hasPendingRemote)}
-            onLocalQueueEnqueue={handleLocalQueueEnqueue}
-            onAuthRequired={handleAuthRequired}
-            topDockSlot={archived ? null : combinedTopDockSlot}
-            workRimSlot={
-              archived ? null : rimPendingApprovals.length > 0 ? (
-                <ApprovalDock approvals={rimPendingApprovals} variant="rim" />
-              ) : subSessionRedirectApprovalCount > 0 ? (
-                <DockedRim
-                  tone="amber"
-                  role="status"
-                  data-slot="subsession-approval-redirect-banner"
-                >
-                  <DockedRimRow className="py-1.5 text-[11.5px]">
-                    <div className="flex min-w-0 items-center gap-2">
-                      <ShieldAlert className="size-3.5 shrink-0 text-amber" strokeWidth={1.8} />
-                      <span className="truncate font-medium">
-                        当前子会话有 {subSessionRedirectApprovalCount} 项权限申请已汇聚至主对话，请返回主对话统一裁决
-                      </span>
-                    </div>
-                    {parentSessionId ? (
-                      <button
-                        type="button"
-                        data-slot="subsession-goto-main-approval-btn"
-                        onClick={() => void useSessionStore.getState().selectSession(parentSessionId)}
-                        className="shrink-0 cursor-pointer rounded-sm bg-amber/15 px-2 py-0.5 text-[11px] font-medium text-amber tx-fast hover:bg-amber/25"
-                      >
-                        前往主对话审批
-                      </button>
-                    ) : null}
-                  </DockedRimRow>
-                </DockedRim>
-              ) : queuedMessagesRimNode ? (
-                queuedMessagesRimNode
-              ) : chatStageStyle !== 'precision-workbench' && hasPlanEntries ? (
-                <DockedPlanRimBar entries={resolvedPlanEntries} />
-              ) : undefined
-            }
-          />
+          {isAiManagedMode ? (
+            <SubSessionManagedBar
+              parentSessionId={parentSessionId || spawnedBySessionId}
+              isTurnRunning={isTurnRunning}
+              pendingApprovalCount={subSessionRedirectApprovalCount}
+              maxWidthStyle={stageMaxWidthStyle}
+              containerStyle={composerReserveStyle}
+              onReturnToMain={
+                parentSessionId || spawnedBySessionId
+                  ? () => void selectSession(parentSessionId || spawnedBySessionId)
+                  : undefined
+              }
+              onTakeover={handleTakeoverCurrent}
+            />
+          ) : (
+            <ComposerBar
+              {...composerProps}
+              placeholder={
+                isUserTakenOverMode
+                  ? '输入补充说明以微调当前子任务…'
+                  : composerProps?.placeholder
+              }
+              draftKey={draftKey}
+              style={composerReserveStyle}
+              sessionId={effectiveSessionId}
+              workspaceRoot={effectiveWorkspaceRoot}
+              draftMarkup={draftMarkup}
+              syncVersion={syncVersion}
+              onDraftMarkupChange={handleDraftMarkupChange}
+              hasLocalQueue={hasLocalQueue || (!daemonFollowUp && hasPendingRemote)}
+              onLocalQueueEnqueue={handleLocalQueueEnqueue}
+              onAuthRequired={handleAuthRequired}
+              topDockSlot={archived ? null : combinedTopDockSlot}
+              workRimSlot={
+                archived ? null : rimPendingApprovals.length > 0 ? (
+                  <ApprovalDock approvals={rimPendingApprovals} variant="rim" />
+                ) : subSessionRedirectApprovalCount > 0 ? (
+                  <DockedRim
+                    tone="amber"
+                    role="status"
+                    data-slot="subsession-approval-redirect-banner"
+                  >
+                    <DockedRimRow className="py-1.5 text-[11.5px]">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <ShieldAlert className="size-3.5 shrink-0 text-amber" strokeWidth={1.8} />
+                        <span className="truncate font-medium">
+                          当前协作任务有 {subSessionRedirectApprovalCount} 项待确认事项已汇聚至主对话，请返回主对话统一处理
+                        </span>
+                      </div>
+                      {parentSessionId ? (
+                        <button
+                          type="button"
+                          data-slot="subsession-goto-main-approval-btn"
+                          onClick={() => void useSessionStore.getState().selectSession(parentSessionId)}
+                          className="shrink-0 cursor-pointer rounded-sm bg-amber/15 px-2 py-0.5 text-[11px] font-medium text-amber tx-fast hover:bg-amber/25"
+                        >
+                          前往主对话
+                        </button>
+                      ) : null}
+                    </DockedRimRow>
+                  </DockedRim>
+                ) : queuedMessagesRimNode ? (
+                  queuedMessagesRimNode
+                ) : chatStageStyle !== 'precision-workbench' && hasPlanEntries ? (
+                  <DockedPlanRimBar entries={resolvedPlanEntries} />
+                ) : undefined
+              }
+            />
+          )}
 
           <ChatStageResizeHandles columnBoardReservePx={floatingBoardColumnReservePx} />
         </>

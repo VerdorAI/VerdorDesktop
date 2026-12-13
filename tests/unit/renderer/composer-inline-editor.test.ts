@@ -772,6 +772,9 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
             archiveWorktreeState: 'ARCHIVE_WORKTREE_STATE_UNSPECIFIED',
             forkedFromSessionId: '',
             providerId: 'antigravity',
+            controlMode: 'SESSION_CONTROL_MODE_USER_STANDARD',
+            spawnedBySessionId: '',
+            controlUpdatedUnixMs: '0',
           },
           turnStatus: 'TURN_STATUS_RUNNING',
           contextWindow: {
