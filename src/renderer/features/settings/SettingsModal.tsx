@@ -1,12 +1,13 @@
 /**
- * `[Renderer]` 居中悬浮大卡片全局设置模态窗（Desktop 1040×720 / Mobile 全屏双步抽屉，对应 `design/0025`）。
+ * `[Renderer]` 居中悬浮大卡片全局设置模态窗（Desktop `min(94vw, 1180px) × min(88vh, 800px)` 宽画幅 + `max-w-[880px]` 右侧主轴 / Mobile 全屏双步抽屉，对应 `design/0045` 与 `bugs/archive/0083`）。
  *
  * @remarks
  * - 基于 `@base-ui/react/dialog`，打开时自动挂载 {@link ModalLayerContext} 与
  *   {@link ModalOcclusionTracker}，协同主进程冻结右侧原生 `WebContentsView`；
+ * - 桌面端采用 `240px` 左侧导览（内嵌「设置对象」作用域分水岭）+ 右侧无底线通透极简页头与宽画布主区；
  * - 实现严格单层 `Escape` 拦截：依次优先放行更高层诊断/确认弹窗、收起内嵌 Popover、
  *   关闭内联注册层、清空搜索关键词，最后才关闭设置大卡片并阻止冒泡穿透；
- * - 内置跨 8 域即时搜索面板、按运行时能力动态裁剪的检索索引，以及跳转后的
+ * - 内置跨 10 域即时搜索面板、按运行时能力动态裁剪的检索索引，以及跳转后的
  *   `requestAnimationFrame` 滚动定位与 `900ms` 温和墨绿脉冲高亮。
  */
 

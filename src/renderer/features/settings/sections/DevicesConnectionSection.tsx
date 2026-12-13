@@ -29,7 +29,7 @@ import type { DesktopUpdaterSnapshot } from '@shared/contracts/desktop-api';
 import type { LocalRuntimeLaunchMode, RemoteNodeProfile } from '@shared/types/index';
 import { AsyncActionButton, StatusIndicator } from '@/components/common';
 import { Button } from '@/components/ui/button';
-import { StatusMicroBadge, StatusSpine } from '@/components/ui/status-badge';
+import { StatusMicroBadge } from '@/components/ui/status-badge';
 import { HubAccountCard, LocalDaemonCard } from '@/features/connection';
 import {
   buildProfileOnlyPayload,
@@ -485,13 +485,12 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
                     data-slot={`settings-launch-mode-${opt.value}`}
                     onClick={() => handleSelectLaunchMode(opt.value)}
                     className={cn(
-                      'relative flex flex-col items-start gap-1.5 rounded-lg border p-3.5 pl-4 text-left tx-fast cursor-pointer',
+                      'relative flex flex-col items-start gap-1.5 rounded-lg border p-3.5 text-left tx-fast cursor-pointer',
                       active
                         ? 'border-primary/45 bg-primary/8'
                         : 'border-border bg-background/60 hover:border-input hover:bg-muted/40',
                     )}
                   >
-                    <StatusSpine tone={active ? 'primary' : 'none'} />
                     <div className="flex w-full items-center justify-between gap-2">
                       <span className="text-[13.5px] font-medium text-foreground">
                         {opt.title}
@@ -639,11 +638,10 @@ export const DevicesConnectionSection: React.FC<DevicesConnectionSectionProps> =
         <div
           data-slot="settings-active-device-banner"
           className={cn(
-            'relative flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card px-4 py-3.5 pl-4.5 shadow-2xs',
+            'relative flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card px-4 py-3.5 shadow-2xs',
             connection.status === 'connected' ? 'border-primary/35' : 'border-border',
           )}
         >
-          <StatusSpine tone={connection.status === 'connected' ? 'primary' : 'none'} />
           <div className="flex min-w-0 items-center gap-3">
             <span
               aria-hidden="true"

@@ -33,7 +33,7 @@ export interface SettingsGroupCardProps {
 }
 
 /**
- * `[Renderer]` 同心圆角 `12px` 设置分组容器卡片（遵循 `design/0025`）。
+ * `[Renderer]` 同心圆角 `12px` 设置分组容器卡片（遵循 `design/0045` 与 `bugs/archive/0083` 克制表面层次）。
  */
 export const SettingsGroupCard: React.FC<SettingsGroupCardProps> = ({
   title,

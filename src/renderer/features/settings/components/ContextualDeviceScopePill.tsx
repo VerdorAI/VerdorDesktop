@@ -1,5 +1,5 @@
 /**
- * `[Renderer]` 设置右侧顶栏上下文设备范围胶囊薄包装，复用通用 {@link CommonContextualDeviceScopePill} 并接入设置内层 `Escape` 退栈。
+ * `[Renderer]` 设置中心「设置对象」设备作用域切换胶囊薄包装（桌面端内嵌于 `SettingsNav` 作用域分水岭，移动端用于设备详情页顶部），复用通用无头 {@link CommonContextualDeviceScopePill} 并接入设置内层 `Escape` 退栈。
  */
 
 import * as React from 'react';

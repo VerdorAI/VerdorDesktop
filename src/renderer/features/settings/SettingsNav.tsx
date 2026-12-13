@@ -1,11 +1,11 @@
 /**
- * `[Renderer]` 设置悬浮大卡片左侧导览栏 V2（置顶无框搜索 + 4 组 · 10 项扁平分类，对应 `design/0045`）。
+ * `[Renderer]` 设置悬浮大卡片左侧导览栏（`240px` 宽 · 置顶极简搜索 + 应用级分类 → 显性「设置对象」作用域分水岭 → 设备专属分类 → 底部固定「关于与更新」，对应 `design/0045` 与 `bugs/archive/0083`）。
  *
  * @remarks
- * - 彻底移除旧版左上角设备卡片，避免对本机/应用级偏好项产生作用域误导；
- * - 顶部直置搜索框并展示快捷键提示，下方为 4 组 10 项无嵌套扁平菜单；
- * - 实时消费 `useConnectionStore`、`useProjectStore`、`usePluginStore` 与 `useUiStore`，
- *   仅以克制的数字微标或琥珀提示点呈现必要计数与待处理状态。
+ * - 以显性「设置对象」分水岭（内嵌无头 {@link ContextualDeviceScopePill}）直观区分本机应用级偏好与绑定当前设备的配置项；
+ * - 激活态采用柔和明度高亮（`bg-accent`），移除厚重边框与左侧硬竖条；
+ * - 实时消费 `useConnectionStore`、`useProjectStore` 与 `useUiStore`，
+ *   仅以克制的数字微标呈现必要计数。
  */
 
 import * as React from 'react';
