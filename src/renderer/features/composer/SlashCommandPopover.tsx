@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { AlertTriangle, Slash, Sparkles, Terminal } from 'lucide-react';
+import { AlertTriangle, Sparkles, Terminal } from 'lucide-react';
 import type {
   HarnessCapabilities__Output,
   HarnessInfo__Output,
@@ -11,6 +11,7 @@ import {
   renderAnchoredPortal,
   useAnchoredPortalPosition,
 } from '@/components/ui/anchored-portal';
+import { PopoverEmptyState, PopoverSectionLabel } from '@/components/ui/headless-popover';
 import { cn } from '@/lib/utils';
 
 // ==============================
@@ -244,14 +245,10 @@ export const SlashCommandListContent: React.FC<{
 
   if (commands.length === 0) {
     return (
-      <div className="rounded-lg border border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] px-3.5 py-4 text-center">
-        <div className="text-[12.5px] font-medium text-foreground">{emptyTitle}</div>
-        {emptyDescription ? (
-          <p className="mt-1 text-[11.5px] leading-relaxed text-muted-foreground">
-            {emptyDescription}
-          </p>
-        ) : null}
-      </div>
+      <PopoverEmptyState
+        title={emptyTitle}
+        description={emptyDescription}
+      />
     );
   }
 
@@ -260,10 +257,16 @@ export const SlashCommandListContent: React.FC<{
     <div className="space-y-2.5">
       {sections.map((section) => (
         <div key={section.key} className="space-y-0.5">
-          <div className="flex items-center justify-between px-2 pb-0.5 text-[10.5px] font-medium text-muted-foreground/85">
-            <span>{section.title}</span>
-            <span className="font-mono tabular opacity-80">{section.items.length}</span>
-          </div>
+          {sections.length > 1 ? (
+            <PopoverSectionLabel
+              title={section.title}
+              trailing={
+                <span className="font-mono text-[10.5px] opacity-80 tabular">
+                  {section.items.length}
+                </span>
+              }
+            />
+          ) : null}
           {section.items.map((cmd) => {
             const idx = runningIndex++;
             const isActive = idx === activeIndex;
@@ -299,13 +302,13 @@ export const SlashCommandListContent: React.FC<{
                 }
                 title={cmd.unavailableReason ?? cmd.usage}
                 className={cn(
-                  'group flex w-full items-start gap-2.5 rounded-md px-2.5 py-2 text-left tx-fast',
+                  'group flex w-full items-start gap-2.5 rounded-md px-2.5 py-1.5 text-left tx-fast',
                   cmd.available
                     ? cn(
                         'cursor-pointer',
                         isActive
-                          ? 'bg-primary/10 text-foreground ring-1 ring-primary/25'
-                          : 'text-foreground hover:bg-accent/65',
+                          ? 'bg-accent text-foreground'
+                          : 'text-foreground hover:bg-accent/70',
                       )
                     : cn(
                         'cursor-not-allowed opacity-55',
@@ -315,12 +318,12 @@ export const SlashCommandListContent: React.FC<{
               >
                 <span
                   className={cn(
-                    'mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md border',
+                    'mt-0.5 flex size-4 shrink-0 items-center justify-center',
                     !cmd.available
-                      ? 'border-border/70 bg-muted/60 text-muted-foreground'
-                      : isSkill
-                        ? 'border-primary/25 bg-primary/10 text-primary'
-                        : 'border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] text-foreground/80',
+                      ? 'text-muted-foreground'
+                      : isSkill || isActive
+                        ? 'text-primary'
+                        : 'text-muted-foreground',
                   )}
                 >
                   {isSkill ? (
@@ -333,7 +336,7 @@ export const SlashCommandListContent: React.FC<{
                 <span className="min-w-0 flex-1">
                   <span className="flex items-center justify-between gap-2">
                     <span className="flex min-w-0 items-baseline gap-1.5">
-                      <span className="truncate font-mono text-[12px] font-semibold text-foreground">
+                      <span className="truncate font-mono text-[12px] font-medium text-foreground">
                         /{cmd.name}
                       </span>
                       {argHint ? (
@@ -344,21 +347,20 @@ export const SlashCommandListContent: React.FC<{
                     </span>
 
                     <span className="flex shrink-0 items-center gap-1">
-                      <span
-                        className={cn(
-                          'rounded border px-1.5 py-0.2 text-[10px] font-medium leading-tight',
-                          !cmd.available
-                            ? 'border-border bg-muted text-muted-foreground'
-                            : isSkill
-                              ? 'border-primary/25 bg-primary/10 text-primary'
-                              : 'border-border/80 bg-muted/70 text-muted-foreground',
-                        )}
-                      >
-                        {cmd.available ? cmd.sourceLabel || '指令' : '不可用'}
-                      </span>
-                      {isActive && cmd.available ? (
-                        <span className="rounded border border-primary/25 bg-primary/10 px-1 py-0.2 font-mono text-[10px] text-primary">
-                          ↵
+                      {!cmd.available ? (
+                        <span className="rounded-sm bg-muted px-1.5 py-0.5 text-[10px] font-medium leading-none text-muted-foreground">
+                          不可用
+                        </span>
+                      ) : cmd.sourceLabel ? (
+                        <span
+                          className={cn(
+                            'rounded-sm px-1.5 py-0.5 text-[10px] font-medium leading-none',
+                            isSkill
+                              ? 'bg-primary/10 text-primary'
+                              : 'bg-muted/80 text-muted-foreground',
+                          )}
+                        >
+                          {cmd.sourceLabel}
                         </span>
                       ) : null}
                     </span>
@@ -424,11 +426,6 @@ export const SlashCommandPopover = React.forwardRef<
     return groupSlashCommands(matched).ordered;
   }, [merged, query]);
 
-  const availableCount = React.useMemo(
-    () => filtered.reduce((count, cmd) => count + (cmd.available ? 1 : 0), 0),
-    [filtered],
-  );
-
   React.useEffect(() => {
     setActiveIndex(0);
   }, [query, open]);
@@ -493,64 +490,24 @@ export const SlashCommandPopover = React.forwardRef<
           data-slot="slash-command-popover"
           style={portalStyle}
           className={cn(
-            'popover-glass z-[var(--z-popover)] w-[min(420px,calc(100vw-24px))] overflow-hidden rounded-xl border border-[var(--popover-border)] p-0 text-[12px] text-popover-foreground',
+            'popover-glass z-[var(--z-popover)] w-[min(392px,calc(100vw-24px))] overflow-hidden rounded-xl border border-[var(--popover-border)] p-1.5 text-[12px] text-popover-foreground select-none',
             !isPortaled && 'absolute bottom-[calc(100%+8px)] left-0',
             className,
           )}
         >
-      {/* 1. 微沉页眉 */}
-      <div className="flex items-center justify-between gap-2 border-b border-[var(--popover-hairline)] bg-[var(--popover-rail)] px-3.5 py-2.5">
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="flex size-6 shrink-0 items-center justify-center rounded-md border border-primary/25 bg-primary/12 text-primary">
-            <Slash className="size-3.5" strokeWidth={1.85} />
-          </span>
-          <span className="truncate text-[12.5px] font-semibold text-foreground">
-            快捷指令与技能
-          </span>
-          {cleanQuery ? (
-            <span className="truncate rounded-sm bg-muted/90 px-1.5 py-0.5 font-mono text-[10.5px] text-foreground/85">
-              /{cleanQuery}
-            </span>
-          ) : null}
-        </div>
-        <span className="shrink-0 rounded-full bg-muted/80 px-2 py-0.5 font-mono text-[10.5px] text-muted-foreground tabular">
-          {availableCount}/{filtered.length}
-        </span>
-      </div>
-
-      {/* 2. 主体分组清单 */}
-      <div ref={listRef} className="max-h-72 overflow-y-auto px-2 py-2.5">
-        <SlashCommandListContent
-          commands={filtered}
-          activeIndex={activeIndex}
-          emptyTitle={cleanQuery ? `未找到匹配「/${cleanQuery}」的指令或技能` : '暂无可用指令'}
-          emptyDescription="试试输入 compact、clear-draft 或关键词筛选。"
-          onHoverIndex={setActiveIndex}
-          onSelect={onSelect}
-          useMouseDownSelect
-        />
-      </div>
-
-      {/* 3. 贴底状态脚栏 */}
-      <div className="flex items-center justify-between gap-2 border-t border-[var(--popover-hairline)] bg-[var(--popover-footer)] px-3.5 py-2 text-[11px] text-muted-foreground">
-        <span className="flex items-center gap-1.5">
-          <kbd className="rounded border border-border/80 bg-background/70 px-1 py-0.2 font-mono text-[10px]">
-            ↑↓
-          </kbd>
-          <span>选择</span>
-          <span className="opacity-50">·</span>
-          <kbd className="rounded border border-border/80 bg-background/70 px-1 py-0.2 font-mono text-[10px]">
-            Enter
-          </kbd>
-          <span>/</span>
-          <kbd className="rounded border border-border/80 bg-background/70 px-1 py-0.2 font-mono text-[10px]">
-            Tab
-          </kbd>
-          <span>插入</span>
-        </span>
-        <span className="opacity-80">Esc 关闭</span>
-      </div>
-    </div>,
+          {/* 无头分组直出清单（对齐 @ / # 浮层，零页眉零脚栏） */}
+          <div ref={listRef} className="max-h-72 overflow-y-auto">
+            <SlashCommandListContent
+              commands={filtered}
+              activeIndex={activeIndex}
+              emptyTitle={cleanQuery ? `未找到匹配「/${cleanQuery}」的指令` : '暂无可用指令'}
+              emptyDescription="试试输入 compact、clear-draft 或关键词筛选。"
+              onHoverIndex={setActiveIndex}
+              onSelect={onSelect}
+              useMouseDownSelect
+            />
+          </div>
+        </div>,
       )}
     </>
   );

@@ -3,20 +3,21 @@ import { ErrorMessage } from '@/components/common/ErrorMessage';
 import { Popover } from '@base-ui/react/popover';
 import {
   AlertTriangle,
-  ArrowRight,
   Check,
   ChevronRight,
   FolderPlus,
   GitBranch,
   Loader2,
   Plus,
-  RotateCcw,
-  Search,
-  Settings,
-  X,
 } from 'lucide-react';
 import type { ProjectMount__Output, RegisteredRepo__Output } from '@shared/types/index';
 import { Button } from '@/components/ui/button';
+import {
+  PopoverActionRow,
+  PopoverEmptyState,
+  PopoverSearchRow,
+  PopoverSectionLabel,
+} from '@/components/ui/headless-popover';
 import { cn } from '@/lib/utils';
 import { projectSelection, workspaceRows } from './workspaceSelection';
 import { WorkspaceCommandRow } from './WorkspaceCommandRow';
@@ -332,7 +333,7 @@ const CommandRepoRowItem: React.FC<CommandRepoRowItemProps> = ({
                 <Popover.Popup
                   data-slot="project-branch-popover"
                   aria-label={`${row.displayName} 分支与独立工作目录`}
-                  className="prokit-sub-popup popover-glass w-[min(280px,calc(100vw-24px))] overflow-hidden rounded-xl border border-[var(--popover-border)] p-0 text-[12px] text-popover-foreground outline-none"
+                  className="prokit-sub-popup popover-glass w-[min(272px,calc(100vw-24px))] overflow-hidden rounded-xl border border-[var(--popover-border)] p-1.5 text-[12px] text-popover-foreground outline-none select-none"
                 >
                   <ProjectBranchPopoverCard
                     mount={row.matchedMount}
@@ -389,89 +390,78 @@ export const ProjectBranchPopoverCard: React.FC<ProjectBranchPopoverCardProps> =
 
   return (
     <div data-slot="project-branch-card" className="flex flex-col overflow-hidden">
-      {/* 1. 顶部精简页眉（微沉底色与主卡片视觉呼应） */}
-      <div className="flex items-center justify-between gap-2 border-b border-[var(--popover-hairline)] bg-[var(--popover-rail)] px-3 py-2.5">
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="flex size-6 shrink-0 items-center justify-center rounded-md border border-[color-mix(in_srgb,var(--verdor-lapis)_32%,transparent)] bg-[color-mix(in_srgb,var(--verdor-lapis)_14%,transparent)] text-[var(--label-file)]">
-            <GitBranch className="size-3.5" strokeWidth={1.85} />
-          </span>
-          <div className="min-w-0">
-            <div className="truncate text-[12.5px] font-semibold leading-tight text-foreground">
-              {mount.mountAlias}
-            </div>
-            <div className="mt-0.5 text-[10.5px] leading-none text-muted-foreground">
-              分支与独立工作目录
-              {!loading && worktrees.length > 0 ? (
-                <span className="ml-1 font-mono tabular opacity-80">({worktrees.length})</span>
-              ) : null}
-            </div>
-          </div>
-        </div>
-
-        <div className="flex shrink-0 items-center gap-1">
-          {mount.isWorktree ? (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={async () => {
-                await onSwitchWorktree(mount, { resetToOrigin: true });
-                onClose?.();
-              }}
-              className="inline-flex items-center gap-1 rounded-md border border-primary/25 bg-primary/10 px-2 py-1 text-[11px] font-medium text-primary tx-fast cursor-pointer hover:bg-primary/16 disabled:opacity-50"
-            >
-              <RotateCcw className="size-2.5" strokeWidth={1.9} />
-              <span>切回主目录</span>
-            </button>
-          ) : null}
-          {onClose ? (
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="关闭分支卡片"
-              className="flex size-6 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-            >
-              <X className="size-3.5" strokeWidth={1.75} />
-            </button>
-          ) : null}
-        </div>
-      </div>
-
-      {/* 2. 多分支时自动浮现轻量筛选栏 */}
+      {/* 1. 顶部无头锚点：>= 4 条分支用内嵌柔底搜索行，< 4 条用无底色微标题 */}
       {showFilterBar ? (
-        <div className="flex items-center gap-1.5 border-b border-[var(--popover-hairline)] px-3 py-2">
-          <Search className="size-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-          <input
-            type="text"
-            value={branchQuery}
-            onChange={(e) => setBranchQuery(e.target.value)}
-            placeholder="筛选分支或路径…"
-            aria-label="筛选分支或路径"
-            className="min-w-0 flex-1 bg-transparent text-[12px] text-foreground placeholder:text-muted-foreground/75 focus:outline-none"
-          />
-          {branchQuery ? (
-            <button
-              type="button"
-              onClick={() => setBranchQuery('')}
-              aria-label="清空分支筛选"
-              className="flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
-            >
-              <X className="size-3" strokeWidth={1.75} />
-            </button>
-          ) : null}
+        <PopoverSearchRow
+          value={branchQuery}
+          onChange={setBranchQuery}
+          placeholder={`筛选 ${mount.mountAlias} 分支…`}
+          ariaLabel="筛选分支或路径"
+          clearAriaLabel="清空分支筛选"
+          trailingSlot={
+            <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular">
+              {worktrees.length}
+            </span>
+          }
+        />
+      ) : (
+        <PopoverSectionLabel
+          title={
+            <span className="inline-flex items-center gap-1">
+              <span className="truncate">{mount.mountAlias} · 分支</span>
+              {!loading && worktrees.length > 0 ? (
+                <span className="font-mono text-[10.5px] opacity-80 tabular">
+                  ({worktrees.length})
+                </span>
+              ) : null}
+            </span>
+          }
+          trailing={
+            mount.isWorktree ? (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={async () => {
+                  await onSwitchWorktree(mount, { resetToOrigin: true });
+                  onClose?.();
+                }}
+                className="text-[11px] font-normal text-primary hover:underline cursor-pointer disabled:opacity-50"
+              >
+                切回主目录
+              </button>
+            ) : null
+          }
+        />
+      )}
+
+      {showFilterBar && mount.isWorktree ? (
+        <div className="mt-1 flex justify-end px-2">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={async () => {
+              await onSwitchWorktree(mount, { resetToOrigin: true });
+              onClose?.();
+            }}
+            className="text-[11px] font-normal text-primary hover:underline cursor-pointer disabled:opacity-50"
+          >
+            切回主目录
+          </button>
         </div>
       ) : null}
 
-      {/* 3. 中段独立工作目录 / 分支清单 */}
-      <div className="max-h-[228px] overflow-y-auto px-1.5 py-2">
+      {/* 2. 中段独立工作目录 / 分支清单 */}
+      <div className="mt-1 max-h-[220px] overflow-y-auto">
         {loading ? (
           <div className="flex items-center justify-center gap-2 py-6 text-[12px] text-muted-foreground">
             <Loader2 className="size-3.5 spin-slow text-primary" strokeWidth={1.8} />
             <span>读取分支与工作目录…</span>
           </div>
         ) : worktrees.length === 0 ? (
-          <div className="rounded-lg border border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] px-3 py-4 text-center text-[11.5px] text-muted-foreground">
-            当前目录暂无其他分支工作目录，可在下方新建。
-          </div>
+          <PopoverEmptyState
+            title="暂无其他分支工作目录"
+            description="可在下方直接输入分支名新建。"
+          />
         ) : filteredWorktrees.length === 0 ? (
           <div className="py-5 text-center text-[11.5px] text-muted-foreground">
             未找到匹配「{branchQuery.trim()}」的分支
@@ -494,17 +484,19 @@ export const ProjectBranchPopoverCard: React.FC<ProjectBranchPopoverCardProps> =
                     onClose?.();
                   }}
                   className={cn(
-                    'group flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left tx-fast cursor-pointer disabled:cursor-default',
+                    'group flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left tx-fast cursor-pointer disabled:cursor-default',
                     isCurrent
-                      ? 'bg-primary/12 text-primary ring-1 ring-primary/25'
-                      : 'text-foreground/90 hover:bg-accent/75',
+                      ? 'bg-primary/10 text-primary'
+                      : 'text-foreground/90 hover:bg-accent/70',
                   )}
                 >
                   <div className="flex min-w-0 flex-1 items-start gap-2">
                     <GitBranch
                       className={cn(
                         'mt-0.5 size-3.5 shrink-0',
-                        isCurrent ? 'text-primary' : 'text-muted-foreground group-hover:text-foreground',
+                        isCurrent
+                          ? 'text-primary'
+                          : 'text-muted-foreground group-hover:text-foreground',
                       )}
                       strokeWidth={1.8}
                     />
@@ -514,7 +506,7 @@ export const ProjectBranchPopoverCard: React.FC<ProjectBranchPopoverCardProps> =
                           {branchTitle}
                         </span>
                         {isOrigin ? (
-                          <span className="shrink-0 rounded bg-muted px-1 py-0.5 text-[9.5px] font-medium text-muted-foreground">
+                          <span className="shrink-0 rounded-sm bg-muted px-1.5 py-0.5 text-[9.5px] font-medium leading-none text-muted-foreground">
                             主目录
                           </span>
                         ) : null}
@@ -528,7 +520,7 @@ export const ProjectBranchPopoverCard: React.FC<ProjectBranchPopoverCardProps> =
                     </div>
                   </div>
                   {isCurrent ? (
-                    <span className="inline-flex shrink-0 items-center gap-0.5 text-[10.5px] font-medium text-primary">
+                    <span className="inline-flex shrink-0 items-center text-primary">
                       <Check className="size-3.5" strokeWidth={2.2} />
                     </span>
                   ) : null}
@@ -539,7 +531,7 @@ export const ProjectBranchPopoverCard: React.FC<ProjectBranchPopoverCardProps> =
         )}
       </div>
 
-      {/* 4. 贴底原地新建分支脚栏 */}
+      {/* 3. 末行紧凑内联新建条（零横线、零脚栏底色） */}
       {allowCreateBranch ? (
         <form
           onSubmit={async (e) => {
@@ -550,7 +542,7 @@ export const ProjectBranchPopoverCard: React.FC<ProjectBranchPopoverCardProps> =
             setNewBranchName('');
             onClose?.();
           }}
-          className="flex items-center gap-1.5 border-t border-[var(--popover-hairline)] bg-[var(--popover-footer)] px-2.5 py-2"
+          className="mt-1.5 flex items-center gap-1 rounded-md border border-transparent bg-muted/55 p-1 pl-2 tx-fast focus-within:border-primary/40 focus-within:bg-background/80"
         >
           <input
             type="text"
@@ -559,14 +551,17 @@ export const ProjectBranchPopoverCard: React.FC<ProjectBranchPopoverCardProps> =
             placeholder="新建分支名，如 feat/ui"
             aria-label="新建分支名"
             disabled={busy}
-            className="h-7 min-w-0 flex-1 rounded-md border border-input bg-background px-2 font-mono text-[11px] text-foreground placeholder:text-muted-foreground/70 focus:border-primary focus-visible:outline-none"
+            className="h-6 min-w-0 flex-1 select-text bg-transparent font-mono text-[11px] text-foreground placeholder:text-muted-foreground/75 focus:outline-none"
           />
-          <Button
+          <button
             type="submit"
-            size="sm"
-            variant="secondary"
-            className="h-7 shrink-0 gap-1 rounded-md px-2.5 text-[11px]"
             disabled={busy || !newBranchName.trim()}
+            className={cn(
+              'inline-flex h-6 shrink-0 items-center gap-1 rounded-sm px-2 text-[11px] font-medium tx-fast cursor-pointer disabled:pointer-events-none disabled:opacity-45',
+              newBranchName.trim()
+                ? 'bg-primary/14 text-primary hover:bg-primary/20'
+                : 'text-muted-foreground',
+            )}
           >
             {busy ? (
               <Loader2 className="size-3 spin-slow" strokeWidth={1.75} />
@@ -576,7 +571,7 @@ export const ProjectBranchPopoverCard: React.FC<ProjectBranchPopoverCardProps> =
                 <span>新建</span>
               </>
             )}
-          </Button>
+          </button>
         </form>
       ) : null}
     </div>
@@ -807,56 +802,35 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
   };
 
   return (
-    <div className="flex select-none flex-col overflow-hidden">
-      {/* 1. 置顶无边框一体搜索输入栏（Raycast Command Popover） */}
-      <div className="flex items-center gap-2 border-b border-[var(--popover-hairline)] px-3.5 py-2.5">
-        <Search className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-        <input
-          ref={searchInputRef}
-          type="text"
-          value={query}
-          onChange={(e) => {
-            setQuery(e.target.value);
-            setCursor(0);
-            setFocusedWorkspace(null);
-            if (expandedMountId) {
-              onCloseWorktree?.();
-            }
-          }}
-          onKeyDown={handleSearchKeyDown}
-          placeholder={workspace ? '搜索工作区或项目…' : '搜索项目名称、路径或分支…'}
-          aria-label={workspace ? '搜索工作区或项目' : '搜索项目文件夹'}
-          className="min-w-0 flex-1 select-text bg-transparent text-[12.5px] text-foreground placeholder:text-muted-foreground/75 focus:outline-none"
-        />
-        {query ? (
-          <button
-            type="button"
-            onClick={() => {
-              setQuery('');
-              searchInputRef.current?.focus();
-            }}
-            aria-label="清空搜索"
-            className="flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-          >
-            <X className="size-3" strokeWidth={1.75} />
-          </button>
-        ) : null}
-        <span
-          aria-hidden="true"
-          className="hidden shrink-0 select-none text-[11px] text-muted-foreground/65 sm:inline"
-        >
-          ↑↓ · Enter
-        </span>
-      </div>
+    <div className="flex select-none flex-col overflow-hidden p-1.5">
+      {/* 1. 顶部内嵌柔底搜索行（无横线、无重页眉） */}
+      <PopoverSearchRow
+        value={query}
+        onChange={(nextValue) => {
+          setQuery(nextValue);
+          setCursor(0);
+          setFocusedWorkspace(null);
+          if (expandedMountId) {
+            onCloseWorktree?.();
+          }
+        }}
+        inputRef={searchInputRef}
+        onKeyDown={handleSearchKeyDown}
+        clearOnEscape={false}
+        focusOnClear
+        placeholder={workspace ? '搜索工作区或项目…' : '搜索项目名称、路径或分支…'}
+        ariaLabel={workspace ? '搜索工作区或项目' : '搜索项目文件夹'}
+        clearAriaLabel="清空搜索"
+      />
 
-      {/* 异常/告警反馈区（仅存在时渲染） */}
+      {/* 异常/告警反馈区（仅存在时柔和展开，无全宽横线） */}
       {missingMounts.length > 0 || forceConflict || errorText ? (
-        <div className="space-y-2 border-b border-[var(--popover-hairline)] px-3 py-2">
+        <div className="mt-1.5 space-y-1.5">
           {missingMounts.length > 0 ? (
             <div
               role="alert"
               data-slot="missing-mount-alert"
-              className="flex items-start gap-2 rounded-lg border border-amber/35 bg-amber/10 px-2.5 py-2 text-[11.5px] text-foreground"
+              className="flex items-start gap-2 rounded-lg bg-amber/10 px-2.5 py-2 text-[11.5px] text-foreground"
             >
               <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-amber" strokeWidth={1.75} />
               <div className="min-w-0 flex-1 space-y-1">
@@ -883,7 +857,7 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
             <div
               role="alert"
               data-slot="write-lock-conflict"
-              className="space-y-2 rounded-lg border border-amber/35 bg-amber/10 p-2.5 text-[11.5px]"
+              className="space-y-2 rounded-lg bg-amber/10 p-2.5 text-[11.5px]"
             >
               <p className="text-foreground">{forceConflict.message}</p>
               <div className="flex items-center justify-end gap-1.5">
@@ -913,7 +887,7 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
           {errorText ? (
             <div
               role="alert"
-              className="rounded-lg border border-destructive/30 bg-destructive/8 px-2.5 py-1.5 text-[11.5px] text-destructive"
+              className="rounded-lg bg-destructive/8 px-2.5 py-1.5 text-[11.5px] text-destructive"
             >
               <ErrorMessage error={errorText} action="更新项目失败" />
             </div>
@@ -922,54 +896,71 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
       ) : null}
 
       {workspace ? (
-        <div className="flex items-center justify-between gap-2 px-3 py-1.5 text-[11.5px] text-muted-foreground">
-          {workspace.loading ? <span role="status">正在读取项目与工作区…</span> : workspaceError ? (
+        <div className="mt-1 flex items-center justify-between gap-2 px-2 py-0.5 text-[11px] text-muted-foreground">
+          {workspace.loading ? (
+            <span role="status">正在读取项目与工作区…</span>
+          ) : workspaceError ? (
             <div role="alert" className="flex min-w-0 items-center gap-2">
               <ErrorMessage error={workspaceError} action="更新工作区失败" />
-              <button type="button" className="shrink-0 cursor-pointer text-primary hover:underline" onClick={() => {
-                setActionError(null);
-                workspace.refresh();
-              }}>刷新重试</button>
+              <button
+                type="button"
+                className="shrink-0 cursor-pointer text-primary hover:underline"
+                onClick={() => {
+                  setActionError(null);
+                  workspace.refresh();
+                }}
+              >
+                刷新重试
+              </button>
             </div>
           ) : null}
-          <button type="button" className="ml-auto shrink-0 cursor-pointer rounded-md px-1.5 py-1 hover:bg-accent hover:text-foreground" onClick={manage}>管理工作区</button>
+          <button
+            type="button"
+            className="ml-auto shrink-0 cursor-pointer rounded-sm px-1 py-0.5 hover:bg-accent hover:text-foreground"
+            onClick={manage}
+          >
+            管理工作区
+          </button>
         </div>
       ) : null}
-      {/* 2. 已关联、虚拟工作区与其余项目共享同一键盘顺序。 */}
-      <div ref={listRef} className="max-h-[316px] space-y-3 overflow-y-auto px-2 py-2.5">
+
+      {/* 2. 已关联、虚拟工作区与其余项目共享同一键盘顺序 */}
+      <div ref={listRef} className="mt-1.5 max-h-[300px] space-y-2.5 overflow-y-auto">
         {allRows.length === 0 && !groups.length && !workspace?.loading && !workspace?.error ? (
-          <div className="rounded-lg border border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] px-3.5 py-4 text-center">
-            <div className="text-[12.5px] font-medium text-foreground">尚未添加项目文件夹</div>
-            <p className="mt-1 text-[11.5px] leading-relaxed text-muted-foreground">
-              可直接开始对话，或点击下方「添加本地文件夹」将代码仓库加入项目库。
-            </p>
-          </div>
+          <PopoverEmptyState
+            title="尚未添加项目文件夹"
+            description="可直接开始对话，或点击下方「添加本地文件夹」将代码仓库加入项目库。"
+          />
         ) : orderedRows.length === 0 ? workspace?.loading || workspace?.error ? null : (
-          <div className="py-6 text-center text-[12px] text-muted-foreground">
+          <div className="py-5 text-center text-[11.5px] text-muted-foreground">
             未找到匹配「{query.trim()}」的{workspace ? '工作区或项目' : '项目文件夹'}
           </div>
         ) : (
           <>
             {linkedRows.length > 0 ? (
-              <div className="space-y-1">
-                <div className="flex items-center justify-between px-2 text-[11px] font-medium text-muted-foreground">
-                  <span>
-                    已关联 <span className="font-mono tabular">({linkedRows.length})</span>
-                  </span>
-                  {hasAnyLinked && onClearAll ? (
-                    <button
-                      type="button"
-                      disabled={anyBusy}
-                      onClick={() => {
-                        onCloseWorktree?.();
-                        void onClearAll();
-                      }}
-                      className="text-[11px] font-normal text-primary hover:underline cursor-pointer disabled:opacity-50"
-                    >
-                      取消全部关联
-                    </button>
-                  ) : null}
-                </div>
+              <div className="space-y-0.5">
+                <PopoverSectionLabel
+                  title={
+                    <span>
+                      已关联 <span className="font-mono tabular">({linkedRows.length})</span>
+                    </span>
+                  }
+                  trailing={
+                    hasAnyLinked && onClearAll ? (
+                      <button
+                        type="button"
+                        disabled={anyBusy}
+                        onClick={() => {
+                          onCloseWorktree?.();
+                          void onClearAll();
+                        }}
+                        className="text-[11px] font-normal text-primary hover:underline cursor-pointer disabled:opacity-50"
+                      >
+                        取消全部关联
+                      </button>
+                    ) : null
+                  }
+                />
                 <div className="space-y-0.5">
                   {linkedRows.map((row, idx) => renderRepoRow(row, idx))}
                 </div>
@@ -977,33 +968,47 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
             ) : null}
 
             {groups.length > 0 ? (
-              <div className="space-y-1" data-slot="workspace-group">
-                <div className="flex items-center justify-between px-2 text-[11px] font-medium text-muted-foreground">
-                  <span>虚拟工作区</span>
-                  {!trimmedQuery && workspace && workspace.presets.length > 5 ? (
-                    <button type="button" className="cursor-pointer text-primary hover:underline" onClick={() => setShowAll(!showAll)}>
-                      {showAll ? '收起' : '查看全部'}
-                    </button>
-                  ) : null}
-                </div>
+              <div className="space-y-0.5" data-slot="workspace-group">
+                <PopoverSectionLabel
+                  title="虚拟工作区"
+                  trailing={
+                    !trimmedQuery && workspace && workspace.presets.length > 5 ? (
+                      <button
+                        type="button"
+                        className="cursor-pointer font-normal text-primary hover:underline"
+                        onClick={() => setShowAll(!showAll)}
+                      >
+                        {showAll ? '收起' : '查看全部'}
+                      </button>
+                    ) : null
+                  }
+                />
                 {groups.map((group, idx) => (
-                  <WorkspaceCommandRow key={group.preset.workspaceId} row={group}
-                    focused={focusedIndex === linkedRows.length + idx} disabled={groupDisabled}
+                  <WorkspaceCommandRow
+                    key={group.preset.workspaceId}
+                    row={group}
+                    focused={focusedIndex === linkedRows.length + idx}
+                    disabled={groupDisabled}
                     onHover={() => setFocusedIndex(linkedRows.length + idx)}
-                    onAction={() => void activateGroup(group)} />
+                    onAction={() => void activateGroup(group)}
+                  />
                 ))}
               </div>
             ) : null}
 
             {libraryRows.length > 0 ? (
-              <div className="space-y-1">
-                <div className="flex items-center justify-between px-2 text-[11px] font-medium text-muted-foreground">
-                  <span>
-                    项目库 <span className="font-mono tabular">({libraryRows.length})</span>
-                  </span>
-                </div>
+              <div className="space-y-0.5">
+                <PopoverSectionLabel
+                  title={
+                    <span>
+                      项目库 <span className="font-mono tabular">({libraryRows.length})</span>
+                    </span>
+                  }
+                />
                 <div className="space-y-0.5">
-                  {libraryRows.map((row, idx) => renderRepoRow(row, linkedRows.length + groups.length + idx))}
+                  {libraryRows.map((row, idx) =>
+                    renderRepoRow(row, linkedRows.length + groups.length + idx),
+                  )}
                 </div>
               </div>
             ) : null}
@@ -1011,9 +1016,19 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
         )}
       </div>
 
-      {/* 3. 贴底动作脚栏（Raycast Action Footer） */}
+      {/* 3. 末行双端自然融入动作（零横线、零脚栏底色） */}
       {onOpenProjectSettings ? (
-        <div className="flex items-center justify-between gap-2 border-t border-[var(--popover-hairline)] bg-[var(--popover-footer)] px-3 py-2 text-[11.5px]">
+        <div className="mt-1.5 flex items-center gap-1">
+          <PopoverActionRow
+            onClick={() => {
+              onCloseWorktree?.();
+              onClose?.();
+              onOpenProjectSettings();
+            }}
+            icon={<FolderPlus className="size-3.5 text-primary" strokeWidth={1.75} />}
+          >
+            添加本地文件夹…
+          </PopoverActionRow>
           <button
             type="button"
             onClick={() => {
@@ -1021,23 +1036,9 @@ export const ProjectCommandPopoverBody: React.FC<ProjectCommandPopoverBodyProps>
               onClose?.();
               onOpenProjectSettings();
             }}
-            className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 font-medium text-foreground/90 tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+            className="shrink-0 rounded-md px-2 py-1.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent/70 hover:text-foreground"
           >
-            <FolderPlus className="size-3.5 text-primary" strokeWidth={1.75} />
-            <span>添加本地文件夹…</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              onCloseWorktree?.();
-              onClose?.();
-              onOpenProjectSettings();
-            }}
-            className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-          >
-            <Settings className="size-3" strokeWidth={1.75} />
-            <span>管理项目库</span>
-            <ArrowRight className="size-3 opacity-75" strokeWidth={1.75} />
+            管理项目库
           </button>
         </div>
       ) : null}

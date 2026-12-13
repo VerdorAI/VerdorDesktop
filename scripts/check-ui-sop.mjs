@@ -47,6 +47,9 @@
  *   （`rounded-[Npx]`，仅放行 `rounded-[1px]` 独立导引条、`rounded-[inherit]` 与品牌图标光学百分比 `rounded-[N%]`）、
  *   组件内局部覆写 `--radius` / `--radius-*`（如 `[--radius:8px]`），以及渲染层反向依赖插件兼容锚点
  *   `var(--radius)` / `var(--radius-*)`（必须改用 `--verdor-radius-*` 七档阶梯唯一源）。
+ * - **规则 H（无头悬浮卡片防回退守护，对齐 `spec/0008` 条款 2 & `design/0057`）**：
+ *   扫描 `src/renderer/**\/*.{ts,tsx,css}`，全仓零容忍拦截已废止的 `--popover-footer`（重脚栏令牌），
+ *   并拦截除二期多栏工作区白名单（`ModelConfigPopover.tsx` 与主题定义源）之外任何组件使用 `--popover-rail`（重页眉令牌）。
  */
 
 import fs from 'node:fs';
@@ -1276,6 +1279,60 @@ function scanRuleG(allFiles) {
 }
 
 // ==============================
+// 规则 H：无头悬浮卡片防回退守护（spec/0008 条款 2 · design/0057）
+// ==============================
+
+/** 规则 H 暂时放行 `--popover-rail` 的多栏复杂面板与主题定义源白名单 */
+const RULE_H_POPOVER_RAIL_EXEMPT_FILES = new Set([
+  'src/renderer/features/composer/ModelConfigPopover.tsx',
+  'src/renderer/styles/themes/biyori-bamboo-light.css',
+  'src/renderer/styles/themes/ink-bamboo-dark.css',
+]);
+
+function scanRuleH(allFiles) {
+  const violations = [];
+  const popoverFooterRegex = /--popover-footer\b/;
+  const popoverRailRegex = /--popover-rail\b/;
+
+  for (const absPath of allFiles) {
+    const relPath = toPosixRelative(absPath);
+    const isCss = path.extname(absPath) === '.css';
+    const raw = fs.readFileSync(absPath, 'utf8');
+    const stripped = stripCommentsPreservingLines(raw, isCss);
+    const lines = stripped.split('\n');
+
+    for (let idx = 0; idx < lines.length; idx += 1) {
+      const lineNo = idx + 1;
+      const lineText = lines[idx];
+
+      if (popoverFooterRegex.test(lineText)) {
+        violations.push({
+          rule: 'H',
+          file: relPath,
+          line: lineNo,
+          detail:
+            '禁止使用已废止的 --popover-footer 重脚栏令牌（spec/0008 无头浮层纪律：底部动作请改用 PopoverActionRow 自然融入末行）',
+          snippet: lineText.trim(),
+        });
+      }
+
+      if (popoverRailRegex.test(lineText) && !RULE_H_POPOVER_RAIL_EXEMPT_FILES.has(relPath)) {
+        violations.push({
+          rule: 'H',
+          file: relPath,
+          line: lineNo,
+          detail:
+            '轻量浮层严禁使用 --popover-rail 重页眉底带（spec/0008 无头浮层纪律：请改用 PopoverSearchRow / PopoverSectionLabel）',
+          snippet: lineText.trim(),
+        });
+      }
+    }
+  }
+
+  return violations;
+}
+
+// ==============================
 // 主巡检执行与分组报告输出
 // ==============================
 
@@ -1323,6 +1380,11 @@ const ruleGroups = [
     title: '规则 G · 圆角尺度阶梯守护（禁止 rounded-3xl/4xl、裸像素圆角与局部 --radius 覆写）',
     items: scanRuleG(allRendererFiles),
   },
+  {
+    id: 'H',
+    title: '规则 H · 无头悬浮卡片防回退守护（禁止 --popover-footer 与非白名单 --popover-rail）',
+    items: scanRuleH(allRendererFiles),
+  },
 ];
 
 let totalViolations = 0;
@@ -1345,7 +1407,7 @@ for (const group of ruleGroups) {
 
 console.log('\n============================================================');
 console.log(
-  `汇总: A=${ruleGroups[0].items.length}, B=${ruleGroups[1].items.length}, C=${ruleGroups[2].items.length}, D=${ruleGroups[3].items.length}, E=${ruleGroups[4].items.length}, F=${ruleGroups[5].items.length}, G=${ruleGroups[6].items.length}, 总计=${totalViolations}`,
+  `汇总: A=${ruleGroups[0].items.length}, B=${ruleGroups[1].items.length}, C=${ruleGroups[2].items.length}, D=${ruleGroups[3].items.length}, E=${ruleGroups[4].items.length}, F=${ruleGroups[5].items.length}, G=${ruleGroups[6].items.length}, H=${ruleGroups[7].items.length}, 总计=${totalViolations}`,
 );
 
 if (totalViolations > 0) {

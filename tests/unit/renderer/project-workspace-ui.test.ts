@@ -562,8 +562,9 @@ describe('Virtual Project Workspace UI components & route guards', () => {
     );
 
     expect(branchCardHtml).toContain('data-slot="project-branch-card"');
-    expect(branchCardHtml).toContain('分支与独立工作目录');
-    expect(branchCardHtml).toContain('筛选分支或路径…');
+    expect(branchCardHtml).not.toContain('--popover-rail');
+    expect(branchCardHtml).not.toContain('--popover-footer');
+    expect(branchCardHtml).toContain('筛选 VerdorDaemon 分支…');
     expect(branchCardHtml).toContain('feat/virtual-ws');
     expect(branchCardHtml).toContain('data-current="true"');
     expect(branchCardHtml).toContain('主目录');

@@ -508,7 +508,7 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
               data-slot="project-mount-popover"
               style={portalStyle}
               className={cn(
-                'popover-glass z-[var(--z-popover)] w-[min(432px,calc(100vw-24px))] overflow-hidden rounded-xl border border-[var(--popover-border)] p-0 text-[12.5px] text-popover-foreground',
+                'popover-glass z-[var(--z-popover)] w-[min(396px,calc(100vw-24px))] overflow-hidden rounded-xl border border-[var(--popover-border)] p-0 text-[12px] text-popover-foreground',
                 !isPortaled && 'absolute top-[calc(100%+6px)]',
                 !isPortaled && (align === 'end' ? 'right-0' : 'left-0'),
               )}

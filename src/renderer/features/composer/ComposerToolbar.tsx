@@ -8,13 +8,15 @@ import {
   Loader2,
   Paperclip,
   Plus,
-  Search,
-  Slash,
   SlashSquare,
   Square,
-  X,
 } from 'lucide-react';
 import type { MentionCandidate__Output } from '@shared/types/index';
+import {
+  PopoverActionRow,
+  PopoverSearchRow,
+  PopoverSectionLabel,
+} from '@/components/ui/headless-popover';
 import { PromptInputAction } from '@/components/ui/prompt-input';
 import type { HarnessCapabilitySummary } from '@/entities/harness/capabilities';
 import { cn } from '@/lib/utils';
@@ -242,12 +244,10 @@ export function ComposerToolbar({
               <Popover.Popup
                 data-slot="composer-plus-popover"
                 className={cn(
-                  'composer-baseui-popup popover-glass overflow-hidden rounded-xl border border-[var(--popover-border)] text-[12.5px] text-popover-foreground outline-none',
-                  plusView === 'slash'
-                    ? 'w-[min(380px,calc(100vw-24px))] p-0 text-[12px]'
-                    : plusView === 'root'
-                      ? 'w-[min(324px,calc(100vw-24px))] p-1.5'
-                      : 'w-[min(340px,calc(100vw-24px))] p-1.5',
+                  'composer-baseui-popup popover-glass overflow-hidden rounded-xl border border-[var(--popover-border)] p-1.5 text-[12px] text-popover-foreground outline-none select-none',
+                  plusView === 'root'
+                    ? 'w-[min(316px,calc(100vw-24px))]'
+                    : 'w-[min(340px,calc(100vw-24px))]',
                 )}
               >
                 {plusView === 'root' ? (
@@ -368,17 +368,28 @@ export function ComposerToolbar({
                 ) : null}
 
                 {plusView === 'mention' ? (
-                  <div className="space-y-0.5">
-                    <div className="flex items-center justify-between px-2 py-1 text-[11px] text-muted-foreground">
-                      <span className="font-medium text-foreground">文件与对话 (@)</span>
-                      <button
-                        type="button"
-                        onClick={() => setPlusView('root')}
-                        className="text-primary hover:underline cursor-pointer"
-                      >
-                        返回
-                      </button>
-                    </div>
+                  <div className="space-y-1">
+                    <PopoverSectionLabel
+                      className="px-1 py-0.5"
+                      title={
+                        <button
+                          type="button"
+                          onClick={() => setPlusView('root')}
+                          className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 text-[11.5px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent/70"
+                        >
+                          <ArrowLeft
+                            className="size-3.5 text-muted-foreground"
+                            strokeWidth={1.85}
+                          />
+                          <span>文件与对话</span>
+                        </button>
+                      }
+                      trailing={
+                        <span className="pr-1 font-mono text-[10.5px] tabular">
+                          {Math.min(quickMentionCandidates.length, 8)}
+                        </span>
+                      }
+                    />
                     <div className="max-h-52 space-y-0.5 overflow-y-auto">
                       {quickMentionCandidates.slice(0, 8).map((candidate) => (
                         <button
@@ -388,42 +399,53 @@ export function ComposerToolbar({
                             handlePlusOpenChange(false);
                             onQuickSelectMention?.(candidate);
                           }}
-                          className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left tx-fast cursor-pointer hover:bg-accent"
+                          className="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left tx-fast cursor-pointer hover:bg-accent/70"
                         >
                           <span className="min-w-0 truncate font-mono text-[11.5px] text-foreground">
                             {candidate.label || candidate.path}
                           </span>
-                          <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
+                          <span className="shrink-0 rounded-sm bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
                             {candidate.kind === 'session' ? '对话' : '文件'}
                           </span>
                         </button>
                       ))}
                     </div>
-                    <button
-                      type="button"
+                    <PopoverActionRow
                       onClick={() => {
                         handlePlusOpenChange(false);
                         onTriggerShortcut('mention');
                       }}
-                      className="mt-1 w-full rounded-md border border-border/70 px-2 py-1 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
+                      className="text-muted-foreground"
+                      trailing={<span className="font-mono text-[11px]">@</span>}
                     >
-                      在输入框中键入 @ 实时检索全部文件…
-                    </button>
+                      在输入框键入 @ 检索全部文件
+                    </PopoverActionRow>
                   </div>
                 ) : null}
 
                 {plusView === 'hash' ? (
-                  <div className="space-y-0.5">
-                    <div className="flex items-center justify-between px-2 py-1 text-[11px] text-muted-foreground">
-                      <span className="font-medium text-foreground">扩展引用 (#)</span>
-                      <button
-                        type="button"
-                        onClick={() => setPlusView('root')}
-                        className="text-primary hover:underline cursor-pointer"
-                      >
-                        返回
-                      </button>
-                    </div>
+                  <div className="space-y-1">
+                    <PopoverSectionLabel
+                      className="px-1 py-0.5"
+                      title={
+                        <button
+                          type="button"
+                          onClick={() => setPlusView('root')}
+                          className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 text-[11.5px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent/70"
+                        >
+                          <ArrowLeft
+                            className="size-3.5 text-muted-foreground"
+                            strokeWidth={1.85}
+                          />
+                          <span>扩展引用</span>
+                        </button>
+                      }
+                      trailing={
+                        <span className="pr-1 font-mono text-[10.5px] tabular">
+                          {Math.min(quickPluginItems.length, 8)}
+                        </span>
+                      }
+                    />
                     <div className="max-h-52 space-y-0.5 overflow-y-auto">
                       {quickPluginItems.slice(0, 8).map((item) => (
                         <button
@@ -433,7 +455,7 @@ export function ComposerToolbar({
                             handlePlusOpenChange(false);
                             onQuickSelectPluginItem?.(item);
                           }}
-                          className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left tx-fast cursor-pointer hover:bg-accent"
+                          className="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left tx-fast cursor-pointer hover:bg-accent/70"
                         >
                           <span className="min-w-0">
                             <span className="block truncate text-[12px] font-medium text-foreground">
@@ -445,7 +467,7 @@ export function ComposerToolbar({
                               </span>
                             ) : null}
                           </span>
-                          <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
+                          <span className="shrink-0 rounded-sm bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
                             {item.pluginId}
                           </span>
                         </button>
@@ -455,70 +477,64 @@ export function ComposerToolbar({
                 ) : null}
 
                 {plusView === 'slash' ? (
-                  <div data-slot="composer-plus-slash-view">
-                    {/* 1. 微沉页眉 */}
-                    <div className="flex items-center justify-between gap-2 border-b border-[var(--popover-hairline)] bg-[var(--popover-rail)] px-3 py-2.5">
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setPlusView('root');
-                            setSlashQuery('');
-                          }}
-                          aria-label="返回上一级菜单"
-                          className="flex size-6 items-center justify-center rounded-md border border-border/70 bg-background/60 text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-                        >
-                          <ArrowLeft className="size-3.5" strokeWidth={1.85} />
-                        </button>
-                        <span className="flex size-6 shrink-0 items-center justify-center rounded-md border border-primary/25 bg-primary/12 text-primary">
-                          <Slash className="size-3.5" strokeWidth={1.85} />
-                        </span>
-                        <span className="text-[12.5px] font-semibold text-foreground">
-                          指令与技能
-                        </span>
-                      </div>
-                      <span className="rounded-full bg-muted/80 px-2 py-0.5 font-mono text-[10.5px] text-muted-foreground tabular">
-                        {filteredSlashCommands.length}
-                      </span>
-                    </div>
-
-                    {/* 2. 多项时浮现轻量筛选栏 */}
+                  <div data-slot="composer-plus-slash-view" className="space-y-1">
+                    {/* 1. 顶部无头返回 + 柔底搜索融合行（零重页眉、零横线） */}
                     {availableSlashCommands.length >= 6 ? (
-                      <div className="flex items-center gap-1.5 border-b border-[var(--popover-hairline)] px-3 py-2">
-                        <Search
-                          className="size-3 shrink-0 text-muted-foreground"
-                          strokeWidth={1.75}
-                        />
-                        <input
-                          type="text"
-                          value={slashQuery}
-                          onChange={(e) => setSlashQuery(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Escape' && slashQuery) {
-                              e.preventDefault();
-                              e.stopPropagation();
-                              setSlashQuery('');
-                            }
-                          }}
-                          placeholder="筛选指令或技能名称…"
-                          aria-label="筛选指令与技能"
-                          className="min-w-0 flex-1 bg-transparent text-[12px] text-foreground placeholder:text-muted-foreground/75 focus:outline-none"
-                        />
-                        {slashQuery ? (
+                      <PopoverSearchRow
+                        value={slashQuery}
+                        onChange={setSlashQuery}
+                        placeholder="筛选指令或技能…"
+                        ariaLabel="筛选指令与技能"
+                        clearAriaLabel="清空指令筛选"
+                        leadingSlot={
                           <button
                             type="button"
-                            onClick={() => setSlashQuery('')}
-                            aria-label="清空指令筛选"
-                            className="flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
+                            onClick={() => {
+                              setPlusView('root');
+                              setSlashQuery('');
+                            }}
+                            aria-label="返回上一级菜单"
+                            className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent/70 hover:text-foreground"
                           >
-                            <X className="size-3" strokeWidth={1.75} />
+                            <ArrowLeft className="size-3.5" strokeWidth={1.85} />
                           </button>
-                        ) : null}
-                      </div>
-                    ) : null}
+                        }
+                        trailingSlot={
+                          <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular">
+                            {filteredSlashCommands.length}
+                          </span>
+                        }
+                      />
+                    ) : (
+                      <PopoverSectionLabel
+                        className="px-1 py-0.5"
+                        title={
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPlusView('root');
+                              setSlashQuery('');
+                            }}
+                            aria-label="返回上一级菜单"
+                            className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 text-[11.5px] font-medium text-foreground tx-fast cursor-pointer hover:bg-accent/70"
+                          >
+                            <ArrowLeft
+                              className="size-3.5 text-muted-foreground"
+                              strokeWidth={1.85}
+                            />
+                            <span>指令与技能</span>
+                          </button>
+                        }
+                        trailing={
+                          <span className="pr-1 font-mono text-[10.5px] tabular">
+                            {filteredSlashCommands.length}
+                          </span>
+                        }
+                      />
+                    )}
 
-                    {/* 3. 分组指令与技能列表 */}
-                    <div className="max-h-68 overflow-y-auto px-2 py-2.5">
+                    {/* 2. 分组指令与技能列表 */}
+                    <div className="max-h-60 overflow-y-auto">
                       <SlashCommandListContent
                         commands={filteredSlashCommands}
                         emptyTitle={
@@ -534,22 +550,17 @@ export function ComposerToolbar({
                       />
                     </div>
 
-                    {/* 4. 贴底跳转栏 */}
-                    <div className="border-t border-[var(--popover-hairline)] bg-[var(--popover-footer)] px-2.5 py-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          handlePlusOpenChange(false);
-                          onTriggerShortcut('slash');
-                        }}
-                        className="flex w-full items-center justify-between rounded-md px-2 py-1 text-[11.5px] font-medium text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-                      >
-                        <span>在输入框中键入 / 实时补全…</span>
-                        <span className="rounded border border-border/80 bg-background/70 px-1.5 py-0.2 font-mono text-[10px]">
-                          /
-                        </span>
-                      </button>
-                    </div>
+                    {/* 3. 末行融入快捷键跳转（零横线、零脚栏底色、零键帽框） */}
+                    <PopoverActionRow
+                      onClick={() => {
+                        handlePlusOpenChange(false);
+                        onTriggerShortcut('slash');
+                      }}
+                      className="text-muted-foreground"
+                      trailing={<span className="font-mono text-[11px]">/</span>}
+                    >
+                      在输入框键入 / 实时补全
+                    </PopoverActionRow>
                   </div>
                 ) : null}
               </Popover.Popup>

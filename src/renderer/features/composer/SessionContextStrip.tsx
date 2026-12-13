@@ -10,9 +10,7 @@ import {
   Loader2,
   Minimize2,
   RefreshCw,
-  Search,
   Sparkles,
-  X,
 } from 'lucide-react';
 import type { ProjectMount__Output, WorktreeInfo__Output } from '@shared/types/index';
 import type { ContextWindowSummary, SessionUsageSummary } from '@/entities/timeline';
@@ -20,6 +18,12 @@ import {
   SessionSkillsPopover,
   resolveSkillScopeMeta,
 } from '@/components/layout/SessionSkillsPopover';
+import {
+  PopoverActionRow,
+  PopoverEmptyState,
+  PopoverSearchRow,
+  PopoverSectionLabel,
+} from '@/components/ui/headless-popover';
 import { orderedDraftRepos } from '@/features/project-library/workspaceSelection';
 import { useWorkspaceSelector } from '@/features/project-library/useWorkspaceSelector';
 import { ProjectCommandPopoverBody } from '@/features/project-library/ProjectCommandPopoverBody';
@@ -690,78 +694,63 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
               >
                 <Popover.Popup
                   data-slot="context-strip-host-popover"
-                  className="composer-baseui-popup popover-glass w-[min(304px,calc(100vw-24px))] overflow-hidden rounded-xl border border-[var(--popover-border)] p-0 text-[12px] text-popover-foreground outline-none"
+                  className="composer-baseui-popup popover-glass w-[min(272px,calc(100vw-24px))] overflow-hidden rounded-xl border border-[var(--popover-border)] p-1.5 text-[12px] text-popover-foreground outline-none select-none"
                 >
-                  {/* 微沉页眉 */}
-                  <div className="flex items-center justify-between gap-2 border-b border-[var(--popover-hairline)] bg-[var(--popover-rail)] px-3.5 py-2.5">
-                    <div className="flex items-center gap-2">
-                      <span className="flex size-6 shrink-0 items-center justify-center rounded-md border border-border/80 bg-background/70 text-foreground/85">
-                        <Laptop className="size-3.5" strokeWidth={1.8} />
-                      </span>
-                      <span className="text-[12.5px] font-semibold text-foreground">
-                        当前运行设备
-                      </span>
-                    </div>
-                    <span
-                      className={cn(
-                        'inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-0.5 text-[10.5px] font-medium',
-                        hostStatusOnline
-                          ? 'bg-primary/12 text-primary'
-                          : 'bg-muted text-muted-foreground',
-                      )}
-                    >
-                      <span
-                        className={cn(
-                          'size-1.5 rounded-full',
-                          hostStatusOnline ? 'bg-primary' : 'bg-muted-foreground/60',
-                        )}
-                      />
-                      <span>{hostStatusOnline ? '已连接' : '连接断开'}</span>
-                    </span>
-                  </div>
-
-                  {/* 主体设备卡 */}
-                  <div className="p-2.5">
-                    <div
-                      data-slot="context-strip-active-host-card"
-                      className="flex items-center justify-between gap-2.5 rounded-lg border border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] px-3 py-2.5"
-                    >
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-[12.5px] font-medium text-foreground">
+                  {/* 无框设备摘要 */}
+                  <div
+                    data-slot="context-strip-active-host-card"
+                    className="px-2.5 py-2"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="flex min-w-0 items-center gap-2">
+                        <span
+                          className={cn(
+                            'size-1.5 shrink-0 rounded-full',
+                            hostStatusOnline ? 'bg-primary' : 'bg-muted-foreground/55',
+                          )}
+                        />
+                        <span className="truncate text-[12.5px] font-medium text-foreground">
                           {activeHostLabel}
                         </span>
-                        <span className="mt-0.5 block truncate text-[11px] text-muted-foreground">
-                          {connection.transportLabel ||
-                            (connection.mode === 'remote' ? '远端设备' : '本机服务')}
-                        </span>
                       </span>
-                      <span className="shrink-0 rounded-sm border border-[var(--popover-hairline)] bg-background/70 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                      <span className="shrink-0 text-[11px] text-muted-foreground">
                         {connection.mode === 'remote' ? '远端' : '本机'}
                       </span>
                     </div>
+                    <div className="mt-0.5 truncate pl-3.5 text-[11px] text-muted-foreground">
+                      {hostStatusOnline
+                        ? connection.transportLabel
+                          ? `已连接 · ${connection.transportLabel}`
+                          : connection.mode === 'remote'
+                            ? '已连接 · 远端设备'
+                            : '已连接 · 本机服务'
+                        : '连接已断开'}
+                    </div>
                   </div>
 
-                  {/* 贴底动作脚栏 */}
-                  <div className="border-t border-[var(--popover-hairline)] bg-[var(--popover-footer)] px-2.5 py-2">
-                    {onOpenConnectNodes ? (
-                      <button
-                        type="button"
+                  {/* 末行融入动作（零横线、零脚栏） */}
+                  {onOpenConnectNodes ? (
+                    <div className="mt-1">
+                      <PopoverActionRow
                         data-slot="context-strip-switch-host-action"
                         onClick={() => {
                           setHostOpen(false);
                           onOpenConnectNodes();
                         }}
-                        className="flex w-full items-center justify-between rounded-md px-2 py-1 text-[11.5px] font-medium text-foreground/90 tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+                        icon={
+                          <Laptop className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
+                        }
+                        trailing={
+                          <ArrowRight
+                            className="size-3.5 text-muted-foreground"
+                            strokeWidth={1.75}
+                          />
+                        }
                       >
-                        <span>切换其他设备</span>
-                        <ArrowRight className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
-                      </button>
-                    ) : (
-                      <div className="px-1.5 py-0.5 text-[11px] text-muted-foreground">
-                        前往设备与连接页面可切换其他运行设备。
-                      </div>
-                    )}
-                  </div>
+                        切换其他设备
+                      </PopoverActionRow>
+                    </div>
+                  ) : null}
                 </Popover.Popup>
               </Popover.Positioner>
             </Popover.Portal>
@@ -823,7 +812,7 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
               >
                 <Popover.Popup
                   data-slot="context-strip-project-popover"
-                  className="composer-baseui-popup popover-glass w-[min(432px,calc(100vw-24px))] overflow-hidden rounded-xl border border-[var(--popover-border)] p-0 text-[12px] text-popover-foreground outline-none"
+                  className="composer-baseui-popup popover-glass w-[min(396px,calc(100vw-24px))] overflow-hidden rounded-xl border border-[var(--popover-border)] p-0 text-[12px] text-popover-foreground outline-none"
                 >
                   <ProjectCommandPopoverBody
                     key={`${nodeKey}:${mode}:${sessionSummary?.sessionId}:${sessionSummary?.projectId}`}
@@ -894,89 +883,93 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
               >
                 <Popover.Popup
                   data-slot="context-strip-draft-skills-popover"
-                  className="composer-baseui-popup popover-glass w-[min(340px,calc(100vw-24px))] overflow-hidden rounded-xl border border-[var(--popover-border)] p-0 text-[12px] text-popover-foreground outline-none"
+                  className="composer-baseui-popup popover-glass w-[min(336px,calc(100vw-24px))] overflow-hidden rounded-xl border border-[var(--popover-border)] p-1.5 text-[12px] text-popover-foreground outline-none select-none"
                 >
-                  {/* 微沉页眉 */}
-                  <div className="flex items-center justify-between gap-2 border-b border-[var(--popover-hairline)] bg-[var(--popover-rail)] px-3.5 py-2.5">
-                    <div className="flex items-center gap-2">
-                      <span className="flex size-6 shrink-0 items-center justify-center rounded-md border border-primary/25 bg-primary/12 text-primary">
-                        <Sparkles className="size-3.5" strokeWidth={1.8} />
-                      </span>
-                      <span className="text-[12.5px] font-semibold text-foreground">对话技能</span>
-                      {workspaceSkills.length > 0 ? (
-                        <span className="font-mono text-[11px] text-muted-foreground tabular">
-                          {draftSkillNames.length}/{workspaceSkills.length}
-                        </span>
-                      ) : null}
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <span className="rounded-full bg-muted/80 px-2 py-0.5 text-[10.5px] text-muted-foreground">
-                        发送后生效
-                      </span>
-                      <button
-                        type="button"
-                        disabled={workspaceSkillsLoading || connection.status !== 'connected'}
-                        onClick={() => void loadDraftSkills(draftSkillRoots)}
-                        aria-label="刷新对话技能"
-                        title="刷新可用技能"
-                        className="flex size-6 items-center justify-center rounded-md text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-45"
-                      >
-                        <RefreshCw
-                          className={cn('size-3.5', workspaceSkillsLoading && 'spin-slow')}
-                          strokeWidth={1.75}
-                        />
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* 多技能时自动浮现轻量筛选栏 */}
+                  {/* 顶部无头锚点：>= 4 项为内嵌柔底搜索行（右侧收拢计数与刷新），< 4 项为无底色微标 */}
                   {workspaceSkills.length >= 4 ? (
-                    <div className="flex items-center gap-1.5 border-b border-[var(--popover-hairline)] px-3 py-2">
-                      <Search className="size-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-                      <input
-                        type="text"
-                        value={draftSkillQuery}
-                        onChange={(e) => setDraftSkillQuery(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Escape' && draftSkillQuery) {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            setDraftSkillQuery('');
-                          }
-                        }}
-                        placeholder="筛选技能名称或说明…"
-                        aria-label="筛选对话技能"
-                        className="min-w-0 flex-1 bg-transparent text-[12px] text-foreground placeholder:text-muted-foreground/75 focus:outline-none"
-                      />
-                      {draftSkillQuery ? (
+                    <PopoverSearchRow
+                      value={draftSkillQuery}
+                      onChange={setDraftSkillQuery}
+                      placeholder="筛选技能…"
+                      ariaLabel="筛选对话技能"
+                      clearAriaLabel="清空技能筛选"
+                      trailingSlot={
+                        <>
+                          <span
+                            className={cn(
+                              'shrink-0 font-mono text-[11px] tabular',
+                              draftSkillNames.length > 0
+                                ? 'font-semibold text-primary'
+                                : 'text-muted-foreground',
+                            )}
+                          >
+                            {draftSkillNames.length}/{workspaceSkills.length}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={workspaceSkillsLoading || connection.status !== 'connected'}
+                            onClick={() => void loadDraftSkills(draftSkillRoots)}
+                            aria-label="刷新对话技能"
+                            title="刷新可用技能"
+                            className="flex size-5.5 shrink-0 items-center justify-center rounded-sm text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-45"
+                          >
+                            <RefreshCw
+                              className={cn('size-3', workspaceSkillsLoading && 'spin-slow')}
+                              strokeWidth={1.75}
+                            />
+                          </button>
+                        </>
+                      }
+                    />
+                  ) : (
+                    <PopoverSectionLabel
+                      title={
+                        <span className="inline-flex items-center gap-1.5">
+                          <span>技能</span>
+                          {workspaceSkills.length > 0 ? (
+                            <span
+                              className={cn(
+                                'font-mono text-[11px] tabular',
+                                draftSkillNames.length > 0
+                                  ? 'font-semibold text-primary'
+                                  : 'text-muted-foreground',
+                              )}
+                            >
+                              {draftSkillNames.length}/{workspaceSkills.length}
+                            </span>
+                          ) : null}
+                        </span>
+                      }
+                      trailing={
                         <button
                           type="button"
-                          onClick={() => setDraftSkillQuery('')}
-                          aria-label="清空技能筛选"
-                          className="flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
+                          disabled={workspaceSkillsLoading || connection.status !== 'connected'}
+                          onClick={() => void loadDraftSkills(draftSkillRoots)}
+                          aria-label="刷新对话技能"
+                          title="刷新可用技能"
+                          className="flex size-5.5 items-center justify-center rounded-sm text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-45"
                         >
-                          <X className="size-3" strokeWidth={1.75} />
+                          <RefreshCw
+                            className={cn('size-3', workspaceSkillsLoading && 'spin-slow')}
+                            strokeWidth={1.75}
+                          />
                         </button>
-                      ) : null}
-                    </div>
-                  ) : null}
+                      }
+                    />
+                  )}
 
-                  {/* 主体列表或柔和空态 */}
-                  <div className="max-h-60 overflow-y-auto px-2 py-2.5">
+                  {/* 主体列表或柔和空态（零脚栏、零冗余状态口号） */}
+                  <div className="mt-1 max-h-64 overflow-y-auto">
                     {workspaceSkillsLoading && workspaceSkills.length === 0 ? (
                       <div className="flex items-center justify-center gap-2 py-6 text-[12px] text-muted-foreground">
                         <Loader2 className="size-3.5 spin-slow text-primary" strokeWidth={1.75} />
-                        <span>正在加载可用技能…</span>
+                        <span>正在加载技能…</span>
                       </div>
                     ) : workspaceSkills.length === 0 ? (
-                      <div className="rounded-lg border border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] px-3.5 py-4 text-center">
-                        <div className="text-[12.5px] font-medium text-foreground">
-                          暂未发现可用技能
-                        </div>
-                        <p className="mt-1 text-[11.5px] leading-relaxed text-muted-foreground">
-                          可在所选项目 <span className="font-mono">.agents/skills</span>、全局目录 <span className="font-mono">~/.verdor/daemon/skills</span> 或「设置 → 插件、MCP 与指令」导入启用技能。
-                        </p>
-                      </div>
+                      <PopoverEmptyState
+                        title="暂无可用技能"
+                        description="可在项目目录或「设置 → 插件、MCP 与指令」中启用。"
+                      />
                     ) : filteredDraftSkills.length === 0 ? (
                       <div className="py-5 text-center text-[11.5px] text-muted-foreground">
                         未找到匹配「{draftSkillQuery.trim()}」的技能
@@ -993,9 +986,7 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
                               onClick={() => onToggleDraftSkill?.(sk.name)}
                               className={cn(
                                 'flex w-full items-start gap-2.5 rounded-md px-2.5 py-2 text-left tx-fast cursor-pointer',
-                                active
-                                  ? 'bg-primary/8 ring-1 ring-primary/20'
-                                  : 'hover:bg-accent/65',
+                                active ? 'bg-primary/10' : 'hover:bg-accent/70',
                               )}
                             >
                               <span
@@ -1003,7 +994,7 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
                                   'mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-sm border tx-fast',
                                   active
                                     ? 'border-primary bg-primary text-primary-foreground'
-                                    : 'border-input bg-background/70',
+                                    : 'border-input bg-transparent',
                                 )}
                               >
                                 {active ? <Check className="size-3" strokeWidth={2.4} /> : null}
@@ -1016,7 +1007,7 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
                                   {sk.scope ? (
                                     <span
                                       className={cn(
-                                        'inline-flex shrink-0 items-center rounded border px-1.5 py-0.2 text-[10px] font-medium leading-tight',
+                                        'inline-flex shrink-0 items-center rounded-sm px-1.5 py-0.5 text-[10px] font-medium leading-none',
                                         scopeMeta.className,
                                       )}
                                     >
@@ -1035,16 +1026,6 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
                         })}
                       </div>
                     )}
-                  </div>
-
-                  {/* 贴底状态脚栏 */}
-                  <div className="flex items-center justify-between gap-2 border-t border-[var(--popover-hairline)] bg-[var(--popover-footer)] px-3.5 py-2 text-[11px] text-muted-foreground">
-                    <span>
-                      {draftSkillNames.length > 0
-                        ? `已预选 ${draftSkillNames.length} 项技能`
-                        : '按需加载 · 不改动原项目目录'}
-                    </span>
-                    <span className="opacity-75">首条消息生效</span>
                   </div>
                 </Popover.Popup>
               </Popover.Positioner>
@@ -1103,200 +1084,155 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
             >
               <Popover.Popup
                 data-slot="context-strip-window-popover"
-                className="composer-baseui-popup popover-glass w-[min(308px,calc(100vw-24px))] overflow-hidden rounded-xl border border-[var(--popover-border)] p-0 text-[12px] text-popover-foreground outline-none"
+                className="composer-baseui-popup popover-glass w-[min(296px,calc(100vw-24px))] overflow-hidden rounded-xl border border-[var(--popover-border)] p-3 text-[12px] text-popover-foreground outline-none select-none"
               >
-                {/* 微沉页眉 */}
-                <div className="flex items-center justify-between gap-2 border-b border-[var(--popover-hairline)] bg-[var(--popover-rail)] px-3.5 py-2.5">
-                  <div className="flex items-center gap-2">
-                    <span className="flex size-6 shrink-0 items-center justify-center rounded-md border border-border/80 bg-background/70">
-                      <svg
-                        className="size-3.5 -rotate-90"
-                        viewBox="0 0 20 20"
-                        aria-hidden="true"
-                      >
-                        <circle
-                          cx="10"
-                          cy="10"
-                          r="7"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeOpacity="0.2"
-                          strokeWidth="2.8"
-                        />
-                        <circle
-                          cx="10"
-                          cy="10"
-                          r="7"
-                          fill="none"
-                          stroke={ctxNearLimit ? 'var(--verdor-amber)' : 'var(--primary)'}
-                          strokeWidth="2.8"
-                          strokeDasharray={String(circleCircumference)}
-                          strokeDashoffset={strokeDashoffset}
-                          strokeLinecap="round"
-                        />
-                      </svg>
-                    </span>
-                    <span className="text-[12.5px] font-semibold text-foreground">上下文窗口</span>
+                {/* 无页眉核心配额直出 */}
+                <div className="flex items-baseline justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-1.5 text-[11.5px] text-muted-foreground">
+                    <span className="font-medium">上下文窗口</span>
                     {effectiveContextUsage.compacted ? (
                       <span
                         data-slot="context-strip-compacted-badge"
-                        className="shrink-0 rounded-sm border border-primary/25 bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary"
+                        className="shrink-0 text-[11px] font-medium text-primary"
                       >
-                        已压缩
-                      </span>
-                    ) : null}
-                    {effectiveContextUsage.modelDisplayName ? (
-                      <span className="max-w-[130px] truncate rounded-sm border border-[var(--popover-hairline)] bg-background/60 px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground">
-                        {effectiveContextUsage.modelDisplayName}
+                        · 已压缩
                       </span>
                     ) : null}
                   </div>
                   <span
                     className={cn(
-                      'rounded-full px-2 py-0.5 font-mono text-[11px] font-semibold tabular',
-                      ctxNearLimit
-                        ? 'bg-amber/15 text-amber'
-                        : 'bg-primary/12 text-primary',
+                      'shrink-0 font-mono text-[13px] font-semibold tabular',
+                      ctxNearLimit ? 'text-amber' : 'text-primary',
                     )}
                   >
                     {ctxPct}%
                   </span>
                 </div>
 
-                {/* 主体进度与四格微凹指标 */}
-                <div className="space-y-3 p-3.5">
-                  <div className="space-y-1.5">
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-                      <div
-                        className={cn(
-                          'h-full rounded-full',
-                          ctxNearLimit ? 'bg-amber' : 'bg-primary',
-                        )}
-                        style={{ width: `${ctxPct}%` }}
-                      />
-                    </div>
-                    <div className="flex items-center justify-between font-mono text-[11px] text-muted-foreground tabular">
-                      <span>
-                        {effectiveContextUsage.usedTokens.toLocaleString()} /{' '}
-                        {effectiveContextUsage.maxTokens.toLocaleString()}
-                        {effectiveContextUsage.isEstimatedMax ? (
-                          <span className="ml-1 font-sans text-[10px] text-muted-foreground/75">
-                            (默认估算)
-                          </span>
-                        ) : null}
-                      </span>
-                      {typeof effectiveContextUsage.costUsd === 'number' &&
-                      effectiveContextUsage.costUsd > 0 ? (
-                        <span className="text-foreground/85">
-                          ${effectiveContextUsage.costUsd.toFixed(4)}
-                        </span>
-                      ) : null}
-                    </div>
+                {/* 进度条与精确用量 */}
+                <div className="mt-2 space-y-1.5">
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                    <div
+                      className={cn(
+                        'h-full rounded-full',
+                        ctxNearLimit ? 'bg-amber' : 'bg-primary',
+                      )}
+                      style={{ width: `${ctxPct}%` }}
+                    />
                   </div>
-
-                  {resolvedModelMeta &&
-                  (resolvedModelMeta.reasoning ||
-                    resolvedModelMeta.attachment ||
-                    resolvedModelMeta.toolCall ||
-                    resolvedModelMeta.inputModalities.length > 0 ||
-                    (resolvedModelMeta.maxOutputTokens ?? 0) > 0) ? (
-                    <div
-                      data-slot="context-strip-model-capabilities"
-                      className="flex flex-wrap items-center gap-1 text-[10.5px] text-muted-foreground"
-                    >
-                      {resolvedModelMeta.reasoning ? (
-                        <span className="rounded-md border border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] px-1.5 py-0.5">
-                          深度推理
+                  <div className="flex items-center justify-between font-mono text-[11px] text-muted-foreground tabular">
+                    <span>
+                      {effectiveContextUsage.usedTokens.toLocaleString()} /{' '}
+                      {effectiveContextUsage.maxTokens.toLocaleString()}
+                      {effectiveContextUsage.isEstimatedMax ? (
+                        <span className="ml-1 font-sans text-[10px] text-muted-foreground/75">
+                          估算
                         </span>
                       ) : null}
-                      {resolvedModelMeta.inputModalities.some(
-                        (m) => m.toLowerCase() === 'image',
-                      ) ? (
-                        <span className="rounded-md border border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] px-1.5 py-0.5">
-                          视觉输入
-                        </span>
-                      ) : null}
-                      {resolvedModelMeta.attachment ? (
-                        <span className="rounded-md border border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] px-1.5 py-0.5">
-                          附件理解
-                        </span>
-                      ) : null}
-                      {resolvedModelMeta.toolCall ? (
-                        <span className="rounded-md border border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] px-1.5 py-0.5">
-                          工具调用
-                        </span>
-                      ) : null}
-                      {(resolvedModelMeta.maxOutputTokens ?? 0) > 0 ? (
-                        <span className="rounded-md border border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] px-1.5 py-0.5 font-mono tabular">
-                          上限 {formatContextBadgeText(resolvedModelMeta.maxOutputTokens)} 输出
-                        </span>
-                      ) : null}
-                    </div>
-                  ) : null}
-
-                  {(effectiveContextUsage.inputTokens !== undefined ||
-                    effectiveContextUsage.outputTokens !== undefined ||
-                    effectiveContextUsage.thoughtTokens !== undefined ||
-                    effectiveContextUsage.cacheReadTokens !== undefined) ? (
-                    <div
-                      data-slot="context-strip-token-breakdown"
-                      className="grid grid-cols-2 gap-1.5 tabular"
-                    >
-                      <div className="rounded-lg border border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] px-2.5 py-2">
-                        <div className="text-[10.5px] text-muted-foreground">输入</div>
-                        <div className="mt-0.5 font-mono text-[12px] font-medium text-foreground">
-                          {(effectiveContextUsage.inputTokens ?? 0).toLocaleString()}
-                        </div>
-                      </div>
-                      <div className="rounded-lg border border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] px-2.5 py-2">
-                        <div className="text-[10.5px] text-muted-foreground">输出</div>
-                        <div className="mt-0.5 font-mono text-[12px] font-medium text-foreground">
-                          {(effectiveContextUsage.outputTokens ?? 0).toLocaleString()}
-                        </div>
-                      </div>
-                      <div className="rounded-lg border border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] px-2.5 py-2">
-                        <div className="text-[10.5px] text-muted-foreground">思考</div>
-                        <div
-                          data-slot="context-strip-thought-tokens"
-                          className={cn(
-                            'mt-0.5 font-mono text-[12px] font-medium',
-                            (effectiveContextUsage.thoughtTokens ?? 0) > 0
-                              ? 'font-semibold text-primary'
-                              : 'text-foreground',
-                          )}
-                        >
-                          {(effectiveContextUsage.thoughtTokens ?? 0).toLocaleString()}
-                        </div>
-                      </div>
-                      <div className="rounded-lg border border-[var(--popover-hairline)] bg-[var(--popover-subsurface)] px-2.5 py-2">
-                        <div className="text-[10.5px] text-muted-foreground">缓存命中</div>
-                        <div className="mt-0.5 font-mono text-[12px] font-medium text-foreground">
-                          {(effectiveContextUsage.cacheReadTokens ?? 0).toLocaleString()}
-                        </div>
-                      </div>
-                    </div>
-                  ) : null}
+                    </span>
+                    {typeof effectiveContextUsage.costUsd === 'number' &&
+                    effectiveContextUsage.costUsd > 0 ? (
+                      <span className="text-foreground/85">
+                        ${effectiveContextUsage.costUsd.toFixed(4)}
+                      </span>
+                    ) : null}
+                  </div>
                 </div>
 
-                {/* 贴底动作脚栏 */}
+                {/* 模型名与能力收敛为单行轻量元信息（零多框胶囊） */}
+                {(() => {
+                  const metaParts: string[] = [];
+                  if (effectiveContextUsage.modelDisplayName) {
+                    metaParts.push(effectiveContextUsage.modelDisplayName);
+                  }
+                  if (resolvedModelMeta) {
+                    if (resolvedModelMeta.reasoning) metaParts.push('深度推理');
+                    if (
+                      resolvedModelMeta.inputModalities.some((m) => m.toLowerCase() === 'image')
+                    ) {
+                      metaParts.push('视觉');
+                    }
+                    if (resolvedModelMeta.attachment) metaParts.push('附件');
+                    if (resolvedModelMeta.toolCall) metaParts.push('工具');
+                    if ((resolvedModelMeta.maxOutputTokens ?? 0) > 0) {
+                      metaParts.push(`${formatContextBadgeText(resolvedModelMeta.maxOutputTokens)} 输出`);
+                    }
+                  }
+                  if (metaParts.length === 0) return null;
+                  return (
+                    <div
+                      data-slot="context-strip-model-capabilities"
+                      title={metaParts.join(' · ')}
+                      className="mt-2 truncate text-[11px] text-muted-foreground"
+                    >
+                      {metaParts.join(' · ')}
+                    </div>
+                  );
+                })()}
+
+                {/* 单层无边框柔底四格数据 */}
+                {(effectiveContextUsage.inputTokens !== undefined ||
+                  effectiveContextUsage.outputTokens !== undefined ||
+                  effectiveContextUsage.thoughtTokens !== undefined ||
+                  effectiveContextUsage.cacheReadTokens !== undefined) ? (
+                  <div
+                    data-slot="context-strip-token-breakdown"
+                    className="mt-2.5 grid grid-cols-2 gap-x-4 gap-y-2 rounded-lg bg-muted/45 px-3 py-2.5 tabular"
+                  >
+                    <div>
+                      <div className="text-[10.5px] text-muted-foreground">输入</div>
+                      <div className="mt-0.5 font-mono text-[12px] font-medium text-foreground">
+                        {(effectiveContextUsage.inputTokens ?? 0).toLocaleString()}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10.5px] text-muted-foreground">输出</div>
+                      <div className="mt-0.5 font-mono text-[12px] font-medium text-foreground">
+                        {(effectiveContextUsage.outputTokens ?? 0).toLocaleString()}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10.5px] text-muted-foreground">思考</div>
+                      <div
+                        data-slot="context-strip-thought-tokens"
+                        className={cn(
+                          'mt-0.5 font-mono text-[12px] font-medium',
+                          (effectiveContextUsage.thoughtTokens ?? 0) > 0
+                            ? 'font-semibold text-primary'
+                            : 'text-foreground',
+                        )}
+                      >
+                        {(effectiveContextUsage.thoughtTokens ?? 0).toLocaleString()}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10.5px] text-muted-foreground">缓存命中</div>
+                      <div className="mt-0.5 font-mono text-[12px] font-medium text-foreground">
+                        {(effectiveContextUsage.cacheReadTokens ?? 0).toLocaleString()}
+                      </div>
+                    </div>
+                  </div>
+                ) : null}
+
+                {/* 末行融入压缩动作（零横线、零脚栏底色） */}
                 {onCompactContext ? (
-                  <div className="border-t border-[var(--popover-hairline)] bg-[var(--popover-footer)] px-2.5 py-2">
-                    <button
-                      type="button"
+                  <div className="-mx-1.5 mt-2 -mb-1.5">
+                    <PopoverActionRow
                       disabled={compactDisabled}
                       data-slot="context-strip-compact-btn"
                       onClick={() => {
                         setCtxOpen(false);
                         onCompactContext();
                       }}
-                      className="flex w-full items-center justify-between rounded-md px-2 py-1 text-[11.5px] font-medium text-foreground/90 tx-fast cursor-pointer hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-45"
+                      icon={<Minimize2 className="size-3.5 text-primary" strokeWidth={1.8} />}
+                      trailing={
+                        <span className="font-mono text-[10.5px] text-muted-foreground">
+                          /compact
+                        </span>
+                      }
                     >
-                      <span className="inline-flex items-center gap-1.5">
-                        <Minimize2 className="size-3.5 text-primary" strokeWidth={1.8} />
-                        <span>压缩对话上下文</span>
-                      </span>
-                      <span className="font-mono text-[10.5px] text-muted-foreground">/compact</span>
-                    </button>
+                      压缩对话上下文
+                    </PopoverActionRow>
                   </div>
                 ) : null}
               </Popover.Popup>

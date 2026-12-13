@@ -60,6 +60,38 @@ function formatCompactPermissionLabel(value?: string, label?: string): string {
   }
 }
 
+const ASCII_ONLY_TEXT_RE = /^[\x20-\x7e]+$/;
+
+function localizePermissionLabel(value?: string, label?: string): string {
+  const raw = (label ?? '').trim();
+  const normalized = (value ?? '').trim().toLowerCase();
+  const rawLower = raw.toLowerCase();
+  if (raw && !ASCII_ONLY_TEXT_RE.test(raw)) {
+    return raw;
+  }
+  if (normalized === 'default' || rawLower === 'default') return '默认询问';
+  if (
+    normalized === 'acceptedits' ||
+    normalized === 'accept-edits' ||
+    normalized === 'accept_edits' ||
+    rawLower === 'accept edits'
+  ) {
+    return '自动批准编辑';
+  }
+  if (normalized === 'auto' || rawLower === 'auto') return '安全自动执行';
+  if (normalized === 'plan' || rawLower === 'plan') return '仅规划不修改';
+  if (classifyPermissionTone(value, label) === 'yolo') return '全自动 (YOLO)';
+  return raw || value || '按需确认';
+}
+
+function localizePermissionHint(value?: string, label?: string, meta?: string): string | null {
+  const rawMeta = (meta ?? '').trim();
+  if (rawMeta && !ASCII_ONLY_TEXT_RE.test(rawMeta)) {
+    return rawMeta;
+  }
+  return describePermissionMode(value, label) ?? (rawMeta || null);
+}
+
 // ==============================
 // 私有权限图标映射辅助
 // ==============================
@@ -161,14 +193,18 @@ export const PermissionModePopover: React.FC<PermissionModePopoverProps> = ({
   );
   const choices = modeOpt.choices ?? [];
   const activeChoice = choices.find((c) => c.value === modeOpt.currentValue);
-  const activeLabel = activeChoice?.label || modeOpt.currentValue || '按需确认';
+  const activeLabel = localizePermissionLabel(
+    activeChoice?.value ?? modeOpt.currentValue,
+    activeChoice?.label,
+  );
   const activeTone = classifyPermissionTone(
     activeChoice?.value ?? modeOpt.currentValue,
     activeChoice?.label,
   );
-  const activeHint = describePermissionMode(
+  const activeHint = localizePermissionHint(
     activeChoice?.value ?? modeOpt.currentValue,
     activeChoice?.label,
+    activeChoice?.meta,
   );
   const popSide = mode === 'welcome' ? 'bottom' : 'top';
 
@@ -312,7 +348,7 @@ export const PermissionModePopover: React.FC<PermissionModePopoverProps> = ({
         >
           <Popover.Popup
             data-slot="composer-permission-popover"
-            className="composer-baseui-popup popover-glass w-[min(292px,calc(100vw-24px))] rounded-xl border border-[var(--popover-border)] p-1.5 text-[12px] text-popover-foreground outline-none"
+            className="composer-baseui-popup popover-glass w-[min(292px,calc(100vw-24px))] rounded-xl border border-[var(--popover-border)] p-1.5 text-[12px] text-popover-foreground outline-none select-none"
           >
             <div className="px-2 py-1 text-[11px] font-medium text-muted-foreground">
               执行权限
@@ -321,7 +357,7 @@ export const PermissionModePopover: React.FC<PermissionModePopoverProps> = ({
             {errorText ? (
               <div
                 role="alert"
-                className="mx-1 mb-1 rounded-lg border border-destructive/30 bg-destructive/10 px-2.5 py-1.5 text-[11px] text-destructive"
+                className="mx-1 mb-1 rounded-lg bg-destructive/10 px-2.5 py-1.5 text-[11px] text-destructive"
               >
                 <ErrorMessage error={errorText} action="切换执行权限失败" />
               </div>
@@ -331,8 +367,8 @@ export const PermissionModePopover: React.FC<PermissionModePopoverProps> = ({
               {choices.map((choice) => {
                 const selected = modeOpt.currentValue === choice.value;
                 const choiceTone = classifyPermissionTone(choice.value, choice.label);
-                const hint =
-                  choice.meta || describePermissionMode(choice.value, choice.label);
+                const displayLabel = localizePermissionLabel(choice.value, choice.label);
+                const hint = localizePermissionHint(choice.value, choice.label, choice.meta);
                 return (
                   <button
                     key={choice.value}
@@ -344,11 +380,11 @@ export const PermissionModePopover: React.FC<PermissionModePopoverProps> = ({
                     data-mode-value={choice.value}
                     onClick={() => void handleSelectMode(choice.value)}
                     className={cn(
-                      'flex w-full items-start justify-between gap-2 rounded-md px-2.5 py-1.5 text-left tx-fast cursor-pointer disabled:opacity-60',
+                      'flex w-full items-start justify-between gap-2 rounded-md px-2.5 py-1.5 text-left tx-fast cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary/45 disabled:opacity-60',
                       selected
                         ? choiceTone === 'yolo'
-                          ? 'bg-amber-soft text-foreground ring-1 border-amber-soft'
-                          : 'bg-primary/12 text-foreground ring-1 ring-primary/30'
+                          ? 'bg-amber-soft text-foreground'
+                          : 'bg-primary/10 text-foreground'
                         : 'text-foreground/90 hover:bg-accent/70',
                     )}
                   >
@@ -361,7 +397,7 @@ export const PermissionModePopover: React.FC<PermissionModePopoverProps> = ({
                             selected ? 'font-semibold text-foreground' : 'font-medium',
                           )}
                         >
-                          {choice.label}
+                          {displayLabel}
                         </span>
                         {hint ? (
                           <span className="mt-0.5 block text-[10.5px] leading-snug text-muted-foreground">
