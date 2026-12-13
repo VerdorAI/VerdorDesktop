@@ -438,14 +438,11 @@ export const UsageCanvas: React.FC = () => {
           }
           className={cn(
             'flex shrink-0 items-center justify-between gap-3 border-b border-border/70 px-5',
-            isElectron ? 'h-[52px] pt-2.5' : 'h-12',
+            isElectron ? 'verdor-drag-region h-[52px] pt-2.5' : 'h-12',
             needsTrafficLightOffset && 'pl-[92px]',
           )}
         >
-          <div
-            className="flex min-w-0 items-center gap-3"
-            style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-          >
+          <div className="flex min-w-0 items-center gap-3">
             {showExpandSidebarBtn ? (
               <button
                 type="button"

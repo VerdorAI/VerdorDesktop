@@ -346,6 +346,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
         data-slot="sidebar-header"
         className={cn(
           'flex shrink-0 items-center justify-between px-3',
+          enableHeaderDragRegion && 'verdor-drag-region',
           isFloatingCard ? 'h-10' : showTrafficLightSpacer ? 'h-[52px] pt-2.5' : 'h-12',
         )}
         style={

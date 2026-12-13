@@ -42,8 +42,9 @@ export interface TitleBarProps {
  *
  * @remarks
  * - **Electron 与 Web 平台差异**：
- *   - 在 Electron 桌面运行时下，`<header>` 挂载 `WebkitAppRegion: 'drag'` 支持原生无边框窗口拖拽，
- *     左右交互按钮区域显式隔离为 `WebkitAppRegion: 'no-drag'`；
+ *   - 在 Electron 桌面运行时下，`<header>` 挂载 `WebkitAppRegion: 'drag'` 与 `.verdor-drag-region`
+ *     支持原生无边框窗口拖拽，空白区域与纯展示标题文字均可直接拖动窗口；仅交互控件与右侧操作区
+ *     自动或显式隔离为 `no-drag`；
  *   - 当左侧浮动导航栏收起或视口处于窄屏 Drawer 模式时，TitleBar 在 Electron 运行时自动应用 `pl-[76px]`
  *     为 macOS 左上角红绿灯窗口控件保留安全区；在纯 Web 运行时中自动回收该 76px 留白。
  * - **导航与 ARIA 语义**：
@@ -144,15 +145,12 @@ export const TitleBar: React.FC<TitleBarProps> = ({
       style={headerStyle}
       className={cn(
         'relative flex shrink-0 items-center justify-between gap-3 pl-4 pr-6 select-none',
-        isElectron ? 'h-[52px] pt-2.5' : 'h-12',
+        isElectron ? 'verdor-drag-region h-[52px] pt-2.5' : 'h-12',
         needsTrafficLightOffset && 'pl-[92px]',
         className,
       )}
     >
-      <div
-        className="flex min-w-0 flex-1 items-center gap-2 overflow-visible"
-        style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-      >
+      <div className="flex min-w-0 flex-1 items-center gap-2 overflow-visible">
         {showExpandButton ? (
           <button
             type="button"

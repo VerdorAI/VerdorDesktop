@@ -203,6 +203,28 @@ html[data-motion="reduced"] {
   contain: layout style;
 }
 
+/* Electron 无边框窗口顶栏拖拽区：空白与标题文字均可拖拽，内部可交互控件自动豁免 */
+.verdor-drag-region {
+  -webkit-app-region: drag;
+}
+
+.verdor-drag-region
+  :where(
+    button,
+    a,
+    input,
+    select,
+    textarea,
+    [role="button"],
+    [role="tab"],
+    [role="tablist"],
+    [role="combobox"],
+    [role="dialog"],
+    [data-no-drag="true"]
+  ) {
+  -webkit-app-region: no-drag;
+}
+
 .tabular {
   font-variant-numeric: tabular-nums;
 }
