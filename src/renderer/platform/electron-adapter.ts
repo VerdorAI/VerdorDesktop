@@ -760,12 +760,27 @@ export class ElectronIpcAdapter implements VerdorClient {
     return this.bridge.readWorkspaceFile(req);
   }
 
-  /** 在工作区边界内将 UTF-8 文本写回常规文件。 */
-  writeWorkspaceFile(req: WriteWorkspaceFileInput): Promise<WriteWorkspaceFileResult> {
+  /** 在工作区边界内将 UTF-8 文本写回常规文件（支持乐观锁冲突检测、缺失创建与强制覆盖，并归一化响应字段）。 */
+  async writeWorkspaceFile(req: WriteWorkspaceFileInput): Promise<WriteWorkspaceFileResult> {
     if (typeof this.bridge.writeWorkspaceFile !== 'function') {
       return Promise.reject(new Error('UNIMPLEMENTED: WorkspaceService.WriteWorkspaceFile'));
     }
-    return this.bridge.writeWorkspaceFile(req);
+    const res = await this.bridge.writeWorkspaceFile({
+      workspaceRoot: req.workspaceRoot,
+      relativePath: req.relativePath,
+      textContent: req.textContent,
+      ...(req.expectedSha256 !== undefined ? { expectedSha256: req.expectedSha256 } : {}),
+      ...(req.createIfMissing !== undefined ? { createIfMissing: Boolean(req.createIfMissing) } : {}),
+      ...(req.forceOverwrite !== undefined ? { forceOverwrite: Boolean(req.forceOverwrite) } : {}),
+    });
+    return {
+      totalBytes: Number(res?.totalBytes ?? 0) || 0,
+      sha256: res?.sha256 ?? '',
+      modTimeUnixMs: Number(res?.modTimeUnixMs ?? 0) || 0,
+      conflict: Boolean(res?.conflict),
+      latestTextContent: res?.latestTextContent ?? '',
+      latestSha256: res?.latestSha256 ?? '',
+    };
   }
 
   /** 在受控只读预览语义下读取工作区之外的常规外部文件。 */

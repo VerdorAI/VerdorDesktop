@@ -33,7 +33,14 @@ import { GitDiffSheet } from './git/GitDiffSheet';
 import { gitFileId, gitGroup, gitGroups, isGitConflict, orderedGitFiles } from './git/gitChanges';
 import { shouldPrefetchGitListDiffs } from './git/gitDiffWindow';
 import { GitWorktrees } from './git/GitWorktrees';
-import { PendingReview } from './git/PendingReview';
+import {
+  clearPendingGitCommentJump,
+  consumePendingGitCommentJump,
+  jumpToPendingReviewComment,
+  peekPendingGitCommentJump,
+  PendingReview,
+  subscribePendingGitCommentJump,
+} from './git/PendingReview';
 import { useGitDrag } from './git/useGitDrag';
 import { buildSessionEditMap, getFileBasename, mergeGitChangeFiles, type EnrichedGitFile } from './rightPaneUtils';
 
@@ -171,7 +178,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
   const [busy, setBusy] = React.useState(false);
   const busyRef = React.useRef(false);
   const [reviewOpen, setReviewOpen] = React.useState(false);
-  const [reviewSending, setReviewSending] = React.useState(false);
+  const [externalGitJumpSeq, setExternalGitJumpSeq] = React.useState(0);
   const [commitOpen, setCommitOpen] = React.useState(false);
   const [message, setMessage] = React.useState('');
   const [amend, setAmend] = React.useState(false);
@@ -239,7 +246,27 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
 
     return list.slice(0, aheadCount);
   }, [deferredTimeline, gitStatus?.ahead, gitStatus?.branch, gitStatus?.isGitRepo, localCommits, root]);
-  const comments = React.useMemo(() => reviewQueue.filter((item) => !item.workspaceRoot || item.workspaceRoot === root), [reviewQueue, root]);
+  const rootComments = React.useMemo(
+    () => reviewQueue.filter((item) => !item.workspaceRoot || item.workspaceRoot === root),
+    [reviewQueue, root],
+  );
+  // Diff 行内批注仅挂载当前仓库的行级批注，避免将 Markdown 段落批注（startLine 可能为 0）误绘为行内锚点。
+  const diffLineComments = React.useMemo(
+    () =>
+      rootComments.filter(
+        (item) =>
+          (item as PendingReviewComment & { readonly anchorKind?: 'line' | 'paragraph' }).anchorKind !==
+            'paragraph' && item.startLine > 0,
+      ),
+    [rootComments],
+  );
+  // 底部悬浮审阅坞汇总当前工作区（或多挂载项目全部仓库）的全部待发批注（含 Git 行级与 Markdown 段落）。
+  const dockComments = React.useMemo(() => {
+    if (!isMultiMount) return rootComments;
+    const projectRoots = new Set(mountRepos.map((m) => m.root));
+    if (root) projectRoots.add(root);
+    return reviewQueue.filter((item) => !item.workspaceRoot || projectRoots.has(item.workspaceRoot));
+  }, [isMultiMount, mountRepos, reviewQueue, root, rootComments]);
   const allFiles = React.useMemo(() => {
     if (!gitStatus?.isGitRepo) return [];
     const edits = root === home ? buildSessionEditMap(deferredTimeline) : new Map();
@@ -358,6 +385,14 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
     }
   }, [pane.sheetOpen, subView, ws]);
 
+  React.useEffect(
+    () =>
+      subscribePendingGitCommentJump(() => {
+        setExternalGitJumpSeq((seq) => seq + 1);
+      }),
+    [],
+  );
+
   React.useEffect(() => {
     if (!sheetOpen || !currentPath) {
       lastSheetTarget.current = null;
@@ -374,12 +409,42 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
     setMoveTo((prev) => prev?.id === id ? prev : { id, sequence: (prev?.sequence ?? 0) + 1 });
   }, [sheetOpen, currentPath, files, ws, root]);
 
+  // 承接从文件预览面板跨面板跳回 Git Diff 的行级批注精确定位请求（T16）。
+  React.useEffect(() => {
+    const pending = peekPendingGitCommentJump();
+    if (!pending) return;
+    const matchesCurrentRoot = !pending.workspaceRoot || pending.workspaceRoot === root;
+    const matchedMount = !matchesCurrentRoot
+      ? mountRepos.find((m) => m.root === pending.workspaceRoot)
+      : undefined;
+    if (!matchesCurrentRoot && !matchedMount) return;
+    if (!matchesCurrentRoot && matchedMount && session?.sessionId) {
+      setActiveMountForSession(session.sessionId, matchedMount.mountId);
+      return;
+    }
+    const match =
+      files.find((file) => file.path === pending.filePath && file.staged === pending.staged) ??
+      files.find((file) => file.path === pending.filePath);
+    if (!match) return;
+    consumePendingGitCommentJump(pending.sequence);
+    const id = gitFileId(match);
+    lastSheetTarget.current = `${root}::${id}`;
+    setActive(id);
+    rows.current.get(id)?.scrollIntoView?.({ block: 'nearest' });
+    setMoveTo((prev) => ({
+      id,
+      sequence: (prev?.sequence ?? 0) + 1,
+      comment: pending.comment,
+    }));
+  }, [externalGitJumpSeq, files, mountRepos, root, session?.sessionId, setActiveMountForSession]);
+
   const activate = (id: string) => {
     setActive(id);
     rows.current.get(id)?.scrollIntoView?.({ block: 'nearest' });
   };
 
   const jumpInRoot = (targetRoot: string, mountId: string | undefined, file: EnrichedGitFile, comment?: PendingReviewComment) => {
+    clearPendingGitCommentJump();
     if (mountId && session?.sessionId && mountId !== activeMount?.mountId) {
       setActiveMountForSession(session.sessionId, mountId);
     }
@@ -399,10 +464,33 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
   };
 
   const jumpReview = (comment: PendingReviewComment) => {
-    const match = allFiles.find((file) => file.path === comment.filePath && (comment.staged === undefined || file.staged === comment.staged));
-    if (match && !visible.includes(match)) ws().setDiffFilter('all');
-    if (subView !== 'changes') ws().setGitSubView('changes');
-    jump(match ?? { path: comment.filePath, staged: comment.staged ?? false, status: 'M' }, comment);
+    void jumpToPendingReviewComment(comment, {
+      preferredPaneIdx: paneIdx,
+      currentRoot: root,
+      gitChanges: allFiles,
+      onGitJump: ({ workspaceRoot, filePath, staged, status }) => {
+        const targetRoot = workspaceRoot || root;
+        const matchedMount = mountRepos.find((m) => m.root === targetRoot);
+        const repoStatus = ws().gitStatusByRoot[targetRoot];
+        const repoFiles: readonly EnrichedGitFile[] =
+          targetRoot === root
+            ? allFiles
+            : repoStatus?.isGitRepo
+              ? splitGitChanges(repoStatus.changes)
+              : [];
+        const match =
+          repoFiles.find((file) => file.path === filePath && file.staged === staged) ??
+          repoFiles.find((file) => file.path === filePath);
+        const targetFile: EnrichedGitFile = match ?? { path: filePath, staged, status };
+        if (targetRoot === root && match && !visible.includes(match)) {
+          ws().setDiffFilter('all');
+        } else if (targetRoot !== root && filter !== 'all' && (filter === 'staged') !== targetFile.staged) {
+          ws().setDiffFilter('all');
+        }
+        if (subView !== 'changes') ws().setGitSubView('changes');
+        jumpInRoot(targetRoot, matchedMount?.mountId ?? activeMount?.mountId, targetFile, comment);
+      },
+    });
   };
 
   const changeTab = (tab: GitSubView) => {
@@ -491,8 +579,14 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
     });
   };
 
-  const review = comments.length > 0 && <PendingReview comments={comments} onJump={jumpReview}
-    open={reviewOpen} setOpen={setReviewOpen} sending={reviewSending} setSending={setReviewSending} />;
+  const review = dockComments.length > 0 && (
+    <PendingReview
+      comments={dockComments}
+      onJump={jumpReview}
+      open={reviewOpen}
+      setOpen={setReviewOpen}
+    />
+  );
 
   return (
     <div
@@ -505,7 +599,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
         }
       }}>
       {sheetOpen && <GitDiffSheet key={root} root={root} files={files} active={activeId} moveTo={moveTo}
-        comments={comments} onActive={activate} onNavigate={jump} onComment={jumpReview} writable={writable && !busy}
+        comments={diffLineComments} onActive={activate} onNavigate={jump} onComment={jumpReview} writable={writable && !busy}
         onClose={isOverlaySheet ? () => ui().collapsePaneSheet(paneIdx) : undefined}
         onStage={(file) => stage([file.path], file.staged)} pendingReview={review} />}
       <div data-slot="right-git-list" className={cn('flex min-w-0 flex-col overflow-hidden',
@@ -807,7 +901,7 @@ export const RightGitPane: React.FC<RightGitPaneProps> = ({
                         {group.map((file) => {
                           const fileId = gitFileId(file);
                           const discardKey = `${root}::${fileId}`;
-                          const fileComments = comments.filter((item) => item.filePath === file.path && (item.staged === undefined || item.staged === file.staged));
+                          const fileComments = diffLineComments.filter((item) => item.filePath === file.path && (item.staged === undefined || item.staged === file.staged));
                           return (
                             <GitChangeRow key={fileId} file={file} draggable
                               ref={(node) => { if (node) rows.current.set(fileId, node); else rows.current.delete(fileId); }}

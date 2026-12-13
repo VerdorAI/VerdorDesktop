@@ -99,9 +99,9 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
   const closeTabInPane = useUiStore((s) => s.closeTabInPane);
   const openPluginInPane = useUiStore((s) => s.openPluginInPane);
   const closePluginTabInPane = useUiStore((s) => s.closePluginTabInPane);
-  const activateFileTabInPane = useUiStore((s) => s.activateFileTabInPane);
+  const activateFileTabGuarded = useUiStore((s) => s.activateFileTabGuarded);
   const pinFileTabInPane = useUiStore((s) => s.pinFileTabInPane);
-  const closeFileTabInPane = useUiStore((s) => s.closeFileTabInPane);
+  const closeFileTabGuarded = useUiStore((s) => s.closeFileTabGuarded);
   const collapsePaneSheet = useUiStore((s) => s.collapsePaneSheet);
   const { activeDrag, dropTarget, startTabPointerDown } = useRightTabDragContext();
 
@@ -508,7 +508,7 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
                   onMouseDown={(e) => {
                     if (e.button === 1) {
                       e.preventDefault();
-                      closeFileTabInPane(paneIdx, fileTab.root, fileTab.path, {
+                      void closeFileTabGuarded(paneIdx, fileTab.root, fileTab.path, {
                         activeRoot: activeFilesRoot,
                       });
                     }
@@ -525,11 +525,12 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
                     role="tab"
                     aria-selected={isActive}
                     onClick={() => {
-                      activateFileTabInPane(paneIdx, fileTab.root, fileTab.path);
-                      // BUG 0049：切换已打开的工作区文件标签时，同步展开并滚动定位右侧目录树到该文件。
-                      if (!fileTab.isExternal && fileTab.root && fileTab.root !== EXTERNAL_WORKSPACE_ROOT) {
-                        useWorkspaceStore.getState().revealFileInTree(fileTab.root, fileTab.path);
-                      }
+                      void activateFileTabGuarded(paneIdx, fileTab.root, fileTab.path).then((ok) => {
+                        // BUG 0049：切换已打开的工作区文件标签时，同步展开并滚动定位右侧目录树到该文件。
+                        if (ok && !fileTab.isExternal && fileTab.root && fileTab.root !== EXTERNAL_WORKSPACE_ROOT) {
+                          useWorkspaceStore.getState().revealFileInTree(fileTab.root, fileTab.path);
+                        }
+                      });
                     }}
                     onDoubleClick={() => pinFileTabInPane(paneIdx, fileTab.root, fileTab.path)}
                     className="inline-flex min-w-0 items-center gap-1.5 cursor-pointer focus:outline-none"
@@ -562,7 +563,7 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
                     data-file-tab-close="true"
                     onClick={(e) => {
                       e.stopPropagation();
-                      closeFileTabInPane(paneIdx, fileTab.root, fileTab.path, {
+                      void closeFileTabGuarded(paneIdx, fileTab.root, fileTab.path, {
                         activeRoot: activeFilesRoot,
                       });
                     }}

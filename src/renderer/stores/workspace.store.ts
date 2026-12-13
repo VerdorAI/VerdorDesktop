@@ -24,7 +24,7 @@ import {
 } from '@shared/types/index';
 import { getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from './connection.store';
-import { isRightBaseInlineDetail, useUiStore } from './ui.store';
+import { isRightBaseInlineDetail, setFileTabLeaveGuard, useUiStore } from './ui.store';
 import { useSessionStore } from './session.store';
 import { buildSessionEditMap } from '@/features/right-side/rightPaneUtils';
 import {
@@ -38,7 +38,7 @@ import {
 import {
   createPreviewUrl, EXTERNAL_WORKSPACE_ROOT, externalFileCacheKey, FILE_PAGE_BYTES, FILE_PREVIEW_IDLE_TTL_MS,
   FILE_PREVIEW_LIMIT, fileDiffKey, formatPendingReviewForComposer,
-  isUnimplemented, mentionDirectoryEntries, parentDirectory, sanitizeWorkspaceRpcRoot, splitGitChanges,
+  isNotFoundError, isUnimplemented, mentionDirectoryEntries, parentDirectory, sanitizeWorkspaceRpcRoot, splitGitChanges,
   workspaceCacheKey, workspaceRelativePath,
 } from './workspace/helpers';
 import {
@@ -126,7 +126,7 @@ export interface FileDiffData {
   readonly source: 'daemon_rpc' | 'session_fallback';
 }
 
-/** Git 连续多文件审阅流中的行级 Pending Review 批注模型（`design/0009`）。 */
+/** Git 连续多文件审阅流及 Markdown 段落审阅共用的 Pending Review 批注模型（`design/0009`、`design/0055`）。 */
 export interface PendingReviewComment {
   readonly id: string;
   readonly filePath: string;
@@ -137,6 +137,61 @@ export interface PendingReviewComment {
   readonly isConflict?: boolean;
   readonly workspaceRoot?: string;
   readonly staged?: boolean;
+  /** 批注锚点类别：`'line'`（默认，源码/Diff 行级）或 `'paragraph'`（Markdown 顶级块段落级）。 */
+  readonly anchorKind?: 'line' | 'paragraph';
+  /** 段落级批注的起始顶级内容块编号（1 基）。 */
+  readonly startBlock?: number;
+  /** 段落级批注的结束顶级内容块编号（1 基）。 */
+  readonly endBlock?: number;
+  /** 段落正文规范化摘要哈希，用于在文档编辑期间追踪锚点有效性。 */
+  readonly blockTextHash?: string;
+  /** 划选或段落摘录原文，格式化发送至对话输入框时附带上下文。 */
+  readonly quoteText?: string;
+}
+
+/** Markdown 内存草稿保存状态机枚举（`design/0055`）。 */
+export type MarkdownDraftSaveState = 'saved' | 'dirty' | 'saving' | 'conflict' | 'deleted' | 'error';
+
+/** 工作区单个可写 Markdown 文件的共享内存草稿与单飞写盘状态条目（`design/0055`）。 */
+export interface MarkdownDraftEntry {
+  readonly key: string;
+  readonly workspaceRoot: string;
+  readonly filePath: string;
+  readonly baseSha256: string;
+  readonly savedContent: string;
+  readonly draftContent: string;
+  readonly draftRevision: number;
+  readonly savingRevision: number | null;
+  readonly inFlight: boolean;
+  readonly requestGen: number;
+  readonly lastWrittenSha256: string;
+  readonly saveState: MarkdownDraftSaveState;
+  readonly latestRemoteContent?: string;
+  readonly latestRemoteSha256?: string;
+  readonly errorMessage?: string;
+  readonly loadedFromStart: boolean;
+  readonly isComplete: boolean;
+}
+
+/** `saveMarkdownDraft` 单飞保存动作的标准化返回结果。 */
+export interface SaveMarkdownDraftResult {
+  readonly ok: boolean;
+  readonly conflict?: boolean;
+  readonly deleted?: boolean;
+  readonly unimplemented?: boolean;
+  readonly error?: string;
+  readonly sha256?: string;
+}
+
+/** 从 Git 审阅坞或跨面板点击段落批注跳转至 Markdown 渲染区指定段落的定位请求描述符。 */
+export interface RevealMarkdownBlockRequest {
+  readonly workspaceRoot: string;
+  readonly filePath: string;
+  readonly startBlock: number;
+  readonly endBlock: number;
+  readonly blockTextHash?: string;
+  readonly quoteText?: string;
+  readonly nonce: number;
 }
 
 /** 文件系统预览只读内容缓存条目（`design/0010`，LRU 上限 40 份）。 */
@@ -153,6 +208,8 @@ export interface CachedFilePreview {
   readonly fetchedUnixMs: number;
   readonly nextOffsetBytes?: number;
   readonly requestedImage?: boolean;
+  /** 是否从字节偏移 `0` 起连续读取（用于判定 >256 KiB 文件是否已完整载入可安全写盘）。 */
+  readonly loadedFromStart?: boolean;
 }
 
 /**
@@ -227,13 +284,21 @@ export interface WorkspaceStoreState {
     supportsStageCommitRpc: boolean | null;
   };
 
-  /** 文件系统模块扩展状态（`design/0010`）。 */
+  /** 文件系统模块扩展状态（`design/0010`、`design/0055`）。 */
   directoryCache: Record<string, DirectoryEntry__Output[]>;
   expandedDirs: Record<string, string[]>;
   filePreviewCache: Record<string, CachedFilePreview>;
   supportsFsRpc: boolean | null;
+  /** 当前连接节点是否支持 `WriteWorkspaceFile` RPC（按连接隔离，遇 `UNIMPLEMENTED` 置 `false`）。 */
+  supportsFileWriteRpc: boolean | null;
+  /** 按物理根与相对路径隔离的 Markdown 共享内存草稿状态表（键为 `workspaceCacheKey(root, path)`）。 */
+  markdownDrafts: Record<string, MarkdownDraftEntry>;
+  /** 全局 `<PendingReview />` 跨分栏共享发送互斥锁（防止 Git 与 Files 同批重复提交）。 */
+  pendingReviewSending: boolean;
   /** 当前待滚动定位与聚焦的文件树请求（用于外部链接选中文件夹/文件定位）。 */
   revealFileRequest: RevealFileTreeRequest | null;
+  /** 当前待滚动定位与高亮的 Markdown 段落请求（用于审阅坞跨面板回跳）。 */
+  revealMarkdownBlockRequest: RevealMarkdownBlockRequest | null;
 
   /** 设置当前活跃工作区根路径。 */
   setWorkspaceRoot: (workspaceRoot: string) => void;
@@ -354,8 +419,58 @@ export interface WorkspaceStoreState {
   addPendingReviewComment: (item: Omit<PendingReviewComment, 'id'>) => string;
   /** 移除指定 ID 的 Pending Review 批注。 */
   removePendingReviewComment: (id: string) => void;
+  /** 精准移除本次已提交的批注 ID 集合，保留发送期间新追加的批注。 */
+  removePendingReviewComments: (ids: readonly string[]) => void;
+  /** 更新跨分栏 `<PendingReview />` 共享发送互斥锁状态。 */
+  setPendingReviewSending: (sending: boolean) => void;
   /** 清空全部 Pending Review 批注。 */
   clearPendingReviewComments: () => void;
+  /** 触发 Markdown 渲染视图滚动定位并高亮目标段落。 */
+  requestRevealMarkdownBlock: (req: Omit<RevealMarkdownBlockRequest, 'nonce'>) => void;
+  /** 清除已消费的 Markdown 段落定位请求（传入 `nonce` 时仅在序号匹配时清除）。 */
+  clearRevealMarkdownBlockRequest: (nonce?: number) => void;
+  /** 同步 Markdown 磁盘基线至内存草稿状态机（防自写回声、防覆盖 dirty/inFlight、感知外部冲突）。 */
+  syncMarkdownDraftBaseline: (
+    root: string,
+    path: string,
+    content: string,
+    sha256: string,
+    opts?: { readonly complete?: boolean; readonly loadedFromStart?: boolean },
+  ) => void;
+  /** 更新指定 Markdown 文件的内存草稿正文并推进修订号 `draftRevision`。 */
+  updateMarkdownDraft: (
+    root: string,
+    path: string,
+    nextContent: string,
+    baseSha256: string,
+    savedContent: string,
+  ) => void;
+  /** 按单飞串行协调器将指定 Markdown 草稿安全写回磁盘。 */
+  saveMarkdownDraft: (
+    root: string,
+    path: string,
+    opts?: { readonly forceOverwrite?: boolean; readonly createIfMissing?: boolean },
+  ) => Promise<SaveMarkdownDraftResult>;
+  /** 显式将指定 Markdown 草稿标记为外部修改冲突态并保留本地草稿。 */
+  markMarkdownDraftExternalConflict: (
+    root: string,
+    path: string,
+    latestContent: string,
+    latestSha256: string,
+  ) => void;
+  /** 显式将指定 Markdown 草稿标记为外部删除恢复态并保留本地草稿。 */
+  markMarkdownDraftDeleted: (root: string, path: string) => void;
+  /** 放弃本地草稿并采纳远端最新磁盘内容与摘要，恢复为 `saved` 态。 */
+  acceptMarkdownDraftRemote: (
+    root: string,
+    path: string,
+    remoteContent?: string,
+    remoteSha256?: string,
+  ) => void;
+  /** 清除指定文件的内存草稿条目。 */
+  clearMarkdownDraft: (root: string, path: string) => void;
+  /** 标签离开/关闭/替换前的脏草稿保存守卫：干净或保存成功返回 `true`，冲突/删除/保存失败返回 `false`。 */
+  flushDirtyDraftBeforeLeave: (root: string, path: string) => Promise<boolean>;
   /** 按并发限流与优先级队列加载单文件差异（高优目标文件插队执行，结果按 LRU 上限缓存）。 */
   loadFileDiff: (
     workspaceRoot: string,
@@ -423,6 +538,19 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
   let filePreviewScheduledAt: number | null = null;
   let skillsRequestSeq = 0;
   let revealNonce = 0;
+  let revealMarkdownNonce = 0;
+  const draftSaveInFlight = new Map<string, Promise<SaveMarkdownDraftResult>>();
+
+  const resolveDraftTarget = (
+    root: string,
+    inputPath: string,
+  ): { readonly safeRoot: string; readonly normPath: string; readonly key: string } | null => {
+    const safeRoot = sanitizeWorkspaceRpcRoot(root);
+    if (!safeRoot) return null;
+    const normPath = tryNormalizeWorkspaceRelativePath(safeRoot, inputPath);
+    if (!normPath) return null;
+    return { safeRoot, normPath, key: workspaceCacheKey(safeRoot, normPath) };
+  };
 
   const isSameDirectoryEntries = (
     a: readonly DirectoryEntry__Output[] | undefined,
@@ -772,6 +900,11 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         }
       }
     }
+    for (const [key, draft] of Object.entries(get().markdownDrafts)) {
+      if (draft.inFlight || draft.saveState !== 'saved') {
+        activeKeys.add(key);
+      }
+    }
     return activeKeys;
   };
 
@@ -872,6 +1005,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       readonly cacheKey: string;
     };
     readonly onCanonicalResolved?: (canonicalPath: string) => void;
+    readonly shouldSkipCommit?: () => boolean;
     readonly retryFn: () => Promise<CachedFilePreview | null>;
   }): Promise<CachedFilePreview | null> => {
     const {
@@ -886,6 +1020,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       rpcCall,
       resolveCanonicalTarget,
       onCanonicalResolved,
+      shouldSkipCommit,
       retryFn,
     } = params;
     const now = Date.now();
@@ -963,6 +1098,9 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
     const canonicalTarget = resolveCanonicalTarget?.(nextResolvedPath);
     const canonicalPath = canonicalTarget?.canonicalPath ?? previewPath;
     const finalCacheKey = canonicalTarget?.cacheKey ?? cacheKey;
+    const loadedFromStart = append
+      ? Boolean(cached?.loadedFromStart) && offset === cached?.nextOffsetBytes
+      : offset === 0;
     const preview: CachedFilePreview = {
       path: canonicalPath,
       ...(nextResolvedPath ? { resolvedPath: nextResolvedPath } : {}),
@@ -976,8 +1114,10 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       fetchedUnixMs: Date.now(),
       nextOffsetBytes: offset + new TextEncoder().encode(data.textContent).byteLength,
       requestedImage: allowImage,
+      loadedFromStart,
     };
     if (markWorkspaceFsRpc) set({ supportsFsRpc: true });
+    if (shouldSkipCommit?.()) return get().filePreviewCache[finalCacheKey] ?? preview;
     if (offset && !append) return preview;
     if (finalCacheKey !== cacheKey) {
       const stale = get().filePreviewCache[cacheKey];
@@ -1029,7 +1169,11 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
     expandedDirs: {},
     filePreviewCache: {},
     supportsFsRpc: null,
+    supportsFileWriteRpc: null,
+    markdownDrafts: {},
+    pendingReviewSending: false,
     revealFileRequest: null,
+    revealMarkdownBlockRequest: null,
 
     setWorkspaceRoot: (workspaceRoot) => {
       const safeRoot = sanitizeWorkspaceRpcRoot(workspaceRoot);
@@ -1124,7 +1268,9 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       }
       if (typeof getVerdorClient().readWorkspaceFile === 'function') {
         for (const filePath of uniqueFiles) {
-          const cached = get().filePreviewCache[workspaceCacheKey(safeRoot, filePath)];
+          const cacheKey = workspaceCacheKey(safeRoot, filePath);
+          if (get().markdownDrafts[cacheKey]?.inFlight) continue;
+          const cached = get().filePreviewCache[cacheKey];
           const isImage = /\.(?:svg|png|jpe?g|gif|webp|ico)$/i.test(filePath);
           tasks.push(
             get()
@@ -1710,8 +1856,676 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       }));
     },
 
+    removePendingReviewComments: (ids) => {
+      if (!ids.length) return;
+      const idSet = new Set(ids);
+      set((prev) => {
+        const next = prev.pendingReviewComments.filter((item) => !idSet.has(item.id));
+        if (next.length === prev.pendingReviewComments.length) return prev;
+        return { pendingReviewComments: next };
+      });
+    },
+
+    setPendingReviewSending: (pendingReviewSending) => {
+      set({ pendingReviewSending });
+    },
+
     clearPendingReviewComments: () => {
       set({ pendingReviewComments: [] });
+    },
+
+    requestRevealMarkdownBlock: (req) => {
+      revealMarkdownNonce += 1;
+      set({
+        revealMarkdownBlockRequest: {
+          ...req,
+          nonce: revealMarkdownNonce,
+        },
+      });
+    },
+
+    clearRevealMarkdownBlockRequest: (nonce) => {
+      set((prev) => {
+        if (!prev.revealMarkdownBlockRequest) return prev;
+        if (nonce !== undefined && prev.revealMarkdownBlockRequest.nonce !== nonce) return prev;
+        return { revealMarkdownBlockRequest: null };
+      });
+    },
+
+    syncMarkdownDraftBaseline: (root, inputPath, content, sha256, opts) => {
+      const target = resolveDraftTarget(root, inputPath);
+      if (!target) return;
+      const { safeRoot, normPath, key } = target;
+      const loadedFromStart = opts?.loadedFromStart ?? true;
+      const isComplete = opts?.complete ?? true;
+
+      set((prev) => {
+        const existing = prev.markdownDrafts[key];
+        if (!existing) {
+          return {
+            markdownDrafts: {
+              ...prev.markdownDrafts,
+              [key]: {
+                key,
+                workspaceRoot: safeRoot,
+                filePath: normPath,
+                baseSha256: sha256,
+                savedContent: content,
+                draftContent: content,
+                draftRevision: 0,
+                savingRevision: null,
+                inFlight: false,
+                requestGen: 0,
+                lastWrittenSha256: '',
+                saveState: 'saved',
+                loadedFromStart,
+                isComplete,
+              },
+            },
+          };
+        }
+
+        // T09: 写盘 RPC 在途期间，忽略 fsnotify/SWR 基线覆写，防止光标跳动或误判冲突
+        if (existing.inFlight) {
+          return prev;
+        }
+
+        // T10: 命中最近一次自写摘要回声，避免冗余状态刷新与编辑器重建
+        if (sha256 && existing.lastWrittenSha256 && sha256 === existing.lastWrittenSha256) {
+          if (existing.saveState === 'saved' && content === existing.draftContent && existing.baseSha256 === sha256) {
+            if (existing.loadedFromStart === loadedFromStart && existing.isComplete === isComplete) {
+              return prev;
+            }
+            return {
+              markdownDrafts: {
+                ...prev.markdownDrafts,
+                [key]: { ...existing, loadedFromStart, isComplete },
+              },
+            };
+          }
+          if (existing.saveState === 'dirty' || existing.saveState === 'saving') {
+            return prev;
+          }
+        }
+
+        // T11: dirty/saving/error 草稿收到远端不同摘要，切入 conflict 并保留本地草稿
+        if (
+          existing.saveState === 'dirty' ||
+          existing.saveState === 'saving' ||
+          existing.saveState === 'error'
+        ) {
+          if (sha256 && existing.baseSha256 && sha256 !== existing.baseSha256) {
+            return {
+              markdownDrafts: {
+                ...prev.markdownDrafts,
+                [key]: {
+                  ...existing,
+                  saveState: 'conflict',
+                  latestRemoteContent: content,
+                  latestRemoteSha256: sha256,
+                  errorMessage: undefined,
+                  loadedFromStart: existing.loadedFromStart || loadedFromStart,
+                  isComplete: existing.isComplete || isComplete,
+                },
+              },
+            };
+          }
+          if (!existing.baseSha256 && sha256) {
+            return {
+              markdownDrafts: {
+                ...prev.markdownDrafts,
+                [key]: {
+                  ...existing,
+                  baseSha256: sha256,
+                  loadedFromStart: existing.loadedFromStart || loadedFromStart,
+                  isComplete: existing.isComplete || isComplete,
+                },
+              },
+            };
+          }
+          return prev;
+        }
+
+        if (existing.saveState === 'conflict') {
+          if (
+            existing.latestRemoteContent === content &&
+            existing.latestRemoteSha256 === sha256
+          ) {
+            return prev;
+          }
+          return {
+            markdownDrafts: {
+              ...prev.markdownDrafts,
+              [key]: {
+                ...existing,
+                latestRemoteContent: content,
+                latestRemoteSha256: sha256,
+              },
+            },
+          };
+        }
+
+        if (existing.saveState === 'deleted') {
+          if (existing.draftContent !== existing.savedContent) {
+            return {
+              markdownDrafts: {
+                ...prev.markdownDrafts,
+                [key]: {
+                  ...existing,
+                  saveState: 'conflict',
+                  latestRemoteContent: content,
+                  latestRemoteSha256: sha256,
+                  errorMessage: undefined,
+                },
+              },
+            };
+          }
+          return {
+            markdownDrafts: {
+              ...prev.markdownDrafts,
+              [key]: {
+                ...existing,
+                baseSha256: sha256,
+                savedContent: content,
+                draftContent: content,
+                saveState: 'saved',
+                latestRemoteContent: undefined,
+                latestRemoteSha256: undefined,
+                errorMessage: undefined,
+                loadedFromStart,
+                isComplete,
+              },
+            },
+          };
+        }
+
+        // clean (saved) draft
+        if (
+          existing.baseSha256 === sha256 &&
+          existing.savedContent === content &&
+          existing.draftContent === content &&
+          existing.loadedFromStart === loadedFromStart &&
+          existing.isComplete === isComplete
+        ) {
+          return prev;
+        }
+        return {
+          markdownDrafts: {
+            ...prev.markdownDrafts,
+            [key]: {
+              ...existing,
+              baseSha256: sha256,
+              savedContent: content,
+              draftContent: content,
+              saveState: 'saved',
+              latestRemoteContent: undefined,
+              latestRemoteSha256: undefined,
+              errorMessage: undefined,
+              loadedFromStart,
+              isComplete,
+            },
+          },
+        };
+      });
+    },
+
+    updateMarkdownDraft: (root, inputPath, nextContent, baseSha256, savedContent) => {
+      const target = resolveDraftTarget(root, inputPath);
+      if (!target) return;
+      const { safeRoot, normPath, key } = target;
+
+      set((prev) => {
+        const existing = prev.markdownDrafts[key];
+        if (existing && existing.draftContent === nextContent) {
+          return prev;
+        }
+        const preview = prev.filePreviewCache[key];
+        const effectiveSavedContent = existing ? existing.savedContent : savedContent;
+        const effectiveBaseSha256 = existing ? existing.baseSha256 : baseSha256;
+        const loadedFromStart = existing
+          ? existing.loadedFromStart
+          : preview
+            ? preview.loadedFromStart !== false
+            : true;
+        const isComplete = existing
+          ? existing.isComplete
+          : preview
+            ? !preview.truncated && preview.loadedFromStart !== false
+            : true;
+        const nextRevision = (existing?.draftRevision ?? 0) + 1;
+        let nextSaveState: MarkdownDraftSaveState;
+        if (existing?.inFlight) {
+          nextSaveState = 'saving';
+        } else if (existing?.saveState === 'conflict' || existing?.saveState === 'deleted') {
+          nextSaveState = existing.saveState;
+        } else {
+          nextSaveState = nextContent !== effectiveSavedContent ? 'dirty' : 'saved';
+        }
+
+        return {
+          markdownDrafts: {
+            ...prev.markdownDrafts,
+            [key]: {
+              key,
+              workspaceRoot: safeRoot,
+              filePath: normPath,
+              baseSha256: effectiveBaseSha256,
+              savedContent: effectiveSavedContent,
+              draftContent: nextContent,
+              draftRevision: nextRevision,
+              savingRevision: existing?.savingRevision ?? null,
+              inFlight: existing?.inFlight ?? false,
+              requestGen: existing?.requestGen ?? 0,
+              lastWrittenSha256: existing?.lastWrittenSha256 ?? '',
+              saveState: nextSaveState,
+              latestRemoteContent: existing?.latestRemoteContent,
+              latestRemoteSha256: existing?.latestRemoteSha256,
+              errorMessage: undefined,
+              loadedFromStart,
+              isComplete,
+            },
+          },
+        };
+      });
+    },
+
+    saveMarkdownDraft: async (root, inputPath, opts) => {
+      const target = resolveDraftTarget(root, inputPath);
+      if (!target) {
+        return { ok: false, error: '工作区或文件路径无效，无法保存' };
+      }
+      const { safeRoot, normPath, key } = target;
+
+      // 单飞串行协调器（T08）：同一文件已有在途写盘时，先等待其落定，若期间产生了更新修订再串行补写一次
+      const activePromise = draftSaveInFlight.get(key);
+      if (activePromise) {
+        const firstResult = await activePromise;
+        const currentEntry = get().markdownDrafts[key];
+        if (!currentEntry) {
+          return firstResult;
+        }
+        if (
+          (currentEntry.saveState === 'conflict' && !opts?.forceOverwrite) ||
+          (currentEntry.saveState === 'deleted' && !opts?.createIfMissing)
+        ) {
+          return firstResult;
+        }
+        const needsFollowUp =
+          Boolean(opts?.forceOverwrite) ||
+          Boolean(opts?.createIfMissing) ||
+          currentEntry.saveState === 'dirty' ||
+          currentEntry.draftContent !== currentEntry.savedContent;
+        if (!needsFollowUp) {
+          return firstResult;
+        }
+        return get().saveMarkdownDraft(safeRoot, normPath, opts);
+      }
+
+      const entry = get().markdownDrafts[key];
+      if (!entry) {
+        return { ok: true };
+      }
+      if (get().supportsFileWriteRpc === false) {
+        return { ok: false, unimplemented: true, error: '当前后台服务版本暂不支持直接保存文件' };
+      }
+      // T20: 仅当从 offset=0 连续完整载入且未截断时才允许覆盖写盘
+      if (!entry.isComplete || !entry.loadedFromStart) {
+        const msg = '文件尚未从开头完整载入，已禁止覆盖写盘';
+        set((prev) => {
+          const cur = prev.markdownDrafts[key];
+          if (!cur) return prev;
+          return {
+            markdownDrafts: {
+              ...prev.markdownDrafts,
+              [key]: { ...cur, saveState: 'error', errorMessage: msg },
+            },
+          };
+        });
+        return { ok: false, error: msg };
+      }
+
+      if (!opts?.forceOverwrite && !opts?.createIfMissing) {
+        if (entry.saveState === 'conflict') {
+          return { ok: false, conflict: true };
+        }
+        if (entry.saveState === 'deleted') {
+          return { ok: false, deleted: true };
+        }
+        if (entry.saveState === 'saved' && entry.draftContent === entry.savedContent) {
+          return { ok: true, sha256: entry.baseSha256 };
+        }
+      }
+
+      const client = getVerdorClient();
+      if (typeof client.writeWorkspaceFile !== 'function') {
+        set({ supportsFileWriteRpc: false });
+        return { ok: false, unimplemented: true, error: '当前后台服务版本暂不支持直接保存文件' };
+      }
+
+      const epoch = generation;
+      const nextRequestGen = entry.requestGen + 1;
+      const savingRevision = entry.draftRevision;
+      const writtenContent = entry.draftContent;
+      const expectedSha256 =
+        opts?.createIfMissing || opts?.forceOverwrite ? '' : entry.baseSha256;
+
+      set((prev) => {
+        const cur = prev.markdownDrafts[key];
+        if (!cur) return prev;
+        return {
+          markdownDrafts: {
+            ...prev.markdownDrafts,
+            [key]: {
+              ...cur,
+              inFlight: true,
+              savingRevision,
+              requestGen: nextRequestGen,
+              saveState: 'saving',
+              errorMessage: undefined,
+            },
+          },
+        };
+      });
+
+      let runPromise: Promise<SaveMarkdownDraftResult> | null = null;
+      runPromise = (async () => {
+        try {
+          const res = await client.writeWorkspaceFile!({
+            workspaceRoot: safeRoot,
+            relativePath: normPath,
+            textContent: writtenContent,
+            ...(expectedSha256 ? { expectedSha256 } : {}),
+            ...(opts?.createIfMissing ? { createIfMissing: true } : {}),
+            ...(opts?.forceOverwrite ? { forceOverwrite: true } : {}),
+          });
+          if (generation !== epoch) {
+            return { ok: false, error: '工作区已重置' };
+          }
+          const cur = get().markdownDrafts[key];
+          if (!cur || cur.requestGen !== nextRequestGen) {
+            return { ok: false, error: '草稿状态已变更' };
+          }
+          if (res.conflict) {
+            set((prev) => {
+              const latest = prev.markdownDrafts[key];
+              if (!latest || latest.requestGen !== nextRequestGen) return prev;
+              return {
+                supportsFileWriteRpc: true,
+                markdownDrafts: {
+                  ...prev.markdownDrafts,
+                  [key]: {
+                    ...latest,
+                    inFlight: false,
+                    savingRevision: null,
+                    saveState: 'conflict',
+                    latestRemoteContent: res.latestTextContent ?? '',
+                    latestRemoteSha256: res.latestSha256 ?? '',
+                    errorMessage: undefined,
+                  },
+                },
+              };
+            });
+            return { ok: false, conflict: true };
+          }
+
+          const newSha = res.sha256 ?? '';
+          const totalBytes =
+            Number(res.totalBytes ?? 0) || new TextEncoder().encode(writtenContent).byteLength;
+          set((prev) => {
+            const latest = prev.markdownDrafts[key];
+            if (!latest || latest.requestGen !== nextRequestGen) return prev;
+            // T07: 写盘期间继续输入产生更新 draftRevision 时，仅推进基线并保持 dirty
+            const stillDirty = latest.draftRevision !== savingRevision;
+            const nextDraft: MarkdownDraftEntry = {
+              ...latest,
+              baseSha256: newSha,
+              lastWrittenSha256: newSha,
+              savedContent: writtenContent,
+              savingRevision: null,
+              inFlight: false,
+              saveState: stillDirty ? 'dirty' : 'saved',
+              latestRemoteContent: undefined,
+              latestRemoteSha256: undefined,
+              errorMessage: undefined,
+              loadedFromStart: true,
+              isComplete: true,
+            };
+            const prevPreview = prev.filePreviewCache[key];
+            const nextPreview: CachedFilePreview = {
+              path: normPath,
+              ...(prevPreview?.resolvedPath ? { resolvedPath: prevPreview.resolvedPath } : {}),
+              textContent: writtenContent,
+              truncated: false,
+              isBinary: false,
+              detectedMime: prevPreview?.detectedMime || 'text/markdown; charset=utf-8',
+              totalBytes,
+              sha256: newSha,
+              fetchedUnixMs: Date.now(),
+              nextOffsetBytes: totalBytes,
+              loadedFromStart: true,
+            };
+            const nextDiffCache = { ...prev.fileDiffCache };
+            delete nextDiffCache[fileDiffKey(safeRoot, normPath, false)];
+            delete nextDiffCache[fileDiffKey(safeRoot, normPath, true)];
+            return {
+              supportsFileWriteRpc: true,
+              markdownDrafts: {
+                ...prev.markdownDrafts,
+                [key]: nextDraft,
+              },
+              filePreviewCache: {
+                ...prev.filePreviewCache,
+                [key]: nextPreview,
+              },
+              fileDiffCache: nextDiffCache,
+            };
+          });
+          filePreviewExpiresAt.set(key, Date.now() + FILE_PREVIEW_IDLE_TTL_MS);
+          scheduleFilePreviewEviction();
+          get().scheduleWorkspaceGitRefresh(safeRoot, 240);
+          return { ok: true, sha256: newSha };
+        } catch (error) {
+          if (generation !== epoch) {
+            return { ok: false, error: '工作区已重置' };
+          }
+          const cur = get().markdownDrafts[key];
+          if (!cur || cur.requestGen !== nextRequestGen) {
+            return { ok: false, error: '草稿状态已变更' };
+          }
+          if (isUnimplemented(error)) {
+            const msg = '当前后台服务版本暂不支持直接保存文件';
+            set((prev) => {
+              const latest = prev.markdownDrafts[key];
+              if (!latest || latest.requestGen !== nextRequestGen) return prev;
+              return {
+                supportsFileWriteRpc: false,
+                markdownDrafts: {
+                  ...prev.markdownDrafts,
+                  [key]: {
+                    ...latest,
+                    inFlight: false,
+                    savingRevision: null,
+                    saveState: 'error',
+                    errorMessage: msg,
+                  },
+                },
+              };
+            });
+            return { ok: false, unimplemented: true, error: msg };
+          }
+          if (!opts?.createIfMissing && isNotFoundError(error)) {
+            set((prev) => {
+              const latest = prev.markdownDrafts[key];
+              if (!latest || latest.requestGen !== nextRequestGen) return prev;
+              return {
+                markdownDrafts: {
+                  ...prev.markdownDrafts,
+                  [key]: {
+                    ...latest,
+                    inFlight: false,
+                    savingRevision: null,
+                    saveState: 'deleted',
+                    errorMessage: undefined,
+                  },
+                },
+              };
+            });
+            return { ok: false, deleted: true, error: '文件已在磁盘移除' };
+          }
+          const msg = error instanceof Error ? error.message : String(error);
+          set((prev) => {
+            const latest = prev.markdownDrafts[key];
+            if (!latest || latest.requestGen !== nextRequestGen) return prev;
+            return {
+              markdownDrafts: {
+                ...prev.markdownDrafts,
+                [key]: {
+                  ...latest,
+                  inFlight: false,
+                  savingRevision: null,
+                  saveState: 'error',
+                  errorMessage: msg,
+                },
+              },
+            };
+          });
+          return { ok: false, error: msg };
+        } finally {
+          if (draftSaveInFlight.get(key) === runPromise) {
+            draftSaveInFlight.delete(key);
+          }
+        }
+      })();
+
+      draftSaveInFlight.set(key, runPromise);
+      return runPromise;
+    },
+
+    markMarkdownDraftExternalConflict: (root, inputPath, latestContent, latestSha256) => {
+      const target = resolveDraftTarget(root, inputPath);
+      if (!target) return;
+      const { key } = target;
+      set((prev) => {
+        const existing = prev.markdownDrafts[key];
+        if (!existing) return prev;
+        return {
+          markdownDrafts: {
+            ...prev.markdownDrafts,
+            [key]: {
+              ...existing,
+              saveState: 'conflict',
+              latestRemoteContent: latestContent,
+              latestRemoteSha256: latestSha256,
+              errorMessage: undefined,
+            },
+          },
+        };
+      });
+    },
+
+    markMarkdownDraftDeleted: (root, inputPath) => {
+      const target = resolveDraftTarget(root, inputPath);
+      if (!target) return;
+      const { key } = target;
+      set((prev) => {
+        const existing = prev.markdownDrafts[key];
+        if (!existing) return prev;
+        return {
+          markdownDrafts: {
+            ...prev.markdownDrafts,
+            [key]: {
+              ...existing,
+              inFlight: false,
+              savingRevision: null,
+              saveState: 'deleted',
+              errorMessage: undefined,
+            },
+          },
+        };
+      });
+    },
+
+    acceptMarkdownDraftRemote: (root, inputPath, remoteContent, remoteSha256) => {
+      const target = resolveDraftTarget(root, inputPath);
+      if (!target) return;
+      const { normPath, key } = target;
+      set((prev) => {
+        const existing = prev.markdownDrafts[key];
+        if (!existing) return prev;
+        const content = remoteContent ?? existing.latestRemoteContent ?? existing.savedContent;
+        const sha = remoteSha256 ?? existing.latestRemoteSha256 ?? existing.baseSha256;
+        const totalBytes = new TextEncoder().encode(content).byteLength;
+        const prevPreview = prev.filePreviewCache[key];
+        const nextPreview: CachedFilePreview = {
+          path: normPath,
+          ...(prevPreview?.resolvedPath ? { resolvedPath: prevPreview.resolvedPath } : {}),
+          textContent: content,
+          truncated: false,
+          isBinary: false,
+          detectedMime: prevPreview?.detectedMime || 'text/markdown; charset=utf-8',
+          totalBytes,
+          sha256: sha,
+          fetchedUnixMs: Date.now(),
+          nextOffsetBytes: totalBytes,
+          loadedFromStart: true,
+        };
+        return {
+          markdownDrafts: {
+            ...prev.markdownDrafts,
+            [key]: {
+              ...existing,
+              baseSha256: sha,
+              savedContent: content,
+              draftContent: content,
+              savingRevision: null,
+              inFlight: false,
+              requestGen: existing.requestGen + 1,
+              saveState: 'saved',
+              latestRemoteContent: undefined,
+              latestRemoteSha256: undefined,
+              errorMessage: undefined,
+              loadedFromStart: true,
+              isComplete: true,
+            },
+          },
+          filePreviewCache: {
+            ...prev.filePreviewCache,
+            [key]: nextPreview,
+          },
+        };
+      });
+    },
+
+    clearMarkdownDraft: (root, inputPath) => {
+      const target = resolveDraftTarget(root, inputPath);
+      if (!target) return;
+      const { key } = target;
+      set((prev) => {
+        if (!(key in prev.markdownDrafts)) return prev;
+        const next = { ...prev.markdownDrafts };
+        delete next[key];
+        return { markdownDrafts: next };
+      });
+    },
+
+    flushDirtyDraftBeforeLeave: async (root, inputPath) => {
+      const target = resolveDraftTarget(root, inputPath);
+      if (!target) return true;
+      const { safeRoot, normPath, key } = target;
+      const entry = get().markdownDrafts[key];
+      if (!entry) return true;
+      if (
+        entry.saveState === 'saved' &&
+        !entry.inFlight &&
+        entry.draftContent === entry.savedContent
+      ) {
+        return true;
+      }
+      if (entry.saveState === 'conflict' || entry.saveState === 'deleted') {
+        return false;
+      }
+      const res = await get().saveMarkdownDraft(safeRoot, normPath);
+      return res.ok;
     },
 
     formatPendingReviewForComposer: () => formatPendingReviewForComposer(get().pendingReviewComments),
@@ -1943,12 +2757,33 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
 
           let nextPreviewCache = prev.filePreviewCache;
           const hasPreviewMatch = Object.entries(prev.filePreviewCache).some(
-            ([key, entry]) => inRoot(key) && affected(parentDirectory(entry.path)),
+            ([key, entry]) => {
+              if (!inRoot(key) || !affected(parentDirectory(entry.path))) return false;
+              const draft = prev.markdownDrafts[key];
+              if (
+                draft &&
+                (draft.inFlight ||
+                  draft.saveState !== 'saved' ||
+                  (Boolean(draft.lastWrittenSha256) && entry.sha256 === draft.lastWrittenSha256))
+              ) {
+                return false;
+              }
+              return true;
+            },
           );
           if (hasPreviewMatch) {
             nextPreviewCache = Object.fromEntries(
               Object.entries(prev.filePreviewCache).filter(([key, entry]) => {
                 if (!inRoot(key) || !affected(parentDirectory(entry.path))) return true;
+                const draft = prev.markdownDrafts[key];
+                if (
+                  draft &&
+                  (draft.inFlight ||
+                    draft.saveState !== 'saved' ||
+                    (Boolean(draft.lastWrittenSha256) && entry.sha256 === draft.lastWrittenSha256))
+                ) {
+                  return true;
+                }
                 if (entry.binaryObjectUrl) URL.revokeObjectURL(entry.binaryObjectUrl);
                 filePreviewExpiresAt.delete(key);
                 return false;
@@ -2017,6 +2852,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
           }
           const uiState = useUiStore.getState();
           const inlineDetailActive = isRightBaseInlineDetail(uiState);
+          const refreshedPaths = new Set<string>();
           for (const pane of uiState.panes) {
             const selectedIsExternal =
               Boolean(pane.selectedItemPath) &&
@@ -2033,9 +2869,25 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
             ) {
               const norm = tryNormalizeWorkspaceRelativePath(root, pane.selectedItemPath);
               if (norm && affected(parentDirectory(norm))) {
+                const draft = get().markdownDrafts[workspaceCacheKey(root, norm)];
+                if (draft?.inFlight) continue;
+                refreshedPaths.add(norm);
                 const isImage = /\.(?:svg|png|jpe?g|gif|webp|ico)$/i.test(norm);
                 void get().readWorkspaceFile(root, norm, { allowImage: isImage, force: true }).catch(() => {});
               }
+            }
+          }
+          // 后台未激活的 dirty/conflict Markdown 草稿也及时探测外部修改或删除（T11/T12）
+          for (const draft of Object.values(get().markdownDrafts)) {
+            if (
+              draft.workspaceRoot === root &&
+              !draft.inFlight &&
+              draft.saveState !== 'saved' &&
+              !refreshedPaths.has(draft.filePath) &&
+              affected(parentDirectory(draft.filePath))
+            ) {
+              refreshedPaths.add(draft.filePath);
+              void get().readWorkspaceFile(root, draft.filePath, { force: true }).catch(() => {});
             }
           }
         }
@@ -2050,25 +2902,55 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         throw new Error('该路径不在当前工作区或已挂载仓库范围内，暂无法直接预览');
       }
       const key = workspaceCacheKey(safeRoot, path);
-      return readCachedFilePage({
-        versionScope: safeRoot,
-        cacheKey: key,
-        previewPath: path,
-        allowImage,
-        offsetBytes,
-        append,
-        force,
-        markWorkspaceFsRpc: true,
-        rpcCall: (offset) =>
-          getVerdorClient().readWorkspaceFile({
-            workspaceRoot: safeRoot,
-            relativePath: path,
-            offsetBytes: offset,
-            maxBytes: FILE_PAGE_BYTES,
-            allowBinaryImage: allowImage,
-          }),
-        retryFn: () => get().readWorkspaceFile(root, path, { allowImage }),
-      });
+      if (get().markdownDrafts[key]?.inFlight) {
+        return get().filePreviewCache[key] ?? null;
+      }
+      try {
+        const preview = await readCachedFilePage({
+          versionScope: safeRoot,
+          cacheKey: key,
+          previewPath: path,
+          allowImage,
+          offsetBytes,
+          append,
+          force,
+          markWorkspaceFsRpc: true,
+          shouldSkipCommit: () => Boolean(get().markdownDrafts[key]?.inFlight),
+          rpcCall: (offset) =>
+            getVerdorClient().readWorkspaceFile({
+              workspaceRoot: safeRoot,
+              relativePath: path,
+              offsetBytes: offset,
+              maxBytes: FILE_PAGE_BYTES,
+              allowBinaryImage: allowImage,
+            }),
+          retryFn: () => get().readWorkspaceFile(root, path, { allowImage }),
+        });
+        const draft = get().markdownDrafts[key];
+        if (preview && draft && !draft.inFlight) {
+          const loadedFromStart = preview.loadedFromStart !== false;
+          get().syncMarkdownDraftBaseline(safeRoot, path, preview.textContent, preview.sha256, {
+            loadedFromStart,
+            complete: !preview.truncated && loadedFromStart,
+          });
+        }
+        return preview;
+      } catch (error) {
+        if (isNotFoundError(error)) {
+          const draft = get().markdownDrafts[key];
+          if (
+            draft &&
+            (draft.saveState === 'dirty' ||
+              draft.saveState === 'saving' ||
+              draft.saveState === 'conflict' ||
+              draft.saveState === 'error' ||
+              draft.draftContent !== draft.savedContent)
+          ) {
+            get().markMarkdownDraftDeleted(safeRoot, path);
+          }
+        }
+        throw error;
+      }
     },
 
     writeWorkspaceFile: async (root, inputPath, textContent, expectedSha256) => {
@@ -2101,6 +2983,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         totalBytes: res.totalBytes,
         sha256: res.sha256,
         fetchedUnixMs: Date.now(),
+        loadedFromStart: true,
       };
       const unstagedDiffKey = fileDiffKey(safeRoot, path, false);
       const stagedDiffKey = fileDiffKey(safeRoot, path, true);
@@ -2233,7 +3116,9 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       unsupportedWatchRoots.clear();
       filteredDirectories.clear();
       directoryLoads.clear();
+      draftSaveInFlight.clear();
       revealNonce = 0;
+      revealMarkdownNonce = 0;
       for (const preview of Object.values(get().filePreviewCache)) {
         if (preview.binaryObjectUrl) URL.revokeObjectURL(preview.binaryObjectUrl);
       }
@@ -2270,8 +3155,21 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         expandedDirs: {},
         filePreviewCache: {},
         supportsFsRpc: null,
+        supportsFileWriteRpc: null,
+        markdownDrafts: {},
+        pendingReviewSending: false,
         revealFileRequest: null,
+        revealMarkdownBlockRequest: null,
       });
     },
   };
+});
+
+setFileTabLeaveGuard((root, path) => {
+  const key = workspaceCacheKey(root, path);
+  const entry = useWorkspaceStore.getState().markdownDrafts[key];
+  if (!entry || (entry.saveState === 'saved' && !entry.inFlight)) {
+    return true;
+  }
+  return useWorkspaceStore.getState().flushDirtyDraftBeforeLeave(root, path);
 });

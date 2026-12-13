@@ -1303,23 +1303,52 @@ export async function readWorkspaceFileViaConnect(
   return normalizeConnectReadFilePayload(res);
 }
 
-/** 在工作区边界内安全写回文本文件。 @internal */
+/** 在工作区边界内安全写回文本文件（支持乐观锁冲突检测、缺失创建与强制覆盖）。 @internal */
 export async function writeWorkspaceFileViaConnect(
   endpoint: ConnectEndpointConfig,
   req: WriteWorkspaceFileInput,
 ): Promise<WriteWorkspaceFileResult> {
   const res = await invokeConnectUnary<
-    WriteWorkspaceFileInput,
-    { totalBytes?: string | number; sha256?: string }
+    {
+      workspaceRoot: string;
+      relativePath: string;
+      textContent: string;
+      expectedSha256?: string;
+      createIfMissing?: boolean;
+      forceOverwrite?: boolean;
+    },
+    {
+      totalBytes?: string | number;
+      total_bytes?: string | number;
+      sha256?: string;
+      modTimeUnixMs?: string | number;
+      mod_time_unix_ms?: string | number;
+      conflict?: boolean;
+      latestTextContent?: string;
+      latest_text_content?: string;
+      latestSha256?: string;
+      latest_sha256?: string;
+    }
   >(
     endpoint,
     'verdor.core.v1.WorkspaceService',
     'WriteWorkspaceFile',
-    req,
+    {
+      workspaceRoot: req.workspaceRoot,
+      relativePath: req.relativePath,
+      textContent: req.textContent,
+      ...(req.expectedSha256 !== undefined ? { expectedSha256: req.expectedSha256 } : {}),
+      ...(req.createIfMissing !== undefined ? { createIfMissing: Boolean(req.createIfMissing) } : {}),
+      ...(req.forceOverwrite !== undefined ? { forceOverwrite: Boolean(req.forceOverwrite) } : {}),
+    },
   );
   return {
-    totalBytes: Number(res.totalBytes ?? 0) || 0,
+    totalBytes: Number(res.totalBytes ?? res.total_bytes ?? 0) || 0,
     sha256: res.sha256 ?? '',
+    modTimeUnixMs: Number(res.modTimeUnixMs ?? res.mod_time_unix_ms ?? 0) || 0,
+    conflict: Boolean(res.conflict),
+    latestTextContent: res.latestTextContent ?? res.latest_text_content ?? '',
+    latestSha256: res.latestSha256 ?? res.latest_sha256 ?? '',
   };
 }
 

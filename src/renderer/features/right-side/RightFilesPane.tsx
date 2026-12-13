@@ -582,11 +582,15 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
     if (matchedMount && session?.sessionId && matchedMount.mountId !== activeMount?.mountId) {
       setActiveMountForSession(session.sessionId, matchedMount.mountId);
     }
-    ws().selectFile(relPath);
-    ui().openFileTabInPane(paneIdx, targetRoot, relPath, { pinned, mode: resolvedMode });
-    if (targetRoot) {
-      ws().ensureWorkspaceWatch(targetRoot, { force: true });
-    }
+    void ui()
+      .openFileTabGuarded(paneIdx, targetRoot, relPath, { pinned, mode: resolvedMode })
+      .then((opened) => {
+        if (!opened) return;
+        ws().selectFile(relPath);
+        if (targetRoot) {
+          ws().ensureWorkspaceWatch(targetRoot, { force: true });
+        }
+      });
   };
 
   const openDiffInRoot = (targetRoot: string, relPath: string, fromTreeClick = false) => {
@@ -893,7 +897,7 @@ export const RightFilesPane: React.FC<RightFilesPaneProps> = ({
                       key={tab.path}
                       type="button"
                       title={tab.path}
-                      onClick={() => ui().activateFileTabInPane(paneIdx, tab.root, tab.path)}
+                      onClick={() => void ui().activateFileTabGuarded(paneIdx, tab.root, tab.path)}
                       className="flex w-full items-center gap-1.5 rounded-md border border-border/70 bg-card px-2 py-1 text-left text-[11.5px] text-foreground tx-fast cursor-pointer hover:bg-accent"
                     >
                       <FileTypeColorIcon filePath={tab.path} size={13} className="shrink-0" />

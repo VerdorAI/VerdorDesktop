@@ -6,6 +6,8 @@ export interface WriteWorkspaceFileRequest {
   'relativePath'?: (string);
   'textContent'?: (string);
   'expectedSha256'?: (string);
+  'createIfMissing'?: (boolean);
+  'forceOverwrite'?: (boolean);
 }
 
 export interface WriteWorkspaceFileRequest__Output {
@@ -13,4 +15,6 @@ export interface WriteWorkspaceFileRequest__Output {
   'relativePath': (string);
   'textContent': (string);
   'expectedSha256': (string);
+  'createIfMissing': (boolean);
+  'forceOverwrite': (boolean);
 }

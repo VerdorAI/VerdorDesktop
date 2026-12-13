@@ -1024,6 +1024,8 @@ export interface DesktopPreferences {
   markdownScale?: MarkdownReadingScale;
   /** Markdown 实时流式呈现策略（`design/0023`，默认 `'smooth'`）。 */
   markdownStreamingStyle?: MarkdownStreamingStyle;
+  /** 右侧文件面板可写 Markdown 编辑态是否开启 800ms 停顿自动保存（`design/0055`，默认 `true`）。 */
+  markdownAutoSave?: boolean;
   /** 纯对话主区视觉风格预设（`design/0019`，默认 `'quiet-tactile'`）。 */
   chatStageStyle?: ChatStageStyle;
   timelineDisplayMode?: TimelineDisplayMode;

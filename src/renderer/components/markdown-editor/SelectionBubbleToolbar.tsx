@@ -1,0 +1,187 @@
+/**
+ * `[Renderer]` Markdown 所见即所得编辑器选区悬浮格式化与批注胶囊（`design/0055 §2.2`）。
+ *
+ * @remarks
+ * 仅在非代码块内存在非空文本选区时于选区上方 6px 浮现（`--z-popover`），
+ * 提供：标题级别、加粗、斜体、行内代码、链接与「评论」，键盘输入或 `Escape` 立即隐退。
+ */
+
+import * as React from 'react';
+import type { Editor } from '@tiptap/core';
+import { Bold, Code, Heading2, Italic, Link2, MessageSquarePlus } from 'lucide-react';
+import { cn } from '@/lib/utils';
+
+export interface SelectionToolbarCoords {
+  readonly top: number;
+  readonly left: number;
+  readonly selectedText: string;
+}
+
+export interface SelectionBubbleToolbarProps {
+  readonly editor: Editor;
+  readonly coords: SelectionToolbarCoords | null;
+  readonly onComment: (selectedText: string) => void;
+  readonly onDismiss: () => void;
+}
+
+export function SelectionBubbleToolbar({
+  editor,
+  coords,
+  onComment,
+  onDismiss,
+}: SelectionBubbleToolbarProps) {
+  const [linkMode, setLinkMode] = React.useState(false);
+  const [linkUrl, setLinkUrl] = React.useState('');
+
+  React.useEffect(() => {
+    if (!coords) {
+      setLinkMode(false);
+      setLinkUrl('');
+    }
+  }, [coords]);
+
+  if (!coords) return null;
+
+  const applyLink = () => {
+    const trimmed = linkUrl.trim();
+    if (!trimmed) {
+      editor.chain().focus().extendMarkRange('link').unsetLink().run();
+    } else {
+      editor.chain().focus().extendMarkRange('link').setLink({ href: trimmed }).run();
+    }
+    setLinkMode(false);
+    setLinkUrl('');
+  };
+
+  const btnCls = (active: boolean) =>
+    cn(
+      'inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11.5px] font-medium tx-fast cursor-pointer',
+      active
+        ? 'bg-primary/14 text-primary'
+        : 'text-foreground/85 hover:bg-accent hover:text-foreground',
+    );
+
+  return (
+    <div
+      data-slot="markdown-selection-toolbar"
+      role="toolbar"
+      aria-label="文本格式与评论"
+      style={{ top: Math.max(8, coords.top - 42), left: Math.max(8, coords.left) }}
+      onMouseDown={(e) => {
+        if (!linkMode) e.preventDefault();
+      }}
+      className="popover-glass absolute z-[var(--z-popover)] flex items-center gap-0.5 rounded-xl border border-border bg-popover px-1.5 py-1 shadow-[var(--shadow-popover)] select-none"
+    >
+      {linkMode ? (
+        <form
+          className="flex items-center gap-1.5 px-1"
+          onSubmit={(e) => {
+            e.preventDefault();
+            applyLink();
+          }}
+        >
+          <input
+            type="url"
+            autoFocus
+            value={linkUrl}
+            onChange={(e) => setLinkUrl(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.stopPropagation();
+                setLinkMode(false);
+              }
+            }}
+            placeholder="输入链接地址 https://…"
+            className="h-6 w-48 rounded border border-border bg-background px-2 text-xs text-foreground outline-none select-text focus:border-primary"
+          />
+          <button
+            type="submit"
+            className="h-6 rounded bg-primary px-2 text-[11px] font-medium text-primary-foreground cursor-pointer hover:opacity-90"
+          >
+            确定
+          </button>
+        </form>
+      ) : (
+        <>
+          <button
+            type="button"
+            title="切换标题"
+            className={btnCls(editor.isActive('heading'))}
+            onClick={() => {
+              if (editor.isActive('heading', { level: 2 })) {
+                editor.chain().focus().setHeading({ level: 3 }).run();
+              } else if (editor.isActive('heading', { level: 3 })) {
+                editor.chain().focus().setParagraph().run();
+              } else {
+                editor.chain().focus().setHeading({ level: 2 }).run();
+              }
+            }}
+          >
+            <Heading2 className="size-3.5" strokeWidth={1.75} />
+            <span>标题</span>
+          </button>
+
+          <button
+            type="button"
+            title="加粗"
+            className={btnCls(editor.isActive('bold'))}
+            onClick={() => editor.chain().focus().toggleBold().run()}
+          >
+            <Bold className="size-3.5" strokeWidth={1.75} />
+            <span>加粗</span>
+          </button>
+
+          <button
+            type="button"
+            title="斜体"
+            className={btnCls(editor.isActive('italic'))}
+            onClick={() => editor.chain().focus().toggleItalic().run()}
+          >
+            <Italic className="size-3.5" strokeWidth={1.75} />
+            <span>斜体</span>
+          </button>
+
+          <button
+            type="button"
+            title="行内代码"
+            className={btnCls(editor.isActive('code'))}
+            onClick={() => editor.chain().focus().toggleCode().run()}
+          >
+            <Code className="size-3.5" strokeWidth={1.75} />
+            <span>行内代码</span>
+          </button>
+
+          <button
+            type="button"
+            title="链接"
+            className={btnCls(editor.isActive('link'))}
+            onClick={() => {
+              const currentHref = String(editor.getAttributes('link')?.href ?? '');
+              setLinkUrl(currentHref);
+              setLinkMode(true);
+            }}
+          >
+            <Link2 className="size-3.5" strokeWidth={1.75} />
+            <span>链接</span>
+          </button>
+
+          <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-border" />
+
+          <button
+            type="button"
+            data-slot="markdown-selection-comment-btn"
+            title="对所选内容添加审阅评论"
+            className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11.5px] font-medium text-[var(--verdor-lapis)] tx-fast cursor-pointer hover:bg-[var(--verdor-lapis)]/12"
+            onClick={() => {
+              onComment(coords.selectedText);
+              onDismiss();
+            }}
+          >
+            <MessageSquarePlus className="size-3.5" strokeWidth={1.75} />
+            <span>评论</span>
+          </button>
+        </>
+      )}
+    </div>
+  );
+}

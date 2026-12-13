@@ -17,23 +17,33 @@ import { DiffViewer } from '@/components/common/DiffViewer';
 import { FileTypeColorIcon } from '@/components/icons';
 import {
   DocumentTocPopover,
-  VerdorMarkdown,
   type MarkdownDocumentMeta,
   type MarkdownReadingScale,
   type MarkdownTypographyPreset,
   type TocHeading,
 } from '@/components/markdown';
+import { ReadonlyParagraphGutter } from '@/components/markdown-editor/ReadonlyParagraphGutter';
+import type { ParagraphReviewDraftTarget } from '@/components/markdown-editor/ReviewDraftPopover';
 import { cn } from '@/lib/utils';
 import { useUiStore, type RightPaneState } from '@/stores/ui.store';
-import { fileDiffKey, useWorkspaceStore, type PendingReviewComment } from '@/stores/workspace.store';
+import {
+  fileDiffKey,
+  useWorkspaceStore,
+  workspaceCacheKey,
+  type PendingReviewComment,
+} from '@/stores/workspace.store';
 import { dirnameExternalPath } from '@/stores/workspace/pathResolver';
 import { FileLoadError } from '../FileLoadError';
-import { PendingReview } from '../git/PendingReview';
+import { jumpToPendingReviewComment, PendingReview } from '../git/PendingReview';
 import { SheetContentLoading } from '../SheetContentLoading';
 import { useSheetExpandPhaseContext } from '../sheetExpandPhase';
 import { getFilePreviewKind, useWorkspaceFile } from './filePreview';
+import { MarkdownConflictDiffDialog } from './MarkdownConflictDiffDialog';
 import { SourceInlineCommentCard, SourceReviewDraftDialog } from './SourceReviewDraftDialog';
 import { WorkspaceSourceEditor } from './WorkspaceSourceEditor';
+
+/** 按需异步分包懒加载 TipTap 混合块级 Markdown 编辑器，确保首屏与聊天区零 `@tiptap/*` 体积渗入。 */
+const LazyMarkdownWysiwygEditor = React.lazy(() => import('@/components/markdown-editor'));
 
 const button = 'rounded px-1.5 py-1 hover:bg-accent disabled:opacity-40';
 
@@ -88,8 +98,14 @@ export function FilePreviewSheet({
   const [diffError, setDiffError] = React.useState<string | null>(null);
   const [actualSize, setActualSize] = React.useState(false);
   const [dimensions, setDimensions] = React.useState('');
-  const docKey = `${root}::${path}`;
+  const docKey = workspaceCacheKey(root, path);
   const ui = useUiStore.getState;
+  const markdownPreset = useUiStore((state) => state.markdownPreset);
+  const markdownScale = useUiStore((state) => state.markdownScale);
+  const markdownAutoSave = useUiStore((state) => state.markdownAutoSave);
+  const supportsFileWriteRpc = useWorkspaceStore((state) => state.supportsFileWriteRpc);
+  const markdownDraft = useWorkspaceStore((state) => state.markdownDrafts[docKey]);
+  const revealMarkdownBlockRequest = useWorkspaceStore((state) => state.revealMarkdownBlockRequest);
   const [sourceReadOnlyHighlight, setSourceReadOnlyHighlight] = React.useState(false);
   const [draftState, setDraftState] = React.useState<{
     readonly key: string;
@@ -99,6 +115,7 @@ export function FilePreviewSheet({
   } | null>(null);
   const [savingSource, setSavingSource] = React.useState(false);
   const [saveConflict, setSaveConflict] = React.useState(false);
+  const [conflictDiffOpen, setConflictDiffOpen] = React.useState(false);
   const [openCommentSeq, setOpenCommentSeq] = React.useState(0);
   const [reviewDockOpen, setReviewDockOpen] = React.useState(false);
   const [sendingReview, setSendingReview] = React.useState(false);
@@ -106,33 +123,66 @@ export function FilePreviewSheet({
   const allPendingReviews = useWorkspaceStore((state) => state.pendingReviewComments);
   const filePendingReviews = React.useMemo(
     () =>
-      isExternal
-        ? []
-        : allPendingReviews.filter((c) => c.workspaceRoot === root && c.filePath === path),
-    [allPendingReviews, isExternal, root, path],
+      allPendingReviews.filter((c) => c.workspaceRoot === root && c.filePath === path),
+    [allPendingReviews, root, path],
   );
   const rootPendingReviews = React.useMemo(
-    () => (isExternal ? [] : allPendingReviews.filter((c) => c.workspaceRoot === root)),
-    [allPendingReviews, isExternal, root],
+    () => allPendingReviews.filter((c) => c.workspaceRoot === root),
+    [allPendingReviews, root],
   );
+
+  const isMarkdownFile = kind === 'markdown';
+  const isCompleteReadableFile = Boolean(
+    preview && !preview.isBinary && !preview.truncated && preview.loadedFromStart !== false,
+  );
+  const canEditMarkdown = Boolean(
+    isMarkdownFile && !isExternal && isCompleteReadableFile && supportsFileWriteRpc !== false,
+  );
+  const canEditMarkdownRender = isMarkdownRender && canEditMarkdown;
 
   // 工作区未截断文本文件支持在「源码」模式下直接编辑保存；外部临时文件与大文件截断保持只读保护。
   const canEditSource = Boolean(
-    currentMode === 'source' && !isExternal && preview && !preview.isBinary && !preview.truncated,
+    currentMode === 'source' &&
+      !isExternal &&
+      isCompleteReadableFile &&
+      (!isMarkdownFile || supportsFileWriteRpc !== false),
   );
   const isEditingSource = canEditSource && !sourceReadOnlyHighlight;
   const activeDraft = draftState && draftState.key === docKey ? draftState : null;
-  const isSourceDirty = Boolean(activeDraft?.dirty);
-  const sourceEditorText =
-    isSourceDirty && activeDraft ? activeDraft.text : (preview?.textContent ?? '');
+  const isMarkdownDirty = Boolean(
+    markdownDraft &&
+      (markdownDraft.saveState === 'dirty' ||
+        markdownDraft.saveState === 'conflict' ||
+        markdownDraft.saveState === 'deleted' ||
+        markdownDraft.saveState === 'error'),
+  );
+  const isSourceDirty = isMarkdownFile ? isMarkdownDirty : Boolean(activeDraft?.dirty);
+  const isSavingMarkdown = Boolean(markdownDraft?.inFlight || markdownDraft?.saveState === 'saving');
+  const effectiveSaving = isMarkdownFile ? isSavingMarkdown : savingSource;
+  const markdownText = markdownDraft?.draftContent ?? preview?.textContent ?? '';
+  const sourceEditorText = isMarkdownFile
+    ? markdownText
+    : isSourceDirty && activeDraft
+      ? activeDraft.text
+      : (preview?.textContent ?? '');
 
-  // 当服务端文件内容变更且本地尚未脏写时，自动同步草稿基线；切文件时重置冲突提示。
+  // 当服务端文件内容变更且本地尚未脏写时，同步草稿基线；切文件时重置冲突弹窗。
   React.useEffect(() => {
     setSaveConflict(false);
+    setConflictDiffOpen(false);
   }, [docKey]);
 
   React.useEffect(() => {
     if (!preview || preview.isBinary) return;
+    if (isMarkdownFile && !isExternal) {
+      useWorkspaceStore
+        .getState()
+        .syncMarkdownDraftBaseline(root, path, preview.textContent, preview.sha256, {
+          complete: !preview.truncated && preview.loadedFromStart !== false,
+          loadedFromStart: preview.loadedFromStart !== false,
+        });
+      return;
+    }
     setDraftState((prev) => {
       if (prev && prev.key === docKey) {
         if (prev.dirty) return prev;
@@ -145,10 +195,78 @@ export function FilePreviewSheet({
         dirty: false,
       };
     });
-  }, [docKey, preview]);
+  }, [docKey, isExternal, isMarkdownFile, path, preview, root]);
+
+  // 可写 Markdown 停顿 800ms 自动写盘（仅当 markdownAutoSave 开启且处于 dirty 态，conflict/deleted/error 自动暂停）。
+  React.useEffect(() => {
+    if (!canEditMarkdown || !markdownAutoSave) return;
+    if (!markdownDraft || markdownDraft.saveState !== 'dirty' || markdownDraft.inFlight) return;
+    const timer = window.setTimeout(() => {
+      void useWorkspaceStore.getState().saveMarkdownDraft(root, path);
+    }, 800);
+    return () => window.clearTimeout(timer);
+  }, [
+    canEditMarkdown,
+    markdownAutoSave,
+    markdownDraft?.draftRevision,
+    markdownDraft?.inFlight,
+    markdownDraft?.saveState,
+    path,
+    root,
+  ]);
+
+  const handleMarkdownDraftChange = React.useCallback(
+    (nextText: string) => {
+      if (!canEditMarkdown || !preview) return;
+      const baseSha = markdownDraft?.baseSha256 || preview.sha256;
+      const savedContent = markdownDraft?.savedContent ?? preview.textContent;
+      useWorkspaceStore
+        .getState()
+        .updateMarkdownDraft(root, path, nextText, baseSha, savedContent);
+    },
+    [canEditMarkdown, markdownDraft?.baseSha256, markdownDraft?.savedContent, path, preview, root],
+  );
+
+  const handleSaveMarkdown = React.useCallback(
+    async (opts?: { readonly forceOverwrite?: boolean; readonly createIfMissing?: boolean }) => {
+      if (!canEditMarkdown || isExternal) return;
+      const res = await useWorkspaceStore.getState().saveMarkdownDraft(root, path, opts);
+      if (res.ok) {
+        ui().pushToast('已保存');
+      } else if (res.conflict) {
+        ui().pushToast('文件已被其他程序或助手修改', 'error');
+      } else if (res.deleted) {
+        ui().pushToast('文件已在磁盘移除，可重新写入或复制全文', 'error');
+      } else if (res.unimplemented) {
+        ui().pushToast('当前服务版本暂不支持写盘，已保留本地内容与段落批注', 'info');
+      } else if (res.error) {
+        ui().pushToast(res.error, 'error');
+      }
+    },
+    [canEditMarkdown, isExternal, path, root, ui],
+  );
+
+  const handleLoadRemoteMarkdown = React.useCallback(() => {
+    if (!markdownDraft) {
+      retry();
+      return;
+    }
+    const remoteContent = markdownDraft.latestRemoteContent ?? preview?.textContent ?? '';
+    const remoteSha = markdownDraft.latestRemoteSha256 ?? preview?.sha256 ?? '';
+    if (remoteSha) {
+      useWorkspaceStore.getState().acceptMarkdownDraftRemote(root, path, remoteContent, remoteSha);
+      ui().pushToast('已加载最新版本');
+    } else {
+      retry();
+    }
+  }, [markdownDraft, path, preview?.sha256, preview?.textContent, retry, root, ui]);
 
   const handleSourceChange = React.useCallback(
     (nextText: string) => {
+      if (isMarkdownFile) {
+        handleMarkdownDraftChange(nextText);
+        return;
+      }
       const serverText = preview?.textContent ?? '';
       const serverSha = preview?.sha256 ?? '';
       setSaveConflict(false);
@@ -159,11 +277,17 @@ export function FilePreviewSheet({
         dirty: nextText !== serverText,
       });
     },
-    [docKey, preview?.textContent, preview?.sha256],
+    [docKey, handleMarkdownDraftChange, isMarkdownFile, preview?.sha256, preview?.textContent],
   );
 
   const handleDiscardSourceDraft = React.useCallback(() => {
     if (!preview) return;
+    if (isMarkdownFile) {
+      const savedContent = markdownDraft?.savedContent ?? preview.textContent;
+      const baseSha = markdownDraft?.baseSha256 ?? preview.sha256;
+      useWorkspaceStore.getState().acceptMarkdownDraftRemote(root, path, savedContent, baseSha);
+      return;
+    }
     setSaveConflict(false);
     setDraftState({
       key: docKey,
@@ -171,10 +295,14 @@ export function FilePreviewSheet({
       baseSha256: preview.sha256,
       dirty: false,
     });
-  }, [docKey, preview]);
+  }, [docKey, isMarkdownFile, markdownDraft?.baseSha256, markdownDraft?.savedContent, path, preview, root]);
 
   const handleSaveSource = React.useCallback(
     async (forceOverwrite = false) => {
+      if (isMarkdownFile) {
+        await handleSaveMarkdown({ forceOverwrite });
+        return;
+      }
       if (!canEditSource || !preview || savingSource) return;
       const textToSave = activeDraft ? activeDraft.text : preview.textContent;
       const expectedSha = forceOverwrite ? '' : (activeDraft?.baseSha256 || preview.sha256);
@@ -203,7 +331,27 @@ export function FilePreviewSheet({
         setSavingSource(false);
       }
     },
-    [activeDraft, canEditSource, docKey, path, preview, root, savingSource, ui],
+    [activeDraft, canEditSource, docKey, handleSaveMarkdown, isMarkdownFile, path, preview, root, savingSource, ui],
+  );
+
+  const handleAddParagraphComment = React.useCallback(
+    (target: ParagraphReviewDraftTarget, comment: string) => {
+      useWorkspaceStore.getState().addPendingReviewComment({
+        workspaceRoot: root,
+        filePath: path,
+        staged: false,
+        startLine: target.approxStartLine,
+        endLine: target.approxEndLine,
+        comment,
+        anchorKind: 'paragraph',
+        startBlock: target.startBlock,
+        endBlock: target.endBlock,
+        blockTextHash: target.blockTextHash,
+        quoteText: target.quoteText,
+      });
+      ui().pushToast('已加入待发批注');
+    },
+    [path, root, ui],
   );
 
   const handleAddSourceComment = React.useCallback(
@@ -379,13 +527,56 @@ export function FilePreviewSheet({
         <div title={pathTitle} className="min-w-20 flex-1 truncate font-mono text-[length:var(--code-font-size)]">
           {isExternal ? displayPath : path.split('/').join(' › ')}
         </div>
+        {canEditMarkdownRender ? (
+          <>
+            <span
+              data-slot="markdown-save-status"
+              className={cn(
+                'inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium',
+                markdownDraft?.saveState === 'conflict' || markdownDraft?.saveState === 'deleted'
+                  ? 'bg-amber/14 text-amber-foreground'
+                  : markdownDraft?.saveState === 'dirty'
+                    ? 'bg-primary/12 text-primary'
+                    : 'text-muted-foreground',
+              )}
+            >
+              {markdownDraft?.saveState === 'saving' || markdownDraft?.inFlight
+                ? '正在保存…'
+                : markdownDraft?.saveState === 'conflict'
+                  ? '文件已在别处修改'
+                  : markdownDraft?.saveState === 'deleted'
+                    ? '文件已在磁盘移除'
+                    : markdownDraft?.saveState === 'dirty'
+                      ? '有未保存修改'
+                      : '已保存'}
+            </span>
+            {isMarkdownDirty || !markdownAutoSave ? (
+              <button
+                type="button"
+                data-slot="markdown-editor-save-btn"
+                disabled={effectiveSaving || (!isMarkdownDirty && markdownAutoSave)}
+                title="保存修改（⌘/Ctrl + S）"
+                className={cn(
+                  'inline-flex items-center gap-1 rounded px-2 py-1 text-[11.5px] font-medium tx-fast',
+                  isMarkdownDirty
+                    ? 'bg-primary text-primary-foreground cursor-pointer hover:opacity-90 disabled:opacity-50'
+                    : 'border border-border bg-secondary text-foreground cursor-pointer hover:bg-accent disabled:opacity-45',
+                )}
+                onClick={() => void handleSaveMarkdown()}
+              >
+                <Save className="size-3" />
+                <span>{effectiveSaving ? '保存中…' : '保存'}</span>
+              </button>
+            ) : null}
+          </>
+        ) : null}
         {canEditSource && isSourceDirty ? (
           <span
             data-slot="source-editor-dirty-badge"
             className="inline-flex shrink-0 items-center gap-1 rounded bg-primary/12 px-1.5 py-0.5 text-[10.5px] font-medium text-primary"
           >
             <span aria-hidden="true" className="size-1.5 rounded-full bg-primary" />
-            未保存
+            有未保存修改
           </span>
         ) : null}
         {canEditSource && isEditingSource ? (
@@ -393,7 +584,7 @@ export function FilePreviewSheet({
             <button
               type="button"
               data-slot="source-editor-save-btn"
-              disabled={!isSourceDirty || savingSource}
+              disabled={!isSourceDirty || effectiveSaving}
               title="保存修改（⌘/Ctrl + S）"
               className={cn(
                 'inline-flex items-center gap-1 rounded px-2 py-1 text-[11.5px] font-medium tx-fast',
@@ -404,13 +595,13 @@ export function FilePreviewSheet({
               onClick={() => void handleSaveSource(false)}
             >
               <Save className="size-3" />
-              <span>{savingSource ? '保存中…' : '保存'}</span>
+              <span>{effectiveSaving ? '保存中…' : '保存'}</span>
             </button>
             {isSourceDirty ? (
               <button
                 type="button"
                 data-slot="source-editor-discard-btn"
-                disabled={savingSource}
+                disabled={effectiveSaving}
                 title="撤销未保存修改"
                 aria-label="撤销未保存修改"
                 className={button}
@@ -468,7 +659,71 @@ export function FilePreviewSheet({
             onClick={() => ui().collapsePaneSheet(paneIdx)}><ChevronsRight className="size-4" /></button>
         ) : null}
       </div>
-      {saveConflict ? (
+      {isMarkdownFile && markdownDraft?.saveState === 'conflict' ? (
+        <div
+          data-slot="markdown-conflict-banner"
+          className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-amber/12 px-3 py-1.5 text-xs text-foreground select-none"
+        >
+          <span>文件已被其他程序或助手修改</span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              data-slot="markdown-conflict-view-diff-btn"
+              className="rounded border border-border bg-background px-2 py-0.5 text-[11px] tx-fast cursor-pointer hover:bg-accent"
+              onClick={() => setConflictDiffOpen(true)}
+            >
+              查看差异
+            </button>
+            <button
+              type="button"
+              data-slot="markdown-conflict-load-remote-btn"
+              className="rounded border border-border bg-background px-2 py-0.5 text-[11px] tx-fast cursor-pointer hover:bg-accent"
+              onClick={handleLoadRemoteMarkdown}
+            >
+              加载最新版本
+            </button>
+            <button
+              type="button"
+              data-slot="markdown-conflict-force-save-btn"
+              className="rounded bg-primary px-2 py-0.5 text-[11px] font-medium text-primary-foreground tx-fast cursor-pointer hover:opacity-90"
+              onClick={() => void handleSaveMarkdown({ forceOverwrite: true })}
+            >
+              保留我的修改
+            </button>
+          </div>
+        </div>
+      ) : null}
+      {isMarkdownFile && markdownDraft?.saveState === 'deleted' ? (
+        <div
+          data-slot="markdown-deleted-banner"
+          className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-destructive/10 px-3 py-1.5 text-xs text-foreground select-none"
+        >
+          <span>文件已在磁盘移除，本地修改已完整保留。</span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              data-slot="markdown-deleted-copy-btn"
+              className="rounded border border-border bg-background px-2 py-0.5 text-[11px] tx-fast cursor-pointer hover:bg-accent"
+              onClick={() =>
+                void navigator.clipboard
+                  .writeText(markdownDraft.draftContent)
+                  .then(() => ui().pushToast('已复制全部内容'), () => ui().pushToast('复制失败', 'error'))
+              }
+            >
+              复制全部内容
+            </button>
+            <button
+              type="button"
+              data-slot="markdown-deleted-recreate-btn"
+              className="rounded bg-primary px-2 py-0.5 text-[11px] font-medium text-primary-foreground tx-fast cursor-pointer hover:opacity-90"
+              onClick={() => void handleSaveMarkdown({ createIfMissing: true })}
+            >
+              重新写入保存
+            </button>
+          </div>
+        </div>
+      ) : null}
+      {!isMarkdownFile && saveConflict ? (
         <div
           data-slot="source-editor-conflict-banner"
           className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-amber/12 px-3 py-1.5 text-xs text-foreground"
@@ -541,23 +796,61 @@ export function FilePreviewSheet({
                   onClick={() => ui().setPaneFsViewMode(paneIdx, 'render')}>查看图片</button></dd>}
               </dl>
             ) : isMarkdownRender ? (
-              <VerdorMarkdown
-                key={docKey}
-                profile="file-reader"
-                content={preview.textContent}
-                workspaceRoot={isExternal ? undefined : root}
-                baseDir={baseDir}
-                onDocumentMetaChange={handleDocumentMetaChange}
-                onQuoteCodeLines={handleQuoteMarkdownCodeLines}
-                className="p-5"
-              />
+              canEditMarkdownRender ? (
+                <React.Suspense
+                  fallback={<SheetContentLoading variant="document" label="正在准备编辑画布…" />}
+                >
+                  <LazyMarkdownWysiwygEditor
+                    key={docKey}
+                    value={markdownText}
+                    filePath={path}
+                    workspaceRoot={root}
+                    preset={markdownPreset}
+                    scale={markdownScale}
+                    comments={filePendingReviews}
+                    onChange={handleMarkdownDraftChange}
+                    onSave={() => void handleSaveMarkdown()}
+                    onAddComment={handleAddParagraphComment}
+                    onRemoveComment={handleRemoveSourceComment}
+                    onMetaChange={handleDocumentMetaChange}
+                    revealRequest={revealMarkdownBlockRequest}
+                    onRevealHandled={(nonce) =>
+                      useWorkspaceStore.getState().clearRevealMarkdownBlockRequest(nonce)
+                    }
+                    className="p-5 pl-2"
+                  />
+                </React.Suspense>
+              ) : (
+                <div className="p-5 pl-2">
+                  <ReadonlyParagraphGutter
+                    key={docKey}
+                    content={preview.textContent}
+                    filePath={path}
+                    workspaceRoot={isExternal ? undefined : root}
+                    preset={markdownPreset}
+                    scale={markdownScale}
+                    comments={filePendingReviews}
+                    onAddComment={handleAddParagraphComment}
+                    onRemoveComment={handleRemoveSourceComment}
+                    onMetaChange={handleDocumentMetaChange}
+                    highlightBlock={
+                      revealMarkdownBlockRequest &&
+                      revealMarkdownBlockRequest.filePath === path &&
+                      (!revealMarkdownBlockRequest.workspaceRoot ||
+                        revealMarkdownBlockRequest.workspaceRoot === root)
+                        ? revealMarkdownBlockRequest.startBlock
+                        : null
+                    }
+                  />
+                </div>
+              )
             ) : isEditingSource ? (
               <WorkspaceSourceEditor
                 filePath={path}
                 value={sourceEditorText}
                 onChange={handleSourceChange}
                 onSave={() => void handleSaveSource(false)}
-                saving={savingSource}
+                saving={effectiveSaving}
                 comments={filePendingReviews}
                 onAddComment={handleAddSourceComment}
                 onQuoteLines={handleQuoteCodeLines}
@@ -612,16 +905,15 @@ export function FilePreviewSheet({
           </>
         )}
       </div>
-      {!isExternal && rootPendingReviews.length > 0 ? (
+      {rootPendingReviews.length > 0 ? (
         <div className="shrink-0 border-t border-border/70 bg-background/95 p-2">
           <PendingReview
             comments={rootPendingReviews}
             onJump={(comment) => {
-              if (comment.filePath !== path) {
-                useWorkspaceStore.getState().openRightSideForFile(comment.filePath, paneIdx, {
-                  workspaceRoot: comment.workspaceRoot || root,
-                });
-              }
+              void jumpToPendingReviewComment(comment, {
+                preferredPaneIdx: paneIdx,
+                currentRoot: root,
+              });
             }}
             open={reviewDockOpen}
             setOpen={setReviewDockOpen}
@@ -629,6 +921,17 @@ export function FilePreviewSheet({
             setSending={setSendingReview}
           />
         </div>
+      ) : null}
+      {isMarkdownFile && markdownDraft?.saveState === 'conflict' ? (
+        <MarkdownConflictDiffDialog
+          open={conflictDiffOpen}
+          onOpenChange={setConflictDiffOpen}
+          filePath={path}
+          remoteContent={markdownDraft.latestRemoteContent ?? preview?.textContent ?? ''}
+          draftContent={markdownDraft.draftContent}
+          onForceSave={() => void handleSaveMarkdown({ forceOverwrite: true })}
+          onLoadRemote={handleLoadRemoteMarkdown}
+        />
       ) : null}
     </div>
   );
@@ -660,6 +963,8 @@ function ReaderTypographyPopover() {
   const setScale = useUiStore((s) => s.setMarkdownScale);
   const codeWrap = useUiStore((s) => s.codeWrap);
   const setCodeWrap = useUiStore((s) => s.setCodeWrap);
+  const markdownAutoSave = useUiStore((s) => s.markdownAutoSave);
+  const setMarkdownAutoSave = useUiStore((s) => s.setMarkdownAutoSave);
 
   const syncOpenCount = React.useCallback((nextOpen: boolean) => {
     if (nextOpen && !countedRef.current) {
@@ -762,6 +1067,29 @@ function ReaderTypographyPopover() {
                   className={cn(
                     'block size-3.5 rounded-full bg-card shadow-xs transition-transform duration-150',
                     codeWrap ? 'translate-x-4' : 'translate-x-0',
+                  )}
+                />
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 pt-1">
+              <span className="text-[12px] text-foreground">自动保存</span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={markdownAutoSave}
+                aria-label="自动保存"
+                data-slot="reader-autosave-switch"
+                onClick={() => setMarkdownAutoSave(!markdownAutoSave)}
+                className={cn(
+                  'relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border p-0.5 tx-fast cursor-pointer',
+                  markdownAutoSave ? 'border-primary bg-primary' : 'border-input bg-muted',
+                )}
+              >
+                <span
+                  className={cn(
+                    'block size-3.5 rounded-full bg-card shadow-xs transition-transform duration-150',
+                    markdownAutoSave ? 'translate-x-4' : 'translate-x-0',
                   )}
                 />
               </button>

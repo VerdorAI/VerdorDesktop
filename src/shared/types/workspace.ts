@@ -144,7 +144,7 @@ export interface ReadWorkspaceFileInput {
   readonly allowBinaryImage?: boolean;
 }
 
-/** 工作区文件受控写回请求参数（支持可选 `expectedSha256` 乐观锁防覆盖）。 */
+/** 工作区文件受控写回请求参数（支持可选 `expectedSha256` 乐观锁防覆盖、`createIfMissing` 与 `forceOverwrite`）。 */
 export interface WriteWorkspaceFileInput {
   /** 工作区根目录绝对路径。 */
   readonly workspaceRoot: string;
@@ -154,14 +154,26 @@ export interface WriteWorkspaceFileInput {
   readonly textContent: string;
   /** 可选乐观锁 SHA-256；非空时需与当前磁盘文件摘要一致。 */
   readonly expectedSha256?: string;
+  /** 为 `true` 且 `expectedSha256` 为空时，允许在工作区边界内原子新建缺失文件（用于外部删除后恢复写盘）。 */
+  readonly createIfMissing?: boolean;
+  /** 为 `true` 时忽略 `expectedSha256` 冲突保护，强制覆盖目标常规文件。 */
+  readonly forceOverwrite?: boolean;
 }
 
-/** 工作区文件写回响应。 */
+/** 工作区文件写回响应（含乐观锁冲突时的最新磁盘正文与摘要，供前端展示差异对比）。 */
 export interface WriteWorkspaceFileResult {
-  /** 写回后的文件总字节数。 */
+  /** 写回后的文件总字节数（冲突时为 0 或最新字节数）。 */
   readonly totalBytes: number;
-  /** 写回后的最新 SHA-256 十六进制摘要。 */
+  /** 写回后的最新 SHA-256 十六进制摘要（冲突时为空或由 `latestSha256` 提供）。 */
   readonly sha256: string;
+  /** 写回后的文件修改时间 Unix 毫秒时间戳。 */
+  readonly modTimeUnixMs?: number;
+  /** 是否因 `expectedSha256` 不匹配发生乐观锁冲突。 */
+  readonly conflict?: boolean;
+  /** 冲突时服务端回传的最新磁盘文本内容。 */
+  readonly latestTextContent?: string;
+  /** 冲突时服务端回传的最新磁盘 SHA-256 摘要。 */
+  readonly latestSha256?: string;
 }
 
 /**

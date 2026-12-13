@@ -78,6 +78,7 @@ export class DesktopStore {
       sidebarWidth: 280,
       terminalHeight: 240,
       terminalOpen: false,
+      markdownAutoSave: true,
       clientId: `desktop-${crypto.randomUUID()}`,
     };
   }
@@ -139,6 +140,14 @@ export class DesktopStore {
       ...resolveTimelinePreferences(patch, current),
       clientId: current.clientId,
     };
+    if ('markdownAutoSave' in patch) {
+      merged.markdownAutoSave =
+        typeof patch.markdownAutoSave === 'boolean'
+          ? patch.markdownAutoSave
+          : typeof current.markdownAutoSave === 'boolean'
+            ? current.markdownAutoSave
+            : true;
+    }
     if ('fonts' in patch) {
       if (patch.fonts === undefined) {
         delete merged.fonts;

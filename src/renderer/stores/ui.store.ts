@@ -138,4 +138,9 @@ export {
 // 导出 UI Store 实例
 // ==============================
 
+export {
+  setFileTabLeaveGuard,
+  type FileTabLeaveGuard,
+} from './ui/right-panes.slice';
+
 export { useUiStore } from './ui/store';

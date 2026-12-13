@@ -5,6 +5,7 @@ import type { ReadExternalFileResponse__Output } from '../../../shared/gen/verdo
 import type { ReadSkillContentRequest } from '../../../shared/gen/verdor/core/v1/ReadSkillContentRequest';
 import type { ReadSkillContentResponse__Output } from '../../../shared/gen/verdor/core/v1/ReadSkillContentResponse';
 import type { ReadWorkspaceFileResponse__Output } from '../../../shared/gen/verdor/core/v1/ReadWorkspaceFileResponse';
+import type { WriteWorkspaceFileRequest } from '../../../shared/gen/verdor/core/v1/WriteWorkspaceFileRequest';
 import type { WriteWorkspaceFileResponse__Output } from '../../../shared/gen/verdor/core/v1/WriteWorkspaceFileResponse';
 import type { StageWorkspaceFilesRequest } from '../../../shared/gen/verdor/core/v1/StageWorkspaceFilesRequest';
 import type { DiscardWorkspaceFilesRequest } from '../../../shared/gen/verdor/core/v1/DiscardWorkspaceFilesRequest';
@@ -301,14 +302,27 @@ export class WorkspaceRpcService {
     return toReadWorkspaceFileResult(response);
   }
 
-  /** 在工作区边界内写回常规文本文件。 */
+  /** 在工作区边界内写回常规文本文件（支持乐观锁冲突检测、缺失创建与强制覆盖）。 */
   public async writeWorkspaceFile(req: WriteWorkspaceFileInput, nodeId?: string): Promise<WriteWorkspaceFileResult> {
-    const response = await this.invoke<WriteWorkspaceFileInput, WriteWorkspaceFileResponse__Output>(
-      (workspace) => workspace.writeWorkspaceFile, req, nodeId,
+    const response = await this.invoke<WriteWorkspaceFileRequest, WriteWorkspaceFileResponse__Output>(
+      (workspace) => workspace.writeWorkspaceFile,
+      {
+        workspaceRoot: req.workspaceRoot,
+        relativePath: req.relativePath,
+        textContent: req.textContent,
+        ...(req.expectedSha256 !== undefined ? { expectedSha256: req.expectedSha256 } : {}),
+        ...(req.createIfMissing !== undefined ? { createIfMissing: Boolean(req.createIfMissing) } : {}),
+        ...(req.forceOverwrite !== undefined ? { forceOverwrite: Boolean(req.forceOverwrite) } : {}),
+      },
+      nodeId,
     );
     return {
       totalBytes: Number(response.totalBytes ?? 0) || 0,
       sha256: response.sha256 ?? '',
+      modTimeUnixMs: Number(response.modTimeUnixMs ?? 0) || 0,
+      conflict: Boolean(response.conflict),
+      latestTextContent: response.latestTextContent ?? '',
+      latestSha256: response.latestSha256 ?? '',
     };
   }
 

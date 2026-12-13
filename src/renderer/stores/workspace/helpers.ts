@@ -36,9 +36,31 @@ export function sanitizeWorkspaceRpcRoot(rawPath: string | null | undefined): st
 }
 
 export function isUnimplemented(error: unknown): boolean {
-  const code = (error as { code?: unknown } | null)?.code;
-  return code === 12 || code === 'UNIMPLEMENTED' || code === 'unimplemented' ||
-    /\bunimplemented\b|^(?:Error: )?12(?:\b|:)/i.test(String(error));
+  const errObj = error as { code?: unknown; grpcCode?: unknown } | null;
+  const code = errObj?.code ?? errObj?.grpcCode;
+  if (code === 12 || code === 'UNIMPLEMENTED' || code === 'unimplemented') {
+    return true;
+  }
+  const text = error instanceof Error ? error.message : String(error ?? '');
+  if (/\bunimplemented\b|^(?:Error: )?12(?:\b|:)|\[gRPC UNIMPLEMENTED\]|\bHTTP\s*501\b/i.test(text)) {
+    return true;
+  }
+  // Connect-Web 旧版服务对未知 RPC 可能返回裸 HTTP 404（排除明确的 Connect not_found 业务错误）
+  if (/\bHTTP\s*404\b/i.test(text) && !/"code"\s*:\s*"not_found"|\bnot_found\b/i.test(text)) {
+    return true;
+  }
+  return false;
+}
+
+export function isNotFoundError(error: unknown): boolean {
+  if (isUnimplemented(error)) return false;
+  const errObj = error as { code?: unknown; grpcCode?: unknown } | null;
+  const code = errObj?.code ?? errObj?.grpcCode;
+  if (code === 5 || code === 'NOT_FOUND' || code === 'not_found' || code === 'ENOENT') {
+    return true;
+  }
+  const text = error instanceof Error ? error.message : String(error ?? '');
+  return /\bnot_found\b|\[gRPC NOT_FOUND\]|\bENOENT\b|no such file or directory|file does not exist|^(?:Error: )?5(?:\b|:)/i.test(text);
 }
 
 export function workspaceCacheKey(root: string, path: string): string {
@@ -95,12 +117,41 @@ export function mentionDirectoryEntries(
 
 export function formatPendingReviewForComposer(comments: readonly PendingReviewComment[]): string {
   if (!comments.length) return '';
-  return ['请处理以下代码审阅意见：', ...comments.map((item) => {
-    const lines = item.startLine === item.endLine
-      ? `L${item.startLine}` : `L${item.startLine}–L${item.endLine}`;
-    const side = item.side === 'deletions' ? '（旧版）' : '';
-    return `- ${item.filePath}:${lines}${side}\n  ${item.comment.trim().replace(/\n/g, '\n  ')}`;
-  })].join('\n');
+  const hasParagraph = comments.some((item) => item.anchorKind === 'paragraph');
+  const header = hasParagraph ? '请处理以下审阅意见：' : '请处理以下代码审阅意见：';
+  return [
+    header,
+    ...comments.map((item) => {
+      const body = item.comment.trim().replace(/\n/g, '\n  ');
+      if (item.anchorKind === 'paragraph') {
+        const startBlock = Math.max(1, Math.floor(item.startBlock ?? 1));
+        const endBlock = Math.max(startBlock, Math.floor(item.endBlock ?? startBlock));
+        const blockLabel =
+          startBlock === endBlock
+            ? `§${startBlock}（第 ${startBlock} 段）`
+            : `§${startBlock}–§${endBlock}（第 ${startBlock}–${endBlock} 段）`;
+        const lineHint =
+          item.startLine > 0
+            ? item.startLine === item.endLine || !(item.endLine > 0)
+              ? ` · 约 L${item.startLine}`
+              : ` · 约 L${item.startLine}–L${item.endLine}`
+            : '';
+        const quote = item.quoteText?.trim().replace(/\s+/g, ' ');
+        const lines = [`- ${item.filePath}:${blockLabel}${lineHint}`];
+        if (quote) {
+          lines.push(`  原文：「${quote}」`);
+        }
+        lines.push(`  ${body}`);
+        return lines.join('\n');
+      }
+      const lineRange =
+        item.startLine === item.endLine
+          ? `L${item.startLine}`
+          : `L${item.startLine}–L${item.endLine}`;
+      const side = item.side === 'deletions' ? '（旧版）' : '';
+      return `- ${item.filePath}:${lineRange}${side}\n  ${body}`;
+    }),
+  ].join('\n');
 }
 
 const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/x-icon', 'image/vnd.microsoft.icon']);

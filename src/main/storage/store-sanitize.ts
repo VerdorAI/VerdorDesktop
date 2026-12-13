@@ -123,6 +123,12 @@ export function sanitizePreferences(
         ? Math.round(input.terminalHeight)
         : defaults.terminalHeight,
     terminalOpen: typeof input.terminalOpen === 'boolean' ? input.terminalOpen : false,
+    markdownAutoSave:
+      typeof input.markdownAutoSave === 'boolean'
+        ? input.markdownAutoSave
+        : typeof defaults.markdownAutoSave === 'boolean'
+          ? defaults.markdownAutoSave
+          : true,
     clientId:
       typeof input.clientId === 'string' && input.clientId.trim().length > 0
         ? input.clientId.trim()

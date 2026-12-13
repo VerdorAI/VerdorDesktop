@@ -35,6 +35,62 @@ import type {
 } from './types';
 
 // ==============================
+// 文件标签离开前异步脏草稿保护守卫（W1B-TabGuard）
+// ==============================
+
+/**
+ * 文件标签关闭、切换或未固定预览替换前调用的守卫回调。
+ * 无脏草稿时可同步返回 `true` 以实现零微任务延迟瞬切；有脏草稿时返回 `Promise<boolean>` 等待写盘完成后裁决。
+ */
+export type FileTabLeaveGuard = (root: string, path: string) => boolean | Promise<boolean>;
+
+let fileTabLeaveGuard: FileTabLeaveGuard | null = null;
+
+/**
+ * 注册或清除文件标签离开前的脏草稿保存守卫（供 `workspace.store` 注入，避免循环依赖）。
+ */
+export function setFileTabLeaveGuard(guard: FileTabLeaveGuard | null): void {
+  fileTabLeaveGuard = guard;
+}
+
+function checkFileTabLeaveGuard(root: string, path: string): boolean | Promise<boolean> {
+  const cleanRoot = root.trim();
+  const cleanPath = path.trim();
+  if (!cleanPath || !cleanRoot || cleanRoot === EXTERNAL_WORKSPACE_ROOT) {
+    return true;
+  }
+  if (!fileTabLeaveGuard) {
+    return true;
+  }
+  try {
+    const result = fileTabLeaveGuard(cleanRoot, cleanPath);
+    if (typeof result === 'boolean') return result;
+    return result.catch(() => false);
+  } catch {
+    return false;
+  }
+}
+
+function resolveCurrentActiveFileTab(pane: RightPaneState): { root: string; path: string } | null {
+  if (pane.activeTab !== 'files' || pane.activePluginTabId || !pane.selectedItemPath) {
+    return null;
+  }
+  const matched = pane.openFileTabs.find(
+    (tab) =>
+      tab.path === pane.selectedItemPath &&
+      (!pane.selectedItemRoot || tab.root === pane.selectedItemRoot),
+  );
+  if (matched) {
+    if (matched.isExternal || matched.root === EXTERNAL_WORKSPACE_ROOT) return null;
+    return { root: matched.root, path: matched.path };
+  }
+  if (pane.selectedItemRoot && pane.selectedItemRoot !== EXTERNAL_WORKSPACE_ROOT) {
+    return { root: pane.selectedItemRoot, path: pane.selectedItemPath };
+  }
+  return null;
+}
+
+// ==============================
 // 内部切片类型与构造工厂
 // ==============================
 
@@ -67,6 +123,9 @@ type RightPanesActions = Pick<
   | 'pinFileTabInPane'
   | 'activateFileTabInPane'
   | 'closeFileTabInPane'
+  | 'openFileTabGuarded'
+  | 'activateFileTabGuarded'
+  | 'closeFileTabGuarded'
   | 'resolveExternalFileTabPath'
   | 'setPaneSheetWidth'
   | 'collapsePaneSheet'
@@ -1186,6 +1245,135 @@ export const createRightPanesSlice: StateCreator<
         paneIdx === 0 ? [nextPane, prev.panes[1]] : [prev.panes[0], nextPane];
       return { panes };
     });
+  },
+
+  openFileTabGuarded: (paneIdx, root, path, options) => {
+    const isExternal = Boolean(options?.isExternal) || root.trim() === EXTERNAL_WORKSPACE_ROOT;
+    const cleanRoot = isExternal ? EXTERNAL_WORKSPACE_ROOT : root.trim();
+    const cleanPath = path.trim();
+    if (!cleanPath) return Promise.resolve(false);
+
+    const pane = get().panes[paneIdx];
+    const existingIdx = pane.openFileTabs.findIndex(
+      (tab) => tab.root === cleanRoot && tab.path === cleanPath,
+    );
+    const outgoingTargets: Array<{ root: string; path: string }> = [];
+    const enqueueTarget = (targetRoot: string, targetPath: string) => {
+      if (!targetRoot || targetRoot === EXTERNAL_WORKSPACE_ROOT || !targetPath) return;
+      if (targetRoot === cleanRoot && targetPath === cleanPath) return;
+      if (outgoingTargets.some((item) => item.root === targetRoot && item.path === targetPath)) {
+        return;
+      }
+      outgoingTargets.push({ root: targetRoot, path: targetPath });
+    };
+
+    if (existingIdx === -1) {
+      const outgoingPreview = pane.openFileTabs.find(
+        (tab) => tab.root === cleanRoot && !tab.pinned,
+      );
+      if (outgoingPreview && !outgoingPreview.isExternal) {
+        enqueueTarget(outgoingPreview.root, outgoingPreview.path);
+      }
+    }
+    const currentActive = resolveCurrentActiveFileTab(pane);
+    if (currentActive) {
+      enqueueTarget(currentActive.root, currentActive.path);
+    }
+
+    const pendingChecks: Array<{ index: number; firstResult: boolean | Promise<boolean> }> = [];
+    for (let i = 0; i < outgoingTargets.length; i += 1) {
+      const target = outgoingTargets[i]!;
+      const res = checkFileTabLeaveGuard(target.root, target.path);
+      if (res === true) continue;
+      pendingChecks.push({ index: i, firstResult: res });
+      break;
+    }
+
+    if (pendingChecks.length === 0) {
+      get().openFileTabInPane(paneIdx, root, path, options);
+      return Promise.resolve(true);
+    }
+
+    return (async () => {
+      const start = pendingChecks[0]!;
+      const firstAllowed = await start.firstResult;
+      if (!firstAllowed) {
+        get().pushToast('当前文件尚有未保存更改或存在冲突，暂无法切换文件', 'warning');
+        return false;
+      }
+      for (let i = start.index + 1; i < outgoingTargets.length; i += 1) {
+        const target = outgoingTargets[i]!;
+        const allowed = await checkFileTabLeaveGuard(target.root, target.path);
+        if (!allowed) {
+          get().pushToast('当前文件尚有未保存更改或存在冲突，暂无法切换文件', 'warning');
+          return false;
+        }
+      }
+      get().openFileTabInPane(paneIdx, root, path, options);
+      return true;
+    })();
+  },
+
+  activateFileTabGuarded: (paneIdx, root, path) => {
+    const cleanRoot = root.trim();
+    const cleanPath = path.trim();
+    if (!cleanPath) return Promise.resolve(false);
+
+    const pane = get().panes[paneIdx];
+    const currentActive = resolveCurrentActiveFileTab(pane);
+    if (currentActive && (currentActive.root !== cleanRoot || currentActive.path !== cleanPath)) {
+      const res = checkFileTabLeaveGuard(currentActive.root, currentActive.path);
+      if (res !== true) {
+        return Promise.resolve(res).then((allowed) => {
+          if (!allowed) {
+            get().pushToast('当前文件尚有未保存更改或存在冲突，暂无法切换标签', 'warning');
+            return false;
+          }
+          get().activateFileTabInPane(paneIdx, cleanRoot, cleanPath);
+          return true;
+        });
+      }
+    }
+
+    get().activateFileTabInPane(paneIdx, cleanRoot, cleanPath);
+    return Promise.resolve(true);
+  },
+
+  closeFileTabGuarded: (paneIdx, root, path, options) => {
+    const cleanRoot = root.trim();
+    const cleanPath = path.trim();
+    if (!cleanPath) return Promise.resolve(false);
+
+    const pane = get().panes[paneIdx];
+    const targetTab = pane.openFileTabs.find(
+      (tab) => tab.root === cleanRoot && tab.path === cleanPath,
+    );
+    if (!targetTab) return Promise.resolve(true);
+
+    if (!targetTab.isExternal && targetTab.root !== EXTERNAL_WORKSPACE_ROOT) {
+      const res = checkFileTabLeaveGuard(targetTab.root, targetTab.path);
+      if (res !== true) {
+        return Promise.resolve(res).then((allowed) => {
+          if (!allowed) {
+            const isCurrentlyActive =
+              pane.activeTab === 'files' &&
+              !pane.activePluginTabId &&
+              pane.selectedItemPath === targetTab.path &&
+              (!pane.selectedItemRoot || pane.selectedItemRoot === targetTab.root);
+            if (!isCurrentlyActive) {
+              get().activateFileTabInPane(paneIdx, targetTab.root, targetTab.path);
+            }
+            get().pushToast('当前文件尚有未保存更改或存在冲突，已阻止关闭', 'warning');
+            return false;
+          }
+          get().closeFileTabInPane(paneIdx, cleanRoot, cleanPath, options);
+          return true;
+        });
+      }
+    }
+
+    get().closeFileTabInPane(paneIdx, cleanRoot, cleanPath, options);
+    return Promise.resolve(true);
   },
 
   resolveExternalFileTabPath: (oldPath, canonicalPath) => {

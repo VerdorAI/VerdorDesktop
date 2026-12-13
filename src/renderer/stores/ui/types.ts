@@ -374,6 +374,8 @@ export interface UiStoreState {
   markdownScale: MarkdownReadingScale;
   /** Markdown 流式呈现策略（对应 `design/0023`）。 */
   markdownStreamingStyle: MarkdownStreamingStyle;
+  /** 右侧文件面板可写 Markdown 编辑态是否开启 800ms 停顿自动保存（对应 `design/0055`，默认 `true`）。 */
+  markdownAutoSave: boolean;
   /** 纯对话主区三套视觉风格预设（对应 `design/0019`）。 */
   chatStageStyle: ChatStageStyle;
   timelineDisplayMode: TimelineDisplayMode;
@@ -427,6 +429,8 @@ export interface UiStoreState {
   setMarkdownScale: (scale: MarkdownReadingScale) => void;
   /** 切换 Markdown 流式呈现策略并异步持久化。 */
   setMarkdownStreamingStyle: (style: MarkdownStreamingStyle) => void;
+  /** 开启或关闭可写 Markdown 编辑态的 800ms 停顿自动保存并异步持久化。 */
+  setMarkdownAutoSave: (enabled: boolean) => void;
   /** 切换纯对话主区视觉风格预设，同步更新 `html[data-chat-style]` 并异步持久化。 */
   setChatStageStyle: (style: ChatStageStyle) => void;
   setTimelineDisplayMode: (mode: TimelineDisplayMode) => void;
@@ -569,6 +573,26 @@ export interface UiStoreState {
     path: string,
     options?: { readonly activeRoot?: string },
   ) => void;
+  /** 带脏草稿保护的异步打开或替换文件标签；若被替换的未固定预览标签或当前活跃标签保存失败/冲突，返回 `false` 并保持原状。 */
+  openFileTabGuarded: (
+    paneIdx: 0 | 1,
+    root: string,
+    path: string,
+    options?: {
+      readonly pinned?: boolean;
+      readonly mode?: RightSideFsViewMode;
+      readonly isExternal?: boolean;
+    },
+  ) => Promise<boolean>;
+  /** 带脏草稿保护的异步切换文件标签；若当前活跃文件标签保存失败/冲突，返回 `false` 并保持原标签。 */
+  activateFileTabGuarded: (paneIdx: 0 | 1, root: string, path: string) => Promise<boolean>;
+  /** 带脏草稿保护的异步关闭文件标签；若目标文件标签存在未落盘脏草稿且保存失败/冲突，返回 `false` 并阻止关闭。 */
+  closeFileTabGuarded: (
+    paneIdx: 0 | 1,
+    root: string,
+    path: string,
+    options?: { readonly activeRoot?: string },
+  ) => Promise<boolean>;
   /** 将外部临时文件标签路径与激活态就地归一化为服务端返回的真实规范路径，并合并重复标签。 */
   resolveExternalFileTabPath: (oldPath: string, canonicalPath: string) => void;
   /** 更新用户手动拖拽后的自定义 Sheet 宽度（`null` 表示恢复视口自适应），最小不低于 `340`。 */
