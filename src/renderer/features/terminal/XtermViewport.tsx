@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp, X } from 'lucide-react';
 import type { BackgroundTaskSummary__Output } from '@shared/types/index';
+import { presentError } from '@/lib/presentError';
 import { Button } from '@/components/ui/button';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useTerminalStore } from '@/stores/terminal.store';
@@ -120,7 +121,7 @@ export function XtermViewport({ task, visible, canAttach, onMountHandle }: Xterm
       )}
       {error && (
         <div role="alert" className="flex items-center gap-2 bg-muted px-2 text-xs text-destructive">
-          <span className="min-w-0 flex-1">{error}</span>
+          <span className="min-w-0 flex-1">{presentError(error).message}</span>
           <Button variant="ghost" size="icon-sm" aria-label="关闭输入错误" onClick={() => setError('')}><X /></Button>
         </div>
       )}

@@ -9,6 +9,7 @@ import type {
   VerdorClient,
 } from '@shared/contracts/desktop-api';
 import { DaemonBootstrapBanner } from '@/features/connection/DaemonBootstrapBanner';
+import { WelcomeOnboardingSplit } from '@/features/connection/WelcomeOnboardingSplit';
 import { LinkedServiceUpdatePanel } from '@/features/settings/components/LinkedServiceUpdatePanel';
 import { ShortcutsAboutSection } from '@/features/settings/sections/ShortcutsAboutSection';
 import {
@@ -261,5 +262,56 @@ describe('Updater & Bootstrap UI (spec/0007 & spec/0008 compliant)', () => {
     expect(errorHtml).toContain('选择本地已有服务程序');
     expect(errorHtml).toContain('data-slot="daemon-bootstrap-skip-btn"');
     expect(errorHtml).toContain('跳过，先连接远端设备');
+  });
+
+  it('renders reinstall recovery action in WelcomeOnboardingSplit when local daemon startup fails', () => {
+    const failedHtml = renderToStaticMarkup(
+      React.createElement(WelcomeOnboardingSplit, {
+        selectedLaunchMode: 'ephemeral',
+        onSelectLaunchMode: vi.fn(),
+        probeResult: {
+          hostHash: 'abc123',
+          endpointFile: '/tmp/endpoint.json',
+          endpointFound: false,
+          endpoint: null,
+          daemonBinaryPath: '/Users/demo/.verdor/bin/verdor.exe',
+          daemonBinaryManaged: true,
+          managedDaemonVersion: '0.2.2-rc.1',
+          managedDaemonChannel: 'beta',
+          alive: false,
+          handshake: null,
+          error: null,
+        },
+        probingLocal: false,
+        error: '临时边车提前退出 (code=1, signal=null): mode 0777',
+        onSaveAndEnter: vi.fn(async () => {}),
+        onExploreManualNodes: vi.fn(),
+        onReinstallBootstrap: vi.fn(),
+      }),
+    );
+    expect(failedHtml).toContain('data-slot="onboarding-error-banner"');
+    expect(failedHtml).toContain('data-slot="onboarding-reinstall-daemon-btn"');
+    expect(failedHtml).toContain('重新下载服务');
+
+    const downloadingHtml = renderToStaticMarkup(
+      React.createElement(WelcomeOnboardingSplit, {
+        selectedLaunchMode: 'ephemeral',
+        onSelectLaunchMode: vi.fn(),
+        probeResult: null,
+        probingLocal: false,
+        error: '临时边车提前退出 (code=1, signal=null): mode 0777',
+        onSaveAndEnter: vi.fn(async () => {}),
+        onExploreManualNodes: vi.fn(),
+        onReinstallBootstrap: vi.fn(),
+        bootstrapState: {
+          status: 'downloading',
+          progressPercent: 55,
+          targetVersion: '0.2.2-rc.2',
+          binaryPath: '',
+          error: '',
+        },
+      }),
+    );
+    expect(downloadingHtml).toContain('正在下载服务…');
   });
 });

@@ -6,6 +6,7 @@ import {
   createToastMotionPreset,
   type MotionPresencePreset,
 } from '@/lib/motion';
+import { ErrorMessage } from './ErrorMessage';
 import { cn } from '@/lib/utils';
 import { useUiStore, type UiToast } from '@/stores/ui.store';
 
@@ -116,7 +117,11 @@ const ToastItem: React.FC<ToastItemProps> = React.memo(
         )}
       >
         <Icon className={cn('size-4 shrink-0', iconClassName)} strokeWidth={1.75} />
-        <span className="min-w-0 flex-1 break-words">{toast.message}</span>
+        <span className="min-w-0 flex-1 break-words">
+          {toast.level === 'error' || toast.level === 'warning' ? (
+            <ErrorMessage error={toast.message} />
+          ) : toast.message}
+        </span>
         <button
           type="button"
           onClick={() => onDismiss(toast.id)}

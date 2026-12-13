@@ -10,6 +10,7 @@
  */
 
 import * as React from 'react';
+import { presentError } from '@/lib/presentError';
 import { Dialog as DialogPrimitive } from '@base-ui/react/dialog';
 import {
   Check,
@@ -731,7 +732,7 @@ export function EditSessionModal(): React.JSX.Element | null {
                         </div>
 
                         {createTagError ? (
-                          <p className="text-[11.5px] text-destructive">{createTagError}</p>
+                          <p className="text-[11.5px] text-destructive">{presentError(createTagError).message}</p>
                         ) : null}
                       </div>
                     ) : null}
@@ -742,7 +743,7 @@ export function EditSessionModal(): React.JSX.Element | null {
                       role="alert"
                       className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-[12px] text-destructive"
                     >
-                      {saveError}
+                      {presentError(saveError).message}
                     </div>
                   ) : null}
                 </div>

@@ -7,31 +7,47 @@
 
 import type { IPC_INVOKE } from '../channels';
 import type {
+  CheckMarketUpdatesInput,
+  CheckMarketUpdatesResult,
   DaemonBrowserCookieEntry,
   DaemonBrowserImportCookiesResult,
   ExternalPluginInspectionDto,
+  GetMarketItemInput,
   GetPluginViewInput,
   GetPluginViewResult,
   InspectExternalPluginInput,
+  InspectMarketItemInput,
   InstallExternalPluginInput,
   InstallExternalPluginResult,
+  InstallMarketItemInput,
+  InstallMarketItemResult,
   InvokePluginActionInput,
   InvokePluginActionResult,
+  ListMarketSourcesInput,
+  ListMarketSourcesResult,
   ListPluginsInput,
   ListPluginsResult,
+  MarketInspectionDto,
+  MarketListingDetailDto,
+  MarketSourceInfoDto,
   PluginBoardStatusItemDto,
   PluginInfoDto,
   PreviewLinkInput,
   PreviewLinkResult,
   ReadPluginAssetInput,
   ReadPluginAssetResult,
+  RemoveMarketSourceInput,
+  RemoveMarketSourceResult,
   ScanLocalExternalPluginsInput,
   ScanLocalExternalPluginsResult,
+  SearchMarketInput,
+  SearchMarketResult,
   SetPluginTrustInput,
   UninstallPluginInput,
   UninstallPluginResult,
   UpdateImportedPluginInput,
   UpdateImportedPluginResult,
+  UpsertMarketSourceInput,
 } from '../../types/index';
 
 // ==============================
@@ -159,4 +175,21 @@ export interface PluginPreviewBridge {
     cookies: readonly DaemonBrowserCookieEntry[],
     source?: string,
   ): Promise<DaemonBrowserImportCookiesResult>;
+
+  /** 列出全部已订阅市场源（官方内置源 + 自定义私有源）。 */
+  listMarketSources?(req?: ListMarketSourcesInput): Promise<ListMarketSourcesResult>;
+  /** 新增或更新自定义市场源订阅配置。 */
+  upsertMarketSource?(req: UpsertMarketSourceInput): Promise<MarketSourceInfoDto>;
+  /** 移除非内置自定义市场源。 */
+  removeMarketSource?(req: RemoveMarketSourceInput): Promise<RemoveMarketSourceResult>;
+  /** 跨已启用市场源检索双区目录条目。 */
+  searchMarket?(req?: SearchMarketInput): Promise<SearchMarketResult>;
+  /** 获取单个市场条目的完整详情、`OVERVIEW.md` 与版本资产表。 */
+  getMarketItem?(req: GetMarketItemInput): Promise<MarketListingDetailDto>;
+  /** 安装前预审目标平台资产、T0–T3 风险等级、权限与环境变量要求。 */
+  inspectMarketItem?(req: InspectMarketItemInput): Promise<MarketInspectionDto>;
+  /** 下载、校验 SHA-256/签名并原子安装市场条目。 */
+  installMarketItem?(req: InstallMarketItemInput): Promise<InstallMarketItemResult>;
+  /** 批量检查已安装市场扩展包的更新与 `yanked` 安全通告。 */
+  checkMarketUpdates?(req?: CheckMarketUpdatesInput): Promise<CheckMarketUpdatesResult>;
 }

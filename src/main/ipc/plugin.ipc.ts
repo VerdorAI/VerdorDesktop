@@ -1,18 +1,26 @@
 import { ipcMain } from 'electron';
 import { IPC_INVOKE } from '../../shared/contracts/channels';
 import type {
+  CheckMarketUpdatesInput,
   DaemonBrowserCookieEntry,
+  GetMarketItemInput,
   GetPluginViewInput,
   InspectExternalPluginInput,
+  InspectMarketItemInput,
   InstallExternalPluginInput,
+  InstallMarketItemInput,
   InvokePluginActionInput,
+  ListMarketSourcesInput,
   ListPluginsInput,
   PreviewLinkInput,
   ReadPluginAssetInput,
+  RemoveMarketSourceInput,
   ScanLocalExternalPluginsInput,
+  SearchMarketInput,
   SetPluginTrustInput,
   UninstallPluginInput,
   UpdateImportedPluginInput,
+  UpsertMarketSourceInput,
 } from '../../shared/types';
 import type { ConnectionManager } from '../connection-manager';
 
@@ -70,6 +78,30 @@ export function registerPluginIpc(manager: ConnectionManager): string[] {
     (_evt, cookies: readonly DaemonBrowserCookieEntry[], source?: string) =>
       bridge.browserImportCookies(cookies, source),
   );
+  ipcMain.handle(IPC_INVOKE.pluginListMarketSources, (_evt, req?: ListMarketSourcesInput) =>
+    bridge.listMarketSources(req),
+  );
+  ipcMain.handle(IPC_INVOKE.pluginUpsertMarketSource, (_evt, req: UpsertMarketSourceInput) =>
+    bridge.upsertMarketSource(req),
+  );
+  ipcMain.handle(IPC_INVOKE.pluginRemoveMarketSource, (_evt, req: RemoveMarketSourceInput) =>
+    bridge.removeMarketSource(req),
+  );
+  ipcMain.handle(IPC_INVOKE.pluginSearchMarket, (_evt, req?: SearchMarketInput) =>
+    bridge.searchMarket(req),
+  );
+  ipcMain.handle(IPC_INVOKE.pluginGetMarketItem, (_evt, req: GetMarketItemInput) =>
+    bridge.getMarketItem(req),
+  );
+  ipcMain.handle(IPC_INVOKE.pluginInspectMarketItem, (_evt, req: InspectMarketItemInput) =>
+    bridge.inspectMarketItem(req),
+  );
+  ipcMain.handle(IPC_INVOKE.pluginInstallMarketItem, (_evt, req: InstallMarketItemInput) =>
+    bridge.installMarketItem(req),
+  );
+  ipcMain.handle(IPC_INVOKE.pluginCheckMarketUpdates, (_evt, req?: CheckMarketUpdatesInput) =>
+    bridge.checkMarketUpdates(req),
+  );
 
   return [
     IPC_INVOKE.pluginPreviewLink,
@@ -85,5 +117,13 @@ export function registerPluginIpc(manager: ConnectionManager): string[] {
     IPC_INVOKE.pluginUpdateImported,
     IPC_INVOKE.pluginUninstall,
     IPC_INVOKE.pluginBrowserImportCookies,
+    IPC_INVOKE.pluginListMarketSources,
+    IPC_INVOKE.pluginUpsertMarketSource,
+    IPC_INVOKE.pluginRemoveMarketSource,
+    IPC_INVOKE.pluginSearchMarket,
+    IPC_INVOKE.pluginGetMarketItem,
+    IPC_INVOKE.pluginInspectMarketItem,
+    IPC_INVOKE.pluginInstallMarketItem,
+    IPC_INVOKE.pluginCheckMarketUpdates,
   ];
 }

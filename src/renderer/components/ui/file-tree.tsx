@@ -28,6 +28,12 @@ export interface FileTreeProps {
   onPin?: (entry: DirectoryEntry__Output) => void;
   onOpenDiff?: (entry: DirectoryEntry__Output) => void;
   renderActions?: (entry: DirectoryEntry__Output) => React.ReactNode;
+  /** 可选自定义行悬停标题（多项目合成树中去除内部前缀）。 */
+  getEntryTitle?: (entry: DirectoryEntry__Output) => string;
+  /** 可选自定义前导图标渲染（返回 `undefined` 时回退默认文件/目录图标）。 */
+  renderLeading?: (entry: DirectoryEntry__Output, expanded: boolean) => React.ReactNode | undefined;
+  /** 可选：保持顶层根节点原始顺序而不按名称重排（适用于多挂载项目根节点）。 */
+  preserveRootOrder?: boolean;
 }
 
 const ROOT = '.';
@@ -71,6 +77,9 @@ export function FileTree({
   onPin,
   onOpenDiff,
   renderActions,
+  getEntryTitle,
+  renderLeading,
+  preserveRootOrder = false,
 }: FileTreeProps) {
   const scrollRef = React.useRef<HTMLDivElement>(null);
   const lastRevealedKeyRef = React.useRef<string | null>(null);
@@ -80,13 +89,14 @@ export function FileTree({
     const items = new Map<string, DirectoryEntry__Output>();
     const children = new Map<string, string[]>();
     for (const [dir, entries] of Object.entries(directories)) {
-      children.set(dir || ROOT, sortFileTreeEntries(entries).map((entry) => {
+      const ordered = preserveRootOrder && !dir ? [...entries] : sortFileTreeEntries(entries);
+      children.set(dir || ROOT, ordered.map((entry) => {
         items.set(entry.path, entry);
         return entry.path;
       }));
     }
     return { items, children };
-  }, [directories]);
+  }, [directories, preserveRootOrder]);
   const tree = useTree<DirectoryEntry__Output>({
     rootItemId: ROOT,
     features: [syncDataLoaderFeature, hotkeysCoreFeature],
@@ -157,7 +167,7 @@ export function FileTree({
               data-slot="file-tree-row"
               data-entry-path={entry.path}
               data-entry-dir={isFolder ? 'true' : 'false'}
-              title={entry.path}
+              title={getEntryTitle ? getEntryTitle(entry) : entry.path}
               aria-selected={selectedPath === entry.path}
               onClick={(event) => {
                 // 行内独立动作按钮（如 `@` 引用或右侧 Diff Label 胶囊）阻断整行打开。
@@ -190,7 +200,9 @@ export function FileTree({
               )}
               style={{ height: row.size, transform: `translateY(${row.start}px)`, paddingLeft: 8 + item.getItemMeta().level * 14 }}
             >
-              <FileTreeEntryLeading isFolder={isFolder} expanded={item.isExpanded()} path={entry.path} />
+              {renderLeading?.(entry, item.isExpanded()) ?? (
+                <FileTreeEntryLeading isFolder={isFolder} expanded={item.isExpanded()} path={entry.path} />
+              )}
               <span data-slot="file-tree-entry-name" className="min-w-0 flex-1 truncate font-mono text-[length:var(--code-font-size)]">{entry.name}</span>
               {renderActions?.(entry)}
               <FileGitStatusBadge

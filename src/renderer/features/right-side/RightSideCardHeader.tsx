@@ -5,6 +5,7 @@ import { cn } from '@/lib/utils';
 import { useBrowserStore } from '@/stores/browser.store';
 import {
   resolveSessionFocusWorkspaceRoot,
+  resolveSessionMounts,
   useProjectStore,
 } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
@@ -16,6 +17,7 @@ import {
   type RightSidePluginSlot,
   type RightSideTabId,
 } from '@/stores/ui.store';
+import { useWorkspaceStore } from '@/stores/workspace.store';
 import { EXTERNAL_WORKSPACE_ROOT } from '@/stores/workspace/helpers';
 import { RightModuleIcon, RightPluginIcon } from './RightModuleIcon';
 import { RightModulePickerPopover } from './RightModulePickerPopover';
@@ -114,16 +116,30 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
     [activeMountIdBySession, projectsById, session],
   );
 
+  const sessionMounts = React.useMemo(
+    () => resolveSessionMounts(session, projectsById),
+    [projectsById, session],
+  );
+  const sessionMountRootSet = React.useMemo(() => {
+    const roots = new Set<string>();
+    for (const mount of sessionMounts) {
+      const r = (mount.activeTargetPath || mount.originRootPath || '').trim();
+      if (r) roots.add(r);
+    }
+    if (activeFilesRoot) roots.add(activeFilesRoot);
+    return roots;
+  }, [activeFilesRoot, sessionMounts]);
+
   const visibleFileTabs = React.useMemo(() => {
     if (activePluginSlot || effectiveActiveTab !== 'files') return [];
     return pane.openFileTabs.filter(
       (tab) =>
         tab.isExternal ||
         tab.root === EXTERNAL_WORKSPACE_ROOT ||
-        !activeFilesRoot ||
-        tab.root === activeFilesRoot,
+        sessionMountRootSet.size === 0 ||
+        sessionMountRootSet.has(tab.root),
     );
-  }, [activeFilesRoot, activePluginSlot, effectiveActiveTab, pane.openFileTabs]);
+  }, [activePluginSlot, effectiveActiveTab, pane.openFileTabs, sessionMountRootSet]);
 
   const duplicateFileBasenames = React.useMemo(() => {
     const counts = new Map<string, number>();
@@ -148,7 +164,11 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
     ? terminalTasks.find((t) => t.taskId === terminalActiveTaskId) ?? terminalTasks[0] ?? null
     : null;
   const activeFileTab = !activePluginSlot && effectiveActiveTab === 'files' && pane.selectedItemPath
-    ? visibleFileTabs.find((tab) => tab.path === pane.selectedItemPath) ?? null
+    ? visibleFileTabs.find(
+        (tab) =>
+          tab.path === pane.selectedItemPath &&
+          (!pane.selectedItemRoot || tab.root === pane.selectedItemRoot),
+      ) ?? visibleFileTabs.find((tab) => tab.path === pane.selectedItemPath) ?? null
     : null;
   const splitItem = splitSheetItemPath(pane.selectedItemPath);
   const sheetFileName = isBrowserTabActive
@@ -464,8 +484,19 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
           >
             {visibleFileTabs.map((fileTab) => {
               const { fileName, dirPath } = splitSheetItemPath(fileTab.path);
-              const isActive = pane.selectedItemPath === fileTab.path;
+              const isActive =
+                pane.selectedItemPath === fileTab.path &&
+                (!pane.selectedItemRoot || pane.selectedItemRoot === fileTab.root);
               const hasDuplicateName = (duplicateFileBasenames.get(fileName) ?? 0) > 1;
+              const matchedMount = sessionMounts.find(
+                (m) => (m.activeTargetPath || m.originRootPath) === fileTab.root,
+              );
+              const duplicateLabel =
+                sessionMounts.length >= 2 && matchedMount?.mountAlias
+                  ? dirPath
+                    ? `${matchedMount.mountAlias}/${dirPath}`
+                    : matchedMount.mountAlias
+                  : dirPath;
               return (
                 <div
                   key={`${fileTab.root}::${fileTab.path}`}
@@ -493,7 +524,13 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
                     type="button"
                     role="tab"
                     aria-selected={isActive}
-                    onClick={() => activateFileTabInPane(paneIdx, fileTab.root, fileTab.path)}
+                    onClick={() => {
+                      activateFileTabInPane(paneIdx, fileTab.root, fileTab.path);
+                      // BUG 0049：切换已打开的工作区文件标签时，同步展开并滚动定位右侧目录树到该文件。
+                      if (!fileTab.isExternal && fileTab.root && fileTab.root !== EXTERNAL_WORKSPACE_ROOT) {
+                        useWorkspaceStore.getState().revealFileInTree(fileTab.root, fileTab.path);
+                      }
+                    }}
                     onDoubleClick={() => pinFileTabInPane(paneIdx, fileTab.root, fileTab.path)}
                     className="inline-flex min-w-0 items-center gap-1.5 cursor-pointer focus:outline-none"
                   >
@@ -514,9 +551,9 @@ export const RightSideCardHeader: React.FC<RightSideCardHeaderProps> = ({
                         外部
                       </span>
                     ) : null}
-                    {hasDuplicateName && dirPath ? (
-                      <span className="max-w-[76px] truncate font-mono text-[10px] text-muted-foreground/75">
-                        {dirPath}
+                    {hasDuplicateName && duplicateLabel ? (
+                      <span className="max-w-[96px] truncate font-mono text-[10px] text-muted-foreground/75">
+                        {duplicateLabel}
                       </span>
                     ) : null}
                   </button>

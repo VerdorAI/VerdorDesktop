@@ -354,12 +354,14 @@ export function SubagentConversationView({
       {/* 中间对话阅读廊：100% 复用主对话 MessageTurn 渲染管线（审批统一收口于主对话，此处恒传空审批集） */}
       <div
         data-slot="subagent-view-scroll"
+        data-timeline-scroll
         style={reserveStyle}
         className="min-h-0 flex-1 overflow-y-auto px-6 py-6"
       >
         <div style={stageMaxWidthStyle} className="mx-auto w-full space-y-6">
           {hasVisibleBody ? (
             <MessageTurn
+              key={`${view.session?.sessionId}:${effectiveSubagentId}`}
               turn={subTurn}
               isActiveTurn={isLive}
               isLatestTurn

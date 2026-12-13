@@ -7,12 +7,22 @@ import type { DeleteProjectRequest } from '../../../shared/gen/verdor/core/v1/De
 import type { DeleteProjectResponse__Output } from '../../../shared/gen/verdor/core/v1/DeleteProjectResponse';
 import type { DetachProjectMountRequest } from '../../../shared/gen/verdor/core/v1/DetachProjectMountRequest';
 import type { DetachProjectMountResponse__Output } from '../../../shared/gen/verdor/core/v1/DetachProjectMountResponse';
+import type { UnarchiveProjectRequest } from '../../../shared/gen/verdor/core/v1/UnarchiveProjectRequest';
+import type { UnarchiveProjectResponse__Output } from '../../../shared/gen/verdor/core/v1/UnarchiveProjectResponse';
 import type { GetProjectRequest } from '../../../shared/gen/verdor/core/v1/GetProjectRequest';
 import type { GetProjectResponse__Output } from '../../../shared/gen/verdor/core/v1/GetProjectResponse';
 import type { ListProjectsRequest } from '../../../shared/gen/verdor/core/v1/ListProjectsRequest';
 import type { ListProjectsResponse__Output } from '../../../shared/gen/verdor/core/v1/ListProjectsResponse';
 import type { ListRegisteredReposRequest } from '../../../shared/gen/verdor/core/v1/ListRegisteredReposRequest';
 import type { ListRegisteredReposResponse__Output } from '../../../shared/gen/verdor/core/v1/ListRegisteredReposResponse';
+import type { AddWorkspaceToSessionRequest } from '../../../shared/gen/verdor/core/v1/AddWorkspaceToSessionRequest';
+import type { AddWorkspaceToSessionResponse__Output } from '../../../shared/gen/verdor/core/v1/AddWorkspaceToSessionResponse';
+import type { DeleteWorkspacePresetRequest } from '../../../shared/gen/verdor/core/v1/DeleteWorkspacePresetRequest';
+import type { DeleteWorkspacePresetResponse__Output } from '../../../shared/gen/verdor/core/v1/DeleteWorkspacePresetResponse';
+import type { ListWorkspacePresetsRequest } from '../../../shared/gen/verdor/core/v1/ListWorkspacePresetsRequest';
+import type { ListWorkspacePresetsResponse__Output } from '../../../shared/gen/verdor/core/v1/ListWorkspacePresetsResponse';
+import type { SaveWorkspacePresetRequest } from '../../../shared/gen/verdor/core/v1/SaveWorkspacePresetRequest';
+import type { SaveWorkspacePresetResponse__Output } from '../../../shared/gen/verdor/core/v1/SaveWorkspacePresetResponse';
 import type { ProjectServiceClient } from '../../../shared/gen/verdor/core/v1/ProjectService';
 import type { RegisterRepoRequest } from '../../../shared/gen/verdor/core/v1/RegisterRepoRequest';
 import type { RegisterRepoResponse__Output } from '../../../shared/gen/verdor/core/v1/RegisterRepoResponse';
@@ -22,6 +32,9 @@ import type { TranslateProjectPathsRequest } from '../../../shared/gen/verdor/co
 import type { TranslateProjectPathsResponse__Output } from '../../../shared/gen/verdor/core/v1/TranslateProjectPathsResponse';
 import type { UnregisterRepoRequest } from '../../../shared/gen/verdor/core/v1/UnregisterRepoRequest';
 import type { UnregisterRepoResponse__Output } from '../../../shared/gen/verdor/core/v1/UnregisterRepoResponse';
+import type { ApplyRepoNameRequest } from '../../../shared/gen/verdor/core/v1/ApplyRepoNameRequest';
+import type { ApplyRepoNameResponse__Output } from '../../../shared/gen/verdor/core/v1/ApplyRepoNameResponse';
+import type { SuggestRepoNameRequest } from '../../../shared/gen/verdor/core/v1/SuggestRepoNameRequest';
 import type { UpdateRegisteredRepoRequest } from '../../../shared/gen/verdor/core/v1/UpdateRegisteredRepoRequest';
 import type { UpdateRegisteredRepoResponse__Output } from '../../../shared/gen/verdor/core/v1/UpdateRegisteredRepoResponse';
 import type {
@@ -34,7 +47,15 @@ import type {
   ListProjectsResult,
   ProjectSummary__Output,
   RegisteredRepo__Output,
+  ApplyRepoNameInput,
+  AddWorkspaceToSessionInput,
+  AddWorkspaceToSessionResult,
+  DeleteWorkspacePresetInput,
+  SaveWorkspacePresetInput,
+  WorkspacePreset__Output,
   RegisterRepoInput,
+  RegisterRepoResult,
+  RepoNameSuggestion,
   SwitchMountWorktreeInput,
   SwitchMountWorktreeResult,
   TranslatedPathEntry__Output,
@@ -52,7 +73,7 @@ import { formatGrpcError, type GrpcClientPool } from '../client-pool';
  *
  * @remarks
  * 完整封装「设置 → 项目库（`registered_repos`）」、虚拟项目空间（`p/<hash>` 投影）、
- * 动态子挂载、原子热切 Worktree 与双向路径转义 12 个一元 gRPC 调用。
+ * 动态子挂载、原子热切 Worktree 与双向路径转义、工作区管理等一元 gRPC 调用。
  * 错误经 {@link formatGrpcError} 保留 `[gRPC <STATUS>]` 前缀，供渲染层精准识别旧版 Daemon `UNIMPLEMENTED` 降级。
  */
 export class ProjectRpcService {
@@ -71,11 +92,12 @@ export class ProjectRpcService {
   public async registerRepo(
     req: RegisterRepoInput,
     nodeId?: string,
-  ): Promise<RegisteredRepo__Output> {
+  ): Promise<RegisterRepoResult> {
     const res = await this.invoke<RegisterRepoRequest, RegisterRepoResponse__Output>(
       (project) => project.registerRepo,
       {
         originRootPath: req.originRootPath,
+        generateDescription: req.generateDescription === true && !req.description?.trim(),
         displayName: req.displayName ?? '',
         description: req.description ?? '',
         tags: req.tags ? [...req.tags] : [],
@@ -85,6 +107,26 @@ export class ProjectRpcService {
     if (!res.repo) {
       throw new Error('RegisterRepo returned empty repo');
     }
+    return { ...res.repo, descriptionPending: res.descriptionPending };
+  }
+
+  /** 按已登记信息请求建议，不保存。 */
+  public suggestRepoName(repoId: string, nodeId?: string): Promise<RepoNameSuggestion> {
+    return this.invoke<SuggestRepoNameRequest, RepoNameSuggestion>(
+      (project) => project.suggestRepoName,
+      { repoId },
+      nodeId,
+    );
+  }
+
+  /** 仅应用经确认的显示名称。 */
+  public async applyRepoName(req: ApplyRepoNameInput, nodeId?: string): Promise<RegisteredRepo__Output> {
+    const res = await this.invoke<ApplyRepoNameRequest, ApplyRepoNameResponse__Output>(
+      (project) => project.applyRepoName,
+      req,
+      nodeId,
+    );
+    if (!res.repo) throw new Error('ApplyRepoName returned empty repo');
     return res.repo;
   }
 
@@ -114,6 +156,7 @@ export class ProjectRpcService {
         originRootPath: req.originRootPath ?? '',
         description: req.description ?? '',
         tags: req.tags ? [...req.tags] : [],
+        expectedRevision: req.expectedRevision,
         updateTags: Boolean(req.updateTags),
       },
       nodeId,
@@ -132,6 +175,65 @@ export class ProjectRpcService {
       nodeId,
     );
     return Boolean(res.removed);
+  }
+
+  // ==============================
+  // 设备工作区（workspace_presets）
+  // ==============================
+
+  /** 保留节点返回的清单及成员顺序。 */
+  public async listWorkspacePresets(nodeId?: string): Promise<WorkspacePreset__Output[]> {
+    const res = await this.invoke<ListWorkspacePresetsRequest, ListWorkspacePresetsResponse__Output>(
+      (project) => project.listWorkspacePresets,
+      {},
+      nodeId,
+    );
+    return res.presets ?? [];
+  }
+
+  /** 原样传递十进制版本，避免 uint64 精度丢失。 */
+  public async saveWorkspacePreset(
+    req: SaveWorkspacePresetInput,
+    nodeId?: string,
+  ): Promise<WorkspacePreset__Output> {
+    const res = await this.invoke<SaveWorkspacePresetRequest, SaveWorkspacePresetResponse__Output>(
+      (project) => project.saveWorkspacePreset,
+      req,
+      nodeId,
+    );
+    if (!res.preset) throw new Error('SaveWorkspacePreset 返回空工作区');
+    return res.preset;
+  }
+
+  /** 已不存在的工作区返回 false。 */
+  public async deleteWorkspacePreset(
+    req: DeleteWorkspacePresetInput,
+    nodeId?: string,
+  ): Promise<boolean> {
+    const res = await this.invoke<DeleteWorkspacePresetRequest, DeleteWorkspacePresetResponse__Output>(
+      (project) => project.deleteWorkspacePreset,
+      req,
+      nodeId,
+    );
+    return Boolean(res.deleted);
+  }
+
+  /** 单次请求追加缺失成员，不逐项调用挂载接口。 */
+  public async addWorkspaceToSession(
+    req: AddWorkspaceToSessionInput,
+    nodeId?: string,
+  ): Promise<AddWorkspaceToSessionResult> {
+    const res = await this.invoke<AddWorkspaceToSessionRequest, AddWorkspaceToSessionResponse__Output>(
+      (project) => project.addWorkspaceToSession,
+      req,
+      nodeId,
+    );
+    if (!res.project) throw new Error('AddWorkspaceToSession 返回空项目信息');
+    return {
+      project: res.project,
+      addedRepoIds: res.addedRepoIds ?? [],
+      existingRepoIds: res.existingRepoIds ?? [],
+    };
   }
 
   // ==============================
@@ -187,6 +289,17 @@ export class ProjectRpcService {
     if (!res.project) {
       throw new Error(`GetProject returned empty project for ${projectId}`);
     }
+    return res.project;
+  }
+
+  /** 恢复已归档虚拟项目。 */
+  public async unarchiveProject(projectId: string, nodeId?: string): Promise<ProjectSummary__Output> {
+    const res = await this.invoke<UnarchiveProjectRequest, UnarchiveProjectResponse__Output>(
+      (project) => project.unarchiveProject,
+      { projectId },
+      nodeId,
+    );
+    if (!res.project) throw new Error(`UnarchiveProject 返回空项目信息 (${projectId})`);
     return res.project;
   }
 

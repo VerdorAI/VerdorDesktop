@@ -96,6 +96,7 @@ import {
   formatEffortTriggerLabel,
   normalizeThinkingLevel,
   type NamedProviderEntry,
+  restorePiModelChoices,
   type SessionConfigOption,
 } from '@/features/composer/providerCatalog';
 import { HarnessIsolationPanel } from '@/features/harness-config/HarnessIsolationPanel';
@@ -197,7 +198,7 @@ describe('Pi 1.7.0 full adaptation (Wave 2A)', () => {
     expect(formatEffortTriggerLabel('xhigh', '超高')).toBe('Max');
   });
 
-  it('renders Pi 7-level effort strip and custom queue select options in ModelConfigPopover', () => {
+  it('restores Pi model choices while keeping effort and hiding legacy runtime controls', () => {
     const piProvider: NamedProviderEntry = {
       providerId: 'pi',
       displayName: 'Pi Coding Agent',
@@ -266,6 +267,15 @@ describe('Pi 1.7.0 full adaptation (Wave 2A)', () => {
         currentBool: false,
       },
       {
+        id: 'follow_up_mode',
+        name: '追问队列',
+        category: '_custom',
+        kind: 'select',
+        currentValue: 'all',
+        choices: [{ value: 'all', label: '批量合并' }],
+        currentBool: false,
+      },
+      {
         id: 'auto_compaction',
         name: '自动压缩',
         category: '_custom',
@@ -276,12 +286,22 @@ describe('Pi 1.7.0 full adaptation (Wave 2A)', () => {
       },
     ];
 
+    const model = configOptions[0]!;
+    const restored = restorePiModelChoices(configOptions, [
+      {
+        ...model,
+        currentValue: 'other/model',
+        choices: [...(model.choices ?? []), { value: 'other/model', label: 'Other Model' }],
+      },
+    ]);
+    expect(restored[0]?.currentValue).toBe(model.currentValue);
+    expect(restored[0]?.choices).toHaveLength(2);
     const html = renderToStaticMarkup(
       React.createElement(ModelConfigPopover, {
         mode: 'chat',
         sessionId: 'sess-pi-1',
         provider: piProvider,
-        configOptions,
+        configOptions: restored,
         defaultOpen: true,
       }),
     );
@@ -290,11 +310,11 @@ describe('Pi 1.7.0 full adaptation (Wave 2A)', () => {
     expect(html).toContain('Minimal');
     expect(html).toContain('XHigh');
     expect(html).toContain('Max');
-    expect(html).toContain('data-slot="model-config-section-custom-selects"');
-    expect(html).toContain('引导队列');
-    expect(html).toContain('批量合并');
-    expect(html).toContain('逐条发送');
-    expect(html).toContain('自动压缩');
+    expect(html).toContain('Other Model');
+    expect(html).not.toContain('data-slot="model-config-section-custom-selects"');
+    expect(html).not.toContain('引导队列');
+    expect(html).not.toContain('追问队列');
+    expect(html).not.toContain('自动压缩');
   });
 
   it('groups slash commands by source (verdor / skill / prompt / extension) with aligned keyboard order', () => {

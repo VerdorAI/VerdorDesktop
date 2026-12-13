@@ -9,6 +9,7 @@
  */
 
 import * as React from 'react';
+import { presentError } from '@/lib/presentError';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -330,7 +331,7 @@ export const ModelProvidersCard: React.FC<ModelProvidersCardProps> = ({
             <details className="text-[11.5px] text-muted-foreground">
               <summary className="cursor-pointer select-none hover:text-foreground">查看详情</summary>
               <pre className="mt-1.5 max-h-24 select-text overflow-auto whitespace-pre-wrap break-all rounded-md border border-border bg-background/80 p-2 font-mono text-[11px]">
-                {loadError}
+                {presentError(loadError).message}
               </pre>
             </details>
           </div>
@@ -525,7 +526,7 @@ export const ModelProvidersCard: React.FC<ModelProvidersCardProps> = ({
                         查看详情
                       </summary>
                       <pre className="mt-1.5 max-h-20 select-text overflow-auto whitespace-pre-wrap break-all rounded-md border border-border bg-background/80 p-2 font-mono text-[11px]">
-                        {probe.message}
+                        {presentError(probe.message).message}
                       </pre>
                     </details>
                   ) : null}
@@ -570,7 +571,7 @@ export const ModelProvidersCard: React.FC<ModelProvidersCardProps> = ({
               role="alert"
               className="rounded-lg border border-destructive/35 bg-destructive/8 px-3 py-2 text-[12px] text-destructive"
             >
-              {deleteError}
+              {presentError(deleteError).message}
             </div>
           ) : null}
 

@@ -1,11 +1,13 @@
 import * as React from 'react';
 import { AtSign, Image as ImageIcon, Loader2, MessageSquare } from 'lucide-react';
 import type { MentionCandidate__Output } from '@shared/types/index';
+import { MountLabel } from '@/components/common/MountLabel';
 import { FileTypeColorIcon, FolderTypeColorIcon } from '@/components/icons/index';
 import {
   renderAnchoredPortal,
   useAnchoredPortalPosition,
 } from '@/components/ui/anchored-portal';
+import { presentError } from '@/lib/presentError';
 import { cn } from '@/lib/utils';
 import { useSessionStore } from '@/stores/session.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
@@ -58,7 +60,7 @@ export interface MentionPopoverProps {
   open: boolean;
   /** 用于查询工作区文件的根目录绝对路径；为空串时仅展示历史会话引用并提示挂载项目。 */
   workspaceRoot: string;
-  /** 多挂载态下当前聚焦仓库的挂载别名（用于展示 `[<mount_alias>]` 提示）。 */
+  /** 多挂载时当前聚焦的仓库别名。 */
   mountAlias?: string;
   /** 当前活跃会话 ID（用于在历史会话候选中排除自身）。 */
   currentSessionId?: string | null;
@@ -150,7 +152,7 @@ export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopo
             if (requestSeqRef.current !== seq) return;
             setFileCandidates([]);
             setLoading(false);
-            setErrorText(err instanceof Error ? err.message : '无法加载文件候选');
+            setErrorText(presentError(err, '加载文件候选失败').message);
           });
       }, 65);
 
@@ -291,8 +293,9 @@ export const MentionPopover = React.forwardRef<MentionPopoverHandle, MentionPopo
         <div className="flex items-center justify-between px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
           <span className="flex min-w-0 items-center gap-1.5 truncate text-foreground">
             <AtSign className="size-3.5 shrink-0 text-lapis" strokeWidth={1.85} />
+            文件与对话
+            <MountLabel alias={mountAlias} />
             <span className="truncate">
-              文件与对话 {mountAlias ? `[${mountAlias}]` : ''}
               {query ? ` · "${query}"` : ' · 插入光标位置'}
             </span>
           </span>

@@ -4,8 +4,10 @@ import type { RegisteredRepo as _verdor_core_v1_RegisteredRepo, RegisteredRepo__
 
 export interface RegisterRepoResponse {
   'repo'?: (_verdor_core_v1_RegisteredRepo | null);
+  'descriptionPending'?: (boolean);
 }
 
 export interface RegisterRepoResponse__Output {
   'repo': (_verdor_core_v1_RegisteredRepo__Output | null);
+  'descriptionPending': (boolean);
 }

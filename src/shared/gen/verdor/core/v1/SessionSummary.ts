@@ -7,6 +7,7 @@ import type { TurnStatus as _verdor_core_v1_TurnStatus, TurnStatus__Output as _v
 import type { ProjectMount as _verdor_core_v1_ProjectMount, ProjectMount__Output as _verdor_core_v1_ProjectMount__Output } from '../../../verdor/core/v1/ProjectMount';
 import type { SessionConfigOption as _verdor_core_v1_SessionConfigOption, SessionConfigOption__Output as _verdor_core_v1_SessionConfigOption__Output } from '../../../verdor/core/v1/SessionConfigOption';
 import type { SessionTagBinding as _verdor_core_v1_SessionTagBinding, SessionTagBinding__Output as _verdor_core_v1_SessionTagBinding__Output } from '../../../verdor/core/v1/SessionTagBinding';
+import type { ArchiveWorktreeState as _verdor_core_v1_ArchiveWorktreeState, ArchiveWorktreeState__Output as _verdor_core_v1_ArchiveWorktreeState__Output } from '../../../verdor/core/v1/ArchiveWorktreeState';
 import type { Long } from '@grpc/proto-loader';
 
 export interface SessionSummary {
@@ -42,6 +43,9 @@ export interface SessionSummary {
   'pinned'?: (boolean);
   'forkedFromSessionId'?: (string);
   'redoCount'?: (number);
+  'archivedUnixMs'?: (number | string | Long);
+  'hasArchiveSnapshot'?: (boolean);
+  'archiveWorktreeState'?: (_verdor_core_v1_ArchiveWorktreeState);
   'providerId'?: (string);
 }
 
@@ -78,5 +82,8 @@ export interface SessionSummary__Output {
   'pinned': (boolean);
   'forkedFromSessionId': (string);
   'redoCount': (number);
+  'archivedUnixMs': (string);
+  'hasArchiveSnapshot': (boolean);
+  'archiveWorktreeState': (_verdor_core_v1_ArchiveWorktreeState__Output);
   'providerId': (string);
 }

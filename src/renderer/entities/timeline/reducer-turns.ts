@@ -22,8 +22,10 @@ import {
   parseTimestamp,
   withUpdatedActiveTurn,
 } from './reducer-helpers';
+import { completedSubSessionId } from './subsession-notice';
 import { classifyActivityStep } from './classifier';
 import { applyDeliveryQueue, commitDeliveries } from './session-delivery';
+import { readRequestedModel, sessionModelPatch } from './requested-model';
 import {
   applyToolCallCompleted,
   applyToolCallDelta,
@@ -104,7 +106,9 @@ export function dispatchSessionFrameEvent(
           ? {
               ...prev.session,
               configOptions: [...nextConfigOptions],
-              ...(modelOption?.currentValue ? { modelId: modelOption.currentValue } : {}),
+              ...(modelOption?.currentValue
+                ? sessionModelPatch(prev.session.providerId, modelOption.currentValue)
+                : {}),
             }
           : prev.session;
       const nextExternalSubagents = mergeExternalSubagentSnapshots(
@@ -139,6 +143,7 @@ export function dispatchSessionFrameEvent(
       const attachments = toTimelineAttachments(ev.attachments);
       const nextActive: TimelineTurn = {
         ...activeTurn,
+        requestedModel: readRequestedModel(ev) ?? activeTurn.requestedModel,
         status: 'running',
         items: [
           ...activeTurn.items,
@@ -163,31 +168,11 @@ export function dispatchSessionFrameEvent(
       });
     }
 
-    case 'steerCommitted': {
-      const ev = frame.steerCommitted;
-      if (!ev) return prev;
-      return appendActiveTurnItem(prev, turnId, ts, nextLatestSeq, (resolvedTurnId) => ({
-        id: `steer-${seq}`,
-        kind: 'steer',
-        turnId: resolvedTurnId,
-        text: ev.text,
-        clientId: ev.clientId,
-        timestampUnixMs: ts,
-      }));
-    }
-
-    case 'followUpCommitted': {
-      const ev = frame.followUpCommitted;
-      if (!ev) return prev;
-      return appendActiveTurnItem(prev, turnId, ts, nextLatestSeq, (resolvedTurnId) => ({
-        id: `followup-${seq}`,
-        kind: 'follow_up',
-        turnId: resolvedTurnId,
-        text: ev.text,
-        clientId: ev.clientId,
-        timestampUnixMs: ts,
-      }));
-    }
+    case 'steerCommitted':
+    case 'followUpCommitted':
+      // 旧引擎在实际投递前也会广播命令回执。不能据此创建用户消息或开启回合。
+      // 等待区只消费 queueUpdated，正文由 userTurnCommitted / 持久化用户消息接管。
+      return { ...prev, latestSeq: nextLatestSeq };
 
     case 'turnAborted': {
       const ev = frame.turnAborted;
@@ -305,26 +290,51 @@ export function dispatchSessionFrameEvent(
           pendingApprovals: remaining,
         };
       }
-      const { committedTurns, activeTurn } = ensureActiveTurn(prev, turnId, ts);
+      const pending = ev.approvalId
+        ? prev.pendingApprovals.find((item) => item.approvalId === ev.approvalId)
+        : undefined;
+      const toolCallId = ev.toolCallId?.trim() || pending?.toolCallId?.trim() || '';
+      // 部分历史裁决帧没有 turnId。只有唯一命中工具 ID 才能跨轮归属。
+      const matches = !frame.turnId && toolCallId
+        ? prev.items.filter((item) => item.kind === 'tool_call' && item.toolCallId === toolCallId)
+        : [];
+      const targetTurnId = matches.length === 1 ? matches[0]!.turnId : turnId;
+      const historical = prev.committedTurns.find((turn) => turn.turnId === targetTurnId);
       const banner: ApprovalResolvedBannerItem = {
         id: `approval-res-${ev.approvalId}-${seq}`,
         kind: 'approval_resolved',
-        turnId: activeTurn.turnId,
+        turnId: targetTurnId,
         approvalId: ev.approvalId,
-        toolCallId: ev.toolCallId,
+        toolCallId: matches.length > 1 ? '' : toolCallId,
         decision: ev.decision,
         resolvedByClientId: ev.resolvedByClientId,
         reason: ev.reason,
         timestampUnixMs: ts,
       };
+      const extra = { latestSeq: nextLatestSeq, pendingApprovals: remaining };
+      if (historical) {
+        const turns = prev.committedTurns.map((turn) =>
+          turn === historical ? { ...turn, items: [...turn.items, banner] } : turn,
+        );
+        return withUpdatedActiveTurn(prev, turns, prev.activeTurn, extra);
+      }
+      if (!targetTurnId && !prev.activeTurn) {
+        const auditTurnId = `approval-turn-${ev.approvalId}-${seq}`;
+        const auditTurn: TimelineTurn = {
+          turnId: auditTurnId,
+          status: 'completed',
+          items: [{ ...banner, turnId: auditTurnId }],
+          startedUnixMs: ts,
+          settledUnixMs: ts,
+        };
+        return withUpdatedActiveTurn(prev, [...prev.committedTurns, auditTurn], null, extra);
+      }
+      const { committedTurns, activeTurn } = ensureActiveTurn(prev, turnId, ts);
       return withUpdatedActiveTurn(
         prev,
         committedTurns,
-        { ...activeTurn, items: [...activeTurn.items, banner] },
-        {
-          latestSeq: nextLatestSeq,
-          pendingApprovals: remaining,
-        },
+        { ...activeTurn, items: [...activeTurn.items, { ...banner, turnId: activeTurn.turnId }] },
+        extra,
       );
     }
 
@@ -417,6 +427,17 @@ export function dispatchSessionFrameEvent(
       const ev = frame.systemNotice;
       if (!ev) return prev;
       const code = (ev.code || '').trim();
+      const childId =
+        (!ev.level || ev.level === 'info') &&
+        (!code || code === 'subsession_completed') &&
+        completedSubSessionId(ev.message);
+      if (childId) {
+        return {
+          ...prev,
+          latestSeq: nextLatestSeq,
+          subSessionCompletions: new Map(prev.subSessionCompletions).set(childId, ev.message),
+        };
+      }
       const isCompactionCompletedNotice =
         ev.level !== 'error' &&
         ev.level !== 'warning' &&
@@ -482,13 +503,14 @@ export function dispatchSessionFrameEvent(
       // 已结算的历史回合补录通知：直接归入对应历史回合，绝不重新拉起运行态。
       if (
         turnId &&
-        !baseState.activeTurn &&
         baseState.committedTurns.some((t) => t.turnId === turnId)
       ) {
         const nextCommitted = baseState.committedTurns.map((t) =>
           t.turnId === turnId ? { ...t, items: [...t.items, noticeItem] } : t,
         );
-        return withUpdatedActiveTurn(baseState, nextCommitted, null, { latestSeq: nextLatestSeq });
+        return withUpdatedActiveTurn(baseState, nextCommitted, baseState.activeTurn, {
+          latestSeq: nextLatestSeq,
+        });
       }
 
       return appendActiveTurnItem(baseState, turnId, ts, nextLatestSeq, () => noticeItem);
@@ -504,7 +526,9 @@ export function dispatchSessionFrameEvent(
         ? {
             ...prev.session,
             configOptions: [...nextConfigOptions],
-            ...(modelOption?.currentValue ? { modelId: modelOption.currentValue } : {}),
+            ...(modelOption?.currentValue
+              ? sessionModelPatch(prev.session.providerId, modelOption.currentValue)
+              : {}),
           }
         : null;
       return {
@@ -672,11 +696,14 @@ function appendStreamDeltaItem(
   const nextItems = [...activeTurn.items];
   const itemId = `${idPrefix}-${activeTurn.turnId}-${rawItemId}`;
   const last = nextItems[nextItems.length - 1];
-  if (last && last.kind === kind && last.id === itemId) {
+  if (last && last.kind === kind && (last.streamItemId ?? last.id) === itemId) {
     nextItems[nextItems.length - 1] = { ...last, text: last.text + delta };
   } else {
+    // 部分引擎对每段思考都返回 default。保留首段 ID，后续段以首帧序号区分。
+    const reused = nextItems.some((item) => item.id === itemId);
     nextItems.push({
-      id: itemId,
+      id: reused ? `${itemId}:${nextLatestSeq}` : itemId,
+      ...(reused ? { streamItemId: itemId } : {}),
       kind,
       turnId: activeTurn.turnId,
       text: delta,
@@ -694,7 +721,12 @@ function appendStreamDeltaItem(
 // 将 SessionRedoneEvent 携带的结构化 StoredMessage 列表轻量还原为可渲染的 TimelineTurn 列表（零循环依赖）。
 function buildRestoredTimelineTurns(messages: readonly StoredMessage__Output[]): TimelineTurn[] {
   if (!messages.length) return [];
-  const turnMap = new Map<string, { turnId: string; startedUnixMs: number; items: TimelineItem[] }>();
+  const turnMap = new Map<string, {
+    turnId: string;
+    startedUnixMs: number;
+    items: TimelineItem[];
+    requestedModel?: TimelineTurn['requestedModel'];
+  }>();
   const turnOrder: string[] = [];
 
   for (const msg of messages) {
@@ -711,6 +743,7 @@ function buildRestoredTimelineTurns(messages: readonly StoredMessage__Output[]):
       turnOrder.push(tid);
     }
 
+    bucket.requestedModel ??= readRequestedModel(msg);
     const blocks = msg.blocks ?? [];
     if (msg.role === 'MESSAGE_ROLE_USER') {
       const textParts: string[] = [];
@@ -797,7 +830,7 @@ function buildRestoredTimelineTurns(messages: readonly StoredMessage__Output[]):
                 output: b.toolResult.output || '',
                 isError,
                 status: 'completed',
-                activity: classifyActivityStep(existing.toolName, existing.inputJson),
+                activity: classifyActivityStep(existing.toolName, existing.inputJson, b.toolResult.output),
               };
             }
           }
@@ -810,6 +843,7 @@ function buildRestoredTimelineTurns(messages: readonly StoredMessage__Output[]):
     const b = turnMap.get(id)!;
     return {
       turnId: b.turnId,
+      requestedModel: b.requestedModel,
       status: 'completed',
       startedUnixMs: b.startedUnixMs,
       items: b.items,

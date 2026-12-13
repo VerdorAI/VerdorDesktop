@@ -94,6 +94,9 @@ function makeSession(
     lastReadSeq: overrides.lastReadSeq ?? '0',
     pendingContextDeltaCount: overrides.pendingContextDeltaCount ?? 0,
     pinned: overrides.pinned ?? false,
+    archivedUnixMs: overrides.archivedUnixMs ?? '0',
+    hasArchiveSnapshot: overrides.hasArchiveSnapshot ?? false,
+    archiveWorktreeState: overrides.archiveWorktreeState ?? 'ARCHIVE_WORKTREE_STATE_UNSPECIFIED',
     forkedFromSessionId: overrides.forkedFromSessionId ?? '',
     providerId: overrides.providerId ?? '',
   };
@@ -111,6 +114,7 @@ function makeSnapshot(
     latestSeq: session.latestSeq || '1',
     hasMoreMessages: false,
     oldestMessageSeq: '0',
+    recap: null,
     externalSubagents: [],
     deliveryQueue: null,
     availableCommands: [],
@@ -398,6 +402,7 @@ describe('Plan 0009 Wave 2A: SessionStore subsession lineage & parent-child appr
       displayName: projectId,
       layoutMode: 'multi',
       projectionDir: `/tmp/${projectId}`,
+      archivedUnixMs: '0',
       mounts: [],
       createdUnixMs: '1000',
       updatedUnixMs: '2000',
@@ -605,6 +610,7 @@ describe('Plan 0009 Wave 2A: Quiet Sidebar, Parent-Child Approval Card, Live Boa
   it('renders semantic parent-child scope expansion card in ApprovalItem with child title and sync notice', () => {
     const sampleRepos: RegisteredRepo__Output[] = [
       {
+        revision: '1',
         repoId: 'repo-c',
         displayName: 'VerdorCLI',
         originRootPath: '/Users/demo/Projects/VerdorCLI',
@@ -1277,6 +1283,9 @@ describe('Plan 0009 Neon Audit Fixes: P1-A / P1-B / P2-A / P2-B regressions', ()
       deleted: true,
       worktreeRemoved: false,
       killedTaskCount: 0,
+      externalPurgeStatus: 'EXTERNAL_PURGE_STATUS_UNSPECIFIED' as const,
+      purgedExternalCount: 0,
+      queuedExternalCount: 0,
     }));
     installMockClient({
       listSessions: vi.fn(async () => [other]),

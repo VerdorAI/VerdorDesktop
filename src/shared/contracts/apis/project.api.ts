@@ -16,8 +16,16 @@ import type {
   ListProjectsInput,
   ListProjectsResult,
   ProjectSummary__Output,
+  AddWorkspaceToSessionInput,
+  AddWorkspaceToSessionResult,
+  DeleteWorkspacePresetInput,
+  SaveWorkspacePresetInput,
+  WorkspacePreset__Output,
   RegisteredRepo__Output,
+  ApplyRepoNameInput,
   RegisterRepoInput,
+  RegisterRepoResult,
+  RepoNameSuggestion,
   SwitchMountWorktreeInput,
   SwitchMountWorktreeResult,
   TranslatedPathEntry__Output,
@@ -30,14 +38,20 @@ import type {
 // ==============================
 
 /**
- * 冻结的 `ProjectService` 跨进程与双栖客户端桥接接口（12 个 RPC 能力全覆盖）。
+ * 冻结的 `ProjectService` 跨进程与双栖客户端桥接接口。
  */
 export interface DesktopProjectBridge {
   /**
    * 向「设置 → 项目库」登记本机授权目录白名单条目。
    * 对应通道 {@link IPC_INVOKE.projectRegisterRepo}。
    */
-  registerRepo(req: RegisterRepoInput): Promise<RegisteredRepo__Output>;
+  registerRepo(req: RegisterRepoInput): Promise<RegisterRepoResult>;
+
+  /** 生成候选名称，不写入项目。 */
+  suggestRepoName(repoId: string): Promise<RepoNameSuggestion>;
+
+  /** 按用户确认的版本应用名称。 */
+  applyRepoName(req: ApplyRepoNameInput): Promise<RegisteredRepo__Output>;
 
   /**
    * 按可选关键字过滤列举已登记项目库条目。
@@ -57,6 +71,15 @@ export interface DesktopProjectBridge {
    */
   unregisterRepo(repoId: string): Promise<boolean>;
 
+  /** 列出当前节点的工作区。 */
+  listWorkspacePresets(): Promise<WorkspacePreset__Output[]>;
+  /** 新建或按版本更新有序清单。 */
+  saveWorkspacePreset(input: SaveWorkspacePresetInput): Promise<WorkspacePreset__Output>;
+  /** 按版本删除工作区；已不存在时返回 false。 */
+  deleteWorkspacePreset(input: DeleteWorkspacePresetInput): Promise<boolean>;
+  /** 一次性将缺失成员加入指定会话。 */
+  addWorkspaceToSession(input: AddWorkspaceToSessionInput): Promise<AddWorkspaceToSessionResult>;
+
   /**
    * 创建虚拟项目空间（`initialRepoIds` 为空时创建 0 挂载纯对话沙盒）。
    * 对应通道 {@link IPC_INVOKE.projectCreate}。
@@ -74,6 +97,9 @@ export interface DesktopProjectBridge {
    * 对应通道 {@link IPC_INVOKE.projectGet}。
    */
   getProject(projectId: string): Promise<ProjectSummary__Output>;
+
+  /** 恢复已归档项目，不自动恢复其下的会话。 */
+  unarchiveProject(projectId: string): Promise<ProjectSummary__Output>;
 
   /**
    * 归档或删除指定虚拟项目（仅摘除投影目录，绝不删除用户原仓库）。

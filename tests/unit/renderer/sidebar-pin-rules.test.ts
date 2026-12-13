@@ -49,6 +49,9 @@ function makeSession(
     lastReadSeq: overrides.lastReadSeq ?? '0',
     pendingContextDeltaCount: overrides.pendingContextDeltaCount ?? 0,
     pinned: overrides.pinned ?? false,
+    archivedUnixMs: overrides.archivedUnixMs ?? '0',
+    hasArchiveSnapshot: overrides.hasArchiveSnapshot ?? false,
+    archiveWorktreeState: overrides.archiveWorktreeState ?? 'ARCHIVE_WORKTREE_STATE_UNSPECIFIED',
     forkedFromSessionId: overrides.forkedFromSessionId ?? '',
     providerId: overrides.providerId ?? '',
   };
@@ -364,6 +367,7 @@ describe('Sidebar conversation pinning, filtering, indicator priority, and sourc
 
     // 项目筛选芯片过滤
     const filterRepo = {
+      revision: '1',
       repoId: 'repo-desktop',
       displayName: 'VerdorDesktop',
       originRootPath: '/work/VerdorDesktop',

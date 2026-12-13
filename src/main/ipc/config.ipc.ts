@@ -2,15 +2,18 @@ import { ipcMain } from 'electron';
 import { IPC_INVOKE } from '../../shared/contracts/channels';
 import type {
   DeleteCustomAcpProviderInput,
+  DeleteMcpServerInput,
   DeleteModelProviderInput,
   DeleteProviderAuthInput,
   FetchProviderModelsInput,
   ResolveModelMetadataInput,
+  SetMcpServerEnabledInput,
   SetProviderAuthInput,
   TestProviderConnectionInput,
   UpdateHarnessConfigInput,
   UpdateSettingsInput,
   UpsertCustomAcpProviderInput,
+  UpsertMcpServerInput,
   UpsertModelProviderInput,
 } from '../../shared/types';
 import type { ConnectionManager } from '../connection-manager';
@@ -75,6 +78,19 @@ export function registerConfigIpc(manager: ConnectionManager): string[] {
   );
   ipcMain.handle(IPC_INVOKE.configGetIdentity, () => bridge.getIdentity());
   ipcMain.handle(IPC_INVOKE.configGetDiagnostics, () => bridge.getDiagnostics());
+  ipcMain.handle(IPC_INVOKE.configListMcpServers, () => bridge.listMcpServers());
+  ipcMain.handle(IPC_INVOKE.configUpsertMcpServer, (_evt, req: UpsertMcpServerInput) =>
+    bridge.upsertMcpServer(req),
+  );
+  ipcMain.handle(IPC_INVOKE.configDeleteMcpServer, (_evt, req: DeleteMcpServerInput) =>
+    bridge.deleteMcpServer(req),
+  );
+  ipcMain.handle(IPC_INVOKE.configSetMcpServerEnabled, (_evt, req: SetMcpServerEnabledInput) =>
+    bridge.setMcpServerEnabled(req),
+  );
+  ipcMain.handle(IPC_INVOKE.configReconnectMcpServer, (_evt, name: string) =>
+    bridge.reconnectMcpServer(name),
+  );
 
   return [
     IPC_INVOKE.configGetSummary,
@@ -92,5 +108,10 @@ export function registerConfigIpc(manager: ConnectionManager): string[] {
     IPC_INVOKE.configDeleteCustomAcpProvider,
     IPC_INVOKE.configGetIdentity,
     IPC_INVOKE.configGetDiagnostics,
+    IPC_INVOKE.configListMcpServers,
+    IPC_INVOKE.configUpsertMcpServer,
+    IPC_INVOKE.configDeleteMcpServer,
+    IPC_INVOKE.configSetMcpServerEnabled,
+    IPC_INVOKE.configReconnectMcpServer,
   ];
 }

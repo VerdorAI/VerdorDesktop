@@ -13,6 +13,8 @@ import type { WorkspaceFsChangedNotice as _verdor_core_v1_WorkspaceFsChangedNoti
 import type { ProjectTopologyChangedNotice as _verdor_core_v1_ProjectTopologyChangedNotice, ProjectTopologyChangedNotice__Output as _verdor_core_v1_ProjectTopologyChangedNotice__Output } from '../../../verdor/core/v1/ProjectTopologyChangedNotice';
 import type { SubSessionChangedNotice as _verdor_core_v1_SubSessionChangedNotice, SubSessionChangedNotice__Output as _verdor_core_v1_SubSessionChangedNotice__Output } from '../../../verdor/core/v1/SubSessionChangedNotice';
 import type { DaemonUpdateNotice as _verdor_core_v1_DaemonUpdateNotice, DaemonUpdateNotice__Output as _verdor_core_v1_DaemonUpdateNotice__Output } from '../../../verdor/core/v1/DaemonUpdateNotice';
+import type { RepoDescriptionNotice as _verdor_core_v1_RepoDescriptionNotice, RepoDescriptionNotice__Output as _verdor_core_v1_RepoDescriptionNotice__Output } from '../../../verdor/core/v1/RepoDescriptionNotice';
+import type { RepoRenameProposalNotice as _verdor_core_v1_RepoRenameProposalNotice, RepoRenameProposalNotice__Output as _verdor_core_v1_RepoRenameProposalNotice__Output } from '../../../verdor/core/v1/RepoRenameProposalNotice';
 import type { Long } from '@grpc/proto-loader';
 
 export interface NoticeFrame {
@@ -31,7 +33,9 @@ export interface NoticeFrame {
   'projectTopologyChanged'?: (_verdor_core_v1_ProjectTopologyChangedNotice | null);
   'subSessionChanged'?: (_verdor_core_v1_SubSessionChangedNotice | null);
   'daemonUpdate'?: (_verdor_core_v1_DaemonUpdateNotice | null);
-  'payload'?: "heartbeat"|"sessionChanged"|"approvalPending"|"approvalResolved"|"backgroundTask"|"daemonStatus"|"pluginStateChanged"|"pluginUiEffect"|"pluginViewPatched"|"workspaceFsChanged"|"projectTopologyChanged"|"subSessionChanged"|"daemonUpdate";
+  'repoDescription'?: (_verdor_core_v1_RepoDescriptionNotice | null);
+  'repoRenameProposal'?: (_verdor_core_v1_RepoRenameProposalNotice | null);
+  'payload'?: "heartbeat"|"sessionChanged"|"approvalPending"|"approvalResolved"|"backgroundTask"|"daemonStatus"|"pluginStateChanged"|"pluginUiEffect"|"pluginViewPatched"|"workspaceFsChanged"|"projectTopologyChanged"|"subSessionChanged"|"daemonUpdate"|"repoDescription"|"repoRenameProposal";
 }
 
 export interface NoticeFrame__Output {
@@ -50,5 +54,7 @@ export interface NoticeFrame__Output {
   'projectTopologyChanged'?: (_verdor_core_v1_ProjectTopologyChangedNotice__Output | null);
   'subSessionChanged'?: (_verdor_core_v1_SubSessionChangedNotice__Output | null);
   'daemonUpdate'?: (_verdor_core_v1_DaemonUpdateNotice__Output | null);
-  'payload'?: "heartbeat"|"sessionChanged"|"approvalPending"|"approvalResolved"|"backgroundTask"|"daemonStatus"|"pluginStateChanged"|"pluginUiEffect"|"pluginViewPatched"|"workspaceFsChanged"|"projectTopologyChanged"|"subSessionChanged"|"daemonUpdate";
+  'repoDescription'?: (_verdor_core_v1_RepoDescriptionNotice__Output | null);
+  'repoRenameProposal'?: (_verdor_core_v1_RepoRenameProposalNotice__Output | null);
+  'payload'?: "heartbeat"|"sessionChanged"|"approvalPending"|"approvalResolved"|"backgroundTask"|"daemonStatus"|"pluginStateChanged"|"pluginUiEffect"|"pluginViewPatched"|"workspaceFsChanged"|"projectTopologyChanged"|"subSessionChanged"|"daemonUpdate"|"repoDescription"|"repoRenameProposal";
 }

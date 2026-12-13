@@ -6,6 +6,8 @@ import type {
   CheckDaemonUpdateResponse__Output,
   CheckHarnessCatalogUpdatesInput,
   CheckHarnessCatalogUpdatesResponse__Output,
+  CheckMarketUpdatesInput,
+  CheckMarketUpdatesResult,
   ControlBackgroundResponse__Output,
   CreateProjectInput,
   CreateSessionInput,
@@ -15,6 +17,8 @@ import type {
   DaemonBrowserImportCookiesResult,
   DeleteCustomAcpProviderInput,
   DeleteCustomAcpProviderResponse__Output,
+  DeleteMcpServerInput,
+  DeleteMcpServerResult,
   DeleteModelProviderInput,
   DeleteModelProviderResponse__Output,
   DeleteProjectInput,
@@ -31,6 +35,7 @@ import type {
   GetDiagnosticsResponse__Output,
   GetGitStatusResponse__Output,
   GetIdentityResponse__Output,
+  GetMarketItemInput,
   GetPluginViewInput,
   GetPluginViewResult,
   GetSessionSnapshotResponse__Output,
@@ -50,20 +55,30 @@ import type {
   WarmupHarnessInput,
   WarmupHarnessResponse__Output,
   InspectExternalPluginInput,
+  InspectMarketItemInput,
   InstallExternalPluginInput,
   InstallExternalPluginResult,
+  InstallMarketItemInput,
+  InstallMarketItemResult,
   InvokePluginActionInput,
   InvokePluginActionResult,
+  ListMarketSourcesInput,
+  ListMarketSourcesResult,
   ListPluginsInput,
   ListPluginsResult,
   ListProjectsInput,
   ListProjectsResult,
   ListSessionForkPointsResponse__Output,
   ListSessionMessagesResponse__Output,
+  ArchiveRequest,
   ListSessionsInput,
   ListSkillsInput,
   ListTurnCheckpointsInput,
   ListTurnCheckpointsResponse__Output,
+  MarketInspectionDto,
+  MarketListingDetailDto,
+  MarketSourceInfoDto,
+  McpServerSummaryDto,
   MentionCandidate__Output,
   ModelProviderSummary__Output,
   NoticeFrame__Output,
@@ -75,16 +90,30 @@ import type {
   ProviderPreset__Output,
   ReadPluginAssetInput,
   ReadPluginAssetResult,
+  ReadSkillContentInput,
+  ReadSkillContentResponse__Output,
   RedoSessionInput,
   RedoSessionResponse__Output,
   RegisteredRepo__Output,
+  ApplyRepoNameInput,
+  AddWorkspaceToSessionInput,
+  AddWorkspaceToSessionResult,
+  DeleteWorkspacePresetInput,
+  SaveWorkspacePresetInput,
+  WorkspacePreset__Output,
   RegisterRepoInput,
+  RegisterRepoResult,
+  RepoNameSuggestion,
+  RemoveMarketSourceInput,
+  RemoveMarketSourceResult,
   ResolveModelMetadataInput,
   ResolveModelMetadataResponse__Output,
   RollbackSessionInput,
   RollbackSessionResponse__Output,
   ScanLocalExternalPluginsInput,
   ScanLocalExternalPluginsResult,
+  SearchMarketInput,
+  SearchMarketResult,
   SendSessionCommandInput,
   SendSessionCommandResponse__Output,
   SerializedBackgroundFrame,
@@ -92,6 +121,7 @@ import type {
   SessionSnapshotRefreshEvent,
   SessionSummary__Output,
   SessionTagDefinition__Output,
+  SetMcpServerEnabledInput,
   SetPluginTrustInput,
   SetProviderAuthInput,
   SetProviderAuthResponse__Output,
@@ -112,6 +142,8 @@ import type {
   UpdateSessionMetadataInput,
   UpdateSettingsInput,
   UpsertCustomAcpProviderInput,
+  UpsertMarketSourceInput,
+  UpsertMcpServerInput,
   UpsertModelProviderInput,
   UpsertTagDefinitionInput,
   UpdateHarnessConfigInput,
@@ -511,6 +543,27 @@ export class VerdorRpcFacade extends EventEmitter {
     return this.sessionService.createSessionStream(req, onEnvelope, nodeId);
   }
 
+  /** 返回会话及设备归档能力，旧版数组接口保持不变。 */
+  public listSessionsPage(req: ListSessionsInput, nodeId?: string) {
+    return this.sessionService.listSessionsPage(req, nodeId);
+  }
+
+  public archiveSession(req: ArchiveRequest['archive'], nodeId?: string) {
+    return this.sessionService.archiveSession(req, nodeId);
+  }
+
+  public unarchiveSession(req: ArchiveRequest['unarchive'], nodeId?: string) {
+    return this.sessionService.unarchiveSession(req, nodeId);
+  }
+
+  public getSessionArchiveSnapshot(req: ArchiveRequest['snapshot'], nodeId?: string) {
+    return this.sessionService.getSessionArchiveSnapshot(req, nodeId);
+  }
+
+  public reclaimArchivedWorktree(req: ArchiveRequest['reclaim'], nodeId?: string) {
+    return this.sessionService.reclaimArchivedWorktree(req, nodeId);
+  }
+
   /** 列举指定工作区、虚拟项目或父会话（默认 `includeSubsessions: false`）的会话列表，详见 {@link SessionRpcService.listSessions}。 */
   public listSessions(
     workspaceRootOrInput: string | ListSessionsInput = '',
@@ -533,6 +586,11 @@ export class VerdorRpcFacade extends EventEmitter {
       nodeId,
       recentMessageLimit,
     );
+  }
+
+  /** 清除会话回顾，保留原始消息。 */
+  public clearSessionRecap(sessionId: string, nodeId?: string): Promise<void> {
+    return this.sessionService.clearSessionRecap(sessionId, nodeId);
   }
 
   /** 按游标向前分页懒加载更早期历史消息，详见 {@link SessionRpcService.listSessionMessages}。 */
@@ -809,6 +867,14 @@ export class VerdorRpcFacade extends EventEmitter {
     return this.workspaceService.updateSessionSkills(req, nodeId);
   }
 
+  /** 只读预览已发现技能正文与参考清单，详见 {@link WorkspaceRpcService.readSkillContent}。 */
+  public readSkillContent(
+    req: ReadSkillContentInput,
+    nodeId?: string,
+  ): Promise<ReadSkillContentResponse__Output> {
+    return this.workspaceService.readSkillContent(req, nodeId);
+  }
+
   /** 列出会话可用斜杠命令，详见 {@link WorkspaceRpcService.listCommands}。 */
   public listCommands(sessionId: string, nodeId?: string): Promise<SlashCommandInfo__Output[]> {
     return this.workspaceService.listCommands(sessionId, nodeId);
@@ -922,6 +988,37 @@ export class VerdorRpcFacade extends EventEmitter {
     return this.configService.getDiagnostics(nodeId);
   }
 
+  /** 列举当前节点全部 MCP 服务器实时运行态，详见 {@link ConfigRpcService.listMcpServers}。 */
+  public listMcpServers(nodeId?: string): Promise<McpServerSummaryDto[]> {
+    return this.configService.listMcpServers(nodeId);
+  }
+
+  /** 新增或更新自定义 MCP 服务器，详见 {@link ConfigRpcService.upsertMcpServer}。 */
+  public upsertMcpServer(req: UpsertMcpServerInput, nodeId?: string): Promise<McpServerSummaryDto> {
+    return this.configService.upsertMcpServer(req, nodeId);
+  }
+
+  /** 删除自定义 MCP 服务器，详见 {@link ConfigRpcService.deleteMcpServer}。 */
+  public deleteMcpServer(
+    req: DeleteMcpServerInput,
+    nodeId?: string,
+  ): Promise<DeleteMcpServerResult> {
+    return this.configService.deleteMcpServer(req, nodeId);
+  }
+
+  /** 启停自定义 MCP 服务器，详见 {@link ConfigRpcService.setMcpServerEnabled}。 */
+  public setMcpServerEnabled(
+    req: SetMcpServerEnabledInput,
+    nodeId?: string,
+  ): Promise<McpServerSummaryDto> {
+    return this.configService.setMcpServerEnabled(req, nodeId);
+  }
+
+  /** 强制重连指定 MCP 服务器，详见 {@link ConfigRpcService.reconnectMcpServer}。 */
+  public reconnectMcpServer(name: string, nodeId?: string): Promise<McpServerSummaryDto> {
+    return this.configService.reconnectMcpServer(name, nodeId);
+  }
+
   /** 预览链接悬停卡片（按端点缓存 `UNIMPLEMENTED`），详见 {@link PluginRpcService.previewLink}。 */
   public previewLink(req: PreviewLinkInput, nodeId?: string): Promise<PreviewLinkResult> {
     return this.pluginService.previewLink(req, nodeId);
@@ -1012,14 +1109,74 @@ export class VerdorRpcFacade extends EventEmitter {
     return this.pluginService.browserImportCookies(cookies, source, nodeId);
   }
 
+  public listMarketSources(
+    req?: ListMarketSourcesInput,
+    nodeId?: string,
+  ): Promise<ListMarketSourcesResult> {
+    return this.pluginService.listMarketSources(req, nodeId);
+  }
+
+  public upsertMarketSource(
+    req: UpsertMarketSourceInput,
+    nodeId?: string,
+  ): Promise<MarketSourceInfoDto> {
+    return this.pluginService.upsertMarketSource(req, nodeId);
+  }
+
+  public removeMarketSource(
+    req: RemoveMarketSourceInput,
+    nodeId?: string,
+  ): Promise<RemoveMarketSourceResult> {
+    return this.pluginService.removeMarketSource(req, nodeId);
+  }
+
+  public searchMarket(req?: SearchMarketInput, nodeId?: string): Promise<SearchMarketResult> {
+    return this.pluginService.searchMarket(req, nodeId);
+  }
+
+  public getMarketItem(req: GetMarketItemInput, nodeId?: string): Promise<MarketListingDetailDto> {
+    return this.pluginService.getMarketItem(req, nodeId);
+  }
+
+  public inspectMarketItem(
+    req: InspectMarketItemInput,
+    nodeId?: string,
+  ): Promise<MarketInspectionDto> {
+    return this.pluginService.inspectMarketItem(req, nodeId);
+  }
+
+  public installMarketItem(
+    req: InstallMarketItemInput,
+    nodeId?: string,
+  ): Promise<InstallMarketItemResult> {
+    return this.pluginService.installMarketItem(req, nodeId);
+  }
+
+  public checkMarketUpdates(
+    req?: CheckMarketUpdatesInput,
+    nodeId?: string,
+  ): Promise<CheckMarketUpdatesResult> {
+    return this.pluginService.checkMarketUpdates(req, nodeId);
+  }
+
   /** 向项目库登记本机目录，详见 {@link ProjectRpcService.registerRepo}。 */
-  public registerRepo(req: RegisterRepoInput, nodeId?: string): Promise<RegisteredRepo__Output> {
+  public registerRepo(req: RegisterRepoInput, nodeId?: string): Promise<RegisterRepoResult> {
     return this.projectService.registerRepo(req, nodeId);
   }
 
   /** 列举已登记项目库条目，详见 {@link ProjectRpcService.listRegisteredRepos}。 */
   public listRegisteredRepos(query?: string, nodeId?: string): Promise<RegisteredRepo__Output[]> {
     return this.projectService.listRegisteredRepos(query, nodeId);
+  }
+
+  /** 仅生成项目名称建议。 */
+  public suggestRepoName(repoId: string, nodeId?: string): Promise<RepoNameSuggestion> {
+    return this.projectService.suggestRepoName(repoId, nodeId);
+  }
+
+  /** 按用户确认的版本更新项目名称。 */
+  public applyRepoName(req: ApplyRepoNameInput, nodeId?: string): Promise<RegisteredRepo__Output> {
+    return this.projectService.applyRepoName(req, nodeId);
   }
 
   /** 更新已登记项目库元信息或重定位路径，详见 {@link ProjectRpcService.updateRegisteredRepo}。 */
@@ -1035,6 +1192,32 @@ export class VerdorRpcFacade extends EventEmitter {
     return this.projectService.unregisterRepo(repoId, nodeId);
   }
 
+  /** 列举目标节点的工作区。 */
+  public listWorkspacePresets(nodeId?: string): Promise<WorkspacePreset__Output[]> {
+    return this.projectService.listWorkspacePresets(nodeId);
+  }
+
+  /** 新建或按版本更新工作区。 */
+  public saveWorkspacePreset(
+    req: SaveWorkspacePresetInput,
+    nodeId?: string,
+  ): Promise<WorkspacePreset__Output> {
+    return this.projectService.saveWorkspacePreset(req, nodeId);
+  }
+
+  /** 按版本删除工作区。 */
+  public deleteWorkspacePreset(req: DeleteWorkspacePresetInput, nodeId?: string): Promise<boolean> {
+    return this.projectService.deleteWorkspacePreset(req, nodeId);
+  }
+
+  /** 将工作区缺失成员加入已有会话。 */
+  public addWorkspaceToSession(
+    req: AddWorkspaceToSessionInput,
+    nodeId?: string,
+  ): Promise<AddWorkspaceToSessionResult> {
+    return this.projectService.addWorkspaceToSession(req, nodeId);
+  }
+
   /** 创建虚拟项目空间，详见 {@link ProjectRpcService.createProject}。 */
   public createProject(req?: CreateProjectInput, nodeId?: string): Promise<ProjectSummary__Output> {
     return this.projectService.createProject(req, nodeId);
@@ -1048,6 +1231,10 @@ export class VerdorRpcFacade extends EventEmitter {
   /** 获取虚拟项目详情，详见 {@link ProjectRpcService.getProject}。 */
   public getProject(projectId: string, nodeId?: string): Promise<ProjectSummary__Output> {
     return this.projectService.getProject(projectId, nodeId);
+  }
+
+  public unarchiveProject(projectId: string, nodeId?: string): Promise<ProjectSummary__Output> {
+    return this.projectService.unarchiveProject(projectId, nodeId);
   }
 
   /** 归档或删除虚拟项目，详见 {@link ProjectRpcService.deleteProject}。 */

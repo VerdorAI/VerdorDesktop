@@ -296,6 +296,16 @@ export interface BambooCapabilitiesInput {
   readonly features?: Record<string, boolean>;
 }
 
+/** 局部更新仅发送显式指定的归档策略；0 表示关闭，不能按真值过滤。 */
+export function archiveSettingsPatch(req: UpdateSettingsInput) {
+  const { autoArchiveIdleDays, archivedWorktreeMaxCount, archivedWorktreeTtlDays } = req;
+  return {
+    ...(autoArchiveIdleDays !== undefined ? { autoArchiveIdleDays } : {}),
+    ...(archivedWorktreeMaxCount !== undefined ? { archivedWorktreeMaxCount } : {}),
+    ...(archivedWorktreeTtlDays !== undefined ? { archivedWorktreeTtlDays } : {}),
+  };
+}
+
 /**
  * 更新守护进程全局设置的请求载荷（`ConfigService.UpdateSettings`）。
  */
@@ -314,6 +324,9 @@ export interface UpdateSettingsInput {
   readonly bambooCapabilities?: BambooCapabilitiesInput | null;
   readonly updateChannel?: string;
   /** 单会话回退检查点保留上限（0..50，不传时保留宿主机原值防 incidents/0008）。 */
+  readonly autoArchiveIdleDays?: 0 | 7 | 14 | 30;
+  readonly archivedWorktreeMaxCount?: number;
+  readonly archivedWorktreeTtlDays?: number;
   readonly maxRollbackCheckpoints?: number;
   /** 是否允许网页预览按精确域名复用内置浏览器 Cookie（默认 `false`）。 */
   readonly allowBrowserInternalCookies?: boolean;
@@ -542,9 +555,14 @@ export function normalizeConfigSummaryResponse(
       ? raw.harnesses.map((h) => normalizeHarnessConfigSummary(h))
       : [],
     globalInstruction: raw?.globalInstruction ?? null,
+    bambooAssistanceSupported: raw?.bambooAssistanceSupported === true,
     bambooCapabilities: normalizeBambooCapabilities(raw?.bambooCapabilities),
     updateChannel: raw?.updateChannel ?? '',
     allowRemoteUpdate: Boolean(raw?.allowRemoteUpdate),
+    archiveSupported: (raw?.archiveSupported ?? rawRecord?.archive_supported) === true,
+    autoArchiveIdleDays: Number(raw?.autoArchiveIdleDays ?? rawRecord?.auto_archive_idle_days ?? 0),
+    archivedWorktreeMaxCount: Number(raw?.archivedWorktreeMaxCount ?? rawRecord?.archived_worktree_max_count ?? 0),
+    archivedWorktreeTtlDays: Number(raw?.archivedWorktreeTtlDays ?? rawRecord?.archived_worktree_ttl_days ?? 0),
     maxRollbackCheckpoints:
       typeof raw?.maxRollbackCheckpoints === 'number'
         ? raw.maxRollbackCheckpoints
@@ -840,6 +858,48 @@ export type LocalRuntimeLaunchMode = 'ephemeral' | 'persistent';
  */
 export type ChatStageStyle = 'quiet-tactile' | 'editorial-study' | 'precision-workbench';
 
+/** 每轮回复的过程步骤展示方式，不影响正文。 */
+export type TimelineDisplayMode = 'all' | 'recent' | 'collapsed';
+
+export const TIMELINE_RECENT_COUNT_MIN = 5;
+export const TIMELINE_RECENT_COUNT_MAX = 50;
+export const DEFAULT_TIMELINE_PREFERENCES = {
+  timelineDisplayMode: 'all',
+  timelineRecentCount: 10,
+} as const;
+
+export function isTimelineDisplayMode(value: unknown): value is TimelineDisplayMode {
+  return value === 'all' || value === 'recent' || value === 'collapsed';
+}
+
+export function isTimelineRecentCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) &&
+    value >= TIMELINE_RECENT_COUNT_MIN && value <= TIMELINE_RECENT_COUNT_MAX;
+}
+
+/** 读取时逐字段回退默认值；合并补丁时传入已清洗的当前值，忽略非法更新。 */
+export function resolveTimelinePreferences(
+  input: Partial<DesktopPreferences>,
+  current: Partial<DesktopPreferences> = DEFAULT_TIMELINE_PREFERENCES,
+) {
+  return {
+    timelineDisplayMode: isTimelineDisplayMode(input.timelineDisplayMode)
+      ? input.timelineDisplayMode
+      : current.timelineDisplayMode ?? DEFAULT_TIMELINE_PREFERENCES.timelineDisplayMode,
+    timelineRecentCount: isTimelineRecentCount(input.timelineRecentCount)
+      ? input.timelineRecentCount
+      : current.timelineRecentCount ?? DEFAULT_TIMELINE_PREFERENCES.timelineRecentCount,
+  };
+}
+
+/**
+ * 对话运行中提交新消息时的默认发送策略（BUG 0045，由设置直接控制）。
+ *
+ * - `'steer'`（默认，「插入发送」）：在助手当前轮次执行期间即时插队纠偏（引擎不支持时自动回退排队）；
+ * - `'follow_up'`（「排队发送」）：将消息排入待发队列，待当前轮次结束后自动发出。
+ */
+export type RunningSendModePreference = 'steer' | 'follow_up';
+
 /**
  * Markdown 纸墨轩排版风格预设（`design/0023`）。
  *
@@ -966,6 +1026,13 @@ export interface DesktopPreferences {
   markdownStreamingStyle?: MarkdownStreamingStyle;
   /** 纯对话主区视觉风格预设（`design/0019`，默认 `'quiet-tactile'`）。 */
   chatStageStyle?: ChatStageStyle;
+  timelineDisplayMode?: TimelineDisplayMode;
+  /** 上次有效的最近条数，切换展示方式时保留。 */
+  timelineRecentCount?: number;
+  /** 对话运行中提交新消息时的默认发送策略（`'steer'` 插入发送 / `'follow_up'` 排队发送）。 */
+  runningSendMode?: RunningSendModePreference;
+  /** 显式选择节点实时投递；未启用时沿用本机图文队列。 */
+  realtimeDeliveryEnabled?: boolean;
   /** 主对话与输入区容器自定义最大宽度像素值（`560`–`1600`；`null` 或未设置时遵循当前 `chatStageStyle` 默认基线）。 */
   chatContentMaxWidthPx?: number | null;
   /** 三域字体适配与代码排版偏好（`design/0024`，缺省时全部回退至各域默认值）。 */
@@ -974,4 +1041,101 @@ export interface DesktopPreferences {
   updateChannel?: UpdateChannel;
   /** 用户通过首次引导手动选择的本机服务可执行文件绝对路径（非敏感路径元数据）。 */
   customDaemonBinPath?: string;
+  /** 市场画布右侧详情悬浮面板（`Market RSide`）的持久化基础宽度（像素，最小 360，见 `design/0037`）。 */
+  marketDetailWidthPx?: number;
+}
+
+// ==============================
+// MCP 外部工具服务实时运行态与 CRUD 契约（design/0037）
+// ==============================
+
+/** 市场 `RSide` 展示的单个 MCP 工具摘要。 */
+export interface McpToolSummaryDto {
+  readonly name: string;
+  readonly description: string;
+}
+
+/** 聚合自 `settings.json` 与插件托管的外部 MCP 服务器实时摘要（`design/0037`）。 */
+export interface McpServerSummaryDto {
+  readonly name: string;
+  readonly transport: string;
+  readonly target: string;
+  readonly connected: boolean;
+  readonly toolCount: number;
+  readonly lastError: string;
+  readonly enabled: boolean;
+  readonly status: string;
+  readonly originKind: 'settings' | 'plugin';
+  readonly sourcePluginId: string;
+  readonly tools: readonly McpToolSummaryDto[];
+}
+
+/** 新增或局部更新自定义 MCP 服务器的请求载荷（`ConfigService.UpsertMcpServer`）。 */
+export interface UpsertMcpServerInput {
+  readonly name: string;
+  readonly transport: 'stdio' | 'http' | 'sse' | 'streamable_http';
+  readonly command?: string;
+  readonly args?: readonly string[];
+  readonly cwd?: string;
+  readonly url?: string;
+  readonly headers?: Readonly<Record<string, string>>;
+  readonly env?: Readonly<Record<string, string>>;
+  readonly unsetEnvKeys?: readonly string[];
+  readonly unsetHeaderKeys?: readonly string[];
+  readonly startupTimeoutSec?: number;
+  readonly toolTimeoutSec?: number;
+  readonly enabled?: boolean;
+}
+
+/** 删除自定义 MCP 服务器的请求载荷（`ConfigService.DeleteMcpServer`）。 */
+export interface DeleteMcpServerInput {
+  readonly name: string;
+}
+
+/** 删除自定义 MCP 服务器的响应载荷。 */
+export interface DeleteMcpServerResult {
+  readonly deleted: boolean;
+  readonly name: string;
+}
+
+/** 启停自定义 MCP 服务器的请求载荷（`ConfigService.SetMcpServerEnabled`）。 */
+export interface SetMcpServerEnabledInput {
+  readonly name: string;
+  readonly enabled: boolean;
+}
+
+/** 归一化单条 `McpServerSummary`（兼容 Connect-Web 省略空数组与默认布尔值）。 */
+export function normalizeMcpServerSummary(raw: unknown): McpServerSummaryDto {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const asStr = (v: unknown) => (typeof v === 'string' ? v : v == null ? '' : String(v));
+  const rawTools = Array.isArray(r.tools) ? r.tools : [];
+  const tools: McpToolSummaryDto[] = rawTools.map((t) => {
+    const item = (t && typeof t === 'object' ? t : {}) as Record<string, unknown>;
+    return {
+      name: asStr(item.name),
+      description: asStr(item.description),
+    };
+  });
+  const enabled = r.enabled === undefined ? Boolean(r.connected) : Boolean(r.enabled);
+  const connected = Boolean(r.connected);
+  const rawStatus = asStr(r.status);
+  const status = rawStatus || (connected ? 'connected' : enabled ? 'disconnected' : 'disabled');
+  const originKind = asStr(r.originKind) === 'plugin' ? 'plugin' : 'settings';
+  const toolCount =
+    typeof r.toolCount === 'number' && Number.isFinite(r.toolCount)
+      ? r.toolCount
+      : Number(r.toolCount ?? tools.length) || tools.length;
+  return {
+    name: asStr(r.name),
+    transport: asStr(r.transport),
+    target: asStr(r.target),
+    connected,
+    toolCount,
+    lastError: asStr(r.lastError),
+    enabled,
+    status,
+    originKind,
+    sourcePluginId: asStr(r.sourcePluginId),
+    tools,
+  };
 }

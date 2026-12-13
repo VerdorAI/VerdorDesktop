@@ -9,9 +9,23 @@ import { createEmptySessionViewState } from '@/entities/timeline/types';
 import { normalizeConnectSessionSnapshot } from '@/platform/web/service-rpc';
 import { normalizeSessionServerFrame } from '@/platform/web/streams';
 import { useSessionStore } from '@/stores/session.store';
-import { useComposerSubmit, type UseComposerSubmitResult } from './useComposerSubmit';
+import { useComposerSubmit, type UseComposerSubmitResult } from '@/features/composer/useComposerSubmit';
+import { useUiStore } from '@/stores/ui.store';
 
-vi.mock('@/stores/session.store', () => ({ useSessionStore: vi.fn() }));
+vi.mock('@/stores/session.store', async (load) => {
+  const actual = await load<typeof import('@/stores/session.store')>();
+  const store = actual.useSessionStore;
+  const selectState = (select: (s: ReturnType<typeof store.getState>) => unknown) => select(store.getState());
+  return { ...actual, useSessionStore: Object.assign(selectState, store) };
+});
+vi.mock('@/stores/ui.store', async (load) => {
+  const actual = await load<typeof import('@/stores/ui.store')>();
+  const store = actual.useUiStore;
+  const selectState = (select: (s: ReturnType<typeof store.getState>) => unknown) => select(store.getState());
+  return { ...actual, useUiStore: Object.assign(selectState, store) };
+});
+const originalUi = useUiStore.getState();
+const originalSession = useSessionStore.getState();
 
 const queue = {
   follow_up: ['相同', '相同', '第三条'], follow_up_ids: ['a', 'b', 'c'],
@@ -51,16 +65,20 @@ it.each(['unknown', 'rejected'])('%s 后空队列仍保留原文和原因', (sta
   expect(next.activeTurn).toBeNull();
 });
 
-afterEach(() => { vi.restoreAllMocks(); });
+afterEach(() => {
+  useUiStore.setState(originalUi);
+  useSessionStore.setState(originalSession);
+  vi.restoreAllMocks();
+});
 
-function composer(daemonFollowUp: boolean, supportsSteer: boolean, draftMarkup = '原文') {
+function composer(daemonFollowUp: boolean, supportsSteer: boolean, draftMarkup = '原文', enabled = true) {
+  useUiStore.setState({ realtimeDeliveryEnabled: enabled, runningSendMode: 'steer' });
   const capabilities = normalizeHarnessCapabilities({ daemonFollowUp, supportsSteer, supportsFollowUp: daemonFollowUp });
   const send = vi.fn().mockResolvedValue({ status: 'COMMAND_ACK_STATUS_ACCEPTED' });
   const setDraft = vi.fn();
   const enqueue = vi.fn();
   const view = { ...createEmptySessionViewState(), capabilities, activeTurnId: 'target' };
-  vi.mocked(useSessionStore).mockImplementation(((selector: (state: unknown) => unknown) =>
-    selector({ sendCommand: send, view })) as typeof useSessionStore);
+  useSessionStore.setState({ sendCommand: send, view });
   let hook!: UseComposerSubmitResult;
   function Harness() {
     hook = useComposerSubmit({
@@ -106,10 +124,18 @@ it('引用不能静默降级成文本', async () => {
   expect(setDraft).not.toHaveBeenCalled();
 });
 
-it('旧端 Steer 仍使用旧请求', async () => {
-  const { hook, send } = composer(false, true);
-  expect(await hook.handleSubmit()).toBe('sent');
-  expect(send).toHaveBeenCalledExactlyOnceWith({ sessionId: 's', steer: { text: '原文' } });
+it('未开启实时投递时，即使节点支持也只在下一轮优先发送', async () => {
+  const { hook, send, enqueue } = composer(true, true, '下一轮', false);
+  expect(await hook.handleSubmit()).toBe('queued');
+  expect(enqueue).toHaveBeenCalledWith(expect.objectContaining({ insertNext: true, plainText: '下一轮' }));
+  expect(send).not.toHaveBeenCalled();
+});
+
+it('旧端即使声明 Steer 也不把插入发送变成同轮纠偏', async () => {
+  const { hook, send, enqueue } = composer(false, true);
+  expect(await hook.handleSubmit()).toBe('queued');
+  expect(enqueue).toHaveBeenCalledWith(expect.objectContaining({ insertNext: true }));
+  expect(send).not.toHaveBeenCalled();
 });
 
 it('连接中断不重试、不改投本机队列、不清稿', async () => {

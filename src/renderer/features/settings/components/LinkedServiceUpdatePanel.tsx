@@ -8,6 +8,7 @@
  */
 
 import * as React from 'react';
+import { presentError } from '@/lib/presentError';
 import {
   AlertTriangle,
   ArrowUpCircle,
@@ -334,7 +335,7 @@ export const LinkedServiceUpdatePanel: React.FC<LinkedServiceUpdatePanelProps> =
               <summary className="cursor-pointer hover:text-foreground">查看详情</summary>
               <div className="mt-1.5 space-y-1.5 rounded-md border border-border bg-background/80 p-2">
                 <pre className="max-h-24 select-all overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] text-muted-foreground">
-                  {service.error}
+                  {presentError(service.error).message}
                 </pre>
                 <button
                   type="button"

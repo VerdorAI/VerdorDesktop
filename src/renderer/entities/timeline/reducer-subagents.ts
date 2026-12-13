@@ -697,7 +697,7 @@ export function applySubagentToolCall(
       prev.currentRepoContext,
       // 子代理内部工具自身可能携带 recognitionTier="acp_native"（标识归属通道而非再次委派），
       // 仅当存在 linkedSubagentId（嵌套子子代理）时才按链接子代理强制归类。
-      linkedSubagentId ? { linkedSubagentId } : undefined,
+      { linkedSubagentId, previousFilePath: existingTool?.activity.filePath },
     );
     const isRunning =
       phase === 'completed' ? false : (existingTool?.status ?? existing?.status ?? 'running') === 'running';

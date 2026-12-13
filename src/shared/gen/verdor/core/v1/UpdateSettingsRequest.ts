@@ -14,6 +14,9 @@ export interface UpdateSettingsRequest {
   'updateChannel'?: (string);
   'maxRollbackCheckpoints'?: (number);
   'allowBrowserInternalCookies'?: (boolean);
+  'autoArchiveIdleDays'?: (number);
+  'archivedWorktreeMaxCount'?: (number);
+  'archivedWorktreeTtlDays'?: (number);
   'mergeSteering'?: (boolean);
   'mergeFollowUp'?: (boolean);
   '_defaultProvider'?: "defaultProvider";
@@ -26,6 +29,9 @@ export interface UpdateSettingsRequest {
   '_updateChannel'?: "updateChannel";
   '_maxRollbackCheckpoints'?: "maxRollbackCheckpoints";
   '_allowBrowserInternalCookies'?: "allowBrowserInternalCookies";
+  '_autoArchiveIdleDays'?: "autoArchiveIdleDays";
+  '_archivedWorktreeMaxCount'?: "archivedWorktreeMaxCount";
+  '_archivedWorktreeTtlDays'?: "archivedWorktreeTtlDays";
   '_mergeSteering'?: "mergeSteering";
   '_mergeFollowUp'?: "mergeFollowUp";
 }
@@ -42,6 +48,9 @@ export interface UpdateSettingsRequest__Output {
   'updateChannel'?: (string);
   'maxRollbackCheckpoints'?: (number);
   'allowBrowserInternalCookies'?: (boolean);
+  'autoArchiveIdleDays'?: (number);
+  'archivedWorktreeMaxCount'?: (number);
+  'archivedWorktreeTtlDays'?: (number);
   'mergeSteering'?: (boolean);
   'mergeFollowUp'?: (boolean);
   '_defaultProvider'?: "defaultProvider";
@@ -54,6 +63,9 @@ export interface UpdateSettingsRequest__Output {
   '_updateChannel'?: "updateChannel";
   '_maxRollbackCheckpoints'?: "maxRollbackCheckpoints";
   '_allowBrowserInternalCookies'?: "allowBrowserInternalCookies";
+  '_autoArchiveIdleDays'?: "autoArchiveIdleDays";
+  '_archivedWorktreeMaxCount'?: "archivedWorktreeMaxCount";
+  '_archivedWorktreeTtlDays'?: "archivedWorktreeTtlDays";
   '_mergeSteering'?: "mergeSteering";
   '_mergeFollowUp'?: "mergeFollowUp";
 }

@@ -20,6 +20,8 @@ import type {
   ListSessionForkPointsResponse__Output,
   ListSessionMessagesResponse__Output,
   ListSessionsInput,
+  ArchiveRequest,
+  ArchiveResponse,
   ListTurnCheckpointsInput,
   ListTurnCheckpointsResponse__Output,
   RedoSessionInput,
@@ -53,6 +55,13 @@ export interface SessionDesktopApi {
    */
   createSession(req: CreateSessionInput): Promise<SessionSummary__Output>;
 
+  /** 返回分页总数与当前设备归档能力。 */
+  listSessionsPage(req: ListSessionsInput): Promise<ArchiveResponse['list']>;
+  archiveSession(req: ArchiveRequest['archive']): Promise<ArchiveResponse['archive']>;
+  unarchiveSession(req: ArchiveRequest['unarchive']): Promise<ArchiveResponse['unarchive']>;
+  getSessionArchiveSnapshot(req: ArchiveRequest['snapshot']): Promise<ArchiveResponse['snapshot']>;
+  reclaimArchivedWorktree(req: ArchiveRequest['reclaim']): Promise<ArchiveResponse['reclaim']>;
+
   /**
    * 列出当前节点下的会话摘要列表。
    *
@@ -82,6 +91,9 @@ export interface SessionDesktopApi {
     recentEventLimit?: number,
     recentMessageLimit?: number,
   ): Promise<GetSessionSnapshotResponse__Output>;
+
+  /** 仅清除指定对话的回顾，不修改消息历史。 */
+  clearSessionRecap(sessionId: string): Promise<void>;
 
   /**
    * 按游标向前分页懒加载指定会话更早期的结构化消息。

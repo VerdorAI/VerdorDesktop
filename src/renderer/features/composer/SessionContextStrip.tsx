@@ -20,6 +20,8 @@ import {
   SessionSkillsPopover,
   resolveSkillScopeMeta,
 } from '@/components/layout/SessionSkillsPopover';
+import { orderedDraftRepos } from '@/features/project-library/workspaceSelection';
+import { useWorkspaceSelector } from '@/features/project-library/useWorkspaceSelector';
 import { ProjectCommandPopoverBody } from '@/features/project-library/ProjectCommandPopoverBody';
 import { extractProjectName } from '@/lib/format';
 import { cn } from '@/lib/utils';
@@ -283,7 +285,6 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
   const activeMountIdBySession = useProjectStore((s) => s.activeMountIdBySession);
   const draftRepoIds = useProjectStore((s) => s.draftRepoIds);
   const unsupportedByNode = useProjectStore((s) => s.unsupportedByNode);
-  const loadRegisteredRepos = useProjectStore((s) => s.loadRegisteredRepos);
   const attachMount = useProjectStore((s) => s.attachMount);
   const detachMount = useProjectStore((s) => s.detachMount);
   const switchWorktree = useProjectStore((s) => s.switchWorktree);
@@ -333,12 +334,10 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
     };
   }, [anyLocalPopoverOpen]);
 
-  React.useEffect(() => {
-    if (!projectOpen || legacyDaemonMode) return;
-    if (registeredRepos.length === 0) {
-      void loadRegisteredRepos();
-    }
-  }, [legacyDaemonMode, loadRegisteredRepos, projectOpen, registeredRepos.length]);
+  const workspace = useWorkspaceSelector(
+    projectOpen && !legacyDaemonMode, nodeKey, isWelcome,
+    sessionId ? matchedSkillsSession : sessionSummary,
+  );
 
   const mounts = React.useMemo(
     () => (isSessionProjectMode ? resolveSessionMounts(sessionSummary, projectsById) : []),
@@ -353,7 +352,7 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
   );
 
   const draftSelectedRepos = React.useMemo(
-    () => registeredRepos.filter((r) => draftRepoIds.includes(r.repoId)),
+    () => orderedDraftRepos(draftRepoIds, registeredRepos),
     [draftRepoIds, registeredRepos],
   );
   const draftSkillRoots = React.useMemo(() => {
@@ -827,6 +826,8 @@ export const SessionContextStrip: React.FC<SessionContextStripProps> = ({
                   className="composer-baseui-popup popover-glass w-[min(432px,calc(100vw-24px))] overflow-hidden rounded-xl border border-[var(--popover-border)] p-0 text-[12px] text-popover-foreground outline-none"
                 >
                   <ProjectCommandPopoverBody
+                    key={`${nodeKey}:${mode}:${sessionSummary?.sessionId}:${sessionSummary?.projectId}`}
+                    workspace={workspace}
                     isSessionMode={isSessionProjectMode}
                     registeredRepos={registeredRepos}
                     mounts={mounts}

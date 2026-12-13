@@ -178,17 +178,14 @@ html[data-theme="dark"] .label-plugin-indigo {
 /* 光标处行内混排富文本编辑器 */
 .composer-editable {
   font-family: var(--font-prose);
-  min-height: 48px;
+  /* 空白草稿也预留两行，随字号与行高同步调整。 */
+  min-height: 2lh;
   max-height: 180px;
   overflow-y: auto;
   white-space: pre-wrap;
   word-break: break-word;
   outline: none;
   caret-color: var(--primary);
-}
-
-.composer-editable.composer-editable-chat {
-  min-height: 26px;
 }
 
 .composer-editable:empty::before {
@@ -216,4 +213,40 @@ html[data-theme="dark"] .label-plugin-indigo {
 .composer-context-strip-skills-up [data-slot="session-skills-dialog"] {
   top: auto;
   bottom: calc(100% + 6px);
+}
+
+/* 只改变绘制，不改变字宽、折行或插入点；::highlight 不支持 font-weight。 */
+.composer-editable::highlight(composer-md-heading) {
+  color: var(--primary);
+  background-color: color-mix(in srgb, var(--primary) 8%, transparent);
+  text-shadow: 0.45px 0 currentColor, -0.25px 0 currentColor;
+}
+
+.composer-editable::highlight(composer-md-marker) {
+  color: var(--primary);
+  text-shadow: 0.5px 0 currentColor;
+}
+
+.composer-editable::highlight(composer-md-strong) {
+  color: var(--foreground);
+  text-shadow: 0.5px 0 currentColor, -0.25px 0 currentColor;
+}
+
+.composer-editable::highlight(composer-md-emphasis) {
+  text-decoration: underline var(--primary);
+}
+
+.composer-editable::highlight(composer-md-strike) {
+  text-decoration: line-through;
+}
+
+.composer-editable::highlight(composer-md-quote) {
+  color: var(--muted-foreground);
+}
+
+.composer-editable::highlight(composer-md-code),
+.composer-editable::highlight(composer-md-block) {
+  color: var(--label-file);
+  background-color: color-mix(in srgb, var(--label-file) 12%, transparent);
+  text-shadow: none;
 }

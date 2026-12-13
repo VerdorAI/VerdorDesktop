@@ -6,10 +6,10 @@
  */
 
 import * as React from 'react';
+import { queuedTurn, type LocalQueueItem } from '../approval/sessionQueue';
 import { RotateCw, ShieldAlert } from 'lucide-react';
 import {
   isSubSessionSummary,
-  type PersistedLocalQueueItem,
 } from '@shared/types/index';
 import { DockedRim, DockedRimRow } from '@/components/ui/docked-rim';
 import type { TimelineTurnStatus } from '@/entities/timeline/index';
@@ -33,6 +33,7 @@ import {
 import { cn } from '@/lib/utils';
 import { ChatStageResizeHandles, useChatStageWidth } from '@/app/layout/chatStageWidth';
 import { useWorkbenchCorridor } from '@/app/layout/corridorContext';
+import { sessionDraftKey, updateDraft, useComposerDraft } from '@/features/composer/composerDraft';
 import { useConnectionStore } from '@/stores/connection.store';
 import {
   resolveSessionFocusWorkspaceRoot,
@@ -42,7 +43,9 @@ import {
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
+import { ArchiveSnapshotBanner, useArchivedSession } from '@/features/archive/ArchiveSnapshotBanner';
 import { ChatTimeline } from './ChatTimeline';
+import { RepoRenameProposal } from './RepoRenameProposal';
 import { SubagentConversationView } from './SubagentConversationView';
 import {
   DockedPlanRimBar,
@@ -50,7 +53,6 @@ import {
   type FloatingPlanEntry,
 } from './FloatingPlanPill';
 import { TelemetryCapsule } from './TelemetryCapsule';
-import { WorkRimBar } from './WorkRimBar';
 
 // ==============================
 // 导出属性契约与会话页面容器
@@ -80,6 +82,8 @@ export interface SessionAuthPromptState {
   readonly reason?: string;
   /** 可选 OAuth 系统浏览器跳转地址。 */
   readonly authUrl?: string;
+  /** 队列消息由原队列负责重试，不再另建一份纯文本授权快照。 */
+  readonly queuedItemId?: string;
   /** 触发本次授权拦截时的完整待发快照（用于精确续发，不盲读当前编辑区）。 */
   readonly pendingSubmission?: PendingAuthSubmissionSnapshot;
 }
@@ -215,9 +219,10 @@ export function SessionChatPage({
   const lastError = useSessionStore((s) => s.view.lastError);
   const remoteQueue = useSessionStore((s) => s.view.remoteQueue);
   const deliveryDrafts = useSessionStore((s) => s.view.deliveryDrafts);
-  const daemonFollowUp = useSessionStore((s) =>
+  const supportsDaemonFollowUp = useSessionStore((s) =>
     (s.view.capabilities ?? s.view.session?.harnessCapabilities)?.daemonFollowUp === true,
   );
+  const daemonFollowUp = useUiStore((s) => s.realtimeDeliveryEnabled) && supportsDaemonFollowUp;
   const clearRemoteQueue = useSessionStore((s) => s.clearRemoteQueue);
   const consumeForkDraftPrompt = useSessionStore((s) => s.consumeForkDraftPrompt);
   const redoSessionAction = useSessionStore((s) => s.redoSession);
@@ -231,6 +236,7 @@ export function SessionChatPage({
   const { floatingBoardColumnReservePx } = useWorkbenchCorridor();
 
   const effectiveSessionId = sessionId ?? activeSessionId;
+  const archived = useArchivedSession(effectiveSessionId, sessionSummary);
   const sessionKey = (effectiveSessionId || '').trim();
   const subSessionsForCurrent = useSessionStore((s) =>
     sessionKey ? s.subSessionsByParentId[sessionKey] : undefined,
@@ -293,12 +299,15 @@ export function SessionChatPage({
   );
   const effectiveWorkspaceRoot = sanitizeWorkspaceRpcRoot(workspaceRoot) || sessionFocusRoot;
 
-  // H13：按 sessionId 隔离未发送草稿，切换会话时保存旧草稿并加载目标会话草稿
-  const draftBySessionRef = React.useRef<Map<string, string>>(new Map());
-  const prevSessionKeyRef = React.useRef<string>(sessionKey);
+  // H13：渲染时直接读取目标草稿，不在切换后的 effect 中搬运旧值。
+  const draftNode = useConnectionStore((s) => s.activeNodeId || s.connection.endpointAddress || 'default');
+  const draftKey = sessionDraftKey(draftNode, sessionKey);
+  const { markup: localDraftMarkup } = useComposerDraft(draftKey);
+  const setLocalDraftMarkup = React.useCallback((markup: string) => {
+    updateDraft(draftKey, { markup });
+  }, [draftKey]);
   const latestLocalDraftRef = React.useRef<string>('');
 
-  const [localDraftMarkup, setLocalDraftMarkup] = React.useState('');
   const [localSyncVersion, setLocalSyncVersion] = React.useState(0);
   const [localAuthPrompt, setLocalAuthPrompt] = React.useState<SessionAuthPromptState | null>(null);
   const [resumingAuth, setResumingAuth] = React.useState(false);
@@ -327,37 +336,12 @@ export function SessionChatPage({
     };
   }, []);
 
-  // 切换会话时：保存旧会话草稿、恢复目标会话草稿（若有分叉预填则注入并递增 syncVersion），同时重置瞬态授权引导与代次（H13 & incidents/0008）
-  React.useEffect(() => {
-    const prevKey = prevSessionKeyRef.current;
-    if (prevKey !== sessionKey) {
-      if (prevKey && !isControlledDraft) {
-        draftBySessionRef.current.set(prevKey, latestLocalDraftRef.current);
-      }
-      prevSessionKeyRef.current = sessionKey;
-      const forkPrefill = sessionKey ? consumeForkDraftPrompt(sessionKey) : undefined;
-      if (forkPrefill !== undefined) {
-        if (sessionKey && !isControlledDraft) {
-          draftBySessionRef.current.set(sessionKey, forkPrefill);
-        }
-        if (!isControlledDraft) {
-          setLocalDraftMarkup(forkPrefill);
-          latestLocalDraftRef.current = forkPrefill;
-          setLocalSyncVersion((v) => v + 1);
-        } else {
-          onDraftMarkupChangeRef.current?.(forkPrefill);
-        }
-      } else if (!isControlledDraft) {
-        const restored = sessionKey ? (draftBySessionRef.current.get(sessionKey) ?? '') : '';
-        setLocalDraftMarkup(restored);
-        latestLocalDraftRef.current = restored;
-        setLocalSyncVersion((v) => v + 1);
-      }
-    } else if (sessionKey) {
+  // 分叉预填与会话瞬态重置。
+  React.useLayoutEffect(() => {
+    if (sessionKey) {
       const forkPrefill = consumeForkDraftPrompt(sessionKey);
       if (forkPrefill !== undefined) {
         if (!isControlledDraft) {
-          draftBySessionRef.current.set(sessionKey, forkPrefill);
           setLocalDraftMarkup(forkPrefill);
           latestLocalDraftRef.current = forkPrefill;
           setLocalSyncVersion((v) => v + 1);
@@ -373,7 +357,7 @@ export function SessionChatPage({
     setClearingRemoteQueue(false);
     setLocalAuthPrompt(null);
     setResumingAuth(false);
-  }, [effectiveSessionId, sessionKey, isControlledDraft, consumeForkDraftPrompt, pendingDraftPrompt]);
+  }, [effectiveSessionId, sessionKey, isControlledDraft, consumeForkDraftPrompt, pendingDraftPrompt, setLocalDraftMarkup]);
 
   // 直接通过 URL 导航至指定会话时，保持路由参数与 SessionStore 同步。
   React.useEffect(() => {
@@ -409,37 +393,24 @@ export function SessionChatPage({
 
   const handleDraftMarkupChange = React.useCallback(
     (nextMarkup: string) => {
-      if (sessionKey && !isControlledDraft) {
-        draftBySessionRef.current.set(sessionKey, nextMarkup);
-      }
       if (!isControlledDraft) {
         latestLocalDraftRef.current = nextMarkup;
         setLocalDraftMarkup(nextMarkup);
       }
       composerProps?.onDraftMarkupChange?.(nextMarkup);
     },
-    [sessionKey, isControlledDraft, composerProps],
+    [setLocalDraftMarkup, isControlledDraft, composerProps],
   );
 
   const handleDispatchQueuedItem = React.useCallback(
-    async (item: PersistedLocalQueueItem): Promise<boolean> => {
+    async (item: LocalQueueItem): Promise<boolean> => {
       const targetSessionId = activeSessionIdRef.current;
       if (!targetSessionId || item.sessionId !== targetSessionId) return false;
-      const snapshot = buildPendingAuthSnapshot(
-        targetSessionId,
-        item.markup || item.plainText,
-        item.plainText,
-      );
-      if (!snapshot) return true;
-
       try {
-        await sendCommand({
-          sessionId: targetSessionId,
-          submitTurn: {
-            prompt: snapshot.prompt,
-            mentions: [...snapshot.mentions],
-          },
-        });
+        const ack = await sendCommand(queuedTurn(item, extractMentionsFromMarkup));
+        if (ack.status === 'COMMAND_ACK_STATUS_REJECTED') {
+          throw new Error(ack.message || '消息未发送，请重试');
+        }
         return true;
       } catch (err) {
         // H03：所有可见 UI 提示与授权弹卡必须位于同会话守卫内，绝不把会话 A 的提示弹到会话 B
@@ -454,7 +425,7 @@ export function SessionChatPage({
               providerName,
               reason: msg,
               authUrl: extractUrlFromError(err),
-              pendingSubmission: snapshot,
+              queuedItemId: item.id,
             });
           }
           pushToast(msg || '续发本机队列消息失败', 'error');
@@ -467,7 +438,8 @@ export function SessionChatPage({
 
   const localQueue = useSessionLocalQueue({
     sessionId: effectiveSessionId,
-    isTurnRunning,
+    // 等远端普通与优先消息均完成交接，避免新提交抢占刚结束的回合。
+    isTurnRunning: isTurnRunning || Boolean(remoteQueue?.steering.length || remoteQueue?.followUp.length),
     lastTurnTerminalStatus,
     hasBlockingGate,
     hasError: Boolean(lastError),
@@ -477,31 +449,11 @@ export function SessionChatPage({
 
   const handleLocalQueueEnqueue = React.useCallback(
     (payload: LocalQueueEnqueuePayload) => {
-      localQueue.enqueue({
-        markup: payload.markup,
-        plainText: payload.plainText,
-      });
+      if (!localQueue.enqueue(payload)) return false;
       composerProps?.onLocalQueueEnqueue?.(payload);
+      return true;
     },
     [localQueue, composerProps],
-  );
-
-  const handleEditQueuedItem = React.useCallback(
-    (item: PersistedLocalQueueItem) => {
-      localQueue.remove(item.id);
-      const restored = [latestLocalDraftRef.current, item.markup || item.plainText]
-        .filter(Boolean).join('\n\n');
-      if (sessionKey && !isControlledDraft) {
-        draftBySessionRef.current.set(sessionKey, restored);
-      }
-      if (!isControlledDraft) {
-        latestLocalDraftRef.current = restored;
-        setLocalDraftMarkup(restored);
-        setLocalSyncVersion((v) => v + 1);
-      }
-      composerProps?.onDraftMarkupChange?.(restored);
-    },
-    [localQueue, sessionKey, isControlledDraft, composerProps],
   );
 
   const handleClearRemoteQueue = React.useCallback(async () => {
@@ -525,9 +477,6 @@ export function SessionChatPage({
       if (combinedCleared) {
         const existingDraft = latestLocalDraftRef.current;
         const nextDraft = existingDraft ? `${existingDraft}\n\n${combinedCleared}` : combinedCleared;
-        if (sessionKey && !isControlledDraft) {
-          draftBySessionRef.current.set(sessionKey, nextDraft);
-        }
         if (!isControlledDraft) {
           latestLocalDraftRef.current = nextDraft;
           setLocalDraftMarkup(nextDraft);
@@ -549,7 +498,7 @@ export function SessionChatPage({
         setClearingRemoteQueue(false);
       }
     }
-  }, [clearingRemoteQueue, clearRemoteQueue, sessionKey, isControlledDraft, pushToast]);
+  }, [clearingRemoteQueue, clearRemoteQueue, sessionKey, isControlledDraft, pushToast, setLocalDraftMarkup]);
 
   const handleAuthRequired = React.useCallback(
     (error: unknown) => {
@@ -572,8 +521,22 @@ export function SessionChatPage({
     [sessionSummary?.harnessKind, harnesses, composerProps],
   );
 
+  // 授权卡本身也是阻塞项；等它关闭后再重试，且不误发已被取消或移位的消息。
+  const retryQueuedId = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    if (hasBlockingGate || !retryQueuedId.current) return;
+    const id = retryQueuedId.current;
+    retryQueuedId.current = null;
+    if (localQueue.items[0]?.id === id) localQueue.resume();
+  }, [hasBlockingGate, localQueue]);
+
   const handleResumeAfterAuth = React.useCallback(async () => {
     const targetSessionId = activeSessionIdRef.current;
+    if (activeAuthPrompt?.queuedItemId) {
+      retryQueuedId.current = activeAuthPrompt.queuedItemId;
+      setLocalAuthPrompt(null);
+      return;
+    }
     const myGen = ++resumeGenRef.current;
     setResumingAuth(true);
 
@@ -605,9 +568,6 @@ export function SessionChatPage({
         }
         // 仅当当前编辑区草稿仍与已成功续发的快照一致时才清稿，不误删用户新编写的文本
         if (latestLocalDraftRef.current === snapshot.markup) {
-          if (sessionKey && !isControlledDraft) {
-            draftBySessionRef.current.set(sessionKey, '');
-          }
           if (!isControlledDraft) {
             latestLocalDraftRef.current = '';
             setLocalDraftMarkup('');
@@ -637,7 +597,7 @@ export function SessionChatPage({
         setResumingAuth(false);
       }
     }
-  }, [activeAuthPrompt, sendCommand, sessionKey, isControlledDraft, pushToast]);
+  }, [activeAuthPrompt, sendCommand, sessionKey, isControlledDraft, pushToast, setLocalDraftMarkup]);
 
   const handleDismissAuth = React.useCallback(() => {
     setLocalAuthPrompt(null);
@@ -752,7 +712,7 @@ export function SessionChatPage({
   });
 
   const combinedTopDockSlot =
-    topBlockingCard || hasLocalQueue || hasRemoteQueue || showRedoBanner ? (
+    topBlockingCard || showRedoBanner ? (
       <div data-slot="session-top-dock-stack" className="space-y-2">
         {topBlockingCard}
         {showRedoBanner ? (
@@ -780,13 +740,22 @@ export function SessionChatPage({
             </button>
           </div>
         ) : null}
+      </div>
+    ) : null;
+
+  // 排队等待（远端待发队列 / 本机待发暂存队列）整合进输入舱融合式顶沿托盘（workRimSlot），
+  // 取代原先与 Timeline 末尾重复的「思考中」WorkRimBar。
+  const queuedMessagesRimNode =
+    hasRemoteQueue || hasLocalQueue ? (
+      <div className="space-y-1.5">
         {hasRemoteQueue ? (
-          <div
+          <DockedRim
+            role="region"
+            aria-label="等待发送队列"
             data-slot="remote-queue-bar"
-            style={stageMaxWidthStyle}
-            className="mx-auto flex w-full flex-col gap-1.5 rounded-lg border border-border/80 bg-card/92 px-3 py-2 text-[12px] shadow-xs"
+            className="space-y-1.5 px-3 py-2"
           >
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center justify-between gap-2 text-[11.5px]">
               <div className="flex items-center gap-2 font-medium text-foreground">
                 <span role="status">
                   {remoteQueue?.paused ? '已暂停 · ' : ''}{statusLabel || '等待发送'}
@@ -816,32 +785,32 @@ export function SessionChatPage({
               {remoteSteering.map((text, idx) => (
                 <div key={`steer-${idx}`} className="flex items-baseline gap-1.5 truncate">
                   <span className="shrink-0 rounded bg-amber/12 px-1 py-0.5 text-[10px] font-medium text-amber">
-                    引导
+                    插入
                   </span>
-                  <span className="truncate text-foreground/85">{text}</span>
+                  <span className="truncate text-foreground/85 select-text">{text}</span>
                 </div>
               ))}
               {remoteFollowUp.map((text, idx) => (
                 <div key={`follow-${idx}`} className="flex items-baseline gap-1.5 truncate">
                   <span className="shrink-0 rounded bg-primary/12 px-1 py-0.5 text-[10px] font-medium text-primary">
-                    追问
+                    排队
                   </span>
-                  <span className="truncate text-foreground/85">{text}</span>
+                  <span className="truncate text-foreground/85 select-text">{text}</span>
                 </div>
               ))}
             </div>
-          </div>
+          </DockedRim>
         ) : null}
-        {hasLocalQueue ? (
-          <LocalQueueBar
-            items={localQueue.items}
-            onResume={daemonFollowUp ? undefined : localQueue.resume}
-            onEditItem={handleEditQueuedItem}
-            onMoveUpItem={localQueue.moveUp}
-            onRemoveItem={localQueue.remove}
-            onClearAll={localQueue.clear}
-          />
-        ) : null}
+        <LocalQueueBar
+          variant="rim"
+          items={localQueue.items}
+          onResume={daemonFollowUp ? undefined : localQueue.resume}
+          onEditItem={(item) => localQueue.beginEdit(item.id)}
+          onFinishEdit={localQueue.finishEdit}
+          onMoveUpItem={localQueue.moveUp}
+          onRemoveItem={localQueue.remove}
+          onClearAll={localQueue.clear}
+        />
       </div>
     ) : null;
 
@@ -885,26 +854,32 @@ export function SessionChatPage({
             <TelemetryCapsule planEntries={resolvedPlanEntries} style={telemetryReserveStyle} />
           ) : null}
 
+          {archived && <ArchiveSnapshotBanner key={`${archived.sessionId}:${archived.archivedUnixMs}:${archived.archiveWorktreeState}`} session={archived} />}
+          {!archived && effectiveSessionId && sessionSummary?.harnessKind === 'HARNESS_KIND_BAMBOO' && !isViewingSubSession ? (
+            <RepoRenameProposal key={effectiveSessionId} sessionId={effectiveSessionId} />
+          ) : null}
           <ChatTimeline
             hasFloatingPlan={chatStageStyle === 'precision-workbench'}
             columnBoardReservePx={floatingBoardColumnReservePx}
-            onOpenDiff={onOpenDiff}
-            onOpenCheckpoints={onOpenCheckpoints}
+            onOpenDiff={archived ? undefined : onOpenDiff}
+            onOpenCheckpoints={archived ? undefined : onOpenCheckpoints}
           />
 
           <ComposerBar
             {...composerProps}
+            draftKey={draftKey}
             style={composerReserveStyle}
             sessionId={effectiveSessionId}
             workspaceRoot={effectiveWorkspaceRoot}
             draftMarkup={draftMarkup}
             syncVersion={syncVersion}
             onDraftMarkupChange={handleDraftMarkupChange}
+            hasLocalQueue={hasLocalQueue || (!daemonFollowUp && hasRemoteQueue)}
             onLocalQueueEnqueue={handleLocalQueueEnqueue}
             onAuthRequired={handleAuthRequired}
-            topDockSlot={combinedTopDockSlot}
+            topDockSlot={archived ? null : combinedTopDockSlot}
             workRimSlot={
-              rimPendingApprovals.length > 0 ? (
+              archived ? null : rimPendingApprovals.length > 0 ? (
                 <ApprovalDock approvals={rimPendingApprovals} variant="rim" />
               ) : subSessionRedirectApprovalCount > 0 ? (
                 <DockedRim
@@ -931,10 +906,10 @@ export function SessionChatPage({
                     ) : null}
                   </DockedRimRow>
                 </DockedRim>
+              ) : queuedMessagesRimNode ? (
+                queuedMessagesRimNode
               ) : chatStageStyle !== 'precision-workbench' && hasPlanEntries ? (
                 <DockedPlanRimBar entries={resolvedPlanEntries} />
-              ) : chatStageStyle === 'quiet-tactile' ? (
-                <WorkRimBar />
               ) : undefined
             }
           />

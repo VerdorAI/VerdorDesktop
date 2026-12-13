@@ -293,7 +293,7 @@ function ResolvedSmartThreadLink({
       onOpenInRightSide={handleOpenInRightSide}
       onOpenPlugin={handleOpenPlugin}
     >
-      <InlineLabel presentation={labelPresentation}>
+      <InlineLabel presentation={labelPresentation} title={null}>
         {children !== undefined && children !== null ? children : labelPresentation.displayName}
       </InlineLabel>
     </LinkHoverCard>

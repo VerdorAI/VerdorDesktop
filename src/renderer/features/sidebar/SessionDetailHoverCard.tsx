@@ -20,6 +20,7 @@ import { cn } from '@/lib/utils';
 import { resolveSessionMounts, useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
 import { type SidebarSessionIndicator, useUiStore } from '@/stores/ui.store';
+import { SessionRecapCard } from './SessionRecapCard';
 import { parseSessionTimestamp } from './projectTreeHelpers';
 import { resolveTagColorOption, resolveTagIcon } from './tagRegistry';
 
@@ -365,6 +366,8 @@ export const SessionDetailHoverCard: React.FC<SessionDetailHoverCardProps> = ({
                 </div>
               )}
             </div>
+
+            {open && !isBlocked && <SessionRecapCard session={session} preview />}
 
             {/* 底部：模型名称 + 「编辑对话…」快捷入口 */}
             <div className="mt-3 flex items-center justify-between gap-2 border-t border-border/80 pt-2.5">

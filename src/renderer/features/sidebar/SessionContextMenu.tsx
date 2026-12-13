@@ -13,7 +13,10 @@
 import * as React from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from '@tanstack/react-router';
-import { CheckCheck, Pencil, Pin, Tag, Trash2 } from 'lucide-react';
+import { useArchiveActions } from '@/features/archive/ArchiveProvider';
+import { useArchiveStore } from '@/stores/archive.store';
+import { formatKeybindingHint } from '@/lib/keybindings';
+import { Archive, CheckCheck, Pencil, Pin, Tag, Trash2 } from 'lucide-react';
 import type { SessionSummary__Output } from '@shared/types/index';
 import { Button } from '@/components/ui/button';
 import { useIsInsideModal } from '@/components/ui/modal-layer-context';
@@ -95,7 +98,7 @@ export interface SessionContextMenuProps {
 // ==============================
 
 const MENU_WIDTH = 204;     // 上下文菜单固定宽度（像素）
-const MENU_HEIGHT = 216;    // 估算菜单高度（像素），用于视口防溢出钳制
+const MENU_HEIGHT = 252;    // 估算菜单高度（像素），用于视口防溢出钳制
 const VIEWPORT_PADDING = 8; // 距视口四边的安全留白（像素）
 
 // 将菜单弹出坐标限制在当前视口可见范围内
@@ -200,6 +203,9 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
     };
   }, [anchor, onClose]);
 
+  const { archive } = useArchiveActions();
+  const supported = useArchiveStore((s) => s.supported);
+  const shortcut = useUiStore((s) => s.customKeybindings['archive-session']);
   const activeSession = anchor?.session ?? null;
   const insideModal = useIsInsideModal();
 
@@ -441,6 +447,15 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
           </button>
         ) : null}
 
+        {activeSession && !activeSession.parentSessionId && !Number(activeSession.archivedUnixMs) && (
+          <button type="button" role="menuitem" data-slot="session-menu-archive"
+            disabled={!supported} title={supported ? undefined : '当前设备暂不支持归档'}
+            className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-left tx-fast hover:bg-accent disabled:opacity-50"
+            onClick={() => { onClose(); void archive([activeSession]); }}>
+            <Archive className="size-3.5" strokeWidth={1.75} />归档对话
+            <kbd className="ml-auto text-[10px] text-muted-foreground">{formatKeybindingHint(shortcut || 'mod+shift+a')}</kbd>
+          </button>
+        )}
         <div className="my-1 h-px bg-border" role="separator" />
 
         <button

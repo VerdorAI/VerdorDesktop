@@ -1,0 +1,20 @@
+// Original file: proto/verdor/core/v1/session.proto
+
+export const SessionArchiveFilter = {
+  SESSION_ARCHIVE_FILTER_UNSPECIFIED: 'SESSION_ARCHIVE_FILTER_UNSPECIFIED',
+  SESSION_ARCHIVE_FILTER_EXCLUDE: 'SESSION_ARCHIVE_FILTER_EXCLUDE',
+  SESSION_ARCHIVE_FILTER_INCLUDE: 'SESSION_ARCHIVE_FILTER_INCLUDE',
+  SESSION_ARCHIVE_FILTER_ONLY: 'SESSION_ARCHIVE_FILTER_ONLY',
+} as const;
+
+export type SessionArchiveFilter =
+  | 'SESSION_ARCHIVE_FILTER_UNSPECIFIED'
+  | 0
+  | 'SESSION_ARCHIVE_FILTER_EXCLUDE'
+  | 1
+  | 'SESSION_ARCHIVE_FILTER_INCLUDE'
+  | 2
+  | 'SESSION_ARCHIVE_FILTER_ONLY'
+  | 3
+
+export type SessionArchiveFilter__Output = typeof SessionArchiveFilter[keyof typeof SessionArchiveFilter]

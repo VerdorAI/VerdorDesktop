@@ -11,6 +11,10 @@ import {
   DEFAULT_PROVIDER_PRESETS,
   createUnimplementedResolveModelMetadataResponse,
   normalizeCheckHarnessCatalogUpdatesResponse,
+  archiveSettingsPatch,
+  type ArchiveRequest,
+  type ArchiveResponse,
+  type SessionArchiveSnapshot__Output,
   normalizeConfigSummaryResponse,
   normalizeCustomAcpProviderSummary,
   normalizeDeleteCustomAcpProviderResponse,
@@ -24,9 +28,11 @@ import {
   normalizeHarnessInfo,
   normalizeHarnessIsolationMode,
   normalizeLogoutHarnessResponse,
+  normalizeMcpServerSummary,
   normalizeModelProviderSummary,
   normalizePendingApproval,
   normalizeProviderPresetList,
+  normalizeReadSkillContentResponse,
   normalizeResolveModelMetadataResponse,
   normalizeSendSessionCommandResponse,
   normalizeSessionForkPoint,
@@ -56,6 +62,8 @@ import {
   type CustomAcpProviderSummary__Output,
   type DeleteCustomAcpProviderInput,
   type DeleteCustomAcpProviderResponse__Output,
+  type DeleteMcpServerInput,
+  type DeleteMcpServerResult,
   type DeleteModelProviderInput,
   type DeleteModelProviderResponse__Output,
   type DeleteProjectInput,
@@ -98,6 +106,7 @@ import {
   type ListTurnCheckpointsResponse__Output,
   type LogoutHarnessInput,
   type LogoutHarnessResponse__Output,
+  type McpServerSummaryDto,
   type MentionCandidate__Output,
   type ModelDefinitionInput,
   type ModelProviderSummary__Output,
@@ -108,10 +117,20 @@ import {
   type ProviderPreset__Output,
   type ReadExternalFileInput,
   type ReadExternalFileResult,
+  type ReadSkillContentInput,
+  type ReadSkillContentResponse__Output,
   type ReadWorkspaceFileInput,
   type ReadWorkspaceFileResult,
   type RegisteredRepo__Output,
+  type ApplyRepoNameInput,
+  type AddWorkspaceToSessionInput,
+  type AddWorkspaceToSessionResult,
+  type DeleteWorkspacePresetInput,
+  type SaveWorkspacePresetInput,
+  type WorkspacePreset__Output,
   type RegisterRepoInput,
+  type RegisterRepoResult,
+  type RepoNameSuggestion,
   type RemoveWorktreeInput,
   type ResolveModelMetadataInput,
   type ResolveModelMetadataResponse__Output,
@@ -121,6 +140,7 @@ import {
   type SessionSummary__Output,
   type SessionTagDefinition,
   type SessionTagDefinition__Output,
+  type SetMcpServerEnabledInput,
   type SetProviderAuthInput,
   type SetProviderAuthResponse__Output,
   type SkillInfo,
@@ -144,6 +164,7 @@ import {
   type UpdateSessionSkillsResult,
   type UpdateSettingsInput,
   type UpsertCustomAcpProviderInput,
+  type UpsertMcpServerInput,
   type UpsertModelProviderInput,
   type UpsertTagDefinitionInput,
   type WarmupHarnessInput,
@@ -257,7 +278,17 @@ export function normalizeConnectSessionSnapshot(
   raw: Partial<GetSessionSnapshotResponse__Output> | null | undefined,
 ): GetSessionSnapshotResponse__Output {
   const res = raw ?? {};
+  const recap = res.recap;
   return {
+    recap: recap ? {
+      throughTurnId: recap.throughTurnId ?? '',
+      throughSeq: String(recap.throughSeq ?? '0'),
+      generatedUnixMs: String(recap.generatedUnixMs ?? '0'),
+      partial: recap.partial === true,
+      done: recap.done ?? [],
+      next: recap.next ?? [],
+      blockers: recap.blockers ?? [],
+    } : null,
     session: res.session ? normalizeConnectSessionSummary(res.session) : null,
     messages: Array.isArray(res.messages) ? res.messages : [],
     deliveryQueue: normalizeDeliveryQueue(
@@ -399,6 +430,14 @@ export async function listSessionsViaConnect(
   workspaceRootOrInput: string | ListSessionsInput = '',
   projectId = '',
 ): Promise<SessionSummary__Output[]> {
+  return (await listSessionsPageViaConnect(endpoint, workspaceRootOrInput, projectId)).sessions;
+}
+
+export async function listSessionsPageViaConnect(
+  endpoint: ConnectEndpointConfig,
+  workspaceRootOrInput: string | ListSessionsInput,
+  projectId = '',
+): Promise<ArchiveResponse['list']> {
   const resolved =
     typeof workspaceRootOrInput === 'string'
       ? {
@@ -420,6 +459,8 @@ export async function listSessionsViaConnect(
 
   const body: Record<string, unknown> = {
     workspaceRoot: resolved.workspaceRoot,
+    ...(typeof workspaceRootOrInput !== 'string' && workspaceRootOrInput.archiveFilter !== undefined
+      ? { archiveFilter: workspaceRootOrInput.archiveFilter } : {}),
     includeSubsessions: resolved.includeSubsessions,
     ...(resolved.projectId ? { projectId: resolved.projectId } : {}),
     ...(resolved.parentSessionId ? { parentSessionId: resolved.parentSessionId } : {}),
@@ -429,11 +470,96 @@ export async function listSessionsViaConnect(
 
   const res = await invokeConnectUnary<
     Record<string, unknown>,
-    { sessions?: Partial<SessionSummary__Output>[] }
+    { sessions?: Partial<SessionSummary__Output>[]; total?: number; archiveSupported?: boolean; archive_supported?: boolean }
   >(endpoint, 'verdor.core.v1.SessionService', 'ListSessions', body);
-  return Array.isArray(res.sessions)
-    ? res.sessions.map((item) => normalizeConnectSessionSummary(item))
-    : [];
+  return {
+    sessions: Array.isArray(res.sessions) ? res.sessions.map(normalizeConnectSessionSummary) : [],
+    total: Number(res.total ?? 0),
+    archiveSupported: (res.archiveSupported ?? res.archive_supported) === true,
+  };
+}
+
+/** Connect JSON 省略零值和空集合；补齐归档审阅依赖的字段。 */
+function normalizeArchiveSnapshot(snapshot?: SessionArchiveSnapshot__Output | null) {
+  if (!snapshot) return null;
+  return {
+    sessionId: snapshot.sessionId ?? '',
+    archivedUnixMs: String(snapshot.archivedUnixMs ?? 0),
+    archiveReason: snapshot.archiveReason ?? '',
+    frozenTitle: snapshot.frozenTitle ?? '',
+    turnCount: snapshot.turnCount ?? 0,
+    messageCount: snapshot.messageCount ?? 0,
+    frozenLatestSeq: String(snapshot.frozenLatestSeq ?? 0),
+    lastAssistantExcerpt: snapshot.lastAssistantExcerpt ?? '',
+    frozenTags: snapshot.frozenTags ?? [],
+    archivedSubsessionCount: snapshot.archivedSubsessionCount ?? 0,
+    gitMounts: (snapshot.gitMounts ?? []).map((mount) => ({
+      ...mount,
+      patchBundleBytes: String(mount.patchBundleBytes ?? 0),
+      aheadCount: mount.aheadCount ?? 0,
+      behindCount: mount.behindCount ?? 0,
+      changedFiles: (mount.changedFiles ?? []).map((file) => ({
+        ...file, additions: file.additions ?? 0, deletions: file.deletions ?? 0,
+      })),
+      skippedLargeFiles: mount.skippedLargeFiles ?? [],
+      currentWorktreeState: mount.currentWorktreeState ?? 'ARCHIVE_WORKTREE_STATE_UNSPECIFIED',
+    })),
+  };
+}
+
+export async function archiveSessionViaConnect(
+  endpoint: ConnectEndpointConfig, req: ArchiveRequest['archive'],
+): Promise<ArchiveResponse['archive']> {
+  const res = await invokeConnectUnary<typeof req, Partial<ArchiveResponse['archive']>>(
+    endpoint, 'verdor.core.v1.SessionService', 'ArchiveSession', req,
+  );
+  return {
+    session: res.session ? normalizeSessionSummary(res.session) : null,
+    snapshot: normalizeArchiveSnapshot(res.snapshot),
+    worktreeReclaimed: res.worktreeReclaimed ?? false,
+    archivedSubsessionCount: res.archivedSubsessionCount ?? 0,
+  };
+}
+
+export async function unarchiveSessionViaConnect(
+  endpoint: ConnectEndpointConfig, req: ArchiveRequest['unarchive'],
+): Promise<ArchiveResponse['unarchive']> {
+  const res = await invokeConnectUnary<typeof req, Partial<ArchiveResponse['unarchive']>>(
+    endpoint, 'verdor.core.v1.SessionService', 'UnarchiveSession', req,
+  );
+  return {
+    session: res.session ? normalizeSessionSummary(res.session) : null,
+    appliedRecoveryMode: res.appliedRecoveryMode ?? 'ARCHIVE_RECOVERY_MODE_UNSPECIFIED',
+    recoveredWorktreePath: res.recoveredWorktreePath ?? '',
+    conflictFiles: res.conflictFiles ?? [],
+  };
+}
+
+export async function getSessionArchiveSnapshotViaConnect(
+  endpoint: ConnectEndpointConfig, req: ArchiveRequest['snapshot'],
+): Promise<ArchiveResponse['snapshot']> {
+  const res = await invokeConnectUnary<typeof req, Partial<ArchiveResponse['snapshot']>>(
+    endpoint, 'verdor.core.v1.SessionService', 'GetSessionArchiveSnapshot', req,
+  );
+  return {
+    snapshot: normalizeArchiveSnapshot(res.snapshot),
+    reclaimSupported: res.reclaimSupported === true,
+    committedPatches: res.committedPatches ?? {},
+    uncommittedPatches: res.uncommittedPatches ?? {},
+  };
+}
+
+export async function reclaimArchivedWorktreeViaConnect(
+  endpoint: ConnectEndpointConfig, req: ArchiveRequest['reclaim'],
+): Promise<ArchiveResponse['reclaim']> {
+  const res = await invokeConnectUnary<typeof req, Partial<ArchiveResponse['reclaim']>>(
+    endpoint, 'verdor.core.v1.SessionService', 'ReclaimArchivedWorktree', req,
+  );
+  return {
+    session: res.session ? normalizeSessionSummary(res.session) : null,
+    reclaimed: res.reclaimed ?? false,
+    freedWorktreeCount: String(res.freedWorktreeCount ?? 0),
+  };
 }
 
 /** 拉取指定会话的近期消息历史窗口与近期流事件快照，并对全部 `repeated` 与 `PendingApproval` 归一化。 @internal */
@@ -452,6 +578,16 @@ export async function getSessionSnapshotViaConnect(
     ...(recentMessageLimit > 0 ? { recentMessageLimit } : {}),
   });
   return normalizeConnectSessionSnapshot(res);
+}
+
+/** 仅清除回顾，不更改对话历史。 @internal */
+export async function clearSessionRecapViaConnect(
+  endpoint: ConnectEndpointConfig,
+  sessionId: string,
+): Promise<void> {
+  await invokeConnectUnary(endpoint, 'verdor.core.v1.SessionService', 'ClearSessionRecap', {
+    sessionId,
+  });
 }
 
 /** 按游标向前分页懒加载指定会话更早期的结构化历史消息。 @internal */
@@ -481,7 +617,17 @@ export async function deleteSessionViaConnect(
   endpoint: ConnectEndpointConfig,
   req: { sessionId: string; cleanupWorktree?: boolean; forceDirtyWorktree?: boolean },
 ): Promise<DeleteSessionResponse__Output> {
-  return invokeConnectUnary(endpoint, 'verdor.core.v1.SessionService', 'DeleteSession', req);
+  const res = await invokeConnectUnary<typeof req, Partial<DeleteSessionResponse__Output>>(
+    endpoint, 'verdor.core.v1.SessionService', 'DeleteSession', req,
+  );
+  return {
+    deleted: res.deleted ?? false,
+    worktreeRemoved: res.worktreeRemoved ?? false,
+    killedTaskCount: res.killedTaskCount ?? 0,
+    externalPurgeStatus: res.externalPurgeStatus ?? 'EXTERNAL_PURGE_STATUS_UNSPECIFIED',
+    purgedExternalCount: res.purgedExternalCount ?? 0,
+    queuedExternalCount: res.queuedExternalCount ?? 0,
+  };
 }
 
 /** 向远端会话发送控制或对话指令。 @internal */
@@ -928,6 +1074,32 @@ export async function listSkillsViaConnect(
   return normalizeConnectSkillList(res.skills);
 }
 
+/** 只读预览指定已发现技能的 `SKILL.md` 正文与参考资料清单。 @internal */
+export async function readSkillContentViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: ReadSkillContentInput,
+): Promise<ReadSkillContentResponse__Output> {
+  const res = await invokeConnectUnary<
+    {
+      workspaceRoot: string;
+      projectId?: string;
+      sessionId?: string;
+      name: string;
+      scope?: string;
+      resourcePath?: string;
+    },
+    Record<string, unknown>
+  >(endpoint, 'verdor.core.v1.WorkspaceService', 'ReadSkillContent', {
+    workspaceRoot: req.workspaceRoot ?? '',
+    ...(req.projectId ? { projectId: req.projectId } : {}),
+    ...(req.sessionId ? { sessionId: req.sessionId } : {}),
+    name: req.name,
+    ...(req.scope ? { scope: req.scope } : {}),
+    ...(req.resourcePath ? { resourcePath: req.resourcePath } : {}),
+  });
+  return normalizeReadSkillContentResponse(res);
+}
+
 /** 更新远端会话动态技能开关并返回最新生效快照。 @internal */
 export async function updateSessionSkillsViaConnect(
   endpoint: ConnectEndpointConfig,
@@ -1210,6 +1382,7 @@ export async function updateSettingsViaConnect(
     ...(req.updateChannel !== undefined ? { updateChannel: req.updateChannel } : {}),
     ...(req.mergeSteering !== undefined ? { mergeSteering: req.mergeSteering } : {}),
     ...(req.mergeFollowUp !== undefined ? { mergeFollowUp: req.mergeFollowUp } : {}),
+    ...archiveSettingsPatch(req),
     ...(req.maxRollbackCheckpoints !== undefined
       ? { maxRollbackCheckpoints: req.maxRollbackCheckpoints }
       : {}),
@@ -1483,6 +1656,97 @@ export async function deleteCustomAcpProviderViaConnect(
   return normalizeDeleteCustomAcpProviderResponse(res);
 }
 
+/** 列举远端节点全部 MCP 服务器实时连通态与工具摘要。 @internal */
+export async function listMcpServersViaConnect(
+  endpoint: ConnectEndpointConfig,
+): Promise<McpServerSummaryDto[]> {
+  const res = await invokeConnectUnary<
+    Record<string, never>,
+    { servers?: unknown[] }
+  >(endpoint, 'verdor.core.v1.ConfigService', 'ListMcpServers', {});
+  return Array.isArray(res.servers) ? res.servers.map(normalizeMcpServerSummary) : [];
+}
+
+/** 新增或局部更新远端自定义 MCP 服务器配置。 @internal */
+export async function upsertMcpServerViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: UpsertMcpServerInput,
+): Promise<McpServerSummaryDto> {
+  const res = await invokeConnectUnary<Record<string, unknown>, { server?: unknown }>(
+    endpoint,
+    'verdor.core.v1.ConfigService',
+    'UpsertMcpServer',
+    {
+      name: req.name.trim(),
+      transport: req.transport,
+      command: req.command ?? '',
+      args: req.args ? [...req.args] : [],
+      url: req.url ?? '',
+      env: req.env ? { ...req.env } : {},
+      unsetEnvKeys: req.unsetEnvKeys ? [...req.unsetEnvKeys] : [],
+      headers: req.headers ? { ...req.headers } : {},
+      unsetHeaderKeys: req.unsetHeaderKeys ? [...req.unsetHeaderKeys] : [],
+      enabled: req.enabled ?? true,
+    },
+  );
+  if (!res.server) {
+    throw new Error('UpsertMcpServer 返回空服务摘要');
+  }
+  return normalizeMcpServerSummary(res.server);
+}
+
+/** 删除远端自定义 MCP 服务器配置。 @internal */
+export async function deleteMcpServerViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: DeleteMcpServerInput,
+): Promise<DeleteMcpServerResult> {
+  const res = await invokeConnectUnary<
+    { name: string },
+    { deleted?: boolean; name?: string }
+  >(endpoint, 'verdor.core.v1.ConfigService', 'DeleteMcpServer', {
+    name: req.name.trim(),
+  });
+  return {
+    deleted: Boolean(res.deleted),
+    name: typeof res.name === 'string' && res.name ? res.name : req.name.trim(),
+  };
+}
+
+/** 启停远端自定义 MCP 服务器。 @internal */
+export async function setMcpServerEnabledViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: SetMcpServerEnabledInput,
+): Promise<McpServerSummaryDto> {
+  const res = await invokeConnectUnary<
+    { name: string; enabled: boolean },
+    { server?: unknown }
+  >(endpoint, 'verdor.core.v1.ConfigService', 'SetMcpServerEnabled', {
+    name: req.name.trim(),
+    enabled: Boolean(req.enabled),
+  });
+  if (!res.server) {
+    throw new Error('SetMcpServerEnabled 返回空服务摘要');
+  }
+  return normalizeMcpServerSummary(res.server);
+}
+
+/** 触发远端指定 MCP 服务器强制重连与工具重载。 @internal */
+export async function reconnectMcpServerViaConnect(
+  endpoint: ConnectEndpointConfig,
+  name: string,
+): Promise<McpServerSummaryDto> {
+  const res = await invokeConnectUnary<{ name: string }, { server?: unknown }>(
+    endpoint,
+    'verdor.core.v1.ConfigService',
+    'ReconnectMcpServer',
+    { name: name.trim() },
+  );
+  if (!res.server) {
+    throw new Error('ReconnectMcpServer 返回空服务摘要');
+  }
+  return normalizeMcpServerSummary(res.server);
+}
+
 /** 获取远端节点身份与公钥指纹摘要。 @internal */
 export async function getIdentityViaConnect(
   endpoint: ConnectEndpointConfig,
@@ -1505,15 +1769,101 @@ export async function getDiagnosticsViaConnect(
 export async function registerRepoViaConnect(
   endpoint: ConnectEndpointConfig,
   req: RegisterRepoInput,
-): Promise<RegisteredRepo__Output> {
-  const res = await invokeConnectUnary<RegisterRepoInput, { repo?: RegisteredRepo__Output }>(
+): Promise<RegisterRepoResult> {
+  const res = await invokeConnectUnary<
+    RegisterRepoInput,
+    { repo?: RegisteredRepo__Output; descriptionPending?: boolean }
+  >(
     endpoint,
     'verdor.core.v1.ProjectService',
     'RegisterRepo',
-    req,
+    req.description?.trim() ? { ...req, generateDescription: undefined } : req,
   );
   if (!res.repo) throw new Error('RegisterRepo 返回空仓库信息');
+  return { ...res.repo, descriptionPending: res.descriptionPending };
+}
+
+/** 请求项目名称建议，不写入。 @internal */
+export function suggestRepoNameViaConnect(
+  endpoint: ConnectEndpointConfig,
+  repoId: string,
+): Promise<RepoNameSuggestion> {
+  return invokeConnectUnary<{ repoId: string }, RepoNameSuggestion>(
+    endpoint, 'verdor.core.v1.ProjectService', 'SuggestRepoName', { repoId },
+  );
+}
+
+/** 只应用已确认的显示名称。 @internal */
+export async function applyRepoNameViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: ApplyRepoNameInput,
+): Promise<RegisteredRepo__Output> {
+  const res = await invokeConnectUnary<ApplyRepoNameInput, { repo?: RegisteredRepo__Output }>(
+    endpoint, 'verdor.core.v1.ProjectService', 'ApplyRepoName', req,
+  );
+  if (!res.repo) throw new Error('ApplyRepoName 返回空仓库信息');
   return res.repo;
+}
+
+/** 列举远端节点的工作区。 @internal */
+export async function listWorkspacePresetsViaConnect(
+  endpoint: ConnectEndpointConfig,
+): Promise<WorkspacePreset__Output[]> {
+  const res = await invokeConnectUnary<Record<string, never>, { presets?: WorkspacePreset__Output[] }>(
+    endpoint,
+    'verdor.core.v1.ProjectService',
+    'ListWorkspacePresets',
+    {},
+  );
+  return res.presets ?? [];
+}
+
+/** 按十进制字符串版本写入工作区。 @internal */
+export async function saveWorkspacePresetViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: SaveWorkspacePresetInput,
+): Promise<WorkspacePreset__Output> {
+  const res = await invokeConnectUnary<SaveWorkspacePresetInput, { preset?: WorkspacePreset__Output }>(
+    endpoint,
+    'verdor.core.v1.ProjectService',
+    'SaveWorkspacePreset',
+    req,
+  );
+  if (!res.preset) throw new Error('SaveWorkspacePreset 返回空工作区');
+  return res.preset;
+}
+
+/** 按版本删除工作区。 @internal */
+export async function deleteWorkspacePresetViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: DeleteWorkspacePresetInput,
+): Promise<boolean> {
+  const res = await invokeConnectUnary<DeleteWorkspacePresetInput, { deleted?: boolean }>(
+    endpoint,
+    'verdor.core.v1.ProjectService',
+    'DeleteWorkspacePreset',
+    req,
+  );
+  return Boolean(res.deleted);
+}
+
+/** 一次加入工作区，保留新增与已有成员各自的顺序。 @internal */
+export async function addWorkspaceToSessionViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: AddWorkspaceToSessionInput,
+): Promise<AddWorkspaceToSessionResult> {
+  const res = await invokeConnectUnary<AddWorkspaceToSessionInput, Partial<AddWorkspaceToSessionResult>>(
+    endpoint,
+    'verdor.core.v1.ProjectService',
+    'AddWorkspaceToSession',
+    req,
+  );
+  if (!res.project) throw new Error('AddWorkspaceToSession 返回空项目信息');
+  return {
+    project: res.project,
+    addedRepoIds: res.addedRepoIds ?? [],
+    existingRepoIds: res.existingRepoIds ?? [],
+  };
 }
 
 /** 列举远端节点已登记项目库条目。 @internal */
@@ -1600,6 +1950,17 @@ export async function getProjectViaConnect(
   return normalizeConnectProjectSummary(res.project);
 }
 
+export async function unarchiveProjectViaConnect(
+  endpoint: ConnectEndpointConfig,
+  projectId: string,
+): Promise<ProjectSummary__Output> {
+  const res = await invokeConnectUnary<{ projectId: string }, { project?: ProjectSummary__Output }>(
+    endpoint, 'verdor.core.v1.ProjectService', 'UnarchiveProject', { projectId },
+  );
+  if (!res.project) throw new Error(`UnarchiveProject 返回空项目信息 (${projectId})`);
+  return normalizeConnectProjectSummary(res.project);
+}
+
 /** 归档或删除远端节点指定虚拟项目。 @internal */
 export async function deleteProjectViaConnect(
   endpoint: ConnectEndpointConfig,
@@ -1618,6 +1979,7 @@ export async function deleteProjectViaConnect(
 function normalizeConnectProjectSummary(project: ProjectSummary__Output): ProjectSummary__Output {
   return {
     ...project,
+    archivedUnixMs: String(project.archivedUnixMs ?? 0),
     mounts: Array.isArray(project.mounts) ? project.mounts : [],
   };
 }

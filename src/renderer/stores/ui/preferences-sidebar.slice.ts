@@ -4,6 +4,11 @@
 
 import type { StateCreator } from 'zustand';
 import {
+  isTimelineDisplayMode,
+  isTimelineRecentCount,
+  resolveTimelinePreferences,
+} from '@shared/types/preferences';
+import {
   normalizeFontPreferences,
   sanitizeFontPreferenceValue,
   VALID_CODE_FONT_SCALES,
@@ -21,7 +26,11 @@ import {
   INITIAL_MARKDOWN_PRESET,
   INITIAL_MARKDOWN_SCALE,
   INITIAL_MARKDOWN_STREAMING_STYLE,
+  INITIAL_RUNNING_SEND_MODE,
   INITIAL_WEB_PREVIEW_ENABLED,
+  MARKET_DETAIL_WIDTH_DEFAULT,
+  MARKET_DETAIL_WIDTH_MAX,
+  MARKET_DETAIL_WIDTH_MIN,
   RIGHT_BASE_WIDTH_DEFAULT,
   RIGHT_BASE_WIDTH_MAX,
   RIGHT_MIN_WIDTH,
@@ -104,7 +113,7 @@ const VALID_SETTINGS_SECTIONS = new Set<SettingsSectionId>([
   'shortcuts',
   'models',
   'agents',
-  'extensions',
+  'instructions',
   'projects',
   'conversations',
   'devices',
@@ -129,6 +138,7 @@ export function normalizeSettingsSectionId(
 ): SettingsSectionId | null {
   if (!section) return null;
   if (section === 'fonts') return 'typography';
+  if (section === 'extensions') return 'instructions';
   if (section === 'harnesses') {
     if (
       focusRowId === 'settings-row-providers' ||
@@ -154,6 +164,20 @@ function inferExtensionsTabFromFocusRow(
 }
 
 // 偏好、侧栏、全局遮挡及系统动作集合。
+// 每次排队的是提交时的完整快照；失败后仍继续保存下一次有效选择。
+let timelineWrites = Promise.resolve();
+
+function persistTimelinePreferences(state: UiStoreState): void {
+  const { timelineDisplayMode, timelineRecentCount, pushToast } = state;
+  timelineWrites = timelineWrites.then(async () => {
+    try {
+      await getVerdorClient().updatePreferences({ timelineDisplayMode, timelineRecentCount });
+    } catch {
+      pushToast('本次已生效，未能保存到本机', 'warning');
+    }
+  });
+}
+
 type PreferencesSidebarActions = Pick<
   UiStoreState,
   | 'hydrateFromPreferences'
@@ -167,9 +191,14 @@ type PreferencesSidebarActions = Pick<
   | 'setMarkdownScale'
   | 'setMarkdownStreamingStyle'
   | 'setChatStageStyle'
+  | 'setTimelineDisplayMode'
+  | 'setTimelineRecentCount'
+  | 'setRunningSendMode'
+  | 'setRealtimeDeliveryEnabled'
   | 'setChatContentMaxWidthPx'
   | 'resetChatContentMaxWidthPx'
   | 'setChatContentWidthDraftPx'
+  | 'setMarketDetailWidthPx'
   | 'setFontPreference'
   | 'setCodeFontScale'
   | 'setCodeLigatures'
@@ -273,6 +302,10 @@ export const createPreferencesSidebarSlice: StateCreator<
         prefs.chatStageStyle === 'precision-workbench'
           ? prefs.chatStageStyle
           : INITIAL_CHAT_STAGE_STYLE;
+      const runningSendMode =
+        prefs.runningSendMode === 'steer' || prefs.runningSendMode === 'follow_up'
+          ? prefs.runningSendMode
+          : INITIAL_RUNNING_SEND_MODE;
       const fontPreferences = normalizeFontPreferences(prefs.fonts);
       const resolvedFonts = resolveFontState(fontPreferences, get().resolvedFonts);
       const nextState = {
@@ -287,6 +320,9 @@ export const createPreferencesSidebarSlice: StateCreator<
         markdownScale,
         markdownStreamingStyle,
         chatStageStyle,
+        ...resolveTimelinePreferences(prefs),
+        runningSendMode,
+        realtimeDeliveryEnabled: prefs.realtimeDeliveryEnabled === true,
         chatContentMaxWidthPx:
           typeof prefs.chatContentMaxWidthPx === 'number' &&
           Number.isFinite(prefs.chatContentMaxWidthPx)
@@ -295,6 +331,13 @@ export const createPreferencesSidebarSlice: StateCreator<
               )
             : null,
         chatContentWidthDraftPx: null,
+        marketDetailWidthPx:
+          typeof prefs.marketDetailWidthPx === 'number' &&
+          Number.isFinite(prefs.marketDetailWidthPx)
+            ? Math.round(
+                clamp(prefs.marketDetailWidthPx, MARKET_DETAIL_WIDTH_MIN, MARKET_DETAIL_WIDTH_MAX),
+              )
+            : MARKET_DETAIL_WIDTH_DEFAULT,
         fontPreferences,
         resolvedFonts,
         onboardingCompleted: Boolean(prefs.onboardingCompleted),
@@ -428,6 +471,18 @@ export const createPreferencesSidebarSlice: StateCreator<
       .catch(() => {});
   },
 
+  setRealtimeDeliveryEnabled: (realtimeDeliveryEnabled) => {
+    set({ realtimeDeliveryEnabled });
+    void getVerdorClient().updatePreferences({ realtimeDeliveryEnabled }).catch(() => {});
+  },
+
+  setRunningSendMode: (runningSendMode) => {
+    set({ runningSendMode });
+    void getVerdorClient()
+      .updatePreferences({ runningSendMode })
+      .catch(() => {});
+  },
+
   setMarkdownStreamingStyle: (markdownStreamingStyle) => {
     set({ markdownStreamingStyle });
     void getVerdorClient()
@@ -441,6 +496,18 @@ export const createPreferencesSidebarSlice: StateCreator<
     void getVerdorClient()
       .updatePreferences({ chatStageStyle })
       .catch(() => {});
+  },
+
+  setTimelineDisplayMode: (timelineDisplayMode) => {
+    if (!isTimelineDisplayMode(timelineDisplayMode) || get().timelineDisplayMode === timelineDisplayMode) return;
+    set({ timelineDisplayMode });
+    persistTimelinePreferences(get());
+  },
+
+  setTimelineRecentCount: (timelineRecentCount) => {
+    if (!isTimelineRecentCount(timelineRecentCount) || get().timelineRecentCount === timelineRecentCount) return;
+    set({ timelineRecentCount });
+    persistTimelinePreferences(get());
   },
 
   setChatContentMaxWidthPx: (widthPx) => {
@@ -472,6 +539,17 @@ export const createPreferencesSidebarSlice: StateCreator<
       return;
     }
     set({ chatContentWidthDraftPx: Math.round(widthPx) });
+  },
+
+  setMarketDetailWidthPx: (widthPx) => {
+    if (!Number.isFinite(widthPx)) return;
+    const marketDetailWidthPx = Math.round(
+      clamp(widthPx, MARKET_DETAIL_WIDTH_MIN, MARKET_DETAIL_WIDTH_MAX),
+    );
+    set({ marketDetailWidthPx });
+    void getVerdorClient()
+      .updatePreferences({ marketDetailWidthPx })
+      .catch(() => {});
   },
 
   setFontPreference: (domain, value) => {
@@ -726,8 +804,7 @@ export const createPreferencesSidebarSlice: StateCreator<
     set((prev) => {
       const normalized = normalizeSettingsSectionId(section, focusRowId);
       const nextSection = normalized ?? prev.settingsActiveSection;
-      const inferredTab =
-        nextSection === 'extensions' ? inferExtensionsTabFromFocusRow(focusRowId) : null;
+      const inferredTab = inferExtensionsTabFromFocusRow(focusRowId);
       return {
         settingsModalOpen: true,
         settingsActiveSection: nextSection,

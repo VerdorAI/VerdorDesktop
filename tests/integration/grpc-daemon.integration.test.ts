@@ -56,6 +56,18 @@ describe('VerdorDesktop v1 real VerdorDaemon 3-mode integration', () => {
     fs.mkdirSync(workspaceDir, { recursive: true });
     fs.writeFileSync(path.join(workspaceDir, 'README.md'), '# Verdor Integration Test\n');
 
+    // 离线 Pi 双模型目录，不读取开发机账号或向外部模型发送请求。
+    const agentDir = path.join(isolatedHome, '.pi', 'agent');
+    fs.mkdirSync(agentDir, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(path.join(agentDir, 'models.json'), JSON.stringify({
+      providers: {
+        'verdor-test': {
+          api: 'openai-completions', baseUrl: 'http://127.0.0.1:1/v1', apiKey: 'offline-test',
+          models: [{ id: 'test-a' }, { id: 'test-b' }],
+        },
+      },
+    }), { mode: 0o600 });
+
     directPort = await getFreeTcpPort();
 
     // 在隔离 HOME 下写入 0600 权限的 Direct TLS 配置以供 Mode 3 验证
@@ -96,6 +108,17 @@ describe('VerdorDesktop v1 real VerdorDaemon 3-mode integration', () => {
     expect(endpoint.daemon_epoch).toBeTruthy();
     persistentDaemonId = endpoint.daemon_id;
     persistentDaemonEpoch = endpoint.daemon_epoch;
+
+    // 独立准备 TLS 指纹，避免 Mode 3 依赖 Mode 1 的执行顺序。
+    const local = new ConnectionManager({ homeDir: isolatedHome, daemonBinaryPath: daemonBin });
+    try {
+      await local.connect({ mode: 'persistent', autoStart: false });
+      const identity = await local.getBridge().getIdentity();
+      expect(identity.directCertSha256).toMatch(/^[0-9a-f]{64}$/);
+      directCertSha256 = identity.directCertSha256;
+    } finally {
+      await local.disconnect();
+    }
   });
 
   afterAll(async () => {
@@ -128,17 +151,17 @@ describe('VerdorDesktop v1 real VerdorDaemon 3-mode integration', () => {
       const bridge = manager.getBridge();
       const harnesses = await bridge.listHarnesses(false);
       expect(harnesses.length).toBeGreaterThan(0);
-      const harnessIds = harnesses.map((h) => h.id);
-      expect(harnessIds).toEqual(expect.arrayContaining(['acp', 'antigravity', 'pi']));
-
-      // 提取 Direct TLS 证书 SHA-256 指纹供后续 Mode 3 固定指纹校验使用
-      const identity = await bridge.getIdentity();
-      expect(identity.directCertSha256).toMatch(/^[0-9a-f]{64}$/);
-      directCertSha256 = identity.directCertSha256;
+      // ACP 是协议类型，目录以具体 provider ID 注册。
+      expect(harnesses).toEqual(expect.arrayContaining([
+        expect.objectContaining({ kind: 'HARNESS_KIND_ACP', id: expect.stringMatching(/\S/) }),
+        expect.objectContaining({ id: 'antigravity' }),
+        expect.objectContaining({ id: 'pi', kind: 'HARNESS_KIND_PI', available: true }),
+      ]));
 
       const created = await bridge.createSession({
         workspaceRoot: workspaceDir,
         harnessKind: 'HARNESS_KIND_PI',
+        providerId: 'pi',
         title: 'Desktop Persistent Smoke Session',
         worktreeMode: 'WORKTREE_MODE_NONE',
       });
@@ -156,6 +179,20 @@ describe('VerdorDesktop v1 real VerdorDaemon 3-mode integration', () => {
         () => frames.find((f) => f.event === 'watchAttached') ?? null,
         5_000,
       );
+
+      const initial = frames.find((f) => f.watchAttached)?.watchAttached?.configOptions ?? [];
+      const model = initial.find((o) => o.category === 'model');
+      const choices = model?.choices.filter((c) => c.group === 'verdor-test') ?? [];
+      expect(choices.map((c) => c.value)).toEqual(expect.arrayContaining(['verdor-test/test-a', 'verdor-test/test-b']));
+      const next = choices.find((c) => c.value !== model?.currentValue)!;
+      await bridge.sendSessionCommand({
+        sessionId: created.sessionId,
+        setConfigOption: { optionId: 'model', value: next.value, isBool: false, boolValue: false },
+      });
+      const updated = await waitFor(() => frames
+        .flatMap((f) => f.configOptionsUpdated?.configOptions ?? [])
+        .find((o) => o.category === 'model' && o.currentValue === next.value) ?? null, 5_000);
+      expect(updated.choices.map((c) => c.value)).toEqual(expect.arrayContaining(choices.map((c) => c.value)));
 
       // 创建交互式终端并通过 PTY 回显标记串验证输入输出双向通道
       const term = await bridge.createUserTerminal({
@@ -185,6 +222,71 @@ describe('VerdorDesktop v1 real VerdorDaemon 3-mode integration', () => {
 
       await bridge.killBackgroundTask(term.taskId, true);
       await bridge.deleteSession({ sessionId: created.sessionId });
+    } finally {
+      await manager.disconnect();
+    }
+  });
+
+  it('archives a real Pi session and restores its original activity time', async () => {
+    const manager = new ConnectionManager({ homeDir: isolatedHome, daemonBinaryPath: daemonBin });
+    try {
+      await manager.connect({ mode: 'persistent', autoStart: false });
+      const bridge = manager.getBridge();
+      const session = await bridge.createSession({
+        harnessKind: 'HARNESS_KIND_PI', providerId: 'pi', workspaceRoot: workspaceDir,
+      });
+      const sessionId = session.sessionId;
+      const archived = await bridge.archiveSession({ sessionId });
+      expect(Number(archived.session?.archivedUnixMs)).toBeGreaterThan(0);
+      expect(archived.worktreeReclaimed).toBe(false);
+      expect((await bridge.listSessionsPage({})).sessions.some((s) => s.sessionId === sessionId)).toBe(false);
+      const history = await bridge.listSessionsPage({ archiveFilter: 'SESSION_ARCHIVE_FILTER_ONLY' });
+      expect(history.archiveSupported).toBe(true);
+      expect(history.sessions.some((s) => s.sessionId === sessionId)).toBe(true);
+      const snapshot = await bridge.getSessionArchiveSnapshot({ sessionId });
+      expect(snapshot.snapshot?.sessionId).toBe(sessionId);
+      const restored = await bridge.unarchiveSession({ sessionId });
+      expect(restored.session?.updatedUnixMs).toBe(archived.session?.updatedUnixMs);
+      expect(Number(restored.session?.archivedUnixMs)).toBe(0);
+      await bridge.deleteSession({ sessionId });
+    } finally {
+      await manager.disconnect();
+    }
+  });
+
+  it('workspace presets: mix overlapping groups and an outside project without changing existing mounts', async () => {
+    const manager = new ConnectionManager({ homeDir: isolatedHome, daemonBinaryPath: daemonBin });
+    try {
+      await manager.connect({ mode: 'persistent', autoStart: false });
+      const bridge = manager.getBridge();
+      const ids: string[] = [];
+      for (const displayName of ['Desktop', 'Daemon', 'Mobile', 'CLI']) {
+        const originRootPath = path.join(isolatedHome, displayName);
+        fs.mkdirSync(originRootPath);
+        ids.push((await bridge.registerRepo({ displayName, originRootPath })).repoId);
+      }
+      const first = await bridge.saveWorkspacePreset({
+        workspaceId: '', expectedRevision: '0', name: '桌面联调', repoIds: ids.slice(0, 2),
+      });
+      const second = await bridge.saveWorkspacePreset({
+        workspaceId: '', expectedRevision: '0', name: '移动联调', repoIds: ids.slice(1, 3),
+      });
+      expect(await bridge.listWorkspacePresets()).toHaveLength(2);
+      const session = await bridge.createSession({
+        harnessKind: 'HARNESS_KIND_PI', providerId: 'pi', repoIds: [...first.repoIds, ids[3]],
+      });
+      const request = {
+        sessionId: session.sessionId, expectedProjectId: session.projectId,
+        workspaceId: second.workspaceId, expectedRevision: second.revision,
+      };
+      const result = await bridge.addWorkspaceToSession(request);
+      expect(result.addedRepoIds).toEqual([ids[2]]);
+      expect(result.existingRepoIds).toEqual([ids[1]]);
+      expect((await bridge.addWorkspaceToSession(request)).addedRepoIds).toEqual([]);
+      await bridge.deleteWorkspacePreset({ workspaceId: first.workspaceId, expectedRevision: first.revision });
+      const project = await bridge.getProject(session.projectId);
+      expect(project.mounts.map((m) => m.repoId)).toEqual([ids[0], ids[1], ids[3], ids[2]]);
+      await bridge.deleteSession({ sessionId: session.sessionId });
     } finally {
       await manager.disconnect();
     }
@@ -283,6 +385,7 @@ describe('VerdorDesktop v1 real VerdorDaemon 3-mode integration', () => {
       const session = await bridge.createSession({
         workspaceRoot: workspaceDir,
         harnessKind: 'HARNESS_KIND_PI',
+        providerId: 'pi',
         title: 'Remote Direct TLS Session',
       });
 

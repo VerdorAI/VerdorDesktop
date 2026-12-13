@@ -247,11 +247,15 @@ export interface WorkspaceStoreState {
    * 目标根路径为空时直接清空 `gitStatus` 与 `worktrees` 而不发起远端请求；
    * 若已有旧快照或传入 `silent: true`，则后台静默刷新不触发 `loadingGit` 闪屏。
    */
-  loadWorkspaceGit: (workspaceRoot?: string, options?: { silent?: boolean }) => Promise<void>;
+  loadWorkspaceGit: (workspaceRoot?: string, options?: { silent?: boolean; background?: boolean }) => Promise<void>;
   /**
    * 防抖合并调度指定工作区的后台静默 Git 刷新（用于高频文件改动与回合结算）。
    */
-  scheduleWorkspaceGitRefresh: (workspaceRoot?: string, delayMs?: number) => void;
+  scheduleWorkspaceGitRefresh: (workspaceRoot?: string, delayMs?: number, options?: { background?: boolean }) => void;
+  /**
+   * 防抖合并调度指定工作区（或全部已监听活跃工作区）的目录树与检索缓存静默刷新（BUG 0050）。
+   */
+  scheduleWorkspaceFilesRefresh: (workspaceRoot?: string, delayMs?: number) => void;
   /**
    * 为指定工作区注册轻量化基础目录与 Git 元数据监听（独立于右侧栏是否展开）。
    */
@@ -395,6 +399,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
   const readVersions = new Map<string, number>();
   const watches = new Map<string, ReturnType<typeof setTimeout>>();
   const gitRefreshTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  const filesRefreshTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const gitInflight = new Map<string, Promise<void>>();
   const activeWatchedRoots = new Set<string>();
   const unsupportedWatchRoots = new Set<string>();
@@ -481,12 +486,50 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
     return dirs;
   };
 
+  const collectAutoSubdirWatchDirs = (safeRoot: string): string[] => {
+    const out: string[] = [];
+    const seen = new Set<string>();
+    const add = (dir: string) => {
+      if (!dir || dir === '.' || seen.has(dir)) return;
+      seen.add(dir);
+      out.push(dir);
+    };
+    // 1. 纳入当前 Git 变更文件所在父目录，确保活跃改动区域的新建/删改文件毫秒级感知。
+    const gs = get().gitStatusByRoot[safeRoot];
+    if (gs?.changes) {
+      for (const ch of gs.changes) {
+        const p = parentDirectory(ch.path);
+        if (p) add(p);
+        if (out.length >= 64) break;
+      }
+    }
+    // 2. 纳入根目录缓存中非忽略的直接一级子目录（上限 48 个），避免未展开子目录新建文件漏监听。
+    const rootEntries = get().directoryCache[workspaceCacheKey(safeRoot, '')];
+    if (rootEntries) {
+      let topCount = 0;
+      for (const entry of rootEntries) {
+        if (!entry.isDir || entry.isIgnored) continue;
+        if (entry.name === '.git' || entry.name === 'node_modules' || entry.name === 'target' || entry.name === 'dist' || entry.name === 'build') {
+          continue;
+        }
+        add(entry.path);
+        topCount += 1;
+        if (topCount >= 48) break;
+      }
+    }
+    return out;
+  };
+
   const scheduleWatchRegistration = (safeRoot: string, dirs: readonly string[]) => {
     clearTimeout(watches.get(safeRoot));
     if (unsupportedWatchRoots.has(safeRoot)) return;
     const epoch = generation;
     const relativeDirs = [
-      ...new Set([...dirs, ...collectOpenFileWatchDirs(safeRoot)].filter(Boolean)),
+      ...new Set([
+        ...dirs,
+        ...collectOpenFileWatchDirs(safeRoot),
+        ...collectAutoSubdirWatchDirs(safeRoot),
+      ].filter(Boolean)),
     ];
     watches.set(safeRoot, setTimeout(() => {
       watches.delete(safeRoot);
@@ -1063,7 +1106,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
     loadWorkspaceGit: async (workspaceRoot, options) => {
       const state = get();
       const targetRoot = sanitizeWorkspaceRpcRoot(workspaceRoot ?? state.gitTargetRoot ?? state.workspaceRoot);
-      const foreground = !state.gitTargetRoot || state.gitTargetRoot === targetRoot;
+      const foreground = !options?.background && (!state.gitTargetRoot || state.gitTargetRoot === targetRoot);
       if (!targetRoot) {
         set({ gitStatusRoot: '', gitStatus: null, worktrees: [], loadingGit: false, lastError: null });
         return;
@@ -1105,6 +1148,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         if (generation !== epoch) return;
         const statusCurrent = revision === version(gitVersions, targetRoot) && read === version(gitReads, targetRoot);
         const show = foreground && request === gitRequest;
+        let newlyChangedFileDirs: string[] = [];
         set((prev) => {
           const prevCached = prev.gitStatusByRoot[targetRoot];
           const nextStatus =
@@ -1113,6 +1157,29 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
                 ? prevCached
                 : status.value
               : undefined;
+          if (nextStatus && nextStatus !== prevCached) {
+            const prevPaths = new Set((prevCached?.changes ?? []).map((c) => c.path));
+            const nextPaths = new Set(nextStatus.changes.map((c) => c.path));
+            const dirSet = new Set<string>();
+            for (const p of nextPaths) {
+              if (!prevPaths.has(p)) {
+                let d = parentDirectory(p);
+                dirSet.add(d);
+                while (d.includes('/')) {
+                  d = parentDirectory(d);
+                  dirSet.add(d);
+                }
+                dirSet.add('');
+              }
+            }
+            for (const p of prevPaths) {
+              if (!nextPaths.has(p)) {
+                dirSet.add(parentDirectory(p));
+                dirSet.add('');
+              }
+            }
+            newlyChangedFileDirs = [...dirSet];
+          }
           return {
             ...(nextStatus !== undefined && {
               ...(prev.gitStatusRoot === targetRoot && { gitStatus: nextStatus }),
@@ -1128,6 +1195,26 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
             }),
           };
         });
+        // BUG 0050：Git 状态捕获到新增/删除文件时，同步重拉已缓存的父目录并失效搜索缓存，确保文件树与 Diff 同步及时。
+        if (newlyChangedFileDirs.length > 0 && typeof getVerdorClient().listDirectory === 'function') {
+          const rootPrefix = `${targetRoot}::`;
+          set((prev) => {
+            const hasMentions = Object.keys(prev.mentionsCache).some((k) => k.startsWith(rootPrefix));
+            if (!hasMentions) return prev;
+            return {
+              mentionsCache: Object.fromEntries(
+                Object.entries(prev.mentionsCache).filter(([k]) => !k.startsWith(rootPrefix)),
+              ),
+            };
+          });
+          const expandedSet = new Set(['', ...(get().expandedDirs[targetRoot] ?? [])]);
+          for (const dir of newlyChangedFileDirs) {
+            if (expandedSet.has(dir) || get().directoryCache[workspaceCacheKey(targetRoot, dir)]) {
+              void get().loadDirectory(targetRoot, dir, true, { force: true }).catch(() => {});
+            }
+          }
+          scheduleWatchRegistration(targetRoot, get().expandedDirs[targetRoot] ?? []);
+        }
       })().finally(() => {
         if (gitInflight.get(targetRoot) === task) gitInflight.delete(targetRoot);
       });
@@ -1135,7 +1222,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       return task;
     },
 
-    scheduleWorkspaceGitRefresh: (workspaceRoot, delayMs = 240) => {
+    scheduleWorkspaceGitRefresh: (workspaceRoot, delayMs = 240, options) => {
       const state = get();
       const targetRoot = sanitizeWorkspaceRpcRoot(workspaceRoot ?? state.gitTargetRoot ?? state.workspaceRoot);
       if (!targetRoot) return;
@@ -1147,10 +1234,36 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         if (generation !== epoch) return;
         const current = get();
         const activeRoot = current.gitTargetRoot || current.gitStatusRoot || current.workspaceRoot;
-        if (activeRoot && activeRoot !== targetRoot) return;
-        void current.loadWorkspaceGit(targetRoot, { silent: true });
+        const isBackground = Boolean(options?.background) || (Boolean(activeRoot) && activeRoot !== targetRoot);
+        if (isBackground && !activeWatchedRoots.has(targetRoot)) return;
+        void current.loadWorkspaceGit(targetRoot, { silent: true, background: isBackground });
       }, delayMs);
       gitRefreshTimers.set(targetRoot, timer);
+    },
+
+    scheduleWorkspaceFilesRefresh: (workspaceRoot, delayMs = 300) => {
+      const state = get();
+      const targets = workspaceRoot
+        ? [sanitizeWorkspaceRpcRoot(workspaceRoot)].filter(Boolean)
+        : [
+            ...new Set([
+              ...activeWatchedRoots,
+              sanitizeWorkspaceRpcRoot(state.workspaceRoot),
+              sanitizeWorkspaceRpcRoot(state.gitTargetRoot ?? ''),
+            ].filter(Boolean)),
+          ];
+      if (targets.length === 0) return;
+      const epoch = generation;
+      for (const targetRoot of targets) {
+        const existing = filesRefreshTimers.get(targetRoot);
+        if (existing) clearTimeout(existing);
+        const timer = setTimeout(() => {
+          if (filesRefreshTimers.get(targetRoot) === timer) filesRefreshTimers.delete(targetRoot);
+          if (generation !== epoch) return;
+          void get().revalidateWorkspaceFiles(targetRoot, []);
+        }, delayMs);
+        filesRefreshTimers.set(targetRoot, timer);
+      }
     },
 
     completeMention: async (workspaceRoot, query, limit = 20) => {
@@ -1404,6 +1517,8 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
           switchSessionActiveMount(session.sessionId, resolution.mountId);
         }
         set({ selectedFilePath: resolution.relativePath });
+        // BUG 0049：打开工作区文件时自动展开祖先目录并定位滚动右侧目录树。
+        expandAncestorsAndReveal(resolution.workspaceRoot, resolution.relativePath);
         ui.openFileTabInPane(paneIdx, resolution.workspaceRoot, resolution.relativePath);
         get().ensureWorkspaceWatch(resolution.workspaceRoot, { force: true });
       };
@@ -1693,9 +1808,14 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         }
         entries ??= mentionDirectoryEntries(safeRoot, dir, await get().completeMention(safeRoot, '', 300));
         if (current() && (options?.force || includeIgnored || !get().directoryCache[key] || filteredDirectories.has(key))) {
+          const hadRootBefore = dir === '' && Boolean(get().directoryCache[key]);
           if (includeIgnored) filteredDirectories.delete(key);
           else filteredDirectories.add(key);
           set((prev) => ({ directoryCache: { ...prev.directoryCache, [key]: entries } }));
+          // 首次加载根目录后自动将一级子目录纳入目录监听，消除未展开子目录新建文件的感知盲区（BUG 0050）。
+          if (dir === '' && !hadRootBefore && activeWatchedRoots.has(safeRoot)) {
+            scheduleWatchRegistration(safeRoot, get().expandedDirs[safeRoot] ?? []);
+          }
         }
         return includeIgnored ? entries : entries.filter((entry) => !entry.isIgnored);
       })().finally(() => {
@@ -1757,9 +1877,9 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         scheduleFilePreviewEviction();
         if (gitChanged) {
           invalidateDiffs(root);
-          // 仅前台活跃工作区走防抖 SWR 静默刷新；非活跃工作区失效旧缓存，切回时按需拉取。
-          if (foreground === root) {
-            get().scheduleWorkspaceGitRefresh(root, 240);
+          // 活跃工作区与多挂载监听中的仓库均走防抖 SWR 静默刷新；未监听的非活跃工作区失效旧缓存。
+          if (foreground === root || activeWatchedRoots.has(root)) {
+            get().scheduleWorkspaceGitRefresh(root, 240, { background: foreground !== root });
             // 纯 Git 变更时静默后台刷新已加载的目录条目以同步文件树上的 Git 徽标。
             if (!hasExplicitDirs) {
               const cachedDirs = Object.keys(get().directoryCache)
@@ -1780,9 +1900,13 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
               return { gitStatusByRoot: nextByRoot };
             });
           }
-        } else if (hasExplicitDirs && foreground === root && get().gitStatusByRoot[root]?.isGitRepo) {
+        } else if (
+          hasExplicitDirs &&
+          (foreground === root || activeWatchedRoots.has(root)) &&
+          get().gitStatusByRoot[root]?.isGitRepo
+        ) {
           // 兼容旧版 Daemon 或纯目录变动事件：不误删无关文件 Diff 缓存，仅防抖静默刷新 Git 状态。
-          get().scheduleWorkspaceGitRefresh(root, 320);
+          get().scheduleWorkspaceGitRefresh(root, 320, { background: foreground !== root });
         }
 
         // 若前台活跃工作区收到目录变更通知且命中当前已展开目录，立即后台拉取目录与已打开预览，消除二次渲染等待。
@@ -1959,6 +2083,8 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       watches.clear();
       for (const timer of gitRefreshTimers.values()) clearTimeout(timer);
       gitRefreshTimers.clear();
+      for (const timer of filesRefreshTimers.values()) clearTimeout(timer);
+      filesRefreshTimers.clear();
       gitInflight.clear();
       activeWatchedRoots.clear();
       unsupportedWatchRoots.clear();

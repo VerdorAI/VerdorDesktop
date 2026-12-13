@@ -6,6 +6,7 @@ import {
   createEmptySessionViewState,
   createRendererStreamBatcher,
   hydrateSessionSnapshot,
+  sanitizeGitCommandOutput,
   type SessionViewState,
   type ToolCallTimelineItem,
 } from '@/entities/timeline/index';
@@ -43,6 +44,109 @@ describe('entities/timeline activity verb, specialized Git events & diffStats', 
       expect(meta.git.commit.deletions).toBe(7);
     }
     expect(meta.diffStats).toEqual({ added: 42, removed: 7 });
+  });
+
+  it('0074 · 只归入首个提交的文件和统计，后续提交与发布记录保留在详情', () => {
+    const raw = [
+      ' 23 files changed, 300 insertions(+)',
+      '[master 934884b] fix: 修复发布工具',
+      ' 1 file changed, 6 insertions(+), 1 deletion(-)',
+      ' create mode 100644 action.yml',
+      '[master fb3029c] feat: 增加发布信息',
+      ' 9 files changed, 84 insertions(+)',
+      ' create mode 100644 internal/release_test.go',
+      '## master...origin/master [ahead 3]',
+      '## 发布说明',
+    ].join('\n');
+    const meta = classifyActivityStep('bash', JSON.stringify({ command: 'git commit -m fix && git commit -m feat' }), raw);
+    expect(meta.git).toMatchObject({ kind: 'git_commit', commit: {
+      shortHash: '934884b', filesChanged: 1, insertions: 6, deletions: 1,
+      changedFiles: [{ status: 'added', path: 'action.yml' }],
+    } });
+    const extra = sanitizeGitCommandOutput(raw, meta.git);
+    expect(extra).not.toContain('create mode 100644 action.yml');
+    expect(extra).toContain('23 files changed');
+    expect(extra).toContain('[master fb3029c]');
+    expect(extra).toContain('internal/release_test.go');
+    expect(extra).toContain('## 发布说明');
+  });
+
+  it('extracts real repo from cd/remote instead of virtual project hash and parses inline push progress', () => {
+    const rawOutput = [
+      'Command exited with code 0.',
+      '',
+      'Command output:',
+      '[master a48117f] docs(bugs/0042): 归档 SubSession YOLO 权限模式继承修复并更新台账',
+      ' 2 files changed, 63 insertions(+), 1 deletion(-)',
+      ' create mode 100644 bugs/archive/0042-kernel-subsession-yolo-permission-not-inherited.md',
+      'Enumerating objects: 10, done.',
+      'Counting objects:  10% (1/10)Counting objects:  50% (5/10)Counting objects: 100% (10/10), done.',
+      'Delta compression using up to 11 threads',
+      'Compressing objects:  33% (2/6)Compressing objects: 100% (6/6), done.',
+      'Writing objects:  50% (3/6)Writing objects: 100% (6/6), 5.56 KiB | 2.78 MiB/s, done.',
+      'Total 6 (delta 3), reused 0 (delta 0), pack-reused 0 (from 0)',
+      'remote: Resolving deltas:   0% (0/3)   remote: Resolving deltas: 100% (3/3), completed with 3 local objects.',
+      'To github.com:VerdorAI/VerdorDocument.git',
+      '   9955ef9..a48117f  master -> master',
+      'a48117f',
+    ].join('\n');
+
+    const meta = classifyActivityStep(
+      'run_command',
+      JSON.stringify({
+        CommandLine:
+          'cd /Users/xiaolfeng/ProgramProjects/Cooperate/VerdorAI/VerdorDocument && git add -A && git commit -m "docs(bugs/0042): 归档" && git push origin master && git rev-parse --short HEAD',
+        cwd: '/Users/xiaolfeng/.verdor/daemon/p/192a86474f3b68b1',
+      }),
+      rawOutput,
+      { repo: '192a86474f3b68b1', branch: 'master' },
+    );
+
+    expect(meta.verb).toBe('git_commit');
+    expect(meta.git?.kind).toBe('git_commit');
+    if (meta.git?.kind === 'git_commit') {
+      expect(meta.git.commit.repo).toBe('VerdorDocument');
+      expect(meta.git.commit.branch).toBe('master');
+      expect(meta.git.commit.shortHash).toBe('a48117f');
+      expect(meta.git.commit.filesChanged).toBe(2);
+      expect(meta.git.commit.insertions).toBe(63);
+      expect(meta.git.commit.deletions).toBe(1);
+      expect(meta.git.commit.changedFiles).toEqual([
+        {
+          status: 'added',
+          path: 'bugs/archive/0042-kernel-subsession-yolo-permission-not-inherited.md',
+        },
+      ]);
+      expect(meta.git.commit.inlinePush).toMatchObject({
+        remote: 'origin',
+        branch: 'master',
+        refRange: '9955ef9..a48117f',
+        overallPercent: 100,
+        transferSummary: '5.56 KiB · 2.78 MiB/s',
+      });
+      expect(meta.git.commit.inlinePush?.progressStages.map((s) => s.key)).toEqual([
+        'enumerating',
+        'counting',
+        'compressing',
+        'writing',
+        'resolving',
+      ]);
+    }
+    expect(sanitizeGitCommandOutput(rawOutput, meta.git)).toBe('');
+
+    // 运行期流式输出未完成时，提取中间阶段与最新百分比
+    const streamingMeta = classifyActivityStep(
+      'run_command',
+      JSON.stringify({
+        CommandLine: 'git -C /Users/dev/VerdorDaemon commit -m "fix" && git push origin master',
+      }),
+      '[master b123456] fix\nCounting objects: 100% (10/10), done.\nCompressing objects: 50% (3/6)',
+    );
+    if (streamingMeta.git?.kind === 'git_commit') {
+      expect(streamingMeta.git.commit.repo).toBe('VerdorDaemon');
+      expect(streamingMeta.git.commit.inlinePush?.overallPercent).toBe(33);
+      expect(streamingMeta.git.commit.inlinePush?.progressStages).toHaveLength(2);
+    }
   });
 
   it('classifies git_push with remote, branch, commitCount and commit list', () => {
@@ -307,11 +411,13 @@ describe('500fps textDelta micro-batch stress test (<= 65 flushes/s, 0 lost char
       pendingApprovals: [],
       recentEvents: [],
       hasMoreMessages: false,
+      recap: null,
       oldestMessageSeq: '1',
       externalSubagents: [],
       availableCommands: [],
       messages: [
         {
+          requestedModel: null,
           messageId: 'hist-1',
           sessionId: 'sess-stress',
           seq: '1',
@@ -321,6 +427,7 @@ describe('500fps textDelta micro-batch stress test (<= 65 flushes/s, 0 lost char
           blocks: [{ block: 'text', text: { text: '历史轮次消息' } }],
         },
         {
+          requestedModel: null,
           messageId: 'hist-2',
           sessionId: 'sess-stress',
           seq: '2',

@@ -11,6 +11,7 @@
  */
 
 import * as React from 'react';
+import { presentError } from '@/lib/presentError';
 import {
   AlertTriangle,
   ArrowUpCircle,
@@ -290,7 +291,9 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
     setMcpError(null);
     setMcpLoading(true);
     try {
-      const raw = await client.listMcpServers();
+      const raw = (await client.listMcpServers()) as
+        | McpServerItem[]
+        | { servers?: McpServerItem[] };
       if (mcpGenRef.current !== gen || activeNodeKeyRef.current !== expectedNodeKey) return;
       const list = Array.isArray(raw) ? raw : Array.isArray(raw?.servers) ? raw.servers : [];
       setMcpServers(list);
@@ -797,7 +800,7 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
                       查看详情
                     </summary>
                     <pre className="mt-1.5 max-h-20 select-all overflow-auto whitespace-pre-wrap break-all rounded-md border border-border bg-background/80 p-2 font-mono text-[11px]">
-                      {pluginError || pluginStoreError}
+                      {presentError(pluginError || pluginStoreError).message}
                     </pre>
                   </details>
                 </div>
@@ -888,7 +891,7 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
                                       最近运行异常 · 查看详情
                                     </summary>
                                     <pre className="mt-1 max-h-20 select-all overflow-auto whitespace-pre-wrap break-all rounded-md border border-border bg-card p-2 font-mono text-[11px] text-muted-foreground">
-                                      {plugin.lastError}
+                                      {presentError(plugin.lastError).message}
                                     </pre>
                                   </details>
                                 ) : null}
@@ -1074,7 +1077,7 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
                   查看详情
                 </summary>
                 <pre className="mt-1.5 max-h-20 select-all overflow-auto whitespace-pre-wrap break-all rounded-md border border-border bg-background/80 p-2 font-mono text-[11px]">
-                  {mcpError}
+                  {presentError(mcpError).message}
                 </pre>
               </details>
             </div>
@@ -1153,7 +1156,7 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
                           查看最近错误摘要
                         </summary>
                         <pre className="mt-1.5 max-h-20 select-all overflow-auto whitespace-pre-wrap break-all rounded-md border border-border bg-card p-2 font-mono text-[11px]">
-                          {server.lastError}
+                          {presentError(server.lastError).message}
                         </pre>
                       </details>
                     ) : null}
@@ -1226,7 +1229,7 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
                   查看详情
                 </summary>
                 <pre className="mt-1.5 max-h-20 select-all overflow-auto whitespace-pre-wrap break-all rounded-md border border-border bg-background/80 p-2 font-mono text-[11px]">
-                  {skillsError}
+                  {presentError(skillsError).message}
                 </pre>
               </details>
             </div>
@@ -1373,7 +1376,7 @@ export const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({ focusRowId
                   查看详情
                 </summary>
                 <pre className="mt-1.5 max-h-20 select-all overflow-auto whitespace-pre-wrap break-all rounded-md border border-border bg-background/80 p-2 font-mono text-[11px]">
-                  {instructionError}
+                  {presentError(instructionError).message}
                 </pre>
               </details>
             </div>

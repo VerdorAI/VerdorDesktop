@@ -13,6 +13,7 @@ import {
 import { cn } from '@/lib/utils';
 import { SheetContentLoading } from '../SheetContentLoading';
 import { useSheetExpandPhaseContext } from '../sheetExpandPhase';
+import { FileLoadError } from '../FileLoadError';
 import { useWorkspaceFile } from '../files/filePreview';
 import { getFileBasename, type EnrichedGitFile } from '../rightPaneUtils';
 import { gitFileId, gitStatusLetter, isGitConflict } from './gitChanges';
@@ -337,6 +338,7 @@ function GitDiffSection({ id, root, file, mode, collapsed, mountedInWindow, isAn
   const section = React.useRef<HTMLElement>(null);
   const bodyRef = React.useRef<HTMLDivElement>(null);
   const pointer = React.useRef<{ x: number; y: number } | undefined>(undefined);
+  const [attempt, setAttempt] = React.useState(0);
   const [error, setError] = React.useState<string | null>(null);
   const conflict = isGitConflict(file.status);
   const key = fileDiffKey(root, file.path, file.staged);
@@ -352,9 +354,9 @@ function GitDiffSection({ id, root, file, mode, collapsed, mountedInWindow, isAn
       useWorkspaceStore.getState().cancelQueuedFileDiff(root, filePath, staged);
       return;
     }
+    setError(null);
     if (diff && diff.source !== 'session_fallback') return;
     let current = true;
-    setError(null);
     void useWorkspaceStore
       .getState()
       .loadFileDiff(root, filePath, staged, { priority: isAnchor ? 'high' : 'normal' })
@@ -366,7 +368,7 @@ function GitDiffSection({ id, root, file, mode, collapsed, mountedInWindow, isAn
       current = false;
       useWorkspaceStore.getState().cancelQueuedFileDiff(root, filePath, staged);
     };
-  }, [root, filePath, staged, mountedInWindow, collapsed, isAnchor, Boolean(diff), file.diffPatch]);
+  }, [root, filePath, staged, mountedInWindow, collapsed, isAnchor, diff?.source, file.diffPatch, attempt]);
 
   // 记录已挂载正文高度，以便滚出活跃窗口卸载重型 DOM 时用精确占位高度防止滚动条跳动。
   React.useEffect(() => {
@@ -435,7 +437,7 @@ function GitDiffSection({ id, root, file, mode, collapsed, mountedInWindow, isAn
           />
         ) : (
           <div ref={bodyRef}>
-            {error ? <p className="p-3 text-xs text-destructive" role="alert">{error}</p>
+            {error !== null ? <FileLoadError operation="diff" message={error} onRetry={() => setAttempt((id) => id + 1)} />
               : diff?.isBinary ? <p className="m-2 rounded bg-muted/50 p-3 text-xs">不支持的文件属性 · 二进制文件</p>
               : diff || conflictText ? (
                 <>

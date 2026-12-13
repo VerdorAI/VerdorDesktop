@@ -158,6 +158,8 @@ export interface SessionStoreState {
   loadingOlderMessages: boolean;
   /** 是否正在发送会话控制或对话输入指令。 */
   sendingCommand: boolean;
+  /** 仅保存首条正文，不把本地消息写入服务端回合或快照。 */
+  firstMessageBySession: Record<string, { text: string; failed: boolean }>;
   /** 断流或重连快照同步通知横幅状态；无提示或已关闭时为 `null`。 */
   streamGapNotice: StreamGapNotice | null;
   /** 各会话 ID 对应的待处理权限审批计数映射表（与 `pendingApprovalIdsBySession` 保持严格一致）。 */
@@ -245,7 +247,7 @@ export interface SessionStoreState {
   /**
    * 创建新会话、记录最近工作区偏好并立即刷新列表与切换激活该会话。
    */
-  createSession: (input: CreateSessionInput) => Promise<SessionSummary__Output>;
+  createSession: (input: CreateSessionInput, firstMessage?: string) => Promise<SessionSummary__Output>;
   /**
    * 写入已就绪会话的冷启动引导记录，供路由接管后零闪烁渲染折叠摘要。
    */
@@ -264,6 +266,7 @@ export interface SessionStoreState {
   finalizeCreatedSession: (
     created: SessionSummary__Output,
     workspaceRootHint?: string,
+    firstMessage?: string,
   ) => Promise<SessionSummary__Output>;
   /**
    * 删除指定会话（可选清理关联 Worktree）；若恰好删除当前激活会话，子会话回退至父会话，顶层会话清理并回到默认新建对话空态。

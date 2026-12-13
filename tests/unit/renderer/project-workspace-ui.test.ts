@@ -25,6 +25,7 @@ vi.mock('zustand', async () => {
 
 import type { VerdorClient } from '@shared/contracts/desktop-api';
 import type {
+  GetConfigSummaryResponse__Output,
   PendingApproval__Output,
   ProjectMount__Output,
   RegisteredRepo__Output,
@@ -64,6 +65,7 @@ import { useWorkspaceStore } from '@/stores/workspace.store';
 
 const sampleRepos: RegisteredRepo__Output[] = [
   {
+    revision: '1',
     repoId: 'repo-daemon',
     displayName: 'VerdorDaemon',
     originRootPath: '/Users/demo/Projects/VerdorDaemon',
@@ -73,6 +75,7 @@ const sampleRepos: RegisteredRepo__Output[] = [
     updatedUnixMs: '2000',
   },
   {
+    revision: '1',
     repoId: 'repo-desktop',
     displayName: 'VerdorDesktop',
     originRootPath: '/Users/demo/Projects/VerdorDesktop',
@@ -115,6 +118,7 @@ afterEach(() => {
   useSessionStore.getState().reset();
   useWorkspaceStore.getState().reset();
   useUiStore.getState().reset();
+  useConnectionStore.getState().setConfigSummary(null);
   useConnectionStore.setState({ activeNodeId: 'local-default' });
 });
 
@@ -125,6 +129,31 @@ describe('Virtual Project Workspace UI components & route guards', () => {
     expect(validateSettingsSearch({ section: 'models' })).toEqual({ section: 'models' });
     expect(validateSettingsSearch({ section: 'diagnostics' })).toEqual({ section: 'diagnostics' });
     expect(validateSettingsSearch({ section: 'unknown' })).toEqual({});
+  });
+
+  it('自动描述仅在当前节点明确授权且模型可用时默认勾选，并告知发送材料和费用', () => {
+    setSimulatedRuntimeOverride('web');
+    useConnectionStore.setState({ activeNodeId: 'web-node' });
+    const render = () => renderToStaticMarkup(React.createElement(ProjectLibrarySettings));
+    const configure = (enabled: boolean, features: Record<string, boolean>, modelId = 'pro') => {
+      useConnectionStore.getState().setConfigSummary({
+        providers: [{ providerId: 'p', displayName: '测试服务', authConfigured: true, models: [{ id: 'pro' }] }],
+        bambooCapabilities: { enabled, providerId: 'p', modelId, features },
+      } as GetConfigSummaryResponse__Output);
+    };
+    configure(true, {});
+    expect(render()).not.toContain('自动生成描述');
+    configure(false, { project_description: true });
+    expect(render()).not.toContain('自动生成描述');
+    configure(true, { project_description: true }, 'removed');
+    expect(render()).not.toContain('自动生成描述');
+    configure(true, { project_description: true });
+    const html = render();
+    expect(html).toContain('自动生成描述');
+    expect(html).toMatch(/type="checkbox"[^>]*checked/);
+    expect(html).toContain('项目名称、标签和 README 开头发送给 测试服务 · pro，可能产生费用');
+    useConnectionStore.setState({ activeNodeId: 'another-node' });
+    expect(render()).not.toContain('自动生成描述');
   });
 
   it('ProjectLibrarySettings 在纯静态 Web 诚实隐藏原生选目录并渲染已登记清单与旧 Daemon 降级态', () => {
@@ -205,6 +234,24 @@ describe('Virtual Project Workspace UI components & route guards', () => {
     expect(html).not.toContain('a1b2c3d4e5f60708');
     // 强制 requiresApproval = true，禁止出现「本会话始终允许」
     expect(html).not.toContain('本会话始终允许');
+
+    // 0065：顶沿审批由外层统一着色，正文和挂载路径不再单独铺底或描边。
+    const rimHtml = renderToStaticMarkup(
+      React.createElement(ApprovalItem, {
+        approval: attachApproval,
+        variant: 'rim',
+        showConnector: false,
+        isPrimaryShortcutTarget: true,
+        onDecide: vi.fn(async () => {}),
+      }),
+    );
+    for (const slot of ['approval-panel', 'approval-origin-path']) {
+      const classes = rimHtml.match(new RegExp(`data-slot="${slot}" class="([^"]+)"`))?.[1];
+      expect(classes).toBeTruthy();
+      expect(classes).not.toMatch(/\b(bg-|border\b)/);
+    }
+    expect(rimHtml).toContain('允许挂载变更');
+    expect(rimHtml).toContain('拒绝');
 
     // 验证 switch_worktree 与 detach 语义标题
     const switchMeta = parseProjectMountApproval(
@@ -338,6 +385,9 @@ describe('Virtual Project Workspace UI components & route guards', () => {
           lastReadSeq: '0',
           pendingContextDeltaCount: 0,
           pinned: false,
+          archivedUnixMs: '0',
+          hasArchiveSnapshot: false,
+          archiveWorktreeState: 'ARCHIVE_WORKTREE_STATE_UNSPECIFIED',
           forkedFromSessionId: '',
           providerId: 'bamboo',
         },
@@ -357,6 +407,7 @@ describe('Virtual Project Workspace UI components & route guards', () => {
           displayName: '多仓',
           layoutMode: 'multi',
           projectionDir: '/Users/demo/.verdor/daemon/p/a1b2c3d4e5f60708',
+          archivedUnixMs: '0',
           mounts: [{ ...sampleMounts[0], status: 'missing' }],
           createdUnixMs: '1000',
           updatedUnixMs: '1000',

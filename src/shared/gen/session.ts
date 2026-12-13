@@ -12,9 +12,19 @@ export interface ProtoGrpcType {
   verdor: {
     core: {
       v1: {
+        AddWorkspaceToSessionRequest: MessageTypeDefinition
+        AddWorkspaceToSessionResponse: MessageTypeDefinition
+        ApplyRepoNameRequest: MessageTypeDefinition
+        ApplyRepoNameResponse: MessageTypeDefinition
         ApprovalDecisionKind: EnumTypeDefinition
         ApprovalRequestedEvent: MessageTypeDefinition
         ApprovalResolvedEvent: MessageTypeDefinition
+        ArchiveGitFileStat: MessageTypeDefinition
+        ArchiveGitMountSnapshot: MessageTypeDefinition
+        ArchiveRecoveryMode: EnumTypeDefinition
+        ArchiveSessionRequest: MessageTypeDefinition
+        ArchiveSessionResponse: MessageTypeDefinition
+        ArchiveWorktreeState: EnumTypeDefinition
         AttachProjectMountRequest: MessageTypeDefinition
         AttachProjectMountResponse: MessageTypeDefinition
         AttachmentContentBlock: MessageTypeDefinition
@@ -27,6 +37,8 @@ export interface ProtoGrpcType {
         CancelSubagentCommand: MessageTypeDefinition
         CheckpointFileChange: MessageTypeDefinition
         ClearQueueCommand: MessageTypeDefinition
+        ClearSessionRecapRequest: MessageTypeDefinition
+        ClearSessionRecapResponse: MessageTypeDefinition
         CommandAckStatus: EnumTypeDefinition
         CompactionUpdatedEvent: MessageTypeDefinition
         ConfigOptionsUpdatedEvent: MessageTypeDefinition
@@ -43,8 +55,11 @@ export interface ProtoGrpcType {
         DeleteSessionResponse: MessageTypeDefinition
         DeleteTagDefinitionRequest: MessageTypeDefinition
         DeleteTagDefinitionResponse: MessageTypeDefinition
+        DeleteWorkspacePresetRequest: MessageTypeDefinition
+        DeleteWorkspacePresetResponse: MessageTypeDefinition
         DetachProjectMountRequest: MessageTypeDefinition
         DetachProjectMountResponse: MessageTypeDefinition
+        ExternalPurgeStatus: EnumTypeDefinition
         ExternalSubagentSnapshot: MessageTypeDefinition
         FollowUpCommand: MessageTypeDefinition
         FollowUpCommittedEvent: MessageTypeDefinition
@@ -52,6 +67,8 @@ export interface ProtoGrpcType {
         ForkSessionResponse: MessageTypeDefinition
         GetProjectRequest: MessageTypeDefinition
         GetProjectResponse: MessageTypeDefinition
+        GetSessionArchiveSnapshotRequest: MessageTypeDefinition
+        GetSessionArchiveSnapshotResponse: MessageTypeDefinition
         GetSessionSnapshotRequest: MessageTypeDefinition
         GetSessionSnapshotResponse: MessageTypeDefinition
         GetTurnCheckpointDiffRequest: MessageTypeDefinition
@@ -84,6 +101,8 @@ export interface ProtoGrpcType {
         ListTagDefinitionsResponse: MessageTypeDefinition
         ListTurnCheckpointsRequest: MessageTypeDefinition
         ListTurnCheckpointsResponse: MessageTypeDefinition
+        ListWorkspacePresetsRequest: MessageTypeDefinition
+        ListWorkspacePresetsResponse: MessageTypeDefinition
         MessageRole: EnumTypeDefinition
         PathTranslateDirection: EnumTypeDefinition
         PendingApproval: MessageTypeDefinition
@@ -91,21 +110,29 @@ export interface ProtoGrpcType {
         ProjectService: SubtypeConstructor<typeof grpc.Client, _verdor_core_v1_ProjectServiceClient> & { service: _verdor_core_v1_ProjectServiceDefinition }
         ProjectSummary: MessageTypeDefinition
         QueueUpdatedEvent: MessageTypeDefinition
+        ReclaimArchivedWorktreeRequest: MessageTypeDefinition
+        ReclaimArchivedWorktreeResponse: MessageTypeDefinition
         RedoSessionRequest: MessageTypeDefinition
         RedoSessionResponse: MessageTypeDefinition
         RegisterRepoRequest: MessageTypeDefinition
         RegisterRepoResponse: MessageTypeDefinition
         RegisteredRepo: MessageTypeDefinition
+        RequestedModel: MessageTypeDefinition
         ResolveApprovalCommand: MessageTypeDefinition
         RollbackMode: EnumTypeDefinition
         RollbackSessionRequest: MessageTypeDefinition
         RollbackSessionResponse: MessageTypeDefinition
+        SaveWorkspacePresetRequest: MessageTypeDefinition
+        SaveWorkspacePresetResponse: MessageTypeDefinition
         SendSessionCommandRequest: MessageTypeDefinition
         SendSessionCommandResponse: MessageTypeDefinition
+        SessionArchiveFilter: EnumTypeDefinition
+        SessionArchiveSnapshot: MessageTypeDefinition
         SessionConfigChoice: MessageTypeDefinition
         SessionConfigOption: MessageTypeDefinition
         SessionForkPoint: MessageTypeDefinition
         SessionHeartbeatEvent: MessageTypeDefinition
+        SessionRecap: MessageTypeDefinition
         SessionRedoneEvent: MessageTypeDefinition
         SessionRolledBackEvent: MessageTypeDefinition
         SessionServerFrame: MessageTypeDefinition
@@ -124,6 +151,8 @@ export interface ProtoGrpcType {
         SubagentMessageEvent: MessageTypeDefinition
         SubagentUpdatedEvent: MessageTypeDefinition
         SubmitTurnCommand: MessageTypeDefinition
+        SuggestRepoNameRequest: MessageTypeDefinition
+        SuggestRepoNameResponse: MessageTypeDefinition
         SwitchMountWorktreeRequest: MessageTypeDefinition
         SwitchMountWorktreeResponse: MessageTypeDefinition
         SystemNoticeEvent: MessageTypeDefinition
@@ -147,6 +176,10 @@ export interface ProtoGrpcType {
         TurnCheckpointSummary: MessageTypeDefinition
         TurnSettledEvent: MessageTypeDefinition
         TurnStatus: EnumTypeDefinition
+        UnarchiveProjectRequest: MessageTypeDefinition
+        UnarchiveProjectResponse: MessageTypeDefinition
+        UnarchiveSessionRequest: MessageTypeDefinition
+        UnarchiveSessionResponse: MessageTypeDefinition
         UnregisterRepoRequest: MessageTypeDefinition
         UnregisterRepoResponse: MessageTypeDefinition
         UpdateRegisteredRepoRequest: MessageTypeDefinition
@@ -160,6 +193,7 @@ export interface ProtoGrpcType {
         UserTurnCommittedEvent: MessageTypeDefinition
         WatchAttachedEvent: MessageTypeDefinition
         WatchSessionRequest: MessageTypeDefinition
+        WorkspacePreset: MessageTypeDefinition
         WorktreeMode: EnumTypeDefinition
       }
     }

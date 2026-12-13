@@ -11,6 +11,7 @@
  */
 
 import * as React from 'react';
+import { presentError } from '@/lib/presentError';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -964,7 +965,7 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
             data-slot="hub-card-error"
             className="mt-3 rounded-lg border border-destructive/30 bg-destructive/8 px-3 py-2 text-[12px] text-destructive"
           >
-            {actionError}
+            {presentError(actionError).message}
           </div>
         ) : null}
 
@@ -1139,7 +1140,7 @@ export const HubAccountCard: React.FC<HubAccountCardProps> = ({
                       data-slot="hub-entry-error"
                       className="mt-3 rounded-lg border border-destructive/30 bg-destructive/8 px-3 py-2 text-[12px] text-destructive"
                     >
-                      {entryError}
+                      {presentError(entryError).message}
                     </div>
                   ) : null}
 

@@ -8,6 +8,7 @@
  */
 
 import * as React from 'react';
+import { ErrorMessage } from '@/components/common/ErrorMessage';
 import { Plus, Trash2, X } from 'lucide-react';
 import type { CustomAcpProviderSummary__Output } from '@shared/types/index';
 import { Button } from '@/components/ui/button';
@@ -190,7 +191,7 @@ export const CustomAcpProviderDialog: React.FC<CustomAcpProviderDialogProps> = (
               role="alert"
               className="rounded-lg border border-destructive/35 bg-destructive/8 px-3 py-2 text-[12px] text-destructive"
             >
-              {errorText}
+              <ErrorMessage error={errorText} />
             </div>
           ) : null}
 

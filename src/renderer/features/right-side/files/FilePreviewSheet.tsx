@@ -16,6 +16,7 @@ import { cn } from '@/lib/utils';
 import { useUiStore, type RightPaneState } from '@/stores/ui.store';
 import { fileDiffKey, useWorkspaceStore } from '@/stores/workspace.store';
 import { dirnameExternalPath } from '@/stores/workspace/pathResolver';
+import { FileLoadError } from '../FileLoadError';
 import { SheetContentLoading } from '../SheetContentLoading';
 import { useSheetExpandPhaseContext } from '../sheetExpandPhase';
 import { getFilePreviewKind, useWorkspaceFile } from './filePreview';
@@ -60,7 +61,7 @@ export function FilePreviewSheet({
   const isMarkdownRender = currentMode === 'render' && kind === 'markdown';
   const loadingVariant = currentMode === 'diff' ? 'diff' : isMarkdownRender ? 'document' : 'code';
 
-  const { preview, unsupported, error, appending, loadNext } = useWorkspaceFile(
+  const { preview, unsupported, error, appending, loadNext, retry } = useWorkspaceFile(
     root,
     currentMode !== 'diff' ? path : null,
     image,
@@ -69,6 +70,7 @@ export function FilePreviewSheet({
   const diff = useWorkspaceStore((state) =>
     isExternal ? undefined : state.fileDiffCache[fileDiffKey(root, path, staged)],
   );
+  const [diffAttempt, setDiffAttempt] = React.useState(0);
   const [diffError, setDiffError] = React.useState<string | null>(null);
   const [actualSize, setActualSize] = React.useState(false);
   const [dimensions, setDimensions] = React.useState('');
@@ -146,7 +148,7 @@ export function FilePreviewSheet({
       if (!cancelled) setDiffError(String(err));
     });
     return () => { cancelled = true; };
-  }, [root, path, staged, isExternal, currentMode, diff]);
+  }, [root, path, staged, isExternal, currentMode, diff, diffAttempt]);
 
   const handleSelectHeading = React.useCallback((heading: TocHeading) => {
     setActiveHeadingState({ key: docKey, id: heading.id });
@@ -249,14 +251,14 @@ export function FilePreviewSheet({
             label={currentMode === 'diff' ? '正在读取差异…' : '正在读取文件…'}
           />
         ) : currentMode === 'diff' ? (
-          diffError ? <p role="alert" className="p-3 text-sm text-destructive">{diffError}</p>
+          diffError !== null && !diff ? <FileLoadError operation="diff" message={diffError} onRetry={() => setDiffAttempt((id) => id + 1)} />
             : !diff ? <SheetContentLoading variant="diff" label="正在读取差异…" />
             : diff.isBinary ? <p className="p-3 text-sm">不支持的文件属性 · 二进制文件</p>
             : <><DiffViewer filePath={path} diff={diff.unifiedDiff} hideHeader />
               {diff.truncated && <p className="p-3 text-xs text-muted-foreground">差异已截断</p>}</>
         ) : (
           <>
-            {error && <p role="alert" className="p-3 text-sm text-destructive">{error}</p>}
+            {error && !error.append && <FileLoadError operation="preview" message={error.message} onRetry={retry} />}
             {!preview && !error && (
               unsupported ? (
                 <p className="p-3 text-sm text-muted-foreground">
@@ -303,7 +305,8 @@ export function FilePreviewSheet({
                 className="rounded-none border-0"
                 onQuoteLines={handleQuoteCodeLines} />
             ))}
-            {preview?.truncated && !preview.isBinary && <button type="button" className="m-3 rounded border border-border px-3 py-1.5 text-xs hover:bg-accent"
+            {error?.append && <FileLoadError operation="append" message={error.message} onRetry={retry} />}
+            {!error && preview?.truncated && !preview.isBinary && <button type="button" className="m-3 rounded border border-border px-3 py-1.5 text-xs hover:bg-accent"
               disabled={appending} onClick={() => void loadNext()}>
               {appending ? '正在读取…' : '继续加载后续 256 KiB'}
             </button>}

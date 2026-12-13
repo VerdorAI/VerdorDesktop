@@ -5,6 +5,8 @@
  * 本模块仅包含纯 TypeScript 类型与接口定义，不引入任何 Node、Electron 或 DOM 运行时。
  */
 
+import type { MarketPluginOriginDto } from './market';
+
 // ==============================
 // 插件运行态、来源与视觉语义枚举类型
 // ==============================
@@ -164,6 +166,8 @@ export interface PluginInfoDto {
   readonly iconAssetPath?: string;
   /** 可选：外部导入插件的来源追踪摘要。 */
   readonly origin?: ImportedPluginOriginDto;
+  /** 可选：通过 VerdorPlugins 市场安装的来源锁摘要（`.verdor-market.json`）。 */
+  readonly marketOrigin?: MarketPluginOriginDto;
 }
 
 /** 外部导入插件的来源追踪信息。 */

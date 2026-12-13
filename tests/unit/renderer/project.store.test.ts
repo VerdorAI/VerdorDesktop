@@ -17,10 +17,12 @@ import {
   useProjectStore,
 } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
+import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 
 function makeRepo(overrides: Partial<RegisteredRepo__Output> & { repoId: string }): RegisteredRepo__Output {
   return {
+    revision: overrides.revision ?? '1',
     repoId: overrides.repoId,
     displayName: overrides.displayName ?? overrides.repoId,
     originRootPath: overrides.originRootPath ?? `/work/${overrides.repoId}`,
@@ -56,6 +58,7 @@ function makeProject(
     layoutMode:
       overrides.layoutMode ?? (mounts.length === 0 ? 'empty' : mounts.length === 1 ? 'single' : 'multi'),
     projectionDir: overrides.projectionDir ?? `/Users/demo/.verdor/daemon/p/${overrides.projectHash ?? 'a1b2c3d4e5f60708'}`,
+    archivedUnixMs: overrides.archivedUnixMs ?? '0',
     mounts,
     createdUnixMs: overrides.createdUnixMs ?? '1000',
     updatedUnixMs: overrides.updatedUnixMs ?? '1000',
@@ -97,6 +100,9 @@ function makeSession(
     lastReadSeq: overrides.lastReadSeq ?? '0',
     pendingContextDeltaCount: overrides.pendingContextDeltaCount ?? 0,
     pinned: overrides.pinned ?? false,
+    archivedUnixMs: overrides.archivedUnixMs ?? '0',
+    hasArchiveSnapshot: overrides.hasArchiveSnapshot ?? false,
+    archiveWorktreeState: overrides.archiveWorktreeState ?? 'ARCHIVE_WORKTREE_STATE_UNSPECIFIED',
     forkedFromSessionId: overrides.forkedFromSessionId ?? '',
     providerId: overrides.providerId ?? '',
   };
@@ -321,18 +327,83 @@ describe('project.store: 项目库 CRUD、拓扑同步、多挂载切换与降�
     expect(singleFormatted.fullPath).toBe('/work/VerdorDaemon/internal/project/manager.go');
     expect(singleFormatted.fullPath).not.toContain('/p/a1b2c3d4e5f60708');
 
-    // 多挂载：展示 [<mount_alias>] <rel_path>
+    // 多挂载：标签与相对路径分离。
     const multiFormatted = formatProjectPathDisplay(
       '/work/VerdorDesktop/src/renderer/stores/project.store.ts',
       multiSession,
       { 'p-multi': multiProject },
     );
-    expect(multiFormatted.displayPath).toBe('[VerdorDesktop] src/renderer/stores/project.store.ts');
+    expect(multiFormatted.mountAlias).toBe('VerdorDesktop');
+    expect(multiFormatted.displayPath).toBe('src/renderer/stores/project.store.ts');
+    expect(singleFormatted.mountAlias).toBeUndefined();
+    const nested = makeMount({
+      ...mountB,
+      originRootPath: '/work/VerdorDaemon/sub',
+      activeTargetPath: '/work/branch',
+    });
+    for (const mounts of [[mountA, nested], [nested, mountA]]) {
+      const format = (path: string) => formatProjectPathDisplay(path, multiSession, {
+        'p-multi': { ...multiProject, mounts },
+      });
+      for (const root of ['/work/VerdorDaemon/sub', '/work/branch', 'VerdorDesktop',
+        '/Users/demo/.verdor/daemon/p/abcde/VerdorDesktop']) {
+        expect(format(`${root}/[doc].md`)).toMatchObject({
+          mountAlias: 'VerdorDesktop', displayPath: '[doc].md',
+          fullPath: `${root === '/work/VerdorDaemon/sub' ? root : '/work/branch'}/[doc].md`,
+        });
+      }
+      for (const other of ['[doc].md', 'src/unknown.ts', '/external/test.ts']) {
+        expect(format(other).mountAlias).toBeUndefined();
+      }
+    }
     expect(multiFormatted.fullPath).toBe('/work/VerdorDesktop/src/renderer/stores/project.store.ts');
   });
 
+  it.each([
+    ['1', 1], // 仍为登记版本，提示可手写
+    ['3', 0], // 已经手写再清空，静默丢弃旧任务
+  ] as const)('描述未生成时对照登记版本，当前版本 %s', async (revision, count) => {
+    const repo = makeRepo({ repoId: 'r1' });
+    const pushToast = vi.spyOn(useUiStore.getState(), 'pushToast').mockReturnValue('toast-id');
+    installClient({
+      registerRepo: async () => ({ ...repo, descriptionPending: true }),
+      listRegisteredRepos: async () => [{ ...repo, revision }],
+    });
+    const store = useProjectStore.getState();
+    await store.registerRepo({ originRootPath: '/work/r1', generateDescription: true });
+    await store.loadRegisteredRepos();
+    store.handleNotice({
+      payload: 'repoDescription', repoDescription: { repoId: 'r1', updated: false },
+      noticeId: '1', timestampUnixMs: '2',
+    });
+    await vi.waitFor(() => expect(useProjectStore.getState().loadingRepos).toBe(false));
+    expect(pushToast).toHaveBeenCalledTimes(count);
+    expect(useProjectStore.getState().registeredRepos).toEqual([{ ...repo, revision }]);
+  });
+
+  it('描述完成通知只刷新项目库，不重复登记或写回旧描述', async () => {
+    const repo = makeRepo({ repoId: 'r1' });
+    const completed = { ...repo, revision: '2', description: '生成的简介' };
+    const registerRepo = vi.fn(async () => ({ ...repo, descriptionPending: true }));
+    const listRegisteredRepos = vi.fn(async () => [completed]);
+    const updateRegisteredRepo = vi.fn();
+    installClient({ registerRepo, listRegisteredRepos, updateRegisteredRepo });
+    const store = useProjectStore.getState();
+    expect(await store.registerRepo({ originRootPath: '/work/r1', generateDescription: true }))
+      .toMatchObject({ descriptionPending: true });
+    expect(useProjectStore.getState().registeredRepos).toEqual([repo]);
+    store.handleNotice({
+      payload: 'repoDescription', repoDescription: { repoId: 'r1', updated: true },
+      noticeId: '1', timestampUnixMs: '2',
+    });
+    await vi.waitFor(() => expect(useProjectStore.getState().registeredRepos).toEqual([completed]));
+    expect(registerRepo).toHaveBeenCalledTimes(1);
+    expect(updateRegisteredRepo).not.toHaveBeenCalled();
+  });
+
   it('纯静态 WebConnectAdapter 转发 ProjectService RPC 并归一化 snake_case project_topology_changed 通知帧', async () => {
-    const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
+    const requests: Record<string, unknown>[] = [];
+    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url.endsWith('/verdor.core.v1.NodeService/Handshake')) {
         return new Response(JSON.stringify({ daemonId: 'd-1', version: '1.0.0' }), { status: 200 });
@@ -347,6 +418,17 @@ describe('project.store: 项目库 CRUD、拓扑同步、多挂载切换与降�
           }),
           { status: 200 },
         );
+      }
+      if (url.includes('/verdor.core.v1.ProjectService/')) {
+        const body = JSON.parse(String(init?.body));
+        requests.push(body);
+        if (url.endsWith('/SuggestRepoName')) {
+          return Response.json({ suggestedName: '新候选', revision: '9007199254740993' });
+        }
+        return Response.json({
+          repo: makeRepo({ repoId: 'web-r1', displayName: body.displayName }),
+          descriptionPending: Boolean(body.generateDescription),
+        });
       }
       return new Response('{}', { status: 200 });
     });
@@ -365,6 +447,27 @@ describe('project.store: 项目库 CRUD、拓扑同步、多挂载切换与降�
     expect(repos).toHaveLength(1);
     expect(repos[0].displayName).toBe('WebRepo');
 
+    const repoId = 'web-r1';
+    const { suggestedName, revision } = await adapter.project.suggestRepoName(repoId);
+    expect(suggestedName).toBe('新候选');
+    expect(requests).toEqual([{ repoId }]);
+    const change = { repoId, expectedRevision: revision, displayName: '确认后的名称' };
+    await adapter.project.applyRepoName(change);
+    await adapter.project.applyRepoName({ ...change, proposalId: 'chat-proposal' });
+    await adapter.project.updateRegisteredRepo({ ...change, description: '手写' });
+    expect(requests.slice(1)).toEqual([
+      change, { ...change, proposalId: 'chat-proposal' }, { ...change, description: '手写' },
+    ]);
+    expect(requests[1].expectedRevision).toBe('9007199254740993');
+    const originRootPath = '/work/web-r1';
+    await adapter.project.registerRepo({ originRootPath });
+    await adapter.project.registerRepo({ originRootPath, description: '手写', generateDescription: true });
+    const pending = await adapter.project.registerRepo({ originRootPath, generateDescription: true });
+    expect(pending.descriptionPending).toBe(true);
+    expect(requests.slice(4)).toEqual([
+      { originRootPath }, { originRootPath, description: '手写' }, { originRootPath, generateDescription: true },
+    ]);
+
     const received: unknown[] = [];
     const unsub = adapter.onNotice((frame) => received.push(frame));
     adapter.ingestNoticeFrame({
@@ -380,10 +483,14 @@ describe('project.store: 项目库 CRUD、拓扑同步、多挂载切换与降�
         layout_mode: 'single',
       },
     });
+    adapter.ingestNoticeFrame({ repo_description: { repo_id: repoId, updated: true } });
+    adapter.ingestNoticeFrame({ repoDescription: { repoId } });
     unsub();
     adapter.dispose();
 
-    expect(received).toHaveLength(1);
+    expect(received).toHaveLength(3);
+    expect(received[1]).toMatchObject({ payload: 'repoDescription', repoDescription: { repoId, updated: true } });
+    expect(received[2]).toMatchObject({ payload: 'repoDescription', repoDescription: { repoId, updated: false } });
     expect(received[0]).toMatchObject({
       noticeId: '42',
       payload: 'projectTopologyChanged',

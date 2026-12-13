@@ -186,6 +186,9 @@ function makeSession(overrides: Partial<SessionSummary__Output> = {}): SessionSu
     lastReadSeq: '10',
     pendingContextDeltaCount: 0,
     pinned: false,
+    archivedUnixMs: '0',
+    hasArchiveSnapshot: false,
+    archiveWorktreeState: 'ARCHIVE_WORKTREE_STATE_UNSPECIFIED',
     forkedFromSessionId: '',
     providerId: '',
     ...overrides,
@@ -456,6 +459,166 @@ describe('DESIGN.md §8 workbench UI refinements', () => {
     expect(html).toContain('3 个文件');
     expect(html).toContain('+48');
     expect(html).toContain('-12');
+  });
+
+  it('0074 · 附加输出默认只显示摘要，变更文件可展开，失败原因保持可见', () => {
+    const item = makeToolNode('commit-details', 'bash', {
+      output: ['action.yml | 7 +-', '## master...origin/master [ahead 3]', '934884b fix: 发布', '发布日志正文'].join('\n'),
+      gitEvent: { kind: 'git_commit', commit: {
+        summary: 'fix: 发布', hash: '934884b', shortHash: '934884b',
+        changedFiles: ['a', 'b', 'c', 'd'].map((path) => ({ path, status: 'added' as const })),
+      } },
+    });
+    const render = (isError: boolean) => renderToStaticMarkup(
+      <GitTimelineItem item={{ ...item, isError }} gitEvent={item.gitEvent!} showConnector={false} enterDelayMs={null} />,
+    );
+    const html = render(false);
+    expect(html).toContain('另有 1 个变更文件');
+    expect(html).toContain('查看命令输出');
+    expect(html).toContain('领先远端 3 个提交');
+    expect(html).toContain('1 行文件统计');
+    expect(html).toContain('1 条提交记录');
+    expect(html).not.toContain('发布日志正文');
+    expect(render(true)).toContain('发布日志正文');
+  });
+
+  it('§8.2b: GitTimelineItem renders inline push progress bar, changed files and omits raw command wrapper noise', () => {
+    const commitWithPush = makeToolNode('git-push-1', 'run_command', {
+      status: 'completed',
+      output: [
+        'Command exited with code 0.',
+        'Command output:',
+        '[master a48117f] docs(bugs/0042): 归档记录',
+        ' 2 files changed, 63 insertions(+), 1 deletion(-)',
+        'Counting objects: 10% (1/10)Counting objects: 100% (10/10), done.',
+        'Compressing objects: 100% (6/6), done.',
+        'Writing objects: 100% (6/6), 5.56 KiB | 2.78 MiB/s, done.',
+        'To github.com:VerdorAI/VerdorDocument.git',
+        '   9955ef9..a48117f  master -> master',
+        '## master...origin/master',
+        'a48117f',
+      ].join('\n'),
+      gitEvent: {
+        kind: 'git_commit',
+        commit: {
+          hash: 'a48117f',
+          shortHash: 'a48117f',
+          summary: 'docs(bugs/0042): 归档记录',
+          repo: 'VerdorDocument',
+          branch: 'master',
+          filesChanged: 2,
+          insertions: 63,
+          deletions: 1,
+          changedFiles: [
+            { status: 'added', path: 'bugs/archive/0042-kernel-subsession-yolo-permission-not-inherited.md' },
+          ],
+          inlinePush: {
+            remote: 'origin',
+            branch: 'master',
+            refRange: '9955ef9..a48117f',
+            overallPercent: 100,
+            transferSummary: '5.56 KiB · 2.78 MiB/s',
+            progressStages: [
+              { key: 'counting', label: '统计对象', current: 10, total: 10, percent: 100, done: true },
+              { key: 'compressing', label: '压缩对象', current: 6, total: 6, percent: 100, done: true },
+              { key: 'writing', label: '上传对象', current: 6, total: 6, percent: 100, done: true },
+            ],
+          },
+        },
+      },
+    });
+
+    const completedHtml = renderToStaticMarkup(
+      <GitTimelineItem
+        item={commitWithPush}
+        gitEvent={commitWithPush.gitEvent!}
+        showConnector={false}
+        enterDelayMs={null}
+      />,
+    );
+
+    expect(completedHtml).toContain('data-slot="git-progress-card"');
+    expect(completedHtml).toContain('data-slot="git-progress-fill"');
+    expect(completedHtml).toContain('data-slot="git-changed-files"');
+    expect(completedHtml).toContain('role="progressbar"');
+    expect(completedHtml).toContain('aria-valuenow="100"');
+    expect(completedHtml).toContain('VerdorDocument');
+    expect(completedHtml).toContain('已推送至 origin/master');
+    expect(completedHtml).toContain('9955ef9..a48117f');
+    expect(completedHtml).toContain('5.56 KiB · 2.78 MiB/s');
+    expect(completedHtml).not.toContain('Command exited with code');
+    expect(completedHtml).not.toContain('Counting objects:');
+    expect(completedHtml).toContain('aria-expanded="false"');
+    const [summary, details] = completedHtml.split('data-slot="git-progress-details"');
+    expect(summary).toContain('aria-valuenow="100"');
+    expect(summary).not.toContain('git-extra-output');
+    expect(details).toMatch(/^[^>]*hidden=""/);
+    expect(details).toContain('data-slot="git-progress-stage"');
+    expect(details).toContain('## master...origin/master');
+    expect(completedHtml.match(/data-slot="git-extra-output"/g)).toHaveLength(1);
+
+    const runningCommit = makeToolNode('git-push-run', 'run_command', {
+      status: 'running',
+      gitEvent: {
+        kind: 'git_commit',
+        commit: {
+          hash: 'a48117f',
+          shortHash: 'a48117f',
+          summary: 'docs(bugs/0042): 归档记录',
+          repo: 'VerdorDocument',
+          branch: 'master',
+          inlinePush: {
+            remote: 'origin',
+            branch: 'master',
+            overallPercent: 33,
+            progressStages: [
+              { key: 'counting', label: '统计对象', current: 10, total: 10, percent: 100, done: true },
+              { key: 'compressing', label: '压缩对象', current: 3, total: 6, percent: 50, done: false },
+            ],
+          },
+        },
+      },
+    });
+    const runningHtml = renderToStaticMarkup(
+      <GitTimelineItem
+        item={runningCommit}
+        gitEvent={runningCommit.gitEvent!}
+        showConnector={false}
+        enterDelayMs={null}
+      />,
+    );
+    expect(runningHtml).toContain('正在推送至 origin/master');
+    expect(runningHtml).toContain('压缩对象');
+    expect(runningHtml).toContain('3/6');
+    expect(runningHtml).toContain('aria-valuenow="33"');
+    expect(runningHtml).toContain('scaleX(0.33)');
+  });
+
+  it('0062 · 独立推送常显进度，只有实际详情可展开，失败信息不依赖展开', () => {
+    const renderPush = (output: string, isError: boolean) => {
+      const item = makeToolNode('push', 'bash', {
+        status: 'completed', isError, output,
+        gitEvent: {
+          kind: 'git_push',
+          push: { remote: 'origin', branch: 'master', commits: [], commitCount: 1 },
+        },
+      });
+      return renderToStaticMarkup(
+        <GitTimelineItem item={item} gitEvent={item.gitEvent!} showConnector={false} enterDelayMs={null} />,
+      );
+    };
+    const empty = renderPush('', false);
+    expect(empty).toContain('aria-valuenow="100"');
+    expect(empty).not.toContain('aria-expanded');
+    expect(empty).not.toContain('git-progress-details');
+
+    const failed = renderPush('fatal: unable to push', true);
+    const [summary, details] = failed.split('data-slot="git-progress-details"');
+    expect(summary).toContain('推送至 origin/master 未完成');
+    expect(summary).toContain('aria-expanded="false"');
+    expect(summary).toContain('aria-valuenow="0"');
+    expect(details).toMatch(/^[^>]*hidden=""/);
+    expect(details).toContain('fatal: unable to push');
   });
 
   it('§8.3: DockedPlanRimBar expands upward when open and WorkRimBar hides during pending approval to prevent duplication', () => {

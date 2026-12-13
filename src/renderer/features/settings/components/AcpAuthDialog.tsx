@@ -9,6 +9,7 @@
  */
 
 import * as React from 'react';
+import { presentError } from '@/lib/presentError';
 import {
   AlertCircle,
   Check,
@@ -225,7 +226,7 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
           setStreamRunning(false);
           if (envelope.error && envelope.errorCode !== 'CANCELLED') {
             setStage('HARNESS_AUTH_STAGE_FAILED');
-            setErrorText(envelope.error);
+            setErrorText(presentError(envelope.error, '登录失败', envelope.errorCode).message);
           }
           if (unsubRef.current) {
             unsubRef.current();
@@ -487,7 +488,7 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
                 >
                   <div className="flex min-w-0 flex-1 items-center gap-2">
                     <AlertCircle className="size-3.5 shrink-0" strokeWidth={1.75} />
-                    <span className="break-words">{viewportClaimError}</span>
+                    <span className="break-words">{presentError(viewportClaimError).message}</span>
                   </div>
                   <Button
                     type="button"
@@ -531,7 +532,7 @@ export const AcpAuthDialog: React.FC<AcpAuthDialogProps> = ({
             >
               <AlertCircle className="mt-0.5 size-4 shrink-0" strokeWidth={1.75} />
               <div className="min-w-0 flex-1 break-words">
-                {errorText || statusMessage || '登录认证失败，请稍后重试。'}
+                {presentError(errorText || statusMessage || '登录认证失败，请稍后重试。').message}
               </div>
             </div>
           ) : null}

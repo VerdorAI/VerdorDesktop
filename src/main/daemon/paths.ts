@@ -26,6 +26,28 @@ import path from 'node:path';
 export const MAX_SOCKET_PATH_BYTES = 100;
 
 /**
+ * `[Main]` Windows Named Pipe 路径最大字符长度上限（Win32 API 规范上限为 256 字符）。
+ */
+export const MAX_NAMED_PIPE_PATH_CHARS = 256;
+
+const WINDOWS_NAMED_PIPE_PREFIX = '\\\\.\\pipe\\';
+
+/**
+ * `[Main]` 判断路径是否为 Windows Named Pipe 格式（`\\.\pipe\...` 或 `//./pipe/...`）。
+ */
+export function isWindowsNamedPipePath(target: string): boolean {
+  const trimmed = target.trim();
+  return trimmed.startsWith(WINDOWS_NAMED_PIPE_PREFIX) || trimmed.startsWith('//./pipe/');
+}
+
+/**
+ * `[Main]` 构造规范的 Windows Named Pipe 路径（`\\.\pipe\<name>`）。
+ */
+export function buildWindowsNamedPipePath(pipeName: string): string {
+  return `${WINDOWS_NAMED_PIPE_PREFIX}${pipeName}`;
+}
+
+/**
  * `[Main]` 解析后的 `~/.verdor/daemon` 与 `~/.verdor/desktop` 目录及核心文件路径集合。
  */
 export interface ResolvedVerdorPaths {
@@ -155,23 +177,49 @@ export function computeHostHash(machineId?: string): string {
  * @returns 路径非空且总 UTF-8 字节数严格小于 `100` 时返回 `true`，否则返回 `false`
  */
 export function isSocketPathWithinLimit(socketPath: string, reserveSuffix = ''): boolean {
-  if (!socketPath.trim()) {
+  const trimmed = socketPath.trim();
+  if (!trimmed) {
     return false;
+  }
+  if (isWindowsNamedPipePath(trimmed)) {
+    const pipeName = trimmed.startsWith(WINDOWS_NAMED_PIPE_PREFIX)
+      ? trimmed.slice(WINDOWS_NAMED_PIPE_PREFIX.length)
+      : trimmed.slice('//./pipe/'.length);
+    return (
+      pipeName.length > 0 &&
+      !pipeName.includes('\\') &&
+      !pipeName.includes('/') &&
+      !pipeName.includes('..') &&
+      trimmed.length <= MAX_NAMED_PIPE_PATH_CHARS
+    );
   }
   return Buffer.byteLength(`${socketPath}${reserveSuffix}`, 'utf8') < MAX_SOCKET_PATH_BYTES;
 }
 
 /**
- * `[Main]` 断言 Unix Domain Socket 路径（含可选后缀）未达到或超过 {@link MAX_SOCKET_PATH_BYTES} 安全上限。
+ * `[Main]` 断言 Unix Domain Socket 路径（含可选后缀）未达到或超过 {@link MAX_SOCKET_PATH_BYTES} 安全上限；
+ * 若为 Windows Named Pipe 路径则按 {@link MAX_NAMED_PIPE_PATH_CHARS} 与合法管道名规则校验。
  *
- * @param socketPath - 待校验的 UDS 路径
+ * @param socketPath - 待校验的 UDS 或 Windows Named Pipe 路径
  * @param reserveSuffix - 可选预留后缀，默认 `''`
- * @throws `Error` 当 `socketPath` 为空白或拼接后 UTF-8 字节长度 `>= 100` 时抛出
+ * @throws `Error` 当路径为空、格式非法或超出长度上限时抛出
  */
 export function assertSocketPathWithinLimit(socketPath: string, reserveSuffix = ''): void {
+  const trimmed = socketPath.trim();
+  if (!trimmed) {
+    throw new Error(`Unix socket path exceeds ${MAX_SOCKET_PATH_BYTES}-byte limit (0 bytes): ${socketPath}`);
+  }
+  if (isWindowsNamedPipePath(trimmed)) {
+    if (!isSocketPathWithinLimit(trimmed)) {
+      throw new Error(
+        `Invalid Windows Named Pipe path (limit <= ${MAX_NAMED_PIPE_PATH_CHARS} chars): ${socketPath}`,
+      );
+    }
+    return;
+  }
   const effective = `${socketPath}${reserveSuffix}`;
   const byteLen = Buffer.byteLength(effective, 'utf8');
-  if (!socketPath.trim() || byteLen >= MAX_SOCKET_PATH_BYTES) {
+  if (byteLen >= MAX_SOCKET_PATH_BYTES) {
     throw new Error(
       `Unix socket path exceeds ${MAX_SOCKET_PATH_BYTES}-byte limit (${byteLen} bytes): ${socketPath}`,
     );
@@ -217,7 +265,10 @@ export function resolveVerdorPaths(options?: {
     hostDir,
     endpointFile: path.join(hostDir, 'endpoint.json'),
     lockFile: path.join(hostDir, 'daemon.lock'),
-    defaultSocketPath: path.join(daemonDir, `d-${hostHash}.sock`),
+    defaultSocketPath:
+      process.platform === 'win32'
+        ? buildWindowsNamedPipePath(`verdor-d-${hostHash}`)
+        : path.join(daemonDir, `d-${hostHash}.sock`),
     desktopDir,
     desktopPreferencesFile: path.join(desktopDir, 'preferences.json'),
     desktopProfilesFile: path.join(desktopDir, 'profiles.json'),

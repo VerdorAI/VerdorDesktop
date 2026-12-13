@@ -18,6 +18,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import { CodeBlock } from '@/components/common/CodeBlock';
+import { MountLabel } from '@/components/common/MountLabel';
 import { VerdorMarkdown } from '@/components/markdown';
 import {
   ACTIVITY_VERB_LABELS,
@@ -32,10 +33,12 @@ import { formatDurationMs, truncatePath } from '@/lib/format';
 import {
   cancelElementMotion,
   clearInlineMotionFilter,
+  clampTransientBlurPx,
+  EASE_OUT_EXPO,
   createTransientBlurPreset,
 } from '@/lib/motion';
 import { cn } from '@/lib/utils';
-import { formatProjectPathDisplay, useProjectStore } from '@/stores/project.store';
+import { formatProjectPathDisplay, resolveSessionMounts, useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useTerminalStore } from '@/stores/terminal.store';
 import { useUiStore } from '@/stores/ui.store';
@@ -44,6 +47,7 @@ import {
   getProjectPathContextSnapshot,
   resolveWorkspacePathTarget,
 } from '@/stores/workspace/pathResolver';
+import { useDetailToggle } from './timelineDisplay';
 import { DiffFlipCounter } from './DiffFlipCounter';
 
 // ==============================
@@ -116,6 +120,34 @@ export interface TimelineEnterMotionResult {
   readonly transition: Transition | undefined;
   /** 传递给 `m.div` 的 `onAnimationComplete` 回调，用于主动清理内联滤镜与合成层。 */
   readonly onAnimationComplete: () => void;
+}
+
+/** 仅同一行的目标补齐或切换时播放，不重挂工具行，不因输出增量反复触发。 */
+function LiveFileTarget({ path, children }: { path: string; children: React.ReactNode }) {
+  const ref = React.useRef<HTMLSpanElement>(null);
+  const previous = React.useRef(path);
+  const enabled = useUiStore((s) => s.resolvedMotionMode === 'full' && s.isWindowVisible);
+  React.useLayoutEffect(() => {
+    const changed = previous.current !== path;
+    previous.current = path;
+    const el = ref.current;
+    if (!el || !enabled || !changed || !path || !el.animate) return;
+    // 不填充结束帧：动画结束或中断后立即回到静态样式，不残留 blur(0px)。
+    const animation = el.animate(
+      [
+        { filter: `blur(${clampTransientBlurPx(2.5)}px)`, opacity: 0.35 },
+        { filter: 'none', opacity: 1 },
+      ],
+      { duration: 180, easing: `cubic-bezier(${EASE_OUT_EXPO.join(',')})` },
+    );
+    return () => animation.cancel();
+  }, [path, enabled]);
+  if (!path) return null;
+  return (
+    <span ref={ref} data-slot="live-file-target" className="flex min-w-0 flex-1 items-center gap-2">
+      {children}
+    </span>
+  );
 }
 
 /**
@@ -195,6 +227,12 @@ export function useTimelineEnterMotion(enterDelayMs: number | null): TimelineEnt
   };
 }
 
+// 静态行直接使用原生 div，不为每个预渲染步骤订阅动效配置或创建 Motion 实例。
+function AnimatedStepRoot({ enterDelayMs, ...props }: React.ComponentProps<typeof m.div> & { enterDelayMs?: number }) {
+  const { entering: _entering, ...motion } = useTimelineEnterMotion(enterDelayMs ?? null);
+  return <m.div {...props} {...motion} />;
+}
+
 /**
  * {@link TimelineStep} 支持渲染的步骤负载辨析联合类型。
  */
@@ -208,6 +246,8 @@ export type TimelineStepItem =
 export interface TimelineStepProps {
   /** 待渲染的单步活动数据（思考或工具调用）。 */
   step: TimelineStepItem;
+  /** 步骤离开虚拟窗口后仍能恢复详情。 */
+  expandedDetails?: Set<string>;
   /** 是否在左侧图标下方继续绘制垂直 1px 时间轴连接线。 */
   showConnector: boolean;
   /** 渐进模糊入场交错延迟（毫秒）；传入 `null` 时跳过入场动画（如历史快照与虚拟滚动复用）。 */
@@ -237,10 +277,12 @@ export const TimelineStep = React.memo(function TimelineStep({
   showConnector,
   enterDelayMs,
   onOpenDiff,
+  expandedDetails,
   className,
 }: TimelineStepProps) {
-  const [expanded, setExpanded] = React.useState(false);
-  const enterMotion = useTimelineEnterMotion(enterDelayMs);
+  const [expanded, toggleDetails] = useDetailToggle(expandedDetails, step.item.id, 'details');
+  const StepRoot = enterDelayMs === null ? 'div' : AnimatedStepRoot;
+  const motionProps = enterDelayMs === null ? {} : { enterDelayMs };
   const currentSession = useSessionStore((s) => s.view.session);
   const externalSubagents = useSessionStore((s) => s.view.externalSubagents);
   const projectsById = useProjectStore((s) => s.projectsById);
@@ -248,6 +290,15 @@ export const TimelineStep = React.memo(function TimelineStep({
 
   const toolItem = step.kind === 'tool_call' ? step.item : null;
   const toolVerb = toolItem?.activity.verb;
+  const childId = toolVerb === 'subsession' ? toolItem?.activity.subagent?.childId : undefined;
+  const childCompleted = useSessionStore((s) => {
+    if (!childId) return false;
+    const child = s.subSessionsByParentId[s.view.session?.sessionId ?? '']?.find(
+      (entry) => entry.sessionId === childId,
+    );
+    if (child?.subsessionState === 'failed' || child?.subsessionState === 'cancelled') return false;
+    return child?.subsessionState === 'completed' || s.view.subSessionCompletions?.has(childId);
+  });
 
   const linkedExternalSubagent = React.useMemo<ExternalSubagentState | null>(() => {
     if (!toolItem || toolVerb !== 'subagent') return null;
@@ -277,10 +328,11 @@ export const TimelineStep = React.memo(function TimelineStep({
     return candidate;
   }, [toolItem, toolVerb]);
 
-  const formattedTarget = React.useMemo(() => {
-    if (!toolItem || (toolVerb !== 'read' && toolVerb !== 'edit') || !rawFilePath) return null;
-    return formatProjectPathDisplay(rawFilePath, currentSession, projectsById);
-  }, [toolItem, toolVerb, rawFilePath, currentSession, projectsById]);
+  const sourcePath = rawFilePath || toolItem?.activity.filePath || toolItem?.activity.workingDirectory;
+  const formattedTarget = React.useMemo(
+    () => sourcePath ? formatProjectPathDisplay(sourcePath, currentSession, projectsById) : null,
+    [sourcePath, currentSession, projectsById],
+  );
 
   const fileRoute = React.useMemo(() => {
     if (!rawFilePath || (toolVerb !== 'read' && toolVerb !== 'edit')) return null;
@@ -348,15 +400,11 @@ export const TimelineStep = React.memo(function TimelineStep({
     const durationHint = !isActive ? estimateThinkingDurationLabel(item.text) : '';
 
     return (
-      <m.div
-        ref={enterMotion.ref}
+      <StepRoot
+        {...motionProps}
         role="listitem"
         data-slot="timeline-step"
         data-step-verb="thinking"
-        initial={enterMotion.initial}
-        animate={enterMotion.animate}
-        transition={enterMotion.transition}
-        onAnimationComplete={enterMotion.onAnimationComplete}
         className={cn('group flex gap-3', className)}
       >
         <div className="flex w-5 shrink-0 flex-col items-center">
@@ -370,7 +418,7 @@ export const TimelineStep = React.memo(function TimelineStep({
           <button
             type="button"
             disabled={!hasDetails}
-            onClick={() => hasDetails && setExpanded((prev) => !prev)}
+            onClick={toggleDetails}
             aria-expanded={hasDetails ? expanded : undefined}
             className={cn(
               'flex items-center gap-1.5 text-[13.5px] text-muted-foreground tx-fast',
@@ -402,11 +450,12 @@ export const TimelineStep = React.memo(function TimelineStep({
             </div>
           ) : null}
         </div>
-      </m.div>
+      </StepRoot>
     );
   }
 
   const tool = step.item;
+  const approvalTag = tool.approvalGranted ? <ApprovalGrantedTag /> : null;
   const isRunning = tool.status === 'running';
   const verb = tool.activity.verb;
 
@@ -414,16 +463,12 @@ export const TimelineStep = React.memo(function TimelineStep({
   if (isCompactToolCall(tool)) {
     const compactSummary = deriveCompactSingleLineSummary(tool);
     return (
-      <m.div
-        ref={enterMotion.ref}
+      <StepRoot
+        {...motionProps}
         role="listitem"
         data-slot="timeline-step"
         data-step-verb="compact"
         data-step-expandable="false"
-        initial={enterMotion.initial}
-        animate={enterMotion.animate}
-        transition={enterMotion.transition}
-        onAnimationComplete={enterMotion.onAnimationComplete}
         className={cn('group flex gap-3', className)}
       >
         <div className="flex w-5 shrink-0 flex-col items-center">
@@ -451,9 +496,10 @@ export const TimelineStep = React.memo(function TimelineStep({
                 · {compactSummary}
               </span>
             ) : null}
+            {approvalTag}
           </div>
         </div>
-      </m.div>
+      </StepRoot>
     );
   }
 
@@ -487,18 +533,14 @@ export const TimelineStep = React.memo(function TimelineStep({
     ).trim();
 
     return (
-      <m.div
-        ref={enterMotion.ref}
+      <StepRoot
+        {...motionProps}
         role="listitem"
         data-slot="timeline-step"
         data-step-verb={verb}
         data-step-expandable="false"
         data-subagent-id={!isSubSession ? childEntityId : undefined}
         data-subsession-id={isSubSession ? childEntityId : undefined}
-        initial={enterMotion.initial}
-        animate={enterMotion.animate}
-        transition={enterMotion.transition}
-        onAnimationComplete={enterMotion.onAnimationComplete}
         className={cn('group flex gap-3', className)}
       >
         <div className="flex w-5 shrink-0 flex-col items-center">
@@ -533,7 +575,7 @@ export const TimelineStep = React.memo(function TimelineStep({
 
             <span
               data-slot={isSubSession ? 'subsession-step-title' : 'subagent-step-role'}
-              className="max-w-[14rem] shrink-0 truncate font-medium text-foreground"
+              className="max-w-[14rem] min-w-0 truncate font-medium text-foreground"
             >
               {roleTitle}
             </span>
@@ -558,31 +600,32 @@ export const TimelineStep = React.memo(function TimelineStep({
 
             {tool.isError ? (
               <span className="shrink-0 text-[12px] text-destructive">失败</span>
+            ) : childCompleted && !isRunning ? (
+              <span data-slot="subsession-completed" className="shrink-0 text-xs text-primary">
+                已完成
+              </span>
             ) : null}
+            {approvalTag}
 
             {durationText ? (
-              <span className="shrink-0 text-[12px] text-muted-foreground/80 tabular">
+              <span
+                data-slot="timeline-step-duration"
+                className="ml-auto shrink-0 text-[12px] text-muted-foreground/80 tabular"
+              >
                 {durationText}
               </span>
             ) : null}
           </div>
         </div>
-      </m.div>
+      </StepRoot>
     );
   }
 
   const verbText = isRunning ? tool.activity.verbLabel.active : tool.activity.verbLabel.done;
   const isReadOrEdit = verb === 'read' || verb === 'edit';
-  const targetText = isReadOrEdit
-    ? formattedTarget
-      ? truncatePath(formattedTarget.displayPath, 64)
-      : ''
-    : tool.activity.target;
-  const targetTitle = isReadOrEdit
-    ? formattedTarget
-      ? formattedTarget.fullPath
-      : ''
-    : tool.activity.target;
+  const showsPath = isReadOrEdit || (verb !== 'exec' && tool.activity.target === tool.activity.filePath);
+  const targetText = showsPath ? truncatePath(formattedTarget?.displayPath ?? '', 64) : tool.activity.target;
+  const targetTitle = showsPath ? formattedTarget?.fullPath : tool.activity.target;
   const durationText = !isRunning ? formatDurationMs(tool.durationMs) : '';
   const diffStats = tool.diffStats ?? tool.activity.diffStats;
   const filePath = tool.activity.filePath;
@@ -590,16 +633,12 @@ export const TimelineStep = React.memo(function TimelineStep({
   // 分支 3：read 与 edit 节点去展开化，改为右侧优先 LinkHoverCard + 点击直达 Right Side
   if (isReadOrEdit) {
     return (
-      <m.div
-        ref={enterMotion.ref}
+      <StepRoot
+        {...motionProps}
         role="listitem"
         data-slot="timeline-step"
         data-step-verb={verb}
         data-step-expandable="false"
-        initial={enterMotion.initial}
-        animate={enterMotion.animate}
-        transition={enterMotion.transition}
-        onAnimationComplete={enterMotion.onAnimationComplete}
         className={cn('group flex gap-3', className)}
       >
         <div className="flex w-5 shrink-0 flex-col items-center">
@@ -611,7 +650,7 @@ export const TimelineStep = React.memo(function TimelineStep({
 
         <div className={cn('min-w-0 flex-1', showConnector ? 'pb-3.5' : 'pb-0.5')}>
           <div className="flex items-center justify-between gap-2">
-            <div className="flex min-w-0 flex-1 items-center gap-2 text-[13.5px]">
+            <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden text-[13.5px]">
               <span
                 className={cn(
                   'shrink-0 font-medium',
@@ -627,9 +666,11 @@ export const TimelineStep = React.memo(function TimelineStep({
                 {verbText}
               </span>
 
-              {targetText ? (
-                fileRoute && rawFilePath ? (
+              <LiveFileTarget path={formattedTarget?.fullPath ?? ''}>
+                <MountLabel alias={formattedTarget?.mountAlias} labelSlot="timeline-step-project" />
+                {fileRoute && rawFilePath ? (
                   <LinkHoverCard
+                    key={rawFilePath}
                     href={rawFilePath}
                     route={fileRoute}
                     linkText={targetText}
@@ -643,7 +684,9 @@ export const TimelineStep = React.memo(function TimelineStep({
                     onOpenInRightSide={() => handleOpenRightSideFileOrDiff()}
                     className="min-w-0 truncate rounded px-1 py-0.5 font-mono text-[12.5px] text-muted-foreground tx-fast hover:bg-accent/70 hover:text-foreground"
                   >
-                    <span className="truncate">{targetText}</span>
+                    <span className="truncate" dir={verb === 'edit' ? 'rtl' : undefined}>
+                      <bdi dir="ltr">{targetText}</bdi>
+                    </span>
                   </LinkHoverCard>
                 ) : (
                   <span
@@ -652,89 +695,106 @@ export const TimelineStep = React.memo(function TimelineStep({
                   >
                     {targetText}
                   </span>
-                )
-              ) : null}
+                )}
+              </LiveFileTarget>
 
               {tool.isError ? (
                 <span className="shrink-0 text-[12px] text-destructive">失败</span>
               ) : null}
-              {durationText ? (
-                <span className="shrink-0 text-[12px] text-muted-foreground/80 tabular">
-                  {durationText}
-                </span>
-              ) : null}
             </div>
 
-            {diffStats ? (
-              fileRoute && rawFilePath ? (
-                <LinkHoverCard
-                  href={rawFilePath}
-                  route={fileRoute}
-                  linkText={targetText || rawFilePath}
-                  patch={extractedPatch}
-                  workspaceRoot={workspaceRoot}
-                  defaultSide="right"
-                  defaultAlign="start"
-                  bareTrigger
-                  onLinkClick={handleOpenRightSideFileOrDiff}
-                  onOpenInRightSide={() => handleOpenRightSideFileOrDiff()}
-                  className="shrink-0"
-                >
-                  <DiffFlipCounter
-                    added={diffStats.added}
-                    removed={diffStats.removed}
-                    filePath={filePath || rawFilePath}
-                    onOpenDiff={openRightSideForEditedOrExternal}
-                    asSpan
-                  />
-                </LinkHoverCard>
-              ) : (
-                <DiffFlipCounter
-                  added={diffStats.added}
-                  removed={diffStats.removed}
-                  filePath={filePath}
-                  onOpenDiff={openRightSideForEditedOrExternal}
-                />
-              )
-            ) : rawFilePath ? (
-              <button
-                type="button"
-                data-open-diff={verb === 'edit' ? 'true' : undefined}
-                data-open-file={verb === 'read' ? 'true' : undefined}
-                onClick={handleOpenRightSideFileOrDiff}
-                title={verb === 'edit' ? `在右侧查看 ${rawFilePath} 变更` : `在右侧预览 ${rawFilePath}`}
-                aria-label={verb === 'edit' ? `在右侧查看 ${rawFilePath} 变更` : `在右侧预览 ${rawFilePath}`}
-                className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity tx-fast cursor-pointer group-hover:opacity-100 hover:bg-accent hover:text-foreground focus-visible:opacity-100"
+            {diffStats || rawFilePath || durationText || approvalTag ? (
+              <div
+                data-slot="timeline-step-meta"
+                className="flex shrink-0 items-center gap-2"
               >
-                {verb === 'edit' ? (
-                  <FileDiff className="size-3.5" strokeWidth={1.75} />
-                ) : (
-                  <FolderOpen className="size-3.5" strokeWidth={1.75} />
-                )}
-              </button>
+                {diffStats ? (
+                  <span
+                    data-slot="timeline-step-diff"
+                    className="inline-flex shrink-0 items-center"
+                  >
+                    {fileRoute && rawFilePath ? (
+                      <LinkHoverCard
+                        href={rawFilePath}
+                        route={fileRoute}
+                        linkText={targetText || rawFilePath}
+                        patch={extractedPatch}
+                        workspaceRoot={workspaceRoot}
+                        defaultSide="right"
+                        defaultAlign="start"
+                        bareTrigger
+                        onLinkClick={handleOpenRightSideFileOrDiff}
+                        onOpenInRightSide={() => handleOpenRightSideFileOrDiff()}
+                        className="shrink-0"
+                      >
+                        <DiffFlipCounter
+                          added={diffStats.added}
+                          removed={diffStats.removed}
+                          filePath={filePath || rawFilePath}
+                          onOpenDiff={openRightSideForEditedOrExternal}
+                          asSpan
+                        />
+                      </LinkHoverCard>
+                    ) : (
+                      <DiffFlipCounter
+                        added={diffStats.added}
+                        removed={diffStats.removed}
+                        filePath={filePath}
+                        onOpenDiff={openRightSideForEditedOrExternal}
+                      />
+                    )}
+                  </span>
+                ) : rawFilePath ? (
+                  <button
+                    type="button"
+                    data-open-diff={verb === 'edit' ? 'true' : undefined}
+                    data-open-file={verb === 'read' ? 'true' : undefined}
+                    onClick={handleOpenRightSideFileOrDiff}
+                    title={verb === 'edit' ? `在右侧查看 ${rawFilePath} 变更` : `在右侧预览 ${rawFilePath}`}
+                    aria-label={verb === 'edit' ? `在右侧查看 ${rawFilePath} 变更` : `在右侧预览 ${rawFilePath}`}
+                    className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity tx-fast cursor-pointer group-hover:opacity-100 hover:bg-accent hover:text-foreground focus-visible:opacity-100"
+                  >
+                    {verb === 'edit' ? (
+                      <FileDiff className="size-3.5" strokeWidth={1.75} />
+                    ) : (
+                      <FolderOpen className="size-3.5" strokeWidth={1.75} />
+                    )}
+                  </button>
+                ) : null}
+
+                {durationText ? (
+                  <span
+                    data-slot="timeline-step-duration"
+                    className="shrink-0 text-[12px] text-muted-foreground/80 tabular"
+                  >
+                    {durationText}
+                  </span>
+                ) : null}
+                {approvalTag}
+              </div>
             ) : null}
           </div>
         </div>
-      </m.div>
+      </StepRoot>
     );
   }
 
   // 分支 4：检索 / 执行 / 通用工具步骤（保留轻量可展开详情）
+  const command = verb === 'exec'
+    ? describeWorkspaceCommand(targetText, resolveSessionMounts(currentSession, projectsById),
+        currentSession?.projectId ? projectsById[currentSession.projectId]?.projectionDir : undefined)
+    : null;
   const outputText = tool.output.trim();
-  const inputText = formatInputPreview(tool.inputJson);
+  const inputText = command ? targetText : formatInputPreview(tool.inputJson);
   const hasDetails = Boolean(outputText || inputText);
   const outputLineCount = outputText ? outputText.split('\n').length : 0;
 
   return (
-    <m.div
-      ref={enterMotion.ref}
+    <StepRoot
+      {...motionProps}
       role="listitem"
       data-slot="timeline-step"
       data-step-verb={verb}
-      initial={enterMotion.initial}
-      animate={enterMotion.animate}
-      transition={enterMotion.transition}
-      onAnimationComplete={enterMotion.onAnimationComplete}
       className={cn('group flex gap-3', className)}
     >
       <div className="flex w-5 shrink-0 flex-col items-center">
@@ -749,10 +809,10 @@ export const TimelineStep = React.memo(function TimelineStep({
           <button
             type="button"
             disabled={!hasDetails}
-            onClick={() => hasDetails && setExpanded((prev) => !prev)}
+            onClick={toggleDetails}
             aria-expanded={hasDetails ? expanded : undefined}
             className={cn(
-              'flex min-w-0 flex-1 items-center gap-2 text-left text-[13.5px] tx-fast',
+              'flex min-w-0 flex-1 items-center gap-2 overflow-hidden text-left text-[13.5px] tx-fast',
               hasDetails && 'cursor-pointer hover:text-foreground',
             )}
           >
@@ -770,21 +830,17 @@ export const TimelineStep = React.memo(function TimelineStep({
             >
               {verbText}
             </span>
+            <MountLabel alias={command?.project ?? formattedTarget?.mountAlias} labelSlot="timeline-step-project" />
             {targetText ? (
               <span
                 title={targetTitle}
-                className="truncate font-mono text-[12.5px] text-muted-foreground"
+                className="min-w-0 truncate font-mono text-[12.5px] text-muted-foreground"
               >
-                {targetText}
+                {command?.summary ?? targetText}
               </span>
             ) : null}
             {tool.isError ? (
               <span className="shrink-0 text-[12px] text-destructive">失败</span>
-            ) : null}
-            {durationText ? (
-              <span className="shrink-0 text-[12px] text-muted-foreground/80 tabular">
-                {durationText}
-              </span>
             ) : null}
             {hasDetails ? (
               <ChevronDown
@@ -797,19 +853,43 @@ export const TimelineStep = React.memo(function TimelineStep({
             ) : null}
           </button>
 
-          <OpenTerminalAction tool={tool} />
-          {diffStats ? (
-            <DiffFlipCounter
-              added={diffStats.added}
-              removed={diffStats.removed}
-              filePath={filePath}
-              onOpenDiff={onOpenDiff}
-            />
-          ) : null}
+          <div
+            data-slot="timeline-step-meta"
+            className="flex shrink-0 items-center gap-2"
+          >
+            <OpenTerminalAction tool={tool} />
+            {diffStats ? (
+              <span
+                data-slot="timeline-step-diff"
+                className="inline-flex shrink-0 items-center"
+              >
+                <DiffFlipCounter
+                  added={diffStats.added}
+                  removed={diffStats.removed}
+                  filePath={filePath}
+                  onOpenDiff={onOpenDiff}
+                />
+              </span>
+            ) : null}
+            {durationText ? (
+              <span
+                data-slot="timeline-step-duration"
+                className="shrink-0 text-[12px] text-muted-foreground/80 tabular"
+              >
+                {durationText}
+              </span>
+            ) : null}
+            {approvalTag}
+          </div>
         </div>
 
         {expanded && hasDetails ? (
           <div className="mt-2 space-y-2">
+            {inputText && (command || !outputText) ? (
+              <pre className="overflow-x-auto rounded-lg bg-muted/60 px-3 py-2 font-mono text-[12px] leading-[1.6] text-muted-foreground whitespace-pre-wrap select-text">
+                {inputText}
+              </pre>
+            ) : null}
             {outputText ? (
               outputLineCount > 12 ? (
                 <CodeBlock
@@ -829,18 +909,34 @@ export const TimelineStep = React.memo(function TimelineStep({
                 </pre>
               )
             ) : null}
-
-            {!outputText && inputText ? (
-              <pre className="overflow-x-auto rounded-lg bg-muted/60 px-3 py-2 font-mono text-[12px] leading-[1.6] text-muted-foreground whitespace-pre-wrap">
-                {inputText}
-              </pre>
-            ) : null}
           </div>
         ) : null}
       </div>
-    </m.div>
+    </StepRoot>
   );
 });
+
+/** 仅精简明确指向挂载根的字面量 cd；不执行 Shell 展开，也不修改原始工具参数。 */
+function describeWorkspaceCommand(
+  command: string,
+  mounts: ReturnType<typeof resolveSessionMounts>,
+  projectionDir?: string,
+) {
+  if (mounts.length < 2) return null;
+  const prefix = /^\s*cd[ \t]+(?:--[ \t]+)?(?:"([^"$`\\\r\n]+)"|'([^'\r\n]+)'|([^\s;&|<>"'`$\\*?()]+))[ \t]*(?:&&|;(?!;)|\r?\n)\s*/.exec(command);
+  if (!prefix) return null;
+  const summary = command.slice(prefix[0].length);
+  if (!summary || /(?:^|[;&|\n])\s*(?:cd|pushd|popd)(?:\s|$)/.test(summary)) return null;
+  const directory = (prefix[1] ?? prefix[2] ?? prefix[3]).replace(/^(?:\.\/)+/, '').replace(/\/+$/, '');
+  if (!directory || directory.startsWith('-') || directory.split('/').includes('..')) return null;
+  const mount = mounts.find(({ mountAlias, activeTargetPath, originRootPath }) => {
+    const root = activeTargetPath || originRootPath;
+    if (!mountAlias || !root) return false;
+    return directory === mountAlias || directory === root.replace(/\/+$/, '') ||
+      (projectionDir && directory === `${projectionDir.replace(/\/+$/, '')}/${mountAlias}`);
+  });
+  return mount ? { project: mount.mountAlias, summary } : null;
+}
 
 // ==============================
 // 私有图标选择与摘要提取辅助
@@ -912,6 +1008,14 @@ function formatInputPreview(inputJson: string): string {
   } catch {
     return trimmed;
   }
+}
+
+export function ApprovalGrantedTag() {
+  return (
+    <span data-slot="approval-granted" className="shrink-0 rounded bg-primary/10 px-1.5 text-[11px] text-primary">
+      已授权
+    </span>
+  );
 }
 
 function estimateThinkingDurationLabel(text: string): string {

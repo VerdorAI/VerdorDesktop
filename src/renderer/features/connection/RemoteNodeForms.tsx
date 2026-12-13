@@ -1,6 +1,7 @@
 import { Globe, Lock, ShieldCheck, Terminal } from 'lucide-react';
 import { AsyncActionButton } from '@/components/common';
 import { Button } from '@/components/ui/button';
+import { ErrorMessage } from '@/components/common/ErrorMessage';
 import { cn } from '@/lib/utils';
 import {
   REMOTE_INPUT_CLASS,
@@ -261,7 +262,7 @@ export function RemoteNodeForms({
 
       {formError ? (
         <div className="rounded-lg border border-destructive/30 bg-destructive/8 px-3 py-2 text-[12.5px] text-destructive">
-          {formError}
+          <ErrorMessage error={formError} />
         </div>
       ) : null}
 

@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { ErrorMessage } from '@/components/common/ErrorMessage';
 import {
   Bot,
   Check,
@@ -379,7 +380,10 @@ export function ApprovalItem({
             {mountApproval.originRootPath ? (
               <div
                 data-slot="approval-origin-path"
-                className="truncate rounded-lg border border-border bg-muted/40 px-3 py-1.5 font-mono text-[11.5px] text-muted-foreground select-text"
+                className={cn(
+                  'truncate font-mono text-[11.5px] text-muted-foreground select-text',
+                  !isRim && 'rounded-lg border border-border bg-muted/40 px-3 py-1.5',
+                )}
                 title={mountApproval.originRootPath}
               >
                 {mountApproval.originRootPath}
@@ -409,7 +413,7 @@ export function ApprovalItem({
               {approval.reason || `允许「${approval.toolName}」执行此操作？`}
             </p>
             {commandPreviewText ? (
-              <div className="overflow-hidden rounded-lg border border-border bg-muted/40">
+              <div className={cn('overflow-hidden', !isRim && 'rounded-lg border border-border bg-muted/40')}>
                 <pre
                   data-slot="approval-command-preview"
                   className={cn(
@@ -447,7 +451,7 @@ export function ApprovalItem({
 
       {errorMsg ? (
         <p className="mt-2 text-[12px] text-destructive" role="alert">
-          {errorMsg}
+          <ErrorMessage error={errorMsg} action="提交审批失败" />
         </p>
       ) : null}
 
@@ -703,10 +707,7 @@ export function ApprovalItem({
           </div>
         </DockedRimRow>
 
-        <div
-          data-slot="approval-panel"
-          className="border-t border-border/60 bg-card/85 px-3.5 py-2.5 text-[12px]"
-        >
+        <div data-slot="approval-panel" className="px-3.5 pb-2.5 pt-1 text-[12px]">
           {expandsParentScope ? (
             <div
               data-slot="approval-parent-sync-notice"

@@ -72,8 +72,11 @@ export {
   type DiffStats,
   type ExternalSubagentActivityStep,
   type ExternalSubagentState,
+  type GitCommitFileEntry,
   type GitCommitMetadata,
   type GitEventMetadata,
+  type GitInlinePushSummary,
+  type GitProgressStage,
   type GitPushCommitEntry,
   type GitPushMetadata,
   type GitSwitchRepoMetadata,
@@ -93,6 +96,7 @@ export {
   parseDiffStats,
   type ClassifyActivityOptions,
 } from './classifier';
+export { sanitizeGitCommandOutput } from './git-event-parser';
 export {
   createRendererStreamBatcher,
   type RendererStreamBatcher,

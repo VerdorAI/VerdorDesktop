@@ -536,7 +536,8 @@ describe('0019 Chat Stage Styles, LiveActivitySvg & Magnetic Rail Provider Popov
     expect(singleHtml).toContain('bugs/README.md');
     expect(singleHtml).not.toContain('>read_file<');
 
-    // 2. 多挂载会话：显示 [VerdorDocument] bugs/README.md；仓外文件显示绝对路径
+    expect(singleHtml).not.toContain('data-slot="mount-label"');
+    // 2. 多挂载会话：独立仓库标签，不污染路径或命令正文。
     useProjectStore.setState({
       projectsById: {
         'proj-multi': {
@@ -584,7 +585,37 @@ describe('0019 Chat Stage Styles, LiveActivitySvg & Magnetic Rail Provider Popov
         enterDelayMs={null}
       />,
     );
-    expect(multiHtml).toContain('[VerdorDocument] bugs/README.md');
+    expect(multiHtml).toContain('data-slot="mount-label"');
+    expect(multiHtml).toContain('>VerdorDocument</span>');
+    expect(multiHtml).toContain('>bugs/README.md</bdi>');
+    expect(multiHtml).not.toContain('[VerdorDocument]');
+    const renderRunning = (toolName: string, args: Record<string, string>) => {
+      const inputJson = JSON.stringify(args);
+      return renderToStaticMarkup(<TimelineStep
+        step={{ kind: 'tool_call', item: {
+          id: 'running', kind: 'tool_call', turnId: 't-1', toolCallId: 'tc',
+          toolName, inputJson, output: '', isError: false, status: 'running',
+          timestampUnixMs: 1, activity: classifyActivityStep(toolName, inputJson),
+        } }}
+        showConnector={false} enterDelayMs={null}
+      />);
+    };
+    const path = 'VerdorDesktop/src/main.ts';
+    for (const tool of ['edit', 'write', 'read', 'apply_patch']) {
+      const html = renderRunning(tool, { path });
+      expect(html).toContain('data-slot="live-file-target"');
+      expect(html).toContain('>VerdorDesktop</span>');
+      expect(html).toContain('>src/main.ts</bdi>');
+      expect(html).toContain('/Users/dev/VerdorDesktop/src/main.ts');
+    }
+    const grep = renderRunning('grep', { path, pattern: '[test]' });
+    expect(grep).toContain('>VerdorDesktop</span>');
+    expect(grep).toContain('>[test]</span>');
+    expect(renderRunning('list_dir', { directory: 'VerdorDesktop/src' })).toContain('>src</span>');
+    expect(renderRunning('bash', { cwd: 'VerdorDesktop', command: 'pnpm test' })).toContain('>VerdorDesktop</span>');
+    expect(renderRunning('bash', { command: 'echo VerdorDesktop/src' })).not.toContain('mount-label');
+    expect(renderRunning('grep', { pattern: path })).not.toContain('mount-label');
+    expect(renderRunning('edit', {})).not.toContain('live-file-target');
 
     const externalInput = JSON.stringify({ Path: '/tmp/outside/report.md' });
     const externalHtml = renderToStaticMarkup(

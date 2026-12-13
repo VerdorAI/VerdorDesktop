@@ -1,3 +1,4 @@
+import { presentError } from '@/lib/presentError';
 import { useState } from 'react';
 import { Hand, Lock } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -53,7 +54,7 @@ export function ViewportClaimBar({ taskId, ownsViewport, agent, unlocked, dimens
           </>
         )}
       </div>
-      {error && !ownsViewport && <p role="alert" className="text-destructive">{error}</p>}
+      {error && !ownsViewport && <p role="alert" className="text-destructive">{presentError(error).message}</p>}
     </div>
   );
 }

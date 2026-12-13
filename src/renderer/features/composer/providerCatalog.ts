@@ -1368,6 +1368,40 @@ export function stripDuplicateModelProviderPrefix(
 }
 
 const PROVIDER_CONFIG_CACHE_KEY = 'verdor.composer.providerConfigSnapshot.v1';
+const MODEL_PREFERENCE_KEY = 'verdor.composer.lastModel.v1.';
+
+/** 只记住明确选择，避免会话水合和目录刷新覆盖新对话的偏好。 */
+export function rememberModelSelection(patch: PartialSessionConfigPatch): void {
+  if (patch.category !== 'model' || typeof patch.value !== 'string' || !patch.value) return;
+  try {
+    globalThis.localStorage?.setItem(MODEL_PREFERENCE_KEY + patch.providerId, patch.value);
+  } catch {
+    // 存储受限时仍允许本次切换。
+  }
+}
+
+/** 只在新对话中恢复仍在当前目录内的精确选项（含复合服务商前缀）。 */
+export function restoreDraftModel(
+  providerId: string,
+  options: readonly SessionConfigOption[],
+): readonly SessionConfigOption[] {
+  let value: string | null;
+  try {
+    value = globalThis.localStorage?.getItem(MODEL_PREFERENCE_KEY + providerId);
+  } catch {
+    return options;
+  }
+  const model = options.find((option) => option.category === 'model');
+  if (!value || value === model?.currentValue) return options;
+  if (!model?.choices?.some((choice) => choice.value === value)) {
+    if (providerId !== 'bamboo') return options;
+    const pair = splitCompositeModelValue(value);
+    if (!pair.modelProvider || !pair.modelId) return options;
+    // 已明确选择过的模型失效时保留原值，不改发默认模型。
+    return mergeBambooChatConfigOptions(options, options, pair.modelProvider, pair.modelId);
+  }
+  return applyPartialConfigOptionChange(options, model.id, value);
+}
 
 /**
  * 将后端 Proto `SessionConfigOption`（来自 ACP `ConfigOptions` 或会话摘要）
@@ -1940,6 +1974,24 @@ export function mergeWarmedConfigOptions(
   });
 }
 
+/** Pi 历史会话可能只记录当前模型；仅补候选，不借用预热会话的选中值或其他配置。 */
+export function restorePiModelChoices(
+  options: readonly SessionConfigOption[],
+  catalog: readonly SessionConfigOption[],
+): readonly SessionConfigOption[] {
+  const model = options.find((opt) => opt.category === 'model');
+  const source = catalog.find((opt) => opt.category === 'model');
+  if (!source?.choices?.length) return options;
+  if (!model) return [{ ...source, currentValue: '' }, ...options];
+  const existing = model.choices ?? [];
+  if (existing.length > 1) return options;
+  const missing = source.choices.filter((c) => !existing.some((item) => item.value === c.value));
+  if (!missing.length) return options;
+  return options.map((opt) =>
+    opt === model ? { ...model, choices: [...existing, ...missing] } : opt,
+  );
+}
+
 /**
  * 将对话态已有 Bamboo 会话的配置项与最新节点 `configSummary` 构建的实时模型目录合并。
  *
@@ -1955,46 +2007,37 @@ export function mergeBambooChatConfigOptions(
   boundModelProvider?: string | null,
   boundModelId?: string | null,
 ): SessionConfigOption[] {
-  if (sessionOptions.length === 0) {
-    if (liveCatalogOptions.length === 0) return [];
-    return boundModelId
-      ? bindSessionModelToConfigOptions(liveCatalogOptions, boundModelProvider, boundModelId)
-      : [...liveCatalogOptions];
+  const liveModel = liveCatalogOptions.find((opt) => opt.category === 'model');
+  const base = sessionOptions.length ? [...sessionOptions] : [...liveCatalogOptions];
+  const sessionModel = base.find((opt) => opt.category === 'model');
+  const choices = [...(liveModel?.choices ?? [])];
+  const modelId = boundModelId?.trim();
+  const provider = boundModelProvider?.trim();
+  let currentValue = sessionModel?.currentValue ?? '';
+  if (modelId) {
+    // 模型原值可能以服务商名称开头，不能因目录变化把 foo/foo-model 改为 foo-model。
+    const exact = provider ? `${provider}::${modelId}` : modelId;
+    const matches = choices.filter((choice) => {
+      const pair = splitCompositeModelValue(choice.value);
+      return pair.modelId === modelId && (!provider || pair.modelProvider === provider);
+    });
+    currentValue = matches.length === 1 ? matches[0]!.value : exact;
   }
-
-  const liveModelOpt = liveCatalogOptions.find((o) => o.category === 'model' && o.kind === 'select');
-  const merged = sessionOptions.map((opt) => {
-    if (opt.category !== 'model' || opt.kind !== 'select' || !liveModelOpt?.choices?.length) {
-      return opt;
-    }
-    const freshChoices = [...liveModelOpt.choices];
-    const currentVal = (opt.currentValue || '').trim();
-    if (currentVal && !freshChoices.some((choice) => choice.value === currentVal)) {
-      const existingChoice = opt.choices?.find((choice) => choice.value === currentVal);
-      if (existingChoice) {
-        freshChoices.unshift(existingChoice);
-      } else {
-        const split = splitCompositeModelValue(currentVal);
-        freshChoices.unshift({
-          value: currentVal,
-          label: split.modelId || currentVal,
-          meta: split.modelProvider ? `${split.modelProvider} · 当前会话已绑定` : '当前会话已绑定',
-          ...(split.modelProvider ? { providerId: split.modelProvider } : {}),
-        });
-      }
-    }
-    return {
-      ...opt,
-      currentValue: currentVal || liveModelOpt.currentValue,
-      choices: freshChoices,
-    };
-  });
-
-  const hasModelCurrent = merged.some((o) => o.category === 'model' && Boolean(o.currentValue));
-  if (!hasModelCurrent && boundModelId) {
-    return bindSessionModelToConfigOptions(merged, boundModelProvider, boundModelId);
+  if (currentValue && !choices.some((choice) => choice.value === currentValue)) {
+    const pair = splitCompositeModelValue(currentValue);
+    choices.unshift({
+      value: currentValue,
+      label: `${pair.modelId || currentValue}（不可用）`,
+      providerId: pair.modelProvider,
+      meta: '所选模型不可用，请重新选择',
+    });
   }
-  return merged;
+  if (!sessionModel && !liveModel && !currentValue) return base;
+  const model: SessionConfigOption = {
+    id: 'model', name: '主模型', kind: 'select', category: 'model',
+    ...(sessionModel ?? liveModel), currentValue, choices,
+  };
+  return sessionModel ? base.map((opt) => opt === sessionModel ? model : opt) : [model, ...base];
 }
 
 /**

@@ -10,6 +10,7 @@ export interface RegisteredRepo {
   'tags'?: (string)[];
   'createdUnixMs'?: (number | string | Long);
   'updatedUnixMs'?: (number | string | Long);
+  'revision'?: (number | string | Long);
 }
 
 export interface RegisteredRepo__Output {
@@ -20,4 +21,5 @@ export interface RegisteredRepo__Output {
   'tags': (string)[];
   'createdUnixMs': (string);
   'updatedUnixMs': (string);
+  'revision': (string);
 }

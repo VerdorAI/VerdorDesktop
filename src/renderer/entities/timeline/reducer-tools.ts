@@ -75,6 +75,7 @@ export function applyToolCallStarted(
     effectiveOutput,
     prev.currentRepoContext,
     {
+      previousFilePath: existing?.activity.filePath,
       ...(linkedSubagentId ? { linkedSubagentId } : {}),
       ...(recognitionTier ? { recognitionTier } : {}),
     },
@@ -165,6 +166,7 @@ export function applyToolCallDelta(
       nextOutput,
       prev.currentRepoContext,
       {
+        previousFilePath: cur.activity.filePath,
         ...(cur.linkedSubagentId ? { linkedSubagentId: cur.linkedSubagentId } : {}),
         ...(cur.recognitionTier ? { recognitionTier: cur.recognitionTier } : {}),
       },
@@ -273,6 +275,7 @@ export function applyToolCallCompleted(
       nextOutput,
       prev.currentRepoContext,
       {
+        previousFilePath: cur.activity.filePath,
         ...(linkedSubagentId ? { linkedSubagentId } : {}),
         ...(cur.recognitionTier ? { recognitionTier: cur.recognitionTier } : {}),
       },

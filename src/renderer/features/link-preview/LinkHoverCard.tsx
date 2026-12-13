@@ -5,6 +5,7 @@ import type { LinkCardData, PreviewLinkSourceKind } from '@shared/types/index';
 import { useIsInsideModal } from '@/components/ui/modal-layer-context';
 import { cn } from '@/lib/utils';
 import { useBrowserStore } from '@/stores/browser.store';
+import { MountLabel } from '@/components/common/MountLabel';
 import { formatProjectPathDisplay, useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
@@ -162,8 +163,11 @@ function FolderHoverCard({
         <Folder className="size-3.5" strokeWidth={1.75} />
       </span>
       <div className="min-w-0 flex-1">
-        <div className="truncate font-mono text-[11.5px] font-medium text-foreground" title={shownPath}>
-          {shownPath}
+        <div className="flex items-center gap-1.5" aria-description={shownPath}>
+          <MountLabel alias={display.mountAlias} />
+          <span className="truncate font-mono text-[11.5px] font-medium text-foreground">
+            {display.displayPath || shownPath}
+          </span>
         </div>
         <div className="truncate text-[11px] text-muted-foreground">
           {isExternalFolder ? '外部文件夹 · 暂不支持浏览目录树' : '项目文件夹 · 点击在文件树中定位'}
@@ -413,7 +417,7 @@ export function LinkHoverCard({
           rel={isHttpLink ? 'noreferrer noopener' : undefined}
           delay={openDelay}
           closeDelay={closeDelay}
-          title={title}
+          aria-description={title}
           data-default-side={defaultSide}
           data-default-align={defaultAlign}
           data-open-browser={isHttpLink ? 'true' : undefined}

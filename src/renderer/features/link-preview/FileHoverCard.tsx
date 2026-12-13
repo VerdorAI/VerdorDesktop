@@ -18,6 +18,7 @@ import {
   canRenderPierre,
   usePierreOptions,
 } from '@/components/common/pierreDiffConfig';
+import { MountLabel } from '@/components/common/MountLabel';
 import { VerdorMarkdown } from '@/components/markdown';
 import { StatusMicroBadge } from '@/components/ui/status-badge';
 import { getFilePreviewKind } from '@/features/right-side/files/filePreview';
@@ -278,7 +279,9 @@ export function FileHoverCard({
   const isExternalTarget = resolvedSnippetTarget?.kind === 'external';
   const cacheKey = React.useMemo(() => {
     if (resolvedSnippetTarget?.kind === 'workspace') {
-      return `${resolvedSnippetTarget.workspaceRoot}\n${resolvedSnippetTarget.relativePath}`;
+      // 裸链接可能命中兄弟仓库，不能让显式项目链接复用该回退结果。
+      const scope = target.filePath === resolvedSnippetTarget.relativePath ? '' : 'qualified\n';
+      return `${scope}${resolvedSnippetTarget.workspaceRoot}\n${resolvedSnippetTarget.relativePath}`;
     }
     if (resolvedSnippetTarget?.kind === 'external') {
       return `external\n${resolvedSnippetTarget.externalPath}`;
@@ -672,9 +675,10 @@ export function FileHoverCard({
               <FileCode2 className="size-3.5" strokeWidth={1.75} />
             )}
           </span>
+          <MountLabel alias={pathDisplay.mountAlias} />
           <span
             className="truncate font-mono text-[12px] font-medium text-foreground"
-            title={fileRefText}
+            aria-description={fileRefText}
           >
             {pathDisplay.displayPath || target.filePath}
           </span>

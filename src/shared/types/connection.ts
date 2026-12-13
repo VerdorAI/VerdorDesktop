@@ -639,6 +639,12 @@ export interface LocalDaemonProbeResult {
   endpoint: EndpointRecord | null;
   /** 查找到的可执行 `verdor` 二进制路径；未找到时为 `null`。 */
   daemonBinaryPath: string | null;
+  /** 命中的本地二进制是否位于桌面端托管路径 `~/.verdor/bin/verdor(.exe)`。 */
+  daemonBinaryManaged?: boolean;
+  /** 若命中托管路径且存在 `daemon-manifest.json`，记录其已安装版本号；缺失或非托管时为 `null`。 */
+  managedDaemonVersion?: string | null;
+  /** 若命中托管路径且存在 `daemon-manifest.json`，记录其安装频道；缺失或非托管时为 `null`。 */
+  managedDaemonChannel?: string | null;
   /** 对端点完成快速 gRPC 握手测试是否存活可用。 */
   alive: boolean;
   /** 探活成功时取得的握手响应；不可达时为 `null`。 */

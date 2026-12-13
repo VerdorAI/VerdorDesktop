@@ -12,12 +12,14 @@
 
 import * as React from 'react';
 import { Dialog as DialogPrimitive } from '@base-ui/react/dialog';
+import { useRouter } from '@tanstack/react-router';
 import { m } from 'motion/react';
 import { ArrowLeft, ChevronRight, Search, X } from 'lucide-react';
 import { ModalLayerContext, ModalOcclusionTracker } from '@/components/ui/modal-layer-context';
 import { EASE_OUT_EXPO, REDUCED_FADE_MAX_MS, TRANSITION_INSTANT } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities } from '@/platform/runtime';
+import { useConnectionStore } from '@/stores/connection.store';
 import { useUiStore, type SettingsSectionId } from '@/stores/ui.store';
 import { SETTINGS_NAV_SECTIONS, searchSettingsItems } from './searchIndex';
 import { SettingsNav } from './SettingsNav';
@@ -26,7 +28,7 @@ import { AgentsEnginesSection } from './sections/AgentsEnginesSection';
 import { AppearanceSection } from './sections/AppearanceSection';
 import { ConversationsPrivacySection } from './sections/ConversationsPrivacySection';
 import { DevicesConnectionSection } from './sections/DevicesConnectionSection';
-import { ExtensionsSection } from './sections/ExtensionsSection';
+import { GlobalInstructionsSection } from './sections/GlobalInstructionsSection';
 import { ModelsProvidersSection } from './sections/ModelsProvidersSection';
 import { ProjectsSection } from './sections/ProjectsSection';
 import { ShortcutsAboutSection } from './sections/ShortcutsAboutSection';
@@ -96,6 +98,8 @@ const MOBILE_QUERY = '(max-width: 767px)';
  * `[Renderer]` 幽篁全局设置居中悬浮大卡片模态窗。
  */
 export const SettingsModal: React.FC<SettingsModalProps> = ({ className }) => {
+  const router = useRouter({ warn: false });
+  const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const open = useUiStore((s) => s.settingsModalOpen);
   const activeSection = useUiStore((s) => s.settingsActiveSection);
   const focusRowId = useUiStore((s) => s.settingsFocusRowId);
@@ -299,12 +303,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ className }) => {
   const handleSelectSearchHit = React.useCallback(
     (item: SettingsSearchItem) => {
       setSearchQuery('');
+      if (item.marketTarget) {
+        closeSettingsModal();
+        if (activeNodeId && router) {
+          void router.navigate({
+            to: '/nodes/$nodeId/market' as never,
+            params: { nodeId: activeNodeId } as never,
+            search: {
+              view: item.marketTarget.view,
+              ...(item.marketTarget.tab ? { tab: item.marketTarget.tab } : {}),
+            } as never,
+          });
+        }
+        return;
+      }
       openSettingsModal(item.sectionId, item.rowId);
       if (isMobile) {
         setMobileStep('detail');
       }
     },
-    [isMobile, openSettingsModal],
+    [activeNodeId, closeSettingsModal, isMobile, openSettingsModal, router],
   );
 
   const handleOpenChange = React.useCallback(
@@ -438,8 +456,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ className }) => {
         return <ModelsProvidersSection focusRowId={highlightedRowId} />;
       case 'agents':
         return <AgentsEnginesSection focusRowId={highlightedRowId} />;
-      case 'extensions':
-        return <ExtensionsSection focusRowId={highlightedRowId} />;
+      case 'instructions':
+        return <GlobalInstructionsSection focusRowId={highlightedRowId} />;
       case 'projects':
         return <ProjectsSection focusRowId={highlightedRowId} />;
       case 'conversations':
@@ -481,7 +499,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ className }) => {
                   </div>
                   <div className="flex shrink-0 items-center gap-1.5">
                     <span className="rounded-sm border border-border bg-secondary px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
-                      {section.title}
+                      {item.marketTarget ? '市场' : section.title}
                     </span>
                     <ChevronRight
                       className="size-3.5 text-muted-foreground"

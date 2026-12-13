@@ -11,6 +11,12 @@
 
 import * as React from 'react';
 import { ArrowRight } from 'lucide-react';
+import {
+  isTimelineRecentCount,
+  TIMELINE_RECENT_COUNT_MAX,
+  TIMELINE_RECENT_COUNT_MIN,
+} from '@shared/types/preferences';
+import { useSettingsInnerEscape } from '../SettingsModal';
 import { cn } from '@/lib/utils';
 import {
   CHAT_CONTENT_WIDTH_MAX,
@@ -188,6 +194,7 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({ focusRowId
               </span>
             </div>
           </div>
+          <TimelinePreferencesRow focused={focusRowId === 'settings-row-chat-timeline'} />
         </SettingsGroupCard>
       </section>
 
@@ -343,3 +350,114 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({ focusRowId
   );
 };
 AppearanceSection.displayName = 'AppearanceSection';
+
+const TIMELINE_OPTIONS = [
+  ['all', '全部显示'],
+  ['collapsed', '完全折叠'],
+  ['recent', '只显示最近'],
+] as const;
+
+/** 草稿仅在设置项内存活，示例始终反映已生效的值。 */
+export function TimelinePreferencesRow({ focused }: { focused: boolean }) {
+  const mode = useUiStore((s) => s.timelineDisplayMode);
+  const count = useUiStore((s) => s.timelineRecentCount);
+  const setMode = useUiStore((s) => s.setTimelineDisplayMode);
+  const setCount = useUiStore((s) => s.setTimelineRecentCount);
+  const [draft, setDraft] = React.useState<string | null>(null);
+  const [invalid, setInvalid] = React.useState(false);
+
+  function discard() {
+    setDraft(null);
+    setInvalid(false);
+  }
+  useSettingsInnerEscape(draft !== null, discard);
+
+  function commit() {
+    if (draft === null) return;
+    const text = draft.trim();
+    const value = Number(text);
+    if (!/^\d+$/.test(text) || !isTimelineRecentCount(value)) {
+      setInvalid(true);
+      return;
+    }
+    setCount(value);
+    discard();
+  }
+
+  const example = mode === 'collapsed'
+    ? '全部折叠'
+    : mode === 'recent' && count < 18
+      ? `收起前 ${18 - count} 条，显示最近 ${count} 条`
+      : '全部显示';
+
+  return (
+    <fieldset
+      data-settings-row-id="settings-row-chat-timeline"
+      className={cn('min-w-0 space-y-2 px-4 py-3 text-[12px]', focused && 'settings-row-focus-pulse')}
+    >
+      <legend className="float-left w-full text-[13px] font-medium text-foreground">对话时间线</legend>
+      <p className="clear-both text-muted-foreground">选择每轮回复显示多少条过程步骤，不影响回复正文。</p>
+      <div className="flex flex-wrap gap-x-5 gap-y-2">
+        {TIMELINE_OPTIONS.map(([value, label]) => (
+          <label key={value} className="flex cursor-pointer items-center gap-1.5">
+            <input
+              type="radio"
+              name="timeline-display-mode"
+              value={value}
+              checked={mode === value}
+              className="accent-primary"
+              onChange={() => {
+                discard();
+                setMode(value);
+              }}
+            />
+            {label}
+          </label>
+        ))}
+      </div>
+      {mode === 'recent' && (
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="flex items-center gap-2">
+              每轮显示
+              <input
+                type="text"
+                inputMode="numeric"
+                className="w-16 rounded-md border bg-background px-2 py-1 tabular-nums aria-invalid:border-destructive"
+                value={draft ?? String(count)}
+                aria-invalid={invalid}
+                aria-describedby={invalid ? 'timeline-count-error' : 'timeline-count-hint'}
+                onChange={(event) => {
+                  setDraft(event.currentTarget.value);
+                  setInvalid(false);
+                }}
+                onBlur={commit}
+                onKeyDown={(event) => {
+                  if (event.nativeEvent.isComposing) return;
+                  if (event.key === 'Enter') {
+                    event.preventDefault();
+                    commit();
+                  } else if (event.key === 'Escape' && draft !== null) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    discard();
+                  }
+                }}
+              />
+              条
+            </label>
+            <span id="timeline-count-hint" className="text-muted-foreground">
+              可输入 {TIMELINE_RECENT_COUNT_MIN}–{TIMELINE_RECENT_COUNT_MAX} 的整数
+            </span>
+          </div>
+          {invalid && (
+            <p id="timeline-count-error" role="alert" className="text-destructive">
+              请输入 {TIMELINE_RECENT_COUNT_MIN} 到 {TIMELINE_RECENT_COUNT_MAX} 之间的整数
+            </p>
+          )}
+        </div>
+      )}
+      <p aria-live="polite" className="text-muted-foreground">示例：共 18 条，{example}。</p>
+    </fieldset>
+  );
+}

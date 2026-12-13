@@ -19,8 +19,10 @@ export const BAMBOO_THINKING_OPTIONS = [
 export type BambooThinkingLevel = (typeof BAMBOO_THINKING_OPTIONS)[number]['value'];
 
 /** Bamboo 平台内置高阶能力子项清单。 */
+export type BambooAssistanceKey = 'project_rename' | 'project_description' | 'session_recap';
+
 export interface BambooCapabilityFeatureItem {
-  readonly key: 'auto_title' | 'auto_tag' | 'context_summary' | 'commit_assist';
+  readonly key: 'auto_title' | 'auto_tag' | 'context_summary' | 'commit_assist' | BambooAssistanceKey;
   readonly label: string;
   readonly description: string;
 }
@@ -47,6 +49,25 @@ export const BAMBOO_CAPABILITY_FEATURES: readonly BambooCapabilityFeatureItem[] 
     description: '结合当前改动草拟简洁规范的提交说明',
   },
 ] as const;
+
+/** 仅展示当前节点已接通的能力，不以存量开关推断支持情况。 */
+export const BAMBOO_ASSISTANCE_FEATURES = [
+  {
+    key: 'project_rename',
+    label: '建议项目名称',
+    description: '请求建议时发送当前名称、标签和已有描述，确认后才改名。',
+  },
+  {
+    key: 'project_description',
+    label: '自动生成项目描述',
+    description: '添加项目时另行勾选后，发送名称、标签和 README 开头。',
+  },
+  {
+    key: 'session_recap',
+    label: '自动回顾',
+    description: 'Bamboo 主对话完成后发送上次回顾与最近最多 6 轮可见问答。',
+  },
+] as const satisfies readonly BambooCapabilityFeatureItem[];
 
 /** 支持选择的接口协议选项。 */
 export const PROVIDER_API_PROTOCOL_OPTIONS = [

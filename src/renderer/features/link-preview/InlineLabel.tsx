@@ -45,8 +45,8 @@ export interface InlineLabelProps {
   readonly onRemove?: (targetKey: string) => void;
   /** 追加至芯片根元素的自定义 CSS 类名。 */
   readonly className?: string;
-  /** 原生 HTML `title` 提示文本。 */
-  readonly title?: string;
+  /** 原生提示。嵌入自定义预览触发器时传 null，避免路径重复弹出。 */
+  readonly title?: string | null;
 }
 
 // ==============================
@@ -182,7 +182,7 @@ export const InlineLabel = React.memo(function InlineLabel({
       data-label-kind={presentation.kind}
       data-label-tone={presentation.tone}
       data-target-key={presentation.targetKey}
-      title={title ?? presentation.targetKey}
+      title={title === null ? undefined : title ?? presentation.targetKey}
       className={cn(
         'verdor-inline-label',
         toneClass,

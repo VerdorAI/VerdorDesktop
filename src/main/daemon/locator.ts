@@ -81,6 +81,66 @@ export interface FindDaemonBinaryOptions {
 }
 
 /**
+ * `[Main]` `~/.verdor/bin/daemon-manifest.json` 离线可读摘要。
+ */
+export interface ManagedDaemonManifestSummary {
+  readonly version: string;
+  readonly channel: string;
+  readonly os: string;
+  readonly arch: string;
+  readonly sha256: string;
+  readonly installedAt: string;
+}
+
+/**
+ * `[Main]` 安全读取 `~/.verdor/bin/daemon-manifest.json` 托管内核清单摘要。
+ *
+ * @remarks
+ * 严格使用 `fs.lstatSync` 拒绝符号链接与非常规文件；文件不存在、权限受限或 JSON 损坏时静默返回 `null`。
+ */
+export function readManagedDaemonManifest(
+  manifestFile: string,
+): ManagedDaemonManifestSummary | null {
+  try {
+    const stat = fs.lstatSync(manifestFile);
+    if (stat.isSymbolicLink() || !stat.isFile()) {
+      return null;
+    }
+    const raw = fs.readFileSync(manifestFile, 'utf8');
+    const parsed = JSON.parse(raw) as Partial<ManagedDaemonManifestSummary>;
+    if (!parsed || typeof parsed !== 'object') {
+      return null;
+    }
+    const version = typeof parsed.version === 'string' ? parsed.version.trim() : '';
+    if (!version) {
+      return null;
+    }
+    return {
+      version,
+      channel: typeof parsed.channel === 'string' ? parsed.channel.trim() : '',
+      os: typeof parsed.os === 'string' ? parsed.os.trim() : '',
+      arch: typeof parsed.arch === 'string' ? parsed.arch.trim() : '',
+      sha256: typeof parsed.sha256 === 'string' ? parsed.sha256.trim() : '',
+      installedAt: typeof parsed.installedAt === 'string' ? parsed.installedAt.trim() : '',
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * `[Main]` 判断候选可执行文件路径是否指向桌面端统一托管的 `~/.verdor/bin/verdor(.exe)`。
+ */
+export function isManagedDaemonBinaryPath(
+  candidatePath: string,
+  managedBinaryPath: string,
+): boolean {
+  const normCandidate = canonicalizePathForCompare(candidatePath);
+  const normManaged = canonicalizePathForCompare(managedBinaryPath);
+  return Boolean(normCandidate && normManaged && normCandidate === normManaged);
+}
+
+/**
  * `[Main]` 安全定位统一托管在 `~/.verdor/bin/verdor(.exe)` 的本地内核二进制。
  *
  * @remarks
@@ -289,4 +349,18 @@ function isExecutableFile(candidate: string): boolean {
   } catch {
     return false;
   }
+}
+
+function canonicalizePathForCompare(rawPath: string): string {
+  const trimmed = (rawPath ?? '').trim();
+  if (!trimmed) {
+    return '';
+  }
+  let resolved: string;
+  try {
+    resolved = fs.realpathSync(trimmed);
+  } catch {
+    resolved = path.resolve(trimmed);
+  }
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
 }

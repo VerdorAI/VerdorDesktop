@@ -32,11 +32,14 @@ export {
 } from './paths';
 export {
   findVerdorDaemonBinary,
+  isManagedDaemonBinaryPath,
   isRegularExecutableFile,
   readEndpointRecord,
+  readManagedDaemonManifest,
   resolveManagedDaemonBinary,
   resolveProtoRootDir,
   type FindDaemonBinaryOptions,
+  type ManagedDaemonManifestSummary,
 } from './locator';
 export {
   bootstrapLocalDaemon,

@@ -156,6 +156,8 @@ export type LocalQueuePausedReason = 'approval' | 'error' | 'restored_after_relo
  * 按 `sessionId` 落盘本机的待发暂存队列条目。
  */
 export interface PersistedLocalQueueItem {
+  /** 优先于普通待发项，在当前回合正常结束后投递；缺省为普通排队。 */
+  readonly insertNext?: boolean;
   /** 本机队列条目唯一 ID。 */
   readonly id: string;
   /** 所属会话 ID。 */
@@ -201,6 +203,7 @@ export function serializeLocalQueueItems(items: readonly PersistedLocalQueueItem
       plainText: item.plainText,
       createdUnixMs: item.createdUnixMs,
       pausedReason: item.pausedReason ?? null,
+      ...(item.insertNext ? { insertNext: true } : {}),
     })),
   );
 }
@@ -264,6 +267,7 @@ export function deserializeLocalQueueItems(
       plainText,
       createdUnixMs,
       pausedReason,
+      ...(rec.insertNext === true ? { insertNext: true } : {}),
     });
   }
 

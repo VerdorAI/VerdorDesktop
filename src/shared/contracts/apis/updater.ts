@@ -66,6 +66,12 @@ export interface DaemonBootstrapState {
   readonly error: string;
 }
 
+/** 触发本地托管内核下载或强制覆盖重装的可选参数。 */
+export interface BootstrapLocalDaemonRequest {
+  /** 为 `true` 时忽略本地已存在的可执行文件，强制重新下载验签并原子覆盖 `~/.verdor/bin/verdor(.exe)`。 */
+  readonly force?: boolean;
+}
+
 /** 用户手动选择本地已有服务可执行文件的结果。 */
 export interface SelectLocalDaemonBinaryResult {
   readonly selected: boolean;
@@ -135,8 +141,8 @@ export interface DesktopUpdaterBridge {
   updateLinkedService(options?: {
     readonly forceWhenBusy?: boolean;
   }): Promise<DesktopUpdaterSnapshot>;
-  /** 首次启动缺少本机服务时，按宿主平台自动下载、验签并落盘至 `~/.verdor/bin/`。 */
-  bootstrapLocalDaemon(): Promise<DaemonBootstrapState>;
+  /** 首次启动缺少本机服务（或 `force: true` 强制修复覆盖）时，按宿主平台自动下载、验签并落盘至 `~/.verdor/bin/`。 */
+  bootstrapLocalDaemon(options?: BootstrapLocalDaemonRequest): Promise<DaemonBootstrapState>;
   /** 打开系统文件选择器，校验并记录用户手动指定的本地服务程序。 */
   selectLocalDaemonBinary(): Promise<SelectLocalDaemonBinaryResult>;
   /** 订阅更新与首次引导状态变更广播，返回幂等注销函数。 */

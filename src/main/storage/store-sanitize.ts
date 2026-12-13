@@ -14,6 +14,7 @@ import type {
   RemoteTransportKind,
   RightSideModuleId,
 } from '../../shared/types';
+import { resolveTimelinePreferences } from '../../shared/types/preferences';
 import { sanitizeFontPreferences } from '../../shared/font-sanitize';
 
 // ==============================
@@ -98,6 +99,7 @@ export function sanitizePreferences(
   defaults: DesktopPreferences,
 ): DesktopPreferences {
   const sanitized: DesktopPreferences = {
+    ...resolveTimelinePreferences(input),
     lastMode:
       input.lastMode === 'persistent' ||
       input.lastMode === 'ephemeral' ||
@@ -282,6 +284,12 @@ export function sanitizePreferences(
   if (input.chatStageStyle !== undefined && VALID_CHAT_STAGE_STYLES.has(input.chatStageStyle)) {
     sanitized.chatStageStyle = input.chatStageStyle;
   }
+  if (typeof input.realtimeDeliveryEnabled === 'boolean') {
+    sanitized.realtimeDeliveryEnabled = input.realtimeDeliveryEnabled;
+  }
+  if (input.runningSendMode === 'steer' || input.runningSendMode === 'follow_up') {
+    sanitized.runningSendMode = input.runningSendMode;
+  }
   if (
     typeof input.chatContentMaxWidthPx === 'number' &&
     Number.isFinite(input.chatContentMaxWidthPx)
@@ -289,6 +297,15 @@ export function sanitizePreferences(
     sanitized.chatContentMaxWidthPx = Math.max(
       560,
       Math.min(1600, Math.round(input.chatContentMaxWidthPx)),
+    );
+  }
+  if (
+    typeof input.marketDetailWidthPx === 'number' &&
+    Number.isFinite(input.marketDetailWidthPx)
+  ) {
+    sanitized.marketDetailWidthPx = Math.max(
+      360,
+      Math.min(1200, Math.round(input.marketDetailWidthPx)),
     );
   }
   const sanitizedFonts = sanitizeFontPreferences(input.fonts);

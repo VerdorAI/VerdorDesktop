@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { useNavigate } from '@tanstack/react-router';
+import { useNavigate, useRouter } from '@tanstack/react-router';
 import {
   FolderGit2,
   Moon,
@@ -8,13 +8,17 @@ import {
   Plus,
   Search,
   Settings,
+  Store,
   Sun,
 } from 'lucide-react';
 import { floatingShellVariants } from '@/components/ui/floating-panel';
+import { StatusSpine } from '@/components/ui/status-badge';
 import { isMacPlatform } from '@/lib/keybindings';
 import { cn } from '@/lib/utils';
 import { getPlatformCapabilities } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
+import { useMarketStore } from '@/stores/market.store';
+import { usePluginStore } from '@/stores/plugin.store';
 import { useProjectStore } from '@/stores/project.store';
 import { useSessionStore } from '@/stores/session.store';
 import {
@@ -25,7 +29,10 @@ import {
   useUiStore,
 } from '@/stores/ui.store';
 import { NodeSwitcher } from './NodeSwitcher';
+import { ArchiveList, ArchiveToggle } from '@/features/archive/ArchiveList';
+import { useArchiveStore } from '@/stores/archive.store';
 import { ProjectTree } from './ProjectTree';
+import { ActiveSessionRecap } from './SessionRecapCard';
 import { countSidebarSessionKinds } from './projectTreeHelpers';
 
 // ==============================
@@ -100,12 +107,15 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
   className,
 }) => {
   const navigate = useNavigate();
+  const router = useRouter({ warn: false });
+  const currentPathname = router?.state?.location?.pathname ?? '';
 
   const resolvedTheme = useUiStore((s) => s.resolvedTheme);
   const setTheme = useUiStore((s) => s.setTheme);
   const toggleSidebar = useUiStore((s) => s.toggleSidebar);
   const sidebarWidth = useUiStore((s) => s.sidebarWidth);
   const setSidebarWidth = useUiStore((s) => s.setSidebarWidth);
+  const viewingArchive = useArchiveStore((s) => s.supported && s.viewing);
   const sidebarQuery = useUiStore((s) => s.sidebarQuery);
   const setSidebarQuery = useUiStore((s) => s.setSidebarQuery);
   const sidebarKindFilter = useUiStore((s) => s.sidebarKindFilter);
@@ -114,6 +124,13 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
   const settingsModalOpen = useUiStore((s) => s.settingsModalOpen);
 
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
+  const hasUntrustedPlugins = usePluginStore((s) =>
+    s.plugins.some((plugin) => !plugin.trusted || plugin.state === 'untrusted'),
+  );
+  const hasMarketUpdates = useMarketStore((s) =>
+    s.updates.some((u) => u.updateAvailable || u.yanked),
+  );
+  const isMarketActive = currentPathname.endsWith('/market');
 
   const sessions = useSessionStore((s) => s.sessions);
   const openNewSessionDraft = useSessionStore((s) => s.openNewSessionDraft);
@@ -192,6 +209,18 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
     setDraftRepoIds,
     sidebarKindFilter,
   ]);
+
+  const handleOpenMarket = React.useCallback(() => {
+    if (activeNodeId) {
+      void navigate({
+        to: '/nodes/$nodeId/market',
+        params: { nodeId: activeNodeId },
+      });
+    } else {
+      void navigate({ to: '/connect' });
+    }
+    onNavigateDone?.();
+  }, [activeNodeId, navigate, onNavigateDone]);
 
   const handleOpenNodes = React.useCallback(() => {
     if (activeNodeId) {
@@ -383,9 +412,53 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
           </span>
           <span className="shrink-0 font-mono text-[11px] text-muted-foreground/75">⌘N</span>
         </button>
+
+        <button
+          type="button"
+          data-slot="sidebar-market-nav"
+          aria-current={isMarketActive ? 'page' : undefined}
+          onClick={handleOpenMarket}
+          className={cn(
+            'relative flex h-8 w-full items-center justify-between overflow-hidden rounded-md pl-3 pr-2.5 text-[13px] tx-fast cursor-pointer',
+            isMarketActive
+              ? 'bg-card font-medium text-foreground shadow-2xs'
+              : 'font-normal text-muted-foreground hover:bg-sidebar-accent/70 hover:text-foreground',
+          )}
+        >
+          <StatusSpine
+            tone={isMarketActive ? 'primary' : 'none'}
+            className="top-1.5 bottom-1.5"
+          />
+          <span className="flex min-w-0 items-center gap-2">
+            <Store
+              className={cn(
+                'size-4 shrink-0',
+                isMarketActive ? 'text-primary' : 'text-muted-foreground',
+              )}
+              strokeWidth={1.75}
+            />
+            <span className="truncate">市场</span>
+          </span>
+          {hasUntrustedPlugins ? (
+            <span
+              data-slot="sidebar-market-dot-untrusted"
+              aria-label="存在待确认信任的插件"
+              title="存在待确认信任的插件"
+              className="size-[7px] shrink-0 rounded-full bg-[var(--verdor-amber)]"
+            />
+          ) : hasMarketUpdates ? (
+            <span
+              data-slot="sidebar-market-dot-update"
+              aria-label="有可用的扩展更新"
+              title="有可用的扩展更新"
+              className="size-[7px] shrink-0 rounded-full bg-primary"
+            />
+          ) : null}
+        </button>
       </div>
 
       {/* 3. 三段对话类型切换器（全部 / 自由对话 / 项目）+ 项目细筛胶囊（strict shrink-0） */}
+      {viewingArchive ? <ArchiveList onNavigateDone={onNavigateDone} /> : <>
       <div
         data-slot="sidebar-shortcuts"
         className="shrink-0 space-y-1.5 border-y border-sidebar-border/70 px-2.5 py-2"
@@ -489,6 +562,8 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
         onNewSessionInProject={() => onNavigateDone?.()}
         onOverlayLockChange={setTreeOverlayLocked}
       />
+      </>}
+      <ArchiveToggle />
 
       {/* 5. 固定底部收口区（strict shrink-0） */}
       <div
@@ -496,6 +571,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
         className="shrink-0 space-y-1.5 border-t border-sidebar-border p-2.5"
       >
 
+        <ActiveSessionRecap />
         <div className="flex items-center justify-between gap-1 rounded-lg px-1 py-0.5">
           <NodeSwitcher
             onOpenNodes={handleOpenNodes}

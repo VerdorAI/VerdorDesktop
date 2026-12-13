@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { ErrorMessage } from '@/components/common/ErrorMessage';
 import type { LiveBoardStatusItem } from '@/entities/live-overview';
 import { usePluginStore } from '@/stores/plugin.store';
 import { BoardCard, BoardEmpty, boardBadgeClass } from './BoardCard';
@@ -130,7 +131,7 @@ export function PluginStatusCard({
       )}
       {error ? (
         <p role="alert" className="px-2 pt-1 text-xs text-destructive">
-          {error}
+          <ErrorMessage error={error} action="插件操作失败" />
         </p>
       ) : null}
     </BoardCard>

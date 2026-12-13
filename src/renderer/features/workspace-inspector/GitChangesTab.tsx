@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { presentError } from '@/lib/presentError';
 import { GitBranch, RefreshCw } from 'lucide-react';
 import { AsyncActionButton, DiffViewer, EmptyState } from '@/components/common';
 import { FileTypeColorIcon } from '@/components/icons';
@@ -196,7 +197,7 @@ export const GitChangesTab: React.FC<GitChangesTabProps> = ({ className }) => {
 
       {lastError ? (
         <div className="rounded-lg border border-destructive/30 bg-destructive/8 px-3 py-2 text-[12px] text-destructive">
-          读取 Git 状态失败：{lastError}
+          读取 Git 状态失败：{presentError(lastError).message}
         </div>
       ) : null}
 

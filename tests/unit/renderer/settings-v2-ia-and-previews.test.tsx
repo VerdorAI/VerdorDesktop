@@ -47,7 +47,7 @@ describe('Settings V2 信息架构、作用域语义与可视化预览编排', (
     expect(deviceSections).toEqual([
       'models',
       'agents',
-      'extensions',
+      'instructions',
       'projects',
       'conversations',
     ]);

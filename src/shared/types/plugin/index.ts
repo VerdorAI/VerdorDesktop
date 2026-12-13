@@ -79,3 +79,5 @@ export {
   normalizePluginViewNode,
   normalizePluginViewPatch,
 } from './normalizers';
+
+export * from './market';

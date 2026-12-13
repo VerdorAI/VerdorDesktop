@@ -1,5 +1,6 @@
 import { AtSign, FileCode2, Image as ImageIcon, X } from 'lucide-react';
 import { FileTypeColorIcon } from '@/components/icons';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
 import type { ComposerQuote } from '@/stores/workspace.store';
 
@@ -8,7 +9,7 @@ import type { ComposerQuote } from '@/stores/workspace.store';
 // ==============================
 
 /**
- * 拖入、粘贴或经 `+` 菜单上传的真实外部附件条目（独立留在上方托盘，与行内引用严格分流）。
+ * 拖入、粘贴或经 `+` 菜单上传的真实外部附件条目（显示在正文右侧，与行内引用严格分流）。
  */
 export interface ExternalAttachmentItem {
   /** 本地唯一标识。 */
@@ -57,15 +58,18 @@ export function formatAttachmentBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-/**
- * `[Renderer]` 输入卡片上方外部附件托盘组件（零 `hr` / 零 `border-b` 分割线）。
- *
- * @remarks
- * 严格遵循 `design/0019 §4.3`：
- * - 上方托盘仅承接实际从外部拖入、粘贴或上传的图片与文件，以及来自右侧栏的代码摘录；
- * - 工作区文件、历史会话与插件实体均作为行内原子 Label 融入正文句中，绝不堆叠于此处；
- * - 内部严禁任何横向 `border-b` 或 `<hr>` 分割线，保持纯净浮起纸片一体感。
- */
+function AttachmentIcon({ attachment }: { attachment: ExternalAttachmentItem }) {
+  if (attachment.kind === 'file') {
+    return <FileTypeColorIcon filePath={attachment.name} size={18} />;
+  }
+  return attachment.previewUrl ? (
+    <img src={attachment.previewUrl} alt="" draggable={false} className="size-full object-cover" />
+  ) : (
+    <ImageIcon className="size-4" strokeWidth={1.75} />
+  );
+}
+
+/** 外部附件在正文右侧堆叠，展开后按原顺序查看和移除。代码摘录仍在正文上方。 */
 export function ComposerAttachments({
   externalFiles = [],
   onRemoveExternalFile,
@@ -77,81 +81,92 @@ export function ComposerAttachments({
     return null;
   }
 
+  const hasUnsupported = !supportsMultimodalImage && externalFiles.some((file) => file.kind === 'image');
+  return (
+    <>
+      {externalFiles.length > 0 ? (
+        <Popover>
+          <PopoverTrigger
+            type="button"
+            data-slot="composer-attachment-stack"
+            aria-label={`查看 ${externalFiles.length} 个附件${hasUnsupported ? '，当前模型不支持图片' : ''}`}
+            className="relative flex h-12 shrink-0 cursor-pointer items-center rounded-lg focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {externalFiles.slice(-3).map((file) => (
+              <span
+                key={file.id}
+                aria-hidden="true"
+                className={cn(
+                  'flex size-10 shrink-0 -ml-8 first:ml-0 items-center justify-center overflow-hidden rounded-lg border bg-card shadow-sm',
+                  hasUnsupported ? 'border-amber' : 'border-border',
+                )}
+              >
+                <AttachmentIcon attachment={file} />
+              </span>
+            ))}
+            {externalFiles.length > 1 ? (
+              <span aria-hidden="true" className="absolute -right-1 bottom-0 min-w-4 rounded-full bg-foreground px-1 text-center text-[10px] leading-4 text-background tabular-nums">
+                {externalFiles.length}
+              </span>
+            ) : null}
+          </PopoverTrigger>
+          <PopoverContent side="top" align="end" aria-label="附件" className="max-h-[min(50vh,320px)] max-w-[calc(100vw-2rem)] space-y-1 overflow-y-auto">
+            {externalFiles.map((att) => (
+              <AttachmentRow
+                key={att.id}
+                att={att}
+                imageUnsupported={att.kind === 'image' && !supportsMultimodalImage}
+                onRemoveExternalFile={onRemoveExternalFile}
+              />
+            ))}
+          </PopoverContent>
+        </Popover>
+      ) : null}
+      {quotes.length > 0 ? <QuoteTray quotes={quotes} onRemoveQuote={onRemoveQuote} /> : null}
+    </>
+  );
+}
+
+function AttachmentRow({ att, imageUnsupported, onRemoveExternalFile }: {
+  att: ExternalAttachmentItem;
+  imageUnsupported: boolean;
+  onRemoveExternalFile?: ComposerAttachmentsProps['onRemoveExternalFile'];
+}) {
+  const fileType = att.isWorkspaceFile ? '项目内引用' : att.kind === 'file' && att.localPath ? '本地路径' : att.metaLabel;
+  const description = imageUnsupported
+    ? att.localPath ? '当前模型不支持图片，将发送路径' : '当前模型不支持图片'
+    : [fileType, att.sizeLabel].filter(Boolean).join(' · ');
+
   return (
     <div
-      data-slot="composer-attachments-tray"
-      className="flex flex-wrap items-center gap-2 px-3.5 pt-3.5 sm:px-4"
+      data-slot="composer-external-attachment"
+      data-attachment-kind={att.kind}
+      className={cn('flex items-center gap-2 rounded-md p-1.5 text-xs', imageUnsupported && 'bg-amber-soft')}
     >
-      {externalFiles.map((att) => {
-        const imageUnsupported = att.kind === 'image' && !supportsMultimodalImage;
-        return (
-          <div
-            key={att.id}
-            data-slot="composer-external-attachment"
-            data-attachment-kind={att.kind}
-            className={cn(
-              'group flex max-w-full items-center gap-2 rounded-md border bg-muted/45 py-1.5 pr-2 pl-1.5 text-[11.5px]',
-              imageUnsupported ? 'border-amber/40 bg-amber-soft' : 'border-border/80',
-            )}
-          >
-            <div
-              className={cn(
-                'flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-md border border-border/70',
-                att.kind === 'image'
-                  ? 'bg-gradient-to-br from-primary/20 via-card to-primary/10 text-primary'
-                  : 'bg-card text-muted-foreground',
-              )}
-            >
-              {att.kind === 'image' && att.previewUrl ? (
-                <img
-                  src={att.previewUrl}
-                  alt={att.name}
-                  className="size-full object-cover"
-                />
-              ) : att.kind === 'image' ? (
-                <ImageIcon className="size-4" strokeWidth={1.75} />
-              ) : (
-                <FileTypeColorIcon filePath={att.name} size={18} />
-              )}
-            </div>
+      <div className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-md bg-muted">
+        <AttachmentIcon attachment={att} />
+      </div>
+      <div className="min-w-0 flex-1 leading-tight" title={att.name}>
+        <div className="truncate font-medium text-foreground">{att.name}</div>
+        <div className="mt-0.5 text-[11px] text-muted-foreground">{description}</div>
+      </div>
+      {onRemoveExternalFile ? (
+        <button
+          type="button"
+          onClick={() => onRemoveExternalFile(att.id)}
+          aria-label={`移除外部附件 ${att.name}`}
+          className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground tx-fast hover:bg-accent hover:text-foreground"
+        >
+          <X className="size-3.5" strokeWidth={1.75} />
+        </button>
+      ) : null}
+    </div>
+  );
+}
 
-            <div className="min-w-0 leading-tight">
-              <div className="max-w-[140px] truncate font-medium text-foreground sm:max-w-[160px]">
-                {att.name}
-              </div>
-              <div className="font-mono text-[10px] text-muted-foreground">
-                {imageUnsupported
-                  ? att.localPath
-                    ? '引擎不支持图片 · 将传路径'
-                    : '当前引擎不支持图片'
-                  : [
-                      att.isWorkspaceFile
-                        ? '项目内引用'
-                        : att.kind === 'file' && att.localPath
-                          ? '本地路径'
-                          : att.metaLabel,
-                      att.sizeLabel,
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')}
-              </div>
-            </div>
-
-            {onRemoveExternalFile ? (
-              <button
-                type="button"
-                onClick={() => onRemoveExternalFile(att.id)}
-                aria-label={`移除外部附件 ${att.name}`}
-                title="移除外部附件"
-                className="ml-0.5 flex size-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
-              >
-                <X className="size-3" strokeWidth={1.75} />
-              </button>
-            ) : null}
-          </div>
-        );
-      })}
-
+function QuoteTray({ quotes = [], onRemoveQuote }: Pick<ComposerAttachmentsProps, 'quotes' | 'onRemoveQuote'>) {
+  return (
+    <div data-slot="composer-attachments-tray" className="flex flex-wrap items-center gap-2 px-3.5 pt-3.5 sm:px-4">
       {quotes.map((quote) => (
         <span
           key={quote.id}

@@ -10,6 +10,7 @@
  */
 
 import * as React from 'react';
+import { presentError } from '@/lib/presentError';
 import { Check, Loader2, Plug, ShieldAlert, ShieldCheck } from 'lucide-react';
 import {
   normalizeHarnessIsolationMode,
@@ -470,7 +471,7 @@ export const HarnessIsolationPanel: React.FC<HarnessIsolationPanelProps> = ({
           data-slot="harness-isolation-error"
           className="rounded-lg border border-destructive/35 bg-destructive/8 px-3.5 py-2.5 text-[12px] text-destructive"
         >
-          保存隔离模式失败：{errorText}
+          保存隔离模式失败：{presentError(errorText).message}
         </div>
       ) : null}
 

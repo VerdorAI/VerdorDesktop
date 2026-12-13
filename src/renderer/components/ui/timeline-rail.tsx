@@ -44,7 +44,9 @@ export interface TimelineCollapsibleGroupProps {
   /** 当前组是否处于折叠态。 */
   collapsed: boolean;
   /** 点击折叠/展开按钮或标题行时触发的回调。 */
-  onToggle: () => void;
+  onToggle: React.MouseEventHandler<HTMLButtonElement>;
+  /** 长工具组展开时，保留收起入口。 */
+  sticky?: boolean;
   /** 折叠态时底部是否继续延伸垂直连接线（用于衔接后续里程碑或审批区）。 */
   showTrailingConnector?: boolean;
   /** 组标题文案（如 `'过程步骤'`）。 */
@@ -158,6 +160,7 @@ export const TimelineCollapsibleGroup = React.forwardRef<
     {
       collapsed,
       onToggle,
+      sticky,
       showTrailingConnector = false,
       title,
       countLabel,
@@ -182,7 +185,7 @@ export const TimelineCollapsibleGroup = React.forwardRef<
         data-collapsed={collapsed ? 'true' : 'false'}
         className={cn('flex flex-col', className)}
       >
-        <div className="flex gap-3">
+        <div className={cn('flex gap-3', sticky && !collapsed && 'sticky top-0 z-10 bg-background')}>
           <TimelineRailLayout
             showConnector={showHeaderConnector}
             connectorSpacing="compact"

@@ -200,6 +200,20 @@ describe('FileTypeColorIcon & FolderTypeColorIcon · 分层渲染与向后兼容
     }
   });
 
+  it('0069 · 右侧附件栈最多展示三张缩略图，数量保留全部，清空后不占位', () => {
+    const files = Array.from({ length: 5 }, (_, i) => ({
+      id: String(i), kind: 'image' as const, name: `image-${i}.png`, sizeLabel: '2 KB', previewUrl: `blob:test-${i}`,
+    }));
+    const render = (count: number) => renderToStaticMarkup(<ComposerAttachments externalFiles={files.slice(0, count)} />);
+    expect(render(0)).toBe('');
+    expect(render(1)).toContain('查看 1 个附件');
+    const stack = render(5);
+    expect(stack).toContain('data-slot="composer-attachment-stack"');
+    expect(stack).toContain('查看 5 个附件');
+    expect(stack.match(/<img /g)).toHaveLength(3);
+    expect(stack).not.toContain('composer-attachments-tray');
+  });
+
   it('业务消费面：GitChangeRow 保留 grayscale 灰化，ComposerAttachments 渲染文件类型彩标', () => {
     const gitRowHtml = renderToStaticMarkup(
       <GitChangeRow

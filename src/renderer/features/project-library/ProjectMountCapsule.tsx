@@ -25,6 +25,8 @@ import {
   renderAnchoredPortal,
   useAnchoredPortalPosition,
 } from '@/components/ui/anchored-portal';
+import { orderedDraftRepos } from './workspaceSelection';
+import { useWorkspaceSelector } from './useWorkspaceSelector';
 import { ProjectCommandPopoverBody } from './ProjectCommandPopoverBody';
 import { getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
@@ -102,7 +104,6 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
   const unsupportedByNode = useProjectStore((s) => s.unsupportedByNode);
   const mountPopoverRequestId = useProjectStore((s) => s.mountPopoverRequestId);
 
-  const loadRegisteredRepos = useProjectStore((s) => s.loadRegisteredRepos);
   const attachMount = useProjectStore((s) => s.attachMount);
   const detachMount = useProjectStore((s) => s.detachMount);
   const switchWorktree = useProjectStore((s) => s.switchWorktree);
@@ -128,7 +129,7 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
   );
 
   const draftSelectedRepos = React.useMemo(
-    () => registeredRepos.filter((r) => draftRepoIds.includes(r.repoId)),
+    () => orderedDraftRepos(draftRepoIds, registeredRepos),
     [draftRepoIds, registeredRepos],
   );
 
@@ -181,15 +182,16 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
     }
   }, [mode, mountPopoverRequestId]);
 
+  const workspace = useWorkspaceSelector(open && !unsupported, nodeKey, mode === 'draft', session);
+
   // 广播全局 Popover 遮挡态（确保原生嵌入式浏览器冻结不穿透 Z-30 浮层）。
   React.useEffect(() => {
     if (!open) return;
     useUiStore.getState().setPopoverOpen(true);
-    void loadRegisteredRepos();
     return () => {
       useUiStore.getState().setPopoverOpen(false);
     };
-  }, [loadRegisteredRepos, open]);
+  }, [open]);
 
   // 点击外部或按 Escape 关闭 Popover（放行嵌套二级分支卡片 Portal 内部点击与单层 Esc 消费）。
   React.useEffect(() => {
@@ -512,6 +514,8 @@ export const ProjectMountCapsule: React.FC<ProjectMountCapsuleProps> = ({
               )}
             >
               <ProjectCommandPopoverBody
+                key={`${nodeKey}:${mode}:${session?.sessionId}:${session?.projectId}`}
+                workspace={workspace}
                 isSessionMode={isSessionMode}
                 registeredRepos={registeredRepos}
                 mounts={mounts}

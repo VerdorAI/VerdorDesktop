@@ -1,5 +1,6 @@
 import path from 'node:path';
 import * as grpc from '@grpc/grpc-js';
+import { isWindowsNamedPipePath } from '../daemon/paths';
 import { createBaseChannelOptions, type DialedTransport } from './types';
 
 // ==============================
@@ -28,12 +29,21 @@ export function dialUdsTransport(socketPath: string): DialedTransport {
     throw new Error('Local UDS / Named Pipe socket path is empty');
   }
 
-  if (process.platform === 'win32' && isWindowsNamedPipe(trimmed)) {
+  if (process.platform === 'win32') {
+    if (!isWindowsNamedPipePath(trimmed)) {
+      throw new Error(
+        `Windows local daemon transport requires a Named Pipe path (\\\\.\\pipe\\...), got: ${trimmed}`,
+      );
+    }
+    // 统一归一 //./pipe/<name> 为 \\.\pipe\<name>，避免 @grpc/grpc-js uri-parser 将 unix://./pipe/... 误拆为 authority="."
+    const canonicalPipe = trimmed.startsWith('//./pipe/')
+      ? `\\\\.\\pipe\\${trimmed.slice('//./pipe/'.length)}`
+      : trimmed;
     return {
-      dialTarget: `unix:${trimmed}`,
+      dialTarget: `unix:${canonicalPipe}`,
       credentials: grpc.credentials.createInsecure(),
       channelOptions: createBaseChannelOptions(),
-      endpointAddress: trimmed,
+      endpointAddress: canonicalPipe,
       transportLabel: 'Local Named Pipe',
     };
   }
@@ -46,12 +56,4 @@ export function dialUdsTransport(socketPath: string): DialedTransport {
     endpointAddress: resolvedPath,
     transportLabel: 'Local UDS',
   };
-}
-
-// ==============================
-// 私有跨平台路径判断辅助
-// ==============================
-
-function isWindowsNamedPipe(target: string): boolean {
-  return target.startsWith('\\\\.\\pipe\\') || target.startsWith('//./pipe/');
 }

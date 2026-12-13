@@ -3,6 +3,8 @@ import type { HarnessKind, TurnAttachmentInput } from '@shared/types/index';
 import type { HarnessCapabilitySummary } from '@/entities/harness/capabilities';
 import { getVerdorClient } from '@/platform/runtime';
 import { useProjectStore } from '@/stores/project.store';
+import { useArchiveActions } from '@/features/archive/ArchiveProvider';
+import { useArchiveStore } from '@/stores/archive.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
@@ -29,12 +31,16 @@ export type ComposerSubmitOutcome = 'sent' | 'queued' | 'skipped' | 'failed';
  * 本机待发队列入队载荷（供 Wave 2 `LocalQueueBar` 消费）。
  */
 export interface LocalQueueEnqueuePayload {
+  readonly insertNext?: boolean;
   /** 含行内混排芯片标记的完整 `draftMarkup`。 */
   readonly markup: string;
   /** 转换后的纯文本提示词。 */
   readonly plainText: string;
   /** 去重后的文件/会话引用路径列表。 */
   readonly mentions: string[];
+  readonly attachments?: TurnAttachmentInput[];
+  readonly modelProvider?: string;
+  readonly modelId?: string;
 }
 
 /**
@@ -65,6 +71,9 @@ export interface UseComposerSubmitOptions {
    * 仅当用户在当前会话显式切换过模型时为 `true`，否则省略避免用节点默认模型静默覆盖已有会话。
    */
   includeModelOverrideInTurn?: boolean;
+  /** 当前会话的 Bamboo 热切；发送意图须等同一笔确认。 */
+  pendingModelSwitch?: Promise<{ modelProvider: string; modelId: string }>;
+  modelUnavailable?: boolean;
   /** 创建会话时附带的 Harness 扩展配置（如 `effort` / `mode` 等）。 */
   selectedHarnessOptions?: Record<string, string>;
   /** 欢迎态预选启用的技能名称列表（为空时沿用默认全量启用）。 */
@@ -80,6 +89,7 @@ export interface UseComposerSubmitOptions {
   /** 输入栏上方托盘中待随本轮发送的外部图片与文件列表。 */
   externalFiles?: readonly ExternalAttachmentItem[];
   /** 发送成功后清空外部附件托盘并释放预览 URL 的回调。 */
+  isDraftCurrent?: () => boolean;
   onClearExternalFiles?: () => void;
   /** 当前所选 Provider 是否声明支持多模态图像输入，默认 `true`。 */
   supportsMultimodalImage?: boolean;
@@ -112,10 +122,9 @@ export interface UseComposerSubmitOptions {
     /** 当前已发现的可用技能名称全集（可选）。 */
     availableSkillNames?: readonly string[];
   }) => Promise<ComposerSubmitOutcome | void> | ComposerSubmitOutcome | void;
-  /**
-   * 当无服务端队列的 ACP Provider 在运行中提交时触发本机排队回调（供 Wave 2 `LocalQueueBar` 接入）。
-   */
-  onLocalQueueEnqueue?: (payload: LocalQueueEnqueuePayload) => void;
+  /** 保留可编辑的本机队列；入队未成功时必须保留原草稿。 */
+  onLocalQueueEnqueue?: (payload: LocalQueueEnqueuePayload) => boolean | void;
+  hasLocalQueue?: boolean;
   /** 检测到 `AUTH_REQUIRED` 错误时的可选回调（用于拉起 `AuthGuideCard`，严禁清稿）。 */
   onAuthRequired?: (error: unknown) => void;
 }
@@ -145,7 +154,7 @@ export interface UseComposerSubmitResult {
   /** 中断当前正在执行的轮次（含防连点互斥）。 */
   readonly handleInterrupt: () => Promise<void>;
   /** 统一提交处理入口：返回 `'sent' | 'queued' | 'skipped' | 'failed'`。 */
-  readonly handleSubmit: () => Promise<ComposerSubmitOutcome>;
+  readonly handleSubmit: (intent?: 'alternate') => Promise<ComposerSubmitOutcome>;
 }
 
 const AUTH_REQUIRED_ERR_PATTERN =
@@ -197,6 +206,8 @@ export function useComposerSubmit({
   selectedModelProvider,
   selectedModelId,
   includeModelOverrideInTurn = false,
+  pendingModelSwitch,
+  modelUnavailable,
   selectedHarnessOptions,
   selectedSkillNames,
   availableSkillNames,
@@ -204,27 +215,31 @@ export function useComposerSubmit({
   capabilitySummary,
   closePopovers,
   externalFiles = [],
+  isDraftCurrent,
   onClearExternalFiles,
   supportsMultimodalImage = true,
   isLocalDaemon = true,
   onClearDraft,
   onSubmitDraft,
   onLocalQueueEnqueue,
+  hasLocalQueue = false,
   onAuthRequired,
 }: UseComposerSubmitOptions): UseComposerSubmitResult {
+  const { restore } = useArchiveActions();
   const activeTurnId = useSessionStore((s) => s.view.activeTurnId);
   const sessionCaps = useSessionStore(
     (s) => s.view.capabilities ?? s.view.session?.harnessCapabilities ?? null,
   );
-  const sendingCommand = useSessionStore((s) => s.sendingCommand);
+  const sendingCommand = useSessionStore((s) => s.sendingCommand) && !pendingModelSwitch;
   const sendCommand = useSessionStore((s) => s.sendCommand);
   const createSession = useSessionStore((s) => s.createSession);
 
   const composerQuotes = useWorkspaceStore((s) => s.composerQuotes);
   const removeComposerQuote = useWorkspaceStore((s) => s.removeComposerQuote);
   const pushToast = useUiStore((s) => s.pushToast);
+  const preferredRunningMode = useUiStore((s) => s.runningSendMode);
+  const setRunningSendModePref = useUiStore((s) => s.setRunningSendMode);
 
-  const [runningMode, setRunningModeState] = React.useState<RunningSubmitMode>('steer');
   const [interrupting, setInterrupting] = React.useState(false);
 
   // H06 & H08 同步 Ref 守卫：防止并发重复按 Enter 清稿及切会话后旧失败回滚覆写新会话。
@@ -232,51 +247,26 @@ export function useComposerSubmit({
   activeSessionIdRef.current = effectiveSessionId ?? null;
   const submittingLockRef = React.useRef(false);
 
-  const latestDraft = React.useRef(draftMarkup);
-  latestDraft.current = draftMarkup;
-  const daemonFollowUp = sessionCaps?.daemonFollowUp === true;
+  const realtimeDeliveryEnabled = useUiStore((s) => s.realtimeDeliveryEnabled);
+  const daemonFollowUp = realtimeDeliveryEnabled && sessionCaps?.daemonFollowUp === true;
   const steerSupported = daemonFollowUp ? sessionCaps.supportsSteer : capabilitySummary.features.steer.supported;
   const followUpSupported = daemonFollowUp || capabilitySummary.features.followUp.supported;
-  const isLocalQueueMode = isTurnRunning && !steerSupported && !followUpSupported;
-
-  // 新端不可将失去同轮能力的纠偏草稿静默改为下一轮追问。
-  React.useEffect(() => {
-    if (daemonFollowUp) return;
-    if (runningMode === 'steer' && !steerSupported && followUpSupported) {
-      setRunningModeState('follow_up');
-    } else if (runningMode === 'follow_up' && !followUpSupported && steerSupported) {
-      setRunningModeState('steer');
-    }
-  }, [daemonFollowUp, runningMode, steerSupported, followUpSupported]);
+  // 新端由服务端持有队列；旧端才由本机队列实现下一轮优先。
+  const latestDraft = React.useRef({ draftMarkup, externalFiles });
+  latestDraft.current = { draftMarkup, externalFiles };
+  const isLocalQueueMode = !daemonFollowUp && Boolean(onLocalQueueEnqueue) && (isTurnRunning || hasLocalQueue);
+  const runningMode: RunningSubmitMode = daemonFollowUp || isLocalQueueMode ? preferredRunningMode : 'follow_up';
 
   const setRunningMode = React.useCallback(
     (next: RunningSubmitMode) => {
-      if (next === 'steer' && !steerSupported) {
-        if (capabilitySummary.features.steer.reason) {
-          pushToast(capabilitySummary.features.steer.reason, 'warning');
-        }
-        return;
-      }
-      if (next === 'follow_up' && !followUpSupported) {
-        if (capabilitySummary.features.followUp.reason) {
-          pushToast(capabilitySummary.features.followUp.reason, 'warning');
-        }
-        return;
-      }
-      setRunningModeState(next);
+      setRunningSendModePref(next);
     },
-    [
-      capabilitySummary.features.followUp.reason,
-      capabilitySummary.features.steer.reason,
-      followUpSupported,
-      pushToast,
-      steerSupported,
-    ],
+    [setRunningSendModePref],
   );
 
   const handleToggleRunningMode = React.useCallback(() => {
-    setRunningMode(runningMode === 'steer' ? 'follow_up' : 'steer');
-  }, [runningMode, setRunningMode]);
+    setRunningSendModePref(preferredRunningMode === 'steer' ? 'follow_up' : 'steer');
+  }, [preferredRunningMode, setRunningSendModePref]);
 
   const handleInterrupt = React.useCallback(async () => {
     if (!effectiveSessionId || interrupting) return;
@@ -296,7 +286,9 @@ export function useComposerSubmit({
     }
   }, [effectiveSessionId, activeTurnId, interrupting, sendCommand, pushToast]);
 
-  const handleSubmit = React.useCallback(async (): Promise<ComposerSubmitOutcome> => {
+  const handleSubmit = React.useCallback(async (intent?: 'alternate'): Promise<ComposerSubmitOutcome> => {
+    const priority = intent === 'alternate' ? runningMode === 'follow_up' : runningMode === 'steer';
+    const insertNext = isLocalQueueMode && priority;
     const rawMarkup = draftMarkup.trim();
     const plainText = markupToPlainPrompt(rawMarkup).trim();
     const hasExternalFiles = externalFiles.length > 0;
@@ -309,6 +301,11 @@ export function useComposerSubmit({
     submittingLockRef.current = true;
     closePopovers();
 
+    const matchesDraft = () =>
+      activeSessionIdRef.current === submitSessionId &&
+      latestDraft.current.draftMarkup === draftMarkup &&
+      latestDraft.current.externalFiles === externalFiles &&
+      (isDraftCurrent?.() ?? true);
     const restoreDraftIfSameSession = () => {
       if (activeSessionIdRef.current === submitSessionId) {
         setDraftWithSync(rawMarkup, submitSessionId);
@@ -329,25 +326,62 @@ export function useComposerSubmit({
         return 'sent';
       }
 
+      // 保留原草稿与附件直到恢复成功；切换会话或编辑过草稿则不再发送。
+      if (submitSessionId) {
+        const view = useSessionStore.getState().view.session;
+        const archived = useArchiveStore.getState().items.find((item) => item.sessionId === submitSessionId)
+          ?? (view?.sessionId === submitSessionId && Number(view.archivedUnixMs) ? view : null);
+        if (archived && (!await restore(archived, true) || !matchesDraft())) return 'skipped';
+      }
+
       // 0.5 外部附件载体分流与能力校验（不合规或不可达类型诚实拦截，绝不静默丢弃）。
+      let confirmedModel;
+      if (pendingModelSwitch && !isTurnRunning) {
+        try {
+          confirmedModel = await pendingModelSwitch;
+        } catch {
+          pushToast('模型切换失败，请重新选择', 'error');
+          return 'failed';
+        }
+        if (activeSessionIdRef.current !== submitSessionId) return 'skipped';
+      } else if (modelUnavailable && !isTurnRunning) {
+        pushToast('所选模型不可用，请重新选择', 'error');
+        return 'failed';
+      }
+
       let preparedAttachments: TurnAttachmentInput[] = [];
       let extraWorkspaceMentions: string[] = [];
       if (hasExternalFiles) {
-        // 运行中 Steer/FollowUp 与本机队列尚不支持持久化/下发外部二进制附件，发送前诚实阻断并保留托盘。
-        if (effectiveSessionId && isTurnRunning) {
-          pushToast('当前轮次运行中暂不支持附带图片或外部文件，请等待本轮完成或移除附件后再发送', 'warning');
+        if (effectiveSessionId && isTurnRunning && !isLocalQueueMode) {
+          pushToast('当前无法排队发送附件，请等待本轮结束后再发送', 'warning');
           return 'skipped';
         }
         if (parsedSlash) {
           pushToast('斜杠命令暂不支持同时附带外部图片或文件，请移除附件或直接发送消息', 'warning');
           return 'skipped';
         }
+        if (isLocalQueueMode || hasLocalQueue) {
+          const images = externalFiles.filter((file) => file.kind === 'image');
+          if (images.length && !supportsMultimodalImage) {
+            pushToast('当前模型不支持图片，请切换模型或移除图片后再发送', 'warning');
+            return 'failed';
+          }
+          if (images.some((image) => !image.file?.size)) {
+            pushToast('无法读取图片，请重新添加后再排队', 'warning');
+            return 'failed';
+          }
+        }
         const prepared = await prepareExternalAttachmentsForSubmit({
           externalFiles,
           workspaceRoot: effectiveWorkspaceRoot,
           supportsMultimodalImage,
           isLocalDaemon,
-        });
+        }).catch(() => null);
+        if (!matchesDraft()) return 'skipped';
+        if (!prepared) {
+          pushToast('附件读取失败，请重新添加后再发送', 'warning');
+          return 'failed';
+        }
         if (prepared.error) {
           pushToast(prepared.error, 'warning');
           return 'failed';
@@ -372,6 +406,12 @@ export function useComposerSubmit({
 
       // 1. 草稿 / 欢迎态提交分支：尚无绑定会话时创建新会话或委托 onSubmitDraft 处理。
       if (!effectiveSessionId) {
+        const projectState = useProjectStore.getState();
+        const legacyDaemonMode = projectState.isNodeUnsupported();
+        if (!legacyDaemonMode && projectState.draftSelectionWarning) {
+          pushToast(projectState.draftSelectionWarning, 'warning');
+          return 'skipped';
+        }
         const hasHarnessOptions =
           Boolean(selectedHarnessOptions) && Object.keys(selectedHarnessOptions ?? {}).length > 0;
         if (onSubmitDraft) {
@@ -397,7 +437,7 @@ export function useComposerSubmit({
             if (outcome === 'skipped' || outcome === 'failed') {
               return outcome;
             }
-            setDraftWithSync('', submitSessionId);
+            if (matchesDraft()) setDraftWithSync('', submitSessionId);
             removeSentQuotes();
             clearSentExternalFiles();
             return outcome ?? 'sent';
@@ -409,9 +449,6 @@ export function useComposerSubmit({
             return 'failed';
           }
         }
-
-        const projectState = useProjectStore.getState();
-        const legacyDaemonMode = projectState.isNodeUnsupported();
 
         if (legacyDaemonMode && !effectiveWorkspaceRoot) {
           pushToast('当前守护进程需先选择一个项目工作区，再开始新对话', 'warning');
@@ -432,7 +469,7 @@ export function useComposerSubmit({
             ...(selectedModelId ? { modelId: selectedModelId } : {}),
             ...(hasHarnessOptions ? { harnessOptions: selectedHarnessOptions } : {}),
             title: fallbackTitle,
-          });
+          }, finalPrompt || preparedAttachments.map((file) => file.name).join('\n'));
           await applyDraftSkillSelection(
             created.sessionId,
             selectedSkillNames,
@@ -448,9 +485,9 @@ export function useComposerSubmit({
               ...(selectedModelId ? { modelId: selectedModelId } : {}),
             },
           });
-          setDraftWithSync('', submitSessionId);
-          if (!legacyDaemonMode) {
-            projectState.setDraftRepoIds([]);
+          if (matchesDraft()) {
+            setDraftWithSync('', submitSessionId);
+            if (!legacyDaemonMode) projectState.setDraftRepoIds([]);
           }
           removeSentQuotes();
           clearSentExternalFiles();
@@ -496,28 +533,41 @@ export function useComposerSubmit({
         }
       }
 
-      // 3. 轮次运行态投递分支：服务端原生 Steer / FollowUp 或诚实本机排队。
-      if (isTurnRunning) {
-        if (mentions.length || composerQuotes.length || rawMarkup.includes('{{ref:')) {
-          pushToast('运行中仅支持纯文本，引用已保留，请等待本轮结束后发送', 'warning');
-          return 'skipped';
-        }
-        if (isLocalQueueMode) {
+      const modelOverride = {
+        ...(includeModelOverrideInTurn && selectedModelProvider ? { modelProvider: selectedModelProvider } : {}),
+        ...(includeModelOverrideInTurn && selectedModelId ? { modelId: selectedModelId } : {}),
+      };
+      // 3. 附件不可走纯文字指令；后续排队消息也不可越过本机队首。
+      if (isTurnRunning || (!daemonFollowUp && hasLocalQueue)) {
+        if (!daemonFollowUp && (isLocalQueueMode || hasLocalQueue)) {
           if (onLocalQueueEnqueue) {
-            onLocalQueueEnqueue({
+            if (activeSessionIdRef.current !== submitSessionId ||
+                latestDraft.current.draftMarkup !== draftMarkup || latestDraft.current.externalFiles !== externalFiles) {
+              return 'skipped';
+            }
+            const accepted = onLocalQueueEnqueue({
+              ...(insertNext ? { insertNext: true } : {}),
               markup: rawMarkup,
               plainText: finalPrompt,
               mentions,
+              ...(preparedAttachments.length ? { attachments: preparedAttachments } : {}),
+              ...modelOverride,
             });
+            if (accepted === false) return 'skipped';
             setDraftWithSync('', submitSessionId);
             removeSentQuotes();
+            clearSentExternalFiles();
             return 'queued';
           }
           pushToast('当前引擎无服务端队列，请等待本轮完成后发送', 'warning');
           return 'skipped';
         }
 
-        const steer = runningMode === 'steer';
+        if (mentions.length || composerQuotes.length || rawMarkup.includes('{{ref:')) {
+          pushToast('运行中仅支持纯文本，引用已保留，请等待本轮结束后发送', 'warning');
+          return 'skipped';
+        }
+        const steer = daemonFollowUp && priority;
         if (steer ? !steerSupported : !followUpSupported) {
           pushToast(steer ? '当前不支持同轮纠偏，草稿已保留，可手动选择追问' : '当前不支持追问', 'warning');
           return 'skipped';
@@ -545,8 +595,8 @@ export function useComposerSubmit({
             pushToast('投递结果未知，草稿已保留，请核对队列后再操作', 'warning');
             return 'failed';
           }
-          if (latestDraft.current === draftMarkup) setDraftWithSync('', submitSessionId);
-          if (!daemonFollowUp) return 'sent';
+          if (matchesDraft()) setDraftWithSync('', submitSessionId);
+          if (!daemonFollowUp) return 'queued';
           pushToast('请求已受理，投递结果以会话事件为准');
           return 'queued';
         } catch (err) {
@@ -559,27 +609,27 @@ export function useComposerSubmit({
 
       // 4. 空闲态标准轮次提交分支（H04：仅当用户显式切换过模型时才附带模型覆盖字段）。
       try {
-        setDraftWithSync('', submitSessionId);
-        await sendCommand({
+        // 带附件时保留完整快照直到回执，避免切走后失败丢正文或回滚覆盖新输入。
+        if (!hasExternalFiles) setDraftWithSync('', submitSessionId);
+        const ack = await sendCommand({
           sessionId: effectiveSessionId,
           submitTurn: {
             prompt: finalPrompt,
             mentions,
             ...(preparedAttachments.length > 0 ? { attachments: preparedAttachments } : {}),
-            ...(includeModelOverrideInTurn && selectedModelProvider
-              ? { modelProvider: selectedModelProvider }
-              : {}),
-            ...(includeModelOverrideInTurn && selectedModelId
-              ? { modelId: selectedModelId }
-              : {}),
+            ...(confirmedModel ?? modelOverride),
           },
         });
+        if (ack?.status === 'COMMAND_ACK_STATUS_REJECTED') {
+          throw new Error(ack.message || '发送消息失败');
+        }
+        if (hasExternalFiles && matchesDraft()) setDraftWithSync('', submitSessionId);
         removeSentQuotes();
         clearSentExternalFiles();
         return 'sent';
       } catch (err) {
-        restoreDraftIfSameSession();
-        if (isAuthRequiredError(err)) {
+        if (!hasExternalFiles) restoreDraftIfSameSession();
+        if (isAuthRequiredError(err) && (!hasExternalFiles || matchesDraft())) {
           onAuthRequired?.(err);
         }
         pushToast(err instanceof Error ? err.message : '发送消息失败', 'error');
@@ -589,8 +639,10 @@ export function useComposerSubmit({
       submittingLockRef.current = false;
     }
   }, [
+    restore,
     draftMarkup,
     externalFiles,
+    isDraftCurrent,
     onClearExternalFiles,
     supportsMultimodalImage,
     isLocalDaemon,
@@ -608,6 +660,8 @@ export function useComposerSubmit({
     selectedModelProvider,
     selectedModelId,
     includeModelOverrideInTurn,
+    pendingModelSwitch,
+    modelUnavailable,
     selectedHarnessOptions,
     selectedSkillNames,
     availableSkillNames,
@@ -616,24 +670,23 @@ export function useComposerSubmit({
     sendCommand,
     onAuthRequired,
     capabilitySummary.features.checkpointUndo,
-    capabilitySummary.features.steer,
-    capabilitySummary.features.followUp,
+    runningMode,
+    steerSupported,
     activeTurnId,
     daemonFollowUp,
     sessionCaps,
     isTurnRunning,
     isLocalQueueMode,
+    hasLocalQueue,
     onLocalQueueEnqueue,
-    runningMode,
-    steerSupported,
     followUpSupported,
   ]);
 
   const plainTrimmed = markupToPlainPrompt(draftMarkup).trim();
   const canSendRunning =
     !isTurnRunning ||
-    (runningMode === 'steer' ? steerSupported : followUpSupported) ||
-    (isLocalQueueMode && Boolean(onLocalQueueEnqueue)) ||
+    followUpSupported ||
+    isLocalQueueMode ||
     plainTrimmed.startsWith('/');
 
   return {

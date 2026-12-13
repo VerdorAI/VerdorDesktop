@@ -3,7 +3,10 @@
  */
 
 import { ipcMain } from 'electron';
-import type { UpdateChannel } from '../../shared/contracts/apis/updater';
+import type {
+  BootstrapLocalDaemonRequest,
+  UpdateChannel,
+} from '../../shared/contracts/apis/updater';
 import { IPC_INVOKE } from '../../shared/contracts/channels';
 import type { DesktopUpdaterService } from '../updater';
 
@@ -27,7 +30,13 @@ export function registerUpdaterIpc(updater: DesktopUpdaterService): string[] {
     (_event, options?: { readonly forceWhenBusy?: boolean }) =>
       updater.updateLinkedService(options),
   );
-  ipcMain.handle(IPC_INVOKE.updaterBootstrapDaemon, () => updater.bootstrapLocalDaemon());
+  ipcMain.handle(
+    IPC_INVOKE.updaterBootstrapDaemon,
+    (_event, options?: BootstrapLocalDaemonRequest) =>
+      updater.bootstrapLocalDaemon(
+        options && typeof options === 'object' ? { force: Boolean(options.force) } : undefined,
+      ),
+  );
   ipcMain.handle(IPC_INVOKE.updaterSelectDaemonBinary, () => updater.selectLocalDaemonBinary());
 
   return [

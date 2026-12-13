@@ -12,11 +12,19 @@ import { IPC_INVOKE } from '../../shared/contracts/channels';
 export const projectApi: DesktopProjectBridge = {
   registerRepo: (req) => ipcRenderer.invoke(IPC_INVOKE.projectRegisterRepo, req),
   listRegisteredRepos: (query) => ipcRenderer.invoke(IPC_INVOKE.projectListRegisteredRepos, query),
+  suggestRepoName: (repoId) => ipcRenderer.invoke(IPC_INVOKE.projectSuggestRepoName, repoId),
+  applyRepoName: (req) => ipcRenderer.invoke(IPC_INVOKE.projectApplyRepoName, req),
   updateRegisteredRepo: (req) => ipcRenderer.invoke(IPC_INVOKE.projectUpdateRegisteredRepo, req),
   unregisterRepo: (repoId) => ipcRenderer.invoke(IPC_INVOKE.projectUnregisterRepo, repoId),
 
+  listWorkspacePresets: () => ipcRenderer.invoke(IPC_INVOKE.projectListWorkspacePresets),
+  saveWorkspacePreset: (req) => ipcRenderer.invoke(IPC_INVOKE.projectSaveWorkspacePreset, req),
+  deleteWorkspacePreset: (req) => ipcRenderer.invoke(IPC_INVOKE.projectDeleteWorkspacePreset, req),
+  addWorkspaceToSession: (req) => ipcRenderer.invoke(IPC_INVOKE.projectAddWorkspaceToSession, req),
+
   createProject: (req) => ipcRenderer.invoke(IPC_INVOKE.projectCreate, req),
   listProjects: (req) => ipcRenderer.invoke(IPC_INVOKE.projectList, req),
+  unarchiveProject: (projectId) => ipcRenderer.invoke(IPC_INVOKE.projectUnarchive, projectId),
   getProject: (projectId) => ipcRenderer.invoke(IPC_INVOKE.projectGet, projectId),
   deleteProject: (req) => ipcRenderer.invoke(IPC_INVOKE.projectDelete, req),
 

@@ -511,6 +511,21 @@ describe('LinkPreview v2 (design/0015 rfc)', () => {
   });
 
   describe('5. LinkHoverCard 方位透传、手机端/粗指针禁显与 webPreviewEnabled 联动', () => {
+    it('0061 · 自定义预览触发器及内部标签不再重复提供原生路径提示', () => {
+      const restore = stubWindow({ innerWidth: 1440 });
+      try {
+        const href = 'VerdorDocument/bugs/README.md';
+        const html = renderToStaticMarkup(
+          React.createElement(SmartThreadLink, { href, title: href }, 'BUG 记录池'),
+        );
+        expect(html).toContain('data-label-kind="file"');
+        expect(html).toContain(`href="${href}"`);
+        expect(html).not.toContain(' title=');
+      } finally {
+        restore();
+      }
+    });
+
     it('桌面端支持透传 defaultSide="right" 与 defaultAlign="start"', () => {
       const restore = stubWindow({ innerWidth: 1440 });
       try {

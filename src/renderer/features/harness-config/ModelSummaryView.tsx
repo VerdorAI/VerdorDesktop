@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { presentError } from '@/lib/presentError';
 import { RefreshCw, ShieldCheck } from 'lucide-react';
 import type { GetConfigSummaryResponse__Output } from '@shared/types/index';
 import { AsyncActionButton, EmptyState, KeyValueTable, type KeyValueRow } from '@/components/common';
@@ -135,7 +136,7 @@ export const ModelSummaryView: React.FC<ModelSummaryViewProps> = ({ className })
           <details className="text-[11.5px] text-muted-foreground">
             <summary className="cursor-pointer select-none hover:text-foreground">查看详情</summary>
             <pre className="mt-1.5 max-h-24 select-all overflow-auto whitespace-pre-wrap break-all rounded-md border border-border bg-background/80 p-2 font-mono text-[11px]">
-              {error}
+              {presentError(error).message}
             </pre>
           </details>
         </div>

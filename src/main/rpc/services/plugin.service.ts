@@ -4,36 +4,57 @@ import {
   LINK_CARD_LIMITS,
   normalizeExternalPluginCandidate,
   normalizeExternalPluginInspection,
+  normalizeMarketInspection,
+  normalizeMarketListingDetail,
+  normalizeMarketListingSummary,
+  normalizeMarketSourceInfo,
+  normalizeMarketUpdateEntry,
   normalizePluginInfo,
   normalizePluginTone,
   normalizePluginViewDocument,
   normalizePluginViewPatch,
   normalizePreviewLinkResponse,
+  type CheckMarketUpdatesInput,
+  type CheckMarketUpdatesResult,
   type DaemonBrowserCookieEntry,
   type DaemonBrowserImportCookiesResult,
   type ExternalPluginInspectionDto,
+  type GetMarketItemInput,
   type GetPluginViewInput,
   type GetPluginViewResult,
   type InspectExternalPluginInput,
+  type InspectMarketItemInput,
   type InstallExternalPluginInput,
   type InstallExternalPluginResult,
+  type InstallMarketItemInput,
+  type InstallMarketItemResult,
   type InvokePluginActionInput,
   type InvokePluginActionResult,
+  type ListMarketSourcesInput,
+  type ListMarketSourcesResult,
   type ListPluginsInput,
   type ListPluginsResult,
+  type MarketInspectionDto,
+  type MarketListingDetailDto,
+  type MarketSourceInfoDto,
   type PluginBoardStatusItemDto,
   type PluginInfoDto,
   type PreviewLinkInput,
   type PreviewLinkResult,
   type ReadPluginAssetInput,
   type ReadPluginAssetResult,
+  type RemoveMarketSourceInput,
+  type RemoveMarketSourceResult,
   type ScanLocalExternalPluginsInput,
   type ScanLocalExternalPluginsResult,
+  type SearchMarketInput,
+  type SearchMarketResult,
   type SetPluginTrustInput,
   type UninstallPluginInput,
   type UninstallPluginResult,
   type UpdateImportedPluginInput,
   type UpdateImportedPluginResult,
+  type UpsertMarketSourceInput,
 } from '../../../shared/types';
 import { formatGrpcError, type GrpcClientPool } from '../client-pool';
 
@@ -656,6 +677,266 @@ export class PluginRpcService {
           resolve({
             importedCount: Number(res?.importedCount ?? 0) || 0,
             skippedCount: Number(res?.skippedCount ?? 0) || 0,
+          });
+        },
+      );
+    });
+  }
+
+  public listMarketSources(
+    req?: ListMarketSourcesInput,
+    nodeId?: string,
+  ): Promise<ListMarketSourcesResult> {
+    const conn = this.pool.get(nodeId);
+    if (!conn) {
+      return Promise.resolve({ sources: [] });
+    }
+    return new Promise((resolve, reject) => {
+      conn.plugin.listMarketSources(
+        { refresh: Boolean(req?.refresh) },
+        conn.buildMetadata(),
+        conn.buildCallOptions(PLUGIN_RPC_TIMEOUT_MS),
+        (err, res) => {
+          if (err) {
+            if (err.code === grpc.status.UNIMPLEMENTED) {
+              resolve({ sources: [], unimplemented: true });
+              return;
+            }
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve({
+            sources: (res?.sources ?? []).map(normalizeMarketSourceInfo),
+          });
+        },
+      );
+    });
+  }
+
+  public upsertMarketSource(
+    req: UpsertMarketSourceInput,
+    nodeId?: string,
+  ): Promise<MarketSourceInfoDto> {
+    const conn = this.pool.get(nodeId);
+    if (!conn) {
+      return Promise.reject(new Error('Not connected to VerdorDaemon'));
+    }
+    return new Promise((resolve, reject) => {
+      conn.plugin.upsertMarketSource(
+        {
+          id: req.id,
+          name: req.name,
+          kind: req.kind,
+          url: req.url,
+          enabled: req.enabled,
+          pinnedPubkeys: req.pinnedPubkeys ? [...req.pinnedPubkeys] : [],
+          authToken: req.authToken ?? '',
+          clearAuth: Boolean(req.clearAuth),
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(PLUGIN_RPC_TIMEOUT_MS),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve(normalizeMarketSourceInfo(res?.source));
+        },
+      );
+    });
+  }
+
+  public removeMarketSource(
+    req: RemoveMarketSourceInput,
+    nodeId?: string,
+  ): Promise<RemoveMarketSourceResult> {
+    const conn = this.pool.get(nodeId);
+    if (!conn) {
+      return Promise.reject(new Error('Not connected to VerdorDaemon'));
+    }
+    return new Promise((resolve, reject) => {
+      conn.plugin.removeMarketSource(
+        { id: req.id },
+        conn.buildMetadata(),
+        conn.buildCallOptions(PLUGIN_RPC_TIMEOUT_MS),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve({
+            removed: Boolean(res?.removed),
+            id: res?.id ?? req.id,
+          });
+        },
+      );
+    });
+  }
+
+  public searchMarket(
+    req?: SearchMarketInput,
+    nodeId?: string,
+  ): Promise<SearchMarketResult> {
+    const conn = this.pool.get(nodeId);
+    if (!conn) {
+      return Promise.resolve({ items: [], nextCursor: '', totalEstimate: 0, warnings: [] });
+    }
+    return new Promise((resolve, reject) => {
+      conn.plugin.searchMarket(
+        {
+          sourceId: req?.sourceId ?? '',
+          section: req?.section ?? '',
+          kind: req?.kind ?? '',
+          trustTier: req?.trustTier ?? '',
+          verificationBadge: req?.verificationBadge ?? '',
+          category: req?.category ?? '',
+          query: req?.query ?? '',
+          sort: req?.sort ?? 'featured',
+          cursor: req?.cursor ?? '',
+          limit: req?.limit ?? 24,
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(PLUGIN_RPC_TIMEOUT_MS),
+        (err, res) => {
+          if (err) {
+            if (err.code === grpc.status.UNIMPLEMENTED) {
+              resolve({
+                items: [],
+                nextCursor: '',
+                totalEstimate: 0,
+                warnings: [],
+                unimplemented: true,
+              });
+              return;
+            }
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve({
+            items: (res?.items ?? []).map(normalizeMarketListingSummary),
+            nextCursor: res?.nextCursor ?? '',
+            totalEstimate: Number(res?.totalEstimate ?? 0) || 0,
+            warnings: (res?.warnings ?? []).filter(Boolean),
+          });
+        },
+      );
+    });
+  }
+
+  public getMarketItem(
+    req: GetMarketItemInput,
+    nodeId?: string,
+  ): Promise<MarketListingDetailDto> {
+    const conn = this.pool.get(nodeId);
+    if (!conn) {
+      return Promise.reject(new Error('Not connected to VerdorDaemon'));
+    }
+    return new Promise((resolve, reject) => {
+      conn.plugin.getMarketItem(
+        { sourceId: req.sourceId, listingId: req.listingId },
+        conn.buildMetadata(),
+        conn.buildCallOptions(PLUGIN_RPC_TIMEOUT_MS),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve(normalizeMarketListingDetail(res?.item));
+        },
+      );
+    });
+  }
+
+  public inspectMarketItem(
+    req: InspectMarketItemInput,
+    nodeId?: string,
+  ): Promise<MarketInspectionDto> {
+    const conn = this.pool.get(nodeId);
+    if (!conn) {
+      return Promise.reject(new Error('Not connected to VerdorDaemon'));
+    }
+    return new Promise((resolve, reject) => {
+      conn.plugin.inspectMarketItem(
+        {
+          sourceId: req.sourceId,
+          listingId: req.listingId,
+          version: req.version ?? '',
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(PLUGIN_RPC_TIMEOUT_MS),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve(normalizeMarketInspection(res?.inspection));
+        },
+      );
+    });
+  }
+
+  public installMarketItem(
+    req: InstallMarketItemInput,
+    nodeId?: string,
+  ): Promise<InstallMarketItemResult> {
+    const conn = this.pool.get(nodeId);
+    if (!conn) {
+      return Promise.reject(new Error('Not connected to VerdorDaemon'));
+    }
+    return new Promise((resolve, reject) => {
+      conn.plugin.installMarketItem(
+        {
+          sourceId: req.sourceId,
+          listingId: req.listingId,
+          version: req.version ?? '',
+          pluginId: req.pluginId ?? '',
+          expectedSha256: req.expectedSha256,
+          approvedPermissions: req.approvedPermissions ? [...req.approvedPermissions] : [],
+          approveExecution: Boolean(req.approveExecution),
+          envValues: req.envValues ? { ...req.envValues } : {},
+          overwriteExisting: Boolean(req.overwriteExisting),
+        },
+        conn.buildMetadata(),
+        conn.buildCallOptions(60_000),
+        (err, res) => {
+          if (err) {
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve({
+            plugin: normalizePluginInfo(res?.plugin),
+            inspection: normalizeMarketInspection(res?.inspection),
+          });
+        },
+      );
+    });
+  }
+
+  public checkMarketUpdates(
+    req?: CheckMarketUpdatesInput,
+    nodeId?: string,
+  ): Promise<CheckMarketUpdatesResult> {
+    const conn = this.pool.get(nodeId);
+    if (!conn) {
+      return Promise.resolve({ updates: [], warnings: [] });
+    }
+    return new Promise((resolve, reject) => {
+      conn.plugin.checkMarketUpdates(
+        { pluginIds: req?.pluginIds ? [...req.pluginIds] : [] },
+        conn.buildMetadata(),
+        conn.buildCallOptions(PLUGIN_RPC_TIMEOUT_MS),
+        (err, res) => {
+          if (err) {
+            if (err.code === grpc.status.UNIMPLEMENTED) {
+              resolve({ updates: [], warnings: [], unimplemented: true });
+              return;
+            }
+            reject(formatGrpcError(err));
+            return;
+          }
+          resolve({
+            updates: (res?.updates ?? []).map(normalizeMarketUpdateEntry),
+            warnings: (res?.warnings ?? []).filter(Boolean),
           });
         },
       );

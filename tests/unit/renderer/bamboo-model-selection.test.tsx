@@ -109,11 +109,16 @@ function makeConfigSummary(
     hubAuthConfigured: false,
     socketPath: '',
     globalInstruction: null,
+    bambooAssistanceSupported: false,
     bambooCapabilities: null,
     updateChannel: '',
     allowRemoteUpdate: false,
     mergeSteering: false,
     mergeFollowUp: false,
+    archiveSupported: false,
+    autoArchiveIdleDays: 0,
+    archivedWorktreeMaxCount: 0,
+    archivedWorktreeTtlDays: 0,
     maxRollbackCheckpoints: 20,
     allowBrowserInternalCookies: false,
     harnesses: [],
@@ -362,6 +367,24 @@ describe('BUG 0039: Bamboo 模型自由选型、设置即时同步与对话热�
       status: 'disconnected',
     });
     expect(useConnectionStore.getState().configSummary).toBeNull();
+  });
+
+  it('Bamboo 按服务商和模型原值匹配，不截断同名斜杠前缀或改选同名模型', () => {
+    const live = buildBambooConfigOptionsFromSummary(makeConfigSummary({
+      providers: ['other', 'foo'].map((providerId) => makeProviderSummary({
+        providerId,
+        models: [makeModel('bar', '短名'), makeModel('foo/bar::v2', '完整名称')],
+      })),
+    }));
+    const selected = mergeBambooChatConfigOptions(live, live, 'foo', 'foo/bar::v2');
+    expect(extractDraftCreateOptions(selected)).toMatchObject({
+      modelProvider: 'foo', modelId: 'foo/bar::v2',
+    });
+    const missing = mergeBambooChatConfigOptions(selected, live, 'removed', 'foo/bar::v2');
+    expect(missing[0].currentValue).toBe('removed::foo/bar::v2');
+    expect(missing[0].choices?.[0].label).toContain('不可用');
+    expect(mergeBambooChatConfigOptions([], [], 'foo', 'foo/bar')[0].currentValue)
+      .toBe('foo::foo/bar');
   });
 
   it('对话态 mergeBambooChatConfigOptions 合并设置新增模型并保留会话已绑定模型，绝不被全局默认覆盖', () => {

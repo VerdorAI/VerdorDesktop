@@ -29,6 +29,7 @@ import {
   type SessionViewState,
 } from '@/entities/timeline/index';
 import { getVerdorClient } from '@/platform/runtime';
+import { beginRecapSelection, refreshVisibleRecap } from './session-recap';
 import { useUiStore } from './ui.store';
 import { useWorkspaceStore } from './workspace.store';
 import {
@@ -339,6 +340,8 @@ function buildDeletedSessionCachePatch(
     );
   }
 
+  const nextMessages = { ...prev.firstMessageBySession };
+  delete nextMessages[deletedSessionId];
   const nextBootstrap = { ...prev.bootstrapRecordBySessionId };
   delete nextBootstrap[deletedSessionId];
 
@@ -350,9 +353,24 @@ function buildDeletedSessionCachePatch(
     pendingApprovalBySession: nextPending,
     pendingApprovalIdsBySession: nextIdsMap,
     subSessionsByParentId: nextSubMap,
+    firstMessageBySession: nextMessages,
     bootstrapRecordBySessionId: nextBootstrap,
     pendingForkDraftBySession: nextForkDraft,
   };
+}
+
+// 回执与首帧可能乱序，只有用户正文进入真实回合才移除暂存消息。
+function reconcileFirstMessage(prev: SessionStoreState, sessionId: string, view: SessionViewState) {
+  const messages = prev.firstMessageBySession;
+  if (!messages[sessionId]) return messages;
+  const hasUser = (turn: NonNullable<SessionViewState['activeTurn']>) =>
+    turn.items.some((item) => item.kind === 'user');
+  if (!(view.activeTurn && hasUser(view.activeTurn)) && !view.committedTurns.some(hasUser)) {
+    return messages;
+  }
+  const next = { ...messages };
+  delete next[sessionId];
+  return next;
 }
 
 // ==============================
@@ -386,6 +404,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   pendingApprovalIdsBySession: {},
   subSessionsByParentId: {},
   loadingSubSessionsByParentId: {},
+  firstMessageBySession: {},
   bootstrapRecordBySessionId: {},
   activeBootstrapHeader: null,
   welcomeDraftMarkup: '',
@@ -732,6 +751,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     markSessionReadIfNeeded(sessionId, resolveSessionKnownLatestSeq(sessionId, get()));
 
     try {
+      const acceptRecap = beginRecapSelection(sessionId);
       const snapshot = await client.getSessionSnapshot(sessionId, 200);
       clearSessionRecentlyDeleted(sessionId);
       const hydrated = hydrateSessionSnapshot(snapshot);
@@ -739,6 +759,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       if (selectSessionGen !== gen || get().activeSessionId !== sessionId) {
         return hydrated;
       }
+      acceptRecap(snapshot.recap);
 
       set((prev) => {
         const parentId = hydrated.session?.parentSessionId?.trim() ?? '';
@@ -750,6 +771,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         );
         const nextPending = derivePendingCounts(nextIdsMap, prev.pendingApprovalBySession);
         return {
+          firstMessageBySession: reconcileFirstMessage(prev, sessionId, hydrated),
           view: hydrated,
           committedTurns: hydrated.committedTurns,
           activeTurn: hydrated.activeTurn,
@@ -842,6 +864,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       set((prev) => {
         const nextView = prependOlderSessionMessages(prev.view, page);
         return {
+          firstMessageBySession: reconcileFirstMessage(prev, sessionId, nextView),
           view: nextView,
           committedTurns: nextView.committedTurns,
           activeTurn: nextView.activeTurn,
@@ -901,7 +924,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     set({ welcomeDraftMarkup: markup });
   },
 
-  finalizeCreatedSession: async (rawCreated, workspaceRootHint) => {
+  finalizeCreatedSession: async (rawCreated, workspaceRootHint, firstMessage) => {
     const client = getVerdorClient();
     const created = normalizeSessionSummary(rawCreated);
     const resolvedRoot = (workspaceRootHint ?? created.workspaceRoot ?? '').trim();
@@ -913,6 +936,9 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         ? prev.sessions
         : [created, ...prev.sessions.filter((item) => item.sessionId !== created.sessionId)];
       return {
+        firstMessageBySession: firstMessage
+          ? { ...prev.firstMessageBySession, [created.sessionId]: { text: firstMessage, failed: false } }
+          : prev.firstMessageBySession,
         draftWorkspaceRoot: resolvedRoot,
         sessions: nextSessions,
         view: {
@@ -930,10 +956,10 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     return created;
   },
 
-  createSession: async (input) => {
+  createSession: async (input, firstMessage) => {
     const client = getVerdorClient();
     const created = await client.createSession(input);
-    return get().finalizeCreatedSession(created, input.workspaceRoot);
+    return get().finalizeCreatedSession(created, input.workspaceRoot, firstMessage);
   },
 
   deleteSession: async (req) => {
@@ -1007,13 +1033,40 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       deliveryDrafts.set(id, { text: command.text });
       set({ view: { ...view, deliveryDrafts } });
     }
-    set({ sendingCommand: true });
+    const { sessionId, submitTurn } = req;
+    const state = get();
+    const isEmpty =
+      state.activeSessionId === sessionId && !state.activeTurn && !state.committedTurns.length;
+    const pending = submitTurn && (isEmpty || state.firstMessageBySession[sessionId])
+      ? {
+          text: submitTurn.prompt || submitTurn.attachments?.map((file) => file.name).join('\n') || '',
+          failed: false,
+        }
+      : null;
+    set({
+      sendingCommand: true,
+      ...(pending && { firstMessageBySession: { ...state.firstMessageBySession, [sessionId]: pending } }),
+    });
     try {
       const response = await getVerdorClient().sendSessionCommand(req);
+      if (pending && response.status === 'COMMAND_ACK_STATUS_REJECTED') {
+        throw new Error(response.message || '消息发送失败');
+      }
       set({ sendingCommand: false });
       return response;
     } catch (err) {
-      set({ sendingCommand: false });
+      set((prev) => {
+        if (!pending || prev.firstMessageBySession[sessionId] !== pending) {
+          return { sendingCommand: false };
+        }
+        return {
+          sendingCommand: false,
+          firstMessageBySession: {
+            ...prev.firstMessageBySession,
+            [sessionId]: { ...pending, failed: true },
+          },
+        };
+      });
       throw err;
     }
   },
@@ -1096,6 +1149,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     const updated = res.session ? normalizeSessionSummary(res.session) : null;
     const restoredPrompt = String(res.restoredPrompt ?? '');
     const isFilesOnly = req.mode === 'ROLLBACK_MODE_FILES_ONLY';
+    if (!isFilesOnly) refreshVisibleRecap(req.sessionId, 'history');
     set((prev) => {
       const nextSessions = updated
         ? prev.sessions.map((item) => (item.sessionId === updated.sessionId ? updated : item))
@@ -1131,6 +1185,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   redoSession: async (req) => {
     const client = getVerdorClient();
     const res = await client.redoSession(req);
+    refreshVisibleRecap(req.sessionId, 'history');
     const updated = res.session ? normalizeSessionSummary(res.session) : null;
     if (updated) {
       set((prev) => ({
@@ -1266,6 +1321,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
 
       return {
         sessions: nextSessions,
+        firstMessageBySession: reconcileFirstMessage(prev, activeId, nextView),
         view: nextView,
         committedTurns: nextView.committedTurns,
         activeTurn: nextView.activeTurn,
@@ -1274,16 +1330,18 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         pendingForkDraftBySession: nextDrafts,
       };
     });
-    if (
-      frames.some(
-        (f) =>
-          f.event === 'turnSettled' ||
-          f.event === 'sessionRolledBack' ||
-          f.event === 'sessionRedone',
-      )
-    ) {
+    const hasToolCompleted = frames.some((f) => f.event === 'toolCallCompleted');
+    const hasTurnOrRollbackSettled = frames.some(
+      (f) =>
+        f.event === 'turnSettled' ||
+        f.event === 'sessionRolledBack' ||
+        f.event === 'sessionRedone',
+    );
+    if (hasTurnOrRollbackSettled) {
       const ws = useWorkspaceStore.getState();
       ws.bumpCheckpointRevision();
+      ws.scheduleWorkspaceFilesRefresh(undefined, 350);
+      ws.scheduleWorkspaceGitRefresh(undefined, 350);
       if (
         frames.some(
           (f) =>
@@ -1294,6 +1352,11 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       ) {
         void ws.loadWorkspaceGit(undefined, { silent: true });
       }
+    } else if (hasToolCompleted) {
+      // BUG 0050：工具调用完成后防抖同步目录树与 Git 状态，避免新建文件等待窗口失焦回焦才出现。
+      const ws = useWorkspaceStore.getState();
+      ws.scheduleWorkspaceFilesRefresh(undefined, 400);
+      ws.scheduleWorkspaceGitRefresh(undefined, 400);
     }
     if (settledReadTarget !== null) {
       const target: { sessionId: string; seq: number } = settledReadTarget;
@@ -1314,6 +1377,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   applySnapshotRefresh: (payload) => {
     if (payload.sessionId !== get().activeSessionId) return;
     get().flushPendingFrames();
+    refreshVisibleRecap(payload.sessionId);
     const hydrated = hydrateSessionSnapshot(payload.snapshot, get().view.deliveryDrafts);
     const message =
       payload.reason === 'stream_gap'
@@ -1328,6 +1392,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         parentId,
       );
       return {
+        firstMessageBySession: reconcileFirstMessage(prev, payload.sessionId, hydrated),
         view: hydrated,
         committedTurns: hydrated.committedTurns,
         activeTurn: hydrated.activeTurn,
@@ -1357,7 +1422,12 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   handleNotice: (frame) => {
     if (frame.payload === 'sessionChanged') {
       const changed = frame.sessionChanged;
+      if (changed?.action === 'recap_updated') {
+        refreshVisibleRecap(changed.sessionId);
+        return;
+      }
       if (changed?.action === 'deleted' && changed.sessionId) {
+        refreshVisibleRecap(changed.sessionId, 'deleted');
         const deletedId = changed.sessionId;
         markSessionRecentlyDeleted(deletedId);
         const currentState = get();
@@ -1713,6 +1783,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       pendingApprovalIdsBySession: {},
       subSessionsByParentId: {},
       loadingSubSessionsByParentId: {},
+      firstMessageBySession: {},
       bootstrapRecordBySessionId: {},
       activeBootstrapHeader: null,
       welcomeDraftMarkup: '',

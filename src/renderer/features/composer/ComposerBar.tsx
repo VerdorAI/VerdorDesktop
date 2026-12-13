@@ -16,6 +16,8 @@ import type {
 } from '@shared/types/index';
 import { useChatStageWidth } from '@/app/layout/chatStageWidth';
 import { evaluateHarnessCapabilities } from '@/entities/harness/capabilities';
+import { Eye } from 'lucide-react';
+import { VerdorMarkdown } from '@/components/markdown';
 import { cn } from '@/lib/utils';
 import { getVerdorClient } from '@/platform/runtime';
 import { useConnectionStore } from '@/stores/connection.store';
@@ -26,6 +28,7 @@ import {
   sanitizeWorkspaceRpcRoot,
   useProjectStore,
 } from '@/stores/project.store';
+import { orderedDraftRepos } from '@/features/project-library/workspaceSelection';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { tryNormalizeWorkspaceRelativePath, useWorkspaceStore } from '@/stores/workspace.store';
@@ -34,6 +37,7 @@ import {
   formatAttachmentBytes,
   type ExternalAttachmentItem,
 } from './ComposerAttachments';
+import { consumeDraft, readDraft, sessionDraftKey, updateDraft, useComposerDraft, welcomeDraftKey } from './composerDraft';
 import { ComposerToolbar } from './ComposerToolbar';
 import {
   markupToPlainPrompt,
@@ -60,9 +64,13 @@ import {
   enrichConfigOptionsWithResolvedMetadata,
   extractDraftCreateOptions,
   loadCachedProviderConfigOptions,
+  buildBambooConfigOptionsFromSummary,
   mergeBambooChatConfigOptions,
   mergeWarmedConfigOptions,
+  restorePiModelChoices,
   protoConfigOptionsToSessionConfigOptions,
+  rememberModelSelection,
+  restoreDraftModel,
   resolveActiveModelMetadata,
   saveCachedProviderConfigOptions,
   splitCompositeModelValue,
@@ -114,9 +122,9 @@ export interface ComposerBarProps {
    * 显式覆盖 `@mention` 文件补全使用的工作区根目录路径。
    */
   workspaceRoot?: string;
-  /**
-   * 受控草稿 `draftMarkup`（含行内 `{{ref:...}}` 标记）；省略时由组件内部托管。
-   */
+  /** 窗口内草稿归属；变更时同步重建输入舱。 */
+  draftKey?: string;
+  /** 受控草稿正文（含行内引用）；省略时由组件内部托管。 */
   draftMarkup?: string;
   /**
    * 受控外部同步版本号（递增时触发 `InlineRichEditor` 安全重建 DOM，如 Wave 2 队列回填或清空）。
@@ -162,7 +170,8 @@ export interface ComposerBarProps {
     harnessOptions?: Record<string, string>;
   }) => Promise<ComposerSubmitOutcome | void> | ComposerSubmitOutcome | void;
   /** 无服务端队列的 ACP Provider 在流式运行中提交时触发（供 Wave 2 `LocalQueueBar` 接入）。 */
-  onLocalQueueEnqueue?: (payload: LocalQueueEnqueuePayload) => void;
+  onLocalQueueEnqueue?: (payload: LocalQueueEnqueuePayload) => boolean | void;
+  hasLocalQueue?: boolean;
   /** 遇到 `AUTH_REQUIRED` 时的可选回调（用于 Wave 2 拉起 `AuthGuideCard`，草稿 100% 保留）。 */
   onAuthRequired?: (error: unknown) => void;
   /** 外部提交加载态（例如欢迎页建会中）。 */
@@ -213,7 +222,19 @@ const IMAGE_MIME_OR_EXT = /^image\/|\.(?:png|jpe?g|gif|webp|svg|bmp|ico|avif)$/i
  */
 const EMPTY_PROTO_CONFIG_OPTIONS: readonly ProtoSessionConfigOption__Output[] = [];
 
-export function ComposerBar({
+export function ComposerBar(props: ComposerBarProps) {
+  const node = useConnectionStore((s) => s.activeNodeId || s.connection.endpointAddress || 'default');
+  const activeId = useSessionStore((s) => s.activeSessionId);
+  const repos = useProjectStore((s) => s.draftRepoIds);
+  const id = props.sessionId === undefined ? activeId : props.sessionId;
+  const draftKey = props.draftKey ?? (id
+    ? sessionDraftKey(node, id)
+    : welcomeDraftKey(node, repos.length ? repos : props.workspaceRoot ?? ''));
+  return <DraftComposer key={draftKey} {...props} draftKey={draftKey} />;
+}
+
+function DraftComposer({
+  draftKey,
   mode: propMode,
   sessionId: propSessionId,
   workspaceRoot: propWorkspaceRoot,
@@ -229,6 +250,7 @@ export function ComposerBar({
   onForkToWelcome,
   onSubmitDraft,
   onLocalQueueEnqueue,
+  hasLocalQueue,
   onAuthRequired,
   submitting: externalSubmitting = false,
   topDockSlot,
@@ -245,7 +267,7 @@ export function ComposerBar({
   autoFocus = false,
   className,
   style,
-}: ComposerBarProps) {
+}: ComposerBarProps & { draftKey: string }) {
   const storeActiveSessionId = useSessionStore((s) => s.activeSessionId);
   const draftWorkspaceRoot = useSessionStore((s) => s.draftWorkspaceRoot);
   const sessionSummary = useSessionStore((s) => s.view.session);
@@ -323,7 +345,11 @@ export function ComposerBar({
     resolvedMode === 'chat' && (isTurnRunning || storeSendingCommand || isBootstrapping);
 
   // 受控 / 非受控兼容草稿状态（H06：合并外部与内部 syncVersion，失败回填必触发 DOM 重建且带会话守卫）
-  const [internalDraftMarkup, setInternalDraftMarkup] = React.useState('');
+  const snapshot = useComposerDraft(draftKey);
+  const internalDraftMarkup = snapshot.markup;
+  const setInternalDraftMarkup = React.useCallback((markup: string) => {
+    updateDraft(draftKey, { markup });
+  }, [draftKey]);
   const [internalSyncVersion, setInternalSyncVersion] = React.useState(0);
   const draftMarkup =
     controlledDraftMarkup !== undefined ? controlledDraftMarkup : internalDraftMarkup;
@@ -338,7 +364,7 @@ export function ComposerBar({
       }
       onDraftMarkupChange?.(next);
     },
-    [controlledDraftMarkup, onDraftMarkupChange],
+    [controlledDraftMarkup, onDraftMarkupChange, setInternalDraftMarkup],
   );
 
   const setDraftWithSync = React.useCallback(
@@ -358,7 +384,7 @@ export function ComposerBar({
         editorRef.current.clear();
       }
     },
-    [controlledDraftMarkup, onDraftMarkupChange],
+    [controlledDraftMarkup, onDraftMarkupChange, setInternalDraftMarkup],
   );
 
   // 触发器、外部附件与本地配置状态
@@ -366,7 +392,7 @@ export function ComposerBar({
   const [manualPopover, setManualPopover] = React.useState<'mention' | 'hash' | 'slash' | null>(
     null,
   );
-  const [externalFiles, setExternalFiles] = React.useState<ExternalAttachmentItem[]>([]);
+  const externalFiles = snapshot.files;
   const [draftSkillNames, setDraftSkillNames] = React.useState<string[]>([]);
   const currentConfigNodeKey = activeNodeId || connectionEndpointAddress || 'default';
   const configSummary =
@@ -385,7 +411,7 @@ export function ComposerBar({
   const warmedProviderKeysRef = React.useRef<Set<string>>(new Set());
   const inflightWarmupKeysRef = React.useRef<Set<string>>(new Set());
   const mountedRef = React.useRef(true);
-  React.useEffect(() => {
+  React.useLayoutEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
@@ -396,6 +422,10 @@ export function ComposerBar({
     readonly options: readonly SessionConfigOption[];
   } | null>(null);
   // H04：记录用户在当前活跃会话中显式切换过的模型覆盖；切换会话时清空，绝不用节点默认覆盖已有会话。
+  const [modelSwitch, setModelSwitch] = React.useState<{
+    sessionId: string;
+    confirmation: Promise<{ modelProvider: string; modelId: string }>;
+  } | null>(null);
   const [explicitModelBySession, setExplicitModelBySession] = React.useState<{
     readonly sessionId: string;
     readonly modelProvider?: string;
@@ -408,26 +438,17 @@ export function ComposerBar({
   const [quickPlugins, setQuickPlugins] = React.useState<readonly PluginMentionItem[]>([]);
 
   const editorRef = React.useRef<InlineRichEditorHandle | null>(null);
+  // 切回后才收到原实例的成功回执时，也同步清除当前实例的 contentEditable。
+  React.useLayoutEffect(() => {
+    if (!draftMarkup && editorRef.current?.getMarkup()) editorRef.current.clear();
+  }, [draftMarkup]);
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
   const mentionPopoverRef = React.useRef<MentionPopoverHandle | null>(null);
   const hashPopoverRef = React.useRef<HashMentionPopoverHandle | null>(null);
   const slashPopoverRef = React.useRef<SlashCommandPopoverHandle | null>(null);
-  const externalFilesRef = React.useRef<ExternalAttachmentItem[]>(externalFiles);
-  externalFilesRef.current = externalFiles;
   const chipLabelCacheRef = React.useRef<
     Map<string, Pick<PluginMentionItem, 'tone' | 'leadingIcon' | 'badgeText'>>
   >(new Map());
-
-  // 组件卸载时释放为图片缩略图创建的 ObjectURL，避免内存泄漏。
-  React.useEffect(() => {
-    return () => {
-      for (const item of externalFilesRef.current) {
-        if (item.previewUrl?.startsWith('blob:')) {
-          URL.revokeObjectURL(item.previewUrl);
-        }
-      }
-    };
-  }, []);
 
   // 拉取脱敏模型目录摘要到全局响应式 Store，驱动 Bamboo 三段式模型选择面板（设置修改时由全局 Store 即时同步）。
   React.useEffect(() => {
@@ -439,8 +460,7 @@ export function ComposerBar({
 
   // 活跃会话或欢迎态预选项目变化时同步拉取斜杠命令与可用技能，确保底座技能按钮与 / 补全均非空。
   const draftSkillRoots = React.useMemo(() => {
-    const roots = registeredRepos
-      .filter((repo) => draftRepoIds.includes(repo.repoId))
+    const roots = orderedDraftRepos(draftRepoIds, registeredRepos)
       .map((repo) => sanitizeWorkspaceRpcRoot(repo.originRootPath))
       .filter(Boolean);
     if (roots.length === 0 && effectiveWorkspaceRoot) {
@@ -588,7 +608,8 @@ export function ComposerBar({
 
   const triggerProviderWarmup = React.useCallback(
     (target: NamedProviderEntry, forceRefresh = false) => {
-      if (resolvedMode !== 'welcome' || connectionStatus !== 'connected') return;
+      if (connectionStatus !== 'connected') return;
+      if (resolvedMode !== 'welcome' && target.harnessKind !== 'HARNESS_KIND_PI') return;
       if (
         !target.available ||
         target.authStatus === 'auth_required' ||
@@ -685,20 +706,16 @@ export function ComposerBar({
     [connectionStatus, refreshConfigSummary, resolvedMode, warmupNodeKey],
   );
 
-  // 欢迎态初始化默认选中或切换 Provider 时自动触发后台无副作用预热，实时回填模型列表与 Effort 选项。
-  React.useEffect(() => {
-    if (resolvedMode !== 'welcome' || connectionStatus !== 'connected') {
-      warmupGenRef.current += 1;
-      setWarmingProviderId(null);
-      return;
-    }
-    triggerProviderWarmup(baseActiveProvider, false);
-  }, [baseActiveProvider, connectionStatus, resolvedMode, triggerProviderWarmup]);
-
   const effectiveHarnessKind: HarnessKind =
     (resolvedMode === 'chat'
       ? (sessionSummary?.harnessKind as HarnessKind | undefined)
       : undefined) ?? activeProvider.harnessKind;
+
+  // 目录未加载时 activeProvider 可能只是占位项，不能让外部会话走 Bamboo 路由。
+  const isBamboo = resolvedMode === 'chat'
+    ? (sessionSummary?.providerId || '').trim() === 'bamboo' ||
+      (!sessionSummary?.providerId && effectiveHarnessKind === 'HARNESS_KIND_BAMBOO')
+    : activeProvider.providerId === 'bamboo';
 
   const activeHarnessInfo: HarnessInfo__Output | null = React.useMemo(() => {
     if (harnesses.length === 0) return null;
@@ -747,6 +764,21 @@ export function ComposerBar({
     [rawSessionConfigOptions],
   );
 
+  const piNeedsCatalog =
+    resolvedMode === 'chat' &&
+    activeProvider.harnessKind === 'HARNESS_KIND_PI' &&
+    (sessionConfigOptions.find((opt) => opt.category === 'model')?.choices?.length ?? 0) <= 1;
+
+  // 欢迎态预热；Pi 历史会话缺少完整目录时复用同节点、同 Provider 的预热请求。
+  React.useEffect(() => {
+    if ((resolvedMode !== 'welcome' && !piNeedsCatalog) || connectionStatus !== 'connected') {
+      warmupGenRef.current += 1;
+      setWarmingProviderId(null);
+      return;
+    }
+    triggerProviderWarmup(baseActiveProvider);
+  }, [baseActiveProvider, connectionStatus, piNeedsCatalog, resolvedMode, triggerProviderWarmup]);
+
   // 会话切换时清除旧会话的显式模型覆盖标记，防止跨会话串台（H04）。
   React.useEffect(() => {
     setExplicitModelBySession((prev) =>
@@ -754,22 +786,29 @@ export function ComposerBar({
     );
   }, [effectiveSessionId]);
 
+  // Bamboo 只暂存确认结果到下一次服务端绑定更新，不把热切变成永久单轮覆盖。
+  React.useEffect(() => {
+    if (isBamboo) setExplicitModelBySession(null);
+  }, [isBamboo, sessionSummary?.modelId, sessionSummary?.modelProvider]);
+
   // 会话水合态下同步回写缓存快照并清除已由 Daemon 确认的乐观配置覆盖。
   React.useEffect(() => {
     setOptimisticChatConfig(null);
-    if (resolvedMode === 'chat' && sessionConfigOptions.length > 0) {
+    if (resolvedMode === 'chat' && !piNeedsCatalog && sessionConfigOptions.length > 0) {
       saveCachedProviderConfigOptions(activeProvider.providerId, sessionConfigOptions);
       setConfigOverridesByProvider((prev) => ({
         ...prev,
         [activeProvider.providerId]: sessionConfigOptions,
       }));
     }
-  }, [activeProvider.providerId, effectiveSessionId, resolvedMode, sessionConfigOptions]);
+  }, [activeProvider.providerId, effectiveSessionId, piNeedsCatalog, resolvedMode, sessionConfigOptions]);
 
   // 当前 Provider 生效配置选项（H04：对话态严格优先已有会话绑定的 session.modelId，绝不用节点默认或草稿缓存覆盖）。
   const baseActiveConfigOptions = React.useMemo<readonly SessionConfigOption[]>(() => {
     if (hydratedConfigOptions && hydratedConfigOptions.length > 0) {
-      return hydratedConfigOptions;
+      return resolvedMode === 'welcome'
+        ? restoreDraftModel(activeProvider.providerId, hydratedConfigOptions)
+        : hydratedConfigOptions;
     }
     if (resolvedMode === 'chat') {
       const boundProvider =
@@ -785,39 +824,37 @@ export function ComposerBar({
           ? explicitModelBySession.modelId
           : sessionSummary?.modelId;
 
+      if (isBamboo) {
+        return mergeBambooChatConfigOptions(
+          optimisticChatConfig?.sessionId === effectiveSessionId
+            ? optimisticChatConfig.options
+            : sessionConfigOptions,
+          activeProvider.configOptions,
+          boundProvider,
+          boundModel,
+        );
+      }
       if (
         optimisticChatConfig &&
         optimisticChatConfig.sessionId === effectiveSessionId &&
         optimisticChatConfig.options.length > 0
       ) {
-        return activeProvider.usesCoreModelCatalog
-          ? mergeBambooChatConfigOptions(
-              optimisticChatConfig.options,
-              activeProvider.configOptions,
-              boundProvider,
-              boundModel,
-            )
-          : optimisticChatConfig.options;
+        return optimisticChatConfig.options;
       }
       if (sessionConfigOptions.length > 0) {
-        if (activeProvider.usesCoreModelCatalog) {
-          return mergeBambooChatConfigOptions(
-            sessionConfigOptions,
-            activeProvider.configOptions,
-            boundProvider,
-            boundModel,
-          );
-        }
-        const hasModelCurrent = sessionConfigOptions.some(
+        const options = piNeedsCatalog
+          ? restorePiModelChoices(sessionConfigOptions, activeProvider.configOptions)
+          : sessionConfigOptions;
+        const hasModelCurrent = options.some(
           (o) => o.category === 'model' && Boolean(o.currentValue),
         );
         return !hasModelCurrent && sessionSummary?.modelId
           ? bindSessionModelToConfigOptions(
-              sessionConfigOptions,
+              options,
               sessionSummary.modelProvider,
               sessionSummary.modelId,
             )
-          : sessionConfigOptions;
+          : options;
       }
       // 对话态 Bamboo 等目录型引擎：初始化为 sessionSummary 绑定的模型，而非欢迎页草稿缓存或节点默认模型。
       const baseCatalogOptions = activeProvider.configOptions;
@@ -828,21 +865,20 @@ export function ComposerBar({
     }
     // 核心模型目录型智能体（Bamboo）始终返回由最新 configSummary 合并用户偏好值后的权威列表，
     // 严禁用 localStorage 历史整包快照遮蔽设置页新增的模型。
-    if (activeProvider.usesCoreModelCatalog) {
-      return activeProvider.configOptions;
-    }
     const localOverride = configOverridesByProvider[activeProvider.providerId];
-    if (localOverride && localOverride.length > 0) {
-      return localOverride;
-    }
-    return activeProvider.configOptions;
+    const draftOptions = !activeProvider.usesCoreModelCatalog && localOverride?.length
+      ? localOverride
+      : activeProvider.configOptions;
+    return restoreDraftModel(activeProvider.providerId, draftOptions);
   }, [
     activeProvider,
     configOverridesByProvider,
     effectiveSessionId,
     explicitModelBySession,
     hydratedConfigOptions,
+    isBamboo,
     optimisticChatConfig,
+    piNeedsCatalog,
     resolvedMode,
     sessionConfigOptions,
     sessionSummary?.modelId,
@@ -893,6 +929,17 @@ export function ComposerBar({
     ],
   );
 
+  const bambooModel = isBamboo
+    ? activeConfigOptions.find((opt) => opt.category === 'model')?.currentValue
+    : undefined;
+  const modelUnavailable = React.useMemo(() => {
+    if (!configSummary || !bambooModel) return false;
+    const catalog = buildBambooConfigOptionsFromSummary(configSummary);
+    return !catalog.find((opt) => opt.category === 'model')?.choices?.some(
+      (choice) => choice.value === bambooModel,
+    );
+  }, [bambooModel, configSummary]);
+
   const hasExplicitSessionModelOverride =
     resolvedMode === 'chat' &&
     Boolean(effectiveSessionId) &&
@@ -938,6 +985,41 @@ export function ComposerBar({
 
   const handleChangeConfigOption = React.useCallback(
     async (patch: PartialSessionConfigPatch) => {
+      if (
+        resolvedMode === 'chat' && effectiveSessionId && isBamboo &&
+        patch.category === 'model' && typeof patch.value === 'string'
+      ) {
+        if (modelSwitch?.sessionId === effectiveSessionId) throw new Error('正在切换模型');
+        const { modelProvider, modelId } = splitCompositeModelValue(patch.value);
+        if (!modelProvider || !modelId) throw new Error('所选模型不可用，请重新选择');
+        const confirmation = (async () => {
+          if (onConfigOptionChange) {
+            await onConfigOptionChange(patch);
+          } else {
+            const ack = await sendCommand({
+              sessionId: effectiveSessionId,
+              setConfigOption: {
+                optionId: patch.optionId, value: `${modelProvider}::${modelId}`,
+                isBool: false, boolValue: false,
+              },
+            });
+            if (ack?.status !== 'COMMAND_ACK_STATUS_ACCEPTED') {
+              throw new Error(ack?.message || '模型切换失败，请重新选择');
+            }
+          }
+          return { modelProvider, modelId };
+        })();
+        setModelSwitch({ sessionId: effectiveSessionId, confirmation });
+        try {
+          const pair = await confirmation;
+          if (activeSessionIdRef.current !== effectiveSessionId) return;
+          setExplicitModelBySession({ sessionId: effectiveSessionId, ...pair });
+          rememberModelSelection(patch);
+        } finally {
+          setModelSwitch((prev) => prev?.confirmation === confirmation ? null : prev);
+        }
+        return;
+      }
       // H04：用户在对话态显式切换模型时，记录当前会话的显式模型覆盖。
       if (
         resolvedMode === 'chat' &&
@@ -964,7 +1046,7 @@ export function ComposerBar({
       const canHotSwitchInChat =
         sessionConfigOptions.length > 0 ||
         patch.category === 'mode' ||
-        (activeProvider.usesCoreModelCatalog &&
+        ((activeProvider.usesCoreModelCatalog || activeProvider.harnessKind === 'HARNESS_KIND_PI') &&
           (patch.category === 'model' || patch.category === 'thought_level'));
       if (
         resolvedMode === 'chat' &&
@@ -975,7 +1057,7 @@ export function ComposerBar({
         const base =
           optimisticChatConfig?.sessionId === effectiveSessionId
             ? optimisticChatConfig.options
-            : activeProvider.usesCoreModelCatalog
+            : activeProvider.usesCoreModelCatalog || activeProvider.harnessKind === 'HARNESS_KIND_PI'
               ? baseActiveConfigOptions
               : sessionConfigOptions.length > 0
                 ? sessionConfigOptions
@@ -995,6 +1077,7 @@ export function ComposerBar({
           if (ack?.status === 'COMMAND_ACK_STATUS_REJECTED') {
             throw new Error(ack.message || '切换会话配置失败');
           }
+          rememberModelSelection(patch);
           saveCachedProviderConfigOptions(patch.providerId, nextOptions);
         } catch (err) {
           setOptimisticChatConfig(null);
@@ -1010,9 +1093,14 @@ export function ComposerBar({
             : activeConfigOptions;
         const nextOptions = applyPartialConfigOptionChange(base, patch.optionId, patch.value);
         setOptimisticChatConfig({ sessionId: effectiveSessionId, options: nextOptions });
+        rememberModelSelection(patch);
         return;
       }
 
+      if (onConfigOptionChange) {
+        await onConfigOptionChange(patch);
+      }
+      rememberModelSelection(patch);
       setConfigOverridesByProvider((prev) => {
         const base = activeProvider.usesCoreModelCatalog
           ? activeProvider.configOptions
@@ -1024,13 +1112,12 @@ export function ComposerBar({
           [patch.providerId]: nextOptions,
         };
       });
-      if (onConfigOptionChange) {
-        await onConfigOptionChange(patch);
-      }
     },
     [
       activeConfigOptions,
       activeProvider.configOptions,
+      isBamboo,
+      modelSwitch,
       activeProvider.usesCoreModelCatalog,
       baseActiveConfigOptions,
       effectiveSessionId,
@@ -1068,7 +1155,7 @@ export function ComposerBar({
 
   const handleAddExternalFiles = React.useCallback(
     (files: readonly File[]) => {
-      if (files.length === 0) return;
+      if (!mountedRef.current || files.length === 0) return;
       const supportsImage = activeProvider.capabilities.supportsMultimodalImage;
       const client = getVerdorClient();
       const nextItems: ExternalAttachmentItem[] = [];
@@ -1107,15 +1194,16 @@ export function ComposerBar({
         });
       }
 
-      setExternalFiles((prev) => [...prev, ...nextItems]);
+      updateDraft(draftKey, { files: [...readDraft(draftKey).files, ...nextItems] });
       if (blockedImageCount > 0) {
         pushToast(
-          `${activeProvider.displayName} 声明暂不支持多模态图片，已标注于上方托盘`,
+          `${activeProvider.displayName} 暂不支持图片输入，请查看右侧附件提示`,
           'warning',
         );
       }
     },
     [
+      draftKey,
       activeProvider.capabilities.supportsMultimodalImage,
       activeProvider.displayName,
       effectiveWorkspaceRoot,
@@ -1124,25 +1212,13 @@ export function ComposerBar({
   );
 
   const handleRemoveExternalFile = React.useCallback((attachmentId: string) => {
-    setExternalFiles((prev) => {
-      const target = prev.find((item) => item.id === attachmentId);
-      if (target?.previewUrl?.startsWith('blob:')) {
-        URL.revokeObjectURL(target.previewUrl);
-      }
-      return prev.filter((item) => item.id !== attachmentId);
-    });
-  }, []);
+    if (!mountedRef.current) return;
+    updateDraft(draftKey, { files: readDraft(draftKey).files.filter((item) => item.id !== attachmentId) });
+  }, [draftKey]);
 
   const handleClearExternalFiles = React.useCallback(() => {
-    setExternalFiles((prev) => {
-      for (const item of prev) {
-        if (item.previewUrl?.startsWith('blob:')) {
-          URL.revokeObjectURL(item.previewUrl);
-        }
-      }
-      return [];
-    });
-  }, []);
+    updateDraft(draftKey, { files: [] });
+  }, [draftKey]);
 
   const handleClearDraft = React.useCallback(() => {
     setDraftWithSync('');
@@ -1152,6 +1228,7 @@ export function ComposerBar({
 
   const {
     runningMode,
+    isLocalQueueMode,
     setRunningMode,
     canSendRunning,
     interrupting,
@@ -1169,6 +1246,9 @@ export function ComposerBar({
     selectedModelProvider: selectedDraftMeta.modelProvider,
     selectedModelId: selectedDraftMeta.modelId,
     includeModelOverrideInTurn: hasExplicitSessionModelOverride,
+    pendingModelSwitch: modelSwitch && modelSwitch.sessionId === effectiveSessionId
+      ? modelSwitch.confirmation : undefined,
+    modelUnavailable,
     selectedHarnessOptions: selectedDraftMeta.harnessOptions,
     selectedSkillNames: draftSkillNames,
     availableSkillNames: workspaceSkills.map((item) => item.name).filter(Boolean),
@@ -1176,17 +1256,19 @@ export function ComposerBar({
     capabilitySummary,
     closePopovers,
     externalFiles,
-    onClearExternalFiles: handleClearExternalFiles,
+    isDraftCurrent: () => mountedRef.current && readDraft(draftKey) === snapshot,
+    onClearExternalFiles: () => consumeDraft(draftKey, snapshot),
     supportsMultimodalImage: activeProvider.capabilities.supportsMultimodalImage,
     isLocalDaemon,
     onClearDraft: handleClearDraft,
     onSubmitDraft,
     onLocalQueueEnqueue,
+    hasLocalQueue,
     onAuthRequired,
   });
 
-  const handleSubmitWithDraftReset = React.useCallback(() => {
-    void handleSubmit().then((outcome) => {
+  const handleSubmitWithDraftReset = React.useCallback((intent?: 'alternate') => {
+    void handleSubmit(intent).then((outcome) => {
       if (outcome === 'sent' && !effectiveSessionId) {
         setDraftSkillNames([]);
       }
@@ -1368,23 +1450,26 @@ export function ComposerBar({
   const isDisconnected = connectionStatus !== 'connected' && !onSubmitDraft;
   const hasContent =
     Boolean(markupToPlainPrompt(draftMarkup).trim()) || externalFiles.length > 0;
+  const [previewOpen, setPreviewOpen] = React.useState(false);
+  const hasDraftText = Boolean(draftMarkup.trim());
+  React.useEffect(() => {
+    setPreviewOpen(false);
+  }, [effectiveSessionId, hasDraftText]);
   const isBusySubmitting = sendingCommand || externalSubmitting;
+  const selectionWarning = useProjectStore((s) => effectiveSessionId ? null : s.draftSelectionWarning);
   const submitDisabled =
-    !hasContent || isBusySubmitting || isDisconnected || !canSendRunning;
+    Boolean(selectionWarning) || !hasContent || isBusySubmitting || isDisconnected || !canSendRunning;
 
   const computedPlaceholder =
     placeholder ??
     (resolvedMode === 'welcome'
       ? '输入任务；直接键入 @ 在光标处引用文件/对话、# 插入插件实体、/ 执行指令或 Skill…'
       : isTurnRunning
-        ? capabilitySummary.features.steer.supported ||
-          capabilitySummary.features.followUp.supported
-          ? runningMode === 'steer'
-            ? capabilitySummary.features.steer.supported
-              ? '输入 Steer 纠偏指令实时插队，或按 Esc 中断当前轮次…'
-              : '当前不支持同轮纠偏，可手动选择 FollowUp 追问…'
-            : '输入 FollowUp 追问内容，将在本轮结束后自动接续…'
-          : 'AI 正在输出，输入内容将进入本机待发暂存队列（支持光标处 @ / #）…'
+        ? runningMode === 'steer'
+          ? !isLocalQueueMode && (sessionCaps ?? sessionSummary?.harnessCapabilities)?.daemonFollowUp
+            ? '输入同轮纠偏指令，或按 ⌘/Ctrl + Enter 排队追问…'
+            : '助手正在回复，输入内容将在本轮结束后优先发送…'
+          : '助手正在回复，输入内容将自动排队等待本轮完成后发出…'
         : '继续对话，键入 @ 在光标处引用文件/对话、# 插件实体、/ 指令或 Skill…');
 
   const canSwitchProvider = resolvedMode === 'welcome' && providerCatalog.length > 0;
@@ -1493,7 +1578,7 @@ export function ComposerBar({
             }}
             style={{ boxShadow: 'var(--shadow-float-composer)' }}
             className={cn(
-              'relative z-[1] border border-border/90 bg-card transition-colors focus-within:border-primary/50',
+              'relative z-[1] border border-border/90 bg-card',
               effectiveChatStyle === 'editorial-study'
                 ? 'rounded-xl'
                 : effectiveChatStyle === 'precision-workbench'
@@ -1573,18 +1658,22 @@ export function ComposerBar({
               }}
             />
 
-            {/* 仅外部拖入/粘贴/上传的真实图片与文件留在上方托盘（无分割线） */}
-            <ComposerAttachments
-              externalFiles={externalFiles}
-              onRemoveExternalFile={handleRemoveExternalFile}
-              supportsMultimodalImage={activeProvider.capabilities.supportsMultimodalImage}
-              quotes={composerQuotes}
-              onRemoveQuote={removeComposerQuote}
-            />
+            {previewOpen && hasDraftText ? (
+              <div
+                data-slot="composer-markdown-preview"
+                role="region"
+                aria-label="消息预览"
+                className="mx-4 mt-3 max-h-[min(26vh,220px)] overflow-y-auto rounded-lg bg-muted/40 px-3 py-2 select-text"
+              >
+                <VerdorMarkdown profile="chat-user" content={draftMarkup} />
+              </div>
+            ) : null}
+            {/* 代码摘录保留在正文上方，外部文件不占用独立行。 */}
+            <ComposerAttachments quotes={composerQuotes} onRemoveQuote={removeComposerQuote} />
 
-            {/* 光标处行内混排富文本编辑区 */}
-            <div className="px-4 pt-3.5 pb-1.5 sm:px-4.5">
+            <div data-slot="composer-writing-area" className="flex items-start gap-3 px-4 pt-3.5 pb-1.5 sm:px-4.5">
               <InlineRichEditor
+                className="min-w-0 flex-1"
                 ref={editorRef}
                 draftMarkup={draftMarkup}
                 syncVersion={syncVersion}
@@ -1610,10 +1699,27 @@ export function ComposerBar({
                 onExternalFiles={handleAddExternalFiles}
                 resolveChipMeta={resolveChipMeta}
               />
+              <ComposerAttachments
+                externalFiles={externalFiles}
+                onRemoveExternalFile={handleRemoveExternalFile}
+                supportsMultimodalImage={activeProvider.capabilities.supportsMultimodalImage}
+              />
             </div>
 
             {/* 卡片底部极简操作行（零 border-t / 零 hr）：左 +，右 Provider → 模型/Effort/速度 → 发送 */}
             <ComposerToolbar
+              previewSlot={hasDraftText ? (
+                <button
+                  type="button"
+                  aria-label="预览消息"
+                  title="预览消息"
+                  aria-pressed={previewOpen}
+                  onClick={() => setPreviewOpen((open) => !open)}
+                  className="flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground aria-pressed:bg-primary/10 aria-pressed:text-primary"
+                >
+                  <Eye className="size-3.5" aria-hidden="true" />
+                </button>
+              ) : null}
               mode={resolvedMode}
               chatStageStyle={effectiveChatStyle}
               sessionId={effectiveSessionId}
@@ -1645,11 +1751,20 @@ export function ComposerBar({
               interrupting={interrupting}
               onInterrupt={() => void handleInterrupt()}
               submitDisabled={submitDisabled}
-              onSubmit={handleSubmitWithDraftReset}
+              onSubmit={() => handleSubmitWithDraftReset()}
             />
           </div>
         </div>
 
+        {selectionWarning ? (
+          <div role="alert" data-slot="draft-selection-warning" className="flex items-center gap-2 rounded-md bg-amber/10 px-3 py-2 text-xs text-foreground">
+            <span className="min-w-0 flex-1 break-words">{selectionWarning}</span>
+            <button type="button" className="shrink-0 cursor-pointer underline"
+              onClick={() => useProjectStore.getState().clearDraftSelectionWarning()}>
+              已确认
+            </button>
+          </div>
+        ) : null}
         {/* 2. 独立浮起输入卡片正下方的轻盈会话上下文底座带 */}
         {showContextStrip ? (
           <SessionContextStrip

@@ -503,6 +503,8 @@ function extractActivityFilePath(
  * ```
  */
 export interface ClassifyActivityOptions {
+  /** 同一调用上一帧的目标，参数增量未携带路径时沿用。 */
+  readonly previousFilePath?: string;
   /** 父工具调用通过 L1 SessionReference 或 L2 `_meta` 关联的外部子代理 ID（可选）。 */
   readonly linkedSubagentId?: string;
   /** 后端识别来源层级（`'acp_native' | 'meta_transcript' | 'heuristic'`，可选）。 */
@@ -521,6 +523,10 @@ export function classifyActivityStep(
   const command = readStringField(input, ['command', 'cmd', 'CommandLine', 'script']);
   const query = readStringField(input, ['pattern', 'query', 'Query', 'search', 'glob']);
 
+  const workingDirectory = readStringField(input, [
+    'cwd', 'workdir', 'workingDirectory', 'working_directory', 'workspaceRoot', 'repo', 'repository',
+  ]);
+  const location = workingDirectory ? { workingDirectory } : {};
   const gitEvent = detectGitEvent(normalizedName, input, command, output, prevRepoContext);
   if (gitEvent) {
     if (gitEvent.kind === 'git_commit') {
@@ -534,6 +540,7 @@ export function classifyActivityStep(
           : undefined;
       return {
         verb: 'git_commit',
+        ...location,
         verbLabel: ACTIVITY_VERB_LABELS.git_commit,
         target,
         ...(diffStats ? { diffStats } : {}),
@@ -545,6 +552,7 @@ export function classifyActivityStep(
       const { push } = gitEvent;
       return {
         verb: 'git_push',
+        ...location,
         verbLabel: ACTIVITY_VERB_LABELS.git_push,
         target: `${push.commitCount} 个提交至 ${push.remote}/${push.branch}`,
         git: gitEvent,
@@ -598,7 +606,9 @@ export function classifyActivityStep(
   }
 
   const verb = classifyBaseVerb(normalizedName);
-  const filePath = extractActivityFilePath(toolName, input, output, verb);
+  const filePath = extractActivityFilePath(toolName, input, output, verb) ||
+    (verb === 'search' ? readStringField(input, ['directory', 'dir', 'root']) : '') ||
+    (verb === 'read' || verb === 'edit' ? options?.previousFilePath || '' : '');
   const diffStats = verb === 'edit' ? parseDiffStats(inputJson, output) : undefined;
 
   let target = '';
@@ -629,6 +639,7 @@ export function classifyActivityStep(
     verb,
     verbLabel: ACTIVITY_VERB_LABELS[verb],
     target,
+    ...(verb === 'exec' || verb === 'search' || verb === 'tool' ? location : {}),
     ...(filePath ? { filePath } : {}),
     ...(diffStats ? { diffStats } : {}),
   };

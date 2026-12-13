@@ -51,6 +51,8 @@ export interface ProtoGrpcType {
         MentionCandidate: MessageTypeDefinition
         ReadExternalFileRequest: MessageTypeDefinition
         ReadExternalFileResponse: MessageTypeDefinition
+        ReadSkillContentRequest: MessageTypeDefinition
+        ReadSkillContentResponse: MessageTypeDefinition
         ReadWorkspaceFileRequest: MessageTypeDefinition
         ReadWorkspaceFileResponse: MessageTypeDefinition
         RemoveWorktreeRequest: MessageTypeDefinition

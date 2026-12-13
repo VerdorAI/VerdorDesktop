@@ -15,6 +15,7 @@ import type {
   MarkdownStreamingStyle,
   MarkdownTypographyPreset,
   RightSideModuleId,
+  RunningSendModePreference,
 } from '@shared/types/index';
 import type { MotionMode, RightSideModuleMeta, ThemeMode } from './types';
 
@@ -42,6 +43,15 @@ export const RIGHT_BASE_WIDTH_MAX = 2400;
 
 /** 桌面宽屏拖拽加宽右侧基础面板时，必须为主对话区保留的最小安全宽度（像素）。 */
 export const RIGHT_BASE_CHAT_MIN_RESERVE = 420;
+
+/** 市场画布右侧详情浮动卡片默认宽度（像素，对应 `design/0037` §3.3）。 */
+export const MARKET_DETAIL_WIDTH_DEFAULT = 440;
+
+/** 市场画布右侧详情浮动卡片允许拖拽收缩的最小宽度（像素）。 */
+export const MARKET_DETAIL_WIDTH_MIN = 360;
+
+/** 市场画布右侧详情浮动卡片持久化上限宽度（像素；实际拖拽同时受左侧列表 >= 420px 约束）。 */
+export const MARKET_DETAIL_WIDTH_MAX = 1200;
 
 /**
  * 右侧基础面板进入宽屏内嵌直显态（列表 + 详情平铺双栏）的最小宽度阈值（像素）。
@@ -254,6 +264,14 @@ export const INITIAL_MARKDOWN_STREAMING_STYLE: MarkdownStreamingStyle = 'smooth'
  * @internal
  */
 export const INITIAL_CHAT_STAGE_STYLE: ChatStageStyle = 'quiet-tactile';
+export { DEFAULT_TIMELINE_PREFERENCES as INITIAL_TIMELINE_PREFERENCES } from '@shared/types/preferences';
+
+/**
+ * 对话运行中提交新消息时的默认发送策略（插入发送），仅供同目录 Store 初始化与水合回退使用。
+ *
+ * @internal
+ */
+export const INITIAL_RUNNING_SEND_MODE: RunningSendModePreference = 'steer';
 
 /**
  * 三域字体与代码排版默认偏好，仅供同目录 Store 初始化与重置使用。

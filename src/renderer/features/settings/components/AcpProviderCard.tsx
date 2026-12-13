@@ -6,6 +6,7 @@
  */
 
 import * as React from 'react';
+import { presentError } from '@/lib/presentError';
 import {
   AlertTriangle,
   ArrowUpCircle,
@@ -314,7 +315,7 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
               setUnverifiedReason(envelope.error);
               setUnverifiedDialogOpen(true);
             } else {
-              setInstallError(envelope.error);
+              setInstallError(presentError(envelope.error, '安装失败', envelope.errorCode).message);
             }
           }
           if (installUnsubRef.current) {
@@ -847,7 +848,7 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
             data-slot="acp-provider-error"
             className="mt-2.5 flex items-start justify-between gap-2 rounded-md border border-destructive/30 bg-destructive/8 px-2.5 py-2 text-[11.5px] text-destructive"
           >
-            <span className="min-w-0 flex-1 break-words">{installError}</span>
+            <span className="min-w-0 flex-1 break-words">{presentError(installError).message}</span>
             <button
               type="button"
               aria-label="关闭错误提示"
@@ -951,7 +952,7 @@ export const AcpProviderCard: React.FC<AcpProviderCardProps> = ({
               <span>确认继续安装未附带校验和的包</span>
             </DialogTitle>
             <DialogDescription>
-              {unverifiedReason ||
+              {(unverifiedReason && !presentError(unverifiedReason).detail && unverifiedReason) ||
                 `${harness.displayName} 的上游官方分发条目未提供 SHA-256 校验和。若你信任该官方来源，可确认继续安装。`}
             </DialogDescription>
           </DialogHeader>

@@ -10,6 +10,7 @@
  */
 
 import * as React from 'react';
+import { ErrorMessage } from '@/components/common/ErrorMessage';
 import { AlertTriangle, ExternalLink, Globe, KeyRound, ShieldCheck } from 'lucide-react';
 import type { VerdorDeepLinkEvent } from '@shared/contracts/apis/deep-link';
 import { AsyncActionButton } from '@/components/common';
@@ -257,7 +258,7 @@ export const DeepLinkConfirmDialog: React.FC<DeepLinkConfirmDialogProps> = ({
               data-slot="deep-link-confirm-error"
               className="rounded-lg border border-destructive/30 bg-destructive/8 px-3 py-2 text-[12px] leading-relaxed text-destructive"
             >
-              {error}
+              <ErrorMessage error={error} />
             </div>
           ) : null}
         </div>

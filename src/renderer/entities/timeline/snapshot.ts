@@ -13,8 +13,10 @@ import {
   type ListSessionMessagesResponse__Output,
   type StoredMessage__Output,
 } from '@shared/types/index';
+import { completedSubSessionId } from './subsession-notice';
 import { classifyActivityStep } from './classifier';
 import { applyDeliveryQueue } from './session-delivery';
+import { readRequestedModel } from './requested-model';
 import { applySessionFrame, compareSeq, flattenTurns, parseTimestamp } from './reducer';
 import { buildContextWindow, buildUsage } from './reducer-helpers';
 import {
@@ -89,8 +91,11 @@ function storedMessagesToTurns(
 ): {
   turns: TimelineTurn[];
   flatItems: TimelineItem[];
+  subSessionCompletions: Map<string, string>;
   repoContext: RepoContext | null;
 } {
+  const subSessionCompletions = new Map<string, string>();
+  const requestedModels = new Map<string, TimelineTurn['requestedModel']>();
   const flatItems: TimelineItem[] = [];
   const toolIndex = new Map<string, number>();
   let repoContext = initialRepoContext;
@@ -99,6 +104,8 @@ function storedMessagesToTurns(
     const ts = parseTimestamp(msg.createdUnixMs);
     const role = msg.role;
     const msgTurnId = msg.turnId || `snapshot-msg-${msg.messageId}`;
+    const requestedModel = readRequestedModel(msg);
+    if (requestedModel) requestedModels.set(msgTurnId, requestedModel);
 
     // 用户消息可能同时包含文本块与多个附件块（或纯附件无文本块），归并进同一条用户消息气泡中展示。
     if (role === 'MESSAGE_ROLE_USER') {
@@ -131,6 +138,11 @@ function storedMessagesToTurns(
       if (!block) continue;
 
       if (block.block === 'text' && block.text) {
+        const childId = role === 'MESSAGE_ROLE_SYSTEM' && completedSubSessionId(block.text.text);
+        if (childId) {
+          subSessionCompletions.set(childId, block.text.text);
+          continue;
+        }
         flatItems.push({
           id: `${msg.messageId}-text-${idx}`,
           kind: role === 'MESSAGE_ROLE_SYSTEM' ? 'system' : 'assistant',
@@ -242,6 +254,7 @@ function storedMessagesToTurns(
     const lastTs = tItems[tItems.length - 1]?.timestampUnixMs ?? startedUnixMs;
     return {
       turnId: tId,
+      requestedModel: requestedModels.get(tId),
       status: 'completed',
       items: tItems,
       startedUnixMs,
@@ -249,7 +262,7 @@ function storedMessagesToTurns(
     };
   });
 
-  return { turns, flatItems, repoContext };
+  return { turns, flatItems, repoContext, subSessionCompletions };
 }
 
 function enrichCommittedTurnToolLink(
@@ -329,7 +342,7 @@ export function hydrateSessionSnapshot(
   deliveryDrafts?: SessionViewState['deliveryDrafts'],
 ): SessionViewState {
   const initialRepoContext = extractInitialRepoContext(snapshot);
-  const { turns, flatItems, repoContext } = storedMessagesToTurns(
+  const { turns, flatItems, repoContext, subSessionCompletions } = storedMessagesToTurns(
     snapshot.messages ?? [],
     initialRepoContext,
   );
@@ -375,6 +388,7 @@ export function hydrateSessionSnapshot(
     sessionUsage: null,
     latestTurnUsage: null,
     contextWindow: null,
+    subSessionCompletions,
     currentRepoContext: repoContext,
     configOptions: snapshot.session?.configOptions ?? [],
     deliveryDrafts,
@@ -411,6 +425,12 @@ export function hydrateSessionSnapshot(
         // 仅允许会话级元信息同步帧更新状态，并单调推进 latestSeq。
         if (frameTurnId && persistedTurnIds.has(frameTurnId)) {
           if (
+            // 队列属于会话，即使发出快照的回合已持久化，后续入队或清空也不能跳过。
+            frame.event === 'queueUpdated' ||
+            frame.event === 'approvalResolved' ||
+            (frame.event === 'systemNotice' &&
+              (frame.systemNotice?.code?.startsWith('subsession_') ||
+                (!frame.systemNotice?.code && completedSubSessionId(frame.systemNotice?.message ?? '')))) ||
             frame.event === 'usageUpdated' ||
             frame.event === 'configOptionsUpdated' ||
             isExternalSubagentFrame(frame)
@@ -555,7 +575,10 @@ export function prependOlderSessionMessages(
     };
   }
 
-  const { turns: olderTurns } = storedMessagesToTurns(incoming, null);
+  const { turns: olderTurns, subSessionCompletions } = storedMessagesToTurns(incoming, null);
+  for (const [id, message] of prevView.subSessionCompletions ?? []) {
+    subSessionCompletions.set(id, message);
+  }
   const existingCommittedById = new Map<string, number>();
   const nextCommitted = [...prevView.committedTurns];
   nextCommitted.forEach((turn, idx) => {
@@ -574,6 +597,7 @@ export function prependOlderSessionMessages(
       ];
       nextActiveTurn = {
         ...nextActiveTurn,
+        requestedModel: nextActiveTurn.requestedModel ?? older.requestedModel,
         items: mergedItems,
         startedUnixMs: Math.min(older.startedUnixMs, nextActiveTurn.startedUnixMs),
       };
@@ -591,6 +615,7 @@ export function prependOlderSessionMessages(
         ];
         nextCommitted[existingIdx] = {
           ...target,
+          requestedModel: target.requestedModel ?? older.requestedModel,
           items: mergedItems,
           startedUnixMs: Math.min(older.startedUnixMs, target.startedUnixMs),
         };
@@ -604,6 +629,7 @@ export function prependOlderSessionMessages(
   const finalCommitted = [...prependedTurns, ...nextCommitted];
   return {
     ...prevView,
+    subSessionCompletions,
     committedTurns: finalCommitted,
     activeTurn: nextActiveTurn,
     items: flattenTurns(finalCommitted, nextActiveTurn),

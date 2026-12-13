@@ -26,6 +26,11 @@ export interface GetConfigSummaryResponse {
   'maxRollbackCheckpoints'?: (number);
   'allowBrowserInternalCookies'?: (boolean);
   'customAcpProviders'?: (_verdor_core_v1_CustomAcpProviderSummary)[];
+  'bambooAssistanceSupported'?: (boolean);
+  'autoArchiveIdleDays'?: (number);
+  'archivedWorktreeMaxCount'?: (number);
+  'archivedWorktreeTtlDays'?: (number);
+  'archiveSupported'?: (boolean);
   'mergeSteering'?: (boolean);
   'mergeFollowUp'?: (boolean);
 }
@@ -50,6 +55,11 @@ export interface GetConfigSummaryResponse__Output {
   'maxRollbackCheckpoints': (number);
   'allowBrowserInternalCookies': (boolean);
   'customAcpProviders': (_verdor_core_v1_CustomAcpProviderSummary__Output)[];
+  'bambooAssistanceSupported': (boolean);
+  'autoArchiveIdleDays': (number);
+  'archivedWorktreeMaxCount': (number);
+  'archivedWorktreeTtlDays': (number);
+  'archiveSupported': (boolean);
   'mergeSteering': (boolean);
   'mergeFollowUp': (boolean);
 }

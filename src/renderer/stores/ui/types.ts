@@ -2,6 +2,8 @@
  * `[Renderer]` 桌面壳层主题、动效、侧栏、右侧双分栏与全局遮挡状态类型定义。
  */
 
+import type { TimelineDisplayMode } from '@shared/types/preferences';
+
 import type {
   ChatStageStyle,
   CodeFontScale,
@@ -15,6 +17,7 @@ import type {
   PersistedRightPaneState,
   RightSideFsViewMode,
   RightSideModuleId,
+  RunningSendModePreference,
 } from '@shared/types/index';
 import type { FontDomain, ResolvedFontState } from '@/lib/fonts';
 
@@ -35,6 +38,7 @@ export type {
   ResolvedFontState,
   RightSideModuleId,
   RightSideFsViewMode,
+  RunningSendModePreference,
   PersistedRightPaneState,
 };
 
@@ -78,21 +82,21 @@ export type SettingsScope = 'app' | 'device';
 /** 「插件、MCP 与指令」页内顶栏分段子页签标识。 */
 export type ExtensionsSubTabId = 'plugins' | 'mcp' | 'skills' | 'instructions';
 
-/** 设置悬浮大卡片 V2 的 4 组 10 项一级分类标识（对应 `design/0045`）。 */
+/** 设置悬浮大卡片 V2 的 4 组 10 项一级分类标识（对应 `design/0045` 与 `design/0037` 迁移）。 */
 export type SettingsSectionId =
   | 'appearance'
   | 'typography'
   | 'shortcuts'
   | 'models'
   | 'agents'
-  | 'extensions'
+  | 'instructions'
   | 'projects'
   | 'conversations'
   | 'devices'
   | 'about';
 
-/** 历史 V1 设置分类别名（用于向后兼容深链与外部入口：`fonts -> typography`、`harnesses -> agents`）。 */
-export type LegacySettingsSectionAlias = 'fonts' | 'harnesses';
+/** 历史设置分类别名（向后兼容深链与外部入口：`fonts -> typography`、`harnesses -> agents`、`extensions -> instructions`）。 */
+export type LegacySettingsSectionAlias = 'fonts' | 'harnesses' | 'extensions';
 
 /** 打开或切换设置大卡片时接受的分类标识（含历史兼容别名）。 */
 export type SettingsSectionInput = SettingsSectionId | LegacySettingsSectionAlias;
@@ -231,6 +235,8 @@ export interface RightPaneState {
   customSheetWidth: number | null;
   /** 当前选中用于在 Sheet 中审阅或预览的文件/条目路径。 */
   selectedItemPath: string | null;
+  /** 当前选中文件/条目归属的工作区根路径（多项目纵向列示时精确区分不同仓库下的同名相对路径）。 */
+  selectedItemRoot?: string | null;
   /** 文件与 Diff 视图当前展示模式（源码 / Diff 对比 / 渲染预览）。 */
   fsViewMode: CanonicalRightSideFsViewMode;
   /** 文件或变更列表的搜索过滤关键字。 */
@@ -365,10 +371,17 @@ export interface UiStoreState {
   markdownStreamingStyle: MarkdownStreamingStyle;
   /** 纯对话主区三套视觉风格预设（对应 `design/0019`）。 */
   chatStageStyle: ChatStageStyle;
+  timelineDisplayMode: TimelineDisplayMode;
+  timelineRecentCount: number;
+  /** 对话运行中提交新消息时的默认发送方式（`'steer'` 插入发送 / `'follow_up'` 排队发送），由设置页直接控制。 */
+  runningSendMode: RunningSendModePreference;
+  realtimeDeliveryEnabled: boolean;
   /** 主对话与输入区自定义最大宽度像素值（`null` 表示遵循当前 `chatStageStyle` 默认基线，持久化至偏好）。 */
   chatContentMaxWidthPx: number | null;
   /** 拖拽主对话容器左右边缘时的实时草稿宽度像素值（纯运行时交互态，不持久化）。 */
   chatContentWidthDraftPx: number | null;
+  /** 市场画布右侧详情浮卡持久化宽度像素值（限幅 `[360, 1200]`，默认 `440`）。 */
+  marketDetailWidthPx: number;
   /** 三域字体与代码排版持久化偏好快照（对应 `design/0024`）。 */
   fontPreferences: Required<DesktopFontPreferences>;
   /** 解析后的三域字体栈、代码像素尺度与变更版本号快照（对应 `design/0024`）。 */
@@ -411,12 +424,19 @@ export interface UiStoreState {
   setMarkdownStreamingStyle: (style: MarkdownStreamingStyle) => void;
   /** 切换纯对话主区视觉风格预设，同步更新 `html[data-chat-style]` 并异步持久化。 */
   setChatStageStyle: (style: ChatStageStyle) => void;
+  setTimelineDisplayMode: (mode: TimelineDisplayMode) => void;
+  setTimelineRecentCount: (count: number) => void;
+  /** 设置对话运行中提交新消息的默认方式（插入发送或排队发送）并异步持久化。 */
+  setRunningSendMode: (mode: RunningSendModePreference) => void;
+  setRealtimeDeliveryEnabled: (enabled: boolean) => void;
   /** 设置主对话与输入区容器最大宽度像素值（传 `null` 复位为当前风格默认基线）并异步持久化。 */
   setChatContentMaxWidthPx: (widthPx: number | null) => void;
   /** 复位主对话容器宽度为当前风格默认基线并异步持久化。 */
   resetChatContentMaxWidthPx: () => void;
   /** 更新拖拽调宽期间的实时草稿宽度（仅内存态，用于同步所有同宽对话容器，不落盘）。 */
   setChatContentWidthDraftPx: (widthPx: number | null) => void;
+  /** 调整市场画布右侧详情浮卡宽度（自动限幅至 `[360, 1200]`）并异步持久化。 */
+  setMarketDetailWidthPx: (widthPx: number) => void;
   /** 设置指定语义域（界面 / 对话内容 / 代码）的字体偏好，同步更新 DOM 变量并异步持久化。 */
   setFontPreference: (domain: FontDomain, value: FontPreferenceValue) => void;
   /** 切换代码字号三档尺度（紧凑 / 标准 / 舒展），同步更新 DOM 变量与异构渲染载体并异步持久化。 */

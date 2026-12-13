@@ -322,6 +322,8 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
           path: '/repo/.skills/ui-ux-pro-max/SKILL.md',
           enabled: true,
           hasReferences: false,
+          sourcePluginId: '',
+          sourceMarketId: '',
         },
       ];
 
@@ -565,6 +567,11 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
       const bambooOptions: SessionConfigOption[] = buildBambooConfigOptionsFromSummary({
         mergeSteering: false,
         mergeFollowUp: false,
+        archiveSupported: false,
+        autoArchiveIdleDays: 0,
+        archivedWorktreeMaxCount: 0,
+        archivedWorktreeTtlDays: 0,
+        bambooAssistanceSupported: false,
         defaultProvider: 'anthropic',
         defaultModel: 'claude-sonnet-4-5',
         defaultThinkingLevel: 'medium',
@@ -760,6 +767,9 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
             lastReadSeq: '0',
             pendingContextDeltaCount: 0,
             pinned: false,
+            archivedUnixMs: '0',
+            hasArchiveSnapshot: false,
+            archiveWorktreeState: 'ARCHIVE_WORKTREE_STATE_UNSPECIFIED',
             forkedFromSessionId: '',
             providerId: 'antigravity',
           },
@@ -795,11 +805,12 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
       expect(chatHtml).toContain('data-slot="context-strip-window-trigger"');
       expect(chatHtml).toContain('42%');
       expect(chatHtml).toContain('84.2k / 200k');
-      // Antigravity 在流式运行态且无服务端队列时展示「自动排队」
-      expect(chatHtml).toContain('data-slot="composer-local-queue-badge"');
-      expect(chatHtml).toContain('自动排队');
+      // BUG 0045：运行态输入栏不再展示临时 Steer/FollowUp 切换或自动排队徽章，由设置直接决定，且最右侧按钮与同排对齐 size-7
+      expect(chatHtml).not.toContain('data-slot="composer-running-mode-switch"');
+      expect(chatHtml).not.toContain('data-slot="composer-local-queue-badge"');
       // BUG 0006：AI 运行且输入框为空时，停止按钮原地替换发送按钮，绝不并排出现两个按钮
       expect(chatHtml).toContain('data-slot="composer-interrupt-btn"');
+      expect(chatHtml).toContain('size-7');
       expect(chatHtml).not.toContain('data-slot="composer-send-btn"');
 
       // BUG 0006：AI 运行期间输入可排队发送内容时，原地切回发送按钮且仍保持单槽位
@@ -1068,6 +1079,11 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
       const bambooOptions = buildBambooConfigOptionsFromSummary({
         mergeSteering: false,
         mergeFollowUp: false,
+        archiveSupported: false,
+        autoArchiveIdleDays: 0,
+        archivedWorktreeMaxCount: 0,
+        archivedWorktreeTtlDays: 0,
+        bambooAssistanceSupported: false,
         defaultProvider: 'anthropic',
         defaultModel: 'claude-sonnet-4-5',
         defaultThinkingLevel: 'medium',
@@ -1235,6 +1251,35 @@ describe('Composer V2 (design/0019 · Wave 1C)', () => {
           modelId: 'gpt-5-1',
         },
       });
+
+      const switchDraft = {
+        draftMarkup: '切换完成后发送', setDraftWithSync,
+        effectiveSessionId: 'sess-bamboo-1', effectiveWorkspaceRoot: '/repo',
+        effectiveHarnessKind: 'HARNESS_KIND_BAMBOO' as const, isTurnRunning: false,
+      };
+      useSessionStore.setState({ sendingCommand: true });
+      setDraftWithSync.mockClear();
+      sendCommandMock.mockClear();
+      let confirm!: (pair: { modelProvider: string; modelId: string }) => void;
+      const pending = runSubmitOnce({
+        ...switchDraft,
+        pendingModelSwitch: new Promise((resolve) => { confirm = resolve; }),
+      });
+      expect(sendCommandMock).not.toHaveBeenCalled();
+      expect(setDraftWithSync).not.toHaveBeenCalled();
+      confirm({ modelProvider: 'foo', modelId: 'foo/bar' });
+      expect(await pending).toBe('sent');
+      expect(sendCommandMock).toHaveBeenCalledWith(expect.objectContaining({
+        submitTurn: expect.objectContaining({ modelProvider: 'foo', modelId: 'foo/bar' }),
+      }));
+      setDraftWithSync.mockClear();
+      sendCommandMock.mockClear();
+      expect(await runSubmitOnce({
+        ...switchDraft, pendingModelSwitch: Promise.reject(new Error('拒绝切换')),
+      })).toBe('failed');
+      expect(sendCommandMock).not.toHaveBeenCalled();
+      expect(setDraftWithSync).not.toHaveBeenCalled();
+      useSessionStore.setState({ sendingCommand: false });
     });
 
     it('H06 & H08：RPC 失败带会话守卫回滚草稿、并发重复提交返回 skipped 且严禁清稿', async () => {

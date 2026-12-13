@@ -83,6 +83,64 @@ export interface DiffStats {
 // ==============================
 
 /**
+ * 单条 Git 传输/打包阶段进度快照（来自 `Counting / Compressing / Writing / Resolving` 等输出）。
+ */
+export interface GitProgressStage {
+  /** 阶段标识键。 */
+  readonly key:
+    | 'enumerating'
+    | 'counting'
+    | 'compressing'
+    | 'writing'
+    | 'resolving'
+    | 'receiving'
+    | 'updating'
+    | 'finding';
+  /** 面向用户的中文阶段标签（如 `'统计对象'`、`'压缩对象'`、`'上传对象'`）。 */
+  readonly label: string;
+  /** 当前已完成数量。 */
+  readonly current: number;
+  /** 当前阶段总数量。 */
+  readonly total: number;
+  /** 当前阶段完成百分比（`0`–`100`）。 */
+  readonly percent: number;
+  /** 当前阶段是否已完成。 */
+  readonly done: boolean;
+  /** 可选附加指标（如 `'5.56 KiB · 2.78 MiB/s'`）。 */
+  readonly detail?: string;
+}
+
+/**
+ * 提交命令内提取的变更文件清单条目（来自 `create mode` / `delete mode` / `rename`）。
+ */
+export interface GitCommitFileEntry {
+  /** 变更类型。 */
+  readonly status: 'added' | 'deleted' | 'renamed' | 'modified';
+  /** 相对仓库根目录的文件路径。 */
+  readonly path: string;
+}
+
+/**
+ * 同一命令串联 `git commit && git push` 时提取的内联推送摘要与进度。
+ */
+export interface GitInlinePushSummary {
+  /** 推送远端名称（如 `'origin'`）。 */
+  readonly remote?: string;
+  /** 推送目标分支（如 `'master'`）。 */
+  readonly branch?: string;
+  /** 远端地址（可选，已清洗前缀）。 */
+  readonly remoteUrl?: string;
+  /** 提交范围区间（如 `'9955ef9..a48117f'`）。 */
+  readonly refRange?: string;
+  /** 提取到的各 Git 传输/远端处理阶段快照。 */
+  readonly progressStages: readonly GitProgressStage[];
+  /** 综合完成百分比（`0`–`100`）。 */
+  readonly overallPercent: number;
+  /** 传输体积与速率或对象总数摘要（如 `'5.56 KiB · 2.78 MiB/s'`）。 */
+  readonly transferSummary?: string;
+}
+
+/**
  * 从 `git commit` 工具调用或命令输出提取的结构化提交元数据。
  */
 export interface GitCommitMetadata {
@@ -102,6 +160,10 @@ export interface GitCommitMetadata {
   readonly insertions?: number;
   /** 本次提交总计删除行数（可选）。 */
   readonly deletions?: number;
+  /** 从 `create/delete/rename` 行提取的变更文件清单（可选）。 */
+  readonly changedFiles?: readonly GitCommitFileEntry[];
+  /** 同命令串联 `git push` 时附带的进度与远端推送结果（可选）。 */
+  readonly inlinePush?: GitInlinePushSummary;
 }
 
 /**
@@ -128,6 +190,18 @@ export interface GitPushMetadata {
   readonly commitCount: number;
   /** 解析到的提交明细列表；若命令行输出未附带列表则为空数组。 */
   readonly commits: readonly GitPushCommitEntry[];
+  /** 所属仓库目录名称（可选）。 */
+  readonly repo?: string;
+  /** 远端地址（可选）。 */
+  readonly remoteUrl?: string;
+  /** 提交范围区间（如 `'9955ef9..a48117f'`）。 */
+  readonly refRange?: string;
+  /** 解析到的 Git 传输与远端校验阶段进度列表（可选）。 */
+  readonly progressStages?: readonly GitProgressStage[];
+  /** 综合完成百分比（`0`–`100`，可选）。 */
+  readonly overallPercent?: number;
+  /** 传输体积与速率或对象总数摘要（可选）。 */
+  readonly transferSummary?: string;
 }
 
 /**
@@ -251,6 +325,8 @@ export interface ActivityStepMeta {
   readonly verbLabel: ActivityVerbLabel;
   /** 面向摘要行展示的目标对象文本（如文件路径、查询词、命令行或 Git 摘要）。 */
   readonly target: string;
+  /** 工具显式提供的仓库或工作目录，仅用于归属展示，不作为编辑文件。 */
+  readonly workingDirectory?: string;
   /** 从入参提取出的关联文件路径（可选）。 */
   readonly filePath?: string;
   /** 解析出的行级新增/删除统计（可选）。 */
@@ -305,6 +381,8 @@ export interface ToolCallTimelineItem {
   readonly timestampUnixMs: number;
   /** 活动动词、目标摘要与统计元信息。 */
   readonly activity: ActivityStepMeta;
+  /** 仅用于回合展示，原始审批记录仍保留在 items。 */
+  readonly approvalGranted?: boolean;
   /** 从 `activity.diffStats` 提升的快捷行级 Diff 统计（可选）。 */
   readonly diffStats?: DiffStats;
   /** 从 `activity.git` 提升的快捷 Git 专项事件元数据（可选）。 */
@@ -387,6 +465,8 @@ export interface MessageTimelineItem {
   readonly kind: 'user' | 'assistant' | 'thinking' | 'steer' | 'follow_up' | 'system' | 'slash';
   /** 所属对话回合 ID。 */
   readonly turnId: string;
+  /** 同一流标识可在工具调用前后复用；仅用于合并相邻增量，不作为界面节点标识。 */
+  readonly streamItemId?: string;
   /** 消息正文或增量聚合后的完整文本。 */
   readonly text: string;
   /** 发送该指令或消息的客户端标识（可选）。 */
@@ -453,6 +533,8 @@ export type TimelineTurnStatus = 'running' | 'completed' | 'aborted' | 'failed';
  * 严格保持引用不变（`===`），使外层 `React.memo` 组件跳过历史回合重渲染。
  */
 export interface TimelineTurn {
+  /** 仅来自本轮提交或持久化快照，不回填当前会话的模型。 */
+  readonly requestedModel?: { readonly modelProvider: string; readonly modelId: string };
   /** 回合唯一标识。 */
   readonly turnId: string;
   /** 当前回合生命周期状态。 */
@@ -562,6 +644,8 @@ export interface SessionViewState {
   readonly oldestMessageSeq: string;
   /** 当前会话通过 ACP L1/L2 宣告并隔离追踪的外部只读子代理列表（`design/0038`）。 */
   readonly externalSubagents: readonly ExternalSubagentState[];
+  /** 按子会话 ID 留存完成通知，允许跨轮次或先于创建结果到达。 */
+  readonly subSessionCompletions?: ReadonlyMap<string, string>;
 }
 
 /**

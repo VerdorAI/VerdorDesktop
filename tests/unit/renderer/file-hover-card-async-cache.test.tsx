@@ -130,6 +130,9 @@ function makeMultiMountSession(): SessionSummary__Output {
     lastReadSeq: '0',
     pendingContextDeltaCount: 0,
     pinned: false,
+    archivedUnixMs: '0',
+    hasArchiveSnapshot: false,
+    archiveWorktreeState: 'ARCHIVE_WORKTREE_STATE_UNSPECIFIED',
     forkedFromSessionId: '',
     providerId: '',
   };
@@ -358,6 +361,7 @@ describe('BUG 0038 · FileHoverCard 异步兜底加载、零负缓存锁死与 T
       displayName: 'VerdorAI',
       layoutMode: 'multi',
       projectionDir: '/Users/dev/.verdor/daemon/p/310178367b5f5653',
+      archivedUnixMs: '0',
       mounts: [mountDoc, mountDesktop],
       createdUnixMs: '0',
       updatedUnixMs: '0',
@@ -411,6 +415,18 @@ describe('BUG 0038 · FileHoverCard 异步兜底加载、零负缓存锁死与 T
         relativePath: 'src/renderer/App.tsx',
       }),
     );
+
+    // 显式指定当前挂载后，即使其他仓库存在同名文件也不允许回退。
+    readWorkspaceSpy.mockClear();
+    const missing = await defaultSessionFileSnippetSource.readFileSnippetOutcome!({
+      workspaceRoot: mountDoc.activeTargetPath,
+      filePath: `${mountDoc.mountAlias}/src/renderer/App.tsx`,
+    });
+    expect(missing).toMatchObject({ kind: 'unavailable', reason: 'not_found' });
+    expect(readWorkspaceSpy).toHaveBeenCalledTimes(1);
+    expect(readWorkspaceSpy).toHaveBeenCalledWith(expect.objectContaining({
+      workspaceRoot: mountDoc.activeTargetPath, relativePath: 'src/renderer/App.tsx',
+    }));
 
     // SmartThreadLink 在解析出相对路径后，透传给 LinkHoverCard 的 baseDir 应置空避免二次拼接
     const linkHarness = mountHookHarness(hookBridge, SmartThreadLink, {

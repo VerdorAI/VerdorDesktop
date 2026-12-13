@@ -35,6 +35,7 @@ import type {
 } from '@/entities/timeline/index';
 import {
   AskUserQuestionCard,
+  isApprovalAllowed,
   parseAskUserQuestionInput,
   parseAskUserQuestionReplyMessage,
   stripRedundantAskQuestionFallbackText,
@@ -49,6 +50,8 @@ import { useWorkspaceStore } from '@/stores/workspace.store';
 import { VerdorMarkdown } from '@/components/markdown';
 import { ActivityTimeline, type ActivityTimelineNode } from './ActivityTimeline';
 import { AssistantProse } from './AssistantProse';
+import { projectActivities, useTimelinePosition, useTurnDisplay, VIRTUALIZATION_ITEM_THRESHOLD } from './timelineDisplay';
+import { useTimelineMotionBudget } from './useTimelineMotionBudget';
 
 // ==============================
 // 导出前置上下文变更解析器与属性契约
@@ -194,6 +197,15 @@ export const MessageTurn = React.memo(function MessageTurn({
   const [submittedQuestionIds, setSubmittedQuestionIds] = React.useState<readonly string[]>([]);
 
   const segments = React.useMemo(() => groupTurnSegments(turn.items), [turn.items]);
+  const { mode, count, state, toggle } = useTurnDisplay(turn.turnId);
+  const { expanded } = state;
+  const activity = React.useMemo(
+    () => projectActivities(segments, mode, count, expanded),
+    [segments, mode, count, expanded],
+  );
+  const position = useTimelinePosition();
+  const articleRef = React.useRef<HTMLElement>(null);
+  useTimelineMotionBudget(articleRef, turn, isActiveTurn && !isHydrated, animatedStepIds);
 
   const turnAskQuestions = React.useMemo<readonly ParsedAskUserQuestion[]>(() => {
     const list: ParsedAskUserQuestion[] = [];
@@ -365,12 +377,18 @@ export const MessageTurn = React.memo(function MessageTurn({
 
   return (
     <article
+      ref={articleRef}
       data-slot="message-turn"
       data-turn-id={turn.turnId}
       data-turn-status={turn.status}
       data-chat-style={chatStageStyle}
       className={cn('flex flex-col gap-4', className)}
     >
+      {turn.requestedModel && (
+        <div data-slot="requested-model" className="select-text break-all text-xs text-muted-foreground">
+          请求模型：{turn.requestedModel.modelProvider} · {turn.requestedModel.modelId}
+        </div>
+      )}
       {segments.map((seg, idx) => {
         if (seg.kind === 'user') {
           const deltaPrefix = parseContextDeltaPrefix(seg.item.text);
@@ -646,18 +664,53 @@ export const MessageTurn = React.memo(function MessageTurn({
         }
 
         if (seg.kind === 'activity') {
-          const timeline = (
+          const { nodes, offset } = activity.slices.get(seg.nodes)!;
+          const showToggle = activity.hidden > 0 && seg.nodes === activity.first;
+          if (!showToggle && !nodes.length) return null;
+          const timeline = nodes.length ? (
             <ActivityTimeline
               key={seg.id}
-              nodes={seg.nodes}
-              isTurnActive={isActiveTurn}
-              isHydrated={isHydrated}
+              nodes={nodes}
+              offset={offset}
+              windowed={activity.count > VIRTUALIZATION_ITEM_THRESHOLD}
+              controlled={activity.hidden > 0}
+              details={state.details}
+              collapsedGroups={state.collapsedGroups}
+              isTurnActive={isActiveTurn && idx === segments.length - 1}
               chatStageStyle={chatStageStyle}
-              animatedStepIds={animatedStepIds}
               onOpenDiff={onOpenDiff}
             />
+          ) : null;
+          const label = mode === 'recent'
+            ? expanded ? `只显示最近 ${count} 条` : `展开更早的 ${activity.hidden} 条`
+            : expanded ? '收起过程步骤' : `过程步骤 · 共 ${activity.total} 条`;
+          return (
+            <React.Fragment key={seg.id}>
+              {showToggle && (
+                <button
+                  type="button"
+                  data-slot="timeline-display-toggle"
+                  aria-expanded={expanded}
+                  className={cn(
+                    'flex w-full cursor-pointer items-center gap-2 rounded-md py-1 text-left text-[12px] text-muted-foreground hover:text-foreground',
+                    expanded && 'sticky top-0 z-10 bg-background',
+                  )}
+                  onClick={({ currentTarget }) => {
+                    const article = articleRef.current!;
+                    position(currentTarget, article, !expanded, mode === 'recent' && activity.boundary
+                      ? { id: activity.boundary, edge: 'boundary' } : undefined);
+                    toggle();
+                  }}
+                >
+                  <ChevronRight aria-hidden="true" className={cn('size-3.5 transition-transform duration-150', expanded && 'rotate-90')} />
+                  {label}
+                  {activity.running && <span>执行中</span>}
+                  {activity.failures > 0 && <span className="text-destructive">有 {activity.failures} 条失败</span>}
+                </button>
+              )}
+              {timeline && (isPrecision ? renderPrecisionRow(seg.id, assistantTag, timeline) : timeline)}
+            </React.Fragment>
           );
-          return isPrecision ? renderPrecisionRow(seg.id, assistantTag, timeline) : timeline;
         }
 
         if (seg.kind === 'slash') {
@@ -1004,12 +1057,33 @@ function groupTurnSegments(items: readonly TimelineItem[]): TurnSegment[] {
     }
   };
 
+  // 先索引整轮，审批与操作可能被正文隔开，且到达顺序不固定。
+  const callCounts = new Map<string, number>();
+  const granted = new Set<string>();
   for (const item of items) {
+    if (item.kind === 'tool_call' && item.toolCallId.trim()) {
+      callCounts.set(item.toolCallId, (callCounts.get(item.toolCallId) ?? 0) + 1);
+    }
+    if (item.kind === 'approval_resolved' && isApprovalAllowed(item.decision) && item.toolCallId) {
+      granted.add(item.toolCallId);
+    }
+  }
+  // 只有确实能原位展示的授权才收起审计行。缺失、未命中或歧义 ID 均保留原记录。
+  for (const id of granted) {
+    if (callCounts.get(id) !== 1) granted.delete(id);
+  }
+
+  for (const item of items) {
+    if (item.kind === 'approval_resolved' && granted.has(item.toolCallId) && isApprovalAllowed(item.decision)) continue;
     if (isActivityItem(item)) {
       if (!currentActivity) {
         currentActivity = [];
       }
-      currentActivity.push(item);
+      currentActivity.push(
+        item.kind === 'tool_call' && granted.has(item.toolCallId)
+          ? { ...item, approvalGranted: true }
+          : item,
+      );
       continue;
     }
 

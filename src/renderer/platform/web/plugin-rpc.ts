@@ -11,23 +11,39 @@ import {
   LINK_CARD_LIMITS,
   normalizeExternalPluginCandidate,
   normalizeExternalPluginInspection,
+  normalizeMarketInspection,
+  normalizeMarketListingDetail,
+  normalizeMarketListingSummary,
+  normalizeMarketSourceInfo,
+  normalizeMarketUpdateEntry,
   normalizePluginInfo,
   normalizePluginTone,
   normalizePluginViewDocument,
   normalizePluginViewPatch,
   normalizePreviewLinkResponse,
+  type CheckMarketUpdatesInput,
+  type CheckMarketUpdatesResult,
   type DaemonBrowserCookieEntry,
   type DaemonBrowserImportCookiesResult,
   type ExternalPluginInspectionDto,
+  type GetMarketItemInput,
   type GetPluginViewInput,
   type GetPluginViewResult,
   type InspectExternalPluginInput,
+  type InspectMarketItemInput,
   type InstallExternalPluginInput,
   type InstallExternalPluginResult,
+  type InstallMarketItemInput,
+  type InstallMarketItemResult,
   type InvokePluginActionInput,
   type InvokePluginActionResult,
+  type ListMarketSourcesInput,
+  type ListMarketSourcesResult,
   type ListPluginsInput,
   type ListPluginsResult,
+  type MarketInspectionDto,
+  type MarketListingDetailDto,
+  type MarketSourceInfoDto,
   type PluginBoardStatusItemDto,
   type PluginInfoDto,
   type PreviewLinkInput,
@@ -35,13 +51,18 @@ import {
   type PreviewLinkResult,
   type ReadPluginAssetInput,
   type ReadPluginAssetResult,
+  type RemoveMarketSourceInput,
+  type RemoveMarketSourceResult,
   type ScanLocalExternalPluginsInput,
   type ScanLocalExternalPluginsResult,
+  type SearchMarketInput,
+  type SearchMarketResult,
   type SetPluginTrustInput,
   type UninstallPluginInput,
   type UninstallPluginResult,
   type UpdateImportedPluginInput,
   type UpdateImportedPluginResult,
+  type UpsertMarketSourceInput,
 } from '@shared/types/index';
 import {
   invokeConnectUnary,
@@ -466,4 +487,196 @@ export async function browserImportCookiesViaConnect(
     importedCount: Number(raw.importedCount ?? 0) || 0,
     skippedCount: Number(raw.skippedCount ?? 0) || 0,
   };
+}
+
+function isUnimplementedConnectError(err: unknown): boolean {
+  const message = err instanceof Error ? err.message : String(err);
+  return /\bHTTP\s*(404|501)\b/i.test(message) || /unimplemented/i.test(message);
+}
+
+/** 列出远端已订阅市场源（旧版守护进程返回未实现时优雅降级）。 @internal */
+export async function listMarketSourcesViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req?: ListMarketSourcesInput,
+): Promise<ListMarketSourcesResult> {
+  if (!endpoint.baseUrl) {
+    return { sources: [] };
+  }
+  try {
+    const raw = await invokeConnectUnary<{ refresh: boolean }, { sources?: unknown[] }>(
+      endpoint,
+      'verdor.core.v1.PluginService',
+      'ListMarketSources',
+      { refresh: Boolean(req?.refresh) },
+    );
+    return {
+      sources: Array.isArray(raw.sources) ? raw.sources.map(normalizeMarketSourceInfo) : [],
+    };
+  } catch (err) {
+    if (isUnimplementedConnectError(err)) {
+      return { sources: [], unimplemented: true };
+    }
+    throw err;
+  }
+}
+
+/** 新增或更新远端自定义市场源配置。 @internal */
+export async function upsertMarketSourceViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: UpsertMarketSourceInput,
+): Promise<MarketSourceInfoDto> {
+  const raw = await invokeConnectUnary<Record<string, unknown>, { source?: unknown }>(
+    endpoint,
+    'verdor.core.v1.PluginService',
+    'UpsertMarketSource',
+    {
+      id: req.id.trim(),
+      name: req.name.trim(),
+      kind: req.kind,
+      url: req.url.trim(),
+      enabled: Boolean(req.enabled),
+      pinnedPubkeys: req.pinnedPubkeys ? [...req.pinnedPubkeys] : [],
+      authToken: req.authToken ?? '',
+      clearAuth: Boolean(req.clearAuth),
+    },
+  );
+  return normalizeMarketSourceInfo(raw.source);
+}
+
+/** 移除非内置自定义市场源。 @internal */
+export async function removeMarketSourceViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: RemoveMarketSourceInput,
+): Promise<RemoveMarketSourceResult> {
+  const raw = await invokeConnectUnary<{ id: string }, { removed?: boolean; id?: string }>(
+    endpoint,
+    'verdor.core.v1.PluginService',
+    'RemoveMarketSource',
+    { id: req.id.trim() },
+  );
+  return {
+    removed: Boolean(raw.removed),
+    id: typeof raw.id === 'string' && raw.id ? raw.id : req.id.trim(),
+  };
+}
+
+/** 跨已启用市场源检索双区目录条目（旧版守护进程返回未实现时优雅降级）。 @internal */
+export async function searchMarketViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req?: SearchMarketInput,
+): Promise<SearchMarketResult> {
+  if (!endpoint.baseUrl) {
+    return { items: [], nextCursor: '', totalEstimate: 0, warnings: [] };
+  }
+  try {
+    const raw = await invokeConnectUnary<
+      Record<string, unknown>,
+      { items?: unknown[]; nextCursor?: string; totalEstimate?: number; warnings?: string[] }
+    >(endpoint, 'verdor.core.v1.PluginService', 'SearchMarket', {
+      sourceId: req?.sourceId ?? '',
+      section: req?.section ?? '',
+      kind: req?.kind ?? '',
+      trustTier: req?.trustTier ?? '',
+      verificationBadge: req?.verificationBadge ?? '',
+      category: req?.category ?? '',
+      query: req?.query ?? '',
+      sort: req?.sort ?? '',
+      cursor: req?.cursor ?? '',
+      limit: req?.limit ?? 0,
+    });
+    return {
+      items: Array.isArray(raw.items) ? raw.items.map(normalizeMarketListingSummary) : [],
+      nextCursor: typeof raw.nextCursor === 'string' ? raw.nextCursor : '',
+      totalEstimate: Number(raw.totalEstimate ?? 0) || 0,
+      warnings: Array.isArray(raw.warnings) ? raw.warnings : [],
+    };
+  } catch (err) {
+    if (isUnimplementedConnectError(err)) {
+      return { items: [], nextCursor: '', totalEstimate: 0, warnings: [], unimplemented: true };
+    }
+    throw err;
+  }
+}
+
+/** 获取单个市场条目的完整详情、`OVERVIEW.md` 与版本资产表。 @internal */
+export async function getMarketItemViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: GetMarketItemInput,
+): Promise<MarketListingDetailDto> {
+  const raw = await invokeConnectUnary<
+    { sourceId: string; listingId: string },
+    { detail?: unknown }
+  >(endpoint, 'verdor.core.v1.PluginService', 'GetMarketItem', {
+    sourceId: req.sourceId.trim(),
+    listingId: req.listingId.trim(),
+  });
+  return normalizeMarketListingDetail(raw.detail);
+}
+
+/** 安装前预审目标平台资产、T0–T3 风险等级、权限与环境变量要求。 @internal */
+export async function inspectMarketItemViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: InspectMarketItemInput,
+): Promise<MarketInspectionDto> {
+  const raw = await invokeConnectUnary<
+    { sourceId: string; listingId: string; version: string },
+    { inspection?: unknown }
+  >(endpoint, 'verdor.core.v1.PluginService', 'InspectMarketItem', {
+    sourceId: req.sourceId.trim(),
+    listingId: req.listingId.trim(),
+    version: req.version?.trim() ?? '',
+  });
+  return normalizeMarketInspection(raw.inspection);
+}
+
+/** 下载、校验并原子安装指定市场条目。 @internal */
+export async function installMarketItemViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req: InstallMarketItemInput,
+): Promise<InstallMarketItemResult> {
+  const raw = await invokeConnectUnary<
+    Record<string, unknown>,
+    { plugin?: unknown; inspection?: unknown }
+  >(endpoint, 'verdor.core.v1.PluginService', 'InstallMarketItem', {
+    sourceId: req.sourceId.trim(),
+    listingId: req.listingId.trim(),
+    version: req.version?.trim() ?? '',
+    pluginId: req.pluginId?.trim() ?? '',
+    expectedSha256: req.expectedSha256.trim(),
+    approvedPermissions: req.approvedPermissions ? [...req.approvedPermissions] : [],
+    approveExecution: Boolean(req.approveExecution),
+    envValues: req.envValues ? { ...req.envValues } : {},
+    overwriteExisting: Boolean(req.overwriteExisting),
+  });
+  return {
+    plugin: normalizePluginInfo(raw.plugin),
+    inspection: normalizeMarketInspection(raw.inspection),
+  };
+}
+
+/** 批量检查已安装市场扩展包的更新与 `yanked` 通告。 @internal */
+export async function checkMarketUpdatesViaConnect(
+  endpoint: ConnectEndpointConfig,
+  req?: CheckMarketUpdatesInput,
+): Promise<CheckMarketUpdatesResult> {
+  if (!endpoint.baseUrl) {
+    return { updates: [], warnings: [] };
+  }
+  try {
+    const raw = await invokeConnectUnary<
+      { pluginIds: string[] },
+      { updates?: unknown[]; warnings?: string[] }
+    >(endpoint, 'verdor.core.v1.PluginService', 'CheckMarketUpdates', {
+      pluginIds: req?.pluginIds ? [...req.pluginIds] : [],
+    });
+    return {
+      updates: Array.isArray(raw.updates) ? raw.updates.map(normalizeMarketUpdateEntry) : [],
+      warnings: Array.isArray(raw.warnings) ? raw.warnings : [],
+    };
+  } catch (err) {
+    if (isUnimplementedConnectError(err)) {
+      return { updates: [], warnings: [], unimplemented: true };
+    }
+    throw err;
+  }
 }

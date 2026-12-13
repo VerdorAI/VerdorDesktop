@@ -1018,6 +1018,7 @@ export const createRightPanesSlice: StateCreator<
       openFileTabs: nextFileTabs,
       sheetOpen: openSheet,
       selectedItemPath: cleanPath,
+      selectedItemRoot: cleanRoot || null,
       fsViewMode: resolvedMode,
     };
     const otherIdx: 0 | 1 = paneIdx === 0 ? 1 : 0;
@@ -1096,6 +1097,7 @@ export const createRightPanesSlice: StateCreator<
       activePluginTabId: null,
       sheetOpen: openSheet,
       selectedItemPath: found.path,
+      selectedItemRoot: found.root || null,
       fsViewMode: found.mode,
     };
     const otherIdx: 0 | 1 = paneIdx === 0 ? 1 : 0;
@@ -1146,10 +1148,15 @@ export const createRightPanesSlice: StateCreator<
         remainingInRoot.length > 0 ? remainingInRoot : openFileTabs.filter(isVisibleTab);
 
       let selectedItemPath = target.selectedItemPath;
+      let selectedItemRoot = target.selectedItemRoot ?? null;
       let fsViewMode = target.fsViewMode;
       let sheetOpen = target.sheetOpen;
 
-      if (target.selectedItemPath === cleanPath) {
+      const isClosingSelected =
+        target.selectedItemPath === cleanPath &&
+        (!target.selectedItemRoot || target.selectedItemRoot === cleanRoot);
+
+      if (isClosingSelected) {
         if (remainingVisible.length > 0) {
           const priorCount =
             remainingInRoot.length > 0
@@ -1157,10 +1164,12 @@ export const createRightPanesSlice: StateCreator<
               : target.openFileTabs.slice(0, idx).filter(isVisibleTab).length;
           const nextTab = remainingVisible[Math.min(priorCount, remainingVisible.length - 1)];
           selectedItemPath = nextTab.path;
+          selectedItemRoot = nextTab.root || null;
           fsViewMode = nextTab.mode;
           sheetOpen = !isRightBaseInlineDetail(prev);
         } else {
           selectedItemPath = null;
+          selectedItemRoot = null;
           sheetOpen = false;
         }
       }
@@ -1169,6 +1178,7 @@ export const createRightPanesSlice: StateCreator<
         ...target,
         openFileTabs,
         selectedItemPath,
+        selectedItemRoot,
         fsViewMode,
         sheetOpen,
       };
