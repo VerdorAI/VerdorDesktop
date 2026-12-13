@@ -51,6 +51,7 @@ import {
   type SessionContextMenuAnchor,
 } from './SessionContextMenu';
 import { SessionDetailHoverCard } from './SessionDetailHoverCard';
+import { useHoverPlate } from '@/components/ui/useHoverPlate';
 import { StatusColorLegendHoverCard } from './StatusColorLegendHoverCard';
 import { resolveTagColorOption, resolveTagIcon } from './tagRegistry';
 
@@ -352,6 +353,11 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
   );
 
   const hoverCardDisabled = Boolean(contextMenuAnchor) || Boolean(editSessionModalId);
+  const hoverPlate = useHoverPlate();
+
+  React.useEffect(() => {
+    hoverPlate.hide();
+  }, [collapsedGroups, hoverPlate.hide, sections.length, selectedFilterRepoId, sidebarKindFilter, sidebarQuery]);
 
   return (
     <div
@@ -393,7 +399,17 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
           )}
         </div>
       ) : (
-        <div className="space-y-3 pb-2">
+        <div
+          ref={hoverPlate.containerRef}
+          onMouseLeave={hoverPlate.hide}
+          className="relative space-y-3 pb-2"
+        >
+          <div
+            ref={hoverPlate.plateRef}
+            data-slot="sidebar-hover-plate"
+            aria-hidden="true"
+            className="pointer-events-none absolute top-0 left-0 rounded-lg bg-sidebar-accent/70 opacity-0 transition-[transform,height,width,opacity] duration-150 ease-out"
+          />
           {sections.map((section) => {
             const collapsible =
               section.id === 'attention' ||
@@ -589,7 +605,12 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                         >
                           <div
                             data-slot="sidebar-session-row"
-                            className="group/s relative"
+                            className="group/s relative z-[1]"
+                            onMouseEnter={(event) => {
+                              if (!isArchiving) {
+                                hoverPlate.moveTo(event.currentTarget);
+                              }
+                            }}
                             onContextMenu={(event) => handleRowContextMenu(event, session)}
                           >
                             <button
@@ -597,6 +618,11 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                               disabled={isArchiving}
                               aria-busy={isArchiving || undefined}
                               onClick={() => handleSelectSession(session)}
+                              onFocus={(event) => {
+                                if (!isArchiving) {
+                                  hoverPlate.moveTo(event.currentTarget);
+                                }
+                              }}
                               data-sid={session.sessionId}
                               data-status-group={section.id}
                               data-indicator={indicator}
@@ -613,7 +639,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                                       ? 'cursor-pointer border-[var(--verdor-amber)]/25 bg-[var(--verdor-amber)]/[0.06] text-foreground hover:bg-[var(--verdor-amber)]/[0.11]'
                                       : indicator === 'failed'
                                         ? 'cursor-pointer border-destructive/25 bg-destructive/[0.06] text-foreground hover:bg-destructive/[0.10]'
-                                        : 'cursor-pointer border-transparent text-sidebar-foreground hover:bg-sidebar-accent/55 hover:text-foreground',
+                                        : 'cursor-pointer border-transparent text-sidebar-foreground hover:text-foreground',
                               )}
                             >
                               {/* 左侧 2.5px 绝对定位语义书脊色（零布局挤压，左右视觉留白均衡） */}

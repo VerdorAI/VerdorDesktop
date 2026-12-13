@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { Archive, ArrowLeft } from 'lucide-react';
+import { useHoverPlate } from '@/components/ui/useHoverPlate';
 import { presentError } from '@/lib/presentError';
 import { useArchiveStore } from '@/stores/archive.store';
 import { useConnectionStore } from '@/stores/connection.store';
@@ -29,20 +30,40 @@ export function ArchiveList({ onNavigateDone }: { onNavigateDone?: () => void })
   const aliases = useUiStore((s) => s.localSessionAliases);
   const query = useUiStore((s) => s.sidebarQuery.trim().toLowerCase());
   const navigate = useNavigate();
+  const hoverPlate = useHoverPlate();
   const rows = items.filter((s) => [aliases[s.sessionId], s.title, s.workspaceRoot, s.sessionId, ...s.tags.map((tag) => tag.name)]
     .join(' ').toLowerCase().includes(query));
+  React.useEffect(() => {
+    hoverPlate.hide();
+  }, [hoverPlate.hide, query, rows.length]);
   return <section aria-label="归档箱" className="min-h-0 flex-1 overflow-y-auto px-2 no-scrollbar">
     <h3 className="px-3 py-2 text-xs text-muted-foreground">归档箱 · {rows.length}</h3>
     {!rows.length && <p className="p-3 text-xs text-muted-foreground">{loading ? '加载中…' : query ? '没有匹配的归档对话' : '暂无归档对话'}</p>}
-    {rows.map((session) => <button type="button" key={session.sessionId} aria-current={activeId === session.sessionId}
-      className="block w-full cursor-pointer rounded-lg px-3 py-2 text-left hover:bg-sidebar-accent aria-current:bg-sidebar-accent"
-      onClick={() => {
-        onNavigateDone?.();
-        if (nodeId) void navigate({ to: '/nodes/$nodeId/sessions/$sessionId', params: { nodeId, sessionId: session.sessionId } });
-        else void useSessionStore.getState().selectSession(session.sessionId);
-      }}>
-      <span className="block truncate text-sm">{aliases[session.sessionId] || session.title || '未命名对话'}</span>
-      <span className="text-[11px] text-muted-foreground">{new Date(Number(session.archivedUnixMs)).toLocaleDateString()} · {session.archiveWorktreeState === 'ARCHIVE_WORKTREE_STATE_RECLAIMED' ? '工作树已释放' : session.hasArchiveSnapshot ? '含归档快照' : '只读'}</span>
-    </button>)}
+    {rows.length > 0 ? (
+      <div
+        ref={hoverPlate.containerRef}
+        onMouseLeave={hoverPlate.hide}
+        className="relative space-y-0.5 pb-2"
+      >
+        <div
+          ref={hoverPlate.plateRef}
+          data-slot="archive-hover-plate"
+          aria-hidden="true"
+          className="pointer-events-none absolute top-0 left-0 rounded-lg bg-sidebar-accent/70 opacity-0 transition-[transform,height,width,opacity] duration-150 ease-out"
+        />
+        {rows.map((session) => <button type="button" key={session.sessionId} aria-current={activeId === session.sessionId}
+          onMouseEnter={(event) => hoverPlate.moveTo(event.currentTarget)}
+          onFocus={(event) => hoverPlate.moveTo(event.currentTarget)}
+          className="relative z-[1] block w-full cursor-pointer rounded-lg px-3 py-2 text-left tx-fast aria-current:bg-sidebar-accent"
+          onClick={() => {
+            onNavigateDone?.();
+            if (nodeId) void navigate({ to: '/nodes/$nodeId/sessions/$sessionId', params: { nodeId, sessionId: session.sessionId } });
+            else void useSessionStore.getState().selectSession(session.sessionId);
+          }}>
+          <span className="block truncate text-sm">{aliases[session.sessionId] || session.title || '未命名对话'}</span>
+          <span className="text-[11px] text-muted-foreground">{new Date(Number(session.archivedUnixMs)).toLocaleDateString()} · {session.archiveWorktreeState === 'ARCHIVE_WORKTREE_STATE_RECLAIMED' ? '工作树已释放' : session.hasArchiveSnapshot ? '含归档快照' : '只读'}</span>
+        </button>)}
+      </div>
+    ) : null}
   </section>;
 }

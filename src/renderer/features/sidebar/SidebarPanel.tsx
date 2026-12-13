@@ -34,6 +34,7 @@ import { NodeSwitcher } from './NodeSwitcher';
 import { ArchiveList, ArchiveToggle } from '@/features/archive/ArchiveList';
 import { useArchiveStore } from '@/stores/archive.store';
 import { ProjectTree } from './ProjectTree';
+import { useHoverPlate } from '@/components/ui/useHoverPlate';
 import { ActiveSessionRecap } from './SessionRecapCard';
 import { countSidebarSessionKinds } from './projectTreeHelpers';
 
@@ -183,6 +184,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
 
   const [treeOverlayLocked, setTreeOverlayLocked] = React.useState(false);
   const [nodeSwitcherLocked, setNodeSwitcherLocked] = React.useState(false);
+  const navHoverPlate = useHoverPlate();
 
   React.useEffect(() => {
     onOverlayLockChange?.(treeOverlayLocked || nodeSwitcherLocked);
@@ -433,115 +435,134 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
           </button>
         </div>
 
-        <button
-          type="button"
-          data-slot="sidebar-new-chat"
-          onClick={handleOpenNewChat}
-          className="flex h-8 w-full items-center justify-between rounded-md bg-sidebar-accent/70 px-2.5 text-[13px] font-medium text-foreground tx-fast cursor-pointer hover:bg-sidebar-accent"
+        <div
+          ref={navHoverPlate.containerRef}
+          onMouseLeave={navHoverPlate.hide}
+          className="relative space-y-1"
         >
-          <span className="flex min-w-0 items-center gap-2">
-            <Plus className="size-4 shrink-0 text-primary" strokeWidth={1.75} />
-            <span className="shrink-0">新对话</span>
-            {sidebarKindFilter === 'free' ? (
-              <span className="truncate font-mono text-[11px] font-normal text-muted-foreground">
-                · 自由对话
-              </span>
-            ) : selectedFilterRepo ? (
-              <span className="truncate font-mono text-[11px] font-normal text-muted-foreground">
-                · {selectedFilterRepo.displayName}
-              </span>
+          <div
+            ref={navHoverPlate.plateRef}
+            data-slot="sidebar-nav-hover-plate"
+            aria-hidden="true"
+            className="pointer-events-none absolute top-0 left-0 rounded-md bg-sidebar-accent/70 opacity-0 transition-[transform,height,width,opacity] duration-150 ease-out"
+          />
+
+          <button
+            type="button"
+            data-slot="sidebar-new-chat"
+            onClick={handleOpenNewChat}
+            onMouseEnter={(event) => navHoverPlate.moveTo(event.currentTarget)}
+            onFocus={(event) => navHoverPlate.moveTo(event.currentTarget)}
+            className="relative z-[1] flex h-8 w-full items-center justify-between rounded-md bg-sidebar-accent/45 px-2.5 text-[13px] font-medium text-foreground tx-fast cursor-pointer"
+          >
+            <span className="flex min-w-0 items-center gap-2">
+              <Plus className="size-4 shrink-0 text-primary" strokeWidth={1.75} />
+              <span className="shrink-0">新对话</span>
+              {sidebarKindFilter === 'free' ? (
+                <span className="truncate font-mono text-[11px] font-normal text-muted-foreground">
+                  · 自由对话
+                </span>
+              ) : selectedFilterRepo ? (
+                <span className="truncate font-mono text-[11px] font-normal text-muted-foreground">
+                  · {selectedFilterRepo.displayName}
+                </span>
+              ) : null}
+            </span>
+            <span className="shrink-0 font-mono text-[11px] text-muted-foreground/75">⌘N</span>
+          </button>
+
+          <button
+            type="button"
+            data-slot="sidebar-market-nav"
+            aria-current={isMarketActive ? 'page' : undefined}
+            onClick={handleOpenMarket}
+            onMouseEnter={(event) => navHoverPlate.moveTo(event.currentTarget)}
+            onFocus={(event) => navHoverPlate.moveTo(event.currentTarget)}
+            className={cn(
+              'relative z-[1] flex h-8 w-full items-center justify-between overflow-hidden rounded-md pl-3 pr-2.5 text-[13px] tx-fast cursor-pointer',
+              isMarketActive
+                ? 'bg-card font-medium text-foreground shadow-2xs'
+                : 'font-normal text-muted-foreground hover:text-foreground',
+            )}
+          >
+            <StatusSpine
+              tone={isMarketActive ? 'primary' : 'none'}
+              className="top-1.5 bottom-1.5"
+            />
+            <span className="flex min-w-0 items-center gap-2">
+              <Store
+                className={cn(
+                  'size-4 shrink-0',
+                  isMarketActive ? 'text-primary' : 'text-muted-foreground',
+                )}
+                strokeWidth={1.75}
+              />
+              <span className="truncate">市场</span>
+            </span>
+            {hasUntrustedPlugins ? (
+              <span
+                data-slot="sidebar-market-dot-untrusted"
+                aria-label="存在待确认信任的插件"
+                title="存在待确认信任的插件"
+                className="size-[7px] shrink-0 rounded-full bg-[var(--verdor-amber)]"
+              />
+            ) : hasMarketUpdates ? (
+              <span
+                data-slot="sidebar-market-dot-update"
+                aria-label="有可用的扩展更新"
+                title="有可用的扩展更新"
+                className="size-[7px] shrink-0 rounded-full bg-primary"
+              />
             ) : null}
-          </span>
-          <span className="shrink-0 font-mono text-[11px] text-muted-foreground/75">⌘N</span>
-        </button>
+          </button>
 
-        <button
-          type="button"
-          data-slot="sidebar-market-nav"
-          aria-current={isMarketActive ? 'page' : undefined}
-          onClick={handleOpenMarket}
-          className={cn(
-            'relative flex h-8 w-full items-center justify-between overflow-hidden rounded-md pl-3 pr-2.5 text-[13px] tx-fast cursor-pointer',
-            isMarketActive
-              ? 'bg-card font-medium text-foreground shadow-2xs'
-              : 'font-normal text-muted-foreground hover:bg-sidebar-accent/70 hover:text-foreground',
-          )}
-        >
-          <StatusSpine
-            tone={isMarketActive ? 'primary' : 'none'}
-            className="top-1.5 bottom-1.5"
-          />
-          <span className="flex min-w-0 items-center gap-2">
-            <Store
-              className={cn(
-                'size-4 shrink-0',
-                isMarketActive ? 'text-primary' : 'text-muted-foreground',
-              )}
-              strokeWidth={1.75}
+          <button
+            type="button"
+            data-slot="sidebar-usage-nav"
+            aria-current={isUsageActive ? 'page' : undefined}
+            onClick={handleOpenUsage}
+            onMouseEnter={(event) => navHoverPlate.moveTo(event.currentTarget)}
+            onFocus={(event) => navHoverPlate.moveTo(event.currentTarget)}
+            className={cn(
+              'relative z-[1] flex h-8 w-full items-center justify-between overflow-hidden rounded-md pl-3 pr-2.5 text-[13px] tx-fast cursor-pointer',
+              isUsageActive
+                ? 'bg-card font-medium text-foreground shadow-2xs'
+                : 'font-normal text-muted-foreground hover:text-foreground',
+            )}
+          >
+            <StatusSpine
+              tone={isUsageActive ? 'primary' : 'none'}
+              className="top-1.5 bottom-1.5"
             />
-            <span className="truncate">市场</span>
-          </span>
-          {hasUntrustedPlugins ? (
-            <span
-              data-slot="sidebar-market-dot-untrusted"
-              aria-label="存在待确认信任的插件"
-              title="存在待确认信任的插件"
-              className="size-[7px] shrink-0 rounded-full bg-[var(--verdor-amber)]"
-            />
-          ) : hasMarketUpdates ? (
-            <span
-              data-slot="sidebar-market-dot-update"
-              aria-label="有可用的扩展更新"
-              title="有可用的扩展更新"
-              className="size-[7px] shrink-0 rounded-full bg-primary"
-            />
-          ) : null}
-        </button>
-
-        <button
-          type="button"
-          data-slot="sidebar-usage-nav"
-          aria-current={isUsageActive ? 'page' : undefined}
-          onClick={handleOpenUsage}
-          className={cn(
-            'relative flex h-8 w-full items-center justify-between overflow-hidden rounded-md pl-3 pr-2.5 text-[13px] tx-fast cursor-pointer',
-            isUsageActive
-              ? 'bg-card font-medium text-foreground shadow-2xs'
-              : 'font-normal text-muted-foreground hover:bg-sidebar-accent/70 hover:text-foreground',
-          )}
-        >
-          <StatusSpine
-            tone={isUsageActive ? 'primary' : 'none'}
-            className="top-1.5 bottom-1.5"
-          />
-          <span className="flex min-w-0 items-center gap-2">
-            <Gauge
-              className={cn(
-                'size-4 shrink-0',
-                isUsageActive ? 'text-primary' : 'text-muted-foreground',
-              )}
-              strokeWidth={1.75}
-            />
-            <span className="truncate">用量</span>
-          </span>
-          {usageHighestAlert ? (
-            <span
-              data-slot={
-                usageHighestAlert.level === 'critical'
-                  ? 'sidebar-usage-dot-critical'
-                  : 'sidebar-usage-dot-warning'
-              }
-              aria-label={usageHighestAlert.label}
-              title={usageHighestAlert.label}
-              className={cn(
-                'size-[7px] shrink-0 rounded-full',
-                usageHighestAlert.level === 'critical'
-                  ? 'bg-destructive'
-                  : 'bg-[var(--verdor-amber)]',
-              )}
-            />
-          ) : null}
-        </button>
+            <span className="flex min-w-0 items-center gap-2">
+              <Gauge
+                className={cn(
+                  'size-4 shrink-0',
+                  isUsageActive ? 'text-primary' : 'text-muted-foreground',
+                )}
+                strokeWidth={1.75}
+              />
+              <span className="truncate">用量</span>
+            </span>
+            {usageHighestAlert ? (
+              <span
+                data-slot={
+                  usageHighestAlert.level === 'critical'
+                    ? 'sidebar-usage-dot-critical'
+                    : 'sidebar-usage-dot-warning'
+                }
+                aria-label={usageHighestAlert.label}
+                title={usageHighestAlert.label}
+                className={cn(
+                  'size-[7px] shrink-0 rounded-full',
+                  usageHighestAlert.level === 'critical'
+                    ? 'bg-destructive'
+                    : 'bg-[var(--verdor-amber)]',
+                )}
+              />
+            ) : null}
+          </button>
+        </div>
       </div>
 
       {/* 3. 三段对话类型切换器（全部 / 自由对话 / 项目）+ 项目细筛胶囊（strict shrink-0） */}
