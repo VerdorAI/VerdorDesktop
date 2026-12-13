@@ -34,6 +34,7 @@ import {
   buildAskUserQuestionSubmission,
   createInitialAskQuestionDrafts,
   findPendingTurnAskQuestion,
+  hasPendingAskQuestionDecision,
   isAskUserQuestionToolName,
   parseAskUserQuestionApproval,
   parseAskUserQuestionInput,
@@ -535,5 +536,57 @@ describe('BUG 0012: AskUserQuestion / ask_question 交互问答解析与渲染',
       }),
     );
     expect(prevTurnHtml).toBe('');
+  });
+
+  it('触发 ask_question 且回合收敛为 completed 时，hasPendingAskQuestionDecision 必须阻断待发队列自动续发', () => {
+    const turnWithPendingAsk: TimelineTurn = {
+      turnId: 'turn-ask-gate',
+      status: 'completed',
+      startedUnixMs: 1700000020000,
+      items: [
+        {
+          id: 'tool-ask-gate',
+          kind: 'tool_call',
+          turnId: 'turn-ask-gate',
+          toolCallId: 'tc-ask-gate-1',
+          toolName: 'ask_question',
+          inputJson: antigravityPayload,
+          output: '',
+          isError: false,
+          status: 'running',
+          timestampUnixMs: 1700000021000,
+          activity: classifyActivityStep('ask_question', antigravityPayload, ''),
+        },
+      ],
+    };
+
+    // 1. 回合已 completed 但 ask_question 待用户决策：必须返回 true 阻断队列自动发送
+    expect(hasPendingAskQuestionDecision([turnWithPendingAsk], null)).toBe(true);
+
+    // 2. 即使 inputJson 仍在流式拼接不完整，只要工具名是 ask_question 且未完成，也必须返回 true
+    const turnWithStreamingAsk: TimelineTurn = {
+      ...turnWithPendingAsk,
+      items: [
+        {
+          ...(turnWithPendingAsk.items[0] as Extract<TimelineTurn['items'][number], { kind: 'tool_call' }>),
+          inputJson: '{"questions":[',
+        },
+      ],
+    };
+    expect(hasPendingAskQuestionDecision([], turnWithStreamingAsk)).toBe(true);
+
+    // 3. 已被审批通道接管时仍应返回 true（保持队列阻断）
+    expect(
+      hasPendingAskQuestionDecision([turnWithPendingAsk], null, {
+        blockedQuestionToolIds: new Set(['tc-ask-gate-1']),
+      }),
+    ).toBe(true);
+
+    // 4. 用户提交作答后（submittedQuestionIds 包含该 toolCallId）才解除此门控
+    expect(
+      hasPendingAskQuestionDecision([turnWithPendingAsk], null, {
+        submittedQuestionIds: ['tc-ask-gate-1'],
+      }),
+    ).toBe(false);
   });
 });

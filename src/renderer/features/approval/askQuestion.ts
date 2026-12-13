@@ -779,3 +779,47 @@ export function findPendingTurnAskQuestion(
   }
   return null;
 }
+
+/**
+ * 判断当前会话最新回合是否存在尚未作答的 `AskUserQuestion` / `ask_question` 待用户决策工具调用。
+ *
+ * @remarks
+ * 专用于本机待发队列门控（`hasBlockingGate`）：比 {@link findPendingTurnAskQuestion} 更保守——
+ * 只要最新一轮中出现尚未完成且尚未作答的问答工具调用（即便 `inputJson` 仍在流式拼接中），
+ * 即刻返回 `true`，杜绝回合收敛瞬间待发队列抢先自动发出而冲掉用户决策。
+ */
+export function hasPendingAskQuestionDecision(
+  committedTurns: readonly TimelineTurn[],
+  activeTurn: TimelineTurn | null,
+  options?: {
+    readonly blockedQuestionToolIds?: ReadonlySet<string>;
+    readonly submittedQuestionIds?: readonly string[];
+  },
+): boolean {
+  const latestTurn = activeTurn ?? (committedTurns.length > 0 ? committedTurns[committedTurns.length - 1] : null);
+  if (!latestTurn) return false;
+
+  const blocked = options?.blockedQuestionToolIds;
+  if (blocked?.has('__ask_question_pending__')) return true;
+  const submitted = options?.submittedQuestionIds ?? [];
+
+  for (let i = latestTurn.items.length - 1; i >= 0; i -= 1) {
+    const item = latestTurn.items[i];
+    if (!item) continue;
+    if (item.kind === 'user' || item.kind === 'steer' || item.kind === 'follow_up') {
+      const body = item.kind === 'user' ? stripContextDeltaPrefix(item.text) : item.text;
+      if (parseAskUserQuestionReplyMessage(body)) {
+        return false;
+      }
+      continue;
+    }
+    if (item.kind !== 'tool_call') continue;
+    if (item.status === 'completed') continue;
+    if (submitted.includes(item.toolCallId)) continue;
+    if (blocked?.has(item.toolCallId)) return true;
+    if (isAskUserQuestionToolName(item.toolName) || parseAskUserQuestionInput(item.toolName, item.inputJson)) {
+      return true;
+    }
+  }
+  return false;
+}

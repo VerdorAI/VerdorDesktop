@@ -22,6 +22,7 @@ import {
   ElicitationDock,
   LocalQueueBar,
   findPendingTurnAskQuestion,
+  hasPendingAskQuestionDecision,
   isAskUserQuestionToolName,
   useSessionLocalQueue,
   type AskUserQuestionSubmission,
@@ -527,8 +528,57 @@ export function SessionChatPage({
     [turnStatus, lastCommittedStatus],
   );
 
+  const isViewingSubSession = Boolean(sessionSummary && isSubSessionSummary(sessionSummary));
+
+  // 实时态非阻塞交互问答（AskUserQuestion / ask_question）统一收口至输入舱顶沿 DockedRim 托盘（bugs/0092），
+  // 并纳入 hasBlockingGate 阻断门控，确保触发 ask-question 时暂停待发队列等待用户决策，绝不误当作回合结束直接发出。
+  const [submittedQuestionIds, setSubmittedQuestionIds] = React.useState<readonly string[]>([]);
+  React.useEffect(() => {
+    setSubmittedQuestionIds([]);
+  }, [sessionKey]);
+
+  const blockedQuestionToolIds = React.useMemo(() => {
+    const ids = new Set<string>();
+    for (const approval of pendingApprovals) {
+      if (approval.toolCallId) ids.add(approval.toolCallId);
+      if (isAskUserQuestionToolName(approval.toolName)) {
+        ids.add('__ask_question_pending__');
+      }
+    }
+    return ids;
+  }, [pendingApprovals]);
+
+  const pendingTurnQuestion = React.useMemo(() => {
+    if (archived || isViewingSubSession) return null;
+    return findPendingTurnAskQuestion(committedTurns, activeTurn, {
+      blockedQuestionToolIds,
+      submittedQuestionIds,
+    });
+  }, [archived, isViewingSubSession, committedTurns, activeTurn, blockedQuestionToolIds, submittedQuestionIds]);
+
+  const hasPendingAskQuestion = React.useMemo(
+    () =>
+      Boolean(pendingTurnQuestion) ||
+      (!archived &&
+        hasPendingAskQuestionDecision(committedTurns, activeTurn, {
+          blockedQuestionToolIds,
+          submittedQuestionIds,
+        })),
+    [
+      archived,
+      pendingTurnQuestion,
+      committedTurns,
+      activeTurn,
+      blockedQuestionToolIds,
+      submittedQuestionIds,
+    ],
+  );
+
   const hasBlockingGate = Boolean(
-    activeAuthPrompt || elicitationRequests.length > 0 || pendingApprovals.length > 0,
+    activeAuthPrompt ||
+      elicitationRequests.length > 0 ||
+      pendingApprovals.length > 0 ||
+      hasPendingAskQuestion,
   );
 
   const handleDraftMarkupChange = React.useCallback(
@@ -546,6 +596,17 @@ export function SessionChatPage({
     async (item: LocalQueueItem): Promise<boolean> => {
       const targetSessionId = activeSessionIdRef.current;
       if (!targetSessionId || item.sessionId !== targetSessionId) return false;
+      // 同步读取 store 最新态做二次防线，杜绝 ask-question 或审批刚到达瞬间队列抢跑误发
+      const liveState = useSessionStore.getState();
+      if (
+        liveState.view.pendingApprovals.length > 0 ||
+        hasPendingAskQuestionDecision(liveState.committedTurns, liveState.activeTurn, {
+          blockedQuestionToolIds,
+          submittedQuestionIds,
+        })
+      ) {
+        return false;
+      }
       try {
         const ack = await sendCommand(queuedTurn(item, extractMentionsFromMarkup));
         if (ack.status === 'COMMAND_ACK_STATUS_REJECTED') {
@@ -838,7 +899,6 @@ export function SessionChatPage({
     [derivedElicitationPairs, onRespondElicitation, pushToast, resolveApproval],
   );
 
-  const isViewingSubSession = Boolean(sessionSummary && isSubSessionSummary(sessionSummary));
   const parentSessionId = (sessionSummary?.parentSessionId || '').trim();
   const spawnedBySessionId = (sessionSummary?.spawnedBySessionId || '').trim();
   const spawnedBySessionTitle = React.useMemo(() => {
@@ -991,31 +1051,6 @@ export function SessionChatPage({
   );
   const rimPendingApprovals = isViewingSubSession ? [] : nonElicitationPendingApprovals;
   const subSessionRedirectApprovalCount = isViewingSubSession ? pendingApprovals.length : 0;
-
-  // 实时态非阻塞交互问答（AskUserQuestion / ask_question）统一收口至输入舱顶沿 DockedRim 托盘（bugs/0092）。
-  const [submittedQuestionIds, setSubmittedQuestionIds] = React.useState<readonly string[]>([]);
-  React.useEffect(() => {
-    setSubmittedQuestionIds([]);
-  }, [sessionKey]);
-
-  const blockedQuestionToolIds = React.useMemo(() => {
-    const ids = new Set<string>();
-    for (const approval of pendingApprovals) {
-      if (approval.toolCallId) ids.add(approval.toolCallId);
-      if (isAskUserQuestionToolName(approval.toolName)) {
-        ids.add('__ask_question_pending__');
-      }
-    }
-    return ids;
-  }, [pendingApprovals]);
-
-  const pendingTurnQuestion = React.useMemo(() => {
-    if (archived || isViewingSubSession) return null;
-    return findPendingTurnAskQuestion(committedTurns, activeTurn, {
-      blockedQuestionToolIds,
-      submittedQuestionIds,
-    });
-  }, [archived, isViewingSubSession, committedTurns, activeTurn, blockedQuestionToolIds, submittedQuestionIds]);
 
   const effectiveSessionCaps = viewCapabilities ?? sessionSummary?.harnessCapabilities ?? null;
   const handleSubmitPendingTurnQuestion = React.useCallback(

@@ -28,6 +28,7 @@ export {
   createInitialAskQuestionDrafts,
   findPendingTurnAskQuestion,
   hasAnyRecommendedOption,
+  hasPendingAskQuestionDecision,
   isAskUserQuestionToolName,
   parseAskUserQuestionApproval,
   parseAskUserQuestionInput,
