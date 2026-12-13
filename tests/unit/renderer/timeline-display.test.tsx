@@ -78,6 +78,10 @@ describe.each(['quiet-tactile', 'editorial-study', 'precision-workbench'] as con
       expect(html.indexOf('data-timeline-node="step-4"')).toBeLessThan(html.indexOf('中段正文'));
       expect(html.indexOf('中段正文')).toBeLessThan(html.indexOf('data-timeline-node="step-5"'));
     }
+    if (style === 'quiet-tactile') {
+      // BUG 0089：recent / collapsed 有轮级控制栏时不再叠加第二层「过程步骤」组头；all 模式照常保留手动分组
+      expect(html.match(/data-slot="timeline-tool-group"/g) ?? []).toHaveLength(mode === 'all' ? 2 : 0);
+    }
   });
 
   it('大轮次首次渲染不预建完整步骤组件', () => {

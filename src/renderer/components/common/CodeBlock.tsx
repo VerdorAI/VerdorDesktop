@@ -35,8 +35,24 @@ export interface CodeBlockProps {
   /** 外层已有面包屑时隐藏标题，文件名仍用于识别语法。 */
   hideFilename?: boolean;
 
-  /** 外层容器（如 Mermaid / Diff 源码切换态）已自带微控顶栏时隐藏内置顶栏，避免双层套娃。 */
+  /** 外层容器（如 Mermaid / Diff 源码切换态 / 右侧文件预览）已自带微控顶栏时隐藏内置顶栏，避免双层套娃。 */
   hideHeader?: boolean;
+
+  /**
+   * 代码块底面材质：
+   * - `'card'`（默认）：独立卡片底色（`bg-card` + 边框圆角）；
+   * - `'background'`：与主画布融合的平铺底色（`bg-background`、无卡片边框圆角，同步覆写高亮引擎 `--diffs-bg`）；
+   * - `'transparent'`：透明底面（透出外层容器底色）。
+   *
+   * @defaultValue 'card'
+   */
+  surface?: "card" | "background" | "transparent";
+
+  /**
+   * 可选受控自动换行开关；传入时优先于组件内部开关与全局 `useUiStore.codeWrap` 偏好，
+   * 便于外层已隐藏内置顶栏（`hideHeader`）时将「自动换行」收口至外层工具栏。
+   */
+  wrapLines?: boolean;
 
   /**
    * 是否在左侧渲染不可选中的行号列。
@@ -146,6 +162,8 @@ export function CodeBlock({
   filename,
   hideFilename = false,
   hideHeader = false,
+  surface = "card",
+  wrapLines,
   showLineNumbers = true,
   collapseThreshold = 80,
   collapsedPreviewLines = 24,
@@ -165,9 +183,15 @@ export function CodeBlock({
 }: CodeBlockProps) {
   const globalCodeWrap = useUiStore((s) => s.codeWrap);
   const [localWrap, setLocalWrap] = React.useState<boolean | null>(null);
-  const effectiveWrap = localWrap ?? globalCodeWrap;
+  const effectiveWrap = wrapLines ?? localWrap ?? globalCodeWrap;
 
-  const options = usePierreOptions(showLineNumbers);
+  const surfaceUnsafeCSS =
+    surface === "background"
+      ? ":host { --diffs-bg: var(--background); --diffs-light-bg: var(--background); --diffs-dark-bg: var(--background); }"
+      : surface === "transparent"
+        ? ":host { --diffs-bg: transparent; --diffs-light-bg: transparent; --diffs-dark-bg: transparent; }"
+        : "";
+  const options = usePierreOptions(showLineNumbers, surfaceUnsafeCSS);
   const [range, setRange] = React.useState<SelectedLineRange | null>(null);
   const [expanded, setExpanded] = React.useState(defaultExpanded);
   const [copied, setCopied] = React.useState(false);
@@ -403,14 +427,31 @@ export function CodeBlock({
     fallback
   );
 
+  const isFlatSurface = surface !== "card";
+  const surfaceBgClass =
+    surface === "background"
+      ? "bg-background"
+      : surface === "transparent"
+        ? "bg-transparent"
+        : "bg-card";
+  const fadeFromClass =
+    surface === "background"
+      ? "from-background"
+      : surface === "transparent"
+        ? "from-transparent"
+        : "from-card";
+
   return (
     <div
       data-slot="code-block"
       data-streaming-incomplete={isStreamingIncomplete ? "true" : undefined}
       data-code-wrap={effectiveWrap ? "true" : "false"}
       data-bounded-scroll={useBoundedScroll ? "true" : undefined}
+      data-surface={surface}
       className={cn(
-        "overflow-hidden rounded-lg border border-border bg-card text-foreground [overflow-wrap:normal]",
+        isFlatSurface
+          ? cn("min-w-0 overflow-hidden text-foreground [overflow-wrap:normal]", surfaceBgClass)
+          : "overflow-hidden rounded-lg border border-border bg-card text-foreground [overflow-wrap:normal]",
         className,
       )}
     >
@@ -547,7 +588,10 @@ export function CodeBlock({
           {!expanded ? (
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-card to-transparent"
+              className={cn(
+                "pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t to-transparent",
+                fadeFromClass,
+              )}
             />
           ) : null}
         </div>
@@ -556,7 +600,7 @@ export function CodeBlock({
       )}
 
       {useBoundedScroll ? (
-        <div className="flex justify-center bg-card px-3 pt-1.5 pb-2 select-none">
+        <div className={cn("flex justify-center px-3 pt-1.5 pb-2 select-none", surfaceBgClass)}>
           <button
             type="button"
             data-slot="code-block-expand-toggle"
@@ -586,7 +630,7 @@ export function CodeBlock({
           </button>
         </div>
       ) : shouldOfferCollapse ? (
-        <div className="flex justify-center bg-card px-3 pt-1.5 pb-2 select-none">
+        <div className={cn("flex justify-center px-3 pt-1.5 pb-2 select-none", surfaceBgClass)}>
           <button
             type="button"
             data-slot="code-block-expand-toggle"

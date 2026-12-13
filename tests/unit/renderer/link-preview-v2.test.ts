@@ -486,7 +486,7 @@ describe('LinkPreview v2 (design/0015 rfc)', () => {
       expect(created.trailing).toBeNull();
     });
 
-    it('SmartThreadLink 接入三段式 InlineLabel 并保持流式未闭合零请求守卫', () => {
+    it('SmartThreadLink 普通外链默认走下划线+Icon基线，插件/内置实体与本地资源走三段式 InlineLabel（bugs/0091）', () => {
       const fileLinkHtml = renderToStaticMarkup(
         React.createElement(SmartThreadLink, { href: 'src/a.ts:12' }, 'src/a.ts:L12'),
       );
@@ -494,19 +494,70 @@ describe('LinkPreview v2 (design/0015 rfc)', () => {
       expect(fileLinkHtml).toContain('data-label-kind="file"');
       expect(fileLinkHtml).not.toContain('data-slot="inline-label-trailing"');
 
+      // 普通公网外链：不套胶囊 InlineLabel，改为下划线 + Icon 基线，保留 HoverCard 触发器
       const extLinkHtml = renderToStaticMarkup(
         React.createElement(SmartThreadLink, { href: 'https://verdor.dev/docs' }, '幽篁文档'),
       );
-      expect(extLinkHtml).toContain('data-slot="inline-label"');
-      expect(extLinkHtml).toContain('data-label-kind="link"');
-      expect(extLinkHtml).toContain('data-slot="inline-label-trailing"');
+      expect(extLinkHtml).toContain('data-slot="external-link-inline"');
+      expect(extLinkHtml).toContain('verdor-external-link');
+      expect(extLinkHtml).toContain('data-slot="external-link-icon"');
+      expect(extLinkHtml).not.toContain('data-slot="inline-label"');
       expect(extLinkHtml).toContain('幽篁文档');
+
+      // 插件规则匹配的外链：按需升级为胶囊 InlineLabel
+      const pluginLinkHtml = renderToStaticMarkup(
+        React.createElement(
+          SmartThreadLink,
+          {
+            href: 'https://linear.app/verdor/issue/VER-91',
+            pluginLinkRules: [
+              {
+                pluginId: 'linear-plugin',
+                ruleId: 'linear-issue',
+                patterns: ['https://linear.app/{team}/issue/{issueId}'],
+                icon: 'sparkles',
+              },
+            ],
+          },
+          'VER-91',
+        ),
+      );
+      expect(pluginLinkHtml).toContain('data-slot="inline-label"');
+      expect(pluginLinkHtml).toContain('data-label-kind="plugin"');
+      expect(pluginLinkHtml).not.toContain('data-slot="external-link-inline"');
+
+      // 插件 labelOverride 显式覆盖普通外链：升级为胶囊 InlineLabel
+      const overrideLinkHtml = renderToStaticMarkup(
+        React.createElement(
+          SmartThreadLink,
+          {
+            href: 'https://verdor.dev/docs',
+            labelOverride: { kind: 'plugin', tone: 'plugin-indigo', leadingIcon: 'sparkles' },
+          },
+          '定制外链',
+        ),
+      );
+      expect(overrideLinkHtml).toContain('data-slot="inline-label"');
+      expect(overrideLinkHtml).not.toContain('data-slot="external-link-inline"');
+
+      // 内置 GitHub PR 适配实体仍保留专属胶囊 InlineLabel
+      const builtinPrHtml = renderToStaticMarkup(
+        React.createElement(
+          SmartThreadLink,
+          { href: 'https://github.com/VerdorAI/VerdorDesktop/pull/142' },
+          'VerdorDesktop#142',
+        ),
+      );
+      expect(builtinPrHtml).toContain('data-slot="inline-label"');
+      expect(builtinPrHtml).toContain('data-label-kind="plugin"');
+      expect(builtinPrHtml).not.toContain('data-slot="external-link-inline"');
 
       const incompleteHtml = renderToStaticMarkup(
         React.createElement(SmartThreadLink, { href: 'streamdown:incomplete-link' }, 'loading…'),
       );
       expect(incompleteHtml).toContain('data-slot="incomplete-thread-link"');
       expect(incompleteHtml).not.toContain('data-slot="inline-label"');
+      expect(incompleteHtml).not.toContain('data-slot="external-link-inline"');
     });
   });
 

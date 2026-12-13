@@ -24,6 +24,7 @@ import type {
   TurnCheckpointSummary__Output,
 } from '@shared/types/index';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { TimelineRailItem } from '@/components/ui/timeline-rail';
 import { evaluateHarnessFeature } from '@/entities/harness/capabilities';
 import type {
   LiveActivityPhase,
@@ -34,17 +35,15 @@ import type {
   ToolCallTimelineItem,
 } from '@/entities/timeline/index';
 import {
-  AskUserQuestionCard,
   isApprovalAllowed,
+  isAskUserQuestionToolName,
   parseAskUserQuestionInput,
   parseAskUserQuestionReplyMessage,
   stripRedundantAskQuestionFallbackText,
-  type AskUserQuestionSubmission,
   type ParsedAskQuestionReply,
   type ParsedAskUserQuestion,
 } from '@/features/approval/index';
 import { cn } from '@/lib/utils';
-import { useSessionStore } from '@/stores/session.store';
 import type { ChatStageStyle } from '@/stores/ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { VerdorMarkdown } from '@/components/markdown';
@@ -119,11 +118,15 @@ export interface MessageTurnProps {
    */
   isLatestTurn?: boolean;
   /**
-   * 已有阻塞式待审批项覆盖的问题工具 ID 集合（用于避免与 `ApprovalDock` 重复渲染问答卡）。
+   * 已有阻塞式待审批项覆盖的问题工具 ID 集合（兼容保留；实时问答卡统一由输入舱顶沿 DockedRim 承接）。
    */
   blockedQuestionToolIds?: ReadonlySet<string>;
   /**
-   * 非阻塞时间线问答卡提交用户选择时的自定义回调；未传入时默认通过会话命令发送新一轮回答。
+   * 下一轮是否直接以交互式问答回执开场；为 `true` 时自动收敛本轮末尾冗余的提问工具步骤（bugs/0092）。
+   */
+  hasSubsequentAskReply?: boolean;
+  /**
+   * 非阻塞时间线问答卡提交用户选择时的自定义回调（兼容保留）。
    */
   onSubmitQuestionReply?: (replyPrompt: string, toolCallId: string) => Promise<void> | void;
   /**
@@ -180,8 +183,9 @@ export const MessageTurn = React.memo(function MessageTurn({
   isLatestTurn = false,
   isHydrated = false,
   animatedStepIds,
-  blockedQuestionToolIds,
-  onSubmitQuestionReply,
+  blockedQuestionToolIds: _blockedQuestionToolIds,
+  hasSubsequentAskReply = false,
+  onSubmitQuestionReply: _onSubmitQuestionReply,
   capabilities,
   onOpenDiff,
   onOpenCheckpoints,
@@ -198,9 +202,16 @@ export const MessageTurn = React.memo(function MessageTurn({
 }: MessageTurnProps) {
   const [copied, setCopied] = React.useState(false);
   const [rollbackMenuOpen, setRollbackMenuOpen] = React.useState(false);
-  const [submittedQuestionIds, setSubmittedQuestionIds] = React.useState<readonly string[]>([]);
 
-  const segments = React.useMemo(() => groupTurnSegments(turn.items), [turn.items]);
+  const segments = React.useMemo(
+    () =>
+      groupTurnSegments(turn.items, {
+        turnStatus: turn.status,
+        isLatestTurn,
+        hasSubsequentAskReply,
+      }),
+    [turn.items, turn.status, isLatestTurn, hasSubsequentAskReply],
+  );
   const { mode, count, state, toggle } = useTurnDisplay(turn.turnId);
   const { expanded } = state;
   const activity = React.useMemo(
@@ -259,74 +270,6 @@ export const MessageTurn = React.memo(function MessageTurn({
     }
     useWorkspaceStore.getState().openRightSideForCheckpoint(turn.turnId, 0);
   }, [canRollbackFiles, checkpointEval.supported, onOpenCheckpoints, turn.turnId]);
-
-  const pendingQuestion = React.useMemo(() => {
-    if (!isLatestTurn) return null;
-    for (let i = turn.items.length - 1; i >= 0; i--) {
-      const item = turn.items[i];
-      if (!item || item.kind !== 'tool_call') continue;
-      const tool: ToolCallTimelineItem = item;
-      if (tool.status === 'completed') continue;
-      if (submittedQuestionIds.includes(tool.toolCallId)) continue;
-      if (
-        blockedQuestionToolIds?.has(tool.toolCallId) ||
-        blockedQuestionToolIds?.has('__ask_question_pending__')
-      ) {
-        continue;
-      }
-      const parsed = parseAskUserQuestionInput(tool.toolName, tool.inputJson);
-      if (parsed) {
-        return { tool, parsed };
-      }
-    }
-    return null;
-  }, [blockedQuestionToolIds, isLatestTurn, submittedQuestionIds, turn.items]);
-
-  const handleSubmitPendingQuestion = React.useCallback(
-    async (submission: AskUserQuestionSubmission) => {
-      if (!pendingQuestion) return;
-      const { tool } = pendingQuestion;
-      if (onSubmitQuestionReply) {
-        await onSubmitQuestionReply(submission.replyPrompt, tool.toolCallId);
-        setSubmittedQuestionIds((prev) =>
-          prev.includes(tool.toolCallId) ? prev : [...prev, tool.toolCallId],
-        );
-        return;
-      }
-
-      const storeState = useSessionStore.getState();
-      const targetSessionId = storeState.activeSessionId;
-      if (!targetSessionId) {
-        throw new Error('当前未选中会话，无法提交回答');
-      }
-      const isSessionRunning = storeState.view.turnStatus === 'TURN_STATUS_RUNNING';
-      if (!isSessionRunning) {
-        await storeState.sendCommand({
-          sessionId: targetSessionId,
-          submitTurn: { prompt: submission.replyPrompt, mentions: [] },
-        });
-      } else if (capabilities?.supportsFollowUp) {
-        await storeState.sendCommand({
-          sessionId: targetSessionId,
-          followUp: { text: submission.replyPrompt },
-        });
-      } else if (capabilities?.supportsSteer) {
-        await storeState.sendCommand({
-          sessionId: targetSessionId,
-          steer: { text: submission.replyPrompt },
-        });
-      } else {
-        await storeState.sendCommand({
-          sessionId: targetSessionId,
-          submitTurn: { prompt: submission.replyPrompt, mentions: [] },
-        });
-      }
-      setSubmittedQuestionIds((prev) =>
-        prev.includes(tool.toolCallId) ? prev : [...prev, tool.toolCallId],
-      );
-    },
-    [capabilities?.supportsFollowUp, capabilities?.supportsSteer, onSubmitQuestionReply, pendingQuestion],
-  );
 
   const showFooterActions = !isActiveTurn && assistantPlainText.length > 0;
 
@@ -733,35 +676,137 @@ export const MessageTurn = React.memo(function MessageTurn({
               onOpenDiff={onOpenDiff}
             />
           ) : null;
-          const label = mode === 'recent'
-            ? expanded ? `只显示最近 ${count} 条` : `展开更早的 ${activity.hidden} 条`
-            : expanded ? '收起过程步骤' : `过程步骤 · 共 ${activity.total} 条`;
+          const isQuiet = !isPrecision && !isEditorial;
+          const primaryTitle = mode === 'recent'
+            ? expanded ? '过程步骤' : `展开更早的 ${activity.hidden} 条`
+            : '过程步骤';
+          const countPill = mode === 'recent'
+            ? `共 ${activity.total} 项`
+            : `共 ${activity.total} 条`;
+          const actionHint = mode === 'recent'
+            ? expanded ? `只显示最近 ${count} 条` : '查看全部'
+            : expanded ? '收起过程步骤' : '展开';
+          const handleToggleDisplay: React.MouseEventHandler<HTMLButtonElement> = ({ currentTarget }) => {
+            const article = articleRef.current!;
+            position(
+              currentTarget,
+              article,
+              !expanded,
+              mode === 'recent' && activity.boundary ? { id: activity.boundary, edge: 'boundary' } : undefined,
+            );
+            toggle();
+          };
+          const toggleNode = showToggle ? (
+            isQuiet ? (
+              <button
+                type="button"
+                data-slot="timeline-display-toggle"
+                data-display-mode={mode}
+                aria-expanded={expanded}
+                className={cn(
+                  'group flex w-full cursor-pointer items-stretch gap-3 text-left text-[12px] text-muted-foreground tx-fast select-none hover:text-foreground',
+                  expanded && 'sticky top-0 z-10 bg-background',
+                )}
+                onClick={handleToggleDisplay}
+              >
+                <span className="flex w-5 shrink-0 flex-col items-center" aria-hidden="true">
+                  <span className="mt-[3px] flex size-5 items-center justify-center rounded text-muted-foreground tx-fast group-hover:bg-accent/70 group-hover:text-foreground">
+                    <ChevronRight
+                      className={cn('size-3.5 transition-transform duration-150', expanded && 'rotate-90')}
+                      strokeWidth={1.75}
+                    />
+                  </span>
+                  {nodes.length > 0 ? (
+                    <span
+                      className={cn(
+                        'my-1 w-px flex-1',
+                        mode === 'recent' && !expanded
+                          ? 'border-l border-dashed border-border'
+                          : 'bg-border',
+                      )}
+                    />
+                  ) : null}
+                </span>
+                <span
+                  className={cn(
+                    'flex min-w-0 flex-1 items-center justify-between gap-2 rounded-md py-0.5 pr-1',
+                    nodes.length > 0 ? 'pb-2.5' : 'pb-0.5',
+                  )}
+                >
+                  <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+                    <span className="truncate font-medium text-foreground/85">{primaryTitle}</span>
+                    <span className="inline-flex h-[18px] shrink-0 items-center rounded-full border border-border/80 bg-muted/65 px-1.5 font-mono text-[10px] leading-none text-muted-foreground tabular">
+                      {countPill}
+                    </span>
+                    {activity.running ? (
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-primary/10 px-1.5 py-0.5 text-[10.5px] font-medium text-primary">
+                        <span aria-hidden="true" className="size-1.5 rounded-full bg-primary dot-running" />
+                        执行中
+                      </span>
+                    ) : null}
+                    {activity.failures > 0 ? (
+                      <span className="inline-flex shrink-0 items-center rounded-full bg-destructive/10 px-1.5 py-0.5 text-[10.5px] font-medium text-destructive">
+                        有 {activity.failures} 条失败
+                      </span>
+                    ) : null}
+                  </span>
+                  <span className="shrink-0 text-[11px] text-muted-foreground/75 tx-fast group-hover:text-foreground/80">
+                    {actionHint}
+                  </span>
+                </span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                data-slot="timeline-display-toggle"
+                data-display-mode={mode}
+                aria-expanded={expanded}
+                className={cn(
+                  'group flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border border-border/65 bg-card/55 px-2.5 py-1.5 text-left text-[12px] text-muted-foreground tx-fast select-none hover:border-border hover:text-foreground',
+                  expanded && 'sticky top-0 z-10 bg-background',
+                )}
+                onClick={handleToggleDisplay}
+              >
+                <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+                  <ChevronRight
+                    aria-hidden="true"
+                    className={cn('size-3.5 shrink-0 transition-transform duration-150', expanded && 'rotate-90')}
+                    strokeWidth={1.75}
+                  />
+                  <span className="truncate font-medium text-foreground/85">{primaryTitle}</span>
+                  <span className="inline-flex h-[18px] shrink-0 items-center rounded-full border border-border/80 bg-muted/65 px-1.5 font-mono text-[10px] leading-none text-muted-foreground tabular">
+                    {countPill}
+                  </span>
+                  {activity.running ? (
+                    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-primary/10 px-1.5 py-0.5 text-[10.5px] font-medium text-primary">
+                      <span aria-hidden="true" className="size-1.5 rounded-full bg-primary dot-running" />
+                      执行中
+                    </span>
+                  ) : null}
+                  {activity.failures > 0 ? (
+                    <span className="inline-flex shrink-0 items-center rounded-full bg-destructive/10 px-1.5 py-0.5 text-[10.5px] font-medium text-destructive">
+                      有 {activity.failures} 条失败
+                    </span>
+                  ) : null}
+                </span>
+                <span className="shrink-0 text-[11px] text-muted-foreground/75 tx-fast group-hover:text-foreground/80">
+                  {actionHint}
+                </span>
+              </button>
+            )
+          ) : null;
+
+          const body = (
+            <div data-slot="activity-segment" className={cn('flex flex-col', !isQuiet && showToggle && timeline && 'gap-1.5')}>
+              {toggleNode}
+              {timeline}
+            </div>
+          );
+
           return (
             <React.Fragment key={seg.id}>
               {attributionNode}
-              {showToggle && (
-                <button
-                  type="button"
-                  data-slot="timeline-display-toggle"
-                  aria-expanded={expanded}
-                  className={cn(
-                    'flex w-full cursor-pointer items-center gap-2 rounded-md py-1 text-left text-[12px] text-muted-foreground hover:text-foreground',
-                    expanded && 'sticky top-0 z-10 bg-background',
-                  )}
-                  onClick={({ currentTarget }) => {
-                    const article = articleRef.current!;
-                    position(currentTarget, article, !expanded, mode === 'recent' && activity.boundary
-                      ? { id: activity.boundary, edge: 'boundary' } : undefined);
-                    toggle();
-                  }}
-                >
-                  <ChevronRight aria-hidden="true" className={cn('size-3.5 transition-transform duration-150', expanded && 'rotate-90')} />
-                  {label}
-                  {activity.running && <span>执行中</span>}
-                  {activity.failures > 0 && <span className="text-destructive">有 {activity.failures} 条失败</span>}
-                </button>
-              )}
-              {timeline && (isPrecision ? renderPrecisionRow(seg.id, assistantTag, timeline) : timeline)}
+              {isPrecision ? renderPrecisionRow(seg.id, assistantTag, body) : body}
             </React.Fragment>
           );
         }
@@ -813,17 +858,6 @@ export const MessageTurn = React.memo(function MessageTurn({
         );
         return isPrecision ? renderPrecisionRow(seg.item.id, 'SYS', systemNode) : systemNode;
       })}
-
-      {pendingQuestion ? (
-        <div className={cn(isPrecision && 'sm:pl-[90px]')}>
-          <AskUserQuestionCard
-            parsed={pendingQuestion.parsed}
-            rawInputJson={pendingQuestion.tool.inputJson}
-            mode="turn"
-            onSubmit={handleSubmitPendingQuestion}
-          />
-        </div>
-      ) : null}
 
       {showFooterActions ? (
         <div
@@ -1041,7 +1075,7 @@ function isActivityItem(item: TimelineItem): item is ActivityTimelineNode {
   );
 }
 
-// 问答确认提交后的独立回执块：区别于普通用户输入气泡，以左对齐幽篁确认卡样式紧凑展示每题选择。
+// 问答确认提交后的单一时间轴留痕节点：与幽篁无卡片时间轴美学融为一体（零厚重大灰框、零粗边框，bugs/0092）。
 const AskQuestionReplyReceipt = React.memo(function AskQuestionReplyReceipt({
   reply,
   contextDelta,
@@ -1049,53 +1083,92 @@ const AskQuestionReplyReceipt = React.memo(function AskQuestionReplyReceipt({
   reply: ParsedAskQuestionReply;
   contextDelta?: ParsedContextDeltaPrefix | null;
 }) {
+  const [collapsed, setCollapsed] = React.useState(false);
+  const canToggle = reply.items.length > 2;
+
   return (
-    <div
+    <TimelineRailItem
       data-slot="ask-question-reply-card"
-      className="rounded-lg border border-border/75 border-l-2 border-l-primary/70 bg-muted/30 px-3.5 py-2.5"
-    >
-      <div className="mb-2 flex flex-wrap items-center gap-1.5 text-[12px]">
+      showConnector={false}
+      connectorSpacing="compact"
+      icon={
         <MessageCircleQuestion
-          className="size-3.5 shrink-0 text-primary"
+          className="size-3.5 text-primary"
           strokeWidth={1.75}
           aria-hidden="true"
         />
-        <span className="font-medium text-foreground">已确认问答</span>
-        <span className="rounded-full bg-secondary px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground tabular">
-          共 {reply.items.length} 项
-        </span>
-        {contextDelta ? (
-          <span className="ml-auto truncate text-[11px] text-muted-foreground" title={contextDelta.summary}>
-            上下文变更 · {contextDelta.count} 项
+      }
+    >
+      <div className="min-w-0">
+        <div className="flex flex-wrap items-center gap-1.5 py-0.5 text-[12.5px] leading-snug select-none">
+          <span className="font-medium text-foreground/90">已确认问答</span>
+          <span className="inline-flex h-[18px] shrink-0 items-center rounded-full border border-border/80 bg-muted/65 px-1.5 font-mono text-[10px] leading-none text-muted-foreground tabular">
+            共 {reply.items.length} 项
           </span>
+          {contextDelta ? (
+            <span
+              className="truncate text-[11px] text-muted-foreground/80"
+              title={contextDelta.summary}
+            >
+              · 上下文变更 {contextDelta.count} 项
+            </span>
+          ) : null}
+          {canToggle ? (
+            <button
+              type="button"
+              aria-expanded={!collapsed}
+              onClick={() => setCollapsed((prev) => !prev)}
+              className="ml-auto inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[11px] text-muted-foreground tx-fast cursor-pointer hover:bg-accent hover:text-foreground"
+            >
+              <span>{collapsed ? '展开回答' : '收起'}</span>
+            </button>
+          ) : null}
+        </div>
+
+        {!collapsed ? (
+          <dl className="mt-1 space-y-1.5 border-l border-border/80 pl-3">
+            {reply.items.map((entry, idx) => (
+              <div
+                key={`${idx}-${entry.question}`}
+                data-slot="ask-question-reply-item"
+                className="space-y-0.5 text-[12.5px] leading-snug"
+              >
+                <dt className="text-[11.5px] text-muted-foreground">
+                  {reply.items.length > 1 ? (
+                    <span className="mr-1 font-mono text-[10.5px] text-muted-foreground/75 tabular">
+                      {idx + 1}.
+                    </span>
+                  ) : null}
+                  {entry.question}
+                </dt>
+                <dd className="select-text font-medium text-foreground whitespace-pre-wrap break-words">
+                  {entry.answer}
+                </dd>
+              </div>
+            ))}
+          </dl>
         ) : null}
       </div>
-
-      <dl className="space-y-1.5">
-        {reply.items.map((entry, idx) => (
-          <div
-            key={`${idx}-${entry.question}`}
-            data-slot="ask-question-reply-item"
-            className="flex items-start gap-2 text-[12.5px] leading-snug"
-          >
-            <span className="mt-0.5 inline-flex size-4 shrink-0 items-center justify-center rounded-full bg-primary/12 text-[10px] font-medium text-primary tabular">
-              {idx + 1}
-            </span>
-            <div className="min-w-0 flex-1 space-y-0.5">
-              <dt className="text-[11.5px] text-muted-foreground">{entry.question}</dt>
-              <dd className="select-text font-medium text-foreground whitespace-pre-wrap break-words">
-                {entry.answer}
-              </dd>
-            </div>
-          </div>
-        ))}
-      </dl>
-    </div>
+    </TimelineRailItem>
   );
 });
 
+function isQuestionToolItem(item: TimelineItem): item is ToolCallTimelineItem {
+  return (
+    item.kind === 'tool_call' &&
+    (item.activity.verb === 'question' || isAskUserQuestionToolName(item.toolName))
+  );
+}
+
 // 将扁平的 Turn 条目列表按连续性聚合成渲染片段，保证相邻活动节点共享同一条纵向引线。
-function groupTurnSegments(items: readonly TimelineItem[]): TurnSegment[] {
+function groupTurnSegments(
+  items: readonly TimelineItem[],
+  options?: {
+    readonly turnStatus?: TimelineTurn['status'];
+    readonly isLatestTurn?: boolean;
+    readonly hasSubsequentAskReply?: boolean;
+  },
+): TurnSegment[] {
   const segments: TurnSegment[] = [];
   let currentActivity: ActivityTimelineNode[] | null = null;
 
@@ -1110,10 +1183,40 @@ function groupTurnSegments(items: readonly TimelineItem[]): TurnSegment[] {
     }
   };
 
-  // 先索引整轮，审批与操作可能被正文隔开，且到达顺序不固定。
+  // 检测本轮是否已有问答回执（或下一轮直接以问答回执开场），用于收敛冗余的「提问中 / 已提问」步骤行（bugs/0092）。
+  const hasInlineAskReply = items.some((item) => {
+    if (item.kind === 'user') {
+      if (item.attachments?.length) return false;
+      const deltaPrefix = parseContextDeltaPrefix(item.text);
+      return Boolean(parseAskUserQuestionReplyMessage(deltaPrefix ? deltaPrefix.body : item.text));
+    }
+    if (item.kind === 'steer' || item.kind === 'follow_up') {
+      return Boolean(parseAskUserQuestionReplyMessage(item.text));
+    }
+    return false;
+  });
+  const suppressQuestionTools = hasInlineAskReply || Boolean(options?.hasSubsequentAskReply);
+
+  // 先索引整轮，审批与操作可能被正文隔开，且到达顺序不固定；同时按 toolCallId 去重重复的 question 工具项。
   const callCounts = new Map<string, number>();
   const granted = new Set<string>();
-  for (const item of items) {
+  const suppressedQuestionToolIds = new Set<string>();
+  const lastQuestionIdxByCallId = new Map<string, number>();
+
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!;
+    if (isQuestionToolItem(item)) {
+      if (item.toolCallId.trim()) {
+        lastQuestionIdxByCallId.set(item.toolCallId, i);
+      }
+      const isPendingLatest = Boolean(options?.isLatestTurn && item.status !== 'completed');
+      if (suppressQuestionTools || isPendingLatest) {
+        if (item.toolCallId.trim()) {
+          suppressedQuestionToolIds.add(item.toolCallId);
+        }
+        continue;
+      }
+    }
     if (item.kind === 'tool_call' && item.toolCallId.trim()) {
       callCounts.set(item.toolCallId, (callCounts.get(item.toolCallId) ?? 0) + 1);
     }
@@ -1126,17 +1229,39 @@ function groupTurnSegments(items: readonly TimelineItem[]): TurnSegment[] {
     if (callCounts.get(id) !== 1) granted.delete(id);
   }
 
-  for (const item of items) {
-    if (item.kind === 'approval_resolved' && granted.has(item.toolCallId) && isApprovalAllowed(item.decision)) continue;
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!;
+    if (item.kind === 'approval_resolved') {
+      if (item.toolCallId && suppressedQuestionToolIds.has(item.toolCallId)) continue;
+      if (granted.has(item.toolCallId) && isApprovalAllowed(item.decision)) continue;
+    }
+    if (isQuestionToolItem(item)) {
+      // 1. 已被同轮或下一轮「已确认问答」回执承接的提问步骤彻底收敛，杜绝多条割裂展示
+      if (suppressQuestionTools) continue;
+      // 2. 实时待回答态已收口至输入舱顶沿 DockedRim 弹出托盘，不在时间轴内残留「提问中 …」
+      if (options?.isLatestTurn && item.status !== 'completed') continue;
+      // 3. 同一 toolCallId 若存在多条记录（如旧 running + 新 completed），只保留末条
+      if (item.toolCallId.trim() && lastQuestionIdxByCallId.get(item.toolCallId) !== i) continue;
+    }
+
     if (isActivityItem(item)) {
       if (!currentActivity) {
         currentActivity = [];
       }
-      currentActivity.push(
+      let normalized: ActivityTimelineNode =
         item.kind === 'tool_call' && granted.has(item.toolCallId)
           ? { ...item, approvalGranted: true }
-          : item,
-      );
+          : item;
+      // 历史或已结束轮次中未收敛的提问节点绝不残留「提问中」状态
+      if (
+        normalized.kind === 'tool_call' &&
+        isQuestionToolItem(normalized) &&
+        normalized.status !== 'completed' &&
+        options?.turnStatus !== 'running'
+      ) {
+        normalized = { ...normalized, status: 'completed' };
+      }
+      currentActivity.push(normalized);
       continue;
     }
 

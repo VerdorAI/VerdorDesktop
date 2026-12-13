@@ -17,10 +17,14 @@ import { DockedRim, DockedRimRow } from '@/components/ui/docked-rim';
 import type { TimelineTurnStatus } from '@/entities/timeline/index';
 import {
   ApprovalDock,
+  AskUserQuestionCard,
   AuthGuideCard,
   ElicitationDock,
   LocalQueueBar,
+  findPendingTurnAskQuestion,
+  isAskUserQuestionToolName,
   useSessionLocalQueue,
+  type AskUserQuestionSubmission,
   type ElicitationRequest,
   type ElicitationResponsePayload,
   type LocalQueueTurnTerminalStatus,
@@ -341,10 +345,12 @@ export function SessionChatPage({
   const externalSubagents = useSessionStore((s) => s.view.externalSubagents);
   const loadingSnapshot = useSessionStore((s) => s.loadingSnapshot);
   const committedTurns = useSessionStore((s) => s.committedTurns);
+  const activeTurn = useSessionStore((s) => s.activeTurn);
   const pendingApprovals = useSessionStore((s) => s.view.pendingApprovals);
   const sessionSummary = useSessionStore((s) => s.view.session);
+  const viewCapabilities = useSessionStore((s) => s.view.capabilities);
   const turnStatus = useSessionStore((s) => s.view.turnStatus);
-  const activeTurnStatus = useSessionStore((s) => s.activeTurn?.status ?? null);
+  const activeTurnStatus = activeTurn?.status ?? null;
   const lastError = useSessionStore((s) => s.view.lastError);
   const remoteQueue = useSessionStore((s) => s.view.remoteQueue);
   const deliveryDrafts = useSessionStore((s) => s.view.deliveryDrafts);
@@ -986,6 +992,67 @@ export function SessionChatPage({
   const rimPendingApprovals = isViewingSubSession ? [] : nonElicitationPendingApprovals;
   const subSessionRedirectApprovalCount = isViewingSubSession ? pendingApprovals.length : 0;
 
+  // 实时态非阻塞交互问答（AskUserQuestion / ask_question）统一收口至输入舱顶沿 DockedRim 托盘（bugs/0092）。
+  const [submittedQuestionIds, setSubmittedQuestionIds] = React.useState<readonly string[]>([]);
+  React.useEffect(() => {
+    setSubmittedQuestionIds([]);
+  }, [sessionKey]);
+
+  const blockedQuestionToolIds = React.useMemo(() => {
+    const ids = new Set<string>();
+    for (const approval of pendingApprovals) {
+      if (approval.toolCallId) ids.add(approval.toolCallId);
+      if (isAskUserQuestionToolName(approval.toolName)) {
+        ids.add('__ask_question_pending__');
+      }
+    }
+    return ids;
+  }, [pendingApprovals]);
+
+  const pendingTurnQuestion = React.useMemo(() => {
+    if (archived || isViewingSubSession) return null;
+    return findPendingTurnAskQuestion(committedTurns, activeTurn, {
+      blockedQuestionToolIds,
+      submittedQuestionIds,
+    });
+  }, [archived, isViewingSubSession, committedTurns, activeTurn, blockedQuestionToolIds, submittedQuestionIds]);
+
+  const effectiveSessionCaps = viewCapabilities ?? sessionSummary?.harnessCapabilities ?? null;
+  const handleSubmitPendingTurnQuestion = React.useCallback(
+    async (submission: AskUserQuestionSubmission) => {
+      if (!pendingTurnQuestion) return;
+      const targetSessionId = activeSessionIdRef.current || effectiveSessionId;
+      if (!targetSessionId) {
+        throw new Error('当前未选中会话，无法提交回答');
+      }
+      const isSessionRunning = useSessionStore.getState().view.turnStatus === 'TURN_STATUS_RUNNING';
+      if (!isSessionRunning) {
+        await sendCommand({
+          sessionId: targetSessionId,
+          submitTurn: { prompt: submission.replyPrompt, mentions: [] },
+        });
+      } else if (effectiveSessionCaps?.supportsFollowUp) {
+        await sendCommand({
+          sessionId: targetSessionId,
+          followUp: { text: submission.replyPrompt },
+        });
+      } else if (effectiveSessionCaps?.supportsSteer) {
+        await sendCommand({
+          sessionId: targetSessionId,
+          steer: { text: submission.replyPrompt },
+        });
+      } else {
+        await sendCommand({
+          sessionId: targetSessionId,
+          submitTurn: { prompt: submission.replyPrompt, mentions: [] },
+        });
+      }
+      const toolCallId = pendingTurnQuestion.tool.toolCallId;
+      setSubmittedQuestionIds((prev) => (prev.includes(toolCallId) ? prev : [...prev, toolCallId]));
+    },
+    [effectiveSessionCaps?.supportsFollowUp, effectiveSessionCaps?.supportsSteer, effectiveSessionId, pendingTurnQuestion, sendCommand],
+  );
+
   // 同一时段仅聚焦最前沿 1 张阻塞卡（AuthGuideCard > ElicitationDock > 外部自定义 topDockSlot）；
   // 全部权限审批停靠在 ComposerBar 融合式顶沿托盘（workRimSlot / DockedRim），与 DockedPlanRimBar/WorkRimBar 同源家族语言。
   const topBlockingCard = activeAuthPrompt ? (
@@ -1335,6 +1402,19 @@ export function SessionChatPage({
                         </button>
                       ) : null}
                     </DockedRimRow>
+                  </DockedRim>
+                ) : pendingTurnQuestion ? (
+                  <DockedRim
+                    data-slot="ask-question-rim-dock"
+                    className="max-h-[360px] overflow-y-auto"
+                  >
+                    <AskUserQuestionCard
+                      parsed={pendingTurnQuestion.parsed}
+                      rawInputJson={pendingTurnQuestion.tool.inputJson}
+                      mode="turn"
+                      variant="rim"
+                      onSubmit={handleSubmitPendingTurnQuestion}
+                    />
                   </DockedRim>
                 ) : queuedMessagesRimNode ? (
                   queuedMessagesRimNode

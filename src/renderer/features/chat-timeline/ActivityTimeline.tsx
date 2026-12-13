@@ -269,7 +269,12 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
   const journalId = `journal:${nodes[0]?.id}`;
   const editorialExpanded = controlled || !groups.has(journalId);
   const isQuiet = chatStageStyle === 'quiet-tactile';
-  const segments = React.useMemo(() => isQuiet ? partitionActivityTimelineNodes(nodes) : [], [nodes, isQuiet]);
+  // 当本轮已由轮级展示控制栏（collapsed / recent）接管范围时，quiet-tactile 不再套第二层「过程步骤」折叠头（bugs/0089）
+  const shouldGroupRoutine = isQuiet && !controlled;
+  const segments = React.useMemo(
+    () => (shouldGroupRoutine ? partitionActivityTimelineNodes(nodes) : []),
+    [nodes, shouldGroupRoutine],
+  );
   const toggle = (button: HTMLElement, scope: HTMLElement, key: string, endId?: string) => {
     const opening = groups.has(key);
     position(button, scope, opening, endId ? { id: endId, edge: 'end' } : undefined);
@@ -297,7 +302,7 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
   // 独立长组保留组头，混合里程碑时把组头和子行按原顺序交给同一个窗口。
   const singleGroup = segments.length === 1 && segments[0].kind === 'tool_group' ? segments[0] : null;
   const rows = React.useMemo(() => {
-    if (!isQuiet || singleGroup) return nodes;
+    if (!shouldGroupRoutine || singleGroup) return nodes;
     const result: (ActivityTimelineNode | ActivityTimelineToolGroupSegment)[] = [];
     for (const segment of segments) {
       if (segment.kind !== 'tool_group') result.push(segment.node);
@@ -309,7 +314,7 @@ export const ActivityTimeline = React.memo(function ActivityTimeline({
       }
     }
     return result;
-  }, [isQuiet, singleGroup, nodes, segments, groups, revision]);
+  }, [shouldGroupRoutine, singleGroup, nodes, segments, groups, revision]);
 
   if (nodes.length === 0) return null;
 

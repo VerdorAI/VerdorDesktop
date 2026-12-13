@@ -14,6 +14,7 @@ import {
   type RouterHistory,
 } from '@tanstack/react-router';
 import { getPlatformCapabilities } from '@/platform/runtime';
+import { useArchiveStore } from '@/stores/archive.store';
 import { useConnectionStore } from '@/stores/connection.store';
 import { isSessionRecentlyDeleted, useSessionStore } from '@/stores/session.store';
 import { useTerminalStore } from '@/stores/terminal.store';
@@ -391,7 +392,7 @@ export function createVerdorRouter(
     getParentRoute: () => nodeLayoutRoute,
     path: '/sessions/$sessionId',
     beforeLoad: ({ params }) => {
-      if (isSessionRecentlyDeleted(params.sessionId)) {
+      if (isSessionRecentlyDeleted(params.sessionId) || useArchiveStore.getState().archivingSessionIds[params.sessionId]) {
         throw redirect({
           to: '/nodes/$nodeId',
           params: { nodeId: params.nodeId },

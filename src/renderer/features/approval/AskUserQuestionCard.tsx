@@ -38,6 +38,14 @@ export interface AskUserQuestionCardProps {
   readonly rawInputJson?: string;
   /** 呈现模式：`'approval'` 为阻塞式审批确认，`'turn'` 为时间线非阻塞接续提问。 */
   readonly mode: 'approval' | 'turn';
+  /**
+   * 容器形态：
+   * - `'card'`：独立卡片容器；
+   * - `'rim'`：贴合 `ComposerBar` 顶沿的紧凑 `DockedRim` 弹出托盘（无外边框阴影，高密度排版）。
+   *
+   * @defaultValue 'card'
+   */
+  readonly variant?: 'card' | 'rim';
   /** 是否处于外层提交锁定期或禁用状态。 */
   readonly disabled?: boolean;
   /** 外部控制的提交中加载态。 */
@@ -74,6 +82,7 @@ export function AskUserQuestionCard({
   parsed,
   rawInputJson = '',
   mode,
+  variant = 'card',
   disabled = false,
   busy = false,
   errorMessage = null,
@@ -330,6 +339,7 @@ export function AskUserQuestionCard({
   ]);
 
   const displayedError = errorMessage || localError;
+  const isRim = variant === 'rim';
 
   return (
     <div
@@ -337,23 +347,31 @@ export function AskUserQuestionCard({
       tabIndex={-1}
       data-slot="ask-user-question-card"
       data-question-mode={mode}
+      data-question-variant={variant}
       data-active-step={String(activeStep)}
       data-review-step={isReviewStep ? 'true' : 'false'}
       className={cn(
-        'rounded-xl border border-primary/30 bg-card p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03)] select-none outline-none',
+        isRim
+          ? 'select-none px-3.5 py-2.5 outline-none'
+          : 'rounded-xl border border-border/85 bg-card p-3.5 shadow-xs select-none outline-none',
         className,
       )}
     >
       {/* 顶栏：标题、当前步骤徽标与一键选推荐 */}
-      <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2.5">
-        <div className="flex min-w-0 items-center gap-2">
+      <div
+        className={cn(
+          'flex flex-wrap items-center justify-between gap-2',
+          isRim ? 'mb-2 pb-1.5 border-b border-border/50' : 'mb-2.5 border-b border-border/60 pb-2',
+        )}
+      >
+        <div className="flex min-w-0 items-center gap-1.5">
           <span
             aria-hidden="true"
-            className="inline-flex size-6 shrink-0 items-center justify-center rounded-md bg-primary/12 text-primary"
+            className="inline-flex size-5 shrink-0 items-center justify-center rounded-md bg-primary/12 text-primary"
           >
             <MessageCircleQuestion className="size-3.5" strokeWidth={1.75} />
           </span>
-          <span className="text-[13.5px] font-semibold text-foreground">
+          <span className="text-[12.5px] font-semibold text-foreground">
             需要您的确认
           </span>
           <StatusMicroBadge tone="muted" className="tabular">
@@ -370,7 +388,7 @@ export function AskUserQuestionCard({
             onClick={handleFillRecommended}
             data-slot="ask-question-apply-recommended"
             className={cn(
-              'inline-flex items-center gap-1 rounded-md border border-primary/25 bg-primary/10 px-2 py-1 text-[11.5px] font-medium text-primary tx-fast',
+              'inline-flex items-center gap-1 rounded-md border border-primary/25 bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary tx-fast',
               isLocked
                 ? 'cursor-not-allowed opacity-50'
                 : 'cursor-pointer hover:bg-primary/15',
@@ -386,7 +404,7 @@ export function AskUserQuestionCard({
       <nav
         aria-label="问答步骤导航"
         data-slot="ask-question-stepper"
-        className="mb-3 flex flex-wrap items-center gap-1.5"
+        className={cn('flex flex-wrap items-center gap-1', isRim ? 'mb-2' : 'mb-2.5')}
       >
         {parsed.questions.map((question, qIdx) => {
           const answered = Boolean(resolveSingleQuestionAnswer(question, drafts[question.id]));
@@ -684,7 +702,12 @@ export function AskUserQuestionCard({
       ) : null}
 
       {/* 底栏：上一步 / 跳过 + 下一步或确认提交 */}
-      <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2.5">
+      <div
+        className={cn(
+          'flex flex-wrap items-center justify-between gap-2 border-t border-border/55',
+          isRim ? 'mt-2.5 pt-2' : 'mt-3 pt-2.5',
+        )}
+      >
         <div className="flex items-center gap-2">
           {activeStep > 0 ? (
             <button

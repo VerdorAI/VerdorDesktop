@@ -1,20 +1,21 @@
-import { Archive } from 'lucide-react';
-import { useArchiveActions } from '@/features/archive/ArchiveProvider';
-import { useArchiveStore } from '@/stores/archive.store';
 import * as React from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import {
   AlertCircle,
+  Archive,
   Check,
   ChevronDown,
   ChevronRight,
   Ellipsis,
   FolderGit2,
   GitBranch,
+  Loader2,
   MessageSquare,
   Pin,
   ShieldAlert,
 } from 'lucide-react';
+import { useArchiveActions } from '@/features/archive/ArchiveProvider';
+import { useArchiveStore } from '@/stores/archive.store';
 import type { SessionSummary__Output } from '@shared/types/index';
 import { HarnessBrandIcon } from '@/components/icons';
 import { StatusMicroBadge, StatusSpine } from '@/components/ui/status-badge';
@@ -80,6 +81,8 @@ export {
 /**
  * {@link ProjectTree} 组件属性（保留历史组件名以兼容所有调用方，内部渲染方向 A 三级分层恒高书脊列表）。
  */
+const EMPTY_PENDING_APPROVALS: readonly never[] = [];
+
 export interface ProjectTreeProps {
   /** 选中某个历史对话或上下文菜单完成导航跳转后的回调（常用于收起移动端抽屉或 Hover Peek）。 */
   onSelectSession?: (sessionId: string) => void;
@@ -115,13 +118,21 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
 
   const { archive } = useArchiveActions();
   const archiveSupported = useArchiveStore((s) => s.supported);
+  const archivingSessionIds = useArchiveStore((s) => s.archivingSessionIds);
   const sessions = useSessionStore((s) => s.sessions);
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
+  const loadingSnapshot = useSessionStore((s) => s.loadingSnapshot);
+  const viewSessionId = useSessionStore((s) => s.view.session?.sessionId ?? null);
   const activeTurn = useSessionStore((s) => s.activeTurn);
   const committedTurns = useSessionStore((s) => s.view.committedTurns);
   const pendingApprovalBySession = useSessionStore((s) => s.pendingApprovalBySession);
   const subSessionsByParentId = useSessionStore((s) => s.subSessionsByParentId);
   const activeSessionPendingApprovals = useSessionStore((s) => s.view.pendingApprovals);
+
+  // 严格按 sessionId 隔离活跃视图：切换会话等待新快照返回的窗口期内，严禁把上一会话的运行态/待决策/子审批错扣到新会话头上（bugs/0093）。
+  const isActiveViewSynced = Boolean(
+    activeSessionId && !loadingSnapshot && viewSessionId === activeSessionId,
+  );
 
   const activeNodeId = useConnectionStore((s) => s.activeNodeId);
   const harnesses = useConnectionStore((s) => s.connection.harnesses);
@@ -178,19 +189,24 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
   );
 
   const pendingDecisionBySession = React.useMemo<Readonly<Record<string, number>>>(() => {
-    if (!activeSessionId) return {};
+    if (!activeSessionId || !isActiveViewSynced) return {};
     if (hasPendingTimelineDecision(committedTurns, activeTurn, activeSessionPendingApprovals)) {
       return { [activeSessionId]: 1 };
     }
     return {};
-  }, [activeSessionId, activeSessionPendingApprovals, activeTurn, committedTurns]);
+  }, [activeSessionId, activeSessionPendingApprovals, activeTurn, committedTurns, isActiveViewSynced]);
+
+  const syncedActiveTurnRunning = isActiveViewSynced && activeTurn?.status === 'running';
+  const syncedActivePendingApprovals = isActiveViewSynced
+    ? activeSessionPendingApprovals
+    : EMPTY_PENDING_APPROVALS;
 
   const sections = React.useMemo(
     () =>
       buildSidebarStatusSections({
         sessions,
         activeSessionId,
-        isActiveTurnRunning: activeTurn?.status === 'running',
+        isActiveTurnRunning: syncedActiveTurnRunning,
         pendingApprovalBySession,
         pendingDecisionBySession,
         sessionReadSeq,
@@ -201,12 +217,10 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
         kindFilter: sidebarKindFilter,
         filterRepo: selectedFilterRepo,
         subSessionsByParentId,
-        activeSessionPendingApprovals,
+        activeSessionPendingApprovals: syncedActivePendingApprovals,
       }),
     [
       activeSessionId,
-      activeSessionPendingApprovals,
-      activeTurn?.status,
       localSessionAliases,
       pendingApprovalBySession,
       pendingDecisionBySession,
@@ -218,6 +232,8 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
       sidebarKindFilter,
       sidebarQuery,
       subSessionsByParentId,
+      syncedActivePendingApprovals,
+      syncedActiveTurnRunning,
     ],
   );
 
@@ -263,6 +279,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
 
   const handleSelectSession = React.useCallback(
     (session: SessionSummary__Output) => {
+      if (useArchiveStore.getState().archivingSessionIds[session.sessionId]) return;
       const latestSeq = parseLatestSeq(session);
       if (latestSeq > 0) {
         markSessionRead(session.sessionId, latestSeq);
@@ -416,13 +433,28 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                   )}
 
                   <div className="flex items-center gap-1.5">
-                    {section.id === 'earlier' && archiveSupported && (
-                      <button type="button" title="归档本组非置顶对话" aria-label="归档本组非置顶对话"
-                        className="cursor-pointer rounded p-1 hover:bg-sidebar-accent"
-                        onClick={() => void archive(section.items.map((item) => item.session), true)}>
-                        <Archive className="size-3.5" strokeWidth={1.75} />
-                      </button>
-                    )}
+                    {section.id === 'earlier' && archiveSupported && (() => {
+                      const isGroupArchiving = section.items.some((item) =>
+                        Boolean(archivingSessionIds[item.session.sessionId]),
+                      );
+                      return (
+                        <button
+                          type="button"
+                          data-slot="sidebar-earlier-archive-btn"
+                          disabled={isGroupArchiving}
+                          title={isGroupArchiving ? '正在归档本组对话…' : '归档本组非置顶对话'}
+                          aria-label={isGroupArchiving ? '正在归档本组对话…' : '归档本组非置顶对话'}
+                          className="cursor-pointer rounded p-1 hover:bg-sidebar-accent disabled:cursor-wait disabled:opacity-60"
+                          onClick={() => void archive(section.items.map((item) => item.session), true)}
+                        >
+                          {isGroupArchiving ? (
+                            <Loader2 className="size-3.5 animate-spin text-primary" strokeWidth={1.75} />
+                          ) : (
+                            <Archive className="size-3.5" strokeWidth={1.75} />
+                          )}
+                        </button>
+                      );
+                    })()}
                     {section.id === 'completed_unread' ? (
                       <button
                         type="button"
@@ -505,6 +537,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                         relativeTimeLabel,
                       } = item;
                       const isActive = session.sessionId === activeSessionId;
+                      const isArchiving = Boolean(archivingSessionIds[session.sessionId]);
                       const spineTone =
                         indicator === 'approval_needed'
                           ? 'amber'
@@ -561,21 +594,26 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                           >
                             <button
                               type="button"
+                              disabled={isArchiving}
+                              aria-busy={isArchiving || undefined}
                               onClick={() => handleSelectSession(session)}
                               data-sid={session.sessionId}
                               data-status-group={section.id}
                               data-indicator={indicator}
+                              data-archiving={isArchiving ? 'true' : undefined}
                               data-pinned={isPinned ? 'true' : 'false'}
                               data-active-subsessions={activeSubSessionCount}
                               className={cn(
-                                'relative flex h-[54px] w-full flex-col justify-between rounded-lg border py-2 pl-2.5 pr-2 text-left tx-fast cursor-pointer',
-                                isActive
-                                  ? 'border-border bg-card text-foreground shadow-xs'
-                                  : indicator === 'approval_needed'
-                                    ? 'border-[var(--verdor-amber)]/25 bg-[var(--verdor-amber)]/[0.06] text-foreground hover:bg-[var(--verdor-amber)]/[0.11]'
-                                    : indicator === 'failed'
-                                      ? 'border-destructive/25 bg-destructive/[0.06] text-foreground hover:bg-destructive/[0.10]'
-                                      : 'border-transparent text-sidebar-foreground hover:bg-sidebar-accent/55 hover:text-foreground',
+                                'relative flex h-[54px] w-full flex-col justify-between rounded-lg border py-2 pl-2.5 pr-2 text-left tx-fast',
+                                isArchiving
+                                  ? 'cursor-wait border-border/60 bg-muted/35 text-muted-foreground opacity-70'
+                                  : isActive
+                                    ? 'cursor-pointer border-border bg-card text-foreground shadow-xs'
+                                    : indicator === 'approval_needed'
+                                      ? 'cursor-pointer border-[var(--verdor-amber)]/25 bg-[var(--verdor-amber)]/[0.06] text-foreground hover:bg-[var(--verdor-amber)]/[0.11]'
+                                      : indicator === 'failed'
+                                        ? 'cursor-pointer border-destructive/25 bg-destructive/[0.06] text-foreground hover:bg-destructive/[0.10]'
+                                        : 'cursor-pointer border-transparent text-sidebar-foreground hover:bg-sidebar-accent/55 hover:text-foreground',
                               )}
                             >
                               {/* 左侧 2.5px 绝对定位语义书脊色（零布局挤压，左右视觉留白均衡） */}
@@ -586,13 +624,14 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                                 pulse={indicator === 'running'}
                               />
 
-                              {/* 第 1 行：左上 Agent 品牌标 + 对话标题 | 右上 置顶 Pin + 静默相对时间 */}
+                              {/* 第 1 行：左上 Agent 品牌标 + 对话标题 | 右上 归档中 Loading 或 置顶 Pin + 静默相对时间 */}
                               <div
                                 className={cn(
                                   'flex h-[19px] w-full items-center justify-between gap-1.5',
-                                  indicator === 'unread'
-                                    ? 'group-hover/s:pr-16'
-                                    : 'group-hover/s:pr-11',
+                                  !isArchiving &&
+                                    (indicator === 'unread'
+                                      ? 'group-hover/s:pr-16'
+                                      : 'group-hover/s:pr-11'),
                                 )}
                               >
                                 <div className="flex min-w-0 flex-1 items-center gap-1.5">
@@ -622,22 +661,32 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                                   </span>
                                 </div>
 
-                                <span className="flex shrink-0 items-center gap-1 group-hover/s:hidden">
-                                  {isPinned ? (
-                                    <span
-                                      data-slot="session-pin-indicator"
-                                      className="inline-flex shrink-0 items-center text-primary/85"
-                                      title="已置顶对话"
-                                      aria-label="已置顶对话"
-                                    >
-                                      <Pin className="size-3" strokeWidth={1.75} />
-                                    </span>
-                                  ) : null}
-
-                                  <span className="font-mono text-[10.5px] text-muted-foreground/75 tabular">
-                                    {relativeTimeLabel}
+                                {isArchiving ? (
+                                  <span
+                                    data-slot="session-archiving-indicator"
+                                    className="inline-flex shrink-0 items-center gap-1 text-[10.5px] font-medium text-primary"
+                                  >
+                                    <Loader2 className="size-3 animate-spin" strokeWidth={2} aria-hidden="true" />
+                                    <span>归档中…</span>
                                   </span>
-                                </span>
+                                ) : (
+                                  <span className="flex shrink-0 items-center gap-1 group-hover/s:hidden">
+                                    {isPinned ? (
+                                      <span
+                                        data-slot="session-pin-indicator"
+                                        className="inline-flex shrink-0 items-center text-primary/85"
+                                        title="已置顶对话"
+                                        aria-label="已置顶对话"
+                                      >
+                                        <Pin className="size-3" strokeWidth={1.75} />
+                                      </span>
+                                    ) : null}
+
+                                    <span className="font-mono text-[10.5px] text-muted-foreground/75 tabular">
+                                      {relativeTimeLabel}
+                                    </span>
+                                  </span>
+                                )}
                               </div>
 
                               {/* 第 2 行：左下项目胶囊或无底色自由对话（+ 子任务）| 右下纯净自选图标 Tag */}
@@ -734,7 +783,8 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                               </div>
                             </button>
 
-                            {/* Hover 态右上角快捷已读（未读态）、置顶与更多按钮 */}
+                            {/* Hover 态右上角快捷已读（未读态）、置顶与更多按钮（归档进行中隐藏防误触） */}
+                            {!isArchiving ? (
                             <div className="absolute right-2 top-[7px] hidden items-center gap-0.5 group-hover/s:flex">
                               {indicator === 'unread' ? (
                                 <button
@@ -773,6 +823,7 @@ export const ProjectTree: React.FC<ProjectTreeProps> = ({
                                 <Ellipsis className="size-3.5" strokeWidth={1.75} />
                               </button>
                             </div>
+                            ) : null}
                           </div>
                         </SessionDetailHoverCard>
                       );

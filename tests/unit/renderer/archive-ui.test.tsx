@@ -5,7 +5,9 @@ import { evaluateHarnessCapabilities } from '@/entities/harness/capabilities';
 import { createArchiveActions } from '@/features/archive/ArchiveProvider';
 import { ArchiveSnapshotBanner } from '@/features/archive/ArchiveSnapshotBanner';
 import { useComposerSubmit } from '@/features/composer/useComposerSubmit';
+import { setVerdorClientForTests } from '@/platform/runtime';
 import { useArchiveStore } from '@/stores/archive.store';
+import { useConnectionStore } from '@/stores/connection.store';
 import { useSessionStore } from '@/stores/session.store';
 import { useUiStore } from '@/stores/ui.store';
 import { makeSessionSummary } from './helpers/timeline-fixtures';
@@ -104,5 +106,87 @@ describe('W3 归档交互', () => {
     ask.mockResolvedValueOnce('release');
     await actions.reclaim(idle);
     expect(reclaim).toHaveBeenCalledWith('idle');
+  });
+
+  it('BUG 0090：归档发起瞬间即置入 archivingSessionIds 并立即退出当前对话，失败后恢复常态', async () => {
+    let resolveArchive!: () => void;
+    let rejectArchive!: (err: Error) => void;
+    const archiveSession = vi.fn()
+      .mockImplementationOnce(() => new Promise<void>((resolve) => { resolveArchive = resolve; }))
+      .mockImplementationOnce(() => new Promise<void>((_resolve, reject) => { rejectArchive = reject; }));
+    const listSessionsPage = vi.fn(async () => ({ archiveSupported: true, sessions: [], total: 0 }));
+    setVerdorClientForTests({ archiveSession, listSessionsPage } as never);
+
+    const openNewSessionDraft = vi.fn();
+    const refreshSessions = vi.fn(async () => []);
+    useConnectionStore.setState((prev) => ({
+      ...prev,
+      connection: { ...prev.connection, status: 'connected' },
+    }));
+    useSessionStore.setState({
+      activeSessionId: 'idle',
+      openNewSessionDraft,
+      refreshSessions,
+    });
+    useArchiveStore.setState({
+      ...original[1],
+      supported: true,
+      archivingSessionIds: {},
+    });
+
+    // 1. 归档当前活跃会话：不等 RPC 返回即刻置 Loading 且退出当前会话
+    const p1 = useArchiveStore.getState().archive('idle', false);
+    expect(useArchiveStore.getState().archivingSessionIds.idle).toBe(true);
+    expect(openNewSessionDraft).toHaveBeenCalledTimes(1);
+    expect(archiveSession).toHaveBeenCalledWith({ sessionId: 'idle', force: false });
+
+    // 同会话重入被忽略
+    await useArchiveStore.getState().archive('idle', false);
+    expect(archiveSession).toHaveBeenCalledTimes(1);
+
+    resolveArchive();
+    await p1;
+    expect(useArchiveStore.getState().archivingSessionIds.idle).toBeUndefined();
+
+    // 2. 失败时必须清除 Loading 态恢复正常
+    const p2 = useArchiveStore.getState().archive('other', false);
+    expect(useArchiveStore.getState().archivingSessionIds.other).toBe(true);
+    rejectArchive(new Error('network down'));
+    await expect(p2).rejects.toThrow('network down');
+    expect(useArchiveStore.getState().archivingSessionIds.other).toBeUndefined();
+  });
+
+  it('BUG 0090：不同会话归档可并发推进不互相吞点击，且前置确认后立即回调退出当前会话', async () => {
+    const ask = vi.fn<Parameters<typeof createArchiveActions>[1]>();
+    const resolvers: Record<string, () => void> = {};
+    const archive = vi.fn((sessionId: string) => new Promise<void>((resolve) => {
+      resolvers[sessionId] = resolve;
+    }));
+    const undo = vi.fn();
+    const onExitActiveSession = vi.fn();
+    useArchiveStore.setState({ supported: true, archivingSessionIds: {}, archive });
+    const actions = createArchiveActions(null, ask, undo, onExitActiveSession);
+
+    const s1 = makeSessionSummary({ sessionId: 's1', turnStatus: 'TURN_STATUS_UNSPECIFIED', pinned: false });
+    const s2 = makeSessionSummary({ sessionId: 's2', turnStatus: 'TURN_STATUS_UNSPECIFIED', pinned: false });
+
+    const p1 = actions.archive([s1]);
+    await Promise.resolve();
+    expect(onExitActiveSession).toHaveBeenCalledWith('s1');
+    expect(archive).toHaveBeenCalledWith('s1', false);
+
+    // s1 尚未返回时，点击归档 s2 不被阻塞
+    const p2 = actions.archive([s2]);
+    await Promise.resolve();
+    expect(onExitActiveSession).toHaveBeenCalledWith('s2');
+    expect(archive).toHaveBeenCalledWith('s2', false);
+
+    // s1 重复点击仍防重入
+    await actions.archive([s1]);
+    expect(archive).toHaveBeenCalledTimes(2);
+
+    resolvers.s1();
+    resolvers.s2();
+    await Promise.all([p1, p2]);
   });
 });

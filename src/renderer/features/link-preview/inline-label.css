@@ -102,13 +102,46 @@ html[data-theme="dark"] .verdor-inline-label--image {
   --label-border-hover: color-mix(in srgb, var(--label-session) 30%, transparent);
 }
 
-/* 4. 公网普通链接：幽篁竹绿主调无框柔底 */
+/* 4. 公网普通链接：胶囊形态（仅用于输入舱芯片或显式插件覆写） */
 .verdor-inline-label--link {
   --label-fg: var(--label-link);
   --label-bg: color-mix(in srgb, var(--label-link) 11%, transparent);
   --label-bg-hover: color-mix(in srgb, var(--label-link) 19%, transparent);
   --label-border: transparent;
   --label-border-hover: color-mix(in srgb, var(--label-link) 28%, transparent);
+}
+
+/* 4.5 对话正文普通外链基线：无胶囊底色、醒目下划线 + 尾部轻图标，彻底与行内代码 `code` 区分（bugs/0091） */
+.verdor-external-link {
+  display: inline;
+  color: var(--label-link);
+  font-weight: 500;
+  text-decoration-line: underline;
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 3px;
+  text-decoration-color: color-mix(in srgb, var(--label-link) 55%, transparent);
+  transition:
+    color var(--motion-fast, 140ms) var(--ease-standard, ease),
+    text-decoration-color var(--motion-fast, 140ms) var(--ease-standard, ease);
+}
+
+.verdor-external-link:hover,
+a:hover > .verdor-external-link {
+  text-decoration-color: var(--label-link);
+}
+
+.verdor-external-link__icon {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 3px;
+  vertical-align: -0.14em;
+  opacity: 0.78;
+  transition: opacity var(--motion-fast, 140ms) var(--ease-standard, ease);
+}
+
+.verdor-external-link:hover .verdor-external-link__icon,
+a:hover > .verdor-external-link .verdor-external-link__icon {
+  opacity: 1;
 }
 
 /* 5. 插件实体（纸墨轩墨绿主色无框柔底） */

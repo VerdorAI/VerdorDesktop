@@ -335,6 +335,7 @@ export function ApprovalItem({
       parsed={askQuestionMeta}
       rawInputJson={approval.inputJson}
       mode="approval"
+      variant={isRim ? 'rim' : 'card'}
       disabled={isCollapsing}
       busy={Boolean(submittingDecision)}
       errorMessage={errorMsg}

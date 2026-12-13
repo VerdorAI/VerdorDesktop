@@ -59,6 +59,36 @@ export function enforceInlineLabelTrailingPolicy(
   return trailing ?? null;
 }
 
+/**
+ * `[Renderer]` 判断当前链接在对话正文中是否应采用「下划线 + Icon」普通外链基线渲染，
+ * 而不包装为胶囊式 {@link ./InlineLabel#InlineLabel | InlineLabel}（`bugs/0091`）。
+ *
+ * @remarks
+ * - 未命中插件规则、未提供插件覆写且服务端未由插件适配返回卡片的普通公网/通用外链
+ *   （`web_og` / `fallback_tooltip`）返回 `true`，走「醒目下划线 + 尾部外链图标」基线，
+ *   避免与行内代码（`` `code` ``）在正文混排时视觉打架；
+ * - 命中插件规则（`plugin`）、插件覆写（`pluginOverride`）、插件动态卡片（`resolvedSource === 'plugin'`）、
+ *   内置语义实体（`builtin`，如 GitHub PR/Issue、跨会话、制品）及本地工作区资源（`file`/`folder`）
+ *   均返回 `false`，由对应实体/插件层升级为专属三段式胶囊 Label 或卡片。
+ */
+export function shouldRenderExternalLinkBaseline(params: {
+  readonly route: Exclude<ClassifiedLinkTarget, { kind: 'incomplete' }>;
+  readonly pluginOverride?: Partial<InlineLabelPresentation> | null;
+  readonly resolvedSource?: string;
+}): boolean {
+  const { route, pluginOverride, resolvedSource } = params;
+  if (route.kind !== 'web_og' && route.kind !== 'fallback_tooltip') {
+    return false;
+  }
+  if (pluginOverride) {
+    return false;
+  }
+  if (resolvedSource === 'plugin') {
+    return false;
+  }
+  return true;
+}
+
 // ==============================
 // 私有文件名格式化辅助
 // ==============================

@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { useNavigate } from '@tanstack/react-router';
 import { isSubSessionActive, type SessionSummary__Output as Session } from '@shared/types/index';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -51,6 +52,7 @@ const fail = (error: unknown) => useUiStore.getState().pushToast(presentError(er
 
 /** 工作台持有确认与撤销；切换设备时取消未决选择，禁止向新设备续发旧操作。 */
 export function ArchiveProvider({ children }: React.PropsWithChildren) {
+  const navigate = useNavigate();
   const node = useConnectionStore((s) => s.activeNodeId);
   const endpoint = useConnectionStore((s) => s.activeNodeId ? null : s.connection.endpointAddress);
   const status = useConnectionStore((s) => s.connection.status);
@@ -68,6 +70,25 @@ export function ArchiveProvider({ children }: React.PropsWithChildren) {
     setQuestion(prompt);
     resolve.current = done;
   }), []);
+  const exitActiveSession = React.useCallback((sessionId: string) => {
+    const sessionState = useSessionStore.getState();
+    const pathname = typeof window !== 'undefined' ? window.location.pathname : '';
+    const routeMatch = /\/nodes\/([^/]+)\/sessions\/([^/]+)/.exec(pathname);
+    const routeNodeId = routeMatch ? decodeURIComponent(routeMatch[1]) : null;
+    const routeSessionId = routeMatch ? decodeURIComponent(routeMatch[2]) : null;
+    if (sessionState.activeSessionId !== sessionId && routeSessionId !== sessionId) return;
+    if (sessionState.activeSessionId === sessionId) {
+      sessionState.openNewSessionDraft();
+    }
+    const targetNodeId = node ?? routeNodeId;
+    if (targetNodeId) {
+      void navigate({
+        to: '/nodes/$nodeId',
+        params: { nodeId: targetNodeId },
+        replace: true,
+      });
+    }
+  }, [navigate, node]);
 
   React.useEffect(() => {
     void useArchiveStore.getState().load().catch(fail);
@@ -79,7 +100,10 @@ export function ArchiveProvider({ children }: React.PropsWithChildren) {
     return () => window.clearTimeout(timer);
   }, [undo]);
 
-  const actions = React.useMemo(() => createArchiveActions(node, ask, setUndo), [ask, node, endpoint, status]);
+  const actions = React.useMemo(
+    () => createArchiveActions(node, ask, setUndo, exitActiveSession),
+    [ask, exitActiveSession, node, endpoint, status],
+  );
 
   React.useEffect(() => {
     if (!supported) return;
@@ -111,60 +135,124 @@ export function ArchiveProvider({ children }: React.PropsWithChildren) {
   </Context.Provider>;
 }
 
-/** 每个设备独立串行化交互，不在确认之前发起强制操作。 */
+/**
+ * 每个设备按会话粒度防重入，并串行化确认弹窗；不同会话归档可并发推进，
+ * 且点击归档当前活跃会话时不等 RPC 返回即刻退出至新建对话界面（bugs/0090）。
+ */
 export function createArchiveActions(
   node: string | null,
   ask: (prompt: Question) => Promise<string | undefined>,
   setUndo: React.Dispatch<React.SetStateAction<Session | null>>,
+  onExitActiveSession?: (sessionId: string) => void,
 ): Actions {
-    let busy = false;
+    const inFlightSessions = new Set<string>();
+    let promptChain: Promise<unknown> = Promise.resolve();
     const current = () => useConnectionStore.getState().activeNodeId === node && useArchiveStore.getState().supported;
-    const run = async (task: () => Promise<boolean>) => {
-      if (!current() || busy) return false;
-      busy = true;
-      try { return await task() && current(); }
-      catch (error) { if (current()) fail(error); return false; }
-      finally { busy = false; }
+
+    // 确认对话框全局串行，防止同时弹多个对话框覆盖 resolve 回调；无弹窗的归档 RPC 不受阻塞。
+    const askSerial = (prompt: Question): Promise<string | undefined> => {
+      const next = promptChain.then(() => (current() ? ask(prompt) : undefined));
+      promptChain = next.catch(() => undefined);
+      return next;
     };
+
+    const runSessionTask = async (sessionId: string, task: () => Promise<boolean>): Promise<boolean> => {
+      if (!current() || inFlightSessions.has(sessionId)) return false;
+      inFlightSessions.add(sessionId);
+      try {
+        return (await task()) && current();
+      } catch (error) {
+        if (current()) fail(error);
+        return false;
+      } finally {
+        inFlightSessions.delete(sessionId);
+      }
+    };
+
+    const archiveOne = async (original: Session, batch: boolean): Promise<'ok' | 'skipped' | 'failed' | 'aborted'> => {
+      if (!current()) return 'aborted';
+      const id = original.sessionId;
+      if (inFlightSessions.has(id) || useArchiveStore.getState().archivingSessionIds?.[id]) {
+        return batch ? 'skipped' : 'aborted';
+      }
+      const session = useSessionStore.getState().sessions.find((s) => s.sessionId === id) ?? original;
+      const guard = archiveGuard(session);
+      if (batch && guard !== 'idle') return 'skipped';
+      if (guard === 'queued') {
+        toast('请先处理对话或子对话的待发队列');
+        return 'aborted';
+      }
+
+      inFlightSessions.add(id);
+      try {
+        const confirm = () => askSerial({
+          title: '中止并归档对话？',
+          detail: `「${session.title || '未命名对话'}」或子对话正在运行或等待审批。将中止运行并取消审批，不会自动重发。`,
+          choices: [['force', '中止并归档']],
+        });
+        const force = guard === 'confirm';
+        if (force && (!(await confirm()) || !current())) return 'aborted';
+
+        // 通过前置确认后立即退出当前正在查看的对话（同步不等待归档 RPC 返回）
+        onExitActiveSession?.(id);
+        try {
+          await useArchiveStore.getState().archive(id, force);
+        } catch (error) {
+          // 远端可能在本机检查后启动新轮次，不能对任意前置条件错误强制重试。
+          if (!/running|pending approval|正在运行|待审批/i.test(String(error)) || force) {
+            if (!batch) {
+              if (current()) fail(error);
+              return 'failed';
+            }
+            return 'failed';
+          }
+          if (batch) return 'skipped';
+          if (!current() || !(await confirm()) || !current()) return 'aborted';
+          onExitActiveSession?.(id);
+          try {
+            await useArchiveStore.getState().archive(id, true);
+          } catch (retryError) {
+            if (current()) fail(retryError);
+            return 'failed';
+          }
+        }
+        if (!batch && current()) setUndo(session);
+        return 'ok';
+      } finally {
+        inFlightSessions.delete(id);
+      }
+    };
+
     return {
       async archive(sessions, batch = false) {
-        await run(async () => {
-          let success = 0, pinned = 0, skipped = 0, failed = 0;
+        if (!current()) return;
+        if (!batch) {
           for (const original of sessions) {
-            if (!current()) return false;
-            const id = original.sessionId;
-            const session = useSessionStore.getState().sessions.find((s) => s.sessionId === id) ?? original;
-            if (batch && (session.pinned || useUiStore.getState().pinnedSessionIds.includes(id))) { pinned++; continue; }
-            const guard = archiveGuard(session);
-            if (batch && guard !== 'idle') { skipped++; continue; }
-            if (guard === 'queued') { toast('请先处理对话或子对话的待发队列'); return false; }
-            const confirm = () => ask({
-              title: '中止并归档对话？',
-              detail: `「${session.title || '未命名对话'}」或子对话正在运行或等待审批。将中止运行并取消审批，不会自动重发。`,
-              choices: [['force', '中止并归档']],
-            });
-            const force = guard === 'confirm';
-            if (force && (!await confirm() || !current())) return false;
-            try {
-              await useArchiveStore.getState().archive(id, force);
-            } catch (error) {
-              // 远端可能在本机检查后启动新轮次，不能对任意前置条件错误强制重试。
-              if (!/running|pending approval|正在运行|待审批/i.test(String(error)) || force) {
-                if (!batch) throw error;
-                failed++; continue;
-              }
-              if (batch) { skipped++; continue; }
-              if (!current() || !await confirm() || !current()) return false;
-              await useArchiveStore.getState().archive(id, true);
-            }
-            success++;
-            if (!batch && current()) setUndo(session);
+            if (!current()) return;
+            await archiveOne(original, false);
           }
-          if (batch && current()) toast(`已归档 ${success} · 跳过置顶 ${pinned} · 需处理 ${skipped} · 失败 ${failed}`);
-          return true;
-        });
+          return;
+        }
+        let success = 0, pinned = 0, skipped = 0, failed = 0;
+        const candidates: Session[] = [];
+        for (const original of sessions) {
+          const id = original.sessionId;
+          const session = useSessionStore.getState().sessions.find((s) => s.sessionId === id) ?? original;
+          if (session.pinned || useUiStore.getState().pinnedSessionIds.includes(id)) {
+            pinned++;
+            continue;
+          }
+          candidates.push(session);
+        }
+        const results = await Promise.all(candidates.map((session) => archiveOne(session, true)));
+        for (const res of results) {
+          if (res === 'ok') success++;
+          else if (res === 'skipped') skipped++;
+          else if (res === 'failed') failed++;
+        }
+        if (current()) toast(`已归档 ${success} · 跳过置顶 ${pinned} · 需处理 ${skipped} · 失败 ${failed}`);
       },
-      restore: (session, beforeSend) => run(async () => {
+      restore: (session, beforeSend) => runSessionTask(session.sessionId, async () => {
         const id = session.sessionId;
         if (!current() || (beforeSend && useSessionStore.getState().activeSessionId !== id)) return false;
         const store = useArchiveStore.getState();
@@ -177,7 +265,7 @@ export function createArchiveActions(
           }
         }
         if (missing && current()) {
-          const mode = await ask({
+          const mode = await askSerial({
             title: beforeSend ? '恢复工作树后发送' : '恢复对话',
             detail: '原工作树已不存在。请选择接续方式，取消将保留草稿。', choices: recoveryChoices,
           });
@@ -193,8 +281,8 @@ export function createArchiveActions(
         return true;
       }),
       async reclaim(session) {
-        await run(async () => {
-          const ok = await ask({ title: '释放工作树空间？', detail: '将移除独立工作树目录，保留对话与归档快照。恢复时需重新选择接续方式。', choices: [['release', '释放工作树空间']] });
+        await runSessionTask(session.sessionId, async () => {
+          const ok = await askSerial({ title: '释放工作树空间？', detail: '将移除独立工作树目录，保留对话与归档快照。恢复时需重新选择接续方式。', choices: [['release', '释放工作树空间']] });
           if (!ok || !current()) return false;
           await useArchiveStore.getState().reclaim(session.sessionId);
           return true;

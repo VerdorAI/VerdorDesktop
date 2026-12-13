@@ -26,6 +26,7 @@ export {
   applyRecommendedSelections,
   buildAskUserQuestionSubmission,
   createInitialAskQuestionDrafts,
+  findPendingTurnAskQuestion,
   hasAnyRecommendedOption,
   isAskUserQuestionToolName,
   parseAskUserQuestionApproval,
@@ -35,6 +36,7 @@ export {
   resolveSingleQuestionAnswer,
   stripRecommendationMarker,
   stripRedundantAskQuestionFallbackText,
+  turnStartsWithAskQuestionReply,
   type AskQuestionAnswerDraft,
   type AskQuestionItem,
   type AskQuestionOption,
@@ -42,6 +44,7 @@ export {
   type ParsedAskQuestionReply,
   type ParsedAskQuestionReplyItem,
   type ParsedAskUserQuestion,
+  type PendingTurnAskQuestion,
 } from './askQuestion';
 export {
   ApprovalResolvedBanner,

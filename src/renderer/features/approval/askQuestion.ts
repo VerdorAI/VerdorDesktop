@@ -10,6 +10,7 @@
  */
 
 import type { PendingApproval__Output } from '@shared/types/index';
+import type { TimelineTurn, ToolCallTimelineItem } from '@/entities/timeline/index';
 
 // ==============================
 // 导出类型定义
@@ -703,4 +704,78 @@ export function stripRedundantAskQuestionFallbackText(
 export function resolveNextAskQuestionStep(currentStep: number, totalQuestions: number): number {
   if (totalQuestions <= 0) return 0;
   return Math.min(totalQuestions, Math.max(0, currentStep + 1));
+}
+
+/** 实时态非阻塞交互问答（需停靠至输入舱顶沿 DockedRim 托盘）的定位信息。 */
+export interface PendingTurnAskQuestion {
+  readonly turnId: string;
+  readonly tool: ToolCallTimelineItem;
+  readonly parsed: ParsedAskUserQuestion;
+}
+
+const CONTEXT_DELTA_PREFIX_RE =
+  /^[ \t]*【本轮上下文变更[：:]\s*[^】]+】(?:[ \t]*\r?\n+([\s\S]*)|[ \t]*)$/;
+
+function stripContextDeltaPrefix(text: string): string {
+  const match = CONTEXT_DELTA_PREFIX_RE.exec(text);
+  return match ? (match[1] ?? '').trim() : text;
+}
+
+/** 判断指定轮次是否以交互式问答回执消息开场（用于通知上一轮收敛末尾提问步骤，bugs/0092）。 */
+export function turnStartsWithAskQuestionReply(turn: TimelineTurn | null | undefined): boolean {
+  if (!turn || turn.items.length === 0) return false;
+  for (const item of turn.items) {
+    if (item.kind === 'user' || item.kind === 'steer' || item.kind === 'follow_up') {
+      if (item.kind === 'user' && item.attachments?.length) return false;
+      const body = item.kind === 'user' ? stripContextDeltaPrefix(item.text) : item.text;
+      return Boolean(parseAskUserQuestionReplyMessage(body));
+    }
+    break;
+  }
+  return false;
+}
+
+/**
+ * 从当前会话的最新一轮提取尚未作答的实时态交互问答（用于停靠在输入舱顶沿 `DockedRim`，bugs/0092）。
+ *
+ * @remarks
+ * - 若最新提问已被审批通道接管（`blockedQuestionToolIds`）、本地已提交（`submittedQuestionIds`），
+ *   或同一轮中在该提问之后已出现问答回执消息，均返回 `null`。
+ */
+export function findPendingTurnAskQuestion(
+  committedTurns: readonly TimelineTurn[],
+  activeTurn: TimelineTurn | null,
+  options?: {
+    readonly blockedQuestionToolIds?: ReadonlySet<string>;
+    readonly submittedQuestionIds?: readonly string[];
+  },
+): PendingTurnAskQuestion | null {
+  const latestTurn = activeTurn ?? (committedTurns.length > 0 ? committedTurns[committedTurns.length - 1] : null);
+  if (!latestTurn) return null;
+
+  const blocked = options?.blockedQuestionToolIds;
+  if (blocked?.has('__ask_question_pending__')) return null;
+  const submitted = options?.submittedQuestionIds ?? [];
+
+  for (let i = latestTurn.items.length - 1; i >= 0; i -= 1) {
+    const item = latestTurn.items[i];
+    if (!item) continue;
+    // 若在最新提问之后已出现用户/追问问答回执，则该问答已经完成，不再弹出实时托盘。
+    if (item.kind === 'user' || item.kind === 'steer' || item.kind === 'follow_up') {
+      const body = item.kind === 'user' ? stripContextDeltaPrefix(item.text) : item.text;
+      if (parseAskUserQuestionReplyMessage(body)) {
+        return null;
+      }
+      continue;
+    }
+    if (item.kind !== 'tool_call') continue;
+    if (item.status === 'completed') continue;
+    if (submitted.includes(item.toolCallId)) continue;
+    if (blocked?.has(item.toolCallId)) continue;
+    const parsed = parseAskUserQuestionInput(item.toolName, item.inputJson);
+    if (parsed) {
+      return { turnId: latestTurn.turnId, tool: item, parsed };
+    }
+  }
+  return null;
 }

@@ -16,6 +16,8 @@ interface ArchiveState {
   viewing: boolean;
   items: SessionSummary__Output[];
   loading: boolean;
+  /** 正在后台执行归档的会话 ID 集合（用于 Sidebar 条目 Loading 态与防重入）。 */
+  archivingSessionIds: Record<string, true>;
   load(): Promise<void>;
   setViewing(value: boolean): void;
   archive(sessionId: string, force?: boolean): Promise<void>;
@@ -24,7 +26,7 @@ interface ArchiveState {
   getSnapshot(sessionId: string, includePatches?: boolean, mountKey?: string): Promise<GetSessionArchiveSnapshotResponse__Output>;
 }
 
-const empty = { supported: false, viewing: false, items: [], loading: false };
+const empty = { supported: false, viewing: false, items: [], loading: false, archivingSessionIds: {} as Record<string, true> };
 let nodeGeneration = 0;
 let listGeneration = 0;
 
@@ -86,13 +88,44 @@ export const useArchiveStore = create<ArchiveState>((set, get) => ({
   setViewing(value) {
     set({ viewing: value && get().supported });
   },
-  archive: (sessionId, force = false) => mutate(async () => {
+  async archive(sessionId, force = false) {
     const generation = nodeGeneration;
-    await getVerdorClient().archiveSession({ sessionId, force });
     checkDevice(generation);
+    if (get().archivingSessionIds[sessionId]) return;
+
+    // 1. 立即置入在途归档态，让 Sidebar 条目瞬间展示 Loading 并阻止重复触发（bugs/0090）
+    set((prev) => ({
+      archivingSessionIds: { ...prev.archivingSessionIds, [sessionId]: true },
+    }));
+
+    // 2. 若归档的是当前正在查看的对话，不等后端 RPC 返回即刻退回默认/新建对话草稿态
     const sessions = useSessionStore.getState();
-    if (sessions.activeSessionId === sessionId) sessions.openNewSessionDraft();
-  }),
+    if (sessions.activeSessionId === sessionId) {
+      sessions.openNewSessionDraft();
+    }
+
+    try {
+      await getVerdorClient().archiveSession({ sessionId, force });
+      checkDevice(generation);
+      const results = await Promise.allSettled([
+        useSessionStore.getState().refreshSessions(),
+        useArchiveStore.getState().load(),
+      ]);
+      checkDevice(generation);
+      if (results.some((result) => result.status === 'rejected')) {
+        useUiStore.getState().pushToast('操作已完成，但对话列表刷新失败，请重新加载', 'warning');
+      }
+    } finally {
+      if (generation === nodeGeneration) {
+        set((prev) => {
+          if (!prev.archivingSessionIds[sessionId]) return prev;
+          const next = { ...prev.archivingSessionIds };
+          delete next[sessionId];
+          return { archivingSessionIds: next };
+        });
+      }
+    }
+  },
   unarchive: (sessionId, recoveryMode = 'ARCHIVE_RECOVERY_MODE_UNSPECIFIED') => mutate(async () => {
     const mode = Object.values(ArchiveRecoveryMode).find((value) => value === recoveryMode);
     if (!mode) throw new Error('无效的工作区恢复模式');

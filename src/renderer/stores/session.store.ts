@@ -252,6 +252,77 @@ function parseSeqNumber(seq?: string | number | null): number {
   return 0;
 }
 
+function resolveAuthoritativeTurnStatus(
+  viewTurnStatus: string | undefined,
+  fallback: SessionSummary__Output['turnStatus'],
+): SessionSummary__Output['turnStatus'] {
+  if (
+    viewTurnStatus &&
+    viewTurnStatus !== 'TURN_STATUS_UNSPECIFIED' &&
+    viewTurnStatus.startsWith('TURN_STATUS_')
+  ) {
+    return viewTurnStatus as SessionSummary__Output['turnStatus'];
+  }
+  return fallback;
+}
+
+function parseTimestampNumber(ts?: string | number | null): number {
+  if (typeof ts === 'number') {
+    return Number.isFinite(ts) && ts > 0 ? ts : 0;
+  }
+  if (typeof ts === 'string' && ts.trim()) {
+    const parsed = Number(ts);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  }
+  return 0;
+}
+
+/**
+ * 单调合并同一会话的两个摘要对象，防止陈旧的 `ListSessions` 或并发回包将已推进的
+ * `turnStatus`、`latestSeq`、`lastReadSeq` 或 `updatedUnixMs` 倒退回旧状态造成侧栏闪烁（bugs/0093）。
+ */
+export function mergeSessionSummaryMonotonic(
+  existing: SessionSummary__Output | undefined,
+  incoming: SessionSummary__Output,
+): SessionSummary__Output {
+  if (!existing) return incoming;
+  const existingSeq = parseSeqNumber(existing.latestSeq);
+  const incomingSeq = parseSeqNumber(incoming.latestSeq);
+  const existingReadSeq = parseSeqNumber(existing.lastReadSeq);
+  const incomingReadSeq = parseSeqNumber(incoming.lastReadSeq);
+  const existingUpdated = parseTimestampNumber(existing.updatedUnixMs);
+  const incomingUpdated = parseTimestampNumber(incoming.updatedUnixMs);
+
+  const incomingIsStale =
+    incomingSeq < existingSeq ||
+    (incomingSeq === existingSeq && incomingUpdated > 0 && incomingUpdated < existingUpdated);
+
+  const bestLatestSeq =
+    existingSeq > incomingSeq ? existing.latestSeq : incoming.latestSeq;
+  const bestLastReadSeq =
+    existingReadSeq > incomingReadSeq ? existing.lastReadSeq : incoming.lastReadSeq;
+  const bestUpdatedUnixMs =
+    existingUpdated > incomingUpdated ? existing.updatedUnixMs : incoming.updatedUnixMs;
+
+  if (incomingIsStale) {
+    return {
+      ...incoming,
+      turnStatus: existing.turnStatus,
+      activeTurnId: existing.activeTurnId,
+      latestSeq: bestLatestSeq,
+      lastReadSeq: bestLastReadSeq,
+      updatedUnixMs: bestUpdatedUnixMs,
+    };
+  }
+
+  return {
+    ...incoming,
+    latestSeq: bestLatestSeq,
+    lastReadSeq: bestLastReadSeq,
+    updatedUnixMs: bestUpdatedUnixMs,
+  };
+}
+
 function resolveExpectedSegmentId(
   sessionId: string,
   state: Pick<SessionStoreState, 'sessions' | 'subSessionsByParentId' | 'view'>,
@@ -455,6 +526,18 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         return get().sessions;
       }
 
+      const mergeTopLevelWithPrev = (
+        prevSessions: readonly SessionSummary__Output[],
+      ): SessionSummary__Output[] => {
+        const prevById = new Map<string, SessionSummary__Output>();
+        for (const item of prevSessions) {
+          prevById.set(item.sessionId, item);
+        }
+        return topLevel.map((item) =>
+          mergeSessionSummaryMonotonic(prevById.get(item.sessionId), item),
+        );
+      };
+
       if (allWithSubs !== null) {
         const grouped: Record<string, SessionSummary__Output[]> = {};
         for (const raw of allWithSubs ?? []) {
@@ -495,13 +578,16 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
             }
           }
           return {
-            sessions: topLevel,
+            sessions: mergeTopLevelWithPrev(prev.sessions),
             subSessionsByParentId: nextSubMap,
             loadingSessions: false,
           };
         });
       } else {
-        set({ sessions: topLevel, loadingSessions: false });
+        set((prev) => ({
+          sessions: mergeTopLevelWithPrev(prev.sessions),
+          loadingSessions: false,
+        }));
       }
       // 当前一直打开的活跃对话随列表刷新自动推进已读位点，避免切换对话后误入「已完成待查看」。
       const activeId = get().activeSessionId;
@@ -858,12 +944,45 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       void client.unwatchSession(prevId).catch(() => {});
     }
 
-    set({
-      activeSessionId: sessionId,
-      activeSubagentId: null,
-      loadingSnapshot: true,
-      loadingOlderMessages: false,
-      streamGapNotice: null,
+    set((prev) => {
+      // 切离上一会话前，把上一会话已观察到的权威状态同步回 sessions 摘要，防止切出瞬间侧栏回跳旧状态（bugs/0093）。
+      let nextSessions = prev.sessions;
+      if (prevId && prevId !== sessionId && prev.view.session?.sessionId === prevId) {
+        const idx = prev.sessions.findIndex((item) => item.sessionId === prevId);
+        if (idx >= 0) {
+          const cur = prev.sessions[idx];
+          const prevTurnStatus = resolveAuthoritativeTurnStatus(
+            prev.view.turnStatus,
+            prev.view.session.turnStatus,
+          );
+          const merged = mergeSessionSummaryMonotonic(cur, {
+            ...cur,
+            ...prev.view.session,
+            turnStatus: prevTurnStatus,
+            latestSeq:
+              parseSeqNumber(prev.view.latestSeq) > parseSeqNumber(prev.view.session.latestSeq)
+                ? prev.view.latestSeq
+                : prev.view.session.latestSeq,
+          });
+          if (
+            merged.turnStatus !== cur.turnStatus ||
+            merged.latestSeq !== cur.latestSeq ||
+            merged.lastReadSeq !== cur.lastReadSeq ||
+            merged.updatedUnixMs !== cur.updatedUnixMs
+          ) {
+            nextSessions = prev.sessions.slice();
+            nextSessions[idx] = merged;
+          }
+        }
+      }
+      return {
+        sessions: nextSessions,
+        activeSessionId: sessionId,
+        activeSubagentId: null,
+        loadingSnapshot: true,
+        loadingOlderMessages: false,
+        streamGapNotice: null,
+      };
     });
     markSessionReadIfNeeded(sessionId, resolveSessionKnownLatestSeq(sessionId, get()));
 
@@ -893,30 +1012,55 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
           const idx = prev.sessions.findIndex((item) => item.sessionId === target.sessionId);
           if (idx >= 0) {
             const cur = prev.sessions[idx];
+            const authoritativeTurnStatus = resolveAuthoritativeTurnStatus(
+              hydrated.turnStatus,
+              target.turnStatus,
+            );
+            const authoritativeLatestSeq =
+              parseSeqNumber(hydrated.latestSeq) > parseSeqNumber(target.latestSeq)
+                ? hydrated.latestSeq
+                : target.latestSeq;
+            const mergedSummary = mergeSessionSummaryMonotonic(cur, {
+              ...cur,
+              title: target.title || cur.title,
+              providerId: target.providerId,
+              harnessKind: target.harnessKind,
+              harnessCapabilities: target.harnessCapabilities,
+              modelProvider: target.modelProvider,
+              modelId: target.modelId,
+              configOptions: target.configOptions,
+              activeSegmentId: target.activeSegmentId,
+              segmentCount: target.segmentCount,
+              pendingContinuationId: target.pendingContinuationId,
+              continuationState: target.continuationState,
+              activeTurnId: target.activeTurnId,
+              turnStatus: authoritativeTurnStatus,
+              latestSeq: authoritativeLatestSeq,
+              lastReadSeq: target.lastReadSeq,
+              updatedUnixMs: target.updatedUnixMs || cur.updatedUnixMs,
+              undoCount: target.undoCount,
+              redoCount: target.redoCount,
+            });
             if (
-              cur.activeSegmentId !== target.activeSegmentId ||
-              cur.segmentCount !== target.segmentCount ||
-              cur.pendingContinuationId !== target.pendingContinuationId ||
-              cur.continuationState !== target.continuationState ||
-              cur.providerId !== target.providerId ||
-              cur.harnessKind !== target.harnessKind ||
-              cur.modelProvider !== target.modelProvider ||
-              cur.modelId !== target.modelId
+              cur.title !== mergedSummary.title ||
+              cur.turnStatus !== mergedSummary.turnStatus ||
+              cur.latestSeq !== mergedSummary.latestSeq ||
+              cur.lastReadSeq !== mergedSummary.lastReadSeq ||
+              cur.updatedUnixMs !== mergedSummary.updatedUnixMs ||
+              cur.activeTurnId !== mergedSummary.activeTurnId ||
+              cur.activeSegmentId !== mergedSummary.activeSegmentId ||
+              cur.segmentCount !== mergedSummary.segmentCount ||
+              cur.pendingContinuationId !== mergedSummary.pendingContinuationId ||
+              cur.continuationState !== mergedSummary.continuationState ||
+              cur.providerId !== mergedSummary.providerId ||
+              cur.harnessKind !== mergedSummary.harnessKind ||
+              cur.modelProvider !== mergedSummary.modelProvider ||
+              cur.modelId !== mergedSummary.modelId ||
+              cur.undoCount !== mergedSummary.undoCount ||
+              cur.redoCount !== mergedSummary.redoCount
             ) {
               nextSessions = prev.sessions.slice();
-              nextSessions[idx] = {
-                ...cur,
-                providerId: target.providerId,
-                harnessKind: target.harnessKind,
-                harnessCapabilities: target.harnessCapabilities,
-                modelProvider: target.modelProvider,
-                modelId: target.modelId,
-                configOptions: target.configOptions,
-                activeSegmentId: target.activeSegmentId,
-                segmentCount: target.segmentCount,
-                pendingContinuationId: target.pendingContinuationId,
-                continuationState: target.continuationState,
-              };
+              nextSessions[idx] = mergedSummary;
             }
           }
         }
@@ -1502,18 +1646,30 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
               redoCount: target.redoCount,
               updatedUnixMs: target.updatedUnixMs || cur.updatedUnixMs,
             };
-          } else if (
-            cur.latestSeq !== target.latestSeq ||
-            cur.undoCount !== target.undoCount ||
-            cur.redoCount !== target.redoCount
-          ) {
-            nextSessions = prev.sessions.slice();
-            nextSessions[idx] = {
-              ...cur,
-              latestSeq: target.latestSeq,
-              undoCount: target.undoCount,
-              redoCount: target.redoCount,
-            };
+          } else {
+            const effectiveTurnStatus = resolveAuthoritativeTurnStatus(
+              nextView.turnStatus,
+              target.turnStatus,
+            );
+            const effectiveLatestSeq =
+              parseSeqNumber(nextView.latestSeq) > parseSeqNumber(target.latestSeq)
+                ? nextView.latestSeq
+                : target.latestSeq;
+            if (
+              cur.latestSeq !== effectiveLatestSeq ||
+              cur.turnStatus !== effectiveTurnStatus ||
+              cur.undoCount !== target.undoCount ||
+              cur.redoCount !== target.redoCount
+            ) {
+              nextSessions = prev.sessions.slice();
+              nextSessions[idx] = {
+                ...cur,
+                turnStatus: effectiveTurnStatus,
+                latestSeq: effectiveLatestSeq,
+                undoCount: target.undoCount,
+                redoCount: target.redoCount,
+              };
+            }
           }
         }
       }

@@ -111,6 +111,8 @@ vi.mock('electron', async () => {
     public loadURL(): Promise<void> {
       return Promise.resolve();
     }
+
+    public setMenuBarVisibility = vi.fn();
   }
 
   return {
@@ -260,5 +262,49 @@ describe('main/app icons, WindowManager & TrayManager', () => {
       visible: true,
       reason: 'show',
     });
+  });
+
+  it('BUG 0094：Linux / Windows 默认自动隐藏窗口内原生菜单栏以消除双层栏与深色白条，macOS 保持原生顶栏', () => {
+    const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
+    const fakeStore = {
+      loadWindowBounds: () => null,
+      saveWindowBounds: vi.fn(),
+    } as unknown as DesktopStore;
+
+    try {
+      for (const platform of ['linux', 'win32'] as const) {
+        Object.defineProperty(process, 'platform', { value: platform, configurable: true });
+        mockBrowserWindowCtor.mockClear();
+        const wm = new WindowManager({ store: fakeStore });
+        const win = wm.createMainWindow() as unknown as {
+          setMenuBarVisibility: ReturnType<typeof vi.fn>;
+        };
+        expect(mockBrowserWindowCtor).toHaveBeenCalledWith(
+          expect.objectContaining({
+            titleBarStyle: 'default',
+            autoHideMenuBar: true,
+          }),
+        );
+        expect(win.setMenuBarVisibility).toHaveBeenCalledWith(false);
+      }
+
+      Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true });
+      mockBrowserWindowCtor.mockClear();
+      const macWm = new WindowManager({ store: fakeStore });
+      const macWin = macWm.createMainWindow() as unknown as {
+        setMenuBarVisibility: ReturnType<typeof vi.fn>;
+      };
+      expect(mockBrowserWindowCtor).toHaveBeenCalledWith(
+        expect.objectContaining({
+          titleBarStyle: 'hiddenInset',
+          autoHideMenuBar: false,
+        }),
+      );
+      expect(macWin.setMenuBarVisibility).not.toHaveBeenCalled();
+    } finally {
+      if (originalPlatform) {
+        Object.defineProperty(process, 'platform', originalPlatform);
+      }
+    }
   });
 });

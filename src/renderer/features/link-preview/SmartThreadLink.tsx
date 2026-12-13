@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { ArrowUpRight, ExternalLink } from 'lucide-react';
 import type { InlineLabelPresentation, PluginLinkPatternRule } from '@shared/types/index';
 import { cn } from '@/lib/utils';
 import { useBrowserStore } from '@/stores/browser.store';
@@ -9,7 +10,10 @@ import type { FileSnippetSource } from './FileHoverCard';
 import { InlineLabel } from './InlineLabel';
 import { LinkHoverCard, type HoverCardAlign, type HoverCardSide } from './LinkHoverCard';
 import { classifyLinkTarget } from './linkRouter';
-import { resolveLabelPresentation } from './resolveLabelPresentation';
+import {
+  resolveLabelPresentation,
+  shouldRenderExternalLinkBaseline,
+} from './resolveLabelPresentation';
 import {
   isPrefetchableRouteKind,
   linkPreviewCache,
@@ -270,6 +274,19 @@ function ResolvedSmartThreadLink({
     [baseDir, href, linkText, onClick, originWorkspaceRoot, rawFilePath, resolvedCard?.title, route, workspaceRoot],
   );
 
+  const useExternalUnderlineBaseline = React.useMemo(
+    () =>
+      shouldRenderExternalLinkBaseline({
+        route,
+        pluginOverride: labelOverride,
+        resolvedSource,
+      }),
+    [route, labelOverride, resolvedSource],
+  );
+  const isHttpHref = /^https?:\/\//i.test(route.href);
+  const displayContent =
+    children !== undefined && children !== null ? children : labelPresentation.displayName;
+
   return (
     <LinkHoverCard
       href={href}
@@ -286,16 +303,37 @@ function ResolvedSmartThreadLink({
       defaultAlign={defaultAlign}
       bareTrigger
       triggerRef={triggerRef}
-      className={className}
+      className={cn(useExternalUnderlineBaseline && 'inline', className)}
       title={title}
       onLinkClick={handleLinkClick}
       onHoverStart={handleHoverStart}
       onOpenInRightSide={handleOpenInRightSide}
       onOpenPlugin={handleOpenPlugin}
     >
-      <InlineLabel presentation={labelPresentation} title={null}>
-        {children !== undefined && children !== null ? children : labelPresentation.displayName}
-      </InlineLabel>
+      {useExternalUnderlineBaseline ? (
+        <span
+          data-slot="external-link-inline"
+          data-route-kind={route.kind}
+          className="verdor-external-link"
+        >
+          <span>{displayContent}</span>
+          <span
+            data-slot="external-link-icon"
+            className="verdor-external-link__icon"
+            aria-hidden="true"
+          >
+            {isHttpHref ? (
+              <ExternalLink className="size-3 shrink-0" strokeWidth={1.85} />
+            ) : (
+              <ArrowUpRight className="size-3 shrink-0" strokeWidth={1.85} />
+            )}
+          </span>
+        </span>
+      ) : (
+        <InlineLabel presentation={labelPresentation} title={null}>
+          {displayContent}
+        </InlineLabel>
+      )}
     </LinkHoverCard>
   );
 }

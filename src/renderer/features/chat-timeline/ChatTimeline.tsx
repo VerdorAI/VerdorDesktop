@@ -19,7 +19,7 @@ import { evaluateHarnessFeature } from '@/entities/harness/capabilities';
 import type { TimelineContinuationMarker, TimelineTurn } from '@/entities/timeline/index';
 import type { RollbackMode, TurnCheckpointSummary__Output } from '@shared/types/index';
 import { cn } from '@/lib/utils';
-import { isAskUserQuestionToolName } from '@/features/approval/index';
+import { isAskUserQuestionToolName, turnStartsWithAskQuestionReply } from '@/features/approval/index';
 import { getVerdorClient } from '@/platform';
 import { useConnectionStore } from '@/stores/connection.store';
 import { useArchivedSession } from '@/features/archive/ArchiveSnapshotBanner';
@@ -568,6 +568,19 @@ export function ChatTimeline({
     [committedTurns, getActiveScrollElement],
   );
 
+  const activeTurn = useSessionStore((s) => s.activeTurn);
+  const turnIdsFollowedByAskReply = React.useMemo(() => {
+    const set = new Set<string>();
+    for (let i = 0; i < committedTurns.length; i += 1) {
+      const nextTurn =
+        i + 1 < committedTurns.length ? committedTurns[i + 1] : activeTurn;
+      if (turnStartsWithAskQuestionReply(nextTurn)) {
+        set.add(committedTurns[i]!.turnId);
+      }
+    }
+    return set;
+  }, [activeTurn, committedTurns]);
+
   const renderVirtualTurn = React.useCallback(
     (turn: TimelineTurn) => {
       const isLatestTurn = !hasActiveTurn && turn.turnId === lastCommittedTurnId;
@@ -586,6 +599,7 @@ export function ChatTimeline({
             turn={turn}
             isLatestTurn={isLatestTurn}
             blockedQuestionToolIds={isLatestTurn ? blockedQuestionToolIds : undefined}
+            hasSubsequentAskReply={turnIdsFollowedByAskReply.has(turn.turnId)}
             isHydrated
             chatStageStyle={chatStageStyle}
             animatedStepIds={animatedStepIdsRef.current}
@@ -618,6 +632,7 @@ export function ChatTimeline({
       hasActiveTurn,
       lastCommittedTurnId,
       markerByFirstTurnId,
+      turnIdsFollowedByAskReply,
       onOpenCheckpoints,
       onOpenDiff,
       providerDisplayNames,
@@ -863,6 +878,7 @@ export function ChatTimeline({
                     turn={turn}
                     isLatestTurn={isLatestTurn}
                     blockedQuestionToolIds={isLatestTurn ? blockedQuestionToolIds : undefined}
+                    hasSubsequentAskReply={turnIdsFollowedByAskReply.has(turn.turnId)}
                     chatStageStyle={chatStageStyle}
                     isHydrated
                     animatedStepIds={animatedStepIdsRef.current}

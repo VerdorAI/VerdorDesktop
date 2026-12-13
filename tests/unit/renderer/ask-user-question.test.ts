@@ -33,6 +33,7 @@ import {
   applyRecommendedSelections,
   buildAskUserQuestionSubmission,
   createInitialAskQuestionDrafts,
+  findPendingTurnAskQuestion,
   isAskUserQuestionToolName,
   parseAskUserQuestionApproval,
   parseAskUserQuestionInput,
@@ -40,6 +41,7 @@ import {
   resolveNextAskQuestionStep,
   stripRecommendationMarker,
   stripRedundantAskQuestionFallbackText,
+  turnStartsWithAskQuestionReply,
 } from '@/features/approval/index';
 import { ApprovalItem } from '@/features/approval/ApprovalItem';
 import { MessageTurn } from '@/features/chat-timeline/index';
@@ -276,7 +278,7 @@ describe('BUG 0012: AskUserQuestion / ask_question 交互问答解析与渲染',
     expect(html).not.toContain('允许执行');
   });
 
-  it('MessageTurn 仅对最新且未阻塞/未完成的 ask_question 轮次内联渲染交互问答卡', () => {
+  it('BUG 0092：实时态交互问答不再内联插入 MessageTurn，而是由 findPendingTurnAskQuestion 收口至输入舱顶沿 DockedRim', () => {
     const baseTurn: TimelineTurn = {
       turnId: 'turn-ask',
       status: 'completed',
@@ -305,33 +307,45 @@ describe('BUG 0012: AskUserQuestion / ask_question 交互问答解析与渲染',
       ],
     };
 
+    // 1. MessageTurn 内部不再内联渲染实时态交互问答卡，也不在时间轴残留「提问中」占位行
     const latestHtml = renderToStaticMarkup(
       React.createElement(MessageTurn, {
         turn: baseTurn,
         isLatestTurn: true,
       }),
     );
-    expect(latestHtml).toContain('data-slot="ask-user-question-card"');
-    expect(latestHtml).toContain('data-slot="ask-question-next"');
+    expect(latestHtml).not.toContain('data-slot="ask-user-question-card"');
+    expect(latestHtml).not.toContain('提问中');
 
-    // 非最末轮次不可继续显示可点击问答卡
-    const historyHtml = renderToStaticMarkup(
-      React.createElement(MessageTurn, {
-        turn: baseTurn,
-        isLatestTurn: false,
-      }),
-    );
-    expect(historyHtml).not.toContain('data-slot="ask-user-question-card"');
+    // 2. findPendingTurnAskQuestion 精准提取最新未作答提问供 SessionChatPage 顶沿 DockedRim 呈现
+    const pending = findPendingTurnAskQuestion([baseTurn], null);
+    expect(pending?.tool.toolCallId).toBe('tc-ask-99');
+    expect(pending?.parsed.questions).toHaveLength(2);
 
-    // 已被阻塞审批区接管的问题不重复渲染内联卡
-    const blockedHtml = renderToStaticMarkup(
-      React.createElement(MessageTurn, {
-        turn: baseTurn,
-        isLatestTurn: true,
+    // 已被阻塞审批区接管或本地已提交时不再重复弹出顶沿托盘
+    expect(
+      findPendingTurnAskQuestion([baseTurn], null, {
         blockedQuestionToolIds: new Set(['tc-ask-99']),
       }),
+    ).toBeNull();
+    expect(
+      findPendingTurnAskQuestion([baseTurn], null, {
+        submittedQuestionIds: ['tc-ask-99'],
+      }),
+    ).toBeNull();
+
+    // 顶沿紧凑形态渲染校验
+    const rimHtml = renderToStaticMarkup(
+      React.createElement(AskUserQuestionCard, {
+        parsed: pending!.parsed,
+        rawInputJson: antigravityPayload,
+        mode: 'turn',
+        variant: 'rim',
+        onSubmit: async () => undefined,
+      }),
     );
-    expect(blockedHtml).not.toContain('data-slot="ask-user-question-card"');
+    expect(rimHtml).toContain('data-question-variant="rim"');
+    expect(rimHtml).toContain('data-slot="ask-question-next"');
   });
 
   it('清洗上游 Harness 在卡片上方重复输出的纯文本题目选项，并保留有效前言说明', () => {
@@ -354,7 +368,7 @@ describe('BUG 0012: AskUserQuestion / ask_question 交互问答解析与渲染',
       '我已经排查完三个模块，请确认以下两点：',
     );
 
-    // MessageTurn 渲染时不应在问答卡上方输出重复的 - [1] 选项文本
+    // MessageTurn 渲染时不应在时间轴输出重复的 - [1] 选项文本，也不内联渲染实时问答卡
     const turnWithFallback: TimelineTurn = {
       turnId: 'turn-ask-fallback',
       status: 'completed',
@@ -389,12 +403,12 @@ describe('BUG 0012: AskUserQuestion / ask_question 交互问答解析与渲染',
         isLatestTurn: true,
       }),
     );
-    expect(html).toContain('data-slot="ask-user-question-card"');
+    expect(html).not.toContain('data-slot="ask-user-question-card"');
     expect(html).not.toContain('- [1]');
     expect(html).not.toContain('data-slot="assistant-prose"');
   });
 
-  it('AskUserQuestion 提交后的回答作为独立问答确认块展示，而非普通用户输入气泡', () => {
+  it('BUG 0092：问答完成后收敛为单一无卡片时间轴留痕条目，不分裂「提问中 / 已提问 + 已确认问答」', () => {
     const parsedAgy = parseAskUserQuestionInput('ask_question', antigravityPayload)!;
     const drafts = applyRecommendedSelections(parsedAgy, createInitialAskQuestionDrafts(parsedAgy));
     const submission = buildAskUserQuestionSubmission(parsedAgy, drafts, antigravityPayload);
@@ -418,29 +432,108 @@ describe('BUG 0012: AskUserQuestion / ask_question 交互问答解析与渲染',
     expect(legacyReply?.items).toHaveLength(2);
     expect(parseAskUserQuestionReplyMessage('普通的用户聊天提问')).toBeNull();
 
-    const replyTurn: TimelineTurn = {
-      turnId: 'turn-ask-reply',
+    // 场景 1：同一轮中同时存在 running/completed 提问工具步骤 + 回执消息 -> 仅保留单一简洁时间轴留痕
+    const sameTurnCombined: TimelineTurn = {
+      turnId: 'turn-ask-combined',
+      status: 'completed',
+      startedUnixMs: 1700000010000,
+      items: [
+        {
+          id: 'tool-ask-running',
+          kind: 'tool_call',
+          turnId: 'turn-ask-combined',
+          toolCallId: 'tc-ask-1',
+          toolName: 'ask_question',
+          inputJson: antigravityPayload,
+          output: '',
+          isError: false,
+          status: 'running',
+          timestampUnixMs: 1700000010100,
+          activity: classifyActivityStep('ask_question', antigravityPayload, ''),
+        },
+        {
+          id: 'msg-follow-up-reply',
+          kind: 'follow_up',
+          turnId: 'turn-ask-combined',
+          text: submission.replyPrompt,
+          timestampUnixMs: 1700000010500,
+        },
+        {
+          id: 'tool-ask-done',
+          kind: 'tool_call',
+          turnId: 'turn-ask-combined',
+          toolCallId: 'tc-ask-2',
+          toolName: 'ask_question',
+          inputJson: antigravityPayload,
+          output: 'done',
+          isError: false,
+          status: 'completed',
+          timestampUnixMs: 1700000010900,
+          activity: classifyActivityStep('ask_question', antigravityPayload, 'done'),
+        },
+      ],
+    };
+
+    const combinedHtml = renderToStaticMarkup(
+      React.createElement(MessageTurn, {
+        turn: sameTurnCombined,
+      }),
+    );
+    expect(combinedHtml).toContain('data-slot="ask-question-reply-card"');
+    expect(combinedHtml).toContain('已确认问答');
+    expect(combinedHtml).toContain('共 2 项');
+    // 已彻底收敛，不出现分裂的「提问中」「已提问」及旧厚重大灰框样式
+    expect(combinedHtml).not.toContain('提问中');
+    expect(combinedHtml).not.toContain('已提问');
+    expect(combinedHtml).not.toContain('bg-muted/30');
+    expect(combinedHtml).not.toContain('border-l-2');
+    expect(combinedHtml).not.toContain('data-slot="user-message"');
+
+    // 同轮已有回执时，findPendingTurnAskQuestion 返回 null
+    expect(findPendingTurnAskQuestion([sameTurnCombined], null)).toBeNull();
+
+    // 场景 2：跨轮承接（下一轮以问答回执开场）-> 上一轮末尾的提问步骤收敛隐藏
+    const prevAskTurn: TimelineTurn = {
+      turnId: 'turn-prev-ask',
+      status: 'completed',
+      startedUnixMs: 1700000000000,
+      items: [
+        {
+          id: 'tool-prev-ask',
+          kind: 'tool_call',
+          turnId: 'turn-prev-ask',
+          toolCallId: 'tc-prev-1',
+          toolName: 'ask_question',
+          inputJson: antigravityPayload,
+          output: '',
+          isError: false,
+          status: 'running',
+          timestampUnixMs: 1700000001000,
+          activity: classifyActivityStep('ask_question', antigravityPayload, ''),
+        },
+      ],
+    };
+    const nextReplyTurn: TimelineTurn = {
+      turnId: 'turn-next-reply',
       status: 'completed',
       startedUnixMs: 1700000010000,
       items: [
         {
           id: 'msg-user-ask-reply',
           kind: 'user',
-          turnId: 'turn-ask-reply',
+          turnId: 'turn-next-reply',
           text: submission.replyPrompt,
           timestampUnixMs: 1700000010000,
         },
       ],
     };
-
-    const replyHtml = renderToStaticMarkup(
+    expect(turnStartsWithAskQuestionReply(nextReplyTurn)).toBe(true);
+    const prevTurnHtml = renderToStaticMarkup(
       React.createElement(MessageTurn, {
-        turn: replyTurn,
+        turn: prevAskTurn,
+        hasSubsequentAskReply: true,
       }),
     );
-    expect(replyHtml).toContain('data-slot="ask-question-reply-card"');
-    expect(replyHtml).toContain('已确认问答');
-    expect(replyHtml).toContain('共 2 项');
-    expect(replyHtml).not.toContain('data-slot="user-message"');
+    expect(prevTurnHtml).toBe('');
   });
 });

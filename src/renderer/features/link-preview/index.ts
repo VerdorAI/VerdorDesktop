@@ -139,6 +139,7 @@ export {
   createInlineLabelPresentation,
   enforceInlineLabelTrailingPolicy,
   resolveLabelPresentation,
+  shouldRenderExternalLinkBaseline,
   type ResolveLabelPresentationInput,
 } from './resolveLabelPresentation';
 

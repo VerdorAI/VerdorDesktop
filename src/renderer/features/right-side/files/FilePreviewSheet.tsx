@@ -3,7 +3,9 @@ import type { LineAnnotation } from '@pierre/diffs';
 import { Popover } from '@base-ui/react/popover';
 import {
   AtSign,
+  Check,
   ChevronsRight,
+  ClipboardCopy,
   Code2,
   Copy,
   MessageSquarePlus,
@@ -11,6 +13,7 @@ import {
   RotateCcw,
   Save,
   SlidersHorizontal,
+  WrapText,
 } from 'lucide-react';
 import { CodeBlock } from '@/components/common/CodeBlock';
 import { DiffViewer } from '@/components/common/DiffViewer';
@@ -103,10 +106,15 @@ export function FilePreviewSheet({
   const markdownPreset = useUiStore((state) => state.markdownPreset);
   const markdownScale = useUiStore((state) => state.markdownScale);
   const markdownAutoSave = useUiStore((state) => state.markdownAutoSave);
+  const globalCodeWrap = useUiStore((state) => state.codeWrap);
   const supportsFileWriteRpc = useWorkspaceStore((state) => state.supportsFileWriteRpc);
   const markdownDraft = useWorkspaceStore((state) => state.markdownDrafts[docKey]);
   const revealMarkdownBlockRequest = useWorkspaceStore((state) => state.revealMarkdownBlockRequest);
   const [sourceReadOnlyHighlight, setSourceReadOnlyHighlight] = React.useState(false);
+  const [sourceWrapOverride, setSourceWrapOverride] = React.useState<boolean | null>(null);
+  const [copiedContent, setCopiedContent] = React.useState(false);
+  const copiedContentTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const effectiveSourceWrap = sourceWrapOverride ?? globalCodeWrap;
   const [draftState, setDraftState] = React.useState<{
     readonly key: string;
     readonly text: string;
@@ -148,6 +156,9 @@ export function FilePreviewSheet({
       (!isMarkdownFile || supportsFileWriteRpc !== false),
   );
   const isEditingSource = canEditSource && !sourceReadOnlyHighlight;
+  const isReadOnlySourceHighlight = Boolean(
+    currentMode === 'source' && !isEditingSource && preview && !preview.isBinary,
+  );
   const activeDraft = draftState && draftState.key === docKey ? draftState : null;
   const isMarkdownDirty = Boolean(
     markdownDraft &&
@@ -166,11 +177,35 @@ export function FilePreviewSheet({
       ? activeDraft.text
       : (preview?.textContent ?? '');
 
-  // 当服务端文件内容变更且本地尚未脏写时，同步草稿基线；切文件时重置冲突弹窗。
+  // 当服务端文件内容变更且本地尚未脏写时，同步草稿基线；切文件时重置冲突弹窗与复制提示。
   React.useEffect(() => {
     setSaveConflict(false);
     setConflictDiffOpen(false);
+    setCopiedContent(false);
   }, [docKey]);
+
+  React.useEffect(() => {
+    return () => {
+      if (copiedContentTimerRef.current) {
+        clearTimeout(copiedContentTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleCopySourceContent = React.useCallback(async () => {
+    const text = preview?.textContent ?? '';
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedContent(true);
+      ui().pushToast('已复制文件内容');
+      if (copiedContentTimerRef.current) {
+        clearTimeout(copiedContentTimerRef.current);
+      }
+      copiedContentTimerRef.current = setTimeout(() => setCopiedContent(false), 1800);
+    } catch {
+      ui().pushToast('复制文件内容失败', 'error');
+    }
+  }, [preview?.textContent, ui]);
 
   React.useEffect(() => {
     if (!preview || preview.isBinary) return;
@@ -635,6 +670,35 @@ export function FilePreviewSheet({
             <span>{isEditingSource ? '高亮' : '编辑'}</span>
           </button>
         ) : null}
+        {isReadOnlySourceHighlight ? (
+          <>
+            <button
+              type="button"
+              data-slot="source-readonly-wrap-btn"
+              title={effectiveSourceWrap ? '取消自动换行' : '开启自动换行'}
+              aria-label={effectiveSourceWrap ? '取消自动换行' : '开启自动换行'}
+              aria-pressed={effectiveSourceWrap}
+              className={cn(
+                button,
+                'inline-flex items-center gap-1',
+                effectiveSourceWrap && 'bg-accent text-primary',
+              )}
+              onClick={() => setSourceWrapOverride((prev) => !(prev ?? globalCodeWrap))}
+            >
+              <WrapText className="size-3.5" />
+            </button>
+            <button
+              type="button"
+              data-slot="source-readonly-copy-btn"
+              title="复制文件内容"
+              aria-label="复制文件内容"
+              className={cn(button, 'inline-flex items-center gap-1', copiedContent && 'text-primary')}
+              onClick={() => void handleCopySourceContent()}
+            >
+              {copiedContent ? <Check className="size-3.5" /> : <ClipboardCopy className="size-3.5" />}
+            </button>
+          </>
+        ) : null}
         {([['source', '源码', true], ['diff', 'Diff', effectiveHasDiff], ['render', '渲染', canRender]] as const)
           .map(([value, label, enabled]) => (
             <button key={value} type="button" data-slot="file-preview-mode-btn" data-mode={value} aria-pressed={currentMode === value} disabled={!enabled}
@@ -862,6 +926,9 @@ export function FilePreviewSheet({
                 code={preview.textContent}
                 filename={path}
                 hideFilename
+                hideHeader
+                surface="background"
+                wrapLines={effectiveSourceWrap}
                 defaultExpanded
                 className="rounded-none border-0"
                 onQuoteLines={handleQuoteCodeLines}

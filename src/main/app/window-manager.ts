@@ -200,6 +200,7 @@ export class WindowManager {
     const saved = this.store.loadWindowBounds();
     const usePosition = saved && isBoundsVisibleOnAnyDisplay(saved);
 
+    const isMac = process.platform === 'darwin';
     const win = new BrowserWindow({
       width: saved?.width ?? DEFAULT_MAIN_WIDTH,
       height: saved?.height ?? DEFAULT_MAIN_HEIGHT,
@@ -210,11 +211,17 @@ export class WindowManager {
       title: '幽篁 · Verdor',
       icon: this.windowIconPath,
       backgroundColor: '#141518',
-      // macOS 使用 hiddenInset 保留顶部拖拽栏并为左上角红绿灯留白（中心与顶栏内容同为 y≈31px）；Windows/Linux 使用标准标题栏
-      titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
-      trafficLightPosition: process.platform === 'darwin' ? { x: 20, y: 24 } : undefined,
+      // macOS 使用 hiddenInset 保留顶部拖拽栏并为左上角红绿灯留白（中心与顶栏内容同为 y≈31px）；
+      // Windows/Linux 保留系统标题栏但默认自动隐藏窗口内原生菜单栏（按 Alt 可临时呼出且完整保留快捷键，bugs/0094）。
+      titleBarStyle: isMac ? 'hiddenInset' : 'default',
+      trafficLightPosition: isMac ? { x: 20, y: 24 } : undefined,
+      autoHideMenuBar: !isMac,
       webPreferences: this.createStrictWebPreferences(),
     });
+
+    if (!isMac && typeof win.setMenuBarVisibility === 'function') {
+      win.setMenuBarVisibility(false);
+    }
 
     if (saved?.isMaximized) {
       win.maximize();

@@ -16,7 +16,7 @@ import { useNavigate } from '@tanstack/react-router';
 import { useArchiveActions } from '@/features/archive/ArchiveProvider';
 import { useArchiveStore } from '@/stores/archive.store';
 import { formatKeybindingHint } from '@/lib/keybindings';
-import { Archive, CheckCheck, Pencil, Pin, Tag, Trash2 } from 'lucide-react';
+import { Archive, CheckCheck, Loader2, Pencil, Pin, Tag, Trash2 } from 'lucide-react';
 import type { SessionSummary__Output } from '@shared/types/index';
 import { Button } from '@/components/ui/button';
 import { useIsInsideModal } from '@/components/ui/modal-layer-context';
@@ -205,8 +205,10 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
 
   const { archive } = useArchiveActions();
   const supported = useArchiveStore((s) => s.supported);
+  const archivingSessionIds = useArchiveStore((s) => s.archivingSessionIds);
   const shortcut = useUiStore((s) => s.customKeybindings['archive-session']);
   const activeSession = anchor?.session ?? null;
+  const isActiveArchiving = Boolean(activeSession && archivingSessionIds[activeSession.sessionId]);
   const insideModal = useIsInsideModal();
 
   const isActivePinned = React.useMemo(() => {
@@ -448,12 +450,27 @@ export const SessionContextMenu: React.FC<SessionContextMenuProps> = ({
         ) : null}
 
         {activeSession && !activeSession.parentSessionId && !Number(activeSession.archivedUnixMs) && (
-          <button type="button" role="menuitem" data-slot="session-menu-archive"
-            disabled={!supported} title={supported ? undefined : '当前设备暂不支持归档'}
-            className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-left tx-fast hover:bg-accent disabled:opacity-50"
-            onClick={() => { onClose(); void archive([activeSession]); }}>
-            <Archive className="size-3.5" strokeWidth={1.75} />归档对话
-            <kbd className="ml-auto text-[10px] text-muted-foreground">{formatKeybindingHint(shortcut || 'mod+shift+a')}</kbd>
+          <button
+            type="button"
+            role="menuitem"
+            data-slot="session-menu-archive"
+            disabled={!supported || isActiveArchiving}
+            title={!supported ? '当前设备暂不支持归档' : isActiveArchiving ? '正在归档该对话…' : undefined}
+            className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-left tx-fast hover:bg-accent disabled:cursor-wait disabled:opacity-50"
+            onClick={() => { onClose(); void archive([activeSession]); }}
+          >
+            {isActiveArchiving ? (
+              <>
+                <Loader2 className="size-3.5 animate-spin text-primary" strokeWidth={1.75} />
+                <span>归档中…</span>
+              </>
+            ) : (
+              <>
+                <Archive className="size-3.5" strokeWidth={1.75} />
+                <span>归档对话</span>
+                <kbd className="ml-auto text-[10px] text-muted-foreground">{formatKeybindingHint(shortcut || 'mod+shift+a')}</kbd>
+              </>
+            )}
           </button>
         )}
         <div className="my-1 h-px bg-border" role="separator" />
